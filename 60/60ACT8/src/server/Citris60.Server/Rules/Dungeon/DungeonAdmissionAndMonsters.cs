@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Citris60.Server;
@@ -480,10 +479,6 @@ public static class DungeonPermissionRules
 /// </summary>
 public sealed class DungeonTicketPolicy
 {
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern uint GetPrivateProfileIntW(
-        string lpAppName, string lpKeyName, int nDefault, string lpFileName);
-
     public bool Ancient { get; set; } = true;
     public bool Hell { get; set; } = true;
     public bool RequirePartySize { get; set; }
@@ -498,11 +493,12 @@ public sealed class DungeonTicketPolicy
             if (File.Exists(fallback))
                 file = fallback;
         }
+        IniFile ini = IniFile.Load(file);
         return new DungeonTicketPolicy
         {
-            Ancient = GetPrivateProfileIntW("DungeonTickets", "Ancient", 1, file) != 0,
-            Hell = GetPrivateProfileIntW("DungeonTickets", "Hell", 1, file) != 0,
-            RequirePartySize = GetPrivateProfileIntW("DungeonTickets", "RequirePartySize", 0, file) != 0,
+            Ancient = ini.GetUInt("DungeonTickets", "Ancient", 1) != 0,
+            Hell = ini.GetUInt("DungeonTickets", "Hell", 1) != 0,
+            RequirePartySize = ini.GetUInt("DungeonTickets", "RequirePartySize", 0) != 0,
         };
     }
 
