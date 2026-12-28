@@ -6,6 +6,21 @@ using System.Text.Json.Nodes;
 namespace FreshRoot;
 public sealed partial class CharStore
 {
+    internal CharRow NormalizeBladeStarter(CharRow row)
+    {
+        if(row.Job!=11 || (GetGrowType(row)&15)!=5)return row;
+        var root=JsonNode.Parse(row.StateJson)!.AsObject();
+        bool changed=false;
+        foreach(string key in new[]{"skills",SkillTreeInactiveKey})
+        {
+            if(root[key] is not JsonArray skills)continue;
+            foreach(var skill in skills.OfType<JsonArray>().Where(a=>a.Count==3 && a[0]?.GetValue<int>()==1).ToArray())
+                changed|=skills.Remove(skill);
+        }
+        if(root["skill_commands"] is JsonObject commands)changed|=commands.Remove("1");
+        return changed ? CommitCharacterState(row,root.ToJsonString()) ?? row : row;
+    }
+
     public static byte GetGrowType(CharRow row)
     {
         using var doc=JsonDocument.Parse(row.StateJson);
@@ -46,7 +61,11 @@ public static partial class SkillBranches
     });
     private static System.Collections.Generic.IEnumerable<int[]> BasicGrants(int job,int branch) {
         if(!InitialGrants.Value.TryGetValue(job,out var groups))yield break;
-        foreach(int key in new[]{0,branch}.Distinct())if(groups.TryGetValue(key,out var rows))foreach(var row in rows)yield return row;
+        foreach(int key in new[]{0,branch}.Distinct())if(groups.TryGetValue(key,out var rows))foreach(var row in rows){
+            // Job 11 branch 5 explicitly overrides the common rank of skill 1 to zero.
+            if(job==11 && branch==5 && row[0]==1)continue;
+            yield return row;
+        }
     }
     public static void Grant(System.Collections.Generic.Dictionary<int,(int Level,int Slot)> skills,byte grow,int level,int job=0,bool duel=false)
     {

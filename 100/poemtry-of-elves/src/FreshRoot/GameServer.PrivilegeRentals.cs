@@ -39,7 +39,7 @@ public sealed partial class CharStore
             pieces.Select(p=>WornSlotForEquipment(p.Item)).Distinct().Count()!=12 ||
             pieces.Any(p=>!PrivilegeRentals.Contains(p.Item) || WornSlotForEquipment(p.Item) is <11 or 17 or >23))
             return null;
-        int minimum=pieces.Max(p=>EquipmentMetadata.Level(p.Item));
+        int minimum=pieces.Max(p=>EquipmentMetadata.WearLevel(p.Item));
         if (row.Level<minimum)
         {
             report($"本角色礼遇已生效，当前 {row.Level} 级，{(buff?"增益":"主")}套需要 {minimum} 级，本次未占用名额");

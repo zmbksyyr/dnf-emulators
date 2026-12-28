@@ -7,11 +7,12 @@ using static System.BitConverter;
 System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
 var channels=Path.GetFullPath("channel_info_s100.etc");
 void Check(bool ok,string why){if(!ok)throw new Exception(why);}
-var orig=JsonDocument.Parse(File.ReadAllBytes(args[0])).RootElement.GetProperty("Characters").EnumerateArray().Single(c=>c.GetProperty("Id").GetInt32()==1).Deserialize<CharRow>();
+bool exitOnly=args.Contains("--exit-only") || args.Contains("--funding");
+var orig=exitOnly?new CharRow(1,"sim1",0,"测试",100,11,CharStore.NewState(11,100,52)):JsonDocument.Parse(File.ReadAllBytes(args[0])).RootElement.GetProperty("Characters").EnumerateArray().Single(c=>c.GetProperty("Id").GetInt32()==1).Deserialize<CharRow>();
 var fixedRow=CharStore.RestoreCompletedThirdAwakening(orig);
-Check(CharStore.GetGrowType(fixedRow)==52 && CharStore.GetSkills(fixedRow).ContainsKey(119),"third");
+if(!exitOnly)Check(CharStore.GetGrowType(fixedRow)==52 && CharStore.GetSkills(fixedRow).ContainsKey(119),"third");
 Check(CharStore.RestoreCompletedThirdAwakening(fixedRow)==fixedRow,"idempotence");
-File.WriteAllText(args[1],fixedRow.StateJson);
+if(!exitOnly)File.WriteAllText(args[1],fixedRow.StateJson);
 var cat=MiangCatalog.Current;
 JadeWireChecks.Run();
 MiangSpawnChecks.Run();
@@ -37,8 +38,8 @@ foreach(var c in cat.CompassesByItemId.Values){
 }
 Console.WriteLine("PASS templates "+templates);
 var flags=BindingFlags.NonPublic|BindingFlags.Instance;
-foreach(int scenario in new[]{1,177,2,3,4,18,99}){
- int count=scenario==177?1:scenario==99?2:scenario==18?4:scenario;
+foreach(int scenario in args.Contains("--funding") ? new[]{2,3,4} : exitOnly ? new[]{99,98} : new[]{1,177,2,3,4,18,99,98}){
+ int count=scenario==177?1:scenario is 99 or 98?2:scenario==18?4:scenario;
  var dir=Directory.CreateTempSubdirectory("MiangEntry-").FullName;
  Directory.SetCurrentDirectory(dir);Directory.CreateDirectory("state");
  var cfg=new AppConfig();cfg.Database.Host="127.0.0.1";cfg.Database.Port=1;
@@ -49,6 +50,8 @@ foreach(int scenario in new[]{1,177,2,3,4,18,99}){
   var state=JsonNode.Parse(fixedRow.StateJson).AsObject();
   state["fatigue"]=156;state["fatigue_day"]=CharStore.FatigueDay(DateTimeOffset.UtcNow);
   state.Remove("miang_compasses");
+  state["gold"]=2000000;
+  if(exitOnly)state["tutorial_finished"]=true;
   string data=JadeInventory.AddCompass(state.ToJsonString(),7,ticket,JadeInventory.CreateCompass(ticket));
   data=JadeInventory.AddCompass(data,0,490015175,JadeInventory.CreateCompass(490015175));
   if(retry && i==1)data=JadeInventory.AddCompass(data,8,nextTicket,JadeInventory.CreateCompass(nextTicket));
@@ -112,6 +115,25 @@ foreach(int scenario in new[]{1,177,2,3,4,18,99}){
  var baseline=online.Keys.ToDictionary(i=>i,i=>db.FindCharacter(i).StateJson);
  if(count>1){
   var member=online[2];var old=member.Selected;
+  if(scenario is 98 or 99){
+   await Op(2,1891,GetBytes(500000));
+   await Op(2,13,new byte[4]);
+   Check(member.PartyId==0 && member.MiangFundingPrice==0 && leader.MiangPlacedSlot==7 &&
+       leader.MiangPlacedItem!=null && db.FindCharacter(2).StateJson==baseline[2],"party change rebind and clear pledge");
+   member.PartyId=hub.Join(party,member.Account,(uint)member.Selected.Id).PartyId;
+   Console.WriteLine("PASS leave clears quote and retains leader ticket");
+  }
+  await Op(1,1891,GetBytes(500000));
+  var head=leader.Selected;
+  var capped=JsonNode.Parse(head.StateJson);
+  capped["gold"]=int.MaxValue-50;
+  leader.Selected=head with { StateJson=capped.ToJsonString() };
+  await Op(2,1891,GetBytes(100));
+  Check(member.MiangFundingPrice==0,"leader carry cap");
+  leader.Selected=head;
+  await Op(2,1891,GetBytes(99));
+  await Op(2,1891,GetBytes(2000001));
+  Check(leader.MiangFundingPrice==0 && member.MiangFundingPrice==0,"reject self, below minimum and overdraft");
   await Op(2,1891,[..new byte[13],..GetBytes(500000)]);
   Check(member.MiangFundingPrice==500000,"party quote");
   if(scenario==18){
@@ -157,7 +179,16 @@ foreach(int scenario in new[]{1,177,2,3,4,18,99}){
  await Op(count,42,[]);
  await Op(1,37,new byte[8]);
  Check(online.Values.All(m=>m.MiangRun==null && m.Phase=="Town" && db.FindCharacter(m.Selected.Id).StateJson==baseline[m.Selected.Id]),"town rollback");
- await Op(1,1782,Request(0,7));await Op(1,1782,Request(2,7));
+ await Op(1,1782,Request(0,7));
+ if(count>1){
+  Check(online[2].MiangFundingPrice==0,"cancelled pledge cleared");
+  await Op(2,1891,GetBytes(500000));
+  await Op(2,1891,GetBytes(0));
+  Check(online[2].MiangFundingPrice==0,"withdraw pledge");
+  await Op(2,1891,GetBytes(500000));
+  if(count>2)await Op(3,1891,GetBytes(100));
+ }
+ await Op(1,1782,Request(2,7));
  if(count==1){
   leader.DungeonEnteredAt=DateTimeOffset.UtcNow.AddMinutes(-3);
   await Op(1,132,[]);
@@ -172,12 +203,25 @@ foreach(int scenario in new[]{1,177,2,3,4,18,99}){
  }
  await Op(1,37,new byte[8]);
  foreach(var s in online.Values)Check(s.Phase=="Dungeon"&&CharStore.GetFatigue(s.Selected)==(scenario==18?150:152)&&JadeInventory.ReadCompasses(s.Selected).Count==(s==leader&&!retry?1:2),"entry "+s.Phase);
- if(scenario==99){
+ if(count>1){
+  Check(CharStore.GetGold(db.FindCharacter(1))==2500000+(count>2?100:0) &&
+        CharStore.GetGold(db.FindCharacter(2))==1500000 &&
+        online.Values.Sum(m=>CharStore.GetGold(m.Selected))==2000000*count,"sponsorship paid once");
+  Console.WriteLine($"PASS funding plus duplicate C37, members={count}, leader={CharStore.GetGold(db.FindCharacter(1))} member={CharStore.GetGold(db.FindCharacter(2))}");
+ }
+ if(scenario is 98 or 99){
   var run=leader.MiangRun;
   await Op(1,42,[]);
-  Check(run.DamagedMailSent && online.Values.All(s=>s.MiangRun==null && s.Phase=="Town"),"owner exit");
-  Console.WriteLine("PASS owner exit");
-  continue;
+  Check(!run.DamagedMailSent && leader.Phase=="Town" && online[2].Phase=="Dungeon" &&
+    db.FindCharacter(1).StateJson.Contains("miang_open_return"),"owner only exit");
+  if(scenario==99){
+   var last=online[2].MiangRun;
+   await Op(2,42,[]);
+   Check(last.DamagedMailSent && !db.FindCharacter(1).StateJson.Contains("miang_open_return"),"last exit returns damaged pass");
+   Console.WriteLine("PASS owner exit then abandon");
+   continue;
+  }
+  leader=online[2];
  }
  for(int round=0;round<=(retry?1:0);round++){
  await Op(1,1782,Request(0,0));
@@ -216,9 +260,17 @@ foreach(int scenario in new[]{1,177,2,3,4,18,99}){
  for(int i=layout.Rooms.Single(r=>leader.MiangRun.IsBoss(r.Index)).Index;i>=0;i=prev[i])path.Push(i);
  foreach(int i in path){
   var room=layout.Rooms[i];
-  if(i!=0)await Op(1,45,[(byte)room.X,(byte)room.Y]);
-  Check(online.Values.All(s=>s.Room==i),"room "+i);
+  if(i!=0)await Op(leader.Selected.Id,45,[(byte)room.X,(byte)room.Y]);
+  Check(online.Values.Where(s=>scenario!=98||s==leader).All(s=>s.Room==i),"room "+i);
   foreach(var mob in leader.MiangRun.RoomMonsters[(uint)i])await Op(count,39,GetBytes((uint)mob.Actor));
+ }
+ if(scenario==98){
+    Check(leader.SettlementStarted && !db.FindCharacter(1).StateJson.Contains("miang_open_return"),"remaining member clears");
+    var last=leader.MiangRun;
+    await Op(2,42,[]);
+    Check(!last.DamagedMailSent,"no damaged ticket on clear");
+    Console.WriteLine("PASS owner exit then member clear");
+    break;
  }
  Check(online.Values.All(s=>s.SettlementStarted&&s.MiangRun.Cleared),"boss clear");
  await Op(1,1782,Request(0,8));

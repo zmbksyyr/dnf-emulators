@@ -57,9 +57,6 @@ internal sealed class GatheringRun
 
     // tagevildomgathering.etc [clear reward], in table order. The PVF
     // booster generators yield two materials and sometimes a named bead.
-    internal CharRow? Before;
-    internal string? Receipt;
-    internal bool Queued, Explained;
     private Dictionary<int,int>? prize;
     internal Dictionary<int,int> Prize()
     {

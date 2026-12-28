@@ -10980,7 +10980,7 @@ public static partial class Packets
 		return BuildSkillInfo(sp, skills, tp);
 	}
 
-	private static byte[] BuildSkillInfo(int sp, IReadOnlyList<(int Slot, int Skill, int Level)> skills, int tp = 0)
+	internal static byte[] BuildSkillInfo(int sp, IReadOnlyList<(int Slot, int Skill, int Level)> skills, int tp = 0, IReadOnlyDictionary<int,int[]>? commands = null)
 	{
 		List<byte> list = new List<byte>();
 		list.Add(8);
@@ -10999,6 +10999,8 @@ public static partial class Packets
 			PutVarint(list2, (uint)item2);
 			list2.Add(24);
 			PutVarint(list2, (uint)item3);
+            if(commands!=null && commands.TryGetValue(item2,out var keys))
+                foreach(int key in keys){list2.Add(32);PutVarint(list2,(uint)key);}
 			list.Add(26);
 			PutVarint(list, (uint)list2.Count);
 			list.AddRange(list2);
@@ -11031,6 +11033,8 @@ public static partial class Packets
 				row.Add(8); PutVarint(row, (uint)slot);
 				row.Add(16); PutVarint(row, (uint)skill);
 				row.Add(24); PutVarint(row, (uint)Math.Max(0, level));
+                if(tree.Commands!=null && tree.Commands.TryGetValue(skill,out var keys))
+                    foreach(int key in keys){row.Add(32);PutVarint(row,(uint)key);}
 				block.Add(26); PutVarint(block, (uint)row.Count); block.AddRange(row);
 			}
 			root.Add(18); PutVarint(root, (uint)block.Count); root.AddRange(block);
@@ -11186,7 +11190,7 @@ public static partial class Packets
 			(0, 0L, gold),
 			(1, 1L, inventory.Where(i=>i.ItemId==1).Sum(i=>i.Count))
 		};
-		list.AddRange(inventory.Where(i=>i.ItemId!=1 && !CharStore.IsPvfAccountMaterial(i.ItemId)).OrderBy(((int Slot, long ItemId, long Count) i) => i.Slot));
+		list.AddRange(inventory.Where(i=>i.ItemId!=1 && i.ItemId is not (Stella21.Note or Stella21.Gold) && !CharStore.IsPvfAccountMaterial(i.ItemId)).OrderBy(((int Slot, long ItemId, long Count) i) => i.Slot));
 		List<byte> list2 = new List<byte> { 0 };
 		Wire.PutU16(list2, extraSlots);
 		Wire.PutU16(list2, (ushort)list.Count);
@@ -11293,10 +11297,10 @@ public static partial class Packets
 			row[baseOffset + 19] = (byte)(e.Type >= 128 ? 128 : e.Type);
 			BitConverter.GetBytes((ushort)(e.Type >= 128 ? 0 : e.Value)).CopyTo(row, baseOffset + 20);
 		}
-		if (e.EnchantCard != 0)
+		if (e.EnchantCard != 0 || e.EnchantStage != 0)
 		{
 			BitConverter.GetBytes(e.EnchantCard).CopyTo(row, baseOffset + 14);
-			row[baseOffset + 18] = 0;
+			row[baseOffset + 18] = e.EnchantStage;
 		}
 		// 随机称号附魔（2022耕耘宝珠等）：物品核心 [97:99] 表号、[99:101] 选项号，
 		// 客户端据此在 randomtitleenchant.etc 中解析技能与等级。
@@ -12190,7 +12194,7 @@ public static byte[] StartMap(uint mapId, uint seed, HashSet<uint>? excludeActor
 			Wire.PutU16(list, WisdomPhase(mapId,monsters[i].Item1));
 			Wire.PutU32(list, IsExtendedQuestMap(mapId) && monsters[i].Item4 is 5 or 8
                 ? (uint)nativePlacements.TakeWhile(m=>m.Item1!=monsters[i].Item1).Count(m=>m.Item4 is 5 or 8)
-                : TutorialCatalog.Map(mapId) is {} tr && tr.Indexes.TryGetValue(monsters[i].Item1,out var nativeIndex) ? nativeIndex : mapId==AwakeningTrial.Battle ? (monsters[i].Item4==5?(uint)(monsters[i].Item1-403):0u) : mapId==SirocoStory.Map ? (monsters[i].Item4==5?0u:(uint)Array.FindIndex(nativePlacements,m=>m.Item1==monsters[i].Item1)) : mapId is 100000485u or 100000656u ? (monsters[i].Item4==5?0u:(uint)Array.FindIndex(nativePlacements,m=>m.Item1==monsters[i].Item1)) : placements!=null ? (uint)Array.FindIndex(nativePlacements,m=>m.Item1==monsters[i].Item1) : IsExtendedQuestMap(mapId) ? (uint)Array.FindIndex(nativePlacements,m=>m.Item1==monsters[i].Item1) : (uint)i);
+                : TutorialCatalog.Map(mapId) is {} tr && tr.Indexes.TryGetValue(monsters[i].Item1,out var nativeIndex) ? nativeIndex : mapId==AwakeningTrial.Battle ? (monsters[i].Item4==5?(uint)(monsters[i].Item1-403):0u) : mapId==SirocoStory.Map ? (monsters[i].Item4==5?0u:(uint)Array.FindIndex(nativePlacements,m=>m.Item1==monsters[i].Item1)) : mapId is 100000485u or 100000656u ? (monsters[i].Item4==5?0u:(uint)Array.FindIndex(nativePlacements,m=>m.Item1==monsters[i].Item1)) : placements!=null || BladeSceneMaps.Contains(mapId) ? (uint)Array.FindIndex(nativePlacements,m=>m.Item1==monsters[i].Item1) : IsExtendedQuestMap(mapId) ? (uint)Array.FindIndex(nativePlacements,m=>m.Item1==monsters[i].Item1) : (uint)i);
 			Wire.PutU16(list, monsters[i].Item1);
 			Wire.PutU32(list, wisdomType==6&&WisdomPhase(mapId,monsters[i].Item1)==3?109010633u:monsters[i].Item2);
 			PutU8(list, monsters[i].Item3);
@@ -12734,9 +12738,10 @@ public static byte[] StartMap(uint mapId, uint seed, HashSet<uint>? excludeActor
 		return false;
 	}
 
-	// DIAG fix-boss-clear: number of monsters StartMap sends for this room.
+	// Count required enemies only. StartMap can also contain cinematic actors.
 	public static int RoomMonsterCount(uint mapId)
 	{
+        if(BladeClearActors(mapId) is {} targets)return targets.Count;
         if(TutorialCatalog.Map(mapId) is {} tutorial)return tutorial.Enemies.Length;
         if(ExtendedQuestRooms.Value.TryGetValue(mapId,out var extended))return extended.Enemies.Length;
         // 剧情房间 976-987 会过滤同行剧情NPC/展示假人/事件毒鼠，清房计数必须与 StartMap 实际下发的敌人一致，

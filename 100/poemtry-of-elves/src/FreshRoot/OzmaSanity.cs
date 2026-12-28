@@ -10,14 +10,21 @@ public sealed partial class OzmaRun
     // The raid owns these meters even when a member loses their connection.
     private sealed class Meter
     {
-        internal int Value=SanityStart;
-        internal DateTimeOffset Camp,Entry;
+        internal int Value=SanityStart,Bonus;
+        internal DateTimeOffset Camp,Entry,Mercy;
+        internal bool Transformed;
     }
     private readonly Dictionary<int,Meter> _meters=new();
     internal readonly SemaphoreSlim SanityWire=new(1,1);
     private int _phase=1,_limit=SanityMax;
     private DateTimeOffset _support;
     private bool _guide;
+    internal void ApplyDestructionStage(CharRow row)
+    {
+        // PVF ozmadedicatedoptionscript.cos, IncreaseSanityValueRate.
+        int bonus=CharStore.OzmaStages(row)?[0] switch {1=>30,2=>50,3=>70,_=>0};
+        if(bonus>0)_meters[row.Id]=new Meter{Bonus=bonus,Value=SanityStart+bonus};
+    }
     private bool RefreshMeters(DateTimeOffset now)
     {
         bool changed=false;
@@ -29,7 +36,7 @@ public sealed partial class OzmaRun
         {
             if(phaseChange)
             {
-                meter.Value=_limit;
+                meter.Value=_limit+meter.Bonus;meter.Mercy=default;meter.Transformed=false;
                 if(meter.Camp!=default)meter.Camp=now;
                 changed=true;
             }
@@ -38,7 +45,7 @@ public sealed partial class OzmaRun
             if(elapsed==0)continue;
             long bonus=Math.Clamp((_support-meter.Camp).Ticks/(TimeSpan.TicksPerSecond*5),0,elapsed);
             int old=meter.Value;
-            meter.Value=(int)Math.Min(_limit,old+(elapsed+bonus)*(_guide?10:5));
+            meter.Value=(int)Math.Min(_limit+meter.Bonus,old+(elapsed+bonus)*(_guide?10:5));
             changed|=meter.Value!=old;
             meter.Camp=meter.Camp.AddSeconds(5*elapsed);
         }
@@ -63,17 +70,28 @@ public sealed partial class OzmaRun
             {
                 case "enter":
                     if(entry==default)return false;
+                    if(m.Entry!=entry){m.Transformed=false;m.Mercy=default;}
                     m.Entry=entry;m.Camp=default;return true;
+                case "ego-clear":
+                    if(entry==default || entry!=m.Entry || m.Camp!=default || !m.Transformed)return false;
+                    m.Value=Math.Min(_limit+m.Bonus,m.Value+50);m.Transformed=false;m.Mercy=now.AddSeconds(5);return true;
+                case "ego-fail":
+                    if(entry==default || entry!=m.Entry || m.Camp!=default)return false;
+                    m.Value=0;m.Transformed=true;return true;
+                case "ego-sync":return true;
                 case "report":
-                    if(entry==default || m.Entry!=entry || m.Camp!=default || value<0 || value>_limit ||
-                        value==m.Value || (value>m.Value && !(m.Value==0 && value==50)))return changed;
+                    if(entry==default || m.Entry!=entry || m.Camp!=default || value<0 || value>_limit+m.Bonus ||
+                        value>=m.Value || now<m.Mercy)return changed;
                     m.Value=value;return true;
+                // A duplicate C669 in a battle must not switch a player to camp regeneration.
+                case "rejoin" when value == 0: return true;
+                case "rejoin":
                 case "camp":
-                    if(m.Camp==default){m.Camp=now;m.Entry=default;m.Value=Math.Max(10,m.Value);}
+                    if(m.Camp==default){m.Camp=now;m.Entry=default;m.Value=Math.Max(10,m.Value);m.Transformed=false;}
                     return true;
                 case "coin":
                     if(entry==default || entry!=m.Entry)return changed;
-                    m.Value=Math.Max(m.Value,50);return true;
+                    m.Value=Math.Max(m.Value,50);m.Transformed=false;return true;
                 case "expand":case "heal":
                     _guide=value!=0;
                     if(action=="expand")_limit=SanityExpandMax;
@@ -92,8 +110,8 @@ public sealed partial class OzmaRun
             {
                 Wire.PutU32(bytes,unchecked((ushort)id));
                 Wire.PutU32(bytes,(uint)m.Value);
-                Wire.PutU32(bytes,(uint)_limit);
-                bytes.Add(0);
+                Wire.PutU32(bytes,(uint)(_limit+m.Bonus));
+                bytes.Add(m.Transformed?(byte)1:(byte)0);
             }
             return bytes.ToArray();
         }

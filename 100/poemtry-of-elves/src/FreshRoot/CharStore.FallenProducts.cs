@@ -82,15 +82,22 @@ public sealed partial class GameServer
     {
         var before=s.Selected;
         string reason="请在朱蒂·灵伍德处选择堕落的遗影变换器。";
-        if (before==null || !AtLightAltar(s) ||
-            _store.ConvertFallen(before,body,FallenLegacyEquips,out reason) is not {} result)
+        CharStore.FallenResult? result=null;
+        await _tradeGate.WaitAsync();
+        try
+        {
+            if(before!=null && GearChangeAllowed(s,before) && AtLightAltar(s))
+                result=_store.ConvertFallen(before,body,FallenLegacyEquips,out reason);
+            if(result!=null)ApplyTicketRow(s,result.Row);
+        }
+        finally { _tradeGate.Release(); }
+        if (result==null || before==null)
         {
             await SendPurgatoryError(stream,s,1857);
             if (before!=null) await ActivityFeedbackAsync(stream,s,reason+" 未消耗装备。");
             return;
         }
         s.PendingChangeAbility=null;
-        ApplyTicketRow(s,result.Row);
         await SendCraftChangesAsync(stream,s,before);
         // The converter looks up the item in its new bag slot on receipt.
         await SendAsync(stream,s,0,14,Packets.UpdateItem14(result.Slot,result.Item,1,

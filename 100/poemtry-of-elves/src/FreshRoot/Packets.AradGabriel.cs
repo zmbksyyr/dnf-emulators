@@ -34,7 +34,7 @@ public sealed partial class GameServer
         foreach(var p in SixPeers(s))
         {
             await SendToSessionAsync(p,0,1884,bytes,"gabriel-shop-peer1884");
-            try { await AdventureTokenAsync(p.Stream,p,ledger.Points[3]); }
+            try { if(p.Stream!=null)await AdventureTokenAsync(p.Stream,p,ledger.Points[3]); }
             catch(System.Exception ex) when(ex is System.IO.IOException or System.ObjectDisposedException or System.Net.Sockets.SocketException)
             { _log.Write("gabriel peer offline"); }
         }

@@ -6,7 +6,7 @@ namespace FreshRoot;
 
 public sealed partial class CharStore
 {
-    internal CharRow? ConsignMiang(CharRow row, long item, int slot, int fee, out byte[] raw)
+    internal static CharRow? PlanMiangListing(CharRow row, long item, int slot, int fee, out byte[] raw)
     {
         raw = null;
         bool compass = JadeInventory.IsCompass(item);
@@ -19,11 +19,9 @@ public sealed partial class CharStore
         bag.Remove(matches[0]);
         var state = compass ? JadeInventory.WriteCompassState(row.StateJson,bag)
                             : JadeInventory.WriteState(row.StateJson,bag);
-        return CommitCharacterState(row, WithGold(state, GetGold(row) - fee));
+        return EconomyGold(row with { StateJson = state }, -fee);
     }
 
-    internal CharRow? UndoMiang(CharRow saved, CharRow original) =>
-        CommitCharacterState(saved, original.StateJson);
 }
 
 internal static class MiangAuction
@@ -125,7 +123,7 @@ public sealed partial class GameServer
     private static bool ValidAuctionInstance(AuctionListing l) =>
         !MiangAuction.Handles(l.ItemId) || l.Count==1 && MiangAuction.CanSell(l.ItemId,l.RawItem);
 
-    private async System.Threading.Tasks.Task RegisterMiangAsync(System.IO.Stream stream,GameSession s,byte[] body)
+    private async System.Threading.Tasks.Task RegisterMiangAsync(System.IO.Stream stream,GameSession s,byte[] body,AuctionRequest request)
     {
         async System.Threading.Tasks.Task Fail(string why)
         {
@@ -139,30 +137,26 @@ public sealed partial class GameServer
         await _auctionLock.WaitAsync();
         try
         {
+            if (await StopRepeatedListingAsync(stream, s, request, 183, body)) return;
             var row=_store.FindCharacter(s.Selected.Id);
             if(row==null || row.AccountId!=s.Account || !CurrentPlayer(s)){await Fail("session");return;}
             var template=AuctionBotPool.FirstOrDefault(x=>x.ItemId==id);
             if(template.ItemId==0){await Fail("template");return;}
-            var after=_store.ConsignMiang(row,id,slot,fee,out var raw);
-            if(after==null){await Fail("slot-trade-or-gold");return;}
+            var planned=CharStore.PlanMiangListing(row,id,slot,fee,out var raw);
+            if(planned==null){await Fail("slot-trade-or-gold");return;}
+            var next=state.Fork(true);
             long now=AuctionNow();
             var listing=new AuctionListing {
-                Id=state.NextId++,SellerCharId=row.Id,SellerAccount=row.AccountId,SellerName=row.Name,
+                Id=next.NextId++,SellerCharId=row.Id,SellerAccount=row.AccountId,SellerName=row.Name,
                 ItemId=id,Count=1,RawItem=raw,UnitPrice=price,TotalPrice=price,
                 Level=template.Level,Rarity=template.Rarity,ListedAt=now,ExpiresAt=now+AuctionListHours*3600L
             };
-            state.Listings.Add(listing);
-            try { SaveAuctionState(state,true); }
-            catch
-            {
-                state.Listings.Remove(listing);
-                var restored=_store.UndoMiang(after,row);
-                if(restored==null)throw new InvalidOperationException($"Miang rollback failed char={row.Id} item={id} slot={slot}");
-                RefreshAuctionSelected(s,restored);
-                await Fail("persistence");return;
-            }
-            AddAuctionHistory(state,row.Id,"sell",id,1,0,0,$"list fee={fee}");
+            next.Listings.Add(listing);
+            AddAuctionHistory(next,row.Id,"sell",id,1,0,0,$"list fee={fee}");
+            var after=PublishEconomy(state,next,true,new(row,planned));
+            if(after==null){await Fail("persistence");return;}
             RefreshAuctionSelected(s,after);
+            Book(s).Record(183, request.Sequence, body, request.Frame, [1,0]);
             _log.Write($"DIAG miang-listed char={row.Id} listing={listing.Id} item={id} slot={slot} price={price} fee={fee}");
         }
         finally {_auctionLock.Release();}

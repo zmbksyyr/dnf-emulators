@@ -100,7 +100,7 @@ public static class PetInventory
         // unseal segment: count byte at [offset+38]; row = 115 + (n>0 ? 3n+2 : 0).
         // Fixed-length walking put the 119B pet row inside the last equipment row
         // once any worn item was unsealed (test4: -17B with 5 unsealed items).
-        int offset=134;byte[]? gear=null;
+        int offset=134;
         for(int i=0;i<packet[133];i++)
         {
             int actorSlot=packet[offset];
@@ -108,25 +108,20 @@ public static class PetInventory
             if(actorSlot<=11) rowLen=Packets.ActorAvatarRowLength(packet,offset);
             else if(actorSlot==26||actorSlot==33)rowLen=119;
             else {int extra=packet[offset+35]*4;int n=packet[offset+38+extra];rowLen=115+extra+(n>0?3*n+2:0);
-                if(gear==null&&rowLen==115&&actorSlot>=12&&actorSlot<=23)gear=packet.AsSpan(offset,rowLen).ToArray();}
+            }
             offset+=rowLen;
         }
         var records=new List<byte>();int added=0;
         if(p!=null){records.AddRange(ActorRow(p,26));added++;}
-        // Serve100.dll CharacterPackets.EquipmentRows walks *every* worn row (artifacts
-        // 27/28/29 included) through NativeEquipmentFields.CreateRow, so the three pet
-        // artifact frames are Mode1 rows, not list3 rows. They use the generic equipment
-        // row shape (CreateRow's non-creature branch) - the earlier NATIVE_EXCEPTION came
-        // from injecting them as 119B creature rows. Row body is cloned from a real
-        // equipment row of this very packet so the length the client parses matches,
-        // then only the instance fields are cleared.
-        if(gear!=null)
-            for(int wire=27;wire<=29;wire++)
-            {
-                var art=pets.FirstOrDefault(x=>x.Slot==ArtifactStoreSlot(wire));
-                if(art==null)continue;
-                records.AddRange(ArtifactActorRow(gear,art,wire));added++;
-            }
+        // Never clone a player's equipment row. It may carry a Black Purgatory
+        // option at +102, gems, fusion or myth options. Use the clean native
+        // non-creature template even when the player has no regular equipment.
+        for(int wire=27;wire<=29;wire++)
+        {
+            var art=pets.FirstOrDefault(x=>x.Slot==ArtifactStoreSlot(wire));
+            if(art==null)continue;
+            records.AddRange(ArtifactActorRow(art,wire));added++;
+        }
         if(skin!=null){records.AddRange(ActorRow(skin,33));added++;}
         var result=new byte[packet.Length+records.Count];packet.AsSpan(0,offset).CopyTo(result);records.ToArray().CopyTo(result,offset);packet.AsSpan(offset).CopyTo(result.AsSpan(offset+records.Count));result[133]+=(byte)added;return result;
     }
@@ -134,9 +129,10 @@ public static class PetInventory
     // non-creature branch). 27..29 take quality from Core153[6..10) (=0) and durability
     // from Core153[11..13) (=artifact value, 0 for permanent), everything else instance
     // specific is cleared.
-    static byte[] ArtifactActorRow(byte[] template,PetItem art,int wire)
+    static byte[] ArtifactActorRow(PetItem art,int wire)
     {
-        var row=(byte[])template.Clone();
+        var row=S100LogBytes.TownUserInfo549.AsSpan(249,115).ToArray();
+        Array.Clear(row,102,4);
         row[0]=(byte)wire;
         BitConverter.GetBytes(art.Item).CopyTo(row,1);
         BitConverter.GetBytes(0u).CopyTo(row,5);
@@ -264,10 +260,19 @@ public sealed partial class GameServer
         await SendAsync(stream,s,0,105,PetInventory.Details(pets),"pet-details");
         // 110CN BuildWornRestoreAfterMode1: per-pet NOTI103 satiety follows the
         // creature notice, before the creature-bag list.
-        foreach(var p in pets.Where(x=>x.Serial>0&&x.Satiety<=100))
+        foreach(var p in pets.Where(x=>PetInventory.IsCreatureSlot(x.Slot)&&x.Serial>0&&x.Satiety<=100))
             await SendAsync(stream,s,0,103,PetInventory.Satiety(p.Serial,p.Satiety),"pet-satiety103");
         await SendAsync(stream,s,0,13,PetInventory.Bag(pets),"pet-bag");
         await SendAsync(stream,s,0,13,Packets.WornSnapshot13(s.Selected),"equipment-pet-worn13");
+        // The client rebuilds the local actor on dungeon return. Restore the
+        // flag in slot 32 with its socket data after the replacement snapshot.
+        var medal=CharStore.GetEquipment(s.Selected).FirstOrDefault(x=>x.EquipSlot==32);
+        if(medal.ItemId!=0)
+        {
+            await SendAsync(stream,s,0,13,MedalInventory(s.Selected),"restore-medal-bag13");
+            await SendAsync(stream,s,0,14,Packets.WornUpdate14(32,32,medal.ItemId,
+                CharStore.GetUnsealed(s.Selected),CharStore.GetDurability(s.Selected)),"restore-medal32");
+        }
         // Serve100.dll keeps the whole worn pet channel on the list3 snapshot (26 +
         // 27/28/29, +33 when the skin slot is unlocked) and then re-sends 27..29 on
         // UPDATE_ITEM_LIST (op14). The per-slot op14 shape below is the one this client

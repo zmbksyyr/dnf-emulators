@@ -95,14 +95,14 @@ var setDuel=typeof(CharStore).GetMethod("SetDuelSkillsAndSpSpent",flags)!;
 var skillset=CharStore.GetDuelSkills(live);
 var floor=skillset.GetValueOrDefault(230).Level;
 skillset[230]=(9,102);
-var legacy=(CharRow)setDuel.Invoke(store,new object[]{account,live,skillset,1000L,true})!;
+var legacy=(CharRow)setDuel.Invoke(store,new object[]{account,live,skillset,1000L,true,null!})!;
 var migrated=store.NormalizeDuelSkillQuestDiscount(legacy)!;
 Assert(migrated!=null && CharStore.GetDuelSpSpent(migrated)==1000-(9-floor)*35,"duel SP refund");
 Assert(store.NormalizeDuelSkillQuestDiscount(migrated!)==null&&CharStore.GetSpSpent(migrated!)==townSpent,"duel migration repeated or town affected");
 Console.WriteLine("PASS duel SP one-time discount, town unchanged");
 foreach(byte mode in new byte[]{1,2}){
 var type=typeof(GameServer).GetNestedType("DuelRoom",BindingFlags.NonPublic)!;
-var room=Activator.CreateInstance(type,new object[]{(ushort)42,(byte)0,new byte[]{65},(short)0,null!,mode})!;
+var room=Activator.CreateInstance(type,new object[]{(ushort)42,(byte)0,new byte[]{65},(short)0,null!,mode,false})!;
 var seats=(Array)type.GetProperty("Seats")!.GetValue(room)!;
 for(int i=0;i<2;i++){
 var seat=seats.GetValue(i)!;
@@ -110,4 +110,82 @@ typeof(GameServer).GetMethod("AddDuelMember",flags)!.Invoke(game,new object[]{ro
 Assert((byte)seat.GetType().GetProperty("State")!.GetValue(seat)! ==(mode==1?0:i+1),"wrong seat");
 }}
 Console.WriteLine("PASS individual and team seats");
+
+System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+var duel=new GameServer(config,store,log);
+var online=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",flags)!.GetValue(duel)!;
+var lobby=(HashSet<GameSession>)typeof(GameServer).GetField("_duelLobby",flags)!.GetValue(duel)!;
+var rooms=(System.Collections.IDictionary)typeof(GameServer).GetField("_duelRooms",flags)!.GetValue(duel)!;
+var members=(System.Collections.IDictionary)typeof(GameServer).GetField("_duelMembership",flags)!.GetValue(duel)!;
+GameSession Player(CharRow actor){
+    var player=new GameSession {Authed=true,Selected=actor,Stream=new MemoryStream(),Account=actor.AccountId,
+        GamePort=ChannelTable.FreeDuelPort,Phase="DuelLobby",Roster=[actor]};
+    online[actor.Id]=player;
+    lobby.Add(player);
+    return player;
+}
+var owner=Player(store.FindCharacter(live.Id)!);
+var observer=Player(live with {Id=live.Id+100,AccountId="spectator"});
+var route=typeof(GameServer).GetMethod("RouteDuelAsync",flags)!;
+async Task Send(GameSession p,ushort op,byte[] data){
+    Assert(await (Task<bool>)route.Invoke(duel,[p,op,data])!,"duel routing");
+}
+var leave=typeof(GameServer).GetMethod("LeaveDuelAsync",flags)!;
+byte[] RoomRequest(string text,byte trailer){
+    byte[] name=System.Text.Encoding.GetEncoding(936).GetBytes(text);
+    return [0,..BitConverter.GetBytes(name.Length),..name,0,0,0,trailer,0];
+}
+foreach(byte tail in new byte[]{1,3}){
+    observer.Stream!.SetLength(0);
+    await Send(owner,50,RoomRequest("决斗场练习中",tail));
+    Assert(rooms.Count==1 && members.Contains(owner) && observer.Stream!.Length==0,"practice must not be public");
+    var practice=members[owner]!;
+    var roomClass=practice.GetType();
+    ushort number=(ushort)roomClass.GetProperty("Id")!.GetValue(practice)!;
+    Assert((byte)roomClass.GetProperty("Mode")!.GetValue(practice)! ==6,"practice mode");
+    await Send(observer,51,[..BitConverter.GetBytes(number),0]);
+    Assert(!members.Contains(observer) && observer.Phase=="DuelLobby","no joining a practice room");
+    observer.Stream!.SetLength(0);
+    owner.Stream!.SetLength(0);
+    await Send(owner,53,[1]);
+    Assert(owner.Stream!.Length==0 && observer.Stream!.Length==0,"practice ready must not start a match");
+    await Send(owner,54,[2]);
+    Assert((byte)roomClass.GetProperty("Mode")!.GetValue(practice)! ==6,"practice mode is fixed");
+    owner.Stream!.SetLength(0);
+    await (Task)leave.Invoke(duel,[owner,false])!;
+    var frames=((MemoryStream)owner.Stream!).ToArray();
+    bool cleared=false;
+    for(int pos=0;pos<frames.Length;pos+=BitConverter.ToInt32(frames,pos+3))
+        if(frames[pos]==0 && BitConverter.ToUInt16(frames,pos+1)==43)cleared=true;
+    Assert(cleared,"private seat cleanup reaches owner");
+    Assert(rooms.Count==0 && !members.Contains(owner) && owner.Phase=="DuelLobby" && observer.Stream!.Length==0,"practice cleanup");
+}
+await Send(owner,50,RoomRequest("普通房间",1));
+Assert(rooms.Count==0,"compact practice trailer is not a public room");
+observer.Stream!.SetLength(0);
+await Send(owner,50,RoomRequest("普通房间",0));
+Assert(rooms.Count==1 && observer.Stream!.Length>0,"ordinary room visible");
+ushort id=(ushort)rooms.Keys.Cast<object>().Single();
+await Send(observer,51,[..BitConverter.GetBytes(id),0]);
+Assert(members.Contains(observer),"ordinary join");
+await (Task)leave.Invoke(duel,[observer,false])!;
+await (Task)leave.Invoke(duel,[owner,false])!;
+Assert(rooms.Count==0,"ordinary room releases");
+Console.WriteLine("PASS both practice requests, private room, ready, cleanup, ordinary room visibility and join");
+var savedPve=CharStore.GetSkills(owner.Selected!).OrderBy(p=>p.Key).ToArray();
+var passives=typeof(GameServer).Assembly.GetType("FreshRoot.DuelSkillRules")!.GetMethod("AwakeningPassives")!;
+foreach(int stage in new[]{2,3}){
+    var rows=(IEnumerable<int[]>)passives.Invoke(null,[0,(byte)0x34,stage])!;
+    var first=rows.First();
+    int ability=first[0];
+    using var output=new MemoryStream();
+    byte[] allocate=[0,1,(byte)ability,(byte)(ability>>8),0,1,1,0,0,0,0];
+    await (Task)train.Invoke(duel,[output,owner,allocate])!;
+    Assert(output.Length>16 && output.ToArray()[16]==1,"duel auto-allocation");
+    var ranks=CharStore.GetDuelSkills(store.FindCharacter(live.Id)!);
+    Assert(ranks[ability]==(0,108+stage),"awakening passive placement");
+    Assert(ranks.Values.Select(x=>x.Slot).Distinct().Count()==ranks.Count,"distinct duel slots");
+    Assert(savedPve.SequenceEqual(CharStore.GetSkills(owner.Selected!).OrderBy(p=>p.Key)),"PvE unaffected");
+}
+Console.WriteLine("PASS auto-allocation, duel passive slots, PvE isolation");
 Console.WriteLine("ALL CHECKS PASSED");

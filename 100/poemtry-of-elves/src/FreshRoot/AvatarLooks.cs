@@ -42,7 +42,7 @@ public static class AvatarLooks
         foreach (var (slot, visual) in Resolve(row)) looks[slot] = visual;
         if (looks.Count == 0) return;
         int at = 134;
-        for (int i = 0; i < packet[133] && at + 123 <= packet.Length && packet[at] <= 7; i++)
+        for (int i = 0; i < packet[133] && at + 123 <= packet.Length && packet[at] <= 10; i++)
         {
             int slot = packet[at];
             if (looks.TryGetValue(slot, out var source) && CanCopy(BitConverter.ToUInt32(packet, at + 1)))
@@ -85,6 +85,19 @@ public static class AvatarLooks
     }
 
     public static IEnumerable<(int Slot,uint Visual)> Resolve(CharRow row)
+        => Sources(row).Select(x => (x.Slot,x.Visual));
+
+    // N1437 uses the client's combined address space (12 worn slots before the bag).
+    public static byte[] CloneSources(CharRow row)
+    {
+        byte[] data = S100LogBytes.Town1437.ToArray();
+        foreach (var (slot, _, source) in Sources(row))
+            if (source is >=0 and <65523)
+                BitConverter.TryWriteBytes(data.AsSpan(2+3*slot,2),(ushort)(12+source));
+        return data;
+    }
+
+    private static IEnumerable<(int Slot,uint Visual,int Bag)> Sources(CharRow row)
     {
         if (!row.StateJson.Contains(Key,StringComparison.Ordinal)) yield break;
         if (JsonNode.Parse(row.StateJson)?[Key] is not JsonObject looks) yield break;
@@ -92,16 +105,16 @@ public static class AvatarLooks
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         foreach(var item in CharStore.GetWornAvatars(row))
         {
-            if(item.Slot is <0 or >7 || !CanCopy(item.ItemId) ||
+            if(item.Slot is <0 or 9 or >10 || !CanCopy(item.ItemId) ||
                looks[item.Slot.ToString()] is not JsonArray { Count: 5 } binding ||
                binding[0]?.GetValue<long>()!=item.ItemId || binding[1]?.GetValue<long>()!=item.PurchasedAt)
                 continue;
             long visual = binding[2]!.GetValue<long>();
             if (visual<=0 || visual>=uint.MaxValue || CanCopy(visual) || CharStore.AvatarWornSlot(visual)!=item.Slot) continue;
-            if(bag.Any(a=>a.ItemId==visual && a.Period==binding[3]!.GetValue<int>() &&
+            var source=bag.FirstOrDefault(a=>a.ItemId==visual && a.Period==binding[3]!.GetValue<int>() &&
                 a.PurchasedAt==binding[4]!.GetValue<long>() && AvatarOptionRules.CanWear(row,visual,a.Ability) &&
-                Packets.AvatarExpiry(a.Period,a.PurchasedAt,now).AvatarValue!=uint.MaxValue))
-                yield return (item.Slot,(uint)visual);
+                Packets.AvatarExpiry(a.Period,a.PurchasedAt,now).AvatarValue!=uint.MaxValue);
+            if(source.ItemId==visual) yield return (item.Slot,(uint)visual,source.Slot);
         }
     }
 }

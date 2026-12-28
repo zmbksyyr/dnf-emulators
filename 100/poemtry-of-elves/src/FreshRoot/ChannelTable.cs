@@ -19,11 +19,11 @@ public sealed class ChannelTable
 	private const int FreeDuelType = 13;
 	public bool FreeDuelListening { get; private set; }
 
-	public static readonly uint[] DirectoryGroupOrder = new uint[25]
+	public static readonly uint[] DirectoryGroupOrder = new uint[26]
 	{
 		1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 99u,
 		100u, 101u, 111u, 103u, 104u, 105u, 106u, 107u, 108u, 110u,
-		102u, 115u, 114u, 113u, 109u
+		102u, 115u, 114u, 113u, 109u, 10u
 	};
 
 	private static readonly HashSet<int> SpecialTypes = new HashSet<int> { 45, 50, 63, 67, 68, 69, 71, 72, 73, 74, 75, 76, 78 };
@@ -40,7 +40,7 @@ public sealed class ChannelTable
 
 	public IReadOnlyList<ChanEndpoint> DirectoryEndpoints { get; private set; }
 
-	public IReadOnlyList<uint> GroupOrder => DirectoryGroupOrder.Concat(DirectoryEndpoints.Where(e=>e.Def.Dungeon=="[ilrustrea]" || e.Def.Type==NeoDimensionCN.Channel).Select(e=>e.Def.Group)).Distinct().Where(g => DirectoryEndpoints.Any(e => e.Def.Group == g)).ToArray();
+	public IReadOnlyList<uint> GroupOrder => DirectoryGroupOrder.Where(g=>g!=10u).Concat(DirectoryEndpoints.Where(e=>e.Def.Dungeon=="[ilrustrea]" || e.Def.Type==NeoDimensionCN.Channel).Select(e=>e.Def.Group)).Append(10u).Distinct().Where(g => DirectoryEndpoints.Any(e => e.Def.Group == g)).ToArray();
 
 	internal void SetBoundGamePorts(IEnumerable<int> ports)
 	{
@@ -49,7 +49,20 @@ public sealed class ChannelTable
 		DirectoryEndpoints = DirectoryEndpoints.Where(e => e.Port != FreeDuelPort || FreeDuelListening).ToArray();
 	}
 
-	public ChannelTable(string scriptText)
+	private const string SeasonChannelsBlock = """
+[dungeon]
+`[season_anton]` `再战安徒恩` 210 211 212 213 214 215 216 218 219 220 221 222 223 224
+`[season_luke]` `再战卢克` 5054 5055 5056 5311 5313 5061 5062 5057 5058 5059 5060 5063 5064 5065 5066
+[/dungeon]
+
+[server]
+10
+1 `再战安徒恩` 23 `[season_anton]` 0 0 0 0 0 0 0 0 0 0 0 `Lv.100~100`
+2 `再战卢克` 23 `[season_luke]` 0 0 0 0 0 0 0 0 0 0 0 `Lv.90~100`
+[/server]
+""";
+
+    public ChannelTable(string scriptText)
 	{
 		string text = scriptText;
 		if (!Regex.IsMatch(text, "\\[server\\]\\s*111\\s*\\r?\\n", RegexOptions.IgnoreCase))
@@ -73,6 +86,8 @@ public sealed class ChannelTable
             text=text.TrimEnd()+"\n\n[dungeon]\n`[neo_dimension]` `魂·异界 - 彼方次元` 100000734 100000735 100000736 100000737 100000738 100000739\n[/dungeon]\n"
                 +"\n[server]\n116\n1 `魂·异界 - 彼方次元` 79 `[neo_dimension]` 0 0 0 0 0 0 0 0 0 0 0 `Lv.100~100`\n[/server]\n";
         }
+        if (!Regex.IsMatch(text,@"\[server\]\s*10\s*\r?\n",RegexOptions.IgnoreCase))
+            text=text.TrimEnd()+"\n\n"+SeasonChannelsBlock+"\n";
         ScriptText = BuildScriptText(text);
 		List<ChanDef> list = new List<ChanDef>();
 		foreach (Match item in Regex.Matches(text, "\\[server\\](.*?)\\[/server\\]", RegexOptions.IgnoreCase | RegexOptions.Singleline))
@@ -134,6 +149,9 @@ public sealed class ChannelTable
 		{
 			list2.Add(new ChanEndpoint(item5, Assign(item5)));
 		}
+        // Keep all existing ports stable, including guide and special channels.
+        foreach(var season in source.Where(d=>d.Group==10 && d.Type==23))
+            list2.Add(new ChanEndpoint(season,Assign(season)));
 		var freeDuel = source.SingleOrDefault(d => d.Group == FreeDuelGroup && d.Id == FreeDuelId && d.Type == FreeDuelType);
 		if (freeDuel != null)
 		{

@@ -209,6 +209,12 @@ public sealed partial class CharStore
     //   modes 0/6: weekly flip reward, cap 2.
     public CharRow RecordOculusReward(CharRow expected, ushort mode, DateTimeOffset now, out bool granted)
     {
+        var plan = PlanOculusReward(expected, mode, now, out granted);
+        return granted ? CommitCharacterState(expected, plan.StateJson) : plan;
+    }
+
+    private CharRow PlanOculusReward(CharRow expected, ushort mode, DateTimeOffset now, out bool granted)
+    {
         granted = false;
         if (expected == null) return null;
         if (UnlimitedEntries) { granted = true; return expected; }
@@ -226,7 +232,7 @@ public sealed partial class CharStore
             root["oculus_reward_weekly"] = counts.OculusRewardWeekly + 1;
         }
         granted = true;
-        return CommitCharacterState(expected, root.ToJsonString());
+        return expected with { StateJson = root.ToJsonString() };
     }
 
     // Exile final-map settlement boss-reward quota (cap 2/week). Consumed at

@@ -42,9 +42,26 @@ internal sealed class AdventureCampaign
     }
 }
 
-// Only completed stages belong to the account. A result without its original session is invalid.
+// Completed stages belong to the account. An active run needs the issuing
+// session or its single, authenticated handoff. Blade daily never leaves it.
 internal sealed record AdventureRun(string Account,int Actor,int Region,int Dungeon,int Difficulty,long Started)
 {
+    internal byte[] TeamRequest {get;init;}=[];
+    internal int GameDay {get;init;}
+    internal int Normal {get;init;}
+    internal int Hard {get;init;}
+    internal static bool Overlap(byte[] request,byte[] dispatch)
+    {
+        if(request.Length!=68 || dispatch.Length!=96)return true;
+        for(int i=20;i<68;i+=12)
+        {
+            int hire=ToInt32(request,i),character=ToInt32(request,i+8);
+            if(hire==0 && character==0)continue;
+            for(int j=0;j<96;j+=12)
+                if(ToInt32(dispatch,j)==hire && ToInt32(dispatch,j+8)==character)return true;
+        }
+        return false;
+    }
     internal static bool Team(byte[] body,AdventureLedger data,HashSet<int> owned)
     {
         if(body.Length!=68)return false;
@@ -86,7 +103,12 @@ public sealed partial class CharStore
         var owned=ListCharacters(actor.AccountId).Where(c=>c.AccountId==actor.AccountId && ConquestBook.CanList(c))
             .Select(c=>c.Id).ToHashSet();
         if(!AdventureRun.Team(request,data,owned))return null;
-        return new(actor.AccountId,actor.Id,region,dungeon,difficulty,Environment.TickCount64);
+        if(!allowBladeDaily && data.Conquest.Trips.Values.Any(t=>AdventureRun.Overlap(request,t.Members)))return null;
+        return new(actor.AccountId,actor.Id,region,dungeon,difficulty,Environment.TickCount64)
+        {
+            TeamRequest=request.ToArray(),GameDay=AdventureLedger.Day(DateTimeOffset.UtcNow),
+            Normal=data.Campaign.Normal,Hard=data.Campaign.Hard
+        };
     }
 
     internal (AdventureLedger Ledger,int Award,bool First) FinishAdventure(CharRow actor,AdventureRun run,int outcome)

@@ -158,6 +158,18 @@ internal static class Festival
         if(amount<1)return;
         Bump(st,"fest/challenge/"+key,amount);
     }
+    internal static int ClaimAllExplore(CharStore.SeasonState st)
+    {
+        // Settle already completed challenges first, then freshly unlocked
+        // level rewards. Paid counters and ready flags make repeats harmless.
+        int earned=0;
+        for(int i=11;i<Goals.Length;i++)
+            while(ClaimChallenge(st,i))earned++;
+        int level=Level(st.Counts.GetValueOrDefault("fest/xp"));
+        for(int i=1;i<=level;i++)
+            if(ClaimExploreLevel(st,i))earned++;
+        return earned;
+    }
     internal static bool ClaimChallenge(CharStore.SeasonState st,int i)
     {
         if(i<11 || i>=Goals.Length)return false;

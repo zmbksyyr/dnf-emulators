@@ -13,6 +13,7 @@ public sealed partial class GameServer
         public uint Commodity;
         public CashShopCatalog.Offer Offer;
         public bool IsAvatar;
+        public bool Voucher;
         public int Period;
         public int Ability;
         public long CouponTemplate;
@@ -141,7 +142,7 @@ public sealed partial class GameServer
             }
             else if (CashShopCatalog.TryGetAvatar(commodity, out CashShopCatalog.AvatarOffer avatar) && (object)avatar != null)
             {
-                if (ability == 255 || period < 1 || period > 3 || avatar.Period != period)
+                if ((ability == 255 && avatarFlag==0) || period < 1 || period > 3 || avatar.Period != period)
                 {
                     _log.Write($"DIAG buy-cerashop64-avatar-period id={s.Selected?.Id} commodity={commodity} rowPeriod={avatar.Period} reqPeriod={period} ability={ability} -> Rejected(20)");
                     await SendAsync(stream, s, 1, 64, Packets.CashShopRejected(20, commodity), "buy-cerashop64-rejected-avatar-period");
@@ -155,6 +156,11 @@ public sealed partial class GameServer
             {
                 await RejectAsync(20, commodity, "unknown", "unknown");
                 return;
+            }
+            if(avatarFlag==1 && (!isAvatar || couponTemplate!=0 || couponSlot!=0 || s.Phase!="Town" ||
+                !CurrentPlayer(s) || s.Selected==null || EpicReplay(s,64,s.EpicSequence)))
+            {
+                await RejectAsync(20,commodity,"voucher","invalid-voucher");return;
             }
             if(commodity==SummerNative.Product){
                 if(lineCount!=1||avatarFlag!=0||couponTemplate!=0||body[3]!=0||
@@ -182,7 +188,7 @@ public sealed partial class GameServer
                 await SendAsync(stream, s, 0, 53, Wallet53(s,ceraBefore), "buy-cerashop64-noti53");
                 return;
             }
-            lines.Add(new CashCartLine { Commodity = commodity, Offer = offer, IsAvatar = isAvatar, Period = period, Ability = ability, CouponTemplate = couponTemplate, CouponSlot = couponSlot });
+            lines.Add(new CashCartLine { Commodity = commodity, Offer = offer, IsAvatar = isAvatar, Voucher = avatarFlag==1, Period = period, Ability = ability, CouponTemplate = couponTemplate, CouponSlot = couponSlot });
         }
 
         // 请求头优惠券标记必须与行内优惠券一致；同一槽位可被多行共用，但模板必须一致且数量足够。
@@ -210,6 +216,16 @@ public sealed partial class GameServer
         {
             await RejectAsync(20, firstCommodity, "coupon-flag", "coupon-flag");
             return;
+        }
+        // Explicit coupons use the header flag. Voucher lines reserve their own items
+        // in the same transaction, so failed or mixed baskets cannot spend them twice.
+        foreach(var line in lines.Where(l=>l.Voucher))
+        {
+            if(!CharStore.ReserveAvatarVoucher(s.Selected,line.Commodity,line.Offer.Item,line.Period,line.Ability,couponUses))
+            {
+                await RejectAsync(20,line.Commodity,"voucher","no-matching-voucher");return;
+            }
+            line.Offer=line.Offer with{Cera=0};
         }
         if (couponUses.Count > 0)
         {
@@ -314,6 +330,13 @@ public sealed partial class GameServer
         }
 
         int goldCost = lines.Sum(line => line.Offer.Gold);
+        bool privilege=lines.Any(l=>l.Offer.Item==490708180);
+        long food=lines.Where(l=>l.Offer.Item==24).Sum(l=>l.Offer.Count);
+        long relics=lines.Where(l=>l.Offer.Item==490711012).Sum(l=>l.Offer.Count);
+        if(privilege && (s.Phase!="Town" || !Activities.Active(2484) || lines.Where(l=>l.Offer.Item==490708180).Sum(l=>l.Offer.Count)!=1))
+        {
+            await RejectAsync(20,firstCommodity,"privilege","inactive-or-duplicate");return;
+        }
         int kingPacks = lines.Count(line => line.Commodity == 105773);
         if (kingPacks > 1 || (goldCost > 0 && (s.Selected == null || CharStore.GetGold(s.Selected) < goldCost)))
         {
@@ -412,9 +435,12 @@ public sealed partial class GameServer
             foreach(var line in lines)
             {
                 long item=line.Offer.Item, count=line.Offer.Count;
+                if(item is 490708180 or 24)continue;
                 if(line.IsAvatar)
                 {
-                    int idx=avatars.FindIndex(x=>x.ItemId==item && x.Period==line.Period && x.Ability==line.Ability);
+                    // A timed voucher starts a fresh validity period, even for an owned design.
+                    int idx=avatars.FindIndex(x=>x.ItemId==item && x.Period==line.Period && x.Ability==line.Ability
+                        && (!line.Voucher || line.Period==3 || x.PurchasedAt==now));
                     int slot=idx>=0?avatars[idx].Slot:CharStore.FirstFreeSlot(avatars.Select(x=>x.Slot).ToHashSet(),0,CharStore.GetAvatarCapacity(s.Selected)-1);
                     if(slot<0 || (idx>=0 && avatars[idx].Count>=int.MaxValue)){await RejectAsync(20,line.Commodity,"full","avatar");return;}
                     long purchased=idx>=0?avatars[idx].PurchasedAt:now;
@@ -463,9 +489,10 @@ public sealed partial class GameServer
             if(packs.Length>0 && (premiums.Count>0 || kingPacks!=0 || packs.Any(code=>!PackAllowed(code))))
             { await RejectAsync(20,firstCommodity,"festival","festival-unavailable-or-mixed-contract"); return; }
             var bonuses=new List<(int Slot,long Item,long Count)>();
-            var cartResult=_store.CommitCart(s.Selected,inv,avatars,(int)total,premiums,goldCost,kingPacks==1,lines.Sum(l=>MileageShop.Earn(l.Commodity,l.Offer.Cera)),firstCommodity==102401,packs,bonuses);
+            var cartResult=_store.CommitCart(s.Selected,inv,avatars,(int)total,premiums,goldCost,kingPacks==1,lines.Where(l=>!l.Voucher).Sum(l=>MileageShop.Earn(l.Commodity,l.Offer.Cera)),firstCommodity==102401,packs,bonuses,privilege,food,relics,lines.All(l=>l.Voucher));
             var saved=cartResult.Row;
             if(saved==null){await RejectAsync(20,firstCommodity,"changed","cart");return;}
+            if(lines.Any(l=>l.Voucher))RememberEpic(s,64,s.EpicSequence);
             springMilestones=cartResult.Spring2022Milestones;
             foreach(var group in bonuses.GroupBy(x=>x.Slot))
             {
@@ -550,6 +577,8 @@ public sealed partial class GameServer
             _log.Write($"DIAG cart-gold char={s.Selected.Id} cost={goldCost} balance={balance}");
             await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)balance),"cart-gold14");
         }
+        if(privilege)await PublishPrivilegeAsync(stream,s);
+        if(food>0)await SendPetsAsync(stream,s);
         if(total>0)await SendMileageAsync(stream,s);
         if (premiumChanged) await SendPremiumContractsAsync(stream, s);
         await SendAsync(stream, s, 0, 53, Wallet53(s,newCera), "buy-cerashop64-noti53");

@@ -53,8 +53,8 @@ public sealed partial class GameServer {
     return true;
    }
    case 663: {
-    if (s.Phase != "Dungeon" || body.Length < 12) { await SendAsync(stream, s, 1, op, Packets.Fail(20), "ozma-symbol-outside663"); return true; }
-    s.Ozma.Symbols[BitConverter.ToUInt32(body, 4)] = body[8];
+    if (s.Ozma==null || s.Phase != "Dungeon" || body.Length < 12) { await SendAsync(stream, s, 1, op, Packets.Fail(20), "ozma-symbol-outside663"); return true; }
+    lock(s.Ozma.Symbols) s.Ozma.Symbols[BitConverter.ToUInt32(body, 4)] = body[8];
     await SendAsync(stream, s, 1, op, Packets.Ack(), "ozma-symbol-ack663");
     _log.Write($"DIAG ozma-symbol id={s.Selected?.Id} key={BitConverter.ToUInt32(body, 4)} value={body[8]}");
     return true;
@@ -98,7 +98,9 @@ public sealed partial class GameServer {
    }
    var run = new OzmaRun((uint)s.Selected.Id, now);
             run.Link.Start(party, _parties);
+            foreach(var member in party)run.ApplyDestructionStage(member.Selected);
    for (int i = 0; i < party.Length; i++) {
+    party[i].OzmaPersonal=null;
     party[i].Ozma = run;
     party[i].OzmaRewards = Array.Empty<(uint, uint)>();
     party[i].SpecialRunKind = 8;

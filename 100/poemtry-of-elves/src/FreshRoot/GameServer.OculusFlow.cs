@@ -8,7 +8,10 @@ public sealed partial class GameServer {
  private bool TryGetRoomMonsterFor(GameSession s,ushort actor,out uint code,out byte level,out byte special){
   foreach(var m in RoomMonstersFor(s))if(m.Item1==actor){code=m.Item2;level=m.Item3;special=m.Item5;return true;}code=0;level=special=0;return false;
  }
- private bool RoomClearedFor(GameSession s){s.KilledByMap.TryGetValue(s.MapId,out var dead);return RoomMonstersFor(s).Where(m=>m.Item5!=1&&!Packets.IsExtendedFriend(s.MapId,m.Item1)
+ private bool RoomClearedFor(GameSession s){
+     s.KilledByMap.TryGetValue(s.MapId,out var dead);
+     if(Packets.BladeClearActors(s.MapId) is {} targets)return dead!=null && targets.All(dead.Contains);
+     return RoomMonstersFor(s).Where(m=>m.Item5!=1&&!Packets.IsExtendedFriend(s.MapId,m.Item1)
      && !(s.SpecialRunKind==11 && s.BlackCrow!=null && m.Item2==BlackCrowRun.Trigger)).All(m=>dead?.Contains(m.Item1)==true);}
  private byte[] StartMapFor(GameSession s,uint map,HashSet<uint>? dead,byte wisdomType=0){if(s.SpecialRunKind==6)s.Oculus?.PrepareRoom(map);if(dead==null)s.KilledByMap.TryGetValue(map,out dead);(ushort,uint,byte,byte,byte,byte)[]? custom=s.MiangRun!=null&&s.MiangRun.RoomMonsters.TryGetValue((uint)s.Room,out var mm)?mm:s.SpecialRunKind==6&&s.Oculus!=null?s.Oculus.Monsters(map):null;if(GuildDungeon.Find(s.DungeonId)!=null&&GuildDungeon.Catalog.Value.Rooms.ContainsKey(map))
     custom=GuildDungeon.Placements(map,s.Selected.Level);

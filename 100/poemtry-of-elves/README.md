@@ -118,3 +118,17 @@ Windows 下双击 `一键编译服务端管理.bat` 或 `一键编译GM.bat`；�
     dotnet src/FreshRoot/bin/Release/net10.0/FreshRoot.dll check-update
 
 可运行 python tools/server_update_checks.py 在临时仓库验证更新、冲突处理及回滚。GM 和拍卖行共用的物品图标生成步骤见 [管理器说明](ServerManager/README.md)。
+
+## V34 联机和活动说明
+
+- 普通频道的城镇模拟角色由服务端根目录的 town-robots.json 控制。修改配置后重启。将 Enabled 设为 false 或保留无配置的安装环境即可关闭。模拟角色不计入在线人数，不参加组队结算。邀请后可在公共城镇跟随，再次邀请取消。
+- 活动刃影交付《新的相遇和开始》后，在普通赛丽亚房间显示赛丽亚。升级阶段无名镇的上方入口通往专属树屋。100 级后从街道上方进入普通房间。普通频道重登与切频道仍可回普通房间。
+- 修炼记和通行证任务经验在领取时入账。客户端活动脚本的生成步骤见 [V34 客户端说明](client/README.md)。
+- 自由决斗场的单人练习房对其他玩家隐藏。职业教学开启时，在副本内交换教学技能会向本人重新发送快捷栏状态。
+
+在仓库根目录运行以下隔离检查。
+
+    dotnet run -c Release --project tools/AwakeningFreeSkillsChecks
+    dotnet run -c Release --project tools/SeasonChecks -- --blade21
+    dotnet run -c Release --project tools/SeasonChecks -- --skill-guide
+    dotnet run -c Release --project tools/MiangEntryChecks -- --funding

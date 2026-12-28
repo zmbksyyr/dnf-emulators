@@ -123,7 +123,13 @@ public sealed partial class CharStore
         }
         Set(0,counters.PreyWeekly,counters.PreyDaily);
         Set(1,counters.CosmoFiendWeekly,counters.CosmoFiendDaily);
+        var hope=HopeSpent(member,now);
+        Set(4,hope.Weekly,hope.Daily);
         Set(7,counters.FiendWeekly,counters.FiendDaily);
+        var report=System.Text.Json.Nodes.JsonNode.Parse(member.StateJson)?[WeeklyReportKey] as System.Text.Json.Nodes.JsonObject;
+        Set(8,report?["week"]?.GetValue<string>()==DungeonCountsWeek(now)?ReadCount(report,"guild"):0,0);
+        for(int i=10;i<=13;i++)
+            Set(i,0,report?["day"]?.GetValue<string>()==DungeonCountsDay(now)?ReadCount(report,$"chester{i}"):0);
         Set(9,counters.OculusWeekly,counters.OculusDaily);
         // Leave untracked columns unavailable instead of reporting zero uses.
         Set(14,0,counters.OculusAbyssRewardDaily);

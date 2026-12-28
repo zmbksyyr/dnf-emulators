@@ -11,6 +11,7 @@ namespace FreshRoot;
 public static class BladeSongDungeons {
  public sealed record Room(uint Id,byte X,byte Y);
  public sealed record Layout(uint Id,uint First,uint Boss,int Stage,int Area,int BasisLevel,int MinLevel,int LimitParty,string Kind,string Name,string SourceFile,Room[] Rooms,bool NoFatigue=false);
+ internal const uint TutorialId=100002457;
  public const long BadgeItemId=490022512; // 刃影徽记 (PVF stackable)
  public static readonly int[] StageBasisLevel={20,35,45,55,65,75,85,95,110,120}; // 阶段1-10, .dgn [basis level]
  public static readonly string[] AreaNames={"格兰之森","诺斯玛尔","地轨中心"}; // Area 0/1/2
@@ -20,7 +21,39 @@ public static class BladeSongDungeons {
  public static Layout Find(uint id)=>Layouts.Value.FirstOrDefault(l=>l.Id==id);
  public static bool IsBladeSongDungeon(uint id)=>Find(id)!=null;
  public static bool IsActivityDungeon(uint id)=>Find(id)?.Kind=="activity";
- public static bool IsBossRoom(uint dungeonId,uint mapId)=>Find(dungeonId)?.Boss==mapId;
+ // V34 Thunderland specifies both maps in [clear map] and marks the
+ // second destination with a boss icon. Only the current run's kills count.
+ // Cinematics 13768 and 13765 explicitly DESTROY the quest dummy at
+ // placement 0 and 3 respectively. The other prison actors are scene extras.
+ internal static bool IsEndingLayer(uint dungeon,uint map)=>
+     (dungeon,map) is (100002465,100003215) or (100002469,100003216);
+ internal static bool EndingComplete(GameSession s)
+ {
+     if(!IsEndingLayer(s.DungeonId,s.MapId) || !s.LoadedStoryRooms.Contains(FatigueRoom(s.MapId)) ||
+         !s.KilledByMap.TryGetValue(s.MapId,out var dead))return false;
+     var actors=Packets.BaseRoomMonsters(s.MapId);
+     int index=s.MapId==100003215 ? 0 : 3;
+     return actors.Length>index && actors[index].Item2==70216 && dead.Contains(actors[index].Item1);
+ }
+ public static bool IsBossRoom(uint dungeonId,uint mapId)=>IsEndingLayer(dungeonId,mapId) || Find(dungeonId)?.Boss==mapId ||
+     dungeonId is >=400001411 and <=400001420 && mapId==100002551;
+ internal static bool ClearTarget(GameSession s)
+ {
+     if(!IsBossRoom(s.DungeonId,s.MapId))return false;
+     if(s.DungeonId is <400001411 or >400001420)return true;
+     uint other=s.MapId==100002548 ? 100002551u : 100002548u;
+     int count=Packets.RoomMonsterCount(other);
+     return count>0 && s.KilledByMap.TryGetValue(other,out var dead) && Packets.ClearedEnemyCount(other,dead)>=count;
+ }
+ // [map specification] layered rooms share the same minimap position and
+ // fatigue charge but have different native monster lists and kill histories.
+ internal static readonly (uint Dungeon,uint Main,uint Layer,byte X,byte Y)[] Layers=[
+     (100002463,100003181,100003177,0,0),(100002463,100003182,100003179,2,0),
+     (100002465,100003192,100003215,2,2),(100002469,100003214,100003216,3,0)];
+ internal static uint FatigueRoom(uint map)=>map switch
+ {
+     100003177=>100003181,100003179=>100003182,100003215=>100003192,100003216=>100003214,_=>map
+ };
  public static int BasisLevel(uint id)=>Find(id)?.BasisLevel??0;
  // 官方规则: 专属地下城每房间消耗 1 疲劳. 剧情图 tutorial.dgn 有
  // [no fatigue] 原文 -> 0; 其余剧情图 etc/.dgn 没查到疲劳字段, 暂同活动图
@@ -65,7 +98,69 @@ public static partial class Packets {
  private sealed record BladeRoom(uint Id,byte X,byte Y,long[][] Monsters);
  // 仿 SpecialDungeons.LoadSpecialDungeonRooms: 房间灌入 StartMapRooms.
  // 由 SpecialDungeons.cs 的 LoadSpecialDungeonRooms 末尾调用.
- private static void LoadBladeSongRooms(){using var f=PvfAssetCache.Open("FreshRoot.blade-dungeon-rooms.json");foreach(var r in JsonSerializer.Deserialize<BladeRoom[]>(f)!)StartMapRooms[r.Id]=(r.X,r.Y,r.Monsters.Select(m=>((ushort)m[0],(uint)m[1],(byte)m[2],(byte)m[3],(byte)m[4],(byte)m[5])).ToArray());}
+ private static readonly HashSet<uint> BladeSceneMaps=new();
+ // Built after assigning the run-wide actor numbers. Never remove a placement
+ // from StartMap: cinematics address the original zero-based placement index.
+ private static readonly Dictionary<uint,uint[]> BladeTargets=new();
+ internal static IReadOnlyList<uint>? BladeClearActors(uint map) => BladeTargets.GetValueOrDefault(map);
+ internal static bool BladeAllyMap(uint map)=>map is 400003111 or 400003113 or 400003128 or 400003132;
+ private static void RegisterBladeCast(uint map,(ushort Actor,uint Code,byte Level,byte Rank,byte Type,byte Index)[] actors)
+ {
+    // In all ten stages of Blood Butterfly and Astray Thief only the final
+    // placement has [monster team] 0. All preceding placements have team 100.
+    int[] excluded=map switch{
+        400003111 when actors.Length==8 && actors[7].Code==407001604 => [7],
+        400003113 when actors.Length==7 && actors[6].Code==407001606 => [6],
+        400003128 when actors.Length==9 && actors[8].Code==407002159 => [8],
+        400003132 when actors.Length==9 && actors[8].Code==407002164 => [8],
+        // 12459: scene 13757 hides Judy. The boss and six guards still count.
+        100003197 when actors.Length==8 && actors[0].Code==109012899 && actors[7].Code==109012897 => [7],
+        // Prison intro 13764 removes both actors without rewards. Ending 13765
+        // destroys only the dummy. The three other actors are team 0.
+        100003211 when actors.Length==2 && actors[0].Code==109012902 && actors[1].Code==109013013 => [0,1],
+        100003216 when actors.Length==4 && actors[3].Code==70216 => [0,1,2],
+        _ => []
+    };
+    if(excluded.Length==0)return;
+    foreach(int i in excluded)StoryExtras.Add((map,actors[i].Actor));
+    BladeTargets.Add(map,actors.Where((_,i)=>!excluded.Contains(i)).Select(m=>(uint)m.Actor).ToArray());
+ }
+ private static void LoadBladeSongRooms()
+ {
+    using var f=PvfAssetCache.Open("FreshRoot.blade-dungeon-rooms.json");
+    foreach(var r in JsonSerializer.Deserialize<BladeRoom[]>(f)!)
+        StartMapRooms[r.Id]=(r.X,r.Y,r.Monsters.Select(m=>((ushort)m[0],(uint)m[1],(byte)m[2],(byte)m[3],(byte)m[4],(byte)m[5])).ToArray());
+
+    // Actor IDs must remain unique across all rooms and cinematics of one run.
+    // Ten activity stages share one physical layout. Reuse their assignment.
+    // TutorialCatalog supplies its own actors plus per-actor team and enemy sets.
+    foreach(var layout in BladeSongDungeons.Layouts.Value)
+    {
+        if(layout.Id==BladeSongDungeons.TutorialId)continue;
+        int next=402;
+        foreach(var room in layout.Rooms.OrderBy(r=>r.Id==layout.First?0:1))
+        {
+            Assign(room.Id);
+            foreach(var layer in BladeSongDungeons.Layers)
+                if(layer.Dungeon==layout.Id && layer.Main==room.Id)Assign(layer.Layer);
+        }
+        void Assign(uint map)
+        {
+            if(!TryGetRoom(map,out var data))return;
+            var actors=data.Monsters;
+            if(BladeSceneMaps.Add(map))
+            {
+                actors=actors.ToArray();
+                for(int i=0;i<actors.Length;i++)actors[i].Actor=checked((ushort)(next+i));
+                StartMapRooms[map]=(data.X,data.Y,actors);
+                RegisterBladeCast(map,actors);
+            }
+            else if(actors.Length>0 && actors[0].Actor!=next)
+                throw new System.IO.InvalidDataException($"Incompatible Blade layout {layout.Id}, map {map}");
+            next+=actors.Length;
+        }
+    }
+ }
  // 刃影击杀经验: monsterexp.tbl[basis] x etc 修正 (不叠通用 LevelPenalty,
  // etc 修正表已含等级差). difficultyIndex 0=普通, 与 MonsterKillExp 同口径.
  public static uint BladeKillExp(int basisLevel,int charLevel,int difficultyIndex){

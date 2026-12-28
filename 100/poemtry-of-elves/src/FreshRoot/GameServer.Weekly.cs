@@ -129,7 +129,8 @@ public sealed partial class GameServer
                 string title=node["title"].GetValue<string>();
                 int item=node["item"].GetValue<int>();
                 long gold=node["gold"].GetValue<long>();
-                if(!QueueThirdMail(state,row,key,title,title,item>0?[(item,1)]:[],gold))break;
+                long count=node["count"]?.GetValue<long>()??1;
+                if(!QueueThirdMail(state,row,key,title,title,item>0?[(item,count)]:[],gold))break;
                 pending.Remove(key);
                 delivered=true;
             }
@@ -177,6 +178,10 @@ public sealed partial class GameServer
 
     private async Task WeeklyProgressAsync(Stream stream,GameSession s,WeeklyEvent action,string raid=null)
     {
+        if(action==WeeklyEvent.Clear && CurrentPlayer(s) && _store.RecordWeeklyDungeon(s,DateTimeOffset.UtcNow) is {} updated)
+            ApplyTicketRow(s,updated);
+        if(action is WeeklyEvent.Login or WeeklyEvent.Clear)
+            await AttendanceProgressAsync(stream,s,action==WeeklyEvent.Clear);
         if(!CurrentPlayer(s) || !Activities.Active(2615)){s.WeeklyView=null;return;}
         long revision=Activities.Read().Revision;
         if(_store.RecordWeek(s,action,DateTimeOffset.UtcNow,out var saved,raid) is not {} book)return;

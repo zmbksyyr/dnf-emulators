@@ -15,6 +15,27 @@ public sealed partial class CharStore {
   490709243,490709286,490709331,490709378,490709467,490709597,490709986,490709994,490710281,
   490710377,490710435,490710654,490710940
  };
+ // V34 [material] only. Unopened boxes are never entry currency.
+ private static readonly HashSet<long> WisdomConsumablePasses=new(){
+  10314853,490014431,490014522,490014642,490015848,490016453,490016544,490016603,490016678,490016935,
+  490016970,490017093,490017222,490017349,490017885,490017962,490018095,490018489,490018510,490018558,
+  490018698,490019148,490019197,490019307,490019368,490019666,490019801,490019840,490019857,490019904,
+  490019921,490020024,490020083,490020096,490020205,490020261,490020321,490020337,490020350,490020365,
+  490020391,490020414,490020550,490020674,490020705,490020789,490021146,490021178,490021215,490021262,
+  490021340,490021654,490021679,490021731,490021753,490021937,490025470,490705589,490705593,490705656,
+  490705715,490705914,490706268,490706296,490706443,490706569,490706622,490706737,490706774,490706878,
+  490706882,490707077,490707116,490707174,490707238,490707385,490707457,490707731,490707896,490707915,
+  490707971,490708125,490708223,490708257,490708755,490708795,490708824,490710428,490710595,
+ };
+ private static (int Slot,long ItemId,long Count) GuidePass(List<(int Slot,long ItemId,long Count)> inv,bool wisdom)
+ {
+  return inv.Where(i=>i.Count>0 && (wisdom
+      ? i.ItemId==490022683 || WisdomConsumablePasses.Contains(i.ItemId)
+      : IsWatcherPass(i.ItemId)))
+   .OrderByDescending(i=>i.ItemId==490022683 || IsWatcherReusablePass(i.ItemId))
+   .ThenBy(i=>i.Slot).FirstOrDefault();
+ }
+ internal static bool HasWisdomPass(CharRow row)=>GuidePass(GetInventory(row),true).ItemId!=0;
  public static bool IsWatcherPass(long itemId)=>WatcherReusablePasses.Contains(itemId)||WatcherConsumablePasses.Contains(itemId);
  public static bool IsWatcherReusablePass(long itemId)=>WatcherReusablePasses.Contains(itemId);
  public sealed record WatcherEntrySpend(CharRow Row,string Source,long ItemId,long Count,bool Reusable);
@@ -30,7 +51,7 @@ public sealed partial class CharStore {
   if(fatigue<WatcherMinimumFatigue)return null;
   var inv=GetInventory(expected);
   string source;long usedItem,usedCount;bool reusable=false;
-  var pass=inv.Where(i=>IsWatcherPass(i.ItemId)&&i.Count>0).OrderBy(i=>i.Slot).FirstOrDefault();
+  var pass=GuidePass(inv,false);
   if(pass.ItemId!=0){
    if(WatcherReusablePasses.Contains(pass.ItemId)){source="pass-reusable";usedItem=pass.ItemId;usedCount=0;reusable=true;}
    else{

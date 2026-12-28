@@ -65,6 +65,31 @@ button:disabled{cursor:default}
 #regmsg{height:35px;font-size:12px;color:#ead3a0;line-height:16px}
 #info div{margin:30px 32px 0;min-height:95px;color:#e3dcf5;line-height:24px;white-space:pre-line}
 #info h2{width:205px}
+#plugins{box-sizing:border-box;width:516px;height:530px;padding:0 23px 18px;background:radial-gradient(ellipse at top,#312044 0%,#151128 46%,#0e0b1c 100%);border:1px solid #b59a76;border-radius:5px;box-shadow:inset 0 0 0 3px #130e21,inset 0 0 0 4px #5c4867,0 12px 42px #02010bca;transform:scale(var(--pluginZoom,1));overflow:visible}
+#plugins::backdrop{background:rgba(5,3,16,.72)}
+#plugins h2{display:flex;align-items:center;justify-content:center;gap:14px;width:auto;background:none;color:#ffe8bb;font-size:19px;letter-spacing:2px;line-height:34px;margin:14px 0 5px}
+#plugins h2:before,#plugins h2:after{content:"";width:75px;height:1px;background:linear-gradient(90deg,transparent,#bf995e)}
+#plugins h2:after{transform:rotate(180deg)}
+#plugins p{margin:0}
+#pluginGuide{padding:10px 8px;color:#ded6ff;background:#100d20a8;border:1px solid #504464;border-radius:3px;font-size:13px;line-height:20px}
+#pluginGuide b{font-weight:normal;color:#ffe1a1}
+#pluginList{margin-top:5px;min-height:330px}
+.plugrow{display:flex;align-items:center;justify-content:space-between;position:relative;text-align:left;width:100%;box-sizing:border-box;padding:6px 10px;height:55px;color:#f1eafa;border-bottom:1px solid #3b304b;cursor:pointer}
+.plugrow:hover{background:#8e73bc14}.plugrow:has(input:focus-visible){outline:1px solid #bea5df;outline-offset:-2px}
+.plugrow strong{display:block;font-size:15px;font-weight:500;line-height:23px}
+.plugrow small{display:block;font-size:12px;color:#b7adc9;line-height:18px}
+.plugrow:has(:disabled){cursor:default;opacity:.65}
+.plugrow input{position:absolute;opacity:0;right:8px;width:72px;height:35px;margin:0;cursor:inherit}
+.plugrow i{display:flex;align-items:center;gap:7px;font:13px "Microsoft YaHei";color:#c2b9d1}
+.plugrow i:before{content:'关'}
+.plugrow i:after{content:'';height:18px;width:36px;border:1px solid #807595;border-radius:14px;background:radial-gradient(circle at 9px 9px,#c3bdd1 6px,transparent 7px),#171426;box-shadow:inset 0 2px 5px #06051466}
+.plugrow :checked+i{color:#ffda8a}
+.plugrow :checked+i:before{content:'开'}
+.plugrow :checked+i:after{background:radial-gradient(circle at 27px 9px,#fff4c8 6px,transparent 7px),linear-gradient(#d69b38,#955417);border-color:#fcd076}
+#plugins #pluginMsg{color:#c6bad8;font-size:12px;line-height:20px;min-height:20px;margin:9px 0}
+#plugins #pluginMsg.bad{color:#ffb49f}
+#plugins .btn{margin:0 7px}#plugins .btn:focus-visible{outline:1px solid #d7b46f;outline-offset:2px;border-radius:4px}
+#pluginSave{color:#ffe5a8;font-weight:bold}#plugins .btn:disabled{opacity:.55;background-position:0 0}
 </style><main><section aria-label="活动轮播">
 <article><img src="slides/0.png" alt="希曼·斯特拉应援"></article>
 <article><img class=summer src="slides/127.png" alt="2021 仲夏日 · 唤醒夏天音乐盛会"></article>
@@ -93,11 +118,18 @@ button:disabled{cursor:default}
 <label>确认密码<input type=password id="repeat" required maxlength="64" autocomplete="new-password"></label>
 <div id="regmsg" role="status"></div><button class="btn" id="create">注册</button><button class="btn" id="back" type=button>取消</button></form></dialog>
 <dialog id="info"><h2></h2><div></div><button class="btn" onclick="this.parentElement.close()">知道了</button></dialog>
+<dialog id="plugins" aria-labelledby="pluginTitle" aria-describedby="pluginGuide">
+<h2 id="pluginTitle">自助服务 · 插件设置</h2>
+<p id="pluginGuide">游戏内按 Esc → 游戏设置 → 快捷键设置，勾选<b>「普通攻击连发」</b></p>
+<div id="pluginList"></div>
+<p id="pluginMsg" role="status" aria-live="polite"></p>
+<button class="btn" type="button" id="pluginSave" disabled>保存设置</button><button class="btn" type="button" id="pluginCancel">取消</button>
+</dialog>
 <script>
 const stage=document.querySelector('main'),box=document.querySelector('section'),slides=[...document.querySelectorAll('article')],dots=[...document.querySelectorAll('nav button')];
 function resize(){let k=stage.getBoundingClientRect().width/1200;box.style.cssText='left:'+250*k+'px;top:'+130*k+'px;transform:scale('+k+')'}
 let selectedHost='';const el=id=>document.getElementById(id),dlg=document.querySelector('dialog'),ip=el('ip');
-function fit(){resize();let z=stage.getBoundingClientRect().width/1200;el('layer').style.transform='scale('+z+')';document.documentElement.style.setProperty('--zoom',Math.min(1,innerWidth/414,innerHeight/260))}
+function fit(){resize();document.documentElement.style.setProperty('--pluginZoom',Math.min(1,innerWidth/528,innerHeight/542));let z=stage.getBoundingClientRect().width/1200;el('layer').style.transform='scale('+z+')';document.documentElement.style.setProperty('--zoom',Math.min(1,innerWidth/414,innerHeight/260))}
 fit();window.onresize=fit;
 const notices=[
 ['本服活动 · 希曼与仲夏音乐盛会',['活动','希曼·斯特拉的音乐奇旅'],['礼包','仲夏晴天派对礼包'],['新春','虎虎新春集图章'],['活动','机智的畅玩探索']],
@@ -124,11 +156,66 @@ dots.forEach((b,i)=>b.onclick=()=>{show(i);start()});
 box.onmouseenter=()=>{hover=true;start()};box.onmouseleave=()=>{hover=false;start()};
 document.onvisibilitychange=start;show(Number(location.hash.slice(1))%3||0,true);start();
 const reg=el('reg'),info=el('info'),post=(action,data={})=>window.chrome.webview.postMessage({action,...data});
+const plugins=el('plugins'),pluginList=el('pluginList'),pluginSave=el('pluginSave'),pluginCancel=el('pluginCancel');
+const pluginNames=[
+ ['AutoFire','外置连发','建议关闭。关闭后停用外置连发、鼠标连点和组合键。'],
+ ['DpsMeter','DPS 统计','战斗中显示伤害统计面板。'],
+ ['CombatPower','战斗力','显示个人战斗力和排行面板。'],
+ ['EquipmentSwap','装备切换','启用快捷换装功能。'],
+ ['PreventMinimize','防止最小化','减少其他窗口操作导致的游戏最小化。'],
+ ['MultiInstance','多开兼容','仅控制多开插件。本登录器仍限制重复启动。']
+];
+let pluginState={},pluginPending=false;
+function pluginNote(text,warn=false){
+ el('pluginMsg').textContent=text;el('pluginMsg').classList.toggle('bad',warn);
+}
+function pluginChanges(){
+ const edits={};
+ for(const [name] of pluginNames){
+  const control=el('opt'+name),state=pluginState[name];
+  if(control&&state?.revision&&control.checked!==state.enabled)edits[name]={enabled:control.checked,revision:state.revision};
+ }
+ return edits;
+}
+function updatePlugins(){
+ const edits=pluginChanges();
+ pluginSave.disabled=pluginPending||!Object.keys(edits).length;
+ if(el('optAutoFire')?.checked)pluginNote('外置连发可能导致启动闪退。打开后请勿同时启用游戏内置连发。',true);
+ else pluginNote('保存后下次启动游戏生效，不影响其他按键设置。');
+}
+function showPlugins(){
+ if(busy||plugins.open)return;
+ pluginState={};pluginList.replaceChildren();pluginSave.disabled=true;pluginCancel.disabled=false;
+ pluginNote('正在读取插件设置…');plugins.showModal();start();post('plugins');
+}
+function fillPlugins(data){
+ pluginState=data;pluginList.replaceChildren();
+ for(const [name,title,description] of pluginNames){
+  const state=data[name],row=document.createElement('label'),caption=document.createElement('span');
+  row.className='plugrow';
+  const strong=document.createElement('strong'),sub=document.createElement('small');
+  strong.textContent=title;sub.textContent=state?.error||description;caption.append(strong,sub);
+  const input=document.createElement('input');input.type='checkbox';input.id='opt'+name;input.setAttribute('role','switch');input.setAttribute('aria-label',title);
+  input.checked=state?.enabled===true;input.disabled=!state?.revision;input.onchange=updatePlugins;
+  const toggle=document.createElement('i');toggle.setAttribute('aria-hidden','true');
+  row.append(caption,input,toggle);pluginList.append(row);
+ }
+ updatePlugins();
+}
+plugins.oncancel=e=>{if(pluginPending)e.preventDefault()};
+plugins.onclose=start;
+pluginCancel.onclick=()=>{if(!pluginPending)plugins.close()};
+pluginSave.onclick=()=>{
+ const edits=pluginChanges();if(pluginPending||!Object.keys(edits).length)return;
+ pluginPending=true;pluginSave.disabled=pluginCancel.disabled=true;
+ for(const item of pluginList.querySelectorAll('input'))item.disabled=true;
+ pluginNote('正在保存…');post('savePlugins',{edits});
+};
 function statusText(text,bad=false){
  const target=reg.open?el('regmsg'):dlg.open?el('msg'):el('status');target.textContent=text;target.classList.toggle('bad',bad);
 }
 let busy=false;
-function lock(value){busy=value;for(let id of ['user','pwd','join','play','change','create','back','newuser','newpass','repeat','remember'])el(id).disabled=value}
+function lock(value){busy=value;document.querySelector('[aria-label="自助服务"]').disabled=value;for(let id of ['user','pwd','join','play','change','create','back','newuser','newpass','repeat','remember'])el(id).disabled=value}
 function tip(title,body){info.querySelector('h2').textContent=title;info.querySelector('div').textContent=body;info.showModal();start()}
 info.onclose=start;
 function openReg(){
@@ -157,12 +244,20 @@ document.querySelectorAll('.drag,.sideDrag').forEach(x=>x.onmousedown=e=>{if(!e.
 const links=['官方网站','视频中心','活动中心','游戏充值','官方论坛','资料站','活动赛事','账号安全','玩家社区','自助服务','联系客服'];
 links.forEach((name,i)=>hot(i<5?250+129*i:248+(i-5)*109,i<5?16:592,i<5?126:103,i<5?40:31,name,()=>{
  if(i===2||i===6){tabs[i===2?2:3].click();return}
- if(i===7||i===9){el('help').click();return}
+ if(i===9){showPlugins();return}
+ if(i===7){el('help').click();return}
  if(i===5){tabs[1].click();return}
  tip(name,'本服暂未配置此入口。')
 }));
 hot(601,496,289,85,'今日活动',()=>tabs[2].click());
 window.chrome.webview.addEventListener('message',({data:{action,text,account}})=>{
+ if(action==='pluginList'){if(plugins.open)fillPlugins(JSON.parse(text));return}
+ if(action==='pluginsSaved'||action==='pluginError'){
+  pluginPending=false;pluginCancel.disabled=false;
+  if(action==='pluginsSaved'){plugins.close();statusText(text);return}
+  if(plugins.open){pluginSave.disabled=true;pluginNote(text,true)}else statusText(text,true);
+  return
+ }
  if(action==='init'||action==='saved'){
  selectedHost=text;
  if(action==='init'){el('user').value=account;el('remember').checked=!!account;el(account?'pwd':'user').focus()}

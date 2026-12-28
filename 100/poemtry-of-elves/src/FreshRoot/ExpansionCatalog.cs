@@ -80,8 +80,20 @@ public static partial class ExpansionCatalog
     public const uint CashSkillTreeCommodity = 100494;
     public const long CashSkillTreeItem = 821;
 
+    // Fixed V34 boosters. The enclosed templates have no right-click action.
+    private static readonly long[] GoldCargo = [
+        490705126,490705694,490706542,490707054,10319251,490707736,
+        490708959,490709105,490709308,490709473,490709996,490710287,
+        490710264,490710631,490710731,
+    ];
+    private static readonly long[] FancyGoldCargo = [490709682,490710393];
+
     static ExpansionCatalog()
     {
+        Known[68] = new(ExpansionKind.Cargo, false, 4, 16);
+        Known[490709687] = new(ExpansionKind.Cargo, false, 6, 16);
+        foreach(long item in GoldCargo) Known[item] = new(ExpansionKind.Cargo, true, 4, 16);
+        foreach(long item in FancyGoldCargo) Known[item] = new(ExpansionKind.Cargo, true, 6, 16);
         for (int i = 0; i < 45; i++)
         {
             long item = i < 15 ? 2683901 + i : (i < 20 ? 490701718 + (i - 15) : 490702640 + (i - 20));
@@ -99,7 +111,8 @@ public static partial class ExpansionCatalog
         return -1;
     }
 
-    public static bool IsCargoBooster(long itemId) => itemId is 490025817 or 490022726;
+    public static bool IsCargoBooster(long itemId) => itemId is 490025817 or 490022726 ||
+        Array.IndexOf(GoldCargo,itemId)>=0 || Array.IndexOf(FancyGoldCargo,itemId)>=0;
 
     public static bool TryResolveCash(uint commodity, long itemId, out ExpansionKind kind, out int beforeStage)
     {
@@ -217,6 +230,8 @@ public static partial class ExpansionCatalog
     // 活动/邮件/礼盒发放时，把客户端无法右键或仅商城直购的模板替换成同效且可右键的物品。
     public static long UsableGrantVariant(long itemId)
     {
+        if (itemId == 68) return 10319251;
+        if (itemId == 490709687) return 490709682;
         if (itemId == 110) return 490025817;
         if (itemId == 821) return itemId; // 技能类型扩展券没有可右键模板，商城购买已直接生效
         var info = Resolve(itemId);

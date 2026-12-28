@@ -8,11 +8,21 @@ public sealed partial class CharStore
 {
     // One account revision and one balance change, including the file fallback.
     internal CharRow PurchasePass21(CharRow row,SeasonState st){
-        if(row==null||st.AccountId!=row.AccountId||st.BladePass.Premium||
-           !st.BladePass.Matches(row)||GetCera(row)<SummerNative.Price)return null;
-        st.BladePass.Premium=true;
+        if(row==null || st.AccountId!=row.AccountId || st.BladePass.Premium ||
+           GetCera(row)<SummerNative.Price)return null;
+        var pass=st.BladePass;
+        // 368 designates the event character at creation. 802 may still be
+        // empty when the player buys directly from the shop before opening it.
+        bool first=pass.Character==0;
+        if(first && (!string.IsNullOrEmpty(pass.Owner) || GetBladeSong(row.AccountId).CharId!=row.Id ||
+                     !pass.Designate(row.AccountId,row)))return null;
+        if(!pass.Matches(row))return null;
+        pass.Premium=true;
         var result=CommitSeasonState(row,st,row,SummerNative.Price);
-        if(result==null)st.BladePass.Premium=false;
+        if(result==null){
+            pass.Premium=false;
+            if(first){pass.Owner="";pass.Character=0;}
+        }
         return result;
     }
 }
@@ -50,6 +60,7 @@ public sealed partial class GameServer
         await SendAsync(stream,s,1,64,row==null?Packets.CashShopRejected(20,product):
             Packets.CashShopPurchased(product,0,0),"pass21-store64");
         await SendAsync(stream,s,0,53,Wallet53(s,_store.GetCera(s.Selected)),"pass21-balance53");
+        _log.Write($"DIAG pass21-purchase char={s.Selected?.Id} bound={st.BladePass.Character} premium={st.BladePass.Premium} success={row!=null}");
         if(row!=null)await SendPass21(stream,s,st);
         else await ActivityFeedbackAsync(stream,s,"请用已指定的刃影角色购买，确认点券充足且尚未开通尊享通行券。");
     }

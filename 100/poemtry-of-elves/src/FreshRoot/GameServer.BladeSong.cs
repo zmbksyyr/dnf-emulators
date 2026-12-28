@@ -482,7 +482,9 @@ public sealed partial class GameServer
             await _auctionLock.WaitAsync();
             try
             {
-                mailExists = auction.Mails.Any(m => m.ToCharId == s.Selected.Id && m.Title == title);
+                if(!CurrentPlayer(s) || !MailboxAvailable() || state.CharId!=s.Selected.Id)
+                {await SendBladeSongReplyAsync(stream,s,680,false);return;}
+                mailExists = auction.Mails.Any(m => m.ToCharId == s.Selected.Id && m.ToAccount==s.Account && m.Sender=="刃影之歌" && m.Title == title);
                 if (!mailExists)
                 {
                     AppendAuctionMail(auction, s.Selected.Id, s.Account, "刃影之歌", title,
@@ -490,6 +492,8 @@ public sealed partial class GameServer
                         0, 0, new List<(long, long)> { (mission.RewardItem, mission.RewardCount) });
                 }
             }
+            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException)
+            {await SendBladeSongReplyAsync(stream,s,680,false);return;}
             finally { _auctionLock.Release(); }
             if (mailExists)
                 _log.Write($"DIAG blade-song claim-mail-dedup account={s.Account} char={s.Selected.Id} mission={missionId}");

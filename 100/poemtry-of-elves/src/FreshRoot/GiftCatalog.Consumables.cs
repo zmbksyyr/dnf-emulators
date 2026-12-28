@@ -147,7 +147,19 @@ public static partial class GiftCatalog
     private const string GroupField=@"(?ms)^\[([^/\]\r\n]+)\]\s*(.*?)^\[/\1\]";
     private static void ReadSelection(string text,byte[] body,List<Reward> rewards,long source,CharRow row)
     {
-        var groups=Regex.Matches(text,GroupPattern);
+        // Only share the choice groups. The original box still owns its cost,
+        // quantity, eligibility, restrictions and expiry. C2S carries IDs, not row offsets.
+        var groups = Regex.Matches(source == 10312683 ? Definitions.Value[490025446] : text, GroupPattern);
+        // The old 10312683 menu and its additive update use the same class
+        // order. The reference swaps four pairs of subclasses (130 old IDs).
+        int subclass = body.Length >= 8 ? body[7] : 0;
+        if (source == 10312683 && body.Length >= 8)
+            subclass = (body[6], subclass) switch
+            {
+                (1 or 7, 1 or 2) => 3 - subclass,
+                (4 or 5, 2 or 3) => 5 - subclass,
+                _ => subclass
+            };
         bool bare=body.Length==6 || body.Length==8&&body[6]==0&&body[7]==0;
         if(!bare&&(body.Length<14||body.Length>2305||body[^1]!=0))
             throw new InvalidDataException("Incomplete gift selection");
@@ -166,13 +178,15 @@ public static partial class GiftCatalog
             var header=Regex.Match(raw,GroupHeader);
             if(!header.Success)continue;
             if(!one&&(int.Parse(header.Groups[1].Value)!=(bare?implicitGroup:body[6]) ||
-                    int.Parse(header.Groups[2].Value)!=(bare?0:body[7])))continue;
+                    int.Parse(header.Groups[2].Value)!=(bare?0:subclass)))continue;
             var candidate=SelectProducts(raw[header.Length..],count,body,bare,one);
             if(candidate==null)continue;
             if(chosen!=null&&!chosen.SequenceEqual(candidate))throw new InvalidDataException("Ambiguous reward group");
             chosen=candidate;
         }
         if(chosen==null)throw new InvalidDataException("Invalid reward or gift group");
+        if (source == 10312683 && (chosen.Count != 1 || chosen[0].Count != 1 || !CharStore.IsEmblemItem(chosen[0].Item)))
+            throw new InvalidDataException("Invalid platinum emblem selection");
         rewards.AddRange(chosen);
     }
 

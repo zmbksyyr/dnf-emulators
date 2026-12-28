@@ -45,6 +45,16 @@ CharRow[] rows = [
  new(7,"retired",0,"历史残留",100,11,Init(11,100,53))
 ];
 if(args.Contains("--blade21")) rows[1]=new(2,"elite",1,"剑帝重登",100,11,Init(11,100,52,6413,12313,6420,6421,6422,6423,8891));
+if(args.Contains("--skill-guide"))
+{
+    foreach (var (index, level) in new[] { (5,21), (1,49), (4,50) })
+    {
+        var seed = JsonNode.Parse(Init(11,level,5));
+        seed["skills"] = new JsonArray(new JsonArray(281,1,5),new JsonArray(275,1,4),new JsonArray(280,1,6));
+        seed["sp_spent"] = 25;
+        rows[index] = rows[index] with {Level=level,StateJson=seed.ToJsonString()};
+    }
+}
 var historical=JsonNode.Parse(rows[^1].StateJson);
 historical["accepted_quests"]=new JsonArray(8746,20501,8885);
 rows[^1]=rows[^1] with{StateJson=historical.ToJsonString()};
@@ -70,7 +80,7 @@ void Pass(string message) => Console.WriteLine($"PASS {tests} {message}");
     {
         var packet = bell.VisibilityPacket(rows[0]);
         int count = ToUInt16(packet, 0);
-        Check(packet.Length == 3 + count * 15 && packet[^1] == 0, "N108 row layout");
+        Check(packet.Length == 3 + count * 15 + 50 && packet[2+count*15]==1 && ToUInt16(packet,3+count*15)==2519, "N108 row layout");
         return Enumerable.Range(0, count).Select(i => ToUInt16(packet, 2 + i * 15)).ToArray();
     }
     var baseline = Visible();
@@ -127,6 +137,40 @@ async Task Op(ushort op, byte[] data)
     await (Task)dispatch.Invoke(server, [s.Stream, s, "sim", op, data]);
 }
 byte[] Words(params int[] values) => values.SelectMany(v => GetBytes(v)).ToArray();
+if(args.Contains("--skill-guide"))
+{
+    async Task Swap(byte from, byte to, int slot, bool refresh)
+    {
+        var spent=CharStore.GetSpSpent(s.Selected);
+        await Op(28,[0,from,to,255,255,255,255,0,0,0,0,0]);
+        var frames=((MemoryStream)s.Stream).ToArray();
+        Check(frames.Length>=20 && frames[0]==1 && ToUInt16(frames,1)==28 && ToInt32(frames,3)==20 &&
+            frames.AsSpan(16,4).SequenceEqual(new byte[]{1,0,from,to}), "C28 drag ACK first");
+        var saved=db.FindCharacter(s.Selected.Id);
+        Check(CharStore.GetSkills(saved)[281]==(1,slot) && CharStore.GetSpSpent(saved)==spent, "preserve skill level, slot and SP");
+        if(!refresh){Check(frames.Length==20, "no redundant skill snapshot");return;}
+        Check(frames.Length>36 && frames[20]==0 && ToUInt16(frames,21)==19 &&
+            ToInt32(frames,23)==frames.Length-20, "one N19 following C28");
+        var payload=frames.AsSpan(36).ToArray();
+        // N19 entry fields 1, 2, 3 are slot, skill (281) and level respectively.
+        for(byte i=0;i<14;i++)
+            Check((payload.AsSpan().IndexOf(new byte[]{8,i,16,153,2,24,1})>=0) == (slot==i),"N19 tracking skill on correct shortcut only");
+    }
+    s=Player(6); s.Phase="Dungeon";
+    await Swap(5,13,13,true);
+    await Swap(4,13,4,true);
+    await Swap(4,4,4,false);
+    await Swap(6,13,4,false);
+    await Swap(5,7,4,false);
+    s.Phase="Town"; await Swap(4,5,5,false);
+    s=Player(2); s.Phase="Dungeon"; await Swap(5,13,13,true);
+    await Op(28,[0,13,5,0,0,0,0,0]);
+    var failure=((MemoryStream)s.Stream).ToArray();
+    Check(failure.AsSpan(16).SequenceEqual(Packets.Fail(20)) && CharStore.GetSkills(s.Selected)[281].Slot==13,"malformed drag rejected");
+    s=Player(5); s.Phase="Dungeon"; await Swap(5,13,13,false);
+    Pass("skill guide C28/N19, H to Ctrl, displacement, ordinary/empty/no-op, town and levels 21/49/50");
+    return;
+}
 long Count(long id) => CharStore.GetInventory(s.Selected).Where(x => x.ItemId == id).Sum(x => x.Count);
 void Give(long id, int count)
 {
@@ -142,17 +186,94 @@ if(args.Contains("--summer21")){
  await Op(681,Words(802,1,1));
  Check(db.GetSeason(s.Account).BladePass.Character==1,"no rebind");
  var st=db.GetSeason(s.Account);var pass21=st.BladePass;
- Check(pass21.Packet(0,s.Selected).Length==357,"status");
+ // V34 indexes both 100-byte arrays by reward level, leaving slot 0 unused.
+ void CheckPassFlags(ReadOnlySpan<byte> body,int free,int premium,string stage){
+     Check(body.Length==357,"pass packet size "+stage);
+     for(int slot=0;slot<100;slot++){
+         Check(body[157+slot]==(slot>0&&slot<=free?1:0),"free flag "+stage+" slot "+slot);
+         Check(body[257+slot]==(slot>0&&slot<=premium?1:0),"premium flag "+stage+" slot "+slot);
+     }
+ }
+ void CheckPassReply(int free,int premium,string stage,int slot=-1,int state=-1){
+     var frames=((MemoryStream)s.Stream).ToArray();
+     int sent=0;
+     for(int at=0;at<frames.Length;){
+         int size=ToInt32(frames,at+3);
+         Check(size>=16&&size<=frames.Length-at,"pass frame "+stage);
+         if(frames[at]==0&&ToUInt16(frames,at+1)==2089){
+             CheckPassFlags(frames.AsSpan(at+16,size-16),free,premium,stage);
+             if(slot>=0)Check(ToInt32(frames,at+16+29+16*slot+8)==state,"mission status "+stage);
+             sent++;
+         }
+         at+=size;
+     }
+     Check(sent==1,"one pass refresh "+stage);
+ }
+ CheckPassFlags(pass21.Packet(0,s.Selected),0,0,"new");
  Check(!pass21.Matches(rows[1]),"wrong char");
+ Check(pass21.Level==1&&ToInt32(pass21.Packet(0,s.Selected),3)==600,"pass Lv1 baseline");
+ await Op(681,Words(802,4,0,2));
+ CheckPassReply(0,0,"premature",0,0);
+ var probe=new BladePass2021();
+ Check(probe.Designate(s.Account,s.Selected),"fixture bind");
+ var thu=new DateTimeOffset(2026,12,24,6,0,0,TimeSpan.FromHours(8));
+ int[] mids=[2,6,11,1,4,5,7,20];
+ int[] targets=[2,1,10,5,10,150,3,3];
+ for(int day=0;day<5;day++)foreach(var fact in new[]{BladePass2021.Fact.Attendance,BladePass2021.Fact.Shop}){
+     probe.Record(s.Selected,thu.AddDays(day),fact,10);
+     probe.Record(s.Selected,thu.AddDays(day),fact);
+     Check(probe.Progress[fact==BladePass2021.Fact.Attendance?3:7]==Math.Min(day+1,fact==BladePass2021.Fact.Attendance?5:3),"distinct days");
+ }
+ var mon=thu.AddDays(4);
+ foreach(var fact in new[]{BladePass2021.Fact.RankS,BladePass2021.Fact.GoldCard,BladePass2021.Fact.Fatigue,BladePass2021.Fact.RecommendedClear,BladePass2021.Fact.RecommendedKill})
+     probe.Record(s.Selected,mon,fact,200);
+ Check(probe.Experience==0&&probe.PendingMissionXp==255&&probe.Progress.SequenceEqual(targets),"all eight ready, no XP");
+ int[] claimXp=[100,100,100,2000,700,700,700,700];
+ var oldPass=JsonSerializer.Deserialize<BladePass2021>(JsonSerializer.Serialize(probe));
+ oldPass.PendingMissionXp=0;oldPass.Experience=5100;
+ Check(oldPass.ConfirmMission(s.Selected,mon,1,5)&&oldPass.Experience==5100,"legacy ready row already credited");
+ var expired21=JsonSerializer.Deserialize<BladePass2021>(JsonSerializer.Serialize(probe));
+ Check(!expired21.ConfirmMission(s.Selected,mon.AddDays(1),0,2)&&expired21.PendingMissionXp==248,"daily pending expired");
+ Check(!expired21.ConfirmMission(s.Selected,thu.AddDays(7),1,5)&&expired21.PendingMissionXp==0&&expired21.Experience==0,"weekly pending expired");
+ for(int slot=0;slot<8;slot++){
+     int page=slot<3?0:1,at=29+16*slot;
+     var wire=probe.Packet(0,s.Selected);
+     Check(ToInt32(wire,at)==mids[slot]&&ToInt32(wire,at+4)==targets[slot]&&ToInt32(wire,at+8)==1,"task ready "+slot);
+     Check(!probe.ConfirmMission(rows[1],mon,page,mids[slot])&&!probe.ConfirmMission(s.Selected,mon,1-page,mids[slot]),"invalid mission owner/page");
+     for(int k=0;k<2;k++)Check(probe.ConfirmMission(s.Selected,mon,page,mids[slot])&&probe.Experience==claimXp.Take(slot+1).Sum(),"confirm once "+slot);
+     Check(ToInt32(probe.Packet(0,s.Selected),at+8)==2,"task done "+slot);
+ }
+ Check(!probe.ConfirmMission(s.Selected,mon,0,999)&&!probe.ConfirmMission(s.Selected,mon,-1,2),"bad mission");
+ Check(probe.RefreshPeriod(mon.AddDays(1).AddSeconds(-1))&&probe.ConfirmedMissions==255,"before reset");
+ Check(!probe.ConfirmMission(s.Selected,mon.AddDays(1),0,2)&&probe.ConfirmedMissions==248&&probe.Progress[0]==0,"daily reset");
+ Check(!probe.ConfirmMission(s.Selected,thu.AddDays(7),1,1)&&probe.ConfirmedMissions==0&&probe.Progress.Sum()==0,"weekly reset");
+ probe.Experience=23399;
+ Check(probe.Record(s.Selected,thu.AddDays(7),BladePass2021.Fact.Fatigue,10)==0&&probe.Experience==23399,"wait before cap");
+ Check(probe.ConfirmMission(s.Selected,thu.AddDays(7),0,11)&&probe.Level==40&&ToInt32(probe.Packet(0,s.Selected),3)==24000,"XP cap");
+ Check(probe.Record(s.Selected,thu.AddDays(7),BladePass2021.Fact.RankS,2)==0&&probe.ConfirmMission(s.Selected,thu.AddDays(7),0,2),"cap progress");
+ Console.WriteLine("CHECK pass21 all 8 missions / distinct days / rollover / caps passed");
  var utc=DateTimeOffset.UtcNow;
  pass21.Record(s.Selected,utc,BladePass2021.Fact.RankS,2);
  pass21.Record(s.Selected,utc,BladePass2021.Fact.GoldCard,3);
  pass21.Record(s.Selected,utc,BladePass2021.Fact.Fatigue,10);
- Check(pass21.Experience==1000,"daily weekly");
+ Check(pass21.Experience==0&&pass21.PendingMissionXp==71,"daily weekly awaiting claim");
  foreach(var act in new[]{BladePass2021.Fact.RankS,BladePass2021.Fact.GoldCard,BladePass2021.Fact.Fatigue})await (Task)typeof(GameServer).GetMethod("Pass21Fact",flags).Invoke(server,[s.Stream,s,act,10,false]);
  s.Selected=db.FindCharacter(1);
- await Op(680,Words(802,0,0));Check(db.GetSeason("elite").BladePass.Outbox.Count==0&&db.GetSeason("elite").BladePass.Receipts.SetEquals(["bladepass21/free/1"]),"free mail only");
- await Op(680,Words(802,0,0));Check(db.GetSeason("elite").BladePass.Receipts.Count==1,"no duplicate");
+ var readySave=new CharStore(cfg,log,root).GetSeason(s.Account).BladePass;
+ Check(readySave.PendingMissionXp==71&&readySave.Experience==0&&readySave.Level==1,"pending tasks survive relog");
+ await Op(681,Words(802,4,1,2));CheckPassReply(0,0,"wrong page",0,1);
+ for(int retry=0;retry<2;retry++){
+     await Op(681,Words(802,4,0,2));CheckPassReply(0,0,"rank confirmed",0,2);
+     await Op(681,Words(802,4,1,7));CheckPassReply(0,0,"weekly gold confirmed",6,2);
+ }
+ var rankSave=new CharStore(cfg,log,root).GetSeason(s.Account).BladePass;
+ Check(rankSave.ConfirmedMissions==65&&rankSave.Experience==800&&rankSave.PendingMissionXp==6&&rankSave.Level==2,"C681 confirm persisted without extra XP");
+ Check(ToInt32(rankSave.Packet(0,s.Selected),37)==2&&ToInt32(rankSave.Packet(0,s.Selected),3)==1400,"reload XP + status");
+ Console.WriteLine("CHECK pass21 C681 daily+weekly / repeat / N2089 / save reload passed");
+ await Op(680,Words(802,0,1));Check(db.GetSeason("elite").BladePass.Outbox.Count==0&&db.GetSeason("elite").BladePass.Receipts.SetEquals(["bladepass21/free/1"]),"free mail only");
+ CheckPassReply(1,0,"free claim");
+ await Op(680,Words(802,0,1));Check(db.GetSeason("elite").BladePass.Receipts.Count==1,"no duplicate");
+ CheckPassReply(1,0,"free repeat");
  Give(Stella21.Note,300);
  await Op(21,[..Words(490022824,1,100000390,100000827),0]);
  Check(Count(Stella21.Note)==100&&Count(490022824)==1,"shop debit");
@@ -171,6 +292,7 @@ if(args.Contains("--summer21")){
  Check(!Stella21.Eligible(rows[0] with{Level=16},100000151)&&Stella21.Eligible(rows[0],100000151),"gate");
  var next21=db.GetSeason(s.Account);next21.BladePass.Experience=24000;next21.BladePass.Premium=true;
  Check(next21.BladePass.Claim(s.Selected,0,0,next21)==39&&next21.BladePass.Claim(s.Selected,1,0,next21)==40&&next21.BladePass.Claim(s.Selected,0,0,next21)==0,"all 80");
+ CheckPassFlags(next21.BladePass.Packet(0,s.Selected),40,40,"all 80");
  Check(new CharStore(cfg,log,root).GetSeason("elite").BladePass.Receipts.Count==1,"durable");
  await Op(707,Words(100000827));
  Check(db.GetSeason("elite").Counts.ContainsKey("d/stella21/buff/1"),"buff");
@@ -181,7 +303,15 @@ if(args.Contains("--summer21")){
  ushort voucherSlot=(ushort)CharStore.GetInventory(s.Selected).First(x=>x.ItemId==BladePass2021.PremiumVoucher).Slot;
  await Op(44,[..GetBytes(voucherSlot),0,0,0,0,0,..Words(BladePass2021.PremiumVoucher,0)]);
  Check(db.GetSeason("elite").BladePass.Premium&&Count(BladePass2021.PremiumVoucher)==1,"premium voucher");
+ CheckPassReply(1,0,"premium unlocked");
  await Op(680,Words(802,1,1));Check(db.GetSeason("elite").BladePass.Receipts.Count==2,"premium claim");
+ CheckPassReply(1,1,"premium claim");
+ await Op(680,Words(802,1,1));
+ CheckPassReply(1,1,"premium repeat");
+ var reloadedPass=new CharStore(cfg,log,root).GetSeason("elite").BladePass;
+ Check(reloadedPass.Receipts.SetEquals(["bladepass21/free/1","bladepass21/premium/1"])&&reloadedPass.Outbox.Count==0,"two delivered claims after reload");
+ CheckPassFlags(reloadedPass.Packet(0,s.Selected),1,1,"reload");
+ Console.WriteLine("CHECK pass21 N2089 free=158 premium=258 repeats/reload/all80 passed");
  await Op(44,[..GetBytes(voucherSlot),0,0,0,0,0,..Words(BladePass2021.PremiumVoucher,0)]);
  Check(Count(BladePass2021.PremiumVoucher)==1,"no double spend");
  foreach(var (hour,duration) in new[]{(9,10),(13,10),(19,30),(21,30)}){
@@ -192,6 +322,18 @@ if(args.Contains("--summer21")){
  var visibility=activities.VisibilityPacket(s.Selected);
  var shown=Enumerable.Range(0,ToUInt16(visibility,0)).Select(i=>ToUInt16(visibility,2+15*i)).ToArray();
  Check(new ushort[]{157,426,802}.All(i=>shown.Count(v=>v==i)==1),"show and shop enabled");
+ void CheckPassWindow(byte[] frame,long start,long end){
+     int tail=2+15*ToUInt16(frame,0);
+     int pos=Enumerable.Range(0,frame[tail]).Select(i=>tail+1+50*i).Single(off=>ToUInt16(frame,off)==802);
+     Check(frame.Length==tail+1+50*frame[tail]&&ToInt32(frame,pos+2)==start&&ToInt32(frame,pos+6)==end,"N108 pass window");
+ }
+ CheckPassWindow(visibility,0,int.MaxValue);
+ var oldWindow=activities.Read();
+ var begins=utc.AddDays(-2);var ends=utc.AddDays(3);
+ activities.Update(oldWindow.Revision,true,oldWindow.Events.Select(e=>e.Id==802?e with{StartUtc=begins,EndUtc=ends}:e).ToArray());
+ CheckPassWindow(activities.VisibilityPacket(s.Selected),begins.ToUnixTimeSeconds(),ends.ToUnixTimeSeconds());
+ activities.Update(activities.Read().Revision,true,oldWindow.Events);
+ Console.WriteLine("CHECK pass21 N108 unlimited and timed window passed");
  s.Phase="Dungeon";s.DungeonId=100000151;s.DungeonEnteredAt=utc;s.SettlementPublished=true;
  Check(SummerNative.Encounter(s.Selected,s.DungeonId,499)&&!SummerNative.Encounter(s.Selected,s.DungeonId,500),"encounter rate");
  async Task Encounter21(int roll)=>await (Task)typeof(GameServer).GetMethod("StellaResultAsync",flags).Invoke(server,[s.Stream,s,roll]);
@@ -253,6 +395,15 @@ async Task KillAll()
     foreach (var m in mobs) await Op(39, Words(m.Item1, 0, 0, 0));
 }
 bool route21=args.Contains("--blade21");
+byte[] PackedRoom(uint town,uint area) =>
+    (byte[])typeof(GameServer).GetMethod("QuestSnapshot", flags)!.Invoke(server, [s,s.Selected,town,area])!;
+byte[] RoomSnapshot(uint town, uint area)
+{
+    using var z = new System.IO.Compression.ZLibStream(new MemoryStream(PackedRoom(town,area)), System.IO.Compression.CompressionMode.Decompress);
+    using var raw = new MemoryStream();
+    z.CopyTo(raw);
+    return raw.ToArray();
+}
 void Spawn21()
 {
     s.GamePort=ChannelTable.Load(channel,log).DirectoryEndpoints.First(e=>e.Def.Type==22).Port;
@@ -285,6 +436,69 @@ async Task Clear()
     Check(prev == db.GetSeason(s.Account).Revision, "duplicate settlement");
     await Leave();
 }
+// 12459: the cinematic hides placement 7. The live client never reports its death.
+async Task ConfidentialAreaBoss()
+{
+    var cast=Packets.BaseRoomMonsters(s.MapId);
+    Check(cast.Length==8 && cast[0].Item2==109012899 && cast[7].Item2==109012897,"confidential cast");
+    Check(Packets.RoomMonsterCount(s.MapId)==7 && Packets.IsStoryExtra(s.MapId,cast[7].Item1),"12459 cinematic only");
+    var withoutBoss=cast.Skip(1).Select(m=>(uint)m.Item1).ToHashSet();
+    Check(Packets.ClearedEnemyCount(s.MapId,withoutBoss)==6,"Judy cannot substitute for boss");
+    var kills=s.Kills;
+    var hp=CharStore.GetFatigue(s.Selected);
+    var actual=new HashSet<uint>();
+    int notifications=0;
+    async Task Report(ushort op,byte[] body)
+    {
+        if(op==39 && ToUInt32(body)!=cast[7].Item1)actual.Add(ToUInt32(body));
+        await Op(op,body);
+        var wire=((MemoryStream)s.Stream).ToArray();
+        for(int at=0;at<wire.Length;){
+            int size=ToInt32(wire,at+3);
+            Check(size>=16 && at+size<=wire.Length,"confidential packet");
+            if(wire[at]==0 && ToUInt16(wire,at+1)==31)notifications++;
+            at+=size;
+        }
+        Check(actual.Count==7 || (!s.SettlementStarted && notifications==0),"premature confidential clear");
+    }
+    if(args.Contains("--judy-retire")){
+        await Report(39,Words(cast[7].Item1,0,0,0));
+        await Report(39,Words(cast[7].Item1,0,0,0));
+        Check(s.Kills==kills,"no reward for cinematic actor");
+    }
+    int trace=Array.IndexOf(args,"--judy-trace");
+    if(trace>=0)
+    {
+        foreach(string line in File.ReadLines(args[trace+1])){
+            var record=line.Split(' ');
+            ushort op=ushort.Parse(record[0]);
+            Check(op is 39 or 117 or 191,"unexpected trace packet");
+            var body=Convert.FromHexString(record[1]);
+            if(op==39 && ToUInt16(body,4)==4)GetBytes((ushort)s.Selected.Id).CopyTo(body,4);
+            if(op==117)GetBytes((ushort)s.Selected.Id).CopyTo(body,0);
+            await Report(op,body);
+        }
+    }
+    else
+    {
+        // Native C39 order, with the boss check immediately before the last report.
+        int[] order=args.Contains("--judy-boss-first")?[0,1,4,2,3,5,6]:[1,4,2,3,5,6,0];
+        foreach(int i in order){
+            if(i==0){
+                var check=new byte[39];GetBytes(cast[i].Item1).CopyTo(check,2);
+                await Report(117,check);
+            }
+            var msg=new byte[i is 0 or 4 ? 88 : 74];
+            GetBytes((uint)cast[i].Item1).CopyTo(msg,0);
+            GetBytes(i is 0 or 4 ? (ushort)s.Selected.Id : ushort.MaxValue).CopyTo(msg,4);
+            await Report(39,msg);
+        }
+    }
+    Console.WriteLine($"CHECK confidential sent={cast.Length} kills={s.Kills-kills} clear31={notifications} settled={s.SettlementStarted}");
+    Check(s.SettlementStarted && notifications==1 && actual.Count==7,"12459 seven required kills");
+    await Report(39,Words(cast[0].Item1,0,0,0));
+    Check(s.Kills==kills+7 && notifications==1 && CharStore.GetFatigue(s.Selected)==hp,"12459 replay");
+}
 async Task BladeClear(uint id)
 {
     await Enter(id);
@@ -297,13 +511,123 @@ async Task BladeClear(uint id)
         var end = path[^1];
         if (end.Id == layout.Boss)
         {
-            foreach (var r in path)
+            var route=path.ToList();
+            // Visit the two friendly placements off the shortest Blood Butterfly path.
+            if(id is >=400001481 and <=400001490)
+                route=new uint[]{400003105,400003112,400003113,400003111,400003110,400003116,400003115}
+                    .Select(map=>layout.Rooms.Single(room=>room.Id==map)).ToList();
+            if(id is >=400001411 and <=400001420)
+                foreach(uint map in new uint[]{100002547,100002546,100002545,100002549,100002550,100002551})
+                    route.Add(layout.Rooms.Single(room=>room.Id==map));
+            var visitedMaps=new HashSet<uint>();
+            foreach (var r in route)
             {
                 if (r.Id != start.Id) { await Op(45, [r.X, r.Y, .. new byte[62]]); await Op(37, []); }
                 Check(s.MapId == r.Id, "blade move " + id);
-                await KillAll();
+                if(!visitedMaps.Add(r.Id))continue;
+                uint expected=r.Id switch {100003181=>100003177,100003182=>100003179,100003192=>100003215,100003214=>100003216,_=>0};
+                if(expected!=0){
+                    var previous=Packets.BaseRoomMonsters(r.Id);
+                    if(r.Id==100003214){
+                        // 13767 destroys placements 9 and 8, then changes map.
+                        foreach(int idx in new[]{9,8})await Op(39,Words(previous[idx].Item1,0,0,0));
+                        Check(!s.SettlementStarted,"prison waits for the final layer");
+                    }
+                    var hp=CharStore.GetFatigue(s.Selected);
+                    byte[] msg=new byte[100];msg[0]=r.X;msg[1]=r.Y;msg[10]=1;
+                    await Op(45,msg);await Op(37,[]);
+                    var current=Packets.BaseRoomMonsters(s.MapId);
+                    Check(s.MapId==expected && hp==CharStore.GetFatigue(s.Selected) &&
+                        !previous.Select(m=>m.Item1).Intersect(current.Select(m=>m.Item1)).Any(),"blade layer "+expected);
+                    if(id==100002463){
+                        var kills=s.Kills;
+                        foreach(var old in previous)await Op(39,Words(old.Item1,0,0,0));
+                        Check(s.Kills==kills && !s.SettlementStarted,"ignore retired actors");
+                        await KillAll();
+                        Check(s.Kills==kills+current.Length,"layer kills "+expected);
+                    }else{
+                        var obj=current.Single(m=>m.Item2==70216);
+                        if(expected==100003216){
+                            int before=s.Kills;
+                            foreach(var extra in current.Where(m=>m.Item2!=70216))await Op(39,Words(extra.Item1,0,0,0));
+                            Check(before==s.Kills && !s.SettlementStarted && Packets.RoomMonsterCount(expected)==1,"prison cast cannot settle");
+                        }
+                        await Op(39,Words(obj.Item1,0,0,0));
+                        Check(s.SettlementStarted,"ending layer "+expected);
+                    }
+                    Console.WriteLine("CHECK layer "+expected);
+                }else if(id==100002466 && r.Id==100003197){
+                    await ConfidentialAreaBoss();
+                }else if(id==100002463 && r.Id is 100003178 or 100003180){
+                    var enemies=Packets.BaseRoomMonsters(r.Id);
+                    var firstCast=Packets.BaseRoomMonsters(100003181);
+                    var beforeKills=s.Kills;
+                    var beforeFatigue=CharStore.GetFatigue(s.Selected);
+                    var beforeDrops=s.GroundDrops.Count;
+                    var beforeExp=CharStore.GetExp(s.Selected);
+                    foreach(var extra in firstCast.Concat(r.Id==100003180?Packets.BaseRoomMonsters(100003182):[])){
+                        var report=new byte[88];
+                        GetBytes((uint)extra.Item1).CopyTo(report,0);
+                        GetBytes((ushort)s.Selected.Id).CopyTo(report,4);
+                        await Op(39,report);
+                        var bytes=((MemoryStream)s.Stream).ToArray();
+                        Check(bytes.Length==25 && ToUInt16(bytes,1)==38 && ToUInt16(bytes,16)==extra.Item1,"late cinematic acknowledgement");
+                    }
+                    Check(s.Kills==beforeKills && s.GroundDrops.Count==beforeDrops && CharStore.GetExp(s.Selected)==beforeExp &&
+                          !s.SettlementStarted && (!s.KilledByMap.TryGetValue(r.Id,out var touched)||touched.Count==0),
+                          "late scene actor changed combat "+r.Id);
+                    if(r.Id==100003178){
+                        // Order from the 14:21 local run, expressed as PVF placement indices.
+                        int[] order=[5,2,3,0,4,2,6,1,0,2,1];
+                        var unique=new HashSet<ushort>();
+                        foreach(int i in order){
+                            var actor=enemies[i].Item1;
+                            var report=new byte[88];
+                            GetBytes((uint)actor).CopyTo(report,0);
+                            GetBytes((ushort)s.Selected.Id).CopyTo(report,4);
+                            await Op(39,report);
+                            unique.Add(actor);
+                            Check(!s.SettlementStarted && s.Kills==beforeKills+unique.Count,"duplicate in snow room 2");
+                        }
+                        Check(enemies.Length==7 && s.KilledByMap[r.Id].Count==7,"room 2 clear");
+                    }else await KillAll();
+                    Check(CharStore.GetFatigue(s.Selected)==beforeFatigue,"no fatigue on kill or replay");
+                    Console.WriteLine($"CHECK snowy combat {r.Id} kills={s.Kills-beforeKills} settled={s.SettlementStarted}");
+                }else if(r.Id==100003211){
+                    int before=s.Kills;
+                    await KillAll();
+                    Check(s.Kills==before && Packets.RoomMonsterCount(r.Id)==0,"prison intro retires both actors");
+                }else if(r.Id is 100003202 or 100003207){
+                    var dummy=Packets.BaseRoomMonsters(r.Id).Single();
+                    Check(dummy.Item2==70216 && !s.SettlementStarted,"forest dummy "+r.Id);
+                    await Op(39,Words(dummy.Item1,0,0,0));
+                    Check(s.SettlementStarted,"forest scene "+r.Id);
+                    Console.WriteLine($"CHECK forest map={r.Id} dummy={dummy.Item1} settled={s.SettlementStarted}");
+                }else if(r.Id is 400003111 or 400003113 or 400003128 or 400003132){
+                    var cast=Packets.BaseRoomMonsters(r.Id);
+                    int n=cast.Length-1;
+                    Check(Packets.RoomMonsterCount(r.Id)==n && Packets.IsExtendedFriend(r.Id,cast[n].Item1)
+                       && Packets.NativeMonsterTeam(r.Id,cast[n].Item1)==0,"ally placement "+r.Id);
+                    int before=s.Kills;
+                    if(layout.Stage%2==0){
+                        await Op(39,Words(cast[n].Item1,0,0,0));
+                        Check(s.Kills==before,"no ally credit");
+                    }
+                    for(int i=0;i<n;i++){
+                        Check(Packets.NativeMonsterTeam(r.Id,cast[i].Item1)==100,"hostile team");
+                        await Op(39,Words(cast[i].Item1,0,0,0));
+                        Check(Packets.ClearedEnemyCount(r.Id,s.KilledByMap[r.Id])==i+1,"ally excluded "+r.Id);
+                    }
+                    Check(s.Kills==before+n && !s.SettlementStarted,"ally room "+r.Id);
+                    Console.WriteLine($"CHECK ally dungeon={id} map={r.Id} hostile={n} allyReport={layout.Stage%2==0}");
+                }else await KillAll();
                 if(args.Contains("--blade21") && BladeSongDungeons.IsActivityDungeon(id)){
                     foreach(var drop in s.GroundDrops.Values.Where(d=>!d.Picked&&d.Map==s.MapId).ToArray()){
+                        // Independent V34 pot-fragment rolls can share a death packet.
+                        if(drop.Item==490026290){
+                            Check(drop.Count==1,"one additional pot fragment");
+                            continue;
+                        }
                         Check(CharStore.IsKnownEquipment(drop.Item),"activity equipment "+drop.Item);
                         if(db.GetBladeSong(s.Account).Journal.Counts.GetValueOrDefault(5)==0){
                             await Op(43,Words((int)drop.Key));await Op(43,Words((int)drop.Key));
@@ -436,6 +760,21 @@ foreach (var room in TutorialCatalog.Find(7115)!.Rooms)
 Pass("all tutorial dungeons enterable");
 foreach (var d in BladeSongDungeons.Layouts.Value)
 {
+    var keys=new HashSet<ushort>();
+    uint[] layers=d.Id switch {100002463=>[100003177,100003179],100002465=>[100003215],100002469=>[100003216],_=>[]};
+    foreach(uint map in d.Rooms.Select(x=>x.Id).Concat(layers)){
+        var entries=Packets.BaseRoomMonsters(map);
+        var packet=Packets.StartMap(map,7);
+        Check(entries.Length==packet[18],"actor count "+map);
+        for(int i=0;i<entries.Length;i++){
+            var actor=ToUInt16(packet,25+22*i);
+            Check(actor==entries[i].Item1 && keys.Add(actor) && ToUInt32(packet,21+22*i)==(TutorialCatalog.Map(map)?.Indexes[actor]??(uint)i),"cross-room actor "+map+"/"+actor);
+        }
+        if(entries.Length>1){
+            var partialMap=Packets.StartMap(map,7,[entries[0].Item1]);
+            Check(ToUInt16(partialMap,25)==entries[1].Item1 && ToUInt32(partialMap,21)==(TutorialCatalog.Map(map)?.Indexes[entries[1].Item1]??1u),"filtered placement "+map);
+        }
+    }
     foreach (var r in d.Rooms) Check(Packets.RoomAt(d.Id, r.X, r.Y).MapId == r.Id, "coord " + d.Id + " " + r.Id);
     Check((TutorialCatalog.IsTutorial(d.Id) || Packets.RoomMonsterCount(d.Boss) > 0) && Packets.BladeKillExp(d.BasisLevel, d.MinLevel, 0) > 0, "blade boss " + d.Id);
 }
@@ -497,7 +836,20 @@ await Op(681, Words(368, 1, 0, 0));
 var chosen = db.GetBladeSong("blade");
 Check(chosen.CharId > 0 && chosen.InitialLevel == 1, "register");
 if(route21 && args.Contains("--blade-tutorial")){
+    var act21=activities.Read();
+    activities.Update(act21.Revision,true,[..act21.Events.Where(e=>e.Id!=802),new(802,"通行券",true)]);
+    var freshBlade=db.FindCharacter(chosen.CharId);
+    Check(!CharStore.GetSkills(freshBlade).ContainsKey(1) && CharStore.GetSkills(freshBlade).ContainsKey(274),"blade creation excludes skill 1");
+    Check(SkillBranches.Initial(1,1,11).Any(v=>v[0]==1),"other swordswoman retains skill");
+    var fakeOld=JsonNode.Parse(freshBlade.StateJson)!.AsObject();
+    fakeOld["skills"]=new JsonArray(new JsonArray(1,1,3),new JsonArray(274,1,4),new JsonArray(8,1,1));
+    fakeOld["skill_tree_inactive"]=fakeOld["skills"].DeepClone();
+    var oldRow=typeof(CharStore).GetMethod("CommitCharacterState",flags)!.Invoke(db,[freshBlade,fakeOld.ToJsonString(),0,null,0,0]);
+    Check(oldRow!=null,"legacy skill setup");
     Spawn21();await Op(4,[0,0,0,0]);
+    var fixedBlade=db.FindCharacter(chosen.CharId);
+    Check(!CharStore.GetSkills(fixedBlade).ContainsKey(1) && CharStore.GetSkills(fixedBlade)[274].Slot==4 &&
+        !CharStore.GetInactiveSkillTree(fixedBlade).ContainsKey(1),"legacy F fixed without shifting G");
     Check(s.Selected?.Id==chosen.CharId && !CharStore.IsTutorialFinished(s.Selected) && s.Town==38,"tutorial preserved");
     if(args.Contains("--alternate"))await Enter(7118);
     else{
@@ -514,6 +866,7 @@ if(route21 && args.Contains("--blade-tutorial")){
         Check(s.Op31Sent && CharStore.IsTutorialFinished(s.Selected),"tutorial boss");
         await Op(46,new byte[12]);
     }else Check(!CharStore.IsTutorialFinished(s.Selected),"no early completion");
+    Check(CharStore.GetFatigue(db.FindCharacter(chosen.CharId))==156,"free tutorial fatigue");
     await Leave();
     Check((s.Town,s.Area,s.X,s.Y)==(130u,0u,1234,316),"direct nameless town");
     await Op(120,[]);
@@ -522,7 +875,21 @@ if(route21 && args.Contains("--blade-tutorial")){
     Check(s.Town==130 && s.Area==0,"late tutorial request must not send back to Seria");
     var saved=new CharStore(cfg,log,root).ListCharacters("blade").Single();
     Check(CharStore.IsTutorialFinished(saved) && CharStore.GetAcceptedQuests(saved).Count(id=>id==12450u)==1 && !CharStore.GetAcceptedQuests(saved).Contains(3145u),"saved intro");
-    await Move21(130,2);await BladeClear(100002458);await Finish(12450);await Move21(130,0);await Accept(12451);
+    byte[] shop21=[0,0,1,0,0,0,0,..GetBytes(SummerNative.Product),..new byte[8]];
+    s.Selected=db.SetCera(s.Account,chosen.CharId,9899);
+    await Op(64,shop21);
+    Check(db.GetSeason(s.Account).BladePass.Character==0 && db.GetCera(s.Selected)==9899,"insufficient balance no auto bind");
+    s.Selected=db.SetCera(s.Account,chosen.CharId,25000);
+    await Op(64,shop21);await Op(64,shop21);
+    var bought=db.GetSeason(s.Account).BladePass;
+    Check(bought.Matches(s.Selected)&&bought.Premium&&db.GetCera(s.Selected)==15100,"direct Blade purchase binds once");
+    await Move21(130,2);await BladeClear(100002458);
+    Check(CharStore.GetFatigue(db.FindCharacter(chosen.CharId))<156,"desert fatigue preserved");
+    int spent21=156-CharStore.GetFatigue(db.FindCharacter(chosen.CharId));
+    int counted21=db.GetSeason(s.Account).BladePass.Progress[2];
+    Check(spent21>1&&counted21==Math.Min(10,spent21),"all room fatigue credited");
+    Console.WriteLine($"CHECK pass21 C16+C37 actual fatigue={spent21} credited={counted21}");
+    await Finish(12450);await Move21(130,0);await Accept(12451);
     online.TryRemove(chosen.CharId,out _);
     s=new GameSession{Account="blade",Phase="CharacterList",GamePort=20012,Authed=true,Stream=new MemoryStream(),Roster=db.ListCharacters("blade")};
     Spawn21();await Op(4,[0,0,0,0]);await Op(120,[]);
@@ -649,16 +1016,43 @@ if(args.Contains("--blade21")){
     fest.GetMethod("SyncTigerBlade",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[tiger21,jf]);
     Check(TP(2)==15&&TP(5)==160&&TP(8)==1,"blade stamp targets");
     Console.WriteLine($"PASS Neo group={neo21.Def.Group} port={neo21.Port} town=138 and Tiger 15/160/7");
+    // Legacy fixture: 17/20 growth boxes and the first collection and
+    // dismantle chapters were credited before any of their receipts existed.
+    var history21=new CharStore.BladeSongState{InitialLevel=1};
+    history21.Journal.Counts[5]=19;history21.Journal.Counts[20]=8;
+    history21.Journal.Exp=200;
+    var journalApi=typeof(GameServer).Assembly.GetType("FreshRoot.Blade2021")!;
+    var oldKeys=new HashSet<string>();
+    void RebuildJournal(int xp){
+        journalApi.GetMethod("Refresh")!.Invoke(null,[history21,25,"20261227",oldKeys,0u,0]);
+        byte[] packet=new byte[1024];
+        journalApi.GetMethod("Packet")!.Invoke(null,[packet,history21,s.Selected]);
+        Check(history21.Journal.Exp==xp && ToInt32(packet,4)==xp,"legacy and N2085 XP "+xp);
+        history21=JsonSerializer.Deserialize<CharStore.BladeSongState>(JsonSerializer.Serialize(history21));
+    }
+    RebuildJournal(200);
+    oldKeys.UnionWith(["level-17","level-20","blade21/chapter/5/1","blade21/chapter/20/1"]);
+    RebuildJournal(200);
+    history21.Journal.Counts[5]=24;
+    RebuildJournal(200);
+    oldKeys.Add("blade21/chapter/5/2");RebuildJournal(270);RebuildJournal(270);
+    oldKeys.Add("level-25");RebuildJournal(300);
+    history21.Journal.Counts[21]=4;RebuildJournal(300);
+    oldKeys.Add("blade21/chapter/21/1");RebuildJournal(320);
+    Console.WriteLine("CHECK legacy 200 / pending gear +70 / level +30 / region +20 / N2085 / reload passed");
     var log21=db.GetBladeSong("blade");
     Check(log21.Journal.Counts[1]==1,"new login");
     await Op(680,Words(851,1));
     Check(Count(490022512)==0,"first chapter needs three logins");
     log21.Journal.Counts[1]=3;
-    Check(db.SaveBladeSong(log21),"third login fixture");
-    await Op(680,Words(851,1));
-    Check(Count(490022512)==80,"first chapter plus half-level milestone");
+    Check(db.SaveBladeSong(log21),"three logins fixture");
     await Op(681,Words(851,0,16));
-    Check(Count(490022512)==80,"no duplicate");
+    Check(db.GetBladeSong("blade").Journal.Exp==0,"chapter is ready but no XP before click");
+    await Op(680,Words(851,1));
+    Check(Count(490022512)==80,"chapter and half milestone delivered once");
+    Check(new CharStore(cfg,log,root).GetBladeSong("blade").Journal.Exp==250,"claim XP saved");
+    await Op(681,Words(851,0,16));
+    await Op(680,Words(851,1));Check(Count(490022512)==80&&db.GetBladeSong("blade").Journal.Exp==250,"no duplicate");
     await Op(680,Words(851,33));Check(Count(490022753)==0,"early myth denied");
     await Op(680,Words(851,7));await Op(680,Words(851,7));
     Check(Count(490022512)==80,"half reward once");
@@ -684,21 +1078,51 @@ for (uint quest = 12450; quest <= 12461; quest++)
     }
     if (quest == 12451) await Op(33, Quest(33, quest));
     else await BladeClear(quest == 12450 ? 100002458 : 100002459 + quest - 12452);
+    if(route21 && quest==12461)
+        Check(RoomSnapshot(38,1)[4+3149]==0,"no Seria before turning in the last Blade story quest");
     await Finish(quest);
     if(route21 && quest==12454)Check(s.Town==131&&s.Area==2,"story 131");
-    if(route21 && quest==12461)Check(s.Town==132&&s.Area==1,"story 132");
+    if(route21 && quest==12461){
+        Check(s.Town==132&&s.Area==1,"story 132");
+        Check(RoomSnapshot(132,1)[4+3149]==0 && RoomSnapshot(38,1)[4+3149]==1,
+            "meet Seria immediately on story completion, before the four guides");
+    }
 }
 if(route21){
     await Op(1418,[]);Check(s.Town==132&&s.Area==0,"local exit");
-    s=Player(s.Selected.Id);await Exit21(132);
+    online.TryRemove(s.Selected.Id,out _);
+    s=new GameSession{Account="blade",Phase="CharacterList",GamePort=s.GamePort,Authed=true,
+        Stream=new MemoryStream(),Roster=db.ListCharacters("blade"),ChannelReconnect=true,Town=132,Area=1};
+    await Op(4,[0,0,0,0]);
+    var login=((MemoryStream)s.Stream).ToArray();
+    int snapshots=0;
+    for(int at=0;at<login.Length;at+=ToInt32(login,at+3)){
+        if(login[at]!=0 || ToUInt16(login,at+1)!=342)continue;
+        Check(login[at+15]==1 && login.AsSpan(at+16,ToInt32(login,at+3)-16).SequenceEqual(PackedRoom(38,1)),
+            "selection and town snapshots both use the new channel room");
+        snapshots++;
+    }
+    Check(snapshots>=2,"early selection and town snapshots present");
+    await Op(36,[..GetBytes(132u),1,..GetBytes((ushort)450),..GetBytes((ushort)255),5]);
+    Check((s.Town,s.Area)==(38,1),"channel switch keeps shared room");
+    var transition=((MemoryStream)s.Stream).ToArray();
+    int bitmap=ToInt32(transition,3);
+    int scene=bitmap+ToInt32(transition,bitmap+3);
+    Check(ToUInt16(transition,1)==23 && ToUInt16(transition,bitmap+1)==342 &&
+        transition[bitmap+15]==1 && ToUInt16(transition,scene+1)==24,"publish quest status before scene");
+    Check(transition.AsSpan(bitmap+16,scene-bitmap-16).SequenceEqual(PackedRoom(38,1)),
+        "channel return sends Seria and warp together");
+    await Exit21(132);
     await Move21(132,2);
     int f21=CharStore.GetFatigue(s.Selected);
     await Enter(400001451,false);
     Check(CharStore.GetFatigue(s.Selected)==f21,"wrong gate");
 }
 Check(s.Selected.Level >= 17, "level 17");
+if(route21)Check(db.GetBladeSong("blade").Journal.Exp==250,"unclaimed level box has no XP");
 await Op(680, Words(368, 1)); await Op(680, Words(368, 1));
 Check(Count(490022926) == 1, "lv17 box");
+if(route21)Check(db.GetBladeSong("blade").Journal.Exp==280,"lv17 box XP once");
 for (uint quest = 12443; quest <= 12446; quest++)
 {
     await Accept(quest);
@@ -708,6 +1132,19 @@ for (uint quest = 12443; quest <= 12446; quest++)
 }
 if(args.Contains("--blade21")){
     var j21=db.GetBladeSong("blade");
+    {
+        var inn = RoomSnapshot(38, 1);
+        var bladeRoom = RoomSnapshot(132, 1);
+        Check(inn[4+3149] == 1 && bladeRoom[4+3149] == 0 && RoomSnapshot(38, 0)[4+3149] == 0,
+            "Seria only in shared inn for Blade without the rescue quest");
+        inn[4+3149] = 0;
+        Check(inn.SequenceEqual(bladeRoom) && inn[4+29998] == 1, "preserve Nameless warp and quest bitmap");
+        Check(!QuestCatalog.EffectiveCompleted(db.FindCharacter(s.Selected.Id)).Contains(3149u), "no stored rescue or progression");
+        var location = (s.Town, s.Area);
+        (s.Town,s.Area)=(38,1);
+        Check(RoomSnapshot(0,0)[4+3149]==1, "keep Seria during untargeted reward refresh");
+        (s.Town,s.Area)=location;
+    }
     Console.WriteLine(JsonSerializer.Serialize(j21.Journal));
     Check(j21.Journal.Counts.GetValueOrDefault(2)==3,"three regional clears");
     Check(j21.Journal.Counts.GetValueOrDefault(4)>0,"kill counters");
@@ -735,8 +1172,10 @@ if(args.Contains("--blade21")){
     await BladeClear(400001401);
     j21=db.GetBladeSong("blade");
     Check(j21.Journal.Counts[2]==160,"clear 160");
-    j21.Journal.Counts[1]=29;j21.Journal.Counts[3]=1950;j21.Journal.Counts[4]=24300;
+    j21.Journal.Counts[1]=29;j21.Journal.Counts[3]=2250;j21.Journal.Counts[4]=18900; // Chapter 10 for bosses, chapter 6 for monsters
     Check(db.SaveBladeSong(j21),"before level 7");
+    foreach(var (id,n) in new[]{(1,8),(2,3),(3,10),(4,6),(20,1)})
+        for(int k=0;k<n;k++)await Op(680,Words(851,id));
     await Op(681,Words(851,0,16));
     j21=db.GetBladeSong("blade");
     Check(j21.Journal.Level==6,"actual level 6");
@@ -745,6 +1184,10 @@ if(args.Contains("--blade21")){
     j21.Journal.LastDay="20000101";
     Check(db.SaveBladeSong(j21),"threshold trial");
     await Op(681,Words(851,0,16));
+    Check(db.GetBladeSong("blade").Journal.Level==6,"last login outstanding");
+    long amount=Count(490022512);
+    await Op(680,Words(851,1));await Op(680,Words(851,1));
+    Check(Count(490022512)==amount+50,"final login chapter once");
     Check(db.GetBladeSong("blade").Journal.Level==7,"train qualified");
     foreach(var (idx21,item21,key21) in special){
         await Op(1949,Stamp21(idx21));
@@ -761,15 +1204,21 @@ if(args.Contains("--blade21")){
     for(int k=1;k<=71;k++)j21.Journal.Counts[k]=40500;
     Check(db.SaveBladeSong(j21),"fixture saved");
     await Op(681,Words(851,0,16));
+    async Task CollectChapters(){
+        foreach(int id in new[]{1,2,3,4,5,20,21,22,24,25,26,27,29,30,31,32,34,35,36,37,39}.Concat(Enumerable.Range(58,14))){
+            var receipts=BladeSongRestrictions.Parse(s.Selected).Claimed;
+            if(receipts.Contains($"blade21/{id}/1"))continue;
+            int max=id<=20?10:5;
+            for(int k=1;k<=max;k++)if(!receipts.Contains($"blade21/chapter/{id}/{k}"))await Op(680,Words(851,id));
+        }
+    }
+    Check(db.GetBladeSong("blade").Journal.Level==7,"progress alone never unlocks next rank");
+    await CollectChapters();
     foreach(int id in new[]{33,38,43,48,33,38,43,48})await Op(680,Words(851,id));
     Check(Count(490022753)==1&&Count(490022758)==1&&Count(490022754)==6,"7/8/9/10 training prizes, no replay");
     Check(db.GetBladeSong("blade").Journal.Level==10,"training cap");
     await Op(680,Words(851,40));Check(!BladeSongRestrictions.Parse(s.Selected).Claimed.Contains("blade21/40/1"),"premature point shop");
-    Check(!BladeSongRestrictions.Parse(s.Selected).Claimed.Contains("blade21/1/1"),"manual chapter not yet sent");
-    for(int chapter=2;chapter<=9;chapter++)await Op(680,Words(851,1));
-    var amount=Count(490022512);
-    await Op(680,Words(851,1));await Op(680,Words(851,1));
-    Check(Count(490022512)==amount+50,"final login reward once");
+    Check(BladeSongRestrictions.Parse(s.Selected).Claimed.Contains("blade21/1/1"),"final login receipt persisted");
     s=Player(1);await Op(681,Words(368,1,0,0));await Op(681,Words(851,0,16));
     await Op(680,Words(368,1));await Op(680,Words(368,1));
     Check(BladeSongShopCatalog.LevelRewards.All(r=>Count(r.Items[0].Item)==0),"existing Lv100 participants cannot claim new-character growth boxes");
@@ -785,11 +1234,47 @@ if(args.Contains("--blade21")){
     Check(Count(490022737)==ctr+1&&Count(490022735)==scrolls+20,"points prevent overdraw");
     await Op(681,Words(851,0,16));
     cap21=db.GetBladeSong("elite");
-    Check(cap21.Journal.Points==15,"persistent balance");
-    for(int k=1;k<=71;k++)cap21.Journal.Counts[k]=40500;
+    Check(cap21.Journal.Points==15,"215 points minus two purchases at 100 each, no duplicate or overdraft");
+    void CheckConquerors(int first,int second,int third,byte paid){
+        var wire=((MemoryStream)s.Stream).ToArray();
+        int found=0;
+        for(int at=0;at<wire.Length;){
+            int len=ToInt32(wire,at+3);
+            Check(len>=16 && len<=wire.Length-at,"journal frame");
+            if(wire[at]==0&&ToUInt16(wire,at+1)==2085){
+                Check(len==824,"journal frame length");
+                int slot=at+16+8+72*8;
+                foreach(int expected in new[]{first,second,third}){
+                    Check(ToInt32(wire,slot)==expected && wire[slot+4]==paid,"conqueror "+expected+" receipt "+paid);
+                    slot+=8;
+                }
+                found++;
+            }
+            at+=len;
+        }
+        Check(found>0,"journal refresh");
+        Console.WriteLine($"CHECK conquerors {first}/45 {second}/50 {third}/50 paid={paid}");
+    }
+    CheckConquerors(0,0,0,0);
+    cap21.Journal.Counts[21]=4;
+    cap21.Journal.Counts[62]=11;
+    cap21.Journal.Counts[39]=59;
+    Check(db.SaveBladeSong(cap21),"partial chapter progress");
+    await Op(680,Words(851,72));
+    CheckConquerors(1,2,4,0);
+    Check(Count(400330381)==0,"early title denied");
+    cap21=db.GetBladeSong("elite");
+    for(int k=1;k<=71;k++)cap21.Journal.Counts[k]=50000;
     Check(db.SaveBladeSong(cap21),"cap goals");await Op(681,Words(851,0,16));await Op(681,Words(851,0,16));
+    CheckConquerors(45,50,50,1);
+    for(int title=72;title<=74;title++)await Op(680,Words(851,title));
+    CheckConquerors(45,50,50,1);
     Check(Count(400330381)==1&&Count(400330382)==1&&Count(400330383)==1,"three titles once");
-    Check(db.GetBladeSong("elite").Journal.Level==10,"training cap accessible to existing characters");
+    Check(db.GetBladeSong("elite").Journal.Exp==0,"conqueror titles do not implicitly credit chapters");
+    await CollectChapters();
+    Check(db.GetBladeSong("elite").Journal.Level==10&&db.GetBladeSong("elite").Journal.Exp==9850,"training cap accessible to existing characters");
+    await BladeClear(100002469);
+    Check(s.Phase=="Town","imperial prison scenario returns");
     s.GamePort=ChannelTable.Load(channel,log).DirectoryEndpoints.Single(e=>e.Def.Type==79).Port;
     typeof(GameServer).GetMethod("SetChannelEntryTown",flags)!.Invoke(server,[s]);
     Check(s.Town==138&&s.Area==0,"bound special spawn");

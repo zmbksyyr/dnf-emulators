@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using System;
 using System.Buffers.Binary;
 using System.IO;
@@ -83,6 +84,7 @@ public sealed class GmPipeHost
 		_stopped.Dispose();
 	}
 
+	[SupportedOSPlatform("windows")]
 	private NamedPipeServerStream CreatePipe()
 	{
 		SecurityIdentifier securityIdentifier = WindowsIdentity.GetCurrent().User ?? throw new UnauthorizedAccessException("Missing Windows user SID.");
@@ -92,6 +94,7 @@ public sealed class GmPipeHost
 		return NamedPipeServerStreamAcl.Create(PipeName(StorePath), PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 4096, 4096, pipeSecurity);
 	}
 
+	[SupportedOSPlatform("windows")]
 	private async Task LoopAsync(CancellationToken ct)
 	{
 		NamedPipeServerStream pipe;

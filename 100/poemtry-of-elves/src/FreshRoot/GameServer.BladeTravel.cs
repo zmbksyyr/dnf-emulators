@@ -73,6 +73,10 @@ public sealed partial class GameServer
     {
         bool showNameless = row != null && row.Id == s.Selected?.Id &&
             row.AccountId == s.Account && BladeTraveller(s);
+        // A daily refresh or a quest reward can republish N342 without an
+        // explicit destination. Keep the same view until the player leaves.
+        if (showNameless && town == 0 && area == 0 && (s.Town, s.Area) == (38, 1))
+            (town, area) = (s.Town, s.Area);
         return QuestCatalog.Completed(row, town, area, showNameless);
     }
 

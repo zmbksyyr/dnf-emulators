@@ -62,23 +62,7 @@ public sealed partial class AuthHttpHost
 		_log.Write($"DIAG auth-http listening {authBindAddress}:{5052} POST /auth/register /auth/login");
 		try
 		{
-			while (!ct.IsCancellationRequested)
-			{
-				TcpClient client;
-				try
-				{
-					client = await _listener.AcceptTcpClientAsync(ct);
-				}
-				catch (OperationCanceledException)
-				{
-					break;
-				}
-				catch (ObjectDisposedException)
-				{
-					break;
-				}
-				HandleAsync(client, ct);
-			}
+            await new ConnectionTasks(_log.Write,"auth").AcceptAsync(_listener,HandleAsync,ct);
 		}
 		catch (Exception ex4)
 		{

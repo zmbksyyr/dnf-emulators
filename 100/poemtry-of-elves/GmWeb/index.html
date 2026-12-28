@@ -186,6 +186,7 @@ table button:hover{background:#f3f4f6;border-color:#9ca3af}
       <div class="nav-item"><button data-tab="privilege">优享礼遇</button></div>
       <div class="nav-group">角色相关</div>
       <div class="nav-item"><button data-tab="chars">角色<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="5" r="2.8"/><path d="M2.5 14c.6-3 2.8-4.6 5.5-4.6s4.9 1.6 5.5 4.6"/></svg></button></div>
+      <div class="nav-item"><button data-tab="cdk">兑换码</button></div>
       <div class="nav-item"><button data-tab="inbox">邮箱<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="1.5" y="3.5" width="13" height="9" rx="1.2"/><path d="M2.2 4.5 8 9l5.8-4.5"/></svg></button></div>
       <div class="nav-item"><button data-tab="fatigue">疲劳<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2 11a6 6 0 1 1 12 0"/><path d="M8 11 11 6.5"/><circle cx="8" cy="11" r="1" fill="currentColor" stroke="none"/></svg></button><span class="tag">v2/v3</span></div>
       <div class="nav-item"><button data-tab="level">等级<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 13.5v-5M8 13.5V4M13 13.5v-8"/></svg></button><span class="tag">v2/v3</span></div>
@@ -355,6 +356,37 @@ table button:hover{background:#f3f4f6;border-color:#9ca3af}
   </div>
 </div>
 
+<div class="panel" id="panel-cdk">
+  <div class="page-head"><div>
+    <div class="crumb">物品与经济</div>
+    <h2>兑换码</h2>
+    <p class="page-desc">玩家在普通频道的城镇用普通聊天输入 /cdk 加空格和兑换码。每批每个账号限领一份，奖励通过当前角色的邮箱发放。</p>
+  </div></div>
+  <div class="card">
+    <form id="cdkForm">
+      <label for="cdkTitle">奖励邮件标题</label><input id="cdkTitle" required maxlength="24" value="兑换码奖励">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:0 16px">
+        <div><label for="cdkItem">物品编号（仅金币时留空）</label><input id="cdkItem" type="number" min="1" max="2147483647"></div>
+        <div><label for="cdkCount">每份物品数量</label><input id="cdkCount" type="number" required min="1" max="2147483647" value="1"></div>
+        <div><label for="cdkGold">每份金币</label><input id="cdkGold" type="number" required min="0" max="2147483647" value="0"></div>
+        <div><label for="cdkKind">类型</label><select id="cdkKind"><option value="unique">独立码，每码限用一次</option><option value="shared">共享码，多人共用一码</option></select></div>
+        <div><label for="cdkLimit">总份数（1 至 1000）</label><input type="number" id="cdkLimit" required min="1" max="1000" value="1"></div>
+        <div><label for="cdkDays">有效天数（1 至 365）</label><input type="number" id="cdkDays" required min="1" max="365" value="7"></div>
+      </div>
+      <div class="btn-row"><button class="go" type="submit">生成预览</button></div>
+    </form>
+    <div id="cdkPlan" hidden>
+      <p id="cdkSummary"></p>
+      <p class="page-desc">明文只在此处显示，请先保存。预览保留 5 分钟，确认启用后才可兑换。</p>
+      <textarea id="cdkCodes" readonly rows="5" aria-label="兑换码预览" style="width:100%;font-family:monospace"></textarea>
+      <div class="btn-row"><button id="cdkSave" class="go secondary">下载文本</button><button id="cdkActivate" class="go">确认启用</button></div>
+    </div>
+    <p id="cdkStatus" role="status"></p>
+  </div>
+  <div class="card"><h3>已生成批次</h3><button id="cdkRefresh" class="go secondary">刷新列表</button>
+    <div style="overflow:auto"><table><thead><tr><th>批次</th><th>奖励</th><th>类型</th><th>已领 / 总份数</th><th>到期时间</th><th>状态</th></tr></thead><tbody id="cdkBatches"></tbody></table></div>
+  </div>
+</div>
 <div class="panel" id="panel-inbox">
   <div class="page-head">
     <div>
@@ -667,6 +699,68 @@ let eventsModel=null, eventsChanges=new Map(), eventsBusy=false;
 async function eventsCall(operation,payload){
   const response=await fetch('/api/call',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation,payload})});
   const result=await response.json();if(!result.success)throw new Error(result.error||'操作失败');return result.data;
+}
+{
+  const el=id=>document.getElementById('cdk'+id);
+  let preview=null, busy=false;
+  const prize=b=>[b.itemId ? '物品 '+b.itemId+' × '+b.count:'',b.gold ? b.gold+' 金币':''].filter(Boolean).join('，');
+  const expires=b=>new Date(b.expiresAt*1000).toLocaleString();
+  const call=(action,data={})=>eventsCall('gm-cdk-'+action,data);
+  const clear=()=>{preview=null;el('Plan').hidden=true;el('Codes').value='';};
+  async function perform(fn){
+    if(busy)return;
+    busy=true;
+    const controls=document.querySelectorAll('#panel-cdk form input,#panel-cdk select,#panel-cdk button');
+    controls.forEach(x=>x.disabled=true);
+    el('Status').textContent='';
+    try{await fn();}catch(e){el('Status').textContent=e.message;}
+    finally{busy=false;controls.forEach(x=>x.disabled=false);}
+  }
+  async function list(){
+    const {rows}=await call('list');
+    const table=el('Batches');table.replaceChildren();
+    for(const b of rows){
+      const row=table.insertRow();
+      for(const text of [b.title+' · '+b.requestId.slice(0,8),prize(b),b.unique?'独立':'共享',b.used+' / '+b.limit,expires(b)])
+        row.insertCell().textContent=text;
+      const action=row.insertCell();
+      action.textContent=b.revoked?'已撤销':b.expired?'已过期':b.used>=b.limit?'已领完':'';
+      if(!action.textContent){
+        const btn=document.createElement('button');btn.textContent='撤销批次';action.append(btn);
+        btn.onclick=()=>perform(async()=>{
+          if(!confirm('确认撤销批次 '+b.requestId.slice(0,8)+' 剩余的兑换码？已发出的奖励将保留。'))return;
+          await call('revoke',{requestId:b.requestId,confirm:true});await list();
+        });
+      }
+    }
+    if(!rows.length){const cell=table.insertRow().insertCell();cell.colSpan=6;cell.textContent='暂无批次';}
+  }
+  el('Form').oninput=clear;
+  el('Form').onsubmit=e=>{
+    e.preventDefault();
+    perform(async()=>{
+      clear();
+      const itemId=Number(el('Item').value);
+      preview=await call('preview',{itemId,count:itemId?Number(el('Count').value):0,gold:Number(el('Gold').value),
+        title:el('Title').value.trim(),unique:el('Kind').value==='unique',limit:Number(el('Limit').value),days:Number(el('Days').value)});
+      el('Summary').textContent=preview.title+' · '+prize(preview)+' · 共 '+preview.total+' 份 · 到期 '+expires(preview);
+      el('Codes').value=preview.codes.join('\n');el('Plan').hidden=false;
+    });
+  };
+  el('Save').onclick=()=>{
+    if(!preview)return;
+    const link=document.createElement('a');
+    link.href=URL.createObjectURL(new Blob([el('Codes').value],{type:'text/plain'}));
+    link.download='cdk-'+preview.requestId+'.txt';link.click();
+    setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+  };
+  el('Activate').onclick=()=>perform(async()=>{
+    if(!preview || !confirm('已保存兑换码并核对奖励，确认启用本批次？'))return;
+    await call('activate',{requestId:preview.requestId,confirm:true});
+    clear();el('Status').textContent='已启用，可以兑换。';await list();
+  });
+  el('Refresh').onclick=()=>perform(list);
+  document.querySelector('[data-tab="cdk"]').addEventListener('click',()=>perform(list));
 }
 function eventsSetBusy(busy){eventsBusy=busy;['eventsSave','eventsAdd','eventsMaster','eventsUnlimitedFatigue','eventsUnlimitedEntries'].forEach(id=>document.getElementById(id).disabled=busy||!eventsModel);document.getElementById('eventsRefresh').disabled=busy;renderEvents();}
 async function loadEvents(){

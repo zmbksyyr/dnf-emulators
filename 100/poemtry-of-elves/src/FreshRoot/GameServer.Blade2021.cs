@@ -28,12 +28,16 @@ public sealed partial class GameServer
 
     private async Task JournalChapters(Stream stream,GameSession s,S st)
     {
-        var paid=BladeSongRestrictions.Parse(s.Selected).Claimed.ToHashSet();
-        for(int a=0;a<3;a++){
-            string key="blade21/title/"+a;
-            if(!paid.Contains(key)&&Blade2021.Region(a).All(i=>Blade2021.Chapter(st.Journal,i)==5))
-                await JournalGrant(stream,s,key,[(400330381L+a,1)]);
-        }
+        for(int area=0;area<Blade2021.RegionCount;area++)
+            await TryJournalTitle(stream,s,st,area);
+    }
+
+    private async Task<bool> TryJournalTitle(Stream stream,GameSession s,S st,int area)
+    {
+        var (done,goal)=Blade2021.Conqueror(st.Journal,area);
+        string key=Blade2021.TitleKey(area);
+        if(goal==0 || done!=goal || BladeSongRestrictions.Parse(s.Selected).Claimed.Contains(key))return false;
+        return await JournalGrant(stream,s,key,[(400330381L+area,1)]);
     }
 
     // The five-tab UI displays the XP milestones above the task list. Deliver
@@ -56,9 +60,18 @@ public sealed partial class GameServer
             var st=_store.GetBladeSong(s.Account);
             bool ok=false;
             bool node=nativeRoad && Blade2021.IsNode(id);
-            if((node || (id>=1 && id<=71 && !Blade2021.Retired(id) && !Blade2021.Shop(id))) && st.CharId==s.Selected.Id && IsBladeSongChar(s.Selected)
+            int area=id-Blade2021.FirstConqueror;
+            bool title=!nativeRoad && area is >=0 and <Blade2021.RegionCount;
+            if((node || title || (id>=1 && id<=71 && !Blade2021.Retired(id) && !Blade2021.Shop(id))) && st.CharId==s.Selected.Id && IsBladeSongChar(s.Selected)
                 && BladeSongRestrictions.IsBladeSongChar(s.Selected) && s.Phase=="Town"){
                 UpdateJournal(st,s.Selected);
+                if(title){
+                    // Manual retry (e.g. after freeing a bag slot) shares the automatic title receipt.
+                    ok=await TryJournalTitle(stream,s,st,area);
+                    await SendBladeSongInfoAsync(stream,s,st);
+                    await SendBladeSongReplyAsync(stream,s,680,ok,eventId:851);
+                    return;
+                }
                 var spec=node?Blade2021.NodeProduct(id):Blade2021.Get(id);
                 var receipts=BladeSongRestrictions.Parse(s.Selected).Claimed.ToHashSet();
                 var (value,paid)=Blade2021.Status(st.Journal,spec,receipts);
@@ -69,9 +82,18 @@ public sealed partial class GameServer
                         ok=await JournalGrant(stream,s,Blade2021.ChapterReceipt(id,next),
                             [(490022512L,Blade2021.Badges(id,next))]);
                     }
-                    // Also retry an earned tier after a full inventory or interrupted grant.
+                    // The badge and chapter receipt are now durable. Recompute before
+                    // testing newly unlocked milestones or publishing N2085.
+                    if(ok){
+                        int before=st.Journal.Exp;
+                        UpdateJournal(st,s.Selected);
+                        _log.Write($"DIAG blade21 chapter char={s.Selected.Id} id={id} chapter={next} xp={st.Journal.Exp-before} total={st.Journal.Exp}");
+                    }
                     if(ok || next>1)await DeliverJournalMilestones(stream,s,st);
-                    if(ok)_store.SaveBladeSong(st);
+                    if(ok && !_store.SaveBladeSong(st)){
+                        st=_store.GetBladeSong(s.Account);
+                        if(st.CharId==s.Selected.Id)UpdateJournal(st,s.Selected);
+                    }
                 }
                 else if(paid<spec.Limit && value>=spec.Goal &&
                    (!node || (s.Selected.Level>=100 && Blade2021.Available(slot,Blade2021.Completed(receipts))))){
@@ -99,6 +121,7 @@ public sealed partial class GameServer
         for(int n=0;n<3;n++){
             var st=_store.GetBladeSong(s.Account);
             if(st.CharId!=s.Selected.Id)return;
+            Blade2021.PreservePrepaid(st);
             apply(st.Journal);
             UpdateJournal(st,s.Selected);
             if(!_store.SaveBladeSong(st))continue;

@@ -32,10 +32,9 @@ public sealed partial class CharStore
         if(op==1652)
         {
             if(slot is <320 or >328 || !IsRune(src.Item))return null;
-            int dest=Enumerable.Range(80,240).FirstOrDefault(i=>!bag.Any(x=>x.Slot==i) && !locks.Contains(TalismanSortLockBase+i),-1);
-            if(dest<0)return null;
-            result=src with{Slot=dest};
-            bag[bag.IndexOf(src)]=result;
+            int at=bag.IndexOf(src);
+            if(!TryReturnSocketRunes(row,bag,34+(slot-320)/3,slot,out _))return null;
+            result=bag[at];
             return CommitTalismanMove(row,bag,GetWornTalismans(row));
         }
         if(!RunePaths.Value.TryGetValue(src.Item,out var rule) || row.Job!=rule[2] ||
@@ -86,17 +85,29 @@ public sealed partial class GameServer
 {
     private async Task RuneWorkshopAsync(Stream stream,GameSession s,ushort op,byte[] body)
     {
-        bool ready=CurrentPlayer(s) && s.Selected?.AccountId==s.Account && s.Selected!=null && s.Phase=="Town" &&
-            s.SpecialRunKind==0 && !IsDuelChannel(s) && (op is not (1819 or 1820) || (s.Town,s.Area) is (92,0) or (93,1));
-        long now=Environment.TickCount64;
-        if(!ready || EpicReplay(s,op,s.EpicSequence) || (op is 1766 or 1818 && now<s.NextRuneChange) ||
-            _store.WorkshopRune(s.Selected,op,body,out var result) is not {} saved)
+        CharRow saved=null;
+        CharStore.TalismanItem result=null;
+        await _tradeGate.WaitAsync();
+        try
+        {
+            var row=s.Selected;
+            long now=Environment.TickCount64;
+            if(row!=null && row.AccountId==s.Account && GearChangeAllowed(s,row) &&
+               (op is not (1819 or 1820) || (s.Town,s.Area) is (92,0) or (93,1)) &&
+               !EpicReplay(s,op,s.EpicSequence) && (op is not (1766 or 1818) || now>=s.NextRuneChange))
+                saved=_store.WorkshopRune(row,op,body,out result);
+            if(saved!=null)
+            {
+                RememberEpic(s,op,s.EpicSequence);
+                if(op is 1766 or 1818)s.NextRuneChange=now+1000;
+                ApplyTicketRow(s,saved);
+            }
+        }
+        finally { _tradeGate.Release(); }
+        if(saved==null)
         {
             await SendAsync(stream,s,1,op,Packets.Fail(20),"rune-edit-invalid"); return;
         }
-        RememberEpic(s,op,s.EpicSequence);
-        if(op is 1766 or 1818)s.NextRuneChange=now+1000;
-        ApplyTicketRow(s,saved);
         await SendAsync(stream,s,0,13,TalismanInventory(saved),"rune-edit46");
         var ack=new List<byte>{1};
         if(op==1652)

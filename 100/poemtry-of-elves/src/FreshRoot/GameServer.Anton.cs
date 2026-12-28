@@ -30,7 +30,7 @@ public sealed partial class GameServer
     }
 
     private bool IsAntonChannel(GameSession s)
-        => _table?.Endpoints.Any(e => e.Port == s.GamePort && e.Def.Type == 23 && e.Def.Group == 112) == true;
+        => _table?.Endpoints.Any(e => e.Port == s.GamePort && e.Def.Type == 23 && (e.Def.Group == 112 || e.Def.Group == 10 && e.Def.Id == 1)) == true;
 
     private bool IsModernRaidChannel(GameSession s)
         => IsSpecialChannel(s, 115) || IsSpecialChannel(s, 114) || IsSpecialChannel(s, 113) || IsSpecialChannel(s, 109);

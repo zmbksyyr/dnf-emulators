@@ -14,7 +14,7 @@ namespace FreshRoot;
 // PVF 不可用且库无缓存时回退旧的嵌入 JSON 快照。
 public static class EquipmentCatalog
 {
-    public const int CacheSchemaVersion = 4;
+    public const int CacheSchemaVersion = 5;
 
     // Materials: 0 non-armor, 1 cloth, 2 leather, 3 light (larmor), 4 heavy (harmor), 5 plate.
     // Tag bit 0x100 marks paths under equipment/character/common/ (normal gear pool).
@@ -102,7 +102,7 @@ public static class EquipmentCatalog
     private sealed class ParsedRow
     {
         public int Id;
-        public int Rarity, MinLv, Dur, Price = -1, Value = -1, RepairPrice, Grade, SetIndex;
+        public int Rarity, MinLv, WearCorrection, Dur, Price = -1, Value = -1, RepairPrice, Grade, SetIndex;
         public bool HasDur, HasValue, HasPrice;
         public string Kind = "";
         public string ImportPath = "";
@@ -146,7 +146,7 @@ public static class EquipmentCatalog
             material[row.Id] = PathMaterial(entries[index].Path)
                 | (entries[index].Path.StartsWith("equipment/character/common/", StringComparison.OrdinalIgnoreCase) ? CommonPathTag : 0);
             if (row.SetIndex > 0) setIndex[row.Id] = row.SetIndex;
-            meta[row.Id] = new[] { row.Rarity, row.MinLv, row.Dur };
+            meta[row.Id] = new[] { row.Rarity, row.MinLv, row.Dur, row.WearCorrection };
             if (row.Kind.Length > 0) kinds[row.Id] = row.Kind;
             // 只保留克隆装扮的类别，避免把全部道具类别都塞进缓存。
             if (row.Category.Contains("clear avatar", StringComparison.OrdinalIgnoreCase)) clones[row.Id] = row.Category;
@@ -256,7 +256,7 @@ public static class EquipmentCatalog
             int close = line.IndexOf(']');
             if (close < 2 || (close + 1 < line.Length && line[close + 1] == '/')) continue;
             string tag = line.Substring(1, close - 1).Trim().ToLowerInvariant();
-            if (tag != "rarity" && tag != "minimum level" && tag != "durability" && tag != "price"
+            if (tag != "rarity" && tag != "minimum level" && tag != "correction equipped level" && tag != "durability" && tag != "price"
                 && tag != "value" && tag != "repair price" && tag != "grade"
                 && tag != "equipment type" && tag != "item category" && tag != "import script" && tag != "part set index") continue;
             if (!seen.Add(tag)) continue;
@@ -264,6 +264,7 @@ public static class EquipmentCatalog
             switch (tag)
             {
                 case "rarity": row.Rarity = FirstInt(value, 0); break;
+                case "correction equipped level": row.WearCorrection = FirstInt(value, 0); break;
                 case "minimum level": row.MinLv = FirstInt(value, 0); break;
                 case "durability": row.HasDur = true; row.Dur = FirstInt(value, 0); break;
                 case "price": row.HasPrice = true; row.Price = FirstInt(value, -1); break;

@@ -131,6 +131,14 @@ public static partial class QuestCatalog
         var bytes=new byte[30004];BitConverter.GetBytes(30000u).CopyTo(bytes,0);
         if(row!=null)foreach(uint id in EffectiveCompleted(row))if(id>0&&id<30000)bytes[4+id]=1;
         bytes[4 + NamelessWarpFlag] = showNameless ? (byte)1 : (byte)0;
+        // hiddennpc.etc hides Seria (2) until the normal rescue quest 3149.
+        // Blade meets NPC 2 at the end of 12461. Project only the shared
+        // inn's reveal, without granting the normal rescue or its rewards.
+        const int meetSeria = 12461, rescueSeria = 3149;
+        if (showNameless && town == 38 && area == 1 &&
+            bytes[4 + meetSeria] != 0 && bytes[4 + rescueSeria] == 0 &&
+            BladeSongRestrictions.IsBladeSongChar(row) && !CharStore.GetAcceptedQuests(row).Contains((uint)rescueSeria))
+            bytes[4 + rescueSeria] = 1;
         // The Oculus 12154 hides Dana (331). Replay the earlier Jelva scene only
         // while talking to her. Never change server completion or quest eligibility.
         if (town == 22 && area == 3 && bytes[4 + 12154] != 0 &&

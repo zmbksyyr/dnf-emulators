@@ -28,6 +28,78 @@ sealed partial class Launcher
             await Task.Delay(500);
             await Capture("home");
             await Test("document.images[0].naturalWidth>0");
+            if(File.Exists(Path.Combine(home,"plugins.flag")))
+            {
+                string path=Path.Combine(Bridge.Root,"100Plugins");
+                var dll=Path.Combine(path,"100CNPlugins.dll");
+                var ini=Path.Combine(path,"AutoFire","AutoFire.ini");
+                byte[] Read(string file)=>File.ReadAllBytes(file);
+                void Check(bool pass,string name){if(!pass) throw new Exception(name);File.AppendAllText(trace,"PASS "+name+"\n");}
+                async Task Panel(){
+                    await Test("document.querySelector('[aria-label=\"自助服务\"]').click();plugins.open");
+                    await Until("pluginList.children.length===6&&!el('optAutoFire').disabled");
+                }
+                async Task Save(){
+                    await Test("!pluginSave.disabled");
+                    await view.ExecuteScriptAsync("pluginSave.click()");
+                    await Until("!plugins.open&&el('status').textContent.includes('已保存')");
+                }
+                var orig=Read(dll);var config=Read(ini);
+                var items=Directory.GetFiles(path,"*.ini",SearchOption.AllDirectories).ToDictionary(s=>s,Read);
+                var off=Read(Path.Combine(home,"PluginProfiles","AutoFireOff.bin"));
+                if(File.Exists(Path.Combine(home,"off.flag"))){
+                    await Panel();
+                    await Test("!el('optAutoFire').checked&&el('optDpsMeter').checked&&!el('optCombatPower').checked");
+                    await Capture("off");
+                    Check(Read(dll).SequenceEqual(off),"startup sees AutoFire off");
+                    await Test("pluginCancel.click();!plugins.open");
+                    string profile=Path.Combine(home,"PluginProfiles","AutoFireOn.bin");
+                    File.Move(profile,profile+".test");
+                    try{
+                        await Test("document.querySelector('[aria-label=\"自助服务\"]').click();plugins.open");
+                        await Until("pluginList.children.length===6");
+                        await Test("el('optAutoFire').disabled&&!el('optDpsMeter').disabled&&pluginSave.disabled");
+                        await Test("pluginCancel.click();!plugins.open");
+                        Check(Read(dll).SequenceEqual(off),"missing profile cannot replace plugin");
+                    }finally{File.Move(profile+".test",profile);}
+                    await Panel();
+                    var dps=Path.Combine(path,"DpsMeter","DpsMeter.ini");
+                    var old=Read(dps);
+                    try{
+                        File.WriteAllBytes(dps,[..old,13,0,10,0]);
+                        await Test("el('optDpsMeter').click();pluginSave.click();pluginPending");
+                        await Until("!pluginPending&&plugins.open&&el('pluginMsg').textContent.includes('已变更')");
+                        Check(Read(dps).Length==old.Length+4,"concurrent edit preserved");
+                    }finally{File.WriteAllBytes(dps,old);}
+                    return;
+                }
+                await Panel();
+                await Capture("plugin-on");
+                await Test("el('optAutoFire').checked&&el('optDpsMeter').checked&&!el('optCombatPower').checked&&pluginSave.disabled");
+                await Test("el('optDpsMeter').click();pluginCancel.click();!plugins.open");
+                await Panel();
+                await Test("el('optDpsMeter').checked&&pluginSave.disabled");
+                Check(Read(dll).SequenceEqual(orig)&&items.All(pair=>Read(pair.Key).SequenceEqual(pair.Value)),"cancel keeps files");
+                await Test("pluginList.querySelectorAll('input').forEach(x=>x.click());!pluginSave.disabled");
+                await Save();
+                await Panel();
+                await Test("!el('optAutoFire').checked&&!el('optDpsMeter').checked&&el('optCombatPower').checked&&!el('optEquipmentSwap').checked&&!el('optPreventMinimize').checked&&!el('optMultiInstance').checked");
+                Check(items.All(pair=>!Read(pair.Key).SequenceEqual(pair.Value))&&Read(dll).SequenceEqual(off),"toggle six, verify disabled DLL");
+                await Test("pluginList.querySelectorAll('input').forEach(x=>x.click());!pluginSave.disabled");
+                await Save();
+                Check(items.All(pair=>Read(pair.Key).SequenceEqual(pair.Value))&&Read(dll).SequenceEqual(orig),"exact round trip");
+                await Panel();
+                await Test("el('optAutoFire').click();!pluginSave.disabled");
+                await Save();
+                Check(Read(dll).SequenceEqual(off)&&items.Where(pair=>pair.Key!=ini).All(pair=>Read(pair.Key).SequenceEqual(pair.Value))&&config.Zip(Read(ini)).Count(x=>x.First!=x.Second)==1,"only AutoFire changed, ini preserves other sections");
+                await Panel();
+                await Capture("plugin-off");
+                await Test("!el('optAutoFire').checked&&el('optDpsMeter').checked&&pluginSave.disabled");
+                await Test("pluginCancel.click();el('help').click();info.open");
+                await Test("info.close();!plugins.open");
+                File.WriteAllText(Path.Combine(home,"off.flag"),"test");
+                return;
+            }
             if(selected!="127.0.0.2")
             {
                 await Test("el('change').click();ip.value='256.0.1.1';dlg.querySelector('form').requestSubmit();dlg.open&&el('msg').textContent.includes('IPv4')");

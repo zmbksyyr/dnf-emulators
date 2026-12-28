@@ -185,16 +185,11 @@ public sealed partial class GameServer
     private async Task<CharRow> GrantSiroccoChallengeLootAsync(Stream stream, GameSession s)
     {
         var run = s.SiroccoChallenge;
-        if (run == null || !SiroccoChallengeDungeons.IsChallengeDungeon(s.DungeonId)) return s.Selected;
+        if (run == null || run.CharId != s.Selected?.Id || run.CurrentDungeon != s.DungeonId ||
+            !SiroccoChallengeDungeons.IsChallengeDungeon(s.DungeonId)) return s.Selected;
         var now = DateTimeOffset.UtcNow;
         if (run.Expired(now))
             _log.Write($"DIAG sirocco-challenge-timeout id={s.Selected?.Id} dungeon={s.DungeonId} elapsed={(now - run.DungeonEnteredAt).TotalSeconds:F0}s limit={SiroccoChallengeDungeons.DungeonTimeLimitSeconds}s (client is the timer authority; clear still granted)");
-        var recorded = _store.RecordSiroccoChallengeClear(s.Selected, s.DungeonId, now);
-        if (recorded == null)
-        {
-            _log.Write($"DIAG sirocco-challenge-clear-save-failed id={s.Selected?.Id} dungeon={s.DungeonId}");
-            return s.Selected;
-        }
         var rewards = new List<(long, long)> { (10312874L, 10L) };
         if (s.DungeonId == 100000539u)
         {
@@ -202,15 +197,17 @@ public sealed partial class GameServer
             rewards.Add((10319559L, Random.Shared.Next(21, 31))); // 神识之种 21~30
             rewards.Add((10316031L, Random.Shared.Next(5, 11)));  // 紫英花瓣 5~10
         }
-        var before = CharStore.GetInventory(recorded);
-        var loot = _store.GrantDungeonLoot(recorded, $"sirocco-challenge:{s.DungeonEnteredAt.UtcTicks}:{s.DungeonId}", rewards);
+        var before = CharStore.GetInventory(s.Selected);
+        var loot = _store.SettleDungeonReward(s.Selected, s.DungeonId, 0, s.DungeonEnteredAt, now, rewards, out bool granted);
         if (loot == null)
         {
-            _log.Write($"DIAG sirocco-challenge-settle-full id={s.Selected?.Id} dungeon={s.DungeonId} item=10312874");
-            return recorded;
+            _log.Write($"DIAG sirocco-challenge-clear-save-failed id={s.Selected?.Id} dungeon={s.DungeonId}");
+            return null;
         }
         ApplyTicketRow(s, loot);
-        foreach (var (item, _) in rewards)
+        await DeliverDungeonMailAsync(s);
+        if (!granted) return s.Selected;
+        foreach (var item in rewards.Select(r => r.Item1).Distinct())
         {
             var next = CharStore.GetInventory(loot).FirstOrDefault(i => i.ItemId == item && !before.Contains(i));
             if (next.ItemId == item) await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(next.Slot, next.ItemId, next.Count), "sirocco-challenge-settle-reward14");
@@ -219,6 +216,6 @@ public sealed partial class GameServer
         if (runDone) s.SiroccoChallenge = null;
         await SendAsync(stream, s, 0, 589, BuildSiroccoChallengeSequential589(loot, now, _store.UnlimitedEntries), "sirocco-challenge-settle-seq589");
         _log.Write($"DIAG sirocco-challenge-settle id={s.Selected?.Id} dungeon={s.DungeonId} item=10312874 count={rewards.Sum(r => r.Item2)} runDone={runDone}");
-        return loot;
+        return s.Selected;
     }
 }

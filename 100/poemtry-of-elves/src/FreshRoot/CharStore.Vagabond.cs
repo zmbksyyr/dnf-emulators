@@ -27,5 +27,5 @@ public sealed partial class CharStore
 
     public static bool CanUseOffHand(CharRow row, long item)
         => row.Job == 11 && (GetGrowType(row) & 15) == 4
-           && VagabondLightsabers.Value.Contains(item) && EquipmentMetadata.Level(item) <= row.Level;
+           && VagabondLightsabers.Value.Contains(item) && EquipmentMetadata.WearLevel(item) <= row.Level;
 }

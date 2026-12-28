@@ -9,9 +9,9 @@ public sealed partial class CharStore {
  // 这里只登记服务端会发放的几种。`fixed` 表示成功后把强化等级直接设为 <等级>（覆盖原强化等级），
  // 失败则保持不变。这几种券都没有 [check usable itemlevel] 等级限制。
  public static readonly System.Collections.ObjectModel.ReadOnlyDictionary<long,(int Level,int Percent)> ReinforceTickets=new(new Dictionary<long,(int,int)>{{10305815L,(10,100)},{10316114L,(10,90)},{10316123L,(10,10)}});
- public sealed record CraftState(long Item,int Type=0,int Value=0,int Upgrade=0,uint Quality=0,string Myth="",string Gems="",uint[] Emblems=null,uint EnchantCard=0,uint TitleRoll=0,int Forge=0,ushort TitleTable=0,ushort TitleOption=0,
+ public sealed record CraftState(long Item,int Type=0,int Value=0,int Upgrade=0,uint Quality=0,string Myth="",string Gems="",uint[]? Emblems=null,uint EnchantCard=0,uint TitleRoll=0,int Forge=0,ushort TitleTable=0,ushort TitleOption=0,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Inherited=false,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] FusionPart Fusion=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] FusionPart? Fusion=null,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool BoundByWear=false,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] byte EnchantStage=0,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool NoDisassembly=false,
@@ -22,7 +22,7 @@ public sealed partial class CharStore {
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] int Reinforce11=0,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] int Reinforce12=0,
         [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] long QuestSource=0);
- public sealed record FusionPart(uint Item,CraftState Source,int? Durability,string Unsealed,string Options);
+ public sealed record FusionPart(uint Item,CraftState? Source,int? Durability,string? Unsealed,string? Options);
  public static Dictionary<int,CraftState> GetCraftState(CharRow row){if(row==null)return new();var values=JsonNode.Parse(row.StateJson)?["equipment_craft"]?.Deserialize<Dictionary<int,CraftState>>()??new();
  foreach(var (key,c) in values.ToArray())if(c.TitleRoll!=0)values[key]=c with{TitleTable=(ushort)c.TitleRoll,TitleOption=(ushort)(c.TitleRoll>>16),TitleRoll=0};
  return values;}

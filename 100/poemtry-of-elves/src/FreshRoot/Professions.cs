@@ -79,6 +79,19 @@ public sealed partial class CharStore
         return state==null?null:CommitCharacterState(row,state);
     }
 
+    // Both cards and their crafted beads store the upgrade on the individual bag slot.
+    // Resolve the stage against the original card, never against a bead template.
+    private static bool ReadEnchantStage(CharRow row,Dictionary<int,CraftState> states,
+        (int Slot,long ItemId,long Count) source,long card,out byte stage)
+    {
+        stage=0;
+        if(!GearSlotsOpen(row,source.Slot))return false;
+        if(!states.TryGetValue(source.Slot,out var meta))return true;
+        if(meta.Item!=source.ItemId || meta.EnchantCard!=0)return false;
+        stage=meta.EnchantStage;
+        return stage==0 || source.Count==1 && ReadUpgradeCard(card) is {} def && stage<=def.maximum;
+    }
+
     private static string PlanEnchantment(CharRow row,int source,int list,int target,uint context,int scroll,JsonObject provider)
     {
         if(context!=0 || list is not (0 or 3) || (list==0 && (target<9||target>64||source==target)))return null;
@@ -118,11 +131,13 @@ public sealed partial class CharStore
         var states=GetCraftState(row);
         int key=list==3?65536+part:target;
         var old=states.GetValueOrDefault(key)??new CraftState(item);
-        if(old.Item!=item||old.EnchantCard==card)return null;
+        if(old.Item!=item || !GearSlotsOpen(row,key) || !ReadEnchantStage(row,states,src,card,out byte stage)
+            || old.EnchantCard==card && old.EnchantStage==stage)return null;
+        if(src.Count==1)states.Remove(source);
         inv.Remove(src);
         if(src.Count>1)inv.Add((source,src.ItemId,src.Count-1));
         if(!PayMaterials(inv,costs))return null;
-        states[key]=old with {EnchantCard=(uint)card};
+        states[key]=old with {EnchantCard=(uint)card,EnchantStage=stage,TitleTable=0,TitleOption=0};
         return WithCraftState(WithInventory(root.ToJsonString(),inv),states);
     }
 
@@ -133,7 +148,8 @@ public sealed partial class CharStore
         if(range.Start==9)return false;
         int limit=output is >=3033 and <=3037 ? int.MaxValue : Professions.Catalog.Value.Stacks.GetValueOrDefault(output,999);
         if(limit<1)return false;
-        foreach(var old in inv.Where(x=>x.ItemId==output&&x.Count<limit).ToArray())
+        var craft=GetCraftState(row);
+        foreach(var old in inv.Where(x=>x.ItemId==output&&x.Count<limit && !(craft.GetValueOrDefault(x.Slot)?.EnchantStage>0)).ToArray())
         {
             int add=(int)Math.Min(limit-old.Count,count);
             inv.Remove(old);inv.Add((old.Slot,output,old.Count+add));
@@ -161,10 +177,27 @@ public sealed partial class CharStore
            (state["expert_job_level"]?.GetValue<int>()??0)<r.Level||
            !db.Cards.TryGetValue((int)card.ItemId,out var spec)||spec.Rarity!=r.Grade||
            !db.BeadOutput.TryGetValue((int)card.ItemId,out int item))return null;
-        inv.Remove(card);if(card.Count>1)inv.Add((source,card.ItemId,card.Count-1));
-        if(!PayMaterials(inv,r.Cost)||!PayMaterials(inv,r.Extra)||!ReceiveProduct(row,inv,item,1))return null;
+        var states=GetCraftState(row);
+        if(!ReadEnchantStage(row,states,card,card.ItemId,out byte stage))return null;
+        inv.Remove(card);
+        if(card.Count>1)inv.Add((source,card.ItemId,card.Count-1));
+        else states.Remove(source);
+        if(!PayMaterials(inv,r.Cost)||!PayMaterials(inv,r.Extra))return null;
+        if(stage==0)
+        {
+            if(!ReceiveProduct(row,inv,item,1))return null;
+        }
+        else
+        {
+            var range=CategoryRange(item);
+            int end=Math.Min(range.End,range.Start+23+GetExpansionExtraSlots(row));
+            int dest=FirstFreeSlot(inv.Select(x=>x.Slot).Concat(states.Keys).ToHashSet(),range.Start,end);
+            if(range.Start==9 || dest<0 || EpicLocked(state,dest))return null;
+            inv.Add((dest,item,1));
+            states[dest]=new CraftState(item,EnchantStage:stage);
+        }
         Professions.Gain(state,row.Level,1);
-        return CommitCharacterState(row,WithInventory(state.ToJsonString(),inv));
+        return CommitCharacterState(row,WithCraftState(WithInventory(state.ToJsonString(),inv),states));
     }
 
     public CharRow? ExtractExpert(CharRow row,int source,int target,long expectedItem)
