@@ -1616,6 +1616,14 @@ public static class DungeonLoader
         if (layouts.Count > 256 || members.Count == 0)
             return false;
 
+        static bool HasValidSealDoor(Dictionary<string, List<List<string>>> layoutFields) =>
+            QuestRules.QuestNumbers(layoutFields, "[seal door map index]", out List<int> sealMap) &&
+            sealMap.Count == 1 && sealMap[0] > 0 && sealMap[0] <= ushort.MaxValue &&
+            QuestRules.QuestNumbers(layoutFields, "[seal door pos]", out List<int> sealPos) &&
+            sealPos.Count == 2 &&
+            sealPos[0] >= 0 && sealPos[0] <= byte.MaxValue &&
+            sealPos[1] >= 0 && sealPos[1] <= byte.MaxValue;
+
         var active = new List<int>();
         var cleared = new List<int>();
         var normal = new List<int>();
@@ -1658,10 +1666,22 @@ public static class DungeonLoader
                 return false;
             }
 
+            ushort quest = (ushort)connection[1];
+            if (type == 1)
+            {
+                // [quest connection] 1 <questId> 表示完成前置主线后永久切换的正式常规图（如根特南门 Maze 2）。
+                // 开启主动或随机深渊时不得回退到旧任务过渡图；仅校验当前迷宫自身具备合法封印门配置即可正常进入。
+                if ((hell || randomHell) && !HasValidSealDoor(fields))
+                    continue;
+
+                if (completed.Contains(quest))
+                    cleared.Add(i);
+                continue;
+            }
+
             if (hell || (randomHell && escape.Count > 0 && escape[0] != 0))
                 continue;
 
-            ushort quest = (ushort)connection[1];
             if (catalog is not null && catalog.TryGetValue(quest, out var definition))
             {
                 if (!QuestRules.QuestNumbers(definition, "[cant giveup]", out List<int> solo))
@@ -1670,12 +1690,7 @@ public static class DungeonLoader
                     continue;
             }
 
-            if (type == 1)
-            {
-                if (completed.Contains(quest))
-                    cleared.Add(i);
-            }
-            else if (difficulty >= connection[2])
+            if (difficulty >= connection[2])
             {
                 bool doing = members.Any(member =>
                     member.Quests.Any(entry => entry.Id == quest && entry.Progress != 0));
