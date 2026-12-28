@@ -96,15 +96,15 @@
 <!-- LAST-UPDATE:START -->
 | 仓库 | 上游最后提交日期 |
 |---|---|
-| `60/dnf-60-server` | 2026-12-26 |
-| `60/dnf-classic` | 2026-12-27 |
+| `60/dnf-60-server` | 2026-12-27 |
+| `60/dnf-classic` | 2026-12-28 |
 | `60/dnf60-a4` | 2026-11-18 |
 | `70/Launcher-70s3a3` | 2026-10-30 |
 | `70/Server-70s3a3` | 2026-10-30 |
 | `85/rednf` | 2026-10-20 |
 | `86/86JP` | 2026-08-19 |
 | `86/86JPGMTool` | 2026-08-07 |
-| `86/DNF-Server-86-Version` | 2026-12-27 |
+| `86/DNF-Server-86-Version` | 2026-12-28 |
 | `86/S4A12ClientPatch` | 2026-08-07 |
 | `86/S4A21ClientPatch` | 2026-09-21 |
 | `86/S4A21GmTool` | 2026-08-30 |
@@ -116,11 +116,11 @@
 | `95/95JP-Store` | 2026-12-15 |
 | `95/ServerS5A9` | 2026-12-19 |
 | `100/100cn-diancang` | 2026-12-22 |
-| `100/dof100service` | 2026-12-26 |
-| `100/poemtry-of-elves` | 2026-12-26 |
+| `100/dof100service` | 2026-12-27 |
+| `100/poemtry-of-elves` | 2026-12-28 |
 | `110/110cn` | 2026-12-26 |
 | `110/S9A5ClientPatch` | 2026-12-15 |
-| `110/S9A5Server` | 2026-12-17 |
+| `110/S9A5Server` | 2026-12-27 |
 <!-- LAST-UPDATE:END -->
 
 由 Daily mirror 同步时自动刷新，请勿手工编辑。
