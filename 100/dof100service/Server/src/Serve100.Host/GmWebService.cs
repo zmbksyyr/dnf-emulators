@@ -210,6 +210,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         web.MapGet("/api/characters/{id:long}/progress",(long id)=>BuildProgress(id) is { } value?JsonResult(value):NotFound());
         web.MapGet("/api/characters/{id:long}/inventory",(long id)=>BuildInventory(id) is { } value?JsonResult(value):NotFound());
         web.MapGet("/api/characters/{id:long}/mail",(long id)=>BuildSafeMail(id) is { } value?JsonResult(value):NotFound());
+        web.MapGet("/api/mail-records",(HttpContext context)=>Guard(()=>MailRecords(context)));
         web.MapPost("/api/characters/{id:long}/delete-mail",(long id,HttpContext context,CancellationToken token)=>DeleteMail(id,context,token));
         web.MapGet("/api/characters/{id:long}/quests",(long id)=>BuildQuests(id) is { } value?JsonResult(value):NotFound());
         web.MapPost("/api/characters/{id:long}/quests",(long id,HttpContext context,CancellationToken token)=>EditQuests(id,context,token));

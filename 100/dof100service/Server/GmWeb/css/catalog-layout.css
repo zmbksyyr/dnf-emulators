@@ -117,14 +117,14 @@
 #content .mail-manager .mail-table-wrap { flex: 1; min-height: 120px; max-height: none; overflow: auto hidden; }
 #content .mail-manager-footer { padding: 0; gap: 6px 10px; }
 #content .mail-manager-footer .gm-catalog-footer { padding: 0; }
-#content .mail-manager .mail-table { min-width: 820px; width: 100%; border-collapse: collapse; table-layout: fixed; }
+#content .mail-manager .mail-table { min-width: 870px; width: 100%; border-collapse: collapse; table-layout: fixed; }
 #content .mail-table :is(th,td) { padding: 0 5px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 #content .mail-table th { height: 34px; }
 #content .mail-table th:nth-child(1) { width: 44px; text-align: center; }
 #content .mail-table th:nth-child(2) { width: 68px; text-align: center; }
 #content .mail-table th input { margin: 0 5px 0 0; vertical-align: middle; }
 #content .mail-table th:nth-child(4) { width: 130px; }
-#content .mail-table th:nth-child(5) { width: 150px; }
+#content .mail-table th:nth-child(5) { width: 190px; }
 #content .mail-table th:nth-child(6) { width: 158px; }
 #content .mail-table th:nth-child(7) { width: 90px; }
 #content .mail-table th:nth-child(8) { width: 65px; }
@@ -153,3 +153,11 @@
     #content .gm-catalog-pager input { width: 46px; }
     .gm-stack-table :is(th,td):nth-child(2):not([colspan]) { display: none; }
 }
+
+/* 邮件记录查看范围：当前角色 / 全服记录 / 指定账号，以及收件人第二行（账号 · UID · CID）。 */
+#content .mail-manager > .mail-manager-heading { flex-wrap: wrap; justify-content: space-between; gap: 8px 12px; }
+#content .mail-scope { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; min-width: 0; }
+#content .mail-scope label { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; color: var(--text-muted); white-space: nowrap; }
+#content .mail-scope select { min-height: 30px; height: 30px; min-width: 112px; padding: 0 8px; font-size: 13px; background-color: var(--canvas); color: var(--text); border: 1px solid var(--border); border-radius: 6px; }
+#content .mail-table .mail-party-recipient strong { display: block; font-size: 13px; line-height: 20px; overflow: hidden; text-overflow: ellipsis; }
+#content .mail-table .mail-party-recipient small { display: block; font-size: 12px; line-height: 18px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; }

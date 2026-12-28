@@ -180,3 +180,7 @@ $id = '31570003-' + ([guid]::NewGuid().ToString().Substring(9))
 ## 全服道具查询（全服管理）
 
 网页 GM 侧栏“全服管理 → 道具查询”只读查询玩家库中全服角色持有的某件道具：输入物品 ID 或名称后，按 `native_item` 的 list 0/2/3 统计每个角色的背包、角色仓库、穿戴装备数量，另计 `native_account_vault_item` 与 `native_account_common_item` 的账号金库数量和 `native_mail` 未领取未过期邮件附件数量，并给出合计；显示每个角色的槽位与在线状态。名称搜索走物品目录，匹配多个物品时可点击切换。另提供“查询金币”：按账号汇总角色背包金币（`native_inventory.gold`）、账号金库金币（`native_account_vault.money`）与未领取未过期邮件金币（`native_mail.gold`），并列出角色背包金币明细。接口：`GET /api/item-query?q=`、`GET /api/item-query/gold`，仅在 `players.sqlite3` 原生模式与本地 GM 已授权时可用。
+
+## 邮件记录查阅范围与收件人身份
+
+网页 GM「邮件记录」页支持按范围查看：**全服记录**（默认，所有账号角色）、**当前角色**（可删除邮件）、**指定账号**（下拉选择账号，查看该账号下全部角色的邮件记录）。全服与账号记录按发送时间倒序（同时间按邮件编号倒序），最多返回最近 1000 封。全服/账号记录同样支持勾选删除：前端按邮件所属角色分组，逐角色调用既有 `POST /api/characters/{id}/delete-mail`（使用该行自带版本号与独立请求号），服务端仍按原规则校验收件角色状态、附件作废与版本冲突。接口 `GET /api/mail-records?scope=all` 与 `GET /api/mail-records?scope=account&account=账号名`（`GmWebMailDelete.cs`），返回 `rows`、`total`、`truncated`；`/api/characters/{id}/mail` 同步补充 `recipientAccount`、`recipientUid`。收件人列第一行显示角色名与 CID（如 `测试1 · CID 1`），第二行显示账号与 UID（如 `账号 1111 · UID 2`）；搜索支持发件人、收件人、账号、UID、CID。
