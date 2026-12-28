@@ -88,7 +88,7 @@ evidence:
   - eacd6d279731:Document/SealedTreasure-Research-20261019/README.md
   - Document/GoldSilverHorn-20261019.md
   - eacd6d279731:Document/GoldSilverHorn-Research-20261019/rewards.md
-updated: 2026-12-13
+updated: 2026-12-26
 ---
 
 # 掉落、翻牌与开罐总览
@@ -168,10 +168,11 @@ updated: 2026-12-13
 
 - **`#124` 掉落重构保留缺口**：`#23` 个人地面掉落可见性与拾取隔离尚未完成双客户端验证；普通表分母、`(r)itemdropinfo_control.etc` 金币控制、`[item drop rarity control]`、`[drop upgrade rarity]` 及 `[drop bonus of dungeon level increase]` 尚未接入；深渊与异界外部池（A21 `independentdrop.lst` 为空）仍为后置能力。
 - **`#128` 独立掉落第 16 字段**：原始第 16 过滤字段保留未筛选；A21 缺失物品引用 `10150672` 保持告警跳过不重抽。
+- **独立掉落的停用图纸**：保留原始行、元数据和权重。抽中带 `[impossible contents] enable` 的设计图时跳过该件，不重抽。0.4.2 仅命中[两张已废弃的卷轴](../../../Document/tasks/bug-043-175/ExpertRecipes.md)。不影响存量物品。
 - **`#125` 任务助手掉落加成**：个人概率下限与共享缺材追加数量已完成代码与自动化验证，仍待部署与实机验收。
 - **场景物件个人任务提示**：单人/组队入包已实机验收，但头顶获得物品提示未闭环；且 A21 破坏报文无实例 ID，模型边界无法做同模板实例级去重。
 - **`#122` `NOTI-0x0353` 提示口径**：客户端固定“8次/30次”文案与实际递增口径不一致，当前固定下发 `0/0` 兼容投影。
-- **开罐与魔盒未支持项**：`[lottery use need item]` 抽奖材料、多件/时装/宠物型普通袖珍罐结果仍按显式诊断失败关闭；普通袖珍罐无满包转邮件策略。
+- **开罐边界**。普通模式支持单件装备、声明数量的可用堆叠奖励和显式金币金额。钥匙取自 `[lottery use need item]`。多件装备、时装、宠物等未接入结果不扣罐，满包不转邮件。详见[袖珍罐](jars-and-cards.md)。
 - **组队翻牌边界**：中途离场导致剩余成员全部完成免费确认时，主动下行广播尚未接入离场路径；付费牌组队精确展示节奏缺双人实包。
 
 ## 历史证据回链

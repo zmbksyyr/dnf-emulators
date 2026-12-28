@@ -1,5 +1,29 @@
 # 协议清单
 
+## 角色关系与邀请（#69，2026-12-27）
+
+[普通组队、交易、决斗邀请](game/client-to-server/0x000A.md)与[接受](game/client-to-server/0x000B.md)按双方黑名单检查。[玩家发信](game/client-to-server/0x005E.md)和[多附件发信](game/client-to-server/0x013B.md)按收件人单向检查。普通组队和面交被拉黑时回失败并发[系统聊天行](game/server-to-client/NOTI-0x01F7.md)，发信被拦截时回失败并弹窗。三项提示均经 A21 实机确认。[删角](game/client-to-server/0x0006.md)后在线拉黑方也刷新[黑名单](game/client-to-server/0x0078.md)，[最近伙伴](game/client-to-server/0x02A3.md)下次查询重建。[原有实测与本轮验收](../Document/tasks/issue-69/user-test.md)。
+
+## 未开放设计图的客户端入口（#175，2026-12-27）
+
+A21 抽测 11 张。[0x0019](game/client-to-server/0x0019.md) 收到金币配方、旧附魔卷轴 5800 和装备升级样本。[0x002C](game/client-to-server/0x002C.md) 收到 10002594。10090324 显示活动未开放。后续金币材料复测确认 10002152 和 5103 均能提交、产出并同步余额。
+
+## 旧设计图尾值 2 和 5（#175，2026-12-27）
+
+[0x0019](game/client-to-server/0x0019.md) 补录 70 服结算与 A21 实测。台服 70 和 JP86 的 128 张配方输入输出一致，5001、5200 由改动前拒绝变为 A21 实测制作成功。128 张均通过服务端结算测试。尾值原义未定。
+
+## 圣物转换（#175，2026-12-27）
+
+[0x010F](game/client-to-server/0x010F.md) 接入魔封券 8～17 与传承券 18，保持原有扣减和原位刷新。ContentStatic + CurrentImplementation，见[验收](../Document/tasks/bug-043-175/Relic.md)，待 A21 实测。
+
+## 普通新制装备等级差（#175，2026-12-27）
+
+[0x0019](game/client-to-server/0x0019.md) 沿用原请求，按实际消耗结算。等级不足时公告框列出最低和当前制作等级（Fresh175 巨剑图 ClientVerified），节省材料时只发聊天系统行（CurrentImplementation）。[规则及实测步骤](../Document/tasks/bug-043-175/Mastery.md)。
+
+## 罗杰材料加工（#175 P6，2026-12-26）
+
+[0x0019](game/client-to-server/0x0019.md) 加入菜单 20 内 31 个加工单的城镇 mode 1 候选。ContentStatic + CurrentImplementation，菜单实际请求与客户端展示待验证。
+
 ## 安徒恩共享掉落与拾取回执（2026-12-26）
 
 普通及觉醒安徒恩的每日独立掉落按[队伍共享规则](../knowledge/domains/dungeon/special-modes.md#61-安徒恩普通征伐与觉醒安徒恩78)生成。[CMD 0x002B](game/client-to-server/0x002B.md#拾取失败与等待状态) 普通拾取拒绝回复请求者，容量不足 `00 04`，其他失败 `00 15`。A21 等待项处理有静态证据，组队用药、复活仍待实机验证。
@@ -11,6 +35,10 @@
 **ClientStatic / ContentStatic / ClientVerified，隐藏路线已实测**。黄金王 2011 的 Boss 过场通过 [CMD 0x002D](game/client-to-server/0x002D.md#黄金王的秘密洞穴181) 在清房前请求 (7,1)。普通路线已有实机结算记录。
 
 **ClientStatic / ContentStatic / CurrentImplementation，玩家已通关，协议细节未逐项验证**。遗忘之森精灵击杀复用 [NOTI 0x01EA](game/server-to-client/NOTI-0x01EA.md) 与 0x01E8、0x01E9。时空裂隙装置不计击杀。[NOTI 0x022D](game/server-to-client/NOTI-0x022D.md) 已证控偶计量读写，三个副本的触发均未证，未接线。
+
+## 商城购买拒绝（#179，2026-12-25）
+
+**ClientStatic / Confirmed**。核对 [0040 回包分支与简中资源](game/server-to-client/CMD-0x0040.md#商城拒绝码1792026-12-25)。**CurrentImplementation**。[购买和赠礼](game/client-to-server/0x0040.md)区分等级、限购、禁赠、余额与优惠券原因。109 为两字节特例，显示待实机。
 
 ## 劳动节称号变更（#151，2026-12-24）
 
@@ -830,7 +858,7 @@ A21 在环境 24 发出第 0 页的 [加点 CMD001D](game/client-to-server/0x001
 | `0x01` | `0x0264` | `EnchanterStoreDecoder` | CurrentImplementation，待 A21 实机 | [0x0264](game/client-to-server/0x0264.md) |
 | `0x01` CMD | `0x00EB` | `DisjointMachineReply` | CurrentImplementation，待 A21 实机 | [0x00EB](game/client-to-server/0x00EB.md) |
 | `0x01` CMD | `0x00EC` | `DisjointMachineReply` | CurrentImplementation，待 A21 实机 | [0x00EC](game/client-to-server/0x00EC.md) |
-| `0x01` CMD | `0x00EE` | `ExpertJobProductionReply` | CurrentImplementation，炼金与控偶产物 ClientVerified，原帧待补 | [0x00EE](game/client-to-server/0x00EE.md) |
+| `0x01` CMD | `0x00EE` | `ExpertJobProductionReply` | CurrentImplementation，批量回执为单次成功产量，炼金与控偶产物 ClientVerified，原帧待补 | [0x00EE](game/client-to-server/0x00EE.md) |
 | `0x01` CMD | `0x00EF` | `ExpertJobGiveUpAcknowledgement` | CurrentImplementation，待 A21 实机 | [0x00EF](game/client-to-server/0x00EF.md) |
 | `0x01` CMD | `0x00F0` | `DisjointMachineReply` | CurrentImplementation，待 A21 实机 | [0x00F0](game/client-to-server/0x00F0.md) |
 | `0x01` CMD | `0x01A0` | `ExpertJobProductionReply` | CurrentImplementation，ClientStatic 未净化装备用错误码 | [0x01A0](game/client-to-server/0x01A0.md) |
@@ -863,6 +891,10 @@ A21 实机完成了进频道、建团、申请、批准和编入第 6 队，其�
 `feature/anton-raid` 已接开团、门票、实际小队、两阶段出战、断线重入和两阶段结算。上线与 A21 的进一步观察按[集中验收记录](../Document/tasks/anton-raid/delivery/acceptance.md)登记。表中同列还收录研究页，见各页的证据标签与保留项。
 
 [活动列表 `0x006C`](game/server-to-client/NOTI-0x006C.md) 的无详情身份 `181` 启用 A21 的团队频道入口。
+
+[舰炮倒计时](game/server-to-client/NOTI-0x0255.md)使用类型 1 和地图 216（ClientStatic）。[全灭符号 102](game/server-to-client/NOTI-0x0248.md#全灭符号-102) 只随当次变更下发，战况快照不重播（CurrentImplementation）。提前全灭的玩家反馈待 A21 回归。
+
+[黑色火山屏障 111](game/server-to-client/NOTI-0x0248.md#黑色火山屏障-111) 独立于能量 110。二阶段破盾、回满及 219 逐人就绪同步已有实现，过门效果待 A21 实机回归。
 
 [攻坚对象动作](../Document/tasks/a21-raid-behavior-79/README.md)已核对 A21 六字节请求及场景内接收。现行 PVF 留有未启用的测试脚本，`0x0296`／`0x0247` 仅作协议记录。[记录 #485](https://github.com/Gloria-GK-406/DNF-JP-86-Server/issues/485)
 
@@ -1135,11 +1167,10 @@ CurrentImplementation：`Game/Blacklist/` 切片。CMD 0x0076 按名拉黑，成
 
 2026-12-20 补测。[攻坚队输入框](game/client-to-server/0x0011.md) 实机确认普通发言 52 与指挥团发言 53（团长专用，客户端前缀 `/kk `）。两者共用 [NOTI 000C](game/server-to-client/NOTI-0x000C.md)，仅 53 追加团长横幅，实机已见。隔离服 TCP 验证跨队、团外隔离和权限。
 
-CurrentImplementation：CMD 0x0011 一个入口按 mode 分流——区域 3/45/46、队伍 2/9 回推 NOTI 0x000C（含发言者，
-因客户端发言后不本地显示，ClientStatic / Confirmed），私聊 1/7 给对方推 NOTI 0x0041，给发言者回显 NOTI 0x000C，频道喇叭 13 与服务器喇叭
-11/12/57 扣物品后用 NOTI 0x0076，公会 6 用 NOTI 0x0041 发送带发言者名的消息，1:1 会话 43 用 NOTI 0x016F 只投会话对方（见下段）；其余 mode（含本地窗口的
-33／37）回 `[0, 0x11]`，成功不回应答。布局均为 ClientStatic，0x0076 含义 High；已更正 0x0011 的 u32（喇叭槽位／
-会话 id）。无 WireCaptured、无 ClientVerified；reason 0x11 的显示、私聊发送方那一行、喇叭数量显示待实机。
+CurrentImplementation：[CMD 0x0011](game/client-to-server/0x0011.md) 按 mode 分流。区域 3/45/46、队伍 2/9、公开强化房 48 和攻坚队 52/53 推 NOTI 0x000C。
+私聊 1/7 给对方推 NOTI 0x0041，给发言者回显 NOTI 0x000C。频道喇叭 13 与服务器喇叭 11/12/57 扣物品后推 NOTI 0x0076。
+公会 6 推 NOTI 0x0041，1:1 会话 43 用 NOTI 0x016F 只投会话对方。其余 mode（含本地窗口 33/37）回 `[0, 0x11]`。
+公开强化房已观察到 A21 发出 48，服务端按房间 ID 校验，双端显示待复测。攻坚队实测范围见上文。
 
 1:1 对话窗口（CurrentImplementation，待实机）：CMD 0x01A3 按名开会话，没有 CMD 应答，结果是推给双方的 NOTI 0x016A，名单
 [对方, 自己]；客户端每条 0x016A 都新建窗口，所以已开会话不重发，目标不存在／离线／自己等情况一律不回帧。窗口内发言为
@@ -1524,9 +1555,15 @@ DGN120／121／122以独立大会领域服务复用统一门禁、单Cell四轮�
 
 [CMD0003](game/client-to-server/0x0003.md) 改为纯协议成功 ACK，不再撤销登录凭据；断线后使用既有 300 秒重连宽限，新连接交接和密码重新登录失效规则保留。实际切频道日志已定位 EXIT 后的新 LOGIN `ticket_rejected`；Host 回归覆盖先 EXIT 再登录 CH100 与切回普通频道。用户已确认普通频道与CH100切换验收通过；该切换行为为ClientVerified，其他恢复边界仍按自动化证据区分。
 
+## 消耗品规则与原生入口（#41）
+
+**CurrentImplementation**。[个人金库](game/client-to-server/0x0198.md)、[背包](game/client-to-server/0x01AF.md)、[账号金库](game/client-to-server/0x0204.md#账号金库升级工具动作-145) 按各自入口校验固定目标和逐档券。[旧罐](game/client-to-server/0x001B.md) 沿用普通模式与双倍模式。[共享特效](game/client-to-server/0x00FB.md) 补有动画的烟火和玫瑰。[升级券](game/client-to-server/0x01A2.md) 单次抽取目标等级。**ClientStatic**。个人金库动作 45 需要确认，固定工具 50 未见对应右键动作。[真爱玫瑰](game/client-to-server/0x00FB.md) 在发包前检查活动 2004，[接收端](game/server-to-client/NOTI-0x00DB.md#rose2004) 另有专用分支。没有本次请求实帧。[分类与待验项](../Document/tasks/consumable-use-41/README.md)
+
+**ClientStatic / Confirmed**。[升级券确认窗](game/client-to-server/0x01A2.md) 的多级模板 27218 显示起始等级，固定 +10 和随机券共用。[开罐拒绝提示](game/server-to-client/CMD-0x001B.md) 中 04 表示空间不足，7E 触发防沉迷提示。**ClientVerified**。Full41 满包曾触发 7E，服务端日志确认未消耗。**CurrentImplementation**。普通和双倍开罐空间不足统一回 04，已验证编码结果，修正后的画面未复验。
+
 ## 2026-10-07 升级券
 
-[CMD01A2](game/client-to-server/0x01A2.md) 已接入升级券领域服务：PVF 等级范围/升级幅度/模式限制，真实背包扣券与角色 SetLevel、旧主线清理同事务，提交后更新背包、经验点数、任务和技能。请求 `05 00 00` 已观察。首次部署使用原生非零分支，用户反馈升级后弹旧活动窗口；补追确认该分支在等级 >=60 时显示窗口 0x191，当前业务成功改为上游同样的 `00 00` 静默回执，并由 NOTI 同步状态。请求为 WireCaptured，修正为 ClientStatic + CurrentImplementation，修正后 UI 待实机验收。见[说明与验证](../Document/level-up-ticket-20261007.md)。
+[CMD01A2](game/client-to-server/0x01A2.md) 已接入升级券领域服务：PVF 等级范围/升级幅度/模式限制，真实背包扣券与角色 SetLevel、旧主线清理同事务，提交后更新背包、经验点数、任务和技能。请求 `05 00 00` 已观察。首次部署使用原生非零分支，用户反馈升级后弹旧活动窗口；补追确认该分支在等级 >=60 时显示窗口 0x191，当前业务成功改为上游同样的 `00 00` 静默回执，并由 NOTI 同步状态。请求为 WireCaptured，修正为 ClientStatic + CurrentImplementation，2026-12-27 已实测连续升级，未单独记录关窗时序。见[说明与验证](../Document/level-up-ticket-20261007.md)。
 
 ## 2026-10-07 深渊缺票拒绝修正
 
@@ -1794,14 +1831,15 @@ CMD `0x01DE` / NOTI `0x01A1` = Primary；CMD `0x01F8` / NOTI `0x01B9` = Secondar
 | `0x01` | `0x0007` | `RETURN_SELECT_CHARACTER` | Mutation / 有响应 | 双向验证结束（A21） | [0x0007.md](game/client-to-server/0x0007.md) |
 | `0x01` | `0x0008` | GET_USERINFO | Query / mode 2 名单与 mode 3 当前角色详情 | ClientVerified（A21 mode 2/3） | [0x0008.md](game/client-to-server/0x0008.md) |
 | `0x01` | `0x000A` | `REQUEST_PEER` | Mutation / type 0 组队邀请；type 2 决斗房间邀请（2026-11-14，待实机）；type 1 范围外 | ClientVerified（A21 type 0） | [0x000A.md](game/client-to-server/0x000A.md) |
+| `0x01` | `0x0061` | `PEER_CONNECT_RESULT` | Network 遥测 / 单向连接结果上报，无回包 | WireCaptured（A21 双端换向），CurrentImplementation，WireTest | [0x0061.md](game/client-to-server/0x0061.md) |
 | `0x01` | `0x00A6` | `CALL_PARTY_MEMBER_REALTIME_INFO` | Query / 定向刷新队员实时摘要 | ClientVerified（A21 当前在队查询） | [0x00A6.md](game/client-to-server/0x00A6.md) |
-| `0x01` | `0x000B` | `RESPONSE_PEER` | Mutation / type 0 接受邀请；type 2 接受决斗房间邀请（2026-11-14，待实机） | ClientVerified（A21 type 0；真实 body 待归档） | [0x000B.md](game/client-to-server/0x000B.md) |
+| `0x01` | `0x000B` | `RESPONSE_PEER` | Mutation / type 0 接受和手动拒绝邀请，type 2 接受决斗房间邀请 | ClientVerified（普通邀请双向拒绝、重邀和接受），拒绝原始正文待抓，type 2 待实机 | [0x000B.md](game/client-to-server/0x000B.md) |
 | `0x01` | `0x000C` | `SET_PARTY_INFO` | Mutation / 无队时创建、在队时更新；当前成功路径无 CMD 回包 | ClientVerified（既有 A21 12B direct 创建/更新、inline-title 创建）；Normal 编辑残留目标规范化为 CurrentImplementation，新增边界及拒绝仍待实机；inline-title 长度上限 256 B 为 CurrentImplementation，客户端上限待 ClientStatic | [0x000C.md](game/client-to-server/0x000C.md) |
 | `0x01` | `0x000D` | `LEAVE_PARTY` | Mutation / 离队或解散 | ClientVerified（A21 普通成员、多人队长与单人队主动离队） | [0x000D.md](game/client-to-server/0x000D.md) |
 | `0x01` | `0x000E` | `WALKOUT_PARTY_MEMBER` | Mutation / 队长按稳定槽位踢出成员；成功无 CMD 回包 | ClientVerified（A21 城镇两人队成功路径；拒绝与地下城路径待验证） | [0x000E.md](game/client-to-server/0x000E.md) |
 | `0x01` | `0x014F` | `CHANGE_PARTY_MEMBER_POSITION` | 普通队伍按源槽和方向换位 | ClientStatic，原帧与双端 P2P 待验，研究归档 | [0x014F.md](game/client-to-server/0x014F.md) |
 | `0x01` | `0x02B4` | `RESERVE_LEAVE_PARTY` | 副本中预约或撤销退队 | ClientStatic，选图提交与解绑帧序待取证，研究归档 | [0x02B4.md](game/client-to-server/0x02B4.md) |
-| `0x01` | `0x000F` | `ENTER_SELECT_DUNGEON` | Query / 推 NOTI | 实现服务端功能 | [0x000F.md](game/client-to-server/0x000F.md) |
+| `0x01` | `0x000F` | `ENTER_SELECT_DUNGEON` | Query / 推 NOTI | 218 退出后定向选图 221、222 已见服务端日志，转场待实机 | [0x000F.md](game/client-to-server/0x000F.md) |
 | `0x01` | `0x0010` | `SELECT_DUNGEON` | Query / 成功路径推 NOTI，拒绝路径有响应 | A21 15B；#102 双人地图拒绝和按队长权限入场已实测。等级 `AC`、地图或难度不符 `15`、疲劳 `16` 见静态分支和现行映射。#532 专属准入待实机 | [0x0010.md](game/client-to-server/0x0010.md) |
 | `0x01` | `0x0012` | `DELETE_ITEM` | Mutation / 有响应 | ClientVerified（A21 普通装备与堆叠物） | [0x0012.md](game/client-to-server/0x0012.md) |
 | `0x01` | `0x0015` | `BUY_ITEM` | Mutation / 有响应 | 实现服务端功能（A21，部分商品实机通过） | [0x0015.md](game/client-to-server/0x0015.md) |
@@ -1824,7 +1862,7 @@ CMD `0x01DE` / NOTI `0x01A1` = Primary；CMD `0x01F8` / NOTI `0x01B9` = Secondar
 | `0x01` | `0x0045` | `SCORE_SCROLL_STATE` | Query / 有响应 | 实现服务端功能（与牌面计时共用状态；双客户端重测待归档） | [0x0045.md](game/client-to-server/0x0045.md) |
 | `0x01` | `0x0046` | `CARD_SELECT_RIGHT_STATE` | Query / 首次请求与自动计时争用同一牌面状态 | 实现服务端功能（防重复牌面；双客户端重测待归档） | [0x0046.md](game/client-to-server/0x0046.md) |
 | `0x01` | `0x0047` | `SELECT_CARD` | Mutation / 有响应（认领不到牌位时不答） | 实现服务端功能 | [0x0047.md](game/client-to-server/0x0047.md) |
-| `0x01` | `0x0048` | `EPLP_COMMAND` | Mutation / 退出、选图与建局提交互斥；普通再次挑战保留普通迷宫分区 | 单人开始下一个任务已确认；普通再次挑战修复版用户测试完成并授权PR，组队等未覆盖组合保留 | [0x0048.md](game/client-to-server/0x0048.md) |
+| `0x01` | `0x0048` | `EPLP_COMMAND` | Mutation / 退出、选图与建局提交互斥；普通再次挑战保留普通迷宫分区 | 单人开始下一个任务已确认；普通再次挑战修复版用户测试完成并授权PR，组队等未覆盖组合保留。218 的 01 01 保留孵化场资格，待实机 | [0x0048.md](game/client-to-server/0x0048.md) |
 | `0x01` | `0x0075` | `BOSS_DIE_CHECK` | Report / 无 CMD 应答 | WireCaptured（A21 单次 39B 实帧；当前只核对，不以它触发通关） | [0x0075.md](game/client-to-server/0x0075.md) |
 | `0x01` | `0x0076` | `REGISITER_TO_BLACKLIST` | Mutation / 有响应 | 实现服务端功能（黑名单，#60，待实机） | [0x0076.md](game/client-to-server/0x0076.md) |
 | `0x01` | `0x0077` | `DELETE_TO_BLACKLIST` | Mutation / 有响应 | 实现服务端功能（黑名单，#60，待实机） | [0x0077.md](game/client-to-server/0x0077.md) |
@@ -1877,7 +1915,7 @@ CMD `0x01DE` / NOTI `0x01A1` = Primary；CMD `0x01F8` / NOTI `0x01B9` = Secondar
 | `0x01` CMD | `0x0041` | `GEN_CERATICKET` response | Response | 实现服务端功能（失败分支，待实机） | [0x0041.md](game/client-to-server/0x0041.md) |
 | `0x01` CMD | `0x01CC` | `AVATAR_OPTION_CHANGE` response | Response | ClientStatic / CurrentImplementation / ClientVerified（选项提示） | [0x01CC.md](game/client-to-server/0x01CC.md) |
 | `0x01` CMD | `0x01F3` | `USE_DYE` response | Response | ClientStatic / CurrentImplementation / ClientVerified（本人染色、洗色） | [0x01F3.md](game/client-to-server/0x01F3.md) |
-| `0x00` NOTI | `0x01F7` | `SERVER_NOTICE_MESSAGE` | Notification | A21 mode 0 弹窗、3 浮动提示 ClientStatic；mode 2 聊天系统行在 #102 双人地图前置拒绝已实测 | [NOTI-0x01F7.md](game/server-to-client/NOTI-0x01F7.md) |
+| `0x00` NOTI | `0x01F7` | `SERVER_NOTICE_MESSAGE` | Notification | A21 ClientVerified，mode 0 公告确认框（#175）、mode 2 聊天系统行（#102、#598）、mode 3 浮动提示（#598） | [NOTI-0x01F7.md](game/server-to-client/NOTI-0x01F7.md) |
 | `0x00` NOTI | `0x0289` | `HONOR_LEVEL_INFO` | Notification | A21 ClientVerified（荣誉进度、跨品级及同账号两名满级角色共享）；字段见 ClientStatic、WireCaptured | [NOTI-0x0289.md](game/server-to-client/NOTI-0x0289.md) |
 | `0x00` NOTI | `0x0003` | `USER_STATE` | Notification | 实现服务端功能 | [NOTI-0x0003.md](game/server-to-client/NOTI-0x0003.md) |
 | `0x00` NOTI | `0x0002` | `USERINFO` | Notification | ClientVerified（A21 subtype 0 城镇同屏、subtype 1 首房队友虚弱、subtype 3 角色详情） | [NOTI-0x0002.md](game/server-to-client/NOTI-0x0002.md) |
@@ -2208,7 +2246,7 @@ seq 只在真正发送时递增（第五次会话少发一帧，其后每个 seq
 | `0x01` | `0x0029` | `UseRevivalCoinDecoder` | 仅证明 decoder 已注册 | [0x0029](game/client-to-server/0x0029.md) |
 | `0x01` | `0x002A` | `GiveUpGameDecoder` | 仅证明 decoder 已注册 | [0x002A](game/client-to-server/0x002A.md) |
 | `0x01` | `0x002B` | `GetItemDecoder` | A21 勇者确认与掷点已有双端实帧。本服组队掷点经双 A21 验收，已见队友获胜 | [0x002B](game/client-to-server/0x002B.md) |
-| `0x01` | `0x002C` | `UseStackableDecoder` | 仅证明 decoder 已注册 | [0x002C](game/client-to-server/0x002C.md) |
+| `0x01` | `0x002C` | `UseStackableDecoder` | CurrentImplementation，副职业图纸首次学习扣图、已学拒绝，重复学习提示待验 | [0x002C](game/client-to-server/0x002C.md) |
 | `0x01` | `0x002D` | `MoveMapDecoder` | 仅证明 decoder 已注册 | [0x002D](game/client-to-server/0x002D.md) |
 | `0x01` | `0x002E` | `SetPlayResultDecoder` | 仅证明 decoder 已注册 | [0x002E](game/client-to-server/0x002E.md) |
 | `0x01` | `0x002F` | `DropItemMessageDecoder` | WireCaptured 12B，固定拒绝 | [0x002F](game/client-to-server/0x002F.md) |
@@ -2858,6 +2896,10 @@ CMD [0012](game/client-to-server/0x0012.md)增加operation=3特效消费；晶�
 
 [CMD00D7](game/client-to-server/0x00D7.md)普通/高级黑钻售货机连续单抽已实机验收；[CMD0047](game/client-to-server/0x0047.md)单人、多人黄金牌内容显示已验收。姓名黑钻图标、疲劳扣点/重登/零疲劳拒绝及疲劳药次数显示均按用户实测记录验收。黑钻5%通关经验仍为已实现/自动验证，尚无专项实机确认。公告延期到聊天系统#61。完整边界见[阶段收尾](../Document/黑钻最终验收-20260929.md)。
 
+## 角色制作点数全量同步
+
+[NOTI 0x015F](game/server-to-client/NOTI-0x015F.md) 在选角、重登和转职刷新时发送当前角色的非零分类累计点数（CurrentImplementation）。A21 参照入场只捕获空列表，非空显示待实机验证。
+
 ## 2026-10-01 普通设计图制作
 
 [COMPOUND_ITEM 0x0019](game/client-to-server/0x0019.md)新增1287设计图9B实帧，接入PVF需求/产物规则、同事务消费/入包、[CMD结果](game/server-to-client/CMD-0x0019.md)及库存刷新。WireCaptured + ClientStatic + 70Reference + ContentStatic + CurrentImplementation；[人工验收](../Document/tasks/recipe-crafting/Human-Test-List.md)待执行，未标ClientVerified。
@@ -2997,3 +3039,11 @@ CurrentImplementation + 自动测试，待实机。
 ### 抽签、转盘与福引（#94，棋盘候选待 A21 实机）
 
 **ClientStatic / CurrentImplementation（本地候选）**。托管活动 129 开放后，通过 [`0x0254`](game/client-to-server/0x0254.md) 投影账号棋盘，[`0x0255`](game/client-to-server/0x0255.md) 翻格并结算角色邮件，[`0x0256`](game/client-to-server/0x0256.md) 刷新棋盘和次数。**ClientStatic** 另证幸运签用 [`CMD 0x002C`](game/client-to-server/0x002C.md#幸运签窗口上行94) 和 [`NOTI 0x0435`](game/server-to-client/NOTI-0x0435.md#a21-幸运签结果94)，公会地下城转盘走 [`CMD 0x04CB`](game/client-to-server/0x04CB.md#a21-公会地下城转盘94)。[三方证据、规则与实机步骤](../Document/tasks/a21-activity-94/README.md)
+
+### 2026-12-25 设计图 #175
+
+ContentStatic / CurrentImplementation。[0x0019](game/client-to-server/0x0019.md) 补充零尾编码和无继承的显式设计图。职业配方继续走 [0x00EE](game/client-to-server/0x00EE.md)。[覆盖与实测步骤](../Document/tasks/bug-043-175/Activity.md)，新增形状待 A21 验证。
+
+### 2026-12-26 设计图熟练度与装备转换 #175
+
+**CurrentImplementation**。[制作请求](game/client-to-server/0x0019.md) 接入带级装备与转换，角色分类进度由 [015F 快照](game/server-to-client/NOTI-0x015F.md) 恢复，成功结算后用 [0160 增量](game/server-to-client/NOTI-0x0160.md) 通知。新增路径未标 ClientVerified。见[集成验收](../Document/tasks/bug-043-175/Integration.md)。

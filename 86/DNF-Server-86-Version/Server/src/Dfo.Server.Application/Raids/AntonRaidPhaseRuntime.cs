@@ -52,6 +52,8 @@ internal sealed class AntonRaidPhaseRuntime
         version = generation;
         SetDeadline(StartedAt, AntonRaidCombatDeadlineKind.Attack, 0, 0, (int)(attackDeadline - StartedAt).TotalSeconds);
         Evaluate(new(null, 0, 0), startedAt, seed);
+        if (shield is not null)
+            SetSymbol(AntonRaidShieldRule.OpenState, 0);
     }
 
     private AntonRaidPhaseRuntime(AntonRaidPhaseRuntime old)
@@ -100,13 +102,13 @@ internal sealed class AntonRaidPhaseRuntime
         && Sorties.Values.Count(other => other.DungeonId == dungeon)
             < phase.Maps.Single(rule => rule.DungeonId == dungeon).PartyLimit;
 
-    internal void StartSortie(DungeonRunId run, int dungeon, byte squad, bool isTransfer)
+    internal void StartSortie(DungeonRunId run, int dungeon, byte squad, bool isTransfer, AntonHatcheryExit? exit = null)
     {
         var previous = isTransfer ? Sorties[squad] : null;
         Sorties[squad] = new(run, dungeon, squad, new Dictionary<CharacterId, SelectedSessionIdentity>(),
-            UsedCoins: previous?.UsedCoins ?? 0)
+            UsedCoins: previous?.UsedCoins ?? exit?.UsedCoins ?? 0)
         {
-            BonusCoins = previous?.BonusCoins ?? 0,
+            BonusCoins = previous?.BonusCoins ?? exit?.BonusCoins ?? 0,
         };
     }
 
@@ -202,7 +204,14 @@ internal sealed class AntonRaidPhaseRuntime
 
     private void SetShield(AntonRaidShieldRule barrier, uint value, DateTimeOffset now, int seed)
     {
+        // A partially charged barrier keeps its previous state. The PVF trigger sets the
+        // active movie during Evaluate, so only reset the opposite movie here.
+        var boundary = value != ShieldValue(barrier) && (value == 0 || value == barrier.Ceiling);
+        if (boundary)
+            SetSymbol(rules.Symbols[value == 0 ? "[MOVIE BARRIER RECOVER]" : "[MOVIE BARRIER BREAK]"], 0);
         SetSymbol(barrier.Symbol, value);
+        if (boundary)
+            SetSymbol(AntonRaidShieldRule.OpenState, value == 0 ? 1u : 0u);
         Evaluate(new(null, 0, 0), now, seed);
     }
 

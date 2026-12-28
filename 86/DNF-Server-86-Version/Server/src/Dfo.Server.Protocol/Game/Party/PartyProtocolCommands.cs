@@ -155,7 +155,8 @@ internal sealed class GameSetUdpIpPortCommandHandler(IOnlineUserQueryDomainServi
 internal sealed partial class GameRequestPeerCommandHandler(ISelectedSessionDomainService sessions, ITownAreaDomainService townAreas,
     IPartyService parties, IPartyMemberStatusDomainService memberStatus,
     ICommandProjections projections, IPartyProjectionStateDomainService projectionState, IOutboundOrdering ordering,
-    IPartyAdmissionDomainService admission, IAntonRaidDomainService raids, IGameCommandOutbox outbox,
+    IPartyInvitationDomainService invitations, IPartyAdmissionDomainService admission,
+    IAntonRaidDomainService raids, IGameCommandOutbox outbox,
     IPvpRoomDomainService rooms, ISelectedCharacterCurrentViewDomainService currentViews, ICommandWorkUnits units,
     ILogger<GameRequestPeerCommandHandler> logger, AntonRaidSquadProjection raidSquads, IPlayerTradeDomainService trades,
     IStreetAssaultInvitationDomainService streetAssault)
@@ -249,6 +250,8 @@ internal sealed partial class GameRequestPeerCommandHandler(ISelectedSessionDoma
                 return PartyOperationResult.Reject(PartyFailureReason.RaidRecruiting);
             }
 
+            if (await invitations.RejectBlockedRequestAsync(inviter.CharacterId, target.CharacterId, cancellationToken).ConfigureAwait(false))
+                return PartyOperationResult.Reject(PartyFailureReason.Blacklisted);
             var display = await memberStatus.InvitationOfAsync(inviterCharacter, cancellationToken).ConfigureAwait(false);
             request.DemandCurrent();
             return admission.RunConflict(inviter, target) is not null
@@ -262,8 +265,7 @@ internal sealed partial class GameRequestPeerCommandHandler(ISelectedSessionDoma
 
         ValueTask RefuseWithAsync(byte reason) => outbox.RegisterExplicitAsync(
             context.Connection.ConnectionId,
-            new GameExplicitMessageDelivery(
-                [new RequestPeerRefusal(reason, message.RequestType)], []),
+            PartyRefusalCode.PartyReply(new RequestPeerRefusal(reason, message.RequestType)),
             cancellationToken);
 
     }
@@ -330,7 +332,8 @@ internal sealed partial class GameRequestPeerCommandHandler(ISelectedSessionDoma
 internal sealed partial class GameResponsePeerCommandHandler(ISelectedSessionDomainService sessions, ITownAreaDomainService townAreas,
     IPartyService parties,
     ICommandProjections projections, IPartyProjectionStateDomainService projectionState, IOutboundOrdering ordering,
-    IPartyAdmissionDomainService admission, IAntonRaidDomainService raids, IGameCommandOutbox outbox,
+    IPartyInvitationDomainService invitations, IPartyAdmissionDomainService admission,
+    IAntonRaidDomainService raids, IGameCommandOutbox outbox,
     IPvpRoomDomainService rooms, IPvpLobbyDomainService lobby, ISelectedCharacterCurrentViewDomainService currentViews,
     IOnlineCharacterRuntimeDomainService online, IOnlineUserQueryDomainService onlineUsers,
     IGameSessionEndpointDomainService endpoints, IWeaknessDomainService weakness, ICommandWorkUnits units,
@@ -373,6 +376,28 @@ internal sealed partial class GameResponsePeerCommandHandler(ISelectedSessionDom
             return false;
         }
 
+        // Resolve non-acceptances before admission and raid preparation, which also uses type 0.
+        if (message.InvalidPartyBodyLength is not null || message.Tail.Length != 0)
+        {
+            if (GameRequestFreshness.IsStale(message.Metadata) || !sessions.IsInWorld(invitee)
+                || !sessions.TryGetInWorld(message.InviterWireUserId, out var sender))
+                return false;
+
+            var declined = parties.DeclineInvite(invitee.CharacterId, sender.CharacterId);
+            if (!message.IsPartyDecline)
+            {
+                logger.LogWarning("RESPONSE_PEER invalid type 0 body({Length}B) invitee={Invitee} inviter={Inviter} canceled={Canceled}",
+                    message.InvalidPartyBodyLength ?? 7 + message.Tail.Length, invitee.WireUserId, sender.WireUserId, declined);
+                return false;
+            }
+            if (declined)
+                await outbox.RegisterSessionCmdAsync(sender, new ResponsePeerRefusal(PartyRefusalCode.InvitationDeclined, 0),
+                    cancellationToken).ConfigureAwait(false);
+            logger.LogInformation("RESPONSE_PEER invitee={Invitee} inviter={Inviter} declined={Declined}",
+                invitee.WireUserId, sender.WireUserId, declined);
+            return declined;
+        }
+
         if (!sessions.TryGetInWorld(message.InviterWireUserId, out var inviter))
         {
             logger.LogInformation(
@@ -396,9 +421,7 @@ internal sealed partial class GameResponsePeerCommandHandler(ISelectedSessionDom
                     ? PrepareRaidSquadAsync()
                 : PartyCharacterProjection.TryCapture(invitee, townAreas, out var inviteeCharacter)
                     && PartyCharacterProjection.TryCapture(inviter, townAreas, out var inviterCharacter)
-                    ? ValueTask.FromResult(admission.RunConflict(invitee, inviter) is not null
-                        ? PartyOperationResult.Reject(PartyFailureReason.NotStandingInTown)
-                        : parties.AcceptInvite(inviteeCharacter, inviterCharacter))
+                    ? AcceptAsync(inviteeCharacter, inviterCharacter)
                     : ValueTask.FromResult(PartyOperationResult.Reject(
                         PartyFailureReason.NotStandingInTown))).ConfigureAwait(false);
         var recipients = PartyNotificationRecipientCapture.Capture(result.Notifications, sessions, townAreas);
@@ -412,6 +435,17 @@ internal sealed partial class GameResponsePeerCommandHandler(ISelectedSessionDom
             "RESPONSE_PEER invitee={Invitee} inviter={Inviter} accepted={Accepted} failure={Failure}",
             invitee.WireUserId, message.InviterWireUserId, result.Succeeded, result.Failure);
         return result.Succeeded;
+
+        async ValueTask<PartyOperationResult> AcceptAsync(PartyCharacterSnapshot recipient, PartyCharacterSnapshot sender)
+        {
+            if (admission.RunConflict(invitee, inviter) is not null)
+                return PartyOperationResult.Reject(PartyFailureReason.NotStandingInTown);
+            var failure = await invitations.CheckBlockedAcceptanceAsync(inviter.CharacterId, invitee.CharacterId, cancellationToken)
+                .ConfigureAwait(false);
+            if (failure != PartyFailureReason.None) return PartyOperationResult.Reject(failure);
+            request.DemandCurrent();
+            return parties.AcceptInvite(recipient, sender);
+        }
 
         async ValueTask<PartyOperationResult> PrepareRaidSquadAsync()
         {
@@ -441,8 +475,7 @@ internal sealed partial class GameResponsePeerCommandHandler(ISelectedSessionDom
 
         ValueTask RefuseWithAsync(byte reason) => outbox.RegisterExplicitAsync(
             context.Connection.ConnectionId,
-            new GameExplicitMessageDelivery(
-                [new ResponsePeerRefusal(reason, message.RequestType)], []),
+            PartyRefusalCode.PartyReply(new ResponsePeerRefusal(reason, message.RequestType)),
             cancellationToken);
     }
 
