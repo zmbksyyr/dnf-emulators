@@ -1,0 +1,9 @@
+# upstream: https://gitee.com/its_so_red_that_it_turns_grey/115us-public.git
+# rewritten_to: 115/115us-public/
+# command: git filter-repo --strip-blobs-bigger-than 20M --to-subdirectory-filter 115/115us-public --force
+# note: new=0000000000000000000000000000000000000000 means the commit became empty after stripping blobs >20MB and was dropped
+old                                      new
+a42fd210d5a4737fbec736c0e05dd7333e86191a 9e81d5e6e2fd74c1730207a69f02f4882c9f0897
+eaddcb8003f67e330d605a037f535eefcd5d97b2 e23ad13f976843ce8560c01415a25a7c7b5f8f36
+f1edac8edc2995bac2c74d3c0986426c7c5e782c 4fc699d6cfc001f0ed3595f5e2ff538845f3430e
+f8f247729f7c21bc02e1586e9f393c22c7d394fc 089996b11fe46185f8780196e1ae07232c7bf0ec

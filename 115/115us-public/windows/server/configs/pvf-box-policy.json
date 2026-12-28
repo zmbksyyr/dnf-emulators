@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "missing_stack_limit": 1000,
+  "slots": {
+    "[waste]": [
+      65,
+      120
+    ],
+    "[material]": [
+      121,
+      176
+    ],
+    "[booster]": [
+      65,
+      120
+    ],
+    "[enchant waste]": [
+      65,
+      120
+    ],
+    "[contract]": [
+      65,
+      120
+    ],
+    "[booster selection]": [
+      65,
+      120
+    ],
+    "[etc]": [
+      65,
+      120
+    ],
+    "[material expert job]": [
+      121,
+      176
+    ],
+    "[town and dungeon]": [
+      65,
+      120
+    ]
+  }
+}

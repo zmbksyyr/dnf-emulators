@@ -1,0 +1,22 @@
+[
+    {
+        "path":  "gmbridge.exe",
+        "sha256":  "0e8e2c3a704b2c96538707fb2a14a75d92c7078eb796b03b613e88ff77eb2cbe",
+        "size":  17343488
+    },
+    {
+        "path":  "configs/item.names.zh.json",
+        "sha256":  "6def9c43b1a07d5c76edfa779cc8a1481b4af3b07d1eec41aaef88452e2d01f1",
+        "size":  2804648
+    },
+    {
+        "path":  "configs/avatar.names.zh.json",
+        "sha256":  "f7b648848e9ea16726f9a238ae8a7ad8aed53f57401ba37f341525fbfb83f12e",
+        "size":  7277255
+    },
+    {
+        "path":  "configs/item.appendage.json",
+        "sha256":  "89ed4737f27712c477b836b1868353773bdbc928f3aa5c1a3e8f6a7b2704ba2c",
+        "size":  24782
+    }
+]

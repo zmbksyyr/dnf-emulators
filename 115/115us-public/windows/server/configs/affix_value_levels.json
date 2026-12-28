@@ -1,0 +1,15 @@
+{
+  "version": 2,
+  "rarities": {
+    "6": {
+      "min": 30,
+      "max": 40,
+      "tiers": [
+        { "min": 30, "max": 36, "weight": 7600 },
+        { "min": 37, "max": 38, "weight": 1600 },
+        { "min": 39, "max": 39, "weight": 500 },
+        { "min": 40, "max": 40, "weight": 300 }
+      ]
+    }
+  }
+}

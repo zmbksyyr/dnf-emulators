@@ -1,0 +1,2324 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>115US 装备模拟器</title>
+<style>
+:root{
+  --bg:#0d1117; --bg2:#131a24; --card:#161f2b; --card2:#1b2634;
+  --line:#263447; --line2:#31445c; --txt:#e6edf5; --muted:#8fa3b8;
+  --accent:#4fd1c5; --accent2:#f6c177; --danger:#ff7b72; --ok:#7ee787; --warn:#ffd479;
+  --mono:Consolas,"Cascadia Mono","Courier New",monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--txt);font-family:"Microsoft YaHei","Segoe UI",system-ui,sans-serif;font-size:14px;line-height:1.6}
+a{color:var(--accent)}
+button,input,select,textarea{font-family:inherit;font-size:13px}
+button{cursor:pointer}
+.top{position:sticky;top:0;z-index:20;background:rgba(13,17,23,.96);border-bottom:1px solid var(--line);backdrop-filter:blur(8px)}
+.top-in{max-width:1500px;margin:0 auto;padding:12px 18px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.brand{font-size:18px;font-weight:700;letter-spacing:.5px}
+.brand em{color:var(--accent);font-style:normal}
+.sub{color:var(--muted);font-size:12px}
+.spacer{flex:1}
+.pill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);border-radius:999px;padding:3px 10px;font-size:12px;color:var(--muted);white-space:nowrap}
+.pill .dot{width:7px;height:7px;border-radius:50%;background:var(--muted)}
+.pill.ok .dot{background:var(--ok)} .pill.err .dot{background:var(--danger)} .pill.warn .dot{background:var(--warn)}
+.tabs{max-width:1500px;margin:0 auto;padding:0 18px;display:flex;gap:4px;overflow:auto}
+.tab{border:0;background:transparent;color:var(--muted);padding:11px 16px;border-bottom:2px solid transparent;font-size:14px;white-space:nowrap}
+.tab.active{color:var(--txt);border-bottom-color:var(--accent)}
+.tab .n{display:inline-block;background:var(--card2);border:1px solid var(--line);border-radius:6px;padding:0 6px;margin-left:6px;font-size:11px;color:var(--accent2)}
+main{max-width:1500px;margin:0 auto;padding:18px}
+.panel{display:none}
+.panel.active{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+.card h2{font-size:15px;margin:0 0 6px;display:flex;align-items:center;gap:8px}
+.card h2 .tag{font-size:11px;font-weight:400;color:var(--muted);border:1px solid var(--line2);border-radius:6px;padding:1px 7px}
+.card .desc{color:var(--muted);font-size:12px;margin:0 0 12px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media(max-width:1000px){.grid2{grid-template-columns:1fr}}
+label.f{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
+input[type=text],input[type=number],select,textarea{background:var(--bg2);border:1px solid var(--line2);color:var(--txt);border-radius:8px;padding:8px 10px;outline:none}
+input:focus,select:focus,textarea:focus{border-color:var(--accent)}
+input[type=range]{accent-color:var(--accent);width:100%}
+.btn{background:var(--card2);border:1px solid var(--line2);color:var(--txt);border-radius:8px;padding:8px 12px}
+.btn:hover{border-color:var(--accent);color:var(--accent)}
+.btn.primary{background:rgba(79,209,197,.14);border-color:var(--accent);color:var(--accent)}
+.btn.small{padding:3px 8px;font-size:12px;border-radius:6px}
+.btn.ghost{background:transparent}
+.muted{color:var(--muted)}
+.mono{font-family:var(--mono)}
+.scroll{overflow:auto}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th,td{border-bottom:1px solid var(--line);padding:8px 8px;vertical-align:top;text-align:left}
+th{position:sticky;top:0;background:var(--card2);color:var(--muted);font-weight:600;z-index:2;white-space:nowrap}
+tr:hover td{background:rgba(79,209,197,.035)}
+td.k{font-family:var(--mono);color:var(--accent2);white-space:nowrap}
+td.k .sec{display:block;color:var(--muted);font-size:11px;font-family:inherit}
+.badge{display:inline-block;border-radius:5px;padding:0 6px;font-size:11px;border:1px solid var(--line2);color:var(--muted);white-space:nowrap}
+.badge.yes{color:var(--ok);border-color:rgba(126,231,135,.4);background:rgba(126,231,135,.08)}
+.badge.no{color:var(--danger);border-color:rgba(255,123,114,.4);background:rgba(255,123,114,.08)}
+.badge.unk{color:var(--warn);border-color:rgba(255,212,121,.35);background:rgba(255,212,121,.07)}
+.badge.block{color:var(--accent);border-color:rgba(79,209,197,.4)}
+.value{font-family:var(--mono);font-size:12px;white-space:pre-wrap;word-break:break-all;max-width:430px}
+.value.clip{max-height:78px;overflow:hidden}
+details summary{cursor:pointer;color:var(--accent);font-size:12px}
+pre{background:#0a0f16;border:1px solid var(--line);border-radius:8px;padding:10px;overflow:auto;font-family:var(--mono);font-size:12px;line-height:1.5;margin:8px 0;max-height:460px}
+code{font-family:var(--mono);background:#0a0f16;border:1px solid var(--line);border-radius:4px;padding:1px 4px;font-size:12px}
+.banner{border:1px solid var(--line2);border-radius:10px;padding:10px 12px;font-size:12.5px;margin-bottom:12px;background:var(--card2)}
+.banner.ok{border-color:rgba(126,231,135,.35);background:rgba(126,231,135,.06)}
+.banner.err{border-color:rgba(255,123,114,.4);background:rgba(255,123,114,.06)}
+.banner.warn{border-color:rgba(255,212,121,.35);background:rgba(255,212,121,.06)}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{border:1px solid var(--line2);border-radius:999px;padding:3px 10px;font-size:12px;background:var(--bg2);color:var(--muted);cursor:pointer}
+.chip:hover{color:var(--accent);border-color:var(--accent)}
+.slot-row{display:grid;grid-template-columns:64px 1fr 100px 210px;gap:10px;align-items:end;border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:8px;background:var(--card2)}
+@media(max-width:900px){.slot-row{grid-template-columns:1fr}}
+.slot-no{font-weight:700;color:var(--accent2)}
+.slot-meta{font-size:11.5px;color:var(--muted)}
+.opt-card{border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px;background:var(--card2)}
+.opt-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:4px}
+.opt-head b{font-size:13.5px}
+.tt-lines{display:flex;flex-direction:column;gap:3px;margin:8px 0}
+.tt-line{color:var(--txt);font-size:13px}
+.tt-line .neg{color:var(--danger)} .tt-line .pos{color:var(--ok)}
+.formula{color:var(--muted);font-size:12px}
+.kv{display:grid;grid-template-columns:110px 1fr;gap:4px 10px;font-size:12.5px}
+.kv .k{color:var(--muted)}
+.diff del{color:var(--danger);background:rgba(255,123,114,.08);text-decoration:none;display:block}
+.diff ins{color:var(--ok);background:rgba(126,231,135,.08);text-decoration:none;display:block}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media(max-width:1100px){.split{grid-template-columns:1fr}}
+.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.toolbar .grow{flex:1;min-width:220px}
+.pager{display:flex;gap:8px;align-items:center;justify-content:flex-end;margin-top:10px;color:var(--muted);font-size:12px}
+.note{font-size:12px;color:var(--muted)}
+.warnbox{border-left:3px solid var(--warn);padding:8px 10px;background:rgba(255,212,121,.05);border-radius:0 8px 8px 0;font-size:12.5px;margin:8px 0}
+.packline{padding:0 18px 8px;font-size:12px;color:var(--muted);display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.packline b{color:var(--txt);font-weight:600}
+.packline .mono{font-size:11.5px;color:var(--accent2)}
+.rule{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;background:var(--card2)}
+.rule .sent{font-size:13.5px;margin-bottom:4px}
+.rule .raw{font-size:11.5px;color:var(--muted)}
+.rule .cond{display:inline-block;border:1px solid var(--line2);border-radius:5px;padding:0 5px;margin:0 3px;font-size:11.5px;color:var(--accent2)}
+.uncond{border-left:3px solid var(--accent);padding:8px 10px;background:rgba(79,209,197,.05);border-radius:0 8px 8px 0;margin-bottom:10px}
+.apdbox{border:1px dashed var(--line2);border-radius:8px;padding:8px 10px;margin-top:8px;font-size:12px}
+.apdbox .kv{grid-template-columns:96px 1fr}
+.errbox{border-left:3px solid var(--danger);padding:8px 10px;background:rgba(255,123,114,.05);border-radius:0 8px 8px 0;font-size:12.5px;margin:8px 0}
+.okbox{border-left:3px solid var(--ok);padding:8px 10px;background:rgba(126,231,135,.05);border-radius:0 8px 8px 0;font-size:12.5px;margin:8px 0}
+.api-doc table td:first-child{white-space:nowrap;color:var(--accent2);font-family:var(--mono)}
+</style>
+</head>
+<body>
+
+<div class="top">
+  <div class="top-in">
+    <div>
+      <div class="brand">115US <em>装备模拟器</em></div>
+      <div class="sub">属性总览 · 单件模拟 · PVF 查询（只读）</div>
+    </div>
+    <div class="spacer"></div>
+    <span class="pill" id="dataPill"><span class="dot"></span><span id="dataPillText">数据加载中</span></span>
+    <span class="pill" id="apiPill"><span class="dot"></span><span id="apiPillText">API 未探测</span></span>
+    <span class="pill" id="packPill" title=""><span class="dot"></span><span id="packPillText">包身份未校验</span></span>
+  </div>
+  <div class="packline" id="packLine"><span>包身份：</span><span id="packLineText">未校验（需要 proxy.py 读取外壳 SHA256）</span></div>
+  <div class="tabs">
+    <button class="tab active" data-tab="attrs">1 属性总览 <span class="n" id="tabN1">—</span></button>
+    <button class="tab" data-tab="sim">2 单件模拟器</button>
+    <button class="tab" data-tab="pvf">3 PVF 查询 <span class="n">重点</span></button>
+  </div>
+</div>
+
+<main>
+  <!-- ============ 面板 1 ============ -->
+  <section class="panel active" id="panel-attrs">
+    <div class="banner" id="dataBanner"></div>
+    <div class="card" id="rulesCard">
+      <h2>特殊属性（if / then） <span class="tag">按 rules 渲染 · 不平铺</span></h2>
+      <p class="desc">条件写在引用侧的词条 <code>.etc</code>，<code>.apd</code> 只描述「挂上之后是什么效果」。这里把每条规则读成一句人话：<b>当 &lt;事件&gt; 且 &lt;条件链&gt; 时，对 &lt;目标&gt; 执行 &lt;后果&gt;（持续 X）</b>。第一个 <code>if</code> 之前的 <code>effects</code> 是<b>无条件常驻</b>，单独列出，不和条件后果混表。</p>
+      <div class="row">
+        <label class="f">选择带 if/then 的词条
+          <select id="ruleOption" style="min-width:420px"></select>
+        </label>
+        <span class="note" id="ruleSource"></span>
+      </div>
+      <div id="ruleBody" style="margin-top:10px"></div>
+      <details style="margin-top:10px">
+        <summary>条件 / 效果字段字典（参考，不参与规则判定）</summary>
+        <div id="ruleDict" class="scroll" style="max-height:280px;margin-top:8px"></div>
+      </details>
+    </div>
+    <div class="card">
+      <h2>属性总览 <span class="tag">“能写的属性”清单</span></h2>
+      <p class="desc">按分类分组。每一行给出字段名、中文含义、写在哪、类型/范围、示例，以及「改它会不会影响 tooltip / 客户端读不读 / 服务端读不读」。<b>未知一律显示“未知”</b>，不默认成“是”。右侧可跳到实证样例。</p>
+      <div class="warnbox"><b>四维键位（别和物攻/魔攻混）：</b>力量=<code>[physical attack]</code>、智力=<code>[magical attack]</code>、体力=<code>[physical defense]</code>、精神=<code>[magical defense]</code>；真正的物攻/魔攻是 <code>[equipment physical attack]</code> / <code>[equipment magical attack]</code>，独立攻击是 <code>[separate attack]</code>。105 级自定义史诗单件四维通常只有 22~37。<b>词条池不产出四维；四维来自装备模板（root + 分节）、增幅（181B 实例记录）、附魔、角色成长。</b>例外只有 6 条耳环换装词条（<code>P_3040 / P_3084 / P_3128 / P_3172 / P_3216 / P_3260</code>，均为「技能伤害 +15%」）在 <code>[buff option]</code> 各带四维 125。</div>
+      <div class="toolbar">
+        <input id="attrSearch" class="grow" type="text" placeholder="搜索字段名 / 中文含义 / 所在节，例如：力量、attack speed、create random option">
+        <button class="btn small" id="btnAttrAll">清空筛选</button>
+        <span class="muted" id="attrCount"></span>
+        <button class="btn small" id="btnPickData">选择 data 文件</button>
+        <button class="btn small" id="btnReloadData">重新加载 data/</button>
+        <input id="fileInput" type="file" accept=".json" multiple style="display:none">
+      </div>
+      <div class="toolbar">
+        <label class="f" style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="attrOnlyKnown"> 只看已确证字段（隐藏“未知”较多的）</label>
+        <span class="note">共 <b id="attrTotal">—</b> 条；每页 20 条。</span>
+      </div>
+      <div class="scroll" style="border:1px solid var(--line);border-radius:10px;max-height:calc(100vh - 310px)">
+        <table id="attrTable">
+          <thead><tr>
+            <th style="min-width:170px">字段名 / 所在节</th>
+            <th style="min-width:120px">中文含义</th>
+            <th style="min-width:140px">写在哪</th>
+            <th style="min-width:170px">类型与范围</th>
+            <th style="min-width:150px">示例</th>
+            <th>tooltip</th><th>客户端</th><th>服务端</th>
+            <th style="min-width:120px">实证样例</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="pager">
+        <button class="btn small" id="attrPrev">上一页</button>
+        <span id="attrPageInfo">—</span>
+        <button class="btn small" id="attrNext">下一页</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 面板 2 ============ -->
+  <section class="panel" id="panel-sim">
+    <div class="card">
+      <h2>单件模拟器 <span class="tag">模板 → 槽位 → tooltip</span></h2>
+      <p class="desc">选一件模板，看到它的原始槽位声明；手动指定 4 个槽的 option id 与 1~100 等级，按 <code>[parameter]</code> 和 inline <code>[level info]</code> 实时算 tooltip。下方还能反查：改一个固定属性，看它落到 <code>.equ</code> 的哪一行。</p>
+      <div class="row">
+        <label class="f" style="min-width:220px">筛选模板（id / 名称 / 部位）
+          <input id="simTemplateFilter" type="text" placeholder="例如：项链、上衣、101000001">
+        </label>
+        <label class="f" style="min-width:320px">模板（来自 equ_samples.json）
+          <select id="simTemplate"></select>
+        </label>
+        <label class="f">装备等级（用于选 level info 块）
+          <input id="simEquLevel" type="number" value="115" min="1" max="200" style="width:110px">
+        </label>
+        <span class="note" id="simSource"></span>
+      </div>
+      <div id="simSummary" style="margin-top:12px"></div>
+      <div class="row" style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px">
+        <label class="f">增幅类型（实例记录 offset 19）
+          <select id="ampType">
+            <option value="0">无增幅</option>
+            <option value="3">3 · 力量</option>
+            <option value="4">4 · 智力</option>
+            <option value="1">1 · 体力</option>
+            <option value="2">2 · 精神</option>
+          </select>
+        </label>
+        <label class="f">增幅数值（offset 20）
+          <input id="ampValue" type="number" value="0" min="0" max="65535" style="width:130px">
+        </label>
+        <div class="note" style="flex:1;min-width:280px">
+          <b>这两项来自 181B 实例记录，不在模板 <code>.equ</code> 原文里。</b>
+          改 .equ 不会改增幅；offset 10 低 5 位是与强化共用的等级字节。下方“单件四维小计”会把模板值、分节值与增幅分开列。
+        </div>
+      </div>
+    </div>
+
+    <div class="grid2">
+      <div class="card">
+        <h2>原始槽位声明</h2>
+        <div id="simRawSlots"></div>
+        <details><summary>查看模板原文（.equ）</summary><pre id="simRaw"></pre></details>
+      </div>
+      <div class="card">
+        <h2>手动指定槽位</h2>
+        <div id="simSlots"></div>
+        <div class="note">option id 来自 <code>newrandomoption.lst</code>；组随机槽留空即可。等级滑杆 1~100。</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>tooltip 预览 <span class="tag">公式 + 结果</span></h2>
+      <div id="simPreview"></div>
+    </div>
+
+    <div class="card">
+      <h2>反查固定属性 <span class="tag">改一个值，看 .equ 哪一行变</span></h2>
+      <div class="row">
+        <label class="f">固定属性
+          <select id="fixedField"></select>
+        </label>
+        <label class="f">新值
+          <input id="fixedValue" type="number" value="100" style="width:130px">
+        </label>
+        <button class="btn primary" id="btnApplyFixed">生成改动</button>
+      </div>
+      <div id="fixedDiff" style="margin-top:12px"></div>
+    </div>
+  </section>
+
+  <!-- ============ 面板 3 ============ -->
+  <section class="panel" id="panel-pvf">
+    <div class="card">
+      <h2>PVF 查询 <span class="tag">只读 · 本地 API</span></h2>
+      <p class="desc">输入任意 <code>.equ</code> 路径或装备 id，通过 PVFUT 本地 API 取回原文，逐字段解释：这个键是什么意思、这个值代表什么、会不会影响显示、服务端管不管。</p>
+      <div class="row">
+        <label class="f" style="flex:1;min-width:420px">API 基址
+          <input id="apiBase" type="text" spellcheck="false">
+        </label>
+        <button class="btn" id="btnTestApi">测试连接</button>
+        <span class="pill" id="apiStatus"><span class="dot"></span><span id="apiStatusText">未测试</span></span>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <label class="f" style="flex:1;min-width:420px">.equ 路径或 id
+          <input id="pvfPath" type="text" spellcheck="false" placeholder="equipment/character/common/jacket/cloth/100051242.equ 或 100051242">
+        </label>
+        <button class="btn primary" id="btnLoadPvf">读取并解释</button>
+        <button class="btn" id="btnResolveId">按 id 查路径</button>
+      </div>
+      <div class="chips" id="pvfSampleChips" style="margin-top:10px"></div>
+      <div class="banner warn" style="margin-top:12px">
+        <b>接口结论（实测）：</b>27001 的旧版 Client API <b>不是 Cmd 数字协议</b>，没有 Cmd 号；实际是 REST 路径。
+        入口：<code>GET /Api/PvfUtiltiy/GetFileContent?filePath=&lt;路径&gt;</code>，路径用 <code>/</code> 分隔并做 URL 编码；
+        返回信封是 <code>{"Data":..,"IsError":..,"Msg":..,"ErrorId":..}</code>，<b>不是</b> <code>{"Cmd":..,"Error":..}</code>。
+        实测响应头含 <code>Access-Control-Allow-Origin: *</code>。完整说明见页面底部与 <code>api.md</code>。
+      </div>
+    </div>
+
+    <div class="card" id="pvfResultCard">
+      <h2>解析结果</h2>
+      <div id="pvfResult"><div class="note">尚未读取。可以先点上方样例，或直接粘贴原文。</div></div>
+    </div>
+
+    <div class="card">
+      <h2>保底方案：直接粘贴 .equ 原文</h2>
+      <p class="desc">API 连不上、或业主不在同一台机器时，把原文粘进来，前端同样逐字段解释。粘贴内容只在本页内存里解析，不上传。</p>
+      <textarea id="pasteText" rows="9" style="width:100%" placeholder="#PVF_File&#10;&#10;[name]&#10;`示例`&#10;&#10;[minimum level]&#10;105"></textarea>
+      <div class="row" style="margin-top:8px">
+        <button class="btn primary" id="btnParsePaste">解析粘贴内容</button>
+        <button class="btn" id="btnLoadPasteSample">填入一件内置样例</button>
+        <span class="note">内置样例来自本包实测，可直接用来对照。</span>
+      </div>
+    </div>
+
+    <div class="card api-doc">
+      <h2>接口说明 <span class="tag">一小时能看懂</span></h2>
+      <p class="desc">下面是实测结论，不是推测。端口可在页面顶部改；默认 27001。</p>
+      <table>
+        <thead><tr><th>项目</th><th>实测结论</th></tr></thead>
+        <tbody>
+          <tr><td>协议</td><td>HTTP REST（旧版 Client API）。没有 Cmd 号；按 URL 路径分发。</td></tr>
+          <tr><td>基址</td><td><code>http://127.0.0.1:27001/Api/PvfUtiltiy</code>（端口可在 PVFUT 配置里改；本页可改）</td></tr>
+          <tr><td>取原文</td><td><code>GET /GetFileContent?filePath=equipment/character/common/jacket/cloth/100051242.equ</code></td></tr>
+          <tr><td>路径分隔</td><td>用正斜杠 <code>/</code>，不要以 <code>/</code> 开头；作为 query 参数时整段 URL 编码（中文/空格）。</td></tr>
+          <tr><td>编码</td><td>UTF-8；返回 <code>Content-Type: application/json;charset=UTF-8</code>。</td></tr>
+          <tr><td>信封</td><td><code>{"Data":"#PVF_File\\r\\n...","IsError":false,"Msg":null,"ErrorId":0}</code></td></tr>
+          <tr><td>版本</td><td><code>GET /getVersion</code> → <code>{"Data":"2026.1.22.2",...}</code>（实测值，随版本变）</td></tr>
+          <tr><td>当前包</td><td><code>GET /GetPvfPackFilePath</code> → 返回 PVFUT 当前加载的包路径。<b>以它为准</b>，不要假设一定是客户端包。</td></tr>
+          <tr><td>按 id 查路径</td><td><code>POST /SearchPvf</code>，body <code>{"Keyword":"100051242","Type":2}</code>（Type 2 = 文件名）。为避免浏览器预检，body 用 <code>Content-Type: text/plain;charset=UTF-8</code> 发送。</td></tr>
+          <tr><td>CORS</td><td>响应头 <code>Access-Control-Allow-Origin: *</code>；GET 是简单请求，不需要预检。若浏览器仍拦截，运行附带的 <code>proxy.py</code>，把 API 基址改成 <code>http://127.0.0.1:8800/pvf</code>。</td></tr>
+          <tr><td>失败表现</td><td>文件不存在时 <code>IsError=true</code> 或 <code>Data=null</code>；页面会显示原始 <code>Msg</code>，并保留粘贴兜底。</td></tr>
+        </tbody>
+      </table>
+      <details style="margin-top:10px"><summary>一次真实调用的返回片段（已截断 Data）</summary>
+<pre>{"Data":"#PVF_File\r\n\r\n[name]\r\n// @pvf-str &lt;3::name_100051242&gt; | string/equipment.uv.str\r\n`星辰百变上衣`\r\n\r\n[flavor text]\r\n...","IsError":false,"Msg":null,"ErrorId":0}</pre>
+      </details>
+      <details><summary>启动本地代理（可选）</summary>
+        <p class="note">在本目录执行：<code>python proxy.py</code>，然后访问 <code>http://127.0.0.1:8800/index.html</code>。代理同时静态托管本页与 <code>../data</code>，并把 <code>/pvf/*</code> 转发到 27001。</p>
+      </details>
+    </div>
+  </section>
+</main>
+
+<script src="field-dictionary.js?v=20261110b"></script>
+<script src="embedded-data.js?v=20261110b"></script>
+<script>
+(function(){
+'use strict';
+
+/* ---------- 基础工具 ---------- */
+var $ = function(sel){ return document.querySelector(sel); };
+var $$ = function(sel){ return Array.prototype.slice.call(document.querySelectorAll(sel)); };
+function esc(s){
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+function normKey(k){ return String(k||'').toLowerCase().replace(/[’]/g,"'").replace(/\s+/g,' ').trim(); }
+/* 真实 data/equ_fields.json 的 key/section 带方括号（如 "[name]"），字典与解析器用裸键 */
+function cleanFieldKey(k){ return String(k||'').trim().replace(/^\[(.*)\]$/,'$1'); }
+function fieldKey(k){ return normKey(cleanFieldKey(k)); }
+function num(v){ var n = Number(v); return isFinite(n) ? n : null; }
+function dash(v){ return (v === null || v === undefined || v === '') ? '—' : v; }
+function trimText(v){ return String(v == null ? '' : v).replace(/[\r\n\t]+/g,' ').trim(); }
+/* 普查 samples 可能是文件路径、也可能是字符串表 key（<31::...>），只有路径能点开 */
+function samplePath(s){
+  if(s && typeof s === 'object') return String(s.path || s.file || '');
+  var t = String(s == null ? '' : s);
+  if(/^(equipment|etc|character|string|item)\//i.test(t) && /\.(equ|etc|lst|str)$/i.test(t)) return t;
+  return '';
+}
+function flagText(v){
+  var s = String(v == null ? 'unknown' : v).toLowerCase();
+  if(s === 'yes' || s === 'true' || s === '1') return {t:'是', c:'yes'};
+  if(s === 'no' || s === 'false' || s === '0') return {t:'否', c:'no'};
+  return {t:'未知', c:'unk'};
+}
+function badge(v){
+  var f = flagText(v);
+  return '<span class="badge '+f.c+'">'+f.t+'</span>';
+}
+function copyObj(o){ return JSON.parse(JSON.stringify(o)); }
+
+/* ---------- 全局状态 ---------- */
+var EMB = window.EQU_SIM_EMBEDDED || {meta:{},equ:[],options:[],fields:[]};
+var DICT = window.EQU_FIELD_DICT || [];
+var CAT_ORDER = ['固定属性','自定义史诗词条','特殊属性（if/then）','词条槽位机制'];
+var FIELD_ALIASES = {
+  "seperate attack":"separate attack",
+  "equipment seperate attack":"separate attack",
+  "hp max":"hp max",
+  "mp max":"mp max"
+};
+var state = {
+  data: {meta: EMB.meta || {}, samples: EMB.equ || [], options: EMB.options || [], fields: EMB.fields || []},
+  dataSource: 'embedded',
+  sampleMap: new Map(), optionMap: new Map(), fieldMap: new Map(), fieldSecMap: new Map(),
+  attrQuery:'', attrPage:0, attrOnlyKnown:false,
+  sim: {sampleId:null, slots:[], equipLevel:115, diff:null, filter:''},
+  pvf: {path:'', text:'', source:'', rows:[], page:0, query:''},
+  rulesOpt: null, packFetching: false,
+  apiBase: localStorage.getItem('equSimApiBase') || 'http://127.0.0.1:27001/Api/PvfUtiltiy',
+  apiOk:null, apiInfo:null
+};
+var PAGE_ATTR = 20, PAGE_PVF = 50;
+
+/* ---------- 数据索引 ---------- */
+function rebuildMaps(){
+  state.sampleMap = new Map();
+  (state.data.samples||[]).forEach(function(s){ state.sampleMap.set(String(s.id), s); });
+  state.optionMap = new Map();
+  (state.data.options||[]).forEach(function(o){ state.optionMap.set(String(o.id), o); });
+
+  state.fieldMap = new Map();
+  state.fieldSecMap = new Map();
+  function add(row, source){
+    var nk = fieldKey(row.key);
+    var key = FIELD_ALIASES[nk] || nk;
+    var base = state.fieldMap.get(key);
+    var isDict = source === '内置字典';
+    if(!base){ base = {_dict:isDict}; state.fieldMap.set(key, base); }
+    Object.keys(row).forEach(function(k){ if(row[k] !== undefined && row[k] !== null) base[k] = row[k]; });
+    base.key = cleanFieldKey(row.key);
+    base._source = source;
+    if(isDict){ base._dict = true; base._dictCat = row.category; }
+    // 内置字典的分类是人工整理的；data 普查的“其他”不要覆盖掉
+    if(base._dict && base._dictCat) base.category = base._dictCat;
+    var sec = fieldKey(row.section || '');
+    if(sec){
+      if(!state.fieldSecMap.has(key)) state.fieldSecMap.set(key, new Map());
+      state.fieldSecMap.get(key).set(sec, base);
+    }
+  }
+  DICT.forEach(function(d){ add(copyObj(d), '内置字典'); });
+  (state.data.fields||[]).forEach(function(f){ add(copyObj(f), 'data 普查'); });
+}
+function lookupField(key, section){
+  var nk = fieldKey(key);
+  var k = FIELD_ALIASES[nk] || nk;
+  var sec = fieldKey(section||'');
+  if(sec && state.fieldSecMap.has(k)){
+    var m = state.fieldSecMap.get(k);
+    if(m.has(sec)) return m.get(sec);
+    // 兼容 if/then 内的字段用 parameter/combat info 的解释
+    if((sec === 'if' || sec === 'then') && m.has('parameter')) return m.get('parameter');
+  }
+  return state.fieldMap.get(k) || null;
+}
+
+/* ---------- 数据加载 ---------- */
+function setDataPill(kind, text){
+  var p = $('#dataPill');
+  p.className = 'pill ' + (kind||'');
+  $('#dataPillText').textContent = text;
+  var b = $('#dataBanner');
+  if(kind === 'ok'){ b.className = 'banner ok'; b.innerHTML = '<b>数据源：</b>' + esc(text) + '。真实 JSON 到达后，本页优先读 <code>../data/*.json</code>；双击打开时若浏览器拦截本地 fetch，会自动回落到内置样例，也可用“选择 data 文件”加载。'; }
+  else if(kind === 'err'){ b.className = 'banner err'; b.innerHTML = '<b>数据加载失败：</b>' + esc(text) + '。当前仍使用内置样例。'; }
+  else { b.className = 'banner warn'; b.innerHTML = '<b>当前是内置最小样例（不是全量普查）：</b>4 件装备 + 5 个词条，用于把界面跑通。另一条线的 <code>data/*.json</code> 到了之后，点“重新加载 data/”或用“选择 data 文件”切换。缺失字段一律显示“数据未就绪”，不编造。'; }
+}
+function fetchJson(url){
+  return fetch(url, {cache:'no-store'}).then(function(r){
+    if(!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  });
+}
+function applyData(meta, samples, options, fields, source){
+  state.data = {meta: meta||{}, samples: samples||[], options: options||[], fields: fields||[]};
+  state.dataSource = source;
+  rebuildMaps();
+  var gen = (meta && meta.generatedAt) ? (' · ' + meta.generatedAt) : '';
+  // meta.counts 由产出方写入，可能滞后；以实际数组长度为准，并显式标出不一致
+  var mc = (meta && meta.counts) || {};
+  var real = {equ: state.data.samples.length, options: state.data.options.length, fields: state.data.fields.length};
+  var diff = [];
+  if(mc.equ != null && Number(mc.equ) !== real.equ) diff.push('equ ' + mc.equ + '→' + real.equ);
+  if(mc.options != null && Number(mc.options) !== real.options) diff.push('options ' + mc.options + '→' + real.options);
+  var isSample = !!(meta && meta.sample) && !diff.length;
+  var sampleTag = isSample ? '（样例）' : (meta && meta.sample ? '（meta 标记为样例，但实际条数已变，按真实数据对待）' : '');
+  var countNote = diff.length ? '（meta.json 计数已滞后：' + diff.join('，') + '；以实际条数为准）' : '';
+  setDataPill('ok', '已加载 ' + source + sampleTag + gen + ' · 装备 ' + real.equ + ' / 词条 ' + real.options + ' / 字段 ' + real.fields + countNote);
+  renderAll();
+  updatePackIdentity();
+}
+function loadDataFiles(){
+  fetchJson('../data/meta.json').then(function(meta){
+    return Promise.all([
+      fetchJson('../data/equ_samples.json').catch(function(){ return null; }),
+      fetchJson('../data/random_options.json').catch(function(){ return null; }),
+      fetchJson('../data/equ_fields.json').catch(function(){ return null; })
+    ]).then(function(a){
+      applyData(meta, a[0], a[1], a[2], 'data/*.json');
+    });
+  }).catch(function(e){
+    setDataPill('sample', '内置样例');
+  });
+}
+function loadFromFileList(files){
+  var byName = {};
+  var jobs = Array.prototype.map.call(files, function(f){
+    return f.text().then(function(t){
+      try { byName[f.name] = JSON.parse(t); } catch(e){ throw new Error(f.name + ' 不是合法 JSON：' + e.message); }
+    });
+  });
+  Promise.all(jobs).then(function(){
+    var meta = byName['meta.json'] || state.data.meta;
+    var samples = byName['equ_samples.json'] || state.data.samples;
+    var options = byName['random_options.json'] || state.data.options;
+    var fields = byName['equ_fields.json'] || state.data.fields;
+    if(!samples || !options) throw new Error('至少需要 equ_samples.json 与 random_options.json');
+    applyData(meta, samples, options, fields, '本地文件');
+  }).catch(function(e){
+    setDataPill('err', e.message);
+  });
+}
+
+/* ---------- PVF 解析器 ---------- */
+var BLOCK_KEYS = new Set([
+  'usable job','need material','icon marks','impossible contents','skill levelup','skill data up',
+  'if','then','parameter','combat info','specific random option level info','parameter category',
+  'item aura','custom ability info list','synergy ability info list','remodel option text',
+  'remodel variable option text','variable data','force result item rule','item aura'
+]);
+function parsePvf(text){
+  var lines = String(text||'').split(/\r?\n/);
+  var root = {key:'#root', path:'#root', children:[], raw:'', line:0, parent:null, occurrence:1};
+  var stack = [root];
+  var lastSimple = null;
+  for(var i=0;i<lines.length;i++){
+    var rawLine = lines[i];
+    var t = rawLine.trim();
+    if(!t) continue;
+    var m = t.match(/^\[([^\]]+)\]$/);
+    if(m){
+      var k = m[1].trim();
+      if(k.charAt(0) === '/'){
+        var name = k.slice(1).trim();
+        while(stack.length > 1 && stack[stack.length-1].key !== name){ stack.pop(); }
+        if(stack.length > 1){ stack.pop(); }
+        lastSimple = null;
+        continue;
+      }
+      var parent = stack[stack.length-1];
+      var idx = 1;
+      for(var ci=0; ci<parent.children.length; ci++){ if(parent.children[ci].key === k) idx++; }
+      var node = {key:k, path:'', children:[], raw:'', line:i+1, parent:parent, occurrence:idx};
+      node.path = (parent.path === '#root' ? '' : parent.path + ' > ') + k + (idx > 1 ? '#' + idx : '');
+      parent.children.push(node);
+      if(BLOCK_KEYS.has(normKey(k))){
+        stack.push(node);
+        lastSimple = null;
+      } else {
+        lastSimple = node;
+      }
+    } else {
+      var cur = (lastSimple && lastSimple.parent === stack[stack.length-1]) ? lastSimple : stack[stack.length-1];
+      cur.raw += (cur.raw ? '\n' : '') + rawLine;
+    }
+  }
+  return root;
+}
+function cleanValue(raw){
+  var lines = String(raw||'').split('\n');
+  var out = [];
+  for(var i=0;i<lines.length;i++){
+    var t = lines[i].trim();
+    if(!t) continue;
+    if(t.indexOf('//') === 0) continue;
+    out.push(t);
+  }
+  return out.join('\n');
+}
+function flattenNodes(root){
+  var out = [];
+  function walk(node, depth){
+    var kids = node.children || [];
+    if(node.key !== '#root'){
+      var val = cleanValue(node.raw);
+      out.push({
+        key:node.key, path:node.path, value:val, depth:depth, line:node.line,
+        parentKey:node.parent ? node.parent.key : '',
+        isBlock:kids.length > 0,
+        childCount:kids.length
+      });
+    }
+    for(var i=0;i<kids.length;i++){ walk(kids[i], depth+1); }
+  }
+  walk(root,0);
+  return out;
+}
+function parseValues(value){
+  var tokens = String(value||'').split(/\s+/).filter(function(x){ return x !== ''; });
+  return tokens.map(function(x){ return x.replace(/^`|`$/g,''); });
+}
+function numericValues(vals){
+  var out = [];
+  for(var i=0;i<vals.length;i++){
+    var n = Number(vals[i]);
+    if(isFinite(n)) out.push(n);
+  }
+  return out;
+}
+
+/* ---------- 等级表 ---------- */
+function parseLevelTable(raw){
+  var src = String(raw||'');
+  var countM = src.match(/\[level info count\]\s*\r?\n\s*(\d+)/i);
+  var count = countM ? parseInt(countM[1],10) : null;
+  var idxM = src.match(/\[random option level info index\]\s*\r?\n([^\r\n]+)/i);
+  var index = idxM ? idxM[1].trim().split(/\s+/).filter(Boolean).map(Number) : [];
+  var blocks = [];
+  var re = /\[level info\]\s*\r?\n([^\r\n]+)/gi, m;
+  while((m = re.exec(src))){
+    var nums = m[1].trim().split(/\s+/).map(Number).filter(function(n){ return isFinite(n); });
+    var c = count;
+    if(!c){
+      for(var cand=1; cand<=12; cand++){
+        if(nums.length === 100*(cand+1) || nums.length === 1 + 100*(cand+1)){ c = cand; break; }
+      }
+      if(!c) c = 1;
+    }
+    var rowSize = c + 1;
+    var hasHeader = true;
+    if(nums.length === 100*rowSize) hasHeader = false;
+    var header = null, rest = nums;
+    if(hasHeader && nums.length >= rowSize){ header = nums[0]; rest = nums.slice(1); }
+    var rows = [];
+    for(var i=0;i<rest.length;i+=rowSize){
+      var row = rest.slice(i, i+rowSize);
+      if(row.length < rowSize) break;
+      rows.push(row);
+    }
+    blocks.push({header:header, count:c, rows:rows, rawTokens:nums.length});
+  }
+  return {count:count, index:index, blocks:blocks, hasTable:blocks.length>0};
+}
+function pickLevelBlock(table, equipLevel){
+  if(!table || !table.blocks || !table.blocks.length) return null;
+  var best = table.blocks[0];
+  for(var i=0;i<table.blocks.length;i++){
+    var b = table.blocks[i];
+    if(b.header !== null && b.header <= equipLevel){ best = b; }
+  }
+  return best;
+}
+function rowForLevel(block, level){
+  if(!block || !block.rows || !block.rows.length) return null;
+  for(var i=0;i<block.rows.length;i++){
+    if(block.rows[i][0] === level) return block.rows[i];
+  }
+  var idx = Math.max(0, Math.min(block.rows.length-1, level-1));
+  return block.rows[idx];
+}
+
+/* ---------- 词条效果解析 ---------- */
+var FIELD_CN = {
+  'equipment damage':'攻击强化','skill attack data rate':'技能攻击力','skill scale data':'技能范围',
+  'skill level up rate':'技能等级','skill bonus rate':'技能伤害','active status damage':'异常状态伤害',
+  'attack speed':'攻击速度','cast speed':'施放速度','move speed':'移动速度',
+  'HP MAX':'HP 最大值','MP MAX':'MP 最大值','physical defense':'体力（四维）','magical defense':'精神（四维）',
+  'all elemental resistance':'全属性抗性','skill cooltime reduce':'冷却时间减少',
+  'skill cooltime reduce rate':'冷却缩减率','bleeding resistance':'出血抗性','poison resistance':'中毒抗性',
+  'inventory limit':'负重上限','physical attack':'力量（四维）','magical attack':'智力（四维）',
+  'add physical attack':'追加力量','add magical attack':'追加智力',
+  'equipment physical attack':'物理攻击力','equipment magical attack':'魔法攻击力',
+  'equipment physical defense':'物理防御力','equipment magical defense':'魔法防御力',
+  'separate attack':'独立攻击','all stats':'四维','all elemental attack':'全属性强化',
+  'add absolute damage':'附加伤害','skill attack bonus rate':'技能攻击力','physical critical hit':'物理暴击',
+  'magical critical hit':'魔法暴击','fire resistance':'火属性抗性','water resistance':'冰属性抗性',
+  'light resistance':'光属性抗性','shadow resistance':'暗属性抗性',
+  'skill cooltime recovery':'技能冷却恢复速度','appendage':'附加物（appendage）','passive object':'被动对象',
+  'appendage to table value':'附加物映射表值','temporary type buff':'临时类型 Buff',
+  'remove appendage':'移除附加物','remove appendage count':'按层移除附加物','remove appendage by append me':'移除本装备附加物'
+};
+var STATUS_CN = {bleeding:'出血', poison:'中毒', burn:'灼烧', shock:'感电', freeze:'冰冻', stun:'眩晕'};
+function fieldCn(f){ return FIELD_CN[f] || f; }
+function parseStatByCondition(raw){
+  var out = [];
+  var re = /\[stat by condition\]\s*\r?\n\s*`([^`]+)`\s*\r?\n\s*`([^`]+)`\s*\r?\n\s*([^\r\n]+)/g, m;
+  while((m = re.exec(raw))){
+    out.push({field:m[1].trim(), op:m[2].trim(), value:m[3].trim()});
+  }
+  return out;
+}
+function parseUniqueStat(raw){
+  var out = [];
+  var re = /\[unique stat by condition\]\s*\r?\n\s*(\d+)\s+`([^`]+)`\s+`([^`]+)`\s+([^\r\n]+)/g, m;
+  while((m = re.exec(raw))){
+    out.push({first:m[1].trim(), field:m[2].trim(), unit:m[3].trim(), value:m[4].trim()});
+  }
+  return out;
+}
+function parseActiveStatus(raw){
+  var out = [];
+  var re = /\[active status damage\]\s*\r?\n\s*([^\s`]+)\s+([^\r\n]+)/g, m;
+  while((m = re.exec(raw))){
+    out.push({status:m[1].trim(), value:m[2].trim()});
+  }
+  return out;
+}
+function formatEffect(field, vals, unitHint){
+  var nums = numericValues(vals);
+  var f = normKey(field);
+  if(f === 'skill attack data rate') return {text:'技能攻击力 +' + dash(nums.length?nums[nums.length-1]:null) + '%', known:true};
+  if(f === 'skill scale data') return {text:'技能范围 +' + dash(nums.length?nums[nums.length-1]:null) + '%', known:true};
+  if(f === 'skill level up rate'){
+    var parts = [];
+    for(var i=0;i<nums.length;i+=3){ if(i+2 < nums.length) parts.push(nums[i] + '~' + nums[i+1] + ' 级 +' + nums[i+2] + ' 级'); }
+    return {text:'技能等级 ' + (parts.length?parts.join('；'):vals.join(' ')), known:true};
+  }
+  if(f === 'active status damage') return {text:'异常状态伤害（' + vals.join(' ') + '）', known:true};
+  if(f === 'skill bonus rate') return {text:'技能伤害 +' + dash(nums[0]) + '%', known:true};
+  if(f === 'equipment damage') return {text:'攻击强化 +' + dash(nums[0]), known:true};
+  if(f === 'hp max' || f === 'mp max') return {text:fieldCn(field) + ' +' + dash(nums[0]), known:true};
+  if(f === 'inventory limit') return {text:'负重上限 +' + dash(nums[0]), known:true};
+  if(f === 'bleeding resistance') return {text:'出血抗性 +' + dash(nums[0]), known:true};
+  if(f === 'poison resistance') return {text:'中毒抗性 +' + dash(nums[0]), known:true};
+  if(f === 'all elemental resistance') return {text:'全属性抗性 +' + dash(nums[0]), known:true};
+  if(f === 'skill cooltime reduce') return {text:'冷却时间 ' + (nums[0] < 0 ? '' : '-') + Math.abs(nums[0]) + '%（PVF 原值）', known:true};
+  if(f === 'attack speed' || f === 'cast speed' || f === 'move speed'){
+    return {text:fieldCn(field) + ' +' + dash(nums[0]) + '（PVF 原值；面板百分比换算未标定）', known:true};
+  }
+  if(f === 'physical attack' || f === 'magical attack' || f === 'separate attack' || f === 'all stats' || f === 'all elemental attack'){
+    return {text:fieldCn(field) + ' +' + dash(nums[0]) + (unitHint || ''), known:true};
+  }
+  return {text:field + ' ' + vals.join(' '), known:false};
+}
+function conditionText(ifNode){
+  var out = [];
+  var flat = flattenNodes(ifNode);
+  for(var i=0;i<flat.length;i++){
+    var n = flat[i];
+    if(n.isBlock) continue;
+    var k = normKey(n.key), v = parseValues(cleanValue(n.value));
+    if(k === 'not my appendage') out.push('自身无 appendage ' + v.join(' '));
+    else if(k === 'my appendage count') out.push('自身 appendage ' + v.join(' ') + ' 层');
+    else if(k === 'target has activestatus on') out.push('目标有状态 ' + (STATUS_CN[v[v.length-1]] || v[v.length-1]));
+    else if(k === 'target hasn\'t activestatus on') out.push('目标无状态 ' + (STATUS_CN[v[v.length-1]] || v[v.length-1]));
+    else if(k === 'target appendage count') out.push('目标 appendage 层数 ' + v.join(' '));
+    else if(k === 'target distance') out.push('目标距离 ' + v.join(' '));
+    else if(k === 'time') out.push('时间参数 ' + v.join(' ') + '（语义未完全确认）');
+    else if(k === 'stat change') out.push('属性变化 ' + v.join(' '));
+    else if(k === 'remodel count') out.push('改造次数 ' + v.join(' '));
+    else if(k === 'cooltime') out.push('条件冷却 ' + v.join(' ') + 'ms');
+    else out.push(n.key + ' ' + v.join(' '));
+  }
+  return out.join('；');
+}
+function parseOptionDetail(option){
+  var raw = option.rawText || '';
+  // 真实 data/random_options.json 没有 rawText，只给 effects；按同样的字段名喂给下游
+  if(!raw){
+    var eParams = [], eConds = [], eStatConds = [], eActives = [];
+    (option.effects || []).forEach(function(e){
+      if(!e || !e.field) return;
+      var vals = (e.params || []).map(function(x){ return String(x); });
+      eParams.push({field:e.field, values:vals, path:'effects'});
+      if(normKey(e.field) === 'if') eConds.push('if ' + vals.join(' '));
+      if(normKey(e.field) === 'stat by condition' && vals.length >= 3) eStatConds.push({field:vals[0], op:vals[1], value:vals[2]});
+      if(normKey(e.field) === 'active status damage' && vals.length >= 2) eActives.push({status:vals[0], value:vals[1]});
+    });
+    return {raw:'', table:{count:null, index:[], blocks:[], hasTable:false}, flat:[], params:eParams,
+            conditions:eConds, statConds:eStatConds, uniques:[], actives:eActives, appendages:[], fromEffects:true};
+  }
+  var table = parseLevelTable(raw);
+  var root = parsePvf(raw);
+  var flat = flattenNodes(root);
+  var nodes = [];
+  (function walk(n){
+    if(n.key !== '#root') nodes.push(n);
+    (n.children || []).forEach(walk);
+  })(root);
+  var params = [];
+  for(var i=0;i<flat.length;i++){
+    var n = flat[i];
+    if(n.isBlock) continue;
+    var k = normKey(n.key);
+    if(k === 'level info' || k === 'name' || k === 'basic explain' || k === 'detail explain' ||
+       k === 'is all random option' || k === 'random option level info index' || k === 'level info count') continue;
+    var vals = parseValues(cleanValue(n.value));
+    if(vals.length) params.push({field:n.key, values:vals, path:n.path});
+  }
+  var conds = [];
+  for(var j=0;j<nodes.length;j++){
+    if(nodes[j].key === 'if'){
+      var txt = conditionText(nodes[j]);
+      if(txt) conds.push(txt);
+    }
+  }
+  var statConds = parseStatByCondition(raw);
+  var uniques = parseUniqueStat(raw);
+  var actives = parseActiveStatus(raw);
+  var appendages = [];
+  var re = /\[appendage\]\s*\r?\n\s*([^\r\n]+)/g, m;
+  while((m = re.exec(raw))){ appendages.push(m[1].trim()); }
+  return {raw:raw, table:table, flat:flat, params:params, conditions:conds,
+          statConds:statConds, uniques:uniques, actives:actives, appendages:appendages};
+}
+/* 真实 data 只给 levelTable 的两个锚点（L=1 / L=100），没有完整 100 行 */
+function optionAnchors(option){
+  var out = [];
+  (option.effects || []).forEach(function(e){
+    if(!e || !e.levelTable || !Array.isArray(e.levelTable.sample)) return;
+    var byLv = {};
+    e.levelTable.sample.forEach(function(pair){
+      if(!Array.isArray(pair) || pair.length < 2) return;
+      var lv = Number(pair[0]);
+      var seg = String(pair[1]).split(';');
+      for(var i=0;i<seg.length;i++){
+        var mm = seg[i].trim().match(/^(.+?)@eq(-?\d+)$/);
+        if(mm && Number(mm[2]) === 110){ byLv[lv] = mm[1].trim(); break; }
+      }
+    });
+    var lvs = Object.keys(byLv).map(Number).sort(function(a,b){ return a-b; });
+    if(lvs.length) out.push({field:e.field, anchors:lvs.map(function(l){ return {level:l, value:byLv[l]}; })});
+  });
+  return out;
+}
+function anchorAt(anchor, level){
+  var a = anchor.anchors;
+  function firstCol(v){ return Number(String(v).split('/')[0]); }
+  if(!a.length) return null;
+  var first = a[0], last = a[a.length-1];
+  if(level <= first.level) return {value:firstCol(first.value), exact:level===first.level, lo:first, hi:first};
+  if(level >= last.level) return {value:firstCol(last.value), exact:level===last.level, lo:last, hi:last};
+  for(var i=0;i<a.length-1;i++){
+    if(level >= a[i].level && level <= a[i+1].level){
+      var lo = a[i], hi = a[i+1];
+      var v0 = firstCol(lo.value), v1 = firstCol(hi.value);
+      var t = (level-lo.level) / ((hi.level-lo.level) || 1);
+      return {value:Math.round(v0+(v1-v0)*t), exact:(level===lo.level || level===hi.level), lo:lo, hi:hi, interp:true};
+    }
+  }
+  return {value:firstCol(last.value), exact:false, lo:last, hi:last};
+}
+function computeOption(option, level, equipLevel){
+  var d = parseOptionDetail(option);
+  var block = pickLevelBlock(d.table, equipLevel);
+  var row = rowForLevel(block, level);
+  var lines = [];
+  var formulas = [];
+  var seen = new Set();
+
+  // 1) 固定/摘要参数
+  for(var i=0;i<d.params.length;i++){
+    var p = d.params[i];
+    var k = normKey(p.field);
+    if(k === 'if' || k === 'then' || k === 'target' || k === 'time' || k === 'equipment duration' ||
+       k === 'add appendage' || k === 'appendage' || k === 'remove appendage' || k === 'remove appendage count' ||
+       k === 'remove appendage by append me' || k === 'stat by condition' || k === 'unique stat by condition' ||
+       k === 'stat by condition to table value' || k === 'duration' || k === 'passive object' ||
+       k === 'active status ignore resist' || k === 'cooltime' || k === 'attack success' ||
+       k === 'temporary type buff' || k === 'basic explain' || k === 'detail explain' ||
+       k === 'random option level info index') continue;
+    var fmt = formatEffect(p.field, p.values);
+    var key = fmt.text;
+    if(seen.has(key)) continue;
+    seen.add(key);
+    lines.push({text:fmt.text, known:fmt.known, source:'参数'});
+  }
+
+  // 2) 等级表覆盖主数值（equipment damage）
+  if(block && row){
+    var cols = row.slice(1);
+    var mainIdx = -1;
+    for(var pi=0;pi<d.params.length;pi++){
+      if(normKey(d.params[pi].field) === 'equipment damage'){ mainIdx = pi; break; }
+    }
+    if(mainIdx >= 0){
+      var mainVal = cols[0];
+      // 替换掉静态摘要
+      lines = lines.filter(function(x){ return x.text.indexOf('攻击强化') !== 0; });
+      lines.push({text:'攻击强化 +' + mainVal, known:true, source:'inline 等级表'});
+      formulas.push('装备等级 E=' + equipLevel + ' → 取 [level info] 块首 ' + dash(block.header) +
+        '；option 等级 L=' + level + ' → 行 [' + row.join(', ') + ']；取第 1 列 → 攻击强化 +' + mainVal + '。');
+    } else {
+      formulas.push('装备等级 E=' + equipLevel + ' → 块首 ' + dash(block.header) + '；option 等级 L=' + level +
+        ' → 行 [' + row.join(', ') + ']；[level info count]=' + d.table.count + '。该词条主属性未命名为 equipment damage，下表只展示原始列值。');
+    }
+  } else if(d.table.hasTable){
+    formulas.push('有 [level info] 表，但没有匹配到等级块；请检查 [level info count] 与装备等级。');
+  } else {
+    // 真实 data 的 fallback：用 effects[].levelTable 的锚点（1 / 100）计算
+    var anchors = optionAnchors(option);
+    if(anchors.length){
+      anchors.forEach(function(a){
+        var hit = anchorAt(a, level);
+        if(!hit) return;
+        var label = fieldCn(a.field);
+        // 去掉同名的静态摘要，避免重复
+        lines = lines.filter(function(x){ return x.text.indexOf(label + ' +') !== 0; });
+        var suffix = hit.exact ? '' : '（线性插值，近似）';
+        lines.push({text:label + ' +' + hit.value + suffix, known:true, source:'effects.levelTable 锚点'});
+        formulas.push('[' + a.field + '] 数据只给锚点：L=' + hit.lo.level + ' → ' + hit.lo.value +
+          '；L=' + hit.hi.level + ' → ' + hit.hi.value + '（取 eq110 块、第 1 列）。当前 L=' + level + ' → ' +
+          (hit.exact ? '精确命中锚点，值 = ' + hit.value : '线性插值得 ' + hit.value + '（近似，非 PVF 原值）') + '。');
+      });
+      formulas.push('说明：data/random_options.json 没有 rawText，只有 1 与 100 两个锚点；要拿中间等级的精确值，请在槽位点“从 PVF 拉原文”，或直接到面板 3 查该 .etc。');
+    } else {
+      formulas.push('无 inline [level info]：取 [parameter] / [combat info] 的固定值（B 级词条，不随 option 等级变化）。');
+    }
+  }
+
+  // 3) 条件属性
+  for(var si=0;si<d.statConds.length;si++){
+    var sc = d.statConds[si];
+    var unit = sc.op === '%' ? '%' : (sc.op === '+' ? '' : ' ' + sc.op);
+    var txt = fieldCn(sc.field) + ' ' + (sc.op === '-' ? '-' : '+') + sc.value + unit;
+    lines.push({text:txt, known:true, source:'stat by condition'});
+  }
+  for(var ui=0;ui<d.uniques.length;ui++){
+    var u = d.uniques[ui];
+    lines.push({text:fieldCn(u.field) + ' +' + u.value + (u.unit === '%' ? '%' : ''), known:true, source:'unique stat'});
+  }
+  for(var ai=0;ai<d.actives.length;ai++){
+    var a = d.actives[ai];
+    lines.push({text:'异常状态伤害（' + (STATUS_CN[a.status] || a.status) + '）+' + a.value + '%', known:true, source:'active status'});
+  }
+  if(d.conditions.length){
+    lines.push({text:'条件：' + d.conditions.join('；'), known:true, source:'if/then'});
+  }
+  if(!lines.length){
+    lines.push({text:'该词条没有可显示的数值（可能是 dummy 占位或纯条件载体）。', known:false, source:'—'});
+  }
+  return {detail:d, block:block, row:row, lines:lines, formulas:formulas};
+}
+
+/* ---------- 特殊属性（rules）----------
+ * 数据契约（数据侧落盘后优先使用 opt.rules）：
+ * {event:{tag,args}, conditions:[{tag,args}], target, duration, effects:[{field,params,file}]}
+ * rules 未落盘时：P_257 用下面的内置契约样例；其它词条按「遇 if 开新规则」从 effects 推导。
+ * .apd 本身不含触发条件，只描述挂上后的效果；这里通过 API 按需读取原文。
+ */
+var RULE_SAMPLE = {
+  id:'P_257',
+  file:'etc/newrandomoption/newrandomoption/amulet/newrandomoption_p_257.etc',
+  displayName:'技能冷却时间恢复速度 +20% (觉醒技能除外)',
+  hasAppendage:true,
+  appendageFile:'Appendage/equipment/105Lv_Equipment/NewRandomOption/amulet/257_Object_Damage_Up.apd',
+  effects:[
+    {field:'skill cooltime recovery', params:['20']},
+    {field:'if', params:['[time]','500','1','0','[not my appendage]','3046']},
+    {field:'target', params:['myself','-1']},
+    {field:'equipment duration', params:['0']},
+    {field:'appendage', params:['3046']},
+    {field:'if', params:['[attack success]','1','[cooltime]','1000']},
+    {field:'target', params:['enemy','-1']},
+    {field:'passive object', params:['109083131','0','0','0','0','0',' ']}
+  ],
+  rules:[
+    {event:{tag:'[time]', args:[500,1,0]},
+     conditions:[{tag:'[not my appendage]', args:[3046]}],
+     target:'myself', duration:0,
+     effects:[{field:'appendage', params:['3046'], file:''}]},
+    {event:{tag:'[attack success]', args:[1]},
+     conditions:[{tag:'[cooltime]', args:[1000]}],
+     target:'enemy', duration:0,
+     effects:[{field:'passive object', params:['109083131','0','0','0','0','0',' '], file:''}]}
+  ]
+};
+var RULE_EVENT_TAGS = ['[time]','[attack success]','[hit]','[event use skill]','[remove equip]'];
+var PACK_KNOWN_INNER = '519C45ED';
+var PACK_KNOWN_SHELL = '60E9BD1D';
+
+function ruleTagObj(tag, args){
+  return {tag:String(tag||''), args:(args||[]).map(function(x){ return String(x); })};
+}
+/* 把 if 的平铺参数切成 {tag,args} 链：以方括号 token 为界 */
+function parseIfChain(params){
+  var out = [], cur = null;
+  (params||[]).forEach(function(p){
+    var s = String(p);
+    if(/^\[[^\]]+\]$/.test(s)){
+      if(cur) out.push(cur);
+      cur = {tag:s, args:[]};
+    } else if(cur){
+      cur.args.push(s);
+    }
+  });
+  if(cur) out.push(cur);
+  return out;
+}
+function normalizeRule(r){
+  r = r || {};
+  return {
+    event: r.event ? ruleTagObj(r.event.tag, r.event.args) : null,
+    conditions: (r.conditions||[]).map(function(c){ return ruleTagObj(c.tag, c.args); }),
+    target: r.target == null ? '' : String(r.target),
+    duration: r.duration,
+    effects: (r.effects||[]).map(function(e){
+      return {field:String(e.field||''), params:(e.params||[]).map(function(x){ return String(x); }), file:e.file||''};
+    })
+  };
+}
+function splitUnconditional(effects){
+  var out = [];
+  for(var i=0;i<(effects||[]).length;i++){
+    if(normKey(effects[i] && effects[i].field) === 'if') break;
+    out.push(effects[i]);
+  }
+  return out;
+}
+/* 从平铺 effects 推导规则（rules 未落盘时的兜底） */
+function deriveRules(effects){
+  var rules = [], cur = null;
+  (effects||[]).forEach(function(e){
+    if(!e || !e.field) return;
+    var f = normKey(e.field);
+    if(f === 'if'){
+      var chain = parseIfChain(e.params || []);
+      cur = {event:null, conditions:chain.slice(), target:'', duration:null, effects:[]};
+      if(cur.conditions.length && RULE_EVENT_TAGS.indexOf(cur.conditions[0].tag) >= 0){
+        cur.event = cur.conditions.shift();
+      }
+      rules.push(cur);
+    } else if(!cur){
+      return;
+    } else if(f === 'target'){
+      cur.target = String((e.params||[])[0] || '');
+    } else if(f === 'equipment duration' || f === 'duration'){
+      cur.duration = (e.params||[])[0];
+    } else {
+      cur.effects.push(e);
+    }
+  });
+  return rules;
+}
+function rulesForOption(opt){
+  var fx = (opt && opt.effects) || [];
+  var pre = splitUnconditional(fx);
+  if(opt && Array.isArray(opt.rules) && opt.rules.length){
+    return {unconditional:pre, rules:opt.rules.map(normalizeRule), source:'数据 rules（已落盘）'};
+  }
+  if(opt && String(opt.id) === 'P_257'){
+    return {unconditional:pre, rules:RULE_SAMPLE.rules.map(normalizeRule), source:'内置契约样例（数据侧 rules 尚未落盘）'};
+  }
+  return {unconditional:pre, rules:deriveRules(fx).map(normalizeRule), source:'从 effects 推导（rules 未落盘）'};
+}
+function eventText(ev){
+  if(!ev || !ev.tag) return {text:'未知事件', unknown:true};
+  var a = ev.args || [], t = ev.tag;
+  if(t === '[time]'){
+    return {text:'每 ' + (a[0] != null ? a[0] : '?') + ' 毫秒', unknown:false};
+  }
+  if(t === '[attack success]'){
+    return {text:'攻击命中时（概率参数 ' + (a[0] != null ? a[0] : '未知') + '，分母未实证，不能读成 1% 或 100%）', unknown:true};
+  }
+  if(t === '[hit]') return {text:'命中时', unknown:false};
+  if(t === '[event use skill]') return {text:'使用技能时', unknown:false};
+  if(t === '[remove equip]') return {text:'卸下装备时', unknown:false};
+  return {text:'未知事件 ' + t + (a.length ? ' ' + a.join(' ') : ''), unknown:true};
+}
+function condText(c){
+  if(!c || !c.tag) return {text:'未知条件', unknown:true};
+  var a = c.args || [], t = c.tag;
+  if(t === '[not my appendage]') return {text:'自身未挂 appendage ' + a.join(' '), unknown:false};
+  if(t === '[my appendage]') return {text:'自身已挂 appendage ' + a.join(' '), unknown:false};
+  if(t === '[my appendage count]') return {text:'自身 appendage ' + a[0] + ' 层数 ' + a.slice(1).join(' '), unknown:a.length < 2};
+  if(t === '[stat change]'){
+    if(a.length >= 4) return {text:(a[0] || '?').toUpperCase() + ' ' + a[1] + ' ' + a[3] + (a[2] === '%' ? '%' : (' ' + a[2])), unknown:false};
+    return {text:'属性变化 ' + a.join(' '), unknown:false};
+  }
+  if(t === '[cooltime]') return {text:'冷却 ' + a[0] + ' 毫秒', unknown:false};
+  if(t === '[target has activestatus on]') return {text:'目标有状态 ' + (STATUS_CN[a[a.length-1]] || a[a.length-1]), unknown:false};
+  if(t === '[target hasn\'t activestatus on]') return {text:'目标无状态 ' + (STATUS_CN[a[a.length-1]] || a[a.length-1]), unknown:false};
+  if(t === '[target appendage count]') return {text:'目标 appendage ' + a[3] + ' 层数 ' + a[2] + ' ' + a[4], unknown:a.length < 5};
+  if(t === '[target distance]') return {text:'目标距离 ' + a.join(' '), unknown:false};
+  if(t === '[remodel count]') return {text:'改造次数 ' + a.join(' '), unknown:false};
+  return {text:'未知条件 ' + t + (a.length ? ' ' + a.join(' ') : ''), unknown:true};
+}
+function targetText(t){
+  var s = String(t || '');
+  if(!s || s === 'unknown') return {text:'未知目标', unknown:true};
+  var m = {myself:'自己', enemy:'敌人', 'all enemy':'所有敌人', party:'队友', 'all party':'所有队友', all:'全体'};
+  return {text:m[s] || s, unknown:!m[s]};
+}
+function effectText(e){
+  if(!e || !e.field) return {text:'未知后果', unknown:true};
+  var f = normKey(e.field), p = (e.params||[]).map(function(x){ return String(x); });
+  if(f === 'appendage') return {text:'挂载 appendage ' + p[0], unknown:false};
+  if(f === 'remove appendage') return {text:'移除 appendage ' + p[0], unknown:false};
+  if(f === 'remove appendage count') return {text:'移除 appendage ' + p[0] + ' ' + p[1] + ' 层', unknown:false};
+  if(f === 'remove appendage by append me') return {text:'移除本装备附加的 appendage ' + p[0], unknown:false};
+  if(f === 'appendage to table value') return {text:'按等级表设置 appendage ' + p[0] + ' 的值', unknown:false};
+  if(f === 'passive object'){
+    var rest = p.slice(1).filter(function(x){ return String(x).trim(); });
+    return {text:'生成被动对象 ' + p[0] + (rest.length ? '（其余参数 ' + rest.join(' ') + '）' : ''), unknown:false};
+  }
+  if(f === 'temporary type buff') return {text:'临时类型 Buff' + (p.length ? '（' + p.join(' ') + '）' : ''), unknown:false};
+  if(f === 'stat by condition'){
+    return {text:fieldCn(p[0]) + ' ' + (p[1] || '') + ' ' + (p[2] || ''), unknown:false};
+  }
+  if(f === 'active status damage') return {text:(STATUS_CN[p[0]] || p[0]) + ' 异常伤害 ' + (p[1] || ''), unknown:false};
+  if(f === 'skill cooltime recovery') return {text:'技能冷却恢复速度 +' + (p[0] || '?') + '%', unknown:false};
+  var fx = formatEffect(e.field, p);
+  return {text:fx.text, unknown:!fx.known};
+}
+function ruleSentence(r){
+  var ev = eventText(r.event), conds = (r.conditions||[]).map(condText), tg = targetText(r.target);
+  var effs = (r.effects||[]).map(effectText);
+  var unknown = ev.unknown || tg.unknown || conds.some(function(c){ return c.unknown; }) || effs.some(function(e){ return e.unknown; });
+  var dur = (r.duration === null || r.duration === undefined || r.duration === '') ? '未标注' : r.duration;
+  var s = '当 ' + ev.text + (conds.length ? ' 且 ' + conds.map(function(c){ return c.text; }).join(' 且 ') : '') +
+    ' 时，对 ' + tg.text + ' 执行：' + (effs.length ? effs.map(function(e){ return e.text; }).join('；') : '（无后果）') +
+    '（持续 ' + dur + '）';
+  return {text:s, unknown:unknown};
+}
+function ruleOptionsList(){
+  var out = (state.data.options||[]).filter(function(o){
+    if(!o || !o.id) return false;
+    if(Array.isArray(o.rules) && o.rules.length) return true;
+    return (o.effects||[]).some(function(e){ return e && normKey(e.field) === 'if'; });
+  });
+  var has = out.some(function(o){ return String(o.id) === 'P_257'; });
+  if(!has) out.push(RULE_SAMPLE);
+  out.sort(function(a,b){ return String(a.id).localeCompare(String(b.id), 'en', {numeric:true}); });
+  return out;
+}
+function findRuleOption(id){
+  var list = ruleOptionsList();
+  for(var i=0;i<list.length;i++){ if(String(list[i].id) === String(id)) return list[i]; }
+  return list[0] || null;
+}
+function renderRuleDict(){
+  var rows = DICT.filter(function(d){ return d.category === '特殊属性（if/then）'; });
+  if(!rows.length){ $('#ruleDict').innerHTML = '<div class="note">内置字典没有 if/then 条目。</div>'; return; }
+  $('#ruleDict').innerHTML = '<table><thead><tr><th>字段</th><th>中文</th><th>写在哪</th><th>说明</th></tr></thead><tbody>' +
+    rows.map(function(r){
+      return '<tr><td class="k">' + esc(r.key) + '</td><td>' + esc(r.cn) + '</td><td class="mono" style="font-size:11.5px">' +
+        esc(r.where || '') + '</td><td>' + esc(r.explain || '') + '</td></tr>';
+    }).join('') + '</tbody></table>';
+}
+function apdPathOf(opt){
+  if(!opt) return '';
+  if(opt.appendageFile) return opt.appendageFile;
+  var r = rulesForOption(opt);
+  for(var i=0;i<r.rules.length;i++){
+    for(var j=0;j<r.rules[i].effects.length;j++){
+      if(r.rules[i].effects[j].file) return r.rules[i].effects[j].file;
+    }
+  }
+  return '';
+}
+function parseApd(raw){
+  function body(name){
+    var re = new RegExp('\\[' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\]\\s*\\r?\\n([\\s\\S]*?)(?=\\r?\\n\\[|$)', 'i');
+    var m = re.exec(raw || '');
+    return m ? m[1].trim() : '';
+  }
+  return {type:body('type'), duration:body('duration'), overlap:body('max overlap'),
+    buff:body('buff'), intData:body('int data'), raw:raw || ''};
+}
+function renderApdBlock(opt){
+  var path = apdPathOf(opt);
+  if(!path) return '<div class="apdbox"><b>.apd 效果：</b>该词条没有 appendageFile，也没有带 file 的 appendage 效果。</div>';
+  var raw = opt._apdRaw || '';
+  var h = '<div class="apdbox"><b>.apd 效果：</b><span class="mono" style="font-size:11px">' + esc(path) + '</span>';
+  if(!raw){
+    h += '<div class="note" style="margin-top:6px">.apd 只描述「挂上之后是什么效果」，触发条件不在这里。点按钮通过 PVF API 读取原文：类型、持续、叠加上限、<code>[int data]</code> 载荷。</div>' +
+      '<button class="btn small" id="btnApd" data-apd="' + esc(String(opt.id)) + '" style="margin-top:6px">通过 API 读取 .apd</button>' +
+      '<div id="apdMsg" class="note" style="margin-top:6px"></div>';
+  } else {
+    var a = parseApd(raw);
+    h += '<div class="kv" style="margin-top:8px">' +
+      '<span class="k">[type] 类型</span><span>' + esc(a.type || '—') + ' <span class="muted">（枚举未标定，显示原文）</span></span>' +
+      '<span class="k">[duration] 持续</span><span>' + esc(a.duration || '—') + '</span>' +
+      '<span class="k">[max overlap] 叠加上限</span><span>' + esc(a.overlap || '—') + '</span>' +
+      '<span class="k">[buff]</span><span>' + esc(a.buff || '—') + '</span>' +
+      '<span class="k">[int data] 载荷</span><span class="mono" style="white-space:pre-wrap">' + esc(a.intData || '—') + '</span>' +
+      '</div><details style="margin-top:6px"><summary>.apd 原文</summary><pre>' + esc(raw) + '</pre></details>';
+  }
+  return h + '</div>';
+}
+function renderRules(){
+  var list = ruleOptionsList();
+  var sel = $('#ruleOption');
+  if(!sel) return;
+  var keep = state.rulesOpt || 'P_257';
+  if(!list.some(function(o){ return String(o.id) === String(keep); })) keep = list.length ? String(list[0].id) : '';
+  state.rulesOpt = keep;
+  sel.innerHTML = list.map(function(o){
+    return '<option value="' + esc(String(o.id)) + '">' + esc(String(o.id) + ' · ' + (o.displayName || '')) + '</option>';
+  }).join('') || '<option value="">（没有带 if/then 的词条）</option>';
+  sel.value = keep;
+  var opt = findRuleOption(keep);
+  if(!opt){
+    $('#ruleBody').innerHTML = '<div class="note">当前数据里没有带 if/then 的词条。</div>';
+    $('#ruleSource').textContent = '';
+    return;
+  }
+  var r = rulesForOption(opt);
+  var h = '';
+  h += '<div class="uncond"><b>无条件常驻</b> <span class="tag">第一个 if 之前，不做条件判定</span><div style="margin-top:6px">';
+  if(r.unconditional.length){
+    h += r.unconditional.map(function(e){
+      var t = effectText(e);
+      return '<div>· ' + esc(t.text) + (t.unknown ? ' <span class="badge unk">未知</span>' : '') + '</div>';
+    }).join('');
+  } else {
+    h += '<div class="note">该词条没有无条件常驻效果。</div>';
+  }
+  h += '</div></div>';
+  h += '<h3 style="font-size:13px;margin:10px 0 8px">条件规则 <span class="tag">' + r.rules.length + ' 条</span></h3>';
+  if(r.rules.length){
+    h += r.rules.map(function(rule, i){
+      var s = ruleSentence(rule);
+      return '<div class="rule"><div class="sent">规则 ' + (i+1) + '：' + esc(s.text) + (s.unknown ? ' <span class="badge unk">未知</span>' : '') + '</div>' +
+        '<div class="raw">原文：' + esc(JSON.stringify({
+          event:rule.event, conditions:rule.conditions, target:rule.target, duration:rule.duration,
+          effects:rule.effects.map(function(e){ return {field:e.field, params:e.params}; })
+        })) + '</div></div>';
+    }).join('');
+  } else {
+    h += '<div class="note">该词条没有条件规则。</div>';
+  }
+  h += renderApdBlock(opt);
+  h += '<div class="note" style="margin-top:8px">规则来源：' + esc(r.source) + '。契约里出现的 <code>unknown</code> 与未标定参数一律显示「未知」，不换算成百分比。' + '</div>';
+  $('#ruleBody').innerHTML = h;
+  $('#ruleSource').textContent = '规则来源：' + r.source;
+  var btn = $('#btnApd');
+  if(btn) btn.addEventListener('click', function(){ fetchApd(btn.getAttribute('data-apd')); });
+}
+function fetchApd(optId){
+  var opt = findRuleOption(optId);
+  if(!opt) return;
+  var path = apdPathOf(opt);
+  if(!path){ return; }
+  var msg = $('#apdMsg');
+  if(msg) msg.innerHTML = '正在读取 <span class="mono">' + esc(path) + '</span> …';
+  fetchJsonText(apiBase() + '/GetFileContent?filePath=' + encodeURIComponent(path)).then(function(j){
+    if(j.Data == null) throw new Error('Data 为空（文件可能不存在）');
+    opt._apdRaw = j.Data;
+    renderRules();
+  }).catch(function(e){
+    var m = $('#apdMsg');
+    if(m) m.innerHTML = '<span style="color:var(--danger)">读取失败：' + esc(e.message) + '</span>。确认 PVFUT 在运行、API 基址正确；也可用代理 <code>http://127.0.0.1:8800/pvf</code>。';
+  });
+}
+
+/* ---------- 包身份校验（外壳 SHA256）----------
+ * 必须用外壳哈希（demo/client 原文件，60E9BD1D…），不能用剥壳后的内层哈希（519C45ED…）。
+ * 外壳哈希只有 proxy.py 的 /pvf/packinfo 能算；直连 27001 没有哈希端点。
+ */
+function expectedPackHash(){
+  var m = state.data.meta || {}, p = m.pvf || {};
+  var cands = [
+    ['pvf.shellSha256', p.shellSha256], ['pvf.outerSha256', p.outerSha256], ['pvf.sha256', p.sha256],
+    ['meta.shellSha256', m.shellSha256], ['pvf.hashes.shell', (p.hashes||{}).shell], ['pvf.hashes.outer', (p.hashes||{}).outer]
+  ];
+  for(var i=0;i<cands.length;i++){
+    var v = String(cands[i][1] || '').replace(/[^0-9a-fA-F]/g, '').toUpperCase();
+    if(v.length === 64) return {hash:v, field:cands[i][0]};
+  }
+  return null;
+}
+function packInfoUrl(){
+  var b = String(state.apiBase || '').replace(/\/+$/, '');
+  if(/\/pvf$/i.test(b)) return b + '/packinfo';
+  if(location.port === '8800') return location.origin + '/pvf/packinfo';
+  return '';
+}
+function setPack(kind, pillText, lineHtml){
+  var p = $('#packPill');
+  p.className = 'pill ' + (kind || '');
+  p.title = lineHtml.replace(/<[^>]+>/g, '');
+  $('#packPillText').textContent = pillText;
+  $('#packLineText').innerHTML = lineHtml;
+}
+function updatePackIdentity(){
+  var url = packInfoUrl();
+  var knownPack = (state.apiInfo && state.apiInfo.pack) || '';
+  if(!url){
+    setPack('warn', '包哈希未校验',
+      '直连 27001 没有哈希端点，只能显示路径（' + esc(knownPack || '未知') + '）。用 <code>proxy.py</code> 打开并令 API 基址为 <code>http://127.0.0.1:8800/pvf</code>，才能算外壳 SHA256。');
+    return;
+  }
+  if(state.packFetching) return;
+  state.packFetching = true;
+  fetchJsonText(url).then(function(j){
+    var d = (j && j.Data) || {};
+    var path = String(d.path || ''), sha = String(d.sha256 || '').toUpperCase(), size = d.size;
+    var base = '<b>包：</b><span class="mono">' + esc(path || '未知') + '</span> · <b>外壳 SHA256：</b><span class="mono">' +
+      esc(sha || '未知') + '</span>' + (size ? ' · ' + esc(String(size)) + ' 字节' : '');
+    if(!sha){ setPack('err', '包哈希读取失败', base); return; }
+    if(sha.indexOf(PACK_KNOWN_INNER) === 0){
+      setPack('warn', '这是内层哈希', base + ' · <span style="color:var(--warn)">这是剥壳后的内层归档哈希，不能用于外壳比对</span>');
+      return;
+    }
+    var exp = expectedPackHash();
+    if(!exp){
+      if(sha.indexOf(PACK_KNOWN_SHELL) === 0){
+        setPack('warn', '外壳匹配（meta 缺哈希）', base + ' · 与已知 demo/client 外壳 <code>60E9BD1D…</code> 一致；但 meta.json 未提供哈希，暂不能标「与普查同源」。');
+      } else {
+        setPack('warn', 'meta 未提供哈希', base + ' · meta.json 未提供外壳 SHA256（数据未就绪），暂不能标「与普查同源」。');
+      }
+      return;
+    }
+    if(exp.hash.indexOf(PACK_KNOWN_INNER) === 0){
+      setPack('warn', 'meta 哈希是内层', base + ' · meta 的 <code>' + esc(exp.field) + '</code> 是内层哈希 ' + esc(exp.hash.slice(0,8)) + '…，不能用于外壳比对。');
+      return;
+    }
+    if(exp.hash === sha){
+      setPack('ok', '与普查同源', base + ' · 与 <code>' + esc(exp.field) + '</code> 一致（' + esc(exp.hash.slice(0,8)) + '…）');
+    } else {
+      setPack('err', '包不一致', base + ' · <span style="color:var(--danger)">与 <code>' + esc(exp.field) + '</code> 不一致：meta ' +
+        esc(exp.hash.slice(0,8)) + '… / 当前 ' + esc(sha.slice(0,8)) + '…</span>');
+    }
+  }).catch(function(e){
+    setPack('warn', '包哈希未校验', '读取 <code>' + esc(url) + '</code> 失败：' + esc(e.message) + '。确认 proxy.py 已启动、当前包文件存在。');
+  }).then(function(){ state.packFetching = false; });
+}
+
+/* ---------- 面板 1 ---------- */
+/* data 普查只给“固定属性/其他/外观/…”，这里把 [if]/[then] 与词条节映射到需求要求的四个分类 */
+function mapCategory(cat, section){
+  var sec = fieldKey(section);
+  if(cat === '词条槽位') return '词条槽位机制';
+  if(cat === '其他'){
+    if(sec === 'if' || sec === 'then') return '特殊属性（if/then）';
+    if(sec === 'parameter' || sec === 'combat info' || sec === 'specific random option level info' ||
+       sec === 'level info' || sec === 'level info count' || sec === 'random option level info index' ||
+       sec === 'stat by condition' || sec === 'unique stat by condition') return '自定义史诗词条';
+  }
+  return cat || '未分类';
+}
+/* data 普查没有 cn 字段，但有中文 explain；取第一句前 20 字作“中文含义” */
+function cnFromExplain(explain){
+  var s = trimText(explain || '');
+  if(!s) return '';
+  var first = s.split(/[，。；;]/)[0];
+  return first.length > 20 ? first.slice(0,20) + '…' : first;
+}
+function buildAttrRows(){
+  var map = new Map();
+  function idOf(r){ return fieldKey(r.key); }
+  function push(r, source){
+    var id = idOf(r);
+    if(!id) return;
+    // if/then 不再平铺成字段行，改由「特殊属性（rules）」面板按规则渲染
+    var cat0 = source === 'data 普查' ? mapCategory(r.category, r.section) : (r.category || '');
+    if(cat0 === '特殊属性（if/then）') return;
+    var sec = r.section ? (String(r.section).toLowerCase() === '[root]' ? '顶层 [root]' : String(r.section)) : '';
+    if(!map.has(id)){
+      map.set(id, {
+        key:cleanFieldKey(r.key), cn:r.cn || cnFromExplain(r.explain) || '（未收录中文释义）', where:r.where || sec || '—',
+        type:r.type || r.valueType || '—', range:r.range || '—',
+        example:r.example || ((r.samples && r.samples[0]) ? String(r.samples[0]) : '—'),
+        affectsTooltip:r.affectsTooltip, clientRead:r.clientRead, serverRead:r.serverRead,
+        category:(source === 'data 普查' ? mapCategory(r.category, r.section) : (r.category || '未分类')),
+        explain:r.explain || '', count:r.count, distinctCount:r.distinctCount,
+        samples:(r.samples || []).slice(), source:source, dict:source === '内置字典', _secs:(sec ? [sec] : [])
+      });
+    } else {
+      var cur = map.get(id);
+      // data 普查覆盖 flags/计数，但保留内置中文名、位置与人工分类
+      ['count','distinctCount','valueType','affectsTooltip','clientRead','serverRead'].forEach(function(k){
+        if(r[k] !== undefined && r[k] !== null) cur[k] = r[k];
+      });
+      if(sec && cur._secs.indexOf(sec) < 0) cur._secs.push(sec);
+      if(!cur.dict && r.category) cur.category = mapCategory(r.category, r.section);
+      if(r.explain) cur.explain = r.explain;
+      if(r.samples) cur.samples = cur.samples.concat(r.samples);
+      cur.source = cur.source + ' + ' + source;
+    }
+  }
+  DICT.forEach(function(d){ push(copyObj(d), '内置字典'); });
+  (state.data.fields||[]).forEach(function(f){
+    push(copyObj(f), 'data 普查');
+  });
+  // 去重 samples；非字典行把出现过的节合并展示（同一个 key 可能出现在 [root]/[if]/[then]）
+  map.forEach(function(r){
+    var seen = {};
+    r.samples = r.samples.filter(function(s){
+      var k = typeof s === 'string' ? s : JSON.stringify(s);
+      if(seen[k]) return false; seen[k] = true; return true;
+    });
+    if(!r.dict && r._secs && r._secs.length){
+      r.where = r._secs.slice(0,3).join(' / ') + (r._secs.length > 3 ? ' 等 ' + r._secs.length + ' 个节' : '');
+    }
+  });
+  return Array.from(map.values());
+}
+/* 数据普查的 samples 常常是字符串表 key（<31::...>），不能当路径点开；
+   这里到 190 件 equ 原文里反向找真正出现过该节的装备，作为可点击实证。 */
+function findEquEvidence(key, limit){
+  var needle = '[' + String(key).toLowerCase() + ']';
+  var out = [];
+  var list = state.data.samples || [];
+  for(var i=0;i<list.length && out.length < (limit||3);i++){
+    var raw = list[i].rawText || '';
+    if(raw && raw.toLowerCase().indexOf(needle) >= 0 && list[i].path) out.push(list[i].path);
+  }
+  return out;
+}
+/* 词条类字段不在 .equ 里：到 random_options 的 effects[].field 反查，返回词条 .etc 路径 */
+function findFieldEvidence(key, limit){
+  var out = findEquEvidence(key, limit);
+  var cap = limit || 3;
+  if(out.length >= cap) return out;
+  var k = fieldKey(key);
+  var opts = state.data.options || [];
+  for(var i=0;i<opts.length && out.length < cap;i++){
+    var o = opts[i];
+    var hit = (o.effects || []).some(function(e){ return e && fieldKey(e.field) === k; });
+    if(hit && o.file && out.indexOf(o.file) < 0) out.push(o.file);
+  }
+  return out;
+}
+function catRank(c){
+  var i = CAT_ORDER.indexOf(c);
+  return i < 0 ? 99 : i;
+}
+function renderAttrs(){
+  var rows = buildAttrRows();
+  var q = state.attrQuery.trim().toLowerCase();
+  if(q){
+    rows = rows.filter(function(r){
+      return (r.key + ' ' + r.cn + ' ' + r.where + ' ' + r.explain + ' ' + r.category).toLowerCase().indexOf(q) >= 0;
+    });
+  }
+  if(state.attrOnlyKnown){
+    rows = rows.filter(function(r){ return flagText(r.affectsTooltip).t !== '未知' || flagText(r.serverRead).t === '是'; });
+  }
+  rows.sort(function(a,b){
+    var d = catRank(a.category) - catRank(b.category);
+    if(d) return d;
+    return String(a.key).localeCompare(String(b.key));
+  });
+  $('#attrTotal').textContent = rows.length;
+  $('#tabN1').textContent = rows.length;
+  $('#attrCount').textContent = '共 ' + rows.length + ' 个字段' +
+    (state.data.fields.length ? '（data 普查 ' + state.data.fields.length + ' 行；同名跨节已合并，节名见“写在哪”；if/then 已移至上方面板）' : '');
+  var pages = Math.max(1, Math.ceil(rows.length / PAGE_ATTR));
+  if(state.attrPage >= pages) state.attrPage = pages - 1;
+  if(state.attrPage < 0) state.attrPage = 0;
+  var slice = rows.slice(state.attrPage*PAGE_ATTR, state.attrPage*PAGE_ATTR + PAGE_ATTR);
+
+  var html = '';
+  var lastCat = null;
+  slice.forEach(function(r, idx){
+    if(r.category !== lastCat){
+      lastCat = r.category;
+      html += '<tr><td colspan="9" style="background:#101b27;color:var(--accent);font-weight:700;border-top:1px solid var(--line2)">' +
+        esc(r.category) + '</td></tr>';
+    }
+    var ev = '';
+    var evPaths = [], evKeys = [];
+    (r.samples || []).forEach(function(s){
+      var p = samplePath(s);
+      if(p) evPaths.push(p);
+      else if(typeof s === 'string' && s.trim()) evKeys.push(s.trim());
+    });
+    if(!evPaths.length) evPaths = findFieldEvidence(r.key, 3);
+    if(evPaths.length){
+      evPaths.slice(0,3).forEach(function(p, i){
+        ev += '<button class="btn small" data-ev="' + esc(p) + '" title="' + esc(p) + '">实证' + (evPaths.length>1 ? (i+1) : '') + '</button> ';
+      });
+    } else {
+      ev = '<span class="muted" style="font-size:11px">本次 190 件样例中未命中该节</span>';
+    }
+    if(evKeys.length){
+      ev += '<div class="muted" style="font-size:10.5px;margin-top:4px" title="' + esc(evKeys.join('  ')) + '">普查样本（字符串表 key，非路径）：' +
+        esc(evKeys.slice(0,2).join('  ')) + (evKeys.length>2 ? ' …' : '') + '</div>';
+    }
+    html += '<tr>' +
+      '<td class="k">' + esc(r.key) + '<span class="sec">' + esc(r.where) + '</span></td>' +
+      '<td>' + esc(r.cn) + '</td>' +
+      '<td class="mono" style="font-size:11.5px">' + esc(r.where) + '</td>' +
+      '<td>' + esc(r.type) + (r.range && r.range !== '—' ? '<br><span class="muted">' + esc(r.range) + '</span>' : '') +
+        (r.distinctCount !== null && r.distinctCount !== undefined ? '<br><span class="muted">取值 ' + esc(r.distinctCount) + ' 种</span>' : '') +
+        (r.count !== null && r.count !== undefined ? '<br><span class="muted">出现 ' + esc(r.count) + ' 次</span>' : '') + '</td>' +
+      '<td class="value" style="max-width:220px">' + esc(r.example) + '</td>' +
+      '<td>' + badge(r.affectsTooltip) + '</td>' +
+      '<td>' + badge(r.clientRead) + '</td>' +
+      '<td>' + badge(r.serverRead) + '</td>' +
+      '<td>' + ev + '</td>' +
+      '</tr>';
+  });
+  if(!slice.length){
+    html = '<tr><td colspan="9" class="muted" style="padding:24px;text-align:center">没有匹配的字段。清空搜索试试。</td></tr>';
+  }
+  $('#attrTable tbody').innerHTML = html;
+  $('#attrPageInfo').textContent = (state.attrPage+1) + ' / ' + pages;
+  $$('#attrTable [data-ev]').forEach(function(btn){
+    btn.addEventListener('click', function(){ openEvidence(btn.getAttribute('data-ev')); });
+  });
+}
+function openEvidence(path){
+  switchTab('pvf');
+  $('#pvfPath').value = path;
+  loadPvfPath(path);
+}
+
+/* ---------- 面板 2 ---------- */
+var REVERSE_ATTRS = [
+  {label:'力量（四维）', key:'physical attack', note:'真实键是 [physical attack]，不是 strength；117020002 为 77。'},
+  {label:'智力（四维）', key:'magical attack', note:'真实键是 [magical attack]；100051242 为 37/46。'},
+  {label:'体力（四维）', key:'physical defense', note:'真实键是 [physical defense]；100051242 为 37。'},
+  {label:'精神（四维）', key:'magical defense', note:'真实键是 [magical defense]；100051242 为 37。'},
+  {label:'追加力量', key:'add physical attack', note:'[add physical attack]；100051242 为 91。'},
+  {label:'追加智力', key:'add magical attack', note:'[add magical attack]；100051242 为 91。'},
+  {label:'物理攻击力（装备）', key:'equipment physical attack', note:'两个整数（基础 强化）；与力量不是一组。'},
+  {label:'魔法攻击力（装备）', key:'equipment magical attack', note:'两个整数（基础 强化）；与智力不是一组。'},
+  {label:'独立攻击力', key:'separate attack', note:'模板顶层节；两个整数（基础 强化）。'},
+  {label:'物理防御力（装备）', key:'equipment physical defense', note:'两个整数（基础 强化）；与体力不是一组。'},
+  {label:'魔法防御力（装备）', key:'equipment magical defense', note:'两个整数（基础 强化）；与精神不是一组。'},
+  {label:'攻击速度', key:'attack speed', note:'模板顶层节；117020126 为 -80。'},
+  {label:'施放速度', key:'cast speed', note:'模板顶层节；101000001 为 20。'},
+  {label:'移动速度', key:'move speed', note:'本包样例未命中顶层节，新增为格式演示。'},
+  {label:'物理暴击', key:'physical critical hit', note:'本包样例未命中，新增为格式演示。'},
+  {label:'魔法暴击', key:'magical critical hit', note:'101000001 有 [magical critical hit] 2。'},
+  {label:'HP 最大值', key:'HP MAX', note:'本包 .equ 样例未命中；词条 40001 是 [HP MAX] 600。'},
+  {label:'MP 最大值', key:'MP MAX', note:'本包样例未命中，新增为格式演示。'},
+  {label:'攻击强化', key:'equipment damage', note:'模板顶层节；100190003 有 733。'},
+  {label:'耐久度', key:'durability', note:'模板顶层节。'},
+  {label:'重量', key:'weight', note:'模板顶层节。'},
+  {label:'NPC 售价', key:'price', note:'模板顶层节。'},
+  {label:'修理费', key:'repair price', note:'模板顶层节。'},
+  {label:'玩家卖出价', key:'value', note:'模板顶层节。'}
+];
+var FIXED_STAT_KEYS = ['physical attack','add physical attack','magical attack','add magical attack','separate attack','add separate attack',
+  'physical defense','magical defense','equipment physical attack','equipment magical attack','equipment physical defense','equipment magical defense',
+  'attack speed','add attack speed','cast speed','add cast speed','move speed','add move speed','physical critical hit','magical critical hit',
+  'HP MAX','MP MAX','equipment damage','all elemental resistance'];
+function currentSample(){
+  return state.sampleMap.get(String(state.sim.sampleId)) || null;
+}
+/* rawSlots 在真实数据里是字符串："1 100 -1 / 2 100 -1 / ..."；嵌入式样例是数组 */
+function parseRawSlots(raw){
+  var out = [];
+  if(Array.isArray(raw)){
+    raw.forEach(function(r){
+      if(Array.isArray(r)) out.push([String(r[0]), String(r[1]), String(r[2])]);
+      else if(r && typeof r === 'object') out.push([String(r.slot), String(r.group), String(r.option)]);
+    });
+    return out;
+  }
+  if(typeof raw === 'string'){
+    raw.split(/[\/\n;]+/).forEach(function(seg){
+      var t = seg.trim().split(/\s+/).filter(Boolean);
+      if(t.length >= 3) out.push([t[0], t[1], t[2]]);
+    });
+  }
+  return out;
+}
+/* 真实词条 id 带前缀（R_44012 / P_44001），演示填充按裸号找最近的一个 */
+function findOptionId(wanted){
+  var w = String(wanted);
+  if(state.optionMap.has(w)) return w;
+  var cands = ['R_' + w, 'P_' + w];
+  for(var i=0;i<cands.length;i++){ if(state.optionMap.has(cands[i])) return cands[i]; }
+  var keys = Array.from(state.optionMap.keys());
+  var digits = w.replace(/\D/g, '');
+  if(digits){
+    for(var j=0;j<keys.length;j++){
+      if(keys[j].replace(/\D/g, '') === digits) return keys[j];
+    }
+  }
+  return null;
+}
+function renderSimTemplates(){
+  var sel = $('#simTemplate');
+  var all = state.data.samples || [];
+  var q = (state.sim.filter || '').trim().toLowerCase();
+  var samples = q ? all.filter(function(s){
+    return (String(s.id) + ' ' + trimText(s.name) + ' ' + (s.part || '') + ' ' + (s.path || '')).toLowerCase().indexOf(q) >= 0;
+  }) : all;
+  var keep = String(state.sim.sampleId || '');
+  sel.innerHTML = samples.map(function(s){
+    return '<option value="' + esc(s.id) + '">' + esc(s.id + ' · ' + (trimText(s.name) || '未命名')) + ' · ' + esc(s.part || '') + ' · ' + esc(s.path || '') + '</option>';
+  }).join('');
+  if(!samples.length){
+    sel.innerHTML = '<option value="">' + (all.length ? '没有匹配的模板（清空筛选）' : '数据未就绪：equ_samples.json 为空') + '</option>';
+    return;
+  }
+  var pick = samples.filter(function(s){ return String(s.id) === keep; })[0] ||
+    samples.filter(function(s){ return Number(s.slotCount) > 0; })[0] || samples[0];
+  sel.value = String(pick.id);
+  if(String(pick.id) !== keep) selectSample(String(pick.id));
+}
+function selectSample(id){
+  var s = state.sampleMap.get(String(id));
+  state.sim.sampleId = String(id);
+  state.sim.diff = null;
+  state.sim.slots = [];
+  if(s){
+    var raw = parseRawSlots(s.rawSlots);
+    for(var i=0;i<4;i++){
+      var r = raw[i];
+      var slot = {optionId:'', level:60, group:null, demo:false};
+      if(r){
+        slot.group = Number(r[1]);
+        slot.optionId = Number(r[2]) >= 0 ? String(r[2]) : '';
+      }
+      state.sim.slots.push(slot);
+    }
+    // 声明为组随机的槽没有具体 id；为了开箱能看到四种词条形态，填入演示词条并明确标注“演示”
+    var demoIds = ['44012','44001','40001','59996'];
+    var demoLevels = [60, 20, 1, 1];
+    for(var di=0; di<4; di++){
+      if(!state.sim.slots[di].optionId){
+        var found = findOptionId(demoIds[di]);
+        if(found){
+          state.sim.slots[di].optionId = found;
+          state.sim.slots[di].level = demoLevels[di];
+          state.sim.slots[di].demo = true;
+        }
+      }
+    }
+  }
+  renderSimShell();
+  updateSimPreview();
+}
+function renderSimShell(){
+  var s = currentSample();
+  if(!s){
+    $('#simSummary').innerHTML = '<div class="errbox">数据未就绪：equ_samples.json 里没有可用模板。</div>';
+    $('#simRawSlots').innerHTML = '';
+    $('#simSlots').innerHTML = '';
+    $('#simRaw').textContent = '';
+    return;
+  }
+  $('#simSource').textContent = state.dataSource === 'embedded' ? '内置样例' : state.dataSource;
+  var rawParsed = parseRawSlots(s.rawSlots);
+  var rarity = dash(s.rarity), req = dash(s.reqLevel);
+  $('#simSummary').innerHTML =
+    '<div class="kv">' +
+      '<div class="k">id</div><div class="mono">' + esc(s.id) + '</div>' +
+      '<div class="k">名称</div><div>' + esc(trimText(s.name) || '未命名') + '</div>' +
+      '<div class="k">路径</div><div class="mono">' + esc(s.path || '—') + '</div>' +
+      '<div class="k">部位</div><div>' + esc(s.part || '—') + '</div>' +
+      '<div class="k">稀有度 / 等级</div><div>rarity ' + esc(rarity) + ' · 最低 ' + esc(req) + ' 级</div>' +
+      '<div class="k">槽位</div><div>声明 ' + esc(s.slotCount != null ? s.slotCount : rawParsed.length) + ' 个' +
+        (rawParsed.length ? '（原文 ' + rawParsed.length + ' 行 [create random option]）' : '') + '</div>' +
+    '</div>';
+  $('#simRaw').textContent = s.rawText || '（rawText 未提供：需要从 PVF 读取）';
+
+  // 原始槽位
+  var raw = rawParsed;
+  var h = '<table><thead><tr><th>#</th><th>原始声明</th><th>解释</th></tr></thead><tbody>';
+  if(!raw.length){
+    h += '<tr><td colspan="3" class="muted">该模板没有 [create random option] 四槽声明。可能是固定属性装备、武器或旧系统装备。</td></tr>';
+  } else {
+    raw.forEach(function(a, i){
+      var g = Number(a[1]), o = Number(a[2]);
+      var meaning = '';
+      if(g >= 1) meaning = '槽 ' + a[0] + ' 从组 ' + g + ' 随机；第三字段必须为 -1。' + (g === 100 ? ' 组 100 = 59996~59999 四个 dummy，等于空池。' : '');
+      else if(o >= 0) meaning = '槽 ' + a[0] + ' 固定为 option ' + o + '。';
+      else meaning = '槽 ' + a[0] + ' 未指定（组 -1 / option -1）。';
+      h += '<tr><td>' + esc(a[0]) + '</td><td class="mono">' + esc(a.join(' ')) + '</td><td>' + esc(meaning) + '</td></tr>';
+    });
+  }
+  h += '</tbody></table>';
+  $('#simRawSlots').innerHTML = h;
+
+  // 槽位编辑器
+  var datalist = '<datalist id="optionDatalist">' + (state.data.options||[]).map(function(o){
+    return '<option value="' + esc(o.id) + '">' + esc((o.displayName || o.id) + ' · 组 ' + ((o.groupIds||[]).slice(0,4).join(',') || '未映射')) + '</option>';
+  }).join('') + '</datalist>';
+  var sh = datalist;
+  for(var i=0;i<4;i++){
+    var sl = state.sim.slots[i] || {optionId:'', level:60, group:null};
+    var opt = sl.optionId ? state.optionMap.get(String(sl.optionId)) : null;
+    var meta = '';
+    if(sl.optionId && !opt) meta = '<span class="badge unk">未找到该 option id（数据未就绪）</span>';
+    else if(opt) meta = esc(opt.displayName || opt.id) + '<br><span class="muted">' + esc(opt.file || '') + '</span>';
+    else if(sl.group === 100) meta = '<span class="muted">组 100（dummy 空池）</span>';
+    else if(sl.group >= 1) meta = '<span class="muted">组 ' + esc(sl.group) + ' 随机，未指定具体 id</span>';
+    else meta = '<span class="muted">未指定</span>';
+    sh += '<div class="slot-row" data-slot="' + i + '">' +
+      '<div><div class="slot-no">槽 ' + (i+1) + '</div><div class="slot-meta">' + esc(raw[i] ? raw[i].join(' ') : '未声明') + '</div></div>' +
+      '<label class="f">option id<input type="text" list="optionDatalist" data-slot-id="' + i + '" value="' + esc(sl.optionId) + '" placeholder="例如 R_44012"></label>' +
+      '<label class="f">等级 <span class="mono" data-slot-lv-label="' + i + '">' + esc(sl.level) + '</span><input type="range" min="1" max="100" step="1" data-slot-lv="' + i + '" value="' + esc(sl.level) + '"></label>' +
+      '<div class="slot-meta">' + meta + '</div>' +
+    '</div>';
+  }
+  $('#simSlots').innerHTML = sh;
+  var demoBtn = document.createElement('button');
+  demoBtn.className = 'btn small'; demoBtn.textContent = '填入演示词条'; demoBtn.style.marginRight = '8px';
+  demoBtn.addEventListener('click', function(){
+    var ids = ['44012','44001','40001','59996'], lvs = [60,20,1,1];
+    for(var di=0; di<4; di++){
+      var found = findOptionId(ids[di]);
+      if(found){ state.sim.slots[di].optionId = found; state.sim.slots[di].level = lvs[di]; state.sim.slots[di].demo = true; }
+    }
+    renderSimShell(); updateSimPreview();
+  });
+  var clearBtn = document.createElement('button');
+  clearBtn.className = 'btn small'; clearBtn.textContent = '清空四个槽';
+  clearBtn.addEventListener('click', function(){
+    for(var ci=0; ci<4; ci++){ state.sim.slots[ci].optionId = ''; state.sim.slots[ci].demo = false; }
+    renderSimShell(); updateSimPreview();
+  });
+  var btnWrap = document.createElement('div');
+  btnWrap.className = 'row'; btnWrap.style.marginTop = '8px';
+  btnWrap.appendChild(demoBtn); btnWrap.appendChild(clearBtn);
+  $('#simSlots').appendChild(btnWrap);
+  $$('#simSlots [data-slot-id]').forEach(function(inp){
+    inp.addEventListener('input', function(){
+      var i = Number(inp.getAttribute('data-slot-id'));
+      state.sim.slots[i].optionId = inp.value.trim();
+      state.sim.slots[i].demo = false;
+      updateSimPreview();
+      // 只更新该槽的描述，不整块重绘，避免输入丢焦点
+      var box = inp.closest('.slot-row').querySelector('.slot-meta:last-child');
+      var opt = state.optionMap.get(state.sim.slots[i].optionId);
+      if(opt){ box.innerHTML = esc(opt.displayName || opt.id) + '<br><span class="muted">' + esc(opt.file || '') + '</span>'; }
+      else if(state.sim.slots[i].optionId){ box.innerHTML = '<span class="badge unk">未找到该 option id（数据未就绪）</span>'; }
+      else { box.innerHTML = '<span class="muted">未指定</span>'; }
+    });
+  });
+  $$('#simSlots [data-slot-lv]').forEach(function(inp){
+    inp.addEventListener('input', function(){
+      var i = Number(inp.getAttribute('data-slot-lv'));
+      state.sim.slots[i].level = Number(inp.value);
+      var lb = $('#simSlots [data-slot-lv-label="' + i + '"]');
+      if(lb) lb.textContent = inp.value;
+      updateSimPreview();
+    });
+  });
+
+  // 固定属性反查下拉
+  var fs = $('#fixedField');
+  if(!fs.options.length){
+    fs.innerHTML = REVERSE_ATTRS.map(function(a){ return '<option value="' + esc(a.key) + '">' + esc(a.label + '  [' + a.key + ']') + '</option>'; }).join('');
+  }
+  renderFixedDiff();
+}
+/* 四维/固定属性不只写在 root：这些分节也要递归取，否则会少算 */
+var FIXED_STAT_SECTIONS = ['level linear ability','combat specific info','piece set ability','pvp','level section ability','buff option'];
+var FOUR_DIM_KEYS = ['physical attack','magical attack','physical defense','magical defense'];
+/* 行式扫描目标分节，兼容三种写法：
+   [physical attack] + 下一行数值 / `physical attack` 12 / [physical attack] 12 */
+function sectionStats(rawText){
+  var lines = String(rawText||'').split(/\r?\n/);
+  var active = null, out = [];
+  function push(key, value, sec){
+    var k = normKey(key);
+    if(FIXED_STAT_KEYS.indexOf(k) < 0) return;
+    out.push({key:k, value:String(value == null ? '' : value).trim(), section:sec});
+  }
+  for(var i=0;i<lines.length;i++){
+    var t = lines[i].trim();
+    if(!t || t.indexOf('//') === 0) continue;
+    var m = t.match(/^\[([^\]]+)\]$/);
+    if(m){
+      var name = m[1].trim();
+      if(name.charAt(0) === '/'){
+        if(active && normKey(name.slice(1)) === active) active = null;
+        continue;
+      }
+      var nk = normKey(name);
+      if(FIXED_STAT_SECTIONS.indexOf(nk) >= 0){ active = nk; continue; }
+      if(active && FIXED_STAT_KEYS.indexOf(nk) >= 0){
+        var vals = [];
+        for(var j=i+1;j<lines.length;j++){
+          var tj = lines[j].trim();
+          if(!tj || tj.indexOf('//') === 0) continue;
+          if(tj.charAt(0) === '[') break;
+          vals.push(tj);
+        }
+        if(vals.length){ push(nk, vals.join(' '), active); i = j-1; }
+        continue;
+      }
+      continue;
+    }
+    if(active){
+      var mm = t.match(/^\[?`?([a-z][a-z0-9 _\-']*)\]?`?\s+(.+)$/i);
+      if(mm) push(mm[1], mm[2], active);
+    }
+  }
+  return out;
+}
+function fixedStatsOf(rawText){
+  var root = parsePvf(rawText);
+  var out = [];
+  root.children.forEach(function(n){
+    var k = normKey(n.key);
+    if(FIXED_STAT_KEYS.indexOf(k) >= 0){
+      out.push({key:k, value:cleanValue(n.raw), section:'root'});
+    }
+  });
+  var secs = sectionStats(rawText);
+  secs.forEach(function(x){ out.push(x); });
+  return out;
+}
+function firstNumber(v){
+  var m = String(v == null ? '' : v).match(/-?\d+(?:\.\d+)?/);
+  return m ? Number(m[0]) : 0;
+}
+function updateSimPreview(){
+  var s = currentSample();
+  var box = $('#simPreview');
+  if(!s){ box.innerHTML = '<div class="note">数据未就绪。</div>'; return; }
+  var eqLv = Number($('#simEquLevel').value) || 115;
+  state.sim.equipLevel = eqLv;
+
+  var fixed = fixedStatsOf(s.rawText || '');
+  var ampType = Number($('#ampType') ? $('#ampType').value : 0) || 0;
+  var ampValue = Number($('#ampValue') ? $('#ampValue').value : 0) || 0;
+  state.sim.ampType = ampType; state.sim.ampValue = ampValue;
+  var AMP_KEY = {1:'physical defense', 2:'magical defense', 3:'physical attack', 4:'magical attack'};
+  var AMP_CN = {1:'体力', 2:'精神', 3:'力量', 4:'智力'};
+  var hasDemo = state.sim.slots.some(function(x){ return x.demo; });
+  var h = '';
+  if(hasDemo){
+    var demoList = state.sim.slots.filter(function(x){ return x.demo && x.optionId; }).map(function(x){ return x.optionId; }).join(' / ');
+    h += '<div class="warnbox"><b>演示填入：</b>该模板的槽声明为组随机（组 100 是 dummy 空池），没有具体 option id。为展示词条形态，自动填了 ' + esc(demoList) + '。这是模拟，不代表该装备的真实随机结果；改任意槽位或点“清空四个槽”即可覆盖。</div>';
+  }
+  h += '<div class="split">';
+  h += '<div><h3 style="font-size:13px;margin:0 0 8px">模板固定属性（root + 分节）</h3>';
+  if(fixed.length){
+    h += '<table><thead><tr><th>属性</th><th>原文值</th><th>来源节</th></tr></thead><tbody>' + fixed.map(function(f){
+      return '<tr><td class="k">' + esc(f.key) + '</td><td class="value">' + esc(f.value) + '</td><td class="muted">' +
+        (f.section === 'root' ? 'root' : '[' + esc(f.section) + ']') + '</td></tr>';
+    }).join('') + '</tbody></table>';
+  } else {
+    h += '<div class="note">该模板没有可识别的固定属性节。</div>';
+  }
+  h += '<h3 style="font-size:13px;margin:14px 0 8px">单件四维小计 <span class="tag">模板 + 增幅</span></h3>';
+  h += '<table><thead><tr><th>四维</th><th>模板值（root+分节）</th><th>增幅（实例记录）</th><th>小计</th></tr></thead><tbody>' +
+    FOUR_DIM_KEYS.map(function(k){
+      var rows = fixed.filter(function(f){ return f.key === k; });
+      var templateVal = rows.reduce(function(a, f){ return a + firstNumber(f.value); }, 0);
+      var amp = (AMP_KEY[ampType] === k) ? ampValue : 0;
+      return '<tr><td class="k">' + esc(fieldCn(k)) + '</td><td>' + (rows.length ? templateVal : '—') +
+        '</td><td>' + (amp ? amp : '—') + '</td><td><b>' + (rows.length || amp ? templateVal + amp : '—') + '</b></td></tr>';
+    }).join('') + '</tbody></table>';
+  h += '<div class="note">模板 .equ 只贡献 root/分节里的四维（通常单件 22~37）；增幅来自 181B 实例记录 offset 19（类型：1 体力 / 2 精神 / 3 力量 / 4 智力）与 offset 20（数值），' +
+    (ampType ? '当前选择 ' + AMP_CN[ampType] + ' +' + ampValue + '。' : '当前未选择增幅。') +
+    'offset 10 低 5 位与强化共用等级。改 .equ 不会改增幅。</div>';
+  h += '</div><div><h3 style="font-size:13px;margin:0 0 8px">四个槽的词条效果</h3>';
+
+  var any = false;
+  for(var i=0;i<4;i++){
+    var sl = state.sim.slots[i] || {optionId:'', level:60};
+    if(!sl.optionId){
+      h += '<div class="opt-card"><div class="opt-head"><b>槽 ' + (i+1) + '</b><span class="badge">空 / 组随机</span></div><div class="note">未指定具体 option id。' +
+        (sl.group === 100 ? '组 100 是 dummy 空池。' : (sl.group >= 1 ? '该槽声明为组 ' + esc(sl.group) + ' 随机，需先落到具体 id 才能算 tooltip。' : '')) + '</div></div>';
+      continue;
+    }
+    var opt = state.optionMap.get(String(sl.optionId));
+    if(!opt){
+      h += '<div class="opt-card"><div class="opt-head"><b>槽 ' + (i+1) + ' · ' + esc(sl.optionId) + '</b><span class="badge unk">未找到</span></div><div class="note">option id 不在当前 random_options.json 里；数据未就绪，无法计算。</div></div>';
+      continue;
+    }
+    any = true;
+    // 真实 data 没有 rawText；API 在线时自动补拉一次，拿完整 100 行等级表
+    if(!opt.rawText && !opt._rawTried && state.apiOk === true) fetchOptionRaw(opt.id, true);
+    var r = computeOption(opt, Number(sl.level)||1, eqLv);
+    var rawTag = opt.rawText
+      ? '<span class="badge yes">原文已加载' + (opt._rawFrom ? '（' + esc(opt._rawFrom) + '）' : '') + '</span>'
+      : '<button class="btn small" data-fetchraw="' + esc(opt.id) + '">从 PVF 拉原文（精确等级表）</button>';
+    h += '<div class="opt-card">' +
+      '<div class="opt-head"><b>槽 ' + (i+1) + ' · ' + esc(opt.id) + ' · ' + esc(opt.displayName || '') + '</b>' +
+      '<span class="badge block">' + esc(opt.category || '未分类') + '</span>' +
+      (opt.hasAppendage ? '<span class="badge unk">含 appendage</span>' : '') + rawTag + '</div>' +
+      '<div class="note mono" style="font-size:11px">' + esc(opt.file || '') + '</div>' +
+      (opt._rawErr ? '<div class="warnbox">从 API 拉原文失败：' + esc(opt._rawErr) + '；下面用 data 的 1/100 锚点计算。</div>' : '') +
+      '<div class="tt-lines">' + r.lines.map(function(l){
+        var cls = l.known ? (l.text.indexOf('-') >= 0 ? 'neg' : 'pos') : '';
+        return '<div class="tt-line ' + cls + '">' + esc(l.text) + '</div>';
+      }).join('') + '</div>' +
+      '<details><summary>计算过程（公式）</summary><pre>' + esc(r.formulas.join('\n')) +
+        (r.row ? '\n\n命中行：[' + esc(r.row.join(', ')) + ']' : '') + '</pre></details>' +
+      '<details><summary>词条解析摘要（[parameter] / [combat info]）</summary><pre>' +
+        esc(r.detail.params.map(function(p){ return '[' + p.field + '] ' + p.values.join(' '); }).join('\n') || '（无固定参数）') + '</pre></details>' +
+      (r.detail.conditions.length ? '<div class="note" style="margin-top:6px">条件摘要：' + esc(r.detail.conditions.join('；')) + '</div>' : '') +
+      '</div>';
+  }
+  if(!any && !state.sim.slots.some(function(x){ return x.optionId; })){
+    h += '<div class="note">四个槽都为空。选一个 option id 或点击下方样例。</div>';
+  }
+  h += '</div></div>';
+  box.innerHTML = h;
+  $$('#simPreview [data-fetchraw]').forEach(function(btn){
+    btn.addEventListener('click', function(){ fetchOptionRaw(btn.getAttribute('data-fetchraw'), false); });
+  });
+}
+function fetchOptionRaw(optId, auto){
+  var opt = state.optionMap.get(String(optId));
+  if(!opt || !opt.file || opt.rawText || opt._fetching) return;
+  opt._fetching = true;
+  var url = apiBase() + '/GetFileContent?filePath=' + encodeURIComponent(normalizePvfPath(opt.file));
+  fetchJsonText(url).then(function(j){
+    opt._fetching = false;
+    if(j && j.Data){ opt.rawText = j.Data; opt._rawFrom = 'API'; updateSimPreview(); }
+    else { opt._rawTried = true; }
+  }).catch(function(e){
+    opt._fetching = false; opt._rawTried = true; opt._rawErr = e.message;
+    if(!auto) updateSimPreview();
+  });
+}
+function editPvfField(text, key, value){
+  var lines = String(text||'').split(/\r?\n/);
+  var start = -1;
+  for(var i=0;i<lines.length;i++){
+    if(lines[i].trim() === '[' + key + ']'){ start = i; break; }
+  }
+  var valueLines = String(value).split(/\r?\n/).map(function(v){ return v + '\t'; });
+  if(start >= 0){
+    var end = lines.length;
+    for(var j=start+1;j<lines.length;j++){
+      var t = lines[j].trim();
+      if(t.charAt(0) === '['){ end = j; break; }
+    }
+    var oldBlock = lines.slice(start, end);
+    var newLines = lines.slice(0, start+1).concat(valueLines).concat(lines.slice(end));
+    return {found:true, line:start+1, oldBlock:oldBlock.join('\n'), newBlock:('['+key+']\n'+valueLines.join('\n')),
+      before:lines.slice(Math.max(0,start-2), Math.min(lines.length, end+2)).join('\n'),
+      after:lines.slice(Math.max(0,start-2), start+1).concat(valueLines).concat(lines.slice(end, Math.min(lines.length, end+2))).join('\n'),
+      text:newLines.join('\n')};
+  }
+  // 未命中：插到 [minimum level] 的值后面
+  var anchor = -1;
+  for(var k=0;k<lines.length;k++){
+    if(lines[k].trim() === '[minimum level]'){ anchor = k; break; }
+  }
+  var insertAt = anchor >= 0 ? anchor + 2 : lines.length;
+  var block = ['[' + key + ']'].concat(valueLines);
+  var out = lines.slice(0, insertAt).concat(block).concat(lines.slice(insertAt));
+  return {found:false, line:insertAt+1, oldBlock:'（模板中没有 [' + key + '] 节）', newBlock:block.join('\n'),
+    before:lines.slice(Math.max(0,insertAt-2), insertAt).join('\n'),
+    after:lines.slice(Math.max(0,insertAt-2), insertAt).concat(block).join('\n'),
+    text:out.join('\n')};
+}
+function renderFixedDiff(){
+  var s = currentSample();
+  var box = $('#fixedDiff');
+  if(!s){ box.innerHTML = '<div class="note">数据未就绪。</div>'; return; }
+  if(!state.sim.diff){
+    box.innerHTML = '<div class="note">选一个固定属性与新值，点“生成改动”。会显示命中节、行号、改动前后原文。</div>';
+    return;
+  }
+  var d = state.sim.diff;
+  var attr = REVERSE_ATTRS.filter(function(a){ return a.key === d.key; })[0] || {label:d.key, note:''};
+  box.innerHTML =
+    '<div class="kv">' +
+      '<div class="k">目标属性</div><div>' + esc(attr.label) + ' <span class="mono">[' + esc(d.key) + ']</span></div>' +
+      '<div class="k">命中</div><div>' + (d.found ? '<span class="badge yes">已有该节</span>' : '<span class="badge unk">模板无该节，将新增</span>') + ' 第 ' + esc(d.line) + ' 行</div>' +
+      '<div class="k">新值</div><div class="mono">' + esc(d.value) + '</div>' +
+    '</div>' +
+    (attr.note ? '<div class="warnbox">' + esc(attr.note) + '</div>' : '') +
+    '<div class="split" style="margin-top:10px">' +
+      '<div><div class="note">改动前</div><pre>' + esc(d.before) + '</pre></div>' +
+      '<div><div class="note">改动后</div><pre>' + esc(d.after) + '</pre></div>' +
+    '</div>' +
+    '<details><summary>查看完整改动后 .equ 文本</summary><pre>' + esc(d.text) + '</pre></details>';
+}
+
+/* ---------- 面板 3 ---------- */
+function normalizePvfPath(p){
+  var s = String(p||'').trim().replace(/\\/g,'/');
+  s = s.replace(/^\/+/,'');
+  s = s.replace(/\/+/g,'/');
+  return s;
+}
+function apiBase(){
+  var v = $('#apiBase').value.trim().replace(/\/+$/,'');
+  state.apiBase = v;
+  localStorage.setItem('equSimApiBase', v);
+  return v;
+}
+function setApiStatus(kind, text){
+  var p = $('#apiStatus');
+  p.className = 'pill ' + (kind||'');
+  $('#apiStatusText').textContent = text;
+  var top = $('#apiPill');
+  top.className = 'pill ' + (kind||'');
+  $('#apiPillText').textContent = kind === 'ok' ? 'API 已连接' : (kind === 'err' ? 'API 未连接' : 'API 未探测');
+}
+function fetchJsonText(url, opts){
+  return fetch(url, opts || {cache:'no-store'}).then(function(r){
+    return r.text().then(function(t){
+      var j;
+      try { j = JSON.parse(t); } catch(e){ throw new Error('返回不是 JSON（前 200 字）：' + t.slice(0,200)); }
+      if(j && j.IsError){ throw new Error(j.Msg || ('API IsError=true（ErrorId=' + j.ErrorId + '）')); }
+      return j;
+    });
+  });
+}
+function testApi(silent){
+  var base = apiBase();
+  if(!silent) setApiStatus('warn','测试中…');
+  return fetchJsonText(base + '/getVersion').then(function(j){
+    state.apiOk = true;
+    var ver = j && j.Data ? j.Data : '未知版本';
+    return fetchJsonText(base + '/GetPvfPackFilePath').then(function(p){
+      state.apiInfo = {version:ver, pack:p && p.Data ? p.Data : '未知'};
+      setApiStatus('ok', '已连接 · v' + ver);
+      updatePackIdentity();
+      return state.apiInfo;
+    }).catch(function(){
+      state.apiInfo = {version:ver, pack:'（GetPvfPackFilePath 读取失败）'};
+      setApiStatus('ok', '已连接 · v' + ver);
+      updatePackIdentity();
+      return state.apiInfo;
+    });
+  }).catch(function(e){
+    state.apiOk = false;
+    setApiStatus('err', '未连接：' + e.message);
+    if(!silent){
+      $('#pvfResult').innerHTML = '<div class="errbox"><b>连不上 API。</b> ' + esc(e.message) +
+        '<br>排查：1) PVFUT 是否在运行；2) 端口是否 27001；3) 若浏览器拦截跨域，运行附带的 <code>proxy.py</code>，把 API 基址改成 <code>http://127.0.0.1:8800/pvf</code>。<b>不要关闭浏览器安全策略。</b><br>也可以直接用下方“粘贴 .equ 原文”保底解析。</div>';
+    }
+    throw e;
+  });
+}
+function pvfSamplePaths(){
+  var out = [];
+  (state.data.samples||[]).forEach(function(s){ if(s.path) out.push({label:s.id + ' ' + (s.name||''), path:s.path}); });
+  (state.data.options||[]).forEach(function(o){ if(o.file) out.push({label:o.id + ' ' + (o.displayName||''), path:o.file}); });
+  return out.slice(0,10);
+}
+function renderSampleChips(){
+  var box = $('#pvfSampleChips');
+  box.innerHTML = pvfSamplePaths().map(function(x){
+    return '<span class="chip" data-path="' + esc(x.path) + '">' + esc(x.label) + '</span>';
+  }).join('');
+  $$('#pvfSampleChips [data-path]').forEach(function(c){
+    c.addEventListener('click', function(){
+      $('#pvfPath').value = c.getAttribute('data-path');
+      loadPvfPath(c.getAttribute('data-path'));
+    });
+  });
+}
+function findEmbeddedText(path){
+  var p = normKey(path);
+  var srcLabel = state.dataSource === 'embedded' ? '内置样例（未走 API）' : 'data 原文（未走 API）';
+  var s = (state.data.samples||[]).filter(function(x){ return normKey(x.path) === p; })[0];
+  if(s && s.rawText) return {text:s.rawText, source:srcLabel};
+  var o = (state.data.options||[]).filter(function(x){ return normKey(x.file) === p; })[0];
+  if(o && o.rawText) return {text:o.rawText, source:srcLabel};
+  return null;
+}
+function loadPvfPath(path){
+  var p = normalizePvfPath(path);
+  if(!p){ $('#pvfResult').innerHTML = '<div class="errbox">路径为空。</div>'; return; }
+  $('#pvfPath').value = p;
+  var emb = findEmbeddedText(p);
+  if(emb){
+    renderPvf(emb.text, p, emb.source);
+    return;
+  }
+  $('#pvfResult').innerHTML = '<div class="note">正在从 API 读取 <span class="mono">' + esc(p) + '</span> …</div>';
+  var base = apiBase();
+  var url = base + '/GetFileContent?filePath=' + encodeURIComponent(p);
+  fetchJsonText(url).then(function(j){
+    if(j.Data == null) throw new Error('Data 为空（文件可能不存在）');
+    renderPvf(j.Data, p, 'API');
+    setApiStatus('ok', '已连接');
+  }).catch(function(e){
+    $('#pvfResult').innerHTML = '<div class="errbox"><b>读取失败：</b>' + esc(e.message) +
+      '<div class="note" style="margin-top:6px">路径：<span class="mono">' + esc(p) + '</span></div>' +
+      '<div class="note">可能是：文件不在当前 PVF 包 / 路径大小写或分隔符不对 / API 未启动 / CORS 拦截。可点“测试连接”看包路径，或用下方粘贴原文。</div></div>';
+    setApiStatus('err', '读取失败');
+  });
+}
+function resolveId(id){
+  var base = apiBase();
+  $('#pvfResult').innerHTML = '<div class="note">正在按 id 搜索路径：<span class="mono">' + esc(id) + '</span> …</div>';
+  // 用 text/plain 避免浏览器对 application/json 的预检
+  fetch(base + '/SearchPvf', {
+    method:'POST',
+    headers:{'Content-Type':'text/plain;charset=UTF-8'},
+    body:JSON.stringify({Keyword:String(id), Type:2})
+  }).then(function(r){ return r.text(); }).then(function(t){
+    var j;
+    try { j = JSON.parse(t); } catch(e){ throw new Error('返回不是 JSON：' + t.slice(0,200)); }
+    if(j.IsError) throw new Error(j.Msg || 'SearchPvf IsError');
+    var list = Array.isArray(j.Data) ? j.Data : [];
+    var equ = list.filter(function(p){ return /\.equ$/i.test(p); });
+    if(!equ.length) equ = list;
+    if(!equ.length) throw new Error('没有搜到路径');
+    if(equ.length === 1){ loadPvfPath(equ[0]); return; }
+    $('#pvfResult').innerHTML = '<div class="okbox">找到 ' + equ.length + ' 个候选路径，点一个读取：</div>' +
+      '<div class="chips" style="margin-top:8px">' + equ.slice(0,30).map(function(p){
+        return '<span class="chip" data-pick="' + esc(p) + '">' + esc(p) + '</span>';
+      }).join('') + '</div>';
+    $$('#pvfResult [data-pick]').forEach(function(c){
+      c.addEventListener('click', function(){ loadPvfPath(c.getAttribute('data-pick')); });
+    });
+  }).catch(function(e){
+    $('#pvfResult').innerHTML = '<div class="errbox"><b>按 id 查询失败：</b>' + esc(e.message) +
+      '<div class="note">可直接输入完整 .equ 路径，或用粘贴兜底。</div></div>';
+  });
+}
+function inferType(value){
+  var v = String(value||'').trim();
+  if(!v) return '空节 / 开关';
+  if(/^`[^`]*`$/.test(v)) return 'token / 字符串';
+  if(/^-?\d+(\s+-?\d+)*$/.test(v)) return '整数' + (v.split(/\s+/).length>1 ? '（' + v.split(/\s+/).length + ' 个）' : '');
+  if(/`/.test(v)) return '混合 token/数值';
+  return '文本 / 多行';
+}
+function renderSlotValue(value){
+  var lines = String(value||'').split(/\n/).filter(Boolean);
+  if(!lines.length) return '<span class="muted">（空）</span>';
+  var rows = [];
+  lines.forEach(function(line){
+    var t = line.trim().split(/\s+/);
+    if(t.length >= 3){
+      var slot = t[0], group = t[1], opt = t[2];
+      var meaning = Number(group) >= 1 ? ('槽 ' + slot + ' ← 组 ' + group + ' 随机' + (Number(group)===100 ? '（dummy 空池）' : '')) :
+        (Number(opt) >= 0 ? ('槽 ' + slot + ' ← 固定 option ' + opt) : ('槽 ' + slot + ' 未指定'));
+      rows.push('<div class="mono" style="font-size:11.5px">' + esc(line) + ' <span class="muted">→ ' + esc(meaning) + '</span></div>');
+    } else {
+      rows.push('<div class="mono" style="font-size:11.5px">' + esc(line) + '</div>');
+    }
+  });
+  return rows.join('');
+}
+function renderLevelInfo(value){
+  var nums = String(value||'').trim().split(/\s+/).map(Number).filter(function(n){ return isFinite(n); });
+  if(!nums.length) return '<span class="muted">（空）</span>';
+  var count = null;
+  var preview = '';
+  // 尝试按 6 列/11 列显示前 2 行与后 1 行
+  [1,2,3,4,5,6,8,10,11].forEach(function(c){
+    if(nums.length === 100*(c+1) || nums.length === 1 + 100*(c+1)){ count = c; }
+  });
+  if(count === null) count = 1;
+  var rowSize = count + 1;
+  var hasHeader = nums.length !== 100*rowSize;
+  var rest = hasHeader ? nums.slice(1) : nums;
+  var rows = [];
+  for(var i=0;i<rest.length;i+=rowSize){ rows.push(rest.slice(i,i+rowSize)); }
+  var head = hasHeader ? ('块首（装备等级）=' + nums[0] + '；') : '无块首；';
+  preview = '<div class="note">' + head + '共 ' + rows.length + ' 行 × ' + rowSize + ' 列（行首 option 等级 + ' + count + ' 个数值）。</div>' +
+    '<details><summary>展开前 3 行 / 后 2 行</summary><pre>' +
+    esc(rows.slice(0,3).map(function(r){ return r.join(' '); }).join('\n')) + '\n...\n' +
+    esc(rows.slice(-2).map(function(r){ return r.join(' '); }).join('\n')) + '</pre></details>';
+  return preview;
+}
+function renderPvf(text, path, source){
+  state.pvf.text = text || '';
+  state.pvf.path = path || '';
+  state.pvf.source = source || '';
+  var root = parsePvf(text);
+  state.pvf.rows = flattenNodes(root);
+  state.pvf.page = 0;
+  var lineCount = String(text||'').split(/\r?\n/).length;
+  var info = state.apiInfo ? (' · API v' + state.apiInfo.version + ' · 包 ' + state.apiInfo.pack) : '';
+  var h = '<div class="okbox"><b>已读取：</b><span class="mono">' + esc(path) + '</span> · 来源：' + esc(source) +
+    ' · ' + lineCount + ' 行 · ' + String(text||'').length + ' 字符' + esc(info) + '</div>';
+  h += '<div class="toolbar" style="margin-top:10px">' +
+    '<input id="pvfFilter" class="grow" type="text" placeholder="过滤字段名 / 含义，例如：create random option、力量、appendage">' +
+    '<span class="muted" id="pvfRowCount"></span></div>';
+  h += '<div id="pvfFieldTable"></div>';
+  h += '<div class="pager"><button class="btn small" id="pvfPrev">上一页</button><span id="pvfPageInfo">—</span><button class="btn small" id="pvfNext">下一页</button></div>';
+  h += '<details style="margin-top:12px"><summary>查看完整原文</summary><pre>' + esc(text) + '</pre></details>';
+  $('#pvfResult').innerHTML = h;
+  state.pvf.query = '';
+  $('#pvfFilter').addEventListener('input', function(){
+    state.pvf.query = this.value.trim().toLowerCase();
+    state.pvf.page = 0;
+    renderPvfTable();
+  });
+  $('#pvfPrev').addEventListener('click', function(){ state.pvf.page = Math.max(0, state.pvf.page-1); renderPvfTable(); });
+  $('#pvfNext').addEventListener('click', function(){ state.pvf.page = state.pvf.page+1; renderPvfTable(); });
+  renderPvfTable();
+}
+function renderPvfTable(){
+  var rows = state.pvf.rows.slice();
+  var q = state.pvf.query;
+  if(q){
+    rows = rows.filter(function(r){
+      var f = lookupField(r.key, r.parentKey) || {};
+      return (r.key + ' ' + r.path + ' ' + (f.cn||'') + ' ' + (f.explain||'') + ' ' + r.value).toLowerCase().indexOf(q) >= 0;
+    });
+  }
+  $('#pvfRowCount').textContent = '共 ' + rows.length + ' 节';
+  var pages = Math.max(1, Math.ceil(rows.length / PAGE_PVF));
+  if(state.pvf.page >= pages) state.pvf.page = pages - 1;
+  if(state.pvf.page < 0) state.pvf.page = 0;
+  var slice = rows.slice(state.pvf.page*PAGE_PVF, state.pvf.page*PAGE_PVF + PAGE_PVF);
+  var h = '<div class="scroll" style="border:1px solid var(--line);border-radius:10px;max-height:calc(100vh - 260px)"><table><thead><tr>' +
+    '<th style="min-width:190px">字段 / 层级</th><th style="min-width:240px">原文值</th><th>类型（推断）</th><th style="min-width:260px">含义 / 影响</th><th>tooltip</th><th>客户端</th><th>服务端</th>' +
+    '</tr></thead><tbody>';
+  if(!slice.length){
+    h += '<tr><td colspan="7" class="muted" style="padding:24px;text-align:center">没有匹配的字段。</td></tr>';
+  }
+  slice.forEach(function(r){
+    var f = lookupField(r.key, r.parentKey);
+    var k = normKey(r.key);
+    var valHtml;
+    var v = String(r.value||'');
+    if(k === 'create random option') valHtml = renderSlotValue(v);
+    else if(k === 'level info') valHtml = renderLevelInfo(v);
+    else if(v.length > 320){
+      valHtml = '<details><summary class="mono">' + esc(v.slice(0,120)) + ' …（' + v.length + ' 字符）</summary><pre>' + esc(v) + '</pre></details>';
+    } else {
+      valHtml = '<div class="value">' + esc(v || '（空）') + '</div>';
+    }
+    var explain = f ? (f.explain || '') : '未收录字段（数据未就绪）：原样显示；含义与影响未确认。';
+    var cn = f ? (f.cn || f.key) : '未收录';
+    h += '<tr>' +
+      '<td class="k">' + esc(r.key) + '<span class="sec">' + esc(r.path) + (r.isBlock ? ' · 块' : '') + '</span></td>' +
+      '<td>' + valHtml + '</td>' +
+      '<td class="muted">' + esc(inferType(r.value)) + '</td>' +
+      '<td><b>' + esc(cn) + '</b><br><span class="muted">' + esc(explain) + '</span></td>' +
+      '<td>' + badge(f ? f.affectsTooltip : 'unknown') + '</td>' +
+      '<td>' + badge(f ? f.clientRead : 'unknown') + '</td>' +
+      '<td>' + badge(f ? f.serverRead : 'unknown') + '</td>' +
+      '</tr>';
+  });
+  h += '</tbody></table></div>';
+  $('#pvfFieldTable').innerHTML = h;
+  $('#pvfPageInfo').textContent = (state.pvf.page+1) + ' / ' + pages;
+}
+
+/* ---------- 标签页 ---------- */
+function switchTab(name, skipHash){
+  $$('.tab').forEach(function(t){ t.classList.toggle('active', t.getAttribute('data-tab') === name); });
+  $$('.panel').forEach(function(p){ p.classList.toggle('active', p.id === 'panel-' + name); });
+  if(!skipHash){
+    try { history.replaceState(null, '', '#' + name); } catch(e){ location.hash = name; }
+  }
+  window.scrollTo({top:0, behavior:'smooth'});
+}
+
+/* ---------- 总渲染 ---------- */
+function renderAll(){
+  renderAttrs();
+  renderRules();
+  renderSimTemplates();
+  renderSampleChips();
+  if(state.pvf.text){ renderPvf(state.pvf.text, state.pvf.path, state.pvf.source); }
+  renderFixedDiff();
+}
+
+/* ---------- 事件绑定 ---------- */
+function bind(){
+  $$('.tab').forEach(function(t){
+    t.addEventListener('click', function(){ switchTab(t.getAttribute('data-tab')); });
+  });
+  $('#attrSearch').addEventListener('input', function(){
+    state.attrQuery = this.value;
+    state.attrPage = 0;
+    renderAttrs();
+  });
+  $('#btnAttrAll').addEventListener('click', function(){
+    $('#attrSearch').value = '';
+    state.attrQuery = '';
+    state.attrPage = 0;
+    renderAttrs();
+  });
+  $('#attrOnlyKnown').addEventListener('change', function(){
+    state.attrOnlyKnown = this.checked;
+    state.attrPage = 0;
+    renderAttrs();
+  });
+  $('#attrPrev').addEventListener('click', function(){ state.attrPage--; renderAttrs(); });
+  $('#attrNext').addEventListener('click', function(){ state.attrPage++; renderAttrs(); });
+  $('#btnPickData').addEventListener('click', function(){ $('#fileInput').click(); });
+  $('#fileInput').addEventListener('change', function(){
+    if(this.files && this.files.length) loadFromFileList(this.files);
+  });
+  $('#btnReloadData').addEventListener('click', loadDataFiles);
+
+  $('#simTemplate').addEventListener('change', function(){ selectSample(this.value); });
+  $('#simTemplateFilter').addEventListener('input', function(){
+    state.sim.filter = this.value;
+    renderSimTemplates();
+  });
+  $('#simEquLevel').addEventListener('input', updateSimPreview);
+  $('#ampType').addEventListener('change', updateSimPreview);
+  $('#ampValue').addEventListener('input', updateSimPreview);
+  $('#ruleOption').addEventListener('change', function(){ state.rulesOpt = this.value; renderRules(); });
+  $('#btnApplyFixed').addEventListener('click', function(){
+    var s = currentSample();
+    if(!s){ return; }
+    var key = $('#fixedField').value;
+    var value = $('#fixedValue').value;
+    var d = editPvfField(s.rawText || '', key, value);
+    d.key = key; d.value = value;
+    state.sim.diff = d;
+    renderFixedDiff();
+  });
+
+  $('#apiBase').value = state.apiBase;
+  $('#apiBase').addEventListener('change', function(){ apiBase(); setApiStatus('','未测试'); updatePackIdentity(); });
+  $('#btnTestApi').addEventListener('click', function(){ testApi(false).catch(function(){}); });
+  $('#btnLoadPvf').addEventListener('click', function(){
+    var v = $('#pvfPath').value.trim();
+    if(/^\d+$/.test(v)) resolveId(v);
+    else loadPvfPath(v);
+  });
+  $('#btnResolveId').addEventListener('click', function(){
+    var v = $('#pvfPath').value.trim();
+    if(!/^\d+$/.test(v)){ $('#pvfResult').innerHTML = '<div class="errbox">“按 id 查路径”只接受纯数字 id；路径请用“读取并解释”。</div>'; return; }
+    resolveId(v);
+  });
+  $('#pvfPath').addEventListener('keydown', function(e){
+    if(e.key === 'Enter'){
+      var v = this.value.trim();
+      if(/^\d+$/.test(v)) resolveId(v); else loadPvfPath(v);
+    }
+  });
+  $('#btnParsePaste').addEventListener('click', function(){
+    var t = $('#pasteText').value;
+    if(!t.trim()){ $('#pvfResult').innerHTML = '<div class="errbox">粘贴框是空的。</div>'; return; }
+    renderPvf(t, '（手动粘贴）', '粘贴');
+  });
+  $('#btnLoadPasteSample').addEventListener('click', function(){
+    var s = (state.data.samples||[])[0];
+    if(s && s.rawText){ $('#pasteText').value = s.rawText; }
+    else { $('#pasteText').value = '#PVF_File\n\n[name]\n`示例`\n\n[minimum level]\n105'; }
+  });
+}
+
+/* ---------- 启动 ---------- */
+function boot(){
+  rebuildMaps();
+  bind();
+  setDataPill('sample', '内置样例');
+  renderRuleDict();
+  renderAll();
+  loadDataFiles();
+  testApi(true).catch(function(){});
+  updatePackIdentity();
+  // 默认载入一个样例，方便直接看到效果
+  var s = (state.data.samples||[])[0];
+  if(s){ $('#pvfPath').value = s.path; }
+  var h = (location.hash || '').replace(/^#/,'');
+  if(h === 'sim' || h === 'pvf' || h === 'attrs'){ switchTab(h, true); }
+}
+boot();
+
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<!-- [115US-NEW:launchergen] 二开新增（上游基线无此文件） -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DFOplayer 登录器配置生成器</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<!-- 内嵌 SVG 图标 sprite（规范同主启动器：禁 emoji、24×24 viewBox、描边跟随 currentColor） -->
+<svg class="svg-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+  <symbol id="i-min" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6 18 18M18 6 6 18"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><path d="M21 2l-2 2m-7.6 7.6a5.5 5.5 0 1 1-7.78 7.78 5.5 5.5 0 0 1 7.78-7.78zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6.5 9.2 17.3 4 12.1"/></symbol>
+</svg>
+
+<!-- 顶栏（可拖动区域） -->
+<header id="titlebar">
+  <div class="tb-brand">
+    <span class="tb-logo"></span>
+    <span class="tb-title">DFOplayer 登录器配置生成器</span>
+  </div>
+  <div class="tb-actions">
+    <button class="tb-btn" id="btnMin" title="最小化"><svg class="ico"><use href="#i-min"></use></svg></button>
+    <button class="tb-btn tb-close" id="btnClose" title="关闭"><svg class="ico"><use href="#i-close"></use></svg></button>
+  </div>
+</header>
+
+<!-- 主体 -->
+<main id="main">
+
+  <section class="card gen-card">
+    <h1>生成登录器分发配置</h1>
+    <p class="muted">
+      把外网服务器地址加密写入 <b>dfoconfig.dll</b>；将它与 <b>clientlogin.exe</b> 放同一目录分发给玩家，
+      登录器启动时自动读取该文件，玩家无需手动填写地址即可外网访问。
+    </p>
+
+    <label class="field">
+      <span class="field-label">服务器 IP / 域名</span>
+      <input id="iptHost" type="text" placeholder="例如 192.0.2.140 或 game.example.com" spellcheck="false">
+    </label>
+
+    <label class="field">
+      <span class="field-label">gmtool 端口</span>
+      <input id="iptPort" type="text" value="8090" maxlength="5" spellcheck="false">
+      <span class="hint">即 gmtool 的 HTTP 监听端口，默认 8090</span>
+    </label>
+
+    <label class="field">
+      <span class="field-label">服务器名称（可选）</span>
+      <input id="iptName" type="text" placeholder="例如 一区（仅写入 DLL 作备注）" maxlength="30" spellcheck="false">
+    </label>
+
+    <button class="btn btn-primary btn-lg" id="btnGen">
+      <svg class="ico"><use href="#i-key"></use></svg>
+      <span>生成 dfoconfig.dll</span>
+    </button>
+    <p class="hint" id="genHint" aria-live="polite"></p>
+  </section>
+
+  <!-- 生成结果 -->
+  <section class="card result-card" id="resultCard" hidden>
+    <h2><svg class="ico ico-ok"><use href="#i-check"></use></svg>生成成功</h2>
+    <div class="kv"><span class="kv-k">输出文件</span><b class="kv-v" id="outPath"></b></div>
+    <div class="kv"><span class="kv-k">服务器地址</span><b class="kv-v" id="outAddr"></b></div>
+    <div class="kv"><span class="kv-k">文件大小</span><b class="kv-v" id="outSize"></b></div>
+    <ol class="steps">
+      <li>把 <b>dfoconfig.dll</b> 复制到 <b>clientlogin.exe</b> 所在目录</li>
+      <li>将整个目录打包分发给玩家</li>
+      <li>玩家运行 clientlogin.exe 即自动使用该地址，设置面板中地址显示为锁定状态</li>
+      <li>更换服务器地址时重新生成 DLL，重新分发该文件即可</li>
+    </ol>
+    <button class="btn" id="btnOpenDir">
+      <svg class="ico"><use href="#i-folder"></use></svg>
+      <span>打开输出目录</span>
+    </button>
+  </section>
+
+</main>
+
+<!-- 底部 -->
+<footer id="foot">
+  <span class="muted">DFOplayer 配置生成器 v<span id="ver">0.1.0</span> · 115US</span>
+</footer>
+
+<!-- toast -->
+<div class="toast" id="toast" hidden></div>
+
+<script src="app.js"></script>
+</body>
+</html>

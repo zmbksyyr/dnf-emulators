@@ -1,0 +1,1365 @@
+{
+  "说明": "GM 独立构建的存档兼容代码，固定于当前工作区版本；修改或升级需同步验证存档格式。游戏端保留自身实现。",
+  "server_commit": "01a477e68a8913dd729e4c28f3308844095a28cb",
+  "files": [
+    {
+      "source": "internal/catalog/pvf/archive.go",
+      "target": "internal/servercompat/catalog/pvf/archive.go",
+      "source_sha256": "a29ea2e1fd90264f27aadf51465a2e83c7b02e65061e73584db0edf22dd994f0",
+      "sha256": "6db3d067392e3ab1a033654c1c28a7ad37c5e19d5002280a47b636967414107a",
+      "local_changes": "GM 只读紧凑路径索引、碰撞路径核对与逐条文件枚举；有界解压缓存，不改变存档格式。 同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。 GM 全量展示扫描按压缩块和数据偏移排序，避免有界缓存重复解压。 首次展示生成期间临时复用原始字符串池，完成后释放，不修改资源或存档。"
+    },
+    {
+      "source": "internal/catalog/pvf/crypto.go",
+      "target": "internal/servercompat/catalog/pvf/crypto.go",
+      "source_sha256": "95332ad46bb9b42c360c5d2934aed1e078fa3d34d2505a96de6934a4bc225065",
+      "sha256": "95332ad46bb9b42c360c5d2934aed1e078fa3d34d2505a96de6934a4bc225065"
+    },
+    {
+      "source": "internal/catalog/pvf/ctp.go",
+      "target": "internal/servercompat/catalog/pvf/ctp.go",
+      "source_sha256": "0e24c94d77c3cb5de81680a1c347f16b3c37da026234ba0c4f7c24b5c9c1a71d",
+      "sha256": "0e24c94d77c3cb5de81680a1c347f16b3c37da026234ba0c4f7c24b5c9c1a71d"
+    },
+    {
+      "source": "internal/catalog/pvf/decode.go",
+      "target": "internal/servercompat/catalog/pvf/decode.go",
+      "source_sha256": "8971d64050f0b04968bcf0d1e1928e93cf8e0e41ee8edea794495506d60b25ae",
+      "sha256": "f15016c65cc1a410f9bc343ac67c8529049189888a427c7653ff3515f0750ce7",
+      "local_changes": " 首次展示生成期间临时复用原始字符串池，完成后释放，不修改资源或存档。"
+    },
+    {
+      "source": "internal/catalog/pvf/l10n.go",
+      "target": "internal/servercompat/catalog/pvf/l10n.go",
+      "source_sha256": "8de22344cde40f826dff9b7ece3748fcb37ec8703ed73e9b62e3293a8224bc03",
+      "sha256": "d50d6eb7d0ba0643ea049c1fb0ed4a1f9649aae5c774af502c6ba22239ac969c",
+      "local_changes": "资源诊断兼容紧凑索引，按原始下标遍历并按需展开路径。"
+    },
+    {
+      "source": "internal/catalog/pvf/parse.go",
+      "target": "internal/servercompat/catalog/pvf/parse.go",
+      "source_sha256": "d4a918dc211a287bbbfc6a3f78021542019fe6db0abc2e22a62362f7335beb03",
+      "sha256": "91db1c8d5e77c2a1d10c6b87cb4531e49be56d049cf7b171156f54196d90279c",
+      "local_changes": "GM 可选紧凑索引仅保存路径哈希与原始文件下标，保留完整路径碰撞核对；不改变存档格式。"
+    },
+    {
+      "source": "internal/catalog/pvf/path.go",
+      "target": "internal/servercompat/catalog/pvf/path.go",
+      "source_sha256": "db87afb9f5eb38b730f82abd0381def1f2ed9aeefc3b7dbf794d96dc8ac13a59",
+      "sha256": "db87afb9f5eb38b730f82abd0381def1f2ed9aeefc3b7dbf794d96dc8ac13a59"
+    },
+    {
+      "source": "internal/catalog/pvf/pvf.go",
+      "target": "internal/servercompat/catalog/pvf/pvf.go",
+      "source_sha256": "fb08f0b7c14cb096192826e42e37c4ba4ddaff85feda8e68d3b14b3f58dba845",
+      "sha256": "a9b3afcc106561d2691e2c0437c98c50cd00493e5b5972d5edcc243e7d750b72",
+      "local_changes": "增加只读紧凑索引加载选项，默认加载行为保持兼容。"
+    },
+    {
+      "source": "internal/catalog/pvf/read.go",
+      "target": "internal/servercompat/catalog/pvf/read.go",
+      "source_sha256": "d5a4c1f0f77f88a842485e51b9edc0bc1cbbb6d8b7454ccd15b149b230d81734",
+      "sha256": "13003efced422f881b7aeacd582b985f9d64a640efb723c71f5bc94d54bc3a32",
+      "local_changes": "GM 有界解压缓存、按需文本解析；文本汉化路径兼容紧凑索引，不改变存档格式。"
+    },
+    {
+      "source": "internal/catalog/pvf/rewrite.go",
+      "target": "internal/servercompat/catalog/pvf/rewrite.go",
+      "source_sha256": "7c21914ded06cc385ff2076c9765827ae2f4f288e8e7d67cdbcd4bf48ca775d9",
+      "sha256": "89d2969cece750bbef218cccfa013f225540416792b6b5e71437124ec6eeb514"
+    },
+    {
+      "source": "internal/catalog/pvf/tokens.go",
+      "target": "internal/servercompat/catalog/pvf/tokens.go",
+      "source_sha256": "02aaaf48e2153943eb280f145de445707b5c7569896748910b5d1770f855af66",
+      "sha256": "8abadceaf7c395f5f832f8d42938dc6cd7ad2c121163b2214b2d19423fa651f9",
+      "local_changes": " GM 串行字段读取器仅展开需要的值，保留全部段落边界、类型、原值与名称引用；原完整读取接口保留。"
+    },
+    {
+      "source": "internal/catalog/advancement_skills.go",
+      "target": "internal/servercompat/catalog/advancement_skills.go",
+      "source_sha256": "0c9f00bbf720738867e6e622e6cee08c82d27c263671a0ef92d53026493d1376",
+      "sha256": "335439b912cc082f06d237cc8e1499c5930bc6c49b28f86d5f0d40f2217ab119"
+    },
+    {
+      "source": "internal/catalog/apocalypse.go",
+      "target": "internal/servercompat/catalog/apocalypse.go",
+      "source_sha256": "6d5d75150196fafb5e7816656f4f0fd106a7241cf0b87f20d8cb31253b1f3faf",
+      "sha256": "2c4524ef06ec190d54eda0c8b6a7a18c371ccfe6124f8b78cd4c37fae136662a"
+    },
+    {
+      "source": "internal/catalog/awakening.go",
+      "target": "internal/servercompat/catalog/awakening.go",
+      "source_sha256": "f32eb8d4a66c030fe8e440a83069b8b4dc27074056a16dbad2aee39cae5127ff",
+      "sha256": "5de92667da1deb074aa1f245c889c96bcd6faaf918bb6bc22e722e84ef9d36f6"
+    },
+    {
+      "source": "internal/catalog/characters.go",
+      "target": "internal/servercompat/catalog/characters.go",
+      "source_sha256": "40efd77f4204cd8d5b5e0339361620b5dd2d5953047be23e0ce3e2eda558a0f5",
+      "sha256": "daac189afa496a8081de93cd540552745920203ff5d334fc0229fb7f81ae6c88"
+    },
+    {
+      "source": "internal/catalog/dungeons.go",
+      "target": "internal/servercompat/catalog/dungeons.go",
+      "source_sha256": "7e698fcd4f4df15517791e502ab529b0b3bd7bc4c6b1a1c895e45066282250b1",
+      "sha256": "aacc7f043b6177f92f8279ae9b682c67953520ee021c07a4cd25fccc6425e696"
+    },
+    {
+      "source": "internal/catalog/item_shop.go",
+      "target": "internal/servercompat/catalog/item_shop.go",
+      "source_sha256": "c1d71429fe999fa391e2d198fc11e03052e5c2dcacae51bb3cc3ba98005f864b",
+      "sha256": "ba0b6c560e6916344eab0791e27c7b32908ef387ecef3579183c17d0cfdd4d1d"
+    },
+    {
+      "source": "internal/catalog/loot.go",
+      "target": "internal/servercompat/catalog/loot.go",
+      "source_sha256": "2d50d10c336ad9fa88b71909f3966ed7ab4b5b42594639dcbb0f81c8d6309cc4",
+      "sha256": "28e7fb5879a6287cb01c7f2049992d4b96eb03d926b9f23cf351a82126b11240"
+    },
+    {
+      "source": "internal/catalog/odyssey.go",
+      "target": "internal/servercompat/catalog/odyssey.go",
+      "source_sha256": "1c1daa0576fa4d6b7da9e085409675a777f21c1e09ddaf89d19f807355dec9d8",
+      "sha256": "2d8056b8504bf813845a5df6622fa92ac969b9a6df42e6422bd3d13a9cf8298b",
+      "local_changes": "复用成长与装备栏规则校验，GM 直读入口不读取旧奖励导出；同步服务端 next146：归档身份改为运行时 SetOdysseySource，内容哈希继续钉死。",
+      "source_state": "当前服务端工作区的 PVF 直读实现，源文件校验值如上"
+    },
+    {
+      "source": "internal/catalog/odyssey_chapters.go",
+      "target": "internal/servercompat/catalog/odyssey_chapters.go",
+      "source_sha256": "0d0112274d5cb310e2a2adc1f0f7a69d585eaefbe90e312df0de8f4d7c094d7d",
+      "sha256": "66759b199a2155d53fe66ddd4c77474a30bc675ee737e51dbe0a50cc00b1365a"
+    },
+    {
+      "source": "internal/catalog/odyssey_quests.go",
+      "target": "internal/servercompat/catalog/odyssey_quests.go",
+      "source_sha256": "d74fe7c8cd0b31ee90c82cda9cb87173e1a03ff72263f73bf532efbd66b9a0e2",
+      "sha256": "18b74f7fae324dadf6426a5c776f563cb8d959a105bd4295c05660d57281715a"
+    },
+    {
+      "source": "internal/catalog/odyssey_rewards.go",
+      "target": "internal/servercompat/catalog/odyssey_rewards.go",
+      "source_sha256": "63535ef04b0fa4db5a3aff7b328e94ba9925e78e59d6e11d3a35efa0422566c5",
+      "sha256": "63535ef04b0fa4db5a3aff7b328e94ba9925e78e59d6e11d3a35efa0422566c5"
+    },
+    {
+      "source": "internal/catalog/progression.go",
+      "target": "internal/servercompat/catalog/progression.go",
+      "source_sha256": "d50d121124939c56d8070988803ee5b05f2bc7e4f8748eb0131d22f42bb9082f",
+      "sha256": "eeb383ed72daf245ea89adfcfcb82ad898578487a1ea8f87a88ec2c4a0ba8a0c"
+    },
+    {
+      "source": "internal/catalog/quests.go",
+      "target": "internal/servercompat/catalog/quests.go",
+      "source_sha256": "7a1af9060be5f49762cb633129afb67009d9e61d7557524ee4aecbda7261b1b5",
+      "sha256": "12959000ca86b2d4e30b7f4d03c53825ac46cab692232f9c02ca9067d667d7b2",
+      "local_changes": " 补齐源脚本的两段关系解析：新增 [collision quest] 互斥同伴（parseCollisionQuests）与 [pre required quest answer] 答案门（parsePrerequisiteAnswers），并在 ImportQuests/LoadQuests 两个重投影点烘焙进 QuestDefinition。服务端目前在 factionBranchGroups 里硬编码寂静城三条阵营边、且答案段尚未落地；GM 直读 PVF 且不剥离 cells，所以按源数据解析即可，不需要那份硬编码。"
+    },
+    {
+      "source": "internal/catalog/script.go",
+      "target": "internal/servercompat/catalog/script.go",
+      "source_sha256": "55c0bd0725f88e592ac4bc54d75b29b1d156e2455d8356b3c5d9b2d42aa7ffff",
+      "sha256": "c3064e64c23f4359316af8998fe9a7ebdccdb590fe65e73cf5b4377e86fbb16d"
+    },
+    {
+      "source": "internal/catalog/selection_boxes.go",
+      "target": "internal/servercompat/catalog/selection_boxes.go",
+      "source_sha256": "e67cf9c05ecf1e1ffdb1d401d1ca9dfb13f088dd11e6d94a4f537321737a4f53",
+      "sha256": "d60b4ad2bf4cc375655e4e63a8a1f5582665f7885585e17f2176f6abc51cc623"
+    },
+    {
+      "source": "internal/catalog/swordmaster.go",
+      "target": "internal/servercompat/catalog/swordmaster.go",
+      "source_sha256": "7d6a8432dfdfae17113ddb5e06b280713869c5035b6b45007dc169e6952ef23a",
+      "sha256": "d2aa074c4c187c8f5add6dcc2ac6183bc328b977dce510b05200e1b0f266cfff"
+    },
+    {
+      "source": "internal/catalog/town.go",
+      "target": "internal/servercompat/catalog/town.go",
+      "source_sha256": "7e3810f062771ca8707005b0b06f30580a7f650b8530a7a74f8641505cda45cd",
+      "sha256": "7fdd2455d66e2296d54cafcd4a37cd5296a3ab8251cad8929a6e5f0556c2df96"
+    },
+    {
+      "source": "internal/catalog/tutorial.go",
+      "target": "internal/servercompat/catalog/tutorial.go",
+      "source_sha256": "8c39e6d27110da7b01dc1d28120463935a4d0340626d4368fb5ce546b12a3cc3",
+      "sha256": "a79e47af0bf691bd992a7ffe3f04669fdc68898b5b14c96c3fc9c18902b3e668"
+    },
+    {
+      "source": "internal/catalog/world.go",
+      "target": "internal/servercompat/catalog/world.go",
+      "source_sha256": "b73fd212531af716078a79ae6979cc90a845a088cc61fb928e244bb3101e93b3",
+      "sha256": "09a99780672549a72407988751a65d0f6b02f6c1e945b897f605f2406ea1b5b6"
+    },
+    {
+      "source": "internal/game/protocol/account_options.go",
+      "target": "internal/servercompat/game/protocol/account_options.go",
+      "source_sha256": "25f37cd4790e09d2561943ac3132fd4c9ad44fc12082656245881fc407f01e9d",
+      "sha256": "25f37cd4790e09d2561943ac3132fd4c9ad44fc12082656245881fc407f01e9d"
+    },
+    {
+      "source": "internal/game/protocol/advancement.go",
+      "target": "internal/servercompat/game/protocol/advancement.go",
+      "source_sha256": "3b661452d6f00e8fe551ce22c59edd5b1879d9bb43877358f315bcd6b80b7cac",
+      "sha256": "3b661452d6f00e8fe551ce22c59edd5b1879d9bb43877358f315bcd6b80b7cac"
+    },
+    {
+      "source": "internal/game/protocol/area_users.go",
+      "target": "internal/servercompat/game/protocol/area_users.go",
+      "source_sha256": "615302f7ac657197df0fb0690271acf635d2643a01a2b324de9a6fd42b85339a",
+      "sha256": "615302f7ac657197df0fb0690271acf635d2643a01a2b324de9a6fd42b85339a"
+    },
+    {
+      "source": "internal/game/protocol/available_quests.go",
+      "target": "internal/servercompat/game/protocol/available_quests.go",
+      "source_sha256": "0d9a9a54d52a6dd77df88693b1c1e2e19b543235a93010e886fb4f28a0fa9d14",
+      "sha256": "0d9a9a54d52a6dd77df88693b1c1e2e19b543235a93010e886fb4f28a0fa9d14"
+    },
+    {
+      "source": "internal/game/protocol/avatar_option.go",
+      "target": "internal/servercompat/game/protocol/avatar_option.go",
+      "source_sha256": "03eb448cbaf57de4979bc4142ef83529e4523f7cb6a5a3842d29e50fd94773a6",
+      "sha256": "03eb448cbaf57de4979bc4142ef83529e4523f7cb6a5a3842d29e50fd94773a6"
+    },
+    {
+      "source": "internal/game/protocol/awakening.go",
+      "target": "internal/servercompat/game/protocol/awakening.go",
+      "source_sha256": "786188b0305a7f460cc931cb7b011d394a99c68e8e622bcbdc0543be50203b85",
+      "sha256": "786188b0305a7f460cc931cb7b011d394a99c68e8e622bcbdc0543be50203b85"
+    },
+    {
+      "source": "internal/game/protocol/booster.go",
+      "target": "internal/servercompat/game/protocol/booster.go",
+      "source_sha256": "9aff1037d4f48e7eafd14d6c7c8a67446090d2fbb1661939358ab209301e6d3a",
+      "sha256": "9aff1037d4f48e7eafd14d6c7c8a67446090d2fbb1661939358ab209301e6d3a"
+    },
+    {
+      "source": "internal/game/protocol/booster_gage.go",
+      "target": "internal/servercompat/game/protocol/booster_gage.go",
+      "source_sha256": "0e1bde3fc8bcab2c828ca2952c37ad00e0a22354f8c5d34f5815af50726e9f5e",
+      "sha256": "0e1bde3fc8bcab2c828ca2952c37ad00e0a22354f8c5d34f5815af50726e9f5e"
+    },
+    {
+      "source": "internal/game/protocol/boss_check.go",
+      "target": "internal/servercompat/game/protocol/boss_check.go",
+      "source_sha256": "285a59ef234f66c020b1eaaa0db5cb780df0209c606344ca5c8d43e7fe592c4b",
+      "sha256": "285a59ef234f66c020b1eaaa0db5cb780df0209c606344ca5c8d43e7fe592c4b"
+    },
+    {
+      "source": "internal/game/protocol/cards.go",
+      "target": "internal/servercompat/game/protocol/cards.go",
+      "source_sha256": "5cfefece9374a1466bf44d18f706f0bea768ad600a9ea28771cf43ae69758598",
+      "sha256": "5cfefece9374a1466bf44d18f706f0bea768ad600a9ea28771cf43ae69758598"
+    },
+    {
+      "source": "internal/game/protocol/cera.go",
+      "target": "internal/servercompat/game/protocol/cera.go",
+      "source_sha256": "f4baab8b2fec428ec12a5380b40b52edbe2e7f778989823b4dc2ebc12e980da7",
+      "sha256": "f4baab8b2fec428ec12a5380b40b52edbe2e7f778989823b4dc2ebc12e980da7"
+    },
+    {
+      "source": "internal/game/protocol/characters.go",
+      "target": "internal/servercompat/game/protocol/characters.go",
+      "source_sha256": "4f57b2c38bdb061eae3e91dd76938649b7a58e7b2b7373a57c16e41b95fc3a53",
+      "sha256": "4f57b2c38bdb061eae3e91dd76938649b7a58e7b2b7373a57c16e41b95fc3a53"
+    },
+    {
+      "source": "internal/game/protocol/cinematic.go",
+      "target": "internal/servercompat/game/protocol/cinematic.go",
+      "source_sha256": "c6b5ce874bc8cedb89f0a370c34a2ef33554552df833010bd84b74409fa7fe9f",
+      "sha256": "c6b5ce874bc8cedb89f0a370c34a2ef33554552df833010bd84b74409fa7fe9f"
+    },
+    {
+      "source": "internal/game/protocol/content_briefing.go",
+      "target": "internal/servercompat/game/protocol/content_briefing.go",
+      "source_sha256": "b184dd4cee826868949e3f468b14a719648ef9da523c1730600c0b91823c47ee",
+      "sha256": "b184dd4cee826868949e3f468b14a719648ef9da523c1730600c0b91823c47ee"
+    },
+    {
+      "source": "internal/game/protocol/delete_character.go",
+      "target": "internal/servercompat/game/protocol/delete_character.go",
+      "source_sha256": "b1989468e68e9979b7c280bcd4b77fb1fc14f444e9c470bf72936df989efb64e",
+      "sha256": "b1989468e68e9979b7c280bcd4b77fb1fc14f444e9c470bf72936df989efb64e"
+    },
+    {
+      "source": "internal/game/protocol/delete_items.go",
+      "target": "internal/servercompat/game/protocol/delete_items.go",
+      "source_sha256": "53e762d524764e610ee4a1f84afef98cd0ec21e0fc2b7cc77647adb535dd69cd",
+      "sha256": "53e762d524764e610ee4a1f84afef98cd0ec21e0fc2b7cc77647adb535dd69cd"
+    },
+    {
+      "source": "internal/game/protocol/delete_material.go",
+      "target": "internal/servercompat/game/protocol/delete_material.go",
+      "source_sha256": "743071b9aad6b3be2139078b56b1208dc004d6a082ac8b1496919b70c024d588",
+      "sha256": "743071b9aad6b3be2139078b56b1208dc004d6a082ac8b1496919b70c024d588"
+    },
+    {
+      "source": "internal/game/protocol/detail_equipment.go",
+      "target": "internal/servercompat/game/protocol/detail_equipment.go",
+      "source_sha256": "7883a589de255b48f2e48e9436789c471a05e9d904112e0d6c3ad4bad2cbf753",
+      "sha256": "7883a589de255b48f2e48e9436789c471a05e9d904112e0d6c3ad4bad2cbf753"
+    },
+    {
+      "source": "internal/game/protocol/disjoint.go",
+      "target": "internal/servercompat/game/protocol/disjoint.go",
+      "source_sha256": "b48a745e25e4d539cc9cb9edafb2bb341be34420cdd7ed16daf49aee7c047636",
+      "sha256": "b48a745e25e4d539cc9cb9edafb2bb341be34420cdd7ed16daf49aee7c047636"
+    },
+    {
+      "source": "internal/game/protocol/drop_items.go",
+      "target": "internal/servercompat/game/protocol/drop_items.go",
+      "source_sha256": "e27e44342e5fbd9a2d0512b2fd178a23602bcccc1570310c3966047784235dbe",
+      "sha256": "e27e44342e5fbd9a2d0512b2fd178a23602bcccc1570310c3966047784235dbe"
+    },
+    {
+      "source": "internal/game/protocol/dungeon.go",
+      "target": "internal/servercompat/game/protocol/dungeon.go",
+      "source_sha256": "22c5f6098f16d424e59619421b15a1fb2f9e0aafe1dab2ba11f9222734a3e1a1",
+      "sha256": "22c5f6098f16d424e59619421b15a1fb2f9e0aafe1dab2ba11f9222734a3e1a1"
+    },
+    {
+      "source": "internal/game/protocol/empty_item.go",
+      "target": "internal/servercompat/game/protocol/empty_item.go",
+      "source_sha256": "4b2dcff0111d7377f312614184ed990ef845ffee467622c14130b2da55f9099c",
+      "sha256": "4b2dcff0111d7377f312614184ed990ef845ffee467622c14130b2da55f9099c"
+    },
+    {
+      "source": "internal/game/protocol/entry_addition.go",
+      "target": "internal/servercompat/game/protocol/entry_addition.go",
+      "source_sha256": "69428254d7b410c03f1e2c640a7c62beaba398510906d1ce714bf245f9cccb6b",
+      "sha256": "69428254d7b410c03f1e2c640a7c62beaba398510906d1ce714bf245f9cccb6b"
+    },
+    {
+      "source": "internal/game/protocol/entry_complete.go",
+      "target": "internal/servercompat/game/protocol/entry_complete.go",
+      "source_sha256": "5aeea7a585a838d889eff0bb48e4bc347ef871ee17025fa300299287fd95647f",
+      "sha256": "5aeea7a585a838d889eff0bb48e4bc347ef871ee17025fa300299287fd95647f"
+    },
+    {
+      "source": "internal/game/protocol/entry_userinfo.go",
+      "target": "internal/servercompat/game/protocol/entry_userinfo.go",
+      "source_sha256": "d69db077d34df46fb4617dffeb56b244ff86922a402bad2ced1571a52ac7f6bd",
+      "sha256": "d69db077d34df46fb4617dffeb56b244ff86922a402bad2ced1571a52ac7f6bd"
+    },
+    {
+      "source": "internal/game/protocol/experience.go",
+      "target": "internal/servercompat/game/protocol/experience.go",
+      "source_sha256": "04d52874c71b92e1e53c4fd2ea1dfdafd903f3684e13b6dccd8d050d746159cb",
+      "sha256": "04d52874c71b92e1e53c4fd2ea1dfdafd903f3684e13b6dccd8d050d746159cb"
+    },
+    {
+      "source": "internal/game/protocol/fatigue.go",
+      "target": "internal/servercompat/game/protocol/fatigue.go",
+      "source_sha256": "a8ac9d071c22e9d8b2ce505a57bd60a5c7e8548c46234a4ae3490202e11f1f33",
+      "sha256": "a8ac9d071c22e9d8b2ce505a57bd60a5c7e8548c46234a4ae3490202e11f1f33"
+    },
+    {
+      "source": "internal/game/protocol/inform_notice.go",
+      "target": "internal/servercompat/game/protocol/inform_notice.go",
+      "source_sha256": "6932bdd69a2880f150700b53f0587197e37b2cd1449f637a7a4b723dcbe4eea4",
+      "sha256": "6932bdd69a2880f150700b53f0587197e37b2cd1449f637a7a4b723dcbe4eea4"
+    },
+    {
+      "source": "internal/game/protocol/inventory.go",
+      "target": "internal/servercompat/game/protocol/inventory.go",
+      "source_sha256": "c3efa298b7f3fd88532793953707ac64f947b4613fae7e5256d4183d10f72c24",
+      "sha256": "c3efa298b7f3fd88532793953707ac64f947b4613fae7e5256d4183d10f72c24"
+    },
+    {
+      "source": "internal/game/protocol/item_move.go",
+      "target": "internal/servercompat/game/protocol/item_move.go",
+      "source_sha256": "50447dc8bd677da0e7f8555f019a16b143a5cd427435265bed0efc733a9429fa",
+      "sha256": "50447dc8bd677da0e7f8555f019a16b143a5cd427435265bed0efc733a9429fa"
+    },
+    {
+      "source": "internal/game/protocol/mailbox.go",
+      "target": "internal/servercompat/game/protocol/mailbox.go",
+      "source_sha256": "c187817cee37d4edaf6a2f3ef98511df872fcca460b77e06eb2f9e0e404cc766",
+      "sha256": "c187817cee37d4edaf6a2f3ef98511df872fcca460b77e06eb2f9e0e404cc766"
+    },
+    {
+      "source": "internal/game/protocol/menu.go",
+      "target": "internal/servercompat/game/protocol/menu.go",
+      "source_sha256": "92a4b2a63f3499cbe8d0c5a47cf5bc315bc5335ed485968e1eccf8255cdc5ffb",
+      "sha256": "92a4b2a63f3499cbe8d0c5a47cf5bc315bc5335ed485968e1eccf8255cdc5ffb"
+    },
+    {
+      "source": "internal/game/protocol/odyssey.go",
+      "target": "internal/servercompat/game/protocol/odyssey.go",
+      "source_sha256": "e71f4dfa18af9ea19e5bf14951bd7f03ae3262db1af2cf127c0f3d0bfc9a4511",
+      "sha256": "e71f4dfa18af9ea19e5bf14951bd7f03ae3262db1af2cf127c0f3d0bfc9a4511"
+    },
+    {
+      "source": "internal/game/protocol/party.go",
+      "target": "internal/servercompat/game/protocol/party.go",
+      "source_sha256": "6f1635ec5136637b5bd86e3f34f8ee9d6f1ee55f35e81ddbc38dee92f43e1aac",
+      "sha256": "6f1635ec5136637b5bd86e3f34f8ee9d6f1ee55f35e81ddbc38dee92f43e1aac"
+    },
+    {
+      "source": "internal/game/protocol/player_death.go",
+      "target": "internal/servercompat/game/protocol/player_death.go",
+      "source_sha256": "2b9d5ebdd3bffe61288d4e159507a8d8f055c8e1af1d72a6c1fb960bf9f607c6",
+      "sha256": "2b9d5ebdd3bffe61288d4e159507a8d8f055c8e1af1d72a6c1fb960bf9f607c6"
+    },
+    {
+      "source": "internal/game/protocol/premium.go",
+      "target": "internal/servercompat/game/protocol/premium.go",
+      "source_sha256": "085120aa9db13d3d3eed1fc30dd3913269af1dc5b8de468500693600bf5c6089",
+      "sha256": "085120aa9db13d3d3eed1fc30dd3913269af1dc5b8de468500693600bf5c6089"
+    },
+    {
+      "source": "internal/game/protocol/quest_finish.go",
+      "target": "internal/servercompat/game/protocol/quest_finish.go",
+      "source_sha256": "f9efb794144c2a7ddddcb085fd577ab10bd125a241c1017ef87b296832c6adaf",
+      "sha256": "f9efb794144c2a7ddddcb085fd577ab10bd125a241c1017ef87b296832c6adaf"
+    },
+    {
+      "source": "internal/game/protocol/quest_triggers.go",
+      "target": "internal/servercompat/game/protocol/quest_triggers.go",
+      "source_sha256": "8a255974912a637184cd2486e19ba759ef49bfbba397d719b8a70c765017846a",
+      "sha256": "8a255974912a637184cd2486e19ba759ef49bfbba397d719b8a70c765017846a"
+    },
+    {
+      "source": "internal/game/protocol/quests.go",
+      "target": "internal/servercompat/game/protocol/quests.go",
+      "source_sha256": "285aabe09637a676e13c92f0214b486c0e864d2812cae26c728d9e876118a8e6",
+      "sha256": "285aabe09637a676e13c92f0214b486c0e864d2812cae26c728d9e876118a8e6"
+    },
+    {
+      "source": "internal/game/protocol/radiant_box.go",
+      "target": "internal/servercompat/game/protocol/radiant_box.go",
+      "source_sha256": "660da48995bf465aa436b26dff284a2fce5b7e15201664e26ce16497b9d1cd68",
+      "sha256": "660da48995bf465aa436b26dff284a2fce5b7e15201664e26ce16497b9d1cd68"
+    },
+    {
+      "source": "internal/game/protocol/request_digest.go",
+      "target": "internal/servercompat/game/protocol/request_digest.go",
+      "source_sha256": "aecce76533d3ae46f4b380db596efb7b535d296e23ef83fbb08fa45aae0f5bd8",
+      "sha256": "aecce76533d3ae46f4b380db596efb7b535d296e23ef83fbb08fa45aae0f5bd8"
+    },
+    {
+      "source": "internal/game/protocol/roster_followup.go",
+      "target": "internal/servercompat/game/protocol/roster_followup.go",
+      "source_sha256": "e44168957d94d8154d4607656a9e9252cc4da35d6c32f7bcbe3ecc6da1f3c64b",
+      "sha256": "e44168957d94d8154d4607656a9e9252cc4da35d6c32f7bcbe3ecc6da1f3c64b"
+    },
+    {
+      "source": "internal/game/protocol/select_character.go",
+      "target": "internal/servercompat/game/protocol/select_character.go",
+      "source_sha256": "c2a62b9beac772e24170c0ac7e47329279792e552c2eaa2838c48124fde883b1",
+      "sha256": "c2a62b9beac772e24170c0ac7e47329279792e552c2eaa2838c48124fde883b1"
+    },
+    {
+      "source": "internal/game/protocol/settlement.go",
+      "target": "internal/servercompat/game/protocol/settlement.go",
+      "source_sha256": "e202988fb48ed5d8e59f5a151c7e36e1610441e18ea6ee525cf673a96a79fd11",
+      "sha256": "e202988fb48ed5d8e59f5a151c7e36e1610441e18ea6ee525cf673a96a79fd11"
+    },
+    {
+      "source": "internal/game/protocol/shop.go",
+      "target": "internal/servercompat/game/protocol/shop.go",
+      "source_sha256": "655153738553fa720a305eb67cf7da8b11b55b6e8a41353ad0fecb2ec0d1096f",
+      "sha256": "655153738553fa720a305eb67cf7da8b11b55b6e8a41353ad0fecb2ec0d1096f"
+    },
+    {
+      "source": "internal/game/protocol/skill_commands.go",
+      "target": "internal/servercompat/game/protocol/skill_commands.go",
+      "source_sha256": "8c65c8ca79df6d6235be630c0e09b887c47b3a7a9e0b05fc16a61569c40802df",
+      "sha256": "8c65c8ca79df6d6235be630c0e09b887c47b3a7a9e0b05fc16a61569c40802df"
+    },
+    {
+      "source": "internal/game/protocol/skill_mutation.go",
+      "target": "internal/servercompat/game/protocol/skill_mutation.go",
+      "source_sha256": "59b74d339b4f20a6f2e1116c5e3ce54275b9aeda5493308ab4ed36953c45557e",
+      "sha256": "59b74d339b4f20a6f2e1116c5e3ce54275b9aeda5493308ab4ed36953c45557e"
+    },
+    {
+      "source": "internal/game/protocol/skills.go",
+      "target": "internal/servercompat/game/protocol/skills.go",
+      "source_sha256": "a84fb8e6d423521e5bee8951d8b1582edde7a35ae4e54e281b932a9e3f9f65d0",
+      "sha256": "a84fb8e6d423521e5bee8951d8b1582edde7a35ae4e54e281b932a9e3f9f65d0"
+    },
+    {
+      "source": "internal/game/protocol/sort_item.go",
+      "target": "internal/servercompat/game/protocol/sort_item.go",
+      "source_sha256": "8a481ce1a7388d555be5657ce2e83ae0cafa22377bd35fdd16808cbb7db9a761",
+      "sha256": "8a481ce1a7388d555be5657ce2e83ae0cafa22377bd35fdd16808cbb7db9a761"
+    },
+    {
+      "source": "internal/game/protocol/special_warp.go",
+      "target": "internal/servercompat/game/protocol/special_warp.go",
+      "source_sha256": "2e0817803d4c108b671fbf13837a55702009a9a491099d45f79ef3fdb349fb90",
+      "sha256": "2e0817803d4c108b671fbf13837a55702009a9a491099d45f79ef3fdb349fb90"
+    },
+    {
+      "source": "internal/game/protocol/stackable_action.go",
+      "target": "internal/servercompat/game/protocol/stackable_action.go",
+      "source_sha256": "9f02d72554d859400633caadcfca569d234bf652e72c2fdd451e2accaa3a5e69",
+      "sha256": "9f02d72554d859400633caadcfca569d234bf652e72c2fdd451e2accaa3a5e69"
+    },
+    {
+      "source": "internal/game/protocol/story_pause.go",
+      "target": "internal/servercompat/game/protocol/story_pause.go",
+      "source_sha256": "f5d0c497261556f6d45403f6cf00ebad3a729cc178a22d24a1e112d7fec1b072",
+      "sha256": "f5d0c497261556f6d45403f6cf00ebad3a729cc178a22d24a1e112d7fec1b072"
+    },
+    {
+      "source": "internal/game/protocol/synopsis.go",
+      "target": "internal/servercompat/game/protocol/synopsis.go",
+      "source_sha256": "48686790339785c9ff12fcded24d442de21e8511766902f8d7992cce1ecca7ff",
+      "sha256": "48686790339785c9ff12fcded24d442de21e8511766902f8d7992cce1ecca7ff"
+    },
+    {
+      "source": "internal/game/protocol/tutorial.go",
+      "target": "internal/servercompat/game/protocol/tutorial.go",
+      "source_sha256": "cbe224b9a866863a73379f76a9304a772350994e61a2c7a0b48160c90bb9bf0b",
+      "sha256": "cbe224b9a866863a73379f76a9304a772350994e61a2c7a0b48160c90bb9bf0b"
+    },
+    {
+      "source": "internal/game/protocol/unified_option.go",
+      "target": "internal/servercompat/game/protocol/unified_option.go",
+      "source_sha256": "a46536d13ba2304b5772c6829f3203cd97760afe4d12b468025067999ffe78d4",
+      "sha256": "a46536d13ba2304b5772c6829f3203cd97760afe4d12b468025067999ffe78d4"
+    },
+    {
+      "source": "internal/game/protocol/unseal.go",
+      "target": "internal/servercompat/game/protocol/unseal.go",
+      "source_sha256": "d2e1f74ada771fe8e9290c86bf17f8b90da04305c9fbfb0ce70781ee73364497",
+      "sha256": "d2e1f74ada771fe8e9290c86bf17f8b90da04305c9fbfb0ce70781ee73364497"
+    },
+    {
+      "source": "internal/game/protocol/use_stackable.go",
+      "target": "internal/servercompat/game/protocol/use_stackable.go",
+      "source_sha256": "3460f22a82f1796fcd4233dfbf14abb911f49b9acf319d17e6729c0da3217cc3",
+      "sha256": "3460f22a82f1796fcd4233dfbf14abb911f49b9acf319d17e6729c0da3217cc3"
+    },
+    {
+      "source": "internal/game/protocol/user_state.go",
+      "target": "internal/servercompat/game/protocol/user_state.go",
+      "source_sha256": "a604a2f598f020c64fba245abebba4f9a7a2a17d79c1fe0050a36a6704851b23",
+      "sha256": "a604a2f598f020c64fba245abebba4f9a7a2a17d79c1fe0050a36a6704851b23"
+    },
+    {
+      "source": "internal/game/protocol/vault.go",
+      "target": "internal/servercompat/game/protocol/vault.go",
+      "source_sha256": "acca390de64be7fb4d46d2b9b1311a3090d2d60fc0679b3771df6d34281579f3",
+      "sha256": "acca390de64be7fb4d46d2b9b1311a3090d2d60fc0679b3771df6d34281579f3"
+    },
+    {
+      "source": "internal/game/protocol/world.go",
+      "target": "internal/servercompat/game/protocol/world.go",
+      "source_sha256": "c35c8ed59ad3390786d9bbcbff2748a88545bb74d4aea7046392fb1e03555164",
+      "sha256": "c35c8ed59ad3390786d9bbcbff2748a88545bb74d4aea7046392fb1e03555164"
+    },
+    {
+      "source": "internal/game/protocol/templates/account-options-current.bin",
+      "target": "internal/servercompat/game/protocol/templates/account-options-current.bin",
+      "source_sha256": "16b1bc6e83badf5339202b24c78416fd5b67f146c59409f0fb4a3b927730fb2d",
+      "sha256": "16b1bc6e83badf5339202b24c78416fd5b67f146c59409f0fb4a3b927730fb2d"
+    },
+    {
+      "source": "internal/game/protocol/templates/unified-charac-options-current.bin",
+      "target": "internal/servercompat/game/protocol/templates/unified-charac-options-current.bin",
+      "source_sha256": "dd5ccdc7a84f66f799594edd1e8ceddfa957fdebc7d566e955d178038236f816",
+      "sha256": "dd5ccdc7a84f66f799594edd1e8ceddfa957fdebc7d566e955d178038236f816"
+    },
+    {
+      "source": "internal/storage/account_material_event.go",
+      "target": "internal/servercompat/storage/account_material_event.go",
+      "source_sha256": "631e1d2aab932e8e056fa3deeddf9008fcba26611c3542f1284c1c46b7d3d7db",
+      "sha256": "2a9afe40020ad308586c19a88bac08b7c85c675807e3b0d839b6df9eac308ce7",
+      "local_changes": " 同步启动器上游53db01e移除Redis；保留本地存档字段和事务语义。",
+      "source_state": "本次合并后的服务端源码；GM仍使用独立兼容实现。"
+    },
+    {
+      "source": "internal/storage/account_materials.go",
+      "target": "internal/servercompat/storage/account_materials.go",
+      "source_sha256": "e21a6988f231ec95f4be8705d18a63da74e2c320e5a0f4ce2e1392fded780e30",
+      "sha256": "dd5c9c100821b57948cdd4d6ce59581b3a804d70b803216ee3c92dfb819a7ac7",
+      "local_changes": " 同步启动器上游53db01e移除Redis；保留本地存档字段和事务语义。",
+      "source_state": "本次合并后的服务端源码；GM仍使用独立兼容实现。"
+    },
+    {
+      "source": "internal/storage/account_vault.go",
+      "target": "internal/servercompat/storage/account_vault.go",
+      "source_sha256": "049cd7bfd829fe70de955936518b2314525eb2bbba4a4a318aa81e8315e1a459",
+      "sha256": "b7aa2adf36bce068376803a0f900c573cecce5bcfb81490182f2ccf2c39efa02",
+      "local_changes": " 同步启动器上游53db01e移除Redis；保留本地存档字段和事务语义。",
+      "source_state": "本次合并后的服务端源码；GM仍使用独立兼容实现。"
+    },
+    {
+      "source": "internal/storage/admin_guard.go",
+      "target": "internal/servercompat/storage/admin_guard.go",
+      "source_sha256": "72ba4323159e274163ab318dec02a4548a9e1ae8164e716aa41ff77432bdd226",
+      "sha256": "72ba4323159e274163ab318dec02a4548a9e1ae8164e716aa41ff77432bdd226"
+    },
+    {
+      "source": "internal/storage/birth.go",
+      "target": "internal/servercompat/storage/birth.go",
+      "source_sha256": "8596a321918c81830148f5c71f7dfa1fd4defdcb478677475a10e61bc2d516e7",
+      "sha256": "8596a321918c81830148f5c71f7dfa1fd4defdcb478677475a10e61bc2d516e7"
+    },
+    {
+      "source": "internal/storage/cash_purchase.go",
+      "target": "internal/servercompat/storage/cash_purchase.go",
+      "source_sha256": "d90eab48e08666f06d28ba6102d2dd691bdaac85519c53c2b0eb5784b2f14cae",
+      "sha256": "715f0b13017c0287eae0ad473149340c9d3fdd2d46ec498bfe68dc822f334f1b",
+      "local_changes": " 同步启动器上游53db01e移除Redis；保留本地存档字段和事务语义。",
+      "source_state": "本次合并后的服务端源码；GM仍使用独立兼容实现。"
+    },
+    {
+      "source": "internal/storage/character_delete.go",
+      "target": "internal/servercompat/storage/character_delete.go",
+      "source_sha256": "dea55bee473e75d2fe1d27ebe1a1fad6ca09972d9bfa2bd8256a818693bda6e2",
+      "sha256": "94faf83fc60f0760da69197c3ce45afe4df7e9c235b3ca99a6a983cd3ab5b515",
+      "local_changes": " 同步启动器上游53db01e移除Redis；保留本地存档字段和事务语义。",
+      "source_state": "本次合并后的服务端源码；GM仍使用独立兼容实现。"
+    },
+    {
+      "source": "internal/storage/character_event.go",
+      "target": "internal/servercompat/storage/character_event.go",
+      "source_sha256": "07a7ba634b2cb26d7edf2ab0a47d49016aad9fac6af3a19dcda0c8448c22d890",
+      "sha256": "e6b5e755eb6dad76d9ceab33d60d305af68805b3aeb173b6930c4e3ff9161a3d",
+      "local_changes": " 同步启动器上游53db01e移除Redis；保留本地存档字段和事务语义。",
+      "source_state": "本次合并后的服务端源码；GM仍使用独立兼容实现。"
+    },
+    {
+      "source": "internal/storage/character_notice_store.go",
+      "target": "internal/servercompat/storage/character_notice_store.go",
+      "source_sha256": "7e268e9ce838b63516ee4ce82a25fe1879c4fdff0c0acbe24a58a0f391ffddb3",
+      "sha256": "7e268e9ce838b63516ee4ce82a25fe1879c4fdff0c0acbe24a58a0f391ffddb3"
+    },
+    {
+      "source": "internal/storage/fatigue.go",
+      "target": "internal/servercompat/storage/fatigue.go",
+      "source_sha256": "b011e2b4ac2829adb937a2ddbdb84918b53e8094e39945cd7a5d072b5096ed67",
+      "sha256": "b011e2b4ac2829adb937a2ddbdb84918b53e8094e39945cd7a5d072b5096ed67"
+    },
+    {
+      "source": "internal/storage/fatigue_recovery.go",
+      "target": "internal/servercompat/storage/fatigue_recovery.go",
+      "source_sha256": "5f092de2b23329391e5b8d34779156ecd3cefc8c14979105770888fad6da8f5f",
+      "sha256": "eebcd51b7936814960175b6560c2545e2dc4b36e32f8a93adf018e125bc618d5",
+      "local_changes": " 同步启动器上游53db01e移除Redis；保留本地存档字段和事务语义。",
+      "source_state": "本次合并后的服务端源码；GM仍使用独立兼容实现。"
+    },
+    {
+      "source": "internal/storage/grant.go",
+      "target": "internal/servercompat/storage/grant.go",
+      "source_sha256": "07daf2a13c604abd66554d96136489de1d0a6f90443107a140d1cc11d1f19e14",
+      "sha256": "8d52aa8d6d09411d97398369b2f5b1980695bf64f33408b6b4b71d9bef419265",
+      "local_changes": " 同步启动器上游53db01e移除Redis；保留本地存档字段和事务语义。",
+      "source_state": "本次合并后的服务端源码；GM仍使用独立兼容实现。"
+    },
+    {
+      "source": "internal/storage/mailbox.go",
+      "target": "internal/servercompat/storage/mailbox.go",
+      "source_sha256": "4f0a961fb88d67da439fe9d545e0f34d1ba8b6d2a89c5d04e7dc15df07d21a4c",
+      "sha256": "8560cc79202dd7fced7b62ccfdc021b64ca63ad173bc1778d8a8a12e50b93f80",
+      "local_changes": " 同步启动器上游53db01e移除Redis；保留本地存档字段和事务语义。",
+      "source_state": "本次合并后的服务端源码；GM仍使用独立兼容实现。"
+    },
+    {
+      "source": "internal/storage/odyssey_graduation.go",
+      "target": "internal/servercompat/storage/odyssey_graduation.go",
+      "source_sha256": "61ca95b4fcfd27faed7cafe28e5aa783bc2b94b2c5e0f1bc0541569d67920b4d",
+      "sha256": "1b2a5069ff5dd053d622a10a8547a5345144aa4dcaf8fe2059fd1d926810c611",
+      "local_changes": " 同步启动器上游53db01e移除Redis；保留本地存档字段和事务语义。",
+      "source_state": "本次合并后的服务端源码；GM仍使用独立兼容实现。"
+    },
+    {
+      "source": "internal/storage/premium.go",
+      "target": "internal/servercompat/storage/premium.go",
+      "source_sha256": "6862e763e354a187ce338575d9afcede42eed5ac248fbebd5fbea4a19138a29c",
+      "sha256": "6862e763e354a187ce338575d9afcede42eed5ac248fbebd5fbea4a19138a29c"
+    },
+    {
+      "source": "internal/storage/quest.go",
+      "target": "internal/servercompat/storage/quest.go",
+      "source_sha256": "e3970aa71c43d10f821b1d1d842a05238177e9c5dfa1252be51291436afe04b8",
+      "sha256": "e3970aa71c43d10f821b1d1d842a05238177e9c5dfa1252be51291436afe04b8"
+    },
+    {
+      "source": "internal/storage/quest_objective.go",
+      "target": "internal/servercompat/storage/quest_objective.go",
+      "source_sha256": "1d058eb90ff5cf44781e84247d3a03d0dbaa30f4b22c10efe6f02ae7950ccee7",
+      "sha256": "1d058eb90ff5cf44781e84247d3a03d0dbaa30f4b22c10efe6f02ae7950ccee7"
+    },
+    {
+      "source": "internal/storage/quest_read.go",
+      "target": "internal/servercompat/storage/quest_read.go",
+      "source_sha256": "3665b5a9855549c3968387bc2ef568e3ed1e11485fbcd9fdcf974ecd3c500303",
+      "sha256": "3665b5a9855549c3968387bc2ef568e3ed1e11485fbcd9fdcf974ecd3c500303"
+    },
+    {
+      "source": "internal/storage/quest_reward.go",
+      "target": "internal/servercompat/storage/quest_reward.go",
+      "source_sha256": "a4610af7900fb4386c390c6f5f20666b8352aaaf0b0a98e76109e9400c4005ae",
+      "sha256": "080aad0ba293b52740fc63150152b24369dc1b2a94e307f4a0bee3f0a2c3d185",
+      "local_changes": " 同步启动器上游53db01e移除Redis；保留本地存档字段和事务语义。",
+      "source_state": "本次合并后的服务端源码；GM仍使用独立兼容实现。"
+    },
+    {
+      "source": "internal/storage/skill_lock.go",
+      "target": "internal/servercompat/storage/skill_lock.go",
+      "source_sha256": "9c9bddc6a12b2e4132a5ef9a29ff81c5e523ac06fb28f28cf7be019a847df4ce",
+      "sha256": "9c9bddc6a12b2e4132a5ef9a29ff81c5e523ac06fb28f28cf7be019a847df4ce"
+    },
+    {
+      "source": "internal/storage/store.go",
+      "target": "internal/servercompat/storage/store.go",
+      "source_sha256": "d77f4fa5ab9b87bfaeedc4006a0a22a67014005586dcc6b6c5d30561cb8f4c00",
+      "sha256": "9e0d420e9d78bb15cd04cbeab255bdd11422317aedb040d97f6339b138de9760",
+      "local_changes": " 同步启动器上游53db01e移除Redis；保留本地存档字段和事务语义。",
+      "source_state": "本次合并后的服务端源码；GM仍使用独立兼容实现。"
+    },
+    {
+      "source": "internal/storage/story_digest.go",
+      "target": "internal/servercompat/storage/story_digest.go",
+      "source_sha256": "6451a77e0672c28ae71432d89fd851d1ff6d27cc1a8e9754e7b69a785703ad0b",
+      "sha256": "25dea7c5a20b7be6adb24a500f53da7602f3b087a7f900b10dfa4d8d0b726df2",
+      "local_changes": " 同步启动器上游53db01e移除Redis；保留本地存档字段和事务语义。",
+      "source_state": "本次合并后的服务端源码；GM仍使用独立兼容实现。"
+    },
+    {
+      "source": "internal/storage/tutorial.go",
+      "target": "internal/servercompat/storage/tutorial.go",
+      "source_sha256": "16adbd761a4f04b03c7e3f446693f0ae2e1a3545a4ce6622a41a475290d844b3",
+      "sha256": "16adbd761a4f04b03c7e3f446693f0ae2e1a3545a4ce6622a41a475290d844b3"
+    },
+    {
+      "source": "internal/storage/unified_option.go",
+      "target": "internal/servercompat/storage/unified_option.go",
+      "source_sha256": "98f8b5cf33090751291f469878f987ced88d6e90b4f68db192034410f4adafb2",
+      "sha256": "98f8b5cf33090751291f469878f987ced88d6e90b4f68db192034410f4adafb2"
+    },
+    {
+      "source": "internal/storage/vault.go",
+      "target": "internal/servercompat/storage/vault.go",
+      "source_sha256": "074e2e919d9106ba97b223cc55ee356b0c3dd4688173ebe19ea4ba937104327f",
+      "sha256": "2daa23ad91758cbbff3f51e23c0905b6c380f667a5fffd1758686c7dee9660cf",
+      "local_changes": " 同步启动器上游53db01e移除Redis；保留本地存档字段和事务语义。",
+      "source_state": "本次合并后的服务端源码；GM仍使用独立兼容实现。"
+    },
+    {
+      "source": "internal/storage/vault_transfer.go",
+      "target": "internal/servercompat/storage/vault_transfer.go",
+      "source_sha256": "ec1d46a40e3eb4eb4a4e66829ce4b25dff51e5d97143d893b319f4ab718ebf3d",
+      "sha256": "ec1d46a40e3eb4eb4a4e66829ce4b25dff51e5d97143d893b319f4ab718ebf3d",
+      "local_changes": " 同步启动器上游53db01e移除Redis；保留本地存档字段和事务语义。",
+      "source_state": "本次合并后的服务端源码；GM仍使用独立兼容实现。"
+    },
+    {
+      "source": "internal/storage/world.go",
+      "target": "internal/servercompat/storage/world.go",
+      "source_sha256": "ebc924b070c55050550ce4b00388bc5db32233249d1ce8bbdc8961948918b201",
+      "sha256": "3872179331bc081cb8ffe7d825e64497087f0a0f9f673e76723e4aaff33b5aee",
+      "local_changes": " 同步启动器上游53db01e移除Redis；保留本地存档字段和事务语义。",
+      "source_state": "本次合并后的服务端源码；GM仍使用独立兼容实现。"
+    },
+    {
+      "source": "internal/inventory/account_materials.go",
+      "target": "internal/servercompat/inventory/account_materials.go",
+      "source_sha256": "8bceac6a329fa3fded9d2b016c65def1c3f596a2f045b767522d94ec6a51a96d",
+      "sha256": "1125d8360632b004add3b913c08b490433ab0b48d96ede41cdfa03a2cb91f34b",
+      "local_changes": "同步服务端 793170a 的两种新灵魂容器及旧槽位迁移，GM 通过完整清单枚举 19 种材料。"
+    },
+    {
+      "source": "internal/inventory/account_vault.go",
+      "target": "internal/servercompat/inventory/account_vault.go",
+      "source_sha256": "a8d573e58a176a37331c6fd6a81cf922bb35bc8d462a1772a9649e1e098df401",
+      "sha256": "b0e168d53965a429e8f5426282f490bf7d3275ee2829e99c4d57e9cd1f8e9370"
+    },
+    {
+      "source": "internal/inventory/account_vault_move.go",
+      "target": "internal/servercompat/inventory/account_vault_move.go",
+      "source_sha256": "99c38964360d377f28df24b5ea7e2b8c85f36be467a2dad6e015fd963a4ccf4f",
+      "sha256": "02b24482f98c92d689380a1645f835db1406cc15e30eeacb1f876a4ed9b46942"
+    },
+    {
+      "source": "internal/inventory/avatar_option.go",
+      "target": "internal/servercompat/inventory/avatar_option.go",
+      "source_sha256": "e293c805bd769edfcc0c3f9db2539131beaab54a5d4b4abe32ef74b10d0c3fac",
+      "sha256": "39fe0d017e6d708acb46f7fbc88b7cc2e87c977a1e7c13820924e86c3f27180c",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/inventory/awards.go",
+      "target": "internal/servercompat/inventory/awards.go",
+      "source_sha256": "f93eb20e072465fca8746a8c910469cbeb78a15af82c99ec69584fd6f92c97f6",
+      "sha256": "4a4a4bcade018bafca95925f56e0932af073613c3647528595d9221a882daea8",
+      "local_changes": "GM 发放及背包、邮件、金库显示兼容堆叠物相对期限；新发放保存绝对到期时间，保留已有期限。 同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/inventory/bag.go",
+      "target": "internal/servercompat/inventory/bag.go",
+      "source_sha256": "01be8e16e2bb7f6be0f5310c034d316b12ccc61359d1a34cd984ecf627a6c9d6",
+      "sha256": "0a202bc46e8d16c29e359e4bfa59b369c22b5d5bd1c611ad747bea25920732e8",
+      "local_changes": "GM 发放及背包、邮件、金库显示兼容堆叠物相对期限；新发放保存绝对到期时间，保留已有期限。 同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。 同步上游7a7736e：直读模式使用当前 PVF 的来源身份，保留旧目录调用契约。"
+    },
+    {
+      "source": "internal/inventory/bag_diff.go",
+      "target": "internal/servercompat/inventory/bag_diff.go",
+      "source_sha256": "8abc80d032f1a193fbb97896589b2cc69c15547def344a50a09b2530240c78b6",
+      "sha256": "1a6d66521b34751808dd4c3da5dea63f140939f9d06b83299c4159c580e81680",
+      "local_changes": "GM 发放及背包、邮件、金库显示兼容堆叠物相对期限；新发放保存绝对到期时间，保留已有期限。 同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/inventory/clear_cube.go",
+      "target": "internal/servercompat/inventory/clear_cube.go",
+      "source_sha256": "db3771e4475a98ef09882a76145b1b906ea97a9c9e910ab4cec1b2f7cb5f8dfc",
+      "sha256": "cbedddfb5081425512403ef2cbe2e3f41b2f61f11efc8c3db1870d86ff3ec20d",
+      "local_changes": "同步服务端 next146：无色小晶块源身份改为运行时 SetClearCubeSource，脚本内容哈希继续钉死。"
+    },
+    {
+      "source": "internal/inventory/consume.go",
+      "target": "internal/servercompat/inventory/consume.go",
+      "source_sha256": "b86bd904c3882123e4bbd17aa2f3e9f2f1fa7fc98c5084d01453a28437cf07c2",
+      "sha256": "e5c0e860ae2e8aaa020322497a8b182d20e629dd84ae8dda71b2b3653d8c619c"
+    },
+    {
+      "source": "internal/inventory/creature_list.go",
+      "target": "internal/servercompat/inventory/creature_list.go",
+      "source_sha256": "7df8522addcd63ec84db168b949dd302ee401f05b837426e606667525d98d11d",
+      "sha256": "9bef93908c9addcaa3aef07a8e70d1924b0167356794982778b1b816a92cc856"
+    },
+    {
+      "source": "internal/inventory/disjoint.go",
+      "target": "internal/servercompat/inventory/disjoint.go",
+      "source_sha256": "c67c5ae58d3df3f83a82e0a0147b807a3d9755bc73fa732463c11e1315fe33ca",
+      "sha256": "21542adf7bd56d910db957490c7e90aecd6e825c57bf75510b9af6a765f80342"
+    },
+    {
+      "source": "internal/inventory/disjoint_calculator.go",
+      "target": "internal/servercompat/inventory/disjoint_calculator.go",
+      "source_sha256": "f0e57fef00dbe0e217d52504b95916ac850197cc76b00bf2952712942d9a9bb6",
+      "sha256": "74e135caea65e22017b31f5aefdf426fb5b2dbbc45e04f27e2718b96f32e8aac"
+    },
+    {
+      "source": "internal/inventory/disjoint_odyssey_coins.go",
+      "target": "internal/servercompat/inventory/disjoint_odyssey_coins.go",
+      "source_sha256": "3255ca51bba3b3259416eb653d3800ad40839b1e720de1a9b3179ce1ab9836f1",
+      "sha256": "3255ca51bba3b3259416eb653d3800ad40839b1e720de1a9b3179ce1ab9836f1"
+    },
+    {
+      "source": "internal/inventory/equipment.go",
+      "target": "internal/servercompat/inventory/equipment.go",
+      "source_sha256": "634c2b4091082851c76e48d08aaa59037cea887313c3de031ee06456971dc8d8",
+      "sha256": "1698ee56574ead6e50be051ff8b783b7334c4f26b83da585afe6fe0950f772c5"
+    },
+    {
+      "source": "internal/inventory/equipment_family.go",
+      "target": "internal/servercompat/inventory/equipment_family.go",
+      "source_sha256": "102f9ada3f8888fcc394e88751ee32dc0280032493fd47596b74e41a68584dd4",
+      "sha256": "102f9ada3f8888fcc394e88751ee32dc0280032493fd47596b74e41a68584dd4",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/inventory/equipment_full.go",
+      "target": "internal/servercompat/inventory/equipment_full.go",
+      "source_sha256": "a9b17889165126b0c02b3a83fc4b00487a965bddb829f8705054474740d86c46",
+      "sha256": "635d6c30c123b147c669ddf428575685a5b5e0652fc3a74e8e5e16edc54f5cea",
+      "local_changes": "追加共享 PVF 按需读取，保留既有字段、存档格式和有界缓存。",
+      "source_state": "当前服务端工作区的 PVF 直读实现，源文件校验值如上"
+    },
+    {
+      "source": "internal/inventory/equipment_record.go",
+      "target": "internal/servercompat/inventory/equipment_record.go",
+      "source_sha256": "3d988d0111920941da2858d247a832e62b72b34db0fcbcf04e539e30300291ca",
+      "sha256": "817fa9a119a06ed8ce444021675d31e4d009ba9c131c1fe65a694193779ff8ed"
+    },
+    {
+      "source": "internal/inventory/expand_slots.go",
+      "target": "internal/servercompat/inventory/expand_slots.go",
+      "source_sha256": "5594ba0f1440f460020f6efb6f08bce6db685da5668b188697ada5cf09ec8037",
+      "sha256": "5594ba0f1440f460020f6efb6f08bce6db685da5668b188697ada5cf09ec8037"
+    },
+    {
+      "source": "internal/inventory/mailbox.go",
+      "target": "internal/servercompat/inventory/mailbox.go",
+      "source_sha256": "5477ea17178e63f7950f9b58690035d9b0aa910a0df3639ba18db1efe191b11d",
+      "sha256": "eb6b32cc57993b3de95fba45682688e4abffa9b49427acbc16748c8550754944",
+      "local_changes": "GM 发放及背包、邮件、金库显示兼容堆叠物相对期限；新发放保存绝对到期时间，保留已有期限。 同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/inventory/quickslot.go",
+      "target": "internal/servercompat/inventory/quickslot.go",
+      "source_sha256": "14d68695caa6e7fa10f71ff77702d5041a947d849439af82fedae7c32532da7d",
+      "sha256": "14d68695caa6e7fa10f71ff77702d5041a947d849439af82fedae7c32532da7d"
+    },
+    {
+      "source": "internal/inventory/randomoption.go",
+      "target": "internal/servercompat/inventory/randomoption.go",
+      "source_sha256": "6f4d4e12a3c020783c0aa1e700880ef623b39665e06c1b955834b811aedc65ac",
+      "sha256": "70fb3bbc727a29d1c1a599238772f00b619aeb2044f10c21a4036ba4a09bc57a"
+    },
+    {
+      "source": "internal/inventory/shop.go",
+      "target": "internal/servercompat/inventory/shop.go",
+      "source_sha256": "da3778d534a3634fd114dad0d36f07f34b455bb0362138cec5c7bb7b3bdc2ca6",
+      "sha256": "da3778d534a3634fd114dad0d36f07f34b455bb0362138cec5c7bb7b3bdc2ca6"
+    },
+    {
+      "source": "internal/inventory/sort.go",
+      "target": "internal/servercompat/inventory/sort.go",
+      "source_sha256": "7850986e34589ed1b820597c148fe2a01f1d2222a2f12d869fe9ddc77eb90eeb",
+      "sha256": "863a161926159ed2c7788b3b6d1cc68924d1b87899406ca778156871ec6cec17"
+    },
+    {
+      "source": "internal/inventory/stack_request.go",
+      "target": "internal/servercompat/inventory/stack_request.go",
+      "source_sha256": "347bacad8c59f8954244b24ca378cd62ecf9772de3b19df75dd686b6dbff3d5c",
+      "sha256": "3876626493565e3a57e3ae1f32a915f25a1be5785abd6d1c0cd5024b59377012"
+    },
+    {
+      "source": "internal/inventory/unseal.go",
+      "target": "internal/servercompat/inventory/unseal.go",
+      "source_sha256": "a4e196e09d81efb4f1e32bd7aa2523e57ad8db4c723603df4b5c90871a69deb0",
+      "sha256": "b2db80b22902c2a8646c767ef2ca71b7fef70a008900cc8c1c3867eff6fe87ac"
+    },
+    {
+      "source": "internal/inventory/vault.go",
+      "target": "internal/servercompat/inventory/vault.go",
+      "source_sha256": "8c48c2580bb79c9963a6dac0386ca3e6f0ae635aad6bbf7fcf041bf47439fdf9",
+      "sha256": "1054855778bf3baa43064d687e6eb99125c8dc94c94288ed7edc17c66ce49670",
+      "local_changes": "GM 发放及背包、邮件、金库显示兼容堆叠物相对期限；新发放保存绝对到期时间，保留已有期限。 同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/inventory/vault_combined.go",
+      "target": "internal/servercompat/inventory/vault_combined.go",
+      "source_sha256": "e4b220107f6ae00d5d65b496eb42fd2698fb48f732d236fd2ed5c0b52986a48c",
+      "sha256": "cf02be2670d7562d66c7d6c2692d01ecaa1694019dba4794b85f35889019849a",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/inventory/vault_transfer.go",
+      "target": "internal/servercompat/inventory/vault_transfer.go",
+      "source_sha256": "e33def5cf3648039780355fe016fec6aa42b3d3e70252cba9fc5344420eec5e2",
+      "sha256": "32af77fdecb785e343197c4c26745bb1c9c279525b5836a900207f894e768434",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/inventory/wear.go",
+      "target": "internal/servercompat/inventory/wear.go",
+      "source_sha256": "83b5f87e7c8a465ff1f9be2b9fb89e42e5a31ae8a80658a8fc5770435b0e2625",
+      "sha256": "8e0a2cf51e8ecfc8f6d99b1ad7f54bd3dfab2069396e7c780b03e067d95a0066",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/inventory/wearable.go",
+      "target": "internal/servercompat/inventory/wearable.go",
+      "source_sha256": "69bb475154f776bfd9692d0951563b4489595641de9c81c763f26d5d0b25aeef",
+      "sha256": "26c8ff9a98f77c4f12cfc830be49a83c5f4c6ae6843105d6e648d5d6d6895e33"
+    },
+    {
+      "source": "internal/admin/grant.go",
+      "target": "internal/servercompat/admin/grant.go",
+      "source_sha256": "12d39020264b879267cba3926b897d7cbfedfdf904a26401ebefd75a81b9c72e",
+      "sha256": "fd004d07d5f0d44eb8592729c8a59a9f54654f8908936885a2da9b2ffda0c236",
+      "local_changes": "GM 直接发放账号晶体及灵魂时共用审计事务写入晶体仓库，保留幂等、数量溢出校验及普通物品和邮件路径。"
+    },
+    {
+      "source": "internal/dungeon/completion.go",
+      "target": "internal/servercompat/dungeon/completion.go",
+      "source_sha256": "651eed99c64b2fd7db88bd6e6cb68099c0d64e2c9f758c86591487c56678a490",
+      "sha256": "e9bf934dbbc285e643cf92e08b204c1d586ce4870de9a7003b52c40e18db3a45"
+    },
+    {
+      "source": "internal/dungeon/elvenmere.go",
+      "target": "internal/servercompat/dungeon/elvenmere.go",
+      "source_sha256": "27f66e63e5ce14ce83784d641c02e3f8a4e2e9ed04035f4f77923166ec7afb48",
+      "sha256": "27f66e63e5ce14ce83784d641c02e3f8a4e2e9ed04035f4f77923166ec7afb48"
+    },
+    {
+      "source": "internal/dungeon/scene_transition.go",
+      "target": "internal/servercompat/dungeon/scene_transition.go",
+      "source_sha256": "f801e4e68474cf73c75decc222d45699aeb5482c4ff43be74fa41616fdaeaf46",
+      "sha256": "ff58e094bd50522c906f1487a0870bdafbf284bc09d921ed400947a7440a04a1"
+    },
+    {
+      "source": "internal/dungeon/script_warp.go",
+      "target": "internal/servercompat/dungeon/script_warp.go",
+      "source_sha256": "ded7c4f5d4b163bc0b17aa04cfd53311a5c2454053df22a182e7976b3e8568a7",
+      "sha256": "4f9dc19f6bd308125282e99827d76164f34694dcbaa848603c0931a563cc90c0"
+    },
+    {
+      "source": "internal/dungeon/session.go",
+      "target": "internal/servercompat/dungeon/session.go",
+      "source_sha256": "9762271bc7de9fbee8a9860ba2e28bdb4066a2174ef7c0cf28625242c6f67a4b",
+      "sha256": "95db5d6320a23e34ade8c4273f7035d4ded46647498bc5d6eff9174b85c8c524"
+    },
+    {
+      "source": "internal/dungeon/tutorial.go",
+      "target": "internal/servercompat/dungeon/tutorial.go",
+      "source_sha256": "b2d142187fd76a50d07284457a1bd37af2dbce3216d19e8577778369b969e09a",
+      "sha256": "13f75c662795efda5a2a898b666275a304201ec9a65770b44fce7c2c43b4cf3a"
+    },
+    {
+      "source": "internal/dungeon/script_warp_routes.json",
+      "target": "internal/servercompat/dungeon/script_warp_routes.json",
+      "source_sha256": "a405a46a3ff22517934f2618af79246e358a0a3e67ee9fc0048cfcb5a5425e9d",
+      "sha256": "a405a46a3ff22517934f2618af79246e358a0a3e67ee9fc0048cfcb5a5425e9d"
+    },
+    {
+      "source": "internal/progression/clear.go",
+      "target": "internal/servercompat/progression/clear.go",
+      "source_sha256": "fe08cbda9c251904f5d247c552bb16d20a6cb0fbbf4b40c7e8715cd6602fb237",
+      "sha256": "35a1185ea585812bd365abf3613f51b1eabc5e4fdbcbfeeb74ee280d18c76671"
+    },
+    {
+      "source": "internal/progression/experience.go",
+      "target": "internal/servercompat/progression/experience.go",
+      "source_sha256": "2eda927606a4eb51b1f40ff7401016975b94b57265e1dbeab668c2d778cdedc0",
+      "sha256": "04e215b534428e5f48b1e77b78561217d68a112a757a1c70b73d52c720eb775b"
+    },
+    {
+      "source": "internal/progression/quest.go",
+      "target": "internal/servercompat/progression/quest.go",
+      "source_sha256": "56e39e99d358fe5cb411719ae854416e38e12ccfab4abe240b1642100de72da2",
+      "sha256": "77d3f8abe155087a0b6e40889f44fec067393093452173a7e39310efa83059de"
+    },
+    {
+      "source": "internal/progression/quest_reward.go",
+      "target": "internal/servercompat/progression/quest_reward.go",
+      "source_sha256": "cb76a348fbdbd2b65668a925a2c6fef5de92c4e83fe0e86b8d3868c40dace571",
+      "sha256": "e63b0c50ddd9625477cd4bcde9b7558d71be68a564567866dd609d0799e60caf"
+    },
+    {
+      "source": "internal/character/advancement.go",
+      "target": "internal/servercompat/character/advancement.go",
+      "source_sha256": "196aaf7b8a8888451a66be4b15d99776d26c6e9c1f32e5d6fafd7782c825ae92",
+      "sha256": "e8d4294a4ff668b5b891c51b92e78b205ae187eb650e22eb98f58f587ee3e1dc",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/character/appearance.go",
+      "target": "internal/servercompat/character/appearance.go",
+      "source_sha256": "6c6916421e7799754c7c37b8875af351fd3199cb26ec1a324c4bac5e696d8b0e",
+      "sha256": "5cf82f0af0038e869a87077ecd3089e86a6c33ab7fcdfa3b4b75072f0821ebb2"
+    },
+    {
+      "source": "internal/character/automatic_skills.go",
+      "target": "internal/servercompat/character/automatic_skills.go",
+      "source_sha256": "28b9d3761855994b969a2cbaaa4e6bfce609fcb6bad16e58ce35148ff80cc517",
+      "sha256": "8f92fcb73e581355ed64400873a9ba6f164c5489c63dddb31e4bc9dba362cf28",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/character/awakening.go",
+      "target": "internal/servercompat/character/awakening.go",
+      "source_sha256": "34ad007cea99dbdba297bb859d2761187a831b4623f501de3c0f030194932075",
+      "sha256": "12cd870d48b33a893ec36efa57a014f9299e5f78cd77fc4d69a7328d4e2570b4",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/character/clear.go",
+      "target": "internal/servercompat/character/clear.go",
+      "source_sha256": "9f4a60768559aea475831b45c5b6080112ff7dc9f5f988b8ce895ca479634f7a",
+      "sha256": "2b441d0ba04fa5e86a2788cb2c4c0bc48ed1f6624b0f0b13fb0f0e48e4ad0f47",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/character/creation_equipment.go",
+      "target": "internal/servercompat/character/creation_equipment.go",
+      "source_sha256": "26e68576bb8ab91a032e33114989fe8dc723db8c1f569a61a9ef0983350c6c87",
+      "sha256": "298e086a8f72a5b04962aadcd4672eb0a3d7e56d4b1871281696e3220f07b1a6"
+    },
+    {
+      "source": "internal/character/detail.go",
+      "target": "internal/servercompat/character/detail.go",
+      "source_sha256": "52c1fd778cce436d72fb4ed771c1d2f34899149c2a40564e39938f42dd0b0e54",
+      "sha256": "34c3e8cdb74147a133ba5535c72bc5f7300410f1b499a208d5887d7e537a97a0"
+    },
+    {
+      "source": "internal/character/fatigue.go",
+      "target": "internal/servercompat/character/fatigue.go",
+      "source_sha256": "aea003b44a833403be294af560be87970f7431af46687e43b92adf153b149a17",
+      "sha256": "9374e77a83cb4f4e0f31feaf8c0b13dfdc8941279af13dc1874204453c234295"
+    },
+    {
+      "source": "internal/character/fatigue_recovery.go",
+      "target": "internal/servercompat/character/fatigue_recovery.go",
+      "source_sha256": "399abed305d4fa9ec46a7bda9c4e6c7fc63d671908a51862216f84e98c7c0b90",
+      "sha256": "fca18577e667de32ac7186bd124eef7e7be8840a97fdfc63450990be3526fabf",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/character/learning.go",
+      "target": "internal/servercompat/character/learning.go",
+      "source_sha256": "0d2e8f2a9f9b86ad6da2fe0ab161cf48ba4c860fea56b04d1fc5b29de9591886",
+      "sha256": "d4f285c16e34182783ecdbd5d8aa86ebb89429cdae6260714adff0641608bd68",
+      "local_changes": "同步上游a744e8f存档身份接线。"
+    },
+    {
+      "source": "internal/character/learning_catalog.go",
+      "target": "internal/servercompat/character/learning_catalog.go",
+      "source_sha256": "f4156933a586bf2d3e68c70174e8cfaf31fa75847854221745b69b06342ed638",
+      "sha256": "801a8d63d5c6e1fe9fda67bd53da3bb6f4d68427bc468e408b36d6fefb461830"
+    },
+    {
+      "source": "internal/character/odyssey.go",
+      "target": "internal/servercompat/character/odyssey.go",
+      "source_sha256": "5e94f00afe5c130d39b0ac9343b329099e48b0f911ab6d2b011a06d1fa130dd4",
+      "sha256": "f8bd20481e753880da8780cca92c7181efbb21cf1c0a8d395c03d08559c8905e",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/character/odyssey_chapter.go",
+      "target": "internal/servercompat/character/odyssey_chapter.go",
+      "source_sha256": "b1dbf6ec8c6779cedf7115129f24dbc912f77b2d40136735fa27a1b867f47e5f",
+      "sha256": "0ed8b8ee4b59cced31265dd8eae4224b84d17498efd86b0f1aecbf76fc172a8f",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/character/odyssey_gifts.go",
+      "target": "internal/servercompat/character/odyssey_gifts.go",
+      "source_sha256": "de5119dc76a149b067f1dd90d186812091e50679b48bd0ca059a6114397c5ca4",
+      "sha256": "28d842863c0d07b8c4d102b72d8c6db5070be10480bef0f104a31e6c21352488",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/character/odyssey_graduate.go",
+      "target": "internal/servercompat/character/odyssey_graduate.go",
+      "source_sha256": "26e87b9297535101d787916fc597594b39d7d3ad477b62ec0539e04cde36591b",
+      "sha256": "17e299631dbc7ddf764ba75a7aa49b0bcbdef1fbbe29ac7fe02e615ca470ac2b",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/character/odyssey_progress.go",
+      "target": "internal/servercompat/character/odyssey_progress.go",
+      "source_sha256": "ffacfb4965469d98b077d59a0dfa4756c805c72e3ee4bd2c7f1fb312c86fc923",
+      "sha256": "6401351a9186773851c6642b4530f942bea893794b02adafaf8ee047ce99dcbb",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/character/odyssey_teleport.go",
+      "target": "internal/servercompat/character/odyssey_teleport.go",
+      "source_sha256": "d9e289adff629e099246e331a0d0530b10a792d45b549de32ff0de23eadb5305",
+      "sha256": "6a4811e6ba59b0b2cfe1b7d97cb1d114aa80519f3a71df0abfc911e37642ffa7",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/character/progression.go",
+      "target": "internal/servercompat/character/progression.go",
+      "source_sha256": "d95ed42d8fbb377872be5faa345f78ae3d2d970ae0b132bae3733b4aee928910",
+      "sha256": "de7ea6436e80e14c32080574dabfa314579981ab005c1c583a7425cd826ed160",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/character/progression_state.go",
+      "target": "internal/servercompat/character/progression_state.go",
+      "source_sha256": "37ba5502a106e14bcfadc2a80d39971abb7f2a4907feb701b02f80c6a99ca1f2",
+      "sha256": "6b7e4fa28665bbd90e37cb5355533439ec9d7e66b07e4bf9846b74e0586fc852",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/character/repair_creation.go",
+      "target": "internal/servercompat/character/repair_creation.go",
+      "source_sha256": "5998743bbe6f71eb8a97bb8359312bd46446c92290e61e8f72870ccc9ea77221",
+      "sha256": "3cf9da57e1262b10fa6eaa2a0b1832cef5e6a601e6a3add3f312ac419cd3ffa9",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/character/service.go",
+      "target": "internal/servercompat/character/service.go",
+      "source_sha256": "0a92214bbe5ee6a73195fb6f3558b1f13a05452b57bf3e5d8a497525985ce231",
+      "sha256": "b5f9ad8556d2a87940a889977c3fdacb1ef2ff54c3fe54713014557386fe7ce2",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/character/skill_commands.go",
+      "target": "internal/servercompat/character/skill_commands.go",
+      "source_sha256": "6eebb91dd744dec21ebd54049f394a641c0ef6fe6370858ca7089d0a9091c07c",
+      "sha256": "822d2cf5d89fd43deeaddca79a63f99f4c5b9a29f56bd7fadb25cab22e75d3e5"
+    },
+    {
+      "source": "internal/character/skill_reset.go",
+      "target": "internal/servercompat/character/skill_reset.go",
+      "source_sha256": "d913f3b43be4bb5463009de6a1314ffeacfbcfa85ee378ceba4d91c98b652a67",
+      "sha256": "6ce63297d426655463c5ea78ac24ca89f660577cc2b9405945163ca47eb53bc5"
+    },
+    {
+      "source": "internal/character/skill_variation.go",
+      "target": "internal/servercompat/character/skill_variation.go",
+      "source_sha256": "7fb4bdc5f712598d2defb616e118b4f9c38b13967880ca3d851c9c2fbe8ca50b",
+      "sha256": "93b0d09d3fabf88461f34f6913a36d871fa9732b5cb7481f073adf4d1bebc980"
+    },
+    {
+      "source": "internal/character/swordmaster_pilot.go",
+      "target": "internal/servercompat/character/swordmaster_pilot.go",
+      "source_sha256": "a7bf27a4a80ca7e53b686dfe4a7e3f8984c27b5d8d7ce4dafe3034f2ba0fe45a",
+      "sha256": "df5cacf63e197bec1b67b27ad7a4053e7ea8fe59cc37f5b4b50691347ec079cc",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/character/unified_option.go",
+      "target": "internal/servercompat/character/unified_option.go",
+      "source_sha256": "7a2f2cc48d6ec64ffd6947d97560c5e4bbc11c12f60507a99dfe2bd356e14746",
+      "sha256": "7de808c13a2140aff8aedefae303d1871759176263cd887dcceab630b99d9581"
+    },
+    {
+      "source": "internal/character/odyssey_journal_routes.json",
+      "target": "internal/servercompat/character/odyssey_journal_routes.json",
+      "source_sha256": "2fdc82355b9092cd1e33b3cf77cded9fd4cf3fd7367e9ac2f9a4d7fc5896463c",
+      "sha256": "2fdc82355b9092cd1e33b3cf77cded9fd4cf3fd7367e9ac2f9a4d7fc5896463c"
+    },
+    {
+      "source": "internal/quest/available.go",
+      "target": "internal/servercompat/quest/available.go",
+      "source_sha256": "5031f7e88e9e1f5d62e85b6401243e5cb809ff22cd6123a70423cd3f477d17fd",
+      "sha256": "358deef4c2f92d2dfff75d9c9b05dc0c82a42419da71a0957b39edb2bbdc45bb",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/quest/finish.go",
+      "target": "internal/servercompat/quest/finish.go",
+      "source_sha256": "522bce2785bbb9f9edd66c738c4d9bd49abb1c4c2c248e84f50784b56e3ee43b",
+      "sha256": "5f4676a084e2f3137f88e4848a8bc227f05edcb22a09c400b0aba16fcff28883",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/quest/index.go",
+      "target": "internal/servercompat/quest/index.go",
+      "source_sha256": "2913d498cb5d103ed851efe6c9f349d975b65958eb09eb2d1787e86a0c1d8313",
+      "sha256": "be3e59c490258560c259a647901fa6915b0003c5918d2dbdbefae27c4dc4b1fc",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。 同步上游a744e8f存档身份接线。"
+    },
+    {
+      "source": "internal/quest/map_clear.go",
+      "target": "internal/servercompat/quest/map_clear.go",
+      "source_sha256": "a8df863c766d9a8531c28b42a56a47789fdd9c95a55ed174e3035ec80c1ccd5b",
+      "sha256": "21c93b3efbbebb7092092905e16385ac8f1d0868601691bf5f2758b03138f964",
+      "local_changes": "同步上游a744e8f存档身份接线。"
+    },
+    {
+      "source": "internal/quest/meet_npc.go",
+      "target": "internal/servercompat/quest/meet_npc.go",
+      "source_sha256": "d98f29424fed20070f7a69ae1944178219af6423e4049af080a3580cd8f1acd1",
+      "sha256": "d82055dfe94a7b73c60d6cd99ce53d0a36d844be5adcb59cabf9730ddea31cb7",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/quest/odyssey_graduation.go",
+      "target": "internal/servercompat/quest/odyssey_graduation.go",
+      "source_sha256": "9ecae52f321bdf46c143c67f628e7f3dc95048f4db5a5f9f5dd7b9705fcce334",
+      "sha256": "14fc6bed0bc69218e001fb690a0f1c19c0e905fd37bb667a03ea87258c005410",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/quest/odyssey_mainline.go",
+      "target": "internal/servercompat/quest/odyssey_mainline.go",
+      "source_sha256": "56b0987a8d0887ff8735425c1467b626229b53e5cf3303dd945c35c4db76c4b6",
+      "sha256": "2593ad9d1821c7aa96b658c3b9b1a07a7e4ac8500fcfddff32fc94a3280233a6",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/quest/progress.go",
+      "target": "internal/servercompat/quest/progress.go",
+      "source_sha256": "ea50ea7b56622bf1c3913dcf02c32f9e00a404c0034a07912bd0980d33b13fa2",
+      "sha256": "554f6bc3da831a1c56569de0f36a8794c377f5bb4a7f64762db4b7d40ee37d73",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/quest/proximity.go",
+      "target": "internal/servercompat/quest/proximity.go",
+      "source_sha256": "8b07db436a6182e5b88acecace694d941b50fe0345e7ffa9d3f72adba544aae6",
+      "sha256": "3b7a9c40c0980e3bda679519e8715b27b92cbb36b318b42ffcbe1e8dfa986b48",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/quest/scene_trigger.go",
+      "target": "internal/servercompat/quest/scene_trigger.go",
+      "source_sha256": "e968289a7a9dd6c572b22b5976b560d60f37592b6dfcbd1b7ac3ee23798ea12f",
+      "sha256": "8bbc9fef8d09c737b27d35f3dc7f81ecb9fd8dccc774518de457954da1bf0cff",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/quest/service.go",
+      "target": "internal/servercompat/quest/service.go",
+      "source_sha256": "d644c93c44908f663227cf5218d55fd3a4a1b66671daeebd1bcdf7aa74956078",
+      "sha256": "14bad8739082fe3c90cf50f9458e2a6f4424ae8e31431b5a627cd0904a0d2225",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/catalog/item_index.go",
+      "target": "internal/servercompat/catalog/item_index.go",
+      "source_sha256": "479a758ce9edbe72442a3d59d83371a2e45bef5f59134ced0cfc42b4a77c25ec",
+      "sha256": "da98aa8f908d9bf6c351a1c843b1c3081c4709be1ece9cf63b7764ad391ea619",
+      "local_changes": "共享当前 PVF 的物品列表与堆叠信息，保留服务端解析语义。 GM 堆叠物类型、上限和期限在同次按需读取中提取并缓存，扫描按压缩块顺序。",
+      "source_state": "当前服务端工作区的 PVF 直读实现，源文件校验值如上"
+    },
+    {
+      "source": "internal/catalog/odyssey_import.go",
+      "target": "internal/servercompat/catalog/odyssey_import.go",
+      "source_sha256": "33129898b8361d3f8c4233f72b64eedf489041b6d3c03207287bbf4f4c52776f",
+      "sha256": "3a40e52f50e5c6ccbd9093d7b6a35137c9b04f344914a8471cab7573642e9040",
+      "local_changes": "GM 仅导入当前成长与装备栏规则，不装配服务端发奖策略。",
+      "source_state": "当前服务端工作区的 PVF 直读实现，源文件校验值如上"
+    },
+    {
+      "source": "internal/character/learning_import.go",
+      "target": "internal/servercompat/character/learning_import.go",
+      "source_sha256": "1cc7b9e524ecf4a6c51a8ea49a20ff6d88c578857c92faa993b713e58c3f43e5",
+      "sha256": "4bb6b2ec270659a70d460c93a58da1f8001b97315c1b669ec5344a3429ff3e36",
+      "local_changes": "同步当前 PVF 技能字段导入，保留角色来源校验和觉醒语义。",
+      "source_state": "当前服务端工作区的 PVF 直读实现，源文件校验值如上"
+    },
+    {
+      "source": "internal/inventory/equipment_pvf.go",
+      "target": "internal/servercompat/inventory/equipment_pvf.go",
+      "source_sha256": "c8c13a99af4fba0a39007df9c78039c95fcc766c1a66cd88400f5e5e00326c41",
+      "sha256": "d1c6cd6410dcdf58e010c7905fd53f190261862b66145da19a2143f249de9077",
+      "local_changes": "仅同步 GM 需要的全量装备按需读取入口。",
+      "source_state": "当前服务端工作区的 PVF 直读实现，源文件校验值如上"
+    },
+    {
+      "source": "internal/savecontract/catalog_identity.go",
+      "target": "internal/servercompat/savecontract/catalog_identity.go",
+      "source_sha256": "5303e54cb8dc323c50e969f33051df9647b5aeabc75cf099510b1c9024c3f4c2",
+      "sha256": "dbc945b79d19569ebc21f891a17cf28eca989f3a8649010b797839c236b6ae9f",
+      "local_changes": "同步上游42ba5d6存档契约身份；保留GM既有资源解析和本地逻辑。"
+    },
+    {
+      "source": "internal/savecontract/normalize.go",
+      "target": "internal/servercompat/savecontract/normalize.go",
+      "source_sha256": "865dcd9da2fc1099489a484045aba9d32cda2065e57b4be693e4bcac54b4d35d",
+      "sha256": "865dcd9da2fc1099489a484045aba9d32cda2065e57b4be693e4bcac54b4d35d"
+    },
+    {
+      "source": "internal/savecontract/savecontract.go",
+      "target": "internal/servercompat/savecontract/savecontract.go",
+      "source_sha256": "f6530c186176545d8ecf88f0c3672833b6c1b831f65d4ef5e16ade1574be98ab",
+      "sha256": "d0452633263618a47168441126b87cfac5361dc151ac779a0d0f5d6dd2c79b5c",
+      "local_changes": " GM 启动期只读选择当前存档身份；旧身份仅在精确匹配当前PVF时兼容，不迁移玩家库，保留默认新契约。"
+    }
+  ],
+  "local_files": [
+    {
+      "target": "internal/servercompat/inventory/stackable_period.go",
+      "sha256": "3059346210c6da587f84e4cb6ae293f1aa5d56a08c8decc09da02b47cf5bc8f6",
+      "说明": "相对期限默认从当前 PVF 导入；旧导出只供显式 JSON 兼容模式，存档投影语义保持不变。"
+    },
+    {
+      "target": "internal/servercompat/catalog/pvf/client.go",
+      "sha256": "9f38e988212519b85840e7448f0718c5ebfaaad8435729393457141ea9df4f17",
+      "说明": "根据当前客户端原生加载器实现外层只读解密，不包含客户端密钥。"
+    },
+    {
+      "target": "internal/servercompat/catalog/pvf/compact.go",
+      "sha256": "6b3c71d5c0d0b90f30543e1b76764b4b517671c789ab2709cd0fefe7ea96d27e",
+      "说明": "GM 只读低内存资源加载：分块读取、无损字符串池和紧凑目录，不改变源文件及存档。"
+    },
+    {
+      "target": "internal/servercompat/catalog/pvf/client_compact.go",
+      "sha256": "9a4a6de19127146116b06647a0bbde1e39653a66b308e7a47e0bd802139aacfc",
+      "说明": "GM 只读低内存资源加载：分块读取、无损字符串池和紧凑目录，不改变源文件及存档。"
+    },
+    {
+      "target": "internal/servercompat/catalog/pvf/localization.go",
+      "sha256": "a11e7ded4753b355a65441ba28b5d8e71e68dabe8dbe24a5469287b346d27a5e",
+      "说明": "GM 独立汉化词典：校验源资源后按文本表无损压缩，按需展开，不修改客户端资源。"
+    }
+  ],
+  "save_contract_commit": "a744e8f9670a7efaa0a7550f1ebc86bcba07ef38"
+}

@@ -1,0 +1,42 @@
+[Unit]
+Description=DFO115 Linux candidate (manual installation and acceptance required)
+RequiresMountsFor=/home
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=dfo115
+Group=dfo115
+WorkingDirectory=/home/dfo115/current
+Environment=HOME=/home/dfo115
+Environment=TMPDIR=/home/dfo115/tmp
+Environment=GOMEMLIMIT=2GiB
+Environment=GOGC=100
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 /home/dfo115/current/scripts/linux/gateway.py --advertise-host 192.0.2.104 --start
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=60
+MemoryHigh=3G
+MemoryMax=4G
+CPUQuota=400%
+TasksMax=256
+LimitNOFILE=8192
+LimitCORE=0
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/dfo115/storage /home/dfo115/logs /home/dfo115/tmp /home/dfo115/current/runtime
+StandardOutput=null
+StandardError=journal
+LogRateLimitIntervalSec=60
+LogRateLimitBurst=100
+
+[Install]
+WantedBy=multi-user.target
+

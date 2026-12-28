@@ -1,0 +1,26 @@
+{
+  "source": "",
+  "native_evidence": "1470cb2a0 current equipment type map initializer",
+  "special": true,
+  "slots": {
+    "[weapon]": 12,
+    "[title name]": 13,
+    "[coat]": 14,
+    "[shoulder]": 15,
+    "[pants]": 16,
+    "[shoes]": 17,
+    "[waist]": 18,
+    "[amulet]": 19,
+    "[wrist]": 20,
+    "[ring]": 21,
+    "[support]": 22,
+    "[magic stone]": 23,
+    "[support weapon]": 24,
+    "[earring]": 25,
+    "[creature]": 26,
+    "[artifact red]": 27,
+    "[artifact blue]": 28,
+    "[artifact green]": 29,
+    "[creature skin]": 32
+  }
+}
