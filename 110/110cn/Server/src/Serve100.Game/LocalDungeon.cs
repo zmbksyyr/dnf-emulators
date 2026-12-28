@@ -1323,19 +1323,25 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         ??nativeTownGate
                         ??LocalSpecialChannelRules.Client110AdvancedDungeonGateByTownArea(character.Town,character.Area));
                 if(gate is null)return Result(LocalDungeonStatus.Rejected,run,reason:"Current area is not a supported dungeon gate");
-                if(gate==LocalGuildDungeonRules.Gate&&guildCatalog is {SupportsConquest:false})
+                if(gate==LocalGuildDungeonRules.Gate&&guildCatalog is {SupportsConquest:false,SupportsFreeEntry:false})
                     return Result(LocalDungeonStatus.Rejected,run,reason:LocalGuildDungeonRules.UnavailableConquest);
                 var permissions=catalog.AvailableForCharacter(gate.Value,character);
                 if(gate==LocalGuildDungeonRules.Gate)
                 {
-                    if(guildStore is null||guildCatalog is null)return Result(LocalDungeonStatus.Rejected,run,reason:"Guild dungeon persistent owner is unavailable");
-                    try
+                    if(guildCatalog is null)return Result(LocalDungeonStatus.Rejected,run,reason:"Guild dungeon persistent owner is unavailable");
+                    if(guildCatalog.SupportsConquest)
                     {
-                        var guild=await guildStore.ReadGuildDungeonAsync(account,token);
-                        LocalGuildGrowthRules.RequireMember(account,guild.Guild,guild.Progress);
-                        permissions=permissions.Where(id=>LocalGuildDungeonRules.Open(guildCatalog.Resources,guild.Progress.DungeonGauges,id)).ToImmutableArray();
+                        if(guildStore is null)return Result(LocalDungeonStatus.Rejected,run,reason:"Guild dungeon persistent owner is unavailable");
+                        try
+                        {
+                            var guild=await guildStore.ReadGuildDungeonAsync(account,token);
+                            LocalGuildGrowthRules.RequireMember(account,guild.Guild,guild.Progress);
+                            permissions=permissions.Where(id=>LocalGuildDungeonRules.Open(guildCatalog.Resources,guild.Progress.DungeonGauges,id)).ToImmutableArray();
+                        }
+                        catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
                     }
-                    catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
+                    else if(character.Gameplay.Guild is null)
+                        return Result(LocalDungeonStatus.Rejected,run,reason:"Guild membership is required for guild dungeons");
                 }
                 if(select.Target!=0 && !permissions.Contains(select.Target))
                     return Unavailable(select.Target,"Target is not permitted by this gate and level");
@@ -1397,7 +1403,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         return Result(LocalDungeonStatus.Rejected,run,reason:"Conflicting entry during an active run");
                     if(enter.Dungeon==LocalOperationHopeLayout.Dungeon&&character.Gameplay.OperationHopeEntries?.LastRun!=run.RunId)
                         return Result(LocalDungeonStatus.Rejected,run,reason:"Operation Hope admission was not committed for this run");
-                    if(LocalGuildDungeonRules.Supported(enter.Dungeon))
+                    if(LocalGuildDungeonRules.Supported(enter.Dungeon)&&guildCatalog is not {SupportsConquest:false,SupportsFreeEntry:true})
                     {
                         if(guildStore is null||guildCatalog is null)return Result(LocalDungeonStatus.Rejected,run,reason:"Guild dungeon persistent owner is unavailable");
                         try
@@ -1820,7 +1826,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
                     }
                     LocalGuildDungeonEntryPlan? guildEntry=null;
-                    if(LocalGuildDungeonRules.Supported(definition.Id))
+                    if(LocalGuildDungeonRules.Supported(definition.Id)&&guildCatalog is not {SupportsConquest:false,SupportsFreeEntry:true})
                     {
                         if(guildStore is null||guildCatalog is null)return Result(LocalDungeonStatus.Rejected,run,reason:"Guild dungeon persistent owner is unavailable");
                         try
