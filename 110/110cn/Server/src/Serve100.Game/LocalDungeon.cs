@@ -210,7 +210,12 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
         =>StoryExperience is {} profile
             &&(profile.BonusPercents.IsDefault||Difficulty>=profile.BonusPercents.Length)
                 ?this with {StoryExperience=null}:this;
+    // 掉落目录还须核对实际运行种子。采样、演员和清房仍使用原 run 的完整布局。
+    public LocalDungeonDefinition? DropSource(uint seed) => LocalSuddenDungeonMissionRules.PreparedSource(this, seed);
+
     public bool MatchesPreparedVariant(LocalDungeonDefinition candidate)=>candidate==this
+        ||candidate.SuddenMission is not null
+            &&LocalSuddenDungeonMissionRules.PreparedSource(candidate) is {} source&&MatchesPreparedVariant(source)
         ||candidate is {ClassicHellActive:true,ClassicHell:{} hell}&&ClassicHell is null
             &&Rooms.FirstOrDefault(r=>r.X==hell.X&&r.Y==hell.Y) is {} original
             &&MatchesPreparedVariant(candidate with {ClassicHell=null,ClassicHellActive=false,
