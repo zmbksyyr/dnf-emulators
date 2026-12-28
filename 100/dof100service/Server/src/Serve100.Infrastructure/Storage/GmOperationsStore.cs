@@ -40,9 +40,11 @@ public sealed record GmClearQuery(string Text="",uint Dungeon=0,int Difficulty=-
 /// <summary>GM 运营数据：赠送活动、领取记录、通关记录和播报名单。放在玩家库里，随存档一起备份。</summary>
 public sealed partial class GmOperationsStore(string database)
 {
+    public const int MaximumDailyCharacterCreation=CharacterCreationLimitStore.Maximum;
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     private readonly object gate=new();
     private GmGiftCampaign[]? campaigns;
+    private int? characterCreationLimit;
     private GmClearSettings? settings;
     private bool? assist;
     private bool prepared;
@@ -77,6 +79,7 @@ public sealed partial class GmOperationsStore(string database)
                 CREATE INDEX IF NOT EXISTS s9a1_pickup_events_at ON s9a1_pickup_events(at);
                 CREATE TABLE IF NOT EXISTS s9a1_assist_settings(id INTEGER PRIMARY KEY CHECK(id=1),enabled INTEGER NOT NULL);
                 """);
+            CharacterCreationLimitStore.EnsureSchema(db);
             using(var column=Command(db,"SELECT 1 FROM pragma_table_info('s9a1_clear_records') WHERE name='abandoned'"))
                 if(column.ExecuteScalar() is null)Execute(db,"ALTER TABLE s9a1_clear_records ADD COLUMN abandoned INTEGER NOT NULL DEFAULT 0");
             prepared=true;
@@ -128,6 +131,24 @@ public sealed partial class GmOperationsStore(string database)
         tx.Commit();
         lock(gate)campaigns=null;
     }
+    /// <summary>GM「创号与上线赠送」里的每日创建角色数量上限：0 表示不限制。</summary>
+    public int CharacterCreationDailyLimit()
+    {
+        lock(gate)if(characterCreationLimit is {} known)return known;
+        using var db=Open();
+        int value=CharacterCreationLimitStore.Read(db);
+        lock(gate)characterCreationLimit=value;
+        return value;
+    }
+
+    public void SaveCharacterCreationDailyLimit(int value)
+    {
+        value=Math.Clamp(value,0,CharacterCreationLimitStore.Maximum);
+        using var db=Open();
+        CharacterCreationLimitStore.Write(db,value);
+        lock(gate)characterCreationLimit=value;
+    }
+
     /// <summary>登记领取名额。已送达，或名额正由同账号另一个角色占用时返回 false。</summary>
     public bool ReserveClaim(GmGiftClaim claim)
     {

@@ -92,7 +92,12 @@
 
 /* 赠送活动 */
 #content > [data-panel=gifts]:not([hidden]) { grid-template-columns: 230px minmax(0, 1fr) 260px; }
-.gm-gift-list { display: grid; gap: 4px; align-content: start; overflow: auto; }
+.gm-gift-list { flex: 1 1 0; min-height: 0; display: grid; gap: 4px; align-content: start; overflow: auto; }
+.gm-gift-limit { flex: none; display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--canvas); }
+.gm-gift-limit .gm-column-head > strong { font-size: 14px; }
+.gm-gift-limit-row { display: flex; align-items: center; gap: 8px; }
+.gm-gift-limit-row input { flex: 1 1 auto; min-width: 0; }
+.gm-gift-limit .hint { margin: 0; font-size: 12px; line-height: 1.45; }
 .gm-gift-form { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; overflow: auto; scrollbar-width: thin; }
 .gm-gift-top { display: grid; grid-template-columns: minmax(130px, 1.4fr) repeat(3, minmax(120px, 1fr)) auto; align-items: end; gap: 8px; }
 .gm-field { display: grid; gap: 3px; font-size: 14px; min-width: 0; }

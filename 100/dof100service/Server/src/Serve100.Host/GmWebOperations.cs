@@ -28,6 +28,8 @@ public sealed partial class GmWebService
         web.MapGet("/api/drops/dungeons/{id:long}/items",(long id,HttpContext context)=>GuardAsync(()=>ListDrops(id,context)));
         web.MapGet("/api/gifts",()=>GuardAsync(ListGifts));
         web.MapPost("/api/gifts",(HttpContext context,CancellationToken token)=>GuardAsync(()=>SaveGift(context,token)));
+        web.MapGet("/api/gifts/settings",()=>Guard(()=>JsonResult(new {dailyCharacterLimit=Operations.CharacterCreationDailyLimit()})));
+        web.MapPost("/api/gifts/settings",(HttpContext context,CancellationToken token)=>GuardAsync(()=>SaveGiftSettings(context,token)));
         web.MapPost("/api/gifts/{id:long}/delete",(long id)=>Guard(()=>{Operations.DeleteCampaign(id);return JsonResult(new {message="活动已删除。"});}));
         web.MapGet("/api/gifts/{id:long}/claims",(long id,HttpContext context)=>Guard(()=>
         {
@@ -224,6 +226,16 @@ public sealed partial class GmWebService
         if(row.Enabled&&!row.NewMail.Enabled&&!row.OldMail.Enabled)throw new InvalidDataException("新角色和老角色邮件至少启用一封。");
         long id=Operations.SaveCampaign(row);
         return JsonResult(new {id,message=row.Enabled?"已保存，符合条件的角色在城镇里几秒内就会收到。":"已保存，活动未启用。"});
+    }
+    private async Task<IResult> SaveGiftSettings(HttpContext context,CancellationToken token)
+    {
+        if(await ReadJsonAsync(context,token) is not {ValueKind:JsonValueKind.Object} body)return Error("请求正文无效。");
+        long value=Number(body,"dailyCharacterLimit",-1);
+        if(value<0||value>GmOperationsStore.MaximumDailyCharacterCreation)
+            throw new InvalidDataException($"每日可创建角色数量须为 0–{GmOperationsStore.MaximumDailyCharacterCreation} 的整数（0 表示不限制）。");
+        Operations.SaveCharacterCreationDailyLimit((int)value);
+        return JsonResult(new {dailyCharacterLimit=(int)value,
+            message=value==0?"已关闭每日创建角色数量限制。":$"已设置每个账号每天最多创建 {value} 个角色，每天 06:00 重置。"});
     }
 
     private static GmClearQuery ClearQuery(Func<string,string?> value)
