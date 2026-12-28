@@ -1474,6 +1474,14 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         if(context.Snapshot.Get<LocalRaidState>() is {ValidSiroco:true,Timer.Running:true}
             &&(run.Gate==LocalSirocoRun.Gate&&run.DungeonCleared||run.Phase is LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting))
             return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.SirocoExitAcknowledged,account,run,old));
+        // 漩涡终局 C72 预览/确认可能晚于自动回营。确认复用 C46 的回营路径，不再领普通翻牌。
+        if(command.Option==2&&context.Snapshot.Get<LocalRaidState>() is
+                {ValidClassic:true,Classic.Prey:false,Finished:true,Timer.Running:true} fiend
+            &&context.Snapshot.Get<LocalAssetsSnapshot>()?.Receipts.ContainsKey(LocalClassicRewards.Key(fiend.LastRun))==true
+            &&(run is {Gate:LocalClassicRaidRun.FiendGate,DungeonCleared:true}&&run.RunId==fiend.LastRun
+                ||run.Phase==LocalDungeonPhase.Idle&&context.Snapshot.Get<LocalChannelState>() is
+                    {Kind:LocalChannelKind.Fiendwar,Position.Area:2 or 33}))
+            return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.SirocoExitAcknowledged,account,run,old));
         if(LocalWisdomRules.Supported(run.Definition?.Id)||LocalRubyCurse.Supported(run.Definition?.Id??0)
             ||run.Gate==LocalSirocoChallenge.Gate||LocalDarkDimension.Courtyard(run.Definition?.Id??0))
             return await ExitWisdomAsync(command,context,account,run,old,token);

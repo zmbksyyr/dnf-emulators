@@ -20,15 +20,7 @@ public static class LocalWeiyangStory
     // 233256:957 的 C39 是单人实战击杀，后一帧为真实 C117。不能用零行的普通
     // owner 报告代替伤害行，也不能把旧电影 DESTROY 当成有经验和掉落的击杀。
     public static bool PlayerKill(LocalDungeonDeathCommand report,ushort player)
-    {
-        if(report.GmAuthorized||player is 0 or ushort.MaxValue||report.ReportedOwnerKey!=player
-            ||!LocalDungeonCombatRules.BodyMatches(report)||report.CompleteBody[30]!=1)return false;
-        var row=report.CompleteBody.AsSpan()[31..];
-        return BinaryPrimitives.ReadUInt16LittleEndian(row)==0x0111
-            &&BinaryPrimitives.ReadUInt16LittleEndian(row[2..])==player
-            &&BinaryPrimitives.ReadUInt64LittleEndian(row[4..])>0
-            &&BinaryPrimitives.ReadUInt16LittleEndian(row[12..])>0&&report.CompleteBody[82]==0;
-    }
+        =>LocalDungeonCombatRules.PlayerDamageKill(report,player);
 
     /// <summary>首领死亡入库后服务端自己提交的 39 字节确认；客户端不一定会发 C117。</summary>
     public static ImmutableArray<byte> Confirmation(ushort player,ushort actor)

@@ -265,6 +265,12 @@ public static class LocalDungeonSettlementModule
                 await context.RecordResultAsync("LocalDungeonSettlement"+outcome.Result,$"run={outcome.Run.RunId}; reason={outcome.Reason}; freeGold={outcome.Receipt?.FreeCardReward?.Gold ?? 0}; paidCost={outcome.Receipt?.PaidCardReward?.Cost ?? 0}; paidGold={outcome.Receipt?.PaidCardReward?.Gold ?? 0}; paidItems={outcome.Receipt?.PaidCardReward?.Items.Length ?? 0}; paidUnavailable={outcome.Receipt?.PaidCardReward?.UnavailableReason}{confirmation}; UI=NOT_OBSERVED");
                 if(packet.Opcode==117)
                 {
+                    if(quests!=null&&outcome.Result==LocalDungeonSettlementStatus.ObjectConfirmed
+                        &&command is LocalDungeonBossConfirmationCommand fiend
+                        &&outcome.Run is {Gate:LocalClassicRaidRun.FiendGate,PartyMemberCount:1,FiendPlanet.PendingDeath:{} held}
+                        &&held.ActorKey==fiend.Actor
+                        &&await LocalRaidModule.FinishFiendDeathAsync(context,outcome.Run,fiend,quests,packet.Sequence,token))
+                        return new("LocalFiendDeathConfirmed");
                     await ProjectConfirmationAsync(outcome,context,packet.Sequence,token);
                     return new("LocalDungeonSettlement"+outcome.Result,outcome.Reason);
                 }

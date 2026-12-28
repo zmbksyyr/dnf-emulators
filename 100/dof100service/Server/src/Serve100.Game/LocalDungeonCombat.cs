@@ -289,6 +289,17 @@ public static partial class LocalDungeonCombatRules
             new(RoomKey(run,room)+":"+map,checked((int)run.Definition!.Id),LocalQuestDungeonEventKind.RoomCleared,MapId:map,Difficulty:run.Definition.Difficulty),quests);
         return character;
     }
+    // 100CN 单人 C39 的玩家伤害行。剧情和罗什都要区分真击杀与脚本移除。
+    public static bool PlayerDamageKill(LocalDungeonDeathCommand report,ushort player)
+    {
+        if(report.GmAuthorized||player is 0 or ushort.MaxValue||report.ReportedOwnerKey!=player
+            ||!BodyMatches(report)||report.CompleteBody[30]!=1)return false;
+        var row=report.CompleteBody.AsSpan()[31..];
+        return BinaryPrimitives.ReadUInt16LittleEndian(row)==0x0111
+            &&BinaryPrimitives.ReadUInt16LittleEndian(row[2..])==player
+            &&BinaryPrimitives.ReadUInt64LittleEndian(row[4..])>0
+            &&BinaryPrimitives.ReadUInt16LittleEndian(row[12..])>0&&report.CompleteBody[82]==0;
+    }
     public static bool BodyMatches(LocalDungeonDeathCommand command)
     {
         var body=command.CompleteBody;
@@ -842,14 +853,34 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
     {
         if(enabled&&command is LocalSirocoDamageCommand damage)return LocalSirocoDamage.Apply(damage,context,_time);
         if(enabled&&command is LocalFiendPlanetCommand planet)return LocalFiendPlanet.Apply(planet,context,_time);
-        if(command is not (LocalDungeonDeathCommand or LocalDungeonDrainCleanupCommand or LocalSirocoDrainCommand))return await inner.ExecuteAsync(command,context,token);
+        if(command is not (LocalDungeonDeathCommand or LocalDungeonDrainCleanupCommand or LocalSirocoDrainCommand or LocalFiendDrainCommand))return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         var run=context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
         var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Result(LocalDungeonCombatStatus status,ushort actor=0,string? reason=null)=>new("LocalDungeonCombat",
             new LocalDungeonCombatOutcome(status,account,assets,run,actor,Reason:reason));
         LocalDungeonDeathCommand report;
-        if(command is LocalSirocoDrainCommand coffin)
+        if(command is LocalFiendDrainCommand fiend)
+        {
+            if(fiend.RunId!=run.RunId||run.Gate!=LocalClassicRaidRun.FiendGate||run.DungeonCleared
+                ||run.FiendPlanet is not {PendingDeath:{} pendingDeath} planetState
+                ||run.Definition?.Id!=planetState.Dungeon||run.Room is not {} bossRoom
+                ||!LocalFiendPlanet.InRoom(planetState.Dungeon,bossRoom.MapId))
+                return Result(LocalDungeonCombatStatus.Rejected,reason:"Obsolete Fiend War death");
+            // 破防后零血可晚到 15 秒。单人快速击杀也可能只发带伤害行的 C39 和同一对象的 C117。
+            if(!planetState.Defeated)
+            {
+                if(fiend.Confirmation is not {} confirm||confirm.Actor!=pendingDeath.ActorKey
+                    ||confirm.ReportedOwnerKey!=run.CharacterId||run.PartyMemberCount!=1
+                    ||!LocalDungeonCombatRules.PlayerDamageKill(pendingDeath,run.CharacterId)||assets==null)
+                    return Result(LocalDungeonCombatStatus.Rejected,reason:"Missing Fiend War kill confirmation");
+                try{LocalDungeonSettlementRules.ConfirmationTarget(account,assets,run,confirm);}
+                catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,reason:error.Message);}
+            }
+            report=pendingDeath;
+            run=run with {FiendPlanet=planetState with {Mode=9,Hp=0,PendingDeath=null}};
+        }
+        else if(command is LocalSirocoDrainCommand coffin)
         {
             if(coffin.RunId!=run.RunId||run.Gate!=LocalSirocoRun.Gate||run.SirocoDamage!=LocalSirocoDamage.Lethal
                 ||run.PendingSirocoDeath is not {} death)return Result(LocalDungeonCombatStatus.Rejected,reason:"Obsolete coffin death");
@@ -974,9 +1005,6 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         int index=actor-first;
         if(index<0||index>=room.Monsters.Length)return Result(LocalDungeonCombatStatus.Rejected,actor,"Object is not a generated spawn in this room");
         var monster=room.Monsters[index];
-        if(run.Gate==LocalClassicRaidRun.FiendGate&&monster is {Type:3,Dummy:false,BlocksRoom:true}
-            &&LocalFiendPlanet.InRoom(run.Definition!.Id,room.MapId)&&run.FiendPlanet is not {Defeated:true})
-            return Result(LocalDungeonCombatStatus.Rejected,actor,"Fiend War boss planets are incomplete");
         bool controller=run.Gate==LocalSirocoRun.Gate&&LocalSirocoDamage.Removal(run.Definition!.Id,monster,report);
         if(controller&&run.SirocoDamage!=LocalSirocoDamage.Lethal)
         {
@@ -1243,6 +1271,23 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         }
         if(run.DungeonCleared)return Result(LocalDungeonCombatStatus.Rejected,actor,"The completed run's death and experience facts are frozen");
         if(run.DeadActors.Contains(actor))return Result(LocalDungeonCombatStatus.Rejected,actor,"Death qualification was already consumed");
+        if(run.Gate==LocalClassicRaidRun.FiendGate&&monster is {Type:3,Dummy:false,BlocksRoom:true}
+            &&LocalFiendPlanet.InRoom(run.Definition.Id,room.MapId)&&run.FiendPlanet is not {Defeated:true})
+        {
+            if(run.FiendPlanet is not {} currentPlanet||currentPlanet.Dungeon!=run.Definition.Id||removal
+                ||context.Snapshot.Get<LocalRaidState>() is not {ValidClassic:true,Classic:{Prey:false,Single:false},Timer.Running:true})
+                return Result(LocalDungeonCombatStatus.Rejected,actor,"Fiend War boss planets are incomplete");
+            if(!report.GmAuthorized)
+            {
+                if(currentPlanet.Mode!=9&&(run.PartyMemberCount!=1||!LocalDungeonCombatRules.PlayerDamageKill(report,character.Id))
+                    ||currentPlanet.PendingDeath is {} held&&!held.CompleteBody.SequenceEqual(report.CompleteBody))
+                    return Result(LocalDungeonCombatStatus.Rejected,actor,"Fiend War boss planets are incomplete");
+                return new("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Deferred,account,assets,
+                    run with {FiendPlanet=currentPlanet with {PendingDeath=report}},actor,Apply:true,Reason:"Awaiting Fiend War boss confirmation"));
+            }
+            // 授权的服务端清怪命令本身负责提交死亡，不会再有客户端伤害或确认。
+            run=run with {FiendPlanet=currentPlanet with {Mode=9,Hp=0,PendingDeath=null}};
+        }
         if(run.Definition.Tournament is not null)
         {
             try{LocalTournamentRules.RequireNextDeath(run,actor);}

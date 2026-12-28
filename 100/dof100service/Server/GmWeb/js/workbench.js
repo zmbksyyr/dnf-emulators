@@ -34,13 +34,14 @@
         ["people","角色与任务",["overview","quests","mercenary","wedding","save-values"]],
         ["items","资产与装备",["cargo","equip-options","wardrobe","market"]],
         ["mail","邮件管理",["stackables","mail"]],
-        ["dungeon","副本与周常",["dungeon-rules","weiyang","raid-progress","drop-rates","clears","pickup-announce"]],
+        ["dungeon","副本与周常",["dungeon-rules","weiyang","raid-progress","premiums","drop-rates","clears","pickup-announce"]],
         ["server","全服管理",["account-manager","item-query","gifts","event-center","guild-hall","assist","self-loop","hot-update","auction-bot"]]
     ];
     const aliases = {
-        overview:"金币 点券 等级 经验 SP TP 疲劳 转职 觉醒 会员 契约 背包 装备 道具 删除 模拟 网格 列表",
+        overview:"金币 点券 等级 经验 SP TP 疲劳 转职 觉醒 背包 装备 道具 删除 模拟 网格 列表",
         cargo:"金库 账号仓库", stackables:"时装 发送 发信 代码 道具 物品 礼盒 材料 批量 预设 收藏 装备 武器 套装 增幅 锻造 邮件 发放",
         mail:"邮箱 邮件管理", "event-center":"特权 活动中心", "drop-rates":"爆率 疲劳",
+        premiums:"黑钻 优享礼遇 霸王 达人 成长 晶之契约 魔王 自动修理 续期",
         "raid-progress":"团本", "dungeon-rules":"解锁", wardrobe:"时装 试衣", market:"拍卖行", "self-loop":"兑换 点券 金币 货架 流水 冻结",
         "account-manager":"账号 角色 UID CID 点券 等级 职业 在线",
         "item-query":"道具查询 全服道具 物品查询 金币查询 背包 仓库 穿戴 账号金库 邮件附件 持有数量",

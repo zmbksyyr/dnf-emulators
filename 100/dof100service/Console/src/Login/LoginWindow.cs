@@ -32,6 +32,7 @@ namespace Dnf100;
     [IgnoreDataMember] public string[] AvailablePlugins => Plugins ?? Dnf100.Plugins.LoginDefault;
     [IgnoreDataMember] public string[] PluginsOn => AvailablePlugins.Where(k => !(PluginsOff ?? Array.Empty<string>()).Contains(k) && (k != Dnf100.Plugins.Wide || !WideOff)).ToArray();
     [IgnoreDataMember] public bool Widescreen => PluginsOn.Contains(Dnf100.Plugins.Wide);
+    [DataMember] public bool SwitchToWideOnce { get; set; }
     [DataMember] public string? ScreenBefore { get; set; }
     [DataMember] public bool RememberPassword { get; set; }
     [DataMember] public string SavedPassword { get; set; } = "";
@@ -49,7 +50,8 @@ namespace Dnf100;
     public LoginSettings ForSave() => string.IsNullOrEmpty(Realm) ? this : new LoginSettings
     {
         Realm = Realm, Account = Account, SavedPassword = SavedPassword, RememberPassword = RememberPassword, Logins = Logins,
-        BootstrapIssued = BootstrapIssued, ClientDir = ClientDir, ClientPicked = ClientPicked, WideOff = WideOff, PluginsOff = PluginsOff, ScreenBefore = ScreenBefore
+        BootstrapIssued = BootstrapIssued, ClientDir = ClientDir, ClientPicked = ClientPicked, WideOff = WideOff, PluginsOff = PluginsOff,
+        SwitchToWideOnce = SwitchToWideOnce, ScreenBefore = ScreenBefore
     };
 
     /// <summary>能直接登录的账号，最近用的排最前。</summary>
@@ -317,8 +319,14 @@ internal sealed class LoginWindow : Stage
     {
         try
         {
-            string before = _s.ScreenBefore ?? "", saved = Widescreen.Apply(_s.ClientDir, on, before);
-            if (saved != before) { _s.ScreenBefore = saved; Save(); }
+            string before = _s.ScreenBefore ?? "";
+            string saved = Widescreen.Apply(_s.ClientDir, on, before, switchToWide: _s.SwitchToWideOnce);
+            if (saved != before || _s.SwitchToWideOnce)
+            {
+                _s.ScreenBefore = saved;
+                _s.SwitchToWideOnce = false;
+                Save();
+            }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Say("宽屏设置没有生效：" + e.Message); }
     }
@@ -410,6 +418,7 @@ internal sealed class LoginWindow : Stage
                 if (key == Plugins.Wide) _s.WideOff = false;
             }
             _s.PluginsOff = off.Count > 0 ? off.ToArray() : null;
+            if (key == Plugins.Wide) _s.SwitchToWideOnce = _s.Widescreen;
             Save(); message = "";
             Rebuild();
         }

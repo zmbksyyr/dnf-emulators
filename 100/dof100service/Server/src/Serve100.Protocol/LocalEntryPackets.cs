@@ -58,6 +58,7 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     public byte SkillStyle {get;init;}=255;
     // 优享礼遇个人标志：N2 Mode0 资料 +0x62。
     public bool Privilege {get;init;}
+    public bool BlackDiamond {get;init;}
     public byte FavoriteSlot {get;init;}
     public byte DisplayFlags {get;init;}=LocalGameOptionPackets.DefaultDisplayFlags;
     public bool AuraVisible {get;init;}=true;
@@ -463,19 +464,21 @@ public static partial class LocalEntryPackets
     private static bool NativeFirstLoginLayout=>Native.NativeGameCodec.Enabled
         &&Environment.GetEnvironmentVariable("SERVE100_NATIVE_FIRST_LOGIN_MODE")!="0";
     public static byte[] Select(LocalCharacterView character,uint initialTown=0,ulong conquerorRemaining=0,ulong skillMasterRemaining=0,ulong crystalRemaining=0,bool nativeOpening=false,
-        IReadOnlyList<(ushort Id,uint Value)>? activeQuests=null,bool wulingChannel=false)
+        IReadOnlyList<(ushort Id,uint Value)>? activeQuests=null,bool wulingChannel=false,ulong blackDiamondRemaining=0,ulong growthRemaining=0)
     {
         Validate(character);
-        if(conquerorRemaining>253402300799UL||skillMasterRemaining>253402300799UL||crystalRemaining>253402300799UL)throw new ProtocolException("Premium duration exceeds supported native range");
-        byte count=(byte)((conquerorRemaining==0?0:1)+(skillMasterRemaining==0?0:1)+(crystalRemaining==0?0:1));
-        var writer=new PacketWriter(240+count*9).U8(1).U32(0).U32(character.Created).U16(character.Id)
+        var premiums=new List<(byte Type,ulong Remaining)>(5);
+        if(conquerorRemaining!=0)premiums.Add((22,conquerorRemaining));
+        if(skillMasterRemaining!=0)premiums.Add((27,skillMasterRemaining));
+        if(blackDiamondRemaining!=0)premiums.Add((56,blackDiamondRemaining));
+        if(growthRemaining!=0)premiums.Add((84,growthRemaining));
+        if(crystalRemaining!=0)premiums.Add((97,crystalRemaining));
+        var writer=new PacketWriter(240+premiums.Count*9).U8(1).U32(0).U32(character.Created).U16(character.Id)
             .U16(character.FatigueUsed).U16(character.FatigueLimit)
             // 原生 1/4 的 offset15 是疲劳上限（9C 00），不是 0。
-            .U16(Native.NativeGameCodec.Enabled?character.FatigueLimit:(ushort)0).U8(count);
+            .U16(Native.NativeGameCodec.Enabled?character.FatigueLimit:(ushort)0);
         // AF044 0338C490: count at offset17, followed by type U8 / seconds U64.
-        if(conquerorRemaining!=0)writer.U8(22).U64(conquerorRemaining);
-        if(skillMasterRemaining!=0)writer.U8(27).U64(skillMasterRemaining);
-        if(crystalRemaining!=0)writer.U8(97).U64(crystalRemaining);
+        if(premiums.Count==0)writer.U8(0);else writer.Raw(LocalPremiumPackets.Active(premiums));
         writer.U32(0);
         // 原生 1/4 offset22 起是 30 个任务槽 U16 id + U32 值，空槽 FFFF+0，新角色全空。
         // 已接主线任务必须写进槽里，否则客户端不知道主线任务，出不了赛利亚房间。
@@ -559,6 +562,9 @@ public static partial class LocalEntryPackets
         NativeAppearance(writer,character,true);
         // 变身形态偏移从最后一行结束处计算，与外观数量及染色长度无关。
         var tail=(byte[])NativeMode0Tail.Clone();
+        // 100CN 角色外观尾：宠物标识、名称和可见位之后，+43 为网吧，+44 为黑钻。
+        // 实际拼包在 +43 前插入宠物名，标志位随之平移。
+        tail[44]=character.BlackDiamond?(byte)1:(byte)0;
         // 外观行结束后，客户端把这两个 U32 分别写入角色 +0x3F0 / +0x3F8。小组列表不会写回本人。
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(tail.AsSpan(25,4),character.GuildId);
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(tail.AsSpan(29,4),character.SmallGroupId);

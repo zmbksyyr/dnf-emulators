@@ -678,22 +678,32 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     await Reply(6,LocalEntryPackets.Failure(20));await Roster();break;
                 case LocalEntryStatus.Selected:
                     var selected=View(state.Selected!);
+                    var selectedAt=DateTimeOffset.UtcNow;
+                    // C4 早于 C120/143 的玩法初始化，先按相同日界和账号黑钻期限投影疲劳。
+                    if(state.Selected!.Gameplay.Initialized)
+                    {
+                        var progress=LocalProgressionRules.RefreshFatigue(state.Selected.Gameplay.Progression,selectedAt);
+                        progress=LocalPremiumRules.DiamondFatigue(progress,state.Premium,selectedAt);
+                        selected=selected with {FatigueLimit=progress.FatigueLimit,FatigueUsed=checked((ushort)(progress.FatigueLimit-progress.Fatigue))};
+                    }
                     var selectedChannel=context.Session.Snapshot.Get<LocalChannelState>();
                     uint initialTown=selectedChannel?.Kind switch
                     {LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel=>10U,LocalChannelKind.Oculus=>81U,
                         LocalChannelKind.Town=>LocalSemiRaidLobbyModule.Recruiting(context.ChannelId)?.Town??0U,
                         {} kind when LocalRaid.IsLobby(kind)=>LocalRaid.Town(kind),_=>0U};
                     await Reply(4,LocalEntryPackets.Select(selected,initialTown,
-                        initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,DateTimeOffset.UtcNow),
-                        initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.SkillMaster,DateTimeOffset.UtcNow),
-                        LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.Crystal,DateTimeOffset.UtcNow),
+                        initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,selectedAt),
+                        initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.SkillMaster,selectedAt),
+                        LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.Crystal,selectedAt),
                         // 未打补丁的 37.9.13 客户端没有 TownByte 桩，读的是 234 字节旧布局
                         // （offset222 = town 38）。发 nativeOpening 布局会让 1/4 处理器越界崩溃（BugTrace 0x4F2B0DE）。
                         nativeOpening:!Serve100.Protocol.Native.NativeGameCodec.Enabled&&state.Selected!.Gameplay.Tutorial is not null,
                         // 原生 1/4 任务槽和 N561 一样，GM 标记可交时显示零剩余。
                         activeQuests:state.Selected!.Gameplay.Quests.Active.OrderBy(q=>q.Key)
                             .Select(q=>(q.Key,q.Value.GmReady||q.Value.Remaining.IsDefaultOrEmpty?0u:q.Value.Remaining[0])).ToArray(),
-                        wulingChannel:context.ChannelId==LocalChannelCatalog.WulingId));
+                        wulingChannel:context.ChannelId==LocalChannelCatalog.WulingId,
+                        blackDiamondRemaining:initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.BlackDiamond,selectedAt),
+                        growthRemaining:initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.Growth,selectedAt)));
                     foreach(var titles in LocalTitleBookPackets.Build(state.Selected!.Id))await Notice(LocalTitleBookPackets.NotificationOpcode,titles);
                     // 首登模式选角后不发 0/1378；再登模式发 0/1378=等级U32。
                     if(!Serve100.Protocol.Native.NativeGameCodec.Enabled||!NativeFinishedModule.FirstLoginMode)await Notice(1378,LocalEntryPackets.Level(selected));
@@ -826,11 +836,18 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 case LocalEntryStatus.OculusMovementObserved:break; // Channel position only; no native movement ACK.
                 case LocalEntryStatus.RaidAreaChanged:
                 case LocalEntryStatus.OculusAreaChanged:
+                    if(outcome.LeftFiendRaid is {} departed)
+                    {
+                        await Notice(LocalRaidPackets.FiendStateOpcode,LocalRaidPackets.FiendState(0));
+                        if(departed.Classic!.Single)await Notice(LocalRaidPackets.RosterOpcode,LocalRaidPackets.Removed(departed.Key));
+                        else await LocalRaidModule.SyncDirectoryAsync(context,LocalRaidState.Empty);
+                    }
                     var lobbyArea=TownView();
                     await Notice(LocalEntryPackets.AreaOpcode,LocalEntryPackets.Area(lobbyArea));
                     await Notice(LocalEntryPackets.TownOpcode,LocalEntryPackets.Town(lobbyArea));
                     if(module._world!=null&&(LocalPartyWorld.RaidChannel(context.ChannelId)||LocalChannelCatalog.IsOculus(context.ChannelId)))
                         await module._world.UpdateTownAsync(context.Session,lobbyArea,token);
+                    if(outcome.LeftFiendRaid!=null)await Notice(LocalRaidPackets.CountersOpcode,LocalRaidPackets.Counters());
                     if(context.Session.Snapshot.Get<LocalRaidState>() is {ValidClassic:true,Timer.Running:true})
                     {
                         await LocalRaidModule.BoardAsync(context,packet.Sequence,token,changed:true,

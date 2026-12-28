@@ -28,10 +28,10 @@ public static class LocalPremiumModule
             {sent.Remove(context.Session);return result;}
             bool duel=LocalSkillBuilds.IsDuel(context.Session.Snapshot.Get<LocalChannelState>());
             var projection=sent.GetOrCreateValue(context.Session);
-            // 121438 C64 projects the purchased contracts with one N1755.
-            // During C4 the client has not loaded its town inventory yet.
-            // Use the verified per-contract N66 path for login and expiry.
-            var now=clock();bool snapshot=packet.Opcode==64&&Serve100.Protocol.Native.NativeGameCodec.Enabled,changed=false;
+            // C4 时角色物品尚未装入。首次进城完成后补一次 N1755 全表，
+            // 即使 C4 的逐条 N66 已经记入缓存，也要让客户端按完整清单恢复。
+            bool entered=result.Outcome is "LocalEntryTownReady" or "LocalEntryOculusReady";
+            var now=clock();bool snapshot=(packet.Opcode==64||entered)&&Serve100.Protocol.Native.NativeGameCodec.Enabled,changed=false;
             List<(byte Type,ulong Remaining)>? active=null;
             foreach(byte type in new[]{LocalPremiumRules.Conqueror,LocalPremiumRules.SkillMaster,LocalPremiumRules.BlackDiamond,LocalPremiumRules.Growth,LocalPremiumRules.Crystal})
             {
@@ -49,7 +49,7 @@ public static class LocalPremiumModule
                         LocalPremiumPackets.Status(type,remaining)),token);
                 projection.Last[type]=stamp;
             }
-            if(changed&&active is not null)
+            if((changed||entered)&&active is not null)
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1755,packet.Sequence,
                     LocalPremiumPackets.Active(active)),token);
             return result;

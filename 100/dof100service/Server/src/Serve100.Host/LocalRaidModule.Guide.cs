@@ -140,6 +140,8 @@ public static partial class LocalRaidModule
             ||snapshot.Get<LocalAccountSnapshot>()?.Selected is not {} leader)return;
         if(raid.ValidSiroco&&SirocoPhaseWaiting(context))return;
         if(await LocalRaidCardsModule.ShowAsync(context,sequence,token))return;
+        // 最后一界 C46 回营。等真正的城镇 C35 再显示结果，避免重开战况图。
+        if(raid is {ValidClassic:true,Classic.Prey:false,Finished:true})return;
         var run=snapshot.Get<LocalDungeonState>();
         bool inside=run is {Gate:LocalOzmaGuide.Gate or LocalSirocoRun.Gate or LocalClassicRaidRun.FiendGate or LocalClassicRaidRun.PreyGate,Definition:not null,DungeonCleared:false,Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready};
         if(entered&&!inside)return;

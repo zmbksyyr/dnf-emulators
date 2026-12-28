@@ -44,6 +44,8 @@ public static class LocalRaidTeam
                 :!guide.ClassicReady(account,waiting,team)&&!guide.NormalReady(account,waiting,team)&&!guide.SirocoReady(account,waiting,team))return Reject();
             if(bind.Previous==0&&!bind.Rejoin&&!LocalRaid.CanClear(team,await inventory.ReadAssetsAsync(account,token),guide.Time.GetUtcNow()))
                 return Reject();
+            // 漩涡结算按本人死亡次数评级，不能复制团长或其他通关者的计数。
+            if(team.Channel==45)team=team with {GuideDeaths=prior.GuideDeaths};
             return new("LocalRaid",new LocalRaidOutcome("Bound",character,team.Key,team,bind.Previous==0?waiting:channel));
         }
         if(command is LocalRaidPark park)
@@ -83,7 +85,10 @@ public static class LocalRaidTeam
             {
                 LocalCommerceExecutor.ValidatePrepared(account,before,recipient,
                     LocalBattlePassGameplayProgress.Normalize(prepared,account,before,recipient,bag),prepared.ProposedAccount,prepared.ProposedAssets);
-                return new("LocalRaid",Prepared:new CreditWrite(prepared,credit.Team,channel,award));
+                if(idle&&classic is {Prey:false,Finished:true})
+                    channel=channel with {Position=LocalRaid.Waiting(channel.Kind,classic.Single),LastTransition=null};
+                var credited=classic.Prey?credit.Team:credit.Team with {GuideDeaths=prior.GuideDeaths};
+                return new("LocalRaid",Prepared:new CreditWrite(prepared,credited,channel,award));
             }
             catch{prepared.Dispose();throw;}
         }

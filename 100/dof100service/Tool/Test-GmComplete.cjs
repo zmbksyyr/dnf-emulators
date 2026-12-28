@@ -7,7 +7,7 @@ const {chromium} = require('playwright');
 const root = path.resolve(__dirname, '../Server/GmWeb');
 const tabs = ['overview', 'equip-options', 'cargo', 'stackables', 'weiyang',
     'quests', 'mercenary', 'wedding', 'mail', 'wardrobe', 'gifts', 'clears', 'assist', 'save-values', 'event-center', 'guild-hall', 'market',
-    'raid-progress', 'drop-rates', 'dungeon-rules', 'account-manager', 'hot-update', 'item-query', 'self-loop',
+    'raid-progress', 'premiums', 'drop-rates', 'dungeon-rules', 'account-manager', 'hot-update', 'item-query', 'self-loop',
     'auction-bot', 'pickup-announce'];
 const actions = ['grow', 'complete-quests', 'unlock-special-slots', 'set-sp', 'set-tp',
     'expertjob', 'creature-effect', 'reset-skills', 'reset-fatigue', 'pvp-exp', 'pvp-rank'];
@@ -95,8 +95,12 @@ async function test(browser, nativeEditing) {
         assert.deepEqual(await page.locator('.progression-actions [data-progress-action]').evaluateAll(
             els => els.map(e => e.dataset.progressAction)), actions);
         assert.equal(await page.locator('.progression-actions [data-progress-action]:enabled').count(), actions.length);
-        // The original premiums module replaces the plain black-diamond button.
-        assert.ok(await page.getByRole('button', {name: '会员契约'}).isVisible());
+        // The overview shortcut and sidebar route share a single, read-only-on-open tab.
+        await page.locator('#premium-open').click();
+        await page.locator('[data-panel="premiums"]').waitFor({state: 'visible'});
+        assert.equal(await page.locator('dialog[open]').count(), 0);
+        assert.equal(await page.locator('#tool-page').inputValue(), 'premiums');
+        assert.equal(await page.locator('[data-work-tab="premiums"]').count(), 1);
         for (const tab of tabs) await go(tab);
         await go('overview');
         assert.equal(writes.length, 0, 'navigation must never change state');

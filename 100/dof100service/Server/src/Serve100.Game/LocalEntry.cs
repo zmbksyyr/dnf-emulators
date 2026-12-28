@@ -84,6 +84,7 @@ public sealed record LocalEntryOutcome(LocalEntryStatus Status, LocalAccountSnap
     string? FailurePhase=null) : IModuleOutcome
 {
     public LocalChannelState? Channel { get; init; }
+    public LocalRaidState? LeftFiendRaid { get; init; }
     string IModuleOutcome.Status=>Status.ToString();
     private ImmutableArray<IModuleState> AccountChanges=>!ApplyState ? []
         : Status is LocalEntryStatus.LoggedIn or LocalEntryStatus.List or LocalEntryStatus.Created or LocalEntryStatus.Deleted or LocalEntryStatus.Selected
@@ -95,6 +96,7 @@ public sealed record LocalEntryOutcome(LocalEntryStatus Status, LocalAccountSnap
         get
         {
             var changes=Channel is {} channel?AccountChanges.Add(channel):AccountChanges;
+            if(LeftFiendRaid!=null)return changes.Add(LocalRaidState.Empty);
             return ApplyState&&Status is LocalEntryStatus.LoggedIn or LocalEntryStatus.List or LocalEntryStatus.Selected
                 or LocalEntryStatus.Returned or LocalEntryStatus.Exited?changes.Add(LocalDungeonLuckClock.Empty).Add(LocalRaidState.Empty)
                     .Add(LocalLostLandEffects.Empty):changes;
@@ -405,10 +407,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                         var activeRaid=context.Snapshot.Get<LocalRaidState>();
                         if(activeRaid is {ValidClassic:true}&&(context.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle}
                             ||context.Snapshot.Get<LocalTownRecovery>()?.Current(before)==true))return Result(LocalEntryStatus.InvalidPhase);
-                        bool boarding=activeRaid is {ValidClassic:true,Classic.Prey:true,Timer:{Running:false}}
-                            &&change is {PreviousArea:2,Area:3};
-                        return LocalRaid.ChangeArea(before,channel,change,activeRaid is {Key:>0},
-                            boarding||activeRaid is {ValidClassic:true,Timer.Running:true,Finished:false}?activeRaid!.Classic:null);
+                        return LocalRaid.ChangeArea(before,channel,change,activeRaid);
                     }
                     // Oculus lobby transitions must use the channel projection
                     // and the current party; never fall through to SaveTown.

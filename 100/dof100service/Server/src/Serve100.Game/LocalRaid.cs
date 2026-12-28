@@ -361,19 +361,25 @@ public static class LocalRaid
             {Channel=channel with {Position=origin with {X=x,Y=y}}});
     }
 
-    public static CommandEffect ChangeArea(LocalAccountSnapshot account,LocalChannelState channel,LocalTownChangeCommand change,bool active,LocalClassicRaidRun? battle=null)
+    public static CommandEffect ChangeArea(LocalAccountSnapshot account,LocalChannelState channel,LocalTownChangeCommand change,LocalRaidState? raid)
     {
+        bool boarding=raid is {ValidClassic:true,Classic.Prey:true,Timer.Running:false}&&change is {PreviousArea:2,Area:3};
+        var battle=boarding||raid is {ValidClassic:true,Timer.Running:true,Finished:false}?raid!.Classic:null;
+        // 漩涡结算回到基地后，走左门回最后防线，同时退出本人所在的攻坚队。
+        bool leaving=channel.Kind==LocalChannelKind.Fiendwar
+            &&raid is {Key:>0,ValidClassic:true,Classic:{Prey:false} field,Timer.Running:true,Finished:true}
+            &&change is {Area:1,NativeNpc:false}&&change.PreviousArea==(field.Single?33:2);
         // 45/50 的等待区由建团或加入攻坚队进入，不能从营地直接步行进入。
         int lastArea=ClassicChannel(channel.Kind)?1:2;
         if(!channel.Ready||account.Phase!=LocalEntryPhase.TownReady||channel.Position is not {} origin
             ||change.Town!=Town(channel.Kind)||origin.Town!=change.Town||change.PreviousTown!=origin.Town
             ||change.PreviousArea!=origin.Area
-            ||(battle!=null?!battle.CanMove(origin.Area,change.Area)
-                :active||origin.Area>lastArea||change.Area>lastArea||Math.Abs(origin.Area-change.Area)!=1)
+            ||!leaving&&(battle!=null?!battle.CanMove(origin.Area,change.Area)
+                :raid is {Key:>0}||origin.Area>lastArea||change.Area>lastArea||Math.Abs(origin.Area-change.Area)!=1)
             ||change.TransitionKind!=0||change.TargetNpcId!=0)
             return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.InvalidPhase,account));
         var target=new LocalTownPoint(origin.Town,change.Area,change.X,change.Y,change.Direction);
         return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.RaidAreaChanged,account)
-            {Channel=channel with {Position=target,LastTransition=null}});
+            {Channel=channel with {Position=target,LastTransition=null},LeftFiendRaid=leaving?raid:null});
     }
 }

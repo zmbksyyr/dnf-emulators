@@ -23,6 +23,8 @@ async function test(browser) {
         roster:{accounts:[{accountId:1}], characters:[{accountId:1,id:7,name:"模拟角色",level:90,classId:1,revision:"1"}]},
         capabilities:{items:[]}, "resource-progress":{state:"complete"},
         "characters/7/mail":[], "characters/7/inventory":[],
+        "characters/7/premiums":{accountId:1,characterId:7,revision:"1",now:1800000000,editable:true,
+            types:[{type:56,name:null,implemented:true,active:false,until:0,effects:{}}]},
         "characters/7/cargo":{revision:"1", characterRevision:"1", items:[], editable:true,
             created:true, firstCapacity:24, accountCapacity:8, accountGold:0, characterGold:0},
         stackables:{items:[],total:0}, equipment:{items:[],total:0}
@@ -113,6 +115,22 @@ async function test(browser) {
         assert.equal(new URL(page.url()).hash, "#"+route);
         await check(["overview","stackables","mail"], route);
     }
+    await page.setViewportSize({width:1120,height:780});
+    const search=page.locator(".arad-nav-search");
+    await search.fill("黑钻");
+    await search.press("Enter");
+    const withPremiums=["overview","stackables","mail","premiums"];
+    await check(withPremiums,"premiums");
+    assert.equal(new URL(page.url()).hash,"#premiums");
+    await go("overview");
+    await page.locator("#premium-open").click();
+    await check(withPremiums,"premiums");
+    await load("premiums");
+    await check(withPremiums,"premiums");
+    assert.deepEqual(await page.evaluate(() => window.navClicks), ["premiums"]);
+    await load("");
+    await check(withPremiums,"premiums");
+    assert.deepEqual(await page.evaluate(() => window.navClicks), ["premiums"]);
     assert.deepEqual(errors, []);
     assert.deepEqual(writes, []);
     console.log("GM tabs: unique pages, persistent restore, hash priority, close groups, middle click and overflow PASS.");

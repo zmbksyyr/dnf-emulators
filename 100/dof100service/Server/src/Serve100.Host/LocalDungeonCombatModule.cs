@@ -253,7 +253,8 @@ public static class LocalDungeonCombatModule
             {
                 // 原生客户端：先回 1/39 成功回执（8 字节，首字节 1），再推 0/38、0/37。
                 if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&(outcome.Result is LocalDungeonCombatStatus.Accepted or LocalDungeonCombatStatus.Replay
-                    ||outcome.Result==LocalDungeonCombatStatus.Deferred&&outcome.Run.PendingSirocoDeath is not null))
+                    ||outcome.Result==LocalDungeonCombatStatus.Deferred&&(outcome.Run.PendingSirocoDeath is not null
+                        ||outcome.Run.FiendPlanet?.PendingDeath is not null)))
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,39,packet.Sequence,
                         [1,0,0,0,0,0,0,0]),token);
                 await ProjectDeathAsync(outcome,quests,context,packet.Sequence,token);
@@ -363,6 +364,14 @@ public static class LocalDungeonCombatModule
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.Ozma is {} raid)
                 {
                     await LocalRaidModule.SyncDirectoryAsync(context,raid,outcome.Run);
+                    if(!raid.Finished&&outcome.Run.Definition?.Id is 291100364 or 291100339)
+                    {
+                        string hint=outcome.Run.Definition.Id==291100364
+                            ?"黑暗超时空已通关。回到兵营，进入纯白超时空击败罗什，双界通关后奖励发至邮箱。"
+                            :"纯白超时空已通关。回到兵营，进入黑暗超时空击败罗什，双界通关后奖励发至邮箱。";
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
+                            sequence,LocalServerNoticePackets.SystemLine(hint)),token);
+                    }
                     if(outcome.OzmaMailId!=0)
                     {
                         await LocalCommerceModule.ProjectMailAlarmAsync(context,sequence,outcome.Account,token);
@@ -371,7 +380,7 @@ public static class LocalDungeonCombatModule
                             :raid.Finished?"奥兹玛攻坚成功，二阶段奖励已发至邮箱。":"一阶段攻坚成功，奖励已发至邮箱。混沌王座已开放。";
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
                             sequence,LocalServerNoticePackets.Announcement(message)),token);
-                        if(raid.Classic==null)await LocalRaidCardsModule.StageAsync(context,sequence,outcome.OzmaMailId,token);
+                        if(raid.Classic is not {Prey:true})await LocalRaidCardsModule.StageAsync(context,sequence,outcome.OzmaMailId,token);
                     }
                     if(outcome.Run is {Gate:LocalSirocoRun.Gate or LocalClassicRaidRun.FiendGate or LocalClassicRaidRun.PreyGate,DungeonCleared:true})
                     {

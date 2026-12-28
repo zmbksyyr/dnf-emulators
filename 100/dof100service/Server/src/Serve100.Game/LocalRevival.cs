@@ -321,6 +321,9 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
             if(status==LocalRevivalStatus.Dead&&run.Gate==LocalOzmaGuide.Gate
                 &&context.Snapshot.Get<LocalRaidState>() is {ValidOzma:true,Guide.Normal:false} active)
                 camp=active with {GuideDeaths=checked((ushort)(active.GuideDeaths+1))};
+            if(status==LocalRevivalStatus.Dead&&run.Gate==LocalClassicRaidRun.FiendGate
+                &&context.Snapshot.Get<LocalRaidState>() is {ValidClassic:true,Channel:45,Finished:false} battle)
+                camp=battle with {GuideDeaths=checked((ushort)(battle.GuideDeaths+1))};
             if(failedRun&&command is LocalDungeonReturnCommand {Expired:false}&&run.Gate==LocalOzmaGuide.Gate
                 &&context.Snapshot.Get<LocalRaidState>() is {ValidOzma:true,Guide.Normal:false} raid)
             {
@@ -333,6 +336,11 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
                 &&context.Snapshot.Get<LocalRaidState>() is {ValidClassic:true,Classic.Prey:true} flight
                 &&context.Snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.Prey} channel)
                 returning=channel with {Position=flight.Finished?LocalRaid.Waiting(channel.Kind):new(59,3,1164,176,5),LastTransition=null};
+            // 漩涡只在攻坚结束后回基地。仍在战斗的队友也等自己的回城流程再切区。
+            if(status==LocalRevivalStatus.Returned&&run.Gate==LocalClassicRaidRun.FiendGate
+                &&context.Snapshot.Get<LocalRaidState>() is {ValidClassic:true,Classic:{Prey:false,Finished:true} fiend}
+                &&context.Snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.Fiendwar} field)
+                returning=field with {Position=LocalRaid.Waiting(field.Kind,fiend.Single),LastTransition=null};
             return new("LocalRevival",Prepared:new Prepared(write,nextRun,status,pending,account,assets,run,false,
                 failedRun&&deathReturn?LocalRevivalRules.DeathWeaknessCondition:null,deathReturn,camp,returning));}
         catch{write.Dispose();throw;}
