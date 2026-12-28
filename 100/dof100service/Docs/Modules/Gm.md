@@ -157,6 +157,8 @@ $id = '31570003-' + ([guid]::NewGuid().ToString().Substring(9))
 
 接口：`/api/gifts`、`/api/gifts/settings`、`/api/gifts/{id}/delete`、`/api/gifts/{id}/claims`、`/api/clears`、`/api/clears/settings`、`/api/clears/delete`、`/api/drops/dungeons`、`/api/drops/dungeons/{id}/monsters`、`/api/drops/dungeons/{id}/items`、`/api/resources?ids=`。写请求沿用同源和 `X-GM-Request` 检查。
 
+网页 GM「物品发送」页除当前角色外，还可选择发送对象：**在线角色**、**全部角色**或**按账号首个角色位**（每个账号取角色位 `storage_slot` 最小的角色）。三者共用 `POST /api/mail-broadcast`（正文 `requestId`、`itemId`、`count`、`scope=online|all|accounts`，装备可带 `equipment`；`GmWebMailBroadcast.cs`）。服务端按范围读取 `local_entry_characters`（排除拍卖行机器人账号），逐角色复用 `GrantWebMailAsync` 投递并返回每个目标的 `Granted/Replay/Queued/Failed`。离线角色进入排队（`gm-mail-outbox`），回城后自动送达；在线可达的角色直接进邮箱。每个目标的操作号由 `requestId` 与角色号派生，同一请求重试只重放、不重复投递。非当前角色范围仅支持邮件发放：宠物/护石等直接入包物品、整套发放和批量发送仍只对当前角色开放。
+
 ### 倍率与次数
 
 「倍率设置」由 `LocalPlayPolicyStore` 读出，存入 `LocalPlayPolicy.Current`，保存后立即替换。普通装备、世界掉落、史诗和神话倍率在开局时固定到该局；疲劳、入场材料和入场次数在扣除时读取。史诗和神话倍率只作用于智慧的引导。不限次数适用于魔界裂缝、黑鸦之境、流放者山脉和洞察之眼。
