@@ -125,10 +125,11 @@ public sealed partial class CharStore
         return NormalizeDuelSkillQuestDiscount(created) ?? created;
     }
 
-    internal CharRow? SetDuelSkillsAndSpSpent(string accountId, CharRow expected, IReadOnlyDictionary<int, (int Level, int Slot)> skills, long spSpent, bool clearLegacyGrants = false)
+    internal CharRow? SetDuelSkillsAndSpSpent(string accountId, CharRow expected, IReadOnlyDictionary<int, (int Level, int Slot)> skills, long spSpent, bool clearLegacyGrants = false, IEnumerable<int>? removeLegacyFreeRanks = null)
     {
         if (accountId != expected.AccountId) return null;
         var legacyFreeRanks = clearLegacyGrants ? new HashSet<int>() : DuelLegacyFreeRanks(expected, GetDuelSkills(expected));
+        if (removeLegacyFreeRanks != null) legacyFreeRanks.ExceptWith(removeLegacyFreeRanks);
         string state = WithDuelSkillsAndSpSpent(expected.StateJson, skills, spSpent, legacyFreeRanks);
         return CommitCharacterState(expected, state);
     }

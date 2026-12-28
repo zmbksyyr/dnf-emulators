@@ -37,6 +37,20 @@ public sealed partial class GameServer
         var floors=SkillBranches.Initial(grow,row.Level,row.Job,duel).ToDictionary(v=>v[0],v=>v[1]);
         if (!duel) foreach (var floor in AwakeningFreeSkills.Floors(row, nonDuelLearningLevel)) floors[floor.Key] = Math.Max(floors.GetValueOrDefault(floor.Key), floor.Value);
         var legacyFreeRanks = duel ? CharStore.DuelLegacyFreeRanks(row, skills) : null;
+        var autoAwakeningPassives = new Dictionary<int, int>();
+        if (duel && autoAllocation)
+        {
+            foreach (int stage in new[] { 2, 3 })
+            {
+                int slot = stage == 2 ? 110 : 111;
+                foreach (var awakening in DuelSkillRules.AwakeningPassives(row.Job, grow, stage))
+                {
+                    int skillId = awakening[0];
+                    if (row.Level >= awakening[2]) autoAwakeningPassives.TryAdd(skillId, slot);
+                }
+            }
+        }
+        var removedLegacyFreeRanks = autoAwakeningPassives.Keys.ToHashSet();
         int? learningLevel = duel ? DuelSkillRules.LearningLevel : nonDuelLearningLevel;
         bool questDiscount = CharStore.GetCompletedQuests(row).Contains(SkillQuestDiscounts.QuestId);
         for(int i=0;i<count;i++) {
@@ -48,6 +62,7 @@ public sealed partial class GameServer
                 await Fail("pve-only skill in duel");
                 return;
             }
+            if (duel && autoAllocation && autoAwakeningPassives.ContainsKey(id)) continue;
             var def=SkillBranches.Get(row.Job,id,grow);
             if(def==null){await Fail("skill/direction");return;}
             skills.TryGetValue(id,out var old);int target=old.Level+(refund==1?-n:n);
@@ -71,6 +86,40 @@ public sealed partial class GameServer
             if(target==0)planned.Remove(id);else planned[id]=(target,slot);
             changed.Add((slot,id,target));
         }
+        if (duel && autoAllocation && autoAwakeningPassives.Count > 0)
+        {
+            var primaryBySlot = autoAwakeningPassives.GroupBy(pair => pair.Value)
+                .ToDictionary(group => group.Key, group => group.First().Key);
+            foreach (var pair in primaryBySlot.OrderBy(pair => pair.Key))
+            {
+                int slot = pair.Key;
+                int primarySkillId = pair.Value;
+                int? occupantId = planned.Where(skill => skill.Value.Slot == slot).Select(skill => (int?)skill.Key).FirstOrDefault();
+                if (occupantId.HasValue && occupantId.Value != primarySkillId)
+                {
+                    var occupant = planned[occupantId.Value];
+                    used.Remove(slot);
+                    var occupantDef = SkillBranches.Get(row.Job, occupantId.Value, grow);
+                    int movedSlot = SkillCatalog.AllocateSlot(used, occupantDef?.Active ?? false);
+                    used.Add(movedSlot);
+                    planned[occupantId.Value] = (occupant.Level, movedSlot);
+                    changed.Add((movedSlot, occupantId.Value, occupant.Level));
+                }
+                used.Add(slot);
+            }
+            foreach (var pair in autoAwakeningPassives.OrderBy(pair => pair.Value).ThenBy(pair => pair.Key))
+            {
+                int skillId = pair.Key;
+                int targetSlot = primaryBySlot[pair.Value] == skillId
+                    ? pair.Value
+                    : (planned.TryGetValue(skillId, out var existing) && existing.Slot is >= 102 and <= 254 && existing.Slot != 110 && existing.Slot != 111
+                        ? existing.Slot
+                        : SkillCatalog.AllocateSlot(used, active: false));
+                used.Add(targetSlot);
+                planned[skillId] = (0, targetSlot);
+                changed.Add((targetSlot, skillId, 0));
+            }
+        }
         foreach(var pair in planned) {
             var d=SkillBranches.Get(row.Job,pair.Key,grow);if(d==null)continue;
             for(int i=0;i+1<d.Prereq.Length;i+=2)if(!planned.TryGetValue(d.Prereq[i],out var pre)||pre.Level<d.Prereq[i+1]) {
@@ -92,7 +141,7 @@ public sealed partial class GameServer
         }
         if (autoAllocationAllowance > 0 && spent > spLimit)
             _log.Write($"DIAG skill29 auto-allocation quest-SP allowance id={row.Id} used={spent-spLimit}");
-        var updated=duel?_store.SetDuelSkillsAndSpSpent(s.Account,row,planned,spent):_store.SetSkillsAndSpSpent(s.Account,row.Id,planned,spent);if(updated==null){await Fail("persist");return;}
+        var updated=duel?_store.SetDuelSkillsAndSpSpent(s.Account,row,planned,spent, removeLegacyFreeRanks: autoAllocation ? removedLegacyFreeRanks : null):_store.SetSkillsAndSpSpent(s.Account,row.Id,planned,spent);if(updated==null){await Fail("persist");return;}
         s.Selected=updated;int index=s.Roster.FindIndex(c=>c.Id==row.Id);if(index>=0)s.Roster[index]=updated;
         if(duel && autoAllocation)s.PracticeAuto=updated.Id;
         int sp=AvailableSp(s,updated.Level),tp=AvailableTp(s);
