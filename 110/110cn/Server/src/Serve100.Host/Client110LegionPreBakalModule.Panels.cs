@@ -452,7 +452,8 @@ public static partial class Client110LegionPreBakalModule
             context,
             Client110LegionPreBakalPackets.EventInfoNoticeOpcode,
             sequence,
-            Client110FestivalItemsPackets.EventVisibility108(runtime.OpenEventIds, battlePassEndsAt),
+            Client110FestivalItemsPackets.EventVisibility108(
+                Client110FateTown.OpenEventIds(runtime.OpenEventIds, context.Client110Fate), battlePassEndsAt),
             token);
 
         // 2. 推送 N2262 (84B) 军团周入场与每周轮换 Boss 顺序

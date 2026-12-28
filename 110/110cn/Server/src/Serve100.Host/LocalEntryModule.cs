@@ -332,7 +332,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     // 因此必须在发送 ACK1 之前下发全天候团本/军团/变换器 N108 开关。
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,
                         Client110FestivalItemsPackets.EventVisibilityOpcode,packet.Sequence,
-                        Client110FestivalItemsPackets.EventVisibility108(Client110FestivalItemsPackets.AlwaysOpenEndgameEventIds)),token);
+                        Client110FestivalItemsPackets.EventVisibility108(Client110FateTown.OpenEventIds(
+                            Client110FestivalItemsPackets.AlwaysOpenEndgameEventIds,context.Client110Fate))),token);
                 }
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,1,packet.Sequence,reply.Body),token);
                 if(!reply.SettingsSent)
@@ -467,6 +468,17 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     var townChange=context.Client110Bridge
                         ?Client110EntryPackets.ReadTownChangeRequest(packet.Body)
                         :LocalEntryPackets.ReadTownChangeRequest(packet.Body);
+                    if(context.Client110Bridge && Client110FateTown.IsCampTravel(townChange))
+                    {
+                        if(Client110FateTown.Travel(townChange,packet.Body,context.Client110Fate) is not {} travel)
+                        {
+                            await Reply(LocalEntryPackets.TownChangeOpcode,Client110EntryPackets.TownChangeRejected(
+                                townChange.Town,townChange.Town==uint.MaxValue&&townChange.Area==byte.MaxValue?uint.MaxValue:townChange.Area));
+                            return new("LocalEntryRejected","Invalid activity town request");
+                        }
+                        command=travel;
+                        break;
+                    }
                     // The native NPC confirmation uses a recognized U32 tail.
                     // Its unsupported lobby transfer belongs to the owner's
                     // existing business refusal; unknown extended forms do not.

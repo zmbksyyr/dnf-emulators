@@ -271,6 +271,7 @@ public static partial class Program
                 gameplay.ExperienceMultiplier,sp.GetRequiredService<ILocalExpertJobCatalog>())
                 {
                     GuideFameCatalog=bridge110?sp.GetRequiredService<Client110FameCatalog>():null,
+                    Client110Fate=bridge110?sp.GetRequiredService<ILocalFateCatalog>():null,
                     GuideGrowthCatalog=bridge110?sp.GetRequiredService<ILocalClient110GrowthCatalog>():null
                 });
             builder.Services.AddSingleton<ILocalQuestCatalog>(sp=>sp.GetRequiredService<LocalQuestCatalog>());
@@ -675,6 +676,7 @@ public static partial class Program
             aradConquest:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalAradConquestService>():null,
             client110DirectAdmission:sp.GetService<Client110DirectAdmission>(),
             client110AvatarActions:bridge110&&gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalUniqueAvatarActionCatalog>():null,
+            client110Fate:bridge110&&gameplay.LocalAccountEnabled?sp.GetRequiredService<ILocalFateCatalog>():null,
             bakalRaid:bridge110?sp.GetService<Client110BakalRaidModule.Client110BakalRaidCoordinator>():null));
         builder.Services.AddSingleton<IHostedService>(sp=>new FoundationService(sp.GetRequiredService<TcpServer>(),sp.GetRequiredService<IStateStore>(),
             sp.GetRequiredService<IResourceProvider>(),sp.GetRequiredService<IHostApplicationLifetime>(),sp.GetRequiredService<ILogger<FoundationService>>(),probe,stop,
