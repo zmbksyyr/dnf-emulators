@@ -630,6 +630,17 @@ async Task BladeClear(uint id)
                         }
                         Check(CharStore.IsKnownEquipment(drop.Item),"activity equipment "+drop.Item);
                         if(db.GetBladeSong(s.Account).Journal.Counts.GetValueOrDefault(5)==0){
+                            // Story rewards can fill the initial 24 slots. Check refusal before opening more slots in this sandbox.
+                            int stage=CharStore.GetExpansionStage(s.Selected);
+                            var bag=CharStore.GetInventory(s.Selected);
+                            if(Enumerable.Range(9,24+stage*8).All(slot=>bag.Any(i=>i.Slot==slot))){
+                                await Op(43,Words((int)drop.Key));
+                                Check(!s.GroundDrops[drop.Key].Picked && CharStore.GetInventory(s.Selected).SequenceEqual(bag),"full bag keeps ground loot");
+                                Check(db.GetBladeSong(s.Account).Journal.Counts.GetValueOrDefault(5)==0,"failed pickup awards no progress");
+                                var expanded=db.AdvanceExpansionStage(s.Account,s.Selected.Id,stage);
+                                Check(expanded.Row!=null && expanded.NewStage==stage+1,"sandbox opens eight more slots");
+                                s.Selected=expanded.Row;
+                            }
                             await Op(43,Words((int)drop.Key));await Op(43,Words((int)drop.Key));
                             Check(db.GetBladeSong(s.Account).Journal.Counts[5]==1,"pickup counted once");
                         }
@@ -1080,7 +1091,19 @@ for (uint quest = 12450; quest <= 12461; quest++)
     else await BladeClear(quest == 12450 ? 100002458 : 100002459 + quest - 12452);
     if(route21 && quest==12461)
         Check(RoomSnapshot(38,1)[4+3149]==0,"no Seria before turning in the last Blade story quest");
+    if(quest==12461 && CharStore.GetExpansionStage(s.Selected)==0 &&
+       CharStore.GetInventory(s.Selected).Count(i=>i.Slot is >=9 and <=32)>18)
+    {
+        var prior=CharStore.GetInventory(s.Selected);
+        await Op(34,Quest(34,quest));
+        Check(!CharStore.GetCompletedQuests(s.Selected).Contains(quest) &&
+            CharStore.GetInventory(s.Selected).SequenceEqual(prior),"retain story quest and rewards on full bag");
+        var open=db.AdvanceExpansionStage(s.Account,s.Selected.Id,0);
+        Check(open.Row!=null && open.NewStage==1,"sandbox opens equipment slots for Seria rewards");
+        s.Selected=open.Row;
+    }
     await Finish(quest);
+    if(quest==12461)Check(Count(101010373)>0 && Count(100260138)>0,"last story gear delivered");
     if(route21 && quest==12454)Check(s.Town==131&&s.Area==2,"story 131");
     if(route21 && quest==12461){
         Check(s.Town==132&&s.Area==1,"story 132");

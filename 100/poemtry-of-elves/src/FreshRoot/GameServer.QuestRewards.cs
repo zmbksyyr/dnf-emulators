@@ -21,11 +21,23 @@ public sealed partial class GameServer
 
     // Preflight before the objective is retired. Some quests already reserve and
     // deliver their item in the objective transaction itself.
+    private static long[] BladeStoryGear(uint questId) => questId switch
+    {
+        12450=>[101010438,10403,12403,14403,16403,18403],
+        12456=>[101010440,10407,12407,14407,16407,18407],
+        12457=>[20008,24007,22006],
+        12461=>[101010373,100060157,100110146,100160110,100210132,100260138],
+        _=>[]
+    };
+
     private static bool CanDeliverQuestReward(CharRow row, uint id, ushort choice)
     {
-        if(!QuestSeries.Catalog.ContainsKey(id) && ClassQuestRules.Stage(id)==0 &&
-           id is not (>=8884 and <=8886 or >=8891 and <=8893 or 8895 or 8896 or 9758 or 9759))return true;
         var (_,gold,items)=QuestRewards.Resolve(row,id,choice);
+        if(items.Count==0 && id is >=12450 and <=12461 && IsBladeSongChar(row))
+            items.AddRange(BladeStoryGear(id).Select(item=>(item,1L)));
+        if(!QuestSeries.Catalog.ContainsKey(id) && ClassQuestRules.Stage(id)==0 &&
+           id is not (>=8884 and <=8886 or >=8891 and <=8893 or 8895 or 8896 or 9758 or 9759) &&
+           !items.Any(x=>CharStore.IsPetGrant(x.Item) || DungeonRewards.IsDropGear(x.Item)))return true;
         if(id is 3473 or 676 or 677 or 2711 or 12483 or 8893 or 9758 or 9759)items.Clear();
         if(items.Count==0 && gold==0)return true;
         return CharStore.PlanDungeonLoot(row,$"quest:{QuestSeries.Receipt(id)}",items,checked((int)gold))!=null;
@@ -41,15 +53,7 @@ public sealed partial class GameServer
         // These class-specific acts are missing from the general reward table.
         if(questId is >=12450 and <=12461 && IsBladeSongChar(s.Selected))
         {
-            long[] gear=questId switch
-            {
-                12450=>[101010438,10403,12403,14403,16403,18403],
-                12456=>[101010440,10407,12407,14407,16407,18407],
-                12457=>[20008,24007,22006],
-                12461=>[101010373,100060157,100110146,100160110,100210132,100260138],
-                _=>[]
-            };
-            if(items.Count==0)items.AddRange(gear.Select(id=>(id,1L)));
+            if(items.Count==0)items.AddRange(BladeStoryGear(questId).Select(id=>(id,1L)));
             int target=BladeSongRestrictions.QuestEntries.FirstOrDefault(q=>q.Id==questId+1)?.Min??17;
             if(s.Selected.Level<target)
             {
@@ -73,6 +77,7 @@ public sealed partial class GameServer
             if (lootRow != null)
             {
                 ApplyTicketRow(s, lootRow);
+                if(safeItems.Any(i=>CharStore.IsPetGrant(i.Item)))await SendPetsAsync(stream,s);
                 var afterInv = CharStore.GetInventory(lootRow);
                 foreach (var changed in afterInv.Where(i => !before.Contains(i)))
                 {

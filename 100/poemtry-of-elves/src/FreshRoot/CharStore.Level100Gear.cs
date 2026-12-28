@@ -59,6 +59,37 @@ public sealed partial class CharStore
             (12, 2) => HeavySet, // 混沌魔灵 重甲
             (12, 3) => PlateSet, // 帕拉丁 板甲
             (12, 4) => LightSet, // 龙骑士 轻甲
+            (10, 0) => PlateSet, // 缔造者
+            (5, 1) => LeatherSet,
+            (5, 2) => HeavySet,
+            (5, 3) => ClothSet,
+            (5, 4) => LeatherSet,
+            (7, 1) => ClothSet,
+            (7, 2) => LightSet,
+            (7, 3) => HeavySet,
+            (7, 4) => LightSet,
+            (8, 1) => ClothSet,
+            (8, 2) => LeatherSet,
+            (8, 3) => LeatherSet,
+            (8, 4) => LeatherSet,
+            (8, 5) => ClothSet,
+            (11, 1) => LightSet,
+            (11, 2) => PlateSet,
+            (11, 3) => HeavySet,
+            (11, 4) => LeatherSet,
+            (11, 5) => LeatherSet,
+            (13, 1) => HeavySet,
+            (13, 2) => LightSet,
+            (13, 3) => HeavySet,
+            (13, 4) => LeatherSet,
+            (14, 1) => PlateSet,
+            (14, 2) => HeavySet,
+            (14, 3) => ClothSet,
+            (14, 4) => HeavySet,
+            (15, 1) => LightSet,
+            (15, 2) => LeatherSet,
+            (15, 3) => HeavySet,
+            (15, 4) => ClothSet,
             _ => null,
         };
     }

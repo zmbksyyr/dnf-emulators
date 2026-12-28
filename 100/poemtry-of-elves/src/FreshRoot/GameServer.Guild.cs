@@ -106,7 +106,7 @@ public static class GuildClientPackets
         string[] gradeNames = { "", "会长", "副会长", "高级会员", "普通会员", "新进会员" };
         for (int i = 0; i < 6; i++)
         {
-            Wire.PutU32(w, Permissions((byte)i));
+            Wire.PutU32(w, Permissions((byte)i) | (1u<<14));
             byte[] nb = Gbk.GetBytes(gradeNames[i]);
             w.AddRange(nb);
             w.AddRange(new byte[24 - nb.Length]);
@@ -644,6 +644,8 @@ public sealed partial class GameServer
         byte grade = g.GradeOf(s.Selected.Id);
         _log.Write($"DIAG guild-restore id={s.Selected.Id} guild={g.Id} master={g.Master} storedGrade={(g.Members.TryGetValue(s.Selected.Id, out var mem) ? mem.Grade : (byte)255)} grade={grade} attendance={res.Granted} funds={g.PublicFunds} exp={g.Experience}");
         await SendGuildInfoAsync(stream, s, g, grade, "town-guild-restore");
+        if(g.Circles.Count>0)await CircleListsAsync(s,g);
+        if(g.Envelopes.Count>0)await EnvelopeCountAsync(s,g,_store.ReadGuildBook(),DateTimeOffset.UtcNow);
     }
 
     private async Task AwardGuildDungeonClearAsync(Stream stream, GameSession s)
@@ -1513,6 +1515,7 @@ public sealed partial class GameServer
             await RejectChatAsync(stream,s,1);
             return;
         }
+        if(kind==73){await CircleChatAsync(stream,s,text);return;}
         if (command.StartsWith("/cdk",StringComparison.OrdinalIgnoreCase))
         {
             await HandleCodeChatAsync(stream,s,command.Length>4 && char.IsWhiteSpace(command[4])?command[5..].Trim():"",kind==3);

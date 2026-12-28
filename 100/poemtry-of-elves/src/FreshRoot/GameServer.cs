@@ -202,7 +202,7 @@ public sealed partial class GameServer
 						byte[] body = tuple.Item4;
                         session.EpicFrame++;
                         session.EconomySequence=op is 183 or 184 or 185 or 186 or 187 or 334 ? tuple.Item3 : null;
-                        session.EpicSequence = op is 64 or 18 or 38 or 1858 or 1859 or 1860 or 1861 or 1862 or 1901 or 1919 or 16 or 25 or 39 or 44 or 45 or 72 or 507 or 777 or 1719 or 1875 or 21 or 22 or 1803 or 1804 or 874 or 1902 or 1903 or 1908 or 1561 or 1857 or 490 or 806 or 1718 or 1810 or 100 or 430 or 451 or 783 or 1015 or 1016 or 1017 or 1795 or 1798 or 1799 or 80 or 1721 or 1722 or 1734 or 1738 or 1739 or 1740 or 1854 or 1855 or 1856 or 1923 or 1924 or 160 or 510 or 549 or 780 or 1409 or 1411 or 1412 or 1802 or 1836 or 1652 or 1766 or 1818 or 1819 or 1820 or 1584 or 1530 or 494 or 17 or 416 or 1937 or 1938 or 1939 or 1940 or 1941 or 1942 or 1956 or 1632 or 1633 or 1769 or 37 or 46 or 255 or 258 or 317 or 449 or 450 or 1107 or 595 or 604 ? tuple.Item3 : null;
+                        session.EpicSequence = op is 1297 or 1774 or 64 or 18 or 38 or 1858 or 1859 or 1860 or 1861 or 1862 or 1901 or 1919 or 16 or 25 or 39 or 44 or 45 or 72 or 507 or 777 or 1719 or 1875 or 21 or 22 or 1803 or 1804 or 874 or 1902 or 1903 or 1908 or 1561 or 1857 or 490 or 806 or 1718 or 1810 or 100 or 430 or 451 or 783 or 1015 or 1016 or 1017 or 1795 or 1798 or 1799 or 80 or 1721 or 1722 or 1734 or 1738 or 1739 or 1740 or 1854 or 1855 or 1856 or 1923 or 1924 or 160 or 510 or 549 or 780 or 1409 or 1411 or 1412 or 1802 or 1836 or 1652 or 1766 or 1818 or 1819 or 1820 or 1584 or 1530 or 494 or 17 or 416 or 1937 or 1938 or 1939 or 1940 or 1941 or 1942 or 1956 or 1632 or 1633 or 1769 or 37 or 46 or 255 or 258 or 317 or 449 or 450 or 1107 or 595 or 604 ? tuple.Item3 : null;
 						_log.LogOp("C2S", "game", op, body.Length, "from=" + remote + " account=" + (session.Account ?? "-"));
 						await RefreshDailyFatigueAsync(stream,session);
                         TracePlayerInteraction(session, op, body);
@@ -704,8 +704,7 @@ public sealed partial class GameServer
             int auraExtra = packet.Length - (633 + nameLen);
             if (rowsStart < 0 || auraExtra < 0 || auraExtra > 8) return packet;
             int petStart = rowsStart + 14 * 25 + auraExtra + 34;
-            // 100 客户端该段在 110 Pinned100 基础上多一个 U32：宠物前 9B 与 5B 处都可能是 guildId 槽，
-            // 两处同时写入公会 ID（另一槽原值为 0 保留），避免版本差异导致客户端仍判“尚未加入公会”。
+            // Mode 0 的两个相邻字段依次为公会编号、小组编号。
             int guildIdAt = petStart - 9;
             int guildIdAltAt = petStart - 5;
             // 原版 CharacterPackets.Mode0 字节布局：宠物本体 15B（U32模板+DSTR空名+U8存活+2B+U32），
@@ -732,7 +731,7 @@ public sealed partial class GameServer
             Array.Copy(nameBytes, 0, result, guildBlockAt + 4, nameBytes.Length);
             Array.Copy(packet, guildBlockAt + 4, result, guildBlockAt + 4 + nameBytes.Length, packet.Length - guildBlockAt - 4);
             BitConverter.GetBytes((uint)guild.Id).CopyTo(result, guildIdAt);
-            BitConverter.GetBytes((uint)guild.Id).CopyTo(result, guildIdAltAt);
+            BitConverter.GetBytes(guild.Circles.FirstOrDefault(c=>c.Users.Contains(row.Id))?.Id??0).CopyTo(result, guildIdAltAt);
             BitConverter.GetBytes((uint)Math.Clamp(1, 1, 15)).CopyTo(result, guildBlockAt + 4 + nameBytes.Length);
             return result;
         }
@@ -979,6 +978,7 @@ public sealed partial class GameServer
 		_log.Write($"DIAG select-quest561 id={s.Selected?.Id} active=[{string.Join(",", s.AcceptedQuests)}]");
 		await SendAsync(stream, s, 0, 342, QuestSnapshot(s, s.Selected,s.Town,s.Area), "select-snapshot342", compressed: true);
 		await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected), "select-quest561");
+        await PublishVolumesAsync(stream,s);
 		await SendAsync(stream, s, 0, 1370, BitConverter.GetBytes((uint)(s.Selected?.Level ?? 1)), "story-digest1370-login-level");
 		await SendAsync(stream, s, 0, 21, Packets.QuestList(s.Selected?.Level ?? 1, s.Selected==null?Array.Empty<uint>():QuestCatalog.GuidanceOffers(s.Selected)), "select-questlist21");
 		List<byte> list = new List<byte>();
@@ -2169,13 +2169,14 @@ public sealed partial class GameServer
 			return;
 		}
 		var item = inv[idx];
+        if(CharStore.GuardDuration(item.ItemId)>0){await UseGuardAsync(stream,s,slot,instance,item.ItemId,itemCode);return;}
         if(OzmaMark(item.ItemId)){await UseOzmaStageAsync(stream,s,44,slot,instance,itemCode);return;}
         if(Group13(item.ItemId)){await UseCooldownPotionAsync(stream,s,slot,instance,itemCode,item.ItemId);return;}
         if(item.ItemId==24){ await FeedPetAsync(stream,s,list,slot,body,itemCode); return; }
         if(await TryUseAccountItemAsync(stream,s,slot,item.ItemId,body,null))return;
         if(await TryUseCapsuleAsync(stream,s,44,body,slot,0,item.ItemId))return;
         if(item.ItemId==BladePass2021.PremiumVoucher||Stella21.Contents(item.ItemId).Id!=0){await UseSummer21(stream,s,body,slot,item.ItemId,itemCode);return;}
-        if(item.ItemId is AttendanceStoneCN.Item or AttendanceStoneCN.Refined)
+        if(AttendanceStoneCN.StoneRule(item.ItemId)!=0)
         {
             if(!CanOpenStone(s) || (itemCode!=0 && itemCode!=item.ItemId))
             {await SendAsync(stream,s,1,44,Packets.Fail(20),"epic-stone-denied");return;}
@@ -2808,6 +2809,11 @@ public sealed partial class GameServer
 				await AlarmMailboxAsync(s.Selected.Id);
 			}
 		}
+        if(CurrentPlayer(s) && s.Selected!=null)
+        {
+            var corrected=_store.MoveLegacyPets(s.Selected);
+            if(corrected!=s.Selected)ApplyTicketRow(s,corrected);
+        }
 		uint townGold = (((object)s.Selected != null) ? ((uint)Math.Max(0, CharStore.GetGold(s.Selected))) : 0u);
 		List<(int Slot, long ItemId, long Count)> townInv = (((object)s.Selected == null) ? new List<(int, long, long)>() : CharStore.GetInventory(s.Selected));
 		ushort townExtra = (ushort)(((object)s.Selected != null) ? CharStore.GetExpansionExtraSlots(s.Selected) : 0);
@@ -2976,12 +2982,23 @@ public sealed partial class GameServer
             s.SkillMasterRefreshAt <= DateTimeOffset.UtcNow.ToUnixTimeSeconds())
             await SendPremiumContractsAsync(stream, s);
         var before=s.Selected;
+        // Complete the normal result path before exit changes the room. Late C46 is idempotent.
+        if(op is 42 or 72 && CurrentPlayer(s) && PendingGuideResult(s))
+        {
+            await DispatchAsync(stream,s,remote,46,Array.Empty<byte>());
+            if(!s.SettlementPublished){await SendAsync(stream,s,1,op,Packets.Fail(20),"guide-save-pending");return;}
+        }
         bool clearBefore=s.SettlementPublished;
         int walletBefore=op==64 ? _store.GetCera(before) : 0;
         var run=op==39 && body.Length>=4 && s.Phase=="Dungeon" ? s.StoryParty : null;
         uint actor=run==null ? uint.MaxValue : BitConverter.ToUInt32(body,0);
         bool first=run!=null && actor<=ushort.MaxValue && (!s.KilledByMap.TryGetValue(s.MapId,out var killed)||!killed.Contains(actor));
         await DispatchCoreAsync(stream,s,remote,op,body);
+        if(op==34 && before!=null && before.Id==s.Selected?.Id && before.StateJson!=s.Selected.StateJson &&
+            CharStore.GetCompletedQuests(s.Selected).Except(CharStore.GetCompletedQuests(before)).Any(CharStore.BookIds.Contains))
+            await PublishVolumesAsync(stream,s);
+        if(op is 36 or 42 && s.Phase=="Town" && s.Selected!=null && CharStore.RestProtected(s.Selected,DateTimeOffset.UtcNow))
+            await SendAsync(stream,s,0,4,[100],"guard-town4");
         await StellaShowAsync(stream,s,DateTimeOffset.UtcNow);
         if(!clearBefore && s.SettlementPublished && CurrentPlayer(s) && op is 39 or 46 or 255 &&
             (s.MiangRun!=null || s.SpecialRunKind==9 || ChallengeCatalog.Rules.Any(r=>r.Kind=="specific dungeon clear" && r.Conditions.Contains((int)s.DungeonId))))
@@ -4078,7 +4095,11 @@ public sealed partial class GameServer
                 break;
             }
             if(!CanDeliverQuestReward(s.Selected,item4,rewardChoice))
-            {await SendAsync(stream,s,1,34,Packets.Fail(7),"quest-reward-space34");break;}
+            {
+                await SendAsync(stream,s,1,34,Packets.Fail(7),"quest-reward-space34");
+                await ActivityFeedbackAsync(stream,s,"奖励未能放入背包，任务已保留。请检查背包和宠物栏的空位后重试。");
+                break;
+            }
             if(!FactionQuests.Visible(s.Selected,item4)){await SendAsync(stream,s,1,34,Packets.Fail(7),"faction-conflict34");break;}
             if(SeasonCatalog.ProofQuest(item4) && !CharStore.WisdomReady(s.Selected,item4))
             {await SendAsync(stream,s,1,34,Packets.Fail(7),"season-quest-not-ready34");break;}
@@ -5848,7 +5869,10 @@ var wisdomDrops=Drops.Read();
 		case 897:
 			await HandleCharacterServiceRequestAsync(stream, s, body);
 			break;
-		case 17:
+        case 1498: case 1499: case 1774: case 1775: case 1294: case 1296: case 1297: case 1298:
+            await GuildExtrasAsync(stream,s,op,body);
+            break;
+        case 17:
 			await HandleGuildChatAsync(stream, s, body);
 			break;
 		case 67: case 68: case 73: case 126: case 140: case 151: case 152: case 153: case 154: case 155: case 156: case 158:

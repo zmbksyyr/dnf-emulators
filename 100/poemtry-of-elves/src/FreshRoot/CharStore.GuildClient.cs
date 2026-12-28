@@ -49,7 +49,7 @@ public sealed partial class CharStore
         return "";
     }
 
-    private (CharRow Row, T Value) GuildMutate<T>(CharRow actor, Func<GuildBook, Guild?, (CharRow Row, T Value)> mutate)
+    private (CharRow Row, T Value) GuildMutate<T>(CharRow actor, Func<GuildBook, Guild?, (CharRow Row, T Value)> mutate, Func<T,int>? walletCredit=null)
     {
         lock (_gate)
         {
@@ -57,9 +57,24 @@ public sealed partial class CharStore
             {
                 var localBook = ReadGuildBook();
                 NormalizeGuildRanks(localBook);
+                AdvanceScores(localBook,DateTimeOffset.UtcNow);
                 var memberGuild = localBook.Guilds.SingleOrDefault(g => g.Members.ContainsKey(actor.Id));
                 var result = mutate(localBook, memberGuild);
-                SaveGuildFile(actor, result.Row, localBook);
+                int credit=walletCredit?.Invoke(result.Value)??0;
+                if(credit==0) SaveGuildFile(actor,result.Row,localBook);
+                else
+                {
+                    bool had=_file.AccountCera.TryGetValue(actor.AccountId,out int old);
+                    if(credit<0 || old<0 || old>int.MaxValue-credit)throw new GuildOpException("点券余额超限");
+                    _file.AccountCera[actor.AccountId]=old+credit;
+                    try { SaveGuildFile(actor,result.Row,localBook); }
+                    catch
+                    {
+                        if(had)_file.AccountCera[actor.AccountId]=old;
+                        else _file.AccountCera.Remove(actor.AccountId);
+                        throw;
+                    }
+                }
                 return result;
             }
             using var conn = new NpgsqlConnection(_cfg.ConnectionString);
@@ -72,10 +87,20 @@ public sealed partial class CharStore
                 init.CommandText = "SELECT registry FROM fresh_guilds WHERE world=1 FOR UPDATE";
                 book = JsonSerializer.Deserialize<GuildBook>((string)init.ExecuteScalar()!) ?? new GuildBook();
                 NormalizeGuildRanks(book);
+                AdvanceScores(book,DateTimeOffset.UtcNow);
             }
             var own = book.Guilds.SingleOrDefault(g => g.Members.ContainsKey(actor.Id));
             if (own != null) GuildRewardRules.SettleGuildTimers(own, DateTimeOffset.UtcNow);
             var (updated, value) = mutate(book, own);
+            int gain=walletCredit?.Invoke(value)??0;
+            if(gain!=0)
+            {
+                using var wallet=new NpgsqlCommand("UPDATE accounts SET cera=cera+@gain WHERE id=@account AND cera BETWEEN 0 AND @cap",conn,tx);
+                wallet.Parameters.AddWithValue("gain",gain);
+                wallet.Parameters.AddWithValue("account",actor.AccountId);
+                wallet.Parameters.AddWithValue("cap",int.MaxValue-Math.Max(0,gain));
+                if(gain<0 || wallet.ExecuteNonQuery()!=1)throw new GuildOpException("点券入账失败");
+            }
             if (updated.StateJson != actor.StateJson)
             {
                 using var cmd = new NpgsqlCommand("UPDATE characters SET state_json=@state, revision=revision+1 WHERE id=@id AND account_id=@account AND state_json=@old", conn, tx);
@@ -286,7 +311,7 @@ public sealed partial class CharStore
             {
                 if (g.Master == actor.Id) throw new GuildOpException("会长不能直接退出，请先转让或解散公会");
                 if (!g.Members.Remove(actor.Id)) throw new GuildOpException("当前角色不在公会");
-                g.Members.Remove(actor.Id);
+                g.LeaveCircle(actor.Id);
                 return (actor, (Row: actor, Guild: g, TargetId: actor.Id, TargetName: actor.Name, Kind: (byte)1));
             }
             byte grade = g.GradeOf(actor.Id);
@@ -296,6 +321,7 @@ public sealed partial class CharStore
             byte targetGrade = g.GradeOf(targetId);
             if (targetGrade <= grade) throw new GuildOpException("只能踢出职级更低的成员");
             g.Members.Remove(targetId);
+            g.LeaveCircle(targetId);
             var removedName = targetName ?? "";
             g.Invitations.Remove(targetId); g.InviteTimes.Remove(targetId);
             return (actor, (Row: actor, Guild: g, TargetId: targetId, TargetName: removedName, Kind: (byte)2));

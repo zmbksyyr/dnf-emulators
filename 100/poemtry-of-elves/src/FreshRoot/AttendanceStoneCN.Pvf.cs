@@ -108,4 +108,56 @@ internal static class AttendanceStoneCN
         }
         return false;
     }
+
+    // 本版 list/stackable.lst 中的 cargo transport stone 动作。15 保留原有额外排除。
+    internal static int StoneRule(long id) => id switch
+    {
+        Item or 490019418 or 490707227 or 490707962 or 490708658 or 490709224 or 490709353 or 490709665 => 4047,
+        Refined => 15,
+        10325866 => 17, // 账号金库神话跨界石，本版 PVF 规则 17
+        490016799 or 490019419 or 490707228 => 4044,
+        490017289 => 4045,
+        490707894 => 4048,
+        490707895 => 4049,
+        490708031 => 4050,
+        490709688 => 4056,
+        _ => 0
+    };
+
+    internal static bool Accepts(long stone,long equipment)
+    {
+        int rule=StoneRule(stone);
+        if(rule==0 || EquipmentMetadata.Level(equipment)!=100)return false;
+        int quality=EquipmentMetadata.Rarity(equipment);
+        if(rule is 17 or 4050 or 4056)return quality==7;
+        if(quality!=4 || !Includes(equipment))return false;
+        int slot=CharStore.WornSlotForEquipment(equipment);
+        return rule switch {
+            4044 => slot==11 && Weapon4044(equipment),
+            4048 => slot is >=12 and <=16,
+            4049 => slot is >=18 and <=23,
+            _ => true
+        };
+    }
+
+    private static bool Weapon4044(long item) => item is
+        >=101000860 and <=101000861 or 101000997 or >=101011025 and <=101011026 or 101011169 or
+        >=101020806 and <=101020807 or 101020937 or >=101030890 and <=101030891 or 101031036 or
+        >=101040587 and <=101040588 or 101040708 or >=102000626 and <=102000627 or 102000765 or
+        >=102010681 and <=102010682 or 102010813 or >=102020583 and <=102020584 or 102020712 or
+        >=102030575 and <=102030576 or 102030690 or >=102040638 and <=102040639 or 102040757 or
+        >=104000656 and <=104000657 or 104000787 or >=104010639 and <=104010640 or 104010766 or
+        >=104020626 and <=104020627 or 104020748 or >=104030639 and <=104030640 or 104030775 or
+        >=104040650 and <=104040651 or 104040777 or >=106000606 and <=106000607 or 106000737 or
+        >=106010631 and <=106010632 or 106010757 or >=106020675 and <=106020676 or 106020801 or
+        >=106030707 and <=106030708 or 106030834 or >=106040579 and <=106040580 or 106040701 or
+        >=108000599 and <=108000600 or 108000726 or >=108010588 and <=108010589 or 108010711 or
+        >=108020498 and <=108020499 or 108020618 or >=108030612 and <=108030613 or 108030739 or
+        >=108040562 and <=108040563 or 108040690 or >=109000565 and <=109000566 or 109000694 or
+        >=109010517 and <=109010518 or 109010638 or >=109030492 and <=109030493 or 109030615 or
+        >=109040373 and <=109040374 or 109040469 or >=114000304 and <=114000305 or 114000391 or
+        >=114010285 and <=114010286 or 114010371 or >=114020187 and <=114020188 or 114020262 or
+        >=114030187 and <=114030188 or 114030262 or >=116000206 and <=116000207 or 116000280 or
+        >=116010180 and <=116010181 or 116010255 or >=116020182 and <=116020183 or 116020257 or
+        >=116030220 and <=116030221 or 116030292;
 }
