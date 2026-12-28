@@ -15,18 +15,18 @@ public interface ILocalGuildCargoStore
 
 public static class LocalGuildCargoRules
 {
-    public static LocalGuildCargoPlan Plan(LocalAccountSnapshot owner,LocalAssetsSnapshot before,LocalGuildCargoCommand command,ILocalPlayerMailPolicy policy)
+    public static LocalGuildCargoPlan Plan(LocalAccountSnapshot owner,LocalAssetsSnapshot before,LocalGuildCargoCommand command)
     {
         var request=command.Request;var cargo=command.Before;var items=cargo.Items;
         if(command.Actor!=owner.Selected?.Id||cargo.Guild==0||request.Cell>=command.Capacity||request.Count==0)
             throw new InvalidDataException("Invalid guild storage slot or actor");
         var held=items.SingleOrDefault(item=>item.Slot==request.Cell);
         var source=request.Deposit?LocalItemRules.All(before).SingleOrDefault(row=>row.Location==0&&row.Slot==request.BagSlot):held;
-        // 本版尚无可复核装备稀有度与封装实例的交接路径。先限可自由交易的普通堆叠物。
+        // 能不能放由客户端按物品置灰，这里只核对物品、数量、锁定和堆叠上限。
         if(source is null||source.Template.TemplateId!=request.Item||source.Template.Kind!=LocalItemKind.Stackable
-            ||source.Count<request.Count||source.Attributes.PinnedForSort||source.Template.AccountAfterFirstTrade
-            ||request.Count>LocalItemRules.StackCapacity(source.Template)||!LocalItemRules.SupportedNew(source)||LocalTradeRules.Tradable(source,policy)!=LocalTradeError.None)
-            throw new InvalidDataException("Guild storage requires an unrestricted ordinary stack");
+            ||source.Count<request.Count||source.Attributes.PinnedForSort||request.Count>LocalItemRules.StackCapacity(source.Template)
+            ||!LocalItemRules.SupportedNew(source))
+            throw new InvalidDataException("Guild storage requires an unlocked ordinary stack");
         LocalAssetsSnapshot next;ushort slot=request.BagSlot;
         if(request.Deposit)
         {
@@ -55,7 +55,7 @@ public sealed record LocalGuildCargoOutcome(string Status,LocalAccountSnapshot A
 {
     public ImmutableArray<IModuleState> StateChanges=>Replay is null?[]:[Account,Assets!,Replay];
 }
-public sealed class LocalGuildCargoExecutor(ILocalAssetsStore store,ILocalPlayerMailPolicy? policy,ICommandExecutor inner):ICommandExecutor
+public sealed class LocalGuildCargoExecutor(ILocalAssetsStore store,ICommandExecutor inner):ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -63,13 +63,13 @@ public sealed class LocalGuildCargoExecutor(ILocalAssetsStore store,ILocalPlayer
         var owner=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         var failed=new CommandEffect("LocalGuildCargo",new LocalGuildCargoOutcome("Rejected",owner));
         var replay=new LocalGuildCargoReplay(owner.Epoch,transfer.Actor,transfer.Sequence,transfer.Request);
-        if(store is not ILocalGuildCargoStore storage||policy is null||!LocalEntryRules.Owns(owner,context.SessionId)
+        if(store is not ILocalGuildCargoStore storage||!LocalEntryRules.Owns(owner,context.SessionId)
             ||!LocalAssetsRules.CanMove(owner,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>())
             ||context.Snapshot.Get<LocalGuildCargoReplay>()==replay)return failed;
         try
         {
             var assets=await store.ReadAssetsAsync(owner,token);
-            var plan=LocalGuildCargoRules.Plan(owner,assets,transfer,policy);
+            var plan=LocalGuildCargoRules.Plan(owner,assets,transfer);
             var write=await storage.PrepareGuildTransferAsync(owner,assets,plan,token);
             try
             {

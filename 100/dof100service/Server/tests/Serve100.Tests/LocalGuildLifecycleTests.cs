@@ -19,6 +19,7 @@ internal static class LocalGuildLifecycleTests
         yield return("Guild draft belongs to one selected character and selection generation",Selection);
         yield return("Guild permit survives wrong replies, expires at 60s and is single use",Permit);
         yield return("Guild invitation survives wrong replies, expires at 120s and is single use",Invite);
+        yield return("Guild invitation and details show the same guild and an invite bypasses applications",InviteDetails);
         yield return("Guild invitation and permit are independent and cancel invalidates pending approval",Independent);
         yield return("Guild permit checks both characters through confirmation and commit",Reselect);
         yield return("Guild direct admission keeps the old application when full and reports the real outcome",DirectAdmission);
@@ -26,6 +27,7 @@ internal static class LocalGuildLifecycleTests
         yield return("Guild applications retain every row beyond 8192 bytes and bind both region widths",ApplicationKeys);
         yield return("Guild queries preserve padded fields, page boundaries and terminal cursors",Pages);
         yield return("Guild CH34 keeps names after town changes, counts dungeon members and reports character exit",Presence);
+        yield return("Guild remote roster registers same-channel actors for menus without town placement",RemoteRoster);
         yield return("Guild failed admission does not leak into the next file commit",SaveFailure);
         yield return("Guild recruitment, tag search, direct joining and member memo share one roster",Recruitment);
         yield return("Only an empty or zero-padded cancellation can clear the current draft",CancelShape);
@@ -52,6 +54,9 @@ internal static class LocalGuildLifecycleTests
         yield return("Guild small groups create, join by password, chat, invite, kick and dissolve with their leader",SmallGroups);
         yield return("Guild hall upgrades and contract options follow the captured native packets",HallFacilities);
         yield return("Guild hall trainer exposes purchasable levels and retains owned buffs on renewal",TrainerLevels);
+        yield return("Guild GM switches auto-join every character and block leaving without blocking kicks",Switches);
+        yield return("Guild character deletion leaves, promotes or disbands regardless of block-leave",GuildDeletion);
+        yield return("Guild auto-join admits newly online characters only while enabled",GuildAutoJoinPresence);
     }
 
     private sealed record Seed(LocalAccountSnapshot Account,LocalChannelState Channel):SessionCommand;
@@ -121,7 +126,7 @@ internal static class LocalGuildLifecycleTests
             }
             _service=new LocalGuildService(file is null?Store:file,World,NullLogger.Instance,Clock);
         }
-        private async Task Register(GameSession session,ushort actor,string name)
+        internal async Task Register(GameSession session,ushort actor,string name)
         {
             await Select(session,actor,name,1);
             await World.RegisterAsync(session,(raw,_)=>
@@ -430,13 +435,48 @@ internal static class LocalGuildLifecycleTests
         Check.True(!f.World.GuildMembersOf!(1).Contains((ushort)3));
     }
 
+    private static async Task RemoteRoster()
+    {
+        await using var f=new Fixture(34);await f.Start();
+        var guild=f.Store.Data.Guilds.Single();
+        await f.Send(f.Master,151,To("Eve"));await f.Send(f.Target,152,[1]);
+        var view=new LocalCharacterView(3,"Eve",0,100,0,1,new byte[92],true,38,2,450,234,5,3){Channel=34};
+        await f.World.UpdateTownAsync(f.Target,view,default);
+        f.Received.Clear();
+        P.MemberRow[] members=[new(1,"Tom","",100,0,0,1,true,34,0),new(3,"Eve","",100,0,0,4,true,34,0)];
+        await f.Send(f.Master,140,[0,0,0,0],success:P.MemberList(140,guild.Id,guild.Name,members));
+        Check.Equal(1,f.Received.Count(x=>x.Actor==1&&x.Frame is {Class:0,Opcode:2}));
+        Check.True(f.Received.Any(x=>x.Actor==1&&x.Frame.Opcode==283&&x.Frame.Body.SequenceEqual(P.ActorGuild(3,guild.Id,guild.Name))));
+        Check.True(!f.Received.Any(x=>x.Frame.Opcode==23||x.Actor!=1&&x.Frame.Opcode==2));
+        f.Received.Clear();
+        await f.Send(f.Master,67,[],success:P.MemberList(67,guild.Id,guild.Name,members));
+        await f.World.UpdateTownAsync(f.Target,view with {Area=1},default);
+        Check.True(await f.World.ViewableAsync(f.Master,3,default)==f.Target);
+        await f.World.InviteAsync(f.Master,new(3,15,42,0,0),17,default);
+        Check.Bytes(LocalPartyWorldPackets.MenuNotice(3,42,null),f.Notice(1,7));
+        await f.World.InviteAsync(f.Target,new(1,0,0,0,0),18,default);
+        Check.Equal((byte)0,f.Notice(1,7)[2]);
+        await f.World.AnswerAsync(f.Master,new(3,0,true),19,default);
+        Check.True(!f.Received.Any(x=>x.Actor==1&&x.Frame.Opcode is 2 or 6 or 23));
+
+        await f.Send(f.Master,153,To("Eve"),success:[1,2,..Text("First"),0,..Text("Eve")]);
+        Check.Bytes([3,0],f.Notice(1,6));
+        f.Received.Clear();
+        await f.Send(f.Master,151,To("Eve"));await f.Send(f.Target,152,[1]);
+        var pushed=f.Received.Where(x=>x.Actor==1&&x.Frame.Opcode is 2 or 67 or 23).Select(x=>x.Frame.Opcode);
+        Check.True(pushed.SequenceEqual(new ushort[]{2,67}));
+        f.Received.Clear();
+        await f.World.ClearCharacterAsync(f.Target,default);
+        Check.Bytes([3,0],f.Notice(1,6));
+    }
+
     private static async Task Presence()
     {
         await using var f=new Fixture(34);await f.Start();
         var guild=f.Store.Data.Guilds.Single();
         await f.Send(f.Master,151,To("Eve"));
-        Check.Bytes(new PacketWriter().Block(P.Encode("First")).Block(P.Encode("Tom")).U32(0).U32(0).U16(1).U8(0)
-            .U32(guild.Id).Block(P.Encode("Tom")).Raw(new byte[18]).Bytes(),
+        Check.Bytes(new PacketWriter().Block(P.Encode("First")).Block(P.Encode("Tom")).U32(0).U32(1).U16(1).U8(0)
+            .U32(guild.Id).Block(P.Encode("Tom")).U32(0).U32(1).U32(1).U32(100).U8(0).U8(1).Bytes(),
             f.Received.Single(x=>x.Actor==3&&x.Frame.Class==0&&x.Frame.Opcode==147).Frame.Body);
         await f.Send(f.Target,152,[1]);
         Check.Bytes([1,..Text("Eve")],f.Received.Single(x=>x.Actor==1&&x.Frame.Opcode==148).Frame.Body);
@@ -478,7 +518,15 @@ internal static class LocalGuildLifecycleTests
         Check.Equal(LocalChannelInformationPackets.ServerGroup,list[^(4+16+1)]);
         // 频道名按频道目录的服务器号查找，成员行必须带同一个号，否则频道显示为未知。
         Check.Equal(BinaryPrimitives.ReadUInt32LittleEndian(ChannelDirectoryPackets.Directory([new(19,10019)]).AsSpan(4)),(uint)list[^41]);
+        Check.Equal((byte)0,list[^40]); // 频道大区与频道号之间的双剑标志
         Check.Equal((byte)19,list[^39]);
+        foreach(ushort op in new ushort[]{67,139,140,141})
+        {
+            byte[] offline=P.MemberList(op,guild.Id,guild.Name,[new(3,"Eve","",100,0,0,4,false,255,1)]);
+            int tail=op is 140 or 141?4:0;
+            Check.Equal((byte)0,offline[^(36+tail)]);
+            Check.Equal((byte)255,offline[^(35+tail)]);
+        }
         foreach(ushort op in new ushort[]{339,1761})
         {
             f.Received.Clear();await f.Send(f.Master,op,[]);
@@ -1132,7 +1180,7 @@ internal static class LocalGuildLifecycleTests
     {
         await using var f=new Fixture();await f.Start();
         var guild=f.Store.Data.Guilds.Single();
-        var row=new P.GuildRow(guild.Id,guild.Name,"Tom","",guild.JoinMode,1,guild.Level,CreatedAt:1);
+        var row=new P.GuildRow(guild.Id,guild.Name,"Tom","",guild.JoinMode,1,guild.Level,CreatedAt:1,WeeklyVisitors:1,Rank:1);
         await f.Send(f.Master,140,[0,0],P.ErrorGeneric);
         await f.Send(f.Master,140,[0,0,0,0,1],P.ErrorGeneric);
         await f.Send(f.Master,140,new byte[16],success:P.MemberList(140,guild.Id,guild.Name,[new(1,"Tom","",100,0,0,1,true,19,0)]));
@@ -1175,7 +1223,7 @@ internal static class LocalGuildLifecycleTests
         await f.Send(f.Target,1445,[2,2,0,0,0,0],success:P.BoardList(0,0,[]));
         await f.Send(f.Target,737,[..Text("First"),0,0,0,0],success:new PacketWriter()
             .U8(1).U32(guild.Id).Raw(Text("First")).U16(1).Raw(Text("Tom")).U32(1)
-            .U8(2).U8(0).U8(2).Raw(Text("欢迎")).U8(1).U32(5).U32(0).U32(1).U32(100).U32(0).U8(0).U8(0).Bytes());
+            .U8(2).U8(0).U8(2).Raw(Text("欢迎")).U8(1).U32(5).U32(1).U32(1).U32(100).U32(0).U8(0).U8(1).Bytes());
         await f.Send(f.Target,224,Text("outside"),P.ErrorGeneric);
         await f.Send(f.Target,348,Application(guild.Name),success:ExpectedApply(guild,2));
         await f.Send(f.Target,732,Settings(2,0,0),P.ErrorGeneric);
@@ -1253,6 +1301,32 @@ internal static class LocalGuildLifecycleTests
         var guild=f.Store.Data.Guilds.Single(g=>g.Name=="Second");
         Check.Equal(LocalGuildRules.ViceGrade,guild.Member(3)!.Grade);
         Check.Equal(1,f.Store.Saves);
+    }
+    private static async Task InviteDetails()
+    {
+        await using var f=new Fixture();await f.Start();
+        var guild=f.Store.Data.Guilds.Single();
+        const uint created=1_798_439_872;
+        f.Clock.Seconds=created+60;
+        guild.CreatedAt=created;guild.Tags=5;guild.Promotion="欢迎";
+        guild.Facility(LocalGuildHallRules.GuardianStoneNpcId).Level=2;
+        guild.Experience=3_051_465; // 中级 Lv3
+        guild.Members.Add(new(){Id=2,Name="Joe",Account="creator",Grade=LocalGuildRules.ViceGrade,LastSeen=created});
+        await f.Send(f.Target,737,[..Text("First"),0,0,0,0],success:new PacketWriter()
+            .U8(1).U32(guild.Id).Raw(Text("First")).U16(2).Raw(Text("Tom")).U32(1)
+            .U8(2).U8(0).U8(2).Raw(Text("欢迎")).U8(0)
+            .U32(5).U32(1).U32(created).U32(100).U32(0).U8(1).U8(3).Bytes());
+        await f.Send(f.Creator,151,To("Eve"));
+        Check.Bytes(new PacketWriter().Raw(Text("First")).Raw(Text("Joe")).Raw(Text("欢迎"))
+            .U32(1).U16(2).U8(2).U8(0).U8(2).U32(guild.Id).Raw(Text("Tom"))
+            .U32(5).U32(1).U32(created).U32(100).U8(1).U8(3).Bytes(),f.Notice(3,147));
+        await f.Send(f.Target,152,[0]);
+        Check.Bytes([0,..Text("Eve")],f.Notice(2,148));
+        Check.True(guild.Member(3) is null&&guild.Applications.Count==0);
+        await f.Send(f.Creator,151,To("Eve"));
+        await f.Send(f.Target,152,[1]);
+        Check.Bytes([1,..Text("Eve")],f.Notice(2,148));
+        Check.True(guild.Member(3) is not null&&guild.Applications.Count==0);
     }
     private static async Task Invite()
     {
@@ -1469,5 +1543,98 @@ internal static class LocalGuildLifecycleTests
         Check.True(region>0);captured[region]=1;
         Check.Equal("B8B1F07C63EA04D6B39D51F3D69E73ABF2CD8AD50BDFB88261A45C6D38FB75B1",
             Convert.ToHexString(SHA256.HashData(captured)));
+    }
+
+    private static async Task Switches()
+    {
+        await using var f=new Fixture();await f.Start();
+        var guild=f.Store.Data.Guilds.Single();
+        f.Service.RosterProvider=()=>new LocalGuildCharacter[]
+        {
+            new(1,"Tom","master",0,0,100),new(2,"Joe","creator",0,0,100),
+            new(3,"Eve","target",0,0,100),new(4,"Rook","new",0,0,1)
+        };
+        // 开启自动入会：存档里的角色全部入会，开关和目标公会落盘。
+        var enabled=await f.Service.GmSetGuildSwitchesAsync(true,null,null,default);
+        Check.True(f.Store.Data.AutoJoin);Check.Equal(guild.Id,f.Store.Data.AutoJoinGuildId);
+        Check.Equal(4,guild.Members.Count);Check.True(guild.Member(4) is not null);
+        Check.True(System.Text.Json.JsonSerializer.Serialize(enabled).Contains("\"guildCreated\":false",StringComparison.Ordinal));
+        Check.True(f.Received.Any(x=>x.Actor==2&&x.Frame.Class==0&&x.Frame.Opcode==58));
+        Check.True(f.Received.Any(x=>x.Actor==3&&x.Frame.Class==0&&x.Frame.Opcode==58));
+        // 开启后新建的角色同样自动入会。
+        await f.Service.CharacterCreatedAsync(new(5,"Five","new",0,0,1),default);
+        Check.True(guild.Member(5) is not null);
+        var settings=System.Text.Json.JsonSerializer.Serialize(await f.Service.GmGuildSettingsAsync(default));
+        Check.True(settings.Contains("\"autoJoin\":true",StringComparison.Ordinal));
+        // 禁止退会：主动退出和会长解散都被拒绝，踢人不受影响。
+        await f.Service.GmSetGuildSwitchesAsync(null,true,null,default);
+        f.Received.Clear();
+        await f.Send(f.Creator,153,To(""),36);
+        await f.Send(f.Master,303,[],36);
+        Check.True(guild.Member(2) is not null);
+        Check.True(f.Store.Data.Guilds.Any(g=>g.Id==guild.Id));
+        await f.Send(f.Master,153,To("Eve"),success:[1,2,..Text("First"),0,..Text("Eve")]);
+        Check.True(guild.Member(3) is null);
+        // 关闭禁止退会后可以正常退出。
+        await f.Service.GmSetGuildSwitchesAsync(null,false,null,default);
+        await f.Send(f.Creator,153,To(""),success:P.Left(1,"Joe",guild.Name));
+        Check.True(guild.Member(2) is null);
+    }
+
+    private static async Task GuildDeletion()
+    {
+        await using var f=new Fixture();await f.Start();
+        var guild=f.Store.Data.Guilds.Single();
+        await f.Send(f.Master,151,To("Joe"));await f.Send(f.Creator,152,[1]);
+        await f.Send(f.Master,151,To("Eve"));await f.Send(f.Target,152,[1]);
+        f.Service.RosterProvider=()=>new LocalGuildCharacter[]
+        {
+            new(1,"Tom","master",0,0,100),new(2,"Joe","creator",0,0,100),new(3,"Eve","target",0,0,100)
+        };
+        await f.Service.GmSetGuildSwitchesAsync(true,true,null,default);
+        Check.True(f.Store.Data.BlockLeave);
+        // 删除普通成员：即便开启禁止退会也照常移出公会。
+        await f.Service.CharacterDeletedAsync(3,default);
+        Check.True(guild.Member(3) is null);
+        Check.Bytes(P.Departed(guild.Id,guild.Name,3,"Eve",1),f.Notice(1,59));
+        // 删除会长：顺位转给剩余成员（同职位按入会时间、角色号）。
+        await f.Service.CharacterDeletedAsync(1,default);
+        Check.True(guild.Member(1) is null);
+        Check.Equal((ushort)2,guild.Master!.Id);
+        Check.Bytes(P.MasterChanged("Joe"),f.Notice(2,149));
+        // 删除最后一名会长兼成员：公会解散，自动入会目标清空。
+        await f.Service.CharacterDeletedAsync(2,default);
+        Check.Equal(0,f.Store.Data.Guilds.Count);
+        Check.Equal(0u,f.Store.Data.AutoJoinGuildId);
+        // 自动入会仍开启：之后新建的角色会按需重建默认公会并成为会长。
+        await f.Service.CharacterCreatedAsync(new(9,"Nine","acc",0,0,1),default);
+        var reborn=f.Store.Data.Guilds.Single();
+        Check.Equal("阿拉德冒险团",reborn.Name);
+        Check.Equal((ushort)9,reborn.Master!.Id);
+        Check.Equal(1,reborn.Members.Count);
+    }
+
+    private static async Task GuildAutoJoinPresence()
+    {
+        await using var f=new Fixture();await f.Start();
+        var guild=f.Store.Data.Guilds.Single();
+        f.Service.RosterProvider=()=>new LocalGuildCharacter[]{new(1,"Tom","master",0,0,100)};
+        await f.Service.GmSetGuildSwitchesAsync(true,null,null,default);
+        Check.Equal(1,guild.Members.Count);
+        // 自动入会开启后，新上线（进城）的角色无需申请或邀请就会入会。
+        var late=new GameSession(8,new Executor()){Account="late"};
+        await f.Register(late,4,"Late");
+        var deadline=DateTime.UtcNow.AddSeconds(5);
+        while(guild.Member(4) is null&&DateTime.UtcNow<deadline)await Task.Delay(50);
+        Check.True(guild.Member(4) is not null);
+        Check.True(f.Received.Any(x=>x.Actor==4&&x.Frame.Class==0&&x.Frame.Opcode==58));
+        await late.DisposeAsync();
+        // 关闭自动入会后，新上线角色不再自动入会。
+        await f.Service.GmSetGuildSwitchesAsync(false,null,null,default);
+        var other=new GameSession(8,new Executor()){Account="other"};
+        await f.Register(other,5,"Other");
+        await Task.Delay(1600);
+        Check.True(guild.Member(5) is null);
+        await other.DisposeAsync();
     }
 }

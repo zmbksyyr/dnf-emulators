@@ -13,12 +13,16 @@ public sealed partial class LocalDungeonCatalog
 }
 
 // 只读本版 PVF。城镇刷怪组决定实际怪物，WDM/DGN 决定可选目标及房间布局。
-public sealed class LocalAeternaWorld
+public sealed partial class LocalAeternaWorld
 {
     private readonly PvfResourceProvider _source;
     private readonly ResourceIndex _dungeons;
+    private readonly Lazy<ResourceIndex> _stackables;
     private readonly Dictionary<int,string> _areas,_monsters;
+    private readonly string _levels;
+    private readonly Lazy<LocalAeternaRules> _rules;
     public ImmutableArray<int> Required {get;}
+    public LocalAeternaRules Rules=>_rules.Value;
     private static IEnumerable<string> Blocks(string text,string key)
         =>Regex.Matches(text,@"\["+key+@"\]\s*([\s\S]*?)\[/"+key+@"\]").Select(m=>m.Groups[1].Value);
     private static int[] Numbers(string value)=>Regex.Matches(value,@"-?\d+").Select(m=>int.Parse(m.Value)).ToArray();
@@ -29,53 +33,67 @@ public sealed class LocalAeternaWorld
     {
         _source=source;
         _dungeons=source.ReadIndex("dungeon",1048576);
+        _stackables=new(()=>source.ReadCommerceIndex("stackable"));
         string Table(string name)=>source.ReadText($"etc/chn_ilrustrea/ilrustrea_{name}.etc",1048576);
         _areas=Blocks(Table("world"),"area").ToDictionary(Key);
         _monsters=Blocks(Table("monster"),"monster").ToDictionary(Key);
-        var levels=Blocks(Table("level"),"level").ToDictionary(Key,x=>Value(x,"required exp"));
+        _levels=Table("level");
+        var levels=Blocks(_levels,"level").ToDictionary(Key,x=>Value(x,"required exp"));
         Required=[0,..Enumerable.Range(1,levels.Count).Select(i=>levels[i])];
+        _rules=new(LoadRules);
     }
     public bool CanMove(byte from,byte to,byte level)
         =>_areas.TryGetValue(from,out var area)&&_areas.TryGetValue(to,out var target)
         &&Numbers(Blocks(area,"moveable area").Single()).Contains(to)&&level>=Value(target,"enterable expedition level");
 
+    public byte AreaLevel(byte area)=>_areas.TryGetValue(area,out var row)?(byte)Value(row,"enterable expedition level"):byte.MaxValue;
+
     public LocalAeternaField Field(byte area)
     {
         var zone=_areas[area];
-        var points=new Dictionary<int,(string Type,LocalAeternaPoint Point)>();
+        long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var points=new List<LocalAeternaPoint>();
         foreach(var section in Blocks(zone,"spawn point"))
         foreach(Match m in Regex.Matches(section,@"(\d+)\s+(\d+)\s+(\d+)\s+\x60([^\x60]+)\x60\s+(-?\d+)"))
         {
             int N(int i)=>int.Parse(m.Groups[i].Value);
-            points.Add(N(1),(m.Groups[4].Value,new(N(1),N(2),N(3),N(5),-1,0,0,0,0,0,[])));
+            points.Add(new(N(1),N(2),N(3),m.Groups[4].Value,N(5)));
         }
+        var spawns=ImmutableArray.CreateBuilder<LocalAeternaSpawn>();
         foreach(var spawn in Blocks(zone,"spawn group"))
         {
-            if(Blocks(spawn,"monster group").FirstOrDefault() is not {} groupList)continue;
-            int[] pool=Numbers(groupList);
-            int offset=Value(spawn,"duration")==1200?Numbers(Blocks(spawn,"time").Single())[1]*60:-1;
             string type=Regex.Match(spawn,@"\[spawn point type\]\s+\x60([^\x60]+)").Groups[1].Value;
-            var available=points.Values.Where(p=>p.Type==type&&p.Point.Group<0).ToArray();
-            Random.Shared.Shuffle(available);
-            foreach(var (_,p) in available.Take(Value(spawn,"spawn point max count")))
+            if(Blocks(spawn,"monster group").FirstOrDefault() is not {} groups)
             {
-                int group=pool[Random.Shared.Next(pool.Length)];
+                // 对话 NPC 常驻，不按星期轮换。
+                int stand=points.FindIndex(p=>p.Type==type);
+                if(stand>=0&&Blocks(spawn,"npc group").FirstOrDefault() is {} npcs)points[stand]=points[stand] with {Npc=Numbers(npcs)[0]};
+                continue;
+            }
+            int window=Value(spawn,"duration")==1200?Numbers(Blocks(spawn,"time").Single())[1]*60:-1;
+            var period=Regex.Match(spawn,@"\[period\]\s+(\d+)\s+(\d+)");
+            var pool=Numbers(groups).Select(group=>
+            {
                 var row=_monsters[group];
-                uint dungeon=(uint)Value(row,"link dungeon",Value(zone,"normal monster dungeon"));
                 var ticket=Regex.Match(row,@"\[enter ticket\]\s+(\d+)\s+(\d+)");
                 var actors=Blocks(row,"default").Take(1).SelectMany(line=>
                     Regex.Matches(line,@"\d+\s+\x60[^\x60]+\x60\s+(\d+)").Select(m=>uint.Parse(m.Groups[1].Value))).ToImmutableArray();
-                points[p.Id]=(type,p with {Group=group,Dungeon=dungeon,Experience=Value(row,"exp"),
-                    RequiredLevel=Math.Max(Value(zone,"enterable expedition level"),Value(row,"min ilrustrea level",1)),
-                    Ticket=ticket.Success?uint.Parse(ticket.Groups[1].Value):0,Cost=ticket.Success?uint.Parse(ticket.Groups[2].Value):0,
-                    Monsters=actors,HardWindowOffset=offset});
-            }
+                return new LocalAeternaTarget(group,Math.Max(Value(zone,"enterable expedition level"),Value(row,"min ilrustrea level",1)),
+                    (uint)Value(row,"link dungeon",Value(zone,"normal monster dungeon")),Value(row,"exp"),
+                    ticket.Success?uint.Parse(ticket.Groups[1].Value):0,ticket.Success?uint.Parse(ticket.Groups[2].Value):0,actors);
+            }).ToImmutableArray();
+            spawns.Add(new(type,Value(spawn,"spawn point max count"),period.Success?int.Parse(period.Groups[1].Value):30,
+                period.Success?int.Parse(period.Groups[2].Value):60,window,pool));
         }
-        return new(area,points.Values.Select(x=>x.Point).ToImmutableArray(),(int)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        var field=new LocalAeternaField(area,points.ToImmutableArray(),spawns.ToImmutable());
+        for(int i=0;i<spawns.Count;i++)
+            for(int n=0;n<spawns[i].Limit;n++)field=field.Place(i,now);
+        return field;
     }
 
-    public LocalDungeonDefinition Arena(byte area,LocalAeternaPoint point)
+    public LocalDungeonDefinition Arena(byte area,LocalAeternaPoint spot)
     {
+        var point=spot.Target??throw new InvalidDataException("Expedition point is empty");
         var id=point.Dungeon;
         string wdm=_source.ReadText($"worldmap/chn_ilrustrea_{area}.wdm",1048576);
         if(!Blocks(wdm,"dungeon").Any(x=>Numbers(x).Contains((int)id)))
@@ -98,14 +116,17 @@ public sealed class LocalAeternaWorld
                 actors=boss>0?[new((uint)boss,100,3)]:point.Monsters.Select(code=>new LocalDungeonMonster(code,100,0)).ToImmutableArray();
             rooms.Add(new(x,y,uint.Parse(m.Groups[3].Value),actors,(byte)(tiles[2*(y*width+x)]-'A')));
         }
+        bool noCard=text.Contains("[disable clear reward]",StringComparison.Ordinal);
         return new(id,100,(byte)(index-1),(byte)end[0],(byte)end[1],rooms.Single(x=>x.X==start[0]&&x.Y==start[1]))
         {
             Rooms=rooms.ToImmutable(),Difficulty=(byte)Value(text,"designate dungeon difficulty"),BasisLevel=100,PartyLimit=1,
-            DisableClearReward=true,DisableExperience=true,UsesOrdinaryRewards=false,UsesOrdinaryMonsterDrops=true,
+            // 普通首领图没有 [disable clear reward]，通关发免费牌；野怪和困难首领图由 PVF 关闭。
+            DisableClearReward=noCard,DisableExperience=true,UsesOrdinaryRewards=!noCard,UsesOrdinaryMonsterDrops=true,
+            SelectableDifficulties=[(byte)Value(text,"designate dungeon difficulty")],
             EntryFatigueCost=(ushort)Value(text,"use fatigue only start dungeon"),RoomFatigueCost=0,
             EntryMaterialId=point.Ticket,EntryMaterialCount=point.Cost,
             ResourceHash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text+"|"+point.Group))),
-            Aeterna=new(area,point.Id,point.Group,id,point.Experience,Value(text,"dungeon timeout"))
+            Aeterna=new(area,spot.Id,point.Group,id,point.Experience,Value(text,"dungeon timeout"))
         };
     }
 }

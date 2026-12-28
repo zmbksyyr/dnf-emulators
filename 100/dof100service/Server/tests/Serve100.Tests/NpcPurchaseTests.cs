@@ -65,6 +65,7 @@ internal static class NpcPurchaseTests
         yield return("Daphne actual avatar shop accepts skipped-story characters and debits crystal fragments once",Daphne);
         yield return("NPC actual regional PVF material costs and period quotas retain complete templates",Actual);
         yield return("NPC trading system C21 Pumpkin Ball validates scene price and daily account quota",Trading);
+        yield return("Raid shop C21 purchases every ticket box in its own lobby with actual PVF costs",RaidBoxes);
     }
     private static Task Daphne()
     {
@@ -98,6 +99,49 @@ internal static class NpcPurchaseTests
 
         }
         return Task.CompletedTask;
+    }
+    private static async Task RaidBoxes()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var catalog=new LocalCommerceCatalog(provider);
+        bool strict=ResourcePins.Strict;
+        try{ResourcePins.Strict=config.Settings.GetValue("Resources:StrictContentPins",true);catalog.Prepare();}
+        finally{ResourcePins.Strict=strict;}
+        var f=await QuestCinematicTests.Fixture.Create("raid-tickets");
+        await f.Save(f.Account.Selected! with {Level=100});
+        await f.Position(38,0,100,100);
+        var now=DateTimeOffset.UtcNow;
+        ushort seq=100;
+        foreach(var (kind,npc,shop,boxes) in new (LocalChannelKind,uint,uint,uint[])[]
+        {
+            (LocalChannelKind.Fiendwar,619,274,[10306761,490014487,10309055,490014489]),
+            (LocalChannelKind.Prey,20478,400000052,[10308561,490014488,10309343,490014490]),
+            (LocalChannelKind.Siroco,100000558,100000334,[490018324,10316037,10316917]),
+            (LocalChannelKind.Ozma,100000767,100000372,[490021189,490021191])
+        })
+        foreach(uint id in boxes)
+        {
+            var offer=catalog.ResolveNpc(f.Account.Selected!,npc,shop,id);
+            var cost=offer.Purchase!.Payments.Single();
+            var next=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],
+                [LocalGiftBoxRules.Grant(cost.Template,cost.Count,now)],new(Gold:offer.UnitPrice));
+            using(var seed=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,next,default))
+            {seed.Commit();f.Account=seed.ProposedAccount;f.Assets=seed.ProposedAssets;}
+            var executor=new LocalCommerceExecutor(f.Store,catalog,new Items(offer),new FoundationExecutor(),clock:()=>now);
+            var context=f.Context();
+            var lobby=new CommandContext(f.Account.OwnerGuid,context.Snapshot with {Modules=context.Snapshot.Modules!.SetItem(
+                typeof(LocalChannelState),new LocalChannelState(kind,true))});
+            var buy=LocalCommercePackets.ReadBuy(new PacketWriter().U32(id).U32(1).U32(shop).U32(npc).U8(0).Bytes());
+            var effect=await executor.ExecuteAsync(new LocalNpcBuyCommand(seq++,buy.TemplateId,buy.Count,buy.Npc,buy.Shop),lobby,default);
+            using var pending=effect.Prepared;
+            Check.True(pending!=null&&pending.Commit()==null,$"C21 {id}: {(effect.Outcome as LocalCommerceOutcome)?.Reason}");
+            var paid=(LocalCommerceOutcome)pending!.Success.Outcome!;
+            f.Account=paid.Account;f.Assets=paid.Assets!;
+            Check.Equal(1u,f.Assets.Items.Single(i=>i.Template.TemplateId==id).Count);
+            Check.True(!LocalItemRules.All(f.Assets).Any(i=>i.Template.TemplateId==cost.Template.TemplateId));
+            Check.Equal(next.Gold-offer.UnitPrice,f.Assets.Gold);
+        }
     }
     private static async Task Trading()
     {

@@ -9,6 +9,7 @@ public sealed record LocalAccountPremium(long ConquerorExpiresAt=0,long SkillMas
     public long CrystalExpiresAt {get;init;}
     // 84 = 成长契约（经验加成）。90 版 premium.go 注释：22 霸王/27 达人/84 成长/97 晶。
     public long GrowthExpiresAt {get;init;}
+    public long BlackDiamondExpiresAt {get;init;}
     public LocalServiceDeadlines Services {get;init;}=LocalServiceDeadlines.Empty;
     public LocalBattlePassState BattlePass {get;init;}=LocalBattlePassState.Empty;
     public LocalPrivilegeState Privilege {get;init;}=LocalPrivilegeState.Empty;
@@ -21,6 +22,7 @@ public static class LocalPremiumRules
 {
     public const byte Conqueror=22;
     public const byte SkillMaster=27;
+    public const byte BlackDiamond=56;
     public const byte Crystal=97;
     public const byte Growth=84;
     public const uint GrowthCommodity=105772,GrowthTemplateId=490706835,GrowthGold=2_000_000;
@@ -45,7 +47,8 @@ public static class LocalPremiumRules
         if(state is null||state.ConquerorExpiresAt<0||state.ConquerorExpiresAt>DateTimeOffset.MaxValue.ToUnixTimeSeconds()
             ||state.SkillMasterExpiresAt<0||state.SkillMasterExpiresAt>DateTimeOffset.MaxValue.ToUnixTimeSeconds()
             ||state.CrystalExpiresAt<0||state.CrystalExpiresAt>DateTimeOffset.MaxValue.ToUnixTimeSeconds()
-            ||state.GrowthExpiresAt<0||state.GrowthExpiresAt>DateTimeOffset.MaxValue.ToUnixTimeSeconds())
+            ||state.GrowthExpiresAt<0||state.GrowthExpiresAt>DateTimeOffset.MaxValue.ToUnixTimeSeconds()
+            ||state.BlackDiamondExpiresAt<0||state.BlackDiamondExpiresAt>DateTimeOffset.MaxValue.ToUnixTimeSeconds())
             throw new InvalidDataException("Account premium deadline is invalid");
         _=LocalCharacterSlots.Capacity(state);
         LocalCharacterServiceRules.Validate(state.Services,LocalServiceUsage.Empty);
@@ -60,8 +63,24 @@ public static class LocalPremiumRules
     public static uint GrowthExperience(LocalAccountPremium state,uint amount,DateTimeOffset now)
         =>state.GrowthExpiresAt>now.ToUnixTimeSeconds()?GrowthExperience(amount):amount;
     internal static uint GrowthExperience(uint amount)=>(uint)Math.Min(uint.MaxValue,(ulong)amount*120/100);
+    public static uint DungeonExperience(LocalAccountPremium state,uint amount,DateTimeOffset now)
+    {
+        long seconds=now.ToUnixTimeSeconds();
+        return DungeonExperience(amount,state.GrowthExpiresAt>seconds,state.BlackDiamondExpiresAt>seconds);
+    }
+    internal static uint DungeonExperience(uint amount,bool growth,bool diamond)
+        =>(uint)Math.Min(uint.MaxValue,(ulong)amount*(100u+(growth?20u:0)+(diamond?5u:0))/100);
+    public static LocalProgressionState DiamondFatigue(LocalProgressionState progress,LocalAccountPremium premium,DateTimeOffset now)
+    {
+        if(progress.FatigueLimit is not (156 or 177))return progress;
+        ushort limit=premium.BlackDiamondExpiresAt>now.ToUnixTimeSeconds()?(ushort)177:(ushort)156;
+        if(limit==progress.FatigueLimit)return progress;
+        int used=progress.FatigueLimit-progress.Fatigue;
+        return progress with {FatigueLimit=limit,Fatigue=(ushort)Math.Max(0,limit-used)};
+    }
+
     public static long Deadline(LocalAccountPremium state,byte type)=>type switch
-    {Conqueror=>state.ConquerorExpiresAt,SkillMaster=>state.SkillMasterExpiresAt,Crystal=>state.CrystalExpiresAt,Growth=>state.GrowthExpiresAt,LocalCharacterServiceRules.AutoRepairPurchaseType=>state.Services.Get(6),LocalFastJarService.PurchaseType=>state.Services.Get(LocalFastJarService.Slot),LocalSevenBuffService.PurchaseType=>state.Services.Get(LocalSevenBuffService.Slot),LocalHpMpRecoveryService.PurchaseType=>state.Services.Get(4),LocalDoubleJarService.PurchaseType=>state.Services.Get(LocalDoubleJarService.Slot),LocalQuestHelperService.PurchaseType=>state.Services.Get(LocalQuestHelperService.Slot),LocalFreeStaminaService.PurchaseType=>state.Services.Get(LocalFreeStaminaService.Slot),LocalPrivilegeRules.PurchaseType=>state.Privilege.ExpiresAt,_=>throw new InvalidDataException("Unsupported premium type")};
+    {BlackDiamond=>state.BlackDiamondExpiresAt,Conqueror=>state.ConquerorExpiresAt,SkillMaster=>state.SkillMasterExpiresAt,Crystal=>state.CrystalExpiresAt,Growth=>state.GrowthExpiresAt,LocalCharacterServiceRules.AutoRepairPurchaseType=>state.Services.Get(6),LocalFastJarService.PurchaseType=>state.Services.Get(LocalFastJarService.Slot),LocalSevenBuffService.PurchaseType=>state.Services.Get(LocalSevenBuffService.Slot),LocalHpMpRecoveryService.PurchaseType=>state.Services.Get(4),LocalDoubleJarService.PurchaseType=>state.Services.Get(LocalDoubleJarService.Slot),LocalQuestHelperService.PurchaseType=>state.Services.Get(LocalQuestHelperService.Slot),LocalFreeStaminaService.PurchaseType=>state.Services.Get(LocalFreeStaminaService.Slot),LocalPrivilegeRules.PurchaseType=>state.Privilege.ExpiresAt,_=>throw new InvalidDataException("Unsupported premium type")};
     public static bool AllowsLevel(LocalAccountSnapshot account,byte minimum,bool eligible,DateTimeOffset now,bool allowPremium=true)
         =>account.Selected is {} character && (character.Level>=minimum
             ||eligible&&allowPremium&&Remaining(account.Premium,now)>0&&(int)character.Level+10>=minimum);

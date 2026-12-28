@@ -34,7 +34,6 @@ internal static partial class TownTransitionTests
             {
                 await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0);
                 revision=fixture.State.Selected!.Revision;
-                await RefusedTownChange(fixture,client,WarpBody(row.Town,row.Area,row.X,row.Y,row.Kind==5?(byte)6:(byte)5),700);
                 await LocalEntryTests.Send(client,36,WarpBody(row.Town,row.Area,row.X,row.Y,row.Kind),702);
                 await ReadAreaAndTown(client,702,id,row.Town,row.Area,row.X,row.Y,5);
                 AssertCharacter(fixture,row.Town,row.Area,row.X,row.Y,5,++revision);

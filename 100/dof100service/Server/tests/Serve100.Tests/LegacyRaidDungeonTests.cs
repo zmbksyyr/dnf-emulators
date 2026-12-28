@@ -37,6 +37,7 @@ internal static class LegacyRaidDungeonTests
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
         yield return ("Aeterna PVF real field battle, settlement and recovery",LocalDungeonSettlementTests.AeternaBattle);
+        yield return ("Aeterna field entry route loads the scene and explains denials",LocalDungeonSettlementTests.AeternaEntryRoute);
         yield return ("Dark Dimension PVF gates, 239 mazes, trace and courtyard linked clears",LocalDungeonSettlementTests.DarkDimensionPvF);
         yield return ("Actual Luke and Anton ordinary selectors admit 27 reachable resource mazes and Siroco challenge clears nine stages",Actual);
         yield return ("Classic raids PVF all Fiendwar and Prey mazes reach their native bosses",ClassicRaids);

@@ -11,7 +11,7 @@ public enum LocalEntryStatus
     PendingQuestRejected, MotionSaved, TownAreaChanged, RoomReturned, TownAreaReplay, RoomReturnReplay, TownRouteUnavailable, DungeonMotionObserved,
     DuelChannelInfo, DuelChannelInfoUnavailable, DuelLoading, DuelReady, OptionsSaved, DuelMovementObserved, DuelArcadeEntrance, DuelAreaChanged,
     OculusSelectionUnavailable, OculusLoading, OculusReady, OculusMovementObserved, OculusAreaChanged, TutorialReturnEcho, RaidSelectionUnavailable, RaidMovementObserved, RaidAreaChanged,
-    Deleted, DeleteRejected
+    Deleted, DeleteRejected, DailyCreateLimitReached
 }
 public enum LocalChannelKind { Town, FreeDuel, RankedDuel, Oculus, Siroco, Ozma, Fiendwar, Prey }
 public sealed record LocalChannelState(LocalChannelKind Kind,bool Ready=false,LocalTownPoint? Position=null,
@@ -156,6 +156,7 @@ public interface ILocalEntryStore
 public sealed class LocalEntryLeaseException : Exception;
 public sealed class LocalEntryNameTakenException : Exception;
 public sealed class LocalEntryCapacityException : Exception;
+public sealed class LocalEntryDailyLimitException : Exception;
 public sealed class LocalEntryPersistenceException(string phase,Exception inner) : Exception("Local entry storage failed during "+phase,inner)
 { public string Phase { get; }=phase; }
 
@@ -520,9 +521,10 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     bool allowed=wulingExit?towns.AllowsPosition(before.Selected!,origin)&&towns.AllowsPosition(before.Selected!,target)
                         :guildHall?guildMember?.Invoke(before.Selected!.Id)==true&&towns.AllowsPosition(before.Selected!,target)
                         :change.NativeNpc?towns.AllowsNpcTransition(origin,target,before.Selected!,change.TargetNpcId)
-                        :change.TargetNpcId!=0?towns.AllowsNpcWarp(before.Selected!,origin,target,change.TargetNpcId)
-                        :change.TransitionKind==0?towns.AllowsTransition(before.Selected!,origin,target)
-                        :towns.AllowsSeriaWarp(before.Selected!,origin,target,change.TransitionKind);
+                        // 道路、NPC 菜单和司南落点由客户端按 PVF 决定，这里只核对目标区域的等级和任务条件。
+                        // 公会大厅只能走上面的会员分支进入。
+                        :(target.Town!=LocalTownRules.GuildHall.Town||origin.Town==target.Town)
+                            &&target.Direction<=7&&towns.AllowsPosition(before.Selected!,target);
                     if(!LocalTownRules.SameArea(origin,declared) || !allowed)return Result(LocalEntryStatus.Invalid);
                     var returnPoint=towns.IsRoom(target.Town,target.Area) && towns.RecordsRoomReturnFrom(origin.Town,origin.Area)
                         ?LocalTownRules.RoomOrigin(before.Selected!,towns):before.Selected!.RoomReturnPoint;
@@ -609,6 +611,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
         catch(LocalEntryLeaseException){return Result(LocalEntryStatus.LeaseLost);}
         catch(LocalEntryNameTakenException){return Result(LocalEntryStatus.NameTaken);}
         catch(LocalEntryCapacityException){return Result(LocalEntryStatus.CapacityReached);}
+        catch(LocalEntryDailyLimitException){return Result(LocalEntryStatus.DailyCreateLimitReached);}
         catch(LocalEntryPersistenceException ex){return Result(LocalEntryStatus.PersistenceFailure,ex.Phase);}
     }
     private static CommandEffect Prepared(IPreparedLocalEntryWrite write,LocalAccountSnapshot before,LocalEntryStatus status,

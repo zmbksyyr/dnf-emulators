@@ -13,6 +13,7 @@ internal static partial class MedalDropTests
         yield return("Medal native38 grant capacity wear and repair preserve complete equipment boundaries",Rules);
         yield return("Guardian gems stack only in inventory38 slots56 through111 and never displace medals",GemPartition);
         yield return("Guardian gems migrate legacy quick and bag slots to inventory38 with native locks and UIDs",GemMigration);
+        yield return("Guardian gem C823 persists native sockets through overwrite and unequip",GemNativeStorage);
         yield return("Medal schema25 preserves legacy instances receipts and auxiliary graph with atomic failure",Migration);
     }
     private static Task GemPartition()

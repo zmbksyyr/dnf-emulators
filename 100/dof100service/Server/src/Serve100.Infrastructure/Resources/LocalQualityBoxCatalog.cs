@@ -84,14 +84,21 @@ public sealed class LocalQualityBoxCatalog:ILocalQualityBoxCatalog
         string mythologyPath=_resources.Resolve("stackable",MythologySourceId);
         _mythologySource=ParseMythologySource(_resources.Text(mythologyPath),_resources.Hash(mythologyPath));
         var targets=new TargetDirectory(items,mythology??previous?.Mythology,_resources.OptionalIndex("equipment"));
-        foreach(uint id in roots.Concat(previous?.Entries.Keys??[]).Distinct())ResolveTarget(targets,id);
+        foreach(uint id in roots.Concat(previous?.Entries.Keys??[]).Distinct())
+        {
+            // 一件装备的资源不完整时只有它不能调整，不能让所有调整箱一起停用。
+            try{ResolveTarget(targets,id);}
+            catch(InvalidDataException){ }
+        }
         _targets=targets;
         return targets.Entries.Count;
     }
     public static LocalQualityBoxTargetFacts ParseTargetFacts(string text,string hash)
     {
         var script=new GiftResourceScript(text);
-        if(hash.Length!=64||hash.Any(c=>!Uri.IsHexDigit(c))||!byte.TryParse(script.Section("rarity"),out byte rarity)||rarity>8)
+        // 没写 [rarity] 的装备是普通品级。
+        string grade=script.Section("rarity");byte rarity=0;
+        if(hash.Length!=64||hash.Any(c=>!Uri.IsHexDigit(c))||grade.Length!=0&&!byte.TryParse(grade,out rarity)||rarity>8)
             throw new InvalidDataException("Quality target rarity or resource identity is incomplete");
         string count=script.Section("custom ability count"),type=script.Section("custom ability type");
         // Native +18B2 is the byte count; +18B4 is the enum, not a creation/drop rate.

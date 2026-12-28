@@ -10,6 +10,9 @@ public static class LocalAvatarCompoundModule
         BodyProbes.Register(99,new ParseBodyProbe(body=>LocalAvatarCompoundPackets.Read(body)));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,99),new Handler(prepare,prepareMemory));
     }
+    internal static ValueTask NoticeAsync(RouteContext context,WirePacket packet,CancellationToken token)
+        =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,packet.Sequence,
+            LocalServerNoticePackets.Announcement("装扮合成没有执行，材料未消耗。请选择未锁定的永久装扮，并核对部位、品级和合成器。")),token);
     private sealed class Handler(Action<byte,IEnumerable<uint>> prepare,Action<byte>? prepareMemory):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
@@ -27,6 +30,7 @@ public static class LocalAvatarCompoundModule
             catch(InvalidDataException ex)
             {
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,99,packet.Sequence,LocalAvatarCompoundPackets.Rejected()),token);
+                await NoticeAsync(context,packet,token);
                 await context.RecordResultAsync("LocalAvatarCompoundRejected",ex.Message);return new("LocalAvatarCompoundRejected",ex.Message);
             }
             var effect=await context.Session.SubmitAsync(request,token);
@@ -46,6 +50,7 @@ public static class LocalAvatarCompoundModule
             }
             var frames=bodies.Select(x=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,x.Class,x.Opcode,packet.Sequence,x.Body)).ToArray();
             foreach(var frame in frames)await context.SendAsync(frame,token);
+            if(result.Result is LocalAvatarCompoundStatus.Rejected or LocalAvatarCompoundStatus.PersistenceFailure)await NoticeAsync(context,packet,token);
             await context.RecordResultAsync("LocalAvatarCompound"+result.Result,System.Text.Json.JsonSerializer.Serialize(new
                 {request.Source,request.First,request.Second,request.Product,request.Kind,result.Reason,Revision=result.Assets?.Revision,ClientUI="NOT_OBSERVED"}));
             return new("LocalAvatarCompound"+result.Result,result.Reason);

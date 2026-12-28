@@ -72,7 +72,7 @@ public static class LocalSkillMasterRules
         if(expiry.CheckedAt.ToUnixTimeSeconds()<=0||account.Selected is not {} original||!original.Gameplay.Initialized)
             throw new InvalidDataException("Contract expiration lacks an initialized selected owner");
         var expected=original with {Gameplay=Expire(account,original.Gameplay,catalog,expiry.CheckedAt)};
-        if(expiry.InitializeDuel)expected=expected with {Gameplay=LocalSkillBuilds.InitializeDuel(expected.Gameplay)};
+        if(expiry.InitializeDuel)expected=expected with {Gameplay=LocalSkillBuilds.InitializeDuel(expected.Job,expected.Level,expected.Gameplay,catalog)};
         if(!LocalAssetsRules.SameAccountFacts(account with {Selected=expected},account with {Selected=next}))
             throw new InvalidDataException("Contract expiration must preserve every unrelated character fact and exact refund");
     }

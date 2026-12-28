@@ -175,6 +175,8 @@ public static class LocalRevivalModule
                 return;
             }
             await Notice(23,LocalEntryPackets.Area(actor));await Notice(24,LocalEntryPackets.Town(actor));
+            if(character.Gameplay.Progression.WatcherGauge>0)
+                await Notice(2086,LocalFissureWatcherPackets.Balance(character.Gameplay.Progression.WatcherGauge));
             if(outcome.DeathReviveNotice)await Notice(32,LocalRevivalPackets.State(character.Id,true));
             // 0/33 must follow the town rebuild. It carries the stamina
             // condition byte, so publishing a death penalty only after the

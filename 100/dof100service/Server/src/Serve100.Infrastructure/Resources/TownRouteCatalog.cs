@@ -50,7 +50,7 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
         ImmutableDictionary<AreaKey, LocalTownPoint> RoomReturns, LocalTownPoint RoomPoint, LocalTownPoint Exit,
         int Towns, int DeclaredAreas, int DeclaredRoutes, ImmutableArray<ResourceProbe> Probes,
         ImmutableArray<TownRoutingGap> Gaps, ImmutableArray<SeriaWarpCatalog.Warp> Warps,
-        ImmutableArray<NpcWarp> NpcWarps, TransportMenus Menus);
+        TransportMenus Menus);
     private sealed class Gaps
     {
         private readonly HashSet<(ushort, ushort, string, string)> _seen = [];
@@ -76,7 +76,7 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
     public LocalTownPoint RoomEntryPoint => Current().RoomPoint;
 
     public static TownRouteCatalog Parse(IReadOnlyDictionary<ushort, string> townDefinitions,
-        IReadOnlyDictionary<string, string> maps, string? xui = null,IReadOnlyDictionary<uint,string>? npcDefinitions=null,
+        IReadOnlyDictionary<string, string> maps, string? xui = null,
         string? dock = null, string? board = null)
     {
         ArgumentNullException.ThrowIfNull(townDefinitions);
@@ -91,7 +91,7 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
                 throw new InvalidDataException("Town map has conflicting case-insensitive definitions");
         }
         return new(Build(townDefinitions.Select(row => (row.Key, $"town/synthetic-{row.Key}.twn", row.Value)),
-            path => normalized.TryGetValue(path, out var text) ? text : throw new FileNotFoundException("Town map is unavailable", path), [], xui,npcDefinitions,dock,board));
+            path => normalized.TryGetValue(path, out var text) ? text : throw new FileNotFoundException("Town map is unavailable", path), [], xui,dock,board));
     }
 
     private Snapshot Current()
@@ -129,27 +129,20 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
             }
             string xui = resources.ReadText(SeriaWarpCatalog.ResourcePath, MaximumBytes);
             probes.Add(resources.Probe(SeriaWarpCatalog.ResourcePath));
-            var npcs=new Dictionary<uint,string>();
-            if(definitions.Any(d=>d.Town is 75 or 82 or 115 or 118 or 125))
-            {
-                var npcIndex=resources.ReadIndex("npc",MaximumBytes);probes.Add(resources.Probe(npcIndex.SourcePath));
-                foreach(uint npc in new uint[]{352,100000338,353,100000257,400001114,400001093,400000040,400000041,8001,400000062})
-                    if(npcIndex.Entries.TryGetValue(npc,out string? path))
-                    {npcs[npc]=resources.ReadText(path,MaximumBytes);probes.Add(resources.Probe(path));}
-            }
             string? ReadMenu(string path)
             {
                 try { string text=resources.ReadText(path,MaximumBytes);probes.Add(resources.Probe(path));return text; }
                 catch(FileNotFoundException) { return null; }
             }
-            _snapshot = Build(definitions, ReadMap, probes, xui,npcs,ReadMenu(DockResource),ReadMenu(BoardResource));
+            _snapshot = Build(definitions, ReadMap, probes, xui,ReadMenu(DockResource),ReadMenu(BoardResource),
+                ReadMenu("etc/seriaroom/seriaroomwarpinfo.etc"));
             return _snapshot;
         }
     }
 
     private static Snapshot Build(IEnumerable<(ushort Town, string Path, string Text)> townDefinitions,
-        Func<string, string> readMap, List<ResourceProbe> probes, string? xui,IReadOnlyDictionary<uint,string>? npcDefinitions,
-        string? dock,string? board)
+        Func<string, string> readMap, List<ResourceProbe> probes, string? xui,
+        string? dock,string? board,string? roomWarps=null)
     {
         var gaps = new Gaps();
         var declared = new Dictionary<AreaKey, Area>();
@@ -262,6 +255,18 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
                 }
             }
         var returns = maps[room.Path].Returns.Where(row => readable.ContainsKey(row.Key) && row.Key != Home).ToImmutableDictionary();
+        // 夏特利动画门在 Chantri_Main.map，回程只在 seriaroomwarpinfo.etc。
+        // 仅补已声明入口缺少的返回点，不能把菜单表当成新道路或覆盖旧地图坐标。
+        if(roomWarps is not null)
+            foreach(Match row in Matches(roomWarps,@"^\s*\[warp town\]\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*(?=\[|\z)"))
+            {
+                if(!byte.TryParse(row.Groups[1].Value,out var town)||!byte.TryParse(row.Groups[2].Value,out var area)
+                    ||!Coordinate(Number(row.Groups[3].Value),out var x)||!Coordinate(Number(row.Groups[4].Value),out var y))continue;
+                var key=new AreaKey(town,area);
+                if(key!=Home&&key!=TeachingRoomReturn&&!returns.ContainsKey(key)&&readable.TryGetValue(key,out var source)
+                    &&maps[source.Path].Routes.ContainsKey(Home))
+                    returns=returns.Add(key,new(town,area,x,y,5));
+            }
         if (!returns.TryGetValue(Outdoor, out var exit))
             throw new InvalidDataException("Town38 room has no ordinary explicit outdoor return tuple");
         foreach (var area in declared.Values)
@@ -270,14 +275,10 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
                     && area.Key != TeachingRoomReturn)
                     gaps.Add(area.Key, path, "A Seria-room entrance lacks its matching explicit room return tuple; this entrance stays closed");
         var warps = xui is null ? ImmutableArray<SeriaWarpCatalog.Warp>.Empty : SeriaWarpCatalog.Read(xui, roomText!);
-        var npcWarps=ReadEpisodeNpcWarps(readable,maps,npcDefinitions,gaps);
-        npcWarps=npcWarps.AddRange(ReadEpisodeNpcWarps(readable,maps,npcDefinitions,gaps,tower:true));
-        if(ReadMiangNpcWarp(readable,maps,npcDefinitions,gaps) is {} miang)npcWarps=npcWarps.Add(miang);
-        npcWarps=npcWarps.AddRange(ReadNormalRaidNpcWarps(readable,maps,npcDefinitions,gaps));
         var menus=ReadTransportMenus(dock,board,gaps);
         return new(readable, maps.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase), phases.ToImmutableDictionary(),
             returns, room.Gate, exit, towns.Count, declared.Count, declaredRoutes, probes.ToImmutableArray(), gaps.Freeze(), warps,
-            npcWarps,menus);
+            menus);
     }
 
     private static ImmutableArray<PhaseRule> ReadPhases(string text, AreaKey key, string path, Gaps gaps)
@@ -537,6 +538,16 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
                 &&map.Npcs.Any(placement=>placement.Id==npc));
     }
 
+    public bool NearQuestNpc(LocalCharacter character,uint npc)
+    {
+        // 40/3 的罗杰在初期西海岸，联盟营地阶段则在 40/0。不能沿用另一阶段的坐标。
+        var snapshot=Current();
+        return snapshot.Areas.TryGetValue(new(character.Town,character.Area),out var area)
+            &&area.Permission.Allows(character.Level,character)
+            &&EffectiveMaps(snapshot,area,character,includeEventVariants:false).Any(path=>
+                snapshot.Maps.TryGetValue(path,out var map)&&map.Npcs.Any(p=>p.Id==npc
+                    &&Math.Abs(character.X-p.X)<=100&&Math.Abs(character.Y-p.Y)<=80));
+    }
     public bool HasNpc(LocalCharacter character, LocalQuestNpcRangeTarget target)
     {
         var snapshot = Current();

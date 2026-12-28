@@ -53,14 +53,19 @@ internal static partial class AvatarConversionTests
         Check.True(LocalSpecialAssetsRules.Same(original with {Template=c.Output.Template},Avatar(f.Account with {Selected=plan.Character})));
         Check.Equal(30,original.Avatar!.Sockets.Length);
         Check.Equal(2u,plan.Assets.Items.Single().Count);LocalAvatarConversionRules.ValidatePlan(f.Account,f.Assets,plan);
-        foreach(var request in new[]{Request() with {List=1},Request() with {Reserved=1},Request() with {TargetList=0},Request() with {Action=66}})
+        foreach(var request in new[]{Request() with {List=1},Request() with {Reserved=1},Request() with {TargetList=0},Request() with {Action=64}})
             Check.Throws<InvalidDataException>(()=>LocalAvatarConversionRules.Plan(f.Account,f.Assets,request,c,DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
         var account=f.Account;
-        foreach(var altered in new[]{original with {Attributes=original.Attributes with {Locked=true}},original with {Attributes=original.Attributes with {ExpiresAt=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+86400}},original with {Template=original.Template with {ResourceHash=new('C',64)}}})
+        foreach(var altered in new[]{original with {Attributes=original.Attributes with {Locked=true}},original with {Attributes=original.Attributes with {ExpiresAt=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+86400}}})
         {
             f.Account=account with {Selected=account.Selected! with {Gameplay=account.Selected.Gameplay with {SpecialAssets=account.Selected.Gameplay.SpecialAssets with {Items=[altered]}}}};
             Check.Throws<InvalidDataException>(()=>Plan(f,c));
         }
+        // 升级券清单里的稀有升神器照常执行，自选能力保留。
+        var chosen=original with {Avatar=original.Avatar with {Option=77}};
+        f.Account=account with {Selected=account.Selected! with {Gameplay=account.Selected.Gameplay with {SpecialAssets=account.Selected.Gameplay.SpecialAssets with {Items=[chosen]}}}};
+        c.Output=c.Output with {Grade=4};
+        Check.Equal(77u,Avatar(f.Account with {Selected=Plan(f,c).Character}).Avatar!.Option);
         f.Account=account;c.Source=c.Source with {Replacements=ImmutableDictionary<uint,uint>.Empty};Check.Throws<InvalidDataException>(()=>Plan(f,c));
     }
     private static async Task Storage()

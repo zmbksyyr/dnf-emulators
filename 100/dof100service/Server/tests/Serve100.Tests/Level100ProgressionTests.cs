@@ -203,14 +203,14 @@ internal static class Level100ProgressionTests
         Check.True(completed.ExperienceCommitted);
         Check.Equal(5317313722UL,completed.Account.Selected!.Gameplay.Progression.Experience);Check.Equal((byte)100,completed.Account.Selected.Level);
         Check.Equal((ushort)280,completed.Account.Selected.Gameplay.Progression.Sp);Check.Equal((ushort)4,completed.Account.Selected.Gameplay.Progression.Tp);
-        Check.Equal((ushort)320,completed.Account.Selected.Gameplay.DuelSkills!.Sp);Check.Equal((ushort)8,completed.Account.Selected.Gameplay.DuelSkills.Tp);
+        Check.Equal((ushort)50,completed.Account.Selected.Gameplay.DuelSkills!.Sp);Check.Equal((ushort)8,completed.Account.Selected.Gameplay.DuelSkills.Tp);
         using(var json=JsonDocument.Parse(completed.Assets!.Receipts["quest:100"].Result))Check.Equal(1U,json.RootElement.GetProperty("ExperienceAward").GetUInt32());
         account=await Login(store);assets=await store.ReadAssetsAsync(account,default);string original=Facts(path);
         var replay=await executor.ExecuteAsync(new LocalQuestCompleteCommand(100),Context(account,assets),default);
         Check.True(replay.Prepared is null);Check.Equal(1U,((LocalGameplayOutcome)replay.Outcome!).ExperienceAward);Check.Equal(original,Facts(path));
         Check.True(!((LocalGameplayOutcome)replay.Outcome!).ExperienceCommitted);
         Check.Equal(5317313722UL,SavedExperience(path));
-        Check.Equal((ushort)320,account.Selected!.Gameplay.DuelSkills!.Sp);
+        Check.Equal((ushort)50,account.Selected!.Gameplay.DuelSkills!.Sp);
         Check.Equal(new LocalLearnedSkill(10,1,13),account.Selected.Gameplay.DuelSkills.Skills.Single());
     }
 

@@ -165,21 +165,31 @@ public static class LocalPartyWorldPackets
         return body;
     }
 
-    public const byte ChannelChatMode=5,PartyAlternateMode=9;
+    public const byte ChannelChatMode=5,PartyAlternateMode=9,UpgradeRoomChatMode=53;
     public const ushort LinkedChatNoticeOpcode=356;
-    public static bool IsChatMode(byte mode)=>mode is 0 or 2 or 3 or PartyAlternateMode or ChannelChatMode or GuildChatMode or GuildChatLegacyMode or SmallGroupChatMode;
+    public static bool IsChatMode(byte mode)=>mode is 0 or 2 or 3 or PartyAlternateMode or ChannelChatMode or GuildChatMode or GuildChatLegacyMode or SmallGroupChatMode or UpgradeRoomChatMode;
 
     // C17/C416: mode U8, target U16, slot U32, dstr text, [item links].
-    public static (byte Mode,byte[] Text) ReadChat(ReadOnlySpan<byte> body)
+    public static (byte Mode,byte[] Text,uint Room) ReadChat(ReadOnlySpan<byte> body)
     {
         if(body.IsEmpty)throw new ProtocolException("Chat request length is outside the native range");
         byte mode=body[0];
         if(!IsChatMode(mode))throw new ProtocolException("Chat mode is unsupported by the local world");
-        return (mode,ChatText(body).ToArray());
+        if(mode!=UpgradeRoomChatMode)return (mode,ChatText(body).ToArray(),0);
+        // 0x1420D42F4：直播聊天带房间号、正文、角色名和一个标记。转发时姓名取自会话。
+        var reader=new PacketReader(body[1..]);
+        if(reader.U16()!=0)throw new ProtocolException("Invalid upgrade chat target");
+        uint room=reader.U32();
+        var text=reader.Block(256);
+        reader.Block(30);
+        reader.U8();
+        if(text.IsEmpty||text.Contains((byte)0)||reader.Raw(reader.Remaining).IndexOfAnyExcept((byte)0)>=0)
+            throw new ProtocolException("Invalid upgrade chat message");
+        return (mode,text.ToArray(),room);
     }
     public static (byte Mode,byte[] Text,byte[] Links) ReadLinkedChat(ReadOnlySpan<byte> body)
     {
-        if(body.Length<12||!IsChatMode(body[0]))throw new ProtocolException("Invalid linked chat header");
+        if(body.Length<12||!IsChatMode(body[0])||body[0]==UpgradeRoomChatMode)throw new ProtocolException("Invalid linked chat header");
         int length=BinaryPrimitives.ReadInt32LittleEndian(body[7..]);
         if(length is <1 or >256||11+length>body.Length)throw new ProtocolException("Invalid linked chat text");
         var text=body.Slice(11,length);

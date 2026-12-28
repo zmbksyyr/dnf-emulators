@@ -14,6 +14,7 @@ public sealed class LocalFateTownRoutes(ILocalTownRoutes ordinary,ILocalFateCata
     public bool RecordsRoomReturnFrom(ushort town,ushort area)=>ordinary.RecordsRoomReturnFrom(town,area);
     public bool HasNpc(LocalCharacter character,LocalQuestNpcRangeTarget target)=>ordinary.HasNpc(character,target);
     public bool HasQuestNpc(LocalCharacter character,uint npc)=>ordinary.HasQuestNpc(character,npc);
+    public bool NearQuestNpc(LocalCharacter character,uint npc)=>ordinary.NearQuestNpc(character,npc);
     public bool AllowsMovement(LocalCharacter character,LocalTownPoint point)=>
         LocalTownRules.SameArea(LocalTownRules.Point(character),point) && (ordinary.AllowsMovement(character,point)
             || fate.Definition is {} definition && point.Town==definition.Town.Camp.Town && point.Area==definition.Town.Camp.Area
@@ -23,7 +24,6 @@ public sealed class LocalFateTownRoutes(ILocalTownRoutes ordinary,ILocalFateCata
             && character.Level>=definition.MinimumLevel && point.X<=short.MaxValue && point.Y<=short.MaxValue;
     public bool AllowsTransition(LocalCharacter character,LocalTownPoint from,LocalTownPoint to)=>ordinary.AllowsTransition(character,from,to);
     public bool AllowsSeriaWarp(LocalCharacter character,LocalTownPoint from,LocalTownPoint to,byte kind)=>ordinary.AllowsSeriaWarp(character,from,to,kind);
-    public bool AllowsNpcWarp(LocalCharacter character,LocalTownPoint from,LocalTownPoint to,uint targetNpcId)=>ordinary.AllowsNpcWarp(character,from,to,targetNpcId);
     public int? DungeonGate(ushort town,ushort area)=>fate.Definition is {} definition
         && town==definition.Town.Camp.Town && area==definition.Town.Camp.Area
         ?definition.Town.Gate:ordinary.DungeonGate(town,area);

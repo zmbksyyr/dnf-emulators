@@ -189,7 +189,7 @@ internal static class ExperienceItemTests
         Check.Equal(450u,used.ExperienceAward);Check.Equal(2u,f.Count);var next=f.F.Account.Selected!;
         Check.Equal((byte)4,next.Level);Check.Equal(600UL,next.Gameplay.Progression.Experience);
         Check.Equal((ushort)17,next.Gameplay.Progression.Sp);Check.Equal((ushort)5,next.Gameplay.Progression.Tp);
-        Check.Equal((ushort)61,next.Gameplay.DuelSkills!.Sp);Check.Equal((ushort)9,next.Gameplay.DuelSkills.Tp);
+        Check.Equal((ushort)57,next.Gameplay.DuelSkills!.Sp);Check.Equal((ushort)9,next.Gameplay.DuelSkills.Tp);
         Check.Equal(new LocalLearnedSkill(10,3,8),next.Gameplay.Skills.Single(s=>s.Id==10));
         Check.Equal(new LocalLearnedSkill(10,1,12),next.Gameplay.DuelSkills.Skills.Single(s=>s.Id==10));
         Check.True(next.Gameplay.Skills.Any(s=>s.Id==20));Check.True(next.Gameplay.DuelSkills.Skills.Any(s=>s.Id==20));

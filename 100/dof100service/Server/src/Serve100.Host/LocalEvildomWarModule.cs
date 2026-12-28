@@ -13,7 +13,7 @@ namespace Serve100.Host;
 /// </summary>
 public static class LocalEvildomWarModule
 {
-    private static readonly ushort[] Wrapped=[12,15,16,39,44,46,72,117,120,143,1645];
+    private static readonly ushort[] Wrapped=[12,15,16,39,42,44,46,72,117,120,143,1645];
 
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
         LocalPartyWorld? world=null)
@@ -139,6 +139,19 @@ public static class LocalEvildomWarModule
                 case 39 when NodeRun(context,state)&&LocalSemiRaidLobbyModule.PendingBoss(context):
                 case 117 when NodeRun(context,state):
                     return await BossAsync(packet,context,token);
+                case 42 when state is {Phase:LocalEvildomWarPhase.Running}&&NodeRun(context,state):
+                {
+                    // C42 只结束本次节点。等普通回城提交后立即解除占用并刷新进度板，
+                    // 否则客户端仍持有进图时 N1659 的状态 1，无法发出下一次 C15。
+                    var returned=await Inner(packet,context,token);
+                    if(returned.Outcome=="LocalRevivalReturned")
+                    {
+                        var tick=await context.Session.SubmitAsync(new LocalEvildomWarTickCommand{Challenge=state.Challenge},token);
+                        if(tick.Outcome is LocalEvildomWarOutcome {Accepted:true,State:{} next})
+                            await Notify(context,packet,next,token);
+                    }
+                    return returned;
+                }
                 case 1645 when state is {Phase:LocalEvildomWarPhase.FinalCleared or LocalEvildomWarPhase.MovieClosed}:
                     return await MovieAsync(packet,context,token);
                 case 46 when NodeRun(context,state):
@@ -196,7 +209,7 @@ public static class LocalEvildomWarModule
                 context.NativeChannelInformation?LocalActorProjection.Channel(context):(byte)0,0,character.Id,0,5,0,5,state.Mode,
                 new(0,0,0),new(0,0,create.Capacity,0,0,0,0,0,0,0,0,0,0,0,0),new(0,0,0,0,0,0,0),new(0,0,0,0,0,0,0,0,0));
             if(!await LocalSemiRaidParty.CreatedAsync(world,context,create,character.Id,token))
-                await Notice(context,packet,9,LocalPartyPackets.Self(view),token);
+                await LocalPartyWorldModule.SendSoloRosterAsync(context,packet.Sequence,character,LocalPartyPackets.Self(view),token);
             await Notify(context,packet,state,token);
             await Counts(context,packet,state.Counts,token);
             return new("LocalEvildomWarCreated",$"mode={state.Mode}");

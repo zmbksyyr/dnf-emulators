@@ -11,7 +11,7 @@ public readonly record struct LocalMileageMission(long ByCashshop,long Daily,int
     public long DailyOn(int day)=>Day==day?Daily:0;
 }
 
-public sealed partial class SqliteStateStore
+public sealed partial class SqliteStateStore:ILocalMileageStageStore
 {
     private const string MileageMissionDomain="mileage_mission";
 
@@ -89,18 +89,58 @@ public sealed partial class SqliteStateStore
         doc["S9Progress"]=new JsonArray(values.Select(n=>(JsonNode?)JsonValue.Create(n)).ToArray());
         WriteActivityDocument(db,uid,MileageMissionDomain,doc);
     }
-    public async Task<int[]> ReadMileageProgressAsync(LocalAccountSnapshot account,CancellationToken token)
+    private LocalMileageMissionState MileageState(LocalAccountSnapshot account,JsonObject doc)
     {
-        if(_playersRoot is null)return new int[10];
+        var values=MileageProgress(doc);
+        ProjectMileageGuild(account,doc,values);
+        return Parse(()=>new LocalMileageMissionState([..values],(int)Number(doc,"S9Claimed"),(int)Number(doc,"S9Stages")),MileageMissionDomain);
+    }
+    /// <summary>领取一个已完成任务的点数；未完成或已领返回 false。</summary>
+    public async Task<bool> ClaimMileageMissionAsync(LocalAccountSnapshot account,int id,CancellationToken token)
+    {
+        if(_playersRoot is null||id<1||id>MileageGoals.Length)return false;
+        try
+        {
+            using var db=await OpenLocal(token);
+            using var tx=await db.BeginWriteAsync(token);
+            var sql=new Db(db,tx);
+            long uid=AdventureUid(sql,account.Account);
+            var doc=ActivityDocument(AdventureDoc(sql,uid,MileageMissionDomain));
+            var state=MileageState(account,doc);
+            if(state.Progress[id-1]<MileageGoals[id-1]||(state.Claimed>>(id-1)&1)!=0)return false;
+            doc["S9Progress"]=new JsonArray(state.Progress.Select(n=>(JsonNode?)JsonValue.Create(n)).ToArray());
+            doc["S9Claimed"]=state.Claimed|1<<(id-1);
+            WriteActivityDocument(sql,uid,MileageMissionDomain,doc);
+            token.ThrowIfCancellationRequested();
+            tx.CommitWrite();
+            return true;
+        }
+        catch(SqliteException ex){throw new LocalEntryPersistenceException("MileageMissionClaim",ex);}
+    }
+    public ValueTask<IPreparedLocalAssetsWrite> PrepareMileageStageAsync(LocalAccountSnapshot owner,LocalAssetsSnapshot before,
+        LocalAssetsSnapshot next,int stage,CancellationToken token)
+        =>PrepareGameplayChangeCore(owner,before,owner.Selected!,next,null,token,onWrite:sql=>
+        {
+            long uid=AdventureUid(sql,owner.Account);
+            var doc=ActivityDocument(AdventureDoc(sql,uid,MileageMissionDomain));
+            var state=MileageState(owner,doc);
+            if(!state.CanClaimStage(stage))throw new InvalidDataException("Mileage stage is not claimable");
+            doc["S9Progress"]=new JsonArray(state.Progress.Select(n=>(JsonNode?)JsonValue.Create(n)).ToArray());
+            doc["S9Stages"]=state.Stages|1<<stage;
+            WriteActivityDocument(sql,uid,MileageMissionDomain,doc);
+        });
+    public async Task<int[]> ReadMileageProgressAsync(LocalAccountSnapshot account,CancellationToken token)
+        =>[..(await ReadMileageStateAsync(account,token)).Progress];
+    public async Task<LocalMileageMissionState> ReadMileageStateAsync(LocalAccountSnapshot account,CancellationToken token)
+    {
+        if(_playersRoot is null)return new([..new int[10]],0,0);
         try
         {
             using var db=await OpenLocal(token);
             using var tx=db.BeginTransaction(deferred:true);
             var sql=new Db(db,tx);
             var doc=ActivityDocument(AdventureDoc(sql,AdventureUid(sql,account.Account),MileageMissionDomain));
-            var values=MileageProgress(doc);
-            ProjectMileageGuild(account,doc,values);
-            return values;
+            return MileageState(account,doc);
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("MileageProgressRead",ex);}
     }

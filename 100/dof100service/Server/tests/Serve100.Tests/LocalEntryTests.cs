@@ -82,6 +82,7 @@ internal static partial class LocalEntryTests
         yield return("Local entry source-derived empty roster probe rejects once with original sample PENDING",EmptyRosterProbe);
         yield return("Local entry real TCP 32 slots dense roster indices and fixed local database ownership",CapacityAndRosterOwnership);
         yield return("Local entry C6 deletes only the named roster row and survives reconnect",DeleteCharacter);
+        yield return("Local entry daily character creation limit counts per account and keeps deleted creations",DailyCreateLimit);
         yield return("Local entry real SQLite create prepare and deferred COMMIT failures roll back owner publication",CreateRollback);
         yield return("Local entry real SQLite position COMMIT failure leaves memory and durable coordinates equal",PositionRollback);
         yield return("Local entry committed create reply failure restores data on TCP reconnect",CommittedSendFailure);
@@ -966,6 +967,37 @@ internal static partial class LocalEntryTests
         await Check.Eventually(()=>f.Server.ActiveConnections==0);
         using(var again=await Open(f)){AssertRoster(await List(again),2,"DELC");}
         Check.Equal(2L,Scalar(f.Database,"SELECT count(*) FROM local_entry_characters"));
+    }
+    private static async Task DailyCreateLimit()
+    {
+        await using var f=await Fixture.Create();
+        var gm=new GmOperationsStore(f.Database);
+        Check.Equal(0,gm.CharacterCreationDailyLimit());
+        gm.SaveCharacterCreationDailyLimit(1);
+        Check.Equal(1,new GmOperationsStore(f.Database).CharacterCreationDailyLimit());
+        using var client=await Open(f);await List(client);
+        await Create(client,"DAYA",2);
+        // 当天第二次创建被拒绝，返回客户端建角专用码 0x5F（原生公告“每天最多可创建2个新角色”），不留角色也不加次数。
+        await Send(client,5,CreateBody("DAYB"),3);
+        Check.Bytes([0,0x5F],(await ReadExpected(client,1,5,3)).Body);
+        Check.Equal(1L,Scalar(f.Database,"SELECT count(*) FROM local_entry_characters"));
+        Check.Equal(1L,Scalar(f.Database,"SELECT count FROM s9a1_character_creation_daily"));
+        // 删除当天创建的角色不退次数，再建仍被拒绝。
+        static byte[] Delete(ushort index,string name)
+        {
+            byte[] text=ActorText().GetBytes(name),body=new byte[6+text.Length];
+            BinaryPrimitives.WriteUInt16LittleEndian(body,index);BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(2),(uint)text.Length);
+            text.CopyTo(body,6);return body;
+        }
+        await Send(client,6,Delete(0,"DAYA"),4);await ReadExpected(client,1,6,4);AssertRoster(await ReadExpected(client,0,2,4),0);
+        await Send(client,5,CreateBody("DAYB"),5);
+        Check.Bytes([0,0x5F],(await ReadExpected(client,1,5,5)).Body);
+        // 调高上限后可继续创建；设为 0 关闭限制。
+        gm.SaveCharacterCreationDailyLimit(2);
+        await Create(client,"DAYB",6);
+        gm.SaveCharacterCreationDailyLimit(0);
+        await Create(client,"DAYC",7,2,"DAYB");
+        Check.Equal(3L,Scalar(f.Database,"SELECT count FROM s9a1_character_creation_daily"));
     }
     private static async Task CreateRollback()
     {

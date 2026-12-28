@@ -33,7 +33,7 @@ public static class LocalPremiumModule
             // Use the verified per-contract N66 path for login and expiry.
             var now=clock();bool snapshot=packet.Opcode==64&&Serve100.Protocol.Native.NativeGameCodec.Enabled,changed=false;
             List<(byte Type,ulong Remaining)>? active=null;
-            foreach(byte type in new[]{LocalPremiumRules.Conqueror,LocalPremiumRules.SkillMaster,LocalPremiumRules.Growth,LocalPremiumRules.Crystal})
+            foreach(byte type in new[]{LocalPremiumRules.Conqueror,LocalPremiumRules.SkillMaster,LocalPremiumRules.BlackDiamond,LocalPremiumRules.Growth,LocalPremiumRules.Crystal})
             {
                 ulong remaining=duel&&type!=LocalPremiumRules.Crystal?0:LocalPremiumRules.Remaining(account.Premium,type,now);
                 if(snapshot&&remaining!=0)(active??=[]).Add((type,remaining));

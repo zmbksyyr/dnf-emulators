@@ -43,9 +43,15 @@ internal static partial class GameplayFullFlowTests
             foreach(ushort op in new ushort[]{561,21,356,376,19})
             {
                 var packet=await LocalEntryTests.ReadExpected(duel,0,op,op==356?(ushort)0:(ushort)4);
-                if(op==19)Check.Bytes(learnedSnapshot!,packet.Body);
+                // 首次进入从职业初始技能和固定点数开始，不带普通页学过的技能。
+                if(op==19&&channelId==252)Check.Bytes(learnedSnapshot!,packet.Body);
             }
             await LobbyBarrier(duel,5);
+            if(channelId==251)
+            {
+                Check.Equal((ushort)10770,f.Character.Gameplay.DuelSkills!.Sp);Check.Equal((ushort)1,f.Character.Gameplay.DuelSkills.Tp);
+                await Learn(duel,60,true);
+            }
             Check.Equal(LocalEntryPhase.Selected,f.Account.Phase);
             var point=LocalTownRules.Point(f.Character);var channel=f.Owner.Snapshot.Get<LocalChannelState>()!;
             await Denied(channel with {Ready=false});
@@ -59,7 +65,7 @@ internal static partial class GameplayFullFlowTests
             await Reset(duel,[0,1],[0,7,0],6);Check.Equal(before,CharacterFacts(f.Database));
             Sql("DROP TRIGGER fail_duel_skill");
             await Reset(duel,[0,1],[1,0,1],7);
-            Check.Equal((ushort)13,f.Character.Gameplay.DuelSkills!.Sp);Check.Equal((ushort)3,f.Character.Gameplay.DuelSkills.Tp);
+            Check.Equal((ushort)10770,f.Character.Gameplay.DuelSkills!.Sp);Check.Equal((ushort)1,f.Character.Gameplay.DuelSkills.Tp);
             Check.Equal((ushort)3,f.Character.Gameplay.Progression.Sp);
             Check.Equal((byte)1,f.Character.Gameplay.Skills.Single(s=>s.Id==10).Level);
             string reset=CharacterFacts(f.Database);
@@ -71,9 +77,7 @@ internal static partial class GameplayFullFlowTests
             await LocalEntryTests.Send(duel,29,Convert.FromHexString("00010A00000101"),10);
             Check.Bytes([0,7,0],(await LocalEntryTests.ReadExpected(duel,1,29,10)).Body);
             Check.Equal(reset,CharacterFacts(f.Database));Sql("DROP TRIGGER fail_duel_learn");
-            await Learn(duel,11);saved=CharacterFacts(f.Database);
-            await LocalEntryTests.Send(duel,29,Convert.FromHexString("00010A00000101"),12);
-            Check.Bytes([0,18,0],(await LocalEntryTests.ReadExpected(duel,1,29,12)).Body);
+            await Learn(duel,11,true);saved=CharacterFacts(f.Database);
             await LobbyBarrier(duel,13);Check.Equal(saved,CharacterFacts(f.Database));
             Check.Equal(point,LocalTownRules.Point(f.Character));Check.Equal(channel,f.Owner.Snapshot.Get<LocalChannelState>()!);
             old=new(f.Account.OwnerGuid,f.Owner.Snapshot);
@@ -89,7 +93,7 @@ internal static partial class GameplayFullFlowTests
         await Reset(returned,[0,0],[1,0,0],23);
         await Move(returned,0,12,24);
         Check.Equal((ushort)13,f.Character.Gameplay.Progression.Sp);
-        Check.Equal((ushort)3,f.Character.Gameplay.DuelSkills!.Sp);
+        Check.Equal((ushort)10760,f.Character.Gameplay.DuelSkills!.Sp);
         Check.Equal((ushort)1,f.Character.Gameplay.DuelSkills.Skills.Single(s=>s.Id==10).Slot);
         returned.Dispose();await Check.Eventually(()=>f.Server.ActiveConnections==0);
         using(var duel=await f.Open(252))
@@ -107,7 +111,7 @@ internal static partial class GameplayFullFlowTests
         await Check.Eventually(()=>f.Server.ActiveConnections==0);
         using(var duel=await f.Open(251))
         {
-            await EnterDuel(duel,40,Convert.FromHexString("2E00000008131214080310031A06080D100A18011A060800100C18011214080310031A06080D100A18011A060800100C1801"));
+            await EnterDuel(duel,40,Convert.FromHexString("300000000813121508885410011A06080D100A18011A060800100C1801121508885410011A06080D100A18011A060800100C1801"));
             Check.Equal(saved,CharacterFacts(f.Database));
         }
         await Check.Eventually(()=>f.Server.ActiveConnections==0);
@@ -146,17 +150,19 @@ internal static partial class GameplayFullFlowTests
             }
             Check.Equal(before,CharacterFacts(f.Database));
         }
-        async Task Learn(Socket socket,ushort sequence)
+        async Task Learn(Socket socket,ushort sequence,bool pvp=false)
         {
             await LocalEntryTests.Send(socket,29,Convert.FromHexString("00010A00000101"),sequence);
-            Check.Bytes(Convert.FromHexString("01000300030001010A00010001"),(await LocalEntryTests.ReadExpected(socket,1,29,sequence)).Body);
+            Check.Bytes(Convert.FromHexString(pvp?"0100082A010001010A00010001":"01000300030001010A00010001"),(await LocalEntryTests.ReadExpected(socket,1,29,sequence)).Body);
             learnedSnapshot=(await LocalEntryTests.ReadExpected(socket,0,19,sequence)).Body;
         }
         static async Task Reset(Socket socket,byte[] body,byte[] expected,ushort sequence)
         {
             await LocalEntryTests.Send(socket,483,body,sequence);
             var snapshot=await LocalEntryTests.ReadExpected(socket,0,19,sequence);
-            if(expected[0]==1)AssertSkills(snapshot.Body,13,3);
+            if(expected[0]==1&&body[1]==1)
+                Check.Bytes(Convert.FromHexString("200000000813120D08925410011A060800100C1801120D08925410011A060800100C1801"),snapshot.Body);
+            else if(expected[0]==1)AssertSkills(snapshot.Body,13,3);
             Check.Bytes(expected,(await LocalEntryTests.ReadExpected(socket,1,483,sequence)).Body);
         }
         static async Task LobbyBarrier(Socket socket,ushort sequence)

@@ -10,8 +10,8 @@ internal static partial class EquipmentCraftTests
     {
         var f=await Seed("protection");var templates=new Templates();
         const string basic="[stackable type]\n`[material]` 0\n[usable job]\n`[all]`\n[/usable job]\n";
-        LocalEquipmentTicketDefinition Parse(string action,string extra="")=>LocalEquipmentCraftCatalog.ParseTicket(Bead,
-            basic+"[action type]\n`["+action+"]`\n[/action type]\n"+extra,Hash)!;
+        LocalEquipmentTicketDefinition Parse(string action,string extra="",string args="")=>LocalEquipmentCraftCatalog.ParseTicket(Bead,
+            basic+"[action type]\n`["+action+"]`"+args+"\n[/action type]\n"+extra,Hash)!;
         var reinforce=Parse("protect equipment");
         var amplify=Parse("amplify protect equipment","[action usable place]\n`[village]` `[seria room]` `[dont use assult]`\n[/action usable place]\n");
         Check.Equal(LocalEquipmentTicketKind.ProtectReinforce,reinforce.Kind);
@@ -70,16 +70,67 @@ internal static partial class EquipmentCraftTests
             Check.Throws<InvalidDataException>(()=>Plan(99999,config:Rules(guard,amp?LocalEquipmentTicketKind.Amplify:LocalEquipmentTicketKind.Reinforce)));
             var safe=Rules(guard);safe.Cost=cost with {PenaltyType=2};
             Check.Throws<InvalidDataException>(()=>Plan(99999,config:safe));
-            var unprotected=command with {ProtectionSlot=-1};
+            var automatic=command with {ProtectionSlot=-1};
+            Check.Equal<short?>(null,Plan(0,config:safe,use:automatic).Result.ConsumedProtectionSlot);
+            var protectedFailure=Plan(0,use:automatic);
+            Check.Equal<short?>(command.ProtectionSlot,protectedFailure.Result.ConsumedProtectionSlot);
+            if(!amp)
+            {
+                // 主播没有无色和金币。直播间支付全部费用，失败扣券，材料槽仍为 FFFF。
+                var live=Rules(guard);
+                live.Cost=cost with {MaterialId=3037};
+                var emptyWallet=before with {Gold=0};
+                var supported=command with {MaterialSlot=367,RoomInstance=source.InstanceId,RoomFunds=new(100,2)};
+                var failed=Plan(0,emptyWallet,live,supported);
+                Check.Equal(0L,failed.Assets.Gold);
+                Check.Equal((short)-1,failed.Result.MaterialSlot);
+                Check.Equal(supported.RoomFunds,failed.Result.RoomSpent);
+                Check.Equal<short?>(command.ProtectionSlot,failed.Result.ConsumedProtectionSlot);
+                Check.Equal(2u,Item(failed.Assets,Bead).Count);
+                Check.True(LocalEquipmentCraftRules.ValidateTransition(f.Account,emptyWallet,f.Account.Selected!,failed.Assets,live,templates).Contains(source.InstanceId));
+                Check.Throws<InvalidDataException>(()=>Plan(0,emptyWallet,live,supported with {RoomFunds=new(100,1)}));
+                Check.Throws<InvalidDataException>(()=>Plan(0,emptyWallet,live,supported with {RoomInstance=Guid.NewGuid()}));
+            }
+            Check.Equal(2u,Item(protectedFailure.Assets,Bead).Count);
+            Check.Equal(source.Attributes with {Reinforcement=0},Item(protectedFailure.Assets,Weapon).Attributes);
+            Check.Equal(3u,Item(Plan(99999,use:automatic).Assets,Bead).Count);
+            Check.True(Plan(0,last,portable,automatic).Assets.Items.All(x=>x.InstanceId!=voucher.InstanceId));
+            var wrong=Rules(amp?reinforce:amplify);
+            Check.Equal((byte)3,Plan(0,config:wrong,use:automatic).Result.ResultCode);
+            var timed=voucher with {InstanceId=Guid.NewGuid(),Slot=66,Attributes=voucher.Attributes with
+                {ExpiresAt=DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds()}};
+            var two=LocalItemRules.WithItems(before,LocalItemRules.All(before).Add(timed));
+            Check.Equal<short?>((short)timed.Slot,Plan(0,two,use:automatic).Result.ConsumedProtectionSlot);
+            Check.Equal<short?>(command.ProtectionSlot,Plan(0,two).Result.ConsumedProtectionSlot);
+            var enhanced=amp?Parse("new amplify protect equipment",args:" 7"):Parse("new protect equipment",args:" 10");
+            byte floor=amp?(byte)7:(byte)10;
+            Check.Equal(floor,enhanced.Level);
+            var both=new Catalog{Cost=cost,Tickets=rules.Tickets.Add(AmplifyTicket,enhanced with {TemplateId=AmplifyTicket})};
+            var super=timed with {Template=templates.Get(AmplifyTicket)!,Attributes=voucher.Attributes};
+            var competing=LocalItemRules.WithItems(before,LocalItemRules.All(before).Add(super));
+            var preferred=Plan(0,competing,both,automatic);
+            Check.Equal<short?>((short)super.Slot,preferred.Result.ConsumedProtectionSlot);
+            Check.Equal(floor,preferred.Result.NewLevel);
+            Check.Equal(3u,Item(preferred.Assets,Bead).Count);
+            Check.Equal(2u,Item(preferred.Assets,AmplifyTicket).Count);
+            var downgrade=Rules(enhanced);downgrade.Cost=cost with {PenaltyType=2,PenaltyLoss=3};
+            var atFloor=Replace(before,Weapon,x=>LocalEquipmentCraftRules.WithAttributes(x,x.Attributes with {Reinforcement=floor}));
+            var kept=Plan(0,atFloor,downgrade,automatic);
+            Check.Equal(floor,kept.Result.NewLevel);
+            Check.Equal<short?>(command.ProtectionSlot,kept.Result.ConsumedProtectionSlot);
+            var below=Replace(before,Weapon,x=>LocalEquipmentCraftRules.WithAttributes(x,x.Attributes with {Reinforcement=(byte)(floor-1)}));
+            Check.Equal<short?>(null,Plan(0,below,downgrade,automatic).Result.ConsumedProtectionSlot);
+            foreach(var attr in new[]{voucher.Attributes with {Locked=true},voucher.Attributes with {NativeSortLocked=true},voucher.Attributes with {ExpiresAt=1}})
+                Check.Equal((byte)3,Plan(0,Replace(before,Bead,x=>x with {Attributes=attr}),use:automatic).Result.ResultCode);
             foreach(var attr in new[]{source.Attributes with {DisjointRestricted=true},source.Attributes with {Amalgamation=Armor}})
             {
                 var restricted=Replace(before,Weapon,x=>x with {Attributes=attr});
-                Check.Throws<InvalidDataException>(()=>Plan(99999,restricted,use:unprotected));
+                Check.Throws<InvalidDataException>(()=>Plan(99999,restricted,wrong,automatic));
                 Check.Equal(attr with {Reinforcement=0},Item(Plan(0,restricted).Assets,Weapon).Attributes);
             }
             var hero=f.Account.Selected!;
             var registered=hero with {Gameplay=hero.Gameplay with {BuffRegistration=new(1,ImmutableDictionary<byte,Guid>.Empty.Add(12,source.InstanceId))}};
-            Check.Throws<InvalidDataException>(()=>Plan(99999,use:unprotected,account:f.Account with {Selected=registered}));
+            Check.Throws<InvalidDataException>(()=>Plan(99999,config:wrong,use:automatic,account:f.Account with {Selected=registered}));
         }
     }
 }

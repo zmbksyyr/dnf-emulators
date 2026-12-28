@@ -358,7 +358,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalWeeklyMissionPlan? weekly=null,LocalPrivilegePlan? privilege=null,ILocalItemTemplates? privilegeTemplates=null,
         LocalCollectBoxPlan? collectBox=null,LocalAutumnTitleUpgradePlan? autumnTitle=null,ILocalItemTemplates? autumnTemplates=null,
         LocalGiftMailCommand? cdkMail=null,LocalInventoryActionPlan? inventoryAction=null,
-        Action<NativeSaveExport.Database>? onWrite=null,IReadOnlyList<LocalMail>? inbox=null,
+        Guid evolved=default,Action<NativeSaveExport.Database>? onWrite=null,IReadOnlyList<LocalMail>? inbox=null,
         (LocalDungeonState Run,LocalDungeonRoom Room,ushort Actor)? partyKill=null,bool dungeonFatigue=false,bool dungeonGold=false)
     {
         LocalAssetsRules.Validate(before,expected);
@@ -471,6 +471,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             var source=VerifyAutumnTitle(expected,before,autumnTitle,autumnTemplates!);
             verifiedAssets=verifiedAssets with {Items=verifiedAssets.Items.Select(i=>i.InstanceId==source.InstanceId?source:i).ToImmutableArray()};
         }
+        // 精髓只换这一件装备的模板，其余属性仍按原件核对。
+        if(evolved!=default&&before.Items.Single(i=>i.InstanceId==evolved) is var prior)
+            verifiedAssets=verifiedAssets with {Items=verifiedAssets.Items.Select(i=>i.InstanceId==evolved?i with {Template=prior.Template}:i).ToImmutableArray()};
         if(durability is not null)verifiedAssets=LocalEquipmentDurabilityRules.RestoreTarget(before,verifiedAssets,durability);
         if(accountCargoGold is not null)verifiedAssets=verifiedAssets with {AccountCargoGold=before.AccountCargoGold};
         if(accountCargoOpen is not null)verifiedAssets=verifiedAssets with {AccountCargoCapacity=before.AccountCargoCapacity};
@@ -621,6 +624,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(fissure is not null)SaveFissure(db,transaction,current,fissure);
             if(weekly is not null)SaveWeekly(db,transaction,current,weekly);
             ApplyActivityFacts(db,transaction,current,activityFacts);
+            if(!unchanged)ApplyAeternaClears(db,transaction,current,next,newReceiptKeys);
             if(mining is not null)SaveMining(db,transaction,current,mining);
             if(weiyangChange is not null)WriteWeiyangRows(db,transaction,current,weiyangChange);
             if(talismanChange is not null)WriteTalismanRows(db,transaction,current,talismanChange);

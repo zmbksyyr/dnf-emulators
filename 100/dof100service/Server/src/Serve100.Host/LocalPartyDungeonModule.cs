@@ -9,7 +9,7 @@ namespace Serve100.Host;
 /// </summary>
 public static class LocalPartyDungeonModule
 {
-    private static readonly HashSet<ushort> Wrapped=[37,39,42,45,46,117,LocalRaidPackets.SirocoDamageOpcode,LocalEvildomWarPackets.MovieClosedOpcode];
+    private static readonly HashSet<ushort> Wrapped=[37,39,42,45,46,117,132,LocalRaidPackets.SirocoDamageOpcode,LocalEvildomWarPackets.MovieClosedOpcode];
 
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,LocalPartyWorld? world)
     {
@@ -28,6 +28,12 @@ public static class LocalPartyDungeonModule
 
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
+            if(packet.Opcode==132)
+            {
+                var cancelled=await inner.HandleAsync(packet,context,token);
+                if(cancelled.Outcome=="LocalRevivalReturned")await world.ClosePartySelectorAsync(context.Session,token);
+                return cancelled;
+            }
             if(packet.Opcode==37&&await world.HoldLoadAsync(context.Session,packet,inner,token))
             {
                 await context.RecordResultAsync("LocalPartyDungeonLoadHeld","waiting for every party member to finish loading");

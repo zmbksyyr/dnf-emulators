@@ -163,7 +163,25 @@ public sealed partial class SqliteStateStore
             {
                 if(!refresh.HasSlot(row.Shared,row.Shared?refresh.Uid:cid,row.List,row.Slot))continue;
                 int found=bag.FindIndex(asset=>asset.Location==row.List&&asset.Slot==row.Slot&&asset.Template.TemplateId==row.Template);
-                if(found>=0)bag[found]=bag[found] with {InstanceId=Guid.ParseExact(row.Uid,"N")};
+                if(found>=0)
+                {
+                    var restored=bag[found] with {InstanceId=Guid.ParseExact(row.Uid,"N")};
+                    // 两档强化补正随扩展档武器保存。原生 reinforcement_failures 的编码未确认，保留原值。
+                    if(table=="local_weapon_assets"&&restored.Template.Kind==LocalItemKind.Weapon
+                        &&local.Value("""
+                            SELECT attributes_json FROM local_weapon_assets WHERE instance_id=@p0 AND quality_seed=@p1
+                            """,row.Uid,restored.Attributes.QualitySeed) is string json
+                        &&SavedItemJson.Attributes(json) is {} old)
+                        restored=restored with {Attributes=restored.Attributes with {Reinforce11=old.Reinforce11,Reinforce12=old.Reinforce12}};
+                    // 旧服 C823 只写 raw119。原生孔为空时，仅同一勋章实例沿用原孔；原生已有孔时以原生为准。
+                    if(LocalMedalInventory.IsMedal(restored.Template)&&restored.Raw119.AsSpan(101,8).IndexOfAnyExcept((byte)0)<0
+                        &&local.Value("""
+                            SELECT substr(raw119,102,8) FROM local_item_assets WHERE instance_id=@p0
+                              AND json_extract(attributes_json,'$.QualitySeed')=@p1
+                            """,row.Uid,restored.Attributes.QualitySeed) is byte[] gems)
+                        restored=restored with {Raw119=[..restored.Raw119.AsSpan(0,101),..gems,..restored.Raw119.AsSpan(109,10)]};
+                    bag[found]=restored;
+                }
                 local.Execute($"DELETE FROM {table} WHERE instance_id=@p0 AND account=@p1",row.Uid,refresh.Account);
             }
         }

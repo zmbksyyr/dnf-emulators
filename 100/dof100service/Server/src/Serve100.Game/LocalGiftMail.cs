@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace Serve100.Game;
 
 public sealed record LocalGiftMailItem(uint Template,uint Count);
-/// <summary>一封赠送邮件：多件物品和金币放在同一封里，同一 Key 对同一角色只投递一次。</summary>
+/// <summary>一份赠礼按附件格数拆成多封，金币仅随首封投递，同一 Key 对同一角色只投递一次。</summary>
 public sealed record LocalGiftMailCommand(string Account,ushort Character,string Key,string Title,string Body,uint Gold,
     ImmutableArray<LocalGiftMailItem> Items) : SessionCommand;
 

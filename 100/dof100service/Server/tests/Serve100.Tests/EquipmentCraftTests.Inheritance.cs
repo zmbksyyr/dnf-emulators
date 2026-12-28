@@ -78,6 +78,17 @@ internal static partial class EquipmentCraftTests
         foreach(var forged in new[]{Replace(restored,device,_=>Item(after,device)),Replace(restored,donor,_=>Item(after,donor)),
             Replace(restored,receiver,_=>Item(after,receiver))})
             Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftRules.ValidateTransition(f.Account,after,f.Account.Selected!,forged,catalog,templates));
+
+        const uint sword=101040585;
+        templates.Prepare([sword]);catalog.Prepare([sword]);
+        var blade=templates.Get(sword)!;
+        var sourceBlade=new LocalItemAsset(Guid.NewGuid(),blade,1,0,25,new(123456,blade.MaximumDurability)
+            {Reinforce11=3,Reinforce12=4},[..new byte[119]],[]);
+        var to=sourceBlade with {InstanceId=Guid.NewGuid(),Slot=37,Attributes=sourceBlade.Attributes with {Reinforce11=1,Reinforce12=0}};
+        var weapons=LocalItemRules.WithItems(after,[sourceBlade,to,Item(after,device)]);
+        var moved=Plan(weapons,command with {TemplateId=sword,InheritTargetId=sword}).Assets;
+        Check.True(LocalItemRules.All(moved).Single(row=>row.InstanceId==sourceBlade.InstanceId).Attributes is {Reinforce11:0,Reinforce12:0});
+        Check.True(LocalItemRules.All(moved).Single(row=>row.InstanceId==to.InstanceId).Attributes is {Reinforce11:3,Reinforce12:4});
     }
     private static void InsertCraftRows(QuestCinematicTests.Fixture f,params LocalItemAsset[] rows)
     {

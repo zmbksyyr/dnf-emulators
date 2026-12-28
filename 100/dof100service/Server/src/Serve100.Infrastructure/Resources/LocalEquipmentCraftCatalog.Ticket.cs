@@ -40,8 +40,9 @@ public sealed partial class LocalEquipmentCraftCatalog
             or "equipment separate reinforcement ticket" or "amplification random value" or "action type").ToArray();
         if(script.Fields.Any(field=>field.Name=="enchant random"))
         {
-            if(actions.Length!=0)throw new InvalidDataException("Mixed random ticket actions");
-            return ReadRandomTicket(id,script,hash);
+            bool forge=actions.Length==1 && actions[0].Name=="action type" && actions[0].Value.Trim()=="`[random upgrade separate]`";
+            if(actions.Length!=0 && !forge)throw new InvalidDataException("Mixed random ticket actions");
+            return ReadRandomTicket(id,script,hash,forge);
         }
         if(actions.Length==0)return null;
         if(actions.Length!=1)throw new InvalidDataException("Stackable item mixes equipment ticket resources");
@@ -60,35 +61,29 @@ public sealed partial class LocalEquipmentCraftCatalog
         }
         return new(id,LocalEquipmentTicketKind.Book,0,values.MoveToImmutable(),hash);
     }
-    private static LocalEquipmentTicketDefinition ReadRandomTicket(uint id,GiftResourceScript script,string hash)
+    private static LocalEquipmentTicketDefinition ReadRandomTicket(uint id,GiftResourceScript script,string hash,bool forge)
     {
-        // The unsealed variants have a single counted (level, weight) table.
-        // A different er_seal policy needs its own binding checks.
-        if(script.Section("stackable type")!="`[etc]` 1"||script.Section("er_seal")!="0"
-            ||script.Section("usable job")!="`[all]`"||script.Fields.Count(f=>f.Name=="enchant random")!=1
-            ||script.Fields.Count(f=>f.Name=="/enchant random")!=1
-            ||script.Fields.Any(f=>f.Name is "action usable place" or "action usable server type" or "check usable itemlevel"
-                or "possible equipment part" or "unused rarity" or "possible job and grow type" or "reinforcement usable item list" or "stackable action limit index"))
-            throw new InvalidDataException("Unsupported random reinforcement restrictions");
-        var values=CraftTokens(script.Section("er_enchant"));
+        if(CraftField(script,"stackable type")!="`[etc]` 1" || script.Fields.Count(f=>f.Name=="enchant random")!=1
+            || script.Fields.Count(f=>f.Name=="/enchant random")!=1 || script.Fields.Count(f=>f.Name=="/er_enchant")!=1)
+            throw new InvalidDataException("Invalid random equipment ticket structure");
+        var values=CraftTokens(CraftField(script,"er_enchant"));
         if(values.Length<3||values.Length!=1+2*CraftInt(values[0],32))
-            throw new InvalidDataException("Invalid random reinforcement count");
+            throw new InvalidDataException("Invalid random equipment ticket count");
         var levels=ImmutableArray.CreateBuilder<(int,int)>();
+        int total=0;
         for(int i=1;i<values.Length;i+=2)
         {
-            int level=CraftInt(values[i],31),weight=CraftInt(values[i+1],100000);
-            if(level==0||weight==0)throw new InvalidDataException("Invalid random reinforcement pair");
+            int level=CraftInt(values[i],forge?8:31),weight=CraftInt(values[i+1],100000);
+            total+=weight;
+            if(level==0||weight==0||total>100000)throw new InvalidDataException("Invalid random equipment ticket pair");
             levels.Add((level,weight));
         }
-        var rarities=CraftTokens(script.Section("er_grade")).Select(v=>CraftInt(v,7)).ToImmutableHashSet();
-        int slot=CraftInt(script.Section("er_slot"),6);
-        if(rarities.IsEmpty||slot is not (0 or 1 or 2 or 3 or 6))throw new InvalidDataException("Invalid random reinforcement targets");
-        return new(id,LocalEquipmentTicketKind.Reinforce,0,levels.ToImmutable(),hash)
-        {
-            RandomSlot=slot,RandomRarities=rarities,
-            MinimumCharacterLevel=script.Section("minimum level").Length==0?1:CraftScalar(script,"minimum level",100),
-            MaximumCharacterLevel=script.Section("maximum level").Length==0?100:CraftScalar(script,"maximum level",100)
-        };
+        var rarities=CraftTokens(CraftField(script,"er_grade")).Select(v=>CraftInt(v,7)).ToImmutableHashSet();
+        int slot=CraftScalar(script,"er_slot",6),seal=CraftScalar(script,"er_seal",2);
+        if(rarities.IsEmpty||slot is not (0 or 1 or 2 or 3 or 6)||forge && slot!=1)
+            throw new InvalidDataException("Invalid random equipment ticket targets");
+        return WithConsumableRestrictions(script,new(id,forge?LocalEquipmentTicketKind.Forge:LocalEquipmentTicketKind.Reinforce,0,levels.ToImmutable(),hash)
+            {RandomSlot=slot,RandomSeal=seal,RandomRarities=rarities});
     }
     private static LocalEquipmentTicketDefinition? ReadConsumable(uint id,GiftResourceScript script,GiftResourceScript.Field action,string hash)
     {
@@ -105,14 +100,20 @@ public sealed partial class LocalEquipmentCraftCatalog
                 case "`[portable genuine damage upgrade upgrede]`":kind=LocalEquipmentTicketKind.PortableForge;break;
                 case "`[portable inherit]`":kind=LocalEquipmentTicketKind.PortableInherit;break;
                 case "`[portable texture change]`":kind=LocalEquipmentTicketKind.PortableTextureChange;break;
-                case "`[protect equipment]`":kind=LocalEquipmentTicketKind.ProtectReinforce;break;
-                case "`[amplify protect equipment]`":kind=LocalEquipmentTicketKind.ProtectAmplify;break;
+                case "`[protect equipment]`":case "`[new protect equipment]`":kind=LocalEquipmentTicketKind.ProtectReinforce;break;
+                case "`[amplify protect equipment]`":case "`[new amplify protect equipment]`":kind=LocalEquipmentTicketKind.ProtectAmplify;break;
                 default:return null;
             }
             bool protection=kind is LocalEquipmentTicketKind.ProtectReinforce or LocalEquipmentTicketKind.ProtectAmplify;
-            int expected=protection || kind==LocalEquipmentTicketKind.PortableForge?1:tokens[0].StartsWith("`[new ",StringComparison.Ordinal)?4:3;
+            bool enhanced=tokens[0].StartsWith("`[new ",StringComparison.Ordinal);
+            int expected=protection?(enhanced?2:1):kind==LocalEquipmentTicketKind.PortableForge?1:enhanced?4:3;
             if(script.Section("stackable type")!=(protection?"`[material]` 0":"`[town and dungeon]` 0") || tokens.Length!=expected)
                 throw new InvalidDataException("Invalid equipment crafting action");
+            if(protection && enhanced)
+            {
+                level=CraftInt(tokens[1],30);
+                if(level==0)throw new InvalidDataException("Invalid equipment protection floor");
+            }
             if(expected>=3){lower=CraftInt(tokens[1],30);upper=CraftInt(tokens[2],30);}
             if(expected==4)bonus=CraftInt(tokens[3],100000);
         }
@@ -131,13 +132,18 @@ public sealed partial class LocalEquipmentCraftCatalog
             chance=CraftInt(tokens[1],100);
             if(level<1 || chance<1)throw new InvalidDataException("Invalid equipment ticket level or success rate");
         }
+        return WithConsumableRestrictions(script,new(id,kind,(byte)level,[],hash)
+            {ChancePercent=chance,MinimumStage=lower,MaximumStage=upper,SuccessBonus=bonus});
+    }
+    private static LocalEquipmentTicketDefinition WithConsumableRestrictions(GiftResourceScript script,LocalEquipmentTicketDefinition ticket)
+    {
         bool Has(string name)=>script.Fields.Any(field=>field.Name==name);
         int minimum=Has("minimum level")?CraftScalar(script,"minimum level",100):1;
         int maximum=Has("maximum level")?CraftScalar(script,"maximum level",100):100;
-        var range=Has("check usable itemlevel")?CraftTokens(script.Section("check usable itemlevel")):["1","100"];
+        var range=Has("check usable itemlevel")?CraftTokens(CraftField(script,"check usable itemlevel")):["1","100"];
         var place=CraftTokens(script.Section("action usable place"));
-        if(lower>upper || minimum>maximum || range.Length!=2 || script.Section("usable job")!="`[all]`"
-            || (Has("action usable place") || action.Name=="action type" && kind is not (LocalEquipmentTicketKind.ProtectReinforce or LocalEquipmentTicketKind.ProtectAmplify))
+        if(ticket.MinimumStage>ticket.MaximumStage || minimum>maximum || range.Length!=2 || script.Section("usable job")!="`[all]`"
+            || (Has("action usable place") || ticket.Portable)
                 && (!place.Contains("`[village]`") || !place.Contains("`[seria room]`"))
             || Has("action usable server type") && script.Section("action usable server type")!="`[general server]`"
             || Has("possible equipment part") || Has("unused rarity") || Has("possible job and grow type"))
@@ -147,10 +153,10 @@ public sealed partial class LocalEquipmentCraftCatalog
         var lists=script.Fields.Where(f=>f.Name is "reinforcement usable item list" or "stackable action limit index").ToArray();
         var targets=lists.Length==0?ImmutableHashSet<uint>.Empty:GiftResourceScript.Integers(lists[0].Value).ToImmutableHashSet();
         if(lists.Length>1 || targets.Contains(0))throw new InvalidDataException("Invalid equipment consumable target list");
-        return new(id,kind,(byte)level,[],hash)
+        return ticket with
         {
-            ChancePercent=chance,MinimumEquipmentLevel=minEquipment,MaximumEquipmentLevel=maxEquipment,TargetIds=targets,
-            MinimumCharacterLevel=minimum,MaximumCharacterLevel=maximum,MinimumStage=lower,MaximumStage=upper,SuccessBonus=bonus
+            MinimumEquipmentLevel=minEquipment,MaximumEquipmentLevel=maxEquipment,TargetIds=targets,
+            MinimumCharacterLevel=minimum,MaximumCharacterLevel=maximum
         };
     }
 }

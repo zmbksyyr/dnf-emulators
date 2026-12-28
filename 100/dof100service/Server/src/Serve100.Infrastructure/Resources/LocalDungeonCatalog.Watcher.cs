@@ -19,8 +19,13 @@ public sealed partial class LocalDungeonCatalog
         throw new InvalidDataException("Watcher maze weights are inconsistent");
     }
     internal static ImmutableArray<(uint Weight,LocalDungeonDefinition Dungeon)> BuildWatcher(string world,string dungeon,
-        Func<uint,string> readMap,Func<uint,bool> knownMonster,string equipmentHash,string freePasses,string detectionStones)
+        Func<uint,string> readMap,Func<uint,bool> knownMonster,string equipmentHash,string freePasses,string detectionStones,string gauge)
     {
+        var cap=checked((int)Scalar(gauge,"watcher gauge max",0));
+        var values=Numbers(Section(gauge,"watcher gauge earning value"));
+        if(cap<=0||values.Length==0||values.Length%2!=0||values.Any(v=>v<=0))
+            throw new InvalidDataException("Invalid Watcher gauge rewards");
+        var points=values.Chunk(2).ToImmutableDictionary(row=>checked((uint)row[0]),row=>checked((int)row[1]));
         var selector=ParseSkySelector(world).Where(row=>row.Dungeon==LocalWisdomRules.Watcher).ToArray();
         long[] cost=Numbers(Section(dungeon,"hell party required item count add"));
         if(selector.Length!=1||selector[0].InProgress||selector[0].Quest!=WatcherQuest||cost is not [-2,>0]
@@ -43,8 +48,9 @@ public sealed partial class LocalDungeonCatalog
             var boss=rooms.Single(room=>room.X==definition.BossX&&room.Y==definition.BossY);
             if(boss.Monsters.Count(monster=>LocalWisdomRules.IsWatcherBoss(definition,monster))!=1)
                 throw new InvalidDataException("Watcher maze lacks its single boss");
-            string source=definition.ResourceHash+"\n"+equipmentHash+"\n"+freePasses+"\n"+detectionStones;
+            string source=definition.ResourceHash+"\n"+equipmentHash+"\n"+freePasses+"\n"+detectionStones+"\n"+gauge;
             result.Add((checked((uint)Scalar(mazes[maze],"maze chance rate",0)),definition with {Rooms=rooms,
+                WatcherPoints=points,WatcherCap=cap,
                 Start=rooms.Single(room=>room.X==definition.Start.X&&room.Y==definition.Start.Y),
                 EntryTicketCount=checked((uint)cost[1]),WisdomPasses=passes,WisdomStones=stones,
                 ResourceHash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source)))}));

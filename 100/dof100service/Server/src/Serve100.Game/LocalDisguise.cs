@@ -3,7 +3,11 @@ namespace Serve100.Game;
 
 public sealed record LocalDisguiseForm(byte Kind,uint Template,int Seconds);
 public sealed record LocalDisguiseDefinition(LocalItemTemplate Source,ImmutableArray<LocalDisguiseForm> Forms);
-public interface ILocalDisguiseCatalog {LocalDisguiseDefinition? Definition {get;}}
+public interface ILocalDisguiseCatalog
+{
+    LocalDisguiseDefinition? Definition {get;}
+    LocalDisguiseDefinition? Find(uint item)=>item==LocalDisguiseRules.Book?Definition:null;
+}
 public sealed record LocalDisguiseUseCommand(LocalPotionUseCommand Request):SessionCommand;
 public sealed record LocalDisguiseApplyCommand(ushort Sequence,byte Kind,uint Form,uint Source):SessionCommand;
 public sealed record LocalDisguiseCancelCommand(ushort Sequence):SessionCommand;
@@ -25,6 +29,11 @@ public sealed record LocalDisguiseOutcome(LocalDisguiseStatus Result,LocalAccoun
 public static class LocalDisguiseRules
 {
     public const uint Book=490708126;
+    /// <summary>永恒大陆四种随机变身药水：城镇和副本都能用，效果跨区域保留到时限结束。</summary>
+    public static bool Expedition(uint item)=>item is >=490019631 and <=490019634;
+    public static bool Supported(uint item)=>item==Book||Expedition(item);
+    public static bool Visible(LocalDisguiseState state,uint town,ushort area)
+        =>state.Town==town&&(state.Area==area||Expedition(state.Use.TemplateId));
     // Local follow-up authorization window, not a recovered game duration or PVF field.
     public const int PendingSeconds=30;
     public static LocalAssetsSnapshot Consume(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalPotionUseCommand use,
@@ -33,11 +42,11 @@ public static class LocalDisguiseRules
         LocalAssetsRules.Validate(before,account);
         var c=account.Selected??throw new InvalidDataException("Disguise requires a selected character");
         if(account.Phase!=LocalEntryPhase.TownReady||!c.Gameplay.Initialized||c.Gameplay.Progression.Hp==0||now<=0
-            ||use.List!=0||use.Reserved!=0||use.NativeReference==0||use.TemplateId!=Book)
+            ||use.List!=0||use.Reserved!=0||use.NativeReference==0&&use.TemplateId==Book||use.TemplateId!=definition.Source.TemplateId)
             throw new InvalidDataException("Disguise source requires native44 and a living ready town character");
         var source=LocalItemRules.All(before).SingleOrDefault(x=>x.Location==0&&x.Slot==use.Slot)
             ??throw new InvalidDataException("Disguise source is absent");
-        if(source.Template.TemplateId!=Book||!LocalItemRules.SameBoxSourceTemplate(source.Template,definition.Source)
+        if(source.Template.TemplateId!=definition.Source.TemplateId||!LocalItemRules.SameBoxSourceTemplate(source.Template,definition.Source)
             ||!LocalItemRules.OrdinaryNew(source)||source.InstanceId==Guid.Empty||source.Count==0||source.Attributes.Locked
             ||!LocalItemQuickSlots.OpenInventory(source,before)||c.Level<source.Template.MinimumLevel||c.Job>15
             ||(source.Template.UsableJobs&(1<<c.Job))==0||source.Attributes.ExpiresAt is {} end&&end<=now
@@ -48,8 +57,8 @@ public static class LocalDisguiseRules
     public static LocalDisguiseState Apply(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDisguiseState state,LocalDisguiseApplyCommand request,
         LocalDisguiseDefinition definition,long now)
     {
-        if(!state.Current(account)||account.Selected is not {} c||c.Town!=state.Town||c.Area!=state.Area
-            ||request.Source!=state.Use.TemplateId||request.Source!=Book||now<state.UsedAt
+        if(!state.Current(account)||account.Selected is not {} c||!Visible(state,c.Town,c.Area)
+            ||request.Source!=state.Use.TemplateId||request.Source!=definition.Source.TemplateId||now<state.UsedAt
             ||!definition.Forms.Any(x=>x.Kind==request.Kind&&x.Template==request.Form))
             throw new InvalidDataException("Disguise follow-up does not match a committed source and PVF form");
         if(state.Kind!=0)
@@ -59,7 +68,7 @@ public static class LocalDisguiseRules
         }
         if(now-state.UsedAt>PendingSeconds)throw new InvalidDataException("Disguise follow-up authorization expired");
         LocalAssetsRules.Validate(assets,account);
-        if(state.Revision!=assets.Revision||state.AccountRevision!=assets.AccountRevision)
+        if(!Expedition(request.Source)&&(state.Revision!=assets.Revision||state.AccountRevision!=assets.AccountRevision))
             throw new InvalidDataException("Disguise pending source authorization was superseded by an asset change");
         var form=definition.Forms.First(x=>x.Kind==request.Kind&&x.Template==request.Form);
         return state with {Kind=request.Kind,Form=request.Form,EndsAt=checked(now+form.Seconds)};
@@ -84,8 +93,12 @@ public sealed class LocalDisguiseExecutor(ILocalAssetsStore store,ILocalDisguise
                 if(receipt is null||!receipt.Current(account))return Reject(LocalDisguiseStatus.Rejected,"No disguise receipt belongs to this character");
                 return new("LocalDisguise",new LocalDisguiseOutcome(LocalDisguiseStatus.Cancelled,account,Receipt:receipt with {Kind=0,Form=0,UsedAt=0,EndsAt=0}));
             }
-            LocalNativeItemSceneRules.RequireOrdinaryTown(context,account,towns);
-            var definition=catalog.Definition??throw new InvalidDataException("Disguise resource is unavailable");
+            uint item=command is LocalDisguiseApplyCommand chosen?chosen.Source:((LocalDisguiseUseCommand)command).Request.TemplateId;
+            if(!LocalDisguiseRules.Expedition(item))LocalNativeItemSceneRules.RequireOrdinaryTown(context,account,towns);
+            else if(account.Selected is not {Town:LocalAeternaEncounter.Town})throw new InvalidDataException("请在永恒大陆使用变身药水。");
+            else if(command is LocalDisguiseUseCommand&&receipt is {Kind:0}&&receipt.Current(account)&&LocalDisguiseRules.Expedition(receipt.Use.TemplateId)
+                &&now-receipt.UsedAt is >=0 and <10)throw new InvalidDataException("上一瓶变身药水还在生效中，道具已保留。");
+            var definition=catalog.Find(item)??throw new InvalidDataException("Disguise resource is unavailable");
             if(command is LocalDisguiseApplyCommand apply)
             {
                 if(receipt is null)throw new InvalidDataException("Disguise requires a committed native44 source use");

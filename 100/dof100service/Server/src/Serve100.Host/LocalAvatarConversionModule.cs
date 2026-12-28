@@ -24,7 +24,7 @@ public static class LocalAvatarConversionModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var dto=LocalQuestTicketPackets.Read(packet.Body);
-            if(dto.Action!=65)return await inner.HandleAsync(packet,context,token);
+            if(dto.Action is not (65 or 66))return await inner.HandleAsync(packet,context,token);
             bool replay=context.Session.Snapshot.Get<LocalAvatarConversionReplay>()?.Request is {} previous
                 &&previous.Sequence==packet.Sequence&&previous.SourceSlot==dto.Slot&&previous.AvatarSlot==dto.Argument1
                 &&previous.List==dto.List&&previous.Reserved==dto.Reserved&&previous.Action==dto.Action&&previous.TargetList==dto.Argument0;

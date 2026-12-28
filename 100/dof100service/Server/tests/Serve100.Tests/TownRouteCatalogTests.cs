@@ -13,7 +13,7 @@ internal static partial class TownRouteCatalogTests
     {
         foreach(var test in TownEpisodeTests.Cases())yield return test;
         yield return ("Town Miang NPC transfer checks Huaiyin role placements source quest and observed destination",MiangTransfer);
-        yield return ("Raid entrance normal camp NPCs require both roles, map permissions and exact destinations",NormalRaidTransfer);
+        yield return ("Raid entrance normal camp transfers follow target area conditions",NormalRaidTransfer);
         yield return ("Town catalog synthetic high towns and areas preserve directed edges and legal signed exit rectangles", DirectedCatalog);
         yield return ("Town catalog area permissions preserve zero levels completed AND OR and forbidden quests", AreaQualifications);
         yield return ("Town catalog ordinary route AND OR close and unsupported conditions never grant unqualified roads", RouteQualifications);
@@ -405,9 +405,15 @@ internal static partial class TownRouteCatalogTests
     internal static Task ValidateActualResources(LocalTownRoutes routes)
     {
         Check.Equal(95, routes.TownCount); Check.Equal(473, routes.DeclaredAreaCount); Check.Equal(468, routes.Prepare());
-        Check.Equal(628, routes.ResourceProbes.Length);
-        foreach (var path in new[] { "Npc/353_Erika.npc", "Npc/100000257_Erika.npc" })
-            Check.Equal(1, routes.ResourceProbes.Count(probe => probe.Path == path));
+        Check.Equal(618, routes.ResourceProbes.Length);
+        foreach(ushort quest in new ushort[]{12353,12363})
+        {
+            var resident=Character(100,quest) with {Town=92,Area=0,X=800,Y=169};
+            Check.True(routes.AllowsTransition(resident,LocalTownRules.Point(resident),routes.RoomEntryPoint));
+            Check.Equal(new LocalTownPoint(92,0,811,180,5),LocalTownRules.RoomOrigin(resident,routes));
+            Check.True(!routes.AllowsTransition(resident with {Level=99},LocalTownRules.Point(resident),routes.RoomEntryPoint));
+        }
+        Check.True(!routes.AllowsTransition(Character(100),Point(92,0),routes.RoomEntryPoint));
         CheckMiangTransfer(routes);
         CheckNormalRaidTransfer(routes);
         Check.Equal(518, routes.ResourceProbes.Count(probe => probe.Path.EndsWith(".map", StringComparison.OrdinalIgnoreCase)));

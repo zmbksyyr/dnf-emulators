@@ -5,12 +5,12 @@ public static class LocalPremiumPackets
     // 3060 121438 N1755 is a complete snapshot of the active contracts.
     public static byte[] Active(IReadOnlyList<(byte Type,ulong Remaining)> rows)
     {
-        if(rows.Count is <1 or >4||rows.Select(row=>row.Type).Distinct().Count()!=rows.Count)
+        if(rows.Count is <1 or >5||rows.Select(row=>row.Type).Distinct().Count()!=rows.Count)
             throw new ProtocolException("Invalid active contract snapshot");
         var writer=new PacketWriter(1+9*rows.Count).U8((byte)rows.Count);
         foreach(var (type,remaining) in rows.OrderBy(row=>row.Type))
         {
-            if(type is not (22 or 27 or 84 or 97)||remaining is 0 or >253402300799UL)
+            if(type is not (22 or 27 or 56 or 84 or 97)||remaining is 0 or >253402300799UL)
                 throw new ProtocolException("Invalid active contract type or remaining duration");
             writer.U8(type).U64(remaining);
         }
@@ -27,7 +27,7 @@ public static class LocalPremiumPackets
     // 84 = 成长之契约（90 版 premium.CanNotifyActivation 允许 1..255 的类型走这条包）。
     public static byte[] Status(byte type,ulong remaining)
     {
-        if(type is not (22 or 27 or 84 or 97)||remaining>253402300799UL)throw new ProtocolException("Unsupported premium type or remaining duration");
+        if(type is not (22 or 27 or 56 or 84 or 97)||remaining>253402300799UL)throw new ProtocolException("Unsupported premium type or remaining duration");
         return new PacketWriter().U16(2).U8(type).U64(remaining).Bytes();
     }
 }

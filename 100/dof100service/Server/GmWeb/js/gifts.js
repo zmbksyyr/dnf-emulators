@@ -8,7 +8,6 @@
     const left = el("section", "gm-column"), leftHead = el("div", "gm-column-head");
     leftHead.append(el("strong", "", "赠送活动"), button("新建", () => leave() && open(blank())));
     const rows = el("div", "gm-gift-list");
-    left.append(leftHead, rows);
     const form = el("form", "gm-gift-form"), claimsBox = el("section", "gm-column gm-gift-claims");
     panel.append(left, form, claimsBox);
     form.addEventListener("input", () => { dirty = true; });
@@ -88,7 +87,7 @@
         });
         query.onkeydown = event => { if (event.key === "Enter") event.preventDefault(); if (event.key === "Escape") found.hidden = true; };
         const picker = el("div", "gm-gift-picker");
-        picker.append(query, found);
+        picker.append(query, found, el("small", "", "拆堆后最多 30 格，每 10 格分一封，金币只发一次。"));
         // 与批量发放里的内置预设是同一份清单，已有的物品改回预设数量。
         const preset = button("填入新人礼包", () => {
             for (const row of window.GmPresets.newcomer) {
@@ -110,6 +109,42 @@
         box.append(legend, el("p", "hint", hint), field("邮件标题", subject), field("正文", body), field("金币", gold), tools, chosen);
         return {box, read:() => ({enabled:on.node.checked, title:subject.value, body:body.value, gold:gold.valueAsNumber || 0,
             items:items.map(item => ({id:item.id, count:item.count}))})};
+    }
+
+    // 每日创建角色数量：全服统一设置，独立保存，不影响活动表单的未保存状态。
+    const createBox = el("section", "gm-gift-limit"), createHead = el("div", "gm-column-head");
+    createHead.append(el("strong", "", "每日创建角色数量"));
+    const createInput = input("number", 0, {min:"0", max:"100", step:"1", required:true, id:"gcl-limit", "aria-label":"每日可创建角色数量"});
+    const createSave = button("保存", () => saveCreateLimit(), "primary");
+    createSave.type = "button";
+    const createRow = el("div", "gm-gift-limit-row"), createStatus = el("span", "hint", "");
+    createRow.append(createInput, createSave);
+    createBox.append(createHead, createRow, el("p", "hint", "每个账号每天最多可创建的角色数量；填 0 表示不限制。每天 06:00 重置。"), createStatus);
+    left.append(createBox, leftHead, rows);
+
+    async function loadCreateLimit() {
+        try {
+            const reply = await api("gifts/settings");
+            createInput.value = String(reply.dailyCharacterLimit ?? 0);
+            createStatus.textContent = "";
+        } catch (error) { createStatus.textContent = error.message; }
+    }
+    async function saveCreateLimit() {
+        const value = createInput.valueAsNumber;
+        if (!Number.isInteger(value) || value < 0 || value > 100) {
+            message("每日可创建角色数量须为 0–100 的整数（0 表示不限制）。", "error", "没有保存");
+            return;
+        }
+        createSave.disabled = true;
+        try {
+            const reply = await api("gifts/settings", {dailyCharacterLimit: value});
+            createInput.value = String(reply.dailyCharacterLimit);
+            createStatus.textContent = "已保存";
+            message(reply.message);
+        } catch (error) {
+            createStatus.textContent = error.message;
+            message(error.message, "error", "没有保存");
+        } finally { createSave.disabled = false; }
     }
 
     function draw() {
@@ -197,6 +232,6 @@
         catch (error) { message(error.message, "error"); return; }
         open(campaigns.find(item => item.id === (id ?? current?.id)) ?? campaigns[0] ?? blank());
     }
-    onOpen("gifts", () => { if (!dirty) load(); });
-    if (location.hash === "#gifts") load();
+    onOpen("gifts", () => { loadCreateLimit(); if (!dirty) load(); });
+    if (location.hash === "#gifts") { load(); loadCreateLimit(); }
 })();

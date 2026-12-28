@@ -12,6 +12,9 @@ public sealed record LocalGiftSpecialProduct(LocalSpecialTemplate Template,Immut
 // Pending complete instances only. The shared prepared transaction owns GUIDs, detail IDs and pet serials.
 public static class LocalGiftSpecialRewards
 {
+    // 没有让玩家选属性的来源用第一个合法属性；宠物没有属性。
+    public static byte DefaultAbility(LocalGiftSpecialProduct product)=>product.Template.Kind!=LocalSpecialItemKind.Avatar?(byte)0
+        :product.Abilities.Where(row=>(row.Value&product.Template.UsableJobs)!=0).Select(row=>row.Key).DefaultIfEmpty((byte)0).Min();
     public static LocalSpecialAssetGrant Create(LocalGiftSpecialProduct product,byte ability,DateTimeOffset now,uint? qualitySeed=null)
         =>(product=product.Template.ResourceExpiration is {} end&&end<=now.ToUnixTimeSeconds()
             // 活动截止日期已过的奖励按没有截止日期发放。

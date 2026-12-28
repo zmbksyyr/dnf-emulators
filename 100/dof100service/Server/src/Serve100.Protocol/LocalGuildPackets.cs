@@ -421,7 +421,8 @@ public static class LocalGuildPackets
         return w.Block(bytes.AsSpan(0,used));
     }
 
-    public sealed record GuildRow(uint Id,string Name,string Master,string Promotion,byte JoinMode,ushort Members,byte Level,uint Tags=0,uint CreatedAt=0);
+    public sealed record GuildRow(uint Id,string Name,string Master,string Promotion,byte JoinMode,ushort Members,byte Level,
+        uint Tags=0,uint CreatedAt=0,byte GuildClass=0,uint WeeklyVisitors=0,uint Rank=0);
     public sealed record MemberRow(ushort Id,string Name,string Memo,byte Level,byte Job,byte Grow,byte Grade,bool Online,byte Channel,uint OfflineSeconds);
     public sealed record ApplicantRow(ushort Id,string Name,byte Job,byte Grow,byte Level,string Message);
 
@@ -455,13 +456,24 @@ public static class LocalGuildPackets
         return w.Bytes();
     }
 
-    // ACK737 消费者 0x1433DAA90：加入方式后仍有 5 个 U32 和 2 个 U8。
+    private static byte[] TagIds(uint tags)
+        =>Enumerable.Range(0,7).Where(bit=>(tags&(1u<<bit))!=0).Select(bit=>(byte)bit).ToArray();
+
+    // 窗口 302：0x140E16EDE 读人数上限，0x140E16FB0 读创建时间，0x140E1716B/171FC 读品阶和等级。
+    private static byte[] DetailTail(PacketWriter w,GuildRow g,int limit,bool invitation)
+    {
+        w.U32(g.Tags).U32(g.Rank).U32(g.CreatedAt).U32((uint)limit);
+        if(!invitation)w.U32(0); // 仅 ACK737 多读一个 U32。
+        return w.U8(g.GuildClass).U8(g.Level).Bytes();
+    }
+
+    // ACK737 消费者 0x1433DAA90。0x140E17062 显示每周访客数。
     public static byte[] Detail(GuildRow g,int limit)
     {
-        var tags=Enumerable.Range(0,7).Where(bit=>(g.Tags&(1u<<bit))!=0).Select(bit=>(byte)bit).ToArray();
-        return new PacketWriter(2048).U8(1).U32(g.Id).S(g.Name,64).U16(g.Members).S(g.Master,64).U32(g.Level)
-            .U8((byte)tags.Length).Raw(tags).S(g.Promotion,255).U8(g.JoinMode)
-            .U32(g.Tags).U32(0).U32(g.CreatedAt).U32((uint)limit).U32(0).U8(0).U8(MemberRegion).Bytes();
+        var tags=TagIds(g.Tags);
+        var w=new PacketWriter(2048).U8(1).U32(g.Id).S(g.Name,64).U16(g.Members).S(g.Master,64).U32(g.WeeklyVisitors)
+            .U8((byte)tags.Length).Raw(tags).S(g.Promotion,255).U8(g.JoinMode);
+        return DetailTail(w,g,limit,invitation:false);
     }
 
     // ACK347 消费者 0x33BCF20：STR 名、STR 会长、U32 人数、U32 上限、U8 加入方式
@@ -528,9 +540,10 @@ public static class LocalGuildPackets
         foreach(var m in rows)
         {
             byte listable=m.Online?(byte)0:(byte)1;
-            // 行：U32 id、STR 名、STR 备注、U16 等级、U8 职业、U8 转职、U8 频道所属大区、U8 标志、U8 频道、U8、U8、U8 职位、
+            // 频道大区后的标志写入名册行 +0x198，非零时 0x140E0AAB1 和 0x1420A7A2F 会在名字旁画双剑。
+            // 行：U32 id、STR 名、STR 备注、U16 等级、U8 职业、U8 转职、U8 频道所属大区、U8 双剑、U8 频道、U8、U8、U8 职位、
             // U32 离线秒、4B 名册键、U8 离线可列、STR、U8 离线可列2、U8 region、U8、U8、U32×3、U8、U8
-            w.U32(m.Id).S(m.Name,30).S(m.Memo,20).U16(m.Level).U8(m.Job).U8(m.Grow).U8(ChannelNameKey).U8(1)
+            w.U32(m.Id).S(m.Name,30).S(m.Memo,20).U16(m.Level).U8(m.Job).U8(m.Grow).U8(ChannelNameKey).U8(0)
                 .U8(m.Online?m.Channel:OfflineChannel).U8(0).U8(0).U8(m.Grade).U32(m.Online?0:Math.Max(1u,m.OfflineSeconds))
                 .U32(m.Id).U8(listable).Block([]).U8(listable).U8(MemberRegion).U8(0).U8(0).U32(0).U32(0).U32(0).U8(0).U8(0);
         }
@@ -538,11 +551,14 @@ public static class LocalGuildPackets
         return w.Bytes();
     }
 
-    // N147 0x14343FCC0：原生邀请窗口 302。按名字投递，无需邀请人在接收者的当前场景。
-    public static byte[] InvitePush(GuildRow guild,string inviter)
-        =>new PacketWriter(512).S(guild.Name,49).S(inviter,30).S(guild.Promotion,255)
-            .U32(0).U16(guild.Members).U8(0).U32(guild.Id).S(guild.Master,47)
-            .U32(0).U32(0).U32(0).U32(0).U8(0).U8(0).Bytes();
+    // N147 0x14343FCC0：客户端以邀请模式打开窗口 302，确认时由 0x140E1470A 分支发送 C152。
+    public static byte[] InvitePush(GuildRow g,string inviter,int limit)
+    {
+        var tags=TagIds(g.Tags);
+        var w=new PacketWriter(512).S(g.Name,49).S(inviter,30).S(g.Promotion,255)
+            .U32(g.WeeklyVisitors).U16(g.Members).U8((byte)tags.Length).Raw(tags).U32(g.Id).S(g.Master,47);
+        return DetailTail(w,g,limit,invitation:true);
+    }
     // N148 0x14344BD80：同意或拒绝时均带受邀角色名。
     public static byte[] InviteResult(bool accepted,string name)
         =>new PacketWriter(64).U8(accepted?(byte)1:(byte)0).S(name,49).Bytes();

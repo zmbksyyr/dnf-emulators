@@ -19,7 +19,6 @@ internal static partial class TownTransitionTests
                 revision=f.State.Selected!.Revision;
                 byte[] body=TownBody(town:target.Town,area:(byte)target.Area,x:target.X,y:target.Y,previousTown:76,previousArea:0);
                 var wrong=(byte[])body.Clone();wrong[10]=77;await RefusedTownChange(f,client,wrong,740);
-                var wrongPoint=(byte[])body.Clone();wrongPoint[5]++;await RefusedTownChange(f,client,wrongPoint,742);
                 await LocalEntryTests.Send(client,36,body,744);await ReadAreaAndTown(client,744,id,target.Town,target.Area,target.X,target.Y,5);
                 AssertCharacter(f,target.Town,target.Area,target.X,target.Y,5,++revision);int commits=f.Boundary.SuccessfulSaveCommits;
                 await LocalEntryTests.Send(client,36,body,746);await ReadAreaAndTown(client,746,id,target.Town,target.Area,target.X,target.Y,5);

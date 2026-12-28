@@ -1304,7 +1304,7 @@ public static class LocalQuestsRules
 
 public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatalog quests,ILocalProgressionCatalog progression,
     Func<uint,LocalItemTemplate?> items,ICommandExecutor inner,ILocalTownRoutes? towns=null,ILocalSkillCatalog? skills=null,bool delegatedCombat=false,Func<DateTimeOffset>? clock=null,
-    Func<LocalItemTemplate,bool>? catalystWeapon=null) : ICommandExecutor
+    Func<LocalItemTemplate,bool>? catalystWeapon=null,Func<uint,LocalGiftSpecialProduct?>? specials=null) : ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -1515,10 +1515,16 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     if((claimed.AdvancementChain!=0||claimed.AwakeningAward is not null||LocalExpertJobRules.Route(claimed.Id) is not null)
                         &&LocalQuestsRules.AcceptanceIssue(character,claimed,quests) is {} advancementIssue)
                         throw new InvalidDataException(advancementIssue);
-                    var grants=ImmutableArray.CreateBuilder<LocalAssetGrant>();
+                    var grants=ImmutableArray.CreateBuilder<LocalAssetGrant>();var special=ImmutableArray.CreateBuilder<LocalSpecialAssetGrant>();
                     foreach(var reward in LocalQuestsRules.Rewards(character,claimed,claimed.Id==complete.Id?complete.Selection:ushort.MaxValue))
                     {
-                        var template=items(reward.Template)??throw new InvalidDataException(LocalQuestsRules.UnsupportedRewardReason);
+                        // 宠物、宠物装备和装扮不进普通背包，按礼盒同样的方式建完整实例。
+                        if(items(reward.Template) is not {} template)
+                        {
+                            var product=specials?.Invoke(reward.Template)??throw new InvalidDataException(LocalQuestsRules.UnsupportedRewardReason);
+                            for(uint n=0;n<reward.Count;n++)special.Add(LocalGiftSpecialRewards.Create(product,LocalGiftSpecialRewards.DefaultAbility(product),rewardTime));
+                            continue;
+                        }
                         byte[] hash=SHA256.HashData(Encoding.UTF8.GetBytes("quest:"+claimed.Id+":"+claimed.Hash+":"+reward.Template));
                         uint quality=template.Kind==LocalItemKind.Stackable?0:1+(BitConverter.ToUInt32(hash)%999_999_997);
                         grants.Add(LocalGiftBoxRules.Grant(template,reward.Count,rewardTime,quality) with {Detail=[]});
@@ -1545,6 +1551,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                             beforeQuest,character.Gameplay,claimed.SkillEffects,skills,
                             !LocalSkillBuilds.IsDuel(channel)&&LocalPremiumRules.Remaining(account.Premium,LocalPremiumRules.SkillMaster,DateTimeOffset.UtcNow)>0)};
                     }
+                    if(special.Count!=0)character=character with {Gameplay=LocalSpecialAssetsRules.PlanGrant(character.Gameplay,special.ToImmutable())};
                     claims.Add((claimed,grants.ToImmutable(),checked((uint)(character.Gameplay.Progression.Experience-previous))));
                 }
                 // A joint claim can grant two full UInt32 awards. Preserve both
@@ -1603,7 +1610,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
             var write=await store.PrepareGameplayChangeAsync(account,before,character,next,token);
             try{return new("LocalQuests",Prepared:new LocalGameplayPrepared(write,account,before,character,next,
                 (a,b)=>new LocalGameplayOutcome(status,a,b,QuestId:id,Remaining:remaining,ExperienceAward:experience,Apply:true)
-                {ExperienceCommitted=experience>0,QuestItemsChanged=(command is LocalQuestAcceptCommand or LocalQuestTriggerCommand)
+                {ExperienceCommitted=experience>0,SpecialRewards=command is LocalQuestCompleteCommand&&character.Gameplay.SpecialAssets.Items!=selected.Gameplay.SpecialAssets.Items,QuestItemsChanged=(command is LocalQuestAcceptCommand or LocalQuestTriggerCommand)
                     &&next.Items!=before.Items,QuestReplay=command is LocalQuestTriggerCommand changed
                     ?replay.Confirm(a,b,q,changed.Trigger,remaining,inDungeon?run:null).Replay:replay,
                     QuestReply=command is LocalQuestTriggerCommand && q.Kind==LocalQuestKind.ReachRange?LocalQuestReply.AckOnly:LocalQuestReply.FullProjection}));}

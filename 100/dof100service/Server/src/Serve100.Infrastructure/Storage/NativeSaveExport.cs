@@ -13,7 +13,7 @@ namespace Serve100.Infrastructure.Storage;
 // No matching native fields have been established for these values. Only restore them
 // for the same character and unchanged progression. The other server ignores this data.
 internal sealed record LocalSaveExtras(string CreationId,byte Job,LocalSkillBuild? DuelSkills,
-    ImmutableDictionary<uint,long> QuestTicketCooldowns,uint Hp,uint Mp,int LuckPoints,int LuckPlayMinutes);
+    ImmutableDictionary<uint,long> QuestTicketCooldowns,uint Hp,uint Mp,int LuckPoints,int LuckPlayMinutes,int WatcherGauge=0);
 
 /// <summary>离线转换。调用方提供两个独立快照，目标必须为可丢弃的成品存档副本。</summary>
 public static partial class NativeSaveExport
@@ -24,7 +24,7 @@ public static partial class NativeSaveExport
         int Town,int Area,int X,int Y,int Direction,int? ReturnTown,int? ReturnArea,int? ReturnX,int? ReturnY,
         LocalGameplayProfile Profile,long Created,Origin? Source);
     private sealed record Item(long? Owner,int List,int Slot,uint Template,uint Data,LocalItemAttributes Attributes,
-        bool Stackable,bool ExtraDetail,byte OzmaGrade);
+        bool Stackable,bool ExtraDetail,byte OzmaGrade,ulong MedalGems);
 
     internal sealed class Database(SqliteConnection connection,SqliteTransaction transaction,bool local=false)
     {
@@ -309,12 +309,22 @@ public static partial class NativeSaveExport
         if(progress.FatigueDay>0&&(previous==null||progress.FatigueDay!=previous.Progression.FatigueDay
             ||progress.Fatigue!=previous.Progression.Fatigue||progress.FatigueLimit!=previous.Progression.FatigueLimit))
         {
+            int used=progress.FatigueLimit-progress.Fatigue;
             if(DateOnly.TryParseExact(progress.FatigueDay.ToString(CultureInfo.InvariantCulture),"yyyyMMdd",
-                CultureInfo.InvariantCulture,DateTimeStyles.None,out var day)&&progress.FatigueLimit-progress.Fatigue is >=0 and <=156)
+                CultureInfo.InvariantCulture,DateTimeStyles.None,out var day)&&used is >=0 and <=177)
+            {
+                string date=day.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
                 db.Execute("""
                     INSERT INTO native_dungeon_fatigue(character_id,day,used) VALUES(@p0,@p1,@p2)
                     ON CONFLICT(character_id,day) DO UPDATE SET used=excluded.used
-                    """,id,day.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture),progress.FatigueLimit-progress.Fatigue);
+                    """,id,date,Math.Min(156,used));
+                if(used>156)db.Execute("""
+                    INSERT INTO native_black_diamond_fatigue(character_id,day,used) VALUES(@p0,@p1,@p2)
+                    ON CONFLICT(character_id,day) DO UPDATE SET used=excluded.used
+                    """,id,date,used-156);
+                else if(progress.FatigueLimit==177||previous?.Progression.FatigueLimit==177)
+                    db.Execute("DELETE FROM native_black_diamond_fatigue WHERE character_id=@p0 AND day=@p1",id,date);
+            }
             else warnings.Add($"角色 {id} 疲劳日期或用量超出成品服范围，已保留原值。");
         }
         if(previous==null||!JsonEqual(previous.Quests,profile.Quests))
@@ -336,7 +346,7 @@ public static partial class NativeSaveExport
             """,row=>(row.GetString(0),written??(row.IsDBNull(1)
                 ?throw new InvalidDataException("成品存档缺少技能状态。"):row.GetString(1)),row.GetValue(2)),id).Single();
         var extras=new LocalSaveExtras(creation,hero.Job,profile.DuelSkills,profile.QuestTicketCooldowns,
-            progress.Hp,progress.Mp,progress.LuckPoints,progress.LuckPlayMinutes);
+            progress.Hp,progress.Mp,progress.LuckPoints,progress.LuckPlayMinutes,progress.WatcherGauge);
         db.Execute("""
             INSERT INTO s9a1_skill_points_v1(character_id,level,experience,branch,awakening,skills_json,sp,tp,other_sp,other_tp,bonus_json,local_extra_json)
             VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8,@p9,@p10,@p11)
@@ -533,11 +543,16 @@ public static partial class NativeSaveExport
         var attributes=SavedItemJson.Attributes(r.GetString(3));
         uint template,data;
         bool stackable=false;
+        ulong medalGems=0;
         if(!r.IsDBNull(4))
         {
             using var json=JsonDocument.Parse(r.GetString(4));
             template=json.RootElement.GetProperty("TemplateId").GetUInt32();
             stackable=json.RootElement.GetProperty("Kind").GetInt32()==(int)LocalItemKind.Stackable;
+            // 使用值类型参与增量比较。C823 只改勋章四孔，不改变模板、数量、强化或品质。
+            if(json.RootElement.GetProperty("Kind").GetInt32()==(int)LocalItemKind.Equipment
+                &&json.RootElement.GetProperty("WornSlot").GetInt32()==32)
+                medalGems=BinaryPrimitives.ReadUInt64LittleEndian(((byte[])r[9]).AsSpan(101,8));
             if(attributes is null)throw new InvalidDataException("物品缺少属性。");
             data=stackable?checked((uint)r.GetInt64(5)):attributes.QualitySeed;
         }
@@ -553,7 +568,7 @@ public static partial class NativeSaveExport
                 throw new InvalidDataException("武器属性与品质或耐久列冲突。");
         }
         byte grade=LocalAmalgamation.Group(template)==4?((byte[])r[9])[114]:(byte)0;
-        return new(r.IsDBNull(0)?null:r.GetInt64(0),r.GetInt32(1),r.GetInt32(2),template,data,attributes,stackable,r.GetInt32(10)!=0,grade);
+        return new(r.IsDBNull(0)?null:r.GetInt64(0),r.GetInt32(1),r.GetInt32(2),template,data,attributes,stackable,r.GetInt32(10)!=0,grade,medalGems);
     }
 
     private static void WriteItems(Database input,Database db,Account account,long owner,
@@ -644,6 +659,16 @@ public static partial class NativeSaveExport
                 """,actor,item.List,item.Slot,item.Template,item.Data,a.Durability);
             SaveExpiry();
             // A pristine item has no growth row. An all-zero entry fails the native reader.
+            if(item.MedalGems!=0)
+            {
+                var gems=new byte[8];
+                BinaryPrimitives.WriteUInt64LittleEndian(gems,item.MedalGems);
+                db.Execute("""
+                    INSERT INTO native_item_growth(character_id,list,slot,template,upgrade,amplify_type,amplify_value,
+                        enchant,enchant_level,guild_medal_gems) VALUES(@p0,@p1,@p2,@p3,0,0,0,0,0,@p4)
+                    ON CONFLICT(character_id,list,slot) DO UPDATE SET guild_medal_gems=excluded.guild_medal_gems
+                    """,actor,item.List,item.Slot,item.Template,gems);
+            }
             if(a.Amalgamation!=0||a.ChangeAbility!=0||a.PendingChangeAbility!=0||item.OzmaGrade!=0)
                 db.Execute("""
                     INSERT INTO native_item_growth(character_id,list,slot,template,upgrade,amplify_type,amplify_value,

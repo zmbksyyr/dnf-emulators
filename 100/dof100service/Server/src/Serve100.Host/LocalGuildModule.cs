@@ -18,6 +18,9 @@ public sealed partial class LocalGuildService
     private readonly ILocalGuildStore _store;
     public ILocalGuildCargoStore? CargoStore {get;init;}
     public bool CargoTransfersEnabled {get;init;}
+    // 自动入会需要用存档里的角色名单；网页 GM 和测试环境可分别提供数据库路径或名单。
+    public string? DatabasePath {get;init;}
+    public Func<IReadOnlyList<LocalGuildCharacter>?>? RosterProvider {get;set;}
     private LocalGuildRegistry _registry;
     private readonly LocalPartyWorld? _world;
     private readonly ILogger _log;
@@ -181,6 +184,14 @@ public sealed partial class LocalGuildService
 
     private static P.GuildRow Row(LocalGuild g)=>new(g.Id,g.Name,g.Master?.Name??"",g.Promotion,g.JoinMode,(ushort)g.Members.Count,
         g.Level,g.Tags,(uint)Math.Clamp(g.CreatedAt,0,uint.MaxValue));
+    private P.GuildRow DetailRow(LocalGuild g)
+    {
+        var now=_clock.GetUtcNow();
+        long week=LocalCashPurchaseLimits.WeekStart(now);
+        var ranked=LocalGuildRankingRules.Ordered(_registry.Guilds,now);
+        return Row(g) with {GuildClass=g.GuildClass,WeeklyVisitors=(uint)g.Members.Count(m=>m.LastSeen>=week),
+            Rank=(uint)(Array.IndexOf(ranked,g)+1)};
+    }
     private static LocalGuildCharacter? Self(RouteContext context)
     {
         var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
@@ -416,7 +427,7 @@ public sealed partial class LocalGuildService
             {
                 var g=_registry.FindByName(r.Text);
                 if(g is null){await Ack(context,packet,P.Fail(P.ErrorGeneric),token);return "detail missing";}
-                await Ack(context,packet,P.Detail(Row(g),LocalGuildRules.MemberLimit),token);
+                await Ack(context,packet,P.Detail(DetailRow(g),LocalGuildRules.MemberLimit),token);
                 return $"detail guild={g.Id}";
             }
             case P.NameCheckOpcode:
@@ -503,8 +514,13 @@ public sealed partial class LocalGuildService
                 await SendStateAsync(send,StatePackets(self.Id,guild,online),token);
                 bool next=r.Opcode is P.MemberListNextOpcode or P.MemberListAllNextOpcode;
                 // 右键菜单有时先于 C1447 构建，首屏成员行到达前先安装本会的职级表。
-                if(!next)await send(1,P.MemberGradesOpcode,MemberGrades(guild),token);
-                await Ack(context,packet,P.MemberList(r.Opcode,guild.Id,guild.Name,next?[]:Rows(guild,online)),token);
+                IReadOnlyList<P.MemberRow> rows=next?[]:Rows(guild,online);
+                if(!next)
+                {
+                    if(_world is not null)await _world.RegisterGuildRosterAsync(context.Session,self.Id,rows,token);
+                    await send(1,P.MemberGradesOpcode,MemberGrades(guild),token);
+                }
+                await Ack(context,packet,P.MemberList(r.Opcode,guild.Id,guild.Name,rows),token);
                 return $"member list guild={guild.Id} rows={(next?0:guild.Members.Count)}";
             }
             case P.InviteOpcode:
@@ -520,7 +536,7 @@ public sealed partial class LocalGuildService
                     &&_registry.Of(pending.Inviter) is {} origin&&origin.Id==pending.GuildId
                     &&origin.Can(pending.Inviter,LocalGuildRules.Invite))
                 {await Ack(context,packet,P.Fail(P.ErrorGeneric),token);return "invite: another invitation pending";}
-                var push=P.InvitePush(Row(guild),self.Name);
+                var push=P.InvitePush(DetailRow(guild),self.Name,LocalGuildRules.MemberLimit);
                 recipient.Invite=new(guild.Id,self.Id,_clock.GetUtcNow().AddSeconds(120));
                 await Ack(context,packet,P.Ok(),token);
                 after.Add(async()=>await _world!.SendToActorAsync(target.Actor,0,P.InvitePushOpcode,push,token));
@@ -556,6 +572,9 @@ public sealed partial class LocalGuildService
                 bool self_=string.IsNullOrWhiteSpace(r.Text)||LocalGuildRules.SameName(r.Text,self.Name);
                 if(self_)
                 {
+                    // GM 开启禁止退会后，角色不能主动退出公会（包括会长单独退出即解散）。
+                    if(_registry.State.BlockLeave)
+                    {await Ack(context,packet,P.Fail((ushort)LocalGuildError.Forbidden),token);return "leave blocked by GM switch";}
                     var groups=_registry.Of(self.Id) is {} own?GroupRows(own):[];
                     var error=_registry.Leave(self.Id,out var guild,out bool disbanded);
                     if(error!=LocalGuildError.None||guild is null){await Ack(context,packet,P.Fail((ushort)error),token);return $"leave rejected {error}";}
@@ -647,6 +666,8 @@ public sealed partial class LocalGuildService
             }
             case P.DisbandOpcode:
             {
+                if(_registry.State.BlockLeave)
+                {await Ack(context,packet,P.Fail((ushort)LocalGuildError.Forbidden),token);return "disband blocked by GM switch";}
                 var members=_registry.Of(self.Id)?.Members.Select(m=>m.Id).ToArray()??[];
                 var error=_registry.Disband(self.Id,out var guild);
                 if(error!=LocalGuildError.None||guild is null){await Ack(context,packet,P.Fail((ushort)error),token);return $"disband rejected {error}";}
@@ -1097,7 +1118,11 @@ public sealed partial class LocalGuildService
         }
         finally{_gate.Release();}
         var send=context is null?ToActor(actor):ToContext(context);
-        if(expectedGuild==0)await send(0,P.ResetNoticeOpcode,[],token);
+        if(expectedGuild==0)
+        {
+            if(_world is not null)await _world.LeaveGuildRosterAsync(actor,token);
+            await send(0,P.ResetNoticeOpcode,[],token);
+        }
         if(joined is not null)await send(0,P.JoinedNoticeOpcode,joined,token);
         await SendStateAsync(send,state,token);
         foreach(var (opcode,body) in groups)await send(0,opcode,body,token);
@@ -1160,6 +1185,7 @@ public sealed partial class LocalGuildService
                 await _world.SendToActorAsync(member.Id,0,P.CargoNoticeOpcode,P.Cargo(0,[]),token);
             if(_memberListOpened.TryGetValue(member.Id,out var opcode))
             {
+                await _world.RegisterGuildRosterAsync(online[member.Id].Session,member.Id,rows,token);
                 if(grades is not null)await _world.SendToActorAsync(member.Id,1,P.MemberGradesOpcode,grades,token);
                 await _world.SendToActorAsync(member.Id,1,opcode,P.MemberList(opcode,summary.Id,summary.Name,rows),token);
             }
@@ -1180,6 +1206,7 @@ public sealed partial class LocalGuildService
         LocalGuild? guild;
         GuildStatePackets? packets=null;
         byte[]? grades=null;
+        bool autoJoined=false;string autoJoinedName="";
         (ushort Opcode,byte[] Body)[] groups=[];
         await _gate.WaitAsync(token);
         try
@@ -1187,9 +1214,25 @@ public sealed partial class LocalGuildService
             if(!online&&_selections.TryGetValue(peer.Session,out var state)&&state.Key.Actor==peer.Actor)
                 _selections.Remove(peer.Session);
             guild=_registry.Of(peer.Actor);
+            var character=online?CharacterOf(peer):null;
+            // GM 开启自动入会后，没有公会的角色一上线（进城）就加入目标公会。
+            if(online&&guild is null&&character is not null&&_registry.State.AutoJoin)
+            {
+                try
+                {
+                    if(TryAutoJoinLocked(character,out var joined))
+                    {
+                        guild=joined;autoJoined=true;autoJoinedName=character.Name;
+                        Commit();
+                    }
+                }
+                catch(InvalidDataException e)
+                {
+                    _log.LogWarning(e,"GuildAutoJoinPresenceFailed {Actor}",peer.Actor);
+                }
+            }
             if(guild is not null)
             {
-                var character=online?CharacterOf(peer):null;
                 if(character is not null)
                 {
                     _registry.Touch(character,Now);
@@ -1212,6 +1255,8 @@ public sealed partial class LocalGuildService
             if(guild is not null)await PublishGuildAsync(guild.Id,peer.Actor,token);
             return;
         }
+        if(autoJoined&&guild is not null)
+            await _world!.SendToActorAsync(peer.Actor,0,P.JoinedNoticeOpcode,P.Joined(guild.Id,guild.Name,peer.Actor,autoJoinedName),token);
         await SendStateAsync(ToActor(peer.Actor),packets!,token);
         foreach(var (opcode,body) in groups)await _world!.SendToActorAsync(peer.Actor,0,opcode,body,token);
         if(grades is not null)await _world!.SendToActorAsync(peer.Actor,1,P.MemberGradesOpcode,grades,token);

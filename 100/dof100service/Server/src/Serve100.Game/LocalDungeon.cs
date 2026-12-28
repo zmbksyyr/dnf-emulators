@@ -94,6 +94,8 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     [JsonIgnore] public ImmutableArray<(LocalItemTemplate Box,int Weight)> RevelationRewards {get;init;}=[];
     [JsonIgnore] public LocalOzmaRewards? OzmaRewards {get;init;}
     public ImmutableArray<LocalWisdomPass> WisdomPasses {get;init;}=[];
+    public ImmutableDictionary<uint,int> WatcherPoints {get;init;}=ImmutableDictionary<uint,int>.Empty;
+    public int WatcherCap {get;init;}
     public ImmutableArray<uint> WisdomStones {get;init;}=[];
     // Local reward-owner scope for completion, card and quest reward pools,
     // independent of the PVF monster ground-drop qualification below.
@@ -502,9 +504,12 @@ public static class LocalDungeonNavigation
             if(room.CinematicLayer is {} layer)yield return layer;
         }
     }
+    internal static bool ThroneFinale(LocalDungeonDefinition definition,LocalDungeonRoom room)
+        =>definition.Id==100002482&&room is {MapId:100003309,CinematicLayer.MapId:100003347}
+            &&definition.QuestConnections.Contains(12421);
     private static bool StoryCast(LocalDungeonDefinition definition,LocalDungeonRoom room)
         =>room.CinematicLayer is {} layer
-            &&(definition.Id,room.MapId,layer.MapId) is (148,53654,53662) or (96,76114,76113)
+            &&(definition.Id,room.MapId,layer.MapId) is (148,53654,53662) or (96,76114,76113) or (100002482,100003309,100003347)
             &&layer.Monsters.All(m=>!m.BlocksRoom&&m.Type==0&&m.AiScriptIndex is null);
     // 这三个 [clear map] 是沿途目标。只限制其后往首领的几间房，允许原路折返。
     // 3560 在本服也可以由父任务 3525 交付，不能要求先收到独立子任务的 C34。
@@ -711,6 +716,13 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
             &&(LocalNoireCinematic.SharedLayer(clearedDungeon,clearedRoom)||LocalStoryBossLayer.SharedLayer(clearedDungeon,clearedRoom));
         if(dungeonCommand&&context.Snapshot.Get<LocalDungeonSettlementState>() is {} settlement&&settlement.Current(account,run))
         {
+            // 剧情层清场和 C37 可能交错。当前结局已经加载时只重发 ACK，
+            // 否则已结算分支会把重复 C37 当作加载失败而断开会话。
+            if(command is LocalDungeonLoadedCommand&&settlement.ExitOption is null
+                &&run is {Phase:LocalDungeonPhase.Ready,DungeonCleared:true,AwaitingEndingLoad:false}
+                &&run.Definition is {QuestConnections.IsEmpty:false} story&&run.Scene is {} scene
+                &&story.IsBossRoom(scene)&&!run.CreateCurrentRoom)
+                return Result(LocalDungeonStatus.LoadReplay,run);
             // C117 可早于最后的 C45。结算后仅允许该房间的末场演出及加载确认。
             if(!wonStory||settlement.ExitOption is not null||command is not LocalDungeonMoveCommand {Layer:true}
                 &&!(command is LocalDungeonLoadedCommand&&run.InCinematicLayer))
@@ -1461,15 +1473,12 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                             InitializedRooms=run.InitializedRooms.Add((combatLayer.X,combatLayer.Y))};
                         return Result(LocalDungeonStatus.Loaded,swapped,true);
                     }
-                    // 混沌之门内部(100002482) 的 layered 结局舞台 100003347（「倒塌的王座」）：
-                    // 层内只有遮挡 dummy/傀儡领主等不可击杀对象，客户端进入后不会产生任何战斗/
-                    // 收尾包。按结局 Boss 房处理（Room=层并退出过场态），走“无阻塞 spawn 的
-                    // Boss 房进入即通关”路径：写清房 + DungeonCleared 事实、给任务12421 的
-                    // [clear map]100003347 记清图，随后由 Host 合成原生确认进结算。
-                    if(run.Definition!.Id==100002482&&loadedRoom.CinematicLayer is {} finaleLayer&&finaleLayer.MapId==100003347U)
+                    // 12421 的结局由电影 12998 控制。基座与舞台同坐标，只在舞台加载后写清图。
+                    if(LocalDungeonNavigation.ThroneFinale(run.Definition!,loadedRoom))
                     {
-                        run=run with {InCinematicLayer=false,TransitionMode=0,Room=finaleLayer};
-                        loadedRoom=finaleLayer;
+                        loadedRoom=loadedRoom.CinematicLayer!;
+                        run=run with {InCinematicLayer=false,TransitionMode=0,Room=loadedRoom,
+                            InitializedLayers=run.InitializedLayers.Add((loadedRoom.X,loadedRoom.Y))};
                     }
                     else
                         return Result(LocalDungeonStatus.Loaded,run with {Phase=LocalDungeonPhase.Ready,
@@ -1488,6 +1497,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 var loadedStatus=run.Phase==LocalDungeonPhase.Ready?LocalDungeonStatus.LoadReplay:LocalDungeonStatus.Loaded;
                 if(clientDelegatedCombat&&assetsStore is not null&&quests is not null&&loadedRoom.Monsters.All(m=>!m.BlocksRoom)
                     &&!LocalWeiyangStory.Layer(run.Definition,loadedRoom)
+                    &&!LocalDungeonNavigation.ThroneFinale(run.Definition!,loadedRoom)
                     &&!run.ClearedRooms.Contains((loadedRoom.X,loadedRoom.Y))
                     &&!LocalQuestsRules.HasPendingMonsterKillInRoom(character,quests,ready,loadedRoom))
                 {

@@ -9,7 +9,7 @@ public static class LocalWeaponSkinModule
         Func<uint,uint,LocalWeaponSkinDefinition> prepare)
     {
         BodyProbes.Register(1591,new ParseBodyProbe(body=>LocalWeaponSkinPackets.ReadMake(body)));
-        BodyProbes.Register(1565,new ParseBodyProbe(body=>LocalWeaponSkinPackets.ReadSelect(body)));
+        BodyProbes.Register(1565,new ParseBodyProbe(body=>{if(!LocalAeternaModule.FaceChoice(body,out _))LocalWeaponSkinPackets.ReadSelect(body);}));
         foreach(var route in routes)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:507}
                 ?new(route.Key,new Handler(prepare,route.Value)):route;

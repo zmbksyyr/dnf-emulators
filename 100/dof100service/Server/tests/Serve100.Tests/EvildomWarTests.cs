@@ -25,6 +25,7 @@ internal static class EvildomWarTests
         yield return("Evildom N537, C1644 and C1645 keep the native fixed bodies",FixedVectors);
         yield return("Evildom party, start, node entry, clear and final movie follow one frozen route",Flow);
         yield return("Evildom final node stays sealed until key and seal nodes are cleared",FinalSealed);
+        yield return("Evildom solo retreat reopens the throne on the same challenge",SoloRetreat);
     }
 
     private static Task SnapshotVector()
@@ -434,6 +435,31 @@ internal static class EvildomWarTests
         Check.Equal("NoParty",(await f.Submit(new LocalEvildomWarStartCommand())).Reason);
         Check.Equal("Created",(await f.Submit(new LocalEvildomWarCreateCommand(6,1))).Status);
         Check.Equal("Started",(await f.Submit(new LocalEvildomWarStartCommand())).Status);
+    }
+
+    private static async Task SoloRetreat()
+    {
+        var f=new Fixture();
+        await f.Submit(new LocalEvildomWarCreateCommand(6,1));
+        await f.Submit(new LocalEvildomWarStartCommand());
+        f.Now=f.Now.AddSeconds(6);await f.Submit(new LocalEvildomWarTickCommand());
+        foreach(var node in f.State!.Nodes.Skip(1).ToArray())
+        {
+            await f.Submit(new LocalEvildomWarEnterCommand(node.Dungeon));
+            f.Clear();await f.Submit(new LocalEvildomWarClearedCommand());f.Exit();
+        }
+        var open=f.State!;
+        uint throne=open.Entrance(0);
+        Check.True(open.Selectable(throne));
+        await f.Submit(new LocalEvildomWarEnterCommand(throne));
+        Check.True(!f.State!.Selectable(throne));
+        var first=f.Run!.RunId;
+        f.Exit();
+        var refreshed=(await f.Submit(new LocalEvildomWarTickCommand{Challenge=open.Challenge})).State!;
+        Check.Bytes(LocalEvildomWarModule.Snapshot(open,f.Now),LocalEvildomWarModule.Snapshot(refreshed,f.Now));
+        Check.Equal("Selected",(await f.Submit(new LocalEvildomWarSelectCommand(throne))).Status);
+        Check.Equal("Entered",(await f.Submit(new LocalEvildomWarEnterCommand(throne))).Status);
+        Check.True(f.Run!.RunId!=first&&f.State!.Challenge==open.Challenge&&f.State.Counts==open.Counts);
     }
 
     private static async Task FinalSealed()

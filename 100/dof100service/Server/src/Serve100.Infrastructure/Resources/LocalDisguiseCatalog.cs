@@ -9,6 +9,16 @@ public sealed class LocalDisguiseCatalog:ILocalDisguiseCatalog
     private readonly CommerceResourceTexts _resources;
     public LocalDisguiseDefinition? Definition {get;private set;}
     public LocalDisguiseCatalog(PvfResourceProvider provider)=>_resources=new(provider);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<uint,LocalDisguiseDefinition?> _potions=new();
+    public LocalDisguiseDefinition? Find(uint item)=>item==LocalDisguiseRules.Book?Definition
+        :!LocalDisguiseRules.Expedition(item)?null:_potions.GetOrAdd(item,id=>
+        {
+            if(_resources.OptionalIndex("stackable").GetValueOrDefault(id) is not {} path)return null;
+            string text=_resources.Text(path);
+            var script=new GiftResourceScript(text);
+            return new(LocalPvfItemTemplates.Parse(id,false,text,_resources.Hash(path)),
+                GiftResourceScript.Numbers(script.Section("int data")).Chunk(2).Select(row=>new LocalDisguiseForm(2,(uint)row[0],(int)row[1])).ToImmutableArray());
+        });
     public void Prepare()
     {
         if(_resources.OptionalIndex("stackable").GetValueOrDefault(LocalDisguiseRules.Book) is not {} path)return;

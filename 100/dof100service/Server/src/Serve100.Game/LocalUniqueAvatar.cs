@@ -42,8 +42,8 @@ public static class LocalUniqueAvatarRules
         {
             var row=state.Items.SingleOrDefault(x=>x.Location==1&&x.Slot==slot)??throw new InvalidDataException("Unique avatar material slot is absent");
             var input=catalog.Input(row.Template.TemplateId)??throw new InvalidDataException("Unique avatar material resource is absent");
-            if(!input.Allowed||input.Grade!=grade||row.Template.ResourceHash!=input.Template.ResourceHash||row.Template.Kind!=LocalSpecialItemKind.Avatar||row.Template.WornSlot>7||row.Template.WornSlot!=input.Template.WornSlot||row.Avatar is null
-                ||row.Attributes.Locked||row.Attributes.Binding!=0||row.Attributes.ExpiresAt is not null||row.Template.InitialSealed
+            if(!input.Allowed||input.Grade!=grade||row.Template.Kind!=LocalSpecialItemKind.Avatar||row.Template.WornSlot>7||row.Template.WornSlot!=input.Template.WornSlot||row.Avatar is null
+                ||row.Attributes.Locked||row.Attributes.ExpiresAt is not null||row.Template.InitialSealed
                 ||row.Template.ResourceExpiration is not null||row.Template.RelativeLifetimeSeconds!=0||row.Template.DailyDeletion
                 ||row.Template.WeeklyDeletionDay is not null||(row.Template.UsableJobs&(1<<c.Job))==0)
                 throw new InvalidDataException("Unique avatar requires unlocked permanent PVF permitted materials");
@@ -84,7 +84,7 @@ public static class LocalUniqueAvatarRules
             if(!LocalItemRules.SameBoxSourceTemplate(source.Template,d.Material)||source.Count<count||source.Attributes.Locked
                 ||c.Level<source.Template.MinimumLevel||(source.Template.UsableJobs&(1<<c.Job))==0
                 ||!LocalItemQuickSlots.OpenInventory(source,before)||!LocalItemRules.OrdinaryNew(source)||!source.Detail.IsEmpty
-                ||source.Attributes.ExpiresAt is {} expiry&&expiry<=time||source.Template.ResourceExpiration is {} end&&end<=time)
+                ||source.Attributes.ExpiresAt is {} expiry&&expiry<=time)
                 throw new InvalidDataException("Unique crystal quantity, identity or expiration changed");
             debits.Add(new(source.InstanceId,count,source));
         }

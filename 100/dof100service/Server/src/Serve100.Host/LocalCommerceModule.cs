@@ -150,7 +150,9 @@ public static class LocalCommerceModule
             string? diagnostic=outcome.FailedDiscard is {} failed
                 ?$"{outcome.Reason} item={failed.Template} slot={failed.Slot} count={failed.Count}":outcome.Reason;
             await context.RecordResultAsync("LocalCommerce"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
-            {Opcode=opcode,Reason=diagnostic,Character=outcome.Account.Selected?.Id,Revision=outcome.Account.Selected?.Revision,ClientUI="NOT_OBSERVED"}));
+            {Opcode=opcode,Reason=diagnostic,Character=outcome.Account.Selected?.Id,Revision=outcome.Account.Selected?.Revision,
+                Purchase=command is LocalNpcBuyCommand buy?new {context.ChannelId,buy.Shop,buy.Npc,buy.Template,buy.Count,buy.Kind}:null,
+                ClientUI="NOT_OBSERVED"}));
             if(outcome.Result==LocalCommerceStatus.LeaseLost)throw new ProtocolException("Commerce account owner is retired");
             if(opcode is 307 or 308 && outcome.Result==LocalCommerceStatus.PersistenceFailure)
             {await Ack(LocalCommercePackets.Rejected(10));return new("LocalCommercePersistenceFailure",outcome.Reason);}
@@ -353,11 +355,15 @@ public static class LocalCommerceModule
                 case LocalMailReadCommand:
                     await Ack(LocalMailPackets.OpenAccepted(LocalMailboxRules.Project(outcome.Account.Selected!.Gameplay.Mailbox).NotLoaded));await Mail(true);break;
                 case LocalMailClaimCommand:
-                    // Native claim order: bag delta, claim ACK, claimed-mail removal list. The client
-                    // then asks to delete fully claimed letters with C134 state 0; nothing else is pushed.
+                    // 旧超长信尚有附件时，保留原信并刷新下一批，不能把它作为整封已领移除。
                     await Notice(14,ClaimBagUpdate(outcome));
                     await Ack(LocalCommercePackets.Claimed(outcome.Claims));
-                    await Notice(98,LocalMailPackets.Removed(outcome.Claims.Select(claim=>claim.Mail).Distinct().ToArray()));
+                    var mailIds=outcome.Claims.Select(claim=>claim.Mail).Distinct().ToArray();
+                    var pending=outcome.Account.Selected!.Gameplay.Mailbox.Mails
+                        .Where(m=>m.Attachments.Length>LocalMailboxRules.AttachmentSlots&&!m.FullyClaimed&&mailIds.Contains(m.MailId))
+                        .Select(m=>m.MailId).ToHashSet();
+                    if(pending.Count<mailIds.Length)await Notice(98,LocalMailPackets.Removed(mailIds.Where(id=>!pending.Contains(id)).ToArray()));
+                    if(pending.Count!=0)await Mail(true);
                     if(outcome.Grants.Any(grant=>grant.Location==LocalItemRules.PetConsumableLocation))
                         await Notice(13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets));
                     if(outcome.Grants.Any(grant=>grant.Location==LocalMedalInventory.Location))
@@ -644,6 +650,6 @@ public static class LocalCommerceModule
         return LocalAssetsPackets.OrdinaryBagUpdate(wallet?checked((uint)assets.Gold):null,rows);
     }
     private static LocalMailView[] Mails(LocalMailboxPage page)=>page.Mails.Select(m=>new LocalMailView(m.MailId,m.Sender,m.Body,m.Gold,m.Created,
-        m.Attachments.Select(a=>new LocalMailAttachmentView(a.ClaimId,new(a.Asset.Slot,a.Asset.Template.TemplateId,a.Asset.Template.Kind==LocalItemKind.Stackable?a.Asset.Count:a.Asset.Attributes.QualitySeed,
+        m.Attachments.Where(a=>page.ClaimToMail.ContainsKey(a.ClaimId)).Select(a=>new LocalMailAttachmentView(a.ClaimId,new(a.Asset.Slot,a.Asset.Template.TemplateId,a.Asset.Template.Kind==LocalItemKind.Stackable?a.Asset.Count:a.Asset.Attributes.QualitySeed,
             a.Asset.Attributes.Durability,LocalAssetsPackets.ItemRow(View(a.Asset))),a.Claimed)).ToArray(),m.Read,m.Saved,m.Deleted,m.GoldClaimed)).ToArray();
 }

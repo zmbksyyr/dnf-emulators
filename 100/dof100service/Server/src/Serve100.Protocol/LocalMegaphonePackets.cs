@@ -16,7 +16,7 @@ public static class LocalMegaphonePackets
     }
     public static byte[] ChannelRejected()=>[0,0x46,1,0,0,0,0,0,0,0,0,0,0,0,0,0];
     public static byte[] Accepted()=>[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
-    public static bool IsMode(byte mode)=>mode is 11 or 12 or 13 or 61;
+    public static bool IsMode(byte mode)=>mode is 11 or 12 or 13 or 61 or 77;
     public static bool TryRead(ReadOnlySpan<byte> body,out ushort slot,out byte[] text)
         =>TryRead(body,false,out slot,out text,out _);
 

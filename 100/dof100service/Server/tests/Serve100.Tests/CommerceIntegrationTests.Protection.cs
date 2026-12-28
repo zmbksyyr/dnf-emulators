@@ -10,8 +10,9 @@ internal static partial class CommerceIntegrationTests
     {
         const uint weapon=EquipmentCraftTests.Weapon,material=EquipmentCraftTests.Material,guard=EquipmentCraftTests.Bead;
         foreach(byte method in new byte[]{0,1})
+        foreach(bool automatic in new[]{false,true})
         {
-            string folder=await CraftSeed("protection-"+method,amplified:method==1,reinforcement:12);
+            string folder=await CraftSeed($"protection-{method}-{automatic}",amplified:method==1,reinforcement:12);
             var items=new EquipmentCraftTests.Templates();
             var kind=method==0?LocalEquipmentTicketKind.ProtectReinforce:LocalEquipmentTicketKind.ProtectAmplify;
             var catalog=new EquipmentCraftTests.Catalog(38)
@@ -28,7 +29,7 @@ internal static partial class CommerceIntegrationTests
             var target=CraftItem(before,weapon);var voucher=CraftItem(before,guard);
             ushort source=CraftItem(before,material).Slot;
             var request=UpgradeRequest(before,method);
-            BinaryPrimitives.WriteUInt16LittleEndian(request.AsSpan(10),voucher.Slot);
+            if(!automatic)BinaryPrimitives.WriteUInt16LittleEndian(request.AsSpan(10),voucher.Slot);
 
             // The successful attempt leaves the protection slot untouched.
             await Send(socket,80,request,1900);
@@ -46,7 +47,8 @@ internal static partial class CommerceIntegrationTests
 
             await Send(socket,80,request,1902);
             var ack=UpgradeAck(method,source,16,13,2,0,target.Slot);
-            BinaryPrimitives.WriteUInt16LittleEndian(ack.AsSpan(8),voucher.Slot);
+            BinaryPrimitives.WriteUInt16LittleEndian(ack.AsSpan(19),voucher.Slot);
+            BinaryPrimitives.WriteUInt32LittleEndian(ack.AsSpan(21),voucher.Count-1);
             Check.Bytes(ack,(await Expected(socket,1,80,1902)).Body);
             var delta=await CraftUpgradeProjection(socket,1902);
             Check.Equal((byte)0,CraftDeltaRow(delta,weapon)[10]);

@@ -17,6 +17,31 @@ internal static partial class LocalDungeonSettlementTests
         LocalDungeonDefinition Route(uint id,ushort quest)
             =>definitions.SingleOrDefault(d=>d.Id==id&&d.QuestConnections.Contains(quest))
                 ??throw new InvalidDataException($"Missing story route {quest} / {id}");
+        {
+            var d=Route(100002482,12421);
+            var room=d.Rooms.Single(d.IsBossRoom);
+            var finale=room.CinematicLayer!;
+            Check.True(finale is {MapId:100003347,Monsters:[{Code:109010981,BlocksRoom:false},{Code:75099,BlocksRoom:false}]});
+            var f=await Seed("throne-finale",room,quests:new LocalGameplayRulesTests.QuestCatalog(quests.Get(12421)!),dungeonId:d.Id);
+            f.Run=f.Run with {Definition=d,Room=room,InitializedRooms=[(room.X,room.Y)],Visited=[(room.X,room.Y)]};
+            var executor=new LocalDungeonExecutor(f.Store,new ExitTowns(),new ExitCatalog(d),new FoundationExecutor(),f.Store,f.Quests,true);
+            async Task<LocalDungeonStatus> Navigate(SessionCommand command)
+                =>((LocalDungeonOutcome)f.Apply(await executor.ExecuteAsync(command,f.Context,default)).Outcome!).Result;
+            Check.Equal(1U,f.Account.Selected!.Gameplay.Quests.Active[12421].Remaining[0]);
+            ushort first=LocalDungeonNavigation.ActorBase(f.Run);
+            Check.Equal(LocalDungeonStatus.RoomStarted,await Navigate(new LocalDungeonMoveCommand(0,0){Layer=true,Sequence=2}));
+            ushort actor=LocalDungeonNavigation.SceneActorBase(f.Run);
+            Check.True(actor>=first+room.Monsters.Length);
+            Check.Equal(LocalDungeonStatus.Loaded,await Navigate(new LocalDungeonLoadedCommand()));
+            Check.Equal(actor,LocalDungeonNavigation.ActorBase(f.Run));
+            Check.True(f.Run.DungeonCleared);
+            Check.Equal(0U,f.Account.Selected!.Gameplay.Quests.Active[12421].Remaining[0]);
+            Check.Equal((ushort?)0,LocalDungeonSettlementRules.ScriptedSettlementActor(f.Run));
+            Check.Equal(LocalDungeonSettlementStatus.Entered,(await Execute(f,Confirmation(0,f.Account.Selected!.Id))).Result);
+            long revision=f.Assets.Revision;
+            Check.Equal(LocalDungeonStatus.LoadReplay,await Navigate(new LocalDungeonLoadedCommand()));
+            Check.Equal(revision,f.Assets.Revision);
+        }
         foreach(var (quest,id,map,scene) in new (ushort,uint,uint,uint)[]{
             (3204,24,53480,53501),(3214,26,53530,53544),(3444,148,53654,53662),
             (3599,96,76114,76113),(12147,291100432,292106830,100000294),

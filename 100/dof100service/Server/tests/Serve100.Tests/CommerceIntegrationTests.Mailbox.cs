@@ -133,5 +133,24 @@ internal static partial class CommerceIntegrationTests
         await Delete(multi);await Reopen(94);
         var assets=await fixture.Store.ReadAssetsAsync(fixture.Account,default);
         Check.Equal(919L,assets.Gold);Check.Equal(8L,LocalItemRules.All(assets).Sum(row=>row.Count));
+
+        // 历史大礼包已落库，仍按原信、原领取号分批展示。首批未领完前不能通过请求领隐藏的第十一件。
+        var legacy=await Run(owner,new LocalSystemMailCommand("scope-legacy",Draft() with
+            {Gold=17,Attachments=[..Enumerable.Repeat(attachment,11)]},300));
+        Check.Equal(LocalCommerceStatus.MailDelivered,legacy.Result);
+        var large=Ordered().Single(m=>m.MailId==legacy.MailId);
+        await Send(socket,96,[],++sequence);await Expected(socket,1,96,sequence);
+        Check.Equal((byte)104,(await Expected(socket,0,97,sequence)).Body[0]);
+        Check.Throws<InvalidDataException>(()=>LocalMailboxRules.Claim(fixture.Account.Selected!.Gameplay.Mailbox,[large.Attachments[10].ClaimId]));
+        var batch=new PacketWriter().U32(10);
+        foreach(var item in large.Attachments.Take(10))batch.I64(item.ClaimId);
+        await Send(socket,95,batch.Bytes(),++sequence);
+        await Expected(socket,0,14,sequence);
+        Check.Equal(10u,BinaryPrimitives.ReadUInt32LittleEndian((await Expected(socket,1,95,sequence)).Body.AsSpan(1)));
+        Check.Equal((byte)95,(await Expected(socket,0,97,sequence)).Body[0]);
+        Check.Equal(large.Attachments[10].ClaimId,Ordered().Single(m=>m.MailId==large.MailId).Attachments.Single(a=>!a.Claimed).ClaimId);
+        await Claim(large.MailId,936,(68,10,4));await Delete(large.MailId);
+        var after=await fixture.Store.ReadAssetsAsync(fixture.Account,default);
+        Check.Equal(936L,after.Gold);Check.Equal(19L,LocalItemRules.All(after).Sum(item=>item.Count));
     }
 }

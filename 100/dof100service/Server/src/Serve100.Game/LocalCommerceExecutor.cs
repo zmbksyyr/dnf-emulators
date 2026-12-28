@@ -175,7 +175,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             var dungeonRoom=town||oculusScene||deathCoin||inventoryAction?null:LocalDungeonCommerceRules.CurrentRoom(account,run,recovery);
             if(!town && !deathCoin && !inventoryAction && ((!oculusScene&&dungeonRoom is null)
                 ||commerce is not (LocalNpcBuyCommand or LocalSellCommand or LocalEquipmentRepairCommand)))
-                return Failure(LocalCommerceStatus.Rejected,"Commerce requires a ready town or qualified dungeon merchant",commerce is LocalCashBuyCommand?(ushort)20:(ushort)4);
+                return Failure(LocalCommerceStatus.Rejected,"Commerce requires a ready town or qualified dungeon merchant",
+                    commerce switch {LocalCashBuyCommand=>20,LocalNpcBuyCommand=>0,_=>4});
             if(!tool&&!emergencyRepair&&town&&commerce is LocalEquipmentRepairCommand && (run is not null && run.Current(account) && run.Phase!=LocalDungeonPhase.Idle
                 || recovery is not null && recovery.Current(account)))
                 return Failure(LocalCommerceStatus.Rejected,"Equipment repair is unavailable during dungeon selection or town recovery",0);
@@ -524,7 +525,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 seriaPurchase,clock,catalog,compasses,talismans));}catch{write.Dispose();throw;}
         }
         catch(LocalEntryLeaseException){return Failure(LocalCommerceStatus.LeaseLost);}
-        catch(LocalEntryPersistenceException ex){return Failure(LocalCommerceStatus.PersistenceFailure,ex.Phase);}
+        catch(LocalEntryPersistenceException ex){return Failure(LocalCommerceStatus.PersistenceFailure,ex.Phase,commerce is LocalNpcBuyCommand?(ushort)0:(ushort)4);}
         catch(LocalSkillRuleException ex){return Failure(LocalCommerceStatus.Rejected,ex.Message,
             commerce is LocalCashBuyCommand?(ushort)20:ex.Code);}
         catch(InvalidDataException ex)

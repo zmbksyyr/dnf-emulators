@@ -114,7 +114,7 @@ internal static class LevelTicketTests
         Check.Equal((ushort)2,result.Sp);Check.Equal((ushort)1,result.Tp);Check.Equal(2u,f.Count);
         var c=f.F.Account.Selected!;Check.Equal((byte)48,c.Level);Check.Equal(112800UL,c.Gameplay.Progression.Experience);
         Check.Equal((ushort)15,c.Gameplay.Progression.Sp);Check.Equal((ushort)4,c.Gameplay.Progression.Tp);
-        Check.Equal((ushort)59,c.Gameplay.DuelSkills!.Sp);Check.Equal((ushort)8,c.Gameplay.DuelSkills.Tp);
+        Check.Equal((ushort)57,c.Gameplay.DuelSkills!.Sp);Check.Equal((ushort)8,c.Gameplay.DuelSkills.Tp);
         Check.Equal(original.Gameplay.Progression.GrowType,c.Gameplay.Progression.GrowType);Check.Equal(gold,f.F.Assets.Gold);
         Check.Equal((byte)1,c.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)201));
         foreach(ushort id in new ushort[]{202,203,204,205,206,207})Check.Equal((byte)0,c.Gameplay.Quests.Cleared.GetValueOrDefault(id));
