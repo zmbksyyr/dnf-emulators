@@ -53,8 +53,8 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.5" />
-    <EmbeddedResource Include="..\..\config\*" LogicalName="DefaultConfig/%(Filename)%(Extension)" />
-    <EmbeddedResource Include="..\..\config\script\*" LogicalName="DefaultConfig/script/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\config\*" LogicalName="DefaultConfig/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\config\script\*" LogicalName="DefaultConfig/script/%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>

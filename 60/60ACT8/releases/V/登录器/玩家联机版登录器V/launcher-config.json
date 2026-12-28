@@ -1,15 +1,15 @@
 {
-  "ServerHost":"127.0.0.1",
-  "GamePort":7001,
-  "RegisterPort":7003,
-  "ClientDir":"D:\\DOF研究\\60ACT8(开源)\\1227ACT8开源（发布版V）\\Client",
-  "ClientExe":"DNF.exe",
-  "MainAccount":"",
-  "MainPassword":"",
-  "SecondAccount":"",
-  "SecondPassword":"",
-  "ThirdAccount":"",
-  "ThirdPassword":"",
-  "FourthAccount":"",
-  "FourthPassword":""
+  "ServerHost": "127.0.0.1",
+  "GamePort": 7001,
+  "RegisterPort": 7003,
+  "ClientDir": "",
+  "ClientExe": "DNF.exe",
+  "MainAccount": "",
+  "MainPassword": "",
+  "SecondAccount": "",
+  "SecondPassword": "",
+  "ThirdAccount": "",
+  "ThirdPassword": "",
+  "FourthAccount": "",
+  "FourthPassword": ""
 }

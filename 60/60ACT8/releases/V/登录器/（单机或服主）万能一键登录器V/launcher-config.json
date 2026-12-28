@@ -1,8 +1,8 @@
 {
-  "ServerExe": "D:\\DOF研究\\60ACT8(开源)\\1227ACT8开源（发布版V）\\Server\\60ACT8.Server.exe",
-  "DataDir": "D:\\DOF研究\\60ACT8(开源)\\1227ACT8开源（发布版V）\\Server\\runtime",
-  "WebRoot": "D:\\DOF研究\\60ACT8(开源)\\1227ACT8开源（发布版V）\\GM\\webroot",
-  "ClientDir": "D:\\DOF研究\\60ACT8(开源)\\1227ACT8开源（发布版V）\\Client",
+  "ServerExe": "",
+  "DataDir": "",
+  "WebRoot": "",
+  "ClientDir": "",
   "ClientExe": "DNF.exe",
   "GamePort": 7001,
   "GmPort": 6061,
@@ -18,9 +18,9 @@
   "StartGmWithServer": false,
   "ServerMode": "local",
   "CloudHost": "",
-  "CloudUser": "Administrator",
+  "CloudUser": "",
   "CloudPassword": "",
-  "CloudRemoteDir": "C:\\ACT8Server",
+  "CloudRemoteDir": "",
   "RegisterPort": 7003,
   "WebGmToken": ""
 }

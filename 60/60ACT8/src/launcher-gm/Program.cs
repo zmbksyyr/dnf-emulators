@@ -57,22 +57,22 @@ namespace Act8Launcher
         public static LauncherConfig Defaults(string appDir)
         {
             LauncherConfig c = new LauncherConfig();
-            c.ServerExe = @"D:\DOF研究\4号WBDS1214的工作日志\2026-12-17\phase7\srv\Release_var\60ACT8.Server.exe";
-            c.DataDir = @"D:\citris60_build\runtime";
+            c.ServerExe = Path.GetFullPath(Path.Combine(appDir, "..", "Server", "60ACT8.Server.exe"));
+            c.DataDir = Path.GetFullPath(Path.Combine(appDir, "..", "Server", "runtime"));
             c.WebRoot = Path.GetFullPath(Path.Combine(appDir, "..", "GM", "webroot"));
-            c.ClientDir = @"D:\DOF研究\4号DBDS1217的工作日志\phase10\origprobe";
+            c.ClientDir = Path.GetFullPath(Path.Combine(appDir, "..", "Client"));
             c.ClientExe = "DNF.exe";
             c.GamePort = 7001;
             c.GmPort = 6061;
             c.ControlPort = 27002;
-            c.MainAccount = "test";
-            c.MainPassword = "test";
-            c.SecondAccount = "test2";
-            c.SecondPassword = "test2";
-            c.ThirdAccount = "test3";
-            c.ThirdPassword = "test3";
-            c.FourthAccount = "test4";
-            c.FourthPassword = "test4";
+            c.MainAccount = "";
+            c.MainPassword = "";
+            c.SecondAccount = "";
+            c.SecondPassword = "";
+            c.ThirdAccount = "";
+            c.ThirdPassword = "";
+            c.FourthAccount = "";
+            c.FourthPassword = "";
             c.StartGmWithServer = false;
             c.ServerMode = "local";
             c.CloudHost = "";
