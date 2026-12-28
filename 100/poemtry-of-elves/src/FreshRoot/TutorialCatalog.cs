@@ -6,7 +6,29 @@ public static class TutorialCatalog {
  public sealed record Layout(uint Id,byte Maze,byte BossX,byte BossY,Tile[] Rooms);
  public sealed record Room(uint Id,byte X,byte Y,long[][] Monsters,int[] Enemies,Dictionary<ushort,uint> Indexes,Dictionary<ushort,uint> Teams);
  private sealed record Data(Route[] Routes,Layout[] Layouts,Room[] Rooms);
- private static readonly Lazy<Data> Source=new(()=>{using var input=PvfAssetCache.Open("FreshRoot.tutorial-data.json");return JsonSerializer.Deserialize<Data>(input)!;});
+ private static readonly Lazy<Data> Source=new(()=>{
+    using var input=PvfAssetCache.Open("FreshRoot.tutorial-data.json");
+    var data=JsonSerializer.Deserialize<Data>(input)!;
+    var layout=data.Layouts.LastOrDefault(l=>l.Id==BladeSongDungeons.TutorialId);
+    if(layout==null)return data;
+    // Preserve the first tutorial actor (401) and the original PVF indexes.
+    // Renumber every reference together before publishing the catalog.
+    int next=401;
+    foreach(var tile in layout.Rooms)
+    {
+        int index=Array.FindLastIndex(data.Rooms,r=>r.Id==tile.Id);
+        if(index<0)continue;
+        var room=data.Rooms[index];
+        var ids=room.Monsters.ToDictionary(m=>checked((ushort)m[0]),m=>checked((ushort)next++));
+        foreach(var m in room.Monsters)m[0]=ids[(ushort)m[0]];
+        data.Rooms[index]=room with {
+            Enemies=room.Enemies.Select(id=>(int)ids[(ushort)id]).ToArray(),
+            Indexes=room.Indexes.ToDictionary(x=>ids[x.Key],x=>x.Value),
+            Teams=room.Teams.ToDictionary(x=>ids[x.Key],x=>x.Value)
+        };
+    }
+    return data;
+ });
  public static Route[] Routes=>Source.Value.Routes;
  public static Layout[] Layouts=>Source.Value.Layouts.GroupBy(x=>x.Id).Select(x=>x.Last()).ToArray();
  public static Room[] Rooms=>Source.Value.Rooms.GroupBy(x=>x.Id).Select(x=>x.Last()).ToArray();

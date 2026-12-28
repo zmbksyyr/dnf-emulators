@@ -309,7 +309,15 @@ public sealed partial class GameServer
                     if(I(13)==4 && I(17)==0 && I(21)==0)ok=true;
                     else if(I(13)==1 && Festival.ClaimExploreLevel(st,I(17)))
                         ok=await CommitSeasonAsync(stream,s,st);
-                    else if(I(13) is 3 or 7)ok=true;
+                    else if(I(13)==7 && I(17)==0 && I(21)==0)
+                    {
+                        int earned=Festival.ClaimAllExplore(st);
+                        if(earned>0)Festival.Stamps(Activities,st);
+                        ok=earned==0 || await CommitSeasonAsync(stream,s,st);
+                        if(ok && earned>0)await PublishFestivalPanelsAsync(stream,s,st,Festival.Explore);
+                        _log.Write($"DIAG explore-claim-all char={s.Selected.Id} claimed={earned} saved={ok}");
+                    }
+                    else if(I(13)==3)ok=true;
                     else if(I(13)==2 && Festival.ClaimChallenge(st,I(17))){
                         Festival.Stamps(Activities,st);
                         ok=await CommitSeasonAsync(stream,s,st);

@@ -29,7 +29,12 @@ public static partial class Packets
                 items.Add((0,item,Math.Min(total,int.MaxValue)));
             }
         }
-        items=items.OrderBy(i=>i.ItemId).Take(50).ToList();
+        // The client reads one balance per item. Coalesce split stacks
+        // before allocating the 50 virtual slots.
+        items=items.GroupBy(i=>i.ItemId)
+            .Select(g=>(Slot:0,ItemId:g.Key,Count:Math.Min((long)uint.MaxValue,g.Sum(i=>i.Count))))
+            .OrderByDescending(i=>i.ItemId is Stella21.Note or Stella21.Gold)
+            .ThenBy(i=>i.ItemId).Take(50).OrderBy(i=>i.ItemId).ToList();
         Wire.PutU16(body, (ushort)items.Count);
         int virtualSlot = 0;
         foreach (var item in items)

@@ -23,6 +23,10 @@ public sealed class BladeJournal
     public int Earned {get;set;}
     public int Level {get;set;}
     public int Exp {get;set;}
+    // Snapshot of chapters already paid automatically by the old server.
+    // null means this character has not yet crossed the upgrade boundary.
+    public Dictionary<int,int>? PrepaidChapters {get;set;}
+    public int PrepaidLevelBoxes {get;set;}
 }
 internal static class Blade2021
 {
@@ -71,8 +75,9 @@ internal static class Blade2021
     private static readonly Lazy<Dictionary<(uint,uint),bool>> SpecialActors=new(()=>{
         using var stream=PvfAssetCache.Open("FreshRoot.blade-dungeon-rooms.json");
         return JsonSerializer.Deserialize<MonsterRoom[]>(stream)!
-            .SelectMany(room=>room.Monsters.Where(m=>m.Length>=4 && (m[3]>=2 || NamedTypes.Contains(m[1])))
-                .Select(m=>(Key:(room.Id,m[0]),Boss:m[3]>=2)))
+            .SelectMany(room=>Packets.BaseRoomMonsters(room.Id)
+                .Where(m=>m.Item4>=2 || NamedTypes.Contains(m.Item2))
+                .Select(m=>(Key:(room.Id,(uint)m.Item1),Boss:m.Item4>=2)))
             .GroupBy(m=>m.Key).ToDictionary(g=>g.Key,g=>g.Any(m=>m.Boss));
     });
     internal static bool Special(uint room,uint actor)=>SpecialActors.Value.ContainsKey((room,actor));
@@ -80,6 +85,7 @@ internal static class Blade2021
     {
         int bosses=0,rare=0,normal=0;
         foreach(var actor in kills){
+            if(Packets.IsStoryExtra(actor.Room,actor.Actor))continue;
             if(!SpecialActors.Value.TryGetValue(actor,out var boss))normal++;
             else if(boss)bosses++;
             else rare++;
@@ -101,6 +107,20 @@ internal static class Blade2021
     private static readonly int[] NamedTasks=[58,59,60,0,61,62,63,64,65,66,67,68,69,70,71];
     internal static IEnumerable<int> Region(int i)=>BossTasks.Skip(i*5).Take(5).Concat(NamedTasks.Skip(i*5).Take(5).Where(x=>x!=0));
     public static readonly int[] Area=Enumerable.Range(0,3).SelectMany(Region).ToArray();
+    // N2085 slots 72..74 are the three regional "clear mission" rows.
+    // Count earned chapters, independently of when the individual badges are claimed.
+    internal const int FirstConqueror=72;
+    internal const int RegionCount=3;
+    internal static string TitleKey(int area)=>"blade21/title/"+area;
+    internal static (int Done,int Goal) Conqueror(BladeJournal journal,int area)
+    {
+        int done=0,goal=0;
+        foreach(int id in Region(area)){
+            done+=Chapter(journal,id);
+            goal+=ChapterLimit(id);
+        }
+        return (done,goal);
+    }
     public static readonly int[] Levels=[6,11,16,18,23,28,33,38,43,48];
     public static readonly int[] Half=[7,8,9,10,12,13,14,15,17,19];
     private static readonly int[] Regional=[4,11,22,38,60];
@@ -163,8 +183,45 @@ internal static class Blade2021
         int gain=first?(step<7?200:step<14?250:500):step switch{6=>100,7 or 12 or 13=>150,14 or 15=>250,_=>15};
         b.Earned=(int)Math.Min(int.MaxValue,(long)b.Earned+gain);
     }
+    private static int ChapterXp(int id)=>id switch {
+        1=>250, 2 or 3 or 4=>100, 5 or 20=>70, _=>20
+    };
+    // Run before recording a new login, kill, pickup or dismantle. A saved
+    // balance may include several completed but uncollected chapters.
+    internal static void PreservePrepaid(S s)
+    {
+        var b=s.Journal;
+        if(b.PrepaidChapters!=null)return;
+        b.PrepaidChapters=new();
+        if(b.Exp<=0)return;
+        int remaining=b.Exp;
+        foreach(int id in Basics.Concat(Area)){
+            int n=Math.Min(Chapter(b,id),remaining/ChapterXp(id));
+            if(n==0)continue;
+            b.PrepaidChapters[id]=n;
+            remaining-=n*ChapterXp(id);
+        }
+        if(s.InitialLevel==1)b.PrepaidLevelBoxes=Math.Min(remaining/30,BladeSongShopCatalog.LevelRewards.Count);
+    }
+    private static int ClaimedXp(S s,HashSet<string> paid)
+    {
+        var b=s.Journal;
+        int boxes=s.InitialLevel==1 ? Math.Max(b.PrepaidLevelBoxes,
+            BladeSongShopCatalog.LevelRewards.Count(r=>r.Verified && paid.Contains(r.ClaimId))) : 0;
+        int xp=30*boxes;
+        bool all=true;
+        foreach(int id in Basics.Concat(Area)){
+            int chapters=Math.Max(b.PrepaidChapters!.GetValueOrDefault(id),ClaimedChapters(id,paid));
+            xp+=chapters*ChapterXp(id);
+            all&=chapters==ChapterLimit(id);
+        }
+        // A cap-level entrant has no growth boxes. Preserve the final threshold
+        // adjustment only after every chapter has actually been paid.
+        return all ? Math.Max(xp,Get(Levels[^1]).Goal) : xp;
+    }
     public static void Refresh(S s,int level,string day,IEnumerable<string> receipts,uint dungeon=0,int raid=0)
     {
+        PreservePrepaid(s);
         var b=s.Journal;
         if(day!=b.LastDay){Bump(b,1);b.LastDay=day;}
         if(BladeSongDungeons.IsActivityDungeon(dungeon))Bump(b,2);
@@ -175,19 +232,12 @@ internal static class Blade2021
                 _=>Packets.IsStorm(dungeon)?3:-1}};
             Road(b,step);
         }
-        int bonus=s.InitialLevel==1?30*BladeSongShopCatalog.LevelRewards.Count(x=>x.RequiredLevel<=level):0;
-        // Never demote players who already qualified under the previous thresholds.
-        int priorRank=Math.Clamp(b.Level,0,Levels.Length);
-        int earned=bonus+250*Chapter(b,1)+100*(Chapter(b,2)+Chapter(b,3)+Chapter(b,4))
-            +70*(Chapter(b,5)+Chapter(b,20))+20*Area.Sum(x=>Chapter(b,x));
-        // All 29 regional and six basic tracks total 9800. Existing characters
-        // cannot earn the leveling bonus, so complete the final tier on full completion.
-        if(earned < Get(48).Goal && Basics.Concat(Area).All(i=>Chapter(b,i)==ChapterLimit(i)))
-            earned=Get(48).Goal;
-        b.Exp=Math.Max(b.Exp,earned);
-        b.Level=Math.Max(priorRank,Levels.Count(x=>Get(x).Goal<=b.Exp));
-
         var paid=receipts.ToHashSet();
+        // Rebuild from durable claim receipts. Retries, a lost response and a
+        // reconnect between item delivery and the journal save cannot pay twice.
+        b.Exp=Math.Max(b.Exp,ClaimedXp(s,paid));
+        b.Level=Math.Max(Math.Clamp(b.Level,0,Levels.Length),Levels.Count(x=>Get(x).Goal<=b.Exp));
+
         var done=Completed(paid);
         long spent=(long)Paid(Get(53),paid)*Get(53).Goal;
         for(int i=0;i<30;i++)if(done[i])spent+=NodeProduct(RoadBase+i).Goal;
@@ -244,6 +294,13 @@ internal static class Blade2021
             BitConverter.GetBytes(value).CopyTo(packet,8+8*r.Id);
             // V34 selects its [achieve info] row by this byte. A completed list uses its length.
             packet[12+8*r.Id]=(byte)(ChapterLimit(r.Id)>0?ClaimedChapters(r.Id,receipts):(paid>=r.Limit?1:0));
+        }
+        for(int area=0;area<RegionCount;area++){
+            int at=8+8*(FirstConqueror+area);
+            var (done,goal)=Conqueror(s.Journal,area);
+            bool delivered=receipts.Contains(TitleKey(area));
+            BitConverter.GetBytes(delivered?goal:done).CopyTo(packet,at);
+            packet[at+4]=(byte)(delivered?1:0);
         }
     }
 }

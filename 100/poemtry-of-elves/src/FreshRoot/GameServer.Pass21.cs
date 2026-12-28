@@ -10,6 +10,7 @@ public sealed partial class GameServer
     private Task SendPass21(Stream stream,GameSession s,CharStore.SeasonState st)
     {
         var pass=st.BladePass;
+        pass.RefreshPeriod(DateTimeOffset.UtcNow);
         int index=s.Roster.FindIndex(c=>pass.Matches(c));
         return SendAsync(stream,s,0,2089,pass.Packet(index,s.Selected),"bladepass21-2089");
     }
@@ -65,15 +66,18 @@ public sealed partial class GameServer
                 }else if(s.Selected==null)ok=_store.SaveSeason(row,st,CharStore.GetInventory(row))!=null;
             }
         }else if(op==680&&body.Length==12&&mode is >=0 and <=2&&arg is >=0 and <=40&&
-                 CurrentPlayer(s)&&s.Phase=="Town"&&p.Matches(s.Selected)){
+                 CurrentPlayer(s)&&s.Phase=="Town"&&p.Matches(s.Selected)&&arg<=p.Level&&(mode==0||p.Premium)){
+            // A repeated click or an empty eligible tier is a refresh, not an expired event.
             int n=p.Claim(s.Selected,mode,arg,st);
-            ok=n>0&&await CommitSeasonAsync(stream,s,st);
+            ok=n==0||await CommitSeasonAsync(stream,s,st);
         }else if(op==681&&mode==4&&body.Length==16&&CurrentPlayer(s)&&p.Matches(s.Selected)){
-            // Mission credit is recorded by gameplay hooks only.
-            ok=true;
+            int mission=BitConverter.ToInt32(body,12),before=p.ConfirmedMissions;
+            if(p.ConfirmMission(s.Selected,now,arg,mission))
+                ok=before==p.ConfirmedMissions||await CommitSeasonAsync(stream,s,st);
+            _log.Write($"DIAG pass21 mission page={arg} id={mission} confirmed={p.ConfirmedMissions} xp={p.Experience} ok={ok}");
         }
         if(op==680&&CurrentPlayer(s))await DeliverPass21(s,_store.GetSeason(s.Account));
-        _log.Write($"DIAG pass21 op={op} mode={mode} arg={arg} size={body.Length} ok={ok}");
+        _log.Write($"DIAG pass21 op={op} mode={mode} arg={arg} size={body.Length} ok={ok} char={s.Selected?.Id} bound={p.Character} level={p.Level} premium={p.Premium}");
         await SendBladeSongReplyAsync(stream,s,op,ok,eventId:802);
         await SendPass21(stream,s,ok?st:_store.GetSeason(s.Account));
     }
