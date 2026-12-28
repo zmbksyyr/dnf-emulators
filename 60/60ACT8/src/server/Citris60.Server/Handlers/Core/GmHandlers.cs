@@ -87,6 +87,7 @@ public sealed partial class ServerSession
         bool gmLevelRespec = false;
         bool gmLevelCareerChanged = false;
         bool gmLevelExpertCleared = false;
+        bool gmExpertSkillsChanged = false;
         // s233：降级自动卸下的穿戴物（装备/称号/装扮/宠物）与因目标容器已满未能卸下的件数
         List<UnequipGearMove> gmLevelUnequipped = [];
         int gmLevelUnequipSkipped = 0;
@@ -169,14 +170,28 @@ public sealed partial class ServerSession
                     byte targetAwakening = raw[2];
                     if (services.CareerSkillSet(current.Job, targetGrow, targetAwakening, out List<CharacterSkill> careerSet))
                     {
-                        success = services.Characters.GmChangeCareer(
-                            accountId,
-                            current.CharacterId,
-                            current.Job,
-                            targetGrow,
-                            targetAwakening,
-                            careerSet,
-                            services.ExperienceThresholds);
+                        bool expertSkillsOk = true;
+                        if (current.ExpertJob != 0)
+                        {
+                            List<CharacterSkill>? expertSkills = services.BuildExpertPassiveSkills(
+                                current.Job,
+                                current.ExpertJob,
+                                current.ExpertExperience);
+                            expertSkillsOk = expertSkills is not null &&
+                                             CharacterGrowthAndSkillRules.MergeGrantedSkills(careerSet, expertSkills, out _);
+                        }
+
+                        if (expertSkillsOk)
+                        {
+                            success = services.Characters.GmChangeCareer(
+                                accountId,
+                                current.CharacterId,
+                                current.Job,
+                                targetGrow,
+                                targetAwakening,
+                                careerSet,
+                                services.ExperienceThresholds);
+                        }
                     }
                 }
             }
@@ -348,11 +363,15 @@ public sealed partial class ServerSession
                 uint amount = BinaryHelpers.RdU32(raw.AsSpan(1, 4));
                 if (amount > 0 && amount <= int.MaxValue)
                 {
+                    services.TryGetExpertMaxExperience(character.selectedCharacter.ExpertJob, out uint maxExp);
                     success = services.Characters.AddGmExpertExperience(
                         accountId,
                         character.selectedCharacter.CharacterId,
                         amount,
-                        out uint newExp);
+                        out uint newExp,
+                        out gmExpertSkillsChanged,
+                        maxExp,
+                        (job, expertJob, exp) => services.BuildExpertPassiveSkills(job, expertJob, exp));
                     customMessage = success
                         ? $"Expert experience updated to {newExp}."
                         : "Learn an expert job first.";
@@ -547,18 +566,7 @@ public sealed partial class ServerSession
             if (!services.Characters.Get(accountId, character.selectedCharacter.Slot, out CharacterRecord refreshed))
                 return DispatchResult.Disconnect;
             character.selectedCharacter = refreshed;
-            var identity = new WireFrame
-            {
-                Type = 0,
-                ProtocolId = (ushort)ServerNotification.USERINFO,
-                Body = WorldAndPvpPackets.BuildCurrentCharacterInfo(
-                    character.selectedCharacter,
-                    character.selectedActorId,
-                    services.Characters.ListItems(character.selectedCharacter.CharacterId),
-                    services.ChannelServerGroup),
-            };
-            services.Town.Refresh(character.actorConnection, identity.Body);
-            if (!TcpServer.SendAll(client, codec.EncodeServer(identity)) || !syncExpertJob())
+            if (!syncExpertProgress(syncSkills: gmExpertSkillsChanged))
                 return DispatchResult.Disconnect;
         }
 

@@ -452,6 +452,7 @@ public sealed class ExpertTrade
     public byte Job { get; set; }
     public uint PreviousExperience { get; set; }
     public uint Experience { get; set; }
+    public uint ExperienceCap { get; set; }
     public uint Revision { get; set; }
     public uint Recipe { get; set; }
     public bool Learn { get; set; }
