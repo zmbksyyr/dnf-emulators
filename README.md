@@ -46,7 +46,7 @@
 
 | 目录 | 组件 | 来源（作者 · 贴吧作者与原帖） | 说明 |
 |---|---|---|---|
-| [`rednf`](85/rednf) 〔上游〕 〔非模拟端〕 | 服务端（源码重建） | LoyieKing · Loyie924558375 2025-10-14 [p/11104835079](https://tieba.baidu.com/p/11104835079)《rednf - 台服服务端源码重建版，源码公开！》 | 台服 1031 原版服务端源码重建，14 个 `df_*_r` 服务由 C++/CMake 重建、可直接替换原版 ELF；含 Docker、MySQL 初始化、启停脚本与拍卖行机器人；`secsvr` 三件套暂无一键构建；作者称不含 PVF 与客户端，仍计划逆向客户端并继续更新。 |
+| [`rednf`](85/rednf) 〔上游〕 〔非模拟端〕 | 服务端（源码重建） | LoyieKing · 紫啊阿夜 2025-10-14 [p/11104835079](https://tieba.baidu.com/p/11104835079)《rednf - 台服服务端源码重建版，源码公开！》 | 台服 1031 原版服务端源码重建，14 个 `df_*_r` 服务由 C++/CMake 重建、可直接替换原版 ELF；含 Docker、MySQL 初始化、启停脚本与拍卖行机器人；`secsvr` 三件套暂无一键构建；作者称不含 PVF 与客户端，仍计划逆向客户端并继续更新。 |
 
 ### 86 · 86JP（S4A12 / S4A21）
 
@@ -64,9 +64,9 @@
 
 | 目录 | 组件 | 来源（作者 · 贴吧作者与原帖） | 说明 |
 |---|---|---|---|
-| [`ServerS5A3`](90/ServerS5A3) 〔上游〕 〔客户端〕 | 服务端 | Cec1c · 有被宽恕吗 [p/11121850723](https://tieba.baidu.com/p/11121850723)、发布帖 [p/11259934353](https://tieba.baidu.com/p/11259934353) | 90CN Go 服务端，Docker + MariaDB，120 频道表、双组 Buff、公会、排行、组队中继、PVF 镜像；公开包至 V221（Pack A 无剑影 / Pack B 含剑影）；须用 Docker 配置生成器，切勿裸跑二进制；网盘 `PurpleOnline/` 备有 `2026.11.3_Client.7z` 与脱敏 Docker 配置包。 |
-| [`PurpleMagic`](90/PurpleMagic) 〔上游〕 | 登录器 / 网关 / GM | Cec1c · 有被宽恕吗 [p/11259934353](https://tieba.baidu.com/p/11259934353)《『轻装上阵』PurpleMagic V218 Final-发布》 | 玩家登录器 + 更新网关 + React GM Console + .NET 引擎 + MariaDB；支持 PVF 索引、自动福利、活动管理、QQ 绑定，兼容 S5A3/S5A9；作者称公开完结封版。 |
-| [`DNF90GM`](90/DNF90GM) 〔上游〕 | 独立 Web GM | Cec1c · 有被宽恕吗；同上 | 从 ServerS5A3 提取；账号/角色查询、PVF 物品搜索、邮件发物、福利规则、在线状态与活动配置；需 MariaDB 与匹配 PVF。 |
+| [`ServerS5A3`](90/ServerS5A3) 〔上游〕 〔客户端〕 | 服务端 | Cec1c · 袜子不干怎么办 [p/11121850723](https://tieba.baidu.com/p/11121850723)、发布帖 [p/11259934353](https://tieba.baidu.com/p/11259934353) | 90CN Go 服务端，Docker + MariaDB，120 频道表、双组 Buff、公会、排行、组队中继、PVF 镜像；公开包至 V221（Pack A 无剑影 / Pack B 含剑影）；须用 Docker 配置生成器，切勿裸跑二进制；网盘 `PurpleOnline/` 备有 `2026.11.3_Client.7z` 与脱敏 Docker 配置包。 |
+| [`PurpleMagic`](90/PurpleMagic) 〔上游〕 | 登录器 / 网关 / GM | Cec1c · 袜子不干怎么办 [p/11259934353](https://tieba.baidu.com/p/11259934353)《『轻装上阵』PurpleMagic V218 Final-发布》 | 玩家登录器 + 更新网关 + React GM Console + .NET 引擎 + MariaDB；支持 PVF 索引、自动福利、活动管理、QQ 绑定，兼容 S5A3/S5A9；作者称公开完结封版。 |
+| [`DNF90GM`](90/DNF90GM) 〔上游〕 | 独立 Web GM | Cec1c · 袜子不干怎么办；同上 | 从 ServerS5A3 提取；账号/角色查询、PVF 物品搜索、邮件发物、福利规则、在线状态与活动配置；需 MariaDB 与匹配 PVF。 |
 | [`90UD`](90/90UD) 〔上游〕 〔客户端〕 | 服务端 / 登录器 / GM 后台 / 组队中继 | 90USDFO（jzy76471795-eng） · Meroy鑫 2026-12-22 [p/11322391183](https://tieba.baidu.com/p/11322391183)《90US 自上次 GitHub 同步以来的更新记录》 | 90USDFO 自建 90 服务：Python 3.12 服务端 + Go GM 后台与组队中继 + WPF 登录器；现役 1.5.40 RC9；不含游戏资源与签名构建输入，需自备客户端、`Script.pvf` 等；`RotatingBackground3.png`（约 24.8 MB）超阈值被剔除；网盘备有 `90UD-客户端-v2026.12.02-hotfix.2-完整.zip`，12 月 22 日 RC9 更新采用手动覆盖根目录登录器与签名清单。 |
 
 ### 95 · 95JP / S5A9
@@ -74,7 +74,7 @@
 | 目录 | 组件 | 来源（作者 · 贴吧作者与原帖） | 说明 |
 |---|---|---|---|
 | [`95JP-Store`](95/95JP-Store) 〔上游〕 〔客户端〕 | 服务端（联机修复） | skyhen · 苍茫云海间▫ 2025-12-13 [p/11286142819](https://tieba.baidu.com/p/11286142819)《95JP开源贴 12.12》 | C#/.NET 10 + SQLite，含 PVF 解析库、自测与架构检查；保留 UDP 组队中继、漩涡退场/撤退、黑白世界入口修复；作者称魔界大战修复得差不多，完整 Boss 流程待验证；网盘备有 `再战魔界-正式服客户端-20261203.zip`。 |
-| [`ServerS5A9`](95/ServerS5A9) 〔上游〕 〔客户端〕 | 服务端（S5A9 多人） | Cec1c · 有被宽恕吗 [p/11276759986](https://tieba.baidu.com/p/11276759986)《说好的95版本》；关联 [p/11275355355](https://tieba.baidu.com/p/11275355355)、[p/11275664459](https://tieba.baidu.com/p/11275664459) | C#/.NET 10 + Docker/MariaDB 10.11+，Rust 零 GC UDP 组队边车；覆盖魔界大战、普雷、超时空漩涡、泰波尔斯；SQLite 仅历史留档、不再维护；网盘 `PurpleOnline-95/` 备有 `DNF95玩家端_v20261207.1.7z.001~004` 分卷与本地适配登录器。 |
+| [`ServerS5A9`](95/ServerS5A9) 〔上游〕 〔客户端〕 | 服务端（S5A9 多人） | Cec1c · 袜子不干怎么办 [p/11276759986](https://tieba.baidu.com/p/11276759986)《说好的95版本》；关联 [p/11275355355](https://tieba.baidu.com/p/11275355355)、[p/11275664459](https://tieba.baidu.com/p/11275664459) | C#/.NET 10 + Docker/MariaDB 10.11+，Rust 零 GC UDP 组队边车；覆盖魔界大战、普雷、超时空漩涡、泰波尔斯；SQLite 仅历史留档、不再维护；网盘 `PurpleOnline-95/` 备有 `DNF95玩家端_v20261207.1.7z.001~004` 分卷与本地适配登录器。 |
 
 ### 100 · 100CN
 
