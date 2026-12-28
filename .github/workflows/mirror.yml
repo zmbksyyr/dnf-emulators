@@ -79,6 +79,7 @@ jobs:
             "60|dnf-60-server|https://github.com/onlyGuo/dnf-60-server.git"
             "60|dnf-classic|https://github.com/1moreScene/dnf-classic.git"
             "60|dnf60-a4|https://github.com/zmbksyyr/dnf60-a4.git"
+            "60|60ACT8|https://github.com/Faker567/60ACT8.git"
             "70|Server-70s3a3|https://github.com/Meowmeow-creator/Server-70s3a3.git"
             "70|Launcher-70s3a3|https://github.com/Meowmeow-creator/Launcher-70s3a3.git"
             "85|rednf|https://github.com/LoyieKing/rednf.git"
@@ -247,6 +248,6 @@ jobs:
         run: |
           {
             echo "### Daily mirror $MIRROR_TS"
-            echo "- Upstreams configured: ${SYNC_TOTAL:-26}"
+            echo "- Upstreams configured: ${SYNC_TOTAL:-27}"
             echo "- Synced: ${SYNC_OK:-0}; newly merged: ${SYNC_MERGED:-0}; failed: ${SYNC_FAILED:-0}"
           } >> "$GITHUB_STEP_SUMMARY"
