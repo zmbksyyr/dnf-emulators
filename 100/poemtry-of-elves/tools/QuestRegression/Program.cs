@@ -849,8 +849,10 @@ foreach(var n in new[]{2,3,4}){
   Check(plan.Inventory.Any(i=>i.ItemId==item)&&!plan.Inventory.Any(i=>i.ItemId==box),"free highest box "+box);
  }
  var other=row with{Level=100,StateJson=JsonSerializer.Serialize(new{inventory=new[]{new[]{65,1260,1}}})};
- try{GiftCatalog.Build(other,[65,0,1,0,0,0],0,0);Check(false,"other gift requirements");}
- catch(InvalidOperationException ex) when(ex.Message.Contains("material is insufficient")){}
+ // Item 1260 declares a shop price. Opening an owned box consumes the box
+ // once and grants its contents without asking for a second purchase.
+ var opened=GiftCatalog.Build(other,[65,0,1,0,0,0],0,0);
+ Check(!opened.Inventory.Any(i=>i.ItemId==1260) && opened.Rewards.Count>0,"owned gift opens without a second material charge");
  var folder=Directory.CreateTempSubdirectory("reinforce-").FullName;
  Directory.CreateDirectory(Path.Combine(folder,"state"));
  var cfg=new AppConfig();cfg.Database.Host="127.0.0.1";cfg.Database.Port=1;
@@ -874,7 +876,7 @@ foreach(var n in new[]{2,3,4}){
  var saved=store.FindCharacter(sample.Id);
  Check(CharStore.GetInventory(saved).Single(i=>i.Slot==65).Count==1 && CharStore.GetCraftState(saved)[9].Upgrade==10,"fixed +10 once");
  session.Stream.Dispose();
- Console.WriteLine("PASS highest boxes, ordinary material requirement and +10 ticket");
+ Console.WriteLine("PASS highest boxes, owned gift material handling and +10 ticket");
 }
 
 {

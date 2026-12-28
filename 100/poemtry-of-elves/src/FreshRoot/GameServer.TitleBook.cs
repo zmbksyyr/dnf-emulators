@@ -177,7 +177,7 @@ public sealed partial class GameServer
                 // Direct wear from the book: equipped title goes to the first
                 // free bag equipment slot (9..64), like the reference server.
                 if (CharStore.WornSlotForEquipment(itemId) != TitleEquipSlot) { await Fail(2, "nottitle"); return; }
-                int need = EquipmentMetadata.Level(itemId);
+                int need = EquipmentMetadata.WearLevel(itemId);
                 if (need > 0 && row.Level < need) { await Fail(6, "level"); return; }
                 if (wornPos >= 0 && equipment[wornPos].ItemId > 0)
                 {

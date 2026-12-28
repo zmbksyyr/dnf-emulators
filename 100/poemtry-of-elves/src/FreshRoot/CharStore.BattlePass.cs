@@ -32,6 +32,9 @@ public sealed partial class CharStore
         public long Day { get; set; } = -1;
         public long Week { get; set; } = -1;
         public long LastLoginDay { get; set; } = -1;
+        public long BoostDay { get; set; } = -1;
+        public bool BoostGiven { get; set; }
+        public byte BoostClaims { get; set; }
         public List<BattlePassMissionRow> Daily { get; set; } = new();
         public List<BattlePassMissionRow> Weekly { get; set; } = new();
         public List<BattlePassMissionRow> Seasonal { get; set; } = new();
@@ -51,7 +54,7 @@ public sealed partial class CharStore
         => SavePassTransaction(expected,state,null,slot,0,true);
 
     private CharRow? SavePassTransaction(CharRow expected,BattlePassState state,IReadOnlyList<(int Item,int Count)> grants,int consumeSlot,int ceraCost,bool capsule){
-        if(expected==null||state.AccountId!=expected.AccountId||state.Level is <1 or >100||state.Experience<0||state.Claimed.Length!=28||ceraCost<0||GetCera(expected)<ceraCost)return null;
+        if(_startedOnPostgres!=PostgresUp || expected==null||state.AccountId!=expected.AccountId||state.Level is <1 or >100||state.Experience<0||state.Claimed.Length!=28||ceraCost<0||GetCera(expected)<ceraCost)return null;
         var inventory=GetInventory(expected);
         if(capsule && !CanSpendCapsule(expected,consumeSlot,GrowthCapsules.PassItem))return null;
         if(consumeSlot>=0){int at=inventory.FindIndex(i=>i.Slot==consumeSlot&&i.Count>0&&(capsule ? i.ItemId==GrowthCapsules.PassItem : i.ItemId==BattlePassCatalog.Value.Certificate||i.ItemId==BattlePassCatalog.Value.Package));if(at<0)return null;var old=inventory[at];if(old.Count==1)inventory.RemoveAt(at);else inventory[at]=(old.Slot,old.ItemId,old.Count-1);}

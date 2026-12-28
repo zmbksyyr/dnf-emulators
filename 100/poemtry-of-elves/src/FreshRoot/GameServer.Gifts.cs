@@ -47,7 +47,19 @@ public sealed partial class GameServer
             await SendAsync(stream,s,1,opcode,Packets.CeraPackageFailed510(4),"piece-box-invalid");
             return;
         }
-        CharRow updated=_store.CommitGift(s.Selected,plan);
+        CharRow updated;
+        if(plan.Source==10312683)
+        {
+            await _tradeGate.WaitAsync();
+            try
+            {
+                updated=GearChangeAllowed(s,before) && !EpicReplay(s,opcode,s.EpicSequence)
+                    ? _store.CommitGift(before,plan) : null;
+                if(updated!=null) ApplyTicketRow(s,updated);
+            }
+            finally { _tradeGate.Release(); }
+        }
+        else updated=_store.CommitGift(before,plan);
         if(updated==null)
         {
             await SendAsync(stream,s,1,opcode,opcode is 27 or 44?Packets.Fail(20):Packets.CeraPackageFailed510(4),"gift-open-persist-failed");
@@ -56,12 +68,16 @@ public sealed partial class GameServer
         s.Selected=updated;
         int index=s.Roster.FindIndex(c=>c.Id==updated.Id);
         if(index>=0)s.Roster[index]=updated;
-        if(GiftCatalog.RestrictedChoiceBox(plan.Source))RememberEpic(s,opcode,s.EpicSequence);
+        if(plan.Source==10312683 || GiftCatalog.RestrictedChoiceBox(plan.Source))RememberEpic(s,opcode,s.EpicSequence);
         if(fragmentBox)
         {
             RememberEpic(s,opcode,s.EpicSequence);
             await SyncEpicPiecesAsync(s.Account);
         }
+        // Notes are [stack in account common item inventory]. Their
+        // container must exist before the booster result references them.
+        if(plan.Rewards.Any(r=>r.Item is Stella21.Note or Stella21.Gold))
+            await SyncCommonInventoryAsync(stream,s);
         // Publish the committed compass rows before the result window is built.
         if(plan.Rewards.Any(r=>JadeInventory.IsCompass(r.Item)))await SendCompassesAsync(stream,s);
         byte[] ack=opcode switch {
@@ -80,7 +96,7 @@ public sealed partial class GameServer
         var finalInv=CharStore.GetInventory(updated);
         foreach(int slot in previous.Select(i=>i.Slot).Union(finalInv.Select(i=>i.Slot)).OrderBy(i=>i)) {
             var old=previous.SingleOrDefault(i=>i.Slot==slot);var next=finalInv.SingleOrDefault(i=>i.Slot==slot);
-            if(old==next)continue;
+            if(old==next || next.ItemId is Stella21.Note or Stella21.Gold)continue;
             await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,next.ItemId>0?next.ItemId:uint.MaxValue,next.Count,seals,durability,craft),"gift-open-item14-delta");
         }
         if(plan.Medals.Count>0)await SendAsync(stream,s,0,13,MedalInventory(updated),"gift-open-medal13");

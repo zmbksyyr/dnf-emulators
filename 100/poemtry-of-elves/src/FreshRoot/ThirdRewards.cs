@@ -8,7 +8,7 @@ internal static class ThirdObjects
 {
     // N29 has an 18-byte room header, one actor count and 22 bytes per spawn.
     // Patch only these explicit routes. The generic story and raid placements stay unchanged.
-    internal static byte[] Map(uint id,HashSet<uint> dead,(ushort,uint,byte,byte,byte,byte)[] actors,bool island)
+    internal static byte[] Map(uint id,HashSet<uint>? dead,(ushort,uint,byte,byte,byte,byte)[] actors,bool island)
     {
         var packet=Packets.StartMap(id,523124044u,dead,0,actors);
         if(packet.Length!=23+packet[18]*22)throw new System.IO.InvalidDataException("Unexpected room layout");

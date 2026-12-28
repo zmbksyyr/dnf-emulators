@@ -46,6 +46,26 @@ public sealed class ActivityControl
         if(entries.Any(e=>e.StartUtc.HasValue && e.EndUtc.HasValue && e.StartUtc.Value>=e.EndUtc.Value))
             throw new InvalidDataException("活动开始时间必须早于结束时间");
     }
+    // These panels refresh on the town clock. Use one instant and one GM
+    // revision for the entire decision, including master switch transitions.
+    internal (bool Weekly,bool Flower,bool Pass,long End) PanelWindows(DateTimeOffset now)
+    {
+        lock(_gate)
+        {
+            if(!_state.MasterEnabled)return default;
+            bool weekly=false,flower=false,pass=false;
+            long end=0;
+            foreach(var entry in _state.Events)
+            {
+                if(entry.Id is not (2208 or 2370 or 2520) || !entry.Enabled || entry.StartUtc>now || entry.EndUtc<=now)continue;
+                if(entry.Id==2208)weekly=true;
+                else if(entry.Id==2370)flower=true;
+                else {pass=true;end=entry.EndUtc?.ToUnixTimeSeconds()??int.MaxValue;}
+            }
+            return (weekly,flower,pass,end);
+        }
+    }
+
     public bool Active(ushort id)
     {
         lock(_gate)
@@ -87,7 +107,7 @@ public sealed class ActivityControl
     //   462  (0x1CE) = 希洛克攻坚战 (ch_type=67)
     //   482  (0x1E2) = 混沌之奥兹玛 (ch_type=76)
     //   2449 (0x991) = 超时空漩涡   (ch_type=45)
-    private static readonly ushort[] PermanentRaidEventIds = new ushort[] { 414, 462, 482, 2449 };
+    private static readonly ushort[] PermanentRaidEventIds = new ushort[] { 414, 462, 482, 2449, 2519 };
 
     // V34 ui/event/informationbuttoninfo.evn uses native event IDs, not GM keys.
     private static IEnumerable<ushort> ClientEvents(ushort id) => id switch
@@ -134,13 +154,34 @@ public sealed class ActivityControl
         // Current client33B7750 reads U8 extras, then U16 id and twelve I32s.
         // Event2520 routes the first absolute Unix timestamp to DE3900.
         // An unset end stays unlimited in storage; 2038 is only the signed-I32 display horizon.
-        var passes=active.Where(x=>x is 2520 or 802).ToArray();
+        var passes=active.Where(x=>x is 2520 or 802 or 2370 or 2519).ToArray();
         bytes.Add((byte)passes.Length);
         foreach(var passId in passes) {
+            Wire.PutU16(bytes,passId);
+            if(passId==2519)
+            {
+                foreach(uint value in new uint[]{23,32,0,0,0,100,90,0,0,0,0,0}) Wire.PutU32(bytes,value);
+                continue;
+            }
+            if(passId==2370)
+            {
+                Wire.PutU32(bytes,2);
+                var date=DateTime.UnixEpoch.AddDays(AdventureLedger.Day(now));
+                for(int shown=0;shown<10;date=date.AddDays(1))
+                {
+                    if(!FlowerBasket.DoubleDay(date))continue;
+                    Wire.PutU32(bytes,(uint)(date.Month*100+date.Day));
+                    shown++;
+                }
+                Wire.PutU32(bytes,0);
+                continue;
+            }
             var pass=snapshot.Events.Single(e=>e.Id==passId);
-            long ends=pass.EndUtc?.ToUnixTimeSeconds()??int.MaxValue;
-            Wire.PutU16(bytes,passId);Wire.PutU32(bytes,(uint)Math.Clamp(ends,0L,int.MaxValue));
-            bytes.AddRange(new byte[44]);
+            // V34 event 802 reads start then end. The 2520 battle pass reads end first.
+            if(passId==802)
+                Wire.PutU32(bytes,(uint)Math.Clamp(pass.StartUtc?.ToUnixTimeSeconds()??0,0L,int.MaxValue));
+            Wire.PutU32(bytes,(uint)Math.Clamp(pass.EndUtc?.ToUnixTimeSeconds()??int.MaxValue,0L,int.MaxValue));
+            bytes.AddRange(new byte[passId==802?40:44]);
         }
         return bytes.ToArray();
     }

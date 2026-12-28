@@ -17,14 +17,71 @@ public sealed partial class GameServer
 
     // Both operations run under _partyGate. A surviving squad owns the checkpoint,
     // so no disconnected session, socket or stale character snapshot is retained.
-    private static void ReserveRaidSeat(GameSession s, object run, DateTimeOffset now)
+    private void ReserveRaidSeat(GameSession s, object run, DateTimeOffset now)
     {
         if (s.Stream != null || s.Selected == null || s.Selected.AccountId != s.Account ||
-            s.SettlementStarted || s.PartyId == 0 || s.PartyId != s.SpecialRunPartyId ||
+            s.PartyId == 0 || s.PartyId != s.SpecialRunPartyId ||
             !LiveRun(run, now)) return;
         var link = RaidIdentity(run).Link;
         if (link.Seats.TryGetValue(s.Selected.Id, out var squad) && squad == s.PartyId)
-            link.Returns[s.Selected.Id] = (s.Account, now.AddSeconds(AntonRaidCatalog.ReconnectSeconds));
+        {
+            Guid debit=CharStore.RaidDebitId(s.Selected);
+            var until=now.AddSeconds(AntonRaidCatalog.ReconnectSeconds);
+            if(_store.SetRaidSeatWindow(s.Selected,debit,until.ToUnixTimeSeconds())==null)return;
+            link.Returns[s.Selected.Id]=(s.Account,until,debit);
+        }
+    }
+
+    private bool CloseRaidEntries(GameSession member,GameSession[] players,bool wholeRaid)
+    {
+        var link=RaidIdentity(ModernRun(member)).Link;
+        var rows=players.Select(p=>p.Selected).ToList();
+        if(link!=null)
+        foreach(var (id,seat) in link.Returns.ToArray())
+        {
+            if(!wholeRaid && (!link.Seats.TryGetValue(id,out var squad) || squad!=member.PartyId))continue;
+            if(seat.Debit==Guid.Empty || rows.Any(r=>r.Id==id)) continue;
+            var row=_store.FindCharacter(id);
+            if(row?.AccountId==seat.Account && CharStore.RaidDebitId(row)==seat.Debit)rows.Add(row);
+        }
+        var closed=_store.CloseRaidDebits(rows.ToArray(),member.SpecialRunKind);
+        if(closed==null)return false;
+        for(int i=0;i<closed.Length;i++)
+        {
+            if(_online.TryGetValue(closed[i].Id,out var p) && p.Selected==rows[i])ApplyTicketRow(p,closed[i]);
+            link?.Returns.Remove(closed[i].Id);
+        }
+        return true;
+    }
+
+    private void SyncRaidPhaseDebits(GameSession member, object run)
+    {
+        var start = run switch
+        {
+            SiroccoRun { Finished: false, Failed: false, InBreak: true } r => r.BreakEndsAt,
+            SiroccoRun { Finished: false, Failed: false, Phase: 2 } r => r.PhaseStartedAt,
+            OzmaRun { Finished: false, Failed: false, InBreak: true } r => r.BreakEndsAt,
+            OzmaRun { Finished: false, Failed: false, Phase: 2 } r => r.PhaseStartedAt,
+            _ => default
+        };
+        if (start == default) return;
+        void Update(CharRow before, GameSession player)
+        {
+            var row = _store.UpdateRaidPhaseDeadline(before, member.SpecialRunKind, start.ToUnixTimeSeconds());
+            if (row == null)
+                _log.Write($"DIAG raid-deadline-save-failed char={before.Id} kind={member.SpecialRunKind}");
+            else if (row != before && player?.Selected == before && CurrentPlayer(player))
+                ApplyTicketRow(player, row);
+        }
+        foreach (var p in LinkedPlayers(member)) Update(p.Selected, p);
+        var link=RaidIdentity(run).Link;
+        foreach(var (id,seat) in link.Returns.ToArray())
+        {
+            if(seat.Debit==Guid.Empty)continue;
+            var row=_store.FindCharacter(id);
+            if(row?.AccountId==seat.Account && CharStore.RaidDebitId(row)==seat.Debit)
+                Update(row,_online.TryGetValue(id,out var p)?p:null);
+        }
     }
 
     private async Task<bool> RestoreRaidSeatAsync(GameSession s, uint raidId, bool lobby = false)
@@ -53,7 +110,15 @@ public sealed partial class GameServer
                     members.Any(p => p.Phase != "Town" || p.SettlementStarted ||
                         !roster.Contains((p.Account, (uint)p.Selected.Id)) ||
                         !link.Seats.TryGetValue(p.Selected.Id, out var home) || home != squad)) return false;
-                if (!_parties.RestoreSeat(squad, s.Account, (uint)id, link.Order)) return false;
+                if(CharStore.RaidDebitId(s.Selected)!=seat.Debit ||
+                    _store.SetRaidSeatWindow(s.Selected,seat.Debit,0) is not {} restored)return false;
+                ApplyTicketRow(s,restored);
+                if (!_parties.RestoreSeat(squad, s.Account, (uint)id, link.Order))
+                {
+                    if(_store.SetRaidSeatWindow(restored,seat.Debit,seat.Until.ToUnixTimeSeconds()) is {} restoredSeat)
+                        ApplyTicketRow(s,restoredSeat);
+                    return false;
+                }
                 link.Returns.Remove(id);
                 s.PartyId = s.SpecialRunPartyId = squad;
                 s.SpecialRunKind = peer.SpecialRunKind;

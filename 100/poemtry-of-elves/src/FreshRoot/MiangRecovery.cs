@@ -44,22 +44,30 @@ public sealed partial class CharStore
 
 public sealed partial class GameServer
 {
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid,byte> _liveCompassClaims=new();
     // Called only after validating the room actor and rejecting repeated deaths.
     // Persist the last boss-room kill before publishing loot or settlement.
     private bool RecordCompassKill(GameSession s,ushort actor)
     {
         var run=s.MiangRun;
-        if(s.Selected is not {} row || run.OwnerCharId!=row.Id || run.ReturnKey==Guid.Empty ||
-            CharStore.ReturnType(run.Compass)==null || run.Cleared)return true;
-        if(row.AccountId!=run.OwnerAccount || s.Account!=row.AccountId)return false;
+        if(s.Selected==null || s.Selected.Id!=run.Navigator || run.ReturnKey==Guid.Empty ||
+            CharStore.ReturnType(run.Compass)==null || run.Cleared || run.Participants?.Finished==true)return true;
+        var row=s.Selected.Id==run.OwnerCharId ? s.Selected : _store.FindCharacter(run.OwnerCharId);
+        if(row==null || row.AccountId!=run.OwnerAccount)return false;
         s.KilledByMap.TryGetValue(s.MapId,out var dead);
         bool finish=run.IsBoss(s.Room) && RoomMonstersFor(s).All(m=>m.Item1==actor || dead?.Contains(m.Item1)==true);
         string role=run.MonsterRoles.GetValueOrDefault((uint)s.Room)?.GetValueOrDefault(actor);
         if(!finish && role is not ("common" or "follower"))return true;
         var saved=_store.WriteCompassClaim(row,run.ReturnKey,finish,role=="common"?8:9);
         if(saved==null)return false;
-        ApplyTicketRow(s,saved);
-        if(finish)run.Cleared=true;
+        var owner=s.Selected.Id==row.Id?s:_online.GetValueOrDefault(row.Id);
+        if(owner?.Selected==row && owner.Account==row.AccountId)ApplyTicketRow(owner,saved);
+        if(finish)
+        {
+            run.Cleared=true;
+            if(run.Participants!=null)run.Participants.Finished=true;
+            _liveCompassClaims.TryRemove(run.ReturnKey,out _);
+        }
         return true;
     }
 
@@ -72,7 +80,7 @@ public sealed partial class GameServer
         try
         {
             var claim=CharStore.PendingCompass(row);
-            if(claim==null || (requested!=Guid.Empty && requested!=claim.Token) ||
+            if(claim==null || _liveCompassClaims.ContainsKey(claim.Token) || (requested!=Guid.Empty && requested!=claim.Token) ||
                 CharStore.ReturnType(MiangCatalog.Current.FindCompass(claim.Original)) is not {} target)return;
             var st=await EnsureAuctionStateAsync();
             await _auctionLock.WaitAsync();

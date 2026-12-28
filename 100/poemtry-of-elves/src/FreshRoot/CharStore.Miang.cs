@@ -488,8 +488,42 @@ public sealed partial class CharStore
         MiangCatalog.CompassDef compass, DateTimeOffset now, bool preview = false)
         => CommitMiangAdmission(rows,placed,compass,now,preview,Guid.Empty);
 
+    private static long MiangGoldLimit(CharRow leader)
+    {
+        var state=JsonNode.Parse(leader.StateJson)!.AsObject();
+        int stage=state["gold_carry_expansion_stage"]?.GetValue<int>()??0;
+        if(stage is <0 or >8)return 0;
+        if(stage>0)return (4L+stage)*100_000_000;
+        if(PvfResources.TryRead("etc/goldlimitbylevel.etc",out var text))
+        {
+            var pairs=PvfParse.Longs(text,"gold limit from level");
+            if(pairs.Length<2 || pairs.Length%2!=0)return 0;
+            int index=Math.Clamp(leader.Level,0,pairs.Length/2-1)*2;
+            if(pairs[index]!=index/2)return 0;
+            return Math.Min(int.MaxValue,pairs[index+1]);
+        }
+        return leader.Level>=60 ? 400_000_000 : 0;
+    }
+
+    internal static bool ValidMiangFunding(CharRow[] rows,int[] pledges,out int total)
+    {
+        total=0;
+        if(pledges.Length!=rows.Length || pledges[0]!=0)return false;
+        long sum=0;
+        for(int i=1;i<rows.Length;i++)
+        {
+            int amount=pledges[i];
+            if(amount==0)continue;
+            if(amount<100 || amount>GetGold(rows[i]))return false;
+            sum+=amount;
+        }
+        if(sum>0 && (sum>int.MaxValue || GetGold(rows[0])+sum>MiangGoldLimit(rows[0])))return false;
+        total=(int)sum;
+        return true;
+    }
+
     internal (CharRow[] Rows, uint ErrorCode) CommitMiangAdmission(CharRow[] rows,JadeItem placed,
-        MiangCatalog.CompassDef compass, DateTimeOffset now,bool preview,Guid key)
+        MiangCatalog.CompassDef compass, DateTimeOffset now,bool preview,Guid key,int[] funding=null)
     {
         if (rows.Length is <1 or >4 || rows.Select(x=>x.Id).Distinct().Count()!=rows.Length ||
             rows.Length>1 && !compass.Party || placed.ItemId != compass.ItemId) return (null,4);
@@ -504,6 +538,17 @@ public sealed partial class CharStore
             int fatigue=GetFatigue(refreshed);
             if (fatigue < compass.MinFatigue) return (null,8);
             plans[i]=WithFatigue(refreshed.StateJson,ApplyFatigueCost(fatigue,compass.EntryFatigue));
+        }
+        // The ticket, fatigue and gold move together under CommitSpecialParty's revision checks.
+        if(funding!=null)
+        {
+            if(!ValidMiangFunding(rows,funding,out int total))return (null,4);
+            if(total>0)
+            {
+                plans[0]=WithGold(plans[0],checked(GetGold(rows[0])+total));
+                for(int i=1;i<rows.Length;i++)
+                    if(funding[i]>0)plans[i]=WithGold(plans[i],GetGold(rows[i])-funding[i]);
+            }
         }
         var bag=JadeInventory.ReadCompassState(plans[0]);
         if(bag.Count(x=>x.Slot==placed.Slot)!=1 ||

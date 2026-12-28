@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -18,6 +19,7 @@ public sealed partial class GameServer
     private const int DuelRoomLimit = 128;
     private const byte DuelIndividualMode = 1;
     private const byte DuelTeamMode = 2;
+    private const byte DuelPracticeMode = 6;
     private readonly SemaphoreSlim _duelGate = new(1, 1);
     private readonly Dictionary<ushort, DuelRoom> _duelRooms = new();
     private readonly HashSet<GameSession> _duelLobby = new();
@@ -41,7 +43,7 @@ public sealed partial class GameServer
         public bool Combatant => Player != null && State <= 2;
     }
 
-    private sealed class DuelRoom(ushort id, byte nameType, byte[] name, short map, byte[]? password, byte mode)
+    private sealed class DuelRoom(ushort id, byte nameType, byte[] name, short map, byte[]? password, byte mode, bool isPractice = false)
     {
         public ushort Id { get; } = id;
         public byte NameType { get; } = nameType;
@@ -58,6 +60,7 @@ public sealed partial class GameServer
         public IEnumerable<GameSession> Members => Connected.Select(seat => seat.Player!);
         public byte OwnerIndex { get; set; }
         public DuelSeat Owner => Seats[OwnerIndex];
+        public bool IsPractice { get; } = isPractice;
         public bool TeamMode => Mode == DuelTeamMode;
     }
 
@@ -81,6 +84,9 @@ public sealed partial class GameServer
     private Task PublishDuelAsync(IEnumerable<GameSession> viewers, ushort op, byte[] body) =>
         Task.WhenAll(viewers.Select(viewer => SendDuelAsync(viewer, op, body)));
 
+    private IEnumerable<GameSession> DuelObservers(DuelRoom room) =>
+        room.IsPractice ? room.Members : _duelLobby;
+
     private async Task EnterDuelLobbyAsync(GameSession player)
     {
         await _duelGate.WaitAsync();
@@ -100,10 +106,10 @@ public sealed partial class GameServer
             await SendDuelAsync(player, 24, Packets.AreaUsersSelf(player.Town, player.Area, (uint)player.Selected.Id, player.X, player.Y, player.Dir));
             await SendDuelUserInfoAsync(player, player);
             await SendDuelInventoryAsync(player);
-            foreach (var room in _duelRooms.Values)
+            foreach (var room in _duelRooms.Values.Where(room => !room.IsPractice))
                 foreach (var member in room.Members)
                     await SendDuelPreviewAsync(player, member);
-            await SendDuelAsync(player, 41, DuelRoomList(_duelRooms.Values));
+            await SendDuelAsync(player, 41, DuelRoomList(_duelRooms.Values.Where(room => !room.IsPractice)));
             _log.Write($"DIAG duel-lobby char={player.Selected?.Id} town={player.Town} area={player.Area} rooms={_duelRooms.Count}");
         }
         finally { _duelGate.Release(); }
@@ -190,7 +196,7 @@ public sealed partial class GameServer
                 case 53 when room?.Round == DuelRound.Waiting && body.Length == 1:
                     await SetDuelReadyAsync(room, seat!, body[0] != 0);
                     break;
-                case 54 when room?.Round == DuelRound.Waiting && seat == room.Owner && body.Length == 1 && body[0] is DuelIndividualMode or DuelTeamMode:
+                case 54 when room?.Round == DuelRound.Waiting && !room.IsPractice && seat == room.Owner && body.Length == 1 && body[0] is DuelIndividualMode or DuelTeamMode:
                     await SetDuelModeAsync(room, body[0]);
                     break;
                 case 55 when room?.Round == DuelRound.Fighting && seat!.Combatant && seat.Alive && body.Length is 2 or 5 or 12
@@ -268,24 +274,48 @@ public sealed partial class GameServer
         }
         short map = BinaryPrimitives.ReadInt16LittleEndian(body.AsSpan(offset));
         offset += 2;
-        if (!TryReadDuelPassword(body, ref offset, out var password) || body.Length - offset > 2
-            || _duelRooms.Count >= DuelRoomLimit || map is < -1 or > LastDuelMap)
+        // Practice requests use a GBK room name and a compact trailer instead
+        // of a normal password payload. Accept both observed trailers.
+        bool practiceTrailer = body.AsSpan(offset).SequenceEqual(new byte[] { 0x00, 0x01, 0x00 })
+            || body.AsSpan(offset).SequenceEqual(new byte[] { 0x00, 0x03, 0x00 });
+        bool practice = body[0] == 0 && Encoding.GetEncoding(936).GetString(name) == "决斗场练习中"
+            && practiceTrailer;
+        if (practice)
+            _log.Write($"DIAG duel-practice-create-recognized char={player.Selected?.Id} trailer={Convert.ToHexString(body.AsSpan(offset))} map={map}");
+        byte[]? password;
+        if (practice)
+        {
+            password = null;
+            offset = body.Length; // The compact practice request has no password payload.
+        }
+        else if (!TryReadDuelPassword(body, ref offset, out password))
         {
             await SendDuelAsync(player, 50, Packets.Fail(19), cls: 1);
             return;
         }
+        if (body.Length - offset > 2
+            || _duelRooms.Count >= DuelRoomLimit || map is < -1 or > LastDuelMap)
+        {
+            _log.Write($"DIAG duel-room-create-rejected practice={practice} offset={offset} remaining={body.Length - offset}");
+            await SendDuelAsync(player, 50, Packets.Fail(19), cls: 1);
+            return;
+        }
         do { if (++_nextDuelRoom > short.MaxValue) _nextDuelRoom = 1; } while (_duelRooms.ContainsKey(_nextDuelRoom));
-        var room = new DuelRoom(_nextDuelRoom, body[0], name, Math.Max((short)0, map), password, mode: DuelTeamMode);
+        var room = new DuelRoom(_nextDuelRoom, body[0], name, Math.Max((short)0, map), password,
+            mode: practice ? DuelPracticeMode : DuelTeamMode, isPractice: practice);
         _duelRooms.Add(room.Id, room);
         AddDuelMember(room, room.Owner, player);
         await SendDuelUserInfoAsync(player, player);
         await SendDuelAsync(player, 41, DuelRoomList(new[] { room }));
         await SendDuelAreaAsync(player, inRoom: true);
         var viewers = _duelLobby.Where(viewer => viewer != player).ToArray();
-        await Task.WhenAll(viewers.Where(viewer => !_duelMembership.ContainsKey(viewer))
-            .Select(viewer => SendDuelPreviewAsync(viewer, player)));
-        await PublishDuelAsync(viewers, 41, DuelRoomList(new[] { room }));
-        _log.Write($"DIAG duel-room-create room={room.Id} char={player.Selected?.Id} map={room.Map}");
+        if (!practice)
+        {
+            await Task.WhenAll(viewers.Where(viewer => !_duelMembership.ContainsKey(viewer))
+                .Select(viewer => SendDuelPreviewAsync(viewer, player)));
+            await PublishDuelAsync(viewers, 41, DuelRoomList(new[] { room }));
+        }
+        _log.Write($"DIAG duel-room-create room={room.Id} char={player.Selected?.Id} map={room.Map} practice={room.IsPractice} mode={room.Mode}");
     }
 
     private void AddDuelMember(DuelRoom room, DuelSeat seat, GameSession player)
@@ -305,7 +335,7 @@ public sealed partial class GameServer
         int offset = 2;
         if (body.Length < 3 || !TryReadDuelPassword(body, ref offset, out var password) || offset != body.Length
             || !_duelRooms.TryGetValue(BinaryPrimitives.ReadUInt16LittleEndian(body), out var room)
-            || room.Round != DuelRound.Waiting || room.Seats.FirstOrDefault(seat => seat.State == DuelEmpty) is not DuelSeat seat)
+            || room.IsPractice || room.Round != DuelRound.Waiting || room.Seats.FirstOrDefault(seat => seat.State == DuelEmpty) is not DuelSeat seat)
         {
             await SendDuelAsync(player, 51, Packets.Fail(19), cls: 1);
             return;
@@ -325,7 +355,7 @@ public sealed partial class GameServer
         await SendDuelAsync(player, 51, DuelJoinAck(room), cls: 1);
         await Task.WhenAll(_duelLobby.Where(viewer => !_duelMembership.ContainsKey(viewer))
             .Select(viewer => SendDuelPreviewAsync(viewer, player)));
-        await PublishDuelAsync(_duelLobby, 43, DuelSeats(room, new[] { seat }));
+        await PublishDuelAsync(DuelObservers(room), 43, DuelSeats(room, new[] { seat }));
         await SendDuelAreaAsync(player, inRoom: true);
         _log.Write($"DIAG duel-room-join room={room.Id} char={player.Selected?.Id} seat={seat.Index}");
     }
@@ -388,7 +418,7 @@ public sealed partial class GameServer
                 seat.State = state;
                 seat.Ready = false;
                 _log.Write($"DIAG duel-seat-changed room={room.Id} mode={room.Mode} seat={seat.Index} state={state}");
-                await PublishDuelAsync(_duelLobby, 43, DuelSeats(room, new[] { seat }));
+                await PublishDuelAsync(DuelObservers(room), 43, DuelSeats(room, new[] { seat }));
                 await PublishDuelAsync(room.Members, 44, new[] { seat.Index, (byte)0 });
                 return;
             }
@@ -398,7 +428,7 @@ public sealed partial class GameServer
                 else if (target.Player == null)
                 {
                     target.State = state;
-                    await PublishDuelAsync(_duelLobby, 43, DuelSeats(room, new[] { target }));
+                    await PublishDuelAsync(DuelObservers(room), 43, DuelSeats(room, new[] { target }));
                 }
                 return;
             }
@@ -425,8 +455,8 @@ public sealed partial class GameServer
                 seat.State = room.TeamMode ? (byte)3 : (byte)4;
             }
         }
-        await PublishDuelAsync(_duelLobby, 43, DuelSeats(room, room.Seats));
-        await PublishDuelAsync(_duelLobby, 42, DuelRoomState(room));
+        await PublishDuelAsync(DuelObservers(room), 43, DuelSeats(room, room.Seats));
+        await PublishDuelAsync(DuelObservers(room), 42, DuelRoomState(room));
         foreach (var seat in previouslyReady)
             await PublishDuelAsync(room.Members, 44, new[] { seat.Index, (byte)0 });
         _log.Write($"DIAG duel-mode-changed room={room.Id} mode={mode} ownerSeat={room.OwnerIndex}");
@@ -440,7 +470,7 @@ public sealed partial class GameServer
             return;
         }
         room.Map = Math.Max((short)0, map);
-        await PublishDuelAsync(_duelLobby, 42, DuelRoomState(room));
+        await PublishDuelAsync(DuelObservers(room), 42, DuelRoomState(room));
         _log.Write($"DIAG duel-map-selected room={room.Id} map={room.Map}");
     }
 
@@ -454,7 +484,14 @@ public sealed partial class GameServer
         {
             ClearDuelSeat(leaving);
             await ReturnDuelMemberToLobbyAsync(player, room, leaving.Index);
-            await PublishDuelAsync(_duelLobby, 43, DuelSeats(room, new[] { leaving }));
+            // Clearing the only seat leaves no practice observers. The owner
+            // still needs the empty seat notification to close the room UI.
+            if (room.IsPractice)
+            {
+                if (_duelLobby.Contains(player))
+                    await SendDuelAsync(player, 43, DuelSeats(room, new[] { leaving }));
+            }
+            else await PublishDuelAsync(_duelLobby, 43, DuelSeats(room, new[] { leaving }));
             await RefreshDuelRoomAfterDepartureAsync(room, roundEnded: false);
             await RefreshDuelLobbyPreviewsAsync(player);
             return;
@@ -526,13 +563,13 @@ public sealed partial class GameServer
                     ownerSeat.UserId = firstRemaining.UserId;
                     ownerSeat.State = firstRemaining.State;
                     ClearDuelSeat(firstRemaining);
-                    await PublishDuelAsync(_duelLobby, 43, DuelSeats(room, new[] { firstRemaining, ownerSeat }));
+                    await PublishDuelAsync(DuelObservers(room), 43, DuelSeats(room, new[] { firstRemaining, ownerSeat }));
                     firstRemaining = ownerSeat;
                 }
                 room.OwnerIndex = firstRemaining.Index;
             }
             if (ownerLeaving || roundEnded)
-                await PublishDuelAsync(_duelLobby, 42, DuelRoomState(room));
+                await PublishDuelAsync(DuelObservers(room), 42, DuelRoomState(room));
             await SendDuelPeersAsync(room);
             foreach (var member in room.Occupied)
             {
@@ -546,7 +583,7 @@ public sealed partial class GameServer
         else
         {
             _duelRooms.Remove(room.Id);
-            await PublishDuelAsync(_duelLobby, 42, DuelRoomState(room, destroyed: true));
+            await PublishDuelAsync(DuelObservers(room), 42, DuelRoomState(room, destroyed: true));
         }
     }
 
@@ -555,7 +592,7 @@ public sealed partial class GameServer
         if (_duelLobby.Contains(player))
         {
             // Players already in a room do not receive preview profiles for other rooms.
-            foreach (var listedRoom in _duelRooms.Values)
+            foreach (var listedRoom in _duelRooms.Values.Where(room => !room.IsPractice))
                 foreach (var member in listedRoom.Members)
                     await SendDuelPreviewAsync(player, member);
         }
@@ -565,6 +602,14 @@ public sealed partial class GameServer
     private async Task SetDuelReadyAsync(DuelRoom room, DuelSeat seat, bool ready)
     {
         _log.Write($"DIAG duel-ready-request room={room.Id} mode={room.Mode} seat={seat.Index} ownerSeat={room.OwnerIndex} state={seat.State} ready={ready}");
+        if (room.IsPractice || room.Mode == DuelPracticeMode)
+        {
+            // Dedicated practice rooms do not enter the normal match-start flow.
+            // The reference A21 server consumes this ready command without
+            // broadcasting ready state or START_PVP.
+            _log.Write($"DIAG duel-practice-ready-consumed room={room.Id} char={seat.Player?.Selected?.Id} ready={ready}");
+            return;
+        }
         if (!seat.Combatant) return;
         if (seat != room.Owner)
         {
@@ -596,7 +641,7 @@ public sealed partial class GameServer
         await PublishDuelAsync(room.Members, 44, new[] { seat.Index, (byte)1 });
         byte chosenMap = room.Map == 0 ? (byte)Random.Shared.Next(1, LastDuelMap + 1) : (byte)room.Map;
         await PublishDuelAsync(room.Members, 45, new[] { chosenMap, room.Mode });
-        await PublishDuelAsync(_duelLobby, 42, DuelRoomState(room));
+        await PublishDuelAsync(DuelObservers(room), 42, DuelRoomState(room));
         _log.Write($"DIAG duel-match-start room={room.Id} mode={room.Mode} combatants={combatants.Length} map={chosenMap} selection={room.Map}");
         _ = CheckDuelRoundAsync(room, room.RoundVersion, room.Round, TimeSpan.FromMinutes(5));
     }
@@ -688,7 +733,7 @@ public sealed partial class GameServer
         if (departed.Length > 0)
         {
             foreach (var seat in departed) ClearDuelSeat(seat);
-            await PublishDuelAsync(_duelLobby, 43, DuelSeats(room, departed));
+            await PublishDuelAsync(DuelObservers(room), 43, DuelSeats(room, departed));
             await RefreshDuelRoomAfterDepartureAsync(room, roundEnded: true);
             return;
         }
@@ -698,7 +743,7 @@ public sealed partial class GameServer
             member.Alive = false;
             member.Acknowledged = false;
         }
-        await PublishDuelAsync(_duelLobby, 42, DuelRoomState(room));
+        await PublishDuelAsync(DuelObservers(room), 42, DuelRoomState(room));
     }
 
     private static byte[] DuelJoinAck(DuelRoom room)

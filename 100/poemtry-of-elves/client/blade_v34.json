@@ -1,0 +1,346 @@
+{
+  "clientonly/partsetequipmentindexlist.co": [
+    "9a1444b4628419675dca7c5c997321d6490fcc0da1ac2113c9470cbe32fe6cf5",
+    "2dda71b532e11402d6b6b16960a7737e0a3d6223b4ff882f257a2aac61a3746c"
+  ],
+  "contents/2021/bladeareadungeon/map/northmyre/grozny/grozny14.map": [
+    "41c30efbfdc3f23e264c137f3f4f6e08660f67e230768b1fc8fad507a812bb94",
+    "1dbc0b74b7fbb3865467092b9eaf6ad56490947eace98a641b9058b2d3325f83"
+  ],
+  "contents/2021/bladeareadungeon/map/northmyre/grozny/grozny16.map": [
+    "756fb127ba4b2197253f70bb0c88e4c2f7965c3b52d7289c871bc76ace27bd47",
+    "873b1b115e74b4efdc4a837e4bd31f1798af3a8b181f3d49267b6c50cca9b608"
+  ],
+  "contents/2021/bladeareadungeon/map/northmyre/suspiciousvillage/(3,2)normal.map": [
+    "81cd8509fab0b2fc451db11f98420665efce9c1ec39845c8b0b4f67d6ed3a87a",
+    "29dc4407b7212dbb7d4c8c059433206231894ab1811f6e1af351d8b25dd1077e"
+  ],
+  "equipment/character/common/belt/larmor/chn_400220192.equ": [
+    "baacebdafbc944823e4e5402bdb82b60f556b93787b02ee02b7787e48acfda8c",
+    "e93375f9d2e2c964dab4beb64685841c3659ec859818e6e904936138cb98435a"
+  ],
+  "equipment/character/common/belt/larmor/chn_400220207.equ": [
+    "da315f7525e510baf926b1b75d5311848af00d83c0f9d77224b039f7322c52fd",
+    "9bb7e9e195f2d9feca542aa2b7bd7a35842588ecbe817c53a42d51d0df24e86f"
+  ],
+  "equipment/character/common/belt/larmor/chn_400220222.equ": [
+    "008f753e090d7d401502476df7dd394f98aa190a1fcdbb3c0148842cd3a3ae32",
+    "e3af5499ff5eacf585d7c3d0f31c278d5c1b40c6cee7647ea2196c1b8995931f"
+  ],
+  "equipment/character/common/belt/larmor/chn_400220237.equ": [
+    "1f4efb7e69964bd9fd399e22fb0783778cac5174e87305c5f29a5f780b634dc7",
+    "441b2efa13c9b9aa692c41ce0ab4ce051c780d82403605c043f4612a9c88b753"
+  ],
+  "equipment/character/common/belt/larmor/chn_400220252.equ": [
+    "77a7c7583625f66bc57c38efc6cd09ea16d94d6d123a68d0a945d4bd5fb78d29",
+    "a2f9e6c22ba14a7ddff0d61671ce3c69a69ca13b32133ddef7c9b53b32cd9420"
+  ],
+  "equipment/character/common/belt/larmor/chn_400220267.equ": [
+    "9acd263e1309f55d4c7b73a23ce411220312fea3a59bbe4d7ef04f37ed843a01",
+    "0136c3f7ba3ed4f8b615a32f5968d854f980db49b4a9aa59a04448ef05653e39"
+  ],
+  "equipment/character/common/belt/larmor/chn_400220282.equ": [
+    "7b204ed3c36a62d2246f75aaa6a7c773c5250b7acbd9cad8c9b2fcaecaf63d9e",
+    "9b0fd7e41bb8ba3361330da11ab83877313307d344534bb8e20f6f70dbcc176b"
+  ],
+  "equipment/character/common/belt/larmor/chn_400220297.equ": [
+    "69d4380111704adfdb066fce6ff848f268169de20b2c87c3d5ade75e8ea93177",
+    "c88d6fa7546da563560122bf44634eebb461aaffb96d50b02ea17db9eebd0dd3"
+  ],
+  "equipment/character/common/belt/leather/chn_400210236.equ": [
+    "f3e7badf4c89733b0b06e86a72058d2506600f8354d653de6a9f5ee0298feb2f",
+    "920ff597d29a28e32adebf2fca1b6bd225640204b5634201f3e495d80f3acb88"
+  ],
+  "equipment/character/common/belt/leather/chn_400210237.equ": [
+    "f01e45274e6070468197800526b956a66e7df27698ba1f7f13e559f94658011f",
+    "b727cbcb7f96eb6ace629b099bec21fb04195186f2e9a9ce5c4df3263c2f5121"
+  ],
+  "equipment/character/common/belt/leather/chn_400210238.equ": [
+    "3118f3371c67213e37aa753f87c2e425f06b3b6d8f49eefe9989e178530460b0",
+    "9f411361ff403c4eb2cf7de6eafbb70c92ab38ebbda92ec99687ec94330bbbe6"
+  ],
+  "equipment/character/common/belt/leather/chn_400210239.equ": [
+    "9e29b527dde36cb3f063c793edd5cce497188f09b201f55d95d7f6f03b890528",
+    "2dc2fc3b31fb82b51878bbe6f6d7943abedbe6765fffa149f9b6ae3dd8eb37c3"
+  ],
+  "equipment/character/common/belt/leather/chn_400210240.equ": [
+    "f5cfbb9d01c755b8a7e397e87c361da844ebb20c370dbbcf4d0c594c25bf91c8",
+    "06f8a78475390e4fe9b6db8cc5d02fd4dfe7a7eac6ddd3425d27087db1da0132"
+  ],
+  "equipment/character/common/belt/leather/chn_400210241.equ": [
+    "70d30155ac51f6e68772865958381a94d96a10503ac4153717bd1d21b437e451",
+    "94e5bc4366a3bb7d0fd2bfb582a17c0b333f8e0ed8639a1e8a01bee912131333"
+  ],
+  "equipment/character/common/belt/leather/chn_400210242.equ": [
+    "83a4513493e38ec4f8705ab0972d3d254f7f8fc2e1271ce19daa36b56b02d5f7",
+    "4141f3a7aaeabce67ff228cb88cf82e9473b3cfbfef448226387a9943a0d5047"
+  ],
+  "equipment/character/common/belt/leather/chn_400210243.equ": [
+    "c3783b0586c2c33c65630ad9af3561a1263ebb3ea784a42179beeab1a792920d",
+    "ed0fedea75ee3ee28dcc9663a347ed9564fbe428b665ab92b6c6851e9bb24e1e"
+  ],
+  "equipment/character/common/jacket/larmor/chn_400070204.equ": [
+    "f4c34daaf0c513f8d3ab8e6523161919f4c3b2547779e93e2188e67cfa294b43",
+    "74545a2a4ed3cf821330a032046aec3d48d1ed5c7ee3dc07dcd48f9e8de79d31"
+  ],
+  "equipment/character/common/jacket/larmor/chn_400070223.equ": [
+    "f4918117a202e6debab57662f8b56a688d741cf7f5e557ead8417a88edbe32a6",
+    "be84459d80b1edac81d8cae7fb03b92c74b47c1604042781ee478226c50ef97c"
+  ],
+  "equipment/character/common/jacket/larmor/chn_400070242.equ": [
+    "e56e77e822e31a4e09a9600df96cbc43904f516c74feecf45c1a842beb4ac812",
+    "5f455857e275ffb9a6705ca9a2b16536293ca689ea6a96b54dd271a2b1d2d00b"
+  ],
+  "equipment/character/common/jacket/larmor/chn_400070261.equ": [
+    "73ec38d5a69d91e718e0eb88b31eb81a81c06f11a0129d9b290754c75624e6b1",
+    "f74cbc8eaa15d2ada1b5739671bd876aab94474d24a1d6a109c15449e2c488ac"
+  ],
+  "equipment/character/common/jacket/larmor/chn_400070280.equ": [
+    "0b96ee8c21a3a206aea74bb61e1279bf7aa406399ee0c1c19a62e4ac7b426be6",
+    "fb4b8f72b2c3e37f16e2eacc5561a89760f78c7c959292aff7a46ffef7311e77"
+  ],
+  "equipment/character/common/jacket/larmor/chn_400070299.equ": [
+    "9336e758717a5f1cf303f2a05f9966b7d45962a73349cef9ab59ba24caddbe9a",
+    "55f70523bcec0a57ec491f408dee7b74ac31474e27d9400573242d5c585582ed"
+  ],
+  "equipment/character/common/jacket/larmor/chn_400070318.equ": [
+    "ef8e4408229a557dc75a5a67f2c1f56b3fe5686d0e78a271733437f73dcc707b",
+    "eb7d21b1655ae07994ca405255c5bb2a0526fa1ce627bbf43fb2e3b3147404fd"
+  ],
+  "equipment/character/common/jacket/larmor/chn_400070337.equ": [
+    "b1e41d1a1f58047dd06fb2f57e7c9f70080ca9d61593525ef270cc82c1744842",
+    "cec6e68627db8e232de6cfa00d18c6560c5a3e5a283dfcacfcfb88179b4e52b1"
+  ],
+  "equipment/character/common/jacket/leather/chn_400060257.equ": [
+    "c4f5588a56cfd9a2d7f5527c48fee82d0cd357e7b64f94440683b87be72af382",
+    "da619cd0e89d9fbd056198a46b6640111da5c207f2d85161de50f9e0f1ac4621"
+  ],
+  "equipment/character/common/jacket/leather/chn_400060258.equ": [
+    "39bb0c3d8602aa3a3ed4fe0c62fae637ca36c73b0efaf6d2167fb848a3873f29",
+    "e3a7757ea20dfd578a2ba1e8ebcb94cc5912881f54a9bfbd4dff55dfe433b9c6"
+  ],
+  "equipment/character/common/jacket/leather/chn_400060259.equ": [
+    "fec0ae812bc7fa8324327a95ec1284212bacd8e8e0188375dcec67fd70a77c96",
+    "3722d9fa3c2aeabce934d08d5539d6616e93869889ebc7e2053332fef01b9581"
+  ],
+  "equipment/character/common/jacket/leather/chn_400060260.equ": [
+    "3f4d0677a3dc9e24d409541dea8a97fcd0d701dd267f3cc4f1dfbcb7fde0d8b7",
+    "def0c60cabd812063ad41d852d59d01006844fada968e00756eaf3fa35cc0b6e"
+  ],
+  "equipment/character/common/jacket/leather/chn_400060261.equ": [
+    "0ec57f99df7da6a23ad418755dd58b35598e46cbbcb2e93b9d414152d1c4e7b4",
+    "3e4600d6f8d0ba986c9f474edd12dd75c971c9ee7d09d952f727174f907e0a45"
+  ],
+  "equipment/character/common/jacket/leather/chn_400060262.equ": [
+    "b518c102267e156d7e8231a1ab60ae5726d0f0fe329e6efe176be7bfaa4fe2d4",
+    "5a8345626b55563c9eaa86904729165dc21bfd2834d3ddd0385d7d346f541f32"
+  ],
+  "equipment/character/common/jacket/leather/chn_400060263.equ": [
+    "c47c89724a43bf4fdedde87546506f97ff921f6335379c63788097dd79bd70cc",
+    "16a9580c321ef07a65b438610d11b0c77ea61ea838cedbe08295899a10d2e5f1"
+  ],
+  "equipment/character/common/jacket/leather/chn_400060264.equ": [
+    "fcda2477db7f38fa549743b602cb7499a125aaabcd980317f11e0326634fb844",
+    "1ede31692d6807661950c6562d5d649c3c07861c3e8a8ca528b19b5ce5cd145d"
+  ],
+  "equipment/character/common/pants/larmor/chn_400120197.equ": [
+    "f91c04f0398f1512290888527af5172ce0553c4c7f19ace23e1a42d8fb4a7b11",
+    "93b375af36efb4c31fae6b22c623eabe9c6ca21302ba7fc6daaf94b95f03dec0"
+  ],
+  "equipment/character/common/pants/larmor/chn_400120216.equ": [
+    "20202d49fc298b53d415f2bc19c2f0dac60a6fac334fa55097cd4cb5a7b6866a",
+    "d74b10f82ec8a7fed6b4771136bdf32be6c8a8eefad8c40803b7f1a6fe92b2d4"
+  ],
+  "equipment/character/common/pants/larmor/chn_400120235.equ": [
+    "99bbf0d1a85ada0e0bf42d7c139c3f7f3d00d08622e68728c0ef289f011bdaf9",
+    "7a332410dedb63f92844f836524c57ac9c1a3a02a6edaa1b708331ec769caedb"
+  ],
+  "equipment/character/common/pants/larmor/chn_400120254.equ": [
+    "3d7f514fcba80b4958bd75190d368bd78ea5ebec4b177d2fc0f68b9d9cccd27e",
+    "1e59c0049c9b93a48a19741f11e406838f7f248885bb60f6f608ea4a405445ef"
+  ],
+  "equipment/character/common/pants/larmor/chn_400120273.equ": [
+    "b0d16ef16b7dfe86fd0a2d1e3282933768df61e34685e91f284302664acd3980",
+    "738ec5edd1324d9685faa8cbe0611433c8a3d4cb1ee1e24914338dfa3c627720"
+  ],
+  "equipment/character/common/pants/larmor/chn_400120292.equ": [
+    "dc5610dd83965c6cf0228faaa38efe4d00444563d6c4295fcfa14c528607be1d",
+    "049685daf210acb0cdf31c5abf00cd81f8396d271fb858d3f2b199e733fc0737"
+  ],
+  "equipment/character/common/pants/larmor/chn_400120311.equ": [
+    "08e275dd04d3503e10dfb76d7e3ae0494f412eba2656ba744b94de3315d2d49c",
+    "75b9d2ac029454463813c8dc223ac168bff22fc08c569fc062e26d21752ad266"
+  ],
+  "equipment/character/common/pants/larmor/chn_400120330.equ": [
+    "d50e96b03320ba056f209a5970fd72c21a737df504c6d6749d0af01f88acfcbf",
+    "8d89fdf5971c08bffdf69b62aecb11530733cf161a0e401102d6bd3287ca59ac"
+  ],
+  "equipment/character/common/pants/leather/chn_400110252.equ": [
+    "d81f163910328682cfc8ccef806c9b82e342c8ed9003887fe602759eebec0d7e",
+    "7d25c4479644011b766dbb21a47409e8eb6a41833918c13b73f21da8ff6c6b2d"
+  ],
+  "equipment/character/common/pants/leather/chn_400110253.equ": [
+    "fe5e919d07050be3237ce9a73c9b7d23783ba8a4a53a49197da61a2dc9e29ab0",
+    "ea4e474e20ba38f735a803f86232bc9fb4b56d7f14d9e9833fe26a30d37feb53"
+  ],
+  "equipment/character/common/pants/leather/chn_400110254.equ": [
+    "7993bcae4ec7e0bedf8a8b2627400159b18ca74778afa1055c62e802b72d8f6f",
+    "6e6f244ef3638f32068a91a0710756af2b01b42b4350567801737e2b85212359"
+  ],
+  "equipment/character/common/pants/leather/chn_400110255.equ": [
+    "fc874272a7590c79c5eda4f215f5e4169ae82c41ee39086e7d16909ea0c24df7",
+    "23b641ec2f28e287b3519ea78587fb32aff49cf3d9b3c3e9015c5c741c0ac065"
+  ],
+  "equipment/character/common/pants/leather/chn_400110256.equ": [
+    "dc504abeb48410ce0c0ca89a4a4dc1e92a26f80faf997c3caed121c71ddc92d1",
+    "185d14f7fabf828c2e96dba59bbbf58b649d75699626da4f2f0a08d0582f93ee"
+  ],
+  "equipment/character/common/pants/leather/chn_400110257.equ": [
+    "9be97770025db09a78c107ca8fbe0d749976b010811d3214a051b3190e177e72",
+    "e1fe189cf192216b3b452ee3f789b85612ef168c4f93f41bfc72f18edc712600"
+  ],
+  "equipment/character/common/pants/leather/chn_400110258.equ": [
+    "8c0653dda5c4dd54378dd27bf4034a531f1506f5bf8b28a082316084921d81a1",
+    "d8024b448e4b22c162357d450b041620db08e0a4d0e8de866c494aeeb00b0661"
+  ],
+  "equipment/character/common/pants/leather/chn_400110259.equ": [
+    "62508bc827c65094980b7321014b1d555df6183e4303c9e8fa61df092d9dc7a9",
+    "54d50609a656e8792e3bef456d5748544d1b31c6b20c9ce2cd6955d82338adf4"
+  ],
+  "equipment/character/common/shoes/larmor/chn_400270200.equ": [
+    "a133d2b3807ec7b4bcb3f5da12097c9ca2e6a84d117d3bdf8f2bdceafae411de",
+    "ccb015954441762870bed3556d36b61ec947b318a268b1a829d28b29eee85f55"
+  ],
+  "equipment/character/common/shoes/larmor/chn_400270219.equ": [
+    "967e3760697472b07e8711141f9d8ba9faf37ec8b3e6bc99a4d4e2d8cba9920c",
+    "6f200ce0b30c9fd4036e45ce20af01106ebd471eb0a38b48a347d3975e40e930"
+  ],
+  "equipment/character/common/shoes/larmor/chn_400270238.equ": [
+    "18721304e6825736bdedd9b31913b5b41bbae5361f3b5127ba39d3421008dfcd",
+    "660dd3c382278dc8d78bf3e009862a07202b4ddb77fe6b1d50223c201362fc73"
+  ],
+  "equipment/character/common/shoes/larmor/chn_400270257.equ": [
+    "d2357ce0e4982edb8fc1e05bd4788aeaa3dbdf400f28c092057750fdbcbf1b94",
+    "ba80d13389efa602882c79055744aed1971f1a3a2b426f5f6fa1b42b63f2d0af"
+  ],
+  "equipment/character/common/shoes/larmor/chn_400270276.equ": [
+    "878bf23b7393d0e540bda2ca3eb9a9b48a2e8a38a6a9905445f2cac22d81cc45",
+    "03afc066a9ff25ce4a7fb52331b2a568e2803e99bb7a02f76b27eedd9c15b449"
+  ],
+  "equipment/character/common/shoes/larmor/chn_400270295.equ": [
+    "aabe1fcb323eea3d6f6c413e30ddd091d827b5dbc9a661d6c863d659a4053d74",
+    "7098811b6bd3b629630e6df3eedea862ba166d68aab3663e6e368183b33fa99a"
+  ],
+  "equipment/character/common/shoes/larmor/chn_400270314.equ": [
+    "5bf0999242a76ecbe1eede69a58283f68a807d92f2ab19a74afde91f9a89b905",
+    "59f3a339418e0cbab876796eeeb0b655f178996d68a36925633eaa343a42b8c6"
+  ],
+  "equipment/character/common/shoes/larmor/chn_400270333.equ": [
+    "371db39c738bd6a1962bf37140d62872ae32ce090ed886fe4b4638f6561a324b",
+    "13a41ea5b6a35a771b8ceb67abba0498854ff25f335658463d2679259e8beadd"
+  ],
+  "equipment/character/common/shoes/leather/chn_400260258.equ": [
+    "d7d38d21c811025d9a7f0edd0291dbbb9351cc7f32fa3a061106687019b0d9bb",
+    "241d6da201a0e36e55a613b6707aa540933b2ab6e12ad2e4ec3ab7adaab965ea"
+  ],
+  "equipment/character/common/shoes/leather/chn_400260259.equ": [
+    "08d54de9d77ad1f64f4e01524679f082637e4c8637d5caa3d78a453757e58d92",
+    "3583faa01f7b08fddf4b1db2b8dee5dfb82a23d6f87dfd696a4a8a0a80e3776e"
+  ],
+  "equipment/character/common/shoes/leather/chn_400260260.equ": [
+    "fbd5f7e8ac27f135dd58b28afd6615f65a9632fe35cf46f23935ad089863964a",
+    "7cccafd4720f7ff2571212ba112e7e908b72be144f15214a9c89f832d433592e"
+  ],
+  "equipment/character/common/shoes/leather/chn_400260261.equ": [
+    "a3c3dd7fd25ee0db247078cf019bfacd843c3edf3bbf6f250c1f3c0f022d2876",
+    "2b8501190442258bc9f810504d85a84d0bed6beb1ffde57f5757a9f1bcedec26"
+  ],
+  "equipment/character/common/shoes/leather/chn_400260262.equ": [
+    "7a0be1445e52398752e7be889bc48834e3ac651b9f5f446dfd4042c9d54e039f",
+    "445244f1b755d0fea908f68dae7cec5a725be693ed3fccc193044c4b585c2d33"
+  ],
+  "equipment/character/common/shoes/leather/chn_400260263.equ": [
+    "e0fc6e0b2f46cdb68f46f926b557f1430726f3bd1982e5cebde7ec97ca401063",
+    "7ec68dd1f882557d2117e507f2ec4b36486cc3c5d2e9af1705cacd24a3a45a91"
+  ],
+  "equipment/character/common/shoes/leather/chn_400260264.equ": [
+    "cc26ccbd96c707da40de82d76124e8fab5301623932e2d335255f9ba3259ec54",
+    "19792d310c54a6fdc3030fd46608cc6e94ad989f06fff0d91c8b032bc2c16f59"
+  ],
+  "equipment/character/common/shoes/leather/chn_400260265.equ": [
+    "ad1059d1be13db223f95aec37e429332b6cebb334a1bb93877d6dbfcd67ec490",
+    "9cdb8c140a225fa844659140007be1b4ea2e9c01c491f4463fa2ef320afd6061"
+  ],
+  "equipment/character/common/shoulder/larmor/chn_400170192.equ": [
+    "1b42e5b49dd268eaf2c14c6a24a16a80d5dd27c61b76dc2e207a8d7f6d4d511e",
+    "cf868cfcc4e44c56ab8f45bab9be99b0f9526d03ea3b7ccfc2dbed8233ee364a"
+  ],
+  "equipment/character/common/shoulder/larmor/chn_400170207.equ": [
+    "f9d839d5b3d9438b0659f1d6ab24025ed943dda30c8d68a252e36baed7a489f0",
+    "be23af1d3e0df603c475b85e73a216ee91e0ac7b81b9e0d7633d9b4f923c493e"
+  ],
+  "equipment/character/common/shoulder/larmor/chn_400170222.equ": [
+    "1bbab68fc94e6b60479687e284db1de110c2114e32c1c6b0deecccdcf7dda4bb",
+    "54fac2b18f0135bf75ec1976f9d4a81fc283eacdc2884b204be2065eab211ba3"
+  ],
+  "equipment/character/common/shoulder/larmor/chn_400170237.equ": [
+    "0b2c651d76d4f2313857b92ed2e41d7b2e98d9bffb5dedc9788f66ce12066894",
+    "11c666dbe7f5b533049ae940399d1273eeafc6f3cefd341d072c2a50c43454b0"
+  ],
+  "equipment/character/common/shoulder/larmor/chn_400170252.equ": [
+    "e43d68521468cae30832e44901a8d906ff63f1d73bb39c2cc8ecb74e9080520d",
+    "c8f4b42b3fdd57c06a847b1976ae19d192eb8b5fc4955cd69f95f8f2b3a9d143"
+  ],
+  "equipment/character/common/shoulder/larmor/chn_400170267.equ": [
+    "0ebf3fb565cdcf957ef6124c49915eb34d8f9da90ead9511157ec948bb9edf13",
+    "69de662ebc2520af43a95584a887c8077002c0aacc2fb92067ed1a7a08165186"
+  ],
+  "equipment/character/common/shoulder/larmor/chn_400170282.equ": [
+    "7835f3924e9535256c8ec3a5fde669e6bfcf257bf6e1438455ed4bdc4ff59838",
+    "7824114fd8268374d7ca40b8e86cf88624ef43ed993e04ac897132c0b6db7706"
+  ],
+  "equipment/character/common/shoulder/larmor/chn_400170297.equ": [
+    "e7dd40699c9882bdec7baf204087350cced2b92e3c8d570f60ab4845775f490b",
+    "818dc64a5a18794761a280386f0418bb013977c46f2b1e2ccd7e38fb3202fb46"
+  ],
+  "equipment/character/common/shoulder/leather/chn_400160235.equ": [
+    "09271bab58b033d72064032f60a423f9a88fe1759d92f5bb2da1890323dd645e",
+    "103ebdca7e097924c41054ef320dd24c574f2680edfc116933fef6197cd568a7"
+  ],
+  "equipment/character/common/shoulder/leather/chn_400160236.equ": [
+    "df8fbf7de0a2426bc89dceaecba5bb6cdf672b0c5f2f59848f89a9aa550f03a6",
+    "7d61d5c261a77a793491c87562c7d2f2a3c3c45b39d83750dc82ab0af706c5bb"
+  ],
+  "equipment/character/common/shoulder/leather/chn_400160237.equ": [
+    "4dacd43d904486a729655ab5a67e8eaead633f1e0ebd0435c79733ab3ec9bb47",
+    "e194ec7e2681d16abb337659fafab637710c0bc2aa12b5ec914dd74a5683872b"
+  ],
+  "equipment/character/common/shoulder/leather/chn_400160238.equ": [
+    "1d98790e3b8ea8925a3a4f49ed1d025097a470511a9103a8aa5312f1a68ba094",
+    "a51fb2f3aaec3eee799398f1f52bac78f6bb4f3bb328ec0bb10e7e7c395b35bb"
+  ],
+  "equipment/character/common/shoulder/leather/chn_400160239.equ": [
+    "ebbe97df155ec8a86865b7c4b9eadf4191a235f0a918726a89face8ae1a44a41",
+    "8154cdb73cdc0c5c305ab722b5828372fff42a0cb6e9cc9416978ea22ac5a8aa"
+  ],
+  "equipment/character/common/shoulder/leather/chn_400160240.equ": [
+    "bc08d28daa16f2eec735f5f72f89182c01db3d71e836fbb04e47efab437ea065",
+    "8ab778dc12723b55215aba237051ffe6a2882585194e2ef4484f9d202396160d"
+  ],
+  "equipment/character/common/shoulder/leather/chn_400160241.equ": [
+    "530bcf471dfd582e85703878e46cdccc41f095b5a4baa9f689d9b7f661d5762b",
+    "7d16c56847a32c701e22bd60ba1851029e6c2b6531b181a05620aa78e507741b"
+  ],
+  "equipment/character/common/shoulder/leather/chn_400160242.equ": [
+    "2bc4b244c193713715def474058cc1de5cf3cf82f02fbd9e9b2f8d3f4463232e",
+    "f39a5852bda9de9a0b1fa9a51edfb4ef41c53f92573d19c4c7eafffbcca4fd1c"
+  ],
+  "etc/equipmentpartset.etc": [
+    "a150653bd0f75f3eb7cfbbcf3fc838f32686426e5b918eea7eac62a34f68b05c",
+    "7c456517223b10a3a2568c7a3f8cd150b6f768df043cc3b0a82692b7a3d68f4f"
+  ],
+  "event/songofbladespeceventscript.evt": [
+    "5799f82945f5075a979236f8d1eaea6eac77efdfb6a7aae53dd6370025ea0ee1",
+    "cf29ab7778ab1ae7b6d5b9af74673b923e13d6e6914e7b26341dd3b8b75b863d"
+  ]
+}

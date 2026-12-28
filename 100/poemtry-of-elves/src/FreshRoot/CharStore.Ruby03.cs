@@ -126,7 +126,7 @@ public sealed partial class CharStore
 
     // Caller holds _gate. The persisted order is the order of earning, even
     // when two characters earned the same grade on the same floor.
-    private RubyChest03? RubyChestFor03(string account,string week,out string raw,out AdventureLedger ledger)
+    private RubyChest03? RubyChestFor03(string account,string week,out string? raw,out AdventureLedger ledger)
     {
         raw=AdventureRead(account);
         ledger=Ledger(raw);
@@ -135,7 +135,7 @@ public sealed partial class CharStore
         return prior.Week==week ? prior : null;
     }
 
-    private CharRow? SaveRubyChest03(CharRow row,string raw,AdventureLedger ledger,CharRow updated,RubyChest03 chest)
+    private CharRow? SaveRubyChest03(CharRow row,string? raw,AdventureLedger ledger,CharRow updated,RubyChest03 chest)
     {
         if(chest.Week!=DungeonCountsWeek(DateTimeOffset.UtcNow)) return null;
         ledger.Ruby=chest;

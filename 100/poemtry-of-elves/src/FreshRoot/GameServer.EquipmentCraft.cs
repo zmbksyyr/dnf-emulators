@@ -22,7 +22,7 @@ public sealed partial class GameServer {
   foreach(int slot in old.Select(i=>i.Slot).Union(next.Select(i=>i.Slot)).OrderBy(i=>i)){
    var a=old.SingleOrDefault(i=>i.Slot==slot);var b=next.SingleOrDefault(i=>i.Slot==slot);
    bool craft=previous.GetValueOrDefault(slot)!=current.GetValueOrDefault(slot);
-   if(a==b&&!craft)continue;
+   if(a==b&&!craft || b.ItemId is Stella21.Note or Stella21.Gold || b.ItemId==0 && a.ItemId is Stella21.Note or Stella21.Gold)continue;
    await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,b.ItemId>0?b.ItemId:uint.MaxValue,b.Count,CharStore.GetUnsealed(s.Selected),CharStore.GetDurability(s.Selected),CharStore.GetItemEnchant(s.Selected)),"craft-item14-delta");
   }
  }

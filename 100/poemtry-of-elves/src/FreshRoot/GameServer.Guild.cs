@@ -452,6 +452,26 @@ public static class GuildClientPackets
         return w.ToArray();
     }
 
+    // ACK262 follows the native fixed-width cargo history record.
+    public static byte[] CargoHistory(Guild g)
+    {
+        var rows = (g.CargoHistory ?? new()).Where(row => row != null).Take(50).ToArray();
+        var w = new List<byte>(5 + 57 * rows.Length) { 1 };
+        Wire.PutU32(w, (uint)rows.Length);
+        foreach(var row in rows)
+        {
+            Wire.PutU32(w, (uint)Math.Clamp(row.Timestamp, 0, uint.MaxValue));
+            w.Add(row.Kind);
+            var name = new byte[30];
+            Gbk.GetEncoder().Convert(row.Name.AsSpan(), name.AsSpan(0, 29), true, out _, out _, out _);
+            w.AddRange(name);
+            Wire.PutU32(w, row.Item);
+            Wire.PutU32(w, row.Count);
+            w.AddRange(row.Options is { Length: 14 } options ? options : new byte[14]);
+        }
+        return w.ToArray();
+    }
+
     // ACK261 带前导成功字节；N237 不带。
     public static byte[] CargoSnapshot(Guild g, bool accepted)
     {
@@ -473,7 +493,10 @@ public static class GuildClientPackets
                 }
                 catch { }
             }
-            var row156 = Packets.UpdateItem14(kv.Key, item.ItemId, item.Count, null, dur, craft);
+            Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? seals = null;
+            if (item.Seal is { Count: > 0 } seal)
+                seals = new() { [kv.Key] = (seal.Count, seal.Ids, seal.W1, seal.W2) };
+            var row156 = Packets.UpdateItem14(kv.Key, item.ItemId, item.Count, seals, dur, craft);
             w.AddRange(row156.AsSpan(3));
         }
         return w.ToArray();
@@ -1281,6 +1304,18 @@ public sealed partial class GameServer
                     _log.Write($"DIAG guild-recruitment id={s.Selected.Id} guild={r.Guild.Id} mode={r.Guild.RecruitmentMode} tags={r.Guild.Tags}");
                     break;
                 }
+                case 262:
+                {
+                    byte[] result;
+                    try
+                    {
+                        result = body.Length == 0 ? GuildClientPackets.CargoHistory(_store.ReadGuildCargo(s.Selected).Guild)
+                            : GuildClientPackets.Rejected(0);
+                    }
+                    catch (GuildOpException) { result = GuildClientPackets.Rejected(0); }
+                    await SendAsync(stream, s, 1, 262, result, "guild-cargo-history262");
+                    break;
+                }
                 case 261:
                 {
                     if (body.Length != 0) { await SendAsync(stream, s, 1, 261, GuildClientPackets.Rejected(0), "guild-cargo-bad261"); break; }
@@ -1456,14 +1491,38 @@ public sealed partial class GameServer
     // C17 聊天：kind 3/6 的 /公会捐献、/公会扩容命令，以及 kind 6 公会聊天（ACK17 + N65 广播）。
     private async Task HandleGuildChatAsync(Stream stream, GameSession s, byte[] body)
     {
-        if (s.Selected == null || s.Account == null) return;
-        if (body.Length < 11) return;
-        byte kind = body[0];
-        if (kind is not (3 or 6)) return;
-        uint textLen = BitConverter.ToUInt32(body, 7);
-        if (textLen >= 4096 || 11 + textLen > body.Length) return;
+        if (!CurrentPlayer(s) || body.Length<11)
+        {
+            await RejectChatAsync(stream,s,1);
+            return;
+        }
+        byte kind=body[0];
+        uint textLen=BitConverter.ToUInt32(body,7);
+        if(textLen is 0 or >1020 || 11+textLen>body.Length ||
+           (kind is not (1 or 38 or 43) && 11+textLen!=body.Length))
+        {
+            await RejectChatAsync(stream,s,1);
+            return;
+        }
         string text;
-        try { text = GuildChatEncoding.GetString(body, 11, (int)textLen); } catch { return; }
+        try { text=GuildChatEncoding.GetString(body,11,(int)textLen); }
+        catch(DecoderFallbackException){await RejectChatAsync(stream,s,1);return;}
+        var command=text.Trim();
+        if(command.Length==0 || text.Length>255 || text.Any(char.IsControl))
+        {
+            await RejectChatAsync(stream,s,1);
+            return;
+        }
+        if (command.StartsWith("/cdk",StringComparison.OrdinalIgnoreCase))
+        {
+            await HandleCodeChatAsync(stream,s,command.Length>4 && char.IsWhiteSpace(command[4])?command[5..].Trim():"",kind==3);
+            return;
+        }
+        if (kind is not (3 or 6))
+        {
+            await RouteTextChatAsync(stream,s,body,kind,text,11+(int)textLen);
+            return;
+        }
         if (kind == 3 && text.Trim() is "/刃影房间" or "/普通房间")
         {
             await BladeRoomCommandAsync(stream,s,text.Trim()=="/刃影房间");
@@ -1524,9 +1583,9 @@ public sealed partial class GameServer
                 await SendAsync(stream, s, 0, 488, CrystalNotice488($"公会会员容量扩容成功。当前会员容量：{er.Guild.MemberCapacity}人，公会点余额：{er.Guild.GuildPoints}。"), "guild-chat-expand488");
                 return;
             }
+            if (!donate && !expand) await RouteTextChatAsync(stream,s,body,kind,text,11+(int)textLen);
             return;
         }
-        if (kind != 6 || text.Length == 0 || text.Length >= 256 || text.Any(char.IsControl)) return;
         var guild = _store.GuildMembership(s.Selected.Id);
         if (guild == null)
         {
@@ -1534,10 +1593,13 @@ public sealed partial class GameServer
             await SendAsync(stream, s, 0, 488, CrystalNotice488("当前角色尚未加入公会，无法发送公会聊天。"), "guild-chat-noguild488");
             return;
         }
+        byte[] packet;
+        try { packet=GuildClientPackets.GuildChat65(s.Selected.Name,text); }
+        catch(GuildOpException){ await RejectChatAsync(stream,s,1);return; }
         await SendAsync(stream, s, 1, 17, GuildClientPackets.Accepted(), "guild-chat17");
-        var packet = GuildClientPackets.GuildChat65(s.Selected.Name, text);
         foreach (var online in OnlineGuildSessions(guild))
-            await SendToSessionAsync(online, 0, 65, packet, "guild-chat65");
+            if(CurrentPlayer(online) && !BlockedPair(s,online))
+                await SendToSessionAsync(online, 0, 65, packet, "guild-chat65");
     }
 
     private static readonly Encoding GuildChatEncoding = CreateGuildChatEncoding();

@@ -18,9 +18,11 @@ public sealed partial class CharStore
             (tickets != null && tickets.Length != rows.Length)) return null;
 
         var plans = new string[rows.Length];
+        var instance=Guid.NewGuid();
         for (int i = 0; i < rows.Length; i++)
         {
             var row = rows[i];
+            if(ReadRaidDebit(row) is {} pending && pending.Process!=RaidProcess && pending.ExpiresAt>now.ToUnixTimeSeconds())return null;
             long order = tickets?[i] ?? 0;
             (string state, long ticket, int cost) = kind switch
             {
@@ -36,6 +38,8 @@ public sealed partial class CharStore
             };
             if (state == null || ticket == 0) return null;
             plans[i] = PlanSpendItem(row with { StateJson = state }, ticket, cost);
+            if(plans[i]==null)return null;
+            plans[i]=RegisterRaidDebit(row,plans[i],kind,ticket,cost,instance,now);
         }
         return CommitSpecialParty(rows, plans);
     }

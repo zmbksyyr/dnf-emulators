@@ -6,7 +6,11 @@ using System.Text.Json.Nodes;
 using System.Security.Cryptography;
 namespace FreshRoot;
 public sealed partial class CharStore {
- public sealed record TalismanItem(int Slot,uint Item,byte[] Sockets);
+ public sealed record TalismanItem(int Slot,uint Item,byte[] Sockets)
+ {
+   [System.Text.Json.Serialization.JsonExtensionData]
+   public System.Collections.Generic.Dictionary<string,System.Text.Json.JsonElement> Extra {get;init;}
+ }
  private sealed record BoxReward(uint Id,string[] Jobs,int[] Grows,int Level){ public int Rarity {get;init;} }
  private static Lazy<BoxReward[]> TalismanBoxPool=new(LoadTalismanPool, true);
  private static Lazy<BoxReward[]> SaintTalismanBoxPool=new(LoadSaintTalismanPool, true);

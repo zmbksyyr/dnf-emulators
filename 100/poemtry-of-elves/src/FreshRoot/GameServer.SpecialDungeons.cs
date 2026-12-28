@@ -103,7 +103,15 @@ public sealed partial class GameServer {
    }finally{_partyGate.Release();}
   }
   if(_specialDispatch.Value==s||s.SpecialRunPartyId==0||s.SpecialRunPartyId!=s.PartyId||op is not (16 or 45 or 39))return false;
-  await _partyGate.WaitAsync();try{var party=SpecialMembers(s);if(party.Length==1&&s.SpecialRunMembers==1)return false;if(party.Length!=s.SpecialRunMembers||party.Length<2){if(op!=39)await SendAsync(stream,s,1,op,Packets.Fail(20),"special-party-member-missing");return true;}
+  await _partyGate.WaitAsync();try{var party=SpecialMembers(s);
+   // The special layout also serves standalone traversal. Only a linked raid
+   // has C1900 participants and owns the personal gates.
+   if(s.SpecialRunKind==8 && s.Ozma is { Link.Seats.Count: > 0 } && op==45 && (party.Any(InOzmaPersonalRoom) ||
+      (body.Length>=2 && IsOzmaPersonalMap(Packets.RoomAt(s.DungeonId,body[0],body[1]).MapId)))){
+    await SendAsync(stream,s,1,45,Packets.Fail(20),"ozma-personal-room-locked");return true;
+   }
+   if(s.SpecialRunKind==8 && op==39 && InOzmaPersonalRoom(s))return true;
+   if(party.Length==1&&s.SpecialRunMembers==1)return false;if(party.Length!=s.SpecialRunMembers||party.Length<2){if(op!=39)await SendAsync(stream,s,1,op,Packets.Fail(20),"special-party-member-missing");return true;}
    if(IsIndependentThrone(s)&&op is 45 or 39){await RouteThroneCommandAsync(s,party,remote,op,body);return true;}
    bool valid=party.All(p=>p.SpecialRunPartyId==s.PartyId&&p.SpecialRunKind==s.SpecialRunKind);
    if(op==16){
@@ -129,7 +137,11 @@ public sealed partial class GameServer {
    if(op==45&&!valid&&body.Length>=2&&party.Length>0&&party[0]!=s&&party[0].Phase=="Dungeon"&&party[0].DungeonId==s.DungeonId){var followTarget=Packets.RoomAt(s.DungeonId,body[0],body[1]);if(followTarget.Index>=0&&followTarget.MapId!=s.MapId&&followTarget.MapId==party[0].MapId){_log.Write($"DIAG special-party-follow45 char={s.Selected?.Id} from={s.MapId} target={followTarget.MapId} leader={party[0].Selected?.Id}");await SpecialDispatchAsync(s,remote,op,body);return true;}}
    if(!valid){if(op==45&&s.Oculus!=null&&body.Length>=2){var target=Packets.RoomAt(s.DungeonId,body[0],body[1]);s.Oculus.Cells.TryGetValue(s.MapId,out var cell);_log.Write($"DIAG oculus-move-denied char={s.Selected?.Id} source={s.MapId} target={target.MapId} grid={body[0]},{body[1]} kind={cell?.Kind} roomCleared={RoomClearedFor(s)} soryunCleared={s.Oculus.Cells.Values.Any(c=>c.Kind==4&&c.Cleared)} partyMaps={string.Join(",",party.Select(p=>p.MapId))}");}if(op!=39)await SendAsync(stream,s,1,op,Packets.Fail(20),"special-party-transition-denied");return true;}
    if(op==16)foreach(var p in party)await SendAsync(p.Stream,p,0,27,new byte[47],"special-party-selector27");
-   foreach(var p in party)await SpecialDispatchAsync(p,remote,op,body);
+   foreach(var p in party){
+    if(op==39 && InOzmaPersonalRoom(p) && OzmaParentRoomClearing(p,body))
+     await ReturnOzmaPersonalLockedAsync(p,p.OzmaPersonal,DateTimeOffset.UtcNow,false);
+    await SpecialDispatchAsync(p,remote,op,body);
+   }
    return true;
   }finally{_partyGate.Release();}
  }
@@ -151,6 +163,7 @@ public sealed partial class GameServer {
     if(!await FinishEvildomRewardsAsync(party)){await SendAsync(stream,s,1,42,Packets.Fail(22),"special-return-reward-full42");return true;}
    }
    bool clearRun=clearedReturn&&((s.SpecialRunKind==5&&s.Evildom?.Completed==true)||(s.SpecialRunKind==8&&s.Ozma?.Finished==true)||(s.SpecialRunKind==9&&s.Prey?.Finished==true)||(s.SpecialRunKind==10&&s.Sirocco?.Finished==true)||(s.SpecialRunKind==12&&s.CosmoFiend?.Finished==true)||(s.SpecialRunKind==7&&s.Exile?.Phase==ExileRun.PhaseCompleted)||(s.SpecialRunKind==11&&s.BlackCrow!=null));
+   if(s.SpecialRunKind==8)foreach(var p in party)p.OzmaPersonal=null;
    bool resetSupport=s.Sirocco is {Phase:1,InBreak:false} pursuit &&
       (s.DungeonId==pursuit.FirstGate+7 || s.DungeonId==pursuit.FirstGate+14 || s.DungeonId==pursuit.FirstGate+15);
    if(!clearRun&&s.SpecialRunKind==11&&s.BlackCrow!=null&&s.MapId!=0){
@@ -178,13 +191,16 @@ public sealed partial class GameServer {
    var party=SpecialMembers(s);
    if(body.Length!=0||party.Length==0||(request==1735&&party[0]!=s)||party.Length!=s.SpecialRunMembers||party.Any(p=>p.SpecialRunPartyId!=s.PartyId||p.SettlementStarted)){await SendAsync(stream,s,1,request,Packets.Fail(20),"special-abandon-denied");return true;}
    CharRow[] rows;
-   if(s.SpecialRunKind is 8 or 9 or 10 or 12){rows=party.Select(p=>p.Selected).ToArray();_log.Write($"DIAG special-abandon-raid-no-refund kind={s.SpecialRunKind} party={s.PartyId} members={party.Length}");}
+   if(s.SpecialRunKind is 8 or 9 or 10 or 12){
+    if(!CloseRaidEntries(s,party,false)){await SendAsync(stream,s,1,request,Packets.Fail(20),"raid-abandon-save-failed");return true;}
+    rows=party.Select(p=>p.Selected).ToArray();_log.Write($"DIAG special-abandon-raid-no-refund kind={s.SpecialRunKind} party={s.PartyId} members={party.Length}");}
    else if(s.SpecialRunKind==7){rows=_store.RefundExileParty(party.Select(p=>p.Selected).ToArray(),DateTimeOffset.UtcNow);
    if(rows==null){await SendAsync(stream,s,1,request,Packets.Fail(20),"special-abandon-save-failed");return true;}}
    else if(s.SpecialRunKind==11){rows=_store.RefundBlackCrowParty(party.Select(p=>p.Selected).ToArray(),DateTimeOffset.UtcNow);
    if(rows==null){await SendAsync(stream,s,1,request,Packets.Fail(20),"special-abandon-save-failed");return true;}}
    else{rows=_store.RefundSpecialParty(party.Select(p=>p.Selected).ToArray(),s.SpecialRunKind,DateTimeOffset.UtcNow);
    if(rows==null){await SendAsync(stream,s,1,request,Packets.Fail(20),"special-abandon-save-failed");return true;}}
+   if(s.SpecialRunKind==8)foreach(var p in party)p.OzmaPersonal=null;
    if(request==1735)await SendAsync(stream,s,1,request,new byte[]{1},"special-abandon-ack1735");
    foreach(var p in party){
     if(p.SpecialRunKind==6){var reset=new byte[15];BitConverter.GetBytes(4u).CopyTo(reset,0);await SendAsync(p.Stream,p,0,1771,reset,"special-abandon-reset1771");}
@@ -248,8 +264,8 @@ public sealed partial class GameServer {
   // N2 supplies actor data; N3 commits its loaded state in the native actor
   // registry (3094FF0). The ordinary C37 path only commits the local player.
   // A late loader must also become ready in viewers already published earlier.
-  foreach(var viewer in party.Where(p=>p.SpecialPeerReadyMap==s.MapId)){
-   var ready=party.Where(p=>p.SpecialPeerReadyMap==s.MapId && p!=viewer).ToArray();
+  foreach(var viewer in party.Where(p=>p.SpecialPeerReadyMap==s.MapId&&!InOzmaPersonalRoom(p))){
+   var ready=party.Where(p=>p.SpecialPeerReadyMap==s.MapId && p!=viewer&&!InOzmaPersonalRoom(p)).ToArray();
    if(ready.Length==0)continue;
    // A fresh C37 publishes each new pair both ways. Do not replay old
    // pairs when a third member loads, or spawn any monsters a second time.

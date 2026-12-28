@@ -6,10 +6,10 @@ namespace FreshRoot;
 public sealed partial class CharStore
 {
     internal (CharRow? Row, List<int> Spring2022Milestones) CommitCart(CharRow row,List<(int Slot,long ItemId,long Count)> inv,
-        List<(int Slot,long ItemId,int Period,long PurchasedAt,long Count,int Ability)> avatars,int cost,List<GiftCatalog.Reward> premiums,int goldCost=0,bool kingPack=false,int mileage=0,bool weddingDiscount=false,uint[] packs=null,List<(int Slot,long Item,long Count)> bonuses=null)
+        List<(int Slot,long ItemId,int Period,long PurchasedAt,long Count,int Ability)> avatars,int cost,List<GiftCatalog.Reward> premiums,int goldCost=0,bool kingPack=false,int mileage=0,bool weddingDiscount=false,uint[] packs=null,List<(int Slot,long Item,long Count)> bonuses=null,bool privilege=false,long food=0,long relics=0,bool voucherOnly=false)
     {
         var springMilestones=new List<int>();
-        if(cost<0 || goldCost<0 || (cost==0 && goldCost==0) || GetGold(row)<goldCost)return (null,springMilestones);
+        if(cost<0 || goldCost<0 || (cost==0 && goldCost==0 && !voucherOnly) || GetGold(row)<goldCost)return (null,springMilestones);
         SeasonState season=null;
         if(packs is {Length:>0})
         {
@@ -26,9 +26,19 @@ public sealed partial class CharStore
                 if(bonus!=0 && !BladeSongGrant(inv,bonus,bonus==490709629?100:1,bonuses,GetExpansionExtraSlots(row)))return (null,springMilestones);
     }
 }
+        ExpeditionSnapshot? team=null;
+        if(privilege && (kingPack || premiums.Count!=0 || (team=NewPrivilege(row))==null))return (null,springMilestones);
+        if(relics<0 || food<0 || relics>0 && (bonuses==null ||
+            !BladeSongGrant(inv,490708135,relics,bonuses,GetExpansionExtraSlots(row))))return (null,springMilestones);
         var state=WithAvatarInventory(WithInventory(row.StateJson,inv),avatars);
+        if(food>0)
+        {
+            var pets=PetInventory.Read(row);
+            if(!AddPetFood(pets,food))return (null,springMilestones);
+            state=PetInventory.Write(state,pets);
+        }
         if(goldCost>0) state=WithGold(state,GetGold(row)-goldCost);
-        var saved=premiums.Count==0 && !kingPack ? SaveMileagePurchase(row,state,cost,mileage,weddingDiscount,season) : CommitPremiumGift(row,state,premiums,cost,kingPack);
+        var saved=premiums.Count==0 && !kingPack ? SaveMileagePurchase(row,state,cost,mileage,weddingDiscount,season,team) : CommitPremiumGift(row,state,premiums,cost,kingPack);
         return (saved,saved==null?new List<int>():springMilestones);
     }
 }

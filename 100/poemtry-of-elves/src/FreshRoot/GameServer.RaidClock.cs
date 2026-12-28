@@ -54,6 +54,11 @@ public sealed partial class GameServer
     {
         var run=ModernRun(s);
         if(run==null)return;
+        if(run is PreyRun {Failed:true} or CosmoFiendWarRun {Failed:true} or OzmaRun {Failed:true} or SiroccoRun {Failed:true})
+        {
+            if(!CloseRaidEntries(s,LinkedPlayers(s).ToArray(),true))_log.Write("DIAG raid-loss-close-failed");
+        }
+        else SyncRaidPhaseDebits(s,run);
         foreach(var peer in _online.Values.Where(p=>p.GamePort==s.GamePort && CurrentPlayer(p) && ReferenceEquals(ModernRun(p),run)))
             await SendRaidClockAsync(peer,now,force:false,refreshMaps:true);
     }

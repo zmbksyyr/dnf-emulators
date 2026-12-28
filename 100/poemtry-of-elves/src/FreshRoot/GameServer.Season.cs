@@ -191,7 +191,11 @@ public sealed partial class GameServer
                 s.DestinyEntry=null;
             }
         }
-        if (!ok) await SendAsync(stream, s, 1, 16, Packets.Fail(20), "season-entry-rejected16");
+        if (!ok)
+        {
+            _log.Write($"DIAG season-entry-denied char={s.Selected?.Id} dungeon={id} level={s.Selected?.Level} phase={s.Phase} fatigue={(s.Selected==null?0:CharStore.GetFatigue(s.Selected))}");
+            await SendAsync(stream, s, 1, 16, Packets.Fail(20), "season-entry-rejected16");
+        }
         return ok;
     }
 
@@ -202,6 +206,7 @@ public sealed partial class GameServer
         if (next == null || s.Phase != "Dungeon" || s.SettlementStarted || s.PlayerDead ||
            run.Expired(DateTimeOffset.UtcNow) || !RoomClearedFor(s) || !s.LoadedStoryRooms.Contains(s.MapId))
         {
+            _log.Write($"DIAG season-move-denied char={s.Selected?.Id} dungeon={s.DungeonId} maze={run.Dungeon.Maze} map={s.MapId} target={Convert.ToHexString(body.AsSpan(0,Math.Min(2,body.Length)))} adjacent={next!=null} loaded={s.LoadedStoryRooms.Contains(s.MapId)} clear={RoomClearedFor(s)} dead={s.PlayerDead} settlement={s.SettlementStarted}");
             await SendAsync(stream, s, 1, 45, Packets.Fail(20), "season-move-rejected45");
             return true;
         }

@@ -23,7 +23,7 @@ internal sealed partial class BloodAltar
     private ushort nextActor=400;
     internal bool Ultimate => Dungeon==11007;
     internal int CoinLimit => Ultimate ? 7 : 5;
-    internal int CoinsUsed;
+    internal int CoinsUsed = 0;
     internal int Room { get; private set; }
     internal int Round { get; private set; }
     internal int MaxRounds => Ultimate ? 7 : 15;

@@ -74,7 +74,7 @@ static class Bridge
         (TypeOf(t).GetMethod(name,BindingFlags.Static|BindingFlags.NonPublic|BindingFlags.Public)
          ??throw new MissingMethodException(t,name)).Invoke(null,args);
     public static string Root=>Path.GetFullPath(Path.Combine(Settings.Home,".."));
-    public static void Prepare()
+    internal static void RequireClosed()
     {
         if(!File.Exists(Path.Combine(Root,"DNF.exe")))throw new FileNotFoundException("客户端目录缺少 DNF.exe");
         foreach(var p in Process.GetProcessesByName("DNF"))
@@ -88,6 +88,10 @@ static class Bridge
                     throw new InvalidOperationException("客户端正在运行或加载中，请勿重复启动。");
             }
         }
+    }
+    public static void Prepare()
+    {
+        RequireClosed();
         // Guard may take several seconds. Run before the short verified-login window.
         Call("V34Cache","Guard",Root);
     }
@@ -117,6 +121,9 @@ sealed partial class Launcher:Form
     public Launcher()
     {
         Text="地下城与勇士 · 星空登录器";
+#if CHECK
+        if(File.Exists(Path.Combine(Settings.Home,"sandbox.flag"))){Opacity=0;ShowInTaskbar=false;}
+#endif
         FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.CenterScreen;
         BackColor=view.DefaultBackgroundColor;AutoScaleMode=AutoScaleMode.None;
         var scr=Screen.PrimaryScreen!.WorkingArea;
@@ -129,6 +136,9 @@ sealed partial class Launcher:Form
     async Task Init()
     {
         Log("init");var folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DNF100","StarWeb");
+#if CHECK
+        if(File.Exists(Path.Combine(Settings.Home,"sandbox.flag")))folder=Path.Combine(Settings.Home,"TestWebView");
+#endif
         var env=await CoreWebView2Environment.CreateAsync(null,folder);
         await view.EnsureCoreWebView2Async(env);
         var core=view.CoreWebView2;
@@ -183,6 +193,28 @@ sealed partial class Launcher:Form
                 await CheckUi();
 #endif
                 return;
+        }
+        if(action is "plugins" or "savePlugins")
+        {
+            if(busy){Reply("pluginError","请先退出游戏，等待登录器空闲");return;}
+            busy=true;
+            try
+            {
+                if(action=="plugins")Reply("pluginList",JsonSerializer.Serialize(PluginSettings.Read()));
+                else
+                {
+                    PluginSettings.Save(cmd["edits"]?.AsObject()??throw new InvalidDataException("没有要保存的设置"));
+                    Log("plugin-settings saved");
+                    Reply("pluginsSaved","插件设置已保存，下次启动游戏生效");
+                }
+            }
+            catch(Exception ex)
+            {
+                Log("plugin-settings failed "+ex.GetType().Name);
+                Reply("pluginError",ex is IOException or UnauthorizedAccessException?"文件被占用或不可写，请退出游戏后重试":ex.Message);
+            }
+            finally{busy=false;}
+            return;
         }
         if(busy)return;
         if(action=="ip")

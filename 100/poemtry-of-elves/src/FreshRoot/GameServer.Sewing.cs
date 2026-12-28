@@ -9,6 +9,7 @@ public sealed partial class GameServer {
  }
  private async Task<bool> HandleSewingBasketAsync(Stream stream,GameSession s,byte[] body){
   if(body.Length<19||body[1]!=0||body[3]!=0||body[2] is <1 or >32||body.Length!=4+15*body[2])return false;
+  if(Enumerable.Range(0,body[2]).Any(i=>body[4+15*i]==1))return false;
   var ids=Enumerable.Range(0,body[2]).Select(i=>BitConverter.ToUInt32(body,7+15*i)).ToArray();if(ids.Any(id=>id is not (1999001u or 1999002u)))return false;
   var row=CurrentPlayer(s)?_store.BuySewingBasket(s.Selected,ids):null;
   if(row==null){await SendAsync(stream,s,1,64,Packets.CashShopRejected(20,ids[0],ids.Length),"sewing-basket-rejected64");return true;}

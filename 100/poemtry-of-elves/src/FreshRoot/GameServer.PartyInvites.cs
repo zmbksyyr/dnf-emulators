@@ -66,6 +66,7 @@ public sealed partial class GameServer
         await RefreshPartyEndpointsAsync(to, includeHosts:false);
         foreach(var member in joined.Members)if(_online.TryGetValue((int)member.Item2,out var s))await SendToSessionAsync(s,0,9,NativePartyInfo(s),"party-members9");
         foreach(var member in joined.Members)if(_online.TryGetValue((int)member.Item2,out var s))await SendPartyHostAsync(s,joined.Members);
+        await RebindMiangPartyAsync(joined.Members);
         await SyncRecruitingRaidPartyAsync(leader);
         }finally{_partyGate.Release();}
     }
@@ -99,11 +100,10 @@ public sealed partial class GameServer
         if(body.Length!=4||!CurrentPlayer(s))return;
         // C13 always removes the authenticated sender only; never use its raw word as a target UID.
         _log.Write($"DIAG party-self-leave char={s.Selected.Id} raw={BitConverter.ToUInt32(body,0)} party={s.PartyId}");
-        await _partyGate.WaitAsync();try{uint oldParty=s.PartyId;var remaining=_parties.Leave(oldParty,s.Account);s.PartyId=0;await SendAsync(stream,s,1,13,new byte[]{1},"party-leave13");await SendAsync(stream,s,0,9,NativePartyRemoval(s,oldParty),"party-removed9");foreach(var m in remaining)if(_online.TryGetValue((int)m.Item2,out var member))await SendToSessionAsync(member,0,9,NativePartyInfo(member),"party-remaining9");}finally{_partyGate.Release();}
+        await _partyGate.WaitAsync();try{uint oldParty=s.PartyId;var remaining=_parties.Leave(oldParty,s.Account);s.PartyId=0;await SendAsync(stream,s,1,13,new byte[]{1},"party-leave13");await SendAsync(stream,s,0,9,NativePartyRemoval(s,oldParty),"party-removed9");foreach(var m in remaining)if(_online.TryGetValue((int)m.Item2,out var member))await SendToSessionAsync(member,0,9,NativePartyInfo(member),"party-remaining9");await RebindMiangPartyAsync(remaining,s);}finally{_partyGate.Release();}
     }
     private async Task ClearPartyOnDisconnectAsync(GameSession s)
     {
-        await CancelPlayerTradeForSessionAsync(s);
         await _partyGate.WaitAsync();
         try
         {
@@ -114,6 +114,7 @@ public sealed partial class GameServer
             ReserveRaidSeat(s, run, DateTimeOffset.UtcNow);
             var left=_parties.Leave(oldParty,s.Account??"");
             s.PartyId=0;
+            await RebindMiangPartyAsync(left,s);
             foreach(var m in left)
             {
                 if(!_online.TryGetValue((int)m.Item2,out var member) || member.Account!=m.Item1 || member.PartyId!=oldParty)continue;

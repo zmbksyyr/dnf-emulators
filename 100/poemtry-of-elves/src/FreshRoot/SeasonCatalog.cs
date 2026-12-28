@@ -76,7 +76,7 @@ public static class SeasonCatalog
         if (dungeon == 100000286) return map switch { 100000980 => 12213u, 100000987 => 12214u, _ => 0u };
         if (dungeon == 100000287 && map == 100000995) return 12216;
         if (dungeon == Destiny) return 8886;
-        if (BladeSongDungeons.Find(dungeon) is not { } blade || blade.Boss != map) return 0;
+        if (BladeSongDungeons.Find(dungeon) is not { } blade || !BladeSongDungeons.IsBossRoom(dungeon,map)) return 0;
         if (blade.Kind == "activity") return (uint)(12443 + blade.Area);
         return dungeon switch { 100002458 => 12450, >= 100002459 and <= 100002468 => dungeon - 100002459 + 12452, _ => 0 };
     }

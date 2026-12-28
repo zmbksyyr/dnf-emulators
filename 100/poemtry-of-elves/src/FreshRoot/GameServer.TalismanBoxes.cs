@@ -189,11 +189,18 @@ public sealed partial class GameServer {
   }
   var existing=bag.FirstOrDefault(b=>b.Slot==targetSlot);
   bag.Remove(src);
-  if(existing!=null&&existing.Slot!=bagSlot){bag.Remove(existing);bag.Add(new CharStore.TalismanItem(bagSlot,existing.Item,existing.Sockets));}
-  bag.Add(new CharStore.TalismanItem(targetSlot,src.Item,src.Sockets));
-  var saved=_store.CommitTalismanMove(s.Selected,bag,worn);
+   if(existing!=null&&existing.Slot!=bagSlot){bag.Remove(existing);bag.Add(existing with {Slot=bagSlot});}
+   bag.Add(src with {Slot=targetSlot});
+  var before=s.Selected;
+  CharRow saved=null;
+  await _tradeGate.WaitAsync();
+  try{
+   if(GearChangeAllowed(s,before) && !CharStore.IsLockedForOpening(before,65536+targetWornSlot)){
+    saved=_store.CommitTalismanMove(before,bag,worn);
+    if(saved!=null)ApplyTicketRow(s,saved);
+   }
+  }finally{_tradeGate.Release();}
   if(saved==null){await SendAsync(stream,s,1,1651,Packets.Fail(1),"rune-equip-savefail1651");return;}
-  ApplyTicketRow(s,saved);
   // 先 N13(list=46) 重建符文/护石背包，再 N14(list=3,34..36) 重建穿戴护石符文关联，客户端处理 ACK1651 时才刷新 UI。
   await SendAsync(stream,s,0,13,TalismanInventory(saved),"rune-equip-inv46");
   await SendAsync(stream,s,0,14,TalismanWorn14All(saved),"rune-equip-worn14");
@@ -220,18 +227,23 @@ public sealed partial class GameServer {
  private static byte[] TalismanWorn14Empty(int wornSlot){var data=new List<byte>{3};Wire.PutU16(data,1);data.AddRange(TalismanEmptyRow(wornSlot));return data.ToArray();}
  private static byte[] TalismanEmptyRow(int wornSlot){var row=new byte[153];BitConverter.GetBytes((ushort)wornSlot).CopyTo(row,0);BitConverter.GetBytes(0xFFFFFFFFu).CopyTo(row,2);BitConverter.GetBytes(0u).CopyTo(row,6);return row;}
  private static byte[] TalismanWorn14All(CharRow row){var worn=CharStore.GetWornTalismans(row);var data=new List<byte>{3};Wire.PutU16(data,3);for(int slot=34;slot<=36;slot++){var t=worn.FirstOrDefault(x=>x.Slot==slot&&x.Item>0);data.AddRange(t!=null?TalismanRow(t):TalismanEmptyRow(slot));}return data.ToArray();}
- private MoveOutcome MoveTalisman(GameSession s,byte srcList,ushort srcSlot,byte dstList,ushort dstSlot,uint moveCount){
+ private MoveOutcome MoveTalisman(GameSession s,byte srcList,ushort srcSlot,byte dstList,ushort dstSlot,uint moveCount,uint sourceId,uint targetId){
   var selected=s.Selected;
   if(moveCount>1)return MoveFail("talisman move count > 1");
+  static bool Matches(CharStore.TalismanItem item,uint id)=>item!=null ? item.Item==id : id is 0 or uint.MaxValue;
+  var locked=CharStore.GetTalismanSortLocks(selected);
   if(srcList==46&&dstList==46){
+   if(srcSlot>=320 || dstSlot>=320 || (srcSlot<80)!=(dstSlot<80))return MoveFail("invalid talisman bag range");
    var inner=CharStore.GetTalismanItems(selected);
    var moved=inner.FirstOrDefault(t=>t.Slot==srcSlot);
    if(moved==null)return MoveFail("talisman bag source empty");
    var swapped=inner.FirstOrDefault(t=>t.Slot==dstSlot);
+   if(locked.Contains(srcSlot)||locked.Contains(dstSlot)||!Matches(moved,sourceId)||!Matches(swapped,targetId))
+    return MoveFail("locked or stale rune/talisman move");
    inner.Remove(moved);
    if(swapped!=null)inner.Remove(swapped);
-   inner.Add(new CharStore.TalismanItem(dstSlot,moved.Item,moved.Sockets));
-   if(swapped!=null)inner.Add(new CharStore.TalismanItem(srcSlot,swapped.Item,swapped.Sockets));
+   inner.Add(moved with {Slot=dstSlot});
+   if(swapped!=null)inner.Add(swapped with {Slot=srcSlot});
    var innerSaved=_store.CommitTalismanMove(selected,inner,CharStore.GetWornTalismans(selected));
    if(innerSaved==null)return MoveFail("persist failed");
    _log.Write($"DIAG op19-talisman-inner id={selected.Id} from={srcSlot} to={dstSlot} item={moved.Item} swapped={(swapped!=null?swapped.Item.ToString():"0")}");
@@ -255,12 +267,17 @@ public sealed partial class GameServer {
   }
   if(bagSlot<0||bagSlot>79)return MoveFail($"talisman bag slot {bagSlot} out of range 0..79");
   var incoming=bag.FirstOrDefault(t=>t.Slot==bagSlot);
+  if(locked.Contains(bagSlot)|| !Matches(isUnequip?wornItem:incoming,sourceId)||
+     dstSlot!=ushort.MaxValue&&!Matches(isUnequip?incoming:wornItem,targetId))
+   return MoveFail("locked or stale talisman move");
+  if(!CharStore.TryReturnSocketRunes(selected,bag,wornSlot,null,out _))
+   return MoveFail("rune return blocked or bag full");
   if(incoming==null&&wornItem==null)return MoveFail("both talisman slots are empty");
   if(incoming!=null&&!CharStore.IsTalisman(incoming.Item))return MoveFail($"item {incoming.Item} is not a talisman");
   if(incoming!=null)bag.Remove(incoming);
   if(wornItem!=null)worn.Remove(wornItem);
-  if(incoming!=null)worn.Add(new CharStore.TalismanItem(wornSlot,incoming.Item,incoming.Sockets));
-  if(wornItem!=null)bag.Add(new CharStore.TalismanItem(bagSlot,wornItem.Item,wornItem.Sockets));
+  if(incoming!=null)worn.Add(incoming with { Slot=wornSlot });
+  if(wornItem!=null)bag.Add(wornItem with { Slot=bagSlot });
   var saved=_store.CommitTalismanMove(selected,bag,worn);
   if(saved==null)return MoveFail("persist failed");
   ushort dstSlotOut=isUnequip?(ushort)bagSlot:(ushort)wornSlot;

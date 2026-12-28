@@ -176,8 +176,15 @@ public sealed partial class CharStore
             if (gauge < 100000) return null;
             state.WatcherGauge[row.Id] = gauge - 100000;
         }
-        bool pass = dungeon != 100000151 && inv.Any(x => x.ItemId == 490025679 && x.Count > 0);
-        bool singlePass=!pass && dungeon!=100000151 && (BladeSongConsume(inv,490023471,1,new()) || BladeSongConsume(inv,490710940,1,new()));
+        var ticket = GuidePass(inv, dungeon == 100000151);
+        bool pass = ticket.ItemId == 490022683 || IsWatcherReusablePass(ticket.ItemId);
+        bool singlePass = !pass && ticket.ItemId != 0;
+        if (singlePass)
+        {
+            int at = inv.IndexOf(ticket);
+            if (ticket.Count == 1) inv.RemoveAt(at);
+            else inv[at] = (ticket.Slot, ticket.ItemId, ticket.Count - 1);
+        }
         if (jewels)
         {
             effect = state.ActiveRing(row.Id) switch
@@ -288,10 +295,12 @@ public sealed partial class CharStore
         var next = expected with { StateJson = rolled ? WithCraftState(json, craft) : json };
         return CommitSeasonState(expected,state,next,0);
     }
-    private CharRow CommitSeasonState(CharRow expected,SeasonState state,CharRow next,int cost)
+    private CharRow CommitSeasonState(CharRow expected,SeasonState state,CharRow next,int cost,ExpeditionSnapshot? team=null)
     {
         if(cost<0 || expected.AccountId!=state.AccountId)return null;
         next=next with {StateJson=EnsureMythOptions(next.StateJson)};
+        if(team!=null && _startedOnPostgres!=PostgresUp)return null;
+        string? ledger = team==null ? null : JsonSerializer.Serialize(team.Data);
         var saved = CopySeason(state);
         saved.Revision = checked(saved.Revision + 1);
         if (PostgresUp)
@@ -323,6 +332,17 @@ public sealed partial class CharStore
                     write.Parameters.AddWithValue("b", JsonSerializer.SerializeToUtf8Bytes(saved));
                     write.ExecuteNonQuery();
                 }
+                // The entitlement, mileage, inventory and account debit are one purchase.
+                if(team!=null)
+                {
+                    using var grant = new NpgsqlCommand(team.Raw==null
+                        ? "INSERT INTO settings(account_id,kind,body) VALUES(@a,-18830,@b) ON CONFLICT DO NOTHING"
+                        : "UPDATE settings SET body=@b WHERE account_id=@a AND kind=-18830 AND body=@old", c, tx);
+                    grant.Parameters.AddWithValue("a", expected.AccountId);
+                    grant.Parameters.AddWithValue("b", System.Text.Encoding.UTF8.GetBytes(ledger!));
+                    if(team.Raw!=null)grant.Parameters.AddWithValue("old",System.Text.Encoding.UTF8.GetBytes(team.Raw));
+                    if(grant.ExecuteNonQuery()!=1)return null;
+                }
                 if(cost>0)DebitInTransaction(c,tx,expected.AccountId,cost);
                 tx.Commit();
                 state.Revision = saved.Revision;
@@ -340,10 +360,11 @@ public sealed partial class CharStore
             _file.Seasons.TryGetValue(state.AccountId, out var before);
             if (index < 0 || (before?.Revision ?? 0) != state.Revision) return null;
             int balance=_file.AccountCera.GetValueOrDefault(expected.AccountId);
-            if(balance<cost)return null;
+            if(balance<cost || (team!=null && _file.AdventureLedgers.GetValueOrDefault(expected.AccountId)!=team.Raw))return null;
             string temp = _filePath + ".season-" + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
+                if(team!=null)_file.AdventureLedgers[expected.AccountId]=ledger!;
                 if(cost>0)_file.AccountCera[expected.AccountId]=balance-cost;
                 _file.Characters[index] = next;
                 _file.Seasons[state.AccountId] = saved;
@@ -358,6 +379,8 @@ public sealed partial class CharStore
             }
             catch (Exception e)
             {
+                if(team?.Raw!=null)_file.AdventureLedgers[expected.AccountId]=team.Raw;
+                else if(team!=null)_file.AdventureLedgers.Remove(expected.AccountId);
                 if(cost>0)_file.AccountCera[expected.AccountId]=balance;
                 _file.Characters[index] = expected;
                 if (before == null) _file.Seasons.Remove(state.AccountId);

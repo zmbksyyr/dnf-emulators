@@ -21,6 +21,22 @@ public sealed partial class CharStore
         return (Row: MutateState(accountId, charId, (string st) => WithAvatarStage(st, expectedBefore + 1)), NewStage: expectedBefore + 1);
     }
 
+    // Legacy op160 unpacked the tool instead of expanding the vault.
+    // Restore one usable equivalent per tool, without spending it on login.
+    internal CharRow NormalizeCargoTools(CharRow row)
+    {
+        var inv=GetInventory(row);
+        bool changed=false;
+        for(int i=0;i<inv.Count;i++)
+        {
+            var item=inv[i];
+            if(item.ItemId is not (68 or 490709687) || item.Count<=0)continue;
+            inv[i]=(item.Slot,ExpansionCatalog.UsableGrantVariant(item.ItemId),item.Count);
+            changed=true;
+        }
+        return changed ? CommitCharacterState(row,WithInventory(row.StateJson,inv)) ?? row : row;
+    }
+
     public CharRow? UseExpansionItem(CharRow expected, int slot, long itemId, out ExpansionKind kind, out int newStage, out string error)
     {
         kind = default;

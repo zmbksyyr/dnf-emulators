@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 
 namespace FreshRoot;
 
-public sealed class GameSession
+public sealed partial class GameSession
 {
     internal (int Character,string Stamp)? TowerPage;
     internal bool StellaEncounter;
@@ -26,7 +26,7 @@ public sealed class GameSession
     internal SoulTournament Tournament;
     internal AbaddonCN.Run Abaddon;
     internal (int Character,uint Dungeon,int Stage,int Day,long Ticks)? DimensionEntry;
-    internal EliteParty LoadedEliteParty;
+    internal EliteParty? LoadedEliteParty;
     internal SirocoQuestChain.Layout ActiveDungeonRoute;
     internal (int Character,uint Dungeon,uint Map,long Enter,long Tick,int Count)? PaidSkillCubes;
     internal (int Character,long Tick,byte[] Body)? LastSkillCast;

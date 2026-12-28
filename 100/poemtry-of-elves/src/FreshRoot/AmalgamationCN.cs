@@ -89,7 +89,7 @@ internal static partial class AmalgamationCN
             else if (group==2) points+=pieces.Any(q=>Partner(p.Item,q.Item)) ? 116 : 58;
             else
             {
-                var fields=Convert.FromHexString(p.Options);
+                var fields=Convert.FromHexString(p.Options!);
                 points+=Tier(group,fields[0]) switch {0=>46,1=>61,_=>77};
                 // The second property requires three real pieces, regardless of set name.
                 if (pieces.Count(x=>Group(x.Item)==2)==3)
@@ -103,7 +103,7 @@ internal static partial class AmalgamationCN
     {
         if (!Valid(fusion)) return;
         // CN100 item row: custom ability (5), fusion marker bit 2 and material ID (u32).
-        Convert.FromHexString(fusion.Options).CopyTo(row,custom);
+        Convert.FromHexString(fusion.Options!).CopyTo(row,custom);
         // The original item's quest marker is bit 0 here. A quest material
         // mounted on a different item uses bit 7 of the same byte.
         if (fusion.Source?.PurifiedSoul==true) row[origin]|=0x80;

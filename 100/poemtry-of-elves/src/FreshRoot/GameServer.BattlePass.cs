@@ -189,6 +189,7 @@ public sealed partial class GameServer
         }
         if(recovered)await SendItemMain13Async(stream,s);
         await SendBattlePassProjectionAsync(stream, s, st);
+        await SendAsync(stream,s,0,1863,PassCommunityView(st,nowDay),"pass-community-login");
         _log.Write($"DIAG battlepass-publish account={s.Account} char={s.Selected.Id} level={st.Level} exp={st.Experience} premium={st.Premium}");
     }
 
@@ -356,24 +357,40 @@ public sealed partial class GameServer
         // 体 15 = 13 字节前缀 + 2 字节。
         if (body.Length != 15)
         {
-            _log.Write($"DIAG battlepass-community-badbody account={s.Account} len={body.Length} hex={Convert.ToHexString(body)}");
+            await SendAsync(stream,s,1,1772,Packets.Fail(20),"pass-community-invalid-length");
             return;
         }
-        byte[] payload = body.AsSpan(13, 2).ToArray();
-        _log.Write($"DIAG battlepass-community1772 account={s.Account} b0={payload[0]} b1={payload[1]}");
-        if (payload[0] != 2 || payload[1] != 0)
-        {
-            await SendAsync(stream,s,1,1772,Packets.Fail(20),"battlepass-community-unavailable");return;
-        }
-        // S100：社区功能未开放，1863 回 8 个 0 字节的 stub；再回 ACK [1]。
-        await SendAsync(stream, s, 0, 1863, new byte[8], "battlepass-community1863");
-        await SendAsync(stream, s, 1, 1772, new byte[] { 1 }, "battlepass-ack1772");
+        await ApplyPassCommunityAsync(stream,s,body[13],body[14]);
     }
 
     // ---- 进度事实（op39/op46/op34 钩子）----
     // 只更新战令状态并保存；人在城镇时立刻把最新状态发过去，
     // 在本里时不发（回城进 TownBurstAsync 的 Publish 时再发）。
     // type：0 通关，1 杀怪，13 完成任务（v1 只接这三条；其余类型见报告）。
+    // V34 chn_battlepass.etc and ui.chn.str. One settlement may advance
+    // several periods. Save all matching rows once before notifying the client.
+    // C46 carries score points. V34 etc/ranksysteminfo.etc [rank grade]
+    // starts with 99, 90, 80 (SSS, SS, S), followed by 60, 50, 30, 20, 10.
+    private static bool IsClearRankS(byte points) => points is >=80 and <=100;
+
+    private async Task BattlePassClearAsync(Stream stream, GameSession s, byte rank)
+    {
+        if (!CurrentPlayer(s) || !BattlePassOpen() || !s.SettlementPublished) return;
+        var state=_store.GetBattlePass(s.Account);
+        BattlePassRefresh(state);
+        uint id=s.DungeonId;
+        bool changed=false;
+        if(Packets.SeasonRecommended(s.Selected,id))changed|=BattlePassApplyFact(state,0,1);
+        if(IsClearRankS(rank))changed|=BattlePassApplyFact(state,6,1);
+        if(id is 100000151 or 100002511 or 100002512)changed|=BattlePassApplyFact(state,8,1,95);
+        if(Packets.IsStorm(id))changed|=BattlePassApplyFact(state,8,1,93);
+        if(id is >=100000176 and <=100000181)changed|=BattlePassApplyFact(state,52,1);
+        if(Festival.IsOther(id))changed|=BattlePassApplyFact(state,69,1);
+        if(!changed || !SaveBattlePass(s,state))return;
+        await SendAsync(stream,s,0,1851,BattlePassMissionsBody(state),"battlepass-clear1851");
+        _log.Write($"DIAG battlepass-clear char={s.Selected.Id} dungeon={id} weekly={string.Join(",",state.Weekly.Select(m=>$"{m.Id}:{m.Count}"))}");
+    }
+
     private async Task BattlePassFactAsync(Stream stream, GameSession s, int type, int count, int param = -1)
     {
         if (!CurrentPlayer(s)||!BattlePassOpen()||count<=0) return;

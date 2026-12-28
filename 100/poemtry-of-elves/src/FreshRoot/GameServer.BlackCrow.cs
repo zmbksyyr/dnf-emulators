@@ -13,7 +13,7 @@ namespace FreshRoot;
 // 521-525/663 无服务端房间数据 -> 空图, 无 Boss 结算, op46 到不了;
 // GrantBlackCrowLootAsync 已写好但目前到不了 (blocker, 见文件头).
 // 周常核心玩法 (3 岔路/APC op1852/商人 op1853/阿斯特罗斯/按阶段翻牌) 与
-// op1851/1852/1853/1856/1857 均无 S100 线格式, 需要真客户端抓包, 这里不做.
+// C1857 变换器独立见 GameServer.GearExchange.cs。
 public sealed partial class GameServer
 {
     // Noti 2002 (0x7D2, DNF_unpacked.exe 0x00874C30, 39 字节): 黑鸦之境运行态同步.
@@ -37,6 +37,30 @@ public sealed partial class GameServer
 
     // C2S op1851 (0x73B, 0 字节, DNF_unpacked.exe 0x0087A1C0 -> 0x0087A355): 歌兰蒂斯“开始黑鸦之境”.
     // 校验人数/等级/疲劳/次数 -> 扣费建 BlackCrowRun -> 回 ACK 1851 [1] + Noti 2002 (Active) -> 全队进图.
+    // Only the outer C1851 owns the command semaphore. Drop it after the party
+    // gate, then reacquire in the usual order before inspecting any game state.
+    private async Task WaitBlackCrowCountdownAsync(GameSession s)
+    {
+        if (!_testCommandContext.Value || _activeCommand is not { Op: 1851 } command ||
+            command.Character != s.Selected.Id)
+        {
+            await Task.Delay(3000);
+            return;
+        }
+        long started = Environment.TickCount64;
+        _activeCommand = null;
+        _testCommandContext.Value = false;
+        _testCommandGate.Release();
+        try { await Task.Delay(3000); }
+        finally
+        {
+            await _testCommandGate.WaitAsync();
+            command.PausedMs += Environment.TickCount64 - started;
+            _testCommandContext.Value = true;
+            _activeCommand = command;
+        }
+    }
+
     private async Task StartBlackCrowAsync(Stream stream, GameSession s, string remote, byte[] body)
     {
         await _partyGate.WaitAsync();
@@ -53,6 +77,7 @@ public sealed partial class GameServer
                 if (!s.SettlementStarted)
                 {
                     await SendAsync(stream, s, 1, 1851, new byte[] { 1 }, "blackcrow-start-replay1851");
+                    if (s.BlackCrow.CountingDown) return;
                     var liveParty = SpecialMembers(s).Where(p => p.Phase == "Town" && p.SpecialRunKind == 11 && p.BlackCrow != null).ToArray();
                     var active2002 = BuildBlackCrowState2002(s.BlackCrow, 2);
                     var select = new byte[25];
@@ -105,16 +130,26 @@ public sealed partial class GameServer
                 await SendAsync(p.Stream, p, 0, 2002, countdown2002, "blackcrow-state2002-countdown");
                 await SendToSessionAsync(p, 0, 9, NativePartyInfo(p, refresh: true), "blackcrow-start-party9");
             }
+            var pending = s.BlackCrow!;
+            var partyId = s.PartyId;
+            pending.CountingDown = true;
             _partyGate.Release();
             bool reacquired = false;
             try
             {
-                await Task.Delay(3000);
+                await WaitBlackCrowCountdownAsync(s);
                 await _partyGate.WaitAsync();
                 reacquired = true;
-                var liveParty = SpecialMembers(s).Where(p => p.Phase == "Town" && p.SpecialRunKind == 11 && p.BlackCrow != null).ToArray();
-                if (liveParty.Length == 0) return;
-                var active2002 = BuildBlackCrowState2002(s.BlackCrow!, 2);
+                pending.CountingDown = false;
+                var liveParty = SpecialMembers(s);
+                if (s.PartyId != partyId || !liveParty.SequenceEqual(party) ||
+                    liveParty.Any(p => p.TakenOver || p.Phase != "Town" || p.Town != 85 ||
+                        p.SpecialRunPartyId != partyId || p.SpecialRunKind != 11 || !ReferenceEquals(p.BlackCrow, pending)))
+                {
+                    _log.Write($"DIAG blackcrow-countdown-changed party={partyId} entry={entry}");
+                    return;
+                }
+                var active2002 = BuildBlackCrowState2002(pending, 2);
                 var select = new byte[25];
                 BitConverter.GetBytes(entry).CopyTo(select, 0);
                 select[4] = 0;
@@ -129,6 +164,7 @@ public sealed partial class GameServer
             finally
             {
                 if (!reacquired) await _partyGate.WaitAsync();
+                pending.CountingDown = false;
             }
         }
         finally
@@ -180,7 +216,7 @@ public sealed partial class GameServer
         return true;
     }
 
-    // Script.pvf etc/compoundblackpurgatory.etc [result item]: Lv100 可交易堕落的遗影史诗装备 (132件)
+    // Script.pvf etc/compoundblackpurgatory.etc [result item]: Lv100 可交易堕落的遗影史诗装备 (135件)
     private static readonly long[] FallenLegacyEquips =
     {
         100051047, 100100934, 100250886, 100100938, 100051051, 100150886, 100200859, 100250890, 100100939, 100051052, 100150887, 100200860, 100250891, 100100940, 100051053, 100150888, 100200861, 100250892,

@@ -11,7 +11,7 @@ internal sealed class RaidLink
 {
     internal readonly Dictionary<int,uint> Seats=new();
     internal readonly HashSet<uint> Contributors=new();
-    internal readonly Dictionary<int,(string Account, DateTimeOffset Until)> Returns=new();
+    internal readonly Dictionary<int,(string Account, DateTimeOffset Until, Guid Debit)> Returns=new();
     internal readonly Dictionary<int,int> Order=new();
     internal bool Team=>Seats.Count>1;
     internal int Squads=>Seats.Values.Distinct().Count();

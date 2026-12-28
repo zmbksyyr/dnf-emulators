@@ -14,6 +14,8 @@ namespace FreshRoot;
 
 public static class Receipts
 {
+	// GetExtendedTcpTable supplies the six DWORDs in MIB_TCPROW_OWNER_PID order.
+	[StructLayout(LayoutKind.Sequential)]
 	private struct TcpRowOwnerPid
 	{
 		public uint State;

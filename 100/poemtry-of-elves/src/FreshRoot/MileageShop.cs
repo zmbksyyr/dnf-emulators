@@ -73,16 +73,16 @@ public sealed partial class CharStore
         if(saved!=null)reason="ok";
         return saved;
     }
-    private CharRow SaveMileagePurchase(CharRow row,string next,int cost,int credit,bool weddingDiscount=false,SeasonState season=null)
+    private CharRow SaveMileagePurchase(CharRow row,string next,int cost,int credit,bool weddingDiscount=false,SeasonState season=null,ExpeditionSnapshot? team=null)
     {
-        if(season==null&&credit<=0&&!weddingDiscount)return CommitCharacterState(row,next,cost);
+        if(team==null&&season==null&&credit<=0&&!weddingDiscount)return CommitCharacterState(row,next,cost);
         var state=season??GetSeason(row.AccountId);
         if(weddingDiscount&&!state.Take("all/wedding/102401"))return null;
         credit=Math.Min(credit,Math.Max(0,20000-state.MileageCash));
-        if(season==null&&credit==0&&!weddingDiscount)return CommitCharacterState(row,next,cost);
+        if(team==null&&season==null&&credit==0&&!weddingDiscount)return CommitCharacterState(row,next,cost);
         state.MileageCash+=credit;
         state.Mileage=checked(state.Mileage+credit);
-        return CommitSeasonState(row,state,row with{StateJson=next},cost);
+        return CommitSeasonState(row,state,row with{StateJson=next},cost,team);
     }
 }
 public sealed partial class GameServer

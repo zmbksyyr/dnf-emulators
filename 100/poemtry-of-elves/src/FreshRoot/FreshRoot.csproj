@@ -9,6 +9,7 @@
   </PropertyGroup>
   <PropertyGroup>
     <LangVersion>14.0</LangVersion>
+    <Nullable>annotations</Nullable>
     <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
     <CheckForOverflowUnderflow>False</CheckForOverflowUnderflow>
   </PropertyGroup>

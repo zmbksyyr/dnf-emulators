@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 
 namespace FreshRoot;
 
-public sealed class GmApplication
+public sealed partial class GmApplication
 {
 	private readonly CharStore _store;
 
@@ -26,6 +26,8 @@ public sealed class GmApplication
 	{
 		switch (operation)
 		{
+        case "gm-cdk-list": case "gm-cdk-preview": case "gm-cdk-activate": case "gm-cdk-revoke":
+            return await ManageCodesAsync(operation,payload);
 		case "workshop":
         case "guild":
             return await _game.WorkshopAsync(operation,RequireCharacterId(payload),payload);

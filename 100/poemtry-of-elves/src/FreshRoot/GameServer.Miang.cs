@@ -7,9 +7,17 @@ using System.Threading.Tasks;
 
 namespace FreshRoot;
 
-internal sealed record MiangLoading(GameSession[] Members, JadeItem Ticket)
+internal sealed record MiangLoading(GameSession[] Members, JadeItem Ticket, int[] Funding, uint PartyId, int[] Characters)
 {
     internal HashSet<GameSession> Ready { get; } = new();
+}
+
+// The ticket stays with its purchaser. Movement authority follows the
+// remaining players. All changes are serialized by the run's PartyGate.
+internal sealed class MiangParticipants(int[] members)
+{
+    internal List<int> Active {get;} = new(members);
+    internal bool Finished {get;set;}
 }
 
 public sealed class MiangRunState
@@ -31,6 +39,8 @@ public sealed class MiangRunState
     public bool Cleared { get; set; }
     public bool DamagedMailSent { get; internal set; }
     internal Guid ReturnKey { get; set; }
+    internal MiangParticipants? Participants { get; set; }
+    internal int Navigator => Participants is { Active.Count: >0 } p ? p.Active[0] : OwnerCharId;
     public uint NextDropKey { get; set; } = 60000;
     public ushort NextDropScene { get; set; } = 600;
     public List<int> TrialPendingDrops { get; } = new();
@@ -247,7 +257,54 @@ public sealed partial class GameServer
             && (uint)member.Room < run.Template.Rooms.Length && run.IsBoss(member.Room);
     }
 
+    // Serialize placement and funding with ordinary party joins and departures.
     private async Task HandleMiangPacketAsync(Stream stream, GameSession s, string remote, ushort op, byte[] body)
+    {
+        bool serialize=op is 1782 or 1891;
+        if(serialize)await _partyGate.WaitAsync();
+        try { await HandleMiangCoreAsync(stream,s,remote,op,body); }
+        finally { if(serialize)_partyGate.Release(); }
+    }
+
+    private async Task ClearMiangPledgesAsync(GameSession[] members,bool allSlots=false)
+    {
+        var slots=Enumerable.Range(0,allSlots?4:members.Length)
+            .Where(i=>allSlots || members[i].MiangFundingPrice!=0).ToArray();
+        foreach(var member in members)member.MiangFundingPrice=0;
+        foreach(int slot in slots)
+            foreach(var m in members)
+                await SendToSessionAsync(m,0,2051,MiangFundingPrice2051((ushort)slot,0),"miang-funding-clear");
+    }
+
+    private async Task RebindMiangPartyAsync(List<(string Account,uint Id)> roster,GameSession departed=null)
+    {
+        bool active=departed?.MiangPlacedItem!=null || departed?.MiangFundingPrice>0;
+        if(departed!=null)
+        {
+            departed.MiangFundingPrice=0;
+            departed.MiangPlacedItem=null;
+            departed.MiangPlacedSlot=-1;
+        }
+        var online=roster.Select(x=>_online.GetValueOrDefault((int)x.Id))
+            .Where(m=>m!=null && m.Selected!=null).ToArray();
+        if(!active && !online.Any(m=>m.MiangPlacedItem!=null || m.MiangFundingPrice!=0))return;
+        JadeItem ticket=null;
+        if(online.Length==roster.Count && online.Length>0 && online[0].MiangPlacedItem is {} old
+            && online.All(m=>CanUseMiangCompass(m,online[0]))
+            && MiangCatalog.Current.FindCompass(old.ItemId) is {} def && (def.Party || online.Length==1))
+            ticket=JadeInventory.ReadCompasses(online[0].Selected).FirstOrDefault(c=>
+                c.Slot==old.Slot && c.ItemId==old.ItemId && c.Raw.SequenceEqual(old.Raw));
+        foreach(var m in online)
+        {
+            m.MiangPlacedItem=m==online[0]?ticket:null;
+            m.MiangPlacedSlot=m.MiangPlacedItem?.Slot??-1;
+        }
+        await ClearMiangPledgesAsync(online,true);
+        foreach(var m in online)
+            await SendToSessionAsync(m,0,1927,MiangEnterableCompass1927(ticket),"miang-roster-ticket");
+    }
+
+    private async Task HandleMiangCoreAsync(Stream stream, GameSession s, string remote, ushort op, byte[] body)
     {
         if (!CurrentPlayer(s))
         {
@@ -279,7 +336,7 @@ public sealed partial class GameServer
                     if(party.Length==0 || party[0]!=s) party=new[]{s};
                     s.MiangPlacedItem=null;
                     s.MiangPlacedSlot = -1;
-                    foreach(var member in party) member.MiangFundingPrice=0;
+                    await ClearMiangPledgesAsync(party);
                     foreach(var member in party) await SendAsync(member.Stream!, member, 0, 1927, MiangEnterableCompass1927(null), "miang-remove-1927");
                     await SendAsync(stream, s, 1, 1782, MiangDungeonAck(0, action, slot), "miang-remove-ok1782");
                     return;
@@ -299,7 +356,7 @@ public sealed partial class GameServer
                     }
                     if(!def.Party && party.Length>1)
                     { await SendAsync(stream,s,1,1782,MiangDungeonAck(4,action,slot),"miang-place-solo-only");return; }
-                    foreach(var member in party) member.MiangFundingPrice=0;
+                    await ClearMiangPledgesAsync(party);
                     _log.Write($"DIAG miang-place char={s.Selected.Id} power={JadeInventory.WornVirtualPower(s.Selected)} required={MiangCatalog.Current.FloorsById[def.Floor].RequiredPower}");
                     s.MiangPlacedItem=compass;
                     s.MiangPlacedSlot = slot;
@@ -382,7 +439,7 @@ public sealed partial class GameServer
             {
                 var party=SpecialMembers(s);
                 int index=Array.IndexOf(party,s);
-                if (body.Length is not (4 or 17) || index<0 || party.Length is <2 or >4 ||
+                if (body.Length is not (4 or 17) || index<=0 || party.Length is <2 or >4 ||
                     party.Any(m=>!CanUseMiangCompass(m,party[0])) ||
                     party[0].MiangPlacedItem is not {} ticket || MiangCatalog.Current.FindCompass(ticket.ItemId)?.Party!=true)
                 {
@@ -390,7 +447,10 @@ public sealed partial class GameServer
                     return;
                 }
                 int price = BitConverter.ToInt32(body, body.Length-4);
-                if (price < 0) { await SendAsync(stream, s, 1, 1891, Packets.Fail(19), "miang-fund-neg"); return; }
+                var proposed=party.Select(m=>m.MiangFundingPrice).ToArray();
+                proposed[index]=price;
+                if(!CharStore.ValidMiangFunding(party.Select(m=>m.Selected!).ToArray(),proposed,out _))
+                { await SendAsync(stream,s,1,1891,Packets.Fail(19),"miang-fund-invalid");return; }
                 s.MiangFundingPrice = price;
                 foreach(var member in party) await SendAsync(member.Stream!, member, 0, 2051, MiangFundingPrice2051((ushort)index, (uint)price), "miang-fund-2051");
                 await SendAsync(stream, s, 1, 1891, new byte[] { 1 }, "miang-fund-ok1891");
@@ -435,12 +495,15 @@ public sealed partial class GameServer
         // Identical layouts, independent loot and kill counters.
         var runs=members.Select(_=>new MiangRunState(def,compass.Raw,s.Selected.Id,s.Account!,seed){PartyGate=gate}).ToArray();
         var run=runs[0];
-        run.ReturnKey=Guid.NewGuid();
+        var participation=new MiangParticipants(members.Select(m=>m.Selected!.Id).ToArray());
+        var token=Guid.NewGuid();
+        foreach(var sessionRun in runs){sessionRun.ReturnKey=token;sessionRun.Participants=participation;}
         _log.Write($"DIAG miang-spawn ticket={def.ItemId} floor={def.Floor} power={run.FusionPower} options={Convert.ToHexString(run.Options)} roles={string.Join(",",run.MonsterRoles.Values.SelectMany(m=>m.Values).GroupBy(v=>v).Select(g=>$"{g.Key}={g.Count()}"))}");
         uint firstMap=(uint)run.Template.Rooms[0].MapId;
         byte[] info1926=run.BuildDungeonInfo1926();
-        var pending=new MiangLoading(members,placed);
-        var (validated,err)=_store.CommitMiangParty(members.Select(m=>m.Selected!).ToArray(),placed,def,now,preview:true);
+        var pending=new MiangLoading(members,placed,members.Select(m=>m.MiangFundingPrice).ToArray(),
+            s.PartyId,members.Select(m=>m.Selected!.Id).ToArray());
+        var (validated,err)=_store.CommitMiangAdmission(members.Select(m=>m.Selected!).ToArray(),placed,def,now,true,Guid.Empty,pending.Funding);
         if(validated==null || members.Any(m=>_store.FindCharacter(m.Selected!.Id)?.StateJson!=m.Selected.StateJson))
         {
             await SendAsync(stream,s,1,1782,MiangDungeonAck(validated==null?err:4u,2,slot),"miang-enter-commit-fail");
@@ -578,27 +641,42 @@ public sealed partial class GameServer
             if(op!=37)return op is not (469 or 1270 or 1715);
             if(body.Length!=8 || !pending.Ready.Add(s) || pending.Ready.Count!=pending.Members.Length)return true;
             var members=pending.Members;
-            if(members.Any(m=>m.MiangRun?.Loading!=pending || !CurrentPlayer(m) ||
-                m.Phase!="DungeonSelect" || m.PartyId!=members[0].PartyId) ||
-                (members.Length>1 && members[0].PartyId==0))
+            CharRow[] rows;
+            uint error;
+            await _partyGate.WaitAsync();
+            try
             {
-                CancelMiangLoading(pending,"membership");
-                return true;
+                if(members.Any(m=>m.MiangRun?.Loading!=pending || !CurrentPlayer(m) ||
+                    m.Phase!="DungeonSelect" || m.PartyId!=pending.PartyId) ||
+                    !members.Select(m=>m.Selected!.Id).SequenceEqual(pending.Characters) ||
+                    (pending.PartyId!=0 && !SpecialMembers(members[0]).SequenceEqual(members)))
+                {
+                    CancelMiangLoading(pending,"membership");
+                    return true;
+                }
+                (rows,error)=_store.CommitMiangAdmission(members.Select(m=>m.Selected!).ToArray(),
+                    pending.Ticket,run.Compass,DateTimeOffset.UtcNow,false,members[0].MiangRun!.ReturnKey,pending.Funding);
             }
-            var (rows,error)=_store.CommitMiangAdmission(members.Select(m=>m.Selected!).ToArray(),
-                pending.Ticket,run.Compass,DateTimeOffset.UtcNow,false,members[0].MiangRun!.ReturnKey);
+            finally { _partyGate.Release(); }
             if(rows==null)
             {
                 CancelMiangLoading(pending,$"commit-{error}");
                 foreach(var m in members)await SendAsync(m.Stream!,m,1,37,Packets.Fail(19),"miang-load-failed");
                 return true;
             }
+            if(members.Length>1 && CharStore.PendingCompass(rows[0])!=null)
+                _liveCompassClaims.TryAdd(run.ReturnKey,0);
             for(int i=0;i<members.Length;i++)
             {
                 ApplyTicketRow(members[i],rows[i]);
                 members[i].MiangRun!.Loading=null;
                 members[i].Phase="Dungeon";
             }
+            if(pending.Funding.Any(price=>price>0))
+                for(int i=0;i<members.Length;i++)
+                    if(i==0 || pending.Funding[i]>0)
+                        await SendAsync(members[i].Stream!,members[i],0,14,
+                            Packets.UpdateItem14(0,0,CharStore.GetGold(rows[i])),"miang-funding-gold14");
             _log.Write($"DIAG miang-loaded char={run.OwnerCharId} ticket={pending.Ticket.ItemId} members={members.Length}");
             await SendCompassesAsync(members[0].Stream!,members[0]);
             foreach(var m in members)
@@ -621,7 +699,7 @@ public sealed partial class GameServer
             if(s.MiangRun!=run || room!=s.Room) return true;
             var party=SpecialMembers(s).Where(m=>m.MiangRun?.PartyGate==run.PartyGate && m.Phase=="Dungeon").ToArray();
             if(party.Length==0 || !party.Contains(s) || party.Any(m=>m.Room!=room) ||
-               op==45 && s.Selected?.Id!=run.OwnerCharId)
+               op==45 && s.Selected?.Id!=run.Navigator)
             {
                 if(op==45) await SendAsync(s.Stream!,s,1,45,Packets.Fail(20),"miang-move-leader");
                 return true;
@@ -738,26 +816,24 @@ public sealed partial class GameServer
             }
             finally {run.PartyGate.Release();}
         }
-        // Once the ticket owner gets a damaged pass there must be no live copy of the run.
-        if (!run.Cleared && s.Selected?.Id==run.OwnerCharId)
+        await run.PartyGate.WaitAsync();
+        try
         {
-            await run.PartyGate.WaitAsync();
-            try
-            {
-                if(s.MiangRun!=run) return;
-                if(!run.Cleared)
-                {
-                    foreach(var member in _online.Values.Where(m=>m!=s && m.MiangRun?.PartyGate==run.PartyGate && m.Stream!=null).ToArray())
-                    {
-                        try { await SpecialDispatchAsync(member,"miang-owner-exit",42,Array.Empty<byte>()); }
-                        catch(Exception ex) { _log.Write($"DIAG miang-owner-exit error={ex.Message}"); }
-                    }
-                }
-            }
-            finally { run.PartyGate.Release(); }
+            if(s.MiangRun!=run)return;
+            s.MiangRun=null;
+            var group=run.Participants;
+            if(group!=null && s.Selected!=null)group.Active.Remove(s.Selected.Id);
+            foreach(var other in _online.Values.Where(m=>m.MiangRun?.PartyGate==run.PartyGate))
+                other.MiangFundingPrice=0;
+            if(group?.Active.Count>0)return;
+            _liveCompassClaims.TryRemove(run.ReturnKey,out _);
+            if(run.Cleared || group?.Finished==true)return;
+            // Last departure only. A disconnected owner's durable claim is
+            // recovered at login, using the existing unique mail receipt.
+            var owner=s.Selected?.Id==run.OwnerCharId?s:_online.GetValueOrDefault(run.OwnerCharId);
+            if(owner?.Selected?.Id==run.OwnerCharId && owner.Account==run.OwnerAccount)
+                await RecoverCompassAsync(owner,run.ReturnKey,run);
         }
-        s.MiangRun = null;
-        if(!run.Cleared && s.Selected?.Id==run.OwnerCharId && s.Account==run.OwnerAccount)
-            await RecoverCompassAsync(s,run.ReturnKey,run);
+        finally {run.PartyGate.Release();}
     }
 }
