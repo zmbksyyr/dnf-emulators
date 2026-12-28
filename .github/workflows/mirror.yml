@@ -73,7 +73,7 @@ jobs:
           git config --global http.lowSpeedTime 120
 
           # 每条：LEVEL|DIR|UPSTREAM_URL
-          # LEVEL = 一级目录，纯等级/版本号（60/70/85/86/90/95/100/110）
+          # LEVEL = 一级目录，纯等级/版本号（60/70/85/86/90/95/100/110/115）
           # DIR   = 二级目录，沿用上游仓库原名；仅同名冲突时在原名后加后缀（当前无冲突）
           REPOS=(
             "60|dnf-60-server|https://github.com/onlyGuo/dnf-60-server.git"
@@ -101,6 +101,7 @@ jobs:
             "110|110cn|https://github.com/1906879626/110cn.git"
             "110|S9A5Server|https://github.com/DogDogWoW/S9A5Server.git"
             "110|S9A5ClientPatch|https://github.com/DogDogWoW/S9A5ClientPatch.git"
+            "115|115us-public|https://gitee.com/its_so_red_that_it_turns_grey/115us-public.git"
           )
 
           BASE="$(git rev-parse HEAD)"
@@ -246,6 +247,6 @@ jobs:
         run: |
           {
             echo "### Daily mirror $MIRROR_TS"
-            echo "- Upstreams configured: ${SYNC_TOTAL:-25}"
+            echo "- Upstreams configured: ${SYNC_TOTAL:-26}"
             echo "- Synced: ${SYNC_OK:-0}; newly merged: ${SYNC_MERGED:-0}; failed: ${SYNC_FAILED:-0}"
           } >> "$GITHUB_STEP_SUMMARY"

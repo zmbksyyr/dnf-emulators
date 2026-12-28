@@ -15,6 +15,7 @@
 95/    95JP-Store/  ServerS5A9/
 100/   poemtry-of-elves/  dof100service/  100cn-diancang/
 110/   110cn/  S9A5Server/  S9A5ClientPatch/
+115/   115us-public/
 ```
 
 一级目录按等级/版本划分，二级目录沿用上游仓库原名。
@@ -90,6 +91,12 @@
 | [`110cn`](110/110cn) 〔上游〕 〔客户端〕 | 服务端（110 幽暗岛） | 1906879626 · 银耳而😄 2025-12-05 [p/11260941469](https://tieba.baidu.com/p/11260941469)《110台改，幽暗岛版本开源》 | 110CN 幽暗岛服务端，C#/.NET 10 + MySQL 8.4，含云登录器、GM 管理台、抓包与资源工具及客户端插件；覆盖 110 装备体系、巴卡尔/幽暗岛、公会拍卖等；实验性项目；跑 110CN 需启用 `Client110BridgeEnabled` 与 `Client110Profile.json`。 |
 | [`S9A5Server`](110/S9A5Server) 〔上游〕 | 服务端（S9A5） | DogDogWoW · DNF超级狂热者 2025-12-15 [p/11297075420](https://tieba.baidu.com/p/11297075420)《[开源] DOF 110 创新世纪·第十章·外传 公开》 | S9A5 服务端，Rust + SQLite；频道目录、普通/幽暗岛频道、本机网页管理；测试版，DB v1，当前仅单本地账号，多人玩法待完善。 |
 | [`S9A5ClientPatch`](110/S9A5ClientPatch) 〔上游〕 | 客户端补丁（S9A5） | DogDogWoW · DNF超级狂热者；同上 | Windows x64 宿主 `GameNative.dll`（日志、网络限制、异常转储、插件加载）+ `MultiInstance.dll` 多开；提供 SPV1 x64 插件接口。 |
+
+### 115 · 115US 末世录
+
+| 目录 | 组件 | 来源（作者 · 贴吧作者与原帖） | 说明 |
+|---|---|---|---|
+| [`115us-public`](115/115us-public) 〔上游〕 | 服务端 / 登录器 / GM 后台 / 桌面工作台 / 客户端补丁 | its_so_red_that_it_turns_grey · 原帖未定位 | 115US 末世录 2026-12-24 公开源码快照，Go 1.26 + .NET 10 + C/C++，含 Windows/Linux 双平台服务端、登录器、GM 后台与工作台及 292 批次开发笔记；公开快照缺少部分源文件、协议模板与嵌入资源，无法直接完整构建；未实测。 |
 
 ## 上游最后提交日期（自动生成）
 
