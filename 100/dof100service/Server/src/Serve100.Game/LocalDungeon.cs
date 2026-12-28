@@ -293,6 +293,8 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     public bool InCinematicPrelude { get; init; }
     // 结算和死亡电影可以交错。等待末层 C37 时战斗房仍然处于 Ready。
     public bool AwaitingEndingLoad { get; init; }
+    public bool EndingActorRemoved { get; init; }
+    internal string? PassiveClearReceiptKey {get;init;}
     public byte TransitionMode { get; init; }
     public ushort? LastLayerSequence { get; init; }
     public LocalDungeonMoveCommand? PendingWisdomLayer { get; init; }
@@ -835,11 +837,19 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 return await Selector(LocalDungeonStatus.SelectorOpened,selector,true,select.Target);
             case LocalDungeonEnterCommand enter:
                 var sourceRun=run;
+                uint? arrivalMaze=null;
                 if(enter.ClassicArrival is {} arrival)
                 {
                     // The landing belongs to this exact area transition. A manual selection wins any race.
-                    if(current||classic is not {Single:true}||!ReferenceEquals(channel,arrival))
+                    if(current||classic is null||!ReferenceEquals(channel,arrival)||classic.Prey&&!classic.Single)
                         return Result(LocalDungeonStatus.Rejected,run,reason:"Classic raid arrival has changed");
+                    if(!classic.Prey)
+                    {
+                        var encounter=classic.FiendEncounter(arrival.Position!.Area,team!.Timer!.Elapsed(TimeProvider.System));
+                        if(encounter.Dungeon!=enter.Dungeon)
+                            return Result(LocalDungeonStatus.Rejected,run,reason:"No matching Fiend War encounter in this area");
+                        arrivalMaze=encounter.Maze;
+                    }
                     run=new(context.SessionId,account.Epoch,character.Id,LocalDungeonPhase.Selecting,classic.Gate,[enter.Dungeon]);
                     current=true;
                 }
@@ -1068,7 +1078,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 if(LocalWisdomRules.Supported(selectedDungeon)&&assetsStore is ILocalWiseDnfLifeStore exploration)
                     try{buff=LocalWiseDnfLifeRules.EntryBuff(await exploration.ReadWiseDnfLifeAsync(account,token),character.Job);}
                     catch(InvalidDataException){/* 活动存档不可用时按没有增益进图。 */}
-                try{definition=enter.AeternaEntry??(guide?RaidMap(selectedDungeon,seed):catalog.GetForCharacter(run.Gate,selectedDungeon,character,hint,eligible,enter.Difficulty,seed,enter.ChallengeStage,doubleEpic,buff));}
+                try{definition=enter.AeternaEntry??(guide?RaidMap(selectedDungeon,arrivalMaze??seed):catalog.GetForCharacter(run.Gate,selectedDungeon,character,hint,eligible,enter.Difficulty,seed,enter.ChallengeStage,doubleEpic,buff));}
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 if(definition is null)return Result(LocalDungeonStatus.Rejected,run,reason:"No ordinary PVF maze is available");
                 if(LocalCountedDungeon.UsesLimit(definition.Id)&&assetsStore is null)
@@ -1138,10 +1148,10 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 // it never creates acceptance or bypasses selector permission.
                 var started=run with {Policy=LocalPlayPolicy.Current,Phase=LocalDungeonPhase.Loading,Definition=definition,RunId=nextRunId,ActorFirst=allocation.First,
                     RewardLevel=character.Level,StartedAtTimestamp=Stopwatch.GetTimestamp(),DeadActors=ImmutableHashSet<ushort>.Empty,
-                    DeadPassiveObjects=ImmutableHashSet<(byte,byte,uint)>.Empty,
+                    DeadPassiveObjects=ImmutableHashSet<(byte,byte,uint)>.Empty,PassiveClearReceiptKey=null,
                     ClearedRooms=ImmutableHashSet<(byte,byte)>.Empty,DungeonCleared=false,TitleGmKill=false,TutorialScene=null,ClearElapsedMilliseconds=0,MonsterExperienceTotals=[0,0,0,0],ProficiencyKills=null,
                     Room=definition.Start,Visited=ImmutableHashSet.Create((definition.Start.X,definition.Start.Y)),InitializedRooms=ImmutableHashSet<(byte,byte)>.Empty,
-                    InCinematicLayer=false,InCinematicPrelude=false,AwaitingEndingLoad=false,TransitionMode=0,LastLayerSequence=null,PendingWisdomLayer=null,InitializedLayers=ImmutableHashSet<(byte,byte)>.Empty,
+                    InCinematicLayer=false,InCinematicPrelude=false,AwaitingEndingLoad=false,EndingActorRemoved=false,TransitionMode=0,LastLayerSequence=null,PendingWisdomLayer=null,InitializedLayers=ImmutableHashSet<(byte,byte)>.Empty,
                     Seed=seed,RequestedDungeon=enter.Dungeon,HopePeriod=null,RubyEntry=null,AbaddonEntry=null,GriefEntry=null,GraveEntry=null,AbaddonClock=null,AbaddonSymbols=0,
                     SpiritLoadedAtTimestamp=0,SpiritRemainingSeconds=0,SpiritTimedOut=false,SirocoAttempt=sirocoAttempt};
                 // 入图后的 N5 只保留实际地图，后续 C15 才会为出口准备新目标。
@@ -1427,7 +1437,8 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         &&!LocalDungeonCombatRules.RoomCleared(run,layer))
                         return Result(LocalDungeonStatus.Rejected,run,reason:"The cinematic layer still has blocking spawns");
                     destination=scriptExit?LocalDungeonScriptTransfers.Destination(run,room,move.X,move.Y):LocalDungeonNavigation.Destination(run,move.X,move.Y);
-                    if(!move.PartyForwarded&&!LocalDungeonNavigation.StoryObjectiveAllowsMove(run,character.Gameplay.Quests,destination))
+                    if(!move.PartyForwarded&&(!LocalDungeonNavigation.StoryObjectiveAllowsMove(run,character.Gameplay.Quests,destination)
+                        ||!LocalStoryDungeonRules.CanEnterTerminal(run,character,quests,destination)))
                         return Result(LocalDungeonStatus.Rejected,run,reason:"Clear the story objective room before advancing to the boss");
                     if(!scriptExit)destination=LocalDungeonNavigation.PrepareMemoryLandBossRoom(run,destination);
                 }
@@ -1473,7 +1484,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                             InitializedRooms=run.InitializedRooms.Add((combatLayer.X,combatLayer.Y))};
                         return Result(LocalDungeonStatus.Loaded,swapped,true);
                     }
-                    // 12421 的结局由电影 12998 控制。基座与舞台同坐标，只在舞台加载后写清图。
+                    // 电影 12998 的终端退场与舞台加载都已收到才清图，两包可乱序。
                     if(LocalDungeonNavigation.ThroneFinale(run.Definition!,loadedRoom))
                     {
                         loadedRoom=loadedRoom.CinematicLayer!;
@@ -1498,36 +1509,14 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 if(clientDelegatedCombat&&assetsStore is not null&&quests is not null&&loadedRoom.Monsters.All(m=>!m.BlocksRoom)
                     &&!LocalWeiyangStory.Layer(run.Definition,loadedRoom)
                     &&!LocalDungeonNavigation.ThroneFinale(run.Definition!,loadedRoom)
+                    &&(!LocalDungeonStoryScene.IsEnding(ready)||ready.EndingActorRemoved)
                     &&!run.ClearedRooms.Contains((loadedRoom.X,loadedRoom.Y))
                     &&!LocalQuestsRules.HasPendingMonsterKillInRoom(character,quests,ready,loadedRoom))
                 {
                     var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
                     if(assets is null||!assets.Current(account))assets=await assetsStore.ReadAssetsAsync(account,token);
-                    string key=LocalDungeonCombatRules.RoomKey(ready,loadedRoom);
-                    string input=JsonSerializer.Serialize(new {Source="ServerGeneratedEmptyRoom",Version=LocalDungeonCombatRules.Version,
-                        account.Account,account.OwnerGuid,account.Epoch,Character=character.Id,ready.RunId,run.Definition!.Id,
-                        run.Definition.MazeIndex,loadedRoom.X,loadedRoom.Y,loadedRoom.MapId,Maps=LocalDungeonCombatRules.RoomMaps(loadedRoom),
-                        run.Definition.ResourceHash,Spawns=loadedRoom.Monsters});
-                    var nextAssets=LocalAssetMutations.PlanChange(account,assets,[],[],new(),new(key,input,"room-cleared:no-blocking-spawns"));
-                    var nextCharacter=LocalDungeonCombatRules.AdvanceRoom(character,assets,ready,loadedRoom,quests);
-                    ready=ready with {ClearedRooms=ready.ClearedRooms.Add((loadedRoom.X,loadedRoom.Y))};
-                    // 无阻塞 spawn 的 Boss 房是剧本/脚本清场：进入即视为通关，写入与战斗清场
-                    // 相同的 DungeonCleared 事实并推进 DungeonCleared 任务事件，后续由 Host
-                    // 合成原生 C117 进结算（3260 黄金矿洞 map70107 只有友方 NPC）。
-                    if(!LocalRaid.IsGate(run.Gate)&&loadedRoom.X==run.Definition!.BossX&&loadedRoom.Y==run.Definition.BossY
-                        &&!LocalQuestsRules.HasPendingPassiveHuntInRoom(nextCharacter,quests,ready,loadedRoom))
-                    {
-                        long clearedAt=System.Diagnostics.Stopwatch.GetTimestamp();
-                        uint elapsed=run.StartedAtTimestamp<=0||clearedAt<run.StartedAtTimestamp?0
-                            :(uint)Math.Min(uint.MaxValue,(clearedAt-run.StartedAtTimestamp)*1000d/System.Diagnostics.Stopwatch.Frequency);
-                        ready=ready with {DungeonCleared=true,ClearElapsedMilliseconds=elapsed};
-                        nextCharacter=LocalQuestsRules.AdvanceDungeon(nextCharacter,assets,
-                            new($"dungeon-clear:{run.RunId:N}",checked((int)run.Definition.Id),LocalQuestDungeonEventKind.DungeonCleared,
-                                MapId:loadedRoom.MapId,Difficulty:run.Definition.Difficulty),quests);
-                    }
-                    var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,nextCharacter,nextAssets,token);
-                    try{LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,nextAssets);return new("LocalDungeon",
-                        Prepared:new EntryPrepared(write,ready,loadedStatus,account,assets,run));}catch{write.Dispose();throw;}
+                    var (write,cleared)=await LocalDungeonStoryScene.PrepareClearAsync(assetsStore,quests,account,assets,ready,loadedRoom,token);
+                    return new("LocalDungeon",Prepared:new EntryPrepared(write,cleared,loadedStatus,account,assets,run));
                 }
                 return loadedStatus==LocalDungeonStatus.LoadReplay?Result(loadedStatus,run):Result(loadedStatus,ready,true,spiritRemaining:spiritRemaining);
             case LocalSpiritHeavenClockCommand clock:

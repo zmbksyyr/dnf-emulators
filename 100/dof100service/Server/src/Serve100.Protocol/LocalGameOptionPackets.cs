@@ -27,16 +27,13 @@ public static class LocalGameOptionPackets
         static ushort Value(ReadOnlySpan<byte> data,int index)=>BinaryPrimitives.ReadUInt16LittleEndian(data[(index*2)..]);
     }
     public static byte[] Display(ushort actor,byte flags)=>new PacketWriter(3).U16(actor).U8(flags).Bytes();
-    // C197 在关闭设置时也可能重发相同内容，只在值改变时向当前连接同步一次 N173。
-    public static byte[]? ChangedRestore(ReadOnlySpan<byte> previous,ReadOnlySpan<byte> saved)
-        =>previous.SequenceEqual(saved)?null:Restore(saved);
     public static byte[] Restore(ReadOnlySpan<byte> options)
     {
-        if(options.Length!=DataLength)throw new ArgumentException("Expected native game option snapshot",nameof(options));
-        // Native 173 reads the option block followed by two quick-chat blocks.
-        // Their zero lengths leave the client's existing quick-chat buffers intact.
-        var body=new byte[4+DataLength+8];
-        BinaryPrimitives.WriteUInt32LittleEndian(body,DataLength);options.CopyTo(body.AsSpan(4));
+        if(options.Length is not (0 or DataLength))throw new ArgumentException("Expected native game option snapshot",nameof(options));
+        // N173 依次读取账号设置和两页快捷聊天。账号首次登录用空块触发客户端创建默认值，
+        // 不发该通知会让 UI 大小（索引 90）一直走未初始化分支。
+        var body=new byte[4+options.Length+8];
+        BinaryPrimitives.WriteUInt32LittleEndian(body,(uint)options.Length);options.CopyTo(body.AsSpan(4));
         return body;
     }
 }

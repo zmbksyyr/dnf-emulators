@@ -301,7 +301,8 @@ public static class Program
                         sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<LocalPvfItemTemplates>()));
                     builder.Services.AddSingleton<ILocalOculusBossEquipmentCatalog>(sp=>sp.GetRequiredService<LocalOculusBossEquipmentCatalog>());
                     builder.Services.AddSingleton(sp=>new LocalWisdomEquipmentCatalog(sp.GetRequiredService<PvfResourceProvider>(),
-                        sp.GetRequiredService<LocalPvfItemTemplates>(),sp.GetRequiredService<LocalOculusBossEquipmentCatalog>()));
+                        sp.GetRequiredService<LocalPvfItemTemplates>(),sp.GetRequiredService<LocalOculusBossEquipmentCatalog>(),
+                        gameplay.WisdomEpicPerMillion,gameplay.WisdomMythicPerMillion));
                     builder.Services.AddSingleton<ILocalWisdomEquipmentCatalog>(sp=>sp.GetRequiredService<LocalWisdomEquipmentCatalog>());
                     builder.Services.AddSingleton(sp=>new LocalDungeonCardRewardCatalog(sp.GetRequiredService<PvfResourceProvider>(),
                         sp.GetRequiredService<LocalPvfItemTemplates>()));
@@ -371,6 +372,7 @@ public static class Program
                 nativePartyNotices:gameplay.LocalAccountEnabled&&gameplay.NativePartyNotices,nativeChannelInformation:gameplay.LocalAccountEnabled,
                 petNames:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalPetNameCatalog>():null,
                 proficiency:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalProgressionCatalog>():null,
+                skills:gameplay.LocalAccountEnabled?sp.GetRequiredService<ILocalSkillCatalog>():null,
                 nativeTownProfile140:gameplay.NativeTownProfile140,relayDirectory:sp.GetService<LocalPartyWorld>()?.RelayDirectory)
                 {Guilds=sp.GetService<LocalGuildService>()});
             builder.Services.AddSingleton<IHostedService>(sp=>new FoundationService(sp.GetRequiredService<TcpServer>(),sp.GetRequiredService<IStateStore>(),
@@ -437,6 +439,7 @@ public static class Program
                     sp.GetService<ILocalFateCatalog>()){LoginAccounts=sp.GetService<RemoteAccounts>(),Guilds=sp.GetService<LocalGuildService>(),AdventureRules=sp.GetRequiredService<AdventureResources>().Rules,
                         SinglePlayerProfiles=!options.RemoteAccess&&options.Address=="127.0.0.1",
                         Dungeons=(LocalDungeonCatalog)sp.GetRequiredService<ILocalDungeonCatalog>(),Drops=sp.GetService<LocalDungeonDropCatalog>(),
+                        WisdomEquipment=sp.GetService<LocalWisdomEquipmentCatalog>(),
                         SpecialLimit=dungeon=>sp.GetService<ILocalDungeonSpecialRewardCatalog>()?.DailyLimit(dungeon)??0,
                         WardrobeResources=sp.GetRequiredService<PvfResourceProvider>(),
                         WeaponSkinCatalog=sp.GetRequiredService<LocalWeaponSkinCatalog>(),
@@ -588,7 +591,7 @@ public static class Program
             Action<GmPickupNotice>? pickup=services.GetService<GmWebService>() is {} gmWeb?gmWeb.NotifyPickup:null;
             routes=LocalRubyTreasureModule.Routes(LocalTournamentModule.Routes(LocalDungeonSettlementModule.Routes(
                 LocalDungeonDropsModule.Routes(LocalDungeonCombatModule.Routes(routes,quests),pickup,
-                    services.GetRequiredService<LocalGmOperatorService>()))));
+                    services.GetRequiredService<LocalGmOperatorService>()),quests)));
             routes=questModule.StoryRoutes(routes,services.GetRequiredService<ILocalDungeonCatalog>());
         }
         if(delegatedCombat)routes=LocalDungeonSpecialRewardsModule.Routes(routes);
@@ -957,8 +960,9 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                         log.LogInformation("LocalOculusRewardResourcesPrepared Templates={Templates} Period=RAW Consumption=PENDING ClientUI=NOT_OBSERVED",oculusRewards.Prepare(oculus.Modes));
                 }
                 Phase("Oculus");
-                if(wisdomEquipment is not null)log.LogInformation("LocalWisdomEquipmentPrepared Templates={Templates} Policy={Policy} NativeTriggerRates=UNCONFIRMED ClientUI=NOT_OBSERVED",
-                    wisdomEquipment.Prepare(),LocalWisdomRules.Policy);
+                if(wisdomEquipment is not null)log.LogInformation("LocalWisdomEquipmentPrepared Templates={Templates} WisdomSource={WisdomSource} WisdomEpic={WisdomEpic} WisdomMythic={WisdomMythic} WatcherSource={WatcherSource} WatcherEpic={WatcherEpic} WatcherMythic={WatcherMythic} Denominator={Denominator}",
+                    wisdomEquipment.Prepare(),wisdomEquipment.WisdomBase.Source,wisdomEquipment.WisdomBase.Epic,wisdomEquipment.WisdomBase.Mythic,
+                    wisdomEquipment.WatcherBase.Source,wisdomEquipment.WatcherBase.Epic,wisdomEquipment.WatcherBase.Mythic,LocalWisdomRules.Denominator);
                 Phase("WisdomEquipment");
                 int dungeonCount=dungeons is LocalDungeonCatalog preparedCatalog
                     ?preparedCatalog.PreparedDefinitions().Length:dungeons!.Available(2,byte.MaxValue).Length;

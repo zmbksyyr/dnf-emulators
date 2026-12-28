@@ -146,7 +146,7 @@ internal static partial class LocalDungeonSettlementTests
     // 不依赖 PVF 的 8720 末房：已进剧情层、首领未死。走真实 TCP 路由核对结算顺序。
     // early=false：客户端不发 C117 也要结算，晚到的 C117 只算重放。
     // early=true：C117 先到、死亡后到，仍只结算一次。
-    private static async Task WeiyangSettlementTcp(bool early,bool movie=false)
+    private static async Task WeiyangSettlementTcp(bool early,bool movie=false,bool earlyScore=false)
     {
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(40));
         var bootstrap=new SyntheticBootstrapExecutor();await using var owner=new GameSession(8,bootstrap);
@@ -181,7 +181,7 @@ internal static partial class LocalDungeonSettlementTests
         byte[] confirmed=[1,1,(byte)boss,(byte)(boss>>8)];
 
         TcpServer? server=null;using var entry=new LocalEntryModule(f.Store,[],()=>server!.GamePort);
-        var routes=LocalRevivalModule.Routes(LocalDungeonSettlementModule.Routes(LocalDungeonCombatModule.Routes(entry.Routes(),quests)),quests);
+        var routes=LocalRevivalModule.Routes(LocalDungeonSettlementModule.Routes(LocalDungeonCombatModule.Routes(entry.Routes(),quests),quests),quests);
         server=new TcpServer(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(routes,false),new MemorySink(),NullLogger.Instance,()=>owner);
         bootstrap.Fixture=f;
         bootstrap.Inner=new LocalDungeonSettlementExecutor(f.Store,f.Store,new LocalRevivalExecutor(f.Store,
@@ -212,9 +212,23 @@ internal static partial class LocalDungeonSettlementTests
                 var waiting=await Request(117,native,10);
                 Check.Bytes([1,0,(byte)boss,(byte)(boss>>8)],One(waiting,115));Check.True(waiting.All(r=>r.Opcode!=31));
             }
+            if(earlyScore)
+            {
+                foreach(var (op,body) in new (ushort,byte[])[]{(46,Play().CompleteBody.ToArray()),(69,[]),(70,[])})
+                    Check.True((await Request(op,body,(ushort)(op==46?12:op==69?14:16))).All(p=>p.Opcode is not (31 or 34 or 35)));
+                Check.True(!owner.Snapshot.Get<LocalDungeonState>()!.DungeonCleared);
+                Check.True(!owner.Snapshot.Get<LocalAssetsSnapshot>()!.Receipts.ContainsKey(LocalDungeonSettlementRules.EntryKey(f.Run)));
+            }
             var killed=await Request(39,hit,20);
             Check.Equal(boss,BinaryPrimitives.ReadUInt16LittleEndian(One(killed,38)));
-            Check.Bytes(confirmed,One(killed,115));Check.Bytes([0],One(killed,31));
+            Check.Bytes(confirmed,One(killed,115));
+            if(earlyScore)
+            {
+                Check.True(killed.All(p=>p.Opcode!=31));
+                Check.Equal(16,One(killed,34).Length);Check.True(One(killed,35).Length>0);
+                Check.True((await Request(46,Play(7).CompleteBody.ToArray(),25)).All(p=>p.Opcode is not (31 or 34 or 35)));
+            }
+            else Check.Bytes([0],One(killed,31));
             var run=owner.Snapshot.Get<LocalDungeonState>()!;var account=owner.Snapshot.Get<LocalAccountSnapshot>()!;
             Check.True(run.DungeonCleared);Check.Equal(0U,account.Selected!.Gameplay.Quests.Active[8720].Remaining[0]);
             var saved=await f.Store.ReadAssetsAsync(account,deadline.Token);
@@ -239,7 +253,7 @@ internal static partial class LocalDungeonSettlementTests
             }
             var play=Play();
             var result=await owner.SubmitAsync(play,deadline.Token);
-            Check.Equal(LocalDungeonSettlementStatus.Completed,((LocalDungeonSettlementOutcome)result.Outcome!).Result);
+            Check.Equal(earlyScore?LocalDungeonSettlementStatus.ResultReplay:LocalDungeonSettlementStatus.Completed,((LocalDungeonSettlementOutcome)result.Outcome!).Result);
         }
         finally{client.Dispose();await server.DisposeAsync();}
     }

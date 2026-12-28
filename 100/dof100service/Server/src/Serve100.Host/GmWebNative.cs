@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
 using Serve100.Game;
+using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Storage;
 using Microsoft.Extensions.Logging;
 
@@ -14,6 +15,7 @@ namespace Serve100.Host;
 
 public sealed partial class GmWebService
 {
+    internal LocalWisdomEquipmentCatalog? WisdomEquipment {get;init;}
     private const string UnsupportedOperation="当前服务端暂不支持这项操作。";
     private static readonly HashSet<string> NativeCaps=new(StringComparer.Ordinal)
     {
@@ -140,7 +142,7 @@ public sealed partial class GmWebService
                 else if(route=="drop-catalog")value=ReadDropCatalog(db,tx);
                 else if(route=="drop-preview"&&int.TryParse(query["dungeonId"],out var dungeon)&&int.TryParse(query["difficulty"],out var difficulty))
                     value=GmDropPreview.Read(db,tx,dungeon,difficulty);
-                else value=GmNativeGlobal.Handle(db,tx,account,route,null,query);
+                else value=GmNativeGlobal.Handle(db,tx,account,route,null,query,WisdomEquipment);
                 return value==null?Error(UnsupportedOperation,501,true):JsonResult(value);
             }
             var request=parsed??await ReadJsonAsync(context,token);
@@ -197,7 +199,7 @@ public sealed partial class GmWebService
                         bump.ExecuteNonQuery();
                     }
                 }
-                else change=GmNativeGlobal.Handle(db,tx,account,route,input,query);
+                else change=GmNativeGlobal.Handle(db,tx,account,route,input,query,WisdomEquipment);
                 if(change==null)throw new NotSupportedException(UnsupportedOperation);
                 var answer=ObjectOf(change);
                 answer["success"]=true;

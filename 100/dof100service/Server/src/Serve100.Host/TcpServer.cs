@@ -53,9 +53,11 @@ public sealed class TcpServer : IAsyncDisposable
     internal LocalGuildService? Guilds {get;init;}
     public ILocalPetNameCatalog? PetNames { get; }
     private ILocalProficiencyCatalog? Proficiency { get; }
+    private ILocalSkillCatalog? Skills { get; }
     public TcpServer(ServerOptions options, RouteRegistry routes, IDiagnosticSink diagnostics, ILogger log,
         Func<GameSession>? sessionFactory = null, IConnectionLifecycle? lifecycle = null, string? runId = null,bool nativePartyNotices=false,bool nativeChannelInformation=false,
-        ILocalPetNameCatalog? petNames=null,bool nativeTownProfile140=false,ILocalProficiencyCatalog? proficiency=null,LocalRelayDirectory? relayDirectory=null)
+        ILocalPetNameCatalog? petNames=null,bool nativeTownProfile140=false,ILocalProficiencyCatalog? proficiency=null,LocalRelayDirectory? relayDirectory=null,
+        ILocalSkillCatalog? skills=null)
     {
         options.Validate(); _options=options;_remoteFilter=new(options.AllowedRemoteAddresses); _routes=routes;_diagnostics=diagnostics;_log=log;
         _tcpRelay=new LocalTcpRelay(log,relayDirectory);
@@ -68,6 +70,7 @@ public sealed class TcpServer : IAsyncDisposable
         NativeTownProfile140=nativeTownProfile140;
         PetNames=petNames;
         Proficiency=proficiency;
+        Skills=skills;
         _slots=new(options.MaximumConnections,options.MaximumConnections);
     }
     public async Task StartAsync(CancellationToken cancellationToken = default)
@@ -552,7 +555,7 @@ public sealed class TcpServer : IAsyncDisposable
         {
             ChannelId=_channelId,RemoteEndPoint=_remoteEndPoint,NativePartyNotices=_server.NativePartyNotices,
             NativeChannelInformation=_server.NativeChannelInformation,PetNames=_server.PetNames,NativeTownProfile140=_server.NativeTownProfile140,
-            Proficiency=_server.Proficiency,Guilds=_server.Guilds
+            Proficiency=_server.Proficiency,Skills=_server.Skills,Guilds=_server.Guilds
         };
         private async Task OpenAndDispatchAsync()
         {

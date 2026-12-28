@@ -66,6 +66,7 @@ public static class LocalRevivalModule
                 ..LocalSpecialAssetsModule.BuildProjection(outcome.Account.Selected!,assets,context.PetNames),
                 ..LocalCommerceModule.MailboxProjection(outcome.Account,announceUnread:false),
                 (19,LocalSkillsModule.SkillsBody(outcome.Account.Selected!)),
+                ..LocalSkillsModule.ComboProjection(outcome.Account.Selected!,context.Skills),
                 ..(quests is null?Array.Empty<(ushort,byte[])>():LocalQuestsModule.ProjectionPackets(outcome.Account.Selected!,assets,quests)),
                 (120,LocalEntryPackets.TownScene())];
             var frames=bodies.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,p.Opcode,packet.Sequence,p.Body,compressed:p.Opcode==356)).ToArray();
@@ -164,6 +165,8 @@ public static class LocalRevivalModule
                 await Notice(24,LocalEntryPackets.Town(actor));
                 await Notice(2,LocalActorProjection.Mode1(context,actor,full:true));
                 await Notice(19,LocalSkillsModule.SkillsBody(character));
+                foreach(var combo in LocalSkillsModule.ComboProjection(character,context.Skills))
+                    await Notice(combo.Opcode,combo.Body);
                 await Notice(376,LocalSkillsModule.CommandLocksBody(character));
                 await Notice(14,LocalAssetsPackets.EquippedItems(outcome.Assets!.Worn.Select(LocalAssetsModule.ItemView).ToArray()));
                 await Notice(120,LocalEntryPackets.TownScene());

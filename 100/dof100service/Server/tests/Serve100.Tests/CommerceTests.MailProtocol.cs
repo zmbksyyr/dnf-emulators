@@ -11,7 +11,7 @@ internal static partial class CommerceTests
     {
         byte[] query=Convert.FromHexString("04000000B2E2CAD400");
         var recipient=LocalPlayerMailPackets.ReadRecipient(query,LocalMailBodyForm.NativeFields);
-        Check.Equal("测试",recipient.Name);Check.Equal((byte)0,recipient.Mode);
+        Check.Equal("测试",recipient.Name);Check.Equal((byte)0,recipient.Region);
         Check.Bytes(Convert.FromHexString("0104000000B2E2CAD40637000001000000"),LocalPlayerMailPackets.RecipientAccepted("测试",6,55,0,1));
         byte[] padded=new byte[16];query.CopyTo(padded,0);
         Check.Equal("测试",LocalPlayerMailPackets.ReadRecipient(padded,LocalMailBodyForm.FinalizedPlaintext).Name);

@@ -33,6 +33,8 @@ internal static partial class PartyWorldTests
         yield return("Party world invite answer kick leader leave chat and disconnect",PartyLifecycle);
         yield return("Semi raid clear return removes each member and finally the party",SemiRaidFinished);
         yield return("Party world repeated C12 with a live roster never emits a failure announcement",CreateWithRoster);
+        yield return("Party world C12 after leader leaves preserves the successor and sends a fresh N9 party id",RecreateAfterLeaderLeave);
+        yield return("Party world C12 before accepting an invitation retires the abandoned implicit party",CreateBeforeAnswer);
         yield return("Party solo raid C166 refreshes N153 only in the matching native lobby",SoloRaidVitals);
         yield return("Party world C17 town and solo Fate echo before ACK without leaking to town",SelfChat);
         yield return("Party world native C17 megaphone without a valid item is refused privately",Megaphone);
@@ -321,6 +323,53 @@ internal static partial class PartyWorldTests
         Check.Equal(1,leader.Frames().Count(f=>f.Class==0&&f.Opcode==488));
         Check.True(await world.PartyHasMultipleMembersAsync(owner,default));
     }
+    private static async Task RecreateAfterLeaderLeave()
+    {
+        await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
+        var a=await Join(world,1,19);var b=await Join(world,2,19);
+        await using var owner=a.Session;await using var guest=b.Session;
+        var create=LocalOculusModule.Routes([],new OculusPartyTests.Catalog(),world).Single(x=>x.Key.Opcode==12).Value;
+        byte[] preset=Hex("000504000000000500000000000007");
+        await Dispatch(create,a,12,preset);
+        Check.Equal(a.Actor,(await world.PartyOfAsync(owner,default))!.Id);
+        await world.InviteAsync(owner,new(b.Actor,0,0,0,0),1,default);
+        await world.AnswerAsync(guest,new(a.Actor,0,false),2,default);
+        Check.True(await world.PartyHasMultipleMembersAsync(owner,default));
+        Check.True(await world.LeaveAsync(owner,a.Actor,0,19,3,default));
+        Check.True(await world.PartyOfAsync(owner,default) is null);
+        Check.Equal(a.Actor,(await world.PartyOfAsync(guest,default))!.Id);
+
+        a.Clear();b.Clear();
+        await Dispatch(create,a,12,preset);
+        Check.Bytes([1],a.Frames().Single(f=>f.Class==1&&f.Opcode==12).Body);
+        var old=(await world.PartyOfAsync(guest,default))!;
+        var fresh=(await world.PartyOfAsync(owner,default))!;
+        Check.Equal(a.Actor,old.Id);Check.Equal(b.Actor,old.LeaderActor);Check.Equal(b.Actor,old.Members.Single().Actor);
+        Check.True(fresh.Id!=0&&fresh.Id!=old.Id&&!fresh.Implicit);
+        Check.Equal(a.Actor,fresh.LeaderActor);Check.Equal(a.Actor,fresh.Members.Single().Actor);
+        var roster=a.Frames().Single(f=>f.Class==0&&f.Opcode==9&&f.Body.Length>12
+            &&BinaryPrimitives.ReadUInt16LittleEndian(f.Body.AsSpan(2))==9999).Body;
+        Check.Equal(fresh.Id,BinaryPrimitives.ReadUInt16LittleEndian(roster.AsSpan(4)));
+        Check.Equal((byte)1,roster[40]);
+        Check.Equal(a.Actor,BinaryPrimitives.ReadUInt16LittleEndian(roster.AsSpan(42)));
+    }
+    private static async Task CreateBeforeAnswer()
+    {
+        await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
+        var a=await Join(world,1,19);var b=await Join(world,2,19);
+        await using var owner=a.Session;await using var guest=b.Session;
+        await world.InviteAsync(owner,new(b.Actor,0,0,0,0),1,default);
+        Check.True(await world.PartyOfAsync(owner,default) is {Implicit:true,Members.Count:1});
+        var create=LocalOculusModule.Routes([],new OculusPartyTests.Catalog(),world).Single(x=>x.Key.Opcode==12).Value;
+        await Dispatch(create,b,12,Hex("000504000000000500000000000007"));
+        Check.Bytes([1],b.Frames().Single(f=>f.Class==1&&f.Opcode==12).Body);
+        b.Clear();
+        await world.AnswerAsync(guest,new(a.Actor,0,false),2,default);
+        Check.Bytes(LocalPartyWorldPackets.AnswerRejected(0),b.Frames().Single(f=>f.Class==1&&f.Opcode==11).Body);
+        Check.True(await world.PartyOfAsync(owner,default) is null);
+        var created=(await world.PartyOfAsync(guest,default))!;
+        Check.True(!created.Implicit);Check.Equal(b.Actor,created.Id);Check.Equal(b.Actor,created.Members.Single().Actor);
+    }
     private static async Task Megaphone()
     {
         await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
@@ -570,19 +619,57 @@ internal static partial class PartyWorldTests
         Check.True(!b.Frames().Any(f=>f.Class==1&&f.Opcode==16));
         // 不等回城落地 C35，留图端应立即收到保留原槽位的主机号和离开者的移除通知。
         var (leaver,staying)=leaderLeaves?(a,b):(b,a);
+        var original=(await world.PartyOfAsync(leaver.Session,default))!;
+        var dungeon=(await world.LoadedRunAsync(staying.Session,default))!;
+        void CheckRemovedOnce(Peer peer)
+        {
+            var body=peer.Frames().Single(f=>f.Class==0&&f.Opcode==9&&f.Body.Length==12).Body;
+            Check.Equal(original.Id,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(4)));
+            Check.Equal((byte)3,body[9]);
+        }
         await leaver.Session.SubmitAsync(new Select(leaver.Actor));
         a.Clear();b.Clear();
         await Dispatch(handlers[42],leaver,42,[]);
         Check.True(await world.PartyOfAsync(leaver.Session,default) is null);
-        Check.Equal(staying.Actor,(await world.PartyOfAsync(staying.Session,default))!.LeaderActor);
-        Check.True(await world.LoadedRunAsync(staying.Session,default) is not null);
-        Check.True(leaver.Frames().Any(f=>f.Class==0&&f.Opcode==9&&f.Body.Length==12));
-        Check.True(staying.Frames().Any(f=>f.Class==0&&f.Opcode==9));
+        var remaining=(await world.PartyOfAsync(staying.Session,default))!;
+        Check.Equal(original.Id,remaining.Id);
+        Check.Equal(staying.Actor,remaining.LeaderActor);
+        Check.Equal(staying.Actor,remaining.Members.Single().Actor);
+        Check.True(ReferenceEquals(dungeon,await world.LoadedRunAsync(staying.Session,default)));
+        Check.True(await world.LoadedRunAsync(leaver.Session,default) is null);
+        CheckRemovedOnce(leaver);
+        Check.True(staying.Frames().Any(f=>f.Class==0&&f.Opcode==9&&f.Body.Length>12));
+        Check.True(!staying.Frames().Any(f=>f.Class==0&&f.Opcode==9&&f.Body.Length==12));
+        Check.True(!staying.Frames().Any(f=>f.Class==0&&f.Opcode==153));
         Check.Bytes([(byte)(leaderLeaves?1:0)],staying.Frames().Single(f=>f.Class==0&&f.Opcode==26).Body);
         Check.Bytes(BitConverter.GetBytes(leaver.Actor),staying.Frames().Single(f=>f.Class==0&&f.Opcode==6).Body);
         Check.True(await world.ReturnToTownAsync(leaver.Session,leaver.View(),default));
         Check.Equal(1,staying.Frames().Count(f=>f.Class==0&&f.Opcode==6));
         Check.True(!staying.Frames().Any(f=>f.Opcode==42));
+        Check.Equal(original.Id,(await world.PartyOfAsync(staying.Session,default))!.Id);
+
+        // 最后一人回城，旧队伍和副本登记都应释放。重复落地不能重复删队。
+        await staying.Session.SubmitAsync(new Select(staying.Actor));
+        await Dispatch(handlers[42],staying,42,[]);
+        Check.True(await world.ReturnToTownAsync(staying.Session,staying.View(),default));
+        foreach(var peer in new[]{leaver,staying})
+        {
+            Check.True(await world.PartyOfAsync(peer.Session,default) is null);
+            Check.True(await world.LoadedRunAsync(peer.Session,default) is null);
+            CheckRemovedOnce(peer);
+        }
+        Check.True(dungeon.Members.Count==0&&dungeon.Loaded.Count==0&&dungeon.HeldLoads.Count==0);
+        Check.True(await world.ReturnToTownAsync(staying.Session,staying.View(),default));
+        CheckRemovedOnce(staying);
+
+        // 主动 C12 建立的单人队没有旧副本登记，落地后仍可邀请刚才的队友。
+        await world.ApplyOrdinaryCreateAsync(staying.Session,new(0,0,4,0,0,0),91,default);
+        Check.True(await world.ReturnToTownAsync(staying.Session,staying.View(),default));
+        Check.True(await world.PartyOfAsync(staying.Session,default) is {Id:91,Implicit:false,Members.Count:1});
+        await world.InviteAsync(staying.Session,new(leaver.Actor,0,0,0,0),3,default);
+        await world.AnswerAsync(leaver.Session,new(staying.Actor,0,false),4,default);
+        Check.True(await world.PartyOfAsync(leaver.Session,default) is {Id:91,Members.Count:2});
+        Check.True(await world.PartyHasMultipleMembersAsync(staying.Session,default));
     }
 
     // A town entry and each party publication end with a full directory snapshot.

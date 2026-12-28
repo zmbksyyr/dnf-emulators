@@ -4,6 +4,15 @@
 
 参考版本：[REHomeGOD/DNF100CN-Perfect，846ba134](https://github.com/REHomeGOD/DNF100CN-Perfect/tree/846ba13426ea9344cb608b9df04b21247bc05442)。下文“参考”文件以 `02-开发源码/精灵的诗歌/src/FreshRoot/` 为根，行号固定于该提交；“本地”以 `Server/src/` 下 `G=Serve100.Game/`、`H=Serve100.Host/`、`R=Serve100.Infrastructure/Resources/`、`P=Serve100.Protocol/` 表示，按方法名查阅当前工作树，测试以 `Server/tests/Serve100.Tests/` 为根。C 表示请求，A 表示同号响应，N 表示通知。此文是源码及表数据对照，不是客户端实测、全任务兼容或已部署的证明。本地设计细节见 [任务模块索引](Quests.md)。
 
+## 剧情副本通关与结算
+
+入口见 `G/LocalStoryDungeonRules.cs`。剧情资格来自入场时冻结的迷宫和任务关联，交付后仍能核实本局。普通副本、教程、团本及带专属结算的玩法保留各自流程。
+
+1. C37 加载、C39 击杀或物件移除共用房间与副本状态更新。独立战斗层按实际地图取演员。房间地图和别名分别匹配任务，同一局同格只计一次房间数。清房条件按本地 PVF 的难度、房间数及目标地图检查，进入末房前仍可折返。
+2. 任务可以在计入目标房间后就绪。进入结算还要满足终点、场上目标和剧情条件。首领先死时，最后一个任务物件的持久回执记录通关时间及经验总数，结算同时复核死亡和物件回执。
+3. `H/LocalDungeonCombatModule.TryScriptedSettlementAsync` 在 C37、C39、C33、C34、C46 后重查。优先使用本局有效 C117，缺失时按已提交的终点事实选择确认对象。单人已加载末房的提前评分仅在当前会话、角色、局、地图和死亡轮次一致时使用。C46 和任务完成标记都不能单独触发清场。
+4. 排查时按同一个 RunId 对照死亡或物件回执、任务目标、结算 entry 和 result。回归入口见 `LocalDungeonSettlementTests.StoryCombat.cs`、`.StoryObjectives.cs`、`.PassiveHuntOrder.cs` 与 `.Weiyang.cs`。
+
 ## 本轮全库对照和实现范围
 
 - [逐 ID 对照表](QuestReferenceDiff.tsv)与[差异摘要、复现命令](QuestReferenceDiff.md)由 `Tool/Compare-QuestReference.py` 生成。三份参考主目录按 ID 比较；逐字段比对使用 Perfect 的完整原文，不拿其余两库的扁平数据替代。本地与参考同号 2902 项，57 项有规则字段差异。#3553、#12469 的目标和 48 项职业奖励均按本机 PVF，不移植本机缺少的任务号或职业物品。

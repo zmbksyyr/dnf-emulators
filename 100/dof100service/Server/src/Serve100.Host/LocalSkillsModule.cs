@@ -20,12 +20,45 @@ public static class LocalSkillsModule
         BodyProbes.Register(260,new ParseBodyProbe(body=>LocalSkillStylePackets.ReadSwitch(body)));
         BodyProbes.Register(439,new ParseBodyProbe(body=>LocalSkillsPackets.ReadCommandLocks(body)));
         BodyProbes.Register(331,new ParseBodyProbe(body=>LocalSkillsPackets.ReadCommands(body)));
+        BodyProbes.Register(500,new ParseBodyProbe(body=>LocalComboPackets.ReadUpload(body)));
+        BodyProbes.Register(502,new ParseBodyProbe(body=>LocalComboPackets.ReadAuto(body)));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,500),new ComboHandler());
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,502),new ComboHandler());
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,29),new SkillHandler(quests));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,28),new SkillHandler(quests));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,483),new SkillHandler(quests));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,260),new SkillHandler(quests));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,439),new CommandLocksHandler());
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,331),new CommandSaveHandler());
+    }
+    private sealed class ComboHandler:IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var snapshot=context.Session.Snapshot;
+            var account=snapshot.Get<LocalAccountSnapshot>();
+            if(packet.Opcode==502)
+            {
+                // ACK502 invokes the native auto-combine button. The subsequent C500 owns the result.
+                var (index,mode)=LocalComboPackets.ReadAuto(packet.Body);
+                bool accepted=account is {Phase:LocalEntryPhase.TownReady,Selected:{Job:9,Gameplay.Initialized:true} actor}
+                    &&mode==0&&index==(LocalSkillBuilds.Display(actor,LocalSkillBuilds.IsDuel(snapshot.Get<LocalChannelState>())).Gameplay.SkillStyles?.Active??0);
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,502,packet.Sequence,
+                    accepted?[1]:LocalSkillsPackets.Rejected(19)),token);
+                return new(accepted?"LocalComboAutoAccepted":"LocalComboAutoRejected");
+            }
+            var (page,kind)=LocalComboPackets.ReadUpload(packet.Body);
+            // The rebuild path in 0x143F97380 itself uploads the client's .skl defaults.
+            // A loading screen cannot edit the player's saved arrangement.
+            if(account?.Phase==LocalEntryPhase.TownLoading)return new("LocalComboChainsInitializing");
+            var groups=page.Groups.Select(g=>new LocalComboGroup(g.Root,g.Children.ToImmutableArray())).ToImmutableArray();
+            var result=await context.Session.SubmitAsync(new LocalComboChainSaveCommand(page.Index,kind,groups),token);
+            var outcome=result.Outcome as LocalGameplayOutcome??throw new ProtocolException("Missing combination save outcome");
+            if(outcome.Result==LocalGameplayStatus.LeaseLost)throw new ProtocolException("Skill account lease lost");
+            await context.RecordResultAsync("LocalComboChains"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
+                {page.Index,Mode=kind,Character=outcome.Account.Selected?.Id,Revision=outcome.Account.Selected?.Revision,outcome.Reason}));
+            return new("LocalComboChains"+outcome.Result,outcome.Reason);
+        }
     }
     private sealed class CommandLocksHandler : IFrameHandler
     {
@@ -106,7 +139,7 @@ public static class LocalSkillsModule
                 &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:{} character})
             {
                 await Locks(character,token);
-                await ProjectAsync(context,packet.Sequence,character,token);
+                await ProjectAsync(context,packet.Sequence,character,token,rebuild:true);
             }
             // Apply committed conversion preferences after the final ready
             // actor synchronization. Current main uses full Mode1 here, so
@@ -137,7 +170,7 @@ public static class LocalSkillsModule
                     &&binding.Body.Length>=28&&System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(binding.Body.AsSpan(26))==actor.Id)
                 {
                     projected=true;
-                    await ProjectAsync(context,packet.Sequence,actor,ct);
+                    await ProjectAsync(context,packet.Sequence,actor,ct,rebuild:true);
                     await context.SendAsync(frame,ct);
                     await Locks(actor,ct);
                     return;
@@ -232,7 +265,8 @@ public static class LocalSkillsModule
             // rebuilds the skill objects, so do not append it to a slot move.
             if(outcome.Result==LocalGameplayStatus.Learned)
             {
-                await ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,token);
+                // N19 destroys the in-progress native combo editor before its C500 save.
+                if(outcome.Account.Selected!.Job!=9)await ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,token);
                 if(quests is not null&&LocalQuestDuelTraining.IsKnown(outcome.QuestId)&&outcome.Assets is {} assets)
                 {
                     foreach(var projection in LocalQuestsModule.ProjectionPackets(outcome.Account.Selected!,assets,quests))
@@ -250,7 +284,7 @@ public static class LocalSkillsModule
             return new("LocalSkills"+outcome.Result,outcome.Reason);
         }
     }
-    public static ValueTask ProjectAsync(RouteContext context,ushort sequence,LocalCharacter character,CancellationToken token)
+    public static async ValueTask ProjectAsync(RouteContext context,ushort sequence,LocalCharacter character,CancellationToken token,bool rebuild=false)
     {
         character=LocalSkillBuilds.Display(character,LocalSkillBuilds.IsDuel(context.Session.Snapshot.Get<LocalChannelState>()));
         var training=context.Session.Snapshot.Get<LocalDuelTrainingSkills>();
@@ -261,7 +295,31 @@ public static class LocalSkillsModule
             &&LocalQuestDuelTraining.Ready(account,context.Session.Snapshot.Get<LocalChannelState>(),
                 context.Session.Snapshot.Get<LocalDungeonState>(),context.Session.Snapshot.Get<LocalTownRecovery>()))
             character=character with {Gameplay=training.Profile};
-        return context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,19,sequence,SkillsBody(character)),token);
+        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,19,sequence,SkillsBody(character)),token);
+        foreach(var (opcode,body) in ComboProjection(character,context.Skills,rebuild))
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
+    }
+    public static (ushort Opcode,byte[] Body)[] ComboProjection(LocalCharacter character,ILocalSkillCatalog? catalog,bool rebuild=false)
+    {
+        if(character.Job!=9||catalog is null)return [];
+        var preset=catalog.ComboPreset(character.Job);
+        if(preset.IsDefaultOrEmpty)return [];
+        var profile=character.Gameplay;
+        LocalComboPage[] Pages(bool initial)
+        {
+            var pages=new LocalComboPage[profile.SkillStyles is null?1:2];
+            for(byte index=0;index<pages.Length;index++)
+            {
+                var page=LocalSkillStyles.Page(profile,index);
+                var groups=initial?preset:LocalComboSkills.Learned(profile.ComboChains?.GetValueOrDefault(index,preset)??preset,
+                    page.Skills,catalog);
+                pages[index]=new(index,groups.Select(g=>new LocalComboWireGroup(g.Root,g.Children.ToArray())).ToArray());
+            }
+            return pages;
+        }
+        // Rebuild once on entry, then replace the client's generated chains with learned steps.
+        byte[] learned=LocalComboPackets.Restore(false,Pages(false));
+        return rebuild?[(433,LocalComboPackets.Restore(true,Pages(true))),(433,learned)]:[(433,learned)];
     }
     public static byte[] SkillsBody(LocalCharacter character)
     {

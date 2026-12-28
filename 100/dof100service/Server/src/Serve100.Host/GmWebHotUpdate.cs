@@ -302,8 +302,9 @@ public sealed partial class GmWebService
 
     private sealed record HotWriteResult(string Message,int Count);
 
-    private static object HotUpdateState(LocalHotUpdateSnapshot snapshot)=>new
+    private object HotUpdateState(LocalHotUpdateSnapshot snapshot)=>new
     {
+        wisdomBase=WisdomEquipment?.WisdomBase,
         sellOverrides=snapshot.SellPrices.OrderBy(pair=>pair.Key.ScopeType).ThenBy(pair=>pair.Key.ScopeId).ThenBy(pair=>pair.Key.ItemId)
             .Select(pair=>new{scopeType=pair.Key.ScopeType,scopeId=pair.Key.ScopeId,itemId=pair.Key.ItemId,sellGold=pair.Value}).ToArray(),
         upgradeSuccessOverrides=snapshot.UpgradeSuccess.OrderBy(pair=>pair.Key.ScopeType).ThenBy(pair=>pair.Key.ScopeId).ThenBy(pair=>pair.Key.Mode).ThenBy(pair=>pair.Key.TargetLevel)

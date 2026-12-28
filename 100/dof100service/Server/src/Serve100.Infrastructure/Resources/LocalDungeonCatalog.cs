@@ -434,7 +434,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 BuildWatcher(resources.ReadText(worlds.Entries[LocalWisdomRules.Gate],Budget),resources.ReadText(dungeons.Entries[LocalWisdomRules.Watcher],Budget),
                     map=>resources.ReadDungeonMapText(maps.Entries[map],Budget),code=>monsters.Entries.ContainsKey(code),wisdomEquipment.Hash,
                     resources.ReadText("etc/freepassitem.etc",Budget),resources.ReadText("etc/detectionstone.etc",Budget),
-                    resources.ReadText("contents/2021/thewatcherofcrack/etc/thewatcherofcrack.etc",Budget));
+                    resources.ReadText(LocalWisdomEquipmentCatalog.WatcherPath,Budget));
             var storm=quests is null?ImmutableArray<LocalDungeonDefinition>.Empty:
                 BuildStormLane(resources.ReadText(worlds.Entries[LocalStormLaneRules.Gate],Budget),resources.ReadText("etc/dungeonetc/stormlane.etc",Budget),
                     id=>resources.ReadText(dungeons.Entries[id],Budget),id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),code=>monsters.Entries.ContainsKey(code),

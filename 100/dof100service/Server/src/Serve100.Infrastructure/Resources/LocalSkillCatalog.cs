@@ -16,6 +16,8 @@ public sealed class LocalSkillCatalog(PvfResourceProvider resources) : ILocalSki
     private readonly Dictionary<byte,ImmutableDictionary<byte,LocalAdvancementBranch>> _namedBranches=[];
     private readonly Dictionary<byte,string> _characterPaths=[];
     private readonly Dictionary<byte,ImmutableArray<LocalLearnedSkill>> _initial=[];
+    private ImmutableArray<LocalComboGroup> _comboPreset=[];
+    private ImmutableArray<int> _comboShortcuts=[];
     private readonly Dictionary<byte,ImmutableArray<LocalSkillDefinition>> _secondAwakenings=[];
     private readonly Dictionary<(byte,ushort),LocalSkillDefinition> _definitions=[];
     private readonly Dictionary<(byte,ushort),string> _unsupported=[];
@@ -83,6 +85,7 @@ public sealed class LocalSkillCatalog(PvfResourceProvider resources) : ILocalSki
         {
             string text=resources.ReadText(path,1024*1024);
             var initial=ParseGrants(text);
+            if(job==9)PrepareComboPreset(text);
             var stages=new Dictionary<byte,ImmutableArray<int>>();
             var advancement=ParseAdvancementGrants(text,stages);
             var names=Regex.Matches(LocalGameplayResourceText.Section(text,"growtype name"),@"`([^`]*)`").Select(m=>m.Groups[1].Value.Trim()).ToArray();
@@ -183,15 +186,40 @@ public sealed class LocalSkillCatalog(PvfResourceProvider resources) : ILocalSki
         if(result.Count==0)throw new InvalidDataException("Character growtype blocks are absent");
         return result.ToImmutable();
     }
+    public ImmutableArray<LocalComboGroup> ComboPreset(byte job)
+    {
+        if(job!=9)return [];
+        lock(_gate)
+        {
+            if(!_prepared.Contains(job))throw new InvalidOperationException("Skill job must be prepared outside the session owner");
+            return _comboPreset;
+        }
+    }
+    private void PrepareComboPreset(string text)
+    {
+        // DSSwordman.chr assigns the final two chains differently from comboset4/5.skl.
+        var groups=ImmutableArray.CreateBuilder<LocalComboGroup>(6);
+        string combo=LocalGameplayResourceText.Section(text,"preset combo skill");
+        foreach(string part in combo.Split("`combo`",StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries))
+        {
+            var ids=LocalGameplayResourceText.Integers(part);
+            if(ids.Length is <2 or >7 || ids.Any(id=>id is <=0 or >ushort.MaxValue))
+                throw new InvalidDataException("Invalid Dark Knight preset combo skill");
+            groups.Add(new((ushort)ids[0],ids.Skip(1).Select(id=>(ushort)id).ToImmutableArray()));
+        }
+        var preset=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"preset skill"));
+        if(groups.Count!=6 || preset.Length<12 || !groups.Select(g=>(int)g.Root).SequenceEqual(preset.Take(6)))
+            throw new InvalidDataException("Dark Knight preset shortcuts must begin with the six combo roots");
+        _comboPreset=groups.MoveToImmutable();
+        _comboShortcuts=preset[..12];
+    }
     public ImmutableArray<LocalLearnedSkill> Initial(byte job)
     {
         lock(_gate)
         {
             if(_initial.TryGetValue(job,out var saved))return saved;
             if(!_prepared.Contains(job))throw new InvalidOperationException("Skill grants must be prepared outside the session owner");
-            // DemonicSwordman/comboset0..5 are the six lower-row buttons.
-            // Ordinary skills use the upper row, leaving slots 6 and 13 unused.
-            int active=0,unbound=102;ushort[] shortcuts=job==9?[7,8,9,10,11,12]:[0,1,2,6,7,8,9,10,11,3,4,5];
+            int active=0,unbound=102;ushort[] shortcuts=[0,1,2,6,7,8,9,10,11,3,4,5];
             var rows=ImmutableArray.CreateBuilder<LocalLearnedSkill>();
             foreach(var grant in Grants(job).OrderBy(p=>p.Key))
             {
@@ -202,9 +230,15 @@ public sealed class LocalSkillCatalog(PvfResourceProvider resources) : ILocalSki
                     string reason=_unsupported.GetValueOrDefault((job,grant.Key))??"Skill is absent from its job list";
                     throw new InvalidDataException($"Initial skill cannot be prepared: job={job}, id={grant.Key}, rank={grant.Value}, character={_characterPaths[job]}, list={_jobs![job]}, path={path}: {reason}");
                 }
-                ushort slot=job==9&&grant.Key is >=118 and <=123?(ushort)(grant.Key-118):
-                    definition.Active && active<shortcuts.Length ? shortcuts[active++] : checked((ushort)unbound++);
-                rows.Add(new(grant.Key,grant.Value,slot));
+                // Keep gaps for unlearned preset skills. Combo children start after the twelve shortcuts.
+                int slot=-1;
+                if(definition.Active)
+                {
+                    if(job==9)slot=_comboShortcuts.IndexOf(grant.Key);
+                    else if(active<shortcuts.Length)slot=shortcuts[active++];
+                }
+                if(slot<0)slot=unbound++;
+                rows.Add(new(grant.Key,grant.Value,checked((ushort)slot)));
             }
             saved=rows.ToImmutable();LocalSkillsRules.Validate(saved);_initial[job]=saved;return saved;
         }

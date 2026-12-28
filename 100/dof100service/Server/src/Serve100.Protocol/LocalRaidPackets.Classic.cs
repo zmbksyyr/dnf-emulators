@@ -32,7 +32,8 @@ public static partial class LocalRaidPackets
 
     public static IEnumerable<(ushort Opcode,byte[] Body)> ClassicNotices(LocalRaidClock clock,
         LocalRaidMember leader,LocalClassicProgress p,IReadOnlySet<uint> open,bool opening=false,
-        bool entered=false,bool status=false,bool changed=false,bool resuming=false)
+        bool entered=false,bool status=false,bool changed=false,bool resuming=false,byte? previousArea=null,
+        uint[]? previousCleared=null)
     {
         var notices=new List<(ushort Opcode,byte[] Body)>();
         ushort actor=Actor(leader.Actor);
@@ -64,14 +65,18 @@ public static partial class LocalRaidPackets
         {
             // Fiend War owns a separate 3-byte state and area board. It does
             // not use the ordinary raid's dungeon selector or party projection.
-            if(refresh&&!p.Finished)notices.Add((FiendStateOpcode,FiendState(2)));
+            // 100CN 0x1418AC890 case 2 每次都会弹出 75516。换区、入图和查战况只刷新战场数据。
+            if((opening||resuming)&&!p.Finished)notices.Add((FiendStateOpcode,FiendState(2)));
             if(refresh||entered||p.Finished)
             {
                 int area=p.Area;
                 if(clock.CurrentDungeon!=0)
                     area=Enumerable.Range(6,38).First(i=>p.Map(i)==clock.CurrentDungeon);
-                notices.Add((1513,new PacketWriter(14).U8(1).U32(1).U8(checked((byte)area)).U32(actor).U32(0).Bytes()));
-                FiendBoard(notices,p,clock.CurrentDungeon);
+                // 0x1418AD880 按区域、角色维护位置。换区先撤销旧格再登记新格。
+                var positions=new PacketWriter().U8(previousArea.HasValue?(byte)2:(byte)1);
+                if(previousArea is {} from)positions.U32(2).U8(from).U32(actor).U32(0);
+                notices.Add((1513,positions.U32(1).U8(checked((byte)area)).U32(actor).U32(0).Bytes()));
+                FiendBoard(notices,p,clock.CurrentDungeon,opening||resuming?null:previousCleared);
             }
             if(!p.Single&&p.Enemies!=null&&!p.Finished)
                 FiendWaves(notices,p,clock,refresh||entered);
@@ -169,12 +174,12 @@ public static partial class LocalRaidPackets
 
     // 100CN handlers 188B190/188ACC0 read 10/14 bytes per unit. Use stable
     // area identities and withdraw cleared rows, including on a restored board.
-    private static void FiendBoard(List<(ushort Opcode,byte[] Body)> notices,LocalClassicProgress p,uint current)
+    private static void FiendBoard(List<(ushort Opcode,byte[] Body)> notices,LocalClassicProgress p,uint current,uint[]? previousCleared)
     {
         bool Won(int area)=>p.Cleared.Contains(p.Map(area));
         bool radar=p.Single?p.Branch==1||Won(38):Won(15);
         bool battery=p.Single?p.Branch==0||Won(40):Won(17);
-        var rows=new List<(int,int)>{(81,radar?1:0),(82,battery?1:0),(105,1),(129,p.Branch)};
+        var rows=new List<(int Id,int Value)>();
         (int Area,int Kind)[] units=p.Single
             ?p.Branch==0?[(35,2),(36,3),(37,4),(39,7),(42,11),(43,13)]
                 :[(35,2),(36,1),(37,9),(39,8),(41,10),(42,12),(43,13)]
@@ -193,10 +198,23 @@ public static partial class LocalRaidPackets
             if(monster)count++;
             else unit.U32(2);
         }
-        if(!p.Single)
+        // 100CN 0x1418AD0A0 对 81..88 每次都广播。首次先给设施再置 105，之后只发实际变化。
+        if(p.Single)
         {
-            int[] facilities=[19,21,23,27,28,29];
-            for(int i=0;i<facilities.Length;i++)rows.Add((83+i,Won(facilities[i])?0:1));
+            rows.Add((81,radar?1:0));
+            rows.Add((82,battery?1:0));
+        }
+        else
+        {
+            ReadOnlySpan<int> facilities=[15,17,19,21,23,27,28,29];
+            for(int i=0;i<facilities.Length;i++)
+            {
+                int area=facilities[i];
+                bool won=Won(area);
+                if(previousCleared!=null&&previousCleared.Contains(p.Map(area))==won)continue;
+                bool active=i<2?won:!won;
+                rows.Add((81+i,active?1:0));
+            }
             if(current is 291100364 or 291100339||Won(30)||Won(31))
             {
                 rows.Add((92,Won(30)?10:2));
@@ -205,6 +223,11 @@ public static partial class LocalRaidPackets
                 rows.Add((95,Won(30)?0:100));
                 rows.Add((96,Won(31)?0:100));
             }
+        }
+        if(p.Single||previousCleared==null)
+        {
+            rows.Add((105,1));
+            rows.Add((129,p.Branch));
         }
         notices.Add((1514,new PacketWriter().U8(count).Raw(monsters.Bytes()).Bytes()));
         notices.Add((1515,new PacketWriter().U8((byte)(units.Length-count)).Raw(enemies.Bytes()).Bytes()));

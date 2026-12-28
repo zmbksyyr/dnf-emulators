@@ -62,6 +62,17 @@ internal static partial class LocalDungeonSettlementTests
         }
         Check.True(f.Run.DungeonCleared,"last passive hunt target did not establish the withheld clear");
         Check.True(f.Run.ClearedRooms.Contains((room.X,room.Y)));
+        ushort target=LocalDungeonSettlementRules.ScriptedSettlementActor(f.Run)??throw new Exception("missing defeated boss");
+        var confirmation=Confirmation(target,f.Account.Selected!.Id);
+        var last=f.Assets.Receipts.Values.Where(r=>r.Key.StartsWith(LocalDungeonCombatRules.PassiveKey(f.Run,room,18568)+":",StringComparison.Ordinal))
+            .MaxBy(r=>r.Revision)!;
+        var missing=f.Assets with {Receipts=f.Assets.Receipts.Remove(last.Key)};
+        Check.Throws<InvalidDataException>(()=>LocalDungeonSettlementRules.Proof(f.Account,missing,f.Run,target,confirmation.CompleteBody));
+        Check.Equal(LocalDungeonSettlementStatus.Entered,(await Execute(f,confirmation)).Result);
+        Check.Equal(LocalDungeonSettlementStatus.Completed,(await Execute(f,Play())).Result);
+        long revision=f.Assets.Revision;
+        Check.Equal(LocalDungeonSettlementStatus.ResultReplay,(await Execute(f,Play())).Result);
+        Check.Equal(revision,f.Assets.Revision);
     }
     // 3347 把治疗剂交给诺诺拉：3425 是它的首个子任务。61/maze5 的 76331 只连接 3425
     // （不连接父任务 3347），3425 要打掉的 109001851 是宽被动物件。修复前该 C39 因

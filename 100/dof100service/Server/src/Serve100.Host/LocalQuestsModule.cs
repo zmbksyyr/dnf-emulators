@@ -317,9 +317,12 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
                 }
             }
             if(cappedReward)await SendAdventureAsync(context,packet.Sequence,outcome.Account.Selected!,token);
-            if(outcome.Result is LocalGameplayStatus.Progressed or LocalGameplayStatus.Completed&&inDungeon
-                &&module._quests.Get(outcome.QuestId) is {Kind:LocalQuestKind.Cinematic})
-                await LocalDungeonCombatModule.TryCinematicMovieSettlementAsync(context,packet.Sequence,module._quests,token,questCallback:true);
+            // 任务物件、电影或副本内交付都可能解除最后一道结算条件。先投影任务，再检查本局清场证据。
+            if(inDungeon&&packet.Opcode is 33 or 34&&outcome.Result is LocalGameplayStatus.Progressed or LocalGameplayStatus.Completed
+                &&run is {DungeonCleared:true,Definition:{} definition}
+                &&(definition.QuestConnections.Contains(outcome.QuestId)
+                    ||module._quests.Get(outcome.QuestId) is {Parent:>0} child&&definition.QuestConnections.Contains(child.Parent)))
+                await LocalDungeonCombatModule.TryScriptedSettlementAsync(context,packet.Sequence,module._quests,token,packet.Opcode);
             return new("LocalQuests"+outcome.Result,outcome.Reason);
         }
     }

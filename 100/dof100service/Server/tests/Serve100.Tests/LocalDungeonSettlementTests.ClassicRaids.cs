@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Storage;
+using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
@@ -16,7 +17,7 @@ internal static partial class LocalDungeonSettlementTests
         await Run(false,false,[]);
         await Run(true,true,[]);
         await Run(false,true,[5350,5351,5352,5353,5354,5358,5356]);
-        await Run(false,false,[291100353,291100361,291100362,291100363,291100364,291100339]);
+        await Run(false,false,[291100350,291100353,291100361,291100362,291100363,291100364,291100339]);
         await Run(true,true,[291100391,291100393,291100394,291100397]);
         await Run(true,false,[4995,4996,4997,4998,5003]);
         await Run(false,true,[5350,5351,5352,5357,5354,5355,5358,5356],1);
@@ -121,15 +122,42 @@ internal static partial class LocalDungeonSettlementTests
                 return;
             }
             await Dungeon(new LocalDungeonSelectCommand(route[0]),LocalDungeonStatus.Rejected);
+            var entry=new LocalEntryExecutor(f.Store,new CommerceIntegrationTests.Characters(),guide:guide);
+            async Task Walk(LocalTownChangeCommand change,LocalEntryStatus expected=LocalEntryStatus.RaidAreaChanged)
+            {
+                var before=channel;
+                var moved=(LocalEntryOutcome)Apply(await entry.ExecuteAsync(change,Context(),default));
+                Check.Equal(expected,moved.Status);
+                if(expected==LocalEntryStatus.RaidAreaChanged)Check.Equal((ushort)change.Area,channel.Position!.Area);
+                else Check.True(ReferenceEquals(before,channel));
+            }
+            var middle=new LocalTownChangeCommand(57,4,214,465,5,57,2);
+            if(!prey&&!single)await Walk(middle,LocalEntryStatus.InvalidPhase);
             raid=raid with {Timer=new(TimeProvider.System.GetTimestamp()-16*TimeProvider.System.TimestampFrequency,0,-1)};
             Check.Equal("Opened",(await Team(new(LocalRaidAction.Pulse,1,ch,raid.Key))).Status);
             await Dungeon(new LocalDungeonSelectCommand(route[^1]),LocalDungeonStatus.Rejected);
+            if(!prey&&!single)
+            {
+                // 实机 C36 先写目标再写来源。基地左门通往团外，拒绝后仍可走中路。
+                var left=LocalEntryPackets.ReadTownChangeRequest(Convert.FromHexString("39000000011505AC01053900000002000000000000"));
+                Check.True(left is {Town:57,Area:1,PreviousTown:57,PreviousArea:2,X:1301,Y:428});
+                await Walk(new(left.Town,left.Area,left.X,left.Y,left.Direction,left.PreviousTown,left.PreviousArea),
+                    LocalEntryStatus.InvalidPhase);
+                await Walk(middle);
+                await Walk(new(57,7,419,601,5,57,4));
+                await Dungeon(new LocalDungeonEnterCommand(291100341,true,0){ClassicArrival=channel},LocalDungeonStatus.Rejected);
+                await Walk(new(57,11,40,319,5,57,7));
+                await Walk(new(57,16,89,355,5,57,11));
+                await Dungeon(new LocalDungeonEnterCommand(291100348,true,0){ClassicArrival=channel},LocalDungeonStatus.Rejected);
+                Check.Equal(LocalDungeonPhase.Idle,f.Run.Phase);
+            }
             var mails=new HashSet<long>();
             foreach(uint id in route)
             {
                 Check.True(raid.Available(0).Contains(id),$"CH{ch} closed {id}, open {string.Join(',',raid.Available(0))}");
-                await Dungeon(new LocalDungeonSelectCommand(id),LocalDungeonStatus.SelectorOpened);
                 var enter=new LocalDungeonEnterCommand(id,true,0){Difficulty=0};
+                if(id==291100350)enter=enter with {ClassicArrival=channel};
+                else await Dungeon(new LocalDungeonSelectCommand(id),LocalDungeonStatus.SelectorOpened);
                 await Dungeon(enter with {Difficulty=4},LocalDungeonStatus.Rejected);
                 if(single)await Dungeon(enter with {PartySize=2},LocalDungeonStatus.Rejected);
                 await Dungeon(enter,LocalDungeonStatus.EntryStarted);

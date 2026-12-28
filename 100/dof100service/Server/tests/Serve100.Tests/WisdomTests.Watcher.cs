@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Net;
 using System.Net.Sockets;
+using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Serve100.Game;
 using Serve100.Host;
@@ -63,11 +64,62 @@ internal static partial class WisdomTests
         Check.Equal(0L,LocalItemRules.All(await store.ReadAssetsAsync(owner.Snapshot.Get<LocalAccountSnapshot>()!,token)).Sum(item=>(long)item.Count));
     }
 
+    private static void WatcherRates(LocalWisdomEquipmentCatalog equipment)
+    {
+        static LocalWisdomBaseRates Parse(string rows)=>LocalWisdomEquipmentCatalog.ParseWatcherRates(
+            $"[break in monster prob basic dungeon]\n{rows}\n[/break in monster prob basic dungeon]\n"+
+            "[break in monster prob reward dungeon]\n109013266 10500 109013271 9999\n[/break in monster prob reward dungeon]");
+        var reversed=Parse("109013271 8123\n109013261 123456");
+        Check.Equal((123456U,8123U,0U),(reversed.Epic,reversed.Mythic,reversed.Product));
+        Check.Throws<InvalidDataException>(()=>LocalWisdomEquipmentCatalog.ParseWatcherRates(""));
+        foreach(var bad in new[]{"109013261 100","109013271 200","109013261 100 109013261 200 109013271 300",
+            "109013261 100 109013271 200 109013271 300","109013261 -1 109013271 10","109013261 100 109013271 1000001",
+            "109013261 999999 109013271 2"})
+            Check.Throws<InvalidDataException>(()=>Parse(bad));
+
+        var watcher=equipment.WatcherBase;var wisdom=equipment.WisdomBase;
+        Check.Equal((150000U,5500U,0U),(watcher.Epic,watcher.Mythic,watcher.Product));
+        Check.Equal("pvf",watcher.Source);
+        Check.True(watcher!=wisdom);
+        foreach(var rates in new[]{watcher,wisdom})
+        {
+            // 每个区间都检查首尾，分别放大神话、史诗，再叠加角色史诗倍率和探索神话增益。
+            void Boundaries(int epic,int mythic,uint mythicEnd,uint epicWidth,int buffs=0,double multiplier=1)
+            {
+                byte Pool(uint draw)=>LocalWisdomRules.Pool(draw,epicPercent:epic,mythicPercent:mythic,
+                    mythicBuffs:buffs,epicMultiplier:multiplier,baseRates:rates);
+                uint epicEnd=mythicEnd+epicWidth;
+                Check.Equal((byte)3,Pool(mythicEnd-1));
+                Check.Equal((byte)2,Pool(mythicEnd));
+                Check.Equal((byte)2,Pool(epicEnd-1));
+                if(rates.Product!=0)Check.Equal((byte)1,Pool(epicEnd));
+                Check.Equal((byte)0,Pool(epicEnd+rates.Product));
+            }
+            Boundaries(100,100,rates.Mythic,rates.Epic);
+            Boundaries(100,200,2*rates.Mythic,rates.Epic);
+            Boundaries(200,100,rates.Mythic,2*rates.Epic);
+            Boundaries(200,200,2*rates.Mythic*106/100,3*rates.Epic,3,1.5);
+            Check.Equal((byte)3,LocalWisdomRules.Pool(999999,mythicPercent:LocalPlayPolicy.GuaranteedMythic,baseRates:rates));
+        }
+        var buff=new LocalWisdomBuff(LocalWisdomBuff.Mythic,3);
+        void Frozen(LocalWisdomReward plan,LocalWisdomBaseRates expected,LocalWisdomBaseRates other)
+        {
+            var restored=JsonSerializer.Deserialize<LocalWisdomReward>(JsonSerializer.Serialize(plan))!;
+            Check.Equal(expected,restored.BaseRates);
+            Check.True(restored is {EpicPercent:200,MythicPercent:200,EpicRateMultiplier:1.5}&&restored.Buff==buff);
+            LocalWisdomRules.Validate(restored);
+            Check.True(!LocalWisdomRules.Same(plan,plan with {BaseRates=other}));
+        }
+        Frozen(equipment.PlanWatcher(5,buff,200,200,1.5),watcher,wisdom);
+        Frozen(equipment.Plan(5,false,buff,200,200,1.5),wisdom,watcher);
+    }
+
     private static Task ActualWatcher()
     {
         using var provider=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
         var items=new LocalPvfItemTemplates(provider);var equipment=new LocalWisdomEquipmentCatalog(provider,items,new LocalOculusBossEquipmentCatalog(provider,items));
         equipment.Prepare();
+        WatcherRates(equipment);
         var catalog=new LocalDungeonCatalog(provider,wisdomEquipment:equipment);
         var mazes=catalog.PreparedDefinitions().Where(row=>row.Id==LocalWisdomRules.Watcher).OrderBy(row=>row.MazeIndex).ToArray();
         Check.Equal(4,mazes.Length);
@@ -98,9 +150,11 @@ internal static partial class WisdomTests
         var materials=new LocalAwakeningMaterialDropCatalog(provider,items);materials.Prepare(mazes);
         var drops=new LocalDungeonDropCatalog(provider,items,equipment);drops.Prepare(mazes);
         var pools=new HashSet<byte>();
-        for(uint seed=0;pools.Count<4;seed++)
+        for(uint seed=0;seed<5000&&pools.Count<3;seed++)
         {
             var plan=equipment.PlanWatcher(seed,default,100,100,1);
+            Check.Equal(equipment.WatcherBase,plan.BaseRates);
+            Check.True(plan.Pool is 0 or 2 or 3);
             if(!pools.Add(plan.Pool))continue;
             foreach(var maze in mazes)
             {
@@ -111,15 +165,16 @@ internal static partial class WisdomTests
                 var fallen=drops.Roll(run,actor,room.Monsters[at]);
                 long Count(uint id)=>fallen.Where(row=>row.Template?.TemplateId==id).Sum(row=>(long)row.StackCount);
                 Check.Equal(3L,Count(490020105));Check.Equal(10L,Count(10313459));Check.True(Count(10312874) is 2 or 3);
-                Check.Equal(plan.Pool>=2,plan.Reward is {} gear&&fallen.Contains(gear));
+                Check.Equal(plan.Pool!=0,plan.Reward is {} gear&&fallen.Contains(gear));
                 Check.True(fallen.Length<=LocalDungeonDropRules.MaximumDropsPerDeath);
                 LocalDungeonDropRules.Freeze(run,room,actor,1,fallen,DateTimeOffset.UtcNow);
                 _=materials.Roll(run,actor,room.Monsters[at]);
                 Check.True(drops.Roll(run,checked((ushort)(actor-at+room.Monsters.ToList().FindIndex(m=>m.Dummy))),room.Monsters.Single(m=>m.Dummy)).IsEmpty);
             }
         }
+        Check.True(pools.SetEquals([0,2,3]));
         // GM 倍率在入场时冻结，领主掉落按同一倍率复验。
-        var boosted=equipment.PlanWatcher(5,default,100,100,3);var held=mazes[3] with {WisdomReward=boosted};
+        var boosted=equipment.PlanWatcher(5,new(LocalWisdomBuff.Mythic,3),200,200,1.5);var held=mazes[3] with {WisdomReward=boosted};
         var end=held.Rooms.Single(held.IsBossRoom);
         var again=new LocalDungeonState(Guid.NewGuid(),1,1,LocalDungeonPhase.Ready,182,[held.Id],held){RunId=Guid.NewGuid(),Room=end,Seed=5,RewardLevel=100};
         _=drops.Roll(again,checked((ushort)(LocalDungeonNavigation.ActorBase(again)+1)),end.Monsters[1]);

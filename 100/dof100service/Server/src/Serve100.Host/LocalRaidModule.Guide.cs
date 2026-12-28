@@ -78,7 +78,7 @@ public static partial class LocalRaidModule
             return;
         }
         if(Current())await BoardAsync(context,0,token,opening:result.Status=="Opened");
-        if(Current()&&raid.ValidClassic)await ClassicMotionAsync(context,token);
+        if(Current()&&raid.ValidClassic)await ClassicMotionAsync(context,token,previous:expected.Classic);
     }
 
     // 成品服希洛克：第一阶段翻牌结束后推 N584(1,300) 与 N574(5) 进入准备，客户端再发一次 C658 才开第二阶段。
@@ -133,7 +133,7 @@ public static partial class LocalRaidModule
 
     private static LocalRaidMember Member(LocalCharacter c)=>new(c.Id,c.Name,c.Job,c.Gameplay.Progression.GrowType,c.Level);
     internal static async ValueTask BoardAsync(RouteContext context,ushort sequence,CancellationToken token,
-        bool opening=false,bool entered=false,bool status=false,bool changed=false,bool resuming=false)
+        bool opening=false,bool entered=false,bool status=false,bool changed=false,bool resuming=false,byte? previousArea=null)
     {
         var snapshot=context.Session.Snapshot;
         if(snapshot.Get<LocalRaidState>() is not {Timer:{Running:true} timer,GuideFailed:false} raid
@@ -153,11 +153,20 @@ public static partial class LocalRaidModule
         var open=raid.Available(clock.ElapsedSeconds).ToHashSet();
         // Another squad may advance the floor while this member finishes the old map.
         if(Shared(context)!=null&&!open.Contains(clock.CurrentDungeon))clock=clock with {CurrentDungeon=0};
+        var field=raid.Classic is {Prey:false,Single:false} normal?normal:null;
+        uint[]? previousCleared=null;
+        if(field!=null&&FiendViews.TryGetValue(context.Session,out var view)&&view.Instance==raid.Instance)
+        {
+            previousCleared=view.Cleared;
+            // 兵营可在角色没有换区时恢复，随该次计时更新推送。
+            if(!previousCleared.AsSpan().SequenceEqual(field.Cleared))changed=true;
+        }
+        int area=snapshot.Get<LocalChannelState>()?.Position?.Area??0;
         var notices=raid.Classic is {} c
             ?ClassicNotices(clock,Member(leader),new LocalClassicProgress(c.Prey,c.Single,c.Phase,c.Finished,c.Limit,
                 c.Cleared,c.Health(clock.ElapsedSeconds),c.Flight(clock.ElapsedSeconds),c.PhaseStarted,c.ShieldUntil,
-                c.Prey?c.StopMap:LocalClassicRaidRun.FiendMap,snapshot.Get<LocalChannelState>()?.Position?.Area??0,c.Branch,c.Enemies,c.Restores),
-                open,opening,entered,status,changed,resuming)
+                c.Prey?c.StopMap:LocalClassicRaidRun.FiendMap,area,c.Branch,c.Enemies,c.Restores),
+                open,opening,entered,status,changed,resuming,previousArea,previousCleared)
             :raid.Siroco is {} siroco
             ?SirocoNotices(clock,Member(leader),siroco.Phase,siroco.Cleared,open,
                 siroco.Single,siroco.Finished,opening,entered,status,changed)
@@ -168,7 +177,13 @@ public static partial class LocalRaidModule
         {
             if(!ReferenceEquals(context.Session.Snapshot.Get<LocalRaidState>(),raid))return;
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,row.Opcode,sequence,row.Body),token);
+            if(field!=null&&row.Opcode==FiendSymbolsOpcode)
+                FiendViews.AddOrUpdate(context.Session,new(raid.Instance,field.Cleared));
         }
+        if(field!=null&&!inside&&field.LastRun==Guid.Empty&&FiendDirections(area,previousArea,opening) is {} hint
+            &&field.FiendEncounter(area,clock.ElapsedSeconds).Dungeon==0)
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
+                sequence,LocalServerNoticePackets.SystemLine(hint)),token);
         if(status&&raid.Classic is {Prey:false,Single:false})await SendFiendPlanetAsync(context,sequence,token);
     }
 

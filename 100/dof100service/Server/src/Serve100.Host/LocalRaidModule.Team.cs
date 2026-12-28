@@ -134,7 +134,11 @@ public static partial class LocalRaidModule
                 if(raid.LastRun==team.State.LastRun)
                 {
                     if(raid.Timer is {} timer&&timer.Reported>(team.State.Timer?.Reported??-1))
+                    {
+                        bool opened=timer.Running&&team.State.Timer is {Running:false};
                         team.State=team.State with {Timer=timer,Classic=raid.Classic};
+                        if(opened&&raid.ValidClassic)await Persist(team);
+                    }
                     return;
                 }
                 if(run is not {DungeonCleared:true,Definition:{} map}||run.RunId!=raid.LastRun

@@ -19,6 +19,8 @@ internal static partial class LocalDungeonSettlementTests
     public static IEnumerable<(string,Func<Task>)> Cases() {
         yield return ("Story navigation keeps seven cached scenes and requires three current-run objectives",StoryNavigation);
         yield return ("Story boss deaths reuse the combat actor across seven PVF ending scenes",StoryBossDeaths);
+        yield return ("Story combat settlement TCP PVF ClearMap HuntMonster HuntEnemy absent early late C117 and C46",StoryCombatSettlement);
+        yield return ("Story combat settlement ordinary Type3 still requires C117",()=>CombatBossTcp(null,null));
         yield return ("Story reports 3173 Roger: skipped quest material, real hand-in and replay",RogerHandIn);
         yield return ("Story reports 3193 Sharan: native C33 NPC hand-in and replay",StoryNpcCallbacks);
         yield return ("Story production 10023 to 10026 and Anton 12829 with real PVF and SQLite",ProductionAndAnton);
@@ -88,6 +90,7 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Weiyang story 8720 boss kill settles over TCP without waiting for C117",()=>WeiyangSettlementTcp(false));
         yield return("Weiyang story 8720 early C117 settles once and later reports only replay",()=>WeiyangSettlementTcp(true));
         yield return("Weiyang story 8720 cinematic DESTROY settles without C117",()=>WeiyangSettlementTcp(false,true));
+        yield return("Weiyang story 8720 early C46 waits for C39 and rejects conflicting score without disconnect",()=>WeiyangSettlementTcp(true,earlyScore:true));
     }
     private static Task Wire()
     {

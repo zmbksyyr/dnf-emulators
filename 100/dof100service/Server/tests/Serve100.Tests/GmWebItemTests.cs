@@ -536,8 +536,30 @@ internal static class GmWebItemTests
         Check.Equal(0L,(long)Sql("SELECT job FROM s9a1_local_entry_characters WHERE id=1")!);
         const string target="gmmirror";
         string password=Guid.NewGuid().ToString("N");
+        Sql("""
+            INSERT INTO native_adventure_account(account_id,name,experience)
+            VALUES((SELECT native_id FROM s9a1_accounts WHERE local_key='local'),'一二三四五六七八',12345)
+            ON CONFLICT(account_id) DO UPDATE SET name=excluded.name,experience=excluded.experience;
+            INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)
+            VALUES((SELECT native_id FROM s9a1_accounts WHERE local_key='local'),'s9a1_account_friends','{"LastActor":1}',datetime('now'));
+            """);
         var clone=await Post("clone",new {account,target,password});
         Check.Equal(2,clone.GetProperty("count").GetInt32());
+        Check.Equal("一二三四五六七八",(string)Sql("SELECT name FROM native_adventure_account WHERE account_id=(SELECT native_id FROM s9a1_accounts WHERE local_key='local')")!);
+        Check.Equal("1_一二三四五六七",(string)Sql("SELECT name FROM native_adventure_account WHERE account_id=(SELECT native_id FROM s9a1_accounts WHERE local_key='gmmirror')")!);
+        Check.Equal(12345L,(long)Sql("SELECT experience FROM native_adventure_account WHERE account_id=(SELECT native_id FROM s9a1_accounts WHERE local_key='gmmirror')")!);
+        Check.Equal(0L,(long)Sql("SELECT count(*) FROM native_account_doc WHERE domain='s9a1_account_friends' AND account_id=(SELECT native_id FROM s9a1_accounts WHERE local_key='gmmirror')")!);
+        var shared=new[]{"common","adventure"};
+        string sharedData=(await Post("export",new {account,groups=shared})).GetProperty("data").GetString()!;
+        Sql("""
+            INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)
+            VALUES((SELECT native_id FROM s9a1_accounts WHERE local_key='gmmirror'),'s9a1_account_friends','{"LastActor":3}',datetime('now'));
+            UPDATE native_account_doc SET payload='{}' WHERE domain='s9a1_account_friends' AND account_id=(SELECT native_id FROM s9a1_accounts WHERE local_key='local');
+            """);
+        await Post("import",new {account=target,mode="new",groups=shared,data=sharedData});
+        Check.Equal(3L,(long)Sql("SELECT json_extract(payload,'$.LastActor') FROM native_account_doc WHERE domain='s9a1_account_friends' AND account_id=(SELECT native_id FROM s9a1_accounts WHERE local_key='gmmirror')")!);
+        await Post("import",new {account,mode="new",groups=shared,data=sharedData});
+        Check.Equal(1L,(long)Sql("SELECT json_extract(payload,'$.LastActor') FROM native_account_doc WHERE domain='s9a1_account_friends' AND account_id=(SELECT native_id FROM s9a1_accounts WHERE local_key='local')")!);
         Check.Equal(2L,(long)Sql("SELECT count(*) FROM s9a1_local_entry_characters WHERE account='gmmirror'")!);
         Check.Equal(8L,(long)Sql("SELECT count(DISTINCT instance_id) FROM s9a1_local_item_assets")!);
         Check.Equal(8L,(long)Sql("""

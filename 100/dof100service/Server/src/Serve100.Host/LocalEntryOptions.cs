@@ -1,3 +1,5 @@
+using Serve100.Infrastructure.Resources;
+
 namespace Serve100.Host;
 
 /// <summary>Explicit local account scope; isolated foundation tests omit this section.</summary>
@@ -7,6 +9,8 @@ public sealed class LocalEntryOptions
     public bool GuildCargoTransfersEnabled {get;set;}=true;
     public bool ClientDelegatedCombatEnabled { get; set; }
     public int ExperienceMultiplier { get; set; } = 1;
+    public uint WisdomEpicPerMillion {get;set;}=LocalWisdomEquipmentCatalog.DefaultEpic;
+    public uint WisdomMythicPerMillion {get;set;}=LocalWisdomEquipmentCatalog.DefaultMythic;
     public string ChannelScript { get; set; } = "";
     public string ClientDirectory { get; set; } = "";
     public string Launcher { get; set; } = "";

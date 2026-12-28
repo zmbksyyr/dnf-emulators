@@ -10,6 +10,8 @@ public sealed record LocalSkillBuild(ImmutableArray<LocalLearnedSkill> Skills,us
     // 决斗场独立预算。0 表示这页还是从普通技能复制来的旧存档，下次进决斗频道时重置。
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public ushort SpBudget {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public ImmutableDictionary<byte,ImmutableArray<LocalComboGroup>>? ComboChains {get;init;}
 }
 
 public sealed partial record LocalGameplayProfile
@@ -65,7 +67,8 @@ public static class LocalSkillCommands
 public static class LocalSkillBuilds
 {
     public static bool IsDuel(LocalChannelState? channel)=>channel?.Kind is LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel;
-    public static LocalSkillBuild Capture(LocalGameplayProfile profile)=>new(profile.Skills,profile.Progression.Sp,profile.Progression.Tp){CommandLocks=profile.CommandLocks};
+    public static LocalSkillBuild Capture(LocalGameplayProfile profile)=>new(profile.Skills,profile.Progression.Sp,profile.Progression.Tp)
+        {CommandLocks=profile.CommandLocks,ComboChains=profile.ComboChains};
     public static void Validate(LocalGameplayProfile profile)
     {
         // Historical uninitialized gameplay JSON has no progression yet. Reading
@@ -82,7 +85,7 @@ public static class LocalSkillBuilds
     {
         Validate(profile);
         if(profile.DuelSkills is {SpBudget:DuelSpBudget})return profile;
-        var clean=profile with {Skills=catalog.Initial(job),DuelSkills=null,SkillStyles=null,
+        var clean=profile with {Skills=catalog.Initial(job),DuelSkills=null,SkillStyles=null,ComboChains=null,
             Progression=profile.Progression with {Sp=DuelSpBudget,Tp=(ushort)Math.Clamp(level-49,0,51)}};
         if((clean.Progression.GrowType&15)!=0)clean=LocalSkillsRules.Advance(job,level,clean,clean.Progression.GrowType,catalog);
         var locks=profile.DuelSkills is {} old?old.CommandLocks:profile.CommandLocks;
@@ -99,7 +102,7 @@ public static class LocalSkillBuilds
         LocalSkillsRules.Validate(build.Skills);
         // Ordinary custom command codes are owned by the ordinary skill pages; the
         // duel projection must not carry them into the duel pages or its N19 rows.
-        return profile with {Skills=build.Skills,CommandLocks=build.CommandLocks,Progression=profile.Progression with {Sp=build.Sp,Tp=build.Tp},DuelSkills=null,SkillStyles=null,SkillCommands=null};
+        return profile with {Skills=build.Skills,CommandLocks=build.CommandLocks,ComboChains=build.ComboChains,Progression=profile.Progression with {Sp=build.Sp,Tp=build.Tp},DuelSkills=null,SkillStyles=null,SkillCommands=null};
     }
     public static LocalCharacter Display(LocalCharacter character,bool duel)=>duel?character with {Gameplay=ForDuel(character.Gameplay)}:character;
     public static LocalGameplayProfile SaveDuel(LocalGameplayProfile original,LocalGameplayProfile planned)=>original with {DuelSkills=CaptureDuel(original.DuelSkills,planned)};

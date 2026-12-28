@@ -29,6 +29,7 @@ public sealed partial class LocalFriendService : IFrameHandler
     public async ValueTask SendAccountListAsync(RouteContext context,ushort actor,CancellationToken token,ushort operation=0)
     {
         if(await store.ReadAccountFriendsAsync(actor,false,token) is not {} view)return;
+        if(operation==Packets.Accept)await world.RefreshFriendRosterAsync(actor,store,token,book:view);
         if(operation is 0 or Packets.UpdateGroups)
             await Send(Packets.Groups,Packets.GroupList(view.Groups.Select(g=>(g.Icon,g.Name))));
         if(operation is 0 or Packets.Accept or Packets.Update)
@@ -38,9 +39,8 @@ public sealed partial class LocalFriendService : IFrameHandler
         ValueTask Send(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,0,body),token);
     }
 
-    private async ValueTask AccountPresenceAsync(ushort actor,bool online,CancellationToken token)
+    private async ValueTask AccountPresenceAsync(ushort actor,bool online,LocalAccountFriendView view,CancellationToken token)
     {
-        if(await store.ReadAccountFriendsAsync(actor,!online,token) is not {} view)return;
         if(online&&view.Rows.Length>0)
         {
             await world.SendToActorAsync(actor,0,Packets.List,await AccountRowsAsync(view,token),token);
@@ -73,16 +73,25 @@ public sealed partial class LocalFriendService : IFrameHandler
         }
         await Ack(context,op,packet.Sequence,Packets.Accepted(op,result.Name,request),token);
         if(op==Packets.Delete)
+        {
+            await world.RefreshFriendRosterAsync(actor.Id,store,token);
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,Packets.Deleted,0,Packets.Removed(result.Name)),token);
+        }
         else await SendAccountListAsync(context,actor.Id,token,op);
         if(result.PeerAccount.Length>0&&await world.OnlineSocialActorAsync(result.PeerAccount,token) is {} peer)
         {
             if(op==Packets.Delete)
+            {
+                await world.RefreshFriendRosterAsync(peer,store,token);
                 await world.SendToActorAsync(peer,0,Packets.Deleted,Packets.Removed(result.OwnerName),token);
+            }
             else if(await store.ReadAccountFriendsAsync(peer,false,token) is {} view)
             {
                 if(op==Packets.Accept)
+                {
+                    await world.RefreshFriendRosterAsync(peer,store,token,book:view);
                     await world.SendToActorAsync(peer,0,Packets.List,await AccountRowsAsync(view,token),token);
+                }
                 await world.SendToActorAsync(peer,0,Packets.Requests,Requests(view),token);
             }
         }

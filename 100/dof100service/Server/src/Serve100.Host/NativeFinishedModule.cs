@@ -52,7 +52,7 @@ public static class NativeFinishedModule
         &&context.Session.Snapshot.Get<LocalChannelState>() is not {Kind:not LocalChannelKind.Town};
 
     // 1/8 的角色列表 0/2 之后紧跟 0/1767（16 字节 0）和 0/108（活动列表，与选角后那份相同）。
-    // 首登顺序：0/2、0/1767、0/173（已存客户端设置）、0/108。0/173 登录时不发（LocalEntryModule），只在这里发一次。
+    // 首登顺序：0/2、0/1767、0/173（恢复设置或初始化默认值）、0/108。0/173 登录时不发（LocalEntryModule），只在这里发一次。
     private static NativeFinishedTemplates.Push[] AfterList(RouteContext context)
     {
         var list=new List<NativeFinishedTemplates.Push>{new(1767,"00000000000000000000000000000000")};
@@ -64,8 +64,7 @@ public static class NativeFinishedModule
             flags.RosterSent=true;
         }
         var options=context.Session.Snapshot.Get<LocalAccountSnapshot>()?.GameOptions??default;
-        if(!options.IsDefaultOrEmpty)
-            list.Add(new(LocalGameOptionPackets.NotificationOpcode,Convert.ToHexString(LocalGameOptionPackets.Restore(options.AsSpan()))));
+        list.Add(new(LocalGameOptionPackets.NotificationOpcode,Convert.ToHexString(LocalGameOptionPackets.Restore(options.AsSpan()))));
         list.Add(NativeFinishedTemplates.AfterSelect.First(p=>p.Opcode==108));
         return [..list];
     }

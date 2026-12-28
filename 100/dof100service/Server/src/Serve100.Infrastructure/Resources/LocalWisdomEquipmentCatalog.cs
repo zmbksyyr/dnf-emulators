@@ -8,11 +8,44 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-/// <summary>Actual area78 item weights; explicitly inferred base triggers. No
-/// support-drop or party pity counters are fabricated from unrelated fields.</summary>
+/// <summary>两图共用 area78 装备池，入场时分别使用各自的基础概率。</summary>
 public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,LocalPvfItemTemplates items,
-    LocalOculusBossEquipmentCatalog equipment):ILocalWisdomEquipmentCatalog
+    LocalOculusBossEquipmentCatalog equipment,uint wisdomEpic=LocalWisdomEquipmentCatalog.DefaultEpic,
+    uint wisdomMythic=LocalWisdomEquipmentCatalog.DefaultMythic):ILocalWisdomEquipmentCatalog
 {
+    public const uint DefaultEpic=130_000,DefaultMythic=700;
+    internal const string WatcherPath="contents/2021/thewatcherofcrack/etc/thewatcherofcrack.etc";
+    public LocalWisdomBaseRates WisdomBase {get;private set;}=null!;
+    public LocalWisdomBaseRates WatcherBase {get;private set;}=null!;
+    internal static LocalWisdomBaseRates ParseWatcherRates(string text)
+    {
+        var rows=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"break in monster prob basic dungeon"));
+        // 只取基础地下城的普利昂、斯宾塞。终末的 reward dungeon 是另一张表。
+        var rates=rows switch
+        {
+            [109013261,var epic,109013271,var mythic] when epic>=0&&mythic>=0=>new LocalWisdomBaseRates((uint)epic,(uint)mythic,"pvf"),
+            [109013271,var mythic,109013261,var epic] when epic>=0&&mythic>=0=>new LocalWisdomBaseRates((uint)epic,(uint)mythic,"pvf"),
+            _=>throw new InvalidDataException("Invalid Watcher basic dungeon encounter weights")
+        };
+        rates.Validate();
+        return rates;
+    }
+    internal static LocalWisdomBaseRates ParseWisdomRates(string support,uint epic,uint mythic)
+    {
+        var info=LocalGameplayResourceText.Blocks(support,"info").Single(row=>
+            LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(row,"dungeon index")) is [100000151]);
+        // 本版原始 [drop rate] 20 50 是辅助掉落参数。只有明确提供本服扩展段时才替代配置。
+        var section=LocalGameplayResourceText.Blocks(info,"s9a1 base drop rates");
+        if(section.Length!=0)
+        {
+            if(section.Length!=1||LocalGameplayResourceText.Integers(section[0]) is not [var e,var m]||e<0||m<0)
+                throw new InvalidDataException("Invalid Wisdom base drop rates");
+            epic=(uint)e;mythic=(uint)m;
+        }
+        var rates=new LocalWisdomBaseRates(epic,mythic,section.Length==0?"server":"pvf",LocalWisdomRules.Product);
+        rates.Validate();
+        return rates;
+    }
     private ImmutableArray<(LocalItemTemplate Template,uint Weight)> _products;
     private string? _hash;
     private int _count;
@@ -24,6 +57,8 @@ public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,Lo
     {
         if(_hash is not null)return _count;
         int prepared=equipment.Prepare();
+        WatcherBase=ParseWatcherRates(resources.ReadText(WatcherPath,1048576));
+        WisdomBase=ParseWisdomRates(resources.ReadText("etc/supportdropsystem.etc",1048576),wisdomEpic,wisdomMythic);
         string table=resources.ReadText("etc/helldropepicitemtable.etc",1048576);
         var area=Regex.Matches(table,@"\[drop area\]\s*(\d+)(.*?)\[/drop area\]",RegexOptions.Singleline)
             .Cast<Match>().Single(m=>m.Groups[1].Value=="78");
@@ -74,10 +109,10 @@ public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,Lo
             "\nReferenceMaterials:fragments=7,10;ticket=0,2+500000/1000000;soul=10000;remnant=1000;crystal=6000");
         return _count=prepared+_products.Length;
     }
-    // 装备和材料概率沿用智慧冒险档；晶石换成本副本的，PVF 预览清单没有史诗灵魂，灵界之石由独立掉落表给。
+    // 仅材料沿用智慧冒险档。晶石换成本副本的，灵界之石由独立掉落表给。
     public LocalWisdomReward PlanWatcher(uint seed,LocalWisdomBuff buff,int epicPercent,int mythicPercent,double epicMultiplier)
     {
-        var plan=Plan(seed,null,false,buff,epicPercent,mythicPercent,epicMultiplier);
+        var plan=Plan(seed,null,false,buff,epicPercent,mythicPercent,epicMultiplier,baseRates:WatcherBase);
         var materials=plan.AdventureMaterials.Where(row=>row.Template!.TemplateId is not (10158124 or 490020105))
             .Select(row=>row.Template!.TemplateId==10313633?row with {Template=_watcherCrystal}:row).ToImmutableArray();
         plan=plan with {PillarRewards=false,NormalMaterials=materials,AdventureMaterials=[]};
@@ -92,8 +127,10 @@ public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,Lo
         =>Plan(seed,null,doubleEpic,buff,epicPercent,mythicPercent,epicMultiplier);
     public LocalWisdomReward Plan(uint seed,bool doubleEpic,LocalWisdomBuff buff,int epicPercent,int mythicPercent,double epicMultiplier,double[]? wisdomRates)
         =>Plan(seed,null,doubleEpic,buff,epicPercent,mythicPercent,epicMultiplier,wisdomRates);
-    internal LocalWisdomReward Plan(uint seed,Func<uint,uint>? random,bool doubleEpic=false,LocalWisdomBuff buff=default,int epicPercent=100,int mythicPercent=100,double epicMultiplier=1,double[]? wisdomRates=null)
+    internal LocalWisdomReward Plan(uint seed,Func<uint,uint>? random,bool doubleEpic=false,LocalWisdomBuff buff=default,int epicPercent=100,int mythicPercent=100,double epicMultiplier=1,double[]? wisdomRates=null,
+        LocalWisdomBaseRates? baseRates=null)
     {
+        baseRates??=WisdomBase;
         uint sequence=0;
         uint Next(uint bound)
         {
@@ -109,7 +146,7 @@ public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,Lo
             throw new InvalidDataException("Wisdom rejection draw exceeded its budget");
         }
         uint outcome=Next(LocalWisdomRules.Denominator);byte selected=LocalWisdomRules.Pool(outcome,doubleEpic,epicPercent,mythicPercent,
-            buff.Kind==LocalWisdomBuff.Mythic?buff.Value:0,epicMultiplier,wisdomRates);
+            buff.Kind==LocalWisdomBuff.Mythic?buff.Value:0,epicMultiplier,wisdomRates,baseRates);
         LocalDungeonDropReward? reward=null;
         if(selected is 2 or 3)reward=Equipment(selected,selected==2?buff:default);
         LocalDungeonDropReward? Equipment(byte pool,LocalWisdomBuff limit)
@@ -150,7 +187,7 @@ public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,Lo
             {PillarRewards=true,NormalMaterials=Materials(false),AdventureMaterials=Materials(true),DoubleEpic=doubleEpic,EpicSet=buff.Kind==LocalWisdomBuff.EpicSet?buff.Value:0,
                 BuffKind=buff.Kind==LocalWisdomBuff.EpicSet?(byte)0:buff.Kind,BuffValue=buff.Kind==LocalWisdomBuff.EpicSet?0:buff.Value,ExtraEpic=extraEpic,
                 EpicPercent=epicPercent==100?null:epicPercent,MythicPercent=mythicPercent==100?null:mythicPercent,
-                EpicRateMultiplier=epicMultiplier==1?null:epicMultiplier,WisdomRates=wisdomRates};
+                EpicRateMultiplier=epicMultiplier==1?null:epicMultiplier,WisdomRates=wisdomRates,BaseRates=baseRates};
         LocalWisdomRules.Validate(plan);return plan;
     }
     private static string Sha(string value)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));

@@ -199,7 +199,7 @@ public static class LocalRaid
                 var bag=await inventory.ReadAssetsAsync(account,token);
                 var ticket=Tickets(raid,bag,guide!.Time.GetUtcNow()).FirstOrDefault();
                 if(ticket is null)return Expired();
-                return await Pay(inventory,bag,ticket,next with {PaidGuideTicket=new(ticket.Template,1,ticket.Attributes,ticket.Raw119)});
+                return await Pay(inventory,bag,ticket,next with {PaidGuideTicket=PaidTicket(ticket)});
             }
             return Result(new(clock.Running?"Pulse":"Opened",character,raid.Key,next,channel));
         }
@@ -271,7 +271,7 @@ public static class LocalRaid
                 var starting=raid with {Timer=LocalRaidTimer.Begin(guide!.Time)};
                 if(single||free)return Result(new("Starting",character,raid.Key,starting,channel));
                 // Multi-member admission uses the separate shared transaction. Only a solo paid ticket can be returned here.
-                if(classic)starting=starting with {PaidGuideTicket=new(tickets[0].Template,1,tickets[0].Attributes,tickets[0].Raw119),
+                if(classic)starting=starting with {PaidGuideTicket=PaidTicket(tickets[0]),
                     PaidClassicWeek=WeeklyReceiptPeriod(guide!.Time.GetUtcNow())};
                 return await Pay((ILocalAssetsStore)store,assets!,tickets[0],starting);
             default:return rejected;
@@ -301,6 +301,10 @@ public static class LocalRaid
             :raid.ValidSiroco
             ?!assets.Receipts.ContainsKey(LocalSirocoRun.DailyKey(now))&&!assets.Receipts.ContainsKey(LocalSirocoRun.WeeklyKey(now,2))
             :!assets.Receipts.ContainsKey(LocalOzmaRun.DailyKey(now))&&!assets.Receipts.ContainsKey(LocalOzmaRun.WeeklyKey(now,2));
+
+    // 归队进度序列化和失败退票都要保留原票的完整数据，空详情也是已初始化的数组。
+    private static LocalAssetGrant PaidTicket(LocalItemAsset ticket)
+        =>new(ticket.Template,1,ticket.Attributes,ticket.Raw119,ticket.Detail);
 
     private static uint Ticket(LocalRaidState raid)
         =>raid.Classic?.Ticket??raid.Siroco?.Ticket??(raid.Guide.Normal?LocalOzmaGuide.Ticket:LocalOzmaGuide.GuideTicket);

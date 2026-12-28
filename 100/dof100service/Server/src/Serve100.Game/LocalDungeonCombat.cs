@@ -168,6 +168,17 @@ public static partial class LocalDungeonCombatRules
         return room.Monsters.Select((m,i)=>(m,i)).All(row=>!row.m.BlocksRoom||run.DeadActors.Contains(checked((ushort)(first+row.i)))
             ||run.Gate==37&&LocalGuildDungeon.Removed(run,room,row.m.Code));
     }
+    // 战斗提交和战令复核都从本次死亡前后的演员集合推导，不以收据里的结果作判断依据。
+    // 同坐标剧情层可独立清场。倒塌的王座基础房只切层，不能替结局地图提交清图。
+    internal static bool ClearsRoomOnDeath(LocalDungeonState before,LocalDungeonState next,LocalDungeonRoom room,
+        bool pendingMonsterHunt)
+        =>!pendingMonsterHunt&&!LocalDungeonNavigation.ThroneFinale(before.Definition!,room)
+            &&(LocalWisdomStory.Loaded(before)?!before.DungeonCleared:!before.ClearedRooms.Contains((room.X,room.Y)))
+            &&RoomCleared(next,room);
+    internal static bool ClearsDungeonOnDeath(LocalDungeonState before,LocalDungeonState next,LocalDungeonRoom room,
+        bool roomClear,bool pendingPassiveHunt,bool cinematic)
+        =>roomClear&&LocalStoryDungeonRules.CanFinish(before,room,pendingPassiveHunt)
+            &&(before.Definition!.Tournament is not null?LocalTournamentRules.Completed(next):DungeonClearEvidence(next,room,cinematic));
     // 通关用假 Boss：客户端不把它当 Boss、也不发 C117，其普通击杀收据就是通关事实
     // （如任务3352 疑惑之村53/maze2 map76387 的 75100）。
     public const uint DungeonClearFakeBossCode=75100;
@@ -863,6 +874,8 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(LocalAbaddonMechanicsRules.Failed(run))return Result(LocalDungeonCombatStatus.Rejected,reason:"Abaddon attempt has failed");
         if(LocalSemiRaidDeadline.Expired(context.Snapshot,account,run,_time.GetUtcNow()))
             return Result(LocalDungeonCombatStatus.Rejected,reason:"Semi-raid time limit reached");
+        if(LocalDungeonStoryScene.IsEnding(run)&&LocalEntryRules.Owns(account,context.SessionId)&&run.Current(account))
+            return await LocalDungeonStoryScene.RemoveActorAsync(store,quests,account,assets,run,report,token);
         // 剧情过场里客户端会以 actor0 + ownerFFFF + 零行 body 上报"移除脚本演员"，
         // 此时玩家可能处于剧本死亡/HP0 状态，普通存活校验会拒掉，导致过场不结束、
         // 一直播放动画。这里把它当无副作用脚本移除接受，不写死亡/奖励/清房事实。
@@ -1347,21 +1360,14 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         // 击杀事实记入任务（零奖励/零掉落），并可放行本房间通关。
         bool questTargetRemoval=removal&&monster.Type==3
             &&LocalQuestsRules.IsPendingMonsterKillTarget(character,quests,run,monster.Code);
-        // 智慧剧情层(PR#166)复用同一房间的多段层内收尾，按 DungeonCleared 判断一次性清房；
-        // 其它房间仍按 ClearedRooms 去重。
-        bool clear=LocalDungeonCombatRules.RoomCleared(nextRun,room)
-            &&!LocalDungeonNavigation.ThroneFinale(run.Definition!,room)
-            &&(LocalWisdomStory.Loaded(run)?!run.DungeonCleared:!run.ClearedRooms.Contains((room.X,room.Y)))
-            &&(!pendingKill||questTargetRemoval||!removal&&LocalQuestsRules.CompletesPendingMonsterKillInRoom(character,quests,run,room,monster.Code));
-        if(clear)nextRun=nextRun with {ClearedRooms=nextRun.ClearedRooms.Add((room.X,room.Y))};
+        bool pendingMonsterHunt=pendingKill
+            &&(removal&&!questTargetRemoval||!LocalQuestsRules.CompletesPendingMonsterKillInRoom(character,quests,run,room,monster.Code));
+        bool clear=LocalDungeonCombatRules.ClearsRoomOnDeath(run,nextRun,room,pendingMonsterHunt);
         bool pendingPassiveClear=LocalQuestsRules.HasPendingPassiveHuntInRoom(character,quests,nextRun,room);
-        bool dungeonClear=!run.DungeonCleared&&clear&&run.Definition.IsBossRoom(room)
-            &&(run.Definition.Tournament is not null?LocalTournamentRules.Completed(nextRun)
-                :LocalDungeonCombatRules.DungeonClearEvidence(nextRun,room,cinematic))
-            &&!pendingPassiveClear;
+        bool dungeonClear=LocalDungeonCombatRules.ClearsDungeonOnDeath(run,nextRun,room,clear,pendingPassiveClear,cinematic);
+        nextRun=LocalStoryDungeonRules.Record(nextRun,room,clear,dungeonClear);
         if(dungeonClear&&run.Definition.Hope is not null&&!LocalHopeAdmission.CanClear(assets,nextRun))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Operation Hope requires four paid areas and eight cleared rooms");
-        if(dungeonClear)nextRun=nextRun with {DungeonCleared=true,ClearElapsedMilliseconds=Elapsed(run.StartedAtTimestamp)};
         nextRun=LocalAbaddonMechanicsRules.Killed(run,nextRun,monster,clear,_time.GetTimestamp(),_time.TimestampFrequency);
         var change=removal?new LocalProgressionChange(character.Level,character.Stats,character.Gameplay.Progression)
             :LocalProgressionRules.AddExperience(character.Job,character.Level,character.Stats,character.Gameplay.Progression,award,progression);
@@ -1395,9 +1401,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                 new(key,checked((int)run.Definition.Id),LocalQuestDungeonEventKind.MonsterKilled,checked((int)monster.Code),MonsterKind:monster.AiScriptIndex is null?1:2,MapId:room.MapId,Difficulty:run.Definition.Difficulty)
                 {Boss=monster.Type==3,Named=LocalDungeonNamedExperienceRules.IsNamed(run.Definition,monster)},quests);
         if(cinematic&&LocalNoireCinematic.Loaded(run))nextCharacter=LocalNoireCinematic.Advance(nextCharacter,scriptProof!,key,quests);
-        if(clear)nextCharacter=LocalDungeonCombatRules.AdvanceRoom(nextCharacter,assets,nextRun,room,quests);
-        if(dungeonClear)nextCharacter=LocalQuestsRules.AdvanceDungeon(nextCharacter,assets,
-            new($"dungeon-clear:{run.RunId:N}",checked((int)run.Definition.Id),LocalQuestDungeonEventKind.DungeonCleared,MapId:room.MapId,Difficulty:run.Definition.Difficulty),quests);
+        nextCharacter=LocalStoryDungeonRules.Advance(nextCharacter,assets,nextRun,room,quests,clear,dungeonClear);
         string result=JsonSerializer.Serialize(new LocalDungeonDeathReceiptResult(actor,actual,clear,dungeonClear,
             LocalDungeonCombatRules.RoomMaps(room),nextRun.ClearElapsedMilliseconds,nextRun.MonsterExperienceTotals)
             {Drops=ground,DropRuleHash=dropHash,QuestDrop=questDrop.Receipt,MaterialPolicy=materialProof,OculusBossPolicy=bossDrop?.Proof,Luck=dropPlan.Luck,FirstHunt=firstHunt,ApcIndependentPolicy=apcIndependent?LocalDungeonApcDropRules.Create(run,monster,dropHash,rewards):null});
@@ -1463,7 +1467,8 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         // 但不计入本人战令（证明校验要求 owner==本人，否则提交抛异常并终止会话导致掉线）。
         bool playerKill=!removal&&!assisted&&!report.GmAuthorized&&companion==0&&summoned is null&&!monster.Dummy&&monster.AiScriptIndex is null;
         var battlePassCombat=playerKill&&report.ReportedOwnerKey==character.Id
-            ?new LocalBattlePassCombatProof(run,nextRun,room,actor){PendingPassiveHunt=pendingPassiveClear}:null;
+            ?new LocalBattlePassCombatProof(run,nextRun,room,actor)
+                {PendingPassiveHunt=pendingPassiveClear,PendingMonsterHunt=pendingMonsterHunt}:null;
         try{write=battlePassCombat is not null
             ?await store.PrepareBattlePassCombatAsync(account,assets,nextCharacter,nextAssets,battlePassCombat,growth,token)
             :playerKill&&teammate&&growth is null&&!dungeonClear&&!run.InCinematicLayer
@@ -1487,10 +1492,5 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                 Result(LocalDungeonCombatStatus.Rejected,actor,"Commit rolled back")));
         }
         catch{write.Dispose();throw;}
-    }
-    private static uint Elapsed(long started)
-    {
-        long now=Stopwatch.GetTimestamp();
-        return started<=0||now<started?0:(uint)Math.Min(uint.MaxValue,(now-started)*1000d/Stopwatch.Frequency);
     }
 }

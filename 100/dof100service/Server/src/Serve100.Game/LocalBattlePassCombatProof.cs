@@ -11,6 +11,7 @@ public sealed record LocalBattlePassCombatProof(LocalDungeonState BeforeRun,Loca
 {
     // 3455 等 Boss 房还有活动被动 hunt 目标时，提交与证明都必须暂缓通关。
     public bool PendingPassiveHunt {get;init;}
+    internal bool PendingMonsterHunt {get;init;}
     public ImmutableArray<LocalBattlePassMissionEvent> Events(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalAssetsSnapshot next)
     {
@@ -66,17 +67,9 @@ public sealed record LocalBattlePassCombatProof(LocalDungeonState BeforeRun,Loca
             ||result.Totals.IsDefault||!result.Totals.SequenceEqual(NextRun.MonsterExperienceTotals)
             ||result.ClearElapsedMilliseconds!=NextRun.ClearElapsedMilliseconds)
             throw new InvalidDataException("Battle Pass combat input differs from its frozen player spawn");
-        // 12171 的两次战斗共用 (1,0)，基础层已经清房；和战斗提交一样按当前层的独立演员判定。
-        bool roomClear=LocalDungeonCombatRules.RoomCleared(NextRun,Room)
-            &&(LocalWisdomStory.Loaded(BeforeRun)?!BeforeRun.DungeonCleared:!BeforeRun.ClearedRooms.Contains((Room.X,Room.Y)));
-        var definition=BeforeRun.Definition!;
-        bool dungeonClear=!BeforeRun.DungeonCleared&&roomClear&&definition.IsBossRoom(Room)
-            &&(definition.Hope is null||LocalHopeAdmission.CanClear(before,NextRun))
-            &&(definition.Tournament is not null?LocalTournamentRules.Completed(NextRun)
-                // 必须与战斗提交用同一套通关依据，否则假 Boss 75100 这类场景
-                // 两边算出不同的 DungeonCleared，校验抛异常会直接打断连接。
-                :LocalDungeonCombatRules.DungeonClearEvidence(NextRun,Room,cinematic:false))
-            &&!PendingPassiveHunt;
+        bool roomClear=LocalDungeonCombatRules.ClearsRoomOnDeath(BeforeRun,NextRun,Room,PendingMonsterHunt);
+        bool dungeonClear=LocalDungeonCombatRules.ClearsDungeonOnDeath(BeforeRun,NextRun,Room,roomClear,PendingPassiveHunt,cinematic:false)
+            &&(BeforeRun.Definition!.Hope is null||LocalHopeAdmission.CanClear(before,NextRun));
         if(result.RoomCleared!=roomClear||result.DungeonCleared!=dungeonClear||NextRun.DungeonCleared!=(BeforeRun.DungeonCleared||dungeonClear)
             ||!NextRun.ClearedRooms.SetEquals(roomClear?BeforeRun.ClearedRooms.Add((Room.X,Room.Y)):BeforeRun.ClearedRooms))
             throw new InvalidDataException("Battle Pass combat clear fact differs from the accepted run transition");

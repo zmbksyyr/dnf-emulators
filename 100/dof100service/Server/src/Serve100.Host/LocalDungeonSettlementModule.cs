@@ -6,6 +6,33 @@ namespace Serve100.Host;
 
 public static class LocalDungeonSettlementModule
 {
+    // 每个单人会话最多保留一份已解析的评分。它没有通关权限，只有 entry 提交后才能消费。
+    private readonly record struct ScoreScope(Guid Owner,long Epoch,ushort Player,Guid Run,uint DeathCycle,
+        byte X,byte Y,uint Map,string Hash);
+    private sealed record EarlyScore(ScoreScope Scope,WirePacket Frame);
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<GameSession,EarlyScore> EarlyScores=new();
+    private static ScoreScope? Scope(LocalDungeonState run)
+    {
+        if(run is not {Phase:LocalDungeonPhase.Ready,Death:null,PartyMemberCount:<=1,Definition:{} dungeon,Scene:{} room}
+            ||run.RunId==Guid.Empty||run.InCinematicPrelude||run.AwaitingEndingLoad||!LocalStoryDungeonRules.IsStory(run)
+            ||!dungeon.IsBossRoom(room)||run.CreateCurrentRoom)return null;
+        return new(run.Owner,run.Epoch,run.CharacterId,run.RunId,run.DeathCycle,room.X,room.Y,room.MapId,dungeon.ResourceHash);
+    }
+    private static void DeferScore(RouteContext context,LocalDungeonState run,WirePacket frame)
+    {
+        if(Scope(run) is not {} scope)return;
+        if(EarlyScores.TryGetValue(context.Session,out var old)&&old.Scope==scope)return;
+        EarlyScores.AddOrUpdate(context.Session,new(scope,frame with {Body=[..frame.Body],Raw=[]}));
+    }
+    private static async ValueTask<bool> ConsumeScoreAsync(RouteContext context,LocalDungeonSettlementOutcome entry,CancellationToken token)
+    {
+        if(!EarlyScores.TryGetValue(context.Session,out var saved)||!EarlyScores.Remove(context.Session)
+            ||Scope(entry.Run)!=saved.Scope||entry.Settlement?.Current(entry.Account,entry.Run)!=true)return false;
+        // 已提交的同一局，复用 C46 的校验、奖励事务和 N34/N35 投影。不能转发触发本次清场的 C39。
+        await new Handler(null).HandleAsync(saved.Frame,context with {ForwardPartyTransitionAsync=null},token);
+        return context.Session.Snapshot.Get<LocalDungeonSettlementState>() is {ResultSent:true} current
+            &&current.Current(entry.Account,entry.Run);
+    }
     // Oculus mode 0 freezes all four world actors in N9 slot order at start.
     // A teammate may already have left by the time this owner claims its card.
     internal static byte CardMember(RouteContext context,LocalDungeonState? run)
@@ -26,13 +53,14 @@ public static class LocalDungeonSettlementModule
     }
     // Wrap with LocalRevivalModule.Routes so its one existing scene projection
     // gate serializes combat, settlement and town recovery exactly once.
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
+        ILocalQuestCatalog? quests=null)
     {
         foreach(var route in inner)
             if(route.Key.Transport!=TransportKind.Game || route.Key.Direction!=PacketDirection.ClientToServer
                 || route.Key.Class!=1 || route.Key.Opcode is not (117 or 46 or 69 or 70 or 71 or 72 or 1645))yield return route;
         foreach(ushort opcode in new ushort[]{117,46,69,70,71,72,1645})
-            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler());
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(quests));
     }
     public static async ValueTask ProjectConfirmationAsync(LocalDungeonSettlementOutcome outcome,RouteContext context,
         ushort sequence,CancellationToken token)
@@ -49,7 +77,9 @@ public static class LocalDungeonSettlementModule
                     await Notice(1771,LocalOculusPackets.State(3,1,oculus.PrayerProgress,coins.Total,coins.Used,outcome.Run.ClearElapsedMilliseconds));
                 }
                 await Notice(115,LocalDungeonSettlementPackets.BossConfirmed(outcome.Settlement!.BossActor));
-                if(outcome.Oculus is null)await Notice(31,LocalDungeonSettlementPackets.Entry());break;
+                if(outcome.Oculus is null&&!await ConsumeScoreAsync(context,outcome,token))
+                    await Notice(31,LocalDungeonSettlementPackets.Entry());
+                break;
             case LocalDungeonSettlementStatus.EntryReplay:
                 await Notice(115,LocalDungeonSettlementPackets.BossConfirmed(outcome.Settlement!.BossActor));break;
             case LocalDungeonSettlementStatus.Rejected:
@@ -122,7 +152,7 @@ public static class LocalDungeonSettlementModule
         await ProjectFreeCardAsync(outcome,context,sequence,token);
         return true;
     }
-    private sealed class Handler : IFrameHandler
+    private sealed class Handler(ILocalQuestCatalog? quests) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -174,6 +204,35 @@ public static class LocalDungeonSettlementModule
                     default:throw new ProtocolException("Unexpected settlement request");
                 }
                 byte difficulty=context.Session.Snapshot.Get<LocalDungeonState>()?.Definition?.Difficulty??0;
+                // 只缺 C117 时按已提交的清场事实补齐 entry。末房先到的 C46 留待清场完成。
+                if(quests is not null&&command is LocalDungeonPlayResultCommand or LocalDungeonBossConfirmationCommand
+                    &&context.Session.Snapshot.Get<LocalDungeonState>() is {} story&&LocalStoryDungeonRules.IsStory(story)
+                    &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:{} player} owner&&story.Current(owner)
+                    &&context.Session.Snapshot.Get<LocalDungeonSettlementState>()?.Current(owner,story)!=true)
+                {
+                    if(command is LocalDungeonPlayResultCommand
+                        &&!await LocalDungeonCombatModule.TryScriptedSettlementAsync(context,packet.Sequence,quests,token,46))
+                    {
+                        DeferScore(context,story,packet);
+                        await context.RecordResultAsync("LocalDungeonStoryResultDeferred",
+                            $"run={story.RunId}; phase={story.Phase}; cleared={story.DungeonCleared}; map={story.Scene?.MapId}");
+                        return new("LocalDungeonStoryResultDeferred");
+                    }
+                    if(command is LocalDungeonBossConfirmationCommand confirm&&story is {Phase:LocalDungeonPhase.Ready,DungeonCleared:true}
+                        &&LocalDungeonCombatModule.WaitingForStoryObjective(player,quests,story)
+                        &&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} assets)
+                    {
+                        // 已击败首领但电影尚未提交时，只确认客户端报告的本房对象，不触发结算窗口。
+                        try{LocalDungeonSettlementRules.ConfirmationTarget(owner,assets,story,confirm);}
+                        catch(InvalidDataException error)
+                        {
+                            await Notice(115,LocalDungeonSettlementPackets.ConfirmationRejected());
+                            return new("LocalDungeonSettlementRejected",error.Message);
+                        }
+                        await Notice(115,LocalDungeonSettlementPackets.ObjectConfirmed(confirm.Actor));
+                        return new("LocalDungeonStoryConfirmationDeferred");
+                    }
+                }
                 if(command is LocalDungeonSettlementExitCommand leaving
                     &&(leaving.Action==1||leaving.Option<=1&&context.Session.Snapshot.Get<LocalDungeonSettlementState>()?.LayoutSent==true)
                     &&!await ClaimStormExitAsync(context,packet.Sequence,token,returningToTown:leaving.Option>=2))
@@ -220,6 +279,15 @@ public static class LocalDungeonSettlementModule
                     &&command is LocalDungeonSettlementExitCommand {Option:0})
                 {
                     await Reply(72,LocalDungeonSettlementPackets.ExitRejected(0,22));
+                    return new("LocalDungeonSettlementRejected",outcome.Reason);
+                }
+                if(outcome.Result==LocalDungeonSettlementStatus.Rejected
+                    &&outcome.Run.Current(outcome.Account)&&LocalStoryDungeonRules.IsStory(outcome.Run)
+                    &&packet.Opcode is 46 or 69 or 70 or 72)
+                {
+                    // 评分冲突、过早翻牌或回城只拒绝本次请求。写入失败与租约失效仍走原有保护。
+                    if(command is LocalDungeonSettlementExitCommand exit)
+                        await Reply(72,LocalDungeonSettlementPackets.ExitRejected(exit.Option,22));
                     return new("LocalDungeonSettlementRejected",outcome.Reason);
                 }
                 if(outcome.Result==LocalDungeonSettlementStatus.Rejected
@@ -398,6 +466,8 @@ public static class LocalDungeonSettlementModule
                             await Notice(24,LocalEntryPackets.Town(actor));
                             await Notice(2,LocalActorProjection.Mode1(context,actor,full:true));
                             await Notice(19,LocalSkillsModule.SkillsBody(character));
+                            foreach(var combo in LocalSkillsModule.ComboProjection(character,context.Skills))
+                                await Notice(combo.Opcode,combo.Body);
                             await Notice(376,LocalSkillsModule.CommandLocksBody(character));
                             await Notice(14,LocalAssetsModule.WornPacket(outcome.Assets!));
                             await Notice(120,LocalEntryPackets.TownScene());

@@ -86,6 +86,10 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         public Dictionary<Guid,(ushort Actor,bool Placed)> Known {get;}=[];
         // 仅记录本连接已收到的公会名册，不给未打开名册的一方反向登记。
         public HashSet<Guid> GuildRoster {get;}=[];
+        // 角色好友为单向关系，跨区只保留资料，不投影坐标。
+        public HashSet<Guid> FriendRoster {get;}=[];
+        // 对话窗以对方名字和区号为键。两端看到的区号可以不同，换角或断线即失效。
+        public Dictionary<Guid,byte> ConversationRegions {get;}=[];
         // 临时公告资料与真实角色的登记、撤销按接收连接串行。
         public SemaphoreSlim ActorFrames {get;}=new(1,1);
         // 组队副本：连接的路由上下文与串行信箱（在该连接自己的上下文里执行跟随进图/重放），
@@ -285,7 +289,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         finally{_gate.Release();}
     }
 
-    /// <summary>C12 成功提交后登记/刷新队伍。返回 true 表示多成员名单由本 owner 发送，调用方不再发单人 N9。</summary>
+    /// <summary>C12 成功后登记或刷新队伍。多人队或实际队号不同的单人队由世界发送 N9。</summary>
     public async ValueTask<bool> ApplyOrdinaryCreateAsync(GameSession session,LocalPartySettings settings,ushort partyIndex,CancellationToken token)
     {
         await _gate.WaitAsync(token);
@@ -296,13 +300,12 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             if(party is null)
             {
                 if(peer.Actor==0||peer.Profile is null)return false;
-                party=new Party(partyIndex,peer,settings,false);
+                // 原队长离队后旧队仍可使用他的角色号。重建时不能覆盖仍在副本或城镇的队伍。
+                party=new Party(_parties.ContainsKey(partyIndex)?AllocatePartyId():partyIndex,peer,settings,false);
                 party.Slots[0]=peer;peer.PartyId=party.Id;_parties[party.Id]=party;
                 _log.LogInformation("PartyC12Created Party={Party} Leader={Actor}",party.Id,peer.Actor);
-                await BroadcastDirectoryAsync(null,token);
-                return false;
             }
-            if(party.Implicit)
+            else if(party.Implicit)
             {
                 // 单人隐式队允许被正式建队替换；多人隐式队不能被改组。
                 if(party.Members.Count()!=1)return true;
@@ -312,17 +315,14 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
                     _parties.Remove(party.Id);
                     foreach(var member in party.Slots.OfType<Peer>().ToArray())member.PartyId=null;
                     _relay?.Remove(party.Id);
-                    var replaced=new Party(partyIndex,peer,settings,false);
-                    replaced.Slots[0]=peer;peer.PartyId=replaced.Id;_parties[replaced.Id]=replaced;
-                    _log.LogInformation("PartyC12ReplacedImplicit Party={Party} Leader={Actor}",replaced.Id,peer.Actor);
+                    party=new Party(partyIndex,peer,settings,false);
+                    party.Slots[0]=peer;peer.PartyId=party.Id;_parties[party.Id]=party;
                 }
                 else
                 {
-                    party.Implicit=false;party.Settings=settings;
-                    _log.LogInformation("PartyC12ReplacedImplicit Party={Party} Leader={Actor}",party.Id,peer.Actor);
+                    party.Implicit=false;
                 }
-                await BroadcastDirectoryAsync(null,token);
-                return false;
+                _log.LogInformation("PartyC12ReplacedImplicit Party={Party} Leader={Actor}",party.Id,peer.Actor);
             }
             if(party.Leader!=peer.Id)
             {
@@ -548,7 +548,14 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             if(!_peers.TryGetValue(session.Id,out var peer)||peer.Closed||peer.Actor==0||peer.Actor!=view.Id||peer.Profile is null)return false;
             peer.View=view;peer.Town=view.Town;peer.Area=view.Area;peer.X=view.X;peer.Y=view.Y;
             peer.Direction=view.Direction;peer.State=view.AreaState;peer.Ready=true;peer.Located=true;
-            if(!await SplitReturningMemberCoreAsync(peer,token))
+            // 只有多人跟随进图才建立 Dungeon。最后一人留图时要保留主机槽，落地后再明确删除旧队。
+            if(peer.Dungeon is not null&&PartyOfCore(peer) is {Raid.Team:0,Settings.SemiRaidType:0} party
+                &&!party.Members.Any(member=>member!=peer))
+            {
+                LeaveDungeonCore(peer);
+                await LeavePartyCoreAsync(peer,requested:false,sequence:0,kicked:false,deleteToLeaver:true,token);
+            }
+            else if(!await SplitReturningMemberCoreAsync(peer,token))
             {
                 LeaveDungeonCore(peer);
                 await ReconcileAroundAsync(peer,token);
@@ -747,7 +754,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
                 decline.Add((0,LocalPartyWorldPackets.DeclineNoticeOpcode,LocalPartyWorldPackets.Decline(target.Actor)));
                 if(temporary)decline.Add((0,LocalPartyWorldPackets.ActorRemoveOpcode,ActorBody(target.Actor)));
                 await SendFramesAsync(source,0,decline,token);
-                if(!SameScene(target,source)&&!GuildRosterPeer(target,source)&&target.Known.Remove(source.Id))
+                if(!SameScene(target,source)&&!GuildRosterPeer(target,source)&&!FriendRosterPeer(target,source)&&target.Known.Remove(source.Id))
                     await SendFramesAsync(target,0,[(0,LocalPartyWorldPackets.ActorRemoveOpcode,ActorBody(source.Actor))],token);
                 CleanupImplicitAfterDecline(pending);
                 return;
@@ -756,6 +763,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             if(!_parties.ContainsKey(party.Id)||!InviteAnchor(source,target,out var anchor,out var current)||current!=party||anchor!=pending.Anchor
                 ||PartyOfCore(source) is not null&&PartyOfCore(source)!=party||PartyOfCore(target) is not null&&PartyOfCore(target)!=party)
             {
+                CleanupImplicitAfterDecline(pending);
                 await ReplyAsync(target,LocalPartyWorldPackets.InviteAnswerOpcode,sequence,LocalPartyWorldPackets.AnswerRejected(0),token);
                 return;
             }
@@ -1135,16 +1143,16 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             }
             return;
         }
-        bool guild=GuildRosterPeer(target,source);
+        bool roster=GuildRosterPeer(target,source)||FriendRosterPeer(target,source);
         if(!same&&target.Known.TryGetValue(source.Id,out var known))
         {
-            if(guild&&!known.Placed)return;
+            if(roster&&!known.Placed)return;
             // 同队从公共区域进入私人房间时同样要撤掉旧坐标，再补未落地的队友身份。
             if(party&&(!known.Placed||!target.Located||!source.Located))return;
             target.Known.Remove(source.Id);
             await SendFramesAsync(target,0,[(0,LocalPartyWorldPackets.ActorRemoveOpcode,ActorBody(known.Actor))],token);
         }
-        if((same||party||guild)&&await SendFramesAsync(target,0,Projection(source,placed:same),token))
+        if((same||party||roster)&&await SendFramesAsync(target,0,Projection(source,placed:same),token))
             target.Known[source.Id]=(source.Actor,same);
     }
     private async ValueTask ReconcileAroundAsync(Peer peer,CancellationToken token,HashSet<Peer>? refreshed=null)
@@ -1166,7 +1174,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             foreach(var (sourceId,known) in target.Known.ToArray())
             {
                 bool keep=_peers.TryGetValue(sourceId,out var source)&&!source.Closed
-                    &&(SameScene(source,target)||SameParty(source,target)||!known.Placed&&GuildRosterPeer(target,source));
+                    &&(SameScene(source,target)||SameParty(source,target)||!known.Placed&&(GuildRosterPeer(target,source)||FriendRosterPeer(target,source)));
                 if(keep)continue;
                 await SendFramesAsync(target,0,[(0,LocalPartyWorldPackets.ActorRemoveOpcode,ActorBody(known.Actor))],token);
                 target.Known.Remove(sourceId);
@@ -1183,7 +1191,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
                     if(await SendFramesAsync(target,0,Projection(source,placed:true),token))
                         target.Known[source.Id]=(source.Actor,true);
                 }
-                else if(SameParty(source,target)||GuildRosterPeer(target,source))
+                else if(SameParty(source,target)||GuildRosterPeer(target,source)||FriendRosterPeer(target,source))
                 {
                     if(await SendFramesAsync(target,0,Projection(source,placed:false),token))target.Known[source.Id]=(source.Actor,false);
                 }
@@ -1200,10 +1208,14 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         foreach(var other in _peers.Values.Where(p=>p!=peer&&!p.Closed).ToArray())
         {
             other.GuildRoster.Remove(peer.Id);
+            other.FriendRoster.Remove(peer.Id);
+            other.ConversationRegions.Remove(peer.Id);
             if(other.Known.Remove(peer.Id,out var known))
                 await SendFramesAsync(other,0,[(0,LocalPartyWorldPackets.ActorRemoveOpcode,ActorBody(known.Actor))],token);
         }
         peer.GuildRoster.Clear();
+        peer.FriendRoster.Clear();
+        peer.ConversationRegions.Clear();
         peer.Known.Clear();
         if(peer.PresencePublished)
         {
@@ -1284,7 +1296,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
     private void CleanupImplicitAfterDecline(Pending pending)
     {
         var party=pending.Party;
-        if(!party.Implicit)return;
+        if(!party.Implicit||_parties.GetValueOrDefault(party.Id)!=party)return;
         if(party.Members.Count()!=1)return;
         if(_pending.Values.Any(p=>p.Party.Id==party.Id))return;
         foreach(var peer in party.Slots.OfType<Peer>())peer.PartyId=null;
@@ -1299,6 +1311,8 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
 
     private static byte[]? VitalsBody(Party party)
     {
+        // 留图端继续使用战斗血量，不能把城镇的 100% 当成本局剩余血量。
+        if(party is {Raid.Team:0,Settings.SemiRaidType:0}&&party.Members.Any(m=>m.Dungeon is not null))return null;
         var rows=new List<LocalPartyVitalRow>();
         for(byte slot=0;slot<4;slot++)
         {

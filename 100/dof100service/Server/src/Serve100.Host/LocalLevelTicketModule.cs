@@ -31,6 +31,8 @@ public sealed class LocalLevelTicketModule(ILocalQuestCatalog quests)
                 bodies.Add((0,2,LocalActorProjection.Mode0(context,actor),false));
                 bodies.Add((0,2,LocalActorProjection.Mode1(context,actor,true),false));
                 bodies.Add((0,19,LocalSkillsModule.SkillsBody(character),false));
+                foreach(var combo in LocalSkillsModule.ComboProjection(character,context.Skills))
+                    bodies.Add((0,combo.Opcode,combo.Body,false));
                 foreach(var projection in LocalQuestsModule.ProjectionPackets(character,assets,quests).OrderBy(p=>p.Opcode==356?0:1))
                     bodies.Add((0,projection.Opcode,projection.Body,projection.Opcode==356));
                 foreach(var projection in LocalAssetsModule.GameplayPackets(assets,context.CashPurchaseLimits,character,context.CharacterCashPurchaseLimits,context.CashPurchasePolicies,context.CharacterCashPurchasePolicies))

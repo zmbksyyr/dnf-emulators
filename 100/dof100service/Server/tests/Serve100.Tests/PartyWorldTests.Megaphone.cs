@@ -134,7 +134,7 @@ internal static partial class PartyWorldTests
                 byte[] Display(byte kind)
                 {
                     var w=new PacketWriter().U8(kind).U16(2).U32(0).Raw(first.AsSpan(7,count-7));
-                    if(kind==38)w.Block("Test"u8).U8(1);
+                    if(kind==38)w.Block("Test"u8).U8(7);
                     return w.Raw(first.AsSpan(count)).Bytes();
                 }
                 await Send(10,Display(3));
@@ -143,7 +143,9 @@ internal static partial class PartyWorldTests
                 Check.True(sender.Frames().Single(f=>f.Class==1) is {Opcode:416,Body:[1]});
                 Check.Equal(0,other.Out.Count);
                 await Send(11,Display(38));
-                Check.Bytes(new PacketWriter().U8(38).U8(0).Block("GmTest"u8).U8(0).Raw(first.AsSpan(7)).U32(0).Bytes(),
+                Check.Bytes(new PacketWriter().U8(38).U8(0).Block("GmTest"u8).U8(7).Raw(first.AsSpan(7)).U32(0).Bytes(),
+                    sender.Frames().Single(f=>f.Opcode==357).Body);
+                Check.Bytes(new PacketWriter().U8(38).U8(0).Block("GmTest"u8).U8(1).Raw(first.AsSpan(7)).U32(0).Bytes(),
                     other.Frames().Single(f=>f.Opcode==357).Body);
                 world.GuildMembersOf=_=>[1,2];
                 await Send(12,Display(6));

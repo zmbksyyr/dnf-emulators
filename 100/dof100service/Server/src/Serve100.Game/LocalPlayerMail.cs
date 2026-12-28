@@ -27,9 +27,9 @@ public sealed partial record LocalGameplayProfile
 }
 public sealed record LocalPlayerMailAttachmentInput(byte Space,ushort Slot,uint TemplateId,uint Count);
 public abstract record LocalPlayerMailCommand(ushort Sequence) : SessionCommand;
-public sealed record LocalPlayerMailRecipientCommand(ushort Seq,string Name,byte Mode=0) : LocalPlayerMailCommand(Seq);
+public sealed record LocalPlayerMailRecipientCommand(ushort Seq,string Name,byte Region=0,bool Gift=false) : LocalPlayerMailCommand(Seq);
 public sealed record LocalPlayerMailSendCommand(ushort Seq,string Recipient,uint Gold,ImmutableArray<LocalPlayerMailAttachmentInput> Attachments,
-    string Body,uint SpecialRecipient=0,byte Mode=0) : LocalPlayerMailCommand(Seq);
+    string Body,uint SpecialRecipient=0,byte Region=0) : LocalPlayerMailCommand(Seq);
 public sealed record LocalPlayerMailContext(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets);
 public sealed record LocalPlayerMailPlan(LocalAssetsSnapshot Assets,LocalCharacter Sender,LocalCharacter Recipient,long MailId,uint Fee,
     LocalPlayerMailSendCommand Request,long PlannedAt,Guid Operation,LocalCharacter? ExternalRecipient=null);
@@ -39,6 +39,10 @@ public interface ILocalPlayerInbox
     ValueTask<IPreparedLocalAssetsWrite?> PrepareInboxAsync(LocalAccountSnapshot account,CancellationToken token);
 }
 public sealed record LocalReceiveMailCommand : SessionCommand;
+internal sealed record LocalPlayerMailConfirmation(Guid Owner,long Epoch,ushort Sender,ushort Recipient,byte Region) : IModuleState
+{
+    public static LocalPlayerMailConfirmation Empty { get; }=new(Guid.Empty,0,0,0,0);
+}
 public interface ILocalPlayerMailStore
 {
     Task<LocalPlayerMailContext> ReadPlayerMailContextAsync(LocalAccountSnapshot expected,CancellationToken token);
@@ -52,7 +56,9 @@ public sealed record LocalPlayerMailOutcome(LocalPlayerMailStatus Result,LocalAc
     bool Apply=false,LocalPlayerMailReplay? Replay=null) : IModuleOutcome
 {
     public string Status=>Result.ToString();
-    public ImmutableArray<IModuleState> StateChanges=>!Apply || Assets is null?[]:Replay is null?[Account,Assets]:[Account,Assets,Replay];
+    internal LocalPlayerMailConfirmation? Confirmation { get; init; }
+    public ImmutableArray<IModuleState> StateChanges=>Confirmation is not null?[Confirmation]:
+        !Apply || Assets is null?[]:Replay is null?[Account,Assets]:[Account,Assets,Replay];
 }
 public sealed class LocalPlayerMailRejectedException(LocalPlayerMailError error,string reason) : Exception(reason)
 {
@@ -72,9 +78,10 @@ public static class LocalPlayerMailRules
         return checked(day.Year*10000+day.Month*100+day.Day);
     }
     public static long DailyGoldLimit(byte level)=>10000L*level*level;
-    public static LocalCharacter Recipient(LocalAccountSnapshot account,string name,byte mode,LocalCharacter? external=null)
+    public static LocalCharacter Recipient(LocalAccountSnapshot account,string name,byte region,LocalCharacter? external=null)
     {
-        if(mode!=0 || !TextFits(name,19,19) || string.IsNullOrWhiteSpace(name))
+        // 本服所有大区共用唯一角色名目录。0 为默认区，客户端可选区为 1..249。
+        if(region>=250 || !TextFits(name,19,19) || string.IsNullOrWhiteSpace(name))
             throw Reject(LocalPlayerMailError.Invalid,"Recipient query fields are unsupported");
         var recipient=external??account.Characters.SingleOrDefault(c=>LocalEntryRules.NameKey(c.Name)==LocalEntryRules.NameKey(name));
         if(recipient is null||LocalEntryRules.NameKey(recipient.Name)!=LocalEntryRules.NameKey(name))
@@ -89,7 +96,7 @@ public static class LocalPlayerMailRules
         if(send.Attachments.IsDefault || send.Attachments.Length>10 || send.Attachments.Any(a=>a is null)
             || send.SpecialRecipient!=0 || send.Gold>int.MaxValue || !TextFits(send.Body,510,255) || operation==Guid.Empty)
             throw Reject(LocalPlayerMailError.Invalid,"Player mail fields are invalid or unsupported");
-        var sender=account.Selected!;var recipient=Recipient(account,send.Recipient,send.Mode,external);
+        var sender=account.Selected!;var recipient=Recipient(account,send.Recipient,send.Region,external);
         if(sender.Level<5)throw Reject(LocalPlayerMailError.SenderLevel,"Player mail requires level five");
         if(send.Gold==0 && send.Attachments.IsEmpty && send.Body.Length==0)throw Reject(LocalPlayerMailError.Empty,"Mail has no body or assets");
         uint fee=Fee(send.Gold,send.Attachments.Length);long debit=checked((long)fee+send.Gold);
@@ -160,7 +167,9 @@ public sealed class LocalPlayerMailExecutor(ILocalPlayerMailStore store,ILocalPl
         if(command is not LocalPlayerMailCommand mail)return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
-        CommandEffect Failure(LocalPlayerMailStatus status,LocalPlayerMailError error,string? reason=null)=>new("LocalPlayerMail",new LocalPlayerMailOutcome(status,account,assets,Reason:reason,Error:error));
+        CommandEffect Failure(LocalPlayerMailStatus status,LocalPlayerMailError error,string? reason=null)=>new("LocalPlayerMail",
+            new LocalPlayerMailOutcome(status,account,assets,Reason:reason,Error:error)
+            {Confirmation=mail is LocalPlayerMailRecipientCommand {Gift:false}?LocalPlayerMailConfirmation.Empty:null});
         if(!LocalEntryRules.Owns(account,context.SessionId))return Failure(LocalPlayerMailStatus.LeaseLost,LocalPlayerMailError.Invalid);
         if(!LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))
             return Failure(LocalPlayerMailStatus.Rejected,LocalPlayerMailError.InvalidPhase,"Player mail requires the selected ready town owner");
@@ -174,7 +183,11 @@ public sealed class LocalPlayerMailExecutor(ILocalPlayerMailStore store,ILocalPl
                 &&!durable.Account.Characters.Any(c=>LocalEntryRules.NameKey(c.Name)==LocalEntryRules.NameKey(name)))
                 external=await directory.FindMailRecipientAsync(name,token);
             if(mail is LocalPlayerMailRecipientCommand query)
-                return new("LocalPlayerMail",new LocalPlayerMailOutcome(LocalPlayerMailStatus.RecipientFound,account,before,LocalPlayerMailRules.Recipient(durable.Account,query.Name,query.Mode,external)));
+            {
+                var recipient=LocalPlayerMailRules.Recipient(durable.Account,query.Name,query.Region,external);
+                return new("LocalPlayerMail",new LocalPlayerMailOutcome(LocalPlayerMailStatus.RecipientFound,account,before,recipient)
+                {Confirmation=query.Gift?null:new(account.OwnerGuid,account.Epoch,account.Selected!.Id,recipient.Id,query.Region)});
+            }
             var send=(LocalPlayerMailSendCommand)mail;
             if(send.Attachments.IsDefault || send.Attachments.Any(a=>a is null))throw new InvalidDataException("Player mail attachments are unavailable");
             string request=JsonSerializer.Serialize(send);
@@ -187,6 +200,10 @@ public sealed class LocalPlayerMailExecutor(ILocalPlayerMailStore store,ILocalPl
                 return new("LocalPlayerMail",replay.Result with {Result=LocalPlayerMailStatus.Replayed,Account=account,Assets=before,Apply=true,Replay=replay});
             long now=(clock??TimeProvider.System).GetUtcNow().ToUnixTimeSeconds();
             var plan=LocalPlayerMailRules.Plan(durable.Account,before,send,policy,now,Guid.NewGuid(),external);
+            // 原生非零区由 C324 确认后沿用。校验本会话的发件角色和重新按名解析的收件角色，C136 赠礼不能代替确认。
+            if(send.Region!=0 && context.Snapshot.Get<LocalPlayerMailConfirmation>()!=
+                new LocalPlayerMailConfirmation(account.OwnerGuid,account.Epoch,plan.Sender.Id,plan.Recipient.Id,send.Region))
+                return Failure(LocalPlayerMailStatus.Rejected,LocalPlayerMailError.RecipientMissing,"Mail recipient or region was not confirmed");
             var write=await store.PreparePlayerMailAsync(account,before,plan,token);
             try{return new("LocalPlayerMail",Prepared:new Prepared(write,account,before,plan,request));}
             catch{write.Dispose();throw;}

@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-public enum LocalGameplayStatus { Initialized, Unchanged, Learned, Slotted, Accepted, Abandoned, Progressed, Completed, Rejected, LeaseLost, PersistenceFailure, ClassChanged, SkillsReset, SkillCommandLocked, SkillStyleSwitched, SkillCommandsSaved }
+public enum LocalGameplayStatus { Initialized, Unchanged, Learned, Slotted, Accepted, Abandoned, Progressed, Completed, Rejected, LeaseLost, PersistenceFailure, ClassChanged, SkillsReset, SkillCommandLocked, SkillStyleSwitched, SkillCommandsSaved, ComboChainsSaved }
 public sealed record LocalGameplayOutcome(LocalGameplayStatus Result,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,
     LocalSkillTrainingPlan? Training=null,ushort QuestId=0,uint Remaining=0,uint ExperienceAward=0,ushort Error=7,string? Reason=null,bool Apply=false) : IModuleOutcome
 {
@@ -31,17 +31,22 @@ public sealed record LocalSkillCommandSaveCommand(ImmutableArray<LocalSkillComma
 
 public static class LocalGameplayInitialization
 {
-    // Only migrate the complete pre-fix job 9 layout. Even one moved button
-    // means the player owns this layout. Keep ranks, reserve slots and SP intact.
     internal static LocalGameplayProfile RepairComboSlots(byte job,LocalGameplayProfile profile,ILocalSkillCatalog catalog)
     {
-        if(job!=9||profile.Skills.IsDefaultOrEmpty)return profile;
-        ReadOnlySpan<ushort> old=[5,8,46,123,169,190,108,118,119,120,121,122];
-        if(!profile.Skills.Where(s=>s.Slot<14).OrderBy(s=>s.Slot).Select(s=>s.Id).ToArray().AsSpan().SequenceEqual(old)
-            ||profile.Skills.Any(s=>s.Slot is 12 or 13))return profile;
-        var slots=catalog.Initial(job).Where(s=>s.Slot<14).ToDictionary(s=>s.Id,s=>s.Slot);
-        var repaired=profile.Skills.Select(s=>s.Slot<14?s with {Slot=slots[s.Id]}:s).ToImmutableArray();
-        return profile with {Skills=repaired};
+        if(job!=9)return profile;
+        var page=LocalComboSkills.Repair(profile.Skills,catalog);
+        if(page!=profile.Skills)profile=profile with {Skills=page};
+        if(profile.SkillStyles is {} style)
+        {
+            var other=LocalComboSkills.Repair(style.Other.Skills,catalog);
+            if(other!=style.Other.Skills)profile=profile with {SkillStyles=style with {Other=style.Other with {Skills=other}}};
+        }
+        if(profile.DuelSkills is {} duel)
+        {
+            var pvp=LocalComboSkills.Repair(duel.Skills,catalog);
+            if(pvp!=duel.Skills)profile=profile with {DuelSkills=duel with {Skills=pvp}};
+        }
+        return profile;
     }
 
     public static bool DayDue(LocalGameplayProfile profile,DateTimeOffset now)
@@ -135,7 +140,7 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
-        if(command is not (LocalGameplayInitializeCommand or LocalGameplayDayCommand or LocalSkillTrainCommand or LocalSkillSlotCommand or LocalSkillResetCommand or LocalSkillCommandLockCommand or LocalSkillStyleSwitchCommand or LocalSkillCommandSaveCommand))return await inner.ExecuteAsync(command,context,token);
+        if(command is not (LocalGameplayInitializeCommand or LocalGameplayDayCommand or LocalSkillTrainCommand or LocalSkillSlotCommand or LocalSkillResetCommand or LocalSkillCommandLockCommand or LocalSkillStyleSwitchCommand or LocalSkillCommandSaveCommand or LocalComboChainSaveCommand))return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Reject(LocalGameplayStatus result,string? reason=null,ushort error=7)=>new("LocalSkills",new LocalGameplayOutcome(result,account,assets,Error:error,Reason:reason));
@@ -148,7 +153,7 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
             ||!selected.Gameplay.Initialized||account.Phase!=LocalEntryPhase.TownReady))
             return Reject(LocalGameplayStatus.Rejected,"Daily refresh no longer belongs to this selection");
         bool commandLocks=command is LocalSkillCommandLockCommand;
-        bool commandSave=command is LocalSkillCommandSaveCommand;
+        bool commandSave=command is LocalSkillCommandSaveCommand or LocalComboChainSaveCommand;
         bool duel=LocalSkillBuilds.IsDuel(context.Snapshot.Get<LocalChannelState>());
         var dungeon=context.Snapshot.Get<LocalDungeonState>();var recovery=context.Snapshot.Get<LocalTownRecovery>();
         // Duel lobbies deliberately retain Selected, so the general town asset
@@ -195,6 +200,12 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
                 var updated=LocalSkillCommandLocks.Save(profile,commandLock.Configuration);
                 if(ReferenceEquals(updated,profile))return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before));
                 profile=updated;status=LocalGameplayStatus.SkillCommandLocked;
+            }
+            else if(command is LocalComboChainSaveCommand combo)
+            {
+                var updated=LocalComboSkills.Save(selected.Job,profile,combo,skills);
+                if(ReferenceEquals(updated,profile))return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before));
+                profile=updated;status=LocalGameplayStatus.ComboChainsSaved;
             }
             else if(command is LocalSkillCommandSaveCommand saveCommands)
             {

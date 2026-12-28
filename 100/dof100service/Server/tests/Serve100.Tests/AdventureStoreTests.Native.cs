@@ -163,22 +163,24 @@ internal static partial class AdventureStoreTests
     {
         var fixture=setup.Fixture;
         await fixture.Store.ReleaseOwnerAsync(fixture.Account.OwnerGuid,default);
-        Sql(setup,$"UPDATE native_adventure_growth_capsule SET experience=116914950 WHERE account_id={me}");
+        Sql(setup,$"UPDATE native_adventure_growth_capsule SET experience=119643749 WHERE account_id={me}");
         bool previous=NativeGameCodec.Enabled;
         try
         {
             NativeGameCodec.Enabled=true;
             await using var client=new NativeAdventureClient(fixture,Rules,progression,skills);
             await client.Start();
-            var (profile,_)=await LocalAdventureModule.Bootstrap(client.Context,default);
-            Check.Bytes(LocalServerNoticePackets.Announcement("冒险团成长胶囊已攒满10个，请使用50~94级角色在城镇领取。"),
-                client.Frames.Single(p=>p.Opcode==LocalServerNoticePackets.Opcode).Body);
+            var (profile,counters)=await LocalAdventureModule.Bootstrap(client.Context,default);
+            Check.True(client.Frames.Count==0);
+            Check.Bytes(LocalMercenaryPackets.Counters(0,0,false),counters);
             Check.Equal(116914950UL,BinaryPrimitives.ReadUInt64LittleEndian(profile.AsSpan(7442)));
             Check.Equal(10_000_000u,BinaryPrimitives.ReadUInt32LittleEndian(profile.AsSpan(7450)));
+            Check.Equal(119643749L,(long)Sql(setup,$"SELECT experience FROM native_adventure_growth_capsule WHERE account_id={me}")!);
             await client.Send(1491,[],37,1331,1337,1491);
             Check.Bytes([1],client.Frames[^1].Body);
             var progress=client.Frames[2].Body;
-            Check.Equal(0UL,BinaryPrimitives.ReadUInt64LittleEndian(progress.AsSpan(30)));
+            Check.Equal(2728799UL,BinaryPrimitives.ReadUInt64LittleEndian(progress.AsSpan(30)));
+            Check.Bytes(client.Frames[1].Body[7442..7454],progress[30..42]);
             Check.Equal(0u,BinaryPrimitives.ReadUInt32LittleEndian(progress.AsSpan(38)));
             Check.Equal((long)Sql(setup,$"SELECT experience FROM native_adventure_account WHERE account_id={me}")!,
                 (long)BinaryPrimitives.ReadUInt64LittleEndian(client.Frames[1].Body.AsSpan(26)));

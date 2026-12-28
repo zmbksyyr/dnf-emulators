@@ -192,7 +192,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 LocalEntryPackets.Login(checked((uint)_channelPort(context.ChannelId)),type,routingKey)),token);
             // 首登模式登录后不发 0/173，它在 1/8 之后夹在 0/1767 和 0/108 之间（NativeFinishedModule.AfterList）。
             // 两处都发 = 首登/再登混用，客户端会报 "Different from server's notipacket count"。
-            if(!outcome.State.GameOptions.IsDefaultOrEmpty&&!(Serve100.Protocol.Native.NativeGameCodec.Enabled&&NativeFinishedModule.FirstLoginMode))
+            if(Serve100.Protocol.Native.NativeGameCodec.Enabled ? !NativeFinishedModule.FirstLoginMode : !outcome.State.GameOptions.IsDefaultOrEmpty)
                 await SendOrDefer(context,PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalGameOptionPackets.NotificationOpcode,0,
                     LocalGameOptionPackets.Restore(outcome.State.GameOptions.AsSpan())),token);
             if(!outcome.State.Hotkeys.IsDefaultOrEmpty)
@@ -615,6 +615,11 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             {
                 var rejected=(LocalTownChangeCommand)command;
                 await Reply(LocalEntryPackets.TownChangeOpcode,LocalEntryPackets.TownChangeRejected(rejected.Town,rejected.Area));
+                if(rejected is {Town:57,Area:1,PreviousTown:57,PreviousArea:2}
+                    &&context.Session.Snapshot.Get<LocalChannelState>()?.Position is {Town:57,Area:2}
+                    &&context.Session.Snapshot.Get<LocalRaidState>() is {ValidClassic:true,Classic:{Prey:false,Single:false},Timer.Running:true,Finished:false})
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(
+                        "左门通往团外。请从基地右上、正右或右下出口前进，遇敌后自动进入战斗。"));
                 return new("LocalEntryRejected",outcome.Status.ToString());
             }
             // 原生客户端在 1/120 之后、1/143 之前就会发 1/35 报位置，
@@ -645,9 +650,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 case LocalEntryStatus.List: await Roster();break;
                 case LocalEntryStatus.OptionsSaved:
                     if(packet.Opcode!=LocalGameOptionPackets.SaveOpcode||!Serve100.Protocol.Native.NativeGameCodec.Enabled||state.Selected is not {} dressed)break;
-                    if(before is not null&&state.Phase==LocalEntryPhase.TownReady
-                        &&LocalGameOptionPackets.ChangedRestore(before.GameOptions.AsSpan(),state.GameOptions.AsSpan()) is {} restoredOptions)
-                        await Notice(LocalGameOptionPackets.NotificationOpcode,restoredOptions);
+                    // N173 会重设分辨率和 UI 大小的比较基准并再次触发 C197。保存只刷新外观。
                     byte display=LocalGameOptionPackets.DisplayFlags(state.GameOptions.AsSpan());
                     if(before is null||display==LocalGameOptionPackets.DisplayFlags(before.GameOptions.AsSpan()))break;
                     var displayNotice=LocalGameOptionPackets.Display(dressed.Id,display);
@@ -830,7 +833,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                         await module._world.UpdateTownAsync(context.Session,lobbyArea,token);
                     if(context.Session.Snapshot.Get<LocalRaidState>() is {ValidClassic:true,Timer.Running:true})
                     {
-                        await LocalRaidModule.BoardAsync(context,packet.Sequence,token,changed:true);
+                        await LocalRaidModule.BoardAsync(context,packet.Sequence,token,changed:true,
+                            previousArea:((LocalTownChangeCommand)command).PreviousArea);
                         await LocalRaidModule.ClassicMotionAsync(context,token,areaChanged:true);
                     }
                     break;

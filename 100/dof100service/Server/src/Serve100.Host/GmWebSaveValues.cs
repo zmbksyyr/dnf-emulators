@@ -272,7 +272,7 @@ public sealed partial class GmWebService
             if(field=="name")
             {
                 string name=AdventureName(change.Value.GetString());
-                if(Scalar(db,tx,"SELECT 1 FROM native_adventure_account WHERE name=@p0 AND account_id<>@p1",name,who.Uid)!=null)
+                if(Scalar(db,tx,"SELECT 1 FROM native_adventure_account WHERE name=@p0 COLLATE NOCASE AND account_id<>@p1",name,who.Uid)!=null)
                     throw new InvalidDataException("该冒险团名称已被其他账号使用。");
                 Run(db,tx,"UPDATE native_adventure_account SET name=@p1,created=CASE WHEN created>0 THEN created ELSE @p2 END WHERE account_id=@p0",
                     who.Uid,name,LocalAdventureName.Today(DateTimeOffset.UtcNow));
