@@ -11,7 +11,7 @@ internal static partial class LocalGameplayRulesTests
 {
     private static async Task SkillCommandLockTransaction()
     {
-        var seeded=await Seed("LOCKS",true,LocalSkillBuilds.InitializeDuel(SlotProfile()));
+        var seeded=await Seed("LOCKS",true,LocalGameplayRulesTests.CopyDuel(SlotProfile()));
         var store=seeded.Store;var account=seeded.Account;
         using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Selected! with {Level=50}},false,default))
         {write.Commit();account=write.Proposed;}
@@ -94,7 +94,7 @@ internal static partial class LocalGameplayRulesTests
         var reset=LocalSkillResetRules.Reset(0,10,moved with {Skills=trained.Skills,Progression=moved.Progression with {Sp=trained.Sp}},0,catalog);
         var afterReset=moved with {Skills=reset.Skills,Progression=moved.Progression with {Sp=reset.Sp}};
         Check.Bytes(Locks(10).ToArray(),afterReset.CommandLocks!.Value.ToArray());
-        var both=LocalSkillBuilds.InitializeDuel(locked);
+        var both=LocalGameplayRulesTests.CopyDuel(locked);
         var duel=LocalSkillCommandLocks.Save(LocalSkillBuilds.ForDuel(both),Locks(11));
         both=LocalSkillBuilds.SaveDuel(both,duel);
         var roundtrip=JsonSerializer.Deserialize<LocalGameplayProfile>(JsonSerializer.Serialize(both))!;

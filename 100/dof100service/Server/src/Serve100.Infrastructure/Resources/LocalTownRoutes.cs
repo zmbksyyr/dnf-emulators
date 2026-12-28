@@ -34,8 +34,6 @@ public sealed class LocalTownRoutes : ILocalTownRoutes
         _routes.AllowsTransition(character, from, to);
     public bool AllowsSeriaWarp(LocalCharacter character, LocalTownPoint from, LocalTownPoint to, byte kind) =>
         _routes.AllowsSeriaWarp(character, from, to, kind);
-    public bool AllowsNpcWarp(LocalCharacter character, LocalTownPoint from, LocalTownPoint to, uint targetNpcId) =>
-        _routes.AllowsNpcWarp(character,from,to,targetNpcId);
     public bool RecordsRoomReturnFrom(ushort town, ushort area) => _routes.RecordsRoomReturnFrom(town, area);
     public LocalTownPoint? RoomExit(ushort town, ushort area, byte level) => _routes.RoomExit(town, area, level);
     public LocalTownPoint? RoomEntry(ushort town, byte level) => _routes.RoomEntry(town, level);
@@ -46,9 +44,9 @@ public sealed class LocalTownRoutes : ILocalTownRoutes
         ? LocalEmpireArenaRules.Gate : _routes.DungeonGate(town, area);
     /// <summary>Synthetic texts exercise the same catalog parser as production.</summary>
     public static LocalTownRoutes ParseCatalog(IReadOnlyDictionary<ushort, string> townDefinitions,
-        IReadOnlyDictionary<string, string> maps, string? xui = null,IReadOnlyDictionary<uint,string>? npcDefinitions=null,
+        IReadOnlyDictionary<string, string> maps, string? xui = null,
         string? dock=null,string? board=null) =>
-        new(TownRouteCatalog.Parse(townDefinitions, maps, xui,npcDefinitions,dock,board));
+        new(TownRouteCatalog.Parse(townDefinitions, maps, xui,dock,board));
     /// <summary>Compatibility parser for historical focused synthetic fixtures.</summary>
     public static LocalTownRoutes Parse(string townDefinition, string outdoorMap, string roomMap, string? entranceMap = null,
         string? bridgeMap = null, string? hendonTownDefinition = null, string? hendonMap = null,

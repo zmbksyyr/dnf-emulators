@@ -41,7 +41,7 @@ public static class LocalAbsoluteAvatarRules
         if(definition.Count!=request.Inputs.Length||definition.Grade is not (1 or 2)
             ||!LocalItemRules.SameBoxSourceTemplate(source.Template,definition.Source)||source.Count==0||source.InstanceId==Guid.Empty
             ||source.Attributes.Locked||!LocalItemQuickSlots.OpenInventory(source,before)||!LocalItemRules.OrdinaryNew(source)||!source.Detail.IsEmpty
-            ||source.Attributes.ExpiresAt is {} expiry&&expiry<=time||source.Template.ResourceExpiration is {} end&&end<=time
+            ||source.Attributes.ExpiresAt is {} expiry&&expiry<=time
             ||c.Level<source.Template.MinimumLevel||(source.Template.UsableJobs&(1<<c.Job))==0)
             throw new InvalidDataException("Absolute compound source, quantity or permission changed");
         var state=c.Gameplay.SpecialAssets;LocalSpecialAssetsRules.Validate(state);
@@ -51,9 +51,9 @@ public static class LocalAbsoluteAvatarRules
             var row=state.Items.SingleOrDefault(x=>x.Location==1&&x.Slot==input.Slot)
                 ??throw new InvalidDataException("Absolute compound input is absent");
             var expected=catalog.Input(input.TemplateId)??throw new InvalidDataException("Absolute compound input resource is unavailable");
-            if(row.Template.TemplateId!=input.TemplateId||row.Template.ResourceHash!=expected.Template.ResourceHash||!expected.Allowed
+            if(row.Template.TemplateId!=input.TemplateId||!expected.Allowed
                 ||expected.Grade!=definition.Grade||row.Template.Kind!=LocalSpecialItemKind.Avatar||row.Template.WornSlot>7||row.Avatar is null
-                ||row.Template.WornSlot!=expected.Template.WornSlot||row.Attributes.Locked||row.Attributes.Binding!=0||row.Attributes.ExpiresAt is not null
+                ||row.Template.WornSlot!=expected.Template.WornSlot||row.Attributes.Locked||row.Attributes.ExpiresAt is not null
                 ||row.Template.ResourceExpiration is not null||row.Template.RelativeLifetimeSeconds!=0||row.Template.InitialSealed
                 ||row.Template.DailyDeletion||row.Template.WeeklyDeletionDay is not null||(row.Template.UsableJobs&(1<<c.Job))==0
                 ||!consumed.Add(row.InstanceId))throw new InvalidDataException("Absolute compound requires the PVF grade of unlocked permanent permitted avatars");

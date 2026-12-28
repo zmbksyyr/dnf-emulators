@@ -148,7 +148,9 @@ internal static partial class LocalGameplayRulesTests
         foreach(var page in new[]{LocalSkillStyles.CapturePage(changed),changed.SkillStyles.Other,changed.DuelSkills!})
         {
             Check.True(page.Skills.Select(s=>(int)s.Id).SequenceEqual([10,11,12,13,14]));
-            Check.Equal((ushort)10205,page.Sp);Check.Equal((ushort)13,page.Tp);
+            // 决斗页使用固定点数：SP 10770，TP 按等级 100-49。
+            bool duel=ReferenceEquals(page,changed.DuelSkills);
+            Check.Equal((ushort)(duel?10770:10205),page.Sp);Check.Equal((ushort)(duel?51:13),page.Tp);
         }
         var single=LocalGmAdvancement.Plan(0,1,Profile(),1,0,branches,skills,growth,0,0);
         Check.True(single.SkillStyles==null&&single.DuelSkills==null);

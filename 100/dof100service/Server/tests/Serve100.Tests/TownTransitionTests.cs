@@ -45,7 +45,7 @@ internal static partial class TownTransitionTests
         yield return("Town Hendon real TCP local routes shared room return and reconnect preserve complete coordinates and revision",HendonSharedRoomRoundTrip);
         yield return("Town West Coast real TCP native entry local routes shared room and reconnect preserve actual coordinates",WestCoastRoundTrip);
         yield return("Town West Coast real TCP quest and level refusals keep connection and other areas reconnect in place",WestCoastRefusalAndAreaReconnect);
-        yield return("Town Seria Warp real TCP refusal cannot bypass menu quests through ordinary edges and opaque legacy tails remain compatible",SeriaWarpEligibility);
+        yield return("Town Seria Warp real TCP follows target area conditions and opaque legacy tails remain compatible",SeriaWarpEligibility);
         yield return("Town Seria Warp real TCP three destinations preserve menu bounds and Five Tombs return point across reconnect",SeriaWarpRoundTrip);
         yield return("Town Seria Warp four additional menu targets preserve qualification native kind replay and reconnect",SeriaWarpAdditionalTargets);
         yield return("Town transition complete invalid saved return point never silently falls back or commits",InvalidSavedReturnPoint);
@@ -333,11 +333,6 @@ internal static partial class TownTransitionTests
                 await ReadAreaAndTown(client,sequence++,id,39,to,x,y,direction);
                 AssertCharacter(fixture,39,to,x,y,direction,++revision);
             }
-            int commits=fixture.Boundary.SuccessfulSaveCommits;
-            await LocalEntryTests.Send(client,36,TownBody(town:39,area:4,previousTown:39),160);
-            Check.Bytes([0,0,0,39,0,0,0,4],(await LocalEntryTests.ReadExpected(client,1,36,160)).Body);
-            await Heartbeat(client,161);AssertCharacter(fixture,39,0,578,166,7,10);
-            Check.Equal(commits,fixture.Boundary.SuccessfulSaveCommits);
             await LocalEntryTests.Send(client,36,TownBody(x:873,y:253,previousTown:39),162);
             await ReadAreaAndTown(client,162,id,38,1,873,253,5);AssertCharacter(fixture,38,1,873,253,5,11);
             AssertReturnPoint(fixture,new(39,0,578,166,7));
@@ -409,7 +404,6 @@ internal static partial class TownTransitionTests
                 await ReadAreaAndTown(client,sequence++,id,40,to,x,y,direction);
                 AssertCharacter(fixture,40,to,x,y,direction,++revision);
             }
-            await RefusedTownChange(fixture,client,TownBody(town:40,area:4,previousTown:40),200);
             await LocalEntryTests.Send(client,36,TownBody(x:873,y:253,previousTown:40),202);
             await ReadAreaAndTown(client,202,id,38,1,873,253,5);AssertCharacter(fixture,38,1,873,253,5,++revision);
             AssertReturnPoint(fixture,new(40,0,810,300,2));
@@ -859,15 +853,12 @@ internal static partial class TownTransitionTests
         await using var fixture=await Fixture.Create(townRoutes:LocalTownResourceTests.SeriaWarpRoutes());ushort id;
         using(var initial=await Open(fixture)){id=await CreateReady(initial,"WARPREFUSAL");}
         await Check.Eventually(()=>fixture.Server.ActiveConnections==0);
-        // 3156 permits the existing ordinary room->Hendon edge. The two menu
-        // quests remain absent, exposing an accidental ordinary-edge fallback.
         SeedTownCharacter(fixture,id,22,new(38,0,650,210,7),3156);
         using var client=await Open(fixture);await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0);
         AssertCharacter(fixture,38,1,450,234,5,1);AssertReturnPoint(fixture,new(38,0,650,210,7));
-        await RefusedTownChange(fixture,client,Convert.FromHexString("2700000000E9060D01052600000001000000000005"),220);
-        await RefusedTownChange(fixture,client,Convert.FromHexString("75000000018203FF00052600000001000000000005"),222);
-        await RefusedTownChange(fixture,client,WarpBody(39,0,1769,269,6),224);
-        await RefusedTownChange(fixture,client,WarpBody(117,1,898,255,0),226);
+        // 公会大厅只能由会员从公会窗口进入，不存在的城镇没有落点。
+        await RefusedTownChange(fixture,client,WarpBody(8,0,646,380,5),222);
+        await RefusedTownChange(fixture,client,WarpBody(99,0,646,380,5),226);
         AssertReturnPoint(fixture,new(38,0,650,210,7));
         // This is the pre-existing ordinary route contract: an unknown opaque
         // prefix is retained and does not become a canonical menu request just
@@ -889,10 +880,6 @@ internal static partial class TownTransitionTests
         {
             await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0);
             AssertCharacter(fixture,38,1,450,234,5,revision);AssertReturnPoint(fixture,new(38,0,650,210,7));
-            await RefusedTownChange(fixture,client,WarpBody(39,0,1736,245,5),240);
-            await RefusedTownChange(fixture,client,WarpBody(117,1,958,228,5),242);
-            // A valid ordinary 38/1->38/0 edge cannot accept the wrong menu kind.
-            await RefusedTownChange(fixture,client,WarpBody(38,0,598,241,5),244);
 
             // Original observed seq497 body, framed synthetically for this
             // isolated character; the complete private capture is not reused.

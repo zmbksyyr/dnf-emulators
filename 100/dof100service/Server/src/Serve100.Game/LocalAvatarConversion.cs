@@ -37,8 +37,7 @@ public static class LocalAvatarConversionRules
         if(!LocalItemRules.SameBoxSourceTemplate(source.Template,definition.Source)||source.Template.FirstBagSlot!=65||!LocalItemQuickSlots.OpenInventory(source,before)
             ||source.Count==0||source.InstanceId==Guid.Empty||source.Attributes.Locked||!LocalItemRules.OrdinaryNew(source)
             ||!source.Detail.IsEmpty||source.Attributes.ExpiresAt is {} end&&end<=now
-            ||source.Template.ResourceExpiration is {} resourceEnd&&resourceEnd<=now
-            ||request.List!=0||request.Reserved!=0||request.Action!=65||request.TargetList!=1
+            ||request.List!=0||request.Reserved!=0||request.Action is not (65 or 66)||request.TargetList!=1
             ||character.Level<source.Template.MinimumLevel||character.Job>15||(source.Template.UsableJobs&(1<<character.Job))==0)
             throw new InvalidDataException("Conversion source identity or qualification changed");
         LocalSpecialAssetsRules.Validate(character.Gameplay.SpecialAssets);
@@ -49,16 +48,16 @@ public static class LocalAvatarConversionRules
         var rule=catalog.GetTarget(target.Template.TemplateId)??throw new InvalidDataException("Conversion input resource is unavailable");
         var output=catalog.GetTarget(replacement)??throw new InvalidDataException("Conversion output resource is unavailable");
         if(target.Template.Kind!=LocalSpecialItemKind.Avatar||target.Avatar is not {} detail||target.Attributes.Locked
-            ||target.Attributes.ExpiresAt is not null||detail.Option!=0&&(!rule.IsClone||output.IsClone)||target.Template.WornSlot>7
-            ||rule.Template.ResourceHash!=target.Template.ResourceHash||rule.Template.WornSlot!=target.Template.WornSlot
-            ||rule.Grade is not (3 or 4)||output.Grade!=rule.Grade||output.Template.WornSlot!=target.Template.WornSlot
+            ||target.Attributes.ExpiresAt is not null||target.Template.WornSlot>7
+            ||rule.Template.WornSlot!=target.Template.WornSlot
+            ||output.Template.WornSlot>7
             ||output.Template.Kind!=LocalSpecialItemKind.Avatar||output.Template.ResourceExpiration is not null
             ||output.Template.RelativeLifetimeSeconds!=0||output.Template.DailyDeletion||output.Template.WeeklyDeletionDay is not null
             ||(output.Template.UsableJobs&(1<<character.Job))==0||character.Level<output.Template.MinimumLevel)
             throw new InvalidDataException("Conversion requires a matching permanent unlocked avatar and permanent same-part result");
-        // Keep selected ability, sockets, emblems, colors and identity. A clone's
-        // copied appearance is not a property of the concrete output avatar.
-        var changed=target with {Template=output.Template,Avatar=detail with {Option=output.IsClone?detail.Option:0}};
+        // 品级由升级券自己的资源清单决定，可以把稀有升级为神器；券的活动截止日期不影响已持有的券。
+        // 能力、孔位、徽章、染色和实例都保留；只有克隆换成实体装扮时才清掉克隆的外观选择。
+        var changed=target with {Template=output.Template,Avatar=detail with {Option=rule.IsClone&&!output.IsClone?0:detail.Option}};
         var profile=character.Gameplay with {SpecialAssets=character.Gameplay.SpecialAssets with
             {Items=character.Gameplay.SpecialAssets.Items.Select(x=>x.InstanceId==target.InstanceId?changed:x).ToImmutableArray()}};
         var nextCharacter=character with {Gameplay=profile};

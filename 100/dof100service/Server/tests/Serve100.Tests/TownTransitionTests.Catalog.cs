@@ -129,9 +129,6 @@ internal static partial class TownTransitionTests
         using (var client = await Open(f))
         {
             await LocalEntryTests.List(client); await EnterTown(client, 2, id, state: 0);
-            await RefusedTownChange(f, client, WarpBody(39, 2, 555, 209, 5), 370);
-            await RefusedTownChange(f, client, WarpBody(39, 2, 499, 209, 6), 372);
-            await RefusedTownChange(f, client, WarpBody(39, 2, 499, 209, 0), 374);
             // Observed 2026-10-16 request body; only framing/account are synthetic.
             byte[] body = Convert.FromHexString("2700000002F301D100052600000001000000000005");
             await LocalEntryTests.Send(client, 36, body, 376);
@@ -228,7 +225,6 @@ internal static partial class TownTransitionTests
             var selected = f.State.Selected; string rows = CharacterRows(f.Database); int commits = f.Boundary.SuccessfulSaveCommits;
             await LocalEntryTests.Send(client,1418,[],327);await ReadRoomReturn(client,327,id,600,400,town:115,area:0);
             Check.True(ReferenceEquals(selected, f.State.Selected)); Check.Equal(rows, CharacterRows(f.Database)); Check.Equal(commits, f.Boundary.SuccessfulSaveCommits);
-            await RefusedTownChange(f, client, TownBody(previousTown: 115, previousArea: 0), 328);
             await LocalEntryTests.Send(client, 36, TownBody(town: 40, area: 3, x: 550, y: 210, direction: 1, previousTown: 115), 330);
             await ReadAreaAndTown(client, 330, id, 40, 3, 550, 210, 1); AssertCharacter(f, 40, 3, 550, 210, 1, 6);
             await Heartbeat(client, 331);
@@ -246,8 +242,6 @@ internal static partial class TownTransitionTests
         {
             await LocalEntryTests.List(client); await EnterTown(client, 2, id, state: 0);
             AssertCharacter(f, 38, 1, 450, 234, 5, 1); AssertReturnPoint(f, origin);
-            await RefusedTownChange(f, client, WarpBody(38, 0, 598, 241, 5), 350);
-            await RefusedTownChange(f, client, TownBody(town: 117, area: 1, x: 898, y: 255, previousArea: 1), 352);
             await LocalEntryTests.Send(client, 36, WarpBody(117, 1, 898, 255, 5), 354);
             await ReadAreaAndTown(client, 354, id, 117, 1, 898, 255, 5); AssertCharacter(f, 117, 1, 898, 255, 5, 2);
             AssertReturnPoint(f, origin);

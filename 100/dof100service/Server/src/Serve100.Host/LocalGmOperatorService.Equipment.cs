@@ -18,7 +18,7 @@ public sealed partial class LocalGmOperatorService
             // 本版独立锻造表没有 [notice]。使用参考服的第 5 阶门槛。
             int threshold=forge?5:craft.UpgradeNoticeLevel(command.Method);
             byte level=result.Succeeded?result.NewLevel:result.PreviousLevel;
-            if(threshold<=0 || level<threshold || result.Succeeded && level<=result.PreviousLevel
+            if(result.Succeeded && level<=result.PreviousLevel
                 || !result.Succeeded && result.Consumable==LocalEquipmentTicketKind.Forge)return;
             var source=result.Succeeded?assets:outcome.BeforeAssets;
             var target=source is null?null:LocalItemRules.All(source).SingleOrDefault(row=>
@@ -33,7 +33,8 @@ public sealed partial class LocalGmOperatorService
                     LocalEquipmentCraftMethod.Remodel=>LocalEquipmentNoticePackets.Remodel,
                     _=>throw new ProtocolException("Unknown crafting notice method")
                 },level,result.Succeeded);
-            int sent=await BroadcastNativeNoticeAsync(outcome.Account,body,true,token);
+            // 没到全服门槛时，同一条通知只发给本人。
+            int sent=await BroadcastNativeNoticeAsync(outcome.Account,body,true,token,ownOnly:threshold<=0 || level<threshold);
             log.LogInformation("EquipmentUpgradeBroadcast Character={Character} Item={Item} Method={Method} Level={Level} Success={Success} Opcode=86 Recipients={Recipients}",
                 actor.Id,view.TemplateId,command.Method,level,result.Succeeded,sent);
         }

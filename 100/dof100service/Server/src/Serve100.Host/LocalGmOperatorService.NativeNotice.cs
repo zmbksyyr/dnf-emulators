@@ -9,7 +9,7 @@ public sealed partial class LocalGmOperatorService
 {
     private readonly ConditionalWeakTable<GameSession,SemaphoreSlim> _noticeQueues=new();
 
-    internal async Task<int> BroadcastNativeNoticeAsync(LocalAccountSnapshot source,byte[] body,bool needsActor,CancellationToken token)
+    internal async Task<int> BroadcastNativeNoticeAsync(LocalAccountSnapshot source,byte[] body,bool needsActor,CancellationToken token,bool ownOnly=false)
     {
         if(!needsActor)return await BroadcastWorldAsync(86,body,token);
         if(source.Selected is not {} actor||!_sessions.TryGetValue(source.OwnerGuid,out var sender)
@@ -24,7 +24,7 @@ public sealed partial class LocalGmOperatorService
             if(!session.Snapshot.Active||session.Snapshot.Get<LocalAccountSnapshot>() is not
                 {Phase:LocalEntryPhase.TownReady,Selected:{} selected} account||account.OwnerGuid!=session.Id)return;
             bool self=session.Id==source.OwnerGuid;
-            if(self!=(selected.Id==actor.Id))return;
+            if(self!=(selected.Id==actor.Id)||ownOnly&&!self)return;
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromSeconds(2));
             try

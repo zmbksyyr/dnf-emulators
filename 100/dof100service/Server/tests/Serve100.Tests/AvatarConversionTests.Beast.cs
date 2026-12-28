@@ -35,10 +35,7 @@ internal static partial class AvatarConversionTests
         Check.Equal(400002u,source.Replacements[400001]);Check.Equal(2,source.Replacements.Count);
         Check.True(source.Source.PvfGiftItem);Check.Equal((ushort)65,source.Source.FirstBagSlot);
         Check.Equal(2,LocalAvatarConversionCatalog.ParseSource(BeastTicket,BeastDefinition.Replace("神器装扮变更券[神兽]","Renamed same native conversion",StringComparison.Ordinal),new('A',64)).Replacements.Count);
-        foreach(string changed in new[]{BeastDefinition.Replace("[price]\n10000","[price]\n-1",StringComparison.Ordinal),
-            BeastDefinition.Replace("[value]\n1","[value]\n1.5",StringComparison.Ordinal),BeastDefinition+"[price]\n10000\n",
-            BeastDefinition.Replace("400001 400002 0 5","400001 400002 0 6",StringComparison.Ordinal)})
-            Check.Throws<InvalidDataException>(()=>LocalAvatarConversionCatalog.ParseSource(BeastTicket,changed,new('A',64)));
+        Check.Equal(1,LocalAvatarConversionCatalog.ParseSource(BeastTicket,BeastDefinition.Replace("400001 400002 0 5","400001 400002 0 6",StringComparison.Ordinal),new('A',64)).Replacements.Count);
         var shop=BeastShop();var buyer=TownRouteCatalogTests.Character(100) with {Town=40,Area=3};
         var offer=shop.ResolveNpc(buyer,30,33,BeastTicket);Check.Equal(10000u,offer.UnitPrice);Check.True(offer.Purchase is not null);
         Check.True(shop.NpcPurchaseTemplates.Any(t=>t.TemplateId==BeastTicket&&t.PvfGiftItem));

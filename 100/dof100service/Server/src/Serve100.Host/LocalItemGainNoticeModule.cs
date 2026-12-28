@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using Serve100.Game;
@@ -12,6 +13,7 @@ public static class LocalItemGainNoticeModule
     private const ushort PickupOpcode=43;
     // ACK27 成功时客户端插入产物并自带“获得[名称]1个”；失败时没有。
     private const ushort BoxOpcode=27;
+    private const ushort BagDeltaOpcode=14;
     private const int LineLength=52;
 
     public sealed record Holdings(Guid Owner,long Epoch,int Character,ImmutableArray<LocalItemAsset> Items,
@@ -36,17 +38,51 @@ public static class LocalItemGainNoticeModule
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
-            var result=await inner.HandleAsync(packet,context,token);
+            var deltas=new List<byte[]>();
+            var result=await inner.HandleAsync(packet,context with {SendAsync=(frame,cancel)=>
+            {
+                if(frame.Length>3&&frame[0]==0&&BinaryPrimitives.ReadUInt16LittleEndian(frame.AsSpan(1))==BagDeltaOpcode)
+                    lock(deltas)deltas.Add(PacketCodec.Decode(frame,TransportKind.Game,PacketDirection.ServerToClient).Body);
+                return context.SendAsync(frame,cancel);
+            }},token);
             if(Read(context.Session.Snapshot) is not {} current)return result;
             var baseline=baselines.GetOrCreateValue(context.Session);
             Holdings? before;
             lock(baseline){before=baseline.Value;baseline.Value=current;}
             if(before is null||ClientAnnounces(packet,result))return result;
-            foreach(string line in Lines(Gains(before,current),itemName))
+            byte[][] sent;
+            lock(deltas)sent=deltas.ToArray();
+            var announced=Announced(before,sent);
+            foreach(string line in Lines(Gains(before,current).Where(row=>!announced.Contains(row.Template)).ToArray(),itemName))
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
                     packet.Sequence,LocalServerNoticePackets.SystemLine(line)),token);
             return result;
         }
+    }
+
+    /// <summary>0/14 普通背包行新建物品或增加数量时，客户端自带“获得”提示；0/13 整包刷新没有。</summary>
+    public static HashSet<uint> Announced(Holdings before,IEnumerable<byte[]> deltas)
+    {
+        var bag=before.Items.Where(row=>row.Location==0).ToDictionary(row=>row.Slot,row=>(row.Template.TemplateId,row.Count));
+        foreach(var row in before.Weapons.Where(row=>row.Location==0))bag[row.Slot]=(row.Weapon.TemplateId,1);
+        var result=new HashSet<uint>();
+        foreach(byte[] body in deltas)
+        {
+            if(body.Length<3||body[0]!=0)continue;
+            for(int offset=3;offset+ItemCore.Width<=body.Length;offset+=ItemCore.Width)
+            {
+                ushort slot=BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(offset));
+                uint template=BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(offset+2)),count=BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(offset+6));
+                // 0、1 号行是金币和复活币。
+                if(slot<2)continue;
+                if(template==uint.MaxValue){bag.Remove(slot);continue;}
+                // 装备行的数量位置存的是品质，同一格同一件装备不算新增。
+                bool stackable=slot>64;
+                if(!bag.TryGetValue(slot,out var old)||old.Item1!=template||stackable&&count>old.Item2)result.Add(template);
+                bag[slot]=(template,count);
+            }
+        }
+        return result;
     }
 
     private static bool ClientAnnounces(WirePacket packet,RouteResult result)=>packet.Class==1&&(packet.Opcode==PickupOpcode

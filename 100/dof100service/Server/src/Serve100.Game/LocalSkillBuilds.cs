@@ -7,11 +7,13 @@ public sealed record LocalSkillBuild(ImmutableArray<LocalLearnedSkill> Skills,us
 {
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public ImmutableArray<byte>? CommandLocks {get;init;}
+    // 决斗场独立预算。0 表示这页还是从普通技能复制来的旧存档，下次进决斗频道时重置。
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public ushort SpBudget {get;init;}
 }
 
 public sealed partial record LocalGameplayProfile
 {
-    // Absence is the migration marker; never replace an existing duel build.
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public LocalSkillBuild? DuelSkills { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
@@ -74,11 +76,21 @@ public static class LocalSkillBuilds
         LocalSkillCommands.Validate(profile.SkillCommands);
         if(profile.DuelSkills is {} duel){LocalSkillsRules.Validate(duel.Skills);LocalSkillCommandLocks.Validate(duel.CommandLocks);}
     }
-    public static LocalGameplayProfile InitializeDuel(LocalGameplayProfile profile)
+    // PVF etc/pvpskillpoint.etc：决斗场固定 10770 SP，与普通技能、升级和任务得到的 SP 无关。
+    public const ushort DuelSpBudget=LocalDuelTrainingSkillRules.Budget;
+    public static LocalGameplayProfile InitializeDuel(byte job,byte level,LocalGameplayProfile profile,ILocalSkillCatalog catalog)
     {
         Validate(profile);
-        return profile.DuelSkills is null?profile with {DuelSkills=Capture(profile)}:profile;
+        if(profile.DuelSkills is {SpBudget:DuelSpBudget})return profile;
+        var clean=profile with {Skills=catalog.Initial(job),DuelSkills=null,SkillStyles=null,
+            Progression=profile.Progression with {Sp=DuelSpBudget,Tp=(ushort)Math.Clamp(level-49,0,51)}};
+        if((clean.Progression.GrowType&15)!=0)clean=LocalSkillsRules.Advance(job,level,clean,clean.Progression.GrowType,catalog);
+        var locks=profile.DuelSkills is {} old?old.CommandLocks:profile.CommandLocks;
+        return profile with {DuelSkills=Capture(clean) with {CommandLocks=locks,SpBudget=DuelSpBudget}};
     }
+    // 重新计算决斗页时保留它的预算标记。
+    public static LocalSkillBuild CaptureDuel(LocalSkillBuild? before,LocalGameplayProfile planned)=>
+        Capture(planned) with {SpBudget=before?.SpBudget??0};
     // A temporary rule/projection value only, never published as the character's
     // ordinary build. Shared progression and quest eligibility remain current.
     public static LocalGameplayProfile ForDuel(LocalGameplayProfile profile)
@@ -90,14 +102,12 @@ public static class LocalSkillBuilds
         return profile with {Skills=build.Skills,CommandLocks=build.CommandLocks,Progression=profile.Progression with {Sp=build.Sp,Tp=build.Tp},DuelSkills=null,SkillStyles=null,SkillCommands=null};
     }
     public static LocalCharacter Display(LocalCharacter character,bool duel)=>duel?character with {Gameplay=ForDuel(character.Gameplay)}:character;
-    public static LocalGameplayProfile SaveDuel(LocalGameplayProfile original,LocalGameplayProfile planned)=>original with {DuelSkills=Capture(planned)};
+    public static LocalGameplayProfile SaveDuel(LocalGameplayProfile original,LocalGameplayProfile planned)=>original with {DuelSkills=CaptureDuel(original.DuelSkills,planned)};
     public static LocalGameplayProfile ApplyProgression(LocalGameplayProfile before,LocalProgressionState next)
     {
         var duel=before.DuelSkills;
-        // Only earned progression deltas are shared; purchases/refunds never
-        // pass through this function or copy another build's remaining balance.
+        // 升级和任务得到的 SP 只进普通技能页；决斗页只跟随 TP。
         if(duel is not null)duel=duel with {
-            Sp=checked((ushort)(duel.Sp+next.Sp-before.Progression.Sp)),
             Tp=checked((ushort)(duel.Tp+next.Tp-before.Progression.Tp))};
         var styles=before.SkillStyles;
         if(styles is not null)styles=styles with {Other=styles.Other with {

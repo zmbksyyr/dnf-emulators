@@ -35,6 +35,7 @@ public static class LocalAbsoluteAvatarModule
             catch(InvalidDataException ex)
             {
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,1113,packet.Sequence,LocalAbsoluteAvatarPackets.Rejected()),token);
+                await LocalAvatarCompoundModule.NoticeAsync(context,packet,token);
                 await context.RecordResultAsync("LocalAbsoluteAvatarRejected",ex.Message);return new("LocalAbsoluteAvatarRejected",ex.Message);
             }
             var effect=await context.Session.SubmitAsync(request,token);
@@ -50,6 +51,7 @@ public static class LocalAbsoluteAvatarModule
             }
             var frames=bodies.Select(x=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,x.Class,x.Opcode,packet.Sequence,x.Body)).ToArray();
             foreach(var frame in frames)await context.SendAsync(frame,token);
+            if(result.Result is LocalAvatarCompoundStatus.Rejected or LocalAvatarCompoundStatus.PersistenceFailure)await LocalAvatarCompoundModule.NoticeAsync(context,packet,token);
             await context.RecordResultAsync("LocalAbsoluteAvatar"+result.Result,result.Reason??"Committed authoritative result; ClientUI NOT_OBSERVED");
             return new("LocalAbsoluteAvatar"+result.Result,result.Reason);
         }

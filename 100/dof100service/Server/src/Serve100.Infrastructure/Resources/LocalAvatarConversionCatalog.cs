@@ -40,19 +40,17 @@ public sealed class LocalAvatarConversionCatalog(PvfResourceProvider provider):I
     public static LocalAvatarConversionDefinition ParseSource(uint id,string text,string hash)
     {
         var script=new GiftResourceScript(text);
-        // Validate the complete action/acquisition grammar, including duplicated
-        // blocks and action-limit indexes. No item-ID allowlist is shared across variants.
-        if(!LocalPvfActionSourceAcquisition.RequireMetadata(script))
-            throw new InvalidDataException("Conversion action metadata is unavailable");
         string action=script.Section("action type");
         const string prefix="`[change avatar]`";
         if(!action.StartsWith(prefix,StringComparison.Ordinal))throw new InvalidDataException("Conversion action differs");
-        var values=Regex.Matches(action[prefix.Length..],@"[+-]?\d+").Select(m=>uint.Parse(m.Value,System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+        var values=Regex.Matches(action[prefix.Length..],@"[+-]?\d+").Select(m=>uint.TryParse(m.Value,System.Globalization.CultureInfo.InvariantCulture,out uint value)?value:uint.MaxValue).ToArray();
         var mappings=ImmutableDictionary.CreateBuilder<uint,uint>();
         var limitText=script.Section("stackable action limit indexes");
         var limits=limitText.Length==0?null:GiftResourceScript.Integers(limitText).ToHashSet();
-        for(int i=0;i<values.Length;i+=4)
-            if(limits is null||limits.Contains(values[i]))mappings.Add(values[i],values[i+1]);
+        // 每行为 源装扮、目标装扮、0、5；其他形式的行不是直接替换。
+        for(int i=0;i+3<values.Length;i+=4)
+            if(values[i+2]==0&&values[i+3]==5&&(limits is null||limits.Contains(values[i])))mappings[values[i]]=values[i+1];
+        if(mappings.Count==0)throw new InvalidDataException("Conversion ticket lists no replacement");
         var source=LocalPvfGiftItemTemplates.Parse(id,false,text,hash);
         if(source.Kind!=LocalItemKind.Stackable||source.FirstBagSlot!=65)
             throw new InvalidDataException("Conversion source acquisition differs");

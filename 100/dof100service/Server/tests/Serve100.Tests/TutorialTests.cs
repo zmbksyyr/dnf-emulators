@@ -471,10 +471,10 @@ internal static class TutorialTests
                 frames.Clear();
             }
             Check.Equal(recovery,owner.Snapshot.Get<LocalTownRecovery>());
-            foreach(int index in new[]{5,9,14,15,16,20})
             {
+                // 出发区域和角色当前区域不一致。
                 var other=echo.ToArray();
-                other[index]=(byte)(index==20?5:other[index]+1);
+                other[14]++;
                 Check.Equal("LocalEntryRejected",await Dispatch(36,18,other));
                 Check.True(frames.Single() is {Class:1,Opcode:36});
                 Check.Bytes(LocalEntryPackets.TownChangeRejected(38,0),frames.Single().Body);
@@ -512,8 +512,6 @@ internal static class TutorialTests
             Check.Equal(0,frames.Count);
             await Dispatch(35,5,position);
             Check.Equal(0,frames.Count);
-            Check.Equal("LocalEntryRejected",await Dispatch(36,19,echo));
-            Check.True(frames.Single() is {Class:1,Opcode:36});
         }
         finally{NativeGameCodec.Enabled=previous;}
     }

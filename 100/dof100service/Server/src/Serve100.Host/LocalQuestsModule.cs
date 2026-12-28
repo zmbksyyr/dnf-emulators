@@ -280,6 +280,9 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
                     }
                     // The assets module owns complete bag/worn/wallet projections.
                     await module._assetsProjection(context,packet.Sequence,outcome.Account,assets,token);
+                    if(outcome.SpecialRewards)
+                        foreach(var projection in LocalSpecialAssetsModule.BuildProjection(outcome.Account.Selected!,assets,context.PetNames))
+                            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,projection.Opcode,packet.Sequence,projection.Body),token);
                 }
             }
             if(cappedReward)await SendAdventureAsync(context,packet.Sequence,outcome.Account.Selected!,token);

@@ -23,7 +23,6 @@ public sealed class LocalFateTownRoutes(ILocalTownRoutes ordinary,ILocalFateCata
             && character.Level>=definition.MinimumLevel && point.X<=short.MaxValue && point.Y<=short.MaxValue;
     public bool AllowsTransition(LocalCharacter character,LocalTownPoint from,LocalTownPoint to)=>ordinary.AllowsTransition(character,from,to);
     public bool AllowsSeriaWarp(LocalCharacter character,LocalTownPoint from,LocalTownPoint to,byte kind)=>ordinary.AllowsSeriaWarp(character,from,to,kind);
-    public bool AllowsNpcWarp(LocalCharacter character,LocalTownPoint from,LocalTownPoint to,uint targetNpcId)=>ordinary.AllowsNpcWarp(character,from,to,targetNpcId);
     public int? DungeonGate(ushort town,ushort area)=>fate.Definition is {} definition
         && town==definition.Town.Camp.Town && area==definition.Town.Camp.Area
         ?definition.Town.Gate:ordinary.DungeonGate(town,area);

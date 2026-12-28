@@ -62,7 +62,7 @@ public static class LocalAvatarCompoundRules
         if(source.Template.TemplateId!=sourceId||!LocalItemRules.SameBoxSourceTemplate(source.Template,expected)||source.Count==0
             ||source.InstanceId==Guid.Empty||source.Attributes.Locked||!LocalItemQuickSlots.OpenInventory(source,before)
             ||!LocalItemRules.OrdinaryNew(source)||!source.Detail.IsEmpty
-            ||source.Attributes.ExpiresAt is {} expiry&&expiry<=time||source.Template.ResourceExpiration is {} end&&end<=time
+            ||source.Attributes.ExpiresAt is {} expiry&&expiry<=time
             ||character.Level<source.Template.MinimumLevel||(source.Template.UsableJobs&(1<<character.Job))==0)
             throw new InvalidDataException("Compound source identity, expiration or permission changed");
         var state=character.Gameplay.SpecialAssets;LocalSpecialAssetsRules.Validate(state);
@@ -71,9 +71,9 @@ public static class LocalAvatarCompoundRules
             var row=state.Items.SingleOrDefault(x=>x.Location==1&&x.Slot==slot)
                 ??throw new InvalidDataException("Compound avatar is absent from its bag");
             var input=catalog.Input(id)??throw new InvalidDataException("Compound avatar resource is unavailable");
-            if(row.Template.TemplateId!=id||row.Template.ResourceHash!=input.Template.ResourceHash||!input.Allowed||input.Grade is not (1 or 2)
+            if(row.Template.TemplateId!=id||!input.Allowed||input.Grade is not (1 or 2)
                 ||row.Template.Kind!=LocalSpecialItemKind.Avatar||row.Template.WornSlot!=input.Template.WornSlot||row.Avatar is null
-                ||row.Attributes.Locked||row.Attributes.Binding!=0||row.Attributes.ExpiresAt is not null
+                ||row.Attributes.Locked||row.Attributes.ExpiresAt is not null
                 ||row.Template.ResourceExpiration is not null||row.Template.RelativeLifetimeSeconds!=0
                 ||row.Template.InitialSealed||row.Template.DailyDeletion||row.Template.WeeklyDeletionDay is not null
                 ||(row.Template.UsableJobs&(1<<character.Job))==0)

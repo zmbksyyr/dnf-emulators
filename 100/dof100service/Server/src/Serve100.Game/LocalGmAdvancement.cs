@@ -49,8 +49,8 @@ public static class LocalGmAdvancement
         var page=LocalSkillStyles.CapturePage(target);
         var result=target with {
             SkillStyles=before.SkillStyles is {} styles?styles with {Other=page}:null,
-            DuelSkills=before.DuelSkills is {} duel?page with {CommandLocks=duel.CommandLocks}:null
         };
+        if(before.DuelSkills is {} duel)result=LocalSkillBuilds.InitializeDuel(job,level,result with {DuelSkills=duel with {SpBudget=0}},skills);
         LocalSkillBuilds.Validate(result);
         LocalSkillStyles.Validate(result);
         return result;

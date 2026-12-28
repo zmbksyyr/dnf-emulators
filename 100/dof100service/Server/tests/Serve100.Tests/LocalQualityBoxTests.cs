@@ -647,6 +647,7 @@ internal static class LocalQualityBoxTests
         Check.Equal(production,productionFacts);
         Check.Equal((byte)4,production.Rarity);Check.Equal((byte)2,production.CustomAbilityCount);Check.Equal((byte)2,production.CustomAbilityType);
         Check.Equal((byte)2,LocalQualityBoxCatalog.ParseTargetFacts("[rarity]\n4\n[custom ability count]\n2\n[custom ability type]\n`epic production`\n",Hash).CustomAbilityType);
+        Check.Equal((byte)0,LocalQualityBoxCatalog.ParseTargetFacts("[grade]\n1\n",Hash).Rarity);
         Check.Throws<InvalidDataException>(()=>LocalQualityBoxCatalog.ParseTargetFacts("[rarity]\n4\n[custom ability count]\n256\n",Hash));
 
     }

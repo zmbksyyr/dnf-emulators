@@ -25,6 +25,7 @@ internal static partial class LocalGameplayRulesTests
         yield return("Slough parent3736 turns in the research magic stone and completes the transfer chain",()=>SloughParent06());
         yield return("Silent City parent3830 projects ready from NPC arrival and jointly claims the chain",SilentCityParent);
         yield return("Energy Furnace parent3851 joins a dungeon clear child with the town MeetNpc hand-in",EnergyFurnaceParent);
+        yield return("Quest pet and avatar rewards create complete special instances",QuestSpecialReward);
         yield return("Quest hand-in materials pinned steel and hardener ordinary cores reject mismatched and unknown templates",QuestMaterialShapes);
         yield return("Quest hand-in materials acquisition multistack payment SQL rollback and reconnect replay preserve complete assets",QuestMaterialTransaction);
     }
