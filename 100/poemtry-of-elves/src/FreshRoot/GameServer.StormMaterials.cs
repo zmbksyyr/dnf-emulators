@@ -1,6 +1,9 @@
 using System;using System.IO;using System.Linq;using System.Collections.Generic;using System.Threading.Tasks;
 namespace FreshRoot;
 public static class StormMaterials {
+ // Translate invitations only after the original material roll. Preserve quantity,
+ // the separate challenge-book item, and every non-Storm dungeon.
+ internal static long Material(uint dungeon,long item)=>item==3330 && Packets.IsStorm(dungeon) ? 10312874 : item;
  // One representative elite in the second room of each segment.
  public static bool IsAioliteEnemy(uint map,uint code)=>map switch {
   100000092 => code is 5000 or 50001,
@@ -55,7 +58,8 @@ public static class StormMaterials {
 public sealed partial class GameServer {
  private async Task<bool> SendStormMaterialsDeathAsync(Stream stream,GameSession s,ushort actor){
   if(!Packets.IsStorm(s.DungeonId)||!Packets.TryGetRoomMonster(s.MapId,actor,out uint code,out _,out _))return false;
-  byte kind=Packets.BaseRoomMonsters(s.MapId).First(m=>m.Item1==actor).Item4;
+  var mob=Packets.BaseRoomMonsters(s.MapId).First(m=>m.Item1==actor);
+  byte kind=mob.Item4;
   if(StormMaterials.IsAioliteEnemy(s.MapId,code) &&
      Packets.BaseRoomMonsters(s.MapId).First(m=>m.Item2==code).Item1!=actor)return false;
   var dropSettings=Drops.Read();
@@ -63,6 +67,11 @@ public sealed partial class GameServer {
   int killGold=(kind==3 || StormMaterials.IsAioliteEnemy(s.MapId,code))?StormMaterials.RollKillBossGold(dropSettings):StormMaterials.RollKillNormalGold(dropSettings);
   if(killGold>0)rewards.Add((0,killGold));
   if(rewards.Count==0)return false;
+  // The dedicated boss packet ends the normal drop path. Include the same
+  // PVF material roll here once, without rerolling gold or equipment.
+  if(kind==3)
+   foreach(var (item,count) in DungeonRewards.StoryMaterials(mob.Item3,code,s.DungeonDifficulty,Random.Shared))
+    rewards.Add((StormMaterials.Material(s.DungeonId,item),count));
   ushort scene=(ushort)(1000+s.GroundDrops.Count);var ground=new List<DungeonGroundDrop>();foreach(var item in rewards){uint key=(uint)(50000+scene);var drop=new DungeonGroundDrop(key,scene++,item.Item,item.Count,s.MapId);s.GroundDrops[key]=drop;ground.Add(drop);}
   await SendAsync(stream,s,0,38,GroundDeathWithPot(s,actor,0,ground),"storm-material-ground38");_log.Write($"DIAG storm-material-ground char={s.Selected.Id} map={s.MapId} actor={actor} monster={code} rewards=[{string.Join(",",rewards)}]");return true;
 

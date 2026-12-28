@@ -234,7 +234,7 @@ public sealed partial class GameServer
         {
             ushort scene = run?.NextScene() ?? checked((ushort)(2000 + (s.GroundDropCounter % 60000)));
             uint key = run==null ? 200000u + (uint)(++s.GroundDropCounter) : (uint)System.Threading.Interlocked.Increment(ref partyDropSequence);
-            var drop = new DungeonGroundDrop(key,scene,item,count,s.MapId);
+            var drop = new DungeonGroundDrop(key,scene,StormMaterials.Material(s.DungeonId,item),count,s.MapId);
             s.GroundDrops.Add(key,drop);
             drops.Add(drop);
         }

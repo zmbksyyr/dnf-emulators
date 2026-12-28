@@ -14,6 +14,7 @@ public sealed partial class CharStore
     // A full bag or an interrupted card animation leaves a recoverable award.
     private CharRow SaveRaidReservation(CharRow row,JsonObject root,string key,(uint Item,uint Count)[] items,int gold)
     {
+        if(key?.StartsWith("raid-final:",StringComparison.Ordinal)==true)root.Remove(RaidDebitKey);
         if(key!=null)
         {
             if(items is not { Length: >0 })return null;
@@ -26,6 +27,12 @@ public sealed partial class CharStore
     internal CharRow ReserveRaidCard(CharRow row,byte kind,string key,(uint Item,uint Count)[] items,int gold,DateTimeOffset now,out bool granted)
     {
         granted=false;
+        if(row==null || key==null || !key.StartsWith("raid-final:",StringComparison.Ordinal) ||
+            items is not {Length:>0} || items.Any(x=>x.Item==0 || x.Count==0) || gold<0)return null;
+        var state=JsonNode.Parse(row.StateJson)!;
+        if(state["raid_pending"] is JsonObject pending && pending.ContainsKey(key) ||
+           state["dungeon_reward_receipts"] is JsonObject receipts && receipts.ContainsKey(key))return row;
+        if(ReadRaidDebit(row) is {} debit && (debit.Kind!=kind || debit.Process!=RaidProcess))return null;
         switch(kind)
         {
             case 8:return RecordOzmaClear(row,now,out granted,key,items,gold);
@@ -55,9 +62,13 @@ public sealed partial class CharStore
             bool wanted=only!=null ? key==only :
                 key.StartsWith("raid-final:",StringComparison.Ordinal)||key.StartsWith("raid-p1:",StringComparison.Ordinal);
             if(!wanted)continue;
-            var items=value?["items"]?.Deserialize<uint[][]>();
-            if(items is not {Length:>0} || items.Any(x=>x.Length!=2 || x[0]==0 || x[1]==0))continue;
-            var saved=GrantDungeonLoot(row,key,items.Select(x=>((long)x[0],(long)x[1])).ToList(),value["gold"].GetValue<int>());
+            if(value is not JsonObject entry || entry["gold"] is not JsonValue amount ||
+                !amount.TryGetValue<int>(out var gold) || gold<0)continue;
+            uint[][] items;
+            try { items=entry["items"]?.Deserialize<uint[][]>(); }
+            catch(JsonException){ continue; }
+            if(items is not {Length:>0} || items.Any(x=>x is not {Length:2} || x[0]==0 || x[1]==0))continue;
+            var saved=GrantDungeonLoot(row,key,items.Select(x=>((long)x[0],(long)x[1])).ToList(),gold);
             if(saved!=null)row=saved;
             else _log.Write($"DIAG raid-pending char={row.Id} key={key}");
         }
@@ -69,10 +80,12 @@ public sealed partial class GameServer
 {
     private static void ResetRaidCards(GameSession p)
     {
+        p.OzmaPersonal=null;
         p.RaidFinalKey=null;
         p.RaidFinalGold=0;
         p.RaidFinalItems=[];
         p.OzmaRewards=p.PreyRewards=p.SiroccoRewards=p.CosmoFiendRewards=[];
+        p.ExileRewards=p.ExileTalismanRewards=p.BlackCrowRewards=p.OculusRewards=[];
     }
 
     private static object ModernRun(GameSession p)=>p.SpecialRunKind switch
@@ -196,6 +209,8 @@ public sealed partial class GameServer
             p.Selected!=null && p.Selected.AccountId==p.Account && CurrentPlayer(p)).ToArray();
         if(members.Length==0)return;
         var now=DateTimeOffset.UtcNow;
+        if(final && !CloseRaidEntries(winner,members,true))
+            _log.Write($"DIAG raid-close-failed kind={winner.SpecialRunKind}");
         await FlushOldRaidDrawsAsync(members,now);
         string key=(final?"raid-final:":"raid-p1:")+Guid.NewGuid().ToString("N");
         int seconds=clearSeconds>=0?clearSeconds:Math.Max(0,(int)(now-RaidStageStart(winner)).TotalSeconds);
@@ -224,7 +239,8 @@ public sealed partial class GameServer
                 if(row==null)
                 {
                     var fresh=_store.FindCharacter(p.Selected.Id);
-                    if(fresh!=null && fresh.AccountId==p.Account)
+                if(fresh!=null && fresh.AccountId==p.Account &&
+                    CharStore.RaidDebitId(fresh)==CharStore.RaidDebitId(p.Selected))
                         row=_store.ReserveRaidCard(fresh,p.SpecialRunKind,key,items,gold,now,out granted);
                 }
                 if(row==null || !granted)

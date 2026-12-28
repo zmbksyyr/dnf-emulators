@@ -97,6 +97,11 @@ public sealed partial class CharStore
     public CharRow RecordSiroccoChallengeClear(CharRow expected, uint dungeonId, DateTimeOffset now)
     {
         if (expected == null) return null;
+        return CommitCharacterState(expected, PlanSiroccoChallengeClear(expected, dungeonId, now).StateJson);
+    }
+
+    private static CharRow PlanSiroccoChallengeClear(CharRow expected, uint dungeonId, DateTimeOffset now)
+    {
         string state = NormalizeSiroccoChallengeState(expected.StateJson, now, out var counts);
         var root = JsonNode.Parse(state)!.AsObject();
         uint[] cleared;
@@ -108,6 +113,6 @@ public sealed partial class CharStore
             cleared = list.ToArray();
         }
         root["sirocochallenge_cleared"] = new JsonArray(cleared.Select(c => (JsonNode)c).ToArray());
-        return CommitCharacterState(expected, root.ToJsonString());
+        return expected with { StateJson = root.ToJsonString() };
     }
 }

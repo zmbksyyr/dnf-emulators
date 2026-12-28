@@ -11,6 +11,7 @@ namespace FreshRoot;
 // their outcome, rescue state and the per-player cooldown reset.
 public sealed partial class BlackCrowRun
 {
+    internal bool CountingDown { get; set; }
     public const uint Weekly = 100000521u;
     public const uint DailyRuined = 100000522u;
     public const uint DailyLosChest = 100000523u;
