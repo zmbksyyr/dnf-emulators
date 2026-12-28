@@ -11,6 +11,8 @@ public sealed record LocalMailboxPage(ImmutableArray<LocalMail> Mails,int NotLoa
 public static partial class LocalMailboxRules
 {
     public const int SavedMailLimit=10;
+    // 100 版邮件详情窗口只有十个附件控件，按拆堆后的格数计算。
+    public const int AttachmentSlots=10;
 
     public static LocalMailboxPage Project(LocalMailboxState mailbox)
     {
@@ -22,7 +24,8 @@ public static partial class LocalMailboxRules
         var claims=ImmutableDictionary.CreateBuilder<long,long>();
         foreach(var mail in mails)
         {
-            var attachments=mail.Attachments.Where(attachment=>!attachment.Claimed).ToArray();
+            // 旧存档中可能已投递超长信。保留全部原始 ID，每次仅开放和 N97 相同的一批。
+            var attachments=mail.Attachments.Where(attachment=>!attachment.Claimed).Take(AttachmentSlots).ToArray();
             foreach(var attachment in attachments)claims.Add(attachment.ClaimId,mail.MailId);
             if(attachments.Length==0 && mail.Gold>0 && !mail.GoldClaimed)claims.Add(mail.MailId,mail.MailId);
         }

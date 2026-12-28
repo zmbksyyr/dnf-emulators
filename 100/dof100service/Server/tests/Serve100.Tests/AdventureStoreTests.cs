@@ -438,10 +438,13 @@ internal static partial class AdventureStoreTests
         const string me="(SELECT native_id FROM s9a1_accounts WHERE local_key='adventure04')";
         Sql(s,"INSERT INTO native_adventure_growth_capsule(account_id,experience) SELECT native_id,23382990 FROM s9a1_accounts WHERE local_key='adventure04'");
         s.Progression=progression;s.Skills=skills;
-        var grown=s.Fixture.Account.Selected!;
-        await s.Fixture.Save(grown with {Level=100},s.Fixture.Assets);
-        await s.Send(1491,accepted:false);
-        grown=s.Fixture.Account.Selected! with {Level=1};
+        foreach(byte level in new byte[]{1,36,49,95,99,100})
+        {
+            await s.Fixture.Save(s.Fixture.Account.Selected! with {Level=level},s.Fixture.Assets);
+            await s.Send(1491,accepted:false);
+            Check.Equal(23382990L,(long)Sql(s,$"SELECT experience FROM native_adventure_growth_capsule WHERE account_id={me}")!);
+        }
+        var grown=s.Fixture.Account.Selected! with {Level=50};
         await s.Fixture.Save(grown,s.Fixture.Assets);
         var opened=await s.Send(1395,s.Fixture.Account.Selected!.Id);
         Check.Equal((ulong)23382990,opened.Profile!.CapsuleExperience);
@@ -449,7 +452,7 @@ internal static partial class AdventureStoreTests
         var claimed=await s.Send(1491);
         Check.Equal(0UL,claimed.Profile!.CapsuleExperience);
         Check.True(claimed.Account.Selected!.Gameplay.Progression.Experience-grown.Gameplay.Progression.Experience==2_000_000UL);
-        Check.True(claimed.Account.Selected.Level>1);
+        Check.Equal((byte)50,claimed.Account.Selected.Level);
         Check.Equal(0L,(long)Sql(s,$"SELECT experience FROM native_adventure_growth_capsule WHERE account_id={me}")!);
         Check.True((long)Sql(s,$"SELECT experience FROM native_adventure_account WHERE account_id={me}")!>beforeAccountExp);
         await s.Send(1491,accepted:false);
@@ -458,13 +461,14 @@ internal static partial class AdventureStoreTests
         var after=await again.Send(1395,again.Fixture.Account.Selected!.Id);
         Check.Equal(0UL,after.Profile!.CapsuleExperience);
         // 一次最多领十份。同序号重试时仍有两份可领，不能把它们也用掉。
-        await again.Fixture.Save(again.Fixture.Account.Selected! with {Level=99},again.Fixture.Assets);
+        await again.Fixture.Save(again.Fixture.Account.Selected! with {Level=94},again.Fixture.Assets);
         Sql(again,$"UPDATE native_adventure_growth_capsule SET experience={12*LocalAdventureGrowthCapsule.Unit} WHERE account_id={me}");
         var first=await again.Send(1491);
         Check.Equal(2*LocalAdventureGrowthCapsule.Unit,first.Profile!.CapsuleExperience);
         Check.Equal("Repeated",(await again.Send(1491,accepted:false,sequence:again.Sequence)).Reason!);
         Check.Equal((long)(2*LocalAdventureGrowthCapsule.Unit),(long)Sql(again,$"SELECT experience FROM native_adventure_growth_capsule WHERE account_id={me}")!);
         Check.Equal(0UL,(await again.Send(1491)).Profile!.CapsuleExperience);
+        await NativeGrowthCapsule(again,progression,skills,me);
     }
 
     private static async Task FoldLegacy()

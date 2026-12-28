@@ -34,7 +34,8 @@ internal sealed class LocalNpcPurchaseExecutor(ILocalAssetsStore store,ILocalCom
                 {ExchangeCounts=counts,RefreshCommonInventory=rule.Product.AccountCommonInventory||rule.Payments.Any(p=>p.Template.AccountCommonInventory)};
             var nextReplay=new LocalCommerceReplay(input,write.ProposedAssets.Revision,write.ProposedAssets.AccountRevision,result){Scene=scene};
             var success=new CommandEffect("LocalCommerce",result with {Replay=nextReplay});
-            var failure=new CommandEffect("LocalCommerce",new LocalCommerceOutcome(LocalCommerceStatus.PersistenceFailure,account,before,Reason:"NPC purchase COMMIT failed or crossed its validity boundary"));
+            var failure=new CommandEffect("LocalCommerce",new LocalCommerceOutcome(LocalCommerceStatus.PersistenceFailure,account,before,
+                Reason:"NPC purchase COMMIT failed or crossed its validity boundary",Error:0));
             // Prevent a prepared debit from consuming a source or granting an item after its expiry.
             var plannedRows=LocalItemRules.All(plan.Assets).Where(r=>r.InstanceId!=Guid.Empty).ToDictionary(r=>r.InstanceId);
             long? expiry=LocalItemRules.All(before).Where(r=>!plannedRows.TryGetValue(r.InstanceId,out var retained)||retained.Count<r.Count)

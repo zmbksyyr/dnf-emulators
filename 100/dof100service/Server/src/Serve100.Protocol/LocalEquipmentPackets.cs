@@ -115,9 +115,13 @@ public static class LocalEquipmentPackets
             BinaryPrimitives.WriteUInt32LittleEndian(r.AsSpan(90),row.ChangeAbility);
             // 0340A4AE 读完期限后，0340A4BF 读普通装备的孔位块。与库存核心一样，
             // 每个已开孔都有一个 U32（空孔为 FFFFFFFF），锻造及后续字段整体顺延。
-            if(raw[60]==0&&raw[0x47]==0)return r;
-            var equipped=new PacketWriter(NativeActorRowWidth+2*4+3*3+6).Raw(r.AsSpan(0,35));
+            // N2 Mode1/3 会重建佩戴勋章。0x14340A5C0 读第二个变长块，
+            // 0x14340A7CC 将四孔复制到物品核心 +0x65，随后还有标记和神话等字段。
+            bool medal=row.Slot==32;
+            if(!medal&&raw[60]==0&&raw[0x47]==0)return r;
+            var equipped=new PacketWriter(NativeActorRowWidth+2*4+3*3+6+8).Raw(r.AsSpan(0,35));
             WriteSocketsAndOptions(equipped,raw);
+            if(medal)return equipped.Raw(r.AsSpan(39,14)).Block(raw.AsSpan(101,8)).Raw(r.AsSpan(57)).Bytes();
             return equipped.Raw(r.AsSpan(39)).Bytes();
         }
         // 原生读取器在耐久后多读两个字节，借用模板后多读一个 U32。

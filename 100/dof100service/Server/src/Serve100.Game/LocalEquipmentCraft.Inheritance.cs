@@ -36,7 +36,8 @@ public static partial class LocalEquipmentCraftRules
             || a.AmplificationType!=0 && (!from.CanAmplify || !to.CanAmplify)
             || a.AmplificationType==0 && a.Reinforcement!=0 && (!from.CanReinforce || !to.CanReinforce)
             || a.Forge!=0 && (!from.CanForge || !to.CanForge)
-            || a.Reinforcement==0 && a.AmplificationType==0 && a.Forge==0 && a.Enchantment==0 && source.Raw119[60]==0)
+            || a.Reinforcement==0 && a.AmplificationType==0 && a.Forge==0 && a.Enchantment==0 && source.Raw119[60]==0
+                && a.Reinforce11==0 && a.Reinforce12==0)
             throw new InvalidDataException("Equipment has no transferable upgrades or cannot inherit these upgrades");
 
         // Transfer only the fields named by the native confirmation. Quality,
@@ -44,13 +45,14 @@ public static partial class LocalEquipmentCraftRules
         var b=target.Attributes;
         var stripped=WithAttributes(source,a with
         {
-            Reinforcement=0,AmplificationType=0,AmplificationValue=0,InitialAmplification=false,
+            Reinforcement=0,Reinforce11=0,Reinforce12=0,AmplificationType=0,AmplificationValue=0,InitialAmplification=false,
             Forge=0,Enchantment=0,EnchantUpgradeCount=0,
             BanTransportStone=a.BanTransportStone && !a.InheritedTransportRestriction,InheritedTransportRestriction=false
         });
         var inherited=WithAttributes(target,b with
         {
-            Reinforcement=a.Reinforcement,AmplificationType=a.AmplificationType,AmplificationValue=a.AmplificationValue,
+            Reinforcement=a.Reinforcement,Reinforce11=a.Reinforce11,Reinforce12=a.Reinforce12,
+            AmplificationType=a.AmplificationType,AmplificationValue=a.AmplificationValue,
             InitialAmplification=a.InitialAmplification,Forge=a.Forge,Enchantment=a.Enchantment,EnchantUpgradeCount=a.EnchantUpgradeCount,
             BanTransportStone=true,InheritedTransportRestriction=!b.BanTransportStone || b.InheritedTransportRestriction
         });

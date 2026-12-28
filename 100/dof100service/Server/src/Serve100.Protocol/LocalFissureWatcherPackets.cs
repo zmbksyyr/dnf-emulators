@@ -5,6 +5,8 @@ namespace Serve100.Protocol;
 // 每行任务号 U8、进度 I32、可领 U8、已领 I32，补齐到 72 字节。
 public static class LocalFissureWatcherPackets
 {
+    public static byte[] Balance(int points)=>new PacketWriter(4).U32(checked((uint)points)).Bytes();
+    public static byte[] MemberBalance(ushort id,int points)=>new PacketWriter(8).U16(1).U16(id).U32(checked((uint)points)).Bytes();
     public const ushort ClaimOpcode=614,StateOpcode=538;
     public const int ClaimLength=16;
     public static byte ReadClaim(ReadOnlySpan<byte> body)

@@ -139,6 +139,10 @@ internal static class EquipmentCraftPacketTests
     {
         var result=new LocalEquipmentUpgradeView(1,3,12,11,500,-1,0,7,0,8);
         Check.Bytes(Convert.FromHexString("01010B00F4010000FFFF00070008030C00FFFFFFFF000000000000"),LocalEquipmentCraftPackets.Upgraded(result));
+        var kept=new LocalEquipmentUpgradeView(0,0,48,367,255,153,0,13,2,0){ProtectionRemaining=99};
+        Check.Bytes(Convert.FromHexString("01006F01FF000000FFFF000D0200003000FFFF9900630000000000"),LocalEquipmentCraftPackets.Upgraded(kept));
+        Check.Bytes(Convert.FromHexString("01006F01FF000000FFFF000D0200003000FFFF9900000000000000"),
+            LocalEquipmentCraftPackets.Upgraded(kept with {ProtectionRemaining=0}));
         Check.Bytes(Convert.FromHexString("01010B00F4010000FFFF00070300030C00FFFF010A007856341202000000FFFF000000000000"),
             LocalEquipmentCraftPackets.Upgraded(result with {ResultCode=3,NewLevel=0,Rewards=[new(10,0x12345678,2)]}));
         Check.Bytes(Convert.FromHexString("010B00F4010000070008030C00"),LocalEquipmentCraftPackets.Forged(3,12,11,500,7,true,8));

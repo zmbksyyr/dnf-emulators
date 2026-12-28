@@ -50,9 +50,11 @@ public static class LocalGameplayInitialization
         return profile.Progression.FatigueDay<day||profile.Quests.DailyDay>0&&profile.Quests.DailyDay<day;
     }
 
-    internal static LocalGameplayProfile RefreshDay(LocalGameplayProfile profile,ILocalQuestCatalog? quests,DateTimeOffset now)
+    internal static LocalGameplayProfile RefreshDay(LocalGameplayProfile profile,ILocalQuestCatalog? quests,DateTimeOffset now,
+        LocalAccountPremium premium)
     {
         var progress=LocalProgressionRules.RefreshFatigue(profile.Progression,now);
+        progress=LocalPremiumRules.DiamondFatigue(progress,premium,now);
         if(progress!=profile.Progression)profile=profile with {Progression=progress};
         return quests is null?profile:LocalDailyQuestRules.Refresh(profile,quests,now);
     }
@@ -182,7 +184,7 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
             {
                 var initialized=LocalGameplayInitialization.Initialize(selected.Job,selected.Stats,profile,skills,progression,now);
                 if(!refresh)initialized=LocalAwakeningSkills.Recover(selected with {Gameplay=initialized},account.Premium,skills,now);
-                initialized=LocalGameplayInitialization.RefreshDay(initialized,quests,now);
+                initialized=LocalGameplayInitialization.RefreshDay(initialized,quests,now,account.Premium);
                 if(duel)initialized=LocalSkillBuilds.InitializeDuel(selected.Job,selected.Level,initialized,skills);
                 if(refresh&&ReferenceEquals(initialized,profile))return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before));
                 if(ReferenceEquals(initialized,profile))return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before,Apply:true){TrainingSkills=LocalDuelTrainingSkills.Empty,AutoAllocation=LocalDuelAutoAllocation.Empty});

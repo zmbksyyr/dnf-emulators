@@ -245,8 +245,13 @@ public sealed class LocalPvfGiftBoxCatalog
         var script=new GiftResourceScript(definition);string type=UseType(script);
         var source=ParseSource(script.Fields,template.MinimumLevel);
         var usage=LocalPvfGiftUsagePolicies.Parse(script.Fields,resolve);
+        // [booster material] 是开盒时另扣的材料，与商店购买价 [need material] 不同。
+        var materials=Tuples(GiftResourceScript.Numbers(script.Last("booster material")),2)
+            .Where(row=>row[0] is >0 and <uint.MaxValue&&row[1] is >0 and <=uint.MaxValue)
+            .Select(row=>new LocalGiftBoxMaterial((uint)row[0],(uint)row[1])).ToImmutableArray();
         LocalGiftBoxDefinition Finish(LocalGiftBoxDefinition box)=>box with
         {
+            Materials=materials,
             UsableFrom=source.UsableFrom,Usage=usage,MaximumLevel=source.MaximumLevel,
             SetDisjointInstanceType=script.Fields.Any(f=>f.Name=="set disjoint instance type"),
             SetEpicExchangeInstanceType=script.Fields.Any(f=>f.Name=="set epic exchange instance type"),

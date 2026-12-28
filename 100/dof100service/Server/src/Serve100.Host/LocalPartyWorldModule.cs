@@ -10,6 +10,36 @@ namespace Serve100.Host;
 /// </summary>
 public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler,IBodyProbe
 {
+    // N9 creates the local party panel. N153 supplies its shared town condition
+    // (one byte per member), independent of in-dungeon HP and MP.
+    internal static byte[] SoloVitals(LocalCharacter actor)=>
+        LocalPartyWorldPackets.Vitals([new(actor.Id,LocalEntryModule.View(actor).Stats[84],0,0,0)]);
+
+    internal static async ValueTask SendSoloRosterAsync(RouteContext context,ushort sequence,LocalCharacter actor,
+        byte[] roster,CancellationToken token)
+    {
+        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,9,sequence,roster),token);
+        if(context.NativePartyNotices)
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,
+                LocalPartyWorldPackets.VitalsNoticeOpcode,sequence,SoloVitals(actor)),token);
+    }
+
+    private static byte[]? RaidLobbyVitals(RouteContext context)
+    {
+        // A solo raid has a native local party but no squad in LocalPartyWorld.
+        var snapshot=context.Session.Snapshot;
+        if(!context.NativePartyNotices||snapshot.Get<LocalRaidState>() is not {Key:>0} raid||raid.Channel!=context.ChannelId
+            ||!(raid.ValidClassic||raid.ValidSiroco||raid.ValidOzma)
+            ||snapshot.Get<LocalChannelState>() is not {Ready:true,Position:{} position} channel
+            ||!LocalRaid.IsLobby(channel.Kind)||position.Town!=LocalRaid.Town(channel.Kind)
+            ||snapshot.Get<LocalAccountSnapshot>() is not {Phase:LocalEntryPhase.TownReady,Selected:{} actor} account
+            ||!LocalEntryRules.Owns(account,context.Session.Id,context.Session.Account)
+            ||snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle}
+            ||snapshot.Get<LocalTownRecovery>()?.Current(account)==true
+            ||LocalRaidModule.OnlineMembers(context) is not [{Actor:var member}]||member!=actor.Id)return null;
+        return SoloVitals(actor);
+    }
+
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
         LocalPartyWorld? world)
     {
@@ -19,6 +49,11 @@ public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler
             yield break;
         }
         var module=new LocalPartyWorldModule(world);
+        foreach(ushort opcode in LocalUpgradeRoomPackets.Commands)
+        {
+            BodyProbes.Register(opcode,new ParseBodyProbe(body=>LocalUpgradeRoomPackets.Read(opcode,body)));
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),module);
+        }
         var moveKey=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,19);
         // C19：交易栏（list 4）的进出由交易 owner 处理；交易进行中拒绝其他背包移动，其余照常交给原处理器。
         foreach(var route in inner)yield return route.Key==moveKey?new(route.Key,new TradeMoveHandler(world,route.Value)):route;
@@ -83,6 +118,8 @@ public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler
 
     public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
     {
+        if(LocalUpgradeRoomPackets.Commands.Contains(packet.Opcode))
+            return await world.UpgradeRoomAsync(packet,context,token);
         switch(packet.Opcode)
         {
             case LocalPartyWorldPackets.InviteRequestOpcode:
@@ -118,6 +155,14 @@ public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler
                             LocalPartyWorldPackets.VitalsNoticeOpcode,packet.Sequence,body),token);
                     return new("LocalOculusPartyRefresh");
                 }
+                if(context.Session.Snapshot.Get<LocalRaidState>() is {Key:>0}
+                    &&!await world.PartyHasMultipleMembersAsync(context.Session,token)
+                    &&RaidLobbyVitals(context) is {} vitals)
+                {
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,
+                        LocalPartyWorldPackets.VitalsNoticeOpcode,packet.Sequence,vitals),token);
+                    return new("LocalRaidPartyRefresh");
+                }
                 await world.RefreshVitalsAsync(context.Session,token);
                 return new("LocalPartyRefresh","Handled by town world");
             case LocalPartyWorldPackets.ChatOpcode or LocalMegaphonePackets.LinkedRequest when
@@ -144,8 +189,8 @@ public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler
                 await world.ChatAsync(context.Session,linked.Mode,linked.Text,token,packet.Sequence,linked.Links);
                 return new("LocalLinkedChat","Handled by town world");
             case LocalPartyWorldPackets.ChatOpcode:
-                var (mode,text)=LocalPartyWorldPackets.ReadChat(packet.Body);
-                await world.ChatAsync(context.Session,mode,text,token,packet.Sequence);
+                var (mode,text,room)=LocalPartyWorldPackets.ReadChat(packet.Body);
+                await world.ChatAsync(context.Session,mode,text,token,packet.Sequence,liveRoomId:room);
                 return new("LocalPartyChat","Handled by town world");
             case LocalPartyWorldPackets.PathReportOpcode:
                 var report=LocalPartyWorldPackets.ReadPathReport(packet.Body);

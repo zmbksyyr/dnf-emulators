@@ -107,24 +107,36 @@ public static class LocalNativeGapModule
         }
     }
 
-    // 只识别已验证的 3/0 刷新，其他类型不能据此增加钱包或改变领取位。
+    // C1911 正文末尾为动作和参数：0=领任务点数（任务编号），1=领累计点数里程碑（0..3），2=领成就，3=打开页面。
+    // 应答为结果码（0 成功）、动作、参数；客户端收到应答才会允许再次点击，所以拒绝也用结果码。
     private sealed class MileageStatus(SqliteStateStore? store):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
-            if(store!=null&&packet.Body.Length==21&&BinaryPrimitives.ReadInt32LittleEndian(packet.Body.AsSpan(13))==3
-                &&BinaryPrimitives.ReadInt32LittleEndian(packet.Body.AsSpan(17))==0
+            if(store!=null&&packet.Body.Length==21
                 &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Phase:LocalEntryPhase.TownReady,Selected:not null} account
                 &&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} wallet&&wallet.Current(account))
             {
+                int action=BinaryPrimitives.ReadInt32LittleEndian(packet.Body.AsSpan(13)),argument=BinaryPrimitives.ReadInt32LittleEndian(packet.Body.AsSpan(17));
+                bool opened=action==3,claimed=false;
+                long balance=wallet.Mileage;
+                if(action==0)claimed=await store.ClaimMileageMissionAsync(account,argument,token);
+                else if(action==1&&(await store.ReadMileageStateAsync(account,token)).CanClaimStage(argument))
+                {
+                    var effect=await context.Session.SubmitAsync(new LocalMileageStageCommand(packet.Sequence,argument,Guid.NewGuid().ToString("N")),token);
+                    if(effect.Outcome is LocalMileageOutcome {Result:LocalMileageStatus.StageClaimed} paid){claimed=true;balance=paid.After;}
+                }
                 var m=await store.ReadMileageMissionAsync(account,token);
-                var progress=await store.ReadMileageProgressAsync(account,token);
+                var state=await store.ReadMileageStateAsync(account,token);
                 var template=Serve100.Protocol.Native.NativeFinishedTemplates.AfterBootstrap.Single(p=>p.Opcode==2091);
-                await Send(context,packet,1,1911,[1],token);
-                await Send(context,packet,0,413,LocalMileagePackets.Login(wallet.Mileage,m?.ByCashshop??wallet.Mileage,
+                await Send(context,packet,1,1911,opened?[1]:new PacketWriter(13).U8(1).U32(claimed?0u:1u).U32((uint)action).U32((uint)argument).Bytes(),token);
+                if(balance!=wallet.Mileage)
+                    await Send(context,packet,0,524,LocalMileagePackets.Change(wallet.Mileage,balance,m?.ByCashshop??balance,
+                        m?.DailyOn(LocalMileageLedger.Day(DateTimeOffset.UtcNow))??0),token);
+                await Send(context,packet,0,413,LocalMileagePackets.Login(balance,m?.ByCashshop??balance,
                     m?.DailyOn(LocalMileageLedger.Day(DateTimeOffset.UtcNow))??0),token);
-                await Send(context,packet,0,2091,LocalMileageLedger.Objectives(template.Body,progress),token);
-                return new("LocalMileageStatus");
+                await Send(context,packet,0,2091,LocalMileageLedger.Objectives(template.Body,state),token);
+                return new(opened?"LocalMileageStatus":claimed?"LocalMileageClaimed":"LocalMileageClaimRejected",$"action={action};argument={argument}");
             }
             await Send(context,packet,1,1911,Failure(7),token);
             return new("LocalMileageStatusRejected");

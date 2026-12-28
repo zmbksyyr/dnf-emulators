@@ -26,6 +26,7 @@ internal static partial class WisdomTests
                 :[new(1,5,0){HellPhase=1},new(2,5,3){HellPhase=3},new(109010702,5,0){HellPhase=8}]);
             var definition=new LocalDungeonDefinition(watcher?LocalWisdomRules.Watcher:LocalWisdomRules.Dungeon,1,0,0,0,room)
                 {Rooms=[room],EntryTicketCount=watcher?27U:18U,EntryFatigueCost=8,RoomFatigueCost=0,ResourceHash=new('A',64),DisableClearReward=true,
+                    WatcherCap=300000,WatcherPoints=new Dictionary<uint,int>{{109013254,210},{109013255,210},{109013264,1800}}.ToImmutableDictionary(),
                     WisdomReward=new(LocalWisdomRules.Policy,new('D',64),999999,0,null)};
             await using var owner=new GameSession(8,new EntryExecutor(store,definition,false,false));
             foreach(var command in new SessionCommand[]{new LocalLoginCommand(),new LocalListCommand(),new LocalCreateCommand(0,"FINISHCHECK"),
@@ -61,6 +62,8 @@ internal static partial class WisdomTests
             }
             await LocalEntryTests.Send(socket,39,DeathBody((ushort)(first+2),watcher?character:ushort.MaxValue),10);
             await LocalEntryTests.ReadExpected(socket,0,38,10);
+            int light=exitOption==2?2010:2220;
+            if(watcher)Check.Bytes(LocalFissureWatcherPackets.MemberBalance(character,light),(await LocalEntryTests.ReadExpected(socket,0,2087,10)).Body);
             if(watcher)await LocalEntryTests.ReadExpected(socket,0,37,10);
             if(watcher&&exitOption==2)await LocalEntryTests.ReadExpected(socket,0,38,10);
             Check.Bytes([0],(await LocalEntryTests.ReadExpected(socket,0,31,10)).Body);
@@ -122,6 +125,7 @@ internal static partial class WisdomTests
             Check.Bytes(new byte[]{1,1,exitOption},(await LocalEntryTests.ReadExpected(socket,1,72,17)).Body);
             if(exitOption==0){await DirectRetry(socket,owner,store,definition,run,17,deadline.Token);continue;}
             await LocalEntryTests.ReadExpected(socket,0,23,17);await LocalEntryTests.ReadExpected(socket,0,24,17);
+            if(watcher)Check.Equal(light,BinaryPrimitives.ReadInt32LittleEndian((await LocalEntryTests.ReadExpected(socket,0,2086,17)).Body));
             Check.Equal(LocalDungeonPhase.Idle,owner.Snapshot.Get<LocalDungeonState>()!.Phase);
         }
         static byte[] DeathBody(ushort actor,ushort owner)

@@ -74,6 +74,8 @@ internal static partial class WisdomTests
         foreach(var maze in mazes)
         {
             Check.Equal(27U,maze.EntryTicketCount);Check.Equal((ushort)8,maze.EntryFatigueCost);Check.Equal((ushort)0,maze.RoomFatigueCost);
+            Check.Equal(300000,maze.WatcherCap);Check.Equal(1800,maze.WatcherPoints[109013264]);
+            Check.Equal(8,maze.WatcherPoints.Count);Check.True(!maze.WatcherPoints.ContainsKey(LocalWisdomRules.WatcherMarker));
             Check.True(maze.DisableClearReward&&maze.SelectableDifficulties is [0]&&maze.WisdomStones.Contains(490022159U));
             Check.Equal(13,maze.WisdomPasses.Length);Check.Equal(new LocalWisdomPass(490023670,0),maze.WisdomPasses[0]);
             Check.True(maze.WisdomPasses.Contains(new(490023038,1))&&maze.Start.Monsters.IsEmpty);

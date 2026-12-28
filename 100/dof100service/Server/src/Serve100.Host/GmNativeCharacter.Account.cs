@@ -56,7 +56,7 @@ internal static partial class GmNativeCharacter
     private sealed record Contract(int Type,string? Name,int Term,int Tickets,int? TargetItem,int? DailyLimit,
         Dictionary<string,int[]> Effects);
 
-    // 普通契约保存在 native_premium。礼遇 131 与商城、签到共用账号文档。
+    // 249..255 是 GM 目录编号，游戏使用角色服务槽 1..7。
     private static readonly Contract[] Contracts=
     [
         new(1,null,30,1,9,null,new(){["[items]"]=[8,150,10,50],["[fatigue]"]=[25],["[coin]"]=[3]}),
@@ -95,19 +95,33 @@ internal static partial class GmNativeCharacter
         new(255,"魔王之契约：高效开罐",7,0,null,60,new(){["[lottery_fastbreak]"]=[60]})
     ];
 
+    private static bool Implemented(int type)=>type is 22 or 27 or 56 or 84 or 97 or 131 or >=249 and <=255;
+
+    private static Dictionary<int,long> Deadlines(Store s)
+        =>s.Rows("""
+            SELECT type,max(until_utc) FROM (
+                SELECT type,until_utc FROM native_premium WHERE account_id=$a AND type<>131
+                UNION ALL SELECT 56,until_utc FROM native_black_diamond WHERE account_id=$a
+                UNION ALL SELECT premium_type,expires_at FROM s9a1_local_account_premium
+                    WHERE account=(SELECT local_key FROM s9a1_accounts WHERE native_id=$a)
+                UNION ALL SELECT slot+248,expires_at FROM s9a1_local_account_character_services
+                    WHERE account=(SELECT local_key FROM s9a1_accounts WHERE native_id=$a) AND slot BETWEEN 1 AND 7
+            ) GROUP BY type
+            """,r=>(type:r.GetInt32(0),until:r.GetInt64(1))).ToDictionary(x=>x.type,x=>x.until);
+
     private static object Premiums(Store s)
     {
         long now=s.Now.ToUnixTimeSeconds();
-        var deadlines=s.Rows("SELECT type,until_utc FROM native_premium WHERE account_id=$a",
-            r=>(type:r.GetInt32(0),until:r.GetInt64(1))).ToDictionary(x=>x.type,x=>(long?)x.until);
+        var deadlines=Deadlines(s);
         deadlines[LocalPrivilegeRules.PurchaseType]=Privilege(s).ExpiresAt;
         var types=Contracts.Select(c=>
         {
-            long? until=deadlines.GetValueOrDefault(c.Type);
+            long? until=deadlines.TryGetValue(c.Type,out long expiry)?expiry:null;
             long remainingSeconds=Math.Max(0,(until??0)-now);
             return new
             {
-                c.Type,c.Name,c.Term,c.Tickets,c.TargetItem,c.Effects,until,active=remainingSeconds>0,remainingSeconds,
+                c.Type,c.Name,c.Term,c.Tickets,c.TargetItem,c.Effects,until,implemented=Implemented(c.Type),
+                active=Implemented(c.Type)&&remainingSeconds>0,remainingSeconds,
                 dailyUsed=(int?)null,c.DailyLimit
             };
         }).ToArray();
@@ -151,30 +165,35 @@ internal static partial class GmNativeCharacter
 
     private static object Grant(Store s,JsonElement body,bool diamond)
     {
-        int type=diamond?0:(int)Integer(body,"type",1,255);
+        int type=diamond?56:(int)Integer(body,"type",1,255);
         if(type==LocalPrivilegeRules.PurchaseType)return GrantPrivilege(s,body);
         if(body.TryGetProperty("until",out _))throw new InvalidDataException("只有优享礼遇支持指定到期时间。");
         long days=Integer(body,diamond?"value":"days",1,3650);
-        if(!diamond&&!Contracts.Any(c=>c.Type==type))throw new InvalidDataException("本版契约目录没有此类型。");
-        long? old=(long?)(diamond?s.Scalar("SELECT until_utc FROM native_black_diamond WHERE account_id=$a")
-            :s.Scalar("SELECT until_utc FROM native_premium WHERE account_id=$a AND type=$p0",type));
+        if(!Implemented(type))throw new InvalidDataException("本服尚未接入此契约，未续期。");
+        long? old=Deadlines(s).TryGetValue(type,out long expiry)?expiry:null;
         long now=s.Now.ToUnixTimeSeconds(),start=Math.Max(now,old??0);
-        if(start>DateTimeOffset.MaxValue.ToUnixTimeSeconds()-days*86400)throw new InvalidDataException("到期时间超出范围。");
+        long maximum=type>=249?uint.MaxValue:DateTimeOffset.MaxValue.ToUnixTimeSeconds();
+        if(start>maximum-days*86400)throw new InvalidDataException("到期时间超出范围。");
         long until=start+days*86400;
-        if(diamond)
+        if(type==56)
             s.Execute("""
                 INSERT INTO native_black_diamond(account_id,until_utc) VALUES($a,$p0)
                 ON CONFLICT(account_id) DO UPDATE SET until_utc=excluded.until_utc
                 """,until);
-        else
-        {
-            TouchInventory(s);
+        else if(type>=249)
             s.Execute("""
-                INSERT INTO native_premium(account_id,type,until_utc) VALUES($a,$p0,$p1)
-                ON CONFLICT(account_id,type) DO UPDATE SET until_utc=excluded.until_utc
+                INSERT INTO s9a1_local_account_character_services(account,slot,expires_at)
+                VALUES((SELECT local_key FROM s9a1_accounts WHERE native_id=$a),$p0,$p1)
+                ON CONFLICT(account,slot) DO UPDATE SET expires_at=excluded.expires_at
+                """,type-248,until);
+        else
+            s.Execute("""
+                INSERT INTO s9a1_local_account_premium(account,premium_type,expires_at)
+                VALUES((SELECT local_key FROM s9a1_accounts WHERE native_id=$a),$p0,$p1)
+                ON CONFLICT(account,premium_type) DO UPDATE SET expires_at=excluded.expires_at
                 """,type,until);
-        }
-        return new {message=diamond?"黑钻到期时间已保存。":"契约到期时间已保存。",
+        s.Execute("UPDATE s9a1_local_entry_accounts SET asset_revision=asset_revision+1 WHERE account=(SELECT local_key FROM s9a1_accounts WHERE native_id=$a)");
+        return new {message=type==56?"黑钻到期时间已保存。":"契约到期时间已保存。",
             detail=new {before=new {active=old>now,until=old},after=new {active=true,until}}};
     }
 

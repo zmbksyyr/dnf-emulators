@@ -303,7 +303,7 @@ public static class LocalBlackCrowModule
                 context.NativeChannelInformation?LocalActorProjection.Channel(context):(byte)0,0,character.Id,0,5,0,SemiRaidType,
                 create.SemiRaidMode,new(0,0,0),new(0,0,create.Capacity,0,0,0,0,0,0,0,0,0,0,0,0),new(0,0,0,0,0,0,0),new(0,0,0,0,0,0,0,0,0));
             if(!await LocalSemiRaidParty.CreatedAsync(world,context,create,character.Id,token))
-                await Notice(context,packet.Sequence,9,LocalPartyPackets.Self(view),token);
+                await LocalPartyWorldModule.SendSoloRosterAsync(context,packet.Sequence,character,LocalPartyPackets.Self(view),token);
             return new("LocalBlackCrowCreated",$"mode={create.SemiRaidMode};capacity={create.Capacity}");
         }
 

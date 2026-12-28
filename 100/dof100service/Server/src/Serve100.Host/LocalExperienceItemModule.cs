@@ -20,7 +20,7 @@ public sealed class LocalExperienceItemModule(ILocalExperienceItemCatalog catalo
     public IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
     {
         foreach(var route in inner)
-            yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:44}
+            yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:44 or LocalQuestTicketPackets.UseOpcode}
                 ?new(route.Key,new Handler(catalog,quests,route.Value)):route;
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,30),new Handler(catalog,quests,null,true));
     }
@@ -28,7 +28,16 @@ public sealed class LocalExperienceItemModule(ILocalExperienceItemCatalog catalo
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
-            var use=book?null:LocalPotionPackets.Read(packet.Body);
+            // 带动作类型的药剂由客户端走 C507，只给出格子和动作码，道具以背包为准。
+            var action=packet.Opcode==LocalQuestTicketPackets.UseOpcode?LocalQuestTicketPackets.Read(packet.Body):null;
+            LocalPotionUseRequest? use=null;
+            if(action is not null)
+            {
+                if(action.List!=0||context.Session.Snapshot.Get<LocalAssetsSnapshot>()?.Items.SingleOrDefault(x=>x.Location==0&&x.Slot==action.Slot) is not {} item)
+                    return await inner!.HandleAsync(packet,context,token);
+                use=new(action.Slot,action.List,0,item.Template.TemplateId,0);
+            }
+            else if(!book)use=LocalPotionPackets.Read(packet.Body);
             ushort slot=book?LocalExperienceBookPackets.Read(packet.Body):use!.Slot;
             if(!book&&catalog.GetExperienceItem(use!.TemplateId) is null)return await inner!.HandleAsync(packet,context,token);
             SessionCommand command=book?new LocalExperienceBookCommand(packet.Sequence,slot):new LocalExperienceItemCommand(packet.Sequence,use!.Slot,use.List,
@@ -38,7 +47,9 @@ public sealed class LocalExperienceItemModule(ILocalExperienceItemCatalog catalo
             if(outcome.Result==LocalExperienceItemStatus.LeaseLost)throw new ProtocolException("Experience item account owner is retired");
             var skill=book&&outcome.SourceTemplateId is {} template?LocalExperienceBookRules.SkillAward(template):null;
             var bodies=new List<(byte Class,ushort Opcode,byte[] Body,bool Compressed)>
-                {(1,book?(ushort)30:(ushort)44,book
+                {(1,packet.Opcode,action is not null
+                    ?outcome.Result==LocalExperienceItemStatus.Used?LocalQuestTicketPackets.Accepted(action):LocalQuestTicketPackets.Rejected(action)
+                    :book
                     ?outcome.Result==LocalExperienceItemStatus.Used
                         ?skill is {} award
                             ?LocalExperienceBookPackets.SkillAccepted(slot,LocalExperienceBookRules.NativeKind(award.Kind),award.Amount)

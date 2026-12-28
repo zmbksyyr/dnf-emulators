@@ -38,7 +38,7 @@ public sealed partial class LocalPvfPotionCatalog
         var script=new GiftResourceScript(definition);
         string type=Regex.Match(script.Section("stackable type"),@"^`\[([^\]]+)\]`").Groups[1].Value;
         if(type is not ("waste" or "waste instant item" or "unlimited waste" or "expert town potion" or "town status potion"
-            or "town and dungeon" or "unlimited town and dungeon" or "auto use special buff"))throw Unsupported("is not a consumable");
+            or "town and dungeon" or "unlimited town and dungeon" or "auto use special buff" or "throw" or "set"))throw Unsupported("is not a consumable");
         if(script.Fields.FirstOrDefault(f=>SavedEffects.Contains(f.Name)) is {} saved)throw Unsupported("needs its own feature: "+saved.Name);
         if(script.Tags("action type").FirstOrDefault() is {} action&&!ClientActions.Contains(action))throw Unsupported("needs its own feature: "+action);
 
@@ -53,7 +53,7 @@ public sealed partial class LocalPvfPotionCatalog
         return new(template.TemplateId,template.ResourceHash,minimum,maximum==0?(byte)255:maximum,template.UsableJobs,hp,mp,
             script.Scalar("cool time",0,int.MaxValue),script.Has("cooltime group")?script.Scalar("cooltime group",0):null)
         {
-            ClientEffect=true,DungeonOnly=places is ["dungeon"],AcquisitionTemplate=template,NativeApcSummon=summon,
+            ClientEffect=true,DungeonOnly=places is ["dungeon"]||type is "throw" or "set"&&places.IsDefaultOrEmpty,AcquisitionTemplate=template,NativeApcSummon=summon,
             Dungeons=GiftResourceScript.Numbers(script.Section("action usable dungeon")).Where(id=>id is >0 and <uint.MaxValue).Select(id=>(uint)id).ToImmutableHashSet(),
             Unlimited=type.StartsWith("unlimited",StringComparison.Ordinal)
         };

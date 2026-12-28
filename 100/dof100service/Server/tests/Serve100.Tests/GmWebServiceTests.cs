@@ -5,6 +5,7 @@ using Microsoft.Data.Sqlite;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Resources;
+using Serve100.Infrastructure.Storage;
 
 namespace Serve100.Tests;
 
@@ -19,6 +20,8 @@ internal static class GmWebServiceTests
         yield return("GM web icon refresh replaces missing, memory and disk entries after a pack update",IconRefresh);
         yield return("GM web inventory categories follow native templates and dedicated containers",InventoryCategories);
         yield return("GM web privilege uses the account document for renewal, permanent and cancellation",Privilege);
+        yield return("GM web advancement changes female slayer to awakened blade in players database",Advancement);
+        yield return("GM web contracts merge legacy deadlines and persist gameplay services after login",Contracts);
         yield return("GM web catalog ranks exact and continuous matches before ordered Chinese names",CatalogSearch);
         yield return("GM web catalog keeps duplicate equipment names and distinguishes their jobs and origins",CatalogEquipment);
         yield return("GM web quest chain closures follow prerequisites dependencies and children",QuestClosures);
@@ -248,6 +251,98 @@ internal static class GmWebServiceTests
         return Task.CompletedTask;
     }
 
+    private static async Task Advancement()
+    {
+        string data=Path.Combine(Program.Root,"Data","Pvf");
+        using var resources=new PvfResourceProvider(Path.Combine(data,"Script.pvf"),Path.Combine(data,"Client100Profile.json"));
+        var skills=new LocalSkillCatalog(resources);skills.Prepare([11]);
+        var growth=new LocalProgressionCatalog(resources);growth.Prepare([11]);
+        var template=new LocalGameplayCharacterTemplates(new LocalCharacterTemplates(resources),skills,growth).Get(11,1)!;
+        var profile=template.Gameplay with {Progression=template.Gameplay.Progression with {Experience=(ulong)growth.ThresholdForNext(99)}};
+        var seed=await LocalGmGameTests.New("blade");
+        await seed.Store.ReleaseOwnerAsync(seed.Account.OwnerGuid,default);
+        using(var db=new SqliteConnection($"Data Source={seed.Path};Pooling=False"))
+        {
+            db.Open();using var cmd=db.CreateCommand();
+            cmd.CommandText="UPDATE local_entry_characters SET job=11,level=100,gameplay_json=@g,stats_json=@s,resource_hash=@h";
+            cmd.Parameters.AddWithValue("@g",JsonSerializer.Serialize(profile));
+            cmd.Parameters.AddWithValue("@s",JsonSerializer.Serialize(growth.Growth(11,100,1,template.Stats)));
+            cmd.Parameters.AddWithValue("@h",template.SourceHash);
+            Check.Equal(1,cmd.ExecuteNonQuery());
+        }
+        string path=Path.Combine(Program.Work,"blade-"+Guid.NewGuid().ToString("N"),"players.sqlite3");
+        await SqliteStateStore.CreatePlayersAsync(path,seed.Path,null,default);
+        // The web write already has the prepared PVF. A second import through a
+        // different server data root must not be required for this character.
+        var store=SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!);
+        await store.InitializeLocalEntryAsync(default);
+        await Check.ThrowsAsync<InvalidDataException>(()=>store.EditOfflinePlayersAsync((db,tx)=>
+        {
+            NativeSaveExport.ChangeAdvancement(db,tx,1,1,6,3,skills,growth,0,0);
+            return true;
+        },default,"local"));
+        await store.EditOfflinePlayersAsync((db,tx)=>
+        {
+            NativeSaveExport.ChangeAdvancement(db,tx,1,1,5,3,skills,growth,0,0);
+            using var cmd=db.CreateCommand();cmd.Transaction=tx;
+            cmd.CommandText="SELECT branch+16*awakening FROM native_advancement WHERE character_id=1";
+            Check.Equal(53L,(long)cmd.ExecuteScalar()!);
+            cmd.CommandText="SELECT count(*) FROM s9a1_pending";
+            Check.Equal(0L,(long)cmd.ExecuteScalar()!);
+            return true;
+        },default,"local");
+        using var login=await store.PrepareLoginAsync(Guid.NewGuid(),default);
+        var after=login.Proposed.Characters.Single();
+        Check.Equal((byte)0x35,after.Gameplay.Progression.GrowType);
+        Check.Equal(profile.Progression.Experience,after.Gameplay.Progression.Experience);
+        Check.Equal((byte)100,after.Level);
+    }
+
+    private static async Task Contracts()
+    {
+        var seed=await LocalGmGameTests.New("contracts");
+        await seed.Store.ReleaseOwnerAsync(seed.Account.OwnerGuid,default);
+        string path=Path.Combine(Program.Work,"contracts-"+Guid.NewGuid().ToString("N"),"players.sqlite3");
+        await SqliteStateStore.CreatePlayersAsync(path,seed.Path,null,default);
+        long saved=DateTimeOffset.UtcNow.AddDays(2).ToUnixTimeSeconds();
+        using(var db=new SqliteConnection($"Data Source={path};Pooling=False"))
+        {
+            db.Open();using var cmd=db.CreateCommand();
+            cmd.CommandText="INSERT INTO native_premium(account_id,type,until_utc) VALUES(1,22,@end),(1,56,@end),(1,254,@end)";
+            cmd.Parameters.AddWithValue("@end",saved);Check.Equal(3,cmd.ExecuteNonQuery());
+        }
+        var store=SqliteStateStore.OpenPlayers(path,Program.Root);
+        await store.InitializeLocalEntryAsync(default);
+        await store.EditOfflinePlayersAsync((db,tx)=>
+        {
+            foreach(int type in new[]{22,27,56,84,97,249,250,251,252,253,254,255})
+                GmNativeCharacter.Handle(db,tx,1,1,"premium",JsonSerializer.SerializeToElement(new {type,days=1}));
+            var rows=JsonSerializer.SerializeToElement(GmNativeCharacter.Handle(db,tx,1,1,"premiums",null)).GetProperty("types");
+            Check.Equal(12,rows.EnumerateArray().Count(row=>row.GetProperty("active").GetBoolean()));
+            Check.Throws<InvalidDataException>(()=>GmNativeCharacter.Handle(db,tx,1,1,"premium",JsonSerializer.SerializeToElement(new {type=121,days=1})));
+            return true;
+        },default,"local");
+        store=SqliteStateStore.OpenPlayers(path,Program.Root);
+        await store.InitializeLocalEntryAsync(default);
+        using var login=await store.PrepareLoginAsync(Guid.NewGuid(),default);
+        var premium=login.Proposed.Premium;
+        Check.Equal(saved+86400,premium.ConquerorExpiresAt);
+        Check.Equal(saved+86400,premium.BlackDiamondExpiresAt);
+        Check.Equal(saved+86400,premium.Services.Get(6));
+        var now=DateTimeOffset.UtcNow;
+        foreach(byte type in new byte[]{22,27,56,84,97})
+            Check.True(LocalPremiumRules.Remaining(premium,type,now)>0);
+        for(byte slot=1;slot<=7;slot++)Check.True(premium.Services.Get(slot)>now.ToUnixTimeSeconds());
+        Check.Equal(125u,LocalPremiumRules.DungeonExperience(premium,100,now));
+        Check.Equal(105u,LocalPremiumRules.DungeonExperience(premium,100,now.AddDays(2)));
+        var profile=login.Proposed.Characters.Single().Gameplay;
+        var active=LocalPremiumRules.DiamondFatigue(profile.Progression,premium,now);
+        Check.Equal((ushort)177,active.FatigueLimit);
+        var expired=LocalPremiumRules.DiamondFatigue(active with {Fatigue=145},LocalAccountPremium.Empty,now);
+        Check.Equal((ushort)156,expired.FatigueLimit);
+        Check.Equal((ushort)124,expired.Fatigue);
+    }
+
     private static Task Privilege()
     {
         using var db=new SqliteConnection("Data Source=:memory:");db.Open();
@@ -260,6 +355,10 @@ internal static class GmWebServiceTests
             CREATE TABLE native_account_doc(account_id INTEGER,domain TEXT,payload TEXT,updated_utc TEXT,PRIMARY KEY(account_id,domain));
             CREATE TABLE native_premium(account_id INTEGER,type INTEGER,until_utc INTEGER);
             INSERT INTO native_premium VALUES(5,131,123);
+            CREATE TABLE native_black_diamond(account_id INTEGER,until_utc INTEGER);
+            CREATE TABLE s9a1_accounts(native_id INTEGER,local_key TEXT);
+            CREATE TABLE s9a1_local_account_premium(account TEXT,premium_type INTEGER,expires_at INTEGER);
+            CREATE TABLE s9a1_local_account_character_services(account TEXT,slot INTEGER,expires_at INTEGER);
             """;
         cmd.ExecuteNonQuery();
         long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();

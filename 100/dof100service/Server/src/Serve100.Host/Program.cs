@@ -340,7 +340,8 @@ public static class Program
                 builder.Services.AddSingleton(sp=>new LocalDeathLifecycle(sp.GetService<LocalSemiRaidReconnect>()?.Wrap(sp.GetRequiredService<LocalEntryModule>())
                     ??sp.GetRequiredService<LocalEntryModule>(),sp.GetRequiredService<ILocalOculusCatalog>(),reconnect:sp.GetService<LocalSemiRaidReconnect>(),
                     dropSource:gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<ILocalDungeonDropCatalog>():null,
-                    blackCrow:gameplay.ClientDelegatedCombatEnabled?()=>sp.GetRequiredService<Lazy<LocalBlackCrowRules?>>().Value:null));
+                    blackCrow:gameplay.ClientDelegatedCombatEnabled?()=>sp.GetRequiredService<Lazy<LocalBlackCrowRules?>>().Value:null,
+                    aeterna:gameplay.ClientDelegatedCombatEnabled?()=>((LocalDungeonCatalog)sp.GetRequiredService<ILocalDungeonCatalog>()).Expedition.Rules:null));
             }
             if(partyEnabled)
                 builder.Services.AddSingleton(sp=>new LocalPartyWorld(partyOptions,options,sp.GetRequiredService<ILoggerFactory>().CreateLogger<LocalPartyWorld>(),
@@ -530,12 +531,12 @@ public static class Program
     {
         services.GetRequiredService<SqliteStateStore>().BindGuildContribution(services.GetRequiredService<LocalGuildService>().DailyContribution);
         var quests=services.GetRequiredService<ILocalQuestCatalog>();
-        var questModule=new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync);
+        var questModule=new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync,services.GetRequiredService<ILocalTownRoutes>());
         IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes=LocalSkillsModule.Routes(questModule
             .Routes(LocalSpecialAssetsModule.Routes(LocalAssetsModule.Routes(services.GetRequiredService<LocalEntryModule>().Routes(),services.GetRequiredService<LocalInventorySortCatalog>().Prepare),services.GetRequiredService<LocalAvatarCloneCatalog>().Prepare)),quests)
             .Concat(LocalCommerceModule.Routes(services.GetRequiredService<LocalGmOperatorService>()))
             .Concat(LocalLotteryModule.Routes(services.GetRequiredService<LocalGmOperatorService>()))
-            .Concat(LocalEquipmentCraftModule.Routes(services.GetRequiredService<LocalGmOperatorService>()))
+            .Concat(LocalEquipmentCraftModule.Routes(services.GetRequiredService<LocalGmOperatorService>(),services.GetService<LocalPartyWorld>()))
             .Concat(LocalPotionModule.Routes()).Concat(LocalTeleportModule.Routes()).Concat(LocalPlayerMailModule.Routes(world:services.GetService<LocalPartyWorld>())).Concat(LocalFateExchangeModule.Routes())
             .Concat(LocalFateExchangeModule.TradingRoutes())
             .Concat(LocalAmalgamationModule.Routes()).Concat(LocalBlackCrowRemodelModule.Routes())
@@ -646,7 +647,7 @@ public static class Program
         {
             routes=LocalEmpireArenaModule.Routes(routes);
             routes=routes.Append(LocalHarlemModule.Route(services.GetRequiredService<ILocalDungeonCatalog>(),services.GetRequiredService<ILocalAssetsStore>()));
-            routes=LocalAeternaModule.Routes(routes,(LocalDungeonCatalog)services.GetRequiredService<ILocalDungeonCatalog>());
+            routes=LocalAeternaModule.Routes(routes,(LocalDungeonCatalog)services.GetRequiredService<ILocalDungeonCatalog>(),services.GetService<LocalPartyWorld>());
         }
         if(delegatedCombat)routes=LocalBlackCrowEliteModule.Wrap(routes,services.GetService<SqliteStateStore>());
         routes=LocalWeeklyMissionModule.Routes(routes);
@@ -661,6 +662,7 @@ public static class Program
             ()=>services.GetRequiredService<LocalCommerceCatalog>().BattlePass,services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule,services.GetRequiredService<SqliteStateStore>(),titles,
             supportStore:services.GetRequiredService<SqliteStateStore>()),services.GetService<LocalPartyWorld>()),
             services.GetService<SqliteStateStore>(),titles);
+        if(delegatedCombat)routes=LocalAeternaModule.Collect(routes,(LocalDungeonCatalog)services.GetRequiredService<ILocalDungeonCatalog>());
         var itemNames=new System.Collections.Concurrent.ConcurrentDictionary<uint,string?>();
         return LocalItemGainNoticeModule.Routes(routes,id=>itemNames.GetOrAdd(id,services.GetRequiredService<LocalPvfItemTemplates>().GmItemName));
     }
@@ -793,7 +795,7 @@ public static class Program
         executor=new LocalMileageExecutor(assets,services.GetRequiredService<LocalMileageCatalog>(),services.GetRequiredService<LocalPvfItemTemplates>().GetGm,
             services.GetRequiredService<LocalCommerceCatalog>().FindGmSpecialItem,executor);
         executor=new LocalGuildFeeExecutor(assets,executor);
-        executor=new LocalGuildCargoExecutor(assets,services.GetService<ILocalPlayerMailPolicy>(),executor);
+        executor=new LocalGuildCargoExecutor(assets,executor);
         executor=new LocalGuildBookExecutor(assets,id=>services.GetRequiredService<LocalGuildService>().CanGainExperience(id),executor);
         executor=new LocalFatigueItemExecutor(assets,services.GetRequiredService<LocalPvfItemTemplates>(),
             services.GetRequiredService<ILocalTownRoutes>(),executor);
@@ -817,6 +819,10 @@ public static class Program
         executor=new LocalWeeklyMissionExecutor(services.GetRequiredService<SqliteStateStore>(),assets,
             services.GetRequiredService<ILocalItemTemplates>(),executor);
         executor=new LocalDailyAttendanceExecutor(assets,executor);
+        if(delegatedCombat)executor=new LocalAeternaExecutor(services.GetRequiredService<SqliteStateStore>(),assets,
+            ()=>((LocalDungeonCatalog)services.GetRequiredService<ILocalDungeonCatalog>()).Expedition.Rules,
+            id=>{var items=services.GetRequiredService<LocalPvfItemTemplates>();items.PrepareGm(id);return items.GetGm(id);},
+            services.GetRequiredService<LocalPvfItemTemplates>().GmItemName,executor);
         if(delegatedCombat)executor=new LocalDungeonSettlementExecutor(services.GetRequiredService<ILocalEntryStore>(),assets,executor,
             cardRewards:services.GetRequiredService<ILocalDungeonCardRewardCatalog>(),
             paidCardRewards:services.GetRequiredService<ILocalDungeonPaidCardRewardCatalog>(),
@@ -1172,6 +1178,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             OptionalRun("QualityBoxes",()=>commerce.PrepareQualityBoxes(items.PreparedTemplateIds.Concat(existingIds),items,oculusEquipment));
             if(localStore is SqliteStateStore weaponStore)
             {weaponStore.BindWeaponTemplates(items);weaponStore.BindBattlePassDefinition(commerce.BattlePass);
+                if(dungeons is LocalDungeonCatalog fields)weaponStore.BindAeterna(()=>fields.Expedition.Rules);
                 if(resources is PvfResourceProvider activityPvf)weaponStore.BindActivityCatalog(new LocalActivityCatalog(activityPvf,equipmentCraft));}
             int carryCount=Optional("MailCarryPolicy",()=>mailPolicy?.Prepare(items.PreparedTemplateIds.Concat(existingIds))??0,0);
             if(mailPolicy is {Mismatched.Count:>0})log.LogWarning("LocalMailAttachmentMismatch Items={Items}",string.Join(',',mailPolicy.Mismatched.Order().Take(50)));

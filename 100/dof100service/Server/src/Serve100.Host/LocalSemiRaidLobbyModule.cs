@@ -55,6 +55,9 @@ public static class LocalSemiRaidLobbyModule
         LocalChannelCatalog.BlackCrowId=>new(85,1,680,130,5),
         _=>null
     };
+    // 进城后再发一次 N23/N24 会清掉客户端排队的小地图初始化，所以永恒大陆的首个场景直接给 47/0。
+    internal static LocalTownPoint? FirstScene(int channel,LocalCharacter character)
+        =>channel==LocalChannelCatalog.AeternaId&&LocalAeternaEncounter.Unlocked(character)?Recruiting(channel):null;
     internal static async ValueTask SendDarkBoard(RouteContext context,ushort sequence,LocalDarkBoard board,CancellationToken token)
     {
         // 本版 N1867 为 i16，N1933 为狩猎状态、周四重置秒、个人贡献、阻截进度、下一次元。
@@ -93,8 +96,11 @@ public static class LocalSemiRaidLobbyModule
                 &&target.Matches(owner.Id,owner.Snapshot))
             {
                 var actor=LocalEntryModule.View(arrived);
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,23,packet.Sequence,LocalEntryPackets.Area(actor)),token);
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,24,packet.Sequence,LocalEntryPackets.Town(actor)),token);
+                if(FirstScene(context.ChannelId,character) is null)
+                {
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,23,packet.Sequence,LocalEntryPackets.Area(actor)),token);
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,24,packet.Sequence,LocalEntryPackets.Town(actor)),token);
+                }
                 if(world is not null)await world.UpdateTownAsync(owner,actor,token);
                 if(context.ChannelId==LocalChannelCatalog.DarkDimensionId&&assets is not null&&LocalDarkDimension.Allowed(arrived))
                 {

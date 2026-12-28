@@ -49,7 +49,7 @@ internal static class ExileReconnectTests
         var sync=new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,120,3,false,[],[]);
         var frames=new List<ushort>();
         RouteContext Route(GameSession s)=>new(s,(bytes,_)=>{frames.Add(BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(1)));return ValueTask.CompletedTask;},
-            (_,_)=>ValueTask.CompletedTask){ChannelId=LocalExileModule.ChannelId};
+            (_,_)=>ValueTask.CompletedTask){ChannelId=LocalExileModule.ChannelId,NativePartyNotices=true};
         LocalDungeonDefinition Node(uint dungeon)
         {
             var room=new LocalDungeonRoom(0,0,900,[new(11,100,3)]);
@@ -141,7 +141,7 @@ internal static class ExileReconnectTests
         }
         frames.Clear();
         Check.True(await cache.ResumeAsync(context,sync,world,default));
-        Check.True(frames.Take(7).SequenceEqual(new ushort[]{23,24,9,1948,1947,537,537}),string.Join(",",frames));
+        Check.True(frames.Take(8).SequenceEqual(new ushort[]{23,24,9,153,1948,1947,537,537}),string.Join(",",frames));
         var restored=second.Snapshot.Get<LocalExileState>()!;
         Check.Equal(id,(await world.PartyOfAsync(second,default))!.Settings.SemiRaidMode);
         Check.Equal(LocalExileReconnectCommand.Waiting,LocalTownRules.Point(Account(second).Selected!));
@@ -186,7 +186,7 @@ internal static class ExileReconnectTests
             var sync=new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,120,3,false,[],[]);
             var frames=new List<ushort>();
             RouteContext Route(GameSession s)=>new(s,(bytes,_)=>{frames.Add(BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(1)));return ValueTask.CompletedTask;},
-                (_,_)=>ValueTask.CompletedTask){ChannelId=black?LocalChannelCatalog.BlackCrowId:LocalChannelCatalog.EvildomWarId};
+                (_,_)=>ValueTask.CompletedTask){ChannelId=black?LocalChannelCatalog.BlackCrowId:LocalChannelCatalog.EvildomWarId,NativePartyNotices=true};
             async Task<GameSession> Login(bool create=false)
             {
                 ICommandExecutor exec=new LocalEntryExecutor(store,new Ready());
@@ -264,7 +264,7 @@ internal static class ExileReconnectTests
             var history=await store.ReadAssetsAsync(fresh,default);
             Check.True(LocalSemiRaidCheckpoint.Pending(fresh,history,now).Any(h=>h.Key==hold!.Key),"pending "+tag);
             Check.True(await hook.ResumeAsync(Route(second),sync,null,default),"resume "+tag+" level="+fresh.Selected!.Level);
-            Check.True(frames.Take(3).SequenceEqual(new ushort[]{23,24,9}));
+            Check.True(frames.Take(4).SequenceEqual(new ushort[]{23,24,9,153}));
             Check.Equal(fatigue,second.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.Fatigue);
             if(black)
             {

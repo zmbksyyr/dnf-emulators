@@ -273,13 +273,15 @@ internal static partial class EquipmentCraftTests
             }
             Check.Throws<InvalidDataException>(()=>ParseTicket($"[{field}]\n32 100 `fixed` -1\n"));
         }
-        string weighted="[enchant random]\n[er_grade]\n4 6\n[er_slot]\n1\n[er_seal]\n0\n[er_enchant]\n2 14 1 15 3\n[/er_enchant]\n[/enchant random]\n";
+        string weighted="[enchant random]\n[er_grade]\n4 6\n[er_slot]\n1\n[er_seal]\n0\n[er_enchant]\n2 14 25000 15 75000\n[/er_enchant]\n[/enchant random]\n";
         var random=ParseTicket(weighted)!;
         var rolled=new Catalog{Tickets=tickets.SetItem(AmplifyTicket,random with {ResourceHash=Hash})};
         foreach(int draw in new[]{24999,25000})
             Check.Equal(draw==24999?(byte)14:(byte)15,Item(LocalEquipmentCraftRules.Plan(f.Account,f.Assets,
                 use with {Method=LocalEquipmentCraftMethod.Reinforce},rolled,templates,draw).Assets,Weapon).Attributes.Reinforcement);
-        Check.Throws<InvalidDataException>(()=>ParseTicket(weighted.Replace("15 3","32 3")));
+        Check.Throws<InvalidDataException>(()=>ParseTicket(weighted.Replace("15 75000","32 75000")));
+        Check.Throws<InvalidDataException>(()=>ParseTicket(weighted.Replace("75000","75001")));
+        CheckRandomEquipmentTickets(f,use,ParseTicket);
         // A failed 90% roll keeps the equipment as it was, still consumes the ticket
         // and reports result code 1 so the client does not replay a success effect.
         var failed=LocalEquipmentCraftRules.Plan(f.Account,amplified,use,catalog,templates,99000);

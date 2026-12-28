@@ -20,7 +20,8 @@ public static class LocalMegaphone
 {
     public const uint ServerItem=490709218;
     public const uint MaterialHorn=10000844,Material=10015553;
-    public const byte ChannelMode=13;
+    public const byte ChannelMode=13,ExpeditionMode=77;
+    public const uint ExpeditionHorn=490019630;
     // Native N118 uses the mode to select the sender's consumable. Keep GM,
     // occupation support and event-only horns outside the ordinary town route.
     public static bool Matches(byte mode,uint template)=>mode switch
@@ -28,6 +29,7 @@ public static class LocalMegaphone
         11=>template==36,
         12=>template==898,
         ChannelMode=>template is 37 or 490709219,
+        ExpeditionMode=>template==ExpeditionHorn,
         61=>template is ServerItem or MaterialHorn,
         _=>false
     };
@@ -37,7 +39,8 @@ public static class LocalMegaphone
         var channel=context.Snapshot.Get<LocalChannelState>();
         if(account.Selected is not {Level:>=50} actor||actor.Id!=request.Actor
             ||channel is {Kind:not LocalChannelKind.Town}
-            ||context.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle}
+            ||request.Mode==ExpeditionMode&&actor.Town!=LocalAeternaEncounter.Town
+            ||request.Mode!=ExpeditionMode&&context.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle}
             ||!LocalAssetsRules.CanMove(account,null,context.Snapshot.Get<LocalTownRecovery>())
             ||store is not ILocalSocialStore social||store is not ILocalAdventureStore adventure)
             throw new InvalidDataException("Megaphone requires a ready town owner");

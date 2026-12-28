@@ -56,6 +56,11 @@ public sealed record LocalItemAttributes(uint QualitySeed,ushort Durability,byte
     [System.Text.Json.Serialization.JsonIgnore] public bool NativeLockOverlay {get;init;}
     [System.Text.Json.Serialization.JsonIgnore] public bool NativeSortLocked {get;init;}
     [System.Text.Json.Serialization.JsonIgnore] public bool PinnedForSort=>Locked||NativeSortLocked;
+    // 同一把武器冲 +11、+12 的失败次数。降级后各自保留，成功才清对应档。
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public byte Reinforce11 {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public byte Reinforce12 {get;init;}
     public byte EnchantUpgradeCount {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool EpicExchangeInstance {get;init;}

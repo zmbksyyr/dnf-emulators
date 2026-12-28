@@ -206,11 +206,23 @@ public static class LocalTalismanModule
                 await Send(context,packet,1,packet.Opcode,LocalTalismanPackets.Rejected(packet.Opcode),token);
                 return await Finish(context,packet,outcome,token);
             }
-            // 专用栏先于 ACK：客户端的合成结果窗口按 ACK 里的槽位读取新物品。
-            await Send(context,packet,0,13,Inventory(state),token);
-            // 工具窗口收到 ACK 时检查背包里的工具是否用完，用完才关闭并解除背包锁定，所以背包也要先刷新。
-            bool tool=action is LocalTalismanAction.Refine or LocalTalismanAction.Retune or LocalTalismanAction.Exchange or LocalTalismanAction.Upgrade;
-            if(tool)await Send(context,packet,0,13,LocalAssetsModule.BagPacket(assets),token);
+            if(action==LocalTalismanAction.Retune)
+            {
+                // 重调窗口持有两个槽的物品。ACK1818 只有成功标志，先用 N14 更新余量和三孔，避免 N13 重建整栏。
+                ushort slot=request.ToolSlot!.Value;
+                var remaining=assets.Items.SingleOrDefault(x=>x.Location==0&&x.Slot==slot);
+                var debit=remaining is null?LocalAssetsPackets.OrdinaryBagDelta(null,[],[slot])
+                    :LocalAssetsPackets.OrdinaryBagUpdate(null,[LocalAssetsModule.ItemView(remaining)]);
+                await Send(context,packet,0,14,debit,token);
+                await Send(context,packet,0,14,LocalTalismanPackets.Inventory([Wire(awards[0].Row)]),token);
+            }
+            else
+            {
+                // 客户端的合成结果窗口按 ACK 里的槽位读取新物品。
+                await Send(context,packet,0,13,Inventory(state),token);
+                if(action is LocalTalismanAction.Refine or LocalTalismanAction.Exchange or LocalTalismanAction.Upgrade)
+                    await Send(context,packet,0,13,LocalAssetsModule.BagPacket(assets),token);
+            }
             if(action is LocalTalismanAction.Socket or LocalTalismanAction.Unsocket)
                 await Send(context,packet,0,14,Worn(state,(ushort)(LocalTalismanRow.FirstWorn+(request.Slots[0]-LocalTalismanRow.FirstSocket)/3)),token);
             var first=awards.IsDefaultOrEmpty?null:awards[0].Row;

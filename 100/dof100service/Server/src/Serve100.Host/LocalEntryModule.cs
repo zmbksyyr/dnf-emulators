@@ -565,7 +565,10 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             {
                 if(packet.Opcode==15&&dungeonOutcome is {Result:LocalDungeonStatus.SelectorOpened,Run.Phase:LocalDungeonPhase.Selecting}
                     &&module._world is {} town&&!LocalPartyWorld.Forwarding)
+                {
                     await town.CompleteReservedLeavesAsync(context.Session,token);
+                    if(partySize>1)await town.OpenPartySelectorAsync(context.Session,dungeonOutcome.Run,token);
+                }
                 if(module._world!=null&&module._world.PartyChannel(context.ChannelId)&&packet.Opcode==16
                     &&dungeonOutcome.Result is LocalDungeonStatus.EntryStarted or LocalDungeonStatus.EntryReplay)
                     await module._world.SetInDungeonAsync(context.Session,true,token);
@@ -918,7 +921,10 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             LocalCharacterView TownView()
             {
                 var channel=context.Session.Snapshot.Get<LocalChannelState>();
-                if(channel is null||channel.Kind==LocalChannelKind.Town)return View(state.Selected!);
+                if(channel is null||channel.Kind==LocalChannelKind.Town)
+                    return LocalSemiRaidLobbyModule.FirstScene(context.ChannelId,state.Selected!) is {} scene
+                        ?View(state.Selected! with {Town=scene.Town,Area=scene.Area,X=scene.X,Y=scene.Y,Direction=scene.Direction,State=0})
+                        :View(state.Selected!);
                 if(channel.Position is not {} point)throw new ProtocolException("Lobby position is absent");
                 return View(state.Selected!) with {Town=checked((byte)point.Town),Area=checked((byte)point.Area),
                     X=point.X,Y=point.Y,Direction=point.Direction,AreaState=0};

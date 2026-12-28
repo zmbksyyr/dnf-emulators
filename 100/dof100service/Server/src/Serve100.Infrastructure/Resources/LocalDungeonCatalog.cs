@@ -433,7 +433,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             var watcher=wisdomEquipment is null?ImmutableArray<(uint,LocalDungeonDefinition)>.Empty:
                 BuildWatcher(resources.ReadText(worlds.Entries[LocalWisdomRules.Gate],Budget),resources.ReadText(dungeons.Entries[LocalWisdomRules.Watcher],Budget),
                     map=>resources.ReadDungeonMapText(maps.Entries[map],Budget),code=>monsters.Entries.ContainsKey(code),wisdomEquipment.Hash,
-                    resources.ReadText("etc/freepassitem.etc",Budget),resources.ReadText("etc/detectionstone.etc",Budget));
+                    resources.ReadText("etc/freepassitem.etc",Budget),resources.ReadText("etc/detectionstone.etc",Budget),
+                    resources.ReadText("contents/2021/thewatcherofcrack/etc/thewatcherofcrack.etc",Budget));
             var storm=quests is null?ImmutableArray<LocalDungeonDefinition>.Empty:
                 BuildStormLane(resources.ReadText(worlds.Entries[LocalStormLaneRules.Gate],Budget),resources.ReadText("etc/dungeonetc/stormlane.etc",Budget),
                     id=>resources.ReadText(dungeons.Entries[id],Budget),id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),code=>monsters.Entries.ContainsKey(code),
@@ -937,6 +938,14 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             }
             // 100000xxx 新副本的剧情/Boss收尾舞台层统一按地图 [map specification] 的
             // `layered` 行自动配置为过场层（Boss 已在本房正常死亡，层内只播电影）。
+            // 12421 的电影 12998 对 100003347 的两名演员依次执行 DESTROY。
+            // 不下发演员时客户端只有空的层，不能复用基座 100003309 的演员编号。
+            if(mainline&&id==100002482&&maze==0&&map==100003309&&aliases.SetEquals([100003347U])
+                &&QuestConnections(selected).SetEquals([12421]))
+            {
+                cinematic=StoryScene(100003347,[109010981,75099],default);
+                aliases=aliases.Remove(100003347);
+            }
             // 特例 100000326 颠倒的世界已在上方按战斗层单独配置。
             if(id>=100000326&&cinematic is null)
             {

@@ -72,8 +72,8 @@ public static partial class LocalOculusModule
                             0,state.Difficulty,state.TitleStyle,0,0,new(0,0,0),
                             new(state.KindRaw,0,state.Capacity,0,state.DetailRaw8,0,0,0,0,0,0,0,0,0,0),
                             new(0,0,0,0,0,0,0),new(0,0,0,0,0,0,0,0,0));
-                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,9,packet.Sequence,
-                            LocalPartyPackets.Self(view,title)),token);
+                        await LocalPartyWorldModule.SendSoloRosterAsync(context,packet.Sequence,party.Account.Selected!,
+                            LocalPartyPackets.Self(view,title),token);
                     }
                     else if(!party.Accepted)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,488,packet.Sequence,
                         LocalServerNoticePackets.Announcement("当前无法创建普通队伍，请在普通城镇中结束挑战并退出已有队伍后重试。")),token);
@@ -131,7 +131,7 @@ public static partial class LocalOculusModule
             ||!party.Current(account,channel)||member!=actor.Id||channel?.Position is not {Town:81,Area:1 or 2}
             ||snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle}
             ||snapshot.Get<LocalTownRecovery>()?.Current(account)==true)return null;
-        return LocalPartyWorldPackets.Vitals([new(actor.Id,LocalEntryModule.View(actor).Stats[84],0,0,0)]);
+        return LocalPartyWorldModule.SoloVitals(actor);
     }
 
     public static async ValueTask SendRetreatAsync(LocalOculusOutcome outcome,RouteContext context,ushort sequence,byte option,CancellationToken token)

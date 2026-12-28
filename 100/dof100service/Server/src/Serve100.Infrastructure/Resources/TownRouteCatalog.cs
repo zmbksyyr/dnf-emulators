@@ -134,14 +134,15 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
                 try { string text=resources.ReadText(path,MaximumBytes);probes.Add(resources.Probe(path));return text; }
                 catch(FileNotFoundException) { return null; }
             }
-            _snapshot = Build(definitions, ReadMap, probes, xui,ReadMenu(DockResource),ReadMenu(BoardResource));
+            _snapshot = Build(definitions, ReadMap, probes, xui,ReadMenu(DockResource),ReadMenu(BoardResource),
+                ReadMenu("etc/seriaroom/seriaroomwarpinfo.etc"));
             return _snapshot;
         }
     }
 
     private static Snapshot Build(IEnumerable<(ushort Town, string Path, string Text)> townDefinitions,
         Func<string, string> readMap, List<ResourceProbe> probes, string? xui,
-        string? dock,string? board)
+        string? dock,string? board,string? roomWarps=null)
     {
         var gaps = new Gaps();
         var declared = new Dictionary<AreaKey, Area>();
@@ -254,6 +255,18 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
                 }
             }
         var returns = maps[room.Path].Returns.Where(row => readable.ContainsKey(row.Key) && row.Key != Home).ToImmutableDictionary();
+        // 夏特利动画门在 Chantri_Main.map，回程只在 seriaroomwarpinfo.etc。
+        // 仅补已声明入口缺少的返回点，不能把菜单表当成新道路或覆盖旧地图坐标。
+        if(roomWarps is not null)
+            foreach(Match row in Matches(roomWarps,@"^\s*\[warp town\]\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*(?=\[|\z)"))
+            {
+                if(!byte.TryParse(row.Groups[1].Value,out var town)||!byte.TryParse(row.Groups[2].Value,out var area)
+                    ||!Coordinate(Number(row.Groups[3].Value),out var x)||!Coordinate(Number(row.Groups[4].Value),out var y))continue;
+                var key=new AreaKey(town,area);
+                if(key!=Home&&key!=TeachingRoomReturn&&!returns.ContainsKey(key)&&readable.TryGetValue(key,out var source)
+                    &&maps[source.Path].Routes.ContainsKey(Home))
+                    returns=returns.Add(key,new(town,area,x,y,5));
+            }
         if (!returns.TryGetValue(Outdoor, out var exit))
             throw new InvalidDataException("Town38 room has no ordinary explicit outdoor return tuple");
         foreach (var area in declared.Values)
@@ -525,6 +538,16 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
                 &&map.Npcs.Any(placement=>placement.Id==npc));
     }
 
+    public bool NearQuestNpc(LocalCharacter character,uint npc)
+    {
+        // 40/3 的罗杰在初期西海岸，联盟营地阶段则在 40/0。不能沿用另一阶段的坐标。
+        var snapshot=Current();
+        return snapshot.Areas.TryGetValue(new(character.Town,character.Area),out var area)
+            &&area.Permission.Allows(character.Level,character)
+            &&EffectiveMaps(snapshot,area,character,includeEventVariants:false).Any(path=>
+                snapshot.Maps.TryGetValue(path,out var map)&&map.Npcs.Any(p=>p.Id==npc
+                    &&Math.Abs(character.X-p.X)<=100&&Math.Abs(character.Y-p.Y)<=80));
+    }
     public bool HasNpc(LocalCharacter character, LocalQuestNpcRangeTarget target)
     {
         var snapshot = Current();

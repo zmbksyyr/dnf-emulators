@@ -112,7 +112,8 @@ internal static partial class LocalGmHostTests
 
         var starts=DateTimeOffset.FromUnixTimeSeconds(selected.Created+60);
         var fresh=new GmGiftMail(true,"欢迎","欢迎加入",0,[]);
-        var thanks=new GmGiftMail(true,"感谢信","感谢一路相伴",500,[new(110,3),new(120,1)]);
+        // 材料拆成十叠，再加一把武器。活动一份，实际占用两封。
+        var thanks=new GmGiftMail(true,"感谢信","感谢你一直以来的支持，这是给你的谢礼。",500,[new(110,200),new(120,1)]);
         long byCharacter=store.SaveCampaign(new(0,"按角色",true,false,starts,null,fresh,thanks));
         long byAccount=store.SaveCampaign(new(0,"按账号",true,true,starts,null,fresh,thanks with {Gold=0,Items=[]}));
         store.SaveCampaign(new(0,"停用",false,false,starts,null,fresh,thanks));
@@ -135,10 +136,15 @@ internal static partial class LocalGmHostTests
         using(LocalAccountContext.Use(owner.Account))
         {
             var mails=(await fixture.Store.ReadLocalEntryAsync(owner.Id,owner.Snapshot.Get<LocalAccountSnapshot>()!.Epoch,default)).Selected!.Gameplay.Mailbox.Mails;
-            Check.Equal(2,mails.Length);
-            var gift=mails.Single(mail=>mail.Attachments.Length==2);
+            Check.Equal(3,mails.Length);
+            var gift=mails.Single(mail=>mail.Attachments.Length==10);
             Check.Equal(500u,gift.Gold);
-            Check.True(gift.Attachments.Any(row=>row.Asset.Template.TemplateId==110&&row.Asset.Count==3)&&gift.Attachments.Any(row=>row.Asset.Template.TemplateId==120));
+            Check.True(gift.Attachments.All(row=>row.Asset.Template.TemplateId==110&&row.Asset.Count==20));
+            var extra=mails.Single(mail=>mail.Attachments.Length==1);
+            Check.Equal(0u,extra.Gold);
+            Check.Equal(120u,extra.Attachments.Single().Asset.Template.TemplateId);
+            Check.Equal(11,mails.SelectMany(m=>m.Attachments).Select(a=>a.ClaimId).Distinct().Count());
+            Check.Equal(11,mails.SelectMany(m=>m.Attachments).Select(a=>a.Asset.InstanceId).Distinct().Count());
         }
 
         // 离线预留、并发重试和回城投递共用一份领取记录。其后的通关播报也检查这里没有第二次公告。
@@ -160,8 +166,8 @@ internal static partial class LocalGmHostTests
         using(LocalAccountContext.Use(owner.Account))
         {
             var mails=(await fixture.Store.ReadLocalEntryAsync(owner.Id,owner.Snapshot.Get<LocalAccountSnapshot>()!.Epoch,default)).Selected!.Gameplay.Mailbox.Mails;
-            Check.Equal(3,mails.Length);
-            var reward=mails.Single(m=>m.Attachments.Length==1).Attachments.Single().Asset;
+            Check.Equal(4,mails.Length);
+            var reward=mails.Single(m=>m.Attachments.Length==1&&m.Attachments[0].Asset.Template.TemplateId==110).Attachments.Single().Asset;
             Check.Equal(110u,reward.Template.TemplateId);Check.Equal(7u,reward.Count);
         }
         WirePacket redemption;

@@ -60,11 +60,11 @@ public interface ILocalAdventureStore
 }
 
 public readonly record struct LocalAdventureProgress(long Experience,ulong CapsuleExperience,string Name="");
-/// <summary>冒险团成长胶囊：1..99 级可领，一次最多 10 个；进度预览与实际消耗使用同一份数。</summary>
+/// <summary>与本版 etc/adventurersystem/adventurersystem2018.etc 的胶囊限制及客户端领取按钮一致。</summary>
 public static class LocalAdventureGrowthCapsule
 {
     public const ulong Unit=11691495,Reward=1000000;
-    public const int MaxCount=10,MinimumLevel=1,MaximumLevel=LocalProgressionRules.MaximumLevel-1;
+    public const int MaxCount=10,MinimumLevel=50,MaximumLevel=94;
     public static ulong Units(ulong experience)=>Math.Min(MaxCount,experience/Unit);
     public static uint Preview(ulong experience)=>(uint)(Units(experience)*Reward);
 }
@@ -125,10 +125,8 @@ public sealed class LocalAdventurePlan
             if(character is null||character.Level is <LocalAdventureGrowthCapsule.MinimumLevel or >LocalAdventureGrowthCapsule.MaximumLevel)return null;
             ulong units=LocalAdventureGrowthCapsule.Units(profile.CapsuleExperience);
             if(units==0)return null;
-            ulong award=units*LocalAdventureGrowthCapsule.Reward;
-            if(award>uint.MaxValue)return null;
             var change=LocalProgressionRules.AddExperience(character.Job,character.Level,character.Stats,
-                character.Gameplay.Progression,(uint)award,progression);
+                character.Gameplay.Progression,LocalAdventureGrowthCapsule.Preview(profile.CapsuleExperience),progression);
             var gameplay=LocalSkillBuilds.ApplyProgression(character.Gameplay,change.Progression);
             if(change.Level!=character.Level)
                 gameplay=LocalSkillsRules.Advance(character.Job,change.Level,gameplay,change.Progression.GrowType,skills);

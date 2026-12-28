@@ -210,7 +210,7 @@ public sealed partial class GmWebService
                 stacks+=(ulong)(count+template.StackLimit-1)/Math.Max(1,template.StackLimit);
                 rows.Add(new((uint)id,(uint)count));
             }
-        if(stacks>30)throw new InvalidDataException(label+"附件太多，一封最多 30 格。");
+        if(stacks>30)throw new InvalidDataException(label+"附件太多，一份赠礼最多 30 格，每封最多 10 格。");
         if(enabled&&(title.Length==0||text.Length==0))throw new InvalidDataException(label+"需要填写标题和正文。");
         return new(enabled,title,text,(uint)gold,rows.ToArray());
     }

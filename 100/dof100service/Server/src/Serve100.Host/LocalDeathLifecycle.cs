@@ -6,7 +6,8 @@ namespace Serve100.Host;
 // One cancellable clock per admitted local game connection. It submits through
 // the existing session queue and never owns or mutates a gameplay snapshot.
 public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusCatalog? oculus=null,TimeProvider? timeProvider=null,
-    ILocalDungeonDropCatalog? dropSource=null,Func<LocalBlackCrowRules?>? blackCrow=null,LocalSemiRaidReconnect? reconnect=null) : IConnectionLifecycle
+    ILocalDungeonDropCatalog? dropSource=null,Func<LocalBlackCrowRules?>? blackCrow=null,LocalSemiRaidReconnect? reconnect=null,
+    Func<LocalAeternaRules>? aeterna=null) : IConnectionLifecycle
 {
     private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     private sealed record Clock(CancellationTokenSource Cancellation,Task Task);
@@ -105,6 +106,12 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                     try{await LocalValleyTowerModule.PulseAsync(context,_time,token);}
                     finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}
                     continue;
+                }
+                if(aeterna is not null&&LocalAeternaModule.Due(context))
+                {
+                    await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);
+                    try{await LocalAeternaModule.PulseAsync(context,aeterna(),token);}
+                    finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}
                 }
                 bool abaddonDue=LocalAbaddonMechanicsRules.Due(run,_time.GetTimestamp(),_time.TimestampFrequency);
                 bool spiritDue=run is {Definition.SpiritHeaven:not null,SpiritTimedOut:false,Phase:LocalDungeonPhase.Ready,SpiritLoadedAtTimestamp:>0}

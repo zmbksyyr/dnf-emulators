@@ -14,19 +14,22 @@ public static class LocalMileageLedger
     public static SqliteStateStore? Store {get;set;}
     public static async ValueTask<byte[]> ObjectivesAsync(RouteContext context,byte[] template,CancellationToken token)
     {
-        int[] progress=new int[10];
+        var state=new LocalMileageMissionState([..new int[10]],0,0);
         if(Store is {} store&&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null} account)
         {
-            try{progress=await store.ReadMileageProgressAsync(account,token);}
+            try{state=await store.ReadMileageStateAsync(account,token);}
             catch(Exception error) when(error is LocalEntryPersistenceException or InvalidDataException or LocalEntryLeaseException){}
         }
-        return Objectives(template,progress);
+        return Objectives(template,state);
     }
-    public static byte[] Objectives(byte[] template,int[] progress)
+    public static byte[] Objectives(byte[] template,LocalMileageMissionState state)
     {
-        // N2091 的 10 行是编号、已完成次数、领取状态，模板中的登录次数属于样本账号。
+        // N2091：U32 累计点数、4 个里程碑已领标记，之后 10 行是编号、已完成次数、已领标记。模板数值属于样本账号，全部覆盖。
         var body=template.ToArray();
-        for(int i=0;i<10;i++)System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(12+12*i),progress[i]);
+        void Int(int at,int value)=>System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(at),value);
+        Int(0,state.Points);
+        for(int i=0;i<4;i++)body[4+i]=(byte)(state.Stages>>i&1);
+        for(int i=0;i<10;i++){Int(12+12*i,state.Progress[i]);Int(16+12*i,state.Claimed>>i&1);}
         return body;
     }
 

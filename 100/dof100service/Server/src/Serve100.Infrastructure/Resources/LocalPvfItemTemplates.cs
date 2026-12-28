@@ -112,7 +112,18 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
         PrepareGm(template);return _potions.GetPotion(template);
     }
     public uint DungeonLimit(uint template,uint dungeon)=>_potions.DungeonLimit(template,dungeon);
-    public LocalExperienceItemDefinition? GetExperienceItem(uint template)=>_experienceItems.GetExperienceItem(template);
+    public LocalExperienceItemDefinition? GetExperienceItem(uint template)
+    {
+        if(_experienceItems.GetExperienceItem(template) is {} ready)return ready;
+        // GM 或邮件发放的药剂只在发放时登记；重启后背包里剩下的要在使用时补登记。
+        if(_resources.TryResolve("stackable",template) is not {} path)return null;
+        lock(_templateGate)
+        {
+            PrepareOrdinary([template]);
+            if(Get(template) is {Kind:LocalItemKind.Stackable} item)_experienceItems.Prepare(item,_resources.Text(path));
+        }
+        return _experienceItems.GetExperienceItem(template);
+    }
     public LocalLevelTicketDefinition? GetLevelTicket(uint template)=>_levelTickets.GetLevelTicket(template);
     public LocalFatigueItemDefinition? GetFatigueItem(uint template)=>_fatigueItems.GetFatigueItem(template);
     public void RegisterGiftTemplates(IEnumerable<LocalItemTemplate> templates)

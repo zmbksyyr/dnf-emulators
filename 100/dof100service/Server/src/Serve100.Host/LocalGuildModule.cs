@@ -184,6 +184,14 @@ public sealed partial class LocalGuildService
 
     private static P.GuildRow Row(LocalGuild g)=>new(g.Id,g.Name,g.Master?.Name??"",g.Promotion,g.JoinMode,(ushort)g.Members.Count,
         g.Level,g.Tags,(uint)Math.Clamp(g.CreatedAt,0,uint.MaxValue));
+    private P.GuildRow DetailRow(LocalGuild g)
+    {
+        var now=_clock.GetUtcNow();
+        long week=LocalCashPurchaseLimits.WeekStart(now);
+        var ranked=LocalGuildRankingRules.Ordered(_registry.Guilds,now);
+        return Row(g) with {GuildClass=g.GuildClass,WeeklyVisitors=(uint)g.Members.Count(m=>m.LastSeen>=week),
+            Rank=(uint)(Array.IndexOf(ranked,g)+1)};
+    }
     private static LocalGuildCharacter? Self(RouteContext context)
     {
         var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
@@ -419,7 +427,7 @@ public sealed partial class LocalGuildService
             {
                 var g=_registry.FindByName(r.Text);
                 if(g is null){await Ack(context,packet,P.Fail(P.ErrorGeneric),token);return "detail missing";}
-                await Ack(context,packet,P.Detail(Row(g),LocalGuildRules.MemberLimit),token);
+                await Ack(context,packet,P.Detail(DetailRow(g),LocalGuildRules.MemberLimit),token);
                 return $"detail guild={g.Id}";
             }
             case P.NameCheckOpcode:
@@ -506,8 +514,13 @@ public sealed partial class LocalGuildService
                 await SendStateAsync(send,StatePackets(self.Id,guild,online),token);
                 bool next=r.Opcode is P.MemberListNextOpcode or P.MemberListAllNextOpcode;
                 // 右键菜单有时先于 C1447 构建，首屏成员行到达前先安装本会的职级表。
-                if(!next)await send(1,P.MemberGradesOpcode,MemberGrades(guild),token);
-                await Ack(context,packet,P.MemberList(r.Opcode,guild.Id,guild.Name,next?[]:Rows(guild,online)),token);
+                IReadOnlyList<P.MemberRow> rows=next?[]:Rows(guild,online);
+                if(!next)
+                {
+                    if(_world is not null)await _world.RegisterGuildRosterAsync(context.Session,self.Id,rows,token);
+                    await send(1,P.MemberGradesOpcode,MemberGrades(guild),token);
+                }
+                await Ack(context,packet,P.MemberList(r.Opcode,guild.Id,guild.Name,rows),token);
                 return $"member list guild={guild.Id} rows={(next?0:guild.Members.Count)}";
             }
             case P.InviteOpcode:
@@ -523,7 +536,7 @@ public sealed partial class LocalGuildService
                     &&_registry.Of(pending.Inviter) is {} origin&&origin.Id==pending.GuildId
                     &&origin.Can(pending.Inviter,LocalGuildRules.Invite))
                 {await Ack(context,packet,P.Fail(P.ErrorGeneric),token);return "invite: another invitation pending";}
-                var push=P.InvitePush(Row(guild),self.Name);
+                var push=P.InvitePush(DetailRow(guild),self.Name,LocalGuildRules.MemberLimit);
                 recipient.Invite=new(guild.Id,self.Id,_clock.GetUtcNow().AddSeconds(120));
                 await Ack(context,packet,P.Ok(),token);
                 after.Add(async()=>await _world!.SendToActorAsync(target.Actor,0,P.InvitePushOpcode,push,token));
@@ -1105,7 +1118,11 @@ public sealed partial class LocalGuildService
         }
         finally{_gate.Release();}
         var send=context is null?ToActor(actor):ToContext(context);
-        if(expectedGuild==0)await send(0,P.ResetNoticeOpcode,[],token);
+        if(expectedGuild==0)
+        {
+            if(_world is not null)await _world.LeaveGuildRosterAsync(actor,token);
+            await send(0,P.ResetNoticeOpcode,[],token);
+        }
         if(joined is not null)await send(0,P.JoinedNoticeOpcode,joined,token);
         await SendStateAsync(send,state,token);
         foreach(var (opcode,body) in groups)await send(0,opcode,body,token);
@@ -1168,6 +1185,7 @@ public sealed partial class LocalGuildService
                 await _world.SendToActorAsync(member.Id,0,P.CargoNoticeOpcode,P.Cargo(0,[]),token);
             if(_memberListOpened.TryGetValue(member.Id,out var opcode))
             {
+                await _world.RegisterGuildRosterAsync(online[member.Id].Session,member.Id,rows,token);
                 if(grades is not null)await _world.SendToActorAsync(member.Id,1,P.MemberGradesOpcode,grades,token);
                 await _world.SendToActorAsync(member.Id,1,opcode,P.MemberList(opcode,summary.Id,summary.Name,rows),token);
             }

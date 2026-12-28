@@ -61,8 +61,10 @@ internal static partial class LocalDungeonSettlementTests
         Check.Equal(LocalDungeonStatus.Rejected,(await Navigate(enter)).Result);
         var selector=await Navigate(new LocalDungeonSelectCommand(LocalDungeonPackets.ReadSelector(Convert.FromHexString("BA84D717"))));
         Check.True(selector.Result==LocalDungeonStatus.SelectorOpened,selector.Reason??selector.Status);
-        Check.Equal(LocalDungeonStatus.Rejected,(await Navigate(enter with {Difficulty=0})).Result);
-        var started=await Navigate(enter);
+        // SelectEnterDifficulty 将命中本任务的 0 解释为固定剧情难度。
+        // 仍拒绝显式越界的 2，并分别走默认值及原生 C16 的 1，两者都必须冻结为 1。
+        Check.Equal(LocalDungeonStatus.Rejected,(await Navigate(enter with {Difficulty=2})).Result);
+        var started=await Navigate(native?enter:enter with {Difficulty=0});
         Check.True(started.Result==LocalDungeonStatus.EntryStarted,started.Reason??started.Status);
         var definition=f.Run.Definition!;
         Check.True(definition.Id==dungeon&&definition.Difficulty==1&&definition.QuestConnections.SetEquals([8720]));
@@ -144,7 +146,7 @@ internal static partial class LocalDungeonSettlementTests
     // 不依赖 PVF 的 8720 末房：已进剧情层、首领未死。走真实 TCP 路由核对结算顺序。
     // early=false：客户端不发 C117 也要结算，晚到的 C117 只算重放。
     // early=true：C117 先到、死亡后到，仍只结算一次。
-    private static async Task WeiyangSettlementTcp(bool early)
+    private static async Task WeiyangSettlementTcp(bool early,bool movie=false)
     {
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(40));
         var bootstrap=new SyntheticBootstrapExecutor();await using var owner=new GameSession(8,bootstrap);
@@ -168,6 +170,11 @@ internal static partial class LocalDungeonSettlementTests
         BinaryPrimitives.WriteUInt32LittleEndian(hit,boss);
         BinaryPrimitives.WriteUInt16LittleEndian(hit.AsSpan(4),player);
         BinaryPrimitives.WriteUInt16LittleEndian(hit.AsSpan(33),player);
+        if(movie)
+        {
+            hit=Death(boss,ushort.MaxValue).CompleteBody.ToArray();
+            hit[68]=7;
+        }
         var native=Convert.FromHexString("0100BA010000000011000000006400000000581C0100000000E6056D0100000000000000000000");
         BinaryPrimitives.WriteUInt16LittleEndian(native,player);
         BinaryPrimitives.WriteUInt16LittleEndian(native.AsSpan(2),boss);

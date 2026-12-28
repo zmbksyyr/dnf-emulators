@@ -403,7 +403,7 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
-        if(command is not (LocalAssetsReadCommand or LocalAssetsMoveCommand or LocalInventorySortCommand or LocalItemProtectionCommand or LocalTownInventoryCommand or LocalSharedMaterialImportCommand or LocalInventoryExpiryCommand or LocalMegaphoneCommand))return await inner.ExecuteAsync(command,context,token);
+        if(command is not (LocalAssetsReadCommand or LocalAssetsMoveCommand or LocalInventorySortCommand or LocalItemProtectionCommand or LocalTownInventoryCommand or LocalSharedMaterialImportCommand or LocalInventoryExpiryCommand or LocalMegaphoneCommand or LocalUpgradeGiftCommand))return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>() ?? LocalAccountSnapshot.Empty(context.SessionId);
         var previous=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Result(LocalAssetsStatus status,string? reason=null)=>new("LocalAssets",new LocalAssetsOutcome(status,account,previous,Reason:reason));
@@ -418,6 +418,15 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
                 before=before with {LastMove=previous.LastMove};
             if(command is LocalAssetsReadCommand)
                 return new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Projected,account,before,Apply:true));
+            if(command is LocalUpgradeGiftCommand gift)
+            {
+                if(account.Selected?.Id!=gift.Actor||!LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),
+                    context.Snapshot.Get<LocalTownRecovery>()))return Result(LocalAssetsStatus.Rejected,"Gift outside town");
+                var after=gift.Plan(account,before);
+                var spend=await store.PrepareGameplayChangeAsync(account,before,account.Selected,after,token);
+                try{return new("LocalAssets",Prepared:new ImportPrepared(spend,account,before,account.Selected,after));}
+                catch{spend.Dispose();throw;}
+            }
             if(command is LocalMegaphoneCommand horn)
             {
                 var (after,delivery)=await LocalMegaphone.PlanAsync(store,context,account,before,horn,token);

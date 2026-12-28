@@ -33,6 +33,7 @@ public static class NativeFinishedModule
         foreach(var action in actions)await action(token);
     }
     private static readonly ConditionalWeakTable<GameSession,Flags> Sessions=new();
+    private const int ExpeditionMapMilliseconds=600;
 
     /// <summary>
     /// 原生服务端有两种会话包序。首登模式（新角色能进教程）：
@@ -272,6 +273,9 @@ public static class NativeFinishedModule
             {
                 var flags=Sessions.GetOrCreateValue(context.Session);
                 lock(flags){flags.Bootstrap=false;flags.MiningSent=false;flags.TitlesSent=false;flags.FissureSent=false;flags.Selections++;}
+                if(context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {} hero)
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2086,packet.Sequence,
+                        LocalFissureWatcherPackets.Balance(hero.Gameplay.Progression.WatcherGauge)),token);
             }
             if(result.Outcome=="LocalEntryTownLoading"&&OpeningTown(packet,context))
             {
@@ -279,6 +283,10 @@ public static class NativeFinishedModule
                 await FlushDeferred(context,token);
                 return result;
             }
+            // 客户端进入永恒大陆时排队一个小地图初始化事件，自身角色（N2）建好后的下一帧才执行；
+            // N124、N23、N24 会清空这个队列，和 N2 同一帧到达时小地图就一直空白。
+            if(result.Outcome=="LocalEntryTownLoading"&&context.ChannelId==LocalChannelCatalog.AeternaId)
+                await Task.Delay(ExpeditionMapMilliseconds,token);
             await FlushDeferred(context,token);
             // A same-connection reselect can go from C120 TownReady straight to
             // C35/C1873, skipping the C143 that normally carries N1981, N538 and the title book.

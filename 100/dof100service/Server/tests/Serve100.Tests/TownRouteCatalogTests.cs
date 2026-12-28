@@ -405,7 +405,15 @@ internal static partial class TownRouteCatalogTests
     internal static Task ValidateActualResources(LocalTownRoutes routes)
     {
         Check.Equal(95, routes.TownCount); Check.Equal(473, routes.DeclaredAreaCount); Check.Equal(468, routes.Prepare());
-        Check.Equal(617, routes.ResourceProbes.Length);
+        Check.Equal(618, routes.ResourceProbes.Length);
+        foreach(ushort quest in new ushort[]{12353,12363})
+        {
+            var resident=Character(100,quest) with {Town=92,Area=0,X=800,Y=169};
+            Check.True(routes.AllowsTransition(resident,LocalTownRules.Point(resident),routes.RoomEntryPoint));
+            Check.Equal(new LocalTownPoint(92,0,811,180,5),LocalTownRules.RoomOrigin(resident,routes));
+            Check.True(!routes.AllowsTransition(resident with {Level=99},LocalTownRules.Point(resident),routes.RoomEntryPoint));
+        }
+        Check.True(!routes.AllowsTransition(Character(100),Point(92,0),routes.RoomEntryPoint));
         CheckMiangTransfer(routes);
         CheckNormalRaidTransfer(routes);
         Check.Equal(518, routes.ResourceProbes.Count(probe => probe.Path.EndsWith(".map", StringComparison.OrdinalIgnoreCase)));
