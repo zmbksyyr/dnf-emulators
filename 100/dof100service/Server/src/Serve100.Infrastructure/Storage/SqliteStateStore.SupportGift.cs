@@ -24,7 +24,8 @@ public sealed partial class SqliteStateStore:ILocalSupportStore
                 Int("EventDailyCoinsDayKey",99991231)==LocalReturnAttendance.DayKeyOf(now)?Int("EventDailyCoinsEarned",int.MaxValue):0,
                 extra?["EventWelcomeClaimed"]?.GetValue<bool>()??false);
             return (new(Version(uid,raw),extra?["CoreWelcomeClaimed"]?.GetValue<bool>()??false,start,end,
-                extra?["TutorialCompleted"]?.GetValue<bool>()??false,doc["UserType"]?.GetValue<int>()??1,attendance),doc);
+                extra?["TutorialCompleted"]?.GetValue<bool>()??false,doc["UserType"]?.GetValue<int>()??1,attendance,
+                doc["StartedAtUtc"]!=null&&doc["ExpiresAtUtc"]!=null&&doc["UserType"]!=null),doc);
         }
         catch(Exception ex) when(ex is JsonException or InvalidOperationException or FormatException or OverflowException)
         {throw new InvalidDataException("Invalid return_system payload",ex);}
@@ -35,7 +36,7 @@ public sealed partial class SqliteStateStore:ILocalSupportStore
         if(_playersRoot==null)return null;
         try
         {
-            using var db=await OpenAssetsDatabase(token);
+            using var db=await OpenLocal(token);
             using var tx=db.BeginTransaction(deferred:true);
             var current=await ReadLocalSnapshot(db,tx,token);
             FenceAssets(current,account);
@@ -54,7 +55,7 @@ public sealed partial class SqliteStateStore:ILocalSupportStore
         if(_playersRoot==null)return null;
         try
         {
-            using var db=await OpenAssetsDatabase(token);
+            using var db=await OpenLocal(token);
             using var tx=await db.BeginWriteAsync(token);
             var current=await ReadLocalSnapshot(db,tx,token);
             FenceAssets(current,account);
@@ -86,7 +87,7 @@ public sealed partial class SqliteStateStore:ILocalSupportStore
         if(_playersRoot==null)return null;
         try
         {
-            using var db=await OpenAssetsDatabase(token);
+            using var db=await OpenLocal(token);
             using var tx=await db.BeginWriteAsync(token);
             var current=await ReadLocalSnapshot(db,tx,token);
             FenceAssets(current,account);
@@ -133,12 +134,18 @@ public sealed partial class SqliteStateStore:ILocalSupportStore
         var sql=new Db(db,tx);
         long uid=AdventureUid(sql,current.Account);
         var (state,doc)=SupportDocument(sql,uid,plan.At);
-        if(state!=plan.Original||(plan.AttendanceDay==0
+        if(state!=plan.Original||(plan.EventWelcome
+            ?!state.ReturnEvent(plan.At.ToUnixTimeSeconds())||state.Attendance is not {WelcomeClaimed:false}
+            :plan.DungeonTier!=0
+            ?!state.ReturnEvent(plan.At.ToUnixTimeSeconds())||state.Attendance?.NextDungeonTier!=plan.DungeonTier
+            :plan.AttendanceDay==0
             ?!state.Eligible(plan.At.ToUnixTimeSeconds())
-            :!state.Active(plan.At.ToUnixTimeSeconds())||state.Attendance?.NextClaim!=plan.AttendanceDay))
+            :!state.ReturnEvent(plan.At.ToUnixTimeSeconds())||state.Attendance?.NextClaim!=plan.AttendanceDay))
             throw new InvalidDataException("Support gift eligibility changed");
         FillSupportPeriod(doc,state);
-        if(plan.AttendanceDay==0)doc["Extra"]!["CoreWelcomeClaimed"]=true;
+        if(plan.EventWelcome)doc["Extra"]!["EventWelcomeClaimed"]=true;
+        else if(plan.DungeonTier!=0)doc["Extra"]!["EventDungeonPlayClaimedCount"]=plan.DungeonTier;
+        else if(plan.AttendanceDay==0)doc["Extra"]!["CoreWelcomeClaimed"]=true;
         else doc["Extra"]!["EventAttendanceClaimedMask"]=state.Attendance!.ClaimedMask|1<<(plan.AttendanceDay-1);
         var updated=doc.ToJsonString();
         sql.Execute("""

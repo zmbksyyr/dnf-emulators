@@ -19,7 +19,7 @@ public sealed partial class GmWebService
     }
 
     // 只算出新凭证，写入放在 local 阶段，与角色版本一起提交。
-    private (LocalAssetsSnapshot Next,object Answer) PlanQuotaReset(SqliteConnection db,SqliteTransaction tx,long local,JsonElement input)
+    private (LocalAssetsSnapshot Before,LocalAssetsSnapshot Next,object Answer) PlanQuotaReset(SqliteConnection db,SqliteTransaction tx,long local,JsonElement input)
     {
         var now=DateTimeOffset.UtcNow;var assets=LocalReceiptEditor.Read(db,tx,local);
         var all=LocalEntryQuotas.Read(assets,now,SpecialLimit);
@@ -29,7 +29,7 @@ public sealed partial class GmWebService
         var selected=all.Where(q=>scope=="all"||scope==q.Category||scope=="keys"&&keys.Contains(q.Key)).ToArray();
         if(selected.Length==0||scope=="keys"&&selected.Length!=keys.Count)throw new InvalidDataException("请选择有效的副本项目。");
         var used=selected.Where(q=>!q.Empty).ToArray();
-        return (LocalEntryQuotas.Reset(assets,used.Select(q=>q.Key),now),new{changed=used.Length,
+        return (assets,LocalEntryQuotas.Reset(assets,used.Select(q=>q.Key),now),new{changed=used.Length,
             message=used.Length==0?"所选副本的次数本来就是满的，不需要重置。":$"已重置：{string.Join("、",used.Select(q=>q.Name))}。"});
     }
 }

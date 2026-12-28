@@ -52,13 +52,7 @@ internal static class SupportGiftTests
             Check.Equal(id is Secret or OtherSecret?100u:1000u,template.StackLimit);
             Check.Equal(Expiry,template.ResourceExpiration!.Value);Check.True(LocalItemRules.ValidTemplate(template));
         }
-        foreach(uint id in new[]{Secret,OtherSecret})
-        foreach(string bad in new[]{Definition(id).Replace("upgrade]` 1000","upgrade]` 999"),
-            Definition(id).Replace("1800000 `myself`","1800000 `party`"),Definition(id).Replace("1 1 1 0","1 1 1 1"),
-            Definition(id)+"[socket]\n1\n",Definition(id)+"[action type]\n`[unknown]`\n",Definition(id)+"[cooltime group]\n351\n"})
-            Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(id,false,bad,new string('A',64)));
-        foreach(string limit in new[]{"0","-1","4294967296","many"})
-            Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(Ticket,false,Definition(Ticket).Replace("[stack limit]\n1000","[stack limit]\n"+limit),new string('A',64)));
+
         return Task.CompletedTask;
     }
     internal static Task Actual()

@@ -31,6 +31,12 @@ public static class LocalAssetCarryingRules
         // reducing it remain possible; this operation may not increase it.
         if(next.Gold>before.Gold && next.Gold>goldLimit
             &&!LocalGmWalletExecution.IsExactOperatorCredit(account,before,next,nextCharacter))throw LimitError(LocalAssetLimitKind.Gold);
+        // A kill or a gold pickup cannot add weight when both immutable arrays are shared.
+        if(before.Items==next.Items&&before.Weapons==next.Weapons)
+        {
+            foreach(var weapon in before.Weapons)LocalItemRules.ValidateFrozenWeaponTemplate(weapon);
+            return;
+        }
         var oldBag=Bag(before);var newBag=Bag(next);
         bool quantityGrows=newBag.Any(pair=>pair.Value>oldBag.GetValueOrDefault(pair.Key));
         if(!quantityGrows)return;

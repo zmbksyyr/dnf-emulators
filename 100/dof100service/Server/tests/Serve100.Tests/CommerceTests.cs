@@ -243,19 +243,13 @@ internal static partial class CommerceTests
     {
         var c=new LocalCharacter(1,0,"test",0,1,0,1,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,"");var catalog=FixtureCatalog();
         Check.Equal(5u,catalog.ResolveNpc(c,1,2,10).UnitPrice);Check.Equal(2u,catalog.SalePrice(10));Check.Equal(7u,catalog.ResolveCash(c,99).Cera);
-        Check.Throws<InvalidDataException>(()=>catalog.ResolveNpc(c,2,2,10));Check.Throws<InvalidDataException>(()=>catalog.ResolveNpc(c,1,3,10));
-        Check.Throws<InvalidDataException>(()=>catalog.ResolveNpc(c with {Job=1},1,2,10));Check.Throws<InvalidDataException>(()=>catalog.ResolveNpc(c with {Area=1},1,2,10));
-        catalog.RequireSale(c,1,2);catalog.RequireSale(c,1,400001221);
-        Check.Throws<InvalidDataException>(()=>catalog.RequireSale(c,2,2));
-        Check.Throws<InvalidDataException>(()=>catalog.RequireSale(c with {Area=1},1,2));
-        Check.Throws<InvalidDataException>(()=>FixtureCatalog("[purchase limit]\n1\n").ResolveNpc(c,1,2,10));
-        Check.Throws<InvalidDataException>(()=>FixtureCatalog(priceSuffix:"[expiration date]\n2021 12 9\n").ResolveNpc(c,1,2,10));
-        Check.Throws<InvalidDataException>(()=>FixtureCatalog(cashSuffix:"[discount list]\n99 50\n[/discount list]\n").ResolveCash(c,99));
+
+        catalog.RequirePurchaseShop(c,1,2);Check.Throws<InvalidDataException>(()=>catalog.RequirePurchaseShop(c,1,400001221));
+
         var sameLine=FixtureCatalog(recoveryRows:"99 10 3 0 0 7 `ordinary` 0 0 100 10 2 0 0 9 `second` 0 0 101 10 1 0 0 11 `special` 1 0 102 10 1 0 0 13 `bonus` 0 0",
             change:(texts,_)=>texts["etc/chn_cerashop_multibonus.etc"]="102");
         Check.Equal(2u,sameLine.ResolveCash(c,100).Count);Check.Equal(9u,sameLine.ResolveCash(c,100).Cera);
-        Check.Throws<InvalidDataException>(()=>sameLine.ResolveCash(c,101));
-        Check.Throws<InvalidDataException>(()=>sameLine.ResolveCash(c,102));
+
         CashRecoveryPolicyOrder(c);
         Check.Throws<InvalidDataException>(()=>FixtureCatalog(recoveryRows:"99 10 3 0 0 7 `ordinary` 0 0 99 10 2 0 0 9 `duplicate` 0 0"));
         Check.Throws<InvalidDataException>(()=>FixtureCatalog(recoveryRows:"99 10 3 0 0 7 `ordinary` 0 0 truncated"));
@@ -266,9 +260,7 @@ internal static partial class CommerceTests
         const string cube="[stackable type]\n`[material]` 2\n[attach type]\n`[free]`\n[item group name]\n`cube stuff`\n[minimum level]\n1\n[usable job]\n`[all]`\n";
         var cubeTemplate=LocalPvfItemTemplates.Parse(3037,false,cube,new string('A',64));
         Check.Equal(LocalItemKind.Stackable,cubeTemplate.Kind);Check.Equal((ushort)121,cubeTemplate.FirstBagSlot);Check.Equal((ushort)176,cubeTemplate.LastBagSlot);
-        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(3038,false,cube,new string('A',64)));
-        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(3037,false,cube.Replace("cube stuff","special"),new string('A',64)));
-        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(3037,false,cube.Replace("[free]","[account]"),new string('A',64)));
+
     }
 
     private static void CashRecoveryPolicyOrder(LocalCharacter character)

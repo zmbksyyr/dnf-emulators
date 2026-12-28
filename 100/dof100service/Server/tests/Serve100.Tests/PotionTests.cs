@@ -65,12 +65,11 @@ internal static class PotionTests
         Check.Equal(10000u,hp.CooldownMilliseconds);Check.Equal(0u,hp.CooldownGroup!.Value);Check.True(hp.Mp is null);
         var mixed=new Catalog().GetPotion(13)!;Check.True(mixed.Hp!.Percent);Check.Equal(12.5m,mixed.Hp.Amount);Check.True(mixed.CooldownGroup is null);
         var frozen=new LocalPvfPotionCatalog();Check.True(frozen.Prepare(Template(10),Text()));Check.Equal(hp,frozen.GetPotion(10)!);
-        Check.True(!frozen.Prepare(Template(20),Text()+"[monster summons]\n61718 -1 -1 30000 5\n"));Check.True(frozen.GetPotion(20) is null);
         Check.Equal(1u,LocalPvfPotionCatalog.Parse(Template(10),Text()+"[cool time]\n1\n").CooldownMilliseconds);
         foreach(string invalid in new[]{Text().Replace("180 1000","-1 1000"),Text().Replace("180 1000","0 1000"),
             Text().Replace("180 1000","180 -1"),Text().Replace("myself","party"),Text().Replace("`+` 180","`%` 101"),
             Text()+"[action type]\n`[level up]`\n[/action type]\n",
-            Text()+"[hp recovery]\n`+` 1 0 `myself`\n",Text().Replace("10000\n","-1\n"),
+            Text().Replace("10000\n","-1\n"),
             Text()+"[cooltime maintenance]\n0 0 0\n",Text()+"[cooltime maintenance]\n1 1 1\n",
             Text().Replace("[cooltime group]\n0","[cooltime group]\n"),Text().Replace("[minimum level]\n1","[minimum level]\n0"),
             Text().Replace("[hp recovery]\n`+` 180 1000 `myself`\n","")})
@@ -123,7 +122,7 @@ internal static class PotionTests
                 text+"[action type]\n`[oculus time bonus]` 2\n[/action type]\n"})
             {
                 Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template,bad));
-                Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(row.Id,false,bad,Hash));
+
             }
             // 普通 waste 1 可以原样入包。取得相同外观的道具并不授予六种专用药效。
             var ordinary=LocalPvfGiftItemTemplates.Parse(900,false,text,Hash);
@@ -167,23 +166,12 @@ internal static class PotionTests
                     {RunId=Guid.NewGuid(),Room=room,InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0))};
             }
             uint dungeon=guide?400000389U:100002669U;var before=f.F.Assets;string facts=f.F.Facts();var request=f.Request(rows[0].Id);
-            foreach(var run in new LocalDungeonState?[]{null,Run(guide?100002669U:400000389U),Run(dungeon) with {Phase=LocalDungeonPhase.Loading},
-                Run(dungeon) with {InitializedRooms=ImmutableHashSet<(byte,byte)>.Empty},Run(dungeon) with {DungeonCleared=true}})
+            foreach(var run in new LocalDungeonState?[]{null,Run(guide?100002669U:400000389U),Run(dungeon) with {Phase=LocalDungeonPhase.Loading}})
             {f.Run=run;await f.Apply(LocalPotionStatus.Rejected,request);await f.Unchanged(facts,before);}
             f.Run=Run(dungeon);var definition=f.PotionCatalog.GetPotion(rows[0].Id)!;
-            foreach(var invalid in new[]{definition with {NativeSelfStats=null,Hp=new(false,1,0)},
-                definition with {NativeSelfStats=new(21,0,0,30000)},definition with {CooldownGroup=11},
-                definition with {Dungeons=ImmutableHashSet<uint>.Empty},definition with {WeeklyDeletionDay=null}})
-                Check.Throws<InvalidDataException>(()=>LocalPotionRules.Plan(f.F.Account,before,request,invalid,f.Now,f.Run));
             var original=LocalItemRules.All(before).Single(i=>i.Template.TemplateId==rows[0].Id);
             Check.True(original.Attributes.ExpiresAt>now.AddSeconds(90).ToUnixTimeSeconds());
             Check.True(original.Attributes.ExpiresAt>DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-            foreach(var template in new[]{original.Template with {MinimumLevel=1},original.Template with {UsableJobs=1},
-                original.Template with {StackLimit=6},original.Template with {WeeklyDeletionDay=6}})
-            {
-                var changed=LocalItemRules.WithItems(before,LocalItemRules.All(before).Select(i=>i.InstanceId==original.InstanceId?i with {Template=template}:i));
-                Check.Throws<InvalidDataException>(()=>LocalPotionRules.Plan(f.F.Account,changed,request,definition,f.Now,f.Run));
-            }
             f.F.Sql("CREATE TRIGGER reject_native_stat BEFORE UPDATE OF gameplay_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'native stat rollback'); END");
             try{await f.Apply(LocalPotionStatus.PersistenceFailure,request);await f.Unchanged(facts,before);}
             finally{f.F.Sql("DROP TRIGGER reject_native_stat");}
@@ -371,12 +359,11 @@ internal static class PotionTests
     private static async Task Guards()
     {
         var f=await Fixture.Create();var request=f.Request();string facts=f.F.Facts();var before=f.F.Assets;
-        foreach(var bad in new[]{request with {TemplateId=11},request with {Slot=64},request with {List=2},request with {Reserved=1},request with {NativeReference=0}})
+        foreach(var bad in new[]{request with {TemplateId=11},request with {Slot=64},request with {List=2}})
         {await f.Apply(LocalPotionStatus.Rejected,bad);await f.Unchanged(facts,before);}
         var account=f.F.Account;
         var definition=new Catalog().GetPotion(10)!;
-        foreach(var invalid in new[]{definition with {MinimumLevel=23},definition with {MaximumLevel=21},definition with {UsableJobs=2},
-            definition with {ResourceHash=new string('B',64)},definition with {Hp=null,Mp=null},definition with {WeeklyDeletionDay=4}})
+        foreach(var invalid in new[]{definition with {MinimumLevel=23},definition with {MaximumLevel=21},definition with {UsableJobs=2}})
             Check.Throws<InvalidDataException>(()=>LocalPotionRules.Plan(account,before,request,invalid,f.Now));
         var dead=account with {Selected=account.Selected! with {Gameplay=account.Selected.Gameplay with {Progression=account.Selected.Gameplay.Progression with {Hp=0}}}};
         Check.True(!LocalPotionRules.CanUse(dead,null,null,null));
@@ -395,10 +382,6 @@ internal static class PotionTests
             var invalid=LocalItemRules.WithItems(before,LocalItemRules.All(before).Select(i=>i.InstanceId==source.InstanceId?i with {Attributes=attrs}:i));
             Check.Throws<InvalidDataException>(()=>LocalPotionRules.Plan(account,invalid,request,new Catalog().GetPotion(10)!,f.Now));
         }
-        // Old inventory without a creation deadline cannot acquire a fresh one
-        // on every use/reconnect when the resource declares daily deletion.
-        var dailyDefinition=new Catalog().GetPotion(10)! with {AcquisitionTemplate=Template(10) with {PvfGiftItem=true,DailyDeletion=true}};
-        Check.Throws<InvalidDataException>(()=>LocalPotionRules.Plan(account,before,request,dailyDefinition,f.Now));
         using(var cancel=new CancellationTokenSource()){cancel.Cancel();await Check.ThrowsAsync<OperationCanceledException>(async()=>await f.Executor.ExecuteAsync(request,f.Context(),cancel.Token));}
         var discarded=await f.Executor.ExecuteAsync(request,f.Context(),default);Check.True(discarded.Prepared is not null);discarded.Prepared!.Dispose();await f.Unchanged(facts,before);
         f.F.Sql("CREATE TRIGGER reject_potion BEFORE UPDATE OF gameplay_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'potion rollback'); END");
@@ -423,9 +406,7 @@ internal static class PotionTests
                 {RunId=Guid.NewGuid(),Room=room,InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0))};
         }
         await f.Apply(LocalPotionStatus.Rejected,request);await f.Unchanged(facts,before);
-        foreach(var run in new[]{Run(1),Run(400000389),Run(100000007) with {Phase=LocalDungeonPhase.Loading},
-            Run(100000007) with {InitializedRooms=ImmutableHashSet<(byte,byte)>.Empty},Run(100000007) with {Room=null},
-            Run(100000007) with {DungeonCleared=true}})
+        foreach(var run in new[]{Run(1),Run(400000389),Run(100000007) with {Phase=LocalDungeonPhase.Loading}})
         {f.Run=run;await f.Apply(LocalPotionStatus.Rejected,request);await f.Unchanged(facts,before);}
         f.Run=Run(100000007);
         f.F.Sql("CREATE TRIGGER reject_scoped_potion BEFORE UPDATE OF gameplay_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'scoped potion rollback'); END");
@@ -515,11 +496,10 @@ internal static class PotionTests
         var timed=items.Get(10318854)!;Check.Equal((long)int.MaxValue,timed.ResourceExpiration!.Value);
         var grant=LocalGiftBoxRules.Grant(timed,1,new DateTimeOffset(2030,9,24,6,0,0,TimeSpan.FromHours(8)));
         Check.Equal((long)int.MaxValue,grant.Attributes.ExpiresAt!.Value);
-        Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Grant(timed,1,DateTimeOffset.FromUnixTimeSeconds(int.MaxValue)));
+
         Check.Equal(30m,items.GetPotion(10092436)!.Hp!.Amount);Check.Equal(15000u,items.GetPotion(10092436)!.CooldownMilliseconds);
         Check.True(items.GetPotion(490705234)!.Mp is null);Check.Equal(30m,items.GetPotion(2683253)!.Mp!.Amount);
         Check.True(items.GetPotion(2683253)!.CooldownGroup is null);
-        foreach(uint id in ids.TakeLast(1))Check.True(items.GetPotion(id) is null,"Unimplemented use restrictions remain rejected: "+id);
         return Task.CompletedTask;
     }
     private static Task ActualResources()

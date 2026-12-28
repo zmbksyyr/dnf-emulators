@@ -56,11 +56,14 @@ internal static partial class MainlineDungeonResourceTests
         yield return ("Mainline parent hint selects only its accepted qualified child maze and retains blocked failures",ParentHint);
         yield return ("Mainline resources reject disconnected conditional and unavailable quest mazes without ordinary fallback",Failures);
         yield return ("Mainline deterministic placement and resource companions retain native row identities",Placements);
+        yield return ("Ordinary and mainline PVF monster levels preserve basis offsets and absolute byte levels",MonsterLevels);
         yield return ("Mainline designated nonzero difficulty retains admission and isolates ordinary reward pools",Difficulty);
         yield return ("Brazier cinematic layer70487 is the only stage for quest3858 and stays a scene rather than an alias",BrazierCinematicLayer);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
+        yield return ("Actual Ghent North Gate AT-5T native team and placement survive revisit",GhentWalker);
+        yield return ("Special material actual dungeon 101 and 190 special objects",SpecialMaterials);
         yield return ("Actual Abaddon opening story 6069 through 6071 checks movie receipts and gate",LocalDungeonSettlementTests.AbaddonStory);
         yield return ("Actual Dark Dimension story gate 187 matches the three quest rooms and excludes repeatable entry",DarkDimensionEpisode);
         yield return ("Actual Poongjin training gate 102 C15 C16 C37 admits room 5000 without fatigue or rewards",PoongjinTraining);
@@ -75,6 +78,40 @@ internal static partial class MainlineDungeonResourceTests
         yield return ("Actual Wisdom series validates all five quests story layer settlement and repeatable dungeon unlock",WisdomSeriesResources);
         yield return("Actual farming special rewards Ghent Memory Land daily pools epic branches premium materials and frozen replay",GhentSpecialSource);
         yield return ("Actual mainline resources prepare all qualified gates mazes and level100 rewards with explicit coverage gaps",Actual);
+    }
+    private static Task GhentWalker()
+    {
+        using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),
+            Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var maps=resources.ReadIndex("map",1048576).Entries;
+        var monsters=resources.ReadIndex("monster",1048576).Entries;
+        var types=new LocalMonsterObjectTypes(resources,monsters);
+        bool native=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            foreach(var (map,index,team) in new (int,int,uint)[]{(92270,13,0),(92271,4,200),(92291,4,200)})
+            {
+                var dungeon=LocalDungeonCatalog.ParseDefinition(88,"[minimum required level]\n69\n[basis level]\n69\n"+Maze(map),
+                    id=>id==map?resources.ReadDungeonMapText(maps[id],1048576):Room,
+                    id=>id==51||monsters.ContainsKey(id),0,true,_=>true,types.Lookup)!;
+                var room=dungeon.Start;
+                var walker=room.Monsters[index];
+                Check.True(walker.Code==61235&&!walker.BlocksRoom&&walker.RidableTeam==team);
+                var wire=LocalDungeonFlow.WireMonsters(dungeon,room);
+                var run=new LocalDungeonWireRun(88,0,1,0,0,0,(uint)map,1,wire);
+                var body=LocalDungeonPackets.Start(run);
+                int at=19+22*index;
+                Check.Equal((uint)index,BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at+2)));
+                Check.Equal(team,BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at+17)));
+                Check.Equal((byte)0,body[at+21]);
+                var cached=LocalDungeonPackets.Start(run with {CreateRoom=false});
+                Check.Equal(16,cached.Length);
+                Check.Equal((byte)0,cached[13]);
+            }
+        }
+        finally{NativeGameCodec.Enabled=native;}
+        return Task.CompletedTask;
     }
     private static Task SkyCastleSwappedStage()
     {
@@ -387,7 +424,8 @@ internal static partial class MainlineDungeonResourceTests
             {
                 Check.True(!LocalDungeonCombatRules.MarkerRoomClear(dungeon,target,_=>false));
                 Check.True(LocalDungeonCombatRules.MarkerRoomClear(dungeon,target,_=>true));
-                Check.True(!LocalDungeonCombatRules.MarkerRoomClear(dungeon with {MazeIndex=0},target,_=>true));
+                Check.True(LocalDungeonCombatRules.MarkerRoomClear(dungeon with {MazeIndex=0},target,_=>true));
+                Check.True(!LocalDungeonCombatRules.MarkerRoomClear(dungeon,dungeon.Start,_=>true));
             }
         }
     }
@@ -466,6 +504,28 @@ internal static partial class MainlineDungeonResourceTests
         Check.True(catalog.Get(20,14,Character(q,false),0,[]) is not null);
         var disconnected=Catalog(q,Dungeon.Replace("`BBEE`","`AAAA`",StringComparison.Ordinal));
         Check.True(disconnected.Definitions.IsEmpty&&disconnected.Available(20,c).IsEmpty);
+        return Task.CompletedTask;
+    }
+    private static Task MonsterLevels()
+    {
+        var quests=new Quests();
+        const string header="[minimum required level]\n21\n[basis level]\n130\n";
+        string Map(uint id)=>Room.Replace("51 1 0",id%2==0?"51 1 1":"51 0 105",StringComparison.Ordinal);
+        var ordinary=LocalDungeonCatalog.ParseDiscovered(14,header+Maze(100),Map,c=>c==51,_=>false);
+        Check.True(ordinary is {MinimumLevel:21,BasisLevel:130,Start.Monsters:[{Level:131}]});
+        Check.Equal((byte)105,ordinary.Rooms.Single(r=>r.MapId==101).Monsters.Single().Level);
+        var main=Catalog(quests,header+Maze(100)+Maze(200,101),Map);
+        Check.True(main.Get(20,14,Character(quests),101,[101]) is {Start.Monsters:[{Level:131}]});
+        foreach(byte level in new byte[]{1,2,255})
+        {
+            var d=LocalDungeonCatalog.ParseDiscovered(14,header+Maze(100),
+                _=>Room.Replace("51 1 0",$"51 0 {level}",StringComparison.Ordinal),_=>true,_=>false);
+            Check.Equal(level,d.Start.Monsters.Single().Level);
+        }
+        foreach(string invalid in new[]{header.Replace("130","0",StringComparison.Ordinal),header+"[raid dungeon]\n"})
+            Check.Throws<InvalidDataException>(()=>LocalDungeonCatalog.ParseDiscovered(14,invalid+Maze(100),_=>Room,_=>true,_=>false));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonCatalog.ParseDiscovered(14,header+Maze(100),
+            _=>Room.Replace("51 1 0","51 0 256",StringComparison.Ordinal),_=>true,_=>false));
         return Task.CompletedTask;
     }
     private static Task Placements()

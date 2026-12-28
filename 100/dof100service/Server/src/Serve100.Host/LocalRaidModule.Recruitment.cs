@@ -32,7 +32,7 @@ public static partial class LocalRaidModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var result=await party.HandleAsync(packet,context,token);
-            if(context.ChannelId is 67 or 76&&Connected.TryGetValue(context.Session,out var peer)
+            if(LocalPartyWorld.RaidChannel(context.ChannelId)&&Connected.TryGetValue(context.Session,out var peer)
                 &&peer.SelfLeaveAt is {} left)
             {
                 peer.SelfLeaveAt=null;
@@ -69,7 +69,7 @@ public static partial class LocalRaidModule
         }
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
-            if(context.ChannelId is 67 or 76&&Connected.TryGetValue(context.Session,out var peer)
+            if(LocalPartyWorld.RaidChannel(context.ChannelId)&&Connected.TryGetValue(context.Session,out var peer)
                 &&(packet.Opcode is not (10 or 11)||packet.Body.Length>=3&&packet.Body[2]==10))
                 return await directory.Request(peer,packet,inner,token);
             return inner!=null?await inner.HandleAsync(packet,context,token):new("LocalRaidUnavailable");
@@ -123,7 +123,7 @@ public static partial class LocalRaidModule
                 if(team==null&&inner!=null&&(op==QueryOpcode||
                     op is CreateOpcode or LeaveOpcode or StartOpcode or InspectOpcode or SearchOpcode
                     &&p.Context.Session.Snapshot.Get<LocalRaidState>() is {ValidSiroco:true,Siroco.Single:true}
-                        or {ValidOzma:true,ResumedGuide:true,Guide.Normal:false}))
+                        or {ValidOzma:true,ResumedGuide:true,Guide.Normal:false} or {ValidClassic:true,Classic.Single:true}))
                     return await inner.HandleAsync(packet,p.Context,token);
                 switch(op)
                 {
@@ -144,7 +144,7 @@ public static partial class LocalRaidModule
                         if(p.Offer!=0||team!=null&&(!leader||team.State.Timer!=null||LocalRaidModule.Request(team.State)!=req))
                             return await Reply(Rejected(41));
                         if(!p.Free&&!leader)return await No();
-                        if(p.Channel==67&&req.Option0==1&&inner!=null)
+                        if(p.Channel is 45 or 50 or 67&&req.Option0==1&&inner!=null)
                         {
                             var solo=await inner.HandleAsync(packet,p.Context,token);
                             if(solo.Outcome=="LocalRaidCreated")
@@ -319,7 +319,8 @@ public static partial class LocalRaidModule
                         team.Seats.RemoveAll(s=>s.Online==leaving);leaving.Team=null;
                         leaving.SelfLeaveAt=leaving==p?time.GetTimestamp():null;
                         await leaving.Send(LeaveOpcode,[1,leaving==p?(byte)0:(byte)1],leaving==p?packet.Sequence:(ushort)0,1);
-                        await Notify(leaving,StateOpcode,ClearedState());await Retain(team,leaving);await Area(leaving);
+                        if(leaving.Channel==45)await Notify(leaving,FiendStateOpcode,FiendState(0));else await Notify(leaving,StateOpcode,ClearedState());
+                        await Retain(team,leaving);await Area(leaving);
                         return new("LocalRaidLeft");
                     }
                     case RejoinOpcode:

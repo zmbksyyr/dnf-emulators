@@ -34,18 +34,18 @@ public static class LocalContainerCouponRules
             ||source.Attributes.ExpiresAt is {} expiry&&expiry<=now
             ||source.Template.ResourceExpiration is {} deadline&&deadline<=now
             ||character.Level<source.Template.MinimumLevel||character.Job>=16||(source.Template.UsableJobs&(1<<character.Job))==0)
-            throw new InvalidDataException("Container coupon identity, lifetime or qualification differs");
+            throw LocalUseItemRules.Refuse("扩展券已锁定、已过期，或当前角色不能使用。");
         var next=LocalAssetsRules.Consume(account,before,new LocalAssetDebit(source.InstanceId,1,source));
         if(request.Cargo)
         {
             if(before.PersonalCargoCapacity is <8 or >=264||(before.PersonalCargoCapacity-8)%16!=0)
-                throw new InvalidDataException("Personal cargo cannot advance another native stage");
+                throw LocalUseItemRules.Refuse("金库已扩展到上限。");
             next=next with {PersonalCargoCapacity=checked((ushort)(before.PersonalCargoCapacity+16))};
         }
         else
         {
             if(before.BagExpansion>=24||before.BagExpansion%8!=0)
-                throw new InvalidDataException("Ordinary inventory is already at its native expansion limit");
+                throw LocalUseItemRules.Refuse("物品栏已扩展到上限。");
             next=next with {BagExpansion=checked((ushort)(before.BagExpansion+8))};
         }
         LocalAssetsRules.Validate(next,account);
@@ -84,7 +84,7 @@ public sealed class LocalContainerCouponExecutor(ILocalAssetsStore store,ILocalC
             var definition=source is null?null:catalog.Source(source.Template.TemplateId);
             if(definition is null)throw new InvalidDataException("Container coupon source is unavailable");
             bool room=towns.IsRoom(account.Selected!.Town,account.Selected.Area);
-            if(room?!definition.Seria:!definition.Village)throw new InvalidDataException("Container coupon is forbidden in this resource-backed place");
+            if(room?!definition.Seria:!definition.Village)throw LocalUseItemRules.Refuse("该道具不能在当前地点使用。");
             var plan=LocalContainerCouponRules.Plan(account,assets,use,catalog,(clock??(()=>DateTimeOffset.UtcNow.ToUnixTimeSeconds()))());
             var write=await store.PrepareContainerCouponAsync(account,assets,plan,token);
             try

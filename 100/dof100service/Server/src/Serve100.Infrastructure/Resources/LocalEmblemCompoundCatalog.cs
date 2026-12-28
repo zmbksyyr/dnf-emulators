@@ -6,14 +6,24 @@ public sealed class LocalEmblemCompoundCatalog(PvfResourceProvider provider,Loca
     private readonly CommerceResourceTexts resources=new(provider);
     private readonly object gate=new();
     private readonly Dictionary<uint,LocalEmblemCompoundSource> sources=[];
-    private ImmutableDictionary<(int Grade,int Count),LocalEmblemCompoundDefinition> recipes=ImmutableDictionary<(int,int),LocalEmblemCompoundDefinition>.Empty;
+    private ImmutableDictionary<(int Tier,int Grade,int Count),LocalEmblemCompoundDefinition> recipes=ImmutableDictionary<(int,int,int),LocalEmblemCompoundDefinition>.Empty;
+    private bool guildReady;
+    public LocalEmblemCompoundDefinition? GuildRecipe(int tier,int grade,int count)
+    {
+        if(tier is <1 or >4)return null;
+        lock(gate)
+        {
+            if(!guildReady){LoadRecipes(true);guildReady=true;}
+            return recipes.GetValueOrDefault((tier,grade,count));
+        }
+    }
     public LocalEmblemCompoundSource? Source(uint id){lock(gate)return sources.GetValueOrDefault(id);}
-    public LocalEmblemCompoundDefinition? Recipe(int grade,int count){lock(gate)return recipes.GetValueOrDefault((grade,count));}
+    public LocalEmblemCompoundDefinition? Recipe(int grade,int count){lock(gate)return recipes.GetValueOrDefault((0,grade,count));}
     public void Prepare(IEnumerable<uint> ids)
     {
         lock(gate)
         {
-            if(recipes.Count==0)LoadRecipes();
+            if(!recipes.Keys.Any(k=>k.Tier==0))LoadRecipes(false);
             foreach(uint id in ids.Distinct())
             {
                 if(sources.ContainsKey(id))continue;if(sources.Count>=32768)throw new InvalidDataException("Emblem input catalog exceeds capacity");
@@ -25,16 +35,18 @@ public sealed class LocalEmblemCompoundCatalog(PvfResourceProvider provider,Loca
             }
         }
     }
-    private void LoadRecipes()
+    private void LoadRecipes(bool guild)
     {
-        var config=new GiftResourceScript(resources.Text("etc/emblemcompound_chn.etc"));
-        var rows=GiftResourceScript.Integers(config.Section("emblem compound info"));
-        var roots=new Dictionary<(int,int),uint>();
+        var config=new GiftResourceScript(resources.Text(guild?"etc/guildreform.etc":"etc/emblemcompound_chn.etc"));
+        var rows=GiftResourceScript.Integers(config.Section(guild?"guild npc emblem compound info":"emblem compound info"));
+        var roots=new Dictionary<(int,int,int),uint>();
         for(int at=0;at<rows.Length;)
         {
+            int tier=guild?checked((int)rows[at++]):0;
+            if(guild&&(tier is <1 or >4||at>=rows.Length))throw new InvalidDataException("Invalid guild emblem tier");
             int grade=checked((int)rows[at++]);if(at>=rows.Length)throw new InvalidDataException("Incomplete emblem recipe");
             int count=checked((int)rows[at++]);if(count is <2 or >5||at+count-1>rows.Length)throw new InvalidDataException("Invalid emblem recipe count");
-            for(int i=0;i<count-1;i++)if(!roots.TryAdd((grade,i+2),rows[at++]))throw new InvalidDataException("Repeated emblem recipe");
+            for(int i=0;i<count-1;i++)if(!roots.TryAdd((tier,grade,i+2),rows[at++]))throw new InvalidDataException("Repeated emblem recipe");
         }
         if(roots.Count==0)throw new InvalidDataException("No emblem compound recipes");
         var nodes=ImmutableDictionary.CreateBuilder<uint,LocalEmblemCompoundNode>();var visiting=new HashSet<uint>();
@@ -59,6 +71,6 @@ public sealed class LocalEmblemCompoundCatalog(PvfResourceProvider provider,Loca
             visiting.Remove(id);
         }
         foreach(uint id in roots.Values.Distinct())Load(id,0);
-        var frozen=nodes.ToImmutable();recipes=roots.ToImmutableDictionary(r=>r.Key,r=>new LocalEmblemCompoundDefinition(r.Value,frozen));
+        var frozen=nodes.ToImmutable();recipes=recipes.AddRange(roots.ToImmutableDictionary(r=>r.Key,r=>new LocalEmblemCompoundDefinition(r.Value,frozen)));
     }
 }

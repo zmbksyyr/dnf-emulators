@@ -111,14 +111,24 @@ internal static class OculusResourceTests
         using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),
             Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
         var catalog=new LocalOculusCatalog(resources);Check.Equal(3,catalog.Prepare());
+        var abyss=catalog.Abyss!;
+        Check.True(abyss is {Dungeon.Id:100000213,Recruit.Area:3,Wait.Area:4,TimeLimit:900,Placements.Length:48});
+        Check.True(abyss.Placements.All(row=>row.Count==7&&row.Values.Distinct().Count()==7));
+        Check.True(abyss.Eligible([1,2,3,4],8)&&!abyss.Eligible([1,2,3],8)
+            &&!abyss.Eligible([1,2,3,3],8)&&!abyss.Eligible([1,2,3,4],7));
         var seals=new LocalAwakeningMaterialDropCatalog(resources,new LocalPvfItemTemplates(resources));
         seals.Prepare(catalog.Modes.Select(mode=>mode.Dungeon),catalog.Modes);
         Check.Equal(64,seals.Hash.Length);
         var items=new LocalPvfItemTemplates(resources);Check.Equal(1,items.Prepare([10312874]));
         var stone=items.Get(10312874)??throw new InvalidDataException("Actual Time Guide Stone template is absent");
-        foreach(uint amount in new uint[]{23,28})LocalDungeonDropRules.ValidateReward(new(0,stone){StackCount=amount});
-        foreach(uint amount in new uint[]{0,22,29})
-            Check.Throws<InvalidDataException>(()=>LocalDungeonDropRules.ValidateReward(new(0,stone){StackCount=amount}));
+        // A normal stack can exceed five. Check the Oculus-specific split and legacy quantity bounds here.
+        foreach(uint amount in new uint[]{1,5,23,28})
+        {
+            var reward=new LocalDungeonDropReward(0,stone){StackCount=amount};
+            LocalDungeonDropRules.ValidateReward(reward);Check.True(LocalOculusBossDropRules.IsReward(reward));
+        }
+        foreach(uint amount in new uint[]{0,6,22,29})
+            Check.True(!LocalOculusBossDropRules.IsReward(new(0,stone){StackCount=amount}));
         var clearMaps=new uint[]{100000194,400001071,100004079};
         var expectedStarts=new LocalOculusGridPosition[]{new(4,0),new(9,0),new(4,3),new(9,4)};
         for(int at=0;at<3;at++)
@@ -133,7 +143,7 @@ internal static class OculusResourceTests
             Check.Equal((ushort)30,mode.Dungeon.EntryFatigueCost);Check.Equal((ushort)0,mode.Dungeon.RoomFatigueCost);
             Check.Equal((ushort)8,mode.SourceDungeonEntryFatigue);Check.True(!mode.Dungeon.UsesOrdinaryRewards);
             Check.Equal(1200,mode.Rules.PlayTimeSeconds);Check.Equal(1,mode.Rules.DailyEntryLimit);
-            Check.Equal(2,mode.Rules.WeeklyEntryLimit);Check.Equal(1,mode.Rules.WeeklyBossRewardLimit);
+            Check.Equal(2,mode.Rules.WeeklyEntryLimit);Check.Equal(2,mode.Rules.WeeklyBossRewardLimit);
             Check.Equal((byte)(at==0?4:1),mode.Rules.MinimumMembers);Check.Equal(at==1?6:2,mode.SourceCoinLimit);
             Check.Equal(new LocalOculusAreaPosition(81,1,990,328),mode.Rules.RecruitingArea);
             Check.Equal(new LocalOculusAreaPosition(81,2,700,260),mode.Rules.WaitingArea);

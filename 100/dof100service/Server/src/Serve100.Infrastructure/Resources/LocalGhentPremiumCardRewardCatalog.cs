@@ -56,7 +56,7 @@ public sealed class LocalGhentPremiumCardRewardCatalog(PvfResourceProvider? reso
                 .Where(stage=>stage!=0).Distinct().Order())
                 if(PrepareChallengeDungeon(all,dungeon,stage) is {} source)challengeSources.Add((dungeon,stage),source);
         }
-        else foreach(uint dungeon in all.Select(definition=>definition.Id).Where(LocalDungeonSpecialRewardRules.Supported).Distinct().Order())
+        else foreach(uint dungeon in all.Select(definition=>definition.Id).Where(id=>LocalFarmingDungeonRules.OrdinaryIds.Contains(id)).Distinct().Order())
             if(PrepareDungeon(all,dungeon) is {} source)sources.Add(dungeon,source);
         var templates=sources.Values.SelectMany(source=>source.Templates.Values)
             .Concat(challengeSources.Values.SelectMany(source=>source.Templates.Values))
@@ -144,7 +144,7 @@ public sealed class LocalGhentPremiumCardRewardCatalog(PvfResourceProvider? reso
             // map or silently enable the event-gated ordinary premium branch.
             return Ordinary();
         }
-        if(run.Definition is not {} current||!LocalDungeonSpecialRewardRules.Supported(current.Id))return Ordinary();
+        if(run.Definition is not {} current||!LocalFarmingDungeonRules.OrdinaryIds.Contains(current.Id))return Ordinary();
         string policy=PolicyFor(current.Id);
         var source=_snapshots.GetValueOrDefault(current.Id)??throw new InvalidOperationException("Dungeon premium cards must be prepared before listening");
         if(run.RunId==Guid.Empty||run.Phase!=LocalDungeonPhase.Ready||!run.DungeonCleared||weightedKills==0

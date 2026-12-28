@@ -95,10 +95,21 @@ public sealed class LocalSkillMaterialConsumeExecutor(ILocalAssetsStore store,IL
                 throw new InvalidDataException("Skill materials are unavailable during recovery or settlement");
             string scene=$"skill:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{run!.RunId:N}:{room.X}:{room.Y}:{room.MapId}:{run.DeathCycle}:{run.Definition!.ResourceHash}";
             string frozen=JsonSerializer.Serialize(request);
-            var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
-            if(context.Snapshot.Get<LocalCommerceReplay>() is {} replay&&replay.Scene==scene&&replay.Request==frozen
-                &&replay.Revision==before.Revision&&replay.AccountRevision==before.AccountRevision)
+            var replay=context.Snapshot.Get<LocalCommerceReplay>();
+            if(replay is not null&&(replay.Scene!=scene||replay.Request!=frozen))replay=null;
+            // Prepare revalidates the owner, account and complete inventory in its write transaction.
+            // Replays and absent stacks can finish without a write, so read the durable state first.
+            var cost=request.Rows[0];
+            var before=published;
+            if(replay is not null||before is null||!before.Current(account)||before.AccountRevision!=account.AssetRevision
+                ||!before.Items.Any(item=>item.Location==0&&item.Slot==cost.Slot&&item.Template.TemplateId==cost.Template&&item.Count>=cost.Count))
+                before=await store.ReadAssetsAsync(account,token);
+            token.ThrowIfCancellationRequested();
+            if(replay is not null&&replay.Revision==before.Revision&&replay.AccountRevision==before.AccountRevision)
+            {
+                LocalAssetsRules.Validate(before,account);
                 return new("LocalCommerce",replay.Result with {Result=LocalCommerceStatus.Replayed,Account=account,Assets=before,Apply=true,Replay=replay});
+            }
             var plan=LocalSkillMaterialConsumeRules.Plan(account,before,request,run,templates);
             var write=await store.PrepareSkillMaterialConsumeAsync(account,before,plan,templates,token);
             try

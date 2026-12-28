@@ -174,7 +174,8 @@ internal static partial class DungeonCombatTests
             if(offset==45)BinaryPrimitives.WriteUInt16LittleEndian(invalid.AsSpan(offset),0x0111);
             else if(offset==49)BinaryPrimitives.WriteUInt64LittleEndian(invalid.AsSpan(offset),0);
             else BinaryPrimitives.WriteUInt16LittleEndian(invalid.AsSpan(offset),0);
-            Check.Equal((ushort)0,LocalDungeonCombatRules.ReportedCompanion(run,Report(invalid)));
+            // 0x0111 also credits native character companions that explicitly allow it.
+            Check.Equal((ushort)(offset==45&&companion.CreditsPlayerKills?405:0),LocalDungeonCombatRules.ReportedCompanion(run,Report(invalid)));
         }
         byte[] empty=new byte[74];BinaryPrimitives.WriteUInt32LittleEndian(empty,406);BinaryPrimitives.WriteUInt16LittleEndian(empty.AsSpan(4),ushort.MaxValue);
         Check.Equal((ushort)0,LocalDungeonCombatRules.ReportedCompanion(run,Report(empty)));
@@ -185,6 +186,18 @@ internal static partial class DungeonCombatTests
         Check.True(LocalDungeonCombatRules.RoomCleared(clearedOrigin,origin));Check.True(!clearedOrigin.DeadActors.Contains(405));
         Check.Throws<InvalidDataException>(()=>LocalDungeonNavigation.Destination(clearedOrigin,1,0));
         Check.Equal(current,LocalDungeonNavigation.Destination(clearedOrigin with {ClearedRooms=clearedOrigin.ClearedRooms.Add((0,0))},1,0));
+    }
+    private sealed class DeathReplayStore(ILocalAssetsStore store):ILocalAssetsStore
+    {
+        public int Reads {get;private set;}
+        public Task<LocalAssetsSnapshot> ReadAssetsAsync(LocalAccountSnapshot expected,CancellationToken token)
+        {
+            Reads++;
+            return store.ReadAssetsAsync(expected,token);
+        }
+        public ValueTask<IPreparedLocalAssetsWrite> PrepareAssetsAsync(LocalAccountSnapshot expected,
+            LocalAssetsSnapshot before,LocalAssetsSnapshot next,CancellationToken token)
+            =>throw new InvalidOperationException("A duplicate death must never write assets");
     }
     private static async Task DeathTransaction(int experienceMultiplier,bool companion=false,bool boss=true,LocalDungeonCompanion? companionTemplate=null,bool rewardRestricted=false,bool hostileApc=false,bool enemyAic=false,bool passiveCollision=false)
     {
@@ -224,8 +237,14 @@ internal static partial class DungeonCombatTests
             {Rooms=companion?[origin,room,destination]:passiveCollision?[room,destination]:[room],ResourceHash=new('A',64),QuestConnections=ImmutableHashSet.Create((ushort)3145),
                 DisableExperience=rewardRestricted,DisableDrops=rewardRestricted,DisableClearReward=rewardRestricted,UsesOrdinaryRewards=!rewardRestricted};
         var initialDead=companion?ImmutableHashSet.Create((ushort)402,(ushort)403,(ushort)404):ImmutableHashSet<ushort>.Empty;
-        ushort actorFirst=passiveCollision?new LocalDungeonActorSpace(account.OwnerGuid,770).Reserve(account.OwnerGuid,definition).First:(ushort)402;
-        if(passiveCollision)Check.Equal((ushort)771,actorFirst);
+        ushort actorFirst=402;
+        if(passiveCollision)
+        {
+            var space=new LocalDungeonActorSpace(account.OwnerGuid,770);
+            Check.Equal((ushort)402,space.Reserve(account.OwnerGuid,definition).First);
+            actorFirst=space.Reserve(account.OwnerGuid,definition,dynamicCount:3).First;
+            Check.Equal((ushort)771,actorFirst);
+        }
         var run=new LocalDungeonState(account.OwnerGuid,account.Epoch,account.Selected!.Id,LocalDungeonPhase.Ready,2,[3U],definition)
         {RunId=Guid.NewGuid(),ActorFirst=actorFirst,RewardLevel=1,StartedAtTimestamp=Stopwatch.GetTimestamp(),Room=room,DeadActors=initialDead,
             ClearedRooms=companion?ImmutableHashSet.Create(((byte)0,(byte)0)):ImmutableHashSet<(byte,byte)>.Empty,
@@ -243,7 +262,11 @@ internal static partial class DungeonCombatTests
             run=run with {InCinematicLayer=true};
             var cinematicDeath=await combat.ExecuteAsync(command,Context(),default);
             Check.True(cinematicDeath.Prepared is null);
-            Check.Equal(LocalDungeonCombatStatus.Rejected,((LocalDungeonCombatOutcome)cinematicDeath.Outcome!).Result);
+            // Scripted removals are acknowledged without awarding a kill or advancing the room.
+            var cinematic=(LocalDungeonCombatOutcome)cinematicDeath.Outcome!;
+            Check.Equal(LocalDungeonCombatStatus.Accepted,cinematic.Result);
+            Check.True(cinematic.StateChanges.IsEmpty&&cinematic.ExperienceAward==0&&cinematic.Drops.IsDefaultOrEmpty);
+            Check.Equal(run,cinematic.Run);
             Check.Equal(0,(await store.ReadAssetsAsync(account,default)).Receipts.Count);
             run=run with {InCinematicLayer=false};
         }
@@ -252,7 +275,7 @@ internal static partial class DungeonCombatTests
         var disabled=new LocalDungeonCombatExecutor(store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),new Experience(),new FoundationExecutor());
         Check.Equal(LocalDungeonCombatStatus.Rejected,((LocalDungeonCombatOutcome)(await disabled.ExecuteAsync(command,Context(),default)).Outcome!).Result);
         using(var db=new SqliteConnection(new SqliteConnectionStringBuilder {DataSource=file,Pooling=false}.ToString()))
-        {db.Open();using var sql=db.CreateCommand();sql.CommandText="CREATE TRIGGER synthetic_death_failure BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic death failure'); END;";sql.ExecuteNonQuery();}
+        {db.Open();using var sql=db.CreateCommand();sql.CommandText="CREATE TRIGGER synthetic_death_failure BEFORE INSERT ON local_receipt_entries BEGIN SELECT RAISE(ABORT,'synthetic death failure'); END;";sql.ExecuteNonQuery();}
         var failed=await combat.ExecuteAsync(command,Context(),default);Check.True(failed.Prepared is null);Check.Equal(LocalDungeonCombatStatus.Rejected,((LocalDungeonCombatOutcome)failed.Outcome!).Result);
         var unchanged=await store.ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,default);
         Check.Equal(0UL,unchanged.Selected!.Gameplay.Progression.Experience);Check.Equal(100U,unchanged.Selected.Gameplay.Progression.Hp);
@@ -330,7 +353,10 @@ internal static partial class DungeonCombatTests
         }
         long revision=account.Selected.Revision;
         int rolls=drops?.Calls??0;
+        var repeated=new DeathReplayStore(store);
+        combat=new LocalDungeonCombatExecutor(repeated,quests,new LocalGameplayRulesTests.ProgressionCatalog(),new Experience(experienceMultiplier),new FoundationExecutor(),true,drops);
         var replay=await combat.ExecuteAsync(command,Context(),default);Check.True(replay.Prepared is null);Check.Equal(LocalDungeonCombatStatus.Replay,((LocalDungeonCombatOutcome)replay.Outcome!).Result);
+        Check.Equal(1,repeated.Reads);
         Check.Equal(0U,((LocalDungeonCombatOutcome)replay.Outcome!).ExperienceAward);Check.Equal(revision,((LocalDungeonCombatOutcome)replay.Outcome!).Account.Selected!.Revision);
         Check.Equal(companion?LocalDungeonCombatRules.CompanionVersion:LocalDungeonCombatRules.Version,((LocalDungeonCombatOutcome)replay.Outcome!).ProvenanceVersion);
         Check.Equal(rolls,drops?.Calls??0);
@@ -342,7 +368,22 @@ internal static partial class DungeonCombatTests
             Check.Equal((ulong)expectedAward,((LocalDungeonCombatOutcome)changedRate.Outcome!).Account.Selected!.Gameplay.Progression.Experience);
         }
         body[^1]^=1;var conflict=await combat.ExecuteAsync(command with {CompleteBody=body.ToImmutableArray()},Context(),default);
-        Check.Equal(LocalDungeonCombatStatus.Rejected,((LocalDungeonCombatOutcome)conflict.Outcome!).Result);
+        var rejection=(LocalDungeonCombatOutcome)conflict.Outcome!;
+        Check.Equal(LocalDungeonCombatStatus.Rejected,rejection.Result);
+        Check.True(conflict.Prepared is null&&rejection.StateChanges.IsEmpty);
+        Check.Equal(companion?2:1,repeated.Reads);
+        if(experienceMultiplier==10)
+        {
+            var current=assets;
+            assets=current with {Revision=current.Revision-1};
+            var stale=await combat.ExecuteAsync(command with {CompleteBody=body.ToImmutableArray()},Context(),default);
+            Check.Equal(LocalDungeonCombatStatus.Rejected,((LocalDungeonCombatOutcome)stale.Outcome!).Result);
+            Check.Equal(2,repeated.Reads);
+            assets=current with {Receipts=current.Receipts.SetItem(key,current.Receipts[key] with {Input="{"})};
+            var malformed=await combat.ExecuteAsync(command,Context(),default);
+            Check.Equal("Committed death source is malformed",((LocalDungeonCombatOutcome)malformed.Outcome!).Reason!);
+            assets=current;
+        }
         Check.Equal(rolls,drops?.Calls??0);
         var reopened=new SqliteStateStore(file);await reopened.InitializeLocalEntryAsync(default);
         var durable=await reopened.ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,default);var durableAssets=await reopened.ReadAssetsAsync(durable,default);

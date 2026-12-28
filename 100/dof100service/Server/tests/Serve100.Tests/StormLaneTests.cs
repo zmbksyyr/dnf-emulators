@@ -12,6 +12,8 @@ internal static class StormLaneTests
         96
         [basis level]
         135
+        [gold control basis level]
+        98
         [designate dungeon difficulty]
         4
         [difficulty]
@@ -120,15 +122,20 @@ internal static class StormLaneTests
             +string.Join('\n',new[]{(X:2,Y:0,N:2),(X:3,Y:0,N:3),(X:2,Y:1,N:4)}.Select(cell=>$"[TRIGGER]\n[LIMIT] 1 [IS GRID] {cell.X} {cell.Y} [/IS GRID] [DO BEHAVIOR] [ME] {cell.N}\n[/TRIGGER]"))
             +"\n[BEHAVIOR]\n[/BEHAVIOR]\n[BEHAVIOR]\n[/BEHAVIOR]\n"
             +string.Join('\n',new[]{(X:2,Y:0),(X:3,Y:0),(X:2,Y:1)}.Select(cell=>$"[BEHAVIOR]\n[SET MINIMAP ICON] {cell.X} {cell.Y} [IMAGE] `Interface2/minimap/dungeon/TerritoryCombat.img` 22 [SET MINIMAP ICON] 4 1 [NONE] [SET MINIMAP ICON] 4 0 [NONE] [SET MINIMAP ICON] 5 0 [NONE]\n[/BEHAVIOR]"));
-    internal static LocalDungeonCatalog Catalog()=>LocalDungeonCatalog.ParseStormLaneResources(World,Routes,id=>ReadDungeon(id),ReadMap,_=>true,_=>Cleanup,StormText);
+    internal static LocalDungeonCatalog Catalog(string? routes=null)=>LocalDungeonCatalog.ParseStormLaneResources(World,routes??Routes,id=>ReadDungeon(id),ReadMap,_=>true,_=>Cleanup,StormText);
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Storm Lane fixed difficulty route resources reject incomplete lists and changed ACT qualification",Resources);
         yield return("Storm Lane admission history fatigue cleanup movement clear and claims share durable rollback replay contracts",LocalDungeonSettlementTests.StormLaneTransactions);
         yield return("Storm Lane attributed dummy death commits zero rewards and preserves deferred cleanup rollback replay and movement",LocalDungeonSettlementTests.StormLaneAttributedCleanup);
+        yield return("Storm Lane assisted kill retains one iolite beside ordinary gold and replays the same ground objects",LocalDungeonSettlementTests.StormLaneAssistedOre);
         yield return("Storm Lane actual TCP deferred dummy cleanup permits C45 and native boss settlement",LocalDungeonSettlementTests.StormLaneTcp);
         yield return("Storm Lane hidden Prion arrival cleanup and fourth-room settlement preserve rollback replay and cold proof",LocalDungeonSettlementTests.StormLaneHiddenTransactions);
         yield return("Storm Lane hidden actual TCP Prion arrival clear result cards and return complete without tail maps",LocalDungeonSettlementTests.StormLaneHiddenTcp);
+        yield return("Storm Lane TCP C72 and C42 collect an unclaimed free card once on exit",LocalDungeonSettlementTests.StormLaneExitCardTcp);
+        yield return("Storm Lane gold limit retries the frozen card every five seconds until space opens",LocalDungeonSettlementTests.StormLaneFullWalletTimeout);
+        yield return("Storm Lane full bag TCP mails equipment once on C71 C42 C72 retry selection and town exits",LocalDungeonSettlementTests.StormLaneFullBagTcp);
+        yield return("Storm Lane blocked award TCP C42 and both C72 town options remain available after a rejected retry",LocalDungeonSettlementTests.StormLaneBlockedExitTcp);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
@@ -180,6 +187,7 @@ internal static class StormLaneTests
     private static Task Resources()
     {
         var catalog=Catalog();var definitions=catalog.PreparedDefinitions();Check.Equal(144,definitions.Length);
+        Check.Throws<InvalidDataException>(()=>Catalog(Routes.Replace("\n10\n","\n101\n",StringComparison.Ordinal)));
         foreach(var d in definitions.Where(d=>!LocalStormLaneRules.Hidden(d.Id)))
         {
             Check.Equal((byte)4,d.Difficulty);Check.Equal((ushort)8,d.EntryFatigueCost);Check.Equal((ushort)0,d.RoomFatigueCost);
@@ -218,6 +226,7 @@ internal static class StormLaneTests
             id=>provider.ReadDungeonMapText(maps.Entries[id],1048576),id=>monsters.Entries.ContainsKey(id),
             id=>{string path=maps.Entries[id];return provider.ReadText(path[..(path.LastIndexOf('/')+1)]+"Action/Dummy_Boss_Kill.act",1048576);},path=>provider.ReadText(path,1048576));
         Check.Equal(144,definitions.Length);Check.Equal(75,definitions.SelectMany(d=>d.Rooms).Select(room=>room.MapId).Distinct().Count());
+        Check.True(definitions.All(d=>d.StormHiddenRate==10));
         var observed=definitions.Single(d=>d.Id==100000113).Rooms.Single(room=>room.MapId==100000138);
         Check.Equal((byte)2,observed.X);Check.Equal(1,observed.Monsters.Length);
         Check.True(observed.Monsters[0] is {Code:61770,Dummy:true,Type:3});
@@ -226,29 +235,56 @@ internal static class StormLaneTests
         Check.Equal(12,definitions.Count(d=>d.Rooms.Any(room=>room.StormArrival is not null)));
         var stuck=definitions.Single(d=>d.Id==100000066).Rooms.Single(r=>r.MapId==100000118);
         Check.True(stuck.Monsters.Single() is {Code:70034,Dummy:true}&&stuck.StormCleanup!.Prerequisites.IsEmpty);
-        int ioliteRoutes=0;
+        Check.Equal(132,definitions.Count(d=>!LocalStormLaneRules.Hidden(d.Id)));
+        Check.Equal(12,definitions.Count(d=>LocalStormLaneRules.Hidden(d.Id)));
+        // The second room of each segment uses a representative monster. The
+        // hidden route reaches Prion instead of visiting the second segment.
+        var oreCodes=new Dictionary<uint,uint>
+        {
+            [100000092]=50001,[100000097]=56134,[100000102]=56139,[100000107]=69035,
+            [100000112]=109010180,[100000117]=56804,[100000122]=253,[100000127]=50072,
+            [100000132]=56113,[100000137]=109010271,[100000142]=109010270,[100000147]=61347,
+            [100000218]=109010261
+        };
         foreach(var d in definitions)
         {
             LocalMainlineDungeonCatalog.RequireReachable(d);Check.Equal(6,d.Rooms.Length);
+            Check.Equal((byte)98,d.StormGoldBasisLevel);Check.Equal((byte)135,d.BasisLevel);
             Check.True(d.Rooms.SelectMany(room=>room.Monsters).All(monster=>monster.Level is 134 or 135));
             Check.True(d.DifficultyDropItems[4].Order().SequenceEqual(new uint[]{10312874,10312876}));
-            var dummyRoom=d.Rooms.Single(r=>r.StormCleanup!=null);
-            Check.Equal(0U,LocalStormLaneRules.Material(d,dummyRoom,dummyRoom.Monsters[dummyRoom.StormCleanup!.Index],0));
-            var final=d.Rooms.Single(d.IsBossRoom);
-            var boss=final.Monsters.Single(m=>m.Type==3&&!m.Dummy);
-            Check.Equal(10312874U,LocalStormLaneRules.Material(d,final,boss,7999));
-            Check.Equal(0U,LocalStormLaneRules.Material(d,final,boss,8000));
-            bool iolite=false;
-            foreach(var scene in d.Rooms)
-            foreach(var mob in scene.Monsters.Where(m=>m.Type!=3))
+            bool hidden=LocalStormLaneRules.Hidden(d.Id);
+            int finalIndex=hidden?3:5;
+            Check.True(d.IsBossRoom(d.Rooms[finalIndex]));
+            if(hidden)Check.Equal(100000218U,d.Rooms[finalIndex].MapId);
+            int ores=0,stones=0;
+            for(int position=0;position<=finalIndex;position++)
             {
-                bool source=(scene.MapId,mob.Code) is (100000092,50001) or (100000097,56134);
-                Check.Equal(source?10312876U:0U,LocalStormLaneRules.Material(d,scene,mob,9999));
-                iolite|=source;
+                var scene=d.Rooms[position];
+                bool oreRoom=position==1||position==(hidden?3:4);
+                int oreIndex=oreRoom?Array.FindIndex(scene.Monsters.ToArray(),m=>m.Code==oreCodes[scene.MapId]):-1;
+                if(oreRoom)Check.True(oreIndex>=0,$"Missing ore monster in {d.Id}/{scene.MapId}");
+                for(int index=0;index<scene.Monsters.Length;index++)
+                {
+                    var mob=scene.Monsters[index];
+                    bool boss=position==finalIndex&&mob.Type==3&&!mob.Dummy;
+                    var sources=LocalStormLaneRules.MaterialSources(d,scene,index);
+                    Check.Equal((index==oreIndex?1:0)+(boss?1:0),sources.Length);
+                    if(index==oreIndex)
+                    {
+                        Check.Equal(10000,sources.Single(s=>s.Item==10312876).Chance);
+                        ores++;
+                    }
+                    if(boss)
+                    {
+                        Check.Equal(8000,sources.Single(s=>s.Item==10312874).Chance);
+                        Check.Equal(hidden?1:0,sources.Count(s=>s.Chance>8000));
+                        Check.Equal(hidden?2:1,sources.Count(s=>s.Chance>7999));
+                        stones++;
+                    }
+                }
             }
-            if(iolite)ioliteRoutes++;
+            Check.Equal(2,ores);Check.Equal(1,stones);
         }
-        Check.Equal(44,ioliteRoutes);
         // Only expand admission to the existing PVF level rows. The probability
         // reader and all roll formulae remain the existing shared implementation.
         // The shared native NPC-table preparation needs an existing NPC-table
@@ -264,12 +300,63 @@ internal static class StormLaneTests
             LocalDungeonDropRules.ValidateReward(new(0,material){StackCount=1,PvfDungeonReward=material.PvfGiftItem});
         }
         Check.True(drops.PreparedLevels.SequenceEqual(new byte[]{134,135}));
+        var route=definitions.Single(d=>d.Id==100000003);
+        foreach(var (map,code,item,chance) in new (uint,uint,uint,double)[]{
+            (100000092,50001,10312876,1),(100000097,56134,10312876,1),(100000099,61150,10312874,0.8)})
+        {
+            var source=route.Rooms.Single(r=>r.MapId==map);
+            var actor=source.Monsters.Single(m=>m.Code==code);
+            var preview=drops.Preview(route,source,actor);
+            Check.Equal(actor.Type==3?0.5445d:0.0825d,preview.GoldChance);
+            if(actor.Type==0)
+            {
+                Check.Equal(1456U,preview.GoldMinimum);Check.Equal(1742U,preview.GoldMaximum);
+            }
+            else
+            {
+                Check.Equal(1456U,preview.GoldMinimum);Check.Equal(11496U,preview.GoldMaximum);
+            }
+            var row=preview.Items.Single(r=>r.Source=="风暴航路专属材料");
+            Check.Equal(item,row.Item);Check.Equal(chance,row.Chance);Check.Equal(1U,row.Maximum);
+        }
+        foreach(var map in new uint[]{100000107,100000122})
+        {
+            var d=definitions.First(d=>d.Rooms.Any(r=>r.MapId==map));
+            var scene=d.Rooms.Single(r=>r.MapId==map);
+            var indices=Enumerable.Range(0,scene.Monsters.Length).Where(i=>scene.Monsters[i].Code==oreCodes[map]).ToArray();
+            Check.Equal(2,indices.Length);
+            foreach(int index in indices)
+            {
+                var preview=drops.Preview(d,scene,scene.Monsters[index],index);
+                Check.Equal(index==indices[0]?1:0,preview.Items.Count(r=>r.Source=="风暴航路专属材料"&&r.Item==10312876));
+            }
+        }
+        var prion=definitions.Single(d=>d.Id==100000139);
+        var last=prion.Rooms[3];
+        int prionIndex=last.StormArrival!.Boss;
+        var materials=drops.Preview(prion,last,last.Monsters[prionIndex],prionIndex).Items
+            .Where(r=>r.Source=="风暴航路专属材料").ToArray();
+        Check.Equal(2,materials.Length);
+        Check.Equal(1d,materials.Single(r=>r.Item==10312876).Chance);
+        Check.Equal(0.8d,materials.Single(r=>r.Item==10312874).Chance);
+        Check.True(materials.All(r=>r.Maximum==1));
         var paid=new LocalDungeonPaidCardRewardCatalog(provider,items);Check.True(paid.Prepare(definitions)>0);
         var cards=new LocalDungeonCardRewardCatalog(provider);cards.Prepare();
         var definition=definitions[0];var room=definition.Start;
         var run=new LocalDungeonState(Guid.NewGuid(),1,1,LocalDungeonPhase.Ready,182,[definition.Id],definition,77)
             {RunId=Guid.NewGuid(),Room=room,RewardLevel=100,DungeonCleared=true};
-        _=cards.Plan(run,40);_=paid.Plan(run,40);
+        var enemies=route.Rooms.SelectMany(r=>r.Monsters).Where(m=>!m.Dummy&&m.BlocksRoom).ToArray();
+        Check.Equal(39,enemies.Count(m=>m.Type==0));Check.Equal(1,enemies.Count(m=>m.Type==3));
+        uint weight=(uint)enemies.Sum(m=>m.Type==3?4:1);
+        Check.Equal(43U,weight);Check.Equal(16180U,paid.Price(route.BasisLevel));
+        var cleared=run with {Definition=route,Room=route.Rooms.Single(route.IsBossRoom),RunId=Guid.Parse("fa66fedb-60d8-4519-be82-06de4accd174")};
+        foreach(var (rank,amount) in new (byte,uint)[]{(0,11996U),(99,17274U)})
+        {
+            var expected=Enumerable.Range(91,19).Select(p=>amount*(uint)p/100).ToHashSet();
+            var amounts=Enumerable.Range(1,512).Select(seed=>cards.Plan(cleared with {Seed=(uint)seed},weight,rank).Gold).ToHashSet();
+            Check.True(expected.SetEquals(amounts));
+        }
+        _=paid.Plan(cleared,weight);
         foreach(byte level in new byte[]{134,135})
         {
             var match=definitions.SelectMany(d=>d.Rooms.Select(r=>(Dungeon:d,Room:r))).First(row=>row.Room.Monsters.Any(m=>m.Level==level&&!m.Dummy));

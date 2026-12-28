@@ -3,16 +3,17 @@ using System.Collections.Immutable;
 namespace Serve100.Game;
 
 public sealed record LocalBattlePassClaimCommand(LocalBattlePassClaim Request):SessionCommand;
-public sealed record LocalBattlePassSocialReadCommand:SessionCommand;
+public sealed record LocalBattlePassSocialReadCommand(byte Mode=2,byte Tier=0,bool Bootstrap=false):SessionCommand;
 public sealed record LocalBattlePassMissionRefreshCommand(bool CountLogin=false):SessionCommand;
 public sealed record LocalBattlePassMissionClaimCommand(LocalBattlePassMissionGroup Group,int MissionId):SessionCommand;
 public sealed record LocalBattlePassShopVisitCommand:SessionCommand;
 public sealed record LocalBattlePassOutcome(string Status,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,string? Reason=null):IModuleOutcome
 {
-    public ImmutableArray<IModuleState> StateChanges=>(Status is "Claimed" or "MissionsRefreshed" or "MissionClaimed" or "ShopVisited")&&Assets is not null?[Account,Assets]:[];
+    public LocalBattlePassSocial? Social {get;init;}
+    public ImmutableArray<IModuleState> StateChanges=>(Status is "SocialApplied" or "Claimed" or "MissionsRefreshed" or "MissionClaimed" or "ShopVisited")&&Assets is not null?[Account,Assets]:[];
 }
 public sealed class LocalBattlePassExecutor(ILocalAssetsStore store,LocalBattlePassDefinition? definition,ILocalItemTemplates templates,
-    ICommandExecutor inner,Func<DateTimeOffset>? clock=null):ICommandExecutor
+    ICommandExecutor inner,Func<DateTimeOffset>? clock=null,Func<LocalAccountSnapshot,long,int>? guildContribution=null):ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -21,22 +22,32 @@ public sealed class LocalBattlePassExecutor(ILocalAssetsStore store,LocalBattleP
         var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Reject(string status,string? reason=null)=>new("LocalBattlePass",new LocalBattlePassOutcome(status,account,assets,reason));
         if(!LocalEntryRules.Owns(account,context.SessionId))return Reject("LeaseLost");
-        bool refreshAllowed=command is LocalBattlePassMissionRefreshCommand&&LocalEntryRules.CanTownSync(account);
+        bool refreshAllowed=command is LocalBattlePassMissionRefreshCommand or LocalBattlePassSocialReadCommand {Mode:2,Bootstrap:true}&&LocalEntryRules.CanTownSync(account);
         if(definition is null||!refreshAllowed&&!LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))
             return Reject("Rejected","Battle Pass requires active resources and a ready town");
         try
         {
             assets=await store.ReadAssetsAsync(account,token);LocalAssetsRules.Validate(assets,account);
-            if(command is LocalBattlePassSocialReadCommand)
-            {
-                definition.Schedule.RequireActive((clock??(()=>DateTimeOffset.UtcNow))());
-                return Reject("SocialRead");
-            }
             var now=(clock??(()=>DateTimeOffset.UtcNow))();LocalAssetsSnapshot planned;string status;
+            LocalBattlePassSocial? social=null;
             IPreparedLocalAssetsWrite write;
-            if(command is LocalBattlePassMissionRefreshCommand refresh)
+            if(command is LocalBattlePassSocialReadCommand request)
             {
-                var plan=LocalBattlePassMissionRules.PlanRefresh(account,assets,definition,now,refresh.CountLogin);
+                definition.Schedule.RequireActive(now);
+                if(store is not ILocalBattlePassSocialStore friends)return Reject("SocialRead");
+                social=await friends.ReadBattlePassSocialAsync(account,definition.ResourceHash,LocalBattlePassMissionRules.DailyPeriod(now),token);
+                CommandEffect ReadOnly()=>new("LocalBattlePass",new LocalBattlePassOutcome("SocialRead",account,assets){Social=social});
+                var (after,experience)=social.Action(request.Mode,request.Tier);
+                if(experience==0)return ReadOnly();
+                var plan=new LocalBattlePassSocialPlan(social,request.Mode,request.Tier,definition,now);
+                planned=plan.Apply(assets);status="SocialApplied";
+                try{write=await friends.PrepareBattlePassSocialAsync(account,assets,plan,token);}
+                catch(InvalidDataException){return ReadOnly();}
+                social=after;
+            }
+            else if(command is LocalBattlePassMissionRefreshCommand refresh)
+            {
+                var plan=LocalBattlePassMissionRules.PlanRefresh(account,assets,definition,now,refresh.CountLogin,guildContribution:guildContribution);
                 if(LocalItemRules.SameAssets(assets,plan.Assets))return Reject("MissionsCurrent");
                 planned=plan.Assets;status="MissionsRefreshed";
                 write=await store.PrepareBattlePassMissionAsync(account,assets,plan,token);
@@ -64,7 +75,7 @@ public sealed class LocalBattlePassExecutor(ILocalAssetsStore store,LocalBattleP
             try
             {
                 LocalPreparedGameplayProof.Validate(write,account,assets,account.Selected!,planned);
-                var success=new CommandEffect("LocalBattlePass",new LocalBattlePassOutcome(status,write.ProposedAccount,write.ProposedAssets));
+                var success=new CommandEffect("LocalBattlePass",new LocalBattlePassOutcome(status,write.ProposedAccount,write.ProposedAssets){Social=social});
                 return new("LocalBattlePass",Prepared:new LocalDungeonPreparedEffect(write,success,Reject("PersistenceFailure","Commit rolled back")));
             }
             catch{write.Dispose();throw;}

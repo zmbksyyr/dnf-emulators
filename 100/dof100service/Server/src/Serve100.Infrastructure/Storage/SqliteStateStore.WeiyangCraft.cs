@@ -13,7 +13,7 @@ public sealed partial class SqliteStateStore
         if(_playersRoot is null)return ([],null);
         try
         {
-            using var db=await OpenAssetsDatabase(token);
+            using var db=await OpenLocal(token);
             using var tx=db.BeginTransaction(deferred:true);
             var current=await ReadLocalSnapshot(db,tx,token);
             FenceAssets(current,account);

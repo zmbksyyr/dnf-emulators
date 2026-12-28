@@ -855,7 +855,7 @@ internal static class LocalTownResourceTests
     {
         using var effective = EffectiveConfiguration.Load(Program.Root);
         using var provider = new PvfResourceProvider(effective.PvfPath, effective.ClientProfilePath);
-        var routes = new LocalTownRoutes(provider); Check.Equal(457, routes.Prepare());AssertConnection(routes,sharedRoom:true,expectedHendonGate:102);
+        var routes = new LocalTownRoutes(provider); Check.Equal(468, routes.Prepare());AssertConnection(routes,sharedRoom:true,expectedHendonGate:102);
         TownRouteCatalogTests.ValidateActualResources(routes).GetAwaiter().GetResult();
         AssertActualSeriaWarps(routes);
         var quests=new LocalQuestCatalog(provider);Check.Equal(2,quests.Prepare([3155,3156]));
@@ -881,7 +881,7 @@ internal static class LocalTownResourceTests
         var guest=ConnectionCharacter(100);var hall=LocalTownRules.GuildHall;
         Check.True(routes.AllowsPosition(guest,hall)&&routes.AllowsTransition(guest,hall,new(8,1,760,140,5))
             &&routes.AllowsTransition(guest,new(8,1,760,140,5),hall)&&routes.AllowsTransition(guest,new(8,1,800,350,5),new(38,0,433,311,5)));
-        Check.Equal(614, routes.ResourceProbes.Length);
+        Check.Equal(628, routes.ResourceProbes.Length);
         TownEpisodeTests.Actual(routes);
         Check.True(routes.AllowsTransition(Point(0, 104, 227), Point(2, 1085, 249), 1));
         Check.True(routes.AllowsTransition(Point(2, 1085, 249), Point(0, 104, 227), 1));

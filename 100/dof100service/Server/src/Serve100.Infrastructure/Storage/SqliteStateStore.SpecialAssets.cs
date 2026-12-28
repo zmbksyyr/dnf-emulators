@@ -12,7 +12,8 @@ public sealed partial class SqliteStateStore
     private static async Task<(HashSet<Guid> Identities,HashSet<uint> Serials)> ReadAccountAssetIdentities(
         SqliteConnection db,SqliteTransaction tx,LocalAccountSnapshot account,CancellationToken token)
     {
-        var identities=new HashSet<Guid>();var stored=new HashSet<Guid>();var serials=new HashSet<uint>();
+        var identities=new HashSet<Guid>();var serials=new HashSet<uint>();
+        List<Guid>? unbacked=null;
         using(var command=db.StoreCommand())
         {
             command.Transaction=tx;command.CommandText="""
@@ -22,8 +23,10 @@ public sealed partial class SqliteStateStore
                 """;
             BindAccount(command);
             using var reader=await command.ExecuteReaderAsync(token);
-            while(await reader.ReadAsync(token)){var id=Guid.ParseExact(reader.GetString(0),"N");Identity(id);stored.Add(id);}
+            while(await reader.ReadAsync(token))Identity(Guid.ParseExact(reader.GetString(0),"N"));
         }
+        // Only identities added after the table scan need a cross-account lookup.
+        unbacked=[];
         // Each table is unique by itself; the same UID in two tables may belong to two accounts.
         using(var command=db.StoreCommand())
         {
@@ -76,10 +79,13 @@ public sealed partial class SqliteStateStore
             .Where(r=>r.Source.InstanceId!=r.Target))
             Identity(import.Source.InstanceId);
         // Reserved, mailed and special identities have no row of their own; none may match a row of any account.
-        if((await StoredIdentities(db,tx,identities.Where(id=>!stored.Contains(id)).ToArray(),token)).Count!=0)throw Duplicate();
+        if(unbacked.Count!=0&&(await StoredIdentities(db,tx,unbacked,token)).Count!=0)throw Duplicate();
         return(identities,serials);
         void Identity(Guid id)
-        {if(id==Guid.Empty || !identities.Add(id))throw Duplicate();}
+        {
+            if(id==Guid.Empty || !identities.Add(id))throw Duplicate();
+            unbacked?.Add(id);
+        }
         static InvalidDataException Duplicate()=>new("Asset or detail identity is empty or duplicated across owners");
     }
     private static async Task<HashSet<Guid>> StoredIdentities(SqliteConnection db,SqliteTransaction tx,

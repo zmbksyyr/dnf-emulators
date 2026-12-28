@@ -141,6 +141,7 @@
       <form id="gh-form" class="guild-hall-form">
         <div class="drop-defaults">
           <label>公会经验 <span id="gh-exp-limit" class="hint"></span><input id="gh-exp" type="number" min="0" step="1" required></label>
+          <label title="每名角色每天首次签到时增加公会资金，至守护石当前等级上限。0 为关闭。">每人签到入账（0 关闭）<input id="gh-attendance-funds" type="number" min="0" max="3000000" step="1" value="0" required></label>
           <label>公会资金<input id="gh-funds" type="number" min="0" max="4294967295" step="1" required></label>
           <label>公会结晶体 <span id="gh-crystal-limit" class="hint"></span><input id="gh-crystal" type="number" min="0" step="1" required></label>
           <label>公会积分（非排名点数）<input id="gh-points" type="number" min="0" max="4294967295" step="1" required></label>

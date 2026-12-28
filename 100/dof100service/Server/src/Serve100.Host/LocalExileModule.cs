@@ -81,7 +81,7 @@ public static class LocalExileModule
         };
         if(state.Phase==LocalExilePhase.Recruiting)return LocalExilePackets.Snapshot(code,subtype,0,0,[]);
         var rows=state.Nodes.Select(n=>new LocalExileNodeView(n.Dungeon,n.Kind,n.Role,
-            n.Cleared?(byte)2:n.Dungeon==state.ActiveDungeon?(byte)1:(byte)0)).ToArray();
+            n.Cleared?(byte)2:n.Dungeon==state.ActiveDungeon||!state.Open(n)?(byte)1:(byte)0)).ToArray();
         return LocalExilePackets.Snapshot(code,subtype,state.RemainingSeconds(now),state.ClearMilliseconds,rows);
     }
 
@@ -97,6 +97,7 @@ public static class LocalExileModule
                     if(!InChannel(context))break;
                     LocalPartyCreateRequest create;
                     try{create=LocalPartyCreatePackets.Read(packet.Body);}catch(ProtocolException){break;}
+                    create=LocalSemiRaidParty.NormalizeCreate(context.ChannelId,create);
                     if(create.SemiRaidType!=7)break;
                     return await CreateAsync(packet,context,create,token);
                 }

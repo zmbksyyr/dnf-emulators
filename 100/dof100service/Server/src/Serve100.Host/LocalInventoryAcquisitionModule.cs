@@ -24,6 +24,12 @@ public static class LocalInventoryAcquisitionModule
             return await inner.HandleAsync(packet,context with {SendAsync=Send},token);
             async ValueTask Send(byte[] frame,CancellationToken cancellation)
             {
+                // PacketCodec writes class and little-endian opcode before the socket codec runs.
+                // Only N13 list 0 can be replaced. ACKs, combat notices, single-slot
+                // updates and other lists need no inventory comparison.
+                int header=WireRules.HeaderSize(TransportKind.Game,PacketDirection.ServerToClient);
+                if(frame is not [0,13,0,..] || frame.Length<=header || frame[header]!=0)
+                {await context.SendAsync(frame,cancellation);return;}
                 var after=context.Session.Snapshot.Get<LocalAssetsSnapshot>();
                 if(after is null || !HasAcquisition(before,after))
                 {await context.SendAsync(frame,cancellation);return;}
@@ -47,6 +53,7 @@ public static class LocalInventoryAcquisitionModule
     {
         if(before.Owner!=after.Owner || before.Epoch!=after.Epoch || before.CharacterId!=after.CharacterId
             || after.Revision<=before.Revision || before.BagExpansion!=after.BagExpansion)return false;
+        if(before.Items==after.Items && before.Weapons==after.Weapons)return false;
         var old=LocalItemRules.All(before);
         var totals=old.GroupBy(row=>row.Template.TemplateId).ToDictionary(g=>g.Key,g=>g.Sum(row=>(long)row.Count));
         var current=LocalItemRules.All(after);

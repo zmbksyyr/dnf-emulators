@@ -126,7 +126,7 @@ public sealed class LocalDungeonClearRewardSource
         var additional=ParseAdditionalNativeSections(text);
         var clearGold=ParseClearRewardGoldRates(OptionalSection(text,"clear reward gold"));
         var specialItems=ParseSpecialClearRewardItemGroups(OptionalSection(text,"special clear reward item"));
-        var cardSlots=ParseCardSlotRewardTables(OptionalSection(text,"cardslot specific reward table"));
+        var cardSlots=ReadCardSlotRewardTables(text);
         var goldCardBlank=ParseBlankCardItems(OptionalSection(text,"gold card blank item"),"gold card blank item");
         var pcroomCardBlank=ParseBlankCardItems(OptionalSection(text,"pcroom card blank item"),"pcroom card blank item");
         string identity=ResourcePath+"|"+sourceHash.ToUpperInvariant()+"\n"+text;
@@ -331,8 +331,9 @@ public sealed class LocalDungeonClearRewardSource
         return result.ToImmutable();
     }
 
-    private static ImmutableArray<CardSlotRewardTable> ParseCardSlotRewardTables(string body)
+    internal static ImmutableArray<CardSlotRewardTable> ReadCardSlotRewardTables(string text)
     {
+        string body=OptionalSection(text,"cardslot specific reward table");
         if(string.IsNullOrWhiteSpace(body))return [];
         var result=ImmutableArray.CreateBuilder<CardSlotRewardTable>();var names=new HashSet<string>(StringComparer.Ordinal);
         foreach(string table in LocalGameplayResourceText.Blocks(body,"table"))

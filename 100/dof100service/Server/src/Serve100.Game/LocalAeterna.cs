@@ -21,7 +21,7 @@ public sealed record LocalAeternaEncounter(byte Area,int Point,int Group,uint Du
         if(!run.DungeonCleared||run.Definition?.Aeterna!=this||run.ClearElapsedMilliseconds>Seconds*1000L)
             throw new InvalidDataException("Expedition victory is missing or late");
         var key=ClearPrefix+run.RunId.ToString("N");
-        return assets with {Receipts=assets.Receipts.Add(key,new(key,deathKey,Experience.ToString(CultureInfo.InvariantCulture)))};
+        return LocalReceiptAdditions.Append(assets,new(key,deathKey,Experience.ToString(CultureInfo.InvariantCulture)));
     }
     public static (byte Level,int Experience) Progress(LocalAssetsSnapshot assets,ImmutableArray<int> required)
     {

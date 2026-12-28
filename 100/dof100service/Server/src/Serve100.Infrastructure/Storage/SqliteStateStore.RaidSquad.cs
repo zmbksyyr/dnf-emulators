@@ -18,7 +18,7 @@ public sealed partial class SqliteStateStore : ILocalRaidSquadStore
     {
         try
         {
-            using var db=await OpenAssetsDatabase(token);
+            using var db=await OpenLocal(token);
             if(db is not NativeStorageSql.PlayersConnection)return [];
             using var tx=db.BeginTransaction(deferred:true);
             var current=await ReadLocalSnapshot(db,tx,token);
@@ -37,7 +37,7 @@ public sealed partial class SqliteStateStore : ILocalRaidSquadStore
     {
         try
         {
-            using var db=await OpenAssetsDatabase(token);
+            using var db=await OpenLocal(token);
             if(db is not NativeStorageSql.PlayersConnection)return null;
             using var tx=await db.BeginWriteAsync(token);
             var current=await ReadLocalSnapshot(db,tx,token);

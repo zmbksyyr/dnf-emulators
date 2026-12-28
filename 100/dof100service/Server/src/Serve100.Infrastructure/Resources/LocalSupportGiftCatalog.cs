@@ -13,6 +13,7 @@ public sealed partial class LocalPvfItemTemplates
     public ILocalItemTemplates SupportRewards {get;private set;}=new SupportItems([]);
     /// <summary>回归签到第 1..14 天的奖励模板；PVF 不符合预期时为空，签到功能关闭但欢迎礼包不受影响。</summary>
     public ImmutableArray<uint> AttendanceRewards {get;private set;}=[];
+    public ImmutableArray<uint> ReturnDungeonRewards {get;private set;}=[];
     public void PrepareSupportGifts(PvfResourceProvider provider,LocalCommerceCatalog commerce)
     {
         LocalSupportGiftCatalog.ValidateEvent(provider);
@@ -22,7 +23,17 @@ public sealed partial class LocalPvfItemTemplates
         try{attendance=LocalSupportGiftCatalog.LoadAttendance(provider,this);}
         catch(Exception ex) when(ex is InvalidDataException or FileNotFoundException or KeyNotFoundException){}
         AttendanceRewards=[..attendance.Select(item=>item.TemplateId)];
-        SupportRewards=new SupportItems([..templates,..attendance]);
+        var dungeon=ImmutableArray<LocalItemTemplate>.Empty;
+        try{dungeon=LocalSupportGiftCatalog.LoadAttendance(provider,this,dungeon:true);}
+        catch(Exception ex) when(ex is InvalidDataException or FileNotFoundException or KeyNotFoundException){}
+        ReturnDungeonRewards=[..dungeon.Select(item=>item.TemplateId)];
+        SupportRewards=new SupportItems([..templates,..attendance,..dungeon]);
+        if(!dungeon.IsEmpty)
+        {
+            PrepareGm(490023252);
+            if(GetGm(490023252) is {Kind:LocalItemKind.Stackable} welcome)
+                SupportRewards=new SupportItems([..templates,..attendance,..dungeon,welcome]);
+        }
     }
 }
 
@@ -47,9 +58,14 @@ public static class LocalSupportGiftCatalog
     private const string AttendancePath="event/chn_event/200114_newreturnsystem/chn_event_returnsystem.evt";
 
     /// <summary>[attendance reward] 每组 3 项：天数 道具 数量；本版是第 1..14 天各 1 个普通消耗品。</summary>
-    public static ImmutableArray<LocalItemTemplate> LoadAttendance(PvfResourceProvider resources,LocalPvfItemTemplates items)
+    public static ImmutableArray<LocalItemTemplate> LoadAttendance(PvfResourceProvider resources,LocalPvfItemTemplates items,bool dungeon=false)
     {
-        var values=GiftResourceScript.Integers(new GiftResourceScript(resources.ReadText(AttendancePath,1024*1024)).Section("attendance reward"));
+        var script=new GiftResourceScript(resources.ReadText(AttendancePath,1024*1024));
+        if(dungeon&&GiftResourceScript.Integers(script.Section("welcome reward")) is not [490023252,1])
+            throw new InvalidDataException("Unrecognized return event welcome gift");
+        if(dungeon&&GiftResourceScript.Integers(script.Section("dungeon play need count")) is not [LocalReturnAttendance.ClearsPerTier])
+            throw new InvalidDataException("Return dungeon reward threshold differs from the active schedule");
+        var values=GiftResourceScript.Integers(script.Section(dungeon?"dungeon play reward":"attendance reward"));
         if(values.Length!=LocalReturnAttendance.MaxDays*3)throw new InvalidDataException("Unsupported return attendance reward table");
         var result=ImmutableArray.CreateBuilder<LocalItemTemplate>(LocalReturnAttendance.MaxDays);
         for(int i=0;i<values.Length;i+=3)

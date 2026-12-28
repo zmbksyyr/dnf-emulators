@@ -10,6 +10,7 @@ public sealed record LocalGmInventoryEdit(string Action,long AccountRevision,Imm
     uint? QualitySeed=null,byte? AmplificationType=null,ushort? AmplificationValue=null,uint? Enchantment=null,
     byte? Binding=null,string? PetName=null,byte? Satiety=null)
 {
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public bool RaiseOnly {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public uint? SkinWeapon {get;init;}
     [JsonIgnore] public DateTimeOffset Created {get;init;}=DateTimeOffset.UtcNow;
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public byte? AvatarAbility {get;init;}
@@ -29,6 +30,7 @@ internal static class LocalGmInventory
         bool create=edit.Action is "add" or "replace";
         if(op.OperationId==Guid.Empty||op.Items.IsDefault||op.Items.Length>500||op.Options!=null||op.Upgrade!=0||op.Forge!=0
             ||edit.Action is not ("add" or "delete" or "move" or "copy" or "replace" or "update" or "unlock" or "unequip")
+            ||edit.RaiseOnly&&(edit.Action!="update"||edit.Upgrade==null&&edit.Forge==null&&edit.AmplificationValue==null)
             ||edit.ItemIds.IsDefault||edit.ItemIds.Length>15||create!=(!edit.ItemIds.IsEmpty)
             ||edit.Destination is not (0 or 2 or 12)||edit.Count==0
             ||(edit.Action=="add")!=op.Items.IsEmpty
@@ -230,6 +232,13 @@ internal static class LocalGmInventory
             if(edit.Count>1||edit.Upgrade>31||edit.Forge>8||edit.Forge>0&&t.Kind!=LocalItemKind.Weapon
                 ||edit.Durability>t.MaximumDurability||edit.QualitySeed is 0 or >=999999999)
                 throw new InvalidDataException("请检查强化、锻造、耐久度和品级种子范围。");
+            if(edit.RaiseOnly)
+            {
+                if(edit.Upgrade<=a.Reinforcement)edit=edit with {Upgrade=null};
+                if(edit.Forge<=a.Forge)edit=edit with {Forge=null};
+                if(edit.AmplificationValue<=a.AmplificationValue||edit.AmplificationValue==null)
+                    edit=edit with {AmplificationType=null,AmplificationValue=null};
+            }
             bool amplify=edit.AmplificationType!=null||edit.AmplificationValue!=null;
             byte type=edit.AmplificationType??a.AmplificationType;
             ushort value=edit.AmplificationValue??a.AmplificationValue;

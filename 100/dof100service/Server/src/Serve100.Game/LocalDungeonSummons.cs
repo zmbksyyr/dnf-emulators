@@ -21,7 +21,7 @@ public static class LocalDungeonSummonRules
     {
         var room=run.Room??run.Definition?.Start;
         if(!run.Current(account)||run.RunId==Guid.Empty||room is null||!run.InitializedRooms.Contains((room.X,room.Y))
-            ||definition.NativeApcSummon is not {} summon||!summon.Matches(definition.TemplateId)||request.TemplateId!=definition.TemplateId)
+            ||definition.NativeApcSummon is not {} summon||!summon.Supported||request.TemplateId!=definition.TemplateId)
             throw new InvalidDataException("Summon requires its confirmed loaded run and supported resource");
         var source=LocalItemRules.All(before).Single(i=>i.Location==0&&i.Slot==request.Slot);
         var authorization=new LocalDungeonSummonAuthorization(account.OwnerGuid,account.Epoch,account.Selected!.Id,run.RunId,
@@ -97,7 +97,7 @@ public static class LocalDungeonSummonRules
         if(source.Owner!=owner||source.Epoch!=epoch||source.Character!=character||source.RunId!=run||run==Guid.Empty
             ||source.SourceInstance==Guid.Empty||source.Request is null||source.Request.TemplateId!=source.Template
             ||source.Request.List!=0||source.Request.Reserved!=0||source.Request.NativeReference==0
-            ||source.Definition is null||!source.Definition.Matches(source.Template)||source.UsedAt<=0||source.ExpiresAt-source.UsedAt!=900000
+            ||source.Definition is null||!source.Definition.Supported||source.UsedAt<=0||source.ExpiresAt-source.UsedAt!=source.Definition.DurationMilliseconds
             ||source.ResourceHash is not {Length:64}||!source.ResourceHash.All(Uri.IsHexDigit)
             ||receipt.Key!=$"dungeon-summon:{run:N}:{receipt.Revision-1}"||JsonSerializer.Serialize(source)!=receipt.Input)
             throw new InvalidDataException("Summon authorization differs from its committed owner, source or duration");

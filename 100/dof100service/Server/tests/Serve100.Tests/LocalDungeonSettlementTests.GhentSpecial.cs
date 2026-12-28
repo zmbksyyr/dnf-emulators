@@ -266,9 +266,10 @@ internal static partial class LocalDungeonSettlementTests
         }
     }
 
-    private static async Task<LocalDungeonSpecialRewardCountOutcome> SpecialCount(Fixture f,SpecialCards catalog,SpecialClock clock)
+    private static async Task<LocalDungeonSpecialRewardCountOutcome> SpecialCount(Fixture f,SpecialCards catalog,SpecialClock clock,
+        LocalDungeonSpecialRewardCountExecutor? executor=null)
     {
-        var effect=await new LocalDungeonSpecialRewardCountExecutor(f.Store,catalog,new FoundationExecutor(),clock)
+        var effect=await (executor??new LocalDungeonSpecialRewardCountExecutor(f.Store,catalog,new FoundationExecutor(),clock))
             .ExecuteAsync(new LocalDungeonSpecialRewardCountCommand(),f.Context,default);
         Check.True(effect.Prepared is null);Check.True(effect.Outcome!.StateChanges.IsEmpty);
         return (LocalDungeonSpecialRewardCountOutcome)effect.Outcome;
@@ -278,14 +279,30 @@ internal static partial class LocalDungeonSettlementTests
     {
         var f=await Seed("ghent-special-count-readonly");var clock=new SpecialClock();var catalog=new SpecialCards();
         long revision=f.Assets.Revision;string before=JsonSerializer.Serialize(f.Assets);
+        Check.True(await f.Store.ReceiptsCurrentAsync(f.Account,f.Assets,default),"initial ledger must match the published snapshot");
         Sql(f.Path,"CREATE TRIGGER ghent_count_readonly BEFORE UPDATE ON local_entry_characters BEGIN SELECT RAISE(ABORT,'count projection wrote'); END");
+        var executor=new LocalDungeonSpecialRewardCountExecutor(f.Store,catalog,new FoundationExecutor(),clock);
+        var first=await SpecialCount(f,catalog,clock,executor);
+        var repeated=await SpecialCount(f,catalog,clock,executor);
+        Check.True(first.Rows==repeated.Rows);
+        clock.Now=clock.Now.AddDays(1);
+        var tomorrow=await SpecialCount(f,catalog,clock,executor);
+        Check.True(tomorrow.Day>first.Day&&tomorrow.Rows!=first.Rows);
         for(int attempt=0;attempt<2;attempt++)
         {
-            var count=await SpecialCount(f,catalog,clock);
+            var count=await SpecialCount(f,catalog,clock,executor);
             Check.Equal((byte)0,count.Used);Check.Equal((byte)6,count.Remaining);
         }
         var cold=await f.Store.ReadAssetsAsync(f.Account,default);
         Check.Equal(revision,cold.Revision);Check.Equal(before,JsonSerializer.Serialize(cold));
+        Sql(f.Path,"UPDATE local_receipt_heads SET stamp=randomblob(16)");
+        Check.True(!await f.Store.ReceiptsCurrentAsync(f.Account,f.Assets,default),"changed stamp must invalidate the old ledger");
+        var refreshed=await SpecialCount(f,catalog,clock,executor);
+        Check.True(tomorrow.Rows!=refreshed.Rows);
+        Check.Equal((byte)6,refreshed.Remaining);
+        // A read-only count never publishes a replacement inventory to the session.
+        f.Assets=await f.Store.ReadAssetsAsync(f.Account,default);
+        Check.True(await f.Store.ReceiptsCurrentAsync(f.Account,f.Assets,default),"reloaded ledger must match the new stamp");
         var unavailable=await SpecialCount(f,new SpecialCards {GhentDailyLimit=0},clock);
         Check.Equal((byte)0,unavailable.Limit);Check.Equal((byte)0,unavailable.Remaining);
         var context=f.Context with {SessionId=Guid.NewGuid()};bool rejected=false;
@@ -295,7 +312,7 @@ internal static partial class LocalDungeonSettlementTests
         Check.True(rejected);
         using(var takeover=await f.Store.PrepareLoginAsync(Guid.NewGuid(),default)){takeover.Commit();}
         rejected=false;
-        try{await SpecialCount(f,catalog,clock);}catch(LocalEntryLeaseException){rejected=true;}
+        try{await SpecialCount(f,catalog,clock,executor);}catch(LocalEntryLeaseException){rejected=true;}
         Check.True(rejected);
     }
 }

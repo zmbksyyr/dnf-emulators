@@ -57,6 +57,7 @@ public sealed partial class GmWebService
             (ushort?)Arg("durability",0,65535),Arg("qualitySeed",1,999999998),(byte?)Arg("amplificationType",0,4),
             (ushort?)Arg("amplificationValue",0,65535),Arg("enchantment"),(byte?)Arg("binding",0,1),Text(body,"petName"),
             (byte?)Arg("satiety",0,100));
+        if(Arg("raiseOnly",0,1)==1)edit=edit with {RaiseOnly=true};
         if(Arg("skinWeapon",1) is {} weapon)
         {
             if(action!="add"||ids.Length!=1||LocalWeaponSkinRules.RecipeFor(ids[0])==0

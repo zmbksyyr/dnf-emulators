@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Buffers.Text;
 using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -13,12 +14,12 @@ internal sealed class StoredReceiptConverter : JsonConverter<LocalRewardReceipt>
     internal static readonly JsonSerializerOptions Options=new(){Converters={new StoredReceiptConverter()}};
     private const int Limit=2*1024*1024;
     private static ReadOnlySpan<byte> Header=>"SR01"u8;
+    private static bool CanPack(int length)=>length is >=256 and <=Limit;
+    private static int EncodedLength(int length)=>Base64.GetMaxEncodedToUtf8Length(length)+2; // JSON quotes
     private static bool RunHistory(string key)=>key.StartsWith("dungeon-",StringComparison.Ordinal)
         ||key.StartsWith("pet-",StringComparison.Ordinal)||key.StartsWith("ozma-",StringComparison.Ordinal)
         ||key.StartsWith("oculus-",StringComparison.Ordinal)||key.StartsWith("tournament-",StringComparison.Ordinal)
         ||key.StartsWith("abaddon-",StringComparison.Ordinal)||key.StartsWith("ruby-",StringComparison.Ordinal);
-
-    internal static bool Uncompressed(LocalRewardReceipt row)=>row.Packed is null&&row.RetainedBytes>=1024&&RunHistory(row.Key);
 
     public override LocalRewardReceipt Read(ref Utf8JsonReader reader,Type type,JsonSerializerOptions options)
     {
@@ -29,6 +30,7 @@ internal sealed class StoredReceiptConverter : JsonConverter<LocalRewardReceipt>
             throw new JsonException("Invalid stored receipt header");
         // Every stored value is decoded once here, so damage is still reported on read, not on a later use.
         var receipt=JsonSerializer.Deserialize<LocalRewardReceipt>(Decode(bytes))??throw new JsonException("Empty stored receipt");
+        if(receipt.Input is null||receipt.Result is null||receipt.Grants.IsDefault)throw new JsonException("Incomplete stored receipt");
         receipt.Pack(bytes,Unpack);return receipt;
     }
 
@@ -50,54 +52,48 @@ internal sealed class StoredReceiptConverter : JsonConverter<LocalRewardReceipt>
     {
         if(!RunHistory(value.Key)){JsonSerializer.Serialize(writer,value);return;}
         if(value.Packed is {} saved){writer.WriteBase64StringValue(saved);return;}
+        var raw=JsonSerializer.SerializeToUtf8Bytes(value);
+        if(Pack(raw,false) is not {} packed){writer.WriteRawValue(raw,skipInputValidation:true);return;}
+        writer.WriteBase64StringValue(packed);
         // The caller's own instance gives up its expanded text; its content does not change.
-        if(WriteObject(writer,JsonSerializer.SerializeToUtf8Bytes(value),false) is {} packed)value.Pack(packed,Unpack);
+        value.Pack(packed,Unpack);
     }
 
-    // Repack individual legacy values directly, including unknown fields.
-    // Keep existing compressed records opaque on subsequent shutdowns.
-    internal static byte[] Compact(string text,CancellationToken token)
+    // Preserve unknown fields. Compress the original UTF-8, never a re-serialization
+    // of the subset of properties understood by this server.
+    internal static byte[] EncodeLegacy(string key,ReadOnlySpan<byte> raw)
     {
-        using var document=JsonDocument.Parse(text);
-        using var output=new MemoryStream();
-        using(var writer=new Utf8JsonWriter(output))
-        {
-            writer.WriteStartObject();
-            foreach(var property in document.RootElement.EnumerateObject())
-            {
-                token.ThrowIfCancellationRequested();
-                var value=property.Value;
-                if(value.ValueKind==JsonValueKind.Object&&RunHistory(property.Name)
-                    &&value.TryGetProperty("Key",out var key)&&key.ValueKind==JsonValueKind.String&&key.ValueEquals(property.Name))
-                {
-                    writer.WritePropertyName(property.Name);
-                    WriteObject(writer,System.Text.Encoding.UTF8.GetBytes(value.GetRawText()),true);
-                }
-                else property.WriteTo(writer);
-            }
-            writer.WriteEndObject();
-        }
-        return output.ToArray();
+        _=ReadEntry(key,raw);
+        if(raw[0]==(byte)'{'&&RunHistory(key)&&Pack(raw,true) is {} packed)
+            return JsonSerializer.SerializeToUtf8Bytes(packed);
+        return raw.ToArray();
     }
 
-    private static byte[]? WriteObject(Utf8JsonWriter writer,byte[] raw,bool verify)
+    internal static LocalRewardReceipt ReadEntry(string key,ReadOnlySpan<byte> raw)
     {
-        if(raw.Length is >=256 and <=Limit)
+        var value=JsonSerializer.Deserialize<LocalRewardReceipt>(raw,Options);
+        if(value is null||value.Key!=key||value.Packed is null&&(value.Input is null||value.Result is null||value.Grants.IsDefault))
+            throw new InvalidDataException("Stored reward receipt differs from its business key or lacks a payload");
+        return value;
+    }
+
+    private static byte[]? Pack(ReadOnlySpan<byte> raw,bool verify)
+    {
+        if(CanPack(raw.Length))
         {
-            // Bound the attempted write so the base64 result always saves space.
+            // Count the JSON quotes and base64 rounding before accepting a compressed value.
             byte[] buffer=new byte[raw.Length*3/4];
-            if(BrotliEncoder.TryCompress(raw,buffer.AsSpan(8),out int written,quality:2,window:18))
+            if(BrotliEncoder.TryCompress(raw,buffer.AsSpan(8),out int written,quality:2,window:18)
+                &&EncodedLength(written+8)<raw.Length)
             {
                 Header.CopyTo(buffer);
                 BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(4),raw.Length);
-                if(verify&&!Decode(buffer[..(written+8)]).AsSpan().SequenceEqual(raw))
-                    throw new InvalidDataException("Stored receipt verification failed");
                 byte[] packed=buffer[..(written+8)];
-                writer.WriteBase64StringValue(packed);
+                if(verify&&!Decode(packed).AsSpan().SequenceEqual(raw))
+                    throw new InvalidDataException("Stored receipt verification failed");
                 return packed;
             }
         }
-        writer.WriteRawValue(raw,skipInputValidation:true);
         return null;
     }
 }

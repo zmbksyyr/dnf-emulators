@@ -18,7 +18,7 @@ internal sealed record LocalSaveExtras(string CreationId,byte Job,LocalSkillBuil
 /// <summary>离线转换。调用方提供两个独立快照，目标必须为可丢弃的成品存档副本。</summary>
 public static partial class NativeSaveExport
 {
-    private sealed record Account(string Key,long Cera,long Mileage,int Capacity,long Money);
+    private sealed record Account(string Key,long Cera,long Mileage,int Capacity,long Money,long EventCera);
     private sealed record Origin(long CharacterId,long AccountId,string CreationId);
     private sealed record Character(long Id,int Slot,string Name,byte Job,byte Level,long Gold,int Capacity,
         int Town,int Area,int X,int Y,int Direction,int? ReturnTown,int? ReturnArea,int? ReturnX,int? ReturnY,
@@ -73,9 +73,9 @@ public static partial class NativeSaveExport
         if(output.Value("PRAGMA foreign_keys") is not 1L)
             throw new InvalidDataException("成品存档副本须开启外键检查。");
         var accounts=input.Read("""
-            SELECT account,cera,mileage,cargo_capacity,cargo_gold FROM local_entry_accounts a
+            SELECT account,cera,mileage,cargo_capacity,cargo_gold,event_cera FROM local_entry_accounts a
             WHERE EXISTS(SELECT 1 FROM local_entry_characters c WHERE c.account=a.account)
-            """,r=>new Account(r.GetString(0),r.GetInt64(1),r.GetInt64(2),r.GetInt32(3),r.GetInt64(4)));
+            """,r=>new Account(r.GetString(0),r.GetInt64(1),r.GetInt64(2),r.GetInt32(3),r.GetInt64(4),r.GetInt64(5)));
         var owners=output.Read("SELECT id FROM account",r=>r.GetInt64(0));
         if(accounts.Count!=1||owners.Count!=1)
             throw new InvalidDataException("需要恰好一个有角色的本服账号和一个成品账号，不能自动合并或选择多账号。");
@@ -325,12 +325,16 @@ public static partial class NativeSaveExport
             ||!JsonEqual(previous.SkillCommands,profile.SkillCommands);
         if(!growth&&!skillChange&&previous!=null&&previous.Progression==progress
             &&JsonEqual(previous.DuelSkills,profile.DuelSkills)&&JsonEqual(previous.QuestTicketCooldowns,profile.QuestTicketCooldowns))return;
-        string skills=skillChange?WriteSkills(db,id,profile,warnings,live,resetSkillPages):
-            (string?)db.Value("SELECT state_json FROM native_skills WHERE character_id=@p0",id)
-                ??throw new InvalidDataException("成品存档缺少技能状态。");
+        string? written=skillChange?WriteSkills(db,id,profile,warnings,live,resetSkillPages):null;
         // 成品服的额外加成不是可用余额。回读须同时核对成长、技能快照和加成原文。
-        var bonus=db.Value("SELECT payload FROM native_character_doc WHERE character_id=@p0 AND domain='skill_point_bonus'",id);
-        string creation=(string)db.Value("SELECT creation_id FROM character WHERE id=@p0",id)!;
+        // A kill normally changes XP alone. Read the three durable inputs together.
+        var (creation,skills,bonus)=db.Read("""
+            SELECT c.creation_id,s.state_json,d.payload FROM character c
+            LEFT JOIN native_skills s ON s.character_id=c.id
+            LEFT JOIN native_character_doc d ON d.character_id=c.id AND d.domain='skill_point_bonus'
+            WHERE c.id=@p0
+            """,row=>(row.GetString(0),written??(row.IsDBNull(1)
+                ?throw new InvalidDataException("成品存档缺少技能状态。"):row.GetString(1)),row.GetValue(2)),id).Single();
         var extras=new LocalSaveExtras(creation,hero.Job,profile.DuelSkills,profile.QuestTicketCooldowns,
             progress.Hp,progress.Mp,progress.LuckPoints,progress.LuckPlayMinutes);
         db.Execute("""
@@ -454,9 +458,9 @@ public static partial class NativeSaveExport
             ON CONFLICT(account_id) DO UPDATE SET cash=excluded.cash
             """,owner,account.Cera);
         db.Execute("""
-            INSERT INTO native_cash_points(account_id,points) VALUES(@p0,@p1)
-            ON CONFLICT(account_id) DO UPDATE SET points=excluded.points
-            """,owner,account.Mileage);
+            INSERT INTO native_cash_points(account_id,points,event_points) VALUES(@p0,@p1,@p2)
+            ON CONFLICT(account_id) DO UPDATE SET points=excluded.points,event_points=excluded.event_points
+            """,owner,account.Mileage,account.EventCera);
         if(account.Capacity>0)
         {
             int capacity=Math.Min(account.Capacity,240);
@@ -526,7 +530,7 @@ public static partial class NativeSaveExport
 
     private static Item ReadItem(SqliteDataReader r)
     {
-        var attributes=JsonSerializer.Deserialize<LocalItemAttributes>(r.GetString(3));
+        var attributes=SavedItemJson.Attributes(r.GetString(3));
         uint template,data;
         bool stackable=false;
         if(!r.IsDBNull(4))

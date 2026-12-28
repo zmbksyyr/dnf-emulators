@@ -16,7 +16,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
     private ImmutableDictionary<ushort,LocalQuestExperiencePolicy> _experience=ImmutableDictionary<ushort,LocalQuestExperiencePolicy>.Empty;
     private LocalQuestExperienceTable? _table;
     public ImmutableArray<ushort> StoryBookIds {get;private set;}=[];
-    public ImmutableArray<LocalQuestDefinition> All=>_quests.Values.OrderBy(q=>q.Id).ToImmutableArray();
+    public ImmutableArray<LocalQuestDefinition> All {get;private set;}=[];
     public ImmutableArray<uint> MaterialTemplateIds=>_quests.Values.Where(q=>q.UnsupportedReason is null)
         .SelectMany(q=>q.Materials).Select(m=>m.Template).Distinct().Order().ToImmutableArray();
     public ImmutableArray<uint> RewardTemplateIds=>_quests.Values.Where(q=>q.UnsupportedReason is null).SelectMany(q=>q.Rewards.Concat(q.RewardRows.Select(r=>r.Item)).Concat(q.SelectionRewardRows.Select(r=>r.Item))).Select(r=>r.Template).Concat(_quests.Values.Where(q=>q.UnsupportedReason is null).SelectMany(q=>q.DropRules).Select(r=>r.Template)).Concat(_quests.Values.Where(q=>q.Id==2674&&q.Kind==LocalQuestKind.DuelTraining&&q.UnsupportedReason is null).Select(_=>LocalQuestDuelTraining.Manual)).Concat(TicketQuests.Where(q=>q.UnsupportedReason is null).SelectMany(q=>q.TitleRewards.Concat(q.LegacyUpperAwakening?q.Rewards.Select(r=>r.Template):[]))).Distinct().Order().ToImmutableArray();
@@ -54,9 +54,10 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         // The full directory depends only on this provider's immutable resources.
         // Explicit subsets still read just their own rows and title rewards.
         var prepared=selected is null
-            ?resources.Cached("quest-catalog","dungeon-entry-v8",()=>new CachedRows(PrepareRows(index,null))).Value
+            ?resources.Cached("quest-catalog","town-quest-guides-v16",()=>new CachedRows(PrepareRows(index,null))).Value
             :PrepareRows(index,selected);
         _quests=prepared.Quests;_experience=prepared.Experience;PastQuests=prepared.Past;TicketQuests=prepared.Tickets;
+        All=_quests.Values.OrderBy(q=>q.Id).ToImmutableArray();
         PrepareEntryOffers();
         return _quests.Count;
     }
@@ -66,41 +67,26 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         var rows=ImmutableDictionary.CreateBuilder<ushort,LocalQuestDefinition>();var policies=ImmutableDictionary.CreateBuilder<ushort,LocalQuestExperiencePolicy>();
         var past=ImmutableArray.CreateBuilder<LocalPastQuestDefinition>();
         var tickets=ImmutableArray.CreateBuilder<LocalQuestTicketQuestDefinition>();
+        var townRoutes=new TownRouteCatalog(resources);
+        var childRanges=new LocalQuestChildRangeResources(resources,townRoutes);
         foreach(var entry in index.Entries)
         {
             if(entry.Key is <=0 or >=30000 || selected is not null&&!selected.Contains((ushort)entry.Key))continue;
             ushort id=(ushort)entry.Key;string text=resources.ReadText(entry.Value,1024*1024);
+            bool npcRange=false;
             try{tickets.Add(ParseTicket(id,text));}
             catch(InvalidDataException ex){tickets.Add(UnsupportedTicket(id,text,ex.Message));}
             try{if(ParsePast(id,text) is {} skippable)past.Add(skippable);}
             catch(InvalidDataException){/* Unknown skip qualification remains ineligible. */}
             try
             {
-                var quest=Parse(id,text);
-                if(LocalQuestChildRangeResources.IsKnown(id))quest=LocalQuestChildRangeResources.Prepare(resources,quest);
+                var quest=StoryBookIds.Contains(id)?ParseStoryBook(id,text):Parse(id,text);
+                npcRange=quest is {Kind:LocalQuestKind.ReachRange,Subtype:0};
+                if(npcRange)quest=quest.Grade=="sub"?childRanges.Prepare(quest):MainlineNpcRangeResources.Prepare(resources,townRoutes,quest);
                 if(quest.Kind==LocalQuestKind.UseItemAndMeetNpc)quest=LocalCommunicatorResources.Prepare(resources,quest);
                 if(quest.Kind==LocalQuestKind.Question)
                 {
                     var target=LocalQuestQuestionResources.Prepare(resources,quest);
-                    quest=quest with {NpcRangeTarget=target,Hash=Hash(quest.Hash+"\n"+target.ResourceHash)};
-                }
-                if(quest.Kind==LocalQuestKind.ReachRange && quest.Subtype==0 && quest.Id==3162)
-                {
-                    var towns=resources.ReadIndex("town",1024*1024);
-                    if(!towns.Entries.TryGetValue(40,out string? path))throw new InvalidDataException("Quest3162 town40 is missing from the town index");
-                    string townPath=LocalGameplayResourceText.Path(path,"town");
-                    string town=resources.ReadText(townPath,1024*1024);
-                    var target=TownNpcPlacements.FreezeQuest3162Target(town,resources.Probe(townPath).Sha256,mapPath=>
-                        (resources.ReadText(mapPath,1024*1024),resources.Probe(mapPath).Sha256));
-                    string hidden=resources.ReadText(TownNpcPlacements.HiddenNpcPath,1024*1024);
-                    string npc=resources.ReadText(TownNpcPlacements.Quest3162NpcPath,1024*1024);
-                    string hiddenHash=resources.Probe(TownNpcPlacements.HiddenNpcPath).Sha256,npcHash=resources.Probe(TownNpcPlacements.Quest3162NpcPath).Sha256;
-                    TownNpcPlacements.ValidateQuest3162Visibility(hidden,npc,npcHash);
-                    quest=quest with {NpcRangeTarget=target,Hash=Hash(quest.Hash+"\n"+target.ResourceHash+"\n"+hiddenHash+"\n"+npcHash)};
-                }
-                if(quest.Kind==LocalQuestKind.ReachRange && quest.Subtype==0 && quest.Id!=3162 && !LocalQuestChildRangeResources.IsKnown(quest.Id))
-                {
-                    var target=MainlineNpcRangeResources.Prepare(resources,quest);
                     quest=quest with {NpcRangeTarget=target,Hash=Hash(quest.Hash+"\n"+target.ResourceHash)};
                 }
                 if(quest.Kind==LocalQuestKind.Cinematic)
@@ -128,10 +114,26 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                 policies.Add(id,policy.Difficulty.Length==0&&LocalExpertJobRules.Route(id) is not null?policy with {NoExperience=true}:policy);
             }
             catch(InvalidDataException ex){rows.Add(id,Unsupported(id,text,ex.Message));}
-            catch(FileNotFoundException ex) when(id is 3162 or 3868 or 3869 or 12122||MainlineNpcRangeResources.IsKnown(id)||LocalQuestChildRangeResources.IsKnown(id)){rows.Add(id,Unsupported(id,text,ex.Message));}
+            catch(FileNotFoundException ex) when(id is 3868 or 3869 or 12122||npcRange){rows.Add(id,Unsupported(id,text,ex.Message));}
         }
+        PrepareBladeStory(index,selected,rows,policies);
         return new(rows.ToImmutable(),policies.ToImmutable(),past.OrderBy(q=>q.Id).ToImmutableArray(),
             PrepareTicketTitles(tickets.OrderBy(q=>q.Id).ToImmutableArray()));
+    }
+    private static LocalQuestDefinition ParseStoryBook(ushort id,string text)
+    {
+        string Tag(string name)=>LocalGameplayResourceText.Tag(LocalGameplayResourceText.Section(text,name));
+        ImmutableArray<int> Data(string name)=>LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,name));
+        bool meet=id is 3100 or 3101;
+        if(Tag("grade")!="side"||Tag("job")!="all"||Data("grow type") is not [-1]
+            ||Data("level") is not [>=1 and <=100,10000]||Data("sub type") is not [-1]
+            ||Tag("reward type")!="item"||Data("reward int data") is not [0,0]
+            ||(meet?Tag("type")!="meet npc"||Data("int data") is not [2]||Data("complete npc index") is not [2]
+                    :Tag("type")!="play only"||!Data("int data").IsEmpty||Data("complete npc index") is not [-1]))
+            throw new InvalidDataException("Story chapter has a different objective or reward");
+        return new(id,meet?LocalQuestKind.MeetNpc:LocalQuestKind.StoryBook,-1,Data("int data"),Hash(text),
+            (byte)Data("level")[0],100,-1,-1,-1,"side",0,[],[],[],[],[],[],[],[],null)
+            {Name=LocalGameplayResourceText.Blocks(text,"name").FirstOrDefault()?.Trim('`').Trim()??""};
     }
     public uint ExperienceReward(LocalQuestDefinition quest,byte level)
     {
@@ -173,31 +175,49 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         foreach(string name in new[]{"clear reward item","account collision quest","event quest","is account quest","expertjob level"})
             if(LocalGameplayResourceText.Section(text,name).Length>0)throw new InvalidDataException("Quest owner/reward is unsupported: "+name);
         // Native [account quest] is a presence flag and is commonly empty.
+        // 这三个任务不挂在 NPC 列表上，由剧情直接给出。
+        bool hiddenStory=id is 4740 or 12463 or 12829;
         if(LocalGameplayResourceText.Blocks(text,"account quest").Length>0 || Scalar("event",0)!=0 && !fateIntroduction && !fateDungeon
-            || Scalar("creature kind",-1)>=0 || Scalar("expert job type",-1)>=0 || Scalar("is event",0)!=0 || Scalar("is account",0)!=0 || Scalar("exposed by npc",1)==0&&!legacyUpper)
+            || Scalar("creature kind",-1)>=0 || Scalar("expert job type",-1)>=0 || Scalar("is event",0)!=0 || Scalar("is account",0)!=0 || Scalar("exposed by npc",1)==0&&!legacyUpper&&!hiddenStory)
             throw new InvalidDataException("Event/account/creature/profession/hidden quest eligibility is unsupported");
         // Native grade24 is mission, distinct from repeat4 and daily mission26.
         // Daily collection IDs use a character day cycle; event/account quests
         // and other recurring objective owners are not opened by this parser.
         string grade=Tag("grade");
-        bool dailyCollection=grade=="daily mission"&&LocalDailyQuestRules.IsKnown(id)&&Tag("type")=="seeking"
+        bool dailyCollection=grade=="daily mission"&&Tag("type") is ("seeking" or "hunt enemy" or "hunt monster")
             &&Data("main quest").IsEmpty&&Scalar("job change quest",0)==0&&Data("casecade clear").IsEmpty;
         // Episode is a narrative grade, not the event/account ownership flag.
         // Restore ordinary episode objectives without relaxing the guards above
         // or changing the resource identity held by already accepted quests.
         bool autoClear=grade=="automission"&&Tag("type")=="clear a dungeon"&&Tag("reward type")=="percent exp";
         bool districtHunt=grade=="auto daily mission"&&Tag("type")=="hunt monster";
-        bool autoDaily=grade=="daily mission"&&(id==6117&&Tag("type")=="hunt monster"||id==8926&&Tag("type")=="condition under clear");
+        bool autoDaily=grade=="daily mission"&&(id==6117&&Tag("type")=="hunt monster"||id==8926&&Tag("type")=="condition under clear"
+            ||id==8746&&Tag("type")=="raid phase clear");
         if(grade is not ("" or "normal" or "side" or "sub" or "epic" or "episode" or "mission" or "achievement" or "common unique" or "realization" or "system")
             &&!fateIntroduction&&!fateDungeon&&!dailyCollection&&!autoClear&&!districtHunt&&!autoDaily)
             throw new InvalidDataException("Repeated/daily or unknown quest grade is unsupported");
-        int subtype=Scalar("sub type",-1);var data=Data("int data");if(data.IsEmpty)throw new InvalidDataException("Quest objective data is empty");
+        int subtype=Scalar("sub type",-1);var data=Data("int data");
+        bool production=id is 10024 or 10026;
+        if(data.IsEmpty&&!production)throw new InvalidDataException("Quest objective data is empty");
+        bool towerClear=id is 2929 or 6400&&grade=="side"&&subtype==6&&Scalar("npc index",0)==72
+            &&Tag("type")=="clear a dungeon"&&data.Length%2==0&&data.Chunk(2).All(pair=>pair[1]==-1
+                &&(id==2929?pair[0] is >=5115 and <=5214:pair[0] is >=7601 and <=7620 or >=7651 and <=7660 or >=7701 and <=7703));
         string type=Tag("type");var kind=type switch {"meet npc"=>LocalQuestKind.MeetNpc,"clear map"=>LocalQuestKind.ClearMap,
+            "epic production" when production=>LocalQuestKind.EpicProduction,
+            "clear a dungeon" when towerClear=>LocalQuestKind.ClearCondition,
+            "custom quest" when id is >=8737 and <=8742=>LocalQuestKind.SirocoTrial,
+            "raid phase clear" when id==8743=>LocalQuestKind.RaidClear,
+            "raid phase clear" when (id,grade,subtype,data) is
+                (8744,"side",1,[0,6,1,-1,1,6,1,-1]) or (8746,"daily mission",3,[0,6,2,-1,1,6,2,-1])
+                or (16001,"side",0,[0,6,5,-1,1,6,5,-1]) or (12435,"side",4,[0,7,5,1,1,7,5,1])=>LocalQuestKind.RaidClear,
+            "custom multi condition" when id is 6401 or 6402 or 6403&&grade=="side"&&subtype==1&&data is [1,0,0,0]
+                &&Scalar("npc index",0)==72&&Data("pre required quest") is [var prior]&&prior==id-1=>LocalQuestKind.Dazzlement,
             "ui click" when id==12196&&grade=="episode"&&subtype==6&&data is [2]
                 &&Scalar("npc index",0)==100000198&&Scalar("complete npc index",0)==100000198
                 &&Data("level") is [96,10000]&&Data("pre required quest") is [12122]
                 &&Regex.IsMatch(LocalGameplayResourceText.Section(text,"go guide"),@"^\s*76\s+0\s+100000199\s+-1\s+")
                 =>LocalQuestKind.StormLaneNavigation,
+            "pvp quest" when id is 4742 or 4744=>LocalQuestKind.DuelRank,
             "hunt enemy"=>LocalQuestKind.HuntEnemy,"hunt monster"=>LocalQuestKind.HuntMonster,"seeking"=>LocalQuestKind.Seeking,
             "seek n meet npc"=>LocalQuestKind.SeekAndMeetNpc,"quest clear"=>LocalQuestKind.QuestClear,"reach the range"=>LocalQuestKind.ReachRange,
             "condition under clear"=>LocalQuestKind.ClearCondition,"look cinematic"=>LocalQuestKind.Cinematic,"question"=>LocalQuestKind.Question,"custom quest" or "self disjoint item" when LocalExpertJobRules.Route(id)?.Final==id=>LocalQuestKind.ExpertPractice,"use item n meet npc"=>LocalQuestKind.UseItemAndMeetNpc,"custom multi condition" when LocalQuestDuelTraining.IsKnown(id)=>LocalQuestKind.DuelTraining,"clear a dungeon" when fateDungeon=>LocalQuestKind.FateDungeon,
@@ -210,40 +230,13 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         switch(kind)
         {
             case LocalQuestKind.DuelTraining:
-                if(grade!="side"||subtype!=-1||!data.SequenceEqual(id==2673?new[]{1,0,0,2}:new[]{1,1,1,id==2672?0:1})
-                    ||Scalar("npc index",0)!=323||Scalar("complete npc index",0)!=-1
-                    ||!Data("pre required quest").SequenceEqual(new[]{id-1})||!Data("level").SequenceEqual(new[]{50,10000}))
-                    throw new InvalidDataException("Training quest differs from the supported native chain");
+            case LocalQuestKind.DuelRank:
                 break;
             case LocalQuestKind.UseItemAndMeetNpc:LocalCommunicatorResources.Parse(id,grade,subtype,data,text);break;
             case LocalQuestKind.Question:questionChoices=LocalQuestQuestionResources.Parse(id,grade,subtype,data,text);break;
             case LocalQuestKind.MeetNpc:
-                // This native scroll hand-in uses subtype1, but retains the same
-                // explicit NPC callback and permanent reward/skill-effect owner.
-                bool scroll=id==12313&&subtype==1&&grade=="achievement"&&Scalar("job change quest",0)==4
-                    &&data.SequenceEqual(new[]{100000263})&&Scalar("npc index",0)==100000263
-                    &&Data("pre required quest").SequenceEqual(new[]{12301})
-                    &&Data("casecade clear").SequenceEqual(new[]{6413})
-                    &&Data("level").SequenceEqual(new[]{100,10000})
-                    &&Tag("reward type")=="item"&&Data("reward int data").SequenceEqual(new[]{10313702,1});
-                bool oculusIntroduction=id==6225&&subtype==1&&grade=="episode"
-                    &&data.SequenceEqual(new[]{100000320})&&Scalar("npc index",0)==100000327
-                    &&Scalar("complete npc index",0)==100000320&&Data("pre required quest").SequenceEqual(new[]{12167})
-                    &&Data("level").SequenceEqual(new[]{100,10000})&&Tag("reward type")=="item"
-                    &&Data("reward int data").SequenceEqual(new[]{0,0});
-                // [代号 : 希望] 追击佧修派：替代 NPC 只改变剧情中的人物，交付目标仍为 611。
-                bool hopeIntroduction=id==6170&&subtype==1&&grade=="side"
-                    &&data.SequenceEqual(new[]{611})&&Scalar("npc index",0)==607&&Scalar("complete npc index",0)==611
-                    &&Data("pre required quest").SequenceEqual(new[]{6045})&&Data("level").SequenceEqual(new[]{95,10000})
-                    &&Tag("reward type")=="item"&&Data("reward int data").SequenceEqual(new[]{0,0});
-                // 奔赴前线：从 28 接取，交给假面骑士；与普通超时空之战任务无关。
-                bool fiendWarIntroduction=id==8672&&subtype==1&&grade=="side"&&data is [618]
-                    &&Scalar("npc index",0)==28&&Scalar("complete npc index",0)==618
-                    &&Data("pre required quest").IsEmpty&&Data("level") is [95,10000]
-                    &&Tag("reward type")=="item"&&Data("reward int data") is [0,0];
-                bool dialogue=subtype==1&&grade is "episode" or "side"&&data is [>0]&&Scalar("complete npc index",0)==data[0]
-                    &&Scalar("npc index",0)>0&&Scalar("job change quest",0)==0&&Tag("reward type")=="item";
-                if(subtype!=-1&&!scroll&&!oculusIntroduction&&!hopeIntroduction&&!fiendWarIntroduction&&!dialogue||data.Length!=1||data[0]<=0)throw new InvalidDataException("Invalid meet-NPC objective");
+                // 目标就是数据里的那一个 NPC；subtype 只区分对话方式。
+                if(subtype is not (-1 or 1)||data.Length!=1||data[0]<=0)throw new InvalidDataException("Invalid meet-NPC objective");
                 break;
             case LocalQuestKind.ClearMap:
                 // 朋友与敌人：第二项为首房同行的 APC，并非第二个通关目标。
@@ -253,6 +246,18 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                     throw new InvalidDataException("Invalid clear-map objective");
                 break;
             case LocalQuestKind.HuntEnemy: case LocalQuestKind.HuntMonster:
+                if(id is >=12443 and <=12445)
+                {
+                    // -2 是选图区域，-3 是领主。范围另按本区选图表限定。
+                    data=[-1,-1,-3,1];
+                }
+                // 冥灵之塔开场物件的交互已由 LocalValleyTowerExecutor 记录，限定到本图。
+                if(id==12476&&grade=="side"&&kind==LocalQuestKind.HuntEnemy&&subtype==0
+                    &&data is [-1,-1,(int)LocalGraveRunRules.QuestObject,3,1]&&Data("dungeon info") is [(int)LocalGraveRules.Dungeon,-1])
+                {
+                    data=data.SetItem(0,(int)LocalGraveRules.Dungeon);
+                    break;
+                }
                 if(districtHunt)
                 {
                     // -4 区域号 难度 目标 数量。目标行归一为普通猎杀，区域边界由 dungeon info 限定。
@@ -292,18 +297,19 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                 if(!(type=="custom quest"&&subtype==1&&data.SequenceEqual(new[]{1,0,1})
                     ||type=="self disjoint item"&&subtype==0&&data.SequenceEqual(new[]{-2,-1,-1})))throw new InvalidDataException("Invalid expert practice objective");
                 break;
-            case LocalQuestKind.QuestClear: if(subtype!=2||data.Length>511||data.Any(n=>n is <=0 or >=30000)||data.Distinct().Count()!=data.Length)throw new InvalidDataException("Invalid quest-clear children");children=data.Select(n=>(ushort)n).ToImmutableArray();break;
+            case LocalQuestKind.QuestClear: if(subtype!=2&&id!=8736||data.Length>511||data.Any(n=>n is <=0 or >=30000)||data.Distinct().Count()!=data.Length)throw new InvalidDataException("Invalid quest-clear children");children=data.Select(n=>(ushort)n).ToImmutableArray();break;
             case LocalQuestKind.ReachRange:
                 if(subtype==0)
                 {
-                    if(!(grade is "epic" or "episode" && (id==3162&&data.SequenceEqual(new[]{13,350,250}) || MainlineNpcRangeResources.Supports(id,data)))
-                        &&!LocalQuestChildRangeResources.Supports(id,grade,subtype,data,text))
+                    if(!(grade is "epic" or "episode" && Data("main quest").IsEmpty && data is [>0,>0,>0])
+                        &&!LocalQuestChildRangeResources.Supports(grade,subtype,data,text))
                         throw new InvalidDataException("NPC range target or visibility is not confirmed for this quest");
                 }
                 else if(subtype!=1||data.Length!=6||data[0]<=0||data.Skip(1).Any(n=>n<0)||data[4]==0||data[5]==0)
                     throw new InvalidDataException("Only saved town/area rectangular reach objectives are supported");
                 break;
             case LocalQuestKind.ClearCondition:
+                if(towerClear)break;
                 if(data.Length is <2 or >3||data[0]<=0||data[1]!=-1&&!(subtype==6&&data[1] is >=0 and <=4)
                     ||!(subtype==6&&(data.Length==2||data[2] is >0 and <=511)
                         ||subtype==11&&data.Length==3&&(data[2]==-1||data[2] is >0 and <=511)))
@@ -349,8 +355,12 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         if(dungeonInfo.Length%2!=0||dungeonInfo.Chunk(2).Any(row=>row[0]<=0||row[1] is < -1 or >4||!nativeDifficulty&&row[1]!=-1))
             throw new InvalidDataException("Quest dungeon info requires positive dungeon and native difficulty pairs");
         var destinationDungeons=dungeonInfo.Where((_,index)=>index%2==0).Distinct().ToImmutableArray();
+        if(id is >=12443 and <=12445&&kind==LocalQuestKind.HuntMonster)
+            destinationDungeons=LocalBladeStory.Region(id);
         if(districtHunt&&destinationDungeons.IsEmpty)throw new InvalidDataException("District quest has no dungeon list");
         var destinationRequirements=dungeonInfo.Chunk(2).Select(row=>new LocalQuestDungeonRequirement(row[0],row[1])).Distinct().ToImmutableArray();
+        if(id is >=12443 and <=12445&&kind==LocalQuestKind.HuntMonster)
+            destinationRequirements=destinationDungeons.Select(d=>new LocalQuestDungeonRequirement(d,-1)).ToImmutableArray();
         if(kind==LocalQuestKind.Cinematic&&grade=="sub"&&(!destinationDungeons.SequenceEqual(new[]{163})||cinematicTarget is not null))
             throw new InvalidDataException("Mainline cinematic child differs from its frozen dungeon destination");
         if(cinematicTarget is not null&&!destinationDungeons.IsEmpty)
@@ -364,8 +374,6 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         // not an empty OR-group; drop it instead of broadening eligibility.
         var required=LocalGameplayResourceText.Blocks(text,"pre required quest").Select(b=>LocalGameplayResourceText.Integers(b).Select(IdValue).ToImmutableArray())
             .Where(g=>!g.IsEmpty).ToImmutableArray();
-        if(id==3162&&kind==LocalQuestKind.ReachRange&&subtype==0&&(required.Length!=1||required[0].Length!=1||required[0][0]!=3161))
-            throw new InvalidDataException("Supported NPC range3162 requires the original quest3161 prerequisite");
         var answers=ImmutableArray.CreateBuilder<(ushort,byte)>();
         foreach(string block in LocalGameplayResourceText.Blocks(text,"pre required quest answer"))
         {var values=LocalGameplayResourceText.Integers(block);if(values.Length%2!=0||values.IsEmpty)throw new InvalidDataException("Invalid prerequisite answer pairs");for(int i=0;i<values.Length;i+=2){if(values[i+1] is <0 or >=255)throw new InvalidDataException("Answer branch out of range");answers.Add((IdValue(values[i]),(byte)values[i+1]));}}
@@ -423,7 +431,14 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                         ||id==8935&&grade=="side"&&required is [[8925]])
                     &&kind==LocalQuestKind.MeetNpc&&subtype==-1&&data is [8001]&&levels is [95,10000]
                     &&Scalar("npc index",0)==8001&&Scalar("complete npc index",0)==-1;
-                if((fateIntroduction||WeiyangIntroduction(id,text)||isysIntroduction) && LocalGameplayResourceText.Integers(rewardText) is [0,100])goldAward=100;
+                bool goldDialogue=grade=="side"&&kind==LocalQuestKind.MeetNpc&&subtype==-1&&(id,data[0],low) switch
+                {
+                    (8702 or 8703,400001092,17) or (8704 or 8705,400001093,17) or (8706,400001094,17)
+                        or (8709,400001083,50) or (8710,400001081,50) or (8734,400001083,96)=>true,
+                    _=>false
+                };
+                if((fateIntroduction||WeiyangIntroduction(id,text)||isysIntroduction||goldDialogue||towerClear&&id==6400)
+                    &&LocalGameplayResourceText.Integers(rewardText) is [0,100])goldAward=100;
                 else (rewards,rewardRows)=ItemRewards(rewardText);
             }
             else if(reward=="tp"&&id==2674&&kind==LocalQuestKind.DuelTraining&&rewardText.Length==0
@@ -433,9 +448,11 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                 // with one manual consumed in the same quest-claim transaction.
                 tpAward=2;materials=[new(LocalQuestDuelTraining.Manual,1)];
             }
-            else if(reward.Length==0&&grade=="achievement"&&kind==LocalQuestKind.Seeking&&chain==2
+            else if(reward.Length==0&&grade=="achievement"&&chain==2
+                &&(kind==LocalQuestKind.Seeking||kind==LocalQuestKind.HuntMonster&&id is 943 or 958 or 975 or 982 or 5154
+                    &&data is [53,2,62110,1]&&targets.Length==1)
                 &&LocalGameplayResourceText.Integers(rewardText).SequenceEqual(new[]{0,0}))
-            { /* Fifteen legacy awakening collections omit the type for an explicit empty item award. */ }
+            { /* 旧一觉收集与五条第二环讨伐显式声明空奖励。 */ }
             else if(reward=="slot expansion")
             {
                 // Native equipment-slot unlock quests (support/magic stone/earring):
@@ -447,6 +464,8 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                     ||Tag("attribute") is not ("slot expansion" or "magic stone"))
                     throw new InvalidDataException("Unsupported slot expansion reward shape");
             }
+            else if(reward is "hell challenge" or "inferno challenge" or "hell legend" or "cosmo challenge")
+            { /* 奖励是开放对应副本，任务完成记录本身就是凭据，没有物品。 */ }
             else if(reward.Length>0||rewardText.Length>0)throw new InvalidDataException("Unknown quest reward type is unsupported");
         }
         var selectionRows=ImmutableArray<LocalQuestRewardRow>.Empty;
@@ -455,7 +474,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         if(selectionBlocks.Length==1&&selectionBlocks[0].Length>0)
         {
             if(Regex.Matches(text,@"(?im)^\[/reward selection int data\]\s*$").Count!=1
-                ||!LocalQuestsRules.SupportsSelection(grade,kind)||reward!="item"
+                ||reward!="item"
                 ||parent!=0||!children.IsEmpty||chain!=0||award is not null||!Data("casecade clear").IsEmpty)
                 throw new InvalidDataException("Selectable quest reward owner is unsupported");
             (_,selectionRows)=ItemRewards(selectionBlocks[0],selection:true);
@@ -464,6 +483,12 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         return new(id,kind,subtype,data,Hash(text),(byte)low,(byte)high,job,grow,awakening,grade,(ushort)parent,required,answers.ToImmutable(),collisions,targets,nonTargets,children,materials,rewards,award)
             {Name=LocalGameplayResourceText.Blocks(text,"name").FirstOrDefault()?.Trim('`').Trim()??"",
                 LevelExperiencePercent=levelPercent,
+                // 通信器指向米娅，交付对象是另一名远程 NPC。接取 NPC 可以与两者都不同。
+                VideoCallNpc=kind==LocalQuestKind.MeetNpc&&grade=="epic"&&subtype==-1&&data is [>0 and not 78]
+                    &&LocalGameplayResourceText.Blocks(text,"go guide") is [var videoGuide]
+                    &&Regex.IsMatch(videoGuide,@"\A14\s+1\s+78\s+-1\s+`\[bottom\]`\z")
+                    &&LocalGameplayResourceText.Blocks(text,"complete npc index") is [var completeNpc]
+                    &&int.TryParse(completeNpc,NumberStyles.None,CultureInfo.InvariantCulture,out int remote)&&remote==data[0]?remote:0,
                 StorySuccessor=grade is "episode" or "epic"&&kind==LocalQuestKind.ClearMap&&parent==0
                     &&LocalGameplayResourceText.Blocks(text,"complete npc index") is [var npc]&&npc.Trim()=="-1"
                     &&LocalGameplayResourceText.Blocks(text,"relation quest") is [var related]

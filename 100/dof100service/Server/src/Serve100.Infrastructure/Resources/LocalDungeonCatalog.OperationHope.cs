@@ -18,9 +18,11 @@ public sealed partial class LocalDungeonCatalog
             ||Scalar(dungeon,"difficulty",-1)!=LocalOperationHope.Difficulty
             ||Scalar(dungeon,"designate dungeon difficulty",-1)!=LocalOperationHope.Difficulty
             ||Scalar(dungeon,"minimum required level",-1)!=LocalOperationHope.MinimumLevel
-            ||Scalar(info,"fatigue value",-1)!=LocalOperationHope.Fatigue||Scalar(info,"need fatigue",-1)!=LocalOperationHope.Fatigue
-            ||Numbers(Section(info,"hidden boss appear rate")) is not [LocalOperationHope.HiddenRate,100])
+            ||Scalar(info,"fatigue value",-1)!=LocalOperationHope.Fatigue||Scalar(info,"need fatigue",-1)!=LocalOperationHope.Fatigue)
             throw new InvalidDataException("Operation Hope entrance or fatigue rules changed");
+        var rate=Numbers(Section(info,"hidden boss appear rate"));
+        if(rate is not [>=0,>0 and <=uint.MaxValue]||rate[0]>rate[1])
+            throw new InvalidDataException("Invalid Operation Hope hidden boss appear rate");
         CheckHopeLimits(counts);
         var areaMaps=new Dictionary<uint,HopeMap>();
         var missions=Numbers(Block(info,"mission info list"));
@@ -62,7 +64,7 @@ public sealed partial class LocalDungeonCatalog
             if(clear.Length<5||clear[0]!=clear.Length-2||clear[^1]!=1)
                 throw new InvalidDataException("Operation Hope clear map list is malformed");
             var endings=clear[1..^1].Select(id=>checked((uint)id)).ToHashSet();
-            var maze=BuildHopeRoute(parsed,areaMaps,warps,endings,readMap);
+            var maze=BuildHopeRoute(parsed,areaMaps,warps,endings,readMap,(uint)rate[0],(uint)rate[1]);
             var hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(parsed.ResourceHash+world+info+counts)));
             result.Add(parsed with {Hope=maze,Warps=warps,EntryFatigueCost=0,RoomFatigueCost=0,
                 DedicatedDropsOnly=true,SelectableDifficulties=[LocalOperationHope.Difficulty],ResourceHash=hash});
@@ -94,7 +96,7 @@ public sealed partial class LocalDungeonCatalog
     }
 
     private static LocalOperationHopeMaze BuildHopeRoute(LocalDungeonDefinition d,Dictionary<uint,HopeMap> maps,
-        ImmutableArray<LocalDungeonWarp> warps,HashSet<uint> endings,Func<uint,string> readMap)
+        ImmutableArray<LocalDungeonWarp> warps,HashSet<uint> endings,Func<uint,string> readMap,uint hiddenRate,uint hiddenTotal)
     {
         // (8,1) 为保留标识，不能按普通地城的格子邻接或 Boss 坐标结算。
         var rooms=d.Rooms.Where(r=>r.MapId!=550025).ToArray();
@@ -133,6 +135,6 @@ public sealed partial class LocalDungeonCatalog
         Walk(d.Start.MapId,0);
         if(reached.Count!=22||cells.Values.Count(c=>c.Terminal)!=3)
             throw new InvalidDataException("Operation Hope maze has unreachable rooms or a missing terminal");
-        return new(cells.ToImmutable());
+        return new(cells.ToImmutable(),hiddenRate,hiddenTotal);
     }
 }

@@ -43,7 +43,7 @@ public static class LocalDungeonSpecialRewardsModule
                     &&account is not null&&run is not null&&claimed is {EmptyCardRevealed:true}
                     &&pending.Current(account,run)&&claimed.Current(account,run))
                     announcement=run.Definition?.Id??0;
-                await ProjectAsync(context,packet.Sequence,token,announcement);
+                await ProjectAsync(context,packet.Sequence,token,announcement,result.Outcome=="LocalEntrySelected");
             }
             return result;
         }
@@ -54,9 +54,9 @@ public static class LocalDungeonSpecialRewardsModule
         return account is {Selected.Gameplay.Initialized:true}&&LocalEntryRules.Owns(account,context.Session.Id)
             &&context.Session.Snapshot.Get<LocalChannelState>()?.Kind is not (LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel);
     }
-    internal static async ValueTask ProjectAsync(RouteContext context,ushort sequence,CancellationToken token,uint announcement=0)
+    internal static async ValueTask ProjectAsync(RouteContext context,ushort sequence,CancellationToken token,uint announcement=0,bool selecting=false)
     {
-        var effect=await context.Session.SubmitAsync(new LocalDungeonSpecialRewardCountCommand(),token);
+        var effect=await context.Session.SubmitAsync(new LocalDungeonSpecialRewardCountCommand(selecting),token);
         var count=effect.Outcome as LocalDungeonSpecialRewardCountOutcome
             ??throw new ProtocolException("Special reward count has no current-owner projection");
         var rows=count.Rows.AddRange(count.OculusRows).AddRange(count.ExileRows).AddRange(count.BlackCrowRows);

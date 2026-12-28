@@ -1,16 +1,19 @@
 using Serve100.Game;
 using Serve100.Protocol;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 
 namespace Serve100.Host;
 
 /// <summary>Included inside LocalRevivalModule's existing shared projection gate.</summary>
 public static class LocalDungeonDropsModule
 {
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,Action<GmPickupNotice>? picked=null)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
+        Action<GmPickupNotice>? picked=null,LocalGmOperatorService? announcements=null)
     {
         foreach(var route in inner)
             if(route.Key is not {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:43})yield return route;
-        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,43),new Handler(picked));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,43),new Handler(picked,announcements));
     }
     public static LocalDungeonWireDrop Wire(LocalDungeonGroundDrop drop)=>new(drop.ObjectKey,drop.SceneSlot,
         drop.Reward.Template?.TemplateId??drop.Reward.Artifact?.TemplateId??drop.Reward.Weiyang?.Template??0,drop.Reward.IsGold?drop.Reward.Gold:drop.Reward.ItemCount,
@@ -20,8 +23,32 @@ public static class LocalDungeonDropsModule
             AmplificationValue=LocalItemAmplificationRules.VisibleValue(drop.Reward.AmplificationType,drop.Reward.AmplificationValue),
             ExpiresAt=drop.Reward.ExpiresAt is {} expiry?checked((int)expiry):null,
             Binding=drop.Reward.Template?.InitialSealed==true||drop.Reward.Artifact?.InitialSealed==true?(byte)1:(byte)0};
-    private sealed class Handler(Action<GmPickupNotice>? picked) : IFrameHandler
+    private sealed class Handler(Action<GmPickupNotice>? picked,LocalGmOperatorService? announcements) : IFrameHandler
     {
+        // Once, at route construction. Prepare the two async entry points and
+        // serialization contracts without executing a command or touching a save.
+        static Handler()
+        {
+            var json=System.Text.Json.JsonSerializerOptions.Default;
+            _=json.GetTypeInfo(typeof(LocalDungeonPickupReceiptInput));
+            _=json.GetTypeInfo(typeof(LocalDungeonPickupReceiptResult));
+            _=json.GetTypeInfo(typeof(LocalDungeonPickupSource));
+            _=json.GetTypeInfo(typeof(LocalItemTemplate));
+            _=json.GetTypeInfo(typeof(LocalItemAttributes));
+            _=json.GetTypeInfo(typeof(LocalAssetGrantResult));
+            Prepare(typeof(Handler).GetMethod(nameof(HandleAsync))!);
+            Prepare(typeof(LocalDungeonPickupExecutor).GetMethod(nameof(LocalDungeonPickupExecutor.ExecuteAsync))!);
+            static void Prepare(MethodInfo method)
+            {
+                RuntimeHelpers.PrepareMethod(method.MethodHandle);
+                if(method.GetCustomAttribute<AsyncStateMachineAttribute>() is {} state)
+                {
+                    var map=state.StateMachineType.GetInterfaceMap(typeof(IAsyncStateMachine));
+                    int move=Array.FindIndex(map.InterfaceMethods,m=>m.Name==nameof(IAsyncStateMachine.MoveNext));
+                    RuntimeHelpers.PrepareMethod(map.TargetMethods[move].MethodHandle);
+                }
+            }
+        }
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var dto=LocalDungeonDropPackets.ReadPickup(packet.Body);
@@ -41,11 +68,10 @@ public static class LocalDungeonDropsModule
             }
             if(outcome.Assets is not {} assets||outcome.Drop is not {} drop)
                 throw new ProtocolException("Pickup omitted its committed asset projection");
-            // If a duplicate arrives after that item was moved/sold, do not
-            // resurrect its historical inventory row. Always replace with the
-            // current complete bag following the ground-object acknowledgement.
+            // Replays restore current inventory, never a historical row. A new
+            // gold pickup changes only the absolute wallet row already in N14.
             var identities=outcome.GrantedRows.Select(row=>row.InstanceId).ToHashSet();
-            LocalBagItemView[] updates=LocalItemRules.All(assets).Where(row=>row.Location==0&&identities.Contains(row.InstanceId))
+            LocalBagItemView[] updates=identities.Count==0?[]:LocalItemRules.All(assets).Where(row=>row.Location==0&&identities.Contains(row.InstanceId))
                 .OrderBy(row=>row.Slot).Select(LocalAssetsModule.ItemView).ToArray();
             var packets=new List<(byte Class,ushort Opcode,byte[] Body)>{(1,43,LocalDungeonDropPackets.PickupAccepted())};
             // NOTI39 is an increment/ground feedback, not an absolute snapshot.
@@ -53,14 +79,8 @@ public static class LocalDungeonDropsModule
             // 19-byte absent-object branch. Do not replay a55-byte gold update.
             if(outcome.Result==LocalDungeonPickupStatus.Accepted)
             {
-                // The native pickup acknowledgement reports the ordinary
-                // category's first slot if a legacy committed stack remains
-                // in a client quick position (3..8). The inventory delta
-                // below still carries the committed real slot.
+                // N39 and the inventory updates must identify the same committed slot.
                 ushort destination=outcome.Granted?.Slot??outcome.SpecialGranted?.Slot??outcome.WeiyangGranted?.Slot??outcome.RuneSlot??0;
-                if(outcome.Granted is {} granted&&drop.Reward.Template is {Kind:LocalItemKind.Stackable,AccountCommonInventory:false} stackTemplate
-                    &&granted.Slot<LocalItemRules.BagFirstSlot(stackTemplate))
-                    destination=LocalItemRules.BagFirstSlot(stackTemplate);
                 packets.Add((0,39,LocalDungeonDropPackets.PickupResult(Wire(drop),outcome.Account.Selected!.Id,destination)));
             }
             if(drop.Reward.Weiyang is null&&outcome.Talismans is null)
@@ -73,7 +93,8 @@ public static class LocalDungeonDropsModule
                     &&identities.Contains(row.InstanceId)).Select(LocalAssetsModule.ItemView).ToArray())));
                 packets.Add((0,13,LocalAssetsModule.MedalPacket(assets)));
             }
-            packets.Add((0,13,LocalAssetsModule.BagPacket(assets)));
+            if(!drop.Reward.IsGold||outcome.Result==LocalDungeonPickupStatus.Replay)
+                packets.Add((0,13,LocalAssetsModule.BagPacket(assets)));
             if(outcome.Talismans is {} stones)
                 packets.Add((0,13,LocalTalismanPackets.Inventory(stones.Rows.Where(x=>!x.Worn).OrderBy(x=>x.Slot)
                     .Select(x=>LocalTalismanPackets.Row(x.Slot,x.Template,x.Sockets.AsSpan())).ToArray())));
@@ -104,6 +125,8 @@ public static class LocalDungeonDropsModule
             }
             var frames=packets.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,packet.Sequence,p.Body)).ToArray();
             foreach(var frame in frames)await context.SendAsync(frame,token);
+            if(announcements is not null&&outcome.Result==LocalDungeonPickupStatus.Accepted)
+                await announcements.BroadcastDungeonPickupAsync(outcome,token);
             return new("LocalDungeonPickup"+outcome.Result,outcome.Reason);
         }
     }

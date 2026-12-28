@@ -37,7 +37,7 @@ public sealed partial class SqliteStateStore : ILocalBlackCrowEliteStore
     {
         try
         {
-            using var db=await OpenAssetsDatabase(token);
+            using var db=await OpenLocal(token);
             if(db is not NativeStorageSql.PlayersConnection)return false;
             using var tx=await db.BeginWriteAsync(token);
             var current=await ReadLocalSnapshot(db,tx,token);

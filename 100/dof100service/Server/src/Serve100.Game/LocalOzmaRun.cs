@@ -55,8 +55,18 @@ public sealed record LocalOzmaRun
     // 只接受对应房间的切图请求；CanSwitch 仍校验加载、清场和战况，实际入场使用 DGN 难度 4。
     public static bool NormalDifficulty(LocalDungeonState run,LocalDungeonEnterCommand enter)
         =>enter.Difficulty is 0 or 4||enter.Difficulty==2
-            &&run is {Gate:LocalOzmaGuide.Gate,Phase:LocalDungeonPhase.Ready,Definition.Id:100000602}
-            &&(run.Room?.MapId,enter.Dungeon) is (100002250,100000604) or (100002237,100000606);
+            &&run.Gate==LocalOzmaGuide.Gate
+            &&(run is {Phase:LocalDungeonPhase.Ready,Definition.Id:100000602}
+                    &&(run.Room?.MapId,enter.Dungeon) is (100002250,100000604) or (100002237,100000606)
+                // 门已切换后原 C16 仍是难度 2。只交给相同入场的 ACK 重放，不再创建一局。
+                || run is {Phase:LocalDungeonPhase.Loading,Definition.Id:100000604 or 100000606}
+                    &&run.RequestedDungeon==enter.Dungeon&&run.Definition.Id==enter.Dungeon&&run.InitializedRooms.IsEmpty);
+
+    // Chariot_Stay 失败送回 (1,0)，Last.act 送到 (5,0)。转移包括倒地角色，不生成死亡或复活。
+    internal static bool ChariotTransfer(LocalDungeonState run,byte x,byte y)
+        =>run is {Gate:LocalOzmaGuide.Gate,Phase:LocalDungeonPhase.Ready,Definition.Id:AlternateFork,
+            Room:{MapId:400004362,X:4,Y:0,Monsters:[{Code:109012550}]},InCinematicLayer:false,DungeonCleared:false}
+            &&run.InitializedRooms.Contains((4,0))&&(x,y) is (1,0) or (5,0);
 
     // ozma.etc CHECK ENTER DUNGEON is keyed by the actual exit MAP,
     // not just the parent area or a client-supplied destination.
@@ -134,15 +144,16 @@ public sealed record LocalOzmaRun
         var input=JsonSerializer.Serialize(new{run.Owner,run.Epoch,run.CharacterId,run.RunId,Dungeon=map.Id,map.ResourceHash,
             Raid=raid.Key,Previous=raid.Guide.LastRun,Death=death,RewardHash=map.OzmaRewards?.ResourceHash});
         var result=JsonSerializer.Serialize(new{progress.Phase,progress.Finished,Elapsed=elapsed,MailId=mail});
-        var receipts=assets.Receipts.Add(key,new(key,input,result));
-        if(first&&mail!=0)receipts=receipts.Add(stageKey,new(stageKey,input,result));
+        assets=LocalReceiptAdditions.Append(assets,new(key,input,result));
+        if(first&&mail!=0)assets=LocalReceiptAdditions.Append(assets,new(stageKey,input,result));
         if(progress.Finished)
         {
             string day=DailyKey(now);
-            receipts=receipts.Add(weekly,new(weekly,input,result)).Add(day,new(day,input,result));
+            assets=LocalReceiptAdditions.Append(assets,new(weekly,input,result));
+            assets=LocalReceiptAdditions.Append(assets,new(day,input,result));
         }
         if(map.Id==100000601)timer=new(time.GetTimestamp(),checked((uint)now.ToUnixTimeSeconds()),0);
-        return (raid with {Guide=progress,Timer=timer},character,assets with {Receipts=receipts},mail);
+        return (raid with {Guide=progress,Timer=timer},character,assets,mail);
     }
 
     public static string DailyKey(DateTimeOffset now)

@@ -35,6 +35,7 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
     {
         if(!_sessions.TryAdd(session.Id,session))throw new InvalidOperationException("Operator owner is already registered");
         WatchClears(session);
+        session.Published+=QueueProgressNotices;
         _=session.Completion.ContinueWith(_=>_sessions.TryRemove(session.Id,out var removed),CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
         return session;
@@ -230,7 +231,7 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         var pipe = RunPipeAsync(lifetime.Token);
-        var mail = PumpMailAsync(lifetime.Token);
+        var mail = Task.WhenAll(PumpMailAsync(lifetime.Token),PumpProgressNoticesAsync(lifetime.Token));
         if (Operations is not null) mail = Task.WhenAll(mail, PumpGiftsAsync(lifetime.Token), PumpClearsAsync(lifetime.Token));
         // The Windows pipe is unavailable on Linux and returns immediately; the mail pump must keep running.
         try { await Task.WhenAll(pipe, mail); }

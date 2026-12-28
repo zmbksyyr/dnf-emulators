@@ -12,7 +12,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
     {
         try
         {
-            using var db=await OpenAssetsDatabase(token);using var transaction=db.BeginTransaction(deferred:true);
+            using var db=await OpenLocal(token,readOnly:true);using var transaction=db.BeginTransaction(deferred:true);
             var source=await ReadLocalSnapshot(db,transaction,token);
             var account=target.Project(source);
             if(target.Live is {} live&&!LocalAssetsRules.SameAccountFacts(source with
@@ -40,7 +40,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
     {
         try
         {
-            using var db=await OpenAssetsDatabase(token);using var transaction=db.BeginTransaction(deferred:true);
+            using var db=await OpenLocal(token,readOnly:true);using var transaction=db.BeginTransaction(deferred:true);
             var current=await ReadLocalSnapshot(db,transaction,token);FenceAssets(current,expected);
             var assets=await ReadAssets(db,transaction,current,token);LocalAssetsRules.Validate(assets,current);
             token.ThrowIfCancellationRequested();transaction.CommitWrite();return assets;
@@ -58,8 +58,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
     private async Task<LocalAssetsSnapshot> ReadAssets(SqliteConnection db,SqliteTransaction transaction,
         LocalAccountSnapshot account,CancellationToken token)
         =>(await ReadAssetsAndReceipts(db,transaction,account,token)).Assets;
-    private async Task<(LocalAssetsSnapshot Assets,ReceiptJson? Receipts)> ReadAssetsAndReceipts(SqliteConnection db,SqliteTransaction transaction,
-        LocalAccountSnapshot account,CancellationToken token)
+    private async Task<(LocalAssetsSnapshot Assets,ReceiptHead Receipts)> ReadAssetsAndReceipts(SqliteConnection db,SqliteTransaction transaction,
+        LocalAccountSnapshot account,CancellationToken token,ReceiptAppend? staged=null)
     {
         var weapons=ImmutableArray.CreateBuilder<LocalWeaponAsset>();var items=ImmutableArray.CreateBuilder<LocalItemAsset>();
         using(var command=db.StoreCommand())
@@ -99,10 +99,10 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             BindAccount(command);
             command.Parameters.AddWithValue("$id",account.Selected!.Id);using var reader=await command.ExecuteReaderAsync(token);
             while(await reader.ReadAsync(token))items.Add(new(Guid.ParseExact(reader.GetString(0),"N"),
-                SavedItemJson.Template(reader.GetString(1))??throw new InvalidDataException("Saved item template is absent"),
+                SavedItemJson.Template(reader,1)??throw new InvalidDataException("Saved item template is absent"),
                 checked((uint)reader.GetInt64(2)),checked((byte)reader.GetInt32(3)),checked((ushort)reader.GetInt32(4)),
-                SavedItemJson.Attributes(reader.GetString(5))??throw new InvalidDataException("Saved item attributes are absent"),
-                ImmutableArray.CreateRange((byte[])reader.GetValue(6)),ImmutableArray.CreateRange((byte[])reader.GetValue(7))));
+                SavedItemJson.Attributes(reader,5)??throw new InvalidDataException("Saved item attributes are absent"),
+                ReadItemBytes(reader,6),ReadItemBytes(reader,7)));
         }
         var selected=account.Selected!;
         if(db is NativeStorageSql.PlayersConnection)
@@ -116,25 +116,39 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             while(await historyReader.ReadAsync(token))cashPurchases[checked((uint)historyReader.GetInt64(0))]=new(historyReader.GetInt64(1),checked((uint)historyReader.GetInt64(2)));
         }
         using var wallet=db.StoreCommand();wallet.Transaction=transaction;
-        wallet.CommandText="SELECT gold,coin,personal_capacity_100,(SELECT cargo_capacity FROM local_entry_accounts WHERE account=$account),bag_expansion,(SELECT oculus_guide_bindings_json FROM local_entry_accounts WHERE account=$account),(SELECT treasure_gauge FROM local_entry_accounts WHERE account=$account),(SELECT unique_avatar_gauge FROM local_entry_accounts WHERE account=$account),(SELECT mileage FROM local_entry_accounts WHERE account=$account) FROM local_entry_characters WHERE id=$id";
+        wallet.CommandText="""
+            SELECT c.gold,c.coin,c.personal_capacity_100,a.cargo_capacity,c.bag_expansion,
+                a.oculus_guide_bindings_json,a.treasure_gauge,a.unique_avatar_gauge,a.mileage,h.version,h.stamp
+            FROM local_entry_characters c JOIN local_entry_accounts a ON a.account=c.account
+            JOIN local_receipt_heads h ON h.character_id=c.id WHERE c.id=$id AND c.account=$account
+            """;
         BindAccount(wallet);
         wallet.Parameters.AddWithValue("$id",selected.Id);using var values=await wallet.ExecuteReaderAsync(token);
         if(!await values.ReadAsync(token))throw new LocalEntryLeaseException();
-        var receipts=ReadReceiptJson(db,transaction,selected.Id,token);
+        var head=new ReceiptHead(values.GetInt64(9),new Guid((byte[])values.GetValue(10)));
+        if(staged is not null)head.CheckAppend(staged.Before,staged.Count);
         return(BindCarrySnapshot(account,new(account.OwnerGuid,account.Epoch,selected.Id,selected.Revision,weapons.ToImmutable())
         {
             Items=items.ToImmutable(),Gold=values.GetInt64(0),Coin=values.GetInt64(1),PersonalCargoCapacity=checked((ushort)values.GetInt32(2)),
-            Receipts=receipts.Values,
-            AccountCargoCapacity=checked((ushort)values.GetInt32(3)),Cera=account.Cera,AccountCargoGold=account.AccountCargoGold,AccountRevision=account.AssetRevision,
+            Receipts=staged?.Values??ReadReceipts(db,transaction,selected.Id,head,token),
+            AccountCargoCapacity=checked((ushort)values.GetInt32(3)),Cera=account.Cera,EventCera=account.EventCera,AccountCargoGold=account.AccountCargoGold,AccountRevision=account.AssetRevision,
             BagExpansion=checked((ushort)values.GetInt32(4)),CashPurchases=cashPurchases.ToImmutable(),Exchange=account.Exchange,Premium=account.Premium,
             OculusGuideBindings=JsonSerializer.Deserialize<ImmutableArray<LocalOculusGuideBinding>>(values.GetString(5)),
             UniqueAvatarGauge=values.GetInt32(7),TreasureGauge=checked((uint)values.GetInt64(6)),Mileage=values.GetInt64(8)
-        }),receipts.Memo);
+        }),head);
     }
+    private static ImmutableArray<byte> ReadItemBytes(SqliteDataReader reader,int ordinal)
+    {
+        var statement=reader.Handle!;
+        return SQLitePCL.raw.sqlite3_column_type(statement,ordinal)==SQLitePCL.raw.SQLITE_BLOB
+            ?ImmutableArray.Create(SQLitePCL.raw.sqlite3_column_blob(statement,ordinal))
+            :ImmutableArray.CreateRange((byte[])reader.GetValue(ordinal));
+    }
+
     public ValueTask<IPreparedLocalAssetsWrite> PrepareAssetsAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAssetsSnapshot next,CancellationToken token)
     {
-        if(next.AccountCargoGold!=before.AccountCargoGold||next.Gold!=before.Gold||next.Coin!=before.Coin||next.Cera!=before.Cera||next.Mileage!=before.Mileage||next.Receipts!=before.Receipts||!LocalItemRules.SameCashPurchases(before,next)
+        if(next.AccountCargoGold!=before.AccountCargoGold||next.Gold!=before.Gold||next.Coin!=before.Coin||next.Cera!=before.Cera||next.Mileage!=before.Mileage||next.EventCera!=before.EventCera||next.Receipts!=before.Receipts||!LocalItemRules.SameCashPurchases(before,next)
             ||!LocalOculusGuideBindingRules.Same(before,next))
             throw new InvalidDataException("Inventory move cannot change a wallet or receipt");
         if(next.PersonalCargoCapacity!=before.PersonalCargoCapacity || next.AccountCargoCapacity!=before.AccountCargoCapacity || next.BagExpansion!=before.BagExpansion
@@ -157,6 +171,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,petGrowth:plan);
     public async ValueTask<IPreparedLocalAssetsWrite> PreparePetRenameAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetRenamePlan plan,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,rename:plan);
+    public ValueTask<IPreparedLocalAssetsWrite> PreparePetChangeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetChangePlan plan,CancellationToken token)
+        =>PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,petChange:plan);
     public async ValueTask<IPreparedLocalAssetsWrite> PreparePetHatchAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetHatchPlan plan,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,plan.Character,before,null,token,hatch:plan);
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareAutomaticRepairAsync(LocalAccountSnapshot expected,
@@ -177,12 +193,39 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot next,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,nextCharacter,next,null,token);
+    public ValueTask<IPreparedLocalAssetsWrite> PrepareDungeonGoldAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalAssetsSnapshot next,CancellationToken token)
+        =>PrepareGameplayChangeCore(expected,before,expected.Selected!,next,null,token,dungeonGold:true);
+    public ValueTask<IPreparedLocalAssetsWrite> PrepareDungeonTransitionAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,CancellationToken token)
+    {
+        var previous=expected.Selected!;
+        var progress=character.Gameplay.Progression;
+        var charged=previous.Gameplay.Progression with
+            {Fatigue=progress.Fatigue,FatigueDay=progress.FatigueDay,LuckPoints=progress.LuckPoints};
+        bool fatigueOnly=ReferenceEquals(before,next)&&character==previous with {Gameplay=previous.Gameplay with {Progression=charged}};
+        return PrepareGameplayChangeCore(expected,before,character,next,null,token,dungeonFatigue:fatigueOnly);
+    }
+    public ValueTask<IPreparedLocalAssetsWrite> PreparePartyKillAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalAssetsSnapshot next,LocalDungeonState run,LocalDungeonRoom room,ushort actor,CancellationToken token)
+        =>PrepareGameplayChangeCore(expected,before,character,next,null,token,partyKill:(run,room,actor));
     public ValueTask<IPreparedLocalAssetsWrite> PrepareSirocoReturnAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalDungeonState run,CancellationToken token)
         =>PrepareGameplayChangeCore(expected,before,nextCharacter,before,null,token,sirocoReturn:run);
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareContractGrantAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot next,LocalContractGrantProof proof,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,nextCharacter,next,null,token,contractGrant:proof);
+    public ValueTask<IPreparedLocalAssetsWrite> PrepareGiftChangeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalCharacter nextCharacter,LocalAssetsSnapshot next,LocalContractGrantProof? contracts,LocalTalismanChange? talismans,
+        ImmutableArray<LocalWeiyangCompass> compasses,CancellationToken token)
+    {
+        if(_playersRoot is null||talismans is null&&compasses.IsDefaultOrEmpty||talismans is {Remove.IsEmpty:false}
+            ||!compasses.IsDefaultOrEmpty&&(compasses.Length>100||compasses.Any(c=>!c.Usable)
+                ||compasses.Select(c=>c.Identity).Distinct().Count()!=compasses.Length))
+            throw new InvalidDataException("Invalid dedicated gift rewards");
+        return PrepareGameplayChangeCore(expected,before,nextCharacter,next,null,token,contractGrant:contracts,
+            talismanChange:talismans,compassImport:compasses);
+    }
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarCloneMoveAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAvatarCloneMovePlan plan,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,plan.Character,before,null,token,cloneMove:plan);
@@ -211,6 +254,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareExpertEnchantAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalCharacter character,LocalAssetsSnapshot next,Guid target,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,character,next,null,token,expertEnchanted:target);
+    public async ValueTask<IPreparedLocalAssetsWrite> PrepareExpertDisassemblyAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalAssetsSnapshot next,LocalExpertDisassembly disassembly,CancellationToken token)
+        =>await PrepareGameplayChangeCore(expected,before,character,next,null,token,expertDisassembly:disassembly);
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareCrystalSelectionAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCrystalSelectionPlan plan,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,crystalSelection:plan);
@@ -284,13 +330,16 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         =>PrepareGameplayChangeCore(expected,before,character,before,null,token,skillCatalog:skills,awakeningRecovery:recovery);
     public ValueTask<IPreparedLocalAssetsWrite> PrepareWeaponSkinAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalWeaponSkinPlan plan,CancellationToken token)
         =>PrepareGameplayChangeCore(account,before,plan.Character,plan.Assets,null,token,weaponSkin:plan);
+    public ValueTask<IPreparedLocalAssetsWrite> PrepareInventoryActionAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalInventoryActionPlan plan,CancellationToken token)
+        =>PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,inventoryAction:plan);
     private async ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeCore(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot next,LocalPlayerMailPlan? playerMail,CancellationToken token,LocalCommunicatorPlan? communicator=null,
         ILocalCommerceCatalog? repairCatalog=null,ILocalEquipmentCraftCatalog? craftCatalog=null,ILocalItemTemplates? craftTemplates=null,LocalAvatarDyePlan? dye=null,
         LocalCashFreePurchaseProof? freePurchase=null,ILocalCommerceCatalog? freeCatalog=null,ILocalItemTemplates? freeTemplates=null,LocalPetHatchPlan? hatch=null,LocalCharacterRenameGrantPlan? characterRename=null,LocalPetCarePlan? petCare=null,LocalPetGrowthPlan? petGrowth=null,LocalPetRenamePlan? rename=null,
+        LocalPetChangePlan? petChange=null,
         LocalPremiumPurchase? premium=null,ILocalCommerceCatalog? premiumCatalog=null,ILocalCashAvatarCatalog? premiumAvatars=null,
         LocalBattlePassPlan? battlePass=null,ILocalItemTemplates? battlePassTemplates=null,
-        LocalBattlePassMissionPlan? battlePassMission=null,LocalBattlePassCombatProof? battlePassCombat=null,LocalSkillMaterialConsumePlan? skillMaterial=null,ILocalItemTemplates? skillMaterialTemplates=null,
+        LocalBattlePassSocialPlan? passSocial=null,LocalBattlePassMissionPlan? battlePassMission=null,LocalBattlePassCombatProof? battlePassCombat=null,LocalSkillMaterialConsumePlan? skillMaterial=null,ILocalItemTemplates? skillMaterialTemplates=null,
         LocalAncientHeroLuckyBoxPlan? luckyBox=null,ILocalTownRoutes? luckyBoxTowns=null,bool? accountCargoOpen=null,ILocalCommerceCatalog? accountCargoCatalog=null,
         ILocalSkillCatalog? skillCatalog=null,LocalSkillMasterExpiry? skillMasterExpiry=null,LocalAwakeningRecovery? awakeningRecovery=null,
         LocalAutomaticRepairPlan? automaticRepair=null,LocalSevenBuffPlan? sevenBuff=null,LocalHpMpRecoveryPlan? hpMpRecovery=null,
@@ -304,15 +353,17 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalWeiyangCompass? weiyang=null,LocalWeaponSkinPlan? weaponSkin=null,LocalPeriodConnectionPlan? periodConnection=null,
         LocalItemProtectionTarget? itemProtection=null,ImmutableArray<LocalWeiyangCompass> compassImport=default,
         LocalMiningState? mining=null,LocalDungeonState? sirocoReturn=null,LocalWeiyangChange? weiyangChange=null,
-        LocalTalismanChange? talismanChange=null,Guid expertEnchanted=default,
+        LocalTalismanChange? talismanChange=null,Guid expertEnchanted=default,LocalExpertDisassembly? expertDisassembly=null,
         LocalEquipmentDisassemblyPlan? disassembly=null,LocalWiseDnfLifePlan? wise=null,LocalFissureWatcherPlan? fissure=null,
         LocalWeeklyMissionPlan? weekly=null,LocalPrivilegePlan? privilege=null,ILocalItemTemplates? privilegeTemplates=null,
         LocalCollectBoxPlan? collectBox=null,LocalAutumnTitleUpgradePlan? autumnTitle=null,ILocalItemTemplates? autumnTemplates=null,
-        LocalGiftMailCommand? cdkMail=null,
-        Action<NativeSaveExport.Database>? onWrite=null,IReadOnlyList<LocalMail>? inbox=null)
+        LocalGiftMailCommand? cdkMail=null,LocalInventoryActionPlan? inventoryAction=null,
+        Action<NativeSaveExport.Database>? onWrite=null,IReadOnlyList<LocalMail>? inbox=null,
+        (LocalDungeonState Run,LocalDungeonRoom Room,ushort Actor)? partyKill=null,bool dungeonFatigue=false,bool dungeonGold=false)
     {
         LocalAssetsRules.Validate(before,expected);
         if(disassembly is not null)LocalEquipmentDisassemblyRules.ValidatePlan(expected,before,disassembly);
+        if(inventoryAction is not null)LocalInventoryActionRules.Validate(expected,before,inventoryAction);
         if(itemProtection is not null)LocalItemProtectionRules.ValidatePlan(before,itemProtection);
         if(webItems is not null)LocalGmItemRules.Validate(webTarget,expected,before,next,webItems,nextCharacter);
         if(webCargo is not null)LocalGmCargoRules.Validate(webTarget,expected,before,next,webCargo);
@@ -350,6 +401,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         if(petCare is not null)LocalPetCareRules.ValidatePlan(expected,before,petCare);
         if(petGrowth is not null)LocalPetGrowthRules.ValidatePlan(expected,before,petGrowth);
         if(rename is not null)LocalPetRenameRules.ValidatePlan(expected,before,rename);
+        if(petChange is not null)LocalPetChangeRules.ValidatePlan(expected,before,petChange);
         if(premium is not null)LocalPremiumRules.ValidatePlan(expected,before,nextCharacter,next,premium,premiumCatalog??throw new InvalidDataException("Premium catalog is absent"),premiumAvatars,freeTemplates);
         if(skillMasterExpiry is not null)LocalSkillMasterRules.ValidatePlan(expected,nextCharacter,skillMasterExpiry,skillCatalog!);
         if(compound is not null)LocalAvatarCompoundRules.ValidatePlan(expected,before,compound);
@@ -376,7 +428,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         if(crystalSelection is not null)verifiedCharacter=LocalCrystalContractRules.RestoreSelection(verifiedCharacter,expected.Selected!);
         if(dye is not null)verifiedCharacter=LocalAvatarDyeRules.RestoreDetails(verifiedCharacter,expected.Selected!);
         if(cloneMove is not null)verifiedCharacter=LocalAvatarDyeRules.RestoreDetails(verifiedCharacter,expected.Selected!);
-        if(hatch is not null)verifiedCharacter=LocalPetHatchRules.RestoreDetails(verifiedCharacter,expected.Selected!);
+        if(hatch is not null||petChange is not null)verifiedCharacter=LocalPetHatchRules.RestoreDetails(verifiedCharacter,expected.Selected!);
         if(skillMasterExpiry is not null)verifiedCharacter=verifiedCharacter with {Gameplay=expected.Selected!.Gameplay};
         if(awakeningRecovery is not null)
         {
@@ -401,7 +453,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         if(premium is null&&freePurchase is not null&&!freePurchase.Lines.IsDefault
             &&freePurchase.Lines.Any(row=>row?.Commodity==LocalPremiumRules.KingOffer.Commodity))
             throw new InvalidDataException("King contract counter requires a complete premium cart proof");
-        var verifiedAssets=skillStyle is null&&premium is null&&battlePass is null&&battlePassMission is null&&privilege is null?next:next with {Premium=before.Premium};
+        var verifiedAssets=skillStyle is null&&premium is null&&battlePass is null&&battlePassMission is null&&passSocial is null&&privilege is null?next:next with {Premium=before.Premium};
         if(weaponSkin is not null)
         {
             verifiedCharacter=verifiedCharacter with {Gameplay=verifiedCharacter.Gameplay with {WeaponSkins=expected.Selected!.Gameplay.WeaponSkins}};
@@ -437,32 +489,43 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         if(conversion is not null)verifiedCharacter=LocalAvatarConversionRules.RestoreDetails(verifiedCharacter,expected.Selected!);
         if(avatarDisassembly is not null)verifiedCharacter=LocalAvatarDyeRules.RestoreDetails(verifiedCharacter,expected.Selected!);
         if(uniqueAvatar is not null)verifiedAssets=verifiedAssets with {UniqueAvatarGauge=before.UniqueAvatarGauge};
+        if(inventoryAction is not null)verifiedCharacter=verifiedCharacter with {Gameplay=verifiedCharacter.Gameplay with
+            {SpecialAssets=expected.Selected!.Gameplay.SpecialAssets,StoryVolumes=expected.Selected.Gameplay.StoryVolumes}};
         ImmutableHashSet<Guid>? socketedItems=null;
+        if(inventoryAction is {Socketed:var updated}&&updated!=Guid.Empty)socketedItems=ImmutableHashSet.Create(updated);
         if(equipmentEmblem is not null)socketedItems=LocalEquipmentEmblemRules.SocketedItems(equipmentEmblem);
         if(equipmentSocket is not null)socketedItems=(socketedItems??ImmutableHashSet<Guid>.Empty).Union(LocalEquipmentSocketRules.SocketedItems(equipmentSocket));
-        LocalAssetsRules.ValidateGameplayPlan(expected,before,verifiedCharacter,verifiedAssets,repairCatalog,craftCatalog,craftTemplates,freePurchase,freeCatalog,freeTemplates,seriaPurchase,seriaCatalog,npcPurchase,npcCatalog,
-            emblem is null?null:LocalEmblemRules.SocketedAvatars(emblem),socketedItems,contractGrant,expertEnchanted,inbox);
+        var receiptAdditions=LocalAssetsRules.ValidateGameplayPlanReceipts(expected,before,verifiedCharacter,verifiedAssets,repairCatalog,craftCatalog,craftTemplates,freePurchase,freeCatalog,freeTemplates,seriaPurchase,seriaCatalog,npcPurchase,npcCatalog,
+            emblem is null?null:LocalEmblemRules.SocketedAvatars(emblem),socketedItems,contractGrant,expertEnchanted,inbox,inventoryAction);
+        var newReceiptKeys=receiptAdditions.Keys;
         if(craftCatalog is not null)nextCharacter=LocalTitleItemEvents.Crafted(nextCharacter,before,next,craftCatalog);
         LocalAssetCarryingRules.ValidateTransition(expected,before,next,nextCharacter);
         if(playerMail is not null)LocalPlayerMailValidation.ValidatePlan(expected,before,playerMail);
-        if(battlePassCombat is not null)_=battlePassCombat.Events(expected,before,next);
+        // 在写事务外冻结推荐等级判定。战令与每周任务共用同一批结算事实。
+        ImmutableArray<LocalActivityFact> activityFacts=playerMail is not null||webTarget is not null||_playersRoot is null?[]
+            :LocalActivityFacts.CollectAdditions(expected,nextCharacter,next,disassembly,_activityCatalog,newReceiptKeys);
+        if(expertDisassembly is not null&&_playersRoot is not null)activityFacts=activityFacts.Add(new(4,expertDisassembly.Count));
         LocalBattlePassGameplayProgress? progressProof=_battlePassDefinition is {} passDefinition&&playerMail is null
             ?new(passDefinition,_battlePassClock(),battlePassCombat,skillMaterial,adventure,
-                disassembly,compound,absoluteCompound,avatarDisassembly,emblemCompound):null;
-        var progressed=progressProof?.Apply(expected,before,nextCharacter,next)??next;
+                disassembly,compound,absoluteCompound,avatarDisassembly,emblemCompound)
+                {ReceiptAdditions=receiptAdditions,RecommendedClears=activityFacts.Count(f=>f.Type==5),
+                    ExpertDisassembled=expertDisassembly?.Count??0}:null;
+        // Without pass progression the proof is checked once, against the durable
+        // snapshot below. Materialized death validation still precedes every write.
+        var progressed=progressProof?.ValidateAndApply(expected,before,nextCharacter,next)??next;
         if(progressed.Premium==next.Premium)progressProof=null;
         bool unchanged=itemProtection is null&&LocalItemRules.SameAssets(before,next) && nextCharacter.Level==expected.Selected!.Level && nextCharacter.State==expected.Selected.State
             && nextCharacter.Stats.Values.OrderBy(p=>p.Key).SequenceEqual(expected.Selected.Stats.Values.OrderBy(p=>p.Key))
             && LocalItemRules.SameProfile(nextCharacter.Gameplay,expected.Selected.Gameplay) && playerMail is null
             && LocalTownRules.Point(nextCharacter)==LocalTownRules.Point(expected.Selected)&&progressProof is null;
-        // 可能读取 PVF，须在打开写事务前算好。邮件和网页操作不是玩法进度。
-        ImmutableArray<LocalActivityFact> activityFacts=unchanged||playerMail is not null||webTarget is not null||_playersRoot is null?[]
-            :LocalActivityFacts.Collect(expected,before,nextCharacter,next,disassembly,_activityCatalog);
+        if(unchanged)activityFacts=[];
+        else if(luckyBox is not null&&_playersRoot is not null)
+            activityFacts=activityFacts.Add(new(LocalActivityFacts.MileageBoxes,luckyBox.Request.Mode==0?1:10));
         SqliteConnection? db=null;SqliteTransaction? transaction=null;
         try
         {
-            db=await OpenAssetsDatabase(token);
             bool readOnly=unchanged&&adventure is null&&mining is null&&weiyangChange is null&&talismanChange is null&&collectBox is null;
+            db=await OpenLocal(token,writer:!readOnly,readOnly:readOnly);
             transaction=readOnly?db.BeginTransaction(deferred:true):await db.BeginWriteAsync(token);
             if(!readOnly)BeginPlayersWrite(db,transaction);
             var (source,identityIndex)=await ReadLocalSnapshotIndexed(db,transaction,token);
@@ -478,7 +541,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(crystalSelection is not null)LocalCrystalContractRules.ValidatePlan(current,actual,crystalSelection);
             if(!LocalItemRules.SameAssets(actual,before))throw new LocalEntryLeaseException();
             if(itemProtection is not null)LocalItemProtectionRules.ValidatePlan(actual,itemProtection);
-            LocalOculusGuideBindingRules.ValidateTransition(actual,next);
+            LocalOculusGuideBindingRules.ValidateTransition(actual,next,receiptAdditions);
             if(accountCargoGold is not null)LocalAccountCargoGoldRules.Validate(current,actual,next,accountCargoGold,accountCargoCatalog!);
             if(webItems is not null)
             {
@@ -513,9 +576,11 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(petCare is not null)LocalPetCareRules.ValidatePlan(current,actual,petCare);
             if(petGrowth is not null)LocalPetGrowthRules.ValidatePlan(current,actual,petGrowth);
             if(rename is not null)LocalPetRenameRules.ValidatePlan(current,actual,rename);
+            if(petChange is not null)LocalPetChangeRules.ValidatePlan(current,actual,petChange);
             if(auraSkin is not null)LocalAuraSkinRules.ValidatePlan(current,actual,auraSkin);
             if(weaponSkin is not null)LocalWeaponSkinRules.ValidatePlan(current,actual,weaponSkin);
             if(disassembly is not null)LocalEquipmentDisassemblyRules.ValidatePlan(current,actual,disassembly);
+            if(inventoryAction is not null)LocalInventoryActionRules.Validate(current,actual,inventoryAction);
             if(compound is not null)LocalAvatarCompoundRules.ValidatePlan(current,actual,compound);
             if(absoluteCompound is not null)LocalAbsoluteAvatarRules.ValidatePlan(current,actual,absoluteCompound);
             if(uniqueAvatar is not null)LocalUniqueAvatarRules.ValidatePlan(current,actual,uniqueAvatar);
@@ -531,18 +596,24 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(skillStyle is not null)LocalSkillStyles.ValidatePurchase(current,actual,nextCharacter,next,skillStyle,premiumCatalog!,freeTemplates!,premiumAvatars,skillCatalog!);
             if(battlePass is not null)LocalBattlePassRules.ValidatePlan(current,actual,battlePass,battlePassTemplates!);
             if(battlePassMission is not null)LocalBattlePassMissionRules.ValidatePlan(current,actual,battlePassMission);
+            if(passSocial is not null)SavePassSocial(db,transaction,current,actual,next,passSocial);
             if(privilege is not null)LocalPrivilegeRules.ValidatePlan(current,actual,privilege,privilegeTemplates!);
-            if(battlePassCombat is not null)_=battlePassCombat.Events(current,actual,next);
+            if(progressProof is null&&battlePassCombat is not null)_=battlePassCombat.Events(current,actual,next);
             LocalPremiumRules.ValidateNewWear(current,actual,nextCharacter,next);
             if(npcPurchase is not null)LocalNpcPurchaseRules.Validate(current,actual,nextCharacter,next,npcPurchase,npcCatalog!);
             if(seriaPurchase is not null)LocalSeriaExchangeRules.Validate(current,actual,nextCharacter,next,seriaPurchase,seriaCatalog!);
             if(freePurchase is not null)LocalCashFreePurchaseRules.Validate(current,actual,nextCharacter,premium is null?next:next with {Premium=before.Premium},freePurchase,freeCatalog!,freeTemplates!);
             if(progressProof is not null)
             {
-                var revalidated=progressProof.Apply(current,actual,nextCharacter,next);
+                var revalidated=progressProof.ValidateAndApply(current,actual,nextCharacter,next);
                 if(!LocalItemRules.SameAssets(progressed,revalidated))throw new InvalidDataException("Battle Pass gameplay progress changed during preparation");
                 next=progressed;
             }
+            bool goldOnly=dungeonGold&&newReceiptKeys.Length==1&&newReceiptKeys[0].StartsWith("dungeon-pickup:",StringComparison.Ordinal)
+                &&next.Gold>before.Gold&&next.Items==before.Items&&next.Weapons==before.Weapons
+                &&LocalItemRules.SameAssets(before with {Gold=next.Gold,Receipts=next.Receipts},next);
+            bool combatReceipt=(battlePassCombat is not null||partyKill is not null||goldOnly)&&newReceiptKeys.Length==1;
+            int changesBefore=dungeonFatigue||combatReceipt?SQLitePCL.raw.sqlite3_total_changes(db.Handle!):0;
             if(adventure is not null)SaveAdventure(db,transaction,current,adventure);
             if(support is not null)SaveSupportGift(db,transaction,current,support);
             if(periodConnection is not null)SavePeriodConnection(db,transaction,current,periodConnection);
@@ -554,6 +625,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(weiyangChange is not null)WriteWeiyangRows(db,transaction,current,weiyangChange);
             if(talismanChange is not null)WriteTalismanRows(db,transaction,current,talismanChange);
             if(collectBox is not null)SaveCollectBox(db,transaction,current,collectBox);
+            UpdateEpicPieces(db,transaction,current,disassembly?.EpicPieces??expertDisassembly?.Pieces,inventoryAction?.Epic);
             if(!compassImport.IsDefaultOrEmpty)InsertCompasses(db,transaction,current,compassImport);
             if(weiyang is not null)
             {
@@ -584,25 +656,27 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
                 if(!identityIndex.Serials.Add(serial))throw new InvalidDataException("Native pet serial duplicates a saved pet");return serial;
             }
             // A split creates a distinct item. The native sort lock remains with the source UID.
-            var materialized=LocalItemRules.WithItems(next,LocalItemRules.All(next).Select(x=>x.InstanceId==Guid.Empty
-                ?x with {InstanceId=Allocate(),Attributes=x.Attributes.NativeSortLocked?x.Attributes with {NativeSortLocked=false}:x.Attributes}:x));
+            var materialized=next.Items==before.Items&&next.Weapons==before.Weapons?next:
+                LocalItemRules.WithItems(next,LocalItemRules.All(next).Select(x=>x.InstanceId==Guid.Empty
+                    ?x with {InstanceId=Allocate(),Attributes=x.Attributes.NativeSortLocked?x.Attributes with {NativeSortLocked=false}:x.Attributes}:x));
             long revision=checked(before.Revision+1);
-            bool shared=next.AccountCargoGold!=before.AccountCargoGold||next.UniqueAvatarGauge!=before.UniqueAvatarGauge||next.Cera!=before.Cera||next.Mileage!=before.Mileage||next.Premium!=before.Premium||next.TreasureGauge!=before.TreasureGauge||next.AccountCargoCapacity!=before.AccountCargoCapacity||!SameCargo(before,next)||!LocalItemRules.SameCashPurchases(before,next)||!LocalOculusGuideBindingRules.Same(before,next);
-            materialized=materialized with {Revision=revision,LastMove=next.LastMove,
-                AccountRevision=shared?checked(before.AccountRevision+1):before.AccountRevision,
-                Receipts=materialized.Receipts.SetItems(materialized.Receipts.Where(p=>!before.Receipts.ContainsKey(p.Key))
-                    .Select(p=>new KeyValuePair<string,LocalRewardReceipt>(p.Key,p.Value with
-                    {Revision=revision,Grants=p.Value.MetadataOnly?[]:LocalAssetMutations.Granted(before,materialized)})))};
+            bool shared=next.AccountCargoGold!=before.AccountCargoGold||next.UniqueAvatarGauge!=before.UniqueAvatarGauge||next.Cera!=before.Cera||next.Mileage!=before.Mileage||next.EventCera!=before.EventCera||next.Premium!=before.Premium||next.TreasureGauge!=before.TreasureGauge||next.AccountCargoCapacity!=before.AccountCargoCapacity||!SameCargo(before,next)||!LocalItemRules.SameCashPurchases(before,next)||!LocalOculusGuideBindingRules.Same(before,next);
+            var grants=newReceiptKeys.Any(key=>!next.Receipts[key].MetadataOnly)?LocalAssetMutations.Granted(before,materialized):[];
+            materialized=receiptAdditions.Materialize(before,materialized,revision,grants) with
+                {Revision=revision,LastMove=next.LastMove,AccountRevision=shared?checked(before.AccountRevision+1):before.AccountRevision};
             materialized=materialized with {Exchange=LocalFateExchangeRules.Materialize(before,next,materialized),PendingExchange=null};
             battlePassCombat?.ValidateMaterialized(current,actual,materialized);
             var character=nextCharacter with {Revision=revision,Gameplay=nextCharacter.Gameplay.MaterializePendingAssets(Allocate)
                 .MaterializeSpecialAssets(Allocate,AllocatePetSerial)};
             if(!LocalSpecialAssetsRules.MatchesSpecialMaterialization(nextCharacter.Gameplay,character.Gameplay))
                 throw new InvalidDataException("Prepared special assets differ from their complete frozen plan");
-            materialized=materialized with {Receipts=materialized.Receipts.SetItems(materialized.Receipts
-                .Where(p=>!before.Receipts.ContainsKey(p.Key)&&!p.Value.SpecialGrants.IsDefault)
-                .Select(p=>new KeyValuePair<string,LocalRewardReceipt>(p.Key,p.Value with
-                {SpecialGrants=LocalSpecialReceiptRules.Materialize(p.Value.SpecialGrants,nextCharacter.Gameplay,character.Gameplay)})))};
+            foreach(var key in newReceiptKeys)
+            {
+                var receipt=materialized.Receipts[key];
+                if(!receipt.SpecialGrants.IsDefault)
+                    materialized=materialized with {Receipts=materialized.Receipts.SetItem(key,receipt with
+                        {SpecialGrants=LocalSpecialReceiptRules.Materialize(receipt.SpecialGrants,nextCharacter.Gameplay,character.Gameplay)})};
+            }
             var proposed=LocalAssetsRules.ProposedGameplayAccount(expected,before,character,materialized);
             LocalCharacter? mailRecipient=null;
             if(playerMail is not null)
@@ -619,7 +693,30 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
                 || reserved.Any(x=>LocalItemRules.All(materialized).Any(y=>y.InstanceId==x.InstanceId)))
                 throw new InvalidDataException("Reserved assets duplicate an inventory identity");
             if(cdkMail is not null)GmOperationsStore.CommitCdk(db,transaction,cdkMail);
-            SaveReceiptJson(db,transaction,character.Id,materialized.Receipts,receiptBefore,token);
+            AppendReceipts(db,transaction,character.Id,materialized.Receipts,newReceiptKeys,token);
+            goldOnly=goldOnly&&!shared&&ReferenceEquals(character.Gameplay,expected.Selected!.Gameplay);
+            if(goldOnly)
+            {
+                // The character profile, equipment and shared wallet have already been
+                // checked in this transaction. Only advance gold and the revision.
+                using var gold=db.StoreCommand();gold.Transaction=transaction;
+                gold.CommandText="""
+                    UPDATE local_entry_characters SET gold=$gold,revision=$nextRevision
+                    WHERE id=$id AND account=$account AND revision=$revision AND gold=$oldGold
+                    AND EXISTS(SELECT 1 FROM local_entry_accounts WHERE account=$account AND owner=$owner AND epoch=$epoch
+                        AND phase=$phase AND selected_id=$id AND asset_revision=$assetRevision AND cera=$oldCera)
+                    RETURNING gold,revision
+                    """;
+                BindAccount(gold);LocalExpected(gold,current);
+                gold.Parameters.AddWithValue("$id",character.Id);gold.Parameters.AddWithValue("$revision",before.Revision);
+                gold.Parameters.AddWithValue("$gold",materialized.Gold);gold.Parameters.AddWithValue("$oldGold",before.Gold);
+                gold.Parameters.AddWithValue("$nextRevision",revision);gold.Parameters.AddWithValue("$assetRevision",current.AssetRevision);
+                gold.Parameters.AddWithValue("$oldCera",current.Cera);
+                using var returned=await gold.ExecuteReaderAsync(token);
+                if(!await returned.ReadAsync(token)||returned.GetInt64(0)!=materialized.Gold||returned.GetInt64(1)!=revision)
+                    throw new LocalEntryLeaseException();
+            }
+            else
             using(var update=db.StoreCommand())
             {
                 bool updatePosition=communicator is not null||teleport is not null||sirocoReturn is not null;
@@ -667,12 +764,13 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(shared)
             {
                 using var wallet=db.StoreCommand();wallet.Transaction=transaction;wallet.CommandText="""
-                    UPDATE local_entry_accounts SET cera=$cera,mileage=$mileage,cargo_gold=$cargoGold,asset_revision=$next,cargo_capacity=$capacity,treasure_gauge=$gauge,unique_avatar_gauge=$uniqueGauge,oculus_guide_bindings_json=$oculusBindings
-                    WHERE account=$account AND owner IS $owner AND epoch=$epoch AND asset_revision=$old AND cera=$before AND cargo_gold=$oldCargoGold AND treasure_gauge=$oldGauge AND mileage=$oldMileage;
+                    UPDATE local_entry_accounts SET cera=$cera,mileage=$mileage,event_cera=$eventCera,cargo_gold=$cargoGold,asset_revision=$next,cargo_capacity=$capacity,treasure_gauge=$gauge,unique_avatar_gauge=$uniqueGauge,oculus_guide_bindings_json=$oculusBindings
+                    WHERE account=$account AND owner IS $owner AND epoch=$epoch AND asset_revision=$old AND cera=$before AND cargo_gold=$oldCargoGold AND treasure_gauge=$oldGauge AND mileage=$oldMileage AND event_cera=$oldEventCera;
                     """;
                 BindAccount(wallet);
                 wallet.Parameters.AddWithValue("$uniqueGauge",materialized.UniqueAvatarGauge);
                 wallet.Parameters.AddWithValue("$mileage",materialized.Mileage);wallet.Parameters.AddWithValue("$oldMileage",before.Mileage);
+                wallet.Parameters.AddWithValue("$eventCera",materialized.EventCera);wallet.Parameters.AddWithValue("$oldEventCera",before.EventCera);
                 wallet.Parameters.AddWithValue("$cargoGold",materialized.AccountCargoGold);wallet.Parameters.AddWithValue("$oldCargoGold",before.AccountCargoGold);
                 wallet.Parameters.AddWithValue("$cera",materialized.Cera);wallet.Parameters.AddWithValue("$next",materialized.AccountRevision);
                 wallet.Parameters.AddWithValue("$capacity",materialized.AccountCargoCapacity);wallet.Parameters.AddWithValue("$old",before.AccountRevision);
@@ -690,7 +788,11 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
                 history.Parameters.AddWithValue("$id",(long)purchase.Key);history.Parameters.AddWithValue("$period",purchase.Value.PeriodStart);history.Parameters.AddWithValue("$count",(long)purchase.Value.Count);
                 await history.ExecuteNonQueryAsync(token);
             }
-            await SaveAssetRows(db,transaction,before,materialized,token);
+            // ReadAccountAssetIdentities already checked all three tables under
+            // this writer lock. Only a single character + receipt can reuse that check.
+            bool sameInventory=combatReceipt&&!shared&&before.Items==materialized.Items&&before.Weapons==materialized.Weapons
+                &&SQLitePCL.raw.sqlite3_total_changes(db.Handle!)-changesBefore==(db is NativeStorageSql.PlayersConnection?6:4);
+            await SaveAssetRows(db,transaction,before,materialized,token,sameInventory);
             await SavePremium(db,transaction,before,materialized,token);
             await AppendFateExchange(db,transaction,before,next,materialized,token);
             onWrite?.Invoke(new(db,transaction,db is NativeStorageSql.PlayersConnection));
@@ -698,14 +800,36 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(itemProtection is not null)SaveItemProtection(db,transaction,current,actual,itemProtection);
             // Kills are the most frequent write. The full state was checked above under the writer lock, every row update
             // reports its count, and the next save compares the durable rows again before it changes anything.
-            if(battlePassCombat is not null&&itemProtection is null)
+            // Ordinary teammate XP uses the same checked combat commit only when no item or
+            // shared account row changed. Validate the frozen kill without awarding pass events.
+            bool partyExperience=partyKill is not null&&!shared&&before.Items==materialized.Items&&before.Weapons==materialized.Weapons;
+            if(partyExperience&&partyKill is {} kill)
+            {
+                var key=LocalDungeonCombatRules.DeathKey(kill.Run,kill.Room,kill.Actor);
+                if(!kill.Run.Current(current)||!newReceiptKeys.Contains(key)||materialized.Receipts[key].Revision!=revision)
+                    throw new InvalidDataException("Party kill does not belong to this character's current death transaction");
+                _=LocalDungeonCombatRules.ReadCommittedDeath(current,materialized,kill.Run,kill.Room,kill.Actor,allowScriptTerminal:false);
+            }
+            // A fatigue-only transition writes one character. NativeSaveDelta also captures
+            // its old image and dirty key. Extra changes (including trigger writes) require
+            // the full read-back below, just like a ticket, quest or shared account change.
+            bool fatigueOnly=dungeonFatigue&&!shared&&newReceiptKeys.IsEmpty
+                &&SQLitePCL.raw.sqlite3_total_changes(db.Handle!)-changesBefore==(db is NativeStorageSql.PlayersConnection?3:1);
+            // Gold adds exactly three writes (receipt, head and index) on top of
+            // the character and its native captures. Extra writes require full read-back.
+            bool checkedGold=goldOnly&&SQLitePCL.raw.sqlite3_total_changes(db.Handle!)-changesBefore
+                ==(db is NativeStorageSql.PlayersConnection?6:4);
+            if((battlePassCombat is not null||partyExperience||fatigueOnly||checkedGold)&&itemProtection is null)
             {
                 token.ThrowIfCancellationRequested();FlushPlayers(db,transaction,token);
-                return new AssetsWrite(db,transaction,proposed,materialized,progressProof);
+                var combatHead=ReadHead(db,transaction,character.Id);
+                combatHead.CheckAppend(receiptBefore,newReceiptKeys.Length);
+                return Prepared(combatHead);
             }
             var saved=await ReadLocalSnapshot(db,transaction,token);
             if(webTarget!=null)saved=webTarget.Project(saved);
-            var savedAssets=await ReadAssets(db,transaction,saved,token);
+            var (savedAssets,savedHead)=await ReadAssetsAndReceipts(db,transaction,saved,token,
+                new(receiptBefore,newReceiptKeys.Length,materialized.Receipts));
             if(webTarget!=null)_=await ReadAccountAssetIdentities(db,transaction,saved,token);
             LocalAssetsRules.Validate(savedAssets,saved);
             var facts=saved with {EmptyRosterProbe=proposed.EmptyRosterProbe,LastSceneTransition=proposed.LastSceneTransition};
@@ -715,7 +839,10 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(!LocalAssetsRules.SameAccountFacts(facts,proposed)||!LocalItemRules.SameAssets(savedAssets,expectedAssets))
                 throw new InvalidDataException("Stored gameplay facts differ from the authorized complete mutation");
             if(itemProtection is not null)materialized=savedAssets;
-            token.ThrowIfCancellationRequested();FlushPlayers(db,transaction,token);return new AssetsWrite(db,transaction,proposed,materialized,progressProof);
+            token.ThrowIfCancellationRequested();FlushPlayers(db,transaction,token);return Prepared(savedHead);
+
+            AssetsWrite Prepared(ReceiptHead head)=>new(db,transaction,proposed,materialized,progressProof,
+                newReceiptKeys.IsEmpty?null:()=>_receiptSnapshots[character.Id]=new(head,new(materialized.Receipts)));
         }
         catch(Exception ex)
         {
@@ -725,12 +852,13 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
     }
     private static bool SameCargo(LocalAssetsSnapshot before,LocalAssetsSnapshot next)
     {
+        if(before.Items==next.Items&&before.Weapons==next.Weapons)return true;
         var a=LocalItemRules.All(before).Where(x=>LocalItemRules.SharedLocation(x.Location)||LocalSharedMaterialRules.IsShared(x)).ToArray();
         var b=LocalItemRules.All(next).Where(x=>LocalItemRules.SharedLocation(x.Location)||LocalSharedMaterialRules.IsShared(x)).ToArray();
         return a.Length==b.Length&&a.All(x=>b.Any(y=>LocalItemRules.Same(x,y)));
     }
     private sealed class AssetsWrite(SqliteConnection db,SqliteTransaction transaction,
-        LocalAccountSnapshot proposed,LocalAssetsSnapshot assets,LocalBattlePassGameplayProgress? battlePassProgress=null) : IPreparedLocalAssetsWrite
+        LocalAccountSnapshot proposed,LocalAssetsSnapshot assets,LocalBattlePassGameplayProgress? battlePassProgress=null,Action? committed=null) : IPreparedLocalAssetsWrite
     {
         private bool _finished;private int _disposed;
         public LocalBattlePassGameplayProgress? BattlePassProgress=>battlePassProgress;
@@ -738,7 +866,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         public LocalAssetsSnapshot ProposedAssets=>assets;
         public void Commit()
         {
-            try{transaction.CommitWrite();_finished=true;}
+            try{transaction.CommitWrite();_finished=true;committed?.Invoke();}
             catch(SqliteException ex) when(ex.SqliteErrorCode is 5 or 6 or 19)
             {
                 bool rolledBack=false;try{transaction.RollbackWrite();rolledBack=true;}catch(Exception){ }

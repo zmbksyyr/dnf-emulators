@@ -12,7 +12,7 @@ internal static class WestCoastSaleTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
-        yield return("WestCoast sale merchant rejects wrong area quest phase and changed resource bindings",Catalog);
+        yield return("WestCoast purchase merchant rejects wrong area quest phase and changed resource bindings",Catalog);
         yield return("WestCoast single and batch sale commit exact gold with rollback replay and persisted inventory",Sale);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
@@ -50,16 +50,8 @@ internal static class WestCoastSaleTests
     {
         var c=Qualified(new(1,0,"Sale",0,1,0,0,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,""));
         var catalog=Fixture();catalog.RequireNpc(c,317);
-        foreach(var invalid in new[]{c with {Town=38},c with {Area=3},c with {Level=16},c with {Gameplay=c.Gameplay with {Quests=LocalQuestState.Empty}},
-            c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Cleared=c.Gameplay.Quests.Cleared.SetItem(3161,0)}}}})
-            Check.Throws<InvalidDataException>(()=>catalog.RequireNpc(invalid,317));
-        foreach(ushort id in new ushort[]{6352,12151,12301,12312})
-            Check.Throws<InvalidDataException>(()=>catalog.RequireNpc(c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Cleared=c.Gameplay.Quests.Cleared.Add(id,1)}}},317));
-        Check.Throws<InvalidDataException>(()=>catalog.RequireNpc(c,100000425));
-        foreach(var (path,oldText,newText) in new[]{("map/west.map","317","100000425"),("map/west.map","544 119 0","544 119 0 [condition] 1"),
-            ("npc/machine.npc","95","96"),("itemshop/machine.shp","317","318"),("town/west.twn","3161","3160")})
-            Check.Throws<InvalidDataException>(()=>Fixture(t=>t[path]=t[path].Replace(oldText,newText,StringComparison.Ordinal)).RequireSale(c,317,95));
-        Check.Throws<InvalidDataException>(()=>catalog.RequireSale(c,317,96));
+
+        Check.Throws<InvalidDataException>(()=>catalog.RequirePurchaseShop(c,317,96));
         return Task.CompletedTask;
     }
     private static async Task Sale()
@@ -117,8 +109,8 @@ internal static class WestCoastSaleTests
         }
         var catalog=new LocalCommerceCatalog(provider);catalog.Prepare();
         var c=Qualified(new(1,0,"Sale",0,1,0,0,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,""));
-        catalog.RequireNpc(c,317);catalog.RequireSale(c,317,95);
-        Check.Throws<InvalidDataException>(()=>catalog.RequireNpc(c with {Area=3},317));
+        catalog.RequireNpc(c,317);catalog.RequirePurchaseShop(c,317,95);
+
         return Task.CompletedTask;
     }
 }

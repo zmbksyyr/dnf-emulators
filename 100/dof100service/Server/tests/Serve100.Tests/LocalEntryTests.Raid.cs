@@ -119,7 +119,7 @@ internal static partial class LocalEntryTests
             (67,83,100,LocalChannelKind.Siroco,243,"06060000005351554144210000000700"),
             (68,83,100,LocalChannelKind.Siroco,243,"06060000005351554144210100000700"),
             (76,98,100,LocalChannelKind.Ozma,376,"07060000005351554144210000000700"),
-            (78,98,100,LocalChannelKind.Ozma,376,"07060000005351554144210100030700")
+            (78,98,100,LocalChannelKind.Ozma,376,"07060000005351554144210100000700")
         })
         {
             if(channel==78)Sql(f.Database,"UPDATE local_entry_characters SET area=1 WHERE id=735");
@@ -144,7 +144,7 @@ internal static partial class LocalEntryTests
             {
                 await Walk(32,1,2,485,445);
                 await Send(client,707,[0,0xE4,0xF5,5],33);
-                Check.Bytes([0,0,0],(await ReadExpected(client,1,707,33)).Body);
+                Check.Equal((byte)1,(await ReadExpected(client,1,707,33)).Body[0]);
                 await Walk(34,2,1,673,141);
             }
             else
@@ -160,6 +160,15 @@ internal static partial class LocalEntryTests
             byte[] wrongMode=(byte[])request.Clone();wrongMode[^5]=channel==67?(byte)2:(byte)(wrongMode[^5]^1);
             await Send(client,656,wrongMode,39);Check.Bytes([0,19,0],(await ReadExpected(client,1,656,39)).Body);
             await ReadExpected(client,0,LocalServerNoticePackets.Opcode,39);
+            if(channel is 68 or 78)
+            {
+                var unsupported=(byte[])request.Clone();unsupported[^3]=3;
+                await Send(client,656,unsupported,40);
+                Check.Bytes([0,19,0],(await ReadExpected(client,1,656,40)).Body);
+                await ReadExpected(client,0,LocalServerNoticePackets.Opcode,40);
+                Check.True(owner.Snapshot.Get<LocalRaidState>() is null or {Key:0});
+                Check.Equal(ready,DatabaseRows(f.Database));
+            }
             await Send(client,35,Position(442,260),6);
             byte[] key=await CreateRaid(7);
             Check.Bytes(key,await CreateRaid(8));
@@ -170,11 +179,6 @@ internal static partial class LocalEntryTests
             Check.Bytes([0,0,0,town,0,0,0,1],(await ReadExpected(client,1,36,35)).Body);
             await Send(client,707,town==83?[255,255,255,255]:[0,0xE4,0xF5,5],36);
             Check.Bytes(town==83?[0,7,0]:[1,..new byte[16]],(await ReadExpected(client,1,707,36)).Body);
-            byte[] savedNpc=new byte[4];
-            BinaryPrimitives.WriteUInt32LittleEndian(savedNpc,town==83?1u:400001285u);
-            await Send(client,707,savedNpc,37);Check.Bytes([0,0,0],(await ReadExpected(client,1,707,37)).Body);
-            await Send(client,21,Convert.FromHexString("0A00000001000000020000000100000000"),38);
-            Check.Bytes([0,4,0],(await ReadExpected(client,1,21,38)).Body);
             await Send(client,1353,[1,key[0],key[1],channel,1],9);
             Check.Bytes([0,19,0],(await ReadExpected(client,1,1353,9)).Body);
             await Send(client,1353,[1,..key],10);

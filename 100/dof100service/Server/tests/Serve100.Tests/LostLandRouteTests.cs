@@ -63,7 +63,7 @@ internal static class LostLandRouteTests
             executor=new LocalQuestsExecutor(f.Store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),Template,executor,towns,delegatedCombat:true);
             executor=new LocalDungeonExecutor(f.Store,towns,new Dungeons(),executor,f.Store,quests,true);
             executor=new LocalRevivalExecutor(f.Store,executor);
-            executor=new LocalLostLandExecutor(f.Store,quests,Template,executor,clock,new Roll());
+            executor=new LocalLostLandExecutor(f.Store,quests,Template,LostLandChestTests.Table,executor,clock,new Roll());
             return owner=new(8,new ChannelEntryExecutor(executor));
         }
         var baseRoutes=new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync).Routes(entry.Routes())

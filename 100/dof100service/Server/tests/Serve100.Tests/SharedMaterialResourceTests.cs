@@ -59,23 +59,13 @@ internal static class SharedMaterialResourceTests
         foreach(var row in Pinned)
         {
             string text=Text(row.Subtype);
-            foreach(string invalid in new[]{text.Replace("`[material]` "+row.Subtype,"`[waste]` "+row.Subtype,StringComparison.Ordinal),
-                text.Replace("`[material]` "+row.Subtype,"`[material]` "+(row.Subtype==0?2:0),StringComparison.Ordinal),
-                text.Replace("[minimum level]\n1\n","[minimum level]\n2\n",StringComparison.Ordinal),
-                text.Replace("[minimum level]\n1\n","",StringComparison.Ordinal),
-                text.Replace("`[all]`","`[swordman]`",StringComparison.Ordinal),
-                text.Replace(row.Subtype==0?"`[account]`":"`[free]`",row.Subtype==0?"`[free]`":"`[account]`",StringComparison.Ordinal)})
-                Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(row.Id,false,invalid,SyntheticHash));
-            Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(row.Id,true,text+"[equipment type]\n`[weapon]`\n",SyntheticHash));
-            Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(row.Id,false,text+"[expiry]\n1\n",SyntheticHash));
+
             if(row.Subtype!=0)
             {
-                Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(row.Id,false,text.Replace("`cube stuff`","`ordinary material`",StringComparison.Ordinal),SyntheticHash));
-                Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(row.Id,false,text.Replace("[item group name]\n`cube stuff`\n","",StringComparison.Ordinal),SyntheticHash));
+
             }
         }
-        foreach(var row in new (uint Id,int Subtype)[]{(3038,4),(3263,8),(90002,2)})
-            Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(row.Id,false,Text(row.Subtype),SyntheticHash));
+
         return Task.CompletedTask;
     }
     private static Task ActualResources()

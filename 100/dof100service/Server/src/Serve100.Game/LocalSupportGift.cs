@@ -3,10 +3,11 @@ using System.Collections.Immutable;
 namespace Serve100.Game;
 
 public sealed record LocalSupportState(string Version,bool Claimed,long Started,long Expires,bool Tutorial,int UserType,
-    LocalReturnAttendance? Attendance=null)
+    LocalReturnAttendance? Attendance=null,bool HasPeriod=false)
 {
     public bool Eligible(long now)=>UserType==1&&!Claimed&&Started<=now&&now<Expires;
     public bool Active(long now)=>Started<=now&&now<Expires;
+    public bool ReturnEvent(long now)=>HasPeriod&&UserType==1&&Active(now);
 }
 
 /// <summary>
@@ -18,6 +19,8 @@ public sealed record LocalSupportState(string Version,bool Claimed,long Started,
 public sealed record LocalReturnAttendance(int Days,int ClaimedMask,int DayKey,int DungeonClears,int DungeonClaimed,int CoinsEarned,bool WelcomeClaimed)
 {
     public const int MaxDays=14;
+    public const int ClearsPerTier=10;
+    public int NextDungeonTier=>DungeonClaimed<MaxDays&&DungeonClears>=(DungeonClaimed+1)*ClearsPerTier?DungeonClaimed+1:0;
     public bool IsClaimed(int day)=>(ClaimedMask&(1<<(day-1)))!=0;
     public int NextClaim=>Enumerable.Range(1,Math.Min(Days,MaxDays)).FirstOrDefault(day=>!IsClaimed(day));
     public int Claimable=>Enumerable.Range(1,Math.Min(Days,MaxDays)).Count(day=>!IsClaimed(day));
@@ -29,7 +32,8 @@ public sealed record LocalReturnAttendance(int Days,int ClaimedMask,int DayKey,i
     }
 }
 
-public sealed record LocalSupportCommand(bool Claim,bool Attendance=false,bool Tutorial=false):SessionCommand;
+public enum LocalReturnClaim:byte { None,Welcome=1,Attendance=2,Dungeon=4 }
+public sealed record LocalSupportCommand(bool Claim,bool Attendance=false,bool Tutorial=false,LocalReturnClaim Event=LocalReturnClaim.None):SessionCommand;
 public sealed record LocalSupportOutcome(string Status,LocalSupportState? State=null,LocalAccountSnapshot? Account=null,
     LocalAssetsSnapshot? Assets=null,ImmutableArray<LocalItemAsset> Rewards=default):IModuleOutcome
 {
@@ -56,18 +60,24 @@ public sealed class LocalSupportPlan
     public LocalAssetsSnapshot Assets {get;}
     /// <summary>0 = 欢迎礼包；1..14 = 回归签到第几天。</summary>
     public int AttendanceDay {get;}
+    public int DungeonTier {get;private init;}
+    public bool EventWelcome {get;private init;}
     private LocalSupportPlan(LocalSupportState original,DateTimeOffset now,LocalAssetsSnapshot assets,int day=0)
         =>(Original,At,Assets,AttendanceDay)=(original,now,assets,day);
 
     public static LocalSupportPlan CreateAttendance(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalSupportState profile,
-        DateTimeOffset now,ILocalItemTemplates items,ImmutableArray<uint> rewards)
+        DateTimeOffset now,ILocalItemTemplates items,ImmutableArray<uint> rewards,LocalReturnClaim kind=LocalReturnClaim.Attendance)
     {
-        int day=profile.Attendance?.NextClaim??0;
-        if(!profile.Active(now.ToUnixTimeSeconds())||day<=0||day>rewards.Length)throw new InvalidDataException("No attendance reward to claim");
+        int day=kind switch {
+            LocalReturnClaim.Welcome when profile.Attendance is {WelcomeClaimed:false}=>1,
+            LocalReturnClaim.Dungeon=>profile.Attendance?.NextDungeonTier??0,
+            LocalReturnClaim.Attendance=>profile.Attendance?.NextClaim??0,_=>0};
+        if(!profile.ReturnEvent(now.ToUnixTimeSeconds())||day<=0||day>rewards.Length)throw new InvalidDataException("No return reward to claim");
         if(items.Get(rewards[day-1]) is not {Kind:LocalItemKind.Stackable} item||item.TemplateId!=rewards[day-1])
             throw new InvalidDataException("Attendance reward template is unavailable");
         var assets=LocalAssetMutations.PlanChange(account,before,[],[LocalGiftBoxRules.Grant(item,1,now)],new(),preferQuickSlots:false);
-        return new(profile,now,assets,day);
+        return new(profile,now,assets,kind==LocalReturnClaim.Attendance?day:0)
+            {DungeonTier=kind==LocalReturnClaim.Dungeon?day:0,EventWelcome=kind==LocalReturnClaim.Welcome};
     }
 
     public static LocalSupportPlan Create(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalSupportState profile,
@@ -88,7 +98,7 @@ public sealed class LocalSupportPlan
 }
 
 public sealed class LocalSupportExecutor(ILocalSupportStore store,ILocalAssetsStore inventory,ILocalItemTemplates items,
-    ICommandExecutor inner,Func<DateTimeOffset>? clock=null,ImmutableArray<uint> attendance=default):ICommandExecutor
+    ICommandExecutor inner,Func<DateTimeOffset>? clock=null,ImmutableArray<uint> attendance=default,ImmutableArray<uint> dungeonRewards=default):ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -107,7 +117,7 @@ public sealed class LocalSupportExecutor(ILocalSupportStore store,ILocalAssetsSt
                 state=await store.CompleteSupportTutorialAsync(account,now,token);
                 return Result(state is {Tutorial:true}?"TutorialCompleted":"Unavailable",state);
             }
-            if(request.Attendance)return await AttendanceAsync(request.Claim,state,account,actor,now,context,token);
+            if(request.Attendance||request.Event!=LocalReturnClaim.None)return await AttendanceAsync(request,state,account,actor,now,context,token);
             if(state is null||items.Get(490017645) is null||items.Get(490017641) is null)return Result("Unavailable");
             if(!request.Claim)return Result("Projected",state);
             if(!state.Eligible(now.ToUnixTimeSeconds()))return Result("Unavailable",state);
@@ -140,34 +150,40 @@ public sealed class LocalSupportExecutor(ILocalSupportStore store,ILocalAssetsSt
     }
 
     // 投影（N1811）时把新游戏日计入签到；领取时发放最早一天未领的奖励并写回领取位，两步都在 return_system 文档里。
-    private async ValueTask<CommandEffect> AttendanceAsync(bool claim,LocalSupportState? state,LocalAccountSnapshot account,LocalCharacter actor,
+    private async ValueTask<CommandEffect> AttendanceAsync(LocalSupportCommand request,LocalSupportState? state,LocalAccountSnapshot account,LocalCharacter actor,
         DateTimeOffset now,CommandContext context,CancellationToken token)
     {
         CommandEffect Result(string status,LocalSupportState? current=null)=>new("LocalSupport",new LocalSupportOutcome(status,current));
-        var rewards=attendance.IsDefault?[]:attendance;
-        if(state is not {Attendance:{} progress}||rewards.Length==0)return Result("Unavailable",state);
-        if(state.Active(now.ToUnixTimeSeconds())&&progress.DayKey!=LocalReturnAttendance.DayKeyOf(now)&&progress.Days<LocalReturnAttendance.MaxDays)
+        var kind=request.Attendance?LocalReturnClaim.Attendance:request.Event;
+        var rewards=kind switch {LocalReturnClaim.Dungeon=>dungeonRewards,LocalReturnClaim.Welcome=>[490023252u],_=>attendance};
+        if(state is not {Attendance:{} progress}||!state.ReturnEvent(now.ToUnixTimeSeconds())||rewards.IsDefaultOrEmpty)
+            return Result("Unavailable",state);
+        if(kind==LocalReturnClaim.Attendance&&progress.DayKey!=LocalReturnAttendance.DayKeyOf(now)&&progress.Days<LocalReturnAttendance.MaxDays)
             state=await store.TouchAttendanceAsync(account,state,now,token)??state;
-        if(!claim)return Result("Projected",state);
-        if(state.Attendance!.NextClaim==0||!state.Active(now.ToUnixTimeSeconds()))return Result("Unavailable",state);
+        if(!request.Claim)return Result("Projected",state);
+        if(kind switch {LocalReturnClaim.Dungeon=>state.Attendance!.NextDungeonTier==0,LocalReturnClaim.Welcome=>state.Attendance!.WelcomeClaimed,
+            _=>state.Attendance!.NextClaim==0})
+            return Result("Unavailable",state);
         if(account.Phase!=LocalEntryPhase.TownReady
             ||context.Snapshot.Get<LocalChannelState>() is {Kind:not LocalChannelKind.Town}
             ||!LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))
             return Result("Scene",state);
         var before=await inventory.ReadAssetsAsync(account,token);
         LocalAssetsRules.Validate(before,account);
-        var plan=LocalSupportPlan.CreateAttendance(account,before,state,now,items,rewards);
+        var plan=LocalSupportPlan.CreateAttendance(account,before,state,now,items,rewards,kind);
         token.ThrowIfCancellationRequested();
         var write=await store.PrepareSupportAsync(account,before,plan,token);
         try
         {
             LocalPreparedGameplayProof.Validate(write,account,before,actor,plan.Assets);
-            uint template=rewards[plan.AttendanceDay-1];
+            uint template=rewards[plan.EventWelcome?0:Math.Max(plan.DungeonTier,plan.AttendanceDay)-1];
             var granted=LocalAssetMutations.Granted(before,write.ProposedAssets);
             var ids=granted.Select(g=>g.InstanceId).ToHashSet();
             var rows=write.ProposedAssets.Items.Where(x=>ids.Contains(x.InstanceId)).ToImmutableArray();
             if(rows.Length!=1||rows[0].Template.TemplateId!=template)throw new InvalidDataException("Attendance reward inventory mismatch");
-            var claimed=state with {Attendance=state.Attendance with {ClaimedMask=state.Attendance.ClaimedMask|1<<(plan.AttendanceDay-1)}};
+            var claimed=state with {Attendance=plan.EventWelcome?state.Attendance! with {WelcomeClaimed=true}
+                :plan.DungeonTier!=0?state.Attendance! with {DungeonClaimed=plan.DungeonTier}
+                :state.Attendance! with {ClaimedMask=state.Attendance!.ClaimedMask|1<<(plan.AttendanceDay-1)}};
             var success=new LocalSupportOutcome("Claimed",claimed,write.ProposedAccount,write.ProposedAssets,rows);
             return new("LocalSupport",Prepared:new Prepared(write,success,Result("Commit")));
         }

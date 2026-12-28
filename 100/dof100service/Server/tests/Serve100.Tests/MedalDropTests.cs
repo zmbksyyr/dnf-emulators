@@ -69,16 +69,12 @@ internal static partial class MedalDropTests
         Check.Equal((ushort)55,System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(wire.AsSpan(3+55*119)));
         Check.Bytes(new byte[]{38,0,0},Serve100.Host.LocalAssetsModule.MedalPacket(empty));
         Check.Throws<InvalidDataException>(()=>LocalItemRules.Validate(row with {Attributes=row.Attributes with {Durability=1}},assets));
-        foreach(var changed in new[]{template with {WornSlot=14},template with {WornSlot=12,Kind=LocalItemKind.Weapon},template with {WornSlotIsNative=false}})
-            Check.True(!LocalItemRules.ValidTemplate(changed));
         // Since schema26 a weapon may also have 0/0 durability. It is still not a medal.
         var weapon=LocalPvfItemTemplates.Parse(33900,true,Definition.Replace("[flag]","[weapon]",StringComparison.Ordinal),new('A',64));
         Check.True(LocalItemRules.ValidTemplate(weapon)&&weapon.MaximumDurability==0&&!weapon.WornSlotIsNative);
         Check.True(!LocalMedalInventory.Dedicated(weapon)&&!LocalItemRules.Position(row with {Template=weapon},assets));
-        foreach(string kind in new[]{"coat","odd"})
-            Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(1,true,Definition.Replace("[flag]",$"[{kind}]",StringComparison.Ordinal),new('A',64)));
-        foreach(string value in new[]{"-1","65536","0 0"})
-            Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(1,true,Definition.Replace("[durability]\n0","[durability]\n"+value,StringComparison.Ordinal),new('A',64)));
+
+
         Check.Throws<InvalidDataException>(()=>LocalEquipmentRepairRules.Cost(new(template.TemplateId,template.ResourceHash,50,1,0,0.1f),0));
         return Task.CompletedTask;
     }

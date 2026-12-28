@@ -14,6 +14,7 @@ public sealed partial class LocalPartyWorld
         public readonly byte Slot=slot;
         public Peer? Player;
         public byte Team=slot<4?(byte)255:(byte)254;
+        public bool Fighter=>Team<=2;
         public bool Ready,Alive,Reported;
         public uint Kills;
         public FreeDuelSeat Wire()=>new(Slot,Team,Player?.Actor??ushort.MaxValue,Ready,Kills);
@@ -25,6 +26,7 @@ public sealed partial class LocalPartyWorld
         public readonly FreeDuelCreate Request=request;
         public readonly DuelSeat[] Seats=Enumerable.Range(0,8).Select(i=>new DuelSeat((byte)i)).ToArray();
         public IEnumerable<DuelSeat> Members=>Seats.Where(s=>s.Player!=null);
+        public IEnumerable<DuelSeat> Fighters=>Members.Where(s=>s.Fighter);
         public IEnumerable<Peer> Players=>Members.Select(s=>s.Player!);
         public byte Owner,Mode=2,Winner=255;
         public ushort Map=request.Map==ushort.MaxValue?(ushort)0:request.Map;
@@ -148,7 +150,8 @@ public sealed partial class LocalPartyWorld
                     await LeaveDuel(peer,true,token);break;
                 case 52 when room.Phase==DuelPhase.Waiting&&body[0]<4:
                     var target=room.Seats[body[0]];
-                    if(target==seat&&room.Mode==2&&body[1] is 1 or 2)
+                    bool allowed=room.Mode==2?body[1] is 1 or 2||!owner&&body[1]==3:body[1]==0||!owner&&body[1]==4;
+                    if(target==seat&&allowed)
                     {
                         target.Team=body[1];
                         await ResetReady(room,token);
@@ -168,7 +171,11 @@ public sealed partial class LocalPartyWorld
                 case 54 when owner&&room.Phase==DuelPhase.Waiting&&body[0] is 1 or 2&&room.Mode!=body[0]:
                     room.Mode=body[0];
                     byte team=1;
-                    foreach(var s in room.Members){s.Team=room.Mode==1?(byte)0:team;team=(byte)(3-team);}
+                    foreach(var s in room.Members)
+                    {
+                        if(!s.Fighter){s.Team=room.Mode==1?(byte)4:(byte)3;continue;}
+                        s.Team=room.Mode==1?(byte)0:team;team=(byte)(3-team);
+                    }
                     await ResetReady(room,token);
                     await PublishDuel(43,LocalFreeDuelPackets.Seats(room.Wire(),0,1,2,3,4,5,6,7),token);
                     await PublishDuel(42,LocalFreeDuelPackets.Changed(room.Wire()),token);
@@ -180,7 +187,7 @@ public sealed partial class LocalPartyWorld
                     await ResetReady(room,token);
                     await PublishDuel(42,LocalFreeDuelPackets.Changed(room.Wire()),token);
                     break;
-                case 53 when room.Phase==DuelPhase.Waiting&&body[0]<=1:
+                case 53 when room.Phase==DuelPhase.Waiting&&seat.Fighter&&body[0]<=1:
                     if(!owner)
                     {
                         seat.Ready=body[0]==1;
@@ -188,32 +195,43 @@ public sealed partial class LocalPartyWorld
                         break;
                     }
                     if(body[0]==0)break;
-                    if(room.Members.Count()<2||room.Members.Any(s=>s!=seat&&!s.Ready||!DuelViewer(s.Player!))
+                    if(room.Fighters.Count()<2||room.Fighters.Any(s=>s!=seat&&!s.Ready)||room.Members.Any(s=>!DuelViewer(s.Player!))
                         ||room.Mode==2&&room.Members.Count(s=>s.Team==1)!=room.Members.Count(s=>s.Team==2))
                         return await Reject(14);
                     room.Phase=DuelPhase.Fighting;room.Deadline=Environment.TickCount64+300000;
                     room.Winner=255;seat.Ready=true;
-                    foreach(var s in room.Members){s.Alive=true;s.Reported=false;s.Kills=0;}
+                    foreach(var s in room.Members){s.Alive=s.Fighter;s.Reported=false;s.Kills=0;}
                     await SendDuelRoutes(room,token);
                     await DuelNotice(room.Players,44,[seat.Slot,1],token);
                     await DuelNotice(room.Players,45,[room.Map==0?(byte)Random.Shared.Next(1,8):(byte)room.Map,room.Mode],token);
                     await PublishDuel(42,LocalFreeDuelPackets.Changed(room.Wire()),token);
                     break;
                 case 55 when room.Phase==DuelPhase.Fighting&&seat.Alive&&BinaryPrimitives.ReadUInt16LittleEndian(body)==peer.Actor:
-                    ushort killerId=BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(2));
-                    var killer=room.Members.FirstOrDefault(s=>s!=seat&&s.Player!.Actor==killerId&&(room.Mode==1||s.Team!=seat.Team));
-                    if(killer==null&&killerId!=ushort.MaxValue)break;
+                    var opponents=room.Fighters.Where(s=>s!=seat&&(room.Mode==1||s.Team!=seat.Team));
+                    DuelSeat? killer;
+                    if(body.Length is 2 or 5)
+                    {
+                        // 短报告只确定阵亡者，只有唯一存活对手时才能归属击杀。
+                        var alive=opponents.Where(s=>s.Alive).Take(2).ToArray();
+                        killer=alive.Length==1?alive[0]:null;
+                    }
+                    else
+                    {
+                        ushort killerId=BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(2));
+                        killer=opponents.FirstOrDefault(s=>s.Player!.Actor==killerId);
+                        if(killer==null&&killerId!=ushort.MaxValue)break;
+                    }
                     if(killer!=null)killer.Kills++;
                     seat.Alive=false;
                     await DuelNotice(room.Players,46,[seat.Slot,killer?.Slot??255],token);
                     await CheckDuelWinner(room,token);
                     break;
-                case 56 when room.Phase==DuelPhase.Fighting:
+                case 56 when room.Phase==DuelPhase.Fighting&&seat.Fighter:
                     await NextDuelPhase(room,token);break;
                 case 58 when room.Phase==DuelPhase.Reports:
                 case 57 when room.Phase==DuelPhase.Results:
                     seat.Reported=true;
-                    if(room.Members.All(s=>s.Reported))await NextDuelPhase(room,token);
+                    if(room.Fighters.All(s=>s.Reported))await NextDuelPhase(room,token);
                     break;
             }
             return true;
@@ -300,7 +318,7 @@ public sealed partial class LocalPartyWorld
         if(fighting&&seat.Alive&&remaining.Length>0)await DuelNotice(remaining,46,[seat.Slot,255],token);
         room.Seats[seat.Slot]=new(seat.Slot);
         if(room.Winner==seat.Slot)room.Winner=255;
-        if(room.Owner==seat.Slot&&remaining.Length>0)room.Owner=room.Members.First().Slot;
+        if(room.Owner==seat.Slot&&remaining.Length>0)room.Owner=(room.Fighters.FirstOrDefault()??room.Members.First()).Slot;
         await PublishDuel(43,LocalFreeDuelPackets.Seats(room.Wire(),seat.Slot),token);
         if(remaining.Length==0)
         {
@@ -312,6 +330,6 @@ public sealed partial class LocalPartyWorld
         await PublishDuel(42,LocalFreeDuelPackets.Changed(room.Wire()),token);
         await SendDuelRoutes(room,token);
         if(fighting)await CheckDuelWinner(room,token);
-        else if(room.Phase!=DuelPhase.Waiting&&room.Members.All(s=>s.Reported))await NextDuelPhase(room,token);
+        else if(room.Phase!=DuelPhase.Waiting&&room.Fighters.All(s=>s.Reported))await NextDuelPhase(room,token);
     }
 }

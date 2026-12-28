@@ -6,6 +6,10 @@ namespace Serve100.Host;
 
 public static class LocalEmpireArenaModule
 {
+    // 只展示本账号本周困难最佳。基准时间来自 tagtournament.etc，不据此开放排行领奖。
+    internal static byte[] BestTime(LocalEmpireBest? best)=>new PacketWriter().U32(best?.Milliseconds??0)
+        .U8(best?.Job??16).U8(best?.PartnerJob??16).U8(best?.Grow??0).U8(best?.PartnerGrow??0)
+        .U32(240000).U8(0).Bytes();
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
     {
         foreach(var route in inner)
@@ -36,11 +40,10 @@ public static class LocalEmpireArenaModule
             }
             async ValueTask<LocalEmpireOutcome?> Submit(LocalEmpireCommand command)=>
                 (await session.SubmitAsync(command,token)).Outcome as LocalEmpireOutcome;
-            async ValueTask Status(LocalEmpireTicket? day)
+            async ValueTask Status(LocalEmpireTicket? day,LocalEmpireBest? best=null)
             {
                 await Send(0,1391,day is null?new byte[3]:[1,day.Mode,day.PaidStages]);
-                // 未提供周排名，不能向客户端声明存在可领奖名次。
-                await Send(0,1620,new PacketWriter().U32(0).U8(16).U8(16).U16(0).U32(240000).U8(0).Bytes());
+                await Send(0,1620,BestTime(best??day?.CurrentBest(DateTimeOffset.UtcNow)));
             }
             if(context.ChannelId!=LocalChannelCatalog.EmpireArenaId)
                 return inner is null?await Reject():await inner.HandleAsync(packet,context,token);
@@ -92,7 +95,7 @@ public static class LocalEmpireArenaModule
                 await Send(0,1382,companion);
             if(result.Outcome=="LocalEntryTownReady"||op==42&&run?.Phase==LocalDungeonPhase.Idle)
             {
-                if(await Submit(new(LocalEmpireAction.View)) is {Accepted:true} status)await Status(status.Ticket);
+                if(await Submit(new(LocalEmpireAction.View)) is {Accepted:true} status)await Status(status.Ticket,status.Best);
                 if(account is not null&&team?.Resolve(account) is not null)
                 {
                     var ids=account.Characters.Select(c=>c.Id).ToList();
@@ -101,8 +104,9 @@ public static class LocalEmpireArenaModule
                 }
             }
             if(op==39&&run is not null&&LocalEmpireArenaRules.Defeated(run)
-                &&await Submit(new(LocalEmpireAction.Reward)) is {Accepted:true,Ticket:{} day,Assets:{} paid,Account:{} current})
+                &&await Submit(new(LocalEmpireAction.Reward)) is {Accepted:true,Ticket:{} day,Assets:{} paid,Account:{} current} reward)
             {
+                if(reward.ScoreOnly){await Status(day);return result;}
                 var (a,b)=day.Reward(day.PaidStages);
                 await LocalAssetsModule.ProjectGameplayAsync(context,packet.Sequence,current,paid,token);
                 await Send(0,1390,new PacketWriter().U8(2).U32(10304532).U16((ushort)a).U32(10304533).U16((ushort)b).Bytes());

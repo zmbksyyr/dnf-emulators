@@ -49,6 +49,7 @@ internal static partial class GranForestTests
         yield return("Gran native dungeon fields independently consume entry info map actors and display",WireFields);
         yield return("Gran real TCP entrance selector entry load duplicate and motion preserve durable return point",EntryLoop);
         yield return("Gran real TCP target confirmation preserves the open selector before settings and entry",SelectorContinuation);
+        yield return("Operation Hope C1590 selector TCP rejects wrong gate and refreshes counts without spending an entry",OperationHopeSelectorTcp);
         yield return("Gran real TCP fatigue rejection is explicit repeatable read only and refresh permits entry",FatigueRejection);
         yield return("Gran real TCP low level entry uses native error14 without custom notice consumption or entry grant",LevelRejection);
         yield return("Gran real TCP independent native C16 quest hint enters ordinary maze after rejected entry and durable town motion",OrdinaryQuestHintLoop);
@@ -425,6 +426,47 @@ internal static partial class GranForestTests
             var durable=await f.Store.ReadLocalEntryAsync(before.OwnerGuid,before.Epoch,default);
             Check.Equal(before.Selected!.Revision,durable.Selected!.Revision);
             Check.Equal((ushort)0,durable.Selected.Gameplay.Progression.Fatigue);
+        }
+    }
+    private sealed class HopeSelectorCatalog : ILocalDungeonCatalog
+    {
+        public ImmutableArray<uint> Available(int gate,byte level)=>gate==77&&level>=95?[8523u]:[];
+        public LocalDungeonDefinition? Get(int gate,uint id,byte level)=>null;
+    }
+    private static async Task OperationHopeSelectorTcp()
+    {
+        foreach(int gate in new[]{183,77})
+        {
+            await using var f=await Fixture.Create(new GhentTowns(gate),new HopeSelectorCatalog(),assetsFactory:s=>s);
+            var seeded=await SeedSky(f.Store,LocalQuestState.Empty with {Cleared=ImmutableDictionary<ushort,byte>.Empty.Add(6170,1)});
+            var assets=await f.Store.ReadAssetsAsync(seeded,default);
+            using(var write=await f.Store.PrepareGameplayChangeAsync(seeded,assets,seeded.Selected! with {Level=100},assets,default))
+            {write.Commit();seeded=write.ProposedAccount;}
+            await f.Store.ReleaseOwnerAsync(seeded.OwnerGuid,default);
+            using var socket=await f.Open();await LocalEntryTests.List(socket);await Ready(socket,3);
+            if(gate!=77)
+            {
+                await LocalEntryTests.Send(socket,1590,[],9);
+                Check.Bytes([0,20,0],(await LocalEntryTests.ReadExpected(socket,1,1590,9)).Body);
+                continue;
+            }
+            await LocalEntryTests.Send(socket,15,new byte[4],20);await Until(socket,0,27);
+            var selector=f.Owner.Snapshot.Get<LocalDungeonState>()!;
+            Check.True(selector.Phase==LocalDungeonPhase.Selecting&&selector.Gate==77&&selector.Permissions.Contains(8523u));
+            var before=f.Account;var ledger=await f.Store.ReadAssetsAsync(before,default);
+            await LocalEntryTests.Send(socket,1590,[1],20);
+            Check.Bytes([0,20,0],(await LocalEntryTests.ReadExpected(socket,1,1590,20)).Body);
+            foreach(ushort seq in new ushort[]{21,22})
+            {
+                await LocalEntryTests.Send(socket,1590,[],seq);
+                Check.Bytes([0x4b,0x21,0,0,6,30],(await LocalEntryTests.ReadExpected(socket,0,537,seq)).Body);
+                Check.Bytes([1,0,0,0,0],(await LocalEntryTests.ReadExpected(socket,1,1590,seq)).Body);
+            }
+            await LocalEntryTests.Send(socket,15,[0x4b,0x21,0,0],23);
+            Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,15,23)).Body);
+            Check.True(ReferenceEquals(selector,f.Owner.Snapshot.Get<LocalDungeonState>()));
+            Check.Equal(before.Selected,f.Account.Selected);
+            Check.Equal(ledger.Revision,(await f.Store.ReadAssetsAsync(f.Account,default)).Revision);
         }
     }
     private static async Task SelectorContinuation()

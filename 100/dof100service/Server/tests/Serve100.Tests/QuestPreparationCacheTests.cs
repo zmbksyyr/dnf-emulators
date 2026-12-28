@@ -26,6 +26,7 @@ internal static class QuestPreparationCacheTests
         string CreateArchive(string label,string equipmentType)=>ResourceCacheTests.Write(label,
             Entry("list/quest.lst","200 `n_quest/reward.qst`\n3868 `n_quest/question.qst`\n"),
             Entry("n_quest/reward.qst",ordinary),Entry("n_quest/question.qst",question),
+            Entry("n_quest/autoacceptquest.etc","[auto accept info]\n[dungeon]\n40\n[/dungeon]\n[quest]\n200\n[/quest]\n[/auto accept info]\n"),
             Entry("n_quest/questparameter.etc",table),Entry("etc/chn_questclearcoupon.etc","[available quest grade]\n1\n"),
             Entry("list/equipment.lst","20 `equipment/reward.equ`\n"),Entry("equipment/reward.equ",$"[equipment type]\n`[{equipmentType}]`\n"));
         string source=CreateArchive("quest-preparation","title name");
@@ -35,6 +36,9 @@ internal static class QuestPreparationCacheTests
         string? CheckCatalog(LocalQuestCatalog catalog,uint experience,bool title)
         {
             Check.Equal(2,catalog.Prepare());
+            var ordered=catalog.All;
+            Check.True(ordered==catalog.All&&ordered.Select(q=>q.Id).SequenceEqual(new[]{rewardQuest,questionQuest}));
+            Check.Equal(rewardQuest,catalog.EntryOffers(40)!.Assigned.Single());
             var quest=catalog.Get(rewardQuest)!;
             var ticket=catalog.TicketQuests.Single(row=>row.Id==rewardQuest);
             Check.Equal(((ushort)3868,(byte)2),quest.Answers.Single());
@@ -67,6 +71,8 @@ internal static class QuestPreparationCacheTests
             Check.Equal(rejection,CheckCatalog(catalog,660,true));
             Check.True(warm.PreparationCacheInfo is {Hits:2,Misses:0});
             Check.Equal(1,catalog.Prepare([questionQuest,999]));
+            Check.Equal(questionQuest,catalog.All.Single().Id);
+            Check.True(catalog.EntryOffers(40) is null);
             Check.True(catalog.Get(rewardQuest) is null&&catalog.RewardTemplateIds.IsEmpty);
             Check.Equal(questionQuest,catalog.TicketQuests.Single().Id);
         }

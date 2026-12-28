@@ -18,6 +18,7 @@ public sealed partial class SqliteStateStore
             total=Convert.ToInt64(await count.ExecuteScalarAsync(token));
         }
         var latest=ImmutableArray.CreateBuilder<LocalFateExchangePurchase>();
+        if(total!=0)
         using(var command=db.StoreCommand())
         {
             command.Transaction=transaction;command.CommandText="""
@@ -64,6 +65,6 @@ public sealed partial class SqliteStateStore
         command.Parameters.AddWithValue("$result",purchase.Receipt.Result);command.Parameters.AddWithValue("$grants",JsonSerializer.Serialize(purchase.Receipt.Grants));
         if(await command.ExecuteNonQueryAsync(token)!=1)throw new InvalidDataException("Account exchange did not append exactly one purchase");
     }
-    private static bool SameSharedAccount(LocalAccountSnapshot left,LocalAccountSnapshot right)=>left.Cera==right.Cera && left.AccountCargoGold==right.AccountCargoGold && left.Premium==right.Premium
+    private static bool SameSharedAccount(LocalAccountSnapshot left,LocalAccountSnapshot right)=>left.Cera==right.Cera && left.EventCera==right.EventCera && left.AccountCargoGold==right.AccountCargoGold && left.Premium==right.Premium
         && left.AssetRevision==right.AssetRevision && LocalFateExchangeRules.Same(left.Exchange,right.Exchange);
 }

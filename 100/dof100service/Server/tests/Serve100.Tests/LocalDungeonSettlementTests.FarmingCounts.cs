@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Text.Json;
 using Serve100.Game;
+using Serve100.Infrastructure.Resources;
 using Serve100.Protocol;
 
 namespace Serve100.Tests;
@@ -13,6 +14,60 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Farming shared daily receipts count both Dark Temple aliases and reject cross-dungeon or broken source facts",FarmingSharedReceipts);
         yield return("Farming daily count projection sends five canonical rows without writing and rejects alias or duplicate rows",FarmingCountProjection);
         yield return("Farming native1734 five-row snapshot and native12 names preserve independent byte vectors",FarmingCountWire);
+        yield return("Black Crow daily four independent PVF cards share difficulty and refresh on reset",BlackCrowDailyCards);
+    }
+
+    private static async Task BlackCrowDailyCards()
+    {
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),
+            Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
+        var f=await Seed("black-crow-four-cards");var clock=new SpecialClock();var gold=new CardRewards(37);
+        var special=new LocalGhentSpecialRewardCatalog(resources,new LocalPvfItemTemplates(resources));
+        uint[] ids=[100000522,100000523,100000524,100000525];
+        var definitions=ids.Select(id=>f.Run.Definition! with {Id=id,SelectableDifficulties=[0,2]}).ToArray();
+        special.Prepare(definitions);
+        var counts=new LocalDungeonSpecialRewardCountExecutor(f.Store,special,new FoundationExecutor(),clock);
+        async Task<byte[]> Remaining()
+        {
+            var effect=await counts.ExecuteAsync(new LocalDungeonSpecialRewardCountCommand(),f.Context,default);
+            var rows=((LocalDungeonSpecialRewardCountOutcome)effect.Outcome!).Rows;
+            return LocalDungeonSpecialRewardPackets.Remaining(rows.Select(r=>(r.Dungeon,r.Remaining)).ToArray());
+        }
+        var expected=Convert.FromHexString("040AE3F505010BE3F505010CE3F505010DE3F50501");
+        Check.Bytes(expected,await Remaining());
+        foreach(uint weekly in LocalBlackCrowCounts.Dungeons)Check.True(!LocalDungeonSpecialRewardRules.Supported(weekly));
+        for(int round=0;round<=ids.Length;round++)
+        {
+            int index=round%ids.Length;bool repeat=round==ids.Length;
+            var def=definitions[index] with {Difficulty=repeat||index%2==1?(byte)2:(byte)0};
+            f.Settlement=null;f.Pending=LocalDungeonPendingConfirmationState.Empty;
+            f.Run=new(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,LocalDungeonPhase.Ready,162,[def.Id],def,(uint)round)
+                {RunId=Guid.NewGuid(),ActorFirst=checked((ushort)(402+round*4)),Room=def.Start,RewardLevel=1,
+                    StartedAtTimestamp=System.Diagnostics.Stopwatch.GetTimestamp(),Visited=[((byte)0,(byte)0)],
+                    InitializedRooms=[((byte)0,(byte)0)]};
+            ushort boss=checked((ushort)(f.Run.ActorFirst+1));
+            await Kill(f,f.Run.ActorFirst);await Kill(f,boss);
+            await Execute(f,Confirmation(boss,f.Account.Selected.Id));
+            await Execute(f,Play(),rewards:gold,specialRewards:special,timeProvider:clock);
+            var frozen=LocalDungeonSettlementRules.ReadResult(f.Assets,f.Run,LocalDungeonSettlementRules.ReadEntry(f.Account,f.Assets,f.Run));
+            var plan=frozen.SpecialReward!;
+            Check.Equal(def.Id,plan.DungeonId);Check.Equal((byte)1,plan.Limit);Check.Equal(repeat?(byte)0:(byte)1,plan.Ordinal);
+            if(repeat)Check.True(plan.Items.IsEmpty);
+            else Check.True(plan.Items.Any(i=>i.Template.TemplateId is 10319615 or 490023247));
+            Check.Bytes(expected,await Remaining());
+            await Execute(f,new LocalDungeonCardLayoutCommand(),rewards:gold,specialRewards:special,timeProvider:clock);
+            await Execute(f,Free(),rewards:gold,specialRewards:special,timeProvider:clock);
+            var receipt=f.Assets.Receipts[LocalDungeonSettlementRules.FreeCardKey(f.Run)];
+            LocalDungeonSpecialRewardRules.ValidateGrants(plan,receipt.Grants);
+            expected[(index+1)*5]=0;
+            Check.Bytes(expected,await Remaining());
+            long revision=f.Assets.Revision;
+            await Execute(f,Free(true),rewards:gold,specialRewards:special,timeProvider:clock);
+            Check.Equal(revision,f.Assets.Revision);
+        }
+        clock.Now=clock.Now.AddDays(1);
+        Check.Bytes(Convert.FromHexString("040AE3F505010BE3F505010CE3F505010DE3F50501"),await Remaining());
     }
 
     private static Task FarmingCountIdentities()
@@ -149,7 +204,8 @@ internal static partial class LocalDungeonSettlementTests
             Check.Bytes(Convert.FromHexString("000000001B000000B0B5BADAC9F1B5EEB5D8CFC2B3C7BDB1C0F8BBB9CAA332B4CEA1A300000000"),
                 LocalDungeonSpecialRewardPackets.RemainingMessage(dungeon,2));
         foreach(var (dungeon,name) in new (uint,string)[]{(100000002,"根特皇宫"),(100000176,"无底坑道"),
-            (100000177,"记忆之地"),(100000178,"痛苦地下室"),(100000179,"暗黑神殿"),(100000180,"暗黑神殿"),(100000181,"暗黑神殿")})
+            (100000177,"记忆之地"),(100000178,"痛苦地下室"),(100000179,"暗黑神殿"),(100000180,"暗黑神殿"),(100000181,"暗黑神殿"),
+            (100000522,"荆棘乐园"),(100000523,"德洛斯矿山外围"),(100000524,"远古墓地"),(100000525,"绝望摇篮")})
             foreach(byte remaining in new byte[]{1,0})
             {
                 var reader=new PacketReader(LocalDungeonSpecialRewardPackets.RemainingMessage(dungeon,remaining));

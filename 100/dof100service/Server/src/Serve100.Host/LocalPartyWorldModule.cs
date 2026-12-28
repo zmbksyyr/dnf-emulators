@@ -33,7 +33,8 @@ public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler
         BodyProbes.Register(12,new ParseBodyProbe(body=>LocalPartyCreatePackets.Read(body)));
         foreach(ushort opcode in new ushort[]{LocalPartyWorldPackets.InviteRequestOpcode,LocalPartyWorldPackets.InviteAnswerOpcode,
             LocalPartyWorldPackets.KickOpcode,LocalPartyWorldPackets.LeaderOpcode,LocalPartyWorldPackets.VitalsRequestOpcode,
-            LocalPartyWorldPackets.ChatOpcode,LocalMegaphonePackets.LinkedRequest,LocalPartyWorldPackets.PathReportOpcode})
+            LocalPartyWorldPackets.ChatOpcode,LocalMegaphonePackets.LinkedRequest,LocalPartyWorldPackets.PathReportOpcode,
+            LocalPartyWorldPackets.ReserveLeaveOpcode})
         {
             var key=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,opcode);
             if(inner.Any(r=>r.Key==key))continue;
@@ -55,6 +56,7 @@ public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler
                 case LocalPartyWorldPackets.InviteAnswerOpcode: LocalPartyWorldPackets.ReadPeerAnswer(packet.Body);break;
                 case LocalPartyWorldPackets.KickOpcode:
                 case LocalPartyWorldPackets.LeaderOpcode: LocalPartyWorldPackets.ReadSlot(packet.Body);break;
+                case LocalPartyWorldPackets.ReserveLeaveOpcode: LocalPartyWorldPackets.ReadReserveLeave(packet.Body);break;
                 case LocalPartyWorldPackets.VitalsRequestOpcode: LocalPartyWorldPackets.ReadEmpty(packet.Body);break;
                 case LocalMegaphonePackets.LinkedRequest:
                     if(!Serve100.Protocol.Native.NativeGameCodec.Enabled)return false;
@@ -100,12 +102,16 @@ public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler
             case LocalPartyWorldPackets.KickOpcode:
                 await world.KickAsync(context.Session,LocalPartyWorldPackets.ReadSlot(packet.Body),packet.Sequence,token);
                 return new("LocalPartyKick","Handled by town world");
+            case LocalPartyWorldPackets.ReserveLeaveOpcode:
+                await world.ReserveLeaveAsync(context.Session,LocalPartyWorldPackets.ReadReserveLeave(packet.Body),packet.Sequence,token);
+                return new("LocalPartyReserveLeave");
             case LocalPartyWorldPackets.LeaderOpcode:
                 await world.LeaderAsync(context.Session,LocalPartyWorldPackets.ReadSlot(packet.Body),packet.Sequence,token);
                 return new("LocalPartyLeader","Handled by town world");
             case LocalPartyWorldPackets.VitalsRequestOpcode:
                 LocalPartyWorldPackets.ReadEmpty(packet.Body);
-                if(context.Session.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus)
+                if(context.Session.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus
+                    &&!await world.PartyHasMultipleMembersAsync(context.Session,token))
                 {
                     if(LocalOculusModule.LobbyVitals(context) is {} body)
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,

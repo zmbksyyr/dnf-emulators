@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Serve100.Game;
@@ -12,28 +11,42 @@ public static class LocalReceiptEditor
     {
         using var query=db.CreateCommand();query.Transaction=tx;
         query.CommandText="""
-            SELECT c.revision,r.receipts_json FROM s9a1_local_entry_characters c
-            JOIN s9a1_local_character_receipts r ON r.character_id=c.id WHERE c.id=$id
+            SELECT c.revision FROM s9a1_local_entry_characters c
+            JOIN s9a1_local_receipt_heads h ON h.character_id=c.id WHERE c.id=$id
             """;
         query.Parameters.AddWithValue("$id",character);
-        using var row=query.ExecuteReader();
-        if(!row.Read())throw new InvalidDataException("角色不存在或存档已变化，请刷新角色列表。");
-        return new(Guid.Empty,0,checked((ushort)character),row.GetInt64(0),[])
-        {
-            Receipts=JsonSerializer.Deserialize<ImmutableDictionary<string,LocalRewardReceipt>>(row.GetString(1),StoredReceiptConverter.Options)
-                ??throw new InvalidDataException("角色凭证为空。")
-        };
+        if(query.ExecuteScalar() is not long revision)throw new InvalidDataException("角色不存在或存档已变化，请刷新角色列表。");
+        query.CommandText="SELECT receipt_key,CAST(receipt_json AS BLOB) FROM s9a1_local_receipt_entries WHERE character_id=$id";
+        return new(Guid.Empty,0,checked((ushort)character),revision,[]){Receipts=SqliteStateStore.ReadEntries(query,default)};
     }
 
-    public static void Write(SqliteConnection db,SqliteTransaction tx,LocalAssetsSnapshot next)
+    public static void Write(SqliteConnection db,SqliteTransaction tx,LocalAssetsSnapshot before,LocalAssetsSnapshot next)
     {
-        using var update=db.CreateCommand();update.Transaction=tx;
-        update.CommandText="""
-            UPDATE s9a1_local_character_receipts SET receipts_json=CAST($json AS TEXT) WHERE character_id=$id;
-            UPDATE s9a1_local_entry_characters SET revision=$revision WHERE id=$id;
+        if(before.CharacterId!=next.CharacterId)throw new InvalidDataException("角色凭证归属已变化。");
+        using var sql=db.CreateCommand();sql.Transaction=tx;
+        sql.Parameters.AddWithValue("$id",(long)next.CharacterId);
+        sql.Parameters.AddWithValue("$revision",next.Revision);
+        sql.Parameters.AddWithValue("$before",before.Revision);
+        sql.CommandText="UPDATE s9a1_local_entry_characters SET revision=$revision WHERE id=$id AND revision=$before";
+        Apply();
+        var key=sql.Parameters.Add("$key",SqliteType.Text);
+        sql.CommandText="DELETE FROM s9a1_local_receipt_entries WHERE character_id=$id AND receipt_key=$key";
+        foreach(var old in before.Receipts.Keys)
+            if(!next.Receipts.ContainsKey(old)){key.Value=old;Apply();}
+        sql.CommandText="""
+            INSERT INTO s9a1_local_receipt_entries VALUES($id,$key,CAST($json AS TEXT))
+            ON CONFLICT(character_id,receipt_key) DO UPDATE SET receipt_json=excluded.receipt_json
             """;
-        update.Parameters.AddWithValue("$json",JsonSerializer.SerializeToUtf8Bytes(next.Receipts,StoredReceiptConverter.Options));
-        update.Parameters.AddWithValue("$revision",next.Revision);update.Parameters.AddWithValue("$id",(long)next.CharacterId);
-        if(update.ExecuteNonQuery()!=2)throw new InvalidDataException("角色存档已变化，请刷新后重试。");
+        var json=sql.Parameters.Add("$json",SqliteType.Blob);
+        foreach(var (name,value) in next.Receipts)
+        {
+            if(before.Receipts.TryGetValue(name,out var old)&&LocalItemRules.SameReceipt(value,old))continue;
+            key.Value=name;json.Value=JsonSerializer.SerializeToUtf8Bytes(value,StoredReceiptConverter.Options);
+            Apply();
+        }
+        void Apply()
+        {
+            if(sql.ExecuteNonQuery()!=1)throw new InvalidDataException("角色存档已变化，请刷新后重试。");
+        }
     }
 }

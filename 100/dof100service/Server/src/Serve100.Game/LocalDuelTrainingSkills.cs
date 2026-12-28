@@ -12,7 +12,7 @@ public sealed record LocalDuelTrainingSkills(Guid Owner,long Epoch,ushort Charac
     public bool Current(LocalAccountSnapshot account)
     {
         if(account.Phase!=LocalEntryPhase.Selected||Owner!=account.OwnerGuid||Epoch!=account.Epoch||CharacterId!=account.Selected?.Id
-            ||QuestId is not (2672 or 2674)||Tree>1||!Profile.Initialized
+            ||!LocalQuestDuelTraining.HasSkills(QuestId)||Tree>1||!Profile.Initialized
             ||account.Selected is not {} character||Profile.Progression.GrowType!=character.Gameplay.Progression.GrowType
             ||!character.Gameplay.Quests.Active.TryGetValue(QuestId,out var active)||active.ObjectiveHash!=ObjectiveHash
             ||active.Receipts is null||active.Remaining.IsDefault||active.Remaining.Length!=3)
@@ -31,7 +31,7 @@ public sealed record LocalDuelTrainingSkills(Guid Owner,long Epoch,ushort Charac
 public static class LocalDuelTrainingSkillRules
 {
     public const ushort Budget=10770;
-    public static byte Level(ushort questId)=>questId switch {2672=>35,2674=>50,_=>throw new InvalidDataException("Quest has no training skill scheme")};
+    public static byte Level(ushort questId)=>questId switch {2672 or 2676=>35,2674 or 2678=>50,_=>throw new InvalidDataException("Quest has no training skill scheme")};
     public static LocalGameplayProfile Reset(LocalCharacter character,ushort questId,ILocalSkillCatalog skills)
     {
         byte boundary=Level(questId);
@@ -98,7 +98,7 @@ public sealed class LocalDuelTrainingSkillsExecutor(ILocalAssetsStore store,ILoc
         {
             var selected=account.Selected!;
             var candidates=selected.Gameplay.Quests.Active.Where(row=>LocalQuestDuelTraining.IsKnown(row.Key)).ToArray();
-            if(candidates.Length!=1||candidates[0].Key is not (2672 or 2674))
+            if(candidates.Length!=1||!LocalQuestDuelTraining.HasSkills(candidates[0].Key))
                 throw new InvalidDataException("Training skills require exactly one supported skill-training quest");
             ushort id=candidates[0].Key;var active=candidates[0].Value;
             var quest=quests.Get(id)??throw new InvalidDataException("Training quest resource is absent");

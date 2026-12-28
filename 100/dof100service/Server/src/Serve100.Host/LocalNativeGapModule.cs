@@ -8,7 +8,7 @@ namespace Serve100.Host;
 /// <summary>
 /// 其他模块都没接的原生请求。规则：
 /// 1. 能按本地存档完成的（角色收藏簿登记/解除）走真逻辑；
-/// 2. 原生服务端本身固定回失败的（C1723）照原样回；
+/// 2. C1723 校验已完成的冒险团展示类别，保留无效请求的原生失败码；
 /// 3. 黑鸦之境已移到 LocalBlackCrowModule；
 /// 4. 本服还没有对应玩法状态的，回失败包让客户端界面解锁，不伪造成功；
 /// 5. 心跳和客户端上报，原生服务端不回包，这里只记录结果。
@@ -41,6 +41,7 @@ public static class LocalNativeGapModule
             (FameRefreshOpcode,new FameRefresh()),
             (SquadSaveOpcode,new SquadSave(store)),
             (1759,new AttendanceClaim()),
+            (1911,new MileageStatus(store)),
             (BookRegisterOpcode,new Book(store)),
             (BookRemoveOpcode,new Book(store))
         };
@@ -51,6 +52,8 @@ public static class LocalNativeGapModule
         BodyProbes.Register(TitleQuestOpcode,new ParseBodyProbe(body=>LocalTitleQuestPackets.Read(body)));
         // 531 字节，末尾是最后一格的技能，常为 0。
         BodyProbes.Register(SquadSaveOpcode,new ParseBodyProbe(body=>LocalRaidSquadPackets.Read(body)));
+        BodyProbes.Register(1759,new ParseBodyProbe(body=>{if(body.Length!=32)throw new ProtocolException("C1759 length");}));
+        BodyProbes.Register(1911,new ParseBodyProbe(body=>{if(body.Length!=21)throw new ProtocolException("C1911 length");}));
         foreach(var (op,handler) in extra)
         {
             RouteKey key=new(TransportKind.Game,PacketDirection.ClientToServer,1,op);
@@ -83,17 +86,51 @@ public static class LocalNativeGapModule
         }
     }
 
-    // C1723 u32 3005：原生服务端每次都回 00 01，照原样回。
+    // C1723 为设置展示类别。不发奖。实抓 u32 3005（未完成）仍回 00 01。
     private sealed class FameRefresh:IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
+            if(packet.Body.Length is 2 or 4&&packet.Body.AsSpan(2).IndexOfAnyExcept((byte)0)<0
+                &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Phase:LocalEntryPhase.TownReady,Selected:not null})
+            {
+                ushort category=BinaryPrimitives.ReadUInt16LittleEndian(packet.Body);
+                var result=await context.Session.SubmitAsync(new LocalAdventureCommand(FameRefreshOpcode,category),token);
+                if(result.Outcome is LocalAdventureOutcome {Accepted:true})
+                {
+                    await Send(context,packet,1,FameRefreshOpcode,[1,packet.Body[0],packet.Body[1]],token);
+                    return new("NativeChallengeFeatured",category.ToString());
+                }
+            }
             await Send(context,packet,1,FameRefreshOpcode,[0,1],token);
             return new("NativeFameRefresh",Convert.ToHexString(packet.Body));
         }
     }
 
-    // C1759 回归活动签到领取，失败仍回原来的码 7。
+    // 只识别已验证的 3/0 刷新，其他类型不能据此增加钱包或改变领取位。
+    private sealed class MileageStatus(SqliteStateStore? store):IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            if(store!=null&&packet.Body.Length==21&&BinaryPrimitives.ReadInt32LittleEndian(packet.Body.AsSpan(13))==3
+                &&BinaryPrimitives.ReadInt32LittleEndian(packet.Body.AsSpan(17))==0
+                &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Phase:LocalEntryPhase.TownReady,Selected:not null} account
+                &&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} wallet&&wallet.Current(account))
+            {
+                var m=await store.ReadMileageMissionAsync(account,token);
+                var progress=await store.ReadMileageProgressAsync(account,token);
+                var template=Serve100.Protocol.Native.NativeFinishedTemplates.AfterBootstrap.Single(p=>p.Opcode==2091);
+                await Send(context,packet,1,1911,[1],token);
+                await Send(context,packet,0,413,LocalMileagePackets.Login(wallet.Mileage,m?.ByCashshop??wallet.Mileage,
+                    m?.DailyOn(LocalMileageLedger.Day(DateTimeOffset.UtcNow))??0),token);
+                await Send(context,packet,0,2091,LocalMileageLedger.Objectives(template.Body,progress),token);
+                return new("LocalMileageStatus");
+            }
+            await Send(context,packet,1,1911,Failure(7),token);
+            return new("LocalMileageStatusRejected");
+        }
+    }
+    // C1759 回归活动欢迎礼、签到、推荐图领取。
     private sealed class AttendanceClaim:IFrameHandler
     {
         public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)

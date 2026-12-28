@@ -46,7 +46,7 @@ public static class LocalAbaddonMailRules
         string key=FloorKey(run.AbaddonEntry!.Day,room.X);
         if(assets.Receipts.TryGetValue(key,out var old)){ReadFloor(new(character.Id,character.Name,assets.Receipts),old);return(character,assets,0);}
         var delivery=Deliver(character,row,key,now);var claim=new LocalAbaddonFloorMailClaim(run.AbaddonEntry,death,delivery.Mail);
-        return(delivery.Character,assets with {Receipts=assets.Receipts.Add(key,new(key,JsonSerializer.Serialize(claim),"mailed-fixed-floor"))},delivery.Mail.MailId);
+        return(delivery.Character,LocalReceiptAdditions.Append(assets,new(key,JsonSerializer.Serialize(claim),"mailed-fixed-floor")),delivery.Mail.MailId);
     }
     public static LocalAbaddonFloorMailClaim ReadFloor(LocalAbaddonHistory history,LocalRewardReceipt receipt)
     {

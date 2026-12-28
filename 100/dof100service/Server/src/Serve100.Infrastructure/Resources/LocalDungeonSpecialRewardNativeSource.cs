@@ -34,7 +34,7 @@ public static class LocalDungeonSpecialRewardNativeSource
     private const int Budget=1024*1024;
     private static readonly ImmutableHashSet<uint> TypedDungeonRows=[
         100000002,100000007,100000176,100000177,100000178,100000179,100000180,100000181,
-        100000213,100002669];
+        100000213,100000522,100000523,100000524,100000525,100002669];
 
     public static LocalDungeonSpecialRewardNativeSnapshot Parse(string source,string sourceHash="")
     {

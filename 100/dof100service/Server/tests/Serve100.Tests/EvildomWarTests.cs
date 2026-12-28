@@ -14,6 +14,7 @@ internal static class EvildomWarTests
         yield return("Evildom clear reward commits once to SQLite and never half grants",RewardStorage);
         yield return("Evildom hard maze repair is narrow and hidden roll preserves five roles",Hidden);
         yield return("Evildom rotten street remains selectable when the laboratory replaces its encounter",RottenStreet);
+        yield return("Evildom rotten street PVF accepts all four supported mode entrances",RottenStreetMaps);
         yield return("Evildom live node expiry rejects late boss and retains return identity",Expiry);
         yield return("Evildom native stones, rune, booster and unopened box commit with one receipt",()=>NativeRewards(false));
         yield return("Evildom full bag sends the original boxes together by mail without duplicate stones",()=>NativeRewards(true));
@@ -245,7 +246,7 @@ internal static class EvildomWarTests
         public readonly LocalEvildomWarExecutor Executor;
         public LocalAccountSnapshot Account;
         public readonly LocalEvildomWarMode Mode;
-        public Fixture(int hiddenRate=0,Func<uint>? random=null)
+        public Fixture(int hiddenRate=0,Func<uint>? random=null,LocalEvildomWarMode? prepared=null)
         {
             var character=new LocalCharacter(1,0,"EVIL",0,100,0,0,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,"")
                 {Gameplay=LocalGameplayProfile.Empty with {Initialized=true,Progression=LocalProgressionState.Empty with {Hp=100}}};
@@ -257,10 +258,10 @@ internal static class EvildomWarTests
                 var room=new LocalDungeonRoom(0,0,900+id,[new(11,95,3)]);
                 return new LocalDungeonDefinition(id,95,0,0,0,room){Rooms=[room],ResourceHash=new('A',64),EntryFatigueCost=0,RoomFatigueCost=0,DedicatedDropsOnly=true};
             }
-            var mode=new LocalEvildomWarMode(6,1,95,[Node(100002670),Node(100002671),Node(100002672),Node(100002673),Node(100002674)],Node(100002675)){HiddenRate=hiddenRate};
+            var mode=prepared??new LocalEvildomWarMode(6,1,95,[Node(100002670),Node(100002671),Node(100002672),Node(100002673),Node(100002674)],Node(100002675)){HiddenRate=hiddenRate};
             Mode=mode;
             uint draw=0x12345678;
-            Executor=new LocalEvildomWarExecutor(new(ImmutableDictionary<ushort,LocalEvildomWarMode>.Empty.Add(6,mode)),new Unused(),()=>Now,random??(()=>draw++));
+            Executor=new LocalEvildomWarExecutor(new(ImmutableDictionary<ushort,LocalEvildomWarMode>.Empty.Add(mode.Mode,mode)),new Unused(),()=>Now,random??(()=>draw++));
         }
         public LocalEvildomWarState? State=>Modules.GetValueOrDefault(typeof(LocalEvildomWarState)) as LocalEvildomWarState;
         public LocalDungeonState? Run=>Modules.GetValueOrDefault(typeof(LocalDungeonState)) as LocalDungeonState;
@@ -302,6 +303,27 @@ internal static class EvildomWarTests
         await f.Submit(new LocalEvildomWarCloseCommand());
         await f.Submit(new LocalEvildomWarCreateCommand(6,1));await f.Submit(new LocalEvildomWarStartCommand());
         Check.True(f.State!.Nodes.All(n=>n.Dungeon!=f.Mode.Hidden.Id));
+    }
+
+    private static async Task RottenStreetMaps()
+    {
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),
+            Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var catalog=LocalEvildomWarCatalog.Load(resources)!;
+        foreach(var (mode,id,map) in new (ushort,uint,uint)[]{(0,5420,500111),(1,5426,500115),(2,5440,500268),(6,100002674,100004118)})
+        {
+            var f=new Fixture(random:()=>9999,prepared:catalog.Modes[mode]);
+            Check.Equal("Created",(await f.Submit(new LocalEvildomWarCreateCommand(mode,f.Mode.Capacity))).Status);
+            Check.Equal("Started",(await f.Submit(new LocalEvildomWarStartCommand())).Status);
+            f.Now=f.Now.AddSeconds(LocalEvildomWarRules.CountdownSeconds+1);
+            await f.Submit(new LocalEvildomWarTickCommand());
+            Check.Equal(id,f.State!.Entrance(4));
+            Check.Equal("Selected",(await f.Submit(new LocalEvildomWarSelectCommand(id))).Status);
+            var entered=await f.Submit(new LocalEvildomWarEnterCommand(id));
+            Check.True(entered is {Status:"Entered",Entry.PrepareSelector:false});
+            Check.Equal(id,f.Run!.Definition!.Id);Check.Equal(map,f.Run.Room!.MapId);
+        }
     }
 
     private static async Task RottenStreet()

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
@@ -21,10 +22,18 @@ public sealed partial class LocalPartyWorld
     {
         public Guid LeaderRun {get;}=leaderRun;
         public HashSet<Guid> Members {get;}=[];
+        public HashSet<Guid> MapActors {get;}=[];
+        public TaskCompletionSource? MapReady {get;init;}
+        public void ReleaseMap()
+        {
+            if(MapReady is not null&&MapActors.Count==Members.Count)MapReady.TrySetResult();
+        }
         public HashSet<Guid> Loaded {get;}=[];
         public Dictionary<Guid,(WirePacket Packet,IFrameHandler Handler)> HeldLoads {get;}=[];
     }
 
+    // 只在世界锁内发布和撤销。锁外只比较局对象身份，成员、加载和等待集合仍由世界锁保护。
+    private readonly ConcurrentDictionary<Guid,(PartyDungeonRun Run,ushort Actor,int ChannelId)> _loadedRuns=new();
     private static readonly AsyncLocal<bool> _forwarding=new();
     /// <summary>当前执行是否为组队副本重放（重放不再转发、不再扣住加载）。</summary>
     public static bool Forwarding=>_forwarding.Value;
@@ -50,13 +59,7 @@ public sealed partial class LocalPartyWorld
     private Func<RouteContext,CancellationToken,ValueTask> Replay(PartyDungeonRun run,WirePacket packet,IFrameHandler handler)=>async(context,token)=>
     {
         // 信箱排队期间队员可能离开、切角或再次进图。旧局的包不能在新局生效。
-        await _gate.WaitAsync(token);
-        try
-        {
-            if(!_peers.TryGetValue(context.Session.Id,out var peer)||peer.Dungeon!=run||!run.Loaded.Contains(peer.Id)
-                ||!peer.Current||!SessionCurrent(peer))return;
-        }
-        finally{_gate.Release();}
+        if(await LoadedRunAsync(context.Session,token)!=run)return;
         _forwarding.Value=true;
         try{await handler.HandleAsync(packet,context,token);}
         finally{_forwarding.Value=false;}
@@ -77,10 +80,45 @@ public sealed partial class LocalPartyWorld
     public sealed record PartyFollower(Func<LocalPartyEntry,RouteContext,CancellationToken,ValueTask<LocalDungeonOutcome?>> Enter,
         Func<LocalDungeonOutcome,RouteContext,CancellationToken,ValueTask> Show);
 
-    private static readonly PartyFollower Ordinary=new(
+    private PartyFollower Ordinary(PartyDungeonRun run)=>new(
         async(entry,context,token)=>(await context.Session.SubmitAsync(
             new LocalDungeonFollowCommand(entry.Leader,entry.Count,entry.Actors),token)).Outcome as LocalDungeonOutcome,
-        (outcome,context,token)=>LocalDungeonFlow.SendFollowEntryAsync(outcome,context,token));
+        (outcome,context,token)=>LocalDungeonFlow.SendFollowEntryAsync(outcome,context,token,
+            run.MapReady is null?null:()=>BindMapActorsAsync(run,context.Session,token)));
+
+    // 普通组队进入剧情图时，城镇的 N2 不能代替副本的角色资料。跟随者的 N28 已建好副本，
+    // 在其首个 N29 之前与本局已进图者双向交换战斗外观和属性。尚未通过入场校验的成员不参与。
+    private async ValueTask BindMapActorsAsync(PartyDungeonRun run,GameSession session,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(session.Id,out var self)||self.Dungeon!=run)return;
+            if(!SessionCurrent(self))
+            {
+                LeaveDungeonCore(self);
+                return;
+            }
+            if(!run.MapActors.Add(self.Id))return;
+            var own=BattleActor(self);
+            foreach(var id in run.MapActors)
+            {
+                if(id==self.Id||!_peers.TryGetValue(id,out var mate)||mate.Dungeon!=run
+                    ||!SameParty(self,mate)||!SessionCurrent(mate))continue;
+                await SendFramesAsync(self,0,BattleActor(mate),token);
+                await SendFramesAsync(mate,0,own,token);
+            }
+            run.ReleaseMap();
+        }
+        finally{_gate.Release();}
+        await run.MapReady!.Task.WaitAsync(token);
+
+        static (byte Class,ushort Opcode,byte[] Body)[] BattleActor(Peer source)
+        {
+            var actor=LocalEntryModule.CombatView(source.Session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!);
+            return [(0,2,LocalActorProjection.Mode0(source.Context!,actor)),(0,2,LocalActorProjection.Mode1(source.Context!,actor))];
+        }
+    }
 
     /// <summary>队长的其他在线队员（按槽位），以及是否都已回到等候区、可以一起进图。</summary>
     public async ValueTask<(IReadOnlyList<(string Name,RouteContext Context)> Mates,string? Busy)> MatesAsync(GameSession session,CancellationToken token)
@@ -103,9 +141,10 @@ public sealed partial class LocalPartyWorld
         finally{_gate.Release();}
     }
 
-    /// <summary>队长已提交并渲染 C16 进图后调用：让城内队员跟随进入同源副本。</summary>
+    /// <summary>普通组队在队长 N28 后启动跟随；所有已准入成员先互建角色，再各自发首房 N29。</summary>
     public async ValueTask StartPartyDungeonAsync(GameSession session,LocalDungeonState run,CancellationToken token,PartyFollower? way=null)
     {
+        Task? ready=null;
         await _gate.WaitAsync(token);
         try
         {
@@ -124,10 +163,19 @@ public sealed partial class LocalPartyWorld
             var followers=party.Members.Where(m=>m!=leader&&m.Mailbox is not null&&(Usable(m)&&m.Dungeon is null||Switching(m))).ToArray();
             foreach(var moving in followers.Where(m=>m.Dungeon is not null))LeaveDungeonCore(moving);
             if(followers.Length==0||definition.PartyLimit>0&&followers.Length+1>definition.PartyLimit)return;
-            var dungeonRun=new PartyDungeonRun(run.RunId);
+            var dungeonRun=new PartyDungeonRun(run.RunId)
+            {
+                MapReady=way is null&&leader.Context is not null&&Serve100.Protocol.Native.NativeGameCodec.Enabled
+                    &&!LocalRaid.IsGate(run.Gate)?new(TaskCreationOptions.RunContinuationsAsynchronously):null
+            };
+            ready=dungeonRun.MapReady?.Task;
             dungeonRun.Members.Add(leader.Id);leader.Dungeon=dungeonRun;
             byte count=checked((byte)(followers.Length+1));
-            way??=Ordinary;
+            if(way is null)
+            {
+                dungeonRun.MapActors.Add(leader.Id);
+                way=Ordinary(dungeonRun);
+            }
             var actors=followers.Select(f=>f.Actor).Append(leader.Actor).ToImmutableHashSet();
             // 队长本局回写队员集合与人数：击杀归属可为任一队员、掉落表按全队人数选列。
             Enqueue(leader,async(context,ct)=>
@@ -140,12 +188,23 @@ public sealed partial class LocalPartyWorld
             {
                 dungeonRun.Members.Add(follower.Id);follower.Dungeon=dungeonRun;
                 var target=follower;
-                Enqueue(follower,(context,ct)=>FollowAsync(target,new(run,count,actors),way,context,ct));
+                Enqueue(follower,async(context,ct)=>
+                {
+                    try{await FollowAsync(target,new(run,count,actors),way,context,ct);}
+                    catch
+                    {
+                        await _gate.WaitAsync(ct);
+                        try{if(target.Dungeon==dungeonRun)LeaveDungeonCore(target);}
+                        finally{_gate.Release();}
+                        throw;
+                    }
+                });
             }
             _log.LogInformation("PartyDungeonStarted Party={Party} Leader={Actor} Dungeon={Dungeon} Members={Count}",
                 party.Id,leader.Actor,definition.Id,count);
         }
         finally{_gate.Release();}
+        if(ready is not null)await ready.WaitAsync(token);
     }
 
     private async ValueTask FollowAsync(Peer follower,LocalPartyEntry entry,PartyFollower way,RouteContext context,CancellationToken token)
@@ -172,6 +231,8 @@ public sealed partial class LocalPartyWorld
     public async ValueTask<bool> HoldLoadAsync(GameSession session,WirePacket packet,IFrameHandler handler,CancellationToken token)
     {
         if(Forwarding)return false;
+        token.ThrowIfCancellationRequested();
+        if(_loadedRuns.ContainsKey(session.Id))return false;
         await _gate.WaitAsync(token);
         try
         {
@@ -188,25 +249,25 @@ public sealed partial class LocalPartyWorld
     private void ReleaseLoadsCore(PartyDungeonRun run)
     {
         if(run.HeldLoads.Count==0||run.Members.Any(m=>!run.HeldLoads.ContainsKey(m)&&!run.Loaded.Contains(m)))return;
-        foreach(var (id,held) in run.HeldLoads)
+        foreach(var id in run.HeldLoads.Keys)
         {
             run.Loaded.Add(id);
-            if(_peers.TryGetValue(id,out var member))Enqueue(member,Replay(run,held.Packet,held.Handler));
+            if(_peers.TryGetValue(id,out var member)&&member.Dungeon==run&&member.Current)
+                _loadedRuns[id]=(run,member.Actor,member.ChannelId);
         }
+        // 信箱不再等待世界锁，先发布全队的加载结果，再允许首个 C37 重放。
+        foreach(var (id,held) in run.HeldLoads)
+            if(_peers.TryGetValue(id,out var member)&&member.Dungeon==run)Enqueue(member,Replay(run,held.Packet,held.Handler));
         run.HeldLoads.Clear();
         _log.LogInformation("PartyDungeonLoadReleased Run={Run} Members={Count}",run.LeaderRun,run.Members.Count);
     }
 
     /// <summary>处理前记下发送者所在的组队副本：魔界结算会在处理过程中自动回城，之后就查不到了。</summary>
-    public async ValueTask<PartyDungeonRun?> LoadedRunAsync(GameSession session,CancellationToken token)
+    public ValueTask<PartyDungeonRun?> LoadedRunAsync(GameSession session,CancellationToken token)
     {
-        await _gate.WaitAsync(token);
-        try
-        {
-            return _peers.TryGetValue(session.Id,out var peer)&&peer.Dungeon is {} run&&run.Loaded.Contains(peer.Id)
-                &&peer.Current&&SessionCurrent(peer)?run:null;
-        }
-        finally{_gate.Release();}
+        token.ThrowIfCancellationRequested();
+        return ValueTask.FromResult<PartyDungeonRun?>(_loadedRuns.TryGetValue(session.Id,out var loaded)
+            &&SessionCurrent(session,loaded.Actor,loaded.ChannelId)?loaded.Run:null);
     }
 
     /// <summary>发送者处理完成后，把同一请求重放到同一组队副本内其他已加载队员的上下文。</summary>
@@ -223,11 +284,13 @@ public sealed partial class LocalPartyWorld
         finally{_gate.Release();}
     }
 
-    private void LeaveDungeonCore(Peer peer)
+    private void LeaveDungeonCore(Peer peer,bool releaseLoads=true)
     {
         if(peer.Dungeon is not {} run)return;
+        _loadedRuns.TryRemove(peer.Id,out _);
         peer.Dungeon=null;
-        run.Members.Remove(peer.Id);run.Loaded.Remove(peer.Id);run.HeldLoads.Remove(peer.Id);
-        ReleaseLoadsCore(run);
+        run.Members.Remove(peer.Id);run.Loaded.Remove(peer.Id);run.HeldLoads.Remove(peer.Id);run.MapActors.Remove(peer.Id);
+        run.ReleaseMap();
+        if(releaseLoads)ReleaseLoadsCore(run);
     }
 }

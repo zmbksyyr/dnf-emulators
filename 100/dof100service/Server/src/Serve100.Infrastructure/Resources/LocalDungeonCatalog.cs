@@ -30,6 +30,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         public ImmutableArray<AdvancementBranch> Advancement {get;init;}=[];
         public ImmutableArray<FarmingBranch> Farming {get;init;}=[];
         public ImmutableDictionary<uint,LocalDungeonDefinition> LegacyRaids {get;init;}=ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
+        public ImmutableDictionary<int,LocalLegacyRoute> OrdinaryRoutes {get;init;}=ImmutableDictionary<int,LocalLegacyRoute>.Empty;
+        public ImmutableDictionary<uint,ImmutableArray<LocalDungeonDefinition>> Counted {get;init;}=ImmutableDictionary<uint,ImmutableArray<LocalDungeonDefinition>>.Empty;
         public ImmutableDictionary<uint,LocalDungeonDefinition> Training {get;init;}=ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
         public ImmutableArray<LocalDungeonDefinition> Wisdom {get;init;}=[];
         public ImmutableArray<(uint Weight,LocalDungeonDefinition Dungeon)> Watcher {get;init;}=[];
@@ -44,6 +46,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         public ImmutableArray<LocalDungeonDefinition> Grave {get;init;}=[];
         public ImmutableDictionary<uint,LocalDungeonDefinition> Ozma {get;init;}=ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
         public ImmutableDictionary<uint,SirocoMaze> Siroco {get;init;}=ImmutableDictionary<uint,SirocoMaze>.Empty;
+        public ImmutableDictionary<uint,ImmutableArray<LocalDungeonDefinition>> ClassicRaids {get;init;}=ImmutableDictionary<uint,ImmutableArray<LocalDungeonDefinition>>.Empty;
         public ImmutableDictionary<uint,LocalDungeonDefinition> NormalOzma {get;init;}=ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
     }
     private sealed record PreparedRuby([property:JsonConverter(typeof(RubyDefinitionsConverter))] ImmutableArray<LocalDungeonDefinition> Values);
@@ -97,6 +100,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         return snapshot.Gran.Values.SelectMany(rows=>rows).Concat(snapshot.Sky.Values.Select(row=>row.Dungeon))
             .Concat(snapshot.PassOrdinary.Values).Concat(snapshot.Advancement.Select(row=>row.Dungeon)).Concat(snapshot.Mainline?.Definitions??[])
             .Concat(snapshot.Farming.Select(row=>row.Dungeon)).Concat(snapshot.Training.Values).Concat(snapshot.LegacyRaids.Values)
+            .Concat(snapshot.Counted.Values.SelectMany(rows=>rows))
             .Concat(snapshot.Wisdom).Concat(snapshot.Watcher.Select(row=>row.Dungeon)).Concat(snapshot.StormLane).Concat(snapshot.Hope).Concat(snapshot.Ruby).Concat(snapshot.Abaddon).Concat(snapshot.ValleyTower)
             .Concat(snapshot.SpiritHeaven).Concat(snapshot.Grief).Concat(snapshot.Grave).Concat(snapshot.Entrances.Definitions).ToImmutableArray();
     }
@@ -116,6 +120,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
     public LocalDungeonDefinition? GraveFloor(int floor)=>Current().Grave.FirstOrDefault(row=>row.GraveFloor==floor);
     public byte? MinimumEntryLevel(int gate,uint id,LocalCharacter character)
     {
+        if(gate is >=320 and <=322)return BladeSelectors(gate,character).Contains(id)?(byte)17:null;
         var snapshot=Current();
         if(gate==LocalDarkDimension.Gate&&LocalDarkDimension.Supported(id))return 100;
         if(gate==LocalEmpireArenaRules.Gate&&LocalEmpireArenaRules.Supported(id))return 90;
@@ -126,6 +131,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 ?pass.MinimumLevel:null;
         if(snapshot.Entrances.Find(gate,id) is {} discovered)
             return discovered.Allowed(character)?discovered.MinimumLevel:null;
+        if(snapshot.Counted.TryGetValue(id,out var counted)&&CountedAllowed(gate,id,character))return counted[0].MinimumLevel;
         if(snapshot.Mainline?.Contains(gate,id)==true)return snapshot.Mainline.MinimumEntryLevel(gate,id,character);
         if(snapshot.LegacyRaids.TryGetValue(id,out var raid)&&LegacyRaidGate(id)==gate)return raid.MinimumLevel;
         if(gate==LocalGriefRules.Gate&&LocalGriefRules.Supported(id))return (byte)LocalGriefRules.MinimumLevel;
@@ -136,6 +142,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
     }
     public ImmutableArray<uint> AvailableForCharacter(int gate,LocalCharacter character)
     {
+        if(gate is >=320 and <=322)return BladeSelectors(gate,character);
         if(gate==LocalDarkDimension.Gate)return LocalDarkDimension.Allowed(character)?LocalDarkDimension.Dungeons:[];
         if(gate==LocalEmpireArenaRules.Gate)return LocalEmpireArenaRules.Allowed(character)?[320u,336u]:[];
         if(gate==LocalTutorialRules.Gate)return LocalTutorialRules.Match(character,tutorials) is {} opening?[opening.Dungeon.Id]:[];
@@ -151,7 +158,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(snapshot.Entrances.Gates.TryGetValue(gate,out var discovered))
             ids.AddRange(discovered.Values.Where(row=>row.Allowed(character)&&character.Level>=row.MinimumLevel).Select(row=>row.Id));
         ids.AddRange(snapshot.Farming.Where(row=>row.Gate==gate&&FarmingAllowed(row,character)).Select(row=>row.Dungeon.Id));
-        if(character.Gameplay.Initialized)
+        ids.AddRange(snapshot.Counted.Keys.Where(id=>CountedAllowed(gate,id,character)));
+        if(character.Gameplay.Initialized&&OrdinaryGate(gate,character))
             ids.AddRange(snapshot.LegacyRaids.Values.Where(row=>LegacyRaidGate(row.Id)==gate&&character.Level>=row.MinimumLevel).Select(row=>row.Id));
         if(gate==LocalWisdomRules.Gate&&!snapshot.Wisdom.IsEmpty&&WisdomAllowed(character))ids.Add(LocalWisdomRules.Dungeon);
         if(gate==LocalWisdomRules.Gate&&!snapshot.Watcher.IsEmpty&&WatcherAllowed(character))ids.Add(LocalWisdomRules.Watcher);
@@ -180,6 +188,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         =>GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,challengeStage,doubleEpic,default(LocalWisdomBuff));
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage,bool doubleEpic,LocalWisdomBuff buff)
     {
+        if(gate is >=320 and <=322)return challengeStage==0&&BladeSelectors(gate,character).Contains(id)
+            ?BladeArea(id).SelectDifficulty(difficulty):null;
         if(gate==LocalDarkDimension.Gate)return challengeStage==0&&LocalDarkDimension.Allowed(character)?DarkDungeon(id,difficulty,seed):null;
         if(gate==LocalEmpireArenaRules.Gate)
             return challengeStage==0&&LocalEmpireArenaRules.Allowed(character)?EmpireArenaDungeon(id,difficulty,seed):null;
@@ -229,7 +239,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(LocalOperationHope.Supported(id))
             return gate==LocalOperationHope.Gate&&difficulty==LocalOperationHope.Difficulty&&challengeStage==0&&questHint==0
                 &&LocalOperationHope.Allowed(character)&&Current().Hope is {Length:5} hope
-                ?hope[LocalOperationHope.MazeIndex(seed)]:null;
+                ?hope[hope[0].Hope!.MazeIndex(seed)]:null;
         if(id==LocalWisdomRules.Watcher&&gate==LocalWisdomRules.Gate)
             return difficulty==0&&challengeStage==0&&wisdomEquipment is not null&&WatcherAllowed(character)&&!Current().Watcher.IsEmpty
                 ?SelectWatcher(Current().Watcher,seed) with {WisdomReward=wisdomEquipment.PlanWatcher(seed,buff,LocalPlayPolicy.Current.Epic,
@@ -253,11 +263,18 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 ?farming.Dungeon with {Difficulty=difficulty,ChallengeStage=challengeStage}:null;
         }
         if(challengeStage!=0)return null;
+        if(Current().Counted.TryGetValue(id,out var pool))
+        {
+            if(questHint!=0||!CountedAllowed(gate,id,character))return null;
+            var selected=pool[(int)(seed%pool.Length)].SelectDifficulty(difficulty);
+            return gate!=37||selected is null?selected:GuildOf?.Invoke(character.Id) is >0 and var guild
+                ?selected with {GuildOwner=guild}:null;
+        }
         if(Current().Entrances.Find(gate,id) is {} discovered)
             return questHint==0&&discovered.Allowed(character)&&character.Level>=discovered.MinimumLevel
                 ?SelectDiscoveredVariant(discovered.Variants,seed).SelectDifficulty(difficulty):null;
         if(Current().LegacyRaids.TryGetValue(id,out var raid))
-            return gate==LegacyRaidGate(id)&&character.Gameplay.Initialized&&character.Level>=raid.MinimumLevel
+            return gate==LegacyRaidGate(id)&&character.Gameplay.Initialized&&OrdinaryGate(gate,character)&&character.Level>=raid.MinimumLevel
                 &&questHint==0&&difficulty==raid.Difficulty?raid:null;
         var advancement=Current().Advancement.Where(row=>row.Gate==gate&&row.Dungeon.Id==id).ToArray();
         if(advancement.Length!=0)
@@ -372,7 +389,10 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 }
             var legacyRaids=quests is null?ImmutableDictionary<uint,LocalDungeonDefinition>.Empty:
                 BuildLegacyRaids(worlds,dungeons,maps,monsters,resources.ReadIndex("aicharacter",Budget),objectTypes);
+            var counted=quests is null?ImmutableDictionary<uint,ImmutableArray<LocalDungeonDefinition>>.Empty:
+                BuildCounted(worlds,dungeons,maps,monsters,resources.ReadIndex("aicharacter",Budget),objectTypes);
             var legacy=result.Keys.Concat(sky.Values.Select(row=>row.Dungeon.Id)).Concat(ordinary.Keys).Concat(legacyRaids.Keys)
+                .Concat(counted.Keys).Concat(counted.Values.SelectMany(rows=>rows.Select(row=>row.Id)))
                 .Concat(advancement.Select(row=>row.Dungeon.Id)).Concat(FarmingIds).Concat(training.Keys)
                 .Concat(LocalStormLaneRules.NormalIds).Concat(Enumerable.Range(100000139,12).Select(id=>(uint)id))
                 .Append(LocalOperationHope.Dungeon)
@@ -449,15 +469,17 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             var grief=quests is null?ImmutableArray<LocalDungeonDefinition>.Empty:BuildGrief(resources.ReadText(worlds.Entries[100],Budget),
                 resources.ReadText("etc/towerofgrief.etc",Budget),id=>resources.ReadText(dungeons.Entries[id],Budget),
                 id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),maps.Entries,code=>monsters.Entries.ContainsKey(code),
-                code=>farmingAics!.Entries.ContainsKey(code),abaddonItems.Get);
+                code=>farmingAics!.Entries.ContainsKey(code),abaddonItems.GriefTables,abaddonItems.Get,
+                code=>resources.ReadText(farmingAics!.Entries[code],Budget));
             var grave=quests is null?ImmutableArray<LocalDungeonDefinition>.Empty:BuildGrave(resources.ReadText(worlds.Entries[100],Budget),
                 resources.ReadText("etc/dungeonetc/towerofgravedungeoninfo.etc",Budget),id=>resources.ReadText(dungeons.Entries[id],Budget),
                 id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),maps.Entries,code=>monsters.Entries.ContainsKey(code),
                 code=>farmingAics!.Entries.ContainsKey(code));
             var directory=new Snapshot(result.ToImmutable(),sky){PassOrdinary=ordinary.ToImmutable(),Mainline=mainline,Advancement=advancement,Farming=farming,
-                Training=training.ToImmutable(),LegacyRaids=legacyRaids,Wisdom=wisdom,Watcher=watcher,StormLane=storm,Hope=hope,Ruby=ruby,Abaddon=abaddon,
-                ValleyTower=valleyTower,ValleyDirectory=valleyDirectory,SpiritHeaven=spiritHeaven,Grief=grief,Grave=grave,
+                Training=training.ToImmutable(),LegacyRaids=legacyRaids,OrdinaryRoutes=ReadOrdinaryRoutes(legacyRaids),Wisdom=wisdom,Watcher=watcher,StormLane=storm,Hope=hope,Ruby=ruby,Abaddon=abaddon,
+                ValleyTower=valleyTower,ValleyDirectory=valleyDirectory,SpiritHeaven=spiritHeaven,Grief=grief,Grave=grave,Counted=counted,
                 Siroco=PrepareSiroco(worlds,dungeons,maps,monsters),
+                ClassicRaids=PrepareClassicRaids(dungeons,maps,monsters,objectTypes),
                 NormalOzma=PrepareNormalOzma(worlds,dungeons,maps,monsters),
                 Ozma=PrepareOzmaGuides(()=>resources.ReadText(worlds.Entries[LocalOzmaGuide.Gate],Budget),
                     id=>resources.ReadText(dungeons.Entries[id],Budget),id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),
@@ -586,6 +608,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(maze<0)return null;
         if(maze>=mazes.Length)throw new InvalidDataException("Requested maze is absent from the server resource");
         string selected=mazes[maze];
+        var materialTable=selected.Contains("[quest connection]",StringComparison.OrdinalIgnoreCase)
+            ?null:MaterialTable(text);
         long[] start=Numbers(Block(selected,"start map")),boss=Numbers(Block(selected,"boss map"));
         if((mainline?(start.Length<2||start.Length%2!=0||boss.Length<2||boss.Length%2!=0):(start.Length!=2||boss.Length!=2))
             ||id is 0 or >int.MaxValue)throw new InvalidDataException("Invalid ordinary maze identity");
@@ -666,8 +690,12 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 // A monster template that declares [monster object type] is a map object
                 // (for example the [ridable object] AT-5T walker). It is never killed, so it
                 // must not be required by the room's blocking clear contract.
-                bool blocks=!(displayDummy&&id>=100000000)&&objectTypes?.Invoke(code) is null&&(actors.Count>=teams.Length||teams[actors.Count]!=0);
-                actors.Add(new(code,Width(level<=0?basis:level),type,blocks){Dummy=dummy});
+                var objectType=objectTypes?.Invoke(code);
+                bool blocks=!(displayDummy&&id>=100000000)&&objectType is null&&(actors.Count>=teams.Length||teams[actors.Count]!=0);
+                // 根特北门的步行者与随行 APC 不同，保留地图原生阵营，不设跟随位。
+                byte? ridableTeam=objectType=="[ridable object]"&&actors.Count<teams.Length&&teams[actors.Count] is 0 or 200
+                    ?(byte)teams[actors.Count]:null;
+                actors.Add(new(code,Width(level<=0?basis:level),type,blocks){Dummy=dummy,RidableTeam=ridableTeam});
             }
             // 中央竞技场(9610/9611) Boss 房的结尾电影 dummy 占位（63821）不参与阻塞：
             // 真 Boss 死亡后客户端播结尾电影、在电影里销毁它，若仍算阻塞则房间永远
@@ -687,7 +715,54 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             int at=(y*width+x)*stride;char gate=grid[at];
             if(gate is <'A' or >'P'||stride==2&&grid[at+1]!=gate)throw new InvalidDataException("Unsupported ordinary maze gate shape");
             var aliases=specs.Where(row=>row.Kind=="layered"&&row.X==x&&row.Y==y).Select(row=>row.Map).ToImmutableHashSet();
-            LocalDungeonRoom? cinematic=null;
+            LocalDungeonRoom? cinematic=null,prelude=null;
+            // 同格剧情层不会创建第二套战斗进度。过场阵容取自对应地图，仅原房间负责战斗。
+            if(mainline&&LocalStoryBossLayer.Find(id,maze,map) is {} ending)
+            {
+                if(!QuestConnections(selected).SetEquals([ending.Quest])
+                    ||!aliases.SetEquals(ending.Prelude==0?[ending.FinalMap]:[ending.Prelude,ending.FinalMap])
+                    ||ending.Slot>=actors.Count||actors[ending.Slot].Code!=ending.Code||actors[ending.Slot].Type!=3)
+                    throw new InvalidDataException($"Story boss placement changed for quest {ending.Quest}");
+                if(ending.Prelude!=0)prelude=StoryScene(ending.Prelude,[],[]);
+                cinematic=StoryScene(ending.FinalMap,ending.Quest==3581?[ending.Code,65478U]:[ending.Code],
+                    [actors[ending.Slot] with {Dummy=false}]);
+            }
+            // 极昼和长脚罗特斯首房、幽冥监狱和紧急会议的开场电影结束后都退回原房间。
+            // 幽灵列车首房 70073 同样为无战斗的独立演出层。
+            if(mainline&&(id,maze,map) is (24,2,53480) or (26,3,53530) or (148,3,53654) or (96,0,76114) or (91,0,70072))
+            {
+                (ushort quest,uint scene,uint[] cast,uint[] friends)=map switch
+                {
+                    53480=>((ushort)3204,53501U,Array.Empty<uint>(),new uint[]{55423,2010}),
+                    53530=>((ushort)3214,53544U,Array.Empty<uint>(),new uint[]{2010,2001}),
+                    53654=>((ushort)3444,53662U,new uint[]{65018,107003997,107003997,107003997},Array.Empty<uint>()),
+                    76114=>((ushort)3599,76113U,new uint[]{62885,56341,62885,62885,62885,62885,62885,62885,62885},new uint[]{2000}),
+                    _=>((ushort)3581,70073U,Array.Empty<uint>(),Array.Empty<uint>())
+                };
+                if(map!=53480&&!QuestConnections(selected).SetEquals([quest])||!aliases.SetEquals([scene]))
+                    throw new InvalidDataException($"Story scene placement changed for quest {quest}");
+                cinematic=StoryScene(scene,cast,default);
+                if(!cinematic.Companions.Select(c=>c.Code).SequenceEqual(friends))
+                    throw new InvalidDataException($"Story scene companions changed for quest {quest}");
+                aliases=aliases.Remove(scene);
+            }
+            LocalDungeonRoom StoryScene(uint scene,uint[] expected,ImmutableArray<LocalDungeonMonster> shared)
+            {
+                string source=readMap(scene);
+                hash.AppendData(BitConverter.GetBytes(scene));hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(source)));
+                var enemies=ImmutableArray.CreateBuilder<LocalDungeonMonster>();
+                var friends=MainlineCompanions(source,basis,enemies,knownAic);
+                var cast=string.IsNullOrWhiteSpace(Block(source,"monster",optional:true))
+                    ?ImmutableArray<LocalDungeonMonster>.Empty:ParseCombatLayerActors(source,knownMonster,objectTypes,basis);
+                if(enemies.Count!=0||!cast.Select(m=>m.Code).SequenceEqual(expected)
+                    ||shared.IsDefault&&cast.Any(m=>m.Type!=0)
+                    ||!shared.IsDefaultOrEmpty&&(cast[0].Type!=3||cast.Skip(1).Any(m=>m.BlocksRoom)))
+                    throw new InvalidDataException($"Story scene actors changed for map {scene}");
+                return new(Width(x),Width(y),scene,shared.IsDefault?cast.Select(m=>m with {BlocksRoom=false}).ToImmutableArray()
+                    :shared.AddRange(cast.Skip(shared.Length)),0)
+                    {Companions=friends.Select(c=>c with {CreditsPlayerKills=false}).ToImmutableArray(),
+                        PassiveObjectCodes=PassiveObjects(source,allowZero:true),NpcTemplates=UnconditionalNpcs(source)};
+            }
             if(mainline&&id==100000196&&maze==0&&map==100000487&&x==1&&y==0)
             {
                 // 12171 的中间房切到独立战斗层，五只 1088 不能复用基础层 210 的死亡收据。
@@ -745,23 +820,6 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 hash.AppendData(BitConverter.GetBytes(100000442U));hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(layerText)));
                 cinematic=new(Width(x),Width(y),100000442,[actors[0]],0)
                     {PassiveObjectCodes=PassiveObjects(layerText,allowZero:true),NpcTemplates=UnconditionalNpcs(layerText)};
-            }
-            // Matched White Night quest3204: CHANGE MAP enters53501 then returns
-            // to the cached53480. Other layered combat/script rules remain unsupported.
-            if(mainline&&id==24&&maze==2&&map==53480)
-            {
-                if(!aliases.SetEquals(new uint[]{53501}))throw new InvalidDataException("White Night cinematic layer declaration changed");
-                string layerText=readMap(53501);
-                hash.AppendData(BitConverter.GetBytes(53501U));hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(layerText)));
-                var layerActors=ImmutableArray.CreateBuilder<LocalDungeonMonster>();
-                var layerCompanions=MainlineCompanions(layerText,basis,layerActors,knownAic);
-                if(!string.IsNullOrWhiteSpace(Block(layerText,"monster",optional:true))||layerActors.Count!=0
-                    ||!layerCompanions.Select(c=>c.Code).SequenceEqual(new uint[]{55423,2010}))
-                    throw new InvalidDataException("White Night cinematic must contain only its two friendly APCs");
-                cinematic=new(Width(x),Width(y),53501,[],0)
-                    {Companions=layerCompanions.Select(c=>c with {CreditsPlayerKills=false}).ToImmutableArray(),
-                        PassiveObjectCodes=PassiveObjects(layerText,allowZero:true),NpcTemplates=UnconditionalNpcs(layerText)};
-                aliases=aliases.Remove(53501); // Cinematic loading is not a combat clear fact.
             }
             // 疑惑之村(53) room(1,2)：基座76383无怪且无出口，客户端进房后按原生流程
             // MOVE_MAP mode1 切到剧情电影617的舞台层76384；不给 CinematicLayer 就会
@@ -961,7 +1019,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             }            if(specification.Kind=="boss"&&firstSpec.Map!=map)aliases=aliases.Add(firstSpec.Map);
             rooms.Add(new(Width(x),Width(y),map,actors.ToImmutable(),(byte)(gate-'A'))
                 {MapAliases=aliases.Remove(map),PassiveObjectCodes=PassiveObjects(mapText,allowZero:mainline),NpcTemplates=UnconditionalNpcs(mapText),
-                    Companions=companions,CinematicLayer=cinematic});
+                    SpecialMaterials=MaterialPlacements(mapText,materialTable),
+                    Companions=companions,CinematicLayer=cinematic,CinematicPrelude=prelude});
         }
         var first=rooms.SingleOrDefault(r=>r.X==start[0]&&r.Y==start[1])??throw new InvalidDataException("Ordinary dungeon start map is missing");
         if(!rooms.Any(r=>r.X==boss[0]&&r.Y==boss[1]))throw new InvalidDataException("Ordinary dungeon boss room is missing");
@@ -983,6 +1042,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 DisableClearReward=Match(text,@"^\[disable clear reward\]").Success,
                 DisableExperience=Match(text,@"^\[no experience monster and result\]").Success,
                 HellDungeon=HellDungeonFlag(text),
+                EventDungeon=Scalar(text,"event dungeon",0)==1||Scalar(text,"event dungeon chn",0)==1,
                 TowerOfGrief=Match(text,@"(?im)^\[(?:tower of grief|towerofgrief)\]").Success
                     ||text.Contains("tower of grief",StringComparison.OrdinalIgnoreCase),
                 EntryFatigueCost=entryFatigue,RoomFatigueCost=roomFatigue,
@@ -1016,7 +1076,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(enabled.Length==0&&Match(text,@"^\[curse of bloodyfruit dungeon\]").Success&&Scalar(text,"designate dungeon difficulty",-1)==2)
             enabled=[0,0,1,0,0];
         // 流放者山脉终图（100000381/386、100002668）同样省略难度声明，按原文给出五行完整掉落表。
-        if(enabled.Length==0&&Match(text,@"^`Mt range of exile`").Success&&LocalGameplayResourceText.Blocks(body,"item info").Length==5)
+        if(enabled.Length==0&&Match(text,@"^`(?:Mt range of exile|the night of revelation)`").Success&&LocalGameplayResourceText.Blocks(body,"item info").Length==5)
             enabled=[1,1,1,1,1];
         if(enabled.Length!=5||enabled.Any(value=>value is not (0 or 1)))
             throw new InvalidDataException("Dungeon difficulty drop list requires five native difficulty flags");

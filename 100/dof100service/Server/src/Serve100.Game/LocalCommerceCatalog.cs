@@ -7,8 +7,15 @@ public sealed record LocalNpcOffer(uint TemplateId,uint UnitPrice,bool Equipment
     public System.Collections.Immutable.ImmutableArray<LocalNpcMaterialCost> Materials { get; init; }=[];
 }
 public sealed record LocalCashBonus(uint TemplateId,uint Count);
+public sealed record LocalAutumnPurchaseGifts(System.Collections.Immutable.ImmutableArray<LocalItemTemplate> Boxes,
+    LocalItemTemplate Token,uint TokenCount,uint LastPurchase)
+{
+    // 账号累计，三档共用原价商品号，不作为客户端的限购码发送。
+    public const uint Counter=106034;
+}
 public sealed record LocalCashOffer(uint Commodity,uint TemplateId,uint Count,uint Cera)
 {
+    public LocalAutumnPurchaseGifts? AutumnGifts {get;init;}
     public LocalCharacterSlotOffer? CharacterSlot {get;init;}
     public LocalSkillStyleOffer? SkillStyle {get;init;}
     public LocalBattlePassOffer? BattlePass { get; init; }
@@ -50,6 +57,8 @@ public interface ILocalCommerceCatalog
     IReadOnlyDictionary<uint,LocalCashPurchasePolicy> CharacterCashPurchasePolicies=>System.Collections.Immutable.ImmutableDictionary<uint,LocalCashPurchasePolicy>.Empty;
     void RequireRepair(LocalCharacter character,uint npc)=>throw new InvalidDataException("NPC equipment repair is unavailable");
     bool IsRepairTool(LocalItemTemplate template)=>false;
+    /// <summary>紧急修理费率（百分数），0 表示资源里没有。</summary>
+    int QuickRepairPercent=>0;
     LocalEquipmentRepairDefinition? FindRepair(uint template)=>null;
     LocalGiftBoxDefinition? FindGiftBox(uint template)=>null;
     // A single owned box/package row may be admitted after startup; catalogs that can
@@ -64,11 +73,19 @@ public interface ILocalCommerceCatalog
     uint SalePrice(uint template);
     uint SalePrice(uint template, ushort characterId) => SalePrice(template);
     IReadOnlyDictionary<uint,uint> DisassemblyRewards(uint template,Random? random=null);
+    (uint Piece,uint Count)? DisassemblyPieces(uint template,Random random)=>null;
     void RequireNpc(LocalCharacter character,uint npc);
-    void RequireSale(LocalCharacter character,uint npc,uint shop)=>RequireNpc(character,npc);
+    void RequirePurchaseShop(LocalCharacter character,uint npc,uint shop)=>RequireNpc(character,npc);
     void RequireDisassembly(LocalCharacter character,uint npc)=>RequireNpc(character,npc);
     void RequireDungeonShop(LocalCharacter character,LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc,uint shop)
         =>throw new InvalidDataException("Dungeon NPC shop is not supported");
     LocalNpcOffer ResolveDungeonNpc(LocalCharacter character,LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc,uint shop,uint template)
         =>throw new InvalidDataException("Dungeon NPC product is not supported");
+    LocalNpcOffer ResolveEmergencyCube(uint template)=>throw new InvalidDataException("Emergency cube shop is unavailable");
+}
+public static class LocalEmergencyCubeRules
+{
+    // 应急晶块窗口没有 NPC，C21 固定带这个商店号。
+    public const uint Shop=280;
+    public static bool IsRequest(LocalCommerceCommand command)=>command is LocalNpcBuyCommand {Shop:Shop,Npc:0,Kind:0};
 }

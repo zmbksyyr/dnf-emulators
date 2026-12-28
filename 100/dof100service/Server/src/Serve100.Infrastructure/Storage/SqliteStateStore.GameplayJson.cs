@@ -69,7 +69,9 @@ public sealed partial class SqliteStateStore
         }
         token.ThrowIfCancellationRequested();
         string result=Encoding.UTF8.GetString(buffer.GetBuffer(),0,checked((int)buffer.Length));
-        RememberGameplayJson(character,result,profile,Volatile.Read(ref _weaponTemplates));return result;
+        RememberGameplayJson(character,result,profile,Volatile.Read(ref _weaponTemplates));
+        if(db is NativeStorageSql.PlayersConnection)NativeSaveExport.RememberProfile(character,result,profile);
+        return result;
 
         string Known(string json)
         {

@@ -73,6 +73,7 @@ public sealed record LocalAccountSnapshot(string Account, Guid OwnerGuid, long E
 {
     public const string LocalAccount="local";
     public long AccountCargoGold { get; init; }
+    public long EventCera { get; init; }
     public LocalAccountPremium Premium { get; init; } = LocalAccountPremium.Empty;
     public LocalFateExchangeState Exchange { get; init; } = LocalFateExchangeState.Empty;
     public ImmutableArray<byte> GameOptions { get; init; } = [];
@@ -132,6 +133,12 @@ public interface ILocalEntryStore
 {
     Task InitializeLocalEntryAsync(CancellationToken token);
     Task<LocalAccountSnapshot> ReadLocalEntryAsync(Guid owner,long epoch,CancellationToken token);
+    async Task<(LocalEntryPhase Phase,ushort Character,long Revision)> ReadSelectedLeaseAsync(Guid owner,long epoch,CancellationToken token)
+    {
+        var account=await ReadLocalEntryAsync(owner,epoch,token);
+        if(account.Selected is not {} selected)throw new LocalEntryLeaseException();
+        return (account.Phase,selected.Id,selected.Revision);
+    }
     Task<bool> IsLocalNameAvailableAsync(LocalAccountSnapshot expected,string name,CancellationToken token)
         =>Task.FromResult(!expected.Characters.Any(c=>LocalEntryRules.NameKey(c.Name)==LocalEntryRules.NameKey(name)));
     ValueTask<IPreparedLocalEntryWrite> PrepareLoginAsync(Guid owner,CancellationToken token);
@@ -218,10 +225,22 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
         if(!LocalEntryRules.Owns(before,context.SessionId))return Result(LocalEntryStatus.LeaseLost);
         try
         {
-            // Even reads must prove this connection still owns the durable account lease.
-            var current=await store.ReadLocalEntryAsync(context.SessionId,before.Epoch,token);
-            token.ThrowIfCancellationRequested();
             var channel=context.Snapshot.Get<LocalChannelState>() ?? new(LocalChannelKind.Town);
+            LocalAccountSnapshot current;
+            if(channel.Kind==LocalChannelKind.Town && command is (LocalPositionCommand or LocalMotionCommand)
+                &&before is {Phase:LocalEntryPhase.TownReady,Selected:{} moving})
+            {
+                // Ordinary motion uses the published character. A changed destination is fenced again at commit.
+                var lease=await store.ReadSelectedLeaseAsync(context.SessionId,before.Epoch,token);
+                token.ThrowIfCancellationRequested();
+                if(lease!=(before.Phase,moving.Id,moving.Revision))return Result(LocalEntryStatus.LeaseLost);
+                current=before;
+            }
+            else
+            {
+                current=await store.ReadLocalEntryAsync(context.SessionId,before.Epoch,token);
+                token.ThrowIfCancellationRequested();
+            }
             bool duel=channel.Kind is LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel;
             bool raidChannel=LocalRaid.IsLobby(channel.Kind);
             bool oculusChannel=channel.Kind==LocalChannelKind.Oculus;
@@ -288,7 +307,8 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     if(selected==null || selected.Revision!=displayed.Revision)return Result(LocalEntryStatus.LeaseLost);
                     if(LocalCharacterRenameRules.State(selected).Pending)return Result(LocalEntryStatus.InvalidPhase);
                     if(raidChannel&&!LocalRaid.Eligible(channel.Kind,selected))return Result(LocalEntryStatus.RaidSelectionUnavailable);
-                    if(duel && selected.Level<LocalDuelEntryRules.MinimumLevel)return Result(LocalEntryStatus.Invalid);
+                    if(duel && selected.Level<LocalDuelEntryRules.MinimumLevel
+                        &&!(channel.Kind==LocalChannelKind.RankedDuel&&LocalDuelStory.HasLesson(selected,quests)))return Result(LocalEntryStatus.Invalid);
                     if(oculusChannel&&(!LocalOculusLobbyRules.Eligible(selected)||LocalOculusLobbyRules.RecruitPoint(oculus) is null))
                         return Result(LocalEntryStatus.OculusSelectionUnavailable);
                     bool wuling=select.WulingChannel && channel.Kind==LocalChannelKind.Town && !LocalTutorialRules.Pending(selected)
@@ -379,7 +399,16 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                         Revision=checked(before.Selected!.Revision+1)},LocalEntryStatus.MotionSaved);
                 case LocalTownChangeCommand change:
                     if(!LocalTownRules.ValidChangeFields(change))return Result(LocalEntryStatus.Invalid);
-                    if(raidChannel)return LocalRaid.ChangeArea(before,channel,change,context.Snapshot.Get<LocalRaidState>() is {Key:>0});
+                    if(raidChannel)
+                    {
+                        var activeRaid=context.Snapshot.Get<LocalRaidState>();
+                        if(activeRaid is {ValidClassic:true}&&(context.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle}
+                            ||context.Snapshot.Get<LocalTownRecovery>()?.Current(before)==true))return Result(LocalEntryStatus.InvalidPhase);
+                        bool boarding=activeRaid is {ValidClassic:true,Classic.Prey:true,Timer:{Running:false}}
+                            &&change is {PreviousArea:2,Area:3};
+                        return LocalRaid.ChangeArea(before,channel,change,activeRaid is {Key:>0},
+                            boarding||activeRaid is {ValidClassic:true,Timer.Running:true,Finished:false}?activeRaid!.Classic:null);
+                    }
                     // Oculus lobby transitions must use the channel projection
                     // and the current party; never fall through to SaveTown.
                     if(oculusChannel)
@@ -459,7 +488,8 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                         // The explicit Arcade button is a shortcut. Ordinary exits
                         // must instead follow the directed PVF roads, including 4->1.
                         bool routeAllowed=arcadeButton
-                            ?towns.AllowsPosition(before.Selected,routeOrigin) && towns.AllowsPosition(before.Selected,duelTarget)
+                            ?LocalDuelStory.AllowsPosition(towns,before.Selected,channel.Kind,routeOrigin,quests)
+                                &&LocalDuelStory.AllowsPosition(towns,before.Selected,channel.Kind,duelTarget,quests)
                             :towns.AllowsTransition(before.Selected,routeOrigin,duelTarget);
                         if(!routeAllowed)return Result(LocalEntryStatus.Invalid);
                         return new("LocalEntry",new LocalEntryOutcome(arcadeButton?LocalEntryStatus.DuelArcadeEntrance:LocalEntryStatus.DuelAreaChanged,before)
@@ -535,7 +565,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                 if(arcade)return Result(LocalEntryStatus.DuelMovementObserved);
                 if(towns==null)return Result(LocalEntryStatus.TownRouteUnavailable);
                 var point=origin with {X=x,Y=y};
-                if(!towns.AllowsPosition(before.Selected,point))return Result(LocalEntryStatus.Invalid);
+                if(!LocalDuelStory.AllowsPosition(towns,before.Selected,channel.Kind,point,quests))return Result(LocalEntryStatus.Invalid);
                 // Only the channel owner projection moves. The persisted town,
                 // return point, character revision and account phase stay intact.
                 return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.DuelMovementObserved,before)

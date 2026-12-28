@@ -116,6 +116,7 @@ public static class LocalEvildomWarModule
                     if(!InChannel(context))break;
                     LocalPartyCreateRequest create;
                     try{create=LocalPartyCreatePackets.Read(packet.Body);}catch(ProtocolException){break;}
+                    create=LocalSemiRaidParty.NormalizeCreate(context.ChannelId,create);
                     if(create.SemiRaidType!=5)break;
                     return await CreateAsync(packet,context,create,token);
                 }

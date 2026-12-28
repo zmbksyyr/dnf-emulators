@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Net.Sockets;
+using Microsoft.Extensions.Configuration;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Storage;
@@ -43,8 +44,15 @@ internal static partial class CommerceIntegrationTests
     {
         using var configuration=EffectiveConfiguration.Load(Program.Root);
         using var provider=new PvfResourceProvider(configuration.PvfPath,configuration.ClientProfilePath);
-        var catalog=new LocalCommerceCatalog(provider);catalog.Prepare();
-        var items=new LocalPvfItemTemplates(provider);items.Prepare(catalog.TemplateIds);
+        var catalog=new LocalCommerceCatalog(provider);var items=new LocalPvfItemTemplates(provider);
+        bool strict=ResourcePins.Strict;
+        try
+        {
+            ResourcePins.Strict=configuration.Settings.GetValue("Resources:StrictContentPins",true);
+            catalog.Prepare();
+            items.Prepare(catalog.TemplateIds.Add(490709749));
+        }
+        finally{ResourcePins.Strict=strict;}
         var character=new LocalCharacter(1,0,"RESOURCE",0,1,0,0,new Characters().Get(0)!.Stats,38,0,0,0,0,0,"");
         foreach(var (id,count,price) in new (uint,uint,uint)[]{(100000,10,880),(100001,30,2480),(100002,50,3880),(100003,100,7280),(100004,1,100)})
         {
@@ -56,7 +64,13 @@ internal static partial class CommerceIntegrationTests
             var offer=catalog.ResolveCash(character,id);Check.Equal(template,offer.TemplateId);Check.Equal(price,offer.Cera);
             Check.Equal(LocalSpecialItemKind.Pet,offer.PetTemplate!.Kind);Check.Equal((ushort)26,offer.PetTemplate.WornSlot);
         }
-        var autumn=catalog.ResolveCash(character,106036);Check.Equal(666u,autumn.Cera);Check.Equal(310u,autumn.AccountRestriction);Check.Equal(1u,autumn.AccountLimit);
+        // 本地 PVF 保留 490709749 的旧包定义和开包内容，未必仍在 [package] 中出售。
+        var packages=CommerceResourceTexts.Block(provider.ReadCommerceText("etc/(r)cerashop.etc"),"package");
+        if(System.Text.RegularExpressions.Regex.IsMatch(packages,@"\b106036\s+490709749\b"))
+        {
+            var autumn=catalog.ResolveCash(character,106036);Check.Equal(666u,autumn.Cera);Check.Equal(310u,autumn.AccountRestriction);Check.Equal(1u,autumn.AccountLimit);
+        }
+        else Check.Throws<InvalidDataException>(()=>catalog.ResolveCash(character,106036));
         var box=items.Get(490709749)!;Check.True(box.CashPackage);Check.Equal((long)int.MaxValue,box.ResourceExpiration!.Value);
         var package=catalog.ResolvePackage(490709749);Check.Equal(3,package.Contents.Length);
         Check.Equal(2u,package.Contents.Single(c=>c.Template.TemplateId==490709751).Count);
@@ -71,6 +85,8 @@ internal static partial class CommerceIntegrationTests
         var mold=catalog.ResolveCash(character,105499);Check.Equal(490704427u,mold.TemplateId);Check.Equal(1u,mold.Count);Check.Equal(2590u,mold.Cera);
         Check.Equal((ushort)121,items.Get(mold.TemplateId)!.FirstBagSlot);Check.True(mold.BonusItems.IsEmpty);
         var large=catalog.ResolveCash(character,106034);Check.Equal(33800u,large.Cera);Check.Equal(490709585u,large.TemplateId);
+        if(large.AutumnGifts is {} gifts)
+            Check.True(gifts.Boxes.Append(gifts.Token).All(t=>t.MinimumLevel==1&&t.UsableJobs==ushort.MaxValue&&t.ResourceExpiration==int.MaxValue));
         Check.Equal((long)int.MaxValue,items.Get(large.TemplateId)!.ResourceExpiration!.Value);
         var saint=catalog.ResolvePackage(large.TemplateId);Check.Equal(10,saint.Contents.Length);
         Check.Equal(14u,saint.Contents.Aggregate(0u,(sum,row)=>sum+row.Count));
@@ -215,7 +231,7 @@ internal static partial class CommerceIntegrationTests
         await reopened.SubmitAsync(new LocalSelectCommand(1));await reopened.SubmitAsync(new LocalTownSyncCommand());await reopened.SubmitAsync(new LocalTownSyncCommand());
         Check.Equal("OTHER",Account(reopened).Selected!.Name);
         var second=await Run(reopened,new LocalCashBuyCommand(733,106036));Check.Equal(LocalCommerceStatus.Rejected,second.Result);
-        Check.Equal("Account cash purchase limit is reached",second.Reason);
+        Check.Equal("该商品已达到限购次数。",second.Reason);
         Check.Equal(1u,(await store.ReadAssetsAsync(Account(reopened),default)).CashPurchases[310].Count);
         now=now.AddSeconds(1);
         var nextWeek=await Run(reopened,new LocalCashBuyCommand(734,106036));Check.Equal(LocalCommerceStatus.CashBought,nextWeek.Result);

@@ -84,7 +84,8 @@ public static class LocalAwakeningSkills
     {
         if(account.Selected is not {} original||original.Gameplay.SkillStyles is not {} old)
             throw new InvalidDataException("Second awakening recovery requires an existing inactive page");
-        var expected=Recover(original,account.Premium,catalog,recovery.CheckedAt);
+        var initialized=LocalGameplayInitialization.RepairComboSlots(original.Job,original.Gameplay,catalog);
+        var expected=Recover(original with {Gameplay=initialized},account.Premium,catalog,recovery.CheckedAt);
         // Replay the rest of the same initialization command, including a
         // possible day rollover. A generic update cannot copy an inactive page.
         expected=LocalGameplayInitialization.RefreshDay(expected,recovery.Quests,recovery.CheckedAt);

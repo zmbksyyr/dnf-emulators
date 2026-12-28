@@ -34,11 +34,15 @@ internal static class OculusGuideBindingTests
     }
     private static async Task<LocalDungeonOutcome> Enter(OculusPartyTests.Fixture f,ushort mode=2)
         =>(LocalDungeonOutcome)(await f.Owner.SubmitAsync(new LocalDungeonEnterCommand(mode==2?400000389U:100002669U,true,0){Difficulty=4},f.Token)).Outcome!;
-    private static async Task Seed(OculusPartyTests.Fixture f)
+    private static async Task<LocalAccountSnapshot> OpenRoster(OculusPartyTests.Fixture f)
     {
         using var login=await f.Store.PrepareLoginAsync(Guid.NewGuid(),f.Token);login.Commit();var account=login.Proposed;
-        using(var list=await f.Store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.CharacterList},false,f.Token))
-        {list.Commit();account=list.Proposed;}
+        using var list=await f.Store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.CharacterList},false,f.Token);
+        list.Commit();return list.Proposed;
+    }
+    private static async Task Seed(OculusPartyTests.Fixture f)
+    {
+        var account=await OpenRoster(f);
         var template=new LocalEntryTests.SyntheticTemplates().Get(0)! with {Gameplay=account.Characters[0].Gameplay};
         for(int i=1;i<5;i++)
         {using var create=await f.Store.PrepareCreateAsync(account,"OculusExtra"+i,template,1,f.Token);create.Commit();account=create.Proposed;}
@@ -54,10 +58,15 @@ internal static class OculusGuideBindingTests
             var saved=await Cold(f);Check.Equal(slot+1,saved.OculusGuideBindings.Length);Check.Equal((long)slot+1,saved.AccountRevision);
             await Release(f);
         }
-        // Deletion is independently seeded offline: the persistent account
-        // binding must not depend on whether that character still exists.
-        Sql(f.Database,"UPDATE local_entry_accounts SET selected_id=NULL,phase=2; DELETE FROM local_entry_characters WHERE id=1");
-        await f.EnterOwner(slot:3);var before=await Cold(f);await Arm(f,rejected:true);
+        // Character deletion owns the character's receipts. The account's weekly
+        // binding must survive deletion and still block the fifth character.
+        var roster=await OpenRoster(f);ushort deleted=roster.Characters[0].Id;
+        using(var remove=await f.Store.PrepareDeleteAsync(roster,deleted,f.Token))remove.Commit();
+        await f.Store.ReleaseOwnerAsync(roster.OwnerGuid,f.Token);
+        await f.EnterOwner(slot:3);var before=await Cold(f);
+        Check.True(f.Account.Characters.All(c=>c.Id!=deleted));
+        Check.True(before.OculusGuideBindings.Any(row=>row.CharacterId==deleted));
+        await Arm(f,rejected:true);
         Check.Equal(4,(await Cold(f)).OculusGuideBindings.Length);Check.Equal(before.AccountRevision,(await Cold(f)).AccountRevision);
         await Release(f);await f.EnterOwner(slot:3);await Arm(f,6);Check.Equal(LocalDungeonStatus.EntryStarted,(await Enter(f,6)).Result);
         Check.Equal(4,(await Cold(f)).OculusGuideBindings.Length);await Release(f);

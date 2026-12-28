@@ -5,6 +5,7 @@ using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
+using Serve100.Protocol.Native;
 
 namespace Serve100.Tests;
 
@@ -15,6 +16,8 @@ internal static class BuffRegistrationTests
         yield return("BUFF registration independent native1421 1360 1361 bytes and UID source rules",Rules);
         yield return("BUFF registration rechecks wear eligibility and clears expired projections without an inventory move",Eligibility);
         yield return("BUFF registration Mode1 full and lightweight preserve learned selection in native field",ActorSelection);
+        yield return("BUFF registration native Mode1 variable rows and skill pages preserve Mode3",NativeDetail);
+        yield return("BUFF registration native self detail, room loading, replay and return to town",NativeRestore);
         yield return("BUFF registration SQLite repeat no writes rollback released preparation and retired owner",Transaction);
         yield return("BUFF registration unknown COMMIT retires owner and reads actual saved preference",Unknown);
     }
@@ -53,6 +56,111 @@ internal static class BuffRegistrationTests
         Check.Equal((ushort)0,LocalEntryModule.View(original).BuffSkill);
         Check.Equal((ushort)0,LocalEntryModule.View(selected with {Gameplay=selected.Gameplay with {Skills=[]}}).BuffSkill);
         Check.True(original.Gameplay.BuffRegistration is null);Check.Equal(12,selected.Gameplay.BuffRegistration!.Skill);
+    }
+    private static Task NativeDetail()
+    {
+        bool previous=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            for(int mask=0;mask<16;mask++)
+            {
+                bool pet=(mask&1)!=0,tag=(mask&2)!=0,runes=(mask&4)!=0;
+                byte page=(byte)(mask>>3);
+                var actor=new LocalCharacterView(7,"Tester",0,80,1,0,new byte[LocalEntryPackets.StatsBytes],true)
+                {
+                    BuffSkill=261,SkillStyle=page,Skills=[new(0,261,1)],SecondSkills=[new(0,262,2)],
+                    Pet=pet?new(100330838,1,"",1,0,100,0,0,0,0,true):null,
+                    NameTag=tag?new(2681313,0x6B2DF00E):null,SocketedRunes=runes?[11,0,22,0]:[]
+                };
+                var cleared=actor with {BuffSkill=0};
+                Check.Bytes(LocalEntryPackets.Mode3(cleared),LocalEntryPackets.Mode3(actor));
+                foreach(bool full in new[]{false,true})
+                {
+                    var body=LocalEntryPackets.Mode1(actor,full);
+                    int rowsEnd=131+(pet?107:0)+(tag?103:0);
+                    Check.Equal((byte)((pet?1:0)+(tag?1:0)),body[130]);
+                    Check.Equal((byte)(runes?3:0),body[rowsEnd+4]);
+                    int skill=rowsEnd+6+(runes?12:0);
+                    Check.Bytes([0,5,1,0],body[(skill-1)..(skill+3)]);
+                    Check.Bytes(actor.NameTag is {} name?LocalEquipmentPackets.NameTagStatus(name):new byte[8],body[(skill+3)..(skill+11)]);
+                    Check.Bytes([page,1,5,1,1,1,6,1,2],body[(skill+19)..(skill+28)]);
+                    body[skill]=body[skill+1]=0;
+                    Check.Bytes(LocalEntryPackets.Mode1(cleared,full),body);
+                }
+            }
+            return Task.CompletedTask;
+        }
+        finally{NativeGameCodec.Enabled=previous;}
+    }
+    private sealed class NativeRoute(Bootstrap boot):IFrameHandler
+    {
+        public LocalDungeonStatus Status=LocalDungeonStatus.Loaded;
+        public LocalCharacterView? Detail;
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            if(packet.Opcode==37)
+                return await LocalDungeonFlow.SendAsync(packet,new(Status,boot.F.Account,boot.Run!),context,token);
+            if(Detail is {} actor)
+            {
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2,packet.Sequence,
+                    LocalActorProjection.Mode1(context,actor)),token);
+                // C35 回城恢复在背包前后各发一次本人详情。
+                if(packet.Opcode==35)
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2,packet.Sequence,
+                        LocalActorProjection.Mode1(context,actor,full:true)),token);
+            }
+            return new("Unchanged");
+        }
+    }
+    private static async Task NativeRestore()
+    {
+        var boot=new Bootstrap();await using var owner=new GameSession(4,boot);
+        var f=boot.F=await New("native-restore",owner.Id);
+        var item=LocalItemRules.All(f.Assets).First();
+        var registered=LocalBuffRegistrationRules.Plan(f.Account,f.Assets,new(12,12,0,item.Slot),new LocalGameplayRulesTests.SkillsCatalog(),1);
+        f.Account=f.Account with {Selected=registered};
+        var view=new NativeView();var frames=new List<ushort>();
+        var context=new RouteContext(owner,(bytes,ct)=>
+        {
+            var frame=PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient);
+            if(frame.Class==0&&frame.Opcode==2&&BinaryPrimitives.ReadUInt16LittleEndian(frame.Body.AsSpan(26))==registered.Id)
+            {
+                view.Items.Clear();view.Skill=BinaryPrimitives.ReadUInt16LittleEndian(frame.Body.AsSpan(137));
+            }
+            if(frame.Opcode is 1360 or 1361){frames.Add(frame.Opcode);view.Apply(frame.Opcode,frame.Body);}
+            return ValueTask.CompletedTask;
+        },(_,_)=>ValueTask.CompletedTask);
+        bool previous=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            var inner=new NativeRoute(boot);
+            var key=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,143);
+            var handler=LocalBuffRegistrationModule.Routes([new(key,inner)],()=>DateTimeOffset.FromUnixTimeSeconds(1)).First().Value;
+            async Task Expect(ushort opcode,params ushort[] expected)
+            {
+                frames.Clear();
+                await handler.HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode,1,false,[],[]),context,default);
+                Check.True(frames.SequenceEqual(expected));
+                Check.Equal((ushort)12,view.Skill);Check.Equal(((byte)0,item.Slot),view.Items[12]);
+            }
+            await owner.SubmitAsync(new ObserveFrameCommand("BuffBoot"));
+            await Expect(143,1361,1361);
+            var self=LocalEntryModule.CombatView(registered);
+            inner.Detail=self with {Id=(ushort)(self.Id+1)};await Expect(143);
+            inner.Detail=self;await Expect(143,1360);await Expect(143,1360);
+            boot.Run=new(f.Account.OwnerGuid,f.Account.Epoch,registered.Id,LocalDungeonPhase.Ready,2,[]);
+            await owner.SubmitAsync(new ObserveFrameCommand("BuffBoot"));
+            await Expect(37,1361,1361);
+            inner.Status=LocalDungeonStatus.LoadReplay;await Expect(37);
+            view.Items.Clear();view.Skill=0;
+            inner.Status=LocalDungeonStatus.Loaded;await Expect(37,1361,1361);
+            await Expect(143,1360);
+            boot.Run=LocalDungeonState.Empty;await owner.SubmitAsync(new ObserveFrameCommand("BuffBoot"));
+            await Expect(42,1360);await Expect(35,1360);
+        }
+        finally{NativeGameCodec.Enabled=previous;}
     }
     private static async Task Rules()
     {
@@ -121,13 +229,14 @@ internal static class BuffRegistrationTests
         var rejected=await executor.ExecuteAsync(request,stale,default);Check.Equal(LocalGameplayStatus.LeaseLost,((LocalGameplayOutcome)rejected.Outcome!).Result);
         Check.Equal(facts,Facts(f.Path));
     }
-    private sealed record Boot(LocalGmGameTests.Fixture F):IModuleOutcome
-    {public string Status=>"BuffBoot";public ImmutableArray<IModuleState> StateChanges=>[F.Account,F.Assets];}
+    private sealed record Boot(LocalGmGameTests.Fixture F,LocalDungeonState? Run):IModuleOutcome
+    {public string Status=>"BuffBoot";public ImmutableArray<IModuleState> StateChanges=>Run is null?[F.Account,F.Assets]:[F.Account,F.Assets,Run];}
     private sealed class Bootstrap:ICommandExecutor
     {
         public LocalGmGameTests.Fixture F=null!;public ICommandExecutor Inner=null!;
+        public LocalDungeonState? Run;
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
-            =>command is ObserveFrameCommand {Name:"BuffBoot"}?ValueTask.FromResult(new CommandEffect("BuffBoot",new Boot(F))):Inner.ExecuteAsync(command,context,token);
+            =>command is ObserveFrameCommand {Name:"BuffBoot"}?ValueTask.FromResult(new CommandEffect("BuffBoot",new Boot(F,Run))):Inner.ExecuteAsync(command,context,token);
     }
     private sealed class NoChange:IFrameHandler
     {

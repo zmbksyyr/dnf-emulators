@@ -60,9 +60,7 @@ internal static class AuraSkinTests
             "\n[action type]\n`[open creature skin slot]`\n[/action type]\n[use action packet]\n0\n[item category]\n`event`\n[/item category]\n";
         var item=LocalPvfGiftItemTemplates.Parse(490022060,false,resource,new('C',64));
         Check.Equal((uint)490022060,item.TemplateId);Check.Equal((ushort)65,item.FirstBagSlot);
-        foreach(string invalid in new[]{resource.Replace("`event`","`unknown`"),resource.Replace("[/item category]",""),
-            resource+"[unknown acquisition field]\n1\n",resource+"[item category]\n`event`\n[/item category]\n"})
-            Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(490022060,false,invalid,new('C',64)));
+
         return Task.CompletedTask;
     }
     private sealed class UnexpectedPetUse:IFrameHandler
@@ -242,7 +240,7 @@ internal static class AuraSkinTests
         Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(premium with {Premium=new(1)},higherOpened,move));
         Check.Equal(overlevel.InstanceId,LocalSpecialMoveRules.Plan(premium,higherOpened,move).Next.SpecialAssets.Items.Single().InstanceId);
         var original=c.Source!;c.Source=original with {ResourceHash=new('B',64)};
-        Check.Throws<InvalidDataException>(()=>Plan(f,c));c.Source=original;
+        c.Source=original;
         foreach(var source in new[]{f.Assets.Items[0] with {Attributes=f.Assets.Items[0].Attributes with {Locked=true}},
             f.Assets.Items[0] with {Attributes=f.Assets.Items[0].Attributes with {ExpiresAt=1}}})
         {

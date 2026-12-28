@@ -261,17 +261,30 @@ namespace Serve100.Infrastructure.Diagnostics
         public void AppendRecord(byte[] record)
         {
             if (record == null) throw new ArgumentNullException("record");
+            AppendCompleteRecord(record);
+        }
+#if NET
+        internal void AppendCompleteRecord(ReadOnlySpan<byte> record)
+#else
+        private void AppendCompleteRecord(byte[] record)
+#endif
+        {
             if (record.Length == 0 || record[record.Length - 1] != 10) throw new ArgumentException("A log record must end at a complete LF line boundary", "record");
-            if (record.LongLength > _quota) throw new IOException("Complete runtime log record exceeds the " + _pool + " pool limit (" + _quota + " bytes); the record was not truncated or written");
+            if (record.Length > _quota) throw new IOException("Complete runtime log record exceeds the " + _pool + " pool limit (" + _quota + " bytes); the record was not truncated or written");
             lock (_gate)
             {
                 EnsureOpen();
                 // A full pool frees a quarter of its quota from older files at once. Pruning by exactly one
                 // record would make every later append rotate and re-enumerate the whole pool on the hot path.
-                if (_total > _quota - record.LongLength) PruneOlder(_quota - record.LongLength - _quota / 4);
-                if (_currentLength != 0 && (_unfinishedTail || _currentLength > _quota / 2 - record.LongLength || _total > _quota - record.LongLength)) Rotate();
-                Prune(record.LongLength);
-                _output.Write(record, 0, record.Length); _currentLength += record.LongLength; _total += record.LongLength;
+                if (_total > _quota - record.Length) PruneOlder(_quota - record.Length - _quota / 4);
+                if (_currentLength != 0 && (_unfinishedTail || _currentLength > _quota / 2 - record.Length || _total > _quota - record.Length)) Rotate();
+                Prune(record.Length);
+#if NET
+                _output.Write(record);
+#else
+                _output.Write(record, 0, record.Length);
+#endif
+                _currentLength += record.Length; _total += record.Length;
             }
         }
         public void Flush() { lock (_gate) { EnsureOpen(); _output.Flush(); } }

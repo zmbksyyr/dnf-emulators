@@ -6,11 +6,13 @@ using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
+using Serve100.Protocol.Native;
 
 namespace Serve100.Tests;
 
 internal static partial class AdventureStoreTests
 {
+    private sealed class PassItems:ILocalItemTemplates {public LocalItemTemplate? Get(uint id)=>null;}
     private static async Task AccountFriends()
     {
         var setup=await Create("friends");var store=setup.Fixture.Store;
@@ -26,8 +28,11 @@ internal static partial class AdventureStoreTests
         };
         var notices=new ConcurrentQueue<(string Account,WirePacket Frame)>();
         var templates=new LocalEntryTests.SyntheticTemplates();
-        await using var a=new GameSession(8,new LocalEntryExecutor(store,templates)){Account="social01"};
-        await using var b=new GameSession(8,new LocalEntryExecutor(store,templates)){Account="social02"};
+        var pass=new LocalBattlePassDefinition(new string('B',64),1,2,3,
+            System.Collections.Immutable.ImmutableDictionary<int,System.Collections.Immutable.ImmutableArray<LocalBattlePassReward>>.Empty,
+            [..Enumerable.Repeat(1000,100)]){Schedule=new(1,int.MaxValue)};
+        await using var a=new GameSession(8,new LocalBattlePassExecutor(store,pass,new PassItems(),new LocalEntryExecutor(store,templates))){Account="social01"};
+        await using var b=new GameSession(8,new LocalAdventureExecutor(store,null,new LocalEntryExecutor(store,templates))){Account="social02"};
         async Task<LocalCharacter> Enter(GameSession session,string name,string group,byte channel)
         {
             await session.SubmitAsync(new LocalLoginCommand());
@@ -54,6 +59,19 @@ internal static partial class AdventureStoreTests
         var gb=Encoding.GetEncoding(54936);
         byte[] Text(string s)=>gb.GetBytes(s);
         byte[] Block(string s)=>new PacketWriter().Block(Text(s)).Bytes();
+        bool native=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            await LocalAdventureModule.PrepareLevelAsync(b,default);
+            var scene=new RouteContext(b,(_,_)=>ValueTask.CompletedTask,(_,_)=>ValueTask.CompletedTask)
+                {ChannelId=35,NativeChannelInformation=true};
+            var look=LocalActorProjection.Mode0(scene,LocalEntryModule.View(bob));
+            Check.Bytes([..Text("乙方"),..new byte[13]],look.AsSpan(5+0x32,17).ToArray());
+            var exact=LocalEntryPackets.Mode0(LocalEntryModule.View(bob) with {AdventureName="甲乙丙丁戊己庚辛"});
+            Check.Bytes([..Text("甲乙丙丁戊己庚辛"),0,0],exact.AsSpan(5+0x32,18).ToArray());
+        }
+        finally{NativeGameCodec.Enabled=native;}
         async Task<WirePacket[]> Send(GameSession session,ushort opcode,byte[] body)
         {
             notices.Clear();
@@ -73,7 +91,8 @@ internal static partial class AdventureStoreTests
         byte[] Peer(string account,ushort op)=>notices.Single(x=>x.Account==account&&x.Frame.Opcode==op).Frame.Body;
         byte[] add=[..Block("乙方"),..Block("一起玩"),2,..Block("队友"),0,0];
         byte[] accept=[..Block("甲方"),1,..Block("同伴")];
-        var added=await Send(a,1431,add);
+        byte[] fromPlayer=[..Block(bob.Name),..Block("一起玩"),2,..Block("队友")];
+        var added=await Send(a,1431,fromPlayer);
         Check.Bytes([1,..Block("乙方"),2,..Block("队友")],added[0].Body);
         Check.Bytes([1,1,..Block("乙方"),..Block("一起玩")],added[1].Body[..^4]);
         Check.Bytes([1,0,..Block("甲方"),..Block("一起玩")],Peer(b.Account,1365)[..^4]);
@@ -93,7 +112,18 @@ internal static partial class AdventureStoreTests
         byte[] groups=new byte[61];groups[13]=2;Text("好友").CopyTo(groups,17);
         var changed=await Send(a,1675,groups);
         Check.Bytes([2,..Block("好友"),..new byte[15]],changed[1].Body);
+        var aid=(LocalBattlePassOutcome)(await a.SubmitAsync(new LocalBattlePassSocialReadCommand(0))).Outcome!;
+        Check.Equal("SocialApplied",aid.Status);
+        Check.Equal(50,aid.Account.Premium.BattlePass.Experience);
+        Check.Bytes([1,0,0,0,0,0,0,0],await LocalBattlePassModule.SocialBootstrap(a,pass,default));
+        var repeat=(LocalBattlePassOutcome)(await a.SubmitAsync(new LocalBattlePassSocialReadCommand(0))).Outcome!;
+        Check.Equal("SocialRead",repeat.Status);
         var cold=SqliteStateStore.OpenPlayers(setup.Fixture.Path,Path.GetDirectoryName(setup.Fixture.Path)!);
+        using(LocalAccountContext.Use(b.Account))
+        {
+            var received=await cold.ReadBattlePassSocialAsync(b.Snapshot.Get<LocalAccountSnapshot>()!,pass.ResourceHash,aid.Social!.Day,default);
+            Check.Equal(1,received.Received);
+        }
         await cold.InitializeLocalEntryAsync(default);
         var view=(await cold.ReadAccountFriendsAsync(alice.Id,false,default))!;
         Check.Equal("好友",view.Groups[0].Name);Check.Equal("备注",view.Rows.Single().Contact.Memo);
@@ -108,6 +138,7 @@ internal static partial class AdventureStoreTests
         Check.Equal(0,(await cold.ReadAccountFriendsAsync(alice.Id,false,default))!.Rows.Length);
         Check.Equal("Added",(await store.BlockAsync(bob.Id,alice.Name,"",default)).Status);
         Check.Bytes([0,3,0],(await Send(a,1431,add)).Single().Body);
+        Check.Bytes([0,3,0],(await Send(a,1431,fromPlayer)).Single().Body);
         Check.Bytes([0,21,0],(await Send(a,290,[255,255,1,..Block(bob.Name)])).Single().Body);
         Check.Bytes([0,21,0],(await Send(b,290,[255,255,1,..Block(alice.Name)])).Single().Body);
         Check.Equal(0,(await cold.ListAsync(bob.Id,LocalSocialKind.Friend,default)).Count);

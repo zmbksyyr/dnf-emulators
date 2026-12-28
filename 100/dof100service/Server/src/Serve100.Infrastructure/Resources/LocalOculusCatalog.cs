@@ -7,6 +7,15 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
+// Extended mode is a separate one-floor board. It must never share the base-mode
+// daily and weekly receipt keys, nor acquire a synthetic positive entry limit.
+public sealed record LocalOculusAbyssBoard(LocalDungeonDefinition Dungeon,LocalOculusAreaPosition Recruit,
+    LocalOculusAreaPosition Wait,int TimeLimit,ImmutableArray<ImmutableDictionary<LocalOculusGridPosition,uint>> Placements)
+{
+    public bool Eligible(ImmutableArray<ushort> members,int fatigue)=>members is {Length:4}&&!members.Contains((ushort)0)
+        &&members.Distinct().Count()==4&&fatigue>=Dungeon.EntryFatigueCost;
+}
+
 /// <summary>Prepares the three base Oculus modes once; request paths only query immutable data.</summary>
 public sealed class LocalOculusCatalog : ILocalOculusCatalog
 {
@@ -17,6 +26,7 @@ public sealed class LocalOculusCatalog : ILocalOculusCatalog
     private readonly PvfResourceProvider? _resources;
     private readonly object _gate=new();
     private ImmutableArray<LocalOculusModeDefinition> _modes;
+    public LocalOculusAbyssBoard? Abyss {get;private set;}
 
     public LocalOculusCatalog(PvfResourceProvider resources)=>_resources=resources??throw new ArgumentNullException(nameof(resources));
     private LocalOculusCatalog(ImmutableArray<LocalOculusModeDefinition> modes)=>_modes=modes;
@@ -45,8 +55,14 @@ public sealed class LocalOculusCatalog : ILocalOculusCatalog
                     throw new InvalidDataException("Oculus map is missing or exceeds preparation capacity");
                 text=resources.ReadDungeonMapText(path,Budget);mapTexts.Add(id,text);return text;
             }
-            _modes=Build(resources.ReadText(RulesPath,Budget),texts,ReadMap,
-                id=>monsters.Entries.ContainsKey(id),id=>aics.Entries.ContainsKey(id));
+            string rules=resources.ReadText(RulesPath,Budget);
+            if(dungeons.Entries.TryGetValue(100000213,out var extended))
+                Abyss=ReadAbyss(rules,resources.ReadText(extended,Budget),ReadMap,
+                    id=>monsters.Entries.ContainsKey(id),id=>aics.Entries.ContainsKey(id));
+            _modes=Build(rules,texts,ReadMap,
+                id=>monsters.Entries.ContainsKey(id),id=>aics.Entries.ContainsKey(id))
+                .Select(mode=>mode with {Rules=mode.Rules with {WeeklyBossRewardLimit=LocalOculusRewardEntitlements.WeeklyLimit}})
+                .ToImmutableArray();
             return _modes.Length;
         }
     }
@@ -63,6 +79,39 @@ public sealed class LocalOculusCatalog : ILocalOculusCatalog
         }
     }
     public LocalOculusModeDefinition? Get(ushort mode)=>Modes.SingleOrDefault(row=>row.Mode==mode);
+
+    private static LocalOculusAbyssBoard ReadAbyss(string text,string dgn,Func<uint,string> readMap,
+        Func<uint,bool> knownMonster,Func<uint,bool> knownAic)
+    {
+        int Read(string key)=>ModeScalar(text,key,3);
+        var recruit=Area(text,"recruiting area",3);
+        var waiting=Area(text,"waiting area",3);
+        if(Read("dungeon index")!=100000213||Read("limit minimum member count")!=4||Read("play time")!=900
+            ||Read("need fatigue")!=8||Read("limit daily enter count")!=-1||Read("limit weekly enter count")!=-1
+            ||Read("limit weekly boss reward count")!=-1||recruit is not {Town:81,Area:3}||waiting is not {Town:81,Area:4})
+            throw new InvalidDataException("Unexpected extended Oculus mode");
+        var dungeon=LocalDungeonCatalog.ParseDefinition(100000213,dgn,readMap,knownMonster,0,true,knownAic);
+        if(dungeon is not {MinimumLevel:100,EntryFatigueCost:8,Difficulty:4,Rooms.Length:17}
+            ||!dungeon.Rooms.Any(r=>r.MapId==100000668&&dungeon.IsBossRoom(r)&&r.Monsters.Any(m=>m.Type==3)))
+            throw new InvalidDataException("Unexpected extended Oculus board");
+        ImmutableArray<ImmutableDictionary<LocalOculusGridPosition,uint>> Orders(string role,int count)
+        {
+            var cells=Positions(Values(text,"extend mode "+role+" pos",count*2));
+            var monsters=Values(text,"extend mode "+role,count).Select(Id).ToArray();
+            if(monsters.Any(id=>!knownMonster(id))||cells.Any(p=>!dungeon.Rooms.Any(r=>r.X==p.X&&r.Y==p.Y&&r.Monsters.IsEmpty)))
+                throw new InvalidDataException("Invalid extended Oculus actor cell");
+            return Values(text,"extend mode random "+role).Chunk(count).Select(order=>
+            {
+                if(!order.Order().SequenceEqual(Enumerable.Range(0,count)))throw new InvalidDataException("Invalid extended Oculus order");
+                return Enumerable.Range(0,count).ToImmutableDictionary(i=>cells[i],i=>monsters[order[i]]);
+            }).ToImmutableArray();
+        }
+        var bosses=Orders("boss",3);
+        var named=Orders("named",4);
+        if(bosses.Length!=6||named.Length!=8)throw new InvalidDataException("Incomplete extended Oculus plans");
+        return new(dungeon with {UsesOrdinaryRewards=false,UsesOrdinaryMonsterDrops=false},recruit,waiting,Read("play time"),
+            [..bosses.SelectMany(b=>named.Select(n=>b.AddRange(n)))]);
+    }
 
     internal static LocalOculusCatalog Parse(string rules,IReadOnlyDictionary<uint,string> dungeons,
         Func<uint,string> readMap,Func<uint,bool> knownMonster,Func<uint,bool>? knownAic=null)

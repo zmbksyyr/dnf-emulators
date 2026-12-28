@@ -12,6 +12,7 @@ internal static class LocalTradeTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Guild cargo two accounts share atomic storage, reject stale revisions and reload",GuildCargo);
         yield return("Two account trade refuses, cancels, splits a stack, transfers gold and survives relogin",Exchange);
     }
 
@@ -22,7 +23,7 @@ internal static class LocalTradeTests
         public LocalPlayerMailAttachmentPolicy? Attachment(uint id)=>id==110?new(id,new string('A',64),LocalMailAttachmentRule.Free,false):null;
     }
 
-    private static async Task Seed(SqliteStateStore store,string name,bool seller)
+    internal static async Task Seed(SqliteStateStore store,string name,bool seller)
     {
         using var scope=LocalAccountContext.Use(name);
         LocalAccountSnapshot account;
@@ -44,7 +45,7 @@ internal static class LocalTradeTests
     private static GameSession Session(SqliteStateStore store,string name)=>new(8,new LocalTradeExecutor(
         new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new LocalEntryTests.SyntheticTemplates())))){Account=name};
 
-    private static async Task<LocalCharacter> Login(GameSession session)
+    internal static async Task<LocalCharacter> Login(GameSession session)
     {
         await session.SubmitAsync(new LocalLoginCommand());
         await session.SubmitAsync(new LocalSelectCommand(0));
@@ -55,6 +56,65 @@ internal static class LocalTradeTests
         return account.Selected!;
     }
     private static LocalAssetsSnapshot Assets(GameSession session)=>session.Snapshot.Get<LocalAssetsSnapshot>()!;
+
+    private static async Task GuildCargo()
+    {
+        string root=Path.Combine(Program.Work,"guild-shared-"+Guid.NewGuid().ToString("N"));
+        var store=SqliteStateStore.OpenPlayers(Path.Combine(root,"players.sqlite3"),root,new Policy());
+        await store.InitializeLocalEntryAsync(default);
+        await Seed(store,"chestone",true);await Seed(store,"chesttwo",false);
+        GameSession Member(string name)=>new(8,new LocalGuildCargoExecutor(store,new Policy(),
+            new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new LocalEntryTests.SyntheticTemplates())))){Account=name};
+        await using var seller=Member("chestone");await using var buyer=Member("chesttwo");
+        var a=await Login(seller);var b=await Login(buyer);
+        var file=new LocalGuildFileStore(root);
+        var reg=new LocalGuildRegistry(new());
+        var guild=reg.Create(new(a.Id,a.Name,seller.Account,0,0,100),"First","",
+            new(b.Id,b.Name,buyer.Account,0,0,100),123).Guild!;
+        file.Save(reg.State);
+        var service=new LocalGuildService(file,null,NullLogger.Instance){CargoStore=store,CargoTransfersEnabled=true};
+        async Task<byte[]> Send(GameSession who,ushort op,byte[] body,ushort seq,bool ok)
+        {
+            var frames=new List<WirePacket>();
+            var ctx=new RouteContext(who,(raw,_)=>
+            {
+                frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));
+                return ValueTask.CompletedTask;
+            },(_,_)=>ValueTask.CompletedTask);
+            var req=PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,op,seq,body),
+                TransportKind.Game,PacketDirection.ClientToServer);
+            await service.HandleAsync(req,ctx,default);
+            var ack=frames.Single(p=>p.Class==1&&p.Opcode==op&&p.Sequence==seq).Body;
+            Check.Equal(ok,(ack[0]==1));
+            if(ok&&op is 247 or 248)Check.True(frames.Any(p=>p.Opcode==13)&&frames.Any(p=>p.Opcode==237));
+            return ack;
+        }
+        var slot=Assets(seller).Items.Single().Slot;
+        byte[] push=new PacketWriter().U8(0).U16(slot).U32(110).U32(3).U16(0).Bytes();
+        await Send(seller,247,push,1,false);
+        await Send(seller,261,[],2,true);
+        await Send(seller,247,[..push,1],3,false);
+        Check.Bytes(new PacketWriter().U8(1).U8(0).U16(slot).U32(3).U16(0).Bytes(),await Send(seller,247,push,4,true));
+        await Send(seller,247,push,4,false);
+        Check.Equal(7u,Assets(seller).Items.Single().Count);
+        var stale=new LocalGuildCargoCommand(5,a.Id,new(guild.Id,123,0,[]),8,new(true,slot,0,110,3));
+        Check.Equal("Rejected",((LocalGuildCargoOutcome)(await seller.SubmitAsync(stale)).Outcome!).Status);
+        Check.Equal(7u,Assets(seller).Items.Single().Count);
+        Check.True(file.Load().Guilds.Single().Cargo.Count==0);
+        Check.Equal(3u,(await store.ReadGuildStorageAsync(guild.Id,123,default))!.Items.Single().Count);
+        service=new LocalGuildService(file,null,NullLogger.Instance){CargoStore=store,CargoTransfersEnabled=true};
+        await Send(buyer,261,[],6,true);
+        await Send(buyer,249,new PacketWriter().U16(0).U32(110).U16(2).U32(0).Bytes(),7,true);
+        Check.Equal((ushort)2,(await store.ReadGuildStorageAsync(guild.Id,123,default))!.Items.Single().Slot);
+        byte[] pop=new PacketWriter().U16(2).U32(110).U32(3).U8(0).Bytes();
+        var received=await Send(buyer,248,pop,8,true);
+        Check.Bytes(new PacketWriter().U8(1).U16(2).U8(0).U16(Assets(buyer).Items.Single().Slot).U32(3).Bytes(),received);
+        await Send(buyer,248,pop,9,false);
+        Check.Equal(3u,Assets(buyer).Items.Single().Count);
+        Check.True((await store.ReadGuildStorageAsync(guild.Id,123,default))!.Items.IsEmpty);
+        using var scope=LocalAccountContext.Use(seller.Account);
+        Check.Equal(7u,(await store.ReadAssetsAsync(seller.Snapshot.Get<LocalAccountSnapshot>()!,default)).Items.Single().Count);
+    }
 
     private static async Task Exchange()
     {

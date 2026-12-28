@@ -13,6 +13,46 @@ internal static class BattlePassGameplayEventTests
         yield return("Battle Pass gameplay facts count a frozen paid gold card once and exclude empty or free claims",PaidCard);
         yield return("Battle Pass gold card progress commits and rolls back with the dungeon wallet and item",LocalDungeonSettlementTests.PaidBattlePass);
         yield return("Battle Pass gameplay facts advance the adventure mission only for a gold eleven recruit",Recruit);
+        yield return("Battle Pass actual clear rewards and final weekly grade exclude partial and duplicate receipts",RaidFacts);
+    }
+    private static Task RaidFacts()
+    {
+        var (account,c,assets)=Fixture();
+        var next=assets;
+        void Add(string key,object input,object result)
+        {
+            var receipt=new LocalRewardReceipt(key,JsonSerializer.Serialize(input),result is string text?text:JsonSerializer.Serialize(result));
+            next=next with {Receipts=next.Receipts.Add(key,receipt)};
+        }
+        foreach(var (key,id) in new[]{("weiyang",400000187),("exile",100000381),("other",100000380)})
+            Add("dungeon-death:"+key,new{Dungeon=id},new{DungeonCleared=true});
+        Add("dungeon-death:incomplete",new{Dungeon=100000386},new{DungeonCleared=false});
+        Add("dungeon-settlement:v1:abaddon:result",new{Dungeon=100000159},new{});
+        foreach(int score in new[]{79,80,100,101})
+            Add($"dungeon-settlement:v1:rank{score}:result",new{Dungeon=20},new{RankPoint=score,
+                ClearExperience=new{Rank=new{Grades=ImmutableArray.Create<byte>(99,90,80,60,50,40,30,0)}}});
+        Add(LocalSirocoRun.Key(Guid.NewGuid()),new{},new{Finished=true});
+        Add(LocalSirocoRun.Key(Guid.NewGuid()),new{},new{Finished=false});
+        Add(LocalOzmaRun.Key(Guid.NewGuid()),new{},new{Finished=true});
+        Add(LocalClassicRewards.Key(Guid.NewGuid()),new{},new{Finished=true,Songs=90});
+        Add("fiendwar:day:1",new{},new{Finished=true,Songs=90});
+        Add("crow-entry:1",new{},"admitted");
+        Add("crow-card:1",new{},"paid");
+        for(int grade=0;grade<LocalWeeklyMissionRules.Rewards.Length;grade++)
+            Add(LocalWeeklyMissionRules.Key(20261224,grade),new{Week=20261224,Grade=grade,TemplateId=LocalWeeklyMissionRules.Rewards[grade].Item},"mailed");
+        var events=LocalBattlePassGameplayEvents.Events(account,assets,c,next);
+        Check.True(events.OrderBy(x=>x.EventType).SequenceEqual(new LocalBattlePassMissionEvent[]{
+            new(6),new(6),new(43,90),new(46),new(57,1,109),new(59),new(63),new(66,1,0),new(67,1,0),new(68)}));
+        Check.True(LocalBattlePassGameplayEvents.Events(account,next,c,next).IsEmpty);
+        var now=new DateTimeOffset(2026,10,19,6,0,0,TimeSpan.FromHours(8));
+        var def=BattlePassMissionTests.Definition();
+        def=def with {Missions=def.Missions.SetItem(1,def.Missions[1] with {EventType=0})};
+        var pass=LocalBattlePassMissionRules.Refresh(LocalBattlePassState.Empty,def,now,new Random(7));
+        assets=assets with {Premium=assets.Premium with {BattlePass=pass}};
+        var proof=new LocalBattlePassGameplayProgress(def,now){RecommendedClears=1};
+        var applied=proof.Apply(account,assets,c,assets);
+        Check.Equal(1,applied.Premium.BattlePass.MissionState.Daily.Single(row=>row.Id==1).Progress);
+        return Task.CompletedTask;
     }
     private static (LocalAccountSnapshot Account,LocalCharacter Character,LocalAssetsSnapshot Assets) Fixture()
     {

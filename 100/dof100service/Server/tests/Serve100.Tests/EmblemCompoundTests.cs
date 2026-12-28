@@ -148,6 +148,10 @@ internal static class EmblemCompoundTests
             Check.True(recipe.Nodes.Values.Where(n=>n.Leaf is not null).All(n=>LocalEmblemRules.IsEmblem(n.Leaf!)||n.Leaf!.TemplateId==490706607));
         }
         Check.True(catalog.Recipe(4,5) is null);
+        Check.Equal(490704928u,catalog.GuildRecipe(1,2,2)!.Root);
+        Check.Equal(490704955u,catalog.GuildRecipe(4,2,5)!.Root);
+        Check.True(catalog.GuildRecipe(5,2,2) is null&&catalog.GuildRecipe(4,4,5) is null);
+        Check.Equal(490701282u,catalog.Recipe(2,2)!.Root);
         var f=await QuestCinematicTests.Fixture.Create("actual-emblem-compound");
         var next=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],new uint[]{2500026,2540089,10094958}
             .Select(id=>LocalGiftBoxRules.Grant(catalog.Source(id)!.Template,8,DateTimeOffset.UtcNow)).ToImmutableArray(),new());
@@ -157,6 +161,8 @@ internal static class EmblemCompoundTests
         bool fragments=false;long time=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         foreach(var request in new[]{new LocalEmblemCompoundCommand(257,Enumerable.Repeat(Row(2500026),5).ToImmutableArray()),new(258,[Row(2540089),Row(10094958)])})
         {
+            var guildPlan=LocalEmblemCompoundRules.Plan(f.Account,f.Assets,request,catalog,time,11,4);
+            LocalEmblemCompoundRules.ValidatePlan(f.Account,f.Assets,guildPlan);
             for(int seed=0;seed<16;seed++)
             {
                 var plan=LocalEmblemCompoundRules.Plan(f.Account,f.Assets,request,catalog,time,seed);

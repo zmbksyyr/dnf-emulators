@@ -19,10 +19,10 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
         if(_playersRoot is null||account.Account!=LocalAccountContext.Current||account.Selected is not {} character)return null;
         try
         {
-            using var db=await OpenLocal(token);
+            using var db=await OpenLocal(token,readOnly:true);
             using var command=db.StoreCommand();
             command.CommandText="""
-                SELECT a.experience,coalesce(g.experience,0)
+                SELECT a.experience,coalesce(g.experience,0),a.name
                 FROM local_entry_accounts e
                 JOIN local_entry_characters c ON c.id=e.selected_id AND c.account=e.account
                 JOIN s9a1_accounts m ON m.local_key=e.account
@@ -39,7 +39,7 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
             if(!await reader.ReadAsync(token))return null;
             long experience=reader.GetInt64(0),capsule=reader.GetInt64(1);
             if(experience<0||capsule<0)return null;
-            return new LocalAdventureProgress(experience,(ulong)capsule);
+            return new LocalAdventureProgress(experience,(ulong)capsule,reader.GetString(2));
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("AdventureProgress",ex);}
     }
@@ -49,7 +49,7 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
     {
         try
         {
-            using var db=await OpenAssetsDatabase(token);
+            using var db=await OpenLocal(token);
             using var tx=db.BeginTransaction(deferred:true);
             var current=await ReadLocalSnapshot(db,tx,token);
             FenceAssets(current,account);
@@ -70,7 +70,7 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
     {
         try
         {
-            using var db=await OpenAssetsDatabase(token);
+            using var db=await OpenLocal(token);
             if(db is not NativeStorageSql.PlayersConnection)return null;
             using var tx=db.BeginTransaction(deferred:true);
             var current=await ReadLocalSnapshot(db,tx,token);
@@ -85,7 +85,7 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
     {
         try
         {
-            using var db=await OpenAssetsDatabase(token);
+            using var db=await OpenLocal(token);
             if(db is not NativeStorageSql.PlayersConnection)return false;
             using var tx=db.BeginTransaction(deferred:preview);
             var current=await ReadLocalSnapshot(db,tx,token);
@@ -122,6 +122,33 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
         sql.Value("SELECT payload FROM native_account_doc WHERE account_id=@p0 AND domain=@p1",uid,domain) as string;
     private static string Version(long uid,string? payload)=>uid+"-"+(payload==null?"absent":
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload))));
+
+    private const string FeaturedDomain="s9a1_adventure_feature";
+    private static ImmutableArray<LocalAdventureChallengeProgress> Challenges(Db sql,long uid)
+        =>sql.Read("""
+            SELECT challenge_id,progress,completed,completed_order FROM native_adventure_challenge
+            WHERE account_id=@p0 ORDER BY challenge_id
+            """,r=>new LocalAdventureChallengeProgress((ushort)r.GetInt64(0),(int)Math.Min(int.MaxValue,r.GetInt64(1)),r.GetInt64(2)==1,r.GetInt64(3)),uid).ToImmutableArray();
+    private static ushort Featured(Db sql,long uid)=>ushort.TryParse(AdventureDoc(sql,uid,FeaturedDomain),out var id)?id:(ushort)0;
+    public async Task<bool> FeatureChallengeAsync(LocalAccountSnapshot account,ushort category,ImmutableArray<LocalAdventureChallenge> challenges,
+        CancellationToken token)
+    {
+        var required=challenges.Where(c=>c.Category==category).Select(c=>c.Id).ToArray();
+        if(required.Length==0)return false;
+        try
+        {
+            using var db=await OpenLocal(token);
+            if(db is not NativeStorageSql.PlayersConnection)return false;
+            using var tx=db.BeginTransaction(deferred:false);
+            var current=await ReadLocalSnapshot(db,tx,token);FenceAssets(current,account);
+            var sql=new Db(db,tx);long uid=AdventureUid(sql,account.Account);
+            var complete=Challenges(sql,uid).Where(c=>c.Completed).Select(c=>c.Id).ToHashSet();
+            if(Featured(sql,uid)==category||!required.All(complete.Contains))return false;
+            WriteAdventureDoc(sql,uid,FeaturedDomain,JsonSerializer.Serialize(category));
+            tx.CommitWrite();return true;
+        }
+        catch(SqliteException ex){throw new LocalEntryPersistenceException("AdventureFeature",ex);}
+    }
 
     private static LocalAdventureProfile ReadAdventure(Db sql,LocalAccountSnapshot account,LocalAdventureProfile fallback)
     {
@@ -168,6 +195,7 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
         var (valor,remainder)=LocalAdventureShop.Accrue(expedition.Valor,expedition.ValorRemainder,expedition.CountedExperience,experience);
         return fallback with
         {
+            Challenges=Challenges(sql,uid),FeaturedChallenge=Featured(sql,uid),
             Name=string.IsNullOrWhiteSpace(row?.Name)?fallback.Name:row.Name,
             Created=row?.Created is >0 and <=uint.MaxValue?(uint)row.Created:fallback.Created,
             Experience=experience,CapsuleExperience=(ulong)Math.Max(0,capsule),Mercenary=state,
@@ -196,7 +224,7 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
     {
         try
         {
-            using var db=await OpenAssetsDatabase(token);
+            using var db=await OpenLocal(token);
             if(db is not NativeStorageSql.PlayersConnection)return false;
             using var tx=await db.BeginWriteAsync(token);
             var current=await ReadLocalSnapshot(db,tx,token);
@@ -252,7 +280,7 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
     {
         try
         {
-            using var db=await OpenAssetsDatabase(token);
+            using var db=await OpenLocal(token);
             if(db is not NativeStorageSql.PlayersConnection)return false;
             using var tx=await db.BeginWriteAsync(token);
             var current=await ReadLocalSnapshot(db,tx,token);

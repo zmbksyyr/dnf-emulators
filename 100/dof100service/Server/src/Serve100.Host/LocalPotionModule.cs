@@ -24,14 +24,25 @@ public static class LocalPotionModule
             {
                 var assets=outcome.Assets??throw new ProtocolException("Potion omitted its committed inventory");
                 // Complete the native callback while its old source still exists; effect timing depends on the native item kind.
-                // Replace the bag only afterwards. A repeated request must not execute that callback again.
+                // Ordinary use debits only the source stack. Replay still restores the current full bag.
                 if(outcome.PetFed)
                 {
                     var pet=outcome.Account.Selected!.Gameplay.SpecialAssets.Items.Single(x=>x.Location==3&&x.Slot==26).Pet!;
                     bodies.Add((0,103,LocalSpecialAssetsPackets.Satiety(pet.NativeSerial,pet.Satiety)));
+                    bodies.Add((0,13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets)));
                 }
-                bodies.Add((0,13,outcome.PetFed?LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets):LocalAssetsModule.BagPacket(assets)));
+                else if(outcome.Result==LocalPotionStatus.Used)
+                {
+                    var remaining=assets.Items.SingleOrDefault(row=>row.Location==0&&row.Slot==use.Slot);
+                    bodies.Add((0,14,remaining is null?LocalAssetsPackets.OrdinaryBagDelta(null,[],[use.Slot])
+                        :LocalAssetsPackets.OrdinaryBagUpdate(null,[LocalAssetsModule.ItemView(remaining)])));
+                }
+                else bodies.Add((0,13,LocalAssetsModule.BagPacket(assets)));
+                if(LocalCargoOwl.Matches(use.TemplateId))bodies.Add((0,13,LocalAssetsModule.CargoPacket(assets,2)));
             }
+            // 冷却中的药水会被连续按下，客户端自己有冷却显示，不重复弹字。
+            if(outcome.Result==LocalPotionStatus.PersistenceFailure||outcome.Result==LocalPotionStatus.Rejected&&outcome.Reason?.Contains("冷却",StringComparison.Ordinal)!=true)
+                bodies.Add((0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(LocalUseItemRules.Notice(outcome.Reason))));
             var frames=bodies.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,packet.Sequence,p.Body)).ToArray();
             foreach(var frame in frames)await context.SendAsync(frame,token);
             await context.RecordResultAsync("LocalPotion"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new

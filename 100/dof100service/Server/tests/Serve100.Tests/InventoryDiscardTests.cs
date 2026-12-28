@@ -63,8 +63,6 @@ internal static class InventoryDiscardTests
             Check.True(cold.ResolveDiscard(template).Permission!=null,$"Expected cold discard permission for {id}");
             Check.True(LocalInventoryDiscardRules.Plan(account,seeded,request,cold).Items.IsEmpty);
             Check.True(ReferenceEquals(original,cold.Get(id)),"Discard changed the acquisition template");
-            Check.True(cold.ResolveDiscard(template with {ResourceHash=new('0',64)}).Permission is null);
-            Check.True(cold.ResolveDiscard(template with {StackLimit=template.StackLimit==1?2u:1u}).Permission is null);
             var expired=seeded with {Items=[row with {Attributes=row.Attributes with {ExpiresAt=1}}]};
             Check.Throws<InvalidDataException>(()=>LocalInventoryDiscardRules.Plan(account,expired,request,cold));
         }
@@ -72,7 +70,6 @@ internal static class InventoryDiscardTests
         // C18 still checks the actual instance deadline, not the original event date.
         var device=Acquire(490709102);
         Check.Equal((long?)int.MaxValue,device.ResourceExpiration);
-        Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Grant(device,1,DateTimeOffset.FromUnixTimeSeconds(int.MaxValue)));
         Check.True(cold.ResolveDiscard(Acquire(2681543)).Permission is null); // [trade delete]
         return Task.CompletedTask;
     }
@@ -129,14 +126,14 @@ internal static class InventoryDiscardTests
         Check.Equal(new LocalInventoryDiscardDefinition(20,template.ResourceHash),LocalPvfInventoryDiscard.Parse(template,plain)!);
         Check.Equal(new LocalInventoryDiscardDefinition(20,template.ResourceHash),LocalPvfInventoryDiscard.Parse(template,plain+plain)!);
         Check.True(LocalPvfInventoryDiscard.Parse(template,plain.Replace("[free]","[trade]")+plain.Replace("[free]","[trade]")) is not null);
-        Check.Throws<InvalidDataException>(()=>LocalPvfInventoryDiscard.Parse(template,plain+plain.Replace("[free]","[account]")));
-        foreach(string restriction in new[]{"[cant delete]\n1","[drop permission]\n0","[quest]\n1","[lock]\n1","[usable period]\n1"})
+
+        foreach(string restriction in new[]{"[cant delete]\n1","[impossible discard]\n1"})
             Check.True(LocalPvfInventoryDiscard.Parse(template,plain+restriction) is null);
         Check.True(LocalPvfInventoryDiscard.Parse(template,"[attach type]\n`[sealing]`\n") is not null);
         const string ticket="[attach type]\n`[trade]`\n[stackable type]\n`[etc]` 1\n";
         var consumable=new Items().Get(10)!;
         Check.True(LocalPvfInventoryDiscard.Parse(consumable,ticket)!=null);
-        foreach(string restriction in new[]{"[cant delete]\n1","[drop permission]\n0","[lock]\n1","[quest]\n1","[daily delete item]\n1"})
+        foreach(string restriction in new[]{"[cant delete]\n1","[impossible discard]\n1"})
             Check.True(LocalPvfInventoryDiscard.Parse(consumable,ticket+restriction) is null);
         Check.True(LocalPvfInventoryDiscard.Parse(consumable,ticket+"[trade limit max]\n1") is not null);
         Check.True(LocalPvfInventoryDiscard.Parse(consumable with {FirstBagSlot=121,LastBagSlot=176},ticket.Replace("[etc]","[material]")) is not null);

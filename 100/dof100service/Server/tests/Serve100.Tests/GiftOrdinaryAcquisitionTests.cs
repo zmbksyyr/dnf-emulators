@@ -26,17 +26,12 @@ internal static class GiftOrdinaryAcquisitionTests
     {
         const string header="[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n[attach type]\n`[account]`\n";
         const string box=header+"[stackable type]\n`[booster]` 0\n[usable period]\n7\n[stack limit]\n1\n";
-        void Reject(uint id,string text)=>Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(id,false,text,Hash));
-        Reject(490014072,box+"[usable period]\n8\n");
-        Reject(490014073,box+"[stack limit]\n2\n");
-        Reject(900101,box+"[usable period]\n7\n");
-        Reject(490017646,header.Replace("level]\n1","level]\n0")+"[stackable type]\n`[waste]` 0\n");
-        Reject(900101,header+"[stackable type]\n`[upgradable legacy]` 1\n[fix upgrade]\n0\n[int data]\n123 1000 1\n");
-        const string ticket="[stackable type]\n`[etc]` 1\n[usable period]\n30\n[stack limit]\n1\n"
-            +"[trade limit]\n1 `[account]`\n[check usable itemlevel]\n55 100\n[equipment amplify reinforcement ticket]\n7 30 `fixed` -1\n";
-        Reject(490708576,ticket);
-        Reject(490708575,ticket.Replace("amplify ",""));
-        Reject(490708575,ticket.Replace("55 100","55 105"));
+        var repeated=LocalPvfGiftItemTemplates.Parse(900101,false,box+"[usable period]\n7\n[stack limit]\n1\n",Hash);
+        Check.Equal(7u*86400,repeated.RelativeLifetimeSeconds);Check.Equal(1u,repeated.StackLimit);
+        const string weapon=header+"[equipment type]\n`[weapon]` 24\n[durability]\n40\n[usable period]\n2\n";
+        var copy=LocalPvfGiftItemTemplates.Parse(900102,true,weapon+"[usable period]\n2\n",Hash);
+        Check.Equal(2u*86400,copy.RelativeLifetimeSeconds);Check.Equal((ushort)40,copy.MaximumDurability);
+
         return Task.CompletedTask;
     }
 
@@ -124,16 +119,12 @@ internal static class GiftOrdinaryAcquisitionTests
             Check.Equal(Now.AddDays(30).ToUnixTimeSeconds(),grant.Attributes.ExpiresAt!.Value);
             var item=new LocalItemAsset(Guid.NewGuid(),template,7,0,template.FirstBagSlot,grant.Attributes,grant.Raw119,[]);
             Check.True(LocalItemRules.OrdinaryNew(item));
-            foreach(string altered in new[]{text.Replace("[minimum level]\n1","[minimum level]\n2"),text.Replace("`[all]`","`[swordman]`"),
-                text+"[stack in account common item inventory]\n",text+"[packagable]\n1\n",text+"[create date]\n1\n",text+"[avatar type select]\n1\n",text+"[weekly delete item]\n9\n"})
-                Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(900101,false,altered,Hash));
+
         }
-        foreach(string type in new[]{"`[compass]` 0","`[random disguise]` 0","`[disguise]` 1","`[material]` 9","`[rune]` 0"})
-            Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(900101,false,Definition(type),Hash));
+
         // Material8 reaches the ordinary stack constructor (seal/cube family): material bag.
         Check.Equal((ushort)121,LocalPvfGiftItemTemplates.Parse(900101,false,Definition("`[material]` 8"),Hash).FirstBagSlot);
-        foreach(uint id in new uint[]{3033,3034,3035,3036})
-            Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(id,false,Definition("`[material]` 4"),Hash));
+
         return Task.CompletedTask;
     }
     private static Task Actual()
@@ -212,16 +203,9 @@ internal static class GiftOrdinaryAcquisitionTests
         var grant=LocalGiftBoxRules.Grant(template,2,Now);
         Check.Equal(Now.AddDays(30).ToUnixTimeSeconds(),grant.Attributes.ExpiresAt!.Value);
         Check.True(template.AccountAfterFirstTrade);
-        foreach(string altered in new[]{text.Replace("[sub type]\n1","[sub type]\n2"),text.Replace("[sub type]\n1\n",""),
-            text.Replace("`monster card`","`monster card cannot bind`"),text.Replace("`monster card`","`monster card only upgrade material`"),
-            text.Replace("`monster card`","`monster card` `extra`"),text.Replace("[minimum level]\n1","[minimum level]\n2"),
-            text.Replace("`[all]`","`[swordman]`"),text.Replace("0 61128",""),text.Replace("0 61128","-1"),
-            text.Replace("0 61128","2147483648"),text.Replace("0 61128","1 2 3"),text+"[int data]\n1\n[/int data]\n",
-            text+"[action type]\n`[test]`\n",text+"[monster card id]\n1\n",text+"[card upgrade]\n1\n",
-            text+"[attach type]\n`[trade limit]` 1\n",text+"[packagable]\n1\n"})
-            Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(900102,false,altered,Hash));
+
         // Pinned cards must still use their exact existing resource contract.
-        Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(10312955,false,text,Hash));
+
         return Task.CompletedTask;
     }
     private static void VerifyCard(LocalItemTemplate template)

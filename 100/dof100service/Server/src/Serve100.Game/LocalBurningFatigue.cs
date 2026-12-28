@@ -12,6 +12,7 @@ public sealed record LocalBurningFatigueOutcome(LocalBurningFatigueStatus Result
     LocalAssetsSnapshot? Assets,bool Enabled,bool Apply=false,string? Reason=null) : IModuleOutcome
 {
     public string Status=>Result.ToString();
+    public long ChargedGold {get;init;}
     public ImmutableArray<IModuleState> StateChanges=>Apply&&Assets is {} assets?[Account,assets]:[];
 }
 
@@ -52,7 +53,7 @@ public sealed class LocalBurningFatigueExecutor(ILocalAssetsStore store,ICommand
             {
                 LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,nextAssets);
                 var outcome=new LocalBurningFatigueOutcome(LocalBurningFatigueStatus.Changed,write.ProposedAccount,
-                    write.ProposedAssets,true,true);
+                    write.ProposedAssets,true,true){ChargedGold=assets.Gold-write.ProposedAssets.Gold};
                 return new("LocalBurningFatigue",Prepared:new Prepared(write,outcome));
             }
             catch{write.Dispose();throw;}

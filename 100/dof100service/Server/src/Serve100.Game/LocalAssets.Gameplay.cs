@@ -7,7 +7,7 @@ public sealed partial record LocalGameplayProfile
     public LocalGameplayProfile MaterializePendingAssets(Func<Guid> allocate)
     {var next=this;MaterializeReservedAssets(allocate,ref next);return next;}
     public ImmutableArray<LocalItemAsset> ReservedAssets()
-    {var rows=new List<LocalItemAsset>();AppendReservedAssets(rows);return rows.ToImmutableArray();}
+    {var rows=new List<LocalItemAsset>();AppendReservedAssets(rows);rows.AddRange(StoredTitles.Values);return rows.ToImmutableArray();}
     public LocalGameplayProfile MapReservedAssets(Func<LocalItemAsset,LocalItemAsset> map)
     {var next=this;MapReservedAssets(map,ref next);return next;}
     partial void MapReservedAssets(Func<LocalItemAsset,LocalItemAsset> map,ref LocalGameplayProfile next);
@@ -26,7 +26,7 @@ public static partial class LocalAssetsRules
             || next.Revision!=before.Revision && next.Revision!=checked(before.Revision+1))
             throw new InvalidDataException("Gameplay change does not retain the selected owner and revision");
         var selected=character with {Revision=checked(before.Revision+1),Weapon=next.Equipped,Worn=next.Worn};
-        return account with {Selected=selected,Cera=next.Cera,AccountCargoGold=next.AccountCargoGold,Exchange=next.Exchange,Premium=next.Premium,
+        return account with {Selected=selected,Cera=next.Cera,EventCera=next.EventCera,AccountCargoGold=next.AccountCargoGold,Exchange=next.Exchange,Premium=next.Premium,
             AssetRevision=next.AccountRevision,Characters=account.Characters.Select(c=>c.Id==selected.Id?selected:c).ToImmutableArray()};
     }
     public static LocalAssetsSnapshot PlanGrant(LocalAccountSnapshot account,LocalAssetsSnapshot before,params LocalAssetGrant[] grants)

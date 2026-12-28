@@ -18,10 +18,11 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
         BodyProbes.Register(33,new ParseBodyProbe(body=>
         {
             var callback=LocalQuestsPackets.ReadTrigger(body);
-            // A padded Roy hand-in (explicit 10/20, zero increment, zero tail)
-            // also has a six-byte prefix. Let the native reader try byte seven.
-            if(body.Length==6&&callback is {Id:6420,Increment:0x10 or 0x20})
-                throw new ProtocolException("Roy hand-in requires the explicit trigger field");
+            // C33 的显式触发、零增量、零尾字节与短包前六字节重合。
+            // 仅对目标实际支持的标记继续试七字节，普通短包仍按增量校验。
+            if(body.Length==6&&callback.Increment!=0&&_quests.Get(callback.Id) is {} quest
+                &&UsesExplicitTrigger(quest,callback.Increment))
+                throw new ProtocolException("Quest callback requires the explicit trigger field");
         }));
         BodyProbes.Register(34,new ParseBodyProbe(body=>LocalQuestsPackets.ReadComplete(body)));
         BodyProbes.Register(1261,new ParseBodyProbe(body=>LocalEntryPackets.ReadEmptyRequest(body)));
@@ -32,10 +33,24 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
                 ?new(route.Key,new Handler(this)):route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:120 or 143}
                 ?new(route.Key,new Projection(this,route.Value)):route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:35 or 623 or 36 or 1418}
                 ?new(route.Key,new ArrivalProjection(this,route.Value)):route;
+        foreach(ushort op in new ushort[]{1409,1411,1412})
+        {
+            BodyProbes.Register(op,new ParseBodyProbe(body=>ReadProduction(op,0,body)));
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new ProductionHandler(this));
+        }
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1261),new ManualHandler(this));
         foreach(ushort opcode in new ushort[]{32,33,34})yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(this));
         foreach(ushort opcode in new ushort[]{1422,1449})yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new PastHandler(this));
     }
+    private static bool UsesExplicitTrigger(LocalQuestDefinition quest,byte value)=>quest.Kind switch
+    {
+        LocalQuestKind.SeekAndMeetNpc or LocalQuestKind.UseItemAndMeetNpc=>value is 0x10 or 0x20,
+        LocalQuestKind.MeetNpc=>quest.Id==LocalOperationHope.Quest&&value==0x10
+            ||LocalQuestsRules.IsSideConversation(quest)&&value is 0x10 or 0x20,
+        LocalQuestKind.HuntEnemy=>(value is 0x10 or 0x40)&&quest.Data.Length>=5&&quest.Data[3]==3,
+        LocalQuestKind.DuelTraining=>(value is 0x10 or 0x20 or 0x40)&&LocalQuestDuelTraining.Supported(quest),
+        _=>false
+    };
     private sealed class ManualHandler(LocalQuestsModule module):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
@@ -124,7 +139,10 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
             if(quest is not {Parent:not 0})continue;
             bool delivery=quest.Kind is LocalQuestKind.Seeking or LocalQuestKind.ClearMap;
             bool npcHandIn=quest.Kind==LocalQuestKind.SeekAndMeetNpc;
-            if(!delivery&&!npcHandIn)continue;
+            // 3458→3472、3640→3687、3748→3767 的猎杀计数在副本内已提交，回城时
+            // 客户端不会补交这个隐藏子任务；余量 0 时由服务端走原完成事务补交。
+            bool huntResume=LocalQuestsRules.IsResumableHuntChild(quest);
+            if(!delivery&&!npcHandIn&&!huntResume)continue;
             if(character.Gameplay.Quests.Active.GetValueOrDefault(quest.Id) is not {GmReady:false}
                 ||character.Gameplay.Quests.Active.GetValueOrDefault(quest.Parent)?.GmReady==true
                 ||module._quests.Get(quest.Parent) is not {Kind:LocalQuestKind.QuestClear,Subtype:2} parent)continue;
@@ -172,7 +190,12 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
             // existing completed flags so client-side entry checks see the same facts.
             if(result.Outcome is "LocalEntryTownLoading" or "LocalEntryDuelLoading" or "LocalEntryOculusLoading" && context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:{} character}
                 &&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} assets)
+            {
                 await module.ProjectAsync(context,packet.Sequence,character,assets,token);
+                if(character.Level>=55&&LocalEpicProduction.Read(character,assets,DateTimeOffset.UtcNow) is {} machine)
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1346,packet.Sequence,
+                        ProductionInfo(character.Id,machine)),token);
+            }
             // Quest interactions require a READY town：在 Loading 阶段提交完成命令会被
             // "Quest interactions require a ready town" 拒掉（3466 实测），所以自动完成
             // 放到 TownReady 这一刻。
@@ -188,7 +211,7 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
             SessionCommand command;
             if(packet.Opcode==31)command=new LocalQuestAcceptCommand(LocalQuestsPackets.ReadId(packet.Body,31));
             else if(packet.Opcode==32)command=new LocalQuestAbandonCommand(LocalQuestsPackets.ReadId(packet.Body,32));
-            else if(packet.Opcode==33){var dto=LocalQuestsPackets.ReadTrigger(packet.Body);command=new LocalQuestTriggerCommand(dto.Id,dto.Trigger,dto.Increment){HasExplicitTrigger=dto.HasExplicitTrigger};}
+            else if(packet.Opcode==33){var dto=LocalQuestsPackets.ReadTrigger(packet.Body);command=new LocalQuestTriggerCommand(dto.Id,dto.Trigger,dto.Increment){HasExplicitTrigger=dto.HasExplicitTrigger,Sequence=packet.Sequence};}
             else{var dto=LocalQuestsPackets.ReadComplete(packet.Body);command=new LocalQuestCompleteCommand(dto.Id,dto.Selection,dto.Multiplier,dto.Tail);}
             return await ExecuteAsync(command,(packet.Opcode,packet.Sequence),context,token);
         }
@@ -237,7 +260,7 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
             if(outcome.QuestReply==LocalQuestReply.FullProjection && outcome.Assets is {} assets&&outcome.Result is not (LocalGameplayStatus.Rejected or LocalGameplayStatus.PersistenceFailure))
             {
                 await module.ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,assets,token);
-                if(outcome.Result==LocalGameplayStatus.Accepted&&module._quests.Get(outcome.QuestId) is {AcceptItems.IsEmpty:false})
+                if(outcome.QuestItemsChanged||outcome.Result==LocalGameplayStatus.Accepted&&module._quests.Get(outcome.QuestId) is {AcceptItems.IsEmpty:false})
                     await module._assetsProjection(context,packet.Sequence,outcome.Account,assets,token);
                 if(outcome.Result==LocalGameplayStatus.Completed)
                 {

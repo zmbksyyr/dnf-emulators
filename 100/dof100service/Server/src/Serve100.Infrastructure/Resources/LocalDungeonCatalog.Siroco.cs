@@ -113,11 +113,11 @@ public sealed partial class LocalDungeonCatalog
         }
         if(rows.Count!=(index==0?1:13)||rows.Sum(b=>b.Weight)!=(index==0?100:10000))
             throw new InvalidDataException("Incomplete Siroco rewards");
-        return ReadSirocoBoosters(rules,rows,false);
+        return ReadRaidBoosters(rules,rows);
     }
 
-    private (string Hash,ImmutableArray<LocalRaidRewards.Booster> Boxes) ReadSirocoBoosters(
-        string rules,IEnumerable<(int Box,int Weight)> rows,bool challenge)
+    private (string Hash,ImmutableArray<LocalRaidRewards.Booster> Boxes) ReadRaidBoosters(
+        string rules,IEnumerable<(int Box,int Weight)> rows,bool challenge=false,bool classic=false)
     {
         var sources=new List<string>{rules};
         var templates=new Dictionary<uint,LocalItemTemplate>();
@@ -127,7 +127,7 @@ public sealed partial class LocalDungeonCatalog
         {
             if(templates.TryGetValue(id,out var item))return item;
             bool equipment=gear.ContainsKey(id);
-            if(equipment==stacks.ContainsKey(id))throw new InvalidDataException("Missing Siroco reward template");
+            if(equipment==stacks.ContainsKey(id))throw new InvalidDataException($"Missing raid reward template {id}");
             string path=(equipment?gear:stacks)[id],hash=resources.Probe(path).Sha256;
             sources.Add(hash);
             return templates[id]=LocalPvfGiftItemTemplates.Parse(id,equipment,resources.ReadText(path,Budget),hash,
@@ -142,18 +142,18 @@ public sealed partial class LocalDungeonCatalog
             foreach(string pool in PvfText.Blocks(PvfText.Section(text,"booster info"),"etc"))
             {
                 var v=PvfText.Integers(pool);
-                if(v.Length<4||v.Length%3!=1||v[0]!=1)throw new InvalidDataException("Invalid Siroco item group");
+                if(v.Length<4||v.Length%3!=1||v[0]!=1)throw new InvalidDataException($"Invalid raid item group {box}");
                 var choices=ImmutableArray.CreateBuilder<LocalRaidRewards.Choice>();
                 for(int i=1;i<v.Length;i+=3)
                 {
-                    if(v[i]<=0||v[i+1]<=0||v[i+2]<=0)throw new InvalidDataException("Invalid Siroco item draw");
+                    if(v[i]<=0||v[i+1]<=0||v[i+2]<=0)throw new InvalidDataException($"Invalid raid item draw {box}");
                     choices.Add(new(Item((uint)v[i]),v[i+1],(uint)v[i+2]));
                 }
                 groups.Add(choices.ToImmutable());
             }
-            if((challenge?groups.Count!=(box==10319568?1:2):groups.Count is not (2 or 3))
+            if((challenge?groups.Count!=(box==10319568?1:2):groups.Count<(classic?1:2)||groups.Count>3)
                 ||PvfText.Section(text,"stackable type")!="`[booster]` 0")
-                throw new InvalidDataException("Missing Siroco booster");
+                throw new InvalidDataException($"Invalid raid booster {box}");
             boxes.Add(new((uint)box,weight,groups.ToImmutable(),text.Contains("[set epic exchange instance type]",StringComparison.Ordinal)));
         }
         itemTemplates?.RegisterGiftTemplates(templates.Values);

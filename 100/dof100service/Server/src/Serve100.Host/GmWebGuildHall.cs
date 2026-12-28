@@ -62,7 +62,9 @@ public sealed partial class GmWebService
         return await guilds.GmEditHallAsync(new(Value("guildId",uint.MaxValue,1),Value("experience",LocalGuildService.GmMaxExperience),
             Value("publicFunds",uint.MaxValue),Value("guildCrystal",LocalGuildService.GmMaxCrystal),Value("guildPoints",uint.MaxValue),
             Value("expectedExperience",uint.MaxValue),Value("expectedPublicFunds",uint.MaxValue),Value("expectedGuildCrystal",uint.MaxValue),
-            Value("expectedGuildPoints",uint.MaxValue)),token);
+            Value("expectedGuildPoints",uint.MaxValue),
+            input.TryGetProperty("attendanceFunds",out _)?Value("attendanceFunds",LocalGuildHallRules.FundsLimit(5)):null,
+            input.TryGetProperty("expectedAttendanceFunds",out _)?Value("expectedAttendanceFunds",LocalGuildHallRules.FundsLimit(5)):null),token);
     }
 
     // 网页用原生存档的角色编号，公会名单用本服角色编号。

@@ -53,17 +53,20 @@ public sealed record LocalExileBossDrop(ImmutableArray<LocalDungeonDropReward> R
 
 public static class LocalExileRewardRules
 {
+    public const byte WeeklyRewards=2;
     private const string Card="exile-card:",Boss="exile-boss:";
     // 用掉的次数券抵一次。
-    private static byte Used(LocalAssetsSnapshot assets,string prefix,DateTimeOffset now,Func<LocalAssetsSnapshot,long,int> restored)
+    internal static LocalReceiptCount Cards(long week)=>new($"{Card}{week}:",$"{LocalExileTicketRules.Card}{week}:");
+    internal static LocalReceiptCount Bosses(long week)=>new($"{Boss}{week}:",$"{LocalExileTicketRules.Boss}{week}:");
+    private static byte Used(LocalAssetsSnapshot assets,LocalReceiptCount counter)
     {
-        long period=LocalOculusEntryRules.Periods(now).Week;string week=$"{prefix}{period}:";
-        return (byte)Math.Clamp(assets.Receipts.Keys.Count(k=>k.StartsWith(week,StringComparison.Ordinal))-restored(assets,period),0,byte.MaxValue);
+        foreach(string key in assets.Receipts.Keys)counter.Observe(key);
+        return counter.Bounded();
     }
     private static string Key(string prefix,Guid challenge,DateTimeOffset now)
         =>$"{prefix}{LocalOculusEntryRules.Periods(now).Week}:{challenge:N}";
-    public static byte CardUsed(LocalAssetsSnapshot assets,DateTimeOffset now)=>Used(assets,Card,now,LocalExileTicketRules.CardRestored);
-    public static byte BossUsed(LocalAssetsSnapshot assets,DateTimeOffset now)=>Used(assets,Boss,now,LocalExileTicketRules.BossRestored);
+    public static byte CardUsed(LocalAssetsSnapshot assets,DateTimeOffset now)=>Used(assets,Cards(LocalOculusEntryRules.Periods(now).Week));
+    public static byte BossUsed(LocalAssetsSnapshot assets,DateTimeOffset now)=>Used(assets,Bosses(LocalOculusEntryRules.Periods(now).Week));
     // 同一场跨过周四 6 点也只给一次，所以按场次号查，不看周。
     private static bool Claimed(LocalAssetsSnapshot assets,string prefix,Guid challenge)
         =>assets.Receipts.Keys.Any(k=>k.StartsWith(prefix,StringComparison.Ordinal)&&k.EndsWith(challenge.ToString("N"),StringComparison.Ordinal));
@@ -127,7 +130,7 @@ public static class LocalExileRewardRules
             (recipient,mailId)=LocalMailboxRules.DeliverSemiRaid(recipient,receipt.Key,"流放者山脉通关奖励",grants.ToImmutable(),now);
             next=LocalAssetMutations.PlanChange(account,assets,[],[],new(),receipt,recipient);
         }
-        if(!cards.IsEmpty&&bossReceipt is not null)next=next with {Receipts=next.Receipts.Add(bossReceipt.Key,bossReceipt)};
+        if(!cards.IsEmpty&&bossReceipt is not null)next=LocalReceiptAdditions.Append(next,bossReceipt);
         return (next,all,recipient,mailId);
     }
 }

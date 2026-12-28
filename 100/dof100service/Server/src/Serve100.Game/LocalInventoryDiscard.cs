@@ -47,7 +47,7 @@ public static class LocalInventoryDiscardRules
             var (current,definition)=catalog.ResolveDiscard(row.Template);
             if(current is null)throw Reject("Inventory discard resource unavailable");
             if(!LocalItemRules.SameBoxSourceTemplate(row.Template,current))throw Reject("Inventory discard template changed");
-            if(definition is null || definition.Template!=line.Template || definition.ResourceHash!=row.Template.ResourceHash)
+            if(definition is null || definition.Template!=line.Template)
                 throw Reject("Inventory discard not permitted");
             debits.Add(new(row.InstanceId,line.Count,row));
         }

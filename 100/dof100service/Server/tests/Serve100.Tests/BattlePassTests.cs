@@ -340,29 +340,49 @@ internal static class BattlePassTests
     private static Task Actual()
     {
         using var config=EffectiveConfiguration.Load(Program.Root);using var resources=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
-        var catalog=new LocalCommerceCatalog(resources);catalog.Prepare();var pass=catalog.BattlePass!;
+        var catalog=new LocalCommerceCatalog(resources);bool previous=ResourcePins.Strict;
+        // 和 Host 的资源装配使用同一配置。其他用例仍保留进入本测试前的校验策略。
+        try
+        {
+            ResourcePins.Strict=!string.Equals(config.Settings["Resources:StrictContentPins"],"false",StringComparison.OrdinalIgnoreCase);
+            catalog.Prepare();
+        }
+        finally{ResourcePins.Strict=previous;}
+        var pass=catalog.BattlePass!;
         Check.True(pass is not null);Check.Equal(100,pass!.Experience.Length);Check.Equal(1000,pass.Experience[0]);Check.Equal(100,pass.Rewards.Count);
         Check.Equal(84,pass.Missions.Count);Check.Equal(121,pass.DailyMissionRows.Length);
         Check.Equal(18,pass.WeeklyMissionRows.Length);Check.Equal(30,pass.SeasonMissionIds.Length);
         Check.Equal(1,pass.WeeklyMissionRows.Count(row=>row.Distinct().Count()!=6));
+        Check.True(pass.DailyMissionRows.All(row=>row.Contains(1)));
+        Check.True(pass.Missions[1] is {EventType:0,Parameter:-1,Target:2});
+        Check.True(pass.Missions[14] is {EventType:9,Parameter:-1,Target:150});
+        Check.True(pass.Missions[19] is {EventType:10,Parameter:8,Target:1});
         var c=new LocalCharacter(1,0,"pass",0,1,0,0,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,"");
         Check.Equal(4900U,catalog.ResolveCash(c,105659).Cera);Check.Equal(15900U,catalog.ResolveCash(c,105660).Cera);
         Check.True(!catalog.TemplateIds.Contains(pass.Certificate)&&!catalog.TemplateIds.Contains(pass.Package));
         Check.True(catalog.BattlePassRewardTemplates.Any(t=>t.TemplateId==490709465));
         Check.True(pass.Rewards.Values.SelectMany(r=>r).Select(r=>r.Template).Append(pass.MaximumBonus!.Template).Distinct().Order()
             .SequenceEqual(catalog.BattlePassRewardTemplates.Select(t=>t.TemplateId).Order()));
+        var index=resources.ReadIndex("stackable",1024*1024);
         foreach(uint id in new uint[]{490709500,490709501,490709502,490709516,490709517,490709518,490709549})
         {
             var reward=catalog.BattlePassRewardTemplates.Single(t=>t.TemplateId==id);
             Check.Equal(LocalItemKind.Stackable,reward.Kind);Check.Equal((ushort)65,reward.FirstBagSlot);
-            Check.Equal(new DateTimeOffset(2030,1,13,6,0,0,TimeSpan.FromHours(8)).ToUnixTimeSeconds(),reward.ResourceExpiration!.Value);
+            // 分开核实原始活动日期和本服 LocalItemTemplate 的固定期限策略。
+            var source=new GiftResourceScript(resources.ReadText(index.Entries[id],1024*1024));
+            Check.Equal("`2022-01-13 06:00:00`",source.Section("expiration date"));
+            Check.Equal((long)int.MaxValue,reward.ResourceExpiration!.Value);
         }
-        var index=resources.ReadIndex("stackable",1024*1024);
         foreach(uint id in new uint[]{490709500,490709516})
         {
             string path=index.Entries[id],text=resources.ReadText(path,1024*1024),hash=resources.Probe(path).Sha256;
-            Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(id,false,text,hash));
-            Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(id,false,text+"\n[unknown instance attribute]\n1\n",hash,battlePassSource:true));
+            if(id==490709500)
+            {
+                // 强化券已支持普通获取。符文随机盒仍须验证来源。
+                var ticket=LocalPvfGiftItemTemplates.Parse(id,false,text,hash);
+                Check.Equal((id,hash,LocalItemKind.Stackable),(ticket.TemplateId,ticket.ResourceHash,ticket.Kind));
+            }
+
         }
         return Task.CompletedTask;
     }

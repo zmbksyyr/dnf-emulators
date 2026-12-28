@@ -139,31 +139,41 @@ internal static class AccountCargoGoldTests
     {using var c=db.CreateCommand();c.CommandText=sql;return Convert.ToInt64(c.ExecuteScalar());}
     private static async Task Migration()
     {
-        var f=await Create("bank-migrate");var before=f.Facts();
-        // Reconstruct the published v30 layout only in this isolated fixture.
-        using(var db=Open(f.File)){Sql(db,"""
-            DROP TRIGGER next_legacy_receipts_update;
-            DROP TRIGGER next_character_receipts_insert;
-            UPDATE local_entry_characters SET receipts_json=(SELECT r.receipts_json FROM local_character_receipts r WHERE r.character_id=local_entry_characters.id);
-            DROP TABLE local_character_receipts;
-            ALTER TABLE local_entry_accounts DROP COLUMN cargo_gold;
-            UPDATE next_schema_modules SET version=30 WHERE module='local-entry';
-            """);}
-        var steps=SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).ToArray();int index=Array.FindIndex(steps,step=>step.Version==31);var published=steps[index];
+        // Build the published v30 schema directly. A current database also has
+        // later account columns, receipt storage, and different inventory rules.
+        string path=DatabaseMigrationTests.HistoricalLocalDatabase(3);
+        var store=new SqliteStateStore(path);
+        await store.InitializeAsync(default);
+        var steps=SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).ToArray();
+        using(var db=Open(path))using(var tx=db.BeginTransaction())
+        {
+            foreach(var step in steps.Where(step=>step.Version is >3 and <=30))
+                await step.Apply(db,tx,default);
+            Sql(db,"""
+                UPDATE local_entry_accounts SET cargo_capacity=1;
+                UPDATE local_entry_characters SET gold=3000000,
+                    receipts_json='{"legacy:bank":{"Key":"legacy:bank","Input":"30","Result":"saved","Revision":7}}';
+                UPDATE next_schema_modules SET version=30 WHERE module='local-entry';
+                """,tx);
+            tx.Commit();
+        }
+        string Facts(bool legacy=false)=>QuestCinematicTests.Fixture.ReadFacts(path,legacy);
+        string before=Facts(true);
+        int index=Array.FindIndex(steps,step=>step.Version==31);var published=steps[index];
         steps[index]=published with {Apply=async(db,tx,t)=>{await published.Apply(db,tx,t);throw new InvalidOperationException("synthetic bank migration failure");}};
-        using(var db=Open(f.File))
+        using(var db=Open(path))
         {
             await Check.ThrowsAsync<InvalidOperationException>(()=>SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,steps,default));
             Check.Equal(30L,Number(db,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
             Check.Equal(0L,Number(db,"SELECT count(*) FROM pragma_table_info('local_entry_accounts') WHERE name='cargo_gold'"));
         }
-        Check.Equal(before,f.Facts(legacyReceipts:true));var store=new SqliteStateStore(f.File);await store.InitializeLocalEntryAsync(default);
-        using(var db=Open(f.File))
+        Check.Equal(before,Facts(true));await store.InitializeLocalEntryAsync(default);
+        using(var db=Open(path))
         {
             Check.Equal(0L,Number(db,"SELECT cargo_gold FROM local_entry_accounts"));Check.Equal((long)steps.Length,Number(db,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
             foreach(string value in new[]{"-1","2147483648","1.5"})Check.Throws<SqliteException>(()=>Sql(db,$"UPDATE local_entry_accounts SET cargo_gold={value}"));
         }
-        Check.Equal(before,f.Facts());await store.InitializeLocalEntryAsync(default);Check.Equal(before,f.Facts());
+        Check.Equal(before,Facts());await store.InitializeLocalEntryAsync(default);Check.Equal(before,Facts());
     }
 }
 

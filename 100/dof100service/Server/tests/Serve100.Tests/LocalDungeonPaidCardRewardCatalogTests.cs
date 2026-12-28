@@ -92,7 +92,10 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
     private static Task Malformed()
     {
         var definition=Definition();var candidate=Candidate();
-        foreach(string common in new[]{Common.Replace("22 100 0",""),Common.Replace("22 100 0","22 100"),Common.Replace("22 100 0","22 0 0"),
+        string clearWithRates=Clear+"\n[drop item type prob]\n0 10000 0 0\n[dungeon difficulty drop bonusrate]\n1 1 1 1 1";
+        foreach(string common in new[]{Common.Replace("22 100 0",""),Common.Replace("22 100 0","22 0 0")})
+            Check.Equal(2620U,Catalog(definition,[candidate],common:common,clear:clearWithRates).Price(22));
+        foreach(string common in new[]{Common.Replace("22 100 0","22 100"),
             Common.Replace("22 100 0","22 100 100"),Common+"\n[gold drop ref table]\n22 100 0"})
             Check.Throws<InvalidDataException>(()=>Catalog(definition,[candidate],common:common));
         foreach(string clear in new[]{Clear.Replace("22 2620",""),Clear.Replace("22 2620","22 0"),Clear.Replace("22 2620","22 4294967296"),

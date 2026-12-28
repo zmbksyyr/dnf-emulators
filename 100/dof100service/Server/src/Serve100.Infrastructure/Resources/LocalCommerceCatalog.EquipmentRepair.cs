@@ -5,7 +5,6 @@ namespace Serve100.Infrastructure.Resources;
 
 public sealed partial class LocalCommerceCatalog
 {
-    private readonly HashSet<uint> _repairNpcs=[];
     private readonly Dictionary<uint,LocalEquipmentRepairDefinition> _repairItems=[];
     // Late GM/mail sources are checked during planning. Both entries (including
     // unsupported definitions) stay resident for the writer's second check.
@@ -19,16 +18,19 @@ public sealed partial class LocalCommerceCatalog
         // ItemShop clears the coupon/repair-item inventory source to -1.
         // Neither a positive inventory slot nor a truncated NPC ID authorizes it.
         if(sourceContext!=ushort.MaxValue)throw new InvalidDataException("NPC repair requires the default item source");
-        // 普通金币修理没有商店身份，单价只取装备表。只核对本区有绑定商店的 NPC；
-        // 不套用买卖的剧情可见性，否则切斯特净化之圣杯等动态商店开得了却修不了。
-        if(_townScenes is not null && _repairNpcs.Any(placed=>_townScenes.HasNpc(character,placed)))return;
-        throw new InvalidDataException("Default repair has no shop placement in the current area");
     }
     public LocalEquipmentRepairDefinition? FindRepair(uint template)
     {
         Ready();
         if(_repairItems.TryGetValue(template,out var repair))return repair;
         return !_preheatedItems.Contains(template)&&_resources.TryResolve("equipment",template)!=null?LateItem(template)?.Repair:null;
+    }
+    public int QuickRepairPercent {get;private set;}
+    private void PrepareQuickRepair()
+    {
+        if(_resources.OptionalText("equipment/pricetable.tbl") is {} text
+            &&CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(text,"quick repair cost rate")) is [var rate]
+            &&rate is >0 and <=10000&&rate==(int)rate)QuickRepairPercent=(int)rate;
     }
     public bool IsRepairTool(LocalItemTemplate template)
     {

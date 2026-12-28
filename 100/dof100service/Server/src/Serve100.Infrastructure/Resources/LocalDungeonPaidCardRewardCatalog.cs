@@ -30,7 +30,6 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
     private readonly LocalPvfItemTemplates? _items;
     private readonly object _gate=new();
     private Snapshot? _snapshot;
-    private sealed record GoldRow(uint Amount,int Variance);
     private sealed record Window(int Down,int Up);
     private sealed record Snapshot(string Hash,ImmutableDictionary<byte,uint> Costs,
         ImmutableDictionary<(byte,int),ImmutableArray<LocalDungeonDropCandidate>> Pools,ImmutableArray<uint> Rarity,
@@ -252,13 +251,8 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
     {
         if(common.Length>Budget||clear.Length>Budget||!HashValid(commonHash)||!HashValid(clearHash))
             throw new InvalidDataException("Paid card tables exceed bounds or lack original byte identities");
-        var gold=ImmutableDictionary.CreateBuilder<byte,GoldRow>();
-        string[] goldTokens=Tokens(common,"gold drop ref table");Rows(goldTokens.Length,3);
-        for(int at=0;at<goldTokens.Length;at+=3)
-        {
-            byte level=Level(goldTokens[at]);uint amount=Positive(goldTokens[at+1]);int variance=Integer(goldTokens[at+2],0,99);
-            if(!gold.TryAdd(level,new(amount,variance)))throw new InvalidDataException("Repeated paid card gold level");
-        }
+        // Paid cards consume the separate cost table, never a free gold amount.
+        _=new LocalDungeonGoldTable(common);
         var costs=ImmutableDictionary.CreateBuilder<byte,uint>();
         string[] costTokens=Tokens(clear,"gold card cost table");Rows(costTokens.Length,2);
         for(int at=0;at<costTokens.Length;at+=2)
@@ -268,11 +262,11 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         for(int at=0;at<rangeTokens.Length;at+=3)
             if(!windows.TryAdd(Level(rangeTokens[at]),new(Integer(rangeTokens[at+1],0,255),Integer(rangeTokens[at+2],0,255))))
                 throw new InvalidDataException("Repeated paid card window level");
-        int maximum=gold.Keys.Max();
-        if(maximum<100||costs.Count!=maximum||windows.Count!=maximum||gold.Count!=maximum)
+        int maximum=costs.Keys.Max();
+        if(maximum<100||costs.Count!=maximum||windows.Count!=maximum)
             throw new InvalidDataException("Paid card PVF level tables must share a complete domain including level1..100");
         for(int level=1;level<=maximum;level++)
-            if(!gold.ContainsKey((byte)level)||!costs.ContainsKey((byte)level)||!windows.ContainsKey((byte)level))
+            if(!costs.ContainsKey((byte)level)||!windows.ContainsKey((byte)level))
                 throw new InvalidDataException("Paid card PVF level tables are incomplete");
         var rarity=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(clear,"basis of rarity dicision"));
         if(rarity.Length!=8||rarity.Any(value=>value is <0 or >1000004)||!rarity.SequenceEqual(rarity.Order())||rarity[^1]<1000000)

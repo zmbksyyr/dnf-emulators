@@ -52,7 +52,9 @@
 
 ## 账号材料兑换
 
-[兑换规则](../../Server/src/Serve100.Game/LocalFateExchange.cs)、[执行器](../../Server/src/Serve100.Game/LocalFateExchangeExecutor.cs)、[资源目录](../../Server/src/Serve100.Infrastructure/Resources/LocalFateExchangeCatalog.cs)和[Host查询](../../Server/src/Serve100.Host/LocalFateExchangeModule.cs)已接入普通C21购买及C707限购查询。该路径与活动内C681/action8商店分开，商品进入角色普通背包list0的65～120格。490023504/506/507的开盒见下节；490023510/514的选择器、490023509的券类效果及490023515的背景使用均未接入。
+[兑换规则](../../Server/src/Serve100.Game/LocalFateExchange.cs)、[执行器](../../Server/src/Serve100.Game/LocalFateExchangeExecutor.cs)、[资源目录](../../Server/src/Serve100.Infrastructure/Resources/LocalFateExchangeCatalog.cs)和[Host查询](../../Server/src/Serve100.Host/LocalFateExchangeModule.cs)已接入普通 C21 购买及 C707 限购查询。该路径与活动内 C681/action8 商店分开，商品进入角色普通背包 list0，含快捷栏。490023504/506/507 的开盒见下节。
+
+490023510 装备提升礼盒（5个）走 C160 [通用自选礼盒](../../Server/src/Serve100.Game/LocalGiftBoxes.cs)。兑换实例没有倒计时，PVF 的 2021 年活动日期不会触发背包清理。三种选择依次为 490023511 凯丽的强化器、490023512 一次性增幅器和 490023513 便携式锻造炉，每次选一种，获得 5 个。490023514 的选择器未在此验证，490023509 的券类效果及 490023515 的背景使用未接入。
 
 | 商品ID | 消耗490023498 | 账号限购1的周期 |
 | --- | --- | --- |

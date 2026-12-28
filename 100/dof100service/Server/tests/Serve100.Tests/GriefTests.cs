@@ -36,20 +36,59 @@ internal static class GriefTests
         floor=>$"Map/TowerOfGrief_Down/{MapId(floor)}_001.map");
     internal static LocalItemTemplate Ticket(uint id)=>new(id,LocalItemKind.Stackable,121,176,ushort.MaxValue,9999999,0,1,ushort.MaxValue,new('D',64));
     internal static LocalItemTemplate? Item(uint id)=>id is 4473 or 10161065?Ticket(id):null;
+    internal const uint Piece=10160931;
+    private const string Cards="""
+        [cardslot specific reward table]
+        [table]
+        `tower_grief_reward_normal` `card 2` 10160931 1250 3 `card 2` 771 750 2 `card 8` 10160931 4000 5
+        [/table]
+        [table]
+        `tower_grief_reward_special` `card 4` 772 10000 7
+        [/table]
+        [/cardslot specific reward table]
+        """;
+    private static readonly ImmutableArray<LocalDungeonClearRewardSource.CardSlotRewardTable> Tables=
+        LocalDungeonClearRewardSource.ReadCardSlotRewardTables(Cards);
     internal static readonly Lazy<LocalDungeonCatalog> Prepared=new(()=>LocalDungeonCatalog.ParseGriefResources(World,Parameters,
-        id=>Dungeon(id),map=>Map(DungeonForMap(map),map),MapIndex,_=>true,id=>id==470,Item));
+        id=>Dungeon(id),map=>Map(DungeonForMap(map),map),MapIndex,_=>true,id=>id==470,Tables,Item,
+        id=>id==470?"[minimum info]\n`蓝色银光` 0 2 2 1 110":""));
     internal static LocalDungeonCatalog Catalog()=>Prepared.Value;
     internal static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Grief independent floor catalog admission daily ticket clear and round trip",Resources);
+        yield return("Grief PVF floor ranges select named slots, weights, quantities and blank tails",Rewards);
         yield return("Grief tower entry clear receipt return next floor daily ticket death and paused settlement",LocalDungeonSettlementTests.GriefLifecycle);
     }
     internal static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Actual Grief 100 floors maps AIC boss tickets and disabled drops prepare",Actual);}
+    private sealed class Rolls(params int[] values):Random
+    {
+        private int index;
+        public override int Next(int maxValue){Check.Equal(10000,maxValue);return values[index++];}
+    }
+    private static Task Rewards()
+    {
+        var floor=Catalog().PreparedDefinitions()[0];
+        ImmutableArray<LocalValleyPrize> Roll(int a,int b)=>LocalValleyRewards.GriefPrizes(floor,new Rolls(a,b));
+        Check.Equal(new LocalValleyPrize(Piece,8),Roll(1249,3999).Single());
+        Check.Equal(new LocalValleyPrize(771,2),Roll(1250,4000).Single());
+        Check.Equal(new LocalValleyPrize(771,2),Roll(1999,9999).Single());
+        Check.True(Roll(2000,4000).IsEmpty);
+        var moved=Parameters.Replace("1 49 `tower_grief_reward_normal` 50 50","1 47 `tower_grief_reward_normal` 48 50",StringComparison.Ordinal);
+        var floors=LocalDungeonCatalog.BuildGrief(World,moved,Dungeon,map=>Map(DungeonForMap(map),map),MapIndex,_=>true,_=>true,Tables,Item);
+        Check.Equal(new LocalValleyPrize(772,7),LocalValleyRewards.GriefPrizes(floors[47],new Rolls(9999)).Single());
+        Check.Throws<InvalidDataException>(()=>LocalDungeonCatalog.BuildGrief(World,moved,Dungeon,map=>Map(DungeonForMap(map),map),
+            MapIndex,_=>true,_=>true,Tables.RemoveAt(1),Item));
+        return Task.CompletedTask;
+    }
     private static Task Resources()
     {
         var catalog=Catalog();var definitions=catalog.PreparedDefinitions();
         Check.Equal(100,definitions.Length);Check.True(definitions.All(row=>row.GriefFloor>0&&row.TowerOfGrief));
+        Check.True(definitions.All(row=>row.GriefMasterName=="蓝色银光"));
+        var unnamed=LocalDungeonCatalog.BuildGrief(World,Parameters,Dungeon,map=>Map(DungeonForMap(map),map),
+            MapIndex,_=>true,_=>true,Tables,Item,_=>"[minimum info]\n` ` 0");
+        Check.True(unnamed.All(row=>row.GriefMasterName is null));
         Check.Equal((uint)5115,definitions[0].Id);Check.Equal((uint)5214,definitions[99].Id);
         Check.Equal((uint)100247,definitions[0].Start.MapId);Check.Equal((uint)100346,definitions[99].Start.MapId);
         foreach(var definition in definitions)
@@ -64,13 +103,13 @@ internal static class GriefTests
             Check.Equal("10161065:1:1,4473:1:1",string.Join(',',definition.GriefTickets.Select(t=>$"{t.Item}:{t.Count}:{t.Mode}")));
         }
         Check.Throws<InvalidDataException>(()=>LocalDungeonCatalog.BuildGrief(World,Parameters.Replace("top layer]\n100","top layer]\n99",StringComparison.Ordinal),
-            id=>Dungeon(id),map=>Map(DungeonForMap(map),map),MapIndex,_=>true,_=>true,Item));
+            id=>Dungeon(id),map=>Map(DungeonForMap(map),map),MapIndex,_=>true,_=>true,Tables,Item));
         Check.Throws<InvalidDataException>(()=>LocalDungeonCatalog.BuildGrief(World,Parameters,id=>Dungeon(id).Replace("[tower of grief]","[other]",StringComparison.Ordinal),
-            map=>Map(DungeonForMap(map),map),MapIndex,_=>true,_=>true,Item));
+            map=>Map(DungeonForMap(map),map),MapIndex,_=>true,_=>true,Tables,Item));
         Check.Throws<InvalidDataException>(()=>LocalDungeonCatalog.BuildGrief(World,Parameters,id=>Dungeon(id).Replace("[required item]\n10161065 1 1 4473 1 1","[required item]\n10161065 1 0 4473 1 1",StringComparison.Ordinal),
-            map=>Map(DungeonForMap(map),map),MapIndex,_=>true,_=>true,Item));
+            map=>Map(DungeonForMap(map),map),MapIndex,_=>true,_=>true,Tables,Item));
         Check.Throws<InvalidDataException>(()=>LocalDungeonCatalog.BuildGrief(World,Parameters,id=>Dungeon(id),
-            map=>Map(map==100247?5116U:DungeonForMap(map),map),MapIndex,_=>true,_=>true,Item));
+            map=>Map(map==100247?5116U:DungeonForMap(map),map),MapIndex,_=>true,_=>true,Tables,Item));
         return Task.CompletedTask;
     }
     private static Task Actual()
@@ -81,8 +120,15 @@ internal static class GriefTests
         Check.True(items.Get(10161065) is {Kind:LocalItemKind.Stackable}&&items.Get(4473) is {Kind:LocalItemKind.Stackable});
         var definitions=LocalDungeonCatalog.BuildGrief(p.ReadText(worlds.Entries[100],1048576),p.ReadText("etc/towerofgrief.etc",1048576),
             id=>p.ReadText(dungeons.Entries[id],1048576),id=>p.ReadDungeonMapText(maps.Entries[id],1048576),maps.Entries,id=>true,
-            id=>aics.Entries.ContainsKey(id),items.Get);
+            id=>aics.Entries.ContainsKey(id),items.GriefTables,items.Get,id=>p.ReadText(aics.Entries[id],1048576));
+        items.PrepareValleyTowers();
+        Check.True(items.GriefTables.SelectMany(t=>t.Rewards).All(row=>items.Get(row.Item)!=null));
         Check.Equal(100,definitions.Length);Check.Equal(100,definitions.Sum(row=>row.Rooms.Length));
+        Check.True(definitions.All(row=>!string.IsNullOrWhiteSpace(row.GriefMasterName)));
+        Check.Equal("蓝色银光",definitions[0].GriefMasterName!);
+        Check.Equal("安",definitions[12].GriefMasterName!);
+        Check.Equal("天龙吟",definitions[96].GriefMasterName!);
+        Check.Equal("哼哼哒",definitions[99].GriefMasterName!);
         foreach(var definition in definitions)
         {
             LocalMainlineDungeonCatalog.RequireReachable(definition);
@@ -93,6 +139,11 @@ internal static class GriefTests
             Check.Equal((byte)90,definition.MinimumLevel);
             Check.Equal("10161065:1:1,4473:1:1",string.Join(',',definition.GriefTickets.Select(t=>$"{t.Item}:{t.Count}:{t.Mode}")));
             Check.Equal(definition.GriefFloor is 50 or 100?"tower_grief_reward_special":"tower_grief_reward_normal",definition.GriefRewardTable);
+            Check.Equal(8,definition.GriefRewardSlots.Length);
+            var drawn=LocalValleyRewards.GriefPrizes(definition,new Rolls(0,0,0,0,0,0,0,0));
+            bool special=definition.GriefFloor is 50 or 100;
+            Check.Equal(special?7u:8u,drawn.Single(p=>p.Item==Piece).Count);
+            Check.Equal(special,drawn.Contains(new LocalValleyPrize(10160930,1)));
         }
         var quests=new LocalQuestCatalog(p);quests.Prepare();
         Check.Equal(100,new LocalDungeonCatalog(p,quests,itemTemplates:items).PreparedDefinitions().Count(row=>row.GriefFloor>0));

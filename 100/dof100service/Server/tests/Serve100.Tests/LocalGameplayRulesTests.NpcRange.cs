@@ -115,7 +115,7 @@ internal static partial class LocalGameplayRulesTests
             {Active=arrived.Gameplay.Quests.Active.SetItem(3162,valid with {ObjectiveHash="OLD-HASH"})}}};
         Check.Throws<InvalidDataException>(()=>LocalQuestsRules.Remaining(old,assets,NpcRangeQuest,catalog));
         Check.Throws<InvalidDataException>(()=>LocalQuestsRules.Trigger(old,assets,NpcRangeQuest,0,0,catalog,towns:routes));
-        foreach(var unknown in new[]{NpcRangeQuest with {Id=3164},NpcRangeQuest with {Data=[13,349,250]},
+        foreach(var unknown in new[]{NpcRangeQuest with {Grade="normal"},NpcRangeQuest with {Data=[13,0,250]},
             NpcRangeQuest with {NpcRangeTarget=null},NpcRangeQuest with {NpcRangeTarget=NpcRangeTarget with {NpcId=14}}})
             Check.True(!LocalQuestTownRange.InRange(inside,unknown));
         return Task.CompletedTask;

@@ -117,13 +117,28 @@ public static class LocalMercenaryPackets
     }
 
     // N1881：i32 今日限定区域、i32 限定已通关次数、i32 普通开放到、i32 困难开放到、i32 8，
-    // 然后每区 i32 区域、i32 普通最高层、i32 困难最高层、三个属性。本服没有通关记录，层数为 0。
-    public static byte[] Regions(DailyAttributes daily)
+    // 然后每区 i32 区域、i32 普通最高层、i32 困难最高层、三个属性。
+    public static byte[] Regions(DailyAttributes daily,IReadOnlyDictionary<int,int>? floors=null)
     {
         if(daily.Normal.Count!=8||daily.Normal.Any(row=>row.Length!=3))throw new ProtocolException("Invalid region attributes");
-        var regions=new PacketWriter(140).I32(daily.LimitedRegion).I32(0).I32(1).I32(10001).I32(8);
-        for(int i=1;i<=8;i++)regions.I32(i).Raw(new byte[8]).Raw(daily.Normal[i-1]);
+        int Highest(int key)=>floors?.GetValueOrDefault(key)??0;
+        int Open(int start)
+        {
+            int count=0;
+            while(count<7&&Highest(start+count)==50)count++;
+            return start+count;
+        }
+        var regions=new PacketWriter(140).I32(daily.LimitedRegion).I32(0).I32(Open(1)).I32(Open(10001)).I32(8);
+        for(int i=1;i<=8;i++)regions.I32(i).I32(Highest(i)).I32(Highest(10000+i)).Raw(daily.Normal[i-1]);
         return regions.Bytes();
+    }
+
+    public static byte[] Gabriel(int opens,uint item,int purchased,int price)
+    {
+        int count=item==0?0:1;
+        var packet=new PacketWriter().I32(count).I32(opens).I32(count);
+        if(item!=0)packet.U32(item).I32(purchased).I32(price);
+        return packet.Bytes();
     }
 
     // N1880 / N1882 共用 69 字节行。+49 为累计经验，+61 为已领取的最高等级。

@@ -36,23 +36,32 @@ C2S/Game/class1/op44 有 15 个有效字节，兼容第 16 字节为零的形式
 
 ## 装备打造80、1734、430与272
 
-[打造包体](../Server/src/Serve100.Protocol/LocalEquipmentCraftPackets.cs)使用匹配100客户端的解码应用层包体；字符串为U32字节长度+GBK，编码错误、NUL、超512字节和多余尾均拒绝。线上加密对齐不是应用字段，不能照参考服务端的分发视图补零。原生线体按加密块补齐时由本模块的80/430/272/205/1734解析探针选出应用层长度，见[原生请求体补齐与解析探针](Protocol-02.md#原生请求体补齐与解析探针)。
+[打造包体](../Server/src/Serve100.Protocol/LocalEquipmentCraftPackets.cs)与[净化包体](../Server/src/Serve100.Protocol/LocalEquipmentPurifyPackets.cs)按 100 客户端解码后的应用层字段解析。DSTR 为 U32 字节长度及 GBK 正文，拒绝编码错误、NUL 和超过 512 字节的正文。各操作独立判定应用层长度，见[原生请求体补齐与解析探针](Protocol-02.md#原生请求体补齐与解析探针)。
 
 | C2S Game/class1 | 完整字段 | 长度 |
 | --- | --- | --- |
 | 80 | method U8,list U8,slot U16,itemId U32,material I16,protection I16,name DSTR,npc I16,npcMaterial I16 | 20+nameBytes |
-| 205 | action U8,targetSlot I16,targetItemId U32,bookSlot I16,bookItemId U32,option U8，action 2 另带 name DSTR | 14 或 18+nameBytes |
+| 204 | targetSlot U16,targetItemId U32,materialSlot I16,materialId U32 | 12 |
+| 205 | action U8,targetSlot I16,targetItemId U32,bookSlot I16,bookItemId U32,option U8，可选 name DSTR | 14 或 18+nameBytes |
 | 1734 | space U8,slot U16,itemId U32,material I16，其后为零对齐尾 | 9或12 |
 | 430 | list U8,slot U16,itemId U32,material I16,name DSTR,mode U8 | 14+nameBytes |
 | 272 | sourceList U8,sourceSlot U16,targetList U8,targetSlot U16,selection I32 | 10 |
 
-205 同时核对装备和增幅书的槽位及模板。提交后依次发送 ACK205 和 N14 背包差量。成功应答为 `01,action U8,bookSlot I16,remaining U32,targetSlot I16,attribute U8,0 U16`，action 2 追加新等级 U8。装备等级低于增幅书要求时，本服在拒绝应答后补发 N488，说明所需等级和实际等级。这是本服提示，未确认成品服在此分支的提示方式。
+C204 和 C205 均核对背包中目标及材料的槽位和模板。提交后先发同号 ACK，再发 N14 背包差量。两者均可处理有效期内的装备，拒绝到期、锁定或整理锁定的实例。
 
-两轮历史空请求记录中，C80、430、272、1734 的同号应答应用体均为 `00 02 00`，C205 为 `00 11 00`。本服在解析阶段拒绝空请求，不提交打造命令。此差异只适用于空体，非空截断、材料不足、资格不符及已扣费的概率失败不能据此统一改码。原生长度探针须保留 80 名字后的两个 I16、430 的 mode、272 的完整 selection、1734 的材料槽和 205 的选项。205 的 action 2 还须保留完整的名字长度前缀。以上字段即使为零也计入应用长度。
+C204 成功体共 12 字节，排列为 `01,materialSlot I16,remaining U32,targetSlot U16,attribute U8,value U16`。净化只揭示已保存的异次元属性，`raw119[19]` 写入类型 1～4，`raw119[20..21]` 写入原数值。没有隐藏属性记录或材料不符时返回 `00 14 00`，不扣料。
 
-80用method0强化、1增幅，430用mode0锻造。普通NPC、便携器和固定等级券共用相应请求，由material槽的实际模板区分。同一操作不能混入保护券、NPC额外材料或高级模式。272本轮接确定单颗宝珠，selection=-1/0；593原生13B是附魔师店铺的owner U16/recipe U32/count U8/equipmentList U8/equipmentSlot U16/cardList U8/cardSlot U16，不等于普通卡片直接使用，本轮不挂该店铺路由。1734是智慧产物装备改造：space 0背包/3穿戴，material为材料所在普通背包槽，包体在9字节应用字段后按加密块补0，故9/12字节两种形式都接受，非零尾拒绝；不带NPC字段。改造阶段复用物品核心raw119[10]（与强化等级同址），客户端按装备资源显示为改造阶段。1734成功回包与80完全相同（method0、consumableKind0），损坏result3同样追加返还清单，因此可复用80的ACK编码与差异投影，但必须发送在class1/1734上。
+C205 的动作 0、1、2 均接受 14 字节前缀及可选名称。对齐尾须全零、少于 16 字节且使总长对齐至 16 字节。成功体为 `01,action U8,bookSlot I16,remaining U32,targetSlot I16,attribute U8,value U16`，其中 `value` 为已提交的异次元属性基础值。仅动作 2 追加新等级 U8。拒绝返回 `00 11 00`。装备低于增幅书的等级下限时，本服另发 N488 说明所需和实际等级。
 
-80成功ACK为`01,method U8,materialSlot I16,materialRemaining I32,protectionSlot I16,consumableKind U8,old U8,result U8,new U8,list U8,slot U16,extraSlot I16,[destroyRewards],npcMaterialSlot I16,npcMaterialRemaining I32,extra0 U8,extra1 U8`。固定27B；仅result3追加`count U8`及每条`slot I16,itemId U32,count I32`10B，因此损坏形式28+10×N。其他result没有这个count。未使用的extraSlot/npcMaterialSlot默认FFFF，末两字节保留0；不将未知字段命名成已证实业务。普通NPC和逐级便携器的consumableKind为0，指定等级强化券和增幅券为1（偏移10）。未消费保护券时FFFF；余额取已提交的实际来源槽，不回显客户端自报数量。
+两轮历史空请求记录中，C80、430、272、1734 的同号应答应用体均为 `00 02 00`，C205 为 `00 11 00`。本服在解析阶段拒绝空请求，不提交打造命令。此差异只适用于空体，非空截断、材料不足、资格不符及已扣费的概率失败不能据此统一改码。原生长度探针须保留 80 名字后的两个 I16、430 的 mode、272 的完整 selection、1734 的材料槽和 205 的选项。205 若带名称，须保留完整的长度前缀。以上字段即使为零也计入应用长度。
+
+C80 的 method 0 为强化、1 为增幅、2 为锻造。method 0 的材料槽若为便携锻造炉或锻造券，按锻造结算，ACK80 回显原 method。C430 的 mode 0 接受 NPC 锻造、便携炉和固定锻造券，mode 1 仅接受便携炉。锻造不发强化成功提示。
+
+C80 的 `npcMaterial` 须为 `FFFF`。`protection` 为 `FFFF` 表示未选，使用保护券时填独立保护槽。仅 NPC 或便携器逐级强化、增幅且失败会破碎时可用匹配的保护券。三类固定等级券只允许提升对应等级，均不能搭配保护券。打造不要求满耐久，解封词条和原到期时间随装备保留。C80 非空请求被拒绝时共用错误码 19，客户端的等级提示无法单独证明等级不符，具体原因看 `LocalEquipmentCraftRejected` 的 `Reason`。
+
+272本轮接确定单颗宝珠，selection=-1/0；593原生13B是附魔师店铺的owner U16/recipe U32/count U8/equipmentList U8/equipmentSlot U16/cardList U8/cardSlot U16，不等于普通卡片直接使用，本轮不挂该店铺路由。1734是智慧产物装备改造：space 0背包/3穿戴，material为材料所在普通背包槽，包体在9字节应用字段后按加密块补0，故9/12字节两种形式都接受，非零尾拒绝；不带NPC字段。改造阶段复用物品核心raw119[10]（与强化等级同址），客户端按装备资源显示为改造阶段。1734成功回包与80完全相同（method0、consumableKind0），损坏result3同样追加返还清单，因此可复用80的ACK编码与差异投影，但必须发送在class1/1734上。
+
+80成功ACK为`01,method U8,materialSlot I16,materialRemaining I32,protectionSlot I16,consumableKind U8,old U8,result U8,new U8,list U8,slot U16,extraSlot I16,[destroyRewards],npcMaterialSlot I16,npcMaterialRemaining I32,extra0 U8,extra1 U8`。固定27B；仅result3追加`count U8`及每条`slot I16,itemId U32,count I32`10B，因此损坏形式28+10×N。其他result没有这个count。未使用的extraSlot/npcMaterialSlot默认FFFF，末两字节保留0；不将未知字段命名成已证实业务。`consumableKind` 位于偏移 10，强化券和增幅券为 1，NPC、逐级便携器和锻造为 0。保护生效时 `result=2`、`new=0`，`protectionSlot` 填实扣的保护券槽位，N14 同步剩余数量或清槽。成功时不扣保护券，所有未消费保护券的结果均填 `FFFF`。材料余额取已提交的来源槽。
 
 430成功ACK共13B：`01,materialSlot I16,remaining I32,old U8,result U8,new U8,list U8,slot U16`，result0成功、1保留等级的概率失败。272成功ACK共4B：`01,targetList U8,targetSlot U16`。三条失败均使用公共`00,error U16`，没有成功尾。本服普通拒绝默认error19，详细原因写诊断；未逐项宣称原生提示文本匹配。80/430消费者读旧材料和旧目标，故先ACK；80随后只发已提交前后快照中变化的普通槽NOTI14及绝对金币，穿戴目标额外发该穿戴单槽14和Actor2，武器保留Mode0外观刷新。不得为80重发全量背包13或无关穿戴槽：原生03402231→03B24980→03B34E50会析构、清除并重建普通物品对象，使仍打开的强化窗口持有失效目标；同版实际反馈为下一次请求切到另一件装备。NOTI14普通清槽为119B行：slot U16@0、FFFFFFFF U32@2，其余零，消费者03418CE6..03418CF9只删除该槽。材料多栈耗尽逐槽清除，损坏返还复用原槽时发送该槽当前新行；即时重放复用同一快照差异，不再次扣费。430的普通NPC锻造沿用原背包13、穿戴14和Actor2投影。便携锻造炉和固定锻造券在ACK后沿用80的差量投影，只有固定券成功时允许新锻造等级跨级提升。272先绝对更新再ACK。
 
@@ -60,13 +69,18 @@ C2S/Game/class1/op44 有 15 个有效字节，兼容第 16 字节为零的形式
 
 研究映像SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`、基址0x140000000。请求发送RVA03B2F07D..03B2F1CE（80）、03B2AC12..03B2ACE2（430）、040924F6..0409256E（272）；80消费033C6B40，430静态注册0003248C/00032496到03955DB0并在03955E76..03955ED0读字段，272注册033CD6D6到033A79D0。核心读取038EEC0E和038EEC5A分别读取卡片14..17与升级数18，030DEE44..030DEE99及030DED49..030DED9E写入实例；参考服务端私有99B核心的13/17偏移不属于线上119核心。REA本次doctor仍缺java.exe，以上为匹配原字节的有界Capstone与参考托管IL交叉核对，原始材料不进入Git。独立向量和合成TCP不替代客户端操作验收；业务范围见[装备打造](Modules/Equipment-01.md#标准装备打造)。
 
-### 强化与增幅成功的个人系统提示
+### 装备打造与原生全服播报 N86
 
-C80 的强化、增幅（含便携器和固定券）成功提交且等级提高时，在 ACK80、N14 和穿戴目标必要的 N2 之后，仅给本人追加 N488：`U8 2 / U32 GBK 字节数 / GBK 正文`，例如“装备增幅成功：+9 → +10。”。等级取本次提交结果，不信任客户端传入的名称。重发只恢复原有应答与投影，不重复提示；失败、回滚、锻造、改造和增幅书不走此分支。个人提示不是高等级全服公告。
+普通、便携器和券由实际结算方式决定播报分支。C80、C430、C1734 首次提交后先发本人结算和资产变化，随后向本 Host 已进城的角色发送 class 0、序号 0 的 N86。收件范围含本人和其他频道。服务端只传事件与物品数据，角色名、装备名和中文模板由客户端解析。删除原先额外的 N488 个人成功行，不使用 N358 或 N118 模拟打造消息。
 
-依据：典藏 1.0 修复源码 `GameServer.ActivityReceipts.cs:11–24` 标注 38.9.12 的 N488 mode 2 为系统行；100 客户端离线分析库（输入 SHA256 `D5E83E3EA70D32ADABBF8D1A3794E53715590EC0BDCF90F554DF551B767432AE`）RVA `030762E0` 的 case 2 经 `04954440` 读取文本后调用 `03B325E0`，不同于 mode 0 公告、mode 3 短提示。这是本服个人回执规则，不代表已抓到成品服 C80 后的同一消息。回归见 `CommerceIntegrationTests.EquipmentCraft.cs`。
+- N86/1 依次写 U8 类别 1、U8 成功、U16 角色、U32 装备、U8 等级、魔封词条、U8 方式、U32 融合 ID。方式 0 强化、1 增幅、6 改造。本版 `etc/upgrade.etc`、`etc/amplifyupgrade.etc`、`etc/upgrade_remodel.etc` 的 `[notice]` 分别为 12、12、5。
+- N86/14 依次写 U8 类别 14、U8 成功、U16 角色、U32 装备、U8 强化值、U8 锻造阶段、魔封词条、U32 融合 ID。客户端按有无强化值选择模板。`etc/upgrade_separate.etc` 没有公告门槛，沿用 S5A3 第 5 阶的规则。固定锻造券失败不播。
+- 魔封部分先写 119 字节核心 0x47 的数量。非零时逐条交错写入 0x48、0x4B、0x4E 起的三列，追加 0x51、0x52 两字节。修改索引不为 FF 时再带 0x53 起四字节。
+- 成功用提升后的等级，失败用尝试前的等级和装备，客户端显示失败目标时加一。低于门槛、无提升的成功、预检拒绝、回滚、重放及写入增幅属性的书不触发打造播报。
 
-2026-12-24 本机客户端实测：凯丽的强化器和一次性增幅器分别对背包武器操作一次，均从 +0 升至 +1。两次各收到一条 C80，依次下发 ACK80、N14、N488 mode 2；展开聊天的“系统”页可见相应成功文字。未以此验证高强化等级、NPC 或固定券的界面显示。
+本版 0x14342F580 分派 N86。0x14342F886 消费打造，0x14342FB33 消费锻造，0x1432F1700 消费魔封词条。角色查找失败时客户端会跳过消息。对未登记该角色的收件人串行发送 N2 模式 0、N86、N6，省略 N23 场景位置，保留已知角色。N86/2 礼盒与装备罐、/13 金币罐复用这条投递路径。/6 满级、/11 悲叹之塔、/18 具名奖励和 /20 二觉直接携带名称。其余类别与生效条件见[原生播报表](Modules/NativeNotices.md)。
+
+验证见 `CommerceIntegrationTests.MagicSealTicketTcp`、`EquipmentConsumableTcp`、`PartyWorldTests.EquipmentNotice.cs` 和 `EquipmentCraftPacketTests.cs`。
 
 ## NPC装备修理23
 
@@ -80,7 +94,7 @@ S2C/class1/23成功体为10字节：`flag1:U8, gold:U32, list:U8, slot:U16, para
 
 C2S/Game/class1/opcode393包体恰为4字节：equipmentSlot:U16、scrollSlot:U16；金币模式scrollSlot=FFFF。原生发送03B2CF28..03B2CF61和本地失败帧`20 00 FF FF`分别确认编号、字段与槽32；旧服务端记录UnsupportedOpcode，之前未接入。地址为RVA，研究映像SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`，映像基址0x140000000。依据为同哈希原字节/有界反汇编；REA环境检查缺JDK21且Node版本不足，没有成功Ghidra反编译结果。
 
-原生032D5130读取库存核心偏移47的数量，48～4A三个词条编号，4B～4D第一比例，4E～50第二比例，51种子，52改造索引，53标记及54～56改造词条。两个比例为百分比输入，03B40950取两者均值，03B42600选择属性对应比例，03B41F30插值实际属性；032D5AC0设置生成显示数值用的种子。首次解封设置索引FF，不伪造已经改造的词条。Actor条件语法仍由LocalEquipmentPackets单独编码。
+原生032D5130读取库存核心偏移 0x47 的数量，48～4A三个词条编号，4B～4D第一比例，4E～50第二比例，51种子，52改造索引，53标记及54～56改造词条。两个比例为百分比输入，03B40950取两者均值，03B42600选择属性对应比例，03B41F30插值实际属性；032D5AC0设置生成显示数值用的种子。首次解封设置索引FF，不伪造已经改造的词条。后续强化、增幅及锻造保留 `0x47..0x56` 的魔法封印词条。Actor 条件语法仍由 LocalEquipmentPackets 单独编码。
 
 本服确定提交后先NOTI14绝对更新金币与目标119字节行，再发class1/393成功体`01`；拒绝使用公共结果/错误前缀`00 00 00`，不扣费。03A41FD2/03A4201E确认公共U8结果与失败U16错误；匹配运行时393没有专用class1回调，结果窗口03253740从库存取装备。该通知顺序是依据消费者设计的本服方案，没有冒充原版成功抓包；客户端UI仍NOT_OBSERVED。抽取参数与临时策略边界见[装备](Modules/Equipment-01.md#魔法封印解除)。
 

@@ -11,10 +11,9 @@ public static class LocalMedalInventory
     // The 52 stackable/flaggem entries in this PVF. Old unclaimed mail still carries
     // a frozen consumable interval; resolve its destination without rewriting receipts.
     public static bool GemId(uint id)=>id is >=90000 and <=90123 && id%10<=3;
-    public static bool IsGem(LocalItemTemplate template)=>GemId(template.TemplateId)
-        && template.Kind==LocalItemKind.Stackable
+    public static bool IsGem(LocalItemTemplate template)=>template.Kind==LocalItemKind.Stackable
         && (template is {FirstBagSlot:FirstGemSlot,LastBagSlot:LastGemSlot}
-            or {FirstBagSlot:65,LastBagSlot:120,PvfGiftItem:true,StackLimit:1000});
+            || GemId(template.TemplateId) && template is {FirstBagSlot:65,LastBagSlot:120,PvfGiftItem:true,StackLimit:1000});
     public static bool Dedicated(LocalItemTemplate template)=>IsMedal(template)||IsGem(template);
     public static bool Slot(LocalItemTemplate template,ushort slot)=>slot<=LastSlot?IsMedal(template):slot<=LastGemSlot&&IsGem(template);
     // Keep historical template metadata and receipts intact. The native

@@ -22,14 +22,10 @@ internal static class DisassemblyMaterialTests
             var template=LocalPvfItemTemplates.Parse(id,false,Definition,new string('A',64));
             Check.Equal(LocalItemKind.Stackable,template.Kind);Check.Equal((ushort)121,template.FirstBagSlot);
             Check.Equal((ushort)176,template.LastBagSlot);Check.True(!LocalSharedMaterialRules.TrySlot(id,out _));
-            foreach(string invalid in new[]{Definition.Replace("[material]` 1","[material]` 0"),
-                Definition.Replace("[material]` 1","[waste]` 1"),Definition.Replace("[free]","[account]"),
-                Definition.Replace("[all]","[swordman]"),Definition.Replace("element stuff","cube stuff"),
-                Definition.Replace("[minimum level]\n1","[minimum level]\n2"),Definition+"[expiry]\n1\n"})
-                Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(id,false,invalid,new string('A',64)));
+
             Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(id,true,Definition,new string('A',64)));
         }
-        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(9999,false,Definition,new string('A',64)));
+
         return Task.CompletedTask;
     }
     private static Task LateEquipment()

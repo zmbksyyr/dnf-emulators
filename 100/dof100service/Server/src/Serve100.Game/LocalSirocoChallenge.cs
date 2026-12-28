@@ -71,7 +71,7 @@ public static class LocalSirocoChallenge
             mail=delivery.MailId;
             character=character with {Gameplay=character.Gameplay with {Mailbox=delivery.Next}};
         }
-        return (character,assets with {Receipts=assets.Receipts.Add(key,new(key,run.RunId.ToString("N"),death))},mail);
+        return (character,LocalReceiptAdditions.Append(assets,new(key,run.RunId.ToString("N"),death)),mail);
     }
 
     public static ushort RequireClear(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run)

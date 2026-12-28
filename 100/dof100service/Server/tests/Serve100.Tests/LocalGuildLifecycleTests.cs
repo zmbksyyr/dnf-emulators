@@ -35,6 +35,7 @@ internal static class LocalGuildLifecycleTests
         yield return("Guild transfer, expulsion, departure and disband clear the correct clients",Departures);
         yield return("Guild attendance follows the server day and a pending invite cannot be redirected",Attendance);
         yield return("Guild window binds members to the scene region and receives hall and hongbao state",Window);
+        yield return("Guild attendance funds stay opt-in, cap at guardian level and resist stale GM changes",AttendanceFunds);
         yield return("Guild GM edit unlocks the guardian upgrade, reaches online members and rejects stale pages",GmHall);
         yield return("Guild GM edits facilities, contributions and trainer slots without overwriting newer changes",GmExtras);
         yield return("Guild ranking sends float scores at the client offsets, follows GM edits and settles monthly",Ranking);
@@ -596,6 +597,26 @@ internal static class LocalGuildLifecycleTests
         Check.Equal((ushort)1,rebuilt.Members.Single());
     }
 
+    private static async Task AttendanceFunds()
+    {
+        await using var f=new Fixture();await f.Start();
+        var guild=f.Store.Data.Guilds.Single();var actor=guild.Master!;
+        var at=DateTimeOffset.FromUnixTimeSeconds(1_900_000_000);
+        guild.Attend(actor,at);Check.Equal(0u,guild.PublicFunds);
+        var edit=new LocalGuildService.GmHallEdit(guild.Id,guild.Experience,0,0,0,guild.Experience,0,0,0,600_000,0);
+        await f.Service.GmEditHallAsync(edit,default);
+        await Check.ThrowsAsync<InvalidDataException>(()=>f.Service.GmEditHallAsync(edit,default));
+        guild.Attend(actor,at);Check.Equal(0u,guild.PublicFunds);
+        guild.Attend(actor,at.AddDays(1));guild.Attend(actor,at.AddDays(1));Check.Equal(600_000u,guild.PublicFunds);
+        guild.Attend(actor,at.AddDays(2));Check.Equal(1_000_000u,guild.PublicFunds);
+        guild.Facility(LocalGuildHallRules.GuardianStoneNpcId).Level=2;
+        guild.Attend(actor,at.AddDays(3));Check.Equal(1_200_000u,guild.PublicFunds);
+        guild.PublicFunds=2_000_000;guild.Attend(actor,at.AddDays(4));Check.Equal(2_000_000u,guild.PublicFunds);
+        var file=new LocalGuildFileStore(Path.Combine(Program.Work,"guild-attendance-funds"));file.Save(f.Store.Data);
+        var loaded=file.Load().Guilds.Single();Check.Equal(600_000u,loaded.AttendanceFunds);
+        loaded.PublicFunds=0;loaded.Attend(loaded.Master!,at.AddDays(4));Check.Equal(0u,loaded.PublicFunds);
+    }
+
     private static async Task GmHall()
     {
         await using var f=new Fixture();await f.Start();
@@ -979,7 +1000,7 @@ internal static class LocalGuildLifecycleTests
         f.Received.Clear();await f.Send(f.Target,1298,HongbaoBody(1),result:Taken);
         byte[] Taken()=>P.HongbaoTaken(0,guild.Hongbaos.Single().Takers[^1].Amount);
         uint first=guild.Hongbaos.Single().Takers.Single().Amount;
-        Check.Equal(first,Executor.Cera);Check.Bytes(LocalEntryPackets.AccountWallet(first),f.Notice(3,53));
+        Check.Equal(first,Executor.Cera);Check.Bytes(LocalEntryPackets.AccountWallet(first,0),f.Notice(3,53));
         await f.Send(f.Target,1298,HongbaoBody(1),P.ErrorGeneric);
         await f.Send(f.Target,1294,[],success:[1,5,0,0,0,0,0,1,0,0,0,1,0,0,0,..Row(4,1)]);
         await f.Send(f.Master,1296,HongbaoBody(1),success:[1,1,0,0,0,1,..System.Text.Encoding.ASCII.GetBytes("Eve"),..new byte[27],..BitConverter.GetBytes(first),0]);

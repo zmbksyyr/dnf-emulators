@@ -26,7 +26,7 @@ public sealed record LocalEquipmentCraftOutcome(LocalAccountSnapshot Account,Loc
     public ImmutableArray<IModuleState> StateChanges=>!Apply || Assets is null?[]:Replay is null?[Account,Assets]:[Account,Assets,Replay];
 }
 public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEquipmentCraftCatalog catalog,ILocalItemTemplates templates,
-    ICommandExecutor inner,Func<int>? draw=null) : ICommandExecutor
+    ICommandExecutor inner,Func<int>? draw=null,Func<ushort,CancellationToken,ValueTask<LocalGuildCraftBuffs>>? buffs=null) : ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -84,12 +84,20 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
             // Resolve only actual inventory IDs, before planning and outside the SQLite writer.
             var rows=LocalItemRules.All(before);
             var target=rows.SingleOrDefault(row=>row.Location==craft.List && row.Slot==craft.Slot);
-            if(craft.List is 0 or 3 && target is not null && target.Template.Kind!=LocalItemKind.Stackable)
+            if((craft.List is 0 or 3 || craft.Method==LocalEquipmentCraftMethod.MedalUpgrade)
+                && target is not null && target.Template.Kind!=LocalItemKind.Stackable)
             {
                 var material=rows.SingleOrDefault(row=>row.Location==0 && row.Slot==craft.MaterialSlot && row.Template.Kind==LocalItemKind.Stackable);
                 try
                 {
                     if(blackCrowTool)LocalEquipmentCraftRules.PrepareBlackCrowTools(before,craft,catalog);
+                    else if(craft.Method==LocalEquipmentCraftMethod.Purify)
+                    {
+                        if(catalog is not ILocalPurifyCatalog purify || target.Template.TemplateId!=craft.TemplateId
+                            || material is null || material.Template.TemplateId!=craft.BookItemId)
+                            return Reject("Purification target or material differs from the requested slot");
+                        purify.PreparePurify(target.Template.TemplateId,material.Template.TemplateId);
+                    }
                     else if(craft.Method==LocalEquipmentCraftMethod.TextureChange)
                     {
                         if(craft.TextureDeviceId!=uint.MaxValue && !rows.Any(row=>row.Location==0
@@ -107,11 +115,23 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
                         catalog.PrepareUse(receiver.Template.TemplateId,craft.InheritDeviceId);
                         catalog.PrepareUse(target.Template.TemplateId,0);
                     }
-                    else catalog.PrepareUse(target.Template.TemplateId,material?.Template.TemplateId??0);
+                    else
+                    {
+                        catalog.PrepareUse(target.Template.TemplateId,material?.Template.TemplateId??0);
+                        if(craft.ProtectionSlot>=0 && rows.SingleOrDefault(row=>row.Location==0 && row.Slot==craft.ProtectionSlot
+                            && row.Template.Kind==LocalItemKind.Stackable) is {} protection)
+                            catalog.PrepareUse(target.Template.TemplateId,protection.Template.TemplateId);
+                        // C80 的 method 0 也能携带锻造炉或锻造券。回放键保留原请求，交易按实际材料结算。
+                        if(craft.Method==LocalEquipmentCraftMethod.Reinforce && material is not null
+                            && catalog.FindEquipmentTicket(material.Template.TemplateId)?.Kind is LocalEquipmentTicketKind.Forge or LocalEquipmentTicketKind.PortableForge)
+                            craft=craft with {Method=LocalEquipmentCraftMethod.Forge};
+                    }
                 }
                 catch(IOException){return Reject("Crafting item resource could not be prepared");}
             }
-            var plan=LocalEquipmentCraftRules.Plan(account,before,craft,catalog,templates,draw?.Invoke()??RandomNumberGenerator.GetInt32(100000),RandomNumberGenerator.GetInt32(int.MaxValue));
+            var guild=buffs is not null&&craft.Method is LocalEquipmentCraftMethod.Reinforce or LocalEquipmentCraftMethod.Amplify or LocalEquipmentCraftMethod.Forge
+                ?await buffs(account.Selected!.Id,token):default;
+            var plan=LocalEquipmentCraftRules.Plan(account,before,craft,catalog,templates,draw?.Invoke()??RandomNumberGenerator.GetInt32(100000),RandomNumberGenerator.GetInt32(int.MaxValue),guild);
             var write=await store.PrepareEquipmentCraftAsync(account,before,plan.Assets,catalog,templates,token);
             try{return new("LocalEquipmentCraft",Prepared:new Prepared(write,account,before,plan,request,scene,catalog));}
             catch{write.Dispose();throw;}

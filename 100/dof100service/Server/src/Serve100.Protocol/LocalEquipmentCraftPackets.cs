@@ -96,16 +96,17 @@ public static class LocalEquipmentCraftPackets
         if(body.Length!=10)throw new ProtocolException("Invalid equipment bead request length");
         var r=new PacketReader(body);var result=new LocalEquipmentBeadRequest(r.U8(),r.U16(),r.U8(),r.U16(),r.I32());r.End();return result;
     }
-    // Native205 reads action, target slot/item, book slot/item and the selected
-    // attribute. Only the random upgrade action (2) carries a display name.
+    // C205 has a 14-byte prefix for all three actions. An optional GBK name
+    // follows the selection. Native clients may pad either form to 16 bytes.
     public static LocalEquipmentAmplifyBookRequest ReadAmplifyBook(ReadOnlySpan<byte> body)
     {
-        if(body.Length<14 || body[0]==2 && body.Length<18)throw new ProtocolException("Truncated amplification book request");
+        if(body.Length<14)throw new ProtocolException("Truncated amplification book request");
         var r=new PacketReader(body);var action=r.U8();var targetSlot=unchecked((short)r.U16());var targetId=r.U32();
-        var bookSlot=unchecked((short)r.U16());var bookId=r.U32();var option=r.U8();var name=action==2?Name(ref r):"";
+        var bookSlot=unchecked((short)r.U16());var bookId=r.U32();var option=r.U8();
         if(action>2)throw new ProtocolException("Amplification book action is unsupported");
-        if(r.Remaining>0 && r.Raw(r.Remaining).IndexOfAnyExcept((byte)0)>=0)
-            throw new ProtocolException("Unexpected field tail");
+        var name=r.Remaining>=4?Name(ref r):"";
+        if(r.Remaining>0 && (body.Length%16!=0 || r.Remaining>=16 || r.Raw(r.Remaining).IndexOfAnyExcept((byte)0)>=0))
+            throw new ProtocolException("Unexpected amplification book padding");
         return new(action,targetSlot,targetId,bookSlot,bookId,option,name);
     }
     // Native03157667..031577A7 writes owner/recipe/count/list/slot/list/slot.
@@ -160,12 +161,12 @@ public static class LocalEquipmentCraftPackets
     public static byte[] BeadSucceeded(byte targetList,ushort targetSlot)=>new PacketWriter().U8(1).U8(targetList).U16(targetSlot).Bytes();
     // Native ACK205 writes action, book slot/remaining, target slot/attribute and
     // the random upgrade level only for the consume action.
-    public static byte[] AmplifyBooked(byte action,short bookSlot,uint bookRemaining,short targetSlot,byte amplifyType,byte upgradeLevel)
+    public static byte[] AmplifyBooked(byte action,short bookSlot,uint bookRemaining,short targetSlot,byte amplifyType,ushort amplifyValue,byte upgradeLevel)
     {
         if(action>2 || bookSlot<0 || targetSlot<0 || bookRemaining>int.MaxValue || amplifyType is <1 or >4 || upgradeLevel>31)
             throw new ProtocolException("Invalid amplification book response");
         var w=new PacketWriter().U8(1).U8(action).U16(unchecked((ushort)bookSlot)).U32(bookRemaining)
-            .U16(unchecked((ushort)targetSlot)).U8(amplifyType).U16(0);
+            .U16(unchecked((ushort)targetSlot)).U8(amplifyType).U16(amplifyValue);
         if(action==2)w.U8(upgradeLevel);
         return w.Bytes();
     }

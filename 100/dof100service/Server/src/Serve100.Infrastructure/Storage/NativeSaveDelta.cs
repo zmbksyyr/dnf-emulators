@@ -8,7 +8,7 @@ public static partial class NativeSaveExport
 {
     private const string CharacterColumns="id,storage_slot,name,job,level,gold,personal_capacity_100,town,area,x,y,direction,"
         +"return_town,return_area,return_x,return_y,gameplay_json,created";
-    private const string AccountColumns="account,cera,mileage,cargo_capacity,cargo_gold";
+    private const string AccountColumns="account,cera,mileage,cargo_capacity,cargo_gold,event_cera";
     private const string ItemColumns="character_id,location,slot,attributes_json,template_json,count,template_id,quality_seed,durability,raw119,detail_size,uid";
     private static readonly string[] AssetTables=["local_item_assets","local_weapon_assets","local_shared_material_assets"];
 
@@ -86,9 +86,10 @@ public static partial class NativeSaveExport
     {
         var local=new Database(db,tx,local:true);
         var native=new Database(db,tx);
-        var keys=seed?local.Read("SELECT account FROM local_entry_accounts",r=>r.GetString(0))
-            :native.Read("SELECT DISTINCT account FROM temp.s9a1_dirty",r=>r.GetString(0));
-        foreach(string key in keys)ProjectAccount(local,native,key,seed);
+        var keys=seed?local.Read("SELECT account FROM local_entry_accounts",r=>(r.GetString(0),false))
+            :native.Read("SELECT account,COUNT(*)=1 AND MIN(domain)='character' FROM temp.s9a1_dirty GROUP BY account",
+                r=>(r.GetString(0),r.GetBoolean(1)));
+        foreach(var (key,onlyCharacter) in keys)ProjectAccount(local,native,key,seed,onlyCharacter);
         if(!seed)native.Execute("""
             DELETE FROM temp.s9a1_before_account;
             DELETE FROM temp.s9a1_before_character;
@@ -96,7 +97,7 @@ public static partial class NativeSaveExport
             """);
     }
 
-    private static void ProjectAccount(Database local,Database native,string key,bool seed)
+    private static void ProjectAccount(Database local,Database native,string key,bool seed,bool onlyCharacter)
     {
         var account=local.Read($"SELECT {AccountColumns} FROM local_entry_accounts WHERE account=@p0",ReadAccount,key).Single();
         if(native.Value("""
@@ -122,6 +123,15 @@ public static partial class NativeSaveExport
         var current=local.Read($"SELECT {CharacterColumns} FROM local_entry_characters WHERE account=@p0{filter} ORDER BY storage_slot",Read,key);
         var previous=seed?new Dictionary<long,Character>():native.Read(
             $"SELECT {CharacterColumns} FROM temp.s9a1_before_character WHERE name IS NOT NULL AND acct=@p0",Read,key).ToDictionary(c=>c.Id);
+        // A lone captured character update has no account or item delta. Keep the
+        // roster identity checks above and the normal XP, skill and wallet writes.
+        if(onlyCharacter&&current is [var updated]&&previous.Count==1&&previous.TryGetValue(updated.Id,out var original)
+            &&updated.Slot==original.Slot&&updated.Name==original.Name&&updated.Job==original.Job
+            &&ids.TryGetValue(updated.Id,out long mapped))
+        {
+            WriteCharacter(native,mapped,updated,utc,[],original,live:true,unchangedProfile:unchanged.Contains(updated.Id));
+            return;
+        }
         var priorAccount=seed?null:native.Read($"SELECT {AccountColumns} FROM temp.s9a1_before_account WHERE cera IS NOT NULL AND account=@p0",
             ReadAccount,key).SingleOrDefault();
         var changes=seed||native.Value("SELECT 1 FROM temp.s9a1_dirty WHERE domain='items' AND account=@p0",key)!=null
@@ -175,7 +185,7 @@ public static partial class NativeSaveExport
     }
 
     private static Account ReadAccount(SqliteDataReader r)
-        =>new(r.GetString(0),r.GetInt64(1),r.GetInt64(2),r.GetInt32(3),r.GetInt64(4));
+        =>new(r.GetString(0),r.GetInt64(1),r.GetInt64(2),r.GetInt32(3),r.GetInt64(4),r.GetInt64(5));
 
     private static void Rename(Database db,long id,string oldName,string name)
     {
@@ -194,11 +204,12 @@ public static partial class NativeSaveExport
                 INSERT INTO native_cash_wallet(account_id,cash) VALUES(@p0,@p1)
                 ON CONFLICT(account_id) DO UPDATE SET cash=excluded.cash WHERE cash<>excluded.cash
                 """,owner,account.Cera);
-        if(seed||prior!=null&&account.Mileage!=prior.Mileage)
+        if(seed||prior!=null&&(account.Mileage!=prior.Mileage||account.EventCera!=prior.EventCera))
             db.Execute("""
-                INSERT INTO native_cash_points(account_id,points) VALUES(@p0,@p1)
-                ON CONFLICT(account_id) DO UPDATE SET points=excluded.points WHERE points<>excluded.points
-                """,owner,account.Mileage);
+                INSERT INTO native_cash_points(account_id,points,event_points) VALUES(@p0,@p1,@p2)
+                ON CONFLICT(account_id) DO UPDATE SET points=excluded.points,event_points=excluded.event_points
+                WHERE points<>excluded.points OR event_points<>excluded.event_points
+                """,owner,account.Mileage,account.EventCera);
         if(!seed&&!vaultChanged&&(prior==null||account.Capacity==prior.Capacity&&account.Money==prior.Money))return;
         if(account.Capacity==0&&account.Money==0&&!vaultChanged&&prior is null)return;
         if(account.Capacity is <1 or >240)throw new InvalidDataException("成品金库仅支持 1 到 240 格。");

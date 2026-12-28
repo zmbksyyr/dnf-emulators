@@ -163,7 +163,7 @@ internal static class QuestCinematicTests
         Check.Equal(LocalGameplayStatus.LeaseLost,((LocalGameplayOutcome)stale.Outcome!).Result);Check.True(stale.Prepared is null);
         string restored=f.Facts();Check.Equal(LocalQuestReply.AckOnly,(await f.Apply(Finished(),LocalGameplayStatus.Progressed)).QuestReply);
         Check.Equal(restored,f.Facts());
-        f.Sql("CREATE TRIGGER cinematic_claim_failure BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'cinematic claim failure'); END");
+        f.Sql("CREATE TRIGGER cinematic_claim_failure BEFORE INSERT ON local_receipt_entries BEGIN SELECT RAISE(ABORT,'cinematic claim failure'); END");
         try{await f.Reject(new LocalQuestCompleteCommand(3158),LocalGameplayStatus.PersistenceFailure);}
         finally{f.Sql("DROP TRIGGER cinematic_claim_failure");}
         var claimed=await f.Apply(new LocalQuestCompleteCommand(3158),LocalGameplayStatus.Completed);
@@ -325,9 +325,10 @@ internal static class QuestCinematicTests
             using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=File,Pooling=false}.ToString());db.Open();
             using var sql=db.CreateCommand();sql.CommandText=text;sql.ExecuteNonQuery();
         }
-        public string Facts(bool legacyReceipts=false)
+        public string Facts()=>ReadFacts(File,false);
+        internal static string ReadFacts(string path,bool legacyReceipts)
         {
-            using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=File,Pooling=false,Mode=SqliteOpenMode.ReadOnly}.ToString());db.Open();
+            using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Pooling=false,Mode=SqliteOpenMode.ReadOnly}.ToString());db.Open();
             using var sql=db.CreateCommand();sql.CommandText="SELECT revision,level,stats_json,gameplay_json,gold,coin,"+(legacyReceipts?"receipts_json":"(SELECT r.receipts_json FROM local_character_receipts r WHERE r.character_id=local_entry_characters.id)")+" FROM local_entry_characters";
             using var rows=sql.ExecuteReader();Check.True(rows.Read());var facts=new object[rows.FieldCount];rows.GetValues(facts);return JsonSerializer.Serialize(facts);
         }

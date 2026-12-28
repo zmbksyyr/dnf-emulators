@@ -11,7 +11,7 @@ public static class LocalValleyTowerModule
         LocalValleyTowerPackets.DazzlementClaim,LocalValleyTowerPackets.GraveExit,LocalValleyTowerPackets.GraveScore];
 
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
-        ILocalQuestCatalog quests,LocalPartyWorld? world=null)
+        ILocalQuestCatalog quests,LocalPartyWorld? world=null,LocalGmOperatorService? announcements=null)
     {
         BodyProbes.Register(LocalValleyTowerPackets.AltarKill,new ParseBodyProbe(body=>LocalValleyTowerPackets.ReadKills(body)));
         BodyProbes.Register(LocalValleyTowerPackets.AltarReady,new ParseBodyProbe(body=>LocalValleyTowerPackets.ReadEmpty(body)));
@@ -26,12 +26,12 @@ public static class LocalValleyTowerModule
                 &&(route.Key.Opcode is 4 or 16 or 35 or 37 or 39 or 45 or 46 or 69 or 70 or 71 or 72 or 117||Own.Contains(route.Key.Opcode)))
             {
                 installed.Add(route.Key.Opcode);
-                yield return new(route.Key,new Handler(route.Value,quests,world));
+                yield return new(route.Key,new Handler(route.Value,quests,world,announcements));
             }
             else yield return route;
         }
         foreach(ushort op in Own.Where(op=>!installed.Contains(op)))
-            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new Handler(null,quests,world));
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new Handler(null,quests,world,announcements));
     }
 
     private static ValueTask Notice(RouteContext context,ushort sequence,ushort opcode,byte[] body,CancellationToken token)
@@ -153,7 +153,7 @@ public static class LocalValleyTowerModule
         return new("LocalValley"+outcome.Status,outcome.Reason);
     }
 
-    private sealed class Handler(IFrameHandler? inner,ILocalQuestCatalog quests,LocalPartyWorld? world):IFrameHandler
+    private sealed class Handler(IFrameHandler? inner,ILocalQuestCatalog quests,LocalPartyWorld? world,LocalGmOperatorService? announcements):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -311,6 +311,12 @@ public static class LocalValleyTowerModule
                     break;
             }
             await AssetsAsync(state);
+            // GriefWon 仅在通关和奖励一起提交后发布。重传击杀、确认结算和超时补结算均不播。
+            if(announcements is not null&&state is {Status:"GriefWon",Session:{Kind:LocalValleyTowerKind.Grief,Finished:true} cleared,
+                Dungeon:{DungeonCleared:true,Definition:{GriefMasterName:{} master} definition} scene}
+                &&scene.RunId==cleared.Run&&definition.GriefFloor==cleared.Floor&&definition.Id==cleared.Dungeon)
+                await announcements.BroadcastNativeNoticeAsync(state.Account,
+                    LocalEntryPackets.GriefNotice((ushort)cleared.Floor,master,character.Name),needsActor:false,token);
             return new(status,state.Reason);
 
             ValueTask IntervalAsync(LocalValleySession altar)=>Send(LocalValleyTowerPackets.AltarInterval,

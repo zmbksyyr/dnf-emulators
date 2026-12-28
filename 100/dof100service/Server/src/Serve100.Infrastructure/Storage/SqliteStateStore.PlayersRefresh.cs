@@ -252,7 +252,7 @@ public sealed partial class SqliteStateStore
             """,r=>r.GetInt64(0));
         foreach(long id in gone)
         {
-            foreach(string table in new[]{"local_character_receipts","local_weapon_assets","local_item_assets"})
+            foreach(string table in new[]{"local_receipt_heads","local_weapon_assets","local_item_assets"})
                 local.Execute($"DELETE FROM {table} WHERE character_id=@p0",id);
             local.Execute("DELETE FROM local_character_social WHERE owner_id=@p0 OR target_id=@p0",id);
             local.Execute("DELETE FROM local_entry_characters WHERE id=@p0",id);

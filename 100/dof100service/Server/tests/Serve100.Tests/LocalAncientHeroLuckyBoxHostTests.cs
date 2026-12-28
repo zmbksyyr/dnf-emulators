@@ -15,6 +15,7 @@ internal static class LocalAncientHeroLuckyBoxHostTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Ancient hero lucky box host committed inventories precede result and failure has notice",Opening);
+        yield return("Ancient hero lucky box N86 named prize after commit deduplicates ten results and skips replay",NamedPrize);
         yield return("Ancient hero lucky box native ten-open publishes merged stacks and source clear before ACK1829",NativeDelta);
         yield return("Ancient hero lucky box finish is read-only and existing heartbeat restores gauge",FinishAndHeartbeat);
         yield return("Ancient hero lucky box1831 TCP reads the current gauge without opening or replaying a reward",GaugeQuery);
@@ -59,12 +60,31 @@ internal static class LocalAncientHeroLuckyBoxHostTests
         {
             executor.Status=status;executor.Reason="Asset destination category is full";frames.Clear();
             await handler.HandleAsync(request,context,default);
-            Check.Bytes([0,0,0],frames.Single(x=>x.Class==1).Body);
+            Check.Bytes([0,210,0],frames.Single(x=>x.Class==1).Body);
             Check.Bytes(LocalServerNoticePackets.Announcement("圣者遗物箱开启失败：物品栏对应分类空间不足，请整理背包后再开启。"),frames.Last().Body);
             Check.Equal((ushort)488,frames.Last().Opcode);
         }
         executor.Status=LocalAncientHeroLuckyBoxStatus.LeaseLost;frames.Clear();
         await Check.ThrowsAsync<ProtocolException>(async()=>await handler.HandleAsync(request,context,default));Check.Equal(0,frames.Count);
+    }
+
+    private static async Task NamedPrize()
+    {
+        var f=await LocalAncientHeroLuckyBoxTests.Create();
+        await using var owner=new GameSession(8,new LocalAncientHeroLuckyBoxExecutor(f.Store,
+            new LocalAncientHeroLuckyBoxTests.Catalog(),new LocalAncientHeroLuckyBoxTests.Towns(),new Executor(),random:_=>0));
+        await f.Reconnect(owner.Id);await owner.SubmitAsync(new Seed(f.Account,f.Assets));
+        var frames=new List<WirePacket>();var context=Context(owner,frames);
+        using var notices=new LocalGmOperatorService(Program.Work,new LocalGmPolicy([]),NullLogger<LocalGmOperatorService>.Instance,route:_=>context);
+        notices.Register(owner);
+        var handler=LocalAncientHeroLuckyBoxModule.Routes([],notices).Single(x=>x.Key.Opcode==1829).Value;
+        ushort source=LocalAncientHeroLuckyBoxTests.Request(f.Assets).SourceSlot;
+        var request=Packet(1829,new PacketWriter().Raw(new byte[13]).U8(1).U16(source).U32(490708135).I32(9).Bytes());
+        await handler.HandleAsync(request,context,default);
+        Check.True(frames.TakeLast(3).Select(x=>x.Opcode).SequenceEqual(new ushort[]{1829,1987,86}));
+        Check.Bytes(LocalGiftNoticePackets.NamedGift(f.Account.Selected!.Name,490708135,30),frames.Single(x=>x.Opcode==86).Body);
+        frames.Clear();await handler.HandleAsync(request,context,default);
+        Check.True(!frames.Any(x=>x.Opcode==86));
     }
 
     private static async Task NativeDelta()

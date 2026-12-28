@@ -52,6 +52,11 @@ internal static partial class LocalDungeonSettlementTests
         Check.True(history.Receipts.ContainsKey(LocalGriefRules.EntryKey(f.Run.RunId)));
         Check.True(history.Receipts.ContainsKey(LocalGriefRules.ClearKey(f.Run.RunId)));
         var clearReceipt=history.Receipts[LocalGriefRules.ClearKey(f.Run.RunId)];
+        var projected=(await f.Store.ReadValleyViewHistoryAsync(f.Account,default)).Single();
+        string proof=LocalValleyView.DeathKeys(projected).Single();
+        Check.True(LocalItemRules.SameReceipt(history.Receipts[proof],projected.Receipts[proof]));
+        Check.Equal(2,LocalGriefRules.NextFloor(projected));
+        Check.Throws<InvalidDataException>(()=>LocalGriefRules.Cleared(projected with {Receipts=projected.Receipts.Remove(proof)}));
         Check.Throws<InvalidDataException>(()=>LocalGriefRules.Cleared(history with {Receipts=history.Receipts.SetItem(clearReceipt.Key,clearReceipt with {Result="changed"})}));
         // A floor clear is durable, but the retail result-board/reward exchange is
         // not yet confirmed for this client; every settlement callback stays rejected.

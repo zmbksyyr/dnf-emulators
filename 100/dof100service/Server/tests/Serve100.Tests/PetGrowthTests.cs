@@ -26,6 +26,7 @@ internal static class PetGrowthTests
     {
         yield return("Pet growth PVF cumulative level thresholds maximum20 and native N102 six-byte contract",Rules);
         yield return("Pet growth first room clear shares death transaction rollback replay reconnect and native handler notification",Transaction);
+        yield return("Pet growth and first hunt share the room clear revision and replay once",FirstHunt);
         yield return("Pet growth dedicated proof rejects forged EXP fields death and unfed unknown pets",Proof);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
@@ -50,16 +51,17 @@ internal static class PetGrowthTests
     }
     private static CommandContext Context(QuestCinematicTests.Fixture f,LocalDungeonState run)=>f.Context() with
         {Snapshot=f.Context().Snapshot with {Modules=f.Context().Snapshot.Modules!.SetItem(typeof(LocalDungeonState),run)}};
-    private static LocalDungeonCombatExecutor Executor(QuestCinematicTests.Fixture f,Catalog c)=>new(f.Store,f.Catalog,
-        new LocalGameplayRulesTests.ProgressionCatalog(),new NoExperience(),new FoundationExecutor(),true,petGrowth:c);
+    private static LocalDungeonCombatExecutor Executor(QuestCinematicTests.Fixture f,Catalog c,ILocalDungeonDropCatalog? drops=null)=>new(f.Store,f.Catalog,
+        new LocalGameplayRulesTests.ProgressionCatalog(),new NoExperience(),new FoundationExecutor(),true,drops,petGrowth:c);
     private static LocalDungeonDeathCommand Death(QuestCinematicTests.Fixture f,ushort actor)
     {
         byte[] body=new byte[74];BinaryPrimitives.WriteUInt32LittleEndian(body,actor);BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),f.Account.Selected!.Id);
         return new(actor,f.Account.Selected.Id,body.ToImmutableArray());
     }
-    private static async Task<LocalDungeonCombatOutcome> Apply(QuestCinematicTests.Fixture f,Catalog c,LocalDungeonState run,ushort actor)
+    private static async Task<LocalDungeonCombatOutcome> Apply(QuestCinematicTests.Fixture f,Catalog c,LocalDungeonState run,ushort actor,
+        ILocalDungeonDropCatalog? drops=null)
     {
-        var effect=await Executor(f,c).ExecuteAsync(Death(f,actor),Context(f,run),default);using var prepared=effect.Prepared;
+        var effect=await Executor(f,c,drops).ExecuteAsync(Death(f,actor),Context(f,run),default);using var prepared=effect.Prepared;
         Check.True(prepared?.Commit() is null);var outcome=(LocalDungeonCombatOutcome)(prepared?.Success??effect).Outcome!;
         if(outcome.Apply){f.Account=outcome.Account;f.Assets=outcome.Assets!;}return outcome;
     }
@@ -103,13 +105,36 @@ internal static class PetGrowthTests
         run=run with {Owner=f.Account.OwnerGuid,Epoch=f.Account.Epoch,Room=run.Definition!.Rooms[1],InitializedRooms=run.InitializedRooms.Add((1,0))};
         await active.SubmitAsync(new ObserveFrameCommand("PetGrowthBoot"));
         var frames=new List<WirePacket>();var route=new RouteContext(active,(raw,_)=>{frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
-        var handler=LocalDungeonCombatModule.Routes([],f.Catalog).Single().Value;
+        var handler=LocalDungeonCombatModule.Routes([],f.Catalog).Single(route=>route.Key.Opcode==39).Value;
         var request=Death(f,LocalDungeonNavigation.ActorBase(run));var packet=PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,39,9,request.CompleteBody.AsSpan()),TransportKind.Game,PacketDirection.ClientToServer);
         await handler.HandleAsync(packet,route,default);
         Check.Bytes(Convert.FromHexString("020002000000"),frames.Single(x=>x.Opcode==102).Body);
         Check.Equal((ushort)38,frames[0].Opcode);Check.Equal(2u,Pet(active.Snapshot.Get<LocalAccountSnapshot>()!).Pet!.Exp);
         facts=f.Facts();frames.Clear();await handler.HandleAsync(packet,route,default);Check.True(frames.All(x=>x.Opcode!=102));Check.Equal(facts,f.Facts());
         await f.Reconnect(Guid.NewGuid());Check.Equal((byte)2,Pet(f.Account).Pet!.Level);Check.Equal(2u,Pet(f.Account).Pet!.Exp);
+    }
+    private static async Task FirstHunt()
+    {
+        var (f,c,run)=await Create();
+        var drops=DungeonDropResourceTests.FirstHuntCatalog(run.Definition!,probabilities:"1 5 0 0 10000 0 0");
+        run=(await Apply(f,c,run,402,drops)).Run;
+        long revision=f.Assets.Revision+1;
+        var cleared=await Apply(f,c,run,403,drops);
+        Check.Equal(LocalDungeonCombatStatus.Accepted,cleared.Result);
+        Check.Equal(new LocalPetGrowthNotification(1,0,1),cleared.PetGrowth);
+        run=cleared.Run;var room=run.Room!;
+        var saved=await f.Store.ReadAssetsAsync(f.Account,default);
+        var death=LocalDungeonCombatRules.ReadCommittedDeath(f.Account,saved,run,room,403);
+        Check.True(death.FirstHunt is {Kind:LocalDungeonHuntKind.Named,History:LocalDungeonHuntHistory.First,Code:2});
+        string index=LocalDungeonFirstHuntRules.IndexKey(LocalDungeonHuntKind.Named,2,run.Definition!.Difficulty);
+        Check.Equal(revision,saved.Receipts[LocalDungeonCombatRules.DeathKey(run,room,403)].Revision);
+        Check.Equal(revision,saved.Receipts[index].Revision);
+        Check.Equal(revision,saved.Receipts[LocalPetGrowthRules.Key(run,room)].Revision);
+        Check.Throws<InvalidDataException>(()=>LocalDungeonCombatRules.ReadCommittedDeath(f.Account,
+            saved with {Receipts=saved.Receipts.Remove(index)},run,room,403));
+        var replay=await Apply(f,c,run,403,drops);
+        Check.Equal(LocalDungeonCombatStatus.Replay,replay.Result);Check.True(replay.PetGrowth is null);
+        Check.Equal(1u,Pet(f.Account).Pet!.Exp);Check.Equal(revision,f.Assets.Revision);
     }
     private static async Task Proof()
     {

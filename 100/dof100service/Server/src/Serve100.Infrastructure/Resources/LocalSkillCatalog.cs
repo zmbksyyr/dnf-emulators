@@ -189,7 +189,9 @@ public sealed class LocalSkillCatalog(PvfResourceProvider resources) : ILocalSki
         {
             if(_initial.TryGetValue(job,out var saved))return saved;
             if(!_prepared.Contains(job))throw new InvalidOperationException("Skill grants must be prepared outside the session owner");
-            int active=0,unbound=102;ushort[] shortcuts=[0,1,2,6,7,8,9,10,11,3,4,5];
+            // DemonicSwordman/comboset0..5 are the six lower-row buttons.
+            // Ordinary skills use the upper row, leaving slots 6 and 13 unused.
+            int active=0,unbound=102;ushort[] shortcuts=job==9?[7,8,9,10,11,12]:[0,1,2,6,7,8,9,10,11,3,4,5];
             var rows=ImmutableArray.CreateBuilder<LocalLearnedSkill>();
             foreach(var grant in Grants(job).OrderBy(p=>p.Key))
             {
@@ -200,7 +202,8 @@ public sealed class LocalSkillCatalog(PvfResourceProvider resources) : ILocalSki
                     string reason=_unsupported.GetValueOrDefault((job,grant.Key))??"Skill is absent from its job list";
                     throw new InvalidDataException($"Initial skill cannot be prepared: job={job}, id={grant.Key}, rank={grant.Value}, character={_characterPaths[job]}, list={_jobs![job]}, path={path}: {reason}");
                 }
-                ushort slot=definition.Active && active<shortcuts.Length ? shortcuts[active++] : checked((ushort)unbound++);
+                ushort slot=job==9&&grant.Key is >=118 and <=123?(ushort)(grant.Key-118):
+                    definition.Active && active<shortcuts.Length ? shortcuts[active++] : checked((ushort)unbound++);
                 rows.Add(new(grant.Key,grant.Value,slot));
             }
             saved=rows.ToImmutable();LocalSkillsRules.Validate(saved);_initial[job]=saved;return saved;

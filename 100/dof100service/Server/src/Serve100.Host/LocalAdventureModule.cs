@@ -47,10 +47,11 @@ public static class LocalAdventureModule
             LocalAdventureGrowthCapsule.Preview(profile.CapsuleExperience));
     }
 
-    // 每个连接最近一次读到的冒险团等级，角色信息包（N2 Mode1）按它给本体加四维。
-    private sealed class LevelBox{public uint Value;public int FullNotified;}
+    // 连接级冒险团信息：Mode1 用等级加四维，Mode0 用团名标识场景右键的好友申请目标。
+    private sealed class LevelBox{public uint Value;public int FullNotified;public string Name="";}
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<GameSession,LevelBox> Levels=[];
     internal static uint Level(GameSession session)=>Levels.TryGetValue(session,out var box)?Volatile.Read(ref box.Value):0;
+    internal static string SceneName(GameSession session)=>Levels.TryGetValue(session,out var box)?Volatile.Read(ref box.Name):"";
 
     /// <summary>进城发角色信息包之前先读出真实等级。</summary>
     internal static async ValueTask PrepareLevelAsync(GameSession session,CancellationToken token)
@@ -90,7 +91,9 @@ public static class LocalAdventureModule
             ||current.Get<LocalChannelState>()?.SelectionGeneration!=snapshot.Get<LocalChannelState>()?.SelectionGeneration)
             return null;
         var (level,experience,capsuleProgress)=ProgressValues(profile);
-        Volatile.Write(ref Levels.GetOrCreateValue(session).Value,level);
+        var box=Levels.GetOrCreateValue(session);
+        Volatile.Write(ref box.Name,LocalAdventureName.Named(profile.Name)?profile.Name:"");
+        Volatile.Write(ref box.Value,level);
         if(notify is not null)await NotifyCapsulesAsync(notify,0,profile.CapsuleExperience,token);
         return Progress(actor.Id,level,experience,profile.CapsuleExperience,capsuleProgress);
     }
@@ -128,14 +131,51 @@ public static class LocalAdventureModule
 
     internal static async ValueTask<(byte[] Profile,byte[] Counters)> Bootstrap(RouteContext context,CancellationToken token)
     {
+        var data=await BootstrapAll(context,token);
+        return(data.Profile,data.Counters);
+    }
+
+    internal static byte[] ChallengeBody(LocalAccountSnapshot account,LocalAdventureProfile profile,
+        System.Collections.Immutable.ImmutableArray<LocalAdventureChallenge> rules)
+    {
+        var progress=profile.Challenges.ToDictionary(row=>row.Id);
+        var recent=new Dictionary<ushort,long>();
+        var writer=new PacketWriter().U8(5);
+        int maxLevel=account.Characters.Count(c=>c.Level==LocalProgressionRules.MaximumLevel);
+        for(byte tab=1;tab<=4;tab++)
+        {
+            var rows=rules.Where(row=>row.Tab==tab).OrderBy(row=>row.Id).ToArray();
+            writer.U8(tab).U16((ushort)rows.Length);
+            foreach(var row in rows)
+            {
+                var saved=progress.GetValueOrDefault(row.Id);
+                // 1002 为账号满级角色数量。未入账的完成、领取都不能凭显示进度生成。
+                int count=saved?.Progress??0;
+                if(row.Category==1002)count=Math.Max(count,maxLevel);
+                bool done=saved?.Completed==true;
+                if(done)recent[row.Category]=Math.Max(recent.GetValueOrDefault(row.Category),saved!.Order);
+                writer.U16(row.Id).I32(count).U8(done?(byte)1:(byte)0);
+            }
+        }
+        writer.U16((ushort)recent.Count);
+        foreach(var item in recent.OrderBy(r=>r.Value).ThenBy(r=>r.Key))writer.U16(item.Key);
+        ushort feature=profile.FeaturedChallenge;
+        bool valid=recent.ContainsKey(feature)&&rules.Where(r=>r.Category==feature).All(r=>progress.GetValueOrDefault(r.Id)?.Completed==true);
+        return writer.I32(valid?feature:0).Bytes();
+    }
+
+    internal static async ValueTask<(byte[] Profile,byte[] Counters,byte[]? Challenges)> BootstrapAll(RouteContext context,CancellationToken token)
+    {
         var session=context.Session;
         var account=session.Snapshot.Get<LocalAccountSnapshot>();
-        if(account?.Selected is null)return ([],LocalMercenaryPackets.Counters(0,0,false));
+        if(account?.Selected is null)return ([],LocalMercenaryPackets.Counters(0,0,false),null);
         var effect=await session.SubmitAsync(new LocalAdventureCommand(ProfileOpcode),token);
         var profile=effect.Outcome is LocalAdventureOutcome {Accepted:true,Profile:{} saved}?saved:LocalAdventureProfile.Default(account);
         await NotifyCapsulesAsync(context,0,profile.CapsuleExperience,token);
         var state=profile.Mercenary;
-        return (Profile(View(account,profile,context.Proficiency)),LocalMercenaryPackets.Counters(state.Capsules,state.GoldRecruits,state.FreeRecruit));
+        var challenges=effect.Outcome is LocalAdventureOutcome {Accepted:true,Challenges.Length:>0} loaded
+            ?ChallengeBody(account,profile,loaded.Challenges):null;
+        return (Profile(View(account,profile,context.Proficiency)),LocalMercenaryPackets.Counters(state.Capsules,state.GoldRecruits,state.FreeRecruit),challenges);
     }
 
     /// <summary>C433：账号里全部满级角色都是待命候选，每人一行；六个区域的属性按游戏日轮换。</summary>
@@ -257,11 +297,19 @@ public static class LocalAdventureModule
                 case 1794:
                     await Notice(13,LocalAssetsModule.BagPacket(outcome.Assets!));
                     await SquadState(1880,1882);
-                    await Notice(1881,LocalMercenaryPackets.Regions(Daily(DateTimeOffset.UtcNow)));
+                    await Notice(1881,LocalMercenaryPackets.Regions(Daily(DateTimeOffset.UtcNow),profile.Mercenary.Normal.Floors));
                     await Notice(ProfileOpcode,Profile(View(outcome.Account,profile,context.Proficiency)));
-                    // S1794：01、u16 0、u32 用时秒数、u32 0、u32 冒险硬币余额。
+                    // 保留实抓主动停止的 15 字节布局。胜利回写新纪录、商人出现、用时、过关硬币与余额。
+                    var settlement=outcome.Result!.Settlement;
+                    if(settlement?.ShopOpened==true&&profile.Mercenary.Gabriel is {} shop)
+                        await Notice(1884,LocalMercenaryPackets.Gabriel(shop.DailyOpens,shop.Item,shop.Purchased,shop.Price));
                     var end=new byte[15];
                     end[0]=1;
+                    if(settlement is not null)
+                    {
+                        end[1]=(byte)(settlement.NewRecord?1:0);end[2]=(byte)(settlement.ShopOpened?1:0);
+                        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(end.AsSpan(7),settlement.Coins);
+                    }
                     System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(end.AsSpan(3),outcome.Result!.AddedTokens);
                     System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(end.AsSpan(11),profile.Mercenary.Tokens);
                     await Ack(end);
@@ -278,9 +326,11 @@ public static class LocalAdventureModule
                         if(op!=1801)
                         {
                             await Notice(TraitsStateOpcode,LocalMercenaryPackets.TraitState(profile.RemainingTraitPoints,profile.Arad.Traits));
-                            await Notice(1881,LocalMercenaryPackets.Regions(Daily(DateTimeOffset.UtcNow)));
+                            await Notice(1881,LocalMercenaryPackets.Regions(Daily(DateTimeOffset.UtcNow),profile.Mercenary.Normal.Floors));
                         }
                     }
+                    if(rules?.Squad is not null&&profile.Mercenary.Gabriel is {} stall&&(op is 1803 or 1804||op==1800&&stall.Open))
+                        await Notice(1884,LocalMercenaryPackets.Gabriel(stall.DailyOpens,stall.Open?stall.Item:0,stall.Purchased,stall.Price));
                     if(op is 1805 or 1406 or 1803 || op is 1802 or 1836 && result.AddedTokens>0)
                         await Notice(ProfileOpcode,Profile(View(outcome.Account,profile,context.Proficiency)));
                     await Ack(op==1801?LocalMercenaryPackets.Recruited(result.Draws.Select(d=>

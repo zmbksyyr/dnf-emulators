@@ -12,25 +12,18 @@ public static class LocalClassTicketRules
     {
         var character=account.Selected??throw new LocalEntryLeaseException();
         var profile=character.Gameplay;byte packed=profile.Progression.GrowType;
-        var source=LocalItemRules.All(assets).SingleOrDefault(i=>i.Location==0&&i.Slot==request.Slot)
-            ??throw new InvalidDataException("Class ticket source slot is empty");
         var template=definition.Template;
-        bool lifetime=template.ResourceExpiration is not null||template.RelativeLifetimeSeconds!=0||template.DailyDeletion||template.WeeklyDeletionDay is not null;
         if(request.Mode>1||request.Grow is <1 or >5||character.Job is >15 or 9 or 10
             ||!profile.Initialized||profile.Progression.Hp==0||packed>0x35||(packed&15) is <1 or >5
-            ||!skills.SupportsBranch(character.Job,request.Grow)||!LocalItemRules.ValidTemplate(template)
-            ||template.Kind!=LocalItemKind.Stackable||template.FirstBagSlot!=65||template.LastBagSlot!=120
-            ||!LocalItemRules.SameBoxSourceTemplate(source.Template,template)||!LocalItemQuickSlots.OpenInventory(source,assets)
-            ||source.InstanceId==Guid.Empty||source.Count==0||!LocalItemRules.OrdinaryNew(source)||!source.Detail.IsEmpty||source.Attributes.Locked
-            ||now<=0||source.Attributes.ExpiresAt is {} expiry&&expiry<=now||template.ResourceExpiration is {} resourceExpiry&&resourceExpiry<=now
-            ||lifetime&&source.Attributes.ExpiresAt is null||character.Level<template.MinimumLevel||character.Level>definition.MaximumLevel
-            ||(template.UsableJobs&(1<<character.Job))==0)
-            throw new InvalidDataException("Class ticket source, branch, level, job or lifetime is not qualified");
+            ||!skills.SupportsBranch(character.Job,request.Grow)||now<=0)
+            throw LocalUseItemRules.Refuse("当前角色不能转为所选职业。");
+        LocalUseItemRules.RequireCharacter(character,template.MinimumLevel,definition.MaximumLevel,template.UsableJobs);
+        var source=LocalUseItemRules.Source(assets,request.Slot,template.TemplateId,checked(now*1000));
         foreach(ushort id in profile.Quests.Active.Keys)
         {
             var quest=quests.Get(id)??throw new InvalidDataException("Active quest resource is unavailable for class replacement");
             if(quest.AdvancementChain!=0||quest.AwakeningAward is not null)
-                throw new InvalidDataException("Cannot replace a class while an awakening quest is active");
+                throw LocalUseItemRules.Refuse("请先完成或放弃正在进行的转职、觉醒任务。");
         }
         if((packed&15)==request.Grow)return new(character,assets);
         byte target=(byte)((packed&0xf0)|request.Grow);

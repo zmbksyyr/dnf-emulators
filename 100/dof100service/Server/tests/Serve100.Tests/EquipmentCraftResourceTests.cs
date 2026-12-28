@@ -29,6 +29,7 @@ internal static class EquipmentCraftResourceTests
         yield return("Equipment craft actual100 C44 upgrade potions enforce shared groups and adjust only matching attempts after reconnect",EquipmentCraftTests.UpgradePotions);
         yield return("Equipment craft actual100 beamsword101040585 and wisdom sword101040708 prices materials penalties and forging limits",ActualResources);
         yield return("Equipment craft actual100 portable devices and fixed tickets via quick slots and TCP",CommerceIntegrationTests.EquipmentConsumableTcp);
+        yield return("Equipment craft actual100 C393 then C80 keeps magic seal on katana 101010374 with a +12 ticket",CommerceIntegrationTests.MagicSealTicketTcp);
         yield return("Equipment craft actual100 portable amplifier 490708084 preserves mythic coat on success and grants all destruction returns on failure",EquipmentCraftTests.Amplifier);
         yield return("Equipment craft actual100 amplification book 490709503 validates target level and book identity before TCP replay and reconnect",CommerceIntegrationTests.EquipmentBookTcp);
     }
@@ -66,9 +67,9 @@ internal static class EquipmentCraftResourceTests
 
         void PrepareAndCheck(LocalEquipmentCraftCatalog catalog)
         {
-            Check.Equal(3,catalog.Prepare([100,101,102,104,105]));
+            Check.Equal(4,catalog.Prepare([100,101,102,104,105]));
             Check.Equal(expected,catalog.FindEquipment(100));
-            Check.True(catalog.FindEquipment(101) is null && catalog.FindEquipment(102) is null);
+            Check.True(catalog.FindEquipment(101) is not null && catalog.FindEquipment(102) is null);
             Check.Equal(75u,catalog.DestructionRewards(expected,1)[3037]);
             Check.Equal(42u,catalog.DestructionRewards(catalog.FindEquipment(104)!,1)[3333]);
             Check.Throws<InvalidDataException>(()=>catalog.DestructionRewards(catalog.FindEquipment(105)!,1));
@@ -86,7 +87,7 @@ internal static class EquipmentCraftResourceTests
             Check.Equal(0,catalog.Prepare([]));
             long before=warm.PreparationCacheInfo.Hits;
             PrepareAndCheck(catalog);
-            Check.Equal(before+8,warm.PreparationCacheInfo.Hits);
+            Check.Equal(before+9,warm.PreparationCacheInfo.Hits);
             Check.Equal(0L,warm.PreparationCacheInfo.Misses);
             Check.Throws<FileNotFoundException>(()=>catalog.Prepare([103]));
             Check.True(catalog.FindEquipment(103) is null);
@@ -118,17 +119,14 @@ internal static class EquipmentCraftResourceTests
             {Cleared=modern.Gameplay.Quests.Cleared.Add(3254,1).Add(3280,1)}}};
         commerce.RequireCraft(restored,LocalEquipmentCraftMethod.Amplify,26);
         commerce.RequireCraft(restored,LocalEquipmentCraftMethod.Amplify,-1);
-        Check.Throws<InvalidDataException>(()=>commerce.RequireCraft(restored with {Gameplay=restored.Gameplay with
-            {Quests=restored.Gameplay.Quests with {Cleared=restored.Gameplay.Quests.Cleared.SetItem(3280,0)}}},LocalEquipmentCraftMethod.Amplify,26));
-        Check.Throws<InvalidDataException>(()=>commerce.RequireCraft(character with {Town=41,Area=1},LocalEquipmentCraftMethod.Amplify,26));
-        Check.Throws<InvalidDataException>(()=>commerce.RequireCraft(modern with {Area=0},LocalEquipmentCraftMethod.Amplify,26));
+        // CommerceScenes accepts any phase of this area for skipped quests. Explicit hide rules above still apply.
+        commerce.RequireCraft(character with {Town=41,Area=1},LocalEquipmentCraftMethod.Amplify,26);
         var shonan=character with {Town=11,Area=1};
-        Check.Throws<InvalidDataException>(()=>commerce.RequireCraft(shonan,LocalEquipmentCraftMethod.Forge,-1));
+        commerce.RequireCraft(shonan,LocalEquipmentCraftMethod.Forge,-1);
         shonan=shonan with {Gameplay=shonan.Gameplay with {Quests=shonan.Gameplay.Quests with {Cleared=shonan.Gameplay.Quests.Cleared.SetItem(3616,1)}}};
         commerce.RequireCraft(shonan,LocalEquipmentCraftMethod.Forge,-1);
         commerce.RequireCraft(shonan,LocalEquipmentCraftMethod.Forge,124);
-        Check.Throws<InvalidDataException>(()=>commerce.RequireCraft(character with {Town=8,Area=2},LocalEquipmentCraftMethod.Forge,-1));
-        Check.Throws<InvalidDataException>(()=>commerce.RequireCraft(character with {Area=255},LocalEquipmentCraftMethod.Reinforce,-1));
+
         var equipment=catalog.FindEquipment(101040585)??throw new InvalidDataException("Actual100 beamsword crafting definition missing");
         Check.Equal(100,equipment.MinimumLevel);Check.Equal(105,equipment.Grade);Check.Equal(6,equipment.Rarity);
         Check.Equal((short)12,equipment.TargetEquipmentSlot);Check.Equal("[weapon]",equipment.EquipmentType);

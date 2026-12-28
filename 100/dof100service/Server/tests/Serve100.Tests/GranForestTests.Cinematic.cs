@@ -90,6 +90,11 @@ internal static partial class GranForestTests
 
     private static async Task CinematicLoop()
     {
+        await CinematicLoop(direct:false);
+        await CinematicLoop(direct:true);
+    }
+    private static async Task CinematicLoop(bool direct)
+    {
         var layer=new LocalDungeonRoom(0,1,53501,[],0)
             {Companions=[new(55423,29,5,0),new(2010,29,5,1)],PassiveObjectCodes=[402]};
         var start=new LocalDungeonRoom(0,1,58548,[]){CinematicLayer=layer};
@@ -107,11 +112,24 @@ internal static partial class GranForestTests
         var entering=f.Owner.Snapshot.Get<LocalDungeonState>()!;
         Check.True(entering.InCinematicLayer&&entering.InitializedLayers.IsEmpty);
         await Move(0,1,true,25,false); // Repeat cannot advance the layer twice.
+        await Move(1,1,false,26,false); // No exit until the layer is loaded.
         await Loaded(26);
         var cinematic=f.Owner.Snapshot.Get<LocalDungeonState>()!;
         Check.Equal(1,cinematic.InitializedLayers.Count);Check.True(cinematic.ClearedRooms.IsEmpty);
         await Move(0,1,true,25,false); // Same sequence after load is still a repeat.
-        await Move(1,1,false,27,false); // No ordinary exit from the cinematic.
+        await Move(2,1,false,27,false); // No such edge or target.
+        Check.Equal(cinematic,f.Owner.Snapshot.Get<LocalDungeonState>()!);
+        if(direct)
+        {
+            await Move(1,1,false,28,true,0,true);await Loaded(29);
+            var moved=f.Owner.Snapshot.Get<LocalDungeonState>()!;
+            Check.True(!moved.InCinematicLayer);Check.Equal(next.MapId,moved.Room!.MapId);
+            Check.Equal(before.RunId,moved.RunId);Check.Equal(before.ActorFirst,moved.ActorFirst);
+            Check.Equal(2,moved.Visited.Count);Check.Equal(2,moved.InitializedRooms.Count);
+            Check.True(moved.InitializedLayers.SetEquals(cinematic.InitializedLayers));
+            Check.True(moved.DeadActors.IsEmpty&&moved.ClearedRooms.IsEmpty&&moved.GroundDrops.IsEmpty);
+            return;
+        }
         await Move(0,1,true,28,true,2,false);await Loaded(29);
         var restored=f.Owner.Snapshot.Get<LocalDungeonState>()!;
         Check.True(!restored.InCinematicLayer);Check.Equal(before.RunId,restored.RunId);

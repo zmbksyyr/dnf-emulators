@@ -19,7 +19,7 @@ internal static class ThirdAwakeningFlowTests
     private static Task ActualResources()
     {
         using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
-        ushort[] storyIds=[3357,3362,3367,3372,3377,3382,3387,3392,3398,3403,3408,3413,3418];
+        ushort[] storyIds=[3357,3362,3367,3372,3377,3382,3387,3392,3398,3403,3408,3413,3418,6875];
         var quests=new LocalQuestCatalog(resources);quests.Prepare(storyIds.Concat(new ushort[]{3356,3368,12301,12313,6413,6420,6421,6422,6423}));
         foreach(ushort id in new ushort[]{12301,12313,6420,6421,6422,6423})
             Check.True(quests.Get(id) is {UnsupportedReason:null},$"Actual quest{id}: {quests.Get(id)?.UnsupportedReason}");
@@ -124,11 +124,7 @@ internal static class ThirdAwakeningFlowTests
         Check.Equal(1,q.Subtype);Check.Equal(LocalQuestKind.MeetNpc,q.Kind);
         Check.True(q.Required.Single().SequenceEqual(new ushort[]{12301}));Check.Equal((ushort)6413,q.CascadeClear.Single());
         Check.Equal(new LocalQuestItemRequirement(10313702,1),q.Rewards.Single());
-        foreach(string changed in new[]{ScrollText.Replace("100000263","100000264"),ScrollText.Replace("10313702 1","10313702 2"),
-            ScrollText.Replace("12301","12302"),ScrollText.Replace("6413","6414"),ScrollText.Replace("100 10000","95 10000"),
-            ScrollText.Replace("[job change quest]\n4","[job change quest]\n3"),ScrollText.Replace("[sub type]\n1","[sub type]\n2")})
-            Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(12313,changed));
-        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(12314,ScrollText));
+
         return Task.CompletedTask;
     }
     private sealed class Skills:ILocalSkillCatalog

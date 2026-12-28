@@ -65,16 +65,14 @@ internal static partial class QuestNpcRangeResourceTests
         Check.Equal((byte)17, q.MinimumLevel); Check.Equal((byte)255, q.MaximumLevel);
         Check.True(q.Required.Single().SequenceEqual(new ushort[] { 3161 })); Check.True(q.Rewards.IsEmpty);
         Check.True(q.NpcRangeTarget is null, "Text parsing alone cannot establish a scene object");
-        Check.Throws<InvalidDataException>(() => LocalQuestCatalog.Parse(3163, QuestText));
+        Check.True(LocalQuestCatalog.Parse(3163,QuestText).NpcRangeTarget is null);
         foreach (string invalid in new[]
         {
             QuestText.Replace("epic", "normal", StringComparison.Ordinal),
-            QuestText.Replace("13 350 250", "13 350 249", StringComparison.Ordinal),
-            QuestText.Replace("13 350 250", "444 350 250", StringComparison.Ordinal),
+            QuestText.Replace("13 350 250", "13 350 0", StringComparison.Ordinal),
+            QuestText.Replace("13 350 250", "0 350 250", StringComparison.Ordinal),
             QuestText.Replace("13 350 250", "13 350 250 0", StringComparison.Ordinal),
             QuestText.Replace("[sub type]\n0", "[sub type]\n1", StringComparison.Ordinal),
-            QuestText.Replace("3161", "3160", StringComparison.Ordinal),
-            QuestText.Replace("3161", "3161 3160", StringComparison.Ordinal),
             QuestText.Replace("[reward int data]\n0 0", "[reward int data]\n0 1", StringComparison.Ordinal),
             QuestText + "\n[account quest]\n", QuestText + "\n[expertjob level]\n1 2\n"
         }) Check.Throws<InvalidDataException>(() => LocalQuestCatalog.Parse(3162, invalid));
@@ -89,7 +87,7 @@ internal static partial class QuestNpcRangeResourceTests
     {
         string? requested = null;
         LocalQuestNpcRangeTarget Freeze(string town = Area, string map = Placement, string townHash = "town-original", string mapHash = "map-original") =>
-            TownNpcPlacements.FreezeQuest3162Target(town, townHash, path => { requested = path; return (map, mapHash); });
+            TownNpcPlacements.FreezeTarget(town, townHash, path => { requested = path; return (map, mapHash); },13,40,3);
         var target = Freeze();
         Check.Equal("map/synthetic/npc_range.map", requested);
         Check.Equal(13U, target.NpcId); Check.Equal((ushort)40, target.Town); Check.Equal((ushort)3, target.Area);
@@ -102,8 +100,8 @@ internal static partial class QuestNpcRangeResourceTests
             Area.Replace("[/area]", "", StringComparison.Ordinal), Area.Replace("synthetic/npc_range.map", "../outside.map", StringComparison.Ordinal) })
             Check.Throws<InvalidDataException>(() => Freeze(town: invalid));
         foreach (string invalid in InvalidMaps()) Check.Throws<InvalidDataException>(() => Freeze(map: invalid));
-        Check.Throws<FileNotFoundException>(() => TownNpcPlacements.FreezeQuest3162Target(Area, "town",
-            _ => throw new FileNotFoundException("Synthetic missing base map")));
+        Check.Throws<FileNotFoundException>(() => TownNpcPlacements.FreezeTarget(Area, "town",
+            _ => throw new FileNotFoundException("Synthetic missing base map"),13,40,3));
         return Task.CompletedTask;
     }
 
@@ -124,32 +122,20 @@ internal static partial class QuestNpcRangeResourceTests
     {
         const string hidden = "[hidden npc]\n2 5 308 308 100000027\n[/hidden npc]\n[npc visibility quest sequence]\n6356 5962 1 12372 12361 1\n[/npc visibility quest sequence]\n";
         const string npc = "[field animation]\n`synthetic/npc.ani`\n";
-        TownNpcPlacements.ValidateQuest3162Visibility(hidden, npc, TownNpcPlacements.Quest3162NpcHash);
+        TownNpcPlacements.ValidateVisibility(hidden,npc,13);
         foreach (string invalid in new[] { hidden.Replace("2 5", "2 5 13", StringComparison.Ordinal),
             hidden.Replace("2 5", "-1 5", StringComparison.Ordinal), hidden.Replace("6356 5962 1", "6356 5962", StringComparison.Ordinal),
-            hidden.Replace("6356 5962 1", "6356 13 1", StringComparison.Ordinal),
+            hidden.Replace("6356 5962 1", "6356 13 0", StringComparison.Ordinal),
             hidden.Replace("[/hidden npc]", "", StringComparison.Ordinal), hidden + "[unknown visibility]\n13\n",
             hidden.Replace("2 5", "`conditional` 5", StringComparison.Ordinal) })
             Check.Throws<InvalidDataException>(() => ValidateVisibility(invalid, npc));
-        Check.Throws<InvalidDataException>(() => TownNpcPlacements.ValidateQuest3162Visibility(hidden, npc, new string('B', 64)));
-        // Resources:StrictContentPins=false (the local deployment) accepts a different
-        // PVF build's NPC file; the structural visibility checks still reject.
-        bool strict = ResourcePins.Strict;
-        try
-        {
-            ResourcePins.Strict = false;
-            TownNpcPlacements.ValidateQuest3162Visibility(hidden, npc, new string('B', 64));
-            Check.Throws<InvalidDataException>(() => TownNpcPlacements.ValidateQuest3162Visibility(hidden, npc + "[upgrade]\n14\n[/upgrade]\n", new string('B', 64)));
-            Check.Throws<InvalidDataException>(() => TownNpcPlacements.ValidateQuest3162Visibility(hidden.Replace("2 5", "2 5 13", StringComparison.Ordinal), npc, new string('B', 64)));
-        }
-        finally { ResourcePins.Strict = strict; }
         Check.Throws<InvalidDataException>(() => ValidateVisibility(hidden, npc + "[upgrade]\n14\n[/upgrade]\n"));
         Check.Throws<InvalidDataException>(() => ValidateVisibility(hidden, ""));
         return Task.CompletedTask;
     }
 
     private static void ValidateVisibility(string hidden, string npc) =>
-        TownNpcPlacements.ValidateQuest3162Visibility(hidden, npc, TownNpcPlacements.Quest3162NpcHash);
+        TownNpcPlacements.ValidateVisibility(hidden,npc,13);
 
     private sealed class Fixture
     {

@@ -118,24 +118,27 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
     private async Task<Reply> PickupAsync(GameSession session,RouteContext context,CancellationToken token)
     {
         if(Playing(session) is not {} run)return Warn("请在副本房间加载完成且角色存活时使用。");
-        var room=run.Room??run.Definition!.Start;
+        var room=run.Scene!;
         var drops=run.GroundDrops.Values.Where(d=>d.RoomX==room.X&&d.RoomY==room.Y).OrderBy(d=>d.ObjectKey).ToArray();
         if(drops.Length==0)return Warn("当前房间没有可拾取的掉落。");
         var pickup=handler(43)??throw new InvalidOperationException("Pickup route is not registered");
         long items=0,gold=0;int left=0;
         foreach(var drop in drops)
         {
-            if(session.Snapshot.Get<LocalDungeonState>() is not {} now||now.RunId!=run.RunId
-                ||(now.Room??now.Definition?.Start) is not {} here||here.X!=room.X||here.Y!=room.Y)break;
+            if(Playing(session) is not {} now||now.RunId!=run.RunId||now.Scene!=room)
+                return Warn($"房间已切换或角色已倒地，已拾取物品 {items} 个，金币 {gold}。");
             if(!now.GroundDrops.ContainsKey(drop.ObjectKey))continue; // 角色自己刚捡走
             var body=new PacketWriter(20).U32(drop.ObjectKey).Raw(new byte[16]).Bytes();
-            await pickup.HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,43,0,false,body,body),context,token);
-            if(session.Snapshot.Get<LocalDungeonState>()?.GroundDrops.ContainsKey(drop.ObjectKey)!=false){left++;continue;}
+            var result=await pickup.HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,43,0,false,body,body),context,token);
+            // 角色手动拾取与内辅可能同时到达，按 C43 实际回执计数，不把重放和换房移除算作成功。
+            if(result.Outcome=="LocalDungeonPickupReplay")continue;
+            if(result.Outcome!="LocalDungeonPickupAccepted"){left++;continue;}
             if(drop.Reward.IsGold)gold+=drop.Reward.Gold;else items+=drop.Reward.ItemCount;
         }
         log.LogInformation("ShortcutPickup {Run} {Items} {Gold} {Left}",run.RunId,items,gold,left);
         string text=$"拾取物品 {items} 个，金币 {gold}。";
-        return left==0?new(true,text):Warn(text+$"还有 {left} 份没捡起来，请检查背包空间。");
+        if(left!=0)return Warn(text+$"还有 {left} 份没捡起来，请检查背包空间。");
+        return items+gold>0?new(true,text):Warn("当前房间的掉落已被拾取。");
     }
 
     private async Task<Reply> GearAsync(GameSession session,RouteContext context,int mask,bool disjoint,CancellationToken token)
@@ -144,8 +147,8 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
         if(mask==0)return Warn($"还没有选择要{verb}的品质，请先在内辅里设置。");
         var snapshot=session.Snapshot;
         if(snapshot.Get<LocalAccountSnapshot>() is not {} account||snapshot.Get<LocalAssetsSnapshot>() is not {} assets||!assets.Current(account)
-            ||!LocalAssetsRules.CanMove(account,snapshot.Get<LocalDungeonState>(),snapshot.Get<LocalTownRecovery>()))
-            return Warn($"请回到城镇，等背包加载完成再{verb}。");
+            ||!LocalDungeonCommerceRules.CanManageBag(account,snapshot.Get<LocalDungeonState>(),snapshot.Get<LocalTownRecovery>()))
+            return Warn($"请等城镇或副本房间加载完成，角色存活时再{verb}。");
         ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,0,body),token);
         int unsupported=0,locked=0;
         var picked=LocalItemRules.All(assets)

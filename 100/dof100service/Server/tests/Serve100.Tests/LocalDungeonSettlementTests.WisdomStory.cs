@@ -94,6 +94,8 @@ internal static partial class LocalDungeonSettlementTests
         Check.Equal(LocalDungeonCombatStatus.Rejected,((LocalDungeonCombatOutcome)(await Combat(f,report)).Outcome!).Result);
         await Navigate(new LocalDungeonLoadedCommand());
         Check.Equal(LocalDungeonStatus.Rejected,(await Navigate(new LocalDungeonMoveCommand(2,0){Layer=true,Sequence=21})).Result);
+        Check.Equal(LocalDungeonStatus.Rejected,(await Navigate(new LocalDungeonMoveCommand(1,0){Sequence=22})).Result);
+        Check.True(f.Run.InCinematicLayer&&!f.Run.DeadActors.Contains(terminal));
         Sql(f.Path,"CREATE TRIGGER wisdom_story_abort BEFORE UPDATE ON local_entry_characters BEGIN SELECT RAISE(ABORT,'story rollback'); END");
         var failed=f.Apply(await Combat(f,report));Check.Equal(LocalDungeonCombatStatus.Rejected,((LocalDungeonCombatOutcome)failed.Outcome!).Result);
         Check.True(!f.Run.DeadActors.Contains(terminal));Check.Equal(1U,f.Account.Selected.Gameplay.Quests.Active[12176].Remaining[0]);

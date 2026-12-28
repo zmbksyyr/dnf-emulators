@@ -7,19 +7,21 @@ namespace Serve100.Host;
 
 public static class LocalBattlePassModule
 {
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,Func<LocalBattlePassDefinition?> definition)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,Func<LocalBattlePassDefinition?> definition,
+        Func<LocalAccountSnapshot,long,int>? guildContribution=null)
     {
         // 原生 1767/1768/1772 请求体按加密块补齐，末尾字段常为 0；由各解析器判定应用层长度。
         BodyProbes.Register(1767,new ParseBodyProbe(body=>LocalBattlePassPackets.ReadMission(body)));
         BodyProbes.Register(1768,new ParseBodyProbe(body=>LocalBattlePassPackets.ReadClaim(body)));
         BodyProbes.Register(1772,new ParseBodyProbe(body=>LocalBattlePassPackets.ReadSocial(body)));
         var sent=new ConditionalWeakTable<GameSession,Projection>();
+        Handler Wrap(IFrameHandler? handler)=>new(handler,definition,sent,guildContribution);
         foreach(var route in inner)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1}
-                ?new(route.Key,new Handler(route.Value,definition,sent)):route;
-        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1767),new Handler(null,definition,sent));
-        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1768),new Handler(null,definition,sent));
-        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1772),new Handler(null,definition,sent));
+                ?new(route.Key,Wrap(route.Value)):route;
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1767),Wrap(null));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1768),Wrap(null));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1772),Wrap(null));
     }
     private sealed class Projection {public Stamp? Last;}
     private sealed record Stamp(Guid Owner,long Epoch,int Character,LocalBattlePassState State);
@@ -31,6 +33,16 @@ public static class LocalBattlePassModule
         var pass=account.Premium.BattlePass;
         if(pass.Season.Length==0||pass.Season!=catalog.ResourceHash)return push.Body;
         return ProgressBody(push.Opcode,pass,catalog)??push.Body;
+    }
+    private static byte[] Social(LocalBattlePassSocial? state)=>state is null?LocalBattlePassPackets.EmptySocial():
+        LocalBattlePassPackets.Social(state.Gave,state.Received,state.Claimed);
+    internal static async ValueTask<byte[]> SocialBootstrap(GameSession session,LocalBattlePassDefinition? definition,CancellationToken token)
+    {
+        if(definition?.Schedule.Active(DateTimeOffset.UtcNow)!=true||session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is null)
+            return LocalBattlePassPackets.EmptySocial();
+        var read=await session.SubmitAsync(new LocalBattlePassSocialReadCommand(Bootstrap:true),token);
+        if(read.Outcome is LocalBattlePassOutcome {Status:"LeaseLost"})throw new ProtocolException("Battle Pass account owner is retired");
+        return Social((read.Outcome as LocalBattlePassOutcome)?.Social);
     }
     private static byte[]? ProgressBody(ushort opcode,LocalBattlePassState pass,LocalBattlePassDefinition catalog)
     {
@@ -46,16 +58,18 @@ public static class LocalBattlePassModule
         return LocalBattlePassPackets.Missions(Rows(missions.Daily),Rows(missions.Weekly),Rows(missions.Season),
             missions.WeeklyClaims>=catalog.WeeklyMissionRewardLimit);
     }
-    private sealed class Handler(IFrameHandler? inner,Func<LocalBattlePassDefinition?> definition,ConditionalWeakTable<GameSession,Projection> sent):IFrameHandler
+    private sealed class Handler(IFrameHandler? inner,Func<LocalBattlePassDefinition?> definition,ConditionalWeakTable<GameSession,Projection> sent,
+        Func<LocalAccountSnapshot,long,int>? guildContribution):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             async Task Send(byte cls,ushort opcode,byte[] body)=>await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,cls,opcode,packet.Sequence,body),token);
-            async Task SendNativeSocial(LocalAccountSnapshot current)
+            ValueTask<byte[]> CurrentSocial()=>SocialBootstrap(context.Session,definition(),token);
+            async Task SendNativeSocial(LocalAccountSnapshot current,byte[] social)
             {
                 var season=definition();
                 foreach(var push in NativeFinishedTemplates.AfterBootstrap.Where(p=>p.Opcode is 1850 or 1851 or 1852 or 1863))
-                    await Send(0,push.Opcode,NativeBody(push,current,season));
+                    await Send(0,push.Opcode,push.Opcode==1863?social:NativeBody(push,current,season));
             }
             async Task<bool> RefreshMissions(bool countLogin=false)
             {
@@ -66,7 +80,8 @@ public static class LocalBattlePassModule
                     ||account.Phase is not (LocalEntryPhase.Selected or LocalEntryPhase.TownLoading or LocalEntryPhase.TownReady))return false;
                 var missions=account.Premium.BattlePass.MissionState;
                 if(!countLogin&&missions.DailyPeriod==LocalBattlePassMissionRules.DailyPeriod(now)
-                    &&missions.WeeklyPeriod==LocalBattlePassMissionRules.WeeklyPeriod(now))return true;
+                    &&missions.WeeklyPeriod==LocalBattlePassMissionRules.WeeklyPeriod(now)
+                    &&!LocalBattlePassMissionRules.GuildPending(account,catalog,guildContribution))return true;
                 var effect=await context.Session.SubmitAsync(new LocalBattlePassMissionRefreshCommand(countLogin),token);
                 var outcome=effect.Outcome as LocalBattlePassOutcome??throw new ProtocolException("Battle Pass refresh owner omitted outcome");
                 if(outcome.Status=="LeaseLost")throw new ProtocolException("Battle Pass account owner is retired");
@@ -79,10 +94,8 @@ public static class LocalBattlePassModule
             RouteResult result;
             if(packet.Opcode==1772)
             {
-                // This server has one local account and no adventure-friend owner.
-                // Report its actual empty social state; never fabricate friends or award their boosts.
-                byte mode;
-                try{mode=LocalBattlePassPackets.ReadSocial(packet.Body).Mode;}
+                byte mode,tier;
+                try{(mode,tier)=LocalBattlePassPackets.ReadSocial(packet.Body);}
                 catch(ProtocolException ex)
                 {
                     var socialAccount=context.Session.Snapshot.Get<LocalAccountSnapshot>();
@@ -92,7 +105,7 @@ public static class LocalBattlePassModule
                     await context.RecordResultAsync("LocalBattlePassSocialRejected",ex.Message);
                     return new("LocalBattlePassSocialRejected",ex.Message);
                 }
-                // 原生进城时的 1/1772(mode 2) 不看赛季，一律回 01 并推空社交状态，客户端收到后才发 1/1873。
+                // 原生进城时的 1/1772(mode 2) 不看赛季，一律回 01 并推社交状态，客户端收到后才发 1/1873。
                 // 本地赛季未开放时若拒绝，客户端会卡在进城加载上。这里不写任何存档，只回读状态。
                 if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&mode==2)
                 {
@@ -100,25 +113,29 @@ public static class LocalBattlePassModule
                     if(nativeAccount is null||!LocalEntryRules.Owns(nativeAccount,context.Session.Id))
                         throw new ProtocolException("Battle Pass account owner is retired");
                     await Send(1,1772,LocalBattlePassPackets.Acknowledged());
-                    await SendNativeSocial(nativeAccount);
+                    await SendNativeSocial(nativeAccount,await CurrentSocial());
                     await context.RecordResultAsync("LocalBattlePassNativeSocialAck","native town-loading social read; no save");
                     return new("LocalBattlePassNativeSocialAck",null);
                 }
-                var effect=await context.Session.SubmitAsync(new LocalBattlePassSocialReadCommand(),token);
+                var effect=await context.Session.SubmitAsync(new LocalBattlePassSocialReadCommand(mode,tier),token);
                 var outcome=effect.Outcome as LocalBattlePassOutcome??throw new ProtocolException("Battle Pass social owner omitted outcome");
                 if(outcome.Status=="LeaseLost")throw new ProtocolException("Battle Pass account owner is retired");
                 bool nativeOrder=Serve100.Protocol.Native.NativeGameCodec.Enabled;
-                if(outcome.Status=="SocialRead"&&!nativeOrder)await Send(0,1863,LocalBattlePassPackets.EmptySocial());
-                bool accepted=outcome.Status=="SocialRead"&&mode==2;
+                bool projected=outcome.Status is "SocialRead" or "SocialApplied";
+                if(projected&&!nativeOrder)await Send(0,1863,Social(outcome.Social));
+                bool accepted=outcome.Status=="SocialApplied"||outcome.Status=="SocialRead"&&mode==2;
                 await Send(1,1772,accepted?LocalBattlePassPackets.Acknowledged():LocalBattlePassPackets.Rejected());
                 // 1/1772=01 之后推 0/1850、0/1851、0/1852、0/1863，客户端随后才发 1/1873（进城加载完成的前置）。
-                if(outcome.Status=="SocialRead"&&nativeOrder)
+                if(projected&&nativeOrder)await SendNativeSocial(outcome.Account,Social(outcome.Social));
+                if(outcome.Status=="SocialApplied"&&!nativeOrder)
                 {
-                    await SendNativeSocial(outcome.Account);
+                    var pass=outcome.Account.Premium.BattlePass;
+                    await Send(0,1850,LocalBattlePassPackets.Info(pass.Advanced,pass.Level,pass.Experience));
                 }
                 if(outcome.Status=="SocialRead"&&!accepted)
                 {
-                    string message=mode==0?"当前没有可助力的冒险团好友":"收到的助力次数不足";
+                    string message=mode==0?(outcome.Social?.Gave==true?"今天已发起助力":"当前没有可助力的冒险团好友"):
+                        ((outcome.Social?.Claimed??0)&(1<<tier))!=0?"今天已领取该档助力奖励":"收到的助力次数不足";
                     await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(message));
                     await context.RecordResultAsync("LocalBattlePassSocialRejected",message);
                     return new("LocalBattlePassSocialRejected",message);
@@ -198,6 +215,7 @@ public static class LocalBattlePassModule
             // A rejected or unrelated C4 never creates a login fact. Refresh is
             // an explicit serialized write and finishes before state projection.
             if(packet.Opcode==4&&result.Outcome=="LocalEntrySelected")await RefreshMissions(true);
+            if(result.Outcome=="LocalEntryTownAreaChanged")await RefreshMissions();
             var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
             var catalog=definition();
             if(catalog is null||account?.Selected is not {} character||!LocalEntryRules.Owns(account,context.Session.Id)
@@ -226,7 +244,7 @@ public static class LocalBattlePassModule
                     if(ProgressBody(opcode,pass,catalog) is {} body)await Send(0,opcode,body);
                 if(NativeGameCodec.Enabled&&((packet.Opcode==1767&&result.Outcome=="LocalBattlePassMissionClaimed")
                     ||(packet.Opcode==1768&&result.Outcome=="LocalBattlePassClaimed")))
-                    await Send(0,1863,LocalBattlePassPackets.EmptySocial());
+                    await Send(0,1863,await CurrentSocial());
                 projection.Last=stamp;
             }
             return result;

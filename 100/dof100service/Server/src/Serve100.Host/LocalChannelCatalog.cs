@@ -12,6 +12,9 @@ public sealed record LocalChannelCatalogEntry(ushort Id,byte Type);
 public sealed class LocalChannelCatalog
 {
     public const ushort TownId=19,FreeDuelId=251,RankedDuelId=252,OculusId=63;
+    // The complete channel script advertises channel 65 with type 63. Small catalogs use 63 for both.
+    public const ushort NativeOculusId=65;
+    public static bool IsOculus(int channel)=>channel is OculusId or NativeOculusId;
     public const ushort EmpireArenaId=49,NormalFiendwarId=52,DarkDimensionId=167,AeternaId=80;
     public const ushort FiendwarId=45,PreyId=50;
     public const ushort SirocoId=67,SirocoGuideId=68,OzmaGroupId=76,OzmaId=78;
@@ -23,7 +26,7 @@ public sealed class LocalChannelCatalog
     public static readonly ushort[] NativeCatalogIds=
     [
         1,3,4,5,6,7,8,9,10,11,15,20,24,28,19,30,31,32,33,34,35,39,40,41,42,43,
-        251,252,45,49,150,52,50,55,57,62,64,65,69,167,67,68,71,72,73,76,78,80,180,181
+        251,252,45,49,150,52,50,55,57,62,64,NativeOculusId,69,167,67,68,71,72,73,76,78,80,180,181
     ];
     public static int DefaultPort(ushort id)=>id==FreeDuelId?10501:10000+id;
     private static readonly LocalChannelCatalogEntry[] Required=

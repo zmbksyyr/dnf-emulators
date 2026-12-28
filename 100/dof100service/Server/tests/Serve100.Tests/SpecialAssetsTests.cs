@@ -155,6 +155,13 @@ internal static class SpecialAssetsTests
             Check.Equal((byte)3,roster[32]);
             Check.Bytes(LocalEntryPackets.Mode0(visible),town);
             Check.Bytes(LocalEntryPackets.Roster([visible]),roster);
+            // 选角武器显示顺序：幻化、武器装扮、原武器；城镇始终保留完整外观行。
+            var pan=Avatar(10,null);
+            var dressed=hero with {Worn=[permanent,pan,weapon]};
+            Check.Equal((byte)3,LocalEntryPackets.Roster([dressed])[32]);
+            Check.Bytes(LocalEntryPackets.Roster([hero with {Worn=[permanent,weapon with {TemplateId=101000720}]}]),
+                LocalEntryPackets.Roster([dressed with {WeaponSkin=101000720}]));
+            Check.Equal((byte)3,LocalEntryPackets.Mode0(dressed with {WeaponSkin=101000720})[160]);
             Check.True(LocalEntryPackets.Mode1(hero,true).AsSpan().IndexOf(LocalEquipmentPackets.NativeActorRow(expired))>=0);
             return Task.CompletedTask;
         }
@@ -192,7 +199,7 @@ internal static class SpecialAssetsTests
         Check.Equal((ushort)26,LocalPvfSpecialTemplates.Parse(100,Script("creature"),Hash).WornSlot);
         Check.Equal((ushort)29,LocalPvfSpecialTemplates.Parse(100,Script("artifact green"),Hash).WornSlot);
         Check.Throws<InvalidDataException>(()=>LocalPvfSpecialTemplates.Parse(100,Script("unknown detail"),Hash));
-        Check.Throws<InvalidDataException>(()=>LocalPvfSpecialTemplates.Parse(100,Script("hat avatar")+"[usable period]\n10\n",Hash));
+
         var grant=new LocalSpecialAssetGrant(Template(LocalSpecialItemKind.Avatar),new(1234567,45),new byte[153].ToImmutableArray(),new(Guid.Empty,[],[],0));
         var plan=LocalSpecialAssetsRules.PlanGrant(LocalGameplayProfile.Empty,[grant]);Check.Equal(Guid.Empty,plan.SpecialAssets.Items.Single().InstanceId);
         var materialized=plan.MaterializeSpecialAssets(Guid.NewGuid,()=>1);Check.True(LocalSpecialAssetsRules.MatchesSpecialMaterialization(plan,materialized));

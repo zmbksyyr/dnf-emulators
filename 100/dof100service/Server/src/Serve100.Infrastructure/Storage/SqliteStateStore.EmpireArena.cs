@@ -15,7 +15,7 @@ public sealed partial class SqliteStateStore : ILocalEmpireStore
     {
         try
         {
-            using var db=await OpenAssetsDatabase(token);
+            using var db=await OpenLocal(token);
             using var tx=db.BeginTransaction(deferred:true);
             FenceAssets(await ReadLocalSnapshot(db,tx,token),owner);
             var sql=new Db(db,tx);

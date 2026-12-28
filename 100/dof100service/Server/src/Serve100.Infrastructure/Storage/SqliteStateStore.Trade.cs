@@ -18,7 +18,7 @@ public sealed partial class SqliteStateStore : ILocalTradeStore
         var inputs=new[]{a,b};
         try
         {
-            using var db=await OpenAssetsDatabase(token);using var transaction=await db.BeginWriteAsync(token);BeginPlayersWrite(db,transaction);
+            using var db=await OpenLocal(token);using var transaction=await db.BeginWriteAsync(token);BeginPlayersWrite(db,transaction);
             var used=new HashSet<Guid>();
             foreach(var side in inputs)
             {

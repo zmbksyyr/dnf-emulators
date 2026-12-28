@@ -20,7 +20,7 @@ public static partial class LocalRaidModule
         public readonly LocalRaidMember Actor=Member(owner.Selected!);
         public ushort Id=>Actor.Actor;
         public int Channel=>Context.ChannelId;
-        public byte Type=>Channel==67?(byte)6:(byte)7;
+        public byte Type=>Channel switch {45=>2,50=>3,67=>6,_=>(byte)7};
         public bool Waiting;
         public uint Offer;
         public long? SelfLeaveAt;
@@ -53,7 +53,7 @@ public static partial class LocalRaidModule
         public LocalRaidState State;
         public uint Key=>State.Key;
         public readonly int Channel;
-        public int Capacity=>Channel==67?16:12;
+        public int Capacity=>Channel switch {45=>8,67=>16,_=>12};
         public readonly List<Seat> Seats;
         public readonly Dictionary<byte,int> Orders=[];
         public LocalRaidRoom[] Rooms=[];
@@ -67,7 +67,7 @@ public static partial class LocalRaidModule
             return Seats.Where(s=>s.Online!=null).Select(s=>new LocalRaidSeat(s.Actor,s.Squad,s.Squad==0?(byte)0:counts[s.Squad]++,
                 s.Squad>0&&counts[s.Squad]==1)).ToArray();
         }
-        public LocalRaidListing Listing()=>new(Key,Request(State),Rows()[0],State.Timer is null?(byte)0:(byte)2,State.Siroco?.Phase??State.Guide.Phase);
+        public LocalRaidListing Listing()=>new(Key,Request(State),Rows()[0],State.Timer is null?(byte)0:(byte)2,State.BoardPhase);
         public volatile (RouteContext Context,ushort Actor)[] View=[];
         public volatile byte[] RosterBody=[];
         public volatile byte[] DirectoryBody=[];
@@ -103,10 +103,10 @@ public static partial class LocalRaidModule
             Roster(raid.Key,Request(raid),Member(context.Session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!),started);
     internal static byte[] DirectoryBytes(RouteContext context,LocalRaidState raid)
         =>Shared(context) is {} team&&team.Key==raid.Key&&team.DirectoryBody.Length!=0?team.DirectoryBody:
-            Records([new(raid.Key,Request(raid),new(Member(context.Session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!)),2,raid.Siroco?.Phase??raid.Guide.Phase)]);
+            Records([new(raid.Key,Request(raid),new(Member(context.Session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!)),2,raid.BoardPhase)]);
     public static async ValueTask EnterDirectoryAsync(ILocalEntryStore store,RouteContext context)
     {
-        if(context.ChannelId is 67 or 76 or 78&&Worlds.TryGetValue(store,out var directory))await directory.Connect(context);
+        if(context.ChannelId is 45 or 50 or 67 or 76 or 78&&Worlds.TryGetValue(store,out var directory))await directory.Connect(context);
     }
     public static async ValueTask ExitDirectoryAsync(ILocalEntryStore store,GameSession session,bool disconnect)
     {
@@ -141,7 +141,7 @@ public static partial class LocalRaidModule
             try
             {
                 if(context.Session.Snapshot.Get<LocalAccountSnapshot>() is not {Phase:LocalEntryPhase.TownReady,Selected:{} c} owner
-                    ||!LocalRaid.Eligible(context.ChannelId==67?LocalChannelKind.Siroco:LocalChannelKind.Ozma,c))return;
+                    ||!LocalRaid.Eligible(context.ChannelId switch {45=>LocalChannelKind.Fiendwar,50=>LocalChannelKind.Prey,67=>LocalChannelKind.Siroco,_=>LocalChannelKind.Ozma},c))return;
                 if(peers.TryGetValue(context.Session.Id,out var prior))
                 {
                     if(prior.Live)return;

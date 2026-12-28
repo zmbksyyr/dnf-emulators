@@ -1325,18 +1325,20 @@ internal static partial class LocalEntryTests
         private int _disposed;
         public static async Task<Fixture> Create(string? database=null,Func<ILocalEntryStore,ILocalEntryStore>? storeFactory=null,TraceGate? traceGate=null,bool duelChannels=false,ILocalTownRoutes? towns=null,
             ILocalArcadeCatalog? arcadeCatalog=null,bool delegatedCombat=true,ILocalCharacterTemplates? templates=null,bool oculusChannels=false,bool nativeChannelInformation=false,bool raidChannels=false,ILocalDungeonCatalog? guide=null,
-            bool guideCombat=false,Func<long>? deathClock=null)
+            bool guideCombat=false,Func<long>? deathClock=null,bool classicChannels=false)
         {
+            raidChannels|=classicChannels;
             string folder=Path.Combine(Program.Work,"entry-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             database ??=Path.Combine(folder,"entry.db");var store=new SqliteStateStore(database);await store.InitializeLocalEntryAsync(default);
             string trace=Path.Combine(folder,"frames.jsonl");var sink=new DiagnosticTap(trace,traceGate);
             ILocalEntryStore executorStore=storeFactory?.Invoke(store) ?? store;TcpServer? server=null;Fixture? result=null;
             string channelSource=oculusChannels||raidChannels?SyntheticChannelScript.Replace("`synthetic-only`","`[town]` 0 0 0 0 0 0 100 0 0 0 0 ``",StringComparison.Ordinal):SyntheticChannelScript;
             var catalog=duelChannels||oculusChannels||raidChannels?LocalChannelCatalog.Parse(channelSource.Replace("[/server]","501 `free` 13 `[pvp]`\n252 `ranked` 8 `[pvp]` 0 0 0 0 0 50 90 0 0 0 0 ``\n[/server]",StringComparison.Ordinal),includeOculus:oculusChannels,includeRaids:raidChannels,includeTowns:raidChannels):null;
+            if(classicChannels)catalog=LocalChannelCatalog.Read(Path.Combine(Program.Root,"Data","channel_info.etc"),publishAll:true);
             var module=new LocalEntryModule(executorStore,catalog?.ChannelScript ?? Encoding.UTF8.GetBytes(SyntheticChannelScript),()=>server!.GamePort,catalog,id=>server!.GameChannelPort(id));
             var options=new ServerOptions{ChannelPort=0,GamePort=0,ReceiveQueueCapacity=1,SendQueueCapacity=1,SessionQueueCapacity=1,
                 AdditionalGameChannels=duelChannels?new(){[251]=0,[252]=0}:[]};
-            if(oculusChannels||raidChannels)options.ConfigureLocalGameChannels(includeRaids:raidChannels,includeTowns:raidChannels);
+            if(oculusChannels||raidChannels)options.ConfigureLocalGameChannels(includeRaids:raidChannels,includeTowns:raidChannels,includeCatalog:classicChannels);
             var raidCommerce=raidChannels?CommerceTests.FixtureCatalog():null;
             var entryRoutes=raidChannels?module.Routes().Concat(LocalRaidModule.Routes())
                 .Concat(LocalFateExchangeModule.Routes()).Concat(LocalCommerceModule.Routes().Where(r=>r.Key.Opcode==21)):module.Routes();
@@ -1403,7 +1405,7 @@ internal static partial class LocalEntryTests
         using var client=await Open(f);await List(client);ushort id=await Create(client,"IDLE",2);await EnterTown(client,3,id);
         var owner=f.GameSessions.Last();
         var character=owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!;
-        int writes=observed!.PreparedWrites;
+        int writes=observed!.PreparedWrites,fullReads=observed.EntryReads,selectedReads=observed.SelectedReads;
         for(int i=0;i<8;i++)
         {
             var position=await owner.SubmitAsync(new LocalPositionCommand(character.X,character.Y,5,character.WireTail));
@@ -1413,24 +1415,41 @@ internal static partial class LocalEntryTests
         }
         Check.Equal(writes,observed.PreparedWrites);
         Check.Equal(character.Revision,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision);
+        Sql(f.Database,"CREATE TRIGGER unexpected_options BEFORE UPDATE OF game_options,hotkeys ON local_entry_accounts BEGIN SELECT RAISE(ABORT,'motion rewrote account options'); END;");
         var changed=await owner.SubmitAsync(new LocalPositionCommand(character.X,character.Y,5,111));
+        Sql(f.Database,"DROP TRIGGER unexpected_options");
         Check.Equal("PositionSaved",changed.Status);
         Check.Equal(writes+1,observed.PreparedWrites);
         Check.Equal(character.Revision+1,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision);
+        Check.Equal(fullReads,observed.EntryReads);Check.Equal(selectedReads+17,observed.SelectedReads);
+        // Identical coordinates cannot acknowledge movement for a stale phase or character revision.
+        Sql(f.Database,$"UPDATE local_entry_accounts SET phase={(int)LocalEntryPhase.TownLoading}");
+        Check.Equal("LeaseLost",(await owner.SubmitAsync(new LocalMotionCommand(character.X,character.Y,5,111,0,0))).Status);
+        Sql(f.Database,$"UPDATE local_entry_accounts SET phase={(int)LocalEntryPhase.TownReady};UPDATE local_entry_characters SET revision=revision+1");
+        Check.Equal("LeaseLost",(await owner.SubmitAsync(new LocalPositionCommand(character.X,character.Y,5,111))).Status);
+        Check.Equal(writes+1,observed.PreparedWrites);
     }
 
     private sealed class LeaseReadGateStore(ILocalEntryStore inner) : ILocalEntryStore
     {
-        private int _armed,_prepared;
+        private int _armed,_prepared,_entryReads,_selectedReads;
         public int PreparedWrites=>Volatile.Read(ref _prepared);
+        public int EntryReads=>Volatile.Read(ref _entryReads);
+        public int SelectedReads=>Volatile.Read(ref _selectedReads);
         public Func<string>? ReadRowsBeforeRelease {get;set;}
         public string? RowsBeforeRelease {get;private set;}
         public TaskCompletionSource Entered {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
         public void Arm()=>Interlocked.Exchange(ref _armed,1);
         public Task InitializeLocalEntryAsync(CancellationToken token)=>inner.InitializeLocalEntryAsync(token);
+        public Task<(LocalEntryPhase Phase,ushort Character,long Revision)> ReadSelectedLeaseAsync(Guid owner,long epoch,CancellationToken token)
+        {
+            Interlocked.Increment(ref _selectedReads);
+            return inner.ReadSelectedLeaseAsync(owner,epoch,token);
+        }
         public async Task<LocalAccountSnapshot> ReadLocalEntryAsync(Guid owner,long epoch,CancellationToken token)
         {
+            Interlocked.Increment(ref _entryReads);
             var result=await inner.ReadLocalEntryAsync(owner,epoch,token);
             if(Interlocked.Exchange(ref _armed,0)==1)
             {

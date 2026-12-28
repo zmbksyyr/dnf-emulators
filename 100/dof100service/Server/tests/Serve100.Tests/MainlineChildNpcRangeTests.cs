@@ -12,7 +12,7 @@ internal static class MainlineChildNpcRangeTests
     private static LocalQuestDefinition Definition(ushort id)=>LocalQuestCatalog.Parse(id,Text(id)) with
     {
         NpcRangeTarget=id==3759?new(78,14,1,1397,210,new('A',64)):new(344,22,1,681,241,new('A',64)),
-        ChildRangeBinding=new(id==3759?(ushort)3698:(ushort)3830,new('B',64),id==3759?(ushort)3758:(ushort)3831)
+        ChildRangeBinding=new(id==3759?(ushort)3698:(ushort)3830,new('B',64),id==3759?(ushort)3758:(ushort)3831){HiddenOnClear=id==3759?[12121,12122]:[6359,12119]}
     };
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
@@ -25,14 +25,22 @@ internal static class MainlineChildNpcRangeTests
         {
             Check.True(!LocalQuestTownRange.SupportedNpcObjective(LocalQuestCatalog.Parse(id,Text(id))));
             var q=Definition(id);Check.True(LocalQuestChildNpcRanges.Supported(q)&&LocalQuestTownRange.SupportedNpcObjective(q));
-            foreach(string invalid in new[]{Text(id).Replace("sub]","epic]"),Text(id).Replace("50 50","51 50").Replace("200 200","201 200"),
-                Text(id).Replace(id==3759?"3698":"3830","5000"),Text(id)+"[main quest]\n5000\n"})
+            foreach(string invalid in new[]{Text(id).Replace("sub]","epic]"),Text(id).Replace("50 50","0 50").Replace("200 200","0 200"),
+                Text(id).Replace(id==3759?"3698":"3830","0"),Text(id)+"[main quest]\n5000\n"})
                 Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(id,invalid));
             Check.True(!LocalQuestChildNpcRanges.Supported(q with {Parent=5000}));
-            Check.True(!LocalQuestChildNpcRanges.Supported(q with {ChildRangeBinding=q.ChildRangeBinding! with {PreviousChild=5000}}));
-            Check.True(!LocalQuestChildNpcRanges.Supported(q with {NpcRangeTarget=q.NpcRangeTarget! with {Town=32}}));
+            Check.True(!LocalQuestChildNpcRanges.Supported(q with {ChildRangeBinding=q.ChildRangeBinding! with {PreviousChild=id}}));
+            Check.True(!LocalQuestChildNpcRanges.Supported(q with {NpcRangeTarget=q.NpcRangeTarget! with {NpcId=999}}));
         }
-        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(5000,Text(3759)));
+        var different=LocalQuestCatalog.Parse(5000,Text(3759).Replace("78 50 50","812 51 49").Replace("3698","4998")) with
+        {
+            NpcRangeTarget=new(812,17,2,100,100,new('A',64)),
+            ChildRangeBinding=new(4998,new('B',64),4999){HiddenOnClear=[5001]}
+        };
+        var character=Character(different);
+        Check.True(LocalQuestTownRange.InRange(character,different));
+        Check.True(!LocalQuestTownRange.InRange(character with {Gameplay=character.Gameplay with
+            {Quests=character.Gameplay.Quests with {Cleared=character.Gameplay.Quests.Cleared.SetItem(5001,1)}}},different));
         return Task.CompletedTask;
     }
     private static LocalCharacter Character(LocalQuestDefinition q)

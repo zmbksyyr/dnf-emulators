@@ -10,7 +10,7 @@ namespace Serve100.Host;
 public static class LocalLostLandModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
-        ILocalQuestCatalog quests,LocalPartyWorld? world=null)
+        ILocalQuestCatalog quests,LocalPartyWorld? world=null,LocalGmOperatorService? announcements=null)
     {
         BodyProbes.Register(520,new ParseBodyProbe(body=>LocalLostLandPackets.ReadSummon(body)));
         BodyProbes.Register(25,new ParseBodyProbe(body=>LocalLostLandShopPackets.ReadAssembly(body)));
@@ -21,12 +21,12 @@ public static class LocalLostLandModule
                 Opcode:4 or 15 or 16 or 21 or 25 or 33 or 35 or 37 or 39 or 43 or 44 or 45 or 46 or 120 or 520 or LocalEntryPackets.TownChangeOpcode})
             {
                 installed.Add(route.Key.Opcode);
-                yield return new(route.Key,new Handler(route.Value,quests,world));
+                yield return new(route.Key,new Handler(route.Value,quests,world,announcements));
             }
             else yield return route;
         }
         foreach(ushort op in new ushort[]{25,520})
-            if(!installed.Contains(op))yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new Handler(null,quests,world));
+            if(!installed.Contains(op))yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new Handler(null,quests,world,announcements));
     }
 
     public static async ValueTask PulseAsync(RouteContext context,LocalLostLandSession island,CancellationToken token)
@@ -94,7 +94,8 @@ public static class LocalLostLandModule
         return null;
     }
 
-    private sealed class Handler(IFrameHandler? inner,ILocalQuestCatalog quests,LocalPartyWorld? world):IFrameHandler
+    private sealed class Handler(IFrameHandler? inner,ILocalQuestCatalog quests,LocalPartyWorld? world,
+        LocalGmOperatorService? announcements):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -171,6 +172,7 @@ public static class LocalLostLandModule
                 await LocalDungeonFlow.SendAsync(packet,new(phase,state.Account,scene){Assets=state.Assets},context,token);
                 return new(status);
             }
+            byte[]? drawingNotice=null;
             switch(action)
             {
                 case LocalDungeonMoveCommand:
@@ -212,7 +214,12 @@ public static class LocalLostLandModule
                         row.Template.Kind==LocalItemKind.Stackable?first.Granted:row.Attributes.QualitySeed,
                         row.Attributes.Durability,LocalAssetsPackets.ItemRow(LocalAssetsModule.ItemView(row)));
                     if(action is LocalLostLandAssembleCommand asm)
-                        await Reply(LocalLostLandShopPackets.Assembled(LocalLostLandShop.AssemblySlots(state.Before!,assets,asm.Slot),product));
+                    {
+                        var spent=LocalLostLandShop.AssemblySlots(state.Before!,assets,asm.Slot);
+                        await Reply(LocalLostLandShopPackets.Assembled(spent,product));
+                        if(state.Status=="Assembled")
+                            drawingNotice=announcements?.DrawingNotice(c.Id,state.Before!,spent,row);
+                    }
                     else
                     {
                         uint medal=all.FirstOrDefault(r=>r.Location==0&&r.Slot==2&&r.Template.TemplateId==2)?.Count??0;
@@ -235,6 +242,8 @@ public static class LocalLostLandModule
                 }
             }
             await Counts(state);
+            if(drawingNotice is not null&&announcements is not null)
+                await announcements.BroadcastNativeNoticeAsync(state.Account,drawingNotice,true,token);
             return new(status);
         }
     }

@@ -37,6 +37,10 @@ public static class LocalLotteryPackets
 
     public static byte[] Rejected(ushort error=0)=>new PacketWriter(3).U8(0).U16(error).Bytes();
 
+    // N86/13 由客户端按角色和金币罐模板查名，模板 0x908D 的数值是本次提取量。
+    public static byte[] GoldNotice(ushort actor,uint source,uint gold)
+        =>new PacketWriter(11).U8(13).U16(actor).U32(source).U32(gold).Bytes();
+
     // Native ACK27 reward branch treats itemId0/count0 as a wallet payout:
     // the final U32 is the gold amount. The fresh 153-byte reward core is zero.
     public static byte[] GoldOpened(ushort sourceSlot,uint gold)

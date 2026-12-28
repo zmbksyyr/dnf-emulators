@@ -6,7 +6,10 @@ public sealed record LocalAncientHeroLuckyBoxOpenCommand(ushort Sequence,byte Mo
 public sealed record LocalAncientHeroLuckyBoxResult(byte BoxType,byte ResultGrade,uint TemplateId,uint Count,uint LimitedTemplateId,uint LimitedCount);
 public sealed record LocalAncientHeroLuckyBoxPlan(LocalCharacter Character,LocalAssetsSnapshot Assets,LocalAncientHeroLuckyBoxOpenCommand Request,
     LocalAncientHeroLuckyBoxDefinition Definition,ImmutableArray<LocalAncientHeroLuckyBoxResult> Results,ImmutableArray<LocalAssetDebit> Debits,
-    DateTimeOffset Now);
+    DateTimeOffset Now)
+{
+    public ImmutableArray<uint> NoticeItems {get;init;}=[];
+}
 public enum LocalAncientHeroLuckyBoxStatus { Opened,Replay,Rejected,LeaseLost,PersistenceFailure }
 public sealed record LocalAncientHeroLuckyBoxReplay(Guid Owner,long Epoch,int Character,LocalAncientHeroLuckyBoxOpenCommand Request,
     long Revision,long AccountRevision):IModuleState;
@@ -14,6 +17,8 @@ public sealed record LocalAncientHeroLuckyBoxOutcome(LocalAncientHeroLuckyBoxSta
     ImmutableArray<LocalAncientHeroLuckyBoxResult> Results=default,string? Reason=null,LocalAncientHeroLuckyBoxReplay? Replay=null):IModuleOutcome
 {
     public LocalAssetsSnapshot? BeforeAssets { get; init; }
+    public bool Mailed { get; init; }
+    public ImmutableArray<uint> NoticeItems {get;init;}=[];
     public string Status=>Result.ToString();
     public ImmutableArray<IModuleState> StateChanges=>Result==LocalAncientHeroLuckyBoxStatus.Opened&&Assets is not null&&Replay is not null?[Account,Assets,Replay]:[];
 }
@@ -49,6 +54,7 @@ public static class LocalAncientHeroLuckyBoxRules
             normal[index]=(choice.Type,choice.Grade,Pick(definition.Rewards[choice.Grade],x=>x.Weight,Draw(ProbabilityScale)));
         }
         uint gauge=before.TreasureGauge;var results=ImmutableArray.CreateBuilder<LocalAncientHeroLuckyBoxResult>();
+        var notices=ImmutableArray.CreateBuilder<uint>();
         long limitedTotal=definition.LimitedRewards.Sum(x=>(long)x.Weight);
         for(int i=0;i<count;i++)
         {
@@ -59,11 +65,16 @@ public static class LocalAncientHeroLuckyBoxRules
             if(roll<limitedTotal)limited=Pick(definition.LimitedRewards,x=>x.Weight,roll);
             gauge=limited is not null?0:checked((uint)((ulong)gauge+definition.TreasureGaugeIncrements[value.Grade]));
             uint multiplier=request.Mode==1&&request.SelectedBoxIndex==i?definition.MultiOpenMultiplier:1;
+            // Carry the flags from the exact rows drawn, including a guaranteed limited result.
+            // Repeated templates may have different flags in the same pool.
+            if(value.Reward.Flag==1)notices.Add(value.Reward.Template.TemplateId);
+            if(limited is {Flag:1})notices.Add(limited.Template.TemplateId);
             results.Add(new(value.Type,value.Grade,value.Reward.Template.TemplateId,checked(value.Reward.Count*multiplier),limited?.Template.TemplateId??0,limited?.Count??0));
         }
         var frozen=results.ToImmutable();var debits=ImmutableArray.Create(new LocalAssetDebit(source.InstanceId,(uint)count,source));
         var next=BuildAssets(account,before,request,definition,frozen,debits,now);
-        var plan=new LocalAncientHeroLuckyBoxPlan(account.Selected!,next,request,definition,frozen,debits,now);
+        var plan=new LocalAncientHeroLuckyBoxPlan(next.Character,next.Assets,request,definition,frozen,debits,now)
+            {NoticeItems=notices.Distinct().ToImmutableArray()};
         ValidatePlan(account,before,plan,towns);return plan;
     }
 
@@ -71,11 +82,13 @@ public static class LocalAncientHeroLuckyBoxRules
     {
         var source=RequireSource(account,before,plan.Request,plan.Definition,towns,plan.Now);
         uint count=plan.Request.Mode==0?1u:10u;
-        if(!LocalAssetsRules.SameAccountFacts(account,account with {Selected=plan.Character})
-            ||plan.Debits.Length!=1||plan.Debits[0].InstanceId!=source.InstanceId
+        if(plan.Debits.Length!=1||plan.Debits[0].InstanceId!=source.InstanceId
             ||plan.Debits[0].Count!=count||plan.Debits[0].Expected is not {} debitSource||!LocalItemRules.Same(debitSource,source))
             throw new InvalidDataException("Lucky-box plan changed its character or exact source debit");
-        var expected=BuildAssets(account,before,plan.Request,plan.Definition,plan.Results,plan.Debits,plan.Now);
+        var (character,expected)=BuildAssets(account,before,plan.Request,plan.Definition,plan.Results,plan.Debits,plan.Now);
+        if(!LocalAssetsRules.SameAccountFacts(account with {Selected=character},account with {Selected=plan.Character})
+            ||!LocalItemRules.SameProfile(character.Gameplay,plan.Character.Gameplay))
+            throw new InvalidDataException("Lucky-box plan changed its character or exact source debit");
         if(expected.Owner!=plan.Assets.Owner||expected.Epoch!=plan.Assets.Epoch||expected.CharacterId!=plan.Assets.CharacterId
             ||expected.Revision!=plan.Assets.Revision||expected.AccountRevision!=plan.Assets.AccountRevision
             ||expected.LastMove!=plan.Assets.LastMove||expected.TreasureGauge!=plan.Assets.TreasureGauge||!LocalItemRules.SameAssets(expected,plan.Assets))
@@ -127,7 +140,7 @@ public static class LocalAncientHeroLuckyBoxRules
             ||!LocalItemRules.ValidTemplate(x.Template)||x.Flag>1)||definition.LimitedRewards.Sum(x=>(long)x.Weight) is <=0 or >ProbabilityScale)
             throw new InvalidDataException("Lucky-box complete reward acquisition or limited probability is invalid");
     }
-    private static LocalAssetsSnapshot BuildAssets(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalAncientHeroLuckyBoxOpenCommand request,
+    private static (LocalCharacter Character,LocalAssetsSnapshot Assets) BuildAssets(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalAncientHeroLuckyBoxOpenCommand request,
         LocalAncientHeroLuckyBoxDefinition definition,ImmutableArray<LocalAncientHeroLuckyBoxResult> results,ImmutableArray<LocalAssetDebit> debits,DateTimeOffset now)
     {
         int count=request.Mode==0?1:10;
@@ -157,7 +170,31 @@ public static class LocalAncientHeroLuckyBoxRules
                 grants.Add(LocalGiftBoxRules.Grant(limited.Template,result.LimitedCount,now));gauge=0;
             }
         }
-        return LocalAssetMutations.PlanChange(account,before,debits,grants.ToImmutable(),new()) with {TreasureGauge=gauge};
+        var character=account.Selected!;var rewards=grants.ToImmutable();
+        try{return (character,LocalAssetMutations.PlanChange(account,before,debits,rewards,new()) with {TreasureGauge=gauge});}
+        catch(InvalidDataException error) when(error.Message==LocalAssetMutations.DestinationFullReason
+            ||error.Data[nameof(LocalAssetLimitKind)] is LocalAssetLimitKind.Weight)
+        {
+            // 背包放不下时整份奖励寄到本角色邮箱，箱子照常扣除，不拆成一半进包一半进信。
+            var mail=LocalMailboxRules.DeliverValley(character.Id,character.Gameplay.Mailbox,
+                $"lucky-box:{before.Revision}:{before.AccountRevision}:{request.SourceTemplateId}",
+                new("冒险家公会","圣者遗物箱","背包空间不足，本次开启获得的奖励已随信寄出。",0,MailStacks(rewards)),now);
+            if(!mail.Created)throw new InvalidDataException("Lucky-box reward mail already exists");
+            var next=character with {Gameplay=character.Gameplay with {Mailbox=mail.Next}};
+            return (next,LocalAssetMutations.PlanChange(account,before,debits,[],new(),nextCharacter:next) with {TreasureGauge=gauge});
+        }
+    }
+    /// <summary>信件附件不能超过单格上限：同一种奖励先合并，再按上限拆成多件，也少占邮箱附件名额。</summary>
+    private static ImmutableArray<LocalAssetGrant> MailStacks(ImmutableArray<LocalAssetGrant> rewards)
+    {
+        var stacks=ImmutableArray.CreateBuilder<LocalAssetGrant>();
+        foreach(var group in rewards.GroupBy(x=>x.Template.TemplateId))
+        {
+            var first=group.First();uint limit=LocalItemRules.StackCapacity(first.Template);
+            for(ulong left=group.Aggregate(0UL,(sum,x)=>sum+x.Count);left>0;)
+            {uint take=(uint)Math.Min(left,limit);stacks.Add(first with {Count=take});left-=take;}
+        }
+        return stacks.ToImmutable();
     }
     /// <summary>把 PVF 的「箱子类型随机 × 类型内结果等级随机」换算为 B/A/S/SS 四档奖池的整体概率权重（合计 100000）。</summary>
     public static ImmutableArray<uint> OverallGradeWeights(LocalAncientHeroLuckyBoxDefinition definition)
@@ -219,10 +256,14 @@ public sealed class LocalAncientHeroLuckyBoxExecutor(ILocalAssetsStore store,ILo
             var write=await store.PrepareAncientHeroLuckyBoxAsync(account,assets,plan,towns,token);
             try
             {
-                LocalPreparedGameplayProof.Validate(write,account,assets,plan.Character,plan.Assets);
+                bool mailed=!ReferenceEquals(plan.Character.Gameplay.Mailbox,account.Selected!.Gameplay.Mailbox);
+                // 邮件附件的实例编号由存储层生成，开箱规划里没有。
+                if(mailed)LocalCommerceExecutor.ValidatePrepared(account,assets,plan.Character,
+                    LocalBattlePassGameplayProgress.Normalize(write,account,assets,plan.Character,plan.Assets),write.ProposedAccount,write.ProposedAssets);
+                else LocalPreparedGameplayProof.Validate(write,account,assets,plan.Character,plan.Assets);
                 var next=write.ProposedAccount;var rows=write.ProposedAssets;
                 var success=new CommandEffect("LocalAncientHeroLuckyBox",new LocalAncientHeroLuckyBoxOutcome(LocalAncientHeroLuckyBoxStatus.Opened,next,rows,plan.Results,
-                    Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,rows.Revision,rows.AccountRevision)){BeforeAssets=assets});
+                    Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,rows.Revision,rows.AccountRevision)){BeforeAssets=assets,NoticeItems=plan.NoticeItems,Mailed=mailed});
                 return new("LocalAncientHeroLuckyBox",Prepared:new LocalDungeonPreparedEffect(write,success,Reject(LocalAncientHeroLuckyBoxStatus.PersistenceFailure,"Commit rolled back")));
             }
             catch{write.Dispose();throw;}

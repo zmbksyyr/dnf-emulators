@@ -89,9 +89,9 @@ public sealed partial class LocalDungeonCatalog
                     ||!definition.Rooms.Any(room=>room.X==definition.BossX&&room.Y==definition.BossY
                         &&room.Monsters.Any(m=>m.BlocksRoom&&!m.Dummy)))
                     throw new InvalidDataException("Ordinary maze requires a supported level and a reachable boss");
-                if(definition.Rooms.SelectMany(r=>r.Monsters).Any(m=>m.Level is <3 or >100 and not (115 or 120 or 134 or 135)
-                    ||m.Level>100&&m.Level!=definition.BasisLevel))
-                    throw new InvalidDataException("Ordinary maze has no prepared monster drop level");
+                // 怪物使用地图声明的绝对等级或基准等级加偏移，角色准入等级只作用于上面的 MinimumLevel。
+                if(definition.Rooms.SelectMany(r=>r.Monsters).Any(m=>m.Level==0))
+                    throw new InvalidDataException("Ordinary monster level must be positive");
                 rows.Add((definition with
                 {
                     DiscoveredOrdinary=true,PartyLimit=(byte)party,Difficulty=slots[0],SelectableDifficulties=slots,

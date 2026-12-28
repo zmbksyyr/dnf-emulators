@@ -17,16 +17,16 @@ public sealed record LocalActiveUpgradePotion(int BonusWeight,long ExpiresAtMill
 public sealed record LocalUpgradePotion(LocalEquipmentCraftMethod Method,int BonusWeight,bool RequiresGuild)
 {
     public uint Group=>Method==LocalEquipmentCraftMethod.Reinforce?351u:352u;
-    public uint DurationMilliseconds=>BonusWeight==3000?180000u:1800000u;
+    public uint DurationMilliseconds {get;init;}=BonusWeight==3000?180000u:1800000u;
 
     internal LocalGameplayProfile Activate(LocalGameplayProfile profile,LocalPotionDefinition definition,long now,bool guildMember)
     {
         if(Method is not (LocalEquipmentCraftMethod.Reinforce or LocalEquipmentCraftMethod.Amplify)
-            ||BonusWeight is not (1000 or 3000)||RequiresGuild&&!guildMember
-            ||definition.CooldownGroup!=Group||definition.CooldownMilliseconds!=DurationMilliseconds)
-            throw new InvalidDataException("Equipment potion bonus, cooldown or guild membership is invalid");
+            ||BonusWeight is not (>0 and <=100000)||DurationMilliseconds==0)
+            throw new InvalidDataException("Equipment potion bonus is invalid");
+        if(RequiresGuild&&!guildMember)throw LocalUseItemRules.Refuse("加入公会后才能使用该道具。");
         var current=Method==LocalEquipmentCraftMethod.Reinforce?profile.ReinforcementPotion:profile.AmplificationPotion;
-        if(current?.ExpiresAtMilliseconds>now)throw new InvalidDataException("An equipment potion of this type is active");
+        if(current?.ExpiresAtMilliseconds>now)throw LocalUseItemRules.Refuse("同类药剂的效果还在，请等效果结束后再用。");
         var effect=new LocalActiveUpgradePotion(BonusWeight,checked(now+DurationMilliseconds));
         return Method==LocalEquipmentCraftMethod.Reinforce
             ?profile with {ReinforcementPotion=effect}:profile with {AmplificationPotion=effect};
@@ -42,7 +42,7 @@ public sealed record LocalUpgradePotion(LocalEquipmentCraftMethod Method,int Bon
             _=>null
         };
         if(effect is null||effect.ExpiresAtMilliseconds<=now)return quote;
-        if(effect.BonusWeight is not (1000 or 3000)||quote.FailureWeight is <0 or >100000)
+        if(effect.BonusWeight is not (>0 and <=100000)||quote.FailureWeight is <0 or >100000)
             throw new InvalidDataException("Equipment potion or crafting probability is invalid");
         // The PVF argument uses the same 100,000-unit scale as the upgrade
         // tables. Subtract from failure once after any portable device modifier.

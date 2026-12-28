@@ -48,6 +48,22 @@ internal static partial class MedalDropTests
             }
             using var read=old.CreateCommand();read.CommandText="SELECT sql FROM sqlite_schema WHERE name='local_item_assets'";
             ddl=NativeStorageSql.Rewrite((string)read.ExecuteScalar()!);
+            // The v39 fixture predates the receipt ledger. Restore both the old table
+            // and its insert trigger, including a nonempty award for the retry.
+            string OldDdl(string name)=>NativeStorageSql.Rewrite((string)Value(old,$"SELECT sql FROM sqlite_schema WHERE name='{name}'")!);
+            string table=OldDdl("local_character_receipts"),trigger=OldDdl("next_character_receipts_insert");
+            Sql(db,$"""
+                DROP TRIGGER s9a1_next_character_receipts_insert;
+                DROP VIEW s9a1_local_character_receipts;
+                DROP TABLE s9a1_local_receipt_index;
+                DROP TABLE s9a1_local_receipt_entries;
+                DROP TABLE s9a1_local_receipt_heads; ALTER TABLE s9a1_local_entry_accounts DROP COLUMN event_cera;
+                {table};
+                INSERT INTO s9a1_local_character_receipts
+                  SELECT id,json_object('legacy:gem',json_object('Key','legacy:gem','Input','39','Result','saved','Revision',revision))
+                  FROM s9a1_local_entry_characters;
+                {trigger};
+                """);
             using var update=db.CreateCommand();
             update.CommandText="""
                 UPDATE s9a1_local_item_assets SET template_json=json_set(template_json,'$.PvfGiftItem',json('true'));
@@ -69,6 +85,8 @@ internal static partial class MedalDropTests
         await Check.ThrowsAsync<SqliteException>(()=>SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!).InitializeLocalEntryAsync(default));
         using(var db=Open())
         {
+            Check.Equal("saved",(string)Value(db,"SELECT json_extract(receipts_json,'$.\"legacy:gem\".Result') FROM s9a1_local_character_receipts")!);
+            Check.Equal(0L,(long)Value(db,"SELECT count(*) FROM sqlite_schema WHERE name IN ('s9a1_local_receipt_entries','s9a1_local_receipt_index')")!);
             Check.Equal(39L,(long)Value(db,version)!);
             Check.Equal(ddl,(string)Value(db,definition)!);
             Check.Equal(uid,(string)Value(db,"SELECT instance_id FROM s9a1_local_item_assets WHERE location=0 AND slot=3")!);
@@ -81,6 +99,8 @@ internal static partial class MedalDropTests
             using var db=Open();
             object? Scalar(string text)=>Value(db,text);
             Check.Equal((long)SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).Count,(long)Scalar(version)!);
+            Check.Equal("saved",(string)Scalar("SELECT json_extract(receipt_json,'$.Result') FROM s9a1_local_receipt_entries WHERE receipt_key='legacy:gem'")!);
+            Check.Equal(1L,(long)Scalar("SELECT count(*) FROM s9a1_local_receipt_index WHERE receipt_key='legacy:gem' AND length(digest)=32")!);
             Check.Equal("ok",(string)Scalar("PRAGMA quick_check")!);
             Check.Equal(uid,(string)Scalar("SELECT instance_id FROM s9a1_local_item_assets WHERE location=38 AND slot=56 AND count=7")!);
             Check.Equal(2L,(long)Scalar("SELECT count(*) FROM native_item WHERE list=38 AND slot IN (56,57) AND data=7")!);

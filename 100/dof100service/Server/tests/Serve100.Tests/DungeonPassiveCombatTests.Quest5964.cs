@@ -39,11 +39,9 @@ internal static partial class DungeonPassiveCombatTests
     }
     private static async Task Quest5964WideSacrifices()
     {
-        Check.Equal(Quest5964,LocalDungeonCombatRules.WidePassiveQuest(Wide5964Code,291100308,59601));
-        Check.Equal(Quest5964,LocalDungeonCombatRules.WidePassiveQuest(Wide5964Code,291100308,59600));
-        Check.Equal((ushort)0,LocalDungeonCombatRules.WidePassiveQuest(Wide5964Code,291100309,59601));
-        Check.Equal((ushort)0,LocalDungeonCombatRules.WidePassiveQuest(Wide5964Code&0xFFFF,291100308,59601));
         var f=await Create5964();
+        Check.True(!LocalDungeonCombatRules.SupportedWidePassive(f.Run,f.Run.Room!,Wide5964Code&0xFFFF));
+        Rejected(await f.Executor().ExecuteAsync(Report(Body(Wide5964Code)),f.Context(run:f.Run with {Definition=f.Run.Definition! with {Id=291100309}}),default));
         Check.True(LocalDungeonCombatRules.SupportedWidePassive(f.Run,f.Run.Room!,Wide5964Code));
         Check.True(LocalDungeonCombatRules.PassiveBodyMatches(Report(Body(Wide5964Code))));
         Check.Equal(15U,f.Account.Selected!.Gameplay.Quests.Active[Quest5964].Remaining[0]);

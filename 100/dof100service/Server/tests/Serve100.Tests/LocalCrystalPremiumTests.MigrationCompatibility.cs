@@ -31,7 +31,7 @@ internal static partial class LocalCrystalPremiumTests
         using(var command=db.CreateCommand())
         {
             command.CommandText="PRAGMA table_info(local_entry_accounts)";using var rows=command.ExecuteReader();
-            while(rows.Read())if(rows.GetString(1) is not ("unique_avatar_gauge" or "character_slot_expansion" or "cargo_gold"))columns.Add("\""+rows.GetString(1).Replace("\"","\"\"")+"\"");
+            while(rows.Read())if(rows.GetString(1) is not ("unique_avatar_gauge" or "character_slot_expansion" or "cargo_gold" or "hotkeys" or "mileage" or "event_cera"))columns.Add("\""+rows.GetString(1).Replace("\"","\"\"")+"\"");
         }
         return Rows(db,"SELECT rowid,"+string.Join(',',columns)+" FROM local_entry_accounts ORDER BY rowid");
     }
@@ -40,7 +40,7 @@ internal static partial class LocalCrystalPremiumTests
         var tables=new List<string>();
         using(var read=db.CreateCommand())
         {
-            read.CommandText="SELECT name FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'next_schema_*' AND name<>'local_character_receipts' ORDER BY name";
+            read.CommandText="SELECT name FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'next_schema_*' AND name NOT IN ('local_character_receipts','local_receipt_entries','local_receipt_heads','local_receipt_index') ORDER BY name";
             using var rows=read.ExecuteReader();while(rows.Read())tables.Add(rows.GetString(0));
         }
         return string.Join('\n',tables.Select(table=>table=="local_entry_accounts"?AccountFacts(db):table=="local_entry_characters"?CharacterFacts(db):Rows(db,"SELECT rowid,* FROM \""+table.Replace("\"","\"\"")+"\" ORDER BY rowid")).Where(rows=>rows.Length!=0));

@@ -46,19 +46,14 @@ internal static partial class DungeonPassiveCombatTests
     }
     private static async Task Quest3627WidePassive()
     {
-        // The mapping is exact over dungeon, maze map and U32 object code; it names
-        // the ordered first child, never the parent, and cannot be abused by the
-        // truncated U16 low word or a neighbouring dungeon/map.
-        Check.Equal(Quest3682,LocalDungeonCombatRules.WidePassiveQuest(Wide3627Code,516,91734));
-        Check.Equal((ushort)0,LocalDungeonCombatRules.WidePassiveQuest(Wide3627Code,516,91735));
-        Check.Equal((ushort)0,LocalDungeonCombatRules.WidePassiveQuest(Wide3627Code,517,91734));
-        Check.Equal((ushort)0,LocalDungeonCombatRules.WidePassiveQuest(Wide3627Code&0xFFFF,516,91734));
         var f=await Create3627();var child=f.Catalog.Get(Quest3682)!;var parent=f.Catalog.Get(Quest3627)!;
         Check.True(LocalQuestsRules.IsOrderedPassiveFirstChild(child,f.Catalog));
         Check.True(LocalDungeonCombatRules.SupportedWidePassive(f.Run,f.Run.Room!,Wide3627Code));
         Check.True(LocalDungeonCombatRules.PassiveBodyMatches(Report(Body(Wide3627Code))));
         long revision=f.Account.Selected!.Revision;
-        foreach(uint invalid in new uint[]{0,Wide3627Code&0xFFFF,65535,Wide3627Code-1,Wide3627Code+1,80458,uint.MaxValue})
+        PassiveScriptAck(await f.Execute(Report(Body(0))),f.Run);
+        Rejected(await f.Execute(Report(Body(0,owner:f.Account.Selected!.Id))));
+        foreach(uint invalid in new uint[]{Wide3627Code&0xFFFF,65535,Wide3627Code-1,Wide3627Code+1,80458,uint.MaxValue})
             Rejected(await f.Execute(Report(Body(invalid))));
         Rejected(await f.Execute(Report(Body(Wide3627Code,owner:f.Account.Selected!.Id))));
         Rejected(await f.Execute(Report(Body(Wide3627Code,count:1))));
@@ -105,8 +100,7 @@ internal static partial class DungeonPassiveCombatTests
         Check.True(confirmed.Prepared is null);Check.Equal("Progressed",((LocalGameplayOutcome)confirmed.Outcome!).Status);
         var confirmedDurable=await f.Store.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
         Check.Equal(revision+1,confirmedDurable.Selected!.Revision);
-        // The town confirmation accepts this wide source for the ordered child:
-        // code allow-list plus the exact map mapping, not only standalone quests.
+        // Town confirmation reads the permanent receipt for the ordered child.
         var cold=new SqliteStateStore(f.File);f.Account=await cold.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
         f.Assets=await cold.ReadAssetsAsync(f.Account,default);Guid runId=f.Run.RunId;f.Run=LocalDungeonState.Empty;
         Check.Equal(runId,LocalQuestsRules.RequireCompletedTownPassive(f.Account.Selected!,f.Assets,child,f.Catalog,f.Account));

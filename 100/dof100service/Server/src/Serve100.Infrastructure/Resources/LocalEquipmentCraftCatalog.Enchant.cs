@@ -46,7 +46,7 @@ public sealed partial class LocalEquipmentCraftCatalog
         }
     }
 
-    public static LocalEquipmentEnchantDefinition ParseEnchant(uint id,string bead,string beadHash,string card,string cardHash)
+    public static LocalEquipmentEnchantDefinition ParseEnchant(uint id,string bead,string beadHash,string card,string cardHash,bool creature=false)
     {
         EnchantRequire(id is >0 and <=int.MaxValue && EnchantHash(beadHash) && EnchantHash(cardHash),"resource identity");
         EnchantRequire(CommerceResourceTexts.Section(bead,"stackable type").Trim()=="`[enchant waste]` 0","bead family");
@@ -73,10 +73,16 @@ public sealed partial class LocalEquipmentCraftCatalog
         string[] supported=["[weapon]","[title name]","[coat]","[shoulder]","[pants]","[waist]","[shoes]",
             "[amulet]","[wrist]","[ring]","[support]","[magic stone]","[earring]"];
         // 同一张卡片可以同时支持宠物等其他部位，保留装备部位即可；只有宠物专用卡没有可附魔的装备。
-        types=types.Where(x=>supported.Contains(x,StringComparer.OrdinalIgnoreCase)).ToArray();
+        types=types.Where(x=>creature?x=="[creature]":supported.Contains(x,StringComparer.OrdinalIgnoreCase)).ToArray();
         EnchantRequire(types.Length!=0,"card equipment types unsupported");
+        var targets=EnchantItemIds(bead,"target item id");
+        if(creature&&EnchantItemIds(card,"target item id") is {Length:>0} pets)
+        {
+            targets=targets.IsEmpty?pets:targets.Intersect(pets).ToImmutableArray();
+            EnchantRequire(!targets.IsEmpty,"bead and card target different pets");
+        }
         return new(id,cardId,EnchantLevels(card),types.ToImmutableArray(),
-            EnchantItemIds(bead,"target item id"),EnchantItemIds(bead,"bead limited usable item"),beadHash,cardHash)
+            targets,EnchantItemIds(bead,"bead limited usable item"),beadHash,cardHash)
         {
             MinimumLevel=minimumLevel.Length==0?1:(int)Math.Min(minimumLevel[0],int.MaxValue),
             MaximumLevel=maximumLevel.Length==0?int.MaxValue:(int)Math.Min(maximumLevel[0],int.MaxValue),
@@ -86,7 +92,7 @@ public sealed partial class LocalEquipmentCraftCatalog
         };
     }
 
-    private static uint EnchantCardIdentity(string bead)
+    internal static uint EnchantCardIdentity(string bead)
     {
         string explicitId=CommerceResourceTexts.Section(bead,"monster card id").Trim();
         string fallbackId=CommerceResourceTexts.Section(bead,"enchant index").Trim();

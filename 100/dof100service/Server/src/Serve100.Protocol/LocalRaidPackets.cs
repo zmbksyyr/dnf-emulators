@@ -96,7 +96,7 @@ public static partial class LocalRaidPackets
     {
         // 有存档编成时每个频道都补一次 N1762，团本频道 78 没有存档也要发空编成。
         if(squads is not null&&channel!=78)yield return (1762,squads);
-        if(channel is not (67 or 68 or 76 or 78))yield break;
+        if(channel is not (45 or 50 or 67 or 68 or 76 or 78))yield break;
         yield return (1220,new byte[16]);
         if(channel==78)yield return (1762,squads??new byte[16]);
         yield return (1330,GuideStatus());
@@ -104,7 +104,7 @@ public static partial class LocalRaidPackets
 
     public static (uint Offset,byte Raid,string Title) ReadSearch(ReadOnlySpan<byte> body)
     {
-        if(body.Length<21||body[0]!=0||body[9] is not (6 or 7))
+        if(body.Length<21||body[0]!=0||body[9] is not (2 or 3 or 6 or 7))
             throw new ProtocolException("Invalid raid search");
         var reader=new PacketReader(body[17..]);
         var title=reader.Block(MaximumTitleBytes);

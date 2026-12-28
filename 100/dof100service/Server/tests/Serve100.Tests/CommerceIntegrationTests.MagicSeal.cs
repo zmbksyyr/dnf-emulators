@@ -120,11 +120,14 @@ internal static partial class CommerceIntegrationTests
         Check.Throws<InvalidDataException>(()=>LocalMagicSealRules.Plan(account,before with {Gold=149},request,catalog));
         Check.Equal(LocalCommerceStatus.Rejected,(await Run(owner,request with {ScrollSlot=0})).Result);
         Check.Equal(LocalCommerceStatus.Rejected,(await Run(owner,request with {Slot=64})).Result);
-        foreach(var attributes in new[]{source.Attributes with {Locked=true},source.Attributes with {Reinforcement=1},source.Attributes with {ExpiresAt=1}})
+        foreach(var attributes in new[]{source.Attributes with {Locked=true},source.Attributes with {ExpiresAt=1}})
         {
             var invalid=LocalItemRules.WithItems(before,[source with {Attributes=attributes}]);
             Check.Throws<InvalidDataException>(()=>LocalMagicSealRules.Plan(account,invalid,request,catalog));
         }
+        var upgraded=LocalItemRules.WithItems(before,[source with {Raw119=source.Raw119.SetItem(10,10),Attributes=source.Attributes with {Reinforcement=10}}]);
+        var opened=LocalItemRules.All(LocalMagicSealRules.Plan(account,upgraded,request,catalog,_=>0)).Single();
+        Check.Equal((byte)10,opened.Attributes.Reinforcement);Check.True(opened.Attributes.MagicSeal is not null);
         var opaque=LocalItemRules.WithItems(before,[source with {Raw119=source.Raw119.SetItem(0x47,1)}]);
         Check.Throws<InvalidDataException>(()=>LocalMagicSealRules.Plan(account,opaque,request,catalog));
         foreach(var invalid in new[]{next with {Gold=before.Gold},next with {Gold=next.Gold-1},next with {Cera=next.Cera+1},next with {Coin=next.Coin+1}})

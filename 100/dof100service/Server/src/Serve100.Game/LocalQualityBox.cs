@@ -79,9 +79,9 @@ public static class LocalQualityBoxRules
             ||!LocalItemRules.OrdinaryNew(source)||source.InstanceId==Guid.Empty||source.Count==0
             ||!LocalItemQuickSlots.OpenInventory(source,before)||source.Attributes.Locked||!source.Detail.IsEmpty
             ||character.Level<source.Template.MinimumLevel||character.Job>15||(source.Template.UsableJobs&(1<<character.Job))==0)
-            throw new InvalidDataException("Quality box source identity, quantity or qualification changed");
+            throw LocalUseItemRules.Refuse("调整箱数量不足，或当前角色不能使用。");
         LocalMagicSealRules.ValidateState(target);
-        bool supported=SupportedTarget(target);
+        bool supported=LocalEquipmentCraftRules.Available(target)&&LocalEquipmentCraftRules.UpgradeShape(target);
         if(target.Template.TemplateId!=targetTemplate||!SameTargetTemplate(target.Template,definition)
             ||target.Template.WornSlot is <12 or >25||target.Count!=1||target.InstanceId==Guid.Empty
             ||!supported||!LocalItemRules.Position(target,before)
@@ -90,7 +90,7 @@ public static class LocalQualityBoxRules
         if((mythologyBox||request.Opcode==1733)&&target.Attributes.Mythology is null)
         {
             if(definition.MythologyHash is not {} hash||definition.MythologyOptions is not (3 or 4))
-                throw new InvalidDataException("Mythology adjustment requires mythology equipment");
+                throw LocalUseItemRules.Refuse("只能用于神话装备。");
             // Older grants have no variant window. Use the frozen EQU options and the
             // original quality seed so evaluating the same plan always restores the same rolls.
             var initial=new LocalMythologyState(hash,definition.MythologyOptions,0,0,0);
@@ -109,10 +109,10 @@ public static class LocalQualityBoxRules
         if(scope is not null&&(scope.WornSlots.Count!=0&&!scope.WornSlots.Contains(target.Template.WornSlot)
             ||target.Template.MinimumLevel<scope.MinimumLevel||target.Template.MinimumLevel>scope.MaximumLevel
             ||scope.UnusedRarities.Count!=0&&(catalog.TargetFacts(target.Template.TemplateId) is not {} grade||scope.UnusedRarities.Contains(grade.Rarity))))
-            throw new InvalidDataException("Quality box does not cover this equipment type, level or rarity");
+            throw LocalUseItemRules.Refuse("该调整箱不能用于这件装备。");
         foreach(var row in new[]{source,target})
             if(row.Attributes.ExpiresAt is {} end&&end<=now||row.Template.ResourceExpiration is {} resourceEnd&&resourceEnd<=now)
-                throw new InvalidDataException("Quality box source or target has expired");
+                throw LocalUseItemRules.Refuse("调整箱或装备已过期。");
         if(RequiredRarity(source.Template.TemplateId) is {} rarity)
         {
             var facts=catalog.TargetFacts(target.Template.TemplateId);
@@ -159,21 +159,6 @@ public static class LocalQualityBoxRules
         if(saved==definition)return true;
         return saved.MythologyHash is null&&saved.MythologyOptions==0
             &&saved with {MythologyHash=definition.MythologyHash,MythologyOptions=definition.MythologyOptions}==definition;
-    }
-    // Grade adjustment accepts the same reinforcement/amplify/forge/enchant surface as ordinary
-    // crafting; mythology only contributes its validated five-byte variant window.
-    private static bool SupportedTarget(LocalItemAsset target)
-    {
-        var stripped=target with {Attributes=target.Attributes with {MagicSeal=null}};
-        if(stripped.Attributes.Mythology is not {} state)return LocalEquipmentCraftRules.Ordinary(stripped);
-        if(!LocalMythologyRules.Valid(stripped.Template,state)||stripped.Raw119.Length!=119
-            ||!stripped.Raw119.AsSpan(114,5).SequenceEqual(state.Bytes()))return false;
-        var raw=stripped.Raw119.ToArray();Array.Clear(raw,114,5);
-        return LocalEquipmentCraftRules.Ordinary(stripped with
-        {
-            Template=stripped.Template with {MythologyHash=null,MythologyOptions=0},
-            Attributes=stripped.Attributes with {Mythology=null},Raw119=raw.ToImmutableArray()
-        });
     }
     // Variant IDs occupy the native mythology window; every other opaque byte stays owned by the target.
     private static LocalItemAsset WithMythology(LocalItemAsset target,LocalMythologyState state)
@@ -230,7 +215,7 @@ public sealed class LocalQualityBoxExecutor(ILocalAssetsStore store,ILocalQualit
         }
         catch(LocalEntryLeaseException){return Reject(LocalQualityBoxStatus.LeaseLost);}
         catch(LocalEntryPersistenceException ex){return Reject(LocalQualityBoxStatus.PersistenceFailure,ex.Phase);}
-        catch(InvalidDataException ex){return Reject(LocalQualityBoxStatus.Rejected,ex.Message);}
+        catch(InvalidDataException ex){return Reject(LocalQualityBoxStatus.Rejected,LocalGiftBoxRules.PlayerMessage(ex)??ex.Message);}
         catch(OverflowException){return Reject(LocalQualityBoxStatus.Rejected,"Quality box values exceed native range");}
     }
 }

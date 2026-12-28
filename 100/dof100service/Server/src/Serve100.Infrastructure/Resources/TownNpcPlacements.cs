@@ -10,11 +10,7 @@ namespace Serve100.Infrastructure.Resources;
 /// <summary>Only explicit, unconditional five-token MapScript NPC placements.</summary>
 internal static class TownNpcPlacements
 {
-    internal const string Quest3162NpcPath = "npc/rothon.npc";
     internal const string HiddenNpcPath = "etc/hiddenNpc.etc";
-    // This narrow quest support does not claim to interpret arbitrary NPC
-    // upgrade/visibility policies. Changed NPC scripts require new evidence.
-    internal const string Quest3162NpcHash = "029A698EA133C1A2328B894A9D7053383EAF72966FAD42730DE73970B4E2E933";
     internal sealed record Placement(uint Id, ushort X, ushort Y);
     internal const string SeriaRoomMap="map/cataclysm/town/elvengard/new_seria_room.map";
     private const string SeriaImport="map/common/gate_seria.map";
@@ -164,10 +160,14 @@ internal static class TownNpcPlacements
         if(scope.Count!=0)throw new InvalidDataException("Seria map has an incomplete block scope");
     }
 
-    internal static void ValidateQuest3162Visibility(string hiddenText, string npcText, string npcHash)
-        => ValidateVisibility(hiddenText, npcText, npcHash, 13, Quest3162NpcHash);
+    internal static void ValidateVisibility(string hiddenText,string npcText,string npcHash,uint npcId,string expectedHash)
+    {
+        ValidateVisibility(hiddenText,npcText,npcId);
+        if(!ResourcePins.Matches(npcHash,expectedHash,$"npc{npcId}"))
+            throw new InvalidDataException($"NPC {npcId} script differs from the confirmed resource");
+    }
 
-    internal static void ValidateVisibility(string hiddenText, string npcText, string npcHash, uint npcId, string expectedHash)
+    internal static void ValidateVisibility(string hiddenText,string npcText,uint npcId)
     {
         if (hiddenText.Length > 1024 * 1024 || npcText.Length > 1024 * 1024)
             throw new InvalidDataException("NPC range visibility text exceeds its parser budget");
@@ -181,18 +181,11 @@ internal static class TownNpcPlacements
             || sequence.Chunk(3).Any(row => row[0] is <= 0 or >= 30000 || row[1] is <= 0 or >= 30000 || row[2] is <= 0 or > 255))
             throw new InvalidDataException("NPC range hidden-NPC list or visibility sequence is malformed");
         if (ids.Contains(checked((int)npcId))) throw new InvalidDataException($"NPC range target {npcId} is hidden by the resource default");
-        if (sequence.Contains(checked((int)npcId))) throw new InvalidDataException($"NPC range target {npcId} participates in an unsupported visibility sequence");
-        // Route the whole-file pin through Resources:StrictContentPins. A direct
-        // comparison ignored the relaxed deployment and broke mainline quests
-        // 3162/3224/3281/3672; the structural visibility checks always apply.
-        if (!Serve100.Game.ResourcePins.Matches(npcHash, expectedHash, $"npc{npcId}") || string.IsNullOrWhiteSpace(npcText)
+        // 可见性顺序的三个字段是任务、任务、顺序类型，不与 NPC 编号比较。
+        if (string.IsNullOrWhiteSpace(npcText)
             || Regex.IsMatch(npcText, @"^[ \t]*\[/?upgrade\]", RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, Timeout))
             throw new InvalidDataException($"NPC range target {npcId} upgrade/visibility script differs from the confirmed resource");
     }
-
-    internal static LocalQuestNpcRangeTarget FreezeQuest3162Target(string townText, string townHash,
-        Func<string, (string Text, string Hash)> readMap)
-        => FreezeTarget(townText, townHash, readMap, 13, 40, 3);
 
     internal static LocalQuestNpcRangeTarget FreezeTarget(string townText, string townHash,
         Func<string, (string Text, string Hash)> readMap, uint npcId, ushort town, ushort area)

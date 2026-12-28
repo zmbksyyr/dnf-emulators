@@ -13,13 +13,20 @@ namespace Serve100.Tests;
 internal static partial class DungeonPassiveCombatTests
 {
     private static LocalQuestDefinition StandaloneQuest(ushort id)=>Passive with {Id=id,Parent=0,Grade="epic",
-        Data=id switch {3210=>[27,-1,80456,3,1],3258=>[152,-1,69268,3,1],_=>[25,-1,80458,3,1]},
-        DestinationDungeons=id switch {3210=>[27],3258=>[152],_=>[25]}};
+        Data=id switch {3210=>[27,-1,80456,3,1],3258=>[152,-1,69268,3,1],19998=>[19992,0,0x1234567,3,1],_=>[25,-1,80458,3,1]},
+        DestinationDungeons=id switch {3210=>[27],3258=>[152],19998=>[19992],_=>[25]}};
     private static async Task StandaloneWide(ushort id)
     {
         var quest=StandaloneQuest(id);uint code=(uint)quest.Data[2];
         var f=await Fixture.Create(standalone:true,standaloneId:id);var report=Report(Body(code));long revision=f.Account.Selected!.Revision;
-        Check.Bytes(id switch {3210=>[0x48,0x3a,1,0,255,255],3258=>[0x94,0x0e,1,0,255,255],_=>[0x4a,0x3a,1,0,255,255]},report.CompleteBody[..6].ToArray());
+        Check.Bytes(id switch {3210=>[0x48,0x3a,1,0,255,255],3258=>[0x94,0x0e,1,0,255,255],
+            19998=>[0x67,0x45,0x23,1,255,255],_=>[0x4a,0x3a,1,0,255,255]},report.CompleteBody[..6].ToArray());
+        if(id==19998)
+        {
+            var wrong=f.Run with {Definition=f.Run.Definition! with {Difficulty=1}};
+            Rejected(await f.Executor().ExecuteAsync(report,f.Context(run:wrong),default));
+            Check.True(!LocalQuestsRules.IsStandalonePassiveObjective(quest with {DestinationDungeons=[19993]}));
+        }
         if(id==3258)
         {
             Rejected(await f.Execute(Report(Body(500,f.Account.Selected!.Id))));
@@ -38,13 +45,18 @@ internal static partial class DungeonPassiveCombatTests
             Rejected(await f.Execute(report));f.Settlement=LocalDungeonSettlementState.Empty;
             Rejected(await f.Executor().ExecuteAsync(report,f.Context(run:f.Run with {DungeonCleared=true}),default));
         }
-        foreach(uint invalid in new uint[]{0,code&65535,65535,code-1,code+1,id==3210?80458U:80456U,uint.MaxValue})Rejected(await f.Execute(Report(Body(invalid))));
-        foreach(var run in new[]{f.Run with {Phase=LocalDungeonPhase.Loading},f.Run with {Owner=Guid.NewGuid()},
-            f.Run with {Definition=f.Run.Definition! with {QuestConnections=[]}},f.Run with {Room=f.Run.Room! with {MapId=f.Run.Room.MapId+1}},
+        // The existing C39 script-removal and inactive-run ACKs must never
+        // prepare an award, mark a placement used, or advance the quest.
+        PassiveScriptAck(await f.Execute(Report(Body(0))),f.Run);
+        Rejected(await f.Execute(Report(Body(0,owner:f.Account.Selected!.Id))));
+        foreach(uint invalid in new uint[]{code&65535,65535,code-1,code+1,id==3210?80458U:80456U,uint.MaxValue})Rejected(await f.Execute(Report(Body(invalid))));
+        foreach(var run in new[]{f.Run with {Phase=LocalDungeonPhase.Loading},f.Run with {Owner=Guid.NewGuid()}})
+            PassiveScriptAck(await f.Executor().ExecuteAsync(report,f.Context(run:run),default),run);
+        foreach(var run in new[]{f.Run with {Definition=f.Run.Definition! with {QuestConnections=[]}},f.Run with {Room=f.Run.Room! with {MapId=f.Run.Room.MapId+1}},
             f.Run with {Definition=f.Run.Definition! with {Id=id==3210?25U:27U}},
             f.Run with {Room=f.Run.Room! with {PassiveObjectCodes=[code,code]}}})
             Rejected(await f.Executor().ExecuteAsync(report,f.Context(run:run),default));
-        Sql(f.File,"CREATE TRIGGER wide_passive_rollback BEFORE UPDATE OF receipts_json ON local_character_receipts BEGIN SELECT RAISE(ABORT,'wide passive rollback'); END");
+        Sql(f.File,"CREATE TRIGGER wide_passive_rollback BEFORE INSERT ON local_receipt_entries BEGIN SELECT RAISE(ABORT,'wide passive rollback'); END");
         Rejected(await f.Execute(report));
         Sql(f.File,"DROP TRIGGER wide_passive_rollback");
         var saved=await f.Store.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
@@ -72,6 +84,14 @@ internal static partial class DungeonPassiveCombatTests
         var cold=new SqliteStateStore(f.File);f.Account=await cold.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
         f.Assets=await cold.ReadAssetsAsync(f.Account,default);Guid runId=f.Run.RunId;f.Run=LocalDungeonState.Empty;
         Check.Equal(runId,LocalQuestsRules.RequireCompletedTownPassive(f.Account.Selected!,f.Assets,quest,f.Catalog,f.Account));
+        if(id==19998)
+        {
+            var receipt=f.Assets.Receipts[key];
+            var input=JsonSerializer.Deserialize<LocalDungeonPassiveDeathReceiptInput>(receipt.Input)!;
+            var wrong=receipt with {Input=JsonSerializer.Serialize(input with {Difficulty=1})};
+            var altered=f.Assets with {Receipts=f.Assets.Receipts.SetItem(key,wrong)};
+            Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireCompletedTownPassive(f.Account.Selected!,altered,quest,f.Catalog,f.Account));
+        }
         var quests=new LocalQuestsExecutor(cold,f.Catalog,new LocalGameplayRulesTests.ProgressionCatalog(),_=>null,new FoundationExecutor());
         var claim=await quests.ExecuteAsync(new LocalQuestCompleteCommand(id),f.Context(),default);Check.True(claim.Prepared is not null);
         using(claim.Prepared!)

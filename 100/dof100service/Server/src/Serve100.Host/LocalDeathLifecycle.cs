@@ -40,6 +40,7 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
     private async Task Run(RouteContext context,CancellationToken token)
     {
         using var timer=new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+        long lastBagCheck=0;
         try
         {
             while(await timer.WaitForNextTickAsync(token))
@@ -51,10 +52,22 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                     finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}
                 }
                 var snapshot=context.Session.Snapshot;
+                var now=_time.GetUtcNow();
+                if(now.ToUnixTimeSeconds()!=lastBagCheck)
+                {
+                    lastBagCheck=now.ToUnixTimeSeconds();
+                    if(snapshot.Get<LocalAssetsSnapshot>() is {} bag && LocalInventoryExpiryRules.HasExpiredBag(bag,now))
+                    {
+                        await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);
+                        try{await LocalAssetsModule.ExpireBagAsync(context,bag,token);}
+                        finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}
+                        snapshot=context.Session.Snapshot;
+                    }
+                }
                 if(snapshot.Get<LocalRaidState>() is {Finished:true,ValidOzma:true})
                     await LocalRaidAuctionModule.PulseAsync(context,token);
-                if(snapshot.Get<LocalRaidState>() is {Timer:{} raidTimer} raid&&raidTimer.Due(_time)
-                    &&(!raid.Finished||snapshot.Get<LocalDungeonState>() is {Gate:LocalOzmaGuide.Gate or LocalSirocoRun.Gate,DungeonCleared:true}))
+                if(snapshot.Get<LocalRaidState>() is {Timer:{} raidTimer} raid&&raidTimer.Due(_time,raid.Preparation)
+                    &&(!raid.Finished||snapshot.Get<LocalDungeonState>() is {Gate:LocalOzmaGuide.Gate or LocalSirocoRun.Gate or LocalClassicRaidRun.FiendGate or LocalClassicRaidRun.PreyGate,DungeonCleared:true}))
                 {
                     // Keep N571/board bursts contiguous with dungeon loading and town recovery.
                     await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);

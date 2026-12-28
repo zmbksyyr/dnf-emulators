@@ -24,10 +24,9 @@ public sealed partial class LocalDungeonCardRewardCatalog : ILocalDungeonCardRew
     private readonly PvfResourceProvider? _resources;
     private readonly object _gate=new();
     private Snapshot? _snapshot;
-    private sealed record GoldRow(uint Amount,int Variance);
     private sealed record ProbabilityRow(byte Minimum,byte Maximum,uint Probability);
     private sealed record Window(byte Down,byte Up);
-    private sealed record Snapshot(ImmutableDictionary<byte,GoldRow> Levels,decimal NormalRate,string Hash)
+    private sealed record Snapshot(LocalDungeonGoldTable Levels,decimal NormalRate,string Hash)
     {
         // Drop-kind uses the authorized older random/specific branch. Item-type
         // routing remains a maximum-likelihood policy, not N9 server proof.
@@ -139,18 +138,7 @@ public sealed partial class LocalDungeonCardRewardCatalog : ILocalDungeonCardRew
     {
         if(common.Length>Budget || clear.Length>Budget || !ValidHash(commonHash) || !ValidHash(clearHash))
             throw new InvalidDataException("Card reward resources exceed preparation bounds or lack byte identities");
-        string[] values=Tokens(LocalGameplayResourceText.Section(common,"gold drop ref table"));
-        if(values.Length is 0 or >765 || values.Length%3!=0)
-            throw new InvalidDataException("Card gold table requires complete level/amount/variance rows");
-        var levels=ImmutableDictionary.CreateBuilder<byte,GoldRow>();
-        for(int at=0;at<values.Length;at+=3)
-        {
-            if(!byte.TryParse(values[at],NumberStyles.None,CultureInfo.InvariantCulture,out byte level) || level==0
-                || !uint.TryParse(values[at+1],NumberStyles.None,CultureInfo.InvariantCulture,out uint amount) || !native&&amount==0
-                || !int.TryParse(values[at+2],NumberStyles.None,CultureInfo.InvariantCulture,out int variance) || variance is <0 or >99
-                || !levels.TryAdd(level,new(amount,variance)))
-                throw new InvalidDataException("Card gold table has invalid or repeated level rows");
-        }
+        var levels=new LocalDungeonGoldTable(common,allowZero:native);
         string[] rates=Tokens(LocalGameplayResourceText.Section(clear,"dungeon difficulty gold drop bonusrate"));
         if(rates.Length!=5)throw new InvalidDataException("Card gold resource requires the matching five difficulty multipliers");
         var multipliers=new decimal[5];
@@ -161,7 +149,7 @@ public sealed partial class LocalDungeonCardRewardCatalog : ILocalDungeonCardRew
         var identity=new StringBuilder().Append(Policy).Append('\n').Append(Rules).Append('\n')
             .Append(CommonPath).Append('|').Append(commonHash.ToUpperInvariant()).Append('\n')
             .Append(ClearPath).Append('|').Append(clearHash.ToUpperInvariant()).Append('\n');
-        foreach(var pair in levels.OrderBy(row=>row.Key))
+        foreach(var pair in levels.ByLevel.OrderBy(row=>row.Key))
             identity.Append("G|").Append(pair.Key.ToString(CultureInfo.InvariantCulture)).Append('|')
                 .Append(pair.Value.Amount.ToString(CultureInfo.InvariantCulture)).Append('|')
                 .Append(pair.Value.Variance.ToString(CultureInfo.InvariantCulture)).Append('\n');
@@ -222,7 +210,7 @@ public sealed partial class LocalDungeonCardRewardCatalog : ILocalDungeonCardRew
             identity.Append("acquisition|").Append(row.Id).Append('|').Append(row.Template?.InitialSealed==true).Append('|').Append(row.RequiresMagicSeal).Append('\n');
         string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity.ToString())));
         if(equipmentGeneration is not null)hash=equipmentGeneration.BindInitialDurability(hash);
-        return new(levels.ToImmutable(),multipliers[0],hash){DropKindProbabilities=kind,
+        return new(levels,multipliers[0],hash){DropKindProbabilities=kind,
             DropItemTypeProbabilities=itemType,DifficultyRates=multipliers.ToImmutableArray(),DifficultyItemBonuses=itemBonuses,
             GuideHash=GuideHash(hash),
             Probabilities=probabilities,Rarity=rarity,Windows=windows,MapRates=mapRates,SoloPartyRate=soloPartyRate,Rank=rank,
@@ -243,13 +231,16 @@ public sealed partial class LocalDungeonCardRewardCatalog : ILocalDungeonCardRew
         // item selection. Keep the session character level intact; normalize
         // only this plan and its draws. Zero is the legacy definition sentinel.
         if(run.Definition is {BasisLevel:>0} source)run=run with {RewardLevel=source.BasisLevel};
+        // 航路独立金币等级不参与免费牌的装备选池，也不改变已冻结的抽取序列。
+        byte goldLevel=run.Definition is {StormGoldBasisLevel:>0} storm?storm.StormGoldBasisLevel:run.RewardLevel;
         // Other quest difficulties remain outside this reward owner. A guide
         // variant must have been explicitly admitted by its frozen resource rows.
         if(run.RunId==Guid.Empty || run.Phase!=LocalDungeonPhase.Ready || !run.DungeonCleared
             || run.Definition is null || run.Definition.Difficulty>=snapshot.DifficultyRates.Length
             ||run.Definition.Difficulty!=0&&!run.Definition.SelectableDifficulties.Contains(run.Definition.Difficulty)
-            || weightedKills==0 || !snapshot.Levels.TryGetValue(run.RewardLevel,out var row))
-            throw new InvalidDataException("Card gold requires a cleared normal run, supported reward level and committed kill weight");
+            || weightedKills==0 || goldLevel==0)
+            throw new InvalidDataException("Card gold requires a cleared normal run, positive reward level and committed kill weight");
+        var row=snapshot.Levels.At(goldLevel);
         bool guide=run.Definition.Difficulty!=0;
         string hash=guide?snapshot.GuideHash:snapshot.Hash;
         try

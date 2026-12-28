@@ -64,7 +64,7 @@ public static class LocalMagicSealRules
         var rows=LocalItemRules.All(before);
         var row=rows.SingleOrDefault(x=>x.Location==0&&x.Slot==request.Slot);
         if(row is null||row.Count!=1||row.InstanceId==Guid.Empty||row.Slot>LocalItemRules.BagLastSlot(row,before)
-            ||row.Attributes.Locked||row.Attributes.MagicSeal is not {} original)
+            ||!LocalEquipmentCraftRules.Available(row)||row.Attributes.MagicSeal is not {} original)
             throw new InvalidDataException("Magic-seal modification requires unlocked, unsealed bag equipment");
         ValidateState(row);
         var options=original.Options.ToArray();
@@ -133,8 +133,14 @@ public static class LocalMagicSealRules
     private static void RequireSource(LocalItemAsset row)
     {
         if(row.Location!=0 || row.Template.Kind==LocalItemKind.Stackable || row.Count!=1 || row.InstanceId==Guid.Empty
-            || row.Attributes.MagicSeal is not null || !LocalItemRules.OrdinaryNew(row))
-            throw new InvalidDataException("Magic-seal removal requires an unmodified unlocked sealed equipment instance");
+            || row.Attributes.MagicSeal is not null || !LocalEquipmentCraftRules.Available(row) || !Supported(row))
+            throw new InvalidDataException("Magic-seal removal requires an unlocked sealed equipment instance");
+    }
+    // 封印只占核心 0x47..0x56，与强化、增幅、锻造、附魔互不影响，先强化后解封和先解封后强化都成立。
+    private static bool Supported(LocalItemAsset row)
+    {
+        var plain=row with {Attributes=row.Attributes with {MagicSeal=null}};
+        return LocalItemRules.OrdinaryNew(plain)||LocalEquipmentCraftRules.UpgradeShape(plain);
     }
     public static void ValidateState(LocalItemAsset row)
     {
@@ -143,7 +149,7 @@ public static class LocalMagicSealRules
         if(state.First is null || state.Third is not null && state.Second is null || state.PolicyVersion!=1 || state.GoldCost==0
             || state.ResourceHash!=row.Template.ResourceHash || options.Any(o=>o.Id==0 || o.FirstRatio>100 || o.SecondRatio>100)
             || options.Select(o=>o.Id).Distinct().Count()!=options.Length || row.Template.Kind==LocalItemKind.Stackable
-            || !LocalItemRules.OrdinaryNew(row with {Attributes=row.Attributes with {MagicSeal=null}}))
+            || !Supported(row))
             throw new InvalidDataException("Saved magic-seal state is invalid or conflicts with opaque equipment fields");
         if(state.Modification is {} change&&(change.GoldCost==0||change.Index>=options.Length
             ||change.Option is not {Id:>0,FirstRatio:<=100,SecondRatio:<=100}
@@ -165,7 +171,7 @@ public static class LocalMagicSealRules
         if(old.Attributes.MagicSeal is {} original)
         {
             ValidateState(old);
-            if(old.Location!=0||old.Attributes.Locked||old.Slot>LocalItemRules.BagLastSlot(old,before)
+            if(old.Location!=0||!LocalEquipmentCraftRules.Available(old)||old.Slot>LocalItemRules.BagLastSlot(old,before)
                 ||state.Modification is not {} change||original with {Modification=change}!=state
                 ||original.Modification is {} previous&&previous.Index!=change.Index)
                 throw new InvalidDataException("Magic-seal modification changed the original seal or selected index");

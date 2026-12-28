@@ -54,7 +54,10 @@ public static class LocalEquipmentPackets
     private static byte[] NativeActorCore(LocalEquipmentView row,bool creature)
     {
         Validate(row,creature);
-        return NativeActorFields(row,creature);
+        var r=NativeActorFields(row,creature);
+        // N2 Mode1/3 会重建穿戴物品。普通装备和宠物共用卡号 U32、升级数 U8，装扮不写。
+        if(row.Slot>11)row.Raw119.AsSpan(14,5).CopyTo(r.AsSpan(22,5));
+        return r;
     }
     private static byte[] NativeActorFields(LocalEquipmentView row,bool creature)
     {
@@ -98,16 +101,12 @@ public static class LocalEquipmentPackets
     public static byte[] NativeActorRow(LocalEquipmentView row)
     {
         var r=NativeActorCore(row,false);
-        // 原生 Mode1 普通装备行的 103 字节固定部分携带附魔、增幅和锻造：
-        // 22..25 为附魔卡片 ID，26 为卡片升级数，27/28..29 为增幅类型/数值，39 为锻造等级。
-        // 这些与库存核心 raw119[14..18]、raw119[19..21]、raw119[0x57] 同义，不能只写耐久与强化。
         var raw=row.Raw119;
         // 绝对期限位于固定部分 +31；装扮的徽章孔和染色块在它之前插入。
         raw.AsSpan(56,4).CopyTo(r.AsSpan(31,4));
         if(row.Slot>11)
         {
-            BinaryPrimitives.WriteUInt32LittleEndian(r.AsSpan(22),BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(14,4)));
-            r[26]=raw[18];r[27]=row.AmplificationType;BinaryPrimitives.WriteUInt16LittleEndian(r.AsSpan(28),row.AmplificationValue);r[39]=row.Forge;
+            r[27]=row.AmplificationType;BinaryPrimitives.WriteUInt16LittleEndian(r.AsSpan(28),row.AmplificationValue);r[39]=row.Forge;
             // 库存 +114 的五字节是 Mode1 的第一个五字节块（+62）；最后一块（+98）对应库存 +148。
             // 成品服 20261221-222433 神话 100390336：库存 01 01 01 01 00，Mode1 +62 同值，+98 全零。
             raw.AsSpan(114,5).CopyTo(r.AsSpan(62,5));

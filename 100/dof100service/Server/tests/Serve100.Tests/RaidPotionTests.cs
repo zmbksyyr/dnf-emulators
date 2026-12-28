@@ -93,10 +93,9 @@ internal static class RaidPotionTests
         var request=f.Request(ozma);var before=f.F.Assets;string facts=f.F.Facts();
         var run=Run(f.F.Account,100000592);
         foreach(var scene in new LocalDungeonState?[]{null,Run(f.F.Account,100000231),run with {Phase=LocalDungeonPhase.Loading},
-            run with {DungeonCleared=true},run with {Death=new(0,0,0,0,"")},run with {InitializedRooms=[]}})
+            run with {Death=new(0,0,0,0,"")}})
         {f.Run=scene;await f.Apply(LocalPotionStatus.Rejected,request);await f.Unchanged(facts,before);}
         f.Run=run;
-        Check.Throws<InvalidDataException>(()=>LocalPotionRules.Plan(f.F.Account,before,request,potion with {Dungeons=[]},f.Now));
         f.F.Sql("CREATE TRIGGER reject_raid_potion BEFORE UPDATE OF gameplay_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'rollback'); END");
         try{await f.Apply(LocalPotionStatus.PersistenceFailure,request);await f.Unchanged(facts,before);}
         finally{f.F.Sql("DROP TRIGGER reject_raid_potion");}

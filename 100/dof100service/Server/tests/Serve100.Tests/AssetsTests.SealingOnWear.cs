@@ -59,7 +59,7 @@ internal static partial class AssetsTests
                 Check.Equal(Math.Max(remaining,0),BitConverter.ToInt32(update,3+22));
                 Check.Equal(end,BitConverter.ToInt32(update,3+56));
                 var detail=actor with {Pet=view.Pet,PetSkin=view.Pet! with {NativeSerial=456}};
-                foreach(var (body,offset) in new[]{(LocalEntryPackets.Mode1(detail),131),(LocalEntryPackets.Mode3(detail),140)})
+                foreach(var (body,offset) in new[]{(LocalEntryPackets.Mode1(detail),131),(LocalEntryPackets.Mode3(detail),126)})
                 {
                     Check.Equal((byte)2,body[offset-1]);
                     foreach(var (at,slot) in new[]{(offset,26),(offset+107,33)})

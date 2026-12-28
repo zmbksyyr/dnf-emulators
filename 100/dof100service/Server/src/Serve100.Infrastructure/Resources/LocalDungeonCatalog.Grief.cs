@@ -12,7 +12,8 @@ public sealed partial class LocalDungeonCatalog
     /// later floors are resolved from permanent clear receipts at entry time.</summary>
     internal static ImmutableArray<LocalDungeonDefinition> BuildGrief(string world,string parameters,Func<uint,string> readDungeon,
         Func<uint,string> readMap,IReadOnlyDictionary<long,string> mapIndex,Func<uint,bool> knownMonster,Func<uint,bool> knownAic,
-        Func<uint,LocalItemTemplate?>? item=null)
+        ImmutableArray<LocalDungeonClearRewardSource.CardSlotRewardTable> tables,Func<uint,LocalItemTemplate?> item,
+        Func<uint,string>? readAic=null)
     {
         var selector=ParseSkySelector(world);
         if(selector.Count(row=>row.Dungeon==LocalGriefRules.FirstDungeon&&row.Quest==-1&&!row.InProgress)!=1)
@@ -47,6 +48,7 @@ public sealed partial class LocalDungeonCatalog
         }
         if(reverse.Count!=LocalGriefRules.TopFloor)
             throw new InvalidDataException("Grief tower map registration is incomplete");
+        var rewards=GriefRewards(parameters,tables);
         var result=ImmutableArray.CreateBuilder<LocalDungeonDefinition>(LocalGriefRules.TopFloor);
         for(int floor=LocalGriefRules.FirstFloor;floor<=LocalGriefRules.TopFloor;floor++)
         {
@@ -74,7 +76,7 @@ public sealed partial class LocalDungeonCatalog
             {
                 if(row.Length!=3||row[0] is <=0 or >uint.MaxValue||row[1] is <=0 or >ushort.MaxValue||row[2]!=1)
                     throw new InvalidDataException("Grief tower required item row is unsupported");
-                uint code=(uint)row[0];var template=item?.Invoke(code)
+                uint code=(uint)row[0];var template=item(code)
                     ??throw new InvalidDataException("Grief tower invitation template is unavailable");
                 if(template.Kind!=LocalItemKind.Stackable)
                     throw new InvalidDataException("Grief tower invitation is not a stackable item");
@@ -82,9 +84,11 @@ public sealed partial class LocalDungeonCatalog
             }
             if(tickets.Count==0||tickets.Select(ticket=>ticket.Item).Distinct().Count()!=tickets.Count)
                 throw new InvalidDataException("Grief tower floor has no paid re-entry invitation");
-            string frozenSource=LocalGriefRules.Policy+world+parameters+definition.ResourceHash
+            var reward=rewards[floor-1];
+            string frozenSource=LocalGriefRules.Policy+world+parameters+definition.ResourceHash+reward.Hash
                 +string.Join('|',tickets.Select(ticket=>$"{ticket.Item}:{ticket.Count}:{ticket.Mode}"));
-            var bound=definition with {GriefFloor=floor,GriefTickets=tickets.ToImmutable(),GriefRewardTable=GriefRewardTable(parameters,floor),
+            var bound=definition with {GriefFloor=floor,GriefMasterName=GriefMaster(definition,readAic),
+                GriefTickets=tickets.ToImmutable(),GriefRewardTable=reward.Name,GriefRewardSlots=reward.Slots,
                 TowerOfGrief=true,DisableDrops=true,DisableExperience=true,UsesOrdinaryRewards=false,UsesOrdinaryMonsterDrops=false,
                 DisableClearReward=true,EntryFatigueCost=0,RoomFatigueCost=0,SelectableDifficulties=[0],
                 ResourceHash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(frozenSource)))};
@@ -92,30 +96,47 @@ public sealed partial class LocalDungeonCatalog
         }
         return result.MoveToImmutable();
     }
-    /// <summary>Validate the native clear-reward range grammar without granting any
-    /// reward: the reward owner for this tower is not yet paired with a retail capture.</summary>
-    private static string GriefRewardTable(string parameters,int floor)
+    // 取地图标记的敌方首领。第 97 层另有 12 个普通 APC，最后倒下的未必是塔主。
+    private static string? GriefMaster(LocalDungeonDefinition definition,Func<uint,string>? readAic)
     {
+        if(readAic is null)return null;
+        var bosses=definition.Start.Monsters.Where(m=>m is {Type:3,AiScriptIndex:not null,Dummy:false}).ToArray();
+        if(bosses.Length!=1)return null;
+        var name=Match(readAic(bosses[0].Code),@"^\[minimum info\]\s*\x60([^\x60]+)\x60").Groups[1].Value;
+        return string.IsNullOrWhiteSpace(name)||name.Any(char.IsControl)?null:name;
+    }
+    private sealed record GriefPool(string Name,ImmutableArray<LocalGriefSlot> Slots,string Hash);
+    private static ImmutableArray<GriefPool> GriefRewards(string parameters,
+        ImmutableArray<LocalDungeonClearRewardSource.CardSlotRewardTable> tables)
+    {
+        var pools=tables.ToDictionary(table=>table.Name,table=>
+        {
+            var slots=table.Rewards.GroupBy(row=>row.Slot).Select(group=>new LocalGriefSlot(group.Key,
+                [..group.Select(row=>new LocalGriefChoice(row.Item,row.Weight,row.Quantity))])).ToImmutableArray();
+            if(slots.IsEmpty||slots.Any(slot=>slot.Choices.Sum(row=>(long)row.Weight)>10000))
+                throw new InvalidDataException("Invalid Grief reward slots: "+table.Name);
+            return new GriefPool(table.Name,slots,Convert.ToHexString(SHA256.HashData(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(slots))));
+        },StringComparer.Ordinal);
         var ranges=System.Text.RegularExpressions.Regex.Matches(Block(parameters,"each layer dungeon clear reward"),
             @"(\d+)\s+(\d+)\s+`([^`]+)`").Select(match=>(From:int.Parse(match.Groups[1].Value),To:int.Parse(match.Groups[2].Value),
                 Name:match.Groups[3].Value)).ToArray();
         if(ranges.Length==0||ranges.Any(row=>row.From is <1 or >LocalGriefRules.TopFloor||row.To>LocalGriefRules.TopFloor
             ||row.To<row.From||string.IsNullOrWhiteSpace(row.Name)))
             throw new InvalidDataException("Grief tower clear reward range is invalid");
-        int last=0;
+        var floors=ImmutableArray.CreateBuilder<GriefPool>(LocalGriefRules.TopFloor);
         foreach(var row in ranges)
         {
-            if(row.From!=last+1)throw new InvalidDataException("Grief tower clear reward ranges are not contiguous");
-            last=row.To;
+            if(row.From!=floors.Count+1)throw new InvalidDataException("Grief tower clear reward ranges are not contiguous");
+            if(!pools.TryGetValue(row.Name,out var pool))throw new InvalidDataException("Missing Grief reward table: "+row.Name);
+            for(int floor=row.From;floor<=row.To;floor++)floors.Add(pool);
         }
-        if(last!=LocalGriefRules.TopFloor)throw new InvalidDataException("Grief tower clear reward ranges are incomplete");
-        // Reward delivery is paused; freezing the floor-to-table binding keeps
-        // the resource contract intact without invoking any probability owner.
-        return ranges.Single(row=>floor>=row.From&&floor<=row.To).Name;
+        if(floors.Count!=LocalGriefRules.TopFloor)throw new InvalidDataException("Grief tower clear reward ranges are incomplete");
+        return floors.MoveToImmutable();
     }
     internal static LocalDungeonCatalog ParseGriefResources(string world,string parameters,Func<uint,string> readDungeon,
         Func<uint,string> readMap,IReadOnlyDictionary<long,string> mapIndex,Func<uint,bool> knownMonster,Func<uint,bool> knownAic,
-        Func<uint,LocalItemTemplate?>? item=null)=>new(null!)
+        ImmutableArray<LocalDungeonClearRewardSource.CardSlotRewardTable> tables,Func<uint,LocalItemTemplate?> item,
+        Func<uint,string>? readAic=null)=>new(null!)
         {_snapshot=new(ImmutableDictionary<uint,ImmutableArray<LocalDungeonDefinition>>.Empty,ImmutableDictionary<ushort,SkyBranch>.Empty)
-            {Grief=BuildGrief(world,parameters,readDungeon,readMap,mapIndex,knownMonster,knownAic,item)}};
+            {Grief=BuildGrief(world,parameters,readDungeon,readMap,mapIndex,knownMonster,knownAic,tables,item,readAic)}};
 }

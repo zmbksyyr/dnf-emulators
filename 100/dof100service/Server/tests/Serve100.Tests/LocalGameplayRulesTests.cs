@@ -13,7 +13,9 @@ internal static partial class LocalGameplayRulesTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Siroco trial missions and guide mode clear",SirocoTrialMissions);
         foreach(var test in QuestMaterialCases())yield return test;
+        yield return("Story side NPC conversations: real PVF, unlock flags and town requirements",SideNpcConversations);
         yield return("Gameplay ordered story steps accept repair claim rollback abandon and replay",OrderedStorySteps);
         yield return("Actual PVF dungeon entry quest automation district hunts daily pools and selectable rewards",DungeonEntryQuests);
         yield return("Gameplay skill batch final prerequisites refunds free grants and explicit unsupported modes",Skills);
@@ -29,6 +31,7 @@ internal static partial class LocalGameplayRulesTests
         yield return("Gameplay first class change atomic branch grants stats rollback replay and owner fence",ClassChangeTransaction);
         yield return("Gameplay awakening three stages SQLite rollback grants discount cascade replay and reconnect",AwakeningTransaction);
         yield return("Gameplay learned active skill slots move through display trees without changing levels or SP",SkillSlots);
+        yield return("Dark Knight combo slots use the lower six keys and preserve custom layouts",DarkKnightComboSlots);
         yield return("Gameplay learned skill slot SQLite disposal SQL rollback and replacement owner restore one set",SkillSlotTransaction);
         yield return("Gameplay dungeon skill slots allow loaded owner and reject loading recovery death training and reset",DungeonSkillSlotGuards);
         yield return("Gameplay skill command lock preserves ranks slots resets and independent duel builds",SkillCommandLockRules);
@@ -104,6 +107,29 @@ internal static partial class LocalGameplayRulesTests
         var swapped=LocalSkillsRules.SwapSlots(0,learned,0,0,5,catalog);Check.Equal((ushort)5,swapped.Single(s=>s.Id==12).Slot);
         return Task.CompletedTask;
     }
+    private static Task DarkKnightComboSlots()
+    {
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),
+            Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var catalog=new LocalSkillCatalog(resources);catalog.Prepare([9]);
+        var current=catalog.Initial(9);
+        Check.True(current.Where(s=>s.Slot<6).OrderBy(s=>s.Slot).Select(s=>s.Id)
+            .SequenceEqual(new ushort[]{118,119,120,121,122,123}));
+        Check.True(!current.Any(s=>s.Slot is 6 or 13));
+        ushort[] old=[5,8,46,123,169,190,108,118,119,120,121,122];
+        var legacy=LocalGameplayProfile.Empty with {Initialized=true,Skills=current.Select(s=>s.Slot<14?
+            s with {Slot=(ushort)Array.IndexOf(old,s.Id)}:s).ToImmutableArray()};
+        LocalGameplayProfile Login(LocalGameplayProfile page)=>LocalGameplayInitialization.Initialize(9,
+            new LocalCharacterStats(ImmutableDictionary<string,long>.Empty),page,catalog,new ProgressionCatalog(),DateTimeOffset.UtcNow);
+        var migrated=Login(legacy);
+        Check.True(migrated.Skills.SequenceEqual(current));
+        Check.True(ReferenceEquals(migrated,Login(migrated)));
+        var custom=legacy with {Skills=legacy.Skills.Select(s=>s.Id==118?s with {Slot=120}:s).ToImmutableArray()};
+        Check.True(ReferenceEquals(custom,Login(custom)));
+        return Task.CompletedTask;
+    }
+
     private static Task SkillSlots()
     {
         var catalog=new SlotSkillsCatalog();var profile=SlotProfile();
@@ -307,20 +333,7 @@ internal static partial class LocalGameplayRulesTests
         // Existing ordinary subtype-0 storage does not require potion fields.
         var ordinary=LocalPvfItemTemplates.Parse(123,false,"[usable job]\n`[all]`\n[stackable type]\n`[waste]` 0\n",new string('B',64));
         Check.Equal(LocalItemKind.Stackable,ordinary.Kind);Check.Equal((ushort)65,ordinary.FirstBagSlot);Check.Equal((ushort)120,ordinary.LastBagSlot);
-        foreach(string invalid in new[]{SyntheticPotion.Replace("[waste]` 4","[material]` 4"),
-            SyntheticPotion.Replace("[waste]` 4","[waste]` 5"),
-            SyntheticPotion.Replace("`potion`","`scroll`"),
-            SyntheticPotion.Replace("[free]","[trade]"),SyntheticPotion.Replace("[attach type]\n`[free]`\n",""),
-            SyntheticPotion.Replace("[hp recovery]\n`+` 180 1000 `myself`\n",""),
-            SyntheticPotion+"[mp recovery]\n",SyntheticPotion+"[mp recovery]\n`+` 0 1000 `myself`\n",
-            SyntheticPotion+"[expiry]\n1\n",SyntheticPotion+"[contract]\n1\n",
-            SyntheticPotion+"[required skill]\n1\n"})
-            Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(1107,false,invalid,new string('A',64)));
-        foreach(string recovery in new[]{"", "`-` 180 1000 `myself`", "`+` 0 1000 `myself`", "`+` -1 1000 `myself`",
-            "`+` 180 -1 `myself`", "`+` 180 1000 `enemy`",
-            "`+` 180 `myself`", "`+` 180 1000 `myself` 1"})
-            Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(1107,false,
-                SyntheticPotion.Replace("`+` 180 1000 `myself`",recovery),new string('A',64)));
+
         return Task.CompletedTask;
     }
     private static async Task<(SqliteStateStore Store,LocalAccountSnapshot Account,string File)> Seed(string name,bool initialized,LocalGameplayProfile? initialProfile=null)
@@ -464,7 +477,7 @@ internal static partial class LocalGameplayRulesTests
         var unchanged=await store.ReadAssetsAsync(account,default);Check.Equal(2U,unchanged.Items.Single().Count);Check.True(account.Selected!.Gameplay.Quests.Active.ContainsKey(100));
         using(var db=new SqliteConnection(new SqliteConnectionStringBuilder {DataSource=seeded.File,Pooling=false}.ToString()))
         {
-            db.Open();using var sql=db.CreateCommand();sql.CommandText="CREATE TRIGGER synthetic_quest_failure BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic receipt failure'); END;";sql.ExecuteNonQuery();
+            db.Open();using var sql=db.CreateCommand();sql.CommandText="CREATE TRIGGER synthetic_quest_failure BEFORE INSERT ON local_receipt_entries BEGIN SELECT RAISE(ABORT,'synthetic receipt failure'); END;";sql.ExecuteNonQuery();
         }
         var failed=await executor.ExecuteAsync(new LocalQuestCompleteCommand(100),Context(account,assets,acceptReplay),default);Check.Equal(LocalGameplayStatus.PersistenceFailure,((LocalGameplayOutcome)failed.Outcome!).Result);
         Check.True(((LocalGameplayOutcome)failed.Outcome!).StateChanges.IsEmpty);

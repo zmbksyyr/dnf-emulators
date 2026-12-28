@@ -102,7 +102,7 @@ public static class LocalDarkDimension
             c=c with {Gameplay=c.Gameplay with {Mailbox=delivered.Next}};
         }
         var receipt=new LocalRewardReceipt(key,JsonSerializer.Serialize(new Clear(board.Day,definition.Id)),death);
-        return (c,assets with {Receipts=assets.Receipts.Add(key,receipt)},mail,board);
+        return (c,LocalReceiptAdditions.Append(assets,receipt),mail,board);
     }
 
     public static ushort RequireClear(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run)

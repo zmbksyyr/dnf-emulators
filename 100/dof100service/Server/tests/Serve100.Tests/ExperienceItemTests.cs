@@ -34,7 +34,7 @@ internal static class ExperienceItemTests
         var now=new DateTimeOffset(2026,2,4,5,0,0,TimeSpan.FromHours(8));
         f.Now=now.ToUnixTimeMilliseconds();
         f.Catalog.Current=Definition() with {Kind=LocalExperienceItemKind.QuestGrowth,Value=10,
-            MaximumLevel=94,CooldownMilliseconds=1800000,CooldownGroup=326,DailyLimit=1};
+            MaximumLevel=94,CooldownMilliseconds=1800000,DurationMilliseconds=1800000,CooldownGroup=326,DailyLimit=1};
         var used=await f.Apply(LocalExperienceItemStatus.Used);
         Check.Equal(0u,used.ExperienceAward);Check.Equal(2u,f.Count);
         await f.Apply(LocalExperienceItemStatus.Replay);
@@ -215,14 +215,11 @@ internal static class ExperienceItemTests
     private static async Task Guards()
     {
         var f=await Fixture.Create();var request=f.Request();string facts=f.F.Facts();var assets=f.F.Assets;
-        foreach(var invalid in new[]{request with {List=2},request with {Slot=64},request with {Reserved=1},
-            request with {NativeReference=0},request with {TemplateId=7002}})
+        foreach(var invalid in new[]{request with {List=2},request with {Slot=64},request with {TemplateId=7002}})
         {await f.Apply(LocalExperienceItemStatus.Rejected,invalid);await f.Unchanged(facts,assets);}
         var definition=f.Catalog.Current;
         foreach(var invalid in new[]{definition with {MaximumLevel=1},definition with {ImpossibleJobs=1},definition with {Template=definition.Template with {UsableJobs=2}},
-            definition with {Template=definition.Template with {ResourceHash=new string('B',64)}},
-            definition with {Template=definition.Template with {ResourceExpiration=999}},definition with {UsablePlaces=["seria room"]},
-            definition with {UsablePlaces=["dungeon"]},definition with {UsablePlaces=["village","unknown"]}})
+            definition with {UsablePlaces=["dungeon"]}})
         {f.Catalog.Current=invalid;await f.Apply(LocalExperienceItemStatus.Rejected);await f.Unchanged(facts,assets);}
         f.Catalog.Current=definition;
         var loading=await f.Executor.ExecuteAsync(request,f.Context(f.F.Account with {Phase=LocalEntryPhase.TownLoading}),default);

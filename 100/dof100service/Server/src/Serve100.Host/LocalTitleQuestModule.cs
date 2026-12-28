@@ -139,6 +139,9 @@ public sealed class LocalTitleQuestModule(Func<ImmutableArray<LocalTitleRule>> l
     private static bool Owned(Imported book,LocalTitleRule rule)
         =>book.Rows.TryGetValue((rule.Category,rule.Slot),out var row)&&BinaryPrimitives.ReadUInt32LittleEndian(row.AsSpan(2))==rule.Item;
 
+    public bool ImportedCell(GameSession session,LocalCharacter character,int category,ushort cell)
+        =>Book(session,character).Rows.ContainsKey((category,cell));
+
     public byte[] Project(GameSession session,LocalCharacter character,int? category=null)
     {
         var book=Book(session,character);
@@ -151,6 +154,12 @@ public sealed class LocalTitleQuestModule(Func<ImmutableArray<LocalTitleRule>> l
         var entries=new SortedDictionary<ushort,byte[]>();
         foreach(var (key,row) in book.Rows)
             if(key.Category==category)entries[key.Slot]=row;
+        foreach(var (key,item) in character.Gameplay.StoredTitles)
+            if(key/256==category)
+            {
+                var cell=(ushort)(key%256);
+                entries.TryAdd(cell,P.Physical(cell,LocalAssetsModule.ItemView(item),item.Attributes.ExpiresAt));
+            }
         foreach(var rule in _rules.Value.Values)
             if(rule.Category==category&&!entries.ContainsKey(rule.Slot)&&LocalTitleQuestRules.Remaining(character,rule)==0)
                 entries.Add(rule.Slot,P.Entry(rule.Slot,rule.Item));

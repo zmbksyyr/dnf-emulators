@@ -36,6 +36,8 @@ internal static partial class LocalEntryHostTests
     {
         yield return("Local entry actual PVF templates and spaced START STOP BAT TCP restart recovery",ActualResourcesAndHost);
         yield return("Actual readonly gift490018414 upgrade ranks",()=>{using var c=EffectiveConfiguration.Load(Program.Root);using var r=new PvfResourceProvider(c.PvfPath,c.ClientProfilePath);CommerceIntegrationTests.ActualUpgradeGift(r);return Task.CompletedTask;});
+        yield return("Actual readonly gift modifiers orbs rentals duplicate options and equipment sets",()=>{using var c=EffectiveConfiguration.Load(Program.Root);using var r=new PvfResourceProvider(c.PvfPath,c.ClientProfilePath);CommerceIntegrationTests.ActualGiftModifiers(r);return Task.CompletedTask;});
+        yield return("Actual readonly gift imported weapons preserve lifetime jobs and skill requirements",()=>{using var c=EffectiveConfiguration.Load(Program.Root);using var r=new PvfResourceProvider(c.PvfPath,c.ClientProfilePath);CommerceIntegrationTests.ActualGiftWeapons(r);return Task.CompletedTask;});
         yield return("Actual readonly gift490023478 epic selection all rewards without repaying purchase materials",()=>{using var c=EffectiveConfiguration.Load(Program.Root);using var r=new PvfResourceProvider(c.PvfPath,c.ClientProfilePath);CommerceIntegrationTests.ActualEpicExchangeGift(r);return Task.CompletedTask;});
         yield return("Actual readonly swordmaster automatic SP TP learning and reset",ActualTpSkills);
         yield return("Actual readonly class replacement policy and all ordinary PVF branch round trips",ClassReplacementResources);
@@ -541,8 +543,10 @@ internal static partial class LocalEntryHostTests
     private static async Task ReadFarmingCounts(Socket socket,ushort sequence)
     {
         var counts=await LocalEntryTests.ReadExpected(socket,0,1734,sequence);
-        // Independent empty-receipt limits: Ghent6, mine3, memory3, crypt2, temple2.
-        Check.Bytes(Convert.FromHexString("0502E1F50506B0E1F50503B1E1F50503B2E1F50502B3E1F50502"),counts.Body);
+        // Nine independent daily rows, then Exile and Black Crow weekly displays.
+        Check.Bytes(Convert.FromHexString("1002E1F50506B0E1F50503B1E1F50503B2E1F50502B3E1F50502"+
+            "0AE3F505010BE3F505010CE3F505010DE3F50501"+
+            "7DE2F5050182E2F505016CEBF5050109E3F505010EE3F505010FE3F5050167EBF50501"),counts.Body);
     }
     private static async Task ReadNativeLogin(Socket socket,int port)
     {

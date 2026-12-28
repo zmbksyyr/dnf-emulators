@@ -59,7 +59,7 @@ public static class LocalAbaddonRules
     public static LocalAssetsSnapshot AttachReward(LocalAssetsSnapshot assets,LocalDungeonState run,string resultKey,LocalAbaddonFixedReward reward,bool mailed=false)
     {
         var claim=new LocalAbaddonRewardClaim(run.AbaddonEntry!,resultKey,reward);string key=RewardKey(claim.Entry.Day);
-        return assets with {Receipts=assets.Receipts.Add(key,new(key,JsonSerializer.Serialize(claim),mailed?"mailed-fixed-material":"claimed-fixed-material"))};
+        return LocalReceiptAdditions.Append(assets,new(key,JsonSerializer.Serialize(claim),mailed?"mailed-fixed-material":"claimed-fixed-material"));
     }
     private static LocalAbaddonRewardClaim ValidateClaim(LocalAbaddonHistory history,LocalRewardReceipt receipt)
     {
@@ -168,7 +168,7 @@ public static class LocalAbaddonRules
     {
         RequireEntry(assets,run);var room=run.Room!;string key=RoomKey(run.RunId,room.X,room.Y);
         var proof=new LocalAbaddonRoom(run.RunId,room.X,room.Y,death,run.DungeonCleared);
-        return assets with {Receipts=assets.Receipts.Add(key,new(key,JsonSerializer.Serialize(proof),"cleared;item-selection-paused"))};
+        return LocalReceiptAdditions.Append(assets,new(key,JsonSerializer.Serialize(proof),"cleared;item-selection-paused"));
     }
 }
 public sealed record LocalAbaddonRoom(Guid Run,byte X,byte Y,string Death,bool Terminal);

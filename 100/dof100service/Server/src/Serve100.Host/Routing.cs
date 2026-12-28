@@ -13,6 +13,8 @@ public sealed record RouteContext(GameSession Session, Func<byte[], Cancellation
     public bool NativePartyNotices { get; init; }
     public bool NativeChannelInformation { get; init; }
     public bool NativeTownProfile140 {get;init;}
+    // 仅绑定本次组队过门或结算请求。由提交成功的处理器在本人投影前调用。
+    internal Func<ValueTask>? ForwardPartyTransitionAsync {get;init;}
     internal LocalGuildService? Guilds {get;init;}
     public ILocalPetNameCatalog? PetNames { get; init; }
     public ILocalProficiencyCatalog? Proficiency { get; init; }

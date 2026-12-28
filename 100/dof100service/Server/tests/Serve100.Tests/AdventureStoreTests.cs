@@ -12,6 +12,8 @@ internal static partial class AdventureStoreTests
     {
         yield return("Support welcome claim order, rollback, duplicate and cold login",SupportClaim);
         yield return("Support existing period, stale claim and unrelated progress survive",SupportExisting);
+        yield return("Adventure squad two verified floors, stop, stale session, shop and cold readback",SquadSettlement);
+        yield return("Adventure challenge projection and featured category require all completed stages without rewarding",ChallengeProjection);
         yield return("Adventure native session bootstrap, padded requests, failure and committed notice order",NativeRoutes);
         yield return("Adventure native C433 projects the account's max-level candidate before and after selection",ExpeditionCandidates);
         yield return("Adventure level 100 proficiency, nine kill credits, quest rollback and cold projections",Proficiency);
@@ -37,6 +39,7 @@ internal static partial class AdventureStoreTests
     internal static readonly LocalMercenaryRules Rules=new([new(6,7,4)],[10000,0,0,0],[1,3,5,7],[400,800,1200,1600],
         [[11],[22],[33],[44]],1,1000,1,2000,1,10,100,10000,100,150)
     {
+        Challenges=[new(1,1001,1,3),new(2,1001,1,5),new(5,1002,1,5),new(54,3001,3,2)],
         Shop=[new(0,10303908,1,1,7,new(10303908,LocalItemKind.Stackable,65,120,ushort.MaxValue,10,0,1,ushort.MaxValue,new('A',64))),
             new(3,10316425,1,60,10,new(10316425,LocalItemKind.Stackable,65,120,ushort.MaxValue,10,0,1,ushort.MaxValue,new('B',64)))],
         GabrielItems=ImmutableDictionary<uint,LocalItemTemplate>.Empty.Add(10316619,
@@ -50,7 +53,8 @@ internal static partial class AdventureStoreTests
         public LocalGmGameTests.Fixture Fixture=>f;
         public ILocalProgressionCatalog? Progression;
         public ILocalSkillCatalog? Skills;
-        public LocalAdventureExecutor Executor=>new(f.Store,Rules,new FoundationExecutor(),()=>Now,Progression,Skills);
+        public LocalMercenaryRules Catalog=Rules;
+        public LocalAdventureExecutor Executor=>new(f.Store,Catalog,new FoundationExecutor(),()=>Now,Progression,Skills);
         private ushort _sequence;
         public ushort Sequence=>_sequence;
         private LocalAdventureReceipt? _receipt;
@@ -73,9 +77,68 @@ internal static partial class AdventureStoreTests
         {
             await f.Store.ReleaseOwnerAsync(f.Account.OwnerGuid,default);
             var next=await Connect(f.Path);
-            next.Now=Now;
+            next.Now=Now;next.Catalog=Catalog;
             return next;
         }
+    }
+
+    private static async Task SquadSettlement()
+    {
+        using var scope=LocalAccountContext.Use("adventure07");
+        var session=await Create("squad-settlement");
+        session.Catalog=Rules with {Squad=new(ImmutableDictionary<int,LocalSquadStage>.Empty.Add(1,new(1,-1,0,1,7,1)).Add(2,new(1,-1,0,2,4,2)),
+            [(10316619,70,1)],100,1)};
+        Sql(session,"""
+            INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)
+            SELECT native_id,'adventure_arad','{"Roles":[{"Id":7,"Template":6,"Job":7,"Branch":4,"Grade":0}],"Normal":{"Tokens":100}}','x'
+            FROM s9a1_accounts;
+            """);
+        byte[] battle=new byte[72];battle[0]=1;battle[4]=2;battle[8]=1;battle[28]=7;
+        await session.Send(1793,1,false,payload:battle);
+        battle[4]=1;battle[8]=0;
+        await session.Send(1793,1,payload:battle);
+        await session.Send(1794,1,false);
+        session.Now=session.Now.AddSeconds(9);await session.Send(1794,2);
+        var stopped=await session.Read();Check.True(stopped.Normal.Floors.IsEmpty&&stopped.Gabriel==null&&stopped.Tokens==100);
+        await session.Send(1793,1,payload:battle);session.Now=session.Now.AddSeconds(20);
+        var win=(await session.Send(1794,1)).Result!;
+        Check.True(win.Settlement is {Coins:1,NewRecord:true,ShopOpened:true});
+        Check.Equal(101,win.State.Tokens);Check.Equal(7L,win.State.Roles.Single().Experience);
+        await session.Send(1794,1,false);await session.Send(1804);
+        battle[4]=2;battle[8]=2;
+        await session.Send(1793,1,payload:battle);session.Now=session.Now.AddSeconds(20);
+        await session.Send(1794,1);
+        session=await session.Reopen();var data=await session.Read();
+        Check.Equal(103,data.Tokens);Check.Equal(2,data.Normal.Floors[1]);Check.Equal(11L,data.Roles.Single().Experience);
+        Check.True(data.Gabriel is {DailyOpens:1,Open:false});
+        battle[4]=1;battle[8]=0;await session.Send(1793,1,payload:battle);
+        session=await session.Reopen();session.Now=session.Now.AddSeconds(9);
+        await session.Send(1794,1,false);Check.Equal(103,(await session.Read()).Tokens);
+    }
+
+    private static async Task ChallengeProjection()
+    {
+        using var scope=LocalAccountContext.Use("adventure08");
+        var session=await Create("challenges");
+        Sql(session,"""
+            INSERT INTO native_adventure_challenge(account_id,challenge_id,progress,completed,completed_order)
+            SELECT native_id,1,3,1,7 FROM s9a1_accounts;
+            INSERT INTO native_adventure_challenge(account_id,challenge_id,progress)
+            SELECT native_id,2,4 FROM s9a1_accounts;
+            """);
+        var first=await session.Send(1331);
+        var packet=Serve100.Host.LocalAdventureModule.ChallengeBody(first.Account,first.Profile!,first.Challenges);
+        Check.Equal((byte)5,packet[0]);Check.Equal((byte)1,packet[1]);
+        Check.Equal(3,BitConverter.ToInt32(packet,6));Check.Equal((byte)1,packet[10]);
+        Check.Equal(4,BitConverter.ToInt32(packet,13));Check.Equal((byte)0,packet[17]);
+        Check.Equal(0,BitConverter.ToInt32(packet,packet.Length-4));
+        await session.Send(1723,1001,false);await session.Send(1723,3005,false);
+        Sql(session,"UPDATE native_adventure_challenge SET progress=5,completed=1,completed_order=8 WHERE challenge_id=2");
+        await session.Send(1723,1001);await session.Send(1723,1001,false);
+        var reloaded=await (await session.Reopen()).Send(1331);
+        var next=Serve100.Host.LocalAdventureModule.ChallengeBody(reloaded.Account,reloaded.Profile!,reloaded.Challenges);
+        Check.Equal(1001,BitConverter.ToInt32(next,next.Length-4));Check.Equal((byte)1,next[17]);
+        Check.Equal(0L,(long)Sql(session,"SELECT SUM(reward_delivered) FROM native_adventure_challenge")!);
     }
 
     private static async Task<Session> Connect(string path)

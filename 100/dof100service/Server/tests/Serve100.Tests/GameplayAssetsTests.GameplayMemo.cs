@@ -16,6 +16,24 @@ internal static partial class GameplayAssetsTests
                 Enumerable.Range(10000,2905).ToImmutableDictionary(i=>(ushort)i,_=>(byte)1))};
         var next=LocalAssetMutations.PlanChange(account,assets,[],[],new(1),new("memo-profile","source","result"));
         var saved=await Write(store,account,assets,next,profile);account=saved.Account;assets=saved.Assets;
+        // An equally large but different cleared set must not reuse the old
+        // bytes. Compare the actual stored text with the default serializer.
+        foreach(var snapshot in new[]{profile with {Quests=profile.Quests with
+            {Cleared=profile.Quests.Cleared.Remove(10000).Add(15000,1)}},profile})
+        {
+            using(var write=await store.PrepareGameplayChangeAsync(account,assets,account.Selected! with {Gameplay=snapshot},assets,default))
+            {
+                write.Commit();account=write.ProposedAccount;assets=write.ProposedAssets;
+            }
+            using var db=Open(path);using var sql=db.CreateCommand();
+            sql.CommandText="SELECT gameplay_json FROM local_entry_characters WHERE id=$id";
+            sql.Parameters.AddWithValue("$id",account.Selected!.Id);
+            var stored=(string)sql.ExecuteScalar()!;
+            Check.Equal(JsonSerializer.Serialize(snapshot),stored);
+            using var document=JsonDocument.Parse(stored);
+            Check.Equal(JsonSerializer.Serialize(snapshot.Quests.Cleared),
+                document.RootElement.GetProperty("Quests").GetProperty("Cleared").GetRawText());
+        }
         var first=await store.ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,default);
         var again=await store.ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,default);
         Check.True(first.Characters.Zip(again.Characters).All(pair=>ReferenceEquals(pair.First.Gameplay,pair.Second.Gameplay)));

@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Serve100.Game;
@@ -6,6 +7,34 @@ namespace Serve100.Infrastructure.Resources;
 
 internal static class LocalPvfCashPackageCatalog
 {
+    internal static void BindAutumnGifts(CommerceResourceTexts resources,LocalPvfGiftBoxCatalog boxes,Dictionary<uint,LocalCashOffer> cash)
+    {
+        if(!cash.TryGetValue(LocalAutumnPurchaseGifts.Counter,out var source)||source.TemplateId!=490709585
+            ||resources.OptionalText("event/chn_event/chn_buycountgiftsecond.evt") is not {} text)return;
+        var products=CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(text,"bonus event ipg"));
+        if(products is not [106034,108749,108750]
+            ||CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(text,"buy count gift type")) is not [0])return;
+        var rows=CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(text,"bonus item"));
+        if(rows.Length<33||rows.Length%3!=0)throw new InvalidDataException("Autumn purchase gift list is incomplete");
+        for(int i=0;i<rows.Length;i+=3)
+        {
+            int ordinal=i/3+1;
+            if(rows[i]!=ordinal||rows[i+1]!=(ordinal<=10?490709641+ordinal:490709629)||rows[i+2]!=(ordinal<=10?1:100))
+                throw new InvalidDataException("Autumn purchase gift tiers do not match the package event");
+        }
+        var ids=Enumerable.Range(0,11).Select(i=>(uint)rows[3*i+1]).ToArray();
+        boxes.Prepare(ids);
+        if(ids.Any(id=>!boxes.Templates.ContainsKey(id))||ids.Take(10).Any(id=>boxes.Get(id) is null))
+            throw new InvalidDataException("Autumn purchase gift templates are unavailable");
+        var gifts=new LocalAutumnPurchaseGifts(ids.Take(10).Select(id=>boxes.Templates[id]).ToImmutableArray(),
+            boxes.Templates[ids[10]],(uint)rows[32],(uint)(rows.Length/3));
+        // 仅附加到商店已核实的原价或用券商品。赠品表本身不授予购买资格。
+        foreach(uint id in products.Select(n=>(uint)n))
+            if(cash.TryGetValue(id,out var offer)&&offer.TemplateId==source.TemplateId&&offer.Count==1
+                &&(id==source.Commodity||offer.OriginalCommodity==source.Commodity&&!offer.RequiredCouponTemplates.IsDefaultOrEmpty))
+                cash[id]=offer with {AutumnGifts=gifts};
+    }
+
     internal static IEnumerable<LocalCashOffer> Prepare(CommerceResourceTexts resources)
     {
         string script=resources.Text("etc/(r)cerashop.etc"),block=CommerceResourceTexts.Block(script,"package");
