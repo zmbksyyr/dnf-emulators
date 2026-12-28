@@ -186,15 +186,18 @@ public sealed partial class CharStore
         else { reason = "bead has neither card nor random title table"; return null; }
 
         var states = GetCraftState(expected);
+        if (!GearSlotsOpen(expected,key) || !ReadEnchantStage(expected,states,src,enchantCard,out byte stage))
+        { reason = "locked or invalid enchant stage"; return null; }
+        if (src.Count == 1) states.Remove(source);
         var old = states.GetValueOrDefault(key) ?? new CraftState(targetItem);
         if (old.Item != targetItem) { reason = $"stale craft state key={key} item={old.Item} target={targetItem}"; return null; }
         // 装备同一张卡重复附魔无意义；称号允许覆盖（随机称号可反复洗，卡片称号可替换）。
-        if (!titleTarget && enchantCard != 0 && old.EnchantCard == enchantCard)
+        if (!titleTarget && enchantCard != 0 && old.EnchantCard == enchantCard && old.EnchantStage == stage)
         { reason = $"already enchanted with card {enchantCard}"; return null; }
         if (titleTarget && def.RandomTitle > 0)
-            states[key] = old with { TitleTable = titleTable, TitleOption = titleOption, EnchantCard = 0 };
+            states[key] = old with { TitleTable = titleTable, TitleOption = titleOption, EnchantCard = 0, EnchantStage = 0 };
         else
-            states[key] = old with { EnchantCard = enchantCard, TitleTable = 0, TitleOption = 0 };
+            states[key] = old with { EnchantCard = enchantCard, EnchantStage = stage, TitleTable = 0, TitleOption = 0 };
 
         int at = inv.FindIndex(i => i.Slot == source && i.ItemId == src.ItemId && i.Count == src.Count);
         if (at < 0) { reason = "material changed"; return null; }

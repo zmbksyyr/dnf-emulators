@@ -25,7 +25,7 @@ public sealed partial class CharStore
         if(worn!=null)
         {
             state=WithWornAvatars(state,worn,sockets);
-            if(second-WornTint is >=0 and <8)state=AvatarLooks.OnChange(row.StateJson,state,second-WornTint);
+            if(second-WornTint is >=0 and <=8 or 10)state=AvatarLooks.OnChange(row.StateJson,state,second-WornTint);
         }
         state=ExchangeTints(state,row,first,second,first);
         var check=row with{StateJson=state};

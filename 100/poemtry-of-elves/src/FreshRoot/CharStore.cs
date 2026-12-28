@@ -15,7 +15,7 @@ namespace FreshRoot;
 
 public sealed partial class CharStore
 {
-	private sealed class FileDb
+	private sealed partial class FileDb
 	{
 		public List<AccountRow> Accounts { get; set; } = new List<AccountRow>();
 
@@ -779,10 +779,8 @@ public sealed partial class CharStore
 						list.Add(((int)list2[0], (uint)list2[1]));
 					}
 				}
-				if (list.Count > 0)
-				{
-					return list;
-				}
+				// An explicitly saved empty array is a fully unequipped character.
+				return list;
 			}
 		}
 		catch
@@ -826,7 +824,7 @@ public sealed partial class CharStore
 		try
 		{
 			using JsonDocument jsonDocument = JsonDocument.Parse(charRow.StateJson);
-			flag = jsonDocument.RootElement.TryGetProperty("equipment", out var value) && value.ValueKind == JsonValueKind.Array && value.GetArrayLength() > 0;
+			flag = jsonDocument.RootElement.TryGetProperty("equipment", out var value);
 		}
 		catch
 		{
@@ -997,7 +995,8 @@ public sealed partial class CharStore
 				try
 				{
 					((DbConnection)(object)val).Open();
-					NpgsqlCommand val2 = new NpgsqlCommand("SELECT slot,name,state_json FROM characters WHERE id=@id AND account_id=@a", val);
+					using var stateTx = val.BeginTransaction();
+					NpgsqlCommand val2 = new NpgsqlCommand("SELECT slot,name,state_json FROM characters WHERE id=@id AND account_id=@a FOR UPDATE", val, stateTx);
 					try
 					{
 						val2.Parameters.AddWithValue("id", (object)charId);
@@ -1021,7 +1020,7 @@ public sealed partial class CharStore
 							((IDisposable)val3)?.Dispose();
 						}
 						string text = EnsureMythOptions(mutate(arg));
-						NpgsqlCommand val4 = new NpgsqlCommand("UPDATE characters SET state_json=@st, revision=revision+1 WHERE id=@id AND account_id=@a", val);
+						NpgsqlCommand val4 = new NpgsqlCommand("UPDATE characters SET state_json=@st, revision=revision+1 WHERE id=@id AND account_id=@a", val, stateTx);
 						try
 						{
 							val4.Parameters.AddWithValue("st", (object)text);
@@ -1032,6 +1031,7 @@ public sealed partial class CharStore
 								return null;
 							}
 							var (level, job) = ParseState(text);
+							stateTx.Commit();
 							return new CharRow(charId, accountId, slot, name, level, job, text);
 						}
 						finally
@@ -1051,10 +1051,11 @@ public sealed partial class CharStore
 			}
 			catch (Exception ex)
 			{
-				_log.Write("postgres mutate-state failed, using file fallback: " + ex.Message);
-				PostgresUp = false;
+				_log.Write("postgres mutate-state rejected: " + ex.GetType().Name);
+				return null;
 			}
 		}
+		if (_startedOnPostgres) return null;
 		lock (_gate)
 		{
 			int num = _file.Characters.FindIndex((CharRow c) => c.Id == charId && c.AccountId == accountId);
@@ -1875,7 +1876,7 @@ public sealed partial class CharStore
 		if (EmblemCatalog.Current.IsEmblem(itemId)) return (Start: 289, End: 360);
 		// 大区共享材料（圣者金币、世界树果实、世界树之叶等，商店 [show account common item inventory on itemshop]
 		// 声明）都是材料，放材料栏 121-176，不能落到 65-120 的消耗品栏。
-		if (NpcShopCatalog.Current.IsAccountCommon(itemId)) return (Start: 121, End: 176);
+		if (itemId is Stella21.Note or Stella21.Gold || NpcShopCatalog.Current.IsAccountCommon(itemId)) return (Start: 121, End: 176);
 		// 小晶块 3033-3037 固定槽 363-367（2026-12-02 用户定 Route A：留在小晶块仓库，	// 不进材料栏），保留原有行为不动。
 		if (itemId is >=400360013 and <=400360025) return (9,64);
         if (Festival.IsMaterial(itemId) || SeasonCatalog.Materials.Contains(itemId)) return (121,176);
@@ -1987,7 +1988,8 @@ public sealed partial class CharStore
             for (int j=0; j<count; j++) items.Add((free[j],itemId,1));
             return (CommitCharacterState(charRow, WithInventory(charRow.StateJson,items)),free[0],1,true);
         }
-        int num = items.FindIndex(((int Slot, long ItemId, long Count) i) => i.ItemId == itemId);
+        var ranked=charRow.StateJson.Contains("EnchantStage",StringComparison.Ordinal)?GetCraftState(charRow):null;
+        int num = items.FindIndex(i=>i.ItemId==itemId && !(ranked?.GetValueOrDefault(i.Slot)?.EnchantStage>0));
 		int num2;
 		long item;
 		bool item2;
@@ -2247,7 +2249,7 @@ public sealed partial class CharStore
 			if (wornAvatars != null)
 			{
 				text = WithWornAvatars(text, wornAvatars, oldAvatarSockets);
-                if(changedAvatarSlot is >=0 and <8)
+                if(changedAvatarSlot is >=0 and <=8 or 10)
                     text = AvatarLooks.OnChange(st,text,changedAvatarSlot);
 			}
 			return text;
@@ -2482,7 +2484,8 @@ public sealed partial class CharStore
 				try
 				{
 					((DbConnection)(object)val).Open();
-					NpgsqlCommand val2 = new NpgsqlCommand("SELECT slot,name,state_json FROM characters WHERE id=@id AND account_id=@a", val);
+					using var stateTx = val.BeginTransaction();
+					NpgsqlCommand val2 = new NpgsqlCommand("SELECT slot,name,state_json FROM characters WHERE id=@id AND account_id=@a FOR UPDATE", val, stateTx);
 					try
 					{
 						val2.Parameters.AddWithValue("id", (object)charId);
@@ -2506,7 +2509,7 @@ public sealed partial class CharStore
 							((IDisposable)val3)?.Dispose();
 						}
 						string text = WithSkillsAndSpSpent(stateJson, skills, spSpent);
-						NpgsqlCommand val4 = new NpgsqlCommand("UPDATE characters SET state_json=@st, revision=revision+1 WHERE id=@id AND account_id=@a", val);
+						NpgsqlCommand val4 = new NpgsqlCommand("UPDATE characters SET state_json=@st, revision=revision+1 WHERE id=@id AND account_id=@a", val, stateTx);
 						try
 						{
 							val4.Parameters.AddWithValue("st", (object)text);
@@ -2517,6 +2520,7 @@ public sealed partial class CharStore
 								return null;
 							}
 							var (level, job) = ParseState(text);
+							stateTx.Commit();
 							return new CharRow(charId, accountId, slot, name, level, job, text);
 						}
 						finally
@@ -2536,10 +2540,11 @@ public sealed partial class CharStore
 			}
 			catch (Exception ex)
 			{
-				_log.Write("postgres set-skills failed, using file fallback: " + ex.Message);
-				PostgresUp = false;
+				_log.Write("postgres set-skills rejected: " + ex.GetType().Name);
+				return null;
 			}
 		}
+		if (_startedOnPostgres) return null;
 		lock (_gate)
 		{
 			int num = _file.Characters.FindIndex((CharRow c) => c.Id == charId && c.AccountId == accountId);
@@ -2729,7 +2734,8 @@ public sealed partial class CharStore
 				try
 				{
 					((DbConnection)(object)val).Open();
-					NpgsqlCommand val2 = new NpgsqlCommand("SELECT slot,name,state_json FROM characters WHERE id=@id AND account_id=@a", val);
+					using var stateTx = val.BeginTransaction();
+					NpgsqlCommand val2 = new NpgsqlCommand("SELECT slot,name,state_json FROM characters WHERE id=@id AND account_id=@a FOR UPDATE", val, stateTx);
 					try
 					{
 						val2.Parameters.AddWithValue("id", (object)charId);
@@ -2753,7 +2759,7 @@ public sealed partial class CharStore
 							((IDisposable)val3)?.Dispose();
 						}
 						string text = WithAcceptedQuests(stateJson, quests);
-						NpgsqlCommand val4 = new NpgsqlCommand("UPDATE characters SET state_json=@st, revision=revision+1 WHERE id=@id AND account_id=@a", val);
+						NpgsqlCommand val4 = new NpgsqlCommand("UPDATE characters SET state_json=@st, revision=revision+1 WHERE id=@id AND account_id=@a", val, stateTx);
 						try
 						{
 							val4.Parameters.AddWithValue("st", (object)text);
@@ -2764,6 +2770,7 @@ public sealed partial class CharStore
 								return null;
 							}
 							var (level, job) = ParseState(text);
+							stateTx.Commit();
 							return new CharRow(charId, accountId, slot, name, level, job, text);
 						}
 						finally
@@ -2783,10 +2790,11 @@ public sealed partial class CharStore
 			}
 			catch (Exception ex)
 			{
-				_log.Write("postgres set-accepted-quests failed, using file fallback: " + ex.Message);
-				PostgresUp = false;
+				_log.Write("postgres set-accepted-quests rejected: " + ex.GetType().Name);
+				return null;
 			}
 		}
+		if (_startedOnPostgres) return null;
 		lock (_gate)
 		{
 			int num = _file.Characters.FindIndex((CharRow c) => c.Id == charId && c.AccountId == accountId);
@@ -2869,7 +2877,8 @@ public sealed partial class CharStore
 				try
 				{
 					((DbConnection)(object)val).Open();
-					NpgsqlCommand val2 = new NpgsqlCommand("SELECT slot,name,state_json FROM characters WHERE id=@id AND account_id=@a", val);
+					using var stateTx = val.BeginTransaction();
+					NpgsqlCommand val2 = new NpgsqlCommand("SELECT slot,name,state_json FROM characters WHERE id=@id AND account_id=@a FOR UPDATE", val, stateTx);
 					try
 					{
 						val2.Parameters.AddWithValue("id", (object)charId);
@@ -2893,7 +2902,7 @@ public sealed partial class CharStore
 							((IDisposable)val3)?.Dispose();
 						}
 						string text = WithTutorialFinished(stateJson);
-						NpgsqlCommand val4 = new NpgsqlCommand("UPDATE characters SET state_json=@st, revision=revision+1 WHERE id=@id AND account_id=@a", val);
+						NpgsqlCommand val4 = new NpgsqlCommand("UPDATE characters SET state_json=@st, revision=revision+1 WHERE id=@id AND account_id=@a", val, stateTx);
 						try
 						{
 							val4.Parameters.AddWithValue("st", (object)text);
@@ -2904,6 +2913,7 @@ public sealed partial class CharStore
 								return null;
 							}
 							var (level, job) = ParseState(text);
+							stateTx.Commit();
 							return new CharRow(charId, accountId, slot, name, level, job, text);
 						}
 						finally
@@ -2923,10 +2933,11 @@ public sealed partial class CharStore
 			}
 			catch (Exception ex)
 			{
-				_log.Write("postgres set-tutorial-finished failed, using file fallback: " + ex.Message);
-				PostgresUp = false;
+				_log.Write("postgres set-tutorial-finished rejected: " + ex.GetType().Name);
+				return null;
 			}
 		}
+		if (_startedOnPostgres) return null;
 		lock (_gate)
 		{
 			int num = _file.Characters.FindIndex((CharRow c) => c.Id == charId && c.AccountId == accountId);
@@ -3189,7 +3200,8 @@ public sealed partial class CharStore
 				try
 				{
 					((DbConnection)(object)val).Open();
-					NpgsqlCommand val2 = new NpgsqlCommand("SELECT slot,name,state_json FROM characters WHERE id=@id AND account_id=@a", val);
+					using var stateTx = val.BeginTransaction();
+					NpgsqlCommand val2 = new NpgsqlCommand("SELECT slot,name,state_json FROM characters WHERE id=@id AND account_id=@a FOR UPDATE", val, stateTx);
 					try
 					{
 						val2.Parameters.AddWithValue("id", (object)charId);
@@ -3213,13 +3225,14 @@ public sealed partial class CharStore
 						int item = tuple.Level;
 						ulong item2 = tuple.TotalExp;
 						string text = WithExpAndLevel(stateJson, item2, item);
-						NpgsqlCommand val4 = new NpgsqlCommand("UPDATE characters SET state_json=@st, revision=revision+1 WHERE id=@id AND account_id=@a", val);
+						NpgsqlCommand val4 = new NpgsqlCommand("UPDATE characters SET state_json=@st, revision=revision+1 WHERE id=@id AND account_id=@a", val, stateTx);
 						try
 						{
 							val4.Parameters.AddWithValue("st", (object)text);
 							val4.Parameters.AddWithValue("id", (object)charId);
 							val4.Parameters.AddWithValue("a", (object)accountId);
-							((DbCommand)(object)val4).ExecuteNonQuery();
+							if (val4.ExecuteNonQuery() != 1) throw new InvalidOperationException("Character disappeared");
+							stateTx.Commit();
 							return (Level: item, TotalExp: item2);
 						}
 						finally
@@ -3239,10 +3252,11 @@ public sealed partial class CharStore
 			}
 			catch (Exception ex)
 			{
-				_log.Write("postgres add-exp failed, using file fallback: " + ex.Message);
-				PostgresUp = false;
+				_log.Write("postgres add-exp rejected: " + ex.GetType().Name);
+				throw new System.IO.IOException("Character storage unavailable");
 			}
 		}
+		if (_startedOnPostgres) throw new System.IO.IOException("Character storage unavailable");
 		lock (_gate)
 		{
 			int num = _file.Characters.FindIndex((CharRow c) => c.Id == charId && c.AccountId == accountId);
@@ -3377,7 +3391,8 @@ public sealed partial class CharStore
 				try
 				{
 					((DbConnection)(object)val).Open();
-					NpgsqlCommand val2 = new NpgsqlCommand("SELECT state_json FROM characters WHERE id=@id AND account_id=@a", val);
+					using var stateTx = val.BeginTransaction();
+					NpgsqlCommand val2 = new NpgsqlCommand("SELECT state_json FROM characters WHERE id=@id AND account_id=@a FOR UPDATE", val, stateTx);
 					try
 					{
 						val2.Parameters.AddWithValue("id", (object)charId);
@@ -3399,13 +3414,14 @@ public sealed partial class CharStore
 						int item = tuple.Remaining;
 						int item2 = tuple.Used;
 						string text = WithFatigue(stateJson, item);
-						NpgsqlCommand val4 = new NpgsqlCommand("UPDATE characters SET state_json=@st, revision=revision+1 WHERE id=@id AND account_id=@a", val);
+						NpgsqlCommand val4 = new NpgsqlCommand("UPDATE characters SET state_json=@st, revision=revision+1 WHERE id=@id AND account_id=@a", val, stateTx);
 						try
 						{
 							val4.Parameters.AddWithValue("st", (object)text);
 							val4.Parameters.AddWithValue("id", (object)charId);
 							val4.Parameters.AddWithValue("a", (object)accountId);
-							((DbCommand)(object)val4).ExecuteNonQuery();
+							if (val4.ExecuteNonQuery() != 1) throw new InvalidOperationException("Character disappeared");
+							stateTx.Commit();
 							return (Remaining: item, Used: item2);
 						}
 						finally
@@ -3425,10 +3441,11 @@ public sealed partial class CharStore
 			}
 			catch (Exception ex)
 			{
-				_log.Write("postgres charge-fatigue failed, using file fallback: " + ex.Message);
-				PostgresUp = false;
+				_log.Write("postgres charge-fatigue rejected: " + ex.GetType().Name);
+				throw new System.IO.IOException("Character storage unavailable");
 			}
 		}
+		if (_startedOnPostgres) throw new System.IO.IOException("Character storage unavailable");
 		lock (_gate)
 		{
 			int num = _file.Characters.FindIndex((CharRow c) => c.Id == charId && c.AccountId == accountId);

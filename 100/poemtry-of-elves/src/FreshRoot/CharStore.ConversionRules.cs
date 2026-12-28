@@ -30,7 +30,7 @@ public sealed partial class CharStore
         ProjectSkillSwitch(row).Rows.Any(p=>p.List==0 && p.Slot==slot);
 
     // Never discard upgrades through a UI that does not transfer them.
-    private static bool HasInvestment(CharRow row,int slot,CraftState c,bool allowRemodel=false) =>
+    private static bool HasInvestment(CharRow row,int slot,CraftState? c,bool allowRemodel=false) =>
         GetUnsealed(row).ContainsKey(slot) || RegisteredForBuff(row,slot) ||
         (c!=null && (c.Fusion!=null || c.Inherited || c.GrowthUntil!=0 || c.PrivilegeLease!=0 ||
             c.Type!=0 || c.Value!=0 || !allowRemodel && c.Upgrade!=0 || c.Forge!=0 ||

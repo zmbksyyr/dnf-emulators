@@ -458,12 +458,16 @@ public sealed partial class CharStore
         var states = GetCraftState(row);
         string? craft = states.TryGetValue(slot, out var state) && state.Item == itemId ? JsonSerializer.Serialize(state) : null;
         item = new Guild.GuildCargoItem { ItemId = itemId, Count = 1, Durability = durability, Craft = craft };
+        if (GetUnsealed(row).TryGetValue(slot, out var seal))
+            item.Seal = new Guild.CargoSeal(seal.Ids, seal.W1, seal.W2);
         return "";
     }
 
     private static void ApplyGearState(string state, int slot, Guild.GuildCargoItem item, out string newState)
     {
-        newState = state;
+        newState = WithoutUnsealed(state, slot);
+        if (item.Seal is { Count: > 0 } seal)
+            newState = WithUnsealed(newState, slot, seal.Count, seal.Ids, seal.W1, seal.W2);
         if (item.Durability >= 0) newState = WithDurability(newState, slot, item.Durability);
         if (!string.IsNullOrEmpty(item.Craft))
         {
@@ -514,10 +518,11 @@ public sealed partial class CharStore
             string state = WithInventory(actor.StateJson, inv);
             if (gear)
             {
-                state = WithoutDurability(state, sourceSlot);
+                state = WithoutUnsealed(WithoutDurability(state, sourceSlot), sourceSlot);
                 var states = GetCraftState(actor);
                 if (states.Remove(sourceSlot)) state = WithCraftState(state, states);
             }
+            g.RecordCargo(1, actor.Name, templateId, count, g.CargoItems[destinationSlot].Seal);
             g.CargoRevision++;
             return (actor with { StateJson = state }, new GuildCargoResult(actor with { StateJson = state }, g, destinationSlot));
         });
@@ -562,6 +567,7 @@ public sealed partial class CharStore
                 ApplyGearState(state, dest, item, out state);
                 state = EnsureMythOptions(state);
             }
+            g.RecordCargo(2,actor.Name,templateId,count,item.Seal);
             g.CargoRevision++;
             var updated = actor with { StateJson = state };
             return (updated, new GuildCargoResult(updated, g, (ushort)dest));
@@ -576,6 +582,7 @@ public sealed partial class CharStore
         {
             var g = RequireGuild(own);
             if (g.GradeOf(actor.Id) is not (>= 1 and <= 4)) throw new GuildOpException("没有仓库权限");
+            if (destinationSlot >= g.CargoCapacity) throw new GuildOpException("仓库容量不足");
             if (!g.CargoItems.TryGetValue(sourceSlot, out var source) || source.ItemId != sourceTemplate)
                 throw new GuildOpException("仓库源物品已变化");
             g.CargoItems.TryGetValue(destinationSlot, out var target);

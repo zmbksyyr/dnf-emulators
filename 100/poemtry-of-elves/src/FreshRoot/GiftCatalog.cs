@@ -94,7 +94,7 @@ public static partial class GiftCatalog
         if(count is <1 or >100)throw new InvalidDataException("Gift batch count must be between one and one hundred");
         if(count==1)return BuildOne(row,body,opcode,now);
         long source=CharStore.GetInventory(row).FirstOrDefault(x=>x.Slot==BitConverter.ToUInt16(body)).ItemId;
-        if(IsJar(source)||IsFixedUse(source)||source is 10307159 or 10309136 or 10309139 or 10309141)
+        if(IsJar(source)||IsFixedUse(source)||source is 10312683 or 10307159 or 10309136 or 10309139 or 10309141)
             throw new InvalidDataException("Open these items one at a time");
         var single=(byte[])body.Clone();BitConverter.GetBytes(1u).CopyTo(single,2);
         var batchCraft=new Dictionary<int,CharStore.CraftState>();Plan final=null;var rewards=new List<Reward>();var slots=new List<int>();var initialSockets=new Dictionary<int,string>();var medals=new List<(long Item,long Count)>();

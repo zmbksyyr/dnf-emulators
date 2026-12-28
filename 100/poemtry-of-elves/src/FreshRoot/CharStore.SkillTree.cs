@@ -6,7 +6,10 @@ using System.Text.Json.Nodes;
 
 namespace FreshRoot;
 
-public sealed record SkillTreeSnapshot(int Index, int Sp, int Tp, IReadOnlyList<(int Slot, int Skill, int Level)> Skills);
+public sealed record SkillTreeSnapshot(int Index, int Sp, int Tp, IReadOnlyList<(int Slot, int Skill, int Level)> Skills)
+{
+    internal IReadOnlyDictionary<int,int[]>? Commands {get;init;}
+}
 
 public sealed partial class CharStore
 {
@@ -112,12 +115,13 @@ public sealed partial class CharStore
         int activeSp = (int)Math.Max(0, AvailableSp(row));
         int activeTp = AvailableTp(row);
         int activeIndex = GetActiveSkillTree(row);
-        var active = new SkillTreeSnapshot(activeIndex, activeSp, activeTp, SkillRows(activeSkills));
+        var commands=SkillCommands(row);
+        var active = new SkillTreeSnapshot(activeIndex, activeSp, activeTp, SkillRows(activeSkills)){Commands=commands};
         if (!IsSkillTreeExpanded(row)) return new[] { active };
         var inactiveSkills = SkillsForDisplay(row, skillMaster, inactive: true);
         int inactiveSp = (int)Math.Max(0, TotalSpForLevel(row.Level) - GetInactiveSpSpent(row));
         int inactiveTp = TpForSkills(row, inactiveSkills);
-        var inactive = new SkillTreeSnapshot(activeIndex ^ 1, inactiveSp, inactiveTp, SkillRows(inactiveSkills));
+        var inactive = new SkillTreeSnapshot(activeIndex ^ 1, inactiveSp, inactiveTp, SkillRows(inactiveSkills)){Commands=commands};
         return activeIndex == 0 ? new[] { active, inactive } : new[] { inactive, active };
     }
 
