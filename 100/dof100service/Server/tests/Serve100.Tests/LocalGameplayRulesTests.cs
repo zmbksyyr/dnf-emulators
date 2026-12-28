@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Serve100.Game;
+using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
@@ -116,9 +117,16 @@ internal static partial class LocalGameplayRulesTests
         var current=catalog.Initial(9);
         Check.True(current.Where(s=>s.Slot<6).OrderBy(s=>s.Slot).Select(s=>s.Id)
             .SequenceEqual(new ushort[]{118,119,120,121,122,123}));
-        Check.True(!current.Any(s=>s.Slot is 6 or 13));
+        Check.True(current.Where(s=>s.Id is 5 or 8 or 46 or 108).All(s=>s.Slot>=102));
+        Check.True(catalog.ComboPreset(9)[4].Children is [31]&&catalog.ComboPreset(9)[5].Children is [58]);
+        var profile=Profile() with {Skills=current};
+        var character=new LocalCharacter(1,0,"Combo",9,1,0,1,new(ImmutableDictionary<string,long>.Empty),38,1,0,0,0,0,""){Gameplay=profile};
+        var packets=LocalSkillsModule.ComboProjection(character,catalog,true);
+        Check.True(packets.Length==2&&packets.All(p=>p.Opcode==433)&&packets[0].Body.AsSpan(0,4).SequenceEqual(new byte[]{1,1,0,6}));
+        Check.Bytes(Convert.FromHexString("000100067600022E00080077000205006C007800007900007A00007B0000"),packets[1].Body);
+        Check.True(LocalSkillsModule.ComboProjection(character with {Job=0},catalog,true).Length==0);
         ushort[] old=[5,8,46,123,169,190,108,118,119,120,121,122];
-        var legacy=LocalGameplayProfile.Empty with {Initialized=true,Skills=current.Select(s=>s.Slot<14?
+        var legacy=profile with {Skills=current.Select(s=>old.Contains(s.Id)?
             s with {Slot=(ushort)Array.IndexOf(old,s.Id)}:s).ToImmutableArray()};
         LocalGameplayProfile Login(LocalGameplayProfile page)=>LocalGameplayInitialization.Initialize(9,
             new LocalCharacterStats(ImmutableDictionary<string,long>.Empty),page,catalog,new ProgressionCatalog(),DateTimeOffset.UtcNow);
@@ -126,7 +134,20 @@ internal static partial class LocalGameplayRulesTests
         Check.True(migrated.Skills.SequenceEqual(current));
         Check.True(ReferenceEquals(migrated,Login(migrated)));
         var custom=legacy with {Skills=legacy.Skills.Select(s=>s.Id==118?s with {Slot=120}:s).ToImmutableArray()};
-        Check.True(ReferenceEquals(custom,Login(custom)));
+        var fixedPage=Login(custom);
+        Check.True(fixedPage.Skills.Single(s=>s.Id==118).Slot==0&&fixedPage.Skills.Single(s=>s.Id==5).Slot==120);
+        Check.True(ReferenceEquals(fixedPage,Login(fixedPage)));
+        Check.Throws<LocalSkillRuleException>(()=>LocalSkillsRules.SwapSlots(9,profile,0,0,7,catalog));
+        var saved=LocalComboSkills.Save(9,profile,new(0,0,[new(118,[8,46,77]),new(119,[]),new(120,[]),new(121,[]),new(122,[]),new(123,[])]),catalog);
+        var customBody=LocalSkillsModule.ComboProjection(character with {Gameplay=saved},catalog).Single().Body;
+        Check.Bytes(Convert.FromHexString("0001000676000208002E007700007800007900007A00007B0000"),customBody);
+        var dual=saved with {SkillStyles=new(0,LocalSkillStyles.CapturePage(profile))};
+        var second=LocalSkillStyles.Switch(dual,0);
+        var data=LocalSkillsModule.ComboProjection(character with {Gameplay=second},catalog).Single().Body;
+        Check.Bytes([0,2,..customBody[2..],1,..packets[1].Body[3..]],data);
+        Check.Throws<LocalSkillRuleException>(()=>LocalComboSkills.Save(9,second,new(0,0,catalog.ComboPreset(9)),catalog));
+        Check.Throws<ProtocolException>(()=>LocalComboPackets.ReadUpload([0,6,118,0,7,0]));
+        Check.Throws<ProtocolException>(()=>LocalComboPackets.ReadUpload([0,6,118,0,1,8,0,0]));
         return Task.CompletedTask;
     }
 
@@ -239,8 +260,18 @@ internal static partial class LocalGameplayRulesTests
         LocalCharacter Chapter(ushort actor,ushort chapter)=>reader with {Id=actor,Gameplay=reader.Gameplay with
             {Quests=reader.Gameplay.Quests with {Cleared=reader.Gameplay.Quests.Cleared.SetItem(chapter,1)}}};
         var shelf=LocalAccountSnapshot.Empty(Guid.Empty) with {Characters=[Chapter(1,2905),Chapter(2,2906),Chapter(3,3145)]};
-        Check.Bytes(LocalQuestsPackets.StoryBooks([2906,2907]),
-            Serve100.Host.LocalQuestsModule.StoryBooks(shelf,Chapter(1,2907),[2905,2906,2907]));
+        var chapters=LocalStoryBooks.Read(shelf,Chapter(1,2907),[2905,2906,2907]);
+        var storyPackets=Serve100.Host.LocalQuestsModule.StoryPackets(chapters,reader.Name);
+        Check.True(storyPackets.Select(p=>p.Opcode).SequenceEqual(new ushort[]{690,810}));
+        Check.Bytes(LocalQuestsPackets.StoryReading([(2906,true),(2907,true)],reader.Name),storyPackets[0].Body);
+        Check.Bytes([114,101,97,100,101,114,0],storyPackets[0].Body[20..27]);
+        Check.Bytes([2,0,0,0,0x5A,0x0B,0,0,0x5B,0x0B,0,0],storyPackets[1].Body);
+        Check.Bytes([1,0,0,0,0,0,0,0,0x59,0x0B,..new byte[42]],LocalQuestsPackets.StoryReading([(2905,false)]));
+        Check.Bytes(new byte[4],LocalQuestsPackets.StoryUnlocks([]));
+        var sibling=reader with {Id=4,Gameplay=reader.Gameplay with {StoryVolumes=[2905,2906]}};
+        var shared=LocalStoryBooks.Read(shelf with {Characters=[..shelf.Characters,sibling]},reader,[2905,2906]);
+        Check.True(LocalStoryBooks.ForOffers(reader,shared).Gameplay.StoryVolumes.SetEquals([2905]));
+        Check.True(reader.Gameplay.StoryVolumes.IsEmpty);
         Check.Throws<ProtocolException>(()=>LocalQuestsPackets.ReadComplete(new byte[9]));
         byte[] clear=Compression.Expand(LocalQuestsPackets.Cleared(ImmutableDictionary<ushort,byte>.Empty.Add(3145,1)));
         Check.Equal(30000U,BinaryPrimitives.ReadUInt32LittleEndian(clear));Check.Equal((byte)1,clear[3145+4]);Check.Equal(30004,clear.Length);

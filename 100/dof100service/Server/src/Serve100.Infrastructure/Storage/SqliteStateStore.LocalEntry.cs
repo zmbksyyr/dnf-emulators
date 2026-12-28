@@ -164,6 +164,7 @@ public sealed partial class SqliteStateStore
                 BindAccount(command);LocalExpected(command,current);command.Parameters.AddWithValue("$id",(long)character);
                 return await command.ExecuteNonQueryAsync(token);
             }
+            ArchiveStoryBooks(db,transaction,current,current.Characters.Single(c=>c.Id==character));
             foreach(string table in new[]{"local_receipt_heads","local_weapon_assets","local_item_assets"})
                 await Run($"DELETE FROM {table} WHERE character_id=$id");
             await Run("DELETE FROM local_character_social WHERE owner_id=$id OR target_id=$id");
@@ -510,6 +511,8 @@ public sealed partial class SqliteStateStore
         var exchange=await ReadFateExchange(db,transaction,assetRevision,token);
         var premium=await ReadPremium(db,transaction,slotExpansion,token);
         var snapshot=new LocalAccountSnapshot(LocalAccountContext.Current,owner,epoch,phase,entries,selected,cera,AssetRevision:assetRevision) {Exchange=exchange,GameOptions=gameOptions,Hotkeys=hotkeys,Premium=premium,AccountCargoGold=cargoGold,EventCera=eventCera};
+        if(db is NativeStorageSql.PlayersConnection)
+            snapshot=snapshot with {AccountStoryBooks=ReadAccountStoryBooks(db,transaction,snapshot.Account)};
         return(snapshot,await ReadAccountAssetIdentities(db,transaction,snapshot,token));
     }
     private sealed class LocalWrite(SqliteConnection db,SqliteTransaction transaction,LocalAccountSnapshot proposed) : IPreparedLocalEntryWrite

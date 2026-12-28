@@ -1,0 +1,42 @@
+/* 100 版客户端 0x1430F4B70 按 PVF rarity 查 RGBA。史诗、勇者、传说顺序与强度顺序不同。 */
+.rarity-0 { --item-color: #ffffff; }
+.rarity-1 { --item-color: #68d5ed; }
+.rarity-2 { --item-color: #b36bff; }
+.rarity-3 { --item-color: #ff00ff; }
+.rarity-4 { --item-color: #ffb400; }
+.rarity-5 { --item-color: #ff6666; }
+.rarity-6 { --item-color: #ff7800; }
+.rarity-7 { --item-color: #ffd61d; }
+
+/* 保留选中行、数量、编号与按钮原有的明暗状态，不让主题覆盖物品本身的色值。 */
+:is(.rarity-0,.rarity-1,.rarity-2,.rarity-3,.rarity-4,.rarity-5,.rarity-6,.rarity-7) {
+    color: var(--item-color) !important;
+}
+:is(.gm-item-icon,.tooltip-heading img,#mail-item-icon-image)[class*="rarity-"] {
+    border-color: var(--item-color) !important;
+    outline: 1px solid var(--item-color);
+    outline-offset: -1px;
+}
+.gm-item-icon[class*="rarity-"]:focus-visible {
+    outline-offset: 1px;
+}
+:root[data-theme=light] :is(.rarity-0,.rarity-1,.rarity-2,.rarity-3,.rarity-4,.rarity-5,.rarity-6,.rarity-7):not(.gm-item-icon,img) {
+    background-color: #181c22;
+    border-radius: 2px;
+    box-shadow: 0 0 0 2px #181c22;
+}
+.item-query .iq-summary { align-items: center; background: var(--surface); color: var(--text); }
+.item-query .iq-match { gap: 5px; }
+.item-query .iq-match .gm-item-icon { flex: none; width: 22px; height: 22px; }
+.item-query .iq-match .gm-item-icon img { width: 100%; height: 100%; }
+.item-query .iq-sum-item:has(.gm-item-icon) { align-items: center; }
+/* 原生模拟槽会把 28px 贴图铺满，边线覆盖在图片之上，不能挤压原图或数量。 */
+.sim-slot .gm-item-icon[class*="rarity-"] { border-radius:0; }
+.sim-slot .gm-item-icon[class*="rarity-"]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border: 1px solid var(--item-color);
+    pointer-events: none;
+}

@@ -4,6 +4,15 @@
 
 参考版本：[REHomeGOD/DNF100CN-Perfect，846ba134](https://github.com/REHomeGOD/DNF100CN-Perfect/tree/846ba13426ea9344cb608b9df04b21247bc05442)。下文“参考”文件以 `02-开发源码/精灵的诗歌/src/FreshRoot/` 为根，行号固定于该提交；“本地”以 `Server/src/` 下 `G=Serve100.Game/`、`H=Serve100.Host/`、`R=Serve100.Infrastructure/Resources/`、`P=Serve100.Protocol/` 表示，按方法名查阅当前工作树，测试以 `Server/tests/Serve100.Tests/` 为根。C 表示请求，A 表示同号响应，N 表示通知。此文是源码及表数据对照，不是客户端实测、全任务兼容或已部署的证明。本地设计细节见 [任务模块索引](Quests.md)。
 
+## 剧情副本通关与结算
+
+入口见 `G/LocalStoryDungeonRules.cs`。剧情资格来自入场时冻结的迷宫和任务关联，交付后仍能核实本局。普通副本、教程、团本及带专属结算的玩法保留各自流程。
+
+1. C37 加载、C39 击杀或物件移除共用房间与副本状态更新。独立战斗层按实际地图取演员。房间地图和别名分别匹配任务，同一局同格只计一次房间数。清房条件按本地 PVF 的难度、房间数及目标地图检查，进入末房前仍可折返。
+2. 任务可以在计入目标房间后就绪。进入结算还要满足终点、场上目标和剧情条件。首领先死时，最后一个任务物件的持久回执记录通关时间及经验总数，结算同时复核死亡和物件回执。
+3. `H/LocalDungeonCombatModule.TryScriptedSettlementAsync` 在 C37、C39、C33、C34、C46 后重查。优先使用本局有效 C117，缺失时按已提交的终点事实选择确认对象。单人已加载末房的提前评分仅在当前会话、角色、局、地图和死亡轮次一致时使用。C46 和任务完成标记都不能单独触发清场。
+4. 排查时按同一个 RunId 对照死亡或物件回执、任务目标、结算 entry 和 result。回归入口见 `LocalDungeonSettlementTests.StoryCombat.cs`、`.StoryObjectives.cs`、`.PassiveHuntOrder.cs` 与 `.Weiyang.cs`。
+
 ## 本轮全库对照和实现范围
 
 - [逐 ID 对照表](QuestReferenceDiff.tsv)与[差异摘要、复现命令](QuestReferenceDiff.md)由 `Tool/Compare-QuestReference.py` 生成。三份参考主目录按 ID 比较；逐字段比对使用 Perfect 的完整原文，不拿其余两库的扁平数据替代。本地与参考同号 2902 项，57 项有规则字段差异。#3553、#12469 的目标和 48 项职业奖励均按本机 PVF，不移植本机缺少的任务号或职业物品。
@@ -32,7 +41,7 @@
 2. **已接展示**：`QuestCatalog.cs:67–103,315–354` 的有效完成包含少数隐藏剧情开关；有效已接排除已完成和无效子步。新接资格变化不应抹掉旧进度。N21 手册候选还要收纳有效已接，部分隐藏、系统和无名任务除外，否则客户端可能收到了 N561 却看不到任务。
 3. **虚拟通行标记**：`QuestCatalog.cs:261–314` 从前置表反建后继图，生成 N342 时保护真实已接和该链尚未完成的后继，避免加速通行标记覆盖剧情；只影响发送，不写完成存档。例：12171 在接时不能虚报 12172 完成，12176/12177 同理。通行标记来源见 `QuestCatalog.DungeonGates.cs:45–84`。
 4. **快照**：`Packets.cs:11156–11197` 的 N561 是条数及按 ID 排序的“任务号 + 剩余值”；`GameServer.cs:302–311` 的共用快照为 N561、压缩 N342、N703；N21 由调用处另发。N703 是账号故事簿章节，不是接下一任务通知。
-5. **本地对照**：`G/LocalQuests.cs::AcceptanceIssue` 校验真实前置、回答值、互斥和子步；`H/LocalQuestsModule.cs::ProjectionPackets/NativeCleared/ProjectAsync` 将已接、可接及券候选合并，原生通道的顺序为 N561、N21、N342，`ProjectAsync` 还会发 N703；直接使用 `ProjectionPackets` 的调用点不是完整的 `ProjectAsync`。非原生分支用 N356。`G/LocalRaid.cs::EntryFlags` 等叠加部分频道显示位，不能当作真实完成资格。比较两边时看内容和触发点，不要仅为对齐顺序改包。
+5. **本地对照**：`G/LocalQuests.cs::AcceptanceIssue` 校验真实前置、回答值、互斥和子步；`H/LocalQuestsModule.cs::ProjectionPackets/NativeCleared/ProjectAsync` 将已接、可接及券候选合并，原生通道的顺序为 N561、N21、N342，`ProjectAsync` 还会发本版的 N690、N810；直接使用 `ProjectionPackets` 的调用点不是完整的 `ProjectAsync`。非原生分支用 N356。`G/LocalRaid.cs::EntryFlags` 等叠加部分频道显示位，不能当作真实完成资格。比较两边时看内容和触发点，不要仅为对齐顺序改包。
 
 ## 3. 接、放、回调与父子步
 
@@ -93,7 +102,7 @@
 - **没有找到的行为**：在参考该版本未见通用 C72 按 `[relation quest]` 自动交 #6372、自动接 #6373 或直接合成下一局 C16。关联字段、完成 NPC -1、N21 出现新任务、发出 N561/N342/N703 都不是后继已接凭据。C31 的顶层剧情接取不以“下一目标必须在旧房间内”为通用条件。
 - **本地不能照搬 C42**：`G/LocalDungeonSettlement.cs::ExitAsync` 的普通选项分支和 `H/LocalDungeonSettlementModule.cs` 的 `ChoicePreview/ExitConfirmed/Exited` 分开处理预览、内层选择、外层确认；已有针对 `[1,1或2,1]` 后跟 `[1,3,1]` 的确认判定。后一次不能覆盖先前目的地。普通退场由 `H/LocalRevivalModule.cs::SendAsync` 发 N23/N24，重试/另选可以继续收到真实 C15/C16。看 `LocalDungeonSettlementTests.cs` 的后续选图用例。
 - **本地独立策略**：`R/LocalQuestCatalog.cs::Parse` 只给顶层 epic/episode 清图任务、完成 NPC 为 -1 且有唯一有效关联任务号的行设置 `StorySuccessor`。根特八段中测试期望仅 6372→6373、6374→6375、6377→6378 有此标记。标记不等于无条件交付。
-- **显示与提交分开**：`H/LocalQuestsModule.Story.cs::StoryRoutes` 包装 C15 和 C72。`RefreshStoryAsync` 在适用场景刷新 N561、N342、N703、N21，不改存档。`ContinueStoryAsync` 在已提交的选项 1 离场收到外层确认后，才核对原局、唯一任务连接、当前任务剩余 0、同局目标清房凭据、后继的前置/任务类型/同图和下一迷宫资格等；跳过需选择奖励、交材料等复杂情况。先预演资格，再调用普通交付和接取命令，**是先后两次提交，不是一笔原子操作**；不能把它写成参考已有的功能，也不应把服务端内部命令算作收到的客户端请求。
+- **显示与提交分开**：`H/LocalQuestsModule.Story.cs::StoryRoutes` 包装 C15 和 C72。`RefreshStoryAsync` 在适用场景刷新 N561、N342、N690、N810、N21，不改存档。`ContinueStoryAsync` 在已提交的选项 1 离场收到外层确认后，才核对原局、唯一任务连接、当前任务剩余 0、同局目标清房凭据、后继的前置/任务类型/同图和下一迷宫资格等；跳过需选择奖励、交材料等复杂情况。先预演资格，再调用普通交付和接取命令，**是先后两次提交，不是一笔原子操作**；不能把它写成参考已有的功能，也不应把服务端内部命令算作收到的客户端请求。
 - **最小复核**：同一角色同一局按时间核对目标清房 → 6372 剩余 0 → C72 选择及退场状态 → 是否有真实 C34/C31 或内部交接结果 → 6372 领取收据及 6373 在接 → 真实 C15/C16 的新局。不要预设请求全部出现或固定顺序。若 C31 在旧图到达，检查 `G/LocalQuests.cs::LocalQuestsExecutor` 中顶层 epic、episode、`IsStandaloneDungeonOffer` 和 `IsSoldorosFollowup` 的区别。允许接下一段不代表能用旧图 35925 完成新图 35933。
 - **回归范围**：`MainlineDungeonResourceTests.Continuation.cs::GhentContinuation` 模拟已提交离场，启用原生编解码，验证 `01 01 01` 后仍持有原任务、`01 03 01` 后交接、重复确认不再领奖、离场和 C15(0) 的任务通知顺序，以及 C16 携带旧任务号时仍按新任务入图。覆盖 6372→6373（首房 35926）、6374→6375（35941）、6377→6378（292101549）；6373 的交付 NPC 是 336，同样操作不交付。该用例不代表完整客户端自然点击、翻牌或连续通关实测。
 
@@ -110,7 +119,7 @@
 | 过去任务 | `GameServer.cs:3150–3153`、`GameServer.PastQuests.cs:7–26`：城镇 Lv.17 起，C1422 预览、C1449 执行。`PastQuests.cs:35–91` 仅低于当前等级的适用任务树；避开阵营、问答、觉醒和冲突，完成后清理旧状态。 | `R/LocalQuestCatalog.Past.cs`、`G/LocalPastQuests.cs::Complete/CompleteThrough`。本地按存档答案校验，不能把 GM 包含当前等级的策略套给游戏按钮。 |
 | 遗留任务道具 | `LevelStory.cs:19–71,77–103`：跳过时只补后续需要且应得未得的剧情代币/登船物，进城等还可按已完成来源、去向、现有持有量、当前需求补差额，不补普通经验金币。 | 对照 `G/LocalPastQuests.cs`、`LocalQuestAcceptanceItems.cs` 和 `LocalGmMainQuests.cs`。写完成标志不证明关键道具已给，须逐条核对来源。 |
 | 完成券 | `CharStore.CompletionTickets.cs:6–63`、`GameServer.CompletionTickets.cs:32–60`：适用券校验槽位、绑定路线、扣券、更新完成/装备槽/觉醒和客户端投影。 | `R/LocalQuestCatalog.Tickets.cs`、`G/LocalQuestTickets.cs`、`LocalQuestTickets.Rules.cs` 和 `H/LocalQuestTicketModule.cs` 独立处理。券能处理不表示普通目标也支持。 |
-| 故事簿 | `GameServer.StoryBooks.cs:64–101,114–132,135–251`：C507 action139 或 C44 由实际物品映射任务，消耗、解锁并直接接取；N703 另外汇总账号已完成章节。 | `R/LocalQuestCatalog.cs::StoryBookIds`、`P/LocalQuestsPackets.cs::StoryBooks`、`H/LocalQuestsModule.cs::StoryBooks` 是章节展示链；有展示不代表道具消费、接取也已验证。 |
+| 故事簿 | `GameServer.StoryBooks.cs:64–101,114–132,135–251`：C507 action139 或 C44 由实际物品映射任务，消耗、解锁并直接接取；N703 另外汇总账号已完成章节。 | [本版故事簿](StoryBooks.md) 用 C44 和 C507/139 解锁章节，C31 接取，N690 读状态，N810 开放章节。7 本不限次数读物只保留原物。 |
 | GM 单项 | `GmApplication.cs:615–735`、`CharStore.cs:2499–2539` 直接设/撤完成标记，非正常领奖；`CharStore.GmPanelProgress.cs:33–84` 的批量接取、标完成、标可交各有门槛。 | `G/LocalGmExecution.cs::LocalGmQuestRules` 可在 GM 接取事务中补齐一条完整适用前置链，旧已接也可重检；`Clear` 不补普通领奖凭据。`G/LocalGmQuestUncomplete.cs` 负责撤销。普通 C31 不应继承 GM 权限。 |
 | GM 等级范围和副本前置 | `QuestCatalog.Gm.cs:32–139,149–224` 预览、按条件选分支、复算并保存；按等级标记不发普通奖励，部分专用状态另处理。`QuestCatalog.DungeonGates.cs:88–136` 是单独的副本前置清单，不扣门票或疲劳。 | `H/GmWebMainQuests.cs`、`G/LocalGmMainQuests.cs::Plan`、`LocalPastQuests.cs::CompleteForGm` 处理本地主线范围；不要把两库 GM 操作视为逐项等价。 |
 

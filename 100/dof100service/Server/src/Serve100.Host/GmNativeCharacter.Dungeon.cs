@@ -104,6 +104,7 @@ internal static partial class GmNativeCharacter
                 """,run,id,difficulty,s.Stamp);
             written++;
         }
-        return new {message=written==0?"已存在所需前置通关记录，未重复写入。":$"已补写 {written} 条前置通关记录，未发放经验或奖励。",written};
+        return new {gameplayApplied=false,message=(written==0?"已存在所需前置通关记录。":$"已补写 {written} 条前置通关记录。")
+            +"进入副本仍按本服的地图、任务与入口条件校验。",written};
     }
 }

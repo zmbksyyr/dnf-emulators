@@ -8,6 +8,7 @@ using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Storage;
+using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
@@ -42,6 +43,85 @@ internal static partial class LocalGmHostTests
         var weapon=after!.Single(i=>i.TryGetProperty("instanceId",out var id)&&id.GetString()==edit.instanceId);
         Check.Equal(7,weapon.GetProperty("upgradeLevel").GetInt32());
         Check.Equal(2,weapon.GetProperty("forgingLevel").GetInt32());
+    }
+
+    private static async Task ImmediateWebMail()
+    {
+        string root=Path.Combine(Program.Work,"gm-mail-instant-"+Guid.NewGuid().ToString("N"));
+        string path=Path.Combine(root,"players.sqlite3");
+        using var pvf=new PvfResourceProvider(GmItemCatalogTests.Write("gm-mail-instant"));
+        var items=new LocalPvfItemTemplates(pvf);
+        var policy=new LocalGmPolicy([]);
+        var executor=new DelegatingExecutor();
+        await using var owner=new GameSession(8,executor){Account="player01"};
+        using var scope=LocalAccountContext.Use(owner.Account);
+        var source=await LocalGmGameTests.New("instant-mail-source",owner.Id);
+        await SqliteStateStore.CreatePlayersAsync(path,source.Path,null,default);
+        var store=SqliteStateStore.OpenPlayers(path,root);
+        await store.InitializeLocalEntryAsync(default);
+        LocalAccountSnapshot account;
+        using(var login=await store.PrepareLoginAsync(owner.Id,default)){login.Commit();account=login.Proposed;}
+        var recipient=account.Characters.Single();
+        await store.ReleaseOwnerAsync(owner.Id,default);
+        ICommandExecutor Gm()=>new LocalGmExecutor(store,new LocalGameplayRulesTests.QuestCatalog(),items.GetGm,policy,
+            new LocalCommerceExecutor(store,CommerceTests.FixtureCatalog(),new CommerceIntegrationTests.Items(),new FoundationExecutor()));
+        var frames=new List<WirePacket>();
+        var route=new RouteContext(owner,(bytes,ct)=>
+        {
+            frames.Add(PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient));
+            return ValueTask.CompletedTask;
+        },(_,_)=>ValueTask.CompletedTask);
+        var operations=new GmOperationsStore(path);
+        using var service=new LocalGmOperatorService(root,policy,NullLogger<LocalGmOperatorService>.Instance,items,Gm,_=>route)
+            {Operations=operations};
+        var mail=new LocalGmMailGrantCommand(owner.Account,recipient.Id,110,3,Guid.NewGuid(),"网页 GM 发放");
+        Check.Equal("Forbidden",(await service.GrantMailAsync(mail,default)).Status);
+        var first=await service.GrantWebMailAsync(mail,default);
+        Check.True(first.Status=="Granted"&&first.ReadBack&&first.MailGrant!=null,first.Status+" "+first.Reason);
+        Check.Equal("Replay",(await service.GrantWebMailAsync(mail,default)).Status);
+        Check.Equal("Forbidden",(await service.GrantMailAsync(mail,default)).Status);
+        Check.Equal("Rejected",(await service.GrantWebMailAsync(mail with {Count=4},default)).Status);
+        string code=operations.CreateCdk(110,7,"测试材料");
+        await service.RedeemCdkAsync(owner.Account,recipient.Id,code,default);
+        await service.RedeemCdkAsync(owner.Account,recipient.Id,code,default);
+        Check.Equal("used",operations.ListCdks().Single().State);
+        var extra=await service.GrantWebMailAsync(mail with {OperationId=Guid.NewGuid(),Count=1},default);
+        Check.True(extra.Status=="Granted"&&extra.ReadBack,extra.Status+" "+extra.Reason);
+        var discard=new LocalGmDeleteMailCommand(owner.Account,recipient.Id,extra.CharacterRevision,[extra.MailGrant!.MailId]);
+        Check.True((await service.DeleteWebMailAsync(discard,default)).Deleted);
+        Check.True(!(await service.DeleteWebMailAsync(discard,default)).Deleted);
+        Check.True(!new LocalGmMailOutbox(root).Pending().Any()&&frames.Count==0);
+        using(var login=await store.PrepareLoginAsync(owner.Id,default)){login.Commit();account=login.Proposed;}
+        var saved=account.Characters.Single();
+        var attachments=saved.Gameplay.Mailbox.Mails.Where(m=>!m.Deleted).SelectMany(m=>m.Attachments).ToArray();
+        Check.True(attachments.Select(a=>a.Asset.Count).Order().SequenceEqual(new uint[]{3,7}));
+        Check.True(attachments.All(a=>a.Asset.InstanceId!=Guid.Empty));
+        using(var select=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=saved},false,default))
+        {select.Commit();account=select.Proposed;}
+        var run=new LocalDungeonState(owner.Id,account.Epoch,saved.Id,LocalDungeonPhase.Ready,2,[3u]){RunId=Guid.NewGuid()};
+        executor.Fixture=new(){Path=path,Store=store,Account=account,Assets=await store.ReadAssetsAsync(account,default),Run=run};
+        executor.Inner=new LocalMailboxPresentationExecutor(Gm());
+        await owner.SubmitAsync(new BootstrapSeed());
+        service.Register(owner);
+        Check.True(!LocalAssetsRules.CanMove(account,run));
+        var dungeon=mail with {OperationId=Guid.NewGuid(),Count=4};
+        var sent=await service.GrantWebMailAsync(dungeon,default);
+        Check.True(sent.Status=="Granted"&&sent.ReadBack,sent.Status+" "+sent.Reason);
+        Check.Equal("Replay",(await service.GrantWebMailAsync(dungeon,default)).Status);
+        Check.True(frames.Select(f=>f.Opcode).SequenceEqual(new ushort[]{99}));
+        Check.Bytes([3,0],frames.Single().Body);
+        var current=owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!;
+        var messages=current.Gameplay.Mailbox.Mails.Where(m=>!m.Deleted).ToArray();
+        Check.Equal(3,messages.Length);
+        Check.True((await owner.SubmitAsync(new LocalMailClaimCommand(4,[messages[0].Attachments[0].ClaimId]))).Outcome
+            is LocalCommerceOutcome {Result:LocalCommerceStatus.Rejected});
+        var deleted=await service.DeleteWebMailAsync(new(owner.Account,current.Id,current.Revision,[..messages.Select(m=>m.MailId)]),default);
+        Check.True(deleted.Deleted&&deleted.Pushed);
+        Check.True(frames.Select(f=>f.Opcode).SequenceEqual(new ushort[]{99,99}));
+        Check.Bytes([0,0],frames.Last().Body);
+        var cold=await store.ReadLocalEntryAsync(owner.Id,account.Epoch,default);
+        Check.True(cold.Selected!.Gameplay.Mailbox.Mails.All(m=>m.Deleted&&m.FullyClaimed));
+        Check.True(owner.Snapshot.Get<LocalDungeonState>()==run);
     }
 
     private static async Task OnlineWebMail()
@@ -140,7 +220,10 @@ internal static partial class LocalGmHostTests
             var credit=new {amount=50,requestId=Guid.NewGuid()};
             using(var response=await http.PostAsJsonAsync($"/api/characters/{weapon.Character}/cera",credit))
                 Check.True(response.IsSuccessStatusCode,await response.Content.ReadAsStringAsync());
-            Check.Equal(before+credit.amount,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Cera);
+            var credited=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
+            Check.Equal(before+credit.amount,credited.Cera);
+            Check.Bytes(LocalEntryPackets.AccountWallet(credited.Cera,credited.EventCera),
+                (await LocalEntryTests.ReadExpected(socket,0,53,0)).Body);
             foreach(string status in new[]{"Granted","Replay"})
             {
                 using var response=await http.PostAsJsonAsync(endpoint,intent);
@@ -149,6 +232,8 @@ internal static partial class LocalGmHostTests
                 var json=JsonSerializer.Deserialize<JsonElement>(result);
                 Check.Equal(status,json.GetProperty("status").GetString()!);
                 Check.True(!json.GetProperty("queued").GetBoolean());
+                var letter=owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Mailbox.Mails.Single(m=>m.MailId!=reply.MailGrant!.MailId);
+                Check.Equal(letter.MailId.ToString(System.Globalization.CultureInfo.InvariantCulture),json.GetProperty("mailId").GetString());
             }
         }
         finally

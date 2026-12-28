@@ -143,7 +143,7 @@ internal sealed partial class GmRoleArchive
         }
     }
 
-    private string AvailableName(string source,long cid)
+    private static IEnumerable<string> NameCandidates(string source,int maximumBytes)
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         var encoding=Encoding.GetEncoding(54936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);
@@ -151,15 +151,30 @@ internal sealed partial class GmRoleArchive
         {
             string prefix=i==0?"":i+"_";
             int len=source.Length;
-            while(len>0&&prefix.Length+encoding.GetByteCount(source.AsSpan(0,len))>30)
+            while(len>0&&prefix.Length+encoding.GetByteCount(source,0,len)>maximumBytes)
                 len-=char.IsLowSurrogate(source[len-1])?2:1;
-            string candidate=prefix+source[..len];
+            yield return prefix+source[..len];
+        }
+    }
+    private string AvailableName(string source,long cid)
+    {
+        foreach(string candidate in NameCandidates(source,30))
+        {
             if(LocalEntryRules.ValidName(candidate)&&Value("""
                 SELECT 1 FROM character WHERE id<>@p0 AND (name_key=@p1 OR name=@p2 COLLATE NOCASE)
                 UNION ALL SELECT 1 FROM s9a1_local_name_reservations WHERE name_key=@p3 AND expires_at>unixepoch()
                 """,cid,candidate.ToUpperInvariant(),candidate,LocalEntryRules.NameKey(candidate))==null)return candidate;
         }
         throw new InvalidDataException("无法分配唯一角色名。");
+    }
+    private string AvailableAdventureName(string source,long uid)
+    {
+        if(!LocalAdventureName.Named(source))return source;
+        foreach(string candidate in NameCandidates(source,LocalAdventureName.MaximumBytes))
+            if(LocalAdventureName.Valid(candidate)&&Value("""
+                SELECT 1 FROM native_adventure_account WHERE name=@p0 COLLATE NOCASE AND account_id<>@p1
+                """,candidate,uid)==null)return candidate;
+        throw new InvalidDataException("无法分配唯一冒险团名。");
     }
     private static (byte[],byte[]) Creation(string name,int job,JsonObject game)
     {
@@ -233,7 +248,7 @@ internal sealed partial class GmRoleArchive
         if(node is JsonObject o)
         {
             foreach(string key in o.Select(p=>p.Key).ToArray())
-                if(key is "InstanceId" or "DetailId"&&o[key] is JsonValue v)o[key]=NewId(v.GetValue<string>());
+                if(key is "InstanceId" or "DetailId" or "AppearanceId"&&o[key] is JsonValue v)o[key]=NewId(v.GetValue<string>());
                 else if(o[key] is JsonObject or JsonArray)Rekey(o[key]!);
         }
         else if(node is JsonArray a)foreach(var child in a)if(child is JsonObject or JsonArray)Rekey(child);
@@ -265,6 +280,14 @@ internal sealed partial class GmRoleArchive
     {
         var selected=Rules.Where(t=>groups.Contains(t.Group)&&(!restoreTriggersOnly||
             t.Name is "native_adventure_account" or "native_adventure_growth_capsule")).ToArray();
+        // 冒险团好友和申请均是双向关系。跨号时不复制来源的单边记录，也不清掉目标原有关系。
+        if(groups.Contains("common")&&block.Tables.TryGetValue("common:native_account_doc",out var documents)
+            &&(block.SourceUid??(long?)documents.FirstOrDefault()?["account_id"])!=owner.Uid)
+        {
+            documents.RemoveAll(row=>(string?)row["domain"]=="s9a1_account_friends");
+            int i=Array.FindIndex(selected,t=>t.Key=="common:native_account_doc");
+            selected[i]=selected[i] with {Filter=selected[i].Filter+" AND domain<>'s9a1_account_friends'"};
+        }
         foreach(var rule in selected.Reverse())
             Execute($"DELETE FROM {rule.Name} WHERE {rule.Owner}=@p0 AND {rule.Filter}",rule.Id(owner));
         foreach(var rule in selected)
@@ -284,6 +307,8 @@ internal sealed partial class GmRoleArchive
                 if(row.Count!=columns.Length||!columns.All(row.ContainsKey))throw new InvalidDataException("存档版本不兼容："+rule.Name);
                 if(row.ContainsKey("account"))row["account"]=owner.Account;
                 if(row.ContainsKey("account_id"))row["account_id"]=owner.Uid;
+                if(rule.Name=="native_adventure_account"&&!restoreTriggersOnly)
+                    row["name"]=AvailableAdventureName((string)row["name"]!,owner.Uid);
                 if(row.ContainsKey("owner"))row["owner"]=owner.Uid;
                 if(row.ContainsKey("character_id"))
                     row["character_id"]=owner.Local==0

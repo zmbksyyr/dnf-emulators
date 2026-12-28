@@ -114,12 +114,19 @@ public static class LocalEntryQuotas
     }
 
     /// <summary>正在打的那一局依赖入场凭证，结束前不能重置。</summary>
-    public static string? Busy(SessionSnapshot snapshot)
-        =>snapshot.Get<LocalDungeonState>() is {Definition.Hope:not null,Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready}
-            ||snapshot.Get<LocalEvildomWarState>()?.Phase is LocalEvildomWarPhase.Countdown or LocalEvildomWarPhase.Running
-            ||snapshot.Get<LocalBlackCrowState>()?.Phase is LocalBlackCrowPhase.Running
-            ||snapshot.Get<LocalExileState>()?.Phase is LocalExilePhase.Countdown or LocalExilePhase.Running
-            ||snapshot.Get<LocalRaidState>()?.Timer is {Running:true}
-            ||snapshot.Get<LocalOculusState>()?.Phase is LocalOculusPhase.Starting or LocalOculusPhase.Running
-            ?"攻坚或周常正在进行，请先结束这一局再重置（不需要下线）。":null;
+    public static string? Busy(SessionSnapshot snapshot,Func<string,bool> selected)
+    {
+        if(snapshot.Get<LocalRaidState>() is {Timer.Running:true} raid)
+        {
+            string? key=raid.Options?.Raid switch {2=>"raid:fiendwar",3=>"raid:prey",6=>"raid:siroco",7=>"raid:ozma",_=>null};
+            if(key!=null?selected(key):Raids.Any(r=>selected("raid:"+r.Id)))
+                return "本次重置包含正在进行的攻坚，请先结束这一局或只选择其他副本。";
+        }
+        return selected("weekly:hope")&&snapshot.Get<LocalDungeonState>() is {Definition.Hope:not null,Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready}
+            ||selected("weekly:evildomwar")&&snapshot.Get<LocalEvildomWarState>()?.Phase is LocalEvildomWarPhase.Countdown or LocalEvildomWarPhase.Running
+            ||selected("weekly:black1")&&snapshot.Get<LocalBlackCrowState>()?.Phase is LocalBlackCrowPhase.Running
+            ||selected("weekly:exile")&&snapshot.Get<LocalExileState>()?.Phase is LocalExilePhase.Countdown or LocalExilePhase.Running
+            ||selected("weekly:oculus")&&snapshot.Get<LocalOculusState>()?.Phase is LocalOculusPhase.Starting or LocalOculusPhase.Running
+            ?"本次重置包含正在进行的周常，请先结束这一局或只选择其他副本。":null;
+    }
 }

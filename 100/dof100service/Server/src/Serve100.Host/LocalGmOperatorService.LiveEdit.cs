@@ -12,13 +12,12 @@ public sealed partial class LocalGmOperatorService
     /// <summary>账号在线时在它自己的会话里改库并换上新数据；账号不在线返回 null，由离线入口处理。</summary>
     internal async Task<LocalGmLiveEditOutcome?> EditLiveAsync(string account,SqliteStateStore store,
         Func<SqliteConnection,SqliteTransaction,object?> apply,Action<SqliteConnection,SqliteTransaction>? local,CancellationToken token,
-        Func<SessionSnapshot,string?>? busy=null)
+        Func<SessionSnapshot,string?>? busy=null,ILocalSkillCatalog? premiumSkills=null,IReadOnlySet<string>? topics=null)
     {
-        var owner=_sessions.Values.FirstOrDefault(session=>session.Snapshot.Active
-            &&session.Snapshot.Get<LocalAccountSnapshot>() is {} current&&LocalEntryRules.Owns(current,session.Id,account));
+        var owner=FindWebOwner(account);
         if(owner is null)return null;
         var result=await SubmitWebAsync(owner,new LocalGmLiveEditCommand(account,
-            (current,ct)=>store.PrepareLiveEditAsync(current,apply,local,ct)){Busy=busy},token);
+            (current,ct)=>store.PrepareLiveEditAsync(current,apply,local,ct,premiumSkills,topics)){Busy=busy},token);
         var outcome=result.Outcome as LocalGmLiveEditOutcome??throw new InvalidDataException("在线修改未收到处理结果。");
         if(outcome.Error is {} error)ExceptionDispatchInfo.Throw(error);
         return outcome;
@@ -27,17 +26,18 @@ public sealed partial class LocalGmOperatorService
     /// <summary>账号在线时重发当前角色的背包仓库；给了任务目录时改发任务。</summary>
     internal async Task<bool> RefreshLiveAsync(string account,ILocalQuestCatalog? quests)
     {
-        var owner=_sessions.Values.FirstOrDefault(session=>session.Snapshot.Active
-            &&session.Snapshot.Get<LocalAccountSnapshot>() is {} current&&LocalEntryRules.Owns(current,session.Id,account));
+        var owner=FindWebOwner(account);
         if(owner?.Snapshot.Get<LocalAccountSnapshot>() is not {Selected:{Gameplay.Initialized:true} character} live
             ||owner.Snapshot.Get<LocalAssetsSnapshot>() is not {} assets)return true;
         return await NotifyCommittedAsync(live,async (context,ct)=>
         {
             if(quests is null){await LocalAssetsModule.ProjectGameplayAsync(context,0,live,assets,ct);return;}
-            foreach(var packet in LocalQuestsModule.ProjectionPackets(character,assets,quests,false))
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,packet.Opcode,0,packet.Body,compressed:packet.Opcode==356),ct);
+            await ProjectWebQuestsAsync(context,character,assets,quests,ct);
         },CancellationToken.None);
     }
+
+    private static bool InDungeon(RouteContext context)
+        =>context.Session.Snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready};
 
     /// <summary>把刚提交的数据推给游戏客户端。topics 是额外要刷新的活动面板。</summary>
     internal async ValueTask<bool> ProjectLiveEditAsync(LocalGmLiveEditOutcome outcome,IReadOnlySet<string> topics,
@@ -49,20 +49,48 @@ public sealed partial class LocalGmOperatorService
             ValueTask Send(ushort op,byte[] body,bool compressed=false)
                 =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,0,body,compressed:compressed),ct);
             byte[] Template(ushort op)=>NativeFinishedTemplates.AfterBootstrap.First(p=>p.Opcode==op).Body;
-            uint now=checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-            if(outcome.Refreshed)
+            var time=DateTimeOffset.UtcNow;
+            uint now=checked((uint)time.ToUnixTimeSeconds());
+            var previous=outcome.Previous?.Selected;
+            var premium=outcome.Account.Premium;
+            var before=outcome.Previous?.Premium??premium;
+            bool diamond=before.BlackDiamondExpiresAt!=premium.BlackDiamondExpiresAt;
+            bool skillMaster=before.SkillMasterExpiresAt!=premium.SkillMasterExpiresAt;
+            bool privilege=before.Privilege!=premium.Privilege;
+            bool crystal=before.CrystalExpiresAt!=premium.CrystalExpiresAt;
+            bool growth=previous?.Gameplay.Progression.GrowType!=character.Gameplay.Progression.GrowType;
+            bool expert=topics.Contains("expertjob");
+            bool actorChanged=outcome.Refreshed||growth||expert;
+            if(diamond||skillMaster||crystal||before.GrowthExpiresAt!=premium.GrowthExpiresAt||before.ConquerorExpiresAt!=premium.ConquerorExpiresAt)
+                await LocalPremiumModule.ProjectAsync(context,0,time,ct,previous:before);
+            if(before.Services!=premium.Services)
+                await LocalCharacterServiceModule.ProjectAsync(context,outcome.Account,time,0,ct,force:true);
+            if(privilege)await LocalPrivilegeModule.ProjectAsync(context,outcome.Account,time,0,ct);
+            if((actorChanged||diamond||privilege)&&!InDungeon(context))
             {
                 var actor=LocalEntryModule.View(character);
                 await Send(2,LocalActorProjection.Mode0(context,actor));
-                await Send(2,LocalActorProjection.Mode1(context,actor,true));
-                await LocalSkillsModule.ProjectAsync(context,0,character,ct);
-                foreach(var packet in LocalQuestsModule.ProjectionPackets(character,assets,quests,false))
-                    await Send(packet.Opcode,packet.Body,packet.Opcode==356);
+                if(actorChanged)await Send(2,LocalActorProjection.Mode1(context,actor,true));
+            }
+            if(diamond)await Send(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));
+            if(expert&&items!=null)await Send(LocalExpertJobPackets.DetailsOpcode,LocalExpertJobModule.Details(items.ExpertJobs,character));
+            if(actorChanged||skillMaster||topics.Contains("skills"))
+                await LocalSkillsModule.ProjectAsync(context,0,character,ct,rebuild:growth);
+            if(previous?.NativeEquipmentSlotMask!=character.NativeEquipmentSlotMask)
+                await LocalQuestsModule.ProjectEquipmentSlotsAsync(context,0,character,ct);
+            if(actorChanged)
+            {
+                await ProjectWebQuestsAsync(context,character,assets,quests,ct);
                 foreach(var packet in LocalSpecialAssetsModule.BuildProjection(character,assets,context.PetNames))
                     await Send(packet.Opcode,packet.Body);
             }
             if(outcome.Refreshed||topics.Contains("wallet"))
                 await LocalAssetsModule.ProjectGameplayAsync(context,0,outcome.Account,assets,ct);
+            if(topics.Contains("medal")&&!assets.Items.Any(row=>row.Location==LocalMedalInventory.Location))
+                await Send(13,LocalAssetsModule.MedalPacket(assets));
+            if(outcome.Talismans is {} talismans)await Send(13,LocalTalismanModule.Inventory(talismans));
+            if(outcome.Weiyang is {} weiyang)await LocalWeiyangModule.ProjectInventoryAsync(context,0,weiyang,true,ct);
+            if(crystal)await LocalCrystalContractModule.ProjectAsync(context,0,time,ct);
             if(topics.Contains("mileage"))
             {
                 var (earned,daily)=await LocalMileageLedger.ReadAsync(context,assets.Mileage,ct);

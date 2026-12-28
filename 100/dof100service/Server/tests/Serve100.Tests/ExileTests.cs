@@ -17,6 +17,7 @@ internal static class ExileTests
         yield return("Exile PVF opens fifteen maps and binds optional buff roles in all modes",Maps);
         yield return("Semi raid C12 guide type and roster stay bound to the channel and dungeon",CreateModes);
         yield return("Exile guide PVF accepts direct and selected entry and seals its last two maps",GuideEntry);
+        yield return("Exile C15 opens the current board once and C16 enters Night of Chaos in all three modes",ChaosEntry);
         yield return("Exile N1948 keeps state, subtype, seconds, result and five kind/role/state rows",SnapshotVector);
         yield return("Exile N1947 and C1816 keep the native fixed bodies",FixedVectors);
         yield return("Exile gate role opens kind1, kind1 opens the final, final waits for the movie",Flow);
@@ -159,6 +160,52 @@ internal static class ExileTests
             Check.Equal("Entered",result.Status);Check.Equal(!selected,result.Entry!.PrepareSelector);
             Check.True(f.Run is {Gate:192,Phase:LocalDungeonPhase.Loading,Definition:{Id:100000382,Difficulty:4},Room.MapId:100001847});
             Check.Equal(0U,f.State.SelectedDungeon);
+        }
+    }
+
+    private static async Task ChaosEntry()
+    {
+        using var resources=new Serve100.Infrastructure.Resources.PvfResourceProvider(
+            Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var rules=Serve100.Infrastructure.Resources.LocalExileCatalog.Load(resources)!;
+        foreach(var mode in rules.Modes.Values)
+        {
+            var f=new Fixture(rules);
+            await using var session=new GameSession(8,new EvildomWarTests.Seed(f.Executor));
+            var account=(LocalAccountSnapshot)f.Modules[typeof(LocalAccountSnapshot)];
+            var hero=account.Selected! with {Town=93,Area=2,Stats=new ReadyCharacters().Get(0)!.Stats};
+            await session.SubmitAsync(new EvildomWarTests.SeedCommand(account with {OwnerGuid=session.Id,Selected=hero,Characters=[hero]}));
+            await session.SubmitAsync(new EvildomWarTests.SeedCommand(f.Modules[typeof(LocalChannelState)]));
+            await session.SubmitAsync(new LocalExileCreateCommand(mode.Mode,mode.Capacity));
+            await session.SubmitAsync(new LocalExileStartCommand());
+            f.Now=f.Now.AddSeconds(LocalExileRules.CountdownSeconds+1);
+            var inner=new Recorder();
+            var routes=LocalExileModule.Routes([new(new(TransportKind.Game,PacketDirection.ClientToServer,1,15),inner),
+                new(new(TransportKind.Game,PacketDirection.ClientToServer,1,16),inner)]).ToDictionary(k=>k.Key.Opcode,v=>v.Value);
+            var frames=new List<WirePacket>();
+            var ctx=new RouteContext(session,(raw,_)=>{frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},
+                (_,_)=>ValueTask.CompletedTask){ChannelId=LocalExileModule.ChannelId,NativePartyNotices=true};
+            async Task<string> Send(ushort op,uint target)
+            {
+                frames.Clear();
+                var body=new byte[op==15?6:21];
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(body,target);
+                var packet=PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,op,9,body),TransportKind.Game,PacketDirection.ClientToServer);
+                return (await routes[op].HandleAsync(packet,ctx,default)).Outcome;
+            }
+            var chaos=mode.Nodes[2];
+            Check.Equal("LocalExileSelected",await Send(15,0));
+            Check.Equal("15 36 5 27",string.Join(' ',frames.Select(w=>w.Opcode)));
+            Check.Equal("LocalExileEnterRejected",await Send(16,mode.Nodes[4].Id));
+            if(mode.Mode!=6)
+            {
+                Check.Equal("LocalExileSelectionAcknowledged",await Send(15,chaos.Id));
+                Check.True(frames is [{Opcode:15}]);
+            }
+            Check.Equal("LocalExileEntered",await Send(16,chaos.Id));
+            Check.True(frames.Any(w=>w.Opcode==29)&&frames.All(w=>w.Opcode!=27));
+            Check.Equal(chaos.Start.MapId,session.Snapshot.Get<LocalDungeonState>()!.Room!.MapId);
+            Check.Equal(0,inner.Calls);
         }
     }
 

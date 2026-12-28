@@ -51,7 +51,7 @@ internal static class UniqueAvatarTests
         Check.Throws<ProtocolException>(()=>LocalUniqueAvatarPackets.Accepted(true,300,255));
         Check.Throws<ProtocolException>(()=>LocalUniqueAvatarPackets.Accepted(false,201,0));
         Check.Bytes(Convert.FromHexString("0100C900000005000000"),LocalUniqueAvatarPackets.Accepted(false,201,5));
-        Check.Bytes([4,0,0,0],LocalUniqueAvatarPackets.Gauge(4));Check.Bytes([0,0,0],LocalUniqueAvatarPackets.Rejected());
+        Check.Bytes([4,0,0,0],LocalUniqueAvatarPackets.Gauge(4));Check.Bytes([0,17,0],LocalUniqueAvatarPackets.Rejected());
         b.AsSpan(0,13).Fill(0xFF);Check.Equal(dto,LocalUniqueAvatarPackets.Read(b));
         Check.Throws<ProtocolException>(()=>LocalUniqueAvatarPackets.Read(b[..^1]));b[13]=9;Check.Throws<ProtocolException>(()=>LocalUniqueAvatarPackets.Read(b));return Task.CompletedTask;
     }
@@ -174,7 +174,7 @@ internal static class UniqueAvatarTests
             }
             Check.Equal(avatars.Length,offset);Check.Equal((ushort?)ability,choice);
         }
-        await LocalEntryTests.Send(socket,1787,Body(request),1787);Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,1787,1787)).Body);
+        await LocalEntryTests.Send(socket,1787,Body(request),1787);Check.Bytes([0,17,0],(await LocalEntryTests.ReadExpected(socket,1,1787,1787)).Body);
         await LocalEntryTests.ReadExpected(socket,0,1929,1787);await LocalEntryTests.ReadExpected(socket,0,13,1787);await LocalEntryTests.ReadExpected(socket,0,13,1787);
         Check.Equal(mode==1?30u:mode==2?18u:29u,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single(x=>x.Template.TemplateId==c.Source.TemplateId).Count);
         if(upgraded)Check.Equal((ushort)ability,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.SpecialAssets.Items.Single(x=>x.Template.TemplateId==300).Attributes.Durability);

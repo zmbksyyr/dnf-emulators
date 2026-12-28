@@ -17,7 +17,19 @@ public static partial class LocalRaidModule
             FiendPlanetSymbols(planet.Black,planet.Mode,planet.Hp,otherCleared)),token);
     }
 
-    private sealed class FiendBossHandler:IFrameHandler
+    internal static async ValueTask<bool> FinishFiendDeathAsync(RouteContext context,LocalDungeonState run,
+        LocalDungeonBossConfirmationCommand? confirmation,ILocalQuestCatalog quests,ushort sequence,CancellationToken token)
+    {
+        var effect=await context.Session.SubmitAsync(new LocalFiendDrainCommand(run.RunId,confirmation),token);
+        if(effect.Outcome is not LocalDungeonCombatOutcome kill)return false;
+        await context.RecordResultAsync("LocalFiendDeath"+kill.Result,
+            $"run={run.RunId} actor={kill.Actor} source={(confirmation==null?1546:117)} reason={kill.Reason}");
+        if(kill.Result!=LocalDungeonCombatStatus.Accepted)return false;
+        await LocalDungeonCombatModule.ProjectDeathAsync(kill,quests,context,sequence,token);
+        return true;
+    }
+
+    private sealed class FiendBossHandler(ILocalQuestCatalog? quests):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -25,8 +37,10 @@ public static partial class LocalRaidModule
             try{report=ReadFiendBoss(packet.Body);}
             catch(ProtocolException){return new("FiendBossMalformed");}
             var effect=await context.Session.SubmitAsync(new LocalFiendPlanetCommand(report.Kind,report.Value),token);
-            if(effect.Outcome is not LocalFiendPlanetOutcome {Next:not null})return new("FiendBossRejected");
+            if(effect.Outcome is not LocalFiendPlanetOutcome {Next:{} run})return new("FiendBossRejected");
             await SendFiendPlanetAsync(context,packet.Sequence,token);
+            if(quests!=null&&run.FiendPlanet is {Defeated:true,PendingDeath:not null})
+                await FinishFiendDeathAsync(context,run,null,quests,packet.Sequence,token);
             return new("FiendBossAccepted");
         }
     }

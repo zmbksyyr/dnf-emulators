@@ -18,6 +18,7 @@ internal sealed partial class GmRoleArchive(SqliteConnection db,SqliteTransactio
     internal sealed record Role(string Name,int Job,int Level,long Local,long Native,Block Data);
     internal sealed class Block
     {
+        public long? SourceUid {get;init;}
         public JsonObject Fields {get;init;}=new();
         public JsonObject Gameplay {get;init;}=new();
         public LocalRewardReceipt[] Quotas {get;set;}=[];
@@ -98,7 +99,7 @@ internal sealed partial class GmRoleArchive(SqliteConnection db,SqliteTransactio
         "Quests" or "QuestTicketCooldowns"=>"quests",
         "Mailbox" or "MailSendQuota"=>"mail",
         "GoldExpansion"=>"wallet",
-        "AuraSkinUnlocked"=>"avatar","PetSkinUnlocked"=>"pet",
+        "AuraSkinUnlocked" or "AvatarPresets"=>"avatar","PetSkinUnlocked"=>"pet",
         "FatigueItemUses"=>"dungeon",
         "SharedMaterialImports"=>"extra",
         _=>"extra"
@@ -179,7 +180,7 @@ internal sealed partial class GmRoleArchive(SqliteConnection db,SqliteTransactio
     }
     private Block CaptureBlock(Owner owner,string[] groups)
     {
-        var block=new Block();
+        var block=new Block{SourceUid=owner.Local==0?owner.Uid:null};
         if(groups.Length==0)return block;
         bool shared=owner.Local==0;
         var current=Read(shared?$"SELECT * FROM {LocalAccounts} WHERE account=@p0":$"SELECT * FROM {LocalRoles} WHERE id=@p0",

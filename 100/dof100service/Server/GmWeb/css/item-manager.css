@@ -3,7 +3,7 @@
 }
 .item-manager-actions,.item-picker,.inventory-toolbar,.cargo-manager .mail-manager-heading,.inventory-heading { flex-wrap:wrap; }
 .item-manager-actions { margin-bottom:10px; }
-.item-manager-actions label { margin:0 4px 0 0; cursor:pointer; color:var(--text-muted); }
+.item-manager-actions label { margin:0 4px 0 0; cursor:pointer; color:var(--text-muted); white-space:nowrap; flex:none; }
 .item-manager-actions input[type=checkbox] { width:16px; height:16px; accent-color:var(--accent); margin:0; }
 .arad-app .item-manager-actions button,.arad-app .item-context-menu button { min-height:34px; padding:4px 12px; }
 .item-manager-filters select,.item-manager-filters input,.cargo-manager .mail-manager-heading input,.item-picker input {
@@ -15,7 +15,7 @@
 .cargo-manager .mail-manager-heading input { flex:1; min-width:180px; }
 .arad-app .inventory-grid .inventory-tile[hidden],.item-picker[hidden] { display:none; }
 .item-number,.gm-list-table tr[data-item-row]>td:first-child>:first-child::before {
-    font-size:13px; font-weight:600; font-variant-numeric:tabular-nums; color:var(--accent); flex:none;
+    font-size:13px; font-weight:500; font-variant-numeric:tabular-nums; color:var(--text-muted); flex:none;
 }
 .item-number { margin-right:8px; }
 .gm-list-table tr[data-item-row] { counter-set:item-index var(--row-index); }

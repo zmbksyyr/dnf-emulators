@@ -46,7 +46,7 @@ public sealed class LocalGmMailOutbox(string root)
                 throw new InvalidDataException("Mail operation conflicts with its saved intent");
             return existing;
         }
-        if (Pending().Take(1000).Count() >= 1000) throw new InvalidDataException("离线待投递邮件已达 1000 封，请先上线处理。");
+        if (Pending().Take(1000).Count() >= 1000) throw new InvalidDataException("待投递邮件已达 1000 封，请稍后重试。");
         var entry = new Entry(intent, "Queued", DateTimeOffset.UtcNow, resourceHash, WebOperator: webOperator);
         Save(entry); return entry;
     }

@@ -112,6 +112,8 @@ public sealed record LocalSirocoRun(bool Single)
         {
             string day=DailyKey(now);
             assets=LocalReceiptAdditions.Append(assets,new(day,input,result));
+            if(mail!=0&&!current.Single&&map.SirocoRewards?.TrophyPool is {} pool)
+                assets=pool.Credit(assets,raid.PaidEntry,map.Id,run.RunId,key,now);
         }
         if(first)timer=new(time.GetTimestamp(),checked((uint)now.ToUnixTimeSeconds()),0);
         return (raid with {Siroco=next,Timer=timer},character,assets,mail);

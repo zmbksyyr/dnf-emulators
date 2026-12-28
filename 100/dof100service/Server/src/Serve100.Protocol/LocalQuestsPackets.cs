@@ -9,19 +9,34 @@ public sealed record LocalActiveQuestWire(ushort Id,uint Remaining);
 public sealed record LocalQuestAcceptItemWire(ushort Slot,uint Template,uint Count);
 public static class LocalQuestsPackets
 {
-    // N703: completed story book chapters, not the ordinary quest bit map.
+    // N690 (03433790) owns 48-byte reading records. N810 (03422F60)
+    // repeats the unlocked chapter IDs, including chapters already finished.
     public static byte[] StoryBooks(IEnumerable<ushort> completed)
+        =>StoryReading(completed.Select(id=>(id,true)));
+    public static byte[] StoryReading(IEnumerable<(ushort Quest,bool Completed)> chapters,string? reader=null)
     {
-        var entries=completed.Where(id=>id is >0 and <30000).Distinct().Order().ToArray();
+        // 03018FD0 copies a NUL-terminated name at +16. The 30-byte
+        // character-name limit leaves space for its terminator in the row.
+        byte[] name=reader is null?[]:LocalEntryPackets.NameBytes(reader);
+        var entries=chapters.Where(c=>c.Quest is >0 and <30000).GroupBy(c=>c.Quest).OrderBy(g=>g.Key).ToArray();
         var body=new byte[4+48*entries.Length];
         BinaryPrimitives.WriteUInt32LittleEndian(body,(uint)entries.Length);
         for(int i=0;i<entries.Length;i++)
         {
             int offset=4+i*48;
-            body[offset]=1;
-            BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(offset+4),entries[i]);
+            body[offset]=entries[i].Any(c=>c.Completed)?(byte)1:(byte)0;
+            BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(offset+4),entries[i].Key);
+            body[offset+8]=LocalChannelInformationPackets.ServerGroup;
+            name.CopyTo(body,offset+16);
         }
         return body;
+    }
+    public static byte[] StoryUnlocks(IEnumerable<ushort> unlocked)
+    {
+        var ids=unlocked.Where(id=>id is >0 and <30000).Distinct().Order().ToArray();
+        var writer=new PacketWriter(4+4*ids.Length).U32((uint)ids.Length);
+        foreach(var id in ids)writer.U32(id);
+        return writer.Bytes();
     }
     public static ushort ReadId(ReadOnlySpan<byte> body,ushort opcode)
     {

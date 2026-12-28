@@ -11,6 +11,7 @@ public sealed record LocalGmInventoryEdit(string Action,long AccountRevision,Imm
     byte? Binding=null,string? PetName=null,byte? Satiety=null)
 {
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public bool RaiseOnly {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public bool AutoBag {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public uint? SkinWeapon {get;init;}
     [JsonIgnore] public DateTimeOffset Created {get;init;}=DateTimeOffset.UtcNow;
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public byte? AvatarAbility {get;init;}
@@ -44,6 +45,17 @@ internal static class LocalGmInventory
             ||choice==255||!chosenAvatar.Abilities.TryGetValue(choice,out ushort jobs)||(jobs&chosenAvatar.Template.UsableJobs)==0))
             throw new InvalidDataException("请选择该时装支持的属性。");
 
+        // 自动入包共用游戏的叠加、分格和共享材料固定栏规则。物品管理中添加新实例仍走原路径。
+        if(edit.AutoBag)
+        {
+            uint quantity=edit.Count??1;
+            if(edit is not {Action:"add",Destination:0,Slot:null,SkinWeapon:null,ItemIds.Length:1}
+                ||!edit.Templates.TryGetValue(edit.ItemIds[0],out var stack)||stack.TemplateId!=edit.ItemIds[0]
+                ||stack.Kind!=LocalItemKind.Stackable||edit.Gear||stack.FateCollection||quantity>500L*LocalItemRules.StackCapacity(stack))
+                throw new InvalidDataException("该道具不支持当前发放方式或数量超过上限。");
+            return LocalAssetMutations.PlanGrant(account,before,LocalGiftBoxRules.Grant(stack,quantity,edit.Created));
+        }
+
         var old=LocalItemRules.All(before);
         var rows=old.ToList();
         var state=character.Gameplay.SpecialAssets;
@@ -58,6 +70,7 @@ internal static class LocalGmInventory
                 return s;
             }
             for(int i=first;i<=last;i++)if(occupied.Add((list,(ushort)i)))return (ushort)i;
+            if(edit.Action=="add"&&edit.Destination==0)throw new InvalidDataException(LocalAssetMutations.DestinationFullReason);
             throw new InvalidDataException("目标栏位未开通或已满，请先扩容或清理。");
         }
         void Place(LocalItemAsset item,byte destination,ushort? slot)
@@ -86,7 +99,8 @@ internal static class LocalGmInventory
                 first=last=fixedSlot;
             }
             var placed=item with {Location=list,Slot=Free(list,first,last,slot)};
-            LocalItemRules.Validate(placed,before,pending:true);
+            if(edit.Action=="add"&&edit.Gear)placed=Update(placed,edit,before);
+            else LocalItemRules.Validate(placed,before,pending:true);
             rows.Add(placed);
         }
         void PlaceSpecial(LocalSpecialAsset item,byte destination,ushort? slot)
@@ -246,7 +260,8 @@ internal static class LocalGmInventory
                 throw new InvalidDataException("增幅类型为 0 时数值须为 0，类型 1–4 须设置正数。");
             a=a with {Reinforcement=edit.Upgrade??a.Reinforcement,Forge=edit.Forge??a.Forge,
                 Durability=edit.Durability??a.Durability,QualitySeed=edit.QualitySeed??a.QualitySeed,
-                AmplificationType=type,AmplificationValue=value,InitialAmplification=!amplify&&a.InitialAmplification,
+                AmplificationType=type,AmplificationValue=value,
+                InitialAmplification=edit.Action=="add"?type!=0:!amplify&&a.InitialAmplification,
                 Enchantment=edit.Enchantment??a.Enchantment,
                 EnchantUpgradeCount=edit.Enchantment!=null&&edit.Enchantment!=a.Enchantment?(byte)0:a.EnchantUpgradeCount};
         }
@@ -261,7 +276,7 @@ internal static class LocalGmInventory
             BinaryPrimitives.WriteUInt16LittleEndian(raw.AsSpan(20),a.VisibleAmplificationValue);
         }
         var result=row with {Attributes=a,Raw119=[..raw]};
-        LocalItemRules.Validate(result,before);
+        LocalItemRules.Validate(result,before,pending:edit.Action=="add");
         return result;
     }
 

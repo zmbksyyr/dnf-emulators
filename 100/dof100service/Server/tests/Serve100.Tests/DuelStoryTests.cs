@@ -36,13 +36,22 @@ internal static class DuelStoryTests
         Check.True(catalog.Get(2678)!.Rewards is [{Template:10092947,Count:1000}]);
         Check.True(catalog.Get(2679)!.Rewards is [{Template:100331546,Count:1}]);
         var templates=new LocalPvfItemTemplates(resources);
-        templates.Prepare([10092947,100331546]);
+        templates.Prepare([100331543,10092947,100331546]);
+        var commerce=new LocalCommerceCatalog(resources);
+        commerce.PrepareGmSpecialItem(63493);
         Check.True(templates.Get(10092947)!=null&&templates.Get(100331546)!=null,"Missing duel reward templates");
         var modes=new LocalArcadeCatalog(resources);modes.Prepare();
         var f=await QuestCinematicTests.Fixture.Create("duel-story");
         var actor=f.Account.Selected!;
-        await f.Save(actor with {Level=100,Gameplay=actor.Gameplay with {Quests=LocalQuestState.Empty with
-            {Cleared=ImmutableDictionary<ushort,byte>.Empty.Add(2675,1).Add(4741,1).Add(4743,1)}}});
+        var initial=actor with {Level=100,Gameplay=actor.Gameplay with {Quests=LocalQuestState.Empty with
+            {Cleared=ImmutableDictionary<ushort,byte>.Empty.Add(4741,1).Add(4743,1)}}};
+        var first=catalog.Get(2675)!;
+        var forced=LocalGmQuestRules.Accept(initial,first,catalog);
+        var ordinary=LocalQuestsRules.Accept(initial,f.Assets,first,catalog);
+        Check.Equal(ordinary.Gameplay.Quests.Cleared,forced.Gameplay.Quests.Cleared);
+        Check.Equal(ordinary.Gameplay.Quests.Active[2675].ObjectiveHash,forced.Gameplay.Quests.Active[2675].ObjectiveHash);
+        Check.True(ordinary.Gameplay.Quests.Active[2675].Remaining.SequenceEqual(forced.Gameplay.Quests.Active[2675].Remaining));
+        await f.Save(forced);
         var character=f.Account.Selected!;
         Check.True(LocalQuestsRules.AcceptanceIssue(character with {Job=15},catalog.Get(4740)!,catalog)!=null);
         var meet=catalog.Get(4740)!;
@@ -68,30 +77,25 @@ internal static class DuelStoryTests
         var firstBranch=character with {Gameplay=character.Gameplay with {Quests=LocalQuestState.Empty with
             {Cleared=ImmutableDictionary<ushort,byte>.Empty.Add(2674,1)}}};
         Check.True(LocalQuestsRules.AcceptanceIssue(firstBranch,catalog.Get(2679)!,catalog)==null);
-        foreach(ushort id in new ushort[]{2676,2677,2678,2679,4742,4744})
+        foreach(ushort id in new ushort[]{2675,2676,2677,2678,2679,4742,4744})
         {
             var quest=catalog.Get(id)!;
-            var next=LocalQuestsRules.Accept(f.Account.Selected!,f.Assets,quest,catalog);
-            if(id is 2676 or 2678)
-            {
-                Check.Equal(id==2676?(byte)35:(byte)50,LocalDuelTrainingSkillRules.Level(id));
-                Check.Throws<InvalidDataException>(()=>LocalQuestDuelTraining.Advance(next,quest,1));
-                // 配点事务另有覆盖，这里从已提交的首阶段继续，练习和比赛都通过实际房间执行器。
-                next=LocalQuestDuelTraining.Advance(next,quest,0);
-            }
-            await f.Save(next);
             using(var save=await f.Store.PrepareSaveAsync(f.Account,f.Account with {Phase=LocalEntryPhase.Selected},false,default))
             {save.Commit();f.Account=save.Proposed;}
             f.Assets=await f.Store.ReadAssetsAsync(f.Account,default);
             LocalArcadeState? room=null;
+            LocalDuelTrainingSkills? training=null;
             var arena=new LocalArcadeExecutor(f.Store,modes,new FoundationExecutor(),true,catalog);
-            var tasks=new LocalQuestsExecutor(f.Store,catalog,new Progression(),templates.Get,new FoundationExecutor(),delegatedCombat:true);
+            var tasks=new LocalDuelTrainingSkillsExecutor(f.Store,new LocalGameplayRulesTests.SkillsCatalog(),catalog,
+                new LocalQuestsExecutor(f.Store,catalog,new Progression(),templates.Get,new FoundationExecutor(),
+                    delegatedCombat:true,specials:commerce.FindGmSpecialItem),delegatedCombat:true);
             CommandContext Context()
             {
                 var context=f.Context();
                 var modules=context.Snapshot.Modules!.SetItem(typeof(LocalChannelState),
                     new LocalChannelState(LocalChannelKind.RankedDuel,true,LocalDuelEntryRules.ArcadeEntrance));
                 if(room!=null)modules=modules.SetItem(typeof(LocalArcadeState),room);
+                if(training!=null)modules=modules.SetItem(typeof(LocalDuelTrainingSkills),training);
                 return context with {Snapshot=context.Snapshot with {Modules=modules}};
             }
             async Task Apply(SessionCommand command,LocalArcadeStatus expected)
@@ -112,12 +116,34 @@ internal static class DuelStoryTests
                 var published=prepared is null?effect:prepared.Commit()??prepared.Success;
                 var result=(LocalGameplayOutcome)published.Outcome!;
                 Check.True(result.Result==expected,$"{id} {expected}: {result.Result} {result.Reason}");
-                if(result.Apply){f.Account=result.Account;f.Assets=result.Assets!;f.Replay=result.QuestReplay??f.Replay;}
+                if(result.Apply){f.Account=result.Account;f.Assets=result.Assets!;f.Replay=result.QuestReplay??f.Replay;training=result.TrainingSkills??training;}
             }
             LocalArcadeCreateCommand Create(byte difficulty,byte kind=3)=>new(difficulty,true,
                 [0,2,0,0,0,65,73,0,0,0,kind,(byte)(difficulty+1)]){Kind=kind};
+            if(id==2675)
+            {
+                await Quest(new LocalQuestTriggerCommand(2675,0,0),LocalGameplayStatus.Progressed);
+                await Quest(new LocalQuestCompleteCommand(2675),LocalGameplayStatus.Completed);
+                var handIn=f.Account.Selected!;
+                Check.True(LocalQuestsRules.AcceptanceIssue(handIn,catalog.Get(2676)!,catalog)==null);
+                var ranked=new LocalChannelState(LocalChannelKind.RankedDuel,true,LocalDuelEntryRules.ArcadeEntrance);
+                var flags=LocalQuestsModule.NativeCleared(handIn,ranked);
+                Check.Equal((byte)1,flags[4+2675]);
+                Check.Equal((byte)0,flags[4+2676]);
+                Check.Bytes(LocalQuestsModule.NativeCleared(LocalGmQuestRules.Clear(ordinary,first),ranked),flags);
+                await f.Reconnect(Guid.NewGuid());
+                Check.Bytes(flags,LocalQuestsModule.NativeCleared(f.Account.Selected!,ranked));
+                continue;
+            }
+            await Quest(new LocalQuestAcceptCommand(id),LocalGameplayStatus.Accepted);
             if(id is 2676 or 2678)
             {
+                Check.Equal(id==2676?(byte)35:(byte)50,LocalDuelTrainingSkillRules.Level(id));
+                Check.True(f.Account.Selected!.Gameplay.Quests.Active[id].Remaining is [1,1,1]);
+                await Apply(Create(0,1),LocalArcadeStatus.Rejected);
+                await Quest(new LocalSkillResetCommand(0,3),LocalGameplayStatus.SkillsReset);
+                await Quest(new LocalSkillTrainCommand(new(0,3,[new(10,1,false)])),LocalGameplayStatus.Learned);
+                Check.True(f.Account.Selected!.Gameplay.Quests.Active[id].Remaining is [0,1,1]);
                 await Apply(Create(0,1),LocalArcadeStatus.Created);
                 Check.Equal(id==2676?(byte)12:(byte)13,room!.PracticeIndex);
                 await Quest(new LocalQuestTriggerCommand(id,0x20,0){HasExplicitTrigger=true},LocalGameplayStatus.Progressed);

@@ -1,0 +1,51 @@
+/* 业务面板在路由事件内立即量取分页高度，直接用当前可见面板排版，不等 Vue 下一帧。 */
+#gm-vben #detail .vp-page:has(#content[hidden]) {display:none}
+#gm-vben #detail .vp-page:has([data-panel=overview]:not([hidden])),
+#gm-vben #detail .vp-page:has([data-panel=overview]:not([hidden])) :is(.vp-main,.vp-card,.vp-body,.vp-mount) {display:contents}
+#gm-vben .vb-content .arad-main #workspace #detail:has(.vp-page [data-panel]:not([data-panel=overview],[hidden])) {
+  display:flex;flex-direction:column;min-width:0;min-height:0;padding:0;overflow:auto;
+}
+#gm-vben #detail .vp-page {flex:1 1 0;min-width:0}
+#gm-vben #detail .vp-card #content>[data-panel]:not([data-panel=overview],[hidden]) {
+  background:transparent;border:0;border-radius:0;box-shadow:none;padding:0;margin:0;min-width:0;
+}
+#gm-vben #detail .vp-page:has(#content>:is([data-panel=stackables],[data-panel=mail]):not([hidden])) .vp-main {min-height:0}
+#gm-vben #detail .vp-page:has(#content>:is([data-panel=stackables],[data-panel=mail]):not([hidden])) :is(.vp-card,.vp-body,.vp-mount,#content) {
+  height:100%;min-height:0;min-width:0;
+}
+#gm-vben:has(.vp-page) .vb-bar .operation-context {display:none}
+#gm-vben #content .vb-ui, #gm-vben #content .vb-ui * {all:revert-layer}
+#gm-vben .vb-bar .vp-scope {min-width:0;max-width:36%;margin-left:12px}
+#gm-vben .vb-bar[data-page=overview] .vp-scope {display:none}
+#gm-vben .vb-bar:not([data-page=overview]):has(.vp-scope) :is(h1,#send-mail) {display:none}
+#gm-vben #content .vp-command, body.vben-gm dialog .vp-command {
+  padding-inline:12px;min-height:34px;max-width:100%;line-height:1.4;white-space:normal;
+}
+#gm-vben #content .vp-command:disabled, body.vben-gm dialog .vp-command:disabled {opacity:.52}
+body.vben-gm :is(dialog,#content .vb-list,#content .vs-settings,#content .event-center-panel) :is(input[type=number],input:not([type])) {
+  border-color:var(--vb-line);border-radius:calc(var(--radius) - 2px);background:var(--vb-panel);color:var(--vb-text);
+}
+body.vben-gm :is(dialog,#content) :is(input[type=checkbox],input[type=radio]) {accent-color:var(--vb-primary)}
+body.vben-gm dialog:not(.arad-character-dialog) {
+  background:var(--vb-panel);color:var(--vb-text);border-radius:calc(var(--radius) + 4px);
+  max-width:calc(100vw - 20px);max-height:calc(100dvh - 24px);
+}
+body.vben-gm dialog :is(.mail-confirm-actions,.mail-dialog-footer,.arad-dialog-actions,.progression-footer) {
+  gap:8px;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;
+}
+body.vben-gm dialog .mail-dialog-footer .equipment-prefer-bag {
+  display:flex;align-items:center;gap:6px;margin-right:auto;font-size:13px;color:var(--vb-muted);cursor:pointer;
+}
+body.vben-gm dialog .mail-dialog-footer .equipment-prefer-bag[hidden] {display:none}
+body.vben-gm dialog .mail-dialog-footer .equipment-prefer-bag input {width:15px;height:15px;margin:0;cursor:pointer}
+@media(max-width:999px){
+  #gm-vben .vb-bar .vp-scope {margin-left:4px;max-width:calc(100% - 200px)}
+}
+@media(max-width:760px){
+  #gm-vben #content .vp-command, body.vben-gm dialog .vp-command {min-height:38px;padding-inline:9px}
+  #gm-vben .vb-bar .vp-scope {max-width:calc(100% - 186px)}
+}
+@media(max-width:360px){
+  #gm-vben .vb-bar .vp-scope {max-width:calc(100% - 170px)}
+  #gm-vben .vb-bar .vp-scope svg {display:none}
+}

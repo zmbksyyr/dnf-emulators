@@ -47,6 +47,8 @@ public sealed record LocalMercenaryState
     // 本版 adventure_arad 文档里的 Gabriel 字段（加百利商店）。旧存档没有该字段时保持 null，不写出。
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public LocalGabrielState? Gabriel {get;init;}
+    [JsonPropertyName("S9A1Conquest"),JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalConquestState? Conquest {get;init;}
     [JsonExtensionData] public Dictionary<string,JsonElement>? Extra {get;init;}
 }
 
@@ -99,6 +101,7 @@ public sealed record LocalMercenaryRules(ImmutableArray<LocalMercenaryTemplate> 
     int ConnectTokens,int TokenLimit,int RubyPrice,int RubyLimit)
 {
     public LocalSquadCatalog? Squad {get;init;}
+    public LocalConquestCatalog? Conquest {get;init;}
     public ImmutableArray<LocalAdventureChallenge> Challenges {get;init;}=[];
     public LocalItemTemplate? Ruby {get;init;}
     /// <summary>冒险团商店（PVF adventurersystem2018 的 0 骁勇结晶、1 荣耀结晶、3 冒险硬币），不含佣兵红宝石。</summary>
@@ -268,7 +271,7 @@ public static class LocalMercenary
                 || r.Experience<0 || r.CharacterId is <0 or >=1000 || r.Id!=1+r.CharacterId+1000*r.Grade)
             || state.Summoned.Select(r=>r.Id).Distinct().Count()!=state.Summoned.Count())
             throw new InvalidDataException("Invalid mercenary account state");
-        if(op==1800 && argument==0)return new(state,gold,0,[]);
+        if(op==1800 && argument is 0 or 1)return new(state,gold,0,[]);
         if(op==1798)
         {
             if(argument is <0 or >=PartyCount || payload.Length<4+PartyBytes)return null;
@@ -344,8 +347,8 @@ public static class LocalMercenary
                 else if(isCharacter!=0||character!=0||mercenary!=0)return null;
             }
             if(members.Count==0||members.Distinct().Count()!=members.Count)return null;
-            if(state.Roles.Any(role=>role.ReadyAt>now.ToUnixTimeSeconds()&&members.Contains(
-                role.Character>0?LocalSquadParty.CharacterBase+role.Character:role.Id)))return null;
+            // 讨伐出战时不能同时参加普通冒险。整备只限制再次讨伐。
+            if(state.Conquest?.Runs.Any(r=>!r.Ready&&r.Members.Any(members.Contains))==true)return null;
             int region=ReadI32(payload,0);
             if(region is <1 or >LocalAdventureRotation.Regions)return null;
             if(rules.Squad is {} catalog&&!catalog.CanStart(state.Normal,region,ReadI32(payload,4),ReadI32(payload,8),ReadI32(payload,12)))

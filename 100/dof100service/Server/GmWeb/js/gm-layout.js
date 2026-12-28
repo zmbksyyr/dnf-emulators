@@ -17,13 +17,15 @@
     const context = document.querySelector(".operation-context");
     if (context) document.querySelector(".tool-header h1").after(context);
 
-    const expand = document.createElement("button");
-    expand.type = "button";
-    expand.className = "secondary";
-    expand.textContent = "展开账号栏";
-    expand.setAttribute("aria-controls", "gm-targets");
-    document.querySelector(".arad-character-open").after(expand);
-    let collapsed = pref("targets") === "closed";
+    // 默认不占工作区宽度。只在用户明确固定、且当前页面够宽时移动同一份名单。
+    const pin = document.createElement("button");
+    pin.type = "button";
+    pin.id = "gm-target-pin";
+    pin.className = "secondary";
+    pin.textContent = "固定到侧栏";
+    pin.setAttribute("aria-controls", "gm-targets");
+    document.getElementById("arad-character-title").after(pin);
+    let keepTargets = pref("targets") === "open";
     let wasPinned;
     // 右边缘可拖动，双击回到自适应宽度。窄窗口仍复用同一份角色列表。
     const gripX = document.createElement("div");
@@ -37,7 +39,8 @@
     let preferredWidth = Number(pref("roleWidth")) || 0;
     const setWidth = () => {
         const max = Math.max(224, Math.min(420, main.clientWidth - (wideEditors.has(page.value) ? 850 : 664)));
-        const width = Math.min(max, Math.max(224, preferredWidth || Math.min(320, Math.round(innerWidth * .18))));
+        const autoWidth = Math.min(390, Math.round(innerWidth * (innerWidth >= 1720 ? .21 : .18)));
+        const width = Math.min(max, Math.max(224, preferredWidth || autoWidth));
         main.style.setProperty("--gm-role-width", width + "px");
         gripX.setAttribute("aria-valuemin", 224);
         gripX.setAttribute("aria-valuemax", max);
@@ -64,10 +67,10 @@
     };
     function fit() {
         const allowed = !globalPages.has(page.value) && innerHeight >= 540 &&
-            innerWidth >= (wideEditors.has(page.value) ? 1280 : 1000);
-        const pinned = allowed && !collapsed;
+            innerWidth >= (wideEditors.has(page.value) ? 1280 : page.value === "overview" ? 1250 : 1000);
+        const pinned = allowed && keepTargets;
         if (pinned) setWidth();
-        expand.hidden = !allowed || pinned;
+        pin.hidden = !allowed || pinned;
         if (pinned !== wasPinned) {
             document.documentElement.classList.toggle("gm-targets-on", pinned);
             window.GmTargets.sync(pinned);
@@ -76,14 +79,14 @@
     }
     window.GmLayout = {
         collapseTargets() {
-            collapsed = true;
+            keepTargets = false;
             remember("targets", "closed");
             fit();
-            expand.focus();
+            document.querySelector(".arad-character-open").focus({preventScroll:true});
         }
     };
-    expand.onclick = () => {
-        collapsed = false;
+    pin.onclick = () => {
+        keepTargets = true;
         remember("targets", "open");
         fit();
         document.getElementById("search").focus();

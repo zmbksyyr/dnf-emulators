@@ -6,7 +6,11 @@
     const byId = id => document.getElementById(id);
     const status = byId("hot-status");
     const wisdomLabels = ["史诗装备", "神话装备", "智慧产物", "未命中"];
-    const wisdomDefaults = ["10", "0.06", "0.1", "89.84"];
+    function wisdomDefaults() {
+        if (!state.wisdomBase) return null;
+        const { epic, mythic, product } = state.wisdomBase;
+        return [epic, mythic, product, 1000000 - epic - mythic - product].map(n => n / 10000);
+    }
     let state = { sellOverrides: [], upgradeSuccessOverrides: [], epicRateOverrides: [], wisdomRates: [], luckyBoxOverrides: [] };
     let loaded = false, busy = false, accountCache = [];
 
@@ -159,8 +163,7 @@
     for (let i = 0; i < wisdomLabels.length; i++) {
         const label = node("label", null, wisdomLabels[i] + " %");
         const input = document.createElement("input");
-        input.type = "number"; input.dataset.noSlider = ""; input.min = "0"; input.max = "100"; input.step = "0.01";
-        input.value = wisdomDefaults[i];
+        input.type = "number"; input.dataset.noSlider = ""; input.min = "0"; input.max = "100"; input.step = "0.0001";
         input.dataset.abyssCol = String(i);
         input.addEventListener("input", updateAbyssSum);
         label.append(input); abyssGrid.append(label);
@@ -229,7 +232,10 @@
         const { scopeType, scopeId } = abyssScope();
         const found = (state.wisdomRates || []).find(row => row.scopeType === scopeType && (row.scopeId || "") === scopeId);
         if (found && found.rates) { fillAbyssRow(found.rates); setStatus("已读取 " + scopeLabel(scopeType, scopeId) + " 的智慧引导概率。", "ok"); }
-        else { fillAbyssRow(wisdomDefaults); setStatus(scopeLabel(scopeType, scopeId) + " 暂无覆盖，已填回原版（PVF）数值：史诗 10% / 神话 0.06% / 智慧产物 0.1% / 未命中 89.84%。", null); }
+        else if (state.wisdomBase) {
+            fillAbyssRow(wisdomDefaults());
+            setStatus(scopeLabel(scopeType, scopeId) + " 暂无覆盖，已填入智慧基础概率。保存为四项覆盖后不再乘掉率倍率。", null);
+        } else setStatus("智慧基础概率尚未加载。", "error");
     };
     byId("hot-abyss-form").onsubmit = async event => {
         event.preventDefault();
@@ -655,6 +661,7 @@
         try {
             const [reply] = await Promise.all([call(""), loadAccountCache()]);
             applyState(reply.state || reply);
+            if (!loaded && state.wisdomBase) fillAbyssRow(wisdomDefaults());
             loaded = true;
             setStatus("已读取当前热更新设置，保存后 1 秒内生效。", "ok");
             fillCurrentEpicCharacter();

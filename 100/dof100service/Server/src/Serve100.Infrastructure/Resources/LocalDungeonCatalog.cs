@@ -416,7 +416,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                             :throw new InvalidDataException("Farming map index entry is missing"),
                         code=>monsters.Entries.ContainsKey(code),code=>farmingAics!.Entries.ContainsKey(code),id,gate));
                 }
-            var cinematics=new LocalDungeonCinematicBindings(resources);
+            var cinematics=new LocalDungeonCinematicBindings(resources,quests);
             foreach(uint id in result.Keys.ToArray())result[id]=result[id].Select(cinematics.Bind).ToImmutableArray();
             sky=sky.ToImmutableDictionary(pair=>pair.Key,pair=>pair.Value with {Dungeon=cinematics.Bind(pair.Value.Dungeon)});
             foreach(uint id in ordinary.Keys.ToArray())ordinary[id]=cinematics.Bind(ordinary[id]);
@@ -434,7 +434,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 BuildWatcher(resources.ReadText(worlds.Entries[LocalWisdomRules.Gate],Budget),resources.ReadText(dungeons.Entries[LocalWisdomRules.Watcher],Budget),
                     map=>resources.ReadDungeonMapText(maps.Entries[map],Budget),code=>monsters.Entries.ContainsKey(code),wisdomEquipment.Hash,
                     resources.ReadText("etc/freepassitem.etc",Budget),resources.ReadText("etc/detectionstone.etc",Budget),
-                    resources.ReadText("contents/2021/thewatcherofcrack/etc/thewatcherofcrack.etc",Budget));
+                    resources.ReadText(LocalWisdomEquipmentCatalog.WatcherPath,Budget));
             var storm=quests is null?ImmutableArray<LocalDungeonDefinition>.Empty:
                 BuildStormLane(resources.ReadText(worlds.Entries[LocalStormLaneRules.Gate],Budget),resources.ReadText("etc/dungeonetc/stormlane.etc",Budget),
                     id=>resources.ReadText(dungeons.Entries[id],Budget),id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),code=>monsters.Entries.ContainsKey(code),
@@ -641,6 +641,9 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
         var rooms=ImmutableArray.CreateBuilder<LocalDungeonRoom>();
+        var connections=QuestConnections(selected,mainline&&id==100000196&&maze==0);
+        var firstMap=specs.FirstOrDefault(s=>s.Kind!="layered"&&s.X==start[0]&&s.Y==start[1]).Map;
+        var route=StoryRouteTable.Find(id,maze,connections,firstMap);
         foreach(var group in groups)
         {
             var firstSpec=group.First();var specification=firstSpec;
@@ -674,8 +677,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 long level=Number(row.Groups[3].Value)+(Number(row.Groups[2].Value)==0?0:basis);
                 string tag=(mainline?row.Groups["rank"]:row.Groups[10]).Value.Trim('[',']');
                 bool dummy=mainline?row.Groups["dummy"].Success||row.Groups["displaydummy"].Success:tag=="dummy";
-                // displayhuntdummy 是原生显示用锚点（Boss 血条/登场展示），客户端从不击杀它；
-                // 若按阻塞行计算，Boss 房永远清不掉（100000623 map100002318 的 75099）。
+                // 显示锚点默认不计清场。只有路线目标图上的电影销毁才能将它确认为终点。
                 bool displayDummy=mainline&&row.Groups["displaydummy"].Success;
                 if(!mainline)
                 {
@@ -698,14 +700,6 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                     ?(byte)teams[actors.Count]:null;
                 actors.Add(new(code,Width(level<=0?basis:level),type,blocks){Dummy=dummy,RidableTeam=ridableTeam});
             }
-            // 中央竞技场(9610/9611) Boss 房的结尾电影 dummy 占位（63821）不参与阻塞：
-            // 真 Boss 死亡后客户端播结尾电影、在电影里销毁它，若仍算阻塞则房间永远
-            // 清不掉、早到的 C117 无法确认，结算卡死。房间仍保留该生成行（收据/展示
-            // 需要），只是不再要求它死亡。
-            if(id is 9610 or 9611&&maze==0&&map==(id==9610?655507U:655571U))
-                for(int i=0;i<actors.Count;i++)
-                    if(actors[i] is {Type:3,Dummy:true,BlocksRoom:true})
-                        actors[i]=actors[i] with {BlocksRoom=false};
             if(id==100002476&&maze==0&&map==100003288)
                 actors[0]=actors[0] with {BlocksRoom=false};
             // 开场教学不走 mainline 语法，但传入 knownAic 后同样解析地图自带的敌我 APC。
@@ -728,25 +722,6 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 cinematic=StoryScene(ending.FinalMap,ending.Quest==3581?[ending.Code,65478U]:[ending.Code],
                     [actors[ending.Slot] with {Dummy=false}]);
             }
-            // 极昼和长脚罗特斯首房、幽冥监狱和紧急会议的开场电影结束后都退回原房间。
-            // 幽灵列车首房 70073 同样为无战斗的独立演出层。
-            if(mainline&&(id,maze,map) is (24,2,53480) or (26,3,53530) or (148,3,53654) or (96,0,76114) or (91,0,70072))
-            {
-                (ushort quest,uint scene,uint[] cast,uint[] friends)=map switch
-                {
-                    53480=>((ushort)3204,53501U,Array.Empty<uint>(),new uint[]{55423,2010}),
-                    53530=>((ushort)3214,53544U,Array.Empty<uint>(),new uint[]{2010,2001}),
-                    53654=>((ushort)3444,53662U,new uint[]{65018,107003997,107003997,107003997},Array.Empty<uint>()),
-                    76114=>((ushort)3599,76113U,new uint[]{62885,56341,62885,62885,62885,62885,62885,62885,62885},new uint[]{2000}),
-                    _=>((ushort)3581,70073U,Array.Empty<uint>(),Array.Empty<uint>())
-                };
-                if(map!=53480&&!QuestConnections(selected).SetEquals([quest])||!aliases.SetEquals([scene]))
-                    throw new InvalidDataException($"Story scene placement changed for quest {quest}");
-                cinematic=StoryScene(scene,cast,default);
-                if(!cinematic.Companions.Select(c=>c.Code).SequenceEqual(friends))
-                    throw new InvalidDataException($"Story scene companions changed for quest {quest}");
-                aliases=aliases.Remove(scene);
-            }
             LocalDungeonRoom StoryScene(uint scene,uint[] expected,ImmutableArray<LocalDungeonMonster> shared)
             {
                 string source=readMap(scene);
@@ -761,7 +736,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                     throw new InvalidDataException($"Story scene actors changed for map {scene}");
                 return new(Width(x),Width(y),scene,shared.IsDefault?cast.Select(m=>m with {BlocksRoom=false}).ToImmutableArray()
                     :shared.AddRange(cast.Skip(shared.Length)),0)
-                    {Companions=friends.Select(c=>c with {CreditsPlayerKills=false}).ToImmutableArray(),
+                    {PresentationOnly=shared.IsDefault,Companions=friends.Select(c=>c with {CreditsPlayerKills=false}).ToImmutableArray(),
                         PassiveObjectCodes=PassiveObjects(source,allowZero:true),NpcTemplates=UnconditionalNpcs(source)};
             }
             if(mainline&&id==100000196&&maze==0&&map==100000487&&x==1&&y==0)
@@ -822,25 +797,11 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 cinematic=new(Width(x),Width(y),100000442,[actors[0]],0)
                     {PassiveObjectCodes=PassiveObjects(layerText,allowZero:true),NpcTemplates=UnconditionalNpcs(layerText)};
             }
-            // 疑惑之村(53) room(1,2)：基座76383无怪且无出口，客户端进房后按原生流程
-            // MOVE_MAP mode1 切到剧情电影617的舞台层76384；不给 CinematicLayer 就会
-            // 拒绝切层，把人锁死在无门基座场景。
-            if(mainline&&id==53&&maze==2&&map==76383&&x==1&&y==2)
-            {
-                if(!aliases.SetEquals(new uint[]{76384}))throw new InvalidDataException("Suspicious Village cinematic layer declaration changed");
-                string layerText=readMap(76384);
-                hash.AppendData(BitConverter.GetBytes(76384U));hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(layerText)));
-                // 舞台层只承载电影617的布景：地图内固定哥布林属场景道具，不当战斗怪下发。
-                cinematic=new(Width(x),Width(y),76384,[],0)
-                    {PassiveObjectCodes=PassiveObjects(layerText,allowZero:true),NpcTemplates=UnconditionalNpcs(layerText)};
-                aliases=aliases.Remove(76384); // Cinematic loading is not a combat clear fact.
-            }
             // 第一次觉醒剧情副本(7123)：房间(3,0)的 layered 层统一是 53663，其 ACT 延迟
             // 5 秒后 MOVE MAP 到(3,1)。不配置 CinematicLayer 就拒绝切层，剧情电影与过场
             // 移动全部卡死（实测 2026-10-27 痛苦之村列瑟芬任务3409）。
-            // 注意：(1,0)/map57792 那间由 FirstAwakeningTransfer 统一处理（它会校验
-            // 该房间传入时不得已有 CinematicLayer），这里只管 map57792 以外的房间。
-            if(id==7123&&(x,y)==(3,0)&&map!=57792&&aliases.Count==1)
+            // 各职业共用同一层。需要转场的职业在 FirstAwakeningTransfer 追加 ACT 目的地。
+            if(id==7123&&((x,y)==(3,0)||map==57792)&&aliases.Count==1)
             {
                 uint layerMap=aliases.Single();
                 if(layerMap!=53663)
@@ -890,54 +851,6 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                     {PassiveObjectCodes=PassiveObjects(layerText,allowZero:true),NpcTemplates=UnconditionalNpcs(layerText)};
                 aliases=aliases.Remove(70487);
             }
-            // 中央竞技场(9609) quest6302：起始房(1,0) map655500 的 layered 层 655501 是
-            // 开场剧情舞台（ACT 里的开场演出）。不配置 CinematicLayer 客户端切层会被
-            // 拒绝「No new qualified cinematic layer transition」，剧情不播、无法继续。
-            if(id==9609&&maze==0&&map==655500&&(x,y)==(1,0)&&aliases.Contains(655501U))
-            {
-                string layerText=readMap(655501);
-                hash.AppendData(BitConverter.GetBytes(655501U));hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(layerText)));
-                // 舞台层只承载开场演出的布景与电影演员，层地图里的战斗怪不采信。
-                cinematic=new(Width(x),Width(y),655501,[],0)
-                    {PassiveObjectCodes=PassiveObjects(layerText,allowZero:mainline),NpcTemplates=UnconditionalNpcs(layerText)};
-                aliases=aliases.Remove(655501);
-            }
-            // 中央竞技场后续副本：Boss 死亡后客户端切到结尾电影舞台层播放结算电影
-            // （9610 (1,0) map655507 → 655508；9611 (2,0) map655571 → 655572）。
-            // 不配置 CinematicLayer 会被拒「No new qualified cinematic layer transition」，
-            // 结尾电影不播、Boss 房的 dummy 占位也不清理，导致不结算。
-            uint arenaLayerMap=0;
-            if(id==9610&&maze==0&&map==655507&&(x,y)==(1,0)&&aliases.SetEquals(new uint[]{655508U}))arenaLayerMap=655508;
-            else if(id==9611&&maze==0&&map==655571&&(x,y)==(2,0)&&aliases.SetEquals(new uint[]{655572U}))arenaLayerMap=655572;
-            if(arenaLayerMap!=0)
-            {
-                string layerText=readMap(arenaLayerMap);
-                hash.AppendData(BitConverter.GetBytes(arenaLayerMap));hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(layerText)));
-                cinematic=new(Width(x),Width(y),arenaLayerMap,[],0)
-                    {PassiveObjectCodes=PassiveObjects(layerText,allowZero:mainline),NpcTemplates=UnconditionalNpcs(layerText)};
-                aliases=aliases.Remove(arenaLayerMap);
-            }
-            // 天空之城下层(100000326) maze4/maze5 Boss 房：boss 地图带 layered 舞台
-            // 100001168 / 100001178（Boss 登场/死亡过场）。不配置 CinematicLayer 时
-            // 客户端过场被拒、Boss 无法击杀、房间不开门（任务 无之轨迹）。
-            if(id==100000326&&map==100001167&&(x,y)==(0,0)&&aliases.Contains(100001168U))
-            {
-                string layerText=readMap(100001168);
-                hash.AppendData(BitConverter.GetBytes(100001168U));hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(layerText)));
-                cinematic=new(Width(x),Width(y),100001168,[],0)
-                    {PassiveObjectCodes=PassiveObjects(layerText,allowZero:mainline),NpcTemplates=UnconditionalNpcs(layerText)};
-                aliases=aliases.Remove(100001168);
-            }
-            if(id==100000326&&map==100001177&&(x,y)==(2,0)&&aliases.Contains(100001178U))
-            {
-                string layerText=readMap(100001178);
-                hash.AppendData(BitConverter.GetBytes(100001178U));hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(layerText)));
-                cinematic=new(Width(x),Width(y),100001178,ParseCombatLayerActors(layerText,knownMonster,objectTypes,basis),0)
-                    {PassiveObjectCodes=PassiveObjects(layerText,allowZero:mainline),NpcTemplates=UnconditionalNpcs(layerText)};
-                aliases=aliases.Remove(100001178);
-            }
-            // 100000xxx 新副本的剧情/Boss收尾舞台层统一按地图 [map specification] 的
-            // `layered` 行自动配置为过场层（Boss 已在本房正常死亡，层内只播电影）。
             // 12421 的电影 12998 对 100003347 的两名演员依次执行 DESTROY。
             // 不下发演员时客户端只有空的层，不能复用基座 100003309 的演员编号。
             if(mainline&&id==100002482&&maze==0&&map==100003309&&aliases.SetEquals([100003347U])
@@ -946,31 +859,43 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 cinematic=StoryScene(100003347,[109010981,75099],default);
                 aliases=aliases.Remove(100003347);
             }
-            // 特例 100000326 颠倒的世界已在上方按战斗层单独配置。
-            if(id>=100000326&&cinematic is null)
+            // 首房和末房的过场按台湾版原始生成行验证。带战斗目标的层由 BindStage 单独处理。
+            if(mainline&&cinematic is null&&aliases.Count==1
+                &&StoryRouteTable.Presentation(route,id,maze,firstMap,connections.IsEmpty,map,aliases.Single()) is {} presentation
+                &&(knownAic is not null||StoryRouteTable.Companions(aliases.Single()).Length==0))
             {
-                var layerMaps=specs.Where(row=>row.Kind=="layered"&&row.X==x&&row.Y==y&&aliases.Contains(row.Map))
-                    .Select(row=>row.Map).ToArray();
-                if(layerMaps.Length>0)
+                uint sceneId=aliases.Single();
+                cinematic=StoryScene(sceneId,presentation,default);
+                if(!cinematic.Companions.Select(c=>c.Code).SequenceEqual(StoryRouteTable.Companions(sceneId)))
+                    throw new InvalidDataException($"Story scene companions changed for map {sceneId}");
+                aliases=aliases.Remove(sceneId);
+            }
+            // 台湾版路线表提供基础图与舞台对应关系。层的实际内容仍取本版地图。
+            if(cinematic is null&&!aliases.IsEmpty)
+            {
+                var layers=specs.Where(s=>s.Kind=="layered"&&s.X==x&&s.Y==y&&aliases.Contains(s.Map))
+                    .Select(s=>s.Map).ToArray();
+                bool routed=route is not null&&layers.Length>0&&layers.All(layer=>route.HasLayer(map,layer));
+                if(layers.Length>0&&(routed&&layers.Length==1||id>=100000326))
                 {
-                    uint value=layerMaps[0];
-                    string layerText=readMap(value);
-                    hash.AppendData(BitConverter.GetBytes(value));hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(layerText)));
-                    cinematic=new(Width(x),Width(y),value,[],0)
-                        {PassiveObjectCodes=PassiveObjects(layerText,allowZero:mainline),NpcTemplates=UnconditionalNpcs(layerText)};
-                    aliases=aliases.Remove(value);
+                    uint stage=layers[0];
+                    string source=readMap(stage);
+                    hash.AppendData(BitConverter.GetBytes(stage));hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(source)));
+                    var cast=ImmutableArray<LocalDungeonMonster>.Empty;
+                    if(routed&&route!.Boss==map&&route.Target==stage&&StoryRouteTable.BattleTarget(route,stage))
+                    {
+                        cast=ParseCombatLayerActors(source,knownMonster,objectTypes,basis);
+                        if(!StoryRouteTable.Matches(stage,cast,out _)||cast.Count(m=>m is {Type:3,Dummy:false,BlocksRoom:true})!=1)
+                            throw new InvalidDataException("Battle stage does not match its story route");
+                    }
+                    cinematic=new(Width(x),Width(y),stage,cast,0)
+                        {PassiveObjectCodes=PassiveObjects(source,allowZero:mainline),NpcTemplates=UnconditionalNpcs(source),
+                        IndependentStage=!cast.IsEmpty};
+                    aliases=aliases.Remove(stage);
+                    if(routed&&layers.Length>1&&layers.All(layer=>layer!=route!.Target))
+                        aliases=aliases.Except(layers);
                 }
-            }            // 巡视者的安息处(100000006) maze3 Boss 房(4,2)：boss 地图 292106929 带
-            // layered 舞台 100000295（Boss 登场/死亡过场）。不配置 CinematicLayer 时
-            // 客户端过场被拒、Boss 无法进入可击杀流程，任务12165 不结算。
-            if(id==100000006&&map==292106929&&(x,y)==(4,2)&&aliases.Contains(100000295U))
-            {
-                string layerText=readMap(100000295);
-                hash.AppendData(BitConverter.GetBytes(100000295U));hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(layerText)));
-                cinematic=new(Width(x),Width(y),100000295,[],0)
-                    {PassiveObjectCodes=PassiveObjects(layerText,allowZero:mainline),NpcTemplates=UnconditionalNpcs(layerText)};
-                aliases=aliases.Remove(100000295);
-            }            // 悲鸣洞穴(291100432) Boss 房(1,2)：boss 地图 292106830 带 layered 舞台
+            }
             // Quest3452 蘑菇庄园(156) story maze start room(0,4)=70193 carries two
             // layered cutscene maps (70202/70351). Native client asks MOVE_MAP mode1
             // here; without a CinematicLayer the transition is rejected and the
@@ -994,38 +919,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                     {PassiveObjectCodes=layerPassive.Order().ToImmutableArray(),NpcTemplates=layerNpcs.ToImmutable()};
                 aliases=aliases.Remove(70202).Remove(70351); // Cinematic loading is not a combat clear fact.
             }
-            // 悲鸣洞穴(291100432) Boss 房(1,2)：boss 地图 292106830 带 layered 舞台
-            // 100000294（Boss 登场/死亡过场）。不配置 CinematicLayer 时客户端过场被拒、
-            // Boss 无法进入可击杀流程，ClearMap 292106830 的任务12147 永远不结算。
-            if(id==291100432&&map==292106830&&(x,y)==(1,2)&&aliases.Contains(100000294U))
-            {
-                string layerText=readMap(100000294);
-                hash.AppendData(BitConverter.GetBytes(100000294U));hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(layerText)));
-                cinematic=new(Width(x),Width(y),100000294,[],0)
-                    {PassiveObjectCodes=PassiveObjects(layerText,allowZero:mainline),NpcTemplates=UnconditionalNpcs(layerText)};
-                aliases=aliases.Remove(100000294);
-            }            // 暗黑神殿(291100429) 房间(4,1)：map100000489 带 layered 舞台变体
-            // 100000446(_S) / 292106782(_E)（ACT 串联的多段过场）。不配置
-            // CinematicLayer 客户端切层被拒、过场中角色消失（任务12139）。
-            if(id==291100429&&map==100000489&&(x,y)==(4,1)&&aliases.Contains(100000446U))
-            {
-                string layerText=readMap(100000446);
-                hash.AppendData(BitConverter.GetBytes(100000446U));hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(layerText)));
-                cinematic=new(Width(x),Width(y),100000446,[],0)
-                    {PassiveObjectCodes=PassiveObjects(layerText,allowZero:mainline),NpcTemplates=UnconditionalNpcs(layerText)};
-                aliases=aliases.Remove(100000446).Remove(292106782);
-            }            // 痛苦地下室(291100428) 起始房(0,0) map292106756：layered 变体
-            // 100000506(_S) / 100000507(_E) 是同一房间的剧情 Start/End 舞台（ACT
-            // 12137_1 / 12137_2 串联）。不配置 CinematicLayer 客户端切层被拒、角色
-            // 在过场中消失（实测 07:40:15 op45 被拒）。
-            if(id==291100428&&map==292106756&&(x,y)==(0,0)&&aliases.Contains(100000506U))
-            {
-                string layerText=readMap(100000506);
-                hash.AppendData(BitConverter.GetBytes(100000506U));hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(layerText)));
-                cinematic=new(Width(x),Width(y),100000506,[],0)
-                    {PassiveObjectCodes=PassiveObjects(layerText,allowZero:mainline),NpcTemplates=UnconditionalNpcs(layerText)};
-                aliases=aliases.Remove(100000506).Remove(100000507);
-            }            if(specification.Kind=="boss"&&firstSpec.Map!=map)aliases=aliases.Add(firstSpec.Map);
+            if(specification.Kind=="boss"&&firstSpec.Map!=map)aliases=aliases.Add(firstSpec.Map);
             rooms.Add(new(Width(x),Width(y),map,actors.ToImmutable(),(byte)(gate-'A'))
                 {MapAliases=aliases.Remove(map),PassiveObjectCodes=PassiveObjects(mapText,allowZero:mainline),NpcTemplates=UnconditionalNpcs(mapText),
                     SpecialMaterials=MaterialPlacements(mapText,materialTable),
@@ -1041,7 +935,6 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 throw new InvalidDataException("Entry-only dungeon fatigue cost is invalid");
             entryFatigue=(ushort)costs[0];roomFatigue=0;
         }
-        var connections=QuestConnections(selected,mainline&&id==100000196&&maze==0);
         var definition=new LocalDungeonDefinition(id,Width(Scalar(text,"minimum required level",1)),(byte)maze,Width(boss[0]),Width(boss[1]),first)
             {Rooms=rooms.ToImmutable(),ExperienceMultiplier=multiplier,ResourceHash=Convert.ToHexString(hash.GetHashAndReset()),QuestConnections=connections,
                 BasisLevel=Width(basis),Difficulty=Width(Scalar(text,"designate dungeon difficulty",0)),SelectableDifficulties=selectableDifficulties,
@@ -1129,7 +1022,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         return ids.Select(n=>(uint)n).Order().ToImmutableArray();
     }
     private static byte Width(long value)=>value is >=0 and <=byte.MaxValue?(byte)value:throw new InvalidDataException("Dungeon value exceeds native U8");
-    private static ImmutableArray<LocalDungeonCompanion> MainlineCompanions(string text,int basis,
+    internal static ImmutableArray<LocalDungeonCompanion> MainlineCompanions(string text,int basis,
         ImmutableArray<LocalDungeonMonster>.Builder actors,Func<uint,bool>? knownAic)
     {
         if(!Match(text,@"^\[ai character\]").Success)return [];
@@ -1162,7 +1055,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
     // 天空之城下层剧情舞台层（颠倒的世界 100001178 等）是真实战斗地图：
     // 客户端进入后按服务器下发的 actor 生成怪物，必须把层地图的怪物行解析出来，
     // 否则层内无 actor、无法击杀/结算。team 值 0 保留为非阻塞。
-    private static ImmutableArray<LocalDungeonMonster> ParseCombatLayerActors(string mapText,
+    internal static ImmutableArray<LocalDungeonMonster> ParseCombatLayerActors(string mapText,
         Func<uint,bool> knownMonster,Func<uint,string?>? objectTypes,long basis)
     {
         var actors=ImmutableArray.CreateBuilder<LocalDungeonMonster>();
@@ -1178,11 +1071,13 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             string tag=match.Groups["rank"].Value.Trim('[',']');
             int index=actors.Count;
             bool blocks=objectTypes?.Invoke(code) is null&&(index>=teams.Length||teams[index]!=0);
-            actors.Add(new(code,checked((byte)level),(byte)(tag=="boss"?3:0),blocks));
+            actors.Add(new(code,checked((byte)level),(byte)(tag=="boss"?3:0),blocks)
+                {Dummy=match.Value.Contains("`[displayhuntdummy]`",StringComparison.Ordinal)||match.Value.Contains("`[dummy]`",StringComparison.Ordinal)});
         }
         if(actors.Count==0)throw new InvalidDataException("Dungeon story layer has no monsters");
         return actors.ToImmutable();
-    }    private static long Number(string value)=>long.Parse(value,CultureInfo.InvariantCulture);
+    }
+    private static long Number(string value)=>long.Parse(value,CultureInfo.InvariantCulture);
     private static long[] Numbers(string value)=>Matches(value,@"-?\d+").Select(m=>Number(m.Value)).ToArray();
     private static long Scalar(string value,string tag,long fallback)
     {var m=Match(value,@"^\["+Regex.Escape(tag)+@"\]\s*(-?\d+)");return m.Success?Number(m.Groups[1].Value):fallback;}

@@ -3,8 +3,16 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
-// Base trigger rates remain an explicit compatibility policy. Neither the
-// support-drop 20/50 pair nor the item weights prove original server rates.
+/// <summary>每局的基础权重，单位为百万分之一。随入场收据保存，不由死亡时的 GM 倍率反推。</summary>
+public sealed record LocalWisdomBaseRates(uint Epic,uint Mythic,string Source,uint Product=0)
+{
+    public void Validate()
+    {
+        if(Source is not ("pvf" or "server")||(ulong)Epic+Mythic+Product>LocalWisdomRules.Denominator)
+            throw new InvalidDataException("Invalid guidance equipment base rates");
+    }
+}
+
 /// <summary>入场时生效的畅玩探索增益。Kind 是 PVF [reward buff type info] 的编号；Value 随种类不同：3 为职业，5 为套装编号，6 为持有次数。</summary>
 public readonly record struct LocalWisdomBuff(byte Kind,int Value=0)
 {
@@ -52,6 +60,8 @@ public sealed record LocalWisdomReward(string Policy,string Hash,uint Outcome,by
     /// <summary>热更新：该角色进入本局时生效的智慧引导四项概率 [史诗, 神话, 智慧产物, 未命中]；null 为原规则。</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public double[]? WisdomRates {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LocalWisdomBaseRates? BaseRates {get;init;}
     public ImmutableArray<LocalDungeonDropReward> NormalMaterials {get;init;}=[];
     public ImmutableArray<LocalDungeonDropReward> AdventureMaterials {get;init;}=[];
 }
@@ -95,8 +105,10 @@ public static partial class LocalWisdomRules
     public const int Gate=182;
     public const string Policy="Wisdom/explicit-replica-equipment-and-material-reference;not-native-probability/v1";
     public const string RewardsUnavailable="智慧引导掉落资源不可用，当前禁止入场，不会扣除门票和疲劳。";
+    // 没有 BaseRates 的历史收据按原始区间复验。
     public const uint Denominator=1_000_000,Mythic=600,Epic=100_000,Product=1_000;
-    public static byte Pool(uint outcome,bool doubleEpic=false,int epicPercent=100,int mythicPercent=100,int mythicBuffs=0,double epicMultiplier=1,double[]? wisdomRates=null)
+    public static byte Pool(uint outcome,bool doubleEpic=false,int epicPercent=100,int mythicPercent=100,int mythicBuffs=0,double epicMultiplier=1,double[]? wisdomRates=null,
+        LocalWisdomBaseRates? baseRates=null)
     {
         if(outcome>=Denominator)throw new InvalidDataException("Wisdom draw exceeds its bound");
         if(wisdomRates is {Length:4})
@@ -107,22 +119,21 @@ public static partial class LocalWisdomRules
             if(outcome<limits[2])return 1;
             return 0;
         }
-        ulong Mythic=Math.Min(Denominator,LocalPlayPolicy.Scale(LocalWisdomRules.Mythic,mythicPercent,Denominator)
+        ulong mythic=baseRates is not null&&mythicPercent==LocalPlayPolicy.GuaranteedMythic?Denominator:
+            Math.Min(Denominator,LocalPlayPolicy.Scale(baseRates?.Mythic??Mythic,mythicPercent,Denominator)
                 *(ulong)(LocalWisdomBuff.MythicBonusScale+LocalWisdomBuff.MythicBonus*mythicBuffs)/LocalWisdomBuff.MythicBonusScale);
-        ulong baseEpic=LocalPlayPolicy.Scale(LocalWisdomRules.Epic,epicPercent,Denominator);
+        ulong baseEpic=LocalPlayPolicy.Scale(baseRates?.Epic??Epic,epicPercent,Denominator);
         double multiplied=baseEpic*(double.IsFinite(epicMultiplier)&&epicMultiplier>0?epicMultiplier:1d);
-        ulong Epic=(ulong)Math.Min(Denominator,Math.Round(multiplied,MidpointRounding.AwayFromZero));
-        if(Denominator<Mythic)Epic=0;
-        else if(Epic>Denominator-Mythic)Epic=Denominator-Mythic;
-        if(outcome>=Denominator)throw new InvalidDataException("Wisdom draw exceeds its bound");
-        if(outcome<Mythic)return 3;
-        if(outcome<Mythic+Epic)return 2;
-        if(outcome<Mythic+Epic+Product)return 1;
+        ulong epic=(ulong)Math.Min(Denominator-mythic,Math.Round(multiplied,MidpointRounding.AwayFromZero));
+        uint product=baseRates?.Product??Product;
+        if(outcome<mythic)return 3;
+        if(outcome<mythic+epic)return 2;
+        if(outcome<mythic+epic+product)return 1;
         // Only convert formerly empty draws; keep mythic and product rolls unchanged.
-        return doubleEpic&&outcome<Mythic+2*Epic+Product?(byte)2:(byte)0;
+        return doubleEpic&&outcome<mythic+2*epic+product?(byte)2:(byte)0;
     }
     public static bool Same(LocalWisdomReward a,LocalWisdomReward b)=>a.Policy==b.Policy&&a.Hash==b.Hash&&a.Outcome==b.Outcome&&a.PillarRewards==b.PillarRewards
-        &&a.DoubleEpic==b.DoubleEpic&&a.Buff==b.Buff&&a.ExtraEpic==b.ExtraEpic&&a.EpicPercent==b.EpicPercent&&a.MythicPercent==b.MythicPercent&&a.EpicRateMultiplier==b.EpicRateMultiplier
+        &&a.BaseRates==b.BaseRates&&a.DoubleEpic==b.DoubleEpic&&a.Buff==b.Buff&&a.ExtraEpic==b.ExtraEpic&&a.EpicPercent==b.EpicPercent&&a.MythicPercent==b.MythicPercent&&a.EpicRateMultiplier==b.EpicRateMultiplier
         &&(a.WisdomRates is null?b.WisdomRates is null:a.WisdomRates.SequenceEqual(b.WisdomRates??[]))&&a.Pool==b.Pool&&a.Reward==b.Reward&&a.NormalMaterials.SequenceEqual(b.NormalMaterials)&&a.AdventureMaterials.SequenceEqual(b.AdventureMaterials);
     public static ushort RequireClear(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run)
     {
@@ -164,8 +175,9 @@ public static partial class LocalWisdomRules
     public static void Validate(LocalWisdomReward reward)
     {
         if(reward.WisdomRates is {} rates)LocalHotUpdateRules.NormalizeWisdomRates(rates);
+        reward.BaseRates?.Validate();
         if(reward.Policy!=Policy||reward.Hash.Length!=64||!reward.Hash.All(Uri.IsHexDigit)||reward.Pool!=Pool(reward.Outcome,reward.DoubleEpic,reward.EpicPercent??100,reward.MythicPercent??100,
-                reward.Buff.Kind==LocalWisdomBuff.Mythic?reward.Buff.Value:0,reward.EpicRateMultiplier??1d,reward.WisdomRates)
+                reward.Buff.Kind==LocalWisdomBuff.Mythic?reward.Buff.Value:0,reward.EpicRateMultiplier??1d,reward.WisdomRates,reward.BaseRates)
             ||(reward.Pool==0)!=(reward.Reward is null))throw new InvalidDataException("Wisdom reward lacks its frozen probability source");
         if(reward.Reward is {} item)
         {

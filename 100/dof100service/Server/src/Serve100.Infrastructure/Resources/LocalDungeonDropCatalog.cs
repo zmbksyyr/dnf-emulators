@@ -862,11 +862,13 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
     {
         // 12171 的洞穴仍以森林为导航房间。掉落各子表都按 Room 和 ActorBase 校验，
         // 必须在同一个已加载的战斗场景中计算，不能用森林的 210 校验洞穴的 1088。
-        if(run.InCinematicLayer&&run.Room is {} origin&&LocalWisdomStory.StormLayer(run.Definition,origin))
+        if(run.InCinematicLayer&&run.Room is {} origin
+            &&(LocalWisdomStory.StormLayer(run.Definition,origin)||LocalChaosStory.IsRoom(run.Definition,origin)))
         {
-            if(!LocalWisdomStory.Loaded(run)||run.Phase!=LocalDungeonPhase.Ready||run.Gate!=LocalStormLaneRules.Gate
+            if(!LocalWisdomStory.Loaded(run)||run.Phase!=LocalDungeonPhase.Ready
+                ||LocalWisdomStory.StormLayer(run.Definition,origin)&&run.Gate!=LocalStormLaneRules.Gate
                 ||!run.InitializedRooms.Contains((origin.X,origin.Y)))
-                throw new InvalidDataException("Storm Lane drops require a loaded combat layer");
+                throw new InvalidDataException("Story drops require a loaded combat layer");
             return run with {Room=origin.CinematicLayer!,InCinematicLayer=false};
         }
         return run;

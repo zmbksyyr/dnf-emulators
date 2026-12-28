@@ -10,7 +10,7 @@ internal static class LocalDungeonFlow
         int escort=LocalWisdomStory.StormEscortIndex(dungeon,room);
         return room.Monsters.Select((m,i)=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type)
             {AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex,HellPhase=m.HellPhase,
-                FriendlyFollower=i==escort,RidableTeam=m.RidableTeam}).ToArray();
+                FriendlyFollower=i==escort||m.StoryFriend,RidableTeam=m.RidableTeam}).ToArray();
     }
     private static byte WisdomDropType(LocalDungeonDefinition definition)=>definition.WisdomReward?.Pool switch
     {3=>6,2=>3,0 or 1=>0,_=>throw new ProtocolException("Wisdom presentation has no frozen reward")};

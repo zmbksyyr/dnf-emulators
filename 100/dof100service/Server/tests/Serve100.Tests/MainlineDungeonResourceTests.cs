@@ -119,6 +119,11 @@ internal static partial class MainlineDungeonResourceTests
         var quests=new LocalQuestCatalog(resources);quests.Prepare();
         var catalog=new LocalDungeonCatalog(resources,quests);
         var quest=quests.Get(12308)!;
+        var routes=catalog.PreparedDefinitions();
+        Check.True(routes.Single(d=>d.Id==100000006&&d.MazeIndex==3).Rooms.Single(r=>r.MapId==292106929)
+            .CinematicLayer is {MapId:100000295,IndependentStage:false},"A route below Sky Castle must keep its cutscene");
+        Check.True(routes.Single(d=>d.QuestConnections.Contains(12320)&&d.Id==100000336).Rooms.Single(r=>r.MapId==100001309)
+            .CinematicLayer is {MapId:100001310,IndependentStage:true} other&&other.Monsters.Any(m=>m is {Type:3,BlocksRoom:true}));
         var actor=TownRouteCatalogTests.Character(100,3161,12167,12301,12302,12303,12304,12305,12306,12307) with {Job=12};
         actor=actor with {Gameplay=actor.Gameplay with {Initialized=true}};
         var assets=new LocalAssetsSnapshot(Guid.NewGuid(),1,actor.Id,actor.Revision,[]);
@@ -126,7 +131,7 @@ internal static partial class MainlineDungeonResourceTests
         var dungeon=catalog.GetForCharacter(185,100000326,actor,12308,[12308],0);
         Check.True(dungeon is {MazeIndex:5},string.Join(";",catalog.UnavailableMainlineMazes.Where(r=>r.Dungeon==100000326).Select(r=>r.Reason)));
         var parent=dungeon!.Rooms.Single(r=>r.MapId==100001177);
-        Check.True(parent.CinematicLayer is {MapId:100001178} stage&&stage.Monsters.Any(m=>m.BlocksRoom));
+        Check.True(parent.CinematicLayer is {MapId:100001178,IndependentStage:true} stage&&stage.Monsters.Any(m=>m.BlocksRoom));
         var run=new LocalDungeonState(assets.Owner,1,actor.Id,LocalDungeonPhase.Ready,185,[100000326],dungeon)
             {Room=parent,RunId=Guid.NewGuid(),InCinematicLayer=true};
         LocalQuestsRules.RequireDungeonObjective(quest,run,quests);

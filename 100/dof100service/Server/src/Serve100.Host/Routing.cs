@@ -18,6 +18,7 @@ public sealed record RouteContext(GameSession Session, Func<byte[], Cancellation
     internal LocalGuildService? Guilds {get;init;}
     public ILocalPetNameCatalog? PetNames { get; init; }
     public ILocalProficiencyCatalog? Proficiency { get; init; }
+    public ILocalSkillCatalog? Skills { get; init; }
     public IReadOnlyDictionary<uint,uint>? CashPurchaseLimits { get; init; }
     public IReadOnlyDictionary<uint,LocalCashPurchasePolicy>? CashPurchasePolicies { get; init; }
     public IReadOnlyDictionary<uint,uint>? CharacterCashPurchaseLimits { get; init; }

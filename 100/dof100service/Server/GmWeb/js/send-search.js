@@ -17,7 +17,7 @@
         return {...row, type:unwrap(row.type), jobs:String(mask), server:true,
             level:row.level ?? row.minimumLevel ?? 0, durability:"—"};
     }
-    function catalogs({stack = true, equipment = true, stackType = "", type = "",
+    function catalogs({stack = true, equipment = true, group = "", stackType = "", type = "",
                        job = "", rarity = "", minLevel = "", maxLevel = ""}, q) {
         const sources = [];
         if (stack) sources.push({kind:"stackable", label:"道具",
@@ -34,9 +34,9 @@
             return sources;
         }
         const skin = type === "skin-card";
-        sources.push({kind:"equipment", label:"装备", skin,
+        sources.push({kind:"equipment", label:group === "avatar" ? "时装" : "装备", skin,
             lookup:copy && q && !type && job === "" && rarity === "" && minLevel === "" && maxLevel === "" ? q : "",
-            url:"equipment?" + new URLSearchParams({q, type:skin ? "weapon" : type, job:job === "" ? -1 : job,
+            url:"equipment?" + new URLSearchParams({q, ...(group ? {group} : {}), type:skin ? "weapon" : type, job:job === "" ? -1 : job,
                 rarity:rarity === "" ? -1 : rarity, minLevel:minLevel === "" ? 0 : minLevel,
                 maxLevel:maxLevel === "" ? 150 : maxLevel})});
         return sources;

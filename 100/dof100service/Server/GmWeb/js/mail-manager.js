@@ -67,7 +67,7 @@ document.addEventListener("DOMContentLoaded",()=>{
     header.append(label);
     panel.querySelector(".mail-footnote").textContent=window.GmCopy?.active
         ?"全选包含筛选后的其他页。删除未领取的邮件会同时丢弃附件和金币。单次最多删除 100 封。"
-        :"全选包含筛选后的其他页，跳过收藏及受保护邮件。支持离线删除；游戏中请回普通城镇。单次最多删除 100 封。";
+        :"全选包含筛选后的其他页，跳过收藏及受保护邮件。支持在线和离线删除。单次最多删除 100 封。";
     renderMailPager=window.GmCatalogLayout.pager("mail",offset=>{
         mailView.offset=offset;
         renderMail();
@@ -95,7 +95,7 @@ function renderMail(){
     list.replaceChildren();
     const deleted=mailView.rows.filter(row=>row.deleted).length;
     mailEl("mail-total-count").textContent=mailView.rows.length-deleted;
-    document.querySelector('[data-mail-filter="deleted"]').textContent="已删除（"+deleted+"）";
+    mailEl("mail-deleted-count").textContent=deleted;
     for(const key of ["pending","claimed"])mailEl("mail-"+key+"-count").textContent=mailView.rows.filter(row=>mailState(row)===key).length;
     if(mailView.loading||mailView.error||!rows.length){
         const tr=mailNode("tr"),td=mailNode("td",undefined,"mail-empty");
@@ -125,7 +125,7 @@ function renderMail(){
         info.append(mailNode("strong",mailName(row)),mailNode("small",row.itemId?"#"+row.itemId+" · 数量 × "+row.count+(row.gold?" · 金币 "+Number(row.gold).toLocaleString("zh-CN"):""):row.sender?"发信人 "+row.sender:""));
         if(row.refusal&&!row.deleted)info.title=row.refusal;
         info.querySelector("strong").title=mailName(row);
-        if(row.itemId||row.gold)group.append(createItemIcon(row.itemId||0,row.listType));
+        if(row.itemId||row.gold)group.append(createItemIcon(row.itemId||0,row.display?.rarity ?? row.rarity,info.querySelector("strong")));
         group.append(info);attachment.append(group);
         const status=mailState(row),date=new Date(Number(row.createdAt)*1000);
         state.append(mailNode("span",mailStateNames[status],"mail-badge "+status));

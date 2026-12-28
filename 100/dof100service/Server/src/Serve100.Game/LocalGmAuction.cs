@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace Serve100.Game;
 
 public sealed record LocalGmAuctionCommand(string Account,ushort Character,Guid Request,long Revision,string Action,
-    uint Item,uint Count,uint UnitPrice,ushort Slot=0,Guid Instance=default,long ListingId=0,uint Quantity=0,uint TotalPrice=0):SessionCommand;
+    uint Item,uint Count,uint UnitPrice,ushort Slot=0,Guid Instance=default,long ListingId=0,uint Quantity=0,uint TotalPrice=0):SessionCommand,ILocalGmTarget;
 
 public interface ILocalGmAuctionStore
 {

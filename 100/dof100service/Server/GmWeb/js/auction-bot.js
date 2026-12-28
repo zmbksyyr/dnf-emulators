@@ -239,7 +239,7 @@
             btn.dataset.itemId = String(id);
             if (picked && picked.id === id) btn.classList.add("selected");
             if (typeof createItemIcon === "function") {
-                const icon = createItemIcon(id, 0);
+                const icon = createItemIcon(id, item.rarity);
                 icon.tabIndex = -1;
                 btn.append(icon);
             }

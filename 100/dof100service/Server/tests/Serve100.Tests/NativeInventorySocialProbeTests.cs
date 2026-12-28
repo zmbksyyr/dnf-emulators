@@ -56,7 +56,7 @@ internal static class NativeInventorySocialProbeTests
     });
     private static Task Avatar()=>Native(()=>
     {
-        _=LocalAvatarCompoundModule.Routes((_,_)=>{}).ToArray();
+        _=LocalAvatarCompoundModule.Routes((_,_,_)=>{}).ToArray();
         _=LocalAvatarDisassemblyModule.Routes((_,_,_)=>{}).ToArray();
         _=LocalAvatarDyeModule.Routes([]).ToArray();
         _=LocalAvatarAbilityChangeModule.Routes([]).ToArray();
@@ -95,6 +95,11 @@ internal static class NativeInventorySocialProbeTests
     private static Task Social()=>Native(()=>
     {
         _=LocalSocialModule.Routes([]).ToArray();
+        Fixed(798,new PacketWriter().U8(0).Block("12312123123"u8).Bytes());
+        Fixed(798,new PacketWriter().U8(7).Block("local"u8).Bytes());
+        Reject(798,[0,0,0,0,0]);
+        Reject(798,[250,1,0,0,0,65]);
+        Reject(798,[0,2,0,0,0,65,0]);
         var add=new PacketWriter().U16(ushort.MaxValue).U8(1).Block("local"u8).Bytes();
         foreach(var (op,body) in new (ushort,byte[])[]{(290,add),(291,add),(291,add[2..])})
         {

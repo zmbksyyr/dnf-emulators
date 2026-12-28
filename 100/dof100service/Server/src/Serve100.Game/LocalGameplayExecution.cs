@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-public enum LocalGameplayStatus { Initialized, Unchanged, Learned, Slotted, Accepted, Abandoned, Progressed, Completed, Rejected, LeaseLost, PersistenceFailure, ClassChanged, SkillsReset, SkillCommandLocked, SkillStyleSwitched, SkillCommandsSaved }
+public enum LocalGameplayStatus { Initialized, Unchanged, Learned, Slotted, Accepted, Abandoned, Progressed, Completed, Rejected, LeaseLost, PersistenceFailure, ClassChanged, SkillsReset, SkillCommandLocked, SkillStyleSwitched, SkillCommandsSaved, ComboChainsSaved, SkillSwitchesSaved }
 public sealed record LocalGameplayOutcome(LocalGameplayStatus Result,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,
     LocalSkillTrainingPlan? Training=null,ushort QuestId=0,uint Remaining=0,uint ExperienceAward=0,ushort Error=7,string? Reason=null,bool Apply=false) : IModuleOutcome
 {
@@ -23,25 +23,34 @@ public sealed record LocalGameplayOutcome(LocalGameplayStatus Result,LocalAccoun
 public sealed record LocalGameplayInitializeCommand : SessionCommand;
 public sealed record LocalGameplayDayCommand(long Epoch,ushort Character,long Selection) : SessionCommand;
 public sealed record LocalSkillTrainCommand(LocalSkillTrainingRequest Request) : SessionCommand;
-public sealed record LocalSkillResetCommand(byte Tree,byte Action) : SessionCommand;
+public sealed record LocalSkillResetCommand(byte Tree,byte Action) : SessionCommand
+{
+    internal bool FromGm {get;init;}
+}
 public sealed record LocalSkillStyleSwitchCommand(byte Current) : SessionCommand;
 public sealed record LocalSkillSlotCommand(byte Tree,byte Source,byte Destination,int ContextIndex=-1,byte Mode=0) : SessionCommand;
 public sealed record LocalSkillCommandLockCommand(ImmutableArray<byte> Configuration) : SessionCommand;
 public sealed record LocalSkillCommandSaveCommand(ImmutableArray<LocalSkillCommandUpdate> Entries) : SessionCommand;
+public sealed record LocalSkillSwitchSaveCommand(ImmutableDictionary<ushort,bool> Switches) : SessionCommand;
 
 public static class LocalGameplayInitialization
 {
-    // Only migrate the complete pre-fix job 9 layout. Even one moved button
-    // means the player owns this layout. Keep ranks, reserve slots and SP intact.
     internal static LocalGameplayProfile RepairComboSlots(byte job,LocalGameplayProfile profile,ILocalSkillCatalog catalog)
     {
-        if(job!=9||profile.Skills.IsDefaultOrEmpty)return profile;
-        ReadOnlySpan<ushort> old=[5,8,46,123,169,190,108,118,119,120,121,122];
-        if(!profile.Skills.Where(s=>s.Slot<14).OrderBy(s=>s.Slot).Select(s=>s.Id).ToArray().AsSpan().SequenceEqual(old)
-            ||profile.Skills.Any(s=>s.Slot is 12 or 13))return profile;
-        var slots=catalog.Initial(job).Where(s=>s.Slot<14).ToDictionary(s=>s.Id,s=>s.Slot);
-        var repaired=profile.Skills.Select(s=>s.Slot<14?s with {Slot=slots[s.Id]}:s).ToImmutableArray();
-        return profile with {Skills=repaired};
+        if(job!=9)return profile;
+        var page=LocalComboSkills.Repair(profile.Skills,catalog);
+        if(page!=profile.Skills)profile=profile with {Skills=page};
+        if(profile.SkillStyles is {} style)
+        {
+            var other=LocalComboSkills.Repair(style.Other.Skills,catalog);
+            if(other!=style.Other.Skills)profile=profile with {SkillStyles=style with {Other=style.Other with {Skills=other}}};
+        }
+        if(profile.DuelSkills is {} duel)
+        {
+            var pvp=LocalComboSkills.Repair(duel.Skills,catalog);
+            if(pvp!=duel.Skills)profile=profile with {DuelSkills=duel with {Skills=pvp}};
+        }
+        return profile;
     }
 
     public static bool DayDue(LocalGameplayProfile profile,DateTimeOffset now)
@@ -135,7 +144,7 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
-        if(command is not (LocalGameplayInitializeCommand or LocalGameplayDayCommand or LocalSkillTrainCommand or LocalSkillSlotCommand or LocalSkillResetCommand or LocalSkillCommandLockCommand or LocalSkillStyleSwitchCommand or LocalSkillCommandSaveCommand))return await inner.ExecuteAsync(command,context,token);
+        if(command is not (LocalGameplayInitializeCommand or LocalGameplayDayCommand or LocalSkillTrainCommand or LocalSkillSlotCommand or LocalSkillResetCommand or LocalSkillCommandLockCommand or LocalSkillStyleSwitchCommand or LocalSkillCommandSaveCommand or LocalSkillSwitchSaveCommand or LocalComboChainSaveCommand))return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Reject(LocalGameplayStatus result,string? reason=null,ushort error=7)=>new("LocalSkills",new LocalGameplayOutcome(result,account,assets,Error:error,Reason:reason));
@@ -148,15 +157,16 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
             ||!selected.Gameplay.Initialized||account.Phase!=LocalEntryPhase.TownReady))
             return Reject(LocalGameplayStatus.Rejected,"Daily refresh no longer belongs to this selection");
         bool commandLocks=command is LocalSkillCommandLockCommand;
-        bool commandSave=command is LocalSkillCommandSaveCommand;
-        bool duel=LocalSkillBuilds.IsDuel(context.Snapshot.Get<LocalChannelState>());
+        bool commandSave=command is LocalSkillCommandSaveCommand or LocalSkillSwitchSaveCommand or LocalComboChainSaveCommand;
+        bool gmReset=command is LocalSkillResetCommand {FromGm:true};
+        bool duel=!gmReset&&LocalSkillBuilds.IsDuel(context.Snapshot.Get<LocalChannelState>());
         var dungeon=context.Snapshot.Get<LocalDungeonState>();var recovery=context.Snapshot.Get<LocalTownRecovery>();
         // Duel lobbies deliberately retain Selected, so the general town asset
         // gate cannot authorize skills here. Keep this exception local to skills.
         bool duelLobby=LocalAssetsRules.InDuelLobby(account,context.Snapshot);
         // Rearranging learned shortcuts does not train/reset skills or move assets.
         // Keep the dungeon exception local to C28 and the current loaded run.
-        bool canEdit=command is LocalSkillSlotCommand && !duel && dungeon is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready}
+        bool canEdit=gmReset?LocalGmLiveAccess.Ready(context.Snapshot,account):command is LocalSkillSlotCommand && !duel && dungeon is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready}
             ? CanMoveSlotsInDungeon(account,dungeon,recovery)
             : duelLobby||LocalAssetsRules.CanMove(account,dungeon,recovery);
         if(initialize ? account.Phase is not (LocalEntryPhase.Selected or LocalEntryPhase.TownLoading or LocalEntryPhase.TownReady)
@@ -195,6 +205,24 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
                 var updated=LocalSkillCommandLocks.Save(profile,commandLock.Configuration);
                 if(ReferenceEquals(updated,profile))return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before));
                 profile=updated;status=LocalGameplayStatus.SkillCommandLocked;
+            }
+            else if(command is LocalComboChainSaveCommand combo)
+            {
+                var updated=LocalComboSkills.Save(selected.Job,profile,combo,skills);
+                if(ReferenceEquals(updated,profile))return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before));
+                profile=updated;status=LocalGameplayStatus.ComboChainsSaved;
+            }
+            else if(command is LocalSkillSwitchSaveCommand toggle)
+            {
+                // 只保存技能开关偏好，不授予技能、不变更等级、快捷键或决斗页。
+                var next=toggle.Switches;
+                if(duel||next.Count>5||next.Keys.Any(id=>id==0||skills.Get(selected.Job,id)==null))
+                    return Reject(LocalGameplayStatus.Rejected,"Unknown skill switch or duel channel",19);
+                var old=profile.SkillSwitches??ImmutableDictionary<ushort,bool>.Empty;
+                if(old.Count==next.Count&&next.All(row=>old.TryGetValue(row.Key,out var on)&&on==row.Value))
+                    return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before));
+                profile=profile with {SkillSwitches=next.IsEmpty?null:next};
+                status=LocalGameplayStatus.SkillSwitchesSaved;
             }
             else if(command is LocalSkillCommandSaveCommand saveCommands)
             {

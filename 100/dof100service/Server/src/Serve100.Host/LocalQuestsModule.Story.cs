@@ -47,10 +47,11 @@ public sealed partial class LocalQuestsModule
             ||snapshot.Get<LocalAssetsSnapshot>() is not {} assets
             ||!character.Gameplay.Quests.Active.Keys.Any(id=>_quests.Get(id) is
                 {Grade:"epic" or "episode",DestinationDungeons.IsEmpty:false}))return;
-        var projection=ProjectionPackets(character,assets,_quests,channel:snapshot.Get<LocalChannelState>());
+        var chapters=LocalStoryBooks.Read(account,character,_quests.StoryBookIds);
+        var projection=ProjectionPackets(LocalStoryBooks.ForOffers(character,chapters),assets,_quests,channel:snapshot.Get<LocalChannelState>());
         await Send(561,projection.Single(p=>p.Opcode==561).Body);
         await Send(342,projection.Single(p=>p.Opcode==342).Body);
-        await Send(703,StoryBooks(account,character,_quests.StoryBookIds));
+        foreach(var packet in StoryPackets(chapters,character.Name))await Send(packet.Opcode,packet.Body);
         await Send(21,projection.Single(p=>p.Opcode==21).Body);
         ValueTask Send(ushort opcode,byte[] body)=>context.SendAsync(
             PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);

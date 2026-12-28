@@ -15,6 +15,44 @@ public sealed record LocalSkillCommandEntry(ushort Id,byte[] Keys);
 public sealed record LocalSkillResetDto(byte Tree,byte Action);
 public static class LocalSkillsPackets
 {
+    // 本版 03F95974 / 03432EA0，五组 U16 技能号、U8 开关和 U8 保留位。
+    public static ImmutableDictionary<ushort,bool> ReadSwitches(ReadOnlySpan<byte> body)
+    {
+        if(body.Length is not (20 or 24 or 32)||body[20..].IndexOfAnyExcept((byte)0)>=0)
+            throw new ProtocolException("Invalid skill switches length");
+        var rows=ImmutableDictionary.CreateBuilder<ushort,bool>();
+        for(int at=0;at<20;at+=4)
+        {
+            ushort id=BinaryPrimitives.ReadUInt16LittleEndian(body[at..]);
+            if(id==0)continue;
+            if(body[at+2]>1||rows.ContainsKey(id))throw new ProtocolException("Invalid or duplicate skill switch");
+            rows[id]=body[at+2]!=0;
+        }
+        return rows.ToImmutable();
+    }
+
+    public static byte[] Switches(IReadOnlyDictionary<ushort,bool> rows)
+    {
+        if(rows.Count>5||rows.ContainsKey(0))throw new ProtocolException("Invalid skill switches");
+        byte[] result=new byte[20];
+        int at=0;
+        foreach(var (id,on) in rows.OrderBy(row=>row.Key))
+        {
+            BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(at),id);
+            result[at+2]=on?(byte)1:(byte)0;
+            at+=4;
+        }
+        return result;
+    }
+
+    // 100 版两个 C778 发送点都保留 13 个未赋值的前导字节。只读确定的字段，不保存或回显前导数据。
+    public static (int Job,int Branch) ReadQuickSlotSort(ReadOnlySpan<byte> body)
+    {
+        if(body.Length is not (28 or 32)||body[21]>1||body[26] is not (0 or 1 or 3)
+            ||body[27..].IndexOfAnyExcept((byte)0)>=0)throw new ProtocolException("Invalid skill window confirmation");
+        return (BinaryPrimitives.ReadInt32LittleEndian(body[13..]),BinaryPrimitives.ReadInt32LittleEndian(body[17..]));
+    }
+
     public static byte[] ReadCommandLocks(ReadOnlySpan<byte> body)
     {
         if(body.Length!=516 || BinaryPrimitives.ReadUInt32LittleEndian(body)!=512)

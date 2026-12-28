@@ -5,27 +5,27 @@ namespace Serve100.Host;
 
 public static class LocalTeleportModule
 {
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(ILocalQuestCatalog? quests=null)
     {
         BodyProbes.Register(LocalTeleportPackets.Opcode,new ParseBodyProbe(body=>LocalTeleportPackets.Read(body)));
-        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalTeleportPackets.Opcode),new Handler());
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalTeleportPackets.Opcode),new Handler(quests));
     }
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> AuraRoutes(Action<uint> prepare)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> AuraRoutes(Action<uint> prepare,ILocalQuestCatalog? quests=null)
     {
         BodyProbes.Register(LocalTeleportPackets.AuraOpcode,new ParseBodyProbe(body=>LocalTeleportPackets.ReadAura(body)));
-        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalTeleportPackets.AuraOpcode),new Handler(prepare));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalTeleportPackets.AuraOpcode),new Handler(quests,prepare));
     }
-    private sealed class Handler(Action<uint>? prepare=null):IFrameHandler
+    private sealed class Handler(ILocalQuestCatalog? quests,Action<uint>? prepare=null):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var use=prepare is null?LocalTeleportPackets.Read(packet.Body):LocalTeleportPackets.ReadAura(packet.Body);
             bool guild=use.NativeMode==LocalTeleportPackets.GuildMode;
             if(guild)use=use with {List=LocalGuildTeleportDefinition.List};
+            var before=context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected;
             if(prepare is not null)
             {
-                var c=context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected;
-                var aura=c?.Gameplay.SpecialAssets.Items.SingleOrDefault(row=>row.Location==3&&row.Slot==9);
+                var aura=before?.Gameplay.SpecialAssets.Items.SingleOrDefault(row=>row.Location==3&&row.Slot==9);
                 if(aura is not null)
                 {
                     use=use with {TemplateId=aura.Template.TemplateId};
@@ -41,8 +41,13 @@ public static class LocalTeleportModule
                 {(1,packet.Opcode,success?LocalTeleportPackets.Accepted():LocalTeleportPackets.Rejected())};
             if(success)
             {
-                var actor=LocalEntryModule.View(outcome.Account.Selected!);
-                packets.Add((0,23,LocalEntryPackets.Area(actor)));packets.Add((0,24,LocalEntryPackets.Town(actor)));
+                var current=outcome.Account.Selected!;
+                var actor=LocalEntryModule.View(current);
+                var channel=context.Session.Snapshot.Get<LocalChannelState>();
+                packets.Add((0,23,LocalEntryPackets.Area(actor)));
+                foreach(var p in LocalQuestsModule.ScenePackets(before,current,outcome.Assets,channel,quests))
+                    packets.Add((0,p.Opcode,p.Body));
+                packets.Add((0,24,LocalEntryPackets.Town(actor)));
                 if(guild)packets.Add((0,13,LocalAssetsModule.BagPacket(outcome.Assets!)));
             }
             var frames=packets.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,packet.Sequence,p.Body)).ToArray();

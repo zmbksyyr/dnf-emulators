@@ -70,7 +70,7 @@ internal static partial class MainlineDungeonResourceTests
             NativeGameCodec.Enabled=true;
             await Send(72,"010101");
             Check.True(f.Account.Selected!.Gameplay.Quests.Active.ContainsKey(id));
-            Check.True(f.Frames.TakeLast(4).Select(p=>p.Opcode).SequenceEqual(new ushort[]{561,342,703,21}));
+            Check.True(f.Frames.TakeLast(5).Select(p=>p.Opcode).SequenceEqual(new ushort[]{561,342,690,810,21}));
             await Send(72,"010301");
             var state=f.Account.Selected!.Gameplay.Quests;
             if(id==6373) // 需要 NPC，不能用结算确认代替交付。
@@ -87,7 +87,7 @@ internal static partial class MainlineDungeonResourceTests
             Check.Equal(revision,f.Assets.Revision);
             Check.True(!f.Frames.Any(p=>p.Class==1&&p.Opcode is 31 or 34 or 72));
             await Send(15,"00000000");
-            Check.True(f.Frames.Take(4).Select(p=>p.Opcode).SequenceEqual(new ushort[]{561,342,703,21}));
+            Check.True(f.Frames.Take(5).Select(p=>p.Opcode).SequenceEqual(new ushort[]{561,342,690,810,21}));
             await Send(15,"F3130000");
             Check.True(!f.Frames.Any(p=>p.Opcode==561));
             // 客户端仍提示上一任务（实测 6372 为 E418），应按新任务选择迷宫。

@@ -25,5 +25,5 @@ public static class LocalAbsoluteAvatarPackets
         for(int i=0;i<8;i++)w.U16(i<request.Inputs.Length?request.Inputs[i].Slot:ushort.MaxValue);
         return w.Raw(new byte[24]).Bytes();
     }
-    public static byte[] Rejected()=>[0,0,0];
+    public static byte[] Rejected()=>LocalAvatarCompoundPackets.Rejected();
 }

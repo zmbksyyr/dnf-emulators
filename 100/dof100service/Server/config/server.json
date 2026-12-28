@@ -22,6 +22,8 @@
     "LocalAccountEnabled": true,
     "ClientDelegatedCombatEnabled": true,
     "ExperienceMultiplier": 1,
+    "WisdomEpicPerMillion": 130000,
+    "WisdomMythicPerMillion": 700,
     "ChannelScript": "Data/channel_info.etc"
   },
   "Diagnostics": {

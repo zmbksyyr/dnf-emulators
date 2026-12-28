@@ -13,17 +13,11 @@ public sealed partial class LocalGmOperatorService
     private async Task<LocalGmOperatorReply> OperateOzmaGuideAsync(ushort character,bool start,CancellationToken token)
     {
         static LocalGmOperatorReply Reject(string reason)=>new("Rejected",Guid.Empty,reason);
-        if(route is null||character is 0 or ushort.MaxValue)return Reject("需要有效的在线角色。");
-        var candidates=_sessions.Values.Select(s=>(Session:s,Snapshot:s.Snapshot))
-            .Where(p=>p.Snapshot.Active&&p.Snapshot.Get<LocalAccountSnapshot>() is
-                {Account:LocalAccountSnapshot.LocalAccount,Phase:LocalEntryPhase.TownReady,Selected:{} c}&&c.Id==character).ToArray();
-        if(candidates.Length!=1)return Reject("请先用目标角色进入 CH.78 奥兹玛攻坚战（单人）。");
-        var (owner,snapshot)=candidates[0];
-        if(route(owner) is not {ChannelId:78} connection||!ReferenceEquals(connection.Session,owner))
-            return Reject("请先切换到 CH.78 奥兹玛攻坚战（单人）。");
-        var account=snapshot.Get<LocalAccountSnapshot>()!;
-        var target=new LocalGmSelection(owner.Id,account.Account,character,account.Epoch,snapshot.Get<LocalChannelState>()?.SelectionGeneration);
-        var key=snapshot.Get<LocalRaidState>()?.Key??0;
+        if(FindSceneTarget(LocalAccountSnapshot.LocalAccount,character) is not {} scene)
+            return Reject("请先用目标角色进入 CH.78 奥兹玛攻坚战（单人）。");
+        var (owner,connection,account,target)=scene;
+        if(connection.ChannelId!=78)return Reject("请先切换到 CH.78 奥兹玛攻坚战（单人）。");
+        var key=owner.Snapshot.Get<LocalRaidState>()?.Key??0;
         if(start&&key==0)return Reject("请先在 CH.78 创建奥兹玛单人引导队。");
         var options=new LocalRaidOptions(7,"Guide78",1,0,0,7);
         await LocalRevivalModule.ProjectionGate(owner).WaitAsync(token);

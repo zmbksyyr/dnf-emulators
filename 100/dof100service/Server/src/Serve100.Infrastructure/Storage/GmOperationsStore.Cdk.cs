@@ -111,11 +111,11 @@ public sealed partial class GmOperationsStore
 public sealed partial class SqliteStateStore : ILocalCdkMailStore
 {
     public ValueTask<IPreparedLocalAssetsWrite> PrepareCdkMailAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
-        LocalCharacter character,LocalAssetsSnapshot next,LocalGiftMailCommand gift,CancellationToken token)
+        LocalCharacter character,LocalAssetsSnapshot next,LocalGiftMailCommand gift,CancellationToken token,LocalGmWebTarget? webTarget=null)
     {
         if(_playersRoot==null||gift.Account!=account.Account||gift.Character!=character.Id||account.Selected?.Id!=character.Id
             ||!next.Receipts.ContainsKey("gm-gift:"+gift.Key)||before.Receipts.ContainsKey("gm-gift:"+gift.Key))
             throw new InvalidDataException("兑换邮件与角色或回执不匹配。");
-        return PrepareGameplayChangeCore(account,before,character,next,null,token,cdkMail:gift);
+        return PrepareGameplayChangeCore(account,before,character,next,null,token,cdkMail:gift,webTarget:webTarget);
     }
 }

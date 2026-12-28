@@ -137,6 +137,16 @@ internal static partial class AdventureStoreTests
             await handIn.HandleAsync(request,context,default);
             Check.True(frames.All(frame=>frame.Opcode is not (37 or 1337)));
             Check.Equal(12_331_804UL,live.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.ExperienceBalance.Proficiency);
+
+            // 满级角色的累计经验达到面板上限时，进城和奖励刷新都不能弹出胶囊公告。
+            Sql(session,"UPDATE native_adventure_growth_capsule SET experience=116914950");
+            frames.Clear();
+            var (full,_)=await LocalAdventureModule.Bootstrap(context,default);
+            Sql(session,"UPDATE native_adventure_growth_capsule SET experience=119643749");
+            var capped=await LocalAdventureModule.AfterRewardAsync(context,restored,default);
+            Check.True(frames.Count==0);
+            Check.Equal(116914950UL,BinaryPrimitives.ReadUInt64LittleEndian(full.AsSpan(7442)));
+            Check.Bytes(full[7442..7454],capped![30..42]);
         }
         finally{NativeGameCodec.Enabled=previous;}
     }

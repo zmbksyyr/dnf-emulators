@@ -11,7 +11,7 @@ public static class LocalInventoryActionModule
         ILocalInventoryActionCatalog catalog)
     {
         foreach(var route in routes)
-            yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:44 or 272}
+            yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:44 or 272 or 507}
                 ?new(route.Key,new Handler(quests,titles,store,catalog,route.Value))
                 :route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:26 or 120 or 143}
                 ?new(route.Key,new EpicProjection(store,route.Value)):route;
@@ -50,10 +50,21 @@ public static class LocalInventoryActionModule
             var use=LocalPotionPackets.Read(body);
             if(use.List!=0)return null;
             if(use.TemplateId==10306646)return new(LocalInventoryAction.DaybreakExtra,sequence,use.Slot,Template:use.TemplateId);
+            if(LocalInventoryActionRules.GunbladerBook(use.TemplateId))
+                return new(LocalInventoryAction.Open,sequence,use.Slot,Template:use.TemplateId);
             if(LocalInventoryActionRules.Volume(use.TemplateId))
                 return new(LocalInventoryAction.StoryBook,sequence,use.Slot,Template:use.TemplateId);
             return use.TemplateId is LocalInventoryActionRules.Ticket or LocalInventoryActionRules.Converter||isStone?.Invoke(use.TemplateId)==true
                 ?new(LocalInventoryAction.Open,sequence,use.Slot,Template:use.TemplateId):null;
+        }
+        if(opcode==507)
+        {
+            var book=LocalQuestTicketPackets.Read(body);
+            // This build dispatches [story book] at 139 (03A07D61), not 115's 137.
+            if(book.Action!=139)return null;
+            if(book.List!=0||book.Reserved!=0||book.Argument0 is 0 or >=30000||book.Argument1!=0)
+                throw new ProtocolException("Invalid story book chapter or source");
+            return new(LocalInventoryAction.StoryBook,sequence,book.Slot,Target:(ushort)book.Argument0);
         }
         if(opcode==272)
         {
@@ -112,19 +123,21 @@ public static class LocalInventoryActionModule
             {
                 await Send(1,opcode,opcode is 404 or 405?new PacketWriter().U8(0).U16(20).U32(use?.List??0).U32(use?.Target??0).Bytes()
                     :opcode==44?LocalPotionPackets.Rejected(LocalPotionPackets.Read(packet.Body))
+                    :opcode==507?LocalQuestTicketPackets.Rejected(LocalQuestTicketPackets.Read(packet.Body))
                     :LocalEquipmentCraftPackets.Rejected(opcode switch {1788=>1,780=>3,_=>20}));
                 return new("LocalInventoryActionRejected",reason);
             }
             try{use=Parse(opcode,packet.Sequence,packet.Body,id=>catalog.StoneType(id) is not null);}
             catch(ProtocolException ex)
             {
-                if(opcode==44)return await inner!.HandleAsync(packet,context,token);
+                if(opcode==44||opcode==507&&packet.Body.Length!=19)return await inner!.HandleAsync(packet,context,token);
                 return await Failure(ex.Message);
             }
             if(use is null)return await inner!.HandleAsync(packet,context,token);
             if(opcode is 404 or 405&&context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {} owner
                 &&titles.ImportedCell(context.Session,owner,use.Target,use.Material))
                 return await Failure("Imported title entry has no verified inventory identity");
+            var displayed=opcode is 404 or 405?context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Gameplay.CloneTitle:null;
             var effect=await context.Session.SubmitAsync(use,token);
             var result=effect.Outcome as LocalInventoryActionResult??throw new ProtocolException("Item action omitted its result");
             if(result.Status=="LeaseLost")throw new ProtocolException("Inventory owner retired");
@@ -145,22 +158,42 @@ public static class LocalInventoryActionModule
                     await Send(0,2,LocalActorProjection.Mode0(context,LocalEntryModule.View(actor)));
                 }
                 await Send(0,LocalTitleQuestPackets.Category,titles.Project(context.Session,actor,use.Target));
+                // 取出或替换正在展示的实物时，称号簿刷新后同步取消动画。
+                if(displayed is not null&&actor.Gameplay.CloneTitle is null)
+                    await Send(1,LocalTitleQuestPackets.Clone,LocalTitleQuestPackets.CloneResult(0));
                 return new("LocalPhysicalTitleMoved");
             }
             if(opcode==44)
             {
                 await Send(1,44,LocalPotionPackets.Accepted(LocalPotionPackets.Read(packet.Body)));
-                if(result.Status=="Opened")return new("LocalInventoryActionOpened");
+                if(result.Status=="Opened")
+                {
+                    if(LocalInventoryActionRules.GunbladerBook(use.Template))
+                    {
+                        var retained=LocalItemRules.All(assets).Single(i=>i.Location==0&&i.Slot==use.Source);
+                        await Send(0,14,LocalAssetsPackets.OrdinaryBagUpdate(null,[LocalAssetsModule.ItemView(retained)]));
+                    }
+                    return new("LocalInventoryActionOpened");
+                }
             }
+            if(opcode==507)await Send(1,507,LocalQuestTicketPackets.Accepted(LocalQuestTicketPackets.Read(packet.Body)));
             if(opcode==549)
             {
                 uint left=assets.Items.SingleOrDefault(x=>x.Location==0&&x.Slot==use.Source)?.Count??0;
                 await Send(1,549,new PacketWriter().U8(1).U16(use.Source).U16(use.Target).U16(checked((ushort)left)).U16(result.Slot).U8(0).Bytes());
             }
+            if(use.Action==LocalInventoryAction.StoryBook)
+            {
+                var chapters=LocalStoryBooks.Read(result.Account,actor,quests.StoryBookIds);
+                foreach(var packetPart in LocalQuestsModule.StoryPackets(chapters,actor.Name))
+                    await Send(0,packetPart.Opcode,packetPart.Body);
+                actor=LocalStoryBooks.ForOffers(actor,chapters);
+            }
             await Send(0,13,LocalAssetsModule.BagPacket(assets));
             switch(opcode)
             {
                 case 44:
+                case 507:
                     await Send(0,21,LocalQuestsModule.ProjectionPackets(actor,assets,quests).Single(p=>p.Opcode==21).Body);
                     break;
                 case 272:

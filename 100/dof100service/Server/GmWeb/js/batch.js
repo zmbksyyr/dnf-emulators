@@ -136,7 +136,7 @@
         el("save").disabled = el("export").disabled = el("copy").disabled = !draft.length || invalid || !!unsavedInput;
         el("open").textContent = (pending ? "校验中 " + pending :
             draft.some(row => row.state === "unknown") ? "待核对邮箱" :
-            hasReceipts() && waiting.length ? "继续发放" : "批量发送") +
+            hasReceipts() && waiting.length ? "继续发放" : "批量邮件") +
             (waiting.length ? " (" + waiting.length + ")" : "");
         if (blocked && !locked && box.open) note(issue, true);
         document.dispatchEvent(new CustomEvent("gm:batch-changed", {detail:snapshot()}));
@@ -173,7 +173,7 @@
             const favorite = document.createElement("button");
             favorite.type = "button";
             favorite.className = "gm-star";
-            favorite.textContent = preset.star ? "★" : "☆";
+            favorite.textContent = preset.star ? "取消收藏" : "收藏";
             favorite.title = (preset.star ? "取消收藏：" : "收藏：") + preset.name;
             favorite.setAttribute("aria-label", favorite.title);
             favorite.setAttribute("aria-pressed", String(preset.star));
@@ -185,7 +185,7 @@
             group.append(load, favorite);
             library.append(group);
         }
-        if (!library.children.length) library.textContent = query ? "没有匹配的组合" : "点击组合旁的 ☆ 即可收藏。";
+        if (!library.children.length) library.textContent = query ? "没有匹配的组合" : "可在组合旁点收藏。";
         const preset = current();
         el("pin").hidden = !preset;
         el("pin").textContent = preset?.pinned ? "取消置顶" : "置顶";
@@ -212,6 +212,7 @@
             const name = tr.insertCell();
             const label = document.createElement("span");
             label.textContent = item.name || "未命名物品";
+            if (item.itemId) bindItemRarity(item.itemId, item.rarity, label);
             const code = document.createElement("small");
             code.textContent = "#" + item.itemId;
             name.append(label, code);
@@ -304,7 +305,7 @@
     // Commit changes only after all rows have passed their catalog checks.
     async function append(rows, replace = false, owner = targetOf(context.getCharacter())) {
         if (!replace && hasReceipts()) throw Error("此清单已有发送记录，请先新建清单或重新载入组合。");
-        if (!replace && mismatch(owner)) throw Error("清单属于「" + recipient.name + "」，请先在批量发送中确认更换收件人。");
+        if (!replace && mismatch(owner)) throw Error("清单属于「" + recipient.name + "」，请先在批量邮件中确认更换收件人。");
         const merged = store.normalize(replace ? rows : [...draft, ...rows]);
         const changed = new Set(rows.map(row => Number(row.itemId)));
         lockEditor(true);

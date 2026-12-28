@@ -57,6 +57,27 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                 if(now.ToUnixTimeSeconds()!=lastBagCheck)
                 {
                     lastBagCheck=now.ToUnixTimeSeconds();
+                    if(LocalTownStaminaModule.Pending(snapshot))
+                    {
+                        await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);
+                        try{await LocalTownStaminaModule.PulseAsync(context,token);}
+                        finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}
+                        snapshot=context.Session.Snapshot;
+                    }
+                    if(LocalRaidTrophyModule.Changed(context.Session,now))
+                    {
+                        await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);
+                        try{await LocalRaidTrophyModule.RefreshAsync(context,0,token);}
+                        finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}
+                        snapshot=context.Session.Snapshot;
+                    }
+                    if(LocalAdventureModule.ConquestDue(context.Session,lastBagCheck))
+                    {
+                        await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);
+                        try{await LocalAdventureModule.ConquestPulseAsync(context,token);}
+                        finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}
+                        snapshot=context.Session.Snapshot;
+                    }
                     if(snapshot.Get<LocalAssetsSnapshot>() is {} bag && LocalInventoryExpiryRules.HasExpiredBag(bag,now))
                     {
                         await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);
@@ -67,6 +88,8 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                 }
                 if(snapshot.Get<LocalRaidState>() is {Finished:true,ValidOzma:true})
                     await LocalRaidAuctionModule.PulseAsync(context,token);
+                if(snapshot.Get<LocalRaidState>() is {Finished:true,ValidClassic:true,Classic.Prey:false})
+                    await LocalRaidCardsModule.RevealDueAsync(context,now,token);
                 if(snapshot.Get<LocalRaidState>() is {Timer:{} raidTimer} raid&&raidTimer.Due(_time,raid.Preparation)
                     &&(!raid.Finished||snapshot.Get<LocalDungeonState>() is {Gate:LocalOzmaGuide.Gate or LocalSirocoRun.Gate or LocalClassicRaidRun.FiendGate or LocalClassicRaidRun.PreyGate,DungeonCleared:true}))
                 {

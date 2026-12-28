@@ -20,7 +20,7 @@ public sealed class LocalAbsoluteAvatarCatalog:ILocalAbsoluteAvatarCatalog
     public void Prepare(byte job,uint source,IEnumerable<uint> inputs)
     {
         if(job>=Jobs.Length)throw new InvalidDataException("Absolute compound job is invalid");
-        _inputs.Prepare(job,inputs);
+        _inputs.PrepareInputs(inputs);
         lock(_gate)
         {
             if(_definitions.ContainsKey((job,source)))return;

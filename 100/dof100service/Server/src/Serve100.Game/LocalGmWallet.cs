@@ -4,8 +4,17 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
+public abstract record LocalGmWalletCommand(string Account,ushort Character,long CeraAmount,long GoldAmount,
+    Guid OperationId,string Reason) : SessionCommand,ILocalGmTarget
+{
+    // 网页指定余额时，预读到提交之间玩家可能已买卖。先核对回执，再比较预读余额。
+    [System.Text.Json.Serialization.JsonIgnore] public long? ExpectedBalance {get;init;}
+}
 public sealed record LocalGmWalletGrantCommand(string Account,ushort Character,long CeraAmount,long GoldAmount,
-    Guid OperationId,string Reason) : SessionCommand;
+    Guid OperationId,string Reason) : LocalGmWalletCommand(Account,Character,CeraAmount,GoldAmount,OperationId,Reason);
+public sealed record LocalGmWalletDecreaseCommand(string Account,ushort Character,long CeraAmount,long GoldAmount,
+    Guid OperationId,string Reason) : LocalGmWalletCommand(Account,Character,CeraAmount,GoldAmount,OperationId,Reason);
+public sealed record LocalGmWalletDecreaseAuditInput(string Source,string Version,LocalGmWalletDecreaseCommand Intent);
 public sealed record LocalGmWalletAuditResult(long CeraBefore,long CeraAfter,long GoldBefore,long GoldAfter,
     Guid Owner,long Epoch,long CharacterRevision,long AccountRevision,Guid ExecutorBuild);
 public sealed record LocalGmWalletAuditInput(string Source,string Version,LocalGmWalletGrantCommand Intent);
@@ -52,7 +61,7 @@ internal static class LocalGmWalletExecution
         catch(Exception error) when(error is JsonException or OverflowException or ArgumentException){return false;}
     }
     public static async ValueTask<CommandEffect> ExecuteAsync(ILocalAssetsStore store,LocalGmPolicy policy,
-        LocalGmWalletGrantCommand command,CommandContext context,CancellationToken token)
+        LocalGmWalletCommand command,CommandContext context,CancellationToken token)
     {
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
@@ -67,13 +76,22 @@ internal static class LocalGmWalletExecution
             ||command.GoldAmount is <0 or >int.MaxValue||command.CeraAmount==0&&command.GoldAmount==0
             ||string.IsNullOrWhiteSpace(command.Reason)||command.Reason.Length>256||command.Reason.Any(char.IsControl))
             return Result(LocalGmStatus.Rejected,"Invalid bounded wallet intent or character-bound operation identity");
-        if(account.Phase!=LocalEntryPhase.TownReady||!LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))
-            return Result(LocalGmStatus.Rejected,"Operator wallet grants require a ready town owner");
+        if(!LocalGmLiveAccess.Ready(context.Snapshot,account))
+            return Result(LocalGmStatus.Rejected,"角色尚未完成初始化，请稍后刷新。");
         try
         {
             assets=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(assets,account);
-            string key=$"gm-wallet:{command.OperationId:N}";
-            string input=JsonSerializer.Serialize(new LocalGmWalletAuditInput("LocalOperator","AuthorizedWalletGrant/v1",command));
+            var increase=$"gm-wallet:{command.OperationId:N}";
+            var decrease=$"gm-wallet-decrease:{command.OperationId:N}";
+            bool debit=command is LocalGmWalletDecreaseCommand;
+            string key=debit?decrease:increase;
+            string input=command switch
+            {
+                LocalGmWalletGrantCommand grant=>JsonSerializer.Serialize(new LocalGmWalletAuditInput("LocalOperator","AuthorizedWalletGrant/v1",grant)),
+                LocalGmWalletDecreaseCommand remove=>JsonSerializer.Serialize(new LocalGmWalletDecreaseAuditInput("LocalOperator","AuthorizedWalletDecrease/v1",remove)),
+                _=>throw new InvalidDataException("无效的钱包操作。")
+            };
+            long goldDelta=debit?-command.GoldAmount:command.GoldAmount,ceraDelta=debit?-command.CeraAmount:command.CeraAmount;
             if(assets.Receipts.TryGetValue(key,out var prior))
             {
                 if(prior.Key!=key||prior.Input!=input||prior.Revision<=0||prior.Revision>assets.Revision||prior.Grants.IsDefault||!prior.Grants.IsEmpty)
@@ -81,17 +99,22 @@ internal static class LocalGmWalletExecution
                 var result=JsonSerializer.Deserialize<LocalGmWalletAuditResult>(prior.Result)??throw new InvalidDataException("Wallet result is absent");
                 if(result.CeraBefore is <0 or >int.MaxValue||result.CeraAfter is <0 or >int.MaxValue
                     ||result.GoldBefore is <0 or >int.MaxValue||result.GoldAfter is <0 or >int.MaxValue
-                    ||checked(result.CeraBefore+command.CeraAmount)!=result.CeraAfter||checked(result.GoldBefore+command.GoldAmount)!=result.GoldAfter
+                    ||checked(result.CeraBefore+ceraDelta)!=result.CeraAfter||checked(result.GoldBefore+goldDelta)!=result.GoldAfter
                     ||result.Owner==Guid.Empty||result.Epoch<=0||result.CharacterRevision<0||result.AccountRevision<0
                     ||result.ExecutorBuild==Guid.Empty||prior.Revision!=checked(result.CharacterRevision+1)||prior.Result!=JsonSerializer.Serialize(result))
                     throw new InvalidDataException("Wallet receipt has an invalid committed result");
                 return Result(LocalGmStatus.Replay);
             }
-            long cera=checked(assets.Cera+command.CeraAmount),gold=checked(assets.Gold+command.GoldAmount);
+            if(assets.Receipts.ContainsKey(debit?increase:decrease))
+                throw new InvalidDataException("同一个请求编号不能用于相反的钱包操作。");
+            if(command.ExpectedBalance is {} expected&&expected!=(command.GoldAmount!=0?assets.Gold:assets.Cera))
+                throw new InvalidDataException("钱包余额刚刚变化，请刷新后再调整。");
+            long cera=checked(assets.Cera+ceraDelta),gold=checked(assets.Gold+goldDelta);
+            if(cera<0||gold<0)throw new InvalidDataException("Wallet decrease exceeds the current balance");
             if(cera>int.MaxValue||gold>int.MaxValue)throw new InvalidDataException("Wallet grant exceeds the native signed limit");
             string audit=JsonSerializer.Serialize(new LocalGmWalletAuditResult(assets.Cera,cera,assets.Gold,gold,
                 account.OwnerGuid,account.Epoch,assets.Revision,assets.AccountRevision,typeof(LocalGmExecutor).Assembly.ManifestModule.ModuleVersionId));
-            var planned=LocalAssetMutations.PlanChange(account,assets,[],[],new(Gold:command.GoldAmount,Cera:command.CeraAmount),new(key,input,audit),character)
+            var planned=LocalAssetMutations.PlanChange(account,assets,[],[],new(Gold:goldDelta,Cera:ceraDelta),new(key,input,audit),character)
                 with {LastMove=assets.LastMove};
             var write=await store.PrepareGameplayChangeAsync(account,assets,character,planned,token);
             try

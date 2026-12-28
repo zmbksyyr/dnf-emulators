@@ -10,7 +10,6 @@ window.GmItemManager = (() => {
     const keyOf=tile=>tile.dataset.inventoryKey || tile.dataset.cargoKey;
     const reading=()=>busy || window.GmOperationActivity?.pending() || !onlineAdminReady || !selected;
     const wallet=()=>inventoryView.rows.find(inventoryIsWallet);
-    const title=row=>inventoryName(row)+" × "+row.count+" · "+inventoryLabel(row)+" "+row.slot+" 格";
     const dialog=node("dialog",undefined,"progression-dialog");
     dialog.id="item-manager-dialog";
     dialog.setAttribute("aria-labelledby","item-manager-title");
@@ -183,7 +182,9 @@ window.GmItemManager = (() => {
         const preview=form.querySelector(".item-manager-preview");
         preview.replaceChildren(...rows.map(row=>{
             const line=node("div");
-            line.append(createItemIcon(row.itemId,row.listType),node("span",title(row)),node("small","#"+row.itemId,"hint"));
+            const label=node("span");
+            label.append(node("span",inventoryName(row),"rarity-"+inventoryRarity(row))," × "+row.count+" · "+inventoryLabel(row)+" "+row.slot+" 格");
+            line.append(createItemIcon(row.itemId,inventoryRarity(row)),label,node("small","#"+row.itemId,"hint"));
             return line;
         }));
         picker.hidden=!["add","replace"].includes(action);
@@ -196,7 +197,9 @@ window.GmItemManager = (() => {
             const id=fields.querySelector("[name=itemId]");
             id.value=String(material.id);
             id.readOnly=true;
-            preview.append(node("strong",material.name+" · 账号共享 · 格 "+material.slot));
+            const name=node("strong",material.name);
+            bindItemRarity(material.id,null,name);
+            preview.append(name," · 账号共享 · 格 "+material.slot);
         }
         if (action==="update") editFields(rows);
         if (material) field("slot","专用格",material.slot,0,32767).readOnly=true;
@@ -224,7 +227,7 @@ window.GmItemManager = (() => {
                     results.querySelectorAll("button").forEach(el=>el.setAttribute("aria-pressed",String(el===b)));
                     validate();
                 });
-                b.append(node("b",index+1,"item-number"), createItemIcon(item.id,0),
+                b.append(node("b",index+1,"item-number"), createItemIcon(item.id,item.rarity),
                     node("span",item.name,"rarity-"+item.rarity),node("small","#"+item.id,"hint"));
                 return b;
             }));
@@ -356,7 +359,13 @@ window.GmItemManager = (() => {
         selectAll.onchange=()=>{picks=selectAll.checked?new Set(bulk.map(keyOf)):new Set();display();};
         panel.addEventListener("click",event=>{
             const tile=event.target.closest(".inventory-tile");
-            if (!tile) return;
+            // 手机列表和桌面触屏模拟窗复用同一套物品菜单。
+            const tap=event.pointerType==="touch" && !isCargo &&
+                (inventoryPhone.matches || panel.classList.contains("gm-sim") && !bar.offsetHeight);
+            if (!tile) {
+                if (tap) showItemMenu(event);
+                return;
+            }
             const key=keyOf(tile), ctrl=event.ctrlKey || event.metaKey;
             const from=tiles.findIndex(other=>keyOf(other)===anchor),to=tiles.indexOf(tile);
             if (!ctrl) picks.clear();
@@ -368,32 +377,49 @@ window.GmItemManager = (() => {
                 anchor=key;
             }
             display();
+            if (tap) showItemMenu(event);
         });
         panel.addEventListener("dblclick",event=>{
             if (event.target.closest(".inventory-tile")) start("update");
         });
-        panel.addEventListener("contextmenu",event=>{
+        panel.addEventListener("contextmenu",showItemMenu);
+        function showItemMenu(event) {
             const tile=event.target.closest(".inventory-tile");
-            if (!tile) return;
+            const vault=event.target.closest(".vault-preview");
+            if (!tile && !event.target.closest(".vault-preview .is-empty,.sim-scroll .is-empty")) return;
             event.preventDefault();
             hideItemTooltip();
-            if (!picks.has(keyOf(tile))) tile.click();
-            menu.replaceChildren(...actions.filter(action=>!action.hidden).map(action=>{
-                const b=button(action.textContent,()=>{menu.hidePopover(); action.click();},action.className);
+            if (tile && !picks.has(keyOf(tile))) tile.click();
+            menu.replaceChildren(...actions.filter(action=>!action.hidden && (tile || action.dataset.itemAction==="add")).map(action=>{
+                const b=button(action.textContent,()=>{
+                    menu.hidePopover();
+                    if (vault && action.dataset.itemAction==="add") start("add",inventoryView.vault);
+                    else action.click();
+                },action.className);
                 b.disabled=action.disabled;
                 return b;
             }));
-            menu.append(button("复制物品 ID",async()=>{
+            if (tile && !isCargo && picks.size === 1 && document.body.classList.contains("gm-overview")) {
+                const deposit = document.querySelector("#inventory-detail [data-admin-write]");
+                if (deposit && keyOf(tile) === inventoryView.chosen) {
+                    const entry = button(deposit.textContent, () => { menu.hidePopover(); deposit.click(); });
+                    entry.disabled = deposit.disabled;
+                    menu.append(entry);
+                }
+            }
+            if (tile) menu.append(button("复制物品 ID",async()=>{
                 menu.hidePopover();
                 const content=[...picks].map(key=>rows.get(key).itemId).join(" ");
                 try { await navigator.clipboard.writeText(content); message("已复制物品 ID。"); }
                 catch { message("请手动复制："+content,"warning"); }
             }));
+            if (event.pointerType==="touch" && tile)
+                menu.prepend(node("strong", inventoryName(rows.get(keyOf(tile))), "item-menu-name"));
             menu.showPopover();
             menu.style.left=Math.max(0,Math.min(event.clientX,innerWidth-menu.offsetWidth-8))+"px";
             menu.style.top=Math.max(0,Math.min(event.clientY,innerHeight-menu.offsetHeight-8))+"px";
-        });
-        async function start(action) {
+        }
+        async function start(action,addSpace) {
             if (reading() || owner!==selected?.id || !snapshot) return;
             const entries=action==="add"?[]:[...picks].map(key=>rows.get(key));
             if (action!=="add" && !entries.length) return;
@@ -430,7 +456,7 @@ window.GmItemManager = (() => {
             if (!wallet().wornManagement && items.some(row=>row.listType===3) && !["update","copy"].includes(action))
                 return warn("当前服务端仍是旧版，请更新后再操作穿戴物品。");
             if (action==="move" && items.some(isSpecial)) return warn("时装和宠物不能转移至普通仓库。");
-            const origin=items[0]?.listType ?? (isCargo?2:({cargo:2,vault:12}[inventoryView.group]||0));
+            const origin=items[0]?.listType ?? addSpace ?? (isCargo?2:({cargo:2,vault:12}[inventoryView.group]||0));
             const target=action==="move"?(origin===0?2:0):([2,12].includes(origin)?origin:0);
             open(action,items,target);
         }

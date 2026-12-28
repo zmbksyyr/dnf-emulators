@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 namespace Serve100.Game;
 
 public sealed record LocalFiendPlanetCommand(uint Kind,uint Value):SessionCommand;
+public sealed record LocalFiendDrainCommand(Guid RunId,LocalDungeonBossConfirmationCommand? Confirmation=null):SessionCommand;
 public sealed record LocalFiendPlanetOutcome(LocalDungeonState? Next,LocalRaidState? Raid=null):IModuleOutcome
 {
     public string Status=>Next is null?"Rejected":"Accepted";
@@ -13,6 +14,8 @@ public sealed record LocalFiendPlanetOutcome(LocalDungeonState? Next,LocalRaidSt
 // clear is owned by LocalClassicRaidRun, never by a C1546 HP report.
 public sealed record LocalFiendPlanet(uint Dungeon,uint Mode,uint Hp)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public LocalDungeonDeathCommand? PendingDeath {get;init;}
     public bool Black=>Dungeon==291100364;
     public bool Defeated=>Mode==9&&Hp==0;
     public static bool InRoom(uint dungeon,uint map)=>(dungeon,map) is (291100364,292105963) or (291100339,292105960);
@@ -29,7 +32,7 @@ public sealed record LocalFiendPlanet(uint Dungeon,uint Mode,uint Hp)
         // Op 0 is also sent on retreat. Only a save in the damage window
         // completes a cycle. A surviving boss begins its next two planets.
         if(kind!=2||Mode!=9||Hp==0||value>Hp)return null;
-        return this with {Hp=value,Mode=value==0?9u:Black?5u:7u};
+        return this with {Hp=value,Mode=value==0?9u:Black?5u:7u,PendingDeath=value==0?PendingDeath:null};
     }
 
     public static CommandEffect Apply(LocalFiendPlanetCommand command,CommandContext context,TimeProvider time)

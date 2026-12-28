@@ -19,6 +19,7 @@ internal static class GmWebItemTests
         yield return("GM web items CRUD and atomic batch across bag personal cargo vault, plus rollback and replay",Storage);
         yield return("GM web items special avatar and pet creation, copy, edit and delete persist complete details",Special);
         yield return("GM web items HTTP native players query, add, edit, snapshot and deletion",()=>Native(false));
+        yield return("GM web items actual PVF auto bag stacks shared cubes and generates amplified weapons",()=>Native(false,true));
         yield return("GM web items role transfer HTTP export, repeated overwrite, rollback, clone and password",()=>Native(true));
     }
 
@@ -57,7 +58,7 @@ internal static class GmWebItemTests
     private static async Task<LocalAssetsSnapshot> Confirm(LocalGmOperatorService service,LocalGmItemCommand command,
         CancellationToken token,LocalGmStatus status=LocalGmStatus.Granted)
     {
-        var (first,read)=await service.RunWebItemsAsync(command,token);
+        var (first,read)=await service.RunWebValueAsync(command,token);
         Check.True(first.Result==status,$"Expected {status}, received {first.Status} {first.Reason}");
         Check.True(read is {Result:LocalGmStatus.Replay,Assets:not null});
         var actual=read!.Assets!;
@@ -91,7 +92,7 @@ internal static class GmWebItemTests
         }
         async Task Reject(LocalGmItemCommand command,LocalGmStatus status=LocalGmStatus.Rejected)
         {
-            var (first,read)=await service.RunWebItemsAsync(command,token);
+            var (first,read)=await service.RunWebValueAsync(command,token);
             Check.True(first.Result==status,$"Expected {status}, received {first.Status} {first.Reason}");
             Check.True(read is null);
         }
@@ -131,6 +132,22 @@ internal static class GmWebItemTests
         Same(cleared,await Confirm(service,clear,token,LocalGmStatus.Replay));
         Same(cleared,await Confirm(service,edit,token,LocalGmStatus.Replay));
         await Verify(cleared);
+
+        var stack=f.Assets.Items[0].Template;
+        var add=new LocalGmItemCommand("local",cleared.CharacterId,Guid.NewGuid(),cleared.Revision,LocalGmItemAction.Manage,[])
+            {Edit=new LocalGmInventoryEdit("add",cleared.AccountRevision,[stack.TemplateId],Count:4)
+                {AutoBag=true,Templates=System.Collections.Immutable.ImmutableDictionary<uint,LocalItemTemplate>.Empty.Add(stack.TemplateId,stack)}};
+        var four=await Confirm(service,add,token);
+        var ten=await Confirm(service,add with {Revision=four.Revision,OperationId=Guid.NewGuid(),
+            Edit=add.Edit! with {AccountRevision=four.AccountRevision,Count=6}},token);
+        Check.True(ten.Items.Length==2&&ten.Items.All(row=>row.Count==5));
+        Check.True(ten.Items.Any(row=>row.InstanceId==four.Items.Single().InstanceId));
+        await Verify(ten);
+        var extra=await Confirm(service,add with {Revision=ten.Revision,OperationId=Guid.NewGuid(),
+            Edit=add.Edit! with {AccountRevision=ten.AccountRevision,Count=1}},token);
+        var separate=await Confirm(service,add with {Revision=extra.Revision,OperationId=Guid.NewGuid(),
+            Edit=add.Edit! with {AutoBag=false,AccountRevision=extra.AccountRevision,Count=2}},token);
+        Check.True(separate.Items.Select(r=>r.Count).Order().SequenceEqual([1u,2u,5u,5u]));
     }
 
     private static async Task Offline()
@@ -141,7 +158,7 @@ internal static class GmWebItemTests
         using var service=new LocalGmOperatorService(Program.Work,new(["local"]),
             NullLogger<LocalGmOperatorService>.Instance,webExecutor:()=>f.Executor());
         var edit=Upgrade(f.Assets);
-        var blocked=await service.RunWebItemsAsync(edit,token);
+        var blocked=await service.RunWebValueAsync(edit,token);
         Check.True(blocked.First.Result is LocalGmStatus.LeaseLost or LocalGmStatus.Rejected);
         Check.True(blocked.Read is null);
         await f.ColdUnchanged(f.Assets);
@@ -171,7 +188,7 @@ internal static class GmWebItemTests
         await f.Store.ReleaseOwnerAsync(f.Account.OwnerGuid,default);
         using var service=new LocalGmOperatorService(Program.Work,new(["local"]),
             NullLogger<LocalGmOperatorService>.Instance,webExecutor:()=>f.Executor());
-        var open=await service.RunWebCargoAsync(new("local",f.Assets.CharacterId,Guid.NewGuid(),LocalGmCargoAction.Capacity,
+        var open=await service.RunWebValueAsync(new LocalGmCargoCommand("local",f.Assets.CharacterId,Guid.NewGuid(),LocalGmCargoAction.Capacity,
             f.Assets.AccountRevision,Capacity:8){Definition=new CashAccountCargoTests.Catalog().AccountCargo},default);
         Check.Equal(LocalGmStatus.Granted,open.First.Result);
         var a=open.Read!.Assets!;
@@ -184,7 +201,7 @@ internal static class GmWebItemTests
             =>a=await Confirm(service,Cmd(edit,items),default);
         async Task Reject(LocalGmItemCommand op)
         {
-            var result=await service.RunWebItemsAsync(op,default);
+            var result=await service.RunWebValueAsync(op,default);
             Check.Equal(LocalGmStatus.Rejected,result.First.Result);
             Check.True(result.Read==null);
         }
@@ -257,7 +274,7 @@ internal static class GmWebItemTests
         Check.True(cold.Selected.Gameplay.SpecialAssets.Items.Any(x=>x.Pet is {Name:"小白",Satiety:80}));
     }
 
-    private static async Task Native(bool transfer)
+    private static async Task Native(bool transfer,bool autoBag=false)
     {
         var f=await New("web-native-items");
         if(transfer)
@@ -283,14 +300,14 @@ internal static class GmWebItemTests
             await store.ReleaseOwnerAsync(login.Proposed.OwnerGuid,default);
         }
         var quests=new LocalGameplayRulesTests.QuestCatalog(LocalQuestCatalog.Parse(62,LocalGameplayRulesTests.MeetNpc) with {Name="亡者峡谷"});
-        using var operators=new LocalGmOperatorService(root,new(["local"]),NullLogger<LocalGmOperatorService>.Instance,
-            webExecutor:()=>f.Executor(quests,store:store));
-        string pvf=ResourceCacheTests.Write("web-native-inventory",
+        using var effective=autoBag?EffectiveConfiguration.Load(Program.Root):null;
+        string pvf=effective?.PvfPath??ResourceCacheTests.Write("web-native-inventory",
             ("list/equipment.lst","120 `equipment/sword.equ`\n400990526 `equipment/creature/seria.equ`\n63501 `equipment/creature/artifact_red/tooth.equ`\n39000 `equipment/character/swordman/avatar/cap/hat.equ`"u8.ToArray(),0),
             ("equipment/creature/seria.equ","[name]\n`Seria`\n[equipment type]\n`[creature]` 0\n[usable job]\n`[all]`\n[/usable job]\n[usable period]\n30\n"u8.ToArray(),0),
             ("equipment/creature/artifact_red/tooth.equ","[name]\n`Tooth`\n[equipment type]\n`[artifact red]` 0\n"u8.ToArray(),0),
             ("equipment/character/swordman/avatar/cap/hat.equ","[name]\n`Hat`\n[equipment type]\n`[hat avatar]` 0\n[avatar select ability]\n2 `[INT]` `+` 20 7 `[HP]` `+` 50\n[/avatar select ability]\n"u8.ToArray(),0),
-            ("list/stackable.lst","110 `stackable/material.stk`\n490704427 `stackable/mould.stk`\n490012391 `stackable/skin.stk`"u8.ToArray(),0),
+            ("list/stackable.lst","110 `stackable/material.stk`\n3037 `stackable/cube.stk`\n490704427 `stackable/mould.stk`\n490012391 `stackable/skin.stk`"u8.ToArray(),0),
+            ("stackable/cube.stk","[stackable type]\n`[material]` 0\n[stack limit]\n2000\n[weight]\n0\n"u8.ToArray(),0),
             ("etc/weaponskiniteminfo.dat","120 1 `Sword` 0 0"u8.ToArray(),0),
             ("etc/goldlimitbylevel.etc",System.Text.Encoding.UTF8.GetBytes("[gold limit from level] "+
                 string.Join(" ",Enumerable.Range(0,101).Select(x=>$"{x} 1000000"))+" [/gold limit from level]"),0),
@@ -300,7 +317,9 @@ internal static class GmWebItemTests
             ("stackable/skin.stk","[stackable type]\n`[waste]` 0\n[attach type]\n`[account]`\n[action type]\n`[add skin storage]` 40000\n[action target]\n`[character]`\n[action expiration info]\n`[unlimit]`\n[minimum level]\n1\n[usable job]\n`[all]`\n[weight]\n0\n"u8.ToArray(),0),
             ("equipment/sword.equ","[equipment type]\n`[weapon]`\n[usable job]\n`[all]`\n[minimum level]\n1\n[durability]\n45\n[weight]\n0\n"u8.ToArray(),0),
             ("stackable/material.stk","[stackable type]\n`[material]` 0\n[stack limit]\n20\n[weight]\n0\n"u8.ToArray(),0));
-        using var resources=new PvfResourceProvider(pvf);
+        using var resources=new PvfResourceProvider(pvf,effective?.ClientProfilePath);
+        using var operators=new LocalGmOperatorService(root,new(["local"]),NullLogger<LocalGmOperatorService>.Instance,
+            craft:autoBag?new LocalEquipmentCraftCatalog(resources):null,webExecutor:()=>f.Executor(quests,store:store));
         var guilds=new LocalGuildFileStore(root);var guildState=new LocalGuildState();
         new LocalGuildRegistry(guildState).Create(new(1,"Tom","local",0,0,100),"First","",null,1);
         guilds.Save(guildState);
@@ -321,7 +340,6 @@ internal static class GmWebItemTests
             http.DefaultRequestHeaders.Add("Origin",uri.GetLeftPart(UriPartial.Authority));
             http.DefaultRequestHeaders.Add("X-GM-Request","1");
             if(transfer){await TransferHttp(http,root,path,loginAccounts,timeout.Token);return;}
-            await GuildRankingHttp(http,guilds,timeout.Token);
             Task<JsonElement> Read()=>http.GetFromJsonAsync<JsonElement>("api/characters/1/inventory",timeout.Token);
             async Task<JsonElement> Post(object body)
             {
@@ -331,6 +349,28 @@ internal static class GmWebItemTests
                 return JsonSerializer.Deserialize<JsonElement>(text);
             }
             var before=await Read();
+            if(autoBag)
+            {
+                foreach(var count in new[]{300,1500})
+                {
+                    var wallet=(await Read())[0];
+                    await Post(new {action="add",autoBag=true,requestId=Guid.NewGuid(),itemId=3037,count,
+                        revision=wallet.GetProperty("revision"),accountRevision=wallet.GetProperty("accountRevision")});
+                }
+                var material=(await Read()).EnumerateArray().Single(x=>x.GetProperty("itemId").GetInt32()==3037);
+                Check.Equal(1800,material.GetProperty("count").GetInt32());
+                Check.Equal(367,material.GetProperty("slot").GetInt32());
+                await Post(new {action="add",requestId=Guid.NewGuid(),itemId=101000720,count=1,
+                    revision=material.GetProperty("revision"),accountRevision=material.GetProperty("accountRevision"),
+                    equipment=new {upgradeLevel=12,amplifyType=1,forgingLevel=8}});
+                var weapon=(await Read()).EnumerateArray().Single(x=>x.GetProperty("itemId").GetInt32()==101000720);
+                Check.Equal(12,weapon.GetProperty("upgradeLevel").GetInt32());
+                Check.Equal(8,weapon.GetProperty("forgingLevel").GetInt32());
+                Check.Equal(1,weapon.GetProperty("amplificationType").GetInt32());
+                Check.Equal(7,weapon.GetProperty("amplificationValue").GetInt32());
+                return;
+            }
+            await GuildRankingHttp(http,guilds,timeout.Token);
             Check.Equal(4,before.GetArrayLength());
             Check.True(before.EnumerateArray().Skip(1).All(x=>x.GetProperty("manageable").GetBoolean()));
             await Post(new {requestId=Guid.NewGuid(),revision=before[0].GetProperty("revision"),
@@ -350,9 +390,11 @@ internal static class GmWebItemTests
             var sword=after.EnumerateArray().Skip(1).Single(x=>x.GetProperty("kind").GetString()=="Weapon");
             var source=new LocalGmItemTarget(0,sword.GetProperty("slot").GetUInt16(),120,
                 Guid.Parse(sword.GetProperty("instanceId").GetString()!));
-            var options=await operators.RunWebItemsAsync(new("local",1,Guid.NewGuid(),long.Parse(sword.GetProperty("revision").GetString()!),
+            var options=await operators.RunWebValueAsync(new LocalGmItemCommand("local",1,Guid.NewGuid(),long.Parse(sword.GetProperty("revision").GetString()!),
                 LocalGmItemAction.Options,[source],Options:new(7,0,0,[])),timeout.Token);
-            Check.Equal(LocalGmStatus.Granted,options.First.Result);
+            Check.True(options.First.Result==LocalGmStatus.Granted,$"GM options {options.First.Status}: {options.First.Reason}");
+            Check.Equal(7u,LocalItemRules.FromWeapon(options.Read!.Assets!.Weapons.Single()).Attributes.ChangeAbility);
+            Check.Equal(7u,LocalAssetsModule.ItemView(LocalItemRules.FromWeapon(options.First.Assets!.Weapons.Single())).ChangeAbility);
             var view=await http.GetFromJsonAsync<JsonElement>("api/characters/1/equipment-options",timeout.Token);
             Check.True(view.GetProperty("catalogMissing").GetBoolean()&&!view.GetProperty("editable").GetBoolean());
             Check.True(view.GetProperty("refusal").GetString()!.Contains("没有符合本版词条表的装备",StringComparison.Ordinal));
@@ -381,6 +423,34 @@ internal static class GmWebItemTests
             var stored=await Confirm(operators,GmWebService.ParseInventoryEdit("local",1,JsonSerializer.SerializeToElement(skin)),
                 timeout.Token,LocalGmStatus.Replay);
             Check.Equal(120u,LocalWeaponSkinRules.Appearance(stored.Items.Single(i=>i.Template.TemplateId==LocalWeaponSkinRules.AccountSkin)));
+            var direct=new {action="add",autoBag=true,revision=stored.Revision,accountRevision=stored.AccountRevision,
+                requestId=Guid.NewGuid(),itemId=3037,count=300,destination=0};
+            await Post(direct);
+            var cube=(await Read()).EnumerateArray().Single(x=>x.GetProperty("itemId").GetInt32()==3037);
+            Check.Equal(367,cube.GetProperty("slot").GetInt32());
+            var topup=direct with {count=1500,requestId=Guid.NewGuid(),
+                revision=long.Parse(cube.GetProperty("revision").GetString()!),
+                accountRevision=long.Parse(cube.GetProperty("accountRevision").GetString()!)};
+            await Post(topup);
+            Check.True((await Post(topup)).GetProperty("replay").GetBoolean());
+            var filled=(await Read()).EnumerateArray().Single(x=>x.GetProperty("itemId").GetInt32()==3037);
+            Check.Equal(1800,filled.GetProperty("count").GetInt32());
+            Check.Equal(cube.GetProperty("instanceId").GetString()!,filled.GetProperty("instanceId").GetString()!);
+            var overflow=topup with {count=201,requestId=Guid.NewGuid(),
+                revision=long.Parse(filled.GetProperty("revision").GetString()!),
+                accountRevision=long.Parse(filled.GetProperty("accountRevision").GetString()!)};
+            using(var rejected=await http.PostAsJsonAsync("api/characters/1/manage-items",overflow,timeout.Token))
+            {
+                Check.Equal(HttpStatusCode.Conflict,rejected.StatusCode);
+                var issue=await rejected.Content.ReadFromJsonAsync<JsonElement>(timeout.Token);
+                Check.Equal("cargo_full",issue.GetProperty("reason").GetString()!);
+            }
+            var intact=(await Read()).EnumerateArray().Single(x=>x.GetProperty("itemId").GetInt32()==3037);
+            Check.Equal(1800,intact.GetProperty("count").GetInt32());
+            await Post(new {action="add",itemId=120,count=1,requestId=Guid.NewGuid(),overflow.revision,overflow.accountRevision,
+                equipment=new {upgradeLevel=12,forgingLevel=8,amplifyType=0}});
+            Check.True((await Read()).EnumerateArray().Any(x=>x.GetProperty("itemId").GetInt32()==120
+                &&x.GetProperty("upgradeLevel").GetInt32()==12&&x.GetProperty("forgingLevel").GetInt32()==8));
             const string pathQuests="api/characters/1/quests";
             foreach(string action in new[]{"accept","ready","complete","uncomplete"})
             {
@@ -536,8 +606,30 @@ internal static class GmWebItemTests
         Check.Equal(0L,(long)Sql("SELECT job FROM s9a1_local_entry_characters WHERE id=1")!);
         const string target="gmmirror";
         string password=Guid.NewGuid().ToString("N");
+        Sql("""
+            INSERT INTO native_adventure_account(account_id,name,experience)
+            VALUES((SELECT native_id FROM s9a1_accounts WHERE local_key='local'),'一二三四五六七八',12345)
+            ON CONFLICT(account_id) DO UPDATE SET name=excluded.name,experience=excluded.experience;
+            INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)
+            VALUES((SELECT native_id FROM s9a1_accounts WHERE local_key='local'),'s9a1_account_friends','{"LastActor":1}',datetime('now'));
+            """);
         var clone=await Post("clone",new {account,target,password});
         Check.Equal(2,clone.GetProperty("count").GetInt32());
+        Check.Equal("一二三四五六七八",(string)Sql("SELECT name FROM native_adventure_account WHERE account_id=(SELECT native_id FROM s9a1_accounts WHERE local_key='local')")!);
+        Check.Equal("1_一二三四五六七",(string)Sql("SELECT name FROM native_adventure_account WHERE account_id=(SELECT native_id FROM s9a1_accounts WHERE local_key='gmmirror')")!);
+        Check.Equal(12345L,(long)Sql("SELECT experience FROM native_adventure_account WHERE account_id=(SELECT native_id FROM s9a1_accounts WHERE local_key='gmmirror')")!);
+        Check.Equal(0L,(long)Sql("SELECT count(*) FROM native_account_doc WHERE domain='s9a1_account_friends' AND account_id=(SELECT native_id FROM s9a1_accounts WHERE local_key='gmmirror')")!);
+        var shared=new[]{"common","adventure"};
+        string sharedData=(await Post("export",new {account,groups=shared})).GetProperty("data").GetString()!;
+        Sql("""
+            INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)
+            VALUES((SELECT native_id FROM s9a1_accounts WHERE local_key='gmmirror'),'s9a1_account_friends','{"LastActor":3}',datetime('now'));
+            UPDATE native_account_doc SET payload='{}' WHERE domain='s9a1_account_friends' AND account_id=(SELECT native_id FROM s9a1_accounts WHERE local_key='local');
+            """);
+        await Post("import",new {account=target,mode="new",groups=shared,data=sharedData});
+        Check.Equal(3L,(long)Sql("SELECT json_extract(payload,'$.LastActor') FROM native_account_doc WHERE domain='s9a1_account_friends' AND account_id=(SELECT native_id FROM s9a1_accounts WHERE local_key='gmmirror')")!);
+        await Post("import",new {account,mode="new",groups=shared,data=sharedData});
+        Check.Equal(1L,(long)Sql("SELECT json_extract(payload,'$.LastActor') FROM native_account_doc WHERE domain='s9a1_account_friends' AND account_id=(SELECT native_id FROM s9a1_accounts WHERE local_key='local')")!);
         Check.Equal(2L,(long)Sql("SELECT count(*) FROM s9a1_local_entry_characters WHERE account='gmmirror'")!);
         Check.Equal(8L,(long)Sql("SELECT count(DISTINCT instance_id) FROM s9a1_local_item_assets")!);
         Check.Equal(8L,(long)Sql("""

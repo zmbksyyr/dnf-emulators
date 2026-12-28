@@ -68,6 +68,8 @@ public sealed class LocalQuestTicketModule(ILocalQuestCatalog quests)
                     bodies.Add((0,2,LocalActorProjection.Mode0(context,actor),false));
                     bodies.Add((0,2,LocalActorProjection.Mode1(context,actor,true),false));
                     bodies.Add((0,19,LocalSkillsModule.SkillsBody(character),false));
+                    foreach(var combo in LocalSkillsModule.ComboProjection(character,context.Skills))
+                        bodies.Add((0,combo.Opcode,combo.Body,false));
                     // Publish the committed clear set before rebuilding current
                     // active/available views. Nothing here grants rewards again.
                     foreach(var projection in LocalQuestsModule.ProjectionPackets(character,assets,quests).OrderBy(p=>p.Opcode==356?0:1))

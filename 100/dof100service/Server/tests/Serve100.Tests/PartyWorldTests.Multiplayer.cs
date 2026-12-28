@@ -22,6 +22,8 @@ internal static partial class PartyWorldTests
         yield return("Blacklist packets keep the native add, remove, note and dated list bodies",BlacklistVectors);
         yield return("Blacklisted speaker reaches neither whisper, town chat nor party invitation",BlacklistDelivery);
         yield return("C17 private conversations use N65 peer names and channel chat stays in scope",ConversationDelivery);
+        yield return("C17 right-click chat matches the live actor and name for a client region outside the directory",RightClickWhisper);
+        yield return("C17 replies without an actor keep both 1vs1 windows and expire when the speaker leaves",ConversationReply);
         yield return("Remote login limiter stops repeated failures and mass registration, then recovers",LoginLimits);
     }
 
@@ -335,6 +337,96 @@ internal static partial class PartyWorldTests
         Check.True(await world.PartyOfAsync(s1,default) is null&&await world.PartyOfAsync(s2,default) is null);
     }
 
+    private static async Task RightClickWhisper()
+    {
+        await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
+        var handler=new LocalPartyWorldModule(world);
+        var a=await Join(world,1,19);var b=await Join(world,12,19,39,0);var c=await Join(world,3,19);
+        await using var owner=a.Session;await using var peer=b.Session;await using var observer=c.Session;
+        void Clear(){a.Clear();b.Clear();c.Clear();}
+        byte[] Request(ushort actor=12,byte region=7,byte mode=38)=>new PacketWriter().U8(mode).U16(actor).U32(0)
+            .Block("hi"u8).Block("P12"u8).U8(region).Bytes();
+        foreach(byte mode in new byte[]{38,42,1,43,68,70})
+        {
+            Clear();
+            await Dispatch(handler,a,17,[..Request(mode:mode),0,0,0,0]);
+            Check.True(a.Frames().Single(f=>f.Class==1) is {Opcode:17,Body:[1]});
+            bool window=mode is 38 or 42;
+            Check.Bytes(window?Hex("2600 02000000 5031 01 02000000 6869 00000000 02000000 5031"):
+                Hex("0100 02000000 5031 00 02000000 6869 00000000"),b.Frames().Single().Body);
+            Check.Bytes(window?Hex("2600 02000000 5031 07 02000000 6869 00000000 03000000 503132"):
+                Hex("0700 03000000 503132 07 02000000 6869 00000000"),a.Frames().Single(f=>f.Opcode==65).Body);
+            Check.Equal(0,c.Out.Count);
+        }
+        Clear();
+        await Dispatch(handler,b,17,new PacketWriter().U8(38).U16(1).U32(0).Block("ok"u8).Block("P1"u8).U8(10).Bytes());
+        Check.True(a.Frames().Single() is {Opcode:65,Body:[38,0,..]});
+        Check.True(b.Frames().Single(f=>f.Opcode==65).Body is [38,0,3,0,0,0,80,49,50,10,..]);
+        foreach(byte[] invalid in new[]{Request(3),Request(0,mode:1),Request(ushort.MaxValue),Request(region:250)})
+        {
+            Clear();
+            await Dispatch(handler,a,17,invalid);
+            Check.True(a.Frames().Single(f=>f.Opcode==65).Body is [var mode,0x15,..]&&mode==invalid[0]);
+            Check.Equal(0,b.Out.Count+c.Out.Count);
+        }
+        Clear();
+        world.BlockedBy=(_,_)=>Task.FromResult<IReadOnlyList<ushort>>([12]);
+        await Dispatch(handler,a,17,Request());
+        Check.True(a.Frames().Single(f=>f.Opcode==65).Body is [38,0x4D,..]);
+        Check.Equal(0,b.Out.Count+c.Out.Count);
+        world.BlockedBy=null;
+        await world.ClearCharacterAsync(peer,default);
+        Clear();
+        await Dispatch(handler,a,17,Request());
+        Check.True(a.Frames().Single(f=>f.Opcode==65).Body is [38,0x15,..]);
+        Check.Equal(0,b.Out.Count+c.Out.Count);
+    }
+
+    private static async Task ConversationReply()
+    {
+        await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
+        var handler=new LocalPartyWorldModule(world);
+        var a=await Join(world,12,19,38,1);var b=await Join(world,1,19,39,0);var c=await Join(world,3,19);
+        await using var sender=a.Session;await using var receiver=b.Session;await using var observer=c.Session;
+        void Clear(){a.Clear();b.Clear();c.Clear();}
+        byte[] Reply(byte region,byte mode=38)=>new PacketWriter().U8(mode).U16(0).U32(0)
+            .Block("ok"u8).Block("P12"u8).U8(region).Bytes();
+        Clear();
+        await Dispatch(handler,b,17,Reply(10));
+        Check.True(b.Frames().Single(f=>f.Opcode==65).Body is [38,0x15,..]);
+        Check.Equal(0,a.Out.Count+c.Out.Count);
+        Clear();
+        await Dispatch(handler,a,17,new PacketWriter().U8(38).U16(1).U32(0).Block("hi"u8).Block("P1"u8).U8(7).Bytes());
+        Check.Bytes(Hex("2600 03000000 503132 01 02000000 6869 00000000 03000000 503132"),b.Frames().Single().Body);
+        Check.Equal(0,c.Out.Count);
+        foreach(byte region in new byte[]{1,10})
+        {
+            Clear();
+            await Dispatch(handler,b,17,Reply(region,region==1?(byte)42:(byte)38));
+            Check.Bytes(Hex("2600 02000000 5031 07 02000000 6F6B 00000000 02000000 5031"),a.Frames().Single().Body);
+            Check.Bytes(new PacketWriter().U8(38).U8(0).Block("P1"u8).U8(region).Block("ok"u8).U32(0).Block("P12"u8).Bytes(),
+                b.Frames().Single(f=>f.Opcode==65).Body);
+            Check.Equal(0,c.Out.Count);
+        }
+        Clear();
+        await Dispatch(handler,c,17,Reply(10));
+        Check.True(c.Frames().Single(f=>f.Opcode==65).Body is [38,0x15,..]);
+        Check.Equal(0,a.Out.Count+b.Out.Count);
+        Clear();
+        world.BlockedBy=(_,_)=>Task.FromResult<IReadOnlyList<ushort>>([12]);
+        await Dispatch(handler,b,17,Reply(10));
+        Check.True(b.Frames().Single(f=>f.Opcode==65).Body is [38,0x4D,..]);
+        Check.Equal(0,a.Out.Count+c.Out.Count);
+        world.BlockedBy=null;
+        await world.ClearCharacterAsync(sender,default);
+        var replacement=await Join(world,12,19,38,1);
+        await using var next=replacement.Session;
+        Clear();replacement.Clear();
+        await Dispatch(handler,b,17,Reply(10));
+        Check.True(b.Frames().Single(f=>f.Opcode==65).Body is [38,0x15,..]);
+        Check.Equal(0,replacement.Out.Count+c.Out.Count);
+    }
+
     private static async Task ConversationDelivery()
     {
         await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
@@ -350,9 +442,9 @@ internal static partial class PartyWorldTests
             await Dispatch(handler,a,17,Request(mode));
             Check.True(a.Frames().Single(f=>f.Class==1) is {Opcode:17,Body:[1]});
             bool window=mode is 38 or 42;
-            Check.Bytes(window?Hex("2600 02000000 5031 00 02000000 6869 00000000 02000000 5031"):
+            Check.Bytes(window?Hex("2600 02000000 5031 01 02000000 6869 00000000 02000000 5031"):
                 Hex("0100 02000000 5031 00 02000000 6869 00000000"),c.Frames().Single(f=>f.Opcode==65).Body);
-            Check.Bytes(window?Hex("2600 02000000 5031 00 02000000 6869 00000000 02000000 5033"):
+            Check.Bytes(window?Hex("2600 02000000 5031 01 02000000 6869 00000000 02000000 5033"):
                 Hex("0700 02000000 5033 00 02000000 6869 00000000"),a.Frames().Single(f=>f.Opcode==65).Body);
             Check.Equal(0,b.Out.Count);
         }

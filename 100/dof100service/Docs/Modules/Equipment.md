@@ -15,6 +15,9 @@
 | [魔法封印解除](Equipment-01.md#魔法封印解除) | [01](Equipment-01.md) |
 | [NPC装备修理](Equipment-01.md#npc装备修理) | [01](Equipment-01.md) |
 | [标准装备打造](Equipment-01.md#标准装备打造) | [01](Equipment-01.md) |
+| [怪物卡片合成与升级](MonsterCards.md) | [卡片](MonsterCards.md) |
+| [称号簿的展示动画](TitleAnimation.md) | [称号](TitleAnimation.md) |
+| [诺顿铭刻、杜罗西升级、继承、转换书、裂魂气息、普雷制作与黑暗权能](EquipmentTransfer.md) | [装备转移](EquipmentTransfer.md) |
 | [后续改造规则](Equipment-01.md#后续改造规则) | [01](Equipment-01.md) |
 | [字节与验证](Equipment-01.md#字节与验证) | [01](Equipment-01.md) |
 | [装备品级调整箱](Equipment-01.md#装备品级调整箱) | [01](Equipment-01.md) |

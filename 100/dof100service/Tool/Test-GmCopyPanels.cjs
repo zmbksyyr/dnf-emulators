@@ -53,7 +53,7 @@ async function run() {
                 for(let node=document.querySelector("[data-panel="+name+"]");node;node=node.parentElement)node.hidden=false;
             }
         });
-        for(const file of ["paged-list","drop-preview","item-icons","mail-manager","inventory"])
+        for(const file of ["gm-target","paged-list","drop-preview","item-icons","mail-manager","inventory"])
             await page.addScriptTag({path:path.join(root,"js",file+".js")});
         await page.evaluate(()=>{
             const view=document.querySelector("#gm-drop-preview");

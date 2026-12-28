@@ -13,11 +13,60 @@ internal static class LocalInventoryActionTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Inventory action request lengths choices padding and equipment dispatch",Packets);
+        yield return("Inventory action story books survive last character deletion and roll back with native players",StoryArchive);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
         yield return("Inventory action actual PVF pet bead patterns bright emblem stone and 53 story volumes SQLite reconnect",Actual);
         yield return("Inventory action epic catalog native account credit debit rollback and craft",Epic);
+    }
+    private static async Task StoryArchive()
+    {
+        var seed=await LocalGmGameTests.New("story-archive");
+        var profile=seed.Account.Selected!.Gameplay;
+        var history=profile with {StoryVolumes=[2905,2906],Quests=profile.Quests with
+            {Cleared=profile.Quests.Cleared.Add(2906,1).Add(3158,1)}};
+        static void Sql(string file,string query,string payload="")
+        {
+            using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=file,Mode=SqliteOpenMode.ReadWrite,Pooling=false}.ToString());
+            db.Open();
+            using var statement=db.CreateCommand();
+            statement.CommandText=query;
+            if(payload.Length>0)statement.Parameters.AddWithValue("$payload",payload);
+            statement.ExecuteNonQuery();
+        }
+        Sql(seed.Path,"UPDATE local_entry_characters SET gameplay_json=$payload",System.Text.Json.JsonSerializer.Serialize(history));
+        string path=Path.Combine(Program.Work,"story-archive-"+Guid.NewGuid().ToString("N"),"players.sqlite3");
+        await SqliteStateStore.CreatePlayersAsync(path,seed.Path,null,default);
+        Sql(path,"""
+            INSERT INTO native_story_book(account_id,quest_id,item_id,opened_utc)
+                SELECT native_id,3104,10149044,1 FROM s9a1_accounts;
+            INSERT INTO native_account_quest(account_id,quest_id,character_id,completed_utc)
+                SELECT native_id,3105,1,1 FROM s9a1_accounts;
+            """);
+        var store=SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!);
+        await store.InitializeLocalEntryAsync(default);
+        LocalAccountSnapshot account;
+        using(var login=await store.PrepareLoginAsync(Guid.NewGuid(),default)){login.Commit();account=login.Proposed;}
+        using(var list=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.CharacterList},false,default))
+        {list.Commit();account=list.Proposed;}
+        var doomed=account.Characters.Single();
+        Check.True(!account.AccountStoryBooks[3104]&&account.AccountStoryBooks[3105]);
+        using(var pending=await store.PrepareDeleteAsync(account,doomed.Id,default))
+            Check.True(pending.Proposed.Characters.IsEmpty&&pending.Proposed.AccountStoryBooks[2906]);
+        var rolledBack=await store.ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,default);
+        Check.True(rolledBack.Characters.Length==1&&!rolledBack.AccountStoryBooks.ContainsKey(2906));
+        using(var deletion=await store.PrepareDeleteAsync(rolledBack,doomed.Id,default))deletion.Commit();
+        await store.ReleaseOwnerAsync(account.OwnerGuid,default);
+        var cold=SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!);
+        await cold.InitializeLocalEntryAsync(default);
+        using(var login=await cold.PrepareLoginAsync(Guid.NewGuid(),default)){login.Commit();account=login.Proposed;}
+        Check.True(account.Characters.IsEmpty&&account.AccountStoryBooks.Count==4);
+        Check.True(!account.AccountStoryBooks[2905]&&account.AccountStoryBooks[2906]);
+        var reader=doomed with {Gameplay=profile};
+        Check.True(LocalStoryBooks.Find(account,reader,2905) is {Completed:false});
+        Check.True(LocalStoryBooks.Find(account,reader,2906) is {Completed:true});
+        Check.True(LocalStoryBooks.Find(account,reader,3158) is null);
     }
     private static Task Packets()
     {
@@ -40,6 +89,15 @@ internal static class LocalInventoryActionTests
         Check.Throws<ProtocolException>(()=>Read(272,[0,65,0,7,0,0,1,0,0,0]));
         byte[] Use(uint template)=>new PacketWriter().U16(65).U8(0).U32(100).U32(template).U32(0).Bytes();
         Check.True(Read(44,Use(10149044)) is {Action:LocalInventoryAction.StoryBook});
+        byte[] Book(uint chapter=2905,uint action=139,uint tail=0,byte list=0,uint reserved=0)
+            =>new PacketWriter().U16(65).U8(list).U32(reserved).U32(action).U32(chapter).U32(tail).Bytes();
+        Check.True(Read(507,Book()) is {Action:LocalInventoryAction.StoryBook,Source:65,Target:2905,Template:0});
+        Check.True(Read(507,Book(action:137)) is null);
+        foreach(var wrong in new[]{Book(0),Book(30000),Book(65536+2905),Book(tail:1),Book(list:1),Book(reserved:1),Book()[..18]})
+            Check.Throws<ProtocolException>(()=>Read(507,wrong));
+        Check.Bytes([1,65,0,0,139,0,0,0],LocalQuestTicketPackets.Accepted(LocalQuestTicketPackets.Read(Book())));
+        foreach(uint id in new uint[]{10303196,10303197,10303198,490008331,490008332,490008333,490023497})
+            Check.True(Read(44,Use(id)) is {Action:LocalInventoryAction.Open,Source:65});
         Check.True(Read(44,Use(10306646)) is {Action:LocalInventoryAction.DaybreakExtra});
         Check.True(Read(44,Use(490706394)) is {Action:LocalInventoryAction.Open});
         Check.True(Read(44,Use(2682951)) is {Action:LocalInventoryAction.Open});
@@ -132,6 +190,9 @@ internal static class LocalInventoryActionTests
         var catalog=new LocalInventoryActionCatalog(provider,sockets,q);
         var volumes=Enumerable.Range(10149044,45).Concat(Enumerable.Range(10160467,3)).Concat(Enumerable.Range(10162995,4)).Append(10317368);
         Check.True(ids.Order().SequenceEqual(volumes.Select(i=>catalog.StoryQuest((uint)i)).Order()));
+        foreach(int id in volumes)Check.Equal((uint)id,LocalStoryBooks.BookFor(catalog.StoryQuest((uint)id)));
+        foreach(uint id in new uint[]{10303196,10303197,10303198,490008331,490008332,490008333,490023497})
+            Check.Equal((ushort)0,catalog.StoryQuest(id));
         Check.Equal(490706338u,catalog.BrightUpgrade(2500031));Check.Equal(0u,catalog.BrightUpgrade(490706338));
         Check.Equal(490703546u,catalog.PetBead(490705785)!.CardTemplateId);
         Check.Equal(200u,catalog.PetBead(10315583)!.Materials[10315557]);
@@ -149,7 +210,7 @@ internal static class LocalInventoryActionTests
         LocalAssetGrant Give(uint id,uint count=1)=>LocalGiftBoxRules.Grant(id is ring or epic or device or title?ordinary.GetGm(id)!:catalog.Item(id),count,now,123456);
         var grant=LocalGiftSpecialRewards.Pet(special.Get(petId)!,now,"Bobi");
         var profile=LocalSpecialAssetsRules.PlanGrant(f.Account.Selected!.Gameplay,[grant]);
-        var assets=LocalAssetsRules.PlanGrant(f.Account,f.Assets,Give(490705785,2),Give(10315583),Give(10149044),
+        var assets=LocalAssetsRules.PlanGrant(f.Account,f.Assets,Give(490705785,2),Give(10315583),Give(10149044),Give(490023497),
             Give(490021213,2),Give(490021205,3),Give(490706394,2),Give(ring),Give(device),Give(2500031,3),
             Give(2500034),Give(490022661,2),Give(epic),Give(title),Give(10306646));
         void Save(IPreparedLocalAssetsWrite write)
@@ -167,6 +228,11 @@ internal static class LocalInventoryActionTests
             Check.Throws<InvalidDataException>(()=>LocalInventoryActionRules.Validate(f.Account,f.Assets,plan with {Assets=f.Assets}));
             Save(await f.Store.PrepareInventoryActionAsync(f.Account,f.Assets,plan,default));
         }
+        var openBook=new LocalInventoryActionCommand(LocalInventoryAction.Open,40,Slot(490023497),Template:490023497);
+        Check.True(ReferenceEquals(f.Assets,Plan(openBook).Assets));
+        var bookEffect=await new LocalInventoryActionExecutor(f.Store,catalog,new FoundationExecutor()).ExecuteAsync(openBook,f.Context(),default);
+        Check.True(bookEffect is {Prepared:null,Outcome:LocalInventoryActionResult {Status:"Opened"}});
+        Check.Throws<InvalidDataException>(()=>Plan(openBook with {Action=LocalInventoryAction.StoryBook,Target=3104,Template=0}));
         var extra=new LocalInventoryActionCommand(LocalInventoryAction.DaybreakExtra,42,Slot(10306646),Template:10306646);
         await Apply(extra);
         Check.Throws<InvalidDataException>(()=>Plan(extra));
@@ -233,8 +299,14 @@ internal static class LocalInventoryActionTests
         var story=q.Get(3104)!;
         Check.True(LocalQuestsRules.AcceptanceIssue(f.Account.Selected!,story,q) is not null);
         var read=new LocalInventoryActionCommand(LocalInventoryAction.StoryBook,7,Slot(10149044),Template:10149044);
+        var request=new PacketWriter().U16(read.Source).U8(0).U32(0).U32(139).U32(3104).U32(0).Bytes();
+        var via507=LocalInventoryActionModule.Parse(507,7,request)!;
+        Check.True(Plan(read).Character.Gameplay.StoryVolumes.Contains(3104));
+        Check.Throws<InvalidDataException>(()=>Plan(via507 with {Target=2905}));
+        Check.Throws<InvalidDataException>(()=>Plan(via507 with {Source=Slot(title)}));
+        Check.Throws<InvalidDataException>(()=>Plan(via507 with {Target=0}));
         var executor=new LocalInventoryActionExecutor(f.Store,catalog,new FoundationExecutor());
-        var effect=await executor.ExecuteAsync(read,f.Context(),default);
+        var effect=await executor.ExecuteAsync(via507,f.Context(),default);
         using(var pending=effect.Prepared)
         {
             Check.True(pending is not null&&pending.Commit() is null);
@@ -243,7 +315,7 @@ internal static class LocalInventoryActionTests
             var current=f.Context();
             var replay=new CommandContext(f.Account.OwnerGuid,current.Snapshot with
                 {Modules=current.Snapshot.Modules!.SetItem(typeof(LocalInventoryActionReplay),result.Replay!)});
-            var repeated=await executor.ExecuteAsync(read,replay,default);
+            var repeated=await executor.ExecuteAsync(via507,replay,default);
             Check.True(repeated is {Prepared:null,Outcome:LocalInventoryActionResult {Status:"Replay"}});
         }
         var physical=Item(title);
@@ -256,15 +328,38 @@ internal static class LocalInventoryActionTests
         await f.Reconnect(Guid.NewGuid());
         var stored=f.Account.Selected!.Gameplay.StoredTitles[4*256+10];
         Check.True(LocalItemRules.Same(physical,stored with {Slot=physical.Slot}));
+        var display=new LocalTitleQuestExecutor(f.Store,new FoundationExecutor());
+        var owner=f.Account.Selected!;
+        var show=await display.ExecuteAsync(new LocalCloneTitleCommand(owner.Id,owner.Revision,title,
+            System.Collections.Immutable.ImmutableDictionary<int,uint>.Empty),f.Context(),default);
+        using(var chosen=show.Prepared)
+        {
+            Check.True(chosen!=null&&chosen.Commit()==null);
+            var outcome=(LocalTitleQuestOutcome)chosen!.Success.Outcome!;
+            f.Account=outcome.Account;f.Assets=outcome.StateChanges.OfType<LocalAssetsSnapshot>().Single();
+        }
+        Check.True(f.Account.Selected!.Gameplay.CloneTitle?.Instance==physical.InstanceId);
+        Check.Equal(title,LocalEntryModule.View(f.Account.Selected!).CloneTitle);
         var projected=LocalTitleQuestPackets.Physical(10,LocalAssetsModule.ItemView(stored),null);
         Check.Equal(34,projected.Length);Check.Equal(title,BinaryPrimitives.ReadUInt32LittleEndian(projected.AsSpan(2)));
         var withdraw=deposit with {Action=LocalInventoryAction.WithdrawTitle,Source=ushort.MaxValue};
         await Apply(withdraw);Check.Throws<InvalidDataException>(()=>Plan(withdraw));
+        Check.True(f.Account.Selected!.Gameplay.CloneTitle==null);
+        Check.Equal(0u,LocalEntryModule.View(f.Account.Selected!).CloneTitle);
         Check.True(LocalItemRules.Same(physical,Item(title) with {Slot=physical.Slot}));
         Check.True(LocalQuestsRules.AcceptanceIssue(f.Account.Selected!,story,q) is null);
         Check.True(!f.Account.Selected!.Gameplay.Quests.Cleared.ContainsKey(3104));
-        var accepted=LocalQuestsRules.Accept(f.Account.Selected!,f.Assets,story,q);
-        Check.Equal(0u,LocalQuestsRules.Remaining(accepted,f.Assets,story,q));
+        Check.True(!f.Account.Selected!.Gameplay.Quests.Active.ContainsKey(3104));
+        Check.True(!LocalItemRules.All(f.Assets).Any(i=>i.Template.TemplateId==10149044));
+        await f.Apply(new LocalQuestAcceptCommand(3104),LocalGameplayStatus.Accepted);
+        Check.Equal(0u,LocalQuestsRules.Remaining(f.Account.Selected!,f.Assets,story,q));
+        await f.Apply(new LocalQuestCompleteCommand(3104),LocalGameplayStatus.Completed);
+        await f.Reconnect(Guid.NewGuid());
+        Check.True(LocalStoryBooks.Read(f.Account,f.Account.Selected!,q.StoryBookIds) is [{Quest:3104,Completed:true}]);
+        await f.Reject(new LocalQuestAcceptCommand(3104));
+        string committed=f.Facts();
+        await f.Apply(new LocalQuestCompleteCommand(3104),LocalGameplayStatus.Completed);
+        Check.Equal(committed,f.Facts());
         Check.True(LocalItemRules.Same(gear with {Location=12,Slot=0},Item(epic)));
         var saved=Item(ring);Check.Equal(target.InstanceId,saved.InstanceId);
         Check.Equal(490706338u,BinaryPrimitives.ReadUInt32LittleEndian(saved.Raw119.AsSpan(61,4)));

@@ -62,6 +62,17 @@ internal static partial class LocalDungeonSettlementTests
         }
         Check.True(f.Run.DungeonCleared,"last passive hunt target did not establish the withheld clear");
         Check.True(f.Run.ClearedRooms.Contains((room.X,room.Y)));
+        ushort target=LocalDungeonSettlementRules.ScriptedSettlementActor(f.Run)??throw new Exception("missing defeated boss");
+        var confirmation=Confirmation(target,f.Account.Selected!.Id);
+        var last=f.Assets.Receipts.Values.Where(r=>r.Key.StartsWith(LocalDungeonCombatRules.PassiveKey(f.Run,room,18568)+":",StringComparison.Ordinal))
+            .MaxBy(r=>r.Revision)!;
+        var missing=f.Assets with {Receipts=f.Assets.Receipts.Remove(last.Key)};
+        Check.Throws<InvalidDataException>(()=>LocalDungeonSettlementRules.Proof(f.Account,missing,f.Run,target,confirmation.CompleteBody));
+        Check.Equal(LocalDungeonSettlementStatus.Entered,(await Execute(f,confirmation)).Result);
+        Check.Equal(LocalDungeonSettlementStatus.Completed,(await Execute(f,Play())).Result);
+        long revision=f.Assets.Revision;
+        Check.Equal(LocalDungeonSettlementStatus.ResultReplay,(await Execute(f,Play())).Result);
+        Check.Equal(revision,f.Assets.Revision);
     }
     // 3347 把治疗剂交给诺诺拉：3425 是它的首个子任务。61/maze5 的 76331 只连接 3425
     // （不连接父任务 3347），3425 要打掉的 109001851 是宽被动物件。修复前该 C39 因
@@ -148,6 +159,19 @@ internal static partial class LocalDungeonSettlementTests
             Check.True(quest!.UnsupportedReason is null,$"daily collection {id}: {quest.UnsupportedReason}");
             Check.True(quest.Kind==LocalQuestKind.Seeking&&LocalDailyQuestRules.Supported(quest));
         }
+        var daily=catalog.Get(4111)!;
+        var material=daily.Materials.Single();
+        var template=new LocalItemTemplate(material.Template,LocalItemKind.Stackable,104,135,ushort.MaxValue,999,0,1,ushort.MaxValue,new('A',64));
+        LocalItemAsset Stack(ushort slot,uint count,bool locked=false,byte location=0)
+            =>new(Guid.NewGuid(),template,count,location,slot,new(0,0,Locked:locked),[],[]);
+        var bag=new LocalAssetsSnapshot(Guid.NewGuid(),1,1,1,[])
+            {Items=[Stack(104,3),Stack(105,2),Stack(106,6,true),Stack(0,50,location:2)]};
+        Check.Equal((material.Template,5UL,6UL),LocalQuestsRules.DailyShortages(bag,daily).Single());
+        Check.Throws<InvalidDataException>(()=>LocalQuestsRules.Materials(bag,daily));
+        Check.True(!LocalQuestsRules.DailyShortages(bag,daily with {Grade="epic"}).Any());
+        bag=bag with {Items=bag.Items.Add(Stack(107,5))};
+        Check.True(!LocalQuestsRules.DailyShortages(bag,daily).Any());
+        Check.Equal(3,LocalQuestsRules.Materials(bag,daily).Length);
         return Task.CompletedTask;
     }
 }

@@ -16,7 +16,7 @@ internal static class PeriodConnectionTests
         yield return("PeriodConnection compact legacy receipts individually and preserve opaque fields",CompactHistory);
         yield return("PeriodConnection selected time and compressed histories survive switch and checkpoint",Online);
         yield return("PeriodConnection EV387 680 wire vectors and 1761 state projection",Wire);
-        yield return("PeriodConnection EV387 sign and first cumulative claim commit rewards and replay safely",Flow);
+        yield return("PeriodConnection EV387 five signs, four cumulative tiers, stale clicks and replay",Flow);
     }
 
     private static readonly string Hash=new('B',64);
@@ -29,7 +29,7 @@ internal static class PeriodConnectionTests
         {PvfGiftItem=true,ResourceExpiration=int.MaxValue};
     private sealed class Templates:ILocalItemTemplates
     {
-        public LocalItemTemplate? Get(uint template)=>template==SignReward.TemplateId?SignReward:template==ClaimReward.TemplateId?ClaimReward:null;
+        public LocalItemTemplate? Get(uint template)=>template==SignReward.TemplateId?SignReward:template is >=490023631 and <=490023634?ClaimReward with {TemplateId=template}:null;
     }
 
     private static Task Wire()
@@ -162,6 +162,7 @@ internal static class PeriodConnectionTests
         using(var login=await store.PrepareLoginAsync(Guid.NewGuid(),default)){login.Commit();account=login.Proposed;}
         await Select(true);
         Check.Equal(5401L,(await store.ReadPeriodConnectionAsync(account,default)).OnlineSeconds);
+        Check.Equal(1u,(await store.ReadPeriodConnectionAsync(account,default)).ReachedMask);
         var restored=await store.ReadAssetsAsync(account,default);
         Check.Equal(history.Count,restored.Receipts.Count);
         foreach(var pair in history)Check.True(LocalItemRules.SameReceipt(pair.Value,restored.Receipts[pair.Key]));
@@ -202,7 +203,8 @@ internal static class PeriodConnectionTests
         var source=await LocalGmGameTests.New("period-connection");
         string path=Path.Combine(Program.Work,"period-connection-"+Guid.NewGuid().ToString("N"),"players.sqlite3");
         await SqliteStateStore.CreatePlayersAsync(path,source.Path,null,default);
-        var store=SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!);
+        var time=new ActivityFixture.Clock();
+        var store=SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!,clock:time);
         await store.InitializeLocalEntryAsync(default);
         var executor=new LocalPeriodConnectionExecutor(store,store,new Templates(),new FoundationExecutor());
         await using var session=new GameSession(4,new Bootstrap(executor));
@@ -335,5 +337,38 @@ internal static class PeriodConnectionTests
         Check.Bytes(Convert.FromHexString("3E0000000200000000020000000200000000000000000000"),frames[1].Body);
         var afterReset=await store.ReadAssetsAsync(session.Snapshot.Get<LocalAccountSnapshot>()!,default);
         Check.Equal(4,afterReset.Receipts.Values.Count(x=>x.Key.StartsWith("event:387:",StringComparison.Ordinal)));
+        static string Click(uint index,uint value)=>Convert.ToHexString(new PacketWriter().U32(387).U32(2).U32(index).U32(value).Bytes());
+        await Dispatch(Click(102,102),"LocalPeriodConnectionRejected");
+        await Dispatch(Click(103,102),"LocalPeriodConnectionUnsupported");
+        await Dispatch(Click(105,105),"LocalPeriodConnectionUnsupported");
+        // GM 重置文档后重新建立当前会话的计时锚点，之后连续在线跨四个周四。
+        var owner=session.Snapshot.Get<LocalAccountSnapshot>()!;
+        string anchor=JsonSerializer.Serialize(new {Owner=owner.OwnerGuid.ToString("N"),owner.Epoch,From=time.GetTimestamp()});
+        Exec(path,"UPDATE native_account_doc SET payload=json_set(payload,'$.S9Online',json(@json)) WHERE domain='period_connection'",anchor);
+        time.Now=time.Now.AddSeconds(5400);
+        await Dispatch(Click(2,0),"LocalPeriodConnectionRejected");
+        for(uint next=2;next<=5;next++)
+        {
+            time.Now=new DateTimeOffset(2026,12,24,7,29,59,TimeSpan.FromHours(8)).AddDays(7*(next-2));
+            await Dispatch(Click(next,0),"LocalPeriodConnectionRejected");
+            time.Now=time.Now.AddSeconds(1);
+            await Dispatch(Click(next-1,0),"LocalPeriodConnectionRejected");
+            await Dispatch(Click(next,0),"LocalPeriodConnection",680,1761);
+            Check.Bytes(LocalPeriodConnectionPackets.Reply(next,490023630,1),frames[0].Body);
+        }
+        await Dispatch(Click(6,0),"LocalPeriodConnectionUnsupported");
+        foreach(uint tier in new uint[]{4,2,3})
+        {
+            await Dispatch(Click(100+tier,100+tier),"LocalPeriodConnection",680,1761);
+            Check.Bytes(LocalPeriodConnectionPackets.Reply(100+tier,490023630+tier,1),frames[0].Body);
+            var version=session.Snapshot.Get<LocalAssetsSnapshot>()!.Revision;
+            await Dispatch(Click(100+tier,100+tier),"LocalPeriodConnection",680,1761);
+            Check.Equal(version,session.Snapshot.Get<LocalAssetsSnapshot>()!.Revision);
+        }
+        var saved=await store.ReadPeriodConnectionAsync(session.Snapshot.Get<LocalAccountSnapshot>()!,default);
+        Check.Equal(30u,saved.ClaimedMask);Check.Equal(5u,saved.SignedCount);
+        var end=await store.ReadAssetsAsync(session.Snapshot.Get<LocalAccountSnapshot>()!,default);
+        Check.Equal(9,end.Receipts.Keys.Count(k=>k.StartsWith($"event:387:{Generation+1}:")));
+        for(uint i=2;i<=4;i++)Check.Equal(1u,end.Items.Single(r=>r.Template.TemplateId==490023630+i).Count);
     }
 }

@@ -1,7 +1,9 @@
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Storage;
+using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
@@ -16,16 +18,17 @@ internal static partial class LocalDungeonSettlementTests
         await Run(false,false,[]);
         await Run(true,true,[]);
         await Run(false,true,[5350,5351,5352,5353,5354,5358,5356]);
-        await Run(false,false,[291100353,291100361,291100362,291100363,291100364,291100339]);
+        await Run(false,false,[291100350,291100353,291100361,291100362,291100363,291100364,291100339]);
+        await Run(false,false,[291100350,291100355,291100362,291100363,291100361,291100364,291100339],nativeOrder:true);
         await Run(true,true,[291100391,291100393,291100394,291100397]);
         await Run(true,false,[4995,4996,4997,4998,5003]);
         await Run(false,true,[5350,5351,5352,5357,5354,5355,5358,5356],1);
         await Run(true,true,[291100390,291100392,291100394,291100397],1);
 
-        async Task Run(bool prey,bool single,uint[] route,int branch=0)
+        async Task Run(bool prey,bool single,uint[] route,int branch=0,bool nativeOrder=false)
         {
             var mode=new LocalClassicRaidRun(prey,single);
-            var f=await StormFixture($"classic-{prey}-{single}-{branch}-{route.Length}");
+            var f=await StormFixture($"classic-{prey}-{single}-{branch}-{route.Length}-{nativeOrder}");
             var pool=catalog.ClassicPrize(prey,single)!;
             Check.Equal(prey?9:8,pool.Boxes.Length);
             Check.Equal(10000,pool.Boxes.Sum(b=>b.Weight));
@@ -121,15 +124,47 @@ internal static partial class LocalDungeonSettlementTests
                 return;
             }
             await Dungeon(new LocalDungeonSelectCommand(route[0]),LocalDungeonStatus.Rejected);
+            var entry=new LocalEntryExecutor(f.Store,new CommerceIntegrationTests.Characters(),guide:guide);
+            async Task Walk(LocalTownChangeCommand change,LocalEntryStatus expected=LocalEntryStatus.RaidAreaChanged)
+            {
+                var before=channel;
+                var moved=(LocalEntryOutcome)Apply(await entry.ExecuteAsync(change,Context(),default));
+                Check.Equal(expected,moved.Status);
+                if(expected==LocalEntryStatus.RaidAreaChanged)Check.Equal((ushort)change.Area,channel.Position!.Area);
+                else Check.True(ReferenceEquals(before,channel));
+            }
+            var middle=new LocalTownChangeCommand(57,4,214,465,5,57,2);
+            var exit=new LocalTownChangeCommand(57,1,1301,428,5,57,single?(byte)33:(byte)2);
+            if(!prey&&!single)await Walk(middle,LocalEntryStatus.InvalidPhase);
             raid=raid with {Timer=new(TimeProvider.System.GetTimestamp()-16*TimeProvider.System.TimestampFrequency,0,-1)};
             Check.Equal("Opened",(await Team(new(LocalRaidAction.Pulse,1,ch,raid.Key))).Status);
             await Dungeon(new LocalDungeonSelectCommand(route[^1]),LocalDungeonStatus.Rejected);
+            if(!prey&&single)await Walk(exit,LocalEntryStatus.InvalidPhase);
+            if(!prey&&!single)
+            {
+                // 实机 C36 先写目标再写来源。基地左门通往团外，拒绝后仍可走中路。
+                var left=LocalEntryPackets.ReadTownChangeRequest(Convert.FromHexString("39000000011505AC01053900000002000000000000"));
+                Check.True(left is {Town:57,Area:1,PreviousTown:57,PreviousArea:2,X:1301,Y:428});
+                await Walk(new(left.Town,left.Area,left.X,left.Y,left.Direction,left.PreviousTown,left.PreviousArea),
+                    LocalEntryStatus.InvalidPhase);
+                await Walk(middle);
+                await Walk(new(57,7,419,601,5,57,4));
+                await Dungeon(new LocalDungeonEnterCommand(291100341,true,0){ClassicArrival=channel},LocalDungeonStatus.Rejected);
+                await Walk(new(57,11,40,319,5,57,7));
+                await Walk(new(57,16,89,355,5,57,11));
+                await Dungeon(new LocalDungeonEnterCommand(291100348,true,0){ClassicArrival=channel},LocalDungeonStatus.Rejected);
+                Check.Equal(LocalDungeonPhase.Idle,f.Run.Phase);
+            }
             var mails=new HashSet<long>();
             foreach(uint id in route)
             {
                 Check.True(raid.Available(0).Contains(id),$"CH{ch} closed {id}, open {string.Join(',',raid.Available(0))}");
-                await Dungeon(new LocalDungeonSelectCommand(id),LocalDungeonStatus.SelectorOpened);
+                // 手选用例也模拟真实终战落点，防止在基地进图掩盖结算后仍留在罗什房的问题。
+                if(id is 291100364 or 291100339 or 5356)
+                    channel=channel with {Position=new(57,(ushort)LocalClassicRaidRun.FiendArea(id),256,287,5)};
                 var enter=new LocalDungeonEnterCommand(id,true,0){Difficulty=0};
+                if(id==291100350)enter=enter with {ClassicArrival=channel};
+                else await Dungeon(new LocalDungeonSelectCommand(id),LocalDungeonStatus.SelectorOpened);
                 await Dungeon(enter with {Difficulty=4},LocalDungeonStatus.Rejected);
                 if(single)await Dungeon(enter with {PartySize=2},LocalDungeonStatus.Rejected);
                 await Dungeon(enter,LocalDungeonStatus.EntryStarted);
@@ -154,6 +189,51 @@ internal static partial class LocalDungeonSettlementTests
                         var premature=Death(checked((ushort)(first+boss)),f.Account.Selected!.Id);
                         Check.True(Apply(await combat.ExecuteAsync(premature,Context(),default))
                             is LocalDungeonCombatOutcome {Result:LocalDungeonCombatStatus.Rejected});
+                        if(nativeOrder)
+                        {
+                            // 12/28 CH45，黑暗 C39 早于零血 15 秒，纯白只有实战 C39 和匹配的 C117。
+                            var bossActor=checked((ushort)(first+boss));
+                            var player=f.Account.Selected!.Id;
+                            var body=Convert.FromHexString("9201000001000000000000000000000000001D7543020000000077EE010001110101001C584302000000004900D2027701000000007B220182000000F9A5BD0100000000D202770100000000000000000000000023447E17");
+                            BinaryPrimitives.WriteUInt32LittleEndian(body,bossActor);
+                            BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),player);
+                            BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(33),player);
+                            var hit=new LocalDungeonDeathCommand(bossActor,player,[..body]);
+                            if(initial==5)
+                            {
+                                await Report(1,5,true);
+                                await Report(1,6,true);
+                            }
+                            async Task<LocalDungeonCombatOutcome> Combat(SessionCommand cmd)
+                                =>(LocalDungeonCombatOutcome)Apply(await combat.ExecuteAsync(cmd,Context(),default));
+                            Check.Equal(LocalDungeonCombatStatus.Deferred,(await Combat(hit)).Result);
+                            Check.Equal(LocalDungeonCombatStatus.Deferred,(await Combat(hit)).Result);
+                            Check.True(!f.Run.DungeonCleared&&!f.Assets.Receipts.ContainsKey(LocalRaid.ClearKey(f.Run)));
+                            Check.Equal(LocalDungeonCombatStatus.Rejected,(await Combat(new LocalFiendDrainCommand(Guid.NewGuid()))).Result);
+                            Check.Equal(LocalDungeonCombatStatus.Rejected,(await Combat(new LocalFiendDrainCommand(f.Run.RunId))).Result);
+                            await Report(0,0,false);
+                            LocalDungeonBossConfirmationCommand? confirm=null;
+                            if(initial==5)await Report(2,0,true);
+                            else
+                            {
+                                var receipt=Convert.FromHexString("0100920100000000120000000082000000F9A5BD0100000000D20277010000000000000000000000");
+                                BinaryPrimitives.WriteUInt16LittleEndian(receipt,player);
+                                BinaryPrimitives.WriteUInt16LittleEndian(receipt.AsSpan(2),bossActor);
+                                confirm=new(bossActor,player,[..receipt]);
+                                Check.Equal(LocalDungeonCombatStatus.Rejected,(await Combat(new LocalFiendDrainCommand(f.Run.RunId,
+                                    confirm with {Actor=0}))).Result);
+                                Check.True(Apply(await settlement.ExecuteAsync(confirm,Context(),default))
+                                    is LocalDungeonSettlementOutcome {Result:LocalDungeonSettlementStatus.ObjectConfirmed});
+                            }
+                            var drain=new LocalFiendDrainCommand(f.Run.RunId,confirm);
+                            var committed=await Combat(drain);
+                            Check.True(committed.Result==LocalDungeonCombatStatus.Accepted,committed.Reason??"Missing Fiend War kill");
+                            Check.True(f.Run.DungeonCleared&&f.Run.FiendPlanet is {PendingDeath:null,Defeated:true});
+                            Check.Equal(LocalDungeonCombatStatus.Rejected,(await Combat(drain)).Result);
+                            Check.Equal(initial==7,committed.OzmaMailId!=0);
+                            if(committed.OzmaMailId!=0)Check.True(mails.Add(committed.OzmaMailId));
+                            continue;
+                        }
                         await Report(2,0,false);
                         await Report(1,initial+1,false);
                         await Report(1,initial,true);
@@ -190,6 +270,8 @@ internal static partial class LocalDungeonSettlementTests
                 Check.True(Apply(await revival.ExecuteAsync(new LocalDungeonReturnCommand {OzmaRun=f.Run.RunId},Context(),default))
                     is LocalRevivalOutcome {Result:LocalRevivalStatus.Returned});
                 if(prey)Check.True(channel.Position is {Town:59} p&&(raid.Finished?p.Area==2:p is {Area:3,X:1164,Y:176}));
+                else if(raid.Finished)Check.True(channel.Position is {Town:57} camp&&camp.Area==exit.PreviousArea);
+                else if(id==291100364)Check.True(channel.Position is {Town:57,Area:30,X:256,Y:287});
                 Check.True(Apply(await revival.ExecuteAsync(new LocalTownRecoveryConfirmedCommand(),Context(),default))
                     is LocalTownRecoveryOutcome {Restored:true});
                 await Dungeon(new LocalDungeonSelectCommand(id),LocalDungeonStatus.Rejected);
@@ -214,7 +296,25 @@ internal static partial class LocalDungeonSettlementTests
             Check.Equal(route.Length,bag.Receipts.Keys.Count(k=>k.StartsWith("classic-raid:clear:v1:",StringComparison.Ordinal)));
             Check.True(bag.Receipts.ContainsKey(LocalClassicRewards.Weekly(mode,DateTimeOffset.UtcNow,1+branch)));
             Check.True(bag.Receipts.ContainsKey(LocalClassicRewards.Daily(mode,DateTimeOffset.UtcNow)));
-            Check.Equal("Left",(await Team(new(LocalRaidAction.Leave,1,ch,f.Account.Selected!.Id))).Status);
+            if(!prey&&(nativeOrder||single&&branch==0))
+            {
+                var finished=raid;
+                await Walk(exit with {PreviousArea=31},LocalEntryStatus.InvalidPhase);
+                await Walk(exit with {TransitionKind=5},LocalEntryStatus.InvalidPhase);
+                await Walk(exit with {TargetNpcId=624},LocalEntryStatus.InvalidPhase);
+                await Walk(exit with {Area=0},LocalEntryStatus.InvalidPhase);
+                Check.True(ReferenceEquals(finished,raid));
+                var left=(LocalEntryOutcome)Apply(await entry.ExecuteAsync(exit,Context(),default));
+                Check.True(left.Status==LocalEntryStatus.RaidAreaChanged&&ReferenceEquals(left.LeftFiendRaid,finished));
+                Check.True(raid.Key==0&&channel.Position is {Town:57,Area:1,X:1301,Y:428,Direction:5});
+                await Walk(exit,LocalEntryStatus.InvalidPhase);
+                await Walk(new(57,0,474,234,5,57,1));
+            }
+            else
+            {
+                Check.Equal("Left",(await Team(new(LocalRaidAction.Leave,1,ch,f.Account.Selected!.Id))).Status);
+                Check.True(raid.Key==0&&channel.Position==LocalRaid.Spawn(kind));
+            }
             Check.Equal("Rejected",(await Team(create)).Status);
             Console.WriteLine($"CH{ch} single={single} branch={branch} songs={songs} cleared={string.Join(',',route)} reward={string.Join(',',expected.Select(x=>$"{x.Template.TemplateId}x{x.Count}"))}");
         }

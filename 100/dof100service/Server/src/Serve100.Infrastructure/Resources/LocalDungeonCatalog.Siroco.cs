@@ -85,7 +85,8 @@ public sealed partial class LocalDungeonCatalog
                         map=map with {Rooms=rooms,Start=rooms.Single(r=>r.X==map.Start.X&&r.Y==map.Start.Y),
                             EntryFatigueCost=0,RoomFatigueCost=0,DisableExperience=true,DisableDrops=true,
                             DisableClearReward=true,UsesOrdinaryRewards=false,ExperienceMultiplier=0,PartyLimit=1,
-                            SirocoRewards=LocalSirocoRun.RewardMap(id)?new LocalRaidRewards(id,rewards.Hash,rewards.Boxes):null};
+                            SirocoRewards=LocalSirocoRun.RewardMap(id)?new LocalRaidRewards(id,rewards.Hash,rewards.Boxes)
+                                {TrophyPool=single||phase==0?null:Trophies.Pools[LocalSirocoRun.NormalTicket]}:null};
                         mode.Add(id,new(map,boss,positions));
                     }
                 }

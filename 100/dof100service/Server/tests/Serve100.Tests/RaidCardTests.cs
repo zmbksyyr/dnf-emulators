@@ -12,6 +12,7 @@ internal static class RaidCardTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Raid C651 and N587/588 match CN100 guide vectors, padding and member boundaries",Packets);
+        yield return("Raid CH45 Fiend War result at base, C652 and automatic cards use the committed mail",FiendCards);
         yield return("Raid Siroco committed first mail opens after camp, one skip and completion without grants",()=>Flow(false,false));
         yield return("Raid Ozma shared final mail restores roster, skips no rewards and ignores stale reports",()=>Flow(true,true));
         yield return("Raid Ozma chaos loads lots before cards, delays preview and restores the auction cursor",()=>Flow(true,true,auction:true));
@@ -62,9 +63,80 @@ internal static class RaidCardTests
             return ValueTask.FromResult(new CommandEffect("RaidCardScene",(Scene)command));
         }
     }
+    private static async Task FiendCards()
+    {
+        Check.Bytes(Convert.FromHexString("00007B04000000000200"),FiendResultMovie(1147,0));
+        Check.Equal((byte)5,FiendResultMovie(1147,10)[8]);
+        foreach(byte[] bad in new byte[][]{[],[1],[0,0],[1,4],[1,2,0]})
+            Check.Throws<ProtocolException>(()=>ReadFiendCard(bad));
+        var routes=LocalRaidCardsModule.Routes().ToDictionary(p=>p.Key.Opcode,p=>p.Value);
+        foreach(bool guide in new[]{false,true})
+        {
+            var fixture=new Fixture();
+            await using var session=new GameSession(4,fixture);
+            var frames=new List<WirePacket>();
+            var context=new RouteContext(session,(bytes,_)=>{
+                frames.Add(PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;
+            },(_,_)=>ValueTask.CompletedTask){ChannelId=45};
+            var run=Guid.NewGuid();
+            var raid=new LocalRaidState((45u<<16)|1,new(2,"漩涡",guide?(byte)1:(byte)0,0,0,7))
+            {
+                Instance=Guid.NewGuid(),Timer=new(1,2,1147),
+                Classic=new(false,guide){LastRun=run,Cleared=guide?[5356u]:[291100364u,291100339u]}
+            };
+            var key=LocalClassicRewards.Key(run);
+            var mail=LocalMailboxRules.Deliver(1,LocalMailboxState.Empty,key,new("超时空漩涡","攻坚成功","通关",0,
+                [new(PotionTests.Template(10306750),10,new(0,0)),new(PotionTests.Template(10309041),10,new(0,0)),
+                 new(PotionTests.Template(10308807) with {StackLimit=999},150,new(0,0))]),1234);
+            var c=new LocalCharacter(1,0,"勇士",3,100,1,4,new(ImmutableDictionary<string,long>.Empty),1,0,0,0,0,0,PotionTests.Hash)
+                {Gameplay=LocalGameplayProfile.Empty with {Initialized=true,Mailbox=mail.Next}};
+            var account=new LocalAccountSnapshot("local",session.Id,3,LocalEntryPhase.TownReady,[c],c);
+            var input=JsonSerializer.Serialize(new {RunId=run,Raid=raid.Key,CharacterId=1,Dungeon=raid.Classic.Cleared[^1]});
+            var output=JsonSerializer.Serialize(new {Elapsed=1147,mail.MailId,raid.Finished});
+            var assets=new LocalAssetsSnapshot(session.Id,3,1,4,[]);
+            var proof=assets with {Receipts=assets.Receipts.Add(key,new(key,input,output))};
+            var field=new LocalChannelState(LocalChannelKind.Fiendwar,true,new(57,31,500,200,0));
+            var camp=field with {Position=new(57,guide?(ushort)33:(ushort)2,560,234,0)};
+            await session.SubmitAsync(new Scene([account,assets,raid,field,LocalDungeonState.Empty]));
+            await LocalRaidCardsModule.StageAsync(context,1,mail.MailId,default);
+            await session.SubmitAsync(new Scene([proof]));
+            await LocalRaidCardsModule.StageAsync(context,1,mail.MailId,default);
+            await session.SubmitAsync(new Scene([camp,new LocalTownRecovery(session.Id,3,1,run)]));
+            Check.True(!await LocalRaidCardsModule.ShowAsync(context,2,default)&&frames.Count==0);
+            await session.SubmitAsync(new Scene([LocalTownRecovery.Empty]));
+            var frozen=session.Snapshot;
+            Check.True(await LocalRaidCardsModule.ShowAsync(context,3,default));
+            Check.True(frames.Select(f=>f.Opcode).SequenceEqual(new ushort[]{588,574,1511}));
+            Check.Bytes(FiendResultMovie(1147,0),frames[0].Body);Check.Bytes([3,0],frames[1].Body);Check.Bytes([3,0,1],frames[2].Body);
+            frames.Clear();
+            async Task Send(ushort op,byte[] body)
+                =>await routes[op].HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,op,42,false,body,[]),context,default);
+            if(!guide)
+            {
+                await Send(651,[0]);await Send(651,[1]);
+                Check.True(frames.Select(f=>f.Opcode).SequenceEqual(new ushort[]{651,586,651}));
+                frames.Clear();
+                await Send(652,[1,2]);
+                Check.Bytes([1],frames[^1].Body);
+            }
+            else await LocalRaidCardsModule.RevealDueAsync(context,DateTimeOffset.UtcNow.AddSeconds(21),default);
+            byte slot=guide?(byte)0:(byte)2;
+            Check.Bytes(RewardCards(1,[new(1,c.Name,[new(10306750,10),new(10309041,10),new(10308807,150)],slot,c.Job)]),
+                frames.Single(f=>f.Opcode==587).Body);
+            Check.Bytes([4,0],frames.Single(f=>f.Opcode==574).Body);
+            frames.Clear();
+            await LocalRaidCardsModule.RevealDueAsync(context,DateTimeOffset.UtcNow.AddMinutes(1),default);
+            await Send(652,[1,slot]);Check.Bytes([1],frames.Single().Body);
+            frames.Clear();await Send(652,[1,3]);Check.Bytes(Rejected(18),frames.Single().Body);
+            Check.True(ReferenceEquals(frozen,session.Snapshot)&&fixture.Draws==0);
+            await session.SubmitAsync(new Scene([LocalRaidState.Empty]));
+            frames.Clear();await Send(652,[1,slot]);Check.Bytes(Rejected(18),frames.Single().Body);
+        }
+    }
+
     private static async Task GuideFailure()
     {
-        var handler=LocalRaidCardsModule.Routes().Single().Value;
+        var handler=LocalRaidCardsModule.Routes().Single(r=>r.Key.Opcode==MovieReportOpcode).Value;
         foreach(bool paid in new[]{false,true})
         {
             var fixture=new Fixture();
@@ -124,7 +196,7 @@ internal static class RaidCardTests
         var context=new RouteContext(session,(bytes,_)=>{
             frames.Add(PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;
         },(_,_)=>ValueTask.CompletedTask){ChannelId=ozma?(guide?78:76):(guide?68:67)};
-        var handler=LocalRaidCardsModule.Routes().Single().Value;
+        var handler=LocalRaidCardsModule.Routes().Single(r=>r.Key.Opcode==MovieReportOpcode).Value;
         var run=Guid.NewGuid();uint key=(uint)(context.ChannelId<<16)|3u;
         uint dungeon=ozma?(guide?LocalOzmaRun.Terror:100000610u):(guide?100000411u:100000246u);
         bool final=ozma!=guide;

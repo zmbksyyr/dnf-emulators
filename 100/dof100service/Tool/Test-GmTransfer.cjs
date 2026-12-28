@@ -61,9 +61,16 @@ async function check(browser) {
         await loc("#transfer-file").setInputFiles({name:"sample.gm100",mimeType:"application/octet-stream",buffer:pack});
         await loc("#transfer-run:enabled").waitFor();
     };
+    const openTransfer=async()=>{
+        await click(".vb-more button");
+        await page.getByRole("menuitem",{name:"角色备份",exact:true}).click();
+    };
     await page.goto("http://127.0.0.1/");
-    await loc(".gm-target-role.active").waitFor();
-    await click("#gm-transfer-open");
+    await loc(".gm-target-role.active").waitFor({state:"attached"});
+    await page.keyboard.press("Alt+k");
+    await click("#gm-role-picker[open] #gm-target-pin");
+    await loc("#workspace .gm-target-role.active").waitFor();
+    await openTransfer();
     assert.deepEqual(await selected(),personal);
     await click('[data-pick="reverse"]');
     assert.deepEqual(await selected(),[]);
@@ -96,7 +103,7 @@ async function check(browser) {
     assert.equal(requests.at(-1).body.index,-1);
     assert.equal(requests.at(-1).body.mode,"new");
     assert.equal(await page.evaluate(()=>DNF100GMContext.getCharacter().id),27);
-    await click("#gm-transfer-open");
+    await openTransfer();
     await tab("import");
     await load();
     await click('[data-pick="none"]');
@@ -105,7 +112,7 @@ async function check(browser) {
     assert.equal(requests.at(-1).body.local,0);
     assert.deepEqual(requests.at(-1).body.groups,["vault"]);
     for(const action of ["clone","password"]){
-        await click("#gm-transfer-open");
+        await openTransfer();
         await tab(action);
         if(action==="clone")await loc("#transfer-new-account").fill("other");
         const sample="sample-"+action;

@@ -5,14 +5,14 @@ namespace Serve100.Game;
 
 public sealed record LocalAvatarCompoundCommand(ushort Sequence,ushort Source,ushort First,uint FirstTemplate,
     ushort Second,uint SecondTemplate,uint Product,ushort Ability,byte RandomStyle,byte Kind):SessionCommand;
-public sealed record LocalAvatarCompoundInput(LocalSpecialTemplate Template,byte Grade,bool Allowed);
+public sealed record LocalAvatarCompoundInput(LocalSpecialTemplate Template,byte Grade,bool Allowed,bool IsClone=false);
 public sealed record LocalAvatarCompoundPool(uint BaseRate,uint AdvancedRate,ImmutableArray<LocalAvatarBoxProduct> Rare,
     ImmutableArray<uint> Weights,ImmutableArray<LocalAvatarBoxProduct> Ordinary)
 {public bool Memory {get;init;}}
 public interface ILocalAvatarCompoundCatalog
 {
     LocalItemTemplate? Source(uint id);
-    byte? SourceKind(uint id)=>id switch{21 or 2683630=>0,899=>1,490704046 or 490709241 or 10007495=>5,_=>null};
+    byte? SourceKind(byte job,uint id);
     LocalAvatarCompoundInput? Input(uint id);
     LocalAvatarCompoundPool? Pool(byte job,ushort part);
     LocalAvatarCompoundPool? Pool(byte job,ushort part,uint source)=>Pool(job,part);
@@ -35,11 +35,27 @@ public static class LocalAvatarCompoundRules
     public static ImmutableArray<int> Rates(LocalAvatarCompoundPool pool,byte kind,int advanced)
     {
         if(advanced is <0 or >2||kind is not (0 or 1 or 5)||pool.BaseRate>10000||pool.AdvancedRate>10000
-            ||(pool.Memory?kind!=0||pool.Weights.Length is <1 or >16||pool.Weights.Any(x=>x==0)||pool.Weights.Sum(x=>(long)x)!=1000
+            ||(pool.Memory?kind!=0||pool.Weights.Length is <1 or >16||pool.Weights.Any(x=>x==0)
                 :pool.Weights.Length!=3||!pool.Weights.Order().SequenceEqual(new uint[]{200,300,500})))
             throw new InvalidDataException("Compound probabilities require bounded PVF rates and the verified rare categories");
         uint rate=pool.BaseRate+checked((uint)advanced)*pool.AdvancedRate;
         if(kind==1)rate=checked(rate+200); // Official golden boost: two percentage points, shared across rare weights.
+        if(pool.Memory)
+        {
+            // 回忆合成器使用相对权重。按累计权重分配，保留职业表给出的总概率。
+            long total=pool.Weights.Sum(x=>(long)x),weight=0;
+            if(rate>10000)throw new InvalidDataException("Compound probabilities exceed one hundred percent");
+            int previous=0;
+            var result=ImmutableArray.CreateBuilder<int>(pool.Weights.Length);
+            foreach(uint w in pool.Weights)
+            {
+                weight+=w;
+                int cutoff=checked((int)(weight*rate*10/total));
+                result.Add(cutoff-previous);
+                previous=cutoff;
+            }
+            return result.MoveToImmutable();
+        }
         // Scale 100000 resolves .375%/.625% exactly; never round the published rows.
         var rates=pool.Weights.Select(w=>checked((int)(rate*w/100))+(kind==5?w switch{500=>4000,300=>2800,200=>2200,_=>0}:0)).ToImmutableArray();
         if(rates.Sum()>100000)throw new InvalidDataException("Compound probabilities exceed one hundred percent");
@@ -52,37 +68,23 @@ public static class LocalAvatarCompoundRules
         var character=account.Selected??throw new LocalEntryLeaseException();
         if(account.Phase!=LocalEntryPhase.TownReady||!character.Gameplay.Initialized||character.Gameplay.Progression.Hp==0
             ||character.Job>15||time<=0||roll is <0 or >=100000||styleRoll is <0 or >=100000||request.First==request.Second
-            ||request.Ability>=255||request.RandomStyle!=(request.Product==1?1:0)||request.Product is 0 or uint.MaxValue)
+            ||request.Ability is >=255 and not ushort.MaxValue||request.RandomStyle!=(request.Product==1?1:0)||request.Product is 0 or uint.MaxValue)
             throw new InvalidDataException("Compound requires a living town character and a supported explicit style");
-        var source=LocalItemRules.All(before).SingleOrDefault(x=>x.Location==0&&x.Slot==request.Source)
-            ??throw new InvalidDataException("Compound source is absent");
+        var source=LocalAvatarCraftMaterials.Source(before,request.Source);
         uint sourceId=source.Template.TemplateId;
-        if(catalog.SourceKind(sourceId)!=request.Kind)throw new InvalidDataException("Compound kind does not match its source resource");
+        if(catalog.SourceKind(character.Job,sourceId)!=request.Kind)throw new InvalidDataException("Compound kind does not match its source resource");
         var expected=catalog.Source(sourceId)??throw new InvalidDataException("Compound source resource is unavailable");
-        if(source.Template.TemplateId!=sourceId||!LocalItemRules.SameBoxSourceTemplate(source.Template,expected)||source.Count==0
-            ||source.InstanceId==Guid.Empty||source.Attributes.Locked||!LocalItemQuickSlots.OpenInventory(source,before)
-            ||!LocalItemRules.OrdinaryNew(source)||!source.Detail.IsEmpty
-            ||source.Attributes.ExpiresAt is {} expiry&&expiry<=time
-            ||character.Level<source.Template.MinimumLevel||(source.Template.UsableJobs&(1<<character.Job))==0)
-            throw new InvalidDataException("Compound source identity, expiration or permission changed");
+        var debit=LocalAvatarCraftMaterials.Debit(character,before,source,expected,1,time);
         var state=character.Gameplay.SpecialAssets;LocalSpecialAssetsRules.Validate(state);
-        LocalSpecialAsset Avatar(ushort slot,uint id)
-        {
-            var row=state.Items.SingleOrDefault(x=>x.Location==1&&x.Slot==slot)
-                ??throw new InvalidDataException("Compound avatar is absent from its bag");
-            var input=catalog.Input(id)??throw new InvalidDataException("Compound avatar resource is unavailable");
-            if(row.Template.TemplateId!=id||!input.Allowed||input.Grade is not (1 or 2)
-                ||row.Template.Kind!=LocalSpecialItemKind.Avatar||row.Template.WornSlot!=input.Template.WornSlot||row.Avatar is null
-                ||row.Attributes.Locked||row.Attributes.ExpiresAt is not null
-                ||row.Template.ResourceExpiration is not null||row.Template.RelativeLifetimeSeconds!=0
-                ||row.Template.InitialSealed||row.Template.DailyDeletion||row.Template.WeeklyDeletionDay is not null
-                ||(row.Template.UsableJobs&(1<<character.Job))==0)
-                throw new InvalidDataException("Compound requires two unlocked permanent permitted ordinary/advanced avatars");
-            return row;
-        }
-        var first=Avatar(request.First,request.FirstTemplate);var second=Avatar(request.Second,request.SecondTemplate);
+        var first=LocalAvatarCraftMaterials.Avatar(character,request.First,request.FirstTemplate,catalog.Input,time);
+        var second=LocalAvatarCraftMaterials.Avatar(character,request.Second,request.SecondTemplate,catalog.Input,time);
         if(first.InstanceId==second.InstanceId||first.Template.WornSlot!=second.Template.WornSlot)
             throw new InvalidDataException("Compound requires two different avatars of the same part");
+        long? firstEnd=first.Attributes.ExpiresAt,secondEnd=second.Attributes.ExpiresAt;
+        if(firstEnd.HasValue!=secondEnd.HasValue)throw new InvalidDataException("Compound avatar lifetimes cannot be mixed");
+        // 两件限时装扮按本次事务的同一时刻相加。核心与存档均保存绝对到期秒数。
+        long lifetime=firstEnd is {} a&&secondEnd is {} b?checked((a-time)+(b-time)):0;
+        if(lifetime>0&&lifetime>int.MaxValue-time)throw new InvalidDataException("Compound lifetime exceeds the native deadline");
         var pool=catalog.Pool(character.Job,first.Template.WornSlot,sourceId)??throw new InvalidDataException("Compound part catalog is unavailable");
         var ordinary=request.Product==1&&!pool.Ordinary.IsDefaultOrEmpty?pool.Ordinary[checked(styleRoll*pool.Ordinary.Length/100000)]
             :pool.Ordinary.SingleOrDefault(x=>x.Template.TemplateId==request.Product)
@@ -91,19 +93,23 @@ public static class LocalAvatarCompoundRules
         var rates=Rates(pool,request.Kind,advanced);int rareIndex=-1,threshold=0;
         for(int i=0;i<rates.Length;i++){threshold+=rates[i];if(roll<threshold){rareIndex=i;break;}}
         var products=ImmutableArray.CreateBuilder<LocalSpecialAssetGrant>();
+        // C99 的 FFFF 表示未指定，取该职业、该款式的第一个可用属性，显式属性仍逐项校验。
+        ushort ability=request.Ability;
+        if(ability==ushort.MaxValue)
+            ability=ordinary.Abilities.Where(x=>(x.Value&(1<<character.Job))!=0).Select(x=>(ushort)x.Key).DefaultIfEmpty(ushort.MaxValue).Min();
         LocalSpecialAssetGrant Grant(LocalAvatarBoxProduct product,uint seed)
         {
-            if(product.Template.WornSlot!=first.Template.WornSlot||(product.Template.UsableJobs&(1<<character.Job))==0
-                ||!product.Abilities.TryGetValue((byte)request.Ability,out ushort jobs)||(jobs&(1<<character.Job))==0)
-                throw new InvalidDataException("Compound output ability or job is unavailable");
-            return LocalGiftSpecialRewards.Avatar(product,(byte)request.Ability,DateTimeOffset.FromUnixTimeSeconds(time),seed);
+            if(product.Template.WornSlot!=first.Template.WornSlot)throw new InvalidDataException("Compound output part is invalid");
+            byte choice=LocalAvatarCraftMaterials.Ability(product,character.Job,ability);
+            if(lifetime>0)product=product with {Template=product.Template with {RelativeLifetimeSeconds=checked((uint)lifetime)}};
+            return LocalGiftSpecialRewards.Avatar(product,choice,DateTimeOffset.FromUnixTimeSeconds(time),seed);
         }
         products.Add(Grant(ordinary,seed0));
         if(rareIndex>=0)products.Add(Grant(pool.Rare[rareIndex],seed1));
         var remaining=state.Items.Where(x=>x.InstanceId!=first.InstanceId&&x.InstanceId!=second.InstanceId).ToImmutableArray();
         var profile=LocalSpecialAssetsRules.PlanGrant(character.Gameplay with {SpecialAssets=state with {Items=remaining}},products.ToImmutable());
         var nextCharacter=character with {Gameplay=profile};
-        var next=LocalAssetsRules.PlanChange(account,before,[new(source.InstanceId,1,source)],[],new(),nextCharacter:nextCharacter);
+        var next=LocalAssetsRules.PlanChange(account,before,[debit],[],new(),nextCharacter:nextCharacter);
         return new(request,time,roll,styleRoll,seed0,seed1,nextCharacter,next,catalog);
     }
     public static void ValidatePlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalAvatarCompoundPlan plan)

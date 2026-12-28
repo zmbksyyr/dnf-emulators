@@ -1,11 +1,23 @@
 namespace Serve100.Protocol;
 
 public sealed record LocalRaidCardItem(uint Template,ushort Quantity,uint Extra=0);
-public sealed record LocalRaidCard(ushort Actor,string Name,IReadOnlyList<LocalRaidCardItem> Items);
+public sealed record LocalRaidCard(ushort Actor,string Name,IReadOnlyList<LocalRaidCardItem> Items,byte Slot=0,byte Job=0);
 
 public static partial class LocalRaidPackets
 {
     public const ushort MovieReportOpcode=651,SkipMovieOpcode=586,CardsOpcode=587,MovieOpcode=588;
+    public const ushort SelectCardOpcode=652;
+
+    // 100CN RaidResults.RecordResult：漩涡只有第 0 阶段，按死亡次数给出评价。
+    public static byte[] FiendResultMovie(uint elapsed,ushort deaths)
+        =>new PacketWriter(10).U8(0).U8(0).U32(elapsed).U16(deaths)
+            .U8((byte)(deaths<=1?2:deaths<=5?3:deaths<=9?4:5)).U8(0).Bytes();
+
+    public static byte ReadFiendCard(ReadOnlySpan<byte> body)
+    {
+        if(body.Length!=2||body[0]!=1||body[1]>3)throw new ProtocolException("Invalid Fiend War card");
+        return body[1];
+    }
 
     // C651 is a playback report, not a reward claim. The rest is native zero padding.
     public static bool ReadMovieCompleted(ReadOnlySpan<byte> body)
@@ -32,8 +44,7 @@ public static partial class LocalRaidPackets
         foreach(var row in rows)
         {
             if(row.Items.Count>byte.MaxValue)throw new ProtocolException("Too many raid card items");
-            // Status and style are ordinary. The mail does not attest a gold card.
-            writer.U16(Actor(row.Actor)).U8(0).Block(EncodeText(row.Name,MaximumNameBytes)).U8(0).U8((byte)row.Items.Count);
+            writer.U16(Actor(row.Actor)).U8(row.Slot).Block(EncodeText(row.Name,MaximumNameBytes)).U8(row.Job).U8((byte)row.Items.Count);
             foreach(var item in row.Items)
             {
                 if(item.Template is 0 or >int.MaxValue||item.Quantity==0)

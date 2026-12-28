@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
-public sealed record LocalGmWisdomSupplyCommand(string Account,ushort Character,uint StoneCount,Guid OperationId,string Reason):SessionCommand;
+public sealed record LocalGmWisdomSupplyCommand(string Account,ushort Character,uint StoneCount,Guid OperationId,string Reason):SessionCommand,ILocalGmTarget;
 public sealed record LocalGmWisdomSupplyInput(string Version,LocalGmWisdomSupplyCommand Intent,LocalItemTemplate Template);
 public sealed record LocalGmWisdomSupplyResult(ushort FatigueBefore,ushort FatigueAfter,uint StoneCount,string ResourceHash,
     Guid Owner,long Epoch,long Revision,Guid ExecutorBuild);
@@ -24,8 +24,8 @@ internal static class LocalGmWisdomSupplyExecution
             ||command.Character==0||BinaryPrimitives.ReadUInt16LittleEndian(identity)!=command.Character||identity[2]!=0x53||identity[3]!=0x31
             ||command.StoneCount is 0 or >10000||string.IsNullOrWhiteSpace(command.Reason)||command.Reason.Length>256||command.Reason.Any(char.IsControl))
             return Result(LocalGmStatus.Rejected,"Invalid character-bound Wisdom supply intent");
-        if(account.Phase!=LocalEntryPhase.TownReady||!LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))
-            return Result(LocalGmStatus.Rejected,"Wisdom supplies require a ready town owner");
+        if(!LocalGmLiveAccess.Ready(context.Snapshot,account))
+            return Result(LocalGmStatus.Rejected,"角色尚未完成初始化，请稍后刷新。");
         try
         {
             assets=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(assets,account);

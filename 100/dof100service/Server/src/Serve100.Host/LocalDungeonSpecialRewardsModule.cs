@@ -27,7 +27,7 @@ public static class LocalDungeonSpecialRewardsModule
                 &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:{} selected} current
                 &&current.OwnerGuid==prior.OwnerGuid&&current.Epoch==prior.Epoch&&selected.Id==actor.Id
                 &&selected.Gameplay.Progression.FatigueDay>actor.Gameplay.Progression.FatigueDay)
-                await ProjectAsync(context,packet.Sequence,token);
+                await ProjectAsync(context,packet.Sequence,token,refreshEntries:true);
             if(!before&&Current(context)&&result.Outcome is "LocalEntrySelected" or "LocalEntryTownLoading"
                 or "LocalEntryTownReady" or "LocalEntryOculusLoading" or "LocalEntryOculusReady"
                 or "LocalDungeonLoaded" or "LocalDungeonSettlementFreeCard"
@@ -43,7 +43,8 @@ public static class LocalDungeonSpecialRewardsModule
                     &&account is not null&&run is not null&&claimed is {EmptyCardRevealed:true}
                     &&pending.Current(account,run)&&claimed.Current(account,run))
                     announcement=run.Definition?.Id??0;
-                await ProjectAsync(context,packet.Sequence,token,announcement,result.Outcome=="LocalEntrySelected");
+                await ProjectAsync(context,packet.Sequence,token,announcement,result.Outcome=="LocalEntrySelected",
+                    refreshEntries:result.Outcome=="LocalEntryTownReady");
             }
             return result;
         }
@@ -54,11 +55,25 @@ public static class LocalDungeonSpecialRewardsModule
         return account is {Selected.Gameplay.Initialized:true}&&LocalEntryRules.Owns(account,context.Session.Id)
             &&context.Session.Snapshot.Get<LocalChannelState>()?.Kind is not (LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel);
     }
-    internal static async ValueTask ProjectAsync(RouteContext context,ushort sequence,CancellationToken token,uint announcement=0,bool selecting=false)
+    internal static async ValueTask ProjectAsync(RouteContext context,ushort sequence,CancellationToken token,uint announcement=0,
+        bool selecting=false,bool refreshEntries=false)
     {
-        var effect=await context.Session.SubmitAsync(new LocalDungeonSpecialRewardCountCommand(selecting),token);
+        int gate=refreshEntries?context.ChannelId switch
+        {
+            LocalChannelCatalog.EvildomWarId=>LocalEvildomWarRules.Gate,
+            LocalChannelCatalog.ExileId=>LocalExileRules.Gate,
+            LocalChannelCatalog.BlackCrowId=>LocalBlackCrowRules.Gate,
+            _=>0
+        }:0;
+        var effect=await context.Session.SubmitAsync(new LocalDungeonSpecialRewardCountCommand(selecting,gate),token);
         var count=effect.Outcome as LocalDungeonSpecialRewardCountOutcome
             ??throw new ProtocolException("Special reward count has no current-owner projection");
+        if(count.ExileEntries is {} used)
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalExilePackets.CountsOpcode,sequence,
+                LocalExilePackets.Counts(used.DailyUsed,used.WeeklyUsed,used.BossUsed)),token);
+        foreach(var remaining in count.EntryRemaining)
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalEvildomWarPackets.RemainingOpcode,sequence,
+                LocalEvildomWarPackets.Remaining(remaining.Dungeon,remaining.Daily,remaining.Weekly)),token);
         var rows=count.Rows.AddRange(count.OculusRows).AddRange(count.ExileRows).AddRange(count.BlackCrowRows);
         if(!rows.IsEmpty)
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,

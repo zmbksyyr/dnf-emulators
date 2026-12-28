@@ -12,7 +12,7 @@ window.GmSend = (() => {
     const panel = $('[data-panel="stackables"]'), route = $('[data-tab="stackables"]');
     const query = byId("stack-query"), form = byId("stack-search"), results = byId("stack-results");
     const filters = byId("send-filters"), toggle = byId("send-filter");
-    const stacks = byId("send-stack"), equipment = byId("send-equipment");
+    const stacks = byId("send-stack"), equipment = byId("send-equipment"), avatar = byId("send-avatar");
     const stackType = byId("stack-category"), type = byId("send-type");
     const job = byId("send-job"), rarity = byId("send-rarity");
     const min = byId("send-min"), max = byId("send-max"), warning = byId("send-warning");
@@ -22,8 +22,11 @@ window.GmSend = (() => {
     // 发送对象：当前角色仅走原有单发；其余范围由服务端按范围选角并逐个投递。
     const recipient = byId("send-recipient"), recipientBar = byId("send-recipient-bar"), recipientHint = byId("send-recipient-hint");
     const scopeNames = {current:"当前角色", online:"在线角色", all:"全部角色", accounts:"按账号首个角色位"};
-    const broadcastRequests = new Map();
-    let scope = "current";
+    const broadcastRequests = new Map(), directRequests = new Map();
+    const bagToggle = byId("send-prefer-bag");
+    let scope = "current", preferBag = true;
+    const canBag = () => scope === "current" && !window.GmCopy?.active;
+    const autoBag = () => preferBag && canBag();
     function scopeCounts() {
         return {
             current: selected ? 1 : 0,
@@ -38,9 +41,9 @@ window.GmSend = (() => {
     function scopeSummary() {
         const counts = scopeCounts();
         if (scope === "online") return counts.online ? "向当前在线的 " + counts.online + " 个角色各发送一份。" : "当前没有在线角色。";
-        if (scope === "all") return counts.all ? "向本服全部 " + counts.all + " 个角色各发送一份，离线角色登录进城后送达。" : "当前没有可发送的角色。";
+        if (scope === "all") return counts.all ? "向本服全部 " + counts.all + " 个角色各发送一份，离线角色也直接入箱。" : "当前没有可发送的角色。";
         if (scope === "accounts") return counts.accounts ? "向 " + counts.accounts + " 个账号各发送一份，寄给每个账号的第一个角色位。" : "当前没有可发送的账号。";
-        return "只发送给当前选中的角色。";
+        return autoBag() ? "优先放入背包，放不下时自动改发邮件。" : "直接通过邮件发放。";
     }
     function syncRecipient() {
         if (!recipient) return;
@@ -52,10 +55,15 @@ window.GmSend = (() => {
             new Option("按账号首个角色（" + counts.accounts + " 个账号）", "accounts"));
         recipient.value = scope;
         recipientBar.dataset.scope = scope;
+        bagToggle.checked = autoBag();
+        bagToggle.disabled = !canBag() || busy || !!window.GmOperationActivity?.pending();
+        bagToggle.title = !canBag() ? "多目标只支持邮件；切回当前角色后可优先入包"
+            : busy || window.GmOperationActivity?.pending() ? "发送处理中" : "优先放入背包，放不下时自动改发邮件";
         recipientHint.textContent = scopeSummary();
     }
     function syncScopeButtons() {
         const single = scope === "current";
+        syncWriteState();
         for (const button of results.querySelectorAll(".gm-add-item")) {
             button.disabled = !single;
             if (!single) button.title = "批量发送仅支持当前角色";
@@ -64,8 +72,13 @@ window.GmSend = (() => {
             button.disabled = !single;
             button.title = single ? "检测到套装，打开并发放当前职业的整套" : "整套发放仅支持当前角色";
         }
-        for (const button of results.querySelectorAll("button.write"))
-            button.title = single ? "向当前角色直接发送道具邮件" : "向" + scopeNames[scope] + "群发道具邮件";
+        for (const button of results.querySelectorAll("button.write")) {
+            button.textContent = "发送";
+            button.title = single ? (autoBag() ? "优先放入当前角色背包，放不下时自动改发邮件" : "向当前角色发送道具邮件")
+                : "向" + scopeNames[scope] + "群发道具邮件";
+        }
+        for (const button of results.querySelectorAll(".send-equipment-action"))
+            button.textContent = "发送…";
         const batch = byId("batch-open");
         if (batch) {
             batch.disabled = !single;
@@ -75,6 +88,12 @@ window.GmSend = (() => {
         window.GmCatalogLayout.syncBatch();
         return true;
     }
+    function setMode(bag) {
+        preferBag = bag;
+        syncRecipient();
+        syncScopeButtons();
+    }
+    bagToggle.onchange = () => setMode(bagToggle.checked);
 
     function rowNode(tag, text, cls) {
         const node = document.createElement(tag);
@@ -120,29 +139,30 @@ window.GmSend = (() => {
         }
     }
     function syncFilters() {
-        byId("send-stack-options").hidden = !stacks.checked;
-        byId("send-equipment-options").hidden = !equipment.checked;
-        if (equipment.checked) prepareEquipment();
-        if (stacks.checked) prepareStacks();
-        const label = stacks.checked ? (equipment.checked ? "道具和装备" : "道具") : equipment.checked ? "装备" : "";
-        byId("send-scope").textContent = label ? "" : "不限类型";
-        toggle.textContent = label ? "高级筛选 · " + label : "高级筛选";
-        toggle.classList.toggle("has-filter", !!label);
-        max.setCustomValidity(equipment.checked && max.value && min.valueAsNumber > max.valueAsNumber
+        const options = criteria();
+        byId("send-all").setAttribute("aria-pressed", String(!stacks.checked && !equipment.checked && !avatar.checked));
+        byId("send-stack-options").hidden = !options.stack;
+        byId("send-equipment-options").hidden = !options.equipment;
+        if (!filters.hidden && options.equipment) prepareEquipment();
+        if (!filters.hidden && options.stack) prepareStacks();
+        toggle.classList.toggle("has-filter", !!(options.stackType || options.type || options.job || options.rarity || options.minLevel || options.maxLevel));
+        max.setCustomValidity(options.equipment && max.value && min.valueAsNumber > max.valueAsNumber
             ? "最高等级不能小于最低等级" : "");
     }
     function clearFilters() {
-        stacks.checked = equipment.checked = false;
+        stacks.checked = equipment.checked = avatar.checked = false;
         for (const element of [stackType, type, job, rarity, min, max]) element.value = "";
         syncFilters();
     }
     function criteria() {
-        const all = !stacks.checked && !equipment.checked;
+        const all = !stacks.checked && !equipment.checked && !avatar.checked;
+        const equip = all || equipment.checked || avatar.checked;
         return {
-            q: query.value.trim(), stack: all || stacks.checked, equipment: all || equipment.checked,
-            stackType: stacks.checked ? stackType.value : "", type: equipment.checked ? type.value : "",
-            job: equipment.checked ? job.value : "", rarity: equipment.checked ? rarity.value : "",
-            minLevel: equipment.checked ? min.value : "", maxLevel: equipment.checked ? max.value : ""
+            q: query.value.trim(), stack: all || stacks.checked, equipment: equip,
+            group: equipment.checked === avatar.checked ? "" : avatar.checked ? "avatar" : "equipment",
+            stackType: all || stacks.checked ? stackType.value : "", type: equip ? type.value : "",
+            job: equip ? job.value : "", rarity: equip ? rarity.value : "",
+            minLevel: equip ? min.value : "", maxLevel: equip ? max.value : ""
         };
     }
     function announceBroadcast(reply, itemName, count) {
@@ -218,8 +238,10 @@ window.GmSend = (() => {
     // 同一目标、物品、数量重试复用请求号。成功或明确拒绝才丢弃未决回执。
     const identity = role => role && JSON.stringify([role.accountId, role.uid, role.id, role.cid, role.name]);
     async function sendStackable(item, count) {
-        if (!selected || !onlineMailReady || busy || window.GmOperationActivity.pending()) {
-            message(!selected ? "请先选择角色。" : "当前无法发送，请检查邮件服务和进行中的操作。", "warning");
+        const preferBag = autoBag();
+        const ready = () => preferBag ? (onlineAdminReady || onlineMailReady) : onlineMailReady;
+        if (!selected || !ready() || busy || window.GmOperationActivity.pending()) {
+            message(!selected ? "请先选择角色。" : "当前无法发送，请检查服务和进行中的操作。", "warning");
             return false;
         }
         if (!item.id || !Number.isInteger(count) || count < 1 || count > 1000000) {
@@ -236,45 +258,76 @@ window.GmSend = (() => {
         } catch (e) {
             if (!e.notImplemented) { message(e.message, "error", "不能发放"); return false; }
         } finally { preflights.delete(key); }
-        if (scope !== "current" || identity(selected) !== target || busy || !onlineMailReady || GmOperationActivity.pending()) {
-            message("收件角色或服务状态已改变，本次未发送。","warning");
+        if (scope !== "current" || identity(selected) !== target || preferBag !== autoBag() || busy || !ready() || GmOperationActivity.pending()) {
+            message("发送方式、收件角色或服务状态已改变，本次未发送。","warning");
             return false;
         }
         if (info?.grantable === false || (info?.kind === "equipment")) {
             message(info.refusal || "此物品不能通过普通道具邮件发送。","warning","不能发放");
             return false;
         }
-        if (info?.maximumCount && count > info.maximumCount) {
+        const special = ["creature","talisman"].includes(info?.grant);
+        // 未决请求先续发原路由：入包结果未知时不能改发邮件，回退邮件未确认时不能再尝试入包。
+        const pendingBag = directRequests.has(key), pendingMail = stackRequests.has(key);
+        // 宠物、护石只能直接进专用栏；其余普通道具按勾选优先入包。
+        let bag = pendingBag || (!pendingMail && (preferBag || special));
+        if (!pendingBag && !special && preferBag && !onlineAdminReady) bag = false;
+        if (!pendingBag && bag && GmTarget.issue(selected)) {
+            if (!special && preferBag && onlineMailReady) bag = false;
+            else { message(GmTarget.issue(selected) || "直接放入需要管理员权限。","warning"); return false; }
+        }
+        if ((!bag || special) && info?.maximumCount && count > info.maximumCount) {
             message("一次最多发放 " + info.maximumCount.toLocaleString("zh-CN") + " 个。","warning","数量超出");
             return false;
         }
-        const special = ["creature","talisman"].includes(info?.grant);
-        const slot = info?.grant === "talisman" ? "护石栏" : "宠物栏";
-        if (special) {
-            if (!onlineAdminReady || selected.accountOnline) {
-                message("直接放入" + slot + "需要管理员权限，且账号须返回选角或退出游戏。","warning");
-                return false;
-            }
-            if (!confirm("把 " + item.name + " × " + count + " 直接放进「" + who.name + "」的" + slot + "？")) return false;
-        }
-        const requestId = stackRequests.get(key) || crypto.randomUUID();
-        stackRequests.set(key,requestId);
+        const slot = info?.grant === "talisman" ? "护石栏" : special ? "宠物栏" : "背包";
+        if (bag && !preferBag && !confirm("把 " + item.name + " × " + count + " 直接放进「" + who.name + "」的" + slot + "？")) return false;
         busy = true;
         lock();
         try {
             const base = "characters/" + who.id + "/";
-            const reply = special
-                ? await api(base + info.grant, {requestId,itemIds:[item.id],value:count,revision:selected.revision})
-                : await api(base + "stackable-mail", {requestId,itemId:item.id,count});
-            stackRequests.delete(key);
-            if (special) {
-                message(reply.message || gmSaveText("已放进" + slot + "，重新进入角色后可见。","物品已写入存档，请在游戏中核对。"));
-                await refresh();
-            } else await afterMailDelivery(who, item.name, count, reply);
-            return true;
-        } catch (error) {
-            if (error.notImplemented || (error.confirmed && error.httpStatus < 500 && error.httpStatus !== 408))
+            if (bag) {
+                const route = !window.GmCopy?.active && info?.grant === "creature" ? "manage-items" :
+                    special ? info.grant : "manage-items";
+                if (!directRequests.has(key)) {
+                    const payload = route === "manage-items"
+                        ? await GmTarget.inventoryGrant(base, {action:"add", itemId:item.id, count, destination:0, autoBag:!special})
+                        : {itemIds:[item.id], value:count, revision:who.revision};
+                    directRequests.set(key, {...payload, requestId:crypto.randomUUID()});
+                }
+                try {
+                    const reply = await api(base + route, directRequests.get(key));
+                    directRequests.delete(key);
+                    const note = reply.message || "";
+                    message(who.name + " · " + item.name + " × " + count + "　" + note,
+                        reply.readBack === false || note.includes("未确认") ? "warning" : "success",
+                        reply.replay ? "已入包，未重复发放" : "已自动入包");
+                    await refresh();
+                    return true;
+                } catch (error) {
+                    if (error.notImplemented || (error.confirmed && error.httpStatus < 500 && error.httpStatus !== 408))
+                        directRequests.delete(key);
+                    else throw error;
+                    if (special || !preferBag || !error.confirmed || error.httpStatus !== 409 || !capacityError(error)) throw error;
+                    // 原生存档确认背包放不下：保持同一目标、物品和数量，自动改发普通道具邮件。
+                    if (!onlineMailReady || scope !== "current" || identity(selected) !== target) {
+                        message("背包无法容纳，且当前无法改发邮件。" + error.message,"warning","没有放入");
+                        return false;
+                    }
+                }
+            }
+            if (!stackRequests.has(key)) stackRequests.set(key, crypto.randomUUID());
+            try {
+                const reply = await api(base + "stackable-mail", {itemId:item.id, count, requestId:stackRequests.get(key)});
                 stackRequests.delete(key);
+                await afterMailDelivery(who, item.name, count, reply, bag ? "背包无法容纳，已自动改发邮件。" : "");
+                return true;
+            } catch (error) {
+                if (error.notImplemented || (error.confirmed && error.httpStatus < 500 && error.httpStatus !== 408))
+                    stackRequests.delete(key);
+                throw error;
+            }
+        } catch (error) {
             message(error.message, error.notImplemented ? "warning" : "error", error.notImplemented ? "未实现" : undefined);
             if (["gm_revision_changed","gm_account_online"].includes(error.reason)) await refresh();
             return false;
@@ -283,7 +336,10 @@ window.GmSend = (() => {
             lock();
         }
     }
-    function row(item, index) {
+    function capacityError(error) {
+        return ["cargo_full", "weight_limit"].includes(error.reason);
+    }
+    function row(item, index, quick = false) {
         const lib = window.GmSendEquipment, equip = item.kind === "equipment";
         const tr = rowNode("tr"), name = rowNode("td"), icon = rowNode("div", null, "gm-inventory-item");
         tr.dataset.itemRow = index;
@@ -292,7 +348,7 @@ window.GmSend = (() => {
         tr.style.setProperty("--row-index",index);
         const label = rowNode("span",item.name,"item-card-name");
         label.title = item.name;
-        icon.append(createItemIcon(item.id,0), label);
+        icon.append(createItemIcon(item.id,item.rarity,label), label);
         name.append(icon);
         const text = equip ? [lib.typeLabel(item.type) || "装备",lib.rarityLabel(item.rarity),"Lv." + item.level].join(" · ")
             : stackTypeLabels[item.type] || item.type || "道具";
@@ -329,21 +385,39 @@ window.GmSend = (() => {
         input.setAttribute("aria-label",item.name+" 发放数量");
         input.onfocus = () => input.select();
         quantity.append(input);
-        icon.prepend(window.GmFavorites.button(item, () => input.valueAsNumber));
+        tr.oncontextmenu = event => {
+            if (event.target === input) return;
+            event.preventDefault();
+            window.GmFavorites.menu(event, item, () => input.valueAsNumber);
+        };
+        if (!quick) {
+            const more = rowNode("button", "•••", "gm-item-more");
+            more.type = "button";
+            more.setAttribute("aria-label", item.name + " 收藏菜单");
+            more.setAttribute("aria-haspopup", "menu");
+            more.onclick = tr.oncontextmenu;
+            name.append(more);
+        }
         if (equip) {
             const buttons = lib.actions(item, () => input.valueAsNumber);
             const give = buttons.firstElementChild;
             give.addEventListener("click", event => {
                 if (!input.reportValidity()) event.stopImmediatePropagation();
+                else if (quick) quickDialog.close();
             }, true);
-            actions.append(buttons);
+            if (quick) {
+                give.textContent = "发送…";
+                actions.append(give);
+            } else actions.append(buttons);
         } else {
-            const send = button("发放", () => {
-                if (input.reportValidity()) sendStackable(item,input.valueAsNumber);
+            const send = button("发送", () => {
+                if (!input.reportValidity()) return;
+                if (quick) quickDialog.close();
+                sendStackable(item,input.valueAsNumber);
             },"write");
-            send.title = scope === "current" ? "向当前角色直接发送道具邮件" : "向" + scopeNames[scope] + "群发道具邮件";
-            actions.append(send, GmCatalogLayout.addToBatch(item,input));
-            if (window.GmPackages?.isBox(item.type))
+            actions.append(send);
+            if (!quick) actions.append(GmCatalogLayout.addToBatch(item,input));
+            if (!quick && window.GmPackages?.isBox(item.type))
                 actions.append(button("内容", () => GmPackages.open(item), "secondary package-open"));
         }
         return tr;
@@ -351,7 +425,8 @@ window.GmSend = (() => {
     function emptyRow(text) {
         const tr = rowNode("tr"), cell = rowNode("td",text,"send-empty");
         cell.colSpan = 5;
-        if (stacks.checked || equipment.checked) cell.append(button("清除筛选", () => byId("stack-reset").click()));
+        if (stacks.checked || equipment.checked || avatar.checked || toggle.classList.contains("has-filter"))
+            cell.append(button("清除筛选", () => byId("stack-reset").click()));
         tr.append(cell);
         return tr;
     }
@@ -402,10 +477,24 @@ window.GmSend = (() => {
     toggle.onclick = () => {
         filters.hidden = !filters.hidden;
         toggle.setAttribute("aria-expanded", String(!filters.hidden));
+        syncFilters();
     };
-    filters.onchange = () => { syncFilters(); search(); };
+    byId("send-types").onchange = () => {
+        if (stacks.checked && equipment.checked && avatar.checked)
+            stacks.checked = equipment.checked = avatar.checked = false;
+        const group = criteria().group;
+        if (group && type.value && type.value.endsWith("avatar") !== (group === "avatar")) type.value = "";
+        search();
+    };
+    filters.onchange = event => {
+        if (event.target === type && type.value && equipment.checked !== avatar.checked) {
+            avatar.checked = type.value.endsWith("avatar");
+            equipment.checked = !avatar.checked;
+        }
+        search();
+    };
     filters.oninput = () => max.setCustomValidity("");
-    byId("stack-reset").onclick = () => { clearFilters(); search(); };
+    byId("send-all").onclick = byId("stack-reset").onclick = () => { clearFilters(); search(); };
     function activate() {
         syncRecipient();
         if (focusItem || lastKey !== JSON.stringify(criteria())) search();
@@ -415,16 +504,88 @@ window.GmSend = (() => {
         if (selected && !panel.hidden && !applied) activate();
     });
     function openItem(id,kind,count) {
+        scope = "current";
+        setMode(preferBag);
         clearFilters();
         query.value = String(id);
         focusItem = {id,kind,count};
         route.click();
+    }
+    function current() {
+        scope = "current";
+        setMode(preferBag);
+        route.click();
+    }
+    const quickDialog = rowNode("dialog");
+    quickDialog.id = "gm-quick-bag";
+    quickDialog.setAttribute("aria-labelledby","quick-bag-title");
+    quickDialog.innerHTML = `
+        <header><strong id="quick-bag-title"></strong><button type="button">关闭</button></header>
+        <form role="search"><input type="search" aria-label="快速入包搜索" placeholder="输入物品名称或 ID" autofocus required>
+            <button type="submit">搜索</button></form>
+        <p role="status"></p>
+        <div><table class="gm-list-table"><thead><tr><th>物品名称</th><th>分类</th><th>编号</th><th>数量</th><th>操作</th></tr></thead>
+        <tbody></tbody></table></div>`;
+    document.body.append(quickDialog);
+    const quickForm = quickDialog.querySelector("form"), quickInput = quickForm.querySelector("input");
+    const quickList = quickDialog.querySelector("tbody"), quickNote = quickDialog.querySelector("p");
+    let quickVersion = 0, quickOwner, timer;
+    quickDialog.querySelector("button").onclick = () => quickDialog.close();
+    quickInput.onkeydown = event => {
+        if (event.key === "Escape" && !event.isComposing) {
+            event.preventDefault();
+            quickDialog.close();
+        }
+    };
+    quickDialog.onclose = () => { clearTimeout(timer); ++quickVersion; };
+    document.addEventListener("dnf100:character-selected", () => {
+        if (quickDialog.open && identity(selected) !== quickOwner) quickDialog.close();
+    });
+    quickInput.oninput = () => {
+        clearTimeout(timer);
+        ++quickVersion;
+        quickList.replaceChildren();
+        quickNote.textContent = "";
+        if (quickInput.value.trim()) timer = setTimeout(() => quickForm.requestSubmit(), 240);
+    };
+    quickForm.onsubmit = async event => {
+        event.preventDefault();
+        clearTimeout(timer);
+        const q = quickInput.value.trim(), ticket = ++quickVersion;
+        if (!q) return;
+        quickNote.textContent = "搜索中…";
+        try {
+            const data = await GmSendSearch.search({q, limit:12});
+            if (ticket !== quickVersion) return;
+            quickList.replaceChildren(...data.items.filter(item => item.id).map((item, i) => row(item, i+1, true)));
+            quickNote.textContent = data.warning || (!quickList.childElementCount ? "没有可发放的物品" :
+                data.total > 12 ? "仅显示前 12 条，请细化搜索或打开物品发送。" : "");
+            lock();
+        } catch (error) {
+            if (ticket === quickVersion) quickNote.textContent = error.message;
+        }
+    };
+    function quick() {
+        if (!selected || busy || GmOperationActivity.pending()) return;
+        if (window.GmCopy?.active) return message("当前副本不支持快速入包。","warning");
+        scope = "current";
+        setMode(true);
+        quickOwner = identity(selected);
+        byId("quick-bag-title").textContent = "快速入包　" + selected.name;
+        quickInput.value = "";
+        quickInput.oninput();
+        quickDialog.showModal();
     }
     recipient.onchange = () => {
         scope = Object.hasOwn(scopeNames, recipient.value) ? recipient.value : "current";
         syncRecipient();
         syncScopeButtons();
     };
+    function syncWriteState() {
+        for (const action of results.querySelectorAll("button.write"))
+            action.disabled = !(autoBag() ? onlineAdminReady || onlineMailReady : onlineMailReady) || busy || !selected || !!GmOperationActivity.pending();
+    }
+    document.addEventListener("dnf100:state-changed", syncWriteState);
     recipient.addEventListener("focus", syncRecipient);
     document.addEventListener("dnf100:character-selected", syncRecipient);
     document.addEventListener("dnf100:characters-updated", syncRecipient);
@@ -436,5 +597,11 @@ window.GmSend = (() => {
         name: () => scopeNames[scope] || scopeNames.current,
         report: (reply, name, count) => announceBroadcast(reply, name, count)
     };
-    return {openItem,sendStackable};
+    return {openItem,current,quick,autoBag,capacityError,setPreferBag:setMode,
+        syncLock() { syncRecipient(); syncWriteState(); },
+        sendStackable(item,count) {
+            scope = "current";
+            setMode(preferBag);
+            return sendStackable(item,count);
+        }};
 })();

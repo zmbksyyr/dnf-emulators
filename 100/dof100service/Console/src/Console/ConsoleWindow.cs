@@ -821,7 +821,12 @@ internal sealed partial class ConsoleWindow : Stage
         foreach (var plugin in Plugins.All)
         {
             float y = Row(plugin.Name, plugin.Text);
-            Check("", mine, y, S.PluginsOn.Contains(plugin.Key), () => { S.PluginsOff = Flip(S.PluginsOff, plugin.Key); S.Save(); Rebuild(); });
+            Check("", mine, y, S.PluginsOn.Contains(plugin.Key), () =>
+            {
+                S.PluginsOff = Flip(S.PluginsOff, plugin.Key);
+                if (plugin.Key == Plugins.Wide) S.SwitchToWideOnce = S.Widescreen;
+                S.Save(); Rebuild();
+            });
             Check("", login, y, S.LoginPluginsOn.Contains(plugin.Key), () => { S.LoginPluginsOff = Flip(S.LoginPluginsOff, plugin.Key); S.Save(); Rebuild(); });
         }
 

@@ -109,20 +109,28 @@ public static class LocalQuestTicketRules
             &&!catalog.ContainsKey(6410)&&!catalog.ContainsKey(6411)&&!catalog.ContainsKey(6412)
             &&catalog.GetValueOrDefault((ushort)6413) is {LegacyUpperAwakening:true};
         var explicitIds=ticket.Kind==LocalQuestTicketKind.AnyQuest?ticket.Arguments.Select(id=>(ushort)id).ToHashSet():[];
+        // 台湾 QuestTicketsCN.TicketKind 按父任务判定类型。sub 只能经 TryTree 的双向父子校验进入。
+        bool LevelUpScope(LocalQuestTicketQuestDefinition q,bool nested=false)=>
+            nested&&q.Grade=="sub"||ticket.LevelUpGrades.Contains(q.Grade switch
+            {
+                "common unique"=>"normal","episode"=>"side",_=>q.Grade
+            });
         bool Scope(LocalQuestTicketQuestDefinition q)=>ticket.Kind switch
         {
             LocalQuestTicketKind.AnyQuest=>explicitIds.Contains(q.Id),
             LocalQuestTicketKind.FirstAwakening or LocalQuestTicketKind.SecondAwakening or LocalQuestTicketKind.ThirdAwakening
                 =>q.AdvancementChain==stage+1||q.AwakeningAward?.Stage==stage,
             LocalQuestTicketKind.Quest=>q.Grade=="side",
-            LocalQuestTicketKind.LevelUp=>ticket.LevelUpGrades.Contains(q.Grade),
+            LocalQuestTicketKind.LevelUp=>LevelUpScope(q),
             LocalQuestTicketKind.Achievement or LocalQuestTicketKind.Side=>q.Grade is "side" or "achievement",
             LocalQuestTicketKind.All=>q.Grade is "" or "normal" or "epic" or "side" or "achievement" or "common unique",
             LocalQuestTicketKind.Epic=>q.Grade=="epic"&&q.MinimumLevel<=epicCap,
             LocalQuestTicketKind.Gm=>q.Grade=="epic"&&q.MinimumLevel<=90,
             _=>false
         };
-        int scopeLevelCap=ticket.Kind==LocalQuestTicketKind.Epic?epicCap:ticket.Kind==LocalQuestTicketKind.Gm?Math.Min(90,(int)character.Level):character.Level;
+        int eligibleLevel=ticket.Kind==LocalQuestTicketKind.LevelUp&&ticket.LevelUpTarget>character.Level
+            ?ticket.LevelUpTarget-1:character.Level;
+        int scopeLevelCap=ticket.Kind==LocalQuestTicketKind.Epic?epicCap:ticket.Kind==LocalQuestTicketKind.Gm?Math.Min(90,(int)character.Level):eligibleLevel;
         var candidates=definitions.Where(Scope).OrderBy(q=>q.MinimumLevel).ThenBy(q=>q.Id).ToArray();
         var selectedIds=candidates.Select(q=>q.Id).ToHashSet();
         var children=new Queue<ushort>(candidates.SelectMany(q=>q.Children));
@@ -145,7 +153,7 @@ public static class LocalQuestTicketRules
                 ||previous.AdvancementChain!=0||previous.AwakeningAward is not null)return false;
             // A ticket substitutes for an outside ordinary prerequisite; it
             // never adds that outside quest's completed flag or rewards.
-            return c.Level>=previous.MinimumLevel&&(previous.Job<0||previous.Job==c.Job)
+            return eligibleLevel>=previous.MinimumLevel&&(previous.Job<0||previous.Job==c.Job)
                 &&(previous.Grow<0||previous.Grow==(c.Gameplay.Progression.GrowType&15))
                 &&(previous.GrowNumber<0||previous.GrowNumber==c.Gameplay.Progression.GrowType>>4)
                 &&(previous.Targets.IsEmpty||previous.Targets.Any(t=>t.Matches(c)))&&!previous.NonTargets.Any(t=>t.Matches(c))
@@ -155,13 +163,13 @@ public static class LocalQuestTicketRules
 
         string? Qualification(LocalCharacter c,LocalQuestTicketQuestDefinition q,bool nested=false)
         {
-            if(c.Level<q.MinimumLevel||q.MinimumLevel>scopeLevelCap||c.Level>q.MaximumLevel||q.Job>=0&&q.Job!=c.Job
+            if(q.MinimumLevel>scopeLevelCap||c.Level>q.MaximumLevel||q.Job>=0&&q.Job!=c.Job
                 ||q.Grow>=0&&q.Grow!=(c.Gameplay.Progression.GrowType&15)
                 ||q.AdvancementChain==0&&q.AwakeningAward is null&&q.GrowNumber>=0&&q.GrowNumber!=c.Gameplay.Progression.GrowType>>4
                 ||!q.Targets.IsEmpty&&!q.Targets.Any(t=>t.Matches(c))||q.NonTargets.Any(t=>t.Matches(c)))
                 return "Quest ticket target character qualification does not match";
             if(q.UnsupportedReason is {} issue)return issue;
-            if(ticket.Kind==LocalQuestTicketKind.LevelUp&&(!ticket.LevelUpGrades.Contains(q.Grade)||q.AdvancementChain!=0||q.AwakeningAward is not null
+            if(ticket.Kind==LocalQuestTicketKind.LevelUp&&(!LevelUpScope(q,nested)||q.AdvancementChain!=0||q.AwakeningAward is not null
                 ||!q.SkillEffects.IsEmpty||q.EquipmentSlotQuest||q.RewardType is not ("" or "item")
                 ||!q.CascadeClear.IsEmpty))
                 return "Level tickets only clear their declared quest grades without functional advancement rewards";
@@ -256,7 +264,8 @@ public static class LocalQuestTicketRules
                     completed.Add(row.Id);
                     foreach(ushort id in row.CascadeClear)
                         if(current.Gameplay.Quests.Cleared.GetValueOrDefault(id)==0&&!completed.Contains(id))completed.Add(id);
-                    if(ticket.Kind==LocalQuestTicketKind.Quest)gold=checked(gold+row.GoldAward);
+                    if(ticket.Kind==LocalQuestTicketKind.Quest||ticket.Kind==LocalQuestTicketKind.LevelUp&&ticket.LevelUpGold)
+                        gold=checked(gold+row.GoldAward);
                     if(ticket.Kind is LocalQuestTicketKind.Achievement or LocalQuestTicketKind.Side)
                         foreach(var reward in row.RewardRows.Where(r=>row.TitleRewards.Contains(r.Item.Template)
                             &&(r.Job<0||r.Job==next.Job)&&(r.Grow<0||r.Grow==(next.Gameplay.Progression.GrowType&15))))

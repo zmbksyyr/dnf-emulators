@@ -19,6 +19,7 @@ function sync(){
     for(const b of at("groups").children){
         const group=data?.groups.find(g=>g.key===b.dataset.key);
         b.classList.toggle("active",b.dataset.key===current);
+        b.setAttribute("aria-pressed",String(b.dataset.key===current));
         b.classList.toggle("changed",!!group?.fields.some(f=>edits.has(f.key)));
     }
 }
@@ -40,8 +41,9 @@ async function load(){
 function nav(){
     at("groups").replaceChildren(...[...data.groups.map(g=>[g.key,g.title,g.fields.length]),[TABLES,"全部存档表",data.tables.length]].map(([key,title,count])=>{
         const b=make("button","cat");b.type="button";b.dataset.key=key;
+        if(key===TABLES)b.classList.add("sv-raw");
         b.append(make("span","",title),make("small","",count));
-        b.onclick=()=>{current=key;draw()};
+        b.onclick=()=>{current=key;at("search").value="";draw()};
         return b;
     }));
 }
@@ -64,6 +66,7 @@ function control(field){
         const next=field.type==="bool"?input.checked:field.type==="text"?input.value:input.value===""?NaN:Number(input.value);
         const bad=typeof next==="number"&&!(Number.isFinite(next)&&(field.type==="real"||Number.isSafeInteger(next)&&next>=field.min&&next<=field.max));
         row.classList.toggle("invalid",bad);
+        input.setAttribute("aria-invalid",String(bad));
         row.title=bad?`请输入 ${field.min}–${field.max} 的整数`:"";
         if(next===field.value)edits.delete(field.key);else edits.set(field.key,next);
         row.classList.toggle("changed",edits.has(field.key));

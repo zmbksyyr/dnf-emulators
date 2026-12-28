@@ -17,6 +17,22 @@ public static class LocalPetChangeModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var request=LocalPetChangePackets.Read(packet.Body);
+            if(request.List==0)
+            {
+                var change=await context.Session.SubmitAsync(new LocalEquipmentChangeCommand(packet.Sequence,request.Slot,
+                    request.PetId,request.SourceSlot),token);
+                var equipment=change.Outcome as LocalEquipmentChangeOutcome??throw new ProtocolException("Equipment change omitted its outcome");
+                if(equipment.Result==LocalPetChangeStatus.LeaseLost)throw new ProtocolException("Equipment change owner retired");
+                ValueTask Send(byte kind,ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(
+                    PacketDirection.ServerToClient,kind,op,packet.Sequence,body),token);
+                if(equipment.Result is LocalPetChangeStatus.Used or LocalPetChangeStatus.Replay)
+                    await Send(0,13,LocalAssetsModule.BagPacket(equipment.Assets!));
+                await Send(1,874,equipment.Result==LocalPetChangeStatus.Used?
+                    LocalPetChangePackets.Accepted(0,request.Slot):LocalPetChangePackets.Rejected());
+                string outcome="LocalEquipmentChange"+equipment.Result;
+                await context.RecordResultAsync(outcome,equipment.Reason);
+                return new(outcome,equipment.Reason);
+            }
             var effect=await context.Session.SubmitAsync(new LocalPetChangeCommand(packet.Sequence,request.List,
                 request.Slot,request.PetId,request.SourceSlot),token);
             var result=effect.Outcome as LocalPetChangeOutcome??throw new ProtocolException("Pet change omitted its outcome");

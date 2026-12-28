@@ -40,7 +40,7 @@ public sealed partial class LocalGuildService
         await _gate.WaitAsync(token);
         try
         {
-            AdvanceGuilds();
+            await AdvanceGuildsAsync(token);
             var state=_registry.State;
             if(blockLeave is {} blockValue)state.BlockLeave=blockValue;
             if(autoJoin is {} enable)

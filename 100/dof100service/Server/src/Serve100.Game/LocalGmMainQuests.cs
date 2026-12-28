@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
-public sealed record LocalGmMainQuestCommand(string Account,ushort Character,long Revision,Guid OperationId) : SessionCommand;
+public sealed record LocalGmMainQuestCommand(string Account,ushort Character,long Revision,Guid OperationId) : SessionCommand,ILocalGmTarget;
 
 public static class LocalGmMainQuests
 {

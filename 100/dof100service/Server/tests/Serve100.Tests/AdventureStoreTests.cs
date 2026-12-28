@@ -15,6 +15,7 @@ internal static partial class AdventureStoreTests
         yield return("Adventure squad two verified floors, stop, stale session, shop and cold readback",SquadSettlement);
         yield return("Adventure challenge projection and featured category require all completed stages without rewarding",ChallengeProjection);
         yield return("Adventure native session bootstrap, padded requests, failure and committed notice order",NativeRoutes);
+        yield return("Adventure 1395 visible visitor sees only the other account's public profile",AdventureVisit);
         yield return("Adventure native C433 projects the account's max-level candidate before and after selection",ExpeditionCandidates);
         yield return("Adventure level 100 proficiency, nine kill credits, quest rollback and cold projections",Proficiency);
         yield return("Adventure dungeon progress reads only committed totals and rejects stale owners",ProgressRead);
@@ -141,9 +142,9 @@ internal static partial class AdventureStoreTests
         Check.Equal(0L,(long)Sql(session,"SELECT SUM(reward_delivered) FROM native_adventure_challenge")!);
     }
 
-    private static async Task<Session> Connect(string path)
+    private static async Task<Session> Connect(string path,TimeProvider? clock=null)
     {
-        var store=SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!);
+        var store=SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!,clock:clock);
         await store.InitializeLocalEntryAsync(default);
         LocalAccountSnapshot account;
         using(var login=await store.PrepareLoginAsync(Guid.NewGuid(),default))

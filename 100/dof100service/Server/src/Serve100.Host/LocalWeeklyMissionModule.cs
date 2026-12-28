@@ -6,7 +6,7 @@ namespace Serve100.Host;
 
 public static class LocalWeeklyMissionModule
 {
-    private sealed class Projection{public byte[]? Body;}
+    private sealed class Projection{public byte[]? Body;public long Week;public ushort? Character;}
     private static readonly ConditionalWeakTable<GameSession,Projection> Sent=new();
 
     public static byte[] State(LocalWeeklyMissionState state,LocalAccountSnapshot account)
@@ -19,13 +19,14 @@ public static class LocalWeeklyMissionModule
             state.Claimers.Select(row=>new LocalWeeklyMissionRow(row.Character,Name(row))).ToArray());
     }
 
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes,
+        TimeProvider? clock=null)
     {
         // 档位 0 的请求末尾全是零，不注册探针会被当作补齐裁掉。
         BodyProbes.Register(LocalWeeklyMissionPackets.ClaimOpcode,new ParseBodyProbe(body=>LocalWeeklyMissionPackets.ReadClaim(body)));
         foreach(var route in routes)
-            yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:46 or 72}
-                ?new(route.Key,new RefreshHandler(route.Value)):route;
+            yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:42 or 46 or 71 or 72 or 1715}
+                ?new(route.Key,new RefreshHandler(route.Value,clock??TimeProvider.System)):route;
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalWeeklyMissionPackets.ClaimOpcode),new ClaimHandler());
     }
 
@@ -43,20 +44,32 @@ public static class LocalWeeklyMissionModule
         var last=Sent.GetOrCreateValue(context.Session);
         lock(last)
         {
-            if(!force&&last.Body is {} previous&&previous.AsSpan().SequenceEqual(body))return false;
+            if(!force&&last.Week==outcome.State.Week&&last.Character==outcome.Account.Selected?.Id
+                &&last.Body is {} previous&&previous.AsSpan().SequenceEqual(body))return false;
+            last.Week=outcome.State.Week;
+            last.Character=outcome.Account.Selected?.Id;
             last.Body=body;
         }
         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalWeeklyMissionPackets.StateOpcode,sequence,body),token);
         return true;
     }
 
-    // 客户端没有查询请求，窗口只显示最近一次 N2110。副本结算和回城后进度可能变化，变了就补发。
-    private sealed class RefreshHandler(IFrameHandler inner):IFrameHandler,IBodyProbe
+    // 窗口只读最近一次 N2110。翻牌提交特殊奖励，心跳只在换周或还没有当前角色的投影时读库。
+    private sealed class RefreshHandler(IFrameHandler inner,TimeProvider clock):IFrameHandler,IBodyProbe
     {
         public bool Accepts(WirePacket packet)=>inner is not IBodyProbe probe||probe.Accepts(packet);
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var result=await inner.HandleAsync(packet,context,token);
+            if(packet.Opcode==1715)
+            {
+                var snapshot=context.Session.Snapshot;
+                if(result.Outcome!="LocalPing"||snapshot.Get<LocalAccountSnapshot>() is not {Phase:LocalEntryPhase.TownReady,Selected:{} actor}
+                    ||snapshot.Get<LocalChannelState>()?.Kind is LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel)return result;
+                var last=Sent.GetOrCreateValue(context.Session);
+                var week=LocalOculusEntryRules.Periods(clock.GetUtcNow()).Week;
+                lock(last)if(last.Character==actor.Id&&last.Week>=week)return result;
+            }
             await PushAsync(context,packet.Sequence,false,token);
             return result;
         }
@@ -66,7 +79,10 @@ public static class LocalWeeklyMissionModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             int grade=LocalWeeklyMissionPackets.ReadClaim(packet.Body);
-            var result=await context.Session.SubmitAsync(new LocalWeeklyMissionCommand(grade),token);
+            var last=Sent.GetOrCreateValue(context.Session);
+            LocalWeeklyMissionCommand request;
+            lock(last)request=new(grade,last.Body==null?null:last.Week,last.Character);
+            var result=await context.Session.SubmitAsync(request,token);
             var outcome=result.Outcome as LocalWeeklyMissionOutcome
                 ??throw new ProtocolException("Weekly mission claim owner omitted its outcome");
             await context.RecordResultAsync("LocalWeeklyMission"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new

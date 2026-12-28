@@ -14,6 +14,7 @@ public class LocalRaidRewards
     public uint Dungeon {get;}
     public string ResourceHash {get;}
     public ImmutableArray<Booster> Boxes {get;}
+    public LocalRaidTrophyPool? TrophyPool {get;init;}
 
     public LocalRaidRewards(uint dungeon,string resourceHash,ImmutableArray<Booster> boxes)
     {

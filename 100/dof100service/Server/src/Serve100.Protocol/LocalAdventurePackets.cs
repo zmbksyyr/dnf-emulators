@@ -56,9 +56,29 @@ public static class LocalAdventurePackets
 
     public static (byte Job,byte Grow,byte Awakening) ReadCandidates(ReadOnlySpan<byte> body)
     {
-        if(body.Length is not (2 or 16)||(body[1]&0x80)!=0||body[2..].IndexOfAnyExcept((byte)0)>=0)
+        if(body.Length is not (2 or 8 or 16)||(body[1]&0x80)!=0||body[2..].IndexOfAnyExcept((byte)0)>=0)
             throw new ProtocolException("Invalid adventure class selector");
         return (body[0],(byte)(body[1]&15),(byte)(body[1]>>4));
+    }
+
+    // C1469 在职业选择器前附频道组和原生角色号，C1470 只带选择器。
+    public static (byte Job,byte Grow,byte Awakening,uint? Character) ReadBook(ReadOnlySpan<byte> body,bool register)
+    {
+        int length=register?7:2;
+        if(body.Length!=length&&body.Length is not (8 or 16)||body[length..].IndexOfAnyExcept((byte)0)>=0)
+            throw new ProtocolException("Invalid adventure book size");
+        uint? character=null;
+        if(register)
+        {
+            // 本地候选列表下发组 0，原生收藏簿登记样本中的组为 1。
+            character=BinaryPrimitives.ReadUInt32LittleEndian(body[1..]);
+            if(body[0]!=LocalChannelInformationPackets.ServerGroup&&body[0]!=1||character==0)
+                throw new ProtocolException("Invalid adventure book character");
+        }
+        var (job,grow,awakening)=ReadCandidates(body.Slice(length-2,2));
+        if(job>15||grow>5||grow==0&&job is not (9 or 10)||awakening is not (2 or 3))
+            throw new ProtocolException("Invalid adventure book class");
+        return (job,grow,awakening,character);
     }
 
     // C1/1795：u32 能力序号（0..3，4 为初始化）+ u32 目标等级（绝对值），其余补零。

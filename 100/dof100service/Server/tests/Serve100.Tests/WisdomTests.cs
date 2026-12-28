@@ -10,6 +10,7 @@ internal static partial class WisdomTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Wisdom explicit reference intervals and attached native spawn bytes preserve ordinary grammar",Intervals);
+        yield return("Wisdom base rates use only the dungeon extension and preserve the product pool",WisdomBaseRates);
         yield return("Wisdom entry and pillar deaths share SQL rollback replay pickup and cold-load contracts",Transactions);
         yield return("Wisdom potion C44 actual 13 PVF editions solo admissions reset and cold state",Potion);
         yield return("Wisdom native entry TCP missing stones notice funding admission and replay",AdmissionFeedbackTcp);
@@ -48,6 +49,24 @@ internal static partial class WisdomTests
         }
         return Task.CompletedTask;
     }
+    private static Task WisdomBaseRates()
+    {
+        const string field="[s9a1 base drop rates]\n";
+        static string Info(uint dungeon,string extra="")=>
+            $"[info]\n[dungeon index]\n{dungeon}\n[area]\n78 0\n[drop rate]\n20 50\n{extra}[/info]\n";
+        string other=Info(100002511,field+"200000 900\n");
+        LocalWisdomBaseRates Parse(string extra)=>LocalWisdomEquipmentCatalog.ParseWisdomRates(
+            other+Info(LocalWisdomRules.Dungeon,extra),130000,700);
+        // 原生 [drop rate] 和其他副本的扩展字段都不能覆盖智慧的服务端权重。
+        Check.Equal(new LocalWisdomBaseRates(130000,700,"server",1000),Parse(""));
+        Check.Equal(new LocalWisdomBaseRates(150000,800,"server",1000),
+            LocalWisdomEquipmentCatalog.ParseWisdomRates(Info(LocalWisdomRules.Dungeon),150000,800));
+        Check.Equal(new LocalWisdomBaseRates(160000,1100,"pvf",1000),Parse(field+"160000 1100\n"));
+        Check.Equal(new LocalWisdomBaseRates(999000,0,"pvf",1000),Parse(field+"999000 0\n"));
+        foreach(string invalid in new[]{"","130000","130000 700 1000","-1 700","130000 bad","999000 1","130000 700\n"+field+"130000 700"})
+            Check.Throws<InvalidDataException>(()=>Parse(field+invalid+"\n"));
+        return Task.CompletedTask;
+    }
     private static Task Actual()
     {
         using var provider=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
@@ -73,9 +92,15 @@ internal static partial class WisdomTests
             Check.Equal(7,actors.Count(m=>m.HellPhase!=0));Check.Equal(1,actors.Count(m=>m.Type==3));
             Check.True(actors.Any(m=>m.HellPhase==8&&m.Code==109010702));
         }
-        foreach(var (draw,pool) in new (uint,byte)[]{(0,3),(599,3),(600,2),(100599,2),(100600,1),(101599,1),(101600,0),(999999,0)})
+        var baseline=new LocalWisdomBaseRates(130000,700,"server",1000);
+        var counts=new int[4];
+        for(uint draw=0;draw<LocalWisdomRules.Denominator;draw+=100)
+            counts[LocalWisdomRules.Pool(draw,baseRates:baseline)]++;
+        Check.Equal((8683,10,1300,7),(counts[0],counts[1],counts[2],counts[3]));
+        foreach(var (draw,pool) in new (uint,byte)[]{(0,3),(699,3),(700,2),(130699,2),(130700,1),(131699,1),(131700,0),(999999,0)})
         {
             int calls=0;var plan=equipment.Plan(17,bound=>calls++==0?draw:bound-1);
+            Check.Equal(baseline,plan.BaseRates);
             Check.Equal(pool,plan.Pool);LocalWisdomRules.Validate(plan);
             Check.Equal((uint)7,plan.NormalMaterials.Single(item=>item.Template!.TemplateId==10313459).StackCount);
             Check.Equal((uint)10,plan.AdventureMaterials.Single(item=>item.Template!.TemplateId==10313459).StackCount);
@@ -93,11 +118,11 @@ internal static partial class WisdomTests
             var members=shared.EpicSetItems(set).ToHashSet();Check.True(members.Count==(set<45?5:3),set+":"+members.Count);
             foreach(uint end in new uint[]{0,1})
             {
-                int calls=0;var chosen=equipment.Plan(17,bound=>calls++==0?600U:end==0?0U:bound-1,buff:new(5,set));
+                int calls=0;var chosen=equipment.Plan(17,bound=>calls++==0?700U:end==0?0U:bound-1,buff:new(5,set));
                 Check.True(chosen.EpicSet==set&&members.Contains(chosen.Reward!.Template!.TemplateId));LocalWisdomRules.Validate(chosen);
             }
         }
-        foreach(uint draw in new uint[]{0,100600,999999})
+        foreach(uint draw in new uint[]{0,130700,999999})
         {
             LocalWisdomReward Roll(int set){int calls=0;return equipment.Plan(17,bound=>calls++==0?draw:bound-1,buff:set==0?default:new(5,set));}
             Check.Equal(Roll(0).Reward,Roll(31).Reward);
@@ -110,15 +135,15 @@ internal static partial class WisdomTests
         foreach(uint part in new uint[]{0,1,2,3,4})
         {
             uint Rest(uint bound)=>(uint)((bound-1UL)*part/4);
-            Check.True(armor.Contains(Buffed(new(1),600,Rest).Reward!.Template!.TemplateId));
-            Check.True(accessories.Contains(Buffed(new(2),600,Rest).Reward!.Template!.TemplateId));
+            Check.True(armor.Contains(Buffed(new(1),700,Rest).Reward!.Template!.TemplateId));
+            Check.True(accessories.Contains(Buffed(new(2),700,Rest).Reward!.Template!.TemplateId));
             for(int job=0;job<16;job++)
             {
-                var weapon=Buffed(new(3,job),600,Rest).Reward!.Template!;
+                var weapon=Buffed(new(3,job),700,Rest).Reward!.Template!;
                 Check.True(weapons.Contains(weapon.TemplateId)&&(weapon.UsableJobs&1<<job)!=0,"job "+job);
             }
             // 额外史诗：第一件和材料不变，只多一件。
-            var plain=Buffed(default,600,Rest);var twice=Buffed(new(4),600,Rest);
+            var plain=Buffed(default,700,Rest);var twice=Buffed(new(4),700,Rest);
             Check.Equal(plain.Reward,twice.Reward);Check.True(twice.ExtraEpic is not null&&plain.NormalMaterials.SequenceEqual(twice.NormalMaterials));
             ushort phase=plain.PillarRewards?(ushort)8:(ushort)3;
             foreach(byte difficulty in new byte[]{0,1})
@@ -128,15 +153,21 @@ internal static partial class WisdomTests
             Check.Equal(new LocalWisdomBuff(4),restored.Buff);Check.Equal(System.Text.Json.JsonSerializer.Serialize(twice),System.Text.Json.JsonSerializer.Serialize(restored));
         }
         // 没出史诗时增益不凭空给装备；神话增益只放宽神话区间，史诗区间宽度不变。
-        foreach(byte kind in new byte[]{1,2,4})foreach(uint draw in new uint[]{0,100600,999999})
+        foreach(byte kind in new byte[]{1,2,4})foreach(uint draw in new uint[]{0,130700,999999})
             Check.True(Buffed(new(kind),draw,bound=>bound-1) is {ExtraEpic:null} same&&same.Reward==Buffed(default,draw,bound=>bound-1).Reward);
-        foreach(var (draw,pool) in new (uint,byte)[]{(635,3),(636,2),(100635,2),(100636,1),(101636,0)})
+        foreach(var (draw,pool) in new (uint,byte)[]{(741,3),(742,2),(130741,2),(130742,1),(131741,1),(131742,0)})
             Check.Equal(pool,Buffed(new(6,3),draw,bound=>bound-1).Pool);
-        foreach(var (draw,pool) in new (uint,byte)[]{(599,3),(600,2),(100599,2),(100600,1),(101599,1),(101600,2),(201599,2),(201600,0)})
+        foreach(var (draw,pool) in new (uint,byte)[]{(699,3),(700,2),(130699,2),(130700,1),(131699,1),(131700,2),(261699,2),(261700,0)})
         {
             int calls=0;var boosted=equipment.Plan(17,bound=>calls++==0?draw:bound-1,true);
             Check.Equal(pool,boosted.Pool);Check.True(boosted.DoubleEpic);LocalWisdomRules.Validate(boosted);
-            if(draw==101600)Check.Throws<InvalidDataException>(()=>LocalWisdomRules.Validate(boosted with {DoubleEpic=false}));
+            if(draw==131700)Check.Throws<InvalidDataException>(()=>LocalWisdomRules.Validate(boosted with {DoubleEpic=false}));
+        }
+        // 四项热更新给出最终概率，不能再叠加基础权重、倍率、增益或药剂。
+        foreach(var (draw,pool) in new (uint,byte)[]{(9999,3),(10000,2),(209999,2),(210000,1),(229999,1),(230000,0)})
+        {
+            int calls=0;var hot=equipment.Plan(17,bound=>calls++==0?draw:bound-1,true,new(6,3),200,200,3,[20,1,2,77]);
+            Check.Equal(pool,hot.Pool);LocalWisdomRules.Validate(hot);
         }
         var materials=new LocalAwakeningMaterialDropCatalog(provider,items);materials.Prepare(definitions);
         var drops=new LocalDungeonDropCatalog(provider,items,equipment);drops.Prepare(definitions);

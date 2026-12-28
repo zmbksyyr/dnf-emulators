@@ -114,16 +114,26 @@ public sealed partial class LocalPartyWorld
             }
             string targetName;
             try{targetName=NameEncoding.GetString(request.TargetName).Trim();}catch{targetName="";}
-            // 无跨区时客户端使用服务器目录中的 0 或默认值 1。其它区不可投递给本地同名角色。
-            var target=request.Region is 0 or 1
-                ?_peers.Values.FirstOrDefault(p=>p!=me&&Online(p)&&string.Equals(p.Name,targetName,StringComparison.OrdinalIgnoreCase)):null;
+            // 按名字发送使用目录区。右键角色时客户端写的是角色所在区（实测 7），同时写入角色编号。
+            // 0x144C05900 在对话窗里找不到同区角色对象时写编号 0。非目录区只允许已投递过的双方按名字续聊。
+            bool byName=request.Region==me.Group||request.Region==ChannelDirectoryPackets.SelectableRegion;
+            bool Matches(Peer p)=>p!=me&&Online(p)&&string.Equals(p.Name,targetName,StringComparison.OrdinalIgnoreCase);
+            Peer? target=null;
+            if(byName)target=_peers.Values.FirstOrDefault(Matches);
+            else if(request.Region<250&&request.Conversation&&request.TargetId==0)
+                target=_peers.Values.FirstOrDefault(p=>me.ConversationRegions.ContainsKey(p.Id)&&Matches(p));
+            else if(request.Region<250&&FindActor(request.TargetId) is {} actor&&actor.ChannelId==me.ChannelId&&Matches(actor))
+                target=actor;
+            byte peerRegion=request.Region>=250||byName&&!request.Conversation?me.Group:request.Region;
             byte incoming=request.Conversation?LocalFriendPackets.ConversationMode:LocalFriendPackets.WhisperMode;
             async ValueTask Failure(byte status)
             {
+                _log.LogInformation("WhisperRejected From={From} TargetId={TargetId} Region={Region} Mode={Mode} Status={Status}",
+                    me.Actor,request.TargetId,request.Region,request.Mode,status);
                 // 命令应答释放聊天输入框，实际投递结果由 N65 的状态字段表达。
                 await SendFramesAsync(me,sequence,[(1,command,LocalPartyWorldPackets.CommandAccepted()),
                     (0,LocalFriendPackets.WhisperNoticeOpcode,LocalFriendPackets.Whisper(incoming,status,
-                        request.TargetName,me.Group,linked?[]:request.Text))],token);
+                        request.TargetName,peerRegion,linked?[]:request.Text))],token);
             }
             if(target is null||blockers.Contains(target.Actor))
             {
@@ -131,18 +141,27 @@ public sealed partial class LocalPartyWorld
                 return;
             }
             byte[] myName=EncodeName(me.Name),peerName=EncodeName(target.Name);
+            // 原生窗口会把区 0 替换为收件人自身角色区，导致回信查不到发件人。
+            // 新窗口沿用 Perfect 的目录区 1，已有窗口用对方上次发来的实际窗口区。
+            byte incomingRegion=request.Conversation
+                ?target.ConversationRegions.GetValueOrDefault(me.Id,(byte)ChannelDirectoryPackets.SelectableRegion):me.Group;
             if(myName.Length is <1 or >LocalFriendPackets.NameMaximumBytes||peerName.Length is <1 or >LocalFriendPackets.NameMaximumBytes
-                ||!await SendFramesAsync(target,0,[(0,notice,LocalFriendPackets.Whisper(incoming,0,myName,me.Group,
+                ||!await SendFramesAsync(target,0,[(0,notice,LocalFriendPackets.Whisper(incoming,0,myName,incomingRegion,
                     request.Text,myName,request.Links))],token))
             {
                 await Failure(LocalFriendPackets.WhisperOffline);
                 return;
             }
+            if(request.Conversation)
+            {
+                me.ConversationRegions[target.Id]=peerRegion;
+                target.ConversationRegions[me.Id]=incomingRegion;
+            }
             await ReplyAsync(me,command,sequence,LocalPartyWorldPackets.CommandAccepted(),token);
             if(request.Conversation||WhisperEchoMode!=0)
                 await SendFramesAsync(me,sequence,[(0,notice,LocalFriendPackets.Whisper(
                     request.Conversation?LocalFriendPackets.ConversationMode:WhisperEchoMode,0,
-                    request.Conversation?myName:peerName,target.Group,request.Text,peerName,request.Links))],token);
+                    request.Conversation?myName:peerName,peerRegion,request.Text,peerName,request.Links))],token);
             _log.LogInformation("WhisperDelivered From={From} To={To} Bytes={Bytes}",me.Actor,target.Actor,request.Text.Length);
         }
         finally{_gate.Release();}

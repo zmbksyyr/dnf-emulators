@@ -113,11 +113,11 @@ internal static partial class AdventureStoreTests
         public RouteContext Context {get;}
         public ushort Sequence;
         public NativeAdventureClient(LocalGmGameTests.Fixture fixture,LocalMercenaryRules rules,
-            ILocalProgressionCatalog? progression=null,ILocalSkillCatalog? skills=null)
+            ILocalProgressionCatalog? progression=null,ILocalSkillCatalog? skills=null,Func<DateTimeOffset>? now=null)
         {
             Session=new GameSession(4,new LocalSupportExecutor(fixture.Store,fixture.Store,new SupportItems(),
                 new LocalAdventureExecutor(fixture.Store,rules,new LocalEntryExecutor(fixture.Store,
-                    new LocalEntryTests.SyntheticTemplates()),()=>AdventureStoreTests.Start,progression,skills)));
+                    new LocalEntryTests.SyntheticTemplates()),now??(()=>AdventureStoreTests.Start),progression,skills)));
             _module=new LocalEntryModule(fixture.Store,[],()=>10019);
             Handlers=LocalNativeGapModule.Routes(NativeFinishedModule.Routes(_module.Routes().Where(r=>r.Key.Opcode==143)
                 .Concat(LocalAdventureModule.Routes(rules)).Concat(LocalRaidModule.Routes())),fixture.Store)
@@ -163,22 +163,24 @@ internal static partial class AdventureStoreTests
     {
         var fixture=setup.Fixture;
         await fixture.Store.ReleaseOwnerAsync(fixture.Account.OwnerGuid,default);
-        Sql(setup,$"UPDATE native_adventure_growth_capsule SET experience=116914950 WHERE account_id={me}");
+        Sql(setup,$"UPDATE native_adventure_growth_capsule SET experience=119643749 WHERE account_id={me}");
         bool previous=NativeGameCodec.Enabled;
         try
         {
             NativeGameCodec.Enabled=true;
             await using var client=new NativeAdventureClient(fixture,Rules,progression,skills);
             await client.Start();
-            var (profile,_)=await LocalAdventureModule.Bootstrap(client.Context,default);
-            Check.Bytes(LocalServerNoticePackets.Announcement("冒险团成长胶囊已攒满10个，请使用50~94级角色在城镇领取。"),
-                client.Frames.Single(p=>p.Opcode==LocalServerNoticePackets.Opcode).Body);
+            var (profile,counters)=await LocalAdventureModule.Bootstrap(client.Context,default);
+            Check.True(client.Frames.Count==0);
+            Check.Bytes(LocalMercenaryPackets.Counters(0,0,false),counters);
             Check.Equal(116914950UL,BinaryPrimitives.ReadUInt64LittleEndian(profile.AsSpan(7442)));
             Check.Equal(10_000_000u,BinaryPrimitives.ReadUInt32LittleEndian(profile.AsSpan(7450)));
+            Check.Equal(119643749L,(long)Sql(setup,$"SELECT experience FROM native_adventure_growth_capsule WHERE account_id={me}")!);
             await client.Send(1491,[],37,1331,1337,1491);
             Check.Bytes([1],client.Frames[^1].Body);
             var progress=client.Frames[2].Body;
-            Check.Equal(0UL,BinaryPrimitives.ReadUInt64LittleEndian(progress.AsSpan(30)));
+            Check.Equal(2728799UL,BinaryPrimitives.ReadUInt64LittleEndian(progress.AsSpan(30)));
+            Check.Bytes(client.Frames[1].Body[7442..7454],progress[30..42]);
             Check.Equal(0u,BinaryPrimitives.ReadUInt32LittleEndian(progress.AsSpan(38)));
             Check.Equal((long)Sql(setup,$"SELECT experience FROM native_adventure_account WHERE account_id={me}")!,
                 (long)BinaryPrimitives.ReadUInt64LittleEndian(client.Frames[1].Body.AsSpan(26)));
@@ -447,6 +449,52 @@ internal static partial class AdventureStoreTests
             await client.Send(1468,[0,0x33,..new byte[14]],1468);
             Check.Bytes([1,1,LocalChannelInformationPackets.ServerGroup,1,0,0,0,0,0,0,0,0,100,0,0,0],client.Frames[0].Body[..16]);
             Check.Equal((ushort)3,BinaryPrimitives.ReadUInt16LittleEndian(client.Frames[0].Body.AsSpan(54)));
+            await client.Send(1468,[0,0x43,..new byte[14]],1468);
+            Check.Bytes([1,0],client.Frames.Single().Body);
+            await client.Send(1468,[0,0x23],1468);
+            Check.Equal(id,BinaryPrimitives.ReadUInt32LittleEndian(client.Frames.Single().Body.AsSpan(16)));
+            byte group=client.Frames.Single().Body[2];
+            await client.Send(1469,[group,..BitConverter.GetBytes(id),0,0x23]);
+            Check.True(client.Frames.Select(f=>f.Opcode).SequenceEqual(new ushort[]{1469,1331}));
+            string BookDoc()=>(string)Sql(setup,"SELECT payload FROM native_account_doc WHERE domain='adventure_expedition'")!;
+            string registered=BookDoc();
+            foreach(byte[] invalid in new byte[][]{[group,..BitConverter.GetBytes(id),1,0x23],
+                [group,..BitConverter.GetBytes(id),0,0x22],[group,..BitConverter.GetBytes(id+1u),0,0x23],
+                [group,..BitConverter.GetBytes(id),0,0x13],[group,..BitConverter.GetBytes(id),0,0x23,1]})
+            {
+                await client.Send(1469,invalid,1469);
+                Check.Bytes([0,7,0],client.Frames.Single().Body);
+                Check.Equal(registered,BookDoc());
+            }
+            await client.Send(1470,[0,0x13],1470);
+            Check.Bytes([0,7,0],client.Frames.Single().Body);
+            Check.Equal(registered,BookDoc());
+            await store.ReleaseOwnerAsync(client.Owner,default);
+            await using var again=new NativeAdventureClient(setup.Fixture,Rules);
+            await again.Start();
+            var account=again.Session.Snapshot.Get<LocalAccountSnapshot>()!;
+            var profile=(await store.ReadAdventureAsync(account,false,default)).Profile;
+            Check.Equal(id,profile.Selections[(0,3)]);
+            var selected=account.Selected!;
+            var other=selected with {Id=(ushort)(selected.Id+1),Name="Other"};
+            var pair=account with {Characters=[other,selected with {Level=95}]};
+            Check.Equal(selected.Name,LocalAdventureModule.View(pair,profile,null).Members.Single().Name);
+            foreach(byte job in new byte[]{9,10})
+            {
+                var special=selected with {Job=job,Gameplay=selected.Gameplay with
+                    {Progression=selected.Gameplay.Progression with {GrowType=0x20}}};
+                Check.True(LocalAdventureBook.Matches(special,job,1,2)&&!LocalAdventureBook.Matches(special,job,1,3));
+                Check.Equal((byte)1,LocalAdventureModule.View(account with {Characters=[special]},profile,null).Members.Single().Grow);
+            }
+            await again.Send(1470,[0,0x23]);
+            Check.True(again.Frames.Select(f=>f.Opcode).SequenceEqual(new ushort[]{1470,1331}));
+            Check.Bytes([1],again.Frames[0].Body);
+            await store.ReleaseOwnerAsync(again.Owner,default);
+            await using var removed=new NativeAdventureClient(setup.Fixture,Rules);
+            await removed.Start();
+            var cleared=(await store.ReadAdventureAsync(removed.Session.Snapshot.Get<LocalAccountSnapshot>()!,false,default)).Profile;
+            Check.True(cleared.Selections.IsEmpty);
+            Check.Equal(other.Name,LocalAdventureModule.View(pair,cleared,null).Members.Single().Name);
         }
         finally{NativeGameCodec.Enabled=previous;}
     }

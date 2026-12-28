@@ -12,11 +12,12 @@ using Fixture=Serve100.Tests.QuestCinematicTests.Fixture;
 
 namespace Serve100.Tests;
 
-internal static class TitleQuestTests
+internal static partial class TitleQuestTests
 {
     private const uint Quest=6533;
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("C560 title animation verifies ownership, clears, rolls back and survives native actor projection",CloneTitle);
         yield return("Title quest C409 commits once per sequence, survives login and stays on its character",Progress);
         yield return("Title quest C409 rejects invalid reports and inactive combat without changing SQLite",Rejected);
         yield return("Title quest C409 completes once and registers one category 1 title",Complete);
