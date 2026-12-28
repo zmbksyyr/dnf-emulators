@@ -25,7 +25,8 @@ ACT8（第一季第八章「暗夜降临」）的客户端脱壳与服务端模�
 │  ├─ launcher-player/      # 玩家联机版登录器（V）
 │  ├─ launcher-player-v10/  # 玩家联机版登录器（V1.0）
 │  ├─ launcher-gm/          # （单机或服主）万能一键登录器（V，无 QoL，含云模式）
-│  └─ launcher-gm-v10/      # （单机或服主）万能一键登录器（V1.0，保留 QoL，含云模式）
+│  ├─ launcher-gm-v10/      # （单机或服主）万能一键登录器（V1.0，保留 QoL，含云模式）
+│  └─ clientmod/            # 105度游戏管家内辅 act8qol.c（V1.0，i686-w64-mingw32-gcc 构建）
 ├─ configs/                 # 两套默认配置
 │  ├─ vanilla/server.ini    # V 版（register_port=7003）
 │  └─ mod/server.ini        # V1.0 版（register_port=7003）
@@ -55,6 +56,19 @@ dotnet publish src/server/Citris60.Server/Citris60.Server.csproj `
 
 - 玩家联机版登录器：`dotnet build src/launcher-player/Act8Launcher.csproj -c Release`（V1.0 版在 `launcher-player-v10`，仅标题不同）。
 - 万能一键登录器：运行 `src/launcher-gm/build.cmd`（V1.0 版在 `launcher-gm-v10/build.cmd`），用 .NET Framework 4.0 csc 编译 `Program.cs` + `CloudDeploy.cs`。
+
+### 105度游戏管家内辅（V1.0，`act8qol.dll`）
+
+`src/clientmod/act8qol.c` 编译为 32 位 `act8qol.dll`，用 MinGW-w64 **i686** GCC（本机：`D:\mingw32\bin\i686-w64-mingw32-gcc.exe`）：
+
+```bat
+src\clientmod\build.cmd
+:: 等价于：
+:: i686-w64-mingw32-gcc -shared -O2 -finput-charset=UTF-8 -fexec-charset=GBK ^
+::   -o act8qol.dll act8qol.c -luser32 -lgdi32 -lws2_32 -lmsimg32 -static-libgcc
+```
+
+产物 `act8qol.dll` 放到 `Client\`（连同 `qol.ini` / `qol_db.txt` / `qol_bg.bmp` / `qol_abyss.bmp` / `evt_art\`）与 `105度游戏管家\`。仅 V1.0 使用，V 版不含管家。
 
 ## 分发策略（重要）
 
@@ -88,7 +102,8 @@ dotnet publish src/server/Citris60.Server/Citris60.Server.csproj `
 | Script.pvf | 94,581,572 B · `0847414E647863B8CD9D4D6013AFF0E3` | 94,864,896 B · `7C2EDCF90FEF09E9D39D803C2A66D1BB` |
 | DNF.exe | 23,119,224 B · `086E16E7F32A67895A72FB08A8172C85` | 23,119,224 B · `7E2974E3E8FD0022941FC334B2DDC0DB` |
 | 玩家联机版登录器 | 83,456 B · `9EF8A9B7DC30F3589D9B707489FB6F02` | 83,456 B · `AA4F1D7E83A6A5C3F1CF73D3E2BC7183` |
-| 万能一键登录器 | 135,168 B · `F9935310CF984090E67D6BCD235387CF` | 161,280 B · `85AAEC95F849DC9B7728A67E0188F718` |
+| 万能一键登录器 | 135,168 B · `43FC41A1E59FB3B45FCF1AF578AB57AF` | 161,280 B · `C9C50F8280D3018C9962F9DE830BE6FD` |
+| 105度游戏管家 `act8qol.dll` | — | 319,063 B · `D6B637D28D9FF9CF45563324FEB4DFAB` |
 | 空库 sqlite | 720,896 B · `5A3D5C6D6E065BA466BA307B41804A35` | 774,144 B · `35E33A0A097154B007641D85F15484BA` |
 
 ## 许可与免责声明
