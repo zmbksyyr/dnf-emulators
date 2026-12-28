@@ -196,7 +196,7 @@ public sealed partial class GameServer
                 case 53 when room?.Round == DuelRound.Waiting && body.Length == 1:
                     await SetDuelReadyAsync(room, seat!, body[0] != 0);
                     break;
-                case 54 when room?.Round == DuelRound.Waiting && seat == room.Owner && body.Length == 1 && body[0] is DuelIndividualMode or DuelTeamMode:
+                case 54 when room?.Round == DuelRound.Waiting && !room.IsPractice && seat == room.Owner && body.Length == 1 && body[0] is DuelIndividualMode or DuelTeamMode:
                     await SetDuelModeAsync(room, body[0]);
                     break;
                 case 55 when room?.Round == DuelRound.Fighting && seat!.Combatant && seat.Alive && body.Length is 2 or 5 or 12
@@ -484,7 +484,14 @@ public sealed partial class GameServer
         {
             ClearDuelSeat(leaving);
             await ReturnDuelMemberToLobbyAsync(player, room, leaving.Index);
-            await PublishDuelAsync(DuelObservers(room), 43, DuelSeats(room, new[] { leaving }));
+            // Clearing the only seat leaves no practice observers. The owner
+            // still needs the empty seat notification to close the room UI.
+            if (room.IsPractice)
+            {
+                if (_duelLobby.Contains(player))
+                    await SendDuelAsync(player, 43, DuelSeats(room, new[] { leaving }));
+            }
+            else await PublishDuelAsync(_duelLobby, 43, DuelSeats(room, new[] { leaving }));
             await RefreshDuelRoomAfterDepartureAsync(room, roundEnded: false);
             await RefreshDuelLobbyPreviewsAsync(player);
             return;

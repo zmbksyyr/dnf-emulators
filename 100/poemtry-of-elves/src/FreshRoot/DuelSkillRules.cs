@@ -64,7 +64,9 @@ internal static class DuelSkillRules
             var def = SkillBranches.Get(job, skill[0], grow);
             if (def != null && !def.Active) yield return skill;
         }
-    }    // These passives also have verified client action branches keyed on positive rank.
+    }
+
+    // These passives also have verified client action branches keyed on positive rank.
     public static int FormOverrideSkill(int job, byte grow) => (job, grow & 15) switch
     {
         (0, 3) => 340, // Mercilessness (Berserker)
