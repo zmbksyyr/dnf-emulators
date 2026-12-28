@@ -39,7 +39,7 @@ internal static partial class PartyWorldTests
             first[0]=last[0]=mode;
             await ExerciseHorn(id,first,last,local);
         }
-        foreach(var mode in new byte[]{14,15,62,77})
+        foreach(var mode in new byte[]{14,15,62})
         {
             first[0]=mode;
             Check.True(!LocalMegaphonePackets.TryRead(first,out _,out _));

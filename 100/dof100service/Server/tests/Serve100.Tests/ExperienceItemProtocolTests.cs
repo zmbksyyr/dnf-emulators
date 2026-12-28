@@ -44,6 +44,7 @@ internal static class ExperienceItemProtocolTests
     {
         yield return("Experience item independent native15B and padded16B use, exact16B ACK44 vectors reject malformed input",Vectors);
         yield return("Experience item Host44 intercept preserves potion fallback unrelated routes and request fields",Routes);
+        yield return("Experience item action use507 resolves the bag slot and leaves other actions alone",ActionUse);
         yield return("Experience item Host town and dungeon projection replay refusal rejection lease loss and send failures",Projection);
         yield return("Experience item native44 real TCP SQLite once-only growth replay potion compatibility and reconnect",CommerceIntegrationTests.ExperienceItemTcp);
     }
@@ -113,6 +114,34 @@ internal static class ExperienceItemProtocolTests
         foreach(byte[] malformed in new byte[][]{Use[..14],[..Use,1],[..Use,0,0]})
             await Check.ThrowsAsync<ProtocolException>(async()=>await handlers.Experience.HandleAsync(Packet(44,malformed),context,default));
         Check.Equal(2,owner.Commands.Count);Check.Equal(4,handlers.Inner.Calls);
+    }
+    private sealed record Seed(LocalAssetsSnapshot Assets):SessionCommand,IModuleOutcome
+    {
+        public string Status=>"Seed";
+        public ImmutableArray<IModuleState> StateChanges=>[Assets];
+    }
+    private sealed class Seeding(ICommandExecutor inner):ICommandExecutor
+    {
+        public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+            =>command is Seed seed?ValueTask.FromResult(new CommandEffect("Seed",seed)):inner.ExecuteAsync(command,context,token);
+    }
+    private static async Task ActionUse()
+    {
+        var owner=new Owner{Account=LocalAccountSnapshot.Empty(Guid.NewGuid())};await using var session=new GameSession(8,new Seeding(owner));
+        var frames=new List<WirePacket>();var context=new RouteContext(session,(raw,_)=>
+        {frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
+        LocalItemAsset Item(uint id,ushort slot)=>new(Guid.NewGuid(),Template with {TemplateId=id},3,0,slot,new(0,0),[],[]);
+        await session.SubmitAsync(new Seed(new(session.Id,1,1,1,[]){PersonalCargoCapacity=0,Items=[Item(7001,65),Item(7002,66)]}));
+        var original=new Original();
+        var route=new LocalExperienceItemModule(new Catalog(),new LocalGameplayRulesTests.QuestCatalog()).Routes(
+            [new(new(TransportKind.Game,PacketDirection.ClientToServer,1,507),original)]).Single(r=>r.Key.Opcode==507).Value;
+        byte[] body=new byte[19];body[0]=65;body[7]=99;
+        await route.HandleAsync(Packet(507,body),context,default);
+        Check.Equal(new LocalExperienceItemCommand(Sequence,65,0,0,7001),owner.Commands.Single());
+        Check.Equal((ushort)507,frames[0].Opcode);
+        body[0]=66;await route.HandleAsync(Packet(507,body),context,default);
+        body[0]=67;await route.HandleAsync(Packet(507,body),context,default);
+        Check.Equal(2,original.Calls);Check.Equal(1,owner.Commands.Count);
     }
     private static async Task Projection()
     {

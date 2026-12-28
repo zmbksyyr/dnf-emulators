@@ -63,7 +63,7 @@ internal static class LocalTradeTests
         var store=SqliteStateStore.OpenPlayers(Path.Combine(root,"players.sqlite3"),root,new Policy());
         await store.InitializeLocalEntryAsync(default);
         await Seed(store,"chestone",true);await Seed(store,"chesttwo",false);
-        GameSession Member(string name)=>new(8,new LocalGuildCargoExecutor(store,new Policy(),
+        GameSession Member(string name)=>new(8,new LocalGuildCargoExecutor(store,
             new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new LocalEntryTests.SyntheticTemplates())))){Account=name};
         await using var seller=Member("chestone");await using var buyer=Member("chesttwo");
         var a=await Login(seller);var b=await Login(buyer);

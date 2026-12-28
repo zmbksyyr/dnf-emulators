@@ -24,7 +24,7 @@ public static class LocalGuildCompoundModule
             try
             {
                 request=LocalGuildCompoundPackets.Read(packet.Body);
-                if(request.Grade>6 || request.Slots.Any(slot=>slot>ushort.MaxValue))
+                if(request.Grade>6 || request.Slots.Take((int)request.Count).Any(slot=>slot>ushort.MaxValue))
                     throw new ProtocolException("Guild compound grade or slot is outside the list38 schema");
             }
             catch(ProtocolException ex)

@@ -22,6 +22,20 @@ public sealed partial class LocalPartyWorld
         return MegaphoneTown(peer.Session,peer.ChannelId);
     }
 
+    /// <summary>把角色当前播放的表情发给同场景和同队的其他玩家。</summary>
+    internal async ValueTask FaceAsync(GameSession session,byte[] body,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(session.Id,out var peer))return;
+            var party=PartyOfCore(peer);
+            foreach(var target in _peers.Values.Where(p=>p!=peer&&(SameScene(peer,p)||party?.Members.Contains(p)==true)).ToArray())
+                if(target.Current&&SessionCurrent(target))await SendFramesAsync(target,0,[(0,1523,body)],token);
+        }
+        finally{_gate.Release();}
+    }
+
     internal async ValueTask<bool> MegaphoneAsync(GameSession session,byte mode,ushort slot,byte[] text,byte[] links,
         ushort sequence,CancellationToken token)
     {
@@ -64,7 +78,7 @@ public sealed partial class LocalPartyWorld
             await SendFramesAsync(peer,sequence,[(0,notice,broadcast),(0,14,delta),(1,ack,LocalMegaphonePackets.Accepted())],token);
             foreach(var target in _peers.Values)
             {
-                if(target==peer||mode==LocalMegaphone.ChannelMode&&target.ChannelId!=peer.ChannelId
+                if(target==peer||mode is LocalMegaphone.ChannelMode or LocalMegaphone.ExpeditionMode&&target.ChannelId!=peer.ChannelId
                     ||!MegaphoneOnline(target,out var recipient)||delivery.BlockedBy.Contains(recipient))continue;
                 await SendFramesAsync(target,0,[(0,notice,broadcast)],token);
             }

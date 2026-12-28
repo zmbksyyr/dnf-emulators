@@ -112,11 +112,16 @@ internal static class WeeklyMissionTests
         public bool Recommended(uint dungeon,byte level)=>dungeon==100000151;
         public int? Rarity(uint template)=>null;
     }
+    private sealed class NoMileage:ILocalMileageCatalog
+    {
+        public LocalMileageOffer? Find(uint sku)=>null;
+        public uint BagAmount(uint templateId)=>0;
+    }
     private static async Task ReturnDungeon()
     {
         var rewards=Enumerable.Range(490023294,14).Select(n=>(uint)n).ToImmutableArray();
         await using var f=await ActivityFixture.New("return-dungeon",(store,inner,clock)=>
-            new LocalSupportExecutor(store,store,new ActivityFixture.Templates(_=>false),inner,clock.GetUtcNow,
+            new LocalSupportExecutor(store,store,new ActivityFixture.Templates(_=>false),new LocalMileageExecutor(store,new NoMileage(),_=>null,_=>null,inner),clock.GetUtcNow,
                 attendance:[490023280],dungeonRewards:rewards));
         f.Store.BindActivityCatalog(new RecommendedCatalog());
         int contribution=80;
@@ -155,6 +160,36 @@ internal static class WeeklyMissionTests
         contribution=175;await Play(f,("dungeon-settlement:v1:guild:result",new{Dungeon=10u},new{}));
         Check.Equal(175,(await f.Store.ReadMileageProgressAsync(f.Account,default))[7]);
         contribution=600;Check.Equal(500,(await f.Store.ReadMileageProgressAsync(f.Account,default))[7]);
+        async Task Claim(int action,int argument,uint result)
+        {
+            var body=new byte[21];
+            BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(13),action);BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(17),argument);
+            f.Frames.Clear();
+            await mileage.HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,1911,2,false,body,[]),f.Context,default);
+            Check.Equal(13,f.Frames[0].Body.Length);
+            Check.Equal(result,BinaryPrimitives.ReadUInt32LittleEndian(f.Frames[0].Body.AsSpan(1)));
+        }
+        using(var db=new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={f.Path};Pooling=False"))
+        {
+            db.Open();
+            using var seed=db.CreateCommand();
+            seed.CommandText="UPDATE native_account_doc SET payload=json_set(payload,'$.S9Progress',json('[0,0,0,10800,0,0,0,500,0,2]')) WHERE domain='mileage_mission'";
+            Check.Equal(1,seed.ExecuteNonQuery());
+        }
+        long points=f.Assets.Mileage;
+        await Claim(1,0,1);
+        await Claim(0,1,1);await Claim(0,4,0);await Claim(0,4,1);await Claim(0,10,0);await Claim(0,11,1);
+        Check.Equal(points,f.Assets.Mileage);
+        await Claim(1,0,0);
+        Check.True(f.Frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{1911,524,413,2091}));
+        Check.Equal(points+50,f.Assets.Mileage);
+        var view=f.Frames[3].Body;
+        Check.Equal(200,BinaryPrimitives.ReadInt32LittleEndian(view));
+        Check.True(view.AsSpan(4,4).SequenceEqual(new byte[]{1,0,0,0}));
+        Check.Equal(1,(int)view[16+12*3]);Check.Equal(1,(int)view[16+12*9]);Check.Equal(0,(int)view[16+12*7]);
+        await Claim(1,0,1);await Claim(1,1,1);await Claim(1,4,1);
+        await Claim(0,8,0);await Claim(2,1,1);
+        Check.Equal(points+50,f.Assets.Mileage);
         await Click(4,true);
         await Click(4,false);
         await Click(3,false);

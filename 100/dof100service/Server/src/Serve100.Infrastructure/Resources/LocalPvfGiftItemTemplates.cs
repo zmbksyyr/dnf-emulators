@@ -270,6 +270,7 @@ public static class LocalPvfGiftItemTemplates
                 "remodel lottery" when lotteryCatalogSource&&id is 490021204 or 490021645&&stackableType=="`[remodel lottery]` 0"=>"waste",
                 "random upgradable legacy" when keyedRandomBox=>"waste",
                 "lucky box" when ancientLuckyBox=>"waste",
+                "random disguise" when LocalDisguiseRules.Expedition(id)=>"waste",
                 "coupon" when couponSource=>"waste",
                 "disguise" or "gold kaleido" or "upgrade limit cube" when intactOrdinary=>"waste",
                 // Native kind12 shares the ordinary source core; rendering is a later use operation.

@@ -1138,7 +1138,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                         {
                             freeCard=cardRewards?.Plan(run,rewardWeight,play.RankPoint,account.Selected!,luck,
                                 run.Definition.Hope is not null&&account.Premium.Privilege.Active(_time.GetUtcNow()));
-                            paidCard=run.Definition.DedicatedDropsOnly?null:paidCardRewards?.Plan(run,rewardWeight,account.Selected!,luck);
+                            paidCard=run.Definition.DedicatedDropsOnly||run.Definition.Aeterna is not null?null:paidCardRewards?.Plan(run,rewardWeight,account.Selected!,luck);
                             if(freeCard?.Luck is not null||paidCard?.Luck is not null)
                                 _pendingCards=new(account.OwnerGuid,account.Epoch,account.Selected!.Id,run.RunId,input.Body,rewardWeight,play.RankPoint,freeCard,paidCard);
                         }

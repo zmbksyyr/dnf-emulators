@@ -23,7 +23,21 @@ public interface ILocalMileageCatalog
 }
 public sealed record LocalMileageBuyCommand(ushort Sequence,ImmutableArray<uint> Skus,string OperationId) : SessionCommand;
 public sealed record LocalMileageBagCommand(ushort Sequence,ushort Slot,string OperationId) : SessionCommand;
-public enum LocalMileageStatus { Bought,BagUsed,Rejected,InsufficientMileage,LeaseLost,PersistenceFailure }
+public sealed record LocalMileageStageCommand(ushort Sequence,int Stage,string OperationId) : SessionCommand;
+/// <summary>账号积分任务：每行进度、已领任务位、已领里程碑位。</summary>
+public sealed record LocalMileageMissionState(ImmutableArray<int> Progress,int Claimed,int Stages)
+{
+    public int Points=>Enumerable.Range(0,LocalMileageRules.MissionPoints.Length).Where(i=>(Claimed>>i&1)!=0).Sum(i=>LocalMileageRules.MissionPoints[i]);
+    public bool CanClaimStage(int stage)=>stage>=0&&stage<LocalMileageRules.Stages.Length&&(Stages>>stage&1)==0
+        &&Points>=LocalMileageRules.Stages[stage].Points;
+}
+public interface ILocalMileageStageStore
+{
+    /// <summary>里程碑领取位与钱包积分在同一事务内提交。</summary>
+    ValueTask<IPreparedLocalAssetsWrite> PrepareMileageStageAsync(LocalAccountSnapshot owner,LocalAssetsSnapshot before,
+        LocalAssetsSnapshot next,int stage,CancellationToken token);
+}
+public enum LocalMileageStatus { Bought,BagUsed,StageClaimed,Rejected,InsufficientMileage,LeaseLost,PersistenceFailure }
 public sealed record LocalMileageOutcome(LocalMileageStatus Result,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,
     long Before=0,long After=0,string? Reason=null,bool Apply=false) : IModuleOutcome
 {
@@ -39,6 +53,9 @@ public static class LocalMileageRules
 {
     public const string ReceiptPrefix="mileage:";
     public const uint BagAction=72;
+    // chn_mileageshopmission.etc：十个任务的点数，以及累计点数里程碑（点数、积分）。
+    public static readonly ImmutableArray<int> MissionPoints=[100,150,120,50,150,120,100,150,80,150];
+    public static readonly ImmutableArray<(int Points,int Mileage)> Stages=[(200,50),(400,100),(600,150),(800,200)];
     // PVF 的限制编号都是几百以内的小数，积分商品 SKU 从一百万起，两者不会撞。
     public static bool IsProductKey(uint key)=>key is >=1_000_000 and <=int.MaxValue;
     /// <summary>限购计数变化是否由本次新增的积分购买回执带来。</summary>
@@ -85,7 +102,7 @@ public sealed class LocalMileageExecutor(ILocalAssetsStore store,ILocalMileageCa
     private const string Version="LocalMileage/v1";
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
-        if(command is not (LocalMileageBuyCommand or LocalMileageBagCommand))return await inner.ExecuteAsync(command,context,token);
+        if(command is not (LocalMileageBuyCommand or LocalMileageBagCommand or LocalMileageStageCommand))return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         var before=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Result(LocalMileageStatus status,string? reason=null)=>new("LocalMileage",
@@ -96,7 +113,8 @@ public sealed class LocalMileageExecutor(ILocalAssetsStore store,ILocalMileageCa
             if(account.Selected is not {Gameplay.Initialized:true} character||before is null||!before.Current(account)||account.Phase!=LocalEntryPhase.TownReady)
                 return Result(LocalMileageStatus.Rejected,"Mileage requires a loaded town character");
             var now=(clock??(()=>DateTimeOffset.UtcNow))();
-            string operation=command is LocalMileageBuyCommand b?b.OperationId:((LocalMileageBagCommand)command).OperationId;
+            string operation=command switch{LocalMileageBuyCommand b=>b.OperationId,LocalMileageStageCommand s=>s.OperationId,
+                _=>((LocalMileageBagCommand)command).OperationId};
             if(!Guid.TryParse(operation,out Guid operationId)||operationId==Guid.Empty)return Result(LocalMileageStatus.Rejected,"Mileage intent has no identity");
             string key=LocalMileageRules.ReceiptPrefix+operationId.ToString("N");
             var grants=ImmutableArray.CreateBuilder<LocalAssetGrant>();var specials=ImmutableArray.CreateBuilder<LocalSpecialAssetGrant>();
@@ -137,6 +155,11 @@ public sealed class LocalMileageExecutor(ILocalAssetsStore store,ILocalMileageCa
                 if(before.Mileage<price)return new("LocalMileage",new LocalMileageOutcome(LocalMileageStatus.InsufficientMileage,account,before,before.Mileage,before.Mileage,"Insufficient mileage"));
                 delta=-price;
             }
+            else if(command is LocalMileageStageCommand claim)
+            {
+                if(claim.Stage<0||claim.Stage>=LocalMileageRules.Stages.Length)return Result(LocalMileageStatus.Rejected,"Unknown mileage stage");
+                kind="stage";delta=LocalMileageRules.Stages[claim.Stage].Mileage;
+            }
             else
             {
                 var bag=(LocalMileageBagCommand)command;kind="bag";
@@ -156,11 +179,13 @@ public sealed class LocalMileageExecutor(ILocalAssetsStore store,ILocalMileageCa
             if(before.Receipts.ContainsKey(key))return Result(LocalMileageStatus.Rejected,"Mileage intent was already committed");
             var nextCharacter=specials.Count==0?character:character with {Gameplay=LocalSpecialAssetsRules.PlanGrant(character.Gameplay,specials.ToImmutable())};
             var planned=LocalAssetMutations.PlanChange(account,before,debits,grants.ToImmutable(),new(),new(key,input,result),nextCharacter) with {Mileage=after,CashPurchases=purchases};
-            var write=await store.PrepareGameplayChangeAsync(account,before,nextCharacter,planned,token);
+            var write=command is LocalMileageStageCommand row
+                ?await ((ILocalMileageStageStore)store).PrepareMileageStageAsync(account,before,planned,row.Stage,token)
+                :await store.PrepareGameplayChangeAsync(account,before,nextCharacter,planned,token);
             try
             {
                 LocalPreparedGameplayProof.Validate(write,account,before,nextCharacter,planned);
-                var status=command is LocalMileageBuyCommand?LocalMileageStatus.Bought:LocalMileageStatus.BagUsed;
+                var status=command switch{LocalMileageBuyCommand=>LocalMileageStatus.Bought,LocalMileageStageCommand=>LocalMileageStatus.StageClaimed,_=>LocalMileageStatus.BagUsed};
                 var success=new CommandEffect("LocalMileage",new LocalMileageOutcome(status,write.ProposedAccount,write.ProposedAssets,before.Mileage,after,Apply:true)
                     {RefreshSpecialAssets=specials.Count!=0,BeforePurchase=status==LocalMileageStatus.Bought?before:null});
                 return new("LocalMileage",Prepared:new LocalDungeonPreparedEffect(write,success,Result(LocalMileageStatus.PersistenceFailure,"Commit rolled back")));

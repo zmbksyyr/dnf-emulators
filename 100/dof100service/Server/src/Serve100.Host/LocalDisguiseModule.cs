@@ -10,8 +10,9 @@ public static class LocalDisguiseModule
         var state=context.Session.Snapshot.Get<LocalDisguiseState>();
         var run=context.Session.Snapshot.Get<LocalDungeonState>();
         if(account is null||state is null||!state.Current(account)||account.Phase!=LocalEntryPhase.TownReady
-            ||state.Character!=view.Id||state.Town!=view.Town||state.Area!=view.Area||state.Kind==0||state.EndsAt<=DateTimeOffset.UtcNow.ToUnixTimeSeconds()
-            ||run is not null&&run.Current(account)&&run.Phase is not (LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting))return view;
+            ||state.Character!=view.Id||!LocalDisguiseRules.Visible(state,view.Town,view.Area)||state.Kind==0||state.EndsAt<=DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+            ||!LocalDisguiseRules.Expedition(state.Use.TemplateId)
+                &&run is not null&&run.Current(account)&&run.Phase is not (LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting))return view;
         return view with {Disguise=new(state.Kind,state.Form)};
     }
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
@@ -31,7 +32,7 @@ public static class LocalDisguiseModule
             if(packet.Opcode==44)
             {
                 use=LocalPotionPackets.Read(packet.Body);
-                if(use.TemplateId!=LocalDisguiseRules.Book)return await inner!.HandleAsync(packet,context,token);
+                if(!LocalDisguiseRules.Supported(use.TemplateId))return await inner!.HandleAsync(packet,context,token);
                 command=new LocalDisguiseUseCommand(new(packet.Sequence,use.Slot,use.List,use.NativeReference,use.TemplateId,use.Reserved));
             }
             else if(packet.Opcode==211)
@@ -45,6 +46,8 @@ public static class LocalDisguiseModule
                 await Send(1,44,outcome.Result==LocalDisguiseStatus.Used?LocalPotionPackets.Accepted(use):LocalPotionPackets.Rejected(use));
                 if(outcome.Result is LocalDisguiseStatus.Used or LocalDisguiseStatus.Replay&&outcome.Assets is {} assets)
                     await Send(0,13,LocalAssetsModule.BagPacket(assets));
+                if(outcome.Result==LocalDisguiseStatus.Rejected&&LocalDisguiseRules.Expedition(use.TemplateId))
+                    await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(LocalUseItemRules.Notice(outcome.Reason)));
             }
             else if(outcome.Result is LocalDisguiseStatus.Applied or LocalDisguiseStatus.Cancelled or LocalDisguiseStatus.Replay)
             {
@@ -53,7 +56,8 @@ public static class LocalDisguiseModule
                 // this local projection choice does not claim an original-server packet capture.
                 var run=context.Session.Snapshot.Get<LocalDungeonState>();
                 if(outcome.Account.Phase==LocalEntryPhase.TownReady
-                    &&(run is null||!run.Current(outcome.Account)||run.Phase is LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting))
+                    &&(outcome.Receipt is {} shape&&LocalDisguiseRules.Expedition(shape.Use.TemplateId)
+                        ||run is null||!run.Current(outcome.Account)||run.Phase is LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting))
                 {
                     await Send(0,2,LocalActorProjection.Mode0(context,view));
                     // 成品服抓包 20261217-145343 @738/@811/@1735：C211 后 0/2 紧跟 0/1330。

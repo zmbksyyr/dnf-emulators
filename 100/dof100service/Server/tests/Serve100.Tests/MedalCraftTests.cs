@@ -13,8 +13,25 @@ internal static class MedalCraftTests
         yield return("Guild gem and compound packets keep their captured native layouts",Packets);
         yield return("Medal upgrade, guardian gem embed and both guild compound families plan and revalidate",Flow);
         yield return("Medal upgrade and compound commit through SQLite and survive a fresh read",Storage);
+        yield return("Guild compound request with empty trailing slots reaches the craft owner",Request);
     }
 
+    private sealed class Capture:ICommandExecutor
+    {
+        public SessionCommand? Last;
+        public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+        {Last=command;return ValueTask.FromResult(new CommandEffect("Capture"));}
+    }
+    private static async Task Request()
+    {
+        var owner=new Capture();await using var session=new GameSession(8,owner);
+        var context=new RouteContext(session,(_,_)=>ValueTask.CompletedTask,(_,_)=>ValueTask.CompletedTask);
+        var handler=LocalGuildCompoundModule.Routes().Single(r=>r.Key.Opcode==829).Value;
+        var body=Convert.FromHexString("00000000000000000000000000"+"0200000003000000"+"3800000039000000FFFFFFFFFFFFFFFF");
+        await Check.ThrowsAsync<ProtocolException>(async()=>await handler.HandleAsync(
+            new(TransportKind.Game,PacketDirection.ClientToServer,1,829,1,false,body,[]),context,default));
+        Check.True(owner.Last is LocalEquipmentCraftCommand {CompoundCount:2,CompoundGrade:3} craft&&craft.CompoundSlots.SequenceEqual(new ushort[]{56,57}));
+    }
     private static Task Packets()
     {
         // Live frames 308/315/459: worn medal, gem stack and socket.
