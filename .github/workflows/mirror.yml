@@ -61,6 +61,8 @@ jobs:
         timeout-minutes: 110
         env:
           GIT_TERMINAL_PROMPT: "0"
+          # 上游可能含 Git LFS 指针且 LFS 对象缺失（如 60ACT8）；跳过 smudge，只镜像源码指针，大文件到上游 Release/网盘获取
+          GIT_LFS_SKIP_SMUDGE: "1"
         run: |
           set -uo pipefail
           git config user.name 'github-actions[bot]'
