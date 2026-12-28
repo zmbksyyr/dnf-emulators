@@ -11,7 +11,7 @@ const role = shallowRef(null);
 const scope = {
   'event-center':'全服活动','drop-rates':'全服配置','dungeon-rules':'副本档案',
   'guild-hall':'公会管理',gifts:'全服活动',clears:'全服查询',assist:'全服配置',
-  'self-loop':'全服配置','hot-update':'服务端','auction-bot':'全服配置',
+  'self-loop':'全服配置','hot-update':'服务端','auction-bot':'全服配置','channel-manager':'全服配置',
   'pickup-announce':'全服配置','account-manager':'账号管理','item-query':'全服查询',
 };
 const label = computed(()=>scope[props.current]);

@@ -321,6 +321,9 @@ public static class Program
                 }
                 var channels=LocalChannelCatalog.Read(Path.GetFullPath(gameplay.ChannelScript,root),includeOculus:true,includeRaids:options.NativeGameCodec,includeTowns:options.NativeGameCodec,publishAll:options.NativeGameCodec);
                 builder.Services.AddSingleton(channels);
+                builder.Services.AddSingleton(sp=>new LocalChannelSettings(
+                    Path.Combine(Path.GetDirectoryName(Path.GetFullPath(database))!,"channel-settings.json"),
+                    channels.Rows.Select(row=>row.Id)));
                 if(options.HttpPort!=0)
                 {
                     // 外网多账号：令牌经原生 1/1 登录请求带上来，只有原生 codec 路由 1/1。
@@ -337,7 +340,7 @@ public static class Program
                     builder.Services.AddSingleton(sp=>new LocalDuelLobby(root,sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<LocalCharacterTemplates>()));
                 builder.Services.AddSingleton(sp=>new LocalEntryModule(sp.GetRequiredService<ILocalEntryStore>(),channels.ChannelScript,
                     ()=>sp.GetRequiredService<TcpServer>().GamePort,channels,id=>sp.GetRequiredService<TcpServer>().GameChannelPort(id),sp.GetService<RemoteAccounts>(),
-                    sp.GetService<LocalPartyWorld>(),options,partyOptions,sp.GetService<LocalDuelLobby>(),sp.GetService<LocalGuildService>(),sp.GetService<ILocalQuestCatalog>()));
+                    sp.GetService<LocalPartyWorld>(),options,partyOptions,sp.GetService<LocalDuelLobby>(),sp.GetService<LocalGuildService>(),sp.GetService<ILocalQuestCatalog>(),sp.GetRequiredService<LocalChannelSettings>()));
                 if(gameplay.ClientDelegatedCombatEnabled)
                     builder.Services.AddSingleton(sp=>new LocalSemiRaidReconnect(sp.GetRequiredService<ILocalAssetsStore>(),
                         crow:()=>sp.GetRequiredService<Lazy<LocalBlackCrowRules?>>().Value,logger:sp.GetRequiredService<ILogger<LocalSemiRaidReconnect>>()));
@@ -376,7 +379,8 @@ public static class Program
                 petNames:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalPetNameCatalog>():null,
                 proficiency:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalProgressionCatalog>():null,
                 skills:gameplay.LocalAccountEnabled?sp.GetRequiredService<ILocalSkillCatalog>():null,
-                nativeTownProfile140:gameplay.NativeTownProfile140,relayDirectory:sp.GetService<LocalPartyWorld>()?.RelayDirectory)
+                nativeTownProfile140:gameplay.NativeTownProfile140,relayDirectory:sp.GetService<LocalPartyWorld>()?.RelayDirectory,
+                gameChannelAllowed:sp.GetService<LocalChannelSettings>() is {} channelLimits?channelLimits.IsEnabled:null)
                 {Guilds=sp.GetService<LocalGuildService>()});
             builder.Services.AddSingleton<IHostedService>(sp=>new FoundationService(sp.GetRequiredService<TcpServer>(),sp.GetRequiredService<IStateStore>(),
                 sp.GetRequiredService<IResourceProvider>(),sp.GetRequiredService<IHostApplicationLifetime>(),sp.GetRequiredService<ILogger<FoundationService>>(),probe,stop,
@@ -442,6 +446,8 @@ public static class Program
                     sp.GetRequiredService<LocalSkillCatalog>(),sp.GetRequiredService<ILocalProgressionCatalog>(),
                     string.IsNullOrWhiteSpace(gameplay.ClientDirectory)?null:Path.GetFullPath(gameplay.ClientDirectory,root),
                     sp.GetService<ILocalFateCatalog>()){LoginAccounts=sp.GetService<RemoteAccounts>(),Guilds=sp.GetService<LocalGuildService>(),AdventureRules=sp.GetRequiredService<AdventureResources>().Rules,
+                        ChannelCatalog=sp.GetRequiredService<LocalChannelCatalog>(),ChannelSettings=sp.GetRequiredService<LocalChannelSettings>(),
+                        ChannelPort=id=>sp.GetRequiredService<TcpServer>().GameChannelPort(id),
                         SinglePlayerProfiles=!options.RemoteAccess&&options.Address=="127.0.0.1",
                         Dungeons=(LocalDungeonCatalog)sp.GetRequiredService<ILocalDungeonCatalog>(),Drops=sp.GetService<LocalDungeonDropCatalog>(),
                         WisdomEquipment=sp.GetService<LocalWisdomEquipmentCatalog>(),

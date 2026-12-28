@@ -16,7 +16,7 @@ import { Swords, Users, Package, ScrollText, Settings, Star, Search, Sun, Moon,
   Layers, Send, ChartNoAxesColumn, ChevronDown, Ellipsis, LayoutDashboard, Boxes,
   Shield, BookOpen, Sparkles, Archive, Mail, RefreshCw, CircleUserRound,
   Heart, Database, Shirt, Store, Map, SlidersHorizontal, Trophy, Megaphone,
-  Gift, Calendar, Castle, WandSparkles, Coins, Flame, Bot, UserRoundCheck } from '@lucide/vue';
+  Gift, Calendar, Castle, WandSparkles, Coins, Flame, Bot, UserRoundCheck, Globe } from '@lucide/vue';
 
 const { routes, nav, groups, contextual, aliases, pinned, tabs, active, read, save, syncPins } = window.GmNavigation;
 const liveWorkspace = !window.GmCopy?.active;
@@ -36,7 +36,7 @@ const icons = {people:Users, items:Package, dungeon:Swords, server:Settings, pin
   'item-query':Boxes, premiums:Shield, 'raid-progress':BookOpen, wedding:Heart, mercenary:UserRoundCheck,
   'save-values':Database,wardrobe:Shirt,market:Store,weiyang:Map,'dungeon-rules':SlidersHorizontal,
   clears:Trophy,'pickup-announce':Megaphone,gifts:Gift,'event-center':Calendar,'guild-hall':Castle,
-  assist:WandSparkles,'self-loop':Coins,'hot-update':Flame,'auction-bot':Bot};
+  assist:WandSparkles,'self-loop':Coins,'hot-update':Flame,'auction-bot':Bot,'channel-manager':Globe};
 const item = path => ({name:title(path), path, icon:icons[path] || Layers});
 const searchTerm = computed(()=>query.value.trim().toLowerCase());
 const menus = computed(()=>{
