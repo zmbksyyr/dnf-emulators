@@ -230,7 +230,9 @@ namespace Act8Launcher
         [DllImport(DLL, CallingConvention = CallingConvention.Cdecl)] static extern int sqlite3_prepare_v2(IntPtr db, byte[] zSql, int nByte, out IntPtr stmt, out IntPtr tail);
         [DllImport(DLL, CallingConvention = CallingConvention.Cdecl)] static extern int sqlite3_bind_text(IntPtr stmt, int idx, byte[] val, int n, IntPtr destructor);
         [DllImport(DLL, CallingConvention = CallingConvention.Cdecl)] static extern int sqlite3_step(IntPtr stmt);
-        [DllImport(DLL, CallingConvention = CallingConvention.Cdecl)] static extern int sqlite3_column_text(IntPtr stmt, int col);
+        // sqlite3_column_text 返回 const unsigned char*（x64 下是 64 位指针），必须用 IntPtr 接收；
+        // 声明成 int 会把返回值截断，ColText 读取被截断的地址时会抛 AccessViolationException。
+        [DllImport(DLL, CallingConvention = CallingConvention.Cdecl)] static extern IntPtr sqlite3_column_text(IntPtr stmt, int col);
         [DllImport(DLL, CallingConvention = CallingConvention.Cdecl)] static extern long sqlite3_column_int64(IntPtr stmt, int col);
         [DllImport(DLL, CallingConvention = CallingConvention.Cdecl)] static extern int sqlite3_finalize(IntPtr stmt);
         [DllImport(DLL, CallingConvention = CallingConvention.Cdecl)] static extern IntPtr sqlite3_errmsg(IntPtr db);
@@ -255,7 +257,7 @@ namespace Act8Launcher
 
         static string ColText(IntPtr stmt, int col)
         {
-            IntPtr p = new IntPtr(sqlite3_column_text(stmt, col));
+            IntPtr p = sqlite3_column_text(stmt, col);
             if (p == IntPtr.Zero) return "";
             int len = 0;
             while (Marshal.ReadByte(p, len) != 0 && len < 4096) len++;
