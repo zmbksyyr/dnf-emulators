@@ -1922,7 +1922,6 @@ public sealed partial class ServerSession
             long now = UnixNow();
             bool permitted = true;
             ushort requiredLevel = 0;
-            byte requiredCreatureLevel = 0;
             ushort allowance = 0;
             bool incomingClearAvatar = false;
             bool outgoingClearAvatar = false;
@@ -1988,58 +1987,14 @@ public sealed partial class ServerSession
                 if (item == move.BagItem)
                 {
                     requiredLevel = rule.MinimumLevel;
-                    requiredCreatureLevel = rule.CreatureMinimumLevel;
                     if (move.BagSpace == 7 && rule.Slot == 19 && rule.CreatureSubtype != 0)
                     {
                         permitted = false;
                         break;
                     }
 
-                    // 穿戴宠物装备（槽位 20..22）时，强制校验当前出战宠物存在、未过期、物种槽位匹配且宠物等级达标
-                    if (move.BagSpace == 7 && move.EquipmentSlot is >= 20 and <= 22)
-                    {
-                        List<CharacterItem> currentItems = services.Characters.ListItems(charId);
-                        CharacterItem? equippedPet = null;
-                        for (int i = 0; i < currentItems.Count; i++)
-                        {
-                            if (currentItems[i].Space == 3 && currentItems[i].SlotIndex == 19)
-                            {
-                                equippedPet = currentItems[i];
-                                break;
-                            }
-                        }
-
-                        if (equippedPet is null ||
-                            equippedPet.CreatureUid == 0 ||
-                            (equippedPet.ExpiresAt != 0 && equippedPet.ExpiresAt <= now) ||
-                            !services.Characters.ReadCreature(charId, equippedPet.CreatureUid, out CreatureRecord activePet) ||
-                            activePet.Level < requiredCreatureLevel ||
-                            !services.EquipmentList.TryGetValue(equippedPet.ItemKey, out string? petEqPath))
-                        {
-                            permitted = false;
-                            break;
-                        }
-
-                        string petEqText = services.Pvf.ReadText("equipment/" + petEqPath);
-                        CreatureEquipmentRule petEqRule = CreatureRules.ReadCreatureEquipment(petEqText);
-                        Dictionary<uint, string> speciesMap = PvfScriptHelpers.ParseItemList(services.Pvf.ReadText("creature/creature.lst"));
-                        if (!petEqRule.Valid ||
-                            !speciesMap.TryGetValue(petEqRule.Species, out string? speciesScript))
-                        {
-                            permitted = false;
-                            break;
-                        }
-
-                        CreatureDefinition speciesDef = CreatureRules.ReadCreatureDefinition(
-                            petEqText,
-                            services.Pvf.ReadText("creature/" + speciesScript));
-                        if (!speciesDef.Valid ||
-                            (speciesDef.ArtifactSlots & (1u << (move.EquipmentSlot - 20))) == 0)
-                        {
-                            permitted = false;
-                            break;
-                        }
-                    }
+                    // A66 SwapArtifact 与 DNF.exe 原生逻辑允许独立于当前出战宠物穿戴宠物装备；
+                    // 物种 [artifact slot] 与 [creature minimum level] 仅在运行时属性与经验加成结算路径校验（CreatureRuntime.cs）。
 
                     var definitions = services.PremiumDefinitions();
                     // 霸王契约（type 22，全部位 +5）与旧版勇猛/守护/祝福之契约（type 9/10/11，分别 武器 / 防具 / 首饰 +5）
@@ -2071,8 +2026,7 @@ public sealed partial class ServerSession
                     requiredLevel,
                     allowance,
                     incomingClearAvatar,
-                    outgoingClearAvatar,
-                    requiredCreatureLevel);
+                    outgoingClearAvatar);
             }
         }
         else
