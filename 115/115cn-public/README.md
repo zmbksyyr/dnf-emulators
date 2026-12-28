@@ -1,8 +1,12 @@
-# DOF 115 台改 · 自修版 20261228_01
+# DOF 115 台改 · 自修版 20261228_03
 
-这里提供自修版服务端、控制台和登录器的公开源码，不是运行整包。控制台和登录器显示日期版本；为兼容旧更新器，文件版本和更新清单仍采用三段数字 `2026.1228.1`。本仓库不内置线上更新源、签名材料、私有登录模块或游戏资源。
+这里提供自修版服务端、控制台和登录器的公开源码，不是运行整包。控制台和登录器显示日期版本；为兼容旧更新器，文件版本和更新清单仍采用三段数字 `2026.1228.3`。本仓库不内置线上更新源、签名材料、私有登录模块或游戏资源。
 
 ## 本次更新
+
+- **自动更新**：支持从 Gitee 发行版按版本下载分卷，合并后校验原签名包。旧版可用一次确认的过渡程序。修复同一安装目录中控制台改名、路径前缀不同导致无法更新、重启或回退的问题。
+
+## 已有功能
 
 - **假人陪玩**：在控制台“插件”页开启，默认关闭。公共街区会出现名字像普通玩家的假人，可邀请组队。等级和装备跟随所在区域的副本，低级区域不会出现满级队友。公开版不带客户端伙伴模块，假人只在城镇组队，不进副本。
 - **CDK**：GM 页面生成，控制台和登录器均可兑换。
@@ -50,7 +54,7 @@ dotnet "$server\DNF115CN.Server.dll" --config "$server\config\server.json" --cli
 在 Windows x64 的 PowerShell 7 中，从仓库根目录执行。输出目录必须不存在，不要指向已有安装。
 
 ```powershell
-$dist = Join-Path $PWD 'out/20261228_01'
+$dist = Join-Path $PWD 'out/20261228_03'
 ./tools/pack-runtime.ps1 -Output $dist
 dotnet publish ./tools/console/src/Console -c Release "-p:SelfRepairBundle=$dist/runtime.zip" -o "$dist/console"
 dotnet build ./tools/console/src/Login -c Release -o "$dist/login"
@@ -59,6 +63,14 @@ dotnet build ./tools/console/src/Login -c Release -o "$dist/login"
 1. 将生成的 `Server` 放在新安装目录下，按上文准备 `Server/config/server.json`，将三件开服数据放在 `Server/ClientData`。把 `console/DnfConsole.exe` 复制为安装目录下的 `DNF115控制台.exe`，将 `login/DNF115登录器.exe` 复制到 `Console/登录器模板/`。不要把整个输出目录分发给用户。
 2. 服务端配套包 `runtime.zip` 已嵌入控制台，不是在线更新包。若不嵌入，使用同批完整 `Server` 目录，迁移需要其中的 `DnfSaveUpgrade` 和建库脚本。默认不连更新源。自行发布时才用 `UpdateSourceFile` 和 `UpdateVerifyKey` 指定自己维护的更新源文本和验签公钥；v2 使用固定路径 `/dnf115/updates/v2/`。
 3. 旧版更新前先退出游戏并停服，保留原安装目录。标准存档是 `Server/data/dnf115cn.db`，升级快照位于 `自修升级备份/<批次>/存档/`。回退时恢复同一批次的程序、更新回执、配置和旧档；不要只替换几个 DLL，也不要用旧快照覆盖后续进度。自动回退七文件需发布者另行提供 `PreviousFileHashes`（上版七个相对路径到 SHA256 的 JSON 映射）和匹配的无回执备份。
+
+### 分卷更新（发布者可选）
+
+默认构建不联网检查更新。维护者需自行提供 `UpdateSourceFile`（仅含清单源地址的文本文件，路径可用 `/dnf115/updates/`）和 `UpdateVerifyKey`（与签名方匹配的 SPKI 公钥文件），不要将本地配置或签名私钥放入仓库。
+
+- 编译控制台时加 `-p:GiteeUpdates=true`，从同一清单源的 `/dnf115/updates/parts/latest.json` 检查版本。更新包固定从本项目的发行版读取，清单不能指定其他下载地址。
+- 用 `./tools/split-gitee-update.ps1 -Feed <已签名的v2目录> -Output <新目录> -VerifyKey <公钥文件>` 对不超过 128 MiB 的 ZIP 验签并按 64 MiB 切分。发行版标签为三段版本号（例如 `2026.1228.3`），附件使用输出目录 `gitee/` 下的原文件名。先检查所有附件均可免登录下载，合并校验通过后再发布对应清单。不要把 ZIP 或分卷提交到 Git。
+- 1.0.3 的首次更新仍要求原名程序和旧入口的签名三文件包。过渡控制台另加 `-p:UpdateBridge=true -p:Version=1.0.10 -p:InformationalVersion=1.0.10` 构建，仅接力更新，不启动服务。用户在设置中确认一次后，由过渡程序自动获取新版。接力目标必须为包含控制台和登录器模板的七文件包；旧整包通道需保留兼容入口。
 
 ### 组队中继
 
@@ -82,10 +94,10 @@ dotnet build ./tools/console/src/Login -c Release -o "$dist/login"
 | 角色与奖励 | [角色存档](src/DNF115CN.Persistence/DNF115CN/Persistence/SqliteCharacterStore.cs) · [结算](src/DNF115CN.Game/DNF115CN/Game/Protocol/Cn115DungeonSettlement.cs) · [背包](src/DNF115CN.Game/DNF115CN/Game/Protocol/Cn115Inventory.cs) |
 | 协议与资源 | [协议项目](src/DNF115CN.Protocol) · [资源读取](src/DNF115CN.Pvf/DNF115CN/Pvf/PvfArchive.cs) · [建库脚本](deploy/Schema/BootstrapSchema.sql) · [GM 页面](src/DNF115CN.Server/wwwroot/gm-v18/index.html) |
 | 桌面工具 | [三合一控制台](tools/console/src/Console/DnfConsole.csproj) · [玩家登录器](tools/console/src/Login/DnfLogin.csproj) · [签名更新](tools/console/src/Console/ConsoleUpdate.cs) |
-| 升级与存档 | [v2 安装](tools/console/src/Console/ZipUpdate.cs) · [配套解压](tools/console/src/Console/ServerUpdate.cs) · [旧档检查](tools/console/src/Console/SelfRepairSave.cs) · [迁移工具](tools/selfrepair-save) |
+| 升级与存档 | [分卷下载](tools/console/src/Console/ConsoleUpdate.cs) · [过渡程序](tools/console/src/Console/UpdateBridge.cs) · [v2 安装](tools/console/src/Console/ZipUpdate.cs) · [配套解压](tools/console/src/Console/ServerUpdate.cs) · [旧档检查](tools/console/src/Console/SelfRepairSave.cs) · [迁移工具](tools/selfrepair-save) |
 
 ## 验证范围
 
-本次公开源码已通过七项目 Release 构建、迁移工具独立发布、服务端 `--help`、351 项服务端回归和 72 项合成存档检查。在隔离目录验证了 v2 五/七文件包的签名回执、重开、损坏缓存拦截，以及配套解压和 v72 升级。未覆盖真实玩家数据、桌面端在线更新交互或跨公网实战。
+本次同步的是源码，不代表已发布在线更新。分卷下载的离线测试不能代替发行版附件的公网验证。自行部署前请用隔离目录验证旧档备份、升级、重开和回退。
 
 许可条款见 [LICENSE](LICENSE)。反馈问题请在 [Issues](https://gitee.com/its_so_red_that_it_turns_grey/115cn-public/issues) 中注明模块、操作步骤和实际结果，避免上传账号、地址及原始录包。

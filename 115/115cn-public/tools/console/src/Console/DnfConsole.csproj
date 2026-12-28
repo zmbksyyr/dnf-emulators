@@ -22,7 +22,14 @@
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <InformationalVersion Condition="'$(InformationalVersion)'==''">$(Version)</InformationalVersion>
+    <DefineConstants Condition="'$(GiteeUpdates)' == 'true'">$(DefineConstants);GITEE_UPDATES</DefineConstants>
+    <DefineConstants Condition="'$(UpdateBridge)' == 'true'">$(DefineConstants);UPDATE_BRIDGE</DefineConstants>
   </PropertyGroup>
+  <Target Name="CheckUpdateOptions" BeforeTargets="CoreCompile"
+          Condition="'$(GiteeUpdates)' == 'true' Or '$(UpdateBridge)' == 'true'">
+    <Error Condition="'$(UpdateSourceFile)' == '' Or '$(UpdateVerifyKey)' == ''"
+           Text="构建分卷更新版或过渡程序时须指定 UpdateSourceFile 和 UpdateVerifyKey。" />
+  </Target>
   <ItemGroup>
     <EmbeddedResource Include="../../../../deploy/config/server.example.json" LogicalName="selfrepair.defaults" />
   </ItemGroup>

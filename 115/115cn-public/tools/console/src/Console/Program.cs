@@ -16,6 +16,7 @@ internal static class Program
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         var paths = AppPaths.Locate();
+#if !UPDATE_BRIDGE
         if (args is ["--host-server", var root, var config, var client]) return ServerHost.Run(root, config, client);
         if (args is ["--make-login", var address, var folder, ..])
         {
@@ -23,7 +24,7 @@ internal static class Program
             new Core(paths, Settings.Load(paths.SettingsPath)).MakeLogin(Path.GetFullPath(folder), address, null, args.Contains("--gm"));
             return 0;
         }
-
+#endif
 
         // 同一个成品目录只开一个控制台；更新后重开时等旧的退完。
         string key = Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(paths.Root.ToUpperInvariant())));
@@ -37,6 +38,12 @@ internal static class Program
             MessageBox.Show("控制台已在运行。", "DOF 115 台改控制台", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 0;
         }
+#if UPDATE_BRIDGE
+        // 旧版仅能替换三个文件。此时严禁启动任何游戏或服务端流程。
+        ApplicationConfiguration.Initialize();
+        using (var bridge = new UpdateBridge(paths))
+            RestartAfterUpdate = bridge.ShowDialog() == DialogResult.OK;
+#else
         // The old updater has handed the signed release to this process. Finish
         // the server installation before Core decides which schema to open.
         try
@@ -56,15 +63,16 @@ internal static class Program
         CrashLog.Install(paths.ConsoleDir);
         ApplicationConfiguration.Initialize();
         Application.Run(new ConsoleWindow(new Core(paths, Settings.Load(paths.SettingsPath)), args.Contains("--play-default")));
+#endif
         single.ReleaseMutex();
         if (RestartAfterUpdate)
         {
             try
             {
-                var exe = Path.Combine(paths.Root, "DNF115控制台.exe");
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe) { WorkingDirectory = paths.Root, UseShellExecute = true })?.Dispose();
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(paths.ConsoleExe)
+                    { WorkingDirectory = paths.Root, UseShellExecute = false })?.Dispose();
             }
-            catch { MessageBox.Show("更新已安装，请手动重新打开 DNF115控制台.exe。", "DOF 115 台改控制台"); }
+            catch { MessageBox.Show($"更新已安装，请重新打开「{paths.ConsoleName}」。", "DOF 115 台改控制台"); }
         }
         return 0;
     }
@@ -79,6 +87,10 @@ internal static class Program
 internal sealed class AppPaths
 {
     public required string Root { get; init; }
+    // 启动时记住入口。更新会把正在运行的文件移到备份目录，之后不能再向进程查询重启路径。
+    public string ConsoleName { get; init; } = ConsoleUpdate.ConsoleFile;
+    public string ConsoleExe => ServerUpdate.Target(Root, ConsoleName);
+    internal string InstalledName(string member) => member == ConsoleUpdate.ConsoleFile ? ConsoleName : member;
     public string ConsoleDir => Path.Combine(TestData ?? Root, "Console");
     public string ServerRoot => Path.Combine(Root, "Server");
     // 仅作服务端的 PVF 数据源，不能拿它当成可玩的游戏目录。
@@ -112,9 +124,15 @@ internal sealed class AppPaths
 #endif
 
     /// <summary>正常就是 exe 所在目录；开发时从 bin 直接运行，往上找仓库的 runtime\rebuilt。</summary>
-    public static AppPaths Locate()
+    public static AppPaths Locate() => Locate(AppContext.BaseDirectory, Environment.ProcessPath);
+
+    // Windows 可能给同一盘符路径加上长路径前缀。目录、进程检查和单实例锁统一用普通盘符路径。
+    static string LocalPath(string path) => path.StartsWith(@"\\?\", StringComparison.Ordinal) &&
+        path.Length >= 7 && char.IsAsciiLetter(path[4]) && path[5] == ':' && path[6] == '\\' ? path[4..] : path;
+
+    internal static AppPaths Locate(string baseDirectory, string? processPath)
     {
-        string here = AppContext.BaseDirectory.TrimEnd('\\');
+        string here = Path.TrimEndingDirectorySeparator(LocalPath(baseDirectory));
 #if DEBUG
         static bool Has(string root) => File.Exists(Path.Combine(root, "Server", "DNF115CN.Server.exe"));
         if (Has(here)) return ForRoot(here);
@@ -124,12 +142,27 @@ internal sealed class AppPaths
         return ForRoot(here);
 
         // 开发副本已有独立的 runtime/client 三件套；独立成品不查找相邻的游戏目录。
-        static AppPaths ForRoot(string root) => new()
+        AppPaths ForRoot(string root) => new()
         {
             Root = root,
+            ConsoleName = processPath != null && IsConsoleAt(root, processPath)
+                ? Path.GetFileName(processPath) : ConsoleUpdate.ConsoleFile,
             ServerDataSource = root.EndsWith(@"\runtime\rebuilt", StringComparison.OrdinalIgnoreCase) &&
                 !Directory.Exists(Path.Combine(root, "Server", "ClientData"))
                 ? Path.GetFullPath(Path.Combine(root, "..", "client")) : null
         };
+    }
+
+    static bool IsConsoleAt(string root, string processPath) =>
+        string.Equals(Path.GetDirectoryName(LocalPath(processPath)), root, StringComparison.OrdinalIgnoreCase) &&
+        processPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+        !Path.GetFileName(processPath).Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase);
+
+    internal void CheckUpdateLocation(string? processPath)
+    {
+        if (processPath == null || !IsConsoleAt(Root, processPath) ||
+            !string.Equals(LocalPath(processPath), ConsoleExe, StringComparison.OrdinalIgnoreCase) ||
+            !File.Exists(ConsoleExe) || !File.Exists(HostExe) || !File.Exists(ServerConfig) || !File.Exists(LoginTemplate))
+            throw new Trouble("找不到完整的安装目录", "请在同时包含 Server 和 Console 文件夹的目录里打开控制台，再点「检查更新」。");
     }
 }

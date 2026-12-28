@@ -12,7 +12,8 @@ internal static class ServerUpdate
                 part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0))
             throw new InvalidDataException();
         var file = new FileInfo(Path.Combine(root, name));
-        if (!file.FullName.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+        var prefix = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
+        if (!file.FullName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
             || Directory.Exists(file.FullName) || file.Exists && file.Attributes.HasFlag(FileAttributes.ReparsePoint))
             throw new InvalidDataException();
         for (var d = file.Directory; d != null; d = d.Parent)
@@ -152,18 +153,19 @@ internal static class ServerUpdate
         foreach (var dir in Directory.EnumerateDirectories(p.Root, "更新备份-*").OrderDescending())
         {
             if (File.Exists(Path.Combine(dir, "Console/updates-v2/installed.json"))) continue;
-            if (!files.All(n => expected.TryGetValue(n, out var hash) && File.Exists(Target(dir, n)) && Digest(Target(dir, n)) == hash)) continue;
+            if (!files.All(n => expected.TryGetValue(n, out var hash) && File.Exists(Target(dir, p.InstalledName(n))) &&
+                Digest(Target(dir, p.InstalledName(n))) == hash)) continue;
             var moved = new Stack<(string Target, string Old)>();
             Directory.CreateDirectory(stage);
             try
             {
                 foreach (string n in files)
                 {
-                    var src = Target(dir, n);
+                    var src = Target(dir, p.InstalledName(n));
                     string candidate = Path.Combine(stage, Guid.NewGuid().ToString("N"));
                     File.Copy(src, candidate);
                     if (Digest(candidate) != expected[n]) throw new InvalidDataException();
-                    string live = Target(p.Root, n), old = candidate + ".prev";
+                    string live = Target(p.Root, p.InstalledName(n)), old = candidate + ".prev";
                     File.Move(live, old);
                     moved.Push((live, old));
                     File.Move(candidate, live);

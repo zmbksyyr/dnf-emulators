@@ -21,7 +21,8 @@ internal static class ZipUpdate
     const string Pending = Folder + "pending.json";
     internal static string CurrentText { get; private set; } = AppInfo.CurrentText;
 
-    static string PathFor(AppPaths paths, string name) => ServerUpdate.Target(paths.Root, name);
+    // ZIP 的签名、条目和暂存名不变；仅把固定的控制台条目映射到本次启动的文件。
+    static string PathFor(AppPaths paths, string name) => ServerUpdate.Target(paths.Root, paths.InstalledName(name));
     static string Cache(AppPaths paths, UpdateRelease release) => PathFor(paths, Folder + release.Sha256 + ".zip");
 
     // Keep the signed ZIP for interrupted installs and repair. Even a valid
@@ -87,6 +88,10 @@ internal static class ZipUpdate
     {
         using var zip = new ZipArchive(stream, ZipArchiveMode.Read, true, Encoding.UTF8);
         var layout = zip.Entries.Count == ServerFiles.Length ? ServerFiles : AllFiles;
+#if UPDATE_BRIDGE
+        // 跳板自身无法开服；第二轮必须包含真正的控制台，五 DLL 包不能提交回执。
+        if (layout != AllFiles) throw new Trouble("服务端更新暂不可用", "更新源暂时缺少完整程序包，请稍后重试。");
+#endif
         if (zip.Entries.Count != layout.Length || layout.Any(n => zip.GetEntry(n) == null))
             throw new InvalidDataException();
         var plan = new List<string>();
@@ -120,6 +125,9 @@ internal static class ZipUpdate
                 if (!Version.TryParse(FileVersionInfo.GetVersionInfo(candidate).FileVersion, out var v) ||
                     v.Build < 0 || v.Revision > 0) throw new InvalidDataException();
                 v = new Version(v.ToString(3));
+#if UPDATE_BRIDGE
+                if (v <= new Version(AppInfo.CurrentText)) throw new InvalidDataException();
+#endif
                 if (v < new Version(AppInfo.CurrentText) || v > new Version(release.Version) ||
                     launcher != null && v != launcher) throw new InvalidDataException();
                 launcher = v;
@@ -165,7 +173,7 @@ internal static class ZipUpdate
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                 if (File.Exists(target))
                 {
-                    old = Path.Combine(backup, name);
+                    old = Path.Combine(backup, paths.InstalledName(name));
                     Directory.CreateDirectory(Path.GetDirectoryName(old)!);
                     File.Move(target, old);
                 }

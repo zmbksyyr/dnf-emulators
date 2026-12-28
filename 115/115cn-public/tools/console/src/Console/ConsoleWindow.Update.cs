@@ -79,8 +79,7 @@ internal sealed partial class ConsoleWindow
         using var server = _core.ServerProcess();
         if (server != null || _job != null)
             throw new Trouble("请先停止服务器", "更新不会强制停服。请先停止本目录的服务器，再点更新。");
-        if (!string.Equals(AppInfo.ExecutablePath, Path.Combine(_core.P.Root, "DNF115控制台.exe"), StringComparison.OrdinalIgnoreCase))
-            throw new Trouble("请使用原文件名", "请从成品目录运行 DNF115控制台.exe，再进行更新。");
+        _core.P.CheckUpdateLocation(Environment.ProcessPath);
     }
 
     async Task Install(ConsoleUpdate feed, UpdateRelease release)
