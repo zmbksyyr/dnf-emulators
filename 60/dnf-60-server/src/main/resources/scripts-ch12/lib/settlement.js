@@ -74,8 +74,8 @@ function sendClear(s) {
   const rank = normalizeRank(d.lastGrade, score);
   const cexp = pvf.dungeons.clearExp(basisLv, d.difficulty, d.expMult || 1, rank);
   const baseExp = Number(cexp.base), rankExp = Number(cexp.rank);
-  const free = require('drops').rollClearCardA12(basisLv, d.difficulty, false);
-  const gold = require('drops').rollClearCardA12(basisLv, d.difficulty, true);
+  const free = require('drops').rollClearCardA12(basisLv, d.difficulty, false, s);
+  const gold = require('drops').rollClearCardA12(basisLv, d.difficulty, true, s);
   const cost = Number(pvf.monsters.goldCardCost(basisLv));
   d.cards = {
     free: { itemId: free.itemId, count: free.count, durability: free.durability },
@@ -140,7 +140,7 @@ function sendClear(s) {
   }
   // 任务：通关条件（C# 回 1:35 {1, 任务, u32 0}）与 [clear reward item]
   const quests = require('quests');
-  for (const qid of quests.clearDungeon(s, d.dungeonId, d.difficulty)) {
+  for (const qid of quests.clearDungeon(s, d.dungeonId, d.difficulty, d.inst)) {
     s.reply(P.C2S.SET_QUEST_TRIGGER, writer().u8(1).u16(qid).u32(0));
   }
   const granted = clearRewardItems(s, d);

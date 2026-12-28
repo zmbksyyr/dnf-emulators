@@ -39,7 +39,9 @@ function sendGameOptions(s) {
   const opt = st.gameOptions;
   const keys = st.keyBindings;
   const hasCh12Opt = !!(opt && opt.length === OPTIONS_LEN);
-  const hasCh12Keys = !!(hasCh12Opt && keys && keys.length >= KEYS_MIN_LEN && keys.length <= KEYS_MAX && keys.length % 2 === 0);
+  // 键位回放不再依赖游戏选项是否已保存：A12 客户端只上传键位（1:235 SAVE_GAME_OPTION_2_CN）
+  // 而不上传 0:210 选项时，之前 hasCh12Opt 为 false 会连带丢弃已保存的键位，导致重登后键位丢失。
+  const hasCh12Keys = !!(keys && keys.length >= KEYS_MIN_LEN && keys.length <= KEYS_MAX && keys.length % 2 === 0);
   const w = writer().u32(OPTIONS_LEN).bytes(hasCh12Opt ? opt : DEFAULT_OPTIONS);
   if (hasCh12Keys) {
     w.u32(keys.length).bytes(keys);
@@ -61,12 +63,17 @@ function saveOptions(s, pkt) {
   return true;
 }
 
-/** 注意：调用方已完成 a12Decrypt，此处不再重复解密。 */
+/** 注意：调用方已完成 a12Decrypt，此处不再重复解密。校验长度与 u16 键码格式，防止遥测/异常包覆盖已保存的键位。 */
 function saveKeys(s, pkt) {
   if (!s.account || !pkt || pkt.remaining() < 4) return false;
   const n = pkt.u32();
-  if (n === 0 || n > KEYS_MAX || pkt.remaining() < n) return false;
-  s.account.settings.keyBindings = pkt.bytes(n);
+  if (n < KEYS_MIN_LEN || n > KEYS_MAX || n % 2 !== 0 || pkt.remaining() < n) return false;
+  const data = pkt.bytes(n);
+  // 合法键位为 u16 LE 键码数组（高字节为 0）；拒绝混淆文本等非法载荷。
+  for (let i = 1; i < data.length; i += 2) {
+    if ((data[i] & 0xFF) !== 0) return false;
+  }
+  s.account.settings.keyBindings = data;
   return true;
 }
 

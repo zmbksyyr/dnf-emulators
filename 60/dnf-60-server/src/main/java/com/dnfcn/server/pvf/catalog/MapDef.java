@@ -56,8 +56,12 @@ public final class MapDef {
         public final int spawnIndex;
         /** 怪物编号。 */
         public final int monsterId;
-        /** 出现的最低难度（第 2 列为 0 且第 3 列为 1..3 时取第 3 列，否则 0）。 */
+        /** 出现的最低难度（保留字段兼容脚本；A12 .map 第 2/3 列实际为 relativeLevel/levelParameter，这里固定为 0）。 */
         public final int minDifficulty;
+        /** 第 2 列：非 0 表示相对副本 [basis level] 计算，0 表示绝对等级。 */
+        public final boolean relativeLevel;
+        /** 第 3 列：等级参数（relativeLevel ? basis + levelParameter : levelParameter）。 */
+        public final int levelParameter;
         /** X 坐标。 */
         public final int x;
         /** Y 坐标。 */
@@ -66,9 +70,15 @@ public final class MapDef {
         public final int role;
 
         MapMonster(int spawnIndex, int monsterId, int minDifficulty, int x, int y, int role) {
+            this(spawnIndex, monsterId, minDifficulty, false, 0, x, y, role);
+        }
+
+        MapMonster(int spawnIndex, int monsterId, int minDifficulty, boolean relativeLevel, int levelParameter, int x, int y, int role) {
             this.spawnIndex = spawnIndex;
             this.monsterId = monsterId;
             this.minDifficulty = minDifficulty;
+            this.relativeLevel = relativeLevel;
+            this.levelParameter = levelParameter;
             this.x = x;
             this.y = y;
             this.role = role;

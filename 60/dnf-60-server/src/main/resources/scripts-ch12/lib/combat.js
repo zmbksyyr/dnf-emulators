@@ -53,7 +53,8 @@ function dieMonster(s, pkt, memberSid) {
   }
   ack();
   if (!killed) {
-    // 已击杀的怪物重复上报：只回 ack，不要当成可破坏物
+    // 友方 APC（如 G.S.D）或已击杀的怪物重复上报：只回 ack，不要当成可破坏物
+    if (room && room.apcs) for (const a of room.apcs) if (a.objId === rawId) return;
     if (room) for (const m of room.killedMonsters) if (m.objId === rawId) return;
     // C#：不是怪物则视为可破坏物（建筑/木桶），记录到房间，回来时重放
     if (room && rawId > 0) {
@@ -210,7 +211,11 @@ function useCoin(s, targetActor) {
   if (!ch) { s.reply(P.C2S.USE_COIN, writer().u8(0).u8(1)); return; }
   const dungeon = require('dungeon');
   const d = dungeon.state(s);
-  if (!dungeon.active(s) || !d.dead) { s.reply(P.C2S.USE_COIN, writer().u8(0).u8(19)); return; }
+  if (!dungeon.active(s) || !d.dead) {
+    log.warn('复活币拒绝：active=' + dungeon.active(s) + ' dead=' + (d ? d.dead : false) + ' target=' + targetActor);
+    s.reply(P.C2S.USE_COIN, writer().u8(0).u8(19));
+    return;
+  }
   const inv = require('inventory');
   inv.ensureCoins(ch);
   const row = ch.items.get(inv.SPACE.BAG, COIN_SLOT);
@@ -224,9 +229,12 @@ function useCoin(s, targetActor) {
   if (d.altar) dungeon.clearNamedTimer(s, 'altarDeath');
   d.revivals = (d.revivals || 0) + 1;
   const actor = P.actorId(ch.id);
+  // A12 revival.cpp:88-113 + DNF.exe sub_44E950 (0:32): 必须下发 0:32 {u16 actor, u8 1} 客户端才会真正复活并恢复 HP/MP
+  dungeon.sendToRun(s, dungeon.N.CHANGE_CHARAC_LIVE, writer().u16(actor).u8(1));
+  if (d.leaderSid) server.post(d.leaderSid, 'dungeon', 'relayExcept', s.id, dungeon.N.CHANGE_CHARAC_LIVE, [actor & 0xFF, actor >> 8, 1]);
   s.reply(P.C2S.USE_COIN, writer().u8(1).u16(actor));
   inv.sendDelta(s, [row]);
-  log.info('使用复活币，剩余', row.count, '目标', targetActor);
+  log.info('使用复活币，剩余', row.count, 'actor', actor, '目标', targetActor);
 }
 
 /**

@@ -39,6 +39,13 @@ function giveItem(s, characterId, body) {
       require('exp').sendExpUp(s);
       return '已发放决斗胜点 ' + count + '（在线）';
     }
+    const cs = require('cashshop');
+    const pp = cs.premiumPurchase(itemId, count);
+    if (pp) {
+      cs.grantPremium(s, pp.kind, pp.seconds);
+      cs.sendPremiumUpdate(s, pp.kind);
+      return '已激活 ' + itemName(itemId) + ' ×' + count + '（账号通用，+' + pp.days + '天，在线已推送 0:66）';
+    }
     const rows = inv.addItems(s, itemId, count, { upgrade, grade });
     if (rows.length === 0) {
       require('mail').sendGmMail(characterId, { itemId, count, upgrade, grade, body: '背包已满，转为邮件' });
@@ -252,6 +259,24 @@ function verifyToken(s, token) {
   return token ? server.sharedGet('gm.token.' + token, null) : null;
 }
 
+function getDropRates(s, accountId) {
+  const drops = require('drops');
+  const global = drops.getGlobalRates();
+  const aid = accountId != null ? Number(accountId) : (s ? s.accountId : 0);
+  const account = aid > 0 ? drops.getAccountRates(aid) : {};
+  return { global, account, effective: drops.effectiveRates(s || { accountId: aid }) };
+}
+
+function setGlobalDropRates(s, patch) {
+  return require('drops').setGlobalRates(patch || {});
+}
+
+function setAccountDropRates(s, accountId, patch) {
+  const aid = Number(accountId) || (s ? s.accountId : 0);
+  return require('drops').setAccountRates(aid, patch || {}, s);
+}
+
 module.exports = {
   giveItem, removeItem, completeQuest, syncCharacter, syncAccount, broadcast, onMail, noticeBody, sendAuth, revokeAuth, verifyToken,
+  getDropRates, setGlobalDropRates, setAccountDropRates,
 };

@@ -7,6 +7,9 @@ import com.dnfcn.server.web.ApiSupport;
 import com.dnfcn.server.web.RequireRole;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.core.env.Environment;
+import org.springframework.jdbc.core.JdbcTemplate;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -29,18 +32,25 @@ import java.util.Map;
 @RequireRole(2)
 public class ServerAdminController {
 
+    private static final String DROP_RATES_KEY = "drop.rates";
+
     private final ServerConfigService config;
     private final NettyServers netty;
     private final DnfProperties props;
     private final Environment env;
     private final ApiSupport api;
+    private final JdbcTemplate jdbc;
+    private final JsonMapper json;
 
-    public ServerAdminController(ServerConfigService config, NettyServers netty, DnfProperties props, Environment env, ApiSupport api) {
+    public ServerAdminController(ServerConfigService config, NettyServers netty, DnfProperties props, Environment env,
+                                 ApiSupport api, JdbcTemplate jdbc, JsonMapper json) {
         this.config = config;
         this.netty = netty;
         this.props = props;
         this.env = env;
         this.api = api;
+        this.jdbc = jdbc;
+        this.json = json;
     }
 
     // =====================================================================
@@ -88,6 +98,54 @@ public class ServerAdminController {
 
     private static String describe(ServerConfigService.Settings s) {
         return "名称=" + s.serverName() + " 地址=" + s.hostMode() + ":" + s.hostValue() + " Web端口=" + s.webPort() + " Web地址=" + s.webUrl();
+    }
+
+    // =====================================================================
+    // 全局掉落倍率（写入 server_kv 'drop.rates'，脚本层实时读取，账号级覆盖优先）
+    // =====================================================================
+
+    public record DropRatesReq(Double dropRate, Double rarityRate) {}
+
+    private static double clampRate(Double v, double min, double max, double fallback) {
+        if (v == null || !Double.isFinite(v)) return fallback;
+        double clamped = Math.max(min, Math.min(max, v));
+        return Math.round(clamped * 1000.0) / 1000.0;
+    }
+
+    @GetMapping("/drop-rates")
+    public Map<String, Object> dropRates() {
+        double dropRate = 1.0;
+        double rarityRate = 1.0;
+        List<String> rows = jdbc.queryForList("SELECT v FROM server_kv WHERE k = ?", String.class, DROP_RATES_KEY);
+        if (!rows.isEmpty() && rows.get(0) != null && !rows.get(0).isBlank()) {
+            try {
+                JsonNode n = json.readTree(rows.get(0));
+                if (n.hasNonNull("dropRate") && n.get("dropRate").isNumber()) {
+                    dropRate = clampRate(n.get("dropRate").asDouble(), 0.0, 1000.0, 1.0);
+                }
+                if (n.hasNonNull("rarityRate") && n.get("rarityRate").isNumber()) {
+                    rarityRate = clampRate(n.get("rarityRate").asDouble(), 0.01, 1000.0, 1.0);
+                }
+            } catch (Exception ignored) { /* 异常回退默认 x1 */ }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("dropRate", dropRate);
+        out.put("rarityRate", rarityRate);
+        return out;
+    }
+
+    @PutMapping("/drop-rates")
+    public Map<String, Object> saveDropRates(@RequestBody DropRatesReq r, HttpServletRequest req) {
+        Map<String, Object> cur = dropRates();
+        double dropRate = clampRate(r.dropRate(), 0.0, 1000.0, (Double) cur.get("dropRate"));
+        double rarityRate = clampRate(r.rarityRate(), 0.01, 1000.0, (Double) cur.get("rarityRate"));
+        Map<String, Object> next = new LinkedHashMap<>();
+        next.put("dropRate", dropRate);
+        next.put("rarityRate", rarityRate);
+        String raw = json.writeValueAsString(next);
+        jdbc.update("INSERT INTO server_kv (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)", DROP_RATES_KEY, raw);
+        api.audit(req, "修改全局掉落倍率", "global", "掉落=x" + dropRate + " 稀有=x" + rarityRate);
+        return next;
     }
 
     /** 立即解析服务器与各频道用到的 DDNS 域名，返回服务器对外 IP。 */
