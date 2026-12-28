@@ -3,7 +3,7 @@ using System.Collections.Immutable;
 namespace Serve100.Protocol;
 
 /// <summary>一次单人攻坚的两阶段进度。AuxiliaryReset 为上一次通关启示之塔时的累计开战秒数。</summary>
-public sealed record LocalOzmaProgress(byte Phase,IReadOnlySet<uint> Cleared,int AuxiliaryReset=0,uint Sanity=100,bool Alternate=false)
+public sealed record LocalOzmaProgress(byte Phase,IReadOnlySet<uint> Cleared,int AuxiliaryReset=0,uint Sanity=100,bool Alternate=false,uint SanityLimit=100)
 {
     public static LocalOzmaProgress Initial {get;}=new(0,ImmutableHashSet<uint>.Empty);
 }
@@ -45,7 +45,7 @@ public static partial class LocalRaidPackets
             state[1]=progress.Phase;
             notices.Add((StateOpcode,state));
         }
-        notices.Add((SanityOpcode,GuideSanity(actor,progress.Sanity)));
+        notices.Add((SanityOpcode,GuideSanity(actor,progress.Sanity,progress.SanityLimit)));
         if(opening)
             notices.Add((1615,new PacketWriter().U16(1).U32(11).U16(1).Block(EncodeText(leader.Name,MaximumNameBytes)).U32(0).Bytes()));
         if(opening||status)notices.Add((1330,GuideStatus(actor)));
@@ -101,7 +101,7 @@ public static partial class LocalRaidPackets
             state[1]=progress.Phase;
             notices.Add((StateOpcode,state));
         }
-        notices.Add((SanityOpcode,GuideSanity(actor,progress.Sanity)));
+        notices.Add((SanityOpcode,GuideSanity(actor,progress.Sanity,progress.SanityLimit)));
         if(opening)notices.Add((1615,CurrentGuideBinding(false,leader.Name)));
         if(opening||includeStatus)notices.Add((1330,GuideStatus()));
         return notices;

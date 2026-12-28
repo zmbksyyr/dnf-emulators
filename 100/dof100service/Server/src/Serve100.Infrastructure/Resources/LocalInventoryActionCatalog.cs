@@ -32,6 +32,9 @@ public sealed class LocalInventoryActionCatalog(PvfResourceProvider provider,Loc
     private readonly ConcurrentDictionary<uint,int?> _stoneTypes=new();
     private readonly ConcurrentDictionary<int,StoneRule> _stoneRules=new();
     public ILocalEmblemCatalog Emblems=>emblems;
+    private readonly ConcurrentDictionary<uint,bool> _converters=new();
+    public bool OpensConverter(uint item)=>_converters.GetOrAdd(item,id=>_resources.TryResolve("stackable",id) is {} path
+        &&new GiftResourceScript(_resources.Text(path)).Tags("action type") is ["item change" or "epic converter select type"]);
 
     public LocalEquipmentEnchantDefinition? PetBead(uint template)
     {

@@ -50,7 +50,7 @@ internal static class RaidProgressPacketTests
             Check.Bytes(Convert.FromHexString(notice),[..LocalRaidPackets.GuideSanity(1,reported),..new byte[7]]);
         }
         Check.Throws<ProtocolException>(()=>LocalRaidPackets.ReadGuideSanity([]));
-        Check.Throws<ProtocolException>(()=>LocalRaidPackets.ReadGuideSanity([101]));
+        Check.Throws<ProtocolException>(()=>LocalRaidPackets.ReadGuideSanity([171]));
         Check.Throws<ProtocolException>(()=>LocalRaidPackets.ReadGuideSanity([99,0,0,0,0,0,0,1]));
         var gauge=Notices(LocalOzmaProgress.Initial with {Sanity=97},5,Fork).Single(row=>row.Opcode==2066);
         Check.Bytes(Convert.FromHexString("01000000DF020000610000006400000000"),gauge.Body);

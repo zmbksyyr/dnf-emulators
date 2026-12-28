@@ -135,7 +135,8 @@ internal static partial class LocalGmHostTests
         string singlePath=resources.ReadCommerceIndex("stackable").Entries[LocalOzmaGuide.GuideTicket];
         var single=LocalPvfGiftItemTemplates.Parse(LocalOzmaGuide.GuideTicket,false,resources.ReadText(singlePath,1024*1024),resources.Probe(singlePath).Sha256);
         var added=LocalAssetsRules.PlanGrant(f.Account,f.Assets,[LocalGiftBoxRules.Grant(single,2,clock.GetUtcNow())]);
-        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,added,default))
+        var engraved=f.Account.Selected! with {Gameplay=f.Account.Selected!.Gameplay with {OzmaPatterns=new(Ruin:1)}};
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,engraved,added,default))
         {write.Commit();f.Assets=write.ProposedAssets;f.Account=write.ProposedAccount;}
         async Task<long> SingleTickets()=>LocalItemRules.All(await f.Store.ReadAssetsAsync(f.Account,default))
             .Where(item=>item.Template.TemplateId==LocalOzmaGuide.GuideTicket).Sum(item=>(long)item.Count);
@@ -150,7 +151,7 @@ internal static partial class LocalGmHostTests
         Check.Equal("Rejected",(await Command(pulse)).Status);Check.Equal(2L,await SingleTickets());
         clock.Seconds=3;
         var opened=await Command(pulse);
-        Check.True(opened is {Status:"Opened",Next.Timer.Running:true,Assets:not null});
+        Check.True(opened is {Status:"Opened",Next:{Timer.Running:true,Sanity:130,SanityLimit:130},Assets:not null});
         Check.Equal(beforeStart+1,f.Assets.Revision);Check.Equal(1L,await SingleTickets());
         Check.Equal("Rejected",(await Command(pulse)).Status);
         raid=raid with {Sanity=77};
@@ -159,7 +160,10 @@ internal static partial class LocalGmHostTests
         Check.Equal(87u,raid.Sanity);
         clock.Seconds=18;
         Check.Equal("Pulse",(await Command(pulse)).Status);
-        Check.Equal(100u,raid.Sanity);
+        Check.Equal(107u,raid.Sanity);
+        clock.Seconds=48;
+        Check.Equal("Pulse",(await Command(pulse)).Status);
+        Check.Equal(130u,raid.Sanity);
         Check.Equal(beforeStart+1,f.Assets.Revision);Check.Equal(1L,await SingleTickets());
         var guideNav=new LocalDungeonExecutor(f.Store,LocalTownResourceTests.ConnectionRoutes(),catalog,new FoundationExecutor(),f.Store);
         var alternate=catalog.OzmaGuideDungeon(LocalOzmaRun.AlternateFork)!;

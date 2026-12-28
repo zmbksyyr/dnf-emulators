@@ -18,6 +18,8 @@ public interface ILocalInventoryActionCatalog
     ushort StoryQuest(uint source);
     /// <summary>道具带 [cargo transport stone] 标签时返回它的规则编号，否则为 null。</summary>
     int? StoneType(uint item);
+    /// <summary>右键只打开变换窗口的道具，真正的消耗在窗口提交时处理。</summary>
+    bool OpensConverter(uint item)=>false;
     bool Transportable(uint stone,LocalItemTemplate template);
     bool TitleFits(LocalItemTemplate template,int category,ushort cell,LocalCharacter actor,bool depositing);
     (LocalEpicPieceRecipe Recipe,LocalItemTemplate Template) EpicRecipe(uint equipment);
@@ -133,7 +135,7 @@ public static class LocalInventoryActionRules
                 return new(use,time,roll,catalog,actor,LocalAssetMutations.PlanChange(account,before,[..debits],[],new(),credit,actor));
             }
             case LocalInventoryAction.Open when GunbladerBook(id)&&use.Template==id&&use.List==0&&source.Count==1:
-            case LocalInventoryAction.Open when id is Ticket or Converter||catalog.StoneType(id) is not null&&actor.Town==38&&actor.Area==1:
+            case LocalInventoryAction.Open when id is Ticket or Converter||catalog.OpensConverter(id)||catalog.StoneType(id) is not null&&actor.Town==38&&actor.Area==1:
                 return new(use,time,roll,catalog,actor,before);
             case LocalInventoryAction.BrightUpgrade when id==Ticket:
             {

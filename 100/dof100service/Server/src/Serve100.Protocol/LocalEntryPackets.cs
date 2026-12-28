@@ -48,6 +48,8 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
 {
     public IReadOnlyList<LocalEquipmentView> Worn { get; init; } = [];
     public uint WeaponSkin {get;init;}
+    /// <summary>黑色大地纹样「毁灭、绝望、恐怖」的刻印阶段。</summary>
+    public IReadOnlyList<byte> OzmaPatterns {get;init;}=[0,0,0];
     public uint GuildId {get;init;}
     public uint SmallGroupId {get;init;}
     public LocalCreatureView? Pet { get; init; }
@@ -553,6 +555,8 @@ public static partial class LocalEntryPackets
         // from profile + 0x78 at 0376D3CF. The equipped weapon row remains intact.
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(profile.AsSpan(120,4),character.WeaponSkin);
         if(character.Privilege)profile[0x62]=1;
+        // 最后三字节与 N2070 相同，换图和重登后由这里恢复刻印阶段。
+        for(int i=0;i<3;i++)profile[137+i]=character.OzmaPatterns[i];
         if(character.UniqueAvatarAction is {} action)
         {
             if(action.Action is <1 or >3||action.Kind>31)throw new ProtocolException("Invalid native unique avatar action");
