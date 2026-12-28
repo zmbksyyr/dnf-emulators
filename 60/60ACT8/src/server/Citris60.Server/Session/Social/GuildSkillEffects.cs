@@ -30,26 +30,39 @@ public sealed partial class ServerSession
 
         GuildSkillLevel learned = guild.Skills[learnedIndex];
         if (services.Pvf is null || character.selectedCharacter.Job >= CharacterGrowthAndSkillRules.SkillListPaths.Length)
-            return false;
+        {
+            DnfLog.Warn("guild", $"skill experience skipped due to invalid job={character.selectedCharacter.Job} or missing PVF");
+            return true;
+        }
 
         string skillListText = services.Pvf.ReadText("skill/" + CharacterGrowthAndSkillRules.SkillListPaths[character.selectedCharacter.Job]);
         if (!PvfScriptHelpers.FindListPath(skillListText, 201, out string path))
-            return false;
+        {
+            DnfLog.Warn("guild", $"guild skill 201 missing in skill list job={character.selectedCharacter.Job}; skipping bonus");
+            return true;
+        }
 
         string skillText = CharacterGrowthAndSkillRules.LearningText(services.Pvf.ReadText("skill/" + PvfScriptHelpers.LowerPath(path)));
         List<int> values = CharacterGrowthAndSkillRules.LearningNumbers(skillText, "level info");
-        if (values.Count == 0 ||
-            values[0] != 1 ||
-            learned.Level == 0 ||
-            learned.Level >= values.Count ||
-            values[learned.Level] < 0)
+        if (values.Count <= 1 || values[0] != 1 || learned.Level == 0)
         {
-            return false;
+            DnfLog.Warn("guild", $"guild skill 201 [level info] invalid or level=0 path={path}; skipping bonus");
+            return true;
         }
 
-        ulong value = (ulong)baseExp * (uint)values[learned.Level] / 100UL;
+        int skillIndex = Math.Min((int)learned.Level, values.Count - 1);
+        if (values[skillIndex] < 0)
+        {
+            DnfLog.Warn("guild", $"guild skill 201 negative bonus at level={learned.Level}; skipping bonus");
+            return true;
+        }
+
+        ulong value = (ulong)baseExp * (uint)values[skillIndex] / 100UL;
         if (value > uint.MaxValue)
-            return false;
+        {
+            DnfLog.Warn("guild", $"guild skill bonus overflow base={baseExp} rate={values[skillIndex]}; skipping bonus");
+            return true;
+        }
 
         bonus = (uint)value;
         return true;

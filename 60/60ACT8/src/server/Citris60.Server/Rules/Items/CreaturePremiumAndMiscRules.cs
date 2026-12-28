@@ -404,6 +404,24 @@ public static class PremiumRules
     public static ushort CitrisPremiumKind(ushort kind) =>
         kind == (ushort)PremiumKind.BlackDiamond ? (ushort)43 : kind;
 
+    /// <summary>
+    /// 查询黑钻/网吧等特权的通关经验加成百分比：优先读取 PVF etc/premiumlist.etc 定义；
+    /// 缺失时黑钻回退经典 5% 通关经验加成、其余回退 0%，避免因配置缺省（如缺少 type 44）断开连接。
+    /// </summary>
+    public static ushort ResolveClearExperiencePercent(
+        IReadOnlyDictionary<ushort, PremiumDefinition> definitions,
+        PremiumKind kind)
+    {
+        ushort defKey = kind == PremiumKind.BlackDiamond
+            ? CitrisPremiumKind((ushort)kind)
+            : (ushort)kind;
+
+        if (definitions.TryGetValue(defKey, out PremiumDefinition? definition))
+            return definition.ExperiencePercent;
+
+        return kind == PremiumKind.BlackDiamond ? (ushort)5 : (ushort)0;
+    }
+
     public static Dictionary<ushort, PremiumDefinition> ReadPremiumDefinitions(string source)
     {
         var result = new Dictionary<ushort, PremiumDefinition>();

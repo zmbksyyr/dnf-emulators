@@ -247,25 +247,31 @@ public sealed partial class ServerSession
             services.Pvf is not null)
         {
             if (!DungeonLoader.FindListPath(services.Pvf.ReadText("aicharacter/aicharacter.lst"), templateId, out string aiPath))
-                return DispatchResult.Disconnect;
-
-            List<double> bounds = DropRules.DropNumbers(
-                DropRules.ReadDropSections(services.Pvf.ReadText("aicharacter/" + DungeonLoader.LowerPath(aiPath))),
-                "[pvp win point]");
-
-            if (bounds.Count > 0)
             {
-                if (bounds.Count != 2 ||
-                    bounds[0] < 0 ||
-                    bounds[1] < bounds[0] ||
-                    bounds[1] > int.MaxValue ||
-                    Math.Floor(bounds[0]) != bounds[0] ||
-                    Math.Floor(bounds[1]) != bounds[1])
-                {
-                    return DispatchResult.Disconnect;
-                }
+                DnfLog.Warn("server", $"Citris tower APC missing in aicharacter.lst template={templateId}; towerPoints=0");
+            }
+            else
+            {
+                List<double> bounds = DropRules.DropNumbers(
+                    DropRules.ReadDropSections(services.Pvf.ReadText("aicharacter/" + DungeonLoader.LowerPath(aiPath))),
+                    "[pvp win point]");
 
-                towerPoints = DungeonRandom.NextUInt32Inclusive(CombatRandom, (uint)bounds[0], (uint)bounds[1]);
+                if (bounds.Count > 0)
+                {
+                    if (bounds.Count != 2 ||
+                        bounds[0] < 0 ||
+                        bounds[1] < bounds[0] ||
+                        bounds[1] > int.MaxValue ||
+                        Math.Floor(bounds[0]) != bounds[0] ||
+                        Math.Floor(bounds[1]) != bounds[1])
+                    {
+                        DnfLog.Warn("server", $"Citris tower APC invalid [pvp win point] bounds template={templateId} path={aiPath}; towerPoints=0");
+                    }
+                    else
+                    {
+                        towerPoints = DungeonRandom.NextUInt32Inclusive(CombatRandom, (uint)bounds[0], (uint)bounds[1]);
+                    }
+                }
             }
         }
 

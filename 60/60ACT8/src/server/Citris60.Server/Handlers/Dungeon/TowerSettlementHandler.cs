@@ -96,14 +96,7 @@ public sealed partial class ServerSession
             if (!PremiumRules.PremiumActive(premiums, kind, nowSec))
                 continue;
 
-            ushort defKey = kind == PremiumKind.BlackDiamond
-                ? PremiumRules.CitrisPremiumKind((ushort)kind)
-                : (ushort)kind;
-
-            if (!services.PremiumDefinitions().TryGetValue(defKey, out PremiumDefinition? definition))
-                return false;
-
-            uint percent = definition.ExperiencePercent;
+            uint percent = PremiumRules.ResolveClearExperiencePercent(services.PremiumDefinitions(), kind);
             if (percent != 0)
                 experience += Math.Max(1UL, (ulong)basic * percent / 100UL);
         }
