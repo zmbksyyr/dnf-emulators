@@ -91,7 +91,7 @@ impl PassiveObject {
             position,
             ..self.footprint()
         };
-        let floating = self.definition.document.floating_height.unwrap_or_default();
+        let floating = self.floating_height;
         let moving = PassiveObjectCollision {
             footprint: foot,
             pass_type: PassType::from_script(self.pass_type.as_deref()),
@@ -151,6 +151,13 @@ impl PassiveObject {
 
     /// 4AB330 先通知 ACT。+538 和 4A8E70 同时约束碰撞直达命中和销毁，接收端等 17h。
     pub(super) fn blocked(&mut self, other: Option<&MovementBody>, now: i32) -> Result<bool> {
+        // 6D13A0 先于 4AB330 处理墙面，不把已经销毁的物件再交给直达命中。
+        if self.erases_objects() {
+            if self.native_controls() && !self.dead {
+                self.destroy()?;
+            }
+            return Ok(true);
+        }
         if self.stop_on_map_collision(now)? {
             return Ok(false);
         }
@@ -161,6 +168,9 @@ impl PassiveObject {
         if !self.vanish_on_collision() {
             return Ok(false);
         }
+        // D60034 +288 → 675F10。原 4AB330 提交注销后才记录碰撞点，Rust 的 destroy
+        // 会当场消费 +168，故先在同一次碰撞内写入，不以是否安装通用撞墙 ANI 作门。
+        self.arrow_terrain();
         // 接收端保留接触点供 13 核对，take_append_hits 不会把它送入本地结算。
         if let Some((id, contact)) = self.collision_hit(other) {
             if !self.pending_contact {

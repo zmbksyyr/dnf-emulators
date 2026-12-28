@@ -4,6 +4,7 @@ use crate::action::{Candidate,Kind};
 
 #[derive(Default)]
 pub(super) struct Instance {
+    pub(super) absorbed:Option<i32>,
     pub(super) target:Option<[u16;2]>,
     pub(super) packet_target:Option<[u16;2]>,
     body:Option<State>,
@@ -21,13 +22,17 @@ pub(super) fn nearest(scene:&[Candidate],position:[i32;3],sight:i32)->Option<[u1
 impl Monster {
     /// 17和19只通知/清引用，不调用50EF20，不重启既有主体或移动时钟。
     pub(super) fn retain_spirit_state(&mut self,state:State)->bool {
+        if state==State::Spirit(22) && native_rtti::spirit(self.info.monster_index) {
+            self.ador.decoy.body=Some(self.spirit_body_state(self.state));
+            self.state=state;self.state_changed=true;return true;
+        }
         if (self.data.ador.is_none() && self.data.lower_spirit.is_none()) || !matches!(state,State::Spirit(17|19)) {return false;}
         if !matches!(self.state,State::Spirit(17|19)) {self.ador.decoy.body=Some(self.state);}
         self.state=state;self.state_changed=true;true
     }
     /// 保留的主体声明与仍在运行的ANI配对，不能在17通知时把移动图层换成待机。
     pub(super) fn spirit_body_state(&self,state:State)->State {
-        if matches!(state,State::Spirit(17|19)) {self.ador.decoy.body.unwrap_or(State::Waiting)}else{state}
+        if matches!(state,State::Spirit(17|19|22)) {self.ador.decoy.body.unwrap_or(State::Waiting)}else{state}
     }
     /// 82B270的17取得CNDecoy后使用公共感叹号，未知或已离场的对象不产生反馈。
     fn decoy_feedback(&mut self,now:i32)->Result<()> {
@@ -51,11 +56,10 @@ impl Monster {
         }
         self.switch(State::Spirit(state),now)?;self.state_changed=false;Ok(Some(true))
     }
-    /// 82B270状态18先换原ETC0和关闭两攻击，再由世界层消费目标，控制端才恢复模式13。
+    /// 82B847、82B858 的 +4B0 清平面两轴，已由 switch_at 停步和重置运动。保留攻击开关与冷却。
     pub(super) fn enter_ador_decoy(&mut self) {
         if self.state==State::Spirit(18) && self.ador.decoy.target.is_some() {
             self.ador.decoy.consume=true;
-            for i in 0..2 {if let Some(slot)=self.data.attack_slot(i){self.attack_timers[slot].set_enabled(false);}}
         }
     }
     /// 8241A0清离场引用；8272D0只在状态18动画结束且本机控制时回到状态零。

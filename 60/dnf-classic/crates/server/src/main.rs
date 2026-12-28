@@ -1153,7 +1153,10 @@ impl Session {
             }
             wire::skill::USE_SKILL => {
                 // 4EF0DC 只有客户端发送证据。项目按单向报告校验，不重复扣料、扣蓝或广播。
-                let _report = wire::skill::UseSkill::parse(&frame.body)?;
+                let report = wire::skill::UseSkill::parse(&frame.body)?;
+                if i32::from(report.skill) == dnf_game::jobs::fighter::DOUBLE_THROW {
+                    self.record_double_throw(&mut store)?;
+                }
             }
             wire::dungeon::FINISH_LOADING => {
                 if store.parties.find(self.actor_id).is_some() {
@@ -1514,7 +1517,7 @@ fn serve(socket: TcpStream, shared: Arc<Shared>, mut permit: admission::Permit) 
                 let accepted = {
                     let mut store = shared.actor_store(session.channel,actor_id)?;
                     if matches!(packet.opcode, wire::peer::CREATE_APC | wire::peer::DESTROY_OBJECT) {
-                        session.register_equipment_apc(&mut store, &packet)?;
+                        session.register_summoned_apc(&mut store, &packet)?;
                         false
                     } else {
                         session.register_master(&mut store, &packet)?

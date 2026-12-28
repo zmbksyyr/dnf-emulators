@@ -60,16 +60,23 @@ impl Rules {
             // 904037 → 5132D6：MOB 受击声音独立于攻击方 ATK 的 hit wav。
             // 7FDABB、803173 在 MOB 初始化之后覆盖 +1F7C，仍由 7A6E20 消费。
             damage_sound: match info.monster_index {
+                1013 | 55010 => Some("R_AMAZONES_DMG".into()), // 8614B1
+                id if attack_motion::ice_tiger::family(id) => Some("R_ICETIGER_DMG".into()), // 86C571
                 500..=502 => Some("R_DENDROID_DMG".into()), // 81B0F1
+                id if native_rtti::zombie(id)=>Some("ZOMBIE_DMG".into()), // 838BAB
                 id if get_up::hunter(id)=>Some("HUNTER_DMG".into()), // 81D328
-                // 82AD21、82AFF1 读取 +1F7C，光精灵的受击和死亡标签在原构造中交叉。
+                // 82A641、82AD21、82AFF1 写 +1F7C，光精灵的受击和死亡标签在原构造中交叉。
+                id if lower_spirit::Class::select(id)==Some(lower_spirit::Class::Naias)=>Some("WATERSOUL_DMG".into()),
                 id if lower_spirit::Class::select(id)==Some(lower_spirit::Class::Stalker)=>Some("DARKSOUL_DMG".into()),
                 id if lower_spirit::Class::select(id)==Some(lower_spirit::Class::Wisp)=>Some("LIGHTSOUL_DIE".into()),
                 1038 | 1040..=1042 => Some("BELIEVER_DMG".into()),
                 50|51 => Some("FLYDRAGON_DMG".into()),
                 70..=72 | 50007 => Some("DRAGONMAN_DMG".into()),
                 80..=84 => Some("AMOR_HIT".into()),
+                // 814DE0 → 81001D 为 CNSoldier 写入 +1F7C。
+                id if knights::expeller_start(id).is_some() => Some("AMOR_HIT".into()),
                 3000 => Some("R_ZIEG_DMG".into()),
+                3002 => Some("LOTUS_DMG".into()), // 820AAA…820AB5
                 1043 => Some("R_B_RELIGION_DMG".into()),
                 _ => mob.last("[damage sound]").and_then(|row| row.values.first())
                     .filter(|sound| !sound.is_empty()).cloned(),
@@ -94,12 +101,13 @@ impl Rules {
 
 /// 怪物不依赖 Damage1/2 的帧长计时。保留 05 原始参数，控制权转移时不再随机选择主体。
 pub(super) struct Reaction {
+    pub(super) map_adjustment: i32,
     pub(super) pending_sounds: usize,
     pub(super) runtime: DamageRuntime,
     pub(super) arguments: Vec<i32>,
     pub(super) axes: Option<[MotionAxis; 3]>,
-    phase: DamagePhase,
-    bounced: bool,
+    pub(super) phase: DamagePhase,
+
     started: i32,
     paused_until: Option<i32>,
 }
@@ -109,11 +117,12 @@ impl Reaction {
     pub(super) fn new(p: &Parameters) -> Self {
         Self {
             pending_sounds: 0,
+            map_adjustment: 0,
             runtime: DamageRuntime::new(p.frames, p.rule, p.recovery),
             arguments: Vec::new(),
             axes: None,
             phase: DamagePhase::Impact,
-            bounced: false,
+
             started: 0,
             paused_until: None,
         }
@@ -156,9 +165,7 @@ impl Monster {
 
     /// 77D4A0 只接受弹起后落地且处于首段的受击对象。
     pub(super) fn landed_after_bounce(&self) -> bool {
-        self.state == State::Damage && self.reaction.bounced
-            && self.reaction.phase == DamagePhase::Impact
-            && !matches!(self.reaction.runtime.kind, 2 | 3)
+        self.state == State::Damage && self.reaction.runtime.landed_after_bounce(self.reaction.phase)
     }
     /// 46E6A6..46E882 读取目标自己的 ATK 和朝向，固定传第六项 1，走原状态 3 的控制与同步。
     pub fn equipment_knockback(
@@ -217,7 +224,7 @@ impl Monster {
             return Ok(());
         }
         let armor = self.other_armor() || self.script_protects(character);
-        let mut defense = self.monster_defense(attack, false);
+        let mut defense = self.monster_defense(attack, false).with_ice_wall(self.ice_wall,character);
         if self.tree.is_some() {self.tree_defense(attack,!character,&mut defense);}
         if defense.reaction_type(i16::from(armor), attack.ignore_super_armor) != 0 {
             if defense.kind == 1 {
@@ -331,6 +338,10 @@ impl Monster {
 
     /// 4CA481、4CA65E 复用角色的计时、重量和浮空计算。切换主体后按 4C9620 定位阶段帧。
     pub(super) fn enter_reaction(&mut self, next: State, args: Vec<i32>, now: i32) -> Result<()> {
+        if matches!(next,State::Knockback(_)) && let Some(fall)=self.toy_fall() {
+            return self.enter_reaction(State::Damage,fall,now);
+        }
+        if next == State::Damage {self.reaction.runtime.brawler.fall();self.enter_body_fall(&args);}
         // 每次受击从模板和仍有效的光环取硬直恢复，不能沿用上一次受击的值。
         self.reaction.runtime.recovery = self.equipment_value(34, self.data.reaction.recovery);
         let mut direction = match args.first() {
@@ -359,7 +370,7 @@ impl Monster {
                         && args[2] == i as i32,
                     "invalid monster knockback"
                 );
-                let motion = self.reaction.runtime.knockback(&args)?;
+                let motion = self.reaction.runtime.knockback(&args,self.reaction.runtime.recovery)?;
                 self.right = self.data.direction(direction == MovementDirection::Right);
                 (motion.speed, motion.acceleration)
             }
@@ -372,18 +383,16 @@ impl Monster {
                     self.position(),
                     direction,
                     self.data.weight,
-                    BASE_GRAVITY,
+                    BASE_GRAVITY + self.reaction.map_adjustment,
                 )?;
-                // 4CA73F 的 +1FE0 在弹起时设置，在连续落地分段间保留。
-                self.reaction.bounced = matches!(self.reaction.runtime.kind, 2 | 3)
-                    || (fall.landed && self.reaction.bounced);
+
                 self.reaction.phase = fall.phase;
                 direction = fall.direction;
                 if !fall.landed {
                     self.right = self.data.direction(direction == MovementDirection::Right);
                 }
                 seek = fall.frame;
-                physics.set_acceleration(2, BASE_GRAVITY)?;
+                physics.set_acceleration(2, BASE_GRAVITY + self.reaction.map_adjustment)?;
                 physics.set_vertical_distance_velocity(self.fall_distance(fall.distance))?;
                 (self.reaction.runtime.horizontal_speed, 0)
             }
@@ -477,6 +486,9 @@ impl Monster {
             hit.max_height = hit.max_height.max(self.position[2] as i32);
         }
         self.reaction.axes = Some(axes);
+        if blocked && let Some(args) = self.body_rebound(axes[2].velocity) {
+            self.enter_reaction(State::Damage,args,now)?;
+        }
         Ok(())
     }
 

@@ -11,6 +11,7 @@ fn fixture() -> Result<(Archive, ParticleScene, ObjectWorld)> {
     let mut scene = ParticleScene::default();
     scene.random.clock = || 0;
     scene.quality = 2;
+    scene.settings.view_width = 854;
     Ok((archive, scene, ObjectWorld::default()))
 }
 
@@ -23,7 +24,7 @@ fn wide_screen_particle_emitters() -> Result<()> {
         let original = GraphicSource::load(&archive, &path)?;
         let mut emitter = MotionEmitter::screen_centered(&original, 200, 0);
         scene.particles.clear();
-        for width in [640, 854, 1067, 640] {
+        for width in [854, 1067, 854] {
             scene.settings.view_width = width;
             scene.settings.origins = Some([[0, 120], [-100, 120], [-200, 120], [-345, 87]]);
             let point = emitter.emission_point(scene.frame());
@@ -40,7 +41,7 @@ fn wide_screen_particle_emitters() -> Result<()> {
                 assert!((point[0] - range / 2..=point[0] + (range + 1) / 2).contains(&x));
                 assert_eq!(p.scale, 1.);
             }
-            assert_eq!(scene.particles[0].document.area[0], area);
+            assert_eq!(scene.particles[0].document.area[0], (area * 854 + 320) / 640);
         }
     }
     Ok(())
@@ -54,7 +55,7 @@ fn wide_screen_particle_quality() -> Result<()> {
     )?;
     d.effect_rate = Some([0, 50, 100]);
     let mut frame = EffectFrame { origins: Some([[0, 120]; 4]), ..Default::default() };
-    for width in [640, 854, 1067] {
+    for width in [854, 1067] {
         frame.view_width = width;
         let rate = |x: i32, y: i32| frame.factor(&d, [x as f32, y as f32, 0.], 100.);
         assert_eq!(rate(0, 0), 1.);
@@ -178,6 +179,48 @@ fn particle_scene_zero_rate() -> Result<()> {
     scene.quality = 2;
     scene.advance_instances(&mut world, start + 2000)?;
     assert_eq!(scene.random.state.borrow().seed, seed);
+    assert!(scene.particles.is_empty());
+    Ok(())
+}
+
+/// 694A4F…694A85 只调用一次 +5C。零档被过滤的破碎粒子不应积压，也不在提档时补发。
+#[test]
+fn suppressed_landing_burst() -> Result<()> {
+    let (archive, mut scene, mut world) = fixture()?;
+    let path = "passiveobject/character/mage/particle/frostspinobjectdestroy.ptl";
+    let source = GraphicSource::load(&archive, path)?;
+    let doc = &source.document;
+    assert_eq!(doc.effect_rate, Some([0, 0, 100]));
+    assert_eq!(doc.life.unwrap_or_default(), 0);
+    assert_eq!(doc.landing, "[vanish]");
+    scene.settings.view_width = 854;
+    let start = i32::MAX - 100;
+    for grade in [0, 1] {
+        scene.quality = grade;
+        for right in [true, false] {
+            for _ in 0..128 {
+                world.outputs.push((0, [350, 230, 135], right, Command::ParticleAt(path.into())));
+            }
+        }
+        scene.advance(&archive, &mut world, start)?;
+        assert_eq!(scene.generator_count(), 0);
+        assert!(scene.particles.is_empty());
+        let seed = scene.random.state.borrow().seed;
+        scene.quality = 2;
+        scene.advance_instances(&mut world, start.wrapping_add(20))?;
+        assert!(scene.particles.is_empty());
+        scene.advance_instances(&mut world, start.wrapping_add(3000))?;
+        assert_eq!(scene.generator_count(), 0);
+        assert_eq!(scene.random.state.borrow().seed, seed);
+    }
+    // 正常发射的高处碎片由运动块独立落地，不接受发射器的固定超时。
+    world.outputs.push((0, [350, 230, 6000], false, Command::ParticleAt(path.into())));
+    scene.advance(&archive, &mut world, start)?;
+    assert_eq!(scene.generator_count(), 0);
+    scene.advance_instances(&mut world, start.wrapping_add(3000))?;
+    assert_eq!(scene.particles.len(), 2);
+    assert!(scene.particles.iter().all(|p| p.motion.spawn.at == start));
+    scene.advance_instances(&mut world, start.wrapping_add(7000))?;
     assert!(scene.particles.is_empty());
     Ok(())
 }
@@ -323,5 +366,50 @@ fn particle_scene_flower_explosion() -> Result<()> {
     assert_eq!(scene.generators.capacity(), 0);
     assert_eq!(scene.particles.capacity(), 0);
     assert_eq!(scene.batch.capacity(), 0);
+    Ok(())
+}
+
+/// 621BA0 按 MAP 坐标和已过时长生成首批鱼群、水泡，灯在 62D400 后不再发射。
+#[test]
+fn palace_object_particle_factory() -> Result<()> {
+    use dnf_pvf::passive_object::{PassiveObjectDocument, relative};
+    let (archive, mut scene, mut world) = fixture()?;
+    let point = [314, 276, 182];
+    for (id, count) in [(14, 15), (15, 1), (16, 10), (17, 1), (18, 1), (1053, 1)] {
+        let (path, doc) = PassiveObjectDocument::load(&archive, id)?;
+        let particle = if id == 1053 {
+            "Particle/Light.ptl"
+        } else {
+            &doc.string_data[0]
+        };
+        scene.emit_map_object(
+            &archive,
+            &relative(&path, particle)?,
+            point,
+            id,
+            &doc.int_data,
+            1792,
+        )?;
+        scene.advance(&archive, &mut world, 0)?;
+        assert_eq!(scene.particles.len(), count, "OBJ {id}");
+        assert!(scene.generators.is_empty(), "OBJ {id}");
+        for p in &scene.particles {
+            for axis in 0..3 {
+                let radius = p.document.area[axis] / 2;
+                assert!(
+                    (p.motion.spawn.position[axis] as i32 - point[axis]).abs() <= radius,
+                    "OBJ {id} {:?}",
+                    p.motion.spawn
+                );
+            }
+        }
+        assert_eq!(
+            scene.particles.iter().any(|p| p.motion.spawn.at < 0),
+            count > 1
+        );
+        scene.advance(&archive, &mut world, 500)?;
+        assert_eq!(scene.particles.len(), count, "OBJ {id}");
+        scene.particles.clear();
+    }
     Ok(())
 }

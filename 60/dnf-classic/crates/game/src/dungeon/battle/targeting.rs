@@ -39,6 +39,7 @@ impl Registry {
 pub(super) struct Parameters {
     term: i32,
     friendship: Option<revenge::Friendship>,
+    goblin: Option<revenge::Range>,
     pub(super) warlike: i32,
     pub(super) score: Targeting,
 }
@@ -49,6 +50,7 @@ impl Parameters {
         let mut result = Self {
             term: 1000,
             friendship: revenge::Friendship::load(doc, info)?,
+            goblin: revenge::Range::goblin(doc,info)?,
             warlike: 50,
             score: Targeting::default(),
         };
@@ -91,6 +93,21 @@ enum Target<'a> {
 }
 
 impl Target<'_> {
+    /// 50C3F0 的敌方分支。半径 -1 经 +46C 检查视野，指定半径则用对象距离。
+    fn enemy_in_range(self, source: &Monster, flags: u32, radius: Option<i32>, confused: bool) -> bool {
+        let (team, kind, hidden) = match self {
+            Self::Actor(p, team) => (team, 0x111, p.effects.camouflaged),
+            Self::Monster(m) if m.active() => (m.team(), MONSTER, m.camouflaged()),
+            Self::Monster(_) => return false,
+        };
+        kind & flags == flags && !hidden && self.alive() && !(200..=204).contains(&team)
+            && crate::combat::relation::EnemyRelationContext::dungeon(
+                source.team().into(), team.into(), confused, false, kind,
+            )
+            && radius.map_or_else(|| source.sees(self.position()),
+                |r| object_distance(source.position(), self.position()) <= r)
+    }
+
     /// 501F15、7AB2DF 的 +46C 同时用于复查旧目标与筛选新目标。敌方伪装立即失去可见性。
     fn visible_to(self, source: &Monster) -> bool {
         let (team, hidden) = match self {
@@ -234,12 +251,70 @@ impl Monster {
         }
     }
 
-    /// 共用世界候选表，保留 APC 队和角色域。
-    fn active_targets<'a>(player:&'a PlayerCharacter, party:&'a PartyFrame<'_>, apcs:&'a [Apc]) -> impl Iterator<Item=Target<'a>> + Clone {
+    /// 111h 的查询只遍历角色与 APC，保留各自队伍，避免每个发言者都扫描全房怪物。
+    fn active_characters<'a>(player:&'a PlayerCharacter, party:&'a PartyFrame<'_>, apcs:&'a [Apc]) -> impl Iterator<Item=Target<'a>> + Clone {
         std::iter::once(Target::Actor(player, player.runtime.pvp_group.unwrap_or(0)))
             .chain(party.others.iter().map(|p| Target::Actor(p, p.runtime.pvp_group.unwrap_or(0))))
             .chain(apcs.iter().filter(|a| !a.acknowledged && !a.unsummoning()).map(|a| Target::Actor(&a.player, a.team)))
+    }
+
+    /// 共用世界候选表，保留 APC 队和角色域。
+    fn active_targets<'a>(player:&'a PlayerCharacter, party:&'a PartyFrame<'_>, apcs:&'a [Apc]) -> impl Iterator<Item=Target<'a>> + Clone {
+        Self::active_characters(player, party, apcs)
             .chain(party.before.iter().chain(party.after).filter(|m| !m.acknowledged).map(Target::Monster))
+    }
+
+    /// 837D30 → 8386F0 只读取有效目标的出血槽，空指针不取消之前的反应。
+    pub(super) fn target_bleeding(&self, player: &PlayerCharacter, party: &PartyFrame<'_>, apcs: &[Apc]) -> Option<bool> {
+        let key = self.control.target?;
+        Self::active_targets(player, party, apcs).find(|t| t.key() == Some(key)).map(|t| match t {
+            Target::Actor(p, _) => p.runtime.has_active_status(ActiveStatus::Bleeding),
+            Target::Monster(m) => m.statuses.as_ref().is_some_and(|s| s.has(ActiveStatus::Bleeding)),
+        })
+    }
+
+    /// 50C3F0 的敌方计数。指定半径时跳过 +46C 的视野门，仍检查 4FB700、4F8DF0、伪装和死亡。
+    pub(super) fn has_nearby_enemies(
+        &self, player: &PlayerCharacter, party: &PartyFrame<'_>, apcs: &[Apc],
+        flags: u32, radius: Option<i32>, required: usize,
+    ) -> bool {
+        let confused = self.confused();
+        let eligible = |t: &Target<'_>| t.enemy_in_range(self, flags, radius, confused);
+        if MONSTER & flags == flags {
+            Self::active_targets(player, party, apcs).filter(eligible).take(required).count() == required
+        } else {
+            Self::active_characters(player, party, apcs).filter(eligible).take(required).count() == required
+        }
+    }
+
+    /// 820498、820C8E 使用 50C3F0(11h,0,vector,-1)，按登记顺序保留活动对象身份和坐标。
+    pub(super) fn visible_active_enemies(
+        &self, player: &PlayerCharacter, party: &PartyFrame<'_>, apcs: &[Apc],
+    ) -> Vec<([u16; 2], [i32; 3])> {
+        self.visible_enemies_by_flags(player, party, apcs, 0x11)
+    }
+
+    /// 869A78 与 820C8E 分别用 111h、11h 调用 50C3F0。仅改类型掩码，保留同一视野和登记顺序。
+    pub(super) fn visible_enemies_by_flags(
+        &self, player: &PlayerCharacter, party: &PartyFrame<'_>, apcs: &[Apc], flags:u32,
+    ) -> Vec<([u16; 2], [i32; 3])> {
+        self.ordered_enemies(Self::active_targets(player,party,apcs),flags,None)
+    }
+
+    /// 83BC62 的半径由调用者指定。与 50C3F0 的视野分支保持相同的活动表过滤和登记顺序。
+    fn ordered_enemies<'a>(&self, actors:impl Iterator<Item=Target<'a>>, flags:u32, radius:Option<i32>)
+        -> Vec<([u16;2],[i32;3])>
+    {
+        let confused = self.confused();
+        let mut targets: Vec<_> = actors
+            .filter(|t| t.enemy_in_range(self, flags, radius, confused))
+            .filter_map(|t| Some((t.key()?, t.position())))
+            .collect();
+        targets.sort_by_key(|(key, _)| self.target_order.get(key).copied().unwrap_or(usize::MAX));
+        targets.into_iter().filter_map(|(key, position)| match key {
+            Key::Character(id) | Key::Monster(id) => Some((id, position)),
+            _ => None,
+        }).collect()
     }
 
     /// 7FD480 只遍历仍在世界、可见的敌方活动对象，按原登记顺序抽取。
@@ -262,7 +337,8 @@ impl Monster {
         apcs: &[Apc],
         now: i32,
     ) -> Result<()> {
-        if self.hp <= 0 || self.acknowledged || self.data.doll.is_some() { return Ok(()); }
+        if self.hp <= 0 || self.acknowledged || self.data.doll.is_some() || nonblocking_monster(self.info.monster_index) { return Ok(()); }
+        if self.tracking_prey(party,now)? {return Ok(());}
         let actors = Self::active_targets(player, party, apcs);
         if let Some(key)=self.golem.as_ref().and_then(|g|g.focus) {
             if actors.clone().any(|t|t.key()==Some(key) && t.alive()) {
@@ -272,6 +348,12 @@ impl Monster {
             self.clear_platany_focus(now)?;
         }
         if !party.controller {return Ok(())}
+        // 5D9A20 的标记半径由附加对象检查。仍需从本次活动表重查身份、阵营和伪装。
+        if let Some(key) = self.summoner_mark(now)
+            && actors.clone().any(|t| t.key()==Some(key) && t.enemy_in_range(self,0,Some(i32::MAX),self.confused())) {
+            if self.control.target!=Some(key) {self.assign_ai_target(Some(key),now,true);}
+            return Ok(());
+        }
         // 未到重选时只需查找两个已有身份。按登记顺序排序仅影响实际评分和同值取舍。
         let old = self.control.target.and_then(|key| actors.clone().find(|t| t.key() == Some(key)));
         self.control.recent_attacker = self.control.recent_attacker.filter(|key| actors.clone().any(|t|t.key() == Some(*key)));
@@ -312,7 +394,7 @@ impl Monster {
             let damage_from_target = key.map_or(0, |key| match key {Key::Character(id) | Key::Monster(id) =>
                 self.damage_contribution(id), _=>0});
             let input = TargetingInput {
-                distance: object_distance(from, to), sight: self.sight.unwrap_or(0), source_x: from[0],
+                distance: object_distance(from, to), sight: self.current_sight().unwrap_or(0), source_x: from[0],
                 target_x: to[0], right: self.right, y_distance: from[1].wrapping_sub(to[1]).wrapping_abs(),
                 last_attacker: key.is_some() && self.control.recent_attacker == key,
                 damage_from_target, extrema: std::array::from_fn(|i| extrema[i/2][i%2] == Some(index)),
@@ -332,6 +414,36 @@ impl Monster {
             (same && candidates[i].participates() && !candidates[i].excluded && !candidates[i].out_of_targetting).then_some(i)
         }) {selected.index=Some(index); selected.changed=current!=Some(index);}
         if selected.assigned {self.assign_ai_target(selected.index.and_then(|i|actors[i].key()), now, selected.changed);}
+        Ok(())
+    }
+}
+
+impl Battle {
+    /// 83BBB0 发生在进入 5 或 13 时。包括本帧后续攻击造成的死亡，优先级早于本体 17h。
+    pub(super) fn luis_departures(&mut self, player:&mut PlayerCharacter, others:&[&PlayerCharacter], seat:u8, now:i32)->Result<()> {
+        for i in 0..self.monsters.len() {
+            let m=&self.monsters[i];
+            if m.info.monster_index!=902 || m.acknowledged || m.master()!=Some(self.roster.local)
+                || m.native.departure_markers!=0 {continue}
+            let Some(limit)=m.luis_departure_limit() else {continue};
+            let actors=std::iter::once(&*player).chain(others.iter().copied())
+                .map(|p|Target::Actor(p,p.runtime.pvp_group.unwrap_or(0)))
+                .chain(self.apcs.iter().filter(|a| !a.acknowledged && !a.unsummoning()).map(|a|Target::Actor(&a.player,a.team)))
+                .chain(self.monsters.iter().filter(|m| !m.acknowledged).map(Target::Monster));
+            let targets=m.ordered_enemies(actors,0x11,Some(300));
+            let m=&mut self.monsters[i];
+            // +3012 在空场也会关闭，后来的目标不能补领本次陨石。
+            m.native.departure_markers=limit;
+            for (_,[x,y,_]) in targets.into_iter().take(limit) {
+                let id=[dnf_protocol::peer::passive_network(seat),summon::allocate(player,&Default::default())?];
+                let message=m.install_meteor_warning(id,[x,y],m.position()[0]<x,m.right,now,None)?
+                    .context("missing Luis meteor marker")?;
+                m.objects.published.insert(id);
+                self.summons.shots.insert(id);
+                player.objects.summon_ids.insert(id[1]);
+                if !others.is_empty() {self.summons.created.push(message);}
+            }
+        }
         Ok(())
     }
 }

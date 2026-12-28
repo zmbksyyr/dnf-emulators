@@ -262,6 +262,10 @@ impl DungeonScene {
         local: u16,
         ui: &mut crate::game_ui::GameUi,
     ) -> Result<()> {
+        // 四人副本的分配通知不适用于决斗场，不能用八席的编号索引队伍。
+        if self.pvp.is_some() || self.combat.loot.notices.is_empty() {
+            return Ok(());
+        }
         let mut names = [None; 4];
         let seat = usize::from(self.local_seat.unwrap_or_default());
         names[seat] = Some(self.view.character.name.as_str());
@@ -423,7 +427,7 @@ fn dungeon_loot_scene() -> Result<()> {
         Ok(())
     };
     let mut font = Font::new(assets.font()?)?;
-    let mut canvas = Canvas::new(640, 480)?;
+    let mut canvas = Canvas::mobile()?;
     let origin = active.player.runtime.position();
     room.world.follow_world([origin[0], origin[1]]);
     for (uid, index) in [(1, 0), (2, 1199), (3, 3037), (4, 27675), (5, 10114)] {

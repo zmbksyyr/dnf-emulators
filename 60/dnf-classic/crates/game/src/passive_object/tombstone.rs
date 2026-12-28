@@ -59,10 +59,15 @@ impl Rain {
         Ok(())
     }
     /// 6490E0、649420 在三角数表中取首个不小于随机值的半径，Y 轴使用 102A120 的 29%。
-    fn offset(&self, mut random: impl FnMut() -> u32) -> [i32; 2] {
+    fn offset(&self, random: impl FnMut() -> u32) -> [i32; 2] {
+        Self::area_offset(self.radius,random)
+    }
+
+    /// 6490E0 同时供墓碑和 693D18 的电圈闪光使用，两个随机数依次决定半径和角度。
+    pub(super) fn area_offset(radius:i32,mut random: impl FnMut() -> u32) -> [i32; 2] {
         let sum = |i: i32| i * (i + 1) / 2;
-        let v = (random() % (sum(self.radius) + 1) as u32) as i32;
-        let (mut l, mut h) = (0, self.radius);
+        let v = (random() % (sum(radius) + 1) as u32) as i32;
+        let (mut l, mut h) = (0, radius);
         while l < h {
             let mid = (l + h) / 2;
             if sum(mid) < v {
@@ -92,6 +97,7 @@ pub(crate) struct Shower {
     pub(crate) position: [i32; 3],
     start: i32,
     next: i32,
+    received: i32,
 }
 impl Shower {
     /// 6490B6 将上次生成时刻设为负间隔。
@@ -101,6 +107,7 @@ impl Shower {
             position,
             start: now,
             next: 0,
+            received: 0,
         }
     }
     /// 649280 每次更新最多生成一块。无效地形消耗本次机会，过期检查在生成之后。
@@ -135,12 +142,20 @@ impl Shower {
         }
         (result, elapsed >= def.duration)
     }
-    /// 649388 含结束帧的最后一次生成。每个合法创建只消费一次远端名额。
+    /// 6492B4 观察席跳到 649374，仍逐帧推进生成时刻和结束检查，不抽落点。
+    pub(crate) fn advance_remote(&mut self, def: &Rain, now: i32) -> bool {
+        let elapsed = now.wrapping_sub(self.start);
+        if elapsed >= self.next {
+            self.next += def.interval;
+        }
+        elapsed >= def.duration
+    }
+    /// 649388 含结束帧的最后一次生成。到包次数与本地计时分开，地形失败不产生消息。
     pub(crate) fn accept(&mut self, def: &Rain, p: [i32; 3]) -> bool {
-        if self.next > def.duration || !def.contains(self.position, p) {
+        if self.received > def.duration || !def.contains(self.position, p) {
             return false;
         }
-        self.next += def.interval;
+        self.received += def.interval;
         true
     }
 }

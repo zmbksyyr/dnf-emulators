@@ -106,7 +106,7 @@ impl Monster {
     /// 501ED0 还检查 +25FC 的近端距离。7AB290 独立读取脚本视野和后方开关。
     pub(super) fn sees(&self, target: [i32; 3]) -> bool {
         let Some(action) = &self.data.action else {
-            let Some(sight) = self.sight.filter(|&v| v != 0) else {
+            let Some(sight) = self.current_sight().filter(|&v| v != 0) else {
                 return true;
             };
             // 501F90 的直接成功分支，保持距离超过视野时同样允许选中。
@@ -169,8 +169,9 @@ impl Monster {
 
     /// 50E5BF…50E685 的计时器供事件、周期思考共用。
     fn refresh_cooltimes(&mut self, now: i32) {
+        let reduction=self.summoner_cooldown(now);
         for (timer, skill) in self.attack_timers.iter_mut().zip(&self.data.skills) {
-            timer.ready(skill.cooltime, now);
+            timer.ready(super::summoner_support::cooltime(skill.cooltime,reduction), now);
         }
         for i in 0..self.data.skills.len() {
             if let Some(enabled)=self.knight_attack_enabled(self.data.skills[i].index,now){
@@ -218,6 +219,13 @@ impl Monster {
         .map(|_| ())
     }
 
+    /// 545967 在每次求根时允许检查自身。未分配异常表的怪物等价于各槽均未激活。
+    fn own_ai_status(&self, id: i32) -> Option<f32> {
+        use crate::character::active_status::ActiveStatus;
+        let active = ActiveStatus::ai_matches(id, |s| self.statuses.as_ref().is_some_and(|t| t.has(s)))?;
+        Some(i32::from(active) as f32)
+    }
+
     /// 7ACCE0…7ACDDF 先求事件，再决定是否请求状态 8。非负返回值独立阻止常规受击。
     pub(super) fn hit_event(
         &mut self,
@@ -240,7 +248,6 @@ impl Monster {
         let tree = action.event.as_ref().unwrap();
         let env = self.ai_context(target, target_state, random());
         let distance = || object_distance(self.position(), target);
-        let status = |id: i32| ActiveStatus::ALL.get(usize::try_from(id).ok()?).copied();
         let mut window = self.ai_events.window;
         let (cube, second) = if let Event::Cube(count, second) = event {
             (count, second)
@@ -271,10 +278,10 @@ impl Monster {
                     Operation::DamageCheck(min) => i32::from(window.check(min, now)) as f32,
                     Operation::Value(Field::Distance) => i32::from(distance() >= 150) as f32,
                     Operation::MyActiveStatus(id) => {
-                        i32::from(self.statuses.as_ref()?.has(status(id)?)) as f32
+                        self.own_ai_status(id)?
                     }
                     Operation::TargetActiveStatus(id) => {
-                        i32::from(target_status(status(id)?)) as f32
+                        i32::from(ActiveStatus::ai_matches(id, &target_status)?) as f32
                     }
                     _ => return None,
                 })
@@ -334,7 +341,11 @@ impl Monster {
                 &mut random,
                 |id| self.cooling(id),
                 |q| Some(query(self, q)),
-                |op| matches!(op, Operation::Value(Field::AttackSuccess)).then(|| attack_success(None)),
+                |op| match op {
+                    Operation::MyActiveStatus(id) => self.own_ai_status(id),
+                    Operation::Value(Field::AttackSuccess) => Some(attack_success(None)),
+                    _ => None,
+                },
             )
             .unwrap_or(-1);
         // 7AC430 以入场计时器 +302C 限制最早攻击。概率比较以有符号整数执行。
@@ -359,6 +370,7 @@ impl Monster {
                 // 只有攻击事件入口 54632F 写成功值，不能沿用上次命中或把未写字段当成缺少条件。
                 |op| match op {
                     Operation::Value(Field::AttackSuccess) => Some(attack_success(None)),
+                    Operation::MyActiveStatus(id) => self.own_ai_status(id),
                     _ => route.parameter(op).then_some(1.),
                 },
             ) {
@@ -370,31 +382,59 @@ impl Monster {
         None
     }
 
+    /// 7AC9EE 前的目标搜索允许空结果。5458E9 仍提供状态 −1，友军计数和落点选择照常执行。
+    pub(super) fn script_turn(
+        &mut self,
+        target: Option<([i32; 3], i32, bool, i32)>,
+        map: &CNRDMap,
+        dt: i32,
+        now: i32,
+        mut random: impl FnMut() -> u32,
+    ) -> Result<()> {
+        let destination = self.destination(
+            target.map(|(pos, width, right, _)| (pos, width, right)), map, now, &mut random,
+        );
+        let walk = if target.is_none() && self.destination_mode.is_none() {
+            self.pending_walk(now).unwrap_or(Walk::Direction([0; 2]))
+        } else {
+            self.tracking_walk(map, destination, now, &mut random)
+        };
+        let (pos, state) = target.map_or(([0; 3], -1), |(pos, _, _, state)| (pos, state));
+        if let Some(slot) = self.decide_attack(pos, state, now, random, |m, q| m.query(q, pos)) {
+            self.switch(State::Attack(slot), now)?;
+            #[cfg(test)]
+            if self.state == State::Attack(slot) {
+                self.ai_events.periodic_attack = Some(self.data.skills[slot].index);
+            }
+            return Ok(());
+        }
+        self.move_to(map, walk, dt, now)
+    }
+
     /// 545A60 和 7ABC10 在下一次思考之前按独立间隔计算落点，移动期间不追着目标逐帧重算。
     pub(super) fn destination(
         &mut self,
-        target: [i32; 3],
-        width: i32,
-        right: bool,
+        target: Option<([i32; 3], i32, bool)>,
         map: &CNRDMap,
         now: i32,
         random: impl FnMut() -> u32,
     ) -> [i32; 3] {
+        let fallback = target.map_or_else(|| self.position(), |(pos, _, _)| pos);
         let Some(action) = &self.data.action else {
-            return target;
+            return fallback;
         };
         if Self::take_interval(&mut self.next_destination, action.destination_term, now) {
             // 7ABC76 → 5010A0 重新登记起点和落点，方向命令独立于槽 1 的下一次思考。
             self.control.heading = None;
             let Some(mode) = self.destination_mode else {
-                return target;
+                return fallback;
             };
             let foot = self.footprint();
             self.route.calculate(
                 mode,
                 foot,
                 self.right,
-                Some((target, width, right)),
+                target,
                 self.source(),
                 &self.ai_events.scene,
                 map,
@@ -408,7 +448,7 @@ impl Monster {
             );
         }
         if self.destination_mode.is_none() {
-            target
+            fallback
         } else {
             self.route.destination(self.position())
         }
@@ -452,8 +492,8 @@ impl Actor {
         if matches!(query, Query::Enemies(_)) && (!a.alive || a.kind == 3) {
             return false;
         }
-        if kind != 100
-            && (kind != a.kind || index != -1 && index != a.index || kind == 3 && !a.alive)
+        // 53BD86 对指定角色、怪物和召唤物检查 +400；物件检查 +68。类型 all 直接进 53BD94。
+        if kind != 100 && (!a.alive || kind != a.kind || index != -1 && index != a.index)
         {
             return false;
         }
@@ -813,23 +853,26 @@ mod tests {
             let doc = crate::action::playback_document(&pvf.read(&path)?)?;
             let triggers = FrameTriggers::read(&doc)?;
             let mut flags = TriggerOverrides::default();
-            let mut dispatch = |event, now| {
+            let mut dispatch = |event, now, frame| {
                 triggers.dispatch(
                     &mut flags,
                     &mut facing,
                     TriggerAction::Move,
                     event,
-                    0,
+                    frame,
                     now,
                     0,
                     0.,
                 )
             };
-            assert_eq!(dispatch(Event::Enter, 0), enter, "{file}");
-            assert_eq!(dispatch(Event::Frame(0), 0), frame, "{file}");
-            assert_eq!(dispatch(Event::Frame(0), 500), repeat, "{file}");
-            assert_eq!(dispatch(Event::Enter, 1000), enter, "{file}");
-            assert_eq!(dispatch(Event::Frame(0), 1000), frame, "{file}");
+            assert_eq!(dispatch(Event::Enter, 0, 0), enter, "{file}");
+            assert_eq!(dispatch(Event::Frame(0), 0, 0), frame, "{file}");
+            // AE788A 同帧重复采样不能重置。观察到非零帧后再回零才是新一轮。
+            assert_eq!(dispatch(Event::Frame(0), 100, 0), None, "{file}");
+            dispatch(Event::Tick, 250, 1);
+            assert_eq!(dispatch(Event::Frame(0), 500, 0), repeat, "{file}");
+            assert_eq!(dispatch(Event::Enter, 1000, 0), enter, "{file}");
+            assert_eq!(dispatch(Event::Frame(0), 1000, 0), frame, "{file}");
         }
         Ok(())
     }

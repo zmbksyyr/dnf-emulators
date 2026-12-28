@@ -493,10 +493,21 @@ pub fn default_appearance(job: u8) -> Result<Vec<Appearance>> {
         .collect())
 }
 
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// 只有登录和注册命令应答需要等待服务端校验凭据，同号通知仍用普通时限。
+fn response_timeout(kind: u8, opcode: u16) -> Duration {
+    match (kind, opcode) {
+        (1, LOGIN | account::REGISTER) => tls::PRE_AUTH_TIMEOUT,
+        _ => RESPONSE_TIMEOUT,
+    }
+}
+
 pub struct Client {
     pub channel: channel::ChannelInfo,
     stream: tls::ClientStream,
     sequence: u16,
+    heartbeats: channel_rtt::Heartbeats,
     pub player_data: player::PlayerData,
     pub options: options::GameOptions,
     pub peer_config: Option<peer_network::PeerConfig>,
@@ -514,6 +525,12 @@ impl Drop for Client {
 }
 
 impl Client {
+    /// 真机部署检查只接收频道通知并完成 TLS、PVF 握手，不发送登录或注册请求。
+    #[cfg(target_os = "ios")]
+    pub fn check_channel(target: &tls::ChannelTarget, pvf: &tls::PvfCheck) -> Result<()> {
+        Self::handshake(target, pvf).map(|_| ())
+    }
+
     /// 注册和登录共享连接、频道通知与初始命令序号。
     fn handshake(target: &tls::ChannelTarget, pvf: &tls::PvfCheck) -> Result<(Self, Frame, tls::RelayAccess)> {
         let socket = channel_endpoint(&target.address)
@@ -529,6 +546,7 @@ impl Client {
             channel: Default::default(),
             stream,
             sequence: 0,
+            heartbeats: Default::default(),
             player_data: Default::default(),
             options: Default::default(),
             peer_config: None,
@@ -559,13 +577,23 @@ impl Client {
         }
         peer.access = Some(access);
         this.peer_config = Some(peer);
+        // 与名册请求并行，按频道顺序收回首个样本，不多等一次网络往返。
+        this.poll_heartbeat()?;
         let roster = this.roster()?;
         Ok((this, roster))
     }
     /// 单调递增命令序号，所有请求共用同一 TCP 会话。
     pub fn send(&mut self, opcode: u16, body: &[u8]) -> Result<()> {
+        self.send_channel(opcode, body, false)
+    }
+    /// 计时从写入本次心跳前开始，所有命令仍使用同一套序号与帧格式。
+    fn send_channel(&mut self, opcode: u16, body: &[u8], measurement: bool) -> Result<()> {
+        let sent = (opcode == pvp::HEART_BEAT).then(std::time::Instant::now);
         write_command(&mut self.stream, opcode, self.sequence, body)?;
         self.sequence = self.sequence.wrapping_add(1);
+        if let Some(sent) = sent {
+            self.heartbeats.sent(sent, measurement);
+        }
         Ok(())
     }
     /// UDP 与频道认证使用同一真实本地 IPv4，不从对端地址反推本机地址。
@@ -589,7 +617,10 @@ impl Client {
             peer::MapApcPacket::decode(&p.body)?;
         } else if (p.kind, p.opcode) == (2, peer::CREATE_APC) {
             let actor = peer::SummonActorPacket::decode(p.opcode, &p.body)?;
-            if actor.options == peer::SummonOptions::equipment(actor.options.duration) {
+            if actor.options == peer::SummonOptions::equipment(actor.options.duration)
+                || (actor.source[0] == peer::MAP_OBJECT_NETWORK
+                    && actor.options == peer::SummonOptions::action(actor.options.duration, false))
+            {
                 self.stream.write_all(&p.encode())?;
             }
         }
@@ -634,6 +665,11 @@ impl Client {
     }
     /// 所有通知先更新协议资料，再保留原正文供活动对象按同一顺序消费。
     fn receive_notification(&mut self, frame: &Frame) -> Result<()> {
+        if frame.kind == 1 && frame.opcode == pvp::HEART_BEAT
+            && self.heartbeats.receive(frame, std::time::Instant::now())
+        {
+            return Ok(());
+        }
         if frame.kind == 2 {
             self.masters.confirm(&frame.body);
         } else if frame.kind == 0 {
@@ -700,11 +736,21 @@ impl Client {
         opcode: u16,
         matches: impl Fn(&Frame) -> Result<bool>,
     ) -> Result<Frame> {
-        self.wait_until(|frame| Ok(frame.kind == kind && frame.opcode == opcode && matches(frame)?))
+        self.wait_with_timeout(response_timeout(kind, opcode), |frame| {
+            Ok(frame.kind == kind && frame.opcode == opcode && matches(frame)?)
+        })
     }
-    /// 同步请求共享拆帧、异步通知队列和绝对截止时间，允许成功通知与失败应答使用不同编号。
-    fn wait_until(&mut self, mut matches: impl FnMut(&Frame) -> Result<bool>) -> Result<Frame> {
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    /// 成功通知与失败应答使用不同编号的请求仍按普通时限等待。
+    fn wait_until(&mut self, matches: impl FnMut(&Frame) -> Result<bool>) -> Result<Frame> {
+        self.wait_with_timeout(RESPONSE_TIMEOUT, matches)
+    }
+    /// 同步请求只计算一次绝对截止时间，收到异步通知或半帧都不重新计时。
+    fn wait_with_timeout(
+        &mut self,
+        timeout: Duration,
+        mut matches: impl FnMut(&Frame) -> Result<bool>,
+    ) -> Result<Frame> {
+        let deadline = std::time::Instant::now() + timeout;
         for _ in 0..1024 {
             let remaining = deadline.saturating_duration_since(std::time::Instant::now());
             ensure!(!remaining.is_zero(), "server response timed out");
@@ -866,5 +912,18 @@ impl Client {
         self.ok(RETURN)?;
         self.reset_character();
         self.roster()
+    }
+}
+
+/// 校验两种认证应答的时限，并覆盖同号通知与其他所有频道命令。
+#[test]
+fn only_login_and_register_replies_use_pre_auth_timeout() {
+    assert_eq!(response_timeout(1, LOGIN), Duration::from_secs(10));
+    assert_eq!(response_timeout(1, account::REGISTER), Duration::from_secs(10));
+    for opcode in 0..=u16::MAX {
+        assert_eq!(response_timeout(0, opcode), Duration::from_secs(5));
+        if opcode != LOGIN && opcode != account::REGISTER {
+            assert_eq!(response_timeout(1, opcode), Duration::from_secs(5));
+        }
     }
 }

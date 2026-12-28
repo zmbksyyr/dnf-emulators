@@ -1,5 +1,6 @@
 use super::*;
 use crate::canvas::SpriteStyle;
+mod native;
 
 /// 生成带透明边缘和不同通道值的纹理，可识别通道顺序、裁剪和镜像错误。
 fn texture(w: usize, h: usize) -> Sprite {
@@ -64,7 +65,16 @@ fn scene(c: &mut Canvas, s: &Sprite, phase: i32) {
             ..Default::default()
         };
         c.sprite_outline(s, [24 + phase, 32], [-4, -6], style);
+        // 两像素描边同时覆盖分轴取样、源裁剪与画布边缘，换帧时只改变一部分块。
+        let white = SpriteStyle {
+            effect_rgb: Some([127; 3]),
+            rgba: [255, 255, 255, 150],
+            scale: [-1.25, 1.5],
+            ..style
+        };
+        c.sprite_outline_at_distance(s, [34 + phase, 32], [-4, -6], white, 2);
         c.clip(None);
+        c.sprite_outline_at_distance(s, [1, 72], [-4, -6], white, 2);
         c.sprite_anchored(s, [19 + phase, 31], [-1, 0], style);
     }
 }

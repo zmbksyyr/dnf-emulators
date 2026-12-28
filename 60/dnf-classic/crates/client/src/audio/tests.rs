@@ -68,6 +68,34 @@ fn noirpera_ador_object_audio()->Result<()> {
     Ok(())
 }
 
+/// 城主三组循环音按 +118 和 +11C 开停。实际解码原 NPK，检查停止后不会留下待播的循环。
+#[test]
+fn palace_object_audio() -> Result<()> {
+    let mut audio = AudioProcessor::open(root())?;
+    let mut scene = SceneAudio::default();
+    let identity = [0x211, 11];
+    for (number, tag) in [
+        (0xb1fe, "ZIEG_FLOAT_LOOP"),
+        (0xb1ff, "ZIEG_LASER_READY_LOOP"),
+        (0xb200, "ZIEG_NOVA_READY_LOOP"),
+    ] {
+        let group = Group::Object(SceneAudio::apc_owner(identity), number);
+        scene.object_sound_group(identity, 200, number, Some(tag));
+        for command in scene.drain() {
+            audio.apply(command)?;
+        }
+        assert!(samples(&mut audio, RATE as usize)?.iter().flatten().any(|s| s.abs() > 0.001), "{tag}");
+        assert!(audio.voices.iter().any(|v| v.request.group == group)
+            || audio.pending.iter().any(|(_, request)| request.group == group), "{tag}");
+        scene.object_sound_group(identity, 200, number, None);
+        for command in scene.drain() {
+            audio.apply(command)?;
+        }
+        assert!(audio.voices.is_empty() && audio.pending.is_empty(), "{tag}");
+    }
+    Ok(())
+}
+
 /// 原样本不存在时标签与权重仍保留，失败请求没有声音槽、重抽或循环，正常标签仍能混音。
 #[test]
 fn noirpera_audio_original_missing_samples()->Result<()> {
@@ -82,11 +110,44 @@ fn noirpera_audio_original_missing_samples()->Result<()> {
     Ok(())
 }
 
+/// 对照 artifacts/nen-master/audio/verification.json 的原包和原 EXE 记录，分验缺样本、缺标签及可播语音。
+#[test]
+fn fighter_nen_audio_availability() -> Result<()> {
+    let mut audio = AudioProcessor::open(root())?;
+    let group = Group::Object(11, -1);
+    for id in ["BUFF_FASTFIST", "BUFF_SUNCURTAIN", "BUFF_SPIRAL_NEN"] {
+        assert!(matches!(audio.tags[id].kind, Kind::Unavailable), "{id}");
+        assert!(!audio.undefined.contains(id), "{id}");
+        audio.play(id, group, Some(200))?;
+    }
+    // 6F60E0 传的是 R；XML 只有 T 项，查找失败不能回退到 T 或随机普通段。
+    let finish = "NEN_RIGERATK_FIN";
+    assert!(audio.undefined.contains(finish) && !audio.tags.contains_key(finish));
+    audio.play(finish, group, Some(200))?;
+    assert!(audio.voices.is_empty() && audio.pending.is_empty());
+    assert!(samples(&mut audio, RATE as usize)?.iter().flatten().all(|s| *s == 0.));
+
+    // 每项单独解码，排除上一项残音；龙虎啸同时核验两个子项和随机入口。
+    for id in [
+        "FT_FAST_FIST_BUFF", "FT_SUN_CURTAIN", "FT_SPIRAL_NEN", "FT_NEN_TIGER",
+        "NEN_TIGERATK_01", "NEN_TIGERATK_02", "R_NEN_TIGERATK",
+    ] {
+        audio.play(id, group, Some(200))?;
+        let mixed = samples(&mut audio, RATE as usize * 2)?;
+        assert!(mixed.iter().flatten().any(|s| s.abs() > 0.001), "{id}");
+        audio.stop(group);
+        assert!(audio.voices.is_empty() && audio.pending.is_empty(), "{id}");
+    }
+    Ok(())
+}
+
 /// 60010 的重名 SHU_DIE 必须实际解码首条 Wizard 样本，并进入正式混音器。
 #[test]
 fn noirpera_audio_doll_duplicate_sample()->Result<()> {
     let mut audio=AudioProcessor::open(root())?;
     let Kind::Effect(pcm)=&audio.tags["SHU_DIE"].kind else {panic!("original EFFECT")};
+    #[cfg(mobile_install)]
+    let pcm = pcm.read()?;
     let manifest:serde_json::Value=serde_json::from_slice(&std::fs::read(root().join("noirpera-apc-audio.json"))?)?;
     let path="sounds/char/wizard/effect/shu_die.wav";
     let record=manifest["packages"].as_array().unwrap().iter().find(|record|
@@ -191,7 +252,7 @@ fn asura_skill_audio() -> Result<()> {
 /// 地图环境音以采样点而非字节计长。原表第十项未声明，保留其概率且不重抽。
 #[test]
 fn dungeon_ambient() -> Result<()> {
-    let pcm = database::Pcm::Signed16(Arc::from([0, 128, 255, 255, 0, 0, 1, 0, 255, 127]));
+    let pcm = database::Pcm::Signed16(bytes::Bytes::from_static(&[0, 128, 255, 255, 0, 0, 1, 0, 255, 127]));
     assert_eq!(pcm.len(), 5);
     for (i, n) in [-32768., -1., 0., 1., 32767.].into_iter().enumerate() {
         assert_eq!(pcm.sample(i), n / 32768.);
@@ -219,7 +280,7 @@ fn review_dialog() -> Result<()> {
     let mut assets = Assets::open(root())?;
     assets.load_chinese_numbered_strings()?;
     let mut font = Font::new(assets.font()?)?;
-    let mut canvas = Canvas::new(640, 480)?;
+    let mut canvas = Canvas::mobile()?;
     let mut mixer = AudioProcessor::open(root())?;
     let group = Group::Object(0xffff, 5);
     for (town, level, id) in [(2, 1, 19), (4, 30, 21), (4, 31, 22)] {
@@ -256,7 +317,7 @@ fn review_dialog() -> Result<()> {
         let Parameters::Text(style) = scene.parameters(body)? else {
             unreachable!()
         };
-        let mut text = Canvas::new(640, 480)?;
+        let mut text = Canvas::mobile()?;
         let [x, y] = scene.state(body)?.position;
         fonts
             .body
@@ -782,6 +843,42 @@ fn check_manifest_audio(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// 男女神枪手通用技能的声音使用实际客户端清单和混音器验证。
+#[test]
+fn gunner_skill_audio() -> Result<()> {
+    check_manifest_audio("gunner-skill-audio.json")
+}
+
+/// 魔法师增量包中的施放、循环、命中与召唤音均用正式混音入口解码和播放。
+#[test]
+fn mage_skill_audio() -> Result<()> {
+    check_manifest_audio("mage-audio.json")
+}
+
+/// 元素师的独立语音、持续音及命中声通过正式音频入口验证。
+#[test]
+fn elementalist_skill_audio() -> Result<()> {
+    check_manifest_audio("elementalist-audio.json")
+}
+
+/// 魔道学者独立增量包中有样本的原声音组经过实际混音器。
+#[test]
+fn witch_skill_audio() -> Result<()> {
+    check_manifest_audio("witch-audio.json")
+}
+
+/// 战斗法师和贝亚娜形态共用正式数据库，逐组核对增量声音可解码且能混出样本。
+#[test]
+fn battle_mage_skill_audio() -> Result<()> {
+    check_manifest_audio("battle-mage-audio.json")
+}
+
+/// 召唤师语音、精灵和契约召唤物的音效组均由正式混音器解码。
+#[test]
+fn summoner_skill_audio() -> Result<()> {
+    check_manifest_audio("summoner-audio.json")
+}
+
 /// 鬼剑士技能的语音、挥砍和随机组都必须产生非静音样本。
 #[test]
 fn swordman_skill_audio() -> Result<()> {
@@ -875,9 +972,9 @@ fn dungeon_selection_audio() -> Result<()> {
 #[test]
 fn light_sword_audio_samples() -> Result<()> {
     use database::Pcm;
-    assert_eq!(Pcm::Unsigned8(Arc::from([128, 128, 127])).onset(), 2);
-    assert_eq!(Pcm::Signed16(Arc::from([0, 0, 1, 0])).onset(), 1);
-    assert_eq!(Pcm::Unsigned8(Arc::from([128, 128])).onset(), 0);
+    assert_eq!(Pcm::Unsigned8(bytes::Bytes::from_static(&[128, 128, 127])).onset(), 2);
+    assert_eq!(Pcm::Signed16(bytes::Bytes::from_static(&[0, 0, 1, 0])).onset(), 1);
+    assert_eq!(Pcm::Unsigned8(bytes::Bytes::from_static(&[128, 128])).onset(), 0);
     let mut audio = AudioProcessor::open(root())?;
     let owner = Group::Object(1, -1);
     for name in ["R_BEAMSWDA", "R_BEAMSWDA_HIT", "BEAMSWDB", "BEAMSWDB_HIT"] {
@@ -1024,7 +1121,7 @@ fn dungeon_music_rate() -> Result<()> {
 #[test]
 fn half_rate_effects() -> Result<()> {
     // 最弱的单个非零采样在插值后仍应可见，末尾没有下一个采样可读。
-    let pcm = database::Pcm::Unsigned8HalfRate(Arc::from([128, 128, 127]));
+    let pcm = database::Pcm::Unsigned8HalfRate(bytes::Bytes::from_static(&[128, 128, 127]));
     assert_eq!(pcm.onset(), 3);
     assert_eq!(pcm.sample(3), -1. / 256.);
     assert_eq!(pcm.sample(5), -1. / 128.);
@@ -1059,6 +1156,8 @@ fn mounted_music_and_effects() -> Result<()> {
                 assert!(data.iter().flatten().any(|s| s.abs() > 0.00001), "{id}");
             }
             Kind::Effect(pcm) | Kind::Ambient(pcm, ..) => {
+                #[cfg(mobile_install)]
+                let pcm = &pcm.read()?;
                 // Citris-60 的 sounds/npc/coke_button.wav 原件为 128 个无符号静音样本。
                 // WAV SHA-256 f543d5d2f406b08b9fc91a620ac8c69b4b4b0be4c93625dcf89312d66847e9b4。
                 if id == "COKE_BUTTON" {
@@ -1120,7 +1219,7 @@ fn loops_groups_and_overlap() -> Result<()> {
 fn controls_once() -> Result<()> {
     let mut assets = Assets::open(root())?;
     let mut font = Font::new(assets.font()?)?;
-    let mut canvas = Canvas::new(640, 480)?;
+    let mut canvas = Canvas::mobile()?;
     let mut scene = Scene::from_document(
         "audio",
         Document {
@@ -1441,6 +1540,35 @@ fn monster_hit_audio() -> Result<()> {
     Ok(())
 }
 
+/// 堕落之殿的原始样本逐个交给混音器，随机组中的每个已定义子项均单独验证。
+#[test]
+fn fallen_gbl_audio() -> Result<()> {
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root().join("gbl-audio.json"))?)?;
+    let mut audio = AudioProcessor::open(root())?;
+    let owner = Group::Object(1, -1);
+    let mut count = 0;
+    for id in serde_json::from_value::<Vec<String>>(manifest["tags"].clone())? {
+        let tag = audio.tags.get(&id).with_context(|| format!("未挂载 {id}"))?;
+        let frames = match &tag.kind {
+            Kind::Random(_) | Kind::Group(_) => continue,
+            Kind::Effect(pcm) | Kind::Ambient(pcm, ..) => {
+                #[cfg(mobile_install)]
+                let pcm = pcm.read()?;
+                pcm.len()
+            }
+            _ => anyhow::bail!("无效的堕落之殿音效 {id}"),
+        };
+        audio.play(&id, owner, None)?;
+        let pcm = samples(&mut audio, frames)?;
+        assert!(pcm.iter().flatten().any(|s| *s != 0.), "{id}");
+        audio.stop(owner);
+        count += 1;
+    }
+    assert!(count > 0);
+    Ok(())
+}
+
 /// 读取 BloodLink 动作中的原始标签，逐个核对混音，并验证整组动作声音均能挂载。
 #[test]
 fn monster_action_audio() -> Result<()> {
@@ -1565,6 +1693,70 @@ fn screaming_cave_sword_damage_mix() -> Result<()> {
     for command in scene.drain() {
         audio.apply(command)?;
     }
+    assert!(
+        samples(&mut audio, RATE as usize)?
+            .iter()
+            .flatten()
+            .any(|v| v.abs() > 0.001)
+    );
+    Ok(())
+}
+
+/// 8116 风暴和雪域其他资源中没有定义的名称应走查表失败，未挂载的有效声音仍须报错。
+#[test]
+fn charnak_missing_audio() -> Result<()> {
+    let assets = Assets::open(root())?;
+    let raw = assets
+        .pvf
+        .read("passiveobject/actionobject/monster/action/storm.act")?;
+    let doc = dnf_game::action::playback_document(&raw)?;
+    let motion = dnf_game::action::Motion::playback(&doc)?;
+    assert!(motion.sound_tags().any(|s| s == "WINDSHIELD"));
+    let mut audio = AudioProcessor::open(root())?;
+    let group = Group::Object(11, -1);
+    for name in motion.sound_tags().chain([
+        "TREBUCHET",
+        "R_BOMB_HITT",
+        "R_STICK_HIT",
+        "ESIL_DIE",
+        "R_RIKU_ATK",
+        "SKASA_MEET",
+    ]) {
+        audio.play(name, group, None)?;
+        assert!(
+            audio.voices.is_empty() && audio.pending.is_empty(),
+            "{name}"
+        );
+    }
+    assert!(audio.play("CHARNAK_UNKNOWN_TEST", group, None).is_err());
+    // BEB950 先抽签后查子项。保持 XML 的 34、33、33，最后一段不能重抽前两个 WAV。
+    for roll in [1, 34, 35, 67, 68, 100] {
+        let seed = (0..10000)
+            .find(|&s| AudioRandom(s).next() % 100 + 1 == roll)
+            .unwrap();
+        audio.random = AudioRandom(seed);
+        audio.play("R_SLOTUR_DIE", group, None)?;
+        if roll <= 67 {
+            let name = if roll <= 34 {
+                "SLOTUR_DIE_01"
+            } else {
+                "SLOTUR_DIE_02"
+            };
+            assert_eq!(audio.voices.len(), 1);
+            assert!(Arc::ptr_eq(&audio.voices[0].request.tag, &audio.tags[name]));
+            assert!(
+                samples(&mut audio, RATE as usize)?
+                    .iter()
+                    .flatten()
+                    .any(|v| v.abs() > 0.001)
+            );
+        } else {
+            assert!(audio.voices.is_empty() && audio.pending.is_empty());
+        }
+        audio.stop(group);
+    }
+    // 48053 的落雪有独立有效声音，缺失的其他名称不能干扰该对象的混音。
+    audio.play("R_SNOW_SLIDE", group, None)?;
     assert!(
         samples(&mut audio, RATE as usize)?
             .iter()

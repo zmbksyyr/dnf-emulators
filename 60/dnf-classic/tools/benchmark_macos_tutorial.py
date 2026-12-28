@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests'))
 import test_characters as characters
 from test_opening import Opening
+from viewport import check_frame
 
 
 def summarize(data, warmup):
@@ -22,11 +23,14 @@ def summarize(data, warmup):
     times = [0] + [f['elapsed_wall_ns'] for f in frames]
     times = times[warmup:]
     intervals = [b - a for a, b in zip(times, times[1:])]
+    ordered = sorted(intervals)
     frames = frames[warmup:]
     windows = [bisect_right(times, t + 10**9) - i - 1 for i, t in enumerate(times)
                if t + 10**9 <= times[-1]]
     result = dict(fps=round(1e9/mean(intervals), 1), min_1s=min(windows, default=None),
-                  p95_us=round(sorted(intervals)[(95*len(intervals)-1)//100]/1000, 1),
+                  p50_us=round(ordered[(50*len(ordered)-1)//100]/1000, 1),
+                  p95_us=round(ordered[(95*len(ordered)-1)//100]/1000, 1),
+                  p99_us=round(ordered[(99*len(ordered)-1)//100]/1000, 1),
                   surface=frames[-1]['surface'], controls=frames[-1]['controls'],
                   vsync=sum(f.get('gpu', {}).get('vsync', False) for f in frames))
     for name in ('update', 'render', 'present', 'frame_work', 'acquire', 'encode', 'submit', 'swap'):
@@ -62,8 +66,11 @@ def run(args):
         events.write_text(json.dumps(actions))
         command = [str(args.client.resolve()), '--characters', '--account', 'test', '--server',
                    f'{fixture.address[0]}:{fixture.address[1]}', '--events', str(events)]
-        env = dict(os.environ, DNF_PASSWORD=characters.FIXTURE_PASSWORD, DNF_CONFIG_DIR=str(fixture.root),
-                   DNF_RENDERER=args.renderer)
+        env = dict(os.environ, DNF_PASSWORD=characters.FIXTURE_PASSWORD, DNF_CONFIG_DIR=str(fixture.root))
+        # 默认启动必须与直接打开客户端一致，不能继承外部指定的渲染器。
+        env.pop('DNF_RENDERER', None)
+        if args.renderer != 'default':
+            env['DNF_RENDERER'] = args.renderer
         if args.renderer == 'metal':
             command.append('--gpu')
         for key in ('DNF_DRAW_PROFILE', 'DNF_FRAME_PROFILE', 'DNF_FRAME_PROFILE_PNG',
@@ -96,8 +103,13 @@ def run(args):
             raise RuntimeError('未进入教学首房')
         data = json.loads(profile.read_bytes())
         assert data['completed'] and data['presented_frames'] == args.frames
+        check_frame(out/'frame.png')
         summary = summarize(data, args.warmup)
-        summary.update(visible=args.visible, renderer=args.renderer, frames=args.frames, attack=args.attack,
+        backend, = [line.split()[0].split('=')[1].lower() for line in log.splitlines()
+                    if line.startswith('renderer=')]
+        if args.renderer != 'default' and backend != args.renderer:
+            raise RuntimeError(f'请求 {args.renderer}，实际使用 {backend}')
+        summary.update(visible=args.visible, renderer=backend, requested=args.renderer, frames=args.frames, attack=args.attack,
                        warmup=args.warmup, sampling=args.sample,
                        shared='present=IOSurface' in log)
         summary['verified'] = 'IOSurface verified=' in log
@@ -113,7 +125,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
     parser.add_argument('--client', type=Path, default=characters.CLIENT)
-    parser.add_argument('--renderer', choices=('metal', 'software'), default='metal')
+    parser.add_argument('--renderer', choices=('default', 'metal', 'software'), default='default')
     parser.add_argument('--visible', action='store_true')
     parser.add_argument('--sample', action='store_true')
     parser.add_argument('--attack', action='store_true', help='在教学引导后保持普通攻击输入')

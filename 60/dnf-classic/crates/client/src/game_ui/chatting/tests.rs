@@ -26,8 +26,7 @@ fn frame(
     CNRDBaseInterface::default().build(&mut scene, assets, font, &Default::default(), None, false)?;
     scene.hud_layout.end = scene.states.len();
     chat.build(&mut scene, assets, font)?;
-    let mut canvas = Canvas::new(width as usize, mobile::HEIGHT as usize)?;
-    canvas.mobile_surface = scene.mobile_wide;
+    let mut canvas = Canvas::mobile()?;
     let mut paint = |canvas: &mut Canvas| -> Result<()> {
         canvas.begin_frame();
         canvas.clear(0x455469);
@@ -46,7 +45,7 @@ fn frame(
     Ok(scene)
 }
 
-/// 在原画幅、桌面与手机上用同一组屏幕点击复查悬停、展开、筛选、滚动及居中输入。
+/// 在不同宽屏尺寸的桌面与手机上用同一组屏幕点击复查悬停、展开、筛选、滚动及居中输入。
 #[test]
 fn wide_chat_layout() -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dnf-client");
@@ -56,7 +55,7 @@ fn wide_chat_layout() -> Result<()> {
     assets.equipment()?;
     let mut font = Font::new(assets.font()?)?;
     let previous = mobile::width();
-    for (width, percent, dungeon) in [(640, 100, false), (854, 125, false), (1067, 100, true)] {
+    for (width, percent, dungeon) in [(844, 100, false), (854, 125, false), (1067, 100, true)] {
         mobile::configure(width, mobile::HEIGHT as u32);
         let left = -mobile::inset();
         let top = if dungeon { 85 } else { 53 };
@@ -97,7 +96,7 @@ fn wide_chat_layout() -> Result<()> {
         assert_eq!(chat.hover_row, Some(0));
         let mut scene = frame(&mut assets, &mut font, &chat, percent, 0, "filter")?;
         scene.pointer = Some([0, top + 80]);
-        chat.pointer(&scene, width != 640);
+        chat.pointer(&scene, true);
         assert!(!chat.visible);
         if width == 854 {
             chat.place_below_bars(35);
@@ -112,14 +111,8 @@ fn wide_chat_layout() -> Result<()> {
         let mut scene = frame(&mut assets, &mut font, &chat, percent, 0, "input")?;
         let [x, y] = scene.state(scene.find("chat:input:bar")?)?.position;
         assert_eq!(x, 59);
-        if width == 640 {
-            assert_eq!(y, 396);
-        } else {
-            let hud = scene
-                .hud_layout
-                .rect([0, CNRDBaseInterface::BACKGROUND_TOP, 0, 0]);
-            assert_eq!(y + assets.sprite(IMAGE, 54)?.canvas[1], hud[1]);
-        }
+        let hud = scene.hud_layout.rect([0, CNRDBaseInterface::BACKGROUND_TOP, 0, 0]);
+        assert_eq!(y + assets.sprite(IMAGE, 54)?.canvas[1], hud[1]);
         assert_eq!(scene.ime_rect(), Some([101, y + 6, 475, 14]));
         scene.pointer = Some([70, y + 9]);
         scene.mouse(true, &mut font)?;
@@ -151,5 +144,29 @@ fn wide_chat_layout() -> Result<()> {
         );
     }
     mobile::configure(previous as u32, mobile::HEIGHT as u32);
+    Ok(())
+}
+
+/// A5D3F0 的最后一条覆盖限时正文，两条正文均写入系统消息。核对原图与重绘。
+#[test]
+fn cold_boy_system_announcement() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dnf-client");
+    let mut assets = Assets::open(&root)?;
+    assets.mount("game-ui-resources.json")?;
+    assets.mount("skill-quickslot-resources.json")?;
+    assets.load_chinese_numbered_strings()?;
+    assets.equipment()?;
+    let mut font = Font::new(assets.font()?)?;
+    let mut chat = CNRDChatting::default();
+    chat.update(&mut font, 0, true, false)?;
+    for id in [0x1055, 0x128e] {
+        chat.announce(assets.strings.getStr(id)?.to_owned(), 0xff00fafa_u32.to_le_bytes());
+    }
+    assert_eq!(chat.pending.len(), 2);
+    for (age, alpha) in [(0, Some(255)), (3000, Some(255)), (3500, Some(127)), (4000, None)] {
+        chat.update(&mut font, age, true, false)?;
+        assert_eq!(chat.announcement_alpha(), alpha);
+        frame(&mut assets, &mut font, &chat, 100, 0, &format!("cold-heart-{age}"))?;
+    }
     Ok(())
 }

@@ -423,12 +423,12 @@ fn last_actions_pixels() -> Result<()> {
                 names.push(format!("mob-{domain}-{id}-object-{}", o.id));
             }
             let mut scene = dungeon.scene(&mut assets, &mut font, &mut active)?;
-            let mut with = Canvas::new(640, 480)?;
+            let mut with = Canvas::mobile()?;
             scene.render(&mut assets, &mut font, &mut with)?;
             for name in names {
                 let node = scene.find(&name)?;
                 scene.set_alpha(node, 0)?;
-                let mut without = Canvas::new(640, 480)?;
+                let mut without = Canvas::mobile()?;
                 scene.render(&mut assets, &mut font, &mut without)?;
                 assert!(with.pixels != without.pixels, "{index} {now} {name}");
             }
@@ -599,14 +599,14 @@ fn scasa_pixels() -> Result<()> {
         let name = format!("mob-{network_id}-{object_id}-object-{}", obj.id);
         dungeon.world.follow_world([x, 285]);
         let mut scene = dungeon.scene(&mut assets, &mut font, &mut active)?;
-        let mut with = Canvas::new(640, 480)?;
+        let mut with = Canvas::mobile()?;
         scene.render(&mut assets, &mut font, &mut with)?;
         if let Some(root) = std::env::var_os("DNF_SCASA_FRAMES") {
             with.save(&std::path::PathBuf::from(root).join(format!("{slot}.png")))?;
         }
         let node = scene.find(&name)?;
         scene.set_alpha(node, 0)?;
-        let mut without = Canvas::new(640, 480)?;
+        let mut without = Canvas::mobile()?;
         scene.render(&mut assets, &mut font, &mut without)?;
         assert!(with.pixels != without.pixels, "{slot} {name}");
     }
@@ -657,7 +657,7 @@ fn screaming_cave_scene() -> Result<()> {
             }
             if first_speech || now == 0 || now == end || matches!(now, 6000 | 16000 | 18000 | 19500 | 20300) {
                 let mut scene = dungeon.scene(&mut assets, &mut font, &mut active)?;
-                let mut canvas = Canvas::new(640, 480)?;
+                let mut canvas = Canvas::mobile()?;
                 scene.render(&mut assets, &mut font, &mut canvas)?;
                 let count = |id| {
                     dungeon
@@ -787,7 +787,7 @@ fn screaming_cave_late_scene() -> Result<()> {
             }
             if now % 2500 == 0 || matches!(now, 900 | 1820 | 14200) || now == end {
                 let mut scene = d.scene(&mut assets, &mut font, &mut a)?;
-                let mut canvas=Canvas::new(640,480)?;
+                let mut canvas=Canvas::mobile()?;
                 scene.render(&mut assets, &mut font, &mut canvas)?;
                 if index==6806 {
                     let m=&d.combat.battle.monsters[0];
@@ -999,7 +999,7 @@ fn screaming_cave_hollow() -> Result<()> {
                 let id = scene.find(&key)?;
                 scene.states[id.index()].visible = true;
             }
-            let mut canvas = Canvas::new(640, 480)?;
+            let mut canvas = Canvas::mobile()?;
             scene.render_frame(&mut assets, &mut font, &mut canvas)?;
             assert!(canvas.pixels.iter().any(|p| *p != canvas.pixels[0]));
             if let Some(last) = previous {
@@ -1050,7 +1050,7 @@ fn screaming_cave_larva_size() -> Result<()> {
             }
             let player = scene.players[id.index()].as_ref().unwrap();
             assert_eq!(player.scaled_visual().scale, [scale; 2]);
-            let mut canvas = Canvas::new(640, 480)?;
+            let mut canvas = Canvas::mobile()?;
             scene.render_frame(&mut assets, &mut font, &mut canvas)?;
             let mut min = [canvas.width, canvas.height];
             let mut max = [0, 0];
@@ -1081,10 +1081,14 @@ fn screaming_cave_larva_size() -> Result<()> {
 /// 六十级玩家收到抓咬后只隐藏出血层重绘，命中血花、人物和怪物保持不变。
 #[test]
 fn vilmark_bleeding_pixels() -> Result<()> {
+    use dnf_game::age_type::AgeType;
     use dnf_game::character::active_status::ActiveStatus::Bleeding;
     use dnf_protocol::peer::{ObjectMessage, SetStatePacket};
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dnf-client");
     let mut assets = Assets::open(&root)?;
+    // 离线副本没有 423B41 的频道分级。先取 Citris 启动年龄，再用相同受击帧核对 5267D7 的分级 2。
+    let visible_age = AgeType::from_user_age(AgeType::CITRIS_USER_AGE);
+    assets.age_type = visible_age;
     let mut font = Font::new(assets.font()?)?;
     let (mut dungeon, mut active) = room_fixture_level(&mut assets, 5201, 51, 60)?;
     let map = dungeon.world.collision_map();
@@ -1128,13 +1132,26 @@ fn vilmark_bleeding_pixels() -> Result<()> {
         active.player.runtime.resources.now_ms = now + dt;
         active.player.advance_particles(&assets.pvf)?;
         let mut scene = dungeon.scene(&mut assets, &mut font, &mut active)?;
-        let mut with = Canvas::new(640, 480)?;
+        let mut with = Canvas::desktop()?;
+        assert_eq!([with.width, with.height], [854, 480]);
         scene.render(&mut assets, &mut font, &mut with)?;
         let node = scene.find("actor-status-0-0")?;
+        assert!(matches!(&scene.specs[node.index()], dnf_pvf::ui::Parameters::Animation { path }
+            if path == "common/activestatus/animation/bleeding.ani"));
         scene.set_alpha(node, 0)?;
-        let mut without = Canvas::new(640, 480)?;
+        let mut without = Canvas::desktop()?;
         scene.render(&mut assets, &mut font, &mut without)?;
         if with.pixels != without.pixels {
+            if changed == 0 {
+                assets.age_type = AgeType::Teen;
+                let mut teen = dungeon.scene(&mut assets, &mut font, &active)?;
+                assert!(active.player.runtime.has_active_status(Bleeding));
+                assert!(teen.find_all("actor-status-0-0").is_empty());
+                let mut filtered = Canvas::desktop()?;
+                teen.render(&mut assets, &mut font, &mut filtered)?;
+                assert!(filtered.pixels == without.pixels, "青少年分级不应改变出血层之外的像素");
+                assets.age_type = visible_age;
+            }
             changed += 1;
         }
     }
@@ -1167,7 +1184,7 @@ fn screaming_cave_swarm_profile() -> Result<()> {
     )?;
     let mut ui = GameUi::default();
     let mut audio = crate::audio::SceneAudio::default();
-    let mut canvas = Canvas::new(640, 480)?;
+    let mut canvas = Canvas::mobile()?;
     let mut gpu = (std::env::var("DNF_RENDERER").as_deref() == Ok("metal"))
         .then(|| crate::canvas::gpu::ProfileDevice::new(&canvas)).transpose()?;
     a.player.runtime.hit_enabled = false;
@@ -1255,6 +1272,76 @@ fn screaming_cave_swarm_profile() -> Result<()> {
                     .fold(0u64, |x, &y| x.wrapping_mul(31).wrapping_add(y as u64))
             );
             times.clear();
+        }
+    }
+    Ok(())
+}
+
+mod gent_outer;
+mod gent_south;
+
+/// 寒冰潜伏者的 Sit.act 有主体对象但无可见帧。由接收端 05 切换，实测装图与待机恢复。
+#[test]
+fn charnak_empty_sit_pixels() -> Result<()> {
+    use dnf_protocol::peer::{ObjectMessage, SetStatePacket};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dnf-client");
+    let mut assets = Assets::open(&root)?;
+    let mut font = Font::new(assets.font()?)?;
+    let (mut d, mut a) = room_fixture(&mut assets, 9307, 57)?;
+    let other = a.actor_id + 1;
+    d.combat.battle.install_control(
+        a.actor_id,
+        Some(dnf_protocol::party::Party {
+            id: 1,
+            title: 0,
+            capacity: 4,
+            members: [Some(other), Some(a.actor_id), None, None],
+            leader: 0,
+        }),
+        0,
+    );
+    let m = &d.combat.battle.monsters[2];
+    assert_eq!(m.info.monster_index, 56452);
+    let [network_id, object_id] = m.identity();
+    let [x, y, _] = m.position();
+    d.world.follow_world([x, y]);
+    // 新建实例的首轮待机由战斗时钟选帧，重复收到 0 不会重置本轮待机。
+    d.combat
+        .battle
+        .update(&mut a.player, d.world.collision_map(), 0, &[])?;
+    for state in [0, 4, 1, 0] {
+        assert!(d.combat.battle.receive_object(
+            other,
+            ObjectMessage::State(SetStatePacket {
+                network_id,
+                object_id,
+                state,
+                arguments: if state == 4 {
+                    vec![4, 0, 0, 0, 100]
+                } else {
+                    vec![]
+                },
+            }),
+            d.world.collision_map()
+        )?);
+        let m = &d.combat.battle.monsters[2];
+        let name = format!("mob-{network_id}-{object_id}-{}", m.body_layer());
+        assert_eq!(
+            m.animation.current_frame().is_some(),
+            state != 1,
+            "state {state}"
+        );
+        let mut scene = d.scene(&mut assets, &mut font, &mut a)?;
+        let mut canvas = Canvas::mobile()?;
+        scene.render(&mut assets, &mut font, &mut canvas)?;
+        if state == 1 {
+            assert!(scene.find(&name).is_err());
+        } else {
+            let id = scene.find(&name)?;
+            scene.set_alpha(id, 0)?;
+            let mut without = Canvas::mobile()?;
+            scene.render(&mut assets, &mut font, &mut without)?;
+            assert!(canvas.pixels != without.pixels, "state {state}");
         }
     }
     Ok(())

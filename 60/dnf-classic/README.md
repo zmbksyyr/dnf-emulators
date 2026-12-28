@@ -16,6 +16,8 @@
 
 ## 配置与构建
 
+Windows 上构建鸿蒙 ARM64 客户端可执行 `.\build-hap.cmd`。首次构建的频道配置、SDK 选择、调试签名和验证方法见[鸿蒙 HAP 构建](deploy/ohos/README.md)。
+
 服务端默认连接 MySQL 8。首次建库、旧 SQLite 存档迁移、开发机专用实例和公网部署配置见[MySQL 角色库](docs/resources/mysql.md)。本机已建库时直接用原启动项，后续进度只写入 MySQL。性能基线与 50 人复测见[服务端性能](docs/resources/server-performance.md)。
 
 注册和登录前强制校验两端实际加载的完整 `Script.pvf`。更新后须同时重启新版客户端和服务端。公网部署前先核对[频道校验、对外地址和端口](docs/resources/public-server.md)，仅转发频道入口不足以支持完整联机。
@@ -86,7 +88,31 @@ python -X utf8 tools/package_windows.py
 
 克隆仓库会带上 [中文编号词条覆盖表](dnf-client/native/ui-numbered-override.str)。这是 `dnf-client/` 中由 Git 跟踪的文件。迁移其余资源时请合并目录，保留仓库中的覆盖表。项目文案修改只编辑这份 UTF-8 文件，提交后随代码同步。两份原始 STR 仍按来源校验。[词条格式和验证方法](docs/resources/message-dialog.md#项目中文词条覆盖表)
 
-安装下文的 Python 开发依赖后运行 `python tools/verify_client_resources.py`。除核对图片包、音效包、音乐和字体的文件摘要外，还会从本机 Script.pvf 的地图重新查怪物、投掷物附层和声音。发布工具也会执行这项检查。已迁移旧版基础资源时，配置好本机 Citris-60 后执行下面的命令。第一条补齐[地下城任务地图、怪物和声音](docs/resources/dungeon-entry.md#任务开放的地下城资源)，第二条在临时空目录里重新生成同一批增量文件并比对。完成后重新编译并重启客户端和服务端。
+安装下文的 Python 开发依赖后运行 `python tools/verify_client_resources.py`。除核对图片包、音效包、音乐和字体的文件摘要外，还会从本机 Script.pvf 的地图重新查怪物、投掷物附层和声音。发布工具也会执行这项检查。
+
+如果迁移的旧版资源已有地下城入口清单，但缺少罗特斯音效或下列副本增量包，先配置本机 Citris-60，按顺序补齐。各组会复用已经打包的图像和声音。
+
+```text
+python tools/spine_lotus_resources.py
+python tools/audit_fortress.py --pack
+python tools/audit_antberr.py --pack
+python tools/audit_gbl.py --pack
+python tools/audit_charnak.py --pack
+```
+
+已有基础角色、怪物和诺伊佩拉 APC 素材的旧目录，还需补齐职业技能清单及怪物原生动作的声音。公共脚本会生成神枪手、格斗家及其转职和次数显示所需的增量包。魔法师各组依次复用已挂载的素材。保留仓库自带的决斗场清单与 `ImagePacks2/pvp_90cn.npk`。
+
+```text
+python tools/common_skill_resources.py
+python tools/mage_resources.py
+python tools/elementalist_resources.py
+python tools/battle_mage_resources.py
+python tools/summoner_resources.py
+python tools/witch_resources.py
+python tools/audio_resources.py --monster-hits
+```
+
+再重建[地下城任务地图、怪物和声音](docs/resources/dungeon-entry.md#任务开放的地下城资源)。`--check` 会在临时空目录里重新生成同一批增量文件并比对。完成后重新编译并重启客户端和服务端。
 
 ```text
 python tools/dungeon_entry_resources.py
@@ -182,7 +208,7 @@ Windows 上的 NPC 对话使用 MSungPRC-Xbold。首次准备时执行 `python t
 | 跳到文本首尾、按单词移动 | ⌘← / →、⌥← / →，按住 ⇧ 可扩展选区 |
 | 使用功能键 | 顶排默认控制亮度和音量时按住 Fn 再按对应键，例如 Fn + F2 |
 
-游戏按原物理键位操作，Option 对应 Alt。Command 组合键先交给窗口和编辑框处理。触控板按点累计滚动距离。640×480 的画布在 2 倍 Retina 屏上默认显示为 1280×960 物理像素。前台客户端从登录、注册、选频道、选角、建角到城镇和副本统一使用当前的垂直同步设置。首次登录前使用默认值，连接后载入账号设置。关闭垂直同步时，Metal 在支持的设备上直接绘制到 IOSurface 共享纹理，由 Core Animation 呈现，日志显示 `present=IOSurface`。开启垂直同步、单独预览 UI 或窗口失焦时使用常规 Metal 交换链。
+游戏按原物理键位操作，Option 对应 Alt。Command 组合键先交给窗口和编辑框处理。触控板按点累计滚动距离。854×480 的宽屏画布在 2 倍 Retina 屏上默认显示为 1708×960 物理像素。前台客户端从登录、注册、选频道、选角、建角到城镇和副本统一使用当前的垂直同步设置。首次登录前使用默认值，连接后载入账号设置。关闭垂直同步时，Metal 在支持的设备上直接绘制到 IOSurface 共享纹理，由 Core Animation 呈现，日志显示 `present=IOSurface`。开启垂直同步、单独预览 UI 或窗口失焦时使用常规 Metal 交换链。
 
 构建后可用以下命令验证离屏渲染、隐藏窗口及显式启用 Metal 的行为。隐藏窗口只加载指定 UI。由于 wgpu 跳过被遮挡的 macOS 窗口，测试用独立的 `CAMetalLayer` 按隐藏窗口实际像素尺寸逐帧提交，比较读回的逻辑画布。入口页面、教学副本和 40 怪四属性实时战斗的独立测试及性能记录见 [macOS 的 Metal 验证](Render.md#macos-的-metal-验证)。
 
@@ -192,14 +218,14 @@ DNF_TEST_GPU=1 DNF_RENDERER=metal PYTHONPATH=tests .venv/bin/python -m unittest 
 
 ## 窗口渲染
 
-实时窗口默认全程使用软件绘制。启动时加 `--gpu` 可以为本次运行启用 GPU，直接执行 `dnf-client.exe --gpu` 也有效。切换绘制方式需要重新启动客户端。日志中的 `renderer=` 和 `adapter=` 记录实际后端和硬件设备。
+macOS 窗口默认使用 Metal，首次初始化失败时回退到软件绘制。要手动使用软件模式，可运行 `DNF_RENDERER=software python3 tools/start_dnf.py --client-only`。Windows 和 Linux 窗口默认使用软件绘制。启动时加 `--gpu` 强制使用硬件，优先于软件模式。切换绘制方式需要重新启动客户端。日志中的 `renderer=` 和 `adapter=` 记录实际后端和硬件设备。
 
 ```powershell
 python -X utf8 tools/start_dnf.py --restart-server --console
 python -X utf8 tools/start_dnf.py --restart-server --console --gpu
 ```
 
-Windows 使用 `--gpu` 时在启动阶段依次尝试 DirectX 12、原生 DirectX 11、Vulkan。Apple 平台选择 Metal，Android 和 Linux 选择 Vulkan。调试时可同时设置 `DNF_RENDERER` 为 `dx12`、`dx11`、`vulkan` 或 `metal`，仅尝试指定接口。环境变量单独使用不会让普通客户端开启 GPU。硬件初始化失败或运行时设备丢失会报告错误。离屏导出沿用软件画布。性能对照见 [Render.md](Render.md)。
+Windows 使用 `--gpu` 时在启动阶段依次尝试 DirectX 12、原生 DirectX 11、Vulkan。Apple 平台选择 Metal，Android 和 Linux 选择 Vulkan。调试时可同时设置 `DNF_RENDERER` 为 `dx12`、`dx11`、`vulkan` 或 `metal`，仅尝试指定接口。强制硬件模式初始化失败或运行时设备丢失会报告错误。离屏导出沿用软件画布。性能对照见 [Render.md](Render.md)。
 
 两种后端共用 Canvas 裁剪、图层顺序、遮挡判断和变化区域。CPU 负责指令整理和纹理解码，GPU 按变化块合成像素并呈现到窗口。可见纹理按需上传，扩容时在显存内复制旧纹理，可回收空间足够或达到设备上限时重新整理。系统内存告警释放可重建的缓存。帧计时中的提交耗时包含队列提交与等待，不能直接解释成显卡执行耗时。指定 `DNF_FRAME_PROFILE_PNG` 时在计时结束后读回逻辑画布。
 

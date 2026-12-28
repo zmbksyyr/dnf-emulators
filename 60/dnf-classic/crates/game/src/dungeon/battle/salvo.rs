@@ -33,6 +33,25 @@ pub(super) fn projectiles(pvf: &Archive, id: u16, slot: usize, out: &mut Vec<Thr
             });
             Ok(())
         };
+    // 84A7A0 表中 3、4、5、6 对应单发、分帧三发、同帧五发和投弹。after_frame 采用严格大于。
+    if id == 900 {
+        match slot {
+            3 | 4 => {
+                let stone=Projectile::load(pvf,30372,"monster/goblin/particle/throwstone.ptl")?;
+                for &after in if slot==4 {&[1,5,9][..]} else {&[1][..]} {
+                    add(stone.clone(),[20,0,60],after,0)?;
+                }
+            }
+            5 => {
+                for suffix in ["up1","up2","","down1","down2"] {
+                    let path=format!("monster/goblin/particle/throwstone{suffix}.ptl");
+                    add(Projectile::load(pvf,30372,&path)?,[20,0,60],1,0)?;
+                }
+            }
+            6 => add(Projectile::load(pvf,30370,"monster/goblin/particle/aimingbomb.ptl")?,[20,0,60],1,0)?,
+            _=>{}
+        }
+    }
     // 81BF50、7EF070、7EF140、7DA295、7EA431 都经 +2CC 复制粒子。
     // 同一帧各自有独立的实例号和发射标志，保留原 PTL 轴和俯仰。
     let group: Option<(u32, &str, &[&str], [i32; 3], usize)> = match (id, slot) {
@@ -128,6 +147,13 @@ pub(super) fn projectiles(pvf: &Archive, id: u16, slot: usize, out: &mut Vec<Thr
                 add(obj, [60, 0, 98], 4, angle)?;
             }
         }
+        // 84EE10 严格大于帧 2 时首次进入 +6F0。84E770 使用共用冰弹粒子和施术者朝向。
+        (_, 0) if native_rtti::sharedo(id) => add(
+            Projectile::load(pvf, 30058, "passiveobject/common/particle/icemissile.ptl")?,
+            [20, 0, 60],
+            2,
+            0,
+        )?,
         (50062, 0 | 1) => {
             let star = Projectile::load(pvf, 30079, "monster/goblin/particle/suriken.ptl")?;
             if slot == 0 {
@@ -161,6 +187,9 @@ pub(super) fn projectiles(pvf: &Archive, id: u16, slot: usize, out: &mut Vec<Thr
 /// 静止对象按原编号预加载，单次创建时再写入地图相关参数。
 pub(super) fn stationary(pvf: &Archive, id: u16) -> Result<BTreeMap<u16, Arc<ObjectDefinition>>> {
     let mut result = BTreeMap::new();
+    if native_rtti::hollow_eye(id) {
+        result.insert(30005, ObjectDefinition::load(pvf, 30005)?.into());
+    }
     if native_rtti::evil_eye(id) {
         for index in [30305, 48029, 30301] {
             result.insert(index, ObjectDefinition::load(pvf, index.into())?.into());
@@ -193,6 +222,10 @@ pub(super) fn stationary(pvf: &Archive, id: u16) -> Result<BTreeMap<u16, Arc<Obj
         3000 => &[48029,46003][..],
         50073 => &[30401][..],
         50096 => &[340][..],
+        904 => &[30555][..],
+        60021 => &[44001][..],
+        60023 => &[30563][..],
+        60024 => &[30567][..],
         _ => &[],
     } {
         result.insert(index, ObjectDefinition::load(pvf, index.into())?.into());
@@ -350,24 +383,30 @@ impl Monster {
         party: &mut PartyFrame<'_>,
         now: i32,
     ) -> Result<()> {
+        self.publish_followup_range(player, party.summons, party.seat, !party.others.is_empty(), now, false)
+    }
+
+    /// 6C9970 的命中派生紧随 13h，先于原投射物 17h。计时派生保持逐帧发布。
+    pub(super) fn publish_followup_range(
+        &mut self, player: &mut PlayerCharacter, summons: &mut summon::Registry,
+        seat:u8, networked:bool, now:i32, after_contact:bool,
+    )->Result<()> {
         let master = self.identity();
         for i in 0..self.objects.instances.len() {
             let o = &mut self.objects.instances[i];
+            if (o.definition.index==30360)!=after_contact {continue;}
             let Some(parent) = o.peer_id.filter(|id| self.objects.published.contains(id)) else {
                 continue;
             };
             let Some((def, level)) = o.followup(true) else {
                 continue;
             };
-            let direction = followup_direction(def.index, o.motion.right);
-            let owner = if matches!(def.index, 30024 | 30078 | 30044 | 30045) {
-                master
-            } else {
-                parent
-            };
+            let (owner, direction) = followup_source(def.index, o.motion.right, (!self.acknowledged).then_some(master), parent);
             let pos = o.position();
             o.finish_followup()?;
-            self.native_stationary(player, party, now, owner, def, pos, direction, level, false)?;
+            let start=summons.created.len();
+            self.publish_stationary(player,summons,seat,networked,now,owner,def,pos,direction,level,false)?;
+            if after_contact {summons.contact_creations.extend(summons.created.drain(start..));}
         }
         Ok(())
     }
@@ -421,15 +460,9 @@ impl Battle {
                 let Some((def, level)) = o.followup(false) else {
                     continue;
                 };
-                if p.direction != followup_direction(def.index, o.motion.right) {
-                    continue;
-                }
-                let owner = if matches!(def.index, 30024 | 30078 | 30044 | 30045) {
-                    master
-                } else {
-                    parent
-                };
+                let (owner, direction) = followup_source(def.index, o.motion.right, (!m.acknowledged).then_some(master), parent);
                 if o.dead
+                    || p.direction != direction
                     || Some(owner) != p.owner
                     || def.index != u32::from(p.index)
                     || level != p.parameter
@@ -446,12 +479,17 @@ impl Battle {
     }
 }
 
-/// 60D664 的地雷爆炸使用方向 4，6B7068 的炸弹继承本体方向。
-fn followup_direction(index: u32, right: bool) -> dnf_protocol::peer::ObjectDirection {
+/// 60D664 的地雷使用方向 4，6CB520 和 6C07C0 由投放者按当前弹体朝向创建。
+fn followup_source(
+    index: u32,
+    right: bool,
+    master: Option<[u16; 2]>,
+    parent: [u16; 2],
+) -> ([u16; 2], dnf_protocol::peer::ObjectDirection) {
     match index {
-        40002 => dnf_protocol::peer::ObjectDirection::Neutral,
-        30044 | 30045 => right.into(),
-        _ => true.into(),
+        40002 => (parent, dnf_protocol::peer::ObjectDirection::Neutral),
+        30008 | 30024 | 30078 | 30371 | 30044 | 30045 | 30361 => (master.unwrap_or(parent), right.into()),
+        _ => (parent, true.into()),
     }
 }
 
@@ -480,9 +518,9 @@ impl Monster {
         let [tx, ty, _] = target;
         let dir = if self.right { 1 } else { -1 };
         let n = self.attack_motion.emitted;
-        if (id, slot) == (3002, 16) && frame == 1 && n == 0 {
-            self.attack_motion.emitted = 1;
-            self.send_lotus_mind(player, party)?;
+        if (id,slot)==(900,1) && n==0 && frame>=2 {
+            self.hodor_boost(now);
+            self.attack_motion.emitted+=1;
         }
         // 8398F0 和 839A10。冰针按目标当前位置铺开，第二组同帧四个预警。
         match (id, slot) {
@@ -516,9 +554,6 @@ impl Monster {
                 self.attack_motion.emitted += 1;
             }
             _ => (),
-        }
-        if id == 3002 && (12..=15).contains(&slot) && frame == 3 && n == 0 {
-            return self.lotus_attack(slot, player, party, now);
         }
         let (index, level, count) = match (id, slot) {
             (_, 2) if native_rtti::titan(self.info.monster_index) && n == 0 && frame == 11 => (48043, 0, 1),

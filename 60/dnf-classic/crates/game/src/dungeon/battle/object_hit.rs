@@ -11,6 +11,7 @@ use crate::{
     passive_object::PassiveObject,
 };
 mod device;
+mod nen_guard;
 #[cfg(test)]
 mod tests;
 
@@ -65,10 +66,12 @@ impl Pair<'_> {
             _ => {
                 let o = self.source()?;
                 if !o.attack_enabled
+                    || o.field_timer().is_some()
                     || o.dead
                     || o.fairy().is_some()
                     || o.excludes_target(self.target.local_identity())
                     || matches!(self.origin, Origin::Device(..)) != device::is_device(o)
+                        && !self.target.player_guard()
                 {
                     return None;
                 }
@@ -86,12 +89,9 @@ impl Pair<'_> {
         let Some(attack) = self.attack() else {
             return Ok(None);
         };
-        let previous = self
-            .source()
-            .map_or(&self.runtime().resources.motions.hit_history, |o| {
-                &o.history
-            });
-        if previous.objects.contains(&self.history_key()) {
+        let key=self.history_key();
+        if self.source().map_or_else(||self.runtime().resources.motions.hit_history.objects.contains(&key),
+            |o|o.with_collision_history(|h|h.objects.contains(&key))) {
             return Ok(None);
         }
         let request = HitAttempt {
@@ -143,39 +143,96 @@ impl Pair<'_> {
             || bounds.size.iter().any(|v| *v < 0.)
             || Some(packet.attacker) != self.identity()
             || packet.target != self.target.local_identity()
-            || (matches!(self.origin, Origin::Device(..))
-                && (packet.stuck || !self.target.map_target()))
+            || (matches!(&self.origin, Origin::Device(o, _) if packet.stuck
+                || (!self.target.map_target() && !o.erases_objects())))
         {
             return Ok(false);
         }
         let Some(attack) = self.attack() else {
             return Ok(false);
         };
+        // 6BE9D0 的定点接触已在 15 中绑定受体和坐标。角色直击不能改投其他物件。
+        if let Origin::Player(player, Some(i)) = &self.origin {
+            let o = &player.objects.instances[*i];
+            if packet.stuck && o.piercing_power.is_some()
+                || o.native_contact_only()
+                    && (!o.temporary_hit() || packet.stuck || !o.accepts_temporary_hit(packet))
+            {
+                return Ok(false);
+            }
+        }
         if self.target.native_defense_response(attack).kind == 3
             || !permits_target(AttackPermissions::from(attack), 1, 2, self)?
         {
             return Ok(false);
         }
         let key = self.history_key();
-        let history = match &mut self.origin {
-            Origin::Player(player, None) => &mut player.runtime.resources.motions.hit_history,
-            Origin::Player(player, Some(i)) => &mut player.objects.instances[*i].history,
-            Origin::Device(o, _) => &mut o.history,
+        let recorded = match &mut self.origin {
+            Origin::Player(player, None) => player.runtime.resources.motions.hit_history.objects.insert(key),
+            Origin::Player(player, Some(i)) => {
+                let o = &mut player.objects.instances[*i];
+                if o.native_contact_only() && !o.native_controls() && !o.accept_temporary_contact(packet) {
+                    return Ok(false);
+                }
+                o.with_collision_history_mut(|h|h.objects.insert(key))
+            }
+            Origin::Device(o, _) => o.history.objects.insert(key),
         };
-        if !history.objects.insert(key) {
+        if !recorded {
             return Ok(false);
         }
+        if let Origin::Device(o, _) = &mut self.origin { o.rock_contact(None); }
         let hit = receive_hit(packet, self)?;
         if hit {
+            // 4A5DD0 只提交请求，不能在目标 +274 前提前注销。
+            if matches!(&self.origin, Origin::Device(o, _) if o.erases_objects()) {
+                self.target.destroy()?;
+            }
+            let now = self.runtime().resources.now_ms;
             let o = match &mut self.origin {
                 Origin::Player(_, None) => return Ok(true),
                 Origin::Player(player, Some(i)) => &mut player.objects.instances[*i],
                 Origin::Device(o, _) => o,
             };
             o.hit_target = Some(self.target.candidate().key);
-            o.complete_hit(packet.stuck, self.stop)?;
+            o.complete_notified_hit(packet, self.stop, now)?;
+            if o.silver_bullet() && o.native_controls()
+                && let Origin::Player(player, Some(i)) = &mut self.origin
+            {
+                Self::silver_hit(player, *i, self.target, self.rules, now)?;
+            }
         }
         Ok(hit)
+    }
+
+    /// 6769D0 → 6BE9D0 的受体也可以是耐久物件。仍用同一份 15 和 13，子弹首次尝试后回收。
+    fn silver_hit(
+        player: &mut PlayerCharacter,
+        parent: usize,
+        target: &mut PassiveObject,
+        rules: &DamageRules,
+        now: i32,
+    ) -> Result<()> {
+        let id = target.local_identity();
+        let mut messages = Vec::new();
+        let Some(child) = player.objects.shoot_silver_contact(parent, id, now, &mut messages)? else {
+            return Ok(());
+        };
+        let o = &mut player.objects.instances[child];
+        if !target.dead && let Some((point, _)) = o.take_single_contact(id) {
+            // 非活动目标不抽取 STUCK，原接触框和本次种子交给两席相同的六个回调。
+            let packet = hit::collision_packet(&mut player.runtime.damage, o.local_identity(), id, point, false);
+            let mut pair = Pair {
+                origin: Origin::Player(player, Some(child)),
+                target, rules, seed: 0, stop: false,
+            };
+            if pair.accept(&packet)? && !messages.is_empty() {
+                messages.push(dnf_protocol::peer::ObjectMessage::Hit(packet).message()?);
+            }
+        }
+        player.objects.instances[child].finish_native_contact_attempt()?;
+        player.objects.contact_messages.extend(messages);
+        Ok(())
     }
     /// 4AC588 的普通物件防御接口 43E550 返回 100。无父对象不继承角色装备防御。
     fn damage(&self, attack: &AttackInfo) -> Result<i32> {
@@ -216,6 +273,14 @@ impl Pair<'_> {
 }
 
 impl PassiveObject {
+    /// 4AC520 对正耐久的 OBJ 使用同一受击入口。怪物 ACT 发出的实例也可声明 HP。
+    fn monster_object_target(&self) -> bool {
+        self.leg_target().is_some()
+            || self.is_explosive_oil()
+            || self.native_damageable()
+            || self.definition.document.hp_max.is_some_and(|hp| hp > 0) && self.map_target()
+    }
+
     /// 4AC588…4AC5AB 的防御和伤害计算由角色与怪物共用。命中种子和房间种子各自独立。
     fn map_hit_damage(
         &self,
@@ -234,7 +299,7 @@ impl PassiveObject {
             *resist = resist.wrapping_sub(reinforce);
         }
         let mut event = DamageEvent::initial_character(
-            seed, 100,
+            seed, self.wall_damage_percent(attack),
             HitDirectionContext::back_attack(attack, direction, facing(self.motion.right)), false,
         );
         event.hp_damage_addition = attack.weakness_damage(room_seed, self.hp.unwrap_or_default(), None);
@@ -312,14 +377,48 @@ impl HitReceiveEnvironment for Pair<'_> {
         if receiver == 1
             && let Origin::Player(player, None) = &mut self.origin
         {
+            let blocked = callback == HitCallback::Attacker && player.body_checks_defense()
+                && self.target.native_defense_response(&player.runtime.resources.motions.attack).damage_percent <= 0;
+            player.body_hit_callback(callback,self.target.local_identity(),self.target.position(),*contact,stuck || blocked,self.target.body_controller(),self.target.locally_controlled())?;
             player.hit_notification(callback, stuck)?;
+            if callback == HitCallback::Attacker {
+                player.attack_contact_point(*contact, self.target.position()[1])?;
+                if player.brawler_striking(){
+                    let accepts=self.target.accepts_object_damage_callback(&player.runtime.resources.motions.attack);
+                    player.brawler_contact(*contact,stuck,i32::from(accepts),None)?;
+                }
+            }
         }
         match callback {
             HitCallback::Attacker => {
+                // 6D1340 先对受体 +170(1)。击中耐久罩的投射物也由发射席按 4AA706 处理贯穿。
+                if let Origin::Device(o, runtime) = &mut self.origin
+                    && (o.erases_objects() || self.target.player_guard())
+                {
+                    let tolerance = self.target.definition.document.piercing_tolerance.unwrap_or_default();
+                    let damage = &mut runtime.damage;
+                    self.stop = o.native_controls() && o.stops_on_hit(tolerance, || {
+                        crate::random::next_time_random(None, &mut damage.random.borrow_mut(), &mut damage.clock)
+                    });
+                    return Ok(());
+                }
                 let Origin::Player(player, projectile) = &mut self.origin else {
                     return Ok(());
                 };
                 if let Some(i) = *projectile {
+                    if player.objects.instances[i].gunner_bullet {
+                        let r = &mut player.runtime;
+                        let bullet = &mut player.objects.instances[i];
+                        let silver = !stuck && bullet.silver_bullet()
+                            && bullet.attack.as_ref().is_some_and(|a| self.target.native_defense_response(a).damage_percent > 0);
+                        let categories = silver.then(|| self.target.definition.document.categories.iter()
+                            .filter_map(|tag| Doc::CATEGORIES.iter().position(|name| *name == tag))
+                            .collect::<Vec<_>>());
+                        bullet.bullet_contact(
+                            self.target.local_identity(), self.target.position(), *contact,
+                            categories.as_deref(), r.resources.now_ms, || r.damage.random_value(),
+                        )?;
+                    }
                     let tolerance = self
                         .target
                         .definition
@@ -385,6 +484,8 @@ impl HitReceiveEnvironment for Pair<'_> {
                 )?;
                 if self.target.is_skeleton_head() {
                     self.target.strike_head(owner_x, now)?;
+                } else if matches!(self.origin, Origin::Player(..)) {
+                    self.target.strike_bomb(owner_x, now)?;
                 }
             }
             _ => {}
@@ -432,6 +533,8 @@ impl HitEnvironment for Pair<'_> {
     fn is_enemy(&mut self, _: u32, _: u32) -> Result<bool> {
         let default_team = if matches!(self.origin, Origin::Device(..)) {
             200
+        } else if self.target.player_guard() {
+            i32::from(self.runtime().pvp_group.unwrap_or(0))
         } else {
             0
         };
@@ -439,7 +542,11 @@ impl HitEnvironment for Pair<'_> {
             self.source()
                 .and_then(|o| o.candidate().team)
                 .unwrap_or(default_team),
-            self.target.candidate().team.unwrap_or(200),
+            self.target.candidate().team.unwrap_or_else(|| {
+                if self.target.player_guard() || self.source().is_some_and(PassiveObject::erases_objects)
+                    && self.target.peer_id.is_some_and(|id| id[0] != dnf_protocol::peer::MAP_OBJECT_NETWORK)
+                { self.runtime().pvp_group.unwrap_or(0).into() } else { 200 }
+            }),
             false,
             false,
             self.target.object_flags(),
@@ -663,24 +770,73 @@ impl Battle {
         Ok(())
     }
 
-    /// 6CA5E0 只在抓中动作的 DAMAGE BOX 上判交。没有登记中的目标时跳过角色攻击查询。
-    pub(super) fn attack_grabbing_legs(&mut self,player:&mut PlayerCharacter,network:bool) -> Result<()> {
-        if !player.runtime.controlling || player.runtime.hp.dead { return Ok(()); }
+    /// 51D914 由受体席判交。6D1340 的 +2C(21h) 不要求受体有 PTL 或耐久。
+    pub(super) fn attack_eraser_targets(&mut self, player: &mut PlayerCharacter, network: bool) -> Result<()> {
         let start = self.hits.len();
-        for m in &mut self.monsters {
-            if !m.objects.instances.is_empty() {
-                Self::attack_objects(&self.rules,player,m.objects.instances.iter_mut()
-                    .filter(|o|o.leg_target().is_some() ||o.is_explosive_oil() ||o.native_damageable()),&mut self.hits)?;
+        for source in self.monsters.iter_mut().flat_map(|m| &mut m.objects.instances)
+            .filter(|o| !o.dead && o.erases_objects() && !o.attack_box_slice().is_empty())
+        {
+            let mut histories = CollisionHitHistories::from_owners(BTreeMap::from([(1, 1), (2, 2)]))?;
+            for owner in std::iter::once(&mut *player).chain(self.apcs.iter_mut()
+                .filter(|a| !a.acknowledged && !a.unsummoning()).map(|a| &mut a.player))
+            {
+                for target in &mut owner.objects.instances {
+                    if source.dead { break; }
+                    if !target.locally_controlled() || target.damage_boxes().is_empty()
+                        || (network && target.peer_id.is_none()) { continue; }
+                    Pair {
+                        origin: Origin::Device(source, &mut owner.runtime),
+                        target, rules: &self.rules, seed: 0, stop: false,
+                    }.strike(&mut histories, &mut self.hits)?;
+                }
             }
         }
         if !network { self.hits.truncate(start); }
         Ok(())
     }
 
-    /// 13 指向已抓中的触手时按原物件身份处理。重放仍需通过实际攻击物与历史复核。
+    /// 收到 13h 按目标实际归属核对发送席，双方都必须仍有这个实例。
+    pub(super) fn receive_eraser_hit(&mut self, player: &mut PlayerCharacter, sender: u16, p: &HitPacket) -> Result<Option<bool>> {
+        if !self.roster.members.iter().position(|u| *u == Some(sender))
+            .is_some_and(|seat| dnf_protocol::peer::passive_network(seat as u8) == p.target[0])
+        { return Ok(None); }
+        let Some(source) = self.monsters.iter_mut().flat_map(|m| &mut m.objects.instances)
+            .find(|o| o.peer_id == Some(p.attacker) && o.erases_objects())
+        else { return Ok(None); };
+        for owner in std::iter::once(player).chain(self.apcs.iter_mut()
+            .filter(|a| a.master == Some(sender) && !a.acknowledged).map(|a| &mut a.player))
+        {
+            if let Some(target) = owner.objects.instances.iter_mut()
+                .find(|o| o.peer_id == Some(p.target) && !o.locally_controlled())
+            {
+                return Pair {
+                    origin: Origin::Device(source, &mut owner.runtime),
+                    target, rules: &self.rules, seed: 0, stop: false,
+                }.accept(p).map(Some);
+            }
+        }
+        Ok(Some(false))
+    }
+
+    /// 6CA5E0 抓取触手与有耐久的怪物物件共用当前帧的 DAMAGE BOX 和命中历史。
+    pub(super) fn attack_grabbing_legs(&mut self,player:&mut PlayerCharacter,network:bool) -> Result<()> {
+        if !player.runtime.controlling || player.runtime.hp.dead { return Ok(()); }
+        let start = self.hits.len();
+        for m in &mut self.monsters {
+            if !m.objects.instances.is_empty() {
+                Self::attack_objects(&self.rules,player,m.objects.instances.iter_mut()
+                    .filter(|o| o.monster_object_target()), &mut self.hits)?;
+            }
+        }
+        if !network { self.hits.truncate(start); }
+        Ok(())
+    }
+
+    /// 13 按怪物物件的完整身份处理，接收方沿用本机判交的目标资格并复核攻击物和历史。
     pub(super) fn receive_leg_hit(&mut self,player:&mut PlayerCharacter,p:&HitPacket)->Result<Option<bool>> {
         let Some(target) = self.monsters.iter_mut()
-            .flat_map(|m|&mut m.objects.instances).find(|o|o.peer_id==Some(p.target)&&(o.leg_target().is_some() ||o.is_explosive_oil() ||o.native_damageable()))
+            .flat_map(|m| &mut m.objects.instances)
+            .find(|o| o.peer_id == Some(p.target) && o.monster_object_target())
         else {return Ok(None)};
         Self::accept_object_hit(&self.rules,player,target,p).map(Some)
     }

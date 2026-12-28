@@ -6,8 +6,13 @@ use dnf_pvf::{
 use std::{collections::BTreeSet, path::Path};
 
 mod bloodhell_events;
+mod fortress;
 mod vehemos_objects;
 mod jungle_objects;
+mod purgatory;
+mod gbl;
+mod spine;
+mod antberr;
 
 /// 使用与正式服务相同的脚本，不依赖运行中的服务或玩家数据库。
 fn archive() -> Result<Archive> {
@@ -208,6 +213,94 @@ fn palace_layout_and_seal() -> Result<()> {
         let boss=data.monsters.iter().find(|m|m.monster_index==3000).unwrap();
         assert_eq!((boss.list_index,boss.monster_level,boss.monster_type),(4,30,3));
     }
+    Ok(())
+}
+
+/// 4312 的 [clear map] 要求 202 随行至 2408。逐门交接同一 APC，核对服务端身份与通关条件。
+#[test]
+fn palace_escort() -> Result<()> {
+    use dnf_game::dungeon::battle::Battle;
+    use dnf_pvf::quest::{Objective, Quest};
+    let pvf = archive()?;
+    let maps = MapCatalog::load(&pvf)?;
+    let world = WorldMap::load(&pvf, 3)?;
+    let quests = Quest::catalog(&pvf)?;
+    assert!(matches!(quests[&4312].objective, Objective::ClearMap { map: 2408, escort: Some(202) }));
+    let mut entry = DungeonEntry::select(&pvf, &world, 60, SelectDungeon {
+        dungeon_index: 15, dungeon_difficulty: 2, mode: 0,
+    })?;
+    let info = DungeonInfo {
+        dungeon_index: 15, dungeon_difficulty: 2, maze_index: 1,
+        boss_position: [1, 0], seal_door_position: [0, 0],
+    };
+    entry.notify(&pvf, &maps, &Notification::DungeonInfo(info).frame()?)?;
+    let layout = entry.layout().unwrap();
+    let (start, ids) = &layout.starts[0];
+    assert_eq!((*start, ids.as_slice()), ([1, 5], &[2421][..]));
+    let mut paths = BTreeMap::from([(*start, vec![(*start, ids[0])])]);
+    let mut queue = std::collections::VecDeque::from([*start]);
+    while let Some(pos) = queue.pop_front() {
+        let cell = layout.rooms.iter().find(|r| r.position == pos).unwrap();
+        for &next in &cell.exits {
+            if paths.contains_key(&next) {
+                continue;
+            }
+            let mut path = paths[&pos].clone();
+            let room = layout.rooms.iter().find(|r| r.position == next).unwrap();
+            path.push((next, room.maps[0]));
+            paths.insert(next, path);
+            queue.push_back(next);
+        }
+    }
+    let mut combat = Combat::default();
+    let mut previous: Option<([u8; 2], Battle)> = None;
+    let mut escort = None;
+    for (step, &(position, map_index)) in paths[&[1, 0]].iter().enumerate() {
+        let monsters = combat.spawn(&entry, &maps, map_index, 1, position)?;
+        let start = StartMap {
+            position, map_random_seed: 0, dungeon_flags: combat.grade(),
+            info: MapInfo::Create(MapCreateInfo { map_index, monsters, items: vec![], hell_enabled: 0 }),
+        };
+        entry.notify(&pvf, &maps, &Notification::StartMap(start).frame()?)?;
+        entry.release_loading()?;
+        let room = entry.room().unwrap();
+        let now = step as i32 * 1000;
+        let mut battle = Battle::load(&pvf, &maps, room, false, now)?;
+        if let Some((origin, mut old)) = previous.take() {
+            let gate = room.gates.iter().find(|g| g.destination == Some(origin.map(i32::from))).unwrap();
+            battle.enter_from(&old, now);
+            assert!(battle.apcs.is_empty());
+            battle.transfer_apcs(&mut old, &mut Default::default(), room, gate, &[[0x111, 11]], now)?;
+        } else {
+            battle.install_control(11, None, now);
+            let apc = &mut battle.apcs[0];
+            assert_eq!(apc.player.runtime.position(), [954, 300, 0]);
+            assert_eq!((apc.info.monster_index, apc.info.monster_level), (202, 84));
+            apc.player.runtime.hp.value -= 1;
+            escort = Some((apc.identity(), apc.player.runtime.hp.value));
+        }
+        assert_eq!(battle.apcs.len(), 1);
+        let apc = &battle.apcs[0];
+        assert_eq!(apc.team, 0);
+        assert_eq!(Some((apc.identity(), apc.player.runtime.hp.value)), escort);
+        assert!(combat.companions.contains(&apc.identity()[1]));
+        assert!(!combat.alive.contains_key(&apc.identity()[1]));
+        for m in &mut battle.monsters {
+            m.confirm_death()?;
+        }
+        assert!(battle.open());
+        combat.alive.clear();
+        previous = Some((position, battle));
+    }
+    let mut frames = vec![];
+    combat.finish(&entry, &mut frames, 1);
+    assert!(frames.is_empty());
+    assert_eq!(combat.bosses.len(), 1);
+    *combat.bosses.values_mut().next().unwrap() = true;
+    combat.finish(&entry, &mut frames, 1);
+    combat.finish(&entry, &mut frames, 1);
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0].opcode, DUNGEON_CLEAR);
     Ok(())
 }
 

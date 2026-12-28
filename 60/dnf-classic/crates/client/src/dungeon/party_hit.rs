@@ -3,13 +3,48 @@ use super::*;
 use crate::actor_hit::{attempt_player_hit, checked_object_hit};
 use dnf_game::{
     character::active_status::ActiveStatusSource,
-    combat::character_hit::{CharacterHitResult, receive_attack_hit, receive_party_hit, receive_status_hit},
+    combat::character_hit::{CharacterHitResult, HitCharacter, receive_attack_hit, receive_party_hit, receive_status_hit},
     passive_object::PassiveObject,
 };
 use dnf_protocol::{
     nudp::PeerMessage,
     peer::{ActiveStatusPacket, HIT, HitPacket},
 };
+
+/// 69B030 只处理已接受的角色命中。贯穿判定可能已将父弹标为死亡，仍按原实例号登记交集。
+pub(super) fn projectile_contacts(
+    source: &mut dnf_game::jobs::player::PlayerCharacter,
+    hits: &[HitPacket],
+    controller: Option<u16>,
+    local: bool,
+    now: i32,
+) -> Result<()> {
+    for hit in hits {
+        if hit.stuck || source.runtime.network_identity == Some(hit.attacker) {
+            continue;
+        }
+        let Some(projectile) = source.objects.instances.iter()
+            .find(|o| o.definition.index == 23008 && o.local_identity() == hit.attacker)
+            .map(|o| o.id)
+        else { continue };
+        // 离线 APC 不需要分派控制端，联机镜像只登记由已知控制者创建的子物件。
+        if let Some(actor) = controller.or_else(|| local.then_some(hit.target[1])) {
+            source.objects.mage_projectile_contact(
+                projectile, dnf_game::combat::hit_receive::hit_contact(hit), actor, local, now,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// 目标席分配的爆炸身份和自伤物件处于同一网络域，必须核对另一角色实际持有的实例和归属。
+fn contact_explosion(player: &dnf_game::jobs::player::PlayerCharacter, packet: &HitPacket) -> bool {
+    player.runtime.network_identity.is_some_and(|owner| {
+        owner != packet.target && player.objects.instances.iter().any(|o| {
+            !o.dead && o.network_identity() == Some(packet.attacker) && o.created_on_target_of(owner)
+        })
+    })
+}
 
 impl crate::actor_hit::Impacts {
     /// 6BE9D0 的即时攻击已经发送 14，只消费这一次命中产生的数字，避免下一帧再次发送。
@@ -535,6 +570,7 @@ impl DungeonScene {
         } else {
             self.attack_fairies(local, pvf)?;
             self.attack_dungeon_fields(local)?;
+            self.finish_device_contacts(local, pvf)?;
         }
         let player = &mut local.player;
         let mut equipment_hits = Vec::new();
@@ -644,6 +680,7 @@ impl DungeonScene {
                     let attack = object
                         .as_deref()
                         .and_then(|o| o.attack.as_ref())
+                        .or_else(||player.friendly_attack())
                         .unwrap_or(&player.runtime.resources.motions.attack)
                         .clone();
                     let hit = receive_party_hit(&p, player, target, &local.rules, object)?;
@@ -727,8 +764,11 @@ impl DungeonScene {
         }
         // 51D914 的普通 13 按目标席位投递。异常造成的即时对象和对自身的 ACT 仍由下方处理。
         let member = &self.others[index];
-        if self.pvp.is_some() && member.active.player.runtime.network_identity == Some(packet.target)
-            && packet.attacker[0] != dnf_protocol::peer::passive_network(member.seat)
+        if self.pvp.is_some() && (member.active.player.runtime.network_identity == Some(packet.target)
+            || member.active.player.owns_guard(packet.target))
+            && (packet.attacker[0] != dnf_protocol::peer::passive_network(member.seat)
+                || contact_explosion(&local.player, &packet)
+                || self.others.iter().any(|m| contact_explosion(&m.active.player, &packet)))
         {
             return self.pvp_hit_reply(index, local, &packet, pvf);
         }
@@ -859,6 +899,21 @@ impl DungeonScene {
             source.last_status_object = Some(index);
             return Ok(true);
         }
+        // 银弹由子弹控制席创建。攻击耐久罩的定点 13 只接受已由 15 指定的物件和接触框。
+        if let Some(pvp) = &self.pvp
+            && actor.player.objects.instances.iter().any(|o| o.matches_temporary_contact(&packet))
+            && let Some(owner) = std::iter::once(&mut *local)
+                .chain(before.iter_mut().chain(after.iter_mut()).map(|m| &mut m.active))
+                .find(|a| a.player.owns_guard(packet.target))
+        {
+            if packet.stuck || !pvp.info.enemies(sender, owner.actor_id) || !pvp.live(sender)
+                || !pvp.hittable(owner.actor_id, owner.player.runtime.resources.now_ms)
+                || owner.player.runtime.hp.dead
+            {
+                return Ok(false);
+            }
+            return self.combat.battle.receive_map_hit(&mut actor.player, &mut owner.player.objects, &packet);
+        }
         // 目标是发起者本人时仍由独立 OBJ 作为攻击源，绝不把两份可变引用指向同一角色。
         if actor.player.runtime.network_identity == Some(packet.target) {
             let player = &mut actor.player;
@@ -895,6 +950,7 @@ impl DungeonScene {
             };
             &mut target.active
         };
+        let enemy=self.pvp.as_ref().is_some_and(|p|p.info.enemies(sender,target.actor_id));
         let attack = actor
             .player
             .objects
@@ -902,6 +958,7 @@ impl DungeonScene {
             .iter()
             .find(|o| o.local_identity() == packet.attacker)
             .and_then(|o| o.attack.as_ref())
+            .or_else(||if enemy {None}else{actor.player.friendly_attack()})
             .unwrap_or(&actor.player.runtime.resources.motions.attack);
         let mut ctx = super::equipment::attack_context(actor, attack);
         if actor.player.runtime.network_identity == Some(packet.attacker) {
@@ -917,7 +974,6 @@ impl DungeonScene {
         {
             return Ok(false);
         }
-        let enemy=self.pvp.as_ref().is_some_and(|p|p.info.enemies(sender,target.actor_id));
         if enemy && actor.player.runtime.network_identity == Some(packet.attacker)
             && !actor.player.receive_direct(packet.target) {
             return Ok(false);
@@ -970,12 +1026,19 @@ fn deliver(
             } else {
                 let object = objects
                     .iter_mut()
-                    .find(|o| o.local_identity() == p.attacker && o.attack_enabled && !o.dead)
+                    .find(|o| o.local_identity() == p.attacker && !o.dead && (o.attack_enabled || enemy && o.native_contact_only()))
                     .context("missing allied attack object")?;
                 ensure!(
-                    object.accept_append_hit(p)
-                        || (!duel && target.player.runtime.damage_box_enabled
-                            && object.attack.as_ref().is_some_and(|a| enemy || a.attack_friend)),
+                    if object.gravity_direct() {
+                        duel && enemy && target.player.runtime.network_identity==Some(p.target)
+                            && object.accept_gravity_contact(p)
+                    } else if object.is_single_contact() {
+                        enemy && target.player.runtime.network_identity == Some(p.target)
+                            && object.accept_single_contact(p)
+                    } else {
+                        object.accept_append_hit(p) || (!duel && target.player.runtime.damage_box_enabled
+                            && object.attack.as_ref().is_some_and(|a| enemy || a.attack_friend))
+                    },
                     "party hit not allowed"
                 );
                 Some(object)

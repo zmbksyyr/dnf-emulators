@@ -6,7 +6,7 @@ use crate::{
     touch_pad::{self, Mode},
 };
 use anyhow::{Context, Result};
-use winit::event::TouchPhase;
+use crate::window::TouchPhase;
 
 impl CharacterFlow {
     /// 仅离开游戏画面、隐藏界面或换图时撤下布局，普通窗口和菜单沿用当前职业的控件。
@@ -44,14 +44,16 @@ impl CharacterFlow {
                     return None;
                 }
                 let job = self.state.characters.get(self.state.selected?)?.job;
-                (job < 6).then_some(Mode::Battle(job))
+                (job < 6).then(|| {
+                    if room.pvp_waiting() { Mode::Reserve(job) } else { Mode::Battle(job) }
+                })
             }
             _ => None,
         }
     }
 
     /// 共用角色的业务输入门。普通窗口只拦截自身命中区，模态对话仍保留教学实操许可。
-    fn touch_blocked(&self, scene: &Scene) -> bool {
+    pub(super) fn touch_blocked(&self, scene: &Scene) -> bool {
         let ui = &self.game_ui;
         if scene.is_editing()
             || scene.open_combo.is_some()
@@ -96,6 +98,9 @@ impl CharacterFlow {
                 order,
                 geometry,
             );
+            self.pad.sync_context(
+                scene, &mut active.player, self.game_ui.hud.extended_skill_slots,
+            );
             self.pad.feedback();
         }
     }
@@ -103,10 +108,10 @@ impl CharacterFlow {
     /// 在公共指令采样之前缓存本帧触点，同一事件只消费一次。
     pub(super) fn sample_touch(&mut self, scene: &Scene) {
         self.sync_touch_layout(scene);
-        let input = self.pad.sample();
+        let mut input = self.pad.sample();
         if let Some(town) = &mut self.town {
             town.touch_input = if self.state.page == Page::Town {
-                input
+                std::mem::take(&mut input)
             } else {
                 Default::default()
             };

@@ -21,6 +21,20 @@ impl IntervalTimer {
             count: 0,
         }
     }
+    /// B2FA40 更新已构造的实例时不改 +A 的启动标记、+C 的上次时刻和 +10 的次数。
+    pub(crate) fn configure(
+        &mut self,
+        interval: i32,
+        limit: i32,
+        reset_from_check: bool,
+        immediate: bool,
+    ) {
+        self.interval = interval;
+        self.limit = limit;
+        self.reset_from_check = reset_from_check;
+        self.immediate = immediate;
+    }
+
     /// B2FA60 清启动位与已触发次数，保留原间隔、上限和两个计时标志。
     pub(crate) fn reset(&mut self) {
         self.previous = None;
@@ -54,6 +68,10 @@ impl IntervalTimer {
     /// 原 +10 的触发数由各 caller 判断末轮，不另替 caller 推导结束时机。
     pub(crate) fn count(&self) -> i32 {
         self.count
+    }
+    /// 73B961 从 +C 取最后一次触发的时间。使用计划周期的计时器不会被迟到帧推迟。
+    pub(crate) fn previous(&self) -> Option<i32> {
+        self.previous
     }
     /// 原 +4 的次数上限保留 -1 无限语义，供动作末轮判断。
     pub(crate) fn limit(&self) -> i32 {

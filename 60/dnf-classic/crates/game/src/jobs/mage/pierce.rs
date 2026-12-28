@@ -24,6 +24,19 @@ pub(in crate::jobs) struct Pierce {
     pub notifications:Vec<SkillEffectPacket<2>>,
 }
 impl Pierce {
+    /// 7370B7 按连刺和终结的实际接触播放命中声，与起手挥动音分离。
+    pub(super) fn contact(&self,r:&mut CharacterRuntime) {
+        match self.current.as_ref().map(|v|v.stage) {
+            Some(1)=>r.resources.play("R_THUNDERC_HIT"),
+            Some(2)=>r.resources.play("CHASERP_HIT"),
+            _=>{}
+        }
+    }
+    /// 73FA08 只在连续刺击阶段统计按下次数，准备和终结阶段不能追加输入。
+    pub(in crate::jobs) fn accepting_presses(&self) -> bool {
+        self.current.as_ref().is_some_and(|current| current.stage == 1)
+    }
+
     /// 三个主体、两份 ATK 和三种图形来自同一个法师 CHR 与原字符串引用。
     pub fn load(&mut self,a:&Archive,r:&mut CharacterRuntime,effects:&mut PlayerEffects)->Result<()> {
         if !r.skills.skills.get(&66).is_some_and(|s|s.level>0) || self.resources.is_some(){return Ok(());}
@@ -36,6 +49,8 @@ impl Pierce {
         let swing=effects.animations.len();
         effects.animations.push(EffectAnimation{variation:None,ground:false,alpha:None,layer:1,path:path.into(),
             animation:crate::animation::CNRDAnimation::new(std::sync::Arc::new(clip),r.resources.now_ms)?,attached:false,offset:[0;2],scale:1.});
+        // 749219 的第七参为零，刀光由 743DB2 的状态退出卸除。
+        effects.animations[swing].animation.detach_on_finish=false;
         self.resources=Some(Resources{attacks,swing,hit:EffectClip::load(a,"character/mage/effect/animation/randompiercestrike/hit.ani")?,
             dust:EffectClip::load(a,"character/mage/effect/animation/randompiercestrike/dust.ani")?});
         Ok(())
@@ -53,7 +68,7 @@ impl Pierce {
         let current=self.current.as_ref().context("missing RandomPierceStrike stage")?;
         let finished=res.motions.motion_snapshot().is_some_and(|m|m.finished);
         if current.stage==0 && finished {queue.request(CharacterState::Standing,vec![],0,true,false);}
-        if current.stage!=1{return Ok(false);}
+        if !self.accepting_presses(){return Ok(false);}
         if commands.attack || input.match_skill(66)?.is_some(){self.repeat.press(elapsed);}
         if commands.jump {queue.request(CharacterState::Standing,vec![],0,true,false);}
         if finished {
@@ -124,9 +139,10 @@ impl Pierce {
     pub fn receive(&mut self,r:&mut CharacterRuntime,p:SkillEffectPacket<2>,modifier:&mut SkillModifierChain)->Result<bool> {
         if r.controlling || r.hp.dead || Some(p.identity)!=r.network_identity || p.skill!=66
             || r.action.state.job::<super::MageState>()!=Some(super::MageState::RandomPierceStrike)
-            || self.current.as_ref().is_none_or(|c|c.stage!=1) {return Ok(false);}
+            || !self.accepting_presses() {return Ok(false);}
         let speed=u16::from_le_bytes(p.data);let s=r.skills.skills.get(&66).context("missing pierce skill")?;
-        if i32::from(speed)<100 || i32::from(speed)>s.static_data(2,Some(modifier)){return Ok(false);}
+        if i32::from(speed)<100 || i32::from(speed)>s.static_data(2,Some(modifier))
+            || self.current.as_ref().is_some_and(|c|c.count>=s.static_data(4,Some(modifier))){return Ok(false);}
         self.effect(r,speed)?;Ok(true)
     }
     /// 原帧一和帧三图形均独立登记；受击或换动作只撤掉仍依附本体的刀光和覆盖。
@@ -149,9 +165,70 @@ impl Pierce {
     /// 743DB2 在离开二十七号状态时立即撤销 +2FC 覆盖、声音组和依附刀光。
     pub fn clear_if_left(&mut self,r:&mut CharacterRuntime,effects:&mut PlayerEffects)->Result<()> {
         if r.action.state.job::<super::MageState>()!=Some(super::MageState::RandomPierceStrike) && self.current.take().is_some() {
+            self.pending=None;
             r.resources.motions.set_damage_type_override(None,r.resources.now_ms)?;r.resources.stop_sound_group(23);
             if let Some(v)=&self.resources{effects.animations[v.swing].attached=false;}
         }
         Ok(())
     }
+}
+
+/// 第二设备走真实角色按键采样，比较无输入、快捷键、攻击键的首个速度通知及跳跃取消窗口。
+#[test]
+fn noirpera_mage_pierce_input() -> Result<()> {
+    use crate::{
+        character::{StateRequest, input::LogicalKey},
+        input::BindingInputContext,
+        jobs::player::PlayerCharacter,
+    };
+
+    let archive = Archive::open(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../dnf-client/Script.pvf"),
+        &dnf_pvf::KeyMaterial::default(),
+    )?;
+    let state = CharacterState::for_job(super::MageState::RandomPierceStrike);
+    let stage = |phase| StateRequest { state, arguments: vec![phase], priority: 1, sent: true };
+    for mode in 0..3 {
+        let mut p = PlayerCharacter::load_job(&archive, 3, [300., 230., 0.], 4, 0, 60, 3)?;
+        p.install_skills(&archive, &[[66, 14]])?;
+        p.runtime.network_identity = Some([0x111, 7]);
+        let slots = &mut p.runtime.skill_input.entries;
+        let slot = slots.iter().position(|id| *id == Some(66)).unwrap();
+        slots.swap(0, slot);
+        let bindings = &p.skill_environment.bindings;
+        let shortcut = bindings.shortcuts[0];
+        let attack = bindings.keys[&(LogicalKey::Attack as i32)].key;
+        let jump = bindings.keys[&(LogicalKey::Jump as i32)].key;
+        let mut device = BindingInputContext { secondary: Some(Default::default()), ..Default::default() };
+        let mut step = |p: &mut PlayerCharacter, now: i32, pressed: Option<i32>| {
+            for key in [shortcut, attack, jump] {
+                device.secondary.as_mut().unwrap().set_key(key, pressed == Some(key));
+            }
+            let held = p.skill_environment.bindings.sample(&mut device, &mut p.runtime, true);
+            p.update(now, &held, None)
+        };
+        p.receive_state(&stage(0))?;
+        step(&mut p, 1, Some(jump))?;
+        assert!(p.runtime.pending_request().is_none());
+        step(&mut p, 2, None)?;
+        p.receive_state(&stage(1))?;
+        let key = [None, Some(shortcut), Some(attack)][mode];
+        step(&mut p, 3, key)?;
+        step(&mut p, 4, key)?;
+        step(&mut p, 1002, None)?;
+        // 原 pierce_loop 快照中每秒零次、一次分别为 100 和 125，按住两帧也只计一次。
+        let effects = p.take_mage_effects();
+        assert_eq!(effects.len(), 1);
+        assert_eq!(u16::from_le_bytes(effects[0].data), if mode == 0 { 100 } else { 125 });
+        step(&mut p, 1003, Some(jump))?;
+        assert_eq!(p.runtime.pending_request().unwrap().state, CharacterState::Standing);
+        p.apply_local_notifications()?;
+        assert_eq!(p.runtime.action.state, CharacterState::Standing);
+        step(&mut p, 1004, None)?;
+        p.receive_state(&stage(2))?;
+        step(&mut p, 1005, Some(jump))?;
+        assert!(p.runtime.pending_request().is_none());
+        assert!(p.take_mage_effects().is_empty());
+    }
+    Ok(())
 }

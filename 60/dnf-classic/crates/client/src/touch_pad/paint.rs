@@ -2,15 +2,16 @@
 use super::{
     Overlay,
     editor::{self, Editor, Target},
-    ring::{Group, Slot},
+    ring::{Group, Slot, WHEELS},
 };
 use crate::{
     assets::Assets,
-    canvas::{Canvas, SpriteStyle},
+    canvas::{Canvas, TouchImage},
     font::Font,
 };
 use anyhow::Result;
 use dnf_pvf::ui::TextStyle;
+use std::borrow::Cow;
 type Rect = [i32; 4];
 type Color = [u8; 4];
 const GOLD: Color = [255, 222, 153, 255];
@@ -32,6 +33,31 @@ fn label(c: &mut Canvas, f: &mut Font, r: Rect, text: &str, color: Color) -> Res
         rgba: color,
     };
     f.draw(c, text, x, y + (h - f.height) / 2, s)
+}
+
+/// 游戏选项第七号动作是第二技能键。默认空格使用中文键名，改键后跟随角色当前绑定。
+fn second_key(a: &Assets) -> Result<Cow<'static, str>> {
+    if a.options.keys.0[7] == 13 {
+        Ok(Cow::Borrowed("空格"))
+    } else {
+        Ok(Cow::Owned(a.key_name(7)?.to_owned()))
+    }
+}
+
+/// 长键名优先换行，避免小键盘及左右修饰键的末尾被单行省略号截掉。
+fn key_label(c: &mut Canvas, f: &mut Font, r: Rect, text: &str, color: Color) -> Result<()> {
+    let [x, y, w, h] = r;
+    if f.width(text)? <= w || h < f.height * 2 {
+        return label(c, f, r, text, color);
+    }
+    let lines = f.dialog_lines(text, w)?;
+    let rows = (lines.len() as i32).min(h / f.height);
+    let mut top = y + (h - f.height * rows) / 2;
+    for line in lines.iter().take(rows as usize) {
+        label(c, f, [x, top, w, f.height], line, color)?;
+        top += f.height;
+    }
+    Ok(())
 }
 
 /// 统一菜单和滑轨的边缘亮暗层次。
@@ -68,29 +94,20 @@ fn button(c: &mut Canvas, f: &mut Font, r: Rect, text: &str, on: bool) -> Result
 fn icon(
     c: &mut Canvas,
     assets: &mut Assets,
-    slot: &Slot,
+    image: &(String, i32),
     [x, y]: [i32; 2],
     size: i32,
     alpha: u8,
     enabled: bool,
 ) -> Result<()> {
-    let sprite = assets.sprite(&slot.icon.0, slot.icon.1)?;
+    let sprite = assets.sprite(&image.0, image.1)?;
     let scale = (size as f32 / sprite.width.max(sprite.height).max(1) as f32).min(2.);
     let rgb = if enabled { 255 } else { 98 };
     let offset = [
         -sprite.trim[0] - sprite.width as i32 / 2,
         -sprite.trim[1] - sprite.height as i32 / 2,
     ];
-    c.sprite_anchored(
-        &sprite,
-        [x, y],
-        offset,
-        SpriteStyle {
-            scale: [scale; 2],
-            rgba: [rgb, rgb, rgb, alpha],
-            ..Default::default()
-        },
-    );
+    c.touch_sprite(&sprite, [x, y], offset, scale, TouchImage::Icon, [rgb, rgb, rgb, alpha]);
     Ok(())
 }
 /// 读取 PVF 中当前技能名，绝不把示例人物名称或演示条件放入游戏。
@@ -118,8 +135,15 @@ impl Overlay {
         f: &mut Font,
     ) -> Result<()> {
         let [cx, cy, base] = self.geo.circles[i + 4];
-        let d = if g.pressed { base * 13 / 10 } else { base };
-        let angle = g.selected.unwrap_or(0) as f32 * std::f32::consts::FRAC_PI_2;
+        let single = i >= WHEELS;
+        let d = if g.pressed && !single {
+            // 按住放大的外缘也不能覆盖血条和计时器。
+            (base * 13 / 10)
+                .min((cy - self.geo.label_top()) * 2)
+                .max(base)
+        } else {
+            base
+        };
         let alpha = if g.pressed {
             255
         } else {
@@ -130,25 +154,29 @@ impl Overlay {
                 .as_ref()
                 .is_some_and(|s| s.reason.is_none() || g.locked)
         });
-        let state = if g.full {
+        let state = if g.full || (single && selected.is_some()) {
             2
         } else {
             usize::from(selected.is_some())
         };
         // 512 方图中的 416 单位为按钮本体，外围只保留高亮。
-        c.sprite_anchored(
+        c.touch_sprite(
             &self.art.wheels[state],
             [cx, cy],
             [-256, -256],
-            SpriteStyle {
-                rgba: [255, 255, 255, alpha],
-                scale: [d as f32 / 416.; 2],
-                rotation: if state > 0 { -angle } else { 0. },
-                ..Default::default()
-            },
+            d as f32 / 416.,
+            TouchImage::Ring(if state > 0 { g.selected.unwrap_or(0) } else { 0 }),
+            [255, 255, 255, alpha],
         );
         for (k, entry) in g.slots.iter().enumerate() {
-            let [vx, vy] = [[0, -1], [1, 0], [0, 1], [-1, 0]][k];
+            if single && k != 0 {
+                break;
+            }
+            let [vx, vy] = if single {
+                [0, 0]
+            } else {
+                [[0, -1], [1, 0], [0, 1], [-1, 0]][k]
+            };
             let x = cx + vx * d * 26 / 100;
             let y = cy + vy * d * 26 / 100;
             let Some(s) = entry else {
@@ -156,8 +184,12 @@ impl Overlay {
                 continue;
             };
             let enabled = self.editing() || s.reason.is_none() || selected == Some(k);
-            let size = d * (if selected == Some(k) { 27 } else { 23 }) / 100;
-            icon(c, assets, s, [x, y], size, alpha, enabled)?;
+            let size = if single {
+                d * 2 / 3
+            } else {
+                d * (if selected == Some(k) { 27 } else { 23 }) / 100
+            };
+            icon(c, assets, &s.icon, [x, y], size, alpha, enabled)?;
             if !enabled {
                 let status = if s.remaining_ms > 0 {
                     format!("{}", (s.remaining_ms + 999) / 1000)
@@ -190,16 +222,22 @@ impl Overlay {
                 self.geo.left + 4,
                 (self.geo.right - width - 4).max(self.geo.left + 4),
             );
-            let y = (cy - d / 2 - 44).max(6);
+            let above = cy - d / 2 - 44;
+            let y = if above < self.geo.label_top() {
+                cy + d / 2 + 4
+            } else {
+                above
+            };
+            let charging = g.locked && slot.charge;
             panel(c, [x, y, width, 30], [160, 116, 55, 226], DARK);
             label(
                 c,
                 f,
-                [x + 3, y, width - 6, if g.locked { 22 } else { 29 }],
+                [x + 3, y, width - 6, if charging { 22 } else { 29 }],
                 &name,
                 if selected.is_some() { LIGHT } else { RED },
             )?;
-            if g.locked {
+            if charging {
                 c.rect(x + 8, y + 22, width - 16, 4, [7, 5, 4, 255]);
                 let length = (g.progress * (width - 16) as f32).round() as i32;
                 if length > 0 {
@@ -225,60 +263,122 @@ impl Overlay {
         Ok(())
     }
 
+    /// 取该方向当前的真实图标，独立键与环内快捷槽互斥。
+    fn slot(&self, pos: usize) -> Option<&Slot> {
+        self.groups[pos / 4].slots[pos % 4]
+            .as_ref()
+            .or_else(|| self.groups[WHEELS + pos].slots[0].as_ref())
+    }
+
+    /// 选择轮廓、落点以及碰撞提示均以命中圆为准。
+    fn outline(c: &mut Canvas, [x, y, d]: [i32; 3], color: Color) {
+        for k in 0..64 {
+            let (sin, cos) = (k as f32 * std::f32::consts::TAU / 64.).sin_cos();
+            let r = (d / 2 + 3) as f32;
+            c.rect(
+                x + (sin * r).round() as i32 - 1,
+                y + (cos * r).round() as i32 - 1,
+                3,
+                3,
+                color,
+            );
+        }
+    }
+
     /// 三环的十二个方向一并显示，点两项交换槽位，不改动角色键盘配置。
     fn assign(&self, e: Editor, c: &mut Canvas, a: &mut Assets, f: &mut Font) -> Result<()> {
         panel(c, editor::PICKER, [195, 147, 77, 255], DARK);
-        label(c, f, [60, 49, 520, 36], "技能环", GOLD)?;
+        label(c, f, [60, 49, 520, 36], "编排技能", GOLD)?;
         for i in 0..12 {
             let r = editor::slot_rect(i);
             let (x, y) = (r[0], r[1]);
-            button(c, f, r, "", e.from == Some(i))?;
-            let name = format!("{}  ·  {}", editor::NAMES[i / 4 + 4], editor::DIR[i % 4]);
+            let over = e.preview.is_some_and(|(_, p)| crate::input::contains(r, p));
+            button(c, f, r, "", e.from == Some(i) || over)?;
+            let name = if e.draft.detached[i].is_some() {
+                format!("独立按键 {}", i + 1)
+            } else {
+                format!("{}  ·  {}", editor::NAMES[i / 4 + 4], editor::DIR[i % 4])
+            };
             label(c, f, [x + 2, y + 2, r[2] - 4, 18], &name, GOLD)?;
-            if let Some(slot) = self.groups[i / 4].slots[i % 4].as_ref() {
-                icon(c, a, slot, [x + r[2] / 2, y + 38], 32, 255, true)?;
+            if let Some(slot) = self.slot(i) {
+                icon(c, a, &slot.icon, [x + r[2] / 2, y + 38], 32, 255, true)?;
                 label(c, f, [x + 3, y + 55, r[2] - 6, 21], &title(a, slot)?, LIGHT)?;
             } else {
                 label(c, f, [x, y + 22, r[2], 38], "—", [166, 137, 94, 255])?;
             }
         }
         button(c, f, editor::RESET_ORDER, "恢复默认", false)?;
+        if let Some(i) = e.from {
+            let caption = if e.draft.detached[i].is_some() {
+                "放回技能环"
+            } else {
+                "独立按键"
+            };
+            button(c, f, editor::TOGGLE, caption, true)?;
+        }
         let (_, r, t) = editor::TOOLS.last().unwrap();
         button(c, f, *r, t, true)
     }
 
-    /// 位置调节与触点判定共用编辑器矩形，冲突的所有圆都标红。
-    fn tools(&self, e: Editor, c: &mut Canvas, f: &mut Font) -> Result<()> {
+    /// 拖动时并排显示当前坐标和尺寸，冲突的所有圆都标红。
+    fn tools(&self, e: Editor, c: &mut Canvas, a: &mut Assets, f: &mut Font) -> Result<()> {
         let g = self.geo;
-        for i in 0..7 {
-            if i != e.selected && !g.invalid(i) {
-                continue;
-            }
-            let [x, y, d] = g.circles[i];
-            for k in 0..64 {
-                let (sin, cos) = (k as f32 * std::f32::consts::TAU / 64.).sin_cos();
-                let r = (d / 2 + 3) as f32;
-                c.rect(
-                    x + (sin * r).round() as i32 - 1,
-                    y + (cos * r).round() as i32 - 1,
-                    3,
-                    3,
-                    if g.invalid(i) { RED } else { LIGHT },
-                );
+        for (i, &circle) in g.circles.iter().enumerate() {
+            let invalid = g.invalid(i);
+            if circle[2] > 0 && (i == e.selected || invalid) {
+                Self::outline(c, circle, if invalid { RED } else { LIGHT });
             }
         }
         panel(c, editor::BAR, [198, 151, 91, 255], DARK);
         for (i, name) in editor::NAMES.iter().enumerate() {
             button(c, f, editor::tab_rect(i), name, e.selected == i)?;
         }
-        let [x, y] = g.at(e.selected);
-        label(
-            c,
-            f,
-            [12, 86, 96, 34],
-            &format!("{} , {}", x - g.left, y),
-            GOLD,
-        )?;
+        let tab = editor::tab_rect(editor::BUFF);
+        let second = e.selected == editor::BUFF;
+        let key = second_key(a)?;
+        button(c, f, tab, "", second)?;
+        key_label(c, f, tab, &key, if second { LIGHT } else { GOLD })?;
+        let [x, y, d] = g.circles[e.selected];
+        let mut caption = format!("{} , {}", x - g.left, y);
+        if second {
+            // 沿用 BasicCheckBox 未选中和选中的两帧，键名与勾选框共用同一触点。
+            let [x, y, w, h] = editor::RETURN;
+            let visible = !e.draft.buff_hidden;
+            button(c, f, editor::RETURN, "", visible)?;
+            let mark = a.sprite(crate::layout::COMMON, if visible { 51 } else { 49 })?;
+            c.sprite(&mark, x + 6, y + (h - mark.canvas[1]) / 2);
+            let pad = mark.canvas[0] + 9;
+            key_label(c, f, [x + pad, y, w - pad - 3, h], &key, LIGHT)?;
+        } else if let Some(pos) = e.skill {
+            let detached = e.selected >= editor::BASE;
+            if !detached {
+                Self::outline(c, g.icon_circle(pos), LIGHT);
+            }
+            if let Some(slot) = self.slot(pos) {
+                caption = title(a, slot)?;
+            }
+            button(
+                c,
+                f,
+                editor::RETURN,
+                if detached {
+                    "放回技能环"
+                } else {
+                    "独立按键"
+                },
+                false,
+            )?;
+        }
+        if d > 0 {
+            label(c, f, [15, 86, 125, 34], &caption, GOLD)?;
+            label(
+                c,
+                f,
+                [145, 86, 125, 34],
+                &format!("{d} × {d}"),
+                if g.conflicts() { RED } else { GOLD },
+            )?;
+        }
         for (t, r, text) in editor::TOOLS {
             match t {
                 Target::Alpha | Target::Size => {
@@ -308,14 +408,7 @@ impl Overlay {
                 _ => button(c, f, r, text, t == Target::Save)?,
             }
         }
-        let i = e.selected;
-        label(
-            c,
-            f,
-            [538, 86, 90, 34],
-            &format!("{} × {}", g.size(i), g.size(i)),
-            if g.conflicts() { RED } else { GOLD },
-        )
+        Ok(())
     }
 
     /// 先画摇杆与按键，再绘制激活中的技能环，编辑器独立接收输入。
@@ -324,24 +417,65 @@ impl Overlay {
         if self.editing() {
             c.rect(geo.left, 0, geo.right - geo.left, 480, [7, 5, 8, 116])
         }
-        self.art.stick(
-            c,
-            self.layout.center,
-            geo.size(0),
-            self.motion,
-            geo.alpha[0],
-        );
-        for i in 0..3 {
+        if !matches!(self.layout.mode, super::Mode::Reserve(_)) {
+            self.art.stick(
+                c,
+                self.layout.center,
+                geo.size(0),
+                self.motion,
+                geo.alpha[0],
+            );
+        }
+        for i in 0..self.layout.buttons.len() {
+            if i == 1
+                && let Some(p) = &self.context.airborne
+            {
+                self.prompt(c, a, p, geo.alpha[2], true)?;
+                continue;
+            }
             if let Some(icon) = self.layout.icon(i) {
+                let index = super::button_index(i);
                 self.art.button(
                     c,
                     self.layout.buttons[i],
-                    geo.size(i + 1),
+                    geo.size(index),
                     icon,
                     self.pressed[i],
-                    geo.alpha[i + 1],
+                    geo.alpha[index],
                 );
+                if index == editor::BUFF {
+                    // 沿用对话正文的大字号和公共高清描边。缩小按钮或键名较长时改用界面字号。
+                    let key = second_key(a)?;
+                    let [x, y, d] = geo.circles[index];
+                    let width = d * 3 / 4;
+                    let pressed = self.pressed[i];
+                    let rect = [
+                        x - width / 2,
+                        y - width / 2 + i32::from(pressed),
+                        width,
+                        width,
+                    ];
+                    let mut color = if pressed { [255; 4] } else { LIGHT };
+                    color[3] = geo.alpha[index];
+                    let large = &mut a.dialog_fonts()?.body;
+                    if large.width(&key)? <= width {
+                        label(c, large, rect, &key, color)?;
+                    } else {
+                        key_label(c, f, rect, &key, color)?;
+                    }
+                }
             }
+        }
+        if let Some(p) = &self.context.back_step {
+            let [x, y, badge] = p.circle;
+            let [ax, ay, d] = geo.circles[1];
+            let alpha = if self.pressed[0] { 255 } else { geo.alpha[1] };
+            self.prompt(c, a, p, alpha, false)?;
+            let bottom = y - badge / 2;
+            self.art.hints.arrow(
+                c, [ax, (ay + d / 3).min(bottom - d / 5)], [x, bottom],
+                d * 3 / 4, self.context.now.saturating_sub(p.since), alpha,
+            );
         }
         for pressed in [false, true] {
             for (i, g) in self
@@ -350,18 +484,81 @@ impl Overlay {
                 .enumerate()
                 .filter(|(_, g)| g.pressed == pressed)
             {
-                if self.editing() || g.slots.iter().any(Option::is_some) {
+                if self.geo.size(4 + i) > 0
+                    && (self.editing() || g.slots.iter().any(Option::is_some))
+                {
                     self.wheel(g, i, c, a, f)?;
                 }
             }
+        }
+        if let Some(p) = &self.context.recovery {
+            self.prompt(c, a, p, 255, true)?;
         }
         if let Some(e) = self.editor {
             if e.assigning {
                 self.assign(e, c, a, f)?
             } else {
-                self.tools(e, c, f)?
+                self.tools(e, c, a, f)?
+            }
+            if let Some((pos, point)) = e.preview {
+                if !e.assigning
+                    && let Some((circle, valid)) = e.preview_circle(geo)
+                {
+                    Self::outline(c, circle, if valid { LIGHT } else { RED });
+                }
+                if let Some(slot) = self.slot(pos) {
+                    icon(c, a, &slot.icon, point, 32, 255, true)?;
+                }
             }
         }
         Ok(())
     }
+
+    /// 受身与空中技能共用独立技能键的底图，外圈单独扩散，命中范围始终不变。
+    fn prompt(&self, c: &mut Canvas, assets: &mut Assets, p: &super::context::Prompt,
+        alpha: u8, pulse: bool) -> Result<()> {
+        let [x, y, d] = p.circle;
+        let pressed = self.context.pressed(p);
+        let alpha = if pressed { 255 } else { alpha };
+        if pulse {
+            self.art.hints.pulse(c, [x, y], d, self.context.now.saturating_sub(p.since), alpha);
+        }
+        c.touch_sprite(
+            &self.art.wheels[if pressed { 2 } else { 0 }], [x, y], [-256; 2],
+            d as f32 / 416., TouchImage::Ring(0), [255, 255, 255, alpha],
+        );
+        icon(c, assets, &p.icon, [x, y], d * 2 / 3, alpha, true)
+    }
+}
+
+/// 同一份触控叠层在选项改键后立即换字，键框、第一技能和其他控件不变。
+#[cfg(test)]
+#[test]
+fn second_key_rebinding() -> Result<()> {
+    use super::{Layout, Mode, Pad};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dnf-client");
+    let mut assets = Assets::open(&root)?;
+    assets.mount_options()?;
+    let mut font = Font::new(assets.font()?)?;
+    let mut pad = Pad::default();
+    pad.layout(Some(Layout::placed(Mode::Battle(0), &pad.geo)));
+    let overlay = pad.overlay()?.unwrap();
+    let mut first = Canvas::new(854, 480)?;
+    assets.options.keys.0[7] = 13;
+    assert_eq!(second_key(&assets)?, "空格");
+    overlay.draw(&mut first, &mut assets, &mut font)?;
+    let mut second = Canvas::new(854, 480)?;
+    assets.options.keys.0[7] = 55;
+    assert_eq!(second_key(&assets)?, "A");
+    overlay.draw(&mut second, &mut assets, &mut font)?;
+    let [x, y, d] = pad.geo.circles[editor::BUFF];
+    let mut changed = 0;
+    for (i, (a, b)) in first.pixels.iter().zip(&second.pixels).enumerate() {
+        if a != b {
+            assert!(super::hit([(i % 854) as i32, (i / 854) as i32], [x, y], d));
+            changed += 1;
+        }
+    }
+    assert!(changed > 0);
+    Ok(())
 }

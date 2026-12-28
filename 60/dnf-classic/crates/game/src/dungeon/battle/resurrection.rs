@@ -5,6 +5,10 @@ use dnf_protocol::peer::StationaryObjectPacket;
 impl Monster {
     /// 5071F8…507295 的地下城分支。场景清除和已经确认的频道死亡不重放本地受击。
     pub(super) fn requested_hp(&mut self, value: i32, now: i32) -> Result<i32> {
+        // 5D7EA0 在解除附着前只修改请求值，复活和死亡仍由原有入口处理。
+        if let Some(delay)=self.held.as_mut().and_then(|g|g.deferred_death.as_mut()) {
+            return Ok(delay.intercept(value));
+        }
         // 7DF820 在公共死亡与复活消费前处理致死请求。
         if value <= 0 && self.hp > 0 && self.intercept_buffalo_death() {
             return Ok(self.max_hp() / 10);
@@ -24,9 +28,7 @@ impl Monster {
         // 6B5961 的通知 0 带参数 1，4BE24D 反转后关闭 +49D。6B596E 延迟恢复。
         self.resurrection_protected = true;
         self.notification_events.schedule(now, 2000, 0);
-        self.change_native_ai_mode(16, now)?;
-        self.notification_events.schedule(now, 2000, 9);
-        Ok(())
+        self.enter_timed_mode_16(now, 2000)
     }
 
     /// 50725D 记录致死时的位置和朝向，在本轮取得房间物件分配器后只创建一次。

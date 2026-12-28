@@ -1,9 +1,11 @@
 //! 公共字体缓存与文字样式；原 GDI 字形与跨平台光栅化的差异见字体调研文档。
 mod border;
 mod outline_cache;
+#[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
+mod pingfang;
 #[cfg(not(windows))]
 mod system_dialog;
-#[cfg(any(target_os = "android", target_os = "ios"))]
+#[cfg(mobile_platform)]
 mod mobile;
 use crate::canvas::Canvas;
 use anyhow::{Context, Result, ensure};
@@ -37,7 +39,7 @@ impl Glyph {
         Some(self.sprites[usize::from(outline)].get_or_init(|| {
             let width = image.placement.width as usize + if outline { 2 } else { 0 };
             let height = image.placement.height as usize + if outline { 2 } else { 0 };
-            let pixels = if outline && cfg!(any(target_os = "android", target_os = "ios")) {
+            let pixels = if outline && cfg!(mobile_platform) {
                 // 移动端将抗锯齿正文覆盖在原黑边上，保留细笔画的灰阶覆盖率。
                 let mut pixels: Vec<_> = self.outline.as_ref().expect("glyph outline cached")
                     .iter().map(|&word| [0, 0, 0, ((word >> 12) * 17) as u8]).collect();
@@ -121,6 +123,19 @@ pub struct FontSource {
     pub monochrome: bool,
 }
 
+#[cfg(any(target_env = "ohos", target_os = "ios", all(test, not(target_os = "android"))))]
+impl FontSource {
+    /// 随包字体只补系统缺失的字形，不让桌面 ASCII 优先范围抢占系统字体。
+    pub(crate) fn with_bundled_fallback(mut self, bundled: Self, size: f32) -> Self {
+        self.faces.extend(bundled.faces.into_iter().map(|mut face| {
+            face.preferred_ranges.clear();
+            face.pixel_size = size;
+            face
+        }));
+        self
+    }
+}
+
 /// 由指定字体的 GetTextMetricsW 和 GetCharABCWidthsW 结果随字体正文一起登记。
 #[cfg(windows)]
 #[derive(serde::Deserialize)]
@@ -137,8 +152,10 @@ pub(crate) struct DialogFonts {
 }
 
 pub struct Font {
+    #[cfg(target_os = "ios")]
+    pingfang: Option<pingfang::PingFang>,
     faces: Arc<[FontFaceSource]>,
-    #[cfg(any(test, target_os = "android", target_os = "ios"))]
+    #[cfg(any(test, mobile_platform))]
     physical: Option<(f32, Box<Font>)>,
     monochrome: bool,
     cache: BTreeMap<char, Glyph>,
@@ -365,7 +382,7 @@ impl Font {
     /// 从已校验的字体配置构建共用行框，主字体决定基线，缺字按已声明字体顺序查找。
     pub fn new(source: FontSource) -> Result<Self> {
         let font = Self::with_faces(source.faces.into(), source.monochrome)?;
-        #[cfg(any(target_os = "android", target_os = "ios"))]
+        #[cfg(mobile_platform)]
         let font = {
             // 系统回退字库的最大行距可能超过原界面控件，沿用标题行框并以主字体居中。
             let mut font = font;
@@ -374,6 +391,10 @@ impl Font {
                 .metrics(&[]).scale(face.pixel_size);
             font.height = system_dialog::TITLE_HEIGHT;
             font.baseline = ((font.height as f32 + metrics.ascent - metrics.descent) / 2.).round() as i32;
+            #[cfg(target_os = "ios")]
+            if let Some(primary) = &font.pingfang {
+                font.baseline = primary.baseline(font.height);
+            }
             font
         };
         Ok(font)
@@ -419,8 +440,10 @@ impl Font {
             }
         }
         Ok(Self {
+            #[cfg(target_os = "ios")]
+            pingfang: pingfang::PingFang::new(faces[0].pixel_size),
             faces,
-            #[cfg(any(test, target_os = "android", target_os = "ios"))]
+            #[cfg(any(test, mobile_platform))]
             physical: None,
             monochrome,
             cache: BTreeMap::new(),
@@ -440,6 +463,11 @@ impl Font {
     /// 优先读取配置字号的内嵌位图，轮廓缺字回退遵循同一字体序列和单色开关。
     fn glyph(&mut self, ch: char) -> Result<&Glyph> {
         if !self.cache.contains_key(&ch) {
+            // 同一套入口处理逻辑排版、物理像素缓存和 NPC 对话，缺字才查询文件字面。
+            #[cfg(target_os = "ios")]
+            if let Some(glyph) = self.pingfang.as_ref().and_then(|font| font.glyph(ch)) {
+                return Ok(self.cache.entry(ch).or_insert(glyph));
+            }
             // BA7A90/BA6E60 的字符范围优先于通用字体，缺字再按声明顺序查找。
             let (font, id, pixel_size, face_index) = [true, false]
                 .into_iter()
@@ -530,7 +558,7 @@ impl Font {
                     .round() as i32
             };
             // 移动端系统字体的标点、中文、数字使用本字面的字距，编辑框与绘制复用同一度量。
-            let advance = if cfg!(any(target_os = "android", target_os = "ios")) {
+            let advance = if cfg!(mobile_platform) {
                 font.glyph_metrics(&[]).scale(pixel_size).advance_width(id).round() as i32
             } else { advance };
             let outline = image.as_ref().map(cached_outline);
@@ -609,7 +637,7 @@ impl Font {
     }
 
     /// 系统字面直接按屏幕像素字号光栅化。排版仍用逻辑字距，保持换行、光标和按钮命中不变。
-    #[cfg(any(test, target_os = "android", target_os = "ios"))]
+    #[cfg(any(test, mobile_platform))]
     fn physical_line(&mut self, canvas:&mut Canvas, text:&str, [x,y]:[i32;2],
         style:TextStyle, scale:f32) -> Result<()> {
         if self.physical.as_ref().is_none_or(|(s,_)|*s!=scale) {
@@ -653,12 +681,12 @@ impl Font {
         y: i32,
         style: TextStyle,
     ) -> Result<()> {
-        #[cfg(any(test, target_os = "android", target_os = "ios"))]
+        #[cfg(any(test, mobile_platform))]
         if let Some(scale) = canvas.text_scale() {
             return self.physical_line(canvas,text,[x,y],style,scale);
         }
         if style.outline
-            && !cfg!(any(target_os = "android", target_os = "ios"))
+            && !cfg!(mobile_platform)
             && style.rgba[3] == 255
             && self.cached_outline_line(canvas, text, x, y, style)?
         {
@@ -909,6 +937,34 @@ mod preview_tests {
         game_ui::{GameUi, render_item_info},
     };
     use dnf_protocol::inventory::Item;
+
+    /// 复现 iOS 未提供可用中文字面的情况，同时验证系统字体顺序和移动端字号。
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn ios_bundled_glyph_fallback() -> Result<()> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dnf-client");
+        let assets = Assets::open(&root)?;
+        let bundled = assets.bundled_font()?;
+        let size = bundled.faces[0].pixel_size;
+        let primary = bundled.faces[0].clone();
+        for faces in [vec![], vec![primary.clone()]] {
+            let count = faces.len();
+            let source = FontSource { faces, monochrome: false }
+                .with_bundled_fallback(assets.bundled_font()?, size);
+            assert!(!source.monochrome);
+            if count != 0 {
+                assert!(Arc::ptr_eq(&source.faces[0].raw, &primary.raw));
+            }
+            assert!(source.faces[count..].iter().all(|face|
+                face.pixel_size == size && face.preferred_ranges.is_empty()));
+            let mut font = Font::new(source)?;
+            for ch in "因简体中文ABC".chars() {
+                assert!(font.glyph(ch)?.image.as_ref().is_some_and(|img|
+                    img.data.iter().any(|&alpha| alpha != 0)), "{ch}");
+            }
+        }
+        Ok(())
+    }
 
     /// 对照只渲染当前物品的新字体，旧预览的整行缓存必须释放，当前像素必须保持一致。
     #[test]

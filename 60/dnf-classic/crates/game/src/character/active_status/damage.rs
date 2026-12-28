@@ -27,6 +27,11 @@ pub enum StatusAttack {
 impl StatusAttack {
     /// 8122A0、80E020、812B20 使用同一即时命中正文，模板仍由原工厂决定。
     pub fn native(index: u16) -> bool { matches!(index,42003..=42006|48011|30312) }
+    /// 527DE4、527FD9 在目标中心生成石化破碎，创建坐标与接触框尺寸均为零。
+    /// 8122A0 的无属性反伤同为 48011，使用受击位置并保留原接触框尺寸。
+    pub fn stone_expiration(packet: &StatusObjectPacket) -> bool {
+        packet.index == Self::STONE && packet.position == [0; 3] && packet.contact[3..] == [0; 3]
+    }
     /// 6C1FD0 的无反应临时命中。
     pub const REVENGE: u16 = 0xbbaa;
     pub const ABSOLUTE: u16 = 0xbbd1;
@@ -153,6 +158,10 @@ impl StatusAttack {
         obj.peer_id = Some(packet.identity);
         let attack = obj.attack.as_mut().context("status attack without ATK")?;
         Self::configure_attack(packet, attack);
+        // 6BE920 → 6BE9D0 明确指定目标与接触框。主动施加和收到 15 后回放 13 走同一接触校验。
+        if obj.temporary_hit() {
+            obj.bind_temporary_contact(&packet.contact_data())?;
+        }
         Ok(obj)
     }
 }

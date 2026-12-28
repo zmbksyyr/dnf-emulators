@@ -14,7 +14,7 @@ use std::{
 #[cfg(windows)]
 type PackageArchive = Archive<fs::File>;
 #[cfg(not(windows))]
-type PackageArchive = Archive<std::io::Cursor<Vec<u8>>>;
+type PackageArchive = Archive<std::io::Cursor<dnf_pvf::FileBytes>>;
 
 // 独立内嵌以免与同名原帧相互覆盖，桌面和移动客户端共用。
 const BACKGROUND_UPPER: &[u8] = include_bytes!("../../../dnf-client/native/wide-upper.npk");
@@ -335,6 +335,8 @@ pub struct Assets {
     // 正文淘汰后仍保留装扮包已占用的虚拟路径。
     loaded_avatar_images: std::collections::BTreeSet<String>,
     localized_tables: std::cell::RefCell<BTreeMap<u32, BTreeMap<String, String>>>,
+    /// 同一套 PVF 的转职与觉醒名称不会随帧改变，战场轮换显示时避免反复解析 CHR。
+    job_titles: std::cell::RefCell<BTreeMap<(u8, u8, u8), String>>,
     mounted_manifests: BTreeMap<String, MountedManifest>,
     pub pvf: dnf_pvf::Archive,
     pub(crate) experience_levels: dnf_game::character::experience::ExperienceLevels,
@@ -407,22 +409,27 @@ pub(crate) fn checked(root: &Path, record: &Value, field: &str) -> Result<Vec<u8
     Ok(raw)
 }
 
-/// 字体和压缩音乐共用受写入保护的文件映射，校验规则与内存读取一致。
+/// 资源正文共用只读映射或不可变快照，校验规则与内存读取一致。
 pub(crate) fn checked_file(root: &Path, record: &Value, field: &str) -> Result<dnf_pvf::FileBytes> {
     let name = record[field].as_str().context("manifest path missing")?;
     let raw = dnf_pvf::FileBytes::open(local_path(root, name)?)?;
-    // 摘要验证仍覆盖完整文件；通过同一锁定句柄顺序读取，映射只在实际使用字形或音乐时触页。
-    let mut hash = Sha256::new();
-    for start in (0..raw.len()).step_by(64 * 1024) {
-        hash.update(raw.read_range(start..(start + 64 * 1024).min(raw.len()))?);
+    // 只读映射与不可变快照直接校验切片。Windows 通过锁定句柄读取，避免提前触页。
+    #[cfg(not(windows))]
+    verify_hash(&raw, record, name)?;
+    #[cfg(windows)]
+    {
+        let mut hash = Sha256::new();
+        for start in (0..raw.len()).step_by(64 * 1024) {
+            hash.update(raw.read_range(start..(start + 64 * 1024).min(raw.len()))?);
+        }
+        ensure!(
+            format!("{:x}", hash.finalize())
+                == record["sha256"]
+                    .as_str()
+                    .context("manifest SHA256 missing")?,
+            "asset SHA256 mismatch: {name}"
+        );
     }
-    ensure!(
-        format!("{:x}", hash.finalize())
-            == record["sha256"]
-                .as_str()
-                .context("manifest SHA256 missing")?,
-        "asset SHA256 mismatch: {name}"
-    );
     Ok(raw)
 }
 
@@ -474,10 +481,10 @@ fn package_images(
         file.seek(SeekFrom::Start(0))?;
         Archive::new(file, &dnf_npk::FILENAME_KEY, Default::default())?
     };
-    // 无强制共享锁的平台继续使用完整验证后的独立快照，避免校验与延迟读取之间被外部改写。
+    // 移动端使用受保护资源的只读映射，目录和条目与快照共用相同验证。
     #[cfg(not(windows))]
-    let mut archive = Archive::new(
-        std::io::Cursor::new(checked(root, record, "output")?),
+    let archive = Archive::new(
+        std::io::Cursor::new(checked_file(root, record, "output")?),
         &dnf_npk::FILENAME_KEY,
         Default::default(),
     )?;
@@ -488,7 +495,10 @@ fn package_images(
         .collect();
     let mut images = BTreeMap::new();
     for (entry, name) in entries {
+        #[cfg(windows)]
         let raw = archive.read_entry(entry)?;
+        #[cfg(not(windows))]
+        let raw = archive.entry_bytes(entry)?;
         ensure!(
             images
                 .insert(
@@ -496,13 +506,19 @@ fn package_images(
                     ImageLocation {
                         package: path.clone(),
                         entry,
-                        sha256: Sha256::digest(&raw).into()
+                        sha256: Sha256::digest(raw).into()
                     }
                 )
                 .is_none(),
             "ambiguous mounted IMG {name}"
         );
     }
+    #[cfg(mobile_install)]
+    let archive = {
+        let mut archive = archive;
+        archive.storage_mut().release_scanned_pages();
+        archive
+    };
     Ok((path, archive, images))
 }
 
@@ -720,6 +736,10 @@ impl Assets {
 
     /// 4E4EA0 → 4E4BE0 组队与公会成员共用转职、觉醒名称。
     pub(crate) fn growth_title(&self, job: u8, growth: u8, awakening: u8) -> Result<String> {
+        let key = (job, growth, awakening);
+        if let Some(title) = self.job_titles.borrow().get(&key) {
+            return Ok(title.clone());
+        }
         let (_, declaration) = dnf_pvf::character::Document::for_job(&self.pvf, job)?;
         let title = match awakening {
             0 => declaration.growtype_names.get(usize::from(growth)),
@@ -731,7 +751,9 @@ impl Assets {
             _ => None,
         }
         .context("job name outside native table")?;
-        self.script_text(title)
+        let title = self.script_text(title)?;
+        self.job_titles.borrow_mut().insert(key, title.clone());
+        Ok(title)
     }
 
     /// 按原 string.lst 的表编号与 Citris StringPack 同名词条包解析脚本文本引用，不把键当作显示名。
@@ -1225,6 +1247,7 @@ impl Assets {
             avatar_images: None,
             loaded_avatar_images: Default::default(),
             localized_tables: Default::default(),
+            job_titles: Default::default(),
             mounted_manifests: [(
                 "ui-resources.json".into(),
                 MountedManifest::read(Sha256::digest(&manifest_raw).into(), &manifest)?,
@@ -1245,16 +1268,25 @@ impl Assets {
         })
     }
 
-    /// 移动端只沿用界面字号，字面由平台的默认字体和系统中文回退决定。
-    #[cfg(any(target_os = "android", target_os = "ios"))]
+    /// 移动端优先使用系统字面。iOS 上系统查询可能只返回西文字面，按字形回退到随包字体。
+    #[cfg(mobile_platform)]
     pub fn font(&self) -> Result<crate::font::FontSource> {
         let size = self.font_profile["faces"][0]["pixel_size"].as_f64().context("UI font pixel size missing")?;
-        crate::font::FontSource::mobile(size as f32)
+        let source = crate::font::FontSource::mobile(size as f32)?;
+        #[cfg(any(target_os = "ios", target_env = "ohos"))]
+        let source = source.with_bundled_fallback(self.bundled_font()?, size as f32);
+        Ok(source)
     }
 
-    /// 桌面读取已明确登记和打包的字体。
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    /// 桌面按随包配置保留点阵模式和字符优先范围。
+    #[cfg(not(mobile_platform))]
     pub fn font(&self) -> Result<crate::font::FontSource> {
+        self.bundled_font()
+    }
+
+    /// 统一校验随包字体正文并读取清单指定的字面序号。
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn bundled_font(&self) -> Result<crate::font::FontSource> {
         let faces = self.font_profile["faces"]
             .as_array()
             .context("UI font faces missing")?;

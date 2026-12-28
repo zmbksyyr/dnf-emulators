@@ -1,13 +1,19 @@
 //! 被动对象的共享定义和独立实例。发射器、角色与每个对象各自拥有时间轴。
 mod additional;
+mod fighter;
+pub(crate) use fighter::HitGroup;
+mod nen_flower;
 mod magic_mirror;
 mod mage;
+pub(crate) use mage::CNChaser;
 mod source_creation;
 mod doll;
 mod skeleton_head;
 mod ghoul_skull;
 mod decoy;
 mod broom_spin;
+mod grappler;
+pub(crate) use grappler::ThrowClips;
 mod darksteel;
 mod lotus;
 mod cage;
@@ -20,9 +26,11 @@ pub(crate) mod wave_eye;
 pub(crate) mod reflect_guard;
 pub(crate) use swordman_wave::OwnedSpawn;
 mod dual_sword;
+pub(crate) mod heavy;
 pub mod breakable;
 mod contact;
 mod contact_creation;
+pub(crate) use contact_creation::BodyContact;
 mod damage;
 mod factory;
 mod aim;
@@ -30,11 +38,16 @@ pub use aim::AimTarget;
 pub(crate) use aim::{aim, Cone as AimCone, aim_horizontal};
 pub(crate) mod native_rtti;
 mod sunken;
+mod blizzard;
+mod drop_bomb;
+mod bone;
 /// 4FA8F0 的无 PTL 分支和子对象共用同一个房间创建队列。
 pub(crate) use sunken::Creation as NativeChildCreation;
 mod native_summon;
 mod overgrowth;
 mod temporary;
+mod silver;
+mod direct;
 pub(crate) use temporary::CNTemporaryHitData;
 pub(crate) use native_summon::packet as native_summon_packet;
 mod trident;
@@ -42,12 +55,17 @@ pub(crate) mod launch_jol;
 mod vapor;
 mod fireball;
 mod nugol_ball;
+mod grenade;
 pub(crate) mod reflection;
 mod meteor;
 mod status_aura;
 mod native_motion;
 pub(crate) use vapor::{NativeTarget, NativeTargetAction, NativeTargetCommand, NativeHit};
 mod explosive_oil;
+mod higher_spirit;
+mod sword_rain;
+mod spike_king;
+mod ice_missile;
 mod eruption;
 mod hellbenter;
 mod will_driver;
@@ -96,6 +114,11 @@ pub use factory::VineBinding;
 pub mod visibility;
 mod warning;
 mod map_native;
+mod backbone;
+pub use backbone::MapGravity;
+mod map_child;
+mod dropping_rock;
+mod mantis;
 mod nen_guard;
 pub use map_native::native_map_object;
 pub(crate) use warning::MonsterWarning;
@@ -201,8 +224,8 @@ pub struct MapLayers {
     pub primary: Option<usize>,
     pub paths: Vec<String>,
     pub attack_trigger: bool,
-    /// 无触发器的召唤行为仍需要 MAP 身份，供外部的 SEND DO BEHAVIOR 选择。
-    pub external_summon: bool,
+    /// 仅有外部行为的 ACT 仍是 WHICH PASSIVE 的候选，保留 MAP 行号供跨对象指令选择。
+    pub external_behavior: bool,
     /// 基础 ACT 能转至带有召唤声明的附加动作，需要保留实例及触发器。
     pub custom_summon: bool,
     /// 无碰撞框、由角色选择触发创建的 ACT。
@@ -253,9 +276,8 @@ impl ObjectAction {
         let mut check = ResourceCheck::default();
         let action = Self::basic(archive, owner, document, &mut check)?;
         let attack_trigger = action.attack_trigger(document);
-        let external_summon = action.program.as_ref().is_some_and(|p| {
-            p.external_only() && p.declarations().any(|c| matches!(c, Command::Summon(_)))
-        });
+        let external_behavior = action.program.as_ref()
+            .is_some_and(|p| p.external_only() && p.has_behavior(0));
         let mut custom_summon = false;
         if action.program.as_ref().is_some_and(|p| p.declarations().any(|cmd|
             matches!(cmd, Command::SetAction(ActionTarget::Custom(_)) | Command::AtEnd(ActionTarget::Custom(_)))
@@ -290,7 +312,7 @@ impl ObjectAction {
             primary: layers.iter().position(|a| a.1),
             paths: layers.into_iter().map(|a| a.2).collect(),
             attack_trigger,
-            external_summon,
+            external_behavior,
             custom_summon,
             character_creation: action.program.as_ref().is_some_and(Program::character_creation),
             observes_removal: action.program.as_ref().is_some_and(Program::observes_removal),
@@ -387,6 +409,8 @@ impl ObjectAction {
 }
 pub struct ObjectDefinition {
     map_native: Option<Box<map_native::Definition>>,
+    /// 493C05 的 +944 只设在特殊行重新构造的 CNMapObject 上。
+    map_fallback: bool,
     class: factory::Class,
     breakable: Option<breakable::Definition>,
     /// 登记此声明的来源 OBJ 编号。独立末动作保留来源，不另造 LST 编号。
@@ -396,6 +420,7 @@ pub struct ObjectDefinition {
     /// ADE024 仅结束缺失的附层。保留路径供校验，不能借用其他目录中的 ANI。
     pub missing_effects: Vec<String>,
     pub resource_issues: Vec<String>,
+    destroy_particle: Option<String>,
     strict: bool,
     basic: ObjectAction,
     actions: Vec<Option<ObjectAction>>,
@@ -407,7 +432,7 @@ pub struct ObjectDefinition {
 }
 impl ObjectDefinition {
     /// 537A00 从 OBJ 的额外 ATK 表按原槽取值。怪物投掷物与已生成对象共用相对路径与空槽处理。
-    fn additional_attack(&self, a: &Archive, i: usize) -> Result<Option<AttackInfo>> {
+    pub(crate) fn additional_attack(&self, a: &Archive, i: usize) -> Result<Option<AttackInfo>> {
         let name = self.document.attacks.get(i).context("invalid OBJ attack index")?;
         if name.is_empty() {
             return Ok(None);
@@ -435,11 +460,13 @@ impl ObjectDefinition {
             missing_effects: Vec::new(),
             basic: ObjectAction::load(archive, owner, last, true, check)?,
             resource_issues: Vec::new(),
+            destroy_particle: None,
             strict: check.strict,
             actions: Vec::new(),
             last_action: None,
             class: factory::Class::Generic,
             map_native: None,
+            map_fallback: false,
             breakable: None,
             pooled_auto_remove: Some(auto_remove),
             thunder_variants: None,
@@ -466,6 +493,33 @@ impl ObjectDefinition {
     /// 读取已编译的动作，供创建回放逐项匹配，不能把行为的声明直接当成执行。
     pub(crate) fn commands(&self) -> impl Iterator<Item = &Command> {
         self.basic.program.iter().flat_map(|p| p.declarations())
+    }
+
+    /// 地图行的普通 2E 复核原 OBJ、位置和一次性自毁行为。17 先到时仍可从 MAP 验证。
+    pub fn declares_map_apc(
+        pvf: &Archive, map: &dnf_pvf::town::Map, gates: usize, p: &dnf_protocol::peer::SummonActorPacket,
+    ) -> Result<bool> {
+        use dnf_protocol::peer::{APC_NETWORK, MAP_OBJECT_NETWORK, SummonActor};
+        if p.source[0] != MAP_OBJECT_NETWORK || p.identity[0] != APC_NETWORK || p.identity[1] == u16::MAX
+            || p.actor != SummonActor::Apc || p.stat != 0 || !p.right
+        {
+            return Ok(false);
+        }
+        // 493C1B 先登记普通物件和当前通道，特殊行接在二者之后。通道本身不能充当召唤来源。
+        let row = usize::from(p.source[1]);
+        let (index, at, special) = if let Some(&[index, x, y, z]) = map.passive_objects.get(row) {
+            (index, [x, y, z], false)
+        } else if let Some(object) = row.checked_sub(map.passive_objects.len() + gates)
+            .and_then(|i| map.dungeon.special_passive_objects.get(i))
+        {
+            (object.index, object.position, true)
+        } else {
+            return Ok(false);
+        };
+        let def = Self::load_map(pvf, index.try_into()?, special)?;
+        let team = def.document.team.filter(|&v| v != -1);
+        Ok(def.commands().any(|c| matches!(c, Command::Destroy))
+            && def.commands().any(|c| matches!(c, Command::Summon(s) if s.declares_map_apc(at, team, p))))
     }
 
     /// 独立末动作的召唤声明取基础 ACT。
@@ -548,6 +602,18 @@ impl ObjectDefinition {
         } else {
             None
         };
+        // 4ACF86 装入 +7A0。4ADBC9 在销毁时跳过空指针，不能等到场景推进才抛出缺档错误。
+        let destroy_particle = if let Some(name) = document.destroy_particle.as_deref().filter(|s| !s.is_empty()) {
+            let path = relative(&owner, name)?;
+            if strict {
+                archive.find(&path)?;
+                Some(path)
+            } else {
+                (!check.missing(archive, &path)).then_some(path)
+            }
+        } else {
+            None
+        };
         let mut class = factory::Class::load(archive, index, &owner, &document)?;
         class.attach(archive, &owner, &document, &mut basic, &mut check)?;
         let thunder_variants = if matches!(index, 24012 | 24013) {
@@ -563,11 +629,13 @@ impl ObjectDefinition {
         };
         Ok(Self {
             class,
+            map_fallback: false,
             map_native: map_native::Definition::load(archive, index, &owner, &document)?,
             breakable: breakable::Definition::load(archive, index, &owner, &document)?,
             thunder_variants,
             missing_effects,
             resource_issues: check.issues,
+            destroy_particle,
             strict,
             index,
             document,
@@ -683,6 +751,8 @@ fn graphic_registration()->u64 {
 }
 /// 4BA680 创建的独立 ANI，原对象销毁后仍由场景推进。
 pub struct WorldAnimation {
+    /// 698AD0 的延时声音绑定独立图形，主体提前退出时仍能按图形时钟播放。
+    delayed_sound:Option<(i32,&'static str)>,
     /// 6C1DE0 前层绘制成功后才允许属性生效；通常的独立图形没有提交回调。
     pub draw_gate:Option<crate::action::DrawGate>,
     pub registration:u64,
@@ -693,10 +763,14 @@ pub struct WorldAnimation {
     pub attached:Vec<AttachedAnimation>,
     /// 521B70 绑定创建者后仍按动画自己的纵深排序，方向在绑定前复制一次。
     pub follow_offset: Option<[i32; 3]>,
+    /// 521B70 的参照可以是实际受击者。空值时仍跟随所属角色。
+    pub follow_target: Option<Identity>,
     /// 64BDA2 轨迹段的实例透明度，共享原帧不能被一个投射物改写。
     pub alpha: Option<u8>,
     /// 51F090 独立注册的动画按自身脚底 Y 排序，其余仍跟随创建者绘制。
     pub independent: bool,
+    /// 750F4A 通过图形实例的属性将层覆盖为 [bottom]，不改变 ANI 资源和命中框。
+    pub ground: bool,
     pub scale: f32,
     pub path: &'static str,
     pub position: [i32; 3],
@@ -704,10 +778,26 @@ pub struct WorldAnimation {
     pub animation: CNRDAnimation,
 }
 impl WorldAnimation {
+    /// 899760、54EDB0 的地图排序和位置投影读取同一实例层。
+    pub fn map_layer(&self) -> dnf_pvf::town::Layer {
+        use dnf_pvf::town::Layer;
+        if self.ground { Layer::Bottom } else { Layer::Normal }
+    }
+
+    /// 521B70 绑定后的图形持有三轴差值。参照消失时停止跟随并保留最后位置。
+    fn advance_follow(&mut self,base:Option<[i32;3]>) {
+        if let Some(offset)=self.follow_offset {
+            if let Some(base)=base {
+                self.position=std::array::from_fn(|i|base[i].wrapping_add(offset[i]));
+            } else {
+                self.follow_offset=None;
+            }
+        }
+    }
     /// 独立图形及其附层分别推进原时钟，附层不延长主体生命周期。
     pub fn advance(&mut self,now:i32)->Result<()> {
-        self.animation.advance(now)?;
-        for layer in &mut self.attached {layer.clock.advance(now)?;}
+        self.animation.advance_visual(now)?;
+        for layer in &mut self.attached {layer.clock.advance_visual(now)?;}
         self.attached.retain(|layer|!layer.clock.finished);
         Ok(())
     }
@@ -717,6 +807,14 @@ pub(crate) struct EffectClip {
     clip: Arc<AnimationClip>,
 }
 impl EffectClip {
+    /// ADDDB0(1) + AD8030(0) 的无图单帧。主体提供寿命，显示与层序完全来自 4A8C30 的附层。
+    fn empty_body(delay_ms:i32)->Self {
+        let frame=crate::animation::AnimationFrame {
+            image_rate_x:None, delay_ms, loop_target:None, loop_repetitions:0, flag:None, shadow:None,
+            sound:None, damage_type:None, attack_boxes:Vec::new(), damage_boxes:Vec::new(),
+        };
+        Self{path:"",clip:Arc::new(AnimationClip{frames:vec![frame],looping:false})}
+    }
     /// 51F090 的独立 ANI 复用场景粒子绘制器；朝向和图层属于实例，不回写共享模板。
     pub(crate) fn emit(&self, scene: &mut crate::particle_scene::ParticleScene, position: [i32; 3], right: bool, layer: Option<&str>, now: i32) -> Result<()> {
         let clock=self.start(now)?;
@@ -760,14 +858,17 @@ impl EffectClip {
     /// 按创建瞬间的方向、坐标放置动画，默认随所属对象的绘制批次提交。
     pub fn place(&self, now: i32, position: [i32; 3], right: bool) -> Result<WorldAnimation> {
         Ok(WorldAnimation {
+            delayed_sound:None,
             draw_gate:None,
             registration:graphic_registration(),
             reference:None,
             depth_offset:0,
             attached:Vec::new(),
             follow_offset: None,
+            follow_target: None,
             alpha: None,
             independent: false,
+            ground: false,
             scale: 1.,
             path: self.path,
             position,
@@ -785,6 +886,7 @@ pub(crate) struct CollisionAnimations {
 /// 69D040 的 CNDrawTail 保留路径采样点，绘制使用各段独立的原 ANI。
 pub(crate) struct DrawTail {
     layers: Arc<Vec<(EffectClip, i32)>>,
+    percent: Option<u16>,
     pub frames: Vec<WorldAnimation>,
     points: std::collections::VecDeque<[f32; 3]>,
 }
@@ -793,9 +895,14 @@ impl DrawTail {
     pub fn new(layers: Arc<Vec<(EffectClip, i32)>>, pos: [f32; 3]) -> Self {
         Self {
             layers,
+            percent: None,
             frames: vec![],
             points: std::collections::VecDeque::from([pos]),
         }
+    }
+    /// 69D27B、69D2E5 分别改变每个尾迹帧的显示比例和逐段整数距离。
+    pub(crate) fn resize(&mut self, percent: u16) {
+        self.percent = Some(percent);
     }
     /// 87E660、87EDC0 在折线上按照各层距离取点，最末层以外的历史不再保留。
     fn advance(&mut self, pos: [f32; 3], now: i32, right: bool) -> Result<()> {
@@ -805,7 +912,9 @@ impl DrawTail {
         let mut i = 0;
         let mut distance = 0.;
         for (k, (clip, spacing)) in self.layers.iter().enumerate() {
-            distance += *spacing as f32;
+            distance += self.percent.map_or(*spacing, |percent| {
+                (f64::from(*spacing) * f64::from(percent) * f64::from(0.01_f32)) as i32
+            }) as f32;
             while i + 1 < self.points.len() {
                 let a = self.points[i];
                 let b = self.points[i + 1];
@@ -818,7 +927,9 @@ impl DrawTail {
                         round_coordinate(a[axis] + (b[axis] - a[axis]) * distance / len)
                     });
                     if self.frames.len() == k {
-                        self.frames.push(clip.place(now, p, right)?);
+                        let mut layer = clip.place(now, p, right)?;
+                        layer.scale = self.percent.map_or(1., |p| f32::from(p) * 0.01);
+                        self.frames.push(layer);
                     }
                     let frame = &mut self.frames[k];
                     frame.position = p;
@@ -844,6 +955,14 @@ pub(crate) struct Projectile {
     particle: ParticleDocument,
 }
 impl Projectile {
+    /// 4496A0 后只写直线 X 轴的两个端点，其余轴和寿命保留初值。
+    pub(crate) fn linear(pvf: &Archive, index:u32, speed:i32) -> Result<Self> {
+        let mut particle=ParticleDocument::default();
+        particle.axes[0].kind="[straight line]".into();
+        particle.axes[0].first=[speed;2];
+        Ok(Self {definition:Arc::new(ObjectDefinition::load(pvf,index)?),particle})
+    }
+
     /// 4FA8F0 克隆原 PTL 的全部字段，调用者只改本次独立副本，不污染其他施法实例。
     pub(crate) fn parameters(&self) -> &ParticleDocument { &self.particle }
 
@@ -865,7 +984,17 @@ impl Projectile {
     /// 84FF13 从已失效目标的记录取角度、距离，使用同一 PTL 时间换算速度。
     pub(crate) fn aimed_polar(&self, angle: i16, distance: i32) -> Result<(Self,i16)> {
         let time = self.aim_time()?;
+        // 84877E 先按原 PTL 飞行时间求速度，随后限速并根据实际距离重写 Z 轴起速。
+        if self.definition.index==30370 {
+            return Ok((self.hodor_bomb((distance*1000/time).min(180),if distance>200 {400}else{200}),angle));
+        }
         Ok((self.with_speed(distance * 1000 / time), angle))
+    }
+    /// 8487A6、8487ED。Z 初速只写首端点，末端点沿用原 PTL。
+    pub(crate) fn hodor_bomb(&self,speed:i32,lift:i32)->Self {
+        let mut shot=self.with_speed(speed);
+        shot.particle.axes[2].first[0]=lift;
+        shot
     }
     /// 84FE89 使用 PTL 自己的重力及 Z 初速。
     pub(crate) fn aim_time(&self) -> Result<i32> {
@@ -985,8 +1114,10 @@ pub(crate) enum StationaryCreation {
     ShockWaveArea(dnf_protocol::peer::StationaryObjectPacket<13>, Identity),
     WaveSpinArea(dnf_protocol::peer::StationaryObjectPacket<14>),
     WillDriver(dnf_protocol::peer::StationaryObjectPacket<6>),
+    EarthBreak(dnf_protocol::peer::StationaryObjectPacket<9>),
     KallaFire(dnf_protocol::peer::StationaryObjectPacket<7>),
     Additional(dnf_protocol::peer::StationaryObjectPacket<0>,Vec<u8>),
+    SunBurst(dnf_protocol::peer::StationaryObjectPacket<2>,Identity),
     Empty(dnf_protocol::peer::StationaryObjectPacket<0>,[u16;2]),
     Target(dnf_protocol::peer::StationaryObjectPacket<4>),
     Explosion(dnf_protocol::peer::StationaryObjectPacket<4>),
@@ -1005,9 +1136,6 @@ pub(crate) enum StationaryCreation {
     Blache(dnf_protocol::peer::StationaryObjectPacket<18>),
 }
 
-/// 4AC22D..4AC26E 初始化通用被动对象的 +36C 返回值。状态一另有受击参数。
-const FIRST_CUSTOM_STATE: u8 = 2;
-
 pub struct PassiveObject {
     hold_targets:Arc<[HoldTarget]>,
     doll:Option<doll::State>,
@@ -1022,6 +1150,7 @@ pub struct PassiveObject {
     steam: Option<vapor::SteamState>,
     native_target_commands: Vec<NativeTargetCommand>,
     native_hits: Vec<NativeHit>,
+    single_contact: Option<Box<direct::Contact>>,
     /// 构造中的公共首帧装配和世界 +194 派生更新分开，装配不提前消费原生一次性标志。
     class_updates: bool,
     native_monster: Option<native_rtti::Creator>,
@@ -1033,7 +1162,9 @@ pub struct PassiveObject {
     pub(crate) independent: bool,
     column: Option<hellbenter::Column>,
     pub(crate) pending_flash:Option<crate::character::action_effects::FlashScreen>,
-    motion_sound_group: Option<i32>,
+    motion_sound_group: Option<(i32, Option<i32>)>,
+    /// 4084F0 写入 +D0，只移动对象声源。4A89D8 每帧按当前方向更新 +16C。
+    sound_offset_x: i32,
     pub(crate) motion_emitters:Vec<crate::particle_scene::MotionEmitter>,
     vane: Option<vane::Wind>,
     khazan:Option<Box<khazan::Field>>,
@@ -1047,10 +1178,11 @@ pub struct PassiveObject {
     falling: Option<warning::Falling>,
     snow_emitted: bool,
     class_emitted: bool,
+    drop_bomb_child_received: bool,
     field_fired:bool,
     head_impacts: u8,
     // 外层表示已经检查地图，内层为空表示搜索失败。
-    head_origin: Option<Option<[i32;2]>>,
+    rebound_origin: Option<Option<[i32;2]>>,
     ice_pillar: Option<Box<swordman_wave::Pillar>>,
     wave_area: Option<Box<wave_area::Instance>>,
     eye: Option<Box<wave_eye::Object>>,
@@ -1075,6 +1207,8 @@ pub struct PassiveObject {
     visual_index: usize,
     next_visual: Option<i32>,
     hit_reset: Option<(i32,i32,u8)>,
+    sword_rain: Option<Box<sword_rain::Timers>>,
+    king_beams: Option<Box<[spike_king::Beam]>>,
     vehicle_emitter:Option<Box<crate::particle::Emitter>>,
     origin_height: i32,
     pub(crate) source_level: i32,
@@ -1083,6 +1217,8 @@ pub struct PassiveObject {
     scene: Arc<[Candidate]>,
     owner: Option<Identity>,
     remote: bool,
+    /// 4FA528 取真正发起创建的席位，可能与原始攻击者不同。更新场景快照时保留。
+    separate_control: Option<bool>,
     append_hits: Vec<(Identity, crate::collision::CollisionBox)>,
     pending_behaviors: Vec<([u16; 2], usize)>,
     master: Option<Key>,
@@ -1109,15 +1245,28 @@ pub struct PassiveObject {
     creation_controller: Option<Identity>,
     /// 5F4A20/5F4A60 仅在一次human armor接触六回调期间暂存+320反应。
     mage_reaction: Option<i32>,
+    fixed_damage_scale: f32,
     mage_flame:Option<mage::Flame>,
+    mage_device:Option<Box<mage::Device>>,
+    mage_storm:Option<Box<mage::StormObject>>,
+    mage_potion:Option<Box<mage::Potion>>,
+    mage_shower:Option<Box<mage::Shower>>,
     mage_halloween:Option<mage::Halloween>,
     mage_enhanced:Option<mage::Enhanced>,
+    pub(crate) mage_chaser:Option<Box<mage::CNChaser>>,
+    mage_chaser_explosion: Option<f32>,
+    mage_projectile:Option<Box<mage::ProjectileState>>,
+    black_hole:Option<Box<mage::BlackHole>>,
     decoy:Option<decoy::Decoy>,
     source_children:Vec<source_creation::Creation>,
     pub(crate) creation: Option<dnf_protocol::peer::PassiveObjectPacket>,
     pub(crate) particle_creation: Option<Box<dnf_protocol::peer::PassiveObjectPacket<dnf_protocol::peer::ParticleMovement>>>,
+    /// 93B820 一次发射的首个本地物件号。两次受击即使同毫秒也不得合包。
+    pub(crate) particle_batch: Option<u32>,
     pub(crate) stationary_creation: Option<Box<StationaryCreation>>,
     pub(crate) dual_hits: Option<Box<dual_sword::DualHits>>,
+    /// CNGunnerSubWeaponBullet 的火焰阶段与空中射击的延迟接触只属于本实例。
+    sub_weapon: Option<Box<heavy::Bullet>>,
     /// 仅控制端在发布创建后持有待发送状态。带身份且无发送队列的是远端实例。
     pub(crate) action_requests: Option<Vec<u8>>,
     pub body_boxes: Vec<[i32; 6]>,
@@ -1128,6 +1277,8 @@ pub struct PassiveObject {
     pub(crate) gunner_bullet: bool,
     pub(crate) gunner_rotation:Option<f32>,
     pub(crate) gunner_headshot:Option<Arc<[EffectClip;2]>>,
+    gunner_silver:Option<Box<silver::Silver>>,
+    gunner_arrow:Option<Box<silver::Arrow>>,
     /// 创建时由发射者的 +330 资源选择逻辑提供，飞行期间不再读取发射者当前动作。
     pub hit_effect: Option<&'static str>,
     pub piercing_power: Option<i32>,
@@ -1142,19 +1293,23 @@ pub struct PassiveObject {
     pub definition: Arc<ObjectDefinition>,
     pub dead: bool,
     pub width: Option<[i32; 2]>,
+    /// 43E430 读取的 +1F0 是实例字段，换动作时可改变通行高度，无需改写共享 OBJ。
+    pub(crate) floating_height: i32,
     pub pass_type: Option<String>,
     pub(crate) passage: crate::world::ObjectPassList,
     pub team: Option<i32>,
     pub homing: bool,
     tracking: Option<Box<homing::Tracking>>,
     /// 保留 PTL 偏移之外的物理轴。+94 读合成坐标，522130 写下一帧的速度。
-    guide_y: Option<Box<crate::physics::MotionAxis>>,
+    particle_axis: Option<Box<crate::physics::MotionAxis>>,
     indexes_created: bool,
     frame_sound_played: bool,
     pub attached: Vec<AttachedAnimation>,
     /// AE4932…AE497B 已挂载到的主体帧。附层播放完毕或主体回绕都不重置。
     attachment_frame: Option<i32>,
     destroying: bool,
+    /// 终止运动但保留原实例供 17h 及其 15h 后继核对。
+    awaiting_removal: bool,
     vars: BTreeMap<String, i32>,
     random: SeededRandom,
     pub attack: Option<AttackInfo>,
@@ -1221,8 +1376,14 @@ impl PassiveObject {
             self.held.push(key);
         }
     }
+    /// 5FB410 逐个写入七个 ETC 动作。普通动作着色仍仅影响主体。
+    pub fn layer_color(&self,main:bool)->Option<[u8;4]>{
+        if let Some(alpha)=self.wall_alpha() {return Some([255,255,255,alpha]);}
+        if main {self.action_color()}else{None}
+    }
     /// AE331C..AE33A5 将动作颜色传给主体 ANI，透明度在 700 毫秒内由 100 变为 220。
     pub fn action_color(&self) -> Option<[u8; 4]> {
+        if let Some(color)=self.grenade_color(){return Some(color);}
         let (start, [r, g, b]) = self.action_color?;
         let elapsed = self.last.wrapping_sub(start);
         let alpha = crate::numeric::truncate_i32(crate::random::interpolate_range(
@@ -1304,6 +1465,7 @@ impl PassiveObject {
     pub(crate) fn followup(&self, check_time: bool) -> Option<(Arc<ObjectDefinition>,i32)> {
         if self.class_emitted { return None; }
         match &self.definition.class {
+            factory::Class::CNFireBallCommon(_,child) if !check_time || self.contact_created=>Some((child.clone(),self.level)),
             factory::Class::Mine(active,child,level) if self.inherited_attack.is_some()
                 && (!check_time || !self.attack_enabled && if active.is_some() {
                     self.animation.as_ref()?.finished
@@ -1315,7 +1477,7 @@ impl PassiveObject {
             factory::Class::CNBronzeGolemBullets(_,child) if !self.dead &&
                 self.bronze.as_ref().is_some_and(|b|!check_time || self.last.wrapping_sub(b.start)>=b.life)
                 =>Some((child.clone(),0)),
-            factory::Class::AimingBomb(_,child) if !check_time ||
+            factory::Class::CNKagelBomb(_,child) if !check_time ||
                 self.motion_path.is_some() && self.animation.as_ref()?.finished => Some((child.clone(),0)),
             _ => None
         }
@@ -1327,7 +1489,7 @@ impl PassiveObject {
         if matches!(self.definition.class, factory::Class::EyeFloor(..)) {
             self.class_sound("STONE_LASER_FIRE");
         }
-        if matches!(self.definition.class, factory::Class::AimingBomb(..) | factory::Class::CNBronzeGolemBullets(..) | factory::Class::Mine(..)) { self.destroy()?; }
+        if matches!(self.definition.class, factory::Class::CNKagelBomb(..) | factory::Class::CNBronzeGolemBullets(..) | factory::Class::Mine(..)) { self.destroy()?; }
         Ok(())
     }
     /// 身体碰撞对象使用被抛者的当前受击框，其余对象使用自身 ANI。
@@ -1336,9 +1498,13 @@ impl PassiveObject {
     }
     /// 同一帧可能检查多个目标，直接借用已安装的碰撞框。
     pub(crate) fn attack_box_slice(&self) -> &[[i32; 6]] {
+        if self.exclusive_contact() {
+            return &[];
+        }
         if self.body_target.is_some() {
             return &self.body_boxes;
         }
+        if let Some(c)=self.mage_device.as_ref().and_then(|d|d.collider.as_ref()) {return &c.boxes;}
         self.animation
             .as_ref()
             .and_then(|a| a.current_frame())
@@ -1433,16 +1599,26 @@ impl PassiveObject {
     /// 将循环声绑定到当前动作，换动作和提前销毁都由原物件释放。
     fn play_motion_sound(&mut self, group: i32, tag: &str) {
         self.stop_motion_sound();
-        self.motion_sound_group = Some(group);
+        self.motion_sound_group = Some((group,None));
         self.outputs.push((self.id, self.position(), self.motion.right,
             Command::MotionSound(group, Some(tag.into()))));
     }
 
+    /// 690502、69051A 同一动作在两个独立声组上播放，第二次 +118 不能停掉第一组。
+    fn play_motion_sound_pair(&mut self, first:(i32,&str), second:(i32,&str)) {
+        self.play_motion_sound(first.0,first.1);
+        self.motion_sound_group=Some((first.0,Some(second.0)));
+        self.outputs.push((self.id,self.position(),self.motion.right,
+            Command::MotionSound(second.0,Some(second.1.into()))));
+    }
+
     /// 643250..643257 退出循环即停止。取走组号后不再重复停止。
     fn stop_motion_sound(&mut self) {
-        if let Some(group) = self.motion_sound_group.take() {
-            self.outputs.push((self.id, self.position(), self.motion.right,
-                Command::MotionSound(group, None)));
+        if let Some((first,second)) = self.motion_sound_group.take() {
+            for group in std::iter::once(first).chain(second) {
+                self.outputs.push((self.id, self.position(), self.motion.right,
+                    Command::MotionSound(group, None)));
+            }
         }
     }
 
@@ -1468,6 +1644,13 @@ impl PassiveObject {
         self.attachment_frame = None;
         Ok(())
     }
+    /// 4AA510 乘当前 +5D8 和每个额外 ATK 的固定值。额外行按需加载，不能改写共享定义。
+    pub(crate) fn scale_fixed_damage(&mut self, scale: f32) {
+        self.fixed_damage_scale *= scale;
+        if let Some(attack) = &mut self.attack {
+            attack.damage *= scale;
+        }
+    }
     /// 每次安装 ATK 都更新对象本身并清空历史，其他共享定义的实例不受影响。
     pub fn select_attack(&mut self, a: &Archive, index: Option<usize>) -> Result<()> {
         let def = &self.definition;
@@ -1476,12 +1659,19 @@ impl PassiveObject {
         } else {
             def.attack.clone()
         };
+        if let Some(attack) = &mut self.attack { attack.damage *= self.fixed_damage_scale; }
         self.history.reset_for_attack();
         Ok(())
     }
+    /// 4A89D8…4A8A35 将当前坐标与声源横向偏移合成，4A5FA5 把该位置交给 BEA100。
+    fn sound_position(&self) -> [i32; 3] {
+        let [x,y,z] = self.position();
+        [if self.motion.right {x.wrapping_add(self.sound_offset_x)} else {x.wrapping_sub(self.sound_offset_x)},y,z]
+    }
+
     /// 4A8B07、4A8B24 由同一对象分别消费主动画和当前附层，AD8290 的播放位随动画实例独立。
     fn animation_sounds(&mut self) {
-        let position = self.position();
+        let position = self.sound_position();
         for animation in self.animation.iter_mut()
             .chain(self.attached.iter_mut().map(|layer| &mut layer.clock))
         {
@@ -1576,13 +1766,12 @@ impl PassiveObject {
     }
     /// 4AA6D0 或专用命中回调将声明中的粒子交给场景。
     fn emit_destroy_particle(&mut self) -> Result<()> {
-        let d = &self.definition.document;
-        if let Some(name) = d.destroy_particle.as_deref().filter(|s| !s.is_empty()) {
+        if let Some(path) = &self.definition.destroy_particle {
             self.outputs.push((
                 self.id,
                 self.position(),
                 self.motion.right,
-                Command::Particle(relative(&self.definition.owner, name)?, [0; 3]),
+                Command::Particle(path.clone(), self.destroy_particle_offset()),
             ));
         }
         Ok(())
@@ -1593,13 +1782,46 @@ impl PassiveObject {
         self.stop_object_loop();
         self.stop_motion_sound();
     }
+    /// 6D1340 的 +268 在公共贯穿处理前清除命中的 21h 物件。
+    pub(crate) fn erases_objects(&self) -> bool {
+        matches!(self.definition.class, factory::Class::CNToyEraser(_))
+    }
+    /// 5EFBE0 仅清除活动位，场景移除和本帧提前发布时都不能合成 17h。
+    pub(crate) fn disarmed(&self) -> bool {
+        self.dead && !self.destroying && self.disarms_on_hit()
+    }
+    /// 6D1420 由注销触发，受击停用和主动销毁都保留同一次烟尘、音效和范围检查。
+    fn remove_eraser(&mut self, now: i32) -> Result<()> {
+        if let factory::Class::CNToyEraser(clips) = &self.definition.class {
+            self.contact_effects.push(clips[0].independent(now, self.position(), self.motion.right)?);
+            self.class_sound("NORMALTOY_ERASER");
+            self.class_emitted = true;
+        }
+        Ok(())
+    }
     /// 同一对象被多个条件终止时销毁副作用只执行一次。
     pub fn destroy(&mut self) -> Result<()> {
+        self.destroy_with_request(true)
+    }
+    /// 已经接收过 4A5DD0(1) 的 17h 时，保留注销动作和后继，但不再回送。
+    fn destroy_with_request(&mut self, request: bool) -> Result<()> {
         if self.dead {
             return Ok(());
         }
+        if self.wall_hp().is_some() {self.class_sound("CHILLINGF_ICEWALL_OUT");}
+        // 61DF50…61DF78 在回退物件的 +170 检查 +945，未释放时先经 +3C0 提交绑定。
+        if self.definition.map_fallback && !self.stage.released && self.release_map(self.last)? {
+            return Ok(());
+        }
         if self.definition.index==267 {self.class_sound("JAIL_BREAK");}
+        // 656C40 在自身离场回调且只在自身离场时播放落沙音。
+        if matches!(self.definition.class, factory::Class::CNThrowSand) {
+            self.class_sound("SAND_DROP");
+        }
+        // 62FF60 的 +168 在注销自身时使用 DB9028 的声音标签。
+        if self.definition.index == 270 { self.class_sound("CHANDELIER_BROKEN"); }
         self.remove_grass();
+        self.remove_drop_bomb();
         self.stop_object_loop();
         if !self.destroying {
             if self.stage.warning_until.take().is_some() {
@@ -1612,6 +1834,7 @@ impl PassiveObject {
             return Ok(());
         }
         if let Some(id) = self.peer_id
+            && request
             && self.action_requests.is_none()
             && !self.remote
         {
@@ -1619,6 +1842,9 @@ impl PassiveObject {
         }
         self.dead = true;
         self.stop_motion_sound();
+        self.finish_arrow(self.last)?;
+        self.frost_disappear()?;
+        self.remove_eraser(self.last)?;
         if matches!(self.definition.class, factory::Class::DangerousGas { .. })
             || (self.class_emitted && matches!(self.definition.class, factory::Class::RedRock))
         {
@@ -1630,11 +1856,13 @@ impl PassiveObject {
             ));
         }
         self.sound("[on destroyobject]", None);
-        if !matches!(self.definition.class, factory::Class::RedRock) {
+        if !self.finish_rock() && !self.finish_blizzard() && !matches!(self.definition.class, factory::Class::RedRock) {
             self.emit_destroy_particle()?;
         }
         let d = &self.definition.document;
-        if d.destroy.action == "[object create after destroy]" {
+        // CNFallingBone 的直系创建者先于预警退场，公用移除队列保留消失位置和归属。
+        if d.destroy.action == "[object create after destroy]"
+            && !matches!(self.definition.class, factory::Class::CNFallingBone(_)) {
             self.create_indexes(false);
         }
         Ok(())
@@ -1656,7 +1884,7 @@ impl PassiveObject {
     /// 原 4AA713..4AA75E、4F97C0：控制端减目标贯穿抗性，百分值乘 100 严格大于万分抽样才继续穿行。
     pub(crate) fn stops_on_hit(&self, resistance: i32, mut draw: impl FnMut() -> u32) -> bool {
         !self.dead
-            && !matches!(self.definition.class, factory::Class::Mine(..))
+            && !matches!(self.definition.class, factory::Class::Mine(..) | factory::Class::CNDroppingRockTrigger(_))
             && self.piercing_power.is_some_and(|power| {
                 let effective = power as f32 - resistance as f32;
                 power == 0 || f64::from(effective) * 100. <= f64::from(draw() % 10000)
@@ -1671,6 +1899,20 @@ impl PassiveObject {
     }
     /// 完成当前对象时刻的成功事件，再落实控制端已经抽样的销毁决定。
     pub(crate) fn complete_hit(&mut self, stuck: bool, stop: bool) -> Result<()> {
+        if self.finish_chaser_contact(stuck)? {return Ok(());}
+        // 6948F0 在 4AA6D0 分辨 STUCK 之前消费可空的冰块破碎粒子。
+        if self.definition.index==23066 {self.frost_spin_impact(false);}
+        // 697290 在基类 4AA6D0 的 STUCK 分支之前处理首次接触，待父对象发出派生 15h 后才注销。
+        let stop=if self.definition.index==23058 && self.furnace_contact()? {false}else{stop};
+        // 6D1340 的 +11C(0) 先于 4AA6D0，在等待创建席 17h 期间也要停声。
+        if self.erases_objects() {
+            self.stop_motion_sound();
+        }
+        // 633420 覆盖整个 +268，触发器不走普通穿刺与命中停顿。
+        if self.definition.index == 1032 && !self.definition.map_fallback {
+            self.stage.native.contacted = !self.remote;
+            return Ok(());
+        }
         self.pause_for_hit();
         // 6BA870 在基类 STUCK 判断前调用 6BA750。
         if stuck && self.ghoul_skull_contact(self.last)? {return Ok(());}
@@ -1751,7 +1993,7 @@ impl PassiveObject {
         let state = match target {
             ActionTarget::Stand => 0,
             // 4FD0C5 只写入 +484 的低字节。下标仍是 ACT 表下标，不是状态号。
-            ActionTarget::Custom(index) => (index as u8).wrapping_add(FIRST_CUSTOM_STATE),
+            ActionTarget::Custom(index) => (index as u8).wrapping_add(self.definition.first_custom_state()),
         };
         // 对自身发出请求后，原 ACT 的 +290 阻止结束时再次提交。
         self.next_action = None;
@@ -1777,6 +2019,8 @@ impl PassiveObject {
     }
     /// 4AAABA..4AAB61 仅在找到目标 ACT 后才经 +10C 重设动作、动画和触发器。
     pub fn receive_action_state(&mut self, state: u8, now: i32) -> Result<()> {
+        if self.black_hole.is_some() {return self.black_hole_state(state,now);}
+        if self.grenade_state(state,now)? {return Ok(());}
         if self.nugol_ball_state(state,now)? {return Ok(());}
         if self.overgrowth_action_state(state,now)? {return Ok(());}
         if self.will_driver.is_some() {
@@ -1785,7 +2029,9 @@ impl PassiveObject {
         let target = match state {
             0 => ActionTarget::Stand,
             1 => anyhow::bail!("damage state requires damage arguments"),
-            _ => ActionTarget::Custom(usize::from(state - FIRST_CUSTOM_STATE)),
+            _ => ActionTarget::Custom(usize::from(
+                state.checked_sub(self.definition.first_custom_state()).context("reserved object state")?,
+            )),
         };
         let previous = self.received_state.replace(state);
         if target == ActionTarget::Stand
@@ -1871,7 +2117,7 @@ impl PassiveObject {
             .definition
             .action(self.action)
             .context("missing installed ACT")?;
-        let bomb = matches!(self.definition.class, factory::Class::KagelBombSub(..));
+        let bomb = matches!(self.definition.class, factory::Class::CNKagelBombSub(..));
         if matches!(event, Event::Frame(_))
             && !a.attached.is_empty()
             && self.attachment_frame.is_none_or(|last| frame > last)
@@ -1885,9 +2131,15 @@ impl PassiveObject {
                     continue;
                 }
                 let mut layer = sub.start(now, self.animation.as_ref().map_or(0., |a| a.rotation))?;
+                // 655581 和 65A80A 写入刚挂好的实例。start_class 时首帧还没有安装附层。
+                match (&self.definition.class,slot) {
+                    (factory::Class::CNSuplexCyclonSub,0|1)=>layer.clock.set_flip_type(1),
+                    (factory::Class::CNWildCannonSpikeExp(_),3)=>layer.clock.set_flip_type(4),
+                    _=>(),
+                }
                 // 6CB8EB 空中不挂附件，前两层的 +104 第六参为 1，闪光为 0。
                 layer.ground = matches!(&self.definition.class,
-                    factory::Class::KagelBombSub(_, ground) if ground.contains(&slot));
+                    factory::Class::CNKagelBombSub(_, ground) if ground.contains(&slot));
                 self.attached.push(layer);
             }
             self.attachment_frame = Some(frame);
@@ -1940,7 +2192,15 @@ impl PassiveObject {
         }
         let declared_map_position=data.map_position;
         let declared_object_z=data.object_z;
+        // AEB98A…AEB9B3 明示方向优先。追踪物件以自身朝向落下子物件时，两席可能在不同帧转身。
+        let follow_direction = self.remote && self.homing && data.direction.is_none()
+            && (data.my_direction || target.key == me.key)
+            && data.particle.is_empty() && data.warning.is_none();
         data.place(me, target, creator);
+        if follow_direction {
+            // 944F66…944FA7 把 15h 的朝向交给 +C8，不能将本席预测的左右值当作脚本常量。
+            data.direction = None;
+        }
         // 944CEE使用控制端15中的位置。预测侧只对声明的USE MAP POS检查绝对值，
         // 不能把place已经换算过的相对POS误作静态地图坐标。
         if self.remote {data.map_position=declared_map_position;data.object_z=declared_object_z;}
@@ -2173,6 +2433,8 @@ impl PassiveObject {
                 Command::Width(value) => self.width = Some(value),
                 Command::PassType(value) => self.pass_type = Some(value),
                 Command::FollowingParticle(..)
+                | Command::ParticleAt(_)
+                | Command::IndexedParticle(..)
                 | Command::AttachedParticle(_)
                 | Command::GasParticle(_)
                 | Command::StopSound
@@ -2212,7 +2474,7 @@ impl PassiveObject {
         &mut self,
         now: i32,
         parent: [i32; 3],
-        _alive: bool,
+        alive: bool,
         map: Option<&crate::world::CNRDMap>,
         bodies: &[MovementBody],
         effects: &mut Vec<WorldAnimation>,
@@ -2226,8 +2488,12 @@ impl PassiveObject {
         let definition = self.definition.clone();
         let doc = &definition.document;
         // 900D81…900E0C 的四种销毁条件均不检查父对象存活。
-        if self.dead || self.hit_pause.is_some() {
+        if self.dead || self.awaiting_removal || self.hit_pause.is_some() {
             return Ok(());
+        }
+        // 67B723 远端先登记指定受体，仍需等实际运动片段到达才隐藏子弹。
+        if self.exclusive_contact() && self.sub_weapon.is_none() {
+            return self.advance_single_contact();
         }
         if self.is_skeleton_head() && self.position()[2]==0 {self.head_impacts=0;self.attack_enabled=false;}
         if matches!(definition.class,factory::Class::CNSacrificeOfDrakeSlower) {
@@ -2257,19 +2523,47 @@ impl PassiveObject {
         // 6CC4B5 停止原运动。保留原 PTL 供紧随 05 的 09 校验，不再位移。
         let stopped = matches!(definition.class, factory::Class::CNNugolBall(_))
             && self.received_state == Some(3);
+        let mut expired = false;
         if let Some(p) = &self.particle && !stopped {
             let previous = self.motion.position;
-            let step = if matches!(definition.class, factory::Class::AraclothoMissile(_)) {
+            let step = if matches!(definition.class, factory::Class::CNSpiralNen(_)) {
+                // 654BAE 由直接来源的存活位决定注销，运动局部坐标由 PTL 对同一年龄积分。
+                if !alive { return self.destroy(); }
+                let mut origin=parent.map(|v|v as f32);
+                origin[2]+=50.;
+                self.motion.step_from(p,now,origin)?
+            } else if matches!(definition.class, factory::Class::AraclothoMissile(_)) {
                 self.advance_guided_particle(now, delta)?
+            } else if matches!(definition.class, factory::Class::CNMantis(_)) {
+                self.step_mantis(now, delta)?
             } else if self.tracking.is_some() {
                 self.advance_homing_particle(now, age, delta)?
             } else {
                 self.motion.step(p, now)?
             };
+            // 6949D0 在读取本次物理位置后检查 Z。落地消失前必须保留真实高度，包括跨帧的负值。
+            if definition.index==23066 && self.position()[2]<=0 {self.frost_spin_impact(true);}
+            // 93D2B0、93D453 均清除运动存活位。专用投掷和 ACT 投掷在分派地图边界前保留首次终点。
+            if step != ParticleStep::Moving && self.hold_for_removal() {
+                return Ok(());
+            }
             if step == ParticleStep::Expired {
+                // 679204…679219 到达 PTL 寿命后不再取此前贯穿目标或地形的弩箭记录。
+                self.gunner_arrow = None;
                 // 69B0B0 由控制席先发爆炸 15，再发父弹 17。副本同帧先走完寿命时仍需核对来源。
                 if self.jol.is_some() && !self.native_controls() {return Ok(())}
-                return self.destroy();
+                if definition.program_at(self.action).is_none() {
+                    return self.destroy();
+                }
+                // 4A8B4D 先执行 AE7840，4AAEF5 再由控制席检查 PTL 存活位。
+                // 到期同帧的 ACT 仍可创建子物件，接收端保留来源等待原 17h。
+                expired = true;
+            }
+            // 远端已经过 675F10 时保留第一次终点，继续走原寿命检查，17 和自然到期只注销一次。
+            if self.gunner_arrow.as_ref().is_some_and(|arrow| arrow.terrain) {
+                self.motion.position = previous;
+                self.motion.velocity = [0.; 3];
+                return Ok(());
             }
             // 6CE3F0 的高度门必须在落地消失之前消费；长帧跨过 31 也保留一次火花创建。
             if definition.index==344 {
@@ -2316,7 +2610,14 @@ impl PassiveObject {
                 self.motion.position=previous;
                 return Ok(());
             }
-            if matches!(definition.class, factory::Class::CNNugolBall(_))
+            if blocked || step == ParticleStep::Landed {
+                self.jol_move_collision();
+            }
+            // 6D0823、6952B0 在本帧运动后以 Z 判断碎冰和落地爆炸。[pierce] 也可能直接越过地面。
+            if (step == ParticleStep::Landed || position[2] <= 0)
+                && matches!(definition.class, factory::Class::CNSpiritHigherWaterIce(_) | factory::Class::HalloweenBuster(_)) {
+                self.motion.position[2] = 0.;
+            } else if matches!(definition.class, factory::Class::CNNugolBall(_))
                 && (obstructed || position[2] <= 0 || step == ParticleStep::Landed)
             {
                 // 6CC2B0 先提交状态三，再由控制席校正受阻的运动块。单纯落地走 6CC644。
@@ -2324,24 +2625,26 @@ impl PassiveObject {
                 if obstructed && !self.remote && let Some(map) = map {
                     self.stop_bomb(map, bodies, now, None)?;
                 }
+            } else if blocked && matches!(definition.class,factory::Class::CNGrenade(_)) {
+                self.grenade_blocked(map,bodies,now)?;
             } else if blocked && self.spiner_collision(previous, map, bodies, now)? {
                 // 6307E0 已处理新运动块，不能继续按投射物销毁或回写旧速度。
                 self.move_collision(now)?;
             } else if blocked && self.is_skeleton_head() {
                 if !self.remote && let Some(map)=map {self.bounce_head(map,bodies,now)?;}
-            } else if blocked && matches!(definition.class,factory::Class::ProvocationDollCreater) {
+            } else if blocked && matches!(definition.class,factory::Class::ProvocationDollCreater(_)) {
                 if !self.remote && let Some(map)=map {self.stop_doll(map,bodies,now)?;}
-            } else if blocked && matches!(definition.class, factory::Class::AimingBomb(..)) {
+            } else if blocked && matches!(definition.class, factory::Class::CNKagelBomb(..)) {
                 // 6CB5A0 的 +288 取消各轴速度并保留重力，不走普通墙面销毁。
                 if !self.remote && let Some(map) = map {
                     self.stop_bomb(map, bodies, now, None)?;
                 }
             } else if blocked && special {
                 self.move_collision(now)?;
-                if self.dead {
+                if self.dead || self.hold_for_removal() {
                     return Ok(());
                 }
-                if let Some(clips) = &self.collision {
+                if !self.arrow_terrain() && let Some(clips) = &self.collision {
                     let clip = if position[2] <= 0 {
                         &clips.floor
                     } else {
@@ -2353,6 +2656,7 @@ impl PassiveObject {
             } else if blocked {
                 // 52329D 先以本帧实际碰撞位置通知 +288，销毁附层和直达命中都使用该坐标。
                 let stop = self.blocked(other, now)?;
+                if stop && !self.dead && !self.pending_contact { self.hold_for_removal(); }
                 // 5232B8 只对模式一回退坐标。普通投射物的接收端应在本帧碰撞点接收 17h。
                 if self.dead || self.pending_contact || stop {
                     return Ok(());
@@ -2367,23 +2671,6 @@ impl PassiveObject {
                 return self.destroy();
             }
         } else {
-            // 6331C0…6333DD。横扫从房间外 50 处进入，按当前朝向经过屏幕，越过对边 100 时注销。
-            if matches!(self.definition.class, factory::Class::SweepingLegOfLotus) {
-                if let Some(map) = map {
-                    let width = map.columns() as i32 * 16;
-                    if !self.class_emitted {
-                        self.class_emitted = true;
-                        self.motion.position[0] = if self.motion.right { -50. } else { width as f32 + 50. };
-                        self.motion.position[2] = 0.;
-                        self.motion.velocity[0] = if self.motion.right { 500. } else { -500. };
-                    }
-                    if self.animation.as_ref().is_some_and(|a| a.finished) {
-                        let x = self.position()[0];
-                        if x < -100 || x > width + 100 { return self.destroy(); }
-                        self.animation = self.definition.basic.clip.clone().map(|c| CNRDAnimation::new(c,now)).transpose()?;
-                    }
-                }
-            }
             let rolling = self.stone_acceleration();
             for i in 0..3 {
                 let gravity = doc.under_gravity && i == 2;
@@ -2391,7 +2678,7 @@ impl PassiveObject {
                     position: self.motion.position[i],
                     velocity: self.motion.velocity[i],
                     acceleration: if i == 0 {
-                        rolling
+                        self.mage_device.as_ref().map_or(rolling, |d|d.x_acceleration)
                     } else if i == 2 {
                         self.z_acceleration.unwrap_or(if gravity {
                             crate::physics::BASE_GRAVITY
@@ -2416,6 +2703,7 @@ impl PassiveObject {
                 self.motion.position[i] = axis.position;
                 if state == crate::physics::AxisMotionState::Blocked {
                     self.motion.velocity[i] = 0.;
+                    if i==0 && let Some(d)=&mut self.mage_device {d.x_acceleration=0;}
                     if self.blocked(other, now)? {
                         return Ok(());
                     }
@@ -2462,6 +2750,7 @@ impl PassiveObject {
         }
         if self.started && delta == 0 && self.pending_frames.is_empty() {
             self.advance_force(map, bodies);
+            if self.sub_weapon.is_some() { self.advance_sub_weapon(now, alive)?; }
             // 同一毫秒的 +194 仍会运行；外部定位帧不依赖时钟再次前进。
             self.before_class_update()?;
             return Ok(());
@@ -2476,15 +2765,35 @@ impl PassiveObject {
         for sub in &mut self.attached {
             sub.clock.advance(now)?;
         }
+        // 6B8303 读取独立显示动画的结束位，附层回收后将无法触发自然注销。
+        self.advance_explosive_oil()?;
+        if self.dead {
+            return Ok(());
+        }
         // 639CF0 的第一附层结束位须在附层回收之前读取。
+        // 5FB950 按 CNPokeThrowSub 的 ETC 0 结束位回收，与脚本声明的主体结束条件分开。
+        if matches!(self.definition.class, factory::Class::CNPokeThrowSub)
+            && self.attached.iter().any(|sub|sub.layer==1 && sub.clock.finished)
+        {
+            return self.destroy();
+        }
         if matches!(self.definition.class, factory::Class::AshenForkSub)
             && self.attached.iter().any(|sub| sub.layer == 1 && sub.clock.finished)
         {
             self.class_emitted = true;
         }
-        // 643DF1 由收招显式卸下剑阵附层。在此之前与主层一起停留在第 1 帧。
-        if !matches!(self.definition.class, factory::Class::HundredSword(_)) || self.class_emitted {
-            self.attached.retain(|sub| !sub.clock.finished);
+        // 4A8CDE 仅将第七参非零的层交给 4A8880 自动卸下。6D0759 的冰柱光层和
+        // 643DF1 收招前的剑阵随主体停在末帧，直到显式卸下或主体注销。
+        let keep_layers = match self.definition.class {
+            // 65242A 在退场阶段直接跳地面槽的第五帧，该槽由整个罩持有。
+            factory::Class::CNNenGuard(_) | factory::Class::CNVehomosNenGuard(_) => true,
+            factory::Class::HundredSword(_) => !self.class_emitted,
+            // 699517 第七参同为零，夜猫的 +108 由 6994BC 在下一次换段时显式触发。
+            factory::Class::Device(_) | factory::Class::CNSpiritHigherWaterIce(_) | factory::Class::LaunchBlackCat(_) => true,
+            _ => false,
+        };
+        if !keep_layers {
+            self.attached.retain(|sub| !sub.clock.finished || !sub.clock.detach_on_finish);
         }
         let finished = self.animation.as_ref().is_some_and(|v| v.finished);
         let mut frames = std::mem::take(&mut self.pending_frames);
@@ -2522,8 +2831,12 @@ impl PassiveObject {
         }
         self.advance_force(map, bodies);
         // 4A8980 的统一运动、ANI 与 ACT 均先于 +194；派生类仍先于 4AAE90 的回收检查。
+        if self.sub_weapon.is_some() { self.advance_sub_weapon(now, alive)?; }
         self.before_class_update()?;
         if self.dead { return Ok(()); }
+        if expired && self.native_controls() {
+            return self.destroy();
+        }
         if self.failed_animation || self.animation.as_ref().is_some_and(|a| a.finished) {
             if self.definition.pooled_auto_remove == Some(true) {
                 return self.destroy();
@@ -2544,7 +2857,9 @@ impl PassiveObject {
             {
                 self.destroy()?
             }
-            "[z pos equal zero]" if self.position()[2] == 0 => self.destroy()?,
+            "[z pos equal zero]" if self.position()[2] == 0
+                && (!matches!(self.definition.class, factory::Class::CNFallingBone(_)) || self.native_controls())
+                => self.destroy()?,
             "[not destroy and z pos equal zero]"
                 if self.position()[2] == 0 && !self.indexes_created =>
             {
@@ -2681,15 +2996,40 @@ impl std::ops::Deref for WorldScene {
     }
 }
 
+/// 6D1420 以注销时的场景信息遍历所有登记表。保留原发射席，不能取怪物换主后的控制者。
+pub(crate) struct EraserRemoval {
+    pub position: [i32; 3],
+    pub right: bool,
+    pub team: Option<i32>,
+    pub radius: i32,
+    pub clips: Arc<[EffectClip; 3]>,
+    pub remote_network: Option<u16>,
+    pub triggered: bool,
+}
+
 #[derive(Default)]
 pub struct ObjectWorld {
+    /// FE8208 的交替震屏位由同一场景的玩家及 APC 共享，独立房间和回放各用自己的实例。
+    shower_shake:Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// 51C2F0 的世界 +12C 清零后停止新的落雪，场内已有的预警仍按原时钟推进。
+    pub map_cleared: bool,
+    /// 6D1534 在原物件注销后扫描场内被动对象。创建者保留位置和效果直到战斗层汇合各角色物件。
+    pub(crate) erasers: Vec<EraserRemoval>,
+    backbone: backbone::Room,
     pub(crate) plant_targets: Arc<[breakable::plants::Target]>,
-    map_plant_children: Vec<breakable::plants::Child>,
+    map_device_children: Vec<map_child::Child>,
+    /// 通知 29 的原房间种子，与 94464D 的每击种子分开。
+    pub map_random_seed: u32,
     vine_audio: Vec<Identity>,
     creation_limits:Option<(Key,Arc<[i32]>)>,
     source_creations:source_creation::Sources,
     doll_declarations:Vec<doll::Declaration>,
     doll_ready:Vec<dnf_protocol::peer::SummonPacket>,
+    /// 观察席按实际通过 16h 工厂的档位登记 23039、23038，无人偶的伪造爆炸不能通过。
+    pub(crate) doll_explosions:[std::cell::Cell<u32>;2],
+    /// 738170 的一次施法只允许创建一批召唤阵，随房间物件表销毁。
+    pub(crate) casillas_command: Option<[i32;4]>,
+    pub(crate) skill_circle: Option<crate::character::equipment_effects::summon::SkillCircle>,
     native_targets: Arc<[NativeTarget]>,
     native_target_commands: Vec<(Candidate, NativeTargetCommand)>,
     native_monster: Option<native_rtti::Creator>,
@@ -2700,6 +3040,8 @@ pub struct ObjectWorld {
     /// 仅保存仍有待处理创建请求的已移除父对象。键是世界内完整实例号，不复用 15 的低十六位。
     pending_attacks: std::collections::HashMap<u32, crate::combat::character_damage::InheritedAttack>,
     pub(crate) warning_shots: Vec<warning::Warning>,
+    /// 记录本房已核验的光系运动参数。复制包与原物件注销可能来自不同席位。
+    light_motions: Vec<reflection::ProjectileSnapshot>,
     pub(crate) landed: Vec<(Identity, Arc<ObjectDefinition>, i32, [i32; 3], Option<bool>)>,
     map_releases: Vec<Identity>,
     /// 945A43..945A7F 只在地图实例实际销毁时产生一次任务事件，不以掉落释放代替销毁。
@@ -2714,6 +3056,10 @@ pub struct ObjectWorld {
     bodies: Arc<[MovementBody]>,
     /// 选敌时读取同一帧的受击高度和抓取门，独立于决定通行的碰撞体。
     pub hold_targets: Arc<[HoldTarget]>,
+    /// 7A6F80 的 +51C 选敌门与 +308 受击门分开。无伪装目标时无需分配快照。
+    pub(crate) camouflaged_targets: Option<Arc<[Key]>>,
+    /// 51DB91 在控制席和观察席分别解除角色共享命中表中的离场身份。
+    owner_hit_table: fighter::OwnerHitTable,
     scene: WorldScene,
     /// 共享活动对象表中应排到末尾的直接来源，仅在生成 OBJ 快照时展开。
     source_last: Option<Key>,
@@ -2725,7 +3071,12 @@ pub struct ObjectWorld {
     pub(crate) last_sources: Vec<(Candidate, Arc<ObjectDefinition>, ActionTarget)>,
     expected_children: Vec<(Identity, crate::action::Create)>,
     expected_removals: Vec<lifecycle::RemovalChild>,
+    /// 6B7000 销毁产生后继的对象号，发 15 之前必须先让接收端登记对应的 17。
+    pub(crate) removal_parents: Vec<Identity>,
     contact_children: Vec<contact_creation::ContactChild>,
+    body_children: Vec<contact_creation::BodyChild>,
+    /// 69B030 需要先广播触发它的命中，独立于运动碰撞产生的普通 15h。
+    pub(crate) contact_messages: Vec<PeerMessage>,
     released_vines: Vec<VineBinding>,
     /// 只登记本机已经发出创建的对象，远端接收和删除绝不回送。
     pub(crate) published: std::collections::BTreeSet<[u16; 2]>,
@@ -2747,6 +3098,12 @@ pub struct ObjectWorld {
     pub(crate) summon_ids: std::collections::BTreeSet<u16>,
 }
 impl ObjectWorld {
+    /// 6DB380、703D2B 只枚举 +198 指向指定来源的在场技能物件，避免为一次计数重建 ACT 判定资料。
+    pub(crate) fn owned_skill_objects(&self, index:u32, owner:Option<Identity>) -> impl Iterator<Item=&PassiveObject> {
+        let master=owner.map(Key::Character);
+        self.instances.iter().filter(move |o| !o.dead && o.definition.index==index && o.master==master)
+    }
+
     /// 换房时物件不会逐个走销毁事件。只把旧物件的停声命令留在新房首次收音之前。
     pub(crate) fn reset_for_room(&mut self) {
         self.view_shake = None;
@@ -2809,6 +3166,10 @@ impl ObjectWorld {
     pub(crate) fn action_scene(&self) -> &[crate::action::Candidate] {
         &self.scene
     }
+    /// 已发出的普通攻击保留原受击资格，只有查询 +51C 的选敌入口排除这些对象。
+    pub(crate) fn target_camouflaged(&self,key:Key)->bool{
+        self.camouflaged_targets.as_ref().is_some_and(|ids|ids.contains(&key))
+    }
     /// 4AAF80 在创建当帧读取 AI 当前目标；仅目标实际变化时复制共享快照，避免逐帧重扫并复制场景。
     pub(crate) fn update_ai_target(&mut self,key:Key,target:Option<Key>) {
         if let Some(index)=self.scene.iter().position(|c|c.key==key)
@@ -2835,7 +3196,27 @@ impl ObjectWorld {
     pub(crate) fn install_monster_source(&mut self, me: Candidate, scene:&[Candidate]) {
         self.source_last = None;
         let mut actors = Vec::with_capacity(scene.len() + 1);
-        actors.extend(scene.iter().copied().filter(|c| c.key != me.key && !matches!(c.key, Key::Passive(..))));
+        // AFE35E → AED095 允许怪物生成的物件转发行为给 MAP 行和角色创建的物件。
+        // 独立表的本地序号都可能从零开始，角色保留所属身份，无主 MAP 行以网络身份区分。
+        let sends = self.instances.iter().any(|o| !o.dead
+            && o.definition.program_at(o.action).is_some_and(|p| {
+                p.declarations().any(|c| matches!(c, Command::SendBehavior(_)))
+            }));
+        actors.extend(scene.iter().copied().filter_map(|mut c| {
+            if c.key == me.key { return None; }
+            if let Key::Passive(owner, local) = c.key {
+                let id = c.network?;
+                if !sends || !c.alive {
+                    return None;
+                }
+                if id[0] == dnf_protocol::peer::MAP_OBJECT_NETWORK {
+                    c.key = Key::Passive(Some(id), local);
+                } else if !matches!(owner, Some([0x111, _])) {
+                    return None;
+                }
+            }
+            Some(c)
+        }));
         actors.push(me);
         self.scene = Arc::<[Candidate]>::from(actors).into();
     }
@@ -3056,6 +3437,7 @@ impl ObjectWorld {
             );
             self.expected_children
                 .retain(|(parent, c)| *parent != id && c.controller != Some(id));
+            self.source_creations.reset(id);
         }
         // 4AA360 只读取直接父对象。换装后出生的二级对象仍取其父 OBJ 的旧值。
         let parent = match master {
@@ -3095,6 +3477,7 @@ impl ObjectWorld {
             steam: None,
             native_target_commands: Vec::new(),
             native_hits: Vec::new(),
+            single_contact: None,
             class_updates: false,
             native_monster: self.native_monster,
             sunken: None,
@@ -3103,11 +3486,8 @@ impl ObjectWorld {
             native_children: Vec::new(),
             inherited_attack,
             source_level,
-            map_source_level: if matches!(master, Some(Key::Passive(None, _))) {
-                Some(source_level)
-            } else {
-                parent.and_then(|p| p.map_source_level)
-            },
+            // 怪物自己的物件表也使用 Passive(None, id)。跨表的直接地图来源由 15h 父身份确认。
+            map_source_level: parent.and_then(|p| p.map_source_level),
             warning: None,
             falling: None,
             ice_wave: None,
@@ -3116,11 +3496,13 @@ impl ObjectWorld {
             column: None,
             pending_flash:None,
             motion_sound_group: None,
+            sound_offset_x: 0,
             motion_emitters:Vec::new(),
             class_emitted: false,
+            drop_bomb_child_received: false,
             field_fired:false,
             head_impacts: 0,
-            head_origin: None,
+            rebound_origin: None,
             independent: false,
             ice_pillar: None,
             wave_area: None,
@@ -3147,12 +3529,15 @@ impl ObjectWorld {
             visual_index: 0,
             next_visual: None,
             hit_reset: None,
+            sword_rain: None,
+            king_beams: None,
             vane: None,
             vehicle_emitter:None,
             origin_height: 0,
             scene: self.snapshot(),
             owner: self.owner,
             remote: self.remote,
+            separate_control: None,
             append_hits: Vec::new(),
             pending_behaviors: Vec::new(),
             master,
@@ -3173,14 +3558,25 @@ impl ObjectWorld {
             peer_id,
             creation_controller:None,
             mage_reaction:None,
+            fixed_damage_scale:1.,
             mage_flame:None,
+            mage_device:None,
+            mage_storm:None,
+            mage_potion:None,
+            mage_shower:None,
             mage_halloween:None,
             mage_enhanced:None,
+            mage_chaser:None,
+            mage_chaser_explosion:None,
+            mage_projectile:None,
+            black_hole:None,
             decoy:None,
             source_children:Vec::new(),
             creation: None,
             particle_creation: None,
+            particle_batch: None,
             stationary_creation: None,
+            sub_weapon: None,
             pending_source_parameters:None,
             doll:None,
             dual_hits: None,
@@ -3196,11 +3592,14 @@ impl ObjectWorld {
             gunner_bullet: false,
             gunner_rotation:None,
             gunner_headshot:None,
+            gunner_silver:None,
+            gunner_arrow:None,
             piercing_power: definition.document.piercing_power,
             // 6BCA70安装OBJ后清+538，普通对象仍取4AD85A装入的脚本默认值。
             vanish_on_collision: !matches!(definition.class,factory::Class::SnowFall)
                 && definition.document.vanish_on_collision.unwrap_or(true),
             width: definition.document.width,
+            floating_height: definition.document.floating_height.unwrap_or_default(),
             pass_type: definition.document.pass_type.clone(),
             passage: crate::world::ObjectPassList::for_object(definition.index),
             // 4AD9CE 先装 OBJ 队伍，944E75 → 4AA383 再从直接父对象复制。地图物件没有这次覆盖。
@@ -3212,7 +3611,7 @@ impl ObjectWorld {
                     .or_else(|| definition.document.trap.then_some(200))
             },
             tracking: None,
-            guide_y: None,
+            particle_axis: None,
             indexes_created: false,
             frame_sound_played: false,
             homing: definition
@@ -3221,6 +3620,7 @@ impl ObjectWorld {
                 .as_ref()
                 .is_some_and(|h| h.enabled),
             destroying: false,
+            awaiting_removal: false,
             attached: Vec::new(),
             attachment_frame: None,
             vars: BTreeMap::new(),
@@ -3264,10 +3664,16 @@ impl ObjectWorld {
         object.start_status_aura()?;
         object.start_explosive_oil(now)?;
         object.start_map_attachments(now)?;
+        self.backbone.active |= matches!(object.definition.index, 1027 | 1032)
+            && !object.definition.map_fallback;
+        object.start_rock_trigger(&self.instances, now);
         object.sound("[after object create]", None);
         let (parent, alive) = object.master_position(object.position(), true);
         object.update(now, parent, alive)?;
         object.class_updates = true;
+        if object.particle.is_some() && object.wisp_light_source() {
+            self.register_light_motion(&object,now)?;
+        }
         self.instances.push(object);
         // 51F090登记新对象后才派发+164；+168的移除通知不与此合并。
         let added=self.instances.last().expect("registered passive object").candidate();
@@ -3278,6 +3684,19 @@ impl ObjectWorld {
     pub(crate) fn collect_outputs(&mut self) {
         for object in &mut self.instances {
             self.effects.append(&mut object.contact_effects);
+            if object.disarmed() && let Some(id) = object.peer_id {
+                self.published.remove(&id);
+            }
+            if let factory::Class::CNToyEraser(clips)=&object.definition.class
+                && object.dead && std::mem::take(&mut object.class_emitted)
+            {
+                self.erasers.push(EraserRemoval {
+                    position: object.position(), right: object.motion.right, team: object.team,
+                    radius: object.definition.document.int_data[0], clips: clips.clone(),
+                    remote_network: object.peer_id.filter(|_| object.remote).map(|id| id[0]),
+                    triggered: false,
+                });
+            }
             object.native_targets = self.native_targets.clone();
             object.native_monster = self.native_monster;
             if let Some(warning) = object.stage.warning.take() {
@@ -3382,22 +3801,35 @@ impl ObjectWorld {
         }
         self.map_animations.retain(|(_, a, _)| !a.clock.finished);
         for effect in &mut self.effects {
-            if let Some(offset) = effect.follow_offset {
-                effect.position = std::array::from_fn(|i| parent[i] + offset[i]);
+            if effect.follow_offset.is_some() {
+                let base=match effect.follow_target {
+                    Some(id)=>self.scene.iter().find(|o|o.network==Some(id) && o.alive).map(|o|o.position),
+                    None=>Some(parent),
+                };
+                effect.advance_follow(base);
             }
             effect.advance(now)?;
+            // 698B0E → 4D9A80 查无图主体的已过时长，暂停期间不应按墙上时钟播出尾音。
+            if let Some((delay,sound))=effect.delayed_sound && effect.animation.frame_elapsed_ms()>=delay {
+                self.outputs.push((0,effect.position,effect.right,Command::Sound(sound.into())));
+                effect.delayed_sound=None;
+            }
         }
         self.effects.retain(|e| !e.animation.finished);
         let mut last_actions = Vec::new();
         let mut dolls=Vec::new();
         let mut warnings = Vec::new();
         let mut impacts = Vec::new();
+        let mut has_wall=false;
+        let mut mage_explosions = Vec::new();
+        let mut frost_explosions = Vec::new();
         let mut removed_seeds = Vec::new();
-        let mut plant_children = Vec::new();
+        let mut device_children = Vec::new();
         // 仅有附层或末动作输出时仍推进其生命周期，避免给空实例表复制全房候选及触发器。
         let context = (!self.instances.is_empty()).then(|| (self.snapshot(), self.trigger_scene()));
         for object in &mut self.instances {
             let (scene, triggers) = context.as_ref().unwrap();
+            has_wall |= matches!(object.definition.index,23021|23022);
             self.effects.append(&mut object.contact_effects);
             object.hold_targets=self.hold_targets.clone();
             object.state.flags.room = triggers.clone();
@@ -3406,21 +3838,33 @@ impl ObjectWorld {
             object.bend_grass(now, &self.bodies)?;
             object.advance_trap(now)?;
             let (pos, live) = object.master_position(parent, alive);
+            for effect in &mut object.scene_effects {
+                effect.advance_follow(live.then_some(pos));
+            }
             if !object.dead && object.khazan.is_some() {
                 object.initialize_field(source.as_mut())?;
             }
             if !object.dead {object.advance_status_aura(now);}
             object.update_on_map(now, pos, live, map, &self.bodies, &mut self.effects)?;
+            if !object.dead && matches!(object.definition.class, factory::Class::SweepingLegOfLotus(_))
+                && let Some(map) = map
+            {
+                object.advance_sweeping_leg(now, pos[1], map.columns() as i32 * 16)?;
+            }
             if object.dead && matches!(object.definition.class,factory::Class::DendroidSeed(Some(_))) {
                 removed_seeds.push(object.id);
             }
-            if !object.dead && object.plant_device() {
-                object.advance_plant(now, &self.plant_targets, &mut plant_children)?;
+            if !object.dead && object.stage.native.trigger.is_some() && let Some(map) = map {
+                object.advance_rock_trigger(now, map, &self.bodies, &mut device_children)?;
             }
-            if !object.dead && object.is_skeleton_head() {
-                object.head_origin=map.map(|map|object.head_origin(map,&self.bodies));
+            if !object.dead && object.plant_device() {
+                object.advance_plant(now, &self.plant_targets, &mut device_children)?;
+            }
+            if !object.dead && (object.is_skeleton_head() || object.is_kagel_bomb()) {
+                object.rebound_origin=map.map(|map|object.rebound_origin(map,&self.bodies));
             }
             if let Some(declaration)=object.advance_doll()? {dolls.push(declaration);}
+            if !object.dead && object.mage_potion.is_some() {object.advance_potion(now,source.as_mut())?;}
             if !object.dead && object.animation.as_ref().is_some_and(|a| a.finished) {
                 object.finish_pool_motion(now)?;
             }
@@ -3468,10 +3912,19 @@ impl ObjectWorld {
             }
             if !object.dead {
                 object.update_class(now, &mut self.effects,map,&self.bodies)?;
+                if object.mage_shower.is_some() {object.advance_shower(now,self.shower_shake.as_deref())?;}
+                if object.mage_projectile.is_some() {
+                    object.advance_elemental_projectile(now,pos,&mut self.effects)?;
+                }
                 object.animation_sounds();
             }
+            if let Some(blast)=object.take_frost_explosion() {frost_explosions.push(blast);}
             if let Some(child)=object.take_jol_explosion() {
-                self.jol_explosions.push(child);
+                if child.mage {
+                    mage_explosions.push(child);
+                } else {
+                    self.jol_explosions.push(child);
+                }
             }
             self.native_children.append(&mut object.native_children);
             if !object.dead
@@ -3482,7 +3935,11 @@ impl ObjectWorld {
                 && !(object.remote && object.peer_id.is_some())
                 && let Some(warning) = object.warning.take()
             {
-                warnings.push(warning);
+                if object.separate_control == Some(true) {
+                    self.warning_shots.push(warning);
+                } else {
+                    warnings.push(warning);
+                }
                 object.destroy()?;
             }
             if !object.dead
@@ -3497,6 +3954,10 @@ impl ObjectWorld {
                     object.candidate().key,
                 ));
             }
+        }
+        if has_wall {self.update_wall_children(now)?;}
+        for blast in frost_explosions {
+            if let Some(msg)=self.publish_frost_explosion(blast,now)? {self.messages.push(msg);}
         }
         if !removed_seeds.is_empty() { self.explode_seeds(removed_seeds)?; }
         for declaration in dolls {self.collect_doll(declaration);}
@@ -3523,11 +3984,15 @@ impl ObjectWorld {
                 )?;
             }
         }
-        self.create_plant_children(plant_children, now)?;
+        for child in mage_explosions {
+            self.create_mage_explosion(child, now)?;
+        }
+        self.create_device_children(device_children, now)?;
         self.create_source_children(now)?;
         self.create_meteor_children(now)?;
         self.create_overgrowth_hits(now)?;
         self.create_cloud_warnings(now)?;
+        self.advance_bones(now, map)?;
         self.snow_children(now)?;
         self.resolve_directed(now)?;
         self.notify_removals(now)?;

@@ -6,6 +6,7 @@ mod avatar_inventory;
 mod avatar_drill;
 mod catalog;
 mod chatting;
+mod mission_alarm;
 pub(crate) mod emblem;
 mod enchant;
 mod item_attr;
@@ -110,6 +111,8 @@ pub struct GameUi {
     #[serde(skip)]
     pub(crate) item_info: item_info::ItemInfoWindow,
     pub chatting: chatting::CNRDChatting,
+    #[serde(skip)]
+    mission_alarm: mission_alarm::CNRDMissionAlarmWindow,
     /// 两个物品冷却表由本机角色持有，窗口关闭及重建不清空。
     #[serde(skip)]
     pub item_effects: std::collections::BTreeMap<u32, i32>,
@@ -264,6 +267,9 @@ impl GameUi {
             return self.draw_cash_shop(scene, assets, font, character);
         }
         if self.options.hidden {
+            if character.job == 3 && !scene.touch_controls {
+                scene.bellatrix_commands = Some(quickslot::BellatrixCommands::new(scene.states.len(), true));
+            }
             self.clear_info_input();
             return Ok(());
         }
@@ -271,7 +277,7 @@ impl GameUi {
             scene.items.reserved = self.reserved_mail_item(assets)?;
         }
         scene.hud_layout.first = scene.states.len();
-        #[cfg(not(any(target_os="android",target_os="ios")))]
+        #[cfg(not(mobile_platform))]
         if !scene.touch_controls {
             // 旧的 640 像素离屏画布不裁掉两端，正式桌面窗口按 16:9 留出放大空间。
             let fit = if scene.mobile_wide {
@@ -301,6 +307,9 @@ impl GameUi {
         )?;
         // 桌面以此结束底栏缩放，移动端在这里画触控，之后的面板和弹窗保持在上层。
         scene.hud_layout.end = scene.states.len();
+        if character.job == 3 && !scene.touch_controls {
+            scene.bellatrix_commands = Some(quickslot::BellatrixCommands::new(scene.hud_layout.end, false));
+        }
         if result {
             self.clear_info_input();
             return Ok(());
@@ -323,6 +332,7 @@ impl GameUi {
         }
         for window in self.manager.visible() {
             match window.kind {
+                WindowKind::Popup(109) => self.mission_alarm.draw(scene,assets)?,
                 WindowKind::Popup(21 | 22 | 115) => self.mail_window(scene,assets,font,window)?,
                 WindowKind::Popup(24) => self.storage_window(scene, assets, font, window)?,
                 WindowKind::Popup(92) => {
