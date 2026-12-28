@@ -58,18 +58,25 @@ dotnet publish src/server/Citris60.Server/Citris60.Server.csproj `
 
 ## 分发策略（重要）
 
-客户端完整资源约 2.2 GB（`ImagePacks2` / `SoundPacks` / `Music` / `Video` / `fonts` 等），**不入库**，通过 GitHub Releases 的附件分发，采用「一份基础包 + 两份覆盖包」省去一半重复下载：
+客户端完整资源约 2.2 GB（`ImagePacks2` / `SoundPacks` / `Music` / `Video` / `fonts` 等），**不入库**，通过 GitHub Releases 的附件分发，采用「一份基础包 + 两份覆盖包」省去一半重复下载。客户端压缩包内统一带 `Client/` 顶层目录，解压到发布根目录即可：
 
-1. **Client-Base.7z**（约 2.1 GB，分卷 < 2 GiB/卷）——两版共用的客户端基础资源，只传一次；
-2. **V-Overlay.7z**（约 95 MB）——V 版差异覆盖包（`DNF.exe` / `Script.pvf` / `version.dll` / `d3d8.dll` 等）；
-3. **V1.0-Overlay.7z**（约 40 MB + QoL 素材）——V1.0 版差异覆盖包（`DNF.exe` / `Script.pvf` / `version.dll` / `act8qol.dll` / `evt_art` 等）。
+1. **`Client-Base.7z.001`**（约 1.17 GiB 压缩 / 2.13 GB 原始，1,354 个文件）——两版字节完全一致的公共文件（资源包、根目录运行库、`start/`、`fonts/` 等），只上传一份；
+2. **`V-Overlay.7z`**（约 69 MiB）——V 版差异覆盖包（V 版的 `DNF.exe` / `Script.pvf` / `version.dll` + 2 个差异 NPK）；
+3. **`V1.0-Overlay.7z`**（约 96 MiB）——V1.0 版差异覆盖包（V1.0 版的 `DNF.exe` / `Script.pvf` / `version.dll` + 2 个差异 NPK，以及 `act8qol.dll` / `qol.ini` / `qol_db.txt` / `qol_bg.bmp` / `qol_abyss.bmp` / `evt_art/` 等 QoL 素材）。
 
-打包与校验脚本见 `tools/package.ps1`，产物附 `SHA256SUMS.txt`。本仓库 `releases/` 内已含服务端、网页 GM、登录器与客户端补丁，`Server` 与 `Script.pvf`、`DNF.exe` 等大文件走 Git LFS。
+打包与校验脚本见 `tools/package.ps1`（按两版 Client 逐文件 SHA-256 自动分类，解压重建后与完整发布包逐字节一致），产物附 `SHA256SUMS.txt`。本仓库 `releases/` 内已含服务端、网页 GM、登录器与客户端补丁，`Server` 与 `Script.pvf`、`DNF.exe` 等大文件走 Git LFS。
 
 ## 下载与安装
 
-- **V（原版净化版）**：`releases/V/`（服务端 + GM + 登录器 + Client 补丁）+ `Client-Base.7z` + `V-Overlay.7z`。
-- **V1.0（自研扩展版）**：`releases/V1.0/` + `Client-Base.7z` + `V1.0-Overlay.7z`。
+- **V（原版净化版）**：在 [v0-vanilla 发布页](../../releases/tag/v0-vanilla) 下载 `Client-Base.7z.001`、`V-Overlay.7z` 与 `SHA256SUMS.txt`，另取仓库 `releases/V/`（服务端 + GM + 登录器）。
+- **V1.0（自研扩展版）**：在 [v1.0-mod 发布页](../../releases/tag/v1.0-mod) 下载 `V1.0-Overlay.7z` 与 `SHA256SUMS.txt`，基础包共用 [v0-vanilla 发布页](../../releases/tag/v0-vanilla) 的 `Client-Base.7z.001`（只上传一份），另取仓库 `releases/V1.0/`（服务端 + GM + 登录器 + 105度游戏管家 + 商店创意工坊）。
+
+安装步骤：
+
+1. 下载后先用 `SHA256SUMS.txt` 校验文件摘要；
+2. 将 `Client-Base.7z.001` 解压到发布根目录，得到 `Client/` 目录；
+3. 再将对应版本的 Overlay 压缩包解压到同一发布根目录，覆盖 `Client/` 内的差异文件；
+4. 启动登录器，如未自动识别客户端目录，手动指向解压出的 `Client` 文件夹即可。
 
 详细操作见 `docs/V/发布版V_GM操作说明与已知问题.md` 与两版《创作之路》。
 

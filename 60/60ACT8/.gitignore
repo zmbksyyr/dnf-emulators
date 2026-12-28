@@ -21,7 +21,11 @@ DNF.trc
 *.orig
 *.moved
 *.7z
+*.7z.*
 *.zip.tmp
+
+# 打包输出（由 tools/package.ps1 生成，上传到 GitHub Releases，不入库）
+dist/
 
 # 客户端大型游戏资源（通过 Release Assets 分发，不入库）
 Client/ImagePacks2/
