@@ -37,6 +37,16 @@ public sealed partial class CharStore
             if(!AddPetFood(pets,food))return (null,springMilestones);
             state=PetInventory.Write(state,pets);
         }
+        long redCost=EnvelopeCost(inv)-EnvelopeCost(GetInventory(row));
+        if(redCost>0)
+        {
+            int prior=EnvelopeSpent(row,DateTimeOffset.UtcNow);
+            if(redCost>50000-prior || cost<redCost)return (null,springMilestones);
+            var root=System.Text.Json.Nodes.JsonNode.Parse(state)!.AsObject();
+            root["guild_envelope_day"]=EnvelopeDay(DateTimeOffset.UtcNow);
+            root["guild_envelope_spent"]=prior+(int)redCost;
+            state=root.ToJsonString();
+        }
         if(goldCost>0) state=WithGold(state,GetGold(row)-goldCost);
         var saved=premiums.Count==0 && !kingPack ? SaveMileagePurchase(row,state,cost,mileage,weddingDiscount,season,team) : CommitPremiumGift(row,state,premiums,cost,kingPack);
         return (saved,saved==null?new List<int>():springMilestones);

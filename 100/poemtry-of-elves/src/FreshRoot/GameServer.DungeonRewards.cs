@@ -186,7 +186,10 @@ public sealed partial class GameServer {
     ApplyTicketRow(s,crow);drop=drop with{Picked=true,Slot=cslot};await SendCompassesAsync(stream,s);
    }else{
     var specialBefore=CharStore.GetTalismanItems(s.Selected);var before=CharStore.GetInventory(s.Selected);var row=_store.GrantDungeonLoot(s.Selected,$"pickup:{s.DungeonEnteredAt.UtcTicks}:{drop.Key}",new List<(long,long)>{(drop.Item,drop.Count)},groundQuality:drop.Quality);if(row==null){await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-full43");return true;}ApplyTicketRow(s,row);
-    if(CharStore.IsRune(drop.Item)||CharStore.IsTalisman(drop.Item)){
+    if(CharStore.IsPetGrant(drop.Item)){
+     var pet=PetInventory.Read(row).Last(p=>p.Item==drop.Item && p.Slot<=271);
+     drop=drop with{Picked=true,Slot=pet.Slot};
+    }else if(CharStore.IsRune(drop.Item)||CharStore.IsTalisman(drop.Item)){
      var next=CharStore.GetTalismanItems(row).First(i=>i.Item==drop.Item&&specialBefore.All(old=>old.Slot!=i.Slot));drop=drop with{Picked=true,Slot=next.Slot};
      await SendAsync(stream,s,0,13,TalismanInventory(row),"ground-rune-inventory46");
     }else{var next=CharStore.GetInventory(row).First(i=>i.ItemId==drop.Item&&!before.Contains(i));drop=drop with{Picked=true,Slot=next.Slot};
@@ -211,6 +214,7 @@ public sealed partial class GameServer {
   // in the actual V34 container, including music notes in list 45.
   await SendAsync(stream,s,1,43,Packets.Ack(),"ground-pick43");
   await SendAsync(stream,s,0,39,Packets.GroundPicked(drop,(ushort)s.Selected.Id,drop.Slot),"ground-remove39");
+  if(CharStore.IsPetGrant(drop.Item))await SendPetsAsync(stream,s);
   if(inventoryDelta!=null)await SendAsync(stream,s,0,14,inventoryDelta,"ground-item14");
   if(drop.Item is Stella21.Note or Stella21.Gold)await SyncCommonInventoryAsync(stream,s);
   return true;
