@@ -275,10 +275,12 @@ impl App {
                 }
                 _ => anyhow::bail!("无效任务命令"),
             };
-            // 普通主线会面只确认刚保存的目标。完整任务列表在交付后刷新。
+            // 普通主线会面和单目标城镇演出只确认刚保存的进度，交付时再刷新任务列表。
             if op == 33 && session.scene == Scene::Town
-                && native.is_some_and(Quest::is_plain_epic_meeting)
                 && quests::is_range_confirmation(body)
+                && native.is_some_and(|q| q.is_plain_epic_meeting()
+                    || (q.epic && entry.target == 1 && !range_target
+                        && matches!(q.objective, Objective::Cinematic { .. })))
             {
                 return Ok(vec![quests::acknowledgment(
                     op, quest, entry.target.saturating_sub(saved.completed),

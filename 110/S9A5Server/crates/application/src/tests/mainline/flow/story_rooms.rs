@@ -196,11 +196,21 @@ fn v50_story_13563_reconfirms_the_town_movie_after_reselect() -> Result<()> {
     assert_eq!((town, area, npc, movie), (14, 1, 100001497, 13523));
     assert_eq!(quest.complete_npc, Some(npc));
     let progress = || app.db.progress(character, quest.progress.id);
-    let confirm = |s: &mut Session| command(&app, s, 33, 13563, &[0; 5]);
+    let confirm = |s: &mut Session| -> Result<()> {
+        let mut body = 33u16.to_le_bytes().to_vec();
+        body.extend(13563u16.to_le_bytes());
+        body.extend([0; 5]);
+        let reply = app.dispatch(s, 33, &body, 100)?;
+        assert_eq!(reply.iter().map(|p| p.id).collect::<Vec<_>>(), [33]);
+        assert_eq!(reply[0], quests::acknowledgment(33, 13563, 0));
+        Ok(())
+    };
     s.loc = Location::new(14, 0, 1, 1);
     assert!(confirm(&mut s).is_err());
     assert_eq!(progress()?.completed, 0);
     s.loc = Location::new(town, area, 1, 1);
+    assert!(command(&app, &mut s, 33, 13563, &[0, 0, 0, 0, 1]).is_err());
+    assert_eq!(progress()?.completed, 0);
     confirm(&mut s)?;
     let ready = progress()?;
     assert!(ready.accepted && !ready.claimed && ready.completed == quest.progress.target);
@@ -229,6 +239,9 @@ fn v50_story_13563_reconfirms_the_town_movie_after_reselect() -> Result<()> {
     assert_eq!(progress()?, ready);
     let reply = app.dispatch(&mut s, 34, &body, 101)?;
     assert_eq!(reply[0], quests::cinematic_claim(13563));
+    for packet in app.quest_snapshots(character)? {
+        assert!(reply.contains(&packet));
+    }
     let saved = progress()?;
     assert!(saved.claimed);
     let assets = app.db.assets(character)?;
