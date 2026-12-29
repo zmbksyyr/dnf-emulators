@@ -38,10 +38,19 @@ impl App {
         b: &[u8],
         now: u64,
     ) -> Result<Vec<Packet>> {
+        // 教程末房已自动返城，迟到的首领确认只复述刚提交的对象。
+        if op == 117 && s.scene == Scene::Town && let Some(key) = s.tutorial_boss {
+            if b.len() == 39 && Some(u16at(b, 0)?) == s.selected
+                && u16at(b, 2)? == key && wire::u32at(b, 4)? == 0 && b[12] == 0
+            {
+                return Ok(vec![wire::solo::confirmed_boss(key)]);
+            }
+            crate::diagnostics::reject("validate", "invalid_boss_report");
+            return Ok(vec![]);
+        }
         let mut guide_complete = false;
-        if op == 143
-            && b == [0, 31, 0, 0, 0, 1]
-            && let Some(character) = s.selected
+        let confirm_guide = op == 143 && b == [0, 31, 0, 0, 0, 1];
+        if confirm_guide && let Some(character) = s.selected
         {
             if s.scene == Scene::Town
                 && let Some(tutorial) = s.tutorial_skip
@@ -69,6 +78,9 @@ impl App {
             }
         }
         let mut next = s.clone();
+        if confirm_guide {
+            next.tutorial_boss = None;
+        }
         let entry = if op == 666
             && s.scene == Scene::Selection
             && let Some(id) = s.selected
@@ -98,6 +110,7 @@ impl App {
         // 跳过时先 C42 返城，期间可能同步城镇位置，随后才用 C143 确认。
         if next.scene != Scene::Town {
             next.tutorial_skip = None;
+            next.tutorial_boss = None;
         } else if let Some((run, _)) = tutorial_exit
             && run.cleared.is_none()
         {

@@ -54,6 +54,7 @@ pub struct Session {
     pub(crate) solo_death_deadline: Option<u64>,
     pub(crate) trade_unlock_deadline: Option<u64>,
     pub(crate) tutorial_skip: Option<u32>,
+    pub(crate) tutorial_boss: Option<u16>,
     pub(crate) loc: Location,
     // 已提交的入城、任务接取和交付结果。会话候选共享列表，走路不查库。
     pub(crate) town_quests: Option<std::sync::Arc<(Vec<u32>, Vec<u32>)>>,
@@ -145,6 +146,7 @@ impl Session {
             solo_death_deadline: None,
             trade_unlock_deadline: None,
             tutorial_skip: None,
+            tutorial_boss: None,
             loc: Location::new(39, 0, 1808, 186),
             town_quests: None,
             seria_return_town: None,

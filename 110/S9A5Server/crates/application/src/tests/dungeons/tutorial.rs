@@ -153,14 +153,16 @@ fn v50_all_careers_enter_own_tutorial() {
             assert!(session.solo.as_ref().unwrap().loaded);
             if grow == 0 {
                 clear_tutorial(&app, &mut session, id, role.id);
-                // 重选后复用已清场检查点，覆盖无首领的教程末房。
+            } else {
+                app.dispatch(&mut session, 42, &[], 2).unwrap();
+            }
+            if session.solo.is_some() {
+                // 非过场清场仍可在重选后复用已清场检查点。
                 (session, _) = select_character(&app, slot);
                 enter_tutorial(&app, &mut session, id, id);
                 let replay = app.dispatch(&mut session, 37, &[], 3).unwrap();
                 assert!(replay.iter().any(|p| p.kind == 0 && p.id == 115));
                 assert!(!replay.iter().any(|p| p.kind == 0 && p.id == 31));
-            } else {
-                app.dispatch(&mut session, 42, &[], 2).unwrap();
             }
             app.dispatch(&mut session, 143, &FINISH_GUIDE, 3).unwrap();
             assert_eq!(app.db.get(role.id).unwrap().pending_tutorial, None);
@@ -226,6 +228,12 @@ fn clear_tutorial(app: &App, session: &mut Session, id: u32, character: u16) {
             }
             let packets = app.dispatch(session, 39, &death, 2).unwrap();
             assert!(!packets.iter().any(|p| p.kind == 0 && p.id == 31));
+            if session.solo.is_none() {
+                assert!(actor.cinematic_retirement && index + 1 == app.solo_tutorial(id).unwrap().rooms.len());
+                assert_eq!(session.scene, Scene::Town);
+                assert!(packets.iter().any(|p| p.kind == 0 && p.id == 115));
+                return;
+            }
             if session.solo.as_ref().unwrap().cleared.is_some() {
                 let clear = packets.iter().find(|p| p.kind == 0 && p.id == 115).unwrap();
                 assert_eq!(u16at(&clear.body, 2).unwrap(), key);
@@ -249,8 +257,7 @@ fn select_character(app: &App, slot: u16) -> (Session, Vec<Packet>) {
     (session, packets)
 }
 
-#[test]
-fn fresh_tutorial_repeats_equipment_after_the_map_only_on_first_entry() -> anyhow::Result<()> {
+fn tutorial_fixture() -> anyhow::Result<(App, u16, u32)> {
     let mut app = crate::tests::app();
     let mut route = resources::dungeons::SoloDungeon::parse(
         br#"{"id":991,"town":39,"area":0,"rooms":[{"cell":[0,0],"map":1101,
@@ -258,6 +265,7 @@ fn fresh_tutorial_repeats_equipment_after_the_map_only_on_first_entry() -> anyho
         &app.resources.items,
     )?;
     route.tutorial = Some(resources::TownSpawn { town: 39, area: 0, x: 12, y: 34 });
+    std::sync::Arc::make_mut(&mut route.rooms[0]).monsters[0].cinematic_retirement = true;
     let id = route.id;
     app.resources.solo_dungeons.insert(id, vec![route]);
     let slot = create_opening(&app, 16, 1);
@@ -266,6 +274,67 @@ fn fresh_tutorial_repeats_equipment_after_the_map_only_on_first_entry() -> anyho
         role.pending_tutorial = Some(id);
         Ok(())
     })?;
+    Ok((app, slot, id))
+}
+
+#[test]
+fn cinematic_clear_returns_to_town_and_commits_growth_once() -> anyhow::Result<()> {
+    let (mut app, slot, id) = tutorial_fixture()?;
+    app.resources.catalog.experience = vec![0, 1200, 3000];
+    let (mut session, _) = login(&app, 11, slot);
+    let character = session.selected.unwrap();
+    enter_tutorial(&app, &mut session, id, id);
+    app.dispatch(&mut session, 37, &[], 1)?;
+    let before = session.solo.clone().unwrap();
+    let key = before.keys()[0];
+    let mut death = vec![0; 74];
+    death[..2].copy_from_slice(&key.to_le_bytes());
+    death[4..6].fill(255);
+    death[68] = 7;
+
+    // 经验表缺失时原战局、待做标记和等级必须共同保留。
+    let curve = std::mem::take(&mut app.resources.catalog.experience);
+    let error = app.dispatch(&mut session, 39, &death, 2).unwrap_err();
+    assert!(format!("{error:#}").contains("教程二级经验门槛"));
+    assert_eq!(session.solo.as_ref(), Some(&before));
+    assert_eq!(app.db.solo_run(character, id)?, Some(before));
+    let role = app.db.get(character)?;
+    assert_eq!((role.pending_tutorial, role.level), (Some(id), 1));
+    app.resources.catalog.experience = curve;
+
+    let packets = app.dispatch(&mut session, 39, &death, 3)?;
+    assert_eq!(
+        packets.iter().map(|p| p.id).collect::<Vec<_>>(),
+        [39, 38, 115, 3, 23, 24, 2, 2, 2265, 37, 19, 5]
+    );
+    assert_eq!(packets[9].body[0], 2);
+    assert_eq!((session.town_region(), session.level()), (Some((39, 0)), Some(2)));
+    assert!(session.solo.is_none() && app.db.solo_run(character, id)?.is_none());
+    let role = app.db.get(character)?;
+    assert_eq!((role.pending_tutorial, role.last_town), (None, session.town_position()));
+    assert_eq!((role.level, role.experience), (2, Some(1200)));
+    let mut report = [0; 39];
+    report[..2].copy_from_slice(&character.to_le_bytes());
+    report[2..4].copy_from_slice(&(key ^ 1).to_le_bytes());
+    assert!(app.dispatch(&mut session, 117, &report, 4)?.is_empty());
+    report[2..4].copy_from_slice(&key.to_le_bytes());
+    assert_eq!(app.dispatch(&mut session, 117, &report, 4)?, [packets[2].clone()]);
+    for _ in 0..2 {
+        assert_eq!(app.dispatch(&mut session, 143, &FINISH_GUIDE, 4)?, [a(143, [1, 0])]);
+    }
+    assert!(app.dispatch(&mut session, 117, &report, 5)?.is_empty());
+    assert!(app.dispatch(&mut session, 39, &death, 5)?.is_empty());
+    assert_eq!(app.db.get(character)?.experience, role.experience);
+    let (mut rejoined, _) = login(&app, 11, slot);
+    assert_eq!(rejoined.level(), Some(2));
+    assert!(app.dispatch(&mut rejoined, 15, &id.to_le_bytes(), 6).is_err());
+    Ok(())
+}
+
+#[test]
+fn fresh_tutorial_repeats_equipment_after_the_map_only_on_first_entry() -> anyhow::Result<()> {
+    let (app, slot, id) = tutorial_fixture()?;
+    let character = app.db.role_at_slot(slot)?.id;
     let before = app.db.assets(character)?;
     for fresh in [true, false] {
         let (mut session, town) = login(&app, 11, slot);
@@ -328,7 +397,7 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
     app.dispatch(&mut session, 143, &FINISH_GUIDE, 3)?;
     assert!(app.db.get(role.id)?.pending_tutorial.is_none());
 
-    let (mut session, _) = select_character(&app, slot);
+    assert_eq!(session.scene, Scene::Town);
     let quests = &app.resources.quests.native_quests;
     let reject = |session: &mut Session, id: u16| -> anyhow::Result<()> {
         let key = quests.get(id).unwrap().progress.id;

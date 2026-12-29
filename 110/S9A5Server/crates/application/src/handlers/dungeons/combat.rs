@@ -97,6 +97,9 @@ impl App {
                     progress.cleared = defeat.cleared;
                     progress.cleared_map = defeat.cleared_map;
                     if defeat.cleared {
+                        if defeat.cinematic_retirement && let Some(destination) = definition.tutorial {
+                            progress.tutorial_exit = Some((destination, key));
+                        }
                         // 武斗大会在原图打完全部对手后直接结算，客户端不走普通 C46。
                         if definition.rooms[run.room].tournament.is_some() {
                             let end = run.settle(definition)?;

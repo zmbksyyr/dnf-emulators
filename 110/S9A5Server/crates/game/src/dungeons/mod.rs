@@ -33,6 +33,7 @@ pub struct Drop {
 
 pub struct Defeat {
     pub boss: bool,
+    pub cinematic_retirement: bool,
     pub template: u32,
     pub experience: u32,
     pub drops: Vec<Drop>,
@@ -569,6 +570,7 @@ impl Run {
         }
         Ok(Some(Defeat {
             boss: monster.boss,
+            cinematic_retirement: cinematic && monster.cinematic_retirement,
             template: monster.template,
             experience: if grants_drops { monster.experience } else { 0 },
             drops,

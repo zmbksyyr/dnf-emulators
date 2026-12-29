@@ -203,6 +203,10 @@ pub fn boss_defeated(run: &Run, definition: &SoloDungeon, last_kill: Option<u16>
             .expect("末房必须有清场目标");
         run.keys()[index]
     });
+    confirmed_boss(key)
+}
+
+pub fn confirmed_boss(key: u16) -> Packet {
     let [lo, hi] = key.to_le_bytes();
     n(115, [1, 1, lo, hi])
 }
