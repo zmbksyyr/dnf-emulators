@@ -1,3 +1,5 @@
+mod rooms;
+
 use crate::{App, ClientSession, Config, SecondaryAccount, parties::{Directory, Peer}};
 use anyhow::Result;
 use std::{cell::Cell, time::{Duration, Instant}};

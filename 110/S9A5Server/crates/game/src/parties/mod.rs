@@ -2,6 +2,9 @@ use crate::accounts::AccountId;
 use anyhow::{Context, Result, ensure};
 use std::time::{Duration, Instant};
 
+mod rooms;
+pub use rooms::{RoomChoice, RoomLoad, RoomProgress, RoomTicket};
+
 /// 身份随选角绑定更新。旧连接或同连接重选前的结果不能代替当前成员。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Member {
@@ -15,6 +18,14 @@ pub struct Roster {
     pub version: u64,
     pub leader: Member,
     pub members: Vec<Member>,
+    loading: Option<rooms::Loading>,
+}
+
+impl Roster {
+    fn revise(&mut self, version: u64) {
+        self.version = version;
+        self.loading = None;
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,7 +37,7 @@ pub struct Invitation {
     pub expires: Instant,
 }
 
-/// 仅保存普通队伍与未决邀请。调用方串行提交，时间由同一单调时钟提供。
+/// 普通队伍、未决邀请与首房加载。调用方串行提交，时间由同一单调时钟提供。
 pub struct Parties {
     capacity: usize,
     lifetime: Duration,
@@ -94,17 +105,21 @@ impl Parties {
         let version = self.next()?;
         if let Some(r) = self.rosters.iter_mut().find(|r| r.leader == from) {
             r.members.push(actor);
-            r.version = version;
+            r.revise(version);
         } else {
-            self.rosters.push(Roster { version, leader: from, members: vec![from, actor] });
+            self.rosters.push(Roster { version, leader: from, members: vec![from, actor], loading: None });
         }
         self.cancel_for(from);
         self.cancel_for(actor);
         Ok(version)
     }
 
+    /// 失去原区域或绑定时，撤销这个成员参与的未决操作。
     pub fn cancel_for(&mut self, actor: Member) {
         self.pending.retain(|i| i.from != actor && i.to != actor);
+        if let Some(roster) = self.rosters.iter_mut().find(|r| r.members.contains(&actor)) {
+            roster.loading = None;
+        }
     }
 
     pub fn transfer(&mut self, leader: Member, version: u64, to: Member) -> Result<u64> {
@@ -112,7 +127,7 @@ impl Parties {
             && leader != to && r.members.contains(&to)).context("不能移交队长")?;
         let next = self.next()?;
         self.rosters[index].leader = to;
-        self.rosters[index].version = next;
+        self.rosters[index].revise(next);
         self.cancel_for(leader);
         Ok(next)
     }
@@ -128,7 +143,7 @@ impl Parties {
         if roster.members.is_empty() {
             self.rosters.swap_remove(index);
         } else {
-            roster.version = next;
+            roster.revise(next);
             if leader == target {
                 roster.leader = roster.members[0];
             }
@@ -145,6 +160,72 @@ mod tests {
 
     fn member(id: u16) -> Member {
         Member { account: AccountId(id), character: id, binding: u64::from(id) }
+    }
+
+    #[test]
+    fn party_room_rejects_late_tickets_and_restarts_without_dissolving() -> Result<()> {
+        let [a, b] = [1, 2].map(member);
+        let now = Instant::now();
+        let ttl = Duration::from_secs(7);
+        let choice = RoomChoice { dungeon: 101, maze: 3, difficulty: 1 };
+        let mut p = Parties::new(4, ttl)?;
+        let invite = p.invite(a, b, None, now)?;
+        let version = p.accept(b, a, invite.id, now)?;
+        assert!(p.begin_room(b, version, choice, 42, now, ttl).is_err());
+        assert!(p.begin_room(a, version, choice, 42, now, Duration::ZERO).is_err());
+        let first = p.begin_room(a, version, choice, 42, now, ttl)?;
+        let old = p.room_ticket(a, now)?;
+        assert_eq!(p.room_loaded(a, old, now)?, RoomProgress::Waiting { loaded: 1, total: 2 });
+        assert_eq!(p.begin_room(a, version, choice, 42, now + ttl / 2, ttl)?, first);
+        assert!(p.begin_room(a, version, choice, 43, now + ttl / 2, ttl).is_err());
+        assert!(p.room_loaded(a, old, first.expires).is_err());
+        let now = first.expires;
+        let load = p.begin_room(a, version, choice, 42, now, ttl)?;
+        assert_ne!(load.id, first.id);
+        let ticket = p.room_ticket(b, now)?;
+        assert!(p.exit_room(a, ticket, now).is_err());
+        assert_eq!(p.room_loaded(b, ticket, now)?, RoomProgress::Waiting { loaded: 1, total: 2 });
+        p.exit_room(b, ticket, now)?;
+        let retry = p.begin_room(a, version, choice, 42, now, ttl)?;
+        assert_ne!(load.id, retry.id);
+        assert!(p.exit_room(b, ticket, now).is_err());
+        assert!(p.room_loaded(b, ticket, now).is_err());
+        assert_eq!(p.room_ticket(b, now)?.load(), retry);
+        Ok(())
+    }
+
+    #[test]
+    fn party_room_follows_roster_changes_and_uses_all_members() -> Result<()> {
+        let [a, b, c] = [1, 2, 3].map(member);
+        let now = Instant::now();
+        let ttl = Duration::from_secs(7);
+        let choice = RoomChoice { dungeon: 101, maze: 3, difficulty: 1 };
+        let mut p = Parties::new(4, ttl)?;
+        let invite = p.invite(a, b, None, now)?;
+        let first = p.accept(b, a, invite.id, now)?;
+        p.begin_room(a, first, choice, 42, now, ttl)?;
+        let old = p.room_ticket(a, now)?;
+        let offer = p.invite(a, c, Some(first), now)?;
+        let second = p.accept(c, a, offer.id, now)?;
+        assert!(p.room_loaded(a, old, now).is_err());
+        assert!(p.begin_room(a, first, choice, 42, now, ttl).is_err());
+        p.begin_room(a, second, choice, 42, now, ttl)?;
+        let old = p.room_ticket(b, now)?;
+        let version = p.transfer(a, second, b)?;
+        assert!(p.room_loaded(b, old, now).is_err());
+        let load = p.begin_room(b, version, choice, 42, now, ttl)?;
+        for (i, member) in [c, b].into_iter().enumerate() {
+            let ticket = p.room_ticket(member, now)?;
+            assert_eq!(p.room_loaded(member, ticket, now)?, RoomProgress::Waiting { loaded: i + 1, total: 3 });
+        }
+        let ticket = p.room_ticket(a, now)?;
+        assert_eq!(p.room_loaded(a, ticket, now)?, RoomProgress::Ready { load, members: vec![a, b, c] });
+        assert!(p.room_loaded(a, ticket, now).is_err());
+        p.begin_room(b, version, choice, 42, now, ttl)?;
+        let old = p.room_ticket(a, now)?;
+        p.remove(c, version, c)?;
+        assert!(p.room_loaded(a, old, now).is_err());
+        Ok(())
     }
 
     #[test]

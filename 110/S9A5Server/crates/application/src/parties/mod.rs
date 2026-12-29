@@ -3,8 +3,10 @@
 use crate::{App, ClientSession, TownPresence, session::Scene};
 use anyhow::{Context, Result, ensure};
 use game::parties::{Member, Parties};
-pub use game::parties::{Invitation, Roster};
+pub use game::parties::{Invitation, RoomChoice, RoomLoad, RoomProgress, RoomTicket, Roster};
 use std::time::{Duration, Instant};
+
+mod rooms;
 
 #[derive(Clone, Copy)]
 pub struct Peer<'a> {
