@@ -1329,7 +1329,7 @@ public sealed class ServerComposition : IAsyncDisposable
 			};
 			if (inventory != null)
 			{
-				inventory.GuildCombatBonus = (CharacterRecord ch) => guild.ActiveCombatBonus(ch.Id);
+				inventory.GuildCombatBonus = (CharacterRecord ch) => guild.ActivePersistentCombatBonus(ch.Id);
 				inventory.GuildEntityIdentity = (CharacterRecord ch) =>
 				{
 					NativeGuildEntityIdentity nativeGuildEntityIdentity = guild.ReadGuildEntityIdentity(ch.Id);

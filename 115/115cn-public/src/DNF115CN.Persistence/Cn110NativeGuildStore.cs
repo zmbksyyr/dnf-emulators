@@ -586,6 +586,11 @@ public sealed partial class Cn110GuildR28
 				List<NativeGuildRankInfo> ranks = ReadRanks(val, @int);
 				List<NativeGuildBenefitState> guildBenefits = ReadActiveBenefits(val, @int, 0L, num);
 				List<NativeGuildBenefitState> personalBenefits = ReadActiveBenefits(val, @int, character, num);
+				// 守护石是公会常驻福利，按已生效等级投影一次，不写入计时福利表。
+				int stoneBenefitId = 1003 + (hallRank - 1) * 5;
+				guildBenefits.RemoveAll(b => b.BenefitId is 1003 or 1008 or 1013 or 1018 or 1023);
+				guildBenefits.Add(new NativeGuildBenefitState(stoneBenefitId, 1, 0L));
+				guildBenefits.Sort((a, b) => a.BenefitId.CompareTo(b.BenefitId));
 				NativeGuildNpcState coachNpc = list.FirstOrDefault((NativeGuildNpcState n) => n.NpcId == 400001064) ?? new NativeGuildNpcState(400001064, 1, 0L, 0L);
 				byte[] trainerBuffStates = BuildTrainerBuffStates(val, @int, character, coachNpc, num);
 				uint num4 = CountCharacterInventoryItem(val, null, character, 490011648u);
