@@ -1479,6 +1479,137 @@ fn finish_13128(rejoin: bool) -> Result<()> {
     settle_and_continue_story(&app, &mut s, 13128, 13130)
 }
 
+#[test]
+#[ignore = "需要原生任务资源，核对 13130 缓存回访不计入过门条件"]
+fn v50_story_13130_counts_distinct_rooms_even_after_backtracking() -> Result<()> {
+    let (app, mut s) = story_start_from(13130, 106, 3, None)?;
+    let (d, _, _) = enter_battle(&app, &mut s, 13130, 100002783)?;
+    let route = path(d)?;
+    assert_eq!(route.len(), 8);
+    reach_room(&app, &mut s, d, route[6])?;
+    for (key, actor) in targets(&app, &s) {
+        defeat_actor(&app, &mut s, key, actor)?;
+    }
+    // 只在任务判定处模拟通关，实际战局仍需进入末房击败首领。
+    let mut clear = crate::handlers::dungeons::BattleProgress::default();
+    clear.cleared = true;
+    let id = quest_progress_id(13130);
+    for (step, rooms) in [(5, 7), (6, 7), (7, 8)] {
+        let mut door = [0; 11];
+        door[..2].copy_from_slice(&d.rooms[route[step]].cell);
+        app.dispatch(&mut s, 45, &door, 102)?;
+        app.dispatch(&mut s, 37, &[], 102)?;
+        let run = s.solo.as_ref().unwrap();
+        assert_eq!(run.room, route[step]);
+        assert_eq!(run.initialized_rooms(), rooms);
+        let advances = app.solo_quest_advances(run, &clear);
+        assert_eq!(advances.iter().any(|row| row.0 == id), rooms == 8);
+        assert_eq!(app.db.progress(s.selected.unwrap(), id)?.completed, 0);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要原生任务资源，核对 13130 八房通关、满包返城和腾格交付"]
+fn v50_story_13130_retires_seven_and_preserves_the_claim_until_three_slots_are_free() -> Result<()> {
+    let (app, mut s) = story_start_from(13130, 106, 3, None)?;
+    let hero = s.selected.unwrap();
+    let catalog = &app.resources.quests.native_quests;
+    let q = catalog.get(13130).context("缺少条件通关任务")?;
+    assert_eq!(q.minimum_room_transitions, 7);
+    let (d, _, _) = enter_battle(&app, &mut s, 13130, 100002783)?;
+    app.dispatch(&mut s, 37, &[], 102)?;
+    cross_story_doors(&app, &mut s, d, 100004794, [4, 7, 8, 7, 10, 9, 11])?;
+    assert_eq!(s.solo.as_ref().unwrap().initialized_rooms(), 8);
+    let progress = || app.db.progress(hero, q.progress.id);
+    assert_eq!(progress()?.completed, 0);
+    verify_group_retirement(&app, &mut s, d, 0, 0, 7)?;
+    app.dispatch(&mut s, 46, &[], 103)?;
+    for (op, body) in [(71, &[0, 0][..]), (69, &[]), (70, &[])] {
+        let reply = app.dispatch(&mut s, op, body, 104)?;
+        assert!(reply.iter().any(|p| p.kind == 1 && p.id == op && p.body.first() == Some(&1)));
+    }
+    let ready = progress()?;
+    assert!(ready.accepted && !ready.claimed && ready.completed == q.progress.target);
+    let role = app.db.get(hero)?;
+    let rewards: Vec<_> = q.progress.items.iter().chain(q.rewards_for_character(role.job, role.grow))
+        .map(|r| (r.template, r.quantity)).collect();
+    assert_eq!(rewards, [(100345692, 1), (100353832, 1), (100390744, 1)]);
+    let initial = app.db.assets(hero)?;
+    let filler = app.resources.items.get(rewards[0].0)?;
+    let full = app.db.edit_assets(hero, initial.revision, |assets, _| {
+        assets.grant(filler, (56 - occupied_equipment_slots(&initial)).try_into()?, serde_json::Value::Null)
+    })?;
+    assert_eq!(occupied_equipment_slots(&full), 56);
+    let [lo, hi] = 13130u16.to_le_bytes();
+    let claim = [34, 0, lo, hi, 255, 255, 1, 0, 255, 255];
+    let blocked = |s: &mut Session, before: &game::inventory::Assets| -> Result<()> {
+        let battle = s.solo.clone();
+        let current = json!(app.db.get(hero)?);
+        let err = app.dispatch(s, 34, &claim, 105).unwrap_err();
+        assert_eq!(err.root_cause().to_string(), "背包空间不足");
+        assert_eq!(app.db.assets(hero)?, *before);
+        assert_eq!(json!(app.db.get(hero)?), current);
+        assert_eq!(s.solo, battle);
+        assert_eq!(app.db.solo_run(hero, d.id)?, battle);
+        assert_eq!(progress()?, ready);
+        assert!(!app.db.progress(hero, quest_progress_id(13132))?.accepted);
+        Ok(())
+    };
+    blocked(&mut s, &full)?;
+    app.dispatch(&mut s, 42, &[], 105)?;
+    assert!(s.solo.is_none() && app.db.solo_run(hero, d.id)?.is_none());
+    let (mut town, _) = login(&app, 11, 1);
+    assert_eq!(town.selected, Some(hero));
+    let home = app.resources.catalog.starting_town.context("缺少赛丽亚房间")?;
+    town.loc = Location::new(home.town, home.area, home.x, home.y);
+    assert_eq!(town.town_region(), Some((38, 1)));
+    assert!(town.solo.is_none());
+    assert_eq!(progress()?, ready);
+    assert_eq!(app.db.get(hero)?.experience, role.experience);
+    blocked(&mut town, &full)?;
+    let free = |count: usize| {
+        app.db.edit_assets(hero, app.db.asset_revision(hero)?, |assets, _| {
+            for _ in 0..count {
+                let index = assets.items.iter().position(|item| item.identity().1 >= initial.next_item_id)
+                    .context("缺少占位装备")?;
+                assets.take(index, 1)?;
+            }
+            Ok(())
+        })
+    };
+    let two = free(2)?;
+    assert_eq!(occupied_equipment_slots(&two), 54);
+    blocked(&mut town, &two)?;
+    assert!(command(&app, &mut town, 31, 13132, &[]).is_err());
+    assert!(!app.db.progress(hero, quest_progress_id(13132))?.accepted);
+    let before = free(1)?;
+    assert_eq!(occupied_equipment_slots(&before), 53);
+    let reply = app.dispatch(&mut town, 34, &claim, 106)?;
+    assert!(reply[0].kind == 1 && reply[0].id == 34 && reply[0].body[0] == 1);
+    let paid = app.db.assets(hero)?;
+    assert_eq!(paid.next_item_id - before.next_item_id, 3);
+    assert_eq!(occupied_equipment_slots(&paid), 56);
+    assert!(before.items.iter().all(|old| paid.items.contains(old)));
+    for (i, expected) in rewards.iter().enumerate() {
+        let item = paid.items.iter().find(|it| it.identity() == (hero, before.next_item_id + i as i64))
+            .context("缺少交付的装备")?;
+        assert_eq!((item.template, item.quantity), *expected);
+    }
+    assert_eq!(paid.gold - before.gold, catalog.gold(q, role.level).unwrap());
+    let grown = app.db.get(hero)?;
+    assert!(grown.cumulative_experience(&app.resources.catalog)? > role.cumulative_experience(&app.resources.catalog)?);
+    assert!(progress()?.claimed);
+    let again = app.dispatch(&mut town, 34, &claim, 107)?;
+    assert!(again[0].kind == 1 && again[0].id == 34 && again[0].body[0] == 1);
+    assert_eq!(app.db.assets(hero)?, paid);
+    assert_eq!(json!(app.db.get(hero)?), json!(grown));
+    assert!(!app.db.progress(hero, quest_progress_id(13132))?.accepted);
+    command(&app, &mut town, 31, 13132, &[])?;
+    assert!(app.db.progress(hero, quest_progress_id(13132))?.accepted);
+    Ok(())
+}
+
 fn reject_scripted_actor(app: &App, s: &mut Session, d: &SoloDungeon, ordinal: u32) -> Result<()> {
     let hero = s.selected.unwrap();
     let run = s.solo.as_ref().unwrap();
