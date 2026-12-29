@@ -36,6 +36,8 @@ try
         """;
     cmd.ExecuteNonQuery();
     Check(store.FindByCharacter(1) == null && store.FindCharacter(1)?.AccountId == 1,"bootstrap and idempotent schema");
+    Check(store.CreateLocal(1,1,3,1)==null && store.CreateLocal(2,1,2,1)==null && store.FindByCharacter(1)==null,
+        "local GM relationship rechecks both account owners under write lock");
     var chars = new SqliteCharacterStore(db);
     var items = new SqliteInventoryStore(db);
     var cash = new SqliteCashShopStore(db);

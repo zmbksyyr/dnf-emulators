@@ -237,6 +237,8 @@ public sealed class ServerComposition : IAsyncDisposable
 
 	public IReadOnlyList<Cn115SeonPreparation> Seon { get; private set; } = Array.Empty<Cn115SeonPreparation>();
 
+	public Cn115Marriage? Marriage { get; private set; }
+
 	public Cn115GmConsole? Console { get; private set; }
 
 	public Cn115GmAdministration? Administration { get; private set; }
@@ -3181,6 +3183,7 @@ public sealed class ServerComposition : IAsyncDisposable
 			serverComposition.Assault = assault;
 			serverComposition.Seon = seon.ToArray();
 			serverComposition.Console = cn115GmConsole;
+			serverComposition.Marriage = handlers.OfType<Cn115ChatHandler>().FirstOrDefault()?.Marriage;
 			serverComposition.Administration = administration;
 			serverComposition.SchemaVersion = num;
 			serverComposition.Content = live;

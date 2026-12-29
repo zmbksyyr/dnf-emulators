@@ -247,7 +247,7 @@ public sealed partial class Cn115Marriage
             return "对方角色已有婚约。";
         }
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        MarriageRelation? married = _store.Create(selfId, target.Id, 4, now, now);
+        MarriageRelation? married = _store.CreateLocal(accountId, selfId, target.Id, now);
         if (married is null) return "一键结婚失败：角色状态冲突。";
         await PublishStateAsync(c, selfId, married, false, ct);
         _log.Write(ProtocolLogLevel.Info, "MARRIAGE", $"GM chat one-click marriage self={selfId} partner={target.Id} couple={married.Id}", c.ConnectionId);

@@ -110,7 +110,7 @@ public sealed partial class Cn115Marriage
         if (response == 0)
         {
             if (op == 1)
-                pair = _store.Create(from,self,1,Clock.GetUtcNow().ToUnixTimeSeconds());
+                pair = _store.Engage(from,self,Clock.GetUtcNow().ToUnixTimeSeconds());
             else if (_store.FindByCharacter(self) is { State:1 } engaged && engaged.Id == invite.Couple &&
                      PartnerOf(engaged,self) == from && _store.UpdateState(engaged.Id,1,2,0))
                 pair = engaged with { State=2 };

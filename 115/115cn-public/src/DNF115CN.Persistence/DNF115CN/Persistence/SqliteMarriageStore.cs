@@ -123,7 +123,13 @@ public sealed class SqliteMarriageStore(SqliteConnectionFactory factory)
         return r.Read() ? Read(r) : null;
     }
 
-    public MarriageRelation? Create(long firstId, long secondId, byte state, long now, long marriedAt = 0)
+    public MarriageRelation? CreateLocal(long accountId,long firstId,long secondId,long now) =>
+        accountId > 0 ? Create(firstId,secondId,4,now,now,accountId) : null;
+
+    public MarriageRelation? Engage(long firstId,long secondId,long now) =>
+        Create(firstId,secondId,1,now,0,null);
+
+    private MarriageRelation? Create(long firstId, long secondId, byte state, long now, long marriedAt, long? accountId)
     {
         if (firstId == secondId || state is not (1 or 4)) return null;
         using SqliteConnection db = factory.Open();
@@ -135,6 +141,12 @@ public sealed class SqliteMarriageStore(SqliteConnectionFactory factory)
             check.Parameters.AddWithValue("$a", firstId);
             check.Parameters.AddWithValue("$b", secondId);
             if (Convert.ToInt64(check.ExecuteScalar()) != 0) return null;
+            if (accountId.HasValue)
+            {
+                check.CommandText = "SELECT COUNT(*) FROM character WHERE character_id IN ($a,$b) AND account_id=$account";
+                check.Parameters.AddWithValue("$account",accountId.Value);
+                if (Convert.ToInt64(check.ExecuteScalar()) != 2) return null;
+            }
         }
         long id;
         using (SqliteCommand insert = db.CreateCommand())

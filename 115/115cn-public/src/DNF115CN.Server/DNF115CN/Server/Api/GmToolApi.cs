@@ -80,6 +80,11 @@ public static class GmToolApi
 			adminManagement = (admin != null),
 			clientFingerprint = c.Content?.Source.Fingerprint
 		}));
+		routeGroupBuilder.MapGet("/characters/{characterId:long}/wedding",
+			(Func<long, long, IResult>)((long characterId, long accountId) => GmWeddingApi.Get(c, characterId, accountId)));
+		routeGroupBuilder.MapPost("/characters/{characterId:long}/wedding-marry",
+			(Func<long, GmWeddingApi.MarryRequest, IResult>)((long characterId, GmWeddingApi.MarryRequest request) =>
+				GmWeddingApi.Marry(c, characterId, request)));
 		routeGroupBuilder.MapGet("/weiyang/catalog", (Func<IResult>)(() =>
 		{
 			Lazy<Cn115GmWeiyang> lazy = c.Mail?.Weiyang;
