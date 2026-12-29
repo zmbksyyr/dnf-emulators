@@ -26,6 +26,65 @@ fn storm_weekly_limits_preserve_inline_counts_and_reject_duplicates() -> Result<
 }
 
 #[test]
+fn storm_castle_uses_each_guide_entry_and_rejects_conflicts() -> Result<()> {
+    let token = |value| Token {
+        kind: 0,
+        value,
+        text: None,
+    };
+    let header: Fields<'_> = &[(
+        "[difficulty another dungeon]",
+        &[token(15), token(16), token(0)],
+    )];
+    let fields: Fields<'_> = &[("[minimum required level]", &[token(95)])];
+    let rows = "[contents guide info]
+        [open condition level] 95
+        [dungeon index] 15
+        [guide dungeon index] 15
+        [using diff control] 1
+        [using custom diff] 0
+        [custom diff dot info] 2 0
+        [text info]
+        0 `level` 95 100 2 `dungeon limit fame` 15 4 `room fatigue` 3
+        [/text info]
+        [/contents guide info]
+        [link contents guide info]
+        [open condition level] 95
+        [dungeon index] 16
+        [guide dungeon index] 16
+        [using diff control] 1
+        [using custom diff] 1
+        [custom diff dot info] 2 1
+        [text info]
+        0 `level` 95 100 4 `room fatigue` 7 2 `dungeon limit fame` 16
+        [/text info]
+        [recommend fame value] 123
+        [/link contents guide info]";
+    assert_eq!(castle::room_cost(rows, 15, 0, header, fields)?, 3);
+    let read = |text: &str| castle::room_cost(text, 16, 1, header, fields);
+    assert_eq!(read(rows)?, 7);
+    assert!(read(&format!("{rows}\n{rows}")).is_err());
+    for (from, to) in [
+        ("[guide dungeon index] 16", "[guide dungeon index] 15"),
+        ("[open condition level] 95", "[open condition level] 94"),
+        ("[custom diff dot info] 2 1", "[custom diff dot info] 2 0"),
+        ("[using custom diff] 1", "[using custom diff] 0"),
+        ("`level` 95 100", "`level` 95 94"),
+        ("`dungeon limit fame` 16", "`dungeon limit fame` 15"),
+        ("[/text info]", "[other]\n[/text info]"),
+        ("4 `room fatigue` 7", ""),
+        ("`room fatigue` 7", "`room fatigue` 0"),
+        ("`room fatigue` 7", "`room fatigue` 65536"),
+        ("`room fatigue` 7", "`room fatigue` 7 3 `room fatigue` 1"),
+    ] {
+        assert!(read(&rows.replace(from, to)).is_err(), "{to}");
+    }
+    let conflicting = [fields[0], ("[use fatigue only start dungeon]", &[][..])];
+    assert!(castle::room_cost(rows, 16, 1, header, &conflicting).is_err());
+    Ok(())
+}
+
+#[test]
 fn storm_rejects_disabled_and_ambiguous_difficulty_mappings() -> Result<()> {
     let numbers = |values: &[i32]| {
         values
@@ -336,7 +395,18 @@ fn v50_storm_routes_use_native_entrances_difficulty_and_tickets() -> Result<()> 
                 assert!(r.warps.is_empty());
             }
             if matches!(r.mode, Mode::Castle) {
-                assert_eq!(d.fatigue, FatigueRule::Unknown);
+                assert_eq!(d.fatigue, FatigueRule::PerRoom(1));
+                // 模拟服务端确认的当期门槛，静态档不能被同图参数覆盖。
+                let current = (id, 45555);
+                let allows = |level, completed: &[u32], fame, rule| {
+                    d.allows_variable_fame_entry(level, completed, &[], fame, rule)
+                };
+                assert_eq!(allows(110, &[13488], 45555, current), id == 400002193);
+                assert!(!allows(110, &[13488], 45555, (root, 45555)));
+                assert!(!allows(110, &[13488], 45555, (id, 0)));
+                assert!(!allows(110, &[13488], 45554, current));
+                assert!(!allows(109, &[13488], 45555, current));
+                assert!(!allows(110, &[], 45555, current));
             }
             if let Mode::Daily { cost, .. } = &r.mode {
                 for &id in guide
@@ -441,7 +511,9 @@ fn v50_storm_experience_uses_the_selected_difficulty_and_all_maze_flags() -> Res
 #[ignore = "需要原始资源"]
 fn v50_storm_draws_only_within_the_selected_gate_and_difficulty() -> Result<()> {
     let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
-    let guide = Guide::load(&mut archive)?;
+    let mut guide = Guide::load(&mut archive)?;
+    // 模拟动态档意外混入静态门槛。第二座城镇仍须按本图当期门槛和本地前置复核。
+    assert!(guide.fame.insert(400002193, Some([Some(1); 5])).is_none());
     let mut loader = DungeonLoader::new(&mut archive, None, None);
     let mut items = ItemCatalog::default();
     for (root, difficulty, id, count) in [
@@ -452,6 +524,7 @@ fn v50_storm_draws_only_within_the_selected_gate_and_difficulty() -> Result<()> 
         (100003295, 1, 100003296, 24),
         (100003295, 2, 100003297, 24),
         (400002192, 0, 400002192, 3),
+        (400002192, 1, 400002193, 3),
     ] {
         let mut request = source(root, 0);
         request.town = 174;
@@ -463,7 +536,14 @@ fn v50_storm_draws_only_within_the_selected_gate_and_difficulty() -> Result<()> 
         assert_eq!((route.id, route.maze), (id, count - 1));
         assert!(route.matches_selection(0) && route.matches_selection(350));
         assert!(!route.matches_selection(340));
-        assert!(route.allows_entry_with_fame(110, &[21115], &[], route.minimum_fame));
+        if id == 400002193 {
+            assert_eq!(route.storm().unwrap().minimum_fame, None);
+            assert!(!route.allows_entry_with_fame(110, &[21115], &[], u32::MAX));
+            assert!(route.allows_variable_fame_entry(110, &[21115], &[], 9, (id, 9)));
+            assert!(!route.allows_variable_fame_entry(110, &[13488], &[], 9, (id, 9)));
+        } else {
+            assert!(route.allows_entry_with_fame(110, &[21115], &[], route.minimum_fame));
+        }
         assert!(!route.allows_entry_with_fame(110, &[13488], &[], u32::MAX));
         request.id = id;
         request.maze = route.maze;

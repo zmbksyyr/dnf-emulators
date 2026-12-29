@@ -28,6 +28,8 @@ pub struct Entry<'a> {
     pub selection: u32,
     pub level: u8,
     pub fame: u32,
+    /// 本轮维护后服务端已确认的 (实际战斗图号, 入场名望)。推荐名望和角色面板不能代替。
+    pub variable_fame: Option<(u32, u32)>,
     pub fatigue: Option<u16>,
     pub completed: &'a [u32],
     pub active: &'a [u32],
@@ -39,12 +41,21 @@ impl Entry<'_> {
             id != 0
                 && (self.town, self.area) == (dungeon.town, dungeon.area)
                 && dungeon.matches_selection(self.selection)
-                && dungeon.allows_entry_with_fame(
-                    self.level,
-                    self.completed,
-                    self.active,
-                    self.fame
-                ),
+                && match self.variable_fame {
+                    Some(threshold) => dungeon.allows_variable_fame_entry(
+                        self.level,
+                        self.completed,
+                        self.active,
+                        self.fame,
+                        threshold,
+                    ),
+                    None => dungeon.allows_entry_with_fame(
+                        self.level,
+                        self.completed,
+                        self.active,
+                        self.fame,
+                    ),
+                },
             "风暴入口、任务、等级或名望未满足"
         );
         Ok(())
@@ -439,7 +450,7 @@ pub fn prepare_daily(
     Ok((Run::new(id, now, dungeon), due))
 }
 
-/// 普通逆鳞给出开局用量，幽城保留原生声明和核对结果，未知不代表免费。
+/// 普通逆鳞给出开局用量。幽城在这里仅预检，首次加载每个房间时才产生用量。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cost {
     Daily(DailyCost),
@@ -466,6 +477,11 @@ pub struct Visit {
     town: u32,
     area: u32,
     root: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    variable_fame: Option<(u32, u32)>,
+    // 离开过的房间必定已加载。另记本次挑战的首次加载数，断线清除 loaded 时仍能识别当前房。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    castle_loads: Option<usize>,
     #[serde(default)]
     closed: bool,
     pub run: Run,
@@ -477,7 +493,7 @@ impl Visit {
         (self.town, self.area)
     }
 
-    /// 只供预演，不作为扣费成功的凭据。幽城未确认疲劳规则时也可离线验证路线。
+    /// 只供预演，不作为扣费成功的凭据。
     pub fn prepare(
         dungeon: &SoloDungeon,
         challenge: Challenge<'_>,
@@ -505,8 +521,8 @@ impl Visit {
                 entry.check(dungeon, id)?;
                 let check = check_fatigue(dungeon, None, entry.fatigue, None)?;
                 ensure!(
-                    dungeon.fatigue == FatigueRule::Unknown
-                        || matches!(check, FatigueCheck::Sufficient | FatigueCheck::NotRequired),
+                    matches!(dungeon.fatigue, FatigueRule::PerRoom(1..))
+                        && check == FatigueCheck::Sufficient,
                     "风暴幽城疲劳不足或未确认"
                 );
                 (
@@ -526,6 +542,8 @@ impl Visit {
                 town: dungeon.town,
                 area: dungeon.area,
                 root: rule.root,
+                variable_fame: entry.variable_fame,
+                castle_loads: (rule.mode == Mode::Castle).then_some(0),
                 closed: false,
                 run,
             },
@@ -542,11 +560,35 @@ impl Visit {
                 && self.run.id != 0
                 && (self.account, self.character) == (account.0, character)
                 && (self.town, self.area, self.root) == (dungeon.town, dungeon.area, rule.root)
-                && rule.minimum_fame.is_some()
+                && match self.variable_fame {
+                    Some((id, minimum)) =>
+                        rule.mode == Mode::Castle
+                            && rule.variable_fame
+                            && rule.minimum_fame.is_none()
+                            && id == dungeon.id
+                            && minimum > 0,
+                    None => !rule.variable_fame && rule.minimum_fame.is_some(),
+                }
                 && !matches!(rule.mode, Mode::Weekly { .. }),
             "风暴战局角色或入口不符"
         );
         check_route(&self.run, dungeon)?;
+        if rule.mode == Mode::Castle {
+            let previous = self.run.visited.len();
+            let loads = self.castle_loads.context("幽城缺少原局加载记录")?;
+            ensure!(
+                matches!(dungeon.fatigue, FatigueRule::PerRoom(1..))
+                    && (loads == previous + 1
+                        || loads == previous
+                            && !self.run.loaded
+                            && !self.run.dead
+                            && self.run.killed.is_empty()
+                            && self.run.cleared.is_none()),
+                "幽城房间加载记录与路线不符"
+            );
+        } else {
+            ensure!(self.castle_loads.is_none(), "普通逆鳞混入幽城加载记录");
+        }
         ensure!(
             !self.run.settled || self.run.settled_in_last_room(dungeon),
             "风暴结算现场不符"
@@ -563,6 +605,34 @@ impl Visit {
     ) -> Result<()> {
         self.check(dungeon, account, character)?;
         self.run.resume(dungeon, now)
+    }
+
+    /// 幽城仅在每格第一次成功加载时预演扣费。已付首房的战局可在余额耗尽后继续。
+    /// 同一次加载重报返回 None。折返与重新加载返回 Some(0)，调用方与战局一起提交。
+    pub fn load_castle_room(
+        &mut self,
+        dungeon: &SoloDungeon,
+        account: AccountId,
+        character: u16,
+        remaining: u16,
+    ) -> Result<Option<u16>> {
+        self.check(dungeon, account, character)?;
+        let FatigueRule::PerRoom(cost) = dungeon.fatigue else {
+            anyhow::bail!("当前副本不按房间消耗疲劳")
+        };
+        let loaded = self.castle_loads.as_mut().context("当前不在风暴幽城")?;
+        if self.run.loaded {
+            return Ok(None);
+        }
+        ensure!(*loaded > 0 || remaining >= cost, "幽城首房疲劳不足");
+        let due = if *loaded == self.run.visited.len() {
+            *loaded += 1;
+            remaining.min(cost)
+        } else {
+            0
+        };
+        self.run.confirm_loaded();
+        Ok(Some(due))
     }
 
     pub fn settle(

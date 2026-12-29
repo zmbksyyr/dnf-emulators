@@ -1,6 +1,6 @@
 use crate::pvf::Token;
 
-/// 原生 DGN 的疲劳声明。缺项和无法确认的组合都不能推定免耗或每房扣费。
+/// 原生疲劳声明。只有玩法指南明确标注了每房用量时，才允许补充 DGN 缺项。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FatigueRule {
     #[default]
@@ -12,6 +12,7 @@ pub enum FatigueRule {
         cost: u16,
     },
     FirstEntry(u16),
+    PerRoom(u16),
 }
 
 impl FatigueRule {

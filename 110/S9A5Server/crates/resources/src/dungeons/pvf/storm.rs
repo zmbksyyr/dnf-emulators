@@ -2,6 +2,7 @@
 use super::*;
 use crate::dungeons::FatigueRule;
 
+mod castle;
 mod warp;
 pub use warp::{Landing, Warp};
 
@@ -46,7 +47,7 @@ pub enum Mode {
 pub struct Requirements {
     pub root: u32,
     pub difficulty: u8,
-    /// 未注明本图本档位的门槛时只可读取布局。
+    /// 本图本档的静态门槛。动态幽城须由服务端单独确认当期门槛。
     pub minimum_fame: Option<u32>,
     pub variable_fame: bool,
     pub mode: Mode,
@@ -59,6 +60,25 @@ pub struct Requirements {
 impl SoloDungeon {
     pub fn storm(&self) -> Option<&Requirements> {
         self.entrance.storm.as_deref()
+    }
+
+    /// 服务端提供当期战斗图编号及其名望门槛。不能用推荐值或根图门槛替代。
+    pub fn allows_variable_fame_entry(
+        &self,
+        level: u8,
+        completed: &[u32],
+        active: &[u32],
+        fame: u32,
+        (dungeon, minimum): (u32, u32),
+    ) -> bool {
+        self.id == dungeon
+            && self.storm().is_some_and(|rule| {
+                rule.mode == Mode::Castle && rule.variable_fame && rule.minimum_fame.is_none()
+            })
+            && minimum > 0
+            && fame >= minimum
+            && level >= self.minimum_level
+            && self.entrance.allows(completed, active)
     }
 }
 
@@ -486,17 +506,22 @@ impl DungeonLoader<'_> {
             "风暴动态名望声明不符"
         );
         // 普通逆鳞根图明确忽略难度检查且同表存在其它有效档位时，省略的首档按零处理。
-        let minimum_fame = guide.fame.get(&id).copied().flatten().and_then(|row| {
-            row[usize::from(difficulty)].or_else(|| {
-                (!variable_fame
-                    && family == DAILY
-                    && id == root
-                    && difficulty == 0
-                    && row[1..].iter().any(Option::is_some)
-                    && values(&fields, "[ignore check difficulty]").is_ok_and(|v| v.is_empty()))
-                .then_some(0)
-            })
-        });
+        let minimum_fame = guide
+            .fame
+            .get(&id)
+            .copied()
+            .flatten()
+            .filter(|_| !variable_fame)
+            .and_then(|row| {
+                row[usize::from(difficulty)].or_else(|| {
+                    (family == DAILY
+                        && id == root
+                        && difficulty == 0
+                        && row[1..].iter().any(Option::is_some)
+                        && values(&fields, "[ignore check difficulty]").is_ok_and(|v| v.is_empty()))
+                    .then_some(0)
+                })
+            });
         entrance.storm = Some(Box::new(Requirements {
             root,
             difficulty,
@@ -562,10 +587,15 @@ impl DungeonLoader<'_> {
                                 cost: 1..
                             }
                         )
-                        | (CASTLE, _)
+                        | (CASTLE, FatigueRule::Unknown)
                 ),
             "风暴路线不适用于该疲劳或任务规则"
         );
+        if family == CASTLE {
+            let text = self.archive.read_text(castle::GUIDE)?;
+            let cost = castle::room_cost(&text, id, difficulty, &header, &fields)?;
+            dungeon.fatigue = FatigueRule::PerRoom(cost);
+        }
         if family == WEEKLY {
             let warps = warp::load(self.archive, &dungeon)?;
             dungeon.entrance.storm.as_deref_mut().unwrap().warps = warps;

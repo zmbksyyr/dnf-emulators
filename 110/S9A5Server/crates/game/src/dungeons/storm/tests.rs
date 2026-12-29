@@ -28,6 +28,7 @@ fn entry() -> Entry<'static> {
         selection: 0,
         level: 110,
         fame: 30998,
+        variable_fame: None,
         fatigue: Some(30),
         completed: &[13488],
         active: &[],
@@ -36,6 +37,10 @@ fn entry() -> Entry<'static> {
 
 fn clear_room(run: &mut Run, dungeon: &SoloDungeon) -> Result<()> {
     assert!(run.confirm_loaded());
+    clear_loaded_room(run, dungeon)
+}
+
+fn clear_loaded_room(run: &mut Run, dungeon: &SoloDungeon) -> Result<()> {
     let room = &dungeon.rooms[run.room];
     let mut cleared = false;
     for (key, actor) in run.keys().to_vec().into_iter().zip(&room.monsters) {
@@ -121,6 +126,32 @@ fn replay_week(week: &Week, who: Participant, dungeon: &SoloDungeon, run: &mut R
         }
     }
     assert!(run.cleared.is_some());
+    Ok(())
+}
+
+// 原档三个迷宫的最短路线。首房只剩一次用量时，后续清房和续局仍可继续。
+fn replay_castle(
+    visit: &mut Visit,
+    d: &SoloDungeon,
+    account: AccountId,
+    mut remaining: u16,
+) -> Result<()> {
+    let paths = [
+        [0, 2, 5, 8, 10, 11],
+        [0, 1, 3, 2, 4, 11],
+        [0, 1, 4, 7, 10, 11],
+    ];
+    for index in paths[usize::from(d.maze)] {
+        if index != 0 {
+            visit.run.walk(d, d.rooms[index].cell)?;
+        }
+        let due = remaining.min(1);
+        assert_eq!(visit.load_castle_room(d, account, 1, remaining)?, Some(due));
+        remaining -= due;
+        assert_eq!(visit.load_castle_room(d, account, 1, remaining)?, None);
+        clear_loaded_room(&mut visit.run, d)?;
+    }
+    assert_eq!(visit.run.initialized_rooms(), 6);
     Ok(())
 }
 
@@ -827,30 +858,48 @@ fn v50_storm_castle_replays_each_maze_without_assuming_a_free_entry() -> Result<
     let low = Challenge {
         account,
         assets: &assets,
-        entry: entry(),
+        entry: Entry {
+            fame: 42820,
+            ..entry()
+        },
         pass: None,
     };
     let qualified = Challenge {
         entry: Entry {
             fame: 42821,
-            fatigue: None,
+            fatigue: Some(1),
             ..entry()
         },
         ..low
     };
-    let unresolved = Cost::Castle {
-        fatigue: FatigueRule::Unknown,
-        check: FatigueCheck::Unknown,
+    let expected = Cost::Castle {
+        fatigue: FatigueRule::PerRoom(1),
+        check: FatigueCheck::Sufficient,
     };
     for maze in 0..3 {
         let mut request = source(400002192, maze);
         let d = loader.storm(&guide, &request, 0, &mut items)?;
         let second = loader.storm(&guide, &request, 1, &mut items)?;
         let mut priced = d.clone();
-        priced.fatigue = FatigueRule::Start {
-            minimum: Some(2),
-            cost: 7,
-        };
+        for invalid in [
+            FatigueRule::Unknown,
+            FatigueRule::Exempt,
+            FatigueRule::PerRoom(0),
+        ] {
+            priced.fatigue = invalid;
+            assert!(Visit::prepare(&priced, qualified, 9, 0).is_err());
+        }
+        for fatigue in [None, Some(0)] {
+            let attempt = Challenge {
+                entry: Entry {
+                    fatigue,
+                    ..qualified.entry
+                },
+                ..qualified
+            };
+            assert!(Visit::prepare(&d, attempt, 9, 0).is_err());
+        }
+        priced.fatigue = FatigueRule::PerRoom(2);
         assert!(Visit::prepare(&priced, qualified, 9, 0).is_err());
         let funded = Challenge {
             entry: Entry {
@@ -859,13 +908,8 @@ fn v50_storm_castle_replays_each_maze_without_assuming_a_free_entry() -> Result<
             },
             ..qualified
         };
-        assert_eq!(
-            Visit::prepare(&priced, funded, 9, 0)?.1,
-            Cost::Castle {
-                fatigue: priced.fatigue,
-                check: FatigueCheck::Sufficient
-            }
-        );
+        let (mut alternate, _) = Visit::prepare(&priced, funded, 9, 0)?;
+        assert_eq!(alternate.load_castle_room(&priced, account, 1, 2)?, Some(2));
         let high = Challenge {
             entry: Entry {
                 fame: u32::MAX,
@@ -881,7 +925,7 @@ fn v50_storm_castle_replays_each_maze_without_assuming_a_free_entry() -> Result<
         };
         assert!(Visit::prepare(&d, with_pass, 9, 0).is_err());
         let (mut v, cost) = Visit::prepare(&d, qualified, 9, 0)?;
-        assert_eq!(cost, unresolved);
+        assert_eq!(cost, expected);
         assert!(v.settle(&d, account, 1).is_err());
         request.town = 174;
         let other = loader.storm(&guide, &request, 0, &mut items)?;
@@ -890,12 +934,14 @@ fn v50_storm_castle_replays_each_maze_without_assuming_a_free_entry() -> Result<
         assert!(v.resume(&other, account, 1, 1).is_err());
         assert!(v.resume(&d, account, 2, 1).is_err());
         assert_eq!(v, before);
-        replay_from(&mut v.run, &d, d.rooms.last().unwrap().map)?;
-        assert_eq!(v.run.initialized_rooms(), 6, "幽城迷宫 {maze} 最短路线");
+        assert!(v.load_castle_room(&d, account, 1, 0).is_err());
+        assert!(v.load_castle_room(&d, account, 2, 1).is_err());
+        assert_eq!(v, before);
+        replay_castle(&mut v, &d, account, 1)?;
         v = serde_json::from_slice(&serde_json::to_vec(&v)?)?;
         v.resume(&d, account, 1, 2)?;
         assert_eq!(v.run.maze(), Some(maze));
-        assert!(v.run.confirm_loaded());
+        assert_eq!(v.load_castle_room(&d, account, 1, 30)?, Some(0));
         v.settle(&d, account, 1)?;
         assert!(v.settle(&d, account, 1).is_err());
         let next = loader.storm(&guide, &source(d.id, (maze + 1) % 3), 0, &mut items)?;
@@ -915,10 +961,70 @@ fn v50_storm_castle_replays_each_maze_without_assuming_a_free_entry() -> Result<
         assert!(v.retry(&d, &next, low, 10, 3).is_err());
         assert_eq!(v, saved);
         let due = v.retry(&d, &next, qualified, 10, 3)?;
-        assert_eq!(due, unresolved);
+        assert_eq!(due, expected);
+        assert_eq!(v.load_castle_room(&next, account, 1, 1)?, Some(1));
         assert_eq!((v.run.room, v.run.maze()), (0, Some(next.maze)));
         assert_eq!(v.run.current_map(), next.rooms[0].map);
         assert!(v.retry(&next, &d, qualified, 11, 4).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要原始资源"]
+fn v50_storm_castle_expert_requires_the_current_dungeon_threshold_on_each_challenge() -> Result<()>
+{
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let guide = Guide::load(&mut archive)?;
+    let mut items = ItemCatalog::default();
+    let mut loader = DungeonLoader::new(&mut archive, None, None);
+    let account = AccountId(7);
+    let assets = bag()?;
+    for maze in 0..3 {
+        let request = source(400002192, maze);
+        let normal = loader.storm(&guide, &request, 0, &mut items)?;
+        let d = loader.storm(&guide, &request, 1, &mut items)?;
+        // 仅模拟维护快照，三个迷宫使用不同测试值，不依赖某周榜单。
+        let threshold = 51000 + u32::from(maze);
+        let challenge = |variable_fame| Challenge {
+            account,
+            assets: &assets,
+            entry: Entry {
+                fame: threshold,
+                variable_fame,
+                ..entry()
+            },
+            pass: None,
+        };
+        for invalid in [
+            None,
+            Some((normal.id, threshold)),
+            Some((d.id, 0)),
+            Some((d.id, threshold + 1)),
+        ] {
+            assert!(Visit::prepare(&d, challenge(invalid), 9, 0).is_err());
+        }
+        assert!(Visit::prepare(&normal, challenge(Some((normal.id, 1))), 9, 0).is_err());
+        let (mut v, _) = Visit::prepare(&d, challenge(Some((d.id, threshold))), 9, 0)?;
+        replay_castle(&mut v, &d, account, 30)?;
+        let mut broken = v.clone();
+        broken.variable_fame = None;
+        assert!(broken.resume(&d, account, 1, 2).is_err());
+        broken.variable_fame = Some((normal.id, threshold));
+        assert!(broken.resume(&d, account, 1, 2).is_err());
+        v = serde_json::from_slice(&serde_json::to_vec(&v)?)?;
+        v.resume(&d, account, 1, 2)?;
+        assert_eq!(v.load_castle_room(&d, account, 1, 0)?, Some(0));
+        v.settle(&d, account, 1)?;
+        let before = v.clone();
+        for latest in [None, Some((d.id, threshold + 1))] {
+            assert!(v.retry(&d, &d, challenge(latest), 10, 3).is_err());
+            assert_eq!(v, before);
+        }
+        let updated = Some((d.id, threshold - 1));
+        v.retry(&d, &d, challenge(updated), 10, 3)?;
+        assert_eq!(v.variable_fame, updated);
+        assert_eq!(v.load_castle_room(&d, account, 1, 1)?, Some(1));
     }
     Ok(())
 }
@@ -962,8 +1068,11 @@ fn v50_storm_castle_detours_restore_defeated_enemies_and_clear_only_at_the_boss(
                 visit = serde_json::from_slice(&serde_json::to_vec(&visit)?)?;
                 visit.resume(&d, account, 1, now)?;
             }
+            assert_eq!(
+                visit.load_castle_room(&d, account, 1, 30)?,
+                Some(u16::from(!revisit))
+            );
             let run = &mut visit.run;
-            assert!(run.confirm_loaded());
             assert_eq!((run.room, run.initialized_rooms()), (index, seen.len()));
             if step == 0 {
                 assert!(run.walk(&d, d.rooms.last().unwrap().cell).is_err());
@@ -1009,8 +1118,22 @@ fn v50_storm_castle_reconnect_keeps_the_second_room_and_cleared_entrance() -> Re
         pass: None,
     };
     let (mut visit, _) = Visit::prepare(&d, challenge, 17, 0)?;
-    let run = &mut visit.run;
-    enter_second_room(run, &d, None)?;
+    assert_eq!(visit.load_castle_room(&d, account, 1, 3)?, Some(1));
+    clear_loaded_room(&mut visit.run, &d)?;
+    let exit = d
+        .rooms
+        .iter()
+        .find(|room| d.destination(0, room.cell).is_some())
+        .unwrap();
+    visit.run.walk(&d, exit.cell)?;
+    visit.resume(&d, account, 1, 1)?;
+    assert_eq!(visit.load_castle_room(&d, account, 1, 2)?, Some(1));
+    let mut invalid = visit.clone();
+    invalid.castle_loads = Some(1);
+    assert!(invalid.resume(&d, account, 1, 2).is_err());
+    invalid.castle_loads = Some(3);
+    assert!(invalid.resume(&d, account, 1, 2).is_err());
+    let run = &visit.run;
     let original = (run.id, run.room, run.current_map(), run.keys().to_vec());
     let mut restored: Visit = serde_json::from_slice(&serde_json::to_vec(&visit)?)?;
     let mut saved = source(restored.run.dungeon_id(), restored.run.maze().unwrap());
@@ -1019,8 +1142,8 @@ fn v50_storm_castle_reconnect_keeps_the_second_room_and_cleared_entrance() -> Re
     assert!(route == d && route.matches_selection(350));
     restored.resume(&route, account, 1, 20)?;
     assert!(restored.settle(&route, account, 1).is_err());
+    assert_eq!(restored.load_castle_room(&route, account, 1, 1)?, Some(0));
     let run = &mut restored.run;
-    assert!(run.confirm_loaded());
     assert_eq!(
         original,
         (run.id, run.room, run.current_map(), run.keys().to_vec())

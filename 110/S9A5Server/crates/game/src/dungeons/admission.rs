@@ -33,7 +33,8 @@ pub fn check_fatigue(
         } => minimum,
         FatigueRule::FirstEntry(_) if first_paid.is_none() => return Ok(Unknown),
         FatigueRule::FirstEntry(_) if first_paid == Some(true) => return Ok(NotRequired),
-        FatigueRule::FirstEntry(cost)
+        FatigueRule::PerRoom(cost)
+        | FatigueRule::FirstEntry(cost)
         | FatigueRule::Start {
             minimum: None,
             cost,
@@ -86,6 +87,24 @@ mod tests {
         dungeon.fatigue = FatigueRule::Minimum(5);
         assert_eq!(check_fatigue(&dungeon, None, Some(4), None)?, Insufficient);
         assert_eq!(check_fatigue(&dungeon, None, Some(5), None)?, Sufficient);
+        Ok(())
+    }
+
+    #[test]
+    fn solo_fatigue_per_room_checks_entry_once() -> Result<()> {
+        let mut dungeon = route()?;
+        dungeon.fatigue = FatigueRule::PerRoom(1);
+        assert_eq!(check_fatigue(&dungeon, None, None, None)?, Unknown);
+        assert_eq!(
+            check_fatigue(&dungeon, None, Some(0), Some(true))?,
+            Insufficient
+        );
+        assert_eq!(check_fatigue(&dungeon, None, Some(1), None)?, Sufficient);
+        let run = Run::start(1, 10, &dungeon, 0)?;
+        assert_eq!(
+            check_fatigue(&dungeon, Some(&run), Some(0), None)?,
+            NotRequired
+        );
         Ok(())
     }
 
