@@ -86,6 +86,7 @@ internal static partial class LocalEntryTests
         yield return("Local entry real SQLite create prepare and deferred COMMIT failures roll back owner publication",CreateRollback);
         yield return("Local entry real SQLite position COMMIT failure leaves memory and durable coordinates equal",PositionRollback);
         yield return("Local entry committed create reply failure restores data on TCP reconnect",CommittedSendFailure);
+        yield return("Local entry concurrent account admission isolates a blocked login and serializes takeover",ConcurrentAdmission);
         yield return("Local entry replacement TCP owner rejects a canceled late prepared position",Replacement);
         yield return("Local entry bounded receive batch peer close and server stop join owners and release ports",Lifecycle);
     }
@@ -1146,6 +1147,49 @@ internal static partial class LocalEntryTests
         Check.True(f.Sink.Traces.Any(t=>t.Outcome is "SendEnqueueFailed" or "SendFailed" or "CanceledBeforeSend"));
         using var reconnect=await Open(f);AssertRoster(await List(reconnect),1,"DURABLEA");
         Check.Equal(1L,Scalar(f.Database,"SELECT count(*) FROM local_entry_characters"));
+    }
+
+    private static async Task ConcurrentAdmission()
+    {
+        await using var f=await Fixture.Create();
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        GameSession CreateSession(string name)=>new(1,new LocalEntryExecutor(f.Store,new SyntheticTemplates())){Account=name};
+        await using var first=CreateSession("entry_a");
+        await using var second=CreateSession("entry_b");
+        await using var replacement=CreateSession(first.Account);
+        var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task Login(GameSession session)=>f.Module.OpenedAsync(TransportKind.Game,
+            new RouteContext(session,(_,_)=>ValueTask.CompletedTask,(_,_)=>
+            {
+                // SQLite has committed. Hold only A's wire admission so B must be able to finish.
+                if(session!=first)return ValueTask.CompletedTask;
+                entered.TrySetResult();
+                return new ValueTask(release.Task.WaitAsync(deadline.Token));
+            }),deadline.Token).AsTask();
+        var blocked=Login(first);
+        await entered.Task.WaitAsync(deadline.Token);
+        var pending=Login(replacement);
+        try
+        {
+            await Login(second);
+            Check.Equal(second.Account,second.Snapshot.Get<LocalAccountSnapshot>()!.Account);
+            Check.True(!pending.IsCompleted&&first.Snapshot.Active);
+            Check.True(replacement.Snapshot.Get<LocalAccountSnapshot>() is null);
+        }
+        finally {release.TrySetResult();}
+        await Task.WhenAll(blocked,pending);
+        Check.True(!first.Snapshot.Active&&first.Completion.IsCompleted);
+        Check.True(replacement.Snapshot.Get<LocalAccountSnapshot>()!.Epoch>first.Snapshot.Get<LocalAccountSnapshot>()!.Epoch);
+        await f.Module.ClosedAsync(TransportKind.Game,first);
+        foreach(var session in new[]{replacement,second})
+        {
+            using var scope=LocalAccountContext.Use(session.Account);
+            var committed=await f.Store.ReadLocalEntryAsync(session.Id,session.Snapshot.Get<LocalAccountSnapshot>()!.Epoch,deadline.Token);
+            Check.Equal(session.Account,committed.Account);
+            session.Cancel();await session.Completion;
+            await f.Module.ClosedAsync(TransportKind.Game,session);
+        }
     }
 
     private static async Task Replacement()

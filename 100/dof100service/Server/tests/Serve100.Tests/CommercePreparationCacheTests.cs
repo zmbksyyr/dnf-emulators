@@ -78,10 +78,10 @@ internal static class CommercePreparationCacheTests
             var commerce=new LocalCommerceCatalog(provider);
             commerce.Prepare();
             foreach(uint id in new uint[]{20,21,22,10,20})commerce.PreheatItem(id);
-            Check.Equal(20u,commerce.SalePrice(20));
+            Check.Equal(18u,commerce.SalePrice(20));
             Check.Equal(0u,commerce.SalePrice(10));
             Check.Throws<InvalidDataException>(()=>commerce.SalePrice(21));
-            Check.Equal(20u,commerce.SalePrice(22));
+            Check.Equal(18u,commerce.SalePrice(22));
             var rewards=commerce.DisassemblyRewards(20,new Random(1));
             Check.Equal(2,rewards.Count);
             Check.Equal(1u,rewards[10]);

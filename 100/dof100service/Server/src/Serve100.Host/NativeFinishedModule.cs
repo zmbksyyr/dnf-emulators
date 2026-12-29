@@ -292,7 +292,9 @@ public static class NativeFinishedModule
             await FlushDeferred(context,token);
             // A same-connection reselect can go from C120 TownReady straight to
             // C35/C1873, skipping the C143 that normally carries N1981, N538 and the title book.
-            if(packet.Opcode==120&&result.Outcome=="LocalEntryTownReady"
+            // If C143 has already arrived, it owns these projections before ACK143.
+            // Never wait for it: short logins and channel changes can omit it entirely.
+            if(packet.Opcode==120&&result.Outcome=="LocalEntryTownReady"&&context.TownBootstrapQueued?.Invoke()!=true
                 &&InTown(context.Session)&&context.ChannelId>0
                 &&context.ChannelId is not (LocalChannelCatalog.FreeDuelId or LocalChannelCatalog.RankedDuelId)
                 &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null,Phase:LocalEntryPhase.TownReady} owner
@@ -470,7 +472,17 @@ public static class NativeFinishedModule
                 if(openingTown&&push.Opcode is 36 or 1330)Defer(context.Session,frame);
                 else await context.SendAsync(frame,token);
                 if(titleFlags is not null&&push.Opcode==LocalTitleQuestPackets.List)
+                {
+                    // N2 可能早于本人对象和簿页初始化。五页到齐后再恢复已选择的动画。
+                    if(context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {Gameplay.CloneTitle:{} clone} actor
+                        &&clone.Visible(actor.Gameplay.StoredTitles,DateTimeOffset.UtcNow.ToUnixTimeSeconds()) is >0 and var item)
+                    {
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,LocalTitleQuestPackets.Clone,
+                            packet.Sequence,LocalTitleQuestPackets.CloneResult(item)),token);
+                        sent++;
+                    }
                     lock(titleFlags)titleFlags.TitlesSent=true;
+                }
                 sent++;
                 // Official native sequence sends N476 right after N1863. The
                 // state comes from the character receipt, never the template.

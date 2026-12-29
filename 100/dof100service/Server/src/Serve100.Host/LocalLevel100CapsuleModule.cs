@@ -25,7 +25,7 @@ public sealed class LocalLevel100CapsuleModule(ILocalQuestCatalog quests)
             bool success=outcome.Result is LocalLevel100CapsuleStatus.Used or LocalLevel100CapsuleStatus.Replay;
             var bodies=new List<(byte Class,ushort Opcode,byte[] Body,bool Compressed)>
                 {(1,507,outcome.Result==LocalLevel100CapsuleStatus.Used?LocalQuestTicketPackets.Accepted(dto):LocalQuestTicketPackets.Rejected(dto),false)};
-            if(!success)bodies.Add((0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(LocalUseItemRules.Notice(outcome.Reason)),false));
+            if(!success)bodies.Add((0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(LocalUseItemRules.Notice(outcome.Reason)),false));
             if(success)
             {
                 if(outcome.Account.Selected is not {} character||outcome.Assets is not {} assets)

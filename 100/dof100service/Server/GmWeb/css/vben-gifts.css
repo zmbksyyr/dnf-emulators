@@ -1,0 +1,42 @@
+/* 活动总表、记录和独立创号设置由 Settings.vue 管理。 */
+#gm-vben #content .vs-settings [data-vs=gifts-0] {grid-template-columns:minmax(0,1fr)}
+#gm-vben #content [data-panel=gifts] .gf-campaigns {padding:0; border:none}
+#gm-vben #content [data-panel=gifts] .gm-tools :is(select,input) {flex:1 1 220px; min-width:0; max-width:420px}
+#gm-vben #content [data-panel=gifts] .gm-tools button:first-of-type {margin-left:auto}
+#gm-vben #content [data-panel=gifts] .gf-link {color:var(--vb-primary);border:0;background:none;box-shadow:none;white-space:nowrap;padding-inline:6px}
+#gm-vben #content .gf-table [data-heading="活动名称"] .gm-cell-slot {display:inline-flex;gap:8px;align-items:center}
+@container gm-records (max-width:800px) {
+    #gm-vben #content .gf-table [data-heading="活动时间"] {grid-column:1/-1}
+    #gm-vben #content .gf-table [data-heading="已送达"]::before {content:attr(data-heading);display:block;color:var(--vb-muted);font-size:12px}
+}
+#gm-vben #content [data-panel=gifts] .gf-link:hover {text-decoration:underline}
+#gm-vben #content [data-panel=gifts] .gf-period {font-variant-numeric:tabular-nums;line-height:1.55}
+#gm-vben #content [data-panel=gifts] .gf-period small {display:block;color:var(--vb-muted);font-size:12px}
+#gm-vben #content [data-panel=gifts] .gm-data-table input[type=checkbox] {width:16px;height:16px;margin:0;cursor:pointer}
+#gm-vben #content [data-panel=gifts] .gm-gift-limit {background:var(--vb-panel);border-color:var(--vb-line)}
+body.vben-gm section:where([data-gm-modal]).gf-editor {--gm-drawer-width:620px}
+body.vben-gm .gf-editor .gm-gift-form {display:grid;gap:20px;overflow:visible;min-width:0}
+body.vben-gm .gf-editor :is(.gm-gift-top,.gf-mail-fields) {
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 14px;align-items:end
+}
+body.vben-gm .gf-editor .gf-mail-fields {grid-template-columns:minmax(0,1fr) minmax(130px,32%)}
+body.vben-gm .gf-editor :is(label,.hint,p) {margin:0}
+body.vben-gm .gf-editor .gm-field {font-size:13px;gap:6px;color:var(--vb-muted)}
+body.vben-gm .gf-editor .gm-check {min-height:24px;cursor:pointer}
+body.vben-gm .gf-editor .gm-gift-mail {margin:16px 0 0;padding:0;gap:12px;border:0;border-radius:0;box-shadow:none}
+body.vben-gm .gf-editor .gm-gift-mail legend {padding:0;margin-bottom:6px}
+body.vben-gm .gf-editor .gm-gift-mail.off > :not(legend) {opacity:.8}
+body.vben-gm .gf-editor :is(.gm-gift-mail,.gm-gift-found)[hidden] {display:none!important}
+body.vben-gm .gf-editor :is(textarea,select,input:not([type=checkbox])) {min-width:0;box-sizing:border-box;border-color:var(--vb-line);background:var(--vb-panel);color:var(--vb-text)}
+body.vben-gm .gf-editor .gm-gift-tools {align-items:flex-start;gap:10px}
+body.vben-gm .gf-editor .gm-gift-picker small {display:block;margin-top:6px;color:var(--vb-muted);font-size:12px}
+body.vben-gm .gf-editor .gm-gift-found {position:static;box-shadow:none;border:1px solid var(--vb-line);margin-top:6px}
+body.vben-gm .gf-editor .gm-gift-item {border-bottom:1px solid var(--vb-line);padding:6px 0}
+body.vben-gm .gf-editor .gm-gift-item button {background:transparent;border:none;color:var(--danger);box-shadow:none}
+body.vben-gm .gf-editor footer .danger {margin-right:auto}
+@media(max-width:510px) {
+    body.vben-gm .gf-editor :is(.gm-gift-top,.gf-mail-fields) {grid-template-columns:minmax(0,1fr)}
+    body.vben-gm .gf-editor .gm-gift-tools {flex-wrap:wrap}
+    body.vben-gm .gf-editor .gm-gift-picker {flex-basis:100%}
+    body.vben-gm .gf-editor .gm-gift-item input {width:70px}
+}

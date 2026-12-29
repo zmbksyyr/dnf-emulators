@@ -1,0 +1,134 @@
+/* 所有页面共用 Vben 的主题和密度，业务页只负责列宽、字段和操作。 */
+body.vben-gm :is(#gm-vben #content, section:where([data-gm-modal])) .gm-data-table {
+    width:100%; font-size:13px;
+    border:1px solid var(--vb-line); border-radius:8px; background:var(--vb-panel); overflow:hidden;
+}
+body.vben-gm :is(#gm-vben #content, section:where([data-gm-modal])) .gm-data-table td button {min-height:28px; padding:3px 8px; font-size:13px; box-shadow:none}
+/* 明细窗口宽 760px。桌面保留紧凑表格，窄屏继承共用的卡片布局。 */
+@media (min-width:720px) {
+    body.vben-gm .package-dialog gm-grid[data-cards] { container-name:none }
+}
+body.vben-gm .gm-split {
+    display:grid; gap:16px; grid-template-columns:var(--gm-master-width,230px) minmax(0,1fr);
+    align-items:start; min-height:0; min-width:0;
+}
+body.vben-gm .gm-split > * {min-width:0;min-height:0}
+body.vben-gm .gm-split > :first-child {border-right:1px solid var(--vb-line);padding-right:14px}
+@container gm-workarea (max-width:720px) {
+    body.vben-gm .gm-split {grid-template-columns:minmax(0,1fr);gap:12px}
+    body.vben-gm .gm-split > :first-child {padding:0 0 12px;border:0;border-bottom:1px solid var(--vb-line)}
+}
+body.vben-gm .gm-tools {display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
+body.vben-gm .gm-tools input[type=search] {flex:1 1 200px;min-width:0}
+body.vben-gm .gm-status {
+    --tone:var(--vb-muted);background:color-mix(in srgb,var(--tone) 10%,var(--vb-panel));
+    gap:6px; border-radius:6px; line-height:18px; color:var(--tone);
+}
+body.vben-gm .gm-status::before {content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+body.vben-gm .gm-status[data-tone=success] {--tone:#05865f}
+body.vben-gm .gm-status[data-tone=warning] {--tone:#b86505}
+[data-theme=dark] body.vben-gm .gm-status[data-tone=success] {--tone:#55d6a4}
+[data-theme=dark] body.vben-gm .gm-status[data-tone=warning] {--tone:#fbb85e}
+body.vben-gm :is(#gm-vben #content,section:where([data-gm-modal])) .gm-ui-pager:not([hidden]) {
+    display:flex; gap:7px; align-items:center; justify-content:flex-end; flex-wrap:wrap;
+    color:var(--vb-muted); font-size:12px; font-variant-numeric:tabular-nums; padding-top:8px;
+}
+body.vben-gm :is(#gm-vben #content,section:where([data-gm-modal])) .gm-ui-pager > .gm-paged-count {margin-inline-end:auto;white-space:nowrap}
+body.vben-gm :is(#gm-vben #content,section:where([data-gm-modal])) .gm-ui-pager .gm-ui-pages {
+    display:flex; width:auto; min-width:0; align-items:center; justify-content:center;
+    margin:0; gap:5px; white-space:nowrap; flex-wrap:wrap;
+}
+body.vben-gm :is(#gm-vben #content,section:where([data-gm-modal])) .gm-ui-pager:has(.gm-catalog-pager) {padding-top:0}
+body.vben-gm :is(#gm-vben #content,section:where([data-gm-modal])) .gm-ui-pager :is(button,input) {height:29px; min-height:29px; font-size:12px; box-shadow:none; padding:0 8px}
+body.vben-gm :is(#gm-vben #content,section:where([data-gm-modal])) .gm-ui-pager button {width:auto; min-width:29px; flex:none}
+body.vben-gm :is(#gm-vben #content,section:where([data-gm-modal])) .gm-ui-pager input {width:54px; min-width:0; text-align:center; padding:0 3px; appearance:textfield; border:1px solid var(--vb-line); border-radius:6px; color:var(--vb-text); background:var(--vb-panel)}
+body.vben-gm :is(#gm-vben #content,section:where([data-gm-modal])) .gm-ui-pager input::-webkit-inner-spin-button {appearance:none}
+@container vb-list (max-width:620px) {
+    body.vben-gm #gm-vben #content .gm-catalog-pager .gm-page-edge {display:none}
+    body.vben-gm #gm-vben #content .gm-catalog-pager input {width:46px}
+}
+body.vben-gm section:where([data-gm-modal]).gm-ui-drawer {
+    inset:0 0 0 auto; margin:0; padding:0; border:none; border-left:1px solid var(--vb-line);
+    width:min(var(--gm-drawer-width,560px),100vw);max-width:100vw;height:100dvh;max-height:100dvh;
+    border-radius:0; background:var(--vb-panel);color:var(--vb-text);box-shadow:-8px 0 34px #0b20341f;
+}
+body.vben-gm section:where([data-gm-modal]).gm-ui-drawer[open] {display:flex;flex-direction:column}
+body.vben-gm section:where([data-gm-modal]).gm-ui-drawer > :is(header,footer) {display:flex; align-items:center; gap:8px; padding:14px 18px}
+body.vben-gm section:where([data-gm-modal]).gm-ui-drawer > header {border-bottom:1px solid var(--vb-line);justify-content:space-between}
+body.vben-gm section:where([data-gm-modal]).gm-ui-drawer > header h2 {font-size:16px; font-weight:600; margin:0}
+body.vben-gm section:where([data-gm-modal]).gm-ui-drawer > header button {font-size:20px; border:none; box-shadow:none; padding:0; width:32px; background:none}
+body.vben-gm section:where([data-gm-modal]).gm-ui-drawer > footer {border-top:1px solid var(--vb-line); justify-content:flex-end;flex-wrap:wrap}
+body.vben-gm section:where([data-gm-modal]).gm-ui-drawer > footer:empty {display:none}
+body.vben-gm section:where([data-gm-modal]).gm-ui-drawer > .gm-drawer-body {padding:18px;overflow:auto;min-height:0;flex:1;overscroll-behavior:contain}
+body.vben-gm :is(#content,section:where([data-gm-modal]).gm-ui-drawer) :is(.gm-tools,.vs-settings,.vb-list,.gm-drawer-body) label:has(>input:is([type=checkbox],[type=radio])) {
+    width:auto; flex-shrink:0; white-space:nowrap; word-break:keep-all; align-items:center; gap:6px;
+}
+body.vben-gm :is(#content,section:where([data-gm-modal]).gm-ui-drawer) :is(.gm-tools,.vs-settings,.vb-list,.gm-drawer-body) label:not(#send-types *) > input:is([type=checkbox],[type=radio]) {
+    width:16px; height:16px; min-height:0; min-width:16px; padding:0; flex:none; margin:0; accent-color:var(--vb-primary);
+}
+body.vben-gm #gm-vben .vp-mount {container:gm-workarea / inline-size}
+@media(max-width:740px) {
+    body.vben-gm .gm-split {grid-template-columns:minmax(0,1fr);gap:12px}
+    body.vben-gm .gm-split > :first-child {border:0;border-bottom:1px solid var(--vb-line);padding:0 0 12px}
+}
+
+/* 仅对数据表生效，固定格位的背包、可用高度决定容量的发放表维持其自身尺寸。 */
+
+#gm-vben #content .gm-directory-item {
+    display:grid; width:100%; height:auto; min-height:52px; padding:7px 9px 7px 4px;
+    grid-template-columns:24px minmax(0,1fr) auto; align-items:center; gap:6px;
+    border:none; border-radius:0; color:var(--vb-text); background:var(--vb-panel);
+    box-shadow:none; text-align:start; font-size:14px; line-height:19px;
+    &:nth-child(even) {background:var(--gm-row-stripe)}
+    &:is(:hover,:focus-visible) {background:var(--gm-row-hover)}
+    &[aria-pressed=true] {
+        background:var(--gm-row-selected); box-shadow:inset 3px 0 var(--vb-primary);
+        strong {color:var(--vb-primary)}
+    }
+    :is(strong,small) {display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+    strong {font-weight:550}
+    :is(small,.gm-entry-index,.gm-entry-count) {
+        text-align:start; color:var(--vb-muted); font-weight:400; font-size:12px; font-variant-numeric:tabular-nums;
+    }
+    .gm-entry-index {text-align:center}
+}
+
+body.vben-gm :is(#gm-vben #content,section:where([data-gm-modal])) .gm-bulk-switch {
+    min-width:0; width:100%; flex:none; container:gm-bulk / inline-size;
+}
+body.vben-gm :is(#gm-vben #content,section:where([data-gm-modal])) .gm-selection-bar {
+    display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:6px 8px;
+    font-size:13px; background:var(--vb-bg); border-radius:8px;
+    label,.gm-selection-actions {display:flex; align-items:center; gap:6px; white-space:nowrap}
+    label {padding:0 6px; cursor:pointer; margin:0; min-height:32px}
+    .gm-selection-actions {margin-inline-start:auto;}
+    button:not([role=checkbox]) {padding-inline:10px; white-space:nowrap; min-height:32px; font-size:13px}
+    [data-slot=badge] {color:var(--vb-primary); background:var(--gm-row-hover); font-variant-numeric:tabular-nums}
+    @container gm-bulk (max-width:560px) {
+        display:grid; grid-template-columns:repeat(4,auto); justify-content:space-between;
+        gap:4px 2px; padding:6px; font-size:12px;
+        label {gap:4px; padding:0}
+        button:not([role=checkbox]) {font-size:12px; padding-inline:4px}
+        [data-slot=badge] {justify-self:start; padding-inline:4px}
+        .gm-selection-actions {grid-column:2/5; gap:4px}
+    }
+    @container gm-bulk (max-width:250px) {
+        grid-template-columns:repeat(2,minmax(0,1fr));
+        label,.gm-selection-actions {justify-content:center}
+        [data-slot=badge] {grid-column:1/-1; justify-self:center}
+        .gm-selection-actions {grid-column:1/-1; margin:0}
+    }
+}
+body.vben-gm input.gm-bulk-check {width:16px; min-width:16px; height:16px; min-height:0; padding:0; vertical-align:middle; cursor:pointer; margin:0 8px 0 0; accent-color:var(--vb-primary);}
+
+body.vben-gm :is(#gm-vben #content,section:where([data-gm-modal])) .gm-switch-group {
+    display:flex; flex-wrap:wrap; width:fit-content; max-width:100%; padding:4px;
+    gap:4px; border-radius:8px; background:var(--vb-bg);
+}
+body.vben-gm :is(#gm-vben #content,section:where([data-gm-modal])) .gm-switch-group > button {
+    flex:1 0 auto; font-size:14px; min-height:32px; height:auto; padding:6px 12px;
+    background:transparent; color:var(--vb-muted); box-shadow:none; border:none; border-radius:5px;
+}
+body.vben-gm :is(#gm-vben #content,section:where([data-gm-modal])) .gm-switch-group > button:is([data-state=on],:hover) {
+    background:var(--vb-panel); color:var(--vb-primary); box-shadow:0 1px 3px #0001;
+}

@@ -44,7 +44,10 @@ internal static partial class CommerceIntegrationTests
         Check.Equal((byte)2,avatars.Category);Check.Equal((byte)3,avatars.Subcategory);Check.Equal(8,eight.Attributes.Length);
         Check.True(eight.Items.SequenceEqual(Enumerable.Range(60100,8).Select(i=>(uint)i)));
         for(int i=0;i<8;i++){Check.Equal((uint)(60100+i),eight.Attributes[i].TemplateId);Check.Equal((byte)(i%2),eight.Attributes[i].Ability);}
-        foreach(int offset in new[]{0,2,40,41,45,81})
+        // FF is the native no-ability marker. Only the gift definition can identify a selectable part.
+        var noAbility=(byte[])body.Clone();noAbility[45]=255;
+        Check.Equal((byte)255,LocalCommercePackets.ReadGiftBoxUse(noAbility).Candidates.Single(c=>c.Items.Length==8).Attributes[0].Ability);
+        foreach(int offset in new[]{0,2,40,41,81})
         {var bad=(byte[])body.Clone();bad[offset]=255;Check.Throws<ProtocolException>(()=>LocalCommercePackets.ReadGiftBoxUse(bad));}
         foreach(byte[] bad in new byte[][]{new byte[5],new byte[7],body[..81],[..body,0],Convert.FromHexString("410000000000"),
             Convert.FromHexString("410001100000"),Convert.FromHexString("410002000000000062AE0A000000")})

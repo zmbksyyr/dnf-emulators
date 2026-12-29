@@ -33,7 +33,7 @@ public static class LocalCrystalContractModule
                 ?LocalCrystalContractPackets.Accepted(dto.Origin,outcome.Account.Selected!.Gameplay.CrystalContractSelection)
                 :LocalCrystalContractPackets.Rejected(0));
             byte[]? notice=accepted?null:PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
-                packet.Sequence,LocalServerNoticePackets.Announcement(Failure(outcome)));
+                packet.Sequence,LocalServerNoticePackets.SystemLine(Failure(outcome)));
             // Error0 is a neutral shared failure envelope, not a guessed code for
             // missing entitlement/materials. RVA035488F7 releases native lock0B;
             // shared04D6C980 has no message for0. Detailed reasons use existing N488.

@@ -13,7 +13,7 @@ internal static class LocalMockBattleDungeonTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("EV2532 story, tower and PvP cost, unlock and result evidence",Rules);
-        yield return("EV2532 native room index and C16 C37 C39 C46 C72 C42 lifecycle",Replay);
+        yield return("EV2532 native room index and C15 C16 C37 C39 C46 C72 C42 lifecycle",Replay);
     }
 
     private static Task Rules()
@@ -75,7 +75,7 @@ internal static class LocalMockBattleDungeonTests
                 new LocalRevivalExecutor(store,new LocalDungeonExecutor(store,new LocalTeleportTests.Towns(),new NoDungeons(),inner,store)),
                 clock.GetUtcNow));
         await fixture.Store.ReloadFestivalCalendarAsync(default);
-        ushort[] codes=[16,37,39,42,46,72];
+        ushort[] codes=[15,16,37,39,42,46,72];
         var routes=LocalMockBattleDungeonModule.Routes(codes.Select(code=>new KeyValuePair<RouteKey,IFrameHandler>(
             new(TransportKind.Game,PacketDirection.ClientToServer,1,code),new Passthrough())),pvf).ToDictionary(r=>r.Key.Opcode,r=>r.Value);
         async Task<string> Send(ushort opcode,byte[] body)
@@ -90,25 +90,38 @@ internal static class LocalMockBattleDungeonTests
             BinaryPrimitives.WriteUInt32LittleEndian(body,victim);
             return body;
         }
-        var entry=new byte[25];
-        Check.Equal("other",await Send(16,entry));
-        BinaryPrimitives.WriteUInt32LittleEndian(entry,Worlds[0].DungeonId);
+        Check.Equal("other",await Send(15,new byte[4]));
+        Check.Equal("other",await Send(16,new byte[25]));
+        // Native first scenario from town, including difficulty 1 and mode -1.
+        var selector=Convert.FromHexString("9A87D717");
+        var entry=Convert.FromHexString("9A87D7170100000000FFFF00000000000000000000FFFFFFFF");
         Check.Equal("LocalMockBattleEntryRejected",await Send(16,entry));
         if(!patched)
         {
-            Check.True(!fixture.Frames.Any(f=>f.Opcode is 28 or 29 or 1813));
+            Check.Equal("LocalMockBattleEntryRejected",await Send(15,selector));
+            Check.Equal((ushort)15,fixture.Frames[0].Opcode);
+            Check.True(!fixture.Frames.Any(f=>f.Opcode is 27 or 28 or 29 or 1813));
             return;
         }
         foreach(var body in new[]{LocalMockBattleTests.Body(0,1),LocalMockBattleTests.Body(5)})
             Check.True((await fixture.Session.SubmitAsync(new LocalMockBattleCommand(body))).Outcome is LocalMockBattleOutcome {Accepted:true});
-        Check.Equal("LocalMockBattleEntered",await Send(16,entry));
         var frames=fixture.Frames;
+        Check.Equal("LocalMockBattleSelector",await Send(15,selector));
+        Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{15,27}));
+        Check.Bytes([1,1,0],frames[0].Body);
+        Check.Bytes(new byte[47],frames[1].Body);
+        Check.True((await fixture.Store.ReadMockBattleAsync(fixture.Account,false,default)).Book.ActiveRun==Guid.Empty);
+        Check.Equal("LocalMockBattleEntered",await Send(16,entry));
         int before=frames.FindIndex(p=>p.Opcode==1813);
-        Check.True(before>0&&frames[before+1].Opcode==28&&frames[before+2].Opcode==29);
+        Check.True(before>0&&frames[before+1].Opcode==28&&frames[before+2].Opcode==29&&!frames.Any(p=>p.Opcode==27));
+        Check.Equal((byte)1,frames[before+1].Body[4]);
         var map=frames[before+2].Body;
         Check.Equal(Worlds[0].MapId,BitConverter.ToUInt32(map,14));
         Check.Equal((byte)2,map[18]);
         Check.Equal((ushort)1001,BitConverter.ToUInt16(map,25));
+        Check.Equal("LocalMockBattleEntryRejected",await Send(15,selector));
+        Check.Equal((ushort)15,frames[0].Opcode);
+        Check.True(!frames.Any(f=>f.Opcode==27));
         Check.Equal("LocalMockBattleIgnored",await Send(39,Death(1001)));
         Check.Equal("LocalMockBattleLoaded",await Send(37,new byte[8]));
         Check.Equal("LocalMockBattleUnconfirmed",await Send(46,[1]));
@@ -126,19 +139,35 @@ internal static class LocalMockBattleDungeonTests
         Check.Equal("LocalMockBattleIgnored",await Send(46,[1]));
         Check.True(frames.Count==0);
         Check.Equal("LocalMockBattleExitPreview",await Send(72,[2,2,1]));
+        Check.True(frames.Count==1&&frames[0].Opcode==72);
         Check.Equal("LocalMockBattleReturned",await Send(72,[1,2,1]));
         Check.Bytes([1,1,2],frames[0].Body);
-        Check.True(frames.Any(f=>f.Opcode==24)&&fixture.Session.Snapshot.Get<LocalDungeonState>()==LocalDungeonState.Empty);
+        void CheckLobby()
+        {
+            Check.True(frames.Any(f=>f.Opcode==24)&&fixture.Session.Snapshot.Get<LocalDungeonState>()==LocalDungeonState.Empty);
+            Check.Equal(LocalTownRecovery.Empty,fixture.Session.Snapshot.Get<LocalTownRecovery>()!);
+            Check.True(frames.TakeLast(4).Select(f=>f.Opcode).SequenceEqual(new ushort[]{2,42,13,1812}));
+            Check.Bytes([1],frames.Single(f=>f.Opcode==42).Body);
+            Check.Equal(460,BitConverter.ToInt32(frames.Single(f=>f.Opcode==1812).Body));
+        }
+        CheckLobby();
         Check.Equal("other",await Send(42,[]));
         var persisted=await fixture.Store.ReadMockBattleAsync(fixture.Account,false,default);
         Check.True(persisted.Book.StoryCleared[0]&&persisted.Book.MonsterCoin==460&&persisted.Book.ActiveRun==Guid.Empty);
-        Check.Equal("LocalMockBattleEntryRejected",await Send(16,entry));
-        await fixture.Session.SubmitAsync(new LocalTownRecoveryConfirmedCommand());
-        Check.Equal("LocalMockBattleEntered",await Send(16,entry));
+        // The lobby goes straight to the next stage without sending a C35 position.
+        var next=Convert.FromHexString("9B87D7170100000000FFFF00000000000000000000FFFFFFFF");
+        Check.Equal("LocalMockBattleSelector",await Send(15,next[..4]));
+        Check.Equal("LocalMockBattleEntered",await Send(16,next));
+        Check.Equal(Worlds[1].MapId,BitConverter.ToUInt32(frames.Single(f=>f.Opcode==29).Body,14));
         Check.Equal("LocalMockBattleLoaded",await Send(37,new byte[8]));
         Check.Equal("LocalMockBattleReturned",await Send(42,[]));
+        CheckLobby();
         Check.True(!frames.Any(f=>f.Opcode is 31 or 34 or 35 or 1817));
+        Check.Equal("LocalMockBattleSelector",await Send(15,next[..4]));
+        Check.Equal("LocalMockBattleEntered",await Send(16,next));
+        Check.Equal("LocalMockBattleReturned",await Send(42,[]));
+        CheckLobby();
         var abandoned=await fixture.Store.ReadMockBattleAsync(fixture.Account,false,default);
-        Check.True(abandoned.Book.ActiveRun==Guid.Empty&&abandoned.Book.MonsterCoin==460&&abandoned.Book.ActionPoint==50);
+        Check.True(abandoned.Book.ActiveRun==Guid.Empty&&!abandoned.Book.StoryCleared[1]&&abandoned.Book.MonsterCoin==460&&abandoned.Book.ActionPoint==50);
     }
 }

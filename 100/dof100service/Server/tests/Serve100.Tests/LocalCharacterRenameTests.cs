@@ -4,6 +4,7 @@ using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 using Serve100.Protocol;
+using Serve100.Protocol.Native;
 
 namespace Serve100.Tests;
 
@@ -30,7 +31,8 @@ internal static class LocalCharacterRenameTests
         yield return("Character rename selector atomic rename global collision old-name reservation and reconnect",Complete);
         yield return("Character rename lets import-prefixed names change without a card and keeps other names gated",Imported);
         yield return("Character rename owner replay exact purchase and bag rejection preserve unrelated goods",Owner);
-        yield return("Character rename501 and135 native handlers commit before replies and survive send failure replay",Handler);
+        yield return("Character rename501 and135 handlers commit before replies and survive send failure replay",()=>Handler(false));
+        yield return("Character rename501 native return waits for C8 before roster and C135",()=>Handler(true));
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Actual100 character rename source pair and exact instant purchase resource policy",Actual);}
@@ -188,23 +190,47 @@ internal static class LocalCharacterRenameTests
     private sealed class Bootstrap(QuestCinematicTests.Fixture f,ICommandExecutor inner):ICommandExecutor
     {public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)=>command is ObserveFrameCommand {Name:"RenameBoot"}
         ?ValueTask.FromResult(new CommandEffect("RenameBoot",new Boot(f.Account,f.Assets))):inner.ExecuteAsync(command,context,token);}
-    private static async Task Handler()
+    private static async Task Handler(bool native)
     {
-        var(f,c)=await Create("handler");var towns=new Towns();
+        bool previous=NativeGameCodec.Enabled;
+        try{NativeGameCodec.Enabled=native;await RunHandler(native);}
+        finally{NativeGameCodec.Enabled=previous;}
+    }
+    private static async Task RunHandler(bool native)
+    {
+        var(f,c)=await Create(native?"native":"handler");var towns=new Towns();
         await using var owner=new GameSession(8,new Bootstrap(f,new LocalCharacterRenameExecutor(f.Store,f.Store,f.Store,c,
-            new LocalEntryExecutor(f.Store,new LocalEntryTests.SyntheticTemplates()),towns)));
+            new LocalAdventureExecutor(f.Store,null,new LocalEntryExecutor(f.Store,new LocalEntryTests.SyntheticTemplates())),towns)));
         await f.Reconnect(owner.Id);await owner.SubmitAsync(new ObserveFrameCommand("RenameBoot"));
-        bool fail=true;var frames=new List<WirePacket>();
+        bool fail=false;var frames=new List<WirePacket>();
         var context=new RouteContext(owner,(raw,_)=>{if(fail)throw new IOException("send failed");frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
-        var routes=LocalCharacterRenameModule.Routes([]).ToDictionary(x=>x.Key.Opcode,x=>x.Value);
+        using var entry=new LocalEntryModule(f.Store,[],()=>0);
+        var routes=LocalCharacterRenameModule.Routes(entry.Routes()).Where(x=>x.Key.Transport==TransportKind.Game).ToDictionary(x=>x.Key.Opcode,x=>x.Value);
         var packet=PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,501,40,new PacketWriter(2).U16(Slot(f)).Bytes()),TransportKind.Game,PacketDirection.ClientToServer);
+        await routes[501].HandleAsync(packet with {Sequence=39,Body=[0,0]},context,default);
+        Check.Bytes([0,19,0],frames.Single().Body);
+        Check.Equal(LocalEntryPhase.TownReady,owner.Snapshot.Get<LocalAccountSnapshot>()!.Phase);
+        frames.Clear();fail=true;
         await Check.ThrowsAsync<IOException>(async()=>await routes[501].HandleAsync(packet,context,default));
         Check.Equal(1u,LocalItemRules.All(owner.Snapshot.Get<LocalAssetsSnapshot>()!).Single().Count);
-        fail=false;await routes[501].HandleAsync(packet,context,default);Check.Bytes([1],frames.Single().Body);
-        var returned=await owner.SubmitAsync(new LocalReturnCommand());Check.Equal(LocalEntryStatus.Returned,((LocalEntryOutcome)returned.Outcome!).Status);
-        string oldName=owner.Snapshot.Get<LocalAccountSnapshot>()!.Characters[0].Name;
+        fail=false;await routes[501].HandleAsync(packet,context,default);
+        Check.Equal((ushort)501,frames[0].Opcode);Check.Bytes([1],frames[0].Body);
+        Check.Equal((ushort)7,frames[1].Opcode);Check.Equal(packet.Sequence,frames[1].Sequence);
+        Check.Bytes(native?Convert.FromHexString("01000000000000000000000000000000"):[1],frames[1].Body);
+        var returned=owner.Snapshot.Get<LocalAccountSnapshot>()!;
+        Check.Equal(LocalEntryPhase.CharacterList,returned.Phase);Check.True(returned.Selected is null);
+        Check.Equal(1u,LocalItemRules.All(owner.Snapshot.Get<LocalAssetsSnapshot>()!).Single().Count);
+        if(native)
+        {
+            Check.Equal(2,frames.Count);
+            await routes[8].HandleAsync(packet with {Opcode=8,Sequence=41,Body=[255,255,2]},context,default);
+        }
+        string oldName=returned.Characters[0].Name;
+        var roster=frames.Single(x=>x.Class==0&&x.Opcode==2).Body;
+        int flags=21+Encoding.ASCII.GetByteCount(oldName);
+        Check.Equal((byte)1,roster[flags]);Check.Equal((byte)0,roster[flags+1]);
         var bytes=Encoding.ASCII.GetBytes(oldName);var body=new PacketWriter(40).U8(0).U32((uint)bytes.Length).Raw(bytes).U32(6).Raw(Encoding.ASCII.GetBytes("Native")).U8(1).Bytes();
-        packet=PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,135,41,body),TransportKind.Game,PacketDirection.ClientToServer);
+        packet=PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,135,42,body),TransportKind.Game,PacketDirection.ClientToServer);
         fail=true;await Check.ThrowsAsync<IOException>(async()=>await routes[135].HandleAsync(packet,context,default));
         Check.Equal("Native",owner.Snapshot.Get<LocalAccountSnapshot>()!.Characters[0].Name);
         fail=false;await routes[135].HandleAsync(packet,context,default);Check.Bytes([1],frames.Last().Body);Check.Equal((ushort)135,frames.Last().Opcode);
@@ -214,7 +240,13 @@ internal static class LocalCharacterRenameTests
     private static Task Actual()
     {
         using var config=EffectiveConfiguration.Load(Program.Root);using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
-        var catalog=new LocalPvfCharacterRenameCatalog(provider);catalog.Prepare();
+        var catalog=new LocalPvfCharacterRenameCatalog(provider);bool strict=ResourcePins.Strict;
+        try
+        {
+            ResourcePins.Strict=!string.Equals(config.Settings["Resources:StrictContentPins"],"false",StringComparison.OrdinalIgnoreCase);
+            catalog.Prepare();
+        }
+        finally{ResourcePins.Strict=strict;}
         Check.Equal(1,catalog.Templates.Count());Check.Equal(2660698u,catalog.Templates.Single().TemplateId);
         Check.Equal(8800u,catalog.Purchase!.Cera);Check.Equal((byte)30,catalog.Source(2682290)!.Template.MinimumLevel);
         Check.True(catalog.Source(25) is null);Check.True(catalog.Source(745) is null);return Task.CompletedTask;

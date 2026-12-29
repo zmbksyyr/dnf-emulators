@@ -1,2 +1,150 @@
-"use strict";(()=>{const w=window.DNF100GMContext,u=document.querySelector("[data-panel=raid-progress]"),$=u.querySelector("[data-quota-reload]")||u.querySelector("button"),p=u.querySelector("[role=status]"),m=u.querySelector("#quota-sections"),f=u.querySelector("[data-legacy-raid-table]")||u.querySelector(".catalog-table-scroll"),x=f?.querySelector("tbody"),N=Array.from(u.querySelectorAll("[data-quota-reset]")),A=new Intl.DateTimeFormat("zh-CN",{timeZone:"Asia/Shanghai",hourCycle:"h23",hour:"2-digit",minute:"2-digit",second:"2-digit"}),U=new Map([["raid",{title:"攻坚团本",note:""}],["weekly",{title:"周常",note:""}],["daily_special",{title:"今日特殊奖励次数",note:""}]]),G={raid:"全部攻坚团本次数",weekly:"全部周常与特殊限次副本",daily_special:"全部今日特殊奖励次数",all:"全部团本、周常与今日特殊奖励次数"},b=new Map;let g=0,s=null,L=!1;const i=(t,e,a)=>{const n=document.createElement(t);return e!==void 0&&(n.textContent=e),a&&(n.className=a),n};function K(t){return t.dailyLimit!==null&&t.dailyLimit>0&&t.dailyUsed>=t.dailyLimit||t.weeklyLimit!==null&&t.weeklyLimit>0&&t.weeklyUsed>=t.weeklyLimit||t.rewardLimit!==null&&t.rewardLimit>0&&t.rewardUsed>=t.rewardLimit}function S(t,e){const a=window.GmCapabilities;return a?.loaded&&a.implemented("raid.quotas-reset")!==!0?`未实现：${a.note("raid.quotas-reset")||"服务端尚未提供次数刷新"}`:s?onlineAdminReady?!s.editable?"当前不能修改。":e?.activeRun?"该副本存在进行中的未结束局，请先通关、撤退或放弃。":t&&t!=="keys"&&(t==="all"?s.quotas:s.quotas.filter(r=>r.category===t)).some(r=>r.activeRun)?"所选范围内存在进行中的未结束局，请先在游戏内结束后再刷新。":"":"本地服务的修改功能暂未开放。":"请先读取当前次数。"}function h(){const t=L||busy||!!window.GmOperationActivity?.pending();$.disabled=t||!w.getCharacter();for(const e of N){const a=e.dataset.quotaReset,n=S(a,null);e.disabled=t||!s||!!n,n?e.title=n:e.removeAttribute("title")}if(m)for(const e of m.querySelectorAll("button[data-quota-key]")){const a=e.dataset.quotaKey,n=s?.quotas?.find(d=>d.key===a),r=S("keys",n);e.disabled=t||!n||!!r,r?e.title=r:e.removeAttribute("title")}}async function R(t,e,a){const n=w.getCharacter();if(!n||!s||L)return;const r=e?.length===1?s.quotas.find(o=>o.key===e[0]):null,d=S(t,r);if(d){message(d,"warning");return}if(!confirm(`确认为角色「${n.name}」重置「${a}」？
-（只重置本周期次数，成就、已领奖励和历史记录都保留）`))return;const c=JSON.stringify([n.id,s.revision,t,e||null]);b.has(c)||b.set(c,{requestId:crypto.randomUUID(),revision:s.revision,scope:t,keys:e||null}),L=!0,h();try{const o=await api(`characters/${n.id}/dungeon-quotas/reset`,b.get(c));b.delete(c),message(o.message||gmSaveText("次数已重置。","次数已重置。"),"success"),typeof refresh=="function"&&await refresh(),await v()}catch(o){(o.notImplemented||o.confirmed&&o.httpStatus<500&&o.httpStatus!==408)&&b.delete(c),p.textContent=o.message;const y=o.reason==="gm_account_online"?"请刷新角色":o.reason==="gm_quota_run_in_progress"?"存在进行中局":o.reason==="gm_revision_changed"?"数据已变化":void 0;message(o.message,o.notImplemented?"warning":"error",y)}finally{L=!1,h()}}function O(t){const e=new Map;for(const n of t.quotas)e.has(n.category)||e.set(n.category,[]),e.get(n.category).push(n);const a=[];for(const[n,r]of e){const d=U.get(n)||{title:n,note:""},c=document.createElement("section");c.className="quota-section";const o=document.createElement("div");o.className="quota-section-heading",o.append(i("h4",d.title)),d.note&&o.append(i("span",d.note,"hint")),c.append(o);const y=document.createElement("div");y.className="catalog-table-scroll";const q=document.createElement("table");q.className="catalog-table";const _=document.createElement("thead"),B=document.createElement("tr");for(const l of["玩法","重置周期","当前进度","说明","操作"]){const k=i("th",l);k.scope="col",B.append(k)}_.append(B);const I=document.createElement("tbody");for(const l of r){const k=document.createElement("tr"),C=document.createElement("th");C.scope="row",C.append(i("span",l.name)),C.append(i("span",l.scope==="account"?"账号":"角色","quota-badge")),l.activeRun&&C.append(i("span","进行中","quota-badge quota-badge-active"));const H=i("td",l.resetCycle),D=i("td",l.summary||"—");K(l)&&D.classList.add("raid-no-quota");const T=i("td",l.protectedNote||"—","hint"),M=document.createElement("td"),E=i("button","重置","mini secondary");E.type="button",E.dataset.quotaKey=l.key,E.onclick=()=>R("keys",[l.key],l.name),M.append(E),k.append(C,H,D,T,M),I.append(k)}q.append(_,I),y.append(q),c.append(y),a.push(c)}m.replaceChildren(...a),m.hidden=!1,f&&(f.hidden=!0),h()}function F(t){!x||!f||(x.replaceChildren(...t.map(e=>{const a=document.createElement("tr"),n=1-e.dailyClears,r=e.weeklyLimit-e.weeklyClears,d=e.hardWeeklyLimit===null?"—":`${e.weeklyHardClears} / ${e.hardWeeklyLimit}`,c=i("th",e.name);c.scope="row",a.append(c);for(const[o,y]of[[n,n===0],[e.weeklyClears,!1],[r,r===0],[d,!1]]){const q=i("td",String(o));y&&q.classList.add("raid-no-quota"),a.append(q)}return a})),m&&(m.hidden=!0),f.hidden=!1)}async function v(){const t=++g,e=w.getCharacter();if(s=null,m&&(m.hidden=!0),f&&(f.hidden=!0),p.textContent=e?"正在读取攻坚与周常次数…":"请选择角色。",h(),!!e)try{const a=await api(`characters/${e.id}/dungeon-quotas`);if(t!==g||w.getCharacter()?.id!==e.id)return;s=a,O(a);const n=a.online?" · 账号在线":"";p.textContent=`更新于 ${A.format(new Date(a.updatedAt))} · 今日 ${a.day} · 本周从 ${a.week} 06:00 起（北京时间）${n}`}catch(a){if(t!==g)return;if(a.notImplemented)try{const n=await api(`characters/${e.id}/raid-progress`);if(t!==g||w.getCharacter()?.id!==e.id)return;F(n.raids),p.textContent=`更新于 ${A.format(new Date(n.updatedAt))} · 本周从 ${n.week} 06:00 开始（旧服务端仅支持只读攻坚进度）`}catch(n){t===g&&(p.textContent=n.notImplemented?"当前服务端尚未提供攻坚与周常进度。":n.message)}else p.textContent=a.message}finally{t===g&&h()}}$.onclick=v;for(const t of N){const e=t.dataset.quotaReset;t.onclick=()=>R(e,null,G[e]||e)}document.querySelector("[data-tab=raid-progress]").addEventListener("click",v),document.addEventListener("dnf100:character-selected",()=>{u.hidden||v()}),document.addEventListener("dnf100:state-changed",h)})();
+"use strict";
+(() => {
+    const gm=window.DNF100GMContext, {el,button,grid,setRows}=window.GmUI;
+    const panel=document.querySelector("[data-panel=raid-progress]");
+    const reload=panel.querySelector("[data-quota-reload]"), status=panel.querySelector("[role=status]");
+    const sections=panel.querySelector("#quota-sections"), legacy=panel.querySelector("[data-legacy-raid-table]");
+    const batch=Array.from(panel.querySelectorAll("[data-quota-reset]"));
+    const clock=new Intl.DateTimeFormat("zh-CN",{timeZone:"Asia/Shanghai",hourCycle:"h23",hour:"2-digit",minute:"2-digit",second:"2-digit"});
+    const headings={raid:"攻坚团本",weekly:"周常",daily_special:"今日特殊奖励次数"};
+    const titles={raid:"全部攻坚团本次数",weekly:"全部周常与特殊限次副本",daily_special:"全部今日特殊奖励次数",all:"全部团本、周常与今日特殊奖励次数"};
+    const requests=new Map(), actions=new Map(), activeScopes=new Set();
+    const keyOf=role=>role && JSON.stringify([role.id,role.accountId,role.cid]);
+    let seq=0, data=null, owner=null, loading=null, saving=false;
+
+    function issue(scope,item) {
+        const caps=window.GmCapabilities;
+        if (caps?.loaded && caps.implemented("raid.quotas-reset")!==true)
+            return "未实现："+(caps.note("raid.quotas-reset")||"服务端尚未提供次数刷新");
+        if (!data || owner!==keyOf(gm.getCharacter())) return "请先读取当前次数。";
+        if (!gm.getStatus().adminReady) return "本地服务的修改功能暂未开放。";
+        if (!data.editable) return "当前不能修改。";
+        if (item?.activeRun) return "该副本存在进行中的未结束局，请先通关、撤退或放弃。";
+        if (activeScopes.has(scope)) return "所选范围内存在进行中的未结束局，请先在游戏内结束后再刷新。";
+        return "";
+    }
+    function sync() {
+        const locked=saving || gm.getStatus().busy || !!loading;
+        reload.disabled=locked || !gm.getCharacter();
+        function update(control,reason) {
+            const disabled=locked || !!reason;
+            if (control.disabled!==disabled) control.disabled=disabled;
+            if (control.title!==reason) control.title=reason;
+        }
+        for (const control of batch) update(control,issue(control.dataset.quotaReset));
+        // 状态事件中按键直接定位按钮，不对每一行重复扫描所有次数记录。
+        const common=issue("keys");
+        for (const [control,quota] of actions) update(control,common || (quota.activeRun?issue("keys",quota):""));
+    }
+    async function reset(scope,keys,title) {
+        const role=gm.getCharacter();
+        if (!role || !data || saving || gm.getStatus().busy) return;
+        const item=keys && data.quotas.find(q=>q.key===keys[0]);
+        const reason=issue(scope,item);
+        if (reason) return message(reason,"warning");
+        const snapshot=data;
+        if (!await GmUI.confirm("确认为角色「"+role.name+"」重置「"+title+"」？\n（只重置本周期次数，成就、已领奖励和历史记录都保留）")) return;
+        if (snapshot!==data || saving || loading || gm.getStatus().busy || issue(scope,item)) return;
+        const requestKey=JSON.stringify([owner,data.revision,scope,keys]);
+        if (!requests.has(requestKey)) requests.set(requestKey,{requestId:crypto.randomUUID(),revision:data.revision,scope,keys});
+        saving=true; sync();
+        const ticket=seq;
+        try {
+            const answer=await api("characters/"+role.id+"/dungeon-quotas/reset",requests.get(requestKey));
+            requests.delete(requestKey);
+            message(answer.message||"次数已重置。","success");
+            // refresh 已通过角色选择事件读取新次数，仅在没有发出该事件时补读。
+            if (typeof refresh==="function") await refresh();
+            if (seq===ticket && !panel.hidden) await load();
+        } catch (error) {
+            if (error.notImplemented || error.confirmed&&error.httpStatus<500&&error.httpStatus!==408) requests.delete(requestKey);
+            if (ticket===seq) status.textContent=error.message;
+            const heading={gm_account_online:"请刷新角色",gm_quota_run_in_progress:"存在进行中局",gm_revision_changed:"数据已变化"};
+            message(error.message,error.notImplemented?"warning":"error",heading[error.reason]);
+        } finally { saving=false; sync(); }
+    }
+    function render(result) {
+        const categories=new Map();
+        for (const quota of result.quotas) {
+            if (!categories.has(quota.category)) categories.set(quota.category,[]);
+            categories.get(quota.category).push(quota);
+            if (quota.activeRun) { activeScopes.add(quota.category); activeScopes.add("all"); }
+        }
+        const content=document.createDocumentFragment();
+        for (const [key,items] of categories) {
+            const part=el("section","quota-section"), heading=el("div","quota-section-heading");
+            heading.append(el("h4","",headings[key]||key));
+            const scroll=el("div","catalog-table-scroll"), view=grid(["玩法","重置周期","当前进度","说明","操作"],"catalog-table");
+            view.dataset.cards="";
+            view.dataset.widths="48|200|110|168|auto|86";
+            setRows(view,items.map(entry=>{
+                const name=el("strong");
+
+                name.append(el("span","",entry.name),el("span","quota-badge",entry.scope==="account"?"账号":"角色"));
+                if (entry.activeRun) name.append(el("span","quota-badge quota-badge-active","进行中"));
+                const limited=entry.dailyLimit>0&&entry.dailyUsed>=entry.dailyLimit ||
+                    entry.weeklyLimit>0&&entry.weeklyUsed>=entry.weeklyLimit || entry.rewardLimit>0&&entry.rewardUsed>=entry.rewardLimit;
+                const action=button("重置",()=>reset("keys",[entry.key],entry.name),"mini secondary");
+                action.dataset.quotaKey=entry.key;
+                actions.set(action,entry);
+                return {limited,active:!!entry.activeRun,cells:[name,entry.resetCycle,
+                    {content:entry.summary||"—",className:limited?"raid-no-quota":""},
+                    {content:entry.protectedNote||"—",className:"hint"},action]};
+            }));
+
+            scroll.append(view); part.append(heading,scroll); content.append(part);
+        }
+        sections.replaceChildren(content);
+        sections.hidden=false;
+        status.textContent="更新于 "+clock.format(new Date(result.updatedAt))+" · 今日 "+result.day+" · 本周从 "+result.week+" 06:00 起（北京时间）"+(result.online?" · 账号在线":"");
+    }
+    function renderLegacy(result) {
+        setRows(panel.querySelector("#raid-grid"),result.raids.map(item=>{
+            const day=1-item.dailyClears, week=item.weeklyLimit-item.weeklyClears;
+            return [el("strong","",item.name),{content:day,className:day===0?"raid-no-quota":""},item.weeklyClears,
+                {content:week,className:week===0?"raid-no-quota":""},item.hardWeeklyLimit===null?"—":item.weeklyHardClears+" / "+item.hardWeeklyLimit];
+        }));
+
+        legacy.hidden=false;
+        status.textContent="更新于 "+clock.format(new Date(result.updatedAt))+" · 本周从 "+result.week+" 06:00 开始（旧服务端仅支持只读攻坚进度）";
+    }
+    async function load() {
+        const role=gm.getCharacter(), key=keyOf(role);
+        if (loading && loading===key) return;
+        const ticket=++seq, current=()=>ticket===seq && key===keyOf(gm.getCharacter());
+        data=null;
+        owner=loading=key;
+        actions.clear(); activeScopes.clear();
+        sections.hidden=legacy.hidden=true;
+        status.textContent=role?"正在读取攻坚与周常次数…":"请选择角色。";
+        sync();
+        if (!role) return;
+        try {
+            const result=await api("characters/"+role.id+"/dungeon-quotas");
+            if (!current()) return;
+            if (result.characterId!=null && String(result.characterId)!==String(role.id)) throw Error("角色已变化，请重新读取。");
+            render(result);
+            data=result;
+        } catch (error) {
+            if (!current()) return;
+            if (!error.notImplemented) { status.textContent=error.message; return; }
+            try {
+                const result=await api("characters/"+role.id+"/raid-progress");
+                if (current()) renderLegacy(result);
+            } catch (failure) {
+                if (current()) status.textContent=failure.notImplemented?"当前服务端尚未提供攻坚与周常进度。":failure.message;
+            }
+        } finally { if (ticket===seq) { loading=null; sync(); } }
+    }
+    reload.onclick=load;
+    for (const control of batch) {
+        const scope=control.dataset.quotaReset;
+        control.onclick=()=>reset(scope,null,titles[scope]||scope);
+    }
+    document.querySelector("[data-tab=raid-progress]").addEventListener("click",load);
+    document.addEventListener("dnf100:character-selected",()=>{
+        if (!panel.hidden) load();
+        else {++seq; data=owner=loading=null; actions.clear(); activeScopes.clear();}
+    });
+    document.addEventListener("dnf100:state-changed",sync);
+})();

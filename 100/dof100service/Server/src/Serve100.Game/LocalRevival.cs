@@ -301,6 +301,8 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
             nextCharacter=nextCharacter with {Gameplay=nextCharacter.Gameplay with {Weakness=LocalTownWeakness.Begin()}};
         if(status==LocalRevivalStatus.Returned&&run.Phase==LocalDungeonPhase.Ready&&run.MockBattle==null)
             nextCharacter=LocalTitleQuestRules.ReturnToTown(nextCharacter);
+        if(status==LocalRevivalStatus.Revived&&nextAssets.Coin==assets.Coin-1)
+            nextCharacter=LocalTitleQuestRules.DimensionCoins(nextCharacter,run,nextAssets);
         if(status==LocalRevivalStatus.Dead||status==LocalRevivalStatus.Revived&&nextAssets.Coin<assets.Coin)
             nextCharacter=LocalTitleDungeon.RaidFailure(nextCharacter,context.Snapshot.Get<LocalRaidState>(),run,
                 spentCoin:status==LocalRevivalStatus.Revived);
@@ -309,11 +311,14 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
         if(sirocoReturn)nextCharacter=nextCharacter with {Town=40,Area=3,X=925,Y=158};
         var write=sirocoReturn?await store.PrepareSirocoReturnAsync(account,assets,nextCharacter,run,token)
             :await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,nextAssets,token);
-        var pending=status==LocalRevivalStatus.Returned?new LocalTownRecovery(account.OwnerGuid,account.Epoch,character.Id,run.RunId)
+        // Mock battle returns to its lobby. The next C15/C16 can arrive without
+        // a town movement (C35), so finish recovery in the same return commit.
+        var pending=status!=LocalRevivalStatus.Returned?null:run.MockBattle!=null?LocalTownRecovery.Empty:
+            new LocalTownRecovery(account.OwnerGuid,account.Epoch,character.Id,run.RunId)
         {
             TutorialReturn=command is LocalDungeonReturnCommand {Expired:false} && run.Gate==LocalTutorialRules.Gate
                 && character.Gameplay.Tutorial is {Completed:false} opening && run.Definition?.Id==opening.Dungeon
-        }:null;
+        };
         try
         {
             if(nextCharacter.Gameplay.Mailbox==account.Selected!.Gameplay.Mailbox)

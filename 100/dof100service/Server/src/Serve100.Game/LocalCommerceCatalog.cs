@@ -72,6 +72,7 @@ public interface ILocalCommerceCatalog
     LocalCashOffer ResolveCash(LocalCharacter character,uint commodity);
     uint SalePrice(uint template);
     uint SalePrice(uint template, ushort characterId) => SalePrice(template);
+    uint SalePrice(LocalItemAsset item, ushort characterId) => SalePrice(item.Template.TemplateId,characterId);
     IReadOnlyDictionary<uint,uint> DisassemblyRewards(uint template,Random? random=null);
     (uint Piece,uint Count)? DisassemblyPieces(uint template,Random random)=>null;
     void RequireNpc(LocalCharacter character,uint npc);

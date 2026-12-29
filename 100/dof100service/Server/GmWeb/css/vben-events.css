@@ -1,0 +1,79 @@
+/* 同一组状态和操作用于活动、内辅和全服播报。 */
+#gm-vben #content #ec-activity-list { display:block; min-width:0 }
+#gm-vben #content .ev-actions .gm-cell-slot { display:inline-flex; align-items:center; gap:6px }
+#gm-vben #content .ev-actions button { min-width:52px; font-size:13px; padding:3px 8px; min-height:30px; box-shadow:none }
+#gm-vben #content .ev-toggle[data-enabled=false] { color:var(--vb-primary); background:var(--surface-selected); border-color:transparent }
+#gm-vben #content .ev-activities [data-heading="活动 ID"] { color:var(--vb-muted); font-variant-numeric:tabular-nums }
+#gm-vben #content .ev-activities td strong { font-weight:550 }
+#gm-vben #content .ev-activities .ev-activity-name {
+    display:inline-flex; align-items:center; flex-direction:row; gap:8px; max-width:100%;
+    margin:0; vertical-align:middle; cursor:pointer; overflow-wrap:anywhere;
+}
+#gm-vben #content .ev-activities .ev-activity-name:has(:disabled) { cursor:default }
+#gm-vben #content .ev-assist [data-heading="适用范围"] { color:var(--vb-muted) }
+#gm-vben #content .ev-assist [data-heading="功能"] { font-weight:600 }
+#gm-vben #content [data-panel=event-center] [aria-label="活动中心开关管理"] > .ec-card-head { display:none }
+#gm-vben #content [data-panel=event-center] .ec-filter-bar select { width:auto; min-width:98px }
+#gm-vben #content [data-panel=event-center] #ec-search { flex:1 1 150px; min-width:0 }
+#gm-vben #content [data-panel=event-center] .ec-toolbar #ec-status { margin-left:auto }
+#gm-vben #content #ec-pcroom-tiers { display:flex; gap:12px; flex-wrap:wrap; align-items:center }
+#gm-vben #content #ec-pcroom-tiers label { margin:0; display:grid; gap:5px; min-width:0 }
+#gm-vben #content #ec-pcroom-tiers select { width:100%; min-width:0 }
+#gm-vben #content [data-panel=event-center] .ec-pcroom-footer { border:0; padding:0; gap:10px }
+#gm-vben #content #ec-pcroom-progress { padding:14px; background:var(--vb-bg); border-color:var(--vb-line) }
+#gm-vben #content .ev-stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr)); gap:14px; margin:12px 0 0 }
+#gm-vben #content .ev-stats dt { color:var(--vb-muted); font-size:12px }
+#gm-vben #content .ev-stats dd { margin:3px 0 0; font-size:14px; font-weight:500 }
+body.vben-gm .gm-ui-drawer .ev-form { display:grid; gap:18px; grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere }
+body.vben-gm .gm-ui-drawer .ev-field { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; margin:0 }
+body.vben-gm .gm-ui-drawer .ev-field :is(input,select) { width:100%; min-width:0; min-height:36px; color:var(--vb-text); border:1px solid var(--vb-line); background:var(--vb-panel); padding:6px 9px; border-radius:6px }
+body.vben-gm .gm-ui-drawer .ev-check { display:flex; align-items:center; gap:6px; margin:0 }
+body.vben-gm .ev-editor .ev-schedule:not([hidden]) { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr)); gap:10px }
+body.vben-gm .ev-editor .vs-details { color:var(--vb-muted); font-size:13px; line-height:1.7 }
+body.vben-gm .ev-editor summary { cursor:pointer }
+body.vben-gm .ev-editor .ev-feedback { margin:0; color:var(--danger) }
+body.vben-gm .ev-editor .ev-feedback:empty { display:none }
+body.vben-gm .ev-editor .ev-form button.danger { justify-self:start }
+
+/* 拾取与通关记录。常用操作和过滤条件在同一行，时间和品级按需展开。 */
+#gm-vben #content .pickup-announce .pa-head .gm-status, #gm-vben #content .ev-rules summary .gm-status { margin-left:10px; vertical-align:middle }
+#gm-vben #content .pickup-announce .pa-filters { display:grid; grid-template-columns:112px repeat(4,minmax(0,1fr)) repeat(3,auto); align-items:center; gap:8px }
+#gm-vben #content .pickup-announce .pa-filters :is(input,select) { width:100%; min-width:0 }
+#gm-vben #content .pickup-announce .pa-filters button { white-space:nowrap }
+#gm-vben #content .pickup-announce .pa-checks { display:flex; flex-wrap:wrap; gap:8px }
+#gm-vben #content .pickup-announce :is(.pa-rarity-row,.pa-checks) label,
+#gm-vben #content .ev-rules .gm-check { display:inline-flex; flex:0 0 auto; align-items:center; flex-direction:row; white-space:nowrap; gap:6px; font-size:13px }
+#gm-vben #content .pickup-announce .pa-checks label { padding:8px 12px }
+#gm-vben #content .pickup-announce .pa-rarity-row { padding:10px 12px; background:var(--vb-bg); border-radius:7px }
+#gm-vben #content .pickup-announce .pa-rarity-row[hidden], #gm-vben #content .ev-advanced[hidden] { display:none }
+#gm-vben #content .pickup-announce .pa-pager { display:block }
+#gm-vben #content .pickup-announce .pa-ev-actions { justify-content:flex-end }
+#gm-vben #content .pickup-announce .pa-ev-actions:has(#pa-ev-summary:empty) { display:none }
+#gm-vben #content .pickup-announce .ev-guide summary { padding:0; font-size:12px }
+#gm-vben #content .pickup-announce .pa-table-wrap { max-height:58dvh }
+#gm-vben #content .gm-clears .gm-column-head { justify-content:flex-start }
+#gm-vben #content .gm-clears .gm-column-head select { width:auto; min-width:0 }
+#gm-vben #content .gm-clears .gm-column-head .vs-details { flex:none }
+#gm-vben #content .gm-clears .gm-column-head .vs-details[open] { flex-basis:100% }
+#gm-vben #content .gm-clears .ev-advanced { padding:10px; background:var(--vb-bg); border-radius:7px }
+#gm-vben #content .gm-clears .ev-advanced label { white-space:nowrap; flex-direction:row; min-width:0 }
+#gm-vben #content .gm-clears .ev-advanced input { max-width:100%; width:190px; min-width:0 }
+#gm-vben #content .gm-clears .ev-advanced input[type=number] { width:92px }
+#gm-vben #content .gm-clear-grid .gm-status { padding:2px 4px; gap:3px }
+#gm-vben #content .gm-clear-grid b { color:var(--vb-primary) }
+#gm-vben #content .ev-broadcast button { margin-left:auto }
+#gm-vben #content .ev-rules { border-top:1px solid var(--vb-line) }
+#gm-vben #content .ev-rules summary { padding:12px 0; color:var(--vb-text); font-weight:550 }
+#gm-vben #content .ev-rules .gm-rule-group { border:0; padding:0 0 10px; max-width:760px; min-width:0 }
+@container settings (max-width:820px) {
+    #gm-vben #content .pickup-announce .pa-filters { grid-template-columns:repeat(4,minmax(0,1fr)) }
+}
+@container settings (max-width:640px) {
+    #gm-vben #content [data-panel=event-center] .ec-filter-bar { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) }
+    #gm-vben #content [data-panel=event-center] #ec-search { grid-column:1/-1; width:100% }
+    #gm-vben #content .ev-stats { grid-template-columns:repeat(2,minmax(0,1fr)) }
+    #gm-vben #content .pickup-announce .pa-filters { grid-template-columns:repeat(2,minmax(0,1fr)) }
+    #gm-vben #content .pickup-announce .pa-filters button { padding-inline:5px }
+    #gm-vben #content .gm-clears .gm-column-head > input[type=search] { flex-basis:100% }
+    #gm-vben #content .gm-clears .gm-column-head select { flex:1 1 116px }
+}

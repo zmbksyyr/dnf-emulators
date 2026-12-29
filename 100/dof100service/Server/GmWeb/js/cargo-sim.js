@@ -5,18 +5,11 @@
     if(!panel||!window.GmCargo)return;
     const key="gm100.cargo-simulation.v1", columns=panel.querySelector(".cargo-columns");
     const query=panel.querySelector('input[type="search"]'), detail=panel.querySelector("#cargo-detail");
-    const node=(name,cls,text)=>{
-        const el=document.createElement(name);
-        el.className=cls;
-        if(text!==undefined)el.textContent=text;
-        return el;
-    };
+    const {el:node, button:makeButton}=window.GmUI;
     function button(label,cls,click,title=label) {
-        const el=node("button",cls,label);
-        el.type="button";
+        const el=makeButton(label,click,cls);
         el.title=title;
         el.setAttribute("aria-label",title);
-        el.onclick=click;
         return el;
     }
     let simulation=false,desktopSimulation=false,space=2,info=null,owner=null;
@@ -123,8 +116,8 @@
     footer.append(move,expand,deposit,withdraw);
     frame.append(gold,meter,footer,readout);
     // 选择器只请求当前角色的背包。写入使用共用 manage-items 版本、实例和请求号校验。
-    const chooser=node("dialog","progression-dialog vault-picker");
-    chooser.innerHTML='<form method="dialog"><div class="progression-heading"><h3></h3><button aria-label="关闭" class="secondary">×</button></div><p></p><input type="search" placeholder="按名称或 ID 搜索" aria-label="搜索待转移物品"><section></section><div class="progression-footer"><button class="secondary">取消</button><button type="button" disabled>确认转移</button></div></form>';
+    const chooser=GmUI.modal("progression-dialog vault-picker");
+    chooser.innerHTML='<form data-modal-close><div class="progression-heading"><h3></h3><button aria-label="关闭" class="secondary">×</button></div><p></p><input type="search" placeholder="按名称或 ID 搜索" aria-label="搜索待转移物品"><section></section><div class="progression-footer"><button class="secondary">取消</button><button type="button" disabled>确认转移</button></div></form>';
     document.body.append(chooser);
     const filter=chooser.querySelector("input"),list=chooser.querySelector("section"),note=chooser.querySelector("p");
     const submit=chooser.querySelector('[type="button"]');
@@ -140,7 +133,7 @@
         filter.value="";
         list.replaceChildren();
         submit.disabled=true;
-        chooser.showModal();
+        GmUI.openModal(chooser);
         try{
             const rows=await api("characters/"+id+"/inventory");
             if(!current())return;
@@ -178,7 +171,7 @@
             submit.onclick=()=>{
                 if(!current()||busy||!onlineAdminReady||!picks.size)return;
                 const items=[...picks].map(r=>({listType:r.listType,slot:r.slot,instanceId:r.instanceId,expectedItemId:r.itemId}));
-                chooser.close();
+                GmUI.closeModal(chooser);
                 manage("manage-items",{action:"move",items,revision:wallet.revision,accountRevision:wallet.accountRevision,destination:put?target:0});
             };
             filter.focus();
@@ -244,7 +237,7 @@
         if(simulation&&!panel.hidden)GmBagSimulation.ensureSkin();
         const next=data&&id===window.DNF100GMContext.getCharacter()?.id?data:null;
         const restore=frame.classList.contains("vault-sim")&&!simulation;
-        if(info!==next||!simulation){chooser.close();closeTools();}
+        if(info!==next||!simulation){GmUI.closeModal(chooser);closeTools();}
         info=next;owner=id;
         panel.classList.toggle("gm-sim",simulation);
         frame.classList.toggle("vault-sim",simulation);

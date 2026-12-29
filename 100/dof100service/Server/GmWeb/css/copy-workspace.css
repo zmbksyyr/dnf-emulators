@@ -1,13 +1,11 @@
 /* 存档目标只在副本编辑中突出显示，业务面板共用原有布局。 */
-#content .gm-copy-entry, #gm-transfer .gm-copy-entry, .arad-app .header-actions .gm-copy-mark {
+.arad-app .header-actions .gm-copy-mark {
     color:var(--accent); border:1px solid var(--accent-border); background:var(--surface-selected);
     white-space:nowrap; font-size:13px; min-height:30px; padding:3px 10px;
 }
 html[data-gm-copy=editing] .arad-main .tool-header { box-shadow: inset 0 -2px #bc8738; }
-html[data-gm-copy=editing] .arad-brand span { color:var(--accent); }
 html[data-gm-copy=editing] .tool-navigation [data-live-only] { opacity:.58; }
 html[data-gm-copy=editing] .tool-navigation [data-live-only]::after { content:"本服"; color:var(--text-muted); margin-left:auto; font-size:11px; }
-#gm-transfer .gm-copy-entry { margin-left:auto; }
 .gm-progression [data-progress-action][data-closed=unimplemented]::after { content:"待接入"; }
 html[data-gm-copy=manage] { color-scheme:dark; background:#101722; color:#ecf1fa; font:14px/1.65 "Microsoft YaHei UI","Microsoft YaHei",sans-serif; }
 html[data-gm-copy=manage] body { margin:0; }

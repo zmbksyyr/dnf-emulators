@@ -1,6 +1,94 @@
-"use strict";(()=>{const h=document.querySelector('[data-panel="mercenary"]');if(!h)return;const i=t=>h.querySelector("#mercenary-"+t),s=(t,c)=>{const r=document.createElement("td");return r.textContent=c,t.append(r),r},w=t=>t?new Date(t).toLocaleString("zh-CN"):"—",g=new Map;let a=null,d="",u=0;function C(member) {
-    const id=member.characterId??member.character;
-    if (!id || id==="0") return member.template!=null?"招募佣兵 #"+member.template:"招募佣兵";
-    const role=rows.find(row=>String(row.cid??row.id)===String(id) && row.accountId===selected?.accountId);
-    return role?.name || "角色 "+id;
-}function j(t){const c=jobNames[t.job]??`职业 ${t.job}`;return t.branch?`${c} · 转职 ${t.branch}`:c}function y(t,c){return t?`${g.get(t)||"#"+t} × ${c}`:"—"}async function N(t){const c=[...new Set(t)].filter(r=>r&&!g.has(r));await Promise.allSettled(c.map(async r=>{try{const o=await api(`items/${r}`);g.set(r,o.name||"")}catch{g.set(r,"")}}))}function l(t,c,r){const o=document.createElement("tr"),m=s(o,r);m.colSpan=c,m.className="hint",t.replaceChildren(o)}function p(){const t=i("roles"),c=i("runs"),r=i("parties"),o=i("counters"),m=i("records");if(o.replaceChildren(),m.replaceChildren(),!a){i("message").textContent=d||(selected?"读取中…":"请先选择角色。"),l(t,8,"—"),l(c,7,"—"),l(r,2,"—");return}i("message").textContent=a.online?"账号在线，保存后同步。":"";const S=new Map(a.roles.map(e=>[e.id,e])),$=e=>S.has(e)?`${C(S.get(e))}（${e}）`:`佣兵 ${e}`;for(const[e,n]of[["佣兵数",a.roles.length],["招募胶囊",a.capsules],["金币招募次数",a.goldRecruits],["免费招募",a.freeRecruit?"可用":"不可用"],["当前地区",a.selectedRegion],["周次",a.week]]){const f=document.createElement("dt"),x=document.createElement("dd"),I=document.createElement("div");f.textContent=e,x.textContent=String(n),I.append(f,x),o.append(I)}a.roles.length?t.replaceChildren(...a.roles.map(e=>{const n=document.createElement("tr");return s(n,String(e.id)),s(n,C(e)),s(n,j(e)),s(n,String(e.grade)),s(n,Number(e.experience).toLocaleString("zh-CN")),s(n,String(e.claimedLevel)),s(n,e.readyAt?w(e.readyAt):"随时"),s(n,String(e.regroups)),n})):l(t,8,"这个账号还没有阿拉德佣兵。"),a.runs.length?c.replaceChildren(...a.runs.map(e=>{const n=document.createElement("tr");return s(n,String(e.region)),s(n,String(e.dungeon)),s(n,w(e.started)),s(n,w(e.ends)),s(n,e.members.map($).join("、")||"—"),s(n,y(e.rewardItem,e.rewardCount)),s(n,y(e.bonusItem,e.bonusCount)),n})):l(c,7,"没有讨伐中的队伍。"),a.parties.length?r.replaceChildren(...a.parties.map(e=>{const n=document.createElement("tr");return s(n,`第 ${e.slot+1} 队`),s(n,e.members.map($).join("、")||"（空）"),n})):l(r,2,"没有编队。");const E=[...new Set([...Object.keys(a.entrances||{}),...Object.keys(a.clears||{})])].sort((e,n)=>e-n);if(!E.length){const e=document.createElement("dd");e.textContent="还没有入场或通关记录。",m.append(e)}for(const e of E){const n=document.createElement("dt"),f=document.createElement("dd");n.textContent=`地区 ${e}`,f.textContent=`入场 ${a.entrances?.[e]??0} 次 · 通关 ${a.clears?.[e]??0} 次`,m.append(n,f)}}async function b(){const t=selected,c=++u;if(!t){a=null,d="",p();return}a=null,d="",p();try{const r=await api(`characters/${t.id}/mercenary`);if(c!==u||(await N(r.runs.flatMap(o=>[o.rewardItem,o.bonusItem])),c!==u))return;a=r}catch(r){if(c!==u)return;d=r.notImplemented?`未实现：${window.GmCapabilities?.note("adventure.mercenary")||r.message}`:r.message}p()}i("refresh").onclick=b,document.querySelector('[data-tab="mercenary"]')?.addEventListener("click",b),document.addEventListener("dnf100:character-selected",()=>{u++,a=null,d="",h.hidden?p():b()}),p()})();
+"use strict";
+(() => {
+    const panel = document.querySelector('[data-panel="mercenary"]');
+    if (!panel) return;
+    const {el} = window.GmUI;
+    const at = id => document.getElementById("mercenary-"+id);
+    const time = date => date ? new Date(date).toLocaleString("zh-CN") : "—";
+    const labels = new Map(), pending = new Map();
+    const roleKey = who => who && JSON.stringify([who.id,who.accountId,who.cid]);
+    let request = 0, loading = null;
+
+    // 讨伐奖励的名称不影响队伍、职业和次数。先显示记录，名称到达时只补对应单元格。
+    function reward(id,count,ticket) {
+        const cell = el("span","",id ? (labels.get(id)||"#"+id)+" × "+count : "—");
+        if (!id || labels.has(id)) return cell;
+        if (!pending.has(id)) {
+            pending.set(id,api("items/"+id).then(item=>{
+                if (item.name) labels.set(id,item.name);
+            }).catch(()=>{}).finally(()=>pending.delete(id)));
+        }
+        pending.get(id).then(()=>{
+            if (request===ticket && labels.has(id)) cell.textContent=labels.get(id)+" × "+count;
+        });
+        return cell;
+    }
+    function records(id,rows,hint="—") {
+        const host=at(id);
+        GmUI.setRows(host,rows,hint);
+        host.dataset.count=rows.length;
+    }
+
+    function clear(text) {
+        at("message").textContent=text;
+        at("counters").replaceChildren();
+        at("records").replaceChildren();
+        records("roles",[]); records("runs",[]); records("parties",[]);
+    }
+    function draw(data,ticket,who) {
+        const names = new Map();
+        for (const role of window.DNF100GMContext.getCharacters()) {
+            if (role.accountId===who.accountId) names.set(String(role.cid??role.id),role.name);
+        }
+        const members=new Map();
+        const memberList=ids=>ids.map(id=>members.get(id)||"佣兵 "+id).join("、");
+        at("message").textContent=data.online?"账号在线，保存后同步。":"";
+        const totals=[["佣兵数",data.roles.length],["招募胶囊",data.capsules],["金币招募次数",data.goldRecruits],
+            ["免费招募",data.freeRecruit?"可用":"不可用"],["当前地区",data.selectedRegion],["周次",data.week]];
+        at("counters").replaceChildren(...totals.map(([name,value])=>{
+            const group=el("div");
+            group.append(el("dt","",name),el("dd","",value));
+            return group;
+        }));
+        records("roles",data.roles.map(member=>{
+            const id=member.characterId??member.character;
+            const label=!id||id==="0" ? "招募佣兵"+(member.template==null?"":" #"+member.template) :
+                names.get(String(id))||"角色 "+id;
+            members.set(member.id,label+"（"+member.id+"）");
+            const job=(jobNames[member.job]??"职业 "+member.job)+(member.branch?" · 转职 "+member.branch:"");
+            return [member.id,label,job,member.grade,Number(member.experience).toLocaleString("zh-CN"),
+                member.claimedLevel,member.readyAt?time(member.readyAt):"随时",member.regroups];
+        }),"这个账号还没有阿拉德佣兵。");
+        records("runs",data.runs.map(run=>[run.region,run.dungeon,time(run.started),time(run.ends),memberList(run.members)||"—",
+            reward(run.rewardItem,run.rewardCount,ticket),reward(run.bonusItem,run.bonusCount,ticket)]),"没有讨伐中的队伍。");
+        records("parties",data.parties.map(team=>["第 "+(team.slot+1)+" 队",memberList(team.members)||"（空）"]),"没有编队。");
+        const regions=[...new Set([...Object.keys(data.entrances||{}),...Object.keys(data.clears||{})])].sort((a,b)=>a-b);
+        at("records").replaceChildren(...(regions.length ? regions.flatMap(area=>[el("dt","","地区 "+area),
+            el("dd","","入场 "+(data.entrances?.[area]??0)+" 次 · 通关 "+(data.clears?.[area]??0)+" 次")]) :
+            [el("dd","","还没有入场或通关记录。")]));
+    }
+    async function load() {
+        const who=window.DNF100GMContext.getCharacter(), key=roleKey(who);
+        if (loading && loading===key) return;
+        const ticket=++request;
+        loading=key;
+        at("refresh").disabled=!!who;
+        clear(who?"读取中…":"请先选择角色。");
+        if (!who) return;
+        try {
+            const data=await api("characters/"+who.id+"/mercenary");
+            if (request!==ticket || key!==roleKey(window.DNF100GMContext.getCharacter())) return;
+            draw(data,ticket,who);
+        } catch (error) {
+            if (request===ticket) clear(error.notImplemented ? "未实现："+(window.GmCapabilities?.note("adventure.mercenary")||error.message) : error.message);
+        } finally {
+            if (request===ticket) { loading=null; at("refresh").disabled=false; }
+        }
+    }
+    at("refresh").onclick=load;
+    document.querySelector('[data-tab="mercenary"]').addEventListener("click",load);
+    document.addEventListener("dnf100:character-selected",()=>{
+        if (!panel.hidden) load();
+        else { ++request; loading=null; }
+    });
+})();

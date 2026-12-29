@@ -41,9 +41,9 @@ public sealed partial class SqliteStateStore:ILocalRentalStore
         {
             using var db=await OpenLocal(token);
             using var tx=db.BeginTransaction(deferred:true);
-            var current=await ReadLocalSnapshot(db,tx,token);
-            Fence(current,account);
-            return Document(new(db,tx),current,shared,domain);
+            var sql=new Db(db,tx);
+            var (uid,current)=await ReadActivityOwner(db,tx,sql,account,token,document:true);
+            return shared?AdventureDoc(sql,uid,domain):Document(sql,current,false,domain);
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("Document",ex);}
     }

@@ -1,4 +1,34 @@
-const feedback=document.createElement("aside");feedback.className="gm-feedback",feedback.hidden=!0,feedback.innerHTML='<div class="gm-feedback-copy" role="status" aria-live="polite" aria-atomic="true"><strong></strong><p></p></div><div class="gm-feedback-actions"><button type="button" class="secondary" hidden>查看邮件</button><button type="button" class="secondary" aria-label="关闭操作提示">关闭</button></div>',document.body.append(feedback);let feedbackTimer;const feedbackAction=feedback.querySelector("button");feedback.querySelector('[aria-label="关闭操作提示"]').onclick=()=>{clearTimeout(feedbackTimer),feedback.hidden=!0};function notifyMessage(e,t="success",a,i){e&&(clearTimeout(feedbackTimer),feedback.hidden=!1,feedback.dataset.tone=t,feedback.classList.toggle("gm-inline-added",a==="已加入清单"),feedback.querySelector("strong").textContent=a||(t==="error"?"操作未完成":t==="warning"?"请注意":"操作完成"),feedback.querySelector("p").textContent=e,feedbackAction.textContent=i?.label||"查看邮件",feedbackAction.hidden=!i,feedbackAction.onclick=i||null,(t==="success"||a==="等待投递")&&(feedbackTimer=setTimeout(()=>{feedback.hidden=!0},a==="等待投递"?6000:3500)))}async function openMailForRecipient(e){const t=rows.find(a=>a.id===e.id);if(!t)return message("角色列表已变化，请刷新后查看邮件。","warning");selected?.id!==t.id&&await select(t),document.querySelector('[data-tab="mail"]').click(),await loadMail()}
+// 窗口内的操作提示挂在当前对话框里，避免落到遮罩下或无法点击。
+const toastHost = document.createElement("div");
+toastHost.className = "gm-toast-host";
+let toastSequence = 0;
+function placeToastHost() {
+    const modal = GmUI.activeModal();
+    const parent = modal || document.body;
+    if (toastHost.parentNode !== parent) {
+        parent.append(toastHost);
+        modal?.addEventListener("close", () => {
+            if (toastHost.parentNode === modal && !modal.open) placeToastHost();
+        }, {once:true});
+    }
+}
+function notifyMessage(text, tone = "success", title, action) {
+    if (!text) return;
+    placeToastHost();
+    const handlers = Array.isArray(action) ? action : [action];
+    const actions = handlers.map(run => ({label:run?.label || "查看邮件", run}));
+    GmUI.widget("toast", toastHost, {
+        key:++toastSequence, text:String(text), tone, actions,
+        title:title || (tone === "error" ? "操作未完成" : tone === "warning" ? "请注意" : "操作完成")
+    });
+}
+async function openMailForRecipient(recipient) {
+    const target = rows.find(row => row.id === recipient.id);
+    if (!target) return message("角色列表已变化，请刷新后查看邮件。","warning");
+    if (selected?.id !== target.id) await select(target);
+    document.querySelector('[data-tab="mail"]').click();
+    await loadMail();
+}
 async function afterMailDelivery(recipient,itemName,count,reply,note=""){
     const target=`「${recipient.name}」的 ${itemName} × ${count}`;
     if(reply?.queued===true||reply?.status==="Queued"){

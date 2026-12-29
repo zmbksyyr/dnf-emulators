@@ -53,8 +53,8 @@
 #include <algorithm>
 #include "dnf100_plugin_api.h"
 
-#define DNFDEBUG_VERSION "v26"
-#define DNFDEBUG_VERSION_W L"v26"
+#define DNFDEBUG_VERSION "v27"
+#define DNFDEBUG_VERSION_W L"v27"
 // 同一份源码编两个 DLL：DnfAssist.dll（DNF_ASSIST，内辅：拾取/出售/分解/顺图，人人可用）和
 // DnfDebug.dll（秒杀等调试功能，客户端里有这个文件就加载）。各有自己的按钮、面板、ini 和日志。
 #ifdef DNF_ASSIST
@@ -743,7 +743,7 @@ static bool damage_hooks_ensure(void) {
 
 static void load_damage_config(void) {
     LONG v = (LONG)GetPrivateProfileIntW(L"Damage", L"Multiplier", 100, g_ini_path);
-    if (v < 2 || v > 1000000) v = 100;
+    if (v < 1) v = 100;
     LONG old = InterlockedExchange(&g_dmg_multiplier, v);
     if (old != v) log_line("damage config: [Damage] Multiplier=%ld", v);
 }
@@ -802,6 +802,9 @@ static void ghost_game_tick(uint64_t player) {
 static void show_tip(const wchar_t* text, bool warn);
 #include "ShopWindow.h"
 
+static bool ensure_tick_hook(void);
+static void request_game_tick(void);
+#include "Client.h"
 static void pins_tick(uint64_t player);
 // ---- game-thread tick dispatch -----------------------------------------------------
 static void game_tick(void) {
@@ -809,6 +812,7 @@ static void game_tick(void) {
     uint64_t player = read_player();
     ghost_game_tick(player);
     shop_game_tick();
+    client_tick();
     pins_tick(player);
     if ((killing() || g_knife_enabled) && player) kill_tick(player);
 }
@@ -1003,7 +1007,7 @@ static double parse_speed_value(const wchar_t* text, double fallback) {
     if (!text || !*text) return fallback;
     wchar_t* end = nullptr; double v = wcstod(text, &end);
     if (end == text || !isfinite(v)) return fallback;
-    return v <= 0.0 ? 0.0 : v > 100.0 ? 100.0 : v;
+    return v <= 0.0 ? 0.0 : v;
 }
 static void remember_cfg_timestamp(void) {
     WIN32_FILE_ATTRIBUTE_DATA fad{};
@@ -1378,18 +1382,27 @@ static void rapid_tick(void) {
 
 // ---- input + housekeeping worker ----------------------------------------------------
 static void request_ghost_toggle(void) { InterlockedExchange(&g_ghost_toggle_req, g_ghost_enabled ? 2 : 1); }
+#ifdef DNF_ASSIST
 static DWORD WINAPI assist_worker(void*) { // 内辅只管按键和 ini
     remember_cfg_timestamp();
     log_line("ready " DNFDEBUG_VERSION " assist pid=%lu", (unsigned long)GetCurrentProcessId());
     for (uint64_t next = 0; !g_stop; Sleep(10)) {
         poll_hotkeys();
         rapid_tick();
+        static uint64_t next_map; static bool greeted;
+        if (g_warp_on && greeted && GetTickCount64() >= next_map) { next_map = GetTickCount64() + 50; request_game_tick(); }
         if (GetTickCount64() < next) continue;
         next = GetTickCount64() + 500;
+        if (!greeted && g_gui_hwnd && read_player()) {
+            greeted = true; shop_locate(); link_locate(); warp_ready();
+            request_game_tick(); // 接上右上角提示
+            tip_keys();
+        }
         if (cfg_timestamp_changed()) { remember_cfg_timestamp(); load_hotkeys(); if (g_gui_hwnd) PostMessageW(g_gui_hwnd, UM_CONFIG, 0, 0); }
     }
     return 0;
 }
+#endif
 static DWORD WINAPI worker(void*) {
     Sleep(800);
     ensure_default_ini();
@@ -1402,6 +1415,8 @@ static DWORD WINAPI worker(void*) {
     while (!g_stop) {
         uint64_t now = GetTickCount64();
         // 一键激活：逐项打开勾选的功能，每项隔一小会儿，不让所有改动挤在同一刻。
+        static LONG was_active, shown; static uint64_t quiet;
+        if (was_active != g_active) { was_active = g_active; quiet = now + 2500; } // 一键激活和停用只提示一次
         LONG want = g_active ? g_selected : 0, diff = want ^ applied;
         if (diff && now >= next_switch && read_player()) {
             int a = A_KILL; while (!(diff >> a & 1)) ++a;
@@ -1449,6 +1464,11 @@ static DWORD WINAPI worker(void*) {
         if (InterlockedExchange(&g_toggle_stats, 0)) stats_toggle();
         if (InterlockedExchange(&g_toggle_attrdump, 0)) attr_dump();
 
+        for (int a = A_KILL; a <= A_STATS; ++a) {
+            LONG on = *feature_state(a) != 0; if ((shown >> a & 1) == on) continue;
+            shown ^= 1L << a;
+            if (now >= quiet) show_tip((std::wstring(g_actions[a].label) + (on ? L" 已开启" : L" 已关闭")).c_str(), false);
+        }
         bool pins = g_speed_enabled || g_stats_enabled || pins_touched();
         bool need_tick = killing() || g_knife_enabled || g_ghost_enabled || g_ghost_toggle_req || pins;
         if (need_tick && now >= next_tick) { next_tick = now + (pins ? 20 : 60); request_game_tick(); }
@@ -1488,6 +1508,7 @@ static DWORD start_internal(const Dnf100PluginHost* host) {
     log_line("loaded " DNFDEBUG_VERSION " into pid=%lu (%s)", (unsigned long)GetCurrentProcessId(), to_utf8(g_dir));
 
     g_sc_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    upgrade_hotkeys();
     load_hotkeys();
 #ifdef DNF_ASSIST
     LPTHREAD_START_ROUTINE threads[] = { assist_worker, shortcut_worker, gui_worker };

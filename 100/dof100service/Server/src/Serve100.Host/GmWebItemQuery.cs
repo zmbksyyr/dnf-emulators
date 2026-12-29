@@ -11,7 +11,8 @@ public sealed partial class GmWebService
     private void MapItemQuery(WebApplication web)
     {
         web.MapGet("/api/item-query", (Func<HttpContext, Task<IResult>>)ItemQueryAsync);
-        web.MapGet("/api/item-query/gold", () => ItemGoldQuery());
+        web.MapGet("/api/item-query/gold", (HttpContext context) => ItemGoldQuery(context));
+        web.MapGet("/api/item-query/ranking", (Func<HttpContext,Task<IResult>>)ItemRankingAsync);
     }
 
     private sealed class ItemHolder
@@ -59,8 +60,11 @@ public sealed partial class GmWebService
         }
         if (item is null) return Error($"未在物品目录找到物品 #{id}。", 404);
 
-        using var db = Open();
-        return QueryItemHolders(db,operators.OnlineRoster().Online,q,item,matches);
+        return ItemReportPage(context, id, q, matches, () =>
+        {
+            using var db = Open();
+            return ReadItemHolders(db, operators.OnlineRoster().Online, item);
+        });
     }
 
     // SQL 中保留原生 UID、CID。只用通过账号归属和建角流水核实的本服 ID 查询会话。
@@ -105,6 +109,9 @@ public sealed partial class GmWebService
 
     internal static IResult QueryItemHolders(SqliteConnection db,Func<string,ushort,bool> isOnline,
         string q,GmCatalogItem item,List<object> matches)
+        =>ReadItemHolders(db,isOnline,item).Page(q,matches,null);
+
+    private static Holdings ReadItemHolders(SqliteConnection db,Func<string,ushort,bool> isOnline,GmCatalogItem item)
     {
         long id=item.Id;
         bool stackable=item.Kind=="stackable";
@@ -140,7 +147,7 @@ public sealed partial class GmWebService
             else if(list==2){holder.Storage+=count;holder.StorageSlots.Add(slot);}
             else if(list==3){holder.Equipped+=count;holder.EquippedSlots.Add(slot);}
         }
-        var characters=holders.Values.OrderBy(h=>h.CharacterId).Select(h=>new
+        var characters=holders.Values.OrderByDescending(h=>h.Bag+h.Storage+h.Equipped).ThenBy(h=>h.Cid,StringComparer.Ordinal).Select(h=>new
         {
             characterId=h.CharacterId,cid=h.Cid,name=h.Name,accountName=h.AccountName,accountId=h.Uid,uid=h.Uid,
             level=h.Level,job=h.Job,jobName=h.Job>=0&&h.Job<JobNames.Length?JobNames[h.Job]:$"职业 {h.Job}",
@@ -198,10 +205,7 @@ public sealed partial class GmWebService
                 count,expiresAt=reader.IsDBNull(7)?null:reader.GetString(7)});
         }
         long accountVaultTotal = vaultTotal + commonTotal;
-        return JsonResult(new
-        {
-            success = true, query = q,
-            item = new
+        return new Holdings(new
             {
                 id, name = DisplayName(item), kind = item.Kind, kindLabel = item.Kind,
                 type = item.Kind == "equipment" ? EquipmentType(item.Path) : item.Group,
@@ -209,25 +213,29 @@ public sealed partial class GmWebService
                 rarityName = item.Rarity >= 0 && item.Rarity < RarityNames.Length ? RarityNames[item.Rarity] : $"品质 {item.Rarity}",
                 path = item.Path
             },
-            matches,
-            summary = new
+            new
             {
                 characters = characters.Length, bag, storage, equipped,
                 vault = vaultTotal, common = commonTotal, accountVault = accountVaultTotal,
                 mail = mailTotal, total = bag + storage + equipped + accountVaultTotal + mailTotal
             },
-            characters, accountVault, mails
+            characters, accountVault.ToArray(), mails.ToArray());
+    }
+
+    private IResult ItemGoldQuery(HttpContext context)
+    {
+        if(!NativeEditing)return Error("金币查询仅在当前 players.sqlite3 模式可用。",501,true);
+        return ItemReportPage(context,0,"",[],() =>
+        {
+            using var db=Open();
+            return ReadGoldHolders(db,operators.OnlineRoster().Online);
         });
     }
 
-    private IResult ItemGoldQuery()
-    {
-        if(!NativeEditing)return Error("金币查询仅在当前 players.sqlite3 模式可用。",501,true);
-        using var db=Open();
-        return QueryGoldHolders(db,operators.OnlineRoster().Online);
-    }
-
     internal static IResult QueryGoldHolders(SqliteConnection db,Func<string,ushort,bool> isOnline)
+        =>ReadGoldHolders(db,isOnline).Page("",[],null);
+
+    private static Holdings ReadGoldHolders(SqliteConnection db,Func<string,ushort,bool> isOnline)
     {
         using var tx=db.BeginTransaction(deferred:true);
         string sources=ItemQuerySources(db,tx);
@@ -235,7 +243,7 @@ public sealed partial class GmWebService
         using(var cmd=Command(db,tx,$"""
             {sources}
             SELECT r.cid,r.local_id,r.uid,r.account,r.name,COALESCE(r.gold,i.gold,0)
-            FROM roles r LEFT JOIN native_inventory i ON i.character_id=r.cid ORDER BY r.cid
+            FROM roles r LEFT JOIN native_inventory i ON i.character_id=r.cid ORDER BY COALESCE(r.gold,i.gold,0) DESC,r.cid
             """))
         using(var reader=cmd.ExecuteReader())
         while(reader.Read())
@@ -277,7 +285,7 @@ public sealed partial class GmWebService
             vaultGold+=vault;
             mailGold+=mail;
         }
-        return JsonResult(new {success=true,accounts=rows,characters,
-            totals=new {accounts=rows.Count,characters=characters.Count,bagGold,vaultGold,mailGold,total=bagGold+vaultGold+mailGold}});
+        return new Holdings(null,new {accounts=rows.Count,characters=characters.Count,bagGold,vaultGold,mailGold,
+            total=bagGold+vaultGold+mailGold},characters.ToArray(),rows.ToArray(),[]);
     }
 }

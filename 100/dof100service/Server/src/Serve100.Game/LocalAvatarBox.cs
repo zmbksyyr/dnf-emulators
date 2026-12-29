@@ -45,9 +45,9 @@ public static class LocalAvatarBoxRules
         {
             var product=category.Products.SingleOrDefault(p=>p.Template.TemplateId==choice.TemplateId)
                 ??throw new InvalidDataException("Avatar box choice is absent from its category");
-            byte ability=choice.Ability;
+            byte ability=LocalGiftSpecialRewards.SelectedAbility(product.Abilities,choice.Ability);
             // The box permits choosing another job's set. The option must belong to that set's template.
-            if(!product.Abilities.TryGetValue(ability,out ushort jobs) || (jobs&product.Template.UsableJobs)==0 || ability==255)
+            if(!product.Abilities.TryGetValue(ability,out ushort jobs) || (jobs&product.Template.UsableJobs)==0)
                 throw new InvalidDataException("Avatar box selected ability is unavailable");
             return LocalGiftSpecialRewards.Avatar(product,ability,now);
         }).ToImmutableArray();

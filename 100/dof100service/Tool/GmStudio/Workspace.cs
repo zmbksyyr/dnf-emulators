@@ -126,7 +126,10 @@ internal sealed class Workspace(string dist)
                     <!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
                     <meta name="viewport" content="width=device-width,initial-scale=1">
                     <meta name="gm-copy" content="manage"><title>存档副本 · 网页 GM</title>
+                    <link rel="stylesheet" href="/css/vben-admin.css">
                     <link rel="stylesheet" href="/css/copy-workspace.css">
+                    <script defer src="/js/gm-components.js"></script>
+                    <script defer src="/js/vben-admin.js"></script>
                     <script defer src="/js/copy-workspace.js"></script></head><body></body></html>
                     """);
                 return;

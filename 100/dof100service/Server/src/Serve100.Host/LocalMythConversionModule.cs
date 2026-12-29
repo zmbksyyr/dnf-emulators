@@ -28,7 +28,7 @@ public static class LocalMythConversionModule
             if(outcome is not {Status:"Applied",Assets:{} assets})
             {
                 await Send(1,LocalMythConversionPackets.Opcode,[0,19,0]);
-                await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("神话变换："+outcome.Reason));
+                await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine("神话变换 · "+outcome.Reason));
                 return new("LocalMythConversion"+outcome.Status,outcome.Reason??"");
             }
             await Send(0,13,LocalAssetsModule.BagPacket(assets));

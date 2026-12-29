@@ -1,250 +1,172 @@
 (() => {
     "use strict";
     const panel = document.querySelector('[data-panel="account-manager"]');
-    if (!panel || !window.DNF100GMContext) return;
+    if (!panel) return;
+    const {el, button, split, pager, setRows} = window.GmUI;
     const context = window.DNF100GMContext;
-    const byId = id => document.getElementById(id);
-    const listEl = byId("am-list");
-    const statsEl = byId("am-stats");
-    const statusEl = byId("am-status");
-    const searchEl = byId("am-search");
-    const onlineEl = byId("am-online-only");
-    const jobNames = ["鬼剑士（男）", "格斗家（女）", "神枪手（男）", "魔法师（女）", "圣职者（男）", "神枪手（女）", "暗夜使者",
-        "格斗家（男）", "魔法师（男）", "黑暗武士", "缔造者", "鬼剑士（女）", "守护者", "魔枪士", "圣职者（女）", "枪剑士"];
-    let accounts = [], characters = [], loaded = false, loading = false, pending = false, sequence = 0;
+    const byId = id => document.getElementById("am-" + id);
+    const detail = byId("list"), stats = byId("stats"), search = byId("search"), online = byId("online-only");
+    const status = byId("status"), master = el("div","am-directory"), list = el("div","am-accounts");
+    status.classList.add("gm-status");
+    status.textContent = "";
+    master.append(list);
+    split(panel, master, detail);
+    const pagination = pager(master, {label:"账号列表", size:10, onPage:offset => showPage(offset)});
+    const fmt = value => value == null ? "—" : Number(value).toLocaleString("zh-CN");
+    const accountKey = value => String(value.accountId ?? value.accountName);
+    let roleOffset = 0, lastList, showRoles;
+    const pages = pager(detail,{label:"账号角色",size:12,onPage:start=>showRoles?.(start)});
+    let groups = [], matches = [], selectedAccount = null, offset = 0;
 
-    function node(tag, className, text) {
-        const el = document.createElement(tag);
-        if (className) el.className = className;
-        if (text != null) el.textContent = text;
-        return el;
-    }
-    function jobName(row) {
-        return row.professionName || jobNames[row.classId] || ("职业 " + row.classId);
-    }
-    function fmt(value) {
-        return value == null || value === "" ? "—" : Number(value).toLocaleString("zh-CN");
-    }
-    function setStatus(text, kind) {
-        if (!statusEl) return;
-        statusEl.textContent = text || "";
-        if (kind) statusEl.dataset.kind = kind; else delete statusEl.dataset.kind;
-    }
-    function copyText(text, label) {
-        const done = () => context.toast("已复制" + label + "：" + text);
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(String(text)).then(done, () => context.toast("剪贴板不可用，请手动复制。", true));
-            return;
-        }
-        const input = node("textarea");
-        input.value = String(text);
-        input.style.position = "fixed";
-        input.style.opacity = "0";
-        document.body.append(input);
-        input.select();
-        try { document.execCommand("copy"); done(); }
-        catch { context.toast("剪贴板不可用，请手动复制。", true); }
-        finally { input.remove(); }
-    }
-    function matches(text, query) {
-        return !query || String(text || "").toLowerCase().includes(query);
-    }
-
-    function groups() {
-        const query = searchEl.value.trim().toLowerCase();
-        const onlyOnline = onlineEl.checked;
+    // 账户和角色名册由 app.js / targets.js 维护。包括无角色账号，UID 和 CID 保留原字符串。
+    function loadRoster() {
         const map = new Map();
-        const ensure = (accountId, account) => {
-            const key = String(accountId == null ? (account ? account.accountName : "") : accountId);
-            if (!map.has(key)) map.set(key, { id: key, account: account || null, roles: [] });
-            const group = map.get(key);
-            if (account && !group.account) group.account = account;
-            return group;
-        };
-        for (const account of accounts) ensure(account.accountId == null ? account.accountName : account.accountId, account);
-        for (const role of characters) {
-            const group = ensure(role.accountId == null ? role.accountName : role.accountId, null);
-            if (!group.account) {
-                group.account = { accountId: role.accountId, uid: role.uid, accountName: role.accountName, cera: role.cera };
-            }
-            group.roles.push(role);
+        for (const account of accountInfo.values())
+            map.set(accountKey(account), {account, roles:[]});
+        const roster = context.getCharacters();
+        for (const role of roster) {
+            const key = accountKey(role);
+            if (!map.has(key)) map.set(key, {account:role, roles:[]});
+            map.get(key).roles.push(role);
         }
-        const result = [];
-        for (const group of map.values()) {
-            const account = group.account || {};
-            const accountText = [account.accountName, "账号 " + (account.accountName || ""), account.accountId,
-                account.uid == null ? "" : "uid " + account.uid, account.uid == null ? "" : "uid:" + account.uid,
-                account.accountId == null ? "" : "账号id " + account.accountId].join(" ");
-            const accountHit = matches(accountText, query);
-            const visibleRoles = group.roles.filter(role => {
-                if (onlyOnline && role.online !== true) return false;
-                if (accountHit) return true;
-                const cid = role.cid == null ? role.id : role.cid;
-                const roleText = [role.name, "cid " + cid, "cid:" + cid, role.id, jobName(role), "lv." + role.level].join(" ");
-                return matches(roleText, query);
-            });
-            if (query && !accountHit && !visibleRoles.length) continue;
-            if (onlyOnline && !visibleRoles.length) continue;
-            result.push({ id: group.id, account, roles: group.roles, visibleRoles });
-        }
-        result.sort((a, b) => {
-            const ao = a.visibleRoles.some(role => role.online === true) ? 1 : 0;
-            const bo = b.visibleRoles.some(role => role.online === true) ? 1 : 0;
-            return bo - ao || String(a.account.accountName || a.id).localeCompare(String(b.account.accountName || b.id), "zh-CN");
-        });
-        return result;
-    }
-
-    function renderStats() {
-        if (!statsEl) return;
-        statsEl.replaceChildren();
-        const onlineRoles = characters.filter(role => role.online === true).length;
-        const seen = new Map();
-        for (const account of accounts) {
-            seen.set(String(account.accountId == null ? account.accountName : account.accountId), Number(account.cera) || 0);
-        }
-        let totalCera = 0;
-        for (const value of seen.values()) totalCera += value;
-        const cards = [
-            ["账号总数", fmt(accounts.length)],
-            ["角色总数", fmt(characters.length)],
-            ["在线角色", fmt(onlineRoles)],
-            ["账号点券合计", fmt(totalCera)]
+        groups = Array.from(map, ([key,group]) => ({
+            ...group, key, online:group.roles.filter(role=>role.online).length,
+            label:group.account.accountName || key,
+        })).sort((a,b)=>Number(!!b.online)-Number(!!a.online) || a.label.localeCompare(b.label,"zh-CN"));
+        const metrics = [
+            ["账号总数",groups.length], ["角色总数",roster.length],
+            ["在线角色",roster.filter(role=>role.online).length],
+            ["账号点券合计",groups.reduce((sum,g)=>sum+Number(g.account.cera ?? 0),0)],
         ];
-        for (const [label, value] of cards) {
-            const card = node("div", "am-stat");
-            card.append(node("span", "am-stat-label", label), node("strong", "am-stat-value", value));
-            statsEl.append(card);
-        }
+        stats.replaceChildren(...metrics.map(([name,value])=>{
+            const card = el("div","am-stat");
+            card.append(el("span","am-stat-label",name),el("strong","am-stat-value",fmt(value)));
+            return card;
+        }));
+        filter();
     }
-
-    function render() {
-        renderStats();
-        listEl.replaceChildren();
-        const list = groups();
-        if (!list.length) {
-            const empty = node("p", "am-empty", loaded ? "没有匹配的账号或角色。" : "正在读取账号数据…");
-            listEl.append(empty);
+    function filter() {
+        const term = search.value.trim().toLowerCase();
+        matches = [];
+        for (const group of groups) {
+            const {account,roles} = group;
+            const accountHit = !term || GmTarget.matches(account, term) ||
+                ("账号 " + group.label + " 账号id " + account.accountId).toLowerCase().includes(term);
+            const visible = roles.filter(role => (!online.checked || role.online) &&
+                (accountHit || GmTarget.matches(role,term) ||
+                    ("lv."+role.level+" "+role.id+" cid:"+(role.cid ?? role.id)).toLowerCase().includes(term)));
+            if (visible.length || (accountHit && !online.checked)) matches.push({...group,visible});
+        }
+        status.textContent = term || online.checked ? "匹配 " + matches.length + " 个账号" : "";
+        const role = context.getCharacter();
+        const preferred = selectedAccount ?? (role && accountKey(role));
+        const index = Math.max(0,matches.findIndex(g=>g.key===preferred));
+        showPage(Math.floor(index / pagination.size)*pagination.size, matches[index]?.key);
+    }
+    function showPage(start, preferred) {
+        offset = start;
+        pagination.update(matches.length,offset);
+        const page = matches.slice(offset,offset+pagination.size);
+        list.replaceChildren(...page.map((group,index)=>{
+            const caption = group.account.uid == null ? "ID "+group.key : "UID "+group.account.uid;
+            const row = GmUI.directoryItem({prefix:"am", number:offset+index+1, name:group.label, caption,
+                count:group.roles.length+" 人", title:group.label+" · "+caption+" · 在线 "+group.online+" 人",
+                select:()=>showAccount(group)});
+            row.dataset.account = group.key;
+            row.setAttribute("aria-haspopup","menu");
+            row.oncontextmenu = event=>GmTargets.contextMenu(event,group.account);
+            row.lastElementChild.classList.toggle("online",group.online>0);
+            return row;
+        }));
+        showAccount(page.find(g=>g.key===preferred) || page[0]);
+    }
+    function showAccount(group) {
+        showRoles = null;
+        detail.replaceChildren();
+        if (!group) {
+            detail.append(el("p","am-empty",groups.length?"没有匹配的账号或角色":"暂无账号"));
             return;
         }
-        const selectedId = context.getCharacter() ? context.getCharacter().id : null;
-        for (const group of list) {
-            const account = group.account || {};
-            const card = node("article", "am-card");
-            const head = node("header", "am-account-head");
-            const title = node("div", "am-account-title");
-            const hasOnline = group.roles.some(role => role.online === true);
-            title.append(node("span", hasOnline ? "am-dot online" : "am-dot", ""));
-            title.append(node("h3", "", account.accountName || account.accountId || "未知账号"));
-            if (account.uid != null) title.append(node("span", "am-tag", "UID " + account.uid));
-            if (account.accountId != null) title.append(node("span", "am-tag", "账号 ID " + account.accountId));
-            if (account.cera != null) title.append(node("span", "am-tag", "点券 " + fmt(account.cera)));
-            if (account.assetRevision != null) title.append(node("span", "am-tag", "资产版本 " + account.assetRevision));
-            if (account.adventure && account.adventure.name) {
-                title.append(node("span", "am-tag", "冒险团 " + account.adventure.name + (account.adventure.level ? " Lv." + account.adventure.level : "")));
-            }
-            head.append(title);
-            const meta = node("div", "am-account-meta");
-            meta.append(node("span", "am-count", group.roles.length + " 个角色 · 在线 " + group.roles.filter(role => role.online === true).length));
-            const copyAccount = node("button", "secondary am-mini", "复制账号名");
-            copyAccount.type = "button";
-            copyAccount.disabled = !account.accountName;
-            copyAccount.onclick = () => copyText(account.accountName || "", "账号名");
-            meta.append(copyAccount);
-            head.append(meta);
-            card.append(head);
-
-            if (!group.visibleRoles.length) {
-                card.append(node("p", "am-empty", group.roles.length ? "当前筛选条件下该账号没有匹配的角色。" : "该账号下暂无角色。"));
-                listEl.append(card);
-                continue;
-            }
-            const wrap = node("div", "am-table-wrap");
-            const table = node("table", "am-table");
-            const thead = node("thead");
-            const headRow = node("tr");
-            for (const label of ["状态", "角色名", "CID", "等级", "职业", "金币", "复活币", "经验", "存档版本", "操作"]) {
-                headRow.append(node("th", "", label));
-            }
-            thead.append(headRow);
-            table.append(thead);
-            const tbody = node("tbody");
-            for (const role of group.visibleRoles) {
-                const tr = node("tr", role.id === selectedId ? "is-selected" : "");
-                const cid = role.cid == null ? role.id : role.cid;
-                const statusCell = node("td");
-                statusCell.append(node("span", role.online === true ? "am-state online" : "am-state", role.online === true ? "在线" : "离线"));
-                tr.append(statusCell);
-                const nameCell = node("td", "am-name");
-                nameCell.append(node("strong", "", role.name || ("角色 #" + role.id)));
-                tr.append(nameCell);
-                tr.append(node("td", "num", String(cid)));
-                tr.append(node("td", "num", role.level == null ? "—" : "Lv." + role.level));
-                tr.append(node("td", "", jobName(role)));
-                tr.append(node("td", "num", fmt(role.gold)));
-                tr.append(node("td", "num", fmt(role.coin)));
-                tr.append(node("td", "num", fmt(role.experience)));
-                tr.append(node("td", "num", role.revision == null ? "—" : String(role.revision)));
-                const actions = node("td", "am-actions");
-                const pick = node("button", "secondary am-mini", role.id === selectedId ? "当前角色" : "选择");
-                pick.type = "button";
-                pick.disabled = role.id === selectedId;
-                pick.onclick = async () => {
-                    try {
-                        await context.selectCharacter(role.id);
-                        context.toast("已选择角色：" + (role.name || ("#" + role.id)));
-                        render();
-                    } catch (error) {
-                        context.toast(error.message || "选择角色失败", true);
-                    }
+        selectedAccount = group.key;
+        for (const row of list.children) row.setAttribute("aria-pressed",String(row.dataset.account===group.key));
+        const {account,roles,visible} = group;
+        const head = el("div","am-owner"), title = el("div","am-identity");
+        title.append(el("h3","",group.label),el("span","am-count",roles.length+" 个角色 · 在线 "+group.online));
+        const copy = button("复制账号名",()=>GmTargets.copy(account.accountName,"账号名"),"secondary am-mini");
+        copy.disabled = !account.accountName;
+        const manage = button("管理账号",event=>GmTargets.contextMenu(event,account),"secondary am-mini");
+        manage.setAttribute("aria-haspopup","menu");
+        head.append(title,copy,manage);
+        const meta = el("div","am-meta");
+        for (const [label,value] of [["账号 ID",account.accountId],["UID",account.uid],
+            ["点券",fmt(account.cera)],["资产版本",account.assetRevision],["冒险团",account.adventure?.name &&
+                (account.adventure.name + (account.adventure.level ? " Lv." + account.adventure.level : ""))]]) {
+            if (value != null && value !== "") meta.append(el("span","am-tag",label+" "+value));
+        }
+        detail.append(head,meta);
+        if (!visible.length) {
+            detail.append(el("p","am-empty",roles.length?"当前筛选下没有角色":"该账号下暂无角色"));
+            return;
+        }
+        const fields = ["角色","职业 / 等级","金币","复活币","经验","存档版本","操作"];
+        const wrap = el("div","am-table-wrap"), grid = GmUI.grid(fields,"am-table");
+        grid.dataset.cards = "";
+        grid.dataset.widths = "48|auto|122|92|64|96|78|216";
+        const current = context.getCharacter();
+        wrap.append(grid);
+        detail.append(wrap,pages.bar);
+        showRoles = renderRoles;
+        const identity = JSON.stringify([group.key, current?.id, search.value, online.checked]);
+        if (identity !== lastList || roleOffset >= visible.length) {
+            lastList = identity;
+            const index = Math.max(0,visible.findIndex(role=>role.id===current?.id));
+            roleOffset = Math.floor(index/pages.size)*pages.size;
+        }
+        renderRoles(roleOffset);
+        function renderRoles(start) {
+            roleOffset = start;
+            pages.update(visible.length,start);
+            setRows(grid,visible.slice(start,start+pages.size).map(role=>{
+                const active = role.id===current?.id;
+                const face = el("span","am-avatar"), label = el("div","am-name");
+                face.style.backgroundPosition = GmTargets.portraitPosition(role);
+                const id = role.cid ?? role.id;
+                label.append(el("strong","",role.name || "角色 "+role.id),el("small","", (role.cid==null?"ID ":"CID ")+id));
+                const identity = el("div","am-player");
+                identity.append(face,label);
+                const job = [el("span","",characterJob(role)+" · Lv."+role.level),
+                    el("small","am-state"+(role.online?" online":""),role.online?"在线":"离线")];
+                const actions = el("div","am-actions");
+                const pick = button(active?"当前角色":"选择",async()=>{
+                    await context.selectCharacter(role.id);
+                    if (context.getCharacter()?.id===role.id) context.toast("已选择角色："+role.name);
+                },"secondary am-mini");
+                pick.disabled = active;
+                const menu = button("更多",event=>GmTargets.contextMenu(event,account,role),"secondary am-mini");
+                menu.setAttribute("aria-haspopup","menu");
+                menu.setAttribute("aria-label",role.name+" 更多操作");
+                const idLabel = role.cid==null?"角色 ID":"CID";
+                actions.append(pick,button("复制 "+idLabel,()=>GmTargets.copy(id,idLabel),"secondary am-mini"),menu);
+                return {
+                    className:active?"is-selected":"",
+                    oncontextmenu:event=>GmTargets.contextMenu(event,account,role),
+                    cells:[identity,job,fmt(role.gold),fmt(role.coin),fmt(role.experience),role.revision??"—",actions]
                 };
-                const copy = node("button", "secondary am-mini", "复制 CID");
-                copy.type = "button";
-                copy.onclick = () => copyText(cid, "CID");
-                actions.append(pick, copy);
-                tr.append(actions);
-                tbody.append(tr);
-            }
-            table.append(tbody);
-            wrap.append(table);
-            card.append(wrap);
-            listEl.append(card);
+            }));
         }
     }
-
-    async function load(force, quiet) {
-        if (loading) { pending = true; return; }
-        if (loaded && !force) return;
-        loading = true;
-        const ticket = ++sequence;
-        if (!quiet) setStatus("读取中…", null);
-        try {
-            const reply = await context.api("roster");
-            if (ticket !== sequence) return;
-            accounts = Array.isArray(reply && reply.accounts) ? reply.accounts : [];
-            characters = Array.isArray(reply && reply.characters) ? reply.characters : [];
-            loaded = true;
-            render();
-            setStatus("已读取 " + accounts.length + " 个账号、" + characters.length + " 个角色。", "ok");
-        } catch (error) {
-            setStatus(error.message || "读取账号数据失败。", "error");
-            if (!loaded) render();
-        } finally {
-            loading = false;
-            if (pending) { pending = false; load(true, true); }
-        }
-    }
-
-    if (searchEl) searchEl.oninput = () => render();
-    if (onlineEl) onlineEl.onchange = () => render();
-    const refresh = byId("am-refresh");
-    if (refresh) refresh.onclick = () => load(true, false);
-    document.addEventListener("click", event => {
-        const button = event.target.closest && event.target.closest('[data-tab="account-manager"]');
-        if (!button) return;
-        if (!loaded) load(true, false); else render();
+    search.oninput = online.onchange = filter;
+    byId("refresh").onclick = ()=>GmTargets.reload();
+    detail.addEventListener("gm:locate-account",()=>{
+        const current = context.getCharacter();
+        if (!current) return;
+        search.value = "";
+        online.checked = false;
+        lastList = null;
+        selectedAccount = accountKey(current);
+        filter();
+        requestAnimationFrame(()=>detail.querySelector(".is-selected")?.scrollIntoView({block:"nearest"}));
     });
-    document.addEventListener("dnf100:character-selected", () => { if (!panel.hidden) render(); });
-    document.addEventListener("dnf100:characters-updated", () => { if (!panel.hidden) load(true, true); });
-    if (!panel.hidden) load(true, false);
+    document.querySelector('[data-tab="account-manager"]').addEventListener("click", loadRoster);
+    document.addEventListener("dnf100:characters-updated",()=>{if (!panel.hidden) loadRoster();});
 })();

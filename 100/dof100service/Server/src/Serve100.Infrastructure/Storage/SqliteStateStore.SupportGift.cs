@@ -36,12 +36,11 @@ public sealed partial class SqliteStateStore:ILocalSupportStore
         if(_playersRoot==null)return null;
         try
         {
-            using var db=await OpenLocal(token);
+            using var db=await OpenLocal(token,readOnly:true);
             using var tx=db.BeginTransaction(deferred:true);
-            var current=await ReadLocalSnapshot(db,tx,token);
-            FenceAssets(current,account);
             var sql=new Db(db,tx);
-            var profile=SupportDocument(sql,AdventureUid(sql,current.Account),now).State;
+            var (uid,_)=await ReadActivityOwner(db,tx,sql,account,token);
+            var profile=SupportDocument(sql,uid,now).State;
             token.ThrowIfCancellationRequested();
             tx.CommitWrite();
             return profile;

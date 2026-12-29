@@ -1,0 +1,99 @@
+/* VXE 自己计算列宽、同步表头和内容区。只在挂载点映射 GM 主题与业务状态。 */
+gm-grid.gm-grid {
+    display:block; min-width:0; width:100%; max-width:100%; box-sizing:border-box;
+    --vxe-ui-font-color:var(--vb-text,var(--text));
+    --vxe-ui-font-size-small:13px;
+    --vxe-ui-font-family:inherit;
+    --vxe-ui-font-lighten-color:var(--vb-muted,var(--text-muted));
+    --vxe-ui-layout-background-color:var(--vb-panel,var(--surface));
+    --vxe-ui-table-border-color:var(--vb-line,var(--border));
+    --vxe-ui-table-header-background-color:var(--gm-table-head,var(--surface-raised));
+    --vxe-ui-table-header-font-color:var(--vxe-ui-font-color);
+    --vxe-ui-table-header-font-weight:600;
+    --vxe-ui-table-row-striped-background-color:var(--gm-row-stripe,var(--surface-raised));
+    --vxe-ui-table-row-hover-background-color:var(--gm-row-hover,var(--surface-hover));
+    --vxe-ui-table-row-height-small:36px;
+    --vxe-ui-table-row-line-height:20px;
+    --vxe-ui-table-column-padding-small:4px 0;
+    --vxe-ui-table-cell-padding-left:8px;
+    --vxe-ui-table-cell-padding-right:8px;
+}
+.gm-cell-slot { display:contents }
+body.arad-app :is(#content,[data-gm-modal]) gm-grid .vxe-table {
+    font-variant-numeric:tabular-nums;
+    & table { border:0; border-spacing:0; border-collapse:separate; min-width:0; border-radius:0 }
+    & :is(td.vxe-body--column,th.vxe-header--column) {
+        padding:0; border:0; color:inherit; background-color:transparent; vertical-align:middle;
+    }
+    & thead th.vxe-header--column {
+        height:34px; background:var(--vxe-ui-table-header-background-color);
+        border-bottom:1px solid var(--gm-heading-line,var(--border)); font-weight:600; font-size:12px;
+    }
+    & :is(.vxe-header--column,.vxe-body--column) > .vxe-cell { padding-inline:8px; min-width:0 }
+    & .vxe-cell--wrapper { min-width:0; overflow-wrap:anywhere; line-height:20px }
+    & tr.vxe-body--row { background-color:var(--vxe-ui-layout-background-color) }
+    & tr.vxe-body--row.row--stripe { background-color:var(--vxe-ui-table-row-striped-background-color) }
+    & tr.vxe-body--row:is(:hover,:focus-within) { background-color:var(--vxe-ui-table-row-hover-background-color) }
+    & tr.vxe-body--row:is(.is-selected,.gm-row-active,.mail-row-selected,[aria-selected=true],:has(.gm-bulk-check:checked)) {
+        background-color:var(--gm-row-selected,var(--surface-selected));
+        box-shadow:inset 3px 0 var(--vb-primary);
+    }
+    & .col--seq { color:var(--vb-muted); font-size:12px }
+}
+#gm-vben #content :is(#stack-results,#mail-records) .vxe-body--row,
+#gm-vben #content :is(#stack-results,#mail-records) .vxe-body--column > .vxe-cell {
+    height:var(--row-height); min-height:0; padding-block:0;
+}
+#gm-vben #content #stack-results .vxe-body--column .vxe-cell--wrapper {
+    text-overflow:ellipsis; overflow:hidden; white-space:nowrap;
+}
+#gm-vben #content #stack-results .send-index { text-align:center }
+#gm-vben #content #stack-results .gm-cell-actions > :has(.write) { display:contents }
+#gm-vben #content #dungeon-grid .vxe-body--expanded-cell { padding:12px; white-space:normal }
+#gm-vben #content #premium-table .pc-action button + button { margin-inline-start:6px }
+@container vb-list (max-width:800px) {
+    #gm-vben #content :is(.catalog-table,.mail-table,gm-grid[data-cards]) .vxe-table--render-wrapper {
+        & table { display:block; width:100% !important; min-width:0 }
+        & colgroup { display:none }
+        & .vxe-cell { height:auto; min-height:0; padding:0; max-width:100% }
+    }
+}
+@container vb-list (max-width:560px) {
+    #gm-vben #content #stack-results .vxe-table .vxe-cell { padding-inline:3px }
+    #stack-results .gm-compact-id { display:block }
+}
+
+#gm-vben #content #stack-results .vxe-body--column .vxe-cell--wrapper,
+#gm-vben #content #stack-results .gm-inventory-item { width:100% }
+gm-grid[data-cards] { container:gm-records / inline-size; overflow:clip }
+.gm-compact-id { display:none; font-size:11px; margin-left:32px; opacity:.85; line-height:16px }
+body.arad-app #content gm-grid.gm-grid { min-width:0; max-width:100%; box-sizing:border-box }
+body.arad-app #content .catalog-table-scroll:has(> #dungeon-grid) { max-height:none }
+@container gm-records (max-width:800px) {
+    body.arad-app :is(#content,[data-gm-modal]) gm-grid[data-cards] .vxe-table {
+        & :is(.vxe-table--header-wrapper,.vxe-table--scroll-x-wrapper,.vxe-table--scroll-x-handle,colgroup) { display:none }
+        & :is(.vxe-table--body,tbody) { display:block; width:100% !important; min-width:0 }
+        & .vxe-body--row:not([hidden]) {
+            display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 14px;
+            padding:12px; height:auto; border-bottom:1px solid var(--vb-line); align-items:start;
+        }
+        & .vxe-body--row > td {
+            display:block; min-width:0; width:auto; max-width:none; padding:0; position:static; white-space:normal;
+            border:0; background:none; box-shadow:none; overflow-wrap:anywhere; text-align:left; font-size:13px;
+        }
+        & .vxe-body--row > td[data-heading]:not([data-heading=""],:has(button))::before {
+            content:attr(data-heading); display:block; font-size:12px; line-height:1.5; color:var(--vb-muted);
+        }
+        & .vxe-body--row > td.col--seq .vxe-cell { justify-content:flex-start; text-align:left }
+        & .vxe-body--row > td.col--seq::before {
+            content:"序号"; display:block; font-size:12px; line-height:1.5; color:var(--vb-muted);
+        }
+        & .vxe-body--row > td:is([data-heading="操作"],[data-heading="说明 / 前置"],[data-heading="权益与次数"]) { grid-column:1/-1 }
+        & .vxe-cell { height:auto; min-height:0; padding:0; max-width:100% }
+        & .vxe-cell--wrapper { max-width:100%; white-space:normal }
+    }
+}
+
+@container gm-workarea (min-width:826px) {
+    html[data-gm-density=normal] #content gm-grid:not(#stack-results,#mail-records) { --vxe-ui-table-row-height-small:48px }
+}

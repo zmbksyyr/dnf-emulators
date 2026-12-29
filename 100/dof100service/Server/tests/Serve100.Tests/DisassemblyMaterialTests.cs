@@ -53,8 +53,8 @@ internal static class DisassemblyMaterialTests
         Check.True(catalog.FindRepair(100050921) is not null&&catalog.FindRepair(999) is null);
         var late=catalog.DisassemblyRewards(100050921,new Random(1));
         Check.Equal(203u,late[10]);Check.Equal(1u,late[10158124]);
-        Check.Equal(16960u,catalog.SalePrice(100050921));
-        Check.Equal(16960u,catalog.SalePrice(21));
+        Check.Equal(15264u,catalog.SalePrice(100050921));
+        Check.Equal(15264u,catalog.SalePrice(21));
         Check.Equal(6u,catalog.SalePrice(31));
         foreach(uint id in new uint[]{22,32,999})
             Check.Throws<InvalidDataException>(()=>catalog.SalePrice(id));
@@ -86,8 +86,20 @@ internal static class DisassemblyMaterialTests
         var templates=new LocalPvfItemTemplates(provider);
         var epic=catalog.DisassemblyRewards(100050921,new Random(1));
         Check.Equal(203u,epic[3037]);Check.Equal(1u,epic[10158124]);
-        // 副职业分解机与 NPC 分解同以出售价为基数。
-        Check.Equal((double)catalog.SalePrice(100050921),new LocalExpertJobCatalog(provider).Equipment(100050921).Value);
+        // 副职业与 NPC 分解均沿用九折之前的价值。
+        Check.Equal(16960d,new LocalExpertJobCatalog(provider).Equipment(100050921).Value);
+        Check.Equal(15264u,catalog.SalePrice(100050921));
+        templates.Prepare([12400U]);
+        var pants=templates.Get(12400)!;
+        Check.Equal((ushort)27,pants.MaximumDurability);
+        var item=new LocalItemAsset(Guid.NewGuid(),pants,1,0,10,new(38,27),[],[]);
+        Check.Equal(51u,catalog.SalePrice(item,1));
+        catalog.PreheatItem(12400);
+        Check.Equal(51u,catalog.SalePrice(item,1));
+        Check.Equal(17u,catalog.SalePrice(item with {Attributes=new(38,9)},1));
+        Check.Equal(0u,catalog.SalePrice(item with {Attributes=new(38,0)},1));
+        Check.Equal(9000u,catalog.SalePrice(27677));
+        Check.Equal(0u,catalog.SalePrice(100330574));
         templates.Prepare([3166U,3167U]);Check.True(templates.Get(3166) is not null && templates.Get(3167) is not null);
         foreach(uint id in new uint[]{100310582,101010374})
         {

@@ -43,6 +43,15 @@ git ls-remote upstream "refs/heads/$branch"
 - 直接启动成品服务端时，同步更新 `dist/Console/server-mode.json` 的 `Pid` 和实际 `AccountMode`（本机 local 为 false），避免控制台误报模式不符。
 - 账号、令牌和本机路径不要写进仓库。更新服务器地址、验签公钥、签名私钥和网盘凭据也不进仓库，只放本机的 `Console/update.local.props` 或仓库外。
 
+## 进城与刷图的存档性能约定
+
+- 进城按需加载见 `Docs/Modules/PixelAirship.md` 和 `Docs/Protocols/Guild.md`。公会小组列表走 C1774 动作 11。只在同连接已有 C143 排队时省略 C120 里的重复活动推送，短登录和换线不得等 C143。飞空艇进城登录计数保留，像素和飞空艇初始全表分批投影，提前操作必须读最新进度。回归用 `Native town bootstrap`、`EV601`、`EV2557`、`Guild small groups`、`FissureWatcher EV143`。客户端按同一角色、同起点和等长窗口采集 Present 帧间隔，单列首次有效输入，未观察到的可操作时刻不得用握手成功代替。
+- 进城首人耗时按同一连接 C4 Received 至最后一次 LocalEntryTownReady 分段核对，另外报告开服到监听耗时。不得用活动读取微基准代替整段实测。保留 FoundationService 的称号簿、任务投影并行预热，公共任务索引只能按不可变资源版本复用，任务资格、心情、奖励和回执都按当前角色实时判定。
+- 台湾版 FreshRoot 的 `CharStore.cs` 中 `SaveFile / ScheduleSaveLocked(120) / FlushPendingSave` 是本服刷图存档的参考。用户已接受硬崩溃回滚最后一批，明确要求 GM 优先。见 `GameSession.cs`、`LocalDungeonSaveWindow.cs` 和 `SqliteStateStore.DungeonSaves.cs`。同房击杀（本人或队友归属，含精英、首领、深渊、攻坚和清房）、升级、金币和普通装备拾取先按包序校验并更新内存，首次发布起 120 ms 合并保存，后续操作不得续期。禁止在窗口内占用数据库写锁、等待凑包或恢复逐怪提交。逐笔回执和版本必须与最终角色、背包和活动变化同事务落盘。
+- 换房、通关、重放、GM 修改和其他非合批命令之前先刷完。同账号接管须等旧会话收尾。保留 owner、epoch、角色版本、账号版本、回执头和外部改档校验。冲突时终止旧会话，禁止换成新版本号后重写旧快照。不同账号独立准入，城镇和队伍广播按接收连接排队，世界锁内不得等慢连接。保持 N86 及 N28、N2、N29 顺序。
+- 角色资产和防重留在玩家库。打怪、开盒、装备拾取流水分别使用同目录的 `.combat.db`、`.boxes.db`、`.pickups.db` 后缀，流水不得触发发奖。保留旧拾取历史的合并查询。活动查询见 `SqliteStateStore.ActivityReads.cs`，只复用校验过且数据库未变的账号快照，仍按需读活动文档、计算在线时长。
+- 定向回归用 `Dungeon native batch`、`Local entry concurrent account admission`、`Party world slow peer`、`Party dungeon slow peer`、`GM pickup hot store`、`Box event records only committed`、`Pooled activity reads`。同一负载测 `Native town activity reads`、`Dungeon OpenPlayers rich workload`、`Dungeon OpenPlayers mixed pickup`，必须单列连杀后首件装备延迟和存档冷读结果。
+
 ## 任务系统开发规范
 
 1. **使用台湾版底座。** 从同步盘「源码参考」的 `DNF100CN-Perfect/02-开发源码/精灵的诗歌/src/FreshRoot` 追实际入口和运行时加载的表。目录、父子步、选图、目标、剧情终点、结算与解锁的调用关系见 [QuestExecution](Docs/Modules/QuestExecution.md)。交叉核对典藏 1.2、精灵 `poemtry-of-elves`、115 自修版及目录内源码 ZIP。记录本机 100 版 PVF 和协议与参考实现的差异。

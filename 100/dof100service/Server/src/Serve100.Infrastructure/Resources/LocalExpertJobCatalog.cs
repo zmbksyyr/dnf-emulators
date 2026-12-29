@@ -153,7 +153,8 @@ public sealed class LocalExpertJobCatalog:ILocalExpertJobCatalog
         double value=CommerceResourceTexts.ItemValue(text);
         if(value<=0)throw new InvalidDataException("Expert disassembly item has no value");
         int level=Math.Max(1,(int)CommerceResourceTexts.Number(text,"minimum level",1)),grade=(int)CommerceResourceTexts.Number(text,"grade",0);
-        return new((int)CommerceResourceTexts.Number(text,"rarity",0),level,CommerceResourceTexts.EquipmentSalePrice(value,prices))
+        uint rate=CommerceResourceTexts.EquipmentSaleRate(prices);
+        return new((int)CommerceResourceTexts.Number(text,"rarity",0),level,CommerceResourceTexts.EquipmentDisassemblyValue(value,rate))
             {Grade=grade>0?grade:level,Souls=LocalDisassemblyRecipe.Souls(id,text,disjoint)};
     });
 }

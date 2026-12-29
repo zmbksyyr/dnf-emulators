@@ -22,23 +22,13 @@
 .account-manager .am-status[data-kind="error"] { color: #ff8f8f; }
 .account-manager .am-status[data-kind="ok"] { color: #9fe2a5; }
 .account-manager .am-list { display: flex; flex-direction: column; gap: 12px; }
-.account-manager .am-card { border: 1px solid var(--border, #343b4d); border-radius: 12px; background: var(--surface, #242b3e); padding: 14px 16px; }
-.account-manager .am-account-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
-.account-manager .am-account-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
-.account-manager .am-account-title h3 { margin: 0; font-size: 17px; letter-spacing: .01em; overflow-wrap: anywhere; }
-.account-manager .am-dot { width: 9px; height: 9px; border-radius: 50%; background: #6c7894; flex: none; }
-.account-manager .am-dot.online { background: #62d287; box-shadow: 0 0 0 3px #62d28726; }
 .account-manager .am-tag { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; border: 1px solid var(--border, #3a4052); color: var(--text-muted, #a2acc3); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.account-manager .am-account-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .account-manager .am-count { font-size: 12px; color: var(--text-muted, #a2acc3); white-space: nowrap; }
 .account-manager .am-mini { padding: 3px 9px; font-size: 12px; }
 .account-manager .am-table-wrap { overflow-x: auto; }
-.account-manager .am-table { width:100%; }
-.account-manager .am-table :is(th,td) { text-align:left; white-space:nowrap; }
 .account-manager .am-name strong { font-weight: 600; color: var(--text, #e6e9f5); }
 .account-manager .am-actions { display: flex; gap: 6px; }
 .account-manager .am-empty { padding: 16px 6px; text-align: center; color: var(--text-faint, #7e8ca8); font-size: 13px; }
-.account-manager .am-card .am-empty { text-align: left; padding: 6px 2px; }
 @media (max-width: 760px) {
     .account-manager .am-stats { grid-template-columns: repeat(2, minmax(120px, 1fr)); }
 }

@@ -1,0 +1,130 @@
+/* 词条编辑使用实际内容区宽度。窄屏的列表和编辑页共用 Characters.vue 页签。 */
+#gm-vben #content .eo-page {
+    --eo-tint:color-mix(in srgb,var(--vb-primary) 8%,var(--vb-panel));
+    --eo-soft:color-mix(in srgb,var(--vb-bg) 60%,var(--vb-panel));
+    font-size:14px; color:var(--vb-text);
+}
+#gm-vben #content .eo-page [hidden] { display:none !important; }
+#gm-vben #content #eo-body > .vb-ui:has(.vc-switch) { display:none; }
+#gm-vben #content #eo-body label { margin:0; }
+#gm-vben #content .eo-page :is(h2,h3,h4,p,dl,dt,dd) { margin:0; padding:0; }
+#gm-vben #content .eo-page :is(h2,h3,h4) { font-weight:600; line-height:1.5; color:var(--vb-text); }
+#gm-vben #content .eo-page :is(h2,h3) { font-size:17px; }
+#gm-vben #content .eo-page h4 { font-size:15px; }
+#gm-vben #content .eo-page :is(.eo-tools,.eo-heading,.eo-list-head,.eo-actions,.eo-shortcuts) {
+    display:flex; align-items:center; flex-wrap:wrap; gap:8px;
+}
+#gm-vben #content .eo-tools { margin-bottom:14px; }
+#gm-vben #content #eo-status { color:var(--vb-muted); font-size:13px; overflow-wrap:anywhere; }
+#gm-vben #content #eo-reload { margin-left:auto; gap:6px; white-space:nowrap; }
+#gm-vben #content #eo-body:not([hidden]) {
+    display:grid; grid-template-columns:clamp(298px,34%,400px) minmax(0,1fr); align-items:start; gap:18px;
+}
+#gm-vben #content #eo-body > section {
+    min-width:0; box-shadow:none; margin:0; background:var(--vb-panel); color:var(--vb-text);
+    border:1px solid var(--vb-line); border-radius:10px; padding:0;
+}
+#gm-vben #content #eo-body .eo-filters {
+    display:grid; grid-template-columns:minmax(0,1fr) auto; gap:10px 14px; align-items:center; padding:14px;
+}
+#gm-vben #content #eo-body .eo-find { position:relative; display:block; grid-column:1/-1; min-width:0; }
+#gm-vben #content #eo-body .eo-find svg {
+    position:absolute; left:10px; top:50%; transform:translateY(-50%); color:var(--vb-muted); pointer-events:none;
+}
+#gm-vben #content #eo-body :is(select,#eo-search) {
+    min-width:0; max-width:100%; width:100%; height:36px; padding-block:4px; font-size:14px; text-overflow:ellipsis;
+}
+#gm-vben #content #eo-search { padding-left:34px; }
+#gm-vben #content .eo-page .eo-filter-editable {
+    display:flex; align-items:center; gap:7px; white-space:nowrap; cursor:pointer; color:var(--vb-text); font-size:13px;
+}
+#gm-vben #content #eo-editable {
+    appearance:auto; width:16px; height:16px; min-height:0; padding:0; margin:0; cursor:pointer;
+}
+#gm-vben #content #eo-body .eo-list-head {
+    padding:8px 14px; justify-content:space-between; background:var(--eo-soft); font-size:13px;
+    border-block:1px solid var(--vb-line);
+}
+#gm-vben #content #eo-list-count { font-variant-numeric:tabular-nums; color:var(--vb-muted); }
+#gm-vben #content #eo-list {
+    overflow:auto; max-height:max(235px,calc(100dvh - 366px)); padding:6px; scrollbar-width:thin;
+}
+#gm-vben #content #eo-list button.eo-item {
+    display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:10px;
+    border:1px solid transparent; background:transparent; box-shadow:none; color:var(--vb-text);
+    width:100%; min-width:0; min-height:62px; height:auto; padding:8px; margin:0; border-radius:7px;
+    line-height:1.5; text-align:left; font-size:14px; font-weight:400; transition:background-color .15s;
+}
+#gm-vben #content #eo-list button.eo-item:hover { background:var(--vb-hover); transform:none; }
+#gm-vben #content #eo-list button.eo-item[aria-pressed=true] {
+    background:var(--eo-tint); border-color:color-mix(in srgb,var(--vb-primary) 42%,transparent);
+    box-shadow:inset 3px 0 var(--vb-primary);
+}
+#gm-vben #content #eo-body .gm-item-icon { width:34px; height:34px; border-radius:6px; }
+#gm-vben #content #eo-body .gm-item-icon img { width:100%; height:100%; object-fit:contain; }
+#gm-vben #content #eo-body .eo-item-text { display:grid; gap:3px; min-width:0; }
+#gm-vben #content #eo-body .eo-item-text > * { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+#gm-vben #content #eo-body .eo-item-text strong { font-weight:600; }
+#gm-vben #content #eo-body :is(.eo-sub,#eo-detail-meta,#eo-source) { color:var(--vb-muted); font-size:12px; line-height:1.5; }
+#gm-vben #content #eo-body .eo-tag {
+    width:fit-content; background:var(--eo-soft); color:var(--vb-muted); font-size:12px; font-weight:500;
+    white-space:nowrap; line-height:20px; padding:1px 7px; border-radius:5px;
+}
+#gm-vben #content #eo-body .eo-tag-edit { color:var(--vb-primary); background:var(--eo-tint); }
+#gm-vben #content #eo-body .eo-identity {
+    display:flex; align-items:center; gap:12px; padding:18px; border-bottom:1px solid var(--vb-line);
+}
+#gm-vben #content #eo-detail-icon:empty { display:none; }
+#gm-vben #content #eo-detail-icon .gm-item-icon { width:46px; height:46px; border-radius:8px; }
+#gm-vben #content #eo-body .eo-title { flex:1; min-width:0; overflow-wrap:anywhere; }
+#gm-vben #content #eo-detail-meta { margin-top:4px; }
+#gm-vben #content #eo-form { display:grid; gap:18px; min-width:0; padding:18px; }
+#gm-vben #content #eo-write-hint {
+    color:var(--vb-muted); font-size:13px; padding:10px 12px; border-radius:7px; line-height:1.6;
+    overflow-wrap:anywhere; background:var(--eo-soft);
+}
+#gm-vben #content #eo-write-hint:empty,
+#gm-vben #content #eo-form.eo-readonly :is(.eo-actions,.eo-shortcut) { display:none; }
+#gm-vben #content #eo-sections { min-width:0; display:grid; gap:14px; }
+#gm-vben #content #eo-sections fieldset {
+    min-width:0; margin:0; padding:0; border:0; border-radius:0; display:grid; gap:14px; background:none; box-shadow:none;
+}
+#gm-vben #content #eo-sections fieldset + fieldset { padding-top:16px; border-top:1px solid var(--vb-line); }
+#gm-vben #content #eo-body .eo-heading { justify-content:space-between; }
+#gm-vben #content #eo-body .eo-shortcut {
+    padding:4px 10px; font-size:13px; min-height:30px; height:auto; line-height:1.5; border:0; border-radius:6px;
+    background:var(--eo-tint); color:var(--vb-primary); box-shadow:none;
+}
+#gm-vben #content #eo-body .eo-shortcut:hover { background:var(--surface-selected); text-decoration:underline; }
+#gm-vben #content #eo-sections .eo-choice {
+    min-width:0; display:grid; gap:7px; color:var(--vb-muted); line-height:1.5; font-size:13px;
+}
+#gm-vben #content #eo-body .eo-actions { justify-content:flex-end; border-top:1px solid var(--vb-line); padding-top:16px; }
+#gm-vben #content #eo-body .eo-actions button { min-width:84px; }
+#gm-vben #content #eo-source { padding:0 18px 16px; overflow-wrap:anywhere; }
+#gm-vben #content #eo-source summary { cursor:pointer; width:fit-content; }
+#gm-vben #content #eo-source code { display:block; margin-top:6px; }
+#gm-vben #content #eo-body .eo-attributes {
+    display:grid; grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr)); gap:12px 18px;
+}
+#gm-vben #content #eo-body .eo-attributes div { padding:10px 12px; border:1px solid var(--vb-line); border-radius:7px; }
+#gm-vben #content #eo-body .eo-attributes dt { font-size:12px; color:var(--vb-muted); }
+#gm-vben #content #eo-body .eo-attributes dd { font-weight:500; margin-top:5px; overflow-wrap:anywhere; }
+#gm-vben #content .eo-page :is(#eo-empty,.eo-none) { color:var(--vb-muted); padding:52px 10px; text-align:center; }
+
+@container character (max-width:690px) {
+    #gm-vben #content #eo-body > .vb-ui:has(.vc-switch) { display:block; }
+    #gm-vben #content .eo-page[data-pane="0"] #eo-body > .eo-editor,
+    #gm-vben #content .eo-page[data-pane="1"] #eo-body > .eo-catalog { display:none; }
+    #gm-vben #content #eo-list { max-height:max(240px,calc(100dvh - 415px)); }
+    #gm-vben #content #eo-body:not([hidden]) { grid-template-columns:minmax(0,1fr); gap:12px; }
+}
+@container character (max-width:420px) {
+    #gm-vben #content #eo-body :is(.eo-identity,.eo-filters,#eo-form) { padding:12px; gap:10px; }
+    #gm-vben #content #eo-body .eo-identity { flex-wrap:wrap; }
+    #gm-vben #content #eo-list button.eo-item { gap:7px; padding:8px 6px; }
+    #gm-vben #content #eo-body .eo-tag { padding-inline:5px; }
+    #gm-vben #content #eo-body .eo-actions button { flex:1; }
+    #gm-vben #content .eo-tools #eo-status { order:3; flex-basis:100%; }
+    #gm-vben #content .eo-tools #eo-status:empty { display:none; }
+}

@@ -70,7 +70,7 @@ public static class LocalBuffRegistrationModule
                 await Restore(context,packet.Sequence,projection,outcome.Account,assets,clock().ToUnixTimeSeconds(),token);
                 projection.Last=new(outcome.Account.OwnerGuid,outcome.Account.Epoch,character.Id,assets.Revision);
             }
-            if(!accepted)await Send(context,488,packet.Sequence,LocalServerNoticePackets.Announcement("BUFF强化登记未保存，请确认装备仍在当前角色背包或穿戴栏内后重试。"),token);
+            if(!accepted)await Send(context,488,packet.Sequence,LocalServerNoticePackets.SystemLine("BUFF强化登记未保存，请确认装备仍在当前角色背包或穿戴栏内后重试。"),token);
             return new("LocalBuffRegistration"+outcome.Result,outcome.Reason);
         }
     }

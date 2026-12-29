@@ -1,7 +1,6 @@
 "use strict";
 (() => {
-    // Move one picker between the workspace and the original dialog. Search,
-    // highlighted account and scroll positions belong to this instance only.
+    // 工作区和窄屏弹窗复用同一份列表，保留搜索、账号选中和滚动位置。
     const dialog = $(".arad-character-dialog");
     const aside = dialog.querySelector("aside");
     const card = aside.querySelector(".side-card");
@@ -14,16 +13,17 @@
     const closePicker = dialog.querySelector(".arad-dialog-head button");
     closePicker.textContent = "×";
     closePicker.title = "关闭角色选择";
-    const panel = document.createElement("div");
+    const {textEl:node, button:makeButton} = window.GmUI;
+    const panel = node("div");
     panel.id = "gm-targets";
     panel.append(aside);
     dialog.append(panel);
     aside.setAttribute("aria-label", "账号与角色");
     card.innerHTML = `
         <div class="gm-target-tools">
-            <strong title="右键账号或角色可打开管理菜单">查找玩家</strong>
+            <strong title="右键账号或角色可打开管理菜单">玩家列表</strong>
             <button type="button" class="secondary" id="gm-target-online" aria-pressed="false">只看在线</button>
-            <button type="button" class="secondary" id="gm-target-collapse" aria-label="收起账号与角色">收起</button>
+            <button type="button" class="secondary" id="gm-target-collapse" title="收起账号与角色" aria-label="收起账号与角色"></button>
         </div>
         <div id="characters">
             <section aria-label="账号">
@@ -35,7 +35,7 @@
                 aria-label="调整账号和角色区域" title="拖动或按上下键调整，双击自动分配"></div>
             <section aria-label="角色">
                 <div class="gm-target-bar"><button type="button" class="gm-section-toggle" aria-expanded="true" aria-controls="gm-target-roles">角色</button><span id="gm-character-count"></span>
-                    <button type="button" class="secondary" id="gm-target-all" hidden>显示全部账号</button></div>
+                    <button type="button" class="secondary" id="gm-target-all" hidden>全部账号</button></div>
                 <div id="gm-target-adventure" hidden></div>
                 <div class="gm-target-head"><span>头像</span><span>角色名</span><span>CID</span><span>等级</span><span id="gm-target-caption">职业</span></div>
                 <ul id="gm-target-roles" class="account-characters" aria-label="查到的角色"></ul>
@@ -44,8 +44,7 @@
         <div class="gm-target-notice" hidden>
             <span role="status"></span><button type="button">定位</button>
         </div>`;
-    const searchBox = document.createElement("div");
-    searchBox.className = "gm-target-search";
+    const searchBox = node("div", undefined, "gm-target-search");
     searchBox.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg>';
     searchBox.append(search);
     $("#characters").before(searchBox);
@@ -86,21 +85,14 @@
         try { localStorage.setItem("gm-layout-account-share", String(share)); } catch {}
     }
     applyShare(share);
-    divider.onpointerdown = event => {
-        if (!event.button) divider.setPointerCapture(event.pointerId);
-    };
-    divider.onpointermove = event => {
-        if (divider.hasPointerCapture(event.pointerId))
-            applyShare((event.clientY - split.getBoundingClientRect().top) * 100 / split.clientHeight);
-    };
-    divider.onlostpointercapture = saveShare;
-    divider.ondblclick = () => { applyShare(0); saveShare(); };
-    divider.onkeydown = event => {
-        if (!["ArrowUp", "ArrowDown"].includes(event.key)) return;
-        event.preventDefault();
-        applyShare(accountBlock.offsetHeight * 100 / split.clientHeight + (event.key === "ArrowUp" ? -5 : 5));
-        saveShare();
-    };
+    function connectResize(bind) {
+        bind(divider, {
+            step:5, read:() => accountBlock.offsetHeight * 100 / split.clientHeight,
+            scale:() => 100 / split.clientHeight,
+            apply:applyShare, save:saveShare,
+            reset() { applyShare(0); saveShare(); }
+        });
+    }
     function fold(block, closed) {
         block.classList.toggle("is-folded", closed);
         block.querySelector(".gm-section-toggle").setAttribute("aria-expanded", String(!closed));
@@ -121,7 +113,7 @@
         pinned = next;
         dismiss();
         if (pinned) {
-            if (dialog.open) dialog.close();
+            if (dialog.open) GmUI.closeModal(dialog);
             $("#workspace").prepend(panel);
             revealSelection();
         } else {
@@ -131,7 +123,10 @@
     }
     function focusPicker(keyboard) {
         if (open.disabled) return;
-        if (!pinned && !dialog.open) dialog.showModal();
+        if (!pinned && !dialog.open) {
+            GmUI.openModal(dialog);
+            if (!renderedRows) render();
+        }
         revealSelection();
         // 触屏先让用户看到名单，点搜索框后再唤起键盘。
         if (!pinned && touch.matches && !keyboard) return;
@@ -139,32 +134,16 @@
         search.select();
     }
     open.onclick = () => focusPicker(false);
-    const outside = event => {
-        const rect = dialog.getBoundingClientRect();
-        return event.target === dialog && (event.clientX < rect.left || event.clientX >= rect.right ||
-            event.clientY < rect.top || event.clientY >= rect.bottom);
-    };
-    let backdropPress = false;
-    dialog.addEventListener("pointerdown", event => { backdropPress = outside(event); });
-    dialog.addEventListener("click", event => {
-        if (backdropPress && outside(event)) dialog.close();
-        backdropPress = false;
-    });
+    dialog.setAttribute("data-close-outside","");
     document.addEventListener("keydown", event => {
         if (event.defaultPrevented || event.isComposing || !event.altKey || event.ctrlKey ||
             event.metaKey || event.shiftKey || event.code !== "KeyK" || open.disabled ||
-            document.querySelector("dialog[open]:not(.arad-character-dialog), #mail-overlay:not(.hidden)")) return;
+            document.querySelector("[data-gm-modal][open]:not(.arad-character-dialog), #mail-overlay:not(.hidden)")) return;
         event.preventDefault();
         if (!event.repeat) focusPicker(true);
     });
     collapse.onclick = () => window.GmLayout.collapseTargets();
 
-    function node(tag, text, className) {
-        const el = document.createElement(tag);
-        if (className) el.className = className;
-        el.textContent = text;
-        return el;
-    }
     // “UID 12”“CID:34” 中间允许有空格，其余按空格、逗号、分号拆成多个条件，符合任意一个就算查到。
     function terms() {
         return search.value.trim().toLowerCase().replace(/\b(uid|cid)\s*[:：=\s]\s*(?=\d)/g, "$1:").split(/[\s,，;；、]+/).filter(Boolean);
@@ -190,6 +169,11 @@
         $("#gm-account-count").textContent = `${visible.length} 个 · 在线 ${visible.filter(group => group.online).length}`;
         return visible;
     }
+    const entry = node("li");
+    entry.innerHTML = '<button type="button" aria-haspopup="menu">' +
+        '<small class="gm-target-no"></small><i class="gm-target-state am-state" role="img"></i>' +
+        '<span class="gm-target-name"><span class="gm-target-name-text"></span><small class="gm-target-caption"></small></span>' +
+        '<small class="gm-target-id"></small><small class="gm-target-meta"></small></button>';
     // 按稳定 ID 复用行；改变选中项、在线状态时不拆掉整列。
     function renderEntries(list, type, models, emptyText) {
         const old = new Map([...list.children].map(li => [li.dataset.key, li]));
@@ -198,19 +182,17 @@
             const key = String(model.id);
             let li = old.get(key);
             if (!li) {
-                li = document.createElement("li");
+                li = entry.cloneNode(true);
                 li.dataset.key = key;
-                li.innerHTML = '<button type="button" class="gm-target-' + type + '" aria-haspopup="menu">' +
-                    '<small class="gm-target-no"></small><i class="gm-target-state am-state" role="img"></i>' +
-                    '<span class="gm-target-name"><span class="gm-target-name-text"></span><small class="gm-target-caption"></small></span>' +
-                    '<small class="gm-target-id"></small><small class="gm-target-meta"></small></button>';
+                li.firstElementChild.className = "gm-target-" + type;
             }
             old.delete(key);
             const button = li.firstElementChild;
             const [number, state, nameWrap, idBadge, meta] = button.children;
             if (model.role) {
                 number.style.backgroundPosition = portraitPosition(model.role);
-                nameWrap.lastElementChild.textContent = model.caption;
+                if (nameWrap.lastElementChild.textContent !== model.caption)
+                    nameWrap.lastElementChild.textContent = model.caption;
             }
             const name = nameWrap.firstElementChild;
             if (number.textContent !== String(index + 1)) number.textContent = index + 1;
@@ -235,8 +217,7 @@
             let more = button.nextElementSibling;
             if (!pinned || touch.matches) {
                 if (!more) {
-                    more = node("button", "•••", "gm-target-more");
-                    more.type = "button";
+                    more = makeButton("•••", null, "gm-target-more");
                     more.setAttribute("aria-haspopup", "menu");
                     button.after(more);
                 }
@@ -257,12 +238,9 @@
         adventure.hidden = !group?.all.length || (!info?.name && !supported);
         if (adventure.hidden) return;
         const label = info?.name ? "冒险团 " + info.name + " · Lv." + (info.level ?? "—") : "冒险团";
-        const link = node(supported ? "button" : "span", label, "account-adventure");
+        const link = supported ? makeButton(label, null, "account-adventure") : node("span", label, "account-adventure");
         link.title = label;
-        if (supported) {
-            link.type = "button";
-            link.dataset.adventureAccount = String(group.id);
-        }
+        if (supported) link.dataset.adventureAccount = String(group.id);
         adventure.append(link);
     }
     // character_icon.img 按转职排列。未转职时用同职业首帧，刃影单独追加在末尾。
@@ -278,9 +256,15 @@
         [55,"暗刃","特工","战线佣兵","源能专家"]
     ];
     function portraitPosition({classId,professionName}) {
-        const group=portraits[classId];
+        const group=portraits[classId] || portraits[0];
         const frame=professionName==="刃影" ? 61 : group[0]+Math.max(0,group.indexOf(professionName)-1);
         return (frame%8)*100/7+"% "+Math.floor(frame/8)*100/7+"%";
+    }
+    function portrait(role) {
+        const face = node("span", undefined, "gm-role-portrait");
+        face.setAttribute("aria-hidden", "true");
+        face.style.backgroundPosition = portraitPosition(role);
+        return face;
     }
     function renderRoles(list) {
         const shown = previewId == null ? list : list.filter(group => group.id === previewId);
@@ -305,6 +289,8 @@
         notice.firstElementChild.textContent = notice.hidden ? "" : "当前目标仍为：" + selected.name;
     }
     function render(reset = false) {
+        // 收起或全服模式只更新名单来源。打开抽屉时使用最新目标、过滤条件和在线状态。
+        if (!pinned && !dialog.open) { renderedRows = null; return; }
         const changed = lastTargetId !== selected?.id;
         lastTargetId = selected?.id;
         // 仅切换角色时不重建分组、标题和整列事件。名单刷新会换成新的 rows。
@@ -371,25 +357,12 @@
 
 
     async function copy(value, label) {
-        const text = String(value);
-        try {
-            await navigator.clipboard.writeText(text);
-        } catch {
-            const input = node("textarea", text);
-            input.style.position = "fixed";
-            (dialog.open ? dialog : document.body).append(input);
-            input.select();
-            let ok = false;
-            try { ok = document.execCommand("copy"); } finally { input.remove(); }
-            if (!ok) { message("剪贴板不可用，请手动复制。", "warning"); return; }
-        }
+        if (!await GmUI.copyText(value)) return message("剪贴板不可用，请手动复制。","warning");
         message("已复制" + label + "。");
     }
-    const menu = document.createElement("div");
+    const menu = node("div");
     menu.id = "gm-target-menu";
-    menu.setAttribute("role", "menu");
-    function dismiss() { menu.remove(); }
-    document.addEventListener("pointerdown", e => { if (!menu.contains(e.target)) dismiss(); }, true);
+    function dismiss() { GmUI.closeMenu(menu); }
     window.addEventListener("resize", dismiss);
     dialog.addEventListener("close", dismiss);
     function contextMenu(event, account, role = null) {
@@ -399,31 +372,27 @@
         menu.classList.toggle("role-menu", !!role);
         menu.replaceChildren(node("strong", role ? role.name + " · Lv." + role.level + " " + characterJob(role) : label));
         if (!pinned || touch.matches) {
-            const close = node("button", "×", "gm-target-menu-close");
-            close.type = "button";
+            const close = makeButton("×", () => { dismiss(); trigger.focus({preventScroll:true}); }, "gm-target-menu-close");
             close.setAttribute("aria-label", "关闭管理菜单");
-            close.onclick = () => { dismiss(); trigger.focus({preventScroll:true}); };
             menu.append(close);
         }
         if (role) menu.append(node("small", [label, GmTarget.display(role)].filter(Boolean).join(" · ")));
         menu.setAttribute("aria-label", role ? "角色管理" : "账号管理");
         const locked = busy || !!window.GmOperationActivity?.pending();
         function option(text, run, disabled = false) {
-            const item = node("button", text);
-            item.type = "button";
-            item.setAttribute("role", "menuitem");
-            item.disabled = disabled;
-            item.onclick = async () => {
+            const item = makeButton(text, async () => {
                 dismiss();
                 try { await run(); }
                 catch (error) { message(error.message, "error"); }
-            };
+            }, "");
+            item.setAttribute("role", "menuitem");
+            item.disabled = disabled;
             menu.append(item);
         }
         function target(run, recipient = role) {
             return () => {
                 if (busy || window.GmOperationActivity?.pending()) return message("请等待当前操作完成。", "warning");
-                if (dialog.open) dialog.close();
+                if (dialog.open) GmUI.closeModal(dialog);
                 if (recipient && recipient.id !== selected?.id) select(recipient);
                 return run();
             };
@@ -488,24 +457,7 @@
         transfer(role ? "导出角色" : "导出全部角色", "export");
         transfer(role ? "导入 / 覆盖该角色" : "导入为新角色", "import");
         if (!role) option("刷新账号列表", () => people.refresh(), locked);
-        menu.onkeydown = e => {
-            if (e.key === "Escape") {
-                e.preventDefault(); dismiss(); trigger.focus({preventScroll:true});
-            }
-            if (["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(e.key)) {
-                e.preventDefault();
-                const choices = [...menu.querySelectorAll("button:enabled")];
-                const step = role && ["ArrowUp","ArrowDown"].includes(e.key) ? 2 : 1;
-                const delta = ["ArrowUp","ArrowLeft"].includes(e.key) ? -step : step;
-                choices[(choices.indexOf(document.activeElement) + choices.length + delta) % choices.length].focus();
-            }
-        };
-        menu.onfocusout = e => { if (e.relatedTarget && !menu.contains(e.relatedTarget)) dismiss(); };
-        (dialog.open ? dialog : document.body).append(menu);
-        menu.style.left = Math.max(4, Math.min(event.clientX, innerWidth - menu.offsetWidth - 6)) + "px";
-        menu.style.top = Math.max(4, Math.min(event.clientY, innerHeight - menu.offsetHeight - 6)) + "px";
-        menu.scrollTop = 0;
-        menu.querySelector('[role="menuitem"]:enabled')?.focus({preventScroll:true});
+        GmUI.openMenu(event,menu,{columns:role ? 2 : 1,host:dialog.open ? dialog : document.body});
     }
 
     // 只比较列表用到的值和存档版本。无变化时不重画 DOM、不取背包、邮件、职业或任务。
@@ -514,7 +466,7 @@
     const accountFields = ["accountId","accountName","uid","assetRevision","cera"];
     const differs = (previous, next, fields) => !previous || fields.some(k => previous[k] !== next[k]);
     const isBusy = () => busy || window.GmOperationActivity?.pending() || $("#refresh").disabled;
-    const editing = () => document.querySelector("dialog[open]:not(.arad-character-dialog), #mail-overlay:not(.hidden)") ||
+    const editing = () => document.querySelector("[data-gm-modal][open]:not(.arad-character-dialog), #mail-overlay:not(.hidden)") ||
         document.activeElement?.closest(".inventory-manager input, [data-panel=cargo] input, [data-panel=cargo] select");
     const activeInterval = 1500, idleInterval = 3000;
     async function pollRoster() {
@@ -576,6 +528,6 @@
         await refresh(id);
         if (id != null) revealSelection();
     }
-    window.GmTargets = {sync, render, copy, reload, refresh: people.refresh, portraitPosition};
+    window.GmTargets = {sync, render, copy, reload, refresh: people.refresh, portraitPosition, portrait, contextMenu, connectResize};
     render();
 })();

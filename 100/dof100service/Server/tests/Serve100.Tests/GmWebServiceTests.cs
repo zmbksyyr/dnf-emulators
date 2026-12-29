@@ -319,6 +319,7 @@ internal static class GmWebServiceTests
             foreach(int type in supported)
                 GmNativeCharacter.Handle(db,tx,1,1,"premium",JsonSerializer.SerializeToElement(new {type,days=1}));
             var rows=JsonSerializer.SerializeToElement(GmNativeCharacter.Handle(db,tx,1,1,"premiums",null)).GetProperty("types");
+            Check.Equal(32,rows.EnumerateArray().Single(row=>row.GetProperty("Type").GetInt32()==56).GetProperty("Effects").GetProperty("[fatigue]")[0].GetInt32());
             Check.Equal(13,rows.EnumerateArray().Count(row=>row.GetProperty("active").GetBoolean()));
             Check.Throws<InvalidDataException>(()=>GmNativeCharacter.Handle(db,tx,1,1,"premium",JsonSerializer.SerializeToElement(new {type=121,days=1})));
             foreach(object bad in new object[]{new {type=121,until=0},new {type=22,until=saved},new {type=22,until=0,days=1},new {type=22,until=0,expectedUntil=saved}})
@@ -344,11 +345,13 @@ internal static class GmWebServiceTests
         Check.Equal(125u,LocalPremiumRules.DungeonExperience(premium,100,now));
         Check.Equal(105u,LocalPremiumRules.DungeonExperience(premium,100,now.AddDays(2)));
         var profile=snapshot.Characters.Single().Gameplay;
-        var active=LocalPremiumRules.DiamondFatigue(profile.Progression,premium,now);
-        Check.Equal((ushort)177,active.FatigueLimit);
+        var active=LocalPremiumRules.DiamondFatigue(LocalProgressionRules.RefreshFatigue(profile.Progression,now),premium,now);
+        Check.Equal((ushort)188,active.FatigueLimit);
+        Check.True(!LocalGameplayInitialization.DayDue(profile with {Progression=active},now,premium));
+        Check.True(LocalGameplayInitialization.DayDue(profile with {Progression=active},now,LocalAccountPremium.Empty));
         var expired=LocalPremiumRules.DiamondFatigue(active with {Fatigue=145},LocalAccountPremium.Empty,now);
         Check.Equal((ushort)156,expired.FatigueLimit);
-        Check.Equal((ushort)124,expired.Fatigue);
+        Check.Equal((ushort)113,expired.Fatigue);
         await store.EditOfflinePlayersAsync((db,tx)=>
         {
             foreach(int type in supported)

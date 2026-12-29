@@ -60,6 +60,27 @@ internal static class GmWebMailDeleteTests
         Check.Equal("9223372036854775807",mail.GetProperty("mailId").GetString());
         Check.Equal(7,mail.GetProperty("count").GetInt32());
         Check.Equal(14,items.GetProperty("summary").GetProperty("total").GetInt32());
+        using(var seed=db.CreateCommand())
+        {
+            seed.CommandText="""
+                INSERT INTO native_item VALUES(7,220,3,1,99999),(7,220,0,1,60000);
+                INSERT INTO native_account_vault_item VALUES(9007199254740993,220,0,10000);
+                INSERT INTO native_account_common_item VALUES(9007199254740993,330,1,20);
+                """;
+            seed.ExecuteNonQuery();
+        }
+        var ranked=GmWebService.RankItems(db,new Dictionary<long,Serve100.Infrastructure.Resources.GmCatalogItem>{
+            [110]=new(110,"stackable","material","","Item"),[220]=new(220,"equipment","weapon","","Sword"),
+            [330]=new(330,"stackable","material","","Common")
+        });
+        Check.Equal(3,ranked.Length);
+        Check.Equal(330L,ranked[0].Id);
+        Check.Equal(20L,ranked[0].AccountVault);
+        Check.Equal(14L,ranked[1].Total);
+        Check.Equal(7L,ranked[1].Mail);
+        Check.Equal(2,ranked[1].Characters);
+        Check.Equal(3L,ranked[2].Total);
+        Check.Equal(1,ranked[2].Characters);
         var gold=Data(GmWebService.QueryGoldHolders(db,Online));
         Check.Equal(127,gold.GetProperty("totals").GetProperty("total").GetInt32());
         foreach(var data in new[]{items,gold})

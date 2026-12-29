@@ -312,7 +312,7 @@ internal static partial class ExpertJobTests
         var store=SqliteStateStore.OpenPlayers(path,root);
         await store.InitializeLocalEntryAsync(default);
         await LocalTradeTests.Seed(store,"stallone",false);await LocalTradeTests.Seed(store,"stalltwo",false);
-        GameSession Open(string name)=>new(8,new Bootstrap(new LocalTradeExecutor(new LocalExpertJobExecutor(store,catalog,craft,Template,(_,_)=>{},
+        GameSession Open(string name)=>new(8,new Bootstrap(new LocalTradeExecutor(store,new LocalExpertJobExecutor(store,catalog,craft,Template,(_,_)=>{},
             new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new LocalEntryTests.SyntheticTemplates())))))){Account=name};
         await using var one=Open("stallone");await using var two=Open("stalltwo");
         LocalCharacter Who(GameSession s)=>s.Snapshot.Get<LocalAccountSnapshot>()!.Selected!;
@@ -398,6 +398,8 @@ internal static partial class ExpertJobTests
         await Send(two,235,Break(a,Swords(two)[0]));Check.True(Got(two,1,235,[0])&&Bag(two).Gold==paid);
         await Send(two,591,Target(a));Check.True(Got(two,1,591,[1,0,1,0xF4,1,0,0,3,0,0,0]));
         long earned=Bag(one).Gold;var used=Swords(two)[..2];
+        // 走路后背包快照落后于角色修订号，摊位结算仍要成功。
+        await one.SubmitAsync(new LocalPositionCommand(451,234,5));await two.SubmitAsync(new LocalPositionCommand(452,234,5));
         string served=await Send(two,235,Break(a,used));
         Check.True(Got(two,1,235,[1])&&Got(two,0,13)&&Got(one,0,13)&&Got(one,0,205)&&Got(one,0,2),served);
         Check.True(Bag(two).Gold==paid-1000&&Bag(one).Gold==earned+1000&&Job(one).Endurance==1&&Job(two)==LocalExpertJobState.Empty with {Job=1,Grade=1,Endurance=3});

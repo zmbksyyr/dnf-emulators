@@ -83,20 +83,27 @@ public sealed partial class LocalPartyWorld
 
     internal async ValueTask<RouteResult> UpgradeRoomAsync(WirePacket packet,RouteContext context,CancellationToken token)
     {
+        Peer? recipient=null;
         async ValueTask<RouteResult> Fail(ushort error)
         {
             var body=new PacketWriter().U8(0).U16(error).Bytes();
-            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,body),token);
+            if(recipient!=null)await ReplyAsync(recipient,packet.Opcode,packet.Sequence,body,token);
+            else await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,body),token);
             return new("LocalUpgradeRoomRejected",$"op={packet.Opcode} error={error}");
         }
         Live.Request request;
         try{request=Live.Read(packet.Opcode,packet.Body);}
         catch(ProtocolException){return await Fail(4);}
         await _gate.WaitAsync(token);
+        if(!_peers.TryGetValue(context.Session.Id,out var peer))
+        {
+            _gate.Release();
+            return await Fail(4);
+        }
         try
         {
-            if(!_peers.TryGetValue(context.Session.Id,out var peer)||!Usable(peer)||peer.Dungeon is not null)
-                return await Fail(4);
+            recipient=peer;
+            if(!Usable(peer)||peer.Dungeon is not null)return await Fail(4);
             ValueTask Accept()=>ReplyAsync(peer,packet.Opcode,packet.Sequence,[1],token);
             var room=peer.LiveRoom;
             switch(packet.Opcode)

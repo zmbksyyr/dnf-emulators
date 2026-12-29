@@ -22,7 +22,9 @@ public interface ILocalInventoryActionCatalog
     bool OpensConverter(uint item)=>false;
     LocalInventoryAction? DungeonTicket(uint item);
     bool Transportable(uint stone,LocalItemTemplate template);
-    bool TitleFits(LocalItemTemplate template,int category,ushort cell,LocalCharacter actor,bool depositing);
+    LocalTitleRule? TitleRule(int category,ushort cell);
+    LocalItemTemplate TitleReward(uint item);
+    bool TitleFits(LocalItemTemplate template,int category,ushort cell);
     (LocalEpicPieceRecipe Recipe,LocalItemTemplate Template) EpicRecipe(uint equipment);
 }
 
@@ -34,12 +36,13 @@ public sealed partial record LocalGameplayProfile
 
 public sealed record LocalInventoryActionPlan(LocalInventoryActionCommand Request,long Time,int Roll,
     ILocalInventoryActionCatalog Catalog,LocalCharacter Character,LocalAssetsSnapshot Assets,
-    Guid Socketed=default,ushort ResultSlot=0,uint ResultItem=0,LocalEpicPieceRecipe? Epic=null,int Millisecond=0);
+    Guid Socketed=default,ushort ResultSlot=0,uint ResultItem=0,LocalEpicPieceRecipe? Epic=null,int Millisecond=0,ushort? ReturnedToBag=null);
+public sealed record LocalTitleMove(ushort Slot,ushort? ReturnedToBag);
 public sealed record LocalInventoryActionReplay(Guid Owner,long Epoch,ushort Actor,LocalInventoryActionCommand Request,
-    long Revision,long AccountRevision):IModuleState;
+    long Revision,long AccountRevision,LocalTitleMove? TitleMove=null):IModuleState;
 
 public sealed record LocalInventoryActionResult(string Status,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,
-    string? Reason=null,LocalInventoryActionReplay? Replay=null,ushort Slot=0,uint Item=0):IModuleOutcome
+    string? Reason=null,LocalInventoryActionReplay? Replay=null,ushort Slot=0,uint Item=0,ushort? ReturnedToBag=null):IModuleOutcome
 {
     public ImmutableArray<IModuleState> StateChanges=>Status=="Used"&&Assets is not null&&Replay is not null?[Account,Assets,Replay]:[];
 }
@@ -226,30 +229,53 @@ public static class LocalInventoryActionRules
         var shelf=actor.Gameplay.StoredTitles;
         var stored=shelf.GetValueOrDefault(key);
         var inventory=LocalItemRules.All(before);
+        var rule=catalog.TitleRule(request.Target,request.Material);
+        bool earned=rule!=null&&LocalTitleQuestRules.OnShelf(actor,rule);
+        // 精灵版 FinishTitleAchievement / GameServer.TitleBook：完成格可以直接穿戴一次。
+        // 奖励模板来自本版 QST 与格位的联合校验。已有同款实物时只允许移动原件。
+        if(!deposit&&stored is null)
+        {
+            if(request.List!=3||!earned||rule is null||rule.Item!=request.Template||rule.Disabled||actor.Level<rule.MinimumLevel
+                ||inventory.Any(x=>x.Template.TemplateId==rule.Item)||actor.Gameplay.ReservedAssets().Any(x=>x.Template.TemplateId==rule.Item))
+                throw new InvalidDataException("No unclaimed title for this slot");
+            var grant=LocalGiftBoxRules.Grant(catalog.TitleReward(rule.Item),1,DateTimeOffset.FromUnixTimeSeconds(time),50000);
+            stored=new(Guid.Empty,grant.Template,1,0,grant.Template.FirstBagSlot,grant.Attributes,grant.Raw119,[]);
+        }
+        ushort EmptySlot(LocalItemAsset title)
+        {
+            int first=LocalItemRules.BagFirstSlot(title.Template),last=LocalItemRules.BagLastSlot(title,before);
+            int empty=Enumerable.Range(first,last-first+1).FirstOrDefault(n=>!inventory.Any(x=>x.Location==0&&x.Slot==n),-1);
+            if(empty<0)throw new InvalidDataException("No room for title");
+            return (ushort)empty;
+        }
         ushort slot=request.Source;
         if(request.List==3)
         {
             if(slot!=13)throw new InvalidDataException("Expected worn title slot");
         }
         else if(!deposit&&slot==ushort.MaxValue&&stored is not null)
-        {
-            int first=LocalItemRules.BagFirstSlot(stored.Template),last=LocalItemRules.BagLastSlot(stored,before);
-            int empty=Enumerable.Range(first,last-first+1).FirstOrDefault(n=>!inventory.Any(x=>x.Location==0&&x.Slot==n),-1);
-            if(empty<0)throw new InvalidDataException("No room for title");
-            slot=(ushort)empty;
-        }
+            slot=EmptySlot(stored);
         var held=inventory.SingleOrDefault(x=>x.Location==request.List&&x.Slot==slot);
-        bool Valid(LocalItemAsset row)=>row.Template is {Kind:LocalItemKind.Equipment,WornSlot:13,WornSlotIsNative:true}
-            &&row.Count==1&&!row.Attributes.Locked&&row.Raw119.Length==119
-            &&catalog.TitleFits(row.Template,request.Target,request.Material,actor,stored is null);
+        static bool Valid(LocalItemAsset row)=>row.Template is {Kind:LocalItemKind.Equipment,WornSlot:13,WornSlotIsNative:true}
+            &&row.Count==1&&!row.Attributes.Locked&&row.Raw119.Length==119;
+        // 固定格不能收另一种称号，直接换戴时原件退到背包。活动格仍按原规则交换。
+        bool returnWorn=!deposit&&request.List==3&&held!=null&&rule!=null;
         if((deposit?held:stored)?.Template.TemplateId!=request.Template
             ||held is not null&&(!Valid(held)||held.Template.TemplateId==stored?.Template.TemplateId
+                ||!returnWorn&&!catalog.TitleFits(held.Template,request.Target,request.Material)
                 ||held.Location==0&&!LocalItemQuickSlots.OpenInventory(held,before)||held.Attributes.ExpiresAt<=time)
-            ||stored is not null&&(!Valid(stored)||request.List==3&&
+            ||stored is not null&&(!Valid(stored)||!catalog.TitleFits(stored.Template,request.Target,request.Material)||request.List==3&&
                 (stored.Attributes.ExpiresAt<=time||!LocalAssetsRules.WearerAllows(account,stored,13,time,true))))
             throw new InvalidDataException("Title is locked, expired, ineligible or no longer at the expected position");
         var items=inventory.ToList();
         if(held is not null)items.Remove(held);
+        ushort? returned=null;
+        if(returnWorn)
+        {
+            returned=EmptySlot(held!);
+            items.Add(LocalBindingOnWearRules.Position(held!,3,0) with {Location=0,Slot=returned.Value});
+            held=null;
+        }
         if(stored is not null)
         {
             var moved=LocalBindingOnWearRules.Position(stored,0,request.List) with {Location=request.List,Slot=slot};
@@ -257,19 +283,20 @@ public static class LocalInventoryActionRules
                 throw new InvalidDataException("Invalid destination for title");
             items.Add(moved);
         }
-        // Keep the whole item as a reserved instance. A vacant shelf cell never materializes a quest preview.
         var titles=held is null?shelf.Remove(key):shelf.SetItem(key,held with {Location=0,Slot=held.Template.FirstBagSlot});
         var clone=actor.Gameplay.CloneTitle;
-        if(clone is not null&&clone.Cell==key&&clone.Visible(titles,time)==0)clone=null;
-        var character=actor with {Gameplay=actor.Gameplay with {StoredTitles=titles,CloneTitle=clone}};
-        return new(request,time,0,catalog,character,LocalItemRules.WithItems(before,items),ResultSlot:slot,ResultItem:request.Template);
+        if(clone is not null&&clone.Cell==key&&(held is null||clone.Visible(titles,time)==0))clone=null;
+        var issued=actor.Gameplay.IssuedTitleQuests;
+        if(earned)issued=(issued??ImmutableHashSet<uint>.Empty).Add(rule!.Quest);
+        var character=actor with {Gameplay=actor.Gameplay with {StoredTitles=titles,CloneTitle=clone,IssuedTitleQuests=issued}};
+        return new(request,time,0,catalog,character,LocalItemRules.WithItems(before,items),ResultSlot:slot,ResultItem:request.Template,ReturnedToBag:returned);
     }
 
     public static void Validate(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalInventoryActionPlan plan)
     {
         var check=Plan(account,before,plan.Request,plan.Catalog,plan.Time,plan.Roll,plan.Millisecond);
         if(!LocalItemRules.SameAssets(check.Assets,plan.Assets)||check.Socketed!=plan.Socketed||check.Epic!=plan.Epic
-            ||check.ResultItem!=plan.ResultItem||check.ResultSlot!=plan.ResultSlot
+            ||check.ResultItem!=plan.ResultItem||check.ResultSlot!=plan.ResultSlot||check.ReturnedToBag!=plan.ReturnedToBag
             ||!LocalAssetsRules.SameAccountFacts(account with {Selected=check.Character},account with {Selected=plan.Character}))
             throw new InvalidDataException("Item action does not match its costs or output");
     }
@@ -289,8 +316,15 @@ public sealed class LocalInventoryActionExecutor(ILocalAssetsStore store,ILocalI
         try
         {
             before=await store.ReadAssetsAsync(account,token);
-            var replay=new LocalInventoryActionReplay(account.OwnerGuid,account.Epoch,account.Selected!.Id,request,before.Revision,before.AccountRevision);
-            if(replay==context.Snapshot.Get<LocalInventoryActionReplay>())return Reject("Replay");
+            // 客户端双击会连发不同序号的相同 C404/C405。仅在上次移动已提交且两端版本都未变时回显原落点。
+            bool title=request.Action is LocalInventoryAction.DepositTitle or LocalInventoryAction.WithdrawTitle;
+            var prior=context.Snapshot.Get<LocalInventoryActionReplay>();
+            var replay=new LocalInventoryActionReplay(account.OwnerGuid,account.Epoch,account.Selected!.Id,
+                title?request with {Sequence=0}:request,before.Revision,before.AccountRevision);
+            if(title&&prior?.TitleMove is {} move&&replay==prior with {TitleMove=null})
+                return new("LocalInventoryAction",new LocalInventoryActionResult("TitleReplayed",account,before,
+                    Slot:move.Slot,Item:request.Template,ReturnedToBag:move.ReturnedToBag));
+            if(replay==prior)return Reject("Replay");
             var now=DateTimeOffset.UtcNow;
             var plan=LocalInventoryActionRules.Plan(account,before,request,catalog,now.ToUnixTimeSeconds(),
                 request.Action switch {LocalInventoryAction.Pattern=>RandomNumberGenerator.GetInt32(3),
@@ -302,7 +336,9 @@ public sealed class LocalInventoryActionExecutor(ILocalAssetsStore store,ILocalI
                 LocalPreparedGameplayProof.Validate(write,account,before,plan.Character,plan.Assets);
                 var assets=write.ProposedAssets;
                 var success=new CommandEffect("LocalInventoryAction",new LocalInventoryActionResult("Used",write.ProposedAccount,assets,
-                    Replay:replay with {Revision=assets.Revision,AccountRevision=assets.AccountRevision},Slot:plan.ResultSlot,Item:plan.ResultItem));
+                    Replay:replay with {Revision=assets.Revision,AccountRevision=assets.AccountRevision,
+                        TitleMove=title?new(plan.ResultSlot,plan.ReturnedToBag):null},
+                    Slot:plan.ResultSlot,Item:plan.ResultItem,ReturnedToBag:plan.ReturnedToBag));
                 return new("LocalInventoryAction",Prepared:new LocalDungeonPreparedEffect(write,success,Reject("PersistenceFailure")));
             }
             catch{write.Dispose();throw;}

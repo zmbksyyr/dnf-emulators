@@ -45,12 +45,7 @@ const inventoryName = row => {
 const inventoryRarity = row => row.display?.rarity ?? row.rarity ?? row.quality ?? 0;
 const inventoryCanDelete = row => typeof row.deletable==="boolean" ? row.deletable : [0,1,7].includes(row.listType) && row.instance>0;
 const inventoryIsWallet = row => row.listType===0 && row.itemId===0 && row.category==="金币";
-function inventoryNode(tag, text, className) {
-    const node=document.createElement(tag);
-    if (text!==undefined) node.textContent=text;
-    if (className) node.className=className;
-    return node;
-}
+const inventoryNode=window.GmUI.textEl;
 function inventoryItems() { return inventoryView.rows.filter(item=>!inventoryIsWallet(item)); }
 
 // WebView 的原生 lazy 预读距离可覆盖整页背包。只请求视区及相邻几行的图标。
@@ -70,13 +65,13 @@ async function loadInventory(quiet=false) {
     inventoryView.dirty=false;
     const seq=++inventoryView.sequence;
     const current=()=>selected?.id===owner && seq===inventoryView.sequence;
-    inventoryUpgrade.dialog.close();
+    GmUI.closeModal(inventoryUpgrade.dialog);
     if (inventoryView.owner!==owner) {
         inventoryView.owner=owner;
         inventoryView.group=inventoryView.storage || "all";
         inventoryView.chosen=null;
         document.getElementById("inventory-query").value="";
-        document.getElementById("inventory-delete-dialog").close();
+        GmUI.closeModal(document.getElementById("inventory-delete-dialog"));
         inventoryView.deletion=null;
         quiet=false;
     }
@@ -115,10 +110,9 @@ async function loadInventory(quiet=false) {
     }
 }
 
-let inventorySearchTimer;
+const deferredInventory = GmUI.debounce(renderInventory,110);
 function renderInventory() {
-    clearTimeout(inventorySearchTimer);
-    inventorySearchTimer=0;
+    deferredInventory.cancel();
     // 试衣间只需要数据。总览不预先绘制背包或请求模拟贴图。
     inventoryView.needsRender=document.querySelector("[data-panel=overview]").hidden ||
         (!window.GmCopy?.active && document.querySelector(".arad-overview-grid")?.dataset.section !== "items");
@@ -159,8 +153,7 @@ function renderInventory() {
     wallet.hidden = !wallet.childElementCount;
     // 搜索框失焦会立即重绘。保留原标签节点，让正在进行的点击不会被失焦打断。
     if (!groups.childElementCount) for (const [key,label] of inventoryGroups) {
-        const button=inventoryNode("button",undefined,"inventory-group");
-        button.type="button";
+        const button=window.GmUI.button("",null,"inventory-group");
         button.dataset.group=key;
         button.append(inventoryNode("span",({cargo:"仓库",vault:"金库"})[key]||label),inventoryNode("small"));
         button.title=key==="all" && !window.GmCopy?.active?"全部背包物品":label;
@@ -193,8 +186,7 @@ function renderInventory() {
             empty.append(inventoryNode("p",inventoryView.error || (inventoryView.loading?"请稍候。":filtering?"请调整筛选或清空搜索。":"可以通过“添加物品”直接放入。")));
         fragment.append(empty);
     } else for (const [index,row] of visible.entries()) {
-        const button=inventoryNode("button",undefined,"inventory-tile");
-        button.type="button";
+        const button=window.GmUI.button("",null,"inventory-tile");
         button.dataset.inventoryKey=inventoryKey(row);
         button.dataset.itemId=row.itemId;
         button.setAttribute("aria-label",`第 ${index+1} 件，${inventoryName(row)}，${inventoryLabel(row)}，槽位 ${row.slot}，数量 ${row.count}`);
@@ -225,22 +217,30 @@ function renderInventory() {
     updateInventoryControls();
     document.dispatchEvent(new Event("dnf100:inventory-rendered"));
 }
-function renderInventoryDetail(){const e=document.getElementById("inventory-detail");e.replaceChildren();const t=inventoryView.rows.find(i=>inventoryKey(i)===inventoryView.chosen);if(!t||inventoryView.loading||inventoryView.error){e.append(inventoryNode("span","物品详情","inventory-detail-kicker"),inventoryNode("strong","选择一件物品"),inventoryNode("p","点击格子查看物品名称、数量与槽位。","hint"));return}e.append(inventoryNode("span",inventoryLabel(t),"inventory-detail-kicker"),createItemIcon(t.itemId,inventoryRarity(t)),inventoryNode("h3",inventoryName(t),`rarity-${inventoryRarity(t)}`));const r=inventoryNode("dl"),o={...t.growth,upgrade:t.upgradeLevel??t.growth?.upgrade,forge:t.forgingLevel??t.growth?.forge},a=[];o.upgrade&&a.push(["强化",`+${o.upgrade}`]),o.amplifyType&&a.push(["增幅",`属性 ${o.amplifyType} · ${o.amplifyValue}`]),o.enchant&&a.push(["附魔",`#${o.enchant}`]),o.forge&&a.push(["锻造",`+${o.forge}`]),t.locked&&a.push(["安全锁","已上锁"]);for(const[i,n]of[["物品 ID",t.itemId],["位置",`${inventoryLabel(t)} · 槽位 ${t.slot}`],["数量",t.count],...(t.maxDurability>0&&t.kind!=="Avatar"&&t.kind!=="Pet"?[["耐久",t.durability+" / "+t.maxDurability]]:[]),...a])r.append(inventoryNode("dt",i),inventoryNode("dd",String(n)));e.append(r);window.GmItemManager?.detail(t,r);const s=inventoryNode("button","复制物品 ID","secondary");if(s.type="button",s.onclick=async()=>{try{await navigator.clipboard.writeText(String(t.itemId)),message(`已复制物品 ID：${t.itemId}`)}catch{message(`无法自动复制，请手动复制：${t.itemId}`,"warning")}},e.append(s),t.listType===0&&t.itemId!==0&&window.GmCargo&&window.GmCapabilities?.implemented("storage.move")!==!1){const i=inventoryNode("button","存入账号金库","secondary");i.type="button",i.dataset.adminWrite="",i.disabled=busy||!onlineAdminReady||!!GmTarget.issue(selected),i.onclick=()=>window.GmCargo.deposit({...t,name:inventoryName(t)}),e.append(i)}
+function renderInventoryDetail(){const e=document.getElementById("inventory-detail");e.replaceChildren();const t=inventoryView.rows.find(i=>inventoryKey(i)===inventoryView.chosen);if(!t||inventoryView.loading||inventoryView.error){e.append(inventoryNode("span","物品详情","inventory-detail-kicker"),inventoryNode("strong","选择一件物品"),inventoryNode("p","点击格子查看物品名称、数量与槽位。","hint"));return}e.append(inventoryNode("span",inventoryLabel(t),"inventory-detail-kicker"),createItemIcon(t.itemId,inventoryRarity(t)),inventoryNode("h3",inventoryName(t),`rarity-${inventoryRarity(t)}`));const r=inventoryNode("dl"),o={...t.growth,upgrade:t.upgradeLevel??t.growth?.upgrade,forge:t.forgingLevel??t.growth?.forge},a=[];o.upgrade&&a.push(["强化",`+${o.upgrade}`]),o.amplifyType&&a.push(["增幅",`属性 ${o.amplifyType} · ${o.amplifyValue}`]),o.enchant&&a.push(["附魔",`#${o.enchant}`]),o.forge&&a.push(["锻造",`+${o.forge}`]),t.locked&&a.push(["安全锁","已上锁"]);for(const[i,n]of[["物品 ID",t.itemId],["位置",`${inventoryLabel(t)} · 槽位 ${t.slot}`],["数量",t.count],...(t.maxDurability>0&&t.kind!=="Avatar"&&t.kind!=="Pet"?[["耐久",t.durability+" / "+t.maxDurability]]:[]),...a])r.append(inventoryNode("dt",i),inventoryNode("dd",String(n)));e.append(r);window.GmItemManager?.detail(t,r);
+const copyId=GmUI.button("复制物品 ID",async()=>{
+    if(await GmUI.copyText(t.itemId)) message("已复制物品 ID：" + t.itemId);
+    else message("无法自动复制，请手动复制：" + t.itemId,"warning");
+});
+e.append(copyId);
+if(t.listType===0&&t.itemId!==0&&window.GmCargo&&window.GmCapabilities?.implemented("storage.move")!==!1){
+    const deposit=window.GmUI.button("存入账号金库",()=>window.GmCargo.deposit({...t,name:inventoryName(t)}));
+    deposit.dataset.adminWrite="";
+    deposit.disabled=busy||!onlineAdminReady||!!GmTarget.issue(selected);
+    e.append(deposit);
+}
 if(t.manageable && t.accountRevision!=null && window.GmItemManager){
     e.append(inventoryNode("p","双击编辑属性，右键可复制、移动或删除。","hint"));
     updateInventoryControls();
     return;
 }
 if(t.upgradeEditable===true){
-    const edit=inventoryNode("button",t.canForge?"改强化 / 锻造":"改强化","secondary");
-    edit.type="button";
+    const edit=window.GmUI.button(t.canForge?"改强化 / 锻造":"改强化",()=>inventoryUpgrade.open(t));
     edit.dataset.inventoryUpgrade="";
-    edit.onclick=()=>inventoryUpgrade.open(t);
     e.append(edit);
 }
 if(inventoryCanDelete(t)){
-    const remove=inventoryNode("button","删除整格物品","inventory-remove");
-    remove.type="button";
+    const remove=window.GmUI.button("删除整格物品",null,"inventory-remove");
     remove.dataset.inventoryDelete="1";
     remove.onclick=()=>{
         if(inventoryWriteIssue(t,true))return;
@@ -249,7 +249,7 @@ if(inventoryCanDelete(t)){
             `将从「${selected.name}」的${inventoryLabel(t)}删除 ${inventoryName(t)} × ${t.count}（槽位 ${t.slot}）。此操作删除整格物品。`;
         const dialog=document.getElementById("inventory-delete-dialog");
         dialog.returnValue="";
-        dialog.showModal();
+        GmUI.openModal(dialog);
         updateInventoryControls();
     };
     e.append(remove);
@@ -277,9 +277,8 @@ function inventoryWriteIssue(item,remove){
 }
 
 const inventoryUpgrade=(()=>{
-    const dialog=document.createElement("dialog");
+    const dialog=GmUI.modal("progression-dialog");
     dialog.id="inventory-upgrade-dialog";
-    dialog.className="progression-dialog";
     dialog.setAttribute("aria-labelledby","inventory-upgrade-title");
     dialog.innerHTML=`<form>
         <div class="progression-heading"><h3 id="inventory-upgrade-title"></h3>
@@ -310,13 +309,13 @@ const inventoryUpgrade=(()=>{
         form.querySelector('[role="status"]').textContent=issue||(!valid?"请输入范围内的整数。":
             changes.length?`确认后保存：${changes.join("，")}。`:"请输入新的目标等级。");
     }
-    form.querySelectorAll("[data-cancel]").forEach(b=>b.onclick=()=>dialog.close());
+    form.querySelectorAll("[data-cancel]").forEach(b=>b.onclick=()=>GmUI.closeModal(dialog));
     form.oninput=update;
     form.onsubmit=event=>{
         event.preventDefault();
         update();
         if(!dialog.open||save.disabled)return;
-        dialog.close();
+        GmUI.closeModal(dialog);
         manage("upgrade-item",{listType:item.listType,slot:item.slot,expectedItemId:item.itemId,
             instanceId:item.instanceId,upgradeLevel:upgrade.valueAsNumber,
             forgingLevel:item.canForge?forge.valueAsNumber:item.forgingLevel,revision:item.revision});
@@ -330,22 +329,20 @@ const inventoryUpgrade=(()=>{
         forge.value=String(row.forgingLevel??0);
         forge.disabled=!row.canForge;
         forge.closest("label").hidden=!row.canForge;
-        dialog.showModal();
+        GmUI.openModal(dialog);
         update();
     }
     return {dialog,open,update};
 })();
 const inventoryBatch=(()=>{
-    const open=inventoryNode("button","批量删除","secondary");
-    open.type="button";
+    const open=window.GmUI.button("批量删除",null);
     open.id="inventory-batch";
     open.hidden=true;
     const clear=document.getElementById("inventory-clear");
     clear.textContent="清空搜索";
     clear.after(open);
-    const dialog=document.createElement("dialog");
+    const dialog=GmUI.modal("progression-dialog");
     dialog.id="inventory-batch-dialog";
-    dialog.className="progression-dialog";
     dialog.setAttribute("aria-labelledby","inventory-batch-title");
     dialog.innerHTML=`<form>
         <div class="progression-heading"><h3 id="inventory-batch-title">批量删除背包物品</h3>
@@ -364,7 +361,7 @@ const inventoryBatch=(()=>{
     function render(visible){
         const current=visible.filter(item=>item.listType===0&&item.itemId>0&&item.deletable===true
             &&inventoryHasInstance(item)&&item.revision!=null&&!item.locked&&inventoryDeletionAllowed(item));
-        if(dialog.open&&(rows.length!==current.length||rows.some((row,i)=>row!==current[i])))dialog.close();
+        if(dialog.open&&(rows.length!==current.length||rows.some((row,i)=>row!==current[i])))GmUI.closeModal(dialog);
         rows=current;
     }
     function checked(){
@@ -393,27 +390,28 @@ const inventoryBatch=(()=>{
             label.append(check,`第 ${item.slot} 格 · ${inventoryName(item)}（#${item.itemId}） × ${item.count}`);
             return label;
         }));
-        dialog.showModal();
+        GmUI.openModal(dialog);
         update();
     };
-    form.querySelectorAll("[data-cancel]").forEach(b=>b.onclick=()=>dialog.close());
+    form.querySelectorAll("[data-cancel]").forEach(b=>b.onclick=()=>GmUI.closeModal(dialog));
     form.onchange=event=>{
         if(event.target===all)list.querySelectorAll("input").forEach(input=>input.checked=all.checked);
         update();
     };
-    form.onsubmit=event=>{
+    form.onsubmit=async event=>{
         event.preventDefault();
         update();
         if(!dialog.open||save.disabled)return;
         const chosen=checked(), revision=chosen[0].revision;
         if(chosen.some(item=>inventoryWriteIssue(item,true)||item.revision!==revision)){
-            dialog.close();
+            GmUI.closeModal(dialog);
             return message("背包已变化，请刷新并重新选择。","warning");
         }
         const items=chosen.map(item=>({listType:item.listType,slot:item.slot,expectedItemId:item.itemId,instanceId:item.instanceId}));
         const summary=chosen.slice(0,5).map(item=>`第 ${item.slot} 格 · ${inventoryName(item)} × ${item.count}`).join("\n");
-        if(!confirm(`确认删除「${selected.name}」勾选的 ${items.length} 格物品？整格删除后不可恢复。\n${summary}${items.length>5?"\n…":""}`))return;
-        dialog.close();
+        if(!await GmUI.confirm(`确认删除「${selected.name}」勾选的 ${items.length} 格物品？整格删除后不可恢复。\n${summary}${items.length>5?"\n…":""}`))return;
+        if(!dialog.open || save.disabled || chosen.some(item=>inventoryWriteIssue(item,true)||item.revision!==revision))return;
+        GmUI.closeModal(dialog);
         manage("clear-inventory",{items,revision});
     };
     return {render,update};
@@ -432,13 +430,13 @@ function updateInventoryControls(){
 }
 const inventoryQuery=document.getElementById("inventory-query");
 inventoryQuery.oninput=event=>{
-    clearTimeout(inventorySearchTimer);
+    deferredInventory.cancel();
     if (event.isComposing) return;
     if (!inventoryQuery.value) return renderInventory();
-    inventorySearchTimer=setTimeout(renderInventory,110);
+    deferredInventory();
 };
 inventoryQuery.oncompositionend=inventoryQuery.oninput;
-inventoryQuery.onchange=()=>{ if (inventorySearchTimer) renderInventory(); };
+inventoryQuery.onchange=deferredInventory.flush;
 document.getElementById("inventory-clear").onclick=()=>{document.getElementById("inventory-query").value="",renderInventory()},document.getElementById("inventory-refresh").onclick=loadInventory,document.querySelectorAll("[data-inventory-view]").forEach(e=>e.onclick=()=>{
     inventoryView.mode=e.dataset.inventoryView;
     if (inventoryView.mode==="simulation" && inventoryView.storage) {

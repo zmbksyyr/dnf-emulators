@@ -94,6 +94,11 @@ public static partial class LocalAssetsRules
         var previous=account.Selected!;
         if(!previous.Gameplay.StoryVolumes.SetEquals(character.Gameplay.StoryVolumes))
             throw new InvalidDataException("Story volumes need a verified unlock");
+        if(previous.Gameplay.IssuedTitleQuests!=character.Gameplay.IssuedTitleQuests
+            &&!(previous.Gameplay.IssuedTitleQuests??[]).SetEquals(character.Gameplay.IssuedTitleQuests??[])
+            &&(inventoryAction?.Request.Action is not (LocalInventoryAction.DepositTitle or LocalInventoryAction.WithdrawTitle)
+                ||inventoryAction.Character.Gameplay.IssuedTitleQuests!=character.Gameplay.IssuedTitleQuests))
+            throw new InvalidDataException("Issued titles require a verified book move");
         if(previous.Gameplay.StoredTitles!=character.Gameplay.StoredTitles
             &&(previous.Gameplay.StoredTitles.Count!=character.Gameplay.StoredTitles.Count
                 ||previous.Gameplay.StoredTitles.Any(p=>!character.Gameplay.StoredTitles.TryGetValue(p.Key,out var row)||!LocalItemRules.Same(p.Value,row)))
@@ -423,5 +428,5 @@ public static partial class LocalAssetsRules
             && LocalItemRules.Bytes(a.Raw119,b.Raw119) && LocalItemRules.Bytes(a.Detail,b.Detail);
     }
     private static bool QuantityCompatible(LocalItemAsset a,LocalItemAsset b)
-        =>a.Template.Kind==LocalItemKind.Stackable?CargoStack(a,b):Frozen(a,b);
+        =>a.Template.Kind==LocalItemKind.Stackable?LocalItemRules.Stack(a,b):Frozen(a,b);
 }

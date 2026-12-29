@@ -3,9 +3,6 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
-internal sealed record LocalJoustPlacement(LocalDungeonRoom NativeStart,ImmutableArray<LocalDungeonRoom> NativeRooms,
-    LocalDungeonRoom Start,ImmutableArray<LocalDungeonRoom> Rooms);
-
 public sealed record LocalJoustHuntDay(long Day,ImmutableHashSet<Guid> Runs)
 {
     public LocalJoustHuntDay Kill(Guid run)
@@ -32,7 +29,7 @@ public static class LocalJoustHunt
     // ordinary placement consumes the draw without substituting another room.
     public static LocalDungeonDefinition Place(LocalDungeonDefinition dungeon,uint seed)
     {
-        if(dungeon.JoustPlacement!=null||!dungeon.QuestConnections.IsEmpty||dungeon is not {AllowsOrdinaryMonsterDrops:true,UsesOrdinaryRewards:true,
+        if(dungeon.VisitorPlacement!=null||!dungeon.QuestConnections.IsEmpty||dungeon is not {AllowsOrdinaryMonsterDrops:true,UsesOrdinaryRewards:true,
             DedicatedDropsOnly:false,EventDungeon:false,Abaddon:false,Tournament:null,RubyFloor:null,WeiyangDrops:null,
             ClassicReward:null,OzmaRewards:null,Aeterna:null,SirocoRewards:null,Hope:null,LegacyStage:null,SpiritHeaven:null,
             WisdomReward:null,StoryExperience:null,GriefFloor:0,GraveFloor:0}||LocalOculusRewardRules.Supported(dungeon.Id))
@@ -50,10 +47,7 @@ public static class LocalJoustHunt
         int anchor=placements[random.Next(placements.Length)];
         var knight=new LocalDungeonMonster(Monster,(byte)Math.Clamp((int)room.Monsters[anchor].Level,30,50),0,false)
             {JoustAnchor=(byte)anchor};
-        var modified=room with {Monsters=room.Monsters.Add(knight)};
-        var start=room==dungeon.Start?modified:dungeon.Start;
-        var updated=dungeon.Rooms.Select(r=>r==room?modified:r).ToImmutableArray();
-        return dungeon with {Start=start,Rooms=updated,JoustPlacement=new(dungeon.Start,dungeon.Rooms,start,updated)};
+        return dungeon.WithVisitor(room,knight);
     }
 
     public static async ValueTask<LocalDungeonDefinition> EnterAsync(ILocalJoustHuntStore store,LocalAccountSnapshot account,

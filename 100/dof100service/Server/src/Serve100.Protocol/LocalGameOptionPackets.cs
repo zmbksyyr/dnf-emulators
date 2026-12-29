@@ -17,6 +17,11 @@ public static class LocalGameOptionPackets
     // 外观由服务端下发的标志决定：N343，以及 N2 Mode0 尾部 +94。
     public const ushort DisplayOpcode=343;
     public const byte DefaultDisplayFlags=8;
+    public static bool JobEffectEnabled(ReadOnlySpan<byte> options)
+        =>options.Length==DataLength&&BinaryPrimitives.ReadUInt16LittleEndian(options[2..]) is >=1 and <=4;
+    public static bool IsJobEffectReset(ReadOnlySpan<byte> saved,ReadOnlySpan<byte> incoming)
+        =>JobEffectEnabled(saved)&&incoming.Length==DataLength&&BinaryPrimitives.ReadUInt16LittleEndian(incoming[2..])==0
+            &&saved[..2].SequenceEqual(incoming[..2])&&saved[4..].SequenceEqual(incoming[4..]);
     public static byte DisplayFlags(ReadOnlySpan<byte> options)
     {
         if(options.Length!=DataLength)return DefaultDisplayFlags;

@@ -17,7 +17,7 @@ public static class LocalSharedMaterialRules
         ||template.Kind==LocalItemKind.Stackable&&TrySlot(template.TemplateId,out ushort fixedSlot)&&slot==fixedSlot;
     public static bool Plain(LocalItemAsset row)=>row.Template.Kind==LocalItemKind.Stackable&&LocalItemRules.PlainCore(row)
         &&row.Attributes.QualitySeed==0&&row.Attributes.Durability==0;
-    public static bool Stack(LocalItemAsset a,LocalItemAsset b)=>SameTemplate(a.Template,b.Template)&&a.Attributes==b.Attributes
+    public static bool Stack(LocalItemAsset a,LocalItemAsset b)=>SameTemplate(a.Template,b.Template)&&LocalItemRules.StackAttributes(a.Attributes,b.Attributes)
         &&a.Raw119.Length==119&&b.Raw119.Length==119&&LocalItemRules.Bytes(a.Detail,b.Detail)
         &&a.Raw119.AsSpan()[10..].SequenceEqual(b.Raw119.AsSpan()[10..]);
     private static bool SameTemplate(LocalItemTemplate a,LocalItemTemplate b)

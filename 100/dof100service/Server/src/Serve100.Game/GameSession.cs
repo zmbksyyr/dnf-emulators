@@ -12,7 +12,9 @@ public sealed class GameSession : IAsyncDisposable
     private readonly CancellationTokenSource _lifetime = new();
     private readonly ICommandExecutor _executor;
     private readonly Task _worker;
-    private SessionSnapshot _state = new(true, 0, null);
+    private volatile SessionSnapshot _state = new(true, 0, null);
+    private sealed record FlushDungeon(LocalDungeonSaveWindow Window):SessionCommand;
+    private LocalDungeonSaveWindow? _dungeon;
     private Task? _disposeTask;
     private CommitUncertainty? _uncertainCommit;
     public Guid Id { get; } = Guid.NewGuid();
@@ -20,6 +22,7 @@ public sealed class GameSession : IAsyncDisposable
     public string Account { get; set; } = LocalAccountSnapshot.LocalAccount;
     /// <summary>每次提交后在会话锁内调用，只能做入队这类立即返回的事。</summary>
     public Action<SessionSnapshot,SessionSnapshot>? Published { get; set; }
+    public Action<SessionCommand,SessionSnapshot,IModuleOutcome?,LocalDungeonSaveWindow?>? RecordEvent {get;init;}
     public GameSession(int queueCapacity, ICommandExecutor executor)
     {
         if (queueCapacity is < 1 or > 1024) throw new ArgumentOutOfRangeException(nameof(queueCapacity));
@@ -28,7 +31,8 @@ public sealed class GameSession : IAsyncDisposable
         { SingleReader = true, FullMode = BoundedChannelFullMode.Wait, AllowSynchronousContinuations = false });
         _worker = ProcessAsync();
     }
-    public SessionSnapshot Snapshot { get { lock (_gate) return _state; } }
+    // Immutable snapshot. A world broadcast must not wait for another player's COMMIT.
+    public SessionSnapshot Snapshot => _state;
     public Task Completion => _worker;
     public CommitUncertainty? UncertainCommit { get { lock(_gate) return _uncertainCommit; } }
     public int QueuedCommands => _commands.Reader.Count;
@@ -50,6 +54,14 @@ public sealed class GameSession : IAsyncDisposable
         }
         catch (ChannelClosedException) { throw new OperationCanceledException("Session closed"); }
     }
+    private async Task WakeDungeonAsync(LocalDungeonSaveWindow window)
+    {
+        await Task.Delay(LocalDungeonSaveWindow.DelayMilliseconds);
+        // Do not lose the only wakeup when the queue contains cancelled requests.
+        var tick=new Pending(new FlushDungeon(window),default,new(TaskCreationOptions.RunContinuationsAsynchronously));
+        while(await _commands.Writer.WaitToWriteAsync())
+            if(_commands.Writer.TryWrite(tick))break;
+    }
     private async Task ProcessAsync()
     {
         LocalAccountContext.Attach(this);
@@ -61,8 +73,24 @@ public sealed class GameSession : IAsyncDisposable
                 try
                 {
                     linked.Token.ThrowIfCancellationRequested();
-                    CommandEffect effect = await _executor.ExecuteAsync(pending.Command, new(Id,Snapshot), linked.Token);
+                    if(pending.Command is FlushDungeon tick)
+                    {
+                        if(tick.Window==_dungeon){await tick.Window.FlushAsync();_dungeon=null;}
+                        continue;
+                    }
+                    var snapshot=Snapshot;
+                    bool merge=pending.Command is LocalDungeonDeathCommand or LocalDungeonPickupCommand
+                        &&LocalDungeonSaveWindow.Ordinary(pending.Command,snapshot);
+                    // GM edits, takeover, replay, transitions and settlement see the durable prefix.
+                    if(_dungeon is {} batch&&(!merge||batch.Due||!batch.Pending))
+                    {
+                        await batch.FlushAsync();
+                        _dungeon=null;
+                    }
+                    if(merge)_dungeon??=new(window=>_ = WakeDungeonAsync(window));
+                    CommandEffect effect = await _executor.ExecuteAsync(pending.Command, new(Id,snapshot){DungeonSaves=_dungeon}, linked.Token);
                     using var prepared = effect.Prepared;
+                    IModuleOutcome? outcome;
                     lock (_gate)
                     {
                         // Closing invalidates state before cancellation: late effects cannot commit.
@@ -91,15 +119,35 @@ public sealed class GameSession : IAsyncDisposable
                         var previous = _state;
                         _state = publication.State;
                         Published?.Invoke(previous, _state);
+                        outcome=publication.Result.Outcome;
                         pending.Completion.TrySetResult(publication.Result);
                     }
+                    RecordEvent?.Invoke(pending.Command,_state,outcome,_dungeon);
+                }
+                catch(DungeonSaveException error)
+                {
+                    RetireDungeonOwner(error,pending.Command);
+                    if(pending.Command is not FlushDungeon)pending.Completion.TrySetException(error);
+                    break;
                 }
                 catch (OperationCanceledException) { pending.Completion.TrySetCanceled(); }
                 catch (Exception ex) { pending.Completion.TrySetException(ex); }
             }
         }
         catch (OperationCanceledException) { }
-        finally { while (_commands.Reader.TryRead(out var pending)) pending.Completion.TrySetCanceled(); }
+        finally
+        {
+            while (_commands.Reader.TryRead(out var pending)) pending.Completion.TrySetCanceled();
+            // ReleaseOwner and the replacing login both wait for Completion.
+            if(_dungeon is {} last)
+                try{await last.FlushAsync();}
+                catch(DungeonSaveException error){RetireDungeonOwner(error,new FlushDungeon(last));}
+        }
+    }
+    private void RetireDungeonOwner(DungeonSaveException error,SessionCommand command)
+    {
+        // A stale lease or failed save must never be retried over a GM edit.
+        lock(_gate){_uncertainCommit=new(Id,command,"DungeonSave",error);Cancel();}
     }
     private (SessionSnapshot State,SessionResult Result) Materialize(CommandEffect effect,long processed,bool allowChanges)
     {

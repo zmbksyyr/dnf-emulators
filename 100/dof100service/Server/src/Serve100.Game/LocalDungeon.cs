@@ -7,8 +7,12 @@ using System.Text.Json.Serialization;
 namespace Serve100.Game;
 
 public enum LocalDungeonPhase { Idle, Selecting, Loading, Ready }
+internal sealed record LocalDungeonVisitorPlacement(LocalDungeonRoom NativeStart,ImmutableArray<LocalDungeonRoom> NativeRooms,
+    LocalDungeonRoom Start,ImmutableArray<LocalDungeonRoom> Rooms);
 public sealed record LocalDungeonMonster(uint Code, byte Level, byte Type,bool BlocksRoom=true)
 {
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool EndGuideGuest {get;init;}
     // A hostile map APC shares the run's combat owner, while its native spawn
     // uses the AIC script row and category5/8 rather than the monster catalog.
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
@@ -70,6 +74,8 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     // levels. Zero retains compatibility for definitions without this source.
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public byte BasisLevel { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public byte DimensionCoinLimit {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public byte StormGoldBasisLevel {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public byte StormHiddenRate {get;init;}
     public ImmutableArray<LocalDungeonRoom> Rooms { get; init; }=[];
@@ -111,6 +117,7 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     public ImmutableArray<LocalWisdomPass> WisdomPasses {get;init;}=[];
     public ImmutableDictionary<uint,int> WatcherPoints {get;init;}=ImmutableDictionary<uint,int>.Empty;
     public int WatcherCap {get;init;}
+    public int WatcherGaugeCost {get;init;}
     public ImmutableArray<uint> WisdomStones {get;init;}=[];
     // Local reward-owner scope for completion, card and quest reward pools,
     // independent of the PVF monster ground-drop qualification below.
@@ -170,10 +177,18 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
                 ?this:null;
     // Only the immutable room pair produced by the visitor planner may be
     // projected back to the prepared PVF layout. All other fields stay intact.
-    [JsonIgnore] internal LocalJoustPlacement? JoustPlacement {get;init;}
+    [JsonIgnore] internal LocalDungeonVisitorPlacement? VisitorPlacement {get;init;}
+    internal LocalDungeonDefinition WithVisitor(LocalDungeonRoom room,LocalDungeonMonster visitor)
+    {
+        if(VisitorPlacement!=null||!Rooms.Contains(room))throw new InvalidDataException("Invalid dungeon visitor placement");
+        var modified=room with {Monsters=room.Monsters.Add(visitor)};
+        var start=room==Start?modified:Start;
+        var updated=Rooms.Replace(room,modified);
+        return this with {Start=start,Rooms=updated,VisitorPlacement=new(Start,Rooms,start,updated)};
+    }
     public LocalDungeonDefinition PvfSource()
-        =>JoustPlacement is {} placement&&ReferenceEquals(Start,placement.Start)&&Rooms==placement.Rooms
-            ?this with {Start=placement.NativeStart,Rooms=placement.NativeRooms,JoustPlacement=null}:this;
+        =>VisitorPlacement is {} placement&&ReferenceEquals(Start,placement.Start)&&Rooms==placement.Rooms
+            ?this with {Start=placement.NativeStart,Rooms=placement.NativeRooms,VisitorPlacement=null}:this;
     public bool MatchesPreparedVariant(LocalDungeonDefinition candidate)
     {
         candidate=candidate.PvfSource();
@@ -340,7 +355,7 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
         && CharacterId == account.Selected?.Id && account.Phase == LocalEntryPhase.TownReady && Phase != LocalDungeonPhase.Idle;
 }
 public enum LocalDungeonStatus { SelectorOpened, EntryStarted, EntryReplay, RoomStarted, RoomReplay, Loaded, LoadReplay, Sync, Rejected, SelectorAcknowledged, EntryResumed, SceneControl, LayerDeferred, LayerSkipped, SpiritHeavenIdle, SpiritHeavenTick, SpiritHeavenTimeout, OperationHopeSelected }
-public enum LocalDungeonRejection { None, FatigueUnavailable, LevelTooLow, ChallengeFameUnavailable, WisdomTicketUnavailable, MaterialUnavailable, DailyEntriesExhausted, WeeklyEntriesExhausted }
+public enum LocalDungeonRejection { None, FatigueUnavailable, LevelTooLow, ChallengeFameUnavailable, WisdomTicketUnavailable, MaterialUnavailable, DailyEntriesExhausted, WeeklyEntriesExhausted, WatcherGaugeUnavailable }
 public sealed record LocalDungeonEntryPass(uint Item,uint Count,uint Stones=0);
 public sealed record LocalDungeonEntryOptions(ImmutableArray<LocalDungeonEntryPass> Passes,
     ImmutableArray<uint> StoneItems,uint Stones=0,byte DailyLimit=0);
@@ -422,6 +437,7 @@ public sealed record LocalDungeonOutcome(LocalDungeonStatus Result, LocalAccount
     public byte? RequiredEntryLevel { get; init; }
     public uint RequiredEntryTickets { get; init; }
     public uint RequiredEntryDungeon { get; init; }
+    public int RequiredWatcherGauge { get; init; }
     public byte SceneControlState { get; init; }
     public byte SceneControlKind { get; init; }
     public uint SpiritRemaining { get; init; }
@@ -740,7 +756,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
         {
             // Read-only feedback also covers the native target handshake, which
             // must not reopen NOTI27 or create an admission/fee transaction.
-            uint required=0,guidance=target==LocalWisdomRules.Watcher?target:LocalWisdomRules.Dungeon;
+            uint required=0,guidance=LocalWisdomRules.IsWatcher(target)?target:LocalWisdomRules.Dungeon;
             if(state.Gate==LocalWisdomRules.Gate&&state.Permissions.Contains(guidance)&&assetsStore is not null)
             {
                 LocalDungeonDefinition? preview=null;
@@ -1152,7 +1168,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 }
                 bool doubleEpic=LocalWisdomPotionRules.Applies(character.Gameplay,selectedDungeon,enter.PartySize,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
                 LocalWisdomBuff buff=default;
-                if(LocalFestivalCalendar.Active(2585)&&LocalWisdomRules.Supported(selectedDungeon)&&assetsStore is ILocalWiseDnfLifeStore exploration)
+                if(LocalFestivalCalendar.Active(2585)&&selectedDungeon is LocalWisdomRules.Dungeon or LocalWisdomRules.Watcher&&assetsStore is ILocalWiseDnfLifeStore exploration)
                     try{buff=LocalWiseDnfLifeRules.EntryBuff(await exploration.ReadWiseDnfLifeAsync(account,token),character.Job);}
                     catch(InvalidDataException){/* 活动存档不可用时按没有增益进图。 */}
                 try{definition=soloArena??enter.AeternaEntry??enter.CoupleEntry??(guide?RaidMap(selectedDungeon,arrivalMaze??seed):catalog.GetForCharacter(run.Gate,selectedDungeon,character,hint,eligible,enter.Difficulty,seed,enter.ChallengeStage,doubleEpic,buff));}
@@ -1318,14 +1334,20 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                             LocalWisdomRules.Validate(definition.WisdomReward??throw new InvalidDataException("Wisdom outcome is absent"));
                             if(definition.WisdomReward.DoubleEpic!=doubleEpic||definition.WisdomReward.Buff!=buff)
                                 throw new InvalidDataException("Wisdom roll differs from the admitted potion state");
+                            if(progress.WatcherGauge<definition.WatcherGaugeCost)
+                                return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.Rejected,account,run,
+                                    Reason:"Not enough watcher gauge for End Guide entry")
+                                    {Rejection=LocalDungeonRejection.WatcherGaugeUnavailable,RequiredWatcherGauge=definition.WatcherGaugeCost});
                             if(!LocalWisdomRules.TryEntryDebits(assets,definition,out var debits))
                                 return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.Rejected,account,run,
                                     Reason:"Not enough time guide stones for Wisdom entry")
                                     {Rejection=LocalDungeonRejection.WisdomTicketUnavailable,RequiredEntryTickets=definition.EntryTicketCount,RequiredEntryDungeon=definition.Id});
+                            if(definition.WatcherGaugeCost>0)
+                                next=next with {Gameplay=next.Gameplay with {Progression=progress with {WatcherGauge=progress.WatcherGauge-definition.WatcherGaugeCost}}};
                             if(doubleEpic)next=next with {Gameplay=LocalWisdomPotionRules.SpendEntry(next.Gameplay)};
                             string input=JsonSerializer.Serialize(new LocalWisdomEntryInput(LocalWisdomRules.Policy,account.OwnerGuid,account.Epoch,character.Id,
                                 started.RunId,definition.Id,definition.ResourceHash,definition.ResourceVariant,definition.Difficulty,definition.EntryTicketCount,
-                                started.Seed,definition.WisdomReward,debits){Free=debits.IsEmpty});
+                                started.Seed,definition.WisdomReward,debits){Free=debits.IsEmpty,WatcherGaugeCost=definition.WatcherGaugeCost});
                             nextAssets=LocalAssetMutations.PlanChange(account,assets,debits,[],new(),
                                 new($"wisdom-entry:{started.RunId:N}",input,"admitted"),next);
                         }

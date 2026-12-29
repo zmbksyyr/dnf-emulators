@@ -457,6 +457,13 @@ internal static class LocalInventoryActionTests
         Check.Equal(title,LocalEntryModule.View(f.Account.Selected!).CloneTitle);
         var projected=LocalTitleQuestPackets.Physical(10,LocalAssetsModule.ItemView(stored),null);
         Check.Equal(34,projected.Length);Check.Equal(title,BinaryPrimitives.ReadUInt32LittleEndian(projected.AsSpan(2)));
+        var onlyTitle=LocalTitleQuestPackets.Book(4,new(){[10]=projected});
+        Check.Equal(45,onlyTitle.Length);Check.Bytes(projected,onlyTitle[11..]);
+        var mixed=LocalTitleQuestPackets.Book(4,new(){[10]=projected,[11]=LocalTitleQuestPackets.Entry(11,26649),[12]=projected});
+        Check.Equal(109,mixed.Length);
+        Check.Equal(4u,BinaryPrimitives.ReadUInt32LittleEndian(mixed.AsSpan(11+22)));
+        Check.Equal(26649u,BinaryPrimitives.ReadUInt32LittleEndian(mixed.AsSpan(45+2)));
+        Check.Bytes(projected,mixed[75..]);
         var withdraw=deposit with {Action=LocalInventoryAction.WithdrawTitle,Source=ushort.MaxValue};
         await Apply(withdraw);Check.Throws<InvalidDataException>(()=>Plan(withdraw));
         Check.True(f.Account.Selected!.Gameplay.CloneTitle==null);

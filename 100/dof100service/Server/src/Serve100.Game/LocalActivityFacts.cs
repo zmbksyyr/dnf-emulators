@@ -23,7 +23,7 @@ public static class LocalActivityFacts
 {
     /// <summary>通关一次副本，带副本号。不是 PVF 的 [type] 编号，每次通关只产生一条。</summary>
     public const byte DungeonClear=200;
-    /// <summary>带着会扣次数的畅玩探索增益进了一次智慧的引导，Amount 是增益编号。</summary>
+    /// <summary>畅玩探索增益对应的史诗已落地，Amount 是本局入场选定的增益编号。</summary>
     public const byte ExplorationBuffUsed=201;
     public const byte MileageStones=202,MileageExp=203,MileageBags=204,MileageBoxes=205;
     public const byte BladeMonster=206,BladeNormal=207,BladeGear=208;
@@ -53,15 +53,18 @@ public static class LocalActivityFacts
         foreach(var key in additions)
         {
             var receipt=after.Receipts[key];
-            if(key.StartsWith("wisdom-entry:",StringComparison.Ordinal))
-            {
-                if(Read<LocalWisdomEntryInput>(receipt.Input) is {Reward.Buff:{Consumed:true} buff})facts.Add(new(ExplorationBuffUsed,buff.Kind));
-            }
-            else if(key.StartsWith("dungeon-death:",StringComparison.Ordinal))
+            if(key.StartsWith("dungeon-death:",StringComparison.Ordinal))
             {
                 if(Read<LocalDungeonDeathReceiptInput>(receipt.Input) is not {Dummy:false} death||death.Code==LocalJoustHunt.Monster)continue;
-                if(Recommended(death.Dungeon))facts.Add(new(8));
+                bool recommended=Recommended(death.Dungeon);
+                if(recommended)facts.Add(new(8));
                 if(Read<LocalDungeonDeathReceiptResult>(receipt.Result) is not {} killed)continue;
+                // 智慧的柱子可晚于通关。按本局掉落源的新死亡收据核对，不以通关或拾取代替出货。
+                if((death.Dungeon==LocalWisdomRules.Dungeon&&death.Code==LocalWisdomRules.PillarMarker
+                        ||death.Dungeon==LocalWisdomRules.Watcher&&LocalWisdomRules.IsWatcherBoss(death.Dungeon,death.Code))
+                    &&after.Receipts.TryGetValue($"wisdom-entry:{death.RunId:N}",out var entry)
+                    &&Read<LocalWisdomEntryInput>(entry.Input) is {Reward:{} plan}&&plan.BuffDropped(killed.Drops))
+                    facts.Add(new(ExplorationBuffUsed,plan.Buff.Kind));
                 if(LocalBladeStory.IsBlade(previous)&&LocalBladeFestivalRules.Area(death.Dungeon)&&death.CleanupBossActor==0
                     &&death.ScriptTerminal is null&&death.SummonedActor is null)
                 {
@@ -70,8 +73,8 @@ public static class LocalActivityFacts
                 }
                 Experience(killed.ExperienceAward);
                 if(!killed.DungeonCleared)continue;
-                // 注视者无翻牌结算收据，快车道的通关进度取首次清房提交。
-                if(death.Dungeon==LocalWisdomRules.Watcher)facts.Add(new(18,1,death.Dungeon));
+                // 三种引导图的 C46 仅展示结果，首次通关的死亡收据是唯一结算凭据。
+                if(LocalWisdomRules.Supported(death.Dungeon))Clear(death.Dungeon,recommended);
                 if(WeeklyFinals.Contains(death.Dungeon))facts.Add(new(24));
                 // 洞察之眼分场景推进，以结算为准。
                 if(!LocalOculusRewardRules.Supported(death.Dungeon))facts.Add(new(DungeonClear,1,death.Dungeon));
@@ -80,8 +83,7 @@ public static class LocalActivityFacts
             {
                 if(Read<LocalDungeonSettlementReceiptInput>(receipt.Input) is not {} settled)continue;
                 uint dungeon=LocalStormLaneRules.Supported(settled.Dungeon)?100000003:settled.Dungeon;
-                facts.Add(new(18,1,dungeon));
-                if(Recommended(settled.Dungeon))facts.Add(new(5));
+                Clear(dungeon,Recommended(settled.Dungeon));
                 if(Read<LocalDungeonSettlementReceiptResult>(receipt.Result) is {} awards)
                     Experience((long)awards.ClearExperienceAward+awards.RankExperienceAward);
                 if(!LocalOculusRewardRules.Supported(settled.Dungeon))continue;
@@ -125,6 +127,12 @@ public static class LocalActivityFacts
             }
         }
         return facts.ToImmutable();
+
+        void Clear(uint dungeon,bool recommended)
+        {
+            facts.Add(new(18,1,dungeon));
+            if(recommended)facts.Add(new(5));
+        }
 
         void Experience(long amount)
         {

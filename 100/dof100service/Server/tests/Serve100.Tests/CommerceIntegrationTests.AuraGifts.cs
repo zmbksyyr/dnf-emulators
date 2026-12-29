@@ -1,9 +1,11 @@
 using System.Buffers.Binary;
 using System.Collections.Immutable;
 using Serve100.Game;
+using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
+using Serve100.Protocol.Native;
 
 namespace Serve100.Tests;
 
@@ -13,6 +15,63 @@ internal static partial class CommerceIntegrationTests
     {
         yield return("Gift aura actual three boxes every candidate TCP rollback replay sockets and cold restore",ActualAuraGifts);
         yield return("Gift aura timed model rows and dragon nested boxes actual PVF preserve all choices and expiry",ActualTimedAuraGifts);
+        yield return("Gift avatar Spring 2021 captured C160 grants eight costume parts and a weapon with no ability",ActualSpringAvatarGift);
+    }
+    private static Task ActualSpringAvatarGift()
+    {
+        const uint box=490707999;
+        // Native C160 sequence 2217, quick slot 5. Nine choices, weapon ability FF and five padding bytes.
+        byte[] wire=Convert.FromHexString("0500010000000000A22BEF176952EF175579EF171DB6EE173168EE1720DDEE17228FEE175304EF1723EEEF17"+
+            "09A22BEF17046952EF17045579EF17021DB6EE17023168EE170920DDEE1704228FEE17005304EF170023EEEF17FF000000000000");
+        var native=NativeGameCodec.Enabled;bool strict=ResourcePins.Strict;
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            _=LocalCommerceModule.Routes().ToArray();
+            Check.Equal(96,wire.Length);
+            var request=LocalCommercePackets.ReadGiftBoxUse(NativePaddedRequestTests.Selected(160,wire,wire[..91]).Body);
+            Check.Equal((ushort)5,request.Slot);
+            Check.True(!request.Random&&request.OpenCount==1);
+            var command=new LocalCashPackageOpenCommand(2217,request.Slot)
+            {
+                RequestOpcode=160,Category=request.Category,Subcategory=request.Subcategory,
+                Candidates=request.Candidates.Select(c=>new LocalGiftBoxRequestChoices(
+                    c.Items.Select(id=>new LocalGiftBoxSelection(id,0)).ToImmutableArray(),
+                    c.Attributes.Select(a=>new LocalGiftBoxAttributeSelection(a.TemplateId,a.Ability)).ToImmutableArray())).ToImmutableArray()
+            };
+            ResourcePins.Strict=!string.Equals(config.Settings["Resources:StrictContentPins"],"false",StringComparison.OrdinalIgnoreCase);
+            using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+            var catalog=new LocalPvfGiftBoxCatalog(provider);catalog.Prepare([box]);
+            var definition=catalog.Get(box)??throw new InvalidDataException(catalog.UnavailableReasons.GetValueOrDefault(box));
+            var choices=LocalGiftBoxRules.ResolveChoices(command,definition.SelectionCount);
+            Check.Equal(9,choices.Items.Length);
+            Check.Equal(9,choices.Attributes.Length);
+            Check.Equal((byte)255,choices.Attributes[^1].Ability);
+            var (account,before)=GiftState(definition.Template);
+            account=account with {Selected=account.Selected! with {Level=100}};
+            before=before with {Items=[GiftRow(definition.Template,request.Slot)]};
+            var invalid=choices.Attributes.SetItem(0,choices.Attributes[0] with {Ability=255});
+            Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Plan(account,before,request.Slot,choices.Items,definition,GiftNow,
+                request.Category,request.Subcategory,invalid));
+            var plan=LocalGiftBoxRules.Plan(account,before,request.Slot,choices.Items,definition,GiftNow,
+                request.Category,request.Subcategory,choices.Attributes);
+            Check.Equal(1,plan.Debits.Length);
+            Check.True(!LocalItemRules.All(plan.Assets).Any());
+            var avatars=plan.Character.Gameplay.SpecialAssets.Items;
+            Check.Equal(9,avatars.Length);
+            Check.Equal(9,avatars.Select(a=>a.Slot).Distinct().Count());
+            foreach(var selected in choices.Attributes)
+            {
+                var piece=avatars.Single(a=>a.Template.TemplateId==selected.TemplateId);
+                Check.True(piece.Avatar is not null);
+                byte expected=selected.Ability==255?(byte)0:selected.Ability;
+                Check.Equal((ushort)expected,piece.Attributes.Durability);
+                Check.Equal(expected,piece.Core153[11]);
+            }
+            return Task.CompletedTask;
+        }
+        finally{NativeGameCodec.Enabled=native;ResourcePins.Strict=strict;}
     }
     private const string BaseGiftAura="[equipment type]\n`[aurora avatar]` 0\n[usable job]\n`[all]`\n[attach type]\n`[trade]`\n";
     private static Task GiftAuraModels()

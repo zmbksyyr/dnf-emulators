@@ -18,7 +18,7 @@
     button.title = "导入 / 导出角色、克隆账号、修改账号和密码";
     button.setAttribute("aria-haspopup", "dialog");
     $(".arad-character-open").after(button);
-    const modal = document.createElement("dialog");
+    const modal = GmUI.modal();
     modal.id = "gm-transfer";
     modal.setAttribute("aria-labelledby","gm-transfer-title");
     modal.innerHTML = `
@@ -139,7 +139,7 @@
         find("#transfer-target").textContent = "账号 " + account + "　·　" +
             (role ? role.name + "　Lv." + role.level + " " + characterJob(role) + "　ID " + role.id : "全部角色（不可覆盖）");
         reset(actionName);
-        modal.showModal();
+        GmUI.openModal(modal);
         find('[data-action="'+action+'"]').focus();
     }
     for (const [key,text] of Object.entries(actions)) {
@@ -167,7 +167,7 @@
         update();
     };
     modal.oncancel = event => { if (working) event.preventDefault(); };
-    for (const close of modal.querySelectorAll("[data-close]")) close.onclick = () => { if (!working) modal.close(); };
+    for (const close of modal.querySelectorAll("[data-close]")) close.onclick = () => { if (!working) GmUI.closeModal(modal); };
     modal.onclose = () => {
         password.value = repeat.value = destination.value = file.value = "";
         archive = preview = null;
@@ -271,12 +271,14 @@
         let payload;
         try { payload = prepare(); } catch (error) { status(error.message,true); return; }
         if (action !== "export") {
+            const requested = action, target = role, login = account;
             const scope = action === "rename" ? "把登录账号「"+account+"」改成「"+payload.target+"」" : action === "password" ? "修改账号「"+account+"」的密码" :
                 action === "clone" ? "将「"+account+"」的全部角色与共享数据复制到新账号「"+payload.target+"」" :
                 "目标账号「"+account+"」\n"+(payload.mode==="overwrite" ? "仅覆盖「"+role.name+"」的已选分类" :
                     payload.groups.some(key=>key in personal) ? "新增所选角色，不覆盖原角色" : "只恢复共享数据")+
                     "\n来源："+source.selectedOptions[0].textContent+"\n共享覆盖："+(payload.groups.filter(key=>key in shared).map(key=>shared[key]).join("、") || "无");
-            if (!confirm(scope+"\n确认继续？")) return;
+            if (!await GmUI.confirm(scope+"\n确认继续？")) return;
+            if (working || run.disabled || action !== requested || role !== target || account !== login) return;
         }
         await execute("正在"+actions[action]+"…", async () => {
             const reply = await api("transfer/"+action,payload,120000);
@@ -289,7 +291,7 @@
             }
             status(reply.message || "已完成。");
             if (action!=="password") await window.GmTargets.reload(reply.characterId || undefined);
-            modal.close();
+            GmUI.closeModal(modal);
             message(reply.message || "已完成。");
         });
     };

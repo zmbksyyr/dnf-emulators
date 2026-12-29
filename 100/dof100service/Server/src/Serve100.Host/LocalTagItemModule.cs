@@ -45,7 +45,7 @@ public static class LocalTagItemModule
             if(result.Assets is not {} assets)
             {
                 await Send(1,988,LocalEntryPackets.Failure(20));
-                await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(LocalUseItemRules.Notice(result.Reason)));
+                await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(LocalUseItemRules.Notice(result.Reason)));
                 return new("LocalPetSealRejected",result.Reason);
             }
             var character=result.Account!.Selected!;
@@ -71,7 +71,7 @@ public static class LocalTagItemModule
             if(result?.Assets is not {} assets)
             {
                 await Send(1,251,LocalEntryPackets.Failure(22));
-                await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+                await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(
                     result is null?"暂时不能燃放这种烟火，道具已保留。":LocalUseItemRules.Notice(result.Reason)));
                 return new("LocalTownEffectRejected",$"{item}; {result?.Reason}");
             }
@@ -119,7 +119,7 @@ public static class LocalTagItemModule
             if(result.Assets is not {} assets)
             {
                 await Send(1,packet.Opcode,rejected);
-                await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(LocalUseItemRules.Notice(result.Reason)));
+                await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(LocalUseItemRules.Notice(result.Reason)));
                 return new("LocalTagItemRejected",$"{item}; {result.Reason}");
             }
             await Send(1,packet.Opcode,accepted);
@@ -128,11 +128,11 @@ public static class LocalTagItemModule
             if(result.Oculus is {} oculus)await Send(0,LocalOculusPackets.StateOpcode,LocalOculusModule.RunningState(oculus));
             string? done=result.Kind switch
             {
-                LocalTagItemKind.RosterImage=>"已获得背景画面，请在角色选择界面的设置中更换。",
-                LocalTagItemKind.AccountCargo=>$"帐号金库已扩展到 {assets.AccountCargoCapacity} 格。",
+                LocalTagItemKind.RosterImage=>"已获得特殊背景。返回角色选择，在设置的特殊背景画面中选择使用。",
+                LocalTagItemKind.AccountCargo=>$"帐号金库 · 金库已扩展到 {assets.AccountCargoCapacity} 格。",
                 _=>null
             };
-            if(done is not null)await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(done));
+            if(done is not null)await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(done));
             return new("LocalTagItemUsed",$"{item}; {result.Kind}");
 
             ValueTask Send(byte kind,ushort opcode,byte[] body)=>context.SendAsync(

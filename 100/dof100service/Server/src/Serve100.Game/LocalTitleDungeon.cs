@@ -106,16 +106,26 @@ public static class LocalTitleDungeon
     // 只受理本版 ACT 指向该格的 C33。首领还活着时上报反击，死亡包和通用称号上报均不能代替。
     internal static bool FiendCounter(LocalTitleRule rule,LocalCharacter hero,LocalRaidState? raid,LocalDungeonState run)
     {
-        if(rule.CounterBosses.IsDefaultOrEmpty||!LocalTitleQuestRules.Catalog.Contains(rule)
-            ||raid is not {Classic:{Prey:false,LostAt:0} route,Finished:false,TitleGmClear:false,Timer:{Running:true} clock}
-            ||!PaidClassic(raid)||clock.Reported>=raid.Limit||run.Gate!=raid.Gate||run.TitleGmKill||run.CharacterId!=hero.Id
-            ||run.Definition is not {} map||LocalClassicRaidRun.FiendArea(map.Id) is <27 or >29
-            ||route.Cleared.Contains(map.Id)||run.Scene is not {} room||!map.IsBossRoom(room)
+        if(rule.CounterBosses.IsDefaultOrEmpty||!LocalTitleQuestRules.Catalog.Contains(rule)||run.TitleGmKill
+            ||run.CharacterId!=hero.Id||run.Definition is not {} map||run.Scene is not {} room
+            ||!run.InitializedRooms.Contains((room.X,room.Y)))return false;
+        // 旧 QST 的通关限制 4953/4978 在本版没有入口。只有普通模式的光暗怪物 ACT
+        // 仍直接向最后攻击者触发旧反击事件，MAP 中它们是普通怪，不是漩涡兵营的首领。
+        bool normal=rule is {Type:"condition under clear",SubType:25};
+        if(normal)
+        {
+            if(run.Gate!=201||map is not {Id:LocalNormalFiend.Dungeon,EntryMaterialId:LocalNormalFiend.Ticket,EntryMaterialCount:1}
+                ||!map.Rooms.Any(r=>r.X==room.X&&r.Y==room.Y&&r.MapId==room.MapId))return false;
+        }
+        else if(raid is not {Classic:{Prey:false,LostAt:0} route,Finished:false,TitleGmClear:false,Timer:{Running:true} clock}
+            ||!PaidClassic(raid)||clock.Reported>=raid.Limit||run.Gate!=raid.Gate
+            ||LocalClassicRaidRun.FiendArea(map.Id) is <27 or >29
+            ||route.Cleared.Contains(map.Id)||!map.IsBossRoom(room)
             ||hero.Gameplay.TitleRaidVisit is not {} visit||visit.Run!=run.RunId
             ||visit.Instance!=raid.Instance||visit.Dungeon!=map.Id)return false;
         int first=LocalDungeonNavigation.ActorBase(run);
         for(int i=0;i<room.Monsters.Length;i++)
-            if(room.Monsters[i] is {Type:3,Dummy:false,BlocksRoom:true,AiScriptIndex:null} boss
+            if(room.Monsters[i] is {Dummy:false,BlocksRoom:true,AiScriptIndex:null} boss&&boss.Type==(normal?0:3)
                 &&rule.CounterBosses.Contains(boss.Code)&&!run.DeadActors.Contains((ushort)(first+i)))return true;
         return false;
     }

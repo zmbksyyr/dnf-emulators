@@ -8,7 +8,7 @@ using P=Serve100.Protocol.LocalTitleQuestPackets;
 
 namespace Serve100.Host;
 
-public sealed class LocalTitleQuestModule(Func<ImmutableArray<LocalTitleRule>> load,TimeProvider? time=null):IFrameHandler
+public sealed class LocalTitleQuestModule(Func<ImmutableArray<LocalTitleRule>> load,TimeProvider? time=null,LocalPartyWorld? world=null):IFrameHandler
 {
     private readonly Lazy<FrozenDictionary<uint,LocalTitleRule>> _rules=new(()=>load().ToFrozenDictionary(r=>r.Quest));
 
@@ -30,7 +30,7 @@ public sealed class LocalTitleQuestModule(Func<ImmutableArray<LocalTitleRule>> l
             var before=context.Session.Snapshot;
             var result=packet is {Class:1,Opcode:33,Body.Length:>=4}
                 &&titles._rules.Value.TryGetValue(BinaryPrimitives.ReadUInt16LittleEndian(packet.Body.AsSpan(2)),out var rule)
-                &&!rule.CounterBosses.IsDefaultOrEmpty
+                &&(!rule.CounterBosses.IsDefaultOrEmpty||!rule.EventActors.IsDefaultOrEmpty)
                 ?await titles.CounterAsync(rule,packet,context,token)
                 :await inner.HandleAsync(packet,context,token);
             await titles.AfterAsync(before,packet,context,token);
@@ -166,6 +166,12 @@ public sealed class LocalTitleQuestModule(Func<ImmutableArray<LocalTitleRule>> l
     public bool ImportedCell(GameSession session,LocalCharacter character,int category,ushort cell)
         =>Book(session,character).Rows.ContainsKey((category,cell));
 
+    public ImmutableHashSet<uint> ImportedQuests(GameSession session,LocalCharacter hero)
+    {
+        var book=Book(session,hero);
+        return _rules.Value.Values.Where(r=>Owned(book,r)).Select(r=>r.Quest).ToImmutableHashSet();
+    }
+
     public byte[] Project(GameSession session,LocalCharacter character,int? category=null)
     {
         var book=Book(session,character);
@@ -185,27 +191,40 @@ public sealed class LocalTitleQuestModule(Func<ImmutableArray<LocalTitleRule>> l
                 entries.TryAdd(cell,P.Physical(cell,LocalAssetsModule.ItemView(item),item.Attributes.ExpiresAt));
             }
         foreach(var rule in _rules.Value.Values)
-            if(rule.Category==category&&!entries.ContainsKey(rule.Slot)&&LocalTitleQuestRules.Remaining(character,rule)==0)
+            if(rule.Category==category&&!entries.ContainsKey(rule.Slot)&&LocalTitleQuestRules.OnShelf(character,rule))
                 entries.Add(rule.Slot,P.Entry(rule.Slot,rule.Item));
         return P.Book(category.Value,entries);
     }
 
+    internal ValueTask RefreshTitleAsync(RouteContext context,LocalCharacter hero,ushort sequence,CancellationToken token,
+        bool worn=false,bool replay=false)
+        =>LocalActorProjection.TitleAsync(context,hero,sequence,replay?null:world,worn,token);
+
     private async ValueTask<RouteResult> CloneAsync(WirePacket packet,RouteContext context,CancellationToken token)
     {
+        uint id;
+        try{id=P.ReadClone(packet.Body);}
+        catch(ProtocolException ex)
+        {
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,P.Clone,packet.Sequence,P.CloneResult(null)),token);
+            return new("LocalCloneTitleRejected",ex.Message);
+        }
         async ValueTask<RouteResult> Reply(uint? item,string status)
         {
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,P.Clone,packet.Sequence,P.CloneResult(item)),token);
-            return new("LocalCloneTitle"+status);
+            return new("LocalCloneTitle"+status,$"item={id}");
         }
-        if(packet.Body.Length!=4||context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is not {} hero)
+        if(context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is not {} hero)
             return await Reply(null,"Rejected");
-        uint id=P.ReadClone(packet.Body);
         var imported=id==0?ImmutableDictionary<int,uint>.Empty:Book(context.Session,hero).Rows
             .Where(p=>p.Key.Slot<256).ToImmutableDictionary(p=>p.Key.Category*256+p.Key.Slot,
                 p=>BinaryPrimitives.ReadUInt32LittleEndian(p.Value.AsSpan(2)));
         var effect=await context.Session.SubmitAsync(new LocalCloneTitleCommand(hero.Id,hero.Revision,id,imported),token);
         var outcome=effect.Outcome as LocalTitleQuestOutcome??throw new ProtocolException("Missing clone title outcome");
         if(outcome.Result==LocalGameplayStatus.LeaseLost)throw new ProtocolException("Clone title owner retired");
+        // 先更新装备详情和城镇可见对象，再让本人的动画回调刷新显示。
+        if(outcome.Result==LocalGameplayStatus.Completed)
+            await RefreshTitleAsync(context,outcome.Account.Selected!,packet.Sequence,token);
         return await Reply(outcome.Result is LocalGameplayStatus.Completed or LocalGameplayStatus.Unchanged?id:null,outcome.Status);
     }
 

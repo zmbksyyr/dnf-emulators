@@ -17,6 +17,7 @@ internal static partial class CommerceIntegrationTests
     {
         yield return("Shortcut gear sells and disassembles only selected untouched equipment without an NPC",ShortcutGear);
         yield return("Shortcut clear kills the live room through the server and stops when the dungeon clears",ShortcutClear);
+        yield return("Shortcut pet equipment sells and disassembles by its own grades and the key picks the bound client",ShortcutPetGear);
         yield return("Self-loop ping answers the owning session over the game connection without touching the save",SelfLoopPing);
     }
     private static async Task SelfLoopPing()
@@ -72,6 +73,51 @@ internal static partial class CommerceIntegrationTests
         Check.True(after.DungeonCleared);Check.True(after.DeadActors.SetEquals(new ushort[]{402,403}));Check.Equal(2,after.GroundDrops.Count);
         Check.Equal(2,sent.Count(opcode=>opcode==38));Check.Equal(50u,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.Experience);
         int packets=sent.Count;Check.True((await service.RunAsync("clear",default)).Ok);Check.Equal(packets,sent.Count);
+    }
+    private static async Task ShortcutPetGear()
+    {
+        var executor=new RoomExecutor();await using var owner=new GameSession(8,executor);await using var other=new GameSession(8,executor);
+        var f=await LocalGmGameTests.New("shortcut-pet",owner.Id);
+        LocalGiftSpecialProduct? Product(uint id)=>id==20?LocalGmSpecialTests.Product(LocalGmSpecialTests.Artifact)! with
+            {Template=SpecialAssetsTests.Template(LocalSpecialItemKind.PetArtifact,id:20)}:null;
+        for(int i=0;i<3;i++)
+            Check.Equal(LocalGmStatus.Granted,((LocalGmOutcome)f.Apply(await f.Executor(specialItems:Product).ExecuteAsync(
+                new LocalGmCommand("//item 20 1",Guid.NewGuid().ToString("N")),f.Context,default)).Outcome!).Result);
+        var catalog=CommerceTests.FixtureCatalog(equipment:true);
+        executor.States=[f.Account,f.Assets];executor.Inner=new LocalCommerceExecutor(f.Store,catalog,new Items(),new FoundationExecutor());
+        await owner.SubmitAsync(new RoomStart());
+        LocalSpecialAsset[] Pets()=>owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.SpecialAssets.Items.ToArray();
+        LocalAssetsSnapshot Assets()=>owner.Snapshot.Get<LocalAssetsSnapshot>()!;
+        var sent=new List<ushort>();var sessions=new List<GameSession>{owner};
+        using var service=new LocalShortcutService(()=>sessions,session=>new(session,(raw,_)=>{sent.Add(BitConverter.ToUInt16(raw,1));return ValueTask.CompletedTask;},
+            (_,_)=>ValueTask.CompletedTask){RemoteEndPoint=new(IPAddress.Loopback,5000)},_=>null,catalog,_=>1,
+            NullLogger<LocalShortcutService>.Instance,pipeName:"Serve100.Shortcut.Test."+Guid.NewGuid().ToString("N"));
+        // 只勾了装备品质时不碰宠物装备。
+        Check.True(!(await service.RunAsync("sell 2",default)).Ok);Check.Equal(3,Pets().Length);
+        Check.True(!(await service.RunAsync("sell 0 253",default)).Ok);Check.Equal(3,Pets().Length);Check.Equal(0,sent.Count);
+        var done=await service.RunAsync("disjoint 0 2",default);Check.True(done.Ok,done.Text);Check.Equal(0,Pets().Length);
+        Check.True(sent.SequenceEqual(new ushort[]{13,13,14}));Check.Equal(3u,LocalItemRules.All(Assets()).Single(r=>r.Template.TemplateId==10).Count);
+        var saved=await f.Store.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);Check.True(saved.Selected!.Gameplay.SpecialAssets.Items.IsEmpty);
+        // 出售走同一套核对，重新发三件。
+        f=await LocalGmGameTests.New("shortcut-pet-sale",owner.Id);
+        for(int i=0;i<2;i++)f.Apply(await f.Executor(specialItems:Product).ExecuteAsync(new LocalGmCommand("//item 20 1",Guid.NewGuid().ToString("N")),f.Context,default));
+        executor.States=[f.Account,f.Assets];executor.Inner=new LocalCommerceExecutor(f.Store,catalog,new Items(),new FoundationExecutor());
+        await owner.SubmitAsync(new RoomStart());sent.Clear();long gold=Assets().Gold;
+        done=await service.RunAsync("sell 0 2",default);Check.True(done.Ok,done.Text);Check.Equal(0,Pets().Length);
+        Check.Equal(gold+2L*catalog.SalePrice(20),Assets().Gold);Check.True(sent.SequenceEqual(new ushort[]{13,13,14}));
+        // 两个窗口：没认领时不猜，认领后只用对应的那个。
+        var g=await LocalGmGameTests.New("shortcut-second",other.Id);executor.States=[g.Account,g.Assets];await other.SubmitAsync(new RoomStart());
+        sessions.Add(other);
+        Check.True((await service.RunAsync("pickup",default)).Text.Contains("再按一次",StringComparison.Ordinal));
+        LocalShortcutService.Bind(owner,77);LocalShortcutService.Bind(other,78);
+        Check.True((await service.RunAsync("pickup #99",default)).Text.Contains("再按一次",StringComparison.Ordinal));
+        Check.True((await service.RunAsync("pickup #77",default)).Text.Contains("副本房间",StringComparison.Ordinal));
+        Check.True(!(await service.RunAsync("pickup #x",default)).Ok);
+        byte[] bind=new PacketWriter(8).U32(LocalSelfLoopPackets.BindMagic).U32(9).Bytes();
+        LocalSelfLoopPackets.Validate(bind);Check.Equal(9u,LocalSelfLoopPackets.ReadBind(bind));
+        byte[] warp=new PacketWriter(20).U32(LocalSelfLoopPackets.WarpMagic).U32(39).U32(0).U32(582).U32(177).Bytes();
+        LocalSelfLoopPackets.Validate(warp);Check.Equal(new LocalTeleportRequest(0,0,0,39,0,582,177),LocalSelfLoopPackets.ReadWarp(warp));
+        Check.Throws<ProtocolException>(()=>LocalSelfLoopPackets.Validate(warp[..^1]));
     }
     private static async Task ShortcutGear()
     {
@@ -130,16 +176,16 @@ internal static partial class CommerceIntegrationTests
         var locked=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
         Check.True(!(await service.RunAsync("disjoint 2",default)).Ok);Check.Equal(1,Gear());
         Check.True(sent.SequenceEqual(new ushort[]{488}));
-        Check.Bytes(LocalServerNoticePackets.Announcement("目前无法分解"),replies.Single().Body);
+        Check.Bytes(LocalServerNoticePackets.SystemLine("目前无法分解"),replies.Single().Body);
         Check.True(LocalItemRules.SameAssets(locked,await store.ReadAssetsAsync(Account(owner),default)));
         var second=await Run(owner,new LocalNpcBuyCommand(64,20,0,1,2));Check.Equal(LocalCommerceStatus.Bought,second.Result);
         sent.Clear();replies.Clear();
         var parts=await service.RunAsync("disjoint 2",default);Check.True(parts.Ok,parts.Text);Check.Equal(1,Gear());
-        Check.True(sent.SequenceEqual(new ushort[]{26,13,14,251,488}));
+        Check.True(sent.SequenceEqual(new ushort[]{26,13,251,14,488}));
         Check.Equal((byte)1,replies[0].Class);
         var material=LocalItemRules.All(owner.Snapshot.Get<LocalAssetsSnapshot>()!).Single(r=>r.Template.TemplateId==10);
         Check.Bytes(LocalCommercePackets.Disassembled(0,ushort.MaxValue,[10],[(material.Slot,10u,1u)]),replies[0].Body);
-        Check.Bytes(LocalItemProtectionPackets.EquipmentLocked(0,9),replies[3].Body);
+        Check.Bytes(LocalItemProtectionPackets.EquipmentLocked(0,9),replies[2].Body);
         await Lock(true);sent.Clear();replies.Clear();
         parts=await service.RunAsync("disjoint 2",default);Check.True(parts.Ok,parts.Text);Check.Equal(0,Gear());
         Check.True(sent.SequenceEqual(new ushort[]{26,13,14}));

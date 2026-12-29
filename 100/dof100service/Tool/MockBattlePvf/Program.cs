@@ -34,6 +34,11 @@ internal static class BuildMockBattle
             return File.Exists(file)?System.Runtime.InteropServices.NativeLibrary.Load(file):IntPtr.Zero;
         };
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        if(args is [_,_,_,_,"--watcher-text"])
+        {
+            UpdateWatcherText(Path.Combine(work,"Watcher"),source,output,profile);
+            return;
+        }
         var edits=JsonSerializer.Deserialize<List<Edit>>(File.ReadAllBytes(Path.Combine(work,"配方.json")))!;
         var lists=new Dictionary<string,Dictionary<int,string>>();
         foreach(string type in new[]{"map","npc","stackable","itemshop"})
@@ -91,6 +96,31 @@ internal static class BuildMockBattle
                 edits.Add(new("2532",Gate,false,Convert.ToHexString(SHA256.HashData(body)),"2532"));
             }
         }
+        MergePreservingWindows(work,source,output,profile,edits);
+        VerifyFestival(output,profile,lists,gate,edits);
+    }
+
+    private static void UpdateWatcherText(string work,string source,string output,string profile)
+    {
+        const string path="event/specevent.evt";
+        const string originalLabel="`每天登录游戏`",label="`每日登录（100级领取）`";
+        string script;
+        using(var original=new PvfResourceProvider(source,profile))script=original.ReadText(path,Budget);
+        if(!Regex.IsMatch(script,@"\[minimum level\]\s+100\s")||!script.Contains("490023471 5")
+            ||script.Split(originalLabel).Length!=4)
+            throw new InvalidDataException("快车道领取条件或登录任务文案与本版不符");
+        string updated=script.Replace(originalLabel,label);
+        byte[] bytes=Encoding.UTF8.GetBytes("#PVF_File\n"+updated);
+        Directory.CreateDirectory(Path.Combine(work,"输入"));
+        File.WriteAllBytes(Path.Combine(work,"输入","0.txt"),bytes);
+        MergePreservingWindows(work,source,output,profile,[new("143",path,false,Convert.ToHexString(SHA256.HashData(bytes)),"143")]);
+        using var candidate=new PvfResourceProvider(output,profile);
+        if(candidate.ReadText(path,Budget)!=updated)throw new InvalidDataException("快车道脚本回读不一致");
+        Console.WriteLine("快车道登录任务文案已更新，其他字段一致");
+    }
+
+    private static void MergePreservingWindows(string work,string source,string output,string profile,List<Edit> edits)
+    {
         // The reference launcher's global label resolver skips author-supplied windows.
         // Reassert original text for every other XUI with label references and compare all
         // non-target XUI byte digests on readback. The monster information and juice machine windows are version-specific.
@@ -129,6 +159,10 @@ internal static class BuildMockBattle
                     throw new InvalidDataException($"非目标界面已变更 {path}");
             Console.WriteLine($"其余 {windows.Count} 个 XUI 原始字节均与输入一致");
         }
+    }
+
+    private static void VerifyFestival(string output,string profile,Dictionary<string,Dictionary<int,string>> lists,string gate,List<Edit> edits)
+    {
         using var candidate=new PvfResourceProvider(output,profile);
         foreach(var (type,rows) in lists)
         {

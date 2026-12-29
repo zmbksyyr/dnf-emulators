@@ -34,18 +34,20 @@ public sealed record LocalFissureWatcherPlan
     public LocalFissureWatcherState Before {get;}
     public LocalFissureWatcherState After {get;}
     public LocalFissureWatcherMission Mission {get;}
-    private LocalFissureWatcherPlan(LocalFissureWatcherState before,int mission)
+    private LocalFissureWatcherPlan(LocalFissureWatcherState before,int mission,byte level)
     {
         Mission=LocalFissureWatcherRules.Missions.FirstOrDefault(row=>row.Id==mission)??throw new InvalidDataException("Unknown event 143 mission");
-        if(!LocalFissureWatcherRules.Claimable(before,Mission))throw new InvalidDataException("Event 143 mission is not claimable");
+        if(!LocalFissureWatcherRules.Claimable(before,Mission,level))throw new InvalidDataException("Event 143 mission is not claimable");
         Before=before;After=before with {Claimed=before.Claimed.Add(mission)};
     }
-    public static LocalFissureWatcherPlan Create(LocalFissureWatcherState before,int mission)=>new(before,mission);
+    public static LocalFissureWatcherPlan Create(LocalFissureWatcherState before,int mission,byte level)=>new(before,mission,level);
 }
 
 public static class LocalFissureWatcherRules
 {
     public const uint Dungeon=100002511;
+    // event/specevent.evt 的 [minimum level] 适用于全部七项。进度按账号共享，领取看当前角色。
+    public const byte MinimumLevel=100;
     // reset 0=每日、1=每周、2=活动期内累计。
     public static readonly ImmutableArray<LocalFissureWatcherMission> Missions=
     [
@@ -53,8 +55,8 @@ public static class LocalFissureWatcherRules
         new(5,2,5,490023474,2),new(6,2,20,490023474,3),new(7,2,500,490023666,1)
     ];
     public static IEnumerable<uint> RewardTemplates=>Missions.Select(row=>row.Item).Distinct();
-    public static bool Claimable(LocalFissureWatcherState state,LocalFissureWatcherMission mission)
-        =>!state.Claimed.Contains(mission.Id)&&state.Progress.GetValueOrDefault(mission.Id)>=mission.Goal;
+    public static bool Claimable(LocalFissureWatcherState state,LocalFissureWatcherMission mission,byte level)
+        =>level>=MinimumLevel&&!state.Claimed.Contains(mission.Id)&&state.Progress.GetValueOrDefault(mission.Id)>=mission.Goal;
     public static bool Counts(LocalActivityFact fact)=>fact is {Type:18,Dungeon:Dungeon};
 
     public static LocalFissureWatcherState Visit(LocalFissureWatcherState state,DateTimeOffset now)
@@ -102,7 +104,7 @@ public sealed class LocalFissureWatcherExecutor(ILocalFissureWatcherStore store,
             state=await store.ReadFissureWatcherAsync(account,token);
             if(command is not LocalFissureWatcherCommand request)
                 return new("LocalFissureWatcher",new LocalFissureWatcherOutcome(LocalFissureWatcherStatus.Unchanged,account,state));
-            var plan=LocalFissureWatcherPlan.Create(state,request.Mission);
+            var plan=LocalFissureWatcherPlan.Create(state,request.Mission,character.Level);
             var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
             if(assets is null||!assets.Current(account))assets=await inventory.ReadAssetsAsync(account,token);
             LocalAssetsRules.Validate(assets,account);

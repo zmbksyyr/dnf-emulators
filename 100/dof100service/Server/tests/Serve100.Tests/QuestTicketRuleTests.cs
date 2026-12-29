@@ -10,6 +10,7 @@ internal static class QuestTicketRuleTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Quest ticket explicit targets include current-level unaccepted quests and preserve unrelated facts",ExplicitTargets);
+        yield return("Quest ticket shared index isolates characters and replacement catalogs",SharedIndex);
         yield return("Quest ticket ordered trees preserve saved question answers and reject collisions",Choices);
         yield return("Quest ticket family rewards grant only declared gold or matching titles without filtering clear facts",Rewards);
         yield return("Quest ticket epic QA bounds and fixed GM90 scope cannot clear later mainline",LevelBounds);
@@ -78,6 +79,21 @@ internal static class QuestTicketRuleTests
         var complete=Complete(c,Ticket(LocalQuestTicketKind.AnyQuest,674,649),first,second);
         Check.True(Visible(complete.Character,first,second).Length==0);
         Check.True(c.Gameplay.Quests.Cleared.IsEmpty&&c.Gameplay.Quests.Active.IsEmpty);
+        return Task.CompletedTask;
+    }
+
+    private static Task SharedIndex()
+    {
+        var ticket=Ticket(LocalQuestTicketKind.AnyQuest,649);
+        ImmutableArray<LocalQuestTicketQuestDefinition> rows=[Quest(649,60),Quest(650)];
+        LocalQuestTicketCompletion Apply(LocalCharacter actor,ImmutableArray<LocalQuestTicketQuestDefinition> catalog)
+            =>LocalQuestTicketRules.Complete(actor,ticket,catalog,Skills);
+        var done=Apply(Character(60),rows);
+        Check.Throws<InvalidDataException>(()=>Apply(done.Character,rows));
+        Check.Throws<InvalidDataException>(()=>Apply(Character(59),rows));
+        Check.Throws<InvalidDataException>(()=>Apply(Character(60),rows.SetItem(0,Quest(649,61))));
+        Check.Throws<InvalidDataException>(()=>Apply(Character(60),rows.Add(Quest(650))));
+        Check.True(Apply(Character(60),rows).Completed.SequenceEqual(new ushort[]{649}));
         return Task.CompletedTask;
     }
 

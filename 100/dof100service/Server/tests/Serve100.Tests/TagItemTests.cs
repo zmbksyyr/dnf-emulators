@@ -252,6 +252,15 @@ internal static class TagItemTests
         // 重新登录后从存档恢复。
         await f.Session.SubmitAsync(new LocalMoodCommand(9));await Send(4);
         Check.Equal((ushort)9,f.Session.Snapshot.Get<LocalMoodState>()!.Id);
+        foreach(string invalid in new[]{"15","33"})
+        {
+            const string domain="s9a1_mood";
+            string? previous=await f.Store.ReadDocumentAsync(f.Account,false,domain,default);
+            await f.Store.SaveDocumentAsync(f.Account,new(false,domain,previous,invalid),default);
+            await Send(4);
+            Check.Equal((ushort)0,f.Session.Snapshot.Get<LocalMoodState>()!.Id);
+            Check.Equal(invalid,await f.Store.ReadDocumentAsync(f.Account,false,domain,default));
+        }
         // 本版外观整包：两份只差心情 U16，后面紧跟技能页。
         if(Serve100.Protocol.Native.NativeGameCodec.Enabled)
         {

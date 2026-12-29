@@ -267,7 +267,7 @@ public static class LocalDungeonCombatModule
                         await LocalCommerceModule.ProjectMailAlarmAsync(context,sequence,outcome.Account,token);
                     else if(material==LocalMaterialDelivery.Full)
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
-                            sequence,LocalServerNoticePackets.Announcement("材料栏和邮箱已满，未能获得本次地下城材料。")),token);
+                            sequence,LocalServerNoticePackets.SystemLine("材料栏和邮箱已满，未能获得本次地下城材料。")),token);
                     return;
                 }
                 // Quest3205/3210/3258 scripts already emitted C39 followed by C33.
@@ -299,6 +299,8 @@ public static class LocalDungeonCombatModule
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted)
                 {
                     var character=outcome.Account.Selected!;
+                    if(outcome.Run.Definition?.WisdomReward?.BuffDropped(outcome.Drops)==true)
+                        await LocalWiseDnfLifeModule.ProjectAsync(context,sequence,token);
                     if(outcome.WatcherGaugeChanged)
                         bodies.Add((2087,LocalFissureWatcherPackets.MemberBalance(character.Id,character.Gameplay.Progression.WatcherGauge)));
                     if(outcome.Run is {Gate:37,DungeonCleared:true}&&context.Guilds is {} guilds)
@@ -345,6 +347,10 @@ public static class LocalDungeonCombatModule
                     bodies.Add((102,LocalPetGrowthPackets.Experience(petGrowth.Level,petGrowth.Mode,petGrowth.Experience)));
                 foreach(var p in bodies)
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,p.Opcode,sequence,p.Body,compressed:p.Opcode==356),token);
+                // 引导图没有普通翻牌结算，推荐图进度与首次通关同事务提交。
+                if(outcome.DungeonClearCommitted&&LocalWisdomRules.Supported(outcome.Run.Definition?.Id)
+                    &&await LocalProperDungeonModule.BootstrapAsync(context.Session,token) is {Length:>0} progress374)
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1616,sequence,progress374),token);
                 if(outcome.DungeonClearCommitted&&outcome.DarkBoard is {} dark)
                 {
                     await LocalSemiRaidLobbyModule.SendDarkBoard(context,sequence,dark,token);
@@ -364,7 +370,7 @@ public static class LocalDungeonCombatModule
                 {
                     await LocalCommerceModule.ProjectMailAlarmAsync(context,sequence,outcome.Account,token);
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
-                        sequence,LocalServerNoticePackets.Announcement("希洛克征战九关已通关，奖励已发至邮箱。")),token);
+                        sequence,LocalServerNoticePackets.SystemLine("希洛克征战模式 · 九关已通关，奖励已寄往邮箱。")),token);
                 }
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.Ozma is {} raid)
                 {
@@ -384,7 +390,7 @@ public static class LocalDungeonCombatModule
                             ?raid.Finished?"希洛克攻坚成功，二阶段奖励已发至邮箱。":"追击希洛克成功，一阶段奖励已发至邮箱。讨伐阶段已开放。"
                             :raid.Finished?"奥兹玛攻坚成功，二阶段奖励已发至邮箱。":"一阶段攻坚成功，奖励已发至邮箱。混沌王座已开放。";
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
-                            sequence,LocalServerNoticePackets.Announcement(message)),token);
+                            sequence,LocalServerNoticePackets.SystemLine(message)),token);
                         if(raid.Classic is not {Prey:true})await LocalRaidCardsModule.StageAsync(context,sequence,outcome.OzmaMailId,token);
                         else if(raid.Finished)await LocalRaidTrophyModule.RefreshAsync(context,sequence,token);
                     }

@@ -76,6 +76,7 @@ public sealed partial class LocalSideEvents
             Put(p+4,((q.Daily?log.DailyClaims:log.OnceClaims)&(1UL<<q.Id))==0?0:1);
         }
         Emit(1940,data);
+        clock.PendingPixel=false;
         clock.PixelDisplayedGear=displayed.Where(i=>SideEventCatalog.PixelGear03.ContainsKey(i.Key))
             .Select(i=>(i.Key,i.Value)).ToArray();
         // 以已保存的休息截止时间为准。重新进城只恢复计时，不重新发起休息或计入每日登录。

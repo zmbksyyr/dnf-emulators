@@ -74,7 +74,7 @@ public static partial class LocalAssetsRules
             var merge=request.Count>0?rows.Where(x=>x.Location==request.DestinationList
                 && (x.Slot>=first && x.Slot<=last || request.SourceList is 2 or 12 && request.DestinationList==0
                     && CargoMergeSlot(source.Template,request.DestinationList,x.Slot,first,last))
-                && x.InstanceId!=source.InstanceId && (cargoTransfer?CargoStack(source,x):LocalItemRules.Stack(source,x))
+                && x.InstanceId!=source.InstanceId && LocalItemRules.Stack(source,x)
                 && (cargoTransfer?x.Count<x.Template.StackLimit:request.Count<=x.Template.StackLimit-x.Count))
                 .OrderBy(x=>x.Slot).FirstOrDefault():null;
             int free=merge?.Slot??Enumerable.Range(first,last-first+1).FirstOrDefault(n=>rows.All(x=>x.Location!=request.DestinationList||x.Slot!=n),-1);
@@ -102,7 +102,7 @@ public static partial class LocalAssetsRules
             || !automatic && !cargoHint && (target?.Template.TemplateId??0)!=request.DestinationTemplate
             || source is null && target is null || request.DestinationStack!=0 && request.DestinationStack!=target?.Count)
             throw new InvalidDataException("Move templates or destination count do not match the complete current snapshot");
-        if(cargoHint && target is not null && !CargoStack(source!,target))
+        if(cargoHint && target is not null && !LocalItemRules.Stack(source!,target))
         {
             // The native count>0 cargo ACK can move into an empty slot or add
             // to a compatible stack; it cannot swap unrelated occupied rows.
@@ -168,7 +168,7 @@ public static partial class LocalAssetsRules
             if(source is null || count>source.Count)throw new InvalidDataException("Move quantity exceeds its current source");
             Position(source,request.DestinationList,destination);
             if(source.Template.Kind==LocalItemKind.Stackable && cargoTransfer
-                && (target is null || CargoStack(source,target)))
+                && (target is null || LocalItemRules.Stack(source,target)))
             {
                 (destination,acknowledgedCount)=MergeCargoStacks(rows,before,source,target,request,destination,Position);
             }

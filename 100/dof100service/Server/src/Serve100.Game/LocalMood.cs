@@ -4,7 +4,7 @@ namespace Serve100.Game;
 
 public sealed record LocalMoodState(ushort Character,ushort Id):IModuleState;
 /// <summary>Id 为空时读取角色已保存的心情。</summary>
-public sealed record LocalMoodCommand(ushort? Id):SessionCommand;
+public sealed record LocalMoodCommand(ushort? Id,ushort? Character=null,ImmutableHashSet<uint>? Imported=null):SessionCommand;
 public sealed record LocalMoodOutcome(string Status,LocalMoodState? State=null,byte Error=0):IModuleOutcome
 {
     public ImmutableArray<IModuleState> StateChanges=>State is null?[]:[State];
@@ -22,11 +22,13 @@ public static class LocalMoodRules
     };
     private static ImmutableArray<uint> Row(uint first,int count)=>[..Enumerable.Range((int)first,count).Select(i=>(uint)i)];
 
-    public static bool Selectable(LocalCharacter character,ushort mood,ImmutableArray<LocalTitleRule> titles)
+    public static bool Selectable(LocalCharacter character,ushort mood,ImmutableArray<LocalTitleRule> titles,
+        ImmutableHashSet<uint>? imported=null)
     {
         if(mood<=9)return true;
         var page=Page(mood);
-        return page.Length>0&&page.All(q=>titles.FirstOrDefault(r=>r.Quest==q) is {} rule?LocalTitleQuestRules.Remaining(character,rule)==0
+        return page.Length>0&&page.All(q=>titles.FirstOrDefault(r=>r.Quest==q) is {} rule
+            ?imported?.Contains(q)==true||LocalTitleQuestRules.Remaining(character,rule)==0
             :character.Gameplay.Quests.Cleared.ContainsKey((ushort)q));
     }
 }
@@ -38,14 +40,16 @@ public sealed class LocalMoodExecutor(ILocalDocumentStore store,Func<ImmutableAr
         if(command is not LocalMoodCommand request)return await inner.ExecuteAsync(command,context,token);
         static CommandEffect Reply(string status,LocalMoodState? state=null,byte error=0)=>new("LocalMood",new LocalMoodOutcome(status,state,error));
         var account=context.Snapshot.Get<LocalAccountSnapshot>();
-        if(account?.Selected is not {} character||!LocalEntryRules.Owns(account,context.SessionId))return Reply("Rejected",error:3);
+        if(account?.Selected is not {} character||!LocalEntryRules.Owns(account,context.SessionId)
+            ||request.Character is {} owner&&owner!=character.Id)return Reply("Rejected",error:3);
+        bool Selectable(ushort id)=>id<=9||LocalMoodRules.Selectable(character,id,titles(),request.Imported);
         try
         {
             string? saved=await store.ReadDocumentAsync(account,false,Domain,token);
             if(request.Id is not {} mood)
-                return Reply("Restored",new(character.Id,ushort.TryParse(saved,out ushort old)?old:(ushort)0));
+                return Reply("Restored",new(character.Id,ushort.TryParse(saved,out ushort old)&&Selectable(old)?old:(ushort)0));
             if(account.Phase!=LocalEntryPhase.TownReady)return Reply("Rejected",error:3);
-            if(!LocalMoodRules.Selectable(character,mood,titles()))return Reply("Locked",error:1);
+            if(!Selectable(mood))return Reply("Locked",error:1);
             string value=mood.ToString(System.Globalization.CultureInfo.InvariantCulture);
             if(value!=saved)await store.SaveDocumentAsync(account,new(false,Domain,saved,value),token);
             return Reply("Saved",new(character.Id,mood));

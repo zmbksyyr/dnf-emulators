@@ -49,17 +49,6 @@
 #gm-log-rows li[data-state=success] span:nth-child(2) { color: var(--success); }
 #gm-log-rows li[data-state=error] span:nth-child(2) { color: var(--danger); }
 #gm-log-rows li.gm-log-empty { display: block; }
-#content :is(.qm-table,.catalog-table) tbody { counter-reset: gm-row; }
-#content :is(.qm-table,.catalog-table) tbody tr:not([hidden]) { counter-increment: gm-row; }
-#content :is(.qm-table,.catalog-table) tbody td:first-child:not([colspan])::before {
-    content: counter(gm-row);
-    display: inline-block;
-    min-width: 1.5em;
-    margin-inline-end: 5px;
-    color: var(--text-muted);
-    font-size: .87em;
-    font-variant-numeric: tabular-nums;
-}
 #gm-log-rows li:is([data-state=unknown],[data-state=pending],[data-state=queued]) span:nth-child(2) { color: var(--notice-text); }
 @media (max-width: 950px) {
     #gm-log { padding-inline: 12px; }

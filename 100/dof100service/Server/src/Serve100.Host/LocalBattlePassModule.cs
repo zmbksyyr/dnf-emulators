@@ -134,9 +134,10 @@ public static class LocalBattlePassModule
                 }
                 if(outcome.Status=="SocialRead"&&!accepted)
                 {
-                    string message=mode==0?(outcome.Social?.Gave==true?"今天已发起助力":"当前没有可助力的冒险团好友"):
-                        ((outcome.Social?.Claimed??0)&(1<<tier))!=0?"今天已领取该档助力奖励":"收到的助力次数不足";
-                    await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(message));
+                    string message=mode==0?(outcome.Social?.Gave==true?"探险记 · 今天已经发起过助力，每天早上 6 点重置。":"探险记 · 当前没有可助力的冒险团好友。"):
+                        ((outcome.Social?.Claimed??0)&(1<<tier))!=0?$"探险记 · 今天已领取 {new[]{5,10,20}[tier]} 次助力奖励。"
+                        :$"探险记 · 今日助力 {outcome.Social?.Received??0}/{new[]{5,10,20}[tier]}，还需通关 {new[]{5,10,20}[tier]-(outcome.Social?.Received??0)} 次推荐地下城，单人也能完成。";
+                    await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(message));
                     await context.RecordResultAsync("LocalBattlePassSocialRejected",message);
                     return new("LocalBattlePassSocialRejected",message);
                 }
@@ -181,7 +182,7 @@ public static class LocalBattlePassModule
                 catch(ProtocolException ex)
                 {
                     await Send(1,1768,LocalBattlePassPackets.Rejected());
-                    await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(LocalBattlePassFeedback.ClaimFailure(ex.Message)));
+                    await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(LocalBattlePassFeedback.ClaimFailure(ex.Message)));
                     await context.RecordResultAsync("LocalBattlePassRejected",ex.Message);return new("LocalBattlePassRejected",ex.Message);
                 }
                 if(outcome.Status=="LeaseLost")throw new ProtocolException("Battle Pass account owner is retired");
@@ -206,7 +207,7 @@ public static class LocalBattlePassModule
                 {
                     await Send(1,1768,singleClaim&&outcome.Status=="Rejected"
                         ?LocalBattlePassPackets.ClaimRejected():LocalBattlePassPackets.Rejected());
-                    await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(LocalBattlePassFeedback.ClaimFailure(outcome.Reason)));
+                    await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(LocalBattlePassFeedback.ClaimFailure(outcome.Reason)));
                 }
                 await context.RecordResultAsync("LocalBattlePass"+outcome.Status,outcome.Reason??"Account reward and claim committed together");
                 result=new("LocalBattlePass"+outcome.Status,outcome.Reason);

@@ -252,7 +252,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             ImmutableArray<LocalWeiyangCompass> compasses=[];LocalTalismanState? talismans=null;LocalTalismanChange? talismanChange=null;bool compassGift=false;
             ImmutableArray<LocalAssetDebit> giftDebits=[];
             LocalContractGrantProof? contractGrant=null;
-            LocalEquipmentDisassemblyPlan? disassembly=null;
+            LocalEquipmentDisassemblyPlan? disassembly=null;ImmutableArray<Guid> artifactSale=default;
             LocalItemTemplate Template(uint id)=>templates.Get(id)??throw new InvalidDataException("Ordinary item template is unavailable or needs a special detail owner");
             LocalAssetGrant Grant(uint id,uint count)
             {
@@ -465,14 +465,22 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 case LocalSellCommand sale:
                     if(sale.Rows.IsDefault || sale.Rows.Length is <1 or >255 || sale.Rows.Select(r=>(r.List,r.Slot)).Distinct().Count()!=sale.Rows.Length)throw new InvalidDataException("Sale sources invalid or repeated");
                     var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();long credit=0;
+                    var soldArtifacts=ImmutableArray.CreateBuilder<Guid>();
                     foreach(var line in sale.Rows)
                     {
+                        if(line.List==LocalPetArtifactTrade.List&&sale.Shortcut!=Guid.Empty&&line.Count==1)
+                        {
+                            var artifact=LocalPetArtifactTrade.Require(character,line.Slot);
+                            credit=checked(credit+catalog.SalePrice(artifact.Template.TemplateId,character.Id));soldArtifacts.Add(artifact.InstanceId);
+                            continue;
+                        }
                         if(line.List!=0 || line.Count==0)throw new InvalidDataException("Sale requires ordinary inventory");
                         var row=LocalItemRules.All(before).SingleOrDefault(a=>a.Location==0 && a.Slot==line.Slot)??throw new InvalidDataException("Sale source is absent");
                         if(line.Count>row.Count || row.Template.Kind!=LocalItemKind.Stackable && line.Count!=1)throw new InvalidDataException("Sale amount exceeds source quantity");
-                        credit=checked(credit+(long)catalog.SalePrice(row.Template.TemplateId,character.Id)*line.Count);debits.Add(new(row.InstanceId,line.Count,row));
+                        credit=checked(credit+(long)catalog.SalePrice(row,character.Id)*line.Count);debits.Add(new(row.InstanceId,line.Count,row));
                     }
-                    next=LocalAssetMutations.PlanChange(account,before,debits.ToImmutable(),[],new(Gold:credit));status=LocalCommerceStatus.Sold;break;
+                    next=LocalAssetMutations.PlanChange(account,before,debits.ToImmutable(),[],new(Gold:credit));artifactSale=soldArtifacts.ToImmutable();
+                    nextCharacter=LocalPetArtifactTrade.Remove(nextCharacter,artifactSale);status=LocalCommerceStatus.Sold;break;
                 case LocalDisassembleCommand dis:
                     disassembly=LocalEquipmentDisassemblyRules.Plan(account,before,dis,catalog,templates,RandomNumberGenerator.GetInt32(int.MaxValue));
                     nextCharacter=LocalTitleItemEvents.Disassembled(character,before,disassembly);
@@ -510,6 +518,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 ?await store.PrepareFreeCashPurchaseAsync(account,before,nextCharacter,next,freePurchase,catalog,templates,token)
                 :commerce is LocalEquipmentRepairCommand
                 ?await store.PrepareEquipmentRepairAsync(account,before,next,repairCatalog,token)
+                :!artifactSale.IsDefaultOrEmpty
+                ?await store.PreparePetArtifactSaleAsync(account,before,nextCharacter,next,artifactSale,token)
                 :disassembly is not null
                 ?await store.PrepareEquipmentDisassemblyAsync(account,before,disassembly,token)
                 :contractGrant is not null

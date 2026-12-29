@@ -21,6 +21,7 @@ internal static class LocalRandomBoxTests
     {
         yield return("Keyed random box inactive event exact instances complete quantity and capacity",Rules);
         yield return("Keyed random box atomic source key reward rollback and cold restore",Storage);
+        yield return("Box event records only committed reward deltas and skips rejected or replayed openings",BoxEvent);
         yield return("Keyed random box1122 actual handler delta ACK before N13 replay and inactivity",Handler);
         yield return("Keyed random box1122 native ACK gain then sorted N14 clears key and publishes merged reward",NativeHandler);
         yield return("Keyed random box complete resource block rejects extra reward and missing key",Resources);
@@ -130,6 +131,33 @@ internal static class LocalRandomBoxTests
     private sealed class Bootstrap(QuestCinematicTests.Fixture f,ICommandExecutor inner):ICommandExecutor
     {public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
         =>command is ObserveFrameCommand {Name:"RandomBoxBoot"}?ValueTask.FromResult(new CommandEffect("RandomBoxBoot",new Boot(f.Account,f.Assets))):inner.ExecuteAsync(command,context,token);}
+    private static async Task BoxEvent()
+    {
+        var f=await Create();
+        string path=Path.Combine(Program.Work,"box-"+Guid.NewGuid().ToString("N"));
+        await using var logs=new Serve100.Infrastructure.Storage.GameplayEventLogs(path,(_,error)=>throw error);
+        await using var owner=new GameSession(8,new Bootstrap(f,new LocalRandomBoxExecutor(f.Store,new Catalog(),new FoundationExecutor())))
+            {RecordEvent=logs.Record};
+        await f.Reconnect(owner.Id);await owner.SubmitAsync(new ObserveFrameCommand("RandomBoxBoot"));
+        var request=Request(f.Assets);
+        var invalid=request with {Count=6};
+        Check.True(LocalBoxEvent.From(invalid,(await owner.SubmitAsync(invalid)).Outcome) is null);
+        var result=(await owner.SubmitAsync(request)).Outcome;
+        var entry=LocalBoxEvent.From(request,result);
+        Check.True(entry is {Kind:"RandomBox",Template:490708133,Count:2});
+        using var json=System.Text.Json.JsonDocument.Parse(entry!.RewardsJson);
+        Check.Equal(1,json.RootElement.GetArrayLength());
+        Check.Equal(490708135u,json.RootElement[0].GetProperty("TemplateId").GetUInt32());
+        Check.Equal(2u,json.RootElement[0].GetProperty("Count").GetUInt32());
+        Check.Equal(9u,Count(owner.Snapshot.Get<LocalAssetsSnapshot>()!,490708135));
+        Check.True(LocalBoxEvent.From(request,(await owner.SubmitAsync(request)).Outcome) is null);
+        Check.True(LocalBoxEvent.From(new ObserveFrameCommand("Other"),result) is null);
+        await logs.DisposeAsync();
+        using var db=new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path}.boxes.db;Pooling=false;Mode=ReadOnly");
+        db.Open();using var rows=db.CreateCommand();
+        rows.CommandText="SELECT count(*) FROM events WHERE kind='RandomBox' AND template=490708133 AND count=2";
+        Check.Equal(1L,(long)rows.ExecuteScalar()!);
+    }
     private static async Task Handler()
     {
         var f=await Create();

@@ -11,6 +11,8 @@ public sealed record LocalTitleRule(uint Quest,int Category,ushort Slot,uint Ite
     public ImmutableArray<string> Tags {get;init;}=[];
     public LocalTitleSection? SectionMail {get;init;}
     public ImmutableArray<uint> CounterBosses {get;init;}=[];
+    public ImmutableArray<uint> EventActors {get;init;}=[];
+    public bool RequiresDimensionCoins {get;init;}
 }
 
 public sealed partial record LocalGameplayProfile
@@ -20,6 +22,9 @@ public sealed partial record LocalGameplayProfile
     // 未出现的条目取本版 PVF 初值。0 是已取得的称号，不能在重登时回填初值。
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public ImmutableDictionary<uint,ushort>? TitleQuestRemaining {get;init;}
+    // 已经转成实物的任务称号离簿后仍算达成，不能靠刷新或重登再生成一件。
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public ImmutableHashSet<uint>? IssuedTitleQuests {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public ImmutableHashSet<ushort>? PendingTitleSections {get;init;}
 }
@@ -63,6 +68,24 @@ public static class LocalTitleQuestRules
     public static LocalCharacter ReturnToTown(LocalCharacter character)
         =>character is {Level:>=70,Gameplay.Progression.Sp:0} ? Credit(character,6539) : character;
 
+    // 普通组队没有共享额度账本。只接受单人局同一角色逐次实扣的收据。
+    internal static LocalCharacter DimensionCoins(LocalCharacter hero,LocalDungeonState run,LocalAssetsSnapshot paid)
+    {
+        if(run.Definition is not {DimensionCoinLimit:>0 and var limit}||run.DeathCycle!=limit
+            ||run.RunId==Guid.Empty||run.CharacterId!=hero.Id||paid.CharacterId!=hero.Id||run.TitleGmKill
+            ||run.PartyMemberCount!=1||run.PartyActors.Any(id=>id!=hero.Id)||run.DungeonCleared)return hero;
+        for(int cycle=1;cycle<=limit;cycle++)
+            if(paid.Receipts.GetValueOrDefault($"revive:{run.RunId:N}:{cycle}") is not {Result:"coin:-1;hp/mp:maximum"})
+                return hero;
+        foreach(var rule in Catalog)
+            if(rule is {RequiresDimensionCoins:true,Type:"custom quest",SubType:0,Data:[1,0,1]})
+                hero=Credit(hero,rule);
+        return hero;
+    }
+
+    public static bool OnShelf(LocalCharacter character,LocalTitleRule rule)
+        =>character.Gameplay.IssuedTitleQuests?.Contains(rule.Quest)!=true&&Remaining(character,rule)==0;
+
     public static ushort Remaining(LocalCharacter character,LocalTitleRule rule)
     {
         var profile=character.Gameplay;
@@ -102,6 +125,20 @@ public static class LocalTitleQuestRules
             ||run.Scene is not {MapId:>0} room||run.CreateCurrentRoom||run.Death is not null
             ||character.Gameplay.Progression.Hp==0||run.ClearedRooms.Contains((room.X,room.Y)))return false;
         return true;
+    }
+
+    internal static bool ActionEvent(LocalTitleRule rule,LocalCharacter hero,LocalDungeonState run,LocalRaidState? raid)
+    {
+        if(rule.EventActors.IsDefaultOrEmpty)return LocalTitleDungeon.FiendCounter(rule,hero,raid,run);
+        if(!Catalog.Contains(rule)||run.TitleGmKill||run.CharacterId!=hero.Id||run.Scene is not {} room
+            ||run.Definition is not {} dungeon||!run.InitializedRooms.Contains((room.X,room.Y))
+            ||!dungeon.Rooms.Any(r=>r.X==room.X&&r.Y==room.Y&&r.MapId==room.MapId)
+            ||!rule.DungeonLimits.IsDefaultOrEmpty&&!rule.DungeonLimits.Contains((int)dungeon.Id))return false;
+        int first=LocalDungeonNavigation.ActorBase(run);
+        for(int i=0;i<room.Monsters.Length;i++)
+            if(room.Monsters[i] is {Dummy:false,StoryFriend:false,AiScriptIndex:null} actor
+                &&rule.EventActors.Contains(actor.Code)&&!run.DeadActors.Contains((ushort)(first+i)))return true;
+        return false;
     }
 
     // 已登记的称号只刷新。只有未完成的任务才需要验证这次动作能否推进。
@@ -157,7 +194,7 @@ public sealed partial class LocalTitleQuestExecutor(ILocalAssetsStore store,ICom
             ||context.Snapshot.Get<LocalTownRecovery>()?.Current(account)==true
             ||!LocalTitleQuestRules.CanReport(rule,character,run))return Result(LocalGameplayStatus.Rejected);
         if(report.ImportedFor is {} owner&&owner!=character.Id)return Result(LocalGameplayStatus.Rejected);
-        if(report.CounterEvent&&!LocalTitleDungeon.FiendCounter(rule,character,context.Snapshot.Get<LocalRaidState>(),run))
+        if(report.CounterEvent&&!LocalTitleQuestRules.ActionEvent(rule,character,run,context.Snapshot.Get<LocalRaidState>()))
             return Result(LocalGameplayStatus.Rejected);
         ushort left=report.ImportedFor!=null?(ushort)0:LocalTitleQuestRules.Remaining(character,rule);
         if(left==0)return Result(rule.Category==1?LocalGameplayStatus.Unchanged:LocalGameplayStatus.Rejected);

@@ -2,7 +2,7 @@
 // 背包和仓库共用编辑器。仓库接口没有实例 ID，写入前必须与同版本的背包快照匹配。
 window.GmItemManager = (() => {
     if(window.GmCopy?.active)return;
-    const node=inventoryNode;
+    const {textEl:node,button}=window.GmUI;
     const labels={add:"添加物品",update:"修改",copy:"复制",move:"移动",unequip:"卸下",unlock:"解锁",replace:"替换",delete:"删除"};
     const spaces={0:"背包",2:"个人仓库",12:"账号金库"};
     const rarities=["普通","高级","稀有","神器","史诗","勇者","传说","神话","太初"];
@@ -10,7 +10,7 @@ window.GmItemManager = (() => {
     const keyOf=tile=>tile.dataset.inventoryKey || tile.dataset.cargoKey;
     const reading=()=>busy || window.GmOperationActivity?.pending() || !onlineAdminReady || !selected;
     const wallet=()=>inventoryView.rows.find(inventoryIsWallet);
-    const dialog=node("dialog",undefined,"progression-dialog");
+    const dialog=GmUI.modal("progression-dialog");
     dialog.id="item-manager-dialog";
     dialog.setAttribute("aria-labelledby","item-manager-title");
     dialog.innerHTML=`<form>
@@ -26,18 +26,12 @@ window.GmItemManager = (() => {
       <button type="submit">确认</button></div>
     </form>`;
     const menu=node("div",undefined,"item-context-menu");
-    menu.setAttribute("popover","auto");
-    document.body.append(dialog,menu);
+    document.body.append(dialog);
     const form=dialog.querySelector("form"), fields=form.querySelector(".progression-selects");
     const picker=form.querySelector(".item-picker"),query=picker.querySelector("input"),results=picker.querySelector("section");
     const status=form.querySelector("[role=status]"),submit=form.querySelector("[type=submit]");
-    let current=null, request=0, timer;
-    function button(label,action,css="secondary") {
-        const el=node("button",label,css);
-        el.type="button";
-        el.onclick=action;
-        return el;
-    }
+    let current=null, request=0;
+    const delayedSearch = GmUI.debounce(search,300);
     function field(name,label,value,min,max,options) {
         const line=node("label",label,"progression-sp"),control=node(options?"select":"input");
         control.name=name;
@@ -170,9 +164,9 @@ window.GmItemManager = (() => {
     function open(action,rows,target,material=null) {
         const {revision,accountRevision}=wallet();
         current={action,id:selected.id,revision,accountRevision,rows};
-        menu.hidePopover();
+        GmUI.closeMenu(menu);
         hideItemTooltip();
-        clearTimeout(timer);
+        delayedSearch.cancel();
         ++request;
         results.replaceChildren();
         query.value="";
@@ -207,13 +201,13 @@ window.GmItemManager = (() => {
         submit.textContent="确认"+labels[action];
         submit.classList.toggle("inventory-remove",["replace","delete"].includes(action));
         validate();
-        dialog.showModal();
+        GmUI.openModal(dialog);
         if (!picker.hidden) query.focus();
         else if (material) fields.querySelector("[name=count]").select();
         else if (action!=="delete") fields.querySelector("input,select")?.focus();
     }
     async function search() {
-        clearTimeout(timer);
+        delayedSearch.cancel();
         const serial=++request, term=query.value.trim();
         results.replaceChildren();
         if (!term) return;
@@ -236,9 +230,9 @@ window.GmItemManager = (() => {
         } catch (ex) { if (serial===request) results.textContent=ex.message; }
     }
     picker.querySelector("button").onclick=search;
-    query.oninput=()=>{ ++request; clearTimeout(timer); timer=setTimeout(search,300); };
+    query.oninput=()=>{ ++request; delayedSearch(); };
     query.onkeydown=event=>{ if (event.key==="Enter") {event.preventDefault(); search();} };
-    form.querySelectorAll("[data-cancel]").forEach(el=>el.onclick=()=>dialog.close());
+    form.querySelectorAll("[data-cancel]").forEach(el=>el.onclick=()=>GmUI.closeModal(dialog));
     form.oninput=event=>{
         if (event.target.name==="amplificationType" && event.target.value==="0")
             fields.querySelector("[name=amplificationValue]").value="0";
@@ -249,10 +243,10 @@ window.GmItemManager = (() => {
         validate();
         if (!dialog.open || submit.disabled) return;
         const payload=data();
-        dialog.close();
+        GmUI.closeModal(dialog);
         manage("manage-items",payload);
     };
-    dialog.addEventListener("close",()=>{ clearTimeout(timer); ++request; });
+    dialog.addEventListener("close",()=>{ delayedSearch.cancel(); ++request; });
 
     const inventory=document.querySelector(".inventory-manager"),cargo=document.querySelector("[data-panel=cargo]");
     const filters=node("div",undefined,"item-manager-filters");
@@ -392,7 +386,7 @@ window.GmItemManager = (() => {
             if (tile && !picks.has(keyOf(tile))) tile.click();
             menu.replaceChildren(...actions.filter(action=>!action.hidden && (tile || action.dataset.itemAction==="add")).map(action=>{
                 const b=button(action.textContent,()=>{
-                    menu.hidePopover();
+                    GmUI.closeMenu(menu);
                     if (vault && action.dataset.itemAction==="add") start("add",inventoryView.vault);
                     else action.click();
                 },action.className);
@@ -402,22 +396,21 @@ window.GmItemManager = (() => {
             if (tile && !isCargo && picks.size === 1 && document.body.classList.contains("gm-overview")) {
                 const deposit = document.querySelector("#inventory-detail [data-admin-write]");
                 if (deposit && keyOf(tile) === inventoryView.chosen) {
-                    const entry = button(deposit.textContent, () => { menu.hidePopover(); deposit.click(); });
+                    const entry = button(deposit.textContent, () => { GmUI.closeMenu(menu); deposit.click(); });
                     entry.disabled = deposit.disabled;
                     menu.append(entry);
                 }
             }
             if (tile) menu.append(button("复制物品 ID",async()=>{
-                menu.hidePopover();
+                GmUI.closeMenu(menu);
                 const content=[...picks].map(key=>rows.get(key).itemId).join(" ");
-                try { await navigator.clipboard.writeText(content); message("已复制物品 ID。"); }
-                catch { message("请手动复制："+content,"warning"); }
+                if (await GmUI.copyText(content)) message("已复制物品 ID。");
+                else message("请手动复制："+content,"warning");
             }));
             if (event.pointerType==="touch" && tile)
                 menu.prepend(node("strong", inventoryName(rows.get(keyOf(tile))), "item-menu-name"));
-            menu.showPopover();
-            menu.style.left=Math.max(0,Math.min(event.clientX,innerWidth-menu.offsetWidth-8))+"px";
-            menu.style.top=Math.max(0,Math.min(event.clientY,innerHeight-menu.offsetHeight-8))+"px";
+            for (const entry of menu.querySelectorAll("button")) entry.setAttribute("role","menuitem");
+            GmUI.openMenu(event,menu);
         }
         async function start(action,addSpace) {
             if (reading() || owner!==selected?.id || !snapshot) return;
@@ -471,8 +464,8 @@ window.GmItemManager = (() => {
     }
     storageQuery.oninput=()=>{if(storage)cargoRows(storage.info,storage.id);};
     document.addEventListener("dnf100:character-selected",()=>{
-        if (dialog.open && current.id!==selected?.id) dialog.close();
-        if (menu.matches(":popover-open")) menu.hidePopover();
+        if (dialog.open && current.id!==selected?.id) GmUI.closeModal(dialog);
+        GmUI.closeMenu(menu);
     });
     return {
         addMaterial(id,name,slot) {

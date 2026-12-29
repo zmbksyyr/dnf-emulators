@@ -226,10 +226,10 @@ public sealed partial class LocalPartyWorld
                 case TradeReady:
                     // 重复按下视为已准备，不能当成最终确认。
                     if(trade.State[me]!=TradeUnlocked){await Reply(LocalTradePackets.StateAccepted());return;}
-                    if(TradeDryRun(trade) is {} error)
+                    if(TradeDryRun(trade) is {} failure)
                     {
-                        await Reply(LocalTradePackets.StateRejected(error));
-                        _log.LogInformation("TradeLockRejected Actor={Actor} Error={Error}",peer.Actor,error);
+                        await Reply(LocalTradePackets.StateRejected(failure.Error));
+                        _log.LogInformation("TradeLockRejected Actor={Actor} Error={Error} Reason={Reason}",peer.Actor,failure.Error,failure.Reason);
                         return;
                     }
                     trade.State[me]=TradeReady;
@@ -259,22 +259,26 @@ public sealed partial class LocalPartyWorld
     }
 
     // 锁定前用两侧当前快照试算一次，提前给出“对方背包放不下/负重不足”等错误。调用方持有 _gate。
-    private ushort? TradeDryRun(Trade trade)
+    private (ushort Error,string Reason)? TradeDryRun(Trade trade)
     {
         var a=trade.Side[0].Session.Snapshot;var b=trade.Side[1].Session.Snapshot;
         if(a.Get<LocalAccountSnapshot>() is not {} accountA||a.Get<LocalAssetsSnapshot>() is not {} assetsA
-            ||b.Get<LocalAccountSnapshot>() is not {} accountB||b.Get<LocalAssetsSnapshot>() is not {} assetsB)return LocalTradePackets.StateErrorFailed;
+            ||b.Get<LocalAccountSnapshot>() is not {} accountB||b.Get<LocalAssetsSnapshot>() is not {} assetsB)return (LocalTradePackets.StateErrorFailed,"Snapshot is missing");
         try
         {
-            LocalTradeRules.Plan(accountA,assetsA,trade.Offer(0),accountB,assetsB,trade.Offer(1),TradePolicy!,Guid.NewGuid);
+            LocalTradeRules.Plan(accountA,Align(accountA,assetsA),trade.Offer(0),accountB,Align(accountB,assetsB),trade.Offer(1),TradePolicy!,Guid.NewGuid);
             return null;
         }
         catch(LocalTradeRejectedException ex)
         {
-            return ex.Error is LocalTradeError.ReceiverFull or LocalTradeError.ReceiverWeight or LocalTradeError.ReceiverGoldLimit
-                ?LocalTradePackets.StateErrorBagFull:LocalTradePackets.StateErrorFailed;
+            return (ex.Error is LocalTradeError.ReceiverFull or LocalTradeError.ReceiverWeight or LocalTradeError.ReceiverGoldLimit
+                ?LocalTradePackets.StateErrorBagFull:LocalTradePackets.StateErrorFailed,$"{ex.Error}: {ex.Message}");
         }
-        catch(Exception ex) when(ex is InvalidDataException or LocalEntryLeaseException or OverflowException){return LocalTradePackets.StateErrorFailed;}
+        catch(Exception ex) when(ex is InvalidDataException or LocalEntryLeaseException or OverflowException)
+        {return (LocalTradePackets.StateErrorFailed,$"{ex.GetType().Name}: {ex.Message}");}
+        // 走路保存坐标只推进角色修订号，不改背包，所以把快照对齐到当前修订号；成交时会重读并与库核对。
+        static LocalAssetsSnapshot Align(LocalAccountSnapshot account,LocalAssetsSnapshot assets)
+            =>account.Selected is {} character&&character.Id==assets.CharacterId?assets with {Revision=character.Revision}:assets;
     }
 
     // 不持有 _gate：两侧会话停住 → 单事务互换 → 发布 → 回到 _gate 内收尾。
@@ -287,6 +291,7 @@ public sealed partial class LocalPartyWorld
         var parkA=a.Session.SubmitAsync(new LocalTradeParkCommand(job,0),CancellationToken.None);
         var parkB=b.Session.SubmitAsync(new LocalTradeParkCommand(job,1),CancellationToken.None);
         bool committed=false;string reason="Parked";
+        var placed=new (ushort TradeSlot,ushort BagSlot)[][]{[],[]};
         try
         {
             var parked=await job.WaitParkedAsync(TimeSpan.FromSeconds(5));
@@ -295,6 +300,7 @@ public sealed partial class LocalPartyWorld
                 try
                 {
                     var (ra,rb)=await TradeStore!.CommitTradeAsync(new(pa.Account,pa.Assets,offerA),new(pb.Account,pb.Assets,offerB),CancellationToken.None);
+                    placed=[LocalTradeRules.Placed(pa.Assets,ra.Assets,trade.Offers[1]),LocalTradeRules.Placed(pb.Assets,rb.Assets,trade.Offers[0])];
                     job.Complete(ra,rb);committed=true;
                 }
                 catch(LocalTradeRejectedException ex){reason=ex.Error.ToString();}
@@ -317,7 +323,11 @@ public sealed partial class LocalPartyWorld
             {
                 if(peer.Closed)continue;
                 var assets=outcome?.Assets??peer.Session.Snapshot.Get<LocalAssetsSnapshot>();
-                var frames=new List<(byte,ushort,byte[])>{(0,committed?LocalTradePackets.FinishNoticeOpcode:LocalTradePackets.CancelNoticeOpcode,LocalTradePackets.Closed())};
+                var frames=new List<(byte,ushort,byte[])>{committed
+                    ?((byte)0,LocalTradePackets.FinishNoticeOpcode,LocalTradePackets.Finished(placed[peer==a?0:1]))
+                    :((byte)0,LocalTradePackets.CancelNoticeOpcode,LocalTradePackets.Closed())};
+                // 收到的物品由 0/18 展示，不再发文字。
+                if(committed)LocalItemGainNoticeModule.Settle(peer.Session);
                 if(assets is not null)frames.Add((0,13,LocalAssetsModule.BagPacket(assets)));
                 await SendFramesAsync(peer,0,frames,token);
             }

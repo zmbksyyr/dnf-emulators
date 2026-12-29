@@ -36,10 +36,18 @@ public static class LocalSideEventsModule
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes)
     {
         foreach(var route in routes)
-            yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:120 or 1715 or 46}
+            yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:120 or 143 or 1715 or 46 or 35}
                 ?new(route.Key,new Refresh(route.Value))
                 :route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:507}
                     ?new(route.Key,new AirSupply(route.Value)):route;
+    }
+
+    // C1873 由 NativeFinishedModule.Routes 新增。只在原 ACK 和 N2035 都入队后补发活动。
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> AfterHandshake(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes)
+    {
+        foreach(var route in routes)
+            yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:1873}
+                ?new(route.Key,new Refresh(route.Value)):route;
     }
 
     private sealed class AirSupply(IFrameHandler inner):IFrameHandler,IBodyProbe
@@ -79,14 +87,22 @@ public static class LocalSideEventsModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var routed=await inner.HandleAsync(packet,context,token);
-            if(routed.Outcome is not ("LocalEntryTownReady" or "LocalPing" or "LocalDungeonSettlementCompleted"))return routed;
+            if(routed.Outcome is not ("LocalEntryTownReady" or "LocalPing" or "LocalDungeonSettlementCompleted"
+                or "LocalEntryPositionSaved" or "NativeLoginQueryAccepted"))return routed;
             var snapshot=context.Session.Snapshot;
             if(snapshot.Get<LocalAccountSnapshot>() is not {Selected:{} actor} account)return routed;
-            if(packet.Opcode==1715&&snapshot.Get<LocalSideEvents.View>()?.Due(actor.Id,account.Epoch,DateTimeOffset.UtcNow)!=true)
-                return routed;
+            var generation=snapshot.Get<LocalChannelState>()?.SelectionGeneration??0;
+            var view=snapshot.Get<LocalSideEvents.View>();
+            // 首选角的 C35、首个 C1715 可能都在加载画面期间。重选角可从 C120 直接进城。
+            if(packet.Opcode==35&&generation<=1)return routed;
+            if(packet.Opcode is 1873 or 35&&view?.Pending(actor.Id,account.Epoch,generation,packet.Opcode==1873)!=true)return routed;
+            if(packet.Opcode==1715&&view?.Due(actor.Id,account.Epoch,DateTimeOffset.UtcNow,generation)!=true)return routed;
             bool pixel=LocalFestivalCalendar.Active(601),air=LocalFestivalCalendar.Active(2557);
             if(!pixel&&!air)return routed;
-            var command=new LocalSideEventsCommand(packet.Opcode,packet.Sequence,[],pixel,air);
+            // 若 C143 代替第二个 C120 完成 TownReady，仍只初始化一次；AlreadyTownReady 不走这里。
+            ushort op=packet.Opcode==143?(ushort)120:packet.Opcode;
+            bool defer=op==120&&Serve100.Protocol.Native.NativeGameCodec.Enabled&&NativeFinishedModule.FirstLoginMode;
+            var command=new LocalSideEventsCommand(op,packet.Sequence,[],pixel,air,DeferViews:defer);
             if((await context.Session.SubmitAsync(command,token)).Outcome is LocalSideEventsOutcome outcome)
                 await PublishAsync(outcome,packet.Sequence,context,token);
             return routed;

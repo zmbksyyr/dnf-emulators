@@ -34,7 +34,7 @@
 #gm-vben #content .vs-settings :is(.ab-head,.pa-head,.hot-head) h2 {
     display: block; margin: 0; font-size: 18px; line-height: 1.4; font-weight: 600; color: var(--vb-text);
 }
-#gm-vben #content .vs-settings :is(.hint,.ec-act-desc,.ec-tier-desc,.ec-act-foot) {
+#gm-vben #content .vs-settings .hint {
     font-size: 13px; line-height: 1.65; margin: 0; color: var(--vb-muted);
 }
 #gm-vben .vs-settings :is(.pa-status,.hot-status,.ab-status):not([data-kind]) {
@@ -45,7 +45,7 @@
     gap: 12px; background: var(--vb-panel); border: 1px solid var(--vb-line);
     border-radius: 9px; box-shadow: none; padding: 16px; min-width: 0; margin: 0;
 }
-#gm-vben #content .vs-settings :is(.vs-pane > .ec-card,.vs-pane > .ab-card,.vs-pane > .pa-card,.hot-card,.gm-clears,.gm-clear-rules,.gm-gift-claims,.gm-assist) {
+#gm-vben #content .vs-settings :is(.vs-pane > .ec-card,.vs-pane > .ab-card,.vs-pane > .pa-card,.hot-card,.gm-clears,.gm-clear-rules,.gm-gift-claims) {
     border: 0; padding: 0; border-radius: 0;
 }
 #gm-vben #content .vs-settings .pa-card + .pa-card { border-top: 1px solid var(--vb-line); padding-top: 16px }
@@ -75,10 +75,9 @@
     width: 100%; overflow: auto; min-width: 0; overscroll-behavior-inline: contain;
     border: 1px solid var(--vb-line); border-radius: 8px;
 }
-#gm-vben .vs-settings :is(.pa-table,.hot-table,.sv-table) { width: 100%; white-space: nowrap }
 #gm-vben .vs-settings :is(.pa-tag.ok,.ec-badge[data-state=active],[data-kind=ok]) { color: var(--success) }
 #gm-vben .vs-settings :is(.pa-tag.bad,.hot-sum[data-ok=false],[data-kind=error]) { color: var(--danger) }
-#gm-vben .vs-settings :is(.pa-tag.link,.ec-tier-title span:last-child) { color: var(--vb-primary) }
+#gm-vben .vs-settings .pa-tag.link { color: var(--vb-primary) }
 #gm-vben .vs-settings .vs-details { min-width: 0; margin: 0 }
 #gm-vben .vs-settings .vs-details summary {
     cursor: pointer; color: var(--vb-muted); padding: 7px 0; font-size: 13px;
@@ -86,20 +85,6 @@
 #gm-vben .vs-settings .vs-details summary:hover { color: var(--vb-primary) }
 #gm-vben .vs-settings .vs-details > div { display: flex; gap: 8px; flex-wrap: wrap }
 
-/* 保留业务脚本已有的选择状态和按需读取。 */
-#gm-vben #content .vs-settings :is(.hot-tabs,.hot-saint-pools,#gh-nav,.drop-views,.gm-shop-bar) {
-    display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; background: var(--vb-bg);
-    width: fit-content; max-width: 100%; margin: 0; border: 0; border-radius: 8px;
-}
-#gm-vben #content .vs-settings :is(.hot-tabs,.hot-saint-pools,#gh-nav,.drop-views,.gm-shop-bar) > button,
-#gm-vben #content .vs-settings #sv-groups button {
-    color: var(--vb-muted); background: transparent; box-shadow: none;
-    font-size: 14px; min-height: 32px; height: auto; border: 0; border-radius: 6px; padding: 6px 12px;
-}
-#gm-vben #content .vs-settings :is(.hot-tabs,.hot-saint-pools,#gh-nav,.drop-views,.gm-shop-bar) > button:is(.active,[aria-pressed=true],:hover),
-#gm-vben #content .vs-settings #sv-groups button:is(.active,:hover) {
-    color: var(--vb-primary); background: var(--vb-panel); box-shadow: 0 1px 3px #0001;
-}
 #gm-vben .vs-settings .hot-card:not([hidden]) { display: flex; flex-direction: column }
 #gm-vben #content .vs-settings :is(.hot-scope,.hot-form,.pa-filters,.pa-reward-add,.ab-add-row) {
     margin: 0; gap: 12px; align-items: end;
@@ -110,6 +95,9 @@
     width: 100%; min-width: 0; margin: 0;
 }
 #gm-vben .vs-settings .hot-scope { padding: 12px; background: var(--gm-table-head); border-radius: 8px }
+#gm-vben .vs-settings :is(.hot-table,.ab-table,.sv-table) [data-heading="操作"] .gm-cell-slot {
+    display:flex; flex-wrap:wrap; gap:6px;
+}
 #gm-vben .vs-settings .ab-logs { max-height: 60dvh; background: var(--gm-table-head) }
 #gm-vben .vs-settings :is(.ab-pick,.pa-pick) { min-height: 46px; height: auto; white-space: normal }
 #gm-vben .vs-settings :is(.ab-pick,.pa-pick):is(.selected,:hover) { background: var(--surface-selected) }
@@ -118,26 +106,28 @@
 #gm-vben .vs-settings .gm-shop-power { padding-inline: 10px }
 
 /* 数值、活动与公会 */
-#gm-vben .vs-settings #sv-search { flex: 1 1 220px; order: -1 }
-#gm-vben .vs-settings #sv-groups { background: var(--vb-bg); border: 0; padding: 5px }
-#gm-vben .vs-settings #sv-groups small { font-variant-numeric: tabular-nums }
-/* 存档数值：页头/操作/查询/内容四段，顶部横向分类 + 下方全宽表单。 */
-#gm-vben .vs-settings[data-panel=save-values] { gap: 14px }
-#gm-vben .vs-settings .sv-head {
-    display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 12px 16px;
+/* 角色存档和账号、公会共用目录。切分类不更换编辑数据源。 */
+#gm-vben #content .sv-head { display:flex; align-items:center; flex-wrap:wrap; gap:10px }
+#gm-vben #content #sv-search { flex:1 1 240px; height:36px }
+#gm-vben #content .sv-head .sv-actions {display:flex;gap:8px;flex-wrap:wrap}
+#gm-vben #content .sv-head .sv-actions button {margin:0}
+#gm-vben #content #sv-status {margin:0; font-size:12px; color:var(--vb-muted)}
+#gm-vben #content .sv-layout { --gm-master-width:224px }
+#gm-vben #content .sv-layout .sv-entry-name { min-width:0 }
+#gm-vben #content .sv-layout #sv-groups {
+    width:100%; max-height:max(280px,calc(100dvh - 268px)); overflow:auto; overscroll-behavior:contain;
+    border:1px solid var(--vb-line); padding:0; gap:0; background:var(--vb-panel); position:sticky; top:0;
 }
-#gm-vben .vs-settings .sv-head h2 { margin: 0 0 4px; font-size: 18px; line-height: 1.4; font-weight: 600; color: var(--vb-text) }
-#gm-vben .vs-settings .sv-head .hint { margin: 0 }
-#gm-vben .vs-settings .sv-actions { display: flex; flex-wrap: wrap; gap: 8px }
-#gm-vben .vs-settings .sv-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 10px }
-#gm-vben .vs-settings .sv-tools #sv-search { flex: 1 1 320px; height: 36px }
-#gm-vben .vs-settings .sv-tools #sv-status { margin: 0; font-size: 12px; color: var(--vb-muted) }
-#gm-vben .vs-settings .sv-layout { grid-template-columns: minmax(0,1fr); gap: 12px }
-#gm-vben .vs-settings #sv-groups {
-    flex-direction: row; flex-wrap: wrap; align-items: center;
-    width: 100%; max-height: none; overflow: visible;
+#gm-vben #content #sv-groups .sv-entry { min-height:38px; padding-block:6px; font-size:13px }
+#gm-vben #content #sv-groups .sv-entry.changed span::after {content:none}
+#gm-vben #content #sv-groups .sv-entry.changed .gm-entry-index {color:var(--vb-primary);font-weight:700}
+#gm-vben #content #sv-groups .sv-entry.changed .gm-entry-count::before {content:"● ";color:var(--vb-primary)}
+#gm-vben #content #sv-groups .sv-raw {position:sticky;bottom:0;border-top:1px solid var(--vb-line)}
+@container settings (max-width:720px) {
+    #gm-vben #content .sv-layout #sv-groups {flex-direction:row;flex-wrap:nowrap;position:static}
+    #gm-vben #content .sv-layout #sv-groups .sv-entry {flex:none;width:auto;max-width:220px}
+    #gm-vben #content #sv-groups .sv-raw {position:static}
 }
-#gm-vben .vs-settings #sv-groups button { flex: 0 0 auto; white-space: nowrap }
 #gm-vben .vs-settings #sv-fields {
     min-height: 0; width: 100%; padding: 16px; border: 1px solid var(--vb-line);
     border-radius: 10px; background: var(--vb-panel);
@@ -147,7 +137,7 @@
     display: grid; place-items: center; min-height: 240px; color: var(--vb-muted);
 }
 #gm-vben .vs-settings #sv-fields .sv-grid {
-    grid-template-columns: repeat(auto-fit,minmax(min(100%,240px),1fr));
+    grid-template-columns: repeat(auto-fit,minmax(min(100%,195px),1fr));
     gap: 16px 20px; align-items: start;
 }
 #gm-vben .vs-settings .sv-field > span { font-size: 13px; font-weight: 500; color: var(--vb-muted) }
@@ -162,21 +152,8 @@
 #gm-vben .vs-settings .sv-grid { margin: 0 }
 #gm-vben .vs-settings .sv-recharge { margin: 0 }
 #gm-vben .vs-settings .ec-activity-list { grid-template-columns: repeat(auto-fit,minmax(min(100%,390px),1fr)) }
-#gm-vben .vs-settings .ec-act-card { min-width: 0; padding: 14px; background: var(--vb-panel) }
-#gm-vben .vs-settings .ec-act-controls label { margin: 0 }
-#gm-vben .vs-settings .ec-act-controls input[type=text] { flex: 1 1 190px }
-#gm-vben .vs-settings .ec-act-schedule { grid-template-columns: repeat(auto-fit,minmax(min(200px,100%),1fr)) }
-#gm-vben .vs-settings .ec-act-schedule label { min-width: 0; margin: 0 }
-#gm-vben .vs-settings :is(.ec-act-controls,.ec-act-schedule,.ec-filter-bar,.gh-edit-line) :is(input,select) { min-width: 0; max-width: 100% }
-#gm-vben .vs-settings .ec-act-controls { margin-top: auto }
-#gm-vben .vs-settings :is(.ec-badge,.ec-tag) { font-size: 12px; white-space: nowrap }
-#gm-vben #content .vs-settings button.ec-tier-card {
-    height: auto; max-height: none; padding: 14px; flex-direction: column; align-items: stretch;
-    text-align: left; white-space: normal; background: var(--vb-panel); color: var(--vb-text); border: 1px solid var(--vb-line);
-}
-#gm-vben #content .vs-settings button.ec-tier-card[aria-checked=true] {
-    border-color: var(--vb-primary); background: var(--surface-selected); box-shadow: none;
-}
+#gm-vben .vs-settings :is(.ec-filter-bar,.gh-edit-line) :is(input,select) { min-width: 0; max-width: 100% }
+#gm-vben .vs-settings .ec-badge { font-size: 12px; white-space: nowrap }
 #gm-vben .vs-settings #ghs-bar { padding: 10px 12px; background: var(--gm-table-head); border-radius: 8px; gap: 12px }
 #gm-vben .vs-settings #gh-select { min-width: 0; max-width: 100%; flex: 1 }
 #gm-vben .vs-settings #gh-body :is(.ec-toolbar,.gh-edit-line) { gap: 10px }
@@ -187,19 +164,12 @@
 /* 按可见区域分页的列表需要确定高度。 */
 #gm-vben #content .vs-settings .gm-paged-rows { flex: none; height: clamp(245px,42dvh,560px) }
 #gm-vben #content .vs-settings .gm-column.gm-paged { height: auto }
-#gm-vben .vs-settings .gm-paged-foot { flex-wrap: wrap }
 #gm-vben .vs-settings [data-vs=gifts-0] { grid-template-columns: minmax(195px,22%) minmax(0,1fr); align-items: start }
-#gm-vben .vs-settings .gm-gift-list { flex: none; max-height: 55dvh }
 #gm-vben .vs-settings .gm-gift-form { overflow: visible; gap: 16px }
 #gm-vben .vs-settings .gm-gift-top { grid-template-columns: repeat(auto-fit,minmax(min(190px,100%),1fr)); gap: 10px }
-#gm-vben .vs-settings .gm-gift-actions { flex-wrap: wrap; background: var(--vb-panel); padding-block: 10px }
 #gm-vben .vs-settings .gm-gift-limit { max-width: 590px; padding: 16px; gap: 12px }
-#gm-vben .vs-settings .gm-assist { max-width: 760px }
-#gm-vben .vs-settings .gm-assist .gm-column-head { padding: 14px; background: var(--gm-table-head); border-radius: 8px }
 #gm-vben .vs-settings .gm-clear-rules { overflow: visible }
 #gm-vben .vs-settings .gm-clears .gm-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 }
-#gm-vben .vs-settings .gm-clear-row { grid-template-columns: 20px 95px 1fr 1.4fr 1fr 145px 58px 176px }
-#gm-vben .vs-settings .gm-clear-row > :nth-child(5) { display: block }
 #gm-vben .vs-settings .gm-shop-page:not([hidden]), #gm-vben .vs-settings .gm-shop-log:not([hidden]) { flex: none }
 #gm-vben .vs-settings :is(.gm-book-rows,.gm-shelf-grid) { flex: none; max-height: 60dvh; overflow: auto }
 #gm-vben .vs-settings .gm-drop-browser:not([hidden]) { flex: none; grid-template-columns: 1fr 1fr 1.4fr }
@@ -207,44 +177,12 @@
 
 @container settings (max-width: 960px) {
     #gm-vben .vs-settings :is(.gm-shop-page,.gm-shop-log,.gm-drop-browser):not([hidden]),
-    #gm-vben .vs-settings :is(.drop-columns,.gm-gift-mails,.sv-layout) { grid-template-columns: minmax(0,1fr) }
-    #gm-vben .vs-settings .gm-clear-title { display: none }
-    #gm-vben #content .vs-settings .gm-clears .gm-paged-rows { overflow: auto; grid-auto-rows: auto }
-    #gm-vben .vs-settings .gm-clear-row:not(.gm-clear-title) {
-        display: grid; grid-template-columns: 22px minmax(0,1fr) auto; gap: 5px;
-        height: auto; padding-block: 10px; border-bottom: 1px solid var(--vb-line);
-    }
-    #gm-vben .vs-settings .gm-clear-row > :nth-child(n+3) { display: block; grid-column: 2/-1 }
-    #gm-vben .vs-settings .gm-clear-row > :nth-child(7) { grid-area: 1/3 }
-    #gm-vben .vs-settings .gm-clear-row > .gm-clear-actions { display: flex; flex-wrap: wrap }
-    #gm-vben .vs-settings #sv-groups { flex-direction: row; overflow-x: auto; max-height: none }
-    #gm-vben .vs-settings #sv-groups button { white-space: nowrap; flex: none }
+    #gm-vben .vs-settings .drop-columns { grid-template-columns: minmax(0,1fr) }
 }
 @container settings (max-width: 660px) {
     #gm-vben #content .vs-settings .gm-drop-browser .gm-paged-rows { height: clamp(180px,28dvh,260px) }
-    #gm-vben #content .vs-settings :is(.ab-table,.pa-table,.ab-table tbody,.pa-table tbody) {
-        display: block; width: 100%; min-width: 0;
-    }
-    #gm-vben #content .vs-settings :is(.ab-table,.pa-table) thead { display: none }
-    #gm-vben #content .vs-settings :is(.ab-table,.pa-table) tr {
-        display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; padding: 12px;
-    }
-    #gm-vben #content .vs-settings :is(.ab-table,.pa-table) tr + tr { border-top: 1px solid var(--vb-line) }
-    #gm-vben #content .vs-settings :is(.ab-table,.pa-table) tr td {
-        display: block; height: auto; min-width: 0; padding: 0; border: 0; white-space: normal;
-    }
-    #gm-vben #content .vs-settings :is(.ab-table,.pa-table) td[data-heading]::before {
-        display: block; content: attr(data-heading); font-size: 12px; color: var(--vb-muted); margin-bottom: 4px;
-    }
-    #gm-vben #content .vs-settings :is(.ab-table,.pa-table) td:is([colspan],.ab-name,.pa-text,.pa-ev-item),
-    #gm-vben #content .vs-settings #ab-items td:last-child { grid-column: 1/-1 }
-    #gm-vben #content .vs-settings .ab-table input[type=number] { width: 100% }
-    #gm-vben #content .vs-settings .ab-name small { display: inline-block; margin-left: 6px }
     #gm-vben #content .vs-settings .pa-table-wrap { max-height: 60dvh }
-    #gm-vben .vs-settings [data-vs=gifts-0], #gm-vben .vs-settings .gm-book-line { grid-template-columns: minmax(0,1fr) }
-    #gm-vben .vs-settings .gm-gift-list { max-height: 200px }
-    #gm-vben .vs-settings .gm-book-head { display: none }
-    #gm-vben .vs-settings .gm-book-line > * { border: 0 }
+    #gm-vben .vs-settings [data-vs=gifts-0] { grid-template-columns: minmax(0,1fr) }
     #gm-vben .vs-settings .gm-shop-power { margin: 0; min-height: 40px }
     #gm-vben .vs-settings .gm-shelf-grid { max-height: 280px }
     #gm-vben .vs-settings .gm-shelf-tile { min-height: 56px }
@@ -259,7 +197,6 @@
         flex: 1 1 42%; max-width: 100%; min-width: 0;
     }
     #gm-vben #content .vs-settings :is(.pa-reward-add,.hot-scope) > label:has(input:is([type=text],[type=search])) { flex-basis: 100% }
-    #gm-vben #content .vs-settings :is(.hot-tabs,.drop-views,#gh-nav) > button { flex: auto; padding-inline: 8px }
     #gm-vben .vs-settings #sv-search { flex-basis: 100% }
     #gm-vben .vs-settings .gm-clears .gm-inline { flex-basis: 100%; justify-content: space-between }
     #gm-vben .vs-settings .gm-clears .gm-inline input { width: 55% }

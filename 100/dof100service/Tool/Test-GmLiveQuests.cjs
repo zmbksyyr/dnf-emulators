@@ -1,4 +1,5 @@
 "use strict";
+const {answerConfirm} = require('./GmConfirm.cjs');
 // 本服任务页：仅加载本地 HTML 和生产脚本，角色、读写及丢包全部模拟。
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -15,7 +16,6 @@ async function run() {
         const errors = [], dialogs = [], requests = [];
         page.setDefaultTimeout(3500);
         page.on("pageerror", error=>errors.push(error.message));
-        page.on("dialog", async dialog=>{dialogs.push(dialog.message());await dialog.accept();});
         const origin = "http://127.0.0.1:5701/";
         await page.route("**/*", route=>{
             const request = route.request();
@@ -60,11 +60,13 @@ async function run() {
             for(let node=document.querySelector('[data-panel="quests"]');node;node=node.parentElement)
                 node.hidden=false;
         });
-        for (const name of ["copy-workspace.js","quests.js"])
+        await page.evaluate(()=>document.documentElement.dataset.gmWidgetsOnly="");
+        await page.addStyleTag({path:path.join(root,"css","vben-admin.css")});
+        for (const name of ["gm-components.js","vben-admin.js","copy-workspace.js","quests.js"])
             await page.addScriptTag({path:path.join(root,"js",name)});
         await page.locator('[data-tab="quests"]').dispatchEvent("click");
         const panel = page.locator('[data-panel="quests"]');
-        const row = id=>panel.locator("#qm-rows tr").filter({hasText:"任务"+id});
+        const row = id=>panel.locator("#qm-rows .vxe-body--row").filter({hasText:"任务"+id});
         const button = (id,name)=>row(id).getByRole("button",{name,exact:true});
         const batch = panel.locator('[data-batch="ready"]');
         const writes = ()=>page.evaluate(()=>window.writes);
@@ -73,7 +75,9 @@ async function run() {
         assert.equal(await panel.getByRole("button",{name:/副本/}).count(),0);
         assert.match(await panel.locator("#qm-hint").innerText(),/离线/);
         await button(101,"接受").click();
+        dialogs.push(await answerConfirm(page));
         await button(101,"标记可交").click();
+        dialogs.push(await answerConfirm(page));
         assert.match(await row(101).innerText(),/已标记可交/);
         assert.match(dialogs[1],/游戏内交任务领奖/);
         await row(104).getByRole("checkbox").click();
@@ -81,6 +85,7 @@ async function run() {
         await panel.locator("#qm-select-page").click();
         await page.evaluate(()=>{window.lostReply=true;});
         await batch.click();
+        dialogs.push(await answerConfirm(page));
         await panel.locator("#qm-retry").click();
         assert.equal(await panel.locator("#qm-message").innerText(),"已重放");
         assert.equal(await panel.locator("#qm-retry").isHidden(),true);
@@ -89,6 +94,7 @@ async function run() {
         assert.match(await row(105).innerText(),/已完成/);
         assert.match(await row(106).innerText(),/未接取/);
         await button(101,"完成（无奖励）").click();
+        dialogs.push(await answerConfirm(page));
         assert.match(dialogs.at(-1),/无奖励完成/);
         assert.match(await row(101).innerText(),/已完成/);
         const posted=await writes();

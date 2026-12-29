@@ -134,7 +134,7 @@ public static partial class LocalGiftBoxRules
             || !definition.RandomUse && definition.Categories.IsDefaultOrEmpty || definition.SelectionCount is <-1 or >255)
             throw new InvalidDataException("Gift box choices are invalid");
         if(attributes.IsDefault)attributes=[];
-        if(attributes.Any(a=>a is null || a.Ability==255) || attributes.Select(a=>a.TemplateId).Distinct().Count()!=attributes.Length)
+        if(attributes.Any(a=>a is null) || attributes.Select(a=>a.TemplateId).Distinct().Count()!=attributes.Length)
             throw new InvalidDataException("Gift box attribute choices are invalid");
         if(openCount!=1)ValidateBatch(source,definition,openCount);
         var usage=PlanUsage(character.Gameplay,definition,now,openCount);
@@ -237,6 +237,7 @@ public static partial class LocalGiftBoxRules
     {
         if(product.Template.Kind!=LocalSpecialItemKind.Avatar)return 0;
         bool Legal(byte id)=>product.Abilities.TryGetValue(id,out ushort jobs)&&(jobs&product.Template.UsableJobs)!=0;
+        if(chosen is {} selected)chosen=LocalGiftSpecialRewards.SelectedAbility(product.Abilities,selected);
         if((chosen??reward.FixedAbility) is {} ability&&Legal(ability))return ability;
         return LocalGiftSpecialRewards.DefaultAbility(product);
     }

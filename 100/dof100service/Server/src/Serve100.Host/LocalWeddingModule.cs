@@ -70,7 +70,7 @@ public static class LocalWeddingModule
         {
             ValueTask Send(byte kind,ushort opcode,byte[] body)=>context.SendAsync(
                 PacketCodec.EncodeGame(PacketDirection.ServerToClient,kind,opcode,packet.Sequence,body),token);
-            ValueTask Tell(string text)=>Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(text));
+            ValueTask Tell(string text)=>Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(text.StartsWith("婚房 · ",StringComparison.Ordinal)?text:"大司祭 · "+text));
             async Task<LocalWeddingOutcome> Submit(LocalWeddingCommand command)
             {
                 var done=(await context.Session.SubmitAsync(command,token)).Outcome as LocalWeddingOutcome??throw new ProtocolException("Wedding owner omitted its result");

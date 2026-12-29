@@ -37,7 +37,7 @@ public static class LocalValleyTowerModule
     private static ValueTask Notice(RouteContext context,ushort sequence,ushort opcode,byte[] body,CancellationToken token)
         =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
     private static ValueTask Say(RouteContext context,ushort sequence,string text,CancellationToken token)
-        =>Notice(context,sequence,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(text),token);
+        =>Notice(context,sequence,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(text),token);
 
     /// <summary>下发次数、名册和贮藏箱，返回选图包要用的悲叹之塔层数。绑定名单会清掉客户端里其他副本的名单，只在打开塔的选图时下发。</summary>
     public static async ValueTask<ushort> ProjectViewAsync(RouteContext context,ushort sequence,CancellationToken token,bool selector=false)
@@ -302,11 +302,11 @@ public static class LocalValleyTowerModule
                     break;
                 case "Score":
                     await Reply(LocalValleyTowerPackets.GraveResult(LocalGraveRunRules.Coin,state.Session!.Rank));
-                    if(state.MailId>0)await Say(context,seq,"冥灵之塔通关奖励已寄往邮箱。",token);
+                    if(state.MailId>0)await Say(context,seq,"冥灵之塔 · 通关奖励已寄至本角色邮箱。",token);
                     break;
                 case "Claimed":
                     await Reply(LocalEntryPackets.Ack());
-                    await Say(context,seq,state.MailId>0?"背包空间不足，眩惑之塔奖励已寄往邮箱。":"眩惑之塔奖励已放入背包。",token);
+                    if(state.MailId>0)await Say(context,seq,"背包空间不足，眩惑之塔奖励已寄往邮箱。",token);
                     await ProjectViewAsync(context,seq,token);
                     break;
             }

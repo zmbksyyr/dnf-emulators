@@ -88,13 +88,20 @@ public sealed class LocalInventoryActionCatalog(PvfResourceProvider provider,Loc
         }
         return cells.ToImmutable();
     }
-    public bool TitleFits(LocalItemTemplate template,int category,ushort cell,LocalCharacter actor,bool depositing)
+    private readonly LocalPvfItemTemplates _titleItems=new(provider);
+    public LocalTitleRule? TitleRule(int category,ushort cell)
+        =>category==4?null:_titleRules.Value.FirstOrDefault(r=>r.Category==category&&r.Slot==cell);
+    public LocalItemTemplate TitleReward(uint item)
+    {
+        _titleItems.Prepare([item]);
+        return _titleItems.Get(item)??throw new InvalidDataException("Missing title equipment template");
+    }
+    public bool TitleFits(LocalItemTemplate template,int category,ushort cell)
     {
         var data=Equipment(template.TemplateId);
         if(!data.Title||template.ResourceHash!=data.Hash)return false;
         if(category==4)return _eventCells.Value.Contains(cell);
-        var rule=_titleRules.Value.FirstOrDefault(r=>r.Category==category&&r.Slot==cell);
-        return rule?.Item==template.TemplateId&&(!depositing||LocalTitleQuestRules.Remaining(actor,rule)!=0);
+        return TitleRule(category,cell)?.Item==template.TemplateId;
     }
     public bool IsPet(LocalSpecialTemplate template)=>template.Kind==LocalSpecialItemKind.Pet
         &&Equipment(template.TemplateId) is {Creature:true} data&&data.Hash==template.ResourceHash;

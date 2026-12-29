@@ -79,7 +79,7 @@ internal static partial class GmNativeCharacter
         new(27,"达人之契约特惠",1,17,47,null,new(){["[over skill]"]=[5]}),
         new(29,"拍卖行优惠券",1,3,137,null,new(){}),
         new(33,"遗忘之契约特惠",1,14,197,null,new(){}),
-        new(56,null,1,0,null,null,new(){["[fatigue]"]=[21],["[exp]"]=[5]}),
+        new(56,null,1,0,null,null,new(){["[fatigue]"]=[LocalPremiumRules.DiamondFatigueBonus],["[exp]"]=[5]}),
         new(80,"加百利的契约特惠",1,6,2660357,null,new(){}),
         new(84,"成长之契约特惠",1,12,2660408,null,new(){["[bonus exp]"]=[20],["[quest item drop rate]"]=[20],["[independent drop rate]"]=[20,23,27,30]}),
         new(88,"表情A礼包",1,2,2660544,null,new(){}),

@@ -20,10 +20,17 @@
 .gm-item-icon[class*="rarity-"]:focus-visible {
     outline-offset: 1px;
 }
+/* 浅色背景使用同色系的深色文字，图框和模拟格仍用客户端原色。 */
+:root[data-theme=light] .rarity-0 { --item-ink: #262f40; }
+:root[data-theme=light] .rarity-1 { --item-ink: #067086; }
+:root[data-theme=light] .rarity-2 { --item-ink: #7041bc; }
+:root[data-theme=light] .rarity-3 { --item-ink: #aa238a; }
+:root[data-theme=light] .rarity-4 { --item-ink: #94600a; }
+:root[data-theme=light] .rarity-5 { --item-ink: #c03948; }
+:root[data-theme=light] .rarity-6 { --item-ink: #b84c10; }
+:root[data-theme=light] .rarity-7 { --item-ink: #906200; }
 :root[data-theme=light] :is(.rarity-0,.rarity-1,.rarity-2,.rarity-3,.rarity-4,.rarity-5,.rarity-6,.rarity-7):not(.gm-item-icon,img) {
-    background-color: #181c22;
-    border-radius: 2px;
-    box-shadow: 0 0 0 2px #181c22;
+    color:var(--item-ink) !important;
 }
 .item-query .iq-summary { align-items: center; background: var(--surface); color: var(--text); }
 .item-query .iq-match { gap: 5px; }
@@ -40,3 +47,51 @@
     border: 1px solid var(--item-color);
     pointer-events: none;
 }
+
+/* 100 版 ui/tooltipequipment/tooltipequipment.xui 提供了图标、标题位置和分隔线。
+   客户端使用 system font，网页沿用仿背包的本机字体栈，独立于工作台亮暗主题。 */
+#gm-item-tooltip {
+    --tip-base:#bd9b51;
+    --tip-text:#e1c585;
+    --tip-note:#a9a8a5;
+    --tip-line:#3b3a37;
+    inset:auto; margin:0; padding:0; box-sizing:border-box;
+    width:210px; max-width:calc(100vw - 24px); max-height:calc(100dvh - 24px);
+    overflow:auto; overscroll-behavior:contain; overflow-wrap:anywhere;
+    scrollbar-color:#71644b #12110f; scrollbar-width:thin;
+    border:1px solid #66645f; border-radius:3px;
+    background:rgb(3 3 4 / 98%); color:var(--tip-text);
+    box-shadow:inset 0 0 0 1px #151410,0 3px 10px #0007;
+    font:400 12px/14px SimSun,"宋体",NSimSun,"新宋体",serif;
+    font-synthesis:none; letter-spacing:0; text-align:left; text-shadow:1px 1px #000;
+}
+#gm-item-tooltip:popover-open { animation:none }
+#gm-item-tooltip :is(div,span,strong,b,h4,p,.hint) {
+    font:inherit; letter-spacing:inherit;
+}
+#gm-item-tooltip .tooltip-section {
+    padding:6px 2px; margin:0 4px; border:0; border-top:1px solid var(--tip-line);
+}
+#gm-item-tooltip .tooltip-heading {
+    position:sticky; z-index:1; top:0; display:flex; align-items:flex-start;
+    gap:5px; margin:0; padding:6px 6px 4px; background:#040405; border:0;
+}
+#gm-item-tooltip .tooltip-heading img {
+    flex:none; width:28px; height:28px; object-fit:contain; border-radius:0; image-rendering:pixelated;
+}
+#gm-item-tooltip .tooltip-heading strong { display:block; color:white }
+#gm-item-tooltip :is(.tooltip-heading,.tooltip-profile) [class*="rarity-"] { color:var(--item-color) !important }
+#gm-item-tooltip .tooltip-meta { display:block; color:var(--tip-note) }
+#gm-item-tooltip .tooltip-row { display:flex; justify-content:space-between; align-items:baseline; gap:5px }
+#gm-item-tooltip .tooltip-row > span { min-width:0; color:inherit; flex-shrink:1 }
+#gm-item-tooltip .tooltip-row > :last-child { min-width:0; text-align:right; max-width:76% }
+#gm-item-tooltip .tooltip-row > span:first-child:empty { display:none }
+#gm-item-tooltip .tooltip-row > :first-child:empty + span { max-width:100%; margin-left:auto }
+#gm-item-tooltip :is(.tooltip-base,.tooltip-flavor,.tooltip-profile) { color:var(--tip-base) }
+#gm-item-tooltip .tooltip-profile .tooltip-type, #gm-item-tooltip h4 { color:#ebc64b }
+#gm-item-tooltip h4 { margin:0 0 4px }
+#gm-item-tooltip .tooltip-profile .tooltip-trade, #gm-item-tooltip .hint,
+#gm-item-tooltip .tooltip-extra .tooltip-row > span { color:var(--tip-note) }
+#gm-item-tooltip p { white-space:pre-wrap; margin:0; border:0; padding:0; color:inherit; line-break:strict }
+#gm-item-tooltip p + p { margin-top:14px }
+#gm-item-tooltip .tip-text-up { color:#83e66d }

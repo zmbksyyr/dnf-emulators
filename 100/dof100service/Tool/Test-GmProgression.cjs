@@ -63,8 +63,7 @@ async function test(page) {
     await identity.getByText('UID ' + uid + ' · CID ' + cid, {exact: true}).waitFor();
     await identity.getByText('Town', {exact: true}).waitFor();
     await page.keyboard.press('Alt+k');
-    await page.locator('#gm-target-pin').click();
-    const search = page.locator('#search');
+    const search = page.locator('#workspace #search');
     const names = page.locator('#characters .account-characters .gm-target-role');
     await search.fill('UID:' + uid);
     assert.equal(await names.count(), 2);

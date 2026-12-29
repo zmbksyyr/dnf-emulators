@@ -44,7 +44,8 @@ public static class LocalFestivalModule
             return new NativeEventListTemplate.CalendarEdit(id,LocalFestivalCalendar.Enabled(setting,now),
                 setting.ShowInCalendar,setting.CustomTitle,GmNativeGlobal.ActivityName(id),
                 scheduled?(uint)Math.Min(int.MaxValue,setting.StartUnix!.Value):null,
-                scheduled?(uint)Math.Min(int.MaxValue,setting.EndUnix!.Value):null);
+                scheduled?(uint)Math.Min(int.MaxValue,setting.EndUnix!.Value):null,
+                id==143?$"{LocalFissureWatcherRules.MinimumLevel}级角色可领取奖励":null);
         });
         var updated=NativeEventListTemplate.UpdateCalendar(original,native,now);
         return NativeEventListTemplate.WithActivities(updated,LocalFestivalCalendar.Visible().Select(Row).ToArray());

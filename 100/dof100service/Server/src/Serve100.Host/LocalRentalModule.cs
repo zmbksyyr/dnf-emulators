@@ -28,12 +28,13 @@ public static class LocalRentalModule
             if(done.Assets is not {} assets)
             {
                 await Send(1,485,LocalEntryPackets.Failure(1));
-                await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(LocalUseItemRules.Notice(done.Reason)));
+                await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine("网吧武器 · "+LocalUseItemRules.Notice(done.Reason)));
                 return new("LocalRentalRejected",done.Reason);
             }
             await Send(0,13,LocalAssetsModule.BagPacket(assets));
             await Send(1,485,[1,0]);
-            await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("租赁武器已放入装备栏，早上 6 点到期。"));
+            await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine("网吧武器已放入装备栏，下次早 6 点回收。换租将收回原租赁武器。"));
+            LocalItemGainNoticeModule.Settle(context.Session);
             return new("LocalRentalSaved");
         }
     }

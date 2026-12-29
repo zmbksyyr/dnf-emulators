@@ -127,7 +127,7 @@ public static class LocalSkillsModule
             var snapshot=context.Session.Snapshot;
             if(result.Outcome!="LocalPing"||snapshot.Get<LocalAccountSnapshot>() is not
                 {Phase:LocalEntryPhase.TownReady,Selected:{Gameplay.Initialized:true} actor} owner
-                ||!LocalGameplayInitialization.DayDue(actor.Gameplay,clock?.Invoke()??DateTimeOffset.UtcNow))return result;
+                ||!LocalGameplayInitialization.DayDue(actor.Gameplay,clock?.Invoke()??DateTimeOffset.UtcNow,owner.Premium))return result;
             long selection=snapshot.Get<LocalChannelState>()?.SelectionGeneration??0;
             var effect=await context.Session.SubmitAsync(new LocalGameplayDayCommand(owner.Epoch,actor.Id,selection),token);
             if(effect.Outcome is not LocalGameplayOutcome outcome||outcome.Result==LocalGameplayStatus.LeaseLost)
@@ -173,13 +173,21 @@ public static class LocalSkillsModule
             // Otherwise the native wearer can evaluate a skill requirement
             // before N19. Do not suppress C19 or relax weapon eligibility.
             bool projected=false;
+            var channel=context.Session.Snapshot.Get<LocalChannelState>();
+            bool nativeDuel=Serve100.Protocol.Native.NativeGameCodec.Enabled&&LocalSkillBuilds.IsDuel(channel);
             var route=Serve100.Protocol.Native.NativeGameCodec.Enabled
                 &&before is {Phase:LocalEntryPhase.Selected,Selected:{} selected}
                 &&(selected.Weapon is not null||selected.Worn.Any(r=>r.Slot is 12 or LocalOffhandWeaponRules.Slot))
-                &&!LocalSkillBuilds.IsDuel(context.Session.Snapshot.Get<LocalChannelState>())
+                &&!nativeDuel
                 ?context with {SendAsync=BindWeapon}:context;
             var result=await entry.HandleAsync(packet,route,token);
-            if(!projected&&result.Outcome is ("LocalEntryTownLoading" or "LocalEntryDuelLoading" or "LocalEntryOculusLoading")
+            if(nativeDuel&&result.Outcome=="LocalEntryDuelReady"&&channel is {DuelActorBound:false}
+                &&context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {} duelActor)
+            {
+                await Locks(duelActor,token);
+                return result;
+            }
+            if(!nativeDuel&&!projected&&result.Outcome is ("LocalEntryTownLoading" or "LocalEntryDuelLoading" or "LocalEntryOculusLoading")
                 &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:{} character})
             {
                 await Locks(character,token);

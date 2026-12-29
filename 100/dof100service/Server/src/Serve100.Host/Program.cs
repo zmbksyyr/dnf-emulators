@@ -170,6 +170,11 @@ public static class Program
             if(gameplay.LocalAccountEnabled)
             {
                 builder.Services.AddSingleton(new LocalGmPolicy(gameplay.GmAccounts));
+                builder.Services.AddSingleton(sp=>
+                {
+                    var logger=sp.GetRequiredService<ILogger<GameplayEventLogs>>();
+                    return new GameplayEventLogs(database,(kind,error)=>logger.LogWarning(error,"Gameplay log write failed {Kind}",kind));
+                });
                 // 自循环商店单独一个库文件，跟玩家存档放在同一目录，但互不掺杂。
                 builder.Services.AddSingleton(new SelfLoopStore(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(database))!,"self-loop.db"),database));
                 builder.Services.AddSingleton(sp=>new LocalGmOperatorService(root,sp.GetRequiredService<LocalGmPolicy>(),
@@ -375,7 +380,8 @@ public static class Program
                     ? GameplayRoutes(sp,gameplay.ClientDelegatedCombatEnabled)
                     : CounterModule.Routes(testModules.CounterEnabled).Concat(AdjustmentModule.Routes(testModules.SharedBoundaryEnabled)),preserveEntryEvidence:!gameplay.LocalAccountEnabled),
                 sp.GetRequiredService<IDiagnosticSink>(),sp.GetRequiredService<ILogger<TcpServer>>(),gameplay.LocalAccountEnabled
-                    ? ()=>sp.GetRequiredService<LocalGmOperatorService>().Register(new GameSession(options.SessionQueueCapacity,GameplayExecutor(sp,gameplay.ClientDelegatedCombatEnabled)))
+                    ? ()=>sp.GetRequiredService<LocalGmOperatorService>().Register(new GameSession(options.SessionQueueCapacity,GameplayExecutor(sp,gameplay.ClientDelegatedCombatEnabled))
+                        {RecordEvent=sp.GetRequiredService<GameplayEventLogs>().Record})
                     : testModules.CounterEnabled
                     ? ()=>new GameSession(options.SessionQueueCapacity,testModules.SharedBoundaryEnabled
                         ? new AdjustmentExecutor(sp.GetRequiredService<ICounterStore>(),sp.GetRequiredService<IAdjustmentStore>())
@@ -428,7 +434,8 @@ public static class Program
                  wisdomEquipment:gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<LocalWisdomEquipmentCatalog>():null,
                  tutorials:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalTutorialCatalog>():null,
                  vending:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalVendingCatalog>():null,
-                 scrollGuilds:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalGuildService>():null));
+                 scrollGuilds:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalGuildService>():null,
+                 titleBook:sp.GetService<LocalTitleBookCatalog>()));
             if(gameplay.LocalAccountEnabled)builder.Services.AddSingleton<IHostedService>(sp=>sp.GetRequiredService<LocalGmOperatorService>());
             if(gameplay.LocalAccountEnabled)
                 builder.Services.AddSingleton<IHostedService>(sp=>
@@ -436,7 +443,7 @@ public static class Program
                     var operators=sp.GetRequiredService<LocalGmOperatorService>();var equipment=sp.GetRequiredService<LocalEquipmentCraftCatalog>();
                     return new LocalShortcutService(()=>operators.Sessions,session=>sp.GetRequiredService<TcpServer>().GameRoute(session),
                         opcode=>sp.GetRequiredService<TcpServer>().GameHandler(opcode),sp.GetRequiredService<ILocalCommerceCatalog>(),
-                        template=>equipment.FindEquipment(template)?.Rarity,sp.GetRequiredService<ILogger<LocalShortcutService>>(),
+                        template=>equipment.FindEquipment(template)?.Rarity??sp.GetRequiredService<LocalCommerceCatalog>().Rarity(template),sp.GetRequiredService<ILogger<LocalShortcutService>>(),
                         ()=>operators.Operations?.AssistEnabled()??true,quests:sp.GetRequiredService<ILocalQuestCatalog>());
                 });
             if(gmWeb && gameplay.LocalAccountEnabled)
@@ -573,7 +580,7 @@ public static class Program
         var questModule=new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync,services.GetRequiredService<ILocalTownRoutes>(),
             services.GetRequiredService<LocalPvfItemTemplates>().GmItemName);
         IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes=LocalSkillsModule.Routes(questModule
-            .Routes(LocalSpecialAssetsModule.Routes(LocalAssetsModule.Routes(services.GetRequiredService<LocalEntryModule>().Routes(),services.GetRequiredService<LocalInventorySortCatalog>().Prepare),services.GetRequiredService<LocalAvatarCloneCatalog>().Prepare)),quests)
+            .Routes(LocalSpecialAssetsModule.Routes(LocalAssetsModule.Routes(services.GetRequiredService<LocalEntryModule>().Routes(),services.GetRequiredService<LocalInventorySortCatalog>().Prepare,services.GetService<LocalPartyWorld>()),services.GetRequiredService<LocalAvatarCloneCatalog>().Prepare)),quests)
             .Concat(LocalCommerceModule.Routes(services.GetRequiredService<LocalGmOperatorService>()))
             .Concat(LocalLotteryModule.Routes(services.GetRequiredService<LocalGmOperatorService>()))
             .Concat(LocalEquipmentCraftModule.Routes(services.GetRequiredService<LocalGmOperatorService>(),services.GetService<LocalPartyWorld>()))
@@ -664,7 +671,7 @@ public static class Program
         routes=routes.Concat(LocalSelfLoopModule.Routes(()=>services.GetRequiredService<LocalGmOperatorService>().Operations?.AssistEnabled()??true,
             services.GetService<SelfLoopStore>(),gmItems.PrepareItem,
             services.GetRequiredService<LocalGmPolicy>(),services.GetRequiredService<LocalPvfItemTemplates>().GmItemName,
-            template=>services.GetRequiredService<LocalEquipmentCraftCatalog>().FindEquipment(template)?.Rarity));
+            template=>services.GetRequiredService<LocalEquipmentCraftCatalog>().FindEquipment(template)?.Rarity,quests));
         routes=LocalAncientHeroLuckyBoxModule.Routes(routes,services.GetRequiredService<LocalGmOperatorService>());
         routes=LocalFissureWatcherModule.Routes(routes);
         routes=routes.Concat(LocalAdventureModule.Routes(services.GetRequiredService<AdventureResources>().Rules,services.GetService<LocalPartyWorld>()));
@@ -711,7 +718,7 @@ public static class Program
         routes=LocalWeeklyMissionModule.Routes(routes);
         var titleBook=services.GetRequiredService<LocalTitleBookCatalog>();
         if(delegatedCombat)routes=questModule.SoloRoutes(routes,services.GetRequiredService<LocalEntryModule>(),()=>titleBook.Rules);
-        var titles=new LocalTitleQuestModule(()=>titleBook.Rules);
+        var titles=new LocalTitleQuestModule(()=>titleBook.Rules,world:services.GetService<LocalPartyWorld>());
         routes=routes.Concat(LocalMenuModule.Routes(services.GetRequiredService<SqliteStateStore>(),services.GetService<LocalPartyWorld>()));
         routes=routes.Concat(LocalInquiryModule.Routes(services.GetService<LocalPartyWorld>(),(session,character,category)=>titles.Project(session,character,category)));
         routes=LocalInventoryActionModule.Routes(routes,quests,titles,services.GetRequiredService<SqliteStateStore>(),
@@ -722,7 +729,7 @@ public static class Program
         routes=services.GetRequiredService<LocalGuildService>().ScrollRoutes(routes);
         routes=LocalFavorModule.Routes(routes);
         routes=LocalWeeklyPanelModule.Routes(routes);
-        routes=LocalMoodModule.Routes(routes,services.GetService<LocalPartyWorld>());
+        routes=LocalMoodModule.Routes(routes,services.GetService<LocalPartyWorld>(),titles);
         LocalMileageLedger.Store=services.GetService<SqliteStateStore>();
         routes=LocalNativeGapModule.Routes(LocalPartyDungeonModule.Routes(NativeFinishedModule.Routes(LocalTutorialModule.Routes(LocalInventoryAcquisitionModule.Routes(LocalPetCareModule.Routes(LocalCommerceModule.WithCatalog(LocalFateBoxModule.Routes(LocalFateModule.Routes(routes,services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule,mining:true),
             services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<ILocalFateRewardBoxCatalog>()),services.GetRequiredService<ILocalCommerceCatalog>()),services.GetRequiredService<LocalCommerceCatalog>().PetCare))),
@@ -735,6 +742,7 @@ public static class Program
         routes=LocalGoldenDustModule.Routes(routes);
         routes=LocalJoustModule.Routes(routes);
         routes=LocalFestivalModule.Routes(routes);
+        routes=LocalSideEventsModule.AfterHandshake(routes);
         routes=LocalMockBattleModule.Routes(routes);
         routes=LocalMockBattleDungeonModule.Routes(routes,services.GetRequiredService<PvfResourceProvider>(),services.GetService<LocalPartyWorld>());
         var itemNames=new System.Collections.Concurrent.ConcurrentDictionary<uint,string?>();
@@ -909,7 +917,7 @@ public static class Program
         executor=new LocalLevelTicketExecutor(assets,services.GetRequiredService<LocalPvfItemTemplates>(),(ILocalQuestTicketCatalog)quests,
             progression,services.GetRequiredService<ILocalSkillCatalog>(),services.GetRequiredService<ILocalTownRoutes>(),executor);
         executor=new LocalPlayerMailExecutor(services.GetRequiredService<ILocalPlayerMailStore>(),services.GetRequiredService<ILocalPlayerMailPolicy>(),executor);
-        executor=new LocalTradeExecutor(executor);
+        executor=new LocalTradeExecutor(assets,executor);
         executor=new LocalAuctionExecutor(services.GetRequiredService<SqliteStateStore>(),executor);
         executor=new LocalRevivalExecutor(assets,executor);
         executor=new LocalWiseDnfLifeExecutor(services.GetRequiredService<SqliteStateStore>(),assets,
@@ -1003,7 +1011,8 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
     LocalPvfRandomBoxCatalog? randomBoxes=null,LocalPvfAncientHeroLuckyBoxCatalog? ancientHeroLuckyBoxes=null,
     LocalAltarPrizeCatalog? altarPrizes=null,LocalDisguiseCatalog? disguises=null,LocalPvfCharacterRenameCatalog? characterRenames=null,
     LocalPvfCargoStageGiftCatalog? cargoStageGifts=null,
-    LocalWisdomEquipmentCatalog? wisdomEquipment=null,LocalTutorialCatalog? tutorials=null,LocalVendingCatalog? vending=null,LocalGuildService? scrollGuilds=null) : IHostedService
+    LocalWisdomEquipmentCatalog? wisdomEquipment=null,LocalTutorialCatalog? tutorials=null,LocalVendingCatalog? vending=null,LocalGuildService? scrollGuilds=null,
+    LocalTitleBookCatalog? titleBook=null) : IHostedService
 {
     private readonly CancellationTokenSource _watchStop=new();
     private Task _watch=Task.CompletedTask;
@@ -1139,6 +1148,24 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 return (dungeonCount,fateLayouts,fateExchangeCount,fateRewardBoxCount);
             }
             var worldTask=Task.Run(PrepareWorld,cancellationToken);
+            // First C4 restores mood from the title book. First C120 projects quests.
+            // Use only shared PVF data here. No player, session, store or wire access.
+            var entryTask=Task.Run(()=>
+            {
+                var timer=System.Diagnostics.Stopwatch.StartNew();
+                int titles=titleBook?.Rules.Length??0;
+                log.LogInformation("StartupTask Phase=EntryTitleBook Milliseconds={Milliseconds} Titles={Titles}",
+                    Math.Round(timer.Elapsed.TotalMilliseconds,2),titles);
+                timer.Restart();
+                if(templates!.Get(0) is {} template)
+                {
+                    var preview=new LocalCharacter(1,0,"Warm",0,100,1,1,template.Stats,38,1,200,240,5,0,template.SourceHash)
+                        {Gameplay=template.Gameplay with {Initialized=true}};
+                    _=LocalQuestsModule.ProjectionPackets(preview,new LocalAssetsSnapshot(Guid.Empty,1,preview.Id,1,[]),quests!);
+                }
+                log.LogInformation("StartupTask Phase=EntryQuestProjection Milliseconds={Milliseconds}",
+                    Math.Round(timer.Elapsed.TotalMilliseconds,2));
+            },cancellationToken);
             var commerceTask=Task.Run(()=>
             {
                 var timer=System.Diagnostics.Stopwatch.StartNew();
@@ -1164,7 +1191,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                     "SpecialItemsAndCashAvatars",Math.Round(timer.Elapsed.TotalMilliseconds,2));
                 return prepared;
             },cancellationToken);
-            await Task.WhenAll(worldTask,commerceTask,characterResourcesTask,fateTask);
+            await Task.WhenAll(worldTask,commerceTask,characterResourcesTask,fateTask,entryTask);
             var (dungeonCount,fateLayouts,fateExchangeCount,fateRewardBoxCount)=worldTask.Result;
             int commerceCount=commerceTask.Result;
             Phase("WorldAndCommerceJoin");

@@ -142,9 +142,13 @@ internal static class MiningTests
                 Check.True(sent.Select(p=>(p.Class,p.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,681),(0,1981)}));
                 Check.Bytes(LocalFatePackets.Event4170Success(0),sent[0].Body);
                 VerifyMine(sent[1]);
-                sent.Clear();
-                await route.HandleAsync(open,context with {ChannelId=LocalChannelCatalog.FreeDuelId},default);
-                Check.Bytes(LocalFatePackets.Event4170Reply(0),sent.Single().Body);
+                foreach(var channel in new[]{LocalChannelCatalog.FreeDuelId,LocalChannelCatalog.RankedDuelId})
+                {
+                    sent.Clear();
+                    var result=await route.HandleAsync(open,context with {ChannelId=channel},default);
+                    Check.Equal("LocalEvent4170Acknowledged",result.Outcome);
+                    Check.Bytes(LocalFatePackets.Event4170Success(0),sent.Single().Body);
+                }
             }
             var today=await store.ReadMiningAsync(currentOwner,default);
             Check.Equal(version,today.Version);

@@ -62,7 +62,17 @@ public static class LocalTradePackets
     }
     /// <summary>0/17（处理器 0x34336E0）：U16 角色, U8 状态。</summary>
     public static byte[] State(ushort actor,byte state)=>new PacketWriter(3).U16(actor).U8(state).Bytes();
-    /// <summary>0/16 取消 / 0/18 成交：U16 行数 0（客户端关窗；背包随后用 0/13 整体刷新）。</summary>
+    /// <summary>
+    /// 0/18 成交：U16 行数，每行 U16 交易格、U16 背包格。客户端按行把对方交易栏的物品放进背包并列进自带的收到物品窗口。
+    /// 交易格必须是已用 0/15 放入且未清空的格子，空格会让客户端读空指针。
+    /// </summary>
+    public static byte[] Finished(IReadOnlyCollection<(ushort TradeSlot,ushort BagSlot)> rows)
+    {
+        var body=new PacketWriter(2+rows.Count*4).U16(checked((ushort)rows.Count));
+        foreach(var (trade,bag) in rows)body.U16(trade).U16(bag);
+        return body.Bytes();
+    }
+    /// <summary>0/16 取消：U16 行数 0（客户端关窗；背包随后用 0/13 整体刷新）。</summary>
     public static byte[] Closed()=>[0,0];
     public static byte[] StateAccepted()=>[1];
     public static byte[] StateRejected(ushort error)=>new PacketWriter(3).U8(0).U16(error).Bytes();

@@ -9,10 +9,10 @@ namespace Serve100.Tests;
 // 活动用例共用：玩家库、可拨动的时钟，以及只认活动命令的会话。
 internal sealed class ActivityFixture:IAsyncDisposable
 {
-    private sealed record Seed(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets):SessionCommand,IModuleOutcome
+    private sealed record Seed(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets,LocalChannelKind Channel=LocalChannelKind.Town):SessionCommand,IModuleOutcome
     {
         public string Status=>"Seed";
-        public ImmutableArray<IModuleState> StateChanges=>[Account,Assets,new LocalChannelState(LocalChannelKind.Town)];
+        public ImmutableArray<IModuleState> StateChanges=>[Account,Assets,new LocalChannelState(Channel)];
     }
     private sealed class Bootstrap(ICommandExecutor executor):ICommandExecutor
     {
@@ -42,13 +42,14 @@ internal sealed class ActivityFixture:IAsyncDisposable
     internal LocalAccountSnapshot Account=>Session.Snapshot.Get<LocalAccountSnapshot>()!;
     internal LocalAssetsSnapshot Assets=>Session.Snapshot.Get<LocalAssetsSnapshot>()!;
 
-    internal static async Task<ActivityFixture> New(string name,Func<SqliteStateStore,ICommandExecutor,Clock,ICommandExecutor> executor)
+    internal static async Task<ActivityFixture> New(string name,Func<SqliteStateStore,ICommandExecutor,Clock,ICommandExecutor> executor,
+        bool reuseConnections=false)
     {
         var source=await LocalGmGameTests.New(name);
         string path=System.IO.Path.Combine(Program.Work,name+"-"+Guid.NewGuid().ToString("N"),"players.sqlite3");
         await SqliteStateStore.CreatePlayersAsync(path,source.Path,null,default);
         var clock=new Clock();
-        var store=SqliteStateStore.OpenPlayers(path,System.IO.Path.GetDirectoryName(path)!,clock:clock);
+        var store=SqliteStateStore.OpenPlayers(path,System.IO.Path.GetDirectoryName(path)!,clock:clock,reuseConnections:reuseConnections);
         await store.InitializeLocalEntryAsync(default);
         var session=new GameSession(8,new Bootstrap(executor(store,new FoundationExecutor(),clock)));
         var fixture=new ActivityFixture{Path=path,Store=store,Time=clock,Session=session};
@@ -60,7 +61,7 @@ internal sealed class ActivityFixture:IAsyncDisposable
         return fixture;
     }
     internal async Task Reseed(LocalAccountSnapshot account)=>await Session.SubmitAsync(new Seed(account,await Store.ReadAssetsAsync(account,default)));
-    internal async Task Seat(LocalAccountSnapshot account)=>await Session.SubmitAsync(new Seed(account,Assets));
+    internal async Task Seat(LocalAccountSnapshot account,LocalChannelKind channel=LocalChannelKind.Town)=>await Session.SubmitAsync(new Seed(account,Assets,channel));
     internal string? Document(string domain)
     {
         using var db=new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path};Pooling=False");db.Open();

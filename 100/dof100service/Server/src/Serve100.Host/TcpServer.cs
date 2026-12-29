@@ -328,6 +328,7 @@ public sealed class TcpServer : IAsyncDisposable
         // Only awaited work originating in this request may inherit its causal identity.
         private readonly AsyncLocal<Correlation?> _requestCorrelation=new();
         private int _dispatchQueuedPackets;
+        private int _queuedTownBootstraps;
         public bool IsClosing=>Volatile.Read(ref _canceled)!=0 || _closed.IsCancellationRequested;
         public string Id { get; }=Guid.NewGuid().ToString("N");
         public Task Task { get; set; }=System.Threading.Tasks.Task.CompletedTask;
@@ -564,9 +565,12 @@ public sealed class TcpServer : IAsyncDisposable
         private RouteContext Context(Func<string,string?,ValueTask> trace)=>new(_session,QueueSendAsync,trace)
         {
             ChannelId=_channelId,RemoteEndPoint=_remoteEndPoint,NativePartyNotices=_server.NativePartyNotices,
+            // C143 often arrives while C120 is constructing the town. Observe it at send time.
+            TownBootstrapQueued=_dispatchCorrelation?.RequestOpcode==120?HasQueuedTownBootstrap:null,
             NativeChannelInformation=_server.NativeChannelInformation,PetNames=_server.PetNames,NativeTownProfile140=_server.NativeTownProfile140,
             Proficiency=_server.Proficiency,Skills=_server.Skills,Guilds=_server.Guilds
         };
+        private bool HasQueuedTownBootstrap()=>Volatile.Read(ref _queuedTownBootstraps)>0;
         private async Task OpenAndDispatchAsync()
         {
             if (_server._lifecycle != null)
@@ -586,6 +590,8 @@ public sealed class TcpServer : IAsyncDisposable
                     foreach(var frame in batch) await Trace(frame.Raw,"Received",correlation:frame.Correlation);
                     for(int i=0;i<batch.Length;i++)
                     {
+                        if(batch[i].Correlation is {RequestClass:1,RequestOpcode:143})
+                            Interlocked.Increment(ref _queuedTownBootstraps);
                         try { await _received.Writer.WriteAsync(batch[i],_closed.Token); }
                         catch(OperationCanceledException)
                         { for(int j=i;j<batch.Length;j++)await Trace(batch[j].Raw,"CanceledBeforeEnqueue",correlation:batch[j].Correlation);throw; }
@@ -613,6 +619,8 @@ public sealed class TcpServer : IAsyncDisposable
             {
                 await foreach(var frame in _received.Reader.ReadAllAsync(_closed.Token))
                 {
+                    if(frame.Correlation is {RequestClass:1,RequestOpcode:143})
+                        Interlocked.Decrement(ref _queuedTownBootstraps);
                     byte[] raw=frame.Raw;
                     FramePayload? payload=null;
                     SessionSnapshot? untouched=null;

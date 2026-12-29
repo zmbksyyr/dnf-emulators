@@ -9,11 +9,9 @@
     const sideTitle=()=>souls?"灵魂仓库":"晶块仓库";
     const materialKeys=()=>Array.from({length:6},(_,n)=>"0:"+(363+n+(souls?6:0)));
     function control(label,css,action){
-        const b=inventoryNode("button",undefined,css);
-        b.type="button";
+        const b=window.GmUI.button("",action,css);
         b.title=label;
         b.setAttribute("aria-label",label);
-        b.onclick=action;
         return b;
     }
     function showContract(host){
@@ -85,8 +83,8 @@
                 stage.append(gem);
             }
             for(const label of ["合成勋章","合成守护珠"]){
-                const b=inventoryNode("button",label,"medal-craft");
-                b.type="button";b.disabled=true;b.title="合成请在游戏内进行";
+                const b=window.GmUI.button(label,null,"medal-craft");
+                b.disabled=true;b.title="合成请在游戏内进行";
                 stage.append(b);
             }
         }

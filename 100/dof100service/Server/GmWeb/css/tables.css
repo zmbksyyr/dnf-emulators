@@ -17,7 +17,7 @@
     font-variant-numeric:tabular-nums;
 }
 .arad-app table { border-collapse:collapse; border-spacing:0; }
-.arad-app :is(#content,dialog) table :is(th,td) {
+.arad-app :is(#content,section:where([data-gm-modal])) table :is(th,td) {
     border:0;
     border-bottom:1px solid var(--border);
     padding:7px 8px;
@@ -25,7 +25,7 @@
     font-size:13px;
     background:transparent;
 }
-.arad-app :is(#content,dialog) table thead th, #gm-targets #characters .gm-target-head {
+.arad-app :is(#content,section:where([data-gm-modal])) table thead th, #gm-targets #characters .gm-target-head {
     color:var(--text-muted);
     background:var(--surface-raised);
     font-size:12px;
@@ -33,15 +33,15 @@
     text-align:left;
     border-bottom:1px solid var(--border);
 }
-.arad-app :is(#content,dialog) table tbody:last-child tr:last-child > * { border-bottom:0; }
-.arad-app :is(#content,dialog) table tbody tr:is(:hover,:focus-within),
+.arad-app :is(#content,section:where([data-gm-modal])) table tbody:last-child tr:last-child > * { border-bottom:0; }
+.arad-app :is(#content,section:where([data-gm-modal])) table tbody tr:is(:hover,:focus-within),
 #gm-targets #characters ul button:enabled:hover, .arad-app .gm-paged-rows > :not(.gm-paged-empty):hover,
 #gm-log-rows li:hover { background:var(--surface-hover); }
-.arad-app :is(#content,dialog) table tbody tr:is(.is-selected,.gm-row-active,.mail-row-selected,[aria-selected=true]),
+.arad-app :is(#content,section:where([data-gm-modal])) table tbody tr:is(.is-selected,.gm-row-active,.mail-row-selected,[aria-selected=true]),
 #gm-targets #characters ul li button.active, .arad-app .gm-column .gm-row.active {
     background:var(--table-selected);
 }
-.arad-app :is(#content,dialog) table :is(td,th) button:not(.gm-item-star,.gm-add-item) {
+.arad-app :is(#content,section:where([data-gm-modal])) table :is(td,th) button:not(.gm-item-star,.gm-add-item) {
     font-size:12px;
     padding:3px 9px;
     min-height:32px;

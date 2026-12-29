@@ -12,7 +12,37 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     LocalPartyWorld? world=null,ServerOptions? serverOptions=null,LocalPartyOptions? partyOptions=null,
     LocalDuelLobby? duelLobby=null,LocalGuildService? guilds=null,ILocalQuestCatalog? questCatalog=null,LocalChannelSettings? channelSettings=null) : IConnectionLifecycle, IDisposable
 {
-    private readonly SemaphoreSlim _admission=new(1,1);
+    // 登录、顶号、旧连接清理只串行化同一账号。字典锁仅用于取得和归还引用，
+    // 等待旧会话落盘、数据库或网络时，其他账号可独立准入。
+    private sealed class Admission
+    {
+        public readonly SemaphoreSlim Gate=new(1,1);
+        public GameSession? Owner;
+        public int Users;
+    }
+    private readonly Dictionary<string,Admission> _admissions=new(StringComparer.Ordinal);
+    private async ValueTask<Admission> EnterAdmissionAsync(string account,CancellationToken token)
+    {
+        Admission entry;
+        lock(_admissions)
+        {
+            if(!_admissions.TryGetValue(account,out entry!))_admissions.Add(account,entry=new());
+            entry.Users++;
+        }
+        try {await entry.Gate.WaitAsync(token);return entry;}
+        catch {ReturnAdmission(account,entry,acquired:false);throw;}
+    }
+    private void ReturnAdmission(string account,Admission entry,bool acquired=true)
+    {
+        if(acquired)entry.Gate.Release();
+        lock(_admissions)
+        {
+            // 等待中的连接也持有引用，避免同一账号被拆到两把锁上。
+            if(--entry.Users!=0||entry.Owner!=null)return;
+            _admissions.Remove(account);
+            entry.Gate.Dispose();
+        }
+    }
     private readonly LocalGuildService? _guilds=guilds;
     private readonly ILocalQuestCatalog? _questCatalog=questCatalog;
     internal LocalGuildService? Guilds=>_guilds;
@@ -27,8 +57,6 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
         =>channelType==22&&character is {Town:38,Area:1}
             ?LocalEntryPackets.SeriaSign(character.RoomReturnPoint?.Town??38):null;
     private readonly Func<int,int> _channelPort=channelPort ?? (id=>id==19?gamePort():throw new InvalidOperationException("Channel endpoint is unavailable"));
-    // 每个账号同时只允许一个在线会话；单机只有 local 一个键。
-    private readonly Dictionary<string,GameSession> _active=new(StringComparer.Ordinal);
     // 外网多账号：连接时还不知道账号，等 1/1 带上登录令牌再准入。
     private readonly RemoteAccounts? _remoteAccounts=remoteAccounts;
     private readonly LocalPartyWorld? _world=world;
@@ -37,7 +65,17 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     private readonly LocalPartyOptions? _partyOptions=partyOptions;
     private readonly Dictionary<GameSession,uint> _routingKeys=new();
     private readonly Dictionary<GameSession,(LocalChannelKind Kind,byte Type)> _pendingAdmission=new();
-    public void Dispose()=>_admission.Dispose();
+    private sealed record JobEffectRestore(long Started);
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<GameSession,JobEffectRestore> _jobEffects=new();
+    internal TimeProvider OptionClock {get;init;}=TimeProvider.System;
+    public void Dispose()
+    {
+        lock(_admissions)
+        {
+            foreach(var entry in _admissions.Values)entry.Gate.Dispose();
+            _admissions.Clear();
+        }
+    }
     public IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {
         foreach(ushort op in new ushort[]{8,679,692,5,6,4,120,143,63,1715,35,7,3,13,LocalEntryPackets.QuestAcceptOpcode,
@@ -61,7 +99,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     // SERVE100_NATIVE_CODEC_PROBE=1：原生 codec 探针开关，默认关闭，原有行为不变。
     private static readonly bool NativeCodecProbe=Environment.GetEnvironmentVariable("SERVE100_NATIVE_CODEC_PROBE")=="1";
     // 组队副本只支持普通副本；带专属准入/资产事务的特殊副本仍需单人进入。
-    private static bool PartyUnsupported(uint dungeon)=>dungeon is LocalWisdomRules.Dungeon or LocalWisdomRules.Watcher or 100000005||LocalRubyCurse.Supported(dungeon)
+    private static bool PartyUnsupported(uint dungeon)=>LocalWisdomRules.Supported(dungeon)||dungeon==100000005||LocalRubyCurse.Supported(dungeon)
         ||LocalDarkDimension.Supported(dungeon)||LocalEmpireArenaRules.Supported(dungeon)
         ||LocalSirocoChallenge.Supported(dungeon)
         ||LocalStormLaneRules.Supported(dungeon)||LocalAbaddonRules.Supported(dungeon)||LocalGriefRules.Supported(dungeon)
@@ -163,18 +201,18 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     private async ValueTask AdmitAsync(RouteContext context,LocalChannelKind kind,byte type,bool sendChannelInformation,CancellationToken token)
     {
         string accountKey=context.Session.Account;
-        await _admission.WaitAsync(token);
+        var admission=await EnterAdmissionAsync(accountKey,token);
         try
         {
             // Join the old owner, never the old socket cleanup (which also uses this gate).
-            _active.TryGetValue(accountKey,out var old);
+            var old=admission.Owner;
             if(old!=null && old!=context.Session)
             {
                 old.Cancel();await old.Completion.WaitAsync(token);
                 await LeaveRaidAsync(old,true);
                 if(_world!=null)await _world.DisconnectAsync(old,token);
             }
-            _active[accountKey]=context.Session;
+            admission.Owner=context.Session;
             var result=await context.Session.SubmitAsync(new LocalLoginCommand(kind),token);
             var outcome=(LocalEntryOutcome)result.Outcome!;
             await context.RecordResultAsync("LocalAccount"+outcome.Status,$"session={context.Session.Id}; account={outcome.State.Account}; epoch={outcome.State.Epoch}");
@@ -201,7 +239,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 await SendOrDefer(context,PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalHotkeyPackets.NotificationOpcode,0,
                     LocalHotkeyPackets.Restore(outcome.State.Hotkeys.AsSpan())),token);
         }
-        finally {_admission.Release();}
+        finally {ReturnAdmission(accountKey,admission);}
     }
     public async ValueTask ClosedAsync(TransportKind transport,GameSession session)
     {
@@ -224,22 +262,22 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
         finally
         {
             TakeDeferred(session);
-            await _admission.WaitAsync();
-            try {if(_active.TryGetValue(session.Account,out var current)&&current==session)_active.Remove(session.Account);}
-            finally {_admission.Release();}
+            var admission=await EnterAdmissionAsync(session.Account,CancellationToken.None);
+            try {if(admission.Owner==session)admission.Owner=null;}
+            finally {ReturnAdmission(session.Account,admission);}
         }
     }
     private async ValueTask<bool> HasActiveLocalGameAsync(CancellationToken token)
     {
-        await _admission.WaitAsync(token);
+        var admission=await EnterAdmissionAsync(LocalAccountSnapshot.LocalAccount,token);
         try
         {
-            if(!_active.TryGetValue(LocalAccountSnapshot.LocalAccount,out var game))return false;
+            if(admission.Owner is not {} game)return false;
             var state=game.Snapshot;
             return state.Active&&state.Get<LocalAccountSnapshot>() is {} account
                 &&LocalEntryRules.Owns(account,game.Id,LocalAccountSnapshot.LocalAccount);
         }
-        finally{_admission.Release();}
+        finally{ReturnAdmission(LocalAccountSnapshot.LocalAccount,admission);}
     }
 
     public static byte[] ReadChannelScript(string path)
@@ -380,7 +418,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 var target=actor==viewer.Id?context.Session:module._world is null?null:await module._world.ViewableAsync(context.Session,actor,token);
                 if(target?.Snapshot.Get<LocalAccountSnapshot>()?.Selected is not {} shown||shown.Id!=actor)
                 {
-                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("对方已离开当前频道，无法查看信息。"));
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine("对方已离开当前频道，无法查看信息。"));
                     return new("CharacterInformationUnavailable",$"actor={actor}");
                 }
                 await Notice(2,LocalActorProjection.Mode3(context with {Session=target},View(shown)));
@@ -422,7 +460,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                         LocalDungeonPackets.OperationHopeSelectOpcode=>LocalDungeonPackets.OperationHopeSelection(false),
                         _=>LocalDungeonPackets.EntryRejected()
                     });
-                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(refusal));
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(refusal));
                     await context.RecordResultAsync("LocalPartyDungeonGuard",$"role={role}");
                     return new("LocalPartyDungeonGuard",$"role={role}");
                 }
@@ -518,6 +556,21 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 default:throw new ProtocolException("Unregistered local entry opcode");
             }
             var before=context.Session.Snapshot.Get<LocalAccountSnapshot>();
+            bool duelActorBound=context.Session.Snapshot.Get<LocalChannelState>()?.DuelActorBound==true;
+            // 实抓重选后建城完成约 0.49 秒，客户端自动上传只有第 1 个配置字归零的 C197。
+            // 仅识别这次初始化的首包，超过一秒或有其他设置变化时照常保存，包括主动关闭。
+            if(command is LocalSaveGameOptionsCommand save&&module._jobEffects.TryGetValue(context.Session,out var restore))
+            {
+                module._jobEffects.Remove(context.Session);
+                if(before is {Phase:LocalEntryPhase.TownReady,Selected:{} actor}
+                    &&module.OptionClock.GetElapsedTime(restore.Started)<TimeSpan.FromSeconds(1)
+                    &&LocalGameOptionPackets.IsJobEffectReset(before.GameOptions.AsSpan(),save.Options.AsSpan()))
+                {
+                    await Notice(LocalGameOptionPackets.DisplayOpcode,LocalGameOptionPackets.Display(actor.Id,
+                        LocalGameOptionPackets.DisplayFlags(before.GameOptions.AsSpan())));
+                    return new("LocalEntryJobEffectRestored");
+                }
+            }
             var result=await context.Session.SubmitAsync(command,token);
             if(result.Outcome is LocalPartyLeaveOutcome leave)
             {
@@ -526,7 +579,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 if(!leave.Accepted)
                 {
                     await Reply(13,LocalPartyPackets.LeaveReply(false));
-                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(
                         "当前无法退出队伍，请先结束挑战、返回城镇并等待加载完成。"));
                     await context.RecordResultAsync("LocalPartyLeave"+leave.Status,leave.Reason);
                     return new("LocalPartyLeave"+leave.Status,leave.Reason);
@@ -702,6 +755,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 case LocalEntryStatus.DeleteRejected:
                     await Reply(6,LocalEntryPackets.Failure(20));await Roster();break;
                 case LocalEntryStatus.Selected:
+                    module._jobEffects.Remove(context.Session);
                     var selected=View(state.Selected!);
                     var selectedAt=DateTimeOffset.UtcNow;
                     // C4 早于 C120/143 的玩法初始化，先按相同日界和账号黑钻期限投影疲劳。
@@ -729,14 +783,14 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                         wulingChannel:context.ChannelId==LocalChannelCatalog.WulingId,
                         blackDiamondRemaining:initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.BlackDiamond,selectedAt),
                         growthRemaining:initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.Growth,selectedAt)));
-                    foreach(var titles in LocalTitleBookPackets.Build(state.Selected!.Id))await Notice(LocalTitleBookPackets.NotificationOpcode,titles);
                     // 首登模式选角后不发 0/1378；再登模式发 0/1378=等级U32。
                     if(!Serve100.Protocol.Native.NativeGameCodec.Enabled||!NativeFinishedModule.FirstLoginMode)await Notice(1378,LocalEntryPackets.Level(selected));
                     await ClearWorld();break;
                 case LocalEntryStatus.DuelLoading:
                     await Sync();await LocalAdventureModule.PrepareLevelAsync(context.Session,token);var duel=DuelView();
                     await Notice(LocalEntryPackets.SceneIndexInitializeOp,LocalEntryPackets.SceneIndexInitialize());
-                    await Notice(2,LocalActorProjection.Mode0(context,duel));await Notice(2,LocalActorProjection.Mode1(context,duel));
+                    await Notice(2,LocalActorProjection.Mode0(context,duel));
+                    await Notice(2,LocalActorProjection.Mode1(context,duel,duelLoading:Serve100.Protocol.Native.NativeGameCodec.Enabled));
                     await Notice(LocalEntryPackets.SceneCompleteOpcode,LocalDuelEntryPackets.SceneComplete());
                     await Notice(LocalEntryPackets.ActorDisplayOpcode,LocalActorProjection.ActorDisplayRemove(context,duel,context.NativePartyNotices));
                     await Notice(22,LocalEntryPackets.Position(duel));await Notice(23,LocalEntryPackets.Area(duel));
@@ -747,7 +801,13 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 // Native actor mode3 is an inspect response and opens personal info.
                 // Use the ordinary full actor update for ready-time synchronization.
                 case LocalEntryStatus.DuelReady:
-                    await Sync();await Notice(2,LocalActorProjection.Mode1(context,DuelView(),full:true));
+                    await Sync();
+                    if(Serve100.Protocol.Native.NativeGameCodec.Enabled)
+                    {
+                        if(duelActorBound)break;
+                        await LocalSkillsModule.ProjectAsync(context,packet.Sequence,state.Selected!,token,rebuild:true);
+                    }
+                    await Notice(2,LocalActorProjection.Mode1(context,DuelView(),full:true));
                     if(module._duelLobby!=null)await module._duelLobby.RefreshAsync(context,packet.Sequence,token);
                     break;
                 case LocalEntryStatus.OculusLoading:
@@ -802,6 +862,13 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     else if(module._world!=null)
                         await module._world.ConfirmPresenceAsync(context.Session,token);
                     await module.EnterRaidAsync(context);
+                    if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&LocalGameOptionPackets.JobEffectEnabled(state.GameOptions.AsSpan()))
+                    {
+                        // 场景重建后只恢复外观，避免重发 N173 干扰界面设置。
+                        await Notice(LocalGameOptionPackets.DisplayOpcode,LocalGameOptionPackets.Display(state.Selected!.Id,
+                            LocalGameOptionPackets.DisplayFlags(state.GameOptions.AsSpan())));
+                        module._jobEffects.AddOrUpdate(context.Session,new(module.OptionClock.GetTimestamp()));
+                    }
                     await context.RecordResultAsync("TownSynchronizationConfirmed","Native visual loading barrier PENDING; UI=NOT_OBSERVED");break;
                 case LocalEntryStatus.AlreadyTownReady:
                     await Sync();

@@ -82,7 +82,8 @@ internal static class BattlePassSocialTests
             var result=await handler.HandleAsync(Packet(Body(mode,aux)),context,default);
             Check.Equal("LocalBattlePassSocialRejected",result.Outcome);Check.Equal(3,frames.Count);
             State(frames[0]);Ack(frames[1],false);Check.Equal((ushort)488,frames[2].Opcode);
-            Check.Bytes(LocalServerNoticePackets.Announcement(mode==0?"当前没有可助力的冒险团好友":"收到的助力次数不足"),frames[2].Body);
+            Check.Bytes(LocalServerNoticePackets.SystemLine(mode==0?"探险记 · 当前没有可助力的冒险团好友。"
+                :$"探险记 · 今日助力 0/{new[]{5,10,20}[aux]}，还需通关 {new[]{5,10,20}[aux]} 次推荐地下城，单人也能完成。"),frames[2].Body);
             frames.Clear();
         }
         int reads=bootstrap.SocialReads;

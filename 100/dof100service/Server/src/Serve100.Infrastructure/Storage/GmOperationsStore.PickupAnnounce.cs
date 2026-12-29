@@ -62,10 +62,35 @@ public sealed partial class GmOperationsStore
 
     private const int MaximumPickupEvents = 50000;
     private int pickupEventWrites;
+    private readonly object pickupGate = new();
+    private bool pickupsPrepared;
+    internal static string PickupPath(string players) => SqliteWindowsLoader.DatabasePath(Path.GetFullPath(players) + ".pickups.db");
+
+    // 高频流水和主库的写锁、初始化锁独立。这里不连接玩家库，也不写奖励或播报配置。
+    private SqliteConnection OpenPickups()
+    {
+        SqliteWindowsLoader.Register();
+        var db = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = PickupPath(database), Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false, DefaultTimeout = 5
+        }.ToString());
+        try
+        {
+            db.Open();
+            lock (pickupGate)
+            {
+                if (pickupsPrepared) return db;
+                Execute(db, "PRAGMA journal_mode=WAL;" + PickupSchema);
+                pickupsPrepared = true;
+            }
+            return db;
+        }
+        catch { db.Dispose(); throw; }
+    }
 
     public void AddPickupEvent(GmPickupEventRecord value)
     {
-        using var db = Open();
+        using var db = OpenPickups();
         Execute(db, """
             INSERT INTO s9a1_pickup_events(at,account,character_id,character_name,dungeon,dungeon_name,difficulty,item,item_name,rarity,
               is_equipment,broadcast,linked,text) VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8,@p9,@p10,@p11,@p12,@p13)
@@ -84,7 +109,7 @@ public sealed partial class GmOperationsStore
             value.Broadcast ? 1 : 0,
             value.Linked ? 1 : 0,
             value.Text);
-        if (++pickupEventWrites % 256 == 0) PrunePickupEvents(db);
+        if (Interlocked.Increment(ref pickupEventWrites) % 256 == 0) PrunePickupEvents(db);
     }
 
     private void PrunePickupEvents(SqliteConnection db)
@@ -96,6 +121,7 @@ public sealed partial class GmOperationsStore
 
     public (int Total, GmEventRecord[] Items) EventRecords(GmEventQuery query)
     {
+        // 两个文件各自分配自增编号。旧记录保留正号，新记录用负号区分，同毫秒先列新写入的记录。
         const string source = """
             SELECT 'clear' AS kind,id,cleared AS at,account,character_id,name AS character_name,dungeon,dungeon_name,difficulty,
                    0 AS item,'' AS item_name,0 AS rarity,elapsed_ms AS duration_ms,broadcast,abandoned,0 AS linked
@@ -103,7 +129,11 @@ public sealed partial class GmOperationsStore
             UNION ALL
             SELECT 'pickup',id,at,account,character_id,character_name,dungeon,dungeon_name,difficulty,
                    item,item_name,rarity,0,broadcast,0,linked
-              FROM s9a1_pickup_events
+              FROM main.s9a1_pickup_events
+            UNION ALL
+            SELECT 'pickup',-id,at,account,character_id,character_name,dungeon,dungeon_name,difficulty,
+                   item,item_name,rarity,0,broadcast,0,linked
+              FROM pickup_log.s9a1_pickup_events
             """;
         var parts = new List<string>();
         var values = new List<object?>();
@@ -127,16 +157,22 @@ public sealed partial class GmOperationsStore
         if (query.BroadcastOnly) parts.Add("broadcast=1");
         string where = parts.Count == 0 ? "" : " WHERE " + string.Join(" AND ", parts);
         using var db = Open();
+        using var hot = OpenPickups();
+        Execute(db, "ATTACH DATABASE @p0 AS pickup_log", PickupPath(database));
+        PruneLegacyPickupEvents(db);
+        using var snapshot = db.BeginTransaction(deferred: true);
         using (var count = Command(db, "SELECT count(*) FROM (" + source + ")" + where, values.ToArray()))
         {
+            count.Transaction = snapshot;
             int total = Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture);
             int at = values.Count;
             string sql = "SELECT kind,id,at,account,character_id,character_name,dungeon,dungeon_name,difficulty,item,item_name,rarity,"
                 + "duration_ms,broadcast,abandoned,linked FROM (" + source + ")" + where
-                + " ORDER BY at DESC, kind, id DESC LIMIT @p" + at + " OFFSET @p" + (at + 1);
+                + " ORDER BY at DESC, kind, (id<0) DESC, abs(id) DESC LIMIT @p" + at + " OFFSET @p" + (at + 1);
             values.Add(query.Limit);
             values.Add(query.Offset);
             using var command = Command(db, sql, values.ToArray());
+            command.Transaction = snapshot;
             using var reader = command.ExecuteReader();
             var rows = new List<GmEventRecord>();
             while (reader.Read())
@@ -161,5 +197,25 @@ public sealed partial class GmOperationsStore
             }
             return (total, rows.ToArray());
         }
+    }
+
+    // 旧流水只在 GM 查历史时清理，绝不让第 256 次拾取重新排队等玩家库。
+    // 新流水先占用保留额度，旧流水继续按旧版的 90 天、共 5 万条上限清理。
+    private static void PruneLegacyPickupEvents(SqliteConnection db)
+    {
+        using var exists = Command(db, "SELECT 1 FROM main.s9a1_pickup_events LIMIT 1");
+        if (exists.ExecuteScalar() is null) return;
+        // 初次升级后仅查看历史不能触发清理，等新库达到原来的 256 次追加周期。
+        using var cycle = Command(db, "SELECT 1 FROM pickup_log.sqlite_sequence WHERE name='s9a1_pickup_events' AND seq>=256");
+        if (cycle.ExecuteScalar() is null) return;
+        using var size = Command(db, "SELECT count(*) FROM pickup_log.s9a1_pickup_events");
+        long remaining = Math.Max(0, MaximumPickupEvents - (long)size.ExecuteScalar()!);
+        long cutoff = DateTimeOffset.UtcNow.AddDays(-90).ToUnixTimeMilliseconds();
+        const string expired = """
+            FROM main.s9a1_pickup_events WHERE at < @p0 OR id IN
+              (SELECT id FROM main.s9a1_pickup_events WHERE at >= @p0 ORDER BY id DESC LIMIT -1 OFFSET @p1)
+            """;
+        using var check = Command(db, "SELECT 1 " + expired + " LIMIT 1", cutoff, remaining);
+        if (check.ExecuteScalar() is not null) Execute(db, "DELETE " + expired, cutoff, remaining);
     }
 }

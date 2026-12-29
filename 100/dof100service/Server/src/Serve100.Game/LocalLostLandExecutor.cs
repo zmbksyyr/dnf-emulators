@@ -187,7 +187,7 @@ public sealed class LocalLostLandExecutor(ILocalAssetsStore store,ILocalQuestCat
                         if(LocalLostLandEffects.Experience(use.TemplateId))
                         {
                             var debit=LocalAssetMutations.Consume(a,before,new LocalAssetDebit(row.InstanceId,1,row));
-                            return await Save(new("Joann",a){Effects=effects,Notice="乔安药剂已生效：对应等级地下城的通关经验翻倍，共 5 次。"},c,debit);
+                            return await Save(new("Joann",a){Effects=effects,Notice="乔安药剂 · 对应等级地下城通关经验翻倍，共 5 次。"},c,debit);
                         }
                         var plan=LocalLostLandAdmission.PlanTicket(a,before,Guid.NewGuid(),now,use.Slot,row.InstanceId);
                         return await Save(new("Ticket",a){Effects=effects},c,plan);

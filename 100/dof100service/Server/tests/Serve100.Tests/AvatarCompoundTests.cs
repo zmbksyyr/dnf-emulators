@@ -316,7 +316,7 @@ internal static partial class AvatarCompoundTests
             var bad=request.ToArray();bad[18]=3;
             await LocalEntryTests.Send(socket,99,bad,98);
             Check.Bytes([0,17,0],(await LocalEntryTests.ReadExpected(socket,1,99,98)).Body);
-            Check.Bytes(LocalServerNoticePackets.SystemLine("装扮合成未扣材料。所选属性不适用于该职业或款式。"),
+            Check.Bytes(LocalServerNoticePackets.SystemLine("装扮合成未消耗。该款式不能选择这个属性。"),
                 (await LocalEntryTests.ReadExpected(socket,0,488,98)).Body);
             request[18]=request[19]=255;
         }

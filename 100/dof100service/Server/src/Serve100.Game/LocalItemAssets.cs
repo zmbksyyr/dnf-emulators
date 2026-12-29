@@ -23,7 +23,7 @@ public sealed record LocalItemTemplate(uint TemplateId,LocalItemKind Kind,ushort
     public bool CashPackageReward { get; init; }
     // Explicit plain PVF gift/consumable acquisition; use effects have their own commands.
     public bool PvfGiftItem { get; init; }
-    // Matched PVF [trade limit] 1 [account]. Only fresh, never-traded creation is supported.
+    // PVF [trade limit] 1 [account]. The instance records whether that trade occurred.
     public bool AccountAfterFirstTrade { get; init; }
     // PVF monster-card stackables use the ordinary material-expert-job bag
     // core, but their acquisition is driven by independent-drop-card.etc.
@@ -65,6 +65,9 @@ public sealed record LocalItemAttributes(uint QualitySeed,ushort Durability,byte
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public byte Reinforce12 {get;init;}
     public byte EnchantUpgradeCount {get;init;}
+    // 原生交易次数位于 Core120，超出 Raw119。按实例持久化，与封装标志 Core13 分开。
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AccountBoundByTrade {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool EpicExchangeInstance {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
@@ -215,10 +218,13 @@ public static class LocalItemRules
     public static bool Same(LocalItemAsset a,LocalItemAsset b)=>a.InstanceId==b.InstanceId && a.Template==b.Template
         && a.Count==b.Count && a.Location==b.Location && a.Slot==b.Slot && a.Attributes==b.Attributes
         && Bytes(a.Raw119,b.Raw119) && Bytes(a.Detail,b.Detail);
-    public static bool Stack(LocalItemAsset a,LocalItemAsset b)=>a.Template.Kind==LocalItemKind.Stackable && a.Attributes==b.Attributes
+    // A position pin stays on the receiving instance. It is not a property of the stack contents.
+    internal static bool StackAttributes(LocalItemAttributes a,LocalItemAttributes b)
+        =>(a.NativeSortLocked==b.NativeSortLocked?a:a with {NativeSortLocked=b.NativeSortLocked})==b;
+    public static bool Stack(LocalItemAsset a,LocalItemAsset b)=>a.Template.Kind==LocalItemKind.Stackable
         && a.Attributes.EnchantUpgradeCount==0
         && (LocalSharedMaterialRules.TrySlot(a.Template.TemplateId,out _)?LocalSharedMaterialRules.Stack(a,b)
-            :a.Template==b.Template && a.Raw119.Length==119 && b.Raw119.Length==119
+            :a.Template==b.Template && StackAttributes(a.Attributes,b.Attributes) && a.Raw119.Length==119 && b.Raw119.Length==119
                 && a.Raw119.AsSpan()[10..].SequenceEqual(b.Raw119.AsSpan()[10..]) && Bytes(a.Detail,b.Detail));
     public static bool Bytes(ImmutableArray<byte> a,ImmutableArray<byte> b)=>(a.IsDefault?[]:a).AsSpan().SequenceEqual((b.IsDefault?[]:b).AsSpan());
     public static void Validate(LocalItemAsset item,LocalAssetsSnapshot assets,bool pending=false)
@@ -472,7 +478,8 @@ public static class LocalAssetMutations
         if(shared&&!LocalSharedMaterialRules.Plain(source))throw new InvalidDataException("Shared mail material requires a plain frozen instance");
         var targets=ImmutableArray.CreateBuilder<LocalMailTransferTarget>();uint left=source.Count;
         if(source.Template.Kind==LocalItemKind.Stackable)
-            foreach(var row in rows.Where(a=>a.Location==destination && (shared?LocalSharedMaterialRules.IsShared(a):a.Slot<=LocalItemRules.GrantLastSlot(source.Template,before)) && LocalItemRules.Stack(a,source) && a.Count<capacity).OrderBy(a=>a.Slot).ToArray())
+            foreach(var row in rows.Where(a=>a.Location==destination && (shared?LocalSharedMaterialRules.IsShared(a):a.Slot<=LocalItemRules.GrantLastSlot(source.Template,before)) && LocalItemRules.Stack(a,source) && a.Count<capacity)
+                .OrderByDescending(a=>a.Attributes.NativeSortLocked).ThenBy(a=>a.Slot).ToArray())
             {
                 uint take=Math.Min(left,capacity-row.Count);
                 rows[rows.IndexOf(row)]=row with {Count=checked(row.Count+take)};
@@ -570,7 +577,7 @@ public static class LocalAssetMutations
                 &&!grant.Template.AccountCommonInventory&&!shared&&LocalItemQuickSlots.Eligible(grant.Template))
             {
                 // Only bag-only grants relocate a quick stack. C43 merges in place.
-                var quick=items.Where(x=>x.Location==destination&&LocalItemQuickSlots.Slot(x.Slot)
+                var quick=items.Where(x=>x.Location==destination&&LocalItemQuickSlots.Slot(x.Slot)&&!x.Attributes.NativeSortLocked
                     &&LocalItemRules.Stack(x,sample)).OrderBy(x=>x.Slot).FirstOrDefault();
                 if(quick is not null)
                 {
@@ -589,7 +596,8 @@ public static class LocalAssetMutations
                 foreach(var row in items.Where(x=>x.Location==destination
                     && (grant.Template.AccountCommonInventory ? x.Slot<LocalItemRules.CommonInventorySlotCount
                         : shared ? LocalSharedMaterialRules.IsShared(x) : x.Slot<=LocalItemRules.BagLastSlot(x,before))
-                    && LocalItemRules.Stack(x,sample) && x.Count<capacity).OrderBy(x=>x.Slot).ToArray())
+                    && LocalItemRules.Stack(x,sample) && x.Count<capacity)
+                    .OrderByDescending(x=>x.Attributes.NativeSortLocked).ThenBy(x=>x.Slot).ToArray())
                 {uint take=Math.Min(left,capacity-row.Count);items[items.IndexOf(row)]=row with {Count=checked(row.Count+take)};left-=take;if(left==0)break;}
             while(left>0)
             {

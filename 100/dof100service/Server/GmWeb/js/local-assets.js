@@ -251,7 +251,7 @@
             }catch(e){note(e.message);}
             finally{selecting=false;reindex.disabled=$("choose").disabled=$("off").disabled=false;}
         };
-        button.onclick=()=>{dialog.showModal();stats().catch(e=>note(e.message));};
+        button.onclick=()=>{GmUI.openModal(dialog);stats().catch(e=>note(e.message));};
         $("choose").onclick=()=>choose(false);
         $("resume").onclick=()=>choose(true);
         $("off").onclick=async()=>{

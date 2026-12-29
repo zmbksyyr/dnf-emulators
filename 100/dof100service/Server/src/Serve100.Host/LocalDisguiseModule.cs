@@ -47,7 +47,7 @@ public static class LocalDisguiseModule
                 if(outcome.Result is LocalDisguiseStatus.Used or LocalDisguiseStatus.Replay&&outcome.Assets is {} assets)
                     await Send(0,13,LocalAssetsModule.BagPacket(assets));
                 if(outcome.Result==LocalDisguiseStatus.Rejected&&LocalDisguiseRules.Expedition(use.TemplateId))
-                    await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(LocalUseItemRules.Notice(outcome.Reason)));
+                    await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(LocalUseItemRules.Notice(outcome.Reason)));
             }
             else if(outcome.Result is LocalDisguiseStatus.Applied or LocalDisguiseStatus.Cancelled or LocalDisguiseStatus.Replay)
             {

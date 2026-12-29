@@ -172,7 +172,7 @@ public static class LocalWiseDnfLifeRules
     {
         foreach(var fact in facts)
         {
-            if(fact.Type==LocalActivityFacts.ExplorationBuffUsed&&fact.Amount is >0 and <=Buffs&&state.BuffCounts[fact.Amount]>0)
+            if(fact.Type==LocalActivityFacts.ExplorationBuffUsed&&fact.Amount is >=LocalWisdomBuff.Armor and <=LocalWisdomBuff.EpicSet&&state.BuffCounts[fact.Amount]>0)
             {
                 byte left=(byte)(state.BuffCounts[fact.Amount]-1);
                 state=state with {BuffCounts=state.BuffCounts.SetItem(fact.Amount,left),

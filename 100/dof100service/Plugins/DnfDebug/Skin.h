@@ -9,7 +9,6 @@
 
 namespace skin {
 struct Sprite { int w = 0, h = 0; std::vector<uint32_t> bits; Gdiplus::Bitmap* image = nullptr; };
-enum { MACHINE = 1000 }; // 分解机贴图编号从这里起，其余是通用窗口图编号
 static std::vector<std::pair<int, Sprite>> sprites;
 
 // 标准 zlib 解压，输出长度必须与预期一致。
@@ -115,13 +114,12 @@ static bool load(const std::wstring& client) {
         std::vector<uint8_t> t((size_t)n * 264);
         if (n && read_at(h, 20, t.data(), n * 264)) for (uint32_t i = 0; i < n; ++i) {
             char name[257] = {}; for (int k = 0; k < 256; ++k) name[k] = (char)(t[i * 264 + 8 + k] ^ key[k]);
-            if (!strcmp(name, "sprite/interface/windowcommon.img")) found += load_img(h, u32(t, i * 264), u32(t, i * 264 + 4), 0, { 12, 13, 14, 29, 30, 31, 42, 43, 46, 47, 191, 192, 358, 359, 360, 374, 375, 451 });
-            else if (!strcmp(name, "sprite/interface/disjointshopwindow.img")) found += load_img(h, u32(t, i * 264), u32(t, i * 264 + 4), MACHINE, { 1, 2, 3, 5 });
+            if (!strcmp(name, "sprite/interface/windowcommon.img")) found += load_img(h, u32(t, i * 264), u32(t, i * 264 + 4), 0, { 12, 13, 14, 29, 30, 31, 42, 43, 46, 47, 191, 192, 358, 359, 360, 374, 375, 483 });
         }
     }
     CloseHandle(h);
     for (auto& s : sprites) s.second.image = new Gdiplus::Bitmap(s.second.w, s.second.h, s.second.w * 4, PixelFormat32bppARGB, (BYTE*)s.second.bits.data());
-    return found == 2;
+    return found == 1;
 }
 struct Cut { int l, t, r, b; };
 // 每种图按用到的尺寸只缩放一次，之后直接贴图，重画才不会卡。只有界面线程使用。

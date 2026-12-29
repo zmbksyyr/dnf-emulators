@@ -91,7 +91,8 @@ public static class LocalSkillBuilds
         if(profile.DuelSkills is {SpBudget:DuelSpBudget})return profile;
         var clean=profile with {Skills=catalog.Initial(job),DuelSkills=null,SkillStyles=null,ComboChains=null,
             Progression=profile.Progression with {Sp=DuelSpBudget,Tp=(ushort)Math.Clamp(level-49,0,51)}};
-        if((clean.Progression.GrowType&15)!=0)clean=LocalSkillsRules.Advance(job,level,clean,clean.Progression.GrowType,catalog);
+        // 外传职业分支为 0，觉醒后只有高四位非零。
+        if(clean.Progression.GrowType!=0)clean=LocalSkillsRules.Advance(job,level,clean,clean.Progression.GrowType,catalog);
         var locks=profile.DuelSkills is {} old?old.CommandLocks:profile.CommandLocks;
         return profile with {DuelSkills=Capture(clean) with {CommandLocks=locks,SpBudget=DuelSpBudget}};
     }

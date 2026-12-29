@@ -141,7 +141,7 @@ public static class LocalAvatarPresetModule
             if(c is not null&&result.Account.Phase==LocalEntryPhase.TownReady&&(!ok||command.Action==LocalAvatarPresetAction.Apply))
                 await Notice(1585,List(c.Gameplay,now));
             if(!ok&&result.Reason is {} reason&&reason.Any(ch=>ch is >='\u4e00' and <='\u9fff'))
-                await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(reason));
+                await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(reason));
             await context.RecordResultAsync("LocalAvatarPreset"+result.Result,$"Action={command.Action} Page={command.Page} Slot={command.Slot}");
             return new("LocalAvatarPreset"+result.Result,result.Reason);
         }

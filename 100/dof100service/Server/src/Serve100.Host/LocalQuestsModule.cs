@@ -244,14 +244,17 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
+            var channel=context.Session.Snapshot.Get<LocalChannelState>();
             var result=await entry.HandleAsync(packet,context,token);
+            bool duelBinding=result.Outcome=="LocalEntryDuelReady"&&Serve100.Protocol.Native.NativeGameCodec.Enabled
+                &&channel is {DuelActorBound:false};
             // Each supported channel rebuilds the native task book. Publish the
             // existing completed flags so client-side entry checks see the same facts.
-            if(result.Outcome is "LocalEntryTownLoading" or "LocalEntryDuelLoading" or "LocalEntryOculusLoading" && context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:{} character}
+            if((duelBinding||result.Outcome is "LocalEntryTownLoading" or "LocalEntryDuelLoading" or "LocalEntryOculusLoading") && context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:{} character}
                 &&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} assets)
             {
                 await module.ProjectAsync(context,packet.Sequence,character,assets,token);
-                if(character.Level>=55&&LocalEpicProduction.Read(character,assets,DateTimeOffset.UtcNow) is {} machine)
+                if(!duelBinding&&character.Level>=55&&LocalEpicProduction.Read(character,assets,DateTimeOffset.UtcNow) is {} machine)
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1346,packet.Sequence,
                         ProductionInfo(character.Id,machine)),token);
             }
@@ -318,15 +321,16 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,body),token);
             if(packet.Opcode==31&&outcome.Result==LocalGameplayStatus.Accepted
                 &&module._quests.Get(outcome.QuestId)?.Grade=="wedding")
-                await SendTrialHint(context,packet.Sequence,TrialHint(outcome.QuestId),token);
+                await SendTrialHint(context,packet.Sequence,"大司祭 · "+TrialHint(outcome.QuestId),token);
             if(packet.Opcode==34&&outcome.Result==LocalGameplayStatus.Rejected&&outcome.Assets is {} bag
                 &&outcome.Account.Selected is {} owner&&owner.Gameplay.Quests.Active.ContainsKey(outcome.QuestId)
                 &&module._quests.Get(outcome.QuestId) is {} daily)
             {
-                foreach(var (id,missing,locked) in LocalQuestsRules.DailyShortages(bag,daily))
+                var shortages=LocalQuestsRules.DailyShortages(bag,daily).Select(row=>
+                    $"{module._itemName?.Invoke(row.Template)??$"物品 {row.Template}"} ×{row.Missing}"+(row.Locked>0?$"（背包中有 {row.Locked} 个已锁定）":"")).ToArray();
+                if(shortages.Length!=0)
                 {
-                    var name=module._itemName?.Invoke(id)??$"物品 {id}";
-                    string hint=$"日常任务还缺{name} ×{missing}。"+(locked>0?$"背包中有 {locked} 个已锁定。":"");
+                    string hint="日常交付 · 还需未锁定的"+string.Join("、",shortages)+"。";
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
                         packet.Sequence,LocalServerNoticePackets.SystemLine(hint)),token);
                 }
@@ -416,6 +420,11 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
     public static byte[] NativeCleared(LocalCharacter character,LocalChannelState? channel=null,ILocalQuestCatalog? quests=null)
     {
         var flags=LocalQuestDuelTraining.LobbyFlags(character,channel,LocalRaid.EntryFlags(character,forQuestBook:true));
+        // GM 升降觉醒保留真实任务进度。只在 N342 按当前阶段投影下篇终点，
+        // 不改上篇 6413（它还决定 SP 折扣）或已完成任务的原始计数。
+        const ushort thirdAwakening=6423;
+        if(character.Gameplay.Progression.GrowType>>4!=3)flags=flags.Remove(thirdAwakening);
+        else if(!flags.ContainsKey(thirdAwakening))flags=flags.Add(thirdAwakening,1);
         // 老存档可能只存了主线。只读真实完成位，不能用选图或频道临时通行位触发场景。
         if(quests is ILocalPastQuestCatalog past)
             foreach(var parent in past.SceneParents)

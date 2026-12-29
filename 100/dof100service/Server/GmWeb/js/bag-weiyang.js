@@ -3,14 +3,7 @@
     "use strict";
     const tabs=["辟邪玉","玉荣","司南"];
     let tab=0, owner=null, opened=false, generation=0, observer;
-    function node(tag,cls,text){
-        const n=document.createElement(tag); n.className=cls;
-        if(text!=null)n.textContent=text;
-        return n;
-    }
-    function btn(label,fn,cls=""){
-        const b=node("button",cls,label); b.type="button"; b.onclick=fn; return b;
-    }
+    const {el:node, button:btn}=window.GmUI;
     function attach(frame,selected,rows){
         const shield=frame.querySelector(".bag-shield"), id=selected?.id;
         observer?.disconnect();
@@ -32,7 +25,7 @@
             box.dataset.wy=tab;
             const nav=node("div","wy-nav");
             tabs.forEach((text,i)=>{
-                const b=btn(text,()=>{tab=i;show()});
+                const b=btn(text,()=>{tab=i;show()},"");
                 b.setAttribute("aria-pressed",String(i===tab));nav.append(b);
             });
             const status=node("div","wy-info");

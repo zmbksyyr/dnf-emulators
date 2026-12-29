@@ -8,7 +8,6 @@
     background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:10px;
     box-shadow:0 20px 60px #0004;font:14px/1.6 "Microsoft Yahei",sans-serif;
 }
-#gm-art-dialog::backdrop {background:#08132282}
 #gm-art-dialog :is(header,label,section>div) {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px}
 #gm-art-dialog h2 {font-size:18px;margin:0}
 #gm-art-dialog header button {border:0;background:none;font:22px/1 sans-serif;color:var(--text-muted);padding:0 4px}

@@ -7,6 +7,7 @@ public sealed record LocalBagItemView(ushort Slot,uint TemplateId,uint CountOrQu
     bool Equipment=false,byte Reinforcement=0,byte Forge=0,byte AmplificationType=0,ushort AmplificationValue=0,byte Binding=0)
 {
     public bool Emblem {get;init;}
+    public bool AccountBoundByTrade {get;init;}
     public uint Amalgamation {get;init;}
     public uint ChangeAbility {get;init;}
 }
@@ -45,7 +46,7 @@ public static class LocalAssetsPackets
         var writer=new PacketWriter(5+(items.Count+2)*ItemCore.Width).U8(0).U16(expansion).U16(checked((ushort)(items.Count+2)));
         // Native checkout reads gold as signed32; the durable uint32 balance remains unchanged.
         writer.Raw(ItemCore.Widen(WalletRow(0,0,Math.Min(gold,int.MaxValue)))).Raw(ItemCore.Widen(WalletRow(1,1,coin)));
-        foreach(var item in items.OrderBy(x=>x.Slot))writer.Raw(ItemCore.Widen(ItemRow(item)));return writer.Bytes();
+        foreach(var item in items.OrderBy(x=>x.Slot))writer.Raw(InventoryRow(item));return writer.Bytes();
     }
     // NOTI14 uses list/count/rows, unlike the complete NOTI13 replacement.
     // Values are absolute; pickup retries never increment the client's wallet.
@@ -58,7 +59,7 @@ public static class LocalAssetsPackets
             .U8(0).U16(checked((ushort)(items.Count+(gold is null?0:1)+(coin is null?0:1))));
         if(gold is {} amount)writer.Raw(ItemCore.Widen(WalletRow(0,0,Math.Min(amount,int.MaxValue))));
         if(coin is {} coins)writer.Raw(ItemCore.Widen(WalletRow(1,1,coins)));
-        foreach(var item in items.OrderBy(x=>x.Slot))writer.Raw(ItemCore.Widen(ItemRow(item)));return writer.Bytes();
+        foreach(var item in items.OrderBy(x=>x.Slot))writer.Raw(InventoryRow(item));return writer.Bytes();
     }
     // Native14 03418CE6..03418CF9 deletes only this slot when template is FFFFFFFF.
     // Keep unrelated inventory objects alive while projecting committed crafting changes.
@@ -87,7 +88,7 @@ public static class LocalAssetsPackets
             throw new ProtocolException("Cargo capacity or slot mismatch");
         var writer=new PacketWriter(9+items.Count*ItemCore.Width).U8(list).U16(capacity);
         if(list==12)writer.U32(gold);writer.U16(checked((ushort)items.Count));
-        foreach(var item in items.OrderBy(x=>x.Slot))writer.Raw(ItemCore.Widen(ItemRow(item)));return list==2?writer.U8(0).Bytes():writer.Bytes();
+        foreach(var item in items.OrderBy(x=>x.Slot))writer.Raw(InventoryRow(item));return list==2?writer.U8(0).Bytes():writer.Bytes();
     }
     public static byte[] OrdinaryWorn(LocalBagItemView? weapon)
     {
@@ -129,6 +130,13 @@ public static class LocalAssetsPackets
         var empty=new byte[ItemCore.Width];BinaryPrimitives.WriteUInt16LittleEndian(empty,slot);
         BinaryPrimitives.WriteUInt32LittleEndian(empty.AsSpan(2),uint.MaxValue);
         return writer.Raw(empty).Bytes();
+    }
+    private static byte[] InventoryRow(LocalBagItemView item)
+    {
+        var row=ItemCore.Widen(ItemRow(item));
+        // 原生背包与仓库行的 Core120 为已交易次数。邮件的兼容核心仍为 119 字节。
+        if(item.AccountBoundByTrade&&row.Length==ItemCore.Native)row[120]=1;
+        return row;
     }
     public static byte[] ItemRow(LocalBagItemView item)
     {

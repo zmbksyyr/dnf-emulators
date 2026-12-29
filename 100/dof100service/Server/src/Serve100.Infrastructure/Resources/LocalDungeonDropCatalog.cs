@@ -254,7 +254,7 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             // reward identities for each normal/challenge variant. Attach its
             // validated secret-shop weighted pools to the formal snapshot;
             // this remains a ground object and is not written by settlement.
-            var ordinaryRewards=frozen.Where(definition=>definition.Id is not (LocalWisdomRules.Dungeon or LocalWisdomRules.Watcher or LocalOperationHope.Dungeon)).ToArray();
+            var ordinaryRewards=frozen.Where(definition=>!LocalWisdomRules.Supported(definition.Id)&&definition.Id!=LocalOperationHope.Dungeon).ToArray();
             try{if(ordinaryRewards.Length!=0)snapshot=WithPvfRewards(snapshot,LocalDungeonPvFRewardCatalog.Prepare(_resources,_items,ordinaryRewards));}
             catch(FileNotFoundException)
             {
@@ -834,7 +834,7 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         if(run.Definition?.Id==LocalOperationHope.Dungeon)
             return new((Current.Hope??throw new InvalidDataException("Operation Hope drops are not prepared"))
                 .Roll(run,actor,monster,character,Current.EquipmentGeneration));
-        if(RestrictsItems(monster)||Current.LuckParameters is not {} policy||Current.Native is null||run.PartyMemberCount!=1
+        if(monster.EndGuideGuest||RestrictsItems(monster)||Current.LuckParameters is not {} policy||Current.Native is null||run.PartyMemberCount!=1
             ||!monster.BlocksRoom||monster.Dummy||monster.AiScriptIndex is not null||monster.HellPhase!=0)
             return new(Roll(run,actor,monster,null,firstMultiplier));
         LocalDungeonLuckRules.Validate(character.Gameplay.Progression);
@@ -880,6 +880,7 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         if(LocalWisdomRules.IsPillarRewardActor(run,monster))return WisdomRewards(run,monster);
         if(run.Definition?.Id==LocalOperationHope.Dungeon)return []; // Plan requires the character's job and branch.
         var ordinary=RollOrdinary(run,actor,monster,luck,firstMultiplier);
+        if(monster.EndGuideGuest)return ordinary;
         if(RestrictsItems(monster))return ordinary;
         if(monster.AiScriptIndex is not null)
             return SupportsApcIndependent(run,monster)?Current.IndependentDrops!.Roll(run,actor,monster,Current.EquipmentGeneration):[];
@@ -910,12 +911,19 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         var reward=run.Definition!.WisdomReward!;
         if(run.PartyMemberCount!=1)throw new InvalidDataException("Wisdom direct material source is prepared for solo entry");
         LocalWisdomRules.Validate(reward);
-        bool watcher=run.Definition.Id==LocalWisdomRules.Watcher;
-        if(_wisdom is null||!LocalWisdomRules.Same(watcher
-                ?_wisdom.PlanWatcher(run.Seed,reward.Buff,reward.EpicPercent??100,reward.MythicPercent??100,reward.EpicRateMultiplier??1)
-                :_wisdom.Plan(run.Seed,reward.DoubleEpic,reward.Buff,reward.EpicPercent??100,reward.MythicPercent??100,reward.EpicRateMultiplier??1,reward.WisdomRates),reward))
+        if(_wisdom is null)throw new InvalidDataException("Wisdom reward catalog is absent");
+        var expected=run.Definition.Id switch
+        {
+            LocalWisdomRules.EndGuide=>_wisdom.PlanEndGuide(run.Seed,reward.GuestEpicPercent??100,reward.GuestMythicPercent??100),
+            LocalWisdomRules.Watcher=>_wisdom.PlanWatcher(run.Seed,reward.Buff,reward.EpicPercent??100,reward.MythicPercent??100,reward.EpicRateMultiplier??1),
+            _=>_wisdom.Plan(run.Seed,reward.DoubleEpic,reward.Buff,reward.EpicPercent??100,reward.MythicPercent??100,reward.EpicRateMultiplier??1,reward.WisdomRates)
+        };
+        if(!LocalWisdomRules.Same(expected,reward))
             throw new InvalidDataException("Wisdom outcome differs from its frozen entry seed");
-        return watcher?LocalWisdomRules.WatcherRewards(reward):LocalWisdomRules.PhaseRewards(reward,run.Definition.Difficulty,monster.HellPhase);
+        if(monster.EndGuideGuest)
+            return expected.EndGuideGuest is {} guest&&guest.Code==monster.Code&&guest.Level==monster.Level
+                ?[guest.Reward]:throw new InvalidDataException("End Guide guest differs from the admitted encounter");
+        return LocalWisdomRules.IsWatcher(run.Definition.Id)?LocalWisdomRules.WatcherRewards(reward):LocalWisdomRules.PhaseRewards(reward,run.Definition.Difficulty,monster.HellPhase);
     }
     public bool SupportsObject(LocalDungeonState run,LocalDungeonRoom room,uint objectCode)
     {
@@ -1174,6 +1182,13 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         int offset=actor-LocalDungeonNavigation.ActorBase(run);
         if(offset<0 || offset>=room.Monsters.Length || room.Monsters[offset]!=monster)
             throw new InvalidDataException("Dungeon drop monster does not match the current generated actor");
+        if(monster.EndGuideGuest)
+        {
+            if(definition is not {Id:LocalWisdomRules.EndGuide,WisdomReward:not null}||!definition.IsBossRoom(room)
+                ||offset!=room.Monsters.Length-1||!definition.Rooms.Contains(room))
+                throw new InvalidDataException("End Guide guest is not in its prepared boss room");
+            return WisdomRewards(run,monster);
+        }
         // Native Client100NormalRewardDefinition only prepares random rewards
         // for hostile combat actors.  Local generated actors encode the same
         // boundary as a blocking, non-dummy monster without a script index;

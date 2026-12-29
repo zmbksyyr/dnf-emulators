@@ -7,6 +7,8 @@ public static class LocalFissureWatcherPackets
 {
     public static byte[] Balance(int points)=>new PacketWriter(4).U32(checked((uint)points)).Bytes();
     public static byte[] MemberBalance(ushort id,int points)=>new PacketWriter(8).U16(1).U16(id).U32(checked((uint)points)).Bytes();
+    // 100 版 N2088，第三个 DWORD 是怪物分类。坐标和等级由客户端查 [break in monster create info]。
+    public static byte[] Guest(uint code,ushort actor)=>new PacketWriter(15).U8(1).U32(code).U32(actor).U32(0).U16(0).Bytes();
     public const ushort ClaimOpcode=614,StateOpcode=538;
     public const int ClaimLength=16;
     public static byte ReadClaim(ReadOnlySpan<byte> body)
