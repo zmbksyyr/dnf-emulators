@@ -119,11 +119,11 @@ partial class Glass
         online = Metric(0, "在线角色", "\uE7EE", "#058C83"); accounts = Metric(1, "注册账号", "\uE77B", blue); characters = Metric(2, "角色总数", "\uE716", "#8353D7"); memory = Metric(3, "内存占用", "\uE950", "#386BD0");
         var lower = Columns(body, 1.6, 1);
         var latest = Card(lower, 0, 20, 14); var h = Columns(latest, 2, 1); T(h, "最近日志", 17, navy, true);
-        Col(Act(h, "全部日志", () => ShowPage(5)), 1);
+        Col(Act(h, "全部日志", () => ShowPage(6)), 1);
         logText = T(latest, "读取中…", 13, muted); logText.LineHeight = 29; logText.Margin = new Thickness(0, 10, 0, 0); logText.TextWrapping = TextWrapping.NoWrap;
         var link = Card(lower, 1, 20); T(link, "连接信息", 17, navy, true, 15);
         ipLabel = T(link, "", 14, muted, false, 12); ipLabel.LineHeight = 27;
-        Act(link, "配置服务地址", () => ShowPage(6));
+        Act(link, "配置服务地址", () => ShowPage(7));
     }
     async Task Refresh()
     {
@@ -131,11 +131,26 @@ partial class Glass
         try
         {
             clock.Text = DateTime.Now.ToString("MM 月 dd 日    HH:mm:ss");
+            bool readRobots = page == 5;
             var snapshot = await Task.Run(() =>
             {
-                var proc = Pid() == lastPid && lastPid != 0 && Process.GetProcessesByName("dotnet").Any(p => p.Id == lastPid) ? lastPid : Running(); JsonNode data = null; int n = -1; long mem = 0; TimeSpan elapsed = default;
-                try { if (proc > 0) { using var p = Process.GetProcessById(proc); mem = p.WorkingSet64 / 1048576; elapsed = DateTime.Now - p.StartTime; data = Call("status"); n = Call("characters").AsArray().Count(c => (bool)c["online"]); } } catch { }
-                return (proc, data, n, mem, elapsed);
+                var proc = Pid() == lastPid && lastPid != 0 && Process.GetProcessesByName("dotnet").Any(p => p.Id == lastPid) ? lastPid : Running(); JsonNode data = null, robots = null; int n = -1; long mem = 0; TimeSpan elapsed = default;
+                try
+                {
+                    if (proc > 0)
+                    {
+                        using var p = Process.GetProcessById(proc);
+                        mem = p.WorkingSet64 / 1048576;
+                        elapsed = DateTime.Now - p.StartTime;
+                        data = Call("status");
+                        if (data?["online"] != null) n = (int)data["online"];
+                        else if (!readRobots) n = Call("characters").AsArray().Count(c => (bool)c["online"]);
+                        if (readRobots && data?["robotManagement"]?.GetValue<bool>() == true)
+                            robots = Call("town-robots-status");
+                    }
+                }
+                catch { }
+                return (proc, data, n, mem, elapsed, robots);
             });
             lastPid = snapshot.proc;
             bool up = lastPid > 0; bool ready = snapshot.data != null;
@@ -152,7 +167,8 @@ partial class Glass
                 var cfg = Read("config.json"); ipLabel.Text = $"地址    {File.ReadAllText(FileAt("server-ip.txt")).Trim()}\n频道    {cfg["channelPort"]}\n游戏    {cfg["gamePort"]}\n认证    5052";
                 logText.Text = string.Join("\n", Tail(120).Where(l => !l.EndsWith("gm status ok") && !l.EndsWith("gm characters ok")).TakeLast(6).Reverse().Select(l => { var line = l.Length > 19 ? l[11..19] + "   " + l[20..] : l; return line.Length > 50 ? line[..48] + "…" : line; }));
             }
-            if (page == 5 && follow.IsChecked == true) ReadLog();
+            if (page == 5 && readRobots && !robotSaving) robotRefresh?.Invoke(snapshot.robots, up, ready, snapshot.mem);
+            if (page == 6 && follow.IsChecked == true) ReadLog();
         }
         catch (Exception ex) { badge.Text = "连接异常"; badge.ToolTip = ex.Message; }
         finally { working = false; }

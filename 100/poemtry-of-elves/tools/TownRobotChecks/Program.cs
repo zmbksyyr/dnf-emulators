@@ -41,8 +41,22 @@ List<(ushort Op,byte[] Data)> Drain(GameSession s)
 var a=Player(1);var b=Player(2);online[1]=a;
 await Sync(a);
 Check(Drain(a).Count==0,"missing file defaults off");
-Invoke("LoadTownRobots",Directory.GetCurrentDirectory());
+var configFile=Path.Combine(root,"town-robots.json");
+var config=new {
+    Enabled=true, AllowFollow=true, ShoutSeconds=120,
+    Names=Enumerable.Range(1,32).Select(i=>"路人"+i).ToArray(), Messages=new[]{"欢迎！"},
+    Zones=new[]{(38,0,4),(39,0,7),(40,0,4),(80,0,5),(92,0,3),(54,1,2),(42,0,2)}
+        .Select(z=>new{Town=z.Item1,Area=z.Item2,Count=z.Item3}).ToArray()
+};
+File.WriteAllText(configFile,JsonSerializer.Serialize(config));
+Invoke("LoadTownRobots",root);
+var app=new GmApplication(store,server,log);
+async Task<JsonElement> Control(object change=null,string revision=null)=>JsonSerializer.SerializeToElement(
+    await app.Dispatch(change==null?"town-robots-status":"town-robots-update",JsonSerializer.SerializeToElement(new {config=change,revision})));
+var initial=await Control();
+Check(initial.GetProperty("active").GetInt32()==0,"no allocation on idle streets");
 await Sync(a);
+Check((await Control()).GetProperty("active").GetInt32()==4,"only occupied street allocated");
 var first=Drain(a);
 Check(first.Count(x=>x.Op==2)==8 && first[^1].Op==24 && ToUInt16(first[^1].Data,5)==5,"actors then area snapshot");
 var id=ToUInt16(first[^1].Data,16);
@@ -90,7 +104,7 @@ Check(data.Count==2 && data[0].Op==1785 && data[0].Data.Length==78 && ToInt32(da
     data[1].Op==1198 && data[1].Data.Length==37 && ToInt32(data[1].Data)==4179,"season notifications");
 Console.WriteLine("Season ports " + string.Join(",",season.Select(e=>e.Port)));
 a.GamePort=table.Endpoints.First(e=>e.Def.Type==22).Port;
-var manifest=JsonDocument.Parse(File.ReadAllText("town-robots.json")).RootElement;
+var manifest=JsonDocument.Parse(File.ReadAllText(configFile)).RootElement;
 var actors=new HashSet<int>();
 foreach(var zone in manifest.GetProperty("Zones").EnumerateArray())
 {
@@ -116,6 +130,28 @@ Check(!b.KnownTownActors.ContainsKey(followId),"following another viewer");
 online.TryRemove(1,out _);a.Stream=null;
 await Call("SyncTownPresenceAsync",a,(ushort)0,Array.Empty<byte>(),true);
 Check(b.KnownTownActors.ContainsKey(followId),"returns home after owner disconnect");
+Drain(b);
+string rev=initial.GetProperty("revision").GetString();
+var off=await Control(config with {Enabled=false},rev);
+Check(!off.GetProperty("enabled").GetBoolean() && off.GetProperty("active").GetInt32()==0 &&
+      b.KnownTownActors.Count==0 && Drain(b).Count(x=>x.Op==6)==4,"hot disable despawns and releases all");
+Check(File.Exists(configFile+".bak"),"prior config backed up");
+try{await Control(config,rev);throw new Exception("stale revision accepted");}catch(IOException){}
+rev=off.GetProperty("revision").GetString();
+var reduced=config with {AllowFollow=false,ShoutSeconds=0,Zones=config.Zones.Select(z=>z with {Count=z.Town==38?1:0}).ToArray()};
+var on=await Control(reduced,rev);
+Check(on.GetProperty("active").GetInt32()==1 && b.KnownTownActors.Count==1 && Drain(b).Any(x=>x.Op==24),"hot enable single actor");
+var prior=File.ReadAllBytes(configFile);
+try{await Control(config with{Names=new[]{"重复","重复"}},on.GetProperty("revision").GetString());throw new Exception("invalid accepted");}catch(InvalidDataException){}
+Check(File.ReadAllBytes(configFile).SequenceEqual(prior),"invalid update atomic");
+GetBytes((ushort)b.KnownTownActors.Keys.Single()).CopyTo(invite,0);
+await Call("HandlePlayerMenuAsync",b.Stream,b,invite);
+Check((await Control()).GetProperty("following").GetInt32()==0,"follow switch");
+await Call("TickTownRobotsAsync",time+900000);await Call("TickTownRobotsAsync",time+990000);
+Check(!Drain(b).Any(x=>x.Op==12),"chat switch");
+b.Town=39;await Sync(b);
+Check((await Control()).GetProperty("active").GetInt32()==0 && b.KnownTownActors.Count==0,"leaving last occupied street releases actor");
+Check(File.ReadAllBytes(state).SequenceEqual(before),"real characters untouched after update");
 Console.WriteLine($"PASS {total} town robot and season checks");
 Directory.Delete(root,true);
 }
