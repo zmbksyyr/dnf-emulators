@@ -92,6 +92,25 @@ public sealed class SqliteSkinStore(SqliteConnectionFactory factory)
 		return checked((uint)(cmd.ExecuteScalar() as long? ?? 0));
 	}
 
+	// Legacy weapon collections live in character_skin. Only the weapon page may use
+	// siblings' candidates; the game filters out skin catalog IDs and incompatible jobs.
+	public uint[] SiblingSkinIds(long account, long character)
+	{
+		using var db = factory.Open();
+		using var cmd = db.CreateCommand();
+		cmd.CommandText = """
+			SELECT DISTINCT s.skin_id FROM character_skin s JOIN character c USING(character_id)
+			WHERE c.account_id=$a AND c.character_id<>$c
+			AND EXISTS(SELECT 1 FROM character WHERE account_id=$a AND character_id=$c)
+			""";
+		cmd.Parameters.AddWithValue("$a", account);
+		cmd.Parameters.AddWithValue("$c", character);
+		using var reader = cmd.ExecuteReader();
+		var ids = new List<uint>();
+		while (reader.Read()) ids.Add(checked((uint)reader.GetInt64(0)));
+		return ids.ToArray();
+	}
+
 	public bool SelectWeapon(long account, long character, uint id)
 	{
 		using var db = factory.Open();
@@ -101,6 +120,19 @@ public sealed class SqliteSkinStore(SqliteConnectionFactory factory)
 		cmd.Parameters.AddWithValue("$a", account);
 		cmd.Parameters.AddWithValue("$c", character);
 		cmd.Parameters.AddWithValue("$id", id);
+		// Preserve the v83 FK and independent per-character selection. Only materialize
+		// an owned weapon for the active character, never another category or account.
+		if (id != 0)
+		{
+			cmd.CommandText = """
+				INSERT OR IGNORE INTO character_skin(character_id,skin_id)
+				SELECT character_id,$id FROM character WHERE account_id=$a AND character_id=$c AND (
+					EXISTS(SELECT 1 FROM account_skin WHERE account_id=$a AND skin_id=$id) OR
+					EXISTS(SELECT 1 FROM character_skin s JOIN character c USING(character_id)
+					       WHERE c.account_id=$a AND s.skin_id=$id))
+				""";
+			cmd.ExecuteNonQuery();
+		}
 		cmd.CommandText = "SELECT 1 FROM character WHERE account_id=$a AND character_id=$c AND ($id=0 OR EXISTS(SELECT 1 FROM character_skin WHERE character_id=$c AND skin_id=$id))";
 		if (cmd.ExecuteScalar() == null) return false;
 		cmd.CommandText = id == 0 ? "DELETE FROM character_weapon_skin_selection WHERE character_id=$c" :
