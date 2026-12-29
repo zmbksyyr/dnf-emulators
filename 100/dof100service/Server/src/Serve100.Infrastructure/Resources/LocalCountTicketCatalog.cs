@@ -24,9 +24,6 @@ public sealed class LocalCountTicketCatalog(PvfResourceProvider provider):ILocal
                 :LocalDungeonSpecialRewardRules.Supported((uint)dungeon)?new(LocalCountTicketKind.SpecialReward,(uint)dungeon,(byte)count):null,
             ("oculus retry",_)=>new(LocalCountTicketKind.OculusEntry),
             ("add dungeon incount item limit count",[LocalOperationHope.Dungeon,..])=>new(LocalCountTicketKind.Hope,LocalOperationHope.Dungeon),
-            ("add charac and account dungeonincount",[..,LocalCountedDungeon.Revelation])=>new(LocalCountTicketKind.Revelation,LocalCountedDungeon.Revelation),
-            ("add charac and account dungeonincount reward",[..,LocalCountedDungeon.Revelation])=>
-                new(LocalCountTicketKind.RevelationReward,LocalCountedDungeon.Revelation),
             ("add abaddon for the imprisioned enter count",_)=>new(LocalCountTicketKind.Abaddon),
             _=>null
         };

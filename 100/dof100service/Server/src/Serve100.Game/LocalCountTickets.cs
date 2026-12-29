@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
-public enum LocalCountTicketKind { SpecialReward,OculusReward,OculusEntry,Hope,Revelation,RevelationReward,Abaddon }
+public enum LocalCountTicketKind { SpecialReward,OculusReward,OculusEntry,Hope,Abaddon }
 /// <param name="Count">一张券恢复的次数。</param>
 /// <param name="DailyUses">[total usable count]，0 表示每天不限张数。</param>
 public sealed record LocalCountTicket(LocalCountTicketKind Kind,uint Dungeon=0,byte Count=1,byte DailyUses=0);
@@ -14,8 +14,6 @@ public sealed record LocalCountTicketOutcome(LocalAccountSnapshot Account,LocalC
     LocalAssetsSnapshot? Assets=null):IModuleOutcome
 {
     public string Status=>Assets is null?"Rejected":"Used";
-    /// <summary>启示之夜用券后的剩余入场和周奖励次数。</summary>
-    public (byte Daily,byte Weekly,byte Reward) Revelation {get;init;}
     public ImmutableArray<IModuleState> StateChanges=>Assets is null?[]:[Account,Assets];
 }
 
@@ -61,12 +59,6 @@ public static class LocalCountTicketRules
                 var hope=LocalHopeAdmission.Used(assets,period);
                 if(hope.Weekly==0)throw Refuse("本周还没有消耗代号：希望的入场次数，道具已保留。");
                 return Restored($"{LocalHopeAdmission.TicketPrefix(period.Week)}{(hope.Daily>0?period.Day:0)}:");
-            case LocalCountTicketKind.Revelation or LocalCountTicketKind.RevelationReward:
-                var night=LocalCountedDungeon.RevelationUsed(assets,history,period);
-                if(night.Daily==0||night.Weekly==0)throw Refuse("今天还没有进入过启示之夜，道具已保留。");
-                bool reward=ticket.Kind==LocalCountTicketKind.RevelationReward;
-                if(reward&&night.Reward==0)throw Refuse("本周还没有领取启示之夜的通关奖励，道具已保留。");
-                return Restored($"{LocalCountedDungeon.TicketPrefix(reward)}{period.Week}:{period.Day}:");
             case LocalCountTicketKind.Abaddon:
                 long day=LocalAbaddonRules.Day(history,now);
                 WithinDaily(LocalAbaddonRules.TicketPrefix(day));
@@ -97,8 +89,7 @@ public sealed class LocalCountTicketExecutor(ILocalAssetsStore store,ILocalCount
             var assets=await store.ReadAssetsAsync(account,token);
             var source=LocalUseItemRules.Source(assets,use.Slot,use.Item,now.ToUnixTimeMilliseconds());
             if(character.Level<source.Template.MinimumLevel)return Fail($"需要达到 {source.Template.MinimumLevel} 级才能使用。");
-            ImmutableArray<LocalAbaddonHistory> history=ticket.Kind is LocalCountTicketKind.Revelation or LocalCountTicketKind.RevelationReward
-                or LocalCountTicketKind.Abaddon?await store.ReadAbaddonHistoryAsync(account,token):[];
+            ImmutableArray<LocalAbaddonHistory> history=ticket.Kind==LocalCountTicketKind.Abaddon?await store.ReadAbaddonHistoryAsync(account,token):[];
             var receipt=LocalCountTicketRules.Receipt(ticket,use.Item,assets,history,dailyLimit,now);
             var next=character with {Revision=checked(character.Revision+1)};
             var planned=LocalAssetMutations.PlanChange(account,assets,[new(source.InstanceId,1,source)],[],new(),receipt);
@@ -107,8 +98,6 @@ public sealed class LocalCountTicketExecutor(ILocalAssetsStore store,ILocalCount
             {
                 LocalPreparedGameplayProof.Validate(write,account,assets,next,planned);
                 var outcome=new LocalCountTicketOutcome(write.ProposedAccount,ticket.Kind,Assets:write.ProposedAssets);
-                if(ticket.Kind is LocalCountTicketKind.Revelation or LocalCountTicketKind.RevelationReward)
-                    outcome=outcome with {Revelation=LocalCountedDungeon.RevelationRemaining(write.ProposedAssets,history,now)};
                 return new("LocalCountTicket",Prepared:new LocalDungeonPreparedEffect(write,new("LocalCountTicket",outcome),Fail(null)));
             }
             catch{write.Dispose();throw;}

@@ -94,7 +94,7 @@ public static class LocalWeddingRules
 {
     public const uint Home=101,Dungeon=3541,Room=25294,Capsule=10002910;
     public const ushort FirstTrial=20737,SecondTrial=20738;
-    public const int TrialSubtype=22,MinimumLevel=30,MaxPoints=999,MaxCapsules=10,FullEnergy=10,EnergyStep=2,CabinetSlots=40,Positions=28;
+    public const int MinimumLevel=30,MaxPoints=999,MaxCapsules=10,FullEnergy=10,EnergyStep=2,CabinetSlots=40,Positions=28;
     public const long SeparationFee=500_000;
     // DNF.exe 按两组职业判断性别，同组不能订婚。
     public static bool SameGroup(byte a,byte b)=>Male(a)==Male(b);

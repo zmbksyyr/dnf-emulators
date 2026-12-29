@@ -45,14 +45,12 @@ public sealed partial class SqliteStateStore:ILocalWeeklyPanelStore
             var now=OnlineClock.GetUtcNow();var period=LocalOculusEntryRules.Periods(now);
             using var weeks=db.StoreCommand();weeks.Transaction=tx;
             weeks.CommandText="""
-                SELECT receipt_key FROM local_receipt_entries WHERE character_id IN
-                  (SELECT id FROM local_entry_characters WHERE account=$account) AND receipt_key GLOB $entries
+                SELECT count(*) FROM local_receipt_entries WHERE character_id IN
+                  (SELECT id FROM local_entry_characters WHERE account=$account) AND receipt_key GLOB $week
                 """;
             BindAccount(weeks);
-            weeks.Parameters.AddWithValue("$entries",LocalCountedDungeon.Prefix+"*");
-            var entries=new List<string>();
-            using(var rows=weeks.ExecuteReader())while(rows.Read())entries.Add(rows.GetString(0));
-            int revelation=Math.Max(0,LocalCountedDungeon.RevelationEntries(entries,period.Week));
+            weeks.Parameters.AddWithValue("$week",$"{LocalCountedDungeon.Prefix}{LocalCountedDungeon.Revelation}:{period.Week}:*");
+            int revelation=checked((int)(long)weeks.ExecuteScalar()!);
             // 同一快照按主键前缀取数，不读其他角色的背包、掉落以及结算明细。
             string[] prefixes=["prey:","fiendwar:","siroco:","ozma-normal:","hope-entry:","hope-ticket:","valley-dazzle-",
                 "evildom-entry:","evildom-credit:",LocalCountedDungeon.Prefix,"oculus-entry:","exile-entry:",

@@ -368,15 +368,7 @@ public static class LocalItemRules
         {Amalgamation:0,FusionGrades:0,FusionSource:null,ChangeAbility:0,PendingChangeAbility:0}
         // 新生成的可堆叠道具不允许带来源不明的附加数据；已有道具的使用走 OrdinaryNew。
         &&(row.Template.Kind==LocalItemKind.Stackable?PlainCore(row)||LocalMonsterCardRules.RankedNew(row):OrdinaryNew(row)||ReinforcedOrdinaryNew(row)||ForgedOrdinaryNew(row)
-            ||AmplifiedOrdinaryNew(row)||LocalMythologyRules.SupportedNew(row)||LocalOzmaCompound.SupportedNew(row)||RentalNew(row));
-    /// <summary>租赁装备：每天 6 点到期、不能分解，可以自带强化、锻造和附魔卡片。</summary>
-    private static bool RentalNew(LocalItemAsset row)
-    {
-        if(!row.Template.DailyDeletion||!row.Attributes.DisjointRestricted||row.Attributes.Enchantment==0
-            ||row.Raw119.Length!=119||BinaryPrimitives.ReadUInt32LittleEndian(row.Raw119.AsSpan(14,4))!=row.Attributes.Enchantment)return false;
-        var raw=row.Raw119.ToArray();Array.Clear(raw,14,4);
-        return SupportedNew(row with {Attributes=row.Attributes with {Enchantment=0},Raw119=raw.ToImmutableArray()});
-    }
+            ||AmplifiedOrdinaryNew(row)||LocalMythologyRules.SupportedNew(row)||LocalOzmaCompound.SupportedNew(row));
     private static bool AmplifiedOrdinaryNew(LocalItemAsset row)
     {
         if((!row.Template.PvfGiftItem&&row.Template.Kind!=LocalItemKind.Weapon&&!row.Template.WornSlotIsNative)

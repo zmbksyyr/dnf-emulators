@@ -13,7 +13,6 @@ internal static class CountTicketTests
     {
         yield return("Count tickets are recognized by PVF action tags only",Tags);
         yield return("Hope tickets restore one day and week entry, week only on a new day, and stop at two per day",Hope);
-        yield return("Revelation tickets restore character day, account week and reward counts across characters",Revelation);
         yield return("Count ticket C44 and C507 replies, bag delta, count notice and refusals keep the ticket",Route);
         yield return("Special reward ticket reopens an exhausted Memory Land day and its next claim",LocalDungeonSettlementTests.SpecialTicket);
         yield return("Abaddon ticket allows one more paid entry and one more final reward the same day",LocalDungeonSettlementTests.AbaddonTicket);
@@ -33,8 +32,6 @@ internal static class CountTicketTests
         Check.Equal(new LocalCountTicket(LocalCountTicketKind.OculusReward,100000007),Kind("`[add dungeon special reward count]` 100000007 1"));
         Check.Equal(new LocalCountTicket(LocalCountTicketKind.OculusEntry),Kind("`[oculus retry]` 0"));
         Check.Equal(new LocalCountTicket(LocalCountTicketKind.Hope,8523,1,2),Kind("`[add dungeon incount item limit count]` 8523 -1 -1","[total usable count]\n2\n"));
-        Check.Equal(LocalCountTicketKind.Revelation,Kind("`[add charac and account dungeonincount]` 1 1 100000548")!.Kind);
-        Check.Equal(LocalCountTicketKind.RevelationReward,Kind("`[add charac and account dungeonincount reward]` 1 1 100000548")!.Kind);
         Check.Equal(LocalCountTicketKind.Abaddon,Kind("`[add abaddon for the imprisioned enter count]` 1")!.Kind);
         // 流放者、黑鸦、魔界大战各有自己的处理器；没有计数的图不接。
         foreach(string other in new[]{"`[add dungeon special reward count]` 100000381 1","`[add dungeon special reward count]` 100000521 1",
@@ -79,38 +76,11 @@ internal static class CountTicketTests
         return Task.CompletedTask;
     }
 
-    private static Task Revelation()
-    {
-        var entry=new LocalCountTicket(LocalCountTicketKind.Revelation,LocalCountedDungeon.Revelation);
-        var both=entry with {Kind=LocalCountTicketKind.RevelationReward};
-        var p=LocalOculusEntryRules.Periods(Now);
-        string at=$"special-entry:100000548:{p.Week}:{p.Day}:",paid=$"special-entry:reward:{p.Week}:";
-        var other=Assets(2,[..Enumerable.Range(0,4).Select(i=>at+"o"+i),paid+"o"]);
-        var assets=Assets(1);
-        ImmutableArray<LocalAbaddonHistory> History()=>[new(1,"a",assets.Receipts),new(2,"b",other.Receipts)];
-        LocalDungeonRejection Enter()=>LocalCountedDungeon.Check(LocalCountedDungeon.Revelation,assets,History(),Now,Guid.NewGuid(),out _);
-        Refused("今天还没有进入",()=>Use(entry,assets,Now,History()));
-        assets=Assets(1,at+"1",at+"2");
-        Check.Equal(LocalDungeonRejection.DailyEntriesExhausted,Enter());
-        Check.Equal(((byte)0,(byte)0,(byte)5),LocalCountedDungeon.RevelationRemaining(assets,History(),Now));
-        assets=Add(assets,Use(entry,assets,Now,History()));
-        Check.Equal(((byte)1,(byte)1,(byte)5),LocalCountedDungeon.RevelationRemaining(assets,History(),Now));
-        Check.Equal(LocalDungeonRejection.None,Enter());
-        assets=Add(assets,Use(both,assets,Now,History()));
-        Check.Equal(((byte)2,(byte)2,(byte)6),LocalCountedDungeon.RevelationRemaining(assets,History(),Now));
-        Refused("今天还没有进入",()=>Use(both,assets,Now,History()));
-        assets=Add(assets,new(at+"3","",""));
-        Refused("还没有领取",()=>Use(both,assets,Now,History()));
-        Check.Equal(5,LocalCountedDungeon.RevelationEntries([..assets.Receipts.Keys,..other.Receipts.Keys],p.Week));
-        Check.Equal(((byte)2,(byte)6,(byte)6),LocalCountedDungeon.RevelationRemaining(assets,History(),Now.AddDays(3)));
-        return Task.CompletedTask;
-    }
-
     private sealed class Catalog:ILocalCountTicketCatalog
     {
         public LocalCountTicket? Get(uint item)=>item switch
         {
-            10158125=>new(LocalCountTicketKind.Hope,8523,1,2),10319264=>new(LocalCountTicketKind.Revelation,LocalCountedDungeon.Revelation),
+            10158125=>new(LocalCountTicketKind.Hope,8523,1,2),
             490709248=>new(LocalCountTicketKind.SpecialReward,100000002,6),_=>null
         };
     }
@@ -149,9 +119,9 @@ internal static class CountTicketTests
         }
         string Order()=>string.Join(' ',f.Frames.Select(x=>$"{x.Class}/{x.Opcode}"));
         LocalAssetGrant Grant(uint id,uint count=1)=>LocalGiftBoxRules.Grant(templates.Get(id)!,count,f.Time.Now);
-        await Save([Grant(10158125,2),Grant(10319264),Grant(490709248),Grant(555)]);
+        await Save([Grant(10158125,2),Grant(490709248),Grant(555)]);
         Check.Equal("Inner",(await Send(44,555)).Outcome);Check.Equal("Inner",(await Send(507,555)).Outcome);
-        foreach(var (opcode,item,text) in new[]{((ushort)44,10158125u,"代号：希望"),((ushort)507,10319264u,"启示之夜"),((ushort)44,490709248u,"领取满 6 次")})
+        foreach(var (opcode,item,text) in new[]{((ushort)44,10158125u,"代号：希望"),((ushort)507,10158125u,"代号：希望"),((ushort)44,490709248u,"领取满 6 次")})
         {
             long revision=f.Assets.Revision;
             var refused=await Send(opcode,item);
@@ -160,16 +130,14 @@ internal static class CountTicketTests
             Check.Equal(revision,(await f.Store.ReadAssetsAsync(f.Account,default)).Revision);
         }
         await Save([],new($"hope-entry:v1:{p.Week}:{p.Day}:{Guid.NewGuid():N}","","admitted"));
-        await Save([],new($"special-entry:100000548:{p.Week}:{p.Day}:{Guid.NewGuid():N}","","admitted"));
         Check.Equal("LocalCountTicketUsed",(await Send(44,10158125)).Outcome);
         Check.True(Order().StartsWith("1/44 0/14 0/1734",StringComparison.Ordinal),Order());
         Check.Equal((byte)1,f.Frames[0].Body[0]);Check.Equal(1u,Held(10158125)!.Count);
         Check.Equal((0,0),LocalHopeAdmission.Used(f.Assets,p));
-        Check.Equal("LocalCountTicketUsed",(await Send(507,10319264)).Outcome);
-        Check.Equal("1/507 0/14 0/537 0/1734",Order());
-        Check.Bytes([0x24,0xE3,0xF5,5,2,6],f.Frames[2].Body);
-        Check.Bytes([1,0x24,0xE3,0xF5,5,6],f.Frames[3].Body);
-        Check.True(Held(10319264) is null);
+        await Save([],new($"hope-entry:v1:{p.Week}:{p.Day}:{Guid.NewGuid():N}","","admitted"));
+        Check.Equal("LocalCountTicketUsed",(await Send(507,10158125)).Outcome);
+        Check.True(Order().StartsWith("1/507 0/14 0/1734",StringComparison.Ordinal),Order());
+        Check.True(Held(10158125) is null);
         Check.True(LocalItemRules.SameAssets(f.Assets,await f.Store.ReadAssetsAsync(f.Account,default)));
     }
 
@@ -188,7 +156,7 @@ internal static class CountTicketTests
             (490709256,LocalCountTicketKind.SpecialReward,100000524,1),(490023608,LocalCountTicketKind.SpecialReward,100000522,1),
             (10158125,LocalCountTicketKind.Hope,8523,1),(10158126,LocalCountTicketKind.Hope,8523,1),(10158692,LocalCountTicketKind.Hope,8523,1),
             (10314141,LocalCountTicketKind.Hope,8523,1),(10316422,LocalCountTicketKind.Hope,8523,1),(10307551,LocalCountTicketKind.Hope,8523,1),
-            (10319264,LocalCountTicketKind.Revelation,100000548,1),(10319319,LocalCountTicketKind.RevelationReward,100000548,1),(10316420,LocalCountTicketKind.Abaddon,0,1)
+            (10316420,LocalCountTicketKind.Abaddon,0,1)
         ];
         foreach(var row in known)
         {
@@ -198,7 +166,7 @@ internal static class CountTicketTests
             Check.True(items.GetGm(row.Item) is {Kind:LocalItemKind.Stackable},"Template "+row.Item);
         }
         Check.Equal((byte)2,catalog.Get(10158125)!.DailyUses);Check.Equal((byte)1,catalog.Get(10316420)!.DailyUses);
-        foreach(uint other in new uint[]{10318001,10318003,10319668,490709260,10310974,10315111,10306647})Check.True(catalog.Get(other) is null,other.ToString());
+        foreach(uint other in new uint[]{10319264,10319319,10318001,10318003,10319668,490709260,10310974,10315111,10306647})Check.True(catalog.Get(other) is null,other.ToString());
         return Task.CompletedTask;
     }
 }

@@ -50,12 +50,6 @@ public static class LocalCountTicketModule
                 case LocalCountTicketKind.Abaddon:
                     await LocalDungeonFlow.AbaddonAsync(context,packet.Sequence,token);
                     break;
-                case LocalCountTicketKind.Revelation or LocalCountTicketKind.RevelationReward:
-                    var night=result.Revelation;
-                    await Send(0,LocalEvildomWarPackets.RemainingOpcode,LocalEvildomWarPackets.Remaining(LocalCountedDungeon.Revelation,night.Daily,night.Weekly));
-                    await Send(0,LocalDungeonSpecialRewardPackets.CountNotification,
-                        LocalDungeonSpecialRewardPackets.Remaining([(LocalCountedDungeon.Revelation,night.Reward)]));
-                    break;
                 default:
                     await LocalDungeonSpecialRewardsModule.ProjectAsync(context,packet.Sequence,token);
                     break;

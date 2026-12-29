@@ -197,19 +197,15 @@ internal static class TagItemTests
         using var config=EffectiveConfiguration.Load(Program.Root);
         using var pvf=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
         var catalog=new LocalRentalCatalog(pvf);
-        Check.Equal(new LocalRentalPiece(401000096,7,3,0),catalog.Weapons(0)[0]);
-        Check.Equal(new LocalRentalPiece(401040084,11,7,10312123),catalog.Privilege(0,0,false)[0]);
+        Check.Equal(new LocalRentalPiece(401000096,7,3),catalog.Weapons(0)[0]);
         for(byte job=0;job<16;job++){Check.True(catalog.Weapons(job).Length is 4 or 5,$"job {job}");}
-        // 三个辅助选项没有增益套装。
-        Check.Equal(129,Enumerable.Range(0,16*8*2).Count(i=>catalog.Privilege((byte)(i/16),(byte)(i%16/2),i%2==1).Length==12));
         var templates=new LocalPvfItemTemplates(pvf);
         Check.Equal(new DateTimeOffset(2026,12,23,6,0,0,TimeSpan.FromHours(8)).ToUnixTimeSeconds(),
             LocalRentalRules.Deadline(new(2026,12,22,12,0,0,TimeSpan.FromHours(8))));
         await using var f=await ActivityFixture.New("rentals",(store,inner,clock)=>new LocalRentalExecutor(store,catalog,templates,inner,clock));
         // 资产规则按当前时间检查期限。
         f.Time.Now=DateTimeOffset.UtcNow;
-        var routes=LocalRentalModule.Routes([new(new(TransportKind.Game,PacketDirection.ClientToServer,1,143),new Inner("LocalEntryTownReady"))],
-            catalog,id=>templates.Prepare([id])).ToDictionary(r=>r.Key.Opcode,r=>r.Value);
+        var routes=LocalRentalModule.Routes([],catalog,id=>templates.Prepare([id])).ToDictionary(r=>r.Key.Opcode,r=>r.Value);
         async Task<RouteResult> Send(ushort opcode,params byte[] body)
         {
             f.Frames.Clear();
@@ -220,17 +216,8 @@ internal static class TagItemTests
             using var db=new Microsoft.Data.Sqlite.SqliteConnection("Data Source="+f.Path);db.Open();
             using var command=db.CreateCommand();command.CommandText=text;command.ExecuteNonQuery();
         }
-        await Send(143);Check.Equal(0,f.Frames.Count);
-        await Send(1542);Check.Bytes([0,19,0,3,0,0,0],f.Frames[0].Body);
+        Check.Equal("LocalRentalRejected",(await Send(485,1,1,0,0)).Outcome);
         Sql("INSERT INTO native_event_center_config(id,document,version) VALUES(1,'{\"PcRoomTier\":1}',1)");
-        await Send(143);
-        Check.True(f.Frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{66,1505,1627,1740}));
-        Check.Equal((byte)128,f.Frames[0].Body[2]);Check.Bytes([0,0,0,0,0],f.Frames[1].Body);Check.Bytes([0],f.Frames[2].Body);Check.Bytes([1],f.Frames[3].Body);
-        Check.Equal("LocalRentalSaved",(await Send(1542)).Outcome);
-        Check.Bytes([1,0,0,0,0],f.Frames[1].Body);Check.Bytes([0,0,0,0,1],f.Frames[2].Body);Check.Equal(1u,Held(f,490007905));
-        await Send(1542);Check.Bytes([0,19,0,1,0,0,0],f.Frames[0].Body);
-        {var r=await Send(1629);Check.True(r.Outcome=="LocalRentalSaved",r.Detail!);}Check.Equal(1u,Held(f,490018656));
-        await Send(1629);Check.Bytes([0,19,0,1,0,0,0],f.Frames[0].Body);
         // 换租收回上一把，强化、锻造和 6 点到期来自资源表。
         byte job1=f.Account.Selected!.Job;var weapons=catalog.Weapons(job1);
         {var r=await Send(485,1,1,0,0);Check.True(r.Outcome=="LocalRentalSaved",r.Detail!);}
@@ -240,15 +227,6 @@ internal static class TagItemTests
         {var r=await Send(485,1,1,0,1);Check.True(r.Outcome=="LocalRentalSaved",r.Detail!);}
         Check.Equal(0u,Held(f,weapons[0].Item));Check.Equal(1u,Held(f,weapons[1].Item));
         Check.Equal("LocalRentalRejected",(await Send(485,1,1,0,9)).Outcome);
-        byte[] rent=new byte[17];rent[13]=job1;
-        Check.Equal("LocalRentalRejected",(await Send(1769,rent)).Outcome);
-        long now=f.Time.Now.ToUnixTimeSeconds();
-        await Give(f,a=>a with {Premium=a.Premium with {Privilege=new(now,now+86400*30,LocalPrivilegeRules.Day(f.Time.Now),1)}});
-        {var r=await Send(1769,rent);Check.True(r.Outcome=="LocalRentalSaved",r.Detail!);}
-        Check.Equal(125,f.Frames[1].Body.Length);Check.Equal((byte)255,f.Frames[1].Body[1]);Check.Equal((byte)0,f.Frames[1].Body[37]);
-        Check.Equal(12,LocalItemRules.All(f.Assets).Count(i=>catalog.Privilege(job1,0,false).Any(p=>p.Item==i.Template.TemplateId)));
-        Check.Equal("LocalRentalRejected",(await Send(1769,rent)).Outcome);
-        rent[15]=1;{var r=await Send(1769,rent);Check.True(r.Outcome=="LocalRentalSaved",r.Detail!);}
         Check.True(LocalItemRules.SameAssets(f.Assets,await f.Store.ReadAssetsAsync(f.Account,default)));
     }
 

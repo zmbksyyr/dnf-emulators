@@ -17,7 +17,6 @@ internal static class WeddingTests
     private static Task Resources()
     {
         using var pvf=Pvf();
-        var quests=new LocalQuestCatalog(pvf);
         var couple=new LocalDungeonCatalog(pvf).Couple;
         Check.Equal((LocalWeddingRules.Dungeon,10002609u,3u,2),(couple.Id,couple.EntryMaterialId,couple.EntryMaterialCount,couple.PartyLimit));
         Check.True(couple.Start.Monsters.Length>0);
@@ -26,20 +25,6 @@ internal static class WeddingTests
         Check.Equal((ushort?)8000,flight.Summon(1,64766,54153,8));Check.Equal((ushort?)8000,flight.Summon(1,64766,54153,8));
         Check.Equal((ushort?)8008,flight.Summon(2,64764,54138,1));Check.True(flight.Summon(3,64764,54138,2) is null);
         Check.True(flight.Minion(8008)&&!flight.Minion(8009)&&!flight.Minion(402));
-        quests.Prepare([LocalWeddingRules.FirstTrial,LocalWeddingRules.SecondTrial]);
-        foreach(ushort id in new[]{LocalWeddingRules.FirstTrial,LocalWeddingRules.SecondTrial})
-        {
-            var trial=quests.Get(id)!;Check.True(trial.UnsupportedReason is null,trial.UnsupportedReason??"");
-            if(id==LocalWeddingRules.SecondTrial){Check.Equal(10002610u,trial.Materials.Single().Template);continue;}
-            var open=new LocalActiveQuest(trial.Hash,[(uint)trial.Data[2]],System.Collections.Immutable.ImmutableHashSet<string>.Empty);
-            var hero=new LocalCharacter(1,0,"Hero",0,100,0,0,new(System.Collections.Immutable.ImmutableDictionary<string,long>.Empty),0,0,0,0,0,0,"");
-            hero=hero with {Gameplay=new LocalGameplayProfile([],LocalProgressionState.Empty,LocalQuestState.Empty,true)};
-            hero=hero with {Gameplay=hero.Gameplay with {Quests=hero.Gameplay.Quests with {Active=hero.Gameplay.Quests.Active.Add(id,open)}}};
-            uint Left(LocalCharacter c)=>c.Gameplay.Quests.Active[id].Remaining.Single();
-            var cleared=LocalQuestsRules.AdvanceDungeon(hero,null!,new("run:1",3,LocalQuestDungeonEventKind.DungeonCleared),quests);
-            Check.Equal(open.Remaining.Single()-1,Left(cleared));
-            Check.Equal(open.Remaining.Single(),Left(LocalQuestsRules.AdvanceDungeon(hero,null!,new("run:2",3541,LocalQuestDungeonEventKind.DungeonCleared),quests)));
-        }
         return Task.CompletedTask;
     }
 
