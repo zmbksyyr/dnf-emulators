@@ -311,6 +311,47 @@ fn skill_refresh_failure_rolls_back_learning() {
 }
 
 #[test]
+fn skill_retries_after_town_entry_commit_once() -> anyhow::Result<()> {
+    let mut app = app();
+    app.resources.catalog.experience = (0..110).map(|i| i * 100).collect();
+    let catalog = &app.resources.catalog;
+    let (mut session, _) = login(&app, 11, 3);
+    let mut recent = crate::replay::RecentRequests::default();
+    recent.dispatch(&app, &mut session, 7, 3, &[], 1)?;
+    recent.dispatch(&app, &mut session, 4, 4, &[3, 0], 1)?;
+
+    let before = app.db.get(4)?;
+    let (sp, tp) = before.points(catalog)?;
+    let mut expected = before.clone();
+    expected.learn(catalog, &[(82, 1)])?;
+    let from = u8::try_from(expected.skills.iter().find(|r| r.id == 82).unwrap().slot)?;
+    let to = if from == 0 { 1 } else { 0 };
+    let learn = [0, 1, 82, 0, 0, 1, 0];
+    let shortcut = [0, from, to, 255, 255, 255, 255];
+    assert!(recent.dispatch(&app, &mut session, 29, 5, &learn, 1)?.is_empty());
+    assert!(recent.dispatch(&app, &mut session, 28, 6, &shortcut, 2)?.is_empty());
+    assert_eq!(app.db.get(4)?.skills, before.skills);
+
+    recent.dispatch(&app, &mut session, 666, 7, &[], 3)?;
+    let learned = recent.dispatch(&app, &mut session, 29, 5, &learn, 4)?;
+    assert_eq!(learned.iter().map(|p| p.id).collect::<Vec<_>>(), [29, 19, 37]);
+    assert_eq!(app.db.get(4)?.skills, expected.skills);
+    let moved = recent.dispatch(&app, &mut session, 28, 6, &shortcut, 5)?;
+    assert_eq!(moved, [wire::a(28, [1, 0, from, to])]);
+    let saved = app.db.get(4)?;
+    assert_eq!(saved.skills.iter().find(|r| r.id == 82).unwrap().slot, u16::from(to));
+    assert_eq!(saved.points(catalog)?, (sp - 50, tp));
+
+    assert_eq!(recent.dispatch(&app, &mut session, 29, 5, &learn, 6)?, &learned[..1]);
+    assert_eq!(recent.dispatch(&app, &mut session, 28, 6, &shortcut, 7)?, moved);
+    let after = app.db.get(4)?;
+    assert_eq!(after.skills, saved.skills);
+    assert_eq!(after.points(catalog)?, (sp - 50, tp));
+    assert_eq!(session.role.as_ref().unwrap().skills, saved.skills);
+    Ok(())
+}
+
+#[test]
 fn hunter_learning_requests() {
     let mut frames = Vec::new();
     for ids in [&[6u16, 7, 78, 80, 83, 85, 90, 91][..], &[82]] {
