@@ -280,6 +280,9 @@ public sealed partial class ServerSession
                             ItemCount = 1,
                             Durability = avatar.Option,
                             ExpiresAt = avatar.ExpiresAt,
+                            AvatarSockets = avatar.Sockets is { Length: 30 }
+                                ? (byte[])avatar.Sockets.Clone()
+                                : new byte[30],
                         },
                         Begin = rule.Begin,
                         End = rule.End,
@@ -741,7 +744,7 @@ public sealed partial class ServerSession
         if (goods is not null &&
             goods.Medal == 0 &&
             goods.Gold == 0 &&
-            goods.Cera > 0 &&
+            (goods.Category == 0 || goods.Cera > 0) &&
             selection.Payment == 0 &&
             dungeon.activeDungeonId == 0 &&
             CashShopRules.IsCashShopPurchaseState(dungeon.characterDead, dungeon.dungeonLoadingPending) &&
@@ -769,6 +772,7 @@ public sealed partial class ServerSession
                 if (goods.Category == 0)
                 {
                     ItemDefinition rule = services.ResolveItemDefinition(goods.Item);
+                    AvatarPurchase avatar = default;
                     valid = valid &&
                             services.Pvf is not null &&
                             rule.Valid &&
@@ -780,22 +784,23 @@ public sealed partial class ServerSession
                                 selection,
                                 goods.Period,
                                 now,
-                                out AvatarPurchase avatar) &&
+                                out avatar) &&
                             avatar.Gold == 0 &&
                             avatar.Cera > 0;
 
-                    if (valid &&
-                        services.EquipmentList.TryGetValue(goods.Item, out string? ep) &&
-                        AvatarShopRules.ReadAvatarPurchase(services.Pvf!.ReadText("equipment/" + ep), selection, goods.Period, now, out AvatarPurchase resolvedAvatar))
+                    if (valid)
                     {
-                        trade.CeraCost = resolvedAvatar.Cera;
+                        trade.CeraCost = avatar.Cera;
                         giftItems.Add(new CharacterItem
                         {
                             ItemKey = goods.Item,
                             Space = 1,
                             ItemCount = 1,
-                            Durability = resolvedAvatar.Option,
-                            ExpiresAt = resolvedAvatar.ExpiresAt,
+                            Durability = avatar.Option,
+                            ExpiresAt = avatar.ExpiresAt,
+                            AvatarSockets = avatar.Sockets is { Length: 30 }
+                                ? (byte[])avatar.Sockets.Clone()
+                                : new byte[30],
                         });
                     }
                 }
