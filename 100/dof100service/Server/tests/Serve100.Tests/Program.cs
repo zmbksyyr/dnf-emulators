@@ -221,6 +221,7 @@ internal static class Program
                 .Concat(Group(nameof(CountTicketTests),CountTicketTests.Cases()))
                 .Concat(Group(nameof(TagItemTests),TagItemTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(TagItemTests),TagItemTests.FullCases()):[])
+                .Concat(suite=="full"?Group(nameof(WeddingTests),WeddingTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(CountTicketTests),CountTicketTests.FullCases()):[])
                 .Concat(Group(nameof(RaidItemTests),RaidItemTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(RaidItemTests),RaidItemTests.FullCases()):[])

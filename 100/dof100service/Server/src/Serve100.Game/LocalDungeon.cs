@@ -428,6 +428,8 @@ public sealed record LocalOperationHopeSelectCommand : SessionCommand;
 public sealed record LocalDungeonEnterCommand(uint Dungeon, bool NormalOptions, uint QuestHint, bool TrainingOptions=false) : SessionCommand
 {
     public LocalDungeonDefinition? AeternaEntry {get;init;}
+    /// <summary>大司祭处的情侣副本，不经过选图界面。</summary>
+    public LocalDungeonDefinition? CoupleEntry {get;init;}
     public LocalChannelState? ClassicArrival {get;init;}
     public byte Difficulty { get; init; }
     public ushort ChallengeStage {get;init;}
@@ -886,6 +888,12 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     run=new(context.SessionId,account.Epoch,character.Id,LocalDungeonPhase.Selecting,260+character.Area,[enter.Dungeon]);
                     current=true;
                 }
+                if(enter.CoupleEntry is not null)
+                {
+                    if(current)return Result(LocalDungeonStatus.Rejected,run,reason:"A dungeon run is already active");
+                    run=new(context.SessionId,account.Epoch,character.Id,LocalDungeonPhase.Selecting,0,[enter.Dungeon]);
+                    current=true;
+                }
                 // 固定难度的委托不提供难度选择，兼容选图界面的默认值。
                 if(run.Gate==201&&enter is {Dungeon:LocalNormalFiend.Dungeon,Difficulty:0})enter=enter with {Difficulty=2};
                 if(enter.Difficulty==0&&enter.Dungeon is LocalCountedDungeon.Revelation or LocalCountedDungeon.WeeklyRift)
@@ -981,7 +989,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     }
                     return Result(LocalDungeonStatus.EntryReplay,run);
                 }
-                if(!guide&&enter.AeternaEntry is null&&((run.Gate!=LocalTutorialRules.Gate && towns.DungeonGate(character.Town,character.Area)!=run.Gate)
+                if(!guide&&enter.AeternaEntry is null&&enter.CoupleEntry is null&&((run.Gate!=LocalTutorialRules.Gate && towns.DungeonGate(character.Town,character.Area)!=run.Gate)
                     ||!catalog.AvailableForCharacter(run.Gate,character).Contains(enter.Dungeon)))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"The current entrance or quest qualification changed after selection");
                 uint hint=enter.QuestHint==uint.MaxValue?0:enter.QuestHint;
@@ -1104,7 +1112,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 if(LocalWisdomRules.Supported(selectedDungeon)&&assetsStore is ILocalWiseDnfLifeStore exploration)
                     try{buff=LocalWiseDnfLifeRules.EntryBuff(await exploration.ReadWiseDnfLifeAsync(account,token),character.Job);}
                     catch(InvalidDataException){/* 活动存档不可用时按没有增益进图。 */}
-                try{definition=enter.AeternaEntry??(guide?RaidMap(selectedDungeon,arrivalMaze??seed):catalog.GetForCharacter(run.Gate,selectedDungeon,character,hint,eligible,enter.Difficulty,seed,enter.ChallengeStage,doubleEpic,buff));}
+                try{definition=enter.AeternaEntry??enter.CoupleEntry??(guide?RaidMap(selectedDungeon,arrivalMaze??seed):catalog.GetForCharacter(run.Gate,selectedDungeon,character,hint,eligible,enter.Difficulty,seed,enter.ChallengeStage,doubleEpic,buff));}
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 if(definition is null)return Result(LocalDungeonStatus.Rejected,run,reason:"No ordinary PVF maze is available");
                 if(LocalCountedDungeon.UsesLimit(definition.Id)&&assetsStore is null)

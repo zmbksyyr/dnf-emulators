@@ -1184,6 +1184,7 @@ public static class LocalQuestsRules
     // Multiple eligible dungeon/difficulty pairs share one counter. A three-value row ends in a count.
     private static bool MatchesClear(LocalQuestDefinition quest,uint dungeon,int difficulty)
     {
+        if(quest.Subtype==LocalWeddingRules.TrialSubtype&&quest.Grade=="wedding")return dungeon!=LocalWeddingRules.Dungeon;
         for(int i=0;i+1<quest.Data.Length;i+=2)
             if(quest.Data[i]==dungeon&&LocalQuestDrops.MeetsDifficulty(quest.Data[i+1],difficulty))return true;
         return false;

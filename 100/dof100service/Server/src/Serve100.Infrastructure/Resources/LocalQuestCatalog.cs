@@ -54,7 +54,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         // The full directory depends only on this provider's immutable resources.
         // Explicit subsets still read just their own rows and title rewards.
         var prepared=selected is null
-            ?resources.Cached("quest-catalog","town-quest-guides-v18",()=>new CachedRows(PrepareRows(index,null))).Value
+            ?resources.Cached("quest-catalog","town-quest-guides-v19",()=>new CachedRows(PrepareRows(index,null))).Value
             :PrepareRows(index,selected);
         _quests=prepared.Quests;_experience=prepared.Experience;PastQuests=prepared.Past;TicketQuests=prepared.Tickets;
         All=_quests.Values.OrderBy(q=>q.Id).ToImmutableArray();
@@ -199,7 +199,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         bool districtHunt=grade=="auto daily mission"&&Tag("type")=="hunt monster";
         bool autoDaily=grade=="daily mission"&&(id==6117&&Tag("type")=="hunt monster"||id==8926&&Tag("type")=="condition under clear"
             ||id==8746&&Tag("type")=="raid phase clear");
-        if(grade is not ("" or "normal" or "side" or "sub" or "epic" or "episode" or "mission" or "achievement" or "common unique" or "realization" or "system")
+        if(grade is not ("" or "normal" or "side" or "sub" or "epic" or "episode" or "mission" or "achievement" or "common unique" or "realization" or "system" or "wedding")
             &&!fateIntroduction&&!fateDungeon&&!dailyCollection&&!autoClear&&!districtHunt&&!autoDaily)
             throw new InvalidDataException("Repeated/daily or unknown quest grade is unsupported");
         int subtype=Scalar("sub type",-1);var data=Data("int data");
@@ -317,6 +317,8 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                 break;
             case LocalQuestKind.ClearCondition:
                 if(towerClear)break;
+                // 婚礼考验：任意普通地下城通关若干次。
+                if(grade=="wedding"&&subtype==LocalWeddingRules.TrialSubtype&&data is [-1,-1,>0 and <=511])break;
                 if(data.Length is <2 or >3||data[0]<=0||data[1]!=-1&&!(subtype==6&&data[1] is >=0 and <=4)
                     ||!(subtype==6&&(data.Length==2||data[2] is >0 and <=511)
                         ||subtype==11&&data.Length==3&&(data[2]==-1||data[2] is >0 and <=511)))

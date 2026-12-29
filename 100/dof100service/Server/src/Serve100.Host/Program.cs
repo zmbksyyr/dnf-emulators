@@ -203,6 +203,7 @@ public static class Program
             builder.Services.AddSingleton<ILocalCountTicketCatalog,LocalCountTicketCatalog>();
             builder.Services.AddSingleton<ILocalTagItemCatalog,LocalTagItemCatalog>();
             builder.Services.AddSingleton<ILocalRentalCatalog,LocalRentalCatalog>();
+            builder.Services.AddSingleton<ILocalWeddingCatalog,LocalWeddingCatalog>();
             builder.Services.AddSingleton<LocalAvatarConversionCatalog>();
             builder.Services.AddSingleton<LocalAvatarDisassemblyCatalog>();
             builder.Services.AddSingleton<LocalEmblemCompoundCatalog>();
@@ -655,6 +656,8 @@ public static class Program
             .PrepareGrantedItem(id,services.GetRequiredService<LocalPvfItemTemplates>()),quests:quests);
         if(delegatedCombat)routes=LocalRentalModule.Routes(routes,services.GetRequiredService<ILocalRentalCatalog>(),
             id=>services.GetRequiredService<LocalCommerceCatalog>().PrepareGrantedItem(id,services.GetRequiredService<LocalPvfItemTemplates>()));
+        if(delegatedCombat)routes=LocalWeddingModule.Routes(routes,services.GetRequiredService<ILocalWeddingCatalog>(),
+            ()=>((LocalDungeonCatalog)services.GetRequiredService<ILocalDungeonCatalog>()).Couple);
         routes=LocalAutomaticRepairModule.Routes(routes);
         routes=LocalCharacterServiceModule.Routes(LocalHpMpModule.Routes(routes.Concat(LocalSevenBuffModule.Routes())));
         routes=LocalCrystalContractModule.Routes(routes);
@@ -734,6 +737,12 @@ public static class Program
             executor=new LocalOzmaCompoundExecutor(services.GetRequiredService<SqliteStateStore>(),
                 new LocalOzmaCompoundCatalog(services.GetRequiredService<LocalPvfItemTemplates>()),executor);
             services.GetRequiredService<LocalPvfItemTemplates>().Prepare([LocalTagItemRules.Creation]);
+            var weddingFacts=new LocalActivityCatalog(services.GetRequiredService<PvfResourceProvider>(),services.GetRequiredService<LocalEquipmentCraftCatalog>());
+            executor=new LocalWeddingExecutor(services.GetRequiredService<SqliteStateStore>(),services.GetRequiredService<ILocalWeddingCatalog>(),id=>
+            {
+                services.GetRequiredService<LocalCommerceCatalog>().PrepareGrantedItem(id,services.GetRequiredService<LocalPvfItemTemplates>());
+                return services.GetRequiredService<ILocalItemTemplates>().Get(id);
+            },(dungeon,level)=>weddingFacts.Recommended(dungeon,level),executor);
             executor=new LocalRentalExecutor(services.GetRequiredService<SqliteStateStore>(),services.GetRequiredService<ILocalRentalCatalog>(),
                 services.GetRequiredService<ILocalItemTemplates>(),executor);
             executor=new LocalTagItemExecutor(services.GetRequiredService<SqliteStateStore>(),services.GetRequiredService<ILocalTagItemCatalog>(),

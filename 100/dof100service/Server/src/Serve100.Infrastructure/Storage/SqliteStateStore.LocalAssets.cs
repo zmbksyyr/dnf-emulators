@@ -562,7 +562,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         SqliteConnection? db=null;SqliteTransaction? transaction=null;
         try
         {
-            bool readOnly=unchanged&&favor is null&&adventure is null&&mining is null&&weiyangChange is null&&talismanChange is null&&collectBox is null;
+            bool readOnly=unchanged&&favor is null&&adventure is null&&mining is null&&weiyangChange is null&&talismanChange is null&&collectBox is null&&onWrite is null;
             db=await OpenLocal(token,writer:!readOnly,readOnly:readOnly);
             transaction=readOnly?db.BeginTransaction(deferred:true):await db.BeginWriteAsync(token);
             if(!readOnly)BeginPlayersWrite(db,transaction);
@@ -683,7 +683,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(unchanged)
             {
                 token.ThrowIfCancellationRequested();
-                if(adventure is not null||mining is not null||weiyangChange is not null||talismanChange is not null||collectBox is not null||favor is not null)FlushPlayers(db,transaction,token);
+                // 角色和背包都没变时，附带的文档仍要写入。
+                onWrite?.Invoke(new(db,transaction,db is NativeStorageSql.PlayersConnection));
+                if(onWrite is not null||adventure is not null||mining is not null||weiyangChange is not null||talismanChange is not null||collectBox is not null||favor is not null)FlushPlayers(db,transaction,token);
                 return new AssetsWrite(db,transaction,expected,before);
             }
             if(webTarget is not null)identityIndex=await ReadAccountAssetIdentities(db,transaction,current,token);
