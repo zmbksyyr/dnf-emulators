@@ -307,11 +307,12 @@ fn solo_difficulty_is_advertised_and_survives_reopen() {
     let (mut session, town) = login(&app, 11, 1);
     let permission = &town.iter().find(|p| p.id == 5).unwrap().body;
     assert_eq!((u32at(permission, 7).unwrap(), permission[11]), (992, 2));
+    let mut recent = crate::replay::RecentRequests::default();
+    assert!(recent.dispatch(&app, &mut session, 132, 2, &[], 0).unwrap().is_empty());
     app.dispatch(&mut session, 15, &[0; 4], 1).unwrap();
     let loc = session.loc;
     assert!(app.dispatch(&mut session, 132, &[1], 1).is_err());
     assert_eq!(session.scene, Scene::SoloSelection);
-    let mut recent = crate::replay::RecentRequests::default();
     let cancel = recent.dispatch(&app, &mut session, 132, 2, &[], 1).unwrap();
     assert_eq!(cancel[0], a(132, [1]));
     assert_eq!(

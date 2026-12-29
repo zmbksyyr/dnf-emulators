@@ -135,8 +135,8 @@ impl RecentRequests {
         {
             self.pending_walk = None;
         }
-        // 选角等场景可能静默忽略购买，未成交的请求不能占用入城后的订单序号。
-        if op == 21
+        // 错误场景下购买或取消选图可能静默返回，只有成功应答才占用序号。
+        if matches!(op, 21 | 132)
             && !packets
                 .iter()
                 .any(|p| p.kind == 1 && p.id == op && p.body.first() == Some(&1))
