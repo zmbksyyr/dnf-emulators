@@ -60,6 +60,7 @@ pub struct Quest {
     reveal_on_accept: Vec<u32>,
     character_rewards: Vec<(Option<u8>, Option<u8>, RewardItem)>,
     gold_multiple: u32,
+    item_only_reward: bool,
     difficulty: String,
     reward_uses_role_level: bool,
 }
@@ -456,6 +457,14 @@ impl Catalog {
         let table = self.rewards.as_ref()?;
         let (index, percent) = table.level_factor(quest, level)?;
         let amount = i64::from(*table.gold.get(index)?);
+        // 普通导航在读取 NPC 角色后才会消除。通讯引导、特殊触发沿用原来的金币规则。
+        if quest.item_only_reward && quest.epic && quest.progress.target == 1
+            && matches!(quest.objective, Objective::Meet(_) | Objective::ReachTown(_))
+            && quest.npc_range.is_none() && quest.meeting_guide.is_none()
+            && quest.dungeon_movie.is_none() && quest.question_choices == 0
+        {
+            return Some(0);
+        }
         let gold = amount.checked_mul(i64::from(percent))? / 100;
         gold.checked_mul(i64::from(quest.gold_multiple))
             .map(|value| value / 100)
@@ -1156,14 +1165,10 @@ impl Quest {
                 return None;
             }
         }
-        // 普通城镇主线只列物品时不附送等级金币。模板 0、数量 0 表示从奖励表取值。
-        let items_only = epic && target_count == 1 && gold.is_none()
-            && matches!(objective, Objective::Meet(_) | Objective::ReachTown(_))
+        // 模板 0、数量 0 是等级金币行。显式倍率也要保留。
+        let item_only_reward = gold.is_none() && !fields.contains_key("[gold multiple]")
             && text(field("[reward type]")) == Some("[item]")
-            && (!grants.is_empty() || !character_rewards.is_empty())
-            && npc_range.is_none() && meeting_guide.is_none() && dungeon_movie.is_none()
-            && question_choices == 0;
-        let default_gold_multiple = if items_only { 0 } else { 100 };
+            && (!grants.is_empty() || !character_rewards.is_empty());
         let quest = Self {
             progress: Milestone {
                 id: quest_progress_id(id),
@@ -1212,7 +1217,8 @@ impl Quest {
             excluded_characters,
             minimum_stage: target_stage.filter(|_| awakening_route).map(|stage| stage - 1),
             episode_town: fields.contains_key("[episode town use]"),
-            gold_multiple: u32::try_from(scalar(field("[gold multiple]"), default_gold_multiple)?).ok()?,
+            gold_multiple: u32::try_from(scalar(field("[gold multiple]"), 100)?).ok()?,
+            item_only_reward,
             difficulty: field("[difficulty]")
                 .first()
                 .and_then(|token| {
@@ -1977,7 +1983,7 @@ mod tests {
             }),
             ..Catalog::default()
         };
-        let gold = |reward: &[Token]| {
+        let parse = |reward: &[Token]| {
             let mut data = vec![
                 field("[grade]"), word("[epic]"), field("[level]"), int(1), int(110),
                 field("[npc index]"), int(11), field("[type]"), word("[meet npc]"),
@@ -1985,15 +1991,23 @@ mod tests {
                 field("[reward type]"), word("[item]"), field("[reward int data]"),
             ];
             data.extend_from_slice(reward);
-            let q = Quest::parse(41, &data, &items, &BTreeMap::new()).unwrap();
-            catalog.gold(&q, 1)
+            Quest::parse(41, &data, &items, &BTreeMap::new()).unwrap()
         };
+        let gold = |reward: &[Token]| catalog.gold(&parse(reward), 1);
         assert_eq!(gold(&[int(51), int(2)]), Some(0));
         assert_eq!(gold(&[int(51), word("[job]"), int(16), int(1), int(2)]), Some(0));
         assert_eq!(gold(&[int(0), int(0), int(51), int(2)]), Some(200));
         assert_eq!(gold(&[int(51), int(2), int(0), int(45)]), Some(45));
         assert_eq!(gold(&[int(51), int(2), field("[gold multiple]"), int(50)]), Some(100));
         assert_eq!(gold(&[int(0), int(0)]), Some(200));
+
+        let mut guided = parse(&[
+            int(51), int(2), field("[go guide]"), int(1), int(2), int(3), int(-1), int(0),
+        ]);
+        assert_eq!(guided.meeting_guide, Some((1, 2, 3)));
+        assert_eq!(catalog.gold(&guided, 1), Some(200));
+        guided.meeting_guide = None;
+        assert_eq!(catalog.gold(&guided, 1), Some(0));
     }
 
     #[test]
