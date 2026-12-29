@@ -12,20 +12,22 @@ internal static class BlackCrowEliteTests
     {
         yield return("BlackCrow elite C1810 resolves saved native identities, stats, equipment and real learned skills",Load);
         yield return("BlackCrow elite C1810 refuses wrong group, scene, missing member and changed login selection",Reject);
+        yield return("Dark Trace C1810 group one requires three stable escorts and a paid revival in the same run",Trace);
         yield return("BlackCrow elite 527 squad entry, C37 deployment, C72/C16 re-entry and daily preset lock use native players",Deployment);
     }
 
     private sealed class Store:ILocalRaidSquadStore,ILocalAdventureStore
     {
         public Func<Task>? BeforeProfile;
+        public LocalRaidSquad? Dark;
         public LocalRaidSquadMember? Member=new(307,[..Enumerable.Repeat(0,30)],false,0);
         public Task<ImmutableArray<LocalRaidSquad>> ReadRaidSquadsAsync(LocalAccountSnapshot account,CancellationToken token)
-            =>Task.FromResult<ImmutableArray<LocalRaidSquad>>([new(2,[null,null,Member,null])]);
+            =>Task.FromResult<ImmutableArray<LocalRaidSquad>>(Dark is {} squad?[squad]:[new(2,[null,null,Member,null])]);
         public async Task<(LocalAdventureProfile Profile,LocalAssetsSnapshot? Assets)> ReadAdventureAsync(LocalAccountSnapshot account,
             bool inventory,CancellationToken token)
         {
             if(BeforeProfile is not null)await BeforeProfile();
-            return (LocalAdventureProfile.Default(account) with {Characters=ImmutableDictionary<ushort,uint>.Empty.Add(1,301).Add(2,307)},null);
+            return (LocalAdventureProfile.Default(account) with {Characters=ImmutableDictionary<ushort,uint>.Empty.Add(1,301).Add(2,307).Add(3,308).Add(4,309)},null);
         }
         public Task<ImmutableArray<LocalRaidSquad>?> WriteRaidSquadAsync(LocalAccountSnapshot account,LocalRaidSquad squad,int frame,CancellationToken token)
             =>throw new NotSupportedException();
@@ -105,6 +107,60 @@ internal static class BlackCrowEliteTests
         await Denied();
         await f.Seed(f.Session.Snapshot.Get<LocalAccountSnapshot>()! with {Phase=LocalEntryPhase.Selected});
         await Denied();
+    }
+
+    private static async Task Trace()
+    {
+        await using var f=new Fixture();await f.Init();
+        var account=f.Session.Snapshot.Get<LocalAccountSnapshot>()!;
+        var original=account.Selected!;
+        var hero=original with {Town=79,Area=1,Gameplay=original.Gameplay with
+            {Quests=LocalQuestState.Empty with {Cleared=ImmutableDictionary<ushort,byte>.Empty.Add(12217,1)}}};
+        var ally=f.Member;
+        account=account with {Selected=hero,Characters=[hero,ally,ally with {Id=3,Job=2,StorageSlot=2,Name="Third"},
+            ally with {Id=4,Job=3,StorageSlot=3,Name="Fourth"}]};
+        await f.Seed(account);
+        var member=f.Teams.Member!;
+        f.Teams.Dark=new(1,[null,member,member with {CharacterId=308},member with {CharacterId=309}]);
+        var ctx=new RouteContext(f.Session,(_,_)=>ValueTask.CompletedTask,(_,_)=>ValueTask.CompletedTask){ChannelId=167};
+        Check.True(LocalBlackCrowEliteModule.TraceTeam(ctx)==null);
+        Check.Equal("LocalBlackCrowEliteRejected",await f.Load(2,167));
+        Check.Equal("LocalDarkEliteLoaded",await f.Load(1,167));
+        Check.Bytes([1,0],f.Frames.Last().Body);
+        var team=LocalBlackCrowEliteModule.TraceTeam(ctx)!;
+        Check.Equal(3,team.Members.Length);
+        var start=new LocalDungeonRoom(0,0,100,[]);
+        var end=new LocalDungeonRoom(1,0,101,[new(102,100,3)]);
+        var run=new LocalDungeonState(account.OwnerGuid,account.Epoch,hero.Id,LocalDungeonPhase.Loading,188,[],
+            new(9650,100,0,1,0,start)){RunId=Guid.NewGuid(),Room=start,RequestedDungeon=9650};
+        Check.True(LocalDarkDimension.ObserveTeam(run,null)==null);
+        Check.True(LocalDarkDimension.ObserveTeam(run,team with {Members=team.Members.RemoveAt(2)})==null);
+        var next=run with {TraceTeam=LocalDarkDimension.ObserveTeam(run,team),Room=end,
+            InitializedRooms=run.InitializedRooms.Add((start.X,start.Y))};
+        var changed=team with {Members=[..team.Members.Reverse()]};
+        Check.True(LocalDarkDimension.ObserveTeam(next,changed)==null);
+        Check.True(LocalDarkDimension.ObserveTeam(next with {TraceTeam=null},team)==null);
+        var clear=next with {TraceTeam=LocalDarkDimension.ObserveTeam(next,team),Phase=LocalDungeonPhase.Ready,
+            DungeonCleared=true,LastRevived=true,DeathCycle=1};
+        var rule=new LocalTitleRule(6540,1,10,26655,50,10,"custom quest",[1,0,1],false);
+        using var scope=LocalTitleQuestRules.UseCatalog([rule]);
+        var assets=new LocalAssetsSnapshot(account.OwnerGuid,account.Epoch,hero.Id,0,[]);
+        string fallen=$"death:{run.RunId:N}:1",paid=$"revive:{run.RunId:N}:1";
+        var receipts=assets.Receipts.Add("boss",new("boss","actor","dead"))
+            .Add(fallen,new(fallen,"cycle","self-forfeit-hp0")).Add(paid,new(paid,"cycle","coin:-1;hp/mp:maximum"));
+        assets=assets with {Receipts=receipts};
+        ushort Left(LocalDungeonState state,LocalAssetsSnapshot bag,LocalBlackCrowEliteTeam current)
+            =>LocalTitleQuestRules.Remaining(LocalDarkDimension.Complete(hero,bag,state,"boss",new(1,1,100,5,0,0,0,0),
+                null,DateTimeOffset.UtcNow,current).Character,rule);
+        Check.Equal((ushort)50,Left(clear,assets,changed));
+        Check.Equal((ushort)50,Left(clear,assets with {Receipts=receipts.Remove(fallen)},team));
+        Check.Equal((ushort)50,Left(clear,assets with {Receipts=receipts.Remove(paid)},team));
+        Check.Equal((ushort)50,Left(clear with {DeathCycle=2},assets,team));
+        Check.Equal((ushort)50,Left(clear with {TitleGmKill=true},assets,team));
+        Check.Equal((ushort)50,Left(clear with {Death=new(0,0,0,0,"new")},assets,team));
+        Check.Equal((ushort)49,Left(clear,assets,team));
+        await f.Seed(new LocalChannelState(LocalChannelKind.Town){SelectionGeneration=2});
+        Check.True(LocalBlackCrowEliteModule.TraceTeam(ctx)==null);
     }
 
     private static async Task<(SqliteStateStore Store,string Path)> NativeTeam()

@@ -8,7 +8,6 @@ internal static class QuestOfferTests
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
         yield return("Quest offers actual PVF: third awakening entry, Albert lesson and ended side conversations",Offers);
-        yield return("Quest offers actual PVF: nine Operation Hope missions finish from room evidence",Hope);
     }
     private static PvfResourceProvider Pvf()=>new(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
     private static LocalCharacter Actor(byte level,byte grow,params ushort[] cleared)
@@ -44,44 +43,6 @@ internal static class QuestOfferTests
             var taken=LocalQuestsRules.Accept(ready,assets,quest,quests);
             Check.True(Open(Clear(taken,3156),id));
         }
-        return Task.CompletedTask;
-    }
-
-    private static Task Hope()
-    {
-        using var pvf=Pvf();var quests=new LocalQuestCatalog(pvf);
-        ushort[] missions=Enumerable.Range(6171,9).Select(n=>(ushort)n).ToArray();quests.Prepare(missions.Append((ushort)6170));
-        var assets=new LocalAssetsSnapshot(Guid.NewGuid(),1,1,0,[]);
-        var actor=Actor(100,0x21,6170);
-        foreach(ushort id in missions)
-        {
-            var q=quests.Get(id)!;Check.True(q.UnsupportedReason is null,$"{id}: {q.UnsupportedReason}");
-            Check.Equal(new LocalQuestItemRequirement(10307438,60),q.Rewards.Single());
-            Check.True(LocalQuestsRules.AcceptanceIssue(Actor(100,0x21),q,quests) is not null);
-            actor=LocalQuestsRules.Accept(actor,assets,q,quests);
-        }
-        var finished=new HashSet<ushort>();
-        foreach(var d in OperationHopeRouteTests.LoadLayouts())
-        foreach(var room in d.Rooms.Where(r=>d.Hope!.Cells.ContainsKey(r.MapId)))
-        {
-            var run=new LocalDungeonState(Guid.NewGuid(),1,actor.Id,LocalDungeonPhase.Ready,77,[8523],d)
-                {RunId=Guid.NewGuid(),Room=room,Visited=[(room.X,room.Y)]};
-            var after=LocalDungeonCombatRules.AdvanceRoom(actor,assets,run,room,quests);
-            bool Done(LocalCharacter c,ushort id)=>c.Gameplay.Quests.Active[id].Remaining.All(n=>n==0);
-            foreach(ushort id in missions.Where(id=>Done(after,id)))
-            {
-                Check.Equal(LocalOperationHope.Mission(d,room),id);finished.Add(id);
-                LocalQuestsRules.RequireCompletedDungeonObjective(after,assets,quests.Get(id)!,quests);
-            }
-            Check.True(ReferenceEquals(after,LocalDungeonCombatRules.AdvanceRoom(after,assets,run,room,quests)));
-            foreach(var monster in room.Monsters.Where(m=>!LocalOperationHope.Controller(d,m)))
-            {
-                var killed=LocalQuestsRules.AdvanceDungeon(actor,assets,new($"dungeon-death:{run.RunId:N}:{monster.Code}",8523,
-                    LocalQuestDungeonEventKind.MonsterKilled,(int)monster.Code,Difficulty:d.Difficulty),quests);
-                finished.UnionWith(missions.Where(id=>Done(killed,id)));
-            }
-        }
-        Check.True(finished.SetEquals(missions),string.Join(',',missions.Except(finished)));
         return Task.CompletedTask;
     }
 }

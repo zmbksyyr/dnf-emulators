@@ -41,6 +41,8 @@ public static class LocalNpcPurchaseRules
         var buyer=account.Selected!;var request=proof.Request;
         if(account.Phase!=LocalEntryPhase.TownReady)throw new InvalidDataException("NPC purchase requires a ready town");
         var offer=Resolve(account,proof,catalog);
+        if(request.Shop==LocalGoldenDustRules.Shop||request.Npc==LocalGoldenDustRules.Npc)
+            LocalGoldenDustRules.RequireShop(buyer,proof,offer);
         var rule=offer.Purchase??throw new InvalidDataException("NPC purchase rule is unavailable");
         var product=rule.Product;
         uint count=offer.Equipment&&request.Count==0?1:request.Count;

@@ -137,9 +137,19 @@ public sealed partial class GmWebService
                     {
                         var info=ObjectOf(value);
                         var uid=info["accountId"]?.GetValue<long>()??account;
-                        bool connected=AccountKey(db,tx,uid) is string key
-                            &&operators.FindWebOwner(key)!=null;
-                        info[route=="event-center"?"accountOnline":"online"]=connected;
+                        var session=AccountKey(db,tx,uid) is string key?operators.FindWebOwner(key):null;
+                        info[route=="event-center"?"accountOnline":"online"]=session!=null;
+                        if(route=="event-center"&&session?.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null} player
+                            &&info["pcRoom"]?["accountProgress"] is JsonObject pc)
+                        {
+                            var liveRoom=store!.ProjectPcRoom(db,tx,uid,player);
+                            pc["onlineSeconds"]=liveRoom.Seconds;
+                            pc["reachedQqStages"]=liveRoom.Grade?LocalPcRoomRules.ReachedQqStages(liveRoom.Seconds):0;
+                            pc["timePointReachedStages"]=liveRoom.Reached;
+                            pc["legendaryRentalClaimedToday"]=liveRoom.Rental;
+                            if(info["activities"] is JsonArray list&&list.FirstOrDefault(row=>row?["eventId"]?.GetValue<int>()==228) is JsonObject row)
+                                row["accountProgressSummary"]=$"今日在线 {liveRoom.Seconds/60} 分钟，累计 {liveRoom.Progress} 步";
+                        }
                         value=info;
                     }
                 }
@@ -218,6 +228,7 @@ public sealed partial class GmWebService
             },quotas!=null?(db,tx)=>{if(receipts is not null)LocalReceiptEditor.Write(db,tx,priorReceipts!,receipts);}:null,
                 topics,token,quotas!=null?s=>s.Get<LocalAccountSnapshot>()?.Selected?.Id==local?LocalEntryQuotas.Busy(s,quotas.Contains):null:null,
                 target:topics.Contains("premium")||topics.Contains("adventure")?0:local);
+            if(route is "event-center/activities" or "event-center/pc-room")await store!.ReloadFestivalCalendarAsync(token);
             if(route=="drop-rates")
             {
                 LocalPlayPolicy.Current=LocalPlayPolicyStore.Load(database);

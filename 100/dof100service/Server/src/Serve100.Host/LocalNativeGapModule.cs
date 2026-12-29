@@ -33,7 +33,8 @@ public static class LocalNativeGapModule
         foreach(var route in routes)
         {
             taken.Add(route.Key);
-            yield return route;
+            yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:46 or 64 or 1829 or 1715}
+                ?new(route.Key,new LocalMileageLedger.Refresh(route.Value)):route;
         }
         var extra=new List<(ushort Op,IFrameHandler Handler)>
         {
@@ -161,8 +162,17 @@ public static class LocalNativeGapModule
                     var effect=await context.Session.SubmitAsync(new LocalMileageStageCommand(packet.Sequence,argument,Guid.NewGuid().ToString("N")),token);
                     if(effect.Outcome is LocalMileageOutcome {Result:LocalMileageStatus.StageClaimed} paid){claimed=true;balance=paid.After;}
                 }
+                else if(action==2&&(await store.ReadMileageStateAsync(account,token)).Achievements.SingleOrDefault(r=>r.Id==argument) is {} row)
+                {
+                    // 001FD250 只发送成就编号。重发不能消耗已达标的下一档。
+                    string intent=$"achievement:{context.Session.Id:N}:{account.Epoch}:{account.Selected.Id}:{packet.Sequence}:{argument}";
+                    var key=new Guid(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(intent)).AsSpan(0,16));
+                    var effect=await context.Session.SubmitAsync(new LocalMileageStageCommand(packet.Sequence,row.Claimed,key.ToString("N"),argument),token);
+                    if(effect.Outcome is LocalMileageOutcome {Result:LocalMileageStatus.StageClaimed} paid){claimed=true;balance=paid.After;}
+                }
                 var m=await store.ReadMileageMissionAsync(account,token);
                 var state=await store.ReadMileageStateAsync(account,token);
+                LocalMileageLedger.Remember(context.Session,account,state);
                 var template=Serve100.Protocol.Native.NativeFinishedTemplates.AfterBootstrap.Single(p=>p.Opcode==2091);
                 await Send(context,packet,1,1911,opened?[1]:new PacketWriter(13).U8(1).U32(claimed?0u:1u).U32((uint)action).U32((uint)argument).Bytes(),token);
                 if(balance!=wallet.Mileage)
@@ -197,13 +207,20 @@ public static class LocalNativeGapModule
             bool crow=context.ChannelId==LocalBlackCrowModule.ChannelId;
             bool deployed=crow&&snapshot.Get<LocalBlackCrowState>() is {Mode:LocalBlackCrowRules.SquadMode,Active:true} challenge
                 &&snapshot.Get<LocalAccountSnapshot>() is {} owner&&challenge.Current(owner,snapshot.Get<LocalChannelState>());
+            if(context.ChannelId==LocalChannelCatalog.DarkDimensionId&&snapshot.Get<LocalDungeonState>() is
+                {Gate:LocalDarkDimension.Gate,Definition.Id:LocalDarkDimension.Trace,Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready})
+                deployed=true;
             if(!deployed&&store is not null&&snapshot.Get<LocalAccountSnapshot>() is {Selected:not null,Phase:LocalEntryPhase.TownReady} account)
                 try
                 {
                     var (kind,rows)=LocalRaidSquadPackets.Read(packet.Body);
                     var saved=await store.WriteRaidSquadAsync(account,new(kind,[..rows.Select(row=>row is null?null
                         :new LocalRaidSquadMember(row.CharacterId,[..row.Skills],row.IsEventApc,row.EventApcId))]),packet.Sequence,token);
-                    if(saved is {} squads)state=SquadState(squads);
+                    if(saved is {} squads)
+                    {
+                        if(kind==LocalBlackCrowEliteTeam.DarkGroup)LocalBlackCrowEliteModule.ClearTrace(context.Session);
+                        state=SquadState(squads);
+                    }
                     else reason="Character";
                 }
                 catch(Exception ex) when(ex is ProtocolException or LocalEntryPersistenceException or LocalEntryLeaseException or InvalidDataException)

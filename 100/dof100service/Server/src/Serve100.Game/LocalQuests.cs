@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace Serve100.Game;
 
-public enum LocalQuestKind { MeetNpc,ClearMap,HuntEnemy,HuntMonster,Seeking,SeekAndMeetNpc,QuestClear,ReachRange,ClearCondition,Unsupported,Cinematic,Question,UseItemAndMeetNpc,DuelTraining,FateDungeon,ExpertPractice,StormLaneNavigation,Dazzlement,RaidClear,StoryBook,DuelRank,SirocoTrial,EpicProduction }
+public enum LocalQuestKind { MeetNpc,ClearMap,HuntEnemy,HuntMonster,Seeking,SeekAndMeetNpc,QuestClear,ReachRange,ClearCondition,Unsupported,Cinematic,Question,UseItemAndMeetNpc,DuelTraining,FateDungeon,ExpertPractice,StormLaneNavigation,Dazzlement,RaidClear,StoryBook,DuelRank,SirocoTrial,EpicProduction,DirectQuestClear,SoloDuel }
 public enum LocalQuestDungeonEventKind { MonsterKilled,RoomCleared,DungeonCleared }
 public sealed record LocalQuestDungeonEvent(string Key,int Dungeon,LocalQuestDungeonEventKind Kind,int MonsterCode=0,int MonsterKind=1,uint MapId=0,int Difficulty=0)
 {
@@ -40,6 +40,10 @@ public sealed record LocalQuestDefinition(ushort Id,LocalQuestKind Kind,int Subt
     // 仅 [relation quest] 唯一且无交付 NPC 的剧情清图任务可从结算窗口衔接。
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public ushort StorySuccessor {get;init;}
+    // [multi condition direct check] reads completed objectives without owning their lifecycle.
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public ushort MinimumDirectClears {get;init;}
+    public LocalPetQuestDefinition? PetQuest {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public int VideoCallNpc {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
@@ -67,8 +71,10 @@ public sealed record LocalQuestDefinition(ushort Id,LocalQuestKind Kind,int Subt
     public LocalQuestTownCinematicTarget? TownCinematicTarget {get;init;}
     public LocalQuestDungeonCinematicTarget? DungeonCinematicTarget {get;init;}
     public bool FateIntroduction {get;init;}
-    // 活动4171第三个引导任务8886：营地接取，在活动地下城领奖才完成。成品服交8885后接8886再进图。
+    // 活动4171的通关目标由同一局第五阶段首领提交，回营地后再交付。
     public bool FateDungeon {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalHopeMission? HopeMission {get;init;}
     public bool LegacyUpperAwakening {get;init;}
     public uint GoldAward {get;init;}
     // Native slot-expansion collection quests (649/650/2636) also charge gold as part
@@ -133,11 +139,14 @@ public static class LocalQuestsRules
             &&!c.Gameplay.StoryVolumes.Contains(q.Id)&&!state.Active.ContainsKey(q.Id))return "Story volume has not been read";
         if(q.FateIntroduction && (c.Town!=38 || c.Area!=1))return "Activity introduction is accepted at its Seria source NPC";
         if(q.FateDungeon && (c.Town!=135 || c.Area!=0))return "Activity dungeon quest is accepted at its camp NPC";
+        if(q.Grade==LocalOperationHope.MissionGrade&&(q.HopeMission is null||state.Cleared.GetValueOrDefault(LocalOperationHope.Quest)==0))
+            return "Operation Hope missions require the completed introduction and a prepared area";
         if(q.Kind==LocalQuestKind.ReachRange&&q.Subtype==0&&!LocalQuestTownRange.SupportedNpcObjective(q))
             return "Quest NPC range target has no frozen resource owner";
         if(q.Kind==LocalQuestKind.UseItemAndMeetNpc&&!LocalCommunicatorRules.Supported(q))return "Communicator resources are not frozen";
         if(q.Kind==LocalQuestKind.Question&&!LocalQuestQuestions.Supported(q))return "Question has no frozen NPC choice owner";
         if(state.Cleared.GetValueOrDefault(q.Id)!=0)return "Quest is already cleared";
+        if(q.PetQuest!=null&&!LocalPetQuestRules.Eligible(c,q))return "Quest requires the matching equipped pet and level";
         // The upper level limits acceptance. An already accepted side quest
         // can still finish after a level-up during the last required run.
         bool active=state.Active.ContainsKey(q.Id);
@@ -146,7 +155,6 @@ public static class LocalQuestsRules
         if(c.Level<q.MinimumLevel || c.Level>q.MaximumLevel&&!finishingSide&&!LocalDungeonEntryQuests.LateOffer(state,q,dungeonEntry) || q.Job>=0&&q.Job!=c.Job
             || q.Grow>=0&&q.Grow!=(c.Gameplay.Progression.GrowType&15))return "Quest level or character branch does not match";
         if(!active&&q.HiddenAfter.Any(id=>state.Cleared.GetValueOrDefault(id)!=0))return "Quest offer has ended";
-        if(q.Grade==LocalOperationHope.MissionGrade&&!LocalOperationHope.Allowed(c))return "Operation Hope is not unlocked";
         if(LocalBladeStory.AcceptanceIssue(c,q.Id) is {} bladeIssue)return bladeIssue;
         if(LocalQuestAdvancement.AcceptanceIssue(c,q) is {} advancement)return advancement;
         if(LocalExpertJobRules.AcceptanceIssue(c,q.Id) is {} expert)return expert;
@@ -176,6 +184,7 @@ public static class LocalQuestsRules
         if(AcceptanceIssue(c,q,catalog) is {} issue)throw new InvalidDataException(issue);
         if(c.Gameplay.Quests.Active.Count>=20)throw new InvalidDataException("Active quest capacity is full");
         var active=InitialActive(q);
+        if(q.PetQuest!=null)active=LocalPetQuestRules.Bind(c,q,active);
         var accepted=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Active=c.Gameplay.Quests.Active.Add(q.Id,active)}}};
         if(q.Id==LocalSirocoTrials.Parent)return LocalSirocoTrials.Attach(accepted,assets,q,catalog);
         return advanceTownRange?LocalQuestTownRange.Advance(c,accepted,[q],towns):accepted;
@@ -215,7 +224,7 @@ public static class LocalQuestsRules
     public static LocalActiveQuest ImportActive(LocalQuestDefinition quest,uint packed)
     {
         var state=InitialActive(quest);
-        if(quest.Kind is LocalQuestKind.DuelTraining or LocalQuestKind.DuelRank or LocalQuestKind.Question or LocalQuestKind.UseItemAndMeetNpc or LocalQuestKind.EpicProduction
+        if(quest.Kind is LocalQuestKind.DuelTraining or LocalQuestKind.DuelRank or LocalQuestKind.SoloDuel or LocalQuestKind.Question or LocalQuestKind.UseItemAndMeetNpc or LocalQuestKind.EpicProduction
             or LocalQuestKind.SeekAndMeetNpc or LocalQuestKind.Cinematic or LocalQuestKind.StormLaneNavigation)
             throw new InvalidDataException("The quest requires additional progress evidence");
         int count=state.Remaining.Length;
@@ -233,8 +242,8 @@ public static class LocalQuestsRules
     {
         ImmutableArray<uint> remaining=q.Kind==LocalQuestKind.DuelTraining?q.Data.Take(3).Select(n=>checked((uint)n)).ToImmutableArray():q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster
             ?Enumerable.Range(0,LocalQuestHuntTarget.Rows(q)).Select(i=>LocalQuestHuntTarget.Read(q,i).Count).ToImmutableArray()
-            :[checked((uint)(q.Kind==LocalQuestKind.SirocoTrial?q.Data[0]:q.Kind==LocalQuestKind.RaidClear||q.Kind==LocalQuestKind.ClearCondition&&q.Data.Length==3&&q.Data[2]>1?q.Data[2]:1))];
-        var active=new LocalActiveQuest(q.Hash,remaining,q.Kind is LocalQuestKind.DuelTraining or LocalQuestKind.DuelRank?ImmutableHashSet.Create("duel-accept:"+Guid.NewGuid().ToString("N")):ImmutableHashSet<string>.Empty);
+            :[checked((uint)(q.Kind is LocalQuestKind.SirocoTrial or LocalQuestKind.SoloDuel?q.Data[0]:q.Kind==LocalQuestKind.RaidClear||q.Kind==LocalQuestKind.ClearCondition&&q.Data.Length==3&&q.Data[2]>1?q.Data[2]:1))];
+        var active=new LocalActiveQuest(q.Hash,remaining,q.Kind is LocalQuestKind.DuelTraining or LocalQuestKind.DuelRank or LocalQuestKind.SoloDuel?ImmutableHashSet.Create("duel-accept:"+Guid.NewGuid().ToString("N")):ImmutableHashSet<string>.Empty);
         ValidateActive(q,active);return active;
     }
     public static LocalCharacter Abandon(LocalCharacter c,ushort id,ILocalQuestCatalog catalog)
@@ -259,6 +268,7 @@ public static class LocalQuestsRules
     public static uint Remaining(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,ILocalQuestCatalog catalog,bool inDungeon=false)
     {
         if(!c.Gameplay.Quests.Active.TryGetValue(q.Id,out var active))throw new InvalidDataException("Quest is not active");ValidateActive(q,active);
+        if(q.PetQuest!=null&&!LocalPetQuestRules.Eligible(c,q))return 1;
         if(active.GmReady||q.Kind==LocalQuestKind.StoryBook)return 0;
         if(q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster or LocalQuestKind.DuelTraining)
         {uint packed=0;for(int i=0;i<active.Remaining.Length;i++)packed|=active.Remaining[i]<<(9*i);return packed;}
@@ -270,6 +280,11 @@ public static class LocalQuestsRules
             {ulong missing=0;foreach(var r in requirements)missing+=r.Value-Math.Min(r.Value,held.GetValueOrDefault(r.Key));return (uint)Math.Min(511UL,missing)|(active.NpcMet?0u:1u<<9);}
             for(int i=0;i<q.Materials.Length;i++)if(held.GetValueOrDefault(q.Materials[i].Template)<requirements[q.Materials[i].Template])mask|=1u<<i;
             return mask;
+        }
+        if(q.Kind==LocalQuestKind.DirectQuestClear)
+        {
+            int done=q.Data.Count(id=>c.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)id)!=0);
+            return (uint)Math.Max(0,q.MinimumDirectClears-done);
         }
         if(q.Kind==LocalQuestKind.QuestClear)
         {
@@ -324,6 +339,7 @@ public static class LocalQuestsRules
     public static LocalCharacter Trigger(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,byte trigger,byte increment,ILocalQuestCatalog catalog,LocalDungeonState? run=null,LocalAccountSnapshot? account=null,bool hasExplicitTrigger=false,ILocalTownRoutes? towns=null)
     {
         if(increment!=0)throw new InvalidDataException("Client increments cannot create quest progress");
+        if(q.PetQuest!=null&&!LocalPetQuestRules.Eligible(c,q))throw new InvalidDataException("Pet quest owner changed");
         if(q.Kind==LocalQuestKind.EpicProduction&&trigger is 0 or 0x10&&run is null)
         { _=Remaining(c,assets,q,catalog);return c; }
         if(q.Kind==LocalQuestKind.DuelRank)
@@ -439,7 +455,7 @@ public static class LocalQuestsRules
         else if(q.Kind==LocalQuestKind.ExpertPractice)
             // 客户端在制作、附魔或自助分解成功后上报；进度已随该次操作提交。
             return c;
-        else if(q.Kind==LocalQuestKind.Seeking&&trigger is 0 or 1 || q.Kind==LocalQuestKind.QuestClear&&trigger==0)
+        else if(q.Kind==LocalQuestKind.Seeking&&trigger is 0 or 1 || q.Kind is LocalQuestKind.QuestClear or LocalQuestKind.DirectQuestClear&&trigger==0)
             // These callbacks confirm authoritative inventory, child flags or
             // saved position; rebuilding an equal profile is not a progress write.
             return c;
@@ -1198,6 +1214,29 @@ public static class LocalQuestsRules
         ValidateActive(q,active);
         return active.Remaining[0]==0?c:Set(c,id,active with {Remaining=[0],Receipts=active.Receipts.Add(key)});
     }
+    internal static LocalCharacter AdvanceFateFinal(LocalCharacter c,LocalFateRun run,string nodeReceipt,ILocalQuestCatalog catalog)
+    {
+        foreach(var (id,active) in c.Gameplay.Quests.Active)
+        {
+            if(catalog.Get(id) is not {Kind:LocalQuestKind.FateDungeon} quest||quest.Data[0]!=run.DungeonId
+                ||!IsCurrentDungeonCandidate(c,quest,catalog)||active.Remaining[0]==0)continue;
+            c=Set(c,id,active with {Remaining=[0],Receipts=[nodeReceipt]});
+        }
+        return c;
+    }
+    internal static Guid RequireFateFinal(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,ILocalQuestCatalog catalog)
+    {
+        if(!IsCurrentDungeonCandidate(c,q,catalog)||c.Gameplay.Quests.Active[q.Id] is not {Remaining:[0],Receipts.Count:1} active)
+            throw new InvalidDataException("Activity quest requires its final boss and camp NPC");
+        string key=active.Receipts.Single();
+        if(key.Split(':') is not ["fate-node",var run,"4",_]||!Guid.TryParseExact(run,"N",out var runId)
+            ||!assets.Receipts.TryGetValue(key,out var node))
+            throw new InvalidDataException("Activity quest lost the final node receipt");
+        using var result=JsonDocument.Parse(node.Result);
+        if(!result.RootElement.GetProperty("Completed").EnumerateArray().Select(n=>n.GetInt32()).SequenceEqual([0,1,2,3,4]))
+            throw new InvalidDataException("Activity quest requires all five phases in the same run");
+        return runId;
+    }
     public static LocalCharacter AdvanceDungeon(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDungeonEvent evidence,ILocalQuestCatalog catalog)
     {
         if(string.IsNullOrWhiteSpace(evidence.Key)||evidence.Key.Length>256 || evidence.Dungeon<=0 || evidence.Difficulty is <0 or >4 || !Enum.IsDefined(evidence.Kind))throw new InvalidDataException("Dungeon quest evidence has no stable identity");
@@ -1224,10 +1263,11 @@ public static class LocalQuestsRules
         foreach(var pair in c.Gameplay.Quests.Active)
         {
             var q=catalog.Get(pair.Key)??throw new InvalidDataException("Active quest definition disappeared");var active=pair.Value;ValidateActive(q,active);
-            if(active.Receipts.Contains(evidence.Key))continue;
+            if(active.Receipts.Contains(evidence.Key)||q.PetQuest!=null&&!LocalPetQuestRules.Eligible(c,q))continue;
             var next=active.Remaining.ToArray();bool changed=false;
             if(q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster && evidence.Kind==LocalQuestDungeonEventKind.MonsterKilled)
             {
+                if(q.Grade==LocalOperationHope.MissionGrade)continue; // 专用房间及 ACT 波次随同一次死亡提交。
                 if((q.Grade=="auto daily mission"||q.Id is >=12443 and <=12445)&&!q.DestinationDungeons.Contains(evidence.Dungeon))continue;
                 for(int i=0;i<next.Length;i++)
                     if(next[i]>0&&LocalQuestHuntTarget.Read(q,i).Matches(evidence)){next[i]--;changed=true;}
@@ -1306,7 +1346,7 @@ public static class LocalQuestsRules
     {
         byte grow=LocalQuestAdvancement.RewardGrowType(c,q);
         byte clearFlag=q.Kind==LocalQuestKind.Question?checked((byte)(LocalQuestQuestions.RequireAnswered(c,q)+1)):(byte)1;
-        var cleared=c.Gameplay.Quests.Cleared.SetItem(q.Id,clearFlag);
+        var cleared=q.PetQuest?.Output is null?c.Gameplay.Quests.Cleared.SetItem(q.Id,clearFlag):c.Gameplay.Quests.Cleared;
         var active=c.Gameplay.Quests.Active.Remove(q.Id);
         // 直接交付标记的父任务时，收起挂在其下的子步骤，不代领子任务奖励。
         if(c.Gameplay.Quests.Active.GetValueOrDefault(q.Id)?.GmReady==true&&q.Kind==LocalQuestKind.QuestClear)
@@ -1331,8 +1371,13 @@ public static class LocalQuestsRules
             || active.Remaining.Any(n=>n>511) || active.Receipts is null)throw new InvalidDataException("Saved quest objective shape differs from its frozen PVF definition");
         if(q.Kind==LocalQuestKind.DuelTraining){LocalQuestDuelTraining.ValidateActive(q,active);return;}
         if(q.Kind==LocalQuestKind.DuelRank){LocalDuelStory.ValidateActive(q,active);return;}
+        if(q.Kind==LocalQuestKind.SoloDuel){LocalSoloLessons.ValidateActive(q,active);return;}
         if(q.Kind==LocalQuestKind.UseItemAndMeetNpc){LocalCommunicatorRules.ValidateActive(q,active);return;}
         if(q.Kind==LocalQuestKind.Question){LocalQuestQuestions.ValidateActive(q,active);return;}
+        if(q is {Grade:"wedding",Kind:LocalQuestKind.ClearCondition}&&
+            (active.Remaining[0]+active.Receipts.Count!=q.Data[2]||active.Receipts.Any(key=>
+                !key.StartsWith("dungeon-clear:",StringComparison.Ordinal)||!Guid.TryParseExact(key[14..],"N",out var run)||run==Guid.Empty)))
+            throw new InvalidDataException("Wedding trial progress requires distinct settled dungeon runs");
         if(q.Kind==LocalQuestKind.EpicProduction&&(active.Remaining[0]>1
             ||(active.Remaining[0]==0)!=active.Receipts.Contains("epic-production:processed")))
             throw new InvalidDataException("Epic production objective has no processing record");
@@ -1368,6 +1413,14 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
         bool gmTownHandIn=!inDungeon&&command is LocalQuestTriggerCommand or LocalQuestCompleteCommand
             &&account.Selected?.Gameplay.Quests.Active.GetValueOrDefault(id)?.GmReady==true;
         var channel=context.Snapshot.Get<LocalChannelState>();var definition=quests.Get(id);
+        if(definition?.Kind==LocalQuestKind.SoloDuel&&command is LocalQuestAcceptCommand or LocalQuestCompleteCommand
+            &&(!delegatedCombat||inDungeon||gmTownHandIn||channel is {Kind:not LocalChannelKind.Town}
+                ||account is not {Phase:LocalEntryPhase.TownReady,Selected:{} student}||!LocalSoloLessons.AtAisha(student)))
+            return Result(LocalGameplayStatus.Rejected,"Solo lessons require the town instructor");
+        if(definition?.Grade=="wedding"&&command is LocalQuestAcceptCommand or LocalQuestCompleteCommand
+            &&(inDungeon||account is not {Phase:LocalEntryPhase.TownReady,Selected:{} priestVisitor}
+                ||!LocalWeddingTrial.AtPriest(priestVisitor)))
+            return Result(LocalGameplayStatus.Rejected,"Wedding trials require the outdoor priest");
         var arcade=context.Snapshot.Get<LocalArcadeState>();
         bool duelRank=delegatedCombat&&definition?.Kind==LocalQuestKind.DuelRank
             &&account is {Phase:LocalEntryPhase.Selected,Selected:{Level:>=LocalDuelStory.MinimumLevel,Gameplay.Initialized:true}}
@@ -1480,7 +1533,8 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 if(before.Receipts.TryGetValue(key,out var prior))
                 {
                     if(prior.Key!=key||prior.Revision<=0||prior.Revision>before.Revision||prior.Input!=input
-                        ||selected.Gameplay.Quests.Cleared.GetValueOrDefault(id)==0)throw new InvalidDataException("Quest completion receipt does not match this request and durable state");
+                        ||(q.PetQuest?.Output is null?selected.Gameplay.Quests.Cleared.GetValueOrDefault(id)==0:
+                            !LocalPetQuestRules.AlreadyEvolved(selected,q)))throw new InvalidDataException("Quest completion receipt does not match this request and durable state");
                     LocalQuestCompletionReceipt frozen;
                     try{frozen=JsonSerializer.Deserialize<LocalQuestCompletionReceipt>(prior.Result)??throw new InvalidDataException("Quest receipt result is missing");}
                     catch(JsonException ex){throw new InvalidDataException("Quest receipt result is invalid",ex);}
@@ -1505,6 +1559,8 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                         {QuestReplay=replay.Forget(id)});
                 }
                 LocalQuestDefinition? terminal=null;Guid completionRun=inDungeon?run!.RunId:Guid.Empty;
+                if(q.PetQuest!=null&&(gmTownHandIn||inDungeon||!LocalQuestsRules.IsCurrentDungeonCandidate(selected,q,quests)))
+                    throw new InvalidDataException("Pet quest requires the same equipped pet and a regular town hand-in");
                 if(!gmTownHandIn)RequireEvidence(selected.Gameplay.Quests.Cleared.GetValueOrDefault(id)!=0);
                 if(gmTownHandIn)
                 {
@@ -1513,6 +1569,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 }
                 else if(inDungeon&&q.Kind==LocalQuestKind.QuestClear)terminal=LocalQuestsRules.RequireCompletedDungeonTerminal(selected,before,q,quests,run!,account);
                 else if(inDungeon)LocalQuestsRules.RequireCompletedDungeonObjective(selected,before,q,quests,run,account);
+                else if(q.Kind==LocalQuestKind.FateDungeon)completionRun=LocalQuestsRules.RequireFateFinal(selected,before,q,quests);
                 else if(q.Kind==LocalQuestKind.UseItemAndMeetNpc)LocalCommunicatorRules.RequireCompleted(selected,before,q,towns);
                 else if(q.Kind==LocalQuestKind.Question)
                 {
@@ -1541,8 +1598,10 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     completionRun=LocalQuestsRules.RequireCompletedScriptTerminal(selected,before,q,quests,account);
                 else
                 {
-                    if(q.Kind==LocalQuestKind.DuelRank&&!LocalQuestsRules.IsCurrentDungeonCandidate(character,q,quests))
+                    if(q.Kind is LocalQuestKind.DuelRank or LocalQuestKind.SoloDuel&&!LocalQuestsRules.IsCurrentDungeonCandidate(character,q,quests))
                         throw new InvalidDataException("Duel lesson no longer belongs to the eligible quest branch");
+                    if(q.Kind==LocalQuestKind.DirectQuestClear&&LocalQuestsRules.AcceptanceIssue(character,q,quests) is {} branchIssue)
+                        throw new InvalidDataException(branchIssue);
                     if(q.Id==LocalSirocoTrials.Parent&&(!character.Gameplay.Quests.Active.ContainsKey(q.Id)
                         ||LocalQuestsRules.AcceptanceIssue(character,q,quests) is not null))
                         throw new InvalidDataException("Siroco trial reward requires its active mission");
@@ -1589,6 +1648,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                         grants.Add(LocalGiftBoxRules.Grant(template,reward.Count,rewardTime,quality) with {Detail=[]});
                     }
                     var beforeQuest=character.Gameplay;
+                    if(claimed.PetQuest?.Output!=null)character=LocalPetQuestRules.Evolve(character,claimed);
                     ulong previous=character.Gameplay.Progression.Experience;byte level=character.Level;
                     character=LocalQuestsRules.MarkCompleted(character,claimed);
                     character=LocalExpertJobRules.Learn(character,claimed.Id);
@@ -1666,7 +1726,9 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
             }
             if(status is LocalGameplayStatus.Accepted or LocalGameplayStatus.Abandoned or LocalGameplayStatus.Completed)
                 replay=replay.Forget(id);
-            var write=await store.PrepareGameplayChangeAsync(account,before,character,next,token);
+            var write=command is LocalQuestCompleteCommand&&q.PetQuest?.Output!=null
+                ?await store.PreparePetQuestAsync(account,before,new(q.Id,quests,character,next),token)
+                :await store.PrepareGameplayChangeAsync(account,before,character,next,token);
             try{return new("LocalQuests",Prepared:new LocalGameplayPrepared(write,account,before,character,next,
                 (a,b)=>new LocalGameplayOutcome(status,a,b,QuestId:id,Remaining:remaining,ExperienceAward:experience,Apply:true)
                 {ExperienceCommitted=experience>0,SpecialRewards=command is LocalQuestCompleteCommand&&character.Gameplay.SpecialAssets.Items!=selected.Gameplay.SpecialAssets.Items,QuestItemsChanged=(command is LocalQuestAcceptCommand or LocalQuestTriggerCommand)

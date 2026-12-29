@@ -65,8 +65,37 @@ public sealed class RouteRegistry
         try
         {
             var path=Environment.GetEnvironmentVariable("SERVE100_ROUTE_DUMP");
-            if(!string.IsNullOrEmpty(path))File.WriteAllLines(path,_handlers.Keys.Select(k=>$"{k.Transport} {k.Direction} {k.Class}/{k.Opcode}"));
+            if(!string.IsNullOrEmpty(path))
+            {
+                File.WriteAllLines(path,_handlers.Keys.Select(k=>$"{k.Transport} {k.Direction} {k.Class}/{k.Opcode}"));
+                // 只导出已装配的处理器类型。共用入口还有正文、背包和会话条件，链上出现不代表已执行。
+                File.WriteAllLines(path+".handlers.tsv",_handlers.Select(pair=>
+                    $"{pair.Key.Transport}\t{pair.Key.Direction}\t{pair.Key.Class}/{pair.Key.Opcode}\t{string.Join(" -> ",Chain(pair.Value))}")
+                    .Prepend("Transport\tDirection\tRoute\tHandlers"));
+            }
         }
+        catch(IOException){}
+    }
+    private static IEnumerable<string> Chain<T>(T root) where T:class
+    {
+        var seen=new HashSet<T>(ReferenceEqualityComparer.Instance);
+        IEnumerable<string> Walk(T node)
+        {
+            if(!seen.Add(node))yield break;
+            var type=node.GetType();
+            yield return type.FullName??type.Name;
+            foreach(var field in type.GetFields(System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Public))
+                if(typeof(T).IsAssignableFrom(field.FieldType)&&field.GetValue(node) is T next)
+                    foreach(string name in Walk(next))yield return name;
+        }
+        return Walk(root);
+    }
+    private static readonly string? ExecutorDump=Environment.GetEnvironmentVariable("SERVE100_ROUTE_DUMP");
+    private static int _dumped;
+    internal static void DescribeExecutors(ICommandExecutor root)
+    {
+        if(string.IsNullOrEmpty(ExecutorDump)||Interlocked.Exchange(ref _dumped,1)!=0)return;
+        try{File.WriteAllLines(ExecutorDump+".executors.txt",Chain(root));}
         catch(IOException){}
     }
     public bool TryGet(RouteKey key, out IFrameHandler handler) => _handlers.TryGetValue(key, out handler!);

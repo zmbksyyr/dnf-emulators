@@ -9,7 +9,8 @@ internal static class LocalDungeonFlow
     {
         int escort=LocalWisdomStory.StormEscortIndex(dungeon,room);
         return room.Monsters.Select((m,i)=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type)
-            {AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex,HellPhase=m.HellPhase,
+            {AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex,SharedPlacement=m.JoustAnchor,HellPhase=m.HellPhase,
+                SpecialPassiveIndex=m.ElevatorController?(byte)0:null,
                 FriendlyFollower=i==escort||m.StoryFriend,RidableTeam=m.RidableTeam}).ToArray();
     }
     private static byte WisdomDropType(LocalDungeonDefinition definition)=>definition.WisdomReward?.Pool switch
@@ -92,11 +93,7 @@ internal static class LocalDungeonFlow
                 await Reply(15,LocalEntryPackets.Ack());
                 if(outcome.Run.Gate==37&&context.Guilds is {} guilds)await Notice(731,guilds.DungeonProgress(selected.Id));
                 if(outcome.Run.Gate==49&&outcome.Assets is {} harlem&&selected.Level>=95)
-                {
-                    var daily=LocalHarlemDaily.Read(harlem,DateTimeOffset.UtcNow);
-                    await Notice(1524,[(byte)Math.Min(3,daily.Assault),(byte)Math.Min(1,daily.Hidden),(byte)daily.Weekday,0,0]);
-                    await Notice(1533,LocalHarlemModule.Dawn(daily));
-                }
+                    await LocalHarlemModule.PublishAsync(context,packet.Sequence,harlem,token);
                 // The native solo manager keeps self in slot0 with leader0
                 // (03F98595..03F985B1). Entry does not require a synthetic N9 party.
                 if(outcome.Run.Gate==LocalAbaddonRules.Gate)await AbaddonAsync(context,packet.Sequence,token);
@@ -277,6 +274,9 @@ internal static class LocalDungeonFlow
             // Native Oculus scene entry rebuilds its start/final defaults.
             if(outcome.Oculus is {Layout:not null} layoutParty)
                 await Notice(1770,LocalOculusModule.Rooms(layoutParty,outcome.Run));
+            // N1813 selects the mock-battle loader before N28 changes the scene.
+            if(outcome.Run.MockBattle is {} battle)
+                await Notice(1813,MonsterMockBattleCN.BuildNoti1813(battle.Spawns));
             await Notice(28,LocalDungeonPackets.Info(run));
             if(definition.Id==LocalWisdomRules.Dungeon)
                 await Notice(1774,LocalDungeonPackets.WisdomPreparedDrop(WisdomDropType(definition)));
@@ -290,6 +290,16 @@ internal static class LocalDungeonFlow
             }
         }
         if(outcome.Run.Gate!=LocalSirocoRun.Gate)await Notice(36,LocalEntryPackets.Fatigue(actor));
+        if(outcome.Result==LocalDungeonStatus.EntryStarted&&outcome.Assets is {} admitted)
+        {
+            if(definition.Id==530||LocalHarlemDaily.Mission(definition.Id))
+                await LocalHarlemModule.PublishAsync(context,sequence,admitted,token);
+            if(definition.Id==LocalCountedDungeon.Revelation)
+            {
+                await LocalDungeonSpecialRewardsModule.ProjectAsync(context,sequence,token,revelation:true);
+                await Notice(707,[]);
+            }
+        }
         if(outcome.Result==LocalDungeonStatus.EntryStarted&&definition.Hope is not null&&outcome.Assets is {} hopeAssets)
         {
             var remaining=LocalHopeAdmission.Remaining(hopeAssets,DateTimeOffset.UtcNow);

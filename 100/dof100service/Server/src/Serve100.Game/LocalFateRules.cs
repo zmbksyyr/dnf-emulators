@@ -152,7 +152,22 @@ public static class LocalFateRules
         else if(command.Phase!=phase || run.CompletedPhases.Contains(phase)
             || (run.LastNode is null?command.Node!=0:!layout.Nodes[run.LastNode.Value].Next.Contains(command.Node)))
             throw new InvalidDataException("Activity node does not follow the last committed edge");
-        int points=Math.Min(definition.Points[node.Type][phase],definition.PointLimit-before.ArchangelPoints);
+        int value=definition.Points[node.Type][phase];
+        if(before.DailyClaims.Contains(DayKey(now)+":"+phase))value=0;
+        else if(node.Type==3)
+        {
+            // DestinyTrip.Next accumulates every visited node in the current stage.
+            // Their base points are already credited here, so add only the bonus
+            // from [seven sins additional reward] when the boss is confirmed.
+            int bonus=SinSpent(before,definition) switch
+            {
+                >=60000=>50,>=45000=>40,>=30000=>30,>=15000=>20,>=10000=>10,_=>0
+            };
+            int stage=value+layout.Nodes.Values.Where(n=>run.CompletedNodes.ContainsKey($"{phase}:{n.Id}"))
+                .Sum(n=>definition.Points[n.Type][phase]);
+            value=checked(value+stage*bonus/100);
+        }
+        int points=Math.Min(value,definition.PointLimit-before.ArchangelPoints);
         string week=WeekKey(now);bool story=node.Type is 3 or 4 && before.StoryCount<definition.StoryCapacity && before.StoryWeek!=week;
         var nextRun=run with {Phase=phase,LastNode=command.Node,CompletedNodes=run.CompletedNodes.Add(key,body),EarnedPoints=checked(run.EarnedPoints+points)};
         if(node.Type==3)

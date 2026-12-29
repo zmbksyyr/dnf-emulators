@@ -14,6 +14,7 @@ internal static partial class QuestCallbackReplayTests
     private static IEnumerable<(string,Func<Task>)> PastCases()
     {
         yield return("Past quests native wire and resource eligibility preserve level branches children and excluded awards",PastRules);
+        yield return("Past quests invisible PVF scene flags follow completed parents on skip and N342",PastSceneFlags);
         yield return("Past quests SQLite preview rollback cancellation repeat and replacement owner retain zero rewards",PastLifecycle);
         yield return("Past quests carry required PVF story materials across level and branch boundaries",PastStoryMaterials);
         yield return("Past quests material grants share the SQLite commit and reject partial inventory writes",PastMaterialCommit);
@@ -95,6 +96,25 @@ internal static partial class QuestCallbackReplayTests
         Check.Equal((byte)1,f.Account.Selected!.Gameplay.Quests.Cleared[100]);
         Rejected((LocalGameplayOutcome)(await f.Executor().ExecuteAsync(new LocalPastQuestsCommand(false),stale,default)).Outcome!,LocalGameplayStatus.LeaseLost);
         Check.Equal(LocalGameplayStatus.Unchanged,(await f.Apply(new LocalPastQuestsCommand(false))).Result);
+    }
+    private static async Task PastSceneFlags()
+    {
+        using var pvf=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var quests=new LocalQuestCatalog(pvf);quests.Prepare([6211,6218,6308,6315,6352,6380,12372,12373,12384]);
+        var f=await PastFixture("scenes");var hero=f.Account.Selected!;
+        Check.Equal(3,quests.SceneParents.Length);
+        foreach(var (id,flag) in new (ushort,ushort)[]{(6211,6218),(6308,6315),(6352,6380)})
+        {
+            var parent=quests.SceneParents.Single(q=>q.Id==id);
+            Check.True(parent.SceneFlags.SequenceEqual([flag]));
+            Check.True(LocalQuestsRules.AcceptanceIssue(hero,quests.Get(flag)!,quests) is not null);
+            var older=hero with {Gameplay=hero.Gameplay with {Quests=LocalQuestState.Empty with {Cleared=LocalQuestState.Empty.Cleared.Add(id,1)}}};
+            Check.Equal((byte)1,LocalQuestsModule.NativeCleared(older,quests:quests)[4+flag]);
+            Check.True(!older.Gameplay.Quests.Cleared.ContainsKey(flag));
+            var skipped=LocalPastQuestsRules.Complete(hero with {Level=100},[parent with {Required=[],Parent=0}],default);
+            Check.True(skipped.Gameplay.Quests.Cleared.Keys.ToHashSet().SetEquals([id,flag]));
+            Check.True(ReferenceEquals(skipped,LocalPastQuestsRules.Complete(skipped,[parent],default)));
+        }
     }
     private static async Task PastTcp()
     {

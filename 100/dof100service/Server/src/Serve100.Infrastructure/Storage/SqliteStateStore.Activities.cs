@@ -79,19 +79,33 @@ public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissur
         if(facts.IsEmpty||db is not NativeStorageSql.PlayersConnection)return;
         var sql=new Db(db,tx);
         long uid=AdventureUid(sql,current.Account);
-        if(_activityCatalog!=null)IgnoreDamaged(()=>UpdateMileageObjectives(sql,uid,current,facts));
-        IgnoreDamaged(()=>
+        if(_activityCatalog!=null&&LocalFestivalCalendar.Active(2602))IgnoreDamaged(()=>UpdateMileageObjectives(sql,uid,current,facts));
+        if(LocalFestivalCalendar.Active(2585))IgnoreDamaged(()=>
         {
             var state=ReadWise(sql,uid,current);
             WriteWise(sql,uid,LocalWiseDnfLifeRules.Apply(state,facts));
         });
-        if(facts.Any(LocalFissureWatcherRules.Counts))
+        if(LocalFestivalCalendar.Active(143)&&facts.Any(LocalFissureWatcherRules.Counts))
             IgnoreDamaged(()=>WriteFissure(sql,uid,LocalFissureWatcherRules.Apply(ReadFissure(sql,uid),facts)));
-        if(facts.Any(LocalWeeklyMissionRules.Counts))
+        if(LocalFestivalCalendar.Active(2615)&&facts.Any(LocalWeeklyMissionRules.Counts))
             IgnoreDamaged(()=>WriteWeekly(sql,uid,LocalWeeklyMissionRules.Apply(ReadWeekly(sql,uid),facts)));
+        if(current.Selected is {} actor&&LocalBladeStory.IsBlade(actor)&&LocalFestivalCalendar.Active(368)
+            &&facts.Any(f=>LocalBladeFestivalRules.Area(f.Dungeon)))
+            IgnoreDamaged(()=>ApplyBladeFestival(sql,uid,actor,facts));
         int recommended=facts.Count(f=>f.Type==5);
+        if(recommended>0&&current.Selected!=null&&LocalFestivalCalendar.Active(374))
+            IgnoreDamaged(()=>ApplyProperDungeonClear(sql,uid,current,recommended));
+        if(recommended>0&&current.Selected!=null&&LocalFestivalCalendar.Active(2532))
+            IgnoreDamaged(()=>ApplyMockBattleClear(sql,uid,current,recommended));
+        if(recommended>0)IgnoreDamaged(()=>ApplyAirshipClear(sql,uid,recommended));
+        if(recommended>0&&current.Selected?.Level>=17&&LocalFestivalCalendar.Active(2208))IgnoreDamaged(()=>
+        {
+            var (doc,state)=FestivalAttendance(sql,uid,current);
+            var next=state.Clear(recommended);
+            if(next.Proper!=state.Proper)WriteFestivalAttendance(sql,uid,doc,next);
+        });
         // Type 5 只在新增推荐地下城的结算收据时出现。同时结清在线整秒，跨周只带入本周时长。
-        if(recommended>0)IgnoreDamaged(()=>
+        if(recommended>0&&LocalFestivalCalendar.Active(387))IgnoreDamaged(()=>
         {
             string? raw=AdventureDoc(sql,uid,"period_connection");
             var period=IncludeOnlineTime(current,ParsePeriodConnection(uid,raw),raw);
@@ -106,7 +120,7 @@ public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissur
             doc["ReachedMask"]=LocalPeriodConnectionRules.Reached(period with {OnlineSeconds=updated}).ReachedMask;
             WritePeriodDocument(sql,uid,doc);
         });
-        if(recommended>0)IgnoreDamaged(()=>
+        if(recommended>0&&LocalFestivalCalendar.Active(2531))IgnoreDamaged(()=>
         {
             var now=OnlineClock.GetUtcNow();
             var (state,doc)=SupportDocument(sql,uid,now);
@@ -120,6 +134,8 @@ public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissur
     {
         var sql=new Db(db,tx);
         long uid=AdventureUid(sql,account.Account);
+        IgnoreDamaged(()=>ChangePcRoomSession(sql,uid,account,start));
+        IgnoreDamaged(()=>ChangeFestivalAttendanceSession(sql,uid,account,start));
         if(_activityCatalog!=null)IgnoreDamaged(()=>UpdateMileageObjectives(sql,uid,account,[],start));
         IgnoreDamaged(()=>
         {
@@ -133,6 +149,7 @@ public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissur
             WriteActivityDocument(sql,uid,WiseDomain,doc);
         });
         if(!start)return;
+        if(LocalFestivalCalendar.Active(374))IgnoreDamaged(()=>ApplyProperDungeonClear(sql,uid,account,0));
         IgnoreDamaged(()=>WriteFissure(sql,uid,ReadFissure(sql,uid)));
         IgnoreDamaged(()=>WriteWeekly(sql,uid,LocalWeeklyMissionRules.Visit(StoredWeekly(sql,uid),OnlineClock.GetUtcNow())));
     }

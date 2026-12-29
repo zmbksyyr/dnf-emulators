@@ -106,7 +106,7 @@ public static class NativeFinishedModule
         // 请求是 01 加七个零，不指定长度会被裁成 1 字节，永远得不到回应。
         BodyProbes.Register(LocalBurningFatigueModule.RequestOpcode,new ParseBodyProbe(body=>
         {
-            if(!LocalBurningFatigueRules.IsOpenRequest(body))throw new ProtocolException("Unsupported burning-fatigue payload");
+            if(!LocalBurningFatigueRules.IsToggleRequest(body))throw new ProtocolException("Unsupported burning-fatigue payload");
         }));
         if(!registered.Contains(burningFatigue))
             yield return new(burningFatigue,new LocalBurningFatigueModule.ToggleHandler());
@@ -310,7 +310,11 @@ public static class NativeFinishedModule
                 }
                 if(sendTitles)await SendPushes(TitleSnapshot,"reselect",packet,context,token);
                 if(sendMining)await SendPushes(MiningSnapshot,"reselect",packet,context,token);
-                if(sendFissure)await SendFissure(context,packet.Sequence,token);
+                if(sendFissure)
+                {
+                    await SendFissure(context,packet.Sequence,token);
+                    await SendActivityStatus(context,packet.Sequence,token);
+                }
             }
             NativeFinishedTemplates.Push[]? pushes=packet.Opcode switch
             {
@@ -327,9 +331,23 @@ public static class NativeFinishedModule
             return result;
         }
         // 短进城和新手回城都可能没有完整的 C143。只补当日账号真实状态，不发静态全零模板。
+        // 重新选角和换线可直接进入 C120，不会再收到触发 AfterBootstrap 的 C143。
+        private static async ValueTask SendActivityStatus(RouteContext context,ushort sequence,CancellationToken token)
+        {
+            ValueTask Send(ushort opcode,byte[] body)=>context.SendAsync(
+                PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
+            if(LocalFestivalModule.ShouldSend(1616)&&await LocalProperDungeonModule.BootstrapAsync(context.Session,token) is {Length:>0} weekly)
+                await Send(1616,weekly);
+            if(LocalFestivalModule.ShouldSend(1761)&&await LocalPeriodConnectionModule.TryBootstrap(context.Session,token) is {} period)
+                await Send(1761,period);
+            if(LocalFestivalModule.ShouldSend(2047)&&await LocalDailyAttendanceModule.StatusAsync(context.Session,token) is {} daily)
+                await Send(2047,daily);
+            await LocalWeeklyMissionModule.PushAsync(context,sequence,false,token);
+        }
         private static async ValueTask SendFissure(RouteContext context,ushort sequence,CancellationToken token)
         {
             var flags=Sessions.GetOrCreateValue(context.Session);
+            if(!LocalFestivalCalendar.Active(143))return;
             lock(flags)if(flags.FissureSent)return;
             var body=await LocalFissureWatcherModule.Bootstrap(context.Session,[],token);
             if(body.Length==0)return;
@@ -345,7 +363,7 @@ public static class NativeFinishedModule
             var season=pushes.Any(p=>p.Opcode is 1850 or 1851 or 1852)?battlePass?.Invoke():null;
             (byte[] Profile,byte[] Counters,byte[]? Challenges)? adventure=null;
             bool bootstrap=ReferenceEquals(pushes,NativeFinishedTemplates.AfterBootstrap);
-            bool attendance=bootstrap;
+            bool attendance=bootstrap&&LocalFestivalCalendar.Active(2586);
             // A fresh login has not necessarily materialized its character assets
             // yet. Read the committed snapshot before projecting attendance state.
             if(bootstrap
@@ -367,14 +385,14 @@ public static class NativeFinishedModule
             if(bootstrap)
                 pushes=LocalPeriodConnectionModule.WithBootstrapStatus(pushes,context.Session.Snapshot.Get<LocalAccountSnapshot>());
             if(attendance)
-                pushes=LocalDailyAttendanceModule.WithBootstrapStatus(pushes,context.Session.Snapshot.Get<LocalAssetsSnapshot>(),true);
+                pushes=await LocalDailyAttendanceModule.WithBootstrapStatusAsync(pushes,context.Session,token);
             var titleFlags=titles!=null?Sessions.GetOrCreateValue(context.Session):null;
             foreach(var push in pushes)
             {
                 if(titleFlags is not null&&push.Opcode is LocalTitleQuestPackets.Category or LocalTitleQuestPackets.List)
                     lock(titleFlags){if(titleFlags.TitlesSent)continue;}
                 // N1811 回归签到只发给活动期内的账号（没有回归资格的账号成品服也不发）。
-                if(push.Opcode==1811)
+                if(push.Opcode==1811&&LocalFestivalCalendar.Active(2531))
                 {
                     if(await LocalSupportGiftModule.AttendanceBootstrap(context.Session,token) is {} attendanceBody)
                     {
@@ -384,6 +402,11 @@ public static class NativeFinishedModule
                     continue;
                 }
                 if(!Sent(push))continue;
+                if(!LocalFestivalModule.ShouldSend(push.Opcode))
+                {
+                    if(push.Opcode==538&&await LocalWeeklyMissionModule.PushAsync(context,packet.Sequence,true,token))sent++;
+                    continue;
+                }
                 // N24 and the room's own N1367 are projected together by LocalEntryModule.
                 // The captured FFFFFFFF would erase the selected character's destination.
                 if(push.Opcode==LocalEntryPackets.SeriaSignOpcode
@@ -423,8 +446,11 @@ public static class NativeFinishedModule
                     2091=>await LocalMileageLedger.ObjectivesAsync(context,push.Body,token),
                     538=>await LocalFissureWatcherModule.Bootstrap(context.Session,push.Body,token),
                     1761=>periodState!,
+                    1616=>await LocalProperDungeonModule.BootstrapAsync(context.Session,token),
                     _=>PushBody(context,push)
                 };
+                if(push.Opcode==1616&&body.Length==0)continue;
+                if(push.Opcode==108)body=LocalFestivalModule.Calendar(body);
                 if(push.Opcode==413&&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} mileageWallet
                     &&body.Length>=5&&BitConverter.ToUInt32(body,1)==mileageWallet.Mileage)
                 {
@@ -450,7 +476,7 @@ public static class NativeFinishedModule
                 // state comes from the character receipt, never the template.
                 if(push.Opcode==1863)
                 {
-                    var state=await LocalBurningFatigueModule.ProjectAsync(context.Session,token);
+                    var state=LocalFestivalCalendar.Active(115)?await LocalBurningFatigueModule.ProjectAsync(context.Session,token):LocalBurningFatigueModule.State(false);
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,
                         LocalBurningFatigueModule.StateOpcode,packet.Sequence,state),token);
                     sent++;
@@ -459,7 +485,11 @@ public static class NativeFinishedModule
                 if(push.Opcode==538&&await LocalWeeklyMissionModule.PushAsync(context,packet.Sequence,true,token))sent++;
             }
             if(bootstrap)sent+=await LocalRaidTrophyModule.RefreshAsync(context,packet.Sequence,token);
-            if(ReferenceEquals(pushes,AfterOpening))await SendFissure(context,packet.Sequence,token);
+            if(ReferenceEquals(pushes,AfterOpening))
+            {
+                await SendFissure(context,packet.Sequence,token);
+                await SendActivityStatus(context,packet.Sequence,token);
+            }
             await context.RecordResultAsync("NativeFinishedPushes",$"{when}=1/{packet.Opcode}; count={sent}");
         }
         // 0/413 商城积分：模板是 0，换成账号钱包里的真实积分。

@@ -307,7 +307,14 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             checked((uint)s.Get("inventory_limit")),checked((ushort)s.Get("hp_regen_speed")),checked((ushort)s.Get("mp_regen_speed")),checked((uint)s.Get("move_speed")),
             checked((ushort)s.Get("attack_speed")),checked((ushort)s.Get("cast_speed")),checked((ushort)s.Get("hit_recovery")),checked((ushort)s.Get("jump_power")),checked((uint)s.Get("weight"))));
     }
-    private sealed class Handler(LocalEntryModule module) : IFrameHandler, IBodyProbe
+    internal async ValueTask<bool> InLessonPartyAsync(GameSession session,CancellationToken token)
+        =>_world!=null&&await _world.InPartyAsync(session,token);
+
+    // 课堂由爱莎旁的普通聊天发起。课程只从服务端表取得，原生 C16 没有指定课程的字段。
+    internal ValueTask<RouteResult> EnterLessonAsync(LocalSoloLesson lesson,ushort sequence,RouteContext context,CancellationToken token)
+        =>new Handler(this,lesson).HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,16,sequence,false,[],[]),context,token);
+
+    private sealed class Handler(LocalEntryModule module,LocalSoloLesson? lesson=null) : IFrameHandler, IBodyProbe
     {
         public bool Accepts(WirePacket packet)
         {
@@ -402,7 +409,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 var (role,count)=await module._world.DungeonRoleAsync(context.Session,token);
                 partySize=count;
                 string? refusal=role==PartyDungeonRole.Member?"组队中只有队长可以选择副本，请等待队长进入。"
-                    :role==PartyDungeonRole.Leader&&packet.Opcode==16&&PartyUnsupported(RequestParser.Enter(packet.Body).Dungeon)
+                    :role==PartyDungeonRole.Leader&&packet.Opcode==16&&(lesson!=null||PartyUnsupported(RequestParser.Enter(packet.Body).Dungeon))
                     ?"该副本暂不支持组队进入；请先退出队伍后单人进入。":null;
                 if(refusal is null&&LocalChannelCatalog.IsOculus(context.ChannelId)
                     &&!await LocalOculusModule.TeamCurrentAsync(module._world,context,token))
@@ -433,11 +440,19 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     }
                     command=new LocalOperationHopeSelectCommand();break;
                 case 16:
+                    if(lesson!=null)
+                    {
+                        command=new LocalDungeonEnterCommand(lesson.Dungeon,true,0){Difficulty=2,SoloLesson=lesson};
+                        break;
+                    }
                     var dungeon=RequestParser.Enter(packet.Body);
                     command=new LocalDungeonEnterCommand(dungeon.Dungeon,LocalDungeonPackets.SupportedOptions(dungeon),dungeon.QuestHint,
                         LocalDungeonPackets.SupportedTrainingOptions(dungeon))
                         {Difficulty=dungeon.Difficulty,ChallengeStage=dungeon.Field5,PartySize=partySize};break;
-                case 37: LocalDungeonPackets.ReadLoaded(packet.Body);command=new LocalDungeonLoadedCommand();break;
+                case 37:
+                    LocalDungeonPackets.ReadLoaded(packet.Body);
+                    command=new LocalDungeonLoadedCommand{TraceTeam=LocalBlackCrowEliteModule.TraceTeam(context)};
+                    break;
                 case 191: var control=LocalDungeonPackets.ReadSceneControl(packet.Body);command=new LocalDungeonSceneControlCommand(control.State,control.Kind);break;
                 case 45:
                     var destination=LocalDungeonPackets.ReadMove(packet.Body);
@@ -567,6 +582,12 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             }
             if(result.Outcome is LocalDungeonOutcome dungeonOutcome)
             {
+                if(lesson!=null&&dungeonOutcome.Result==LocalDungeonStatus.EntryStarted)
+                {
+                    // 典藏 1.2 GameServer.SoloDuel：ACK15、N27 后才发入场包，拒绝时不切换场景。
+                    await Reply(15,[1,1,0]);
+                    dungeonOutcome=dungeonOutcome with {PrepareSelector=true};
+                }
                 if(packet.Opcode==15&&dungeonOutcome is {Result:LocalDungeonStatus.SelectorOpened,Run.Phase:LocalDungeonPhase.Selecting}
                     &&module._world is {} town&&!LocalPartyWorld.Forwarding)
                 {

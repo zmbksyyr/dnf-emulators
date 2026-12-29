@@ -9,6 +9,19 @@ public static class LocalBlackCrowEliteModule
 {
     private sealed record Sent(Guid Run);
     private static readonly ConditionalWeakTable<GameSession,Sent> Projected=new();
+    private sealed record DarkSelection(long Epoch,long Generation,LocalBlackCrowEliteTeam Team);
+    private static readonly ConditionalWeakTable<GameSession,DarkSelection> DarkProjected=new();
+    internal static void ClearTrace(GameSession session)=>DarkProjected.Remove(session);
+
+    // 只有 C1810 成功投影过的组才交给 C37。选角、换线以及不同角色不能继承。
+    public static LocalBlackCrowEliteTeam? TraceTeam(RouteContext context)
+    {
+        var snapshot=context.Session.Snapshot;
+        return context.ChannelId==LocalChannelCatalog.DarkDimensionId&&DarkProjected.TryGetValue(context.Session,out var sent)
+            &&snapshot.Get<LocalAccountSnapshot>() is {Phase:LocalEntryPhase.TownReady,Selected:{} hero} account
+            &&LocalEntryRules.Owns(account,context.Session.Id)&&account.Epoch==sent.Epoch&&hero.Id==sent.Team.Owner
+            &&snapshot.Get<LocalChannelState>()?.SelectionGeneration==sent.Generation?sent.Team:null;
+    }
 
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Wrap(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
         ILocalRaidSquadStore? store)
@@ -119,21 +132,36 @@ public static class LocalBlackCrowEliteModule
             var snapshot=context.Session.Snapshot;
             var account=snapshot.Get<LocalAccountSnapshot>();
             long generation=snapshot.Get<LocalChannelState>()?.SelectionGeneration??-1;
+            bool dark=context.ChannelId==LocalChannelCatalog.DarkDimensionId;
+            int group=dark?LocalBlackCrowEliteTeam.DarkGroup:LocalBlackCrowEliteTeam.Group;
             if(account is null||store is not ILocalAdventureStore
-                ||packet.Body.Length!=2||LocalBlackCrowElitePackets.Read(packet.Body)!=LocalBlackCrowElitePackets.Group)
+                ||packet.Body.Length!=2||LocalBlackCrowElitePackets.Read(packet.Body)!=group)
                 return await Refuse("SceneOrGroup");
+            bool CanLoad()
+            {
+                if(!dark)return Available(context,account,generation);
+                var current=context.Session.Snapshot;
+                return LocalEntryRules.Owns(account,context.Session.Id)&&current.Get<LocalAccountSnapshot>()==account
+                    &&current.Get<LocalChannelState>() is {Kind:LocalChannelKind.Town} channel&&channel.SelectionGeneration==generation
+                    &&account is {Phase:LocalEntryPhase.TownReady,Selected:{Town:79} hero}&&LocalDarkDimension.Allowed(hero)
+                    &&current.Get<LocalTownRecovery>()?.Current(account)!=true
+                    &&current.Get<LocalDungeonState>() is null or {Phase:LocalDungeonPhase.Idle}
+                        or {Gate:LocalDarkDimension.Gate,Phase:LocalDungeonPhase.Selecting}
+                        or {Gate:LocalDarkDimension.Gate,Definition.Id:LocalDarkDimension.Trace,PartyMemberCount:1};
+            }
             // C1810 可能迟于开始包到达；只重投同一局已核定的编成，不在战斗过程中重新选人。
             var deployed=snapshot.Get<LocalBlackCrowState>() is {Elites:{} active} state
                 &&snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready} run
                 &&Current(context,state,run,account)?active:null;
-            if(deployed is null&&!Available(context,account,generation))return await Refuse("SceneOrGroup");
+            if(deployed is null&&!CanLoad())return await Refuse("SceneOrGroup");
             byte[]? details;
+            LocalBlackCrowEliteTeam? team;
             try
             {
-                var team=deployed??await LocalBlackCrowEliteTeam.PrepareAsync(store,account,token);
+                team=deployed??await LocalBlackCrowEliteTeam.PrepareAsync(store,account,token,group);
                 if(team is null)return await Refuse("NoSquad");
                 details=Project(account,team);
-                if(details is null||deployed is null&&!Available(context,account,generation))return await Refuse("Roster");
+                if(details is null||deployed is null&&!CanLoad())return await Refuse("Roster");
             }
             catch(Exception ex) when(ex is ProtocolException or LocalEntryPersistenceException or LocalEntryLeaseException
                 or InvalidDataException or OverflowException or InvalidOperationException or ArgumentException)
@@ -141,6 +169,11 @@ public static class LocalBlackCrowEliteModule
             await Send(1,LocalBlackCrowElitePackets.Load,[1]);
             await Send(0,LocalBlackCrowElitePackets.Details,details);
             await Send(0,LocalBlackCrowElitePackets.Actors,packet.Body);
+            if(dark)
+            {
+                DarkProjected.AddOrUpdate(context.Session,new(account.Epoch,generation,team));
+                return new("LocalDarkEliteLoaded");
+            }
             return new("LocalBlackCrowEliteLoaded");
 
             ValueTask Send(byte cls,ushort op,byte[] body)

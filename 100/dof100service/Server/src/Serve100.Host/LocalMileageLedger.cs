@@ -1,5 +1,7 @@
 using Serve100.Game;
 using Serve100.Infrastructure.Storage;
+using Serve100.Protocol;
+using System.Runtime.CompilerServices;
 
 namespace Serve100.Host;
 
@@ -17,7 +19,7 @@ public static class LocalMileageLedger
         var state=new LocalMileageMissionState([..new int[10]],0,0);
         if(Store is {} store&&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null} account)
         {
-            try{state=await store.ReadMileageStateAsync(account,token);}
+            try{state=await store.ReadMileageStateAsync(account,token);Remember(context.Session,account,state);}
             catch(Exception error) when(error is LocalEntryPersistenceException or InvalidDataException or LocalEntryLeaseException){}
         }
         return Objectives(template,state);
@@ -29,8 +31,63 @@ public static class LocalMileageLedger
         void Int(int at,int value)=>System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(at),value);
         Int(0,state.Points);
         for(int i=0;i<4;i++)body[4+i]=(byte)(state.Stages>>i&1);
-        for(int i=0;i<10;i++){Int(12+12*i,state.Progress[i]);Int(16+12*i,state.Claimed>>i&1);}
+        for(int i=0;i<10;i++){Int(8+12*i,i+1);Int(12+12*i,state.Progress[i]);Int(16+12*i,state.Claimed>>i&1);}
+        // 001FC190 固定读 0x224。末 35 行每行是编号、进度、已领档数。
+        body.AsSpan(128,35*12).Clear();
+        for(int i=0;i<state.Achievements.Length;i++)
+        {
+            var row=state.Achievements[i];
+            Int(128+12*i,row.Id);Int(132+12*i,row.Progress);Int(136+12*i,row.Claimed);
+        }
         return body;
+    }
+
+    // 001FC330 分两次读行数，每行 12 字节。任务已领为首字节，成就已领为整个整数。
+    public static byte[] Delta(LocalMileageMissionState old,LocalMileageMissionState state)
+    {
+        var tasks=Enumerable.Range(0,10).Where(i=>old.Progress[i]!=state.Progress[i]||((old.Claimed^state.Claimed)>>i&1)!=0).ToArray();
+        var rows=state.Achievements.Where(r=>!old.Achievements.Contains(r)).ToArray();
+        if(tasks.Length==0&&rows.Length==0)return [];
+        var writer=new PacketWriter(8+12*(tasks.Length+rows.Length)).U32((uint)tasks.Length);
+        foreach(int i in tasks)writer.U32((uint)(i+1)).U32((uint)state.Progress[i]).U32((uint)(state.Claimed>>i&1));
+        writer.U32((uint)rows.Length);
+        foreach(var row in rows)writer.U32((uint)row.Id).U32((uint)row.Progress).U32((uint)row.Claimed);
+        return writer.Bytes();
+    }
+    private sealed class View
+    {
+        public long Epoch,Next;
+        public ushort Actor;
+        public LocalMileageMissionState? Last;
+    }
+    private static readonly ConditionalWeakTable<GameSession,View> Views=new();
+    internal static void Remember(GameSession session,LocalAccountSnapshot account,LocalMileageMissionState state)
+    {
+        var view=Views.GetOrCreateValue(session);
+        view.Epoch=account.Epoch;
+        view.Actor=account.Selected!.Id;
+        view.Last=state;
+        view.Next=Environment.TickCount64+30000;
+    }
+    internal sealed class Refresh(IFrameHandler inner):IFrameHandler,IBodyProbe
+    {
+        public bool Accepts(WirePacket packet)=>inner is not IBodyProbe probe||probe.Accepts(packet);
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var result=await inner.HandleAsync(packet,context,token);
+            if(Store is not {} store||!LocalFestivalCalendar.Active(2602)||
+                !Views.TryGetValue(context.Session,out var view)||view.Last is not {} old||
+                packet.Opcode==1715&&Environment.TickCount64<view.Next||
+                context.Session.Snapshot.Get<LocalAccountSnapshot>() is not {Selected:{} actor} account||
+                actor.Id!=view.Actor||account.Epoch!=view.Epoch)return result;
+            LocalMileageMissionState state;
+            try{state=await store.ReadMileageStateAsync(account,token);}
+            catch(Exception ex) when(ex is LocalEntryPersistenceException or InvalidDataException or LocalEntryLeaseException){return result;}
+            var body=Delta(old,state);
+            if(body.Length!=0)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2092,packet.Sequence,body),token);
+            Remember(context.Session,account,state);
+            return result;
+        }
     }
 
     public static int Day(DateTimeOffset now)

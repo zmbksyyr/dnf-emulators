@@ -4,7 +4,7 @@ using System.Security.Cryptography;
 
 namespace Serve100.Game;
 
-public enum LocalInventoryAction { PetBead,BrightUpgrade,Pattern,StoryBook,Transport,Open,DepositTitle,WithdrawTitle,CraftEpic,DaybreakExtra }
+public enum LocalInventoryAction { PetBead,BrightUpgrade,Pattern,StoryBook,Transport,Open,DepositTitle,WithdrawTitle,CraftEpic,DaybreakExtra,RevelationExtra,RevelationRewardExtra }
 public sealed record LocalInventoryActionCommand(LocalInventoryAction Action,ushort Sequence,ushort Source,
     byte List=0,ushort Target=0,ushort Material=0,ushort Extra=0,uint Template=0):SessionCommand;
 
@@ -20,6 +20,7 @@ public interface ILocalInventoryActionCatalog
     int? StoneType(uint item);
     /// <summary>右键只打开变换窗口的道具，真正的消耗在窗口提交时处理。</summary>
     bool OpensConverter(uint item)=>false;
+    LocalInventoryAction? DungeonTicket(uint item);
     bool Transportable(uint stone,LocalItemTemplate template);
     bool TitleFits(LocalItemTemplate template,int category,ushort cell,LocalCharacter actor,bool depositing);
     (LocalEpicPieceRecipe Recipe,LocalItemTemplate Template) EpicRecipe(uint equipment);
@@ -33,7 +34,7 @@ public sealed partial record LocalGameplayProfile
 
 public sealed record LocalInventoryActionPlan(LocalInventoryActionCommand Request,long Time,int Roll,
     ILocalInventoryActionCatalog Catalog,LocalCharacter Character,LocalAssetsSnapshot Assets,
-    Guid Socketed=default,ushort ResultSlot=0,uint ResultItem=0,LocalEpicPieceRecipe? Epic=null);
+    Guid Socketed=default,ushort ResultSlot=0,uint ResultItem=0,LocalEpicPieceRecipe? Epic=null,int Millisecond=0);
 public sealed record LocalInventoryActionReplay(Guid Owner,long Epoch,ushort Actor,LocalInventoryActionCommand Request,
     long Revision,long AccountRevision):IModuleState;
 
@@ -49,7 +50,7 @@ public static class LocalInventoryActionRules
     public static bool GunbladerBook(uint item)=>item is >=10303196 and <=10303198 or >=490008331 and <=490008333 or 490023497;
     public static bool Volume(uint item)=>item is >=10149044 and <=10149088 or >=10160467 and <=10160469 or >=10162995 and <=10162998 or 10317368;
     public static LocalInventoryActionPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalInventoryActionCommand use,
-        ILocalInventoryActionCatalog catalog,long time,int roll)
+        ILocalInventoryActionCatalog catalog,long time,int roll,int millisecond=0)
     {
         LocalAssetsRules.Validate(before,account);
         var actor=LocalEmblemRules.RequireTownCharacter(account,before,time,"Item use");
@@ -128,10 +129,20 @@ public static class LocalInventoryActionRules
         if(frozen.ResourceHash!=source.Template.ResourceHash||actor.Level<frozen.MinimumLevel)throw new InvalidDataException("Item definition changed");
         switch(use.Action)
         {
-            case LocalInventoryAction.DaybreakExtra when id==10306646&&source.Count==1&&use.Template==id:
+            case LocalInventoryAction.DaybreakExtra when source.Count==1&&use.Template==id&&use.List==0&&catalog.DungeonTicket(id)==use.Action:
             {
-                long day=LocalProgressionRules.DayKey(DateTimeOffset.FromUnixTimeSeconds(time));
-                var credit=new LocalRewardReceipt($"daybreak-extra:{day}:{source.InstanceId:N}",source.Template.ResourceHash,"credited");
+                var now=DateTimeOffset.FromUnixTimeSeconds(time).AddMilliseconds(millisecond);
+                var credit=LocalHarlemDaily.DaybreakCredit(before,source,now);
+                return new(use,time,roll,catalog,actor,LocalAssetMutations.PlanChange(account,before,[..debits],[],new(),credit,actor),Millisecond:millisecond);
+            }
+            case LocalInventoryAction.RevelationExtra or LocalInventoryAction.RevelationRewardExtra
+                when source.Count==1&&use.Template==id&&use.List==0&&catalog.DungeonTicket(id)==use.Action:
+            {
+                var period=LocalOculusEntryRules.Periods(DateTimeOffset.FromUnixTimeSeconds(time));
+                if(LocalRevelationUsage.Read(before.Receipts.Keys,period).Daily<=0)
+                    throw new InvalidDataException("No spent Revelation entry today");
+                // 账号周入场、周奖在扣券的 SQLite 写事务中复核，不能从单角色背包推断。
+                var credit=LocalRevelationUsage.Credit(source,period,use.Action==LocalInventoryAction.RevelationRewardExtra);
                 return new(use,time,roll,catalog,actor,LocalAssetMutations.PlanChange(account,before,[..debits],[],new(),credit,actor));
             }
             case LocalInventoryAction.Open when GunbladerBook(id)&&use.Template==id&&use.List==0&&source.Count==1:
@@ -256,7 +267,7 @@ public static class LocalInventoryActionRules
 
     public static void Validate(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalInventoryActionPlan plan)
     {
-        var check=Plan(account,before,plan.Request,plan.Catalog,plan.Time,plan.Roll);
+        var check=Plan(account,before,plan.Request,plan.Catalog,plan.Time,plan.Roll,plan.Millisecond);
         if(!LocalItemRules.SameAssets(check.Assets,plan.Assets)||check.Socketed!=plan.Socketed||check.Epic!=plan.Epic
             ||check.ResultItem!=plan.ResultItem||check.ResultSlot!=plan.ResultSlot
             ||!LocalAssetsRules.SameAccountFacts(account with {Selected=check.Character},account with {Selected=plan.Character}))
@@ -280,9 +291,10 @@ public sealed class LocalInventoryActionExecutor(ILocalAssetsStore store,ILocalI
             before=await store.ReadAssetsAsync(account,token);
             var replay=new LocalInventoryActionReplay(account.OwnerGuid,account.Epoch,account.Selected!.Id,request,before.Revision,before.AccountRevision);
             if(replay==context.Snapshot.Get<LocalInventoryActionReplay>())return Reject("Replay");
-            var plan=LocalInventoryActionRules.Plan(account,before,request,catalog,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            var now=DateTimeOffset.UtcNow;
+            var plan=LocalInventoryActionRules.Plan(account,before,request,catalog,now.ToUnixTimeSeconds(),
                 request.Action switch {LocalInventoryAction.Pattern=>RandomNumberGenerator.GetInt32(3),
-                    LocalInventoryAction.CraftEpic=>RandomNumberGenerator.GetInt32(1,999999999),_=>0});
+                    LocalInventoryAction.CraftEpic=>RandomNumberGenerator.GetInt32(1,999999999),_=>0},now.Millisecond);
             if(request.Action==LocalInventoryAction.Open)return Reject("Opened");
             var write=await store.PrepareInventoryActionAsync(account,before,plan,token);
             try

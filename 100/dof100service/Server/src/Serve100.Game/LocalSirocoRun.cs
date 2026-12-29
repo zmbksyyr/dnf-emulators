@@ -11,6 +11,20 @@ public sealed record LocalSirocoRun(bool Single,bool Hard=false)
     public const uint NormalTicket=10316036,GuideTicket=10316916,HardTicket=490018323;
     public uint Ticket=>Single?GuideTicket:Hard?HardTicket:NormalTicket;
     public ImmutableHashSet<uint> Cleared {get;init;}=ImmutableHashSet<uint>.Empty;
+    // 一人开普通团才分配灵魂顺位。入图仅预览，击杀结算提交后才固定本门顺位。
+    public ImmutableArray<int> SoloGateRanks {get;init;}=[];
+    // 普通 PHASE 的 SET TIMER 7 99999 300 从本次入图起算，切房和重发不续时。
+    public const int GateSeconds=300;
+    public bool SoloGate(uint dungeon)=>!SoloGateRanks.IsEmpty&&dungeon is >=100000231 and <=100000234;
+    public static bool GateExpired(LocalDungeonState run,TimeProvider time)=>
+        time.GetElapsedTime(run.StartedAtTimestamp)>=TimeSpan.FromSeconds(GateSeconds);
+    public ImmutableArray<int> RanksFor(uint dungeon)
+    {
+        if(!SoloGate(dungeon)||Cleared.Contains(dungeon))return SoloGateRanks;
+        int selected=(int)(dungeon-100000231);
+        int next=SoloGateRanks.IndexOf(1+Cleared.Count(id=>id is >=100000231 and <=100000234));
+        return SoloGateRanks.SetItem(selected,SoloGateRanks[next]).SetItem(next,SoloGateRanks[selected]);
+    }
     public Guid LastRun {get;init;}
     // 困难第一阶段要清完 357、358、374 三张守门图。
     public byte Phase=>(Single?Cleared.Contains(100000401):Hard?Cleared.Contains(100000357)&&Cleared.Contains(100000358)&&Cleared.Contains(100000374)
@@ -119,7 +133,8 @@ public sealed record LocalSirocoRun(bool Single,bool Hard=false)
         if(!current.Available(elapsed).Contains(map.Id)||assets.Receipts.ContainsKey(key)||!LocalRaid.CanClear(raid,assets,now)
             ||current.LastRun!=Guid.Empty&&!assets.Receipts.ContainsKey(Key(current.LastRun)))
             throw new InvalidDataException("Unavailable Siroco clear");
-        var next=current with {Cleared=current.Cleared.Union(FastTest()?Siblings(current.Single,map.Id):[map.Id]),LastRun=run.RunId};
+        var next=current with {Cleared=current.Cleared.Union(FastTest()?Siblings(current.Single,map.Id):[map.Id]),
+            SoloGateRanks=current.RanksFor(map.Id),LastRun=run.RunId};
         bool first=current.Phase!=next.Phase;
         string slot=first?weekly+":first":weekly;
         long mail=0;

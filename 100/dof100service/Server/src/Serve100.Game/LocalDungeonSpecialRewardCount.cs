@@ -90,7 +90,7 @@ public sealed class LocalDungeonSpecialRewardCountExecutor(ILocalAssetsStore sto
             ?LocalOculusEntryRules.Periods(now):new LocalOculusPeriods(LocalProgressionRules.DayKey(now),0);
         // Exact immutable snapshots bind the selected lease, revisions, inventory and receipt dictionary.
         // Even on a hit the store has just checked the durable lease and receipt stamp.
-        if(current&&_last is {} saved&&saved.Period==period&&saved.Oculus==oculus&&saved.HopeUsed.HasValue==hope
+        if(request.EntryGate!=193&&current&&_last is {} saved&&saved.Period==period&&saved.Oculus==oculus&&saved.HopeUsed.HasValue==hope
             &&saved.Account.TryGetTarget(out var owner)&&ReferenceEquals(owner,account)
             &&saved.Assets.TryGetTarget(out var source)&&ReferenceEquals(source,assets)
             &&saved.Limits.SequenceEqual(limits)&&saved.Weekly.SequenceEqual(weekly))
@@ -128,6 +128,18 @@ public sealed class LocalDungeonSpecialRewardCountExecutor(ILocalAssetsStore sto
                 new LocalDungeonSpecialRewardCountRow(id,crowUsed,LocalBlackCrowCounts.RewardLimit)).ToImmutableArray(),
              Rows=rows,OculusRows=oculusRows,OculusEntryCounts=oculus?entries:null};
         _last=new(new(account),new(assets),period,oculus,limits,weekly,hopeUsed,counts);
+        if(request.EntryGate==193&&LocalCountedDungeon.Eligible(193,LocalCountedDungeon.Revelation,account.Selected,false))
+        {
+            var usage=LocalRevelationUsage.Read(assets,await store.ReadAbaddonHistoryAsync(account,token),LocalOculusEntryRules.Periods(now));
+            const uint id=LocalCountedDungeon.Revelation;
+            const int daily=LocalRevelationUsage.DailyLimit,weeklyLimit=LocalRevelationUsage.WeeklyLimit;
+            byte Left(int limit,int spent)=>(byte)(LocalPlayPolicy.Current.UnlimitedEntries?limit:Math.Clamp(limit-spent,0,limit));
+            counts=counts with
+            {
+                EntryRemaining=[(id,Left(daily,usage.Daily),Left(weeklyLimit,usage.Weekly))],
+                Rows=rows.Add(new(id,(byte)Math.Clamp(usage.Rewards,0,weeklyLimit),weeklyLimit))
+            };
+        }
         return Project(counts,hopeUsed);
 
         // The operator can change unlimited entry at any time without touching a receipt.

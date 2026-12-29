@@ -52,6 +52,55 @@ public sealed class LocalTitleBookCatalog(PvfResourceProvider provider)
                 });
             }
         }
+        BindSections(resources,book,quests,rules);
         return [..rules.OrderBy(r=>r.Quest)];
+    }
+
+    // FreshRoot TitleBook.Postal。旧 seeking 的材料可能引用别的团本，成员必须按本版称号簿分组。
+    private static void BindSections(PvfResourceProvider resources,string book,IReadOnlyDictionary<long,string> quests,
+        List<LocalTitleRule> rules)
+    {
+        (int Category,int Page,ushort Legacy,uint Item)[] pages=[
+            (0,16,6760,100331574),(0,17,8913,400330128),(1,13,7009,100331746),
+            (1,14,8918,100331804),(1,16,8727,100331921),(1,18,7027,100332210)];
+        var sections=Blocks(book,"section");
+        var items=new LocalPvfItemTemplates(resources);
+        items.Prepare(pages.Select(p=>p.Item));
+        foreach(var (category,page,legacy,item) in pages)
+        {
+            var members=rules.Where(r=>r.Category==category&&r.Slot/10==page).OrderBy(r=>r.Slot).ToArray();
+            string categoryName=category==0?"general":"specific";
+            string? block=sections.FirstOrDefault(s=>s.StartsWith("`"+categoryName+"`",StringComparison.Ordinal));
+            // 资源里没有这一章或奖励不同就不发章节邮件，称号簿其余部分照常使用。
+            var postal=block is null?null:Blocks(block,"send postal").Select(s=>s.Split('`'))
+                .FirstOrDefault(p=>p.Length==7&&Integers(p[0]) is [var id,1]&&id==item);
+            if(postal is null||!quests.TryGetValue(legacy,out var quest))continue;
+            string text=resources.ReadText(quest,1024*1024);
+            if(members.Length!=6||members.Where((r,i)=>r.Slot!=page*10+i||r.Disabled).Any()
+                ||Tag(Section(text,"grade"))!="title"||Tag(Section(text,"type"))!="seeking"
+                ||Tag(Section(text,"reward type"))!="item"||Integers(Section(text,"reward int data")) is not [var reward,1]
+                ||reward!=item||items.Get(item) is not {Kind:LocalItemKind.Equipment,WornSlot:13,StackLimit:1,InitialSealed:false} template)
+                continue;
+            var mail=new LocalTitleSection(legacy,[..members.Select(r=>r.Quest)],template,postal[1].Trim(),postal[3].Trim(),postal[5].Trim());
+            foreach(var rule in members)
+                rules[rules.IndexOf(rule)]=rule with {SectionMail=mail};
+        }
+        var monsters=resources.ReadIndex("monster",1024*1024).Entries;
+        foreach(uint boss in new uint[]{107013148,107013178})
+        {
+            if(!monsters.TryGetValue((int)boss,out var mob))continue;
+            var scripts=resources.ReadText(mob,1024*1024).Split('`').Where(s=>s.EndsWith(".act",StringComparison.OrdinalIgnoreCase));
+            var targets=new HashSet<int>();
+            foreach(string path in scripts.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                string act=resources.ReadText(mob[..(mob.LastIndexOf('/')+1)]+path,1024*1024);
+                if(!act.Contains("[ON COUNTER HIT]",StringComparison.Ordinal))continue;
+                foreach(string trigger in Blocks(act,"TRIGGER QUESTEVENT TO TARGET"))
+                    if(Integers(trigger) is [var target])targets.Add(target);
+            }
+            for(int i=0;i<rules.Count;i++)
+                if(rules[i] is {Type:"custom quest",SubType:1,SectionMail:not null} rule&&targets.Contains((int)rule.Quest))
+                    rules[i]=rule with {CounterBosses=rule.CounterBosses.Add(boss)};
+        }
     }
 }

@@ -638,7 +638,7 @@ internal static partial class QuestDungeonCompletionTests
         {
             var zeroCounter=Convert.FromBase64String(deathInput.Body);BinaryPrimitives.WriteUInt64LittleEndian(zeroCounter.AsSpan(49),0);
             var zeroCount=Convert.FromBase64String(deathInput.Body);BinaryPrimitives.WriteUInt16LittleEndian(zeroCount.AsSpan(57),0);
-            var wrongClass=Convert.FromBase64String(deathInput.Body);BinaryPrimitives.WriteUInt16LittleEndian(wrongClass.AsSpan(45),0x0111);
+            var wrongClass=Convert.FromBase64String(deathInput.Body);BinaryPrimitives.WriteUInt16LittleEndian(wrongClass.AsSpan(45),0x0311);
             foreach(var malformed in new[] {deathInput with {Version=LocalDungeonCombatRules.Version},
                 deathInput with {CompanionActor=0},deathInput with {CompanionActor=403},
                 deathInput with {Body=Convert.ToBase64String(zeroCounter)},deathInput with {Body=Convert.ToBase64String(zeroCount)},

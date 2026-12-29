@@ -20,6 +20,8 @@ public static partial class LocalRaidPackets
     // 成品服立即回 N570：另外三个守门符号升序在前、本门符号在后，全部置 1，客户端据此让守门 Boss 死亡并出 N115。
     // 门的通关仍由 C117/C46 记账，结算后整表 N570 按真实通关状态覆盖。
     public static bool SirocoGuardian(uint symbol)=>symbol is >=203 and <=206;
+    public static byte[] SirocoGateTimer(uint now,uint remaining)=>
+        new PacketWriter(13).U8(7).U32(99999).U32(now+remaining).U32(remaining).Bytes();
     public static byte[] SirocoGuardianDefeated(uint symbol)
     {
         if(!SirocoGuardian(symbol))throw new ProtocolException("Invalid Siroco guardian symbol");
@@ -44,7 +46,7 @@ public static partial class LocalRaidPackets
     // 3060 的引导首图记录在 C16 后为 N571、N572、N584、N1330，C37 后不重复添加成员。
     public static IEnumerable<(ushort Opcode,byte[] Body)> SirocoNotices(LocalRaidClock clock,LocalRaidMember leader,
         byte phase,IReadOnlySet<uint> cleared,IReadOnlySet<uint> open,bool single,bool finished,
-        bool opening=false,bool entered=false,bool status=false,bool changed=false,bool hard=false)
+        bool opening=false,bool entered=false,bool status=false,bool changed=false,bool hard=false,IReadOnlyList<int>? gateRanks=null)
     {
         const int duration=2400;
         uint origin=(single,phase) switch
@@ -78,7 +80,7 @@ public static partial class LocalRaidPackets
         if(entered)
             notices.Add((571,new PacketWriter(9).U8(1).U32(current).U8(1).U8(1).U16(actor).Bytes()));
         if(opening||changed)
-            notices.Add((570,SirocoSymbols(floor,single,alternate,finished,cleared,hard)));
+            notices.Add((570,SirocoSymbols(floor,single,alternate,finished,cleared,hard,gateRanks)));
         notices.Add((572,board.U32(current).Bytes()));
         if(finished)return notices;
         notices.Add((584,new PacketWriter(5).U8(0).I32(Math.Max(0,duration-clock.ElapsedSeconds)).Bytes()));
@@ -137,7 +139,8 @@ public static partial class LocalRaidPackets
         return cleared.Contains(id)?BoardCleared:BoardHidden;
     }
 
-    private static byte[] SirocoSymbols(int floor,bool single,bool alternate,bool finished,IReadOnlySet<uint> cleared,bool hard)
+    private static byte[] SirocoSymbols(int floor,bool single,bool alternate,bool finished,IReadOnlySet<uint> cleared,bool hard,
+        IReadOnlyList<int>? gateRanks)
     {
         bool Done(uint normal)=>cleared.Any(id=>SirocoNormalMap(id)==normal);
         // siroco.etc.symbol 共 89 项，普通与引导共享索引。只有第二阶段存在希洛克的共享血量。
@@ -163,6 +166,7 @@ public static partial class LocalRaidPackets
                     226 when floor>=4&&!finished=>10000,
                     230 when matched=>1,
                     231 when !single&&finished=>1,
+                    >=232 and <=235 when !single&&floor==0&&gateRanks is {Count:4}=>gateRanks[id-232],
                     240 when single&&floor==6=>1,
                     _=>0
                 });

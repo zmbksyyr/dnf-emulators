@@ -57,7 +57,7 @@ public static partial class LocalRaidPackets
                 .Where(id=>id!=0).Distinct().Order().ToArray();
             var board=new PacketWriter().U8(phase).U8((byte)maps.Length);
             foreach(uint id in maps)
-                board.U32(id).U8(p.Cleared.Contains(id)?BoardCleared:open.Contains(id)?BoardOpen:BoardClosed);
+                board.U32(id).U8(open.Contains(id)?BoardOpen:p.Cleared.Contains(id)?BoardCleared:BoardClosed);
             notices.Add((572,board.U32(clock.CurrentDungeon).Bytes()));
             if(p.Finished)notices.Add((StateOpcode,RewardState(false,true)));
         }

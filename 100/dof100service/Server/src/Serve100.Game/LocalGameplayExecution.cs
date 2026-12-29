@@ -56,7 +56,9 @@ public static class LocalGameplayInitialization
     public static bool DayDue(LocalGameplayProfile profile,DateTimeOffset now)
     {
         long day=LocalProgressionRules.DayKey(now);
-        return profile.Progression.FatigueDay<day||profile.Quests.DailyDay>0&&profile.Quests.DailyDay<day;
+        var p=profile.Progression;
+        return p.FatigueDay<day||profile.Quests.DailyDay>0&&profile.Quests.DailyDay<day
+            ||p.FatigueLimit-p.PcRoomFatigueBonus is 156 or 177&&p.PcRoomFatigueBonus!=LocalPcRoomRules.FatigueBonus;
     }
 
     internal static LocalGameplayProfile RefreshDay(LocalGameplayProfile profile,ILocalQuestCatalog? quests,DateTimeOffset now,

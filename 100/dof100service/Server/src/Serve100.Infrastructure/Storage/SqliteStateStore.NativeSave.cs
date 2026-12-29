@@ -126,10 +126,12 @@ public sealed partial class SqliteStateStore
             }
             if(Doc("subjob") is {} subjob)profile=profile with {ExpertJob=NativeSaveExport.ReadExpertJob(subjob)};
             var state=states.GetValueOrDefault(sourceId)??throw new InvalidDataException("角色缺少任务记录。");
-            ushort fatigueLimit=diamond?(ushort)177:profile.Progression.FatigueLimit;
+            ushort roomBonus=checked((ushort)LocalPcRoomRules.FatigueBonus);
+            ushort fatigueLimit=checked((ushort)((diamond?177:profile.Progression.FatigueLimit)+roomBonus));
             var progress=profile.Progression with {Experience=(ulong)info.Exp,GrowType=grow,
                 Hp=checked((uint)stats.Get("hp_max")),Mp=checked((uint)stats.Get("mp_max")),
-                FatigueLimit=fatigueLimit,Fatigue=checked((ushort)Math.Max(0,fatigueLimit-info.Used)),FatigueDay=info.Day};
+                FatigueLimit=fatigueLimit,Fatigue=checked((ushort)Math.Max(0,fatigueLimit-info.Used)),FatigueDay=info.Day,
+                PcRoomFatigueBonus=roomBonus,FatigueUsedAboveLimit=checked((ushort)Math.Max(0,info.Used-fatigueLimit))};
             profile=profile with {Progression=progress,Quests=RestoreQuests(quests,state,id,warnings),ClassReplacementCount=(byte)info.Changes};
             var pointsRow=hasSidecar?from.Read("""
                 SELECT sp,tp,other_sp,other_tp FROM s9a1_skill_points_v1 s

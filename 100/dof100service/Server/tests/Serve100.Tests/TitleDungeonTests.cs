@@ -14,6 +14,7 @@ internal static class TitleDungeonTests
         yield return("Title Siroco tracks personal deaths and shared clears without crediting guide or replay",Siroco);
         yield return("Title officers retain the opening commander and real squad leader, not replacements",Officers);
         yield return("Title raid final counts prior participants without crediting another party's boss or a GM clear",OtherParty);
+        yield return("Title classic paid battlefield kills and final objectives require the participant and the real route",Classic);
     }
 
     private static LocalCharacter Hero()=>new(1,0,"Hero",0,100,0,0,new(ImmutableDictionary<string,long>.Empty),0,0,0,0,0,0,"")
@@ -53,6 +54,71 @@ internal static class TitleDungeonTests
         Check.Equal((ushort)0,Left(hero,6558));Check.Equal((ushort)10,Left(hero,6556));
         hero=LocalTitleDungeon.Cleared(hero,Run(63),paid);
         Check.Equal((ushort)9,Left(hero,6556));Check.Equal((ushort)1,Left(hero,6559));
+        return Task.CompletedTask;
+    }
+
+    private static Task Classic()
+    {
+        using var scope=LocalTitleQuestRules.UseCatalog([
+            Rule(7003,30) with {Type="clear a dungeon",SubType=6,Data=[291100364,-1,291100339,-1]},
+            Rule(7004,5) with {Data=[0,2,5,12]},
+            Rule(7005,10) with {Data=[0,2,10,11]},
+            Rule(7007,100) with {Type="hunt monster",Data=[-1,-1,-5,1],DungeonLimits=[291100364,291100339]},
+            Rule(7008) with {Type="condition under clear",SubType=4,DungeonLimits=[291100364,291100339]},
+            Rule(8919,30) with {Data=[2,3,30,2]},
+            Rule(8920,30) with {Type="clear a dungeon",SubType=6,Data=[4995,-1,4996,-1,4997,-1,4998,-1]},
+            Rule(8922) with {Type="clear a dungeon",SubType=6,Data=[5003,-1]},
+            Rule(8923,10) with {Data=[1,3,10,14]},Rule(8924) with {Data=[0,3,0,15]}]);
+        var war=new LocalClassicRaidRun(false,false);
+        Check.Equal(false,war.Advance(384).BaseAlert);
+        Check.Equal(true,war.Advance(385).BaseAlert);
+        Check.Equal(0,war.Advance(385).LostAt);
+        Check.Equal(true,war.Advance(390).BaseAlert);
+        var defended=war.Advance(385) with {Forces=[]};
+        Check.Equal(true,defended.Advance(399).BaseAlert);
+        var raid=new LocalRaidState(0x012D0001,new(2,"normal",0,0,0,7)){Instance=Guid.NewGuid(),Classic=war,PaidEntry=war.Ticket};
+        var first=Run(291100364,raid.Gate);var last=Run(291100339,raid.Gate);
+        var hero=Hero();
+        Check.Equal(hero,LocalTitleDungeon.EnterRaid(hero,raid with {PaidEntry=0},first));
+        var guide=war with {Single=true};
+        Check.Equal(hero,LocalTitleDungeon.EnterRaid(hero,raid with {Classic=guide,PaidEntry=guide.Ticket,Options=new(2,"guide",1,0,0,7)},first));
+        hero=LocalTitleDungeon.EnterRaid(hero,raid,first);
+        Check.Equal(hero,LocalTitleDungeon.FiendKill(hero,raid,last));
+        Check.Equal(hero,LocalTitleDungeon.FiendKill(hero,raid,first with {TitleGmKill=true}));
+        hero=LocalTitleDungeon.FiendKill(hero,raid,first);Check.Equal((ushort)99,Left(hero,7007));
+        hero=LocalTitleDungeon.RaidFailure(hero,raid,first,true);
+        var half=raid with {Classic=war with {Cleared=[291100364],LastRun=first.RunId}};
+        hero=LocalTitleDungeon.RaidCleared(hero,half,291100364);Check.Equal((ushort)30,Left(hero,7003));
+        var finish=raid with {Classic=war with {Cleared=[291100364,291100339],LastRun=last.RunId}};
+        Check.Equal(hero,LocalTitleDungeon.RaidCleared(hero,finish,291100339));
+        hero=LocalTitleDungeon.EnterRaid(hero,half,last);
+        Check.Equal(hero,LocalTitleDungeon.RaidCleared(hero,finish with {TitleGmClear=true},291100339));
+        var earned=LocalTitleDungeon.RaidCleared(hero,finish,291100339);
+        Check.Equal((ushort)29,Left(earned,7003));Check.Equal((ushort)9,Left(earned,7005));Check.Equal((ushort)0,Left(earned,7008));
+        Check.Equal((ushort)4,Left(earned,7004));
+        var alerted=finish with {Classic=finish.Classic! with {BaseAlert=defended.BaseAlert}};
+        Check.Equal((ushort)5,Left(LocalTitleDungeon.RaidCleared(hero,alerted,291100339),7004));
+        Check.Equal(earned,LocalTitleDungeon.RaidCleared(earned,finish,291100339));
+        var paid=LocalTitleDungeon.RaidFailure(hero,half,last,true);
+        var detour=finish with {Classic=finish.Classic! with {Cleared=[291100364,291100349,291100339]}};
+        paid=LocalTitleDungeon.RaidCleared(paid,detour,291100339);
+        Check.Equal((ushort)10,Left(paid,7005));Check.Equal((ushort)1,Left(paid,7008));
+        var prey=new LocalClassicRaidRun(true,false);
+        var team=new LocalRaidState(0x01320001,new(3,"normal",0,0,0,7)){Instance=Guid.NewGuid(),Classic=prey,PaidEntry=prey.Ticket};
+        var shrine=Run(4995,team.Gate);var nest=Run(5003,team.Gate);
+        var entered=LocalTitleDungeon.EnterRaid(Hero(),team,shrine);
+        var wins=team with {Classic=prey with {Cleared=[4995],LastRun=shrine.RunId}};
+        var clear=LocalTitleDungeon.RaidCleared(entered,wins,4995);
+        Check.Equal((ushort)29,Left(clear,8920));Check.Equal((ushort)30,Left(clear,8919));
+        var final=team with {Classic=prey with {Cleared=[4995,4996,4997,4998,5003],LastRun=nest.RunId}};
+        var done=LocalTitleDungeon.RaidCleared(LocalTitleDungeon.EnterRaid(clear,team,nest),final,5003);
+        Check.Equal((ushort)29,Left(done,8919));Check.Equal((ushort)0,Left(done,8922));
+        Check.Equal((ushort)9,Left(done,8923));Check.Equal((ushort)0,Left(done,8924));
+        var dead=LocalTitleDungeon.RaidFailure(entered,team,shrine,false);
+        dead=LocalTitleDungeon.EnterRaid(dead,team,nest);
+        var garden=final with {Classic=final.Classic! with {Cleared=[4995,4996,4997,4998,5002,5003]}};
+        dead=LocalTitleDungeon.RaidCleared(dead,garden,5003);
+        Check.Equal((ushort)10,Left(dead,8923));Check.Equal((ushort)1,Left(dead,8924));
         return Task.CompletedTask;
     }
 

@@ -84,6 +84,21 @@ internal static class SirocoPacketTests
         Check.True(ordinary.All(n=>n.Opcode!=1615));
         Check.Bytes(Convert.FromHexString("0010E7E1F50500E8E1F50500E9E1F50500EAE1F50500"),ordinary[1].Body[..22]);
         Check.Equal(0,Symbols(ordinary[0].Body)[204]);
+        Check.Equal(0,Symbols(ordinary[0].Body)[232]);
+        Check.Bytes(Convert.FromHexString("079F8601002C0100602C010000"),LocalRaidPackets.SirocoGateTimer(Start,300));
+        var solo=new LocalSirocoRun(false){SoloGateRanks=[1,2,3,4]};
+        Check.True(solo.RanksFor(100000233).SequenceEqual([3,2,1,4]));
+        // 撤退后换门不消耗顺位，第四门先通关时第一门改为第四顺位。
+        var ranks=solo.RanksFor(100000234);
+        Check.True(ranks.SequenceEqual([4,2,3,1]));
+        var picked=LocalRaidPackets.SirocoNotices(new(Start,30,100000234),Leader,0,Maps(),
+            Maps(100000231,100000232,100000233,100000234),false,false,changed:true,gateRanks:ranks);
+        var rankSymbols=Symbols(picked.Single(n=>n.Opcode==570).Body);
+        Check.True(Enumerable.Range(232,4).Select(id=>rankSymbols[id]).SequenceEqual(ranks));
+        Check.True(Enumerable.Range(203,4).All(id=>rankSymbols[id]==0));
+        solo=solo with {Cleared=[100000234],SoloGateRanks=ranks};
+        Check.True(solo.RanksFor(100000233).SequenceEqual([4,3,2,1]));
+        Check.True(solo.RanksFor(100000234).SequenceEqual(ranks));
         var progress=LocalRaidPackets.SirocoNotices(new(Start,70),Leader,0,Maps(100000232),Maps(100000231,100000233,100000234),
             false,false,changed:true).ToArray();
         Check.Equal(1,Symbols(progress[0].Body)[204]);
@@ -220,7 +235,7 @@ internal static class SirocoPacketTests
         var raid=new Serve100.Game.LocalRaidState((67u<<16)|3,new(6,"攻坚",0,0,0,7))
         {
             Instance=Guid.NewGuid(),Timer=new(0,startedAt,595),
-            Siroco=new LocalSirocoRun(false){Cleared=[100000231,100000232,100000238],LastRun=Guid.NewGuid()}
+            Siroco=new LocalSirocoRun(false){Cleared=[100000231,100000232,100000238],SoloGateRanks=[2,1,3,4],LastRun=Guid.NewGuid()}
         };
         Check.True(raid.ValidSiroco);
         string json=Serve100.Host.LocalRaidModule.SerializeProgress(67,raid,[("local",new(1,"勇士",3,1,100),1,Guid.Empty)]);
@@ -228,6 +243,7 @@ internal static class SirocoPacketTests
         Check.Equal(67,back.Channel);Check.Equal(raid.Key,back.State.Key);Check.Equal(raid.Instance,back.State.Instance);
         Check.True(back.State.ValidSiroco);Check.Equal(raid.LastRun,back.State.LastRun);
         Check.True(back.State.Siroco!.Cleared.SetEquals(raid.Siroco!.Cleared));
+        Check.True(back.State.Siroco.SoloGateRanks.SequenceEqual(raid.Siroco.SoloGateRanks));
         Check.Equal(595,back.State.Timer!.Reported);Check.True(back.State.Timer.Elapsed(time) is >=599 and <=601);
         Check.Equal("勇士",back.Seats.Single().Actor.Name);
         Check.True(Serve100.Host.LocalRaidModule.DeserializeProgress(json.Replace("\"Version\":1","\"Version\":2"),time) is null);

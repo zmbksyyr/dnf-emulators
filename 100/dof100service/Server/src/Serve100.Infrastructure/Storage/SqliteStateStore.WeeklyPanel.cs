@@ -9,6 +9,20 @@ namespace Serve100.Infrastructure.Storage;
 public sealed partial class SqliteStateStore:ILocalWeeklyPanelStore
 {
     private const string WeeklyPanelDomain="s9a1_adventure_weekly_columns";
+    // 周常面板和用券事务共用账号周账，角色日账只取当前角色的凭据。
+    private static LocalRevelationUsage RevelationAccount(SqliteConnection db,SqliteTransaction tx,LocalOculusPeriods period)
+    {
+        using var query=db.StoreCommand();query.Transaction=tx;
+        string[] prefixes=[LocalRevelationUsage.Entries(period.Week),LocalRevelationUsage.Awards(period.Week),
+            LocalRevelationUsage.Credits(period.Week)];
+        query.CommandText=string.Join(" UNION ALL ",prefixes.Select((_,i)=>
+            $"SELECT receipt_key FROM local_receipt_entries WHERE character_id IN (SELECT id FROM local_entry_characters WHERE account=$account) AND receipt_key GLOB $p{i}"));
+        BindAccount(query);
+        for(int i=0;i<prefixes.Length;i++)query.Parameters.AddWithValue("$p"+i,prefixes[i]+"*");
+        using var reader=query.ExecuteReader();
+        IEnumerable<string> Keys(){while(reader.Read())yield return reader.GetString(0);}
+        return LocalRevelationUsage.Read(Keys(),period);
+    }
     public async Task<LocalWeeklyPanelResult> WeeklyPanelAsync(LocalAccountSnapshot account,LocalWeeklyPanelCommand command,
         ImmutableArray<byte> defaults,CancellationToken token)
     {
@@ -43,14 +57,7 @@ public sealed partial class SqliteStateStore:ILocalWeeklyPanelStore
             var members=command.Names.Select(name=>current.Characters.SingleOrDefault(c=>c.Name==name)).ToArray();
             if(members.Any(c=>c is null))return new("Rejected");
             var now=OnlineClock.GetUtcNow();var period=LocalOculusEntryRules.Periods(now);
-            using var weeks=db.StoreCommand();weeks.Transaction=tx;
-            weeks.CommandText="""
-                SELECT count(*) FROM local_receipt_entries WHERE character_id IN
-                  (SELECT id FROM local_entry_characters WHERE account=$account) AND receipt_key GLOB $week
-                """;
-            BindAccount(weeks);
-            weeks.Parameters.AddWithValue("$week",$"{LocalCountedDungeon.Prefix}{LocalCountedDungeon.Revelation}:{period.Week}:*");
-            int revelation=checked((int)(long)weeks.ExecuteScalar()!);
+            int revelation=RevelationAccount(db,tx,period).Weekly;
             // 同一快照按主键前缀取数，不读其他角色的背包、掉落以及结算明细。
             string[] prefixes=["prey:","fiendwar:","siroco:","ozma-normal:","hope-entry:","hope-ticket:","valley-dazzle-",
                 "evildom-entry:","evildom-credit:",LocalCountedDungeon.Prefix,"oculus-entry:","exile-entry:",

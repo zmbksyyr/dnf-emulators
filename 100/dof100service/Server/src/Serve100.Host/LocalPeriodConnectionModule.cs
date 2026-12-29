@@ -75,6 +75,7 @@ public static class LocalPeriodConnectionModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var result=await inner.HandleAsync(packet,context,token);
+            if(!LocalFestivalCalendar.Active(387))return result;
             bool clear=packet.Opcode==46&&result.Outcome=="LocalDungeonSettlementCompleted";
             if(!clear&&!(packet.Opcode==1715&&result.Outcome=="LocalPing"))return result;
             var snapshot=context.Session.Snapshot;

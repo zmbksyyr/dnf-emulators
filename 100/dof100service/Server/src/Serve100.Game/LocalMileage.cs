@@ -23,16 +23,24 @@ public interface ILocalMileageCatalog
 }
 public sealed record LocalMileageBuyCommand(ushort Sequence,ImmutableArray<uint> Skus,string OperationId) : SessionCommand;
 public sealed record LocalMileageBagCommand(ushort Sequence,ushort Slot,string OperationId) : SessionCommand;
-public sealed record LocalMileageStageCommand(ushort Sequence,int Stage,string OperationId) : SessionCommand;
+public sealed record LocalMileageStageCommand(ushort Sequence,int Stage,string OperationId,int? Achievement=null) : SessionCommand;
+// 37.9.13.0 RVA 001FCF40. 独立成就按已领档数读取下一组目标和积分。
+public sealed record LocalMileageAchievement(int Id,int Progress,int Claimed);
+public sealed record LocalMileageAchievementRule(int Id,int Objective,ImmutableArray<(int Goal,int Mileage)> Rewards);
 /// <summary>账号积分任务：每行进度、已领任务位、已领里程碑位。</summary>
 public sealed record LocalMileageMissionState(ImmutableArray<int> Progress,int Claimed,int Stages)
 {
+    public ImmutableArray<LocalMileageAchievement> Achievements {get;init;}=[];
     public int Points=>Enumerable.Range(0,LocalMileageRules.MissionPoints.Length).Where(i=>(Claimed>>i&1)!=0).Sum(i=>LocalMileageRules.MissionPoints[i]);
     public bool CanClaimStage(int stage)=>stage>=0&&stage<LocalMileageRules.Stages.Length&&(Stages>>stage&1)==0
         &&Points>=LocalMileageRules.Stages[stage].Points;
 }
 public interface ILocalMileageStageStore
 {
+    Task<LocalMileageMissionState> ReadMileageStateAsync(LocalAccountSnapshot account,CancellationToken token);
+    int AchievementReward(LocalMileageMissionState state,int id,int stage);
+    ValueTask<IPreparedLocalAssetsWrite> PrepareMileageAchievementAsync(LocalAccountSnapshot owner,LocalAssetsSnapshot before,
+        LocalAssetsSnapshot next,int id,int stage,CancellationToken token);
     /// <summary>里程碑领取位与钱包积分在同一事务内提交。</summary>
     ValueTask<IPreparedLocalAssetsWrite> PrepareMileageStageAsync(LocalAccountSnapshot owner,LocalAssetsSnapshot before,
         LocalAssetsSnapshot next,int stage,CancellationToken token);
@@ -155,6 +163,13 @@ public sealed class LocalMileageExecutor(ILocalAssetsStore store,ILocalMileageCa
                 if(before.Mileage<price)return new("LocalMileage",new LocalMileageOutcome(LocalMileageStatus.InsufficientMileage,account,before,before.Mileage,before.Mileage,"Insufficient mileage"));
                 delta=-price;
             }
+            else if(command is LocalMileageStageCommand {Achievement:int id} achievement)
+            {
+                var ledger=(ILocalMileageStageStore)store;
+                var state=await ledger.ReadMileageStateAsync(account,token);
+                delta=ledger.AchievementReward(state,id,achievement.Stage);
+                kind=$"achievement:{id}:{achievement.Stage}";
+            }
             else if(command is LocalMileageStageCommand claim)
             {
                 if(claim.Stage<0||claim.Stage>=LocalMileageRules.Stages.Length)return Result(LocalMileageStatus.Rejected,"Unknown mileage stage");
@@ -179,7 +194,9 @@ public sealed class LocalMileageExecutor(ILocalAssetsStore store,ILocalMileageCa
             if(before.Receipts.ContainsKey(key))return Result(LocalMileageStatus.Rejected,"Mileage intent was already committed");
             var nextCharacter=specials.Count==0?character:character with {Gameplay=LocalSpecialAssetsRules.PlanGrant(character.Gameplay,specials.ToImmutable())};
             var planned=LocalAssetMutations.PlanChange(account,before,debits,grants.ToImmutable(),new(),new(key,input,result),nextCharacter) with {Mileage=after,CashPurchases=purchases};
-            var write=command is LocalMileageStageCommand row
+            var write=command is LocalMileageStageCommand {Achievement:int achievementId} reward
+                ?await ((ILocalMileageStageStore)store).PrepareMileageAchievementAsync(account,before,planned,achievementId,reward.Stage,token)
+                :command is LocalMileageStageCommand row
                 ?await ((ILocalMileageStageStore)store).PrepareMileageStageAsync(account,before,planned,row.Stage,token)
                 :await store.PrepareGameplayChangeAsync(account,before,nextCharacter,planned,token);
             try

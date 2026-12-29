@@ -63,6 +63,9 @@ public static class LocalPremiumModule
                         LocalPremiumPackets.Status(type,remaining)),token);
                 projection.Last[type]=stamp;
             }
+            // FreshRoot PremiumContracts.AddSoloPerks puts S/A exclusively in the unsigned list.
+            if(snapshot&&!duel&&LocalPcRoomRules.Tier is 1 or 2)
+                (active??=[]).Add(((byte)(127+LocalPcRoomRules.Tier),uint.MaxValue));
             if((changed||entered)&&active is not null)
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1755,sequence,
                     LocalPremiumPackets.Active(active)),token);

@@ -29,9 +29,10 @@ public sealed record LocalDisguiseOutcome(LocalDisguiseStatus Result,LocalAccoun
 public static class LocalDisguiseRules
 {
     public const uint Book=490708126;
+    public const uint Lancelot=490009189;
     /// <summary>永恒大陆四种随机变身药水：城镇和副本都能用，效果跨区域保留到时限结束。</summary>
     public static bool Expedition(uint item)=>item is >=490019631 and <=490019634;
-    public static bool Supported(uint item)=>item==Book||Expedition(item);
+    public static bool Supported(uint item)=>item is Book or Lancelot||Expedition(item);
     public static bool Visible(LocalDisguiseState state,uint town,ushort area)
         =>state.Town==town&&(state.Area==area||Expedition(state.Use.TemplateId));
     // Local follow-up authorization window, not a recovered game duration or PVF field.
@@ -94,6 +95,9 @@ public sealed class LocalDisguiseExecutor(ILocalAssetsStore store,ILocalDisguise
                 return new("LocalDisguise",new LocalDisguiseOutcome(LocalDisguiseStatus.Cancelled,account,Receipt:receipt with {Kind=0,Form=0,UsedAt=0,EndsAt=0}));
             }
             uint item=command is LocalDisguiseApplyCommand chosen?chosen.Source:((LocalDisguiseUseCommand)command).Request.TemplateId;
+            if(item==LocalDisguiseRules.Lancelot&&command is LocalDisguiseUseCommand&&(!LocalFestivalCalendar.Active(2365,now)
+                ||receipt!=null&&receipt.Current(account)&&receipt.Use.TemplateId==item&&now-receipt.UsedAt<10))
+                return Reject(LocalDisguiseStatus.Rejected,"兰斯洛特装扮仅在活动期间可用，冷却 10 秒。");
             if(!LocalDisguiseRules.Expedition(item))LocalNativeItemSceneRules.RequireOrdinaryTown(context,account,towns);
             else if(account.Selected is not {Town:LocalAeternaEncounter.Town})throw new InvalidDataException("请在永恒大陆使用变身药水。");
             else if(command is LocalDisguiseUseCommand&&receipt is {Kind:0}&&receipt.Current(account)&&LocalDisguiseRules.Expedition(receipt.Use.TemplateId)

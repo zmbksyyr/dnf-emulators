@@ -56,7 +56,7 @@ public static class LocalDungeonSpecialRewardsModule
             &&context.Session.Snapshot.Get<LocalChannelState>()?.Kind is not (LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel);
     }
     internal static async ValueTask ProjectAsync(RouteContext context,ushort sequence,CancellationToken token,uint announcement=0,
-        bool selecting=false,bool refreshEntries=false)
+        bool selecting=false,bool refreshEntries=false,bool revelation=false)
     {
         int gate=refreshEntries?context.ChannelId switch
         {
@@ -65,6 +65,7 @@ public static class LocalDungeonSpecialRewardsModule
             LocalChannelCatalog.BlackCrowId=>LocalBlackCrowRules.Gate,
             _=>0
         }:0;
+        if(revelation||context.ChannelId==72||context.Session.Snapshot.Get<LocalDungeonState>()?.Gate==193)gate=193;
         var effect=await context.Session.SubmitAsync(new LocalDungeonSpecialRewardCountCommand(selecting,gate),token);
         var count=effect.Outcome as LocalDungeonSpecialRewardCountOutcome
             ??throw new ProtocolException("Special reward count has no current-owner projection");

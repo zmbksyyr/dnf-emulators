@@ -64,19 +64,24 @@ public static class LocalPremiumRules
         =>state.GrowthExpiresAt>now.ToUnixTimeSeconds()?GrowthExperience(amount):amount;
     internal static uint GrowthExperience(uint amount)=>(uint)Math.Min(uint.MaxValue,(ulong)amount*120/100);
     public static uint DungeonExperience(LocalAccountPremium state,uint amount,DateTimeOffset now)
+        =>DungeonExperience(state,amount,now,LocalPcRoomRules.ExpPercent);
+    internal static uint DungeonExperience(LocalAccountPremium state,uint amount,DateTimeOffset now,int pcRoom)
     {
         long seconds=now.ToUnixTimeSeconds();
-        return DungeonExperience(amount,state.GrowthExpiresAt>seconds,state.BlackDiamondExpiresAt>seconds);
+        return DungeonExperience(amount,state.GrowthExpiresAt>seconds,state.BlackDiamondExpiresAt>seconds,pcRoom);
     }
-    internal static uint DungeonExperience(uint amount,bool growth,bool diamond)
-        =>(uint)Math.Min(uint.MaxValue,(ulong)amount*(100u+(growth?20u:0)+(diamond?5u:0))/100);
+    internal static uint DungeonExperience(uint amount,bool growth,bool diamond,int pcRoom=0)
+        =>(uint)Math.Min(uint.MaxValue,(ulong)amount*(100u+(growth?20u:0)+(diamond?5u:0)+(uint)pcRoom)/100);
     public static LocalProgressionState DiamondFatigue(LocalProgressionState progress,LocalAccountPremium premium,DateTimeOffset now)
     {
-        if(progress.FatigueLimit is not (156 or 177))return progress;
-        ushort limit=premium.BlackDiamondExpiresAt>now.ToUnixTimeSeconds()?(ushort)177:(ushort)156;
-        if(limit==progress.FatigueLimit)return progress;
-        int used=progress.FatigueLimit-progress.Fatigue;
-        return progress with {FatigueLimit=limit,Fatigue=(ushort)Math.Max(0,limit-used)};
+        if(progress.FatigueLimit-progress.PcRoomFatigueBonus is not (156 or 177))return progress;
+        ushort extra=checked((ushort)LocalPcRoomRules.FatigueBonus);
+        ushort limit=checked((ushort)((premium.BlackDiamondExpiresAt>now.ToUnixTimeSeconds()?177:156)+extra));
+        if(limit==progress.FatigueLimit&&extra==progress.PcRoomFatigueBonus)return progress;
+        // Preserve all usage if the operator lowers a bonus and restores it on the same day.
+        int used=progress.FatigueLimit-progress.Fatigue+progress.FatigueUsedAboveLimit;
+        return progress with {FatigueLimit=limit,Fatigue=(ushort)Math.Max(0,limit-used),PcRoomFatigueBonus=extra,
+            FatigueUsedAboveLimit=(ushort)Math.Max(0,used-limit)};
     }
 
     public static long Deadline(LocalAccountPremium state,byte type)=>type switch
