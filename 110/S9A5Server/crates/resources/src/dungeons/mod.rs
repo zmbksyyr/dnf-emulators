@@ -9,7 +9,7 @@ mod loot;
 mod pvf;
 
 pub use experience::{ClearExperience, MonsterExperience};
-pub use pvf::{DungeonLoader, death_movies, harlem};
+pub use pvf::{DungeonLoader, death_movies, harlem, storm};
 pub(crate) use pvf::decode_door_grid;
 
 use crate::{items::ItemCatalog, quests::milestones::RewardItem};
@@ -248,6 +248,7 @@ impl SoloDungeon {
 
     pub fn designated_difficulty(&self) -> Option<u8> {
         self.harlem().map(|rule| rule.difficulty)
+            .or_else(|| self.storm().map(|rule| rule.difficulty))
     }
 
     pub fn allows_difficulty(&self, difficulty: u8) -> bool {
@@ -322,7 +323,9 @@ impl SoloDungeon {
     }
 
     pub fn allows_entry_with_fame(&self, level: u8, completed: &[u32], active: &[u32], fame: u32) -> bool {
-        level >= self.minimum_level && fame >= self.minimum_fame && self.entrance.allows(completed, active)
+        level >= self.minimum_level && fame >= self.minimum_fame
+            && self.storm().is_none_or(|rule| rule.minimum_fame.is_some())
+            && self.entrance.allows(completed, active)
     }
 
     /// 只供原结算现场恢复。交付后仍要按真实任务状态检查城镇门和选图前置。

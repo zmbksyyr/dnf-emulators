@@ -12,6 +12,7 @@ mod maps;
 mod grid;
 mod sudden;
 pub mod harlem;
+pub mod storm;
 #[cfg(test)]
 mod ordinary_actors;
 #[cfg(test)]
@@ -266,11 +267,12 @@ impl SoloDungeon {
                 }
                 _ => bail!("未支持的剧情清场条件"),
             }).transpose()?;
+        let weekly_storm = entrance.storm.as_ref().is_some_and(|s| matches!(s.mode, storm::Mode::Weekly { .. }));
         ensure!(
             maze.iter().filter(|(tag, _)| *tag == "[clear condition]").count() <= 1
             && !maze.iter().any(|(tag, values)| match *tag {
                 "[move map even enemy]" => !values.is_empty() && !matches!(*values, [flag] if flag.kind == 0 && flag.value == 0),
-                "[warp map condition]" => entrance.maze_quest.is_none() && tutorial_warp.is_none(),
+                "[warp map condition]" => !weekly_storm && entrance.maze_quest.is_none() && tutorial_warp.is_none(),
                 "[hell entrance]" => true,
                 _ => false,
             }),
@@ -362,14 +364,15 @@ impl SoloDungeon {
             let fame = grid::normal_requirement(archive, &mut preparation.normal_fame, config.id, sections)?;
             sudden::detach(archive, config.id, &mut placements, width, &grid, start, boss)?;
             fame
-        } else { 0 };
+        } else { entrance.storm.as_ref().and_then(|s| s.minimum_fame).unwrap_or(0) };
         ensure!(layered.keys().all(|cell| cells.contains(cell)), "分层缺少基础地图");
         let mut warps = BTreeMap::<_, Vec<_>>::new();
-        if entrance.maze_quest.is_some() {
+        if entrance.maze_quest.is_some() || weekly_storm {
             for block in maze.split(|(tag, _)| *tag == "[warp map condition]").skip(1) {
                 let end = block.iter().position(|(tag, _)| *tag == "[/warp map condition]").context("未闭合的传送配置")?;
                 let (pairs, rest) = block[..end].as_chunks::<2>();
                 ensure!(rest.is_empty(), "缺少传送目标");
+                ensure!(!weekly_storm || !pairs.is_empty(), "风暴周常传送表为空");
                 for row in pairs {
                     let [("[source grid pos]", from), ("[dest grid pos]", to)] = row else { bail!("传送条件不受支持") };
                     let from = pair(from).context("传送起点无效")?;
@@ -377,6 +380,8 @@ impl SoloDungeon {
                     // 个别剧情迷宫沿用了其它布局的传送表，只有本迷宫真实存在的两端才能连接。
                     if from != to && cells.contains(&from) && cells.contains(&to) {
                         warps.entry(from).or_default().push(to);
+                    } else if weekly_storm {
+                        bail!("风暴周常传送目标不在当前迷宫");
                     }
                 }
             }
@@ -406,7 +411,11 @@ impl SoloDungeon {
             let [x, y] = cell;
             let tokens = &scripts[path.as_str()];
             // 已绑定的剧情迷宫会直接借用其它副本的 MAP，包含末房和分层。
-            let owner = (tournament || entrance.maze_quest.is_none()).then_some(config.id);
+            let owner = if let Some(storm) = entrance.storm.as_deref() {
+                Some(storm.map_owner(tokens, config.id, cell == boss)?)
+            } else {
+                (tournament || entrance.maze_quest.is_none()).then_some(config.id)
+            };
             let place_actors = tutorial.is_none() && entrance.maze_quest.is_none() && !tournament
                 && actions::ordinary_actor_rows(archive, tokens, &mut preparation.allies)
                     .with_context(|| format!("PVF 地图 {map} 的协助角色"))?;
@@ -898,6 +907,23 @@ fn check_connections(dungeon: &SoloDungeon) -> Result<()> {
     ensure!(visited.len() == dungeon.rooms.len() || dungeon.story_quest().is_some()
         && visited.contains(&(dungeon.rooms.len() - 1)), "迷宫存在不可达地图");
     Ok(())
+}
+
+type Fields<'a> = &'a [(&'a str, &'a [Token])];
+
+fn values<'a>(fields: Fields<'a>, key: &str) -> Result<&'a [Token]> {
+    let mut found = fields.iter().filter(|(tag, _)| *tag == key);
+    let row = found.next().with_context(|| format!("缺少 {key}"))?.1;
+    ensure!(found.next().is_none(), "重复声明 {key}");
+    Ok(row)
+}
+
+fn number(fields: Fields<'_>, key: &str) -> Result<u32> {
+    let [value] = values(fields, key)? else {
+        bail!("{key} 需要单个整数")
+    };
+    ensure!(value.kind == 0, "{key} 需要整数");
+    u32::try_from(value.value).with_context(|| format!("{key} 不能为负"))
 }
 
 fn field<'a>(sections: &[(&str, &'a [Token])], key: &str) -> &'a [Token] {

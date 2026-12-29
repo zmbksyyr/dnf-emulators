@@ -2,6 +2,7 @@ pub mod admission;
 pub mod benefits;
 pub mod experience;
 pub mod harlem;
+pub mod storm;
 mod lifecycle;
 #[cfg(test)]
 mod story;
