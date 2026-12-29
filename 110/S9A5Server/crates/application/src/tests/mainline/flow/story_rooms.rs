@@ -692,8 +692,8 @@ fn cross_story_doors(
         for (key, actor) in actors {
             defeat_actor(app, s, key, actor)?;
         }
-        // 分层中间房剩一个目标时不能走，清完后用同一扇门直接到相邻原图。
-        if matches!(map, 100004364 | 100004367 | 100004380 | 100004383 | 100004398 | 100004413) {
+        // 分层房剩一个战斗目标时不能走，清完后再走同一扇门。
+        if matches!(map, 100004364 | 100004367 | 100004380 | 100004383 | 100004398 | 100004413 | 100004450) {
             let before = s.solo.clone();
             assert!(app.dispatch(s, 45, &door, 102).is_err());
             assert_eq!(s.solo, before);
@@ -910,4 +910,85 @@ fn v50_story_12907_and_12908_only_notify_the_display_boss() -> Result<()> {
     verify_display_clear(&app, &mut s, d, 12908, 2)?;
     reject_scripted_actor(&app, &mut s, d, 0)?;
     settle_and_continue_story(&app, &mut s, 12908, 12909)
+}
+
+fn return_from_story_opening(rejoin: bool) -> Result<(App, Session)> {
+    let history = vec![12912, 12896, 12898, 12900, 12902, 12904, 12907, 12908];
+    let (app, mut s) = story_start_from(12909, 104, 3, Some(history))?;
+    let (d, entry, _) = enter_battle(&app, &mut s, 12909, 100002737)?;
+    assert_eq!((d.town, d.area, d.maze, d.rooms[0].cell), (143, 2, 0, [4, 1]));
+    let hero = s.selected.unwrap();
+    app.dispatch(&mut s, 37, &[], 102)?;
+    let original = targets(&app, &s);
+    assert_eq!(original.len(), 5);
+    let assets = app.db.assets(hero)?;
+    let xp = app.db.get(hero)?.experience;
+    let mut layer = [0; 11];
+    layer[..2].copy_from_slice(&[4, 1]);
+    layer[10] = 1;
+    let mut door = [0; 11];
+    door[..2].copy_from_slice(&[3, 1]);
+    let reply = app.dispatch(&mut s, 45, &layer, 102)?;
+    assert_eq!(reply[0], wire::a(45, [1]));
+    let child = &reply.get(1).context("首房演出层未加载")?.body;
+    assert_eq!((reply[1].id, child[2], child[31], wire::u32at(child, 32)?, child[36]),
+        (29, 1, 1, 100004550, 5));
+    assert_eq!(app.dispatch(&mut s, 45, &layer, 102)?, [wire::a(45, [1])]);
+    app.dispatch(&mut s, 37, &[], 102)?;
+    if rejoin {
+        s = login(&app, 11, 1).0;
+        s.loc = Location::new(d.town, d.area, 1, 1);
+        app.dispatch(&mut s, 15, &d.selection.to_le_bytes(), 102)?;
+        app.dispatch(&mut s, 16, &entry, 102)?;
+        app.dispatch(&mut s, 37, &[], 102)?;
+        assert!(s.solo_rebuild_original);
+    }
+    assert_eq!(s.solo.as_ref().unwrap().current_map(), 100004550);
+    assert!(app.dispatch(&mut s, 45, &door, 102).is_err());
+    reject_scripted_actor(&app, &mut s, d, 1)?;
+    let reply = app.dispatch(&mut s, 45, &layer, 102)?;
+    let [ack, origin] = reply.as_slice() else { anyhow::bail!("演出返回缺少原房通知") };
+    assert_eq!(ack, &wire::a(45, [1]));
+    assert_eq!((origin.id, origin.body[2], origin.body[31]), (29, 2, u8::from(rejoin)));
+    if rejoin {
+        assert_eq!((wire::u32at(&origin.body, 32)?, origin.body[36]), (100004450, 5));
+    } else {
+        assert_eq!(&origin.body[31..], &[0, 0, 255]);
+    }
+    assert_eq!(app.dispatch(&mut s, 45, &layer, 102)?, [wire::a(45, [1])]);
+    app.dispatch(&mut s, 37, &[], 102)?;
+    assert!(targets(&app, &s) == original);
+    let run = s.solo.as_ref().unwrap();
+    run.validate_route(d)?;
+    assert!(original.iter().all(|(key, _)| !run.defeated_actor(*key)));
+    assert_eq!(app.db.solo_run(hero, d.id)?, s.solo);
+    assert_eq!(app.db.assets(hero)?, assets);
+    assert_eq!(app.db.get(hero)?.experience, xp);
+    assert!(app.dispatch(&mut s, 45, &door, 102).is_err());
+    Ok((app, s))
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12909 首格无奖励回访和末房剧情清场"]
+fn v50_story_12909_returns_without_combat_and_accepts_12911() -> Result<()> {
+    let (app, mut s) = return_from_story_opening(false)?;
+    let d = app.frozen_solo_route(s.solo.as_ref().unwrap()).context("战局缺少任务迷宫")?;
+    cross_story_doors(&app, &mut s, d, 100004450, [5, 6, 7, 8, 9, 7, 10])?;
+    let [(key, boss)] = targets(&app, &s)[..] else { anyhow::bail!("末房需要唯一演出首领") };
+    assert!(boss.boss && boss.ordinal == 9 && boss.cinematic_retirement);
+    let reply = defeat_actor(&app, &mut s, key, boss)?;
+    assert_eq!(reply[0], wire::a(39, [1]));
+    assert_eq!(reply[1], wire::solo::monster_drops(s.selected.unwrap(), key, &[], &app.resources.items)?);
+    assert_eq!(reply[2], wire::solo::boss_status(key, true));
+    assert_eq!(reply[3], wire::solo::cleared());
+    settle_and_continue_story(&app, &mut s, 12909, 12911)?;
+    app.dispatch(&mut s, 42, &[], 105)?;
+    assert_eq!((s.loc.town, s.loc.area), (143, 2));
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12909 在子层重选后重建原房"]
+fn v50_story_12909_rejoins_the_opening_and_rebuilds_original() -> Result<()> {
+    return_from_story_opening(true).map(drop)
 }
