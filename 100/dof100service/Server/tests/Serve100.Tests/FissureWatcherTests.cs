@@ -1,5 +1,8 @@
 using System.Collections.Immutable;
+using System.Net;
+using System.Net.Sockets;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging.Abstractions;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Protocol;
@@ -14,6 +17,7 @@ internal static class FissureWatcherTests
         yield return("FissureWatcher EV143 daily, weekly and accumulated missions",Rules);
         yield return("FissureWatcher EV143 captured claim bytes, players storage and next-day reset",Flow);
         yield return("FissureWatcher EV143 reselect without C143 and tutorial return restore daily claim",ShortLogin);
+        yield return("Native town bootstrap queued C143 owns N538 and the next C120-only selection restores it",QueuedBootstrap);
     }
     private const string RequestHex="01000000000000000000000000000000";
     private const string ReplyHex="012F2A351D0500000000000000000000";
@@ -60,6 +64,65 @@ internal static class FissureWatcherTests
         public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
             =>ValueTask.FromResult(new RouteResult(packet.Opcode switch
                 {4=>"LocalEntrySelected",36=>"LocalEntryTutorialReturnEcho",_=>"LocalEntryTownReady"}));
+    }
+    private sealed class QueuedEntry : IFrameHandler,ICommandExecutor
+    {
+        public readonly TaskCompletionSource Release=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+            =>ValueTask.FromResult(new CommandEffect("UnrelatedProjection"));
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            if(packet.Opcode==120)
+            {
+                await Release.Task.WaitAsync(token);
+                return new("LocalEntryTownReady");
+            }
+            if(packet.Opcode==4)return new("LocalEntrySelected");
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,143,packet.Sequence,
+                LocalEntryPackets.BootstrapAccepted()),token);
+            return new("LocalEntryAlreadyTownReady");
+        }
+    }
+    private static async Task QueuedBootstrap()
+    {
+        var entry=new QueuedEntry();
+        await using var f=await ActivityFixture.New("fissure-queued",(store,_,clock)=>
+            new LocalFissureWatcherExecutor(store,store,new ActivityFixture.Templates(_=>false),entry,clock.GetUtcNow));
+        await SetLevel(f,100);
+        bool previous=NativeGameCodec.Enabled;
+        try
+        {
+            // 组装原生进城路由，使用回环明文帧，实际经过连接接收和分发队列。
+            NativeGameCodec.Enabled=true;
+            var routes=new RouteRegistry(NativeFinishedModule.Routes([
+                new(new(TransportKind.Game,PacketDirection.ClientToServer,1,4),entry),
+                new(new(TransportKind.Game,PacketDirection.ClientToServer,1,120),entry),
+                new(new(TransportKind.Game,PacketDirection.ClientToServer,1,143),entry)]));
+            NativeGameCodec.Enabled=false;
+            var sink=new MemorySink();
+            await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0},routes,sink,NullLogger.Instance,()=>f.Session);
+            await server.StartAsync();
+            using var client=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};
+            await client.ConnectAsync(IPAddress.Loopback,server.GamePort);
+            await LocalEntryTests.Send(client,4,[0,0],1);
+            await LocalEntryTests.Send(client,120,[],2);
+            // 真实客户端在 C120 已开始建城后才发 C143，不能在构造上下文时取一次队列快照。
+            await Check.Eventually(()=>sink.Count("DispatchStarted")==2);
+            await LocalEntryTests.Send(client,143,[0,31,0,0,0,1],3);
+            await Check.Eventually(()=>sink.Count("Received")==3);
+            // 后续独立接收证明前一批 C143 已经入队，此时才允许 C120 发活动状态。
+            await LocalEntryTests.Send(client,4,[0,0],4);
+            await LocalEntryTests.Send(client,120,[],5);
+            await Check.Eventually(()=>sink.Count("Received")==5);
+            entry.Release.SetResult();
+            await Check.Eventually(()=>sink.Count("DispatchCompleted")==5);
+            var frames=sink.Traces.Where(t=>t.Outcome=="SendEnqueued"&&t.Opcode is 538 or 143)
+                .Select(t=>PacketCodec.Decode(t.Raw,TransportKind.Game,PacketDirection.ServerToClient)).ToArray();
+            Check.True(frames.Select(p=>(p.Class,p.Opcode,p.Sequence)).SequenceEqual(
+                new (byte,ushort,ushort)[]{(0,538,3),(1,143,3),(0,538,5)}));
+            foreach(var frame in frames.Where(p=>p.Opcode==538))Check.Bytes(Convert.FromHexString(UnclaimedHex),frame.Body);
+        }
+        finally{NativeGameCodec.Enabled=previous;}
     }
     private static async Task ShortLogin()
     {

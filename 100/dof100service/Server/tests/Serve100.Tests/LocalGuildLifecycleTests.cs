@@ -55,6 +55,7 @@ internal static class LocalGuildLifecycleTests
         yield return("Guild hongbao uses the real cash rows, the daily cera cap and the saved wallet",HongbaoWallet);
         yield return("Guild cargo opens, swaps and moves complete items for authorized viewers only",Cargo);
         yield return("Guild small groups create, join by password, chat, invite, kick and dissolve with their leader",SmallGroups);
+        yield return("Guild small groups load lists on C1774 action 11 while login retains identity",SmallGroupLogin);
         yield return("Guild hall upgrades and contract options follow the captured native packets",HallFacilities);
         yield return("Guild hall trainer exposes purchasable levels and retains owned buffs on renewal",TrainerLevels);
         yield return("Guild GM switches auto-join every character and block leaving without blocking kicks",Switches);
@@ -644,6 +645,31 @@ internal static class LocalGuildLifecycleTests
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(0x6D),target);BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(0x72),action);
         return body;
     }
+    private static async Task SmallGroupLogin()
+    {
+        await using var f=new Fixture();await f.Start();
+        var guild=f.Store.Data.Guilds.Single();
+        var registry=new LocalGuildRegistry(f.Store.Data);
+        Check.Equal(LocalGuildError.None,registry.Join(guild.Id,new(4,"Late","late",0,0,100),1));
+        await f.Send(f.Master,1774,Group(1,name:"夜班"),success:P.SmallGroupResult(1));
+        var group=guild.SmallGroups.Single();
+        await f.Send(f.Master,1774,Group(9,group.Id,target:4),success:P.SmallGroupResult(9));
+        await using var late=new GameSession(8,new Executor()){Account="late"};
+        f.Received.Clear();
+        await f.Register(late,4,"Late");
+        await Check.Eventually(()=>f.Received.Any(x=>x.Actor==4&&x.Frame.Opcode==P.MemberGradesOpcode));
+        var login=f.Received.Where(x=>x.Actor==4).Select(x=>x.Frame.Opcode).ToArray();
+        Check.True(!login.Contains(P.SmallGroupListNoticeOpcode)&&!login.Contains(P.SmallGroupMembersNoticeOpcode));
+        Check.True(login.Contains(P.HongbaoCountNoticeOpcode)&&login.Contains(P.ManagementNoticeOpcode)&&login.Contains(P.GradeNoticeOpcode));
+        var view=f.Service.WithMembership(new LocalCharacterView(4,"Late",0,100,0,1,new byte[92],true,38,0,450,234,5,3));
+        Check.Equal(guild.Id,view.GuildId);Check.Equal(group.Id,view.SmallGroupId);
+        f.Received.Clear();
+        await f.Send(late,1774,Group(11),success:P.SmallGroupResult(11));
+        Check.True(f.Received.Where(x=>x.Actor==4).Select(x=>(int)x.Frame.Opcode).SequenceEqual([283,70,127,1912,1914]));
+        Check.Equal(1320,f.Notice(4,1912).Length);
+        Check.Bytes(P.SmallGroupMembers([(group.Id,1),(group.Id,4)]),f.Notice(4,1914));
+    }
+
     private static async Task SmallGroups()
     {
         await using var f=new Fixture();await f.Start();

@@ -25,10 +25,16 @@ public sealed partial class LocalSideEvents
             {Ship=state.Ship.Add(2557,FestivalDay(now),"clear proper dungeon",0,count)},Options);
     }
 
-    public sealed class View(ushort actor,long epoch):IModuleState
+    public sealed class View(ushort actor,long epoch,long selection=0):IModuleState
     {
         internal ushort Character=>actor;
         internal long Epoch=>epoch;
+        internal long Selection=>selection;
+        internal bool PendingPixel,PendingAir,HandshakeSeen;
+        internal DateTimeOffset NextBatch;
+        public bool Pending(ushort id,long ownerEpoch,long generation,bool handshake)=>Character==id&&Epoch==ownerEpoch
+            &&Selection==generation&&(!handshake||!HandshakeSeen)&&
+            (PendingPixel&&LocalFestivalCalendar.Active(601)||PendingAir&&LocalFestivalCalendar.Active(2557));
         internal long? PixelBeforeLogin;
         internal long PixelWake,Dock;
         internal int PixelDay,FlightDay;
@@ -37,12 +43,14 @@ public sealed partial class LocalSideEvents
         internal PixelMarket03 Market=new();
         internal ImmutableDictionary<(ushort Op,ushort Seq),(long Frame,byte[] Body)> Seen=ImmutableDictionary<(ushort,ushort),(long,byte[])>.Empty;
         internal ImmutableQueue<(ushort Op,ushort Seq,long Frame)> Queue=ImmutableQueue<(ushort,ushort,long)>.Empty;
-        public bool Due(ushort id,long ownerEpoch,DateTimeOffset now)
+        public bool Due(ushort id,long ownerEpoch,DateTimeOffset now,long generation=0)
         {
             var seconds=now.ToUnixTimeSeconds();
-            return Character==id&&Epoch==ownerEpoch&&(
-                LocalFestivalCalendar.Active(601)&&(FestivalDay(now)>PixelDay||PixelWake>0&&seconds>=PixelWake||Market.NextVisitor>0&&seconds>=Market.NextVisitor)
-                ||LocalFestivalCalendar.Active(2557)&&(FestivalDay(now)>FlightDay||Dock>0&&seconds>=Dock));
+            int day=FestivalDay(now);
+            return Character==id&&Epoch==ownerEpoch&&Selection==generation&&(
+                LocalFestivalCalendar.Active(601)&&(day>PixelDay||(PendingPixel?now>=NextBatch:
+                    PixelWake>0&&seconds>=PixelWake||Market.NextVisitor>0&&seconds>=Market.NextVisitor))
+                ||LocalFestivalCalendar.Active(2557)&&(day>FlightDay||(PendingAir?now>=NextBatch:Dock>0&&seconds>=Dock)));
         }
         internal View Clone()
         {
@@ -80,12 +88,15 @@ public sealed partial class LocalSideEvents
     private Festival _state;
     private Letter? _mail;
     private bool _dirty;
-    internal LocalSideEvents(LocalAccountSnapshot account,View? previous,string? raw,DateTimeOffset now)
+    internal LocalSideEvents(LocalAccountSnapshot account,View? previous,string? raw,DateTimeOffset now,long selection)
     {
         _state=Load(raw);
         _actor=account.Selected!.Id;
-        _view=previous!=null&&previous.Character==_actor&&previous.Epoch==account.Epoch
-            ?previous.Clone():new(account.Selected.Id,account.Epoch);
+        if(previous!=null&&previous.Character==_actor&&previous.Epoch==account.Epoch)
+            // 重选同一角色需要新窗口，但仍在同一个连接中，不能重放旧操作或扣两次补给。
+            _view=previous.Selection==selection?previous.Clone():
+                new(account.Selected.Id,account.Epoch,selection){Seen=previous.Seen,Queue=previous.Queue};
+        else _view=new(account.Selected.Id,account.Epoch,selection);
         _now=now;
     }
 
@@ -116,7 +127,8 @@ public sealed partial class LocalSideEvents
         var fleet=_state.Air2557;
         _view.FlightDay=day;
         _view.Dock=fleet.Destination>0?fleet.ArriveAt:0;
-        SendSkyChanges03(_view,SkyPacket03(fleet,_state.Ship,Market(day)),full);
+        SendSkyChanges03(_view,SkyPacket03(fleet,_state.Ship,Market(day)),full||_view.PendingAir);
+        _view.PendingAir=false;
     }
 
     private bool Pixel(int[] fields,ref byte[] body)
@@ -166,11 +178,28 @@ public sealed partial class LocalSideEvents
             Supply(request.Supply,day);
             _view.Record(request,frame);
         }
-        else if(op is 120 or 1715 or 46)
+        else if(op==120&&request.DeferViews)
         {
-            if(request.Pixel&&(op==120||_view.PixelDay!=day||_view.PixelWake>0&&now>=_view.PixelWake))PublishPixel03();
-            if(request.Pixel&&op==1715)TickPixelMarket03(_view,now);
-            if(request.Air&&(op is 120 or 46||_view.FlightDay!=day||_view.Dock>0&&now>=_view.Dock))
+            // 2557 的登录是进城事实。即使立刻入图也先建好账号文档，保留首次推荐图计数。
+            // 601 的登录由实际进入像素小镇触发。只排待发标记，不能提前冻结全表或交易基线。
+            _view.PendingPixel=request.Pixel;
+            _view.PendingAir=request.Air;
+            _view.HandshakeSeen=false;
+            _view.NextBatch=_view.Selection>1?_now:_now.AddSeconds(3);
+            if(request.Pixel){_view.PixelDay=day;_view.PixelDisplayedGear=null;}
+            if(request.Air){AdvanceFlight(day);_view.FlightDay=day;_view.SkyView=null;}
+        }
+        else if(op is 120 or 1715 or 46 or 1873 or 35)
+        {
+            // C1873 返回之后先发一张，再由心跳发另一张。短登录可能跳过 C1873。
+            if(op==1873){_view.NextBatch=_now;_view.HandshakeSeen=true;}
+            bool batch=(op is 1873 or 35 or 1715)&&_now>=_view.NextBatch;
+            bool pixel=batch&&request.Pixel&&_view.PendingPixel;
+            bool air=batch&&!pixel&&request.Air&&_view.PendingAir;
+            if(request.Pixel&&(op==120||pixel||_view.PixelDay!=day||!_view.PendingPixel&&_view.PixelWake>0&&now>=_view.PixelWake))
+                PublishPixel03();
+            if(request.Pixel&&op==1715&&!_view.PendingPixel)TickPixelMarket03(_view,now);
+            if(request.Air&&(op is 120 or 46||air||_view.FlightDay!=day||!_view.PendingAir&&_view.Dock>0&&now>=_view.Dock))
             {
                 AdvanceFlight(day);
                 PublishSky(day,op==120);
@@ -191,7 +220,7 @@ public sealed partial class LocalSideEvents
                     _=>false
                 });
                 if(ok&&op==681&&_view.Market.NextVisitor==0)_view.Market.NextVisitor=now+10;
-                if(op==680||args[0]==18||ok&&args[0] is not (10 or 12)||_view.PixelDay!=day)PublishPixel03();
+                if(_view.PendingPixel||op==680||args[0]==18||ok&&args[0] is not (10 or 12)||_view.PixelDay!=day)PublishPixel03();
             }
             else if(id==2557)
             {

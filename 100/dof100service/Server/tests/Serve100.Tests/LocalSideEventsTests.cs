@@ -13,10 +13,26 @@ internal static class LocalSideEventsTests
         yield return("EV601 pixel town build, production, trip, customer and claims",Town);
         yield return("EV2557 dock, cargo, fleet, expedition and claims across reset",Flight);
         yield return("EV2557 C507 supplies, replay and C21 port gates",Exchange);
+        yield return("EV601 EV2557 defer full views past native ACK1873 and read fresh progress on heartbeat",Deferred);
+        yield return("EV601 EV2557 early use, short login and cross-day compensation keep full views and claims",Early);
+        yield return("EV601 EV2557 first claim before views and quick reselect preserve login and replay fences",Reselect);
         if(Program.ExternalFixtures.Length!=0)yield return("EV601 EV2557 PVF missions, chart and reward templates",Resources);
     }
+    private sealed record Selection(long Generation):SessionCommand,IModuleOutcome
+    {
+        public string Status=>"Selected";
+        public System.Collections.Immutable.ImmutableArray<IModuleState> StateChanges=>
+            [new LocalChannelState(LocalChannelKind.Town){SelectionGeneration=Generation}];
+    }
+    private sealed class SelectExecutor(ICommandExecutor inner):ICommandExecutor
+    {
+        public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+            =>command is Selection selected?ValueTask.FromResult(new CommandEffect("Selected",selected)):
+                inner.ExecuteAsync(command,context,token);
+    }
     private static Task<ActivityFixture> Open(string name)=>ActivityFixture.New(name,(store,inner,time)=>
-        new LocalSideEventsExecutor(store,store,new ActivityFixture.Templates(id=>id is 490020712 or 490022037),inner,time.GetUtcNow));
+        new LocalSideEventsExecutor(store,store,new ActivityFixture.Templates(id=>id is 490020712 or 490022037),
+            new SelectExecutor(inner),time.GetUtcNow));
     private static async Task<LocalSideEventsOutcome> Refresh(ActivityFixture f,ushort op=120)
     {
         var response=(LocalSideEventsOutcome)(await f.Session.SubmitAsync(new LocalSideEventsCommand(op,0,[]))).Outcome!;
@@ -24,6 +40,123 @@ internal static class LocalSideEventsTests
         return response;
     }
     private static byte[] State(LocalSideEventsOutcome result,ushort op)=>result.Updates.Single(p=>p.Opcode==op).Body;
+    private sealed class Entry:IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            if(packet.Opcode!=35)
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,[1]),token);
+            if(packet.Opcode==1873)
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2035,packet.Sequence,new byte[376]),token);
+            return new(packet.Opcode switch
+            {
+                120 or 143=>"LocalEntryTownReady",1873=>"NativeLoginQueryAccepted",1715=>"LocalPing",_=>"LocalEntryPositionSaved"
+            });
+        }
+    }
+    private static async Task Deferred()
+    {
+        await using var f=await Open("side-deferred");
+        f.Time.Now=DateTimeOffset.UtcNow;
+        var routes=LocalSideEventsModule.AfterHandshake(LocalSideEventsModule.Routes(
+            new ushort[]{120,143,35,1873,1715}.Select(op=>new KeyValuePair<RouteKey,IFrameHandler>(
+                new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new Entry())))).ToDictionary(route=>route.Key,route=>route.Value);
+        async Task Echo(ushort op,params ushort[] expected)
+        {
+            f.Frames.Clear();
+            var key=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,op);
+            await routes[key].HandleAsync(new(key.Transport,key.Direction,key.Class,op,7,false,[],[]),f.Context,default);
+            Check.True(f.Frames.Select(p=>p.Opcode).SequenceEqual(expected),string.Join(',',f.Frames.Select(p=>p.Opcode)));
+        }
+        bool native=Serve100.Protocol.Native.NativeGameCodec.Enabled;
+        try
+        {
+            Serve100.Protocol.Native.NativeGameCodec.Enabled=true;
+            await Echo(120,120);
+            var original=f.Document("pixel_airship");
+            Check.True(original!=null);
+            await Echo(35);
+            await Echo(1715,1715);
+            await Echo(1873,1873,2035,1940);
+            await Echo(1873,1873,2035);
+            // A committed clear between the two projections must be visible on first opening.
+            var updated=LocalSideEvents.RecommendedClear(original,5,f.Time.Now);
+            await f.Store.SaveSideEventsAsync(f.Account,original,updated,default);
+            await Echo(1715,1715,2072);
+            var sky=f.Frames.Last().Body;
+            Check.Equal(0x2139,sky.Length);
+            Check.Equal(5,BitConverter.ToInt32(sky,0x4d4+4*15));
+            await Echo(1715,1715);
+            await Echo(1873,1873,2035);
+            await Send(f,30,680,true,2557,5);
+            await Send(f,30,680,false,2557,5);
+            Check.Equal(1,f.Account.Selected!.Gameplay.Mailbox.Mails.Length);
+            await f.Session.SubmitAsync(new Selection(2));
+            await Echo(143,143);
+            await Echo(35,1940);
+            await Echo(1715,1715,2072);
+            await Echo(35);
+        }
+        finally{Serve100.Protocol.Native.NativeGameCodec.Enabled=native;}
+    }
+    private static async Task Reselect()
+    {
+        await using var f=await Open("side-reselect");
+        var entry=new LocalSideEventsCommand(120,1,[],DeferViews:true);
+        await f.Session.SubmitAsync(new Selection(1));
+        await f.Session.SubmitAsync(entry);
+        var login=f.Document("pixel_airship")!;
+        using(var document=JsonDocument.Parse(login))
+            Check.Equal(-1,document.RootElement.GetProperty("Pixel").GetProperty("LastConnect").GetInt32());
+        await Send(f,1,680,false,601,2,0);
+        Check.True(f.Frames.Any(row=>row.Opcode==1940));
+        await Send(f,2,680,true,2557,1);
+        Check.Equal(1,f.Frames.Single(row=>row.Opcode==2072).Body[0x4d0+14]);
+        await Send(f,3,681,true,601,14,1);
+        var before=f.Document("pixel_airship")!;
+        await f.Session.SubmitAsync(new Selection(2));
+        await f.Session.SubmitAsync(entry);
+        Check.Equal(before,f.Document("pixel_airship")!);
+        await Send(f,3,681,false,601,14,1);
+        await Send(f,4,680,false,2557,1);
+        Check.Equal(before,f.Document("pixel_airship")!);
+        Check.Equal(1,f.Account.Selected!.Gameplay.Mailbox.Mails.Length);
+    }
+    private static async Task Early()
+    {
+        await using var f=await Open("side-early");
+        async Task Defer()
+        {
+            var reply=(LocalSideEventsOutcome)(await f.Session.SubmitAsync(new LocalSideEventsCommand(120,1,[],DeferViews:true))).Outcome!;
+            Check.True(reply.Ok&&reply.Updates.IsEmpty);
+        }
+        await Defer();
+        await Send(f,1,681,true,601,14,1);
+        Check.Equal(1,BitConverter.ToInt32(f.Frames.Single(x=>x.Opcode==1940).Body,0x343c));
+        await Send(f,2,681,true,2557,4,0,-1,-1,-1,-1);
+        Check.Equal(1,BitConverter.ToInt32(f.Frames.Single(x=>x.Opcode==2072).Body,0x28));
+        Check.True((await Refresh(f,1873)).Updates.IsEmpty);
+        await Send(f,3,680,true,601,2,0);
+        await Send(f,4,680,false,601,2,0);
+        await Defer();
+        Check.True((await Refresh(f,1715)).Updates.IsEmpty);
+        f.Time.Now=f.Time.Now.AddSeconds(4);
+        Check.Equal((ushort)1940,(await Refresh(f,1715)).Updates.Single().Opcode);
+        Check.Equal((ushort)2072,(await Refresh(f,1715)).Updates.Single().Opcode);
+        await Defer();
+        f.Time.Now=f.Time.Now.AddDays(1);
+        var rollover=await Refresh(f,1715);
+        Check.Equal(0,BitConverter.ToInt32(State(rollover,1940),0x343c));
+        Check.Equal(1,BitConverter.ToInt32(State(rollover,2072),0x4d4));
+        await Send(f,5,680,true,2557,1);
+        await Send(f,6,680,false,2557,1);
+        Check.Equal(2,f.Account.Selected!.Gameplay.Mailbox.Mails.Length);
+        await Defer();
+        await Send(f,7,681,false,2557,7,1);
+        Check.Equal(1000,BitConverter.ToInt32(f.Frames.Single(x=>x.Opcode==2072).Body,0x2c));
+        await Defer();
+        Check.Equal(1000,BitConverter.ToInt32(State(await Refresh(f,46),2072),0x2c));
+    }
     private static async Task Send(ActivityFixture f,ushort seq,ushort op,bool ok,params int[] values)
     {
         f.Frames.Clear();
@@ -126,7 +259,7 @@ internal static class LocalSideEventsTests
     private static async Task Exchange()
     {
         await using var f=await Open("airship-supply");
-        await Refresh(f);
+        await f.Session.SubmitAsync(new LocalSideEventsCommand(120,0,[],DeferViews:true));
         var templates=new ActivityFixture.Templates(_=>false);
         var next=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],
             [LocalGiftBoxRules.Grant(templates.Get(490022061)!,2,f.Time.Now),LocalGiftBoxRules.Grant(templates.Get(490022039)!,1,f.Time.Now)],new());
@@ -142,6 +275,7 @@ internal static class LocalSideEventsTests
             var effect=await f.Session.SubmitAsync(new LocalSideEventsCommand(507,sequence,body,Supply:id,Instance:row.InstanceId));
             var reply=(LocalSideEventsOutcome)effect.Outcome!;
             Check.True(reply.Ok==ok,reply.Reason??"");
+            if(ok)Check.Equal(1100,BitConverter.ToInt32(State(reply,2072),0x2c));
         }
         await Use(490022061,1,true);
         await Use(490022061,1,false);

@@ -45,6 +45,7 @@ git ls-remote upstream "refs/heads/$branch"
 
 ## 进城与刷图的存档性能约定
 
+- 进城按需加载见 `Docs/Modules/PixelAirship.md` 和 `Docs/Protocols/Guild.md`。公会小组列表走 C1774 动作 11。只在同连接已有 C143 排队时省略 C120 里的重复活动推送，短登录和换线不得等 C143。飞空艇进城登录计数保留，像素和飞空艇初始全表分批投影，提前操作必须读最新进度。回归用 `Native town bootstrap`、`EV601`、`EV2557`、`Guild small groups`、`FissureWatcher EV143`。客户端按同一角色、同起点和等长窗口采集 Present 帧间隔，单列首次有效输入，未观察到的可操作时刻不得用握手成功代替。
 - 进城首人耗时按同一连接 C4 Received 至最后一次 LocalEntryTownReady 分段核对，另外报告开服到监听耗时。不得用活动读取微基准代替整段实测。保留 FoundationService 的称号簿、任务投影并行预热，公共任务索引只能按不可变资源版本复用，任务资格、心情、奖励和回执都按当前角色实时判定。
 - 台湾版 FreshRoot 的 `CharStore.cs` 中 `SaveFile / ScheduleSaveLocked(120) / FlushPendingSave` 是本服刷图存档的参考。用户已接受硬崩溃回滚最后一批，明确要求 GM 优先。见 `GameSession.cs`、`LocalDungeonSaveWindow.cs` 和 `SqliteStateStore.DungeonSaves.cs`。同房单人普通击杀、金币和普通装备拾取先按包序校验并更新内存，首次发布起 120 ms 合并保存，后续操作不得续期。禁止在窗口内占用数据库写锁、等待凑包或恢复逐怪提交。逐笔回执和版本必须与最终角色、背包和活动变化同事务落盘。
 - 换房、通关、重放、GM 修改和其他非合批命令之前先刷完。同账号接管须等旧会话收尾。保留 owner、epoch、角色版本、账号版本、回执头和外部改档校验。冲突时终止旧会话，禁止换成新版本号后重写旧快照。不同账号独立准入，城镇和队伍广播按接收连接排队，世界锁内不得等慢连接。保持 N86 及 N28、N2、N29 顺序。

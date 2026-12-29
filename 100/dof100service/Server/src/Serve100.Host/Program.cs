@@ -742,6 +742,7 @@ public static class Program
         routes=LocalGoldenDustModule.Routes(routes);
         routes=LocalJoustModule.Routes(routes);
         routes=LocalFestivalModule.Routes(routes);
+        routes=LocalSideEventsModule.AfterHandshake(routes);
         routes=LocalMockBattleModule.Routes(routes);
         routes=LocalMockBattleDungeonModule.Routes(routes,services.GetRequiredService<PvfResourceProvider>(),services.GetService<LocalPartyWorld>());
         var itemNames=new System.Collections.Concurrent.ConcurrentDictionary<uint,string?>();

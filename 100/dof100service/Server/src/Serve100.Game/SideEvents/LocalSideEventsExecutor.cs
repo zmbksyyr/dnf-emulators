@@ -3,7 +3,7 @@ using System.Collections.Immutable;
 namespace Serve100.Game;
 
 public sealed record LocalSideEventsCommand(ushort Opcode,ushort Sequence,byte[] Body,bool Pixel=true,bool Air=true,
-    uint Supply=0,Guid Instance=default):SessionCommand;
+    uint Supply=0,Guid Instance=default,bool DeferViews=false):SessionCommand;
 public sealed record LocalSideNotification(ushort Opcode,byte[] Body);
 public sealed record LocalSideEventsOutcome(bool Ok,LocalSideEvents.View? View,ImmutableArray<LocalSideNotification> Updates,
     byte[] Payload,ImmutableArray<string> Messages,LocalAccountSnapshot? Account=null,LocalAssetsSnapshot? Assets=null,
@@ -35,9 +35,11 @@ public sealed class LocalSideEventsExecutor(ILocalSideEventsStore store,ILocalAs
             return Reject("Not in town");
         try
         {
-            var previous=await store.ReadSideEventsAsync(account,token);
+            // 单开像素时进城只记会话标记，连账号文档也等真正需要组全表时才读。
+            var previous=request is {Opcode:120,DeferViews:true,Air:false}?null:await store.ReadSideEventsAsync(account,token);
             var now=clock?.Invoke()??DateTimeOffset.UtcNow;
-            var game=new LocalSideEvents(account,context.Snapshot.Get<LocalSideEvents.View>(),previous,now);
+            var game=new LocalSideEvents(account,context.Snapshot.Get<LocalSideEvents.View>(),previous,now,
+                context.Snapshot.Get<LocalChannelState>()?.SelectionGeneration??0);
             var result=game.Run(request,context.Snapshot.ProcessedCommands);
             if(game.ChangedState is not {} next)return new("LocalSideEvents",result);
             if(!game.HasReward&&request.Opcode!=507)

@@ -13,12 +13,12 @@ public sealed partial class SqliteStateStore
     private readonly ConditionalWeakTable<LocalAccountSnapshot,ActivityRead> _activityReads=new();
 
     private async ValueTask<(long Uid,LocalAccountSnapshot Account)> ReadActivityOwner(
-        SqliteConnection db,SqliteTransaction tx,Db sql,LocalAccountSnapshot expected,CancellationToken token,bool allowRoster=false)
+        SqliteConnection db,SqliteTransaction tx,Db sql,LocalAccountSnapshot expected,CancellationToken token,bool allowRoster=false,bool document=false)
     {
         void Validate(LocalAccountSnapshot actual)
         {
             // EV387 can also be requested after C8, before a character has been selected.
-            if(allowRoster&&expected is {Phase:LocalEntryPhase.CharacterList,Selected:null})Fence(actual,expected);
+            if(document||allowRoster&&expected is {Phase:LocalEntryPhase.CharacterList,Selected:null})Fence(actual,expected);
             else FenceAssets(actual,expected);
         }
 

@@ -292,7 +292,9 @@ public static class NativeFinishedModule
             await FlushDeferred(context,token);
             // A same-connection reselect can go from C120 TownReady straight to
             // C35/C1873, skipping the C143 that normally carries N1981, N538 and the title book.
-            if(packet.Opcode==120&&result.Outcome=="LocalEntryTownReady"
+            // If C143 has already arrived, it owns these projections before ACK143.
+            // Never wait for it: short logins and channel changes can omit it entirely.
+            if(packet.Opcode==120&&result.Outcome=="LocalEntryTownReady"&&context.TownBootstrapQueued?.Invoke()!=true
                 &&InTown(context.Session)&&context.ChannelId>0
                 &&context.ChannelId is not (LocalChannelCatalog.FreeDuelId or LocalChannelCatalog.RankedDuelId)
                 &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null,Phase:LocalEntryPhase.TownReady} owner
