@@ -710,8 +710,7 @@ public sealed partial class CharacterStore
         ushort requiredLevel = 0,
         ushort allowance = 0,
         bool incomingClearAvatar = false,
-        bool outgoingClearAvatar = false,
-        byte requiredCreatureLevel = 0)
+        bool outgoingClearAvatar = false)
     {
         lock (_mutex)
         {
@@ -729,22 +728,6 @@ public sealed partial class CharacterStore
                 return false;
 
             long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-
-            if (expectedBagItem != 0 && bagSpace == 7 && equipmentSlot is >= 20 and <= 22)
-            {
-                // 穿戴或替换宠物装备时，必须在事务内校验当前槽位 19 已穿戴未过期宠物且宠物等级达标
-                using var petCheck = Prepare(
-                    "SELECT p.level FROM character_items i JOIN character_creatures p " +
-                    "ON p.character_id=i.character_id AND p.creature_uid=i.creature_uid " +
-                    "WHERE i.character_id=?1 AND i.item_space=3 AND i.slot_index=19 AND i.creature_uid<>0 " +
-                    "AND (i.expires_at=0 OR i.expires_at>?2);");
-                if (!petCheck.IsValid)
-                    return false;
-                petCheck.BindInt64(1, characterId);
-                petCheck.BindInt64(2, now);
-                if (!petCheck.StepRow() || petCheck.ColInt(0) < requiredCreatureLevel)
-                    return false;
-            }
 
             if (expectedBagItem != 0 && requiredLevel != 0)
             {
