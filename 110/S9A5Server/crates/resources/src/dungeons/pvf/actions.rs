@@ -177,6 +177,9 @@ pub(super) fn interpret(
     };
     let mut retirements = Vec::new();
     let mut threshold = 0;
+    if story && !final_room {
+        encounter_sweep(tokens, &blocks, actors);
+    }
     if story && final_room && fields.iter().any(|(tag, _)| *tag == "[DESTROY]")
         && !fields.iter().any(|(tag, _)| *tag == "[KILL ALL MONSTER NOT BOSS]")
         && let Some((targets, remaining)) = death_sweep(&blocks, actors)
@@ -336,6 +339,50 @@ pub(super) fn interpret(
         cinematic::validate_tutorial_retirements(scene, path, map, tokens, actors, true)?;
     }
     Ok((retirements, threshold))
+}
+
+// 途中演出以展示首领归零开门，随后逐个报告同组目标。保留掉落，不预先代杀。
+pub(super) fn encounter_sweep(map: &[Token], blocks: &[&[Field<'_>]], actors: &mut [Monster]) {
+    let [start, intro, death, exit, sweep, destroy] = blocks else { return };
+    let Some(boss) = defeated(death, 1, 0) else { return };
+    let [
+        ("[BEHAVIOR]", []), ("[SET TRIGGER ENABLE]", [trigger, on]),
+        ("[CINEMATIC]", [_]), ("[/BEHAVIOR]", []),
+    ] = *exit else { return };
+    let [
+        ("[TRIGGER]", []), ("[LIMIT]", [limit]), ("[ENABLE]", [off]),
+        ("[WHICH MONSTER]", []), ("[CHECKUP]", []), ("[IS INDEX]", [target]),
+        ("[/IS INDEX]", []), ("[/CHECKUP]", []),
+        ("[DO BEHAVIOR]", [owner, command]), ("[/TRIGGER]", []),
+    ] = *sweep else { return };
+    if !startup(start) || movie(intro).is_none()
+        || integer(trigger) != Some(2) || word(on) != Some("ON")
+        || integer(limit) != Some(1) || word(off) != Some("OFF")
+        || word(owner) != Some("CHECKUP OBJECT") || integer(command) != Some(2)
+        || !matches!(*destroy, [("[BEHAVIOR]", []), ("[DESTROY]", []), ("[/BEHAVIOR]", [])])
+    {
+        return;
+    }
+    let Some(target) = super::positive(target) else { return };
+    let mut leaders = actors.iter().filter(|a| a.boss);
+    let Some(leader) = leaders.next() else { return };
+    let fields: Vec<_> = sections(map).collect();
+    let teams = super::field(&fields, "[monster team]");
+    if leaders.next().is_some() || !leader.nonblocking || leader.template != boss || leader.ai_character
+        || teams.get(leader.ordinal as usize).and_then(super::positive).is_none()
+        || !super::field(&fields, "[monster]").windows(3).any(|row|
+            row.iter().filter_map(word).eq(["[cinematic]", "[displayhuntdummy]", "[boss]"]))
+        || !actors.iter().any(|a| !a.nonblocking)
+        || actors.iter().any(|a| !a.nonblocking && (a.template != target || a.ai_character
+            || a.cinematic_retirement || a.deferred_parent.is_some()))
+    {
+        return;
+    }
+    for actor in actors.iter_mut().filter(|a| a.boss || !a.nonblocking) {
+        actor.nonblocking = false;
+        actor.cinematic_retirement = false;
+        actor.experience = 0;
+    }
 }
 
 /// FRAME / CHECK TIME 在首领死亡后启用另一个触发器，用模板清除残余敌人。

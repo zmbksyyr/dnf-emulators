@@ -17,6 +17,8 @@ mod ordinary_actors;
 #[cfg(test)]
 mod champion;
 #[cfg(test)]
+mod encounters;
+#[cfg(test)]
 mod variants;
 #[cfg(test)]
 mod single_boss;
