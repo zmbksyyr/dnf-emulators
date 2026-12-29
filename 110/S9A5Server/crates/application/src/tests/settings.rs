@@ -1,5 +1,44 @@
 use super::*;
 #[test]
+fn skipped_cinematics_reopen_for_only_the_reporting_character() -> anyhow::Result<()> {
+    let path = std::env::temp_dir().join(format!("s9a5-cinematics-{}.sqlite", std::process::id()));
+    let app = App::fixture(&path, None)?;
+    let (mut s, initial) = login(&app, 11, 1);
+    assert!(!initial.iter().any(|p| p.id == 1352));
+    let db = rusqlite::Connection::open(&path)?;
+    db.execute_batch(
+        "CREATE TRIGGER fail_skip BEFORE UPDATE ON characters
+         BEGIN SELECT RAISE(ABORT, 'test'); END;",
+    )?;
+    assert!(app.dispatch(&mut s, 1417, &9u16.to_le_bytes(), 1).is_err());
+    db.execute_batch("DROP TRIGGER fail_skip;")?;
+    drop(db);
+    assert!(app.dispatch(&mut s, 1417, &[9], 2).is_err());
+    assert!(app.dispatch(&mut s, 1417, &40000u16.to_le_bytes(), 2).is_err());
+    for scene in [9u16, 15, 16, 39999] {
+        assert!(app.dispatch(&mut s, 1417, &scene.to_le_bytes(), 3)?.is_empty());
+    }
+    let (reply, writes) = store::observe_writes(|| app.dispatch(&mut s, 1417, &9u16.to_le_bytes(), 4));
+    assert!(reply?.is_empty());
+    assert_eq!(writes.commits, 0);
+    drop(app);
+
+    let app = App::fixture(&path, None)?;
+    assert!(!login(&app, 11, 2).1.iter().any(|p| p.id == 1352));
+    let (_, town) = login(&app, 11, 1);
+    let mut body = 5000u32.to_le_bytes().to_vec();
+    body.resize(5004, 0);
+    body[5] = 0x82;
+    body[6] = 1;
+    body[5003] = 0x80;
+    assert_eq!(town[1], wire::n(1352, body));
+    assert_eq!(town.iter().filter(|p| p.id == 1352).count(), 1);
+    drop(app);
+    std::fs::remove_file(path)?;
+    Ok(())
+}
+
+#[test]
 fn character_options_save_and_recover_for_each_slot() {
     let path = std::env::temp_dir().join(format!("s9a5-settings-{}.sqlite", std::process::id()));
     let app = App::fixture(&path, None).unwrap();

@@ -81,7 +81,13 @@ pub(crate) fn enter(
     island_available: bool,
 ) -> Result<Vec<Packet>> {
     let mut out = vec![];
+    if !r.skipped_cinematics.is_empty() {
+        out.push(wire::settings::skipped_cinematics(r)?);
+    }
     for base in &t.town {
+        if base.id == 1352 {
+            continue;
+        }
         let mut p = base.clone();
         match p.id {
             2 => actor(&mut p, r, c, channel)?,

@@ -1,6 +1,18 @@
 use crate::{Packet, n, u32at};
 use anyhow::{Result, ensure};
 
+pub fn skipped_cinematics(role: &game::Role) -> Result<Packet> {
+    const SIZE: usize = crate::parsers::settings::SKIP_BYTES;
+    let mut body = (SIZE as u32).to_le_bytes().to_vec();
+    body.resize(4 + SIZE, 0);
+    for &scene in &role.skipped_cinematics {
+        let index = usize::from(scene);
+        ensure!(index < SIZE * 8, "已存过场编号超出记录范围");
+        body[4 + index / 8] |= 1 << (index % 8);
+    }
+    Ok(n(1352, body))
+}
+
 pub fn character_options(options: &[u8; 1024]) -> Packet {
     let mut body = Vec::with_capacity(1028);
     body.extend(1024u32.to_le_bytes());
