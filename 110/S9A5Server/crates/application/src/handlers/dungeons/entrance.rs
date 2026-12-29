@@ -3,7 +3,7 @@ use crate::{
     session::{Scene, Session},
 };
 use anyhow::{Context, Result, ensure};
-use game::{Repository, dungeons::Run, quests::ProgressRepository};
+use game::{Repository, dungeons::Run, inventory::AssetRepository, quests::ProgressRepository};
 use resources::{Catalog, dungeons::SoloDungeon};
 use std::collections::BTreeMap;
 use wire::{
@@ -320,6 +320,19 @@ impl App {
         } else {
             packets.push(solo::dungeon_start(definition, run.difficulty));
             packets.push(solo::map_packet(&run, definition, &self.resources.items)?);
+        }
+        if saved.is_none() && definition.rooms[run.room].tournament.is_none()
+            && (definition.tutorial.is_some() || request.quest != 0)
+        {
+            // 教程和任务入场在 N29 后单独刷新穿戴详情，不重复发送城镇外观和名望。
+            let role = next.role.as_ref().context("缺少首图角色")?;
+            let assets = self.db.assets(role.id)?;
+            let fame = role.fame(&self.resources.catalog, &self.resources.items, assets.fame_equipment());
+            let detail = self.equipment_actors(next, &assets, fame)?
+                .into_iter()
+                .find(|p| p.id == 2 && p.body.first() == Some(&1))
+                .context("缺少首图穿戴详情")?;
+            packets.push(detail);
         }
         let room = &definition.rooms[run.room];
         next.solo_rebuild_original = room.return_to_original && run.current_map() != room.map;

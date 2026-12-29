@@ -274,7 +274,8 @@ fn solo_gate_reads_equipped_fame_after_selection_and_on_reconnect() -> Result<()
     assert!(app.dispatch(&mut selected, 16, &enter, 5).is_err());
     assert!(app.db.solo_run(1, 993)?.is_none());
     app.dispatch(&mut town, 19, &wear, 6)?;
-    app.dispatch(&mut selected, 16, &enter, 7)?;
+    let packets = app.dispatch(&mut selected, 16, &enter, 7)?;
+    assert!(!packets.iter().any(|p| p.kind == 0 && p.id == 2));
     assert_eq!(selected.solo, app.db.solo_run(1, 993)?);
     Ok(())
 }

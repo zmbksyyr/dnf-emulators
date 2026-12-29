@@ -49,7 +49,7 @@ fn configured_collection_is_granted_and_claimed_atomically() {
     };
     let app = App::fixture_from_config(&config).unwrap();
     let sql = rusqlite::Connection::open(database).unwrap();
-    let (mut session, _) = login(&app, 11, 1);
+    let (mut session, town) = login(&app, 11, 1);
     let body = |op: u16, length| {
         let mut body = vec![0; length];
         body[..2].copy_from_slice(&op.to_le_bytes());
@@ -76,7 +76,10 @@ fn configured_collection_is_granted_and_claimed_atomically() {
         assert_eq!(session.scene, Scene::SoloSelection);
     }
     assert!(app.db.solo_run(2, DUNGEON).unwrap().is_none());
-    app.dispatch(&mut session, 16, &enter, 1).unwrap();
+    let entered = app.dispatch(&mut session, 16, &enter, 1).unwrap();
+    let detail = town.iter().find(|p| p.id == 2 && p.body.first() == Some(&1)).unwrap();
+    assert_eq!(entered.iter().map(|p| p.id).collect::<Vec<_>>(), [16, 28, 29, 2]);
+    assert_eq!(&entered[3], detail);
     let initial = session.solo.as_ref().unwrap();
     assert_eq!(initial.maze(), Some(0));
     let (mut session, _) = login(&app, 11, 1);
