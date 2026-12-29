@@ -130,7 +130,17 @@ fn sale_replay_after_reselection_keeps_current_inventory() -> anyhow::Result<()>
         recent.dispatch(&app, &mut session, 8, 21, &[], 1)?;
         let ignored = recent.dispatch(&app, &mut session, 22, seq, &order, 1)?;
         assert!(ignored.is_empty());
+        assert!(
+            recent
+                .dispatch(&app, &mut session, 22, 10, &order, 1)?
+                .is_empty()
+        );
         recent.dispatch(&app, &mut session, 4, 22, &slot.to_le_bytes(), 1)?;
+        assert!(
+            recent
+                .dispatch(&app, &mut session, 22, 10, &order, 1)?
+                .is_empty()
+        );
         let entered = recent.dispatch(&app, &mut session, 666, 23, &[], 1)?;
         let before = [app.db.assets(2)?, app.db.assets(3)?];
         let replay = recent.dispatch(&app, &mut session, 22, 10, &order, 2)?;

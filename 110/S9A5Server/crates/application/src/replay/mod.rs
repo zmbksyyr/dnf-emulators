@@ -55,17 +55,20 @@ impl RecentRequests {
         } else {
             body
         };
-        let track = matches!(
-            asset,
-            Some(
-                AssetRoute::Gear
-                    | AssetRoute::Discard
-                    | AssetRoute::Crafting
-                    | AssetRoute::Inventory
-                    | AssetRoute::Durability
-                    | AssetRoute::Repair
+        // 选角时的旧卖单仍交给场景静默处理，入城后再核对成交记录。
+        let track = (op == 22 && session.scene != Scene::Selection)
+            || matches!(
+                asset,
+                Some(
+                    AssetRoute::Gear
+                        | AssetRoute::Discard
+                        | AssetRoute::Crafting
+                        | AssetRoute::Inventory
+                        | AssetRoute::Durability
+                        | AssetRoute::Repair
+                )
             )
-        ) || matches!(op, 21 | 22 | wire::character::CREATE | wire::character::DELETE
+            || matches!(op, 21 | wire::character::CREATE | wire::character::DELETE
                 | 12 | 13 | 15 | 16 | 28 | 29 | 39..=42 | 45 | 72 | 132 | 1422 | 2043..=2046 | 2143);
         // 只重放本连接实际换房后、尚未确认加载的最后一条普通移动。
         // 同一地图可能连续用于不同格，换序号时仍要逐字核对原请求。
