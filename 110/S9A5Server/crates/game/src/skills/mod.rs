@@ -103,6 +103,37 @@ impl Role {
             .collect())
     }
 
+    /// 已获赠的一觉固定主动按等级成长，保留原槽位和其他技能。
+    pub fn grow_first_awakening(&mut self, c: &Catalog) -> Result<bool> {
+        if self.stage == 0 {
+            return Ok(false);
+        }
+        let job = self.career(c)?;
+        let mut changed = false;
+        let level = i32::from(self.level);
+        for &(grow, stage, id, initial, minimum) in &job.grants {
+            if stage != 1 || grow != self.grow || initial == 0 || self.level < minimum {
+                continue;
+            }
+            let d = job.skills.get(&id).context("CHR grant missing skill")?;
+            if !d.fixed || d.passive || d.tp || !d.second.contains(&1)
+                || d.required <= 0 || level < d.required || d.step <= 0
+                || d.prices.is_empty() || d.prices.iter().any(|&price| price != 0)
+            {
+                continue;
+            }
+            let rank = (1 + (level - d.required) / d.step).min(d.limit(self.grow, self.stage));
+            if let Some(row) = self.skills.iter_mut().find(|r| r.id == id)
+                && row.floor > 0 && i32::from(row.floor) < rank
+            {
+                row.floor = rank.try_into()?;
+                row.level = row.level.max(row.floor);
+                changed = true;
+            }
+        }
+        Ok(changed)
+    }
+
     pub fn refresh(&mut self, c: &Catalog, changing: bool) -> Result<()> {
         let job = self.career(c)?;
         ensure!(self.supports_awakening(job, self.stage), "觉醒阶段无效");
@@ -175,6 +206,7 @@ impl Role {
                 })
             }
         }
+        self.grow_first_awakening(c)?;
         if changing {
             loop {
                 let old = self.skills.len();
@@ -251,9 +283,11 @@ impl Role {
         Ok(())
     }
     pub fn learn(&mut self, c: &Catalog, changes: &[(u16, i16)]) -> Result<()> {
+        let job = self.career(c)?;
         let mut touched = HashSet::new();
         for &(id, delta) in changes {
             ensure!(delta != 0 && touched.insert(id), "重复或无效技能");
+            ensure!(!job.skills.get(&id).is_some_and(|d| d.fixed), "固定等级技能不能手动调整");
             if !self.skills.iter().any(|r| r.id == id) {
                 self.skills.push(Row {
                     id,

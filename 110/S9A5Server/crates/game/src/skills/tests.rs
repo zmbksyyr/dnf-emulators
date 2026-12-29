@@ -1,6 +1,39 @@
 use super::*;
 
 #[test]
+fn free_fixed_awakening_rank_respects_branch_and_price() -> Result<()> {
+    let mut catalog: Catalog =
+        serde_json::from_slice(include_bytes!("../../../../resources/catalog.json"))?;
+    let mut role = Role::new_character(&catalog, "Hunter".into(), 16, 3)?;
+    role.level = 100;
+    let balance = role.points(&catalog)?;
+    let rank = |r: &Role, id| r.skills.iter().find(|s| s.id == id).map(|s| (s.floor, s.level));
+    role.refresh(&catalog, false)?;
+    assert_eq!(rank(&role, 95), None);
+    role.set_awakening(&catalog, 1)?;
+    assert_eq!(rank(&role, 95), Some((11, 11)));
+    assert_eq!(rank(&role, 94), Some((1, 1)));
+    assert_eq!(rank(&role, 57), None);
+    assert_eq!(role.points(&catalog)?, balance);
+    let mut missing = role.clone();
+    missing.skills.retain(|row| row.id != 95);
+    assert!(missing.learn(&catalog, &[(95, 2)]).is_err());
+    assert_eq!(rank(&missing, 95), None);
+
+    role.set_awakening(&catalog, 0)?;
+    assert_eq!(rank(&role, 95), None);
+    catalog.jobs.get_mut(&16).unwrap().skills.get_mut(&95).unwrap().max = 3;
+    role.set_awakening(&catalog, 1)?;
+    assert_eq!(rank(&role, 95), Some((3, 3)));
+    role.set_awakening(&catalog, 0)?;
+    catalog.jobs.get_mut(&16).unwrap().skills.get_mut(&95).unwrap().prices = vec![0, 10];
+    role.set_awakening(&catalog, 1)?;
+    assert_eq!(rank(&role, 95), Some((1, 1)));
+    assert_eq!(role.points(&catalog)?, balance);
+    Ok(())
+}
+
+#[test]
 fn first_job_grants_replace_paid_ranks() -> Result<()> {
     let catalog: Catalog =
         serde_json::from_slice(include_bytes!("../../../../resources/catalog.json"))?;
