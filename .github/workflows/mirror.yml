@@ -84,6 +84,7 @@ jobs:
             "60|dnf-classic|https://github.com/1moreScene/dnf-classic.git"
             "60|dnf60-a4|https://github.com/zmbksyyr/dnf60-a4.git"
             "60|60ACT8|https://github.com/Faker567/60ACT8.git"
+            "60|act4-serve|https://github.com/q997822739-afk/act4-serve.git"
             "70|Server-70s3a3|https://github.com/Meowmeow-creator/Server-70s3a3.git"
             "70|Launcher-70s3a3|https://github.com/Meowmeow-creator/Launcher-70s3a3.git"
             "85|rednf|https://github.com/LoyieKing/rednf.git"
@@ -103,6 +104,7 @@ jobs:
             "100|poemtry-of-elves|https://gitlab.com/ilzr1314/poemtry-of-elves.git"
             "100|dof100service|https://gitee.com/nnlt/dof100service.git"
             "100|100cn-diancang|https://github.com/zmbksyyr/100cn-diancang.git"
+            "100|dnf100-cn-mysql|https://github.com/hackno0/dnf100-cn-mysql.git"
             "110|110cn|https://github.com/1906879626/110cn.git"
             "110|S9A5Server|https://github.com/DogDogWoW/S9A5Server.git"
             "110|S9A5ClientPatch|https://github.com/DogDogWoW/S9A5ClientPatch.git"
@@ -258,6 +260,6 @@ jobs:
         run: |
           {
             echo "### Daily mirror $MIRROR_TS"
-            echo "- Upstreams configured: ${SYNC_TOTAL:-29}"
+            echo "- Upstreams configured: ${SYNC_TOTAL:-31}"
             echo "- Synced: ${SYNC_OK:-0}; newly merged: ${SYNC_MERGED:-0}; failed: ${SYNC_FAILED:-0}"
           } >> "$GITHUB_STEP_SUMMARY"
