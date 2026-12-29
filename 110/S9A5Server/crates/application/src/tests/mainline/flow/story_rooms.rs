@@ -693,7 +693,7 @@ fn cross_story_doors(
             defeat_actor(app, s, key, actor)?;
         }
         // 分层中间房剩一个目标时不能走，清完后用同一扇门直接到相邻原图。
-        if matches!(map, 100004364 | 100004367 | 100004380 | 100004383) {
+        if matches!(map, 100004364 | 100004367 | 100004380 | 100004383 | 100004398 | 100004413) {
             let before = s.solo.clone();
             assert!(app.dispatch(s, 45, &door, 102).is_err());
             assert_eq!(s.solo, before);
@@ -757,4 +757,109 @@ fn v50_story_12898_crosses_two_original_rooms_and_accepts_12900() -> Result<()> 
     assert!(s.solo.as_ref().unwrap().cleared.is_none());
     assert!(!app.db.progress(hero, quest_progress_id(12900))?.claimed);
     Ok(())
+}
+
+fn verify_display_clear(app: &App, s: &mut Session, d: &SoloDungeon, id: u16) -> Result<()> {
+    let hero = s.selected.unwrap();
+    let [(key, boss)] = targets(app, s)[..] else {
+        anyhow::bail!("任务 {id} 末房应仅有一个战斗目标");
+    };
+    assert!(boss.boss && boss.ordinal == 1 && !boss.cinematic_retirement);
+    let run = s.solo.as_ref().unwrap();
+    let (display, actor) = run.keys().iter().copied()
+        .zip(run.current_monsters(&d.rooms[run.room]))
+        .find(|(_, actor)| actor.ordinal == 3 && actor.boss)
+        .context("末房缺少展示首领")?;
+    assert!(actor.nonblocking && actor.cinematic_retirement);
+    let state = || -> Result<_> {
+        Ok((
+            app.db.solo_run(hero, d.id)?, app.db.progress(hero, quest_progress_id(id))?,
+            app.db.assets(hero)?, json!(app.db.get(hero)?),
+        ))
+    };
+    let before = state()?;
+    let empty = wire::solo::monster_drops(hero, display, &[], &app.resources.items)?;
+    let retired = defeat_actor(app, s, display, actor)?;
+    assert_eq!(retired, [wire::a(39, [1]), empty]);
+    let mut report = [0; 39];
+    report[..2].copy_from_slice(&hero.to_le_bytes());
+    report[2..4].copy_from_slice(&key.to_le_bytes());
+    assert_eq!(app.dispatch(s, 117, &report, 102)?, [wire::solo::boss_status(key, false)]);
+    assert_eq!(s.solo, before.0);
+    assert_eq!(state()?, before);
+
+    // 战斗首领倒下时重发同一条无奖励退场通知，展示首领不计入击杀。
+    let clear = defeat_actor(app, s, key, boss)?;
+    let [ack, drops, replay, status, done, rest @ ..] = clear.as_slice() else {
+        anyhow::bail!("末房缺少清场通知");
+    };
+    assert_eq!(ack, &wire::a(39, [1]));
+    assert_eq!((drops.kind, drops.id, wire::u16at(&drops.body, 0)?), (0, 38, key));
+    assert_eq!(replay, &retired[1]);
+    assert_eq!(status, &wire::solo::boss_status(key, true));
+    assert_eq!(done, &wire::solo::cleared());
+    assert!(!rest.iter().any(|p| matches!(p.id, 38 | 115 | 31)));
+    let saved = state()?;
+    let run = saved.0.as_ref().context("缺少末房清场存档")?;
+    run.validate_route(d)?;
+    assert!(run.cleared.is_some() && run.defeated_actor(key) && !run.defeated_actor(display));
+    assert_eq!(app.dispatch(s, 117, &report, 102)?, [wire::solo::boss_status(key, true)]);
+    for (object, monster) in [(key, boss), (display, actor)] {
+        let empty = wire::solo::monster_drops(hero, object, &[], &app.resources.items)?;
+        assert_eq!(defeat_actor(app, s, object, monster)?, [wire::a(39, [1]), empty]);
+    }
+    assert_eq!(s.solo, saved.0);
+    assert_eq!(state()?, saved);
+    Ok(())
+}
+
+fn settle_and_continue_story(app: &App, s: &mut Session, id: u16, next: u16) -> Result<()> {
+    let hero = s.selected.unwrap();
+    app.dispatch(s, 46, &[], 103)?;
+    command(app, s, 33, id, &[0; 5])?;
+    for (op, body) in [(71, &[0, 0][..]), (69, &[]), (70, &[])] {
+        let reply = app.dispatch(s, op, body, 104)?;
+        assert!(reply.iter().any(|p| p.kind == 1 && p.id == op && p.body.first() == Some(&1)));
+    }
+    command(app, s, 34, id, &[255, 255, 1, 0, 255, 255])?;
+    command(app, s, 31, next, &[])?;
+    assert!(s.at_solo_result());
+    assert!(app.db.progress(hero, quest_progress_id(id))?.claimed);
+    assert!(app.db.progress(hero, quest_progress_id(next))?.accepted);
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12900 展示首领退场、清场重报与接续 12902"]
+fn v50_story_12900_replays_display_retirement_once() -> Result<()> {
+    let (app, mut s) = story_start_from(12900, 103, 3, Some(vec![12912, 12896, 12898]))?;
+    let (d, _, _) = enter_battle(&app, &mut s, 12900, 100002728)?;
+    app.dispatch(&mut s, 37, &[], 102)?;
+    cross_story_doors(&app, &mut s, d, 100004378, [5, 9, 11, 11, 8, 10, 9])?;
+    verify_display_clear(&app, &mut s, d, 12900)?;
+    settle_and_continue_story(&app, &mut s, 12900, 12902)
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12902 单首领、12904 展示首领与后继接取"]
+fn v50_story_12902_and_12904_keep_distinct_boss_notices() -> Result<()> {
+    let (app, mut s) = story_start_from(12902, 103, 3, Some(vec![12912, 12896, 12898, 12900]))?;
+    let (d, _, _) = enter_battle(&app, &mut s, 12902, 100002730)?;
+    app.dispatch(&mut s, 37, &[], 102)?;
+    cross_story_doors(&app, &mut s, d, 100004394, [4, 11, 9, 7, 8, 9, 9])?;
+    let [(key, boss)] = targets(&app, &s)[..] else {
+        anyhow::bail!("12902 末房应只有一个战斗目标");
+    };
+    let reply = defeat_actor(&app, &mut s, key, boss)?;
+    assert_eq!(reply.iter().filter(|p| p.kind == 0 && p.id == 38).count(), 1);
+    assert!(s.solo.as_ref().unwrap().display_retirement().is_none());
+    settle_and_continue_story(&app, &mut s, 12902, 12904)?;
+    app.dispatch(&mut s, 42, &[], 105)?;
+    assert_eq!((s.loc.town, s.loc.area), (143, 2));
+
+    let (d, _, _) = enter_battle(&app, &mut s, 12904, 100002732)?;
+    app.dispatch(&mut s, 37, &[], 102)?;
+    cross_story_doors(&app, &mut s, d, 100004410, [4, 9, 11, 8, 7, 8, 10])?;
+    verify_display_clear(&app, &mut s, d, 12904)?;
+    settle_and_continue_story(&app, &mut s, 12904, 12907)
 }
