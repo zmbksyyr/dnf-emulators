@@ -80,7 +80,8 @@ public sealed partial class LocalGmOperatorService
                 if(!Current())throw new LocalEntryLeaseException();
                 return context.SendAsync(raw,ct);
             }
-            await project(context with {SendAsync=Send},timeout.Token);
+            await project(LocalItemGainNoticeModule.Attach(context with {SendAsync=Send}),timeout.Token);
+            LocalItemGainNoticeModule.Flush(session);
             return true;
         }
         catch(Exception error)

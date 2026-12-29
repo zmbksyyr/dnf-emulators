@@ -914,8 +914,8 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         if(_wisdom is null)throw new InvalidDataException("Wisdom reward catalog is absent");
         var expected=run.Definition.Id switch
         {
-            LocalWisdomRules.EndGuide=>_wisdom.PlanEndGuide(run.Seed,reward.GuestEpicPercent??100,reward.GuestMythicPercent??100),
-            LocalWisdomRules.Watcher=>_wisdom.PlanWatcher(run.Seed,reward.Buff,reward.EpicPercent??100,reward.MythicPercent??100,reward.EpicRateMultiplier??1),
+            LocalWisdomRules.EndGuide=>_wisdom.PlanEndGuide(run.Seed,reward.GuestEpicPercent??100,reward.GuestMythicPercent??100,reward.PursuitBonus),
+            LocalWisdomRules.Watcher=>_wisdom.PlanWatcher(run.Seed,reward.Buff,reward.EpicPercent??100,reward.MythicPercent??100,reward.EpicRateMultiplier??1,reward.PursuitBonus),
             _=>_wisdom.Plan(run.Seed,reward.DoubleEpic,reward.Buff,reward.EpicPercent??100,reward.MythicPercent??100,reward.EpicRateMultiplier??1,reward.WisdomRates)
         };
         if(!LocalWisdomRules.Same(expected,reward))

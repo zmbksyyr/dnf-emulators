@@ -113,12 +113,13 @@ public sealed partial class LocalWisdomEquipmentCatalog(PvfResourceProvider reso
         return _count=prepared+_products.Length;
     }
     // 仅材料沿用智慧冒险档。晶石换成本副本的，灵界之石由独立掉落表给。
-    public LocalWisdomReward PlanWatcher(uint seed,LocalWisdomBuff buff,int epicPercent,int mythicPercent,double epicMultiplier)
+    public LocalWisdomReward PlanWatcher(uint seed,LocalWisdomBuff buff,int epicPercent,int mythicPercent,double epicMultiplier,uint pursuitBonus=0)
     {
-        var plan=Plan(seed,null,false,buff,epicPercent,mythicPercent,epicMultiplier,baseRates:WatcherBase);
+        var plan=Plan(seed,null,false,buff,epicPercent,mythicPercent,epicMultiplier,
+            baseRates:pursuitBonus==0?WatcherBase:WatcherBase with {Epic=checked(WatcherBase.Epic+pursuitBonus)});
         var materials=plan.AdventureMaterials.Where(row=>row.Template!.TemplateId is not (10158124 or 490020105))
             .Select(row=>row.Template!.TemplateId==10313633?row with {Template=_watcherCrystal}:row).ToImmutableArray();
-        plan=plan with {PillarRewards=false,NormalMaterials=materials,AdventureMaterials=[]};
+        plan=plan with {PillarRewards=false,NormalMaterials=materials,AdventureMaterials=[],PursuitBonus=pursuitBonus};
         LocalWisdomRules.Validate(plan);return plan;
     }
     public LocalWisdomReward Plan(uint seed)=>Plan(seed,null);
