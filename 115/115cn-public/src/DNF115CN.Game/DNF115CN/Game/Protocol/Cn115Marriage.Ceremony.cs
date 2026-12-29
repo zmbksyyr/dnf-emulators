@@ -22,6 +22,7 @@ public sealed partial class Cn115Marriage
     private readonly ConditionalWeakTable<GameConnectionState, Invite> _pending = new();
     private const int HallArea = 6;
     private const int DelaySeconds = 300;
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
 
     private static bool AtTown(GameConnectionState c, long id) =>
         c.Session.State == SessionState.CharacterSelected && c.Session.SelectedCharacterId == id &&
@@ -109,7 +110,7 @@ public sealed partial class Cn115Marriage
         if (response == 0)
         {
             if (op == 1)
-                pair = _store.Create(from,self,1,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                pair = _store.Create(from,self,1,Clock.GetUtcNow().ToUnixTimeSeconds());
             else if (_store.FindByCharacter(self) is { State:1 } engaged && engaged.Id == invite.Couple &&
                      PartnerOf(engaged,self) == from && _store.UpdateState(engaged.Id,1,2,0))
                 pair = engaged with { State=2 };
@@ -127,7 +128,7 @@ public sealed partial class Cn115Marriage
             var first = _store.FindCharacter(from);
             var second = _store.FindCharacter(self);
             if (first == null || second == null) return;
-            long when = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + DelaySeconds;
+            long when = Clock.GetUtcNow().ToUnixTimeSeconds() + DelaySeconds;
             var schedule = BuildCeremony(checked((int)pair.Id),HallArea,when,c.Cn115ChannelNo,invite.Type,first,second);
             await SendAsync(c,0,995,schedule,ct);
             await SendAsync(sender,0,995,schedule,ct);
@@ -150,7 +151,7 @@ public sealed partial class Cn115Marriage
         try
         {
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(a.Disconnected,b.Disconnected);
-            await Task.Delay(TimeSpan.FromSeconds(Math.Max(0,when-DateTimeOffset.UtcNow.ToUnixTimeSeconds())),stop.Token);
+            await Task.Delay(TimeSpan.FromSeconds(Math.Max(0,when-Clock.GetUtcNow().ToUnixTimeSeconds())),Clock,stop.Token);
             if (!InHall(a,invite.Sender) || !InHall(b,invite.Target) || a.Cn115ServerNo != b.Cn115ServerNo ||
                 a.Cn115ChannelNo != b.Cn115ChannelNo || !_store.UpdateState(pair.Id,2,4,when)) return;
             var married = pair with { State=4, MarriedAt=when };
