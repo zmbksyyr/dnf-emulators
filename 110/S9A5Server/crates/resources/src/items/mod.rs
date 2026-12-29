@@ -1,4 +1,6 @@
 pub mod account_warehouse;
+mod disassembly;
+pub use disassembly::ordinary_disassembly_materials;
 mod debug;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
