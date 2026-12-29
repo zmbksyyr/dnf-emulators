@@ -412,10 +412,9 @@ fn v50_range_story_claims_at_scripted_guard_locations() {
         assert!(quest(&mut session, 33, id).is_err());
         assert!(quest(&mut session, 34, id).is_err());
         visit(&mut session, town, 3, inside_x, 240);
-        assert_eq!(
-            quest(&mut session, 33, id).unwrap()[0],
-            wire::quests::acknowledgment(33, id, 0)
-        );
+        let confirmation = quest(&mut session, 33, id).unwrap();
+        assert_eq!(confirmation[0], wire::quests::acknowledgment(33, id, 0));
+        assert_eq!(confirmation.last().unwrap().id, 5);
         visit(&mut session, town, 0, inside_x, 240);
         assert!(quest(&mut session, 34, id).is_err());
         assert!(
@@ -430,8 +429,10 @@ fn v50_range_story_claims_at_scripted_guard_locations() {
         }
 
         visit(&mut session, town, 3, outside_x, 240);
+        let xp = || app.db.get(character).unwrap().cumulative_experience(&app.resources.catalog).unwrap();
+        let before = xp();
         let claimed = quest(&mut session, 34, id).unwrap();
-        assert_eq!(claimed[0], wire::quests::range_claim(id));
+        assert_eq!(claimed[0], wire::quests::range_claim(id, (xp() - before).try_into().unwrap()));
         let history = claimed
             .iter()
             .find(|packet| packet.kind == 0 && packet.id == 342)
@@ -448,7 +449,7 @@ fn v50_range_story_claims_at_scripted_guard_locations() {
                 .claimed
         );
         let assets = app.db.assets(character).unwrap();
-        assert_eq!(quest(&mut session, 34, id).unwrap()[0], claimed[0]);
+        assert_eq!(quest(&mut session, 34, id).unwrap()[0], wire::quests::range_claim(id, 0));
         assert_eq!(app.db.assets(character).unwrap(), assets);
     }
 
@@ -593,10 +594,13 @@ fn v50_original_story_unlocks_airship_after_real_quest_completion() {
             assert!(quest(&mut session, 34, id).is_err());
         }
         visit(&mut session, town, 0);
-        assert_eq!(
-            quest(&mut session, 34, id).unwrap()[0],
-            wire::quests::range_claim(id)
-        );
+        let xp = |s: &crate::session::Session| {
+            s.role.as_ref().unwrap().cumulative_experience(&app.resources.catalog).unwrap()
+        };
+        let before = xp(&session);
+        let claimed = quest(&mut session, 34, id).unwrap();
+        let gained = (xp(&session) - before).try_into().unwrap();
+        assert_eq!(claimed[0], wire::quests::range_claim(id, gained));
     }
 
     for (id, npc_town, dungeon, claim_towns) in [

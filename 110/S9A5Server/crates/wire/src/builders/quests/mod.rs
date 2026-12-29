@@ -49,18 +49,36 @@ fn item_claim(quest: u16, condition: u8, consumed: &[(u16, u32)]) -> Result<Pack
     Ok(a(34, body))
 }
 
-pub fn ordinary_claim(quest: u16, experience: u32) -> Packet {
-    let mut body = [0; 11];
-    body[0] = 1;
-    body[1..3].copy_from_slice(&quest.to_le_bytes());
-    // 普通清图或城镇会面交付使用条件 0，没有消耗行或觉醒信息。
-    body[4..8].copy_from_slice(&experience.to_le_bytes());
+fn claim_without_consumption(quest: u16, condition: u8, experience: u32) -> Packet {
+    let [lo, hi] = quest.to_le_bytes();
+    let mut body = vec![1, lo, hi, condition];
+    body.extend(experience.to_le_bytes());
+    if condition == 0 {
+        body.push(0); // 普通交付的消耗数量，范围交付没有此字段。
+    }
+    body.extend([0, 0]);
     a(34, body)
 }
 
-pub fn range_claim(quest: u16) -> Packet {
-    let [lo, hi] = quest.to_le_bytes();
-    a(34, [1, lo, hi, 64, 0, 0, 0, 0, 0, 0])
+pub fn ordinary_claim(quest: u16, experience: u32) -> Packet {
+    claim_without_consumption(quest, 0, experience)
+}
+
+pub fn range_claim(quest: u16, experience: u32) -> Packet {
+    claim_without_consumption(quest, 64, experience)
+}
+
+#[test]
+fn range_claim_reports_credit_without_changing_ordinary_claims() {
+    let credit = 0x12345u32;
+    for (packet, condition) in [(ordinary_claim(42, credit), 0), (range_claim(42, credit), 64)] {
+        assert_eq!((packet.kind, packet.id), (1, 34));
+        assert_eq!(&packet.body[..4], &[1, 42, 0, condition]);
+        assert_eq!(&packet.body[4..8], &credit.to_le_bytes());
+    }
+    assert_eq!(&ordinary_claim(42, credit).body[8..], &[0; 3]);
+    assert_eq!(&range_claim(42, credit).body[8..], &[0; 2]);
+    assert_eq!(&range_claim(42, 0).body[4..], &[0; 6]);
 }
 
 pub fn cinematic_claim(quest: u16) -> Packet {

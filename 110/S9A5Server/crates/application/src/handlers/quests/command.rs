@@ -92,6 +92,10 @@ impl App {
                 && (matches!(entry.solo, Some(SoloObjective::ClearMap { .. }))
                     || (session.scene == Scene::Town
                         && native.is_some_and(|q| matches!(q.objective, Objective::Meet(_)))));
+            let range_target = session.scene == Scene::Town && native.is_some_and(|q| {
+                q.npc_range.is_some() || matches!(q.objective, Objective::ReachTown(_))
+            });
+            let report_credit = ordinary_claim || (op == 34 && range_target);
             let mut credited = 0;
             let mut collection_reply = collection
                 .filter(|_| op == 34)
@@ -224,7 +228,7 @@ impl App {
                         }
                     }
                     if let Some((updated_role, (updates, awakened))) = updated {
-                        if ordinary_claim {
+                        if report_credit {
                             let catalog = &self.resources.catalog;
                             credited = u32::try_from(
                                 updated_role.cumulative_experience(catalog)?
@@ -237,7 +241,7 @@ impl App {
                         growth = updates;
                         awakened_reply = awakened;
                     }
-                    if ordinary_claim && gold > 0 && !states[&entry.id].claimed {
+                    if report_credit && gold > 0 && !states[&entry.id].claimed {
                         gold_update = Some(inventory::gold_update(&assets));
                     }
                     reward = Some(inventory::main_inventory(
@@ -263,6 +267,7 @@ impl App {
             let refresh_permissions = session.channel == 11
                 && !self.resources.solo_dungeons.is_empty()
                 && ((session.scene == Scene::Town && matches!(op, 31 | 32 | 34))
+                    || (range_target && op == 33)
                     || (settled && matches!(op, 31 | 34)));
             let gate_fame = refresh_permissions
                 && self.solo_routes_here(&next, None).iter().any(|route| route.minimum_fame != 0);
@@ -289,8 +294,7 @@ impl App {
                     (34, _) if choices != 0 => quests::question_claim(quest),
                     (34, Some(Objective::UseItem(_))) => quests::use_item_claim(quest),
                     (34, _) if native.is_some_and(|q| q.dungeon_movie.is_some()) => quests::cinematic_claim(quest),
-                    (34, _) if native.is_some_and(|q| q.npc_range.is_some()) => quests::range_claim(quest),
-                    (34, Some(Objective::ReachTown(_))) => quests::range_claim(quest),
+                    (34, _) if range_target => quests::range_claim(quest, credited),
                     (34, Some(Objective::Cinematic { .. })) => quests::cinematic_claim(quest),
                     (34, Some(Objective::Battle(SoloObjective::Kill { .. }))) => {
                         let script = &self.resources.quests.native_quests.scripts()[&quest];
