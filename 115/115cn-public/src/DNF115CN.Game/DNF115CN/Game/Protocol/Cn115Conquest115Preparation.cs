@@ -495,6 +495,8 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 				CharacterRecord characterRecord = characters.Find(valueOrDefault2, valueOrDefault3) ?? throw new InvalidDataException("Missing Conquest 115 character");
 				Conquest115Run.Kind kind = KindForPartyMode(request.Mode);
 				(string Name, PvfLegionCatalog.Area Recruiting, PvfLegionCatalog.Area Waiting, int Capacity, int MinLevel, int ReqFame, int Fatigue) tuple = RulesFor(kind);
+				if (kind == Conquest115Run.Kind.NightmareChallenge && NightmareRules.ChallengeSlotFor(request.Selection) == null)
+					throw new InvalidDataException("噩梦循环挑战目标无效。");
 				string item = tuple.Name;
 				PvfLegionCatalog.Area item2 = tuple.Recruiting;
 				PvfLegionCatalog.Area item3 = tuple.Waiting;
@@ -824,9 +826,15 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 							case 2315:
 								if (NightmareRules != null)
 								{
-									DateTimeOffset utcNow = Clock.GetUtcNow();
-									byte[] body = Conquest115Cn115.EncodeNightmareChallengeScore(new Conquest115Cn115.NightmareChallengeScoreSnapshot(checked((uint)NightmareRules.ActiveChallengeSlot(utcNow).DungeonId), 0, 0, 0, 0, 0));
-									await Send(c, 0, 2698, body, ct).ConfigureAwait(continueOnCapturedContext: false);
+									if (c.QuestAdventure?.Conquest115 is { } battle)
+									{
+										var run = runs.Find(Owner(c), battle.RunId, Clock.GetUtcNow(), advanceTime: false);
+										if (run?.ContentKind == Conquest115Run.Kind.NightmareChallenge && run.Attempt == battle.Attempt &&
+											run.Owns(valueOrDefault, valueOrDefault2, c.ConnectionId))
+											await Send(c, 0, 2698, run.EncodeNightmareChallengeScore(), ct);
+									}
+									else if (c.QuestAdventure == null)
+										await SendChallengeTownAsync(c, ChallengeViewSlot(c), ct);
 								}
 								return true;
 							case 2316:
@@ -1124,7 +1132,12 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 		else if ((uint)(kind - 7) <= 1u)
 		{
 			bool flag3 = kind == Conquest115Run.Kind.NightmareChallenge;
-			PvfNightmareCatalog.DungeonSlot dungeonSlot = (flag3 ? NightmareRules.ActiveChallengeSlot(now) : NightmareRules.ActiveWeeklySlot(now));
+			var dungeonSlot = flag3 ? NightmareRules.ChallengeSlotFor(party.Options.Selection) : NightmareRules.ActiveWeeklySlot(now);
+			if (dungeonSlot == null)
+			{
+				await Send(c, 1, 2285, Conquest115Cn115.StartReply(accepted: false, 22), ct);
+				return;
+			}
 			string entryPeriod = (flag3 ? PvfNightmareCatalog.MonthlyPeriod(now) : text);
 			created = new Conquest115Run(NightmareRules, flag3, dungeonSlot.Index, dungeonSlot.DungeonId, NightmareScene(dungeonSlot.DungeonId, flag3), entryPeriod, owner.Character, flag2, members2, entry, now);
 		}
@@ -3315,6 +3328,24 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 		StartTimer();
 	}
 
+	private uint ChallengeViewSlot(GameConnectionState c)
+	{
+		var party = parties.Find(c);
+		if (party?.Options.Mode == Conquest115Cn115.NightmareChallengePartyMode && Cn110WaitingRoomPolicy.OwnsParty(c, party)
+			&& NightmareRules.ChallengeSlotFor(party.Options.Selection) is { } slot)
+			return checked((uint)slot.Index);
+		return checked((uint)NightmareRules.ActiveChallengeSlotIndex(Clock.GetUtcNow()));
+	}
+
+	private async Task SendChallengeTownAsync(GameConnectionState c, uint slot, CancellationToken ct)
+	{
+		var owner = c.Session.ReadIdentity();
+		var body = Conquest115Cn115.EncodeNightmareChallengeScore(new(slot, 0, 0, 0, 0, 0));
+		await Send(c, 0, 2698, body, ct);
+		if (c.Session.Owns(owner) && !c.Disconnected.IsCancellationRequested && c.QuestAdventure == null)
+			await Send(c, 0, 2399, Conquest115Cn115.EncodeNightmareChallengeFame(NightmareRules.RequiredFame), ct);
+	}
+
 	public Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
 	{
 		return ReconcileAsync(c, ct, null);
@@ -3608,7 +3639,7 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 			DateTimeOffset utcNow4 = Clock.GetUtcNow();
 			LogicalSession.IdentityStamp stamp = c.Session.ReadIdentity();
 			int item5 = (inNightmareChallengeTown ? 109 : 108);
-			uint num2 = checked(inNightmareChallengeTown ? ((uint)NightmareRules.ActiveChallengeSlot(utcNow4).DungeonId) : ((uint)NightmareRules.ActiveWeeklySlotIndex(utcNow4)));
+			uint num2 = checked(inNightmareChallengeTown ? ChallengeViewSlot(c) : ((uint)NightmareRules.ActiveWeeklySlotIndex(utcNow4)));
 			(LogicalSession.IdentityStamp nmStamp, int chType, uint slotOrDgn) desiredNm = (nmStamp: stamp, chType: item5, slotOrDgn: num2);
 			if (nightmareTownViews.TryGetValue(c.ConnectionId, out (LogicalSession.IdentityStamp, int, uint) value6))
 			{
@@ -3627,8 +3658,7 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 				}
 				else
 				{
-					byte[] body = Conquest115Cn115.EncodeNightmareChallengeScore(new Conquest115Cn115.NightmareChallengeScoreSnapshot(num2, 0, 0, 0, 0, 0));
-					await Send(c, 0, 2698, body, ct).ConfigureAwait(continueOnCapturedContext: false);
+					await SendChallengeTownAsync(c, num2, ct);
 				}
 				if (c.Session.Owns(stamp))
 				{

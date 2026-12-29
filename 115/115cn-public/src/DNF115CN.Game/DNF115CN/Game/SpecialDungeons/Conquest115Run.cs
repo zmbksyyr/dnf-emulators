@@ -725,6 +725,9 @@ public sealed class Conquest115Run
 		{
 			throw Bad("nightmare roster");
 		}
+		if (challenge && ((uint)slotIndex >= (uint)catalog.ChallengeSlots.Length ||
+			catalog.ChallengeSlots[slotIndex].DungeonId != activeDungeonId || dungeonProfile.Id != activeDungeonId))
+			throw Bad("nightmare challenge slot");
 		nightmareCatalog = catalog;
 		ContentKind = (challenge ? Kind.NightmareChallenge : Kind.NightmareWeekly);
 		profile = dungeonProfile;
@@ -3328,7 +3331,7 @@ public sealed class Conquest115Run
 		int killScore = (flag2 ? pvfNightmareCatalog.ActionPointKillMonster : 0);
 		int timePenalty = (flag2 ? (NightmareClearTimeMs / 1000 * pvfNightmareCatalog.ActionPointTimePenalty) : 0);
 		int diePenalty = NightmareChallengeDeaths * pvfNightmareCatalog.ActionPointDiePenalty;
-		return Conquest115Cn115.EncodeNightmareChallengeScore(new Conquest115Cn115.NightmareChallengeScoreSnapshot(checked((uint)NightmareActiveDungeonId), killScore, timePenalty, 0, 0, diePenalty));
+		return Conquest115Cn115.EncodeNightmareChallengeScore(new Conquest115Cn115.NightmareChallengeScoreSnapshot(checked((uint)RotationIndex), killScore, timePenalty, 0, 0, diePenalty));
 	}
 
 	public bool CommitEmberStageMove(long character, long connection, int targetDungeonId, DateTimeOffset now)

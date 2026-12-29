@@ -1874,6 +1874,15 @@ public sealed partial class Cn115QuestAdventure
 		bool effectivePreserve = preserveState && continuationMask != 0;
 		if (!effectivePreserve)
 		{
+			// 挑战 Boss 的客户端血量取决于角色名望；进本前按真实装备同步，不修改名望。
+			if (_inventory != null && Conquest115?.NightmareRules?.ChallengeSlots.Any(s => s.DungeonId == p.State.Profile.Id) == true)
+			{
+				foreach (byte[] frame in _inventory.BuildRefresh(c, character))
+				{
+					await c.Sink.SendAsync(frame, "NIGHTMARE entry fame", ct).ConfigureAwait(false);
+					if (!Cn110TownReturnOwnershipR780.Current(c, entryOwner)) return;
+				}
+			}
 			await EnterDungeonGateAsync(c, character, ct).ConfigureAwait(continueOnCapturedContext: false);
 			if (!Cn110TownReturnOwnershipR780.Current(c, entryOwner))
 			{

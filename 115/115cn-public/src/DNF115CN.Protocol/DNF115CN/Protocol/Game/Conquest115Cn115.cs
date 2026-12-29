@@ -127,7 +127,7 @@ public static class Conquest115Cn115
 		uint MaxCoins);
 
 	public sealed record NightmareChallengeScoreSnapshot(
-		uint ActiveDungeonId,
+		uint SlotIndex,
 		int KillScore,
 		int TimePenalty,
 		int HitPenalty,
@@ -868,11 +868,23 @@ public static class Conquest115Cn115
 		return buffer;
 	}
 
+	// N2399: 仅一条动态名望记录；两个挑战窗口都按第一个副本的键读取五档门槛。
+	public static byte[] EncodeNightmareChallengeFame(int requiredFame)
+	{
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(requiredFame);
+		byte[] body = new byte[28];
+		BinaryPrimitives.WriteInt32LittleEndian(body, 1);
+		BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(4), 100004530);
+		for (int i = 8; i < body.Length; i += 4)
+			BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(i), requiredFame);
+		return body;
+	}
+
 	public static byte[] EncodeNightmareChallengeScore(NightmareChallengeScoreSnapshot value)
 	{
 		// Exact 0x18 (24-byte) wire layout verified against DNF(1).exe sub_1473a26e0 (N2698 / 0xa8a) & sub_1473a2800 (N2700 / 0xa8c).
 		byte[] buffer = new byte[24];
-		BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(0x00), value.ActiveDungeonId);
+		BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(0x00), value.SlotIndex);
 		BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(0x04), value.KillScore);
 		BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(0x08), value.TimePenalty);
 		BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(0x0c), value.HitPenalty);
