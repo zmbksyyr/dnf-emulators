@@ -39,6 +39,8 @@ impl App {
             37 => {
                 let mut packets = vec![a(37, [1])];
                 if run.confirm_loaded() {
+                    // 重新入场须再次加载，同一房间重发确认不重置计时。
+                    next.solo_room_loaded_at = definition.rooms[run.room].scripted_warp.map(|_| now);
                     if run.current_map() == definition.rooms[run.room].map {
                         next.solo_rebuild_original = false;
                     }
@@ -97,7 +99,9 @@ impl App {
                         packets.push(layer_packet(run, definition, items, next.solo_rebuild_original)?);
                     }
                 } else {
-                    run.walk(definition, cell)?;
+                    let elapsed = next.solo_room_loaded_at.map_or(0, |start| now.saturating_sub(start));
+                    run.walk_after_loading(definition, cell, elapsed)?;
+                    next.solo_room_loaded_at = None;
                     packets.push(map_packet(run, definition, items)?);
                 }
                 packets

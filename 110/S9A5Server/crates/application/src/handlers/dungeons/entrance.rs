@@ -355,6 +355,7 @@ impl App {
         next.solo = Some(run);
         next.scene = Scene::Solo;
         next.solo_choices.clear();
+        next.solo_room_loaded_at = None;
         next.solo_death_deadline = None;
         Ok(packets)
     }

@@ -272,6 +272,8 @@ impl Run {
                     && cleared.monsters.iter().copied().eq(room_monsters(monsters))
                     && combatants.clone().all(|(key, monster)| {
                         monster.deferred_parent.is_some() || cleared.killed.contains(&key)
+                            // 剧情传送不击杀房内的演出对象。旧存档已登记的退场仍按原键验证。
+                            || room.scripted_warp.is_some() && monsters.len() == 1 && monster.cinematic_retirement
                     })
                     && combatants
                         .filter(|(key, _)| cleared.killed.contains(key))
@@ -370,6 +372,29 @@ impl Run {
             self.map == current.final_map() && self.room_cleared(self.current_monsters(current)),
             "应先清除当前房间的怪物"
         );
+        self.enter_connected_room(dungeon, cell)
+    }
+
+    pub fn walk_after_loading(
+        &mut self, dungeon: &SoloDungeon, cell: [u8; 2], elapsed_seconds: u64,
+    ) -> Result<()> {
+        let room = &dungeon.rooms[self.room];
+        let Some(warp) = room.scripted_warp.filter(|warp| warp.to == cell) else {
+            return self.walk(dungeon, cell);
+        };
+        ensure!(
+            self.loaded && !self.dead && self.cleared.is_none() && self.map == room.final_map(),
+            "当前不能换房"
+        );
+        // 两次请求的时钟都向下取整，差值要多一刻度才保证经过完整阶段。
+        ensure!(
+            elapsed_seconds > u64::from(warp.delay_ms).div_ceil(1000),
+            "剧情传送尚未开放"
+        );
+        self.enter_connected_room(dungeon, cell)
+    }
+
+    fn enter_connected_room(&mut self, dungeon: &SoloDungeon, cell: [u8; 2]) -> Result<()> {
         let index = dungeon
             .destination(self.room, cell)
             .context("目标不在当前房间的出口")?;

@@ -520,3 +520,83 @@ fn v50_story_13570_levels_on_clear_before_accepting_13572() -> Result<()> {
     assert!(s.at_solo_result());
     Ok(())
 }
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12415 中途传送、末房清场和返城"]
+fn v50_story_12415_can_leave_the_warp_without_a_kill() -> Result<()> {
+    let (app, mut s) = story_start(12415, 100)?;
+    let hero = s.selected.unwrap();
+    let (d, _, _) = enter_battle(&app, &mut s, 12415, 100002476)?;
+    let room = d.rooms.iter().position(|r| r.map == 100003288).context("缺少传送房")?;
+    assert_eq!((d.maze, d.rooms[room].cell), (0, [5, 0]));
+    reach_room(&app, &mut s, d, room)?;
+    let original = s.solo.clone();
+    let state = || -> Result<_> {
+        Ok((
+            app.db.assets(hero)?,
+            json!(app.db.get(hero)?),
+            app.db.progress(hero, quest_progress_id(12415))?,
+        ))
+    };
+    let before = state()?;
+    assert!(before.2.accepted && before.2.completed == 0 && !before.2.claimed);
+
+    // 首次加载在 102 秒。重复确认不能重置传送计时，到时也只能去指定格。
+    let right = [6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    for now in [105, 106, 109] {
+        assert!(app.dispatch(&mut s, 45, &right, now).is_err());
+        assert_eq!(app.db.solo_run(hero, d.id)?, original);
+        assert_eq!(state()?, before);
+    }
+    app.dispatch(&mut s, 37, &[], 115)?;
+    assert!(app.dispatch(&mut s, 45, &right, 117).is_err());
+    let mut wrong = right;
+    wrong[0] = 4;
+    assert!(app.dispatch(&mut s, 45, &wrong, 122).is_err());
+    assert_eq!(s.solo, original);
+    assert_eq!(app.db.solo_run(hero, d.id)?, original);
+    assert_eq!(state()?, before);
+
+    let reply = app.dispatch(&mut s, 45, &right, 122)?;
+    assert_eq!(reply.len(), 2);
+    assert_eq!(reply[0], wire::a(45, [1]));
+    assert_eq!((reply[1].id, wire::u32at(&reply[1].body, 32)?), (29, 100003289));
+    let saved = app.db.solo_run(hero, d.id)?.context("缺少传送后存档")?;
+    saved.validate_route(d)?;
+    assert_eq!(s.solo.as_ref(), Some(&saved));
+    assert_eq!(saved.experience, original.unwrap().experience);
+    assert_eq!(state()?, before);
+
+    app.dispatch(&mut s, 37, &[], 123)?;
+    assert!(app.dispatch(&mut s, 46, &[], 123).is_err());
+    for (key, actor) in targets(&app, &s) {
+        let mut body = u32::from(key).to_le_bytes().to_vec();
+        if actor.cinematic_retirement {
+            body.extend([255, 255]);
+            body.resize(70, 0);
+            body[68] = 7;
+        } else {
+            body.extend(hero.to_le_bytes());
+        }
+        app.dispatch(&mut s, 39, &body, 124)?;
+    }
+    app.dispatch(&mut s, 46, &[], 125)?;
+    assert!(s.at_solo_result());
+    for (op, id, tail) in [
+        (33u16, 12415u16, &[0; 5][..]),
+        (34, 12415, &[255, 255, 1, 0, 255, 255]),
+        (31, 12416, &[]),
+    ] {
+        let mut body = op.to_le_bytes().to_vec();
+        body.extend(id.to_le_bytes());
+        body.extend_from_slice(tail);
+        let reply = app.dispatch(&mut s, op, &body, 126)?;
+        assert!(reply.iter().any(|p| p.kind == 1 && p.id == op && p.body.first() == Some(&1)));
+    }
+    app.dispatch(&mut s, 72, &[1, 2, 1], 127)?;
+    assert_eq!((s.loc.town, s.loc.area), (97, 0));
+    assert!(s.solo.is_none() && app.db.solo_run(hero, d.id)?.is_none());
+    assert!(app.db.progress(hero, quest_progress_id(12415))?.claimed);
+    assert!(app.db.progress(hero, quest_progress_id(12416))?.accepted);
+    Ok(())
+}

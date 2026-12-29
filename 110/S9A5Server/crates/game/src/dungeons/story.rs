@@ -3,6 +3,49 @@ use resources::{items::ItemCatalog, pvf::Archive};
 use std::collections::VecDeque;
 
 #[test]
+fn timed_story_warp_preserves_both_visited_room_histories() -> Result<()> {
+    let mut dungeon = SoloDungeon::parse(
+        br#"{"id":17,"town":1,"area":0,"rooms":[
+            {"cell":[0,0],"map":100,"monsters":[{"ordinal":0,"template":1001,"level":1}]},
+            {"cell":[1,0],"map":101,"monsters":[{"ordinal":0,"template":1002,"level":1,"boss":true}]}]}"#,
+        &ItemCatalog::default(),
+    )?;
+    let room = std::sync::Arc::make_mut(&mut dungeon.rooms[0]);
+    room.monsters[0].cinematic_retirement = true;
+    let to = [1, 0];
+    room.scripted_warp = Some(resources::dungeons::StoryWarp { to, delay_ms: 15_000 });
+    let mut run = Run::new(9, 1, &dungeon);
+    assert!(run.walk_after_loading(&dungeon, to, 20).is_err());
+    run.confirm_loaded();
+    let before = run.clone();
+    assert!(run.walk_after_loading(&dungeon, to, 15).is_err());
+    assert_eq!(run, before);
+    let mut dead = before.clone();
+    dead.die()?;
+    assert!(dead.walk_after_loading(&dungeon, to, 20).is_err());
+
+    // 旧战局有演出退场记录，新传送不生成击杀。两者都能从下一房恢复。
+    let mut old = before.clone();
+    old.kill(&dungeon, old.keys()[0], 2, false, true)?;
+    old.walk(&dungeon, to)?;
+    run.walk_after_loading(&dungeon, to, 16)?;
+    assert!(run.visited[&0].killed.is_empty() && run.visited[&0].ground.is_empty());
+    assert_eq!(old.visited[&0].killed.len(), 1);
+    for state in [&mut run, &mut old] {
+        state.resume(&dungeon, 30)?;
+        assert_eq!(state.current_map(), 101);
+        assert!(!state.loaded && state.cleared.is_none());
+    }
+
+    std::sync::Arc::make_mut(&mut dungeon.rooms[0]).scripted_warp = None;
+    assert!(run.validate_route(&dungeon).is_err());
+    old.validate_route(&dungeon)?;
+    let mut ordinary = before;
+    assert!(ordinary.walk_after_loading(&dungeon, to, 30).is_err());
+    Ok(())
+}
+
+#[test]
 fn middle_room_keeps_a_pending_layer_between_two_reports_and_requires_the_new_fight() -> Result<()> {
     let mut dungeon = SoloDungeon::parse(
         br#"{"id":17,"town":1,"area":0,"rooms":[
