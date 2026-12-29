@@ -1054,6 +1054,48 @@ fn v50_story_12945_keeps_the_completed_objective_after_a_failed_claim_and_return
     Ok(())
 }
 
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12945 三件装备占格、回滚与同一战局重试"]
+fn v50_story_12945_retries_three_equipment_rewards_in_the_same_result() -> Result<()> {
+    let (app, mut s, filler) = story_12945_with_two_free_slots()?;
+    let hero = s.selected.unwrap();
+    let saved = s.solo.clone();
+    let role = app.db.get(hero)?;
+    let [lo, hi] = 12945u16.to_le_bytes();
+    let claim = [34, 0, lo, hi, 255, 255, 1, 0, 255, 255];
+    let rewards = [(100301567, 1), (100313277, 1), (100323161, 1)];
+    // 只移除一个占位实例，保持角色、迷宫和奖励选择不变。
+    let before = app.db.edit_assets(hero, app.db.asset_revision(hero)?, |assets, _| {
+        let index = assets.items.iter().position(|item| item.identity() == (hero, filler))
+            .context("缺少占位装备")?;
+        assets.take(index, 1)
+    })?;
+    assert_eq!(occupied_equipment_slots(&before), 53);
+    let reply = app.dispatch(&mut s, 34, &claim, 105)?;
+    assert!(reply[0].kind == 1 && reply[0].id == 34 && reply[0].body[0] == 1);
+    let paid = app.db.assets(hero)?;
+    assert_eq!(occupied_equipment_slots(&paid), 56);
+    assert_eq!(paid.next_item_id - before.next_item_id, 3);
+    assert!(before.items.iter().all(|old| paid.items.contains(old)));
+    for (index, (template, quantity)) in rewards.into_iter().enumerate() {
+        let identity = (hero, before.next_item_id + index as i64);
+        let item = paid.items.iter().find(|it| it.identity() == identity).context("缺少新增装备")?;
+        assert_eq!((item.template, item.quantity), (template, quantity));
+    }
+    let grown = app.db.get(hero)?;
+    assert!(grown.cumulative_experience(&app.resources.catalog)? > role.cumulative_experience(&app.resources.catalog)?);
+    assert!(app.db.progress(hero, quest_progress_id(12945))?.claimed);
+    let replay = app.dispatch(&mut s, 34, &claim, 106)?;
+    assert!(replay[0].kind == 1 && replay[0].id == 34 && replay[0].body[0] == 1);
+    assert_eq!(app.db.assets(hero)?, paid);
+    assert_eq!(json!(app.db.get(hero)?), json!(grown));
+    assert_eq!(s.solo, saved);
+    assert_eq!(app.db.solo_run(hero, 100002766)?, saved);
+    command(&app, &mut s, 31, 13111, &[])?;
+    assert!(app.db.progress(hero, quest_progress_id(13111))?.accepted);
+    Ok(())
+}
+
 fn reject_scripted_actor(app: &App, s: &mut Session, d: &SoloDungeon, ordinal: u32) -> Result<()> {
     let hero = s.selected.unwrap();
     let run = s.solo.as_ref().unwrap();
