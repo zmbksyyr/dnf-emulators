@@ -190,6 +190,10 @@ internal static class ProtocolTests
         Check.Equal((byte)0x12,enter.Field7);Check.Equal((byte)0x34,enter.Field8);Check.Equal((ushort)65535,enter.Field9);
         Check.Equal(0x55667788u,enter.Field11);Check.Equal((byte)0xAB,enter.Field15);Check.Equal(84u,enter.QuestHint);Check.Equal((byte)1,enter.Flag);Check.True(enter.NativeExtension==null);
         var native=RequestParser.Enter(Sample("public_C2S_enter25.bin").AsSpan(13));Check.Equal((uint?)0xA1B2C3D4,native.NativeExtension);
+        // 谋略战信息（N1812）下发后，普通副本的 C16 尾部是 FFFFFFFF。
+        foreach(var body in new[]{"070000000000000000FFFF00000000000000000000FFFFFFFF","E80300000000000000FFFF00000000000000000000FFFFFFFF"})
+            Check.True(LocalDungeonPackets.SupportedOptions(RequestParser.Enter(Convert.FromHexString(body))));
+        Check.True(!LocalDungeonPackets.SupportedOptions(native with {Dungeon=7,Difficulty=0,Field5=0,Field7=0,Field8=0,Field9=0,Field11=0,Field15=0,Flag=0,NativeExtension=3}));
         Check.Throws<ProtocolException>(()=>RequestParser.Move(new byte[27]));Check.Throws<ProtocolException>(()=>RequestParser.Enter(new byte[22]));
         Check.Throws<ProtocolException>(()=>RequestParser.Select(new byte[3]));
         var result=RequestParser.NativeResult([0,0x34,0x12]);Check.Equal((ushort?)0x1234,result.Error);Check.Throws<ProtocolException>(()=>RequestParser.NativeResult([0,1]));

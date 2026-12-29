@@ -47,10 +47,11 @@ public static class LocalDungeonPackets
         if(body.Length==6&&r.U16()!=0)throw new ProtocolException("Native selector suffix must be zero");
         r.End();if(target>int.MaxValue)throw new ProtocolException("Selector target exceeds native signed width");return target;
     }
+    // C16 尾部 U32 是谋略战模式：收到 N1812 后，普通副本固定发 -1。
     public static bool NormalOptions(EnterDungeonRequest request)=>request.Dungeon<=int.MaxValue
         && request.Difficulty==0 && request.Field5==0 && request.Field7==0 && request.Field8==0
         && request.Field9 is 0 or ushort.MaxValue && request.Field11==0 && request.Field15==0
-        && request.Flag==0 && request.NativeExtension is null or 0;
+        && request.Flag==0 && request.NativeExtension is null or 0 or uint.MaxValue;
     // Poongjin's training room sets the training flag at offset 8 of C16.
     public static bool SupportedTrainingOptions(EnterDungeonRequest request)=>request is {Dungeon:5000,Field8:1}
         &&NormalOptions(request with {Field8=0});
