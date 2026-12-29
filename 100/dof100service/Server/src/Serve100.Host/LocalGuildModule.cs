@@ -91,6 +91,7 @@ public sealed partial class LocalGuildService
         public PendingInvite? Invite;
         public PendingPermit? Permit;
         public uint? OpenCargo;
+        public (uint Guild,ushort Sequence)? LastCargoUpgrade;
     }
     private sealed class CreateDraft(string name,string? promotion=null)
     {
@@ -140,7 +141,9 @@ public sealed partial class LocalGuildService
             var ids=guild.Members.Select(m=>m.Id).ToImmutableHashSet();
             var groups=guild.SmallGroups.SelectMany(g=>g.Members.Select(id=>(Actor:id,Group:g.Id)))
                 .ToImmutableDictionary(x=>x.Actor,x=>x.Group);
-            var membership=new Membership(guild.Id,guild.Name,ids,groups,guild.Dungeon.Wins.ToImmutableDictionary(),
+            guild.Dungeon.Scrolls=_scrollTotals.GetValueOrDefault((guild.Id,guild.CreatedAt))??ImmutableDictionary<uint,int>.Empty;
+            var gauges=LocalGuildDungeon.Gates.ToImmutableDictionary(g=>g.Id,g=>guild.Dungeon.Gauge(g.Id));
+            var membership=new Membership(guild.Id,guild.Name,ids,groups,gauges,
                 LocalGuildDungeon.Gates.Where(g=>guild.Dungeon.Open(g.Id)).Select(g=>g.Id).ToImmutableHashSet());
             foreach(var member in guild.Members)
                 builder[member.Id]=membership with {ContributionDay=member.ContributionDay,DailyContribution=member.DailyContribution};
@@ -254,7 +257,7 @@ public sealed partial class LocalGuildService
     private async ValueTask<string> DispatchAsync(P.Request r,WirePacket packet,RouteContext context,LocalGuildCharacter self,
         List<Func<ValueTask>> after,CancellationToken token)
     {
-        AdvanceGuilds();
+        await AdvanceGuildsAsync(token);
         if(Current(context.Session,self.Id) is not {} selection)
         {await Ack(context,packet,P.Fail(P.ErrorState),token);return "selection changed";}
         LocalGuildStorage? persisted=null;
@@ -273,6 +276,27 @@ public sealed partial class LocalGuildService
         }
         switch(r.Opcode)
         {
+            case P.PointHistoryOpcode:
+            {
+                var guild=_registry.Of(self.Id);
+                P.PointHistoryRow[] rows=guild is null?[]:guild.PointHistory.Take(50)
+                    .Select(x=>new P.PointHistoryRow(x.At,x.Name,x.Action,x.Delta,x.Balance)).ToArray();
+                await Ack(context,packet,P.PointHistory(rows),token);
+                return $"point history guild={guild?.Id} rows={rows.Length}";
+            }
+            case P.CargoUpgradeOpcode:
+                return await UpgradeCargoAsync(packet,context,self,selection,after,token);
+            case P.CargoHistoryOpcode:
+            {
+                var guild=_registry.Of(self.Id);
+                if(guild is null||!guild.Can(self.Id,LocalGuildRules.Cargo))
+                {await Ack(context,packet,P.Fail((ushort)LocalGuildError.Forbidden),token);return "cargo history: denied";}
+                IReadOnlyList<LocalGuildCargoLog> history=CargoStore is null?[]:
+                    await CargoStore.ReadGuildCargoHistoryAsync(guild.Id,guild.CreatedAt,token);
+                var rows=history.Select(x=>new P.CargoHistoryRow(x.Name,x.Action,x.At,x.Item,x.Count)).ToArray();
+                await Ack(context,packet,P.CargoHistory(rows),token);
+                return $"cargo history guild={guild.Id} rows={rows.Length}";
+            }
             case P.CargoPushOpcode:
             case P.CargoPopOpcode:
             {
@@ -330,6 +354,13 @@ public sealed partial class LocalGuildService
                 await Notice(context,P.CargoNoticeOpcode,CargoSnapshot(guild),token);
                 after.Add(()=>PublishCargoAsync(guild.Id,self.Id,token));
                 return $"cargo moved guild={guild.Id} from={move.From} to={move.To}";
+            }
+            case P.RecommendOpcode:
+            {
+                var rows=_registry.Guilds.Where(g=>g.JoinMode!=2&&g.Master!=null&&g.Members.Count<LocalGuildRules.MemberLimit)
+                    .OrderByDescending(g=>g.Experience).ThenBy(g=>g.Id).Take(10).Select(Row).ToArray();
+                await Ack(context,packet,P.Recommendations(rows),token);
+                return $"recommended guilds={rows.Length}";
             }
             case P.BoardOpcode:
             {
@@ -455,6 +486,7 @@ public sealed partial class LocalGuildService
                 return await CreatePermitAsync(r,packet,context,self,selection,after,token);
             case P.CreatePermitReplyOpcode:
                 return await CreatePermitReplyAsync(r,packet,context,selection,after,token);
+            case P.CreateOpenOpcode:
             case P.CreateCancelOpcode:
                 if(selection.Draft is {Founder:{} key} draftToCancel&&_world is not null)
                 {
@@ -467,6 +499,8 @@ public sealed partial class LocalGuildService
                     }
                 }
                 selection.Draft=null;
+                // C158 仅打开创建窗口，重新核名和取得担保前不能沿用旧草稿。无 S158。
+                if(r.Opcode==P.CreateOpenOpcode)return "creation opened";
                 await Ack(context,packet,P.Ok(),token);
                 return "create cancelled";
             case P.CreateCommitOpcode:
@@ -646,6 +680,28 @@ public sealed partial class LocalGuildService
                 after.Add(()=>PublishGuildAsync(guild.Id,0,token,(P.MessageNoticeOpcode,P.Message(guild.Notice))));
                 return "notice set";
             }
+            case P.RepresentativeOpcode:
+            {
+                var guild=_registry.Of(self.Id);
+                var snapshot=context.Session.Snapshot.Get<LocalAccountSnapshot>()!;
+                var target=guild?.Members.FirstOrDefault(m=>LocalGuildRules.SameName(m.Name,r.Text));
+                if(guild is null||target is null||r.Byte0!=P.MemberRegion||string.IsNullOrWhiteSpace(r.Text)
+                    ||target.Account!=self.Account||!snapshot.Characters.Any(c=>c.Id==target.Id&&LocalGuildRules.SameName(c.Name,target.Name)))
+                {await Ack(context,packet,P.Fail(P.ErrorGeneric),token);return "representative: character not owned in this guild";}
+                HashSet<uint> changed=[];
+                foreach(var group in _registry.Guilds)
+                    foreach(var member in group.Members.Where(m=>m.Account==self.Account))
+                    {
+                        bool active=ReferenceEquals(member,target);
+                        if(member.Representative==active)continue;
+                        member.Representative=active;
+                        changed.Add(group.Id);
+                    }
+                if(changed.Count!=0)Commit();
+                await Ack(context,packet,P.Ok(),token);
+                foreach(uint id in changed)after.Add(()=>PublishGuildAsync(id,0,token));
+                return $"representative actor={target.Id} guild={guild.Id}";
+            }
             case P.MemoOpcode:
             {
                 var error=_registry.SetMemo(self.Id,r.Text,out var guild);
@@ -755,7 +811,7 @@ public sealed partial class LocalGuildService
         await _gate.WaitAsync(token);
         try
         {
-            AdvanceGuilds();
+            await AdvanceGuildsAsync(token);
             return _registry.Guilds.SelectMany(g=>g.Members).SelectMany(m=>m.Deliveries.Select(d=>(m.Id,m.Account,d))).ToArray();
         }
         finally{_gate.Release();}
@@ -959,7 +1015,7 @@ public sealed partial class LocalGuildService
         {
             bool on=online.TryGetValue(m.Id,out var peer);
             return new P.MemberRow(m.Id,m.Name,m.Memo,m.Level,m.Job,m.Grow,m.Grade,on,on?peer!.Channel:P.OfflineChannel,
-                on?0u:(uint)Math.Clamp(now-Math.Max(m.LastSeen,m.JoinedAt),1,uint.MaxValue));
+                on?0u:(uint)Math.Clamp(now-Math.Max(m.LastSeen,m.JoinedAt),1,uint.MaxValue),m.Representative);
         }).ToArray();
     }
     private static byte OnlineChannel(LocalGuild guild,Dictionary<ushort,LocalPartyWorld.OnlinePeer> online)

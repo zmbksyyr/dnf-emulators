@@ -30,7 +30,7 @@ public static class LocalBlacklistModule
         {
             BodyProbes.Register(op,op==LocalBlacklistPackets.NoteOpcode?new ParseBodyProbe(body=>LocalBlacklistPackets.ReadNote(body))
                 :new ParseBodyProbe(body=>LocalBlacklistPackets.ReadEdit(body)));
-            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new EditHandler(store));
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new EditHandler(store,world));
         }
     }
 
@@ -61,7 +61,7 @@ public static class LocalBlacklistModule
             }},token);
     }
 
-    private sealed class EditHandler(ILocalSocialStore store):IFrameHandler
+    private sealed class EditHandler(ILocalSocialStore store,LocalPartyWorld? world):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -82,6 +82,12 @@ public static class LocalBlacklistModule
             if(!note)
                 await Send(1,packet.Opcode,row is null?LocalBlacklistPackets.Rejected():packet.Opcode==LocalBlacklistPackets.AddOpcode
                     ?LocalBlacklistPackets.Added(row):LocalBlacklistPackets.Removed(row.Group));
+            if(!note&&result.Row is {} changed&&world is not null&&Selected(context) is {} viewer)
+            {
+                await world.RefreshFriendRosterAsync(viewer,store,token);
+                if(await world.OnlineSocialActorAsync(changed.Account,token) is {} other)
+                    await world.RefreshFriendRosterAsync(other,store,token);
+            }
             if(row is null)
                 await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(result.Status switch
                 {

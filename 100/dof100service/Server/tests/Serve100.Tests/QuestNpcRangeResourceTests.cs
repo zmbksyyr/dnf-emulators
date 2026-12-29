@@ -40,6 +40,7 @@ internal static partial class QuestNpcRangeResourceTests
         yield return ("Quest NPC range3162 derives NPC13 from town40 area3 base map and binds immutable resource identities", FrozenTarget);
         yield return ("Quest NPC range3162 hidden list and confirmed NPC upgrade resource fail closed on unknown visibility", VisibilityResources);
         yield return ("Town NPC range placements require legal area and actual quest phase while unpublished event variants preserve base NPCs", SceneQualifications);
+        yield return ("West Coast dock 7978 follows Kagon across quest phases and preserves saved arrivals", WestCoastDock);
     }
 
     public static IEnumerable<(string, Func<Task>)> FullCases()
@@ -200,10 +201,85 @@ internal static partial class QuestNpcRangeResourceTests
         return Task.CompletedTask;
     }
 
+    private static Task WestCoastDock()
+    {
+        string text=QuestText.Replace("epic","mission",StringComparison.Ordinal).Replace("13 350 250","11 50 50",StringComparison.Ordinal)
+            .Replace("3161","7977",StringComparison.Ordinal).Replace("17 10000","85 10000",StringComparison.Ordinal)
+            +"\n[npc index]\n100000115\n[complete npc index]\n100000129\n";
+        var q=LocalQuestCatalog.Parse(7978,text);
+        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(7978,text.Replace("11 50 50","11 50 51",StringComparison.Ordinal)));
+        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(7978,text.Replace("100000129","100000115",StringComparison.Ordinal)));
+        Check.True(!LocalQuestTownRange.SupportedNpcObjective(q));
+        var f=new Fixture();
+        f.Towns[40]="""
+            [phase shift]
+            [condition]
+            `[completed quest]` 12151
+            [phase Index]
+            0
+            [/phase shift]
+            [phase shift]
+            [condition]
+            `[depend townarea event]` 1
+            [phase Index]
+            0
+            [/phase shift]
+            [area]
+            1 `synthetic/dock.map`
+            [phase]
+            `synthetic/empty.map`
+            [/phase]
+            [/area]
+            [area]
+            4 `synthetic/empty.map`
+            [phase]
+            `synthetic/camp.map`
+            [/phase]
+            [/area]
+            """;
+        f.Maps["map/synthetic/dock.map"]="[NPC]\n11 `[right]` 1557 149 0\n[/NPC]\n";
+        f.Maps["map/synthetic/camp.map"]="[NPC]\n11 `[right]` 885 238 0\n[/NPC]\n";
+        f.Maps["map/synthetic/empty.map"]="";
+        var routes=TownRouteCatalog.Parse(f.Towns,f.Maps);
+        var phases=routes.WestCoastDockPhases(_=>{});
+        string proof=new('A',64);
+        q=q with {NpcRangeTarget=new(11,40,1,1557,149,proof){Visibility=new(q.Id,proof){Phases=phases}}};
+        VerifyDock(q,routes);
+        f.Maps["map/synthetic/empty.map"]=f.Maps["map/synthetic/dock.map"];
+        Check.Throws<InvalidDataException>(()=>TownRouteCatalog.Parse(f.Towns,f.Maps).WestCoastDockPhases(_=>{}));
+        return Task.CompletedTask;
+    }
+
+    private static void VerifyDock(LocalQuestDefinition q,ILocalTownRoutes routes)
+    {
+        Check.True(LocalQuestTownRange.SupportedNpcObjective(q),q.UnsupportedReason??"Missing dock target");
+        var c=Character(100,3156,3194,7977) with {Area=1,X=1557,Y=149};
+        c=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with
+            {Active=c.Gameplay.Quests.Active.Add(7978,new(q.Hash,[1],System.Collections.Immutable.ImmutableHashSet<string>.Empty))}}};
+        var moved=c with {Area=4,X=885,Y=238,Gameplay=c.Gameplay with
+            {Quests=c.Gameplay.Quests with {Cleared=c.Gameplay.Quests.Cleared.Add(12151,1)}}};
+        foreach(var point in new[]{c,moved})
+        {
+            var edge=point with {X=(ushort)(point.X+90),Y=(ushort)(point.Y+90)};
+            Check.True(LocalQuestTownRange.InRange(edge,q));
+            Check.True(!LocalQuestTownRange.InRange(edge with {Y=(ushort)(edge.Y+1)},q));
+            var saved=LocalQuestTownRange.Advance(point,point,[q],routes);
+            Check.True(LocalQuestTownRange.HasArrival(saved.Gameplay.Quests.Active[7978],q));
+            Check.True(LocalQuestTownRange.HasArrival(LocalQuestTownRange.RevalidateSavedDestination(point,point,[q]).Gameplay.Quests.Active[7978],q));
+            Check.True(ReferenceEquals(saved,LocalQuestTownRange.Advance(saved,saved,[q],routes)));
+        }
+        foreach(var wrong in new[]{c with {Town=4,X=449,Y=205},c with {Area=6},c with {Gameplay=moved.Gameplay},moved with {Gameplay=c.Gameplay}})
+        {
+            Check.True(ReferenceEquals(wrong,LocalQuestTownRange.Advance(wrong,wrong,[q],routes)));
+            Check.True(ReferenceEquals(wrong,LocalQuestTownRange.RevalidateSavedDestination(wrong,wrong,[q])));
+        }
+    }
+
     // The coordinator can reuse its already-open actual provider and town snapshot.
     internal static void ValidateActualResources(PvfResourceProvider resources, LocalTownRoutes routes)
     {
-        var catalog = new LocalQuestCatalog(resources); Check.Equal(3, catalog.Prepare([3161, 3162, 3163]));
+        var catalog = new LocalQuestCatalog(resources); Check.Equal(4, catalog.Prepare([3161, 3162, 3163, 7978]));
+        VerifyDock(catalog.Get(7978)!,routes);
         var quest = catalog.Get(3162)!; Check.True(quest.UnsupportedReason is null, quest.UnsupportedReason ?? "Actual quest3162 must prepare");
         var target = quest.NpcRangeTarget ?? throw new InvalidDataException("Actual quest3162 has no prepared NPC range target");
         Check.Equal(13U, target.NpcId); Check.Equal((ushort)40, target.Town); Check.Equal((ushort)3, target.Area);

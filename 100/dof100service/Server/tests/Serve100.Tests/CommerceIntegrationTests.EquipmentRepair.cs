@@ -80,6 +80,10 @@ internal static partial class CommerceIntegrationTests
         await Send(socket,23,request,971);Check.Equal((byte)0,(await Expected(socket,1,23,971)).Body[0]);
         Check.True(LocalItemRules.SameAssets(before,await fixture.Store.ReadAssetsAsync(fixture.Account,default)));
         Sql(database,"DROP TRIGGER reject_repair_tcp");
+        // 损坏状态先上报 S39 的解析错误，以失败的 C23 作为传输屏障。不得有 S217，也不能改耐久或金币。
+        await Send(socket,217,Convert.FromHexString("012700"),971);
+        await Send(socket,23,request[..7],971);Check.Equal((byte)0,(await Expected(socket,1,23,971)).Body[0]);
+        Check.True(LocalItemRules.SameAssets(before,await fixture.Store.ReadAssetsAsync(fixture.Account,default)));
         await Send(socket,23,Convert.FromHexString("00FFFFFFFF0000000000000000000000"),972);
         Check.Bytes(Convert.FromHexString("019C01000000FFFF0000"),(await Expected(socket,1,23,972)).Body);
         await Expected(socket,0,13,972);await Expected(socket,0,14,972);
@@ -87,15 +91,13 @@ internal static partial class CommerceIntegrationTests
         Check.Equal((ushort)45,LocalItemRules.All(repaired).Single().Attributes.Durability);
         Check.Equal(source.InstanceId,LocalItemRules.All(repaired).Single().InstanceId);
         await Send(socket,217,Convert.FromHexString("012700"),972);
-        Check.Bytes(Convert.FromHexString("019C01000000FFFF0000"),(await Expected(socket,1,217,972)).Body);
-        await Expected(socket,0,13,972);await Expected(socket,0,14,972);
         await Send(socket,23,request,972);await Expected(socket,1,23,972);await Expected(socket,0,13,972);await Expected(socket,0,14,972);
         Check.True(LocalItemRules.SameAssets(repaired,await fixture.Store.ReadAssetsAsync(fixture.Account,default)));
         await Send(socket,23,Convert.FromHexString("00FFFFFFFF000000"),973);await Expected(socket,1,23,973);await Expected(socket,0,13,973);await Expected(socket,0,14,973);
         Check.True(LocalItemRules.SameAssets(repaired,await fixture.Store.ReadAssetsAsync(fixture.Account,default)));
         await Send(socket,23,Convert.FromHexString("0009000200000000"),974);Check.Equal((byte)0,(await Expected(socket,1,23,974)).Body[0]);
         await Send(socket,23,request[..7],975);Check.Equal((byte)0,(await Expected(socket,1,23,975)).Body[0]);
-        await Send(socket,217,Convert.FromHexString("0127"),975);Check.Equal((byte)0,(await Expected(socket,1,217,975)).Body[0]);
+        await Send(socket,217,Convert.FromHexString("0127"),975);
         Check.True(LocalItemRules.SameAssets(repaired,await fixture.Store.ReadAssetsAsync(fixture.Account,default)));
         await CashCartBarrier(socket,976);
     }

@@ -6,7 +6,6 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Serve100.Game;
 using Serve100.Infrastructure.Resources;
-using Serve100.Protocol;
 
 namespace Serve100.Host;
 
@@ -74,6 +73,20 @@ public sealed partial class GmWebService
                 ||edit.QualitySeed!=null||edit.Binding!=null)
             ||edit.Destination is not (0 or 2 or 12))
             throw new InvalidDataException("请重新选择操作、物品和目标栏。");
+        if(TryGet(body,"autoBag",out var autoBag))
+            edit=edit with {AutoBag=autoBag.ValueKind switch
+            {
+                JsonValueKind.True=>true,JsonValueKind.False=>false,
+                _=>throw new InvalidDataException("自动入包参数无效。")
+            }};
+        if(TryGet(body,"equipment",out var gear))
+        {
+            if(gear.ValueKind!=JsonValueKind.Object||action!="add"||ids.Length!=1||edit.AutoBag||edit.Destination!=0||edit.Slot!=null
+                ||edit.SkinWeapon!=null||edit.AvatarAbility!=null||edit.Count>1)
+                throw new InvalidDataException("请向背包发放单件普通装备。");
+            if(ParseMailGrant(body,out var grant) is {} error)throw new InvalidDataException(error);
+            edit=edit with {Upgrade=grant.Reinforcement,Forge=grant.Forging,AmplificationType=grant.Amplification};
+        }
         return new(account,local,request,revision,LocalGmItemAction.Manage,rows.ToImmutable()){Edit=edit};
     }
 
@@ -113,6 +126,19 @@ public sealed partial class GmWebService
                     throw new InvalidDataException($"找不到物品 #{id} 的完整模板，整批未发放。",e);
                 }
             }
+            if(edit.Gear)
+            {
+                var t=edit.Templates.GetValueOrDefault(edit.ItemIds[0]);
+                if(t is null||t.Kind==LocalItemKind.Stackable
+                    ||(t.PvfGiftItem||t.CashPackage||t.CashPackageReward)&&(edit.Upgrade>0||edit.Forge>0))
+                    throw new InvalidDataException("仅普通装备支持打造属性。");
+                if(edit.AmplificationType is >0)
+                {
+                    if(operators.AmplificationRefusal(t,edit.AmplificationType.Value,out var value) is {} reason)
+                        throw new InvalidDataException(reason);
+                    edit=edit with {AmplificationValue=value};
+                }
+            }
             return edit;
         }
         finally{prepareGate.Release();}
@@ -132,12 +158,16 @@ public sealed partial class GmWebService
                 ||edit.Templates.Values.Any(x=>x.AccountCommonInventory||LocalSharedMaterialRules.TrySlot(x.TemplateId,out _));
             op=op with {Edit=edit,SavePrevious=edit.Action is "add" or "copy"?null:
                 (db,tx)=>backup=SaveItemRestorePoint((SqliteConnection)db,(SqliteTransaction)tx,id,shared)};
-            var (first,read)=await operators.RunWebItemsAsync(op,token);
+            var (first,read)=await operators.RunWebValueAsync(op,token);
             if(first.Result==LocalGmStatus.Unchanged)return JsonResult(new {success=true,message="物品属性未变化。"});
             if(first.Result==LocalGmStatus.PersistenceFailure)return Error("未能确认存档写入，请刷新核对。",503);
             if(first.Result is not (LocalGmStatus.Granted or LocalGmStatus.Replay))
             {
                 string? reason=first.Result==LocalGmStatus.LeaseLost?"gm_revision_changed":first.Reason;
+                if(reason=="Asset destination category is full")
+                    return JsonResult(new {error="对应栏位空间不足，整笔未发放。",reason="cargo_full"},409);
+                if(edit.Action=="add"&&reason=="Carried inventory weight would exceed the character limit")
+                    return JsonResult(new {error="超过角色负重上限，整笔未发放。",reason="weight_limit"},409);
                 if(reason is "gm_revision_changed" or "Carried inventory weight would exceed the character limit"
                     or "Destination container is full")return CargoError(reason);
                 string error=reason is {Length:>0}&&reason[0]>127?reason:"未通过物品规则校验，请核对类别、目标格、数量及属性。";
@@ -157,19 +187,8 @@ public sealed partial class GmWebService
             };
             if(backup!=null)message+=" 恢复点：runtime/gm-restore/"+backup;
             if(read?.Assets==null)message+=" 回读未确认，请刷新核对。";
-            if(!replay)
-            {
-                bool projected=first.Apply&&first.Assets is {} current&&first.Account.Selected is {} character
-                    ?await operators.NotifyCommittedAsync(first.Account,async (ctx,ct)=>
-                    {
-                        await LocalAssetsModule.ProjectGameplayAsync(ctx,0,first.Account,current,ct);
-                        if(!edit.Products.IsEmpty||op.Items.Any(x=>x.List is 1 or 7 or 3))
-                            foreach(var packet in LocalSpecialAssetsModule.BuildProjection(character,current,ctx.PetNames))
-                                await ctx.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,packet.Opcode,0,packet.Body),ct);
-                    },token)
-                    :!shared||await operators.RefreshLiveAsync(row.Account,null);
-                if(!projected)message+=" 游戏内刷新未确认，请重新选择角色核对。";
-            }
+            if(!replay&&!await operators.ProjectItemsAsync(op,shared))
+                message+="物品已保存，游戏界面刷新未确认。";
             return JsonResult(new {success=true,message,backup,replay,readBack=read?.Assets!=null});
         }
         catch(InvalidDataException ex){return Error(ex.Message,409);}

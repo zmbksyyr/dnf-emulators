@@ -5,8 +5,9 @@ namespace Serve100.Host;
 
 public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
     Func<RouteContext,ushort,LocalAccountSnapshot,LocalAssetsSnapshot,CancellationToken,ValueTask> assetsProjection,
-    ILocalTownRoutes? towns=null)
+    ILocalTownRoutes? towns=null,Func<uint,string?>? itemName=null)
 {
+    private readonly Func<uint,string?>? _itemName=itemName;
     private readonly ILocalTownRoutes? _towns=towns;
     private readonly ILocalQuestCatalog _quests=quests;
     private readonly Func<RouteContext,ushort,LocalAccountSnapshot,LocalAssetsSnapshot,CancellationToken,ValueTask> _assetsProjection=assetsProjection;
@@ -35,7 +36,7 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
                 ?new(route.Key,new Handler(this)):route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:120 or 143}
                 ?new(route.Key,new Projection(this,route.Value)):route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:35 or 623 or 36 or 1418}
                 ?new(route.Key,new ArrivalProjection(this,route.Value)):route;
-        foreach(ushort op in new ushort[]{1409,1411,1412})
+        foreach(ushort op in new ushort[]{1409,1410,1411,1412,1413})
         {
             BodyProbes.Register(op,new ParseBodyProbe(body=>ReadProduction(op,0,body)));
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new ProductionHandler(this));
@@ -94,6 +95,7 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
                 foreach(var projected in ProjectionPackets(character,assets,module._quests).OrderBy(p=>p.Opcode==356?0:1))
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,projected.Opcode,packet.Sequence,
                         projected.Body,compressed:projected.Opcode==356),token);
+                if(outcome.QuestItemsChanged)await module._assetsProjection(context,packet.Sequence,outcome.Account,assets,token);
             }
             return new("LocalPastQuests"+outcome.Result,outcome.Reason);
         }
@@ -148,9 +150,9 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
         ILocalQuestCatalog quests,ILocalTownRoutes towns)
     {
         foreach(var (id,active) in character.Gameplay.Quests.Active)
-            if(!active.NpcMet&&!active.GmReady&&quests.Get(id) is {Kind:LocalQuestKind.SeekAndMeetNpc,Grade:"epic",
-                MinimumLevel:<=50,Parent:0,Materials.Length:>1,DestinationDungeons.IsEmpty:true,UnsupportedReason:null} quest
-                &&active.ObjectiveHash==quest.Hash&&towns.NearQuestNpc(character,checked((uint)quest.Data[^1]))
+            if(!active.NpcMet&&!active.GmReady&&quests.Get(id) is {Materials.Length:>1} quest
+                &&LocalQuestsRules.TownMaterialNpc(quest) is {} npc&&active.ObjectiveHash==quest.Hash
+                &&LocalQuestsRules.AcceptanceIssue(character,quest,quests) is null&&towns.NearQuestNpc(character,npc)
                 &&LocalQuestsRules.Remaining(character,assets,quest,quests)==512)
                 return new(id,0x10,0){HasExplicitTrigger=true};
         return null;
@@ -288,6 +290,18 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
             }
             bool cappedReward=await BeginCappedRewardAsync(context,packet.Sequence,outcome,token);
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,body),token);
+            if(packet.Opcode==34&&outcome.Result==LocalGameplayStatus.Rejected&&outcome.Assets is {} bag
+                &&outcome.Account.Selected is {} owner&&owner.Gameplay.Quests.Active.ContainsKey(outcome.QuestId)
+                &&module._quests.Get(outcome.QuestId) is {} daily)
+            {
+                foreach(var (id,missing,locked) in LocalQuestsRules.DailyShortages(bag,daily))
+                {
+                    var name=module._itemName?.Invoke(id)??$"物品 {id}";
+                    string hint=$"日常任务还缺{name} ×{missing}。"+(locked>0?$"背包中有 {locked} 个已锁定。":"");
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
+                        packet.Sequence,LocalServerNoticePackets.SystemLine(hint)),token);
+                }
+            }
             if(outcome.QuestReply==LocalQuestReply.FullProjection && outcome.Assets is {} assets&&outcome.Result is not (LocalGameplayStatus.Rejected or LocalGameplayStatus.PersistenceFailure))
             {
                 await module.ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,assets,token);
@@ -317,9 +331,12 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
                 }
             }
             if(cappedReward)await SendAdventureAsync(context,packet.Sequence,outcome.Account.Selected!,token);
-            if(outcome.Result is LocalGameplayStatus.Progressed or LocalGameplayStatus.Completed&&inDungeon
-                &&module._quests.Get(outcome.QuestId) is {Kind:LocalQuestKind.Cinematic})
-                await LocalDungeonCombatModule.TryCinematicMovieSettlementAsync(context,packet.Sequence,module._quests,token,questCallback:true);
+            // 任务物件、电影或副本内交付都可能解除最后一道结算条件。先投影任务，再检查本局清场证据。
+            if(inDungeon&&packet.Opcode is 33 or 34&&outcome.Result is LocalGameplayStatus.Progressed or LocalGameplayStatus.Completed
+                &&run is {DungeonCleared:true,Definition:{} definition}
+                &&(definition.QuestConnections.Contains(outcome.QuestId)
+                    ||module._quests.Get(outcome.QuestId) is {Parent:>0} child&&definition.QuestConnections.Contains(child.Parent)))
+                await LocalDungeonCombatModule.TryScriptedSettlementAsync(context,packet.Sequence,module._quests,token,packet.Opcode);
             return new("LocalQuests"+outcome.Result,outcome.Reason);
         }
     }
@@ -354,18 +371,49 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
     public async ValueTask ProjectAsync(RouteContext context,ushort sequence,LocalCharacter character,LocalAssetsSnapshot assets,CancellationToken token)
     {
         bool inDungeon=context.Session.Snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready};
-        foreach(var packet in ProjectionPackets(character,assets,_quests,inDungeon,context.Session.Snapshot.Get<LocalChannelState>()))
+        var channel=context.Session.Snapshot.Get<LocalChannelState>();
+        var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
+        LocalStoryChapter[] chapters=account is null?[]:LocalStoryBooks.Read(account,character,_quests.StoryBookIds);
+        var offered=account is null?character:LocalStoryBooks.ForOffers(character,chapters);
+        foreach(var packet in ProjectWithNpcRefresh(offered,assets,_quests,inDungeon,channel))
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,packet.Opcode,sequence,packet.Body,compressed:packet.Opcode==356),token);
-        if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {} account)
-            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,703,sequence,
-                StoryBooks(account,character,_quests.StoryBookIds)),token);
+        if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&account is not null)
+            foreach(var packet in StoryPackets(chapters,character.Name))
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,packet.Opcode,sequence,packet.Body),token);
     }
-    // The selected character has the latest commit; its roster row can be stale.
-    internal static byte[] StoryBooks(LocalAccountSnapshot account,LocalCharacter selected,IEnumerable<ushort> storyIds)
-        =>LocalQuestsPackets.StoryBooks(storyIds.Where(id=>selected.Gameplay.Quests.Cleared.GetValueOrDefault(id)!=0
-            ||account.Characters.Any(c=>c.Id!=selected.Id&&c.Gameplay.Quests.Cleared.GetValueOrDefault(id)!=0)));
-    public static byte[] NativeCleared(LocalCharacter character,LocalChannelState? channel=null)
-        =>LocalQuestsPackets.ClearedNative(LocalQuestDuelTraining.LobbyFlags(character,channel,LocalRaid.EntryFlags(character,forQuestBook:true)));
+    internal static (ushort Opcode,byte[] Body)[] StoryPackets(LocalStoryChapter[] chapters,string reader)
+        =>[(690,LocalQuestsPackets.StoryReading(chapters.Select(c=>(c.Quest,c.Completed)),reader)),
+            (810,LocalQuestsPackets.StoryUnlocks(chapters.Select(c=>c.Quest)))];
+    public static byte[] NativeCleared(LocalCharacter character,LocalChannelState? channel=null,ILocalQuestCatalog? quests=null)
+    {
+        var flags=LocalQuestDuelTraining.LobbyFlags(character,channel,LocalRaid.EntryFlags(character,forQuestBook:true));
+        if(channel is null or {Kind:LocalChannelKind.Town}&&LocalQuestConversationScene.HiddenFlag(character,quests) is {} hidden)
+            flags=flags.Remove(hidden);
+        return LocalQuestsPackets.ClearedNative(flags);
+    }
+
+    private static (ushort Opcode,byte[] Body)[] ProjectWithNpcRefresh(LocalCharacter current,LocalAssetsSnapshot assets,
+        ILocalQuestCatalog quests,bool inDungeon,LocalChannelState? channel)
+    {
+        var packets=ProjectionPackets(current,assets,quests,inDungeon,channel);
+        // 清掉客户端缓存的旧 NPC 列表后，立即重发本角色的真实进行中任务。
+        if(!inDungeon&&Serve100.Protocol.Native.NativeGameCodec.Enabled&&channel is null or {Kind:LocalChannelKind.Town}
+            &&LocalQuestConversationScene.HiddenFlag(current,quests) is not null)
+            return [(561,LocalQuestsPackets.Active([])),..packets];
+        return packets;
+    }
+    // N24 按到场时的任务表生成 NPC。离开临时场景只需恢复 100 版完成位图。
+    internal static (ushort Opcode,byte[] Body)[] ScenePackets(LocalCharacter? before,LocalCharacter current,
+        LocalAssetsSnapshot? assets,LocalChannelState? channel,ILocalQuestCatalog? quests)
+    {
+        if(!Serve100.Protocol.Native.NativeGameCodec.Enabled||channel is {Kind:not LocalChannelKind.Town}||quests is null)return [];
+        var previous=LocalQuestConversationScene.HiddenFlag(before,quests);
+        var next=LocalQuestConversationScene.HiddenFlag(current,quests);
+        if(previous==next)return [];
+        if(next is not null&&assets?.CharacterId==current.Id)
+            return ProjectWithNpcRefresh(current,assets,quests,false,channel);
+        return [(342,NativeCleared(current,channel,quests))];
+    }
     public static (ushort Opcode,byte[] Body)[] ProjectionPackets(LocalCharacter character,LocalAssetsSnapshot assets,ILocalQuestCatalog quests,bool inDungeon=false,
         LocalChannelState? channel=null)
     {
@@ -377,7 +425,7 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
         ushort[] available=ordinary.Concat(equipment).Concat(dpl).Distinct().Order().ToArray();
         return [(561,LocalQuestsPackets.Active(active)),(21,LocalQuestsPackets.Available(character.Level,available)),
             Serve100.Protocol.Native.NativeGameCodec.Enabled
-                ?((ushort)342,NativeCleared(character,channel))
+                ?((ushort)342,NativeCleared(character,channel,quests))
                 :((ushort)356,LocalQuestsPackets.Cleared(character.Gameplay.Quests.Cleared))];
     }
 }

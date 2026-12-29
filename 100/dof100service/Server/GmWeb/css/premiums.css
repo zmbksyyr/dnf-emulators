@@ -1,0 +1,128 @@
+.premiums, .pc-dialog {
+    --pc-grid:var(--border);
+    --pc-frame:var(--border);
+    --pc-head:var(--surface-raised);
+    --pc-group:var(--surface-raised);
+    --pc-stripe:var(--surface);
+    --pc-green:var(--table-online-text);
+    --pc-open:color-mix(in srgb,var(--success) 12%,var(--surface));
+    color:var(--text);
+    font-variant-numeric:tabular-nums;
+}
+.premiums { min-width: 0; container-type: inline-size; }
+.premiums :is(.pc-head,.pc-target,.pc-target label,.pc-foot),
+.pc-dialog :is(.pc-heading,.pc-footer) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+}
+.premiums .pc-head { margin-bottom: 11px; }
+.premiums .pc-name, #premium-title {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 400;
+    letter-spacing: normal;
+}
+.premiums .pc-name span {
+    display: inline-block;
+    vertical-align: middle;
+    margin-left: 6px;
+    padding: 2px 7px;
+    background: var(--pc-head);
+    border-radius: 4px;
+    font-size: 12px;
+}
+#premium-notice, #premium-owner, #premium-status, .premiums .pc-target label {
+    margin: 3px 0 0;
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 400;
+}
+.premiums .pc-target, .premiums .pc-target label { max-width: 100%; margin: 0; gap: 7px; }
+#premium-account { max-width: min(320px,100%); background: var(--surface); }
+#premium-sheet { border: 1px solid var(--pc-frame); background: var(--surface); border-radius: 2px; }
+.pc-scroll { overflow-x: auto; }
+#premium-table { width:100%; min-width:790px; margin:0; line-height:1.4; }
+#premium-table :is(th,td) { text-align:left; white-space:nowrap; }
+#premium-table tbody th { color:var(--text-muted); font-weight:600; }
+#premium-table td.pc-text + .pc-text { white-space:normal; }
+#premium-table .pc-action { width:6%; min-width:58px; }
+#premium-table .pc-action button, #premium-sheet .pc-foot button {
+    color:var(--text); background:var(--surface-raised); border:1px solid var(--border);
+}
+#premium-table .pc-action button:hover:enabled, #premium-sheet .pc-foot button:hover:enabled { background:var(--surface-hover); }
+#premium-table :is(.pc-green, button.pc-green) { color: var(--pc-green); }
+#premium-table small { color: var(--text); font-size: 11px; font-weight: 400; }
+#premium-table tbody small { display: block; line-height: 1.2; }
+#premium-sheet .pc-foot { padding: 2px 10px; background: var(--pc-group); border-top: 1px solid var(--pc-frame); font-size: 13px; }
+#premium-archive {
+    display: grid;
+    grid-template-columns: repeat(3,minmax(0,1fr));
+    row-gap: 1px;
+    border-top: 1px solid var(--pc-frame);
+    background: var(--pc-grid);
+    font-size: 13px;
+}
+#premium-archive > div { display: grid; grid-template-columns: 42px 1fr 63px; background: var(--surface); }
+#premium-archive span { display: flex; align-items: center; justify-content: center; min-height: 34px; }
+#premium-archive span:nth-child(2) { padding: 2px 8px; justify-content: flex-start; }
+@container (max-width: 930px) {
+    #premium-table :is(th,td) { font-size: 13px; padding-inline: 5px; }
+    #premium-table td.pc-text { padding-inline: 7px; }
+    #premium-archive { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@container (max-width: 815px) {
+    #premium-table { min-width: 590px; }
+    #premium-table thead th:nth-child(4), #premium-table td.pc-text + .pc-text { display: none; }
+}
+@container (max-width: 640px) {
+    #premium-archive { grid-template-columns: 1fr; }
+    #premium-table thead small { display: none; }
+}
+.arad-app dialog.pc-dialog { width: 448px; padding: 0; border-radius: 9px; border-color: var(--border); }
+.pc-dialog .pc-heading, .pc-dialog .pc-body, .pc-dialog .pc-footer { padding: 18px 23px; }
+.pc-dialog .pc-heading { border-bottom: 1px solid var(--border); flex-wrap: nowrap; }
+.pc-dialog .pc-heading > button { background: transparent; border-color: transparent; padding: 4px 8px; }
+.pc-dialog .pc-heading > button:hover:enabled { background: var(--surface-hover); }
+#premium-field { display: block; margin: 0 0 10px; font-weight: 400; }
+.pc-dialog .pc-days { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 7px; }
+#premium-extra, #premium-term label { display: flex; flex-wrap: wrap; align-items: center; margin: 10px 0 0; gap: 8px; }
+#premium-term label { color: var(--text); font-size: 13px; font-weight: 400; }
+#premium-term input[type=number] { width: 96px; }
+#premium-term button, .pc-dialog .pc-footer button {
+    background: var(--surface);
+    color: var(--text);
+    font-weight: 400;
+    min-height: 36px;
+    padding-inline: 7px;
+}
+#premium-term button:hover:enabled, .pc-dialog .pc-footer button:hover:enabled { background: var(--surface-hover); }
+#premium-term .pc-days button { padding-inline: 2px; white-space: nowrap; }
+#premium-term button[aria-pressed=true] { border-color: var(--pc-frame); background: var(--pc-group); }
+#premium-term button[aria-pressed=true]::before { content: "✓ "; }
+#premium-warning { padding: 12px; background: var(--pc-stripe); border-left: 2px solid var(--pc-frame); margin: 0; }
+.pc-dialog .pc-compare {
+    display: grid;
+    grid-template-columns: 32% 1fr;
+    background: var(--pc-grid);
+    border: 1px solid var(--pc-grid);
+    border-radius: 3px;
+    gap: 1px;
+    margin-top: 16px;
+    overflow: hidden;
+}
+.pc-dialog .pc-compare span { display: grid; place-items: center; min-height: 39px; background: var(--surface); padding: 3px; }
+.pc-dialog .pc-compare span:nth-child(odd) { font-size: 13px; background: var(--pc-group); }
+#premium-status { margin-top: 12px; }
+.pc-dialog .pc-footer { justify-content: flex-end; padding-block: 15px; border-top: 1px solid var(--border); }
+.pc-dialog .pc-footer button { min-height: 39px; padding: 8px 17px; }
+#premium-submit { background: var(--pc-head); border-color: var(--pc-frame); color: var(--text); }
+#premium-submit.pc-green { background: var(--pc-open); border-color: var(--pc-green); color: var(--pc-green); }
+#premium-submit:hover:enabled { filter: brightness(.94); }
+@media (max-width: 480px) {
+    .pc-dialog .pc-heading, .pc-dialog .pc-body, .pc-dialog .pc-footer { padding: 14px; }
+    .pc-dialog .pc-days { grid-template-columns: repeat(3,minmax(0,1fr)); }
+    .pc-dialog .pc-compare { grid-template-columns: 38% 1fr; font-size: 13px; }
+}

@@ -9,8 +9,9 @@ public sealed partial class LocalGuildService
     private static readonly P.RankingScores NoScores=new(0,new uint[LocalGuildRankingRules.Count]);
 
     /// <summary>结算到期的设施升级和每月排名。</summary>
-    private void AdvanceGuilds()
+    private async ValueTask AdvanceGuildsAsync(CancellationToken token)
     {
+        await RecoverCargoUpgradesAsync(token);
         if(_registry.AdvanceFacilities(Now)|LocalGuildRankingRules.Settle(_registry.State.Guilds,_clock.GetUtcNow()))Commit();
     }
 

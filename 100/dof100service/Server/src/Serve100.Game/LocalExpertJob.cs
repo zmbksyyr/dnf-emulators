@@ -25,7 +25,7 @@ public sealed record LocalExpertFormula(uint Recipe,byte Job,int Rank,bool Encha
     uint Product,uint Count,uint Crystal,uint Crystals);
 /// <summary>BonusGroup/BigWinGroup 是附加产物、大成功表的组号（不是品级），0 表示没有。BigWinRate 是大成功的百分比。</summary>
 public sealed record LocalExpertExtract(uint Product,double Scale,int BonusGroup,int BigWinGroup,double BigWinRate=0);
-/// <summary>组内按等级区间和权重抽一种。Rate 在分解机表里是数量除数（物品等级 / Rate），在提取器表里按百分比命中。</summary>
+/// <summary>组内按等级区间和权重抽一种。Rate 在分解机表里是数量除数，提取器表里是数量乘数。</summary>
 public sealed record LocalExpertBonus(int Group,int Low,int High,uint Item,int Weight,double Rate);
 public sealed record LocalExpertTool(byte Job,int Level,int Rank);
 /// <summary>Souls 是公共分解表给该品级的灵魂产物（史诗必出史诗灵魂），分解师的分解机与 NPC 分解共用。</summary>
@@ -166,6 +166,9 @@ public static class LocalExpertJobRules
 public enum LocalExpertAction {Produce,Learn,Repair,EnchanterRepair,Upgrade,GiveUp,Enchant,Extract,SelfDisassemble}
 public sealed record LocalExpertCommand(LocalExpertAction Action):SessionCommand
 {
+    // C408 单件提取携带副职业号。C26 批量提取沿用原格式，无此字段。
+    public byte ExtractionJob {get;init;}
+    public ushort Sequence {get;init;}
     public uint Recipe {get;init;}
     public ushort Count {get;init;}
     public ushort Slot {get;init;}
@@ -183,10 +186,13 @@ public sealed record LocalExpertResult(uint Item=0,uint Quantity=0,uint Successe
     public LocalExpertDisassembly? Disassembly {get;init;}
 }
 public sealed record LocalExpertDisassembly(int Count,ImmutableDictionary<uint,uint> Pieces);
+public sealed record LocalExtractionReplay(Guid Owner,long Epoch,ushort Character,ImmutableArray<ushort> Recent):IModuleState;
 public sealed record LocalExpertOutcome(string Status,LocalAccountSnapshot? Account=null,LocalAssetsSnapshot? Assets=null,LocalExpertResult? Result=null,
     string? Reason=null,ushort Error=20):IModuleOutcome
 {
-    public ImmutableArray<IModuleState> StateChanges=>Status=="Applied"&&Account is not null&&Assets is not null?[Account,Assets]:[];
+    public LocalExtractionReplay? Replay {get;init;}
+    public ImmutableArray<IModuleState> StateChanges=>Status!="Applied"||Account is null||Assets is null?[]:
+        Replay is null?[Account,Assets]:[Account,Assets,Replay];
 }
 /// <summary>玩家可读的拒绝原因与客户端错误码。</summary>
 public sealed class LocalExpertException(string message,ushort code=20):Exception(message){public ushort Code=>code;}
@@ -209,12 +215,24 @@ public sealed class LocalExpertJobExecutor(ILocalAssetsStore store,ILocalExpertJ
             var before=await store.ReadAssetsAsync(account,token);
             token.ThrowIfCancellationRequested();
             LocalAssetsRules.Validate(before,account);
+            LocalExtractionReplay? replay=null;
+            if(request.ExtractionJob!=0)
+            {
+                if(context.Snapshot.Get<LocalFateState>()?.Current(account)==true)
+                    return Fail("Rejected","当前场景不能进行提取。");
+                var prior=context.Snapshot.Get<LocalExtractionReplay>();
+                ImmutableArray<ushort> recent=prior?.Owner==account.OwnerGuid&&prior.Epoch==account.Epoch&&prior.Character==character.Id
+                    ?prior.Recent:[];
+                if(recent.Contains(request.Sequence))return new("LocalExpertJob",new LocalExpertOutcome("Replay",Assets:before));
+                if(recent.Length>=16)recent=recent.RemoveAt(0);
+                replay=new(account.OwnerGuid,account.Epoch,character.Id,recent.Add(request.Sequence));
+            }
             var (nextCharacter,next,result)=_planner.Plan(account,character,before,request);
             var write=result.Enchanted!=Guid.Empty
                 ?await store.PrepareExpertEnchantAsync(account,before,nextCharacter,next,result.Enchanted,token)
                 :result.Disassembly is {} disassembly?await store.PrepareExpertDisassemblyAsync(account,before,nextCharacter,next,disassembly,token)
                 :await store.PrepareGameplayChangeAsync(account,before,nextCharacter,next,token);
-            try{return new("LocalExpertJob",Prepared:new Prepared(write,account,before,nextCharacter,next,result));}
+            try{return new("LocalExpertJob",Prepared:new Prepared(write,account,before,nextCharacter,next,result,replay));}
             catch{write.Dispose();throw;}
         }
         catch(LocalEntryLeaseException){return Fail("Lease");}
@@ -229,11 +247,11 @@ public sealed class LocalExpertJobExecutor(ILocalAssetsStore store,ILocalExpertJ
         private readonly IPreparedLocalAssetsWrite _write;
         public CommandEffect Success {get;}
         public Prepared(IPreparedLocalAssetsWrite write,LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,
-            LocalAssetsSnapshot planned,LocalExpertResult result)
+            LocalAssetsSnapshot planned,LocalExpertResult result,LocalExtractionReplay? replay)
         {
             _write=write;
             LocalPreparedGameplayProof.Validate(write,account,before,character,planned);
-            Success=new("LocalExpertJob",new LocalExpertOutcome("Applied",write.ProposedAccount,write.ProposedAssets,result));
+            Success=new("LocalExpertJob",new LocalExpertOutcome("Applied",write.ProposedAccount,write.ProposedAssets,result){Replay=replay});
         }
         public CommandEffect? Commit()
         {
@@ -370,9 +388,15 @@ public sealed class LocalExpertJobPlanner(ILocalExpertJobCatalog catalog,ILocalE
                 else
                 {
                     if(request.Npc!=0)requireNpc(character,request.Npc);
+                    if(request.ExtractionJob!=0&&(request.ExtractionJob!=state.Job||request.Slots.Length!=1||request.Npc!=0))
+                        throw new LocalExpertException("请使用当前副职业的单件提取器。");
                     var source=At(before,request.Slot);
                     tool=source.Template.TemplateId;
-                    if(source.Count!=1||catalog.Tool(tool) is not {} definition||definition.Job!=state.Job)throw new LocalExpertException("当前副职业不能使用该提取器。");
+                    if(source.Count!=1||source.Template is not {Kind:LocalItemKind.Stackable,FirstBagSlot:65,LastBagSlot:120,StackLimit:1}
+                        ||!LocalItemQuickSlots.OpenInventory(source,before)||!LocalEquipmentCraftRules.Available(source)
+                        ||!LocalItemRules.PlainCore(source)||request.Slots.Contains(source.Slot)
+                        ||catalog.Tool(tool) is not {} definition||definition.Job!=state.Job)
+                        throw new LocalExpertException("当前副职业不能使用该提取器，或提取器已被锁定。");
                     if(character.Level<definition.Level||rank<definition.Rank)throw new LocalExpertException($"需要角色 {definition.Level} 级、副职业 {definition.Rank} 级才能使用该提取器。");
                 }
                 int grade=LocalExpertJobRules.Grade(state,character.Level,table);
@@ -382,8 +406,9 @@ public sealed class LocalExpertJobPlanner(ILocalExpertJobCatalog catalog,ILocalE
                 var next=With(progress,practice:self);
                 var assets=Change(account,before,next,work.Debits,work.Grants);
                 if(self)next=LocalTitleItemEvents.Disassembled(next,before,assets);
+                var rewards=self?Placed(assets,work.Grants):Extracted(before,assets);
                 return (next,assets,new(Experience:progress.Experience-state.Experience)
-                    {Rewards=Placed(assets,work.Grants),Disassembly=self?new(request.Slots.Length,work.Pieces):null});
+                    {Rewards=rewards,Disassembly=self?new(request.Slots.Length,work.Pieces):null});
             }
         }
     }
@@ -429,6 +454,14 @@ public sealed class LocalExpertJobPlanner(ILocalExpertJobCatalog catalog,ILocalE
         =>grants.Select(x=>(LocalItemRules.All(assets).Where(r=>r.Location==0&&r.Template.TemplateId==x.Template.TemplateId)
             .OrderByDescending(r=>r.Slot).First().Slot,x.Template.TemplateId,x.Count)).ToImmutableArray();
 
+    private static ImmutableArray<(ushort Slot,uint Template,uint Granted)> Extracted(LocalAssetsSnapshot before,LocalAssetsSnapshot after)
+    {
+        // 客户端对原堆叠做加法。多个同名堆叠分摊奖励时要分别回传实际增量。
+        var gains=LocalAssetMutations.Granted(before,after);
+        if(gains.Length is <1 or >255||gains.Any(g=>g.Location!=0))
+            throw new LocalExpertException("提取产物无法放入背包。");
+        return gains.Select(g=>(g.Slot,g.TemplateId,g.Granted)).ToImmutableArray();
+    }
     private sealed record DismantleWork(ImmutableArray<LocalAssetDebit> Debits,ImmutableArray<LocalAssetGrant> Grants,int Experience,ImmutableDictionary<uint,uint> Pieces);
     // tool 为 0 时使用 grade 级分解机，否则使用该提取器。
     private DismantleWork Dismantle(LocalAssetsSnapshot before,ImmutableArray<ushort> slots,LocalExpertJobTable table,int grade,uint tool,bool part)
@@ -448,8 +481,10 @@ public sealed class LocalExpertJobPlanner(ILocalExpertJobCatalog catalog,ILocalE
             if(row.Attributes.Locked)throw new LocalExpertException("所选装备已锁定，请先解除锁定。");
             if(row.Attributes.Amalgamation!=0)throw new LocalExpertException("融合过的装备不能分解，请先分离。");
             // C235 与 NPC 普通分解一样销毁整个实例；提取器仍保留原限制。
-            if(!machine&&(row.Attributes.Forge!=0||row.Attributes.AmplificationType!=0||row.Attributes.AmplificationValue!=0))
-                throw new LocalExpertException("提取器不能处理锻造或增幅装备。");
+            if(!machine&&(!LocalItemQuickSlots.OpenInventory(row,before)||!LocalEquipmentCraftRules.Available(row)
+                ||row.Attributes.Binding!=0||row.Attributes.Forge!=0||row.Attributes.AmplificationType!=0
+                ||row.Attributes.AmplificationValue!=0||row.Raw119.Length!=119||(row.Raw119[19]&128)!=0))
+                throw new LocalExpertException("提取器不能处理锁定、过期、封装、锻造或增幅装备。");
             var item=catalog.Equipment(row.Template.TemplateId);
             var rule=machine?table.Disassembly.GetValueOrDefault((Math.Min(grade,1+table.Disassembly.Keys.Max(x=>x.Grade))-1,item.Rarity))
                 :table.Extraction.GetValueOrDefault((tool,item.Rarity));
@@ -470,10 +505,16 @@ public sealed class LocalExpertJobPlanner(ILocalExpertJobCatalog catalog,ILocalE
             }
             else
             {
-                Add(rule.Product,(uint)Math.Max(1,Math.Floor(item.Value*rule.Scale/table.BaseConstant)));
-                if(Pick(table.Bonuses,rule.BonusGroup,item.Level) is {} bonus&&Chance(bonus.Rate))
-                    Add(bonus.Item,table.BonusDivisor>0?(uint)Math.Max(1,item.Level/table.BonusDivisor):1);
-                if(Pick(table.BigWins,rule.BigWinGroup,item.Level) is {} win&&Chance(win.Rate))Add(win.Item,1);
+                Add(rule.Product,checked((uint)Math.Max(1,Math.Floor(item.Value*rule.Scale/table.BaseConstant))));
+                // 先用提取表第八列判定大成功，再按装备等级和权重从对应组取一项。
+                bool big=Chance(rule.BigWinRate);
+                int group=big?rule.BigWinGroup:rule.BonusGroup;
+                if(group!=0)
+                {
+                    var bonus=Pick(big?table.BigWins:table.Bonuses,group,item.Grade)
+                        ??throw new LocalExpertException("缺少对应品级的提取奖励。");
+                    Add(bonus.Item,checked((uint)Math.Max(1,Math.Floor(item.Grade*bonus.Rate))));
+                }
             }
             var experience=machine?table.DisassemblyExperience:table.ToolExperience.GetValueOrDefault(tool);
             gain+=Next(experience.Minimum,experience.Maximum+1);
@@ -489,14 +530,14 @@ public sealed class LocalExpertJobPlanner(ILocalExpertJobCatalog catalog,ILocalE
     }
 
     private sealed record EnchantWork(ImmutableArray<LocalAssetDebit> Debits,ImmutableArray<LocalAssetGrant> Grants,LocalExpertJobState Progress,
-        LocalExpertResult Result,uint Card)
+        LocalExpertResult Result,uint Card,byte Stage)
     {
         public LocalAssetsSnapshot Apply(LocalAssetsSnapshot assets)
         {
             if(Result.Enchanted==Guid.Empty)return assets;
             var rows=LocalItemRules.All(assets).ToList();
             int at=rows.FindIndex(x=>x.InstanceId==Result.Enchanted);
-            rows[at]=LocalEquipmentCraftRules.WithAttributes(rows[at],rows[at].Attributes with {Enchantment=Card,EnchantUpgradeCount=0});
+            rows[at]=LocalEquipmentCraftRules.WithAttributes(rows[at],rows[at].Attributes with {Enchantment=Card,EnchantUpgradeCount=Stage});
             return LocalItemRules.WithItems(assets,rows);
         }
     }
@@ -517,6 +558,11 @@ public sealed class LocalExpertJobPlanner(ILocalExpertJobCatalog catalog,ILocalE
         if(card.Attributes.Locked||target.Attributes.Locked)throw new LocalExpertException("所选物品已锁定，请先解除锁定。");
         uint cardId=card.Template.TemplateId;
         if(!table.CardBeads.TryGetValue(cardId,out uint bead))throw new LocalExpertException("该卡片没有可用的附魔资料。");
+        byte stage=card.Attributes.EnchantUpgradeCount;
+        var ranked=stage==0?null:crafting.FindEnchant(bead);
+        if(!LocalEquipmentCraftRules.Available(card)||card.Raw119[18]!=stage||stage>0&&
+            (card.Count!=1||ranked is null||ranked.CardTemplateId!=cardId||!ranked.UpgradeLevels.Contains(stage)))
+            throw new LocalExpertException("卡片升级资料无效。");
         bool success=Chance(odds.Rates[column]);
         var progress=state with {Endurance=state.Endurance-1};
         if(success)progress=LocalExpertJobRules.Gain(progress,level,table,Next(odds.Minimum,odds.Maximum+1));
@@ -528,7 +574,10 @@ public sealed class LocalExpertJobPlanner(ILocalExpertJobCatalog catalog,ILocalE
         {
             // 卡片加灵魂精髓：制作可交易的宝珠。
             if(success)debits=debits.AddRange(LocalExpertJobRules.Take(before,[new(formula.Crystal,formula.Crystals)]));
-            return new(debits,success?[Grant(bead,1)]:[],progress,result,cardId);
+            var product=success?Grant(bead,1):null;
+            if(product!=null&&ranked!=null)
+                product=LocalMonsterCardRules.RankedGrant(product,stage,ranked.UpgradeLevels.Max());
+            return new(debits,product==null?[]:[product],progress,result,cardId,stage);
         }
         var definition=crafting.FindEnchant(bead)??throw new LocalExpertException("该卡片没有可用的附魔资料。");
         crafting.PrepareUse(target.Template.TemplateId,bead);
@@ -538,6 +587,6 @@ public sealed class LocalExpertJobPlanner(ILocalExpertJobCatalog catalog,ILocalE
             ||!definition.TargetTemplateIds.IsEmpty&&!definition.TargetTemplateIds.Contains(equipment.TemplateId)
             ||!definition.LimitedTemplateIds.IsEmpty&&!definition.LimitedTemplateIds.Contains(equipment.TemplateId))
             throw new LocalExpertException("该卡片不能附魔到所选装备。",10);
-        return new(debits,[],progress,success?result with {Enchanted=target.InstanceId}:result,cardId);
+        return new(debits,[],progress,success?result with {Enchanted=target.InstanceId}:result,cardId,stage);
     }
 }

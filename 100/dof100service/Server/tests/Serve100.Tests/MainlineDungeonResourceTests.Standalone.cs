@@ -42,6 +42,15 @@ internal static partial class MainlineDungeonResourceTests
                 {RunId=Guid.NewGuid(),Room=target};
             LocalQuestsRules.RequireDungeonObjective(quest,run,quests);
             var cleared=LocalDungeonCombatRules.AdvanceRoom(actor,assets,run,target,quests);
+            // 目标图是剧情层时，打完外层不算完成，须清掉剧情层。
+            if(id is 12431 or 12432||target.CinematicLayer?.MapId==(uint)quest.Data[0])
+            {
+                if(id is 12431 or 12432)Check.True(LocalWisdomStory.CombatLayer(branch,target));
+                Check.Equal(1U,cleared.Gameplay.Quests.Active[id].Remaining.Single());
+                var layer=target.CinematicLayer!;
+                Check.Equal((uint)quest.Data[0],layer.MapId);
+                cleared=LocalDungeonCombatRules.AdvanceRoom(cleared,assets,run with {Room=layer},layer,quests);
+            }
             Check.Equal(0U,cleared.Gameplay.Quests.Active[id].Remaining.Single());
             var after=catalog.GetForCharacter(gate,dungeon,cleared,id,[id],0);
             Check.True(after is null||after.QuestConnections.IsEmpty,$"Reopened completed objective {id}");

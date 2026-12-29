@@ -20,8 +20,17 @@ public sealed partial class LocalGmOperatorService
         finally { mailGate.Release(); }
     }
     private static bool MailReady(SessionSnapshot snapshot)
-        => snapshot.Active && snapshot.Get<LocalAccountSnapshot>() is { Selected.Gameplay.Initialized: true } account
-            && LocalAssetsRules.CanMove(account, snapshot.Get<LocalDungeonState>(), snapshot.Get<LocalTownRecovery>());
+        => snapshot.Get<LocalAccountSnapshot>() is {} account && LocalGmLiveAccess.Ready(snapshot,account);
+
+    // 地下城材料溢出时同样只发未读提醒。邮箱列表在城镇或玩家打开邮箱时刷新。
+    private ValueTask<bool> NotifyMailboxAsync(LocalAccountSnapshot account,CancellationToken token)
+        =>NotifyCommittedAsync(account,(context,ct)=>
+        {
+            var snapshot=context.Session.Snapshot;
+            return LocalAssetsRules.CanMove(account,snapshot.Get<LocalDungeonState>(),snapshot.Get<LocalTownRecovery>())
+                ?LocalCommerceModule.ProjectMailboxAsync(context,0,account,ct)
+                :LocalCommerceModule.ProjectMailAlarmAsync(context,0,account,ct);
+        },token,LocalGmLiveAccess.Ready);
     internal string? AmplificationRefusal(LocalItemTemplate? template,byte type,out ushort value)
     {
         value=0;
@@ -60,33 +69,22 @@ public sealed partial class LocalGmOperatorService
         {
             return new("Rejected", intent.OperationId, error.Message);
         }
-        var candidates = _sessions.Values.Where(session => session.Snapshot.Active
-            && session.Snapshot.Get<LocalAccountSnapshot>() is { } account
-            && LocalEntryRules.Owns(account, session.Id, intent.Account)
-            && account.Account == intent.Account
-            && account.Selected?.Id == intent.Character).ToArray();
-        if (candidates.Length == 0 || candidates.Length == 1 && !MailReady(candidates[0].Snapshot))
+        if (webExecutor is null && !IsCharacterOnline(intent.Account,intent.Character))
             return QueueMail(intent, webOperator);
-        if (candidates.Length != 1) return new("Rejected", intent.OperationId, "目标角色存在多个在线会话，未执行发放。");
-        var session = candidates[0];
         var prepared=intent with {AmplificationValue=amplificationValue};
-        SessionCommand command = webOperator ? new LocalGmWebMailCommand(prepared) : prepared;
-        var first = (await session.SubmitAsync(command, token)).Outcome as LocalGmOutcome
-            ?? throw new InvalidDataException("Unexpected mail owner result");
-        if (first.Result is LocalGmStatus.LeaseLost || first.Result == LocalGmStatus.Rejected && !MailReady(session.Snapshot))
+        var (first,read)=await RunWebValueAsync(prepared,token,webOperator);
+        if (first.Result == LocalGmStatus.LeaseLost)
             return QueueMail(intent, webOperator);
         if (first.Result is not (LocalGmStatus.Granted or LocalGmStatus.Replay))
             return new(first.Status, intent.OperationId, first.Reason);
-        var read = (await session.SubmitAsync(command, token)).Outcome as LocalGmOutcome
-            ?? throw new InvalidDataException("Unexpected mail readback result");
-        if (read.Result != LocalGmStatus.Replay || read.Assets is not { } assets)
+        if (read?.Assets is not { } assets)
             return new(first.Status, intent.OperationId, "Mail grant completed but cold readback was not confirmed");
         if (!assets.Receipts.TryGetValue($"gm-mail:{intent.OperationId:N}", out var receipt))
             throw new InvalidDataException("Committed mail receipt is absent");
         var result = JsonSerializer.Deserialize<LocalGmMailAuditResult>(receipt.Result)
             ?? throw new InvalidDataException("Committed mail result is absent");
         if (first.Result == LocalGmStatus.Granted)
-            await NotifyCommittedAsync(read.Account, (ctx, ct) => LocalCommerceModule.ProjectMailboxAsync(ctx, 0, read.Account, ct), token);
+            await NotifyMailboxAsync(read.Account, token);
         log.LogInformation("OperatorMailResult {OperationId} {Account} {Character} {TemplateId} {Count} {MailId} {Status}",
             intent.OperationId, intent.Account, intent.Character, intent.TemplateId, intent.Count, result.MailId, first.Status);
         return new(first.Status, intent.OperationId, CurrentCera: assets.Cera,

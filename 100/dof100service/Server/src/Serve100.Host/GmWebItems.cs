@@ -35,8 +35,7 @@ public sealed partial class GmWebService
 
     private void AttachEquipmentInstances(SqliteConnection db,SqliteTransaction tx,long local,Identity who,JsonObject body)
     {
-        var issue=operators.WebItemIssue(who.Account,checked((ushort)local),who.Active);
-        body["online"]=operators.IsCharacterOnline(who.Account,(ushort)local);
+        var issue=operators.WebItemIssue(who.Account,who.Active);
         bool missing=(bool?)body["catalogMissing"]==true;
         body["editable"]=!missing&&issue==null;
         if(!missing)body["refusal"]=issue;
@@ -86,7 +85,7 @@ public sealed partial class GmWebService
         using var db=Open();using var tx=db.BeginTransaction(deferred:true);
         var who=Identify(db,tx,row.Id);
         var state=who.Revision!=row.Revision||who.Account!=row.Account?"背包已变化，请刷新。"
-            :operators.WebItemIssue(who.Account,(ushort)row.Id,who.Active);
+            :operators.WebItemIssue(who.Account,who.Active);
         using var account=Command(db,tx,"SELECT asset_revision FROM s9a1_local_entry_accounts WHERE account=@p0",who.Account);
         string accountRevision=Convert.ToString(account.ExecuteScalar(),CultureInfo.InvariantCulture)!;
         string revision=row.Revision.ToString(CultureInfo.InvariantCulture);
@@ -215,7 +214,7 @@ public sealed partial class GmWebService
             SavePrevious=action is LocalGmItemAction.Delete or LocalGmItemAction.Clear
                 ?(db,tx)=>backup=SaveItemRestorePoint((SqliteConnection)db,(SqliteTransaction)tx,local,false):null
         };
-        var (first,read)=await operators.RunWebItemsAsync(op,token);
+        var (first,read)=await operators.RunWebValueAsync(op,token);
         if(first.Result==LocalGmStatus.Unchanged)return JsonResult(new {success=true,message="物品属性没有变化。"});
         if(first.Result is not (LocalGmStatus.Granted or LocalGmStatus.Replay))
         {
@@ -236,13 +235,8 @@ public sealed partial class GmWebService
         };
         if(backup!=null)message+=" 恢复点：runtime/gm-restore/"+backup;
         if(read?.Assets==null)message+="未能回读，请刷新核对，勿重复提交。";
-        if(!replay&&first.Apply&&first.Assets is {} assets)
-        {
-            if(options)message+="重新选择角色后在装备上显示。";
-            else if(!await operators.NotifyCommittedAsync(first.Account,
-                (ctx,ct)=>LocalAssetsModule.ProjectGameplayAsync(ctx,0,first.Account,assets,ct),token))
-                message+="游戏画面未确认刷新，请重新选择角色核对。";
-        }
+        if(!replay&&!await operators.ProjectItemsAsync(op,shared:false))
+            message+="物品已保存，游戏界面刷新未确认。";
         return JsonResult(new {success=true,message,replay,readBack=read!=null});
     }
 }

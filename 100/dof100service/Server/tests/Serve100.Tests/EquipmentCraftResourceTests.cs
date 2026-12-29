@@ -25,6 +25,8 @@ internal static class EquipmentCraftResourceTests
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
+        yield return("Prey craft actual100 transfer and fusion",EquipmentCraftTests.PreyTransfers);
+        yield return("Equipment transfer actual100 C1721 C1722 C271 C370 shared payments, progression and reconnect",EquipmentCraftTests.Transfers);
         yield return("Equipment craft actual100 inheritance C1722 moves both item states and debits one portable device atomically",EquipmentCraftTests.Inheritance);
         yield return("Equipment craft actual100 texture C1538 converts armor at Della with shared soul or portable converter",EquipmentCraftTests.Texture);
         yield return("Equipment craft actual100 C44 upgrade potions enforce shared groups and adjust only matching attempts after reconnect",EquipmentCraftTests.UpgradePotions);

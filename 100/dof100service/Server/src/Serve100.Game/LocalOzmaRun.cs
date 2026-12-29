@@ -151,6 +151,8 @@ public sealed record LocalOzmaRun
             string day=DailyKey(now);
             assets=LocalReceiptAdditions.Append(assets,new(weekly,input,result));
             assets=LocalReceiptAdditions.Append(assets,new(day,input,result));
+            if(mail!=0&&progress.Normal&&map.OzmaRewards?.TrophyPool is {} pool)
+                assets=pool.Credit(assets,raid.PaidEntry,map.Id,run.RunId,key,now);
         }
         if(map.Id==100000601)timer=new(time.GetTimestamp(),checked((uint)now.ToUnixTimeSeconds()),0);
         return (raid with {Guide=progress,Timer=timer},character,assets,mail);

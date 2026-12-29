@@ -9,7 +9,7 @@ public enum LocalGmCargoAction { Gold, Capacity, Move, Sort }
 // carry the character revision because both sides can change independently.
 public sealed record LocalGmCargoCommand(string Account,ushort Character,Guid OperationId,
     LocalGmCargoAction Action,long Revision,byte Space=12,long? CharacterRevision=null,
-    uint Amount=0,bool Deposit=false,ushort Capacity=0,LocalAssetMove? Move=null) : SessionCommand
+    uint Amount=0,bool Deposit=false,ushort Capacity=0,LocalAssetMove? Move=null) : SessionCommand,ILocalGmTarget
 {
     [JsonIgnore] public LocalAccountCargoDefinition? Definition {get;init;}
     [JsonIgnore] public string Key=>$"gm-cargo:{OperationId:N}";

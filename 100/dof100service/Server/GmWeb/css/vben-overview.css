@@ -1,0 +1,49 @@
+/* 将旧版无层的 GM 标签选择器隔离在工作台之外。组件使用官方 Tailwind 层。 */
+#gm-vben #content .wb, #gm-vben #content .wb * { all:revert-layer; }
+#gm-vben #content .wb { font-family:var(--font-family); }
+#gm-vben #content .wb [hidden] {display:none!important}
+#gm-vben #content .wb [data-slot=avatar] img {
+    position:absolute;
+    width:800%;height:800%;max-width:none;
+    left:calc(-7 * var(--sprite-x,0%));top:calc(-7 * var(--sprite-y,0%));
+}
+#gm-vben #content .wb .wb-quick [role=button]:focus-visible {outline:2px solid hsl(var(--vben-primary));outline-offset:-2px}
+#gm-vben #content .wb .wb-actions [data-progress-action]:is([data-progress-action=set-sp],[data-progress-action=set-tp]) {display:none}
+#gm-vben #content .wb .wb-actions button {white-space:normal;height:auto;min-height:2.5rem;padding-inline:6px}
+#gm-vben #content .wb .wb-stat .arad-metric:enabled::after {content:"";position:absolute;inset:0}
+#gm-vben #content .wb .wb-stat:has(:enabled:hover) {border-color:hsl(var(--vben-primary))}
+#gm-vben #content .wb .wb-stat {overflow:hidden}
+#gm-vben #content .wb .wb-stat[data-field=fatigue] .wb-value {display:none}
+#gm-vben #content .wb .wb-quick [data-slot=card-content]>div {padding-block:1rem}
+#gm-vben #content .wb .wb-quick [data-slot=card-content]>div>span {max-width:95%}
+#gm-vben #content .wb .wb-quick {padding-bottom:0;overflow:hidden}
+#gm-vben #content .wb .wb-profile [data-slot=avatar] {background:var(--vb-bg)}
+@media(max-width:1023px){
+    #gm-vben #content .wb .wb-profile {display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;padding:16px}
+    #gm-vben #content .wb .wb-profile>div:first-child {height:54px;width:54px}
+    #gm-vben #content .wb .wb-profile>div:nth-child(2) {margin:0}
+    #gm-vben #content .wb .wb-profile>div:last-child {grid-column:1/-1;margin:0}
+    #gm-vben #content .wb .wb-profile>div:last-child button {flex:1;min-height:40px}
+    #gm-vben #content .wb .wb-profile h1 {font-size:18px}
+    #gm-vben #content .wb .wb-profile h1+span {font-size:12px;overflow-wrap:anywhere}
+}
+@media(max-width:540px){
+    #gm-vben #content .wb .wb-stat {padding:12px}
+    #gm-vben #content .wb .wb-stat>svg:not(.wb-pencil) {position:absolute;right:12px;top:12px;width:19px;height:19px}
+    #gm-vben #content .wb .wb-stat .wb-pencil {display:none}
+    #gm-vben #content .wb .wb-stat strong {font-size:clamp(15px,4.3vw,18px)}
+    #gm-vben #content .wb .wb-actions button {font-size:13px}
+    #gm-vben #content .wb [data-slot=card-header],#gm-vben #content .wb [data-slot=card-content]:not(.wb-quick *) {padding-inline:16px}
+}
+/* 固定玩家栏、平板分屏时用实际内容宽度决定列数，留足 32 位金币的位数。 */
+@container role-overview (max-width:990px) {
+    #gm-vben #content .wb > .grid:has(>.wb-stat) {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container role-overview (max-width:840px) {
+    #gm-vben #content .wb > .grid:has(>.wb-growth) {grid-template-columns:minmax(0,1fr)}
+    #gm-vben #content .wb :is(.wb-growth,.wb-links) {grid-column:1/-1}
+}
+@container role-overview (max-width:345px) {
+    #gm-vben #content .wb .wb-stat strong {font-size:14px}
+    #gm-vben #content .wb .wb-actions button {font-size:12px;padding-inline:2px}
+}

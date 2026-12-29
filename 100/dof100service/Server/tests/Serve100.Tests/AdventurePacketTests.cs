@@ -27,6 +27,14 @@ internal static class AdventurePacketTests
         Check.Equal(((byte)0,(byte)1,(byte)2),LocalAdventurePackets.ReadCandidates([0,0x21,..new byte[14]]));
         foreach(byte[] body in new byte[][]{[],[1],[1,0x80],[1,2,0],[1,2,..new byte[13],1]})
             Check.Throws<ProtocolException>(()=>LocalAdventurePackets.ReadCandidates(body));
+        var registered=LocalAdventurePackets.ReadBook([0,0x34,0x12,0,0,4,0x23,0],true);
+        Check.Equal(((byte)4,(byte)3,(byte)2,(uint?)0x1234),registered);
+        Check.True(LocalAdventurePackets.ReadBook([9,0x20,..new byte[14]],false).Character==null);
+        foreach(byte[] body in new byte[][]{[],[0,1,0,0,0,0],[1,0,0,0,0,0,0x21],[2,1,0,0,0,0,0x21],
+            [1,1,0,0,0,16,0x21],[1,1,0,0,0,1,0x11],[1,1,0,0,0,1,0x21,1]})
+            Check.Throws<ProtocolException>(()=>LocalAdventurePackets.ReadBook(body,true));
+        foreach(byte[] body in new byte[][]{[0,0],[1,0x20],[1,0x13],[1,0x23,1],[0,0x21,..new byte[13],1]})
+            Check.Throws<ProtocolException>(()=>LocalAdventurePackets.ReadBook(body,false));
         return Task.CompletedTask;
     }
 

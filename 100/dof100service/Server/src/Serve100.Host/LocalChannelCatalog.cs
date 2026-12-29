@@ -7,6 +7,8 @@ using Serve100.Protocol;
 namespace Serve100.Host;
 
 public sealed record LocalChannelCatalogEntry(ushort Id,byte Type);
+/// <summary>发布脚本中的一条频道行：名称、类型、[分类] 与其余数值列。</summary>
+public sealed record LocalChannelCatalogRow(ushort Id,string Name,byte Type,string Category,string Tail);
 
 /// <summary>Readonly local channel identities from the matching external script; no session state.</summary>
 public sealed class LocalChannelCatalog
@@ -32,9 +34,10 @@ public sealed class LocalChannelCatalog
     private static readonly LocalChannelCatalogEntry[] Required=
         [new(TownId,22),new(FreeDuelId,13),new(RankedDuelId,8)];
     private readonly byte[] _channelScript;
-    private LocalChannelCatalog(byte[] channelScript,LocalChannelCatalogEntry[] entries)
-    {_channelScript=channelScript;Entries=Array.AsReadOnly(entries);}
+    private LocalChannelCatalog(byte[] channelScript,LocalChannelCatalogRow[] rows)
+    {_channelScript=channelScript;Rows=Array.AsReadOnly(rows);Entries=Array.AsReadOnly(rows.Select(row=>new LocalChannelCatalogEntry(row.Id,row.Type)).ToArray());}
     public IReadOnlyList<LocalChannelCatalogEntry> Entries { get; }
+    public IReadOnlyList<LocalChannelCatalogRow> Rows { get; }
     public byte[] ChannelScript=>_channelScript.ToArray();
 
     public static LocalChannelCatalog Read(string path,bool includeOculus=false,bool includeRaids=false,bool includeTowns=false,bool publishAll=false)
@@ -81,9 +84,7 @@ public sealed class LocalChannelCatalog
         }
         // Client channel script (op10) carries GBK names, including the dungeon
         // labels. The directory (op18) still uses ASCII #ch.<id> as a lookup key.
-        var entries=new List<LocalChannelCatalogEntry>();
-        var published=new List<string>();
-        var categories=new Dictionary<string,string>(StringComparer.Ordinal);
+        var rowsList=new List<LocalChannelCatalogRow>();
         foreach(var channel in Required)
         {
             string tail=rows[channel.Id].Tail;
@@ -122,19 +123,20 @@ public sealed class LocalChannelCatalog
             Add(new(OzmaId,78),"奥兹玛攻坚战(单人)","ozma_raid_single",raidLimits);
         }
         var script=new StringBuilder();
-        foreach(var (category,label) in categories)
-            script.Append($"[dungeon]\n  `[{category}]` `{label}`\n[/dungeon]\n");
-        script.Append("[server]\n0\n").AppendJoin('\n',published).Append("\n[/server]\n");
+        var categories=new HashSet<string>(StringComparer.Ordinal);
+        foreach(var row in rowsList)
+            if(categories.Add(row.Category))
+                script.Append($"[dungeon]\n  `{row.Category}` `{row.Name}`\n[/dungeon]\n");
+        script.Append("[server]\n0\n");
+        foreach(var row in rowsList)
+            script.Append(FormattableString.Invariant($"{row.Id} `{row.Name}` {row.Type} `{row.Category}`{row.Tail}\n"));
+        script.Append("[/server]\n");
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         var gbk=Encoding.GetEncoding(936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);
-        return new(gbk.GetBytes(script.ToString()),entries.ToArray());
+        return new(gbk.GetBytes(script.ToString()),rowsList.ToArray());
 
         void Add(LocalChannelCatalogEntry entry,string name,string category,string tail)
-        {
-            entries.Add(entry);
-            categories.TryAdd(category,name);
-            published.Add(FormattableString.Invariant($"{entry.Id} `{name}` {entry.Type} `[{category}]`{tail}"));
-        }
+            =>rowsList.Add(new(entry.Id,name,entry.Type,"["+category+"]",tail));
     }
 
     private static LocalChannelCatalog ParseAll(string text)
@@ -177,7 +179,7 @@ public sealed class LocalChannelCatalog
         script.Append("[/server]\n");
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         var gbk=Encoding.GetEncoding(936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);
-        return new(gbk.GetBytes(script.ToString()),rows.Select(row=>new LocalChannelCatalogEntry(row.Id,row.Type)).ToArray());
+        return new(gbk.GetBytes(script.ToString()),rows.Select(row=>new LocalChannelCatalogRow(row.Id,row.Name,row.Type,row.Category,row.Tail)).ToArray());
     }
 
     private static string WithLimits(string tail,int minimum,int maximum)
@@ -189,17 +191,17 @@ public sealed class LocalChannelCatalog
             +limits.Groups[2].Value+maximum.ToString(CultureInfo.InvariantCulture)+limits.Groups[3].Value;
     }
 
-    public byte[] Directory(Func<ushort,int> actualPort,bool localStartup=false)
+    public byte[] Directory(Func<ushort,int> actualPort,bool localStartup=false,Func<ushort,bool>? allow=null)
     {
         ArgumentNullException.ThrowIfNull(actualPort);
         // MiniLauncher waits for the primary game endpoint at startup.
         if(localStartup)return ChannelDirectoryPackets.Directory([new(TownId,checked((uint)actualPort(TownId)))]);
-        return DirectoryRows(Entries,actualPort);
+        return DirectoryRows(Entries.Where(row=>allow?.Invoke(row.Id)??true),actualPort);
     }
 
     // Preserve ordinary alternatives for clients with older cached channel scripts.
-    internal byte[] ReconnectDirectory(Func<ushort,int> actualPort)=>
-        DirectoryRows(Entries.Where(row=>row.Type==22),actualPort);
+    internal byte[] ReconnectDirectory(Func<ushort,int> actualPort,Func<ushort,bool>? allow=null)=>
+        DirectoryRows(Entries.Where(row=>row.Type==22&&(allow?.Invoke(row.Id)??true)),actualPort);
 
     private static byte[] DirectoryRows(IEnumerable<LocalChannelCatalogEntry> rows,Func<ushort,int> actualPort)=>
         ChannelDirectoryPackets.Directory(rows.Select(row=>new ChannelDirectoryView(row.Id,checked((uint)actualPort(row.Id)))).ToArray());

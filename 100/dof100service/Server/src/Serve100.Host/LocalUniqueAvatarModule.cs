@@ -32,27 +32,20 @@ public static class LocalUniqueAvatarModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             LocalUniqueAvatarRequest dto;
-            try{dto=LocalUniqueAvatarPackets.Read(packet.Body);}
-            catch(ProtocolException ex)
-            {
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,1787,packet.Sequence,LocalUniqueAvatarPackets.Rejected()),token);
-                return new("LocalUniqueAvatarRejected",ex.Message);
-            }
-            var request=new LocalUniqueAvatarCommand(packet.Sequence,dto.Mode,dto.Material,dto.First,dto.Second,dto.Target,dto.Product,dto.Ability,dto.Season);
             try
             {
+                dto=LocalUniqueAvatarPackets.Read(packet.Body);
                 var snapshot=context.Session.Snapshot;
                 var character=snapshot.Get<LocalAccountSnapshot>()?.Selected??throw new InvalidDataException("Unique avatar has no selected character");
                 int[] slots=dto.Mode switch {0=>[dto.Target],1=>[dto.Target,dto.First,dto.Second],2=>[dto.First,dto.Second],_=>[]};
                 var ids=character.Gameplay.SpecialAssets.Items.Where(x=>x.Location==1&&slots.Contains(x.Slot)).Select(x=>x.Template.TemplateId).ToArray();
                 await Task.Run(()=>prepare(character.Job,ids),token);
             }
-            catch(InvalidDataException ex)
+            catch(Exception ex)when(ex is ProtocolException or InvalidDataException)
             {
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,1787,packet.Sequence,LocalUniqueAvatarPackets.Rejected()),token);
-                await LocalAvatarCompoundModule.NoticeAsync(context,packet,token);
-                await context.RecordResultAsync("LocalUniqueAvatarRejected",ex.Message);return new("LocalUniqueAvatarRejected",ex.Message);
+                return await LocalAvatarCompoundModule.RejectAsync(context,packet,token,1787,"LocalUniqueAvatarRejected",ex.Message);
             }
+            var request=new LocalUniqueAvatarCommand(packet.Sequence,dto.Mode,dto.Material,dto.First,dto.Second,dto.Target,dto.Product,dto.Ability,dto.Season);
             var effect=await context.Session.SubmitAsync(request,token);
             var result=effect.Outcome as LocalUniqueAvatarOutcome??throw new ProtocolException("Unique avatar omitted its owner result");
             if(result.Result==LocalAvatarCompoundStatus.LeaseLost)throw new ProtocolException("Unique avatar owner is retired");
@@ -67,7 +60,7 @@ public static class LocalUniqueAvatarModule
             }
             var frames=bodies.Select(x=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,x.Class,x.Opcode,packet.Sequence,x.Body)).ToArray();
             foreach(var frame in frames)await context.SendAsync(frame,token);
-            if(result.Result is LocalAvatarCompoundStatus.Rejected or LocalAvatarCompoundStatus.PersistenceFailure)await LocalAvatarCompoundModule.NoticeAsync(context,packet,token);
+            if(result.Result is LocalAvatarCompoundStatus.Rejected or LocalAvatarCompoundStatus.PersistenceFailure)await LocalAvatarCompoundModule.NoticeAsync(context,packet,token,result.Reason);
             await context.RecordResultAsync("LocalUniqueAvatar"+result.Result,result.Reason??"Committed authoritative result; ClientUI NOT_OBSERVED");
             return new("LocalUniqueAvatar"+result.Result,result.Reason);
         }

@@ -285,13 +285,16 @@ internal static partial class LocalDungeonSettlementTests
             using var config=EffectiveConfiguration.Load(Program.Root);using var resources=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
             var prepared=new LocalQuestCatalog(resources);prepared.Prepare();
             var definitions=new LocalDungeonCatalog(resources,prepared).PreparedDefinitions();Check.True(definitions.Length>900);
-            foreach(var d in definitions)foreach(var r in d.Rooms)
+            foreach(var d in definitions)foreach(var r in d.Rooms.SelectMany(parent=>
+                parent.CinematicLayer is {} stage?new[]{parent,stage}:new[]{parent}))
             {
                 Check.Equal(r.CinematicDestroys.Length,r.CinematicDestroys.Select(rule=>rule.Index).Distinct().Count());
                 foreach(var rule in r.CinematicDestroys)
                 {
                     Check.True(rule.Index<r.Monsters.Length);Check.True(r.Monsters[rule.Index].AiScriptIndex is null);
-                    Check.Equal(64,rule.Hash.Length);Check.True(rule.Movie>0);
+                    Check.Equal(64,rule.Hash.Length);
+                    Check.True(rule.Movie==0?rule.ActionTarget==r.Monsters[rule.Index].Code&&rule.TriggerIndex is null
+                        :rule.ActionTarget is null,$"Invalid movie or ACT removal at {d.Id}/{r.MapId}/{rule.Index}");
                     if(rule.TriggerIndex is {} trigger){Check.True(trigger!=rule.Index);Check.True(r.Monsters[trigger] is {Type:3,Dummy:false});}
                 }
             }

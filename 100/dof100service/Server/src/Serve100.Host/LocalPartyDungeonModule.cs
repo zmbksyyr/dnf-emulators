@@ -9,7 +9,7 @@ namespace Serve100.Host;
 /// </summary>
 public static class LocalPartyDungeonModule
 {
-    private static readonly HashSet<ushort> Wrapped=[37,39,42,45,46,117,132,LocalRaidPackets.SirocoDamageOpcode,LocalEvildomWarPackets.MovieClosedOpcode];
+    private static readonly HashSet<ushort> Wrapped=[37,39,42,45,46,117,132,LocalRaidPackets.SirocoDamageOpcode,LocalRaidPackets.FiendBossOpcode,LocalEvildomWarPackets.MovieClosedOpcode];
 
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,LocalPartyWorld? world)
     {
@@ -70,7 +70,7 @@ public static class LocalPartyDungeonModule
                 packet.Opcode==117?context.Session.Snapshot.Get<LocalDungeonPendingConfirmationState>():null)
                 // 希洛克守门 Boss 的死亡先挂起，等最后一次伤害到了才提交；队友也要先记下这次死亡。
                 ||packet.Opcode==39&&result.Outcome=="LocalDungeonCombatDeferred"
-                    &&context.Session.Snapshot.Get<LocalDungeonState>() is {PendingSirocoDeath:not null}))
+                    &&context.Session.Snapshot.Get<LocalDungeonState>() is {PendingSirocoDeath:not null} or {FiendPlanet.PendingDeath:not null}))
                 await world.ForwardAsync(context.Session,run,packet,inner,token);
             return result;
         }
@@ -85,6 +85,7 @@ public static class LocalPartyDungeonModule
         39=>outcome=="LocalDungeonCombatAccepted",
         46=>outcome=="LocalDungeonSettlementCompleted",
         LocalRaidPackets.SirocoDamageOpcode=>outcome=="SirocoDamageAccepted",
+        LocalRaidPackets.FiendBossOpcode=>outcome=="FiendBossAccepted",
         LocalEvildomWarPackets.MovieClosedOpcode=>outcome is "LocalEvildomWarMovieClosed" or "LocalExileMovieClosed" or "LocalBlackCrowMovieClosed",
         117=>outcome=="LocalDungeonSettlementEntered"||
             outcome=="LocalDungeonSettlementPendingConfirmation"&&after is {Confirmations.IsDefaultOrEmpty:false}

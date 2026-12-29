@@ -51,6 +51,7 @@ internal static class OperationHopeRouteTests
         var layouts=LoadLayouts();
         Check.Equal(5,layouts.Length);
         Check.True(layouts.All(d=>d.Hope is {HiddenRate:26,HiddenTotal:100}));
+        var controls=new HashSet<uint>();
         var alternate=LoadLayouts(info=>info.Replace("[hidden boss appear rate]\n26 100","[hidden boss appear rate]\n2 5",StringComparison.Ordinal))[0].Hope!;
         var draws=Enumerable.Range(0,20).Select(seed=>alternate.MazeIndex((uint)seed)).ToArray();
         Check.Equal(12,draws.Count(index=>index==0));
@@ -71,6 +72,12 @@ internal static class OperationHopeRouteTests
             void Walk(LocalDungeonState run,int cost)
             {
                 var room=run.Room!;reached.Add(room.MapId);
+                var first=LocalDungeonNavigation.ActorBase(run);
+                var enemies=room.Monsters.Select((m,i)=>(m,actor:checked((ushort)(first+i))))
+                    .Where(pair=>!LocalOperationHope.Controller(d,pair.m)).Select(pair=>pair.actor).ToImmutableHashSet();
+                foreach(var marker in room.Monsters.Where(m=>LocalOperationHope.Controller(d,m)))controls.Add(marker.Code);
+                Check.True(LocalDungeonCombatRules.RoomCleared(run with {DeadActors=enemies},room));
+                Check.True(!LocalDungeonCombatRules.RoomCleared(run with {DeadActors=enemies.Remove(enemies.First())},room));
                 if(LocalOperationHope.Paid(d,room))cost+=LocalOperationHope.Fatigue;
                 Check.True(!LocalOperationHope.Won(run));
                 run=run with {ClearedRooms=run.ClearedRooms.Add((room.X,room.Y))};
@@ -96,6 +103,7 @@ internal static class OperationHopeRouteTests
             Check.Equal(8,routes);Check.Equal(22,reached.Count);
             Check.True(ends.SetEquals(d.MazeIndex==4?[550059U,550023U,550024U]:[550059U,550061U,550063U]));
         }
+        Check.True(controls.SetEquals([107002930u,107002931u,109006519u,109006520u,109006521u,109006522u]));
         return Task.CompletedTask;
     }
 }

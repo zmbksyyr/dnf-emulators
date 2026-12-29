@@ -206,7 +206,7 @@ public static class LocalDungeonSettlementRules
     {
         // 100000xxx 新副本的层内/ACT 收尾死亡收据与普通房 actor 空间重叠，逐条回放会误判；
         // 收据在提交时已校验，这里直接信任，避免结算被误拒。
-        if(run.Definition?.Id is >=100000000 and not LocalWeiyangStory.Dungeon)return;
+        if(run.Definition?.Id is >=100000000 and not LocalWeiyangStory.Dungeon&&!LocalStoryDungeonRules.IsStory(run))return;
         var known=new HashSet<ushort>();
         foreach(var room in LocalWisdomStory.CombatRooms(run.Definition!))
         {
@@ -269,7 +269,7 @@ public static class LocalDungeonSettlementRules
     // 3) 通关用假 Boss(75100)独自占据 Boss 房（Type0 占位怪，客户端不把它当 Boss、
     //    击杀后不发 C117，倒悬的瞭望台 190 map70355、疑惑之村 53/maze2 map76387）
     //    → 假 Boss 自己（普通击杀收据就是通关事实）；
-    // 4) 有真 Type3 Boss → null，交回客户端 C117。
+    // 4) 剧情终点可用本局已击杀的 Type3，普通副本仍等客户端 C117。
     public static ushort? ScriptedSettlementActor(LocalDungeonState run)
     {
         if(!run.DungeonCleared||run.Definition is not {} definition||run.Room is not {} room)return null;
@@ -298,6 +298,7 @@ public static class LocalDungeonSettlementRules
             &&room is {MapId:57926,Monsters.Length:8}&&room.Monsters[2] is {Code:59521,Type:3,Dummy:false}
             &&LocalDungeonCinematicDestroy.Rule(room,7) is {Movie:106,TriggerIndex:2}
             &&run.DeadActors.Contains(checked((ushort)(first+2))))return (ushort)(first+2);
+        if(LocalStoryDungeonRules.DefeatedBoss(run) is {} storyBoss)return storyBoss;
         // 通关占位怪 Boss 房（阻塞生成物全是 [dummy][boss]，模板 Type0/Type3 都可能）：
         // 客户端不把它们当 Boss、击杀后不发 C117；用其中一条已提交的普通击杀收据做确认目标。
         if(LocalDungeonCombatRules.DungeonClearPlaceholderRoom(definition,room))
@@ -367,7 +368,7 @@ public static class LocalDungeonSettlementRules
         // 100000xxx 新副本（奥兹玛/剧情线）的 Boss 房常用假 Boss/剧情收尾，死亡收据里
         // 带 ACT 清场与层内 actor 重叠，逐条回放会误判而卡结算（100000326/100000618 等）。
         // 本地服务端的击杀事实已由 C117 清场确认，这里直接生成结算证明。
-        if(oculus is null&&definition.Id is >=100000000 and not LocalWeiyangStory.Dungeon)
+        if(oculus is null&&definition.Id is >=100000000 and not LocalWeiyangStory.Dungeon&&!LocalStoryDungeonRules.IsStory(run))
             return new(Version,run.Owner,run.Epoch,run.CharacterId,run.RunId,definition.Id,definition.MazeIndex,room.MapId,
                 bossActor,definition.ResourceHash,run.ClearElapsedMilliseconds,run.MonsterExperienceTotals,Convert.ToBase64String(body.AsSpan()));
         // 剧本/剧情 Boss 房没有 Type3 生成物：无阻塞 spawn、进入即清场，权威 boss actor 为 0。
@@ -380,7 +381,8 @@ public static class LocalDungeonSettlementRules
             &&LocalDungeonCombatRules.ForgottenForestClearVictim(account,assets,run)==bossActor;
         if(!scriptedClear)
         {
-            int bossIndex=bossActor-LocalDungeonNavigation.ActorBase(run);
+            int first=LocalDungeonNavigation.ActorBase(run with {Room=room});
+            int bossIndex=bossActor-first;
             // 通关占位怪（dummy Boss）独自占据 Boss 房时客户端不发 C117，普通击杀收据
             // 就是通关事实（倒悬的瞭望台 190、钢铁之臂 192、能源熔炉 193 等新副本迷宫）。
             bool placeholderClear=bossIndex>=0&&bossIndex<room.Monsters.Length
@@ -395,7 +397,7 @@ public static class LocalDungeonSettlementRules
                 &&room.Monsters[bossIndex] is {Type:<3,BlocksRoom:true,Dummy:false}
                 &&run.DeadActors.Contains(bossActor)
                 &&LocalDungeonCombatRules.MarkerRoomClear(definition,room,
-                    n=>run.DeadActors.Contains(checked((ushort)(LocalDungeonNavigation.ActorBase(run)+n))));
+                    n=>run.DeadActors.Contains(checked((ushort)(first+n))));
             // 电影销毁的剧本 Boss 房里唯一阻塞怪可能不是 Type3（格兰迪 104 map76617 的
             // Type0 61273 + movie2521）：它的电影销毁收据就是通关事实，允许它作确认目标。
             // 没有电影销毁规则的 Type3 之外生成物仍然拒绝。
@@ -429,6 +431,18 @@ public static class LocalDungeonSettlementRules
                     clearReceipt=true;
                 }
             }
+        }
+        // 先击杀首领再完成物件时，末次物件事件才携带通关时间与经验快照。
+        if(run.PassiveClearReceiptKey is {} passiveKey)
+        {
+            if(clearReceipt||room.PassiveObjectCodes.IsDefaultOrEmpty||!room.PassiveObjectCodes.Distinct().Any(code=>
+            {
+                string prefix=LocalDungeonCombatRules.PassiveKey(run,room,code);
+                return (passiveKey==prefix||passiveKey.StartsWith(prefix+":",StringComparison.Ordinal))
+                    &&LocalDungeonCombatRules.ReadCommittedPassiveDeath(account,assets,run,room,code,passiveKey)
+                        is {DungeonClearCommitted:true};
+            }))throw new InvalidDataException("Settlement lacks its final quest object receipt");
+            clearReceipt=true;
         }
         if(named.Count>256)throw new InvalidDataException("Named experience exceeds native projection budget");
         if(!scriptedClear&&!clearReceipt || run.DeadActors.Any(actor=>!known.Contains(actor))
@@ -1063,9 +1077,9 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                 }
                 input=LocalDungeonSettlementRules.Proof(account,assets,run,boss.Actor,confirmationBody,OculusScope(context,account,assets,run));
                 key=LocalDungeonSettlementRules.EntryKey(run);
-                // 8720、8523 由服务端先结算，真实 C117 可能随后才到（或相反）。两份正文不同但确认的是
+                // 剧情可能由服务端先结算，真实 C117 可能随后才到（或相反）。两份正文不同但确认的是
                 // 同一次首领死亡，沿用已入库的那份；两份不同的客户端正文仍按冲突拒绝。
-                if((run.Definition.Id==LocalWeiyangStory.Dungeon||run.Definition.Hope is not null
+                if((LocalStoryDungeonRules.IsStory(run)||run.Definition.Id==LocalWeiyangStory.Dungeon||run.Definition.Hope is not null
                     ||run.Definition.Id==13&&room.MapId==57926&&boss.Actor==LocalDungeonSettlementRules.ScriptedSettlementActor(run))
                     &&assets.Receipts.ContainsKey(key))
                 {
@@ -1459,6 +1473,14 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         // 回图由 C46 或这里触发，不走普通副本的翻牌/离开流程。战斗中的门不接受。
         if(context.Snapshot.Get<LocalRaidState>() is {ValidSiroco:true,Timer.Running:true}
             &&(run.Gate==LocalSirocoRun.Gate&&run.DungeonCleared||run.Phase is LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting))
+            return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.SirocoExitAcknowledged,account,run,old));
+        // 漩涡终局 C72 预览/确认可能晚于自动回营。确认复用 C46 的回营路径，不再领普通翻牌。
+        if(command.Option==2&&context.Snapshot.Get<LocalRaidState>() is
+                {ValidClassic:true,Classic.Prey:false,Finished:true,Timer.Running:true} fiend
+            &&context.Snapshot.Get<LocalAssetsSnapshot>()?.Receipts.ContainsKey(LocalClassicRewards.Key(fiend.LastRun))==true
+            &&(run is {Gate:LocalClassicRaidRun.FiendGate,DungeonCleared:true}&&run.RunId==fiend.LastRun
+                ||run.Phase==LocalDungeonPhase.Idle&&context.Snapshot.Get<LocalChannelState>() is
+                    {Kind:LocalChannelKind.Fiendwar,Position.Area:2 or 33}))
             return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.SirocoExitAcknowledged,account,run,old));
         if(LocalWisdomRules.Supported(run.Definition?.Id)||LocalRubyCurse.Supported(run.Definition?.Id??0)
             ||run.Gate==LocalSirocoChallenge.Gate||LocalDarkDimension.Courtyard(run.Definition?.Id??0))

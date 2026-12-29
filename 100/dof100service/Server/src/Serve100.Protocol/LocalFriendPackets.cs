@@ -22,6 +22,7 @@ namespace Serve100.Protocol;
 public static class LocalFriendPackets
 {
     public const ushort FriendListOpcode=273,FriendPresenceOpcode=274,WhisperNoticeOpcode=65,DeleteFriendOpcode=291;
+    public const ushort FollowChannelOpcode=798;
     public const byte WhisperMode=1,WhisperSentMode=7,ConversationMode=38;
     public const ushort LinkedWhisperNoticeOpcode=357;
     public const byte WhisperOffline=0x15,WhisperBlocked=0x4D;
@@ -81,6 +82,17 @@ public static class LocalFriendPackets
 
     /// <summary>ACK 失败体：00 + U16 错误码。</summary>
     public static byte[] Failure(ushort error)=>[0,(byte)error,(byte)(error>>8)];
+
+    // 频道跟随只查询目标的真实频道。前面的区来自菜单，末尾两字节来自目标的频道目录。
+    public static (byte Region,byte[] Name) ReadFollowChannel(ReadOnlySpan<byte> body)
+    {
+        if(!TryBlock(body,1,NameMaximumBytes,out var name,out int end)||name.Length==0||end!=body.Length||body[0]>=250)
+            throw new ProtocolException("Invalid channel follow target");
+        return (body[0],name);
+    }
+
+    public static byte[] ChannelFound(byte region,ReadOnlySpan<byte> name,byte group,byte channel)
+        =>new PacketWriter().U8(1).U8(region).Block(name).U8(group).U8(channel).Bytes();
 
     private static bool TryBlock(ReadOnlySpan<byte> body,int offset,int maximum,out byte[] value,out int next)
     {

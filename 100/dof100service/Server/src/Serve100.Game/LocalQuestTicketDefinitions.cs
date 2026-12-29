@@ -23,6 +23,8 @@ public sealed record LocalQuestTicketDefinition(uint TemplateId,LocalQuestTicket
     public string? UnsupportedReason {get;init;}
     // Only for LevelUp: grades in scope (see LocalLevelTicketDefinition.QuestGrades).
     public ImmutableArray<string> LevelUpGrades {get;init;}=["side"];
+    public byte LevelUpTarget {get;init;}
+    public bool LevelUpGold {get;init;}
 }
 
 // Completing a quest with a ticket does not require its ordinary combat/event

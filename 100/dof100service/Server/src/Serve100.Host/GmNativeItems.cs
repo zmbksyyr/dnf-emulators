@@ -8,7 +8,7 @@ using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Host;
 
-// The caller owns the offline guard, revision, receipt, transaction and refresh.
+// The caller owns the session, revision, receipt, transaction and refresh.
 // Native account and character IDs must never be used as local game session IDs.
 internal static partial class GmNativeItems
 {

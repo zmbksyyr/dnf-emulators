@@ -52,6 +52,7 @@ internal static class AuraSkinTests
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
         yield return("Actual PVF490700411 retains native material source and complete acquisition requirements",Actual);
+        yield return("Actual PVF seven aura action127 coupons enforce town and room, source, lifetime, TCP and cold restore",ActualAuraCoupons);
         yield return("Actual PVF three pet skin tickets use507 and857 preserve legacy GM sources debit once and cold restore",ActualPets);
     }
     private static Task PetMetadata()
@@ -67,6 +68,85 @@ internal static class AuraSkinTests
     {
         public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
             =>throw new InvalidOperationException("Pet skin request escaped its handler");
+    }
+    private sealed class SkinTown(bool room):ILocalTownRoutes
+    {
+        public bool IsRoom(ushort town,ushort area)=>room;
+        public bool AllowsPosition(ushort town,ushort area,byte level,ushort x,ushort y)=>true;
+        public bool AllowsTransition(LocalTownPoint from,LocalTownPoint to,byte level)=>false;
+        public LocalTownPoint? RoomExit(ushort town,ushort area,byte level)=>null;
+    }
+    private static async Task ActualAuraCoupons()
+    {
+        if(string.IsNullOrWhiteSpace(Program.ExternalFixtures))throw new InvalidDataException("Explicit read-only PVF evidence is required");
+        using var provider=new PvfResourceProvider(Path.Combine(Program.ExternalFixtures,"Script.pvf"),Path.Combine(Program.ExternalFixtures,"Client100Profile.json"));
+        var catalog=new LocalAuraSkinCatalog(provider);catalog.Prepare();
+        Check.Throws<InvalidDataException>(()=>catalog.PrepareAura(490700411));
+        Check.Throws<InvalidDataException>(()=>catalog.PrepareAura(490020769));
+        var(f,_)=await Create();
+        var town=new SkinTown(false);var room=new SkinTown(true);
+        var now=DateTimeOffset.UtcNow;
+        foreach(uint id in new uint[]{10157209,10157992,490707530,490003364,490013268,10314593,490021588})
+        {
+            catalog.PrepareAura(id);
+            var coupon=catalog.AuraSource(id)!;
+            Check.Equal(id,coupon.Template.TemplateId);
+            Check.Equal(id is 490707530 or 490003364 or 490021588,coupon.AllowRoom);
+            Check.Equal(id is 10157992 or 490013268?2592000u:0u,coupon.Template.RelativeLifetimeSeconds);
+            Check.Equal(id is 490707530 or 10314593 or 490021588,coupon.Template.ResourceExpiration==int.MaxValue);
+            var pending=LocalAssetsRules.PlanGrant(f.Account,f.Assets,LocalGiftBoxRules.Grant(coupon.Template,2,now));
+            using var prepared=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,pending,default);
+            var assets=prepared.ProposedAssets;
+            var source=LocalItemRules.All(assets).First(row=>row.Template.TemplateId==id);
+            var request=new LocalAuraSkinCommand(1,source.Slot,11,127);
+            LocalAuraSkinPlan Unlock(LocalAuraSkinCommand use,SkinTown place,long? at=null)
+                =>LocalAuraSkinRules.Plan(prepared.ProposedAccount,assets,use,catalog,at??now.ToUnixTimeSeconds(),place);
+            var plan=Unlock(request,town);
+            LocalAuraSkinRules.ValidatePlan(prepared.ProposedAccount,assets,plan);
+            Check.True(plan.Character.Gameplay.AuraSkinUnlocked&&!plan.Character.Gameplay.PetSkinUnlocked);
+            Check.Equal(1L,LocalItemRules.All(plan.Assets).Where(x=>x.Template.TemplateId==id).Sum(x=>(long)x.Count));
+            Check.Throws<InvalidDataException>(()=>Unlock(request with {Action=0},town));
+            Check.Throws<InvalidDataException>(()=>Unlock(request with {Source=121},town));
+            Check.Throws<InvalidDataException>(()=>Unlock(request with {Action=230,Target=33},town));
+            if(coupon.AllowRoom)Check.True(Unlock(request,room).Character.Gameplay.AuraSkinUnlocked);
+            else Check.Throws<InvalidDataException>(()=>Unlock(request,room));
+            if(source.Attributes.ExpiresAt is {} expiry)Check.Throws<InvalidDataException>(()=>Unlock(request,town,expiry));
+        }
+        var granted=LocalAssetsRules.PlanGrant(f.Account,f.Assets,LocalGiftBoxRules.Grant(catalog.AuraSource(490003364)!.Template,2,now));
+        using(var save=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,granted,default))
+        {save.Commit();f.Account=save.ProposedAccount;f.Assets=save.ProposedAssets;}
+        var special=await SeedWorn(f);
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        await using var owner=new GameSession(8,new Bootstrap(f,new LocalAuraSkinExecutor(f.Store,catalog,new FoundationExecutor(),towns:room)));
+        await f.Reconnect(owner.Id);await owner.SubmitAsync(new ObserveFrameCommand("AuraBoot"));
+        var routes=LocalAuraSkinModule.Routes(catalog.Prepare,catalog.PreparePet).Append(new KeyValuePair<RouteKey,IFrameHandler>(
+            new(TransportKind.Game,PacketDirection.ClientToServer,1,507),new UnexpectedPetUse()));
+        await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0},
+            new RouteRegistry(LocalAuraSkinModule.SkinUseRoutes(routes,catalog.PreparePet,catalog.PrepareAura)),new MemorySink(),NullLogger.Instance,()=>owner);
+        await server.StartAsync();using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};
+        using var cancel=deadline.Token.Register(socket.Dispose);await socket.ConnectAsync(IPAddress.Loopback,server.GamePort,deadline.Token);
+        Check.Equal((ushort)3,f.Assets.Items.Single(row=>row.Template.TemplateId==490003364).Slot);
+        byte[] body=Convert.FromHexString("030000000000007F0000000000000000000000");
+        string before=f.Facts();
+        foreach(int index in new[]{2,3,11,15})
+        {
+            var wrong=body.ToArray();wrong[index]=1;
+            await LocalEntryTests.Send(socket,507,wrong,75);
+            Check.Bytes(LocalQuestTicketPackets.Rejected(LocalQuestTicketPackets.Read(wrong)),(await LocalEntryTests.ReadExpected(socket,1,507,75)).Body);
+        }
+        Check.Equal(before,f.Facts());
+        await LocalEntryTests.Send(socket,507,body,76);
+        Check.Bytes(Convert.FromHexString("010300007F000000"),(await LocalEntryTests.ReadExpected(socket,1,507,76)).Body);
+        CheckUnlockActor((await LocalEntryTests.ReadExpected(socket,0,2,76)).Body,8,special);
+        await LocalEntryTests.ReadExpected(socket,0,13,76);
+        await ReadUnlockProjection(socket,76,special,false);
+        string committed=f.Facts();await LocalEntryTests.Send(socket,507,body,76);
+        Check.Bytes(Convert.FromHexString("0000000300007F000000"),(await LocalEntryTests.ReadExpected(socket,1,507,76)).Body);
+        Check.Equal(committed,f.Facts());
+        await f.Reconnect(Guid.NewGuid());
+        Check.True(f.Account.Selected!.Gameplay.AuraSkinUnlocked&&!f.Account.Selected.Gameplay.PetSkinUnlocked);
+        Check.Equal(1u,f.Assets.Items.Single(row=>row.Template.TemplateId==490003364).Count);
+        Check.Equal(2,f.Assets.Items.Count(row=>row.Template.TemplateId==490700411));
     }
     private static async Task ActualPets()
     {
@@ -97,7 +177,7 @@ internal static class AuraSkinTests
             var routes=LocalAuraSkinModule.Routes(catalog.Prepare,catalog.PreparePet).Append(new KeyValuePair<RouteKey,IFrameHandler>(
                 new(TransportKind.Game,PacketDirection.ClientToServer,1,507),new UnexpectedPetUse())).Append(new KeyValuePair<RouteKey,IFrameHandler>(
                 new(TransportKind.Game,PacketDirection.ClientToServer,1,19),new UnexpectedPetUse()));
-            await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0},new RouteRegistry(LocalSpecialAssetsModule.Routes(LocalAuraSkinModule.PetUseRoutes(routes,catalog.PreparePet))),new MemorySink(),NullLogger.Instance,()=>owner);
+            await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0},new RouteRegistry(LocalSpecialAssetsModule.Routes(LocalAuraSkinModule.SkinUseRoutes(routes,catalog.PreparePet,catalog.PrepareAura))),new MemorySink(),NullLogger.Instance,()=>owner);
             await server.StartAsync();using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};
             using var cancel=deadline.Token.Register(socket.Dispose);await socket.ConnectAsync(IPAddress.Loopback,server.GamePort,deadline.Token);
             var dto=new LocalQuestTicketDto(source.Slot,0,0,230,0,0);

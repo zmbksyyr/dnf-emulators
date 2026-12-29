@@ -118,7 +118,7 @@ public sealed partial class LocalEquipmentCraftCatalog
         }).Distinct().ToImmutableArray();
         return ids;
     }
-    private static ImmutableArray<byte> EnchantLevels(string card)
+    internal static ImmutableArray<byte> EnchantLevels(string card)
     {
         var fields=Regex.Matches(card,@"(?m)^\[([^\]\r\n]+)\][ \t]*(?:\r?\n|$)",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
         var levels=ImmutableArray.CreateBuilder<byte>();bool table=false,index=false,seen=false;

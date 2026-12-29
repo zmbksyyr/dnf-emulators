@@ -49,7 +49,9 @@ public static class LocalTutorialModule
             (0,23,LocalEntryPackets.Area(actor,login:true)),(0,24,LocalEntryPackets.Town(actor,login:true)),
             (0,LocalPartyWorldPackets.UserStateOpcode,TownState(actor)),
             (0,2,LocalActorProjection.Mode1(context,actor,full:true)),
-            (0,19,LocalSkillsModule.SkillsBody(character)),(0,376,LocalSkillsModule.CommandLocksBody(character)),
+            (0,19,LocalSkillsModule.SkillsBody(character)),
+            ..LocalSkillsModule.ComboProjection(character,context.Skills,rebuild:true).Select(combo=>((byte)0,combo.Opcode,combo.Body)),
+            (0,376,LocalSkillsModule.CommandLocksBody(character)),
             (0,14,LocalAssetsPackets.EquippedItems(assets.Worn.Select(LocalAssetsModule.ItemView).ToArray())),
             (0,120,LocalEntryPackets.TownScene()),(0,36,LocalEntryPackets.Fatigue(actor)),(0,1330,LocalRaidPackets.GuideStatus(actor.Id))];
         var frames=projection.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,sequence,p.Body)).ToArray();

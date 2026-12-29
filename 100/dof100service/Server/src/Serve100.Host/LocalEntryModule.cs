@@ -10,10 +10,11 @@ namespace Serve100.Host;
 public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScript, Func<int> gamePort,
     LocalChannelCatalog? channels=null,Func<int,int>? channelPort=null,RemoteAccounts? remoteAccounts=null,
     LocalPartyWorld? world=null,ServerOptions? serverOptions=null,LocalPartyOptions? partyOptions=null,
-    LocalDuelLobby? duelLobby=null,LocalGuildService? guilds=null) : IConnectionLifecycle, IDisposable
+    LocalDuelLobby? duelLobby=null,LocalGuildService? guilds=null,ILocalQuestCatalog? questCatalog=null,LocalChannelSettings? channelSettings=null) : IConnectionLifecycle, IDisposable
 {
     private readonly SemaphoreSlim _admission=new(1,1);
     private readonly LocalGuildService? _guilds=guilds;
+    private readonly ILocalQuestCatalog? _questCatalog=questCatalog;
     internal LocalGuildService? Guilds=>_guilds;
     private ValueTask<byte[]?> SavedSquadsAsync(RouteContext context,CancellationToken token)=>LocalNativeGapModule.SavedSquads(store,context,token);
     private ValueTask EnterRaidAsync(RouteContext context)=>LocalRaidModule.EnterDirectoryAsync(store,context);
@@ -21,6 +22,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     private readonly byte[] _channelScript=channelScript;
     private readonly Func<int> _gamePort=gamePort;
     private readonly LocalChannelCatalog? _channels=channels;
+    private readonly LocalChannelSettings? _channelSettings=channelSettings;
     internal static byte[]? SeriaSign(LocalCharacter? character,byte channelType)
         =>channelType==22&&character is {Town:38,Area:1}
             ?LocalEntryPackets.SeriaSign(character.RoomReturnPoint?.Town??38):null;
@@ -192,7 +194,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 LocalEntryPackets.Login(checked((uint)_channelPort(context.ChannelId)),type,routingKey)),token);
             // 首登模式登录后不发 0/173，它在 1/8 之后夹在 0/1767 和 0/108 之间（NativeFinishedModule.AfterList）。
             // 两处都发 = 首登/再登混用，客户端会报 "Different from server's notipacket count"。
-            if(!outcome.State.GameOptions.IsDefaultOrEmpty&&!(Serve100.Protocol.Native.NativeGameCodec.Enabled&&NativeFinishedModule.FirstLoginMode))
+            if(Serve100.Protocol.Native.NativeGameCodec.Enabled ? !NativeFinishedModule.FirstLoginMode : !outcome.State.GameOptions.IsDefaultOrEmpty)
                 await SendOrDefer(context,PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalGameOptionPackets.NotificationOpcode,0,
                     LocalGameOptionPackets.Restore(outcome.State.GameOptions.AsSpan())),token);
             if(!outcome.State.Hotkeys.IsDefaultOrEmpty)
@@ -261,6 +263,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
         Weapon:c.Weapon is {} weapon ? new(weapon.TemplateId,weapon.QualitySeed,weapon.Durability) : null)
         {BuffSkill=c.Gameplay.BuffRegistration is {Skill:>0} buff&&c.Gameplay.Skills.Any(s=>s.Id==buff.Skill&&s.Level>0)?buff.Skill:(ushort)0,
             WeaponSkin=c.Gameplay.WeaponSkins?.Selected??0,
+            CloneTitle=c.Gameplay.CloneTitle?.Visible(c.Gameplay.StoredTitles,DateTimeOffset.UtcNow.ToUnixTimeSeconds())??0,
             ExpertJob=c.Gameplay.ExpertJob?.Job??0,ExpertJobExperience=(uint)(c.Gameplay.ExpertJob?.Experience??0),
             Worn=c.Worn.Select(LocalAssetsModule.EquipmentView).ToArray(),EquipmentSlotMask=(byte)(LocalEquipmentSlotRules.UnlockMask(c)|(c.Gameplay.AuraSkinUnlocked?8:0)|(c.Gameplay.PetSkinUnlocked?32:0)),
             RenamePending=LocalCharacterRenameRules.State(c).Pending,PurchasedRename=LocalCharacterRenameRules.State(c).PendingSource==LocalCharacterRenameRules.PurchaseSource});
@@ -615,6 +618,11 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             {
                 var rejected=(LocalTownChangeCommand)command;
                 await Reply(LocalEntryPackets.TownChangeOpcode,LocalEntryPackets.TownChangeRejected(rejected.Town,rejected.Area));
+                if(rejected is {Town:57,Area:1,PreviousTown:57,PreviousArea:2}
+                    &&context.Session.Snapshot.Get<LocalChannelState>()?.Position is {Town:57,Area:2}
+                    &&context.Session.Snapshot.Get<LocalRaidState>() is {ValidClassic:true,Classic:{Prey:false,Single:false},Timer.Running:true,Finished:false})
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(
+                        "左门通往团外。请从基地右上、正右或右下出口前进，遇敌后自动进入战斗。"));
                 return new("LocalEntryRejected",outcome.Status.ToString());
             }
             // 原生客户端在 1/120 之后、1/143 之前就会发 1/35 报位置，
@@ -645,9 +653,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 case LocalEntryStatus.List: await Roster();break;
                 case LocalEntryStatus.OptionsSaved:
                     if(packet.Opcode!=LocalGameOptionPackets.SaveOpcode||!Serve100.Protocol.Native.NativeGameCodec.Enabled||state.Selected is not {} dressed)break;
-                    if(before is not null&&state.Phase==LocalEntryPhase.TownReady
-                        &&LocalGameOptionPackets.ChangedRestore(before.GameOptions.AsSpan(),state.GameOptions.AsSpan()) is {} restoredOptions)
-                        await Notice(LocalGameOptionPackets.NotificationOpcode,restoredOptions);
+                    // N173 会重设分辨率和 UI 大小的比较基准并再次触发 C197。保存只刷新外观。
                     byte display=LocalGameOptionPackets.DisplayFlags(state.GameOptions.AsSpan());
                     if(before is null||display==LocalGameOptionPackets.DisplayFlags(before.GameOptions.AsSpan()))break;
                     var displayNotice=LocalGameOptionPackets.Display(dressed.Id,display);
@@ -675,22 +681,32 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     await Reply(6,LocalEntryPackets.Failure(20));await Roster();break;
                 case LocalEntryStatus.Selected:
                     var selected=View(state.Selected!);
+                    var selectedAt=DateTimeOffset.UtcNow;
+                    // C4 早于 C120/143 的玩法初始化，先按相同日界和账号黑钻期限投影疲劳。
+                    if(state.Selected!.Gameplay.Initialized)
+                    {
+                        var progress=LocalProgressionRules.RefreshFatigue(state.Selected.Gameplay.Progression,selectedAt);
+                        progress=LocalPremiumRules.DiamondFatigue(progress,state.Premium,selectedAt);
+                        selected=selected with {FatigueLimit=progress.FatigueLimit,FatigueUsed=checked((ushort)(progress.FatigueLimit-progress.Fatigue))};
+                    }
                     var selectedChannel=context.Session.Snapshot.Get<LocalChannelState>();
                     uint initialTown=selectedChannel?.Kind switch
                     {LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel=>10U,LocalChannelKind.Oculus=>81U,
                         LocalChannelKind.Town=>LocalSemiRaidLobbyModule.Recruiting(context.ChannelId)?.Town??0U,
                         {} kind when LocalRaid.IsLobby(kind)=>LocalRaid.Town(kind),_=>0U};
                     await Reply(4,LocalEntryPackets.Select(selected,initialTown,
-                        initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,DateTimeOffset.UtcNow),
-                        initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.SkillMaster,DateTimeOffset.UtcNow),
-                        LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.Crystal,DateTimeOffset.UtcNow),
+                        initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,selectedAt),
+                        initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.SkillMaster,selectedAt),
+                        LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.Crystal,selectedAt),
                         // 未打补丁的 37.9.13 客户端没有 TownByte 桩，读的是 234 字节旧布局
                         // （offset222 = town 38）。发 nativeOpening 布局会让 1/4 处理器越界崩溃（BugTrace 0x4F2B0DE）。
                         nativeOpening:!Serve100.Protocol.Native.NativeGameCodec.Enabled&&state.Selected!.Gameplay.Tutorial is not null,
                         // 原生 1/4 任务槽和 N561 一样，GM 标记可交时显示零剩余。
                         activeQuests:state.Selected!.Gameplay.Quests.Active.OrderBy(q=>q.Key)
                             .Select(q=>(q.Key,q.Value.GmReady||q.Value.Remaining.IsDefaultOrEmpty?0u:q.Value.Remaining[0])).ToArray(),
-                        wulingChannel:context.ChannelId==LocalChannelCatalog.WulingId));
+                        wulingChannel:context.ChannelId==LocalChannelCatalog.WulingId,
+                        blackDiamondRemaining:initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.BlackDiamond,selectedAt),
+                        growthRemaining:initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.Growth,selectedAt)));
                     foreach(var titles in LocalTitleBookPackets.Build(state.Selected!.Id))await Notice(LocalTitleBookPackets.NotificationOpcode,titles);
                     // 首登模式选角后不发 0/1378；再登模式发 0/1378=等级U32。
                     if(!Serve100.Protocol.Native.NativeGameCodec.Enabled||!NativeFinishedModule.FirstLoginMode)await Notice(1378,LocalEntryPackets.Level(selected));
@@ -823,14 +839,22 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 case LocalEntryStatus.OculusMovementObserved:break; // Channel position only; no native movement ACK.
                 case LocalEntryStatus.RaidAreaChanged:
                 case LocalEntryStatus.OculusAreaChanged:
+                    if(outcome.LeftFiendRaid is {} departed)
+                    {
+                        await Notice(LocalRaidPackets.FiendStateOpcode,LocalRaidPackets.FiendState(0));
+                        if(departed.Classic!.Single)await Notice(LocalRaidPackets.RosterOpcode,LocalRaidPackets.Removed(departed.Key));
+                        else await LocalRaidModule.SyncDirectoryAsync(context,LocalRaidState.Empty);
+                    }
                     var lobbyArea=TownView();
                     await Notice(LocalEntryPackets.AreaOpcode,LocalEntryPackets.Area(lobbyArea));
                     await Notice(LocalEntryPackets.TownOpcode,LocalEntryPackets.Town(lobbyArea));
                     if(module._world!=null&&(LocalPartyWorld.RaidChannel(context.ChannelId)||LocalChannelCatalog.IsOculus(context.ChannelId)))
                         await module._world.UpdateTownAsync(context.Session,lobbyArea,token);
+                    if(outcome.LeftFiendRaid!=null)await Notice(LocalRaidPackets.CountersOpcode,LocalRaidPackets.Counters());
                     if(context.Session.Snapshot.Get<LocalRaidState>() is {ValidClassic:true,Timer.Running:true})
                     {
-                        await LocalRaidModule.BoardAsync(context,packet.Sequence,token,changed:true);
+                        await LocalRaidModule.BoardAsync(context,packet.Sequence,token,changed:true,
+                            previousArea:((LocalTownChangeCommand)command).PreviousArea);
                         await LocalRaidModule.ClassicMotionAsync(context,token,areaChanged:true);
                     }
                     break;
@@ -861,6 +885,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 case LocalEntryStatus.TownAreaReplay:
                     var town=View(state.Selected!);
                     await Notice(LocalEntryPackets.AreaOpcode,LocalEntryPackets.Area(town));
+                    await RefreshConversation();
                     await Notice(LocalEntryPackets.TownOpcode,LocalEntryPackets.Town(town));
                     if(RoomSign() is {} movedSign)await Notice(LocalEntryPackets.SeriaSignOpcode,movedSign);
                     if(module._world!=null&&module._world.PartyChannel(context.ChannelId))
@@ -871,12 +896,19 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     var returned=View(state.Selected!);
                     await Reply(LocalEntryPackets.RoomReturnOpcode,LocalEntryPackets.RoomReturnAccepted());
                     await Notice(LocalEntryPackets.AreaOpcode,LocalEntryPackets.Area(returned));
+                    await RefreshConversation();
                     await Notice(LocalEntryPackets.TownOpcode,LocalEntryPackets.Town(returned));
                     if(module._world!=null&&module._world.PartyChannel(context.ChannelId))
                         await module._world.UpdateTownAsync(context.Session,returned,token);
                     break;
             }
             return new("LocalEntry"+outcome.Status);
+            async ValueTask RefreshConversation()
+            {
+                var snapshot=context.Session.Snapshot;
+                foreach(var p in LocalQuestsModule.ScenePackets(before?.Selected,state.Selected!,snapshot.Get<LocalAssetsSnapshot>(),
+                    snapshot.Get<LocalChannelState>(),module._questCatalog))await Notice(p.Opcode,p.Body);
+            }
             byte[]? RoomSign()=>Serve100.Protocol.Native.NativeGameCodec.Enabled
                 ?SeriaSign(state.Selected,context.ChannelId==LocalChannelCatalog.TownId?(byte)22:
                     module._channels?.Entries.FirstOrDefault(row=>row.Id==context.ChannelId)?.Type??0):null;
@@ -952,11 +984,12 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 bool local=module._remoteAccounts is null&&Serve100.Protocol.Native.NativeGameCodec.Enabled;
                 bool startup=local&&outcome.State.Stage==3;
                 byte[] directory;
+                Func<ushort,bool>? allow=module._channelSettings is {} limits?(id=>limits.IsEnabled(id)):null;
                 if(module._channels is not {} catalog)
                     directory=ChannelDirectoryPackets.Directory([new(19,checked((uint)module._gamePort()))]);
                 else if(local&&!startup&&!await module.HasActiveLocalGameAsync(token))
-                    directory=catalog.ReconnectDirectory(id=>module._channelPort(id));
-                else directory=catalog.Directory(id=>module._channelPort(id),localStartup:startup);
+                    directory=catalog.ReconnectDirectory(id=>module._channelPort(id),allow);
+                else directory=catalog.Directory(id=>module._channelPort(id),localStartup:startup,allow:allow);
                 body=ChannelProtection.Protect(directory,outcome.State.Key);
             }
             await context.SendAsync(PacketCodec.EncodeChannel(PacketDirection.ServerToClient,opcode,body),token);

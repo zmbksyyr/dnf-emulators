@@ -10,6 +10,32 @@ namespace Serve100.Tests;
 
 internal static partial class LocalGmHostTests
 {
+    private static async Task MailOutboxRotation()
+    {
+        string root=Path.Combine(Program.Work,"mail-round-"+Guid.NewGuid().ToString("N"));
+        using var resources=new PvfResourceProvider(GmItemCatalogTests.Write("mail-round-resource"));
+        var items=new LocalPvfItemTemplates(resources);
+        items.PrepareGm(110);
+        var outbox=new LocalGmMailOutbox(root);
+        string hash=items.GetGm(110)!.ResourceHash;
+        var intent=new LocalGmMailGrantCommand("local",1,110,1,Guid.NewGuid(),"outbox");
+        for(int i=0;i<16;i++)
+            outbox.Enqueue(intent with {OperationId=Guid.NewGuid(),Account="busy"},hash);
+        int attempts=0;
+        using var service=new LocalGmOperatorService(root,new(["busy"]),NullLogger<LocalGmOperatorService>.Instance,
+            items,webExecutor:()=>{attempts++;throw new InvalidOperationException("busy");});
+        // 前 16 封无法投递，后续未获授权的请求仍要在两批之内收到拒绝回执。
+        outbox.Enqueue(intent,hash);
+        await service.DeliverPendingMailAsync(default);
+        Check.True(attempts is 15 or 16);
+        await service.DeliverPendingMailAsync(default);
+        Check.Equal(16,attempts);
+        Check.Equal("Rejected",outbox.Read(intent.OperationId)!.State);
+        Check.Equal(16,outbox.Pending().Count());
+        await service.DeliverPendingMailAsync(default);
+        Check.Equal(32,attempts);
+    }
+
     private static async Task OfflineMail()
     {
         string root = Path.Combine(Program.Work, "offline-mail-" + Guid.NewGuid().ToString("N"));

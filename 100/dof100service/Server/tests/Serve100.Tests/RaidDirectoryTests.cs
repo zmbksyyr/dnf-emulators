@@ -315,6 +315,24 @@ internal static class RaidDirectoryTests
         await Send(late,13,new byte[4]);Check.Bytes([1],late.Ack(13));Check.Equal(1,late.Frames.Count);
         await LocalRaidModule.ExitDirectoryAsync(store,late.Session,false);
         await LocalRaidModule.ExitDirectoryAsync(store,captain.Session,false);
+        if(channel==45)
+        {
+            // 普通漩涡单人扣票走独立路径。首战之前就要能从库里读回本团和原票。
+            await Seed("walker",ticket);
+            await using var walker=await Login("walker");
+            await Send(walker,656,[type,4,0,0,0,.."walk"u8.ToArray(),0,0,0,7]);
+            await Send(walker,658,[]);
+            Check.Bytes(LocalRaidPackets.StartAccepted(),walker.Ack(658));
+            clock.Seconds+=3;
+            await LocalRaidModule.PulseAsync(walker.Context,walker.Raid,default);
+            var saved=(await store.ReadRaidProgressAsync(default)).Single(row=>row.Key==walker.Raid.Key);
+            var restored=LocalRaidModule.DeserializeProgress(saved.Document,clock)!.Value;
+            Check.Equal(walker.Raid.Instance,restored.State.Instance);
+            Check.Equal(walker.Actor,restored.Seats.Single().Actor.Actor);
+            Check.True(restored.State is {Timer.Running:true,PaidGuideTicket:{Count:1,Detail.IsDefault:false,Raw119.Length:119}});
+            Check.Equal(ticket,restored.State.PaidGuideTicket!.Template.TemplateId);
+            await Disconnect(walker);
+        }
         if(channel!=76)return;
         // 0325 → 0330 → 0424：营地换线仍是同一个已扣票的引导团，不延长一小时计时。
         await Seed("guide",LocalOzmaGuide.GuideTicket);

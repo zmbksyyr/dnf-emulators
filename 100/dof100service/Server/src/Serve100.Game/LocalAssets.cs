@@ -180,6 +180,9 @@ public interface ILocalAssetsStore
     ValueTask<IPreparedLocalAssetsWrite> PrepareSevenBuffAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalSevenBuffPlan plan,CancellationToken token)
         =>throw new NotSupportedException("Seven buffs require exact character usage proof");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareStaminaAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalStaminaPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Town recovery requires exact service usage proof");
     ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarDyeAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAvatarDyePlan plan,CancellationToken token)
         =>throw new NotSupportedException("This store does not support catalog-revalidated avatar dye transactions");
@@ -195,6 +198,9 @@ public interface ILocalAssetsStore
     ValueTask<IPreparedLocalAssetsWrite> PrepareAutumnTitleUpgradeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalAutumnTitleUpgradePlan plan,ILocalItemTemplates templates,CancellationToken token)
         =>throw new NotSupportedException("Title upgrade requires its dedicated atomic implementation");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentAssemblyAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalAssetsSnapshot next,LocalEquipmentAssemblyProof proof,CancellationToken token)
+        =>throw new NotSupportedException("Equipment drawing requires its dedicated atomic implementation");
     ValueTask<IPreparedLocalAssetsWrite> PrepareTeleportAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalTeleportPlan plan,CancellationToken token)
         =>throw new NotSupportedException("This store does not support the teleport transaction");
@@ -235,6 +241,9 @@ public interface ILocalAssetsStore
         LocalCharacter nextCharacter,LocalAssetsSnapshot next,LocalContractGrantProof? contracts,LocalTalismanChange? talismans,
         ImmutableArray<LocalWeiyangCompass> compasses,CancellationToken token)
         =>throw new NotSupportedException("This store does not support dedicated gift rewards");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarPresetAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalAvatarPresetPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Avatar preset requires its dedicated transaction");
     ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarCloneMoveAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAvatarCloneMovePlan plan,CancellationToken token)
         =>throw new NotSupportedException("Clone appearance changes require an exact move proof");

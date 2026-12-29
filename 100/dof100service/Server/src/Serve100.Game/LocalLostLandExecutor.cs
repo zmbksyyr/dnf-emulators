@@ -18,6 +18,8 @@ public sealed record LocalLostLandOutcome(string Status,LocalAccountSnapshot Acc
     public ImmutableArray<LocalLostLandGround> Drops {get;init;}=[];
     public LocalLostLandGround? Pickup {get;init;}
     public LocalAssetsSnapshot? Before {get;init;}
+    public LocalEquipmentAssembly? EquipmentAssembly {get;init;}
+    public LocalDrawingAssembly? DrawingAssembly {get;init;}
     public byte? Remaining {get;init;}
     public long MailId {get;init;}
     public string? Notice {get;init;}
@@ -26,7 +28,8 @@ public sealed record LocalLostLandOutcome(string Status,LocalAccountSnapshot Acc
 // The ordinary run is a scene mirror for death/revival, repair and town return.
 // Only this owner advances the island; it never calls ordinary boss settlement.
 public sealed class LocalLostLandExecutor(ILocalAssetsStore store,ILocalQuestCatalog quests,
-    Func<uint,LocalItemTemplate?> templates,LocalLostLandChest chests,ICommandExecutor inner,TimeProvider? time=null,Random? rng=null) : ICommandExecutor
+    Func<uint,LocalItemTemplate?> templates,LocalLostLandChest chests,ICommandExecutor inner,TimeProvider? time=null,Random? rng=null,
+    Func<uint,LocalDrawingRecipe?>? drawingRecipe=null,Func<uint,string?>? drawingRejection=null) : ICommandExecutor
 {
     private readonly TimeProvider clock=time??TimeProvider.System;
     private readonly Random random=rng??Random.Shared;
@@ -123,7 +126,9 @@ public sealed class LocalLostLandExecutor(ILocalAssetsStore store,ILocalQuestCat
             async ValueTask<CommandEffect> Save(LocalLostLandOutcome result,LocalCharacter character,
                 LocalAssetsSnapshot plan,Guid? admission=null)
             {
-                var write=await store.PrepareGameplayChangeAsync(a,before,character,plan,token);
+                var write=result.EquipmentAssembly is {} upgrade
+                    ?await store.PrepareEquipmentAssemblyAsync(a,before,plan,new(upgrade.Spent[0].Slot,drawingRecipe!,templates,now,upgrade.Roll),token)
+                    :await store.PrepareGameplayChangeAsync(a,before,character,plan,token);
                 try
                 {
                     // Mail attachment UIDs are materialized by the store, not
@@ -195,7 +200,21 @@ public sealed class LocalLostLandExecutor(ILocalAssetsStore store,ILocalQuestCat
                 case LocalNpcBuyCommand buy:
                     return await Save(new("Bought",a),c,LocalLostLandShop.Plan(a,before,island?.Run,buy,templates));
                 case LocalLostLandAssembleCommand drawing:
-                    return await Save(new("Assembled",a),c,LocalLostLandShop.PlanAssembly(a,before,island?.Run,drawing.Slot,templates));
+                {
+                    if(before.Items.SingleOrDefault(i=>i.Location==0&&i.Slot==drawing.Slot) is not {} paper)
+                        return Reject("请确认所选设计图仍在背包中。");
+                    if(drawingRecipe?.Invoke(paper.Template.TemplateId) is not {} recipe||recipe.Paper!=paper.Template.TemplateId)
+                        return Reject(drawingRejection?.Invoke(paper.Template.TemplateId)??"请选择可直接制作的设计图。");
+                    if(recipe.Source!=0)
+                    {
+                        var (assets,result)=LocalDrawingCraft.PlanEquipmentAssembly(a,before,island?.Run,drawing.Slot,recipe,templates,now);
+                        return await Save(new(result.Success?"Assembled":"AssemblyFailed",a){EquipmentAssembly=result},
+                            LocalDrawingMastery.Advance(c,recipe,result.Success),assets);
+                    }
+                    var (made,normal)=LocalDrawingCraft.Plan(a,before,island?.Run,drawing.Slot,recipe,templates,now);
+                    return await Save(new(normal.Success?"Assembled":"AssemblyFailed",a){DrawingAssembly=normal},
+                        LocalDrawingMastery.Advance(c,recipe,normal.Success),made);
+                }
                 case LocalQuestTriggerCommand talk:
                     var met=LocalLostLandQuests.Talk(a,before,island?.Run,talk,quests);
                     return await Save(new("Talked",a),met,before);

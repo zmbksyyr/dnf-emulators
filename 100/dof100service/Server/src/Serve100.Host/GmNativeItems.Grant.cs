@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Serve100.Game;
@@ -124,8 +123,6 @@ internal static partial class GmNativeItems
         return $"已向{(entry.Rune?"符文栏":"护石栏")}发放 {count} 件。";
     }
 
-    // The current catalog describes each floor's option count but not the legal
-    // option pool. Only use a verified combination for that exact template.
     private static string GiveCompass(Store s,JsonElement body)
     {
         if(!body.TryGetProperty("item",out var item)||item.ValueKind!=JsonValueKind.Object
@@ -133,21 +130,8 @@ internal static partial class GmNativeItems
             ||item.EnumerateObject().Any(p=>p.Name is not ("item" or "kind" or "count")))
             throw new InvalidDataException("当前仅可发放已核对的司南，尚不支持辟邪玉、玉荣或自定义词条。");
         uint template=(uint)Number(item,"item",1);
-        if(GmNativeCatalog.Get("weiyang/catalog") is not {} catalog)
-            throw new InvalidDataException("未加载本版未央物品目录。");
-        int count=(int)Number(item,"count",1,Math.Min(9,Number(catalog,"maximumCount",1)));
-        string options=template switch
-        {
-            490015175=>new[]{"116B","79A9","777D"}[RandomNumberGenerator.GetInt32(3)],
-            490015195=>"2811",
-            490015355=>"92A23C7150",
-            490015755=>"7A8092239D94A529",
-            _=>throw new InvalidDataException("此司南的可用词条尚未核对，未发放。")
-        };
-        if(!catalog.GetProperty("compasses").EnumerateArray().Any(row=>Number(row,"item")==template&&
-            catalog.GetProperty("floors").EnumerateArray().Any(floor=>Number(floor,"floor")==Number(row,"floor")
-                &&Number(floor,"optionCount")==options.Length/2)))
-            throw new InvalidDataException("司南模板与当前目录不一致。");
+        var catalog=GmNativeCatalog.Compasses.Value;
+        int count=(int)Number(item,"count",1,GmCompassCatalog.MaximumCount);
         var taken=s.Rows("""
             SELECT slot FROM native_weiyang_instance WHERE character_id=$c AND list=48
             UNION SELECT slot FROM native_weiyang_compass WHERE character_id=$c
@@ -156,21 +140,16 @@ internal static partial class GmNativeItems
         if(slots.Length!=count)throw new InvalidDataException("司南栏空间不足。");
         foreach(int slot in slots)
         {
-            var special=new byte[16];
-            Convert.FromHexString(options).CopyTo(special,0);
-            var core=new byte[153];
-            BinaryPrimitives.WriteUInt16LittleEndian(core,(ushort)slot);
-            BinaryPrimitives.WriteUInt32LittleEndian(core.AsSpan(2),template);
-            BinaryPrimitives.WriteUInt32LittleEndian(core.AsSpan(6),1);
-            special.CopyTo(core,128);
+            var ticket=catalog.Create(template,checked((ushort)slot));
+            var core=ticket.Core.ToArray();
             s.Execute("""
                 INSERT INTO native_weiyang_compass(character_id,slot,template,special,origin,created_utc)
                 VALUES($c,$p0,$p1,$p2,'GM',$p3)
-                """,slot,template,special,s.Stamp);
+                """,slot,template,core[128..144],s.Stamp);
             s.Execute("""
                 INSERT INTO native_weiyang_instance(character_id,list,slot,template,core,identity,origin,locked,expires,trade_consumed)
                 VALUES($c,48,$p0,$p1,$p2,$p3,'GM',0,0,0)
-                """,slot,template,core,Guid.NewGuid().ToString("N"));
+                """,slot,template,core,ticket.Identity);
         }
         return $"已向司南专用栏发放 {count} 件司南，使用本版已核对的词条组合。";
     }

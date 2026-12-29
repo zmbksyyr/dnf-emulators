@@ -7,17 +7,9 @@ public static class LocalLostLandShop
     // CN100 Joann and the island merchants. Level ranges belong to use,
     // not to payment: buying a higher tier neither equips nor activates it.
     private sealed record Offer(uint Shop,uint Cost,uint Price,bool Gear=false,uint Other=0,int Min=1,int Max=int.MaxValue);
-    private sealed record Drawing(uint Equipment,uint FirstFragment);
-    private static readonly ImmutableDictionary<uint,Drawing> Drawings=new Dictionary<uint,Drawing>
-    {
-        // Diagram order: necklace, ring, bracelet; fragment order: necklace, bracelet, ring.
-        [10092904]=new(100300097,10092857),[10092905]=new(100321882,10092863),[10092906]=new(100312032,10092860),
-        [10092907]=new(100300098,10092866),[10092908]=new(100321883,10092872),[10092909]=new(100312033,10092869),
-        [10092910]=new(100300099,10092875),[10092911]=new(100321884,10092881),[10092912]=new(100312034,10092878)
-    }.ToImmutableDictionary();
     private static readonly ImmutableDictionary<uint,Offer> Offers=BuildOffers();
     public static IEnumerable<uint> TemplateIds=>Offers.Keys.Concat(Offers.Values.Select(o=>o.Cost))
-        .Concat(Drawings.Values.Select(d=>d.Equipment)).Concat(Enumerable.Range(10092857,27).Select(id=>(uint)id)).Distinct();
+        .Concat(Enumerable.Range(10092857,27).Select(id=>(uint)id)).Distinct();
 
     private static ImmutableDictionary<uint,Offer> BuildOffers()
     {
@@ -35,7 +27,7 @@ public static class LocalLostLandShop
             [10092958]=new(1007,10092846,10),[10092957]=new(1007,10092847,10),
             [10093341]=new(1007,10092849,5)
         };
-        foreach(uint id in Drawings.Keys)table.Add(id,new(71,10092849,100));
+        for(uint id=10092904;id<=10092912;id++)table.Add(id,new(71,10092849,100));
         for(int tier=0;tier<5;tier++)
         {
             uint index=(uint)tier,crystal=10092844+index;
@@ -61,9 +53,9 @@ public static class LocalLostLandShop
     public static bool Handles(uint shop,uint npc)=>shop is 71 or 101 or 1005 or 1006 or 1007;
     public static bool WithinLevel(uint item,int level)=>!Offers.TryGetValue(item,out var offer)
         ||level>=offer.Min&&level<=offer.Max;
-    public static bool IsDrawing(uint id)=>Drawings.ContainsKey(id);
 
-    private static void RequireScene(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalLostLandRun? run)
+
+    internal static void RequireScene(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalLostLandRun? run)
     {
         LocalAssetsRules.Validate(assets,account);
         if(account.Phase!=LocalEntryPhase.TownReady||account.Selected is not {Level:>0}
@@ -89,7 +81,7 @@ public static class LocalLostLandShop
     }
 
     // The client supplies a product and quantity, never the price or chosen payment rows.
-    private static void Pay(ImmutableArray<LocalAssetDebit>.Builder debits,LocalAssetsSnapshot assets,
+    internal static void Pay(ImmutableArray<LocalAssetDebit>.Builder debits,LocalAssetsSnapshot assets,
         uint material,uint amount,DateTimeOffset now,ushort? selectedSlot=null)
     {
         foreach(var row in assets.Items.Where(i=>i.Template.TemplateId==material).OrderBy(i=>i.Slot))
@@ -101,7 +93,7 @@ public static class LocalLostLandShop
             debits.Add(new(row.InstanceId,take,row));amount-=take;
             if(amount==0)return;
         }
-        throw new InvalidDataException("Lost Land requires sufficient unlocked materials in the selected character's bag");
+        throw new InvalidDataException("背包中可用的图纸或材料不足，请检查数量、期限和道具锁。");
     }
 
     public static LocalAssetsSnapshot Plan(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalLostLandRun? run,
@@ -117,33 +109,5 @@ public static class LocalLostLandShop
         var now=DateTimeOffset.UtcNow;var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();
         Pay(debits,assets,offer.Cost,checked(command.Count*offer.Price),now);
         return LocalAssetMutations.PlanChange(account,assets,debits.ToImmutable(),[LocalGiftBoxRules.Grant(product,command.Count,now)],new());
-    }
-
-    public static LocalAssetsSnapshot PlanAssembly(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalLostLandRun? run,
-        ushort slot,Func<uint,LocalItemTemplate?> template)
-    {
-        RequireScene(account,assets,run);
-        if(slot is <3 or >120||assets.Items.SingleOrDefault(i=>i.Location==0&&i.Slot==slot) is not {} drawing
-            ||!Drawings.TryGetValue(drawing.Template.TemplateId,out var recipe))
-            throw new InvalidDataException("Lost Land assembly requires the selected drawing");
-        var product=Product(template,recipe.Equipment,true);
-        var now=DateTimeOffset.UtcNow;var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();
-        Pay(debits,assets,drawing.Template.TemplateId,1,now,slot);
-        for(uint part=0;part<3;part++)Pay(debits,assets,recipe.FirstFragment+part,1,now);
-        return LocalAssetMutations.PlanChange(account,assets,debits.ToImmutable(),[LocalGiftBoxRules.Grant(product,1,now)],new());
-    }
-
-    // ACK25 first removes the diagram and then the three fragments. Use
-    // committed UID deltas, not a second inventory search for payment.
-    public static ushort[] AssemblySlots(LocalAssetsSnapshot before,LocalAssetsSnapshot after,ushort drawingSlot)
-    {
-        var remaining=after.Items.ToDictionary(i=>i.InstanceId,i=>i.Count);
-        var spent=before.Items.Where(i=>i.Location==0&&i.Count>remaining.GetValueOrDefault(i.InstanceId))
-            .OrderByDescending(i=>i.Slot==drawingSlot).ThenBy(i=>i.Template.TemplateId).ToArray();
-        if(spent.Length!=4||spent[0].Slot!=drawingSlot||!Drawings.TryGetValue(spent[0].Template.TemplateId,out var drawing)
-            ||spent.Any(i=>i.Count-remaining.GetValueOrDefault(i.InstanceId)!=1)
-            ||spent.Skip(1).Where((i,n)=>i.Template.TemplateId!=drawing.FirstFragment+n).Any())
-            throw new InvalidDataException("Lost Land assembly has no matching four-slot consumption");
-        return spent.Select(i=>i.Slot).ToArray();
     }
 }

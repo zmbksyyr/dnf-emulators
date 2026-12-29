@@ -5,22 +5,24 @@ namespace Serve100.Game;
 // "周末累计在线得好礼 / 悠然的冒险签到" (event 387).
 // PVF event/periodconnectionkeepingevent.evt:
 //   [keeping connection info as period] row 1: 5400 seconds -> 490023630 x 1
-//   [accu reward info] row 1 (one completed sign): 490023631 x 1
-// The capture only shows signing once and claiming the first cumulative reward.
+//   [accu reward info] 四档依次为 490023631..634，按各自的达成位、领取位判断。
+// 00B55720 将档位加 100 后连续写入两次，00B557F0 从 N1761 的下一次签到序号取值。
 // The store includes the current selected session in its read-only projection.
 // A successful claim persists that projection together with the reward.
-public enum LocalPeriodConnectionAction { Query, Sign, ClaimFirst }
+public enum LocalPeriodConnectionAction { Query, Sign, ClaimFirst, ClaimSecond, ClaimThird, ClaimFourth }
 public enum LocalPeriodConnectionStatus { Unchanged, Changed, Replay, Invalid }
 
 public sealed record LocalPeriodConnectionState(uint Edition,uint CurrentPeriod,long OnlineSeconds,uint ReachedMask,
     uint ClaimedMask,uint SignedCount,long ObservedAt,string Version="")
 {
     public static LocalPeriodConnectionState Default=>new(2,1,0,0,0,0,0);
+    [System.Text.Json.Serialization.JsonIgnore] public long WeekStart {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore] public long LastSignedWeek {get;init;}
     // Timestamp through which full seconds have been included by the store.
     [System.Text.Json.Serialization.JsonIgnore] public long? OnlineThrough {get;init;}
 }
 
-public sealed record LocalPeriodConnectionCommand(LocalPeriodConnectionAction Action) : SessionCommand;
+public sealed record LocalPeriodConnectionCommand(LocalPeriodConnectionAction Action,uint SignOrdinal=0) : SessionCommand;
 
 public sealed record LocalPeriodConnectionOutcome(LocalPeriodConnectionStatus Result,LocalAccountSnapshot Account,
     LocalPeriodConnectionState State,LocalAssetsSnapshot? Assets,uint Index=0,uint RewardTemplate=0,uint RewardCount=0,
@@ -69,14 +71,21 @@ public static class LocalPeriodConnectionRules
     public const uint ClaimFourthRewardTemplate=490023634;
     public static readonly uint[] RewardTemplates=
         [SignRewardTemplate,ClaimFirstRewardTemplate,ClaimSecondRewardTemplate,ClaimThirdRewardTemplate,ClaimFourthRewardTemplate];
-    public const long SignSeconds=5400;
+    public const long SignSeconds=5400,ProperDungeonSeconds=60;
+    public static int Tier(LocalPeriodConnectionAction action)=>action is >=LocalPeriodConnectionAction.ClaimFirst and <=LocalPeriodConnectionAction.ClaimFourth
+        ?(int)action-(int)LocalPeriodConnectionAction.ClaimFirst+1:0;
+    public static bool CanClaim(LocalPeriodConnectionState state,int tier)=>tier is >=1 and <=4&&state.SignedCount>=tier&&(state.ClaimedMask&(1u<<tier))==0;
     public const uint MaximumSigned=5;
     // On-wire accumulated-reward masks use bit n for the n-th completed sign.
     public const uint FirstClaimMask=1u<<1;
     public static bool CanSign(LocalPeriodConnectionState state)=>
-        state.SignedCount is >=0 and <MaximumSigned && state.OnlineSeconds>=SignSeconds;
+        state.SignedCount<MaximumSigned&&state.OnlineSeconds>=SignSeconds
+        &&(state.WeekStart==0||state.LastSignedWeek<state.WeekStart);
+    // 原生 N1761 发送前整体左移一位。数据库按第 0..4 位保存各档达标。
+    public static LocalPeriodConnectionState Reached(LocalPeriodConnectionState state)=>CanSign(state)
+        ?state with {ReachedMask=state.ReachedMask|(1u<<(int)state.SignedCount)}:state;
     public static bool FirstClaimed(LocalPeriodConnectionState state)=>(state.ClaimedMask&FirstClaimMask)!=0;
-    public static bool CanClaimFirst(LocalPeriodConnectionState state)=>state.SignedCount>=1&&!FirstClaimed(state);
+    public static bool CanClaimFirst(LocalPeriodConnectionState state)=>CanClaim(state,1);
     public static uint AccumulatedReachedMask(uint signedCount)
     {
         uint mask=0;
@@ -87,10 +96,10 @@ public static class LocalPeriodConnectionRules
     {
         var after=action switch
         {
-            LocalPeriodConnectionAction.Sign when CanSign(before)=>before with
-                {OnlineSeconds=0,SignedCount=checked(before.SignedCount+1)},
-            LocalPeriodConnectionAction.ClaimFirst when CanClaimFirst(before)=>before with
-                {ClaimedMask=before.ClaimedMask|FirstClaimMask},
+            LocalPeriodConnectionAction.Sign when CanSign(before)=>Reached(before) with
+                {OnlineSeconds=0,SignedCount=checked(before.SignedCount+1),LastSignedWeek=before.WeekStart},
+            _ when CanClaim(before,Tier(action))=>before with
+                {ClaimedMask=before.ClaimedMask|(1u<<Tier(action))},
             _=>throw new InvalidDataException("Period connection action is not eligible in the current state")
         };
         return after with {Version=""};
@@ -107,6 +116,10 @@ public sealed class LocalPeriodConnectionExecutor(ILocalPeriodConnectionStore st
         LocalAssetsSnapshot? assets=context.Snapshot.Get<LocalAssetsSnapshot>();
         LocalPeriodConnectionState state;
         try{state=await store.ReadPeriodConnectionAsync(account,token);}
+        catch(LocalEntryLeaseException)
+        {
+            return Invalid(account,LocalPeriodConnectionState.Default,assets,"Durable owner changed");
+        }
         catch(LocalEntryPersistenceException error)
         {
             return new("LocalPeriodConnection",new LocalPeriodConnectionOutcome(LocalPeriodConnectionStatus.Invalid,account,
@@ -123,18 +136,19 @@ public sealed class LocalPeriodConnectionExecutor(ILocalPeriodConnectionStore st
             return Invalid(account,state,assets,"No current selected character");
         if(assets is null||!assets.Current(account))assets=await inventory.ReadAssetsAsync(account,token);
         LocalAssetsRules.Validate(assets,account);
-        uint templateId=request.Action==LocalPeriodConnectionAction.Sign?LocalPeriodConnectionRules.SignRewardTemplate
-            :LocalPeriodConnectionRules.ClaimFirstRewardTemplate;
-        uint index=request.Action==LocalPeriodConnectionAction.Sign?LocalPeriodConnectionRules.SignIndex
-            :LocalPeriodConnectionRules.ClaimFirstIndex;
-        if(request.Action==LocalPeriodConnectionAction.Sign&&!LocalPeriodConnectionRules.CanSign(state))
-            return Invalid(account,state,assets,"Not enough online time or weekly sign limit reached");
-        if(request.Action==LocalPeriodConnectionAction.ClaimFirst&&!LocalPeriodConnectionRules.CanClaimFirst(state))
+        int tier=LocalPeriodConnectionRules.Tier(request.Action);
+        bool signing=request.Action==LocalPeriodConnectionAction.Sign;
+        if(!signing&&tier==0)return Invalid(account,state,assets,"Invalid cumulative reward");
+        uint templateId=LocalPeriodConnectionRules.RewardTemplates[tier];
+        uint index=signing?state.SignedCount+1:100u+(uint)tier;
+        if(signing&&(!LocalPeriodConnectionRules.CanSign(state)||request.SignOrdinal!=0&&request.SignOrdinal!=index))
+            return Invalid(account,state,assets,"Invalid ordinal, insufficient time or sign limit reached");
+        if(!signing&&!LocalPeriodConnectionRules.CanClaim(state,tier))
         {
-            if(LocalPeriodConnectionRules.FirstClaimed(state))
+            if(state.SignedCount>=tier&&(state.ClaimedMask&(1u<<tier))!=0)
                 return new("LocalPeriodConnection",new LocalPeriodConnectionOutcome(LocalPeriodConnectionStatus.Replay,account,state,assets,
                     index,templateId,1));
-            return Invalid(account,state,assets,"Cumulative one-sign reward is not reached");
+            return Invalid(account,state,assets,"Cumulative reward is not reached");
         }
         try
         {
@@ -143,7 +157,7 @@ public sealed class LocalPeriodConnectionExecutor(ILocalPeriodConnectionStore st
                 return Invalid(account,state,assets,"Event 387 reward template is unavailable");
             var grant=LocalGiftBoxRules.Grant(template,1,now);
             var after=LocalPeriodConnectionRules.Advance(state,request.Action);
-            string slot=request.Action==LocalPeriodConnectionAction.Sign?$"sign:{state.SignedCount+1}":"accu:1";
+            string slot=request.Action==LocalPeriodConnectionAction.Sign?$"sign:{state.SignedCount+1}":$"accu:{tier}";
             var receipt=new LocalRewardReceipt($"event:387:{state.ObservedAt}:{slot}",
                 $"event=387;generation={state.ObservedAt};signed={state.SignedCount};online={state.OnlineSeconds};claimed={state.ClaimedMask}",
                 $"{templateId}:1");

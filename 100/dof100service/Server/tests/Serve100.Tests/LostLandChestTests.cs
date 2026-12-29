@@ -2,6 +2,8 @@ using System.Buffers.Binary;
 using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Infrastructure.Resources;
+using Serve100.Infrastructure.Storage;
+using Microsoft.Data.Sqlite;
 using Serve100.Protocol;
 using Fixture=Serve100.Tests.QuestCinematicTests.Fixture;
 
@@ -47,13 +49,46 @@ internal static class LostLandChestTests
         Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.ParseLostLandChests(Dungeon.Replace("10092844 125","10092844 10000")));
         return Task.CompletedTask;
     }
-    public static Task ActualPvf()
+    public static async Task ActualPvf()
     {
         using var pvf=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
         var items=new LocalPvfItemTemplates(pvf);
-        items.PrepareLostLand();
-        foreach(uint id in LocalLostLandShop.TemplateIds.Where(LocalLostLandShop.IsDrawing))
+        // 与 dist/Server/config/local.json 相同，允许已归档的商店材料参与扣费。图纸入口仍限本版原生索引。
+        bool strict=ResourcePins.Strict;
+        try{ResourcePins.Strict=false;items.PrepareLostLand();items.PrepareDrawings();}finally{ResourcePins.Strict=strict;}
+        Check.Equal(10099,items.DrawingCatalog.Count);
+        Check.Equal(9150,items.DrawingCatalog.Count(r=>r.Status is "ordinary" or "inherit"));
+        Check.Equal(2,items.DrawingCatalog.Count(r=>r.Status=="equipment-count"));
+        Check.Equal(0,items.DrawingCatalog.Count(r=>r.Status=="invalid"));
+        Check.Equal(items.DrawingCatalog.Count,items.DrawingCatalog.Select(r=>r.Paper).Distinct().Count());
+        foreach(var row in items.DrawingCatalog)
+        {
+            var recipe=items.DrawingRecipe(row.Paper);
+            Check.Equal(row.Status is "ordinary" or "inherit",recipe is not null);
+            Check.Equal(recipe is null,items.DrawingRejection(row.Paper) is not null);
+            if(recipe is null)continue;
+            Check.Equal(row.Product,recipe.Product);
+            Check.True(items.Get(recipe.Paper) is {Kind:LocalItemKind.Stackable}&&items.Get(recipe.Product) is not null);
+            Check.True(recipe.Materials.Concat(recipe.Failure).All(m=>m.Count>0&&(m.Id==0||items.Get(m.Id) is not null)));
+        }
+        foreach(uint id in Enumerable.Range(10308624,62).Select(i=>(uint)i).Append(490021979u))
+        {
+            var drawing=items.DrawingRecipe(id)!;
+            Check.True(drawing.Materials.SequenceEqual([(10158964u,10u),(10307438u,100u)]));
+            Check.True(items.Get(drawing.Source) is {Kind:LocalItemKind.Weapon,MinimumLevel:95});
+            Check.True(items.Get(drawing.Product) is {Kind:LocalItemKind.Weapon,MinimumLevel:95,InitialSealed:false});
+            Check.True(items.DrawingNotice(id) is {BroadcastCompound:false});
+        }
+        Check.True(items.DrawingRecipe(10308631) is {Source:101030820,Product:101030833});
+        await NativeWeaponDrawing(items);
+        await DrawingCatalogTests.Replay(items);
+        foreach(uint id in Enumerable.Range(10092904,9).Select(i=>(uint)i))
+        {
+            var expected=LostLandShopTests.Jewelry(id)!;
+            var recipe=items.DrawingRecipe(id)!;
+            Check.True(recipe.Product==expected.Product&&recipe.Materials.SequenceEqual(expected.Materials));
             Check.True(items.DrawingNotice(id) is {UpgradeThreshold:10,BroadcastCompound:false});
+        }
         var table=items.LostLandChests;
         Check.Equal(37,table.TemplateIds.Count());
         foreach(uint id in table.TemplateIds)Check.True(items.Get(id) is not null);
@@ -61,7 +96,47 @@ internal static class LostLandChestTests
         Check.True(table.Draw(37224,new Roll(9999)).SequenceEqual([10093456U]));
         Check.True(table.Draw(37279,new Roll(0)).SequenceEqual([10092850U,100321908U,10093470U,10093456U,10093456U,10093473U]));
         Check.True(table.Draw(37279,new Roll(9999)).SequenceEqual([10093456U,10092856U,10092856U,10093341U]));
-        return Task.CompletedTask;
+    }
+    private static async Task NativeWeaponDrawing(LocalPvfItemTemplates items)
+    {
+        var f=await LocalGmGameTests.New("hope-weapon");
+        await f.Store.ReleaseOwnerAsync(f.Account.OwnerGuid,default);
+        string path=Path.Combine(Program.Work,"hope-weapon-"+Guid.NewGuid().ToString("N"),"players.sqlite3");
+        await SqliteStateStore.CreatePlayersAsync(path,f.Path,null,default);
+        f.Store=SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!);
+        await f.Store.InitializeLocalEntryAsync(default);
+        using(var login=await f.Store.PrepareLoginAsync(Guid.NewGuid(),default))
+        {login.Commit();f.Account=login.Proposed;}
+        using(var select=await f.Store.PrepareSaveAsync(f.Account,f.Account with
+            {Phase=LocalEntryPhase.TownReady,Selected=f.Account.Characters.Single()},false,default))
+        {select.Commit();f.Account=select.Proposed;}
+        f.Assets=await f.Store.ReadAssetsAsync(f.Account,default);
+        var recipe=items.DrawingRecipe(10308631)!;
+        var now=DateTimeOffset.UtcNow;
+        LocalAssetGrant Grant(uint id,uint count)=>LocalGiftBoxRules.Grant(items.Get(id)!,count,now);
+        await f.Save(f.Account.Selected!,LocalAssetMutations.PlanGrant(f.Account,f.Assets,Grant(recipe.Paper,1),
+            new(items.Get(recipe.Source)!,1,new(12345,44)),Grant(10158964,10),Grant(10307438,100)));
+        var before=f.Assets;
+        var source=before.Weapons.Single(w=>w.Weapon.TemplateId==recipe.Source);
+        var slot=before.Items.Single(i=>i.Template.TemplateId==recipe.Paper).Slot;
+        object? Sql(string text)
+        {
+            using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Pooling=false}.ToString());
+            db.Open();using var command=db.CreateCommand();command.CommandText=text;return command.ExecuteScalar();
+        }
+        Sql($"INSERT INTO native_item_origin(character_id,list,slot,template,instance,source_box,no_disjoint,no_cargo) "+
+            $"SELECT character_id,list,slot,template,'{source.Weapon.InstanceId:N}',10308631,0,0 FROM native_item "+
+            $"WHERE list=0 AND slot={source.Slot} AND template={recipe.Source}");
+        var (next,result)=LocalDrawingCraft.PlanEquipmentAssembly(f.Account,before,null,slot,recipe,items.Get,now);
+        await Check.ThrowsAsync<InvalidDataException>(async()=>
+        {
+            using var invalid=await f.Store.PrepareGameplayChangeAsync(f.Account,before,f.Account.Selected!,next,default);
+        });
+        using(var write=await f.Store.PrepareEquipmentAssemblyAsync(f.Account,before,next,new(slot,items.DrawingRecipe,items.Get,now,result.Roll),default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        Check.Equal(1L,(long)Sql("SELECT COUNT(*) FROM native_item i JOIN native_item_origin o USING(character_id,list,slot,template) "+
+            $"WHERE i.list=0 AND i.slot={source.Slot} AND i.template={recipe.Product} AND o.instance='{result.Equipment:N}' AND o.source_box=10308631")!);
+        await f.Store.ReleaseOwnerAsync(f.Account.OwnerGuid,default);
     }
     private static readonly DateTimeOffset Now=new(2026,12,22,12,0,0,TimeSpan.FromHours(8));
     private static LocalItemTemplate Template(uint id)=>id is 100321908 or 100321909 or 100300143

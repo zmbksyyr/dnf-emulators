@@ -34,6 +34,7 @@ public sealed class TcpServer : IAsyncDisposable
     public int GamePort { get; private set; }
     private readonly ConcurrentDictionary<int,int> _gameChannelPorts=new();
     private readonly LocalTcpRelay _tcpRelay;
+    private readonly Func<int,bool>? _gameChannelAllowed;
     public int GameChannelPort(int channelId)=>_gameChannelPorts.TryGetValue(channelId,out int port)
         ?port:throw new InvalidOperationException("Game channel is not listening: "+channelId);
     public int ActiveConnections => _connections.Count;
@@ -53,9 +54,11 @@ public sealed class TcpServer : IAsyncDisposable
     internal LocalGuildService? Guilds {get;init;}
     public ILocalPetNameCatalog? PetNames { get; }
     private ILocalProficiencyCatalog? Proficiency { get; }
+    private ILocalSkillCatalog? Skills { get; }
     public TcpServer(ServerOptions options, RouteRegistry routes, IDiagnosticSink diagnostics, ILogger log,
         Func<GameSession>? sessionFactory = null, IConnectionLifecycle? lifecycle = null, string? runId = null,bool nativePartyNotices=false,bool nativeChannelInformation=false,
-        ILocalPetNameCatalog? petNames=null,bool nativeTownProfile140=false,ILocalProficiencyCatalog? proficiency=null,LocalRelayDirectory? relayDirectory=null)
+        ILocalPetNameCatalog? petNames=null,bool nativeTownProfile140=false,ILocalProficiencyCatalog? proficiency=null,LocalRelayDirectory? relayDirectory=null,
+        ILocalSkillCatalog? skills=null,Func<int,bool>? gameChannelAllowed=null)
     {
         options.Validate(); _options=options;_remoteFilter=new(options.AllowedRemoteAddresses); _routes=routes;_diagnostics=diagnostics;_log=log;
         _tcpRelay=new LocalTcpRelay(log,relayDirectory);
@@ -68,6 +71,8 @@ public sealed class TcpServer : IAsyncDisposable
         NativeTownProfile140=nativeTownProfile140;
         PetNames=petNames;
         Proficiency=proficiency;
+        Skills=skills;
+        _gameChannelAllowed=gameChannelAllowed;
         _slots=new(options.MaximumConnections,options.MaximumConnections);
     }
     public async Task StartAsync(CancellationToken cancellationToken = default)
@@ -133,6 +138,12 @@ public sealed class TcpServer : IAsyncDisposable
                             var relaySocket=socket;socket=null;
                             _=_tcpRelay.RunAsync(relaySocket,_stop.Token);
                             continue;
+                        }
+                        // GM 频道管理关闭的频道不再接受新的游戏连接；已建立的连接不受影响。
+                        if(_gameChannelAllowed is {} channelAllowed&&!channelAllowed(channelId))
+                        {
+                            _log.LogInformation("GameChannelClosed {Channel} {Remote}",channelId,socket.RemoteEndPoint);
+                            socket.Dispose();socket=null;continue;
                         }
                     }
                     Interlocked.Increment(ref _waitingForSlot);
@@ -365,7 +376,9 @@ public sealed class TcpServer : IAsyncDisposable
                         Id,_channelId,direction,cls,op,outcome);
                     return;
                 }
-                if(!NeedsAttention(outcome,exception,expectedClose))return;
+                // 合成失败现场会随大包迅速轮转，仅保留带业务原因的拒绝记录。
+                bool craftingRejection=detail is not null&&outcome is "LocalAvatarCompoundRejected" or "LocalAbsoluteAvatarRejected" or "LocalUniqueAvatarRejected";
+                if(!craftingRejection&&!NeedsAttention(outcome,exception,expectedClose))return;
                 using var scope=_server._log.BeginScope(context);
                 _server._log.Log(exception is null || expectedClose ? LogLevel.Information : LogLevel.Error,exception,
                     "FrameOutcome {Connection} {Transport} {Direction} {Class} {Opcode} {Outcome} {Detail} {FrameLength}",
@@ -552,7 +565,7 @@ public sealed class TcpServer : IAsyncDisposable
         {
             ChannelId=_channelId,RemoteEndPoint=_remoteEndPoint,NativePartyNotices=_server.NativePartyNotices,
             NativeChannelInformation=_server.NativeChannelInformation,PetNames=_server.PetNames,NativeTownProfile140=_server.NativeTownProfile140,
-            Proficiency=_server.Proficiency,Guilds=_server.Guilds
+            Proficiency=_server.Proficiency,Skills=_server.Skills,Guilds=_server.Guilds
         };
         private async Task OpenAndDispatchAsync()
         {

@@ -5,11 +5,7 @@ namespace Serve100.Game;
 /// <summary>在线账号的存档改动：数据库已写好但未提交，附带从同一事务重读的账号与背包。</summary>
 public interface ILocalGmLiveWrite:IDisposable
 {
-    LocalAccountSnapshot Account {get;}
-    LocalAssetsSnapshot? Assets {get;}
-    /// <summary>改动涉及角色、背包、技能等读模型，需要角色在城镇里才能换上新数据。</summary>
-    bool Refreshed {get;}
-    object? Result {get;}
+    LocalGmLiveEditOutcome Outcome {get;}
     void Commit();
 }
 
@@ -17,14 +13,18 @@ public interface ILocalGmLiveWrite:IDisposable
 public sealed record LocalGmLiveEditCommand(string Account,
     Func<LocalAccountSnapshot,CancellationToken,ValueTask<ILocalGmLiveWrite>> Prepare):SessionCommand
 {
-    /// <summary>角色当前不能改时返回原因；设了它就同时要求人在城镇。</summary>
+    /// <summary>只检查会与本次改动冲突的玩法，例如当前攻坚使用的入场券。</summary>
     public Func<SessionSnapshot,string?>? Busy {get;init;}
 }
 public sealed record LocalGmLiveEditOutcome(LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets=null,object? Result=null,
     bool Refreshed=false,Exception? Error=null):IModuleOutcome
 {
+    public LocalAccountSnapshot? Previous {get;init;}
+    public LocalTalismanState? Talismans {get;init;}
+    public LocalWeiyangOutcome? Weiyang {get;init;}
     public string Status=>Error is null?"LiveEdited":"LiveEditRejected";
-    public ImmutableArray<IModuleState> StateChanges=>Error is not null?[]:Assets is null?[Account]:[Account,Assets];
+    public ImmutableArray<IModuleState> StateChanges=>Error is not null?[]:Assets is null?[Account]:
+        Talismans is null?[Account,Assets]:[Account,Assets,Talismans];
 }
 
 internal static class LocalGmLiveEdits
@@ -37,7 +37,7 @@ internal static class LocalGmLiveEdits
         if(!policy.CanUse(LocalAccountSnapshot.LocalAccount))return Reject(new InvalidDataException("当前账号未获 GM 权限。"));
         if(!LocalEntryRules.Owns(account,context.SessionId,command.Account))
             return Reject(new InvalidDataException("账号正在切换连接，请刷新后重试。"));
-        if(account.Selected is null?!LocalEntryRules.CanManageRoster(account):account.Phase!=LocalEntryPhase.TownReady)
+        if(!LocalGmLiveAccess.CanEdit(context.Snapshot,account))
             return Reject(new InvalidDataException("角色正在切换场景，请稍后重试。"));
         if(command.Busy?.Invoke(context.Snapshot) is {} busy)return Reject(new InvalidDataException(busy));
         try
@@ -45,10 +45,7 @@ internal static class LocalGmLiveEdits
             var write=await command.Prepare(account,token);
             try
             {
-                if((write.Refreshed||command.Busy is not null)&&account.Selected is not null&&!LocalGmItemRules.Ready(context.Snapshot,account))
-                    throw new InvalidDataException("角色在副本或决斗场中，请回到城镇后再改（不需要下线）。");
-                var success=new CommandEffect("LocalGmLiveEdit",
-                    new LocalGmLiveEditOutcome(write.Account,write.Assets,write.Result,write.Refreshed));
+                var success=new CommandEffect("LocalGmLiveEdit",write.Outcome with {Previous=account});
                 return new("LocalGmLiveEdit",Prepared:new Prepared(write,success,
                     Reject(new InvalidDataException("存档正忙，改动已撤回，请重试。"))));
             }

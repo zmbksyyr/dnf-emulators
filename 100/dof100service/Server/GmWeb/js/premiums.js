@@ -1,33 +1,269 @@
-"use strict";(()=>{const $=document.querySelector(".gm-progression .progression-actions");if(!$)return;const l=document.createElement("button");l.id="premium-open",l.className="write",l.type="button",l.textContent="会员契约";const S=$.querySelector('[data-progress-action="black-diamond"]');S?S.replaceWith(l):$.append(l);const o=document.createElement("dialog");o.className="progression-dialog package-dialog premium-dialog",o.setAttribute("aria-labelledby","premium-title"),o.innerHTML=`<form><div class="progression-heading"><h3 id="premium-title">会员契约</h3>
-    <button type="button" data-close aria-label="关闭">×</button></div>
-    <p id="premium-owner"></p>
-    <div class="premium-pick"><label>契约<select id="premium-type"></select></label>
-      <label hidden>期限<select id="premium-mode"><option value="days">按天续期</option><option value="until">指定北京时间</option><option value="forever">永久（客户端上限）</option><option value="cancel">取消礼遇</option></select></label>
-      <label hidden>到期时间<input id="premium-until" type="datetime-local"></label>
-      <label>天数<input id="premium-days" type="number" min="1" max="3650" step="1" value="30" required></label></div>
-    <table class="catalog-table"><thead><tr><th>类型</th><th>契约</th><th>效果（表内字段）</th><th>状态</th></tr></thead><tbody id="premium-rows"></tbody></table>
-    <p id="premium-status" role="status"></p>
-    <div class="progression-footer"><button type="button" data-close class="secondary">关闭</button>
-      <button type="submit" id="premium-submit" disabled>开通 / 续期</button></div></form>`,document.body.append(o);const a=e=>o.querySelector("#premium-"+e),b=new Map;let s=null,c=null,h=0,u=!1,C=0,m="";const q=()=>{u||(h++,o.close())};o.querySelectorAll("[data-close]").forEach(e=>e.onclick=q),o.addEventListener("cancel",e=>{u?e.preventDefault():h++});const p=(e,n,t)=>{const r=document.createElement(e);return n!==void 0&&(r.textContent=n),t&&(r.className=t),r},M={56:"黑钻会员",8:"商贸许可证",121:"特权（表内未解名）",131:"优享礼遇"},g=e=>e.name||M[e.type]||`契约 #${e.type}`,I=e=>Array.isArray(e)&&e.length?e[0]:null,A=e=>Object.entries(e||{}).map(([n,t])=>{const r=I(t);switch(n){case"[fatigue]":return`疲劳上限 +${r}`;case"[exp]":return`副本经验 +${r}%`;case"[bonus exp]":return`经验 +${r}%`;case"[items]":return"每日物品";case"[coin]":return"每日复活币";case"[gold bonus]":return"金币加成";case"[inventory limit]":return"负重上限";case"[over equipinfo]":return"装备越级";case"[over skill]":return`技能提前 ${r??""} 级`.replace("  "," ");case"[unlimit fatigue]":return"不限疲劳";case"[quest item drop rate]":return`任务材料掉率 +${r}%`;case"[independent drop rate]":return`独立掉率 +${r}%`;case"[return iteminfo]":return"点券礼包返还";case"[auto_repair]":return`自动修理每天 ${r} 次`;case"[buff_service]":return`副本 Buff 每天 ${r} 次`;case"[recovery_hp_mp]":return`副本 HP/MP 自动恢复每天 ${r} 次`;case"[quest_helper]":return`任务助手人偶每角色每日发放 ${r} 组`;case"[lottery_onemore]":return`双倍袖珍罐服务每天 ${r} 次`;case"[free_stamina]":return`免费解除虚弱状态每天 ${r} 次`;case"[lottery_fastbreak]":return`高效开罐每天 ${r} 次`;case"[expire time]":return"";default:return n}}).filter(Boolean).join("、")||"—",v=e=>new Date(e*1e3).toLocaleString("zh-CN",{hour12:!1,timeZone:"Asia/Shanghai"}),E=e=>e>=86400?`${Math.floor(e/86400)} 天 ${Math.floor(e%86400/3600)} 小时`:e>=3600?`${Math.floor(e/3600)} 小时 ${Math.floor(e%3600/60)} 分`:e>=60?`${Math.floor(e/60)} 分`:`${e} 秒`,x=e=>Math.max(0,(e.until||0)-s.now-Math.floor((performance.now()-C)/1e3)),f=e=>x(e)>0,w=e=>e.implemented===false?"本服未接入":e.type===131&&e.until===4294967295?"永久（客户端上限）":f(e)?`${gmSaveText("生效中","已记录")}，到期 ${v(e.until)}（北京时间，剩 ${E(x(e))}）`:e.until?`已到期（${v(e.until)}）`:"未开通";
-function mode(){return a("type").value==="131"?a("mode").value:"days"}
-function until(){
-    if(mode()==="cancel")return 0;
-    if(mode()==="forever")return 4294967295;
-    return Date.parse(a("until").value+"+08:00")/1000;
-}
-function action(){
-    return mode()==="cancel"?"取消该账号的优享礼遇":mode()==="forever"?"设置优享礼遇至客户端上限（永久）":"设置优享礼遇到期时间为北京时间 "+v(until());
-}
-function N(){const e=window.GmCapabilities;if(e?.loaded&&e.implemented("account.premium")!==!0)return`会员契约未实现：${e.note("account.premium")||"服务端尚未提供"}`;if(!s)return"读取会员契约…";if(s.types.find(t=>t.type===Number(a("type").value))?.implemented===false)return"本服未接入该契约，不能开通。";if(!onlineAdminReady)return"本地服务的修改功能暂未开放。";if(!s.editable||c?.accountOnline)return"此账号有角色在游戏中，请先返回选角或退出游戏。";if(mode()!=="days"){
-    const expiry=until();
-    return Number.isInteger(expiry)&&(expiry===0||expiry>s.now&&expiry<=4294967295)?"":"请填写未来的北京时间，最长到 2106 年 2 月 7 日 14:28。";
-}
-const n=Number(a("days").value);return!Number.isInteger(n)||n<1||n>3650?"天数为 1 至 3650 的整数。":""}function y(){
-    const days=mode()==="days";
-    a("mode").parentElement.hidden=a("type").value!=="131";
-    a("days").disabled=a("days").parentElement.hidden=!days;
-    a("until").disabled=a("until").parentElement.hidden=mode()!=="until";
-    a("submit").textContent=days?"开通 / 续期":"确认修改";
-    const e=N(),n=s?.types.find(t=>t.type===Number(a("type").value));a("status").textContent=m||e||(!days?action():n?`将为账号${f(n)?"续期":"开通"}「${g(n)}」${a("days").value} 天${f(n)?"（从原到期时间往后加）":""}${gmSaveText("，重新进入角色后生效。","，请在游戏中核对。")}`:""),a("submit").disabled=!n||!!e||u||busy}function L(){const e=a("type"),n=e.value;e.replaceChildren(...s.types.map(t=>Object.assign(p("option",`${t.type} · ${g(t)}`),{value:String(t.type),disabled:t.implemented===false}))),e.value=s.types.some(t=>String(t.type)===n)?n:String(s.types.find(t=>t.type===56)?.type??s.types[0]?.type??""),a("rows").replaceChildren(...s.types.map(t=>{const r=p("tr",void 0,f(t)?"premium-active":void 0),d=A(t.effects)+(t.dailyLimit==null?"":` · 角色今日已用 ${t.dailyUsed}/${t.dailyLimit}`);return r.append(p("td",String(t.type)),p("td",g(t)),p("td",d),p("td",w(t))),r.onclick=()=>{a("type").value=String(t.type),m="",y()},r})),y()}setInterval(()=>{!o.open||!s||[...a("rows").rows].forEach((e,n)=>{const t=s.types[n];e.classList.toggle("premium-active",f(t));const r=w(t);e.lastChild.textContent!==r&&(e.lastChild.textContent=r)})},1e3);async function _(){const e=++h;s=null,m="",a("rows").replaceChildren(),y();try{const n=await api(`characters/${c.id}/premiums`);if(e!==h)return;s=n,C=performance.now(),L()}catch(n){e===h&&(a("status").textContent=n.notImplemented?`未实现：${n.message}`:n.message)}}l.onclick=()=>{a("mode").value="days";a("until").value="";selected&&(c=selected,a("owner").textContent=`契约按账号生效：账号「${selected.accountName||selected.accountId}」，经由角色「${selected.name}」写入。重新进入角色后生效。`,o.open||o.showModal(),_())},a("type").onchange=a("mode").onchange=a("until").oninput=a("days").oninput=()=>{m="",y()},o.querySelector("form").onsubmit=async e=>{if(e.preventDefault(),u||N())return;const n=Number(a("type").value),t=Number(a("days").value),r=s.types.find(i=>i.type===n);
-const custom=mode()!=="days",change=custom?{until:until()}:{days:t};
-if(!r||!confirm(custom?action()+"？":`为账号${f(r)?"续期":"开通"}「${g(r)}」${t} 天？`))return;const d=JSON.stringify([c.id,c.revision,n,change]);b.has(d)||b.set(d,{requestId:crypto.randomUUID(),revision:c.revision,type:n,...change}),u=!0,m="",y();try{const i=await api(`characters/${c.id}/premium`,b.get(d));b.delete(d);const k=i.detail?.after?.until;message(custom?i.message||"优享礼遇已修改。":i.replay?i.message||"同一请求已开通过，没有再续。":`已为账号${i.detail?.before?.active?"续期":"开通"}「${r?g(r):n}」${t} 天${k?`，到期 ${v(k)}`:""}${gmSaveText("，重新进入角色后生效。","，请在游戏中核对。")}`),await refresh(),c=selected?.id===c.id?selected:c,u=!1,await _()}catch(i){(i.notImplemented||i.confirmed&&i.httpStatus<500&&i.httpStatus!==408)&&b.delete(d),m=i.message,message(i.message,i.notImplemented?"warning":"error",i.reason==="gm_account_online"?"请先下线":i.reason==="gm_revision_changed"?"数据已变化":void 0)}finally{u=!1,y()}}})();
+"use strict";
+(() => {
+    const panel = document.querySelector("[data-panel=premiums]");
+    const gm = window.DNF100GMContext;
+    const day = 86400, forever = 4294967295;
+    const groups = [["会员特权",[56,131]],["普通契约",[22,27,84,97]],["魔王之契约",[249,250,251,252,253,254,255]]];
+    const names = {8:"商贸许可证",22:"霸王之契约",27:"达人之契约",56:"黑钻会员",84:"成长之契约",97:"晶之契约",121:"特权（名称待确认）",131:"优享礼遇"};
+    const effects = {56:"疲劳上限 +21，击杀经验 +5%",131:"可指定期限或永久开通",22:"可穿戴更高等级的装备",
+        27:"可提前学习高等级技能",84:"击杀经验 +20%",97:"晶体赋予武器属性"};
+    const nameOf = t => names[t.type] || t.name?.replace(/^魔王之契约：/,"") || "契约 #" + t.type;
+    const effectOf = t => effects[t.type] || (t.type === 250 ? "每个角色每天 " + t.dailyLimit + " 组" : "每天 " + t.dailyLimit + " 次");
+    function make(tag,text,cls) {
+        const n = document.createElement(tag);
+        if (text != null) n.textContent = text;
+        if (cls) n.className = cls;
+        return n;
+    }
+    panel.innerHTML = '<div class="pc-head"><div><div class="pc-name">会员契约 <span>账号共享</span></div>' +
+        '<div id="premium-notice" role="status"></div></div><div class="pc-target"><label>当前账号 ' +
+        '<select id="premium-account" aria-label="当前账号与角色"></select></label><button id="premium-reload" type="button">刷新</button></div></div>' +
+        '<div id="premium-sheet" hidden><div class="pc-scroll"><table id="premium-table" aria-label="账号会员契约"><thead><tr>' +
+        '<th>分类</th><th>编号</th><th>契约名称</th><th>权益与次数</th><th>状态</th><th>到期时间（北京时间）</th><th>剩余</th>' +
+        '<th colspan="2">操作</th></tr></thead></table></div><div class="pc-foot"><span id="premium-count"></span>' +
+        '<button type="button" id="premium-more" aria-controls="premium-archive" aria-expanded="false"></button></div>' +
+        '<div id="premium-archive" hidden></div></div>';
+    const dialog = make("dialog",null,"pc-dialog");
+    dialog.setAttribute("aria-labelledby","premium-title");
+    dialog.innerHTML = '<form novalidate><div class="pc-heading"><div><div id="premium-title"></div><div id="premium-owner"></div></div>' +
+        '<button type="button" data-cancel aria-label="退出修改">×</button></div><div class="pc-body">' +
+        '<div id="premium-term"><div id="premium-field"></div><div class="pc-days" role="group" aria-labelledby="premium-field">' +
+        [7,30,90,365].map(n => '<button type="button" data-term="'+n+'">'+n+' 天</button>').join("") +
+        '<button type="button" data-term="days">自定义</button></div>' +
+        '<div id="premium-extra"><button type="button" data-term="until">指定到期时间</button><button type="button" data-term="forever">永久</button></div>' +
+        '<label hidden>自定义天数 <input id="premium-days" data-no-slider type="number" min="1" max="3650" step="1"> 天（1 至 3650）</label>' +
+        '<label hidden>北京时间 <input id="premium-until" type="datetime-local" max="2106-02-07T14:28"></label></div>' +
+        '<div id="premium-warning" hidden></div><div class="pc-compare" aria-live="polite">' +
+        '<span id="premium-from"></span><span id="premium-before"></span><span id="premium-to"></span><span id="premium-after"></span></div>' +
+        '<div id="premium-status" role="status"></div></div><div class="pc-footer"><button type="button" data-cancel>取消</button>' +
+        '<button type="submit" id="premium-submit">确认</button></div></form>';
+    document.body.append(dialog);
+    const el = id => document.getElementById("premium-" + id);
+    const table = el("table"), picker = el("account"), submit = el("submit");
+    const requests = new Map();
+    let owner, data, loadedAt, draft, seq = 0, saving = false;
+    const now = () => data.now + Math.floor((performance.now() - loadedAt) / 1000);
+    const time = n => new Date((n + 28800)*1000).toISOString().slice(0,16).replace("T"," ");
+    const permanent = t => t.type === 131 && t.until === forever;
+    const expiry = t => permanent(t) ? "永久" : t.until ? time(t.until) : "—";
+    function left(t) {
+        const n = t.until - now();
+        if (permanent(t)) return "永久";
+        if (!(n > 0)) return "—";
+        if (n >= day) return Math.ceil(n/day) + " 天";
+        if (n >= 3600) return Math.floor(n/3600) + " 小时";
+        return Math.ceil(n/60) + " 分钟";
+    }
+    const current = () => owner && gm.getCharacter()?.id === owner.id && gm.getCharacter()?.accountId === owner.accountId;
+    function reason() {
+        const caps = window.GmCapabilities;
+        if (caps?.loaded && !caps.implemented("account.premium")) return "本服未开放会员契约。";
+        if (!gm.getStatus().adminReady) return "服务未就绪，暂时无法修改。";
+        if (!current()) return "角色已切换，请刷新。";
+        return GmTarget.issue(owner, data);
+    }
+    function controls() {
+        const locked = saving || gm.getStatus().busy;
+        picker.disabled = locked;
+        el("reload").disabled = locked || !gm.getCharacter();
+        if (!data) return;
+        const issue = reason();
+        el("notice").textContent = issue || "同一账号的角色共享契约。保存后同步在线角色，离线时写入存档。";
+        for (const b of table.querySelectorAll("button")) b.disabled = locked || !!issue;
+        if (draft) preview();
+    }
+    function more() {
+        const hidden = el("archive").hidden;
+        el("more").setAttribute("aria-expanded",String(!hidden));
+        el("more").textContent = (hidden ? "查看" : "收起") + "未接入的契约（" + el("archive").childElementCount + "）" + (hidden ? "⌄" : "⌃");
+    }
+    el("more").onclick = () => {el("archive").hidden = !el("archive").hidden; more();};
+    function draw() {
+        const byId = new Map(data.types.map(t => [t.type,t]));
+        const old = data.types.filter(t => t.implemented === false);
+        const body = document.createDocumentFragment();
+        let count = 0, enabled = 0;
+        for (const [category, ids] of groups) {
+            const list = ids.map(id => byId.get(id)).filter(t => t && t.implemented !== false);
+            const group = make("tbody");
+            list.forEach((t, i) => {
+                const row = group.insertRow();
+                row.dataset.type = t.type;
+                if (!i) {
+                    const label = make("th",category);
+                    label.scope = "rowgroup";
+                    label.rowSpan = list.length;
+                    row.append(label);
+                }
+                const on = t.until > now();
+                count++;
+                if (on) enabled++;
+                const state = make("td");
+                state.append(make("span",on ? "已开通" : t.until ? "已到期" : "未开通",on ? "pc-green" : ""));
+                row.append(make("td",t.type),make("td",nameOf(t),"pc-text"),make("td",effectOf(t),"pc-text"),state,
+                    make("td",expiry(t)),make("td",left(t),"pc-left"));
+                function action(key,text) {
+                    const button = make("button",text,key === "open" ? "pc-green" : "");
+                    button.type = "button";
+                    button.dataset.action = key;
+                    button.setAttribute("aria-label",text + nameOf(t));
+                    button.onclick = () => edit(t,key);
+                    const cell = make("td",null,"pc-action");
+                    cell.append(button);
+                    row.append(cell);
+                }
+                action(on ? "renew" : "open",on ? permanent(t) ? "修改" : "续期" : "开通");
+                if (on) action("close","关闭");
+                else row.append(make("td","—","pc-action"));
+            });
+            body.append(group);
+        }
+        table.querySelectorAll("tbody").forEach(n => n.remove());
+        table.append(body);
+        el("count").textContent = "可管理 " + count + " 项　·　已开通 " + enabled + " 项";
+        el("more").hidden = !old.length;
+        el("archive").replaceChildren(...old.map(t => {
+            const line = make("div");
+            line.append(make("span",t.type),make("span",nameOf(t)),make("span","未接入"));
+            return line;
+        }));
+        more();
+        el("sheet").hidden = false;
+        controls();
+    }
+    async function load() {
+        if (panel.hidden || saving) return;
+        const ticket = ++seq;
+        if (dialog.open) cancel();
+        owner = gm.getCharacter();
+        data = null;
+        el("sheet").hidden = true;
+        const roster = gm.getCharacters();
+        picker.replaceChildren(...roster.map(c => new Option((c.accountName || c.accountId) + "　" + c.name +
+            (c.online ? " · 游戏中" : " · 离线"),c.id)));
+        picker.value = owner?.id ?? "";
+        controls();
+        el("notice").textContent = owner ? "正在读取会员契约…" : "请先选择角色。";
+        if (!owner) return;
+        try {
+            const reply = await api("characters/" + owner.id + "/premiums");
+            if (ticket !== seq || !current()) return;
+            if (String(reply.characterId) !== String(owner.id) || String(reply.accountId) !== String(owner.accountId))
+                throw Error("账号或角色已变化，请刷新后重试。");
+            data = reply;
+            loadedAt = performance.now();
+            draw();
+        } catch (e) {
+            if (ticket === seq) {data = null; el("notice").textContent = e.message;}
+        }
+    }
+    function preview() {
+        const {item,action,term} = draft;
+        const close = action === "close", absolute = term === "until", unlimited = term === "forever";
+        const custom = term === "days", days = custom ? el("days").valueAsNumber : Number(term);
+        const verb = close ? "关闭" : action === "open" ? "开通" : absolute || unlimited || permanent(item) ? "修改" : "续期";
+        const at = now(), start = permanent(item) ? at : Math.max(at,item.until || 0);
+        const until = close ? 0 : unlimited ? forever : absolute ? Date.parse(el("until").value + "+08:00")/1000 : start + days*day;
+        let issue = reason();
+        if (!issue && action !== "open" && !(item.until > at)) issue = "该契约已到期，请取消后重新开通。";
+        if (!issue && custom && (!Number.isInteger(days) || days < 1 || days > 3650)) issue = "天数须为 1 至 3650 的整数。";
+        if (!issue && !close && (!(until > at) || ((item.type === 131 || item.type >= 249) && until > forever))) issue = "请选择未来的有效时间，最晚至 2106-02-07 14:28。";
+        if (!issue && !close && until === item.until) issue = "期限未变化，请选择新的期限。";
+        el("title").textContent = verb + nameOf(item);
+        el("field").textContent = verb === "修改" ? "调整期限" : verb + "时长";
+        el("days").parentElement.hidden = !custom;
+        el("until").parentElement.hidden = !absolute;
+        dialog.querySelectorAll("[data-term]").forEach(b => b.setAttribute("aria-pressed",String(b.dataset.term === term)));
+        el("from").textContent = action === "open" ? "开通时间" : "原到期时间";
+        el("before").textContent = action === "open" ? time(at) : expiry(item);
+        el("to").textContent = close ? "关闭后" : verb + "后到期";
+        el("after").textContent = issue ? "—" : close ? "未开通" : unlimited ? "永久" : time(until);
+        el("status").textContent = draft.error || issue || (close ? "仅关闭这一项，其他契约不受影响。" :
+            verb === "续期" ? "从原到期时间顺延。" : "按北京时间计算。");
+        submit.textContent = saving ? "保存中…" : "确认" + verb + (close || absolute || unlimited || issue ? "" : " " + days + " 天");
+        submit.classList.toggle("pc-green",action === "open");
+        submit.disabled = !!issue || saving || gm.getStatus().busy;
+        draft.verb = verb;
+        draft.change = close || absolute || unlimited ? {until} : {days};
+    }
+    function edit(item,action) {
+        if (reason() || saving || gm.getStatus().busy) return;
+        draft = {item,action,term:permanent(item) && action !== "close" ? "until" : "30"};
+        const close = action === "close";
+        el("owner").textContent = (owner.accountName || owner.accountId) + " · " + owner.name + " · 全角色共享";
+        el("term").hidden = close;
+        el("extra").hidden = item.type !== 131;
+        el("warning").hidden = !close && !permanent(item);
+        el("warning").textContent = close ? (permanent(item) ? "将取消永久资格。" : "将清空剩余 " + left(item) + "，无法恢复。") +
+            "账号下所有角色都将失去这项权益。" : "将把永久礼遇改为限时礼遇。";
+        el("days").value = "30";
+        el("until").value = time(Math.min(forever,(permanent(item) ? now() : Math.max(now(),item.until || 0)) + 30*day)).replace(" ","T");
+        preview();
+        dialog.showModal();
+        dialog.querySelector(close ? "button[data-cancel]" : '[data-term][aria-pressed="true"]').focus();
+    }
+    function cancel() {if (!saving) {draft = null; dialog.close();}}
+    dialog.oncancel = e => {e.preventDefault(); cancel();};
+    dialog.querySelectorAll("[data-cancel]").forEach(b => b.onclick = cancel);
+    dialog.querySelectorAll("[data-term]").forEach(b => b.onclick = () => {
+        draft.term = b.dataset.term;
+        draft.error = "";
+        preview();
+        if (draft.term === "days") el("days").select();
+    });
+    dialog.oninput = () => {draft.error = ""; preview();};
+    dialog.querySelector("form").onsubmit = async event => {
+        event.preventDefault();
+        if (!draft || saving) return;
+        preview();
+        if (submit.disabled) return;
+        const {item,change,verb} = draft;
+        const request = {revision:data.revision,type:item.type,expectedUntil:item.until || 0,...change};
+        const key = JSON.stringify([owner.id,owner.accountId,request]);
+        if (!requests.has(key)) requests.set(key,{requestId:crypto.randomUUID(),...request});
+        saving = true;
+        dialog.querySelectorAll("input,button").forEach(b => b.disabled = true);
+        controls();
+        let reload = false;
+        try {
+            const answer = await api("characters/" + owner.id + "/premium",requests.get(key));
+            requests.delete(key);
+            message(answer.replay ? "该操作已处理，未重复执行。" :
+                answer.message || ("已保存「" + nameOf(item) + "」" + verb + "设置。"),
+                answer.online && !answer.live ? "warning" : "success");
+            reload = true;
+        } catch (e) {
+            if (e.confirmed && e.httpStatus < 500 && e.httpStatus !== 408) requests.delete(key);
+            draft.error = e.message;
+            reload = e.reason === "gm_revision_changed";
+            message(e.message,"error");
+        } finally {
+            saving = false;
+            dialog.querySelectorAll("input,button").forEach(b => b.disabled = false);
+            if (reload) {
+                cancel();
+                data = null;
+                el("sheet").hidden = true;
+                el("notice").textContent = "正在刷新…";
+                await refresh();
+            }
+            controls();
+        }
+    };
+    picker.onchange = () => gm.selectCharacter(picker.value);
+    el("reload").onclick = () => refresh();
+    new MutationObserver(() => {if (!panel.hidden) load();}).observe(panel,{attributes:true,attributeFilter:["hidden"]});
+    document.addEventListener("dnf100:character-selected",load);
+    document.addEventListener("dnf100:state-changed",controls);
+    setInterval(() => {
+        if (!data || panel.hidden || saving) return;
+        for (const row of table.querySelectorAll("tbody tr")) {
+            const item = data.types.find(t => t.type === Number(row.dataset.type));
+            if ((item.until > now()) !== !!row.querySelector("span.pc-green")) {draw();break;}
+            const cell = row.querySelector(".pc-left"), remaining = left(item);
+            if (cell.textContent !== remaining) cell.textContent = remaining;
+        }
+        if (draft) preview();
+    },1000);
+    if (!panel.hidden) load();
+})();

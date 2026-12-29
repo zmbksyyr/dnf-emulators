@@ -47,10 +47,11 @@ public sealed class LocalGmWebTarget
     }
 }
 
-internal static class LocalGmWebValues
+public static class LocalGmWebValues
 {
-    public static async ValueTask<CommandEffect> ExecuteAsync(ILocalAssetsStore store,LocalGmPolicy policy,
-        ILocalProgressionCatalog? progression,ILocalSkillCatalog? skills,ILocalQuestCatalog quests,LocalGmWebValueCommand command,
+    internal static async ValueTask<CommandEffect> ExecuteAsync(ILocalAssetsStore store,LocalGmPolicy policy,
+        ILocalProgressionCatalog? progression,ILocalSkillCatalog? skills,ILocalQuestCatalog quests,Func<uint,LocalItemTemplate?> items,
+        LocalGmWebValueCommand command,
         CommandContext context,CancellationToken token)
     {
         var live=context.Snapshot.Get<LocalAccountSnapshot>();
@@ -58,29 +59,16 @@ internal static class LocalGmWebValues
             live??LocalAccountSnapshot.Empty(context.SessionId),null,Reason:reason),[]);
         if(!policy.CanUse(command.Intent is LocalGmItemCommand or LocalGmMainQuestCommand?LocalAccountSnapshot.LocalAccount:LocalAccountContext.Current))
             return Refuse(LocalGmStatus.Forbidden,"本机账号未授权。");
-        ushort id=command.Intent switch
-        {
-            LocalGmWalletGrantCommand {GoldAmount:0,CeraAmount:>0} wallet when wallet.Account==LocalAccountContext.Current=>wallet.Character,
-            LocalGmLevelGrantCommand level when level.Account==LocalAccountContext.Current=>level.Character,
-            LocalGmExperienceGrantCommand exp when exp.Account==LocalAccountContext.Current=>exp.Character,
-            LocalGmResetSkillsCommand reset when reset.Account==LocalAccountContext.Current=>reset.Character,
-            LocalGmItemCommand edit when edit.Account==LocalAccountContext.Current=>edit.Character,
-            LocalGmCargoCommand operation when operation.Account==LocalAccountContext.Current=>operation.Character,
-            LocalGmMainQuestCommand main when main.Account==LocalAccountContext.Current=>main.Character,
-            LocalGmOfflineQuestCommand batch when batch.Account==LocalAccountContext.Current=>batch.Character,
-            LocalGmAuctionCommand auction when auction.Account==LocalAccountContext.Current=>auction.Character,
-            _=>0
-        };
-        if(id==0||context.SessionId==Guid.Empty||!context.Snapshot.Active||store is not ILocalGmWebValueStore storage)
-            return Refuse(LocalGmStatus.Rejected,"该操作不支持离线调整。");
+        if(command.Intent is not ILocalGmTarget intent||intent.Account!=LocalAccountContext.Current
+            ||intent.Character==0||context.SessionId==Guid.Empty||!context.Snapshot.Active||store is not ILocalGmWebValueStore storage)
+            return Refuse(LocalGmStatus.Rejected,"角色或存档不可用。");
+        ushort id=intent.Character;
         if(live!=null)
         {
             if(!LocalEntryRules.Owns(live,context.SessionId)||live.Selected?.Id==id)
                 return Refuse(LocalGmStatus.LeaseLost,"角色状态已变化，请刷新后重试。");
-            if(live.Selected==null?!LocalEntryRules.CanManageRoster(live)
-                :live.Phase!=LocalEntryPhase.TownReady||context.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle}
-                    ||context.Snapshot.Get<LocalTownRecovery>()?.Current(live)==true)
-                return Refuse(LocalGmStatus.Rejected,"同账号角色尚未回城，请等待城镇就绪后重试。");
+            if(!LocalGmLiveAccess.CanEdit(context.Snapshot,live))
+                return Refuse(LocalGmStatus.Rejected,"同账号正在加载角色数据。");
         }
         try
         {
@@ -104,15 +92,21 @@ internal static class LocalGmWebValues
                 LocalGmItemCommand edit=>await LocalGmItemRules.ExecuteAsync(storage,target,account,assets,edit,token),
                 LocalGmCargoCommand cargo=>await LocalGmCargoRules.ExecuteAsync(storage,target,account,assets,cargo,token),
                 LocalGmMainQuestCommand main=>await LocalGmMainQuests.ExecuteAsync(storage,target,account,assets,quests,main,token),
-                LocalGmOfflineQuestCommand batch=>await LocalGmOfflineQuests.ExecuteAsync(scoped,account,assets,quests,batch,token),
+                LocalGmQuestBatchCommand batch=>await LocalGmQuestBatch.ExecuteAsync(scoped,account,assets,quests,batch,token),
                 LocalGmAuctionCommand auction=>await LocalGmAuction.ExecuteAsync(storage,target,account,assets,auction,token),
-                LocalGmWalletGrantCommand grant=>await LocalGmWalletExecution.ExecuteAsync(scoped,policy,grant,planContext,token),
+                LocalGmDeleteMailCommand delete=>await LocalGmDeleteMailRules.ExecuteAsync(storage,target,account,assets,delete,token),
+                LocalGmMailGrantCommand mail=>await LocalGmMailExecution.ExecuteAsync(scoped,policy,items,mail,planContext,token),
+                LocalGiftMailCommand gift=>await LocalGiftMailExecution.ExecuteAsync(scoped,items,gift,planContext,token),
+                LocalPickupRewardCommand pickup=>await LocalPickupRewardExecution.ExecuteAsync(scoped,items,pickup,planContext,token),
+                LocalGmCeraGrantCommand cera=>await LocalGmCeraExecution.ExecuteAsync(scoped,policy,cera,planContext,token),
+                LocalGmWisdomSupplyCommand supply=>await LocalGmWisdomSupplyExecution.ExecuteAsync(scoped,policy,items,supply,planContext,token),
+                LocalGmWalletCommand grant=>await LocalGmWalletExecution.ExecuteAsync(scoped,policy,grant,planContext,token),
                 _=>await LocalGmProgressionExecution.ExecuteAsync(scoped,policy,progression,skills,command.Intent,planContext,token)
             };
-            if(effect.Prepared is not {} write)return Wrap(Result(effect),[]);
+            if(effect.Prepared is not {} write)return Wrap(Result(effect.Outcome),[]);
             try
             {
-                var result=Result(write.Success);
+                var result=Result(write.Success.Outcome);
                 ImmutableArray<IModuleState> publish=[];
                 if(live!=null)
                 {
@@ -143,9 +137,9 @@ internal static class LocalGmWebValues
         catch(LocalEntryPersistenceException ex){return Refuse(LocalGmStatus.PersistenceFailure,ex.Phase);}
     }
 
-    private static LocalGmOutcome Result(CommandEffect effect)
+    public static LocalGmOutcome Result(IModuleOutcome? outcome)
     {
-        if(effect.Outcome is not LocalGameplayOutcome reset)return (LocalGmOutcome)effect.Outcome!;
+        if(outcome is not LocalGameplayOutcome reset)return (LocalGmOutcome)outcome!;
         var status=reset.Result switch
         {
             LocalGameplayStatus.SkillsReset=>LocalGmStatus.Granted,
@@ -154,7 +148,7 @@ internal static class LocalGmWebValues
             LocalGameplayStatus.PersistenceFailure=>LocalGmStatus.PersistenceFailure,
             _=>LocalGmStatus.Rejected
         };
-        return new(status,reset.Account,reset.Assets,LocalGmOperation.ResetSkills,Reason:reset.Reason);
+        return new(status,reset.Account,reset.Assets,LocalGmOperation.ResetSkills,Reason:reset.Reason,Apply:status==LocalGmStatus.Granted);
     }
 
     private static bool Shared(LocalItemAsset row)=>LocalItemRules.SharedLocation(row.Location)||LocalSharedMaterialRules.IsShared(row);
@@ -163,11 +157,11 @@ internal static class LocalGmWebValues
     private sealed class Prepared(IPreparedCommandEffect inner,CommandEffect success):IPreparedCommandEffect
     {
         public CommandEffect Success=>success;
-        public CommandEffect? Commit()=>inner.Commit() is {} failure?Wrap(Result(failure),[]):null;
+        public CommandEffect? Commit()=>inner.Commit() is {} failure?Wrap(Result(failure.Outcome),[]):null;
         public void Dispose()=>inner.Dispose();
     }
     private sealed class TargetStore(ILocalGmWebValueStore store,LocalGmWebTarget target,
-        LocalAccountSnapshot account,LocalAssetsSnapshot assets) : ILocalAssetsStore
+        LocalAccountSnapshot account,LocalAssetsSnapshot assets) : ILocalAssetsStore,ILocalCdkMailStore
     {
         public Task<LocalAssetsSnapshot> ReadAssetsAsync(LocalAccountSnapshot expected,CancellationToken token)
             =>ReferenceEquals(account,expected)?Task.FromResult(assets):throw new LocalEntryLeaseException();
@@ -177,5 +171,9 @@ internal static class LocalGmWebValues
             LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,CancellationToken token)
             =>ReferenceEquals(account,expected)&&ReferenceEquals(assets,before)
                 ?store.PrepareWebTargetAsync(target,account,assets,character,next,token):throw new LocalEntryLeaseException();
+        public ValueTask<IPreparedLocalAssetsWrite> PrepareCdkMailAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+            LocalCharacter character,LocalAssetsSnapshot next,LocalGiftMailCommand gift,CancellationToken token,LocalGmWebTarget? webTarget=null)
+            =>ReferenceEquals(account,expected)&&ReferenceEquals(assets,before)&&webTarget is null&&store is ILocalCdkMailStore cdks
+                ?cdks.PrepareCdkMailAsync(account,assets,character,next,gift,token,target):throw new LocalEntryLeaseException();
     }
 }

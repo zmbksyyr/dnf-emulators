@@ -15,9 +15,18 @@ public static class LocalEquipmentCraftModule
         BodyProbes.Register(LocalEquipmentCraftPackets.AmplifyBookOpcode,new ParseBodyProbe(body=>LocalEquipmentCraftPackets.ReadAmplifyBook(body)));
         BodyProbes.Register(LocalEquipmentCraftPackets.RemodelOpcode,new ParseBodyProbe(body=>LocalEquipmentCraftPackets.ReadRemodel(body)));
         BodyProbes.Register(LocalEquipmentCraftPackets.InheritOpcode,new ParseBodyProbe(body=>LocalEquipmentCraftPackets.ReadInherit(body)));
+        BodyProbes.Register(LocalEquipmentTransferPackets.Carve,new ParseBodyProbe(body=>LocalEquipmentTransferPackets.ReadCarve(body)));
+        BodyProbes.Register(LocalEquipmentTransferPackets.Convert,new ParseBodyProbe(body=>LocalEquipmentTransferPackets.ReadConversion(body)));
+        BodyProbes.Register(LocalEquipmentTransferPackets.Breath,new ParseBodyProbe(body=>LocalEquipmentTransferPackets.ReadBreath(body)));
         BodyProbes.Register(LocalEquipmentCraftPackets.TextureOpcode,new ParseBodyProbe(body=>LocalEquipmentCraftPackets.ReadTexture(body)));
         BodyProbes.Register(823,new ParseBodyProbe(body=>LocalMedalPackets.ReadGem(body)));
-        foreach(ushort opcode in new ushort[]{80,430,272,LocalEquipmentPurifyPackets.Opcode,205,1734,LocalEquipmentCraftPackets.InheritOpcode,LocalEquipmentCraftPackets.TextureOpcode})
+        foreach(ushort op in new ushort[]{LocalPreyCraftPackets.Upgrade,LocalPreyCraftPackets.Imprint,LocalPreyCraftPackets.Fusion,LocalPreyCraftPackets.Dark})
+        {
+            BodyProbes.Register(op,new ParseBodyProbe(body=>LocalPreyCraftPackets.Read(op,body)));
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new Handler(op,announcements,world));
+        }
+        foreach(ushort opcode in new ushort[]{80,430,272,LocalEquipmentPurifyPackets.Opcode,205,1734,LocalEquipmentCraftPackets.InheritOpcode,LocalEquipmentCraftPackets.TextureOpcode,
+            LocalEquipmentTransferPackets.Carve,LocalEquipmentTransferPackets.Convert,LocalEquipmentTransferPackets.Breath})
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(opcode,announcements,world));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,823),new MedalGemHandler());
     }
@@ -46,19 +55,36 @@ public static class LocalEquipmentCraftModule
                 await Send(1,opcode,LocalEquipmentCraftPackets.Rejected(Error()));
                 if(opcode==80&&world!=null&&!outcome.Replayed)
                     await world.FinishUpgradeRoomAsync(context.Session,command,null,token);
+                if(opcode==LocalEquipmentTransferPackets.Carve)
+                    await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+                        command.Mode==1?"升级失败，请在杜罗西处检查原装备、堇青石、暗魂水晶与铭刻之石。":"铭刻失败，请在诺顿处检查材料与目标装备、堇青石和铭刻之石。"));
                 if(opcode==LocalEquipmentCraftPackets.InheritOpcode)
                     await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
-                        "继承失败，请检查两件装备的部位、等级、打造和锁定状态，以及背包中的继承装置。"));
+                        command.InheritDeviceId==uint.MaxValue?"继承失败，请在诺顿处检查装备条件和堇青石。":"继承失败，请检查两件装备的部位、等级、打造和锁定状态，以及背包中的继承装置。"));
                 if(opcode==LocalEquipmentCraftPackets.AmplifyBookOpcode && outcome.BookLevelError is {} level)
                     await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
                         $"该增幅书要求装备至少{level.Required}级，当前装备为{level.Actual}级，未消耗增幅书。"));
                 return new("LocalEquipmentCraftRejected",outcome.Reason);
             }
             byte[] ack;
-            if(opcode==LocalEquipmentCraftPackets.TextureOpcode)
+            bool prey=LocalPreyCraftPackets.Handles(opcode);
+            if(prey)ack=LocalPreyCraftPackets.Success(opcode,command.Slot,result.ProducedTemplate);
+            else if(opcode==LocalEquipmentCraftPackets.TextureOpcode)
                 ack=LocalEquipmentCraftPackets.TextureChanged();
             else if(opcode==LocalEquipmentCraftPackets.InheritOpcode)
                 ack=LocalEquipmentCraftPackets.Inherited(command.Slot,command.TemplateId,command.SourceSlot,command.InheritTargetId);
+            else if(opcode==LocalEquipmentTransferPackets.Carve)
+                ack=LocalEquipmentTransferPackets.Carved(command.Mode,command.Mode==1?command.Slot:command.SourceSlot,result.ProducedTemplate);
+            else if(opcode==LocalEquipmentTransferPackets.Breath)
+                ack=LocalEquipmentTransferPackets.Refined((ushort)result.MaterialSlot,result.MaterialRemaining,command.List,command.Slot);
+            else if(opcode==LocalEquipmentTransferPackets.Convert)
+            {
+                var receipt=assets.Receipts[$"equipment-craft:{assets.CharacterId}:{assets.Revision}"];
+                var input=System.Text.Json.JsonSerializer.Deserialize<LocalEquipmentCraftInput>(receipt.Input)!;
+                var slots=LocalItemRules.All(outcome.BeforeAssets!).ToDictionary(row=>row.InstanceId,row=>row.Slot);
+                ack=LocalEquipmentTransferPackets.Converted(result.Succeeded,
+                    input.Payments.Select(d=>new LocalConversionDebit(slots[d.InstanceId],d.Count)).ToArray());
+            }
             else if(opcode is 80 or 1734)
             {
                 var receipt=assets.Receipts[$"equipment-craft:{assets.CharacterId}:{assets.Revision}"];
@@ -89,7 +115,8 @@ public static class LocalEquipmentCraftModule
             // Prepare every projection before sending; no post-commit retry may draw
             // another outcome or charge the click again if a socket write fails.
             if(opcode is 80 or LocalEquipmentPurifyPackets.Opcode or 205 or 1734 or LocalEquipmentCraftPackets.InheritOpcode or LocalEquipmentCraftPackets.TextureOpcode
-                || opcode==430 && result.Consumable is not null)
+                or LocalEquipmentTransferPackets.Carve or LocalEquipmentTransferPackets.Convert or LocalEquipmentTransferPackets.Breath
+                || prey || opcode==430 && result.Consumable is not null)
             {
                 var before=outcome.BeforeAssets??throw new ProtocolException("Upgrade omitted its committed inventory input");
                 var oldRows=LocalItemRules.All(before).Where(row=>row.Location==0)
@@ -97,6 +124,13 @@ public static class LocalEquipmentCraftModule
                 var current=LocalItemRules.All(assets).Where(row=>row.Location==0).ToDictionary(row=>row.Slot);
                 var changes=current.Values.Select(LocalAssetsModule.ItemView)
                     .Where(row=>!oldRows.TryGetValue(row.Slot,out var old) || !old.AsSpan().SequenceEqual(LocalAssetsPackets.ItemRow(row))).ToArray();
+                // 轮回设计图成功后，客户端会在应答处理期间读取原格的新装备。
+                if(opcode==LocalEquipmentTransferPackets.Convert&&result.Succeeded&&result.ResultCode==24)
+                {
+                    await Send(0,14,LocalAssetsPackets.OrdinaryBagDelta(checked((uint)assets.Gold),
+                        [LocalAssetsModule.ItemView(current[command.Slot])],[]));
+                    changes=changes.Where(row=>row.Slot!=command.Slot).ToArray();
+                }
                 byte[] delta=LocalAssetsPackets.OrdinaryBagDelta(checked((uint)assets.Gold),changes,oldRows.Keys.Except(current.Keys).ToArray());
                 byte[]? wornDelta=null,actorDelta=null,appearanceDelta=null;
                 if(command.List==3)
@@ -108,7 +142,9 @@ public static class LocalEquipmentCraftModule
                 }
                 // ACK80/1734 changes the existing native item. NOTI13 would destroy
                 // that object and invalidate the still-open upgrade window.
-                await Send(1,opcode,ack);await Send(0,14,delta);
+                if(prey||opcode==LocalEquipmentTransferPackets.Carve||opcode==LocalEquipmentCraftPackets.InheritOpcode&&command.InheritDeviceId==uint.MaxValue)
+                {await Send(0,14,delta);await Send(1,opcode,ack);}
+                else {await Send(1,opcode,ack);await Send(0,14,delta);}
                 if(command.Method==LocalEquipmentCraftMethod.MedalUpgrade)
                     await Send(0,13,LocalAssetsModule.MedalPacket(assets));
                 if(wornDelta is not null)await Send(0,14,wornDelta);
@@ -135,6 +171,8 @@ public static class LocalEquipmentCraftModule
             ushort Error()=>opcode==LocalEquipmentCraftPackets.TextureOpcode?
                     (packet.Body.Length==0?(ushort)21:packet.Body.AsSpan().IndexOfAnyExcept((byte)0)<0?(ushort)3:(ushort)19):
                 opcode==LocalEquipmentPurifyPackets.Opcode?(ushort)20:
+                opcode==LocalEquipmentTransferPackets.Carve||LocalPreyCraftPackets.Handles(opcode)?(ushort)20:
+                opcode is LocalEquipmentTransferPackets.Convert or LocalEquipmentTransferPackets.Breath?(ushort)22:
                 opcode==LocalEquipmentCraftPackets.InheritOpcode?(ushort)2:
                 opcode==LocalEquipmentCraftPackets.AmplifyBookOpcode?(ushort)17:
                 packet.Body.Length==0?(ushort)2:(ushort)19;
@@ -142,6 +180,41 @@ public static class LocalEquipmentCraftModule
         }
         private LocalEquipmentCraftCommand Parse(WirePacket packet)
         {
+            if(LocalPreyCraftPackets.Handles(opcode))
+            {
+                var r=LocalPreyCraftPackets.Read(opcode,packet.Body);
+                var method=opcode switch
+                {
+                    LocalPreyCraftPackets.Upgrade=>LocalEquipmentCraftMethod.PreyUpgrade,
+                    LocalPreyCraftPackets.Imprint=>LocalEquipmentCraftMethod.PreyImprint,
+                    LocalPreyCraftPackets.Fusion=>LocalEquipmentCraftMethod.PreyFusion,
+                    _=>LocalEquipmentCraftMethod.DarkRevelation
+                };
+                return new(packet.Sequence,method,0,r.Slot,r.Equipment,SourceSlot:r.Second,
+                    Selection:opcode==LocalPreyCraftPackets.Dark?r.Index:-1,Mode:r.Effect)
+                {
+                    InheritTargetId=r.Target,
+                    PreySelection=opcode==LocalPreyCraftPackets.Upgrade?new(r.Amplified!=0,r.Level,r.Forge,r.Enchant!=0,r.Emblems!=0):null
+                };
+            }
+            if(opcode==LocalEquipmentTransferPackets.Carve)
+            {
+                var r=LocalEquipmentTransferPackets.ReadCarve(packet.Body);
+                return new(packet.Sequence,LocalEquipmentCraftMethod.Carve,0,r.Source,r.Equipment,SourceSlot:r.Destination,
+                    Selection:r.KeepLevel|r.KeepForge<<1,Mode:r.Mode){InheritTargetId=r.Product};
+            }
+            if(opcode==LocalEquipmentTransferPackets.Convert)
+            {
+                var r=LocalEquipmentTransferPackets.ReadConversion(packet.Body);
+                return new(packet.Sequence,LocalEquipmentCraftMethod.Convert,0,r.Slot,r.Equipment,r.TicketSlot)
+                    {BookItemId=r.Ticket,RawMethod=r.InstanceFlag};
+            }
+            if(opcode==LocalEquipmentTransferPackets.Breath)
+            {
+                var r=LocalEquipmentTransferPackets.ReadBreath(packet.Body);
+                return new(packet.Sequence,LocalEquipmentCraftMethod.ChronicleBreath,r.List,r.Slot,r.Equipment,r.MaterialSlot,
+                    Selection:r.Option){BookItemId=r.Material};
+            }
             if(opcode==LocalEquipmentCraftPackets.TextureOpcode)
             {
                 var r=LocalEquipmentCraftPackets.ReadTexture(packet.Body);

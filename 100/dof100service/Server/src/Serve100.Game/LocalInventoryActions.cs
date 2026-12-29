@@ -44,6 +44,7 @@ public sealed record LocalInventoryActionResult(string Status,LocalAccountSnapsh
 public static class LocalInventoryActionRules
 {
     public const uint Ticket=490706394,Converter=490021213;
+    public static bool GunbladerBook(uint item)=>item is >=10303196 and <=10303198 or >=490008331 and <=490008333 or 490023497;
     public static bool Volume(uint item)=>item is >=10149044 and <=10149088 or >=10160467 and <=10160469 or >=10162995 and <=10162998 or 10317368;
     public static LocalInventoryActionPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalInventoryActionCommand use,
         ILocalInventoryActionCatalog catalog,long time,int roll)
@@ -77,6 +78,8 @@ public static class LocalInventoryActionRules
         }
         var source=Bag(use.Source);
         uint id=source.Template.TemplateId;
+        if(use.Action==LocalInventoryAction.StoryBook&&(!Volume(id)||source.Count!=1||use.List!=0||use.Material!=0||use.Extra!=0))
+            throw new InvalidDataException("Wrong story book source");
         if(source.Template.Kind!=LocalItemKind.Stackable||use.Template!=0&&id!=use.Template
             ||actor.Level<source.Template.MinimumLevel||actor.Job>15||(source.Template.UsableJobs&(1<<actor.Job))==0)
             throw new InvalidDataException("Wrong consumable or character");
@@ -129,6 +132,7 @@ public static class LocalInventoryActionRules
                 var credit=new LocalRewardReceipt($"daybreak-extra:{day}:{source.InstanceId:N}",source.Template.ResourceHash,"credited");
                 return new(use,time,roll,catalog,actor,LocalAssetMutations.PlanChange(account,before,[..debits],[],new(),credit,actor));
             }
+            case LocalInventoryAction.Open when GunbladerBook(id)&&use.Template==id&&use.List==0&&source.Count==1:
             case LocalInventoryAction.Open when id is Ticket or Converter||catalog.StoneType(id) is not null&&actor.Town==38&&actor.Area==1:
                 return new(use,time,roll,catalog,actor,before);
             case LocalInventoryAction.BrightUpgrade when id==Ticket:
@@ -173,9 +177,9 @@ public static class LocalInventoryActionRules
             case LocalInventoryAction.StoryBook when Volume(id):
             {
                 ushort chapter=catalog.StoryQuest(id);
-                bool Known(LocalCharacter c)=>c.Gameplay.StoryVolumes.Contains(chapter)||c.Gameplay.Quests.Active.ContainsKey(chapter)
-                    ||c.Gameplay.Quests.Cleared.GetValueOrDefault(chapter)!=0;
-                if(chapter==0||Known(actor)||account.Characters.Any(c=>c.Id!=actor.Id&&Known(c)))
+                // C44 identifies its template. C507/139 identifies the chapter instead.
+                if(chapter is 0 or >=30000||(use.Target==0?use.Template!=id:use.Target!=chapter||use.Template!=0)
+                    ||LocalStoryBooks.Find(account,actor,chapter) is not null)
                     throw new InvalidDataException("Story is already unlocked or unavailable");
                 var next=actor with {Gameplay=actor.Gameplay with {StoryVolumes=actor.Gameplay.StoryVolumes.Add(chapter)}};
                 return new(use,time,roll,catalog,next,LocalAssetsRules.Consume(account,before,[..debits]));
@@ -242,7 +246,9 @@ public static class LocalInventoryActionRules
         }
         // Keep the whole item as a reserved instance. A vacant shelf cell never materializes a quest preview.
         var titles=held is null?shelf.Remove(key):shelf.SetItem(key,held with {Location=0,Slot=held.Template.FirstBagSlot});
-        var character=actor with {Gameplay=actor.Gameplay with {StoredTitles=titles}};
+        var clone=actor.Gameplay.CloneTitle;
+        if(clone is not null&&clone.Cell==key&&clone.Visible(titles,time)==0)clone=null;
+        var character=actor with {Gameplay=actor.Gameplay with {StoredTitles=titles,CloneTitle=clone}};
         return new(request,time,0,catalog,character,LocalItemRules.WithItems(before,items),ResultSlot:slot,ResultItem:request.Template);
     }
 

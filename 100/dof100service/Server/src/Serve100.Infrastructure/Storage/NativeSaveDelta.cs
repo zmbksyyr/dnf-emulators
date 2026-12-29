@@ -80,16 +80,17 @@ public static partial class NativeSaveExport
 
     internal static void Seed(SqliteConnection db,SqliteTransaction tx)=>Project(db,tx,true);
 
-    internal static void Flush(SqliteConnection db,SqliteTransaction tx)=>Project(db,tx,false);
+    internal static void Flush(SqliteConnection db,SqliteTransaction tx,Guid? upgradedEquipment=null)
+        =>Project(db,tx,false,upgradedEquipment?.ToString("N"));
 
-    private static void Project(SqliteConnection db,SqliteTransaction tx,bool seed)
+    private static void Project(SqliteConnection db,SqliteTransaction tx,bool seed,string? upgradedEquipment=null)
     {
         var local=new Database(db,tx,local:true);
         var native=new Database(db,tx);
         var keys=seed?local.Read("SELECT account FROM local_entry_accounts",r=>(r.GetString(0),false))
             :native.Read("SELECT account,COUNT(*)=1 AND MIN(domain)='character' FROM temp.s9a1_dirty GROUP BY account",
                 r=>(r.GetString(0),r.GetBoolean(1)));
-        foreach(var (key,onlyCharacter) in keys)ProjectAccount(local,native,key,seed,onlyCharacter);
+        foreach(var (key,onlyCharacter) in keys)ProjectAccount(local,native,key,seed,onlyCharacter,upgradedEquipment);
         if(!seed)native.Execute("""
             DELETE FROM temp.s9a1_before_account;
             DELETE FROM temp.s9a1_before_character;
@@ -97,7 +98,7 @@ public static partial class NativeSaveExport
             """);
     }
 
-    private static void ProjectAccount(Database local,Database native,string key,bool seed,bool onlyCharacter)
+    private static void ProjectAccount(Database local,Database native,string key,bool seed,bool onlyCharacter,string? upgradedEquipment)
     {
         var account=local.Read($"SELECT {AccountColumns} FROM local_entry_accounts WHERE account=@p0",ReadAccount,key).Single();
         if(native.Value("""
@@ -135,7 +136,7 @@ public static partial class NativeSaveExport
         var priorAccount=seed?null:native.Read($"SELECT {AccountColumns} FROM temp.s9a1_before_account WHERE cera IS NOT NULL AND account=@p0",
             ReadAccount,key).SingleOrDefault();
         var changes=seed||native.Value("SELECT 1 FROM temp.s9a1_dirty WHERE domain='items' AND account=@p0",key)!=null
-            ?ReadChanges(local,native,key,seed):[];
+            ?ReadChanges(local,native,key,seed,upgradedEquipment):[];
         var inventories=changes.SelectMany(pair=>new[]{pair.Before?.Owner,pair.After?.Owner}).OfType<long>().ToHashSet();
         bool vaultChanged=changes.Any(c=>c.Before?.List==12||c.After?.List==12);
         var names=current.Select(c=>c.Name.ToUpperInvariant()).ToHashSet();

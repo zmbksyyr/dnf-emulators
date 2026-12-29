@@ -97,6 +97,12 @@ public static class LocalWeiyangModule
         if(!login&&context.Session.Snapshot.Get<LocalAssetsSnapshot>()?.Items.Any(LocalWeiyangCompass.IsBagTicket)!=true)return null;
         var read=await context.Session.SubmitAsync(new LocalWeiyangInventoryCommand(),token);
         if(read.Outcome is not LocalWeiyangOutcome {Status:"Inventory"} inventory)return null;
+        await ProjectInventoryAsync(context,sequence,inventory,login,token);
+        return inventory;
+    }
+
+    internal static async ValueTask ProjectInventoryAsync(RouteContext context,ushort sequence,LocalWeiyangOutcome inventory,bool login,CancellationToken token)
+    {
         if(inventory.Imported is {} assets)
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,sequence,LocalAssetsModule.BagPacket(assets)),token);
         if(login&&!inventory.Odd.IsEmpty)
@@ -108,7 +114,6 @@ public static class LocalWeiyangModule
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,sequence,body),token);
             await context.RecordResultAsync("WeiyangInventory",$"list=48 count={inventory.Inventory.Length} imported={inventory.Imported is not null}");
         }
-        return inventory;
     }
 
     private sealed class Login(IFrameHandler inner):IFrameHandler,IBodyProbe

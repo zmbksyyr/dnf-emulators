@@ -130,7 +130,7 @@
             btn.type = "button";
             btn.dataset.itemId = String(item.id);
             if (typeof createItemIcon === "function") {
-                const icon = createItemIcon(item.id, 0);
+                const icon = createItemIcon(item.id, item.rarity);
                 icon.tabIndex = -1;
                 btn.append(icon);
             }

@@ -33,7 +33,8 @@ window.GmCatalogLayout = (() => {
             [...box.children].reduce((sum, node) => sum + (node === table ? 0 : node.offsetHeight), 0);
         const rowVar = prefix === "mail" ? "--gm-mail-row-height" : "--gm-catalog-row-height";
         const minimum = parseFloat(getComputedStyle(table).getPropertyValue(rowVar)) || (prefix === "mail" ? 60 : 42);
-        const rows = Math.max(prefix === "mail" ? 1 : 3, Math.floor(height / minimum));
+        // 窄屏的物品行会分成两层，保留实际能完整显示的行数，避免末行操作被裁掉。
+        const rows = Math.max(1, Math.floor(height / minimum));
         box.style.setProperty("--row-height", Math.max(minimum, Math.floor(height / rows)) + "px");
         return Math.min(200, rows);
     }
@@ -114,7 +115,7 @@ window.GmCatalogLayout = (() => {
         for (const button of document.querySelectorAll("#stack-results .gm-add-item:not([aria-busy])")) {
             const row = snapshot.items.find(entry => entry.itemId === Number(button.dataset.itemId));
             button.title = row ? "清单数量 × " + row.count + "，点击继续添加" : "加入清单";
-            button.textContent = row ? "✓" : "＋";
+            button.textContent = row ? "追加" : "清单";
         }
     }
     document.addEventListener("gm:batch-changed", e => syncBatch(e.detail));
@@ -122,7 +123,7 @@ window.GmCatalogLayout = (() => {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "gm-add-item secondary";
-        button.textContent = "＋";
+        button.textContent = "清单";
         button.title = "加入清单";
         button.setAttribute("aria-label", item.name + " 加入清单");
         button.dataset.itemId = item.id;

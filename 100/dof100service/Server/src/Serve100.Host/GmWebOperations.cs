@@ -225,7 +225,7 @@ public sealed partial class GmWebService
             GiftMail(body,"newMail","新角色邮件"),GiftMail(body,"oldMail","老角色邮件"));
         if(row.Enabled&&!row.NewMail.Enabled&&!row.OldMail.Enabled)throw new InvalidDataException("新角色和老角色邮件至少启用一封。");
         long id=Operations.SaveCampaign(row);
-        return JsonResult(new {id,message=row.Enabled?"已保存，符合条件的角色在城镇里几秒内就会收到。":"已保存，活动未启用。"});
+        return JsonResult(new {id,message=row.Enabled?"已保存，符合条件的角色上线后会自动收到。":"已保存，活动未启用。"});
     }
     private async Task<IResult> SaveGiftSettings(HttpContext context,CancellationToken token)
     {

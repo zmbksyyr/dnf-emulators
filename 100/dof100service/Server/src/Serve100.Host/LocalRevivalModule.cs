@@ -17,10 +17,16 @@ public static class LocalRevivalModule
         var registered=new HashSet<RouteKey>();
         foreach(var route in inner)yield return route.Key.Transport==TransportKind.Game
             ?Register(route.Key,new SerializedHandler(route.Key.Opcode==35?new RecoveryHandler(route.Value,quests):route.Value)):Register(route.Key,route.Value);
+        var rest=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,9);
+        if(registered.Add(rest))
+        {
+            BodyProbes.Register(9,new ParseBodyProbe(body=>LocalTownStaminaModule.Read(body)));
+            yield return new(rest,new SerializedHandler(new LocalTownStaminaModule()));
+        }
         foreach(ushort opcode in new ushort[]{40,41,42,132})
         {
             var key=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,opcode);
-            if(registered.Add(key))yield return new(key,new SerializedHandler(new Handler(oculus)));
+            if(registered.Add(key))yield return new(key,new SerializedHandler(new Handler(oculus,quests)));
         }
         // Preserve the full frame in diagnostics. The reference's length check
         // never made these reports an authoritative production reward source.
@@ -35,7 +41,18 @@ public static class LocalRevivalModule
     private sealed class SerializedHandler(IFrameHandler handler) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
-        {var gate=ProjectionGate(context.Session);await gate.WaitAsync(token);try{return await handler.HandleAsync(packet,context,token);}finally{gate.Release();}}
+        {
+            var gate=ProjectionGate(context.Session);
+            await gate.WaitAsync(token);
+            try
+            {
+                var result=await handler.HandleAsync(packet,context,token);
+                if(packet.Opcode is 120 or 143&&result.Outcome is "LocalEntryTownReady" or "LocalEntryOculusReady")
+                    await LocalTownStaminaModule.LoginAsync(context,packet.Sequence,token);
+                return result;
+            }
+            finally{gate.Release();}
+        }
     }
     private sealed class RecoveryHandler(IFrameHandler inner,ILocalQuestCatalog? quests) : IFrameHandler
     {
@@ -66,6 +83,7 @@ public static class LocalRevivalModule
                 ..LocalSpecialAssetsModule.BuildProjection(outcome.Account.Selected!,assets,context.PetNames),
                 ..LocalCommerceModule.MailboxProjection(outcome.Account,announceUnread:false),
                 (19,LocalSkillsModule.SkillsBody(outcome.Account.Selected!)),
+                ..LocalSkillsModule.ComboProjection(outcome.Account.Selected!,context.Skills),
                 ..(quests is null?Array.Empty<(ushort,byte[])>():LocalQuestsModule.ProjectionPackets(outcome.Account.Selected!,assets,quests)),
                 (120,LocalEntryPackets.TownScene())];
             var frames=bodies.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,p.Opcode,packet.Sequence,p.Body,compressed:p.Opcode==356)).ToArray();
@@ -76,7 +94,7 @@ public static class LocalRevivalModule
             return result;
         }
     }
-    private sealed class Handler(ILocalOculusCatalog? oculus) : IFrameHandler
+    private sealed class Handler(ILocalOculusCatalog? oculus,ILocalQuestCatalog? quests) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -108,11 +126,12 @@ public static class LocalRevivalModule
                 &&context.Session.Snapshot.Get<LocalTownRecovery>() is {TutorialReturn:true,SelectorOnly:false} recovery
                 &&recovery.Current(outcome.Account))
                 return await LocalTutorialModule.ReturnAsync(outcome,recovery,context,packet.Sequence,token);
-            await SendAsync(outcome,context,packet.Sequence,packet.Opcode,token);
+            await SendAsync(outcome,context,packet.Sequence,packet.Opcode,token,quests);
             return new("LocalRevival"+outcome.Result,outcome.Reason);
         }
     }
-    public static async ValueTask SendAsync(LocalRevivalOutcome outcome,RouteContext context,ushort sequence,ushort opcode,CancellationToken token)
+    public static async ValueTask SendAsync(LocalRevivalOutcome outcome,RouteContext context,ushort sequence,ushort opcode,CancellationToken token,
+        ILocalQuestCatalog? quests=null)
     {
         await context.RecordResultAsync("LocalRevival"+outcome.Result,$"run={outcome.Run.RunId}; cycle={outcome.Run.DeathCycle}; reason={outcome.Reason}; UI=NOT_OBSERVED");
         if(outcome.Result==LocalRevivalStatus.Rejected)
@@ -145,7 +164,8 @@ public static class LocalRevivalModule
             // Start native teardown; actor/bag/skills restoration belongs to
             // the client's subsequent real town-position confirmation.
             var actor=LocalEntryModule.View(character);
-            if(context.Session.Snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.Oculus or LocalChannelKind.Ozma or LocalChannelKind.Siroco or LocalChannelKind.Fiendwar or LocalChannelKind.Prey,Position:{} point})
+            var channel=context.Session.Snapshot.Get<LocalChannelState>();
+            if(channel is {Kind:LocalChannelKind.Oculus or LocalChannelKind.Ozma or LocalChannelKind.Siroco or LocalChannelKind.Fiendwar or LocalChannelKind.Prey,Position:{} point})
                 actor=actor with {Town=checked((byte)point.Town),Area=checked((byte)point.Area),X=point.X,Y=point.Y,
                     Direction=point.Direction,AreaState=0};
             if(opcode==42&&context.Session.Snapshot.Get<LocalTownRecovery>() is {OzmaRetreatDungeon:>0} retreat)
@@ -164,6 +184,8 @@ public static class LocalRevivalModule
                 await Notice(24,LocalEntryPackets.Town(actor));
                 await Notice(2,LocalActorProjection.Mode1(context,actor,full:true));
                 await Notice(19,LocalSkillsModule.SkillsBody(character));
+                foreach(var combo in LocalSkillsModule.ComboProjection(character,context.Skills))
+                    await Notice(combo.Opcode,combo.Body);
                 await Notice(376,LocalSkillsModule.CommandLocksBody(character));
                 await Notice(14,LocalAssetsPackets.EquippedItems(outcome.Assets!.Worn.Select(LocalAssetsModule.ItemView).ToArray()));
                 await Notice(120,LocalEntryPackets.TownScene());
@@ -174,7 +196,11 @@ public static class LocalRevivalModule
                 await Notice(1330,LocalRaidPackets.GuideStatus(actor.Id));
                 return;
             }
-            await Notice(23,LocalEntryPackets.Area(actor));await Notice(24,LocalEntryPackets.Town(actor));
+            await Notice(23,LocalEntryPackets.Area(actor));
+            // N24 按任务完成表建场景，等 C35 恢复任务手册时 NPC 已经生成。
+            foreach(var p in LocalQuestsModule.ScenePackets(null,character,context.Session.Snapshot.Get<LocalAssetsSnapshot>(),channel,quests))
+                await Notice(p.Opcode,p.Body);
+            await Notice(24,LocalEntryPackets.Town(actor));
             if(character.Gameplay.Progression.WatcherGauge>0)
                 await Notice(2086,LocalFissureWatcherPackets.Balance(character.Gameplay.Progression.WatcherGauge));
             if(outcome.DeathReviveNotice)await Notice(32,LocalRevivalPackets.State(character.Id,true));

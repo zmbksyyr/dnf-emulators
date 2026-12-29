@@ -87,6 +87,10 @@ internal static class PlayerMailTests
         Check.Equal(20251231,LocalPlayerMailRules.DayId(new DateTimeOffset(2026,1,1,5,59,59,TimeSpan.FromHours(8)).ToUnixTimeSeconds()));
         Check.Equal(20260102,LocalPlayerMailRules.DayId(new DateTimeOffset(2026,1,2,6,0,0,TimeSpan.FromHours(8)).ToUnixTimeSeconds()));
         Check.Equal(f.Account.Characters[1].Id,LocalPlayerMailRules.Recipient(account,"mailreceiver",0).Id);
+        Check.Equal(f.Account.Characters[1].Id,LocalPlayerMailRules.Recipient(account,"mailreceiver",249).Id);
+        Check.Throws<LocalPlayerMailRejectedException>(()=>LocalPlayerMailRules.Recipient(account,"mailreceiver",250));
+        Check.Throws<LocalPlayerMailRejectedException>(()=>LocalPlayerMailRules.Plan(account,before,Send(before) with {Region=255},f.Policy,1770000000,Guid.NewGuid()));
+        Check.Throws<LocalPlayerMailRejectedException>(()=>LocalPlayerMailRules.Plan(account,before,Send(before) with {Region=7,SpecialRecipient=1},f.Policy,1770000000,Guid.NewGuid()));
         Check.Throws<LocalPlayerMailRejectedException>(()=>LocalPlayerMailRules.Recipient(account,"MailSender",0));
         Check.Throws<LocalPlayerMailRejectedException>(()=>LocalPlayerMailRules.Recipient(account,"missing",0));
         Check.Throws<LocalPlayerMailRejectedException>(()=>LocalPlayerMailRules.Plan(account,before,Send(before) with {Attachments=default},f.Policy,1770000000,Guid.NewGuid()));
@@ -135,7 +139,7 @@ internal static class PlayerMailTests
         }
         Dispatch.Current=new Initial(f.Account,f.Assets,new LocalPlayerMailExecutor(f.Store,f.Policy,new Inner()));
         await session.SubmitAsync(new Boot());
-        var lookup=(LocalPlayerMailOutcome)(await session.SubmitAsync(new LocalPlayerMailRecipientCommand(1,"otherhero"))).Outcome!;
+        var lookup=(LocalPlayerMailOutcome)(await session.SubmitAsync(new LocalPlayerMailRecipientCommand(1,"otherhero",7))).Outcome!;
         Check.Equal(receiver.Selected!.Id,lookup.Recipient!.Id);
         var handler=LocalPlayerMailModule.Routes().Single(x=>x.Key.Opcode==136).Value;
         async Task<string> GiftQuery(string name,byte region)
@@ -156,7 +160,12 @@ internal static class PlayerMailTests
         Check.Equal("000700",await GiftQuery("MailSender",0));
         Check.Equal("001500",await GiftQuery("NotFound",6));
         Check.Equal("001500",await GiftQuery("otherhero",7));
-        var send=Send(f.Assets) with {Recipient="OtherHero"};
+        var send=Send(f.Assets) with {Recipient="OtherHero",Region=7};
+        Check.Equal(LocalPlayerMailError.RecipientMissing,((LocalPlayerMailOutcome)(await session.SubmitAsync(send with {Region=6})).Outcome!).Error);
+        Check.Equal(LocalPlayerMailError.RecipientMissing,((LocalPlayerMailOutcome)(await session.SubmitAsync(send with {Recipient="MailReceiver"})).Outcome!).Error);
+        await session.SubmitAsync(new LocalPlayerMailRecipientCommand(2,"Missing",7));
+        Check.Equal(LocalPlayerMailError.RecipientMissing,((LocalPlayerMailOutcome)(await session.SubmitAsync(send)).Outcome!).Error);
+        await session.SubmitAsync(new LocalPlayerMailRecipientCommand(3,"otherhero",7));
         f.Policy.Rule=LocalMailAttachmentRule.Account;
         Check.Equal(LocalPlayerMailError.AccountBound,((LocalPlayerMailOutcome)(await session.SubmitAsync(send)).Outcome!).Error);
         f.Policy.Rule=LocalMailAttachmentRule.Free;

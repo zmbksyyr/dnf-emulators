@@ -38,7 +38,7 @@ internal static class EquipmentRepairTests
         yield return("Equipment repair independent native23 fields and scalar-float cost rounding",WireAndCost);
         yield return("Equipment repair uses default gold source independent of static shop placement",RegionalShop);
         yield return("Equipment repair exact batch payment UID guards rollback poison plan and reconnect",Storage);
-        yield return("Equipment repair real TCP23 and 217 single all replay rejection and SQL rollback",CommerceIntegrationTests.EquipmentRepairTcp);
+        yield return("Equipment repair real TCP23 single all replay rejection SQL rollback and C217 never charges",CommerceIntegrationTests.EquipmentRepairTcp);
         yield return("Equipment repair tool TCP23 pays one coupon per damaged item and replays absolute rows",CommerceIntegrationTests.EquipmentRepairToolTcp);
         yield return("Equipment repair emergency mode repairs worn and quick slots in a dungeon at the quick rate",Emergency);
         yield return("Equipment repair Lost Land tool checks the loaded scene and commits worn durability with the voucher",LostLandTool);
@@ -76,9 +76,6 @@ internal static class EquipmentRepairTests
         Check.Bytes(Convert.FromHexString("01E8030000030C000000"),LocalEquipmentRepairPackets.Repaired(1000,3,12));
         foreach(string hex in new[]{"","00000000000000","030C00010000000000","010C000100000000"})
             Check.Throws<ProtocolException>(()=>LocalEquipmentRepairPackets.Read(Convert.FromHexString(hex)));
-        foreach(string hex in new[]{"012700","002600","01B101"})LocalEquipmentRepairPackets.ReadAll(Convert.FromHexString(hex));
-        foreach(string hex in new[]{"","0127","01270000"})
-            Check.Throws<ProtocolException>(()=>LocalEquipmentRepairPackets.ReadAll(Convert.FromHexString(hex)));
         var definition=new Catalog().FindRepair(20)!;
         Check.Equal(113u,LocalEquipmentRepairRules.Cost(definition,0));
         Check.Equal(88u,LocalEquipmentRepairRules.Cost(definition,10));

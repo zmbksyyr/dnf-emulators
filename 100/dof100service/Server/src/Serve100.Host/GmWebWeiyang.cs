@@ -18,8 +18,7 @@ public sealed partial class GmWebService
         {
             var row=ReadCharacter(id);
             if(row is null)return Error("角色不存在，请刷新角色列表。",404);
-            if(row.Account!=LocalAccountSnapshot.LocalAccount)return Error("仅限本机 local 账号测试未央幻境。",403);
-            var reply=await operators.WeiyangLobbyAsync((ushort)id,token);
+            var reply=await operators.WeiyangLobbyAsync(row.Account,(ushort)id,token);
             if(reply.Status!="Moved")return Error(reply.Reason??"角色当前无法传送。",409);
             return JsonResult(new {message="已传送到未央幻境云珂附近。",status=reply.Status});
         }
@@ -35,19 +34,12 @@ public sealed partial class LocalGmOperatorService
 {
     public LocalPartyWorld? TownWorld {get;init;}
 
-    internal async Task<LocalGmOperatorReply> WeiyangLobbyAsync(ushort character,CancellationToken token)
+    internal async Task<LocalGmOperatorReply> WeiyangLobbyAsync(string account,ushort character,CancellationToken token)
     {
         static LocalGmOperatorReply Reject(string reason)=>new("Rejected",Guid.Empty,reason);
-        if(route is null||character is 0 or ushort.MaxValue)return Reject("需要有效的在线角色。");
-        var candidates=_sessions.Values.Select(s=>(Session:s,Snapshot:s.Snapshot))
-            .Where(p=>p.Snapshot.Active&&p.Snapshot.Get<LocalAccountSnapshot>() is
-                {Account:LocalAccountSnapshot.LocalAccount,Phase:LocalEntryPhase.TownReady,Selected:{} c}&&c.Id==character).ToArray();
-        if(candidates.Length!=1)return Reject("请让目标角色在 CH.69 进入城镇。");
-        var (owner,snapshot)=candidates[0];
-        if(route(owner) is not {ChannelId:LocalChannelCatalog.WeiyangId} connection||!ReferenceEquals(connection.Session,owner))
-            return Reject("请先切换到 CH.69 云上长安。");
-        var account=snapshot.Get<LocalAccountSnapshot>()!;
-        var target=new LocalGmSelection(owner.Id,account.Account,character,account.Epoch,snapshot.Get<LocalChannelState>()?.SelectionGeneration);
+        if(FindSceneTarget(account,character) is not {} scene)return Reject("请让目标角色在 CH.69 进入城镇。");
+        var (owner,connection,_,target)=scene;
+        if(connection.ChannelId!=LocalChannelCatalog.WeiyangId)return Reject("请先切换到 CH.69 云上长安。");
         await LocalRevivalModule.ProjectionGate(owner).WaitAsync(token);
         try
         {

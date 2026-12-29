@@ -143,6 +143,15 @@ public sealed class LocalInventoryActionCatalog(PvfResourceProvider provider,Loc
         string path=_resources.Resolve("stackable",id),text=_resources.Text(path);
         var script=new GiftResourceScript(text);
         ushort chapter=0;
+        if(LocalInventoryActionRules.GunbladerBook(id))
+        {
+            uint page=id switch {490023497=>2,<=10303198=>id-10303196,_=>id-490008331};
+            if(script.Section("action type")!="`[gunblader story book]`"||script.Section("stackable type")!="`[waste]` 1"
+                ||script.Section("action usable place")!="`[village]` `[seria room]`"||script.Section("stack limit")!="1"
+                ||script.Section("usable job")!="`[all]`"||script.Section("unlimited waste")!="1"
+                ||script.Section("int data")!=page.ToString(CultureInfo.InvariantCulture)+" 1091"||script.Section("string data").Length==0)
+                throw new InvalidDataException("Gunblader reading book changed");
+        }
         if(LocalInventoryActionRules.Volume(id))
         {
             const string prefix="`[story book]` ";

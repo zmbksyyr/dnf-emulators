@@ -81,7 +81,7 @@ public sealed partial class LocalPartyWorld
 
         async ValueTask Forget(Peer viewer,Peer subject)
         {
-            if(!viewer.GuildRoster.Remove(subject.Id)||SameParty(viewer,subject)||SameScene(viewer,subject))return;
+            if(!viewer.GuildRoster.Remove(subject.Id)||SameParty(viewer,subject)||SameScene(viewer,subject)||FriendRosterPeer(viewer,subject))return;
             if(viewer.Known.Remove(subject.Id,out var known))
                 await SendFramesAsync(viewer,0,[(0,LocalPartyWorldPackets.ActorRemoveOpcode,ActorBody(known.Actor))],token);
         }

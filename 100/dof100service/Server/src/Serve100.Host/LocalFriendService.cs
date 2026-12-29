@@ -34,9 +34,11 @@ public sealed partial class LocalFriendService(LocalPartyWorld world,ILocalSocia
     private static LocalFriendPackets.FriendRow? Row(LocalSocialCharacter character,byte channel)
         =>WireName(character.Name) is {} name?new(Region,channel,name,character.Level,character.Job,character.GrowType):null;
 
-    private async ValueTask<byte[]> ListBodyAsync(ushort owner,CancellationToken token)
+    private async ValueTask<byte[]> ListBodyAsync(ushort owner,CancellationToken token,
+        LocalAccountFriendView? book=null,IReadOnlyList<ushort>? owners=null)
     {
         var list=await store.ListAsync(owner,LocalSocialKind.Friend,token);
+        await world.RefreshFriendRosterAsync(owner,store,token,list,book,owners);
         var online=await world.OnlineChannelsAsync(list.Select(c=>c.Id),token);
         var rows=list.Select(c=>Row(c,online.TryGetValue(c.Id,out byte ch)?ch:(byte)0)).OfType<LocalFriendPackets.FriendRow>().ToArray();
         return LocalFriendPackets.FriendList(rows);
@@ -73,6 +75,7 @@ public sealed partial class LocalFriendService(LocalPartyWorld world,ILocalSocia
                 return ("LocalAddFriendExisting",$"owner={owner}; target={target.Id}");
         }
         await Ack(context,opcode,sequence,[1],token);
+        await world.RefreshFriendRosterAsync(owner,store,token);
         var online=await world.OnlineChannelsAsync([target.Id],token);
         if(Row(target,online.TryGetValue(target.Id,out byte ch)?ch:(byte)0) is {} row)
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalFriendPackets.FriendListOpcode,0,
@@ -90,6 +93,7 @@ public sealed partial class LocalFriendService(LocalPartyWorld world,ILocalSocia
             return ("LocalDeleteFriendNotFound",$"owner={owner}; name={name}");
         }
         await Ack(context,opcode,sequence,[1],token);
+        await world.RefreshFriendRosterAsync(owner,store,token);
         if(WireName(target.Name) is {} wire)
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalFriendPackets.FriendListOpcode,0,
                 LocalFriendPackets.FriendDeleted(Region,wire)),token);
@@ -101,16 +105,21 @@ public sealed partial class LocalFriendService(LocalPartyWorld world,ILocalSocia
     {
         bool current=(await world.OnlineChannelsAsync([actor],token)).TryGetValue(actor,out byte channel);
         if(current!=online)return;
-        if(online)
-            await world.SendToActorAsync(actor,0,LocalFriendPackets.FriendListOpcode,await ListBodyAsync(actor,token),token);
-        await AccountPresenceAsync(actor,online,token);
         var owners=await store.OwnersOfAsync(actor,LocalSocialKind.Friend,token);
+        var book=await store.ReadAccountFriendsAsync(actor,!online,token);
+        if(online)
+            await world.SendToActorAsync(actor,0,LocalFriendPackets.FriendListOpcode,await ListBodyAsync(actor,token,book,owners),token);
+        if(book is not null)await AccountPresenceAsync(actor,online,book,token);
         if(owners.Count==0||WireName(name) is not {} wire)return;
         // 事件按序处理，但处理时角色可能已再次下线/上线；以当前在线状态为准，避免报错状态。
         current=(await world.OnlineChannelsAsync([actor],token)).TryGetValue(actor,out channel);
         if(current!=online)return;
         byte[] body=LocalFriendPackets.FriendPresence(channel,Region,wire);
-        foreach(ushort owner in owners)
-            if(owner!=actor)await world.SendToActorAsync(owner,0,LocalFriendPackets.FriendPresenceOpcode,body,token);
+        var viewers=await world.OnlineChannelsAsync(owners,token);
+        foreach(var owner in viewers.Keys)
+        {
+            if(owner==actor)continue;
+            await world.SendToActorAsync(owner,0,LocalFriendPackets.FriendPresenceOpcode,body,token);
+        }
     }
 }

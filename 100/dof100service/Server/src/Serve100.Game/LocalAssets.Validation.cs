@@ -109,6 +109,8 @@ public static partial class LocalAssetsRules
         LocalCharacterRenameRules.RequireUnchanged(previous,character);
         if(!LocalWeaponSkinRules.Same(previous.Gameplay.WeaponSkins,character.Gameplay.WeaponSkins))
             throw new InvalidDataException("Weapon skin state requires its dedicated proof");
+        if(!LocalAvatarPresetRules.Same(previous.Gameplay.AvatarPresets,character.Gameplay.AvatarPresets))
+            throw new InvalidDataException("Avatar presets require their dedicated transaction");
         if(previous.Gameplay.AuraSkinUnlocked!=character.Gameplay.AuraSkinUnlocked||previous.Gameplay.PetSkinUnlocked!=character.Gameplay.PetSkinUnlocked)
             throw new InvalidDataException("Aura skin unlock requires its dedicated ticket proof");
         if(before.TreasureGauge!=next.TreasureGauge)throw new InvalidDataException("Treasure gauge changes require their dedicated lucky-box proof");
@@ -118,9 +120,9 @@ public static partial class LocalAssetsRules
         LocalSkillBuilds.Validate(character.Gameplay);
         LocalSkillStyles.ValidateTransition(previous.Gameplay,character.Gameplay,previous.Level!=character.Level);
         LocalGoldExpansionRules.ValidateTransition(account,before,character,next);
-        Guid unsealed=LocalMagicSealRules.ValidateTransition(account,before,character,next);
         var repaired=LocalEquipmentRepairRules.ValidateTransition(account,before,character,next,repairCatalog);
         var crafted=LocalEquipmentCraftRules.ValidateTransition(account,before,character,next,craftCatalog,craftTemplates);
+        Guid unsealed=LocalMagicSealRules.ValidateTransition(account,before,character,next,crafted);
         LocalSharedMaterialRules.ValidateImports(previous,character,before,next);
         LocalFateExchangeRules.ValidateTransition(account,before,character,next);
         LocalFateRules.ValidateCollectionTransition(account,before,character,next);
@@ -142,6 +144,7 @@ public static partial class LocalAssetsRules
                 || !LocalItemRules.SameProfile(character.Gameplay,previous.Gameplay)))
             throw new InvalidDataException("Inventory expansion must buy one next stage without changing any other character or asset fact");
         var additions=ValidateReceiptAdditions(before,next);
+        var epicWeapon=LocalEpicProduction.ValidateOption(account,before,character,next,additions);
         if(before.CashPurchases.Any(p=>!next.CashPurchases.TryGetValue(p.Key,out var current) || current.PeriodStart<p.Value.PeriodStart
                 || current.PeriodStart==p.Value.PeriodStart && current.Count<p.Value.Count)
             || next.CashPurchases.Any(p=>p.Key==0 || p.Value.Count==0 || p.Value.PeriodStart<0)
@@ -218,7 +221,7 @@ public static partial class LocalAssetsRules
                     && !(row.InstanceId==expertEnchanted && row.Attributes.Enchantment!=0
                         && Frozen(old,LocalEquipmentCraftRules.WithAttributes(row,row.Attributes with
                             {Enchantment=old.Attributes.Enchantment,EnchantUpgradeCount=old.Attributes.EnchantUpgradeCount})))
-                    && row.InstanceId!=unsealed && !repaired.Contains(row.InstanceId) && !crafted.Contains(row.InstanceId))
+                    && row.InstanceId!=unsealed && row.InstanceId!=epicWeapon && !repaired.Contains(row.InstanceId) && !crafted.Contains(row.InstanceId))
                 || oldReserved.Any(x=>x.InstanceId==row.InstanceId) && row.Count!=old.Count && !transferred.Contains(row.InstanceId))
                 throw new InvalidDataException("Gameplay mutation forges an identity or changes a frozen asset");
         }

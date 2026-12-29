@@ -22,7 +22,7 @@
     dialog.innerHTML = `
       <div class="gf-head">
         <h2 id="gm-favorites-title">收藏</h2><span class="gf-target"></span>
-        <button type="button" class="gf-close" aria-label="关闭收藏">×</button>
+        <button type="button" class="gf-close" aria-label="关闭收藏">关闭</button>
       </div>
       <div class="gf-tools">
         <input type="search" placeholder="搜名称、物品代码或功能" aria-label="搜索收藏">
@@ -35,7 +35,7 @@
     const body = find(".gf-body"), search = find("input"), feedback = find(".gf-feedback");
     document.body.append(dialog);
     const isOpen = () => dialog.hasAttribute("open");
-    const trigger = action("★ 收藏", () => isOpen() ? close() : open());
+    const trigger = action("收藏", () => isOpen() ? close() : open());
     trigger.id = "gm-favorites-open";
     trigger.setAttribute("aria-haspopup", "dialog");
     trigger.setAttribute("aria-controls", dialog.id);
@@ -66,7 +66,7 @@
     const saved = id => store.singles().find(row => row.id === Number(id));
     function syncStar(star) {
         const active = !!saved(star.dataset.itemId);
-        star.textContent = active ? "★" : "☆";
+        star.textContent = active ? "取消收藏" : "收藏物品";
         star.title = (active ? "取消收藏 " : "收藏 ") + star.dataset.itemName;
         star.setAttribute("aria-label", star.title);
         star.setAttribute("aria-pressed", String(active));
@@ -100,14 +100,33 @@
         syncStar(star);
         return star;
     }
+    function menu(event, item, getCount) {
+        document.getElementById("gm-favorite-menu")?.remove();
+        const popup = node("div");
+        popup.id = "gm-favorite-menu";
+        popup.popover = "auto";
+        popup.setAttribute("role","menu");
+        const choice = button(item, getCount);
+        choice.setAttribute("role","menuitem");
+        choice.addEventListener("click", () => popup.hidePopover());
+        popup.append(choice);
+        popup.ontoggle = e => { if (e.newState === "closed") popup.remove(); };
+        (event.target.closest("dialog") || document.body).append(popup);
+        popup.showPopover();
+        popup.style.left = Math.min(event.clientX, innerWidth - popup.offsetWidth - 8) + "px";
+        popup.style.top = Math.min(event.clientY, innerHeight - popup.offsetHeight - 8) + "px";
+        choice.focus({preventScroll:true});
+    }
     function updateTarget() {
         const who = context.getCharacter(), info = context.getStatus();
         const target = find(".gf-target");
         target.textContent = who ? "收件人  " + who.name + " · " + (who.cid != null ? "CID " + who.cid :
             "账号 " + (who.accountName || who.accountId)) : "尚未选择角色";
         target.title = target.textContent;
-        const issue = !who ? "请先选择角色" : !info.mailReady ? "邮件服务尚未就绪" : info.busy ? "操作处理中" : "";
+        const bag = window.GmSend.autoBag();
+        const issue = !who ? "请先选择角色" : !(bag ? info.adminReady : info.mailReady) ? "服务尚未就绪" : info.busy ? "操作处理中" : "";
         for (const send of body.querySelectorAll(".gf-send")) {
+            send.textContent = "发送";
             send.disabled = !!issue;
             send.title = issue || "发给 " + who.name;
         }
@@ -138,12 +157,12 @@
         const send = kind === "equipment" ? action("配置", locate) : action("发送", () => {
             if (count.reportValidity()) window.GmSend.sendStackable({id,name},count.valueAsNumber);
         }, "primary gf-send");
-        row.append(button(item), createItemIcon(id,0), pick, count, send);
+        row.append(button(item), createItemIcon(id,item.rarity,pick.querySelector("strong")), pick, count, send);
         return row;
     }
     function collectionRow(preset) {
         const row = node("div","gf-row");
-        const star = action(preset.star ? "★" : "☆", () => {
+        const star = action(preset.star ? "取消收藏" : "收藏", () => {
             if (change(() => store.toggle("stars",preset.id))) render();
         }, "gf-star");
         star.title = (preset.star ? "取消收藏 " : "收藏 ") + preset.name;
@@ -169,13 +188,13 @@
             frag.append(node("h3", "", title + "  ·  " + rows.length), list);
         }
         const items = store.singles().filter(row => matches(row.name) || matches("#" + row.id));
-        group("单件收藏", items.map(singleRow), "在发放列表点 ☆，一起保存物品和常用数量。");
+        group("单件收藏", items.map(singleRow), "在物品发送列表右键收藏，可保存常用数量。");
         const collections = store.list().filter(row => matches(row.name) ||
             row.items.some(item => matches(item.name) || matches("#" + item.itemId)));
         group("收藏组合", collections.map(collectionRow), "在组合库中保存发放清单。");
-        const links = [...document.querySelectorAll(".tool-navigation #gm-links-pinned [data-tab]")];
-        group("常用功能", links.filter(tab => matches(tab.title || tab.textContent)).map(tab =>
-            action(tab.title || tab.textContent, () => leave(() => tab.click()))), "在页面标题旁点 ☆ 添加常用功能。", "gf-links");
+        const links = [...document.querySelectorAll(".tool-navigation [data-gm-pinned]")];
+        group("常用功能", links.filter(tab => matches(tab.dataset.gmTitle || tab.textContent)).map(tab =>
+            action(tab.dataset.gmTitle || tab.textContent, () => leave(() => tab.click()))), "可在页面标题旁添加常用功能。", "gf-links");
         if (!frag.childElementCount) frag.append(node("p", "gf-hint", "没有匹配的收藏。"));
         body.replaceChildren(frag);
         updateTarget();
@@ -199,5 +218,5 @@
         syncStars();
         if (isOpen()) render();
     });
-    window.GmFavorites = {button, open, count:id => saved(id)?.count ?? 1};
+    window.GmFavorites = {button, menu, open, count:id => saved(id)?.count ?? 1};
 })();

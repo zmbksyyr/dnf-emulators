@@ -5,7 +5,7 @@ using Microsoft.Data.Sqlite;
 
 namespace Serve100.Host;
 
-// 连接和事务由离线编辑入口持有；这里不提交、不切换库、不操作在线会话。
+// 修改只使用传入的连接与事务。EditSaveAsync 负责选择在线会话或离线存档并提交。
 internal static partial class GmNativeCharacter
 {
     public static object? Handle(SqliteConnection db,SqliteTransaction tx,long cid,long uid,string route,JsonElement? body)
@@ -52,6 +52,7 @@ internal static partial class GmNativeCharacter
         public DateTimeOffset Now { get; }=DateTimeOffset.UtcNow;
         public string Stamp=>Now.UtcDateTime.ToString("O",CultureInfo.InvariantCulture);
         private bool verified;
+        private string? account;
 
         private SqliteCommand Command(string sql,params object[] args)
         {
@@ -70,6 +71,9 @@ internal static partial class GmNativeCharacter
             cmd.CommandText=sql;
             if(sql.Contains("$c",StringComparison.Ordinal))cmd.Parameters.AddWithValue("$c",cid);
             if(sql.Contains("$a",StringComparison.Ordinal))cmd.Parameters.AddWithValue("$a",uid);
+            if(sql.Contains("$owner",StringComparison.Ordinal))
+                cmd.Parameters.AddWithValue("$owner",account??=GmWebService.AccountKey(db,tx,uid)
+                    ??throw new InvalidDataException("未找到对应的游戏账号。"));
             for(int i=0;i<args.Length;i++)cmd.Parameters.AddWithValue("$p"+i,args[i]);
             return cmd;
         }

@@ -143,6 +143,19 @@ public sealed record LocalClassicRaidRun(bool Prey,bool Single)
     private bool Passable(int area)=>area is not (19 or 21 or 23 or 27 or 28 or 29)||Cleared.Contains(FiendMap(area));
     private bool BossOpen=>Passable(27)&&Passable(28)&&Passable(29);
 
+    // 普通路线的空地也有 DGN。只有实际占领该格的敌军、设施和已解锁的罗什触发遭遇。
+    public (uint Dungeon,uint? Maze) FiendEncounter(int area,int elapsed)
+    {
+        uint id=FiendMap(area);
+        if(Prey||id==0)return default;
+        var field=Advance(elapsed);
+        var wave=field.Forces.FirstOrDefault(w=>w.Area==area);
+        if(!Single&&wave==null&&area is not (15 or 17 or 19 or 21 or 23 or >=27 and <=31))return default;
+        if(!field.Available(elapsed).Contains(id))return default;
+        // 移动敌军种类 1..4 对应同一 DGN 内的迷宫 0..3，战斗随机种子独立。
+        return (id,wave==null?null:(uint)(wave.Kind-1));
+    }
+
     public bool CanMove(int from,int to)
     {
         if(Prey)return (from,to) is (2,3) or (3,4 or 5) or (4 or 5,3);

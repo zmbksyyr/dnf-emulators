@@ -7,22 +7,51 @@ namespace Serve100.Host;
 public static class LocalPrivilegeModule
 {
     private sealed record Stamp(Guid Owner,long Epoch,int Character,LocalPrivilegeState State,bool Active,int Day);
-    private sealed class Projection {public Stamp? Last;public Guid BuffRun;}
+    private sealed class Projection {public Stamp? Last;public Guid BuffRun;public long BuffExpiry;}
+    private static readonly ConditionalWeakTable<GameSession,Projection> Sent=new();
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,Action<uint> prepare,
-        Func<DateTimeOffset>? clock=null)
+        Func<DateTimeOffset>? clock=null,ILocalQuestCatalog? quests=null)
     {
         BodyProbes.Register(LocalPrivilegePackets.PanelOpcode,new ParseBodyProbe(body=>LocalPrivilegePackets.ReadClaim(body)));
         BodyProbes.Register(LocalPrivilegePackets.TeleportOpcode,new ParseBodyProbe(body=>LocalPrivilegePackets.ReadTeleport(body)));
         clock??=()=>DateTimeOffset.UtcNow;
-        var sent=new ConditionalWeakTable<GameSession,Projection>();
         foreach(var route in inner)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1}
-                ?new(route.Key,new Handler(route.Value,sent,prepare,clock)):route;
+                ?new(route.Key,new Handler(route.Value,prepare,clock,quests)):route;
         foreach(ushort opcode in new[]{LocalPrivilegePackets.PanelOpcode,LocalPrivilegePackets.TeleportOpcode})
-            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(null,sent,prepare,clock));
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(null,prepare,clock,quests));
     }
-    private sealed class Handler(IFrameHandler? inner,ConditionalWeakTable<GameSession,Projection> sent,Action<uint> prepare,
-        Func<DateTimeOffset> clock):IFrameHandler
+
+    internal static async ValueTask ProjectAsync(RouteContext context,LocalAccountSnapshot account,DateTimeOffset now,
+        ushort sequence,CancellationToken token,bool panel=true)
+    {
+        var projection=Sent.GetOrCreateValue(context.Session);
+        var state=account.Premium.Privilege;
+        bool active=state.Active(now);
+        var run=context.Session.Snapshot.Get<LocalDungeonState>();
+        bool wanted=active&&run is {Phase:LocalDungeonPhase.Ready,Definition:{} dungeon}&&run.RunId!=Guid.Empty
+            &&LocalPrivilegeRules.HasDungeonBuff(dungeon.Id);
+        Guid next=wanted?run!.RunId:Guid.Empty;
+        long expiry=wanted?state.ExpiresAt:0;
+        ValueTask Send(ushort opcode,byte[] body)
+            =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
+        if(next!=projection.BuffRun||expiry!=projection.BuffExpiry)
+        {
+            if(projection.BuffRun!=Guid.Empty)
+                await Send(LocalPrivilegePackets.BuffRemoveOpcode,LocalPrivilegePackets.BuffRemove(LocalPrivilegeRules.DungeonBuff));
+            if(wanted)
+                await Send(LocalPrivilegePackets.BuffAddOpcode,LocalPrivilegePackets.BuffAdd(LocalPrivilegeRules.DungeonBuff,checked((uint)expiry)));
+            projection.BuffRun=next;
+            projection.BuffExpiry=expiry;
+        }
+        if(!panel)return;
+        await Send(LocalPrivilegePackets.PanelOpcode,LocalPrivilegePackets.Panel(active,checked((uint)state.ExpiresAt),LocalPrivilegeRules.DailyReady(state,now),
+            (uint)state.Days,state.Claimed,LocalPrivilegeRules.Season,(uint)Math.Max(0,(state.ExpiresAt-now.ToUnixTimeSeconds()+86399)/86400)));
+        projection.Last=new Stamp(account.OwnerGuid,account.Epoch,account.Selected!.Id,state,active,LocalPrivilegeRules.Day(now));
+    }
+
+    private sealed class Handler(IFrameHandler? inner,Action<uint> prepare,
+        Func<DateTimeOffset> clock,ILocalQuestCatalog? quests):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -38,7 +67,7 @@ public static class LocalPrivilegeModule
             var result=inner is not null?await inner.HandleAsync(packet,context,token)
                 :packet.Opcode==LocalPrivilegePackets.TeleportOpcode?await Teleport():await Claim();
             var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
-            if(account?.Selected is null||!LocalEntryRules.Owns(account,context.Session.Id)){sent.Remove(context.Session);return result;}
+            if(account?.Selected is null||!LocalEntryRules.Owns(account,context.Session.Id)){Sent.Remove(context.Session);return result;}
             // 从未购买过的账号不多发任何包。
             if(account.Premium.Privilege==LocalPrivilegeState.Empty)
             {
@@ -46,11 +75,14 @@ public static class LocalPrivilegeModule
                     await Send(0,LocalPrivilegePackets.PanelOpcode,LocalPrivilegePackets.Panel(false,0,false,0,0,LocalPrivilegeRules.Season,0));
                 return result;
             }
-            var projection=sent.GetOrCreateValue(context.Session);
-            await DungeonBuff();
-            if(account.Phase!=LocalEntryPhase.TownReady||context.Session.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle})return result;
+            var projection=Sent.GetOrCreateValue(context.Session);
+            if(account.Phase!=LocalEntryPhase.TownReady||context.Session.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle})
+            {
+                await ProjectAsync(context,account,clock(),packet.Sequence,token,panel:false);
+                return result;
+            }
             var now=clock();int day=LocalPrivilegeRules.Day(now);
-            if(account.Premium.Privilege.Active(now)&&account.Premium.Privilege.LastDay<day&&projection.Last?.Day!=day)
+            if(account.Premium.Privilege.Active(now)&&account.Premium.Privilege.LastDay<day)
             {
                 var visit=await Submit(LocalPrivilegeRules.Visit);
                 await context.RecordResultAsync("LocalPrivilegeVisit"+visit.Status,visit.Reason??"Login day recorded");
@@ -59,26 +91,13 @@ public static class LocalPrivilegeModule
             var state=account.Premium.Privilege;bool active=state.Active(now);
             var stamp=new Stamp(account.OwnerGuid,account.Epoch,account.Selected!.Id,state,active,day);
             var last=projection.Last;
-            if(last==stamp&&packet.Opcode!=LocalPrivilegePackets.PanelOpcode)return result;
+            if(last==stamp&&packet.Opcode!=LocalPrivilegePackets.PanelOpcode&&projection.BuffRun==Guid.Empty)return result;
             // 进城时的角色包已带标志；只有在城内购买或到期才需要重发自己的外观。
             if(last is not null&&last.Character==stamp.Character&&last.Active!=active||last is null&&packet.Opcode==64&&active)
                 await Send(0,2,LocalActorProjection.Mode0(context,LocalEntryModule.View(account.Selected)));
-            await Send(0,LocalPrivilegePackets.PanelOpcode,LocalPrivilegePackets.Panel(active,checked((uint)state.ExpiresAt),LocalPrivilegeRules.DailyReady(state,now),
-                (uint)state.Days,state.Claimed,LocalPrivilegeRules.Season,(uint)Math.Max(0,(state.ExpiresAt-now.ToUnixTimeSeconds()+86399)/86400)));
-            projection.Last=stamp;
+            await ProjectAsync(context,account,now,packet.Sequence,token,last!=stamp||packet.Opcode==LocalPrivilegePackets.PanelOpcode);
             return result;
 
-            async Task DungeonBuff()
-            {
-                var run=context.Session.Snapshot.Get<LocalDungeonState>();
-                bool wanted=run is {Phase:LocalDungeonPhase.Ready,Definition:{} dungeon}&&run.RunId!=Guid.Empty
-                    &&LocalPrivilegeRules.HasDungeonBuff(dungeon.Id)&&account!.Premium.Privilege.Active(clock());
-                Guid next=wanted?run!.RunId:Guid.Empty;
-                if(next==projection.BuffRun)return;
-                if(projection.BuffRun!=Guid.Empty)await Send(0,LocalPrivilegePackets.BuffRemoveOpcode,LocalPrivilegePackets.BuffRemove(LocalPrivilegeRules.DungeonBuff));
-                if(wanted)await Send(0,LocalPrivilegePackets.BuffAddOpcode,LocalPrivilegePackets.BuffAdd(LocalPrivilegeRules.DungeonBuff,checked((uint)account!.Premium.Privilege.ExpiresAt)));
-                projection.BuffRun=next;
-            }
             async Task<RouteResult> Claim()
             {
                 LocalPrivilegeOutcome? outcome=null;string? reason=null;
@@ -114,6 +133,7 @@ public static class LocalPrivilegeModule
             }
             async Task<RouteResult> Teleport()
             {
+                var origin=context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected;
                 LocalTeleportOutcome? outcome=null;string? reason=null;
                 try
                 {
@@ -130,7 +150,10 @@ public static class LocalPrivilegeModule
                 if(ok)
                 {
                     var actor=LocalEntryModule.View(outcome!.Account.Selected!);
-                    await Send(0,23,LocalEntryPackets.Area(actor));await Send(0,24,LocalEntryPackets.Town(actor));
+                    await Send(0,23,LocalEntryPackets.Area(actor));
+                    foreach(var p in LocalQuestsModule.ScenePackets(origin,outcome.Account.Selected!,outcome.Assets,
+                        context.Session.Snapshot.Get<LocalChannelState>(),quests))await Send(0,p.Opcode,p.Body);
+                    await Send(0,24,LocalEntryPackets.Town(actor));
                 }
                 await context.RecordResultAsync("LocalPrivilegeTeleport"+(outcome?.Result.ToString()??"Rejected"),reason??"Town move committed");
                 return new("LocalPrivilegeTeleport"+(outcome?.Result.ToString()??"Rejected"),reason);

@@ -17,6 +17,7 @@ public static class LocalSocialModule
         BodyProbes.Register(LocalSocialPackets.PartySearchOpcode,new ParseBodyProbe(body=>LocalSocialPackets.ReadPartySearch(body)));
         BodyProbes.Register(LocalSocialPackets.AddFriendOpcode,new ParseBodyProbe(body=>LocalSocialPackets.ReadAddFriend(body)));
         BodyProbes.Register(LocalFriendPackets.DeleteFriendOpcode,new ParseBodyProbe(body=>LocalFriendPackets.ReadDeleteFriend(body)));
+        BodyProbes.Register(LocalFriendPackets.FollowChannelOpcode,new ParseBodyProbe(body=>LocalFriendPackets.ReadFollowChannel(body)));
         foreach(var route in inner)yield return route;
         var friends=world is not null&&store is not null?new LocalFriendService(world,store):null;
         if(friends is not null)
@@ -30,15 +31,15 @@ public static class LocalSocialModule
                 yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),friends);
             }
         }
-        var handler=new Handler(world,friends);
+        var handler=new Handler(world,friends,store);
         foreach(ushort opcode in new ushort[]{LocalSocialPackets.SocialOpenOpcode,LocalSocialPackets.AddFriendOpcode,
-            LocalFriendPackets.DeleteFriendOpcode,
+            LocalFriendPackets.DeleteFriendOpcode,LocalFriendPackets.FollowChannelOpcode,
             LocalSocialPackets.PartySearchOpcode,LocalSocialPackets.GuildBoardRequestOpcode,
             LocalSocialPackets.GuildBoardDetailOpcode,LocalSocialPackets.GuildBoardLegacyOpcode})
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),handler);
     }
 
-    private sealed class Handler(LocalPartyWorld? world,LocalFriendService? friends):IFrameHandler
+    private sealed class Handler(LocalPartyWorld? world,LocalFriendService? friends,ILocalSocialStore? store):IFrameHandler
     {
         private static readonly Encoding NameEncoding=CreateNameEncoding();
         private static Encoding CreateNameEncoding()
@@ -86,6 +87,25 @@ public static class LocalSocialModule
                     var (code,detail)=await friends.DeleteAsync(context,owner,NameEncoding.GetString(nameBytes),packet.Sequence,token);
                     await context.RecordResultAsync(code,detail);
                     return new(code,detail);
+                }
+                case LocalFriendPackets.FollowChannelOpcode:
+                {
+                    byte[]? found=null;
+                    try
+                    {
+                        var (region,name)=LocalFriendPackets.ReadFollowChannel(packet.Body);
+                        if(world is not null&&store is not null)
+                            found=await world.FollowChannelAsync(context.Session,store,region,NameEncoding.GetString(name),token);
+                    }
+                    catch(ProtocolException){return await Reply(null);}
+                    return await Reply(found);
+
+                    async ValueTask<RouteResult> Reply(byte[]? channel)
+                    {
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,
+                            packet.Sequence,channel??LocalFriendPackets.Failure(1)),token);
+                        return channel is null?new("LocalFollowChannelUnavailable"):new("LocalFollowChannel",$"channel={channel[^1]}");
+                    }
                 }
                 case LocalSocialPackets.PartySearchOpcode:
                     bool directory;string keyword;

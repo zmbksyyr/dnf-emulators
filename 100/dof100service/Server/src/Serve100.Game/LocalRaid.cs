@@ -17,6 +17,7 @@ public sealed record LocalRaidState(uint Key,LocalRaidOptions? Options) : IModul
     public uint Sanity {get;init;}=100;
     public ushort GuideDeaths {get;init;}
     public LocalAssetGrant? PaidGuideTicket {get;init;}
+    public uint PaidEntry {get;init;}
     public long PaidClassicWeek {get;init;}
     public bool ResumedGuide {get;init;}
     public bool GuideFailed=>ValidOzma&&!Guide.Normal&&!Finished&&Timer?.Reported==LocalRaidTimer.Duration;
@@ -62,6 +63,7 @@ public sealed record LocalRaidOutcome(string Status,LocalCharacter? Leader=null,
 // 攻坚准备区只随本次选角存在，不能覆盖角色的城镇返回点。
 public static class LocalRaid
 {
+    public const ushort OzmaFinalQuest=12422;
     // Mirror the native selector without completing a quest or changing any reward prerequisites.
     public static ImmutableDictionary<ushort,byte> EntryFlags(LocalCharacter character,bool forQuestBook=false)
     {
@@ -79,7 +81,7 @@ public static class LocalRaid
             // 客户端按 12422 的完成标志隐藏夏特利等地的剧情 NPC（100000601 等），
             // 流放者山脉至奥兹玛主线进行中不能投影虚拟完成，否则任务无法交付。
             bool exileStory=forQuestBook&&(quests.Active.Keys.Any(IsExileStory)||quests.Cleared.Keys.Any(IsExileStory));
-            if(!exileStory&&!quests.Active.ContainsKey(12422)&&!flags.ContainsKey(12422))flags=flags.Add(12422,1);
+            if(!exileStory&&!quests.Active.ContainsKey(OzmaFinalQuest)&&!flags.ContainsKey(OzmaFinalQuest))flags=flags.Add(OzmaFinalQuest,1);
         }
         return flags;
     }
@@ -199,7 +201,7 @@ public static class LocalRaid
                 var bag=await inventory.ReadAssetsAsync(account,token);
                 var ticket=Tickets(raid,bag,guide!.Time.GetUtcNow()).FirstOrDefault();
                 if(ticket is null)return Expired();
-                return await Pay(inventory,bag,ticket,next with {PaidGuideTicket=new(ticket.Template,1,ticket.Attributes,ticket.Raw119)});
+                return await Pay(inventory,bag,ticket,next with {PaidGuideTicket=PaidTicket(ticket)});
             }
             return Result(new(clock.Running?"Pulse":"Opened",character,raid.Key,next,channel));
         }
@@ -271,7 +273,7 @@ public static class LocalRaid
                 var starting=raid with {Timer=LocalRaidTimer.Begin(guide!.Time)};
                 if(single||free)return Result(new("Starting",character,raid.Key,starting,channel));
                 // Multi-member admission uses the separate shared transaction. Only a solo paid ticket can be returned here.
-                if(classic)starting=starting with {PaidGuideTicket=new(tickets[0].Template,1,tickets[0].Attributes,tickets[0].Raw119),
+                if(classic)starting=starting with {PaidGuideTicket=PaidTicket(tickets[0]),
                     PaidClassicWeek=WeeklyReceiptPeriod(guide!.Time.GetUtcNow())};
                 return await Pay((ILocalAssetsStore)store,assets!,tickets[0],starting);
             default:return rejected;
@@ -284,7 +286,8 @@ public static class LocalRaid
             try
             {
                 LocalPreparedGameplayProof.Validate(write,account,bag,character,paid);
-                return new("LocalRaid",Prepared:new PreparedRaidWrite(write,team,channel,team.Timer!.Running?"Opened":"Starting"));
+                return new("LocalRaid",Prepared:new PreparedRaidWrite(write,team with {PaidEntry=ticket.Template.TemplateId},
+                    channel,team.Timer!.Running?"Opened":"Starting"));
             }
             catch{write.Dispose();throw;}
         }
@@ -302,7 +305,11 @@ public static class LocalRaid
             ?!assets.Receipts.ContainsKey(LocalSirocoRun.DailyKey(now))&&!assets.Receipts.ContainsKey(LocalSirocoRun.WeeklyKey(now,2))
             :!assets.Receipts.ContainsKey(LocalOzmaRun.DailyKey(now))&&!assets.Receipts.ContainsKey(LocalOzmaRun.WeeklyKey(now,2));
 
-    private static uint Ticket(LocalRaidState raid)
+    // 归队进度序列化和失败退票都要保留原票的完整数据，空详情也是已初始化的数组。
+    private static LocalAssetGrant PaidTicket(LocalItemAsset ticket)
+        =>new(ticket.Template,1,ticket.Attributes,ticket.Raw119,ticket.Detail);
+
+    public static uint Ticket(LocalRaidState raid)
         =>raid.Classic?.Ticket??raid.Siroco?.Ticket??(raid.Guide.Normal?LocalOzmaGuide.Ticket:LocalOzmaGuide.GuideTicket);
     private static string TicketName(uint ticket)=>ticket switch
     {
@@ -357,19 +364,25 @@ public static class LocalRaid
             {Channel=channel with {Position=origin with {X=x,Y=y}}});
     }
 
-    public static CommandEffect ChangeArea(LocalAccountSnapshot account,LocalChannelState channel,LocalTownChangeCommand change,bool active,LocalClassicRaidRun? battle=null)
+    public static CommandEffect ChangeArea(LocalAccountSnapshot account,LocalChannelState channel,LocalTownChangeCommand change,LocalRaidState? raid)
     {
+        bool boarding=raid is {ValidClassic:true,Classic.Prey:true,Timer.Running:false}&&change is {PreviousArea:2,Area:3};
+        var battle=boarding||raid is {ValidClassic:true,Timer.Running:true,Finished:false}?raid!.Classic:null;
+        // 漩涡结算回到基地后，走左门回最后防线，同时退出本人所在的攻坚队。
+        bool leaving=channel.Kind==LocalChannelKind.Fiendwar
+            &&raid is {Key:>0,ValidClassic:true,Classic:{Prey:false} field,Timer.Running:true,Finished:true}
+            &&change is {Area:1,NativeNpc:false}&&change.PreviousArea==(field.Single?33:2);
         // 45/50 的等待区由建团或加入攻坚队进入，不能从营地直接步行进入。
         int lastArea=ClassicChannel(channel.Kind)?1:2;
         if(!channel.Ready||account.Phase!=LocalEntryPhase.TownReady||channel.Position is not {} origin
             ||change.Town!=Town(channel.Kind)||origin.Town!=change.Town||change.PreviousTown!=origin.Town
             ||change.PreviousArea!=origin.Area
-            ||(battle!=null?!battle.CanMove(origin.Area,change.Area)
-                :active||origin.Area>lastArea||change.Area>lastArea||Math.Abs(origin.Area-change.Area)!=1)
+            ||!leaving&&(battle!=null?!battle.CanMove(origin.Area,change.Area)
+                :raid is {Key:>0}||origin.Area>lastArea||change.Area>lastArea||Math.Abs(origin.Area-change.Area)!=1)
             ||change.TransitionKind!=0||change.TargetNpcId!=0)
             return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.InvalidPhase,account));
         var target=new LocalTownPoint(origin.Town,change.Area,change.X,change.Y,change.Direction);
         return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.RaidAreaChanged,account)
-            {Channel=channel with {Position=target,LastTransition=null}});
+            {Channel=channel with {Position=target,LastTransition=null},LeftFiendRaid=leaving?raid:null});
     }
 }

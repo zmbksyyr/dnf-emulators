@@ -9,7 +9,7 @@ public sealed record LocalGmItemTarget(byte List,ushort Slot,uint Template,Guid 
 public sealed record LocalGmEquipmentOptions(byte Option,uint Material,ushort Grades,ImmutableArray<uint> KnownMaterials);
 public sealed record LocalGmItemCommand(string Account,ushort Character,Guid OperationId,long Revision,
     LocalGmItemAction Action,ImmutableArray<LocalGmItemTarget> Items,byte Upgrade=0,byte Forge=0,
-    LocalGmEquipmentOptions? Options=null) : SessionCommand
+    LocalGmEquipmentOptions? Options=null) : SessionCommand,ILocalGmTarget
 {
     [JsonIgnore] public string Key=>$"gm-items:{OperationId:N}";
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public LocalGmInventoryEdit? Edit {get;init;}
@@ -19,9 +19,6 @@ public sealed record LocalGmItemCommand(string Account,ushort Character,Guid Ope
 public static class LocalGmItemRules
 {
     private static string Input(LocalGmItemCommand op)=>JsonSerializer.Serialize(new {Version="WebItems/v1",Intent=op});
-    public static bool Ready(SessionSnapshot snapshot,LocalAccountSnapshot account)
-        =>account.Phase==LocalEntryPhase.TownReady&&!LocalSkillBuilds.IsDuel(snapshot.Get<LocalChannelState>())
-            &&LocalAssetsRules.CanMove(account,snapshot.Get<LocalDungeonState>(),snapshot.Get<LocalTownRecovery>());
 
     private static LocalAssetsSnapshot Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalGmItemCommand op,
         out LocalCharacter character)
@@ -66,6 +63,12 @@ public static class LocalGmItemRules
             {
                 if(opt.KnownMaterials.IsDefault||(opt.Material==0?opt.Grades!=0:!opt.KnownMaterials.Contains(opt.Material)))
                     throw new InvalidDataException("残香材料与词条不匹配。");
+                if(a.PendingChangeAbility!=0)throw new InvalidDataException("装备有待确认的遴选。");
+                if(a.FusionGrades>ushort.MaxValue||a.Amalgamation!=0&&!opt.KnownMaterials.Contains(a.Amalgamation))
+                    throw new InvalidDataException("现有残香或词条无法无损修改。");
+                rows[item.InstanceId]=row with {Attributes=a with
+                    {ChangeAbility=opt.Option,Amalgamation=opt.Material,FusionGrades=opt.Grades,
+                     FusionSource=opt.Material==a.Amalgamation?a.FusionSource:null}};
                 continue;
             }
             if(op.Upgrade>31||op.Forge>8||row.Template.Kind!=LocalItemKind.Weapon&&op.Forge!=0
@@ -77,7 +80,7 @@ public static class LocalGmItemRules
                 Raw119=row.Raw119.SetItem(10,op.Upgrade).SetItem(0x57,op.Forge)};
         }
         var next=debits.Count!=0?LocalAssetMutations.PlanChange(account,before,debits.ToImmutable(),[],new())
-            :op.Options==null?LocalItemRules.WithItems(before,rows.Values):before;
+            :LocalItemRules.WithItems(before,rows.Values);
         var receipt=new LocalRewardReceipt(op.Key,Input(op),op.Action.ToString());
         return next with {Receipts=before.Receipts.Add(op.Key,receipt)};
     }
@@ -99,7 +102,7 @@ public static class LocalGmItemRules
         =>OnlineAsync(store,policy,op.Account,op.Character,context,
             (storage,account,assets)=>ExecuteAsync(storage,null,account,assets,op,token),token);
 
-    // 目标角色就在线上：在它自己的会话里核对城镇状态，再按最新资产执行。
+    // 在角色自己的会话里按最新资产执行，场景不决定物品归属。
     internal static async ValueTask<CommandEffect> OnlineAsync(ILocalAssetsStore store,LocalGmPolicy policy,string name,ushort character,
         CommandContext context,Func<ILocalGmWebValueStore,LocalAccountSnapshot,LocalAssetsSnapshot,ValueTask<CommandEffect>> run,CancellationToken token)
     {
@@ -108,8 +111,8 @@ public static class LocalGmItemRules
         if(!policy.CanUse(LocalAccountSnapshot.LocalAccount))return Reject(LocalGmStatus.Forbidden,"当前账号未获 GM 权限。");
         if(!LocalEntryRules.Owns(account,context.SessionId,name)||account.Selected?.Id!=character)
             return Reject(LocalGmStatus.LeaseLost,"角色已切换，请刷新后重试。");
-        if(!Ready(context.Snapshot,account)||store is not ILocalGmWebValueStore storage)
-            return Reject(LocalGmStatus.Rejected,"请回到普通城镇后再修改（不需要下线）。");
+        if(!LocalGmLiveAccess.Ready(context.Snapshot,account)||store is not ILocalGmWebValueStore storage)
+            return Reject(LocalGmStatus.Rejected,"角色尚未完成初始化，请稍后刷新。");
         try
         {
             var assets=await store.ReadAssetsAsync(account,token);

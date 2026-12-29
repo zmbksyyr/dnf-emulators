@@ -8,14 +8,14 @@ public sealed partial class GmWebService
 {
     private async Task<IResult> SoloRoom(long id,HttpContext context,CancellationToken token)
     {
-        if(id is <=0 or >=ushort.MaxValue||ReadCharacter(id)?.Account!=LocalAccountSnapshot.LocalAccount)
-            return Error("仅限本机单机角色。",403);
+        if(id is <=0 or >=ushort.MaxValue||ReadCharacter(id) is not {} row)
+            return Error("角色不存在，请刷新角色列表。",404);
         if(await ReadJsonAsync(context,token) is not {ValueKind:JsonValueKind.Object} body
             ||!body.TryGetProperty("action",out var verb)||verb.ValueKind!=JsonValueKind.String
             ||verb.GetString() is not ("inspect" or "move" or "clear"))return Error("操作无效。");
         try
         {
-            var data=await operators.SoloRoomAsync((ushort)id,verb.GetString()!,body,quests,token);
+            var data=await operators.SoloRoomAsync(row.Account,(ushort)id,verb.GetString()!,body,quests,token);
             return data is null?Error("请核对单人副本、房间和加载状态。",409):JsonResult(data);
         }
         catch(LocalEntryLeaseException){return Error("角色已切换。",409);}
@@ -26,24 +26,19 @@ public sealed partial class LocalGmOperatorService
 {
     // One explicit local GM action, fenced by selection, run and source room.
     // Loading acknowledgement must still come from the game client.
-    internal async Task<object?> SoloRoomAsync(ushort character,string action,JsonElement request,
+    internal async Task<object?> SoloRoomAsync(string accountKey,ushort character,string action,JsonElement request,
         ILocalQuestCatalog quests,CancellationToken token)
     {
-        if(route is null)return null;
-        var candidates=_sessions.Values.Where(s=>s.Snapshot.Active&&s.Snapshot.Get<LocalAccountSnapshot>() is
-            {Account:LocalAccountSnapshot.LocalAccount,Phase:LocalEntryPhase.TownReady,Selected:{} c}&&c.Id==character).ToArray();
-        if(candidates.Length!=1)return null;
-        var owner=candidates[0];
-        if(route(owner) is not {} connection||!ReferenceEquals(connection.Session,owner))return null;
+        if(FindSceneTarget(accountKey,character) is not {} scene)return null;
+        var (owner,connection,_,target)=scene;
         await LocalRevivalModule.ProjectionGate(owner).WaitAsync(token);
         try
         {
             var snapshot=owner.Snapshot;
-            if(snapshot.Get<LocalAccountSnapshot>() is not {Account:LocalAccountSnapshot.LocalAccount,Selected:{} selected} account
-                ||selected.Id!=character||!LocalEntryRules.Owns(account,owner.Id)||!snapshot.Active
+            if(!target.Matches(owner.Id,snapshot)||snapshot.Get<LocalAccountSnapshot>() is not {} account
                 ||snapshot.Get<LocalDungeonState>() is not {Definition:{} dungeon,Room:{} room} run
                 ||run.Owner!=owner.Id||run.Epoch!=account.Epoch||run.CharacterId!=character
-                ||!(connection.ChannelId==78&&run.Gate==LocalOzmaGuide.Gate&&snapshot.Get<LocalRaidState>() is {Timer.Running:true}
+                ||!(accountKey==LocalAccountSnapshot.LocalAccount&&connection.ChannelId==78&&run.Gate==LocalOzmaGuide.Gate&&snapshot.Get<LocalRaidState>() is {Timer.Running:true}
                     ||connection.ChannelId==LocalChannelCatalog.WeiyangId&&run.Gate==LocalWeiyangRules.Gate&&LocalWeiyangRules.IsEntrance(dungeon.Id)))return null;
             bool Number(string key,out uint value)
             {

@@ -80,6 +80,10 @@ public sealed class LocalExpertJobCatalog:ILocalExpertJobCatalog
         if(CommerceResourceTexts.Numbers(CommerceResourceTexts.Section(text,"disjoint self service")) is [var rate,var item,var count])
             table=table with {SelfServicePart=(rate,(uint)item,(uint)count)};
         if(job!=1)return table;
+        if(Ints(Block("enchanter extraction result item")) is not [>0 and var material,>0 and var divisor]
+            ||table.Extraction.Values.Any(x=>x.Product!=material))
+            throw new InvalidDataException("Invalid enchanter extraction product or divisor");
+        table=table with {BaseConstant=divisor};
         // 每段：品级、卷轴、所需等级、卡片与宝珠对照；段落顺序即成功率列顺序。
         var cards=ImmutableArray.CreateBuilder<(uint,int,int)>();
         var beads=ImmutableDictionary.CreateBuilder<uint,uint>();
@@ -127,9 +131,14 @@ public sealed class LocalExpertJobCatalog:ILocalExpertJobCatalog
     {
         var table=_tables.Value.SingleOrDefault(x=>x.ToolExperience.ContainsKey(id));
         if(table is null||Item(id) is not {} text)return null;
-        int at=table.ToolExperience.Keys.Order().ToList().IndexOf(id);
-        // 提取器脚本只写角色等级；各档对应副职业 1、3、5、7、9、11 级。
-        return new(table.Job,Math.Max(1,(int)CommerceResourceTexts.Number(text,"minimum level",1)),1+2*at);
+        var script=new GiftResourceScript(text);
+        string job=Professions[table.Job-1];
+        if(script.Section("stackable type")!="`[unlimited town and dungeon]` 0"||script.Section("stack limit")!="1"
+            ||script.Tags("expertjob only") is not [var profession]||profession!=job
+            ||GiftResourceScript.Numbers(script.Section("expertjob only")) is not [>=1 and <=11 and var rank]
+            ||!int.TryParse(script.Section(job+" extraction"),out int grade)||grade is <0 or >5
+            ||!int.TryParse(script.Section("minimum level"),out int level)||level<=0)return null;
+        return new(table.Job,level,(int)rank);
     });
 
     public int? CardRarity(uint item)=>_cards.GetOrAdd(item,id=>Item(id) is {} text

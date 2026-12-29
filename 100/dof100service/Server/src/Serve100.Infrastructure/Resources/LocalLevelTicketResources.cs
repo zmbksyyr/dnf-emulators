@@ -17,8 +17,35 @@ public sealed class LocalLevelTicketResources:ILocalLevelTicketCatalog
     {
         var script=new GiftResourceScript(text);
         if(!CanAcquire(script)||!LocalItemRules.ValidTemplate(template))throw new InvalidDataException("Level ticket has no level-up action");
+        var explain=script.Section("explain");
         return new(template,(byte)script.Scalar("maximum level",99,99),script.Scalar("cool time",0,int.MaxValue))
-            {QuestGrades=QuestGrades(script.Section("explain"))};
+            {QuestGrades=QuestGrades(explain),LevelWeights=Weights(script),QuestGold=explain.Contains("只能获得金币奖励",StringComparison.Ordinal)};
+    }
+    private static ImmutableArray<(byte Levels,int Weight)> Weights(GiftResourceScript script)
+    {
+        if(!script.Has("levelup range"))return [];
+        var range=GiftResourceScript.Integers(script.Section("levelup range"));
+        if(range is not [>0 and <=LocalProgressionRules.MaximumLevel])
+            throw new InvalidDataException("Invalid level ticket range");
+        if(range[0]==1)return [];
+        // 本版 [booster info] 中 [etc] 是 1 接多组 (1, 权重, 等级增量)。
+        // 固定升多级的券也有整张表，只有目标等级的权重非零。
+        var block=script.Fields.SkipWhile(f=>f.Name!="booster info").TakeWhile(f=>f.Name!="/booster info")
+            .FirstOrDefault(f=>f.Name=="etc");
+        var values=GiftResourceScript.Integers(block?.Value??"");
+        if(values[0]!=1||values.Length!=1+3*range[0])throw new InvalidDataException("Invalid level ticket weight table");
+        var choices=ImmutableArray.CreateBuilder<(byte,int)>();
+        long total=0;
+        for(int i=1;i<values.Length;i+=3)
+        {
+            uint weight=values[i+1],levels=values[i+2];
+            if(values[i]!=1||levels!=1+i/3)throw new InvalidDataException("Invalid level ticket weight row");
+            total+=weight;
+            if(total>int.MaxValue)throw new InvalidDataException("Level ticket weight sum exceeds supported range");
+            if(weight>0)choices.Add(((byte)levels,(int)weight));
+        }
+        if(total==0)throw new InvalidDataException("Level ticket has no weighted outcomes");
+        return choices.ToImmutable();
     }
     // The use description is the only per-ticket statement of which quests the
     // level-up completes (Lv10~19: 外传, Lv10~29: 主线, event 1~40: 主线及普通).

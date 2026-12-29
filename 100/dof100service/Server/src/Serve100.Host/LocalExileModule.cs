@@ -118,7 +118,7 @@ public static class LocalExileModule
                 {
                     uint target;
                     try{target=LocalDungeonPackets.ReadSelector(packet.Body);}catch(ProtocolException){break;}
-                    if(state.Nodes.All(n=>n.Dungeon!=target))break;
+                    if(target!=0&&state.Nodes.All(n=>n.Dungeon!=target))break;
                     return await SelectAsync(packet,context,target,token);
                 }
                 case 16 when state is {Phase:LocalExilePhase.Running or LocalExilePhase.Countdown}&&InChannel(context):
@@ -315,6 +315,8 @@ public static class LocalExileModule
             }
             // 成品服：S15、N36、N5（五张节点图的开放位）、N27。
             await Reply(context,packet,15,LocalEntryPackets.Ack(),token);
+            // 原生目标确认后会直接发 C16。此时重复 N27 会重建选图界面。
+            if(outcome.Status=="SelectionAcknowledged")return new("LocalExileSelectionAcknowledged",$"dungeon={target}");
             await Notice(context,packet,36,LocalEntryPackets.Fatigue(LocalEntryModule.View(outcome.Account.Selected!)),token);
             await Notice(context,packet,5,LocalDungeonPackets.Permissions(state.Nodes.Select(n=>n.Dungeon).ToArray(),state.Selectable),token);
             await Notice(context,packet,27,LocalDungeonPackets.SelectorPreparation47(),token);

@@ -157,7 +157,7 @@ internal static partial class AdventureStoreTests
 
             // 仓库和主线也走在线会话。
             var held=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
-            var (opened,_)=await operators.RunWebCargoAsync(new("local",1,Guid.NewGuid(),LocalGmCargoAction.Capacity,held.AccountRevision)
+            var (opened,_)=await operators.RunWebValueAsync(new LocalGmCargoCommand("local",1,Guid.NewGuid(),LocalGmCargoAction.Capacity,held.AccountRevision)
                 {Capacity=8,Definition=new CashAccountCargoTests.Catalog().AccountCargo},default);
             Check.True(opened.Result==LocalGmStatus.Granted,opened.Reason??opened.Status);
             Check.Equal((ushort)8,owner.Snapshot.Get<LocalAssetsSnapshot>()!.AccountCargoCapacity);

@@ -7,10 +7,10 @@ namespace Serve100.Protocol;
 public enum LocalMailBodyForm { NativeFields, FinalizedPlaintext }
 public sealed record LocalPlayerMailAttachmentRequest(byte Space,ushort Slot,uint TemplateId,uint Count);
 public sealed record LocalPlayerMailSendRequest(string Recipient,uint Gold,ImmutableArray<LocalPlayerMailAttachmentRequest> Attachments,
-    string Body,uint SpecialRecipient,byte Mode);
-public sealed record LocalPlayerMailRecipientRequest(string Name,byte Mode);
+    string Body,uint SpecialRecipient,byte Region);
+public sealed record LocalPlayerMailRecipientRequest(string Name,byte Region);
 
-/// <summary>Matched100 senders RVA04031070 and04029580. These bodies do not own frames, encryption or asset rules.</summary>
+/// <summary>100 版 0x144046B70 查询收件人，0x14404E660 发送，尾字节均取邮件窗口的大区。</summary>
 public static class LocalPlayerMailPackets
 {
     private static readonly Encoding TextEncoding=CreateEncoding();
@@ -19,8 +19,8 @@ public static class LocalPlayerMailPackets
 
     public static LocalPlayerMailRecipientRequest ReadRecipient(ReadOnlySpan<byte> body,LocalMailBodyForm form)
     {
-        var r=new PacketReader(body);string name=ReadText(ref r,19);byte mode=r.U8();Finish(ref r,body.Length,16,form);
-        return new(name,mode);
+        var r=new PacketReader(body);string name=ReadText(ref r,19);byte region=r.U8();Finish(ref r,body.Length,16,form);
+        return new(name,region);
     }
     public static LocalPlayerMailSendRequest ReadSend(ushort opcode,ReadOnlySpan<byte> body,LocalMailBodyForm form)
     {
@@ -36,8 +36,8 @@ public static class LocalPlayerMailPackets
             attachments.Add(new(space,slot,item,amount));
         }
         string text=ReadText(ref r,510);if(text.Length>255)throw new ProtocolException("Mail body exceeds native character capacity");
-        uint special=r.U32();byte mode=r.U8();Finish(ref r,body.Length,opcode==94?4:8,form);
-        return new(name,gold,attachments.ToImmutable(),text,special,mode);
+        uint special=r.U32();byte region=r.U8();Finish(ref r,body.Length,opcode==94?4:8,form);
+        return new(name,gold,attachments.ToImmutable(),text,special,region);
     }
     public static byte[] Accepted()=>[1];
     // S136 的回调是礼物窗口 1371。与 S324 不同，名字后直接读 U16 等级，再读六个 U8。
@@ -47,10 +47,10 @@ public static class LocalPlayerMailPackets
         if(bytes.Length==0)throw new ProtocolException("Gift recipient name is empty");
         return new PacketWriter().U8(1).Block(bytes).U16(level).U8(job).U8(growType).Raw([1,0,0,0]).Bytes();
     }
-    public static byte[] RecipientAccepted(string name,byte group,ushort level,byte job,byte growType)
+    public static byte[] RecipientAccepted(string name,byte region,ushort level,byte job,byte growType)
     {
         byte[] bytes=Encode(name,19);if(bytes.Length==0)throw new ProtocolException("Recipient name is empty");
-        return new PacketWriter().U8(1).Block(bytes).U8(group).U16(level).U8(job).U8(growType).Raw([0,0,0]).Bytes();
+        return new PacketWriter().U8(1).Block(bytes).U8(region).U16(level).U8(job).U8(growType).Raw([0,0,0]).Bytes();
     }
     private static uint SignedValue(ref PacketReader r)
     {uint value=r.U32();if(value>int.MaxValue)throw new ProtocolException("Mail numeric field exceeds signed domain");return value;}

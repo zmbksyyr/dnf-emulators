@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Http;
 using System.Text.Json;
 using Serve100.Game;
-using Microsoft.Data.Sqlite;
 
 namespace Serve100.Host;
 
@@ -13,7 +12,29 @@ public sealed partial class GmWebService
         {
             var query=context.Request.Query;
             uint? id=uint.TryParse(query["guildId"],out var guild)&&guild>0?guild:null;
-            return await guilds.GmHallAsync(id,id is null&&long.TryParse(query["characterId"],out var cid)?GuildCharacter(cid):null,token);
+            ushort? member=null;
+            if(id is null&&(query.ContainsKey("localId")||query.ContainsKey("characterId")))
+            {
+                using var db=Open();
+                using var tx=db.BeginTransaction(deferred:true);
+                long local;
+                if(query.ContainsKey("localId"))
+                {
+                    if(!long.TryParse(query["localId"],out local))throw new InvalidDataException("角色编号无效。");
+                }
+                else
+                {
+                    // 旧版网页使用原生 CID 请求大厅，新版只传本服角色编号。
+                    if(!long.TryParse(query["characterId"],out var cid)
+                        ||Scalar(db,tx,"SELECT local_id FROM s9a1_roster WHERE native_id=@p0",cid) is not long mapped)
+                        throw new InvalidDataException("该 CID 没有对应的本服角色。");
+                    local=mapped;
+                }
+                if(local is <1 or >ushort.MaxValue)throw new InvalidDataException("角色编号无效。");
+                _=Identify(db,tx,local);
+                member=(ushort)local;
+            }
+            return await guilds.GmHallAsync(id,member,token);
         }
         if(await ReadJsonAsync(context,token) is not {ValueKind:JsonValueKind.Object} input)throw new InvalidDataException("请求格式不正确。");
         uint Value(string name,uint max,uint min=0)=>(uint)HotLong(input,name,min,max);
@@ -67,12 +88,4 @@ public sealed partial class GmWebService
             input.TryGetProperty("expectedAttendanceFunds",out _)?Value("expectedAttendanceFunds",LocalGuildHallRules.FundsLimit(5)):null),token);
     }
 
-    // 网页用原生存档的角色编号，公会名单用本服角色编号。
-    private ushort? GuildCharacter(long native)
-    {
-        using var db=Open();using var cmd=db.CreateCommand();
-        cmd.CommandText="SELECT local_id FROM s9a1_roster WHERE native_id=@id";
-        cmd.Parameters.AddWithValue("@id",native);
-        return cmd.ExecuteScalar() is long id&&id is >0 and <=ushort.MaxValue?(ushort)id:null;
-    }
 }

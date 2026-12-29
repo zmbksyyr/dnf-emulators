@@ -35,40 +35,28 @@ public static class LocalAbsoluteAvatarRules
             ||request.Ability>=255||request.Inputs.IsDefault||request.Inputs.Length is not (4 or 8)
             ||request.Inputs.Select(x=>x.Slot).Distinct().Count()!=request.Inputs.Length)
             throw new InvalidDataException("Absolute compound requires a living town character and distinct four/eight inputs");
-        var source=LocalItemRules.All(before).SingleOrDefault(x=>x.Location==0&&x.Slot==request.Source)
-            ??throw new InvalidDataException("Absolute compound source is absent");
+        var source=LocalAvatarCraftMaterials.Source(before,request.Source);
         var definition=catalog.Definition(c.Job,source.Template.TemplateId)??throw new InvalidDataException("Absolute compound source catalog is unavailable");
-        if(definition.Count!=request.Inputs.Length||definition.Grade is not (1 or 2)
-            ||!LocalItemRules.SameBoxSourceTemplate(source.Template,definition.Source)||source.Count==0||source.InstanceId==Guid.Empty
-            ||source.Attributes.Locked||!LocalItemQuickSlots.OpenInventory(source,before)||!LocalItemRules.OrdinaryNew(source)||!source.Detail.IsEmpty
-            ||source.Attributes.ExpiresAt is {} expiry&&expiry<=time
-            ||c.Level<source.Template.MinimumLevel||(source.Template.UsableJobs&(1<<c.Job))==0)
-            throw new InvalidDataException("Absolute compound source, quantity or permission changed");
+        if(definition.Count!=request.Inputs.Length||definition.Grade is not (1 or 2))
+            throw new InvalidDataException("Absolute compound source quantity differs from PVF");
+        var debit=LocalAvatarCraftMaterials.Debit(c,before,source,definition.Source,1,time);
         var state=c.Gameplay.SpecialAssets;LocalSpecialAssetsRules.Validate(state);
         var consumed=new HashSet<Guid>();
         foreach(var input in request.Inputs)
         {
-            var row=state.Items.SingleOrDefault(x=>x.Location==1&&x.Slot==input.Slot)
-                ??throw new InvalidDataException("Absolute compound input is absent");
-            var expected=catalog.Input(input.TemplateId)??throw new InvalidDataException("Absolute compound input resource is unavailable");
-            if(row.Template.TemplateId!=input.TemplateId||!expected.Allowed
-                ||expected.Grade!=definition.Grade||row.Template.Kind!=LocalSpecialItemKind.Avatar||row.Template.WornSlot>7||row.Avatar is null
-                ||row.Template.WornSlot!=expected.Template.WornSlot||row.Attributes.Locked||row.Attributes.ExpiresAt is not null
-                ||row.Template.ResourceExpiration is not null||row.Template.RelativeLifetimeSeconds!=0||row.Template.InitialSealed
-                ||row.Template.DailyDeletion||row.Template.WeeklyDeletionDay is not null||(row.Template.UsableJobs&(1<<c.Job))==0
-                ||!consumed.Add(row.InstanceId))throw new InvalidDataException("Absolute compound requires the PVF grade of unlocked permanent permitted avatars");
+            var row=LocalAvatarCraftMaterials.Avatar(c,input.Slot,input.TemplateId,catalog.Input,time,definition.Grade);
+            if(!consumed.Add(row.InstanceId))throw new InvalidDataException("Absolute compound repeats a material");
         }
         var product=definition.Products.SingleOrDefault(x=>x.Template.TemplateId==request.Product)
             ??throw new InvalidDataException("Absolute compound output is not in this source's job and generation table");
-        if(product.Template.WornSlot>7||(product.Template.UsableJobs&(1<<c.Job))==0||product.ResourcePeriod!=0
-            ||product.Template.ResourceExpiration is not null||product.Template.RelativeLifetimeSeconds!=0
-            ||!product.Abilities.TryGetValue((byte)request.Ability,out ushort jobs)||(jobs&(1<<c.Job))==0)
-            throw new InvalidDataException("Absolute compound output ability, part or lifetime is unavailable");
+        if(product.Template.WornSlot>7||product.ResourcePeriod!=0||product.Template.ResourceExpiration is not null
+            ||product.Template.RelativeLifetimeSeconds!=0)throw new InvalidDataException("Absolute compound output part or lifetime is unavailable");
+        byte choice=LocalAvatarCraftMaterials.Ability(product,c.Job,request.Ability);
         var remaining=state.Items.Where(x=>!consumed.Contains(x.InstanceId)).ToImmutableArray();
-        var grant=LocalGiftSpecialRewards.Avatar(product,(byte)request.Ability,DateTimeOffset.FromUnixTimeSeconds(time),seed);
+        var grant=LocalGiftSpecialRewards.Avatar(product,choice,DateTimeOffset.FromUnixTimeSeconds(time),seed);
         var profile=LocalSpecialAssetsRules.PlanGrant(c.Gameplay with {SpecialAssets=state with {Items=remaining}},[grant]);
         var character=c with {Gameplay=profile};
-        var next=LocalAssetsRules.PlanChange(account,before,[new(source.InstanceId,1,source)],[],new(),nextCharacter:character);
+        var next=LocalAssetsRules.PlanChange(account,before,[debit],[],new(),nextCharacter:character);
         return new(request,time,seed,character,next,catalog);
     }
     public static void ValidatePlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalAbsoluteAvatarPlan plan)

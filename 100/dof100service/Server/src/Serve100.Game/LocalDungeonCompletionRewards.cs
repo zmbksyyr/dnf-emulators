@@ -38,7 +38,9 @@ public static class LocalDungeonCompletionRewardRules
     // template's PVF bag range. Keep the receipt validator aligned with
     // LocalAssetMutations.PlanChange for every supported PVF row.
     internal static bool GrantSlot(LocalItemTemplate template,byte location,ushort slot)
-        =>location==LocalItemRules.BagLocation(template)
+        =>template is {TemplateId:LocalNormalFiend.Song,AccountCommonInventory:true}
+            ?location==LocalItemRules.CommonInventoryLocation&&slot<LocalItemRules.CommonInventorySlotCount
+            :location==LocalItemRules.BagLocation(template)
             &&(template.Kind==LocalItemKind.Stackable
                 ?LocalSharedMaterialRules.GrantSlot(template,slot)
                 :slot>=template.FirstBagSlot&&slot<=template.LastBagSlot);

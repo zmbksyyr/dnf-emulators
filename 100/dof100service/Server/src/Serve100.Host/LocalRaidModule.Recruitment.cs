@@ -338,7 +338,7 @@ public static partial class LocalRaidModule
                         {
                             await Positions(lobby,p);
                             await LocalRaidCardsModule.RejoinAsync(p.Context,seat.CompletedMovie,packet.Sequence,token);
-                            if(!lobby.State.Finished)await BoardAsync(p.Context,packet.Sequence,token,status:true);
+                            if(!lobby.State.Finished)await BoardAsync(p.Context,packet.Sequence,token,status:true,resuming:p.Channel==45);
                         }
                         return ack;
                     }

@@ -15,6 +15,7 @@ internal static partial class LocalDungeonSettlementTests
         yield return ("Operation Hope Harlem: PVF story replacement and C21 box purchase 1280 to 780",HopeMarket);
         yield return ("Operation Hope Harlem: 6170 hand-in and skipped story C36 C15 C16 C37",HopeGate);
         yield return ("Operation Hope: PVF eight room combat, rollback, replay, settlement and durable fatigue",HopeRun);
+        yield return ("Operation Hope: hidden East Slumber to Keeper Cliff without a death for the map controller",HopeCliff);
         yield return ("Operation Hope: four fatigue minimum, 6 daily / 30 weekly and Thursday 06:00 reset",HopeLimits);
     }
     private static Task<Fixture> HopeHarlem(params ushort[] cleared)=>StoryActor(54,1,100,cleared);
@@ -165,6 +166,34 @@ internal static partial class LocalDungeonSettlementTests
         public LocalDungeonDropPlan Plan(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,LocalCharacter character)
             =>new(source.Roll(run,actor,monster,character,null));
     }
+    private static async Task HopeCliff()
+    {
+        var d=OperationHopeRouteTests.LoadLayouts()[1];
+        var f=await HopeFixture(156);
+        var entry=new LocalDungeonExecutor(f.Store,new HopeTowns(),new HopeCatalog(d),new FoundationExecutor(),f.Store,f.Quests,true);
+        async Task<LocalDungeonStatus> Do(SessionCommand c)
+            =>((LocalDungeonOutcome)f.Apply(await entry.ExecuteAsync(c,f.Context,default)).Outcome!).Result;
+        Check.Equal(LocalDungeonStatus.EntryStarted,await Do(new LocalDungeonEnterCommand(8523,true,0)));
+        Check.Equal(LocalDungeonStatus.Loaded,await Do(new LocalDungeonLoadedCommand()));
+        for(ushort actor=402;actor<=422;actor++)await Kill(f,actor);
+        Check.Equal(LocalDungeonStatus.RoomStarted,await Do(new LocalDungeonMoveCommand(0,0)));
+        Check.Equal(LocalDungeonStatus.Loaded,await Do(new LocalDungeonLoadedCommand()));
+        var room=f.Run.Room!;
+        Check.Equal(550064u,room.MapId);
+        Check.Equal(107002931u,room.Monsters[22].Code);
+        for(ushort actor=423;actor<=442;actor++)await Kill(f,actor);
+        var removal=f.Apply(await Combat(f,Report(443,ushort.MaxValue,7)));
+        Check.True(removal.Outcome is LocalDungeonCombatOutcome {Result:LocalDungeonCombatStatus.Accepted,ExperienceAward:0});
+        var cliff=new LocalDungeonMoveCommand(1,1);
+        Check.Equal(LocalDungeonStatus.Rejected,await Do(cliff));
+        Check.True((await Combat(f,Death(445,f.Account.Selected!.Id))).Outcome is LocalDungeonCombatOutcome {Result:LocalDungeonCombatStatus.Rejected});
+        await Kill(f,444);
+        Check.True(!f.Run.DeadActors.Contains(445)&&!f.Assets.Receipts.ContainsKey(LocalDungeonCombatRules.DeathKey(f.Run,room,445)));
+        Check.Equal(LocalDungeonStatus.RoomStarted,await Do(cliff));
+        Check.Equal(550043u,f.Run.Room!.MapId);
+        Check.Equal((ushort)152,f.Account.Selected!.Gameplay.Progression.Fatigue);
+        Check.True(!f.Run.DungeonCleared);
+    }
     private static async Task HopeRun()
     {
         var layouts=OperationHopeRouteTests.LoadLayouts();
@@ -215,7 +244,7 @@ internal static partial class LocalDungeonSettlementTests
             for(int i=0;i<room.Monsters.Length;i++)
             {
                 var actor=checked((ushort)(first+i));
-                bool checker=checks.Contains(room.Monsters[i].Code);
+                bool checker=LocalOperationHope.Controller(d,room.Monsters[i]);
                 var report=checker?Report(actor,ushort.MaxValue,7):Death(actor,f.Account.Selected!.Id);
                 var effect=await Combat(f,report,drops:drops);
                 Check.True(effect.Prepared is not null,((LocalDungeonCombatOutcome?)effect.Outcome)?.Reason??"Missing Hope combat preparation");

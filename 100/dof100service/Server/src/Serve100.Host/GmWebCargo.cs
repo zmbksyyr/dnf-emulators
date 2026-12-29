@@ -62,7 +62,6 @@ public sealed partial class GmWebService
     {
         var (code,message)=reason switch
         {
-            "gm_account_online"=>("gm_account_online","此账号有角色在游戏中，请先返回选角或退出游戏。"),
             "gm_revision_changed"=>("gm_revision_changed","仓库或角色状态已变化，请刷新后重试。"),
             "vault_request_changed"=>("vault_request_changed","请求号已用于其他仓库操作，请刷新核对。"),
             "Account cargo deposit gold is insufficient"=>("insufficient_gold","角色钱包金币不足。"),
@@ -86,7 +85,7 @@ public sealed partial class GmWebService
             if(await ReadJsonAsync(context,token) is not {} body||ParseCargo(row.Account,(ushort)id,action,body) is not {} request)
                 return Error("请核对仓库操作参数、版本和请求号。");
             var operation=request with {Definition=commerce.AccountCargo};
-            var (first,read)=await operators.RunWebCargoAsync(operation,token);
+            var (first,read)=await operators.RunWebValueAsync(operation,token);
             if(first.Result==LocalGmStatus.LeaseLost)return CargoError("gm_revision_changed");
             if(first.Result==LocalGmStatus.Rejected)return CargoError(first.Reason);
             if(first.Result==LocalGmStatus.Unchanged)return JsonResult(new {message="仓库已整理，无需改动。"});

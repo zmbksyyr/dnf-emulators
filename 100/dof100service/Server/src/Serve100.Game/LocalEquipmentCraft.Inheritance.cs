@@ -40,33 +40,11 @@ public static partial class LocalEquipmentCraftRules
                 && a.Reinforce11==0 && a.Reinforce12==0)
             throw new InvalidDataException("Equipment has no transferable upgrades or cannot inherit these upgrades");
 
-        // Transfer only the fields named by the native confirmation. Quality,
-        // durability, mythology options, identity and binding stay on each item.
-        var b=target.Attributes;
-        var stripped=WithAttributes(source,a with
-        {
-            Reinforcement=0,Reinforce11=0,Reinforce12=0,AmplificationType=0,AmplificationValue=0,InitialAmplification=false,
-            Forge=0,Enchantment=0,EnchantUpgradeCount=0,
-            BanTransportStone=a.BanTransportStone && !a.InheritedTransportRestriction,InheritedTransportRestriction=false
-        });
-        var inherited=WithAttributes(target,b with
-        {
-            Reinforcement=a.Reinforcement,Reinforce11=a.Reinforce11,Reinforce12=a.Reinforce12,
-            AmplificationType=a.AmplificationType,AmplificationValue=a.AmplificationValue,
-            InitialAmplification=a.InitialAmplification,Forge=a.Forge,Enchantment=a.Enchantment,EnchantUpgradeCount=a.EnchantUpgradeCount,
-            BanTransportStone=true,InheritedTransportRestriction=!b.BanTransportStone || b.InheritedTransportRestriction
-        });
-        var rawSource=stripped.Raw119.ToArray();
-        var rawTarget=inherited.Raw119.ToArray();
-        rawSource.AsSpan(60,9).CopyTo(rawTarget.AsSpan(60,9));
-        rawSource.AsSpan(60,9).Clear();
-        stripped=stripped with {Raw119=rawSource.ToImmutableArray()};
-        inherited=inherited with {Raw119=rawTarget.ToImmutableArray()};
-
+        var (stripped,inherited)=TransferCraft(source,target,a.Reinforcement,a.Forge,false);
         var next=LocalAssetMutations.PlanChange(account,before,[new(device.InstanceId,1,device)],[],new());
         next=LocalItemRules.WithItems(next,LocalItemRules.All(next).Select(row=>
             row.InstanceId==source.InstanceId?stripped:row.InstanceId==target.InstanceId?inherited:row));
-        var result=new LocalEquipmentCraftResult(true,b.Reinforcement,a.Reinforcement,0,checked((short)device.Slot),
+        var result=new LocalEquipmentCraftResult(true,target.Attributes.Reinforcement,a.Reinforcement,0,checked((short)device.Slot),
             device.Count-1,ticket.TemplateId){Consumable=ticket.Kind};
         var quote=new LocalEquipmentCraftQuote(0,ticket.TemplateId,1,0,1,0,ImmutableDictionary<uint,uint>.Empty)
             {ResourceHash=ticket.ResourceHash};
@@ -92,6 +70,36 @@ public static partial class LocalEquipmentCraftRules
                 throw new InvalidDataException("Inheritance equipment does not match its eligible level 100 resource");
             return (item,definition);
         }
+    }
+
+    private static (LocalItemAsset Source,LocalItemAsset Target) TransferCraft(LocalItemAsset source,
+        LocalItemAsset target,byte level,byte forge,bool carve)
+    {
+        var a=source.Attributes;
+        // Transfer only the fields named by the native confirmation. Quality,
+        // durability, mythology options, identity and binding stay on each item.
+        var b=target.Attributes;
+        var stripped=WithAttributes(source,a with
+        {
+            Reinforcement=0,Reinforce11=carve?a.Reinforce11:(byte)0,Reinforce12=carve?a.Reinforce12:(byte)0,AmplificationType=0,AmplificationValue=0,InitialAmplification=false,
+            Forge=0,Enchantment=0,EnchantUpgradeCount=0,
+            BanTransportStone=a.BanTransportStone && !a.InheritedTransportRestriction,InheritedTransportRestriction=false
+        });
+        var inherited=WithAttributes(target,b with
+        {
+            Reinforcement=level,Reinforce11=carve?(byte)0:a.Reinforce11,Reinforce12=carve?(byte)0:a.Reinforce12,
+            AmplificationType=a.AmplificationType,AmplificationValue=a.AmplificationValue,
+            InitialAmplification=a.InitialAmplification,Forge=forge,Enchantment=a.Enchantment,EnchantUpgradeCount=a.EnchantUpgradeCount,
+            BanTransportStone=true,InheritedTransportRestriction=!b.BanTransportStone || b.InheritedTransportRestriction
+        });
+        var rawSource=stripped.Raw119.ToArray();
+        var rawTarget=inherited.Raw119.ToArray();
+        rawSource.AsSpan(60,9).CopyTo(rawTarget.AsSpan(60,9));
+        rawSource.AsSpan(60,9).Clear();
+        stripped=stripped with {Raw119=rawSource.ToImmutableArray()};
+        inherited=inherited with {Raw119=rawTarget.ToImmutableArray()};
+
+        return (stripped,inherited);
     }
 
     private static LocalItemAsset PortableDevice(ImmutableArray<LocalItemAsset> inventory,LocalAssetsSnapshot before,uint id,short slot)

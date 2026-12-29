@@ -43,10 +43,11 @@
             stage.append(inventoryNode("span","未携带宠物","special-pet-empty"));
             return;
         }
-        const icon=createItemIcon((skin||pet).itemId,3);
+        const icon=createItemIcon((skin||pet).itemId,inventoryRarity(skin||pet));
         icon.classList.add("special-pet-icon");
         icon.title=skin?"宠物外观 · "+inventoryName(skin):inventoryName(pet);
         const name=inventoryNode("span",pet.petName||inventoryName(pet),"special-pet-name");
+        setItemRarity(name,inventoryRarity(pet));
         name.title=name.textContent+" · #"+pet.itemId;
         stage.append(icon,name);
         if(pet.petLevel!=null)stage.append(inventoryNode("span","Lv."+pet.petLevel,"special-pet-level"));

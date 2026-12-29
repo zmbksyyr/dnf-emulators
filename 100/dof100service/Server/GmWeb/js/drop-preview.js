@@ -204,7 +204,7 @@
             const chance = el("b", "", item.value ?? percent(item.chance));
             chance.title=chance.textContent;
             if (item.maximum > 1) chance.append(el("small", "", " 最多 " + item.maximum + " 件"));
-            node.append(item.id?createItemIcon(item.id, 0):el("span"), name, chance, el("small", "gm-row-meta", [item.source, item.level > 1 ? "Lv." + item.level : "", item.id ? "#" + item.id : ""].filter(Boolean).join(" · ")));
+            node.append(item.id?createItemIcon(item.id, item.rarity, name):el("span"), name, chance, el("small", "gm-row-meta", [item.source, item.level > 1 ? "Lv." + item.level : "", item.id ? "#" + item.id : ""].filter(Boolean).join(" · ")));
             return node;
         }
     });

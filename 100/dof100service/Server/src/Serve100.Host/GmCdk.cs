@@ -98,20 +98,20 @@ public sealed partial class LocalGmOperatorService
             if(reward.State=="used")return (reward,"该角色已兑换过，奖励不会重复发放。");
             // 登陆器发起的请求即使中途断开，也不能取消已提交的邮件及其播报。
             bool delivered=await DeliverCdkAsync(reward,CancellationToken.None);
-            return (reward,delivered?"兑换成功，请查收游戏内邮件。":"已为该角色保留奖励，进入城镇后自动投递邮件。");
+            return (reward,delivered?"兑换成功，请查收游戏内邮件。":"已为该角色保留奖励，服务端将自动重试投递。");
         }
         finally{cdkGate.Release();}
     }
     internal async Task DeliverPendingCdksAsync(CancellationToken token)
     {
-        if(!_sessions.Values.Any(s=>MailReady(s.Snapshot)))return;
+        if(webExecutor is null&&!_sessions.Values.Any(s=>MailReady(s.Snapshot)))return;
         await cdkGate.WaitAsync(token);
         try
         {
             foreach(var reward in Operations!.PendingCdks())
             {
                 token.ThrowIfCancellationRequested();
-                if(!IsCharacterOnline(reward.Account!,reward.CharacterId!.Value))continue;
+                if(webExecutor is null&&!IsCharacterOnline(reward.Account!,reward.CharacterId!.Value))continue;
                 try{await DeliverCdkAsync(reward,token);}
                 catch(Exception e) when(e is not OperationCanceledException){log.LogWarning("CdkMailDeferred {Error}",e.GetType().Name);}
             }
@@ -133,12 +133,9 @@ public sealed partial class LocalGmOperatorService
             Operations!.ReleaseCdk(reward);
             throw new InvalidDataException("兑换物品不可用。");
         }
-        var session=_sessions.Values.FirstOrDefault(s=>MailReady(s.Snapshot)
-            &&s.Snapshot.Get<LocalAccountSnapshot>() is {} current&&current.Account==account
-            &&current.Selected?.Id==character&&LocalEntryRules.Owns(current,s.Id,account));
-        if(session==null)return false;
+        if(webExecutor is null&&!IsCharacterOnline(account,character))return false;
         var mail=new LocalGiftMailCommand(account,character,reward.Scope,"兑换奖励","感谢支持，请查收兑换奖励。",0,[new(reward.ItemId,reward.Count)]);
-        if((await session.SubmitAsync(mail,token)).Outcome is not LocalGmOutcome result)return false;
+        var (result,_)=await RunWebValueAsync(mail,token);
         if(result.Result is LocalGmStatus.LeaseLost or LocalGmStatus.PersistenceFailure)return false;
         if(result.Result==LocalGmStatus.Replay)return true;
         if(result.Result!=LocalGmStatus.Granted)
@@ -152,7 +149,7 @@ public sealed partial class LocalGmOperatorService
         try
         {
             await BroadcastAsync($"{name} 兑换了 {label} ×{reward.Count}",CancellationToken.None);
-            await NotifyCommittedAsync(result.Account,(ctx,ct)=>LocalCommerceModule.ProjectMailboxAsync(ctx,0,result.Account,ct),CancellationToken.None);
+            await NotifyMailboxAsync(result.Account,CancellationToken.None);
         }
         catch(Exception error){log.LogWarning("CdkNotificationSkipped {Error}",error.GetType().Name);}
         return true;

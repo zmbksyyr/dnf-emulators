@@ -60,7 +60,7 @@
             function slot(slot,r){
                 const n=r?btn("",()=>describe(r),"wy-cell"):node("span","wy-cell");
                 if(r){
-                    n.append(createItemIcon(r.itemId,type)); n.title=tabs[tab]+" #"+r.itemId+" · 槽 "+slot;
+                    n.append(createItemIcon(r.itemId,r.rarity)); n.title=tabs[tab]+" #"+r.itemId+" · 槽 "+slot;
                     n.setAttribute("aria-label",n.title);
                     n.onmouseenter=n.onfocus=()=>describe(r);
                 }else n.title="槽 "+slot;
@@ -99,7 +99,7 @@
                     const count=rows.filter(r=>r.listType===45&&r.itemId===itemId).reduce((n,r)=>n+r.count,0);
                     const value=node("span","");
                     value.title="司南碎片 "+grade+" · #"+itemId;
-                    value.append(createItemIcon(itemId,45),data?String(count):"—");
+                    value.append(createItemIcon(itemId),data?String(count):"—");
                     fragments.append(value);
                 });
                 box.append(fragments,btn("司南发放",()=>document.querySelector('[data-tab="weiyang"]')?.click(),"wy-grant"));

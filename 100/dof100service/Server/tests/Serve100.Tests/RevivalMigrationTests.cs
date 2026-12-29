@@ -21,6 +21,7 @@ internal static partial class RevivalMigrationTests
         yield return("Revival independent native death6 ACK4 state4 and currency119 vectors",Wire);
         yield return("Revival deadline is monotonic and only current cycle can expire",Deadline);
         yield return("Revival late request returns without spending and recovery denies all town interactions",LateRequest);
+        yield return("Revival C9 gold and contract recovery, C35 barrier, online clock, SQL rollback and relogin",TownStamina);
         yield return("Revival full-health manual TCP return keeps durable revision and awaits real town confirmation",AliveReturn);
         yield return("Revival real SQLite death coin rollback replay and replacement owner retain facts",Storage);
         yield return("Revival real TCP exact death revive replay and idle production clock return",Tcp);
@@ -61,7 +62,7 @@ internal static partial class RevivalMigrationTests
     }
     private sealed class FixtureExecutor(SqliteStateStore store,Func<long>? clock=null,ILocalCommerceCatalog? commerce=null,TimeProvider? timeProvider=null) : ICommandExecutor
     {
-        private readonly ICommandExecutor _inner=new LocalRevivalExecutor(store,new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new Templates())),clock);
+        private readonly ICommandExecutor _inner=new LocalRevivalExecutor(store,new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new Templates())),clock,timeProvider);
         public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
         {
             if(command is not Seed seed)return commerce is null?await _inner.ExecuteAsync(command,context,token)

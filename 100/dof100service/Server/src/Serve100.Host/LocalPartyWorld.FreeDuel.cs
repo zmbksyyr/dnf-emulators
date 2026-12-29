@@ -62,6 +62,7 @@ public sealed partial class LocalPartyWorld
         try
         {
             if(!_peers.TryGetValue(session.Id,out var peer)||!DuelChannel(peer.ChannelId)||!Online(peer))return;
+            if(!returning)RetireDuelInvitations(peer);
             peer.Located=returning;
             await ReconcileAroundAsync(peer,token);
             if(returning)await DuelList(peer,token);
@@ -107,6 +108,7 @@ public sealed partial class LocalPartyWorld
                 while(_duelRooms.ContainsKey(_nextDuelRoom));
                 room=new(_nextDuelRoom,create);
                 room.Seats[0].Player=peer;room.Seats[0].Team=1;
+                RetireDuelInvitations(peer);
                 _duelRooms.Add(room.Id,room);peer.Duel=room;
                 await ReplyAsync(peer,50,sequence,LocalArcadePackets.Created(),token);
                 await PublishDuel(41,LocalFreeDuelPackets.Rooms([room.Wire()]),token);
@@ -119,26 +121,7 @@ public sealed partial class LocalPartyWorld
                 if(room!=null||!_duelRooms.TryGetValue(join.Id,out room)||room.Phase!=DuelPhase.Waiting
                     ||room.Seats.FirstOrDefault(s=>s.Team==255) is not {} empty)return await Reject();
                 if(!join.Password.AsSpan().SequenceEqual(room.Request.Password))return await Reject(20);
-                var members=room.Players.Append(peer).ToArray();
-                if(_relay==null||members.Any(p=>p.RoutingKey is 0 or LocalEntryPackets.DefaultRoutingKey)
-                    ||members.Select(p=>p.RoutingKey).Distinct().Count()!=members.Length)return await Reject();
-                try{_relay.Sync(room.RelayId,members.Select(p=>new LocalRelayMember(p.Id,p.Actor,p.RemoteAddress)).ToArray());}
-                catch(IOException ex)
-                {
-                    _log.LogWarning(ex,"DuelRelayUnavailable Room={Room}",room.Id);
-                    return await Reject();
-                }
-                empty.Team=room.Mode==1?(byte)0:room.Members.Count(s=>s.Team==1)>room.Members.Count(s=>s.Team==2)?(byte)2:(byte)1;
-                empty.Player=peer;peer.Duel=room;
-                foreach(var other in members.Where(p=>p!=peer))
-                {
-                    await SendFramesAsync(peer,0,Projection(other,false),token);
-                    await SendFramesAsync(other,0,Projection(peer,false),token);
-                }
-                await SendDuelRoutes(room,token);
-                await ReplyAsync(peer,51,sequence,LocalFreeDuelPackets.Joined(room.Wire()),token);
-                await PublishDuel(43,LocalFreeDuelPackets.Seats(room.Wire(),empty.Slot),token);
-                await ShowDuelArea(peer,true,token);
+                if(!await JoinDuelCore(peer,room,empty,null,sequence,token))return await Reject();
                 return true;
             }
             if(room==null)return await Reject();
@@ -164,6 +147,7 @@ public sealed partial class LocalPartyWorld
                             break;
                         }
                         target.Team=body[1];
+                        if(!room.Seats.Any(s=>s.Team==255))RetireDuelInvitations(room);
                     }
                     else break;
                     await PublishDuel(43,LocalFreeDuelPackets.Seats(room.Wire(),target.Slot),token);
@@ -198,6 +182,7 @@ public sealed partial class LocalPartyWorld
                     if(room.Fighters.Count()<2||room.Fighters.Any(s=>s!=seat&&!s.Ready)||room.Members.Any(s=>!DuelViewer(s.Player!))
                         ||room.Mode==2&&room.Members.Count(s=>s.Team==1)!=room.Members.Count(s=>s.Team==2))
                         return await Reject(14);
+                    RetireDuelInvitations(room);
                     room.Phase=DuelPhase.Fighting;room.Deadline=Environment.TickCount64+300000;
                     room.Winner=255;seat.Ready=true;
                     foreach(var s in room.Members){s.Alive=s.Fighter;s.Reported=false;s.Kills=0;}
@@ -237,6 +222,38 @@ public sealed partial class LocalPartyWorld
             return true;
         }
         finally{_gate.Release();}
+    }
+
+    // C51 joins and accepted type-2 C11 invitations share seat selection and relay setup.
+    // Only the initiating command receives an ACK. N43 binds the new local seat.
+    private async ValueTask<bool> JoinDuelCore(Peer peer,DuelRoom room,DuelSeat empty,ushort? inviter,
+        ushort sequence,CancellationToken token)
+    {
+        var members=room.Players.Append(peer).ToArray();
+        if(_relay==null||members.Any(p=>p.RoutingKey is 0 or LocalEntryPackets.DefaultRoutingKey)
+            ||members.Select(p=>p.RoutingKey).Distinct().Count()!=members.Length)return false;
+        try{_relay.Sync(room.RelayId,members.Select(p=>new LocalRelayMember(p.Id,p.Actor,p.RemoteAddress)).ToArray());}
+        catch(IOException ex)
+        {
+            _log.LogWarning(ex,"DuelRelayUnavailable Room={Room}",room.Id);
+            return false;
+        }
+        empty.Team=room.Mode==1?(byte)0:room.Members.Count(s=>s.Team==1)>room.Members.Count(s=>s.Team==2)?(byte)2:(byte)1;
+        RetireDuelInvitations(peer);
+        empty.Player=peer;peer.Duel=room;
+        if(!room.Seats.Any(s=>s.Team==255))RetireDuelInvitations(room);
+        foreach(var other in members.Where(p=>p!=peer))
+        {
+            await SendFramesAsync(peer,0,Projection(other,false),token);
+            await SendFramesAsync(other,0,Projection(peer,false),token);
+        }
+        await SendDuelRoutes(room,token);
+        if(inviter is {} actor)
+            await ReplyAsync(peer,11,sequence,LocalPartyWorldPackets.DuelInvitationAnswered(actor),token);
+        else await ReplyAsync(peer,51,sequence,LocalFreeDuelPackets.Joined(room.Wire()),token);
+        await PublishDuel(43,LocalFreeDuelPackets.Seats(room.Wire(),empty.Slot),token);
+        await ShowDuelArea(peer,true,token);
+        return true;
     }
 
     // 0/26 只属于普通队伍：客户端收到会提示“被任命为队长”。房主由 0/42、0/43 表示。
@@ -303,6 +320,7 @@ public sealed partial class LocalPartyWorld
     {
         if(peer.Duel is not {} room)return;
         var seat=room.Members.Single(s=>s.Player==peer);
+        RetireDuelInvitations(peer);
         peer.Duel=null;
         RelayDirectory?.Leave(peer.RoutingKey);
         var remaining=room.Players.Where(p=>p!=peer).ToArray();

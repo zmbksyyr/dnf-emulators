@@ -43,7 +43,7 @@
         try {
             const reply = await api("characters/" + id + "/stackable-mail", {requestId, itemId, count});
             if (reply.queued === true || reply.status === "Queued") {
-                return {state: "queued", message: reply.message || "已排队，角色回城后投递。"};
+                return {state: "queued", message: reply.message || "请求已保存，等待投递。"};
             }
             if (reply.status === "Granted" || reply.status === "Replay") {
                 return {state: "success", message: reply.message || "邮件已送达。"};

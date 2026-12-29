@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text.Json;
 
 namespace Serve100.Game;
 
@@ -17,7 +18,7 @@ public interface ILocalPastQuestCatalog
 }
 public sealed record LocalPastQuestsCommand(bool Preview,uint Target=0) : SessionCommand;
 
-public static class LocalPastQuestsRules
+public static partial class LocalPastQuestsRules
 {
     public static LocalCharacter Complete(LocalCharacter character,ImmutableArray<LocalPastQuestDefinition> definitions,CancellationToken token)
     {
@@ -67,7 +68,7 @@ public static class LocalPastQuestsRules
             visiting.Remove(q.Id);tree.Add(q.Id,answer);return true;
         }
         // Local skip policy: preserve previous choices; an unanswered question
-        // takes its first branch (clearflag1). Never grant EXP/items/class changes.
+        // takes its first branch (clearflag1). This pass only determines flags.
         bool changed;
         do
         {
@@ -90,7 +91,7 @@ public static class LocalPastQuestsRules
 internal static class LocalPastQuestsExecutor
 {
     internal static async ValueTask<CommandEffect> ExecuteAsync(LocalPastQuestsCommand command,CommandContext context,
-        ILocalAssetsStore store,ILocalQuestCatalog quests,CancellationToken token)
+        ILocalAssetsStore store,ILocalQuestCatalog quests,Func<uint,LocalItemTemplate?> items,CancellationToken token)
     {
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         var old=context.Snapshot.Get<LocalAssetsSnapshot>();
@@ -109,9 +110,19 @@ internal static class LocalPastQuestsExecutor
                 return new("LocalPastQuests",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before,Apply:true));
             var replay=LocalQuestAcceptReplay.For(account,context.Snapshot.Get<LocalQuestAcceptReplay>());
             foreach(ushort id in account.Selected!.Gameplay.Quests.Active.Keys.Except(character.Gameplay.Quests.Active.Keys))replay=replay.Forget(id);
-            var write=await store.PrepareGameplayChangeAsync(account,before,character,before,token);
-            try{return new("LocalPastQuests",Prepared:new LocalGameplayPrepared(write,account,before,character,before,
-                (a,b)=>new LocalGameplayOutcome(LocalGameplayStatus.Completed,a,b,Apply:true){QuestReplay=replay}));}
+            var grants=LocalPastQuestsRules.PlanStoryMaterials(account.Selected,character,before,quests,items);
+            var next=before;
+            if(!grants.IsEmpty)
+            {
+                // 一次跳过一份物品凭据。不写普通 quest:{id} 领奖记录。
+                var key=FormattableString.Invariant($"past-quest-items:{character.Id}:{before.Revision+1}");
+                var input=JsonSerializer.Serialize(new {Character=character.Id,character.Level,Revision=before.Revision});
+                var result=JsonSerializer.Serialize(grants.Select(g=>new {g.Template.TemplateId,g.Count}));
+                next=LocalAssetsRules.PlanChange(account,before,[],grants,new(),new(key,input,result),character);
+            }
+            var write=await store.PrepareGameplayChangeAsync(account,before,character,next,token);
+            try{return new("LocalPastQuests",Prepared:new LocalGameplayPrepared(write,account,before,character,next,
+                (a,b)=>new LocalGameplayOutcome(LocalGameplayStatus.Completed,a,b,Apply:true){QuestReplay=replay,QuestItemsChanged=!grants.IsEmpty}));}
             catch{write.Dispose();throw;}
         }
         catch(LocalEntryLeaseException){return Reject(LocalGameplayStatus.LeaseLost,"Past quest lease lost");}

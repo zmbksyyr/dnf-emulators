@@ -11,12 +11,13 @@ public sealed partial class GmWebService
     private void MapItemQuery(WebApplication web)
     {
         web.MapGet("/api/item-query", (Func<HttpContext, Task<IResult>>)ItemQueryAsync);
-        web.MapGet("/api/item-query/gold", () => ItemGoldQueryAsync());
+        web.MapGet("/api/item-query/gold", () => ItemGoldQuery());
     }
 
     private sealed class ItemHolder
     {
-        public long CharacterId;
+        public long? CharacterId;
+        public string Cid = "";
         public string Name = "";
         public string AccountName = "";
         public string Uid = "";
@@ -58,171 +59,144 @@ public sealed partial class GmWebService
         }
         if (item is null) return Error($"未在物品目录找到物品 #{id}。", 404);
 
-        bool stackable = item.Kind == "stackable";
         using var db = Open();
-        bool local = LocalTablePrefix(db).Length > 0;
-        string acctJoin = local
-            ? "LEFT JOIN s9a1_accounts sa ON sa.native_id=c.account_id LEFT JOIN s9a1_local_entry_accounts la ON la.account=sa.local_key"
-            : "";
-        string charJoin = local
-            ? "LEFT JOIN s9a1_roster r ON r.native_id=c.id LEFT JOIN s9a1_local_entry_characters lc ON lc.id=r.local_id"
-            : "";
-        string accountNameExpr = local ? "COALESCE(la.account,a.name)" : "a.name";
-        string charIdExpr = local ? "COALESCE(lc.id,c.id)" : "c.id";
-        string charNameExpr = local ? "COALESCE(lc.name,c.name)" : "c.name";
-        string charLevelExpr = local ? "COALESCE(lc.level,0)" : "0";
-        string charJobExpr = local ? "COALESCE(lc.job,0)" : "0";
+        return QueryItemHolders(db,operators.OnlineRoster().Online,q,item,matches);
+    }
 
-        var holders = new Dictionary<long, ItemHolder>();
-        using (var cmd = db.CreateCommand())
+    // SQL 中保留原生 UID、CID。只用通过账号归属和建角流水核实的本服 ID 查询会话。
+    // 已接管的角色以游戏当前邮箱为准，每个附件独立领取，金币按信件只计一次。
+    private static string ItemQuerySources(SqliteConnection db,SqliteTransaction tx)
+    {
+        string actors=LocalTablePrefix(db,tx).Length==0?"""
+            accounts AS (SELECT id uid,name account FROM account),
+            roles AS (
+                SELECT c.id cid,NULL local_id,a.uid,a.account,c.name,0 level,c.job,NULL gameplay,NULL gold
+                FROM character c JOIN accounts a ON a.uid=c.account_id
+            )
+            """:"""
+            accounts AS (
+                SELECT a.id uid,COALESCE(la.account,a.name) account,la.account local_key
+                FROM account a LEFT JOIN s9a1_accounts sa ON sa.native_id=a.id
+                LEFT JOIN s9a1_local_entry_accounts la ON la.account=sa.local_key
+            ),
+            roles AS (
+                SELECT c.id cid,lc.id local_id,a.uid,a.account,COALESCE(lc.name,c.name) name,
+                    COALESCE(lc.level,0) level,COALESCE(lc.job,c.job) job,lc.gameplay_json gameplay,lc.gold
+                FROM character c JOIN accounts a ON a.uid=c.account_id
+                LEFT JOIN s9a1_roster r ON r.native_id=c.id AND r.creation_id=c.creation_id
+                LEFT JOIN s9a1_local_entry_characters lc ON lc.id=r.local_id AND lc.account=a.local_key
+            )
+            """;
+        return $"""
+            WITH {actors},
+            letters AS (
+                SELECT r.cid,r.local_id,r.uid,r.account,r.name,m.value letter
+                FROM roles r JOIN json_each(r.gameplay,'$.Mailbox.Mails') m
+                WHERE json_extract(m.value,'$.Deleted')=0
+            ),
+            legacy_mail AS (
+                SELECT r.cid,r.local_id,r.uid,r.account,r.name,m.id,m.template,m.data,m.gold,m.expires_utc
+                FROM native_mail m JOIN roles r ON r.cid=m.character_id AND r.uid=m.account_id
+                WHERE r.local_id IS NULL AND m.claimed_utc IS NULL AND m.deleted_utc IS NULL
+                    AND julianday(m.expires_utc)>julianday('now')
+            )
+            """;
+    }
+
+    internal static IResult QueryItemHolders(SqliteConnection db,Func<string,ushort,bool> isOnline,
+        string q,GmCatalogItem item,List<object> matches)
+    {
+        long id=item.Id;
+        bool stackable=item.Kind=="stackable";
+        using var tx=db.BeginTransaction(deferred:true);
+        string sources=ItemQuerySources(db,tx);
+        var holders=new Dictionary<long,ItemHolder>();
+        using(var cmd=Command(db,tx,$"""
+            {sources}
+            SELECT r.cid,r.local_id,r.uid,r.account,r.name,r.level,r.job,i.list,i.slot,i.data
+            FROM native_item i JOIN roles r ON r.cid=i.character_id
+            WHERE i.template=@p0 AND i.list IN (0,2,3)
+            ORDER BY r.cid,i.list,i.slot
+            """,id))
+        using(var reader=cmd.ExecuteReader())
+        while(reader.Read())
         {
-            cmd.CommandText = $"""
-                SELECT c.id,{charIdExpr},a.id,{accountNameExpr},{charNameExpr},{charLevelExpr},{charJobExpr},i.list,i.slot,i.data
-                FROM native_item i
-                JOIN character c ON c.id=i.character_id
-                JOIN account a ON a.id=c.account_id
-                {acctJoin} {charJoin}
-                WHERE i.template=@item AND i.list IN (0,2,3)
-                ORDER BY c.id,i.list,i.slot
-                """;
-            cmd.Parameters.AddWithValue("@item", id);
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
+            long cid=reader.GetInt64(0);
+            if(!holders.TryGetValue(cid,out var holder))
             {
-                long nativeChar = reader.GetInt64(0);
-                long cid = reader.GetInt64(1);
-                string acct = reader.GetString(3);
-                string cname = reader.GetString(4);
-                int level = reader.GetInt32(5), job = reader.GetInt32(6);
-                int list = reader.GetInt32(7), slot = reader.GetInt32(8);
-                long data = reader.GetInt64(9);
-                long count = stackable ? data : 1;
-                if (count < 0) count = 0;
-                if (!holders.TryGetValue(nativeChar, out var holder))
+                long? local=reader.IsDBNull(1)?null:reader.GetInt64(1);
+                string account=reader.GetString(3);
+                holders[cid]=holder=new ItemHolder
                 {
-                    holder = new ItemHolder
-                    {
-                        CharacterId = cid, Name = cname, AccountName = acct,
-                        Uid = reader.GetInt64(2).ToString(CultureInfo.InvariantCulture), Level = level, Job = job
-                    };
-                    if (cid is > 0 and <= ushort.MaxValue) holder.Online = operators.IsCharacterOnline(acct, (ushort)cid);
-                    holders[nativeChar] = holder;
-                }
-                if (list == 0) { holder.Bag += count; holder.BagSlots.Add(slot); }
-                else if (list == 2) { holder.Storage += count; holder.StorageSlots.Add(slot); }
-                else if (list == 3) { holder.Equipped += count; holder.EquippedSlots.Add(slot); }
+                    CharacterId=local,Cid=cid.ToString(CultureInfo.InvariantCulture),
+                    Uid=reader.GetInt64(2).ToString(CultureInfo.InvariantCulture),AccountName=account,
+                    Name=reader.GetString(4),Level=reader.GetInt32(5),Job=reader.GetInt32(6),
+                    Online=local is >0 and <=ushort.MaxValue&&isOnline(account,(ushort)local.Value)
+                };
             }
+            int list=reader.GetInt32(7),slot=reader.GetInt32(8);
+            long count=stackable?Math.Max(0,reader.GetInt64(9)):1;
+            if(list==0){holder.Bag+=count;holder.BagSlots.Add(slot);}
+            else if(list==2){holder.Storage+=count;holder.StorageSlots.Add(slot);}
+            else if(list==3){holder.Equipped+=count;holder.EquippedSlots.Add(slot);}
         }
-        var characters = holders.Values.OrderBy(h => h.CharacterId).Select(h => new
+        var characters=holders.Values.OrderBy(h=>h.CharacterId).Select(h=>new
         {
-            characterId = h.CharacterId, name = h.Name, accountName = h.AccountName, accountId = h.Uid, uid = h.Uid,
-            level = h.Level, job = h.Job,
-            jobName = h.Job >= 0 && h.Job < JobNames.Length ? JobNames[h.Job] : $"职业 {h.Job}",
-            online = h.Online,
-            bag = h.Bag, storage = h.Storage, equipped = h.Equipped, total = h.Bag + h.Storage + h.Equipped,
-            bagSlots = h.BagSlots.Order().ToArray(), storageSlots = h.StorageSlots.Order().ToArray(),
-            equippedSlots = h.EquippedSlots.Order().ToArray()
+            characterId=h.CharacterId,cid=h.Cid,name=h.Name,accountName=h.AccountName,accountId=h.Uid,uid=h.Uid,
+            level=h.Level,job=h.Job,jobName=h.Job>=0&&h.Job<JobNames.Length?JobNames[h.Job]:$"职业 {h.Job}",
+            online=h.Online,bag=h.Bag,storage=h.Storage,equipped=h.Equipped,total=h.Bag+h.Storage+h.Equipped,
+            bagSlots=h.BagSlots,storageSlots=h.StorageSlots,equippedSlots=h.EquippedSlots
         }).ToArray();
-        long bag = holders.Values.Sum(h => h.Bag), storage = holders.Values.Sum(h => h.Storage), equipped = holders.Values.Sum(h => h.Equipped);
-
-        var accountVault = new List<object>();
-        long vaultTotal = 0, commonTotal = 0;
-        string vaultJoin = local
-            ? "LEFT JOIN s9a1_accounts sa ON sa.native_id=a.id LEFT JOIN s9a1_local_entry_accounts la ON la.account=sa.local_key"
-            : "";
-        string vaultAcct = local ? "COALESCE(la.account,a.name)" : "a.name";
-        using (var cmd = db.CreateCommand())
+        long bag=holders.Values.Sum(h=>h.Bag),storage=holders.Values.Sum(h=>h.Storage),equipped=holders.Values.Sum(h=>h.Equipped);
+        var accountVault=new List<object>();
+        long vaultTotal=0,commonTotal=0;
+        using(var cmd=Command(db,tx,$"""
+            {sources}
+            SELECT a.uid,a.account,v.slot,v.data,0 shared
+            FROM native_account_vault_item v JOIN accounts a ON a.uid=v.account_id WHERE v.template=@p0
+            UNION ALL
+            SELECT a.uid,a.account,m.slot,m.amount,1 shared
+            FROM native_account_common_item m JOIN accounts a ON a.uid=m.account_id WHERE m.template=@p0
+            ORDER BY shared,uid,slot
+            """,id))
+        using(var reader=cmd.ExecuteReader())
+        while(reader.Read())
         {
-            cmd.CommandText = $"""
-                SELECT a.id,{vaultAcct},v.slot,v.data
-                FROM native_account_vault_item v JOIN account a ON a.id=v.account_id
-                {vaultJoin}
-                WHERE v.template=@item ORDER BY a.id,v.slot
-                """;
-            cmd.Parameters.AddWithValue("@item", id);
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                long acctId = reader.GetInt64(0);
-                string acct = reader.GetString(1);
-                int slot = reader.GetInt32(2);
-                long count = stackable ? reader.GetInt64(3) : 1;
-                if (count < 0) count = 0;
-                vaultTotal += count;
-                string idText = acctId.ToString(CultureInfo.InvariantCulture);
-                accountVault.Add(new { accountId = idText, uid = idText, accountName = acct, source = "vault",
-                    sourceLabel = "账号金库", slot, count });
-            }
+            bool shared=reader.GetBoolean(4);
+            string uid=reader.GetInt64(0).ToString(CultureInfo.InvariantCulture);
+            long count=shared||stackable?Math.Max(0,reader.GetInt64(3)):1;
+            if(shared)commonTotal+=count;else vaultTotal+=count;
+            accountVault.Add(new {accountId=uid,uid,accountName=reader.GetString(1),source=shared?"common":"vault",
+                sourceLabel=shared?"账号金库（共享材料）":"账号金库",slot=reader.GetInt32(2),count});
         }
-        using (var cmd = db.CreateCommand())
+        var mails=new List<object>();
+        long mailTotal=0;
+        using(var cmd=Command(db,tx,$"""
+            {sources},
+            attachments AS (
+                SELECT l.cid,l.local_id,l.uid,l.account,l.name,json_extract(l.letter,'$.MailId') mail_id,
+                    json_extract(t.value,'$.Asset.Count') amount,json_extract(t.value,'$.Asset.Attributes.ExpiresAt') deadline
+                FROM letters l JOIN json_each(l.letter,'$.Attachments') t
+                WHERE json_extract(t.value,'$.Claimed')=0 AND json_extract(t.value,'$.Asset.Template.TemplateId')=@p0
+            )
+            SELECT cid,local_id,uid,account,name,mail_id,SUM(amount) quantity,datetime(deadline,'unixepoch') expires
+            FROM attachments WHERE deadline IS NULL OR deadline>@p1 GROUP BY cid,mail_id,deadline
+            UNION ALL
+            SELECT cid,local_id,uid,account,name,id,CASE WHEN @p2 THEN data ELSE 1 END,expires_utc
+            FROM legacy_mail WHERE template=@p0 ORDER BY mail_id
+            """,id,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),stackable))
+        using(var reader=cmd.ExecuteReader())
+        while(reader.Read())
         {
-            cmd.CommandText = $"""
-                SELECT a.id,{vaultAcct},m.slot,m.amount
-                FROM native_account_common_item m JOIN account a ON a.id=m.account_id
-                {vaultJoin}
-                WHERE m.template=@item ORDER BY a.id,m.slot
-                """;
-            cmd.Parameters.AddWithValue("@item", id);
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                long acctId = reader.GetInt64(0);
-                string acct = reader.GetString(1);
-                int slot = reader.GetInt32(2);
-                long count = reader.GetInt64(3);
-                commonTotal += count;
-                string idText = acctId.ToString(CultureInfo.InvariantCulture);
-                accountVault.Add(new { accountId = idText, uid = idText, accountName = acct, source = "common",
-                    sourceLabel = "账号金库（共享材料）", slot, count });
-            }
+            long? local=reader.IsDBNull(1)?null:reader.GetInt64(1);
+            string account=reader.GetString(3),uid=reader.GetInt64(2).ToString(CultureInfo.InvariantCulture);
+            long count=reader.GetInt64(6);
+            mailTotal+=count;
+            mails.Add(new {mailId=reader.GetInt64(5).ToString(CultureInfo.InvariantCulture),accountName=account,
+                accountId=uid,uid,cid=reader.GetInt64(0).ToString(CultureInfo.InvariantCulture),characterId=local,
+                characterName=reader.GetString(4),online=local is >0 and <=ushort.MaxValue&&isOnline(account,(ushort)local.Value),
+                count,expiresAt=reader.IsDBNull(7)?null:reader.GetString(7)});
         }
-
-        var mails = new List<object>();
-        long mailTotal = 0;
-        string now = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", CultureInfo.InvariantCulture);
-        using (var cmd = db.CreateCommand())
-        {
-            cmd.CommandText = $"""
-                SELECT m.id,{vaultAcct},c.id,COALESCE(lc.name,c.name),m.data,m.expires_utc
-                FROM native_mail m
-                JOIN account a ON a.id=m.account_id
-                LEFT JOIN character c ON c.id=m.character_id
-                {vaultJoin}
-                LEFT JOIN s9a1_roster r ON r.native_id=c.id
-                LEFT JOIN s9a1_local_entry_characters lc ON lc.id=r.local_id
-                WHERE m.template=@item AND m.claimed_utc IS NULL AND m.deleted_utc IS NULL
-                  AND julianday(m.expires_utc) > julianday(@now)
-                ORDER BY m.id
-                """;
-            if (!local)
-            {
-                cmd.CommandText = """
-                    SELECT m.id,a.name,m.character_id,c.name,m.data,m.expires_utc
-                    FROM native_mail m
-                    JOIN account a ON a.id=m.account_id
-                    LEFT JOIN character c ON c.id=m.character_id
-                    WHERE m.template=@item AND m.claimed_utc IS NULL AND m.deleted_utc IS NULL
-                      AND julianday(m.expires_utc) > julianday(@now)
-                    ORDER BY m.id
-                    """;
-            }
-            cmd.Parameters.AddWithValue("@item", id);
-            cmd.Parameters.AddWithValue("@now", now);
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                long mailId = reader.GetInt64(0);
-                string acct = reader.GetString(1);
-                long? charId = reader.IsDBNull(2) ? null : reader.GetInt64(2);
-                string? charName = reader.IsDBNull(3) ? null : reader.GetString(3);
-                long count = stackable ? reader.GetInt64(4) : 1;
-                if (count < 0) count = 0;
-                mailTotal += count;
-                mails.Add(new { mailId, accountName = acct, characterId = charId, characterName = charName,
-                    count, expiresAt = reader.IsDBNull(5) ? null : reader.GetString(5) });
-            }
-        }
-
         long accountVaultTotal = vaultTotal + commonTotal;
         return JsonResult(new
         {
@@ -246,144 +220,64 @@ public sealed partial class GmWebService
         });
     }
 
-    private sealed class GoldAccount
+    private IResult ItemGoldQuery()
     {
-        public long NativeId;
-        public string Name = "";
-        public long Bag;
-        public long Vault;
-        public long Mail;
-        public int Characters;
+        if(!NativeEditing)return Error("金币查询仅在当前 players.sqlite3 模式可用。",501,true);
+        using var db=Open();
+        return QueryGoldHolders(db,operators.OnlineRoster().Online);
     }
 
-    private async Task<IResult> ItemGoldQueryAsync()
+    internal static IResult QueryGoldHolders(SqliteConnection db,Func<string,ushort,bool> isOnline)
     {
-        if (!NativeEditing) return Error("金币查询仅在当前 players.sqlite3 模式可用。", 501, true);
-        using var db = Open();
-        bool local = LocalTablePrefix(db).Length > 0;
-        string acctJoin = local
-            ? "LEFT JOIN s9a1_accounts sa ON sa.native_id=a.id LEFT JOIN s9a1_local_entry_accounts la ON la.account=sa.local_key"
-            : "";
-        string accountName = local ? "COALESCE(la.account,a.name)" : "a.name";
-        string vaultJoin = local
-            ? "LEFT JOIN s9a1_accounts sa ON sa.native_id=a.id LEFT JOIN s9a1_local_entry_accounts la ON la.account=sa.local_key"
-            : "";
-
-        var accounts = new Dictionary<long, GoldAccount>();
-        using (var cmd = db.CreateCommand())
+        using var tx=db.BeginTransaction(deferred:true);
+        string sources=ItemQuerySources(db,tx);
+        var characters=new List<object>();
+        using(var cmd=Command(db,tx,$"""
+            {sources}
+            SELECT r.cid,r.local_id,r.uid,r.account,r.name,COALESCE(r.gold,i.gold,0)
+            FROM roles r LEFT JOIN native_inventory i ON i.character_id=r.cid ORDER BY r.cid
+            """))
+        using(var reader=cmd.ExecuteReader())
+        while(reader.Read())
         {
-            cmd.CommandText = $"""
-                SELECT a.id,{accountName} FROM account a {acctJoin} ORDER BY a.id
-                """;
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                long id = reader.GetInt64(0);
-                accounts[id] = new GoldAccount { NativeId = id, Name = reader.GetString(1) };
-            }
+            long? local=reader.IsDBNull(1)?null:reader.GetInt64(1);
+            string account=reader.GetString(3),uid=reader.GetInt64(2).ToString(CultureInfo.InvariantCulture);
+            characters.Add(new {characterId=local,cid=reader.GetInt64(0).ToString(CultureInfo.InvariantCulture),
+                name=reader.GetString(4),accountId=uid,uid,accountName=account,gold=reader.GetInt64(5),
+                online=local is >0 and <=ushort.MaxValue&&isOnline(account,(ushort)local.Value)});
         }
-        var characters = new List<object>();
-        using (var cmd = db.CreateCommand())
+        var rows=new List<object>();
+        long bagGold=0,vaultGold=0,mailGold=0;
+        using(var cmd=Command(db,tx,$"""
+            {sources},
+            balances AS (
+                SELECT r.uid,COUNT(*) n,SUM(COALESCE(r.gold,i.gold,0)) bag
+                FROM roles r LEFT JOIN native_inventory i ON i.character_id=r.cid GROUP BY r.uid
+            ),
+            funds AS (
+                SELECT uid,SUM(gold) mail FROM (
+                    SELECT uid,json_extract(letter,'$.Gold') gold FROM letters WHERE json_extract(letter,'$.GoldClaimed')=0
+                    UNION ALL SELECT uid,gold FROM legacy_mail
+                ) GROUP BY uid
+            )
+            SELECT a.uid,a.account,COALESCE(b.n,0),COALESCE(b.bag,0),COALESCE(v.money,0),COALESCE(f.mail,0)
+            FROM accounts a LEFT JOIN balances b ON b.uid=a.uid LEFT JOIN funds f ON f.uid=a.uid
+            LEFT JOIN native_account_vault v ON v.account_id=a.uid
+            WHERE b.n>0 OR v.money>0 OR f.mail>0
+            ORDER BY COALESCE(b.bag,0)+COALESCE(v.money,0)+COALESCE(f.mail,0) DESC,a.uid
+            """))
+        using(var reader=cmd.ExecuteReader())
+        while(reader.Read())
         {
-            cmd.CommandText = $"""
-                SELECT c.id,a.id,{accountName},c.name,COALESCE(inv.gold,0)
-                FROM character c JOIN account a ON a.id=c.account_id
-                LEFT JOIN native_inventory inv ON inv.character_id=c.id
-                {acctJoin}
-                ORDER BY c.id
-                """;
-            if (!local)
-            {
-                cmd.CommandText = """
-                    SELECT c.id,a.id,a.name,c.name,COALESCE(inv.gold,0)
-                    FROM character c JOIN account a ON a.id=c.account_id
-                    LEFT JOIN native_inventory inv ON inv.character_id=c.id
-                    ORDER BY c.id
-                    """;
-            }
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                long cid = reader.GetInt64(0), acctId = reader.GetInt64(1);
-                string acct = reader.GetString(2), cname = reader.GetString(3);
-                long gold = reader.GetInt64(4);
-                if (!accounts.TryGetValue(acctId, out var account))
-                {
-                    account = new GoldAccount { NativeId = acctId, Name = acct };
-                    accounts[acctId] = account;
-                }
-                account.Characters++;
-                account.Bag += gold;
-                string idText = acctId.ToString(CultureInfo.InvariantCulture);
-                characters.Add(new { characterId = cid, name = cname, accountId = idText, uid = idText, accountName = acct, gold });
-            }
+            string uid=reader.GetInt64(0).ToString(CultureInfo.InvariantCulture);
+            long bag=reader.GetInt64(3),vault=reader.GetInt64(4),mail=reader.GetInt64(5);
+            rows.Add(new {accountId=uid,uid,accountName=reader.GetString(1),characters=reader.GetInt32(2),
+                bagGold=bag,vaultGold=vault,mailGold=mail,total=bag+vault+mail});
+            bagGold+=bag;
+            vaultGold+=vault;
+            mailGold+=mail;
         }
-        using (var cmd = db.CreateCommand())
-        {
-            cmd.CommandText = $"""
-                SELECT v.account_id,{accountName},v.money
-                FROM native_account_vault v JOIN account a ON a.id=v.account_id
-                {acctJoin}
-                """;
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                long acctId = reader.GetInt64(0);
-                string acct = reader.GetString(1);
-                long money = reader.GetInt64(2);
-                if (!accounts.TryGetValue(acctId, out var account))
-                {
-                    account = new GoldAccount { NativeId = acctId, Name = acct };
-                    accounts[acctId] = account;
-                }
-                account.Vault = money;
-            }
-        }
-        string now = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", CultureInfo.InvariantCulture);
-        using (var cmd = db.CreateCommand())
-        {
-            cmd.CommandText = $"""
-                SELECT m.account_id,{accountName},COALESCE(SUM(m.gold),0)
-                FROM native_mail m JOIN account a ON a.id=m.account_id
-                {acctJoin}
-                WHERE m.gold>0 AND m.claimed_utc IS NULL AND m.deleted_utc IS NULL
-                  AND julianday(m.expires_utc) > julianday(@now)
-                GROUP BY m.account_id,{accountName}
-                """;
-            cmd.Parameters.AddWithValue("@now", now);
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                long acctId = reader.GetInt64(0);
-                string acct = reader.GetString(1);
-                long gold = reader.GetInt64(2);
-                if (!accounts.TryGetValue(acctId, out var account))
-                {
-                    account = new GoldAccount { NativeId = acctId, Name = acct };
-                    accounts[acctId] = account;
-                }
-                account.Mail = gold;
-            }
-        }
-        var rows = accounts.Values.Where(a => a.Characters > 0 || a.Vault != 0 || a.Mail != 0)
-            .OrderByDescending(a => a.Bag + a.Vault + a.Mail).ThenBy(a => a.NativeId)
-            .Select(a => new
-            {
-                accountId = a.NativeId.ToString(CultureInfo.InvariantCulture), uid = a.NativeId.ToString(CultureInfo.InvariantCulture),
-                accountName = a.Name, characters = a.Characters, bagGold = a.Bag, vaultGold = a.Vault, mailGold = a.Mail,
-                total = a.Bag + a.Vault + a.Mail
-            }).ToArray();
-        return JsonResult(new
-        {
-            success = true,
-            accounts = rows,
-            characters,
-            totals = new
-            {
-                accounts = rows.Length, characters = characters.Count,
-                bagGold = rows.Sum(r => r.bagGold), vaultGold = rows.Sum(r => r.vaultGold),
-                mailGold = rows.Sum(r => r.mailGold), total = rows.Sum(r => r.total)
-            }
-        });
+        return JsonResult(new {success=true,accounts=rows,characters,
+            totals=new {accounts=rows.Count,characters=characters.Count,bagGold,vaultGold,mailGold,total=bagGold+vaultGold+mailGold}});
     }
 }
