@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PathMap>$(MSBuildProjectDirectory)=.</PathMap>
+    <Deterministic>true</Deterministic>
+    <AssemblyName>DNF115CN.Protocol</AssemblyName>
+    <GenerateAssemblyInfo>False</GenerateAssemblyInfo>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+  <PropertyGroup>
+    <PathMap>$(MSBuildProjectDirectory)=.</PathMap>
+    <Deterministic>true</Deterministic>
+    <LangVersion>14.0</LangVersion>
+    <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
+    <CheckForOverflowUnderflow>False</CheckForOverflowUnderflow>
+  </PropertyGroup>
+  <PropertyGroup>
+    <PathMap>$(MSBuildProjectDirectory)=.</PathMap>
+    <Deterministic>true</Deterministic>
+    <RootNamespace />
+  </PropertyGroup>
+  <ItemGroup>
+    <None Remove="DNF115CN.KhazadTables" />
+    <None Remove="DNF115CN.algo06_misty1_s7.bin" />
+    <None Remove="DNF115CN.algo06_misty1_s9.bin" />
+    <None Remove="DNF115CN.algo07_blowfish_sboxes.bin" />
+    <EmbeddedResource Include="DNF115CN.KhazadTables" LogicalName="DNF115CN.KhazadTables" />
+    <EmbeddedResource Include="DNF115CN.algo06_misty1_s7.bin" LogicalName="DNF115CN.algo06_misty1_s7.bin" />
+    <EmbeddedResource Include="DNF115CN.algo06_misty1_s9.bin" LogicalName="DNF115CN.algo06_misty1_s9.bin" />
+    <EmbeddedResource Include="DNF115CN.algo07_blowfish_sboxes.bin" LogicalName="DNF115CN.algo07_blowfish_sboxes.bin" />
+  </ItemGroup>
+  <ItemGroup />
+</Project>

@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>单机社交设置</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="operations.css"><script src="social.js" defer></script></head>
+<body><main><header><h1>单机社交设置</h1><p><a href="/gm">返回管理台</a></p></header>
+<p id="policy">正在读取固定基线目录。</p><p>心情与快捷语通过本地管理接口持久化。原生客户端协议绑定仍待完成，保存后可重新查询。</p>
+<section><h2>选择存档</h2><label>账号 ID <input id="account" type="number" min="1" value="1"></label><label>角色 ID <input id="character" type="number" min="1" value="1"></label><button id="load">读取</button></section>
+<section><h2>心情</h2><label>心情 <select id="mood"><option value="0">清除心情</option></select></label><button id="saveMood">保存心情</button></section>
+<section><h2>聊天快捷语</h2><p>一行一条，按顺序写入槽位。空白行忽略，清空文本后保存可删除全部快捷语。</p><textarea id="shortcuts" rows="10" cols="60" maxlength="2000" aria-label="聊天快捷语"></textarea><p><button id="saveShortcuts">保存快捷语</button></p></section>
+<section><h2>黑名单</h2><label>目标账号 ID <input id="peer" type="number" min="1"></label><button id="block">加入</button><button id="unblock">移除</button></section>
+<p id="status" role="status" aria-live="polite"></p><pre id="result"></pre></main></body></html>
