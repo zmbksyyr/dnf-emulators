@@ -132,6 +132,45 @@ fn story_gate_fixture(case: &str) -> Result<(App, Session)> {
 }
 
 #[test]
+fn clear_level_up_refreshes_quests_and_entrance_before_claim() -> Result<()> {
+    let (mut app, mut session) = story_gate_fixture("clear")?;
+    let character = session.selected.unwrap();
+    app.resources.solo_dungeons.get_mut(&990).unwrap()[0].clear_experience = 50;
+    app.db.checkpoint_solo(character, None, session.solo.as_ref())?;
+    let reply = app.dispatch(&mut session, 46, &[], 12)?;
+    assert_eq!(session.level(), Some(6));
+    assert_eq!(app.db.get(character)?.experience, Some(5000));
+    let mut expected = app.quest_snapshots(character)?.to_vec();
+    let allowed = app.solo_permissions(&session)?;
+    assert_eq!(wire::u32at(&allowed.body, 12)?, 993);
+    expected.push(allowed);
+    let refresh = |packets: Vec<wire::Packet>| packets.into_iter()
+        .filter(|p| p.kind == 0 && matches!(p.id, 342 | 291 | 21 | 5))
+        .collect::<Vec<_>>();
+    assert_eq!(refresh(reply), expected);
+    assert!(refresh(app.dispatch(&mut session, 46, &[], 13)?).is_empty());
+    assert_eq!(app.db.get(character)?.experience, Some(5000));
+    Ok(())
+}
+
+#[test]
+fn clear_level_up_refreshes_level_gate_without_a_quest_book() -> Result<()> {
+    let (mut app, mut session) = story_gate_fixture("level")?;
+    app.resources.quests.client_quests.clear();
+    for template in &mut app.wire.characters {
+        template.town.retain(|p| p.id != 342);
+    }
+    app.resources.solo_dungeons.get_mut(&990).unwrap()[0].clear_experience = 50;
+    app.db.checkpoint_solo(session.selected.unwrap(), None, session.solo.as_ref())?;
+    let reply = app.dispatch(&mut session, 46, &[], 12)?;
+    let allowed = app.solo_permissions(&session)?;
+    assert_eq!(wire::u32at(&allowed.body, 12)?, 993);
+    assert!(reply.contains(&allowed));
+    assert!(!reply.iter().any(|p| matches!(p.id, 342 | 291 | 21)));
+    Ok(())
+}
+
+#[test]
 fn settled_story_claim_and_successor_refresh_the_entrance_without_leaving() -> Result<()> {
     let (app, mut session) = story_gate_fixture("claim")?;
     let character = session.selected.unwrap();

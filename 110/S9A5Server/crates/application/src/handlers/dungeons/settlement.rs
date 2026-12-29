@@ -107,6 +107,8 @@ impl App {
         packets: &mut Vec<Packet>,
     ) -> Result<()> {
         let character = next.selected.context("缺少结算角色")?;
+        let routes = (!before.settled && next.channel == 11 && next.at_solo_result())
+            .then(|| self.solo_routes_here(next, None));
         let after = next.solo.as_mut().context("缺少结算战局")?;
         let at = after.cleared.context("缺少清场时间")?;
         let started = after.started;
@@ -131,7 +133,9 @@ impl App {
                 elapsed_ms: at.saturating_sub(after.started).saturating_mul(1000),
                 members: 1,
             };
-            let (inspect, award) = self.battle_award(character, at, false, &mut next.epic_fame_floor, [reward]);
+            let (inspect, award) = self.battle_award(
+                character, at, false, &mut next.epic_fame_floor, routes, [reward],
+            );
             let (role, updates) =
                 self.db
                     .settle_solo(character, before, after, inspect, |role, ledger, worn, quests| {

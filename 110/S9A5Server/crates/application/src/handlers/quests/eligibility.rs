@@ -1,7 +1,7 @@
 use super::*;
 
 impl App {
-    pub(super) fn quest_fame(&self, role: &game::Role, assets: &Assets) -> u32 {
+    pub(crate) fn quest_fame(&self, role: &game::Role, assets: &Assets) -> u32 {
         role.fame(
             &self.resources.catalog,
             &self.resources.items,

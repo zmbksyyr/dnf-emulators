@@ -278,6 +278,7 @@ impl App {
                     now,
                     battle_progress.capture_clear_potion,
                     &mut next.epic_fame_floor,
+                    None,
                     kill.into_iter().chain(battle_progress.immediate_clear),
                 )
             });
