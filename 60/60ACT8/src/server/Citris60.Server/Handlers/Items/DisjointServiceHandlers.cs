@@ -205,10 +205,11 @@ public sealed partial class ServerSession
                         uint wear = (uint)Random.Shared.NextInt64(rules.MinimumWear, (long)rules.MaximumWear + 1L);
                         expert.Endurance = seller.ExpertEndurance - Math.Min(seller.ExpertEndurance, wear);
                         expert.PreviousExperience = seller.ExpertExperience;
+                        expert.ExperienceCap = jobRules.ExperienceUpperBounds[^1];
 
                         ulong experience = (ulong)seller.ExpertExperience +
                                            (uint)Random.Shared.NextInt64(rules.MinimumExperience, (long)rules.MaximumExperience + 1L);
-                        expert.Experience = (uint)Math.Min(experience, (ulong)jobRules.ExperienceUpperBounds[^1]);
+                        expert.Experience = (uint)Math.Min(experience, (ulong)expert.ExperienceCap);
 
                         uint level = jobRules.LevelAt(expert.Experience);
                         if (level != jobRules.LevelAt(seller.ExpertExperience))

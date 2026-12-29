@@ -211,7 +211,8 @@ public sealed partial class ServerSession
                 {
                     Job = current.ExpertJob,
                     PreviousExperience = current.ExpertExperience,
-                    Experience = current.ExpertExperience,
+                    ExperienceCap = rules.ExperienceUpperBounds[^1],
+                    Experience = Math.Min(current.ExpertExperience, rules.ExperienceUpperBounds[^1]),
                     Revision = current.ExpertRevision,
                     Recipe = recipeId,
                     Learn = learn,
@@ -282,7 +283,7 @@ public sealed partial class ServerSession
                             }
                         }
 
-                        expert.Experience = (uint)Math.Min(experience, (ulong)rules.ExperienceUpperBounds[^1]);
+                        expert.Experience = (uint)Math.Min(experience, (ulong)expert.ExperienceCap);
 
                         for (int i = 0; i < recipe.Materials.Count; i++)
                         {

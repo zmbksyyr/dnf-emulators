@@ -272,6 +272,7 @@ public sealed partial class ServerSession
 
                 if (valid && rate is not null)
                 {
+                    uint maxExp = rules.ExperienceUpperBounds[^1];
                     success = (uint)Random.Shared.Next(100) < rate.Percent;
                     expert.Job = 1;
                     expert.Enchant = true;
@@ -279,14 +280,15 @@ public sealed partial class ServerSession
                     expert.Recipe = request.Recipe;
                     expert.Revision = current.ExpertRevision;
                     expert.PreviousExperience = current.ExpertExperience;
-                    expert.Experience = current.ExpertExperience;
+                    expert.ExperienceCap = maxExp;
+                    expert.Experience = Math.Min(current.ExpertExperience, maxExp);
 
                     if (success)
                     {
                         expert.EnchantCard = cardItemId;
                         ulong experience = (ulong)current.ExpertExperience +
                                            (uint)Random.Shared.NextInt64(rate.MinimumExperience, (long)rate.MaximumExperience + 1L);
-                        expert.Experience = (uint)Math.Min(experience, (ulong)rules.ExperienceUpperBounds[^1]);
+                        expert.Experience = (uint)Math.Min(experience, (ulong)maxExp);
 
                         uint nextLevel = rules.LevelAt(expert.Experience);
                         if (nextLevel != level)

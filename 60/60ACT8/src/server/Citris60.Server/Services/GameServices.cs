@@ -1649,30 +1649,56 @@ public sealed partial class GameServices : IDisposable
         var merged = new List<CharacterSkill>(baseSkills);
         if (character.ExpertJob != 0)
         {
-            if (!_expertProduction.TryGetValue(character.ExpertJob, out ExpertProductionRules? rules) ||
-                !_expertSkills.TryGetValue(CharacterGrowthAndSkillRules.CareerSkillKey(character.Job, character.ExpertJob), out List<CharacterSkill>? expert))
-            {
-                return false;
-            }
-
-            uint level = rules.LevelAt(character.ExpertExperience);
-            if (level == 0 || level > byte.MaxValue)
-                return false;
-
-            var grants = new List<CharacterSkill>(expert.Count);
-            foreach (CharacterSkill rawSkill in expert)
-            {
-                CharacterSkill s = rawSkill;
-                s.Level = (byte)level;
-                grants.Add(s);
-            }
-
-            if (!CharacterGrowthAndSkillRules.MergeGrantedSkills(merged, grants, out _))
+            List<CharacterSkill>? grants = BuildExpertPassiveSkills(character.Job, character.ExpertJob, character.ExpertExperience);
+            if (grants is null || !CharacterGrowthAndSkillRules.MergeGrantedSkills(merged, grants, out _))
                 return false;
         }
 
         skills = merged;
         return true;
+    }
+
+    /// <summary>
+    /// 读取指定副职业 PVF 定义的最大经验值上限。
+    /// </summary>
+    public bool TryGetExpertMaxExperience(byte expertJob, out uint maxExperience)
+    {
+        maxExperience = 0;
+        if (expertJob == 0 ||
+            !_expertProduction.TryGetValue(expertJob, out ExpertProductionRules? rules) ||
+            rules.ExperienceUpperBounds.Count == 0)
+        {
+            return false;
+        }
+
+        maxExperience = rules.ExperienceUpperBounds[^1];
+        return true;
+    }
+
+    /// <summary>
+    /// 按角色基础职业、副职业及副职业经验构建目标等级的副职被动技能授权列表。
+    /// </summary>
+    public List<CharacterSkill>? BuildExpertPassiveSkills(byte job, byte expertJob, uint expertExperience)
+    {
+        if (expertJob == 0 ||
+            !_expertProduction.TryGetValue(expertJob, out ExpertProductionRules? rules) ||
+            !_expertSkills.TryGetValue(CharacterGrowthAndSkillRules.CareerSkillKey(job, expertJob), out List<CharacterSkill>? expert))
+        {
+            return null;
+        }
+
+        uint level = rules.LevelAt(expertExperience);
+        if (level == 0 || level > byte.MaxValue)
+            return null;
+
+        var grants = new List<CharacterSkill>(expert.Count);
+        foreach (CharacterSkill rawSkill in expert)
+        {
+            CharacterSkill s = rawSkill;
+            s.Level = (byte)level;
+            grants.Add(s);
+        }
+        return grants;
     }
 
     public bool ResetSkillSet(CharacterRecord character, byte targetGrow, List<CharacterSkill> skills)

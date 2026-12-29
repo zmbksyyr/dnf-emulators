@@ -719,6 +719,7 @@ public sealed partial class EnchantTrades
 
             bool enchantSucceeded = (uint)Random.Shared.Next(100) < rate.Percent;
             uint prevLevel = rules.LevelAt(enchRec.ExpertExperience);
+            uint maxExp = rules.ExperienceUpperBounds[^1];
             var expertTrade = new ExpertTrade
             {
                 Job = 1,
@@ -726,14 +727,15 @@ public sealed partial class EnchantTrades
                 DirectCardEnchant = true,
                 Revision = enchRec.ExpertRevision,
                 PreviousExperience = enchRec.ExpertExperience,
-                Experience = enchRec.ExpertExperience,
+                ExperienceCap = maxExp,
+                Experience = Math.Min(enchRec.ExpertExperience, maxExp),
             };
 
             if (enchantSucceeded)
             {
                 ulong nextExp = (ulong)enchRec.ExpertExperience +
                                 (uint)Random.Shared.NextInt64(rate.MinimumExperience, (long)rate.MaximumExperience + 1L);
-                expertTrade.Experience = (uint)Math.Min(nextExp, (ulong)rules.ExperienceUpperBounds[^1]);
+                expertTrade.Experience = (uint)Math.Min(nextExp, (ulong)maxExp);
                 uint nextLevel = rules.LevelAt(expertTrade.Experience);
                 if (nextLevel != prevLevel && nextLevel <= byte.MaxValue)
                 {

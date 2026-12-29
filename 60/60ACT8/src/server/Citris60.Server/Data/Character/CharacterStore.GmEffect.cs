@@ -146,8 +146,19 @@ public sealed partial class CharacterStore
     }
 
     public bool AddGmExpertExperience(long accountId, long characterId, uint amount, out uint newExp)
+        => AddGmExpertExperience(accountId, characterId, amount, out newExp, out _);
+
+    public bool AddGmExpertExperience(
+        long accountId,
+        long characterId,
+        uint amount,
+        out uint newExp,
+        out bool skillsChanged,
+        uint maxExperience = 0,
+        Func<byte, byte, uint, List<CharacterSkill>?>? resolveSkills = null)
     {
         newExp = 0;
+        skillsChanged = false;
         lock (_mutex)
         {
             if (_db is null || accountId <= 0 || characterId <= 0 || amount == 0 || amount > int.MaxValue)
@@ -156,23 +167,30 @@ public sealed partial class CharacterStore
             using var tx = BeginWrite();
             if (!tx.Ok) return false;
 
+            byte job;
+            byte expertJob;
             uint currentExp;
             using (var read = Prepare(
-                "SELECT c.expert_job,c.expert_exp FROM characters c JOIN accounts a ON a.account_id=c.account_id " +
+                "SELECT c.job,c.expert_job,c.expert_exp FROM characters c JOIN accounts a ON a.account_id=c.account_id " +
                 "WHERE c.character_id=?2 AND a.account_id=?1 AND a.gm_enabled=1;"))
             {
                 if (!read.IsValid) return false;
                 read.BindInt64(1, accountId);
                 read.BindInt64(2, characterId);
-                if (!read.StepRow() || read.ColInt(0) <= 0) return false;
-                currentExp = read.ColUInt(1);
+                if (!read.StepRow()) return false;
+                job = read.ColByte(0);
+                expertJob = read.ColByte(1);
+                if (expertJob == 0 || expertJob > 4) return false;
+                currentExp = read.ColUInt(2);
             }
 
-            ulong total = Math.Min((ulong)int.MaxValue, (ulong)currentExp + amount);
-            newExp = (uint)total;
+            ulong cap = maxExperience > 0
+                ? Math.Min((ulong)maxExperience, (ulong)int.MaxValue)
+                : (ulong)int.MaxValue;
+            newExp = (uint)Math.Min(cap, (ulong)currentExp + amount);
 
             using (var update = Prepare(
-                "UPDATE characters SET expert_exp=?3,updated_at=CURRENT_TIMESTAMP " +
+                "UPDATE characters SET expert_exp=?3,expert_revision=expert_revision+1,updated_at=CURRENT_TIMESTAMP " +
                 "WHERE character_id=?2 AND account_id=?1;"))
             {
                 if (!update.IsValid) return false;
@@ -180,6 +198,15 @@ public sealed partial class CharacterStore
                 update.BindInt64(2, characterId);
                 update.BindInt64(3, newExp);
                 if (!update.StepDone() || Changes() != 1) return false;
+            }
+
+            List<CharacterSkill>? resolved = resolveSkills?.Invoke(job, expertJob, newExp);
+            if (resolved is { Count: > 0 })
+            {
+                var grants = new List<CharacterSkill>(resolved);
+                if (!GrantSkillsLocked(characterId, grants))
+                    return false;
+                skillsChanged = grants.Count > 0;
             }
 
             return tx.Commit();
