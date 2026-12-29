@@ -17,6 +17,7 @@ pub use game::accounts::AccountId;
 pub use game::dungeons::experience::Benefits as DungeonBenefits;
 pub use projection::towns::TownPresence;
 pub use session::ClientSession;
+pub use store::{Contact, ContactAction, MailAttachment};
 
 pub struct App {
     dungeon_benefits: Option<Box<dyn Fn(AccountId, u16, u64) -> DungeonBenefits + Send + Sync>>,

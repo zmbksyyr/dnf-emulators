@@ -15,6 +15,13 @@ use std::{
 };
 use std::{path::Path, time::Instant};
 
+fn expire_system_mail(app: &App, secondary: Option<&App>, now: u64) -> Result<usize> {
+    std::iter::once(app)
+        .chain(secondary)
+        .map(|owner| owner.expire_system_mail(now))
+        .sum()
+}
+
 pub(crate) fn run(path: &Path) -> Result<()> {
     let start = Instant::now();
     let c = Config::load(path)
@@ -75,6 +82,15 @@ pub(crate) fn run(path: &Path) -> Result<()> {
         progress(Startup::Begin("listen"));
         let listeners = network::bind(&c)?;
         progress(completed);
+        progress(Startup::Begin("mail_expiry"));
+        let expired = expire_system_mail(&app, secondary.as_ref(), now())?;
+        progress(Startup::Complete {
+            count: Some(expired),
+            skipped: 0,
+            stats: None,
+            cache: None,
+            schema: None,
+        });
         progress(Startup::Begin("ready"));
         let ready = c.run_directory.join("ready.json");
         let stop = c.run_directory.join(format!("stop-{stamp}"));
@@ -118,7 +134,12 @@ pub(crate) fn run(path: &Path) -> Result<()> {
         if stop.exists() {
             fs::remove_file(stop)?
         }
-        log.emit(Level::Info, "shutdown_complete", || json!({}));
+        let expired = expire_system_mail(&rt.app, rt.secondary.as_ref(), now())?;
+        log.emit(
+            Level::Info,
+            "shutdown_complete",
+            move || json!({"expired_mail": expired}),
+        );
         Ok(())
     })();
     if let Err(error) = result {
@@ -127,6 +148,7 @@ pub(crate) fn run(path: &Path) -> Result<()> {
         let reason = match stage {
             "database" => "database_initialization_failed",
             "listen" => "bind_failed",
+            "mail_expiry" => "mail_expiry_failed",
             "ready" => "publish_failed",
             "shutdown" => "cleanup_failed",
             _ => "resource_load_failed",
@@ -174,5 +196,85 @@ pub(crate) fn stop(config: &Path) -> Result<()> {
         "invalid instance"
     );
     fs::write(dir.join(format!("stop-{id}")), [])?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[cfg(debug_assertions)]
+#[test]
+fn mail_expiry_is_explicit_and_runs_for_both_configured_accounts() -> Result<()> {
+    use application::{ClientSession, MailAttachment, SecondaryAccount};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let dir = std::env::temp_dir().join(format!("mail-expiry-{nonce}"));
+    fs::create_dir(&dir)?;
+    let items = dir.join("items.json");
+    fs::write(&items, br#"[{"template":201,"name":"Tea","max_stack":3,"client_material":810201,"bag_page":"consumables"}]"#)?;
+    let config = || Config {
+        database: dir.join("test.sqlite"),
+        items: Some(items.clone()),
+        directory: 33101,
+        ordinary: 33102,
+        gm: 33103,
+        island: 33104,
+        secondary: Some(SecondaryAccount {
+            account_id: 10002,
+            directory: 33201,
+            ordinary: 33202,
+            island: 33204,
+        }),
+        ..Config::default()
+    };
+    let open = || -> Result<(App, App)> {
+        let (primary, secondary) = App::local_accounts(&config(), &mut |_| {})?;
+        Ok((primary, secondary.unwrap()))
+    };
+    let (a, b) = open()?;
+    for (app, port, account, name) in [(&a, 33102, "10001", "Cloud"), (&b, 33202, "10002", "Flame")]
+    {
+        let mut client = ClientSession::new(11, port);
+        let mut login = (account.len() as u32).to_le_bytes().to_vec();
+        login.extend(account.bytes());
+        client.dispatch(app, 1, 1, &login, 1)?;
+        client.dispatch(app, 8, 2, &[], 2)?;
+        let mut create = vec![16];
+        create.extend((name.len() as u32).to_le_bytes());
+        create.extend(name.bytes());
+        create.extend([0, 0, 1, 0, 255, 1, 3, 0, 0, 0, 0]);
+        client.dispatch(app, wire::character::CREATE, 3, &create, 3)?;
+        let id = app.roles()?[0].id;
+        for expires_at in [100, 101] {
+            let parcel = MailAttachment {
+                template: 201,
+                quantity: 1,
+                expires_at,
+            };
+            app.deliver_system_mail(id, &format!("test-{expires_at}"), parcel, 1)?;
+        }
+    }
+    drop((a, b));
+
+    // 配置装配、检查摘要和旧技能导入均不应按宿主当前时间结清合成时钟的信件。
+    App::from_config(&config())?.summary()?;
+    assert_eq!(App::import_legacy(config(), &dir)?, 0);
+    let (a, b) = open()?;
+    assert_eq!(expire_system_mail(&a, None, 99)?, 0);
+    assert_eq!(expire_system_mail(&a, None, 100)?, 1);
+    assert_eq!(b.pending_system_mail(b.roles()?[0].id, 1)?.len(), 2);
+    assert_eq!(expire_system_mail(&a, Some(&b), 100)?, 1);
+    assert_eq!(expire_system_mail(&a, Some(&b), 101)?, 2);
+    drop((a, b));
+    let (a, b) = open()?;
+    assert_eq!(expire_system_mail(&a, Some(&b), 1)?, 0);
+    for owner in [&a, &b] {
+        let id = owner.roles()?[0].id;
+        assert!(owner.pending_system_mail(id, 1)?.is_empty());
+        assert!(owner.claim_system_mail(id, "test-100", 1).is_err());
+    }
+    drop((a, b));
+    fs::remove_file(config().database)?;
+    fs::remove_file(items)?;
+    fs::remove_dir(dir)?;
     Ok(())
 }
