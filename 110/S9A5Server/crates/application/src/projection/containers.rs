@@ -127,5 +127,17 @@ pub(crate) fn movement(
             _ => (),
         };
     }
+    if matches!((movement.from_list, movement.to_list), (0, 3) | (3, 0)) {
+        // 主背包快照不含穿戴格。按请求两端读取当前实物，空格也要同步。
+        for (list, slot) in [
+            (movement.from_list, movement.from),
+            (movement.to_list, movement.to),
+        ] {
+            let current = position(list, slot)?;
+            packets.push(inventory::slot_update(
+                list, slot, current, assets, catalog,
+            )?);
+        }
+    }
     Ok(packets)
 }
