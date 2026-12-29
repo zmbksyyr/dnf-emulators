@@ -76,6 +76,53 @@ fn town_clear_map_claim_reports_only_new_experience() -> Result<()> {
     Ok(())
 }
 
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
+fn v50_clear_map_book_claim_is_scoped_to_the_story_entrance() -> Result<()> {
+    let path = std::env::var_os("S9A5_PVF_INPUT").context("缺少 PVF")?.into();
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(PvfConfig { path }),
+        solo_dungeon: Some(SoloConfig::Pvf(PvfDungeon {
+            id: 152, maze: 4, town: 42, area: 3, selection: 0,
+            drops: BTreeMap::new(), clear_experience: None,
+        })),
+        ..Config::default()
+    })?;
+    let history = app.wire.characters[0].town.iter_mut().find(|p| p.id == 342).unwrap();
+    *history = quests::completed(&[3250, 3253])?;
+    let (mut session, _) = login(&app, 11, 0);
+    let character = session.selected.unwrap();
+    let id = 3257u16;
+    let quest = app.resources.quests.native_quests.get(id).context("缺少清图任务")?;
+    let level = quest.level.0;
+    session.refresh_role(app.db.change(character, |role| {
+        role.level = level;
+        role.experience = Some(app.resources.catalog.experience[usize::from(level - 1)]);
+        role.skills.clear();
+        Ok(role.clone())
+    })?);
+    let [lo, hi] = id.to_le_bytes();
+    let claim = [34, 0, lo, hi, 255, 255, 1, 0, 255, 255];
+    session.loc = wire::town::Location::new(42, 3, 1, 1);
+    app.dispatch(&mut session, 31, &[31, 0, lo, hi], 1)?;
+    assert!(app.dispatch(&mut session, 34, &claim, 2).is_err());
+    app.db.record_progress(character, quest.progress.id, |p| {
+        p.advance(quest.progress.target);
+        Ok(())
+    })?;
+    let mut elsewhere = session.clone();
+    elsewhere.loc.area = 2;
+    assert!(app.dispatch(&mut elsewhere, 34, &claim, 3).is_err());
+    assert!(!app.db.progress(character, quest.progress.id)?.claimed);
+    app.dispatch(&mut session, 34, &claim, 4)?;
+    assert!(app.db.progress(character, quest.progress.id)?.claimed);
+    let assets = app.db.assets(character)?;
+    app.dispatch(&mut session, 34, &claim, 5)?;
+    assert_eq!(app.db.assets(character)?, assets);
+    Ok(())
+}
+
 fn story_gate_fixture(case: &str) -> Result<(App, Session)> {
     let path = std::env::temp_dir().join(format!("s9a5-story-gate-{case}-{}.json", std::process::id()));
     std::fs::write(
