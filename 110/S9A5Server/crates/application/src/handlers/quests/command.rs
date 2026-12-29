@@ -207,7 +207,7 @@ impl App {
                         ),
                     )?;
                     // 只按首次发奖新建的实例顺序同步。实物无法全部定位时保留背包快照。
-                    let mut story_slots = false;
+                    let mut reward_slots = false;
                     if let Some((first_id, old_gold)) = before_grant {
                         let town = ordinary_claim && session.scene == Scene::Town
                             && matches!(entry.solo, Some(SoloObjective::ClearMap { .. }))
@@ -225,12 +225,18 @@ impl App {
                                 Objective::Battle(SoloObjective::ClearMap { .. }) => q.dungeon_movie.is_some(),
                                 _ => false,
                             });
-                        if story {
+                        let town_bundle = session.scene == Scene::Town && collection.is_none()
+                            && entry.target == 1 && choices == 0 && awakening.is_none()
+                            && native.is_some_and(|q| q.epic && q.dungeon_movie.is_none()
+                                && q.npc_range.is_none() && q.meeting_guide.is_none()
+                                && matches!(q.objective, Objective::ReachTown(_) | Objective::Meet(_)));
+                        if story || town_bundle {
                             let count = entry.items.iter().chain(character_rewards.iter().copied())
                                 .map(|item| i64::from(item.quantity)).sum::<i64>();
-                            story_slots = first_id.checked_add(count) == Some(assets.next_item_id);
+                            reward_slots = (story || count > 1)
+                                && first_id.checked_add(count) == Some(assets.next_item_id);
                         }
-                        if town || story_slots {
+                        if town || reward_slots {
                             for id in first_id..assets.next_item_id {
                                 if let Some(item) = assets.items.iter().find(|item| item.identity() == (character, id))
                                     && self.resources.items.get(item.template)?.ordinary_shop_equipment()
@@ -241,7 +247,7 @@ impl App {
                                     )?);
                                 } else {
                                     reward.clear();
-                                    story_slots = false;
+                                    reward_slots = false;
                                     break;
                                 }
                             }
@@ -280,7 +286,7 @@ impl App {
                     let update_slots = (session.scene == Scene::Town || settled) && !consumed.is_empty()
                         && !delivery && native.is_none_or(|q| q.epic)
                         && entry.items.is_empty() && character_rewards.is_empty();
-                    if (report_credit || update_slots || story_slots) && gold > 0 && !states[&entry.id].claimed {
+                    if (report_credit || update_slots || reward_slots) && gold > 0 && !states[&entry.id].claimed {
                         gold_update = Some(inventory::gold_update(&assets));
                     }
                     if update_slots {
@@ -289,7 +295,7 @@ impl App {
                                 slot + 1, game::inventory::Position::bag(slot)?, &assets, &self.resources.items,
                             )?);
                         }
-                    } else if reward.is_empty() && !story_slots {
+                    } else if reward.is_empty() && !reward_slots {
                         reward.push(inventory::main_inventory(
                             base,
                             &assets,
