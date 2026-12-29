@@ -318,50 +318,50 @@ pub(super) fn cycle_gate(
 pub(super) fn story_epilogue(
     scene: &mut SceneScripts<'_>, path: &str, map: u32, tokens: &[Token],
     actors: &mut [Monster], layer: &mut super::Layer, ending: (&str, &[Token]),
-) -> Result<()> {
+) -> Result<Option<u32>> {
     if !sections(tokens).any(|(tag, _)| tag == "[basic action]")
         || !sections(ending.1).any(|(tag, _)| tag == "[basic action]")
     {
-        return Ok(());
+        return Ok(None);
     }
     let action = map_action(scene, path, tokens)?;
     let fields: Vec<_> = sections(&action).collect();
     let blocks: Vec<_> = fields.split_inclusive(|(tag, _)| matches!(*tag, "[/TRIGGER]" | "[/BEHAVIOR]")).collect();
-    let [start, intro, death, exit, ..] = blocks.as_slice() else { return Ok(()) };
-    let Some(boss) = super::actions::defeated(death, 1, 0) else { return Ok(()) };
+    let [start, intro, death, exit, ..] = blocks.as_slice() else { return Ok(None) };
+    let Some(boss) = super::actions::defeated(death, 1, 0) else { return Ok(None) };
     if !super::actions::startup(start) || super::actions::movie(intro).is_none()
         || !actors.iter().filter(|a| !a.nonblocking).map(|a| (a.boss, a.template)).eq([(true, boss)])
     {
-        return Ok(());
+        return Ok(None);
     }
     let [("[BEHAVIOR]", []), ("[CINEMATIC]", [id]), ("[SET TRIGGER ENABLE]", [_, on]),
-        ("[/BEHAVIOR]", [])] = *exit else { return Ok(()) };
-    if word(on) != Some("ON") { return Ok(()) }
+        ("[/BEHAVIOR]", [])] = *exit else { return Ok(None) };
+    if word(on) != Some("ON") { return Ok(None) }
     let movie = read_movie(scene, id)?;
-    let Ok(tail) = startup_movie(scene, ending.0, ending.1) else { return Ok(()) };
-    bind_epilogue(map, actors, &movie, layer, &tail);
-    Ok(())
+    let Ok(tail) = startup_movie(scene, ending.0, ending.1) else { return Ok(None) };
+    Ok(bind_epilogue(map, actors, &movie, layer, &tail))
 }
 
 pub(super) fn bind_epilogue(
     map: u32, actors: &mut [Monster], movie: &[Token], layer: &mut super::Layer, tail: &[Token],
-) {
-    let Ok(before) = validate_movie(movie, map, actors, false, true) else { return };
-    let Ok(after) = validate_movie(tail, layer.map, &layer.monsters, false, true) else { return };
+) -> Option<u32> {
+    let before = validate_movie(movie, map, actors, false, true).ok()?;
+    let after = validate_movie(tail, layer.map, &layer.monsters, false, true).ok()?;
     let mut blockers = layer.monsters.iter_mut().filter(|a| !a.nonblocking);
-    let Some(last) = blockers.next() else { return };
+    let last = blockers.next()?;
     if blockers.next().is_some() || !last.boss || last.ai_character || !last.cinematic_retirement
         || after.len() != 1 || after.get(&last.ordinal) != Some(&false) || before.len() != 1
     {
-        return;
+        return None;
     }
-    let Some(actor) = actors.iter_mut().find(|a| a.nonblocking && !a.ai_character && a.boss
-        && a.template == last.template && before.get(&a.ordinal) == Some(&false)) else { return };
+    let actor = actors.iter_mut().find(|a| a.nonblocking && !a.ai_character && a.boss
+        && a.template == last.template && before.get(&a.ordinal) == Some(&false))?;
     actor.nonblocking = false;
     actor.cinematic_retirement = true;
     actor.experience = 0;
     last.nonblocking = true;
     last.experience = 0;
+    Some(actor.ordinal)
 }
 
 /// 同格剧情允许起始演出直接切层，或在真实首领死亡后由 ACT 触发切层。

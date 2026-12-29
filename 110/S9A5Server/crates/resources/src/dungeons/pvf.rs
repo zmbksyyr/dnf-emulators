@@ -429,6 +429,7 @@ impl SoloDungeon {
             let mut return_movie = None;
             let mut return_to_original = false;
             let mut post_clear_scenes = false;
+            let mut epilogue_retirement = None;
             if let Some(stages) = layered.get(&cell) {
                 // QST 目标与末层切换动作共同区分线性切层、演出回访和战斗回访。
                 let end = &stages.last().unwrap().0;
@@ -486,7 +487,7 @@ impl SoloDungeon {
                     && layer.monsters.iter().any(|a| !a.nonblocking && a.cinematic_retirement)
                     && matches!(cinematic::changes_map(&mut scene, &path, tokens), Ok(false))
                 {
-                    cinematic::story_epilogue(
+                    epilogue_retirement = cinematic::story_epilogue(
                         &mut scene, &path, map, tokens, &mut actors, layer, (end, &scripts[end.as_str()]),
                     )?;
                 }
@@ -568,6 +569,7 @@ impl SoloDungeon {
                 layers,
                 return_to_original,
                 post_clear_scenes,
+                epilogue_retirement,
                 return_gate,
                 return_movie,
                 boss_retirements,

@@ -38,7 +38,8 @@ fn only_matching_unrewarded_epilogues_move_the_wait_to_the_original_room() -> Re
         if extra {
             layer.monsters.push(actors[0].clone());
         }
-        cinematic::bind_epilogue(1, &mut actors, &movie(1, 2, 0), &mut layer, &movie(2, 0, reward));
+        let retired = cinematic::bind_epilogue(1, &mut actors, &movie(1, 2, 0), &mut layer, &movie(2, 0, reward));
+        assert_eq!(retired, expected.then_some(2));
         assert_eq!(actors[1].cinematic_retirement, expected);
         assert_eq!(!actors[1].nonblocking, expected);
         assert_eq!(layer.monsters[0].nonblocking, expected);

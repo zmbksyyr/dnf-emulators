@@ -121,6 +121,7 @@ fn story_death_movie_only_retires_the_linked_display_boss() -> Result<()> {
         let room = route.rooms.last().unwrap();
         assert_eq!(room.final_map(), goal);
         assert_eq!(room.boss_display_retirement, expected, "地图 {goal}");
+        assert_eq!(room.epilogue_retirement, (goal == 70145).then_some(2));
         if goal == 70145 {
             assert!(room.battle_layers().is_empty());
             assert!(room.enemies().any(|a| a.ordinal == 2 && a.cinematic_retirement));
@@ -150,11 +151,16 @@ fn epilogue_waits_for_original_retirement_and_never_clears_twice() -> Result<()>
     room.monsters[1].boss = true;
     room.monsters[1].nonblocking = false;
     room.monsters[1].cinematic_retirement = true;
+    room.epilogue_retirement = Some(2);
     let mut run = Run::new(1, 10, &dungeon);
     run.confirm_loaded();
     let keys = run.keys().to_vec();
     assert!(!run.kill(&dungeon, keys[0], 11, true, false)?.unwrap().cleared);
     assert!(run.cleared.is_none());
+    let pending = run.clone();
+    assert!(run.kill(&dungeon, keys[1], 12, true, false).is_err());
+    assert!(run.kill(&dungeon, keys[1], 12, false, false).is_err());
+    assert_eq!(run, pending);
     let end = run.kill(&dungeon, keys[1], 12, false, true)?.unwrap();
     assert!(end.cleared && end.drops.is_empty() && end.experience == 0);
     assert!(run.kill(&dungeon, keys[1], 13, false, true)?.is_none());

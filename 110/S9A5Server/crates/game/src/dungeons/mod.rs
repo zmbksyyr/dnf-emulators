@@ -488,12 +488,16 @@ impl Run {
         let room = &dungeon.rooms[self.room];
         let actors = self.current_monsters(room);
         let monster = &actors[index];
-        if monster.nonblocking {
+        if monster.nonblocking || self.map == room.map && !monster.ai_character
+            && room.epilogue_retirement == Some(monster.ordinal)
+        {
             ensure!(
                 monster.cinematic_retirement && cinematic && !grants_drops,
                 "当前对象不参与战斗结算"
             );
-            return Ok(None);
+            if monster.nonblocking {
+                return Ok(None);
+            }
         }
         // 回访演出指定的奖励首领要保留到原图恢复；首访记死会让回访回执失效。
         ensure!(
