@@ -458,6 +458,11 @@ public sealed partial class Cn115PartyInvitations(Cn115PartyDirectory parties, C
 				return;
 			}
 
+			if (bot?.ScriptKey != null && publish.TownPresence?.ScriptInvite(actor.Connection, bot) != true)
+			{
+				await Send(actor.Connection, 1, 10, PartyInvitationCn115.Failure(options.FailureCode), ct);
+				return;
+			}
 			Cn115PartyDirectory.Snapshot joined = parties.AttachCompanionR121(actor.Connection, actor.Account, companion.Id, Cn110DirectPartyInvitations.Recruitment(options.InfoHex), bot);
 			actor.Connection.CompanionTownPartySuspended = false;
 			long[] companionIds = Cn115PartyDirectory.GetCompanionCharacterIds(joined);

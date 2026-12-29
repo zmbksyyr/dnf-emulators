@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Condition="'$(ServerDir)' == ''" Include="../../src/DNF115CN.Game/DNF115CN.Game.csproj" />
+    <None Include="../../deploy/Schema/BootstrapSchema.sql" Link="Schema/BootstrapSchema.sql" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ServerDir)' != ''">
+    <Reference Include="$(ServerDir)/DNF115CN.*.dll;$(ServerDir)/Microsoft.Data.Sqlite.dll;$(ServerDir)/SQLitePCLRaw.*.dll;$(ServerDir)/BouncyCastle.Cryptography.dll" />
+    <None Include="$(ServerDir)/e_sqlite3.dll" Link="e_sqlite3.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

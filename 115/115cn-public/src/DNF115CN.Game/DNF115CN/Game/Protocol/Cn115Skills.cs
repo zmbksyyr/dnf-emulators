@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using DNF115CN.Game.Diagnostics;
 using DNF115CN.Persistence;
 using DNF115CN.Protocol.Game;
 
@@ -600,6 +601,8 @@ public sealed partial class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog 
                 EquipmentSkillCommands = pages[page].EquipmentSkillCommands?.ToArray(),
 				Preset = pages[page].Preset,
                 ComboPresets = pages[page].ComboPresets,
+                NativeComboSlots = pages[page].NativeComboSlots,
+                NativeComboSelection = pages[page].NativeComboSelection,
 				Combos = ((pages[page].Combos == null) ? null : new Dictionary<ushort, ushort[]>()),
 				Points = Points(current, evolution)
 			};
@@ -759,8 +762,11 @@ public sealed partial class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog 
 	}
 
 	public void SavePreset(CharacterRecord character, byte[] preset)
+		=> SavePreset(character, preset, false);
+
+	internal void SavePreset(CharacterRecord character, byte[] preset, bool localCombo)
 	{
-		Change(character, (CharacterRecord current, SkillPageRecord[] pages) =>
+		SkillPageRecord[] Update(CharacterRecord current, SkillPageRecord[] pages)
 		{
 			if (preset.Length != 14)
 			{
@@ -777,19 +783,32 @@ public sealed partial class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog 
 			}
 			return pages.Select((SkillPageRecord p) => p with
 			{
-				Preset = preset.ToArray()
+				Preset = preset.ToArray(),
+				NativeComboSelection = null
 			}).ToArray();
-		});
+		}
+		if (!localCombo) Change(character, Update);
+		else
+		{
+			// As with SaveExtraCombo, editing a preset must not prune dormant skills.
+			store.ChangeCharacter(character.AccountId, character.Id, Initialize,
+				(current, pages) => (current.Awakening, Update(current, pages)));
+			_comboLog?.Write(ProtocolLogLevel.Info, "COMBO", $"C2347 saved slot=1 count={NativeCount(preset)}");
+		}
 	}
 
 	public async Task RestorePresetAsync(GameConnectionState connection, CharacterRecord character, CancellationToken ct, SkillPageRecord[]? pages = null)
 	{
 		SkillPageRecord[] array = pages ?? Read(character);
+		if (LocalComboPeer(connection))
+			array = SelectNativePresets(character, array);
 		if (!array.All((SkillPageRecord p) => p.Preset == null))
 		{
 			byte[] preset = array.First((SkillPageRecord p) => p.Preset != null).Preset;
 			byte[] body = SkillPreferencesCn115.Presets(array[0].Preset ?? preset, array[1].Preset ?? preset);
 			await connection.Sink.SendAsync(GamePacketCn115.Seal(0, 2758, Cn115PacketCipher.Transform(connection.Cn115KeyMaterial, 2758, SkillLearningCn115.Pad(body, 16), encrypt: true)), "CN115 saved skill chain contexts", ct);
+			if (LocalComboPeer(connection))
+				_comboLog?.Write(ProtocolLogLevel.Info, "COMBO", $"N2758 sent slots={array[0].NativeComboSelection ?? 1},{array[1].NativeComboSelection ?? 1}");
 		}
 	}
 

@@ -56,6 +56,7 @@ public sealed class ServerComposition : IAsyncDisposable
 	public Cn115BoostUpTraining? Training { get; private set; }
 
 	public Cn115AiCompanionService? AiCompanions { get; private set; }
+	private ModBridge? _scriptBridge;
 
 	public Cn115AiDungeonLearningService? AiDungeonLearning { get; private set; }
 
@@ -2579,6 +2580,12 @@ public sealed class ServerComposition : IAsyncDisposable
 			{
 				handlers.Add(new Cn115AiCompanionTagHandler(aiCompanions));
 			}
+			if (skills2 != null && Environment.GetEnvironmentVariable("DNF115CN_COMBO_PRESETS") == "1"
+				&& IPAddress.IsLoopback(config.ResolveGameBindAddress()) && IPAddress.IsLoopback(config.ResolveAdvertiseAddress()))
+			{
+				skills2.EnableNativeCombos(log);
+				foreach (var chat in handlers.OfType<Cn115ChatHandler>()) chat.NativeCombos = skills2;
+			}
 			foreach (Cn115ChatHandler item22 in handlers.OfType<Cn115ChatHandler>())
 			{
 				item22.AiCompanions = aiCompanions;
@@ -3208,6 +3215,26 @@ public sealed class ServerComposition : IAsyncDisposable
 				live.Source.ReleaseArchive();
 				GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
 				log.Write(LogLevel.Info, "PVF", $"已释放启动期 PVF 内存映像以节省服务器内存 (cache hits={live.Source.CacheHits} misses={live.Source.CacheMisses})");
+			}
+			if (!auditFixtures && townPresence != null && live != null &&
+				IPAddress.IsLoopback(IPAddress.Parse(config.BindAddress)) && IPAddress.IsLoopback(config.ResolveGameBindAddress()) &&
+				IPAddress.IsLoopback(config.ResolveAdvertiseAddress()) &&
+				(string.IsNullOrWhiteSpace(config.Game.Bootstrap.RelayAddress) ||
+				 IPAddress.TryParse(config.Game.Bootstrap.RelayAddress, out var relayIp) && IPAddress.IsLoopback(relayIp)))
+			{
+				try
+				{
+					serverComposition2._scriptBridge = ModBridge.TryStart();
+					if (serverComposition2._scriptBridge is { } bridge)
+					{
+						townPresence.ScriptBridge = bridge;
+						log.Write(LogLevel.Info, "MOD-TOWN", $"Local bridge online: {bridge.Robots.Count} robots");
+					}
+				}
+				catch (Exception e)
+				{
+					log.Write(LogLevel.Warn, "MOD-TOWN", $"Local bridge unavailable: {e.GetType().Name}");
+				}
 			}
 			return serverComposition2;
 			IL_16ddc:
@@ -4923,6 +4950,7 @@ public sealed class ServerComposition : IAsyncDisposable
 
 	public async ValueTask DisposeAsync()
 	{
+		_scriptBridge?.Dispose();
 		_peerRelay?.Dispose();
 		async Task SafeDisposeAsync(string tag, IAsyncDisposable? resource)
 		{

@@ -14,6 +14,7 @@ internal sealed record TownBotLoadout(CharacterRecord Character,
     SkillPageRecord Skills, byte[] Combat, TownSlayerEntityCn115.Equipment[] Appearance, byte[][] Worn)
 {
     internal uint Fame { get; init; }
+    internal string? ScriptKey { get; init; }
     internal bool RareFashion { get; init; }
 }
 
@@ -380,6 +381,19 @@ public sealed partial class Cn115Inventory
             items.Add(variant.Item);
             fame += variant.Fame;
         }
+    }
+
+    // Base jobs without a primeval weapon (e.g. the inspector) can still appear in town.
+    internal TownBotLoadout ScriptTownLoadout(CharacterRecord ch)
+    {
+        if (ch.Growth != 0)
+        {
+            try { return CreateTownBotLoadout(ch, Random.Shared, false); }
+            catch (InvalidDataException) { } // A missing optional wardrobe is not a broken profile.
+        }
+        var stats = (CharacterStats ?? PvfCharacterStats.Default).Calculate(ch.Job, ch.Growth, ch.Level);
+        var combat = CharacterCombatCn115.Build(stats, Convert.FromHexString(options.TownCombatHex));
+        return new(ch, Skills!.TownBotPage(ch), combat, Appearance(ch, [], true), Worn(ch, [], true));
     }
 
     internal byte[][] BuildTownBotFrames(GameConnectionState c, TownBotLoadout bot, bool inspect = false)

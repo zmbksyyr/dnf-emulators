@@ -30,16 +30,22 @@ public sealed partial class Cn115TownPresence
                     try
                     {
                         if (!ReferenceEquals(viewer.StreetView, street) || !c.Session.Owns(street.Owner)) return;
-                        if (c.QuestDungeonMenu || Snapshot(viewer) is not { } actor
-                            || actor.Identity != street.Owner || viewer.CompanionViewScope != street.Scope
-                            || (actor.Town, actor.Area, actor.Server, actor.Channel, actor.ReloadEpoch) != street.Scope)
+                        if (c.QuestDungeonMenu || c.QuestAdventure != null || c.PendingReturnTownCharacterId.HasValue ||
+                            viewer.CompanionViewScope != street.Scope || c.QuestTownId != street.Scope.Town ||
+                            c.QuestTownArea != street.Scope.Area || c.Cn115ServerNo != street.Scope.Server ||
+                            c.Cn115ChannelNo != street.Scope.Channel || viewer.ReloadEpoch != street.Scope.Reload)
                             continue;
-                        if (TownPopulation() != street.Count)
+                        var actor = Snapshot(viewer);
+                        bool privateRoom = street.Scope is { Town: 38, Area: 1 } && !IsStreetArea(38, 1);
+                        if (!privateRoom && (actor == null || actor.Identity != street.Owner)) continue;
+                        if ((!privateRoom && TownPopulation() != street.Count)
+                            || await WalkScriptsAsync(viewer, street, Environment.TickCount64, ct).ConfigureAwait(false))
                         {
                             await ReconcileTownCompanionsAsync(viewer, ct).ConfigureAwait(false);
                             return;
                         }
-                        await WalkTickAsync(viewer, street, actor, Environment.TickCount64, ct).ConfigureAwait(false);
+                        if (actor != null && street.Count > 0)
+                            await WalkTickAsync(viewer, street, actor, Environment.TickCount64, ct).ConfigureAwait(false);
                     }
                     finally { delivery.Release(); }
                 }
@@ -87,6 +93,7 @@ public sealed partial class Cn115TownPresence
             street.Cursor = (index + 1) % street.Guests.Length;
             if (street.Guests.Length >= 12 && index % 4 == 3) continue;
             Guest guest = street.Guests[index];
+            if (guest.Script != null) continue; // Scripted movement is never a random walk.
             long id = guest.Bot.Character.Id;
             if (guest.Goal != 0 || guest.Ready > now || Array.IndexOf(street.Followers, id) >= 0
                 || !viewer.VisibleCompanions.TryGetValue(id, out var prev)) continue;

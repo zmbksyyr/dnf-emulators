@@ -7,6 +7,13 @@ public sealed record SkillPageRecord(LearnedSkillRecord[] Skills, byte[] Enhance
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<ushort, ushort[]>? ComboPresets { get; init; }
 
+    // Native C2347 contexts are opaque, not the five-word CNCP extra-skill format.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<byte, byte[]>? NativeComboSlots { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public byte? NativeComboSelection { get; init; }
+
     public byte[]? SkillSwitches { get; set; }
 
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

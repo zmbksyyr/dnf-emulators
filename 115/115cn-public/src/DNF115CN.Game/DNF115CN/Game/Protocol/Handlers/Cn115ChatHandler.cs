@@ -34,6 +34,7 @@ public sealed class Cn115ChatHandler : IGameMessageHandler
     public Cn115SoleEquipment? SoleEquipment { get; set; }
     public Cn115QuestAdventure? AbyssAdventure { get; set; }
     public Cn115AiCompanionService? AiCompanions { get; set; }
+    public Cn115Skills? NativeCombos { get; set; }
     public Cn110GuildR28? Guild { get; set; }
     public Func<GameConnectionState, long, long, string, CancellationToken, Task<string?>>? LocalCommand { get; set; }
 
@@ -112,6 +113,16 @@ public sealed class Cn115ChatHandler : IGameMessageHandler
             return;
         }
         string trimmed = text.Trim();
+        if (chatType is 0 or 2 or 3 && NativeCombos != null &&
+            await NativeCombos.HandleNativeComboAsync(connection, character, trimmed, ct) is { } comboNotice)
+        {
+            if (!connection.Session.Owns(stamp)) return;
+            var ack = Cn115PacketCipher.Transform(keys, OpCode, new byte[] { 1 }, encrypt: true);
+            await connection.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, ack), "CN115 native combo command S17", ct);
+            if (connection.Session.Owns(stamp))
+                await SendLocalChatNoticeAsync(connection, (ushort)characterId.Value, comboNotice, ct);
+            return;
+        }
         if (AbyssAdventure != null && trimmed.Equals("#retry", StringComparison.OrdinalIgnoreCase))
         {
             var ack = Cn115PacketCipher.Transform(keys, OpCode, new byte[] { 1 }, encrypt: true);
@@ -258,6 +269,8 @@ public sealed class Cn115ChatHandler : IGameMessageHandler
             await SendPeerBroadcastAsync(peer, broadcast, ct).ConfigureAwait(continueOnCapturedContext: false);
         }
 
+        if (TownPresence != null && chatType is 0 or 2 or 3 or 4 && connection.Session.Owns(stamp))
+            TownPresence.ScriptPlayerChat(connection, text, character.Name, chatType);
         _log.Write(ProtocolLogLevel.Info, "CHAT", $"C17 chat sent type={chatType} char={characterWireId} seq={sequence} peers={recipients.Count} text={text}", connection.ConnectionId);
     }
 
@@ -461,23 +474,27 @@ public sealed class Cn115ChatHandler : IGameMessageHandler
     /// Sends a lightweight local chat-box line (N12) directly to one connection without popping up
     /// an intrusive blocking N488 announcement modal.
     /// </summary>
-    public static async Task SendLocalChatNoticeAsync(
+    public static Task SendLocalChatNoticeAsync(
         GameConnectionState connection,
         ushort speakerWireId,
         string text,
-        CancellationToken ct)
+        CancellationToken ct) =>
+        SendProjectedChatAsync(connection, speakerWireId, text, connection.QuestAdventure != null ? (byte)2 : (byte)3, ct);
+
+    internal static async Task<bool> SendProjectedChatAsync(GameConnectionState connection, ushort speakerWireId,
+        string text, byte chatType, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(text)
             || connection.StreamBroken
             || connection.Disconnected.IsCancellationRequested
             || connection.Cn115KeyMaterial is not { Length: 334 } keys)
         {
-            return;
+            return false;
         }
         byte[] rawBytes = Cp936.GetBytes(text);
         if (rawBytes.Length == 0)
         {
-            return;
+            return false;
         }
         if (rawBytes.Length > 250)
         {
@@ -492,7 +509,6 @@ public sealed class Cn115ChatHandler : IGameMessageHandler
             }
             rawBytes = rawBytes.AsSpan(0, Math.Max(1, cut)).ToArray();
         }
-        byte chatType = connection.QuestAdventure != null ? (byte)2 : (byte)3;
         byte[] plain = BuildBroadcastPayload(chatType, speakerWireId, connection.Cn115ServerNo, rawBytes, connection.Cn115ChannelNo);
         int paddedLen = (plain.Length + 15) / 16 * 16;
         if (paddedLen != plain.Length)
@@ -503,6 +519,7 @@ public sealed class Cn115ChatHandler : IGameMessageHandler
         }
         byte[] encrypted = Cn115PacketCipher.Transform(keys, ChatBroadcastOpCode, plain, encrypt: true);
         await connection.Sink.SendAsync(GamePacketCn115.Seal(0, ChatBroadcastOpCode, encrypted), "CN115 local chat notice N12", ct).ConfigureAwait(false);
+        return true;
     }
 
     // Mirrors 0x1763740: MemoryStream writes
