@@ -153,6 +153,9 @@ internal static class QuestTicketRuleTests
             (Bound:75u,Expected:new ushort[]{15,49,74}),(Bound:90u,Expected:new ushort[]{15,49,74,75,90})})
             Check.True(Complete(Character(),Ticket(LocalQuestTicketKind.Epic,row.Bound),quests).Completed.SequenceEqual(row.Expected));
         Check.True(Complete(Character(),Ticket(LocalQuestTicketKind.Gm),quests).Completed.SequenceEqual(new ushort[]{15,49,74,75,90}));
+        // 等级券：等级范围内的主线，加上发称号的成就任务。不发称号的支线不完成。
+        Check.True(Complete(Character(),Ticket(LocalQuestTicketKind.LevelClear,74),[..quests,Quest(61,20,"achievement") with {TitleRewards=[9]},
+            Quest(62,20,"side"),Quest(63,80,"achievement") with {TitleRewards=[9]}]).Completed.Order().SequenceEqual(new ushort[]{15,49,61,74}));
         var parent=Quest(200,49,"epic") with {Children=[201]};
         var child=Quest(201,50,"sub") with {Parent=200};
         var bounded=Complete(Character(),Ticket(LocalQuestTicketKind.Epic,49),Quest(15,15,"epic"),parent,child);

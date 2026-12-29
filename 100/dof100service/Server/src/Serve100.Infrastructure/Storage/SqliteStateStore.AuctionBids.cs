@@ -4,6 +4,8 @@ using Db=Serve100.Infrastructure.Storage.NativeSaveExport.Database;
 namespace Serve100.Infrastructure.Storage;
 
 public sealed record LocalAuctionBid(long Id,uint Template,uint Amount):LocalAuctionAction;
+public enum LocalAuctionLogKind:byte{Buy,Sell,Bid,Consign,Refund,Expired}
+public sealed record LocalAuctionLogRow(LocalAuctionLogKind Kind,uint Template,uint Quantity,uint Gold,uint Cera,long At);
 public sealed record LocalAuctionQuote(uint Price,uint[] Prices,uint[] Volumes);
 
 public sealed partial class SqliteStateStore
@@ -41,6 +43,13 @@ public sealed partial class SqliteStateStore
             paid INTEGER NOT NULL, at INTEGER NOT NULL,
             processed INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS s9a1_auction_log(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            owner INTEGER NOT NULL REFERENCES local_entry_characters(id) ON DELETE CASCADE,
+            kind INTEGER NOT NULL, template INTEGER NOT NULL, quantity INTEGER NOT NULL,
+            gold INTEGER NOT NULL, cera INTEGER NOT NULL, at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS s9a1_auction_log_owner ON s9a1_auction_log(owner,id);
         """;
 
     private long AuctionNow()=>OnlineClock.GetUtcNow().ToUnixTimeSeconds();
@@ -67,6 +76,21 @@ public sealed partial class SqliteStateStore
         =>sql.Execute("INSERT INTO s9a1_auction_history(listing,template,quantity,paid,settled) VALUES(@p0,@p1,@p2,@p3,@p4)",
             id,template,quantity,paid,settled);
 
+    // 拍卖记录窗口显示角色最近 20 条，旧记录随新记录删除。
+    private static void LogAuction(Db sql,long owner,LocalAuctionLogKind kind,uint template,uint quantity,long gold,long cera,long at)
+    {
+        sql.Execute("INSERT INTO s9a1_auction_log(owner,kind,template,quantity,gold,cera,at) VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6)",
+            owner,(int)kind,template,quantity,gold,cera,at);
+        sql.Execute("DELETE FROM s9a1_auction_log WHERE owner=@p0 AND id NOT IN (SELECT id FROM s9a1_auction_log WHERE owner=@p0 ORDER BY id DESC LIMIT 20)",owner);
+    }
+    public async Task<IReadOnlyList<LocalAuctionLogRow>> AuctionLogAsync(ushort owner,CancellationToken token)
+    {
+        await OpenAuctionAsync(token);
+        using var db=await OpenLocal(token);using var tx=db.BeginTransaction(deferred:true);
+        return new Db(db,tx).Read("SELECT kind,template,quantity,gold,cera,at FROM s9a1_auction_log WHERE owner=@p0 ORDER BY id DESC LIMIT 20",
+            r=>new LocalAuctionLogRow((LocalAuctionLogKind)r.GetInt32(0),(uint)r.GetInt64(1),(uint)r.GetInt64(2),(uint)r.GetInt64(3),(uint)r.GetInt64(4),r.GetInt64(5)),owner);
+    }
+
     // A closed bid is crystallized once, independently of which participant
     // visits first. The winner's item survives the seller collecting all gold.
     private async Task SettleAuctionBidsAsync(CancellationToken token)
@@ -74,6 +98,14 @@ public sealed partial class SqliteStateStore
         using var db=await OpenLocal(token);using var tx=await db.BeginWriteAsync(token);
         var sql=new Db(db,tx);
         long now=AuctionNow();
+        foreach(var won in sql.Read("""
+            SELECT l.seller,b.bidder,l.template,l.quantity,b.amount,l.expires FROM s9a1_auction_listing l
+            JOIN s9a1_auction_bid b ON b.listing=l.id WHERE l.expires<=@p0 AND b.bidder IS NOT NULL
+            """,r=>(Seller:r.GetInt64(0),Bidder:r.GetInt64(1),Template:(uint)r.GetInt64(2),Quantity:(uint)r.GetInt64(3),Paid:r.GetInt64(4),At:r.GetInt64(5)),now).ToArray())
+        {
+            LogAuction(sql,won.Seller,LocalAuctionLogKind.Sell,won.Template,won.Quantity,won.Paid,0,won.At);
+            LogAuction(sql,won.Bidder,LocalAuctionLogKind.Buy,won.Template,won.Quantity,won.Paid,0,won.At);
+        }
         sql.Execute("""
             INSERT INTO s9a1_auction_award(listing,recipient,template,quantity,item)
             SELECT l.id,b.bidder,l.template,l.quantity,l.item FROM s9a1_auction_listing l

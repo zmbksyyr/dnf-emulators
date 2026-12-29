@@ -20,7 +20,8 @@ public static class LocalQuestTicketResources
             ["assist quest clear"]=(LocalQuestTicketKind.Assist,137),
             ["epic quest clear"]=(LocalQuestTicketKind.Epic,181),
             ["side quest clear"]=(LocalQuestTicketKind.Side,183),
-            ["gm quest clear"]=(LocalQuestTicketKind.Gm,171)
+            ["gm quest clear"]=(LocalQuestTicketKind.Gm,171),
+            ["lv clear"]=(LocalQuestTicketKind.LevelClear,182)
         }.ToImmutableDictionary(StringComparer.Ordinal);
 
     public static bool IsTicket(string definition)
@@ -43,7 +44,7 @@ public static class LocalQuestTicketResources
             LocalQuestTicketKind.SecondAwakening=>arguments.SequenceEqual(new uint[]{0})||arguments.SequenceEqual(new uint[]{0,1}),
             LocalQuestTicketKind.ThirdAwakening=>arguments.SequenceEqual(new uint[]{0}),
             LocalQuestTicketKind.AnyQuest=>arguments.Length is >0 and <=511&&arguments.All(n=>n is >0 and <30000)&&arguments.Distinct().Count()==arguments.Length,
-            LocalQuestTicketKind.Epic=>arguments.Length==1&&arguments[0] is >0 and <=255,
+            LocalQuestTicketKind.Epic or LocalQuestTicketKind.LevelClear=>arguments.Length==1&&arguments[0] is >0 and <=255,
             _=>arguments.IsEmpty
         };
         if(!shape)throw new InvalidDataException("Quest ticket action arguments are unsupported");

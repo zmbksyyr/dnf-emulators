@@ -63,6 +63,7 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     public bool BlackDiamond {get;init;}
     public byte FavoriteSlot {get;init;}
     public byte DisplayFlags {get;init;}=LocalGameOptionPackets.DefaultDisplayFlags;
+    public ushort Mood {get;init;}
     public bool AuraVisible {get;init;}=true;
     public ushort BuffSkill {get;init;}
     public byte EquipmentSlotMask { get; init; }
@@ -578,6 +579,8 @@ public static partial class LocalEntryPackets
         // The selected page follows the saved entitlement even with a pet name.
         tail[108]=character.SkillStyle;
         tail[94]=character.DisplayFlags;
+        // 冒险团等级 U32 之后是心情 U16，再后面是技能页。
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(tail.AsSpan(106,2),character.Mood);
         // +102 是冒险团等级 U32，客户端收到后会覆盖 Mode1 的值；只刷新外观时写 1 会丢掉四维加成。
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(tail.AsSpan(102,4),Math.Max(1,character.AdventureLevel));
         tail[66]=character.ExpertJob;System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(tail.AsSpan(67,4),character.ExpertJobExperience);

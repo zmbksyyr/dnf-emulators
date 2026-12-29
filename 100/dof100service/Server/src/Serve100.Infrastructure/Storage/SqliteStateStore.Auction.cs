@@ -172,6 +172,7 @@ public sealed partial class SqliteStateStore:ILocalGmAuctionStore
                 Changed(sql);
                 long listing=Convert.ToInt64(sql.Value("SELECT last_insert_rowid()"));
                 SaveAuctionTraits(sql,listing,traits);
+                LogAuction(sql,actor.Id,LocalAuctionLogKind.Sell,sell.Template,sell.Quantity,0,0,AuctionNow());
                 if(sell.Opening>0)sql.Execute("INSERT INTO s9a1_auction_bid(listing,opening) VALUES(@p0,@p1)",listing,sell.Opening);
             };
         }
@@ -242,6 +243,7 @@ public sealed partial class SqliteStateStore:ILocalGmAuctionStore
                         else writer.Execute("UPDATE s9a1_auction_listing SET quantity=0,total=0 WHERE id=@p0 AND seller=@p1 AND quantity=@p2 AND expires<=@p3",
                             lot.Id,actor.Id,lot.Quantity,AuctionNow());
                         Changed(writer);
+                        if(lot.Expires!=0)LogAuction(writer,actor.Id,LocalAuctionLogKind.Expired,lot.Template,lot.Quantity,0,0,lot.Expires);
                     }
                     writer.Execute("DELETE FROM s9a1_auction_listing WHERE seller=@p0 AND quantity=0 AND proceeds=0",actor.Id);
                 };
@@ -283,6 +285,7 @@ public sealed partial class SqliteStateStore:ILocalGmAuctionStore
                               AND EXISTS(SELECT 1 FROM s9a1_auction_listing WHERE id=@p2 AND expires>@p6 AND quantity=@p7 AND total=@p8)
                             """,bid.Amount,actor.Id,id,lot.Bid,lot.Bidder,lot.Opening,AuctionNow(),lot.Quantity,lot.Total);
                         Changed(writer);
+                        LogAuction(writer,actor.Id,LocalAuctionLogKind.Bid,lot.Template,lot.Quantity,bid.Amount,0,AuctionNow());
                         if(credit==0)RefundBid(writer,lot);
                     };
                 }
@@ -329,6 +332,8 @@ public sealed partial class SqliteStateStore:ILocalGmAuctionStore
                         else if(lot.Opening!=0)
                             writer.Execute("UPDATE s9a1_auction_bid SET opening=MAX(1,opening*@p1/@p2) WHERE listing=@p0",id,lot.Quantity-count,lot.Quantity);
                         if(paid!=0)RecordSale(writer,id,lot.Template,count,paid,now);
+                        LogAuction(writer,actor.Id,paid==0?LocalAuctionLogKind.Refund:LocalAuctionLogKind.Buy,lot.Template,count,paid,0,now);
+                        if(paid!=0&&!botSeller)LogAuction(writer,entry.Seller,LocalAuctionLogKind.Sell,lot.Template,count,paid,0,now);
                         if(botSeller&&paid!=0)
                             writer.Execute("INSERT INTO s9a1_auction_bot_sales(template,quantity,paid,at,processed) VALUES(@p0,@p1,@p2,@p3,0)",
                                 lot.Template,count,paid,now);

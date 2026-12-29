@@ -124,6 +124,19 @@ public sealed partial class LocalPartyWorld
         await SendToSceneAsync(session,0,Serve100.Protocol.LocalGameOptionPackets.DisplayOpcode,notice,token);
     }
 
+    /// <summary>外观整包变化（心情）：更新以后进场者看到的外观，并把整包发给当前同场景玩家。</summary>
+    public async ValueTask ProfileChangedAsync(GameSession session,ushort actor,byte[] profile,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(session.Id,out var me)||me.Actor!=actor||me.Profile is null)return;
+            me.Profile=profile;
+        }
+        finally{_gate.Release();}
+        await SendToSceneAsync(session,0,2,profile,token);
+    }
+
     /// <summary>与 session 同场景、可见的其他在线角色（公会模块据此补发头顶公会信息）。</summary>
     public async ValueTask<IReadOnlyList<OnlinePeer>> ScenePeersAsync(GameSession session,CancellationToken token)
     {
