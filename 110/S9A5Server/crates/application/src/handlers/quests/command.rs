@@ -83,6 +83,10 @@ impl App {
             };
             let mut reward = None;
             let mut growth = Vec::new();
+            let town_clear = session.scene == Scene::Town
+                && matches!(entry.solo, Some(SoloObjective::ClearMap { .. }))
+                && awakening.is_none();
+            let mut credited = 0;
             let mut collection_reply = collection
                 .filter(|_| op == 34)
                 .map(|_| item_claim(quest, &[]))
@@ -214,6 +218,14 @@ impl App {
                         }
                     }
                     if let Some((updated_role, (updates, awakened))) = updated {
+                        if town_clear {
+                            let catalog = &self.resources.catalog;
+                            credited = u32::try_from(
+                                updated_role.cumulative_experience(catalog)?
+                                    .checked_sub(role.cumulative_experience(catalog)?)
+                                    .context("清图交付后累计经验减少")?,
+                            )?;
+                        }
                         role = updated_role;
                         next.refresh_role(role.clone());
                         growth = updates;
@@ -266,6 +278,7 @@ impl App {
                         let script = &self.resources.quests.native_quests.scripts()[&quest];
                         quests::hunt_claim(quest, script.condition == "[hunt enemy]")
                     }
+                    (34, _) if town_clear => quests::clear_map_claim(quest, credited),
                     _ => quests::acknowledgment(op, quest, remaining),
                 }
             });

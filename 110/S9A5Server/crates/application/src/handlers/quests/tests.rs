@@ -5,6 +5,48 @@ use resources::dungeons::{PvfDungeon, SoloDungeon};
 use wire::a;
 
 #[test]
+fn town_clear_map_claim_reports_only_new_experience() -> Result<()> {
+    let mut app = App::fixture(std::path::Path::new(":memory:"), None)?;
+    // 奖励超过剩余经验，确认应答使用实际入账值。
+    app.resources.catalog.experience = vec![0, 1000, 2000];
+    app.resources.milestones = resources::quests::milestones::MilestoneCatalog::parse(
+        br#"[{"id":19,"name":"Clear courtyard","target":1,"client_quest":35019,
+              "experience":357,"solo":{"kind":"clear_map","dungeon":990,"map":991}}]"#,
+        &app.resources.items,
+    )?;
+    app.resources.quests.client_quests = vec![19];
+    let (mut session, _) = login(&app, 11, 1);
+    let character = session.selected.unwrap();
+    session.refresh_role(app.db.change(character, |role| {
+        role.level = 2;
+        role.experience = Some(1800);
+        role.skills.clear();
+        Ok(role.clone())
+    })?);
+    let [lo, hi] = 35019u16.to_le_bytes();
+    let accept = [31, 0, lo, hi];
+    let claim = [34, 0, lo, hi, 0, 0, 0, 0, 0, 0];
+    app.dispatch(&mut session, 31, &accept, 1)?;
+    assert!(app.dispatch(&mut session, 34, &claim, 2).is_err());
+    app.db.record_progress(character, 19, |progress| {
+        progress.advance(1);
+        Ok(())
+    })?;
+    app.dispatch(&mut session, 31, &accept, 3)?;
+    for (now, expected) in [(4, 200), (5, 0)] {
+        let reply = app.dispatch(&mut session, 34, &claim, now)?;
+        let ack = &reply[0];
+        assert_eq!((ack.kind, ack.id), (1, 34));
+        assert_eq!(&ack.body[..4], &[1, lo, hi, 0]);
+        assert_eq!(wire::u32at(&ack.body, 4)?, expected);
+        assert_eq!(&ack.body[8..], &[0, 0, 0]);
+        assert_eq!(reply.iter().any(|p| p.kind == 0 && p.id == 37), expected != 0);
+        assert_eq!(app.db.get(character)?.experience, Some(2000));
+    }
+    Ok(())
+}
+
+#[test]
 fn pending_answer_only_applies_to_its_own_claim_preview() {
     let id = 3868;
     let key = resources::quests::quest_progress_id(id);
