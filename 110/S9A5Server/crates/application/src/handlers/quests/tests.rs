@@ -1189,10 +1189,8 @@ fn v50_town_quest_equipment_updates_only_new_instances_once() -> Result<()> {
             let update = inventory::bag_slot_update(slot, item.position, &saved, &app.resources.items)?;
             assert_eq!(packets.next(), Some(&update));
         }
-        assert_eq!(saved.gold - before.gold, catalog.gold(q, role.level).unwrap());
-        if saved.gold > before.gold {
-            assert_eq!(packets.next(), Some(&inventory::gold_update(&saved)));
-        }
+        assert_eq!(catalog.gold(q, role.level), Some(0));
+        assert_eq!(saved.gold, before.gold);
         assert_eq!(packets.next(), Some(&wire::character::experience(&grown, &app.resources.catalog)?));
         assert!(!packets.clone().any(|p| p.id == 14));
         let completed = packets.find(|p| p.id == 342).context("缺少完成列表")?;
@@ -1206,7 +1204,7 @@ fn v50_town_quest_equipment_updates_only_new_instances_once() -> Result<()> {
         assert_eq!(json!(app.db.get(character)?), json!(grown));
         assert!(app.db.progress(character, q.progress.id)?.claimed);
 
-        // 固定奖励只给一件或混有材料时，保留整包更新和独立的金币通知。
+        // 固定奖励只给一件或混有材料时，保留整包更新，不追加未声明的金币。
         if id == 12877 {
             let mut entry: Milestone = serde_json::from_value(json!(q.progress))?;
             entry.items.truncate(1);
@@ -1220,8 +1218,8 @@ fn v50_town_quest_equipment_updates_only_new_instances_once() -> Result<()> {
                 })?;
                 let reply = app.quest_request(&mut s, character, 34, &claim, &entry, Some(q))?;
                 assert_eq!(reply[1].id, 13);
-                assert_eq!(reply[2], inventory::gold_update(&app.db.assets(character)?));
-                assert_eq!(reply.iter().filter(|p| p.id == 14).count(), 1);
+                assert!(!reply.iter().any(|p| p.id == 14));
+                assert_eq!(app.db.assets(character)?.gold, saved.gold);
             }
         }
     }

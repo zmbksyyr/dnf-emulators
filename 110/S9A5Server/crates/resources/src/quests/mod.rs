@@ -1156,6 +1156,14 @@ impl Quest {
                 return None;
             }
         }
+        // 普通城镇主线只列物品时不附送等级金币。模板 0、数量 0 表示从奖励表取值。
+        let items_only = epic && target_count == 1 && gold.is_none()
+            && matches!(objective, Objective::Meet(_) | Objective::ReachTown(_))
+            && text(field("[reward type]")) == Some("[item]")
+            && (!grants.is_empty() || !character_rewards.is_empty())
+            && npc_range.is_none() && meeting_guide.is_none() && dungeon_movie.is_none()
+            && question_choices == 0;
+        let default_gold_multiple = if items_only { 0 } else { 100 };
         let quest = Self {
             progress: Milestone {
                 id: quest_progress_id(id),
@@ -1204,7 +1212,7 @@ impl Quest {
             excluded_characters,
             minimum_stage: target_stage.filter(|_| awakening_route).map(|stage| stage - 1),
             episode_town: fields.contains_key("[episode town use]"),
-            gold_multiple: u32::try_from(scalar(field("[gold multiple]"), 100)?).ok()?,
+            gold_multiple: u32::try_from(scalar(field("[gold multiple]"), default_gold_multiple)?).ok()?,
             difficulty: field("[difficulty]")
                 .first()
                 .and_then(|token| {
@@ -1953,6 +1961,39 @@ mod tests {
         let at = original.iter().position(|token| token.text.as_deref() == Some("[item index]")).unwrap();
         original[at + 1].value = 10164786;
         assert!(Quest::parse(3169, &original, &items, &BTreeMap::new()).is_none());
+    }
+
+    #[test]
+    fn epic_meeting_distinguishes_item_only_rewards_from_gold_rows() {
+        let field = |s: &str| Token { kind: 3, value: 0, text: Some(s.into()) };
+        let word = |s: &str| Token { kind: 6, value: 0, text: Some(s.into()) };
+        let int = |value| Token { kind: 0, value, text: None };
+        let items = ItemCatalog::parse(br#"[{"template":51,"name":"gift","max_stack":99,
+            "client_material":51,"bag_page":"consumables"}]"#).unwrap();
+        let catalog = Catalog {
+            rewards: Some(RewardTable {
+                gold: vec![0, 200], basic: 100, experience: vec![], difficulty: BTreeMap::new(),
+                penalties: [[10, 20, 50]; 2], epic_penalties: None,
+            }),
+            ..Catalog::default()
+        };
+        let gold = |reward: &[Token]| {
+            let mut data = vec![
+                field("[grade]"), word("[epic]"), field("[level]"), int(1), int(110),
+                field("[npc index]"), int(11), field("[type]"), word("[meet npc]"),
+                field("[int data]"), int(12), field("[name]"), word("meeting"),
+                field("[reward type]"), word("[item]"), field("[reward int data]"),
+            ];
+            data.extend_from_slice(reward);
+            let q = Quest::parse(41, &data, &items, &BTreeMap::new()).unwrap();
+            catalog.gold(&q, 1)
+        };
+        assert_eq!(gold(&[int(51), int(2)]), Some(0));
+        assert_eq!(gold(&[int(51), word("[job]"), int(16), int(1), int(2)]), Some(0));
+        assert_eq!(gold(&[int(0), int(0), int(51), int(2)]), Some(200));
+        assert_eq!(gold(&[int(51), int(2), int(0), int(45)]), Some(45));
+        assert_eq!(gold(&[int(51), int(2), field("[gold multiple]"), int(50)]), Some(100));
+        assert_eq!(gold(&[int(0), int(0)]), Some(200));
     }
 
     #[test]
