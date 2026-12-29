@@ -131,8 +131,14 @@ public sealed partial class GameServices : IDisposable
     private readonly object _apcDollMutex = new();
     private long _apcDollLastTickSecond;
 
+    private readonly record struct ConsumableCooldownEntry(
+        ulong Deadline,
+        bool MaintainOnDeath,
+        bool MaintainOnDungeonExit,
+        bool MaintainOnRelog);
+
     private readonly object _cooldownMutex = new();
-    private readonly Dictionary<long, Dictionary<ulong, ulong>> _consumableCooldowns = [];
+    private readonly Dictionary<long, Dictionary<ulong, ConsumableCooldownEntry>> _consumableCooldowns = [];
 
     private readonly List<ushort> _dungeonIds = [];
     private byte[] _channelScript = [];
@@ -1818,22 +1824,77 @@ public sealed partial class GameServices : IDisposable
         lock (_cooldownMutex)
         {
             ulong now = (ulong)Environment.TickCount64;
-            if (!_consumableCooldowns.TryGetValue(characterId, out Dictionary<ulong, ulong>? cooldowns))
+            if (!_consumableCooldowns.TryGetValue(characterId, out Dictionary<ulong, ConsumableCooldownEntry>? cooldowns))
             {
                 cooldowns = [];
                 _consumableCooldowns[characterId] = cooldowns;
             }
 
-            cooldowns.TryGetValue(group, out ulong deadline);
-            if (deadline > now || duration > ulong.MaxValue - now)
+            if ((cooldowns.TryGetValue(group, out ConsumableCooldownEntry existing) && existing.Deadline > now) ||
+                duration > ulong.MaxValue - now)
+            {
                 return false;
+            }
 
             long nowSec = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             if (!_characters.ConsumeTimedItem(characterId, slot, item, count, rule, nowSec))
                 return false;
 
-            cooldowns[group] = now + duration;
+            if (duration > 0)
+            {
+                bool keepDeath = rule.CoolMaintenance is { Length: > 0 } && rule.CoolMaintenance[0] != 0;
+                bool keepExit = rule.CoolMaintenance is { Length: > 1 } && rule.CoolMaintenance[1] != 0;
+                bool keepRelog = rule.CoolMaintenance is { Length: > 2 } && rule.CoolMaintenance[2] != 0;
+                cooldowns[group] = new ConsumableCooldownEntry(now + duration, keepDeath, keepExit, keepRelog);
+            }
+            else
+            {
+                cooldowns.Remove(group);
+                if (cooldowns.Count == 0)
+                    _consumableCooldowns.Remove(characterId);
+            }
             return true;
+        }
+    }
+
+    public void ResetConsumableCooldownsOnDeath(long characterId) =>
+        ResetConsumableCooldowns(characterId, static entry => entry.MaintainOnDeath);
+
+    public void ResetConsumableCooldownsOnDungeonExit(long characterId) =>
+        ResetConsumableCooldowns(characterId, static entry => entry.MaintainOnDungeonExit);
+
+    public void ResetConsumableCooldownsOnRelog(long characterId) =>
+        ResetConsumableCooldowns(characterId, static entry => entry.MaintainOnRelog);
+
+    private void ResetConsumableCooldowns(long characterId, Func<ConsumableCooldownEntry, bool> shouldKeep)
+    {
+        if (characterId <= 0)
+            return;
+
+        lock (_cooldownMutex)
+        {
+            if (!_consumableCooldowns.TryGetValue(characterId, out Dictionary<ulong, ConsumableCooldownEntry>? cooldowns))
+                return;
+
+            ulong now = (ulong)Environment.TickCount64;
+            List<ulong>? removeKeys = null;
+            foreach ((ulong group, ConsumableCooldownEntry entry) in cooldowns)
+            {
+                if (entry.Deadline <= now || !shouldKeep(entry))
+                {
+                    removeKeys ??= [];
+                    removeKeys.Add(group);
+                }
+            }
+
+            if (removeKeys is not null)
+            {
+                foreach (ulong group in removeKeys)
+                    cooldowns.Remove(group);
+            }
+
+            if (cooldowns.Count == 0)
+                _consumableCooldowns.Remove(characterId);
         }
     }
 

@@ -366,6 +366,7 @@ public sealed partial class ServerSession
                         "server",
                         $"Citris skill info sent ok={(skillsSent ? 1u : 0u)} count={character.selectedCharacter.Skills.Count} body={skills.Body.Length}");
 
+                    services.ResetConsumableCooldownsOnRelog(character.selectedCharacter.CharacterId);
                     if (!syncExpertJob() || !syncTimedItems() || !syncItemLocks(true))
                         return DispatchResult.Disconnect;
 
@@ -443,6 +444,9 @@ public sealed partial class ServerSession
     internal DispatchResult Handle_RETURN_SELECT_CHARACTER(WireFrame frame)
     {
         _ = frame;
+        if (character.selectedCharacterValid)
+            services.ResetConsumableCooldownsOnRelog(character.selectedCharacter.CharacterId);
+
         if (character.selectedCharacterValid &&
             (!services.Mentors.Settle(services, character.selectedCharacter.CharacterId) ||
              !services.Mentors.Presence(services, character.actorConnection, false)))

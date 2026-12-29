@@ -53,6 +53,7 @@ public sealed partial class ServerSession
 #endif
 
         dungeon.characterDead = true;
+        services.ResetConsumableCooldownsOnDeath(character.selectedCharacter.CharacterId);
 
         var body = new ByteBuffer(3);
         body.U16(character.selectedActorId);
@@ -154,6 +155,8 @@ public sealed partial class ServerSession
                 world.RevivalsUsed++;
             if (dungeon.CharacterRevivalsUsed < uint.MaxValue)
                 dungeon.CharacterRevivalsUsed++;
+
+            services.ResetConsumableCooldownsOnDeath(target is not null ? target.Character : character.selectedCharacter.CharacterId);
 
             if (target is not null)
             {
