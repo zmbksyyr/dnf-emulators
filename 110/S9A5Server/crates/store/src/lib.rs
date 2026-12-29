@@ -5,6 +5,7 @@ mod database;
 mod dungeons;
 mod economy;
 mod exchange;
+mod guilds;
 mod inventory;
 mod legions;
 mod mail;
@@ -16,6 +17,7 @@ mod social;
 
 pub use characters::RosterEntry;
 pub use dungeons::BattleQuests;
+pub use guilds::GuildAction;
 pub use mail::{MailAttachment, MailState, SystemMail};
 pub use social::{Contact, ContactAction};
 pub use database::{

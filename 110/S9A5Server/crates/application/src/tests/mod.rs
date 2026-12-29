@@ -3,6 +3,7 @@ mod characters;
 mod consumables;
 mod dungeons;
 mod equipment;
+mod guilds;
 mod inventory;
 mod legions;
 mod mail;

@@ -20,7 +20,7 @@ pub enum ContactAction {
     Unblock,
 }
 
-fn read(db: &Connection, character: u16, target: u16) -> Result<Contact> {
+pub(crate) fn read(db: &Connection, character: u16, target: u16) -> Result<Contact> {
     Ok(db.query_row(
         "SELECT (SELECT id FROM character_friends WHERE owner=?1 AND target=?2),
                 EXISTS(SELECT 1 FROM character_blocks WHERE owner=?1 AND target=?2),

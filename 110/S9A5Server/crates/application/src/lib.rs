@@ -3,6 +3,7 @@ mod bootstrap;
 mod config;
 pub mod diagnostics;
 mod dispatch;
+pub mod guilds;
 mod handlers;
 pub mod management;
 pub mod parties;

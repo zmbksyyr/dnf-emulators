@@ -4,6 +4,7 @@ pub mod characters;
 pub mod dungeons;
 pub mod economy;
 pub mod equipment;
+pub mod guilds;
 pub mod inventory;
 pub mod legions;
 pub mod parties;
