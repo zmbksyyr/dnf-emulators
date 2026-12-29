@@ -16,7 +16,7 @@ internal sealed class SiroccoDraw
     internal readonly bool Deferred;
     internal readonly bool SplitChannels;
     internal readonly bool OzmaNextPhase;
-    internal bool Ozma;
+    internal bool TeamPresentation,TeamSirocco;
     internal readonly Dictionary<int,GameSession> Members=new();
     internal readonly Dictionary<int,CharRow> Rows=new();
     internal readonly Dictionary<int,(uint Item,uint Count)[]> Items=new();
@@ -33,7 +33,9 @@ internal sealed class SiroccoDraw
     }
     internal void Add(GameSession p){
         Members[p.Selected.Id]=p; Rows[p.Selected.Id]=p.Selected;
-        Ozma |= Deferred && p.Ozma is {Link.Team:true} && p.SpecialRunKind==8;
+        TeamPresentation |= Deferred && p.Ozma is {Link.Team:true} && p.SpecialRunKind==8;
+        if(Deferred && p.Sirocco is {Link.Team:true} && p.SpecialRunKind==10)
+            TeamPresentation=TeamSirocco=true;
         p.RaidDraw=this;
     }
     internal bool Has(GameSession p)=>p.Selected!=null && p.RaidDraw==this &&
@@ -46,7 +48,7 @@ internal sealed class SiroccoDraw
     }
 
     // RAID_REWARD_LIST. Split modes use channel 0=party_card(kind 0) and
-    // 1=squad_item(kind 3). Team Ozma uses party kind 1 and zero row flags.
+    // 1=squad_item(kind 3). Team Ozma and Sirocco use party kind 1 and zero row flags.
     internal byte[] Cards(byte type,int channel){
         var source=channel==0?PartyItems:channel==1?SquadItems:Items;
         var order=Members.Keys.OrderBy(x=>x).ToArray();
@@ -57,9 +59,9 @@ internal sealed class SiroccoDraw
             var row=Rows[id];
             var items=source.TryGetValue(id,out var found)?found:[];
             Wire.PutU16(w,(ushort)id);
-            w.Add(Ozma?(byte)0:checked((byte)Array.IndexOf(order,id)));
+            w.Add(TeamPresentation?(byte)0:checked((byte)Array.IndexOf(order,id)));
             AntonPackets.PutStr(w,row.Name,30);
-            w.Add(Ozma?(byte)0:(byte)row.Job);
+            w.Add(TeamPresentation?(byte)0:(byte)row.Job);
             w.Add(checked((byte)items.Length));
             foreach(var (item,count) in items){
                 w.Add(0);Wire.PutU32(w,item);Wire.PutU16(w,checked((ushort)count));
@@ -112,7 +114,7 @@ public sealed partial class GameServer
         _log.Write($"DIAG raid-draw-grant char={p.Selected.Id} key={draw.Key} items=[{string.Join(",",draw.Items[p.Selected.Id].Select(x=>$"{x.Item}x{x.Count}"))}]");
     }
 
-    // Non-town settlement modes (Sirocco normal/hard/squad, Ozma squad, Prey,
+    // Non-town settlement modes (Sirocco squad, Ozma squad, Prey,
     // Fiend War): N588 followed directly by the actual N587 reward lists.
     private async Task DeliverImmediateRaidDrawAsync(SiroccoDraw draw,DateTimeOffset now){
         foreach(var p in draw.Live.ToArray()){
@@ -135,7 +137,7 @@ public sealed partial class GameServer
         if(draw.Members.Keys.All(id=>!draw.Started.Contains(id) || draw.Completed.Contains(id)))draw.Done=true;
     }
 
-    // In team Ozma wait for the town actor before loading auction data and
+    // In team Ozma and Sirocco wait for the town actor before loading auction data and
     // the result. Guide modes keep their existing movie and card sequence.
     private async Task BeginDeferredRaidDrawAsync(GameSession p,DateTimeOffset now){
         // Town readiness runs outside DispatchAsync. Serialize it with auto cards,
@@ -148,27 +150,29 @@ public sealed partial class GameServer
 
     private async Task BeginDeferredRaidDrawLockedAsync(GameSession p,DateTimeOffset now){
         var draw=p.RaidDraw;
-        if(draw is {Ozma:true} && p.TownAvatarRefreshPending)return;
+        if(draw is {TeamPresentation:true} && p.TownAvatarRefreshPending)return;
         if(draw==null || !draw.Deferred || draw.Done || !draw.Has(p) || p.Phase!="Town")return;
         int id=p.Selected.Id;
         if(!draw.Started.Add(id))return;
         try{
             await GrantRaidDrawAsync(draw,p,now);
-            if(draw.Ozma){
+            if(draw.TeamPresentation){
                 if(draw.Stage==2){
-                    var sale=_sales.FirstOrDefault(v=>v.Ozma && v.Includes(p));
+                    var sale=_sales.FirstOrDefault(v=>v.TeamPresentation && v.Includes(p));
                     if(sale!=null)await ShowSaleAsync(sale,p);
                 }
                 byte phase=checked((byte)(draw.Stage-1));
-                await SendDrawAsync(p,574,[4,phase],"ozma-cleared");
+                await SendDrawAsync(p,574,[4,phase],"team-cleared");
                 byte[] result=(byte[])draw.Result.Clone();
                 result[1]=phase;
                 await SendDrawAsync(p,588,result,"stage-result");
                 var pending=new Queue<SiroccoDraw.DeliveryStep>();
-                if(draw.HasChannel(0))pending.Enqueue(new(now,587,draw.Cards(1,0),"reward-party"));
-                if(draw.HasChannel(1))pending.Enqueue(new(now,587,draw.Cards(3,1),"reward-squad"));
+                // Allow the native clear animation to load. Only client C651 requests a movie skip.
+                var cardsAt=draw.TeamSirocco?now.AddSeconds(3):now;
+                if(draw.HasChannel(0))pending.Enqueue(new(cardsAt,587,draw.Cards(1,0),"reward-party"));
+                if(draw.HasChannel(1))pending.Enqueue(new(cardsAt,587,draw.Cards(3,1),"reward-squad"));
                 draw.Pending[id]=pending;
-                _log.Write($"DIAG ozma-card-start char={id} stage={draw.Stage} entries={draw.Members.Count}");
+                _log.Write($"DIAG team-card-start char={id} stage={draw.Stage} entries={draw.Members.Count}");
                 return;
             }
             if(draw.OzmaNextPhase)await SendDrawAsync(p,574,[2,1],"stage-next-phase");
@@ -208,7 +212,7 @@ public sealed partial class GameServer
                     if(draw.Refreshed.Add(id) && NeedsPostDrawRefresh(p)){
                         // N588 会清理客户端的当前副本入口；翻牌列表展示完后补发一次
                         // 574/583/584 + 570/572，恢复下一阶段的攻坚地图入口。
-                        steps.Enqueue(new((lastDue ?? now).AddMilliseconds(draw.Ozma?8000:1000),0,Array.Empty<byte>(),"post-draw-refresh",1));
+                        steps.Enqueue(new((lastDue ?? now).AddMilliseconds(draw.TeamPresentation?8000:1000),0,Array.Empty<byte>(),"post-draw-refresh",1));
                         _log.Write($"DIAG raid-draw-refresh-scheduled char={id} key={draw.Key}");
                         if(steps.Peek().Due>now)break;
                         continue;

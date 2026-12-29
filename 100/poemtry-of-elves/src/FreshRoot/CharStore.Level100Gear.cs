@@ -64,6 +64,7 @@ public sealed partial class CharStore
             (5, 2) => HeavySet,
             (5, 3) => ClothSet,
             (5, 4) => LeatherSet,
+            (5, 5) => PlateSet,
             (7, 1) => ClothSet,
             (7, 2) => LightSet,
             (7, 3) => HeavySet,
@@ -86,6 +87,7 @@ public sealed partial class CharStore
             (14, 2) => HeavySet,
             (14, 3) => ClothSet,
             (14, 4) => HeavySet,
+            (14, 5) => LightSet,
             (15, 1) => LightSet,
             (15, 2) => LeatherSet,
             (15, 3) => HeavySet,
@@ -216,6 +218,8 @@ public sealed partial class CharStore
             (4, 2) => 108020493u, // 蓝拳圣使 图腾 密制冲击爆裂图腾
             (4, 3) => 108040557u, // 驱魔师 战斧 密制艾希莫特利战斧
             (4, 4) => 108030607u, // 复仇者 镰刀 密制杉木凶口镰刀
+            (5, 5) => 104000651u, // 协战师 左轮
+            (14, 5) => 108020493u, // 蓝拳使者 图腾
             (6, 1) => 109000560u, // 刺客 匕首 密制改造廓尔喀刀
             (6, 2) => 109030487u, // 死灵术士 手杖 密制塞尔格鲁斯手杖
             (6, 3) => 109040368u, // 忍者 苦无 密制气之流动

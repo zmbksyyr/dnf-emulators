@@ -99,7 +99,7 @@ public sealed partial class GameServer
         if(run.TrialMode)
             return run.SquadMode || winner.DungeonId is >=100000447 and <=100000476
                 ? RaidRewardMode.Squad : RaidRewardMode.Guide;
-        return run.FirstGate==SiroccoRun.HardGate || winner.DungeonId is (>=100000343 and <=100000372) or 100000550
+        return run.FirstGate==SiroccoRun.HardGate || winner.DungeonId is (>=100000343 and <=100000372) or SiroccoRun.SkyCastle
             ? RaidRewardMode.Hard : RaidRewardMode.Normal;
     }
 
@@ -192,7 +192,7 @@ public sealed partial class GameServer
     // client confirms town return and the scene restore has been sent.
     private static bool RaidSettlesInTown(GameSession winner)=>winner.SpecialRunKind switch
     {
-        10=>SiroccoRewardMode(winner)==RaidRewardMode.Guide,
+        10=>SiroccoRewardMode(winner)==RaidRewardMode.Guide || winner.Sirocco is {Link.Team:true},
         8=>OzmaRewardMode(winner.DungeonId) is RaidRewardMode.Guide or RaidRewardMode.Normal,
         _=>false
     };

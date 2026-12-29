@@ -34,6 +34,7 @@ public sealed class AppConfig
 	public string ChannelScriptPath { get; set; } = "channel_info_s100.etc";
 
 	// PVF 直读底座：留空时按 PVF_PATH 环境变量与部署目录自动探测；文件缺失不阻断启动。
+	public bool CareerPvfOnly { get; set; }
 	public string PvfPath { get; set; } = "";
 
 	public DbConfig Database { get; set; } = new DbConfig();

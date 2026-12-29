@@ -21,7 +21,7 @@ public sealed partial class GameServer
                 is 490007905 or >=490018656 and <=490018660 && (!CurrentPlayer(s)||s.Phase!="Town"))
                 throw new InvalidDataException("PC room boxes require town");
             plan=GiftCatalog.Build(s.Selected,body,opcode,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-            if((GiftCatalog.IsJar(plan.Source)||GiftCatalog.IsFixedUse(plan.Source))&&(!CurrentPlayer(s)||s.Phase!="Town"))
+            if((plan.Source is 490986201 or 490986202 || GiftCatalog.IsJar(plan.Source)||GiftCatalog.IsFixedUse(plan.Source))&&(!CurrentPlayer(s)||s.Phase!="Town"))
                 throw new InvalidDataException("Use in town");
         }
         catch(Exception ex) when(ex is InvalidDataException or ArgumentException or OverflowException or FormatException or InvalidOperationException)

@@ -20,7 +20,7 @@ public sealed partial class GameServer
         internal readonly string Id=Guid.NewGuid().ToString("N");
         internal readonly Dictionary<int,GameSession> Shown=new();
         internal int Index;
-        internal bool Started,Open,Ozma;
+        internal bool Started,Open,TeamPresentation;
         internal DateTimeOffset PreviewAfter;
         internal int High,Price;
         internal DateTimeOffset Due=now.AddSeconds(90);
@@ -47,7 +47,7 @@ public sealed partial class GameServer
         if(players.Select(p=>p.Account).Distinct().Count()!=players.Length ||
             _sales.Any(sale=>sale.Players.Intersect(players).Any()))return;
         var sale=new RaidSale(granted[0].GamePort,players,AssaultAuction.Roll(pool,CharStore.PreyWeek(now)),now);
-        sale.Ozma=run is OzmaRun {Link.Team:true};
+        sale.TeamPresentation=run is OzmaRun {Link.Team:true} or SiroccoRun {Link.Team:true};
         _saleRuns.Add(run,sale);
         _sales.Add(sale);
         _=RunRaidSaleAsync(sale);
@@ -199,7 +199,7 @@ public sealed partial class GameServer
         var roster=new List<byte>();
         Wire.PutU32(roster,(uint)sale.Players.Length);
         foreach(var peer in sale.Players){Wire.PutU16(roster,(ushort)peer.Id);roster.Add(1);}
-        if(!sale.Ozma)await SendToSessionAsync(p,0,2069,roster.ToArray(),"raid-sale-members");
+        if(!sale.TeamPresentation)await SendToSessionAsync(p,0,2069,roster.ToArray(),"raid-sale-members");
         var goods=new List<byte>();
         Wire.PutU32(goods,(uint)sale.Lots.Length);
         foreach(var lot in sale.Lots)
@@ -208,7 +208,7 @@ public sealed partial class GameServer
             goods.Add(0);goods.Add(lot.Kind==1?(byte)1:(byte)0);goods.Add(lot.Kind==2?(byte)1:(byte)0);
         }
         await SendToSessionAsync(p,0,2068,goods.ToArray(),"raid-sale-list");
-        if(sale.Ozma){
+        if(sale.TeamPresentation){
             await SendToSessionAsync(p,0,2069,roster.ToArray(),"raid-sale-members");
             if(!sale.Started)sale.PreviewAfter=DateTimeOffset.UtcNow.AddSeconds(18);
             else await SendToSessionAsync(p,0,574,[(byte)(sale.Open?9:sale.Index==0?8:10),1],"ozma-sale-resync");
@@ -232,8 +232,8 @@ public sealed partial class GameServer
             // deadline so a single stalled client cannot hold every bidder indefinitely.
             if(now<sale.Due && ready.Length<sale.Players.Count(b=>BidSession(b)!=null))return;
             if(ready.Length==0 && now<sale.Due)return;
-            if(sale.Ozma && now<sale.PreviewAfter)return;
-            if(sale.Ozma)await NotifySaleAsync(sale,0,574,[8,1]);
+            if(sale.TeamPresentation && now<sale.PreviewAfter)return;
+            if(sale.TeamPresentation)await NotifySaleAsync(sale,0,574,[8,1]);
             sale.Started=true;sale.Due=now.AddSeconds(10);
         }
         foreach(var p in ready)
@@ -244,7 +244,7 @@ public sealed partial class GameServer
         {
             var lot=sale.Lots[sale.Index];
             sale.Open=true;sale.Due=now.AddSeconds(18);
-            if(sale.Ozma)await NotifySaleAsync(sale,0,574,[9,1]);
+            if(sale.TeamPresentation)await NotifySaleAsync(sale,0,574,[9,1]);
             await NotifySaleAsync(sale,0,2067,BidItem(lot.Item,lot.Cost));
             return;
         }
@@ -256,7 +256,7 @@ public sealed partial class GameServer
         bool ended=sale.Index>=sale.Lots.Length;
         if(ended)_sales.Remove(sale);
         await NotifySaleAsync(sale,1,1901,result);
-        if(sale.Ozma)await NotifySaleAsync(sale,0,574,[(byte)(ended?11:10),1]);
+        if(sale.TeamPresentation)await NotifySaleAsync(sale,0,574,[(byte)(ended?11:10),1]);
         else if(ended)await NotifySaleAsync(sale,0,2067,BidItem(0,0));
     }
 

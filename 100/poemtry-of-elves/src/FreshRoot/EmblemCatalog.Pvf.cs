@@ -104,8 +104,8 @@ public sealed partial class EmblemCatalog
 
     private static CachePayload? BuildFromPvf()
     {
-        if (!PvfResources.Available) { _lastBuildReport = "pvf unavailable"; return null; }
-        if (!PvfResources.TryGetList("list/stackable.lst", out var stackList) || stackList.Count == 0)
+        if (!PvfResources.CareerAvailable) { _lastBuildReport = "pvf unavailable"; return null; }
+        if (!PvfResources.CareerTryGetList("list/stackable.lst", out var stackList) || stackList.Count == 0)
         {
             _lastBuildReport = "list/stackable.lst missing";
             return null;
@@ -117,7 +117,7 @@ public sealed partial class EmblemCatalog
         Parallel.For(0, stackEntries.Length, i =>
         {
             var entry = stackEntries[i];
-            if (!PvfResources.TryRead(entry.Value, out string text)) return;
+            if (!PvfResources.CareerTryRead(entry.Value, out string text)) return;
             if (!text.Contains("`[avatar emblem]`", StringComparison.Ordinal)) return;
             var sections = ParseSections(text);
             if (Section(sections, "stackable type").Trim() is not { } family || !family.StartsWith("`[avatar emblem]`", StringComparison.Ordinal)) return;
@@ -140,7 +140,7 @@ public sealed partial class EmblemCatalog
 
         // 2) 时装初始插槽（装备列表中 avatar 相关 .equ）
         var avatars = new Dictionary<long, AvatarDef>();
-        if (PvfResources.TryGetList("list/equipment.lst", out var equipmentList))
+        if (PvfResources.CareerTryGetList("list/equipment.lst", out var equipmentList))
         {
             var candidates = equipmentList
                 .Where(kv => kv.Key > 0 && kv.Value.Contains("avatar", StringComparison.OrdinalIgnoreCase)
@@ -151,7 +151,7 @@ public sealed partial class EmblemCatalog
             Parallel.For(0, candidates.Length, i =>
             {
                 var entry = candidates[i];
-                if (!PvfResources.TryRead(entry.Value, out string text)) return;
+                if (!PvfResources.CareerTryRead(entry.Value, out string text)) return;
                 var sections = ParseSections(text);
                 string equipType = Section(sections, "equipment type");
                 if (!equipType.Contains("avatar", StringComparison.OrdinalIgnoreCase)) return;
@@ -199,7 +199,7 @@ public sealed partial class EmblemCatalog
 
         // 3) 合成 / 升级 / 分解配置
         var compound = new List<Recipe>();
-        if (PvfResources.TryRead("etc/emblemcompound_chn.etc", out string compoundText) && compoundText.Length > 0)
+        if (PvfResources.CareerTryRead("etc/emblemcompound_chn.etc", out string compoundText) && compoundText.Length > 0)
         {
             var sec = ParseSections(compoundText);
             var ints = SectionInts(sec, "emblem compound info");
@@ -213,7 +213,7 @@ public sealed partial class EmblemCatalog
             }
         }
         var upgrade = new Dictionary<long, long>();
-        if (PvfResources.TryRead("etc/brightemblem_chn.etc", out string upgradeText) && upgradeText.Length > 0)
+        if (PvfResources.CareerTryRead("etc/brightemblem_chn.etc", out string upgradeText) && upgradeText.Length > 0)
         {
             var sec = ParseSections(upgradeText);
             var ints = SectionInts(sec, "bright emblem info");
@@ -229,7 +229,7 @@ public sealed partial class EmblemCatalog
         var avatarPoints = new Dictionary<int, int>();
         var emblemPoints = new Dictionary<int, int>();
         var tiers = new List<Tier>();
-        if (PvfResources.TryRead("etc/avatardisjointinfo_chn.etc", out string disText) && disText.Length > 0)
+        if (PvfResources.CareerTryRead("etc/avatardisjointinfo_chn.etc", out string disText) && disText.Length > 0)
         {
             var sec = ParseSections(disText);
             var ap = SectionInts(sec, "avatar grade point");
@@ -240,7 +240,7 @@ public sealed partial class EmblemCatalog
             foreach (Match tm in Regex.Matches(tierList, "`([^`]+)`"))
             {
                 string rel = "etc/" + tm.Groups[1].Value;
-                if (!PvfResources.TryRead(rel, out string tierText)) continue;
+                if (!PvfResources.CareerTryRead(rel, out string tierText)) continue;
                 var ts = ParseSections(tierText);
                 var range = SectionInts(ts, "min max value");
                 var boosters = SectionInts(ts, "result booster");
@@ -258,7 +258,7 @@ public sealed partial class EmblemCatalog
             if (scriptCache.TryGetValue(id, out var text)) return text;
             text = null;
             if (id is > 0 and <= uint.MaxValue && stackList.TryGetValue((uint)id, out string? sp)
-                && PvfResources.TryRead(sp, out string body)) text = body;
+                && PvfResources.CareerTryRead(sp, out string body)) text = body;
             scriptCache[id] = text;
             return text;
         }

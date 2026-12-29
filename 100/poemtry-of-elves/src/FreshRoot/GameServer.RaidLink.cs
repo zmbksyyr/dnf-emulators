@@ -90,12 +90,24 @@ public sealed partial class GameServer
     private static byte[] DoorSymbols(SiroccoRun r,bool reset=false){
         var packet=new AntonRaid();
         packet.Symbols[201]=r.Floor;
+        SiroccoPursuitSymbols(r,packet);
         packet.Symbols[202]=reset?1:0;
         for(uint i=0;i<4;i++){
             packet.Symbols[203+(int)i]=r.Symbols[203+i];
             packet.Symbols[232+(int)i]=r.Symbols[232+i];
         }
         return AntonPackets.Symbols(packet);
+    }
+    // The gatekeeper reads GATE1..4 OBJECT on its first action, before C37.
+    // Reassert only the object counts, never the kill or reset triggers.
+    private async Task SendGateObjectsBeforeSpawnAsync(GameSession s){
+        if(s.Sirocco is not {Link.Team:true,Phase:1,InBreak:false,Finished:false,Failed:false,GatesOpen:false} r ||
+           r.FirstGate!=SiroccoRun.HardGate || !SiroccoRun.IsGate(s.DungeonId) || !r.CorrectSet(s.DungeonId) ||
+           SiroccoDungeons.Find(s.DungeonId)?.Boss!=s.MapId)return;
+        var objects=new AntonRaid();
+        for(int i=0;i<4;i++)objects.Symbols[232+i]=r.Symbols[232u+(uint)i];
+        await SendToSessionAsync(s,0,570,AntonPackets.Symbols(objects),
+            $"sirocco-gate-objects570 viewer={s.Selected.Id} map={s.MapId} count={r.GateRank(s.DungeonId)}");
     }
     private async Task BroadcastDoorsAsync(SiroccoRun r,GameSession[] peers,bool reset=false){
         var packet=DoorSymbols(r,reset);
@@ -184,6 +196,7 @@ public sealed partial class GameServer
             _log.Write($"DIAG raid-world-wait party={s.PartyId} map={s.MapId}");
             return true;
         }
+        if(run is SiroccoRun si && op==654 && await HandleSiroccoCoffinSignal(s,si,body))return true;
         if(run is not SiroccoRun r || !SiroccoRun.IsGate(s.DungeonId))return false;
         if(op==654){
             bool valid=GateRoom(s) && LiveRun(r,DateTimeOffset.UtcNow) && body.Length>=9 &&
@@ -211,7 +224,7 @@ public sealed partial class GameServer
             case SiroccoRun r:
                 if(r.InBreak || !SiroccoDungeons.IsRaidDungeon(id) || r.Cleared.Contains(id))return false;
                 if(r.TrialMode)return r.TrialOpen(id);
-                return id==100000550 || (r.Phase==1
+                return (id==SiroccoRun.SkyCastle && r.FirstGate==SiroccoRun.HardGate && r.Floor==3) || (r.Phase==1
                     ? id>=r.FirstGate && id<r.FirstGate+16 && (id-r.FirstGate)/4==r.Floor
                     : id>=r.CoffinStart && id<r.CoffinStart+14 && Math.Min((id-r.CoffinStart)/4,2u)+4==r.Floor);
             case PreyRun p:
@@ -265,6 +278,7 @@ public sealed partial class GameServer
             await Delta(previous,visible,false);
             await Delta(visible,previous,true);
             if(raidRun is OzmaRun oz)await SendOzmaBattleRowsAsync(viewer,oz,visible,replay);
+            else if(raidRun is SiroccoRun si)await SiroccoBattleRows(viewer,si,visible,replay);
             previous.Clear();
             foreach(var (who,id) in visible)previous[who]=id;
         }finally{viewer.RaidMarkLock.Release();}
@@ -294,15 +308,20 @@ public sealed partial class GameServer
     private bool DawnActive(GameSession s,SiroccoRun r)=>LinkedPlayers(s).Any(p=>
         Visiting(p) && p.DungeonId==r.FirstGate+7 && !p.SettlementStarted);
 
-    private async Task SendLinkedMapsAsync(GameSession s,object run){
+    private async Task SendLinkedMapsAsync(GameSession s,object run,bool startSiroccoPhase2=false){
+        if(run is SiroccoRun {Finished:true} or SiroccoRun {Failed:true})return;
         var state=new AntonRaid();
         void Add(uint id,bool done,bool open)=>state.DungeonStates[(int)id]=done?3:open?0:2;
         switch(run){
             case SiroccoRun phaseTwo when phaseTwo.Phase==2 && phaseTwo.Link.Team:
                 state.Symbols[201]=phaseTwo.Floor;
-                state.Symbols[105]=1;
-                state.Symbols[106]=1;
-                state.Symbols[226]=10000*(3-phaseTwo.TrueCoffins)/3;
+                // 1PHASE SUCCESS and 2PHASE INIT are events, not persistent map state.
+                if(startSiroccoPhase2){
+                    state.Symbols[105]=1;
+                    state.Symbols[106]=1;
+                }
+                state.Symbols[226]=10000;
+                SiroccoCoffinSymbols(s,phaseTwo,state);
                 await SendToSessionAsync(s,0,570,AntonPackets.Symbols(state),"sirocco-phase2-symbols570");
                 for(uint n=0;n<14;n++){
                     uint map=phaseTwo.CoffinStart+n;
@@ -319,6 +338,7 @@ public sealed partial class GameServer
                 if(start==SiroccoRun.HardGate)Add(SiroccoRun.SkyCastle,r.Cleared.Contains(SiroccoRun.SkyCastle),r.Floor==3);
                 for(int i=0;i<16;i++){
                     int id=(int)start+i;
+                    if(start==SiroccoRun.HardGate && i is 12 or 13){state.DungeonStates[id]=SiroccoSupportState(s,r,i);continue;}
                     state.DungeonStates[id]=i/4!=r.Floor?2:r.Cleared.Contains((uint)id)?3:
                         i is 12 or 13 && !LinkedPlayers(s).Any(p=>Visiting(p) && !p.SettlementStarted &&
                             p.DungeonId==(uint)id+2 && p.MapId==SiroccoDungeons.Find(p.DungeonId)?.Boss) ? 1 : 0;

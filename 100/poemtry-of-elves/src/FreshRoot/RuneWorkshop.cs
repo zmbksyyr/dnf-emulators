@@ -15,7 +15,17 @@ public sealed partial class CharStore
     private static readonly Lazy<Dictionary<uint,int[]>> RunePaths=new(()=>{
         using var file=typeof(CharStore).Assembly.GetManifestResourceStream("FreshRoot.rune-upgrades.json.gz");
         using var zip=new GZipStream(file,CompressionMode.Decompress);
-        return JsonSerializer.Deserialize<Dictionary<uint,int[]>>(zip);
+        var rules=JsonSerializer.Deserialize<Dictionary<uint,int[]>>(zip);
+        for(int i=0;i<40;i++) {
+            int tier=i/10;
+            rules.Add(400400800u+(uint)i,[tier<2?1:2,tier is 0 or 3?3:2,i%10<5?5:14,5,tier<2?95:100,tier==0?400400830+i:0]);
+        }
+        for(int i=0;i<200;i++) {
+            int n=i%20, rarity=n<15?n%3:3;
+            rules.Add(490986000u+(uint)i,[0,rarity,i<100?5:14,5,rarity==3?100:95,
+                rarity==2?490986000+i-n+15+n/3:0]);
+        }
+        return rules;
     });
 
     internal CharRow WorkshopRune(CharRow row,ushort op,byte[] body,out TalismanItem result)

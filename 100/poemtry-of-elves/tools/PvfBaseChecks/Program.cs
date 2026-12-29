@@ -316,7 +316,7 @@ Check(resolved7341.Exp == 343001u && resolved7341.Items.Contains((3307L, 1L)), "
 Check(QuestRewards.IsEquipment(24164) && QuestRewards.CategoryRange(3307) == (121, 176) && !QuestRewards.IsEquipment(3307), "cache: quest reward item categories decoded correctly");
 Check(CharStore.CategoryRange(490023244) == (121, 176) && CharStore.CategoryRange(490023243) == (121, 176)
     && CharStore.CategoryRange(2683441) == (121, 176) && CharStore.CategoryRange(15) == (65, 120)
-    && CharStore.CategoryRange(490710281) == (65, 120) && CharStore.CategoryRange(490710315) == (65, 120)
+    && CharStore.CategoryRange(490710281)==(121,176) && CharStore.CategoryRange(490706388)==(121,176) && CharStore.CategoryRange(490706389)==(121,176) && CharStore.CategoryRange(490710315) == (65, 120)
     && CharStore.CategoryRange(1117) == (65, 120),
     "cache: ore 2683441 and event materials use 121-176, consumables use 65-120");
 Check(delta.Contains("source=metadata"), "cache: fingerprint reused size/mtime metadata");
