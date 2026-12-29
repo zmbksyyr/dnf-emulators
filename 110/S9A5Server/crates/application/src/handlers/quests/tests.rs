@@ -5,6 +5,26 @@ use resources::dungeons::{PvfDungeon, SoloDungeon};
 use wire::a;
 
 #[test]
+fn unfinished_story_confirms_only_an_earlier_battle_layer() -> Result<()> {
+    let mut room: resources::dungeons::Room = serde_json::from_str(
+        r#"{"cell":[0,0],"map":101,"monsters":[{"ordinal":1,"template":201,"level":1}]}"#,
+    )?;
+    for map in [102, 103] {
+        room.layers.push(resources::dungeons::Layer {
+            map,
+            monsters: room.monsters.clone(),
+            key_offset: room.layers.len() + 1,
+            object_rewards: vec![],
+        });
+    }
+    assert!(!earlier_battle_layer(&room, 102, 102));
+    assert!(!earlier_battle_layer(&room, 102, 103));
+    assert!(!earlier_battle_layer(&room, 104, 102));
+    assert!(earlier_battle_layer(&room, 103, 102));
+    Ok(())
+}
+
+#[test]
 fn town_clear_map_claim_reports_only_new_experience() -> Result<()> {
     let mut app = App::fixture(std::path::Path::new(":memory:"), None)?;
     // 奖励超过剩余经验，确认应答使用实际入账值。
