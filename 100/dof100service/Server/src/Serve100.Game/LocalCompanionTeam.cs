@@ -13,6 +13,8 @@ public sealed record LocalCompanionRoom(Guid RunId,byte X,byte Y,uint Map,uint A
 // friendly map actors. Never insert them into a real party, a raid or a save roster.
 public sealed record LocalCompanionTeam(ImmutableDictionary<(byte X,byte Y,uint Map),LocalCompanionRoom> Rooms)
 {
+    // 阵亡队友没有怪物击杀收据，不能写入结算校验用的 run.DeadActors。
+    public ImmutableHashSet<ushort> Fallen { get; init; }=ImmutableHashSet<ushort>.Empty;
     private static FrozenDictionary<uint,LocalCompanionMap> _maps=FrozenDictionary<uint,LocalCompanionMap>.Empty;
     public static bool Available=>_maps.Count!=0;
     public static void Configure(string path,string? pvfHash=null)
@@ -107,8 +109,8 @@ public sealed record LocalCompanionTeam(ImmutableDictionary<(byte X,byte Y,uint 
         if(run.Room is not {} room||projection is null||run.RunId!=projection.RunId||
             (room.X,room.Y,room.MapId)!=(projection.X,projection.Y,projection.Map))return run;
         var key=(room.X,room.Y,room.MapId);
-        var rooms=run.Companions?.Rooms??ImmutableDictionary<(byte,byte,uint),LocalCompanionRoom>.Empty;
-        return run with {Companions=new(rooms.SetItem(key,projection))};
+        var team=run.Companions??new LocalCompanionTeam(ImmutableDictionary<(byte,byte,uint),LocalCompanionRoom>.Empty);
+        return run with {Companions=team with {Rooms=team.Rooms.SetItem(key,projection)}};
     }
 
     public ImmutableArray<LocalCompanionActor> Here(LocalDungeonState run)=>

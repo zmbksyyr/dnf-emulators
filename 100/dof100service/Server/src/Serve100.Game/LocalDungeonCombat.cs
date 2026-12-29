@@ -344,12 +344,12 @@ public static partial class LocalDungeonCombatRules
         }
         return false;
     }
-    public static ushort ReportedCompanion(LocalDungeonState run,LocalDungeonDeathCommand report,bool committed=false)
+    public static ushort ReportedCompanion(LocalDungeonState run,LocalDungeonDeathCommand report)
     {
         if(run.RunId==Guid.Empty||run.Definition is not {} definition||report.ReportedOwnerKey!=ushort.MaxValue||!BodyMatches(report))return 0;
         if(run.Companions is {} team)
             foreach(var bot in team.Here(run))
-                if((committed||!run.DeadActors.Contains(bot.Actor))&&
+                if(!team.Fallen.Contains(bot.Actor)&&
                     (HasCompanionParticipation(report,bot.Actor,0xF111)||HasCompanionParticipation(report,bot.Actor,0x0111)))
                     return bot.Actor;
         foreach(var apc in run.GmApcs)
@@ -733,6 +733,7 @@ public static partial class LocalDungeonCombatRules
             if(body.Length<74)throw new InvalidDataException("Committed death report is incomplete");
             bool gm=input.Source==GmSource&&input.Version==GmVersion;
             var report=new LocalDungeonDeathCommand(actor,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan()[4..]),body){GmAuthorized=gm};
+            var receiptRun=run with {Room=room,InCinematicLayer=false};
             if(gm&&(input.CleanupBossActor!=0||body.Length!=74||body[30]!=0))throw new InvalidDataException("Committed GM death source is invalid");
             if(run.Definition.Id==LocalWeiyangStory.Dungeon&&room.MapId==400000708&&input.ScriptTerminal is null
                 &&(run.Room is not {} stage||!LocalWeiyangStory.Layer(run.Definition,stage)
@@ -763,7 +764,10 @@ public static partial class LocalDungeonCombatRules
                 LocalDungeonSummonRules.ValidateCommitted(input,assets,receipt.Revision);
             else if(input.CompanionActor!=0)
             {
-                if(ReportedCompanion(run with {Room=room,InCinematicLayer=false},report,committed:true)!=input.CompanionActor)
+                // 只在回放副本中恢复这张收据的参与者。归属核验与收据重建共用相同的房间和存活状态。
+                if(run.Companions is {} team&&team.Fallen.Contains(input.CompanionActor))
+                    receiptRun=receiptRun with {Companions=team with {Fallen=team.Fallen.Remove(input.CompanionActor)}};
+                if(ReportedCompanion(receiptRun,report)!=input.CompanionActor)
                     throw new InvalidDataException("Committed companion attribution is invalid");
             }
             else if(input.Version==UnattributedVersion)
@@ -803,7 +807,7 @@ public static partial class LocalDungeonCombatRules
                 if(CommittedCleanupBoss(account,assets,run,room,receipt.Revision,input.Actor,report)!=input.CleanupBossActor)
                     throw new InvalidDataException("Cleanup differs from its committed boss dependency");
             }
-            if(!BodyMatches(report)||Input(account,run with {Room=room,InCinematicLayer=false},room,actor,room.Monsters[index],report,input.ExperienceHash,input.ExperienceAward,input.CleanupBossActor,input.ScriptTerminal,input.Version==UnattributedVersion,input.SummonedActor,input.StormCleanup)!=receipt.Input
+            if(!BodyMatches(report)||Input(account,receiptRun,room,actor,room.Monsters[index],report,input.ExperienceHash,input.ExperienceAward,input.CleanupBossActor,input.ScriptTerminal,input.Version==UnattributedVersion,input.SummonedActor,input.StormCleanup)!=receipt.Input
                 ||result.Actor!=actor||result.ExperienceAward>input.ExperienceAward||result.Totals.IsDefault||result.Totals.Length!=4
                 ||result.Maps.IsDefault||!result.Maps.SequenceEqual(RoomMaps(room))||result.DungeonCleared&&!result.RoomCleared)
                 throw new InvalidDataException("Committed death input/result differs from the frozen spawn qualification");
@@ -1036,8 +1040,15 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                     return Result(LocalDungeonCombatStatus.Rejected,actor,"Wisdom pillar still has a living earlier phase");
             }
         }
-        bool friendlyBot=run.Companions is {} bots&&bots.Here(run).Any(c=>c.Actor==actor);
-        if(friendlyBot||run.GmApcs.Any(a=>a.Actor==actor&&LocalGmApcRules.InRoom(a,run)))
+        if(run.Companions is {} bots&&bots.Here(run).Any(c=>c.Actor==actor))
+        {
+            assets=await SavedAssets();LocalAssetsRules.Validate(assets,account);
+            bool replay=bots.Fallen.Contains(actor);
+            var next=replay?run:run with {Companions=bots with {Fallen=bots.Fallen.Add(actor)}};
+            return new("LocalDungeonCombat",new LocalDungeonCombatOutcome(replay?LocalDungeonCombatStatus.Replay:LocalDungeonCombatStatus.Accepted,
+                account,assets,next,actor,Apply:!replay){ProvenanceVersion="LocalCompanion/v1"});
+        }
+        if(run.GmApcs.Any(a=>a.Actor==actor&&LocalGmApcRules.InRoom(a,run)))
         {
             // Administrative temporary actors never generate monster loot, EXP,
             // quest counters or clear eligibility. A repeated death is a no-op.
@@ -1045,7 +1056,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             bool replay=run.DeadActors.Contains(actor);
             return new("LocalDungeonCombat",new LocalDungeonCombatOutcome(replay?LocalDungeonCombatStatus.Replay:LocalDungeonCombatStatus.Accepted,
                 account,assets,run with {DeadActors=run.DeadActors.Add(actor)},actor,Apply:!replay)
-                {ProvenanceVersion=friendlyBot?"LocalCompanion/v1":"LocalGmApc/v1"});
+                {ProvenanceVersion="LocalGmApc/v1"});
         }
         ushort first=LocalDungeonNavigation.ActorBase(run with {Room=room});
         int index=actor-first;

@@ -13,6 +13,7 @@ internal static class CompanionTeamTests
         yield return ("Companion team real healers, empty seats, leader settings and level limits",Roles);
         yield return ("Companion team mixed parties share N29 actors in ordinary and raid rooms",Projection);
         yield return ("Companion team C37 binds only the sent room and C39 rejects absent or dead helpers",Attribution);
+        yield return ("Companion team fallen helpers preserve earlier kills and settlement across rooms",LocalDungeonSettlementTests.FallenHelper);
     }
 
     private static readonly LocalCompanionPlayer Owner=new(1,0,3,100,LocalCompanionSettings.Empty with {Enabled=true});
@@ -131,13 +132,61 @@ internal static class CompanionTeamTests
         Check.Equal(actor,LocalDungeonCombatRules.ReportedCompanion(loaded,Report(0x0111)));
         Check.Equal((ushort)0,LocalDungeonCombatRules.ReportedCompanion(loaded,Report(0x0211)));
         Check.Equal((ushort)0,LocalDungeonCombatRules.ReportedCompanion(loaded,Report(hits:0)));
-        var fallen=loaded with {DeadActors=loaded.DeadActors.Add(actor)};
+        var bots=loaded.Companions!;
+        var fallen=loaded with {Companions=bots with {Fallen=bots.Fallen.Add(actor)}};
         Check.Equal((ushort)0,LocalDungeonCombatRules.ReportedCompanion(fallen,Report()));
-        Check.Equal(actor,LocalDungeonCombatRules.ReportedCompanion(fallen,Report(),committed:true));
         var next=fallen with {Room=run.Definition!.Rooms[1]};
         var fresh=LocalCompanionTeam.Plan(next,next.Room!,[Owner,Mate],Map with {Alias=460000018})!;
         Check.True(fresh.Actors.All(a=>!plan.Actors.Any(old=>old.Actor==a.Actor)));
         Check.Equal((ushort)0,LocalDungeonCombatRules.ReportedCompanion(LocalCompanionTeam.Load(next,fresh),Report()));
         return Task.CompletedTask;
+    }
+}
+
+internal static partial class LocalDungeonSettlementTests
+{
+    internal static async Task FallenHelper()
+    {
+        var f=await UnattributedFixture("fallen-helper");
+        var room=f.Run.Room!;
+        var player=new LocalCompanionPlayer(f.Account.Selected!.Id,0,3,100,LocalCompanionSettings.Empty with {Enabled=true});
+        var plan=LocalCompanionTeam.Plan(f.Run,room,[player],new(460000017,4))!;
+        f.Run=LocalCompanionTeam.Load(f.Run,plan);
+        ushort first=plan.Actors[0].Actor,second=plan.Actors[1].Actor;
+        async Task Fall(ushort actor,LocalDungeonCombatStatus expected)
+        {
+            var revision=f.Assets.Revision;
+            var outcome=(LocalDungeonCombatOutcome)f.Apply(await Combat(f,Death(actor,ushort.MaxValue))).Outcome!;
+            Check.Equal(expected,outcome.Result);
+            Check.Equal(revision,f.Assets.Revision);
+            Check.True(f.Run.Companions!.Fallen.Contains(actor)&&!f.Run.DeadActors.Contains(actor));
+        }
+        await Fall(first,LocalDungeonCombatStatus.Accepted);
+        await Fall(first,LocalDungeonCombatStatus.Replay);
+        LocalDungeonSettlementRules.ValidateConfirmationDeaths(f.Account,f.Assets,f.Run);
+        var report=Death(403,ushort.MaxValue,rows:2);
+        var body=report.CompleteBody.ToArray();
+        for(int i=0;i<2;i++)
+        {
+            int row=31+i*14;
+            BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(row),0xF111);
+            BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(row+2),i==0?first:second);
+            body[row+4]=body[row+12]=1;
+        }
+        report=report with {CompleteBody=[..body]};
+        Check.Equal(second,LocalDungeonCombatRules.ReportedCompanion(f.Run,report));
+        var kill=(LocalDungeonCombatOutcome)f.Apply(await Combat(f,report)).Outcome!;
+        Check.Equal(LocalDungeonCombatStatus.Accepted,kill.Result);
+        Check.Equal(LocalDungeonCombatRules.CompanionVersion,kill.ProvenanceVersion);
+        await Fall(second,LocalDungeonCombatStatus.Accepted);
+        Check.Equal((ushort)0,LocalDungeonCombatRules.ReportedCompanion(f.Run,report));
+        LocalDungeonSettlementRules.ValidateConfirmationDeaths(f.Account,f.Assets,f.Run);
+        await Kill(f,402);
+        var next=LocalDungeonNavigation.Destination(f.Run,1,0);
+        f.Run=f.Run with {Room=next,InitializedRooms=f.Run.InitializedRooms.Add((1,0))};
+        f.Run=LocalCompanionTeam.Load(f.Run,LocalCompanionTeam.Plan(f.Run,next,[player],new(460000018,4)));
+        Check.True(f.Run.Companions!.Fallen.SetEquals([first,second])&&f.Run.Companions.Rooms.Count==2);
+        LocalDungeonSettlementRules.ValidateConfirmationDeaths(f.Account,f.Assets,f.Run);
+        Check.Equal(kill.ExperienceAward,LocalDungeonCombatRules.ReadCommittedDeath(f.Account,f.Assets,f.Run,room,403).ExperienceAward);
     }
 }
