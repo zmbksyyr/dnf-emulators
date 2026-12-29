@@ -82,13 +82,13 @@ public sealed partial class SqliteStateStore
 
     // This is part of preparation. Errors before COMMIT abort both the native rows and
     // the extension rows, so the session can never publish just one side of the change.
-    private static void FlushPlayers(SqliteConnection db,SqliteTransaction tx,CancellationToken token)
+    private static void FlushPlayers(SqliteConnection db,SqliteTransaction tx,CancellationToken token,Guid? upgradedEquipment=null)
     {
         if(db is not NativeStorageSql.PlayersConnection)return;
         token.ThrowIfCancellationRequested();
         var sql=new Db(db,tx);
         if(sql.Value("SELECT 1 FROM temp.s9a1_dirty LIMIT 1")!=null)
-            NativeSaveExport.Flush(db,tx);
+            NativeSaveExport.Flush(db,tx,upgradedEquipment);
         sql.Execute("DELETE FROM s9a1_pending;DELETE FROM temp.s9a1_dirty;");
         token.ThrowIfCancellationRequested();
     }

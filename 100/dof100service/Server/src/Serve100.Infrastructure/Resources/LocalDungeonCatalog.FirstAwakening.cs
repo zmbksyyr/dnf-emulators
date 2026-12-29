@@ -36,7 +36,7 @@ public sealed partial class LocalDungeonCatalog
             if(id!=movieIds[0]&&!resources.ReadText(path,Budget).Contains("[CHANGE MAP]",StringComparison.Ordinal))
                 throw new InvalidDataException("First-awakening class movie has no layer transition");
         }
-        if(!room.MapAliases.SetEquals([53663])||room.CinematicLayer is not null
+        if(!room.MapAliases.IsEmpty||room.CinematicLayer is not {MapId:53663,Monsters.IsEmpty:true,Companions.IsEmpty:true}
             ||!room.Monsters.Select(m=>m.Code).SequenceEqual(new uint[]{65455,65456,63821,65455})
             ||!definition.Rooms.Any(r=>r.X==3&&r.Y==1&&r.MapId==53545))
             throw new InvalidDataException("First-awakening transit graph differs from its scripts");
@@ -45,9 +45,7 @@ public sealed partial class LocalDungeonCatalog
             ||!string.IsNullOrWhiteSpace(Block(layerText,"ai character",optional:true)))
             throw new InvalidDataException("First-awakening transit layer must contain no combat actors");
         string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n',sources.Select(s=>s+":"+resources.Probe(s).Sha256)))));
-        var layer=new LocalDungeonRoom(room.X,room.Y,53663,[],0)
-            {PassiveObjectCodes=PassiveObjects(layerText,allowZero:true),NpcTemplates=UnconditionalNpcs(layerText)};
-        var projected=room with {CinematicLayer=layer,MapAliases=room.MapAliases.Remove(53663),ScriptTransfer=new(3,1,53545,hash,[0,1,3])};
+        var projected=room with {ScriptTransfer=new(3,1,53545,hash,[0,1,3])};
         return definition with {Rooms=definition.Rooms.Select(r=>r==room?projected:r).ToImmutableArray(),
             ResourceHash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(definition.ResourceHash+"\n"+hash)))};
     }

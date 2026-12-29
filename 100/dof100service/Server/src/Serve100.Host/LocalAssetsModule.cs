@@ -16,6 +16,7 @@ public static class LocalAssetsModule
         BodyProbes.Register(LocalItemProtectionPackets.EquipmentUnlockedOpcode,new ParseBodyProbe(body=>LocalItemProtectionPackets.ReadUnlock(body)));
         BodyProbes.Register(LocalItemProtectionPackets.PositionLockOpcode,new ParseBodyProbe(body=>LocalItemProtectionPackets.Read(body)));
         BodyProbes.Register(LocalItemProtectionPackets.PositionUnlockOpcode,new ParseBodyProbe(body=>LocalItemProtectionPackets.Read(body)));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,862),new SpaceSyncHandler());
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,19),new MoveHandler());
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,20),new SortHandler(prepareSort));
         foreach(var route in LocalItemProtectionModule.RouteHandlers())yield return route;
@@ -163,6 +164,45 @@ public static class LocalAssetsModule
         row.Attributes.VisibleAmplificationValue,row.Attributes.Binding)
         {Emblem=LocalEmblemRules.IsEmblem(row.Template),Amalgamation=row.Attributes.Amalgamation,
             ChangeAbility=row.Attributes.ChangeAbility};
+    // 033CF4B7、033D01D0、03F481BE 都以 FF 请求重新同步。客户端 033AAB30
+    // 成功分支不再读字段，失败分支在错误码之后还取一个标志字节。
+    private sealed class SpaceSyncHandler:IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            if(packet.Body.Length is <1 or >16||packet.Body[0]!=0xFF||packet.Body.AsSpan(1).IndexOfAnyExcept((byte)0)>=0)
+                return await Reject();
+            var read=await context.Session.SubmitAsync(new LocalAssetsReadCommand(),token);
+            if(read.Outcome is not LocalAssetsOutcome {Result:LocalAssetsStatus.Projected,Assets:{} assets,Account.Selected:{} actor})
+                return await Reject();
+            var special=actor.Gameplay.SpecialAssets;
+            LocalSpecialAssetsRules.Validate(special);
+            var bags=new List<byte[]>
+            {
+                BagPacket(assets),
+                LocalSpecialAssetsPackets.AvatarBag(special.Items.Where(r=>r.Location==1).Select(LocalSpecialAssetsModule.ItemView).ToArray(),special.AvatarExpansion),
+                LocalSpecialAssetsModule.PetBagPacket(actor,assets)
+            };
+            if(assets.PersonalCargoCapacity>0)bags.Add(CargoPacket(assets,2));
+            if(assets.AccountCargoCapacity>0)bags.Add(CargoPacket(assets,12));
+            if(assets.Items.Any(x=>x.Location==LocalItemRules.CommonInventoryLocation))bags.Add(CommonInventoryPacket(assets));
+            if(assets.Items.Any(x=>x.Location==LocalMedalInventory.Location))bags.Add(MedalPacket(assets));
+            var worn=WornPacket(assets);
+            foreach(var bag in bags)await Notice(context,packet.Sequence,13,bag,token);
+            await Notice(context,packet.Sequence,14,worn,token);
+            await LocalItemProtectionModule.ReplayLocksAsync(context,packet.Sequence,assets,token);
+            await Reply([1]);
+            return new("LocalItemSpaceSynchronized",$"lists={bags.Count}");
+
+            async ValueTask<RouteResult> Reject()
+            {
+                await Reply([0,1,0,0]);
+                return new("LocalItemSpaceRejected");
+            }
+            ValueTask Reply(byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,862,packet.Sequence,body),token);
+        }
+    }
+
     public static byte[] BagPacket(LocalAssetsSnapshot assets)=>LocalAssetsPackets.OrdinaryBag(checked((uint)assets.Gold),checked((uint)assets.Coin),
         LocalItemRules.All(assets).Where(row=>row.Location==0).Select(ItemView).ToArray(),assets.BagExpansion);
     public static byte[] CargoPacket(LocalAssetsSnapshot assets,byte list)=>LocalAssetsPackets.Cargo(list,
@@ -171,7 +211,8 @@ public static class LocalAssetsModule
     public static byte[] MedalPacket(LocalAssetsSnapshot assets)=>LocalMedalPackets.Inventory(
         assets.Items.Where(row=>row.Location==LocalMedalInventory.Location).Select(ItemView).ToArray());
     public static byte[] CommonInventoryPacket(LocalAssetsSnapshot assets)=>LocalCommonInventoryPackets.Full45(
-        LocalItemRules.All(assets).Where(row=>row.Location==LocalItemRules.CommonInventoryLocation).Select(ItemView).ToArray());
+        LocalItemRules.All(assets).Where(row=>row.Location==LocalItemRules.CommonInventoryLocation
+            &&row.Template.TemplateId!=LocalNormalFiend.Song).Select(ItemView).ToArray());
     public static LocalEquipmentView EquipmentView(LocalItemAsset row)=>new(checked((byte)row.Slot),row.Template.TemplateId,
         row.Attributes.QualitySeed,row.Attributes.Durability,ProjectedCore(row))
     {Reinforcement=row.Attributes.Reinforcement,Forge=row.Attributes.Forge,AmplificationType=row.Attributes.VisibleAmplificationType,

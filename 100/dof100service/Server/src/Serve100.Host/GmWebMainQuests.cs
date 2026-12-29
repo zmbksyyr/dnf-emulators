@@ -17,7 +17,7 @@ public sealed partial class GmWebService
         try
         {
             if(row.Gameplay=="{}"||JsonSerializer.Deserialize<LocalGameplayProfile>(row.Gameplay) is not {Initialized:true} profile)
-                return ([],"请先进入角色完成初始化，再返回选角界面。");
+                return ([],"角色尚未完成首次初始化。");
             if(profile.Tutorial is {Completed:false}||row.Level<=1)
                 return ([],"请先完成新手引导并达到 Lv.2。");
             var plan=LocalGmMainQuests.Plan(quests,checked((byte)row.Job),checked((byte)row.Level),profile);
@@ -41,7 +41,7 @@ public sealed partial class GmWebService
                 ||!long.TryParse(Text(input,"revision"),NumberStyles.None,CultureInfo.InvariantCulture,out long revision)
                 ||!Guid.TryParseExact(Text(input,"requestId"),"D",out var request)||request==Guid.Empty)
                 return Error("请通过主线任务预览确认操作，检查角色版本和请求编号。");
-            var (first,read)=await operators.RunWebMainQuestsAsync(new(row.Account,(ushort)id,revision,request),token);
+            var (first,read)=await operators.RunWebValueAsync(new LocalGmMainQuestCommand(row.Account,(ushort)id,revision,request),token);
             if(first.Result==LocalGmStatus.Unchanged)return Error("暂无待完成的主线任务，请刷新后核对。",409);
             if(first.Result==LocalGmStatus.LeaseLost)
                 return Error("角色状态已变化，请刷新角色资料后重试。",409);

@@ -6,6 +6,38 @@ namespace Serve100.Host;
 
 public sealed partial class LocalGmOperatorService
 {
+    internal async ValueTask<bool> ProjectItemsAsync(LocalGmItemCommand command,bool shared)
+    {
+        var session=FindWebOwner(command.Account);
+        var snapshot=session?.Snapshot;
+        if(snapshot?.Get<LocalAccountSnapshot>() is not {Selected:{Gameplay.Initialized:true} character} live)return true;
+        bool current=command.Character==character.Id;
+        if(!current&&!shared)return true;
+        if(snapshot.Get<LocalAssetsSnapshot>() is not {} assets||!assets.Current(live))return false;
+        return await NotifyCommittedAsync(live,async (context,ct)=>
+        {
+            ValueTask Send(ushort op,byte[] body)
+                =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,0,body),ct);
+            await LocalAssetsModule.ProjectGameplayAsync(context,0,live,assets,ct);
+            // 通用投影省略空的专用栏；删掉最后一件时需要显式清空。
+            if(command.Items.Any(x=>x.List==LocalItemRules.CommonInventoryLocation)
+                &&!assets.Items.Any(x=>x.Location==LocalItemRules.CommonInventoryLocation))
+                await Send(13,LocalAssetsModule.CommonInventoryPacket(assets));
+            if(!current)return;
+            if(command.Items.Any(x=>x.List==LocalMedalInventory.Location)&&!assets.Items.Any(x=>x.Location==LocalMedalInventory.Location))
+                await Send(13,LocalAssetsModule.MedalPacket(assets));
+            if(command.Edit?.Products.IsEmpty==false||command.Items.Any(x=>x.List is 1 or 7 or 3))
+                foreach(var packet in LocalSpecialAssetsModule.BuildProjection(character,assets,context.PetNames))
+                    await Send(packet.Opcode,packet.Body);
+            if(command.Items.Any(x=>x.List==3)&&!InDungeon(context))
+            {
+                var view=LocalEntryModule.View(character);
+                await Send(2,LocalActorProjection.Mode0(context,view));
+                await Send(2,LocalActorProjection.Mode1(context,view,true));
+            }
+        },CancellationToken.None,LocalGmLiveAccess.Ready);
+    }
+
     // 已提交的打造结果只播一次。破碎、降级和保护归零时取交易前的装备和等级。
     internal async Task BroadcastEquipmentUpgradeAsync(LocalEquipmentCraftCommand command,LocalEquipmentCraftOutcome outcome,
         CancellationToken token)

@@ -63,7 +63,11 @@
         matchesEl.hidden = false;
         matchesEl.append(node("span", null, "匹配到多个物品，点击切换："));
         for (const match of list) {
-            const btn = node("button", "iq-match" + (Number(match.id) === Number(activeId) ? " active" : ""), match.name + " #" + match.id);
+            const btn = node("button", "iq-match" + (Number(match.id) === Number(activeId) ? " active" : ""));
+            const label = node("span", null, match.name);
+            const icon = createItemIcon(match.id, match.rarity, label);
+            icon.tabIndex = -1;
+            btn.append(icon, label, " #" + match.id);
             btn.type = "button";
             btn.onclick = () => { if (!busy) search(String(match.id), true); };
             matchesEl.append(btn);
@@ -76,7 +80,8 @@
         summaryEl.className = "iq-summary";
         summaryEl.replaceChildren();
         const head = node("span", "iq-sum-item");
-        head.append(node("strong", null, item.name || ("物品 #" + item.id)), node("span", "iq-sum-meta", "ID " + item.id));
+        const name = node("strong", null, item.name || ("物品 #" + item.id));
+        head.append(createItemIcon(item.id, item.rarity, name), name, node("span", "iq-sum-meta", "ID " + item.id));
         summaryEl.append(head);
         summaryEl.append(
             sumItem("持有角色", summary.characters),
@@ -99,7 +104,7 @@
             const dot = node("span", "iq-dot" + (row.online ? " online" : ""));
             dot.title = row.online ? "在线" : "离线";
             nameTd.append(dot, document.createTextNode(row.name || ""));
-            tr.append(nameTd, node("td", "num", String(row.characterId)), node("td", "iq-muted", row.accountName || ""),
+            tr.append(nameTd, node("td", "num", String(row.cid ?? "—")), node("td", "iq-muted", row.accountName || ""),
                 node("td", "num", row.uid || row.accountId || ""), node("td", "num", row.level ? String(row.level) : "—"),
                 countTd(row.bag, row.bagSlots), countTd(row.storage, row.storageSlots), countTd(row.equipped, row.equippedSlots),
                 node("td", "num", fmt(row.total)));
@@ -123,7 +128,7 @@
         for (const row of mails) {
             const tr = node("tr");
             tr.append(node("td", "num", String(row.mailId)), node("td", "iq-name", row.accountName || ""),
-                node("td", null, row.characterName || "—"), node("td", "num", row.characterId == null ? "—" : String(row.characterId)),
+                node("td", null, row.characterName || "—"), node("td", "num", String(row.cid ?? "—")),
                 node("td", "num", fmt(row.count)), node("td", "iq-muted", row.expiresAt || ""));
             mailsBody.append(tr);
         }
@@ -159,7 +164,7 @@
         if (!characters.length) emptyRow(goldCharacters, 4, "暂无角色金币数据。");
         for (const row of characters) {
             const tr = node("tr");
-            tr.append(node("td", "iq-name", row.name || ""), node("td", "num", String(row.characterId)),
+            tr.append(node("td", "iq-name", row.name || ""), node("td", "num", String(row.cid ?? "—")),
                 node("td", "iq-muted", row.accountName || ""), node("td", "num", fmt(row.gold)));
             goldCharacters.append(tr);
         }

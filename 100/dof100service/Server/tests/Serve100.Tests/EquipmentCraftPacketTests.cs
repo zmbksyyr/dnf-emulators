@@ -8,6 +8,7 @@ internal static class EquipmentCraftPacketTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Equipment transfer protocol C1721 C271 C370 lengths, selectors, payment rows and profile options",EquipmentCraftTests.TransferPackets);
         yield return("Equipment craft native80 430 272 593 1734 complete request boundaries",Requests);
         yield return("Equipment craft independent success rejection and destruction tails",Responses);
         yield return("N86 equipment announcement templates, forge and modified magic-seal tails",NativeAnnouncements);

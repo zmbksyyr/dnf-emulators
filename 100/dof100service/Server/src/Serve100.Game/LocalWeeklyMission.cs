@@ -5,7 +5,7 @@ namespace Serve100.Game;
 
 // 活动 2615“每周任务”，规则来自 PVF chn_weeklymissionrenewal.etc。没有成品服抓包，推断见 Docs/Modules/WeeklyMission.md。
 public enum LocalWeeklyMissionStatus { Unchanged,Changed,Invalid }
-public sealed record LocalWeeklyMissionCommand(int Grade) : SessionCommand;
+public sealed record LocalWeeklyMissionCommand(int Grade,long? ShownWeek=null,ushort? ShownCharacter=null) : SessionCommand;
 public sealed record LocalWeeklyMissionQuery : SessionCommand;
 public sealed record LocalWeeklyMissionOutcome(LocalWeeklyMissionStatus Result,LocalAccountSnapshot Account,LocalWeeklyMissionState State,
     LocalAssetsSnapshot? Assets=null,string? Reason=null) : IModuleOutcome
@@ -13,7 +13,7 @@ public sealed record LocalWeeklyMissionOutcome(LocalWeeklyMissionStatus Result,L
     public string Status=>Result.ToString();
     public ImmutableArray<IModuleState> StateChanges=>Assets is {} assets?[Account,assets]:[];
 }
-/// <summary>一个已经领过奖励的角色。Grades 按档位取位，Name 是领取时的名字，角色已删除时仍要占名额。</summary>
+/// <summary>本周绑定的角色。Grades 按档位取位，零表示已绑定未领取。删除角色仍保留名额。</summary>
 public sealed record LocalWeeklyMissionClaimer(ushort Character,string Name,byte Grades);
 public sealed record LocalWeeklyMissionState
 {
@@ -82,11 +82,16 @@ public static class LocalWeeklyMissionRules
         Missions.Where(row=>state.Progress.GetValueOrDefault(row.Id)>=row.Goal).Sum(row=>row.Points));
 
     // 每周四 06:00（UTC+8）清空进度和领取角色；每个 06:00 起的一天内只计一次登录。时钟倒退不重置。
-    public static LocalWeeklyMissionState Visit(LocalWeeklyMissionState state,DateTimeOffset now)
+    public static LocalWeeklyMissionState CurrentWeek(LocalWeeklyMissionState state,DateTimeOffset now)
     {
         var period=LocalOculusEntryRules.Periods(now);
-        if(period.Week>state.Week)state=new(){Week=period.Week,LoginDay=state.LoginDay,Version=state.Version};
-        return period.Day>state.LoginDay?Add(state,Missions[^1],1) with {LoginDay=period.Day}:state;
+        return period.Week>state.Week?new(){Week=period.Week,LoginDay=state.LoginDay,Version=state.Version}:state;
+    }
+    public static LocalWeeklyMissionState Visit(LocalWeeklyMissionState state,DateTimeOffset now)
+    {
+        state=CurrentWeek(state,now);
+        long day=LocalOculusEntryRules.Periods(now).Day;
+        return day>state.LoginDay?Add(state,Missions[^1],1) with {LoginDay=day}:state;
     }
     private static bool Matches(LocalWeeklyMissionDefinition mission,LocalActivityFact fact)
         =>mission.Fact!=0&&mission.Fact==fact.Type
@@ -105,7 +110,7 @@ public static class LocalWeeklyMissionRules
     public static void Validate(LocalWeeklyMissionState state)
     {
         if(state.Progress.Any(row=>row.Key<1||row.Key>Missions.Length||row.Value<0)||state.Claimers.Length>Characters
-            ||state.Claimers.Any(row=>row.Character==0||string.IsNullOrEmpty(row.Name)||row.Grades is 0 or >=1<<5)
+            ||state.Claimers.Any(row=>row.Character==0||string.IsNullOrEmpty(row.Name)||row.Grades>=1<<5)
             ||state.Claimers.Select(row=>row.Character).Distinct().Count()!=state.Claimers.Length)
             throw new InvalidDataException("weekly_mission fields are out of range");
     }
@@ -147,6 +152,8 @@ public sealed class LocalWeeklyMissionExecutor(ILocalWeeklyMissionStore store,IL
             state=await store.ReadWeeklyMissionAsync(account,token);
             if(command is not LocalWeeklyMissionCommand request)
                 return new("LocalWeeklyMission",new LocalWeeklyMissionOutcome(LocalWeeklyMissionStatus.Unchanged,account,state));
+            if(request.ShownWeek is {} week&&week!=state.Week||request.ShownCharacter is {} id&&id!=character.Id)
+                return Invalid("Weekly mission view has changed");
             var plan=LocalWeeklyMissionPlan.Create(state,character,request.Grade);
             var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
             if(assets is null||!assets.Current(account))assets=await inventory.ReadAssetsAsync(account,token);

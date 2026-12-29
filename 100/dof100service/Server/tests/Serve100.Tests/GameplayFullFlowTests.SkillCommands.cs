@@ -1,5 +1,6 @@
 using Serve100.Game;
 using Serve100.Host;
+using Serve100.Protocol;
 using System.Net.Sockets;
 using Microsoft.Data.Sqlite;
 
@@ -50,6 +51,9 @@ internal static partial class GameplayFullFlowTests
             await SaveCommands(socket,15,one,[0]);
             Check.Equal(2,f.Character.Gameplay.SkillCommands!.Count);
             Check.Equal(duplicateFacts,CharacterFacts(f.Database));Check.Equal(duplicateRevision,f.Character.Revision);
+            await LocalEntryTests.Send(socket,332,[],16);
+            Check.Bytes([0],(await LocalEntryTests.ReadExpected(socket,1,332,16)).Body);
+            Check.Equal(duplicateFacts,CharacterFacts(f.Database));
             Sql(f.Database,"DROP TRIGGER skill_command_failure");
             await SaveCommands(socket,17,one,Ack(Row10));
             Check.Equal(1,f.Character.Gameplay.SkillCommands!.Count);
@@ -80,7 +84,18 @@ internal static partial class GameplayFullFlowTests
             string clearedFacts=CharacterFacts(f.Database);
             await SaveCommands(socket,34,new byte[]{0},Ack());
             Check.Equal(clearedFacts,CharacterFacts(f.Database));
-            await Barrier(socket,36);
+            await SaveCommands(socket,35,two,Ack(Row10,Row11));
+            await LocalEntryTests.Send(socket,332,[1],36);
+            Check.Bytes([0],(await LocalEntryTests.ReadExpected(socket,1,332,36)).Body);
+            Check.Equal(2,f.Character.Gameplay.SkillCommands!.Count);
+            await LocalEntryTests.Send(socket,332,[],37);
+            Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,332,37)).Body);
+            Check.Equal(0,f.Character.Gameplay.SkillCommands!.Count);
+            clearedFacts=CharacterFacts(f.Database);
+            await LocalEntryTests.Send(socket,332,[],38);
+            Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,332,38)).Body);
+            Check.Equal(clearedFacts,CharacterFacts(f.Database));
+            await Barrier(socket,39);
         }
         await Check.Eventually(()=>f.Server.ActiveConnections==0);
         // With no committed custom commands the N19 rows keep the original
@@ -93,6 +108,53 @@ internal static partial class GameplayFullFlowTests
             Check.True(!tree.Contains("2203",StringComparison.OrdinalIgnoreCase));
         }
     }
+    private static async Task SkillSwitchesTcp()
+    {
+        byte[] compact=[10,0,0,0,11,0,1,0,..new byte[12]];
+        byte[] snapshot=[11,0,1,99,0,0,0,0,10,0,0,7,..new byte[8]];
+        Check.Bytes(compact,LocalSkillsPackets.Switches(LocalSkillsPackets.ReadSwitches([..snapshot,..new byte[12]])));
+        Check.Throws<ProtocolException>(()=>LocalSkillsPackets.ReadSwitches(snapshot[..19]));
+        Check.Throws<ProtocolException>(()=>LocalSkillsPackets.ReadSwitches([..snapshot,0,0,0,1]));
+        await using var f=await Fixture.Create(skillCatalog:new LocalGameplayRulesTests.SlotSkillsCatalog());
+        ushort id;
+        using(var socket=await f.Open())
+        {
+            await LocalEntryTests.List(socket);id=await LocalEntryTests.Create(socket,"SWITCHES",2);
+            await SelectTown(f,socket,id,3);
+            string before=CharacterFacts(f.Database);
+            Sql(f.Database,"CREATE TRIGGER deny_switch BEFORE UPDATE OF gameplay_json ON local_entry_characters WHEN NEW.gameplay_json<>OLD.gameplay_json BEGIN SELECT RAISE(ABORT,'switch save failure'); END");
+            await LocalEntryTests.Send(socket,1904,snapshot,6);await Barrier(socket,7);
+            Check.Equal(before,CharacterFacts(f.Database));
+            Sql(f.Database,"DROP TRIGGER deny_switch");
+            await LocalEntryTests.Send(socket,1904,snapshot,8);await Barrier(socket,9);
+            var current=f.Character.Gameplay;
+            Check.True(current.SkillSwitches is {Count:2} values&&!values[10]&&values[11]);
+            Check.True(LocalSkillBuilds.ForDuel(current).SkillSwitches==null);
+            string saved=CharacterFacts(f.Database);
+            ushort seq=10;
+            foreach(byte[] body in new byte[][]{compact,[99,0,1,0,..new byte[16]],
+                [10,0,0,0,10,0,1,0,..new byte[12]],[10,0,2,0,..new byte[16]]})
+            {
+                await LocalEntryTests.Send(socket,1904,body,seq++);await Barrier(socket,seq++);
+                Check.Equal(saved,CharacterFacts(f.Database));
+            }
+        }
+        await Check.Eventually(()=>f.Server.ActiveConnections==0);
+        using(var socket=await f.Open())
+        {
+            await LocalEntryTests.List(socket);
+            var frames=await SelectTown(f,socket,id,24);
+            Check.Bytes(compact,frames.Single(p=>p.Opcode==2079).Body);
+            await LocalEntryTests.Send(socket,1904,new byte[20],27);await Barrier(socket,28);
+            Check.True(f.Character.Gameplay.SkillSwitches==null);
+        }
+        await Check.Eventually(()=>f.Server.ActiveConnections==0);
+        using var again=await f.Open();
+        await LocalEntryTests.List(again);
+        var cleared=await SelectTown(f,again,id,32);
+        Check.True(!cleared.Any(p=>p.Opcode==2079));
+    }
+
     private static async Task SaveCommands(Socket socket,ushort sequence,byte[] request,byte[] expected)
     {
         await LocalEntryTests.Send(socket,331,request,sequence);

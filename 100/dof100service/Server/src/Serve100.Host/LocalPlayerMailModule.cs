@@ -11,7 +11,7 @@ public static class LocalPlayerMailModule
     {
         foreach(ushort opcode in new ushort[]{94,136,315,324})
         {
-            // 末尾的特殊收件人和模式通常是零，原生分组裁剪时不能把这五字节也裁掉。
+            // 末尾的特殊收件人和大区可以是零，原生分组裁剪时不能把这五字节也裁掉。
             BodyProbes.Register(opcode,new ParseBodyProbe(body=>
             {
                 if(opcode is 136 or 324)LocalPlayerMailPackets.ReadRecipient(body,LocalMailBodyForm.NativeFields);
@@ -50,20 +50,20 @@ public static class LocalPlayerMailModule
                 if(opcode is 136 or 324)
                 {
                     var query=LocalPlayerMailPackets.ReadRecipient(packet.Body,LocalMailBodyForm.NativeFields);
-                    // 136 尾字节是区号，324 尾字节是寄信模式，不能共用模式校验。
-                    if(opcode==136&&query.Mode!=0&&query.Mode!=group)
+                    // 赠礼窗口仍有自己的区号限制，玩家寄信按角色名目录查询。
+                    if(opcode==136&&query.Region!=0&&query.Region!=group)
                     {
                         await Ack(LocalCommercePackets.Rejected(21));
                         return new("LocalGiftRecipientRegionUnavailable");
                     }
-                    command=new LocalPlayerMailRecipientCommand(packet.Sequence,query.Name,opcode==136?(byte)0:query.Mode);
+                    command=new LocalPlayerMailRecipientCommand(packet.Sequence,query.Name,query.Region,Gift:opcode==136);
                 }
                 else
                 {
                     var send=LocalPlayerMailPackets.ReadSend(opcode,packet.Body,LocalMailBodyForm.NativeFields);
                     command=new LocalPlayerMailSendCommand(packet.Sequence,send.Recipient,send.Gold,
                         send.Attachments.Select(a=>new LocalPlayerMailAttachmentInput(a.Space,a.Slot,a.TemplateId,a.Count)).ToImmutableArray(),
-                        send.Body,send.SpecialRecipient,send.Mode);
+                        send.Body,send.SpecialRecipient,send.Region);
                 }
             }
             catch(ProtocolException ex)
@@ -81,7 +81,7 @@ public static class LocalPlayerMailModule
                 await Ack(LocalCommercePackets.Rejected(Error(outcome.Error,opcode)));
                 return new("LocalPlayerMail"+outcome.Result,outcome.Reason);
             }
-            if(command is LocalPlayerMailRecipientCommand)
+            if(command is LocalPlayerMailRecipientCommand lookup)
             {
                 var recipient=outcome.Recipient??throw new ProtocolException("Player mail recipient query omitted its admitted character");
                 if(opcode==136)
@@ -89,7 +89,7 @@ public static class LocalPlayerMailModule
                     await Ack(LocalPlayerMailPackets.GiftRecipientAccepted(recipient.Name,recipient.Level,recipient.Job,recipient.Gameplay.Progression.GrowType));
                     return new("LocalGiftRecipientFound");
                 }
-                await Ack(LocalPlayerMailPackets.RecipientAccepted(recipient.Name,group,recipient.Level,recipient.Job,recipient.Gameplay.Progression.GrowType));
+                await Ack(LocalPlayerMailPackets.RecipientAccepted(recipient.Name,lookup.Region,recipient.Level,recipient.Job,recipient.Gameplay.Progression.GrowType));
             }
             else
             {

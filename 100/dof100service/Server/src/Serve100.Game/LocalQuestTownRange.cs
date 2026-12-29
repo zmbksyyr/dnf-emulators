@@ -12,7 +12,7 @@ public static class LocalQuestTownRange
     private const string ReceiptPrefix = "town-range:";
 
     public static bool InRange(LocalCharacter c, LocalQuestDefinition q) =>
-        c is not null && Supported(q) && LocalQuestNpcVisibility.Allows(c,q) && LocalQuestChildNpcRanges.Qualified(c,q) && Contains(q, c.Town, c.Area, c.X, c.Y);
+        c is not null && Supported(q) && LocalQuestNpcVisibility.Allows(c,q) && LocalQuestChildNpcRanges.Qualified(c,q) && Contains(q, c.Town, c.Area, c.X, c.Y,c);
 
     public static bool HasArrival(LocalActiveQuest active, LocalQuestDefinition q)
     {
@@ -49,13 +49,13 @@ public static class LocalQuestTownRange
     public static LocalCharacter Advance(LocalCharacter previous, LocalCharacter destination,
         IReadOnlyList<LocalQuestDefinition> definitions, ILocalTownRoutes? towns = null) =>
         AdvanceCore(previous, destination, definitions, q => InRange(destination, q)
-            && (q.Subtype != 0 || towns?.HasNpc(destination, q.NpcRangeTarget!) == true));
+            && (q.Subtype != 0 || towns?.HasNpc(destination,LocalQuestNpcVisibility.CurrentTarget(destination,q)) == true));
 
     /// <summary>Storage rechecks the exact frozen geometry after fencing the original profile.
     /// Game has already qualified the NPC in the immutable current scene; this does not grant scene permission.</summary>
     public static LocalCharacter RevalidateSavedDestination(LocalCharacter previous, LocalCharacter destination,
         IReadOnlyList<LocalQuestDefinition> definitions) =>
-        AdvanceCore(previous, destination, definitions, q => LocalQuestNpcVisibility.Allows(destination,q) && LocalQuestChildNpcRanges.Qualified(destination,q) && Contains(q, destination.Town, destination.Area, destination.X, destination.Y));
+        AdvanceCore(previous, destination, definitions, q => InRange(destination,q));
 
     private static LocalCharacter AdvanceCore(LocalCharacter previous, LocalCharacter destination,
         IReadOnlyList<LocalQuestDefinition> definitions, Func<LocalQuestDefinition, bool> inRange)
@@ -97,6 +97,7 @@ public static class LocalQuestTownRange
         && SafeHash(q.Hash) && q.NpcRangeTarget is { } target && target.NpcId == (uint)q.Data[0]
         && target.Town is >0 and <=byte.MaxValue && target.Area<=byte.MaxValue
         && (q.Grade=="sub"?LocalQuestChildNpcRanges.Supported(q)
+            :q.Grade=="mission"?LocalQuestNpcVisibility.Dock(q)
             :q.Grade is "epic" or "episode" && q.Parent==0 && (target.Visibility is null
                 ?target.NpcId is not (100000091 or 100000374):LocalQuestNpcVisibility.Supported(q)))
         && target.X <= short.MaxValue && target.Y <= short.MaxValue && SafeHash(target.ResourceHash);
@@ -104,13 +105,20 @@ public static class LocalQuestTownRange
         && string.Equals(active.ObjectiveHash, q!.Hash, StringComparison.Ordinal)
         && !active.Remaining.IsDefault && active.Remaining.Length == 1 && active.Remaining[0] <= 1
         && active.Receipts is not null;
-    private static bool Contains(LocalQuestDefinition q, ushort town, ushort area, ushort x, ushort y)
+    private static bool Contains(LocalQuestDefinition q, ushort town, ushort area, ushort x, ushort y,LocalCharacter? current=null)
     {
         if (x > short.MaxValue || y > short.MaxValue) return false;
         if (q.Subtype == 0 && q.NpcRangeTarget is { } npc)
-            return town == npc.Town && area == npc.Area
-                && Math.Abs((long)x - npc.X) <= (long)q.Data[1] + 40
-                && Math.Abs((long)y - npc.Y) <= (long)q.Data[2] + 40;
+        {
+            bool Near(ushort zone,ushort px,ushort py)=>area==zone
+                && Math.Abs((long)x-px) <= (long)q.Data[1]+40 && Math.Abs((long)y-py) <= (long)q.Data[2]+40;
+            if(town!=npc.Town)return false;
+            // A saved arrival remains valid after a phase change. New arrivals use only the current placement.
+            if(current is null&&npc.Visibility is {Phases.IsEmpty:false} policy)
+                return policy.Phases.Any(p=>Near(p.Area,p.X,p.Y));
+            if(current is not null)npc=LocalQuestNpcVisibility.CurrentTarget(current,q);
+            return Near(npc.Area,npc.X,npc.Y);
+        }
         return town == q.Data[0] && area == q.Data[1]
             && x >= q.Data[2] && y >= q.Data[3]
             && x < (long)q.Data[2] + q.Data[4] && y < (long)q.Data[3] + q.Data[5];

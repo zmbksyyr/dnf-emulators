@@ -40,6 +40,12 @@ public static partial class LocalOperationHope
     public static bool Terminal(LocalDungeonDefinition d,LocalDungeonRoom room)
         =>d is {Id:Dungeon,Hope:{} maze}&&maze.Cells.TryGetValue(room.MapId,out var cell)&&cell.Terminal;
 
+    // N29 必须保留原始下标。G_Z、Hidden 的控制对象和四种 QuestClearCheck
+    // 由 ACT 观察对应怪物波次，可能不报告自身退场，不能作为向下一片区域开门的敌人。
+    public static bool Controller(LocalDungeonDefinition? d,LocalDungeonMonster monster)
+        =>d is {Id:Dungeon,Hope:not null}&&monster is {Type:0,Code:107002930 or 107002931
+            or 109006519 or 109006520 or 109006521 or 109006522};
+
     public static LocalDungeonRoom Destination(LocalDungeonState run,byte x,byte y)
     {
         if(run.Gate!=Gate||run.Definition is not {Id:Dungeon,Difficulty:Difficulty,Hope:not null} d||run.Room is not {} from

@@ -134,6 +134,20 @@ internal static class RaidPacketTests
         Check.Bytes(expected,LocalQuestsModule.NativeCleared(actor,new(LocalChannelKind.FreeDuel)));
         Check.Bytes(expected,LocalQuestsModule.NativeCleared(With(quests with
             {Active=quests.Active.Add(2672,new("training",[],ImmutableHashSet<string>.Empty))}),ranked));
+        // 风铃 C34 后和重进无双频道时，下一环尚未接取，N342 必须保留两条链的真实进度。
+        foreach((ushort first,ushort last) in new (ushort,ushort)[]{(2670,2674),(2675,2678)})
+        {
+            var state=quests;
+            for(ushort id=first;id<last;id++)
+            {
+                state=state with {Cleared=state.Cleared.Add(id,1)};
+                var current=With(state);
+                Check.Bytes(LocalQuestsModule.NativeCleared(current),LocalQuestsModule.NativeCleared(current,ranked));
+                Check.Equal((byte)0,LocalQuestsModule.NativeCleared(current,ranked)[4+id+1]);
+            }
+            var finished=With(state with {Cleared=state.Cleared.Add(last,1)});
+            Check.Bytes(arcade,LocalQuestsModule.NativeCleared(finished,ranked));
+        }
         Check.Equal(1,actor.Gameplay.Quests.Cleared.Count);
         Check.True(actor.Gameplay.Quests.Active.IsEmpty);
         var active=new LocalActiveQuest("active",[],ImmutableHashSet<string>.Empty);

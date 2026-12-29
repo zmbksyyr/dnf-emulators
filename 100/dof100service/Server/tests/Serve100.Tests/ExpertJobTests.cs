@@ -9,10 +9,11 @@ using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
-internal static class ExpertJobTests
+internal static partial class ExpertJobTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("C408 Expert job single extraction, retained tools, weighted grants, rollback and replay",Extraction);
         yield return ("Expert job requests and native replies keep their field layouts",Packets);
         yield return ("Expert job tables, recipes, tools and route quests load from the matched PVF",Catalog);
         yield return ("Expert job learning, crafting, machines, enchanting and giving up persist and reopen",Flow);
@@ -106,11 +107,12 @@ internal static class ExpertJobTests
         string type=craft.FindEquipment(sword)!.EquipmentType;
         var card=enchanter.CardBeads.Where(x=>catalog.CardRarity(x.Key)==0).First(x=>
         {
-            try{craft.PrepareUse(sword,x.Value);return craft.FindEnchant(x.Value) is {} bead&&bead.CardTemplateId==x.Key&&bead.EquipmentTypes.Contains(type,StringComparer.OrdinalIgnoreCase);}
+            try{craft.PrepareUse(sword,x.Value);return craft.FindEnchant(x.Value) is {} bead&&bead.CardTemplateId==x.Key
+                &&bead.UpgradeLevels.Contains((byte)1)&&bead.EquipmentTypes.Contains(type,StringComparer.OrdinalIgnoreCase);}
             catch(InvalidDataException){return false;}
         }).Key;
         var potion=catalog.Formula(2600149)!;
-        var supplies=new Dictionary<uint,uint>{[3037]=500,[3227]=100,[3166]=300,[card]=3};
+        var supplies=new Dictionary<uint,uint>{[3037]=500,[3227]=100,[3166]=300,[card]=5,[2610039]=3};
         foreach(var input in potion.Inputs)supplies[input.Template]=Math.Max(200,supplies.GetValueOrDefault(input.Template));
 
         var old=await LocalGmGameTests.New("expert",weight:1000000);
@@ -120,6 +122,7 @@ internal static class ExpertJobTests
         await store.InitializeLocalEntryAsync(default);
         ICommandExecutor executor=new LocalQuestsExecutor(store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),Template,new FoundationExecutor());
         executor=new LocalExpertJobExecutor(store,catalog,craft,Template,(_,_)=>{},executor);
+        executor=new LocalMonsterCardExecutor(store,new LocalMonsterCardCatalog(resources),executor);
         var bootstrap=new Bootstrap(executor);
         await using var session=new GameSession(4,bootstrap);
         LocalAccountSnapshot account;
@@ -239,6 +242,21 @@ internal static class ExpertJobTests
         await Run(593,new PacketWriter().U16(Me().Id).U32(10015129).U8(2).U8(0).U16(target).U8(0).U16(Slot(card)).Bytes());
         var enchanted=LocalItemRules.All(Assets()).Single(x=>x.Location==0&&x.Slot==target);
         Check.True(enchanted.Attributes.Enchantment==card&&Count(card)==cards-1&&Count(3227)==powder-5&&State().Endurance==299);
+        // 同一栈取两张普通卡升级，先直接附魔，再制成同级宝珠。
+        async Task Ranked(ushort destination)
+        {
+            ushort source=Slot(card);
+            var effect=await session.SubmitAsync(new LocalMonsterCardCommand(++seq,source,[source]));
+            Check.True(effect.Outcome is LocalMonsterCardOutcome {Plan:{Success:true,Stage:1}},effect.Outcome?.ToString()??"No card result");
+            var picked=Assets().Items.Single(x=>x.Template.TemplateId==card&&x.Attributes.EnchantUpgradeCount==1);
+            await Run(593,new PacketWriter().U16(Me().Id).U32(10015129).U8(2).U8(0).U16(destination).U8(0).U16(picked.Slot).Bytes());
+        }
+        await Ranked(target);
+        var ranked=LocalItemRules.All(Assets()).Single(x=>x.Location==0&&x.Slot==target);
+        Check.True(ranked.Attributes.Enchantment==card&&ranked.Attributes.EnchantUpgradeCount==1&&ranked.Raw119[18]==1);
+        await Ranked(Slot(2610039));
+        var product=Assets().Items.Single(x=>x.Template.TemplateId==enchanter.CardBeads[card]);
+        Check.True(product.Attributes.EnchantUpgradeCount==1&&product.Raw119[18]==1&&Count(card)==0&&Count(2610039)==0);
         await Refuse(236,[]);
         await Run(603,[]);
         Check.Equal(300,State().Endurance);

@@ -2,7 +2,11 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-public sealed record LocalDungeonCinematicDestroyRule(byte Index,uint Movie,byte? TriggerIndex,string Hash);
+public sealed record LocalDungeonCinematicDestroyRule(byte Index,uint Movie,byte? TriggerIndex,string Hash)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public uint? ActionTarget {get;init;}
+}
 public sealed class LocalCinematicAwaitingBossException : Exception;
 
 public static class LocalDungeonCinematicDestroy
@@ -20,11 +24,12 @@ public static class LocalDungeonCinematicDestroy
             &&report.CompleteBody.Length==74&&report.CompleteBody[30]==0&&report.CompleteBody[68]==0;
     public static LocalDungeonCinematicDestroyRule? Rule(LocalDungeonRoom room,int index)
         =>room.CinematicDestroys.SingleOrDefault(r=>r.Index==index);
-    public static void ValidateQuest(LocalQuestDefinition quest,ushort id,string hash,uint dungeon)
+    // 独立清图支线可只声明地图。接取时已验证本局迷宫连接，冷读时仍须命中同一张目标图。
+    public static void ValidateQuest(LocalQuestDefinition quest,ushort id,string hash,uint dungeon,uint map)
     {
         if(quest.Id!=id||quest.Hash!=hash||hash.Length!=64||!hash.All(Uri.IsHexDigit)
             ||dungeon==LocalWeiyangStory.Dungeon&&(id!=LocalWeiyangStory.Quest||!ResourcePins.Matches(hash,LocalWeiyangStory.QuestHash,"quest#8720"))
-            ||!quest.DestinationDungeons.Contains(checked((int)dungeon))||id==3275&&!LocalNoireCinematic.Quest(quest))
+            ||!LocalQuestRoute.AllowsMovie(quest,dungeon,map)||id==3275&&!LocalNoireCinematic.Quest(quest))
             throw new InvalidDataException("Cinematic destruction has no matching frozen accepted quest");
     }
     public static LocalScriptTerminalProof Prepare(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run,
@@ -39,11 +44,15 @@ public static class LocalDungeonCinematicDestroy
             ||run.Phase!=LocalDungeonPhase.Ready||run.Death is not null||!run.InitializedRooms.Contains((room.X,room.Y))
             ||account.Selected is not {Gameplay.Initialized:true} character||character.Gameplay.Progression.Hp==0)
             throw new InvalidDataException("Cinematic destruction requires its current loaded living owner");
-        var quest=definition.QuestConnections.Order().Select(quests.Get).FirstOrDefault(q=>q is not null
+        bool InRoute(LocalQuestDefinition q)=>LocalQuestRoute.AllowsMovie(q,definition.Id,room.MapId)
+            ||LocalQuestRoute.MapOnly(q)&&!definition.IsBossRoom(room)&&definition.Rooms.Contains(room)
+                &&definition.Rooms.Any(r=>definition.IsBossRoom(r)&&LocalQuestRoute.ContainsMap(r,(uint)q.Data[0]));
+        var quest=definition.QuestConnections.Order().Select(quests.Get).FirstOrDefault(q=>q is not null&&InRoute(q)
             &&character.Gameplay.Quests.Active.TryGetValue(q.Id,out var active)&&active.ObjectiveHash==q.Hash
             &&character.Gameplay.Quests.Cleared.GetValueOrDefault(q.Id)==0&&LocalQuestsRules.IsCurrentDungeonCandidate(character,q,quests))
             ??throw new InvalidDataException("Cinematic destruction requires an accepted current quest maze");
-        ValidateQuest(quest,quest.Id,quest.Hash,definition.Id);
+        uint target=LocalQuestRoute.MapOnly(quest)?(uint)quest.Data[0]:room.MapId;
+        ValidateQuest(quest,quest.Id,quest.Hash,definition.Id,target);
         if(LocalNoireCinematic.SharedLayer(definition,room)&&(!LocalNoireCinematic.Quest(quest)
             ||rule is not {Index:0,Movie:426,TriggerIndex:null}))
             throw new InvalidDataException("Noire destruction requires quest3275 and movie426");
@@ -74,7 +83,9 @@ public static class LocalDungeonCinematicDestroy
         var body=Convert.FromBase64String(input.Body).ToImmutableArray();
         var report=new LocalDungeonDeathCommand(input.Actor,ushort.MaxValue,body);
         if(input.Source!=LocalDungeonCombatRules.Source||input.Version!=Version||input.Class!=1||input.Opcode!=39
-            ||input.AiScriptIndex is not null||!Matches(report,input.Dungeon,input.MapId,input.Code,rule)||rule.Movie==0||rule.Hash.Length!=64||!rule.Hash.All(Uri.IsHexDigit)
+            ||input.AiScriptIndex is not null||!Matches(report,input.Dungeon,input.MapId,input.Code,rule)
+            ||(rule.Movie==0?rule.ActionTarget!=input.Code||rule.TriggerIndex!=null:rule.ActionTarget!=null)
+            ||rule.Hash.Length!=64||!rule.Hash.All(Uri.IsHexDigit)
             ||proof.QuestId==0||proof.QuestHash.Length!=64||!proof.QuestHash.All(Uri.IsHexDigit)
             ||input.Actor<402+rule.Index||input.CleanupBossActor!=0||input.CompanionActor!=0
             ||input.ExperienceAward!=0||result.ExperienceAward!=0||!result.Drops.IsEmpty||result.DropRuleHash.Length!=0||result.QuestDrop is not null

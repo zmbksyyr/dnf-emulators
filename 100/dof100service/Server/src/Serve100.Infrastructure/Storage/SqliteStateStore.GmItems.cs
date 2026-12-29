@@ -196,49 +196,19 @@ public sealed partial class SqliteStateStore
                 throw new InvalidDataException("原生保护记录与物品实例不一致，请刷新后重试。");
         }
         if(op.Options is not {} opt)return;
-        // These native-only fields have no equivalent in Raw119. Keep them attached to
-        // the fenced instance, in the same transaction as the receipt and revision.
+        // 正式写入由通用装备增量导出完成，先确认原生实例上不存在无法保留的其他融合词条。
         var target=op.Items.Single();
         cmd.Parameters.Clear();
         cmd.Parameters.AddWithValue("$c",cid);
         cmd.Parameters.AddWithValue("$l",target.List);
         cmd.Parameters.AddWithValue("$s",target.Slot);
-        cmd.Parameters.AddWithValue("$t",target.Template);
         cmd.CommandText="""
             SELECT amalgamation,custom_ability_grades FROM native_item_growth
             WHERE character_id=$c AND list=$l AND slot=$s
             """;
-        using(var row=cmd.ExecuteReader())
-            if(row.Read()&&(row.GetInt64(1) is <0 or >65535||row.GetInt64(0)!=0
-                &&!opt.KnownMaterials.Contains(checked((uint)row.GetInt64(0)))))
-                throw new InvalidDataException("现有残香或词条无法无损修改。");
-        cmd.CommandText="""
-            INSERT INTO native_item_growth(character_id,list,slot,template,upgrade,amplify_type,amplify_value,
-                enchant,enchant_level,change_ability,amalgamation,custom_ability_grades)
-            VALUES($c,$l,$s,$t,0,0,0,0,0,$o,$m,$g)
-            ON CONFLICT(character_id,list,slot) DO UPDATE SET
-                change_ability=excluded.change_ability,amalgamation=excluded.amalgamation,
-                custom_ability_grades=excluded.custom_ability_grades
-            WHERE template=excluded.template AND cargo_locked=0 AND pending_change_ability=0
-            """;
-        cmd.Parameters.AddWithValue("$o",opt.Option);
-        cmd.Parameters.AddWithValue("$m",opt.Material);
-        cmd.Parameters.AddWithValue("$g",opt.Grades);
-        if(cmd.ExecuteNonQuery()!=1)throw new LocalEntryLeaseException();
-        if(opt is {Option:0,Material:0,Grades:0})
-        {
-            cmd.CommandText=$"""
-                DELETE FROM native_item_growth WHERE character_id=$c AND list=$l AND slot=$s AND template=$t
-                AND upgrade=0 AND amplify_type=0 AND amplify_value=0 AND enchant=0 AND enchant_level=0
-                AND forge=0 AND cargo_locked=0 AND seal_state=0 AND NOT {NativeSaveExport.ExtraGrowth}
-                """;
-            cmd.ExecuteNonQuery();
-        }
-        cmd.CommandText="""
-            UPDATE native_inventory SET revision=revision+1,updated_utc=$now
-            WHERE character_id=$c AND revision<9223372036854775807
-            """;
-        cmd.Parameters.AddWithValue("$now",DateTimeOffset.UtcNow.ToString("O"));
-        if(cmd.ExecuteNonQuery()!=1)throw new LocalEntryLeaseException();
+        using var growth=cmd.ExecuteReader();
+        if(growth.Read()&&(growth.GetInt64(1) is <0 or >65535||growth.GetInt64(0)!=0
+            &&!opt.KnownMaterials.Contains(checked((uint)growth.GetInt64(0)))))
+            throw new InvalidDataException("现有残香或词条无法无损修改。");
     }
 }

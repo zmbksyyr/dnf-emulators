@@ -9,7 +9,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Serve100.Tests;
 
-internal static class AvatarCompoundTests
+internal static partial class AvatarCompoundTests
 {
     private static readonly string Hash=new('A',64);
     private sealed class Catalog:ILocalAvatarCompoundCatalog
@@ -28,6 +28,7 @@ internal static class AvatarCompoundTests
         public static LocalAvatarBoxProduct Product(uint id)=>new(SpecialAssetsTests.Template(LocalSpecialItemKind.Avatar,id:id),ImmutableDictionary<byte,ushort>.Empty.Add(4,ushort.MaxValue)){Model=3};
         public LocalAvatarCompoundPool Definition=new(950,325,[Product(200),Product(201),Product(202)],[300,500,200],[Product(300)]);
         public LocalItemTemplate? Source(uint id)=>id==21?Ordinary:id==899?Gold:id==490709241?RareClone:id==10007495?Diamond:id==2683630?Memory:id==490704046?Master:null;
+        public byte? SourceKind(byte job,uint id)=>id switch{21 or 2683630=>0,899=>1,490704046 or 490709241 or 10007495=>5,_=>null};
         public LocalAvatarCompoundInput? Input(uint id)=>Inputs.GetValueOrDefault(id);
         public LocalAvatarCompoundPool? Pool(byte job,ushort part)=>job==0&&part==0?Definition:null;
         public LocalAvatarCompoundPool? Pool(byte job,ushort part,uint source)=>source==2683630&&job==0&&part==0
@@ -35,10 +36,12 @@ internal static class AvatarCompoundTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Avatar compound shared material restrictions do not depend on tradability",Eligibility);
         yield return("Avatar compound PVF rates and official normal golden master nine probability rows",Probabilities);
         yield return("Avatar compound golden rare clone native diamond and excluded source rejection atomic SQLite commit and reconnect",GoldenAndClone);
         yield return("Avatar compound native99 independent22B and conditional avatar detail blocks ACK vectors",Wire);
         yield return("Avatar compound two permanent inputs atomic source debit new details and rejected forged plan",Rules);
+        yield return("Avatar compound timed pair adds remaining seconds and resolves native default ability",Timed);
         yield return("Avatar compound SQLite rollback executor replay stale owner and cold reconnect",Storage);
         yield return("Avatar compound uncertain COMMIT retires owner and recovers exact saved result",UnknownCommit);
         yield return("Avatar compound real TCP99 ACK before authoritative bags and replay rejection",()=>Tcp());
@@ -48,6 +51,8 @@ internal static class AvatarCompoundTests
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
+        yield return("Actual PVF avatar craft all bind cubes, generations, memory jobs, unique seasons and parts",ActualFamilies);
+        yield return("Actual PVF avatar craft every eight-part avatar material eligibility",ActualMaterials);
         yield return("Actual PVF avatar compound sixteen job catalogs eight parts and tested source inputs",Actual);
         yield return("Actual PVF avatar compound indexed source families and optional source absence",ActualSources);
     }
@@ -61,7 +66,7 @@ internal static class AvatarCompoundTests
         {
             Check.True(index.Entries.ContainsKey(id),"Required compound source is absent: "+id);
             Check.True(catalog.Source(id) is not null,"Indexed compound source was not prepared: "+id);
-            Check.Equal((byte?)(id==21?0:id==899?1:5),((ILocalAvatarCompoundCatalog)catalog).SourceKind(id));
+            Check.Equal((byte?)(id==21?0:id==899?1:5),catalog.SourceKind(5,id));
         }
         foreach(uint id in new uint[]{490709241,10007495})
         {
@@ -72,8 +77,9 @@ internal static class AvatarCompoundTests
                 Check.True(catalog.Source(id) is null,"Missing optional source must remain unavailable: "+id);
                 continue;
             }
+            catalog.PrepareSource(5,id);
             Check.True(catalog.Source(id) is not null,"Indexed optional source was not prepared: "+id);
-            Check.Equal((byte?)5,((ILocalAvatarCompoundCatalog)catalog).SourceKind(id));
+            Check.Equal((byte?)5,catalog.SourceKind(5,id));
             Check.True(provider.ReadText(path,1024*1024).Contains("`[bind cube]` 5"));
         }
         return Task.CompletedTask;
@@ -92,15 +98,24 @@ internal static class AvatarCompoundTests
                 Check.True(pool.Ordinary.Length>0);Check.Equal(16000,LocalAvatarCompoundRules.Rates(pool,0,2).Sum());Check.Equal(18000,LocalAvatarCompoundRules.Rates(pool,1,2).Sum());Check.Equal(25000,LocalAvatarCompoundRules.Rates(pool,5,2).Sum());
             }
         }
-        Check.True(catalog.Input(405550239) is {Allowed:true,Grade:2});Check.True(catalog.Input(405550237) is {Allowed:true,Grade:2});return Task.CompletedTask;
+        Check.True(catalog.Input(405550239) is {Allowed:true,Grade:2});Check.True(catalog.Input(405550237) is {Allowed:true,Grade:2});
+        catalog.Prepare(0,[101550651,101550652]);
+        Check.True(catalog.Input(101550651) is {Allowed:true,Grade:2});
+        Check.True(catalog.Input(101550652) is {Allowed:true,Grade:2});
+        return Task.CompletedTask;
     }
     private static LocalAvatarCompoundCommand Request(byte kind=0)=>new(99,65,0,100,1,101,300,4,0,kind);
-    private static async Task<(QuestCinematicTests.Fixture,Catalog)> Create(byte kind=0)
+    private static async Task<(QuestCinematicTests.Fixture,Catalog)> Create(byte kind=0,uint firstLife=0,uint secondLife=0,uint sourceCount=3)
     {
         var f=await QuestCinematicTests.Fixture.Create("avatar-compound");var catalog=new Catalog();var c=f.Account.Selected!;
-        var profile=LocalSpecialAssetsRules.PlanGrant(c.Gameplay,[LocalGiftSpecialRewards.Avatar(Catalog.Product(100),4,DateTimeOffset.UtcNow,1234567),
-            LocalGiftSpecialRewards.Avatar(Catalog.Product(101),4,DateTimeOffset.UtcNow,1234568)]);
-        var assets=LocalAssetsRules.PlanGrant(f.Account,f.Assets,LocalGiftBoxRules.Grant(kind==0?catalog.Ordinary:kind==1?catalog.Gold:kind==3?catalog.RareClone:kind==4?catalog.Memory:kind==6?catalog.Diamond:catalog.Master,3,DateTimeOffset.UtcNow));
+        var now=DateTimeOffset.UtcNow;
+        LocalSpecialAssetGrant Input(uint id,uint seconds,uint seed)
+        {
+            var product=Catalog.Product(id);
+            return LocalGiftSpecialRewards.Avatar(product with {Template=product.Template with {RelativeLifetimeSeconds=seconds}},4,now,seed);
+        }
+        var profile=LocalSpecialAssetsRules.PlanGrant(c.Gameplay,[Input(100,firstLife,1234567),Input(101,secondLife,1234568)]);
+        var assets=LocalAssetsRules.PlanGrant(f.Account,f.Assets,LocalGiftBoxRules.Grant(kind==0?catalog.Ordinary:kind==1?catalog.Gold:kind==3?catalog.RareClone:kind==4?catalog.Memory:kind==6?catalog.Diamond:catalog.Master,sourceCount,DateTimeOffset.UtcNow));
         // Exercise the inventory source used by the wire vector; acquisition now prefers quick slots.
         assets=assets with {Items=assets.Items.Select(x=>x with {Slot=65}).ToImmutableArray()};
         using var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,c with {Gameplay=profile},assets,default);
@@ -167,7 +182,7 @@ internal static class AvatarCompoundTests
         NativeRead(LocalAvatarCompoundPackets.Accepted(request,[new(0,300,0,4)]),1);
         Check.Throws<InvalidOperationException>(()=>NativeRead(Convert.FromHexString("010300410001000000010000010000000101000100000000002C01000087D612000400FFFF00000000000000000000"),1));
         NativeRead(LocalAvatarCompoundPackets.Accepted(request,[new(0,300,0,4,[1,0,255,255,255,255],[7,0,0,0]),new(1,200,0,4)]),2);
-        Check.Bytes([0,0,0],LocalAvatarCompoundPackets.Rejected());
+        Check.Bytes([0,17,0],LocalAvatarCompoundPackets.Rejected());
         foreach(byte[] bad in new[]{captured[..^1],captured.Concat(new byte[]{0}).ToArray()})Check.Throws<ProtocolException>(()=>LocalAvatarCompoundPackets.Read(bad));
         return Task.CompletedTask;
     }
@@ -176,6 +191,9 @@ internal static class AvatarCompoundTests
         var(f,c)=await Create(4);var pool=c.Pool(0,0,2683630)!;
         Check.True(LocalAvatarCompoundRules.Rates(pool,0,2).SequenceEqual(new[]{700,700,700,700,5600,5600}));
         Check.Throws<InvalidDataException>(()=>LocalAvatarCompoundRules.Rates(pool,5,2));
+        var relative=pool with {Weights=[440,440,660,150]};
+        Check.Equal(14000,LocalAvatarCompoundRules.Rates(relative,0,2).Sum());
+        Check.Throws<InvalidDataException>(()=>LocalAvatarCompoundRules.Rates(relative with {Weights=[440,0,660,150]},0,2));
         Check.Equal(210u,Plan(f,c,0).Character.Gameplay.SpecialAssets.Items.Last().Template.TemplateId);
         Check.Equal(1,Plan(f,c,14000).Character.Gameplay.SpecialAssets.Items.Length);
         var plan=Plan(f,c,13999);Check.Equal(215u,plan.Character.Gameplay.SpecialAssets.Items.Last().Template.TemplateId);
@@ -200,8 +218,42 @@ internal static class AvatarCompoundTests
         var locked=before[0] with {Attributes=before[0].Attributes with {Locked=true}};
         var account=f.Account with {Selected=f.Account.Selected with {Gameplay=f.Account.Selected.Gameplay with {SpecialAssets=new([locked,before[1]])}}};
         Check.Throws<InvalidDataException>(()=>LocalAvatarCompoundRules.Plan(account,f.Assets,Request(),c,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),0,0,1,2));
+        var sealedRow=before[0] with {Template=before[0].Template with {InitialSealed=true},
+            Attributes=before[0].Attributes with {Binding=1},Core153=before[0].Core153.SetItem(13,(byte)1)};
+        LocalAvatarCompoundPlan WithFirst(LocalSpecialAsset row)
+        {
+            var actor=f.Account.Selected!;
+            var snapshot=f.Account with {Selected=actor with {Gameplay=actor.Gameplay with {SpecialAssets=new([row,before[1]])}}};
+            return LocalAvatarCompoundRules.Plan(snapshot,f.Assets,Request(),c,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),99999,0,1234569,1234570);
+        }
+        Check.Throws<InvalidDataException>(()=>WithFirst(sealedRow));
+        Check.Equal(1,WithFirst(LocalBindingOnWearRules.Unseal(sealedRow)).Character.Gameplay.SpecialAssets.Items.Length);
         Check.Throws<InvalidDataException>(()=>LocalAvatarCompoundRules.ValidatePlan(f.Account,f.Assets,plan with {Assets=plan.Assets with {Gold=plan.Assets.Gold+1}}));
         var(g,d)=await Create(5);Check.Equal(2,Plan(g,d,24999,5).Character.Gameplay.SpecialAssets.Items.Length);Check.Equal(1,Plan(g,d,25000,5).Character.Gameplay.SpecialAssets.Items.Length);
+    }
+    private static async Task Timed()
+    {
+        var(f,c)=await Create(firstLife:3600,secondLife:7200);
+        var request=Request() with {Ability=ushort.MaxValue,Product=1,RandomStyle=1};
+        long start=f.Account.Selected!.Gameplay.SpecialAssets.Items.First().Attributes.ExpiresAt!.Value-3600;
+        var plan=LocalAvatarCompoundRules.Plan(f.Account,f.Assets,request,c,start+30,0,0,1234569,1234570);
+        Check.Throws<InvalidDataException>(()=>LocalAvatarCompoundRules.Plan(f.Account,f.Assets,request,c,start+3600,0,0,1,2));
+        using(var write=await f.Store.PrepareAvatarCompoundAsync(f.Account,f.Assets,plan,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        await f.Reconnect(Guid.NewGuid());
+        var rows=f.Account.Selected!.Gameplay.SpecialAssets.Items;
+        Check.Equal(2,rows.Length);Check.Equal(2u,f.Assets.Items.Single().Count);
+        foreach(var row in rows)
+        {
+            Check.Equal((ushort)4,row.Attributes.Durability);
+            Check.Equal(start+10770,row.Attributes.ExpiresAt!.Value);
+            Check.Equal(10740,LocalSpecialAssetsModule.AvatarRemainingSeconds(row,start+30));
+            Check.Equal(start+10770,(long)System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(row.Core153.AsSpan(56,4)));
+        }
+        var(mixed,mc)=await Create(firstLife:3600);
+        var original=mixed.Facts();
+        Check.Throws<InvalidDataException>(()=>Plan(mixed,mc));
+        Check.Equal(original,mixed.Facts());
     }
     private static async Task Storage()
     {
@@ -250,23 +302,41 @@ internal static class AvatarCompoundTests
     }
     private static async Task Tcp(bool rareClone=false,bool diamond=false)
     {
-        var(f,c)=await Create(diamond?(byte)6:rareClone?(byte)3:(byte)0);using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var(f,c)=await Create(diamond?(byte)6:rareClone?(byte)3:(byte)0,sourceCount:diamond||rareClone?3u:1u);using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var owner=new GameSession(8,new Bootstrap(f,new LocalAvatarCompoundExecutor(f.Store,c,new FoundationExecutor(),()=>99999,()=>1234569)));
         await f.Reconnect(owner.Id);await owner.SubmitAsync(new ObserveFrameCommand("CompoundBoot"));
         await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0,ReceiveQueueCapacity=8,SendQueueCapacity=8,SessionQueueCapacity=8},
-            new RouteRegistry(LocalAvatarCompoundModule.Routes((_,_)=>{})),new MemorySink(),NullLogger.Instance,()=>owner);
+            new RouteRegistry(LocalAvatarCompoundModule.Routes((_,_,_)=>{})),new MemorySink(),NullLogger.Instance,()=>owner);
         await server.StartAsync();using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};
         using var cancel=deadline.Token.Register(socket.Dispose);await socket.ConnectAsync(IPAddress.Loopback,server.GamePort,deadline.Token);
         byte[] request=Convert.FromHexString("41000000640000000100650000002C01000004000000");
         if(rareClone||diamond)request[^1]=5;
+        if(!rareClone&&!diamond)
+        {
+            var bad=request.ToArray();bad[18]=3;
+            await LocalEntryTests.Send(socket,99,bad,98);
+            Check.Bytes([0,17,0],(await LocalEntryTests.ReadExpected(socket,1,99,98)).Body);
+            Check.Bytes(LocalServerNoticePackets.SystemLine("装扮合成未扣材料。所选属性不适用于该职业或款式。"),
+                (await LocalEntryTests.ReadExpected(socket,0,488,98)).Body);
+            request[18]=request[19]=255;
+        }
         await LocalEntryTests.Send(socket,99,request,99);
         byte[] ack=(await LocalEntryTests.ReadExpected(socket,1,99,99)).Body;Check.Equal(55,ack.Length);Check.Equal((byte)1,ack[0]);
         Check.Equal(0,System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(ack.AsSpan(29)));
         Check.Equal((byte)0,(await LocalEntryTests.ReadExpected(socket,0,13,99)).Body[0]);Check.Equal((byte)1,(await LocalEntryTests.ReadExpected(socket,0,13,99)).Body[0]);
         string committed=f.Facts();await LocalEntryTests.Send(socket,99,request,99);
-        Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,99,99)).Body);
+        Check.Bytes([0,17,0],(await LocalEntryTests.ReadExpected(socket,1,99,99)).Body);
         await LocalEntryTests.ReadExpected(socket,0,13,99);await LocalEntryTests.ReadExpected(socket,0,13,99);Check.Equal(committed,f.Facts());
         f.Account=owner.Snapshot.Get<LocalAccountSnapshot>()!;f.Assets=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
-        Check.Equal(2u,f.Assets.Items.Single().Count);Check.Equal(300u,f.Account.Selected!.Gameplay.SpecialAssets.Items.Single().Template.TemplateId);
+        if(diamond||rareClone)Check.Equal(2u,f.Assets.Items.Single().Count);
+        else
+        {
+            Check.True(f.Assets.Items.IsEmpty);
+            await LocalEntryTests.Send(socket,99,request,100);
+            Check.Bytes([0,17,0],(await LocalEntryTests.ReadExpected(socket,1,99,100)).Body);
+            await LocalEntryTests.ReadExpected(socket,0,488,100);
+            Check.Equal(committed,f.Facts());
+        }
+        Check.Equal(300u,f.Account.Selected!.Gameplay.SpecialAssets.Items.Single().Template.TemplateId);
     }
 }

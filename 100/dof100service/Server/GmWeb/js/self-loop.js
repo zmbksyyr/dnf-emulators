@@ -83,7 +83,7 @@
         return cells;
     }
     const icon = line => {
-        const grade = line?.kind === GEAR && line.id < 8, box = createItemIcon(!line || grade ? 0 : line.kind === GOLD ? 867 : line.kind === CERA ? 133 : line.id, 0);
+        const grade = line?.kind === GEAR && line.id < 8, box = createItemIcon(!line || grade ? 0 : line.kind === GOLD ? 867 : line.kind === CERA ? 133 : line.id, line?.rarity);
         if (!line || grade) box.firstChild.textContent = grade ? "品" : "";
         return box;
     };

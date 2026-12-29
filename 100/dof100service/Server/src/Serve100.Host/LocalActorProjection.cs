@@ -27,10 +27,14 @@ public static class LocalActorProjection
             && names.DefaultName(pet.TemplateId,row.Template.ResourceHash)==pet.Name)
             character=character with {Pet=pet with {Name=""}};
         if(context.Session.Snapshot.Get<LocalAccountSnapshot>() is {} owner&&owner.Selected?.Id==character.Id)
+        {
+            var now=DateTimeOffset.UtcNow;
             character=character with {AdventureLevel=LocalAdventureModule.Level(context.Session),
                 AdventureName=LocalAdventureModule.SceneName(context.Session),
                 DisplayFlags=LocalGameOptionPackets.DisplayFlags(owner.GameOptions.AsSpan()),
-                Privilege=context.Session.Snapshot.Get<LocalAccountSnapshot>()!.Premium.Privilege.Active(DateTimeOffset.UtcNow)};
+                Privilege=owner.Premium.Privilege.Active(now),
+                BlackDiamond=owner.Premium.BlackDiamondExpiresAt>now.ToUnixTimeSeconds()};
+        }
         return LocalEntryPackets.Mode0(Bind(context,LocalUniqueAvatarActionModule.Decorate(context,LocalDisguiseModule.Decorate(context,character))),context.NativeTownProfile140);
     }
     private static LocalProficiencyView Proficiency(RouteContext context,LocalCharacter character)

@@ -51,6 +51,7 @@ internal static partial class GameplayFullFlowTests
         yield return("BUFF registration real TCP bag move identical item reselect character isolation rollback and cold restore",BuffRegistrationTcp);
         yield return("Gameplay skill command lock native439 TCP normal duel isolation rollback unlock and reconnect376",SkillCommandLocksTcp);
         yield return("Gameplay skill command C331 save ack relogin N19 restore delete and empty projection",SkillCommandsTcp);
+        yield return("Gameplay skill switches C1904 silent save, rollback, N2079 restore and clear",SkillSwitchesTcp);
         yield return("Level100 real TCP high EXP kill rollback retry replay and owner reconnect preserve native64 state",HighExperienceTcp);
         yield return("Gameplay daily reset TCP UTC8 six oclock heartbeat and offline login refresh once",DailyResetTcp);
         yield return("Class change native1880 real TCP publishes committed branch skills before ACK and restores once",ClassChangeTcp);
@@ -600,6 +601,8 @@ internal static partial class GameplayFullFlowTests
         Check.Equal(id,BinaryPrimitives.ReadUInt16LittleEndian(selected.Body.AsSpan(9)));await LocalEntryTests.ReadExpected(socket,0,1378,seq);
         await LocalEntryTests.Send(socket,120,[],++seq);await LocalEntryTests.ReadExpected(socket,1,120,seq);
         var initialized=await Until(socket,seq,19);
+        if(f.Character.Gameplay.SkillSwitches is {Count:>0})
+            initialized.Add(await LocalEntryTests.ReadExpected(socket,0,2079,seq));
         var replacementState=await LocalEntryTests.ReadExpected(socket,0,1141,seq);initialized.Add(replacementState);
         Check.Bytes([f.Character.Gameplay.ClassReplacementCount,f.Character.Gameplay.Progression.GrowType>5?(byte)50:(byte)0,0,0,0,0],replacementState.Body);
         var town=initialized.Single(p=>p.Opcode==24);Check.Equal((byte)38,town.Body[0]);Check.Equal((byte)1,town.Body[1]);

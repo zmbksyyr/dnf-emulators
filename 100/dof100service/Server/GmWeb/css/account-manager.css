@@ -33,17 +33,9 @@
 .account-manager .am-count { font-size: 12px; color: var(--text-muted, #a2acc3); white-space: nowrap; }
 .account-manager .am-mini { padding: 3px 9px; font-size: 12px; }
 .account-manager .am-table-wrap { overflow-x: auto; }
-.account-manager .am-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.account-manager .am-table th, .account-manager .am-table td { padding: 7px 8px; border-bottom: 1px solid var(--border, #343b4d); text-align: left; vertical-align: middle; white-space: nowrap; }
-.account-manager .am-table th { font-weight: 600; color: var(--text-muted, #a2acc3); font-size: 12px; }
-.account-manager .am-table td.num { font-variant-numeric: tabular-nums; }
-.account-manager .am-table tbody tr.is-selected { background: #e0c28e12; }
-.account-manager .am-table tbody tr:last-child td { border-bottom: 0; }
+.account-manager .am-table { width:100%; }
+.account-manager .am-table :is(th,td) { text-align:left; white-space:nowrap; }
 .account-manager .am-name strong { font-weight: 600; color: var(--text, #e6e9f5); }
-.account-manager .am-state { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-muted, #a2acc3); }
-.account-manager .am-state.online { color: #8fe0a4; }
-.account-manager .am-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #6c7894; }
-.account-manager .am-state.online::before { background: #62d287; }
 .account-manager .am-actions { display: flex; gap: 6px; }
 .account-manager .am-empty { padding: 16px 6px; text-align: center; color: var(--text-faint, #7e8ca8); font-size: 13px; }
 .account-manager .am-card .am-empty { text-align: left; padding: 6px 2px; }

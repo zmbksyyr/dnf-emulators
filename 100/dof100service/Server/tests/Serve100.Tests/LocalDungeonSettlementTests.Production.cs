@@ -13,7 +13,8 @@ internal static partial class LocalDungeonSettlementTests
             Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
         var quests=new LocalQuestCatalog(pvf);quests.Prepare([10022,10023,10024,10025,10026,3779,12829]);
         var items=new LocalPvfItemTemplates(pvf);
-        uint[] ids=[10302667,10163135,101000003,10099774,10302653,3262,10095687,10095688,10095689,10095690];
+        uint[] ids=[10302667,10163135,101000003,10099774,10302653,3262,10095687,10095688,10095689,10095690,
+            10158124,10163199,3168,3173];
         items.Prepare(ids.Concat(LocalEpicProduction.Outputs));
         foreach(uint id in ids.Concat(LocalEpicProduction.Outputs))Check.True(items.Get(id)!=null,$"Missing epic or Anton template {id}");
         foreach(ushort id in new ushort[]{10023,10024,10025,10026,12829})
@@ -102,6 +103,63 @@ internal static partial class LocalDungeonSettlementTests
         await Send(Process(16,10163130),LocalGameplayStatus.Rejected);
         now=now.AddDays(7);
         Check.Equal(1,(await Send(Process(17,10163130))).Production!.State.Used);
+        LocalEpicProductionCommand Replace(ushort sequence,uint target,params uint[] materials)
+        {
+            var writer=new PacketWriter().U32(target).U16((ushort)materials.Length);
+            foreach(uint item in materials)writer.U32(item).U32(Slot(item));
+            return LocalQuestsModule.ReadProduction(1410,sequence,writer.Bytes());
+        }
+        var machine=LocalEpicProduction.Read(f.Account.Selected!,f.Assets,now)!;
+        await Add(10158124,30);
+        await Add(10163135,99-Count(10163135));
+        await Send(Replace(18,101010883,10158124,10163135),LocalGameplayStatus.Rejected);
+        Check.Equal(30u,Count(10158124));Check.Equal(99u,Count(10163135));
+        await Add(10163135,1);
+        Check.Throws<ProtocolException>(()=>Replace(19,101010883,10158124,10158124));
+        Check.Throws<ProtocolException>(()=>Replace(19,101010883,10158124,10163135,10158124));
+        await Send(Replace(19,101010883,10158124),LocalGameplayStatus.Rejected);
+        await Send(Replace(20,101000747,10158124,10163135),LocalGameplayStatus.Rejected);
+        await Send(Replace(21,102000532,10158124,10163135),LocalGameplayStatus.Rejected);
+        var swap=Replace(22,101010883,10163135,10158124);
+        var swapped=(await Send(swap)).Production!;
+        Check.True(swapped.State==machine with {Target=101010883});
+        Check.True(LocalQuestsModule.ProductionAck(swap,swapped).SequenceEqual(new PacketWriter().U8(1).U32(101010883).Bytes()));
+        Check.Equal(0u,Count(10163135));Check.Equal(0u,Count(10158124));
+        await Send(swap,LocalGameplayStatus.Rejected);
+        await Add(10163199,1);
+        var restored=(await Send(Replace(23,101000747,10163199))).Production!;
+        Check.True(restored.State==machine);Check.Equal(0u,Count(10163199));
+        await Add(101000747,1);
+        var weapon=LocalItemRules.All(f.Assets).Single(r=>r.Template.TemplateId==101000747);
+        LocalEpicProductionCommand Edit(ushort sequence,byte group,byte choice,ushort? slot=null)=>
+            LocalQuestsModule.ReadProduction(1413,sequence,new PacketWriter().U16(slot??weapon.Slot).U8(group).U8(choice).Bytes());
+        Check.Throws<ProtocolException>(()=>LocalQuestsModule.ReadProduction(1413,24,[9,0,1]));
+        Check.Throws<ProtocolException>(()=>LocalQuestsModule.ReadProduction(1413,24,[9,0,1,11,0]));
+        await Add(3168,50);await Add(3173,100);await Add(10163135,150);await Add(10099774,19);
+        await Send(Edit(25,0,1),LocalGameplayStatus.Rejected);
+        Check.Equal(150u,Count(10163135));Check.Equal(50u,Count(3168));
+        await Add(10099774,51);
+        await Send(Edit(26,1,1),LocalGameplayStatus.Rejected);
+        await Send(Edit(27,2,11),LocalGameplayStatus.Rejected);
+        await Send(Edit(28,0,1,Slot(3168)),LocalGameplayStatus.Rejected);
+        var first=Edit(29,0,1);
+        var unedited=f.Assets;
+        var originalAccount=f.Account;
+        Check.True(LocalQuestsModule.ProductionAck(first,(await Send(first)).Production!).SequenceEqual(new byte[]{1}));
+        var receipt=f.Assets.Receipts.Values.Single(x=>x.Key.StartsWith("epic-ability:v1:",StringComparison.Ordinal));
+        var unpaid=LocalItemRules.WithItems(unedited,LocalItemRules.All(unedited).Select(row=>row.InstanceId==weapon.InstanceId
+            ?row with {Raw119=row.Raw119.SetItem(114,1)}:row)) with
+            {Receipts=unedited.Receipts.Add(receipt.Key,receipt with {Revision=0})};
+        Check.Throws<InvalidDataException>(()=>LocalAssetsRules.ValidateGameplayPlan(originalAccount,unedited,originalAccount.Selected!,unpaid));
+        Check.Equal(100u,Count(10163135));Check.Equal(50u,Count(10099774));Check.Equal(0u,Count(3168));
+        await Send(first,LocalGameplayStatus.Rejected);
+        await Send(Edit(30,0,1),LocalGameplayStatus.Rejected);
+        await Send(Edit(31,1,22));
+        Check.Equal(0u,Count(10163135));Check.Equal(0u,Count(10099774));Check.Equal(0u,Count(3173));
+        var afterEdit=await f.Store.ReadAssetsAsync(f.Account,default);
+        var changed=LocalItemRules.All(afterEdit).Single(r=>r.InstanceId==weapon.InstanceId);
+        Check.True(LocalItemRules.Same(weapon with {Raw119=weapon.Raw119.SetItem(114,1).SetItem(115,22)},changed));
+        Check.True(LocalEpicProduction.Read(f.Account.Selected!,afterEdit,now)==machine);
         await Send(new LocalQuestAcceptCommand(12829),LocalGameplayStatus.Accepted);
         await Add(3262,99);
         await Send(new LocalQuestCompleteCommand(12829),LocalGameplayStatus.Rejected);

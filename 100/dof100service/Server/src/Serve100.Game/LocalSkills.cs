@@ -65,6 +65,7 @@ public interface ILocalSkillCatalog
 {
     LocalSkillDefinition? Get(byte job,ushort id);
     ImmutableArray<LocalLearnedSkill> Initial(byte job);
+    ImmutableArray<LocalComboGroup> ComboPreset(byte job)=>[];
     bool SupportsBranch(byte job,byte grow)=>false;
     ImmutableArray<LocalSkillRequirement> AdvancementGrants(byte job,byte level,byte growType)=>[];
     ImmutableArray<LocalSkillDefinition> SecondAwakenings(byte job)=>[];
@@ -168,7 +169,8 @@ public static class LocalSkillsRules
         if(from is null || catalog.Get(job,from.Id) is not {} fromDefinition
             || destination<14 && !fromDefinition.Active
             || to is not null && (catalog.Get(job,to.Id) is not {} toDefinition || source<14 && !toDefinition.Active)
-            || job is 9 or 10 && (destination is 6 or 13 || to is not null && source is 6 or 13))
+            || job==9 && (source<6 || destination<6 || destination is 12 or 13 || to is not null && source is 12 or 13)
+            || job==10 && (destination is 6 or 13 || to is not null && source is 6 or 13))
             throw new LocalSkillRuleException("Learned skills must remain compatible with their final shortcut positions",7);
         return profile.Skills.Select(s=>s==from?s with {Slot=destination}:s==to?s with {Slot=source}:s).ToImmutableArray();
     }

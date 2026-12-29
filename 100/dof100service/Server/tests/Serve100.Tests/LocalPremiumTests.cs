@@ -43,6 +43,7 @@ internal static class LocalPremiumTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Premium22 independent native N66 active expiry vectors and current level boundary",Wire);
+        yield return("GM premium login projects all contracts, black diamond appearance and post-town snapshot",PremiumLogin);
         yield return("Premium22 SQLite Gold debit renewal rollback owner fence replay and cold account deadline",Storage);
         yield return("Premium22 ordinary wear expiry preserves identity and rejects fresh overlevel wear",Wear);
         yield return("Premium22 owner route sends purchase expiry retry reconnect and character projections once",Projection);
@@ -262,6 +263,55 @@ internal static class LocalPremiumTests
         Check.Equal(LocalPrivilegeRules.Offer,privilege);Check.True(!catalog.TemplateIds.Contains(LocalPrivilegeRules.TemplateId));
         return Task.CompletedTask;
     }
+    private static async Task PremiumLogin()
+    {
+        bool native=Serve100.Protocol.Native.NativeGameCodec.Enabled;
+        try
+        {
+            Serve100.Protocol.Native.NativeGameCodec.Enabled=true;
+            var view=new LocalCharacterView(1,"contract",0,20,0,123,new byte[92],true,FatigueUsed:10,FatigueLimit:177);
+            var empty=LocalEntryPackets.Select(view);
+            var active=LocalEntryPackets.Select(view,conquerorRemaining:1,skillMasterRemaining:2,
+                blackDiamondRemaining:3,growthRemaining:4,crystalRemaining:5);
+            var list=LocalPremiumPackets.Active([(22,1UL),(27,2UL),(56,3UL),(84,4UL),(97,5UL)]);
+            Check.Bytes(Convert.FromHexString("0A00B100B100"),active.AsSpan(11,6).ToArray());
+            Check.Bytes(list,active.AsSpan(17,list.Length).ToArray());
+            Check.Bytes(empty[18..],active[(17+list.Length)..]);
+            foreach(var actor in new[]{view,view with {Pet=new(100,30,"tiger",1,0,100,0,0,0,0,true)}})
+            {
+                var ordinary=LocalEntryPackets.Mode0(actor);
+                var diamond=LocalEntryPackets.Mode0(actor with {BlackDiamond=true});
+                Check.Equal((byte)0,ordinary[^82]);ordinary[^82]=1;
+                Check.Bytes(ordinary,diamond);
+            }
+            var now=DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
+            long t=now.ToUnixTimeSeconds();
+            var actor1=new LocalCharacter(1,0,"contract",0,20,0,0,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,"");
+            var account=new LocalAccountSnapshot("local",Guid.NewGuid(),1,LocalEntryPhase.Selected,[actor1],actor1)
+                {Premium=new(t+1,t+2){BlackDiamondExpiresAt=t+3,GrowthExpiresAt=t+4,CrystalExpiresAt=t+5}};
+            static RouteKey Key(ushort op)=>new(TransportKind.Game,PacketDirection.ClientToServer,1,op);
+            var handlers=LocalPremiumModule.Routes([new(Key(4),new ProjectionHandler("LocalEntrySelected")),
+                new(Key(120),new ProjectionHandler("LocalEntryTownReady")),new(Key(1715),new ProjectionHandler())],()=>now)
+                .ToDictionary(pair=>pair.Key,pair=>pair.Value);
+            var frames=new List<WirePacket>();
+            ValueTask Send(byte[] bytes,CancellationToken token)
+            {frames.Add(PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;}
+            await using var session=new GameSession(8,new ProjectionExecutor());
+            var context=new RouteContext(session,Send,(_,_)=>ValueTask.CompletedTask);
+            async Task Input(ushort op)
+            {
+                var packet=PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,op,1,[]),TransportKind.Game,PacketDirection.ClientToServer);
+                await handlers[Key(op)].HandleAsync(packet,context,default);
+            }
+            await session.SubmitAsync(new SetProjection(account));
+            await Input(4);
+            Check.Equal(5,frames.Count);Check.True(frames.All(f=>f.Opcode==66));frames.Clear();
+            await session.SubmitAsync(new SetProjection(account with {Phase=LocalEntryPhase.TownReady}));
+            await Input(120);await Input(1715);
+            Check.Equal(1,frames.Count);Check.Equal((ushort)1755,frames[0].Opcode);Check.Bytes(list,frames[0].Body);
+        }
+        finally{Serve100.Protocol.Native.NativeGameCodec.Enabled=native;}
+    }
     private sealed record SetProjection(LocalAccountSnapshot Account,LocalChannelKind Kind=LocalChannelKind.Town):SessionCommand;
     private sealed record ProjectionOutcome(LocalAccountSnapshot Account,LocalChannelKind Kind):IModuleOutcome
     {
@@ -276,10 +326,10 @@ internal static class LocalPremiumTests
             return ValueTask.FromResult(new CommandEffect("projection",new ProjectionOutcome(set.Account with {OwnerGuid=context.SessionId},set.Kind)));
         }
     }
-    private sealed class ProjectionHandler:IFrameHandler
+    private sealed class ProjectionHandler(string outcome="accepted"):IFrameHandler
     {
         public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
-            =>ValueTask.FromResult(new RouteResult("accepted"));
+            =>ValueTask.FromResult(new RouteResult(outcome));
     }
     private static async Task Projection()
     {

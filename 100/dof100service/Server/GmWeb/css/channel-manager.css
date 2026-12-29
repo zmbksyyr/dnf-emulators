@@ -1,0 +1,23 @@
+/* GM 全服管理 · 频道管理 */
+.channel-manager{display:flex;flex-direction:column;gap:12px;padding:6px 2px 30px;min-height:0}
+.channel-manager .cm-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.channel-manager .cm-head h2{margin:2px 0 4px;font-size:22px;letter-spacing:.02em}
+.channel-manager .cm-eyebrow{margin:0;font-size:11px;letter-spacing:.16em;color:var(--text-faint)}
+.channel-manager .cm-head .hint{margin:0;font-size:12px;color:var(--text-muted);line-height:1.6;max-width:860px}
+.channel-manager .cm-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.channel-manager .cm-actions input[type="search"]{width:190px;padding:5px 9px;border:1px solid var(--border);border-radius:6px;background:var(--canvas);color:var(--text);font-size:13px}
+.channel-manager .cm-status{min-height:20px;margin:0;font-size:13px;color:var(--text-muted)}
+.channel-manager .cm-status[data-kind="ok"]{color:var(--success)}
+.channel-manager .cm-status[data-kind="warn"]{color:var(--accent)}
+.channel-manager .cm-status[data-kind="error"]{color:var(--danger)}
+.channel-manager .cm-table-wrap{overflow:auto;border:1px solid var(--border);border-radius:10px;background:var(--surface);flex:1;min-height:160px}
+.channel-manager .cm-table{width:100%;border-collapse:collapse;font-size:13px}
+.channel-manager .cm-table th,.channel-manager .cm-table td{padding:7px 10px;border-bottom:1px solid var(--border);text-align:left;white-space:nowrap}
+.channel-manager .cm-table th{position:sticky;top:0;background:var(--surface-raised);font-weight:600;color:var(--text-muted);z-index:1}
+.channel-manager .cm-table th:first-child,.channel-manager .cm-table td:first-child{text-align:center;width:64px}
+.channel-manager .cm-table td.cm-name{font-weight:600}
+.channel-manager .cm-table tbody tr:hover{background:var(--surface-hover)}
+.channel-manager .cm-table tr.cm-off td.cm-name{color:var(--text-faint);font-weight:500}
+.channel-manager .cm-table input[type="checkbox"]{width:16px;height:16px;accent-color:var(--accent);cursor:pointer}
+.channel-manager .cm-table input[type="checkbox"]:disabled{cursor:not-allowed;opacity:.6}
+.channel-manager .cm-table .cm-empty{text-align:center;color:var(--text-faint);padding:22px 10px}

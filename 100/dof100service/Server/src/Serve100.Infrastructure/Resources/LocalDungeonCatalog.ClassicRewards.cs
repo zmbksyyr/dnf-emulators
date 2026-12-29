@@ -28,7 +28,8 @@ public sealed partial class LocalDungeonCatalog
             var pool=ReadRaidBoosters(table,rows,classic:true);
             var path=resources.ReadCommerceIndex("stackable").Entries[LocalNormalFiend.Song];
             var song=LocalPvfGiftItemTemplates.Parse(LocalNormalFiend.Song,false,resources.ReadText(path,Budget),resources.Probe(path).Sha256);
-            return _classicRewards[(prey,single)]=new(prey,single,pool.Hash,pool.Boxes,song);
+            return _classicRewards[(prey,single)]=new(prey,single,pool.Hash,pool.Boxes,song)
+                {TrophyPool=single?null:Trophies.Pools[new LocalClassicRaidRun(prey,false).Ticket]};
         }
     }
 }

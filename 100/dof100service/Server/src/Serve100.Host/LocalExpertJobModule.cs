@@ -8,7 +8,8 @@ namespace Serve100.Host;
 public static class LocalExpertJobModule
 {
     private static readonly ushort[] Opcodes=[LocalExpertJobPackets.SelfDisassemblyOpcode,LocalExpertJobPackets.RepairOpcode,LocalExpertJobPackets.ProduceOpcode,
-        LocalExpertJobPackets.GiveUpOpcode,LocalExpertJobPackets.UpgradeOpcode,LocalExpertJobPackets.EnchantOpcode,LocalExpertJobPackets.EnchanterRepairOpcode];
+        LocalExpertJobPackets.GiveUpOpcode,LocalExpertJobPackets.UpgradeOpcode,LocalExpertJobPackets.EnchantOpcode,LocalExpertJobPackets.EnchanterRepairOpcode,
+        LocalExpertJobPackets.ExtractOpcode];
     private static readonly ushort[] StallOpcodes=[LocalExpertJobPackets.StallOpenOpcode,LocalExpertJobPackets.StallVisitOpcode,LocalExpertJobPackets.StallCloseOpcode];
 
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
@@ -66,6 +67,9 @@ public static class LocalExpertJobModule
             case LocalExpertJobPackets.SelfDisassemblyOpcode:
                 var self=LocalExpertJobPackets.ReadSelfDisassembly(body);
                 return new(LocalExpertAction.SelfDisassemble){Owner=self.Owner,Slots=self.Slots.ToImmutableArray()};
+            case LocalExpertJobPackets.ExtractOpcode:
+                var extract=LocalExpertJobPackets.ReadExtract(body);
+                return new(LocalExpertAction.Extract){ExtractionJob=extract.Job,Slot=extract.Tool,Slots=[extract.Source]};
         }
         LocalExpertJobPackets.ReadEmpty(body);
         return new(opcode switch
@@ -97,6 +101,8 @@ public static class LocalExpertJobModule
             if(outcome is not {Status:"Applied",Account.Selected:{} character,Assets:{} assets,Result:{} result})
             {
                 await Send(context,packet,1,packet.Opcode,rejected?.Invoke()??LocalExpertJobPackets.Rejected(outcome.Error),token);
+                if(outcome.Status=="Replay"&&outcome.Assets is {} current)
+                    await Send(context,packet,0,13,LocalAssetsModule.BagPacket(current),token);
                 if(!string.IsNullOrWhiteSpace(outcome.Reason))
                     await Send(context,packet,0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(outcome.Reason),token);
                 return new("LocalExpertJob"+outcome.Status,outcome.Reason);
@@ -111,6 +117,7 @@ public static class LocalExpertJobModule
                 LocalExpertAction.Upgrade=>LocalExpertJobPackets.MachineUpgraded(gold,(uint)state.Grade,endurance),
                 LocalExpertAction.GiveUp=>LocalExpertJobPackets.GaveUp(gold,state.Abandoned),
                 LocalExpertAction.Enchant=>Enchanted(result,gold,character),
+                LocalExpertAction.Extract=>LocalExpertJobPackets.Extracted(command.Slots[0],result.Rewards),
                 _=>LocalExpertJobPackets.SelfDisassembled(command.Owner,command.Slots,result.Rewards,gold,endurance)
             },token);
             await Send(context,packet,0,13,LocalAssetsModule.BagPacket(assets),token);
@@ -196,12 +203,19 @@ public static class LocalExpertJobModule
 
     private sealed class Handler(Module module):IFrameHandler
     {
-        public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
-            var command=Read(packet.Opcode,packet.Body);
+            LocalExpertCommand command;
+            try{command=Read(packet.Opcode,packet.Body);}
+            catch(ProtocolException) when(packet.Opcode==LocalExpertJobPackets.ExtractOpcode)
+            {
+                await Send(context,packet,1,packet.Opcode,LocalExpertJobPackets.Rejected(),token);
+                return new("LocalExpertJobRejected","无效的提取器或装备位置。");
+            }
+            if(command.ExtractionJob!=0)command=command with {Sequence=packet.Sequence};
             return command.Action is LocalExpertAction.SelfDisassemble or LocalExpertAction.Enchant
                 &&context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {} me&&me.Id!=command.Owner
-                ?module.GuestAsync(packet,context,command,token):module.RunAsync(packet,context,command,null,null,token);
+                ?await module.GuestAsync(packet,context,command,token):await module.RunAsync(packet,context,command,null,null,token);
         }
     }
 

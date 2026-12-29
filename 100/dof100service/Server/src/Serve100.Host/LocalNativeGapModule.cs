@@ -18,8 +18,8 @@ public static class LocalNativeGapModule
 {
     public const ushort TitleQuestOpcode=LocalTitleQuestPackets.Report,RaidMovieOpcode=651,BookRegisterOpcode=1469,BookRemoveOpcode=1470,
         FameRefreshOpcode=1723,SquadSaveOpcode=1718,SquadNoticeOpcode=1762;
-    // 无直接回包的上报：两种心跳、客户端运行日志，以及成品服抓包里同样不回包的 465/468/498/687/781/1256/1314/1426/1532/1563/1927。
-    private static readonly ushort[] Silent=[1928,1270,585,465,468,498,687,781,1256,1314,1426,1532,1563,1927];
+    // 无直接回包的上报：两种心跳、客户端运行日志，以及成品服抓包里同样不回包的 465/468/498/687/1256/1314/1426/1532/1563/1927。
+    private static readonly ushort[] Silent=[1928,1270,585,465,468,498,687,1256,1314,1426,1532,1563,1927];
     // 本服暂无玩法状态的请求及失败码：碧血玉/玉荣合成封装 4（与罗盘操作失败同码），回归签到 7。
     private static readonly (ushort Op,ushort Code)[] Unavailable=
     [
@@ -45,13 +45,29 @@ public static class LocalNativeGapModule
             (BookRegisterOpcode,new Book(store)),
             (BookRemoveOpcode,new Book(store))
         };
-        if(titles!=null)extra.Add((TitleQuestOpcode,titles));
+        if(titles!=null)
+        {
+            extra.Add((TitleQuestOpcode,titles));
+            extra.Add((LocalTitleQuestPackets.Clone,titles));
+            BodyProbes.Register(LocalTitleQuestPackets.Clone,new ParseBodyProbe(body=>LocalTitleQuestPackets.ReadClone(body)));
+        }
+        // 本版 0334FC2E 是六个 U32，05027944 是三个 U8 与四组 U8/U32/U32。
+        // 034D4C0E 写 C960 U8、5 个 U32 和 U16。上报没有直接应答，不保存环境值。
+        foreach(ushort opcode in new ushort[]{123,171,217,960})
+        {
+            if(taken.Contains(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode)))continue;
+            var report=new Statistics(opcode);
+            BodyProbes.Register(opcode,report);
+            extra.Add((opcode,report));
+        }
         extra.AddRange(Silent.Select(op=>(op,(IFrameHandler)new Quiet())));
         extra.AddRange(Unavailable.Select(row=>(row.Op,(IFrameHandler)new Refuse(row.Code))));
         // 任务号和次数都是 u32，次数的高位零会被当成补齐裁掉。
         BodyProbes.Register(TitleQuestOpcode,new ParseBodyProbe(body=>LocalTitleQuestPackets.Read(body)));
         // 531 字节，末尾是最后一格的技能，常为 0。
         BodyProbes.Register(SquadSaveOpcode,new ParseBodyProbe(body=>LocalRaidSquadPackets.Read(body)));
+        BodyProbes.Register(BookRegisterOpcode,new ParseBodyProbe(body=>LocalAdventurePackets.ReadBook(body,true)));
+        BodyProbes.Register(BookRemoveOpcode,new ParseBodyProbe(body=>LocalAdventurePackets.ReadBook(body,false)));
         BodyProbes.Register(1759,new ParseBodyProbe(body=>{if(body.Length!=32)throw new ProtocolException("C1759 length");}));
         BodyProbes.Register(1911,new ParseBodyProbe(body=>{if(body.Length!=21)throw new ProtocolException("C1911 length");}));
         foreach(var (op,handler) in extra)
@@ -69,6 +85,25 @@ public static class LocalNativeGapModule
         var body=new byte[3];
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(1),code);
         return body;
+    }
+
+    internal sealed class Statistics(ushort opcode):IFrameHandler,IBodyProbe
+    {
+        public bool Accepts(WirePacket packet)=>packet.Opcode==opcode&&(opcode switch
+        {
+            123=>packet.Body.Length==24,
+            171=>packet.Body.Length==39&&packet.Body[2]==4,
+            217=>packet.Body.Length==3&&packet.Body[0]<=1,
+            960=>packet.Body.Length==23,
+            _=>false
+        });
+        public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            if(!Accepts(packet))return ValueTask.FromResult(new RouteResult("NativeStatisticsInvalid",$"op={opcode}"));
+            // C217 是客户端读包越界报告，只记录发生问题的包类别和编号。
+            string detail=opcode==217?$"op=217;category={packet.Body[0]};reported={BinaryPrimitives.ReadUInt16LittleEndian(packet.Body.AsSpan(1))}":$"op={opcode}";
+            return ValueTask.FromResult(new RouteResult("NativeNoReply",detail));
+        }
     }
 
     private sealed class Quiet:IFrameHandler
@@ -219,7 +254,7 @@ public static class LocalNativeGapModule
         }
     }
 
-    // 角色收藏簿。C1469：u8 1 + u32 角色号 + u8 职业 + u8 成长字节；C1470：u8 职业 + u8 成长字节。
+    // 角色收藏簿。C1469：u8 频道组 + u32 角色号 + u8 职业 + u8 成长字节；C1470：u8 职业 + u8 成长字节。
     // 成长字节低 4 位是转职，高 4 位是觉醒；登记按 (职业,转职) 记一名角色。
     // 登记成功回 01 + u32 3 + 三字节分组标记 {职业组,1,0} + u32 52 + 该角色的 52 字节名册行；分组标记只有职业 0 的样本。解除回 01；两者之后都刷新 N1331。
     private sealed class Book(SqliteStateStore? store):IFrameHandler
@@ -227,16 +262,18 @@ public static class LocalNativeGapModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             bool register=packet.Opcode==BookRegisterOpcode;
-            var body=packet.Body;
-            if(register?body.Length<7||body[0]!=1:body.Length<2)return await Reject("Malformed");
-            uint? character=register?BinaryPrimitives.ReadUInt32LittleEndian(body[1..]):null;
-            byte job=register?body[5]:body[0],grow=register?body[6]:body[1];
-            byte branch=(byte)(grow&15);
-            if(branch==0||job>127)return await Reject("Malformed");
+            byte job,grow,awakening;
+            uint? character;
+            try{(job,grow,awakening,character)=LocalAdventurePackets.ReadBook(packet.Body,register);}
+            catch(ProtocolException){return await Reject("Malformed");}
+            byte branch=LocalAdventureBook.Branch(job,grow);
             var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
-            if(store is null||account is not {Selected:not null,Phase:LocalEntryPhase.TownReady})return await Reject("Scene");
+            if(store is null||account is not {Selected:not null,Phase:LocalEntryPhase.TownReady}
+                ||context.Session.Snapshot.Get<LocalChannelState>()?.Kind is LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel
+                ||context.Session.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle}
+                ||context.Session.Snapshot.Get<LocalTownRecovery>()?.Current(account)==true)return await Reject("Scene");
             bool saved;
-            try{saved=await store.WriteAdventureBookSelectionAsync(account,job,branch,character,token);}
+            try{saved=await store.WriteAdventureBookSelectionAsync(account,job,branch,awakening,character,LocalAdventurePackets.CanList,token);}
             catch(Exception ex) when(ex is LocalEntryPersistenceException or LocalEntryLeaseException or InvalidDataException)
             {return await Reject(ex.GetType().Name);}
             if(!saved)return await Reject("Character");

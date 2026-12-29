@@ -15,6 +15,8 @@ internal static partial class QuestCallbackReplayTests
     {
         yield return("Past quests native wire and resource eligibility preserve level branches children and excluded awards",PastRules);
         yield return("Past quests SQLite preview rollback cancellation repeat and replacement owner retain zero rewards",PastLifecycle);
+        yield return("Past quests carry required PVF story materials across level and branch boundaries",PastStoryMaterials);
+        yield return("Past quests material grants share the SQLite commit and reject partial inventory writes",PastMaterialCommit);
         yield return("Past quests real TCP1422 then1449 publishes committed flags active and manual without invented ACK",PastTcp);
     }
     private static string PastText=>LocalGameplayRulesTests.MeetNpc.Replace("`[normal]`","`[epic]`",StringComparison.Ordinal);

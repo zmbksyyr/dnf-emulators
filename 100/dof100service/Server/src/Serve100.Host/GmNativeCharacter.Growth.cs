@@ -24,7 +24,7 @@ internal static partial class GmNativeCharacter
             experience,level=Math.Min(levelLimit,experienceLevel),experienceLevel,levelLimit,
             grade=(int?)doc["Grade"]??0,endurance=(int?)doc["Endurance"]??0,recipes=(doc["Recipes"] as JsonArray)?.Count??0,
             characterLevel,jobs=Enumerable.Range(1,4).Select(id=>new{id,name=Experts[id],maximumLevel=12}).ToArray(),
-            s.Revision,editable=true,online=false
+            s.Revision,editable=true
         };
     }
 
@@ -81,7 +81,7 @@ internal static partial class GmNativeCharacter
             doc["Grade"]=GradeStarts.Count(start=>start<=value);
         }
         s.Save("pvp_profile",doc);
-        return new {message=rank?"段位积分已写入角色档案。":"决斗经验与对应等级已写入角色档案。"};
+        return new {gameplayApplied=false,message=(rank?"段位积分":"决斗经验与对应等级")+"已保存，当前决斗场尚未读取该档案。"};
     }
 
     private static object OpenSlots(Store s)

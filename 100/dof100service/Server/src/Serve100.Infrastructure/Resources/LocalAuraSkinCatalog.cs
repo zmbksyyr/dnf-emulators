@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Serve100.Game;
 namespace Serve100.Infrastructure.Resources;
 
@@ -6,8 +7,10 @@ public sealed class LocalAuraSkinCatalog(PvfResourceProvider provider):ILocalAur
     private readonly CommerceResourceTexts _resources=new(provider);
     private LocalItemTemplate? _source;
     private readonly object _gate=new();
-    private System.Collections.Immutable.ImmutableDictionary<uint,LocalItemTemplate> _pets=System.Collections.Immutable.ImmutableDictionary<uint,LocalItemTemplate>.Empty;
+    private ImmutableDictionary<uint,LocalItemTemplate> _pets=ImmutableDictionary<uint,LocalItemTemplate>.Empty;
+    private ImmutableDictionary<uint,LocalAuraSkinCoupon> _aura=ImmutableDictionary<uint,LocalAuraSkinCoupon>.Empty;
     public LocalItemTemplate? Source=>Volatile.Read(ref _source);
+    public LocalAuraSkinCoupon? AuraSource(uint id)=>Volatile.Read(ref _aura).GetValueOrDefault(id);
     public LocalItemTemplate? PetSource(uint id)=>Volatile.Read(ref _pets).GetValueOrDefault(id);
     public void Prepare()
     {
@@ -17,6 +20,23 @@ public sealed class LocalAuraSkinCatalog(PvfResourceProvider provider):ILocalAur
         string path=_resources.Resolve("stackable",LocalAuraSkinRules.Ticket);
         var source=Parse(_resources.Text(path),_resources.Hash(path));
         Interlocked.CompareExchange(ref _source,source,null);
+        }
+    }
+    public void PrepareAura(uint id)
+    {
+        lock(_gate)
+        {
+            if(_aura.ContainsKey(id))return;
+            if(!_resources.NativeStackables().TryGetValue(id,out var path))
+                throw new InvalidDataException("Aura coupon is absent from the active PVF");
+            string text=_resources.Text(path);
+            var script=new GiftResourceScript(text);
+            var places=script.Places();
+            if(script.Section("stackable type")!="`[etc]` 1"||script.Section("action type")!="`[open aura skin slot]`"
+                ||script.Section("use action packet")!="0"||!places.Contains("village"))
+                throw new InvalidDataException("Aura coupon requires its native unlock action and town permission");
+            var template=LocalPvfGiftItemTemplates.Parse(id,false,text,_resources.Hash(path));
+            Volatile.Write(ref _aura,_aura.Add(id,new(template,places.Contains("seria room"))));
         }
     }
     public void PreparePet(uint id)

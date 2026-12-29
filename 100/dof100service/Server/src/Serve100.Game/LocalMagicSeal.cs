@@ -157,7 +157,8 @@ public static class LocalMagicSealRules
             throw new InvalidDataException("Invalid saved magic-seal modification");
     }
     // One original bag UID, one typed unseal or single-option change, exact debit, no other mutation.
-    public static Guid ValidateTransition(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next)
+    public static Guid ValidateTransition(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,
+        ImmutableHashSet<Guid>? crafted=null)
     {
         var oldRows=LocalItemRules.All(before);var rows=LocalItemRules.All(next);
         if(oldRows.All(r=>r.Attributes.MagicSeal is null) && rows.All(r=>r.Attributes.MagicSeal is null))return Guid.Empty;
@@ -166,6 +167,13 @@ public static class LocalMagicSealRules
         if(changed.Length==0)return Guid.Empty;
         if(changed.Length!=1)throw new InvalidDataException("Magic-seal mutation must target one instance");
         var row=changed[0];var old=oldRows.Single(o=>o.InstanceId==row.InstanceId);ValidateState(row);
+        // 转圣物先由打造目录逐项重算与比对整笔交易。只允许这一件原地改版的装备移除旧魔封。
+        if(row.Attributes.MagicSeal==null&&crafted is {Count:1}&&crafted.Contains(row.InstanceId)
+            &&old.Template.TemplateId!=row.Template.TemplateId&&old.Location==0&&row.Location==0&&old.Slot==row.Slot
+            &&next.Receipts.TryGetValue(LocalEquipmentCraftRules.Key(before),out var receipt)
+            &&System.Text.Json.JsonSerializer.Deserialize<LocalEquipmentCraftInput>(receipt.Input) is
+                {Command.Method:LocalEquipmentCraftMethod.Convert,InstanceId:var converted}&&converted==row.InstanceId)
+            return Guid.Empty;
         var state=row.Attributes.MagicSeal??throw new InvalidDataException("Magic-seal state cannot be removed");
         uint cost=state.GoldCost;
         if(old.Attributes.MagicSeal is {} original)

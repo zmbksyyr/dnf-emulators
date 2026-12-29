@@ -10,13 +10,23 @@ public sealed class LocalGuildDungeon
         (8505,50,50,100,[8504]),(8503,75,50,80,[8507]),(8508,30,100,150,[8503,8505])
     ];
     public Dictionary<uint,int> Wins {get;set;}=[];
+    // 卷轴另存玩家库。每个有下游的门都必须有一次真实通关才能越过解锁阈值。
+    [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyDictionary<uint,int> Scrolls {get;set;}=System.Collections.Immutable.ImmutableDictionary<uint,int>.Empty;
+    public int Gauge(uint id,int extra=0)
+    {
+        var gate=Gates.Single(g=>g.Id==id);
+        int wins=Wins.GetValueOrDefault(id);
+        int limit=wins==0&&Gates.Any(g=>g.Parents.Contains(id))
+            ?(100*gate.Required+gate.Increment-1)/gate.Increment-1:(10000+gate.Increment-1)/gate.Increment;
+        return (int)Math.Clamp((long)wins+Scrolls.GetValueOrDefault(id)+extra,0,limit);
+    }
     public long Month {get;set;}
     public uint MonthlyClears {get;set;}
 
     public bool Open(uint id)=>Gates.Any(g=>g.Id==id&&g.Parents.All(p=>
     {
         var gate=Gates.Single(row=>row.Id==p);
-        return (long)Wins.GetValueOrDefault(p)*gate.Increment>=100*gate.Required;
+        return (long)Gauge(p)*gate.Increment>=100*gate.Required;
     }));
     public uint Clear(uint id,DateTimeOffset now)
     {

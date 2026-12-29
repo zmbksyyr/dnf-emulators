@@ -13,6 +13,8 @@ internal sealed partial class CommerceResourceTexts
     public CommerceResourceTexts(PvfResourceProvider provider)=>_provider=provider;
     public CommerceResourceTexts(IReadOnlyDictionary<string,string> texts,IReadOnlyDictionary<string,IReadOnlyDictionary<long,string>> indices)
     {foreach(var row in texts)_syntheticTexts.Add(row.Key,row.Value.Replace("\r",""));foreach(var row in indices)_indices[row.Key]=row.Value;}
+    // 商店存档可补全旧物品的外观，但不能激活当期客户端列表以外的制作动作。
+    internal IReadOnlyDictionary<long,string> NativeStackables()=>_provider?.ReadCommerceIndex("stackable").Entries??Index("stackable");
     public IReadOnlyDictionary<long,string> Index(string category)
     {
         if(_indices.TryGetValue(category,out var rows))return rows;

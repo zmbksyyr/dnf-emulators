@@ -7,7 +7,7 @@
     const active = ref !== "manage";
     const workspace = "http://127.0.0.1:5701";
     const pages = ["overview","stackables","quests","market","drop-rates","mail","cargo","wardrobe",
-        "equip-options","dungeon-rules","raid-progress","weiyang","mercenary","wedding","guild-hall","event-center"];
+        "equip-options","dungeon-rules","raid-progress","premiums","weiyang","mercenary","wedding","guild-hall","event-center"];
     const page = id => pages.includes(id) ? id : "overview";
     const pageKey = () => page(location.hash.slice(1));
     const local = ["localhost","127.0.0.1"].includes(location.hostname);

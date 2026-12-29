@@ -70,7 +70,12 @@ public static class LocalCommerceModule
     }
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(LocalGmOperatorService? announcements=null)
     {
-        ushort[] opcodes=[18,21,22,23,26,64,95,96,134,160,217,305,306,307,308,393,429,510];
+        // 03A656BF 检查读包状态，03A656C8 取当前包头，03A656E0 只上报类和编号。
+        // 保留独立商业宿主原有入口，但任何 C217 都不能进入修理事务。
+        var overflow=new LocalNativeGapModule.Statistics(217);
+        BodyProbes.Register(217,overflow);
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,217),overflow);
+        ushort[] opcodes=[18,21,22,23,26,64,95,96,134,160,305,306,307,308,393,429,510];
         // Native frames are block-padded with trailing zeros. A parser probe
         // lets the transport pick the real body length instead of trimming a
         // legitimate zero tail from fields such as buy kind, repair quick or
@@ -94,7 +99,6 @@ public static class LocalCommerceModule
             case 96:LocalEntryPackets.ReadEmptyRequest(body);break;
             case 134:LocalCommercePackets.ReadMail(body,true);break;
             case 160:LocalCommercePackets.ReadGiftBoxUse(body);break;
-            case 217:LocalEquipmentRepairPackets.ReadAll(body);break;
             case 305:case 306:LocalAccountCargoPackets.Read(body);break;
             case 307:LocalAccountCargoPackets.ReadGold(body);break;
             case 308:LocalAccountCargoPackets.ReadWithdrawGold(body);break;
@@ -537,9 +541,6 @@ public static class LocalCommerceModule
                         ?new LocalSkillMaterialConsumeCommand(packet.Sequence,discard.List,discard.Context,discard.State,rows)
                         :new LocalInventoryDiscardCommand(packet.Sequence,discard.List,discard.Context,discard.State,rows);
                 case 23:var repair=LocalEquipmentRepairPackets.Read(packet.Body);return new LocalEquipmentRepairCommand(packet.Sequence,repair.List,repair.Slot,repair.Npc,repair.Mode,repair.Quick);
-                // 本版客户端修理机/一键修理入口发送217（body 3字节，实测 01 27 00）。
-                // 全部修理沿用 C23 的修理事务与耐久、金币校验。
-                case 217:LocalEquipmentRepairPackets.ReadAll(packet.Body);return new LocalEquipmentRepairCommand(packet.Sequence,0,ushort.MaxValue,ushort.MaxValue,0,0);
                 case 393:var unseal=LocalMagicSealPackets.ReadUnseal(packet.Body);return new LocalMagicSealCommand(packet.Sequence,unseal.EquipmentSlot,unseal.ScrollSlot);
                 case 429:var modify=LocalMagicSealPackets.ReadModify(packet.Body);return new LocalMagicSealModifyCommand(packet.Sequence,modify.EquipmentSlot,modify.Index);
                 case 160:var selected=LocalCommercePackets.ReadGiftBoxUse(packet.Body);return new LocalCashPackageOpenCommand(packet.Sequence,selected.Slot)

@@ -63,9 +63,9 @@ public sealed partial class LocalGmOperatorService
                 if(abandoned is null&&GuildClear is not null)
                     await GuildClear(character.Id,LocalGuildContributionRules.Clear(run,character.Level),token);
                 var now=DateTimeOffset.UtcNow;
-                var online=_sessions.Values.Select(row=>row.Snapshot).Where(row=>row.Active&&row.Get<LocalAccountSnapshot>() is {Selected:not null})
-                    .Select(row=>(Account:row.Get<LocalAccountSnapshot>()!,Run:row.Get<LocalDungeonState>()))
-                    .Select(row=>(new GmClearMember(row.Account.Account,row.Account.Selected!.Id,row.Account.Selected.Name),row.Run)).ToArray();
+                var online=WebOwners().Where(row=>row.Account.Selected!=null)
+                    .Select(row=>(new GmClearMember(row.Account.Account,row.Account.Selected!.Id,row.Account.Selected.Name),
+                        row.Session.Snapshot.Get<LocalDungeonState>())).ToArray();
                 if(parties.Take(run,new(account.Account,character.Id,character.Name),abandoned is not null,online,now) is not {} members)continue;
                 var announced=Operations!.ClearSettings().Announced(definition.Id,members);
                 string name=DungeonName(definition.Id);
@@ -96,9 +96,9 @@ public sealed partial class LocalGmOperatorService
     {
         byte[] packet=PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,0,body);
         int sent=0;
-        await Task.WhenAll(_sessions.Values.Where(session=>session.Snapshot.Active
-            &&session.Snapshot.Get<LocalAccountSnapshot>() is {Phase:LocalEntryPhase.TownReady,Selected:not null}).Select(async session=>
+        await Task.WhenAll(WebOwners().Where(row=>row.Account is {Phase:LocalEntryPhase.TownReady,Selected:not null}).Select(async row=>
         {
+            var session=row.Session;
             if(route?.Invoke(session) is not {} context)return;
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromSeconds(2));
@@ -108,34 +108,16 @@ public sealed partial class LocalGmOperatorService
         return sent;
     }
 
-    /// <summary>向在线目标角色提交拾取奖励命令；成功后下发点券余额刷新。</summary>
+    /// <summary>拾取已确认后即使角色切换也给原角色投递，账号点券只刷新当前连接。</summary>
     internal async Task<(string Status,string? Reason)> GrantPickupRewardAsync(LocalPickupRewardCommand command,CancellationToken token)
     {
-        var session=_sessions.Values.FirstOrDefault(row=>row.Snapshot.Active
-            &&row.Snapshot.Get<LocalAccountSnapshot>() is {} current
-            &&LocalEntryRules.Owns(current,row.Id,command.Account)
-            &&current.Account==command.Account&&current.Selected?.Id==command.Character);
-        if(session is null)return ("Offline","角色不在线");
-        var effect=await session.SubmitAsync(command,token);
-        if(effect.Outcome is not LocalGmOutcome outcome)return ("Rejected","奖励命令未返回结果");
-        if(outcome.Result is not (LocalGmStatus.Granted or LocalGmStatus.Replay))
-            return (outcome.Result.ToString(),outcome.Reason);
-        if(outcome.Result==LocalGmStatus.Granted&&outcome.Assets is {} assets)
+        var (outcome,_)=await RunWebValueAsync(command,token);
+        if(outcome.Result==LocalGmStatus.Granted)
         {
-            try
-            {
-                await NotifyCommittedAsync(outcome.Account,async (context,ct)=>
-                {
-                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,53,0,
-                        LocalEntryPackets.AccountWallet(assets.Cera,assets.EventCera)),ct);
-                },token);
-            }
-            catch(Exception error) when(error is not OperationCanceledException)
-            {
-                log.LogDebug(error,"PickupRewardWalletNotifySkipped {Account}",command.Account);
-            }
+            if(command.Cera>0)await NotifyWalletChangeAsync(command.Account,command.Character,true,false);
+            if(!command.Items.IsDefaultOrEmpty)await NotifyMailboxAsync(outcome.Account,token);
         }
-        return (outcome.Result.ToString(),null);
+        return (outcome.Status,outcome.Reason);
     }
 
     private async Task PumpGiftsAsync(CancellationToken token)
@@ -145,21 +127,20 @@ public sealed partial class LocalGmOperatorService
             try{await DeliverGiftsAsync(token);await DeliverPendingCdksAsync(token);await DeliverGuildCraftsAsync(token);}
             catch(Exception error) when(!token.IsCancellationRequested){log.LogWarning(error,"GiftDeliveryRetry");}
     }
-    /// <summary>公会大厅做好的时空石和药水，角色在城镇时用邮件发出；回执保证只发一次。</summary>
+    /// <summary>公会大厅制作完成即投递，按制作记录回执去重。</summary>
     internal async Task DeliverGuildCraftsAsync(CancellationToken token)
     {
         if(Guilds?.Invoke() is not {} guilds)return;
         foreach(var (actor,owner,craft) in await guilds.DeliveriesAsync(token))
         {
-            if(_sessions.Values.FirstOrDefault(row=>MailReady(row.Snapshot)&&row.Snapshot.Get<LocalAccountSnapshot>() is {} current
-                &&current.Account==owner&&current.Selected!.Id==actor&&LocalEntryRules.Owns(current,row.Id,owner)) is not {} session)continue;
+            if(webExecutor is null&&!IsCharacterOnline(owner,actor))continue;
             items!.PrepareGm(craft.Item);
-            var outcome=(LocalGmOutcome)(await session.SubmitAsync(new LocalGiftMailCommand(owner,actor,"guild-craft:"+craft.Key,
-                "公会大厅","制作完成，请查收。",0,[new(craft.Item,craft.Count)]),token)).Outcome!;
+            var (outcome,_)=await RunWebValueAsync(new LocalGiftMailCommand(owner,actor,"guild-craft:"+craft.Key,
+                "公会大厅","制作完成，请查收。",0,[new(craft.Item,craft.Count)]),token);
             log.LogInformation("GuildCraftMail {Character} {Item} {Count} {Status} {Reason}",actor,craft.Item,craft.Count,outcome.Result,outcome.Reason);
             if(outcome.Result is not (LocalGmStatus.Granted or LocalGmStatus.Replay))continue;
             await guilds.DeliveredAsync(actor,craft.Key,token);
-            await NotifyCommittedAsync(outcome.Account,(context,ct)=>LocalCommerceModule.ProjectMailboxAsync(context,0,outcome.Account,ct),token);
+            if(outcome.Result==LocalGmStatus.Granted)await NotifyMailboxAsync(outcome.Account,token);
         }
     }
     internal async Task DeliverGiftsAsync(CancellationToken token)
@@ -170,11 +151,9 @@ public sealed partial class LocalGmOperatorService
         giftsChecked.RemoveWhere(row=>!_sessions.ContainsKey(row.Session));
         var active=campaigns.Where(row=>row.Active(now)).ToArray();
         if(active.Length==0)return;
-        foreach(var session in _sessions.Values.Where(row=>MailReady(row.Snapshot)))
+        foreach(var (session,account) in WebOwners())
         {
-            var account=session.Snapshot.Get<LocalAccountSnapshot>()!;
-            var character=account.Selected!;
-            if(!LocalEntryRules.Owns(account,session.Id,account.Account))continue;
+            if(account.Selected is not {} character||!LocalGmLiveAccess.Ready(session.Snapshot,account))continue;
             foreach(var campaign in active)
             try
             {
@@ -188,10 +167,9 @@ public sealed partial class LocalGmOperatorService
                 try{foreach(var item in mail.Items)items!.PrepareGm(item.Template);}
                 catch(Exception error) when(error is InvalidDataException or IOException)
                 {Operations.FinishClaim(campaign.Id,scope,false,error.Message);giftsChecked.Add(check);continue;}
-                var outcome=(await session.SubmitAsync(new LocalGiftMailCommand(account.Account,character.Id,$"{campaign.Id}:{scope}",
-                    mail.Title,mail.Body,mail.Gold,[..mail.Items]),token)).Outcome as LocalGmOutcome
-                    ??throw new InvalidDataException("赠送邮件未收到处理结果。");
-                // 角色刚离开城镇或存档暂时写不进去，名额保留，下一轮继续。
+                var (outcome,_)=await RunWebValueAsync(new LocalGiftMailCommand(account.Account,character.Id,$"{campaign.Id}:{scope}",
+                    mail.Title,mail.Body,mail.Gold,[..mail.Items]),token);
+                // 角色切换或存档暂时写不进去，名额保留，下一轮继续。
                 if(outcome.Result is LocalGmStatus.LeaseLost or LocalGmStatus.PersistenceFailure)continue;
                 bool delivered=outcome.Result is LocalGmStatus.Granted or LocalGmStatus.Replay;
                 Operations.FinishClaim(campaign.Id,scope,delivered,delivered?"":outcome.Reason??outcome.Status);
@@ -199,7 +177,7 @@ public sealed partial class LocalGmOperatorService
                 log.LogInformation("GiftMailResult {Campaign} {Scope} {Character} {New} {Status} {Reason}",
                     campaign.Id,scope,character.Id,isNew,outcome.Result,outcome.Reason);
                 if(outcome.Result==LocalGmStatus.Granted)
-                    await NotifyCommittedAsync(outcome.Account,(context,ct)=>LocalCommerceModule.ProjectMailboxAsync(context,0,outcome.Account,ct),token);
+                    await NotifyMailboxAsync(outcome.Account,token);
             }
             // 一个玩家断线或存档忙，不影响其他人。
             catch(Exception error) when(!token.IsCancellationRequested)

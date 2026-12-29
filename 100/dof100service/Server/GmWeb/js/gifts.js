@@ -57,7 +57,7 @@
                 const count = input("number", item.count, {min:"1", max:"1000000", required:true});
                 count.setAttribute("aria-label", item.name + "数量");
                 count.oninput = () => { item.count = count.valueAsNumber; };
-                line.append(createItemIcon(item.id, 0), name, count, button("×", () => { items.splice(index, 1); dirty = true; draw(); }));
+                line.append(createItemIcon(item.id, item.rarity, name), name, count, button("×", () => { items.splice(index, 1); dirty = true; draw(); }));
                 return line;
             }));
             if (!items.length) chosen.append(el("p", "gm-paged-empty", "还没有附件，在上面搜索物品添加"));
@@ -79,7 +79,7 @@
                     dirty = true;
                     draw();
                 }, "gm-gift-option");
-                add.append(createItemIcon(item.id, 0), el("span", "gm-row-name rarity-" + (item.rarity ?? 0), item.name), el("small", "", "#" + item.id));
+                add.append(createItemIcon(item.id, item.rarity), el("span", "gm-row-name rarity-" + (item.rarity ?? 0), item.name), el("small", "", "#" + item.id));
                 return add;
             }));
             if (!reply.length) found.append(el("p", "gm-paged-empty", "没有找到物品"));
@@ -173,8 +173,8 @@
         const starts = input("datetime-local", local(item.starts), {required:true}), ends = input("datetime-local", local(item.ends));
         const top = el("div", "gm-gift-top");
         top.append(field("活动名称", name, "wide"), field("领取方式", scope), field("开始时间", starts), field("结束时间（可不填）", ends), enabled.box);
-        const fresh = mailEditor("新角色收到的邮件", "开始时间之后创建的角色，第一次进城镇时收到。", item.newMail);
-        const old = mailEditor("老角色收到的邮件", "开始时间之前就有的角色，上线进城镇时收到。", item.oldMail);
+        const fresh = mailEditor("新角色收到的邮件", "开始时间之后创建的角色，首次进入角色后收到。", item.newMail);
+        const old = mailEditor("老角色收到的邮件", "开始时间之前就有的角色，上线后收到。", item.oldMail);
         const mails = el("div", "gm-gift-mails");
         mails.append(fresh.box, old.box);
         const actions = el("div", "gm-gift-actions"), save = el("button", "primary", item.id ? "保存修改" : "创建活动");

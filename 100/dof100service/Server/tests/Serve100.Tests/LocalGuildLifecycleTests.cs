@@ -15,6 +15,7 @@ internal static class LocalGuildLifecycleTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Guild C805 representative is owned, unique and restored in S67",Representative);
         yield return("Guild creation resets promotion and authorization and keeps offline approval",Reset);
         yield return("Guild draft belongs to one selected character and selection generation",Selection);
         yield return("Guild permit survives wrong replies, expires at 60s and is single use",Permit);
@@ -147,6 +148,7 @@ internal static class LocalGuildLifecycleTests
             var actor=sender.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Id;
             foreach(var frame in frames.Where(f=>f.Class==0||f is {Class:1,Opcode:P.MemberGradesOpcode,Sequence:0}))
                 Received.Enqueue((actor,frame));
+            if(error==0&&opcode==158){Check.Equal(0,frames.Count);return;}
             if(error==0&&opcode is 339 or 365 or 1761)
             {
                 Check.True(frames.Count!=0&&frames.All(f=>f.Class==0));
@@ -183,6 +185,35 @@ internal static class LocalGuildLifecycleTests
             guild.Members.Add(new LocalGuildMember{Id=id,Name="member"+id,Level=100});
     }
 
+    private static async Task Representative()
+    {
+        await using var f=new Fixture();await f.Start();
+        var guild=f.Store.Data.Guilds.Single();
+        var account=f.Master.Snapshot.Get<LocalAccountSnapshot>()!;
+        var second=account.Selected! with {Id=4,Name="Alt"};
+        await f.Master.SubmitAsync(new Seed(account with {Characters=[account.Selected!,second]},
+            new LocalChannelState(LocalChannelKind.Town,true){SelectionGeneration=1}));
+        guild.Members.Add(new(){Id=4,Name="Alt",Account=account.Account});
+        guild.Members.Add(new(){Id=2,Name="Joe",Account=f.Creator.Account});
+        await f.Send(f.Master,805,To("Joe"),P.ErrorGeneric);
+        await f.Send(f.Master,805,[255,..Text("Tom")],P.ErrorGeneric);
+        await f.Send(f.Master,805,[..To("Tom"),1],P.ErrorGeneric);
+        await f.Send(f.Master,805,[P.MemberRegion,..Text("Tom")]);
+        Check.True(guild.Member(1)!.Representative);
+        await f.Send(f.Master,805,[P.MemberRegion,..Text("Alt")]);
+        int saves=f.Store.Saves;
+        await f.Send(f.Master,805,[P.MemberRegion,..Text("Alt")]);
+        Check.Equal(saves,f.Store.Saves);
+        var file=new LocalGuildFileStore(Path.Combine(Program.Work,"guild-rep-"+Guid.NewGuid().ToString("N")));
+        file.Save(f.Store.Data);
+        Check.Equal((ushort)4,file.Load().Guilds.Single().Members.Single(x=>x.Representative).Id);
+        var row=new P.MemberRow(4,"Alt","",1,0,0,4,false,255,1,true);
+        byte[] list=P.MemberList(67,1,"First",[row]);
+        Check.Equal((byte)1,list[^36]);
+        list[^36]=0;
+        Check.Bytes(P.MemberList(67,1,"First",[row with {Representative=false}]),list);
+    }
+
     private static async Task Cargo()
     {
         static byte[] Move(ushort from,uint source,ushort to,uint target)
@@ -194,6 +225,14 @@ internal static class LocalGuildLifecycleTests
         var second=new LocalItemAsset(Guid.NewGuid(),sword,1,0,0,new(67,40,9),[..new byte[119]],[8,7]);
         await using var f=new Fixture();await f.Start(file,first,second);
         await f.Send(f.Target,261,[],36);
+        await f.Draft();
+        await f.Send(f.Creator,158,[]);
+        await f.Send(f.Creator,731,Text("discarded"),P.ErrorState);
+        await f.Send(f.Target,262,[],36);
+        await f.Send(f.Master,262,[1],P.ErrorGeneric);
+        await f.Send(f.Master,262,[],success:[1,0,0,0,0]);
+        await f.Send(f.Target,754,[1],P.ErrorGeneric);
+        await f.Send(f.Target,754,[],success:[1,1,1,0,0,0,..Text("First"),..Text("Tom")]);
         await f.Send(f.Master,261,[1],P.ErrorGeneric);
         await f.Send(f.Master,303,[],P.ErrorGeneric);
         await f.Send(f.Master,153,To(""),P.ErrorGeneric);
@@ -827,6 +866,9 @@ internal static class LocalGuildLifecycleTests
         await f.Service.ClearAsync(3,new(0,250,10),default);
         Check.Equal(LocalGuildExperienceRules.Maximum,guild.Experience);
         Check.Equal(10u,guild.GuildPoints);Check.Equal(260u,tom.Contribution);
+        await f.Send(f.Target,739,[],success:[1,0,0,0,0]);
+        await f.Send(f.Master,739,[],success:new PacketWriter().U8(1).U32(1).U32((uint)f.Clock.Seconds)
+            .Raw([..P.Encode("Tom"),..new byte[27]]).U8(2).U8(0).U32(10).U32(10).U32(0).Bytes());
         Check.True(f.Received.Any(x=>x.Actor==1&&x.Frame.Opcode==70));
         uint Score()=>LocalGuildRankingRules.Actual(guild,LocalGuildScore.Contribution,f.Clock.GetUtcNow());
         Check.Equal(260u,Score());
@@ -844,6 +886,7 @@ internal static class LocalGuildLifecycleTests
         var file=new LocalGuildFileStore(Path.Combine(Program.Work,"guild-contribution-roundtrip"));
         file.Save(f.Store.Data);
         var saved=file.Load().Guilds.Single().Member(1)!;
+        Check.Equal(3,file.Load().Guilds.Single().PointHistory.Count);
         Check.Equal(1280u,saved.Contribution);Check.Equal(tom.ContributionMonth,saved.ContributionMonth);
     }
     private sealed class SeedAssets(QuestCinematicTests.Fixture f,ICommandExecutor inner):ICommandExecutor

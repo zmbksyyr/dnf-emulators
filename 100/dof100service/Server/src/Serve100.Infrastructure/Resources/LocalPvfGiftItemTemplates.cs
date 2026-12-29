@@ -37,8 +37,12 @@ public static class LocalPvfGiftItemTemplates
         bool battlePassSource=false,bool monsterTemplateSource=false,bool shopProductSource=false,bool lotteryCatalogSource=false,
         bool shopPaymentSource=false)
     {
-        try{return ParseExact(id,equipment,definition,hash,tokens,battlePassSource,monsterTemplateSource,shopProductSource,lotteryCatalogSource,shopPaymentSource);}
-        catch(InvalidDataException){return LocalPvfItemTemplates.Tolerant(id,equipment,definition,hash,tokens);}
+        LocalItemTemplate item;
+        try{item=ParseExact(id,equipment,definition,hash,tokens,battlePassSource,monsterTemplateSource,shopProductSource,lotteryCatalogSource,shopPaymentSource);}
+        catch(InvalidDataException){item=LocalPvfItemTemplates.Tolerant(id,equipment,definition,hash,tokens);}
+        // 不渝之咏按账号持有。存储使用现有账号共享槽，客户端按本版材料栏 44 投影。
+        return id==LocalNormalFiend.Song&&LocalGameplayResourceText.Scalar(definition,"stack in account inventory",0)==1
+            ?item with {AccountCommonInventory=true}:item;
     }
 
     private static LocalItemTemplate ParseExact(uint id,bool equipment,string definition,string hash,IReadOnlyList<LocalItemRequirementToken>? tokens,

@@ -19,10 +19,14 @@ public static class LocalRaidCardsModule
         public readonly SemaphoreSlim Gate=new(1,1);
         public Identity? Id;
         public bool Shown,Skipped,Completed;
+        public byte? FiendSlot;
+        public DateTimeOffset? RevealAt;
+        public bool MovieDone;
         public void Select(Identity id)
         {
             if(Id==id)return;
-            Id=id;Shown=Skipped=Completed=false;
+            Id=id;Shown=Skipped=Completed=MovieDone=false;
+            FiendSlot=null;RevealAt=null;
         }
     }
     private static readonly ConditionalWeakTable<GameSession,Playback> Screens=new();
@@ -49,14 +53,17 @@ public static class LocalRaidCardsModule
     {
         BodyProbes.Register(MovieReportOpcode,new ParseBodyProbe(body=>ReadMovieCompleted(body)));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,MovieReportOpcode),new Handler());
+        BodyProbes.Register(SelectCardOpcode,new ParseBodyProbe(body=>ReadFiendCard(body)));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,SelectCardOpcode),new FiendCardHandler());
     }
 
     private static Award? Committed(SessionSnapshot snapshot,LocalRaidState raid)
     {
-        if(!snapshot.Active||raid.GuideFailed||raid.LastRun==Guid.Empty||!raid.ValidOzma&&!raid.ValidSiroco
+        bool fiend=raid is {ValidClassic:true,Classic.Prey:false,Finished:true};
+        if(!snapshot.Active||raid.GuideFailed||raid.LastRun==Guid.Empty||!raid.ValidOzma&&!raid.ValidSiroco&&!fiend
             ||snapshot.Get<LocalAccountSnapshot>() is not {Selected:{} character} account
             ||snapshot.Get<LocalAssetsSnapshot>() is not {} assets||!assets.Current(account))return null;
-        string key=raid.ValidSiroco?LocalSirocoRun.Key(raid.LastRun):LocalOzmaRun.Key(raid.LastRun);
+        string key=fiend?LocalClassicRewards.Key(raid.LastRun):raid.ValidSiroco?LocalSirocoRun.Key(raid.LastRun):LocalOzmaRun.Key(raid.LastRun);
         if(!assets.Receipts.TryGetValue(key,out var receipt))return null;
         var box=character.Gameplay.Mailbox;
         if(receipt.Key!=key||!box.DeliveryReceipts.TryGetValue(key,out var delivery))return null;
@@ -70,8 +77,14 @@ public static class LocalRaidCardsModule
         catch(JsonException){return null;}
         if(input is null||input.RunId!=raid.LastRun||input.Raid!=raid.Key||input.CharacterId!=character.Id
             ||input.Instance is {} instance&&instance!=raid.Instance
-            ||result is not {Elapsed:>=0,MailId:>0}||result.Finished!=raid.Finished||result.MailId!=delivery.MailId
-            ||(raid.ValidSiroco?!LocalSirocoRun.RewardMap(input.Dungeon):!LocalOzmaRun.StageReward(input.Dungeon))
+            ||result is not {Elapsed:>=0,MailId:>0}||result.Finished!=raid.Finished||result.MailId!=delivery.MailId)return null;
+        if(fiend)
+        {
+            var field=raid.Classic!;
+            if(!field.Cleared.Contains(input.Dungeon)||(field.Single?input.Dungeon!=5356:input.Dungeon is not (291100364 or 291100339)))
+                return null;
+        }
+        else if((raid.ValidSiroco?!LocalSirocoRun.RewardMap(input.Dungeon):!LocalOzmaRun.StageReward(input.Dungeon))
             ||!((raid.Siroco?.Cleared??raid.Guide.Cleared).Contains(input.Dungeon))
             ||raid.Finished!=(input.Dungeon is LocalOzmaRun.Throne or >=100000610 and <=100000612
                 or 100000411 or >=100000269 and <=100000271))
@@ -88,10 +101,13 @@ public static class LocalRaidCardsModule
         =>snapshot.Active&&snapshot.Get<LocalAccountSnapshot>() is {Phase:LocalEntryPhase.TownReady,Selected:{} c} account
         &&account.Epoch==id.Epoch&&c.Id==id.Character&&snapshot.Get<LocalTownRecovery>()?.Current(account)!=true
         &&snapshot.Get<LocalDungeonState>() is null or {Phase:LocalDungeonPhase.Idle}
-        &&snapshot.Get<LocalChannelState>() is {Ready:true,Position.Area:2} channel
+        &&snapshot.Get<LocalChannelState>() is {Ready:true,Position:{} point} channel
         &&snapshot.Get<LocalRaidState>() is {Timer.Running:true} raid&&raid.Key==id.Raid&&raid.Instance==id.Instance&&raid.LastRun==id.Run
-        &&raid.GuideFailed==id.Failed&&raid.Finished==id.Final&&(raid.ValidSiroco&&channel.Kind==LocalChannelKind.Siroco
-            ||raid.ValidOzma&&channel.Kind==LocalChannelKind.Ozma);
+        &&raid.GuideFailed==id.Failed&&raid.Finished==id.Final
+        &&(raid is {ValidClassic:true,Finished:true,Classic:{Prey:false} fw}
+            ?channel.Kind==LocalChannelKind.Fiendwar&&point.Town==57&&point.Area==(fw.Single?33:2)
+            :point.Area==2&&(raid.ValidSiroco&&channel.Kind==LocalChannelKind.Siroco
+                ||raid.ValidOzma&&channel.Kind==LocalChannelKind.Ozma));
 
     internal static async ValueTask GuideFailureAsync(RouteContext context,LocalRaidState raid,LocalRaidMember actor,CancellationToken token)
     {
@@ -155,6 +171,17 @@ public static class LocalRaidCardsModule
             if(screen.Shown)return true;
             var raid=snapshot.Get<LocalRaidState>()!;
             if(Committed(snapshot,raid) is not {} award||award.Id!=id)return false;
+            if(raid.Finished)await LocalRaidTrophyModule.RefreshAsync(context,sequence,token);
+            if(raid.Classic is {Prey:false})
+            {
+                // 100CN 的漩涡终局仍是阶段 0。只在回到本团基地后展示本人的已投递奖励。
+                await Notice(MovieOpcode,FiendResultMovie(award.Seconds,raid.GuideDeaths));
+                await Notice(StateOpcode,RewardState(false,false));
+                await Notice(FiendStateOpcode,FiendState(3,true));
+                screen.Shown=Camp(context.Session.Snapshot,id);
+                screen.RevealAt=DateTimeOffset.UtcNow.AddSeconds(20);
+                return screen.Shown;
+            }
             var rows=CardRows(raid,LocalRaidModule.OnlineMembers(context));
             if(rows.Count==0)return false;
             var cards=RewardCards(3,rows);
@@ -176,6 +203,55 @@ public static class LocalRaidCardsModule
                 ?context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token):ValueTask.CompletedTask;
         }
         finally{screen.Gate.Release();}
+    }
+
+    // C652 和倒计时共用同一份邮件。牌位只影响画面，不能再次抽奖或领取附件。
+    private static async ValueTask<bool> RevealFiendAsync(RouteContext context,ushort sequence,byte? requested,
+        DateTimeOffset now,CancellationToken token)
+    {
+        if(!Screens.TryGetValue(context.Session,out var screen))return false;
+        await screen.Gate.WaitAsync(token);
+        try
+        {
+            var snapshot=context.Session.Snapshot;
+            if(!screen.Shown||screen.Id is not {} id||!Camp(snapshot,id)
+                ||snapshot.Get<LocalRaidState>() is not {ValidClassic:true,Classic.Prey:false} raid)return false;
+            if(screen.Completed)return requested.HasValue&&requested==screen.FiendSlot;
+            if(requested==null&&(screen.RevealAt is not {} deadline||now<deadline))return false;
+            if(Committed(snapshot,raid) is not {} award||award.Id!=id)return false;
+            byte slot=requested??0;
+            var card=new LocalRaidCard(id.Character,award.Name,award.Items,slot,snapshot.Get<LocalAccountSnapshot>()!.Selected!.Job);
+            await Notice(CardsOpcode,RewardCards(1,[card]));
+            await Notice(StateOpcode,RewardState(true,false));
+            await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(
+                "超时空漩涡攻坚成功，奖励已发至邮箱。走基地左门可退出攻坚队，返回最后防线。"));
+            screen.FiendSlot=slot;screen.Completed=true;screen.RevealAt=null;
+            return true;
+
+            ValueTask Notice(ushort opcode,byte[] body)=>Camp(context.Session.Snapshot,id)
+                ?context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token)
+                :ValueTask.CompletedTask;
+        }
+        finally{screen.Gate.Release();}
+    }
+
+    internal static async ValueTask RevealDueAsync(RouteContext context,DateTimeOffset now,CancellationToken token)
+    {
+        if(Screens.TryGetValue(context.Session,out var screen)&&!screen.Completed)
+            await RevealFiendAsync(context,0,null,now,token);
+    }
+
+    private sealed class FiendCardHandler:IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            bool accepted;
+            try{accepted=await RevealFiendAsync(context,packet.Sequence,ReadFiendCard(packet.Body),DateTimeOffset.UtcNow,token);}
+            catch(ProtocolException){accepted=false;}
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,SelectCardOpcode,
+                packet.Sequence,accepted?[1]:Rejected(18)),token);
+            return new(accepted?"LocalFiendCardRevealed":"LocalFiendCardRejected");
+        }
     }
 
     private sealed class Handler:IFrameHandler
@@ -204,6 +280,13 @@ public static class LocalRaidCardsModule
                     await Send(0,StateOpcode,GuideFailureState(snapshot.Get<LocalRaidState>()!.Guide.Phase));
                     screen.Completed=true;
                     return new("LocalRaidGuideFailureCompleted");
+                }
+                if(snapshot.Get<LocalRaidState>() is {ValidClassic:true,Classic.Prey:false})
+                {
+                    if(screen.MovieDone)return new("LocalRaidMovieReplay");
+                    screen.MovieDone=true;
+                    screen.RevealAt=DateTimeOffset.UtcNow.AddSeconds(3);
+                    return new("LocalFiendMovieCompleted");
                 }
                 await Send(0,StateOpcode,RewardState(true,id.Final));
                 screen.Completed=true;

@@ -15,7 +15,7 @@ public static partial class NativeSaveExport
         static InventoryWrites()
         {
             System.Runtime.CompilerServices.RuntimeHelpers.PrepareDelegate(
-                (Func<Database,Database,string,bool,List<Change>>)ReadChanges);
+                (Func<Database,Database,string,bool,string?,List<Change>>)ReadChanges);
             System.Runtime.CompilerServices.RuntimeHelpers.PrepareDelegate(
                 (Action<Database,Account,long,Dictionary<long,long>,List<Change>>)ApplyItems);
             System.Runtime.CompilerServices.RuntimeHelpers.PrepareDelegate(
@@ -24,7 +24,7 @@ public static partial class NativeSaveExport
                 (Func<Microsoft.Data.Sqlite.SqliteDataReader,Item>)ReadItem);
         }
     }
-    private sealed record Change(Item? Before,Item? After);
+    private sealed record Change(Item? Before,Item? After,bool EquipmentUpgrade);
     private static readonly string[] ItemRelated=["native_item_growth","native_item_origin","native_item_protection","native_talisman_instance"];
     internal const string ExtraGrowth="""
         (sockets IS NOT NULL OR custom_ability_grades<>0 OR magic_seal IS NOT NULL OR clear_avatar<>0
@@ -33,7 +33,7 @@ public static partial class NativeSaveExport
         OR chronicle_enchant IS NOT NULL OR reinforcement_failures<>0)
         """;
 
-    private static List<Change> ReadChanges(Database local,Database native,string key,bool seed)
+    private static List<Change> ReadChanges(Database local,Database native,string key,bool seed,string? upgradedEquipment)
     {
         var old=seed?new Dictionary<string,Item>():native.Read(
             $"SELECT {ItemColumns} FROM temp.s9a1_before_items WHERE acct=@p0",
@@ -50,7 +50,7 @@ public static partial class NativeSaveExport
             // Fate collection is owned entirely by the local extension, not an ordinary inventory.
             if(before?.List==44)before=null;
             if(after?.List==44)after=null;
-            if(before!=after)result.Add(new(before,after));
+            if(before!=after)result.Add(new(before,after,uid==upgradedEquipment));
         }
         return result;
     }
@@ -68,7 +68,7 @@ public static partial class NativeSaveExport
         var moves=new List<(long From,int Temp,Item After)>();
         var vaultState=new Dictionary<int,string>();
         var writes=new List<Item>();
-        foreach(var (before,after) in changes)
+        foreach(var (before,after,equipmentUpgrade) in changes)
         {
             if(after is not null&&!Material(after))writes.Add(after);
             if(before is null)continue;
@@ -110,8 +110,11 @@ public static partial class NativeSaveExport
             }
             else if(Ordinary(before))
             {
+                // C25 在当前写事务内已重算供体 UID、目标和保留属性。grade enchant 会清除强化与增幅。
                 if(after!=null&&Ordinary(after)&&(before.Template==after.Template||
-                    SameSlot(before,after)&&after.Attributes.ChangeAbility!=0))
+                    SameSlot(before,after)&&after.Attributes.ChangeAbility!=0||
+                    equipmentUpgrade&&before.List==0&&SameSlot(before,after)&&!before.Stackable&&!after.Stackable
+                        &&before.Data==after.Data))
                 {
                     // Keep all unknown native columns and dependent rows attached to their UID during swaps.
                     int stage=moves.Count;
@@ -124,7 +127,7 @@ public static partial class NativeSaveExport
             }
             else throw new InvalidDataException("成品存档不支持该物品容器。");
         }
-        foreach(var (before,after) in changes)
+        foreach(var (before,after,_) in changes)
         {
             if(after==null)continue;
             if(before==null||!SameSlot(before,after)||before.Template!=after.Template)

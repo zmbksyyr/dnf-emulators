@@ -5,7 +5,11 @@ namespace Serve100.Protocol;
 
 public static class LocalTitleQuestPackets
 {
-    public const ushort Report=409,Category=344,List=345;
+    public const ushort Report=409,Category=344,List=345,Clone=560;
+    // 022E4AC8 / 022E4CC6 写 0 取消，022E4B0A / 022E4F7C 写称号模板，022D9190 成功后读回 U32。
+    public static uint ReadClone(ReadOnlySpan<byte> body)=>body.Length==4?BinaryPrimitives.ReadUInt32LittleEndian(body)
+        :throw new ProtocolException("C560 requires one title ID");
+    public static byte[] CloneResult(uint? item)=>item is {} id?new PacketWriter().U8(1).U32(id).Bytes():[0,2,0];
     private static readonly byte[] Initial=NativeFinishedTemplates.AfterBootstrap.Single(p=>p.Opcode==List).Body;
 
     public static (uint Quest,uint Count) Read(ReadOnlySpan<byte> body)

@@ -8,9 +8,9 @@ namespace Serve100.Infrastructure.Resources;
 
 public sealed partial class LocalDungeonCatalog
 {
-    private const ushort WatcherQuest=12483;
+    private const ushort WatcherQuest=LocalWisdomRules.WatcherQuest;
     private static bool WatcherAllowed(LocalCharacter character)=>character.Gameplay.Initialized&&character.Level>=100
-        &&character.Gameplay.Quests.Cleared.GetValueOrDefault(WatcherQuest)!=0;
+        &&LocalWisdomRules.WatcherUnlocked(character);
     // 四条迷宫按 PVF [maze chance rate] 的权重抽一条，由本局种子决定。
     internal static LocalDungeonDefinition SelectWatcher(ImmutableArray<(uint Weight,LocalDungeonDefinition Dungeon)> mazes,uint seed)
     {

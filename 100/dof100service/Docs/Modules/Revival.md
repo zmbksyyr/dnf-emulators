@@ -27,3 +27,18 @@
 对应实现：[Game](../../Server/src/Serve100.Game/LocalRevival.cs)、[Host](../../Server/src/Serve100.Host/LocalRevivalModule.cs)、[生命周期](../../Server/src/Serve100.Host/LocalDeathLifecycle.cs)、[Protocol](../../Server/src/Serve100.Protocol/LocalRevivalPackets.cs)。原生 NOTI32 的匹配消费者33D6340读取 actor:u16/state:u8/flag:u8；状态1恢复完整 HP/MP。ACK41 的337E100在成功字节后读取 actor:u16/flag:u8。货币通知14保留119字节条目规则，不能用旧版本两字节成功包替代。
 
 独立向量和真实 SQLite/TCP 验证包含扣币、重放、回滚、替换 owner、实际十秒空闲超时和真实 C2S35 恢复。客户端按 X 界面与本轮迁移后的画面仍为 **NOT_OBSERVED**；发送完成不能等同于界面已验收。当前代码的整包结果以对应构建收据为准。
+
+## C9 酒馆恢复和魔王契约
+
+死亡放弃和洞察死亡退回在回城事务中保存角色虚弱的批次及剩余秒数。存活退出和已通关返回不新建虚弱。回城仍发一次 N33(10)，待 C35 确认后才开始计时并允许恢复。再次选角完成城镇同步时按已存体力发 N4，避免重播死亡演出。离线、副本中、决斗场和命运抉择期间暂停计时。历史角色没有虚弱记录时按正常体力处理，不能扣费或消耗契约。
+
+本服采用台湾 `008545f0` 的 `GameServer.DevilRecovery.cs` 所用的 600 秒在线城镇恢复时间，按本版起点 10 线性恢复至 100。台湾源码的起点 50 和黑钻常开免虚弱策略没有移植。计时按当前会话及角色批次隔离，每满 10 秒提交一次并发 N4，结束时清除状态并发 N4(100)。切换场景或断开时，距上次保存不足 10 秒的进度可能丢失。恢复时间和线性曲线属于本地适配，仍需实机核对。
+
+本版 `04ADAF3D–04ADAF58` 发 U16 选项。成功回包 S9 为成功字节及扣费后 U32 金币余额，随后 N4(100)。契约使用量发生变化时由现有 S897 通知。对应 S9 消费者为 `033D23D0`，N4 注册及 U8 消费者为 `0345253D` 和 `0344E490`。无虚弱、已自然恢复或重复点击回错误 19 及 N4(100)。储存层在准备及事务内重新核对角色、使用量和资产，恢复状态与扣费一起提交。
+
+* 选项 0 走普通酒馆。依据 `04ADACDC–04ADAD26`、`05A60E30`、本版 PVF `etc/(r)serverparameter.etc` 的 `[stamina recovery cost]` 和台湾 `GameServer.NativeStamina.cs`，6 至 100 级可用。99 项价格从 1 级起算，100 级沿用末项。金币为等级价乘以 `100 − 已同步体力` 再除以 90 向下取整。6 至 19 级免费，20 级完整恢复 5000，100 级完整恢复 61780。余额不足回 22，不消耗契约。`04ADAD02` 的另一全局状态会使报价翻倍，尚无本服对应状态依据，未启用。
+* 选项 1 走魔王契约商品 100538、模板 2681930 的第 5 槽。校验账号有效期和当前角色当日剩余次数，日限 10 次，使用失败回 126，不扣金币。到期与点击同时发生时优先自然恢复。
+
+115 对照了 `DNF115自修版-完整源码-20261226.zip!/src/DNF115CN.Game/DNF115CN/Game/Protocol/Handlers/Cn115DevilStaminaHandler.cs` 和 `115cn-main.zip!/115cn-main/src/DNF115CN.Game/DNF115CN.Game.Protocol.Handlers/Cn115DevilStaminaHandler.cs`。这两份接受选项 0/1 后都走第 5 槽，不能据此将两个按钮都计为契约使用。`115CN服务端源码_20261201_1824.zip` 未发现同名处理器。
+
+实现见 [LocalTownStamina](../../Server/src/Serve100.Game/LocalTownStamina.cs) 与 [LocalTownStaminaModule](../../Server/src/Serve100.Host/LocalTownStaminaModule.cs)。[Revival C9 定向回归](../../Server/tests/Serve100.Tests/RevivalMigrationTests.Stamina.cs) 使用临时 SQLite 覆盖回城确认、在线与离线计时、余额不足、重复点击、契约消费、事务回滚和重登。客户端界面仍待验收。

@@ -93,7 +93,7 @@ public static partial class LocalRaidModule
                 }
                 if(members.Any(p=>!p.Live))return false;
                 paid=await store.AdmitRaidAsync(team.State,inputs,token);
-                team.State=team.State with {Timer=LocalRaidTimer.Begin(time)};
+                team.State=team.State with {Timer=LocalRaidTimer.Begin(time),PaidEntry=LocalRaid.Ticket(team.State)};
                 return true;
             }
             catch(Exception e) when(e is InvalidDataException or LocalEntryPersistenceException or LocalEntryLeaseException)
@@ -127,14 +127,19 @@ public static partial class LocalRaidModule
                 if(winner.Team!=team||!winner.Live||winner.Context.Session.Snapshot.Get<LocalRaidState>()!=raid)return;
                 if(raid.Key==0)
                 {
+                    await Cancel(i=>i.From==winner||i.To==winner);
                     winner.Team=null;team.Seats.RemoveAll(s=>s.Online==winner);
-                    await Retain(team);return;
+                    await Retain(team,winner);return;
                 }
                 if(team.State.Instance!=raid.Instance)return;
                 if(raid.LastRun==team.State.LastRun)
                 {
                     if(raid.Timer is {} timer&&timer.Reported>(team.State.Timer?.Reported??-1))
+                    {
+                        bool opened=timer.Running&&team.State.Timer is {Running:false};
                         team.State=team.State with {Timer=timer,Classic=raid.Classic};
+                        if(opened&&raid.ValidClassic)await Persist(team);
+                    }
                     return;
                 }
                 if(run is not {DungeonCleared:true,Definition:{} map}||run.RunId!=raid.LastRun
@@ -155,9 +160,18 @@ public static partial class LocalRaidModule
                 }
                 await Publish(team);
                 foreach(var (p,mail) in screens)
-                    if(raid.Classic!=null&&p.Context.Session.Snapshot.Get<LocalAccountSnapshot>() is {} recipient)
+                {
+                    var snapshot=p.Context.Session.Snapshot;
+                    if(raid.Classic is {Prey:false,Finished:true}&&snapshot.Get<LocalAccountSnapshot>() is {} account
+                        &&snapshot.Get<LocalDungeonState>() is null or {Phase:LocalDungeonPhase.Idle}
+                        &&snapshot.Get<LocalTownRecovery>()?.Current(account)!=true)
+                        await Area(p);
+                    if(raid.Classic is not {Prey:true})
+                        await LocalRaidCardsModule.StageAsync(p.Context,0,mail,CancellationToken.None);
+                    else if(raid.Finished)await LocalRaidTrophyModule.RefreshAsync(p.Context,0,CancellationToken.None);
+                    if(raid.Classic!=null&&snapshot.Get<LocalAccountSnapshot>() is {} recipient)
                         await LocalCommerceModule.ProjectMailAlarmAsync(p.Context,0,recipient,CancellationToken.None);
-                    else await LocalRaidCardsModule.StageAsync(p.Context,0,mail,CancellationToken.None);
+                }
             }
             finally{gate.Release();}
         }

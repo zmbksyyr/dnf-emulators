@@ -40,6 +40,18 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
         try
         {
             LocalEquipmentCraftRules.RequireTown(account);
+            bool prey=LocalEquipmentCraftRules.IsPreyCraft(craft.Method);
+            if(prey)
+            {
+                if(context.Snapshot.Get<LocalRaidState>() is {Key:not 0})return Reject("The raid has started");
+                craft=craft with {ForgeLobby=context.Snapshot.Get<LocalChannelState>() switch
+                {
+                    null or {Kind:LocalChannelKind.Town,WulingChannel:false}=>null,
+                    {Ready:true,Kind:LocalChannelKind.Fiendwar,Position:{Town:57,Area:1} fiend}=>fiend,
+                    {Ready:true,Kind:LocalChannelKind.Prey,Position:{Town:59,Area:1} forge}=>forge,
+                    _=>throw new InvalidDataException("Equipment forge is not available on this channel")
+                }};
+            }
             bool blackCrowTool=craft.Method is LocalEquipmentCraftMethod.BlackCrowSelect or LocalEquipmentCraftMethod.BlackCrowTransfer;
             if(blackCrowTool&&(context.Snapshot.Get<LocalChannelState>() is {Kind:not LocalChannelKind.Town}
                 ||context.Snapshot.Get<LocalRaidState>() is {Key:not 0}))
@@ -60,6 +72,11 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
             var run=context.Snapshot.Get<LocalDungeonState>();var recovery=context.Snapshot.Get<LocalTownRecovery>();
             if(run is not null && run.Current(account) && run.Phase!=LocalDungeonPhase.Idle || recovery is not null && recovery.Current(account))
                 return Reject("Equipment crafting is unavailable during dungeon selection or town recovery");
+            bool nativeTransfer=craft.Method is LocalEquipmentCraftMethod.Carve or LocalEquipmentCraftMethod.Convert or LocalEquipmentCraftMethod.ChronicleBreath
+                ||craft.Method==LocalEquipmentCraftMethod.Inherit&&craft.InheritDeviceId==uint.MaxValue;
+            if(nativeTransfer&&(context.Snapshot.Get<LocalChannelState>() is {Kind:not LocalChannelKind.Town}
+                ||context.Snapshot.Get<LocalRaidState>() is {Key:not 0}))
+                return Reject("Equipment transfer requires a regular town");
             if(craft.Method is LocalEquipmentCraftMethod.Inherit or LocalEquipmentCraftMethod.TextureChange
                 && context.Snapshot.Get<LocalChannelState>() is {} channel
                 && LocalRaid.IsLobby(channel.Kind))
@@ -91,7 +108,25 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
                 var material=rows.SingleOrDefault(row=>row.Location==0 && row.Slot==craft.MaterialSlot && row.Template.Kind==LocalItemKind.Stackable);
                 try
                 {
-                    if(blackCrowTool)LocalEquipmentCraftRules.PrepareBlackCrowTools(before,craft,catalog);
+                    if(prey)
+                    {
+                        if(target.Template.TemplateId!=craft.TemplateId||catalog is not ILocalPreyCraftCatalog forge)
+                            return Reject("Prey forge source changed");
+                        forge.PreparePrey(craft,target);
+                    }
+                    else if(blackCrowTool)LocalEquipmentCraftRules.PrepareBlackCrowTools(before,craft,catalog);
+                    else if(nativeTransfer)
+                    {
+                        if(catalog is not ILocalEquipmentTransferCatalog transfer || target.Template.TemplateId!=craft.TemplateId
+                            || (craft.Method is LocalEquipmentCraftMethod.Convert or LocalEquipmentCraftMethod.ChronicleBreath
+                                ? material is null || material.Template.TemplateId!=craft.BookItemId
+                                : craft.Mode!=1 && !rows.Any(x=>x.Location==0 && x.Slot==craft.SourceSlot
+                                    && x.Template.TemplateId==craft.InheritTargetId && x.Template.Kind!=LocalItemKind.Stackable)))
+                            return Reject("Equipment transfer source or destination changed");
+                        transfer.PrepareTransfer(craft);
+                        if(craft.Method==LocalEquipmentCraftMethod.ChronicleBreath&&target.Raw119[39]==1)
+                            transfer.PrepareTransfer(craft with {BookItemId=System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(target.Raw119.AsSpan(40,4))});
+                    }
                     else if(craft.Method==LocalEquipmentCraftMethod.Purify)
                     {
                         if(catalog is not ILocalPurifyCatalog purify || target.Template.TemplateId!=craft.TemplateId

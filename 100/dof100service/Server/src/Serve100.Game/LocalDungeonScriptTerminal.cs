@@ -139,7 +139,7 @@ public static class LocalDungeonScriptTerminal
         var proof=input.ScriptTerminal??throw new InvalidDataException("Script terminal receipt omits its qualification");
         if(proof.Cinematic is not null)
         {
-            LocalDungeonCinematicDestroy.ValidateQuest(quest,proof.QuestId,proof.QuestHash,input.Dungeon);
+            LocalDungeonCinematicDestroy.ValidateQuest(quest,proof.QuestId,proof.QuestHash,input.Dungeon,input.MapId);
             ValidateCommitted(input,result,receipt,readDependency);return;
         }
         var binding=Binding(input.Dungeon,input.MazeIndex,input.RoomX,input.RoomY,input.MapId,input.Maps);

@@ -36,18 +36,21 @@ internal static partial class CommerceIntegrationTests
             using var socket=await fixture.Open();await Enter(socket);
             byte[] query=Convert.FromHexString("0C0000004D61696C526563656976657200");
             await Send(socket,324,query,70);
-            Check.Bytes(Convert.FromHexString("010C0000004D61696C52656365697665720601000000000000"),(await Expected(socket,1,324,70)).Body);
+            Check.Bytes(Convert.FromHexString("010C0000004D61696C52656365697665720001000000000000"),(await Expected(socket,1,324,70)).Body);
             await Send(socket,324,Convert.FromHexString("0A0000004D61696C53656E64657200"),71);Check.Bytes([0,7,0],(await Expected(socket,1,324,71)).Body);
             await Send(socket,324,query.Concat(new byte[1]).ToArray(),72);Check.Bytes([0,2,0],(await Expected(socket,1,324,72)).Body);
             // Independent native-field request literals, without transport/plaintext alignment padding.
-            byte[] single=Convert.FromHexString("0C0000004D61696C52656365697665726400000000000000000000000000000500000068656C6C6F0000000000");
-            await Send(socket,94,single,73);Check.Bytes([1],(await Expected(socket,1,94,73)).Body);AssertBag((await Expected(socket,0,13,73)).Body,9795,8);
+            query[^1]=7;
+            await Send(socket,324,query,73);
+            Check.Bytes(Convert.FromHexString("010C0000004D61696C52656365697665720701000000000000"),(await Expected(socket,1,324,73)).Body);
+            byte[] single=Convert.FromHexString("0C0000004D61696C52656365697665726400000000000000000000000000000500000068656C6C6F0000000007");
+            await Send(socket,94,single,74);Check.Bytes([1],(await Expected(socket,1,94,74)).Body);AssertBag((await Expected(socket,0,13,74)).Body,9795,8);
             var receiver=fixture.Account.Characters.Single(c=>c.Name=="MailReceiver");goldMail=receiver.Gameplay.Mailbox.Mails.Single().MailId;
             long senderRevision=fixture.Account.Selected!.Revision,recipientRevision=receiver.Revision;
-            await Send(socket,94,single,73);Check.Bytes([1],(await Expected(socket,1,94,73)).Body);AssertBag((await Expected(socket,0,13,73)).Body,9795,8);
+            await Send(socket,94,single,74);Check.Bytes([1],(await Expected(socket,1,94,74)).Body);AssertBag((await Expected(socket,0,13,74)).Body,9795,8);
             Check.Equal(senderRevision,fixture.Account.Selected!.Revision);Check.Equal(recipientRevision,fixture.Account.Characters.Single(c=>c.Name=="MailReceiver").Revision);
-            byte[] multi=Convert.FromHexString("0C0000004D61696C526563656976657200000000020003000A000000010000000004000A000000010000000300000074776F0000000000");
-            await Send(socket,315,multi,74);Check.Bytes([1],(await Expected(socket,1,315,74)).Body);AssertBag((await Expected(socket,0,13,74)).Body,7795,6);
+            byte[] multi=Convert.FromHexString("0C0000004D61696C526563656976657200000000020003000A000000010000000004000A000000010000000300000074776F0000000007");
+            await Send(socket,315,multi,75);Check.Bytes([1],(await Expected(socket,1,315,75)).Body);AssertBag((await Expected(socket,0,13,75)).Body,7795,6);
             var escrow=fixture.Account.Characters.Single(c=>c.Name=="MailReceiver").Gameplay.Mailbox.Mails.Single(m=>m.Attachments.Length==2);
             multiMail=escrow.MailId;
             firstClaim=escrow.Attachments[0].ClaimId;secondClaim=escrow.Attachments[1].ClaimId;

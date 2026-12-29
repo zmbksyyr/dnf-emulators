@@ -166,8 +166,21 @@ public static partial class LocalDungeonCombatRules
     {
         ushort first=LocalDungeonNavigation.ActorBase(run with {Room=room});
         return room.Monsters.Select((m,i)=>(m,i)).All(row=>!row.m.BlocksRoom||run.DeadActors.Contains(checked((ushort)(first+row.i)))
+            ||LocalOperationHope.Controller(run.Definition,row.m)
             ||run.Gate==37&&LocalGuildDungeon.Removed(run,room,row.m.Code));
     }
+    // 战斗提交和战令复核都从本次死亡前后的演员集合推导，不以收据里的结果作判断依据。
+    // 同坐标剧情层可独立清场。倒塌的王座基础房只切层，不能替结局地图提交清图。
+    internal static bool ClearsRoomOnDeath(LocalDungeonState before,LocalDungeonState next,LocalDungeonRoom room,
+        bool pendingMonsterHunt)
+        =>!pendingMonsterHunt&&!LocalDungeonNavigation.ThroneFinale(before.Definition!,room)
+            &&!LocalChaosStory.IsInner(before.Definition,room)
+            &&(LocalWisdomStory.Loaded(before)?!before.DungeonCleared:!before.ClearedRooms.Contains((room.X,room.Y)))
+            &&RoomCleared(next,room);
+    internal static bool ClearsDungeonOnDeath(LocalDungeonState before,LocalDungeonState next,LocalDungeonRoom room,
+        bool roomClear,bool pendingPassiveHunt,bool cinematic)
+        =>roomClear&&LocalStoryDungeonRules.CanFinish(before,room,pendingPassiveHunt)
+            &&(before.Definition!.Tournament is not null?LocalTournamentRules.Completed(next):DungeonClearEvidence(next,room,cinematic));
     // 通关用假 Boss：客户端不把它当 Boss、也不发 C117，其普通击杀收据就是通关事实
     // （如任务3352 疑惑之村53/maze2 map76387 的 75100）。
     public const uint DungeonClearFakeBossCode=75100;
@@ -191,7 +204,7 @@ public static partial class LocalDungeonCombatRules
             &&definition.SpiritHeaven is null&&definition.WisdomReward is null
             &&(!definition.DedicatedDropsOnly||LocalEmpireArenaRules.Supported(definition.Id))
             &&definition.LegacyStage is null&&definition.OzmaRewards is null&&definition.SirocoRewards is null
-            &&room.ScriptTransfer is null&&room.CinematicDestroys.IsEmpty&&room.StormCleanup is null
+            &&room.ScriptTransfer is null&&(room.CinematicDestroys.IsEmpty||room.IndependentStage)&&room.StormCleanup is null
             &&!LocalWisdomStory.CombatLayer(definition,room)&&!ForgottenForestRoom(definition,room)
             &&room.Monsters.Any(m=>m.BlocksRoom)&&room.Monsters.All(m=>m.Type<3)
             &&room.Monsters.Select((m,i)=>(m,i)).All(row=>!row.m.BlocksRoom||dead(row.i));
@@ -267,7 +280,7 @@ public static partial class LocalDungeonCombatRules
     {
         foreach(uint map in RoomMaps(room))yield return map;
         // 结尾非战斗舞台随主房清除，智慧剧情 12176 等战斗层则要单独完成。
-        if(room.CinematicLayer is {} layer&&!LocalWisdomStory.CombatLayer(definition,room))yield return layer.MapId;
+        if(room.CinematicLayer is {SharedDestination:false} layer&&!LocalWisdomStory.CombatLayer(definition,room))yield return layer.MapId;
     }
     public static string DeathKey(LocalDungeonState run,LocalDungeonRoom room,ushort actor)=>$"dungeon-death:{run.RunId:N}:{run.Definition!.MazeIndex}:{room.X}:{room.Y}:{actor}";
     public static string RoomKey(LocalDungeonState run,LocalDungeonRoom room)=>$"dungeon-room-clear:{run.RunId:N}:{run.Definition!.MazeIndex}:{room.X}:{room.Y}";
@@ -277,6 +290,17 @@ public static partial class LocalDungeonCombatRules
         foreach(uint map in QuestRoomMaps(run.Definition!,room))character=LocalQuestsRules.AdvanceDungeon(character,assets,
             new(RoomKey(run,room)+":"+map,checked((int)run.Definition!.Id),LocalQuestDungeonEventKind.RoomCleared,MapId:map,Difficulty:run.Definition.Difficulty),quests);
         return character;
+    }
+    // 100CN 单人 C39 的玩家伤害行。剧情和罗什都要区分真击杀与脚本移除。
+    public static bool PlayerDamageKill(LocalDungeonDeathCommand report,ushort player)
+    {
+        if(report.GmAuthorized||player is 0 or ushort.MaxValue||report.ReportedOwnerKey!=player
+            ||!BodyMatches(report)||report.CompleteBody[30]!=1)return false;
+        var row=report.CompleteBody.AsSpan()[31..];
+        return BinaryPrimitives.ReadUInt16LittleEndian(row)==0x0111
+            &&BinaryPrimitives.ReadUInt16LittleEndian(row[2..])==player
+            &&BinaryPrimitives.ReadUInt64LittleEndian(row[4..])>0
+            &&BinaryPrimitives.ReadUInt16LittleEndian(row[12..])>0&&report.CompleteBody[82]==0;
     }
     public static bool BodyMatches(LocalDungeonDeathCommand command)
     {
@@ -605,15 +629,13 @@ public static partial class LocalDungeonCombatRules
         if(run.Definition is not {} definition)throw new InvalidDataException("Uncredited cleanup is outside the boss room");
         if(room.X!=definition.BossX||room.Y!=definition.BossY)
         {
-            // 代号：希望的 QuestClearCheck 在目标清完后执行 GET OUT，不发奖励。
-            // 只提交本房生成的检查器退场，普通怪仍由 RoomCleared 逐一核对。
+            // 希望的控制器若上报 GET OUT，只提交本房生成位的无奖励退场。
             if(definition is {Id:LocalOperationHope.Dungeon,Hope:not null}
                 &&endingReport is {ReportedOwnerKey:ushort.MaxValue,CompleteBody.Length:74} hope
                 &&hope.ActorKey==cleanupActor&&BodyMatches(hope)&&hope.CompleteBody[68]==7)
             {
                 int index=cleanupActor-LocalDungeonNavigation.ActorBase(run with {Room=room});
-                if(index>=0&&index<room.Monsters.Length
-                    &&room.Monsters[index] is {Type:0,Code:109006519 or 109006520 or 109006521 or 109006522})
+                if(index>=0&&index<room.Monsters.Length&&LocalOperationHope.Controller(definition,room.Monsters[index]))
                     return cleanupActor;
             }
             // 第一次觉醒剧情副本(7123)：客户端切到剧情/过场层时，会用零行 owner=FFFF
@@ -696,6 +718,7 @@ public static partial class LocalDungeonCombatRules
             var input=JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(receipt.Input)??throw new InvalidDataException("Death input is absent");
             if(!SupportedDeathSource(input))throw new InvalidDataException("Committed death source is invalid");
             var result=JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(receipt.Result)??throw new InvalidDataException("Death result is absent");
+            LocalChaosStory.ValidateCommitted(account,assets,run,room,input,result,receipt);
             var body=Convert.FromBase64String(input.Body).ToImmutableArray();
             if(body.Length<74)throw new InvalidDataException("Committed death report is incomplete");
             bool gm=input.Source==GmSource&&input.Version==GmVersion;
@@ -831,14 +854,34 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
     {
         if(enabled&&command is LocalSirocoDamageCommand damage)return LocalSirocoDamage.Apply(damage,context,_time);
         if(enabled&&command is LocalFiendPlanetCommand planet)return LocalFiendPlanet.Apply(planet,context,_time);
-        if(command is not (LocalDungeonDeathCommand or LocalDungeonDrainCleanupCommand or LocalSirocoDrainCommand))return await inner.ExecuteAsync(command,context,token);
+        if(command is not (LocalDungeonDeathCommand or LocalDungeonDrainCleanupCommand or LocalSirocoDrainCommand or LocalFiendDrainCommand))return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         var run=context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
         var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Result(LocalDungeonCombatStatus status,ushort actor=0,string? reason=null)=>new("LocalDungeonCombat",
             new LocalDungeonCombatOutcome(status,account,assets,run,actor,Reason:reason));
         LocalDungeonDeathCommand report;
-        if(command is LocalSirocoDrainCommand coffin)
+        if(command is LocalFiendDrainCommand fiend)
+        {
+            if(fiend.RunId!=run.RunId||run.Gate!=LocalClassicRaidRun.FiendGate||run.DungeonCleared
+                ||run.FiendPlanet is not {PendingDeath:{} pendingDeath} planetState
+                ||run.Definition?.Id!=planetState.Dungeon||run.Room is not {} bossRoom
+                ||!LocalFiendPlanet.InRoom(planetState.Dungeon,bossRoom.MapId))
+                return Result(LocalDungeonCombatStatus.Rejected,reason:"Obsolete Fiend War death");
+            // 破防后零血可晚到 15 秒。单人快速击杀也可能只发带伤害行的 C39 和同一对象的 C117。
+            if(!planetState.Defeated)
+            {
+                if(fiend.Confirmation is not {} confirm||confirm.Actor!=pendingDeath.ActorKey
+                    ||confirm.ReportedOwnerKey!=run.CharacterId||run.PartyMemberCount!=1
+                    ||!LocalDungeonCombatRules.PlayerDamageKill(pendingDeath,run.CharacterId)||assets==null)
+                    return Result(LocalDungeonCombatStatus.Rejected,reason:"Missing Fiend War kill confirmation");
+                try{LocalDungeonSettlementRules.ConfirmationTarget(account,assets,run,confirm);}
+                catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,reason:error.Message);}
+            }
+            report=pendingDeath;
+            run=run with {FiendPlanet=planetState with {Mode=9,Hp=0,PendingDeath=null}};
+        }
+        else if(command is LocalSirocoDrainCommand coffin)
         {
             if(coffin.RunId!=run.RunId||run.Gate!=LocalSirocoRun.Gate||run.SirocoDamage!=LocalSirocoDamage.Lethal
                 ||run.PendingSirocoDeath is not {} death)return Result(LocalDungeonCombatStatus.Rejected,reason:"Obsolete coffin death");
@@ -863,6 +906,20 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(LocalAbaddonMechanicsRules.Failed(run))return Result(LocalDungeonCombatStatus.Rejected,reason:"Abaddon attempt has failed");
         if(LocalSemiRaidDeadline.Expired(context.Snapshot,account,run,_time.GetUtcNow()))
             return Result(LocalDungeonCombatStatus.Rejected,reason:"Semi-raid time limit reached");
+        if(LocalDungeonStoryScene.IsEnding(run)&&LocalEntryRules.Owns(account,context.SessionId)&&run.Current(account))
+            return await LocalDungeonStoryScene.RemoveActorAsync(store,quests,account,assets,run,report,token);
+        // 12974 的代理移除可以晚于切图。只确认已击败的外层首领对应的空行报告。
+        if(run.Room is {} outer&&LocalChaosStory.IsRoom(run.Definition,outer)&&LocalEntryRules.Owns(account,context.SessionId)
+            &&run.Current(account)&&report.ReportedOwnerKey==ushort.MaxValue)
+        {
+            if(assets is null||!assets.Current(account))assets=await store.ReadAssetsAsync(account,token);
+            try
+            {
+                if(LocalChaosStory.AcknowledgeProxy(account,assets,run,report))return Result(LocalDungeonCombatStatus.Accepted);
+                if(LocalChaosStory.Returned(run))LocalChaosStory.ValidateReturn(account,assets,run);
+            }
+            catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,reason:error.Message);}
+        }
         // 剧情过场里客户端会以 actor0 + ownerFFFF + 零行 body 上报"移除脚本演员"，
         // 此时玩家可能处于剧本死亡/HP0 状态，普通存活校验会拒掉，导致过场不结束、
         // 一直播放动画。这里把它当无副作用脚本移除接受，不写死亡/奖励/清房事实。
@@ -878,6 +935,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             // 带召唤 APC 伤害统计的击杀必须在有效房间核对消耗收据，不能按过场移除应答。
             // 航路占位怪必须等房间加载后再清理，提前确认会让客户端停止重报。
             if(run.Definition is {Id:100000197 or LocalWeiyangStory.Dungeon}
+                ||run.Room is {} pendingRoom&&LocalChaosStory.IsRoom(run.Definition,pendingRoom)
                 ||run.Phase==LocalDungeonPhase.Loading&&run.Room?.StormCleanup is {} dummy
                     &&report.ActorKey==LocalDungeonNavigation.ActorBase(run)+dummy.Index
                 ||report.ReportedOwnerKey==ushort.MaxValue&&LocalDungeonCombatRules.BodyMatches(report)
@@ -913,6 +971,16 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                 catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,shared,error.Message);}
                 return Result(LocalDungeonCombatStatus.Replay,shared,"Story ending shares the committed boss death");
             }
+        }
+        // 同一段过场还会继续移除友方演员。确认原生退场即可，不改已冻结的清场和奖励。
+        if(run.DungeonCleared&&!run.InCinematicLayer&&LocalStoryDungeonRules.IsStory(run)
+            &&LocalDungeonCinematicDestroy.Matches(report)&&room.MovieTerminal is {} terminalSlot)
+        {
+            int origin=LocalDungeonNavigation.ActorBase(run);
+            if(report.ActorKey>=origin&&report.ActorKey<origin+room.Monsters.Length
+                &&room.Monsters[(int)report.ActorKey-origin].StoryFriend
+                &&run.DeadActors.Contains(checked((ushort)(origin+terminalSlot))))
+                return Result(LocalDungeonCombatStatus.Accepted);
         }
         if(context.Snapshot.Get<LocalDungeonSettlementState>() is {} settlement&&settlement.Current(account,run)
             &&(settlement.ExitOption is not null||!run.DungeonCleared||!LocalDungeonCombatRules.IsSettlementAltar(run,room,report.ActorKey)))
@@ -960,10 +1028,11 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         ushort first=LocalDungeonNavigation.ActorBase(run with {Room=room});
         int index=actor-first;
         if(index<0||index>=room.Monsters.Length)return Result(LocalDungeonCombatStatus.Rejected,actor,"Object is not a generated spawn in this room");
+        if(!LocalChaosStory.AllowDeath(run,room,index,report))
+            return Result(LocalDungeonCombatStatus.Rejected,actor,"Actor does not belong to the current Aventus battle or ending");
         var monster=room.Monsters[index];
-        if(run.Gate==LocalClassicRaidRun.FiendGate&&monster is {Type:3,Dummy:false,BlocksRoom:true}
-            &&LocalFiendPlanet.InRoom(run.Definition!.Id,room.MapId)&&run.FiendPlanet is not {Defeated:true})
-            return Result(LocalDungeonCombatStatus.Rejected,actor,"Fiend War boss planets are incomplete");
+        if(LocalOperationHope.Controller(run.Definition,monster)&&!LocalDungeonCombatRules.IsBossCleanupReport(report,monster))
+            return Result(LocalDungeonCombatStatus.Rejected,actor,"Operation Hope controller is not a combat target");
         bool controller=run.Gate==LocalSirocoRun.Gate&&LocalSirocoDamage.Removal(run.Definition!.Id,monster,report);
         if(controller&&run.SirocoDamage!=LocalSirocoDamage.Lethal)
         {
@@ -990,7 +1059,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         }
         // A cinematic control dummy may only be removed by its frozen DESTROY,
         // never by an ordinary attributed kill (including a testing plugin).
-        if(monster.Dummy&&movieApplies&&LocalDungeonCinematicDestroy.Rule(room,index) is not null&&!cinematic&&!endingLayer)
+        if((monster.Dummy||room.IndependentStage)&&movieApplies&&LocalDungeonCinematicDestroy.Rule(room,index) is not null&&!cinematic&&!endingLayer)
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Cinematic control dummy requires its native destruction report");
         bool terminal=cinematic||LocalDungeonScriptTerminal.IsTarget(run,room,monster);
         if(terminal&&!cinematic&&!LocalDungeonScriptTerminal.ReportMatches(report,run))
@@ -1230,6 +1299,23 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         }
         if(run.DungeonCleared)return Result(LocalDungeonCombatStatus.Rejected,actor,"The completed run's death and experience facts are frozen");
         if(run.DeadActors.Contains(actor))return Result(LocalDungeonCombatStatus.Rejected,actor,"Death qualification was already consumed");
+        if(run.Gate==LocalClassicRaidRun.FiendGate&&monster is {Type:3,Dummy:false,BlocksRoom:true}
+            &&LocalFiendPlanet.InRoom(run.Definition.Id,room.MapId)&&run.FiendPlanet is not {Defeated:true})
+        {
+            if(run.FiendPlanet is not {} currentPlanet||currentPlanet.Dungeon!=run.Definition.Id||removal
+                ||context.Snapshot.Get<LocalRaidState>() is not {ValidClassic:true,Classic:{Prey:false,Single:false},Timer.Running:true})
+                return Result(LocalDungeonCombatStatus.Rejected,actor,"Fiend War boss planets are incomplete");
+            if(!report.GmAuthorized)
+            {
+                if(currentPlanet.Mode!=9&&(run.PartyMemberCount!=1||!LocalDungeonCombatRules.PlayerDamageKill(report,character.Id))
+                    ||currentPlanet.PendingDeath is {} held&&!held.CompleteBody.SequenceEqual(report.CompleteBody))
+                    return Result(LocalDungeonCombatStatus.Rejected,actor,"Fiend War boss planets are incomplete");
+                return new("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Deferred,account,assets,
+                    run with {FiendPlanet=currentPlanet with {PendingDeath=report}},actor,Apply:true,Reason:"Awaiting Fiend War boss confirmation"));
+            }
+            // 授权的服务端清怪命令本身负责提交死亡，不会再有客户端伤害或确认。
+            run=run with {FiendPlanet=currentPlanet with {Mode=9,Hp=0,PendingDeath=null}};
+        }
         if(run.Definition.Tournament is not null)
         {
             try{LocalTournamentRules.RequireNextDeath(run,actor);}
@@ -1347,21 +1433,14 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         // 击杀事实记入任务（零奖励/零掉落），并可放行本房间通关。
         bool questTargetRemoval=removal&&monster.Type==3
             &&LocalQuestsRules.IsPendingMonsterKillTarget(character,quests,run,monster.Code);
-        // 智慧剧情层(PR#166)复用同一房间的多段层内收尾，按 DungeonCleared 判断一次性清房；
-        // 其它房间仍按 ClearedRooms 去重。
-        bool clear=LocalDungeonCombatRules.RoomCleared(nextRun,room)
-            &&!LocalDungeonNavigation.ThroneFinale(run.Definition!,room)
-            &&(LocalWisdomStory.Loaded(run)?!run.DungeonCleared:!run.ClearedRooms.Contains((room.X,room.Y)))
-            &&(!pendingKill||questTargetRemoval||!removal&&LocalQuestsRules.CompletesPendingMonsterKillInRoom(character,quests,run,room,monster.Code));
-        if(clear)nextRun=nextRun with {ClearedRooms=nextRun.ClearedRooms.Add((room.X,room.Y))};
+        bool pendingMonsterHunt=pendingKill
+            &&(removal&&!questTargetRemoval||!LocalQuestsRules.CompletesPendingMonsterKillInRoom(character,quests,run,room,monster.Code));
+        bool clear=LocalDungeonCombatRules.ClearsRoomOnDeath(run,nextRun,room,pendingMonsterHunt);
         bool pendingPassiveClear=LocalQuestsRules.HasPendingPassiveHuntInRoom(character,quests,nextRun,room);
-        bool dungeonClear=!run.DungeonCleared&&clear&&run.Definition.IsBossRoom(room)
-            &&(run.Definition.Tournament is not null?LocalTournamentRules.Completed(nextRun)
-                :LocalDungeonCombatRules.DungeonClearEvidence(nextRun,room,cinematic))
-            &&!pendingPassiveClear;
+        bool dungeonClear=LocalDungeonCombatRules.ClearsDungeonOnDeath(run,nextRun,room,clear,pendingPassiveClear,cinematic);
+        nextRun=LocalStoryDungeonRules.Record(nextRun,room,clear,dungeonClear);
         if(dungeonClear&&run.Definition.Hope is not null&&!LocalHopeAdmission.CanClear(assets,nextRun))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Operation Hope requires four paid areas and eight cleared rooms");
-        if(dungeonClear)nextRun=nextRun with {DungeonCleared=true,ClearElapsedMilliseconds=Elapsed(run.StartedAtTimestamp)};
         nextRun=LocalAbaddonMechanicsRules.Killed(run,nextRun,monster,clear,_time.GetTimestamp(),_time.TimestampFrequency);
         var change=removal?new LocalProgressionChange(character.Level,character.Stats,character.Gameplay.Progression)
             :LocalProgressionRules.AddExperience(character.Job,character.Level,character.Stats,character.Gameplay.Progression,award,progression);
@@ -1395,9 +1474,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                 new(key,checked((int)run.Definition.Id),LocalQuestDungeonEventKind.MonsterKilled,checked((int)monster.Code),MonsterKind:monster.AiScriptIndex is null?1:2,MapId:room.MapId,Difficulty:run.Definition.Difficulty)
                 {Boss=monster.Type==3,Named=LocalDungeonNamedExperienceRules.IsNamed(run.Definition,monster)},quests);
         if(cinematic&&LocalNoireCinematic.Loaded(run))nextCharacter=LocalNoireCinematic.Advance(nextCharacter,scriptProof!,key,quests);
-        if(clear)nextCharacter=LocalDungeonCombatRules.AdvanceRoom(nextCharacter,assets,nextRun,room,quests);
-        if(dungeonClear)nextCharacter=LocalQuestsRules.AdvanceDungeon(nextCharacter,assets,
-            new($"dungeon-clear:{run.RunId:N}",checked((int)run.Definition.Id),LocalQuestDungeonEventKind.DungeonCleared,MapId:room.MapId,Difficulty:run.Definition.Difficulty),quests);
+        nextCharacter=LocalStoryDungeonRules.Advance(nextCharacter,assets,nextRun,room,quests,clear,dungeonClear);
         string result=JsonSerializer.Serialize(new LocalDungeonDeathReceiptResult(actor,actual,clear,dungeonClear,
             LocalDungeonCombatRules.RoomMaps(room),nextRun.ClearElapsedMilliseconds,nextRun.MonsterExperienceTotals)
             {Drops=ground,DropRuleHash=dropHash,QuestDrop=questDrop.Receipt,MaterialPolicy=materialProof,OculusBossPolicy=bossDrop?.Proof,Luck=dropPlan.Luck,FirstHunt=firstHunt,ApcIndependentPolicy=apcIndependent?LocalDungeonApcDropRules.Create(run,monster,dropHash,rewards):null});
@@ -1463,7 +1540,8 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         // 但不计入本人战令（证明校验要求 owner==本人，否则提交抛异常并终止会话导致掉线）。
         bool playerKill=!removal&&!assisted&&!report.GmAuthorized&&companion==0&&summoned is null&&!monster.Dummy&&monster.AiScriptIndex is null;
         var battlePassCombat=playerKill&&report.ReportedOwnerKey==character.Id
-            ?new LocalBattlePassCombatProof(run,nextRun,room,actor){PendingPassiveHunt=pendingPassiveClear}:null;
+            ?new LocalBattlePassCombatProof(run,nextRun,room,actor)
+                {PendingPassiveHunt=pendingPassiveClear,PendingMonsterHunt=pendingMonsterHunt}:null;
         try{write=battlePassCombat is not null
             ?await store.PrepareBattlePassCombatAsync(account,assets,nextCharacter,nextAssets,battlePassCombat,growth,token)
             :playerKill&&teammate&&growth is null&&!dungeonClear&&!run.InCinematicLayer
@@ -1487,10 +1565,5 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                 Result(LocalDungeonCombatStatus.Rejected,actor,"Commit rolled back")));
         }
         catch{write.Dispose();throw;}
-    }
-    private static uint Elapsed(long started)
-    {
-        long now=Stopwatch.GetTimestamp();
-        return started<=0||now<started?0:(uint)Math.Min(uint.MaxValue,(now-started)*1000d/Stopwatch.Frequency);
     }
 }

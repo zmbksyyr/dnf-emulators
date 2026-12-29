@@ -3,7 +3,7 @@ using System.Globalization;
 
 namespace Serve100.Game;
 
-public enum LocalExperienceItemKind { Fixed,Percent,Table,QuestGrowth,ClearGrowth }
+public enum LocalExperienceItemKind { Fixed,Percent,Table,QuestGrowth,ClearGrowth,LevelTicket }
 public sealed record LocalClearGrowthBonus(uint Percent,bool StackWithEvent,bool ExcludeValley=false);
 public sealed record LocalClearGrowthState(uint Item,long ExpiresAt)
 {
@@ -211,6 +211,9 @@ public static class LocalExperienceItemRules
             throw new InvalidDataException("Saved experience does not match the current level thresholds");
         switch(definition.Kind)
         {
+            // C410 成功回执是 U32。89 级升到 99 级的经验差已超过普通 C44 的 I32。
+            case LocalExperienceItemKind.LevelTicket when definition.Value>0&&definition.Bands.IsEmpty:
+                return definition.Value;
             case LocalExperienceItemKind.Fixed:
                 if(definition.Value is 0 or >int.MaxValue||!definition.Bands.IsEmpty)throw new InvalidDataException("Fixed experience item award is outside the native positive I32 range");
                 return definition.Value;

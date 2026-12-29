@@ -29,11 +29,14 @@ internal static class LevelTicketTests
         yield return("Level ticket Host send failure cannot undo committed growth or repeat native consumption",SendFailure);
         yield return("Level ticket real TCP native410 delta then committed views replay and reconnect",CommerceIntegrationTests.LevelTicketTcp);
         yield return("Level ticket event category shop metadata and description-declared quest grades",EventCategoryAndGrades);
+        yield return("Level ticket weighted ranges roll once, clear through previous level and retain new quests",Weighted);
+        yield return("Level ticket fixed multi-level growth commits one debit and only declared quest gold",FixedLevels);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
         yield return("Level ticket actual PVF490006067 complete acquisition registration and frozen use attributes",ActualResource);
         yield return("One-day event level tickets from GM templates and saved inventory upgrade Lv1 to Lv2 once",EventTickets);
+        yield return("PVF multi-level tickets match all four weighted resources and U32 delta at level 89",WeightedResources);
     }
     private static Task EventCategoryAndGrades()
     {
@@ -82,11 +85,13 @@ internal static class LevelTicketTests
         public Catalog Catalog=new(){TicketQuests=[Quest(201,47),Quest(202,48),Quest(203,47,"epic"),Quest(204,47) with {Job=1},
             Quest(205,47) with {Required=[[999]]},Quest(206,47) with {Collisions=[3156]},Quest(207,47) with {AdvancementChain=1}]};
         public long Now=1_000_000;
+        public Func<int,int>? Random;
+        public ILocalProgressionCatalog Progression=new ExperienceItemProtocolTests.Progression();
         public LocalLevelTicketReplay? Replay;
         public uint Count=>LocalItemRules.All(F.Assets).Where(i=>i.Template.TemplateId==Id).Aggregate(0u,(n,i)=>n+i.Count);
         public LocalLevelTicketCommand Request(ushort sequence=10)=>new(sequence,LocalItemRules.All(F.Assets).FirstOrDefault(i=>i.Template.TemplateId==Id)?.Slot??3,0);
-        public ICommandExecutor Executor=>new LocalLevelTicketExecutor(Store,Catalog,Catalog,new ExperienceItemProtocolTests.Progression(),
-            new ExperienceItemProtocolTests.Skills(),new ExperienceItemProtocolTests.Towns(),new FoundationExecutor(),()=>Now);
+        public ICommandExecutor Executor=>new LocalLevelTicketExecutor(Store,Catalog,Catalog,Progression,
+            new ExperienceItemProtocolTests.Skills(),new ExperienceItemProtocolTests.Towns(),new FoundationExecutor(),()=>Now,Random);
         public CommandContext Context()=>F.Context() with {Snapshot=F.Context().Snapshot with {Modules=Replay is null?F.Context().Snapshot.Modules:
             F.Context().Snapshot.Modules!.SetItem(typeof(LocalLevelTicketReplay),Replay)}};
         public async Task<LocalLevelTicketOutcome> Apply(LocalExperienceItemStatus expected,LocalLevelTicketCommand? command=null)
@@ -106,6 +111,93 @@ internal static class LevelTicketTests
             {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
             return new(){F=f,Store=new(f.Store)};
         }
+    }
+    private static LocalLevelTicketDefinition Multi(string weights,string explain="主线及普通任务")
+    {
+        int levels=weights.Split(' ').Length/3;
+        string text=Text.Replace("[levelup range]\n1",$"[levelup range]\n{levels}")
+            +$"[booster info]\n[etc]\n1 {weights}\n[/etc]\n[/booster info]\n[explain]\n`{explain}`\n";
+        return LocalLevelTicketResources.Parse(Template,text);
+    }
+    private static async Task Weighted()
+    {
+        var rule=Multi("1 50000 1 1 30000 2 1 10000 3");
+        foreach(var (pick,levels) in new[]{(0,1),(49999,1),(50000,2),(79999,2),(80000,3),(89999,3)})
+            Check.Equal((byte)levels,rule.Roll(total=>{Check.Equal(90000,total);return pick;}));
+        Check.Throws<InvalidDataException>(()=>Multi("1 0 1 1 0 2"));
+        Check.Throws<InvalidDataException>(()=>Multi("1 5 1 1 5 1"));
+        Check.Throws<InvalidDataException>(()=>LocalLevelTicketResources.Parse(Template,Text.Replace("[levelup range]\n1","[levelup range]\n3")));
+        var f=await Fixture.Create();var request=f.Request();int calls=0;
+        f.Random=_=>{calls++;return 80000;};
+        f.Catalog=new(){Definition=rule,TicketQuests=[Quest(211,47,"epic") with {MaximumLevel=47},
+            Quest(212,49,"common unique") with {Required=[[211]]},Quest(213,50,"epic"),Quest(214,47,"side"),
+            Quest(215,48,"normal") with {EquipmentSlotQuest=true}]};
+        long gold=f.F.Assets.Gold;
+        var result=await f.Apply(LocalExperienceItemStatus.Used,request);
+        Check.Equal(11500u,result.Experience);Check.Equal((ushort)6,result.Sp);Check.Equal((ushort)3,result.Tp);
+        var actor=f.F.Account.Selected!;Check.Equal((byte)50,actor.Level);Check.Equal(122500UL,actor.Gameplay.Progression.Experience);
+        Check.Equal((ushort)10,actor.Gameplay.DuelSkills!.Tp);Check.Equal(gold,f.F.Assets.Gold);
+        foreach(ushort id in new ushort[]{211,212})Check.Equal((byte)1,actor.Gameplay.Quests.Cleared.GetValueOrDefault(id));
+        foreach(ushort id in new ushort[]{213,214,215})Check.Equal((byte)0,actor.Gameplay.Quests.Cleared.GetValueOrDefault(id));
+        await f.Apply(LocalExperienceItemStatus.Replay,request);
+        Check.Equal(1,calls);Check.Equal(2u,f.Count);
+        await f.F.Reconnect(Guid.NewGuid());Check.Equal((byte)50,f.F.Account.Selected!.Level);Check.Equal(2u,f.Count);
+        f.Replay=null;f.Now+=1000;
+        await f.Apply(LocalExperienceItemStatus.Used,request with {Sequence=11});
+        f.Now+=1000;await f.Apply(LocalExperienceItemStatus.Used,request with {Sequence=12});
+        f.Now+=1000;await f.Apply(LocalExperienceItemStatus.Replay,request with {Sequence=11});
+        Check.Equal(3,calls);Check.Equal(0u,f.Count);
+    }
+    private static async Task FixedLevels()
+    {
+        var rule=Multi(string.Join(" ",Enumerable.Range(1,10).Select(n=>$"1 {(n==10?100000:0)} {n}")),
+            "主线及普通任务。自动完成的任务只能获得金币奖励。");
+        var f=await Fixture.Create();var request=f.Request();
+        f.Random=_=>throw new InvalidOperationException("Fixed ticket cannot draw another outcome");
+        f.Catalog=new(){Definition=rule,TicketQuests=[Quest(221,47,"epic"),Quest(222,56,"normal"),Quest(223,57,"epic")]};
+        var gold=f.F.Assets.Gold;
+        var result=await f.Apply(LocalExperienceItemStatus.Used,request);
+        Check.Equal((byte)57,f.F.Account.Selected!.Level);Check.Equal(48600u,result.Experience);
+        Check.Equal((ushort)20,result.Sp);Check.Equal((ushort)10,result.Tp);
+        Check.Equal(2u,f.Count);Check.Equal(1,LocalItemRules.All(f.F.Assets).Length);
+        await f.Apply(LocalExperienceItemStatus.Replay,request);await f.F.Reconnect(Guid.NewGuid());
+        Check.Equal(gold+1000,f.F.Assets.Gold);Check.Equal(2u,f.Count);
+    }
+    private static async Task WeightedResources()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        uint[] ids=[2683638,10099881,10151466,10319069];
+        var items=new LocalPvfItemTemplates(provider);items.Prepare(ids);
+        foreach(uint id in ids)
+        {
+            var def=items.GetLevelTicket(id)??throw new InvalidDataException($"Unregistered weighted ticket {id}");
+            if(id==2683638)
+            {
+                Check.True(def.LevelWeights.SequenceEqual([((byte)1,50000),((byte)2,30000),((byte)3,10000)]));
+                Check.True(!def.QuestGold);
+            }
+            else {Check.Equal((byte)10,def.Roll());Check.True(def.QuestGold);}
+        }
+        var f=await Fixture.Create();var c=f.F.Account.Selected!;
+        var progression=new LocalProgressionCatalog(provider);progression.Prepare([c.Job]);f.Progression=progression;
+        ulong start=(ulong)progression.ThresholdForNext(88);
+        await f.F.Save(c with {Level=89,Gameplay=c.Gameplay with {Progression=c.Gameplay.Progression with {Experience=start}}});
+        f.Catalog.Definition=items.GetLevelTicket(10319069)! with {Template=Template};
+        uint delta=checked((uint)((ulong)progression.ThresholdForNext(98)-start));
+        Check.True(delta>int.MaxValue);
+        var result=await f.Apply(LocalExperienceItemStatus.Used);
+        Check.Equal(delta,result.Experience);Check.Equal((byte)99,f.F.Account.Selected!.Level);
+        Check.Equal(delta,BitConverter.ToUInt32(LocalLevelTicketPackets.Accepted(new(65,0),result.Experience,result.Sp,result.Tp),4));
+        var catalog=new LocalQuestCatalog(provider);catalog.Prepare([3146,3157,3054,8516]);
+        var ticket=new LocalQuestTicketDefinition(10319069,LocalQuestTicketKind.LevelUp,Hash,1,89,ushort.MaxValue,
+            [],0,[],false,39){LevelUpGrades=["epic","normal"],LevelUpTarget=57};
+        var before=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with
+            {Cleared=c.Gameplay.Quests.Cleared.SetItem(4873,1)}}};
+        var done=LocalQuestTicketRules.Complete(before,ticket,catalog.TicketQuests,new ExperienceItemProtocolTests.Skills());
+        Check.True(done.Completed.SequenceEqual(new ushort[]{3054,3146,3157}));
+        var blocked=catalog.TicketQuests.Select(q=>q.Id==3054?q with {EquipmentSlotQuest=true}:q).ToImmutableArray();
+        Check.True(LocalQuestTicketRules.Complete(before,ticket,blocked,new ExperienceItemProtocolTests.Skills()).Completed.IsEmpty);
     }
     private static async Task Lifecycle()
     {

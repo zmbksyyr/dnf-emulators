@@ -13,6 +13,8 @@ public sealed record LocalTitleRule(uint Quest,int Category,ushort Slot,uint Ite
 
 public sealed partial record LocalGameplayProfile
 {
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalCloneTitle? CloneTitle {get;init;}
     // 未出现的条目取本版 PVF 初值。0 是已取得的称号，不能在重登时回填初值。
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public ImmutableDictionary<uint,ushort>? TitleQuestRemaining {get;init;}
@@ -131,13 +133,14 @@ public sealed record LocalTitleQuestOutcome(LocalGameplayStatus Result,LocalAcco
 // 本局已受理的上报随事务提交才发布。同一事件重传不再扣次，不同序号的相同背击均有效。
 public sealed record LocalTitleReviewCommand(ushort CharacterId,long Revision,bool Inventory,bool TownTime):SessionCommand;
 
-public sealed class LocalTitleQuestExecutor(ILocalAssetsStore store,ICommandExecutor inner,
+public sealed partial class LocalTitleQuestExecutor(ILocalAssetsStore store,ICommandExecutor inner,
     Func<ImmutableArray<LocalTitleRule>>? catalog=null,
     Func<LocalCharacter,LocalAssetsSnapshot,ImmutableArray<LocalTitleRule>,long,LocalCharacter>? inventory=null):ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
         using var scope=catalog==null?null:LocalTitleQuestRules.UseCatalog(catalog());
+        if(command is LocalCloneTitleCommand clone)return await CloneAsync(clone,context,token);
         if(command is LocalTitleReviewCommand review)return await ReviewAsync(review,context,token);
         if(command is not LocalTitleQuestCommand report)return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);

@@ -413,8 +413,13 @@ internal sealed class Core(AppPaths paths, Settings settings)
         try
         {
             bool on = S.Widescreen && Widescreen.Installed(client);
-            string saved = Widescreen.Apply(client, on, S.ScreenBefore);
-            if (saved != S.ScreenBefore) { S.ScreenBefore = saved; S.Save(); }
+            string saved = Widescreen.Apply(client, on, S.ScreenBefore, switchToWide: S.SwitchToWideOnce);
+            if (saved != S.ScreenBefore || S.SwitchToWideOnce)
+            {
+                S.ScreenBefore = saved;
+                S.SwitchToWideOnce = false;
+                S.Save();
+            }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Emit("宽屏设置没有生效：" + e.Message, LogKind.Warn); }
     }

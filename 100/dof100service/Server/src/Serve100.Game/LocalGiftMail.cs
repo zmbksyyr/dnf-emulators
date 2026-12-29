@@ -6,13 +6,13 @@ namespace Serve100.Game;
 public sealed record LocalGiftMailItem(uint Template,uint Count);
 /// <summary>一份赠礼按附件格数拆成多封，金币仅随首封投递，同一 Key 对同一角色只投递一次。</summary>
 public sealed record LocalGiftMailCommand(string Account,ushort Character,string Key,string Title,string Body,uint Gold,
-    ImmutableArray<LocalGiftMailItem> Items) : SessionCommand;
+    ImmutableArray<LocalGiftMailItem> Items) : SessionCommand,ILocalGmTarget;
 
 /// <summary>兑换邮件的领取标志必须和正常赠送邮件、附件及回执在同一事务提交。</summary>
 public interface ILocalCdkMailStore
 {
     ValueTask<IPreparedLocalAssetsWrite> PrepareCdkMailAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
-        LocalCharacter character,LocalAssetsSnapshot next,LocalGiftMailCommand gift,CancellationToken token);
+        LocalCharacter character,LocalAssetsSnapshot next,LocalGiftMailCommand gift,CancellationToken token,LocalGmWebTarget? webTarget=null);
 }
 
 internal static class LocalGiftMailExecution
@@ -26,8 +26,8 @@ internal static class LocalGiftMailExecution
             =>new("LocalGm",new LocalGmOutcome(status,account,assets,LocalGmOperation.Item,0,0,reason));
         if(!LocalEntryRules.Owns(account,context.SessionId))return Result(LocalGmStatus.LeaseLost);
         if(command.Account!=account.Account||account.Selected is not {Gameplay.Initialized:true} character||character.Id!=command.Character
-            ||!LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))
-            return Result(LocalGmStatus.LeaseLost,"角色已不在城镇");
+            ||!LocalGmLiveAccess.Ready(context.Snapshot,account))
+            return Result(LocalGmStatus.LeaseLost,"收件角色会话已变化。");
         try
         {
             assets=await store.ReadAssetsAsync(account,token);

@@ -17,7 +17,7 @@ public sealed partial class LocalGuildService
         await _gate.WaitAsync(token);
         try
         {
-            AdvanceGuilds();
+            await AdvanceGuildsAsync(token);
             var selected=guildId is {} id?GmFind(id):character is {} actor?_registry.Of(actor):null;
             return new {selected=selected is null?null:GmDetails(selected),gameplayApplied=true,
                 guilds=_registry.Guilds.OrderBy(g=>g.Id).Select(g=>new {guildId=g.Id,name=g.Name,masterName=g.Master?.Name??"",
@@ -60,7 +60,7 @@ public sealed partial class LocalGuildService
         await _gate.WaitAsync(token);
         try
         {
-            AdvanceGuilds();
+            await AdvanceGuildsAsync(token);
             var guild=GmFind(guildId);
             completed=change(guild);
             Commit();

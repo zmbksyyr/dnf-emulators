@@ -15,7 +15,7 @@ internal static class NativePaddedRequestTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Native roster queries reject unavailable character state and resume after selection",RosterQueries);
-        yield return("Native roster C8 restores options and events only on the first list per connection",RosterPerConnection);
+        yield return("Native roster C8 initializes UI scale and restores options only on the first list per connection",RosterPerConnection);
         yield return("Native awakening avatar switch sends N343 only when the saved flag changes",DisplaySwitch);
         yield return("Native avatar town rows keep appearance, socket and following equipment boundaries",AvatarTownRows);
         yield return("Native Mode1 ordinary worn rows carry enchant amplification and forge fields and expiration",TownActorEquipmentAttributes);
@@ -479,18 +479,32 @@ internal static class NativePaddedRequestTests
                     Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(roster.AsSpan(7)));
                     Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(roster.AsSpan(13)));
                 }
+                await List(2,1767,173,108);
                 if(saved)
                 {
-                    await List(2,1767,173,108);
                     Check.Equal(384,frames[2].Body.Length);
+                    Check.Equal((ushort)50,BinaryPrimitives.ReadUInt16LittleEndian(frames[2].Body.AsSpan(4+90*2)));
                 }
-                else await List(2,1767,108);
+                else Check.Bytes(new byte[12],frames[2].Body);
                 await session.SubmitAsync(new LocalSelectCommand(0));
-                Check.True(session.Snapshot.Get<LocalAccountSnapshot>()!.Selected is not null);
-                await session.SubmitAsync(new LocalSaveGameOptionsCommand([..new byte[LocalGameOptionPackets.DataLength]]));
+                await session.SubmitAsync(new LocalTownSyncCommand());
+                await session.SubmitAsync(new LocalTownSyncCommand());
+                Check.Equal(LocalEntryPhase.TownReady,session.Snapshot.Get<LocalAccountSnapshot>()!.Phase);
+                var options=entry.Routes().Single(p=>p.Key.Transport==TransportKind.Game&&p.Key.Class==1&&p.Key.Opcode==197).Value;
+                var body=new byte[4+LocalGameOptionPackets.DataLength];
+                BinaryPrimitives.WriteInt32LittleEndian(body,LocalGameOptionPackets.DataLength);
+                body[4+74*2]=1;
+                foreach(byte size in new byte[]{75,0,100,50,50})
+                {
+                    frames.Clear();
+                    body[4+90*2]=size;
+                    await options.HandleAsync(Packet(197,body),context,default);
+                    Check.Equal(0,frames.Count);
+                    Check.Bytes(body[4..],session.Snapshot.Get<LocalAccountSnapshot>()!.GameOptions.ToArray());
+                }
                 await session.SubmitAsync(new LocalReturnCommand());
                 await List(2,1767);
-                Check.Equal((byte)0x1C,frames[0].Body[^42]);
+                Check.Equal((byte)0x0C,frames[0].Body[^42]);
                 await f.Store.ReleaseOwnerAsync(session.Id,default);
             }
         }

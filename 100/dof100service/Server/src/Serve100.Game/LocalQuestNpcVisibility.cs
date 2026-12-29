@@ -1,11 +1,37 @@
+using System.Collections.Immutable;
+
 namespace Serve100.Game;
 
 // Frozen resource identity of a narrow, confirmed visibility window. The
 // character's existing quest state owns visibility; no separate mutable flag.
-public sealed record LocalQuestNpcVisibilityPolicy(ushort Quest, string ResourceHash);
+public sealed record LocalQuestNpcVisibilityPolicy(ushort Quest, string ResourceHash)
+{
+    public ImmutableArray<LocalQuestNpcPhase> Phases {get;init;}=[];
+}
+
+public sealed record LocalQuestNpcPhase(ushort Cleared,ushort Area,ushort X,ushort Y);
 
 public static class LocalQuestNpcVisibility
 {
+    internal static bool Dock(LocalQuestDefinition q)=>q is {Grade:"mission",Parent:0,Data:[11,50,50],
+            NpcRangeTarget:{NpcId:11,Town:40,Visibility:{Phases:[{Cleared:0},..]} policy} target}
+        &&policy.Quest==q.Id&&policy.ResourceHash.Length==64&&policy.ResourceHash.All(Uri.IsHexDigit)
+        &&policy.Phases[0] is {} first&&first.Area==target.Area&&first.X==target.X&&first.Y==target.Y;
+
+    // Match the route catalog's last completed phase. Accepted quests do not move the NPC.
+    internal static LocalQuestNpcRangeTarget CurrentTarget(LocalCharacter character,LocalQuestDefinition q)
+    {
+        var target=q.NpcRangeTarget!;
+        if(target.Visibility is not {Phases.IsEmpty:false} policy)return target;
+        for(int i=policy.Phases.Length-1;i>0;i--)
+        {
+            var phase=policy.Phases[i];
+            if(character.Gameplay.Quests.Cleared.GetValueOrDefault(phase.Cleared)!=0)
+                return target with {Area=phase.Area,X=phase.X,Y=phase.Y};
+        }
+        return target;
+    }
+
     public static bool Supported(LocalQuestDefinition? q) => q is {Kind:LocalQuestKind.ReachRange,Subtype:0,UnsupportedReason:null}
         && q.NpcRangeTarget is {Visibility:{ } policy} target && policy.Quest==q.Id
         && policy.ResourceHash is {Length:64} visibilityHash && visibilityHash.All(Uri.IsHexDigit)
@@ -16,6 +42,7 @@ public static class LocalQuestNpcVisibility
     {
         if(quest.NpcRangeTarget?.Visibility is null)
             return quest.NpcRangeTarget?.NpcId is not (100000091 or 100000374);
+        if(quest.Grade=="mission")return Dock(quest);
         if(!Supported(quest))return false;
         var state=character.Gameplay.Quests;
         bool Clear(ushort id)=>state.Cleared.GetValueOrDefault(id)!=0;

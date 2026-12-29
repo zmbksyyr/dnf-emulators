@@ -25,14 +25,14 @@ public static class LocalPartyWorldPackets
     public sealed record PeerAnswer(ushort Source,byte Mode,bool Refused);
     public sealed record PathReport(byte Nat,ushort Port,uint Mtu,string Key);
 
-    // C2S 1/10: mode0/10/12/15 carry 13 bytes, mode1/4/13 carry 11, the rest 7.
+    // C2S 1/10: mode0/10/12/15 carry 13 bytes, mode1/2/4/13 carry 11, the rest 7.
     // Trailing block padding is not part of the logical body.
     public static PeerRequest ReadPeerRequest(ReadOnlySpan<byte> body)
     {
         if(body.Length<7||body.Length>13)
             throw new ProtocolException("Peer request body length is outside the native range");
         byte mode=body[2];
-        int logical=mode is 0 or 10 or 12 or 15?13:mode is 1 or 4 or 13?11:7;
+        int logical=mode is 0 or 10 or 12 or 15?13:mode is 1 or 2 or 4 or 13?11:7;
         if(body.Length<logical||body[logical..].IndexOfAnyExcept((byte)0)>=0)
             throw new ProtocolException("Peer request tail differs from the native zero padding");
         return new(BinaryPrimitives.ReadUInt16LittleEndian(body),mode,
@@ -53,7 +53,7 @@ public static class LocalPartyWorldPackets
         uint choice=BinaryPrimitives.ReadUInt32LittleEndian(body[3..]);
         bool marker=body.Length==9&&BinaryPrimitives.ReadUInt16LittleEndian(body[7..])==0x85;
         // 非零 choice 同样不能把损坏的组队尾部当作拒绝而消费未决邀请。
-        if(!marker&&(mode==0||choice==0)&&body[7..].IndexOfAnyExcept((byte)0)>=0)
+        if(!marker&&(mode is 0 or 2||choice==0)&&body[7..].IndexOfAnyExcept((byte)0)>=0)
             throw new ProtocolException("Peer answer tail is neither acceptance nor the native refusal");
         return new(BinaryPrimitives.ReadUInt16LittleEndian(body),mode,choice!=0||marker);
     }
@@ -68,6 +68,11 @@ public static class LocalPartyWorldPackets
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(1),source);
         return body;
     }
+    // 0344C1E0/N7 reads only the common header for type 2. S11 reads the source
+    // and type before the trade-only branch at 033DC73F.
+    public static byte[] DuelInvitation(ushort source)=>new PacketWriter(7).U16(source).U8(2).U32(0).Bytes();
+    public static byte[] DuelInvitationAnswered(ushort source)=>new PacketWriter(4).U8(1).U16(source).U8(2).Bytes();
+
     public static byte[] AnswerRejected(byte mode)=>[0,19,0,mode];
     public static byte[] CommandRejected()=>[0,19,0];
     // REPLY 10/11 失败体 `00 + U16 错误 + U8 请求种类`（37.9.13 ACK10 消费者 033D8000 由分派读 U16 错误、

@@ -4,11 +4,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {chromium} = require('playwright');
-const root = path.resolve(__dirname, '../Server/GmWeb');
+const root = process.env.GM_TEST_WEBROOT ? path.resolve(process.env.GM_TEST_WEBROOT) : path.resolve(__dirname, '../Server/GmWeb');
 const tabs = ['overview', 'equip-options', 'cargo', 'stackables', 'weiyang',
     'quests', 'mercenary', 'wedding', 'mail', 'wardrobe', 'gifts', 'clears', 'assist', 'save-values', 'event-center', 'guild-hall', 'market',
-    'raid-progress', 'drop-rates', 'dungeon-rules', 'account-manager', 'hot-update', 'item-query', 'self-loop',
-    'auction-bot', 'pickup-announce'];
+    'raid-progress', 'premiums', 'drop-rates', 'dungeon-rules', 'account-manager', 'hot-update', 'item-query', 'self-loop',
+    'auction-bot', 'channel-manager', 'pickup-announce'];
 const actions = ['grow', 'complete-quests', 'unlock-special-slots', 'set-sp', 'set-tp',
     'expertjob', 'creature-effect', 'reset-skills', 'reset-fatigue', 'pvp-exp', 'pvp-rank'];
 const supported = ['character.growtype', 'quest.complete', 'character.unlock', 'character.set-sp',
@@ -22,13 +22,19 @@ const status = {serverRunning: true, databaseAvailable: true, gmApi: 'ready', co
 const character = {id: 7, uid, cid, accountId: uid, accountName: 'alpha', name: 'Test', classId: 1,
     online: false, revision: '32', level: 60, gold: 900, experience: 25, cera: 100};
 
-async function test(browser, nativeEditing) {
-    const page = await browser.newPage({serviceWorkers: 'block', viewport: {width: 1380, height: 900}});
+async function test(browser, nativeEditing, layoutWidth) {
+    const small = layoutWidth < 1000;
+    const page = await browser.newPage({serviceWorkers: 'block', hasTouch: small, isMobile: small,
+        viewport: {width: layoutWidth || 1380, height: small ? 844 : 900}});
     const errorText = '该玩法尚未在测试后端接入';
     const missing = {status: 501, json: {error: errorText, notImplemented: true}};
     const errors = [], gets = [], writes = [], finished = [];
     page.on('pageerror', e => errors.push(e.message));
-    page.setDefaultTimeout(5000);
+    page.setDefaultTimeout(layoutWidth ? 10000 : 5000);
+    if (layoutWidth) {
+        page.on('console', log => { if (log.type() === 'error' && /TypeError|ReferenceError|SyntaxError/.test(log.text())) errors.push(log.text()); });
+        if (layoutWidth === 320) await page.addInitScript(() => localStorage.setItem('gm-arad-theme','dark'));
+    }
     await page.exposeFunction('testFinished', event => finished.push(event));
     await page.addInitScript(() => document.addEventListener('dnf100:operation-finished', e => window.testFinished(e.detail)));
     const responses = {
@@ -46,7 +52,9 @@ async function test(browser, nativeEditing) {
             created: true, firstCapacity: 24, accountCapacity: 8, accountGold: 50, characterGold: 900},
         'equipment': {items: [], total: 0}, 'item-labels': {}, 'stackables': {items: [], total: 0},
         'stackable-types': [], 'resource-progress': {state: 'idle'},
-        'drop-rates': {revision: '8', native: true, equipmentDropPercent: 100}
+        'drop-rates': {revision: '8', native: true, equipmentDropPercent: 100},
+        gifts: [], 'gifts/settings': {dailyCharacterLimit: 3},
+        'clears/settings': {broadcast:false, dungeonWhitelist:false, playerWhitelist:false, rules:[]}
     };
     let next;
     await page.route('**/*', route => {
@@ -70,19 +78,54 @@ async function test(browser, nativeEditing) {
     await page.goto('http://127.0.0.1/');
     await page.waitForFunction(() => window.GmCapabilities?.loaded && window.DNF100GMContext?.getCharacter()?.id === 7);
     const native = nativeEditing === true;
-    assert.equal((await page.locator('[data-panel=event-center] > .hint').textContent()).includes('热推送'), !native);
+    assert.equal((await page.locator('[data-panel=event-center] > .hint').textContent()).includes('只保存配置'), true);
     assert.equal((await page.locator('.drop-form > .hint').textContent()).includes('所有角色生效'), true);
     assert.equal(await page.locator('.drop-toolbar [type=submit]').textContent(), '保存并生效');
     const idle = () => page.waitForFunction(() => !DNF100GMContext.getStatus().busy && !GmOperationActivity.pending());
+    const navigation = page.locator('.vb-navigation');
+    const search = navigation.getByRole('searchbox', {name:'查找功能', exact:true});
     const go = async tab => {
-        const button = page.locator('[data-tab="' + tab + '"]');
-        if (!await button.isVisible()) {
-            const group = await button.evaluate(b=>b.parentElement.id);
-            await page.locator('[aria-controls="'+group+'"]').click();
-        }
-        await button.click();
+        if (small) await page.locator('[aria-label="打开功能导航"]').first().click();
+        const title = await page.locator('.tool-navigation [data-tab="' + tab + '"]').getAttribute('data-gm-title');
+        await search.fill(title);
+        await navigation.getByRole('menuitem', {name:title, exact:true}).click();
         await page.locator('[data-panel="' + tab + '"]').waitFor({state: 'visible'});
+        assert.equal(await page.locator('#tool-page').inputValue(), tab);
     };
+    if (layoutWidth) {
+        if (layoutWidth === 320) assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
+        for (const tab of tabs) {
+            await go(tab);
+            const panel = page.locator('[data-panel="'+tab+'"]');
+            if (tab !== 'overview') {
+                await page.locator('.vp-scope').waitFor({state:'visible'});
+                assert((await page.locator('.vp-scope').innerText()).trim(), tab+' 缺少角色或范围');
+                assert(await panel.evaluate(el => !!el.closest('.vp-card')), tab+' 未纳入功能页');
+            }
+            const subTabs = panel.locator('.vs-tabs [role="tab"]');
+            for (const button of await subTabs.all()) {
+                await button.click();
+                assert.equal(await button.getAttribute('aria-selected'), 'true');
+                assert.equal(await panel.locator('.vs-pane:visible').count(), 1, tab+' 的内容区应互斥');
+            }
+            const check = await panel.evaluate(async el => {
+                await new Promise(resolve => requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+                const detail = document.querySelector('#detail');
+                const issues = [];
+                for (const node of [document.documentElement, detail, el, document.querySelector('.vb-bar')])
+                    if (node.scrollWidth > node.clientWidth+1) issues.push([node.id || node.className,node.scrollWidth,node.clientWidth]);
+                if (['stackables','mail'].includes(el.dataset.panel) && el.clientHeight < detail.clientHeight * .75)
+                    issues.push(['列表高度',el.clientHeight,detail.clientHeight]);
+                return issues;
+            });
+            assert.deepEqual(check, [], layoutWidth+'px '+tab+' 布局异常 '+JSON.stringify(check));
+        }
+        assert.deepEqual(errors, []);
+        assert.equal(writes.length, 0, '页面和内部标签切换不应写入');
+        await page.close();
+        console.log(layoutWidth+'px, '+tabs.length+' GM pages and settings tabs: PASS');
+        return;
+    }
     const stamp = (action, expected) => {
         const {key, body, header} = writes.at(-1);
         assert.equal(key, 'characters/7/' + action);
@@ -91,16 +134,21 @@ async function test(browser, nativeEditing) {
         assert.deepEqual({...body, requestId: null}, {requestId: null, revision: '32', ...expected});
     };
     if (nativeEditing === true) {
-        assert.deepEqual(await page.locator('.arad-sidebar [data-tab]').evaluateAll(els => els.map(e => e.dataset.tab).sort()), [...tabs].sort());
+        assert.deepEqual(await page.locator('.tool-navigation [data-tab]').evaluateAll(els => els.map(e => e.dataset.tab).sort()), [...tabs].sort());
         assert.deepEqual(await page.locator('.progression-actions [data-progress-action]').evaluateAll(
             els => els.map(e => e.dataset.progressAction)), actions);
         assert.equal(await page.locator('.progression-actions [data-progress-action]:enabled').count(), actions.length);
-        // The original premiums module replaces the plain black-diamond button.
-        assert.ok(await page.getByRole('button', {name: '会员契约'}).isVisible());
+        // The overview shortcut and sidebar route share a single, read-only-on-open tab.
+        await page.locator('#premium-open').click();
+        await page.locator('[data-panel="premiums"]').waitFor({state: 'visible'});
+        assert.equal(await page.locator('dialog[open]').count(), 0);
+        assert.equal(await page.locator('#tool-page').inputValue(), 'premiums');
+        assert.equal(await page.locator('#gm-work-tabs').getByText('会员契约',{exact:true}).count(), 1);
         for (const tab of tabs) await go(tab);
         await go('overview');
         assert.equal(writes.length, 0, 'navigation must never change state');
-        if (!await page.locator('#workspace > #gm-targets').isVisible()) await page.locator('.arad-character-open').click();
+        await page.keyboard.press('Alt+k');
+        await page.locator('#gm-role-picker[open]').waitFor();
         await page.locator('[data-adventure-account]').click();
         await page.waitForFunction(() => document.querySelector('#adventure-status').textContent.includes('测试后端'));
         assert.ok(gets.includes('accounts/' + uid + '/adventure'));
@@ -136,7 +184,7 @@ async function test(browser, nativeEditing) {
     stamp('cera', nativeEditing === false ? {amount: 135} : {value: 135});
     if (nativeEditing === true) assert.deepEqual(writes.at(-1), writes.at(-2), 'retry the same unconfirmed request');
     if (nativeEditing === false) {
-        assert.equal(await page.locator('[data-tone=gold].arad-metric').isDisabled(), true);
+        assert.equal(await page.locator('[data-tone=gold].arad-metric').isEnabled(), true);
         assert.equal(await page.locator('[data-tone=level].arad-metric').isEnabled(), true);
     } else {
         await page.locator('.arad-metric[data-progress-action=set-tp]').click();
@@ -231,6 +279,7 @@ async function test(browser, nativeEditing) {
         responses['items/456'] = {id: 456, name: potion.name, grant: 'mail', maximumCount: 9, grantable: true};
         await page.evaluate(() => refresh());
         await go('overview');
+        await page.locator('.wb-inventory-open').click();
         const view = name => page.locator('[data-panel=overview] [data-inventory-view="' + name + '"]');
         assert.equal(await view('simulation').getAttribute('aria-pressed'), 'true');
         await view('list').click();
@@ -297,6 +346,8 @@ async function test(browser, nativeEditing) {
         await idle();
         assert.match(confirmation, /Test.*1 格.*不可恢复/);
         stamp('clear-inventory', {items: [entry], revision: '33'});
+        await page.locator('.wb-back').click();
+        assert.ok(await page.locator('.wb-inventory-open').isVisible());
 
         const options = responses['characters/7/equipment-options'] = {online: true, editable: false,
             revision: '34', refusal: '请回到城镇', items: [{list: 0, slot: 9, itemId: 123, instanceId: replacement,
@@ -322,9 +373,10 @@ async function test(browser, nativeEditing) {
             jobs: '[swordman]', rarity: 4}], total: 1};
         responses.stackables = {items: [{id: 456, name: potion.name, type: 'item'}], total: 1};
         await go('stackables');
+        await page.locator('#send-prefer-bag').uncheck();
         const gear = page.locator('#stack-results tr[data-kind=equipment][data-item-id="123"]');
         const stack = page.locator('#stack-results tr[data-kind=stackable][data-item-id="456"]');
-        await gear.getByRole('button', {name: '发放…'}).click();
+        await gear.getByRole('button', {name: '发送…'}).click();
         next = {status: 503, json: {error: '未确认回执'}};
         await page.locator('#equipment-send').click();
         await idle();
@@ -369,6 +421,7 @@ async function test(browser, nativeEditing) {
         await stack.locator('button.write').click();
         await (await lookup).finished();
         await go('overview');
+        await page.locator('.wb-inventory-open').click();
         await view('grid').click();
         assert.equal(await page.evaluate(() => DNF100GMContext.getCharacter().id), 8);
         assert.equal(stalePrompt, false);
@@ -392,6 +445,10 @@ async function test(browser, nativeEditing) {
 (async () => {
     const browser = await chromium.launch({channel: process.env.GM_TEST_BROWSER_CHANNEL});
     try {
+        if (process.argv.includes('--layouts')) {
+            for (const width of [320,390,1440]) await test(browser,true,width);
+            return;
+        }
         for (const mode of [true, false, undefined]) await test(browser, mode);
         console.log('GM '+tabs.length+' tabs, '+actions.length+' progression actions, UID, 3 API modes and rejection handling: PASS');
     } finally {

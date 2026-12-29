@@ -1,0 +1,77 @@
+/* 并排模拟共用背包物品区。搜索和批量操作由背包的放大镜展开。 */
+.gm-overview #content .arad-overview-grid .inventory-manager.gm-sim,
+.gm-overview #content .arad-overview-grid .inventory-manager.gm-sim .inventory-board {
+    display:block;
+}
+.gm-overview #content .inventory-manager.gm-sim :is(#inventory-detail,.inventory-footnote),
+.gm-overview #content .inventory-manager.gm-sim:not(.show-bag-tools) :is(.inventory-toolbar,.item-manager-actions) {
+    display:none;
+}
+.gm-overview #content .inventory-manager.gm-sim #inventory-grid {
+    display:flex; justify-content:flex-start; align-items:flex-start; flex-wrap:wrap;
+    gap:10px; padding:10px 3px;
+}
+.gm-overview #content .inventory-manager.gm-sim .vault-preview {
+    flex:none; zoom:1; margin:0 7px; height:558px;
+}
+.gm-overview #content .vault-preview .sim-grid { height:482px; max-height:none; margin-top:4px; }
+/* 左侧保持原版窗口尺寸，在窄栏同步缩放两个容器，右侧使用腾出的宽度。 */
+@container role-overview (min-width:790px) {
+    .gm-overview #content .arad-overview-grid:has(.gm-sim) {
+        grid-template-columns:clamp(498px, 100cqi - 300px, 604px) minmax(0,1fr); gap:12px;
+    }
+    .gm-overview #content .arad-overview-grid:has(.gm-sim.bag-enlarged) {
+        grid-template-columns:clamp(498px, 100cqi - 300px, 756px) minmax(0,1fr);
+    }
+}
+@container (min-width:480px) {
+    .gm-overview #content .inventory-manager.gm-sim .bag-window {
+        zoom:min(var(--bag-scale),tan(atan2(100cqi - 300px,300px)));
+    }
+}
+@container (min-width:480px) and (max-width:600px) {
+    .gm-overview #content .inventory-manager.gm-sim :is(.vault-preview,.bag-window) {
+        zoom:tan(atan2(100cqi - 20px,584px));
+    }
+}
+.gm-overview #content .inventory-manager .inventory-heading {
+    min-height:38px; margin:0 0 6px; padding-bottom:6px; flex:none; flex-wrap:wrap;
+    align-items:center; border-bottom:1px solid var(--border);
+}
+.gm-overview #content .inventory-manager .inventory-heading > div:has(#inventory-summary) {
+    flex:1 1 auto; order:2; text-align:right;
+}
+.gm-overview #content .gm-sim .inventory-heading > div:has(#inventory-summary) {
+    position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden;
+}
+.gm-overview #content #inventory-groups { gap:4px; }
+.gm-overview #content #inventory-groups .inventory-group { padding:3px 7px; min-height:29px; font-size:13px; }
+.gm-overview #content #inventory-groups .inventory-group[aria-pressed=true] {
+    border-color:var(--accent-border); background:var(--surface-selected); color:var(--accent);
+}
+.gm-overview #content .inventory-heading > .inventory-view-switch { flex:none; margin-left:0; }
+.gm-overview #content .overview-storage :is(#inventory-wallet,.talisman-open) { display:none; }
+.gm-overview #content .overview-storage .inventory-board { display:block; }
+.gm-overview #content .overview-storage #inventory-detail { display:none; }
+.gm-overview #content .overview-storage #inventory-grid:not(.is-list) {
+    grid-template-columns:repeat(auto-fill,minmax(min(155px,100%),1fr)); gap:10px;
+}
+.gm-overview #content .overview-storage #inventory-grid .inventory-tile {
+    background:var(--surface-raised); justify-content:center; align-items:center; padding:12px 8px;
+}
+.gm-overview #content .overview-storage #inventory-grid.is-list .inventory-tile { justify-content:flex-start; }
+.gm-overview #content .overview-storage #inventory-grid .inventory-tile:hover { border-color:var(--accent); }
+.gm-overview #content .overview-storage #inventory-grid .inventory-tile[aria-pressed=true] { background:var(--surface-selected); }
+.gm-overview #content .overview-storage .inventory-footnote,
+.gm-overview #content .overview-storage .item-manager-actions button:disabled,
+.gm-overview #content .overview-storage .item-manager-actions button:last-child { display:none; }
+.gm-overview #content .overview-storage .item-manager-actions { margin-bottom:12px; }
+.gm-overview #content .overview-storage .inventory-tile .item-number { display:none; }
+
+.gm-overview #content .inventory-heading #inventory-refresh {
+    color:var(--text-muted); background:transparent; padding-inline:7px;
+}
+@container role-overview (max-width:1000px) {
+
+    .gm-overview #content .inventory-heading .inventory-view-switch button { padding-inline:6px; }
+}

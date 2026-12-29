@@ -17,30 +17,97 @@ internal static partial class LocalDungeonSettlementTests
         LocalDungeonDefinition Route(uint id,ushort quest)
             =>definitions.SingleOrDefault(d=>d.Id==id&&d.QuestConnections.Contains(quest))
                 ??throw new InvalidDataException($"Missing story route {quest} / {id}");
+        await StoryObjectiveChecks(quests,Route(400000186,8720));
+        foreach(bool early in new[]{false,true})
         {
             var d=Route(100002482,12421);
             var room=d.Rooms.Single(d.IsBossRoom);
             var finale=room.CinematicLayer!;
             Check.True(finale is {MapId:100003347,Monsters:[{Code:109010981,BlocksRoom:false},{Code:75099,BlocksRoom:false}]});
             var f=await Seed("throne-finale",room,quests:new LocalGameplayRulesTests.QuestCatalog(quests.Get(12421)!),dungeonId:d.Id);
-            f.Run=f.Run with {Definition=d,Room=room,InitializedRooms=[(room.X,room.Y)],Visited=[(room.X,room.Y)]};
+            var player=f.Account.Selected!;
+            using(var setup=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,player with {Level=100,
+                Gameplay=player.Gameplay with {Quests=player.Gameplay.Quests with {Cleared=player.Gameplay.Quests.Cleared.Add(12420,1)}}},f.Assets,default))
+            {setup.Commit();f.Account=setup.ProposedAccount;f.Assets=setup.ProposedAssets;}
+            f.Run=f.Run with {Gate=197,RewardLevel=100,Definition=d,Room=room,InitializedRooms=[(room.X,room.Y)],Visited=[(room.X,room.Y)]};
             var executor=new LocalDungeonExecutor(f.Store,new ExitTowns(),new ExitCatalog(d),new FoundationExecutor(),f.Store,f.Quests,true);
             async Task<LocalDungeonStatus> Navigate(SessionCommand command)
                 =>((LocalDungeonOutcome)f.Apply(await executor.ExecuteAsync(command,f.Context,default)).Outcome!).Result;
             Check.Equal(1U,f.Account.Selected!.Gameplay.Quests.Active[12421].Remaining[0]);
             ushort first=LocalDungeonNavigation.ActorBase(f.Run);
+            // 现场停在 309 的 C39。直接切层会遗漏战斗与战令共用的 SQLite 提交。
+            Check.Equal(9,room.Monsters.Length);
+            for(int i=0;i<room.Monsters.Length;i++)
+            {
+                ushort victim=checked((ushort)(first+i));
+                await Kill(f,victim);
+                var death=LocalDungeonCombatRules.ReadCommittedDeath(f.Account,f.Assets,f.Run,room,victim);
+                Check.True(!death.RoomCleared&&!death.DungeonCleared);
+                Check.True(!f.Run.ClearedRooms.Contains((room.X,room.Y))&&!f.Run.DungeonCleared);
+                Check.Equal(1U,f.Account.Selected!.Gameplay.Quests.Active[12421].Remaining[0]);
+            }
             Check.Equal(LocalDungeonStatus.RoomStarted,await Navigate(new LocalDungeonMoveCommand(0,0){Layer=true,Sequence=2}));
             ushort actor=LocalDungeonNavigation.SceneActorBase(f.Run);
             Check.True(actor>=first+room.Monsters.Length);
+            async Task<LocalDungeonCombatOutcome> Remove(ushort id,byte reason=7)
+            {
+                var report=Death(id,ushort.MaxValue);
+                report=report with {CompleteBody=report.CompleteBody.SetItem(68,reason)};
+                return (LocalDungeonCombatOutcome)f.Apply(await Combat(f,report)).Outcome!;
+            }
+            ushort terminal=checked((ushort)(actor+1));
+            Check.Equal(LocalDungeonCombatStatus.Rejected,(await Remove(first)).Result);
+            Check.Equal(LocalDungeonCombatStatus.Rejected,(await Remove(terminal,5)).Result);
+            if(early)Check.Equal(LocalDungeonCombatStatus.Accepted,(await Remove(terminal)).Result);
+            Check.True(!f.Run.DungeonCleared);
             Check.Equal(LocalDungeonStatus.Loaded,await Navigate(new LocalDungeonLoadedCommand()));
             Check.Equal(actor,LocalDungeonNavigation.ActorBase(f.Run));
+            if(!early)
+            {
+                Check.Equal(LocalDungeonCombatStatus.Accepted,(await Remove(actor)).Result);
+                Check.Equal(1U,f.Account.Selected!.Gameplay.Quests.Active[12421].Remaining[0]);
+                Check.True(!f.Run.DungeonCleared);
+                Check.Equal(LocalDungeonStatus.LoadReplay,await Navigate(new LocalDungeonLoadedCommand()));
+                var result=await Remove(terminal,0);
+                Check.Equal(LocalDungeonCombatStatus.Accepted,result.Result);
+                Check.True(result.QuestChanged&&result.DungeonClearCommitted&&result.ExperienceAward==0&&result.Drops.IsEmpty);
+            }
             Check.True(f.Run.DungeonCleared);
             Check.Equal(0U,f.Account.Selected!.Gameplay.Quests.Active[12421].Remaining[0]);
+            var quest=quests.Get(12421)!;
+            LocalQuestsRules.RequireCompletedDungeonObjective(f.Account.Selected,f.Assets,quest,f.Quests,f.Run,f.Account);
+            LocalQuestsRules.RequireCompletedDungeonObjective(f.Account.Selected,f.Assets,quest,f.Quests);
+            Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireCompletedDungeonObjective(f.Account.Selected,
+                f.Assets with {Receipts=f.Assets.Receipts.Remove(LocalDungeonCombatRules.RoomKey(f.Run,finale))},
+                quest,f.Quests,f.Run,f.Account));
             Check.Equal((ushort?)0,LocalDungeonSettlementRules.ScriptedSettlementActor(f.Run));
             Check.Equal(LocalDungeonSettlementStatus.Entered,(await Execute(f,Confirmation(0,f.Account.Selected!.Id))).Result);
             long revision=f.Assets.Revision;
+            Check.Equal(LocalDungeonCombatStatus.Replay,(await Remove(terminal)).Result);
             Check.Equal(LocalDungeonStatus.LoadReplay,await Navigate(new LocalDungeonLoadedCommand()));
             Check.Equal(revision,f.Assets.Revision);
+            Check.Equal(LocalDungeonSettlementStatus.Completed,(await Execute(f,Play())).Result);
+            Check.Equal(LocalDungeonSettlementStatus.ResultReplay,(await Execute(f,Play())).Result);
+            // 分别验证副本内交付和掉线后从持久化进度交付。C34 重放不重发奖励，C31 可以接下一环。
+            if(early)
+            {
+                f.Store=new(f.Path);
+                f.Account=await f.Store.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
+                f.Assets=await f.Store.ReadAssetsAsync(f.Account,default);
+                f.Run=LocalDungeonState.Empty;
+                f.Settlement=null;
+            }
+            var handIn=new LocalQuestsExecutor(f.Store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),_=>null,new FoundationExecutor());
+            async Task<LocalGameplayOutcome> Submit(SessionCommand command)
+                =>(LocalGameplayOutcome)f.Apply(await handIn.ExecuteAsync(command,f.Context,default)).Outcome!;
+            var claim=await Submit(new LocalQuestCompleteCommand(12421));
+            Check.True(claim.Result==LocalGameplayStatus.Completed,claim.Reason??"12421 completion failed");
+            Check.True(f.Account.Selected!.Gameplay.Quests.Cleared.ContainsKey(12421));
+            revision=f.Assets.Revision;
+            Check.Equal(LocalGameplayStatus.Completed,(await Submit(new LocalQuestCompleteCommand(12421))).Result);
+            Check.Equal(revision,f.Assets.Revision);
+            var next=await Submit(new LocalQuestAcceptCommand(12422));
+            Check.True(next.Result==LocalGameplayStatus.Accepted,next.Reason??"12422 acceptance failed");
         }
         foreach(var (quest,id,map,scene) in new (ushort,uint,uint,uint)[]{
             (3204,24,53480,53501),(3214,26,53530,53544),(3444,148,53654,53662),

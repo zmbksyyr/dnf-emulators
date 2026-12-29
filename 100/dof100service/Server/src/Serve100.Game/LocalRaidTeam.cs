@@ -44,6 +44,8 @@ public static class LocalRaidTeam
                 :!guide.ClassicReady(account,waiting,team)&&!guide.NormalReady(account,waiting,team)&&!guide.SirocoReady(account,waiting,team))return Reject();
             if(bind.Previous==0&&!bind.Rejoin&&!LocalRaid.CanClear(team,await inventory.ReadAssetsAsync(account,token),guide.Time.GetUtcNow()))
                 return Reject();
+            // 漩涡结算按本人死亡次数评级，不能复制团长或其他通关者的计数。
+            if(team.Channel==45)team=team with {GuideDeaths=prior.GuideDeaths};
             return new("LocalRaid",new LocalRaidOutcome("Bound",character,team.Key,team,bind.Previous==0?waiting:channel));
         }
         if(command is LocalRaidPark park)
@@ -77,13 +79,16 @@ public static class LocalRaidTeam
         {
             var (recipient,bag,award)=LocalClassicRewards.Credit(classic,credit.Dungeon,credit.ClassicReward,
                 character,before,credit.At,credit.Elapsed,prior.Key,credit.Winner,
-                classic.Finished?await inventory.ReadAbaddonHistoryAsync(account,token):[]);
+                classic.Finished?await inventory.ReadAbaddonHistoryAsync(account,token):[],credit.Team.PaidEntry);
             var prepared=await inventory.PrepareGameplayChangeAsync(account,before,recipient,bag,token);
             try
             {
                 LocalCommerceExecutor.ValidatePrepared(account,before,recipient,
                     LocalBattlePassGameplayProgress.Normalize(prepared,account,before,recipient,bag),prepared.ProposedAccount,prepared.ProposedAssets);
-                return new("LocalRaid",Prepared:new CreditWrite(prepared,credit.Team,channel,award));
+                if(idle&&classic is {Prey:false,Finished:true})
+                    channel=channel with {Position=LocalRaid.Waiting(channel.Kind,classic.Single),LastTransition=null};
+                var credited=classic.Prey?credit.Team:credit.Team with {GuideDeaths=prior.GuideDeaths};
+                return new("LocalRaid",Prepared:new CreditWrite(prepared,credited,channel,award));
             }
             catch{prepared.Dispose();throw;}
         }
@@ -109,6 +114,8 @@ public static class LocalRaidTeam
             receipts=receipts.Add(day,new(day,input,output));
         }
         var next=before with {Receipts=receipts};
+        if(mail!=0&&credit.Team.Finished&&credit.Rewards?.TrophyPool is {} pool)
+            next=pool.Credit(next,credit.Team.PaidEntry,credit.Dungeon,run,key,credit.At);
         actor=LocalTitleDungeon.RaidCleared(actor,credit.Team,credit.Dungeon);
         actor=LocalQuestsRules.AdvanceRaid(actor,credit.Team,credit.Dungeon);
         var write=await inventory.PrepareGameplayChangeAsync(account,before,actor,next,token);

@@ -18,7 +18,7 @@ internal sealed class LocalReceiptCount(string prefix,string? ticket=null,string
     }
 }
 
-public sealed record LocalDungeonSpecialRewardCountCommand(bool Selecting=false) : SessionCommand;
+public sealed record LocalDungeonSpecialRewardCountCommand(bool Selecting=false,int EntryGate=0) : SessionCommand;
 public sealed record LocalDungeonSpecialRewardCountRow(uint Dungeon,byte Used,byte Limit)
 {
     public byte Remaining=>checked((byte)Math.Max(0,Limit-Used));
@@ -34,6 +34,8 @@ public sealed record LocalDungeonSpecialRewardCountOutcome(long Day,byte Used,by
     public ImmutableArray<LocalDungeonSpecialRewardCountRow> BlackCrowRows {get;init;}=[];
     public LocalOculusEntryCounts? OculusEntryCounts {get;init;}
     public (byte Daily,byte Weekly)? HopeRemaining {get;init;}
+    public LocalExileCounts? ExileEntries {get;init;}
+    public ImmutableArray<(uint Dungeon,byte Daily,byte Weekly)> EntryRemaining {get;init;}=[];
     public byte Remaining=>checked((byte)Math.Max(0,Limit-Used));
     public string Status=>"Current";
     // C4 has already read and validated these assets in the selected lease.
@@ -50,6 +52,7 @@ public sealed class LocalDungeonSpecialRewardCountExecutor(ILocalAssetsStore sto
     private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     private readonly LocalExileMode[] _finals=exile?.Modes.Values.Where(mode=>mode.Rewards is not null)
         .OrderBy(mode=>mode.Nodes[4].Id).ToArray()??[];
+    private readonly LocalExileMode[] _exileEntries=exile?.Modes.Values.OrderBy(m=>m.Mode).DistinctBy(m=>m.CountDungeon).ToArray()??[];
     // Only the last display for this executor. Never retain the C4 inventory or an old ledger.
     private sealed record Display(WeakReference<LocalAccountSnapshot> Account,WeakReference<LocalAssetsSnapshot> Assets,
         LocalOculusPeriods Period,bool Oculus,ImmutableArray<LocalDungeonSpecialRewardLimit> Limits,
@@ -66,7 +69,8 @@ public sealed class LocalDungeonSpecialRewardCountExecutor(ILocalAssetsStore sto
         bool oculus=context.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus;
         var weekly=oculus?oculusRewards?.Prepared??[]:[];
         bool hope=LocalOperationHope.Allowed(account.Selected);
-        if(limits.IsEmpty&&weekly.IsEmpty&&!oculus&&_finals.Length==0&&blackCrow is null&&!hope)return new("LocalDungeonSpecialRewardCount",new LocalDungeonSpecialRewardCountOutcome(0,0,0));
+        if(limits.IsEmpty&&weekly.IsEmpty&&!oculus&&_finals.Length==0&&blackCrow is null&&!hope&&request.EntryGate==0)
+            return new("LocalDungeonSpecialRewardCount",new LocalDungeonSpecialRewardCountOutcome(0,0,0));
         if(limits.Length>LocalDungeonSpecialRewardRules.MaximumCounterDungeons||limits.Select(row=>row.Dungeon).Distinct().Count()!=limits.Length
             ||limits.Any(row=>!LocalDungeonSpecialRewardRules.Supported(row.Dungeon)
                 ||LocalDungeonSpecialRewardRules.CounterDungeon(row.Dungeon)!=row.Dungeon||row.Limit is 0 or >32))
@@ -128,10 +132,30 @@ public sealed class LocalDungeonSpecialRewardCountExecutor(ILocalAssetsStore sto
 
         // The operator can change unlimited entry at any time without touching a receipt.
         CommandEffect Project(LocalDungeonSpecialRewardCountOutcome value,(int Daily,int Weekly)? attempts)
-            =>new("LocalDungeonSpecialRewardCount",value with
+        {
+            // 招募区入城和换日重读当前周期的真实入场账。翻牌奖励次数与入场次数分开。
+            switch(request.EntryGate)
+            {
+                case LocalEvildomWarRules.Gate:
+                    var war=LocalEvildomWarAdmission.Read(assets,now);
+                    value=value with {EntryRemaining=[(LocalEvildomWarRules.CountDungeon,war.Daily,war.Weekly)]};
+                    break;
+                case LocalBlackCrowRules.Gate when blackCrow is not null:
+                    var crow=LocalBlackCrowCounts.Read(assets,now);
+                    value=value with {EntryRemaining=[..LocalBlackCrowCounts.Dungeons.Select(id=>(id,crow.DailyRemaining,crow.WeeklyRemaining))]};
+                    break;
+                case LocalExileRules.Gate when _exileEntries.Length!=0:
+                    var exileUsed=LocalExileCounts.Read(assets,now);
+                    if(LocalPlayPolicy.Current.UnlimitedEntries)exileUsed=exileUsed with {DailyUsed=0,WeeklyUsed=0};
+                    value=value with {ExileEntries=exileUsed,EntryRemaining=[.._exileEntries.Select(m=>(m.CountDungeon,
+                        (byte)Math.Max(0,m.Entry.Daily-exileUsed.DailyUsed),(byte)Math.Max(0,m.Entry.Weekly-exileUsed.WeeklyUsed)))]};
+                    break;
+            }
+            return new("LocalDungeonSpecialRewardCount",value with
             {
                 Selection=request.Selecting&&account.Phase==LocalEntryPhase.Selected?assets:null,
                 HopeRemaining=attempts is {} usedCount?LocalHopeAdmission.Remaining(usedCount.Daily,usedCount.Weekly):null
             });
+        }
     }
 }

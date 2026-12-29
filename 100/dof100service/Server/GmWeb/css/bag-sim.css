@@ -123,16 +123,6 @@
 }
 #content .gm-sim .sim-belt > span:first-child { width:48px; text-align:center; }
 
-#content .gm-sim .sim-equipped { display:grid; grid-template-columns:minmax(0,1fr); margin:1px 0; }
-#content .gm-sim #inventory-detail .sim-equipped button {
-    display:grid; align-items:center; gap:8px; grid-template-columns:3em minmax(0,1fr) auto;
-    min-height:30px; padding:4px 5px; margin:0; text-align:left; font-size:13px;
-    background:transparent; border:0; border-bottom:1px solid var(--border); border-radius:0; color:var(--text);
-}
-#content .gm-sim #inventory-detail .sim-equipped button:hover { background:var(--surface-hover); }
-#content .gm-sim .sim-equipped button small { color:var(--text-muted); }
-#content .gm-sim .sim-equipped button span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-#content .gm-sim .sim-equipped button b { color:var(--accent); }
 #content .gm-sim .bag-window .sim-slot .inventory-slot,#content .gm-sim .bag-window .inventory-name,#content .gm-sim .sim-single .inventory-quantity { display:none; }
 #content .gm-sim .bag-window button.sim-slot { grid-template:1fr/1fr; transform:none; }
 #content .gm-sim .bag-window :is(.inventory-visual,.gm-item-icon) {
@@ -140,10 +130,10 @@
     width:100%; height:100%; background:none; border:0; min-width:0; min-height:0; color:#8993aa;
 }
 #content .gm-sim .bag-window .gm-item-icon img { display:block; width:100%; height:100%; max-width:28px; max-height:28px; object-fit:contain; image-rendering:pixelated; }
-#content .gm-sim .bag-window :is(.inventory-quantity,.sim-upgrade,.sim-locked) { position:absolute; display:block; z-index:2; text-shadow:0 1px 1px #000,1px 0 #000,-1px 0 #000; font:10px/10px SimSun,monospace; padding:0 1px; border:0; background:#0008; color:white; bottom:0; right:0; pointer-events:none; }
-#content .gm-sim .bag-window .sim-single .inventory-quantity { display:none; }
+#content .gm-sim :is(.bag-window,.vault-preview) :is(.inventory-quantity,.sim-upgrade,.sim-locked) { position:absolute; display:block; z-index:2; text-shadow:0 1px 1px #000,1px 0 #000,-1px 0 #000; font:10px/10px SimSun,monospace; padding:0 1px; border:0; background:#0008; color:white; bottom:0; right:0; pointer-events:none; }
+#content .gm-sim :is(.bag-window,.vault-preview) .sim-single .inventory-quantity { display:none; }
 #content .gm-sim .bag-window .sim-upgrade { bottom:0; color:#eee; background:transparent; }
-#content .gm-sim .bag-window .sim-locked { left:0; right:auto; color:#ffbe77; }
+#content .gm-sim .sim-locked { left:0; right:auto; color:#ffbe77; }
 #content .inventory-manager.gm-sim { container-type:inline-size; }
 #content .inventory-manager.gm-sim #inventory-detail { position:sticky; top:6px; max-width:560px; }
 @container (max-width:645px) {

@@ -24,6 +24,7 @@ public static class LocalGuildPackets
         MemberGradesOpcode=1447, HongbaoListOpcode=1294, GuildRankingOpcode=1498, GuildRankingSearchOpcode=1499, HallRefreshOpcode=1761, HallActionOpcode=1762,
         SmallGroupOpcode=1774, SmallGroupInfoOpcode=1775,
         HongbaoHistoryOpcode=1296, HongbaoGiveOpcode=1297, HongbaoTakeOpcode=1298;
+    public const ushort CreateOpenOpcode=158,CargoHistoryOpcode=262,CargoUpgradeOpcode=265,PointHistoryOpcode=739,RecommendOpcode=754,RepresentativeOpcode=805;
     // S2C class0
     public const ushort JoinedNoticeOpcode=58, LeftNoticeOpcode=59, ManagementNoticeOpcode=70, CreatedNoticeOpcode=71,
         GradeNoticeOpcode=127, AppointmentNoticeOpcode=140, MessageNoticeOpcode=141,
@@ -39,7 +40,7 @@ public static class LocalGuildPackets
 
     public static readonly ushort[] RequestOpcodes=[MemberListOpcode,CreateCommitOpcode,GradeOpcode,MemberListNextOpcode,
         MemberListAllOpcode,MemberListAllNextOpcode,InviteOpcode,InviteReplyOpcode,LeaveOpcode,NoticeOpcode,DelegateOpcode,
-        NameCheckOpcode,MemoOpcode,CargoPushOpcode,CargoPopOpcode,CargoMoveOpcode,CargoOpcode,DisbandOpcode,JoinCheckOpcode,ApplyOpcode,CancelApplyOpcode,ApproveOpcode,DenyOpcode,ApplyListOpcode,
+        NameCheckOpcode,MemoOpcode,RepresentativeOpcode,CreateOpenOpcode,CargoHistoryOpcode,CargoUpgradeOpcode,PointHistoryOpcode,RecommendOpcode,CargoPushOpcode,CargoPopOpcode,CargoMoveOpcode,CargoOpcode,DisbandOpcode,JoinCheckOpcode,ApplyOpcode,CancelApplyOpcode,ApproveOpcode,DenyOpcode,ApplyListOpcode,
         JoinInfoOpcode,PromotionCheckOpcode,RecruitmentOpcode,CreatePermitOpcode,CreatePermitReplyOpcode,CreateCancelOpcode,MyCharactersOpcode,
         DetailOpcode,AttendanceOpcode,PermissionsOpcode,GradeNameOpcode,BoardOpcode,AccountIndexOpcode,MemberGradesOpcode,RefreshOpcode,
         HallRefreshOpcode,HallActionOpcode,HongbaoListOpcode,GuildRankingOpcode,GuildRankingSearchOpcode,SmallGroupOpcode,SmallGroupInfoOpcode,
@@ -76,6 +77,7 @@ public static class LocalGuildPackets
         switch(opcode)
         {
             // 空正文（客户端补块后可能带若干 0）
+            case CreateOpenOpcode: case CargoHistoryOpcode: case CargoUpgradeOpcode: case PointHistoryOpcode: case RecommendOpcode:
             case MemberListNextOpcode: case MemberListAllNextOpcode: case ApplyListOpcode: case CreateCancelOpcode:
             case RefreshOpcode: case HallRefreshOpcode: case MemberGradesOpcode: case DisbandOpcode: case AttendanceOpcode: case CargoOpcode: case HongbaoListOpcode:
                 RequireZeroTail(body,0);
@@ -180,6 +182,7 @@ public static class LocalGuildPackets
                 byte web=r.U8();uint tags=r.U32();byte mode=r.U8();
                 return new(opcode,web,mask,promotion,"",mode,tags);
             }
+            case RepresentativeOpcode: // 03FCA304，大区与名册中的角色名
             case InviteOpcode: case LeaveOpcode: case DelegateOpcode: // U8 region + STR name
             case CreatePermitOpcode: // 0x4B94E77：U8 channel + STR 发起人角色名
             {
@@ -312,6 +315,43 @@ public static class LocalGuildPackets
             w.F32(row[4]).F32(row[5]).Raw(new byte[8]).F32(row[2]);
         return w.Bytes();
     }
+    // 033DA71F、033DA763 读取 U32 数量与 48B 定长流水。
+    public sealed record PointHistoryRow(uint At,string Name,byte Action,int Delta,uint Balance);
+    public static byte[] PointHistory(IReadOnlyList<PointHistoryRow> rows)
+    {
+        if(rows.Count>50)throw new ProtocolException("Guild point history exceeds 50 rows");
+        var w=new PacketWriter(5+48*rows.Count).U8(1).U32((uint)rows.Count);
+        foreach(var row in rows)
+        {
+            w.U32(row.At);
+            Fixed(w,row.Name,30);
+            w.U8(row.Action).U8(0).U32(unchecked((uint)row.Delta)).U32(row.Balance).U32(0);
+        }
+        return w.Bytes();
+    }
+
+    // 033CA7A3 读 U32 行数，033CA819 每次取 57B，033CA980 按 +35 查物品模板。
+    public sealed record CargoHistoryRow(string Name,byte Action,uint At,uint Item,uint Count);
+    public static byte[] CargoHistory(IReadOnlyList<CargoHistoryRow> rows)
+    {
+        if(rows.Count>50)throw new ProtocolException("Guild cargo history exceeds 50 rows");
+        var w=new PacketWriter(5+57*rows.Count).U8(1).U32((uint)rows.Count);
+        foreach(var row in rows)
+        {
+            Fixed(w,row.Name,30);
+            w.U8(row.Action).U32(row.At).U32(row.Item).U32(row.Count).Raw(new byte[14]);
+        }
+        return w.Bytes();
+    }
+    // 033DB00B..033DB083 顺序为 U8 数量和每行 U32、两条 STR。
+    public static byte[] Recommendations(IReadOnlyList<GuildRow> rows)
+    {
+        if(rows.Count>10)throw new ProtocolException("Guild recommendation list exceeds 10 rows");
+        var w=new PacketWriter(2048).U8(1).U8((byte)rows.Count);
+        foreach(var row in rows)w.U32(row.Id).S(row.Name,127).S(row.Master,127);
+        return w.Bytes();
+    }
+
     public sealed record RankingRow(uint GuildId,uint Rank,uint Score,string Name,string Master,ushort Members,byte GuildClass);
     private static void Fixed(PacketWriter w,string text,int length)
     {
@@ -423,7 +463,7 @@ public static class LocalGuildPackets
 
     public sealed record GuildRow(uint Id,string Name,string Master,string Promotion,byte JoinMode,ushort Members,byte Level,
         uint Tags=0,uint CreatedAt=0,byte GuildClass=0,uint WeeklyVisitors=0,uint Rank=0);
-    public sealed record MemberRow(ushort Id,string Name,string Memo,byte Level,byte Job,byte Grow,byte Grade,bool Online,byte Channel,uint OfflineSeconds);
+    public sealed record MemberRow(ushort Id,string Name,string Memo,byte Level,byte Job,byte Grow,byte Grade,bool Online,byte Channel,uint OfflineSeconds,bool Representative=false);
     public sealed record ApplicantRow(ushort Id,string Name,byte Job,byte Grow,byte Level,string Message);
 
     // ACK1445 消费者 0xDE4B60：U32 总数、U8 页、U8 行数；行 = U32 id、U8 加入方式、U32 倾向掩码、U16 人数、
@@ -543,7 +583,7 @@ public static class LocalGuildPackets
             // 频道大区后的标志写入名册行 +0x198，非零时 0x140E0AAB1 和 0x1420A7A2F 会在名字旁画双剑。
             // 行：U32 id、STR 名、STR 备注、U16 等级、U8 职业、U8 转职、U8 频道所属大区、U8 双剑、U8 频道、U8、U8、U8 职位、
             // U32 离线秒、4B 名册键、U8 离线可列、STR、U8 离线可列2、U8 region、U8、U8、U32×3、U8、U8
-            w.U32(m.Id).S(m.Name,30).S(m.Memo,20).U16(m.Level).U8(m.Job).U8(m.Grow).U8(ChannelNameKey).U8(0)
+            w.U32(m.Id).S(m.Name,30).S(m.Memo,20).U16(m.Level).U8(m.Job).U8(m.Grow).U8(ChannelNameKey).U8(m.Representative?(byte)1:(byte)0)
                 .U8(m.Online?m.Channel:OfflineChannel).U8(0).U8(0).U8(m.Grade).U32(m.Online?0:Math.Max(1u,m.OfflineSeconds))
                 .U32(m.Id).U8(listable).Block([]).U8(listable).U8(MemberRegion).U8(0).U8(0).U32(0).U32(0).U32(0).U8(0).U8(0);
         }

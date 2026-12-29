@@ -6,10 +6,10 @@ namespace Serve100.Host;
 
 public static partial class LocalRaidModule
 {
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(ILocalQuestCatalog? quests=null)
     {
         BodyProbes.Register(FiendBossOpcode,new ParseBodyProbe(body=>ReadFiendBoss(body)));
-        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,FiendBossOpcode),new FiendBossHandler());
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,FiendBossOpcode),new FiendBossHandler(quests));
         var handler=new Handler();
         foreach(ushort op in new ushort[]{CreateOpcode,QueryOpcode,LeaveOpcode,InspectOpcode,StartOpcode,SearchOpcode,SanityReportOpcode})
         {

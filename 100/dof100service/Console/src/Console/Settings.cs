@@ -20,8 +20,10 @@ internal sealed class Settings
     public string[] LoginPluginsOff { get; set; } = [Plugins.Kill];
     [JsonIgnore] public string[] PluginsOn => Plugins.All.Select(p => p.Key).Except(PluginsOff ?? []).ToArray();
     [JsonIgnore] public string[] LoginPluginsOn => Plugins.All.Select(p => p.Key).Except(LoginPluginsOff ?? []).ToArray();
-    /// <summary>ScreenBefore 是打开宽屏前的分辨率设置，关掉时还原。</summary>
     [JsonIgnore] public bool Widescreen => PluginsOn.Contains(Plugins.Wide);
+    /// <summary>仅手动勾选时申请一次 16:9 预设，默认启用插件不改分辨率。</summary>
+    public bool SwitchToWideOnce { get; set; }
+    /// <summary>手动开启宽屏前的分辨率设置，仍使用预设时可还原。</summary>
     public string ScreenBefore { get; set; } = "";
     /// <summary>进游戏时不让腾讯的 TPHelper 助手进程启动。游戏关掉后它常常留在后台占内存。</summary>
     public bool FilterTpHelper { get; set; } = true;

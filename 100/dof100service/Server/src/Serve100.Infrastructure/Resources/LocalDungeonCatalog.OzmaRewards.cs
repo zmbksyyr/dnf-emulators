@@ -74,7 +74,8 @@ public sealed partial class LocalDungeonCatalog
         }
         if(boxes.Sum(box=>box.Weight)!=(phase==0?100:10000))throw new InvalidDataException("Ozma guide weight mismatch");
         string fingerprint=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n",sources))));
-        var rewards=new LocalOzmaRewards(dungeon.Id,fingerprint,boxes.MoveToImmutable());
+        var rewards=new LocalOzmaRewards(dungeon.Id,fingerprint,boxes.MoveToImmutable())
+            {TrophyPool=normal&&phase==1?Trophies.Pools[LocalOzmaGuide.Ticket]:null};
         itemTemplates?.RegisterGiftTemplates(templates.Values);
         return rewards;
     }

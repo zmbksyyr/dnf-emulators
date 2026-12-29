@@ -52,7 +52,7 @@
             }else{
                 cell=control("添加"+name,"sim-slot bag-zero",()=>window.GmItemManager?.addMaterial(id,name,index));
                 cell.dataset.simKey=key;
-                const icon=createItemIcon(id,0);
+                const icon=createItemIcon(id);
                 icon.tabIndex=-1;
                 cell.append(icon,inventoryNode("span","0","inventory-quantity"));
             }

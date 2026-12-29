@@ -166,8 +166,28 @@ public sealed class LocalTitleQuestModule(Func<ImmutableArray<LocalTitleRule>> l
         return P.Book(category.Value,entries);
     }
 
+    private async ValueTask<RouteResult> CloneAsync(WirePacket packet,RouteContext context,CancellationToken token)
+    {
+        async ValueTask<RouteResult> Reply(uint? item,string status)
+        {
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,P.Clone,packet.Sequence,P.CloneResult(item)),token);
+            return new("LocalCloneTitle"+status);
+        }
+        if(packet.Body.Length!=4||context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is not {} hero)
+            return await Reply(null,"Rejected");
+        uint id=P.ReadClone(packet.Body);
+        var imported=id==0?ImmutableDictionary<int,uint>.Empty:Book(context.Session,hero).Rows
+            .Where(p=>p.Key.Slot<256).ToImmutableDictionary(p=>p.Key.Category*256+p.Key.Slot,
+                p=>BinaryPrimitives.ReadUInt32LittleEndian(p.Value.AsSpan(2)));
+        var effect=await context.Session.SubmitAsync(new LocalCloneTitleCommand(hero.Id,hero.Revision,id,imported),token);
+        var outcome=effect.Outcome as LocalTitleQuestOutcome??throw new ProtocolException("Missing clone title outcome");
+        if(outcome.Result==LocalGameplayStatus.LeaseLost)throw new ProtocolException("Clone title owner retired");
+        return await Reply(outcome.Result is LocalGameplayStatus.Completed or LocalGameplayStatus.Unchanged?id:null,outcome.Status);
+    }
+
     public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
     {
+        if(packet.Opcode==P.Clone)return await CloneAsync(packet,context,token);
         if(packet.Body.Length!=8)return new("NativeTitleQuestMalformed");
         var (id,count)=P.Read(packet.Body);
         ValueTask Send(byte cls,ushort op,byte[] body)

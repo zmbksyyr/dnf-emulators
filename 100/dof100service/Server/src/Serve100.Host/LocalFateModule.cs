@@ -580,8 +580,7 @@ public static class LocalFateModule
         foreach(byte[] frame in frames)await context.SendAsync(frame,token);
         return new("LocalFate"+outcome.Result,outcome.Reason);
     }
-    public static byte[] CollectionPacket(LocalAssetsSnapshot assets)=>LocalFatePackets.Collection44(assets.Items.Where(row=>row.Location==44)
-        .OrderBy(row=>row.Slot).Select(row=>LocalAssetsPackets.ItemRow(LocalAssetsModule.ItemView(row))).ToArray());
+    public static byte[] CollectionPacket(LocalAssetsSnapshot assets)=>LocalAdventureModule.Materials(assets,0);
     public static byte[] StatePacket(LocalFateProfile profile,LocalFateDefinition definition,DateTimeOffset now)
         =>LocalFatePackets.State178(new(profile.ArchangelPoints,profile.Blessings,profile.Sins,
             profile.Sins.Select((rank,index)=>checked(rank*definition.Sins[index].Cost)).Sum(),profile.EquippedEffects,

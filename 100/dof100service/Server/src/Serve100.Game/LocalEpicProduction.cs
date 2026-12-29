@@ -4,7 +4,12 @@ using System.Text.Json;
 namespace Serve100.Game;
 
 public readonly record struct LocalEpicInput(uint Template,ushort Slot,uint Count);
-public sealed record LocalEpicProductionCommand(ushort Opcode,ushort Sequence,uint Target,ImmutableArray<LocalEpicInput> Inputs):SessionCommand;
+public sealed record LocalEpicOption(ushort Slot,byte Group,byte Choice);
+public sealed record LocalEpicProductionCommand(ushort Opcode,ushort Sequence,uint Target,ImmutableArray<LocalEpicInput> Inputs):SessionCommand
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LocalEpicOption? Option {get;init;}
+}
 public sealed record LocalEpicMachine(string Week,int Used=0,int Target=0,int Charge=0,int SinceBig=0,int SpecialMade=0);
 public sealed record LocalEpicProductionReply(LocalEpicMachine State,int Value,bool Bonus=false);
 
@@ -14,9 +19,10 @@ public static partial class LocalEpicProduction
 {
     public const int MaxPoints=1380000;
     private const string Prefix="epic-production:v1:";
+    private const string OptionPrefix="epic-ability:v1:";
     private const int Weekly=7;
-    private static IEnumerable<LocalRewardReceipt> History(LocalAssetsSnapshot assets)=>
-        assets.Receipts.Values.Where(r=>r.Key.StartsWith(Prefix,StringComparison.Ordinal)).OrderByDescending(r=>r.Revision);
+    private static IEnumerable<LocalRewardReceipt> History(LocalAssetsSnapshot assets,string prefix=Prefix)=>
+        assets.Receipts.Values.Where(r=>r.Key.StartsWith(prefix,StringComparison.Ordinal)).OrderByDescending(r=>r.Revision);
 
     public static LocalEpicMachine? Read(LocalCharacter c,LocalAssetsSnapshot assets,DateTimeOffset now)
     {
@@ -100,8 +106,15 @@ public static partial class LocalEpicProduction
                 return Reject("Invalid material list");
             // Sequence numbers can wrap. Only recent identical frames in this login are replays.
             string input=JsonSerializer.Serialize(new {account.OwnerGuid,account.Epoch,command});
-            if(History(before).Take(32).Any(r=>r.Input==input))return Reject("Repeated production request");
+            if(History(before,command.Opcode==1413?OptionPrefix:Prefix).Take(32).Any(r=>r.Input==input))
+                return Reject("Repeated production request");
+            if((command.Opcode==1413)!=(command.Option is not null))return Reject("Invalid production ability fields");
             var m=Read(c,before,now)??new LocalEpicMachine(LocalFateRules.WeekKey(now));
+            if(command.Opcode==1413)
+            {
+                var plan=PlanOption(account,before,command,now);
+                return await Commit(plan.Assets,new(m,command.Option!.Choice));
+            }
             var bag=LocalItemRules.All(before).Where(i=>i.Location==0).OrderBy(i=>i.Slot).ToArray();
             var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();
             void SpendOne(uint id)
@@ -111,6 +124,7 @@ public static partial class LocalEpicProduction
                     &&debits.All(d=>d.InstanceId!=i.InstanceId))??throw new InvalidDataException("Required carbon or soul is missing");
                 debits.Add(new(row.InstanceId,1,row));
             }
+            if(command.Opcode==1410)rows=ReplacementCost(rows);
             foreach(var part in rows)
             {
                 var row=bag.SingleOrDefault(i=>i.Slot==part.Slot&&i.Template.TemplateId==part.Template);
@@ -123,6 +137,8 @@ public static partial class LocalEpicProduction
             switch(command.Opcode)
             {
                 case 1409 when rows.IsEmpty&&m.Target==0&&Selectable(c.Job,checked((int)command.Target)):
+                    value=(int)command.Target;m=m with {Target=value};break;
+                case 1410 when m.Target!=0&&m.Target!=command.Target&&Selectable(c.Job,checked((int)command.Target)):
                     value=(int)command.Target;m=m with {Target=value};break;
                 case 1412 when rows.Length>0:
                     output=command.Target;
@@ -154,10 +170,15 @@ public static partial class LocalEpicProduction
                 [LocalGiftBoxRules.Grant(items(output)??throw new InvalidDataException("Production output unavailable"),quantity,now) with {Detail=[]}];
             var receipt=new LocalRewardReceipt(Prefix+checked(before.Revision+1),input,JsonSerializer.Serialize(m));
             var next=LocalAssetMutations.PlanChange(account,before,debits.ToImmutable(),grants,new(),receipt,c);
-            var write=await store.PrepareGameplayChangeAsync(account,before,c,next,token);
-            try{return new("LocalEpicProduction",Prepared:new LocalGameplayPrepared(write,account,before,c,next,
-                (a,b)=>new LocalGameplayOutcome(LocalGameplayStatus.Progressed,a,b,Apply:true){Production=new(m,value,bonus)}));}
-            catch{write.Dispose();throw;}
+            return await Commit(next,new(m,value,bonus));
+
+            async ValueTask<CommandEffect> Commit(LocalAssetsSnapshot planned,LocalEpicProductionReply reply)
+            {
+                var write=await store.PrepareGameplayChangeAsync(account,before,c,planned,token);
+                try{return new("LocalEpicProduction",Prepared:new LocalGameplayPrepared(write,account,before,c,planned,
+                    (a,b)=>new LocalGameplayOutcome(LocalGameplayStatus.Progressed,a,b,Apply:true){Production=reply}));}
+                catch{write.Dispose();throw;}
+            }
         }
         catch(LocalEntryLeaseException){return Reject("Lease lost",LocalGameplayStatus.LeaseLost);}
         catch(LocalEntryPersistenceException ex){return Reject(ex.Phase,LocalGameplayStatus.PersistenceFailure);}

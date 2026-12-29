@@ -1,4 +1,6 @@
 using Serve100.Game;
+using Serve100.Host;
+using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
@@ -7,6 +9,47 @@ internal static class ClassicRaidFieldTests
     public static Task Run()
     {
         var war=new LocalClassicRaidRun(false,false);
+        // 下路 19 在第 300 秒迎敌，本次实机停留在此处。
+        Check.Equal(0u,war.FiendEncounter(8,299).Dungeon);
+        Check.Equal(291100342u,war.FiendEncounter(8,300).Dungeon);
+        Check.True(LocalRaidModule.FiendDirections(8,5,false)!.Contains("按上进 20"));
+        Check.True(LocalRaidModule.FiendDirections(8,12,false)==null);
+        static (int Id,int Value)[] Facilities(uint[] now,uint[]? prior,bool rejoin=false)
+        {
+            var p=new LocalClassicProgress(false,false,1,false,3600,now,0,default,0,0,LocalClassicRaidRun.FiendMap,8);
+            var notices=LocalRaidPackets.ClassicNotices(new(100,1,0),new(1,"队长",0,0,100),p,new HashSet<uint>(),
+                changed:true,resuming:rejoin,previousCleared:prior);
+            var r=new PacketReader(notices.Single(n=>n.Opcode==1518).Body);
+            int count=r.U8();
+            var rows=new List<(int,int)>();
+            for(int i=0;i<count;i++)
+            {
+                int id=r.I32(),value=r.I32();
+                if(id is >=81 and <=88 or 105)rows.Add((id,value));
+            }
+            r.End();
+            return rows.ToArray();
+        }
+        Check.True(Facilities([],null).SequenceEqual([(81,0),(82,0),(83,1),(84,1),(85,1),(86,1),(87,1),(88,1),(105,1)]));
+        Check.Equal(0,Facilities([],[]).Length);
+        Check.True(Facilities([291100353],[]).SequenceEqual([(83,0)]));
+        Check.True(Facilities([],[291100361]).SequenceEqual([(86,1)]));
+        Check.True(Facilities([291100353],[291100353],true).SequenceEqual(Facilities([291100353],null)));
+        foreach(int empty in new[]{2,3,4,5,6,7,8,9,10,11,12,13,20,22,24,25,26,30,31})
+            Check.Equal(0u,war.FiendEncounter(empty,0).Dungeon);
+        foreach(int occupied in new[]{14,15,16,17,18,19,21,23})
+            Check.Equal(LocalClassicRaidRun.FiendMap(occupied),war.FiendEncounter(occupied,0).Dungeon);
+        // 三座前哨封路，打通一条路才可抵达兵营。
+        var opened=war.Clear(291100353,Guid.NewGuid(),1);
+        foreach(int barracks in new[]{27,28,29})
+        {
+            Check.Equal(0u,war.FiendEncounter(barracks,0).Dungeon);
+            Check.Equal(LocalClassicRaidRun.FiendMap(barracks),opened.FiendEncounter(barracks,1).Dungeon);
+        }
+        Check.Equal(0u,war.FiendEncounter(14,100).Dungeon);
+        Check.Equal(291100343u,war.FiendEncounter(9,100).Dungeon);
+        Check.Equal(0u,war.Clear(291100348,Guid.NewGuid(),1).FiendEncounter(14,2).Dungeon);
+        Check.Equal(0u,war.FiendEncounter(15,390).Dungeon);
         Check.True(war.Advance(99).Enemies.Any(w=>w.Area==14));
         Check.True(war.Advance(100).Enemies.Any(w=>w.Area==9));
         Check.True(!war.BaseLost(389)&&war.BaseLost(390));

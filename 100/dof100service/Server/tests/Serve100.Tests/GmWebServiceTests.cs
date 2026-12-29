@@ -22,6 +22,7 @@ internal static class GmWebServiceTests
         yield return("GM web privilege uses the account document for renewal, permanent and cancellation",Privilege);
         yield return("GM web advancement changes female slayer to awakened blade in players database",Advancement);
         yield return("GM web contracts merge legacy deadlines and persist gameplay services after login",Contracts);
+        yield return("GM native live editor applies contracts in a dungeon, projects changes and persists offline",GmNativeLiveTests.Run);
         yield return("GM web catalog ranks exact and continuous matches before ordered Chinese names",CatalogSearch);
         yield return("GM web catalog keeps duplicate equipment names and distinguishes their jobs and origins",CatalogEquipment);
         yield return("GM web quest chain closures follow prerequisites dependencies and children",QuestClosures);
@@ -30,7 +31,7 @@ internal static class GmWebServiceTests
         yield return("GM web CERA increment requires one bounded amount and replays unchanged across balance changes",CeraIncrement);
         yield return("GM web wallet and level results require confirmed readback and report online constraints",AdjustmentResults);
         yield return("GM web readiness follows database availability",WebReadiness);
-        yield return("GM web skill reset checks the selected town owner and skill revision before refunding once",ResetSkills);
+        yield return("GM web skill reset in duel checks ownership and skill revision before refunding once",ResetSkills);
         yield return("GM web keeps exact native UID and CID separate from local operations and ignores stale mappings",NativeIdentity);
         yield return("GM web mail broadcast selects online all or first slot per account",MailBroadcastTargets);
         yield return("GM web mail broadcast derives stable per-character operations and parses grant bodies",MailBroadcastRequests);
@@ -199,10 +200,10 @@ internal static class GmWebServiceTests
         }
         Response(GmWebService.LevelResult(new("Unchanged",id,Level:50)),200);
         Response(GmWebService.LevelResult(new("Forbidden",id)),403);
-        var offline=GmWebService.WalletResult("cera",new("Rejected",id,"Exactly one selected online owner is required for the target"));
-        Check.True(Response(offline,409).GetProperty("error").GetString()!.Contains("选中目标角色"));
-        var loading=GmWebService.LevelResult(new("Rejected",id,"GM progression changes require a ready town owner"));
-        Check.True(Response(loading,409).GetProperty("error").GetString()!.Contains("城镇"));
+        var switched=GmWebService.WalletResult("cera",new("Rejected",id,"Operator target is not the currently selected local account and character"));
+        Check.True(Response(switched,409).GetProperty("error").GetString()!.Contains("角色已切换"));
+        var loading=GmWebService.LevelResult(new("Rejected",id,"角色尚未完成初始化，请稍后刷新。"));
+        Check.True(Response(loading,409).GetProperty("error").GetString()!.Contains("初始化"));
         return Task.CompletedTask;
     }
 
@@ -229,8 +230,7 @@ internal static class GmWebServiceTests
         await Denied(gm,command with {Character=0},f.Context,LocalGmStatus.Rejected);
         await Denied(gm,command with {Account="other"},f.Context,LocalGmStatus.LeaseLost);
         var duel=f.Context.Snapshot with {Modules=f.Context.Snapshot.Modules!.Add(typeof(LocalChannelState),new LocalChannelState(LocalChannelKind.FreeDuel))};
-        await Denied(gm,command,f.Context with {Snapshot=duel},LocalGmStatus.Rejected);
-        var result=(LocalGameplayOutcome)f.Apply(await gm.ExecuteAsync(command,f.Context,default)).Outcome!;
+        var result=(LocalGameplayOutcome)f.Apply(await gm.ExecuteAsync(command,f.Context with {Snapshot=duel},default)).Outcome!;
         Check.Equal(LocalGameplayStatus.SkillsReset,result.Result);
         Check.Equal(before.Progression.Sp,f.Account.Selected!.Gameplay.Progression.Sp);
         Check.True(before.Skills.SequenceEqual(f.Account.Selected!.Gameplay.Skills));
@@ -313,34 +313,69 @@ internal static class GmWebServiceTests
         }
         var store=SqliteStateStore.OpenPlayers(path,Program.Root);
         await store.InitializeLocalEntryAsync(default);
+        int[] supported=[22,27,56,84,97,131,249,250,251,252,253,254,255];
         await store.EditOfflinePlayersAsync((db,tx)=>
         {
-            foreach(int type in new[]{22,27,56,84,97,249,250,251,252,253,254,255})
+            foreach(int type in supported)
                 GmNativeCharacter.Handle(db,tx,1,1,"premium",JsonSerializer.SerializeToElement(new {type,days=1}));
             var rows=JsonSerializer.SerializeToElement(GmNativeCharacter.Handle(db,tx,1,1,"premiums",null)).GetProperty("types");
-            Check.Equal(12,rows.EnumerateArray().Count(row=>row.GetProperty("active").GetBoolean()));
+            Check.Equal(13,rows.EnumerateArray().Count(row=>row.GetProperty("active").GetBoolean()));
             Check.Throws<InvalidDataException>(()=>GmNativeCharacter.Handle(db,tx,1,1,"premium",JsonSerializer.SerializeToElement(new {type=121,days=1})));
+            foreach(object bad in new object[]{new {type=121,until=0},new {type=22,until=saved},new {type=22,until=0,days=1},new {type=22,until=0,expectedUntil=saved}})
+                Check.Throws<InvalidDataException>(()=>GmNativeCharacter.Handle(db,tx,1,1,"premium",JsonSerializer.SerializeToElement(bad)));
+            using var pending=db.CreateCommand();pending.Transaction=tx;
+            pending.CommandText="SELECT count(*) FROM s9a1_pending";
+            Check.Equal(0L,(long)pending.ExecuteScalar()!);
             return true;
         },default,"local");
         store=SqliteStateStore.OpenPlayers(path,Program.Root);
         await store.InitializeLocalEntryAsync(default);
-        using var login=await store.PrepareLoginAsync(Guid.NewGuid(),default);
-        var premium=login.Proposed.Premium;
+        LocalAccountSnapshot snapshot;
+        using(var login=await store.PrepareLoginAsync(Guid.NewGuid(),default))snapshot=login.Proposed;
+        var premium=snapshot.Premium;
         Check.Equal(saved+86400,premium.ConquerorExpiresAt);
         Check.Equal(saved+86400,premium.BlackDiamondExpiresAt);
         Check.Equal(saved+86400,premium.Services.Get(6));
         var now=DateTimeOffset.UtcNow;
+        Check.True(premium.Privilege.Active(now));
         foreach(byte type in new byte[]{22,27,56,84,97})
             Check.True(LocalPremiumRules.Remaining(premium,type,now)>0);
         for(byte slot=1;slot<=7;slot++)Check.True(premium.Services.Get(slot)>now.ToUnixTimeSeconds());
         Check.Equal(125u,LocalPremiumRules.DungeonExperience(premium,100,now));
         Check.Equal(105u,LocalPremiumRules.DungeonExperience(premium,100,now.AddDays(2)));
-        var profile=login.Proposed.Characters.Single().Gameplay;
+        var profile=snapshot.Characters.Single().Gameplay;
         var active=LocalPremiumRules.DiamondFatigue(profile.Progression,premium,now);
         Check.Equal((ushort)177,active.FatigueLimit);
         var expired=LocalPremiumRules.DiamondFatigue(active with {Fatigue=145},LocalAccountPremium.Empty,now);
         Check.Equal((ushort)156,expired.FatigueLimit);
         Check.Equal((ushort)124,expired.Fatigue);
+        await store.EditOfflinePlayersAsync((db,tx)=>
+        {
+            foreach(int type in supported)
+            {
+                JsonElement Apply(object change)=>JsonSerializer.SerializeToElement(
+                    GmNativeCharacter.Handle(db,tx,1,1,"premium",JsonSerializer.SerializeToElement(change)))
+                    .GetProperty("detail").GetProperty("after");
+                long old=type>=249?premium.Services.Get((byte)(type-248)):LocalPremiumRules.Deadline(premium,(byte)type);
+                var renewed=Apply(new {type,days=2,expectedUntil=old});
+                Check.Equal(old+172800,renewed.GetProperty("until").GetInt64());
+                var closed=Apply(new {type,until=0,expectedUntil=old+172800});
+                Check.Equal(0L,closed.GetProperty("until").GetInt64());
+                Check.True(!closed.GetProperty("active").GetBoolean());
+            }
+            var list=JsonSerializer.SerializeToElement(GmNativeCharacter.Handle(db,tx,1,1,"premiums",null)).GetProperty("types");
+            Check.True(list.EnumerateArray().All(r=>r.GetProperty("until").GetInt64()==0));
+            return true;
+        },default,"local");
+        store=SqliteStateStore.OpenPlayers(path,Program.Root);
+        await store.InitializeLocalEntryAsync(default);
+        using var restarted=await store.PrepareLoginAsync(Guid.NewGuid(),default);
+        Check.Equal(snapshot.AssetRevision+2*supported.Length,restarted.Proposed.AssetRevision);
+        var cleared=restarted.Proposed.Premium;
+        foreach(byte type in new byte[]{22,27,56,84,97,131})Check.Equal(0L,LocalPremiumRules.Deadline(cleared,type));
+        Check.Equal(LocalServiceDeadlines.Empty,cleared.Services);
+        Check.Equal(profile.CharacterServices,restarted.Proposed.Characters.Single().Gameplay.CharacterServices);
+        Check.Equal(100u,LocalPremiumRules.DungeonExperience(cleared,100,now));
     }
 
     private static Task Privilege()
@@ -357,6 +392,9 @@ internal static class GmWebServiceTests
             INSERT INTO native_premium VALUES(5,131,123);
             CREATE TABLE native_black_diamond(account_id INTEGER,until_utc INTEGER);
             CREATE TABLE s9a1_accounts(native_id INTEGER,local_key TEXT);
+            INSERT INTO s9a1_accounts VALUES(5,'a');
+            CREATE TABLE s9a1_local_entry_accounts(account TEXT,asset_revision INTEGER);
+            INSERT INTO s9a1_local_entry_accounts VALUES('a',0);
             CREATE TABLE s9a1_local_account_premium(account TEXT,premium_type INTEGER,expires_at INTEGER);
             CREATE TABLE s9a1_local_account_character_services(account TEXT,slot INTEGER,expires_at INTEGER);
             """;

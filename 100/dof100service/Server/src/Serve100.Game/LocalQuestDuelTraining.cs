@@ -16,12 +16,20 @@ public static class LocalQuestDuelTraining
         _=>false
     };
     // 客户端 14236A8E0 要求 2670～2674（另一分支 2675～2678）全部完成，才启用风铃窗口的“开始游戏”。
-    // 无双频道内按已完成投影，不写存档；已接其中任务时保持真实进度，训练流程照常。
+    // 交上一环到接下一环之间 Active 为空，不能用自由 AI 的标志覆盖 N21 刚列出的后续任务。
     public static ImmutableDictionary<ushort,byte> LobbyFlags(LocalCharacter character,LocalChannelState? channel,
         ImmutableDictionary<ushort,byte> flags)
     {
-        var training=Enumerable.Range(2670,9).Select(id=>(ushort)id).ToArray();
-        if(channel?.Kind!=LocalChannelKind.RankedDuel||training.Any(character.Gameplay.Quests.Active.ContainsKey))return flags;
+        if(channel?.Kind!=LocalChannelKind.RankedDuel)return flags;
+        var quests=character.Gameplay.Quests;
+        bool InProgress(ushort first,ushort last)
+        {
+            for(ushort id=first;id<=last;id++)
+                if(quests.Active.ContainsKey(id)||quests.Cleared.ContainsKey(id)&&!quests.Cleared.ContainsKey(last))return true;
+            return false;
+        }
+        if(InProgress(2670,2674)||InProgress(2675,2678))return flags;
+        var training=Enumerable.Range(2670,9).Select(id=>(ushort)id);
         return flags.AddRange(training.Where(id=>!flags.ContainsKey(id)).Select(id=>KeyValuePair.Create(id,(byte)1)));
     }
     public static bool Supported(LocalQuestDefinition? q)=>q is

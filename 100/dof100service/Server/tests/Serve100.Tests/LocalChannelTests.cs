@@ -34,6 +34,7 @@ internal static partial class LocalChannelTests
             yield return("Wuling channel 55 TCP admits type 56 and selects PVF 117/0 without leaking into CH69; both room exits reach 117/1",Wuling);
         yield return("Native channel script uses GBK labels, separate categories and real town and raid identities",NativeNames);
         yield return("Local channel directory has independent fixed byte fields and distinct actual ports",DirectoryBytes);
+        yield return("GM channel settings filter directory and reconnect lists and refuse disabled channel connections",ChannelAvailability);
         yield return("Local channel endpoints reject duplicate configured ports",EndpointConfiguration);
         yield return("Local legacy501 configuration preserves endpoint and rejects ambiguous aliases",LegacyConfiguration);
         yield return("Real TCP legacy501 configuration starts published251 listener only",LegacyEndpoint);
@@ -414,6 +415,66 @@ internal static partial class LocalChannelTests
                 Check.Bytes(p[7..12],t[6..11]);
             }
         }
+        Check.Equal(0,sink.Count("ConnectionFailure"));
+    }
+
+    private static async Task ChannelAvailability()
+    {
+        string file=Path.Combine(Program.Work,"channel-settings-"+Guid.NewGuid().ToString("N")+".json");
+        ushort[] published=[8,19,24,39,251,252];
+        var settings=new LocalChannelSettings(file,published);
+        Check.Equal(6,settings.EnabledCount);
+        Check.True(settings.IsEnabled(19)&&settings.IsEnabled(251)&&!settings.IsEnabled(999)&&!settings.IsEnabled(0));
+        Check.Throws<InvalidDataException>(()=>settings.Save([8,65000]));
+        var (count,total)=settings.Save([8]);
+        Check.Equal(2,count);Check.Equal(6,total);
+        Check.True(settings.IsEnabled(8)&&settings.IsEnabled(19)&&!settings.IsEnabled(24)&&!settings.IsEnabled(252));
+        Check.True(File.Exists(file));
+        var reopened=new LocalChannelSettings(file,published);
+        Check.Equal(2,reopened.EnabledCount);
+        Check.True(reopened.IsEnabled(8)&&reopened.IsEnabled(19)&&!reopened.IsEnabled(24));
+        File.WriteAllText(file,"not json");
+        var recovered=new LocalChannelSettings(file,published);
+        Check.Equal(6,recovered.EnabledCount);
+        // 只留主入口时 19 自动保留；空列表不会把频道全关掉。
+        Check.Equal(1,recovered.Save([]).Enabled);
+        Check.True(recovered.IsEnabled(19)&&!recovered.IsEnabled(8));
+        recovered.Save([19,251]);
+
+        // 目录与重连目录都按已开放频道过滤；重连只保留开放的城镇线。
+        var catalog=LocalChannelCatalog.Read(Path.Combine(Program.Root,"Data","channel_info.etc"),publishAll:true);
+        Check.Equal(50,catalog.Rows.Count);
+        var allowed=new HashSet<ushort>{19,30,39,67};
+        Check.Bytes(ChannelDirectoryPackets.Directory([new(19,10019),new(30,10030),new(39,10039),new(67,10067)]),
+            catalog.Directory(id=>10000+id,allow:allowed.Contains));
+        Check.Bytes(ChannelDirectoryPackets.Directory([new(19,10019),new(30,10030)]),
+            catalog.ReconnectDirectory(id=>10000+id,allow:allowed.Contains));
+
+        // 真实 TCP：关闭的频道连上即断开；开放的频道仍完成身份握手。
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var lifecycle=new IdentityLifecycle();var sink=new MemorySink();
+        var routes=new RouteRegistry([new(new(TransportKind.Game,PacketDirection.ClientToServer,1,37),lifecycle)]);
+        await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0,AdditionalGameChannels=new(){[251]=0,[252]=0}},
+            routes,sink,NullLogger.Instance,lifecycle:lifecycle,gameChannelAllowed:recovered.IsEnabled);
+        await server.StartAsync(timeout.Token);
+        using(var closedTimeout=CancellationTokenSource.CreateLinkedTokenSource(timeout.Token))
+        {
+            closedTimeout.CancelAfter(TimeSpan.FromSeconds(3));
+            using var denied=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};
+            await denied.ConnectAsync(IPAddress.Loopback,server.GameChannelPort(252),timeout.Token);
+            try
+            {
+                int read=await denied.ReceiveAsync(new byte[16],closedTimeout.Token);
+                Check.Equal(0,read);
+            }
+            catch(SocketException) { /* 对端关闭也可能表现为连接重置 */ }
+        }
+        using var open=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};
+        await open.ConnectAsync(IPAddress.Loopback,server.GameChannelPort(251),timeout.Token);
+        await IdentityReply(open,251,1,0,timeout.Token);
+        Check.True(!lifecycle.Opened.ContainsKey(252));
+        Check.True(lifecycle.Opened.ContainsKey(251));
+        await server.DisposeAsync().AsTask().WaitAsync(timeout.Token);
         Check.Equal(0,sink.Count("ConnectionFailure"));
     }
 

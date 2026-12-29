@@ -97,7 +97,8 @@ internal static partial class GmNativeGlobal
         }
     }
 
-    private static object Events(Store db,NameValueCollection query,JsonElement? body,string route)
+    internal static long ResetAccount(JsonElement body)=>Number(body,"accountId");
+    private static object Events(Store db,NameValueCollection query,JsonElement? body,string route,Action<JsonObject>? rebaseOnlineTime=null)
     {
         long? uid=body is {} args&&Optional(args,"accountId")!=null?Number(args,"accountId"):QueryId(query,"accountId");
         if(uid!=null)db.Account(uid.Value);
@@ -128,7 +129,7 @@ internal static partial class GmNativeGlobal
                             throw new InvalidDataException("网吧重置范围无效。");
                         ResetPc(db,uid.Value,day,scope);
                     }
-                    else ResetActivity(db,uid.Value,day,Number(edit,"eventId"));
+                    else ResetActivity(db,uid.Value,day,Number(edit,"eventId"),rebaseOnlineTime);
                     break;
             }
             var records=new JsonArray(entries.OrderBy(p=>p.Key).Select(p=>p.Value.DeepClone()).ToArray());
@@ -146,22 +147,28 @@ internal static partial class GmNativeGlobal
                 """,document.ToJsonString(),version);
             config=ReadConfig(db);
             if(config.Version!=version||!JsonNode.DeepEquals(document,config.Doc))throw new InvalidDataException("活动配置回读不符。");
-            if(reset)return new {success=true,replay=false,configVersion=version,gameplayApplied=false,message=Stored};
+            if(reset)
+            {
+                bool applied=route=="event-center/activities/reset"&&Number(edit,"eventId")==387;
+                return new {success=true,replay=false,configVersion=version,gameplayApplied=applied,
+                    message=applied?"已重置账号的累计在线时长与签到进度。":Stored};
+            }
         }
         uid??=db.Value("SELECT min(id) FROM account HAVING count(*)=1") as long?;
         return EventView(db,config,uid,day,body!=null);
     }
 
-    private static void ResetActivity(Store db,long uid,string day,long id)
+    private static void ResetActivity(Store db,long uid,string day,long id,Action<JsonObject>? rebaseOnlineTime)
     {
         switch(id)
         {
             case 387:
-                db.Save(uid,"period_connection",new JsonObject
-                {
-                    ["Edition"]=2,["CurrentPeriod"]=1,["OnlineSeconds"]=0,["ReachedMask"]=0,["ClaimedMask"]=0,
-                    ["ObservedAt"]=db.Now,["ClearedRunIds"]=null,["Runs"]=new JsonArray()
-                });
+                var doc=db.Doc(uid,"period_connection")??new JsonObject();
+                doc["Edition"]=2;doc["CurrentPeriod"]=1;doc["OnlineSeconds"]=0;doc["ReachedMask"]=0;
+                doc["ClaimedMask"]=0;doc["SignedCount"]=0;doc["ObservedAt"]=db.Now;
+                doc["ClearedRunIds"]=null;doc["Runs"]=new JsonArray();
+                rebaseOnlineTime?.Invoke(doc);
+                db.Save(uid,"period_connection",doc);
                 break;
             case 2586:
                 db.Save(uid,"daily_attendance",new JsonObject
@@ -244,6 +251,6 @@ internal static partial class GmNativeGlobal
                 resettable=a.Reset!=null,resetScope=a.Reset,protocolSummary=a.Protocol,pvfSource=a.Source,accountProgressSummary=Summary(a.Id)};
         }).ToArray();
         return new {revision=cfg.Tag,configVersion=cfg.Version,nowUnix=db.Now,isDefault=tier==0&&fatigueBonus==0&&entries.Count==0,
-            accountId=uid,accountOnline=false,pcRoom,activities,gameplayApplied=false,message=edited?Stored:Preview};
+            accountId=uid,pcRoom,activities,gameplayApplied=false,message=edited?Stored:Preview};
     }
 }

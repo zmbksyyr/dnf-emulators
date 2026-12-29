@@ -4,10 +4,11 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
+using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Host;
 
-// The caller owns the offline database, the transaction and publication of the edited copy.
+// EditSaveAsync owns the transaction and publication of account changes.
 internal static partial class GmNativeGlobal
 {
     private const string Stored="仅更新原生存档，本服尚未接入对应玩法，未向游戏内推送。";
@@ -15,22 +16,22 @@ internal static partial class GmNativeGlobal
     private static readonly TimeSpan China=TimeSpan.FromHours(8);
 
     public static object? Handle(SqliteConnection db,SqliteTransaction tx,long uid,string route,
-        JsonElement? body,NameValueCollection query)
+        JsonElement? body,NameValueCollection query,LocalWisdomEquipmentCatalog? equipment,Action<JsonObject>? rebaseOnlineTime=null)
     {
         var store=new Store(db,tx);
         try
         {
             return route switch
             {
-                "drop-rates"=>DropRates(store,body),
+                "drop-rates"=>DropRates(store,body,equipment),
                 "event-center" when body==null=>Events(store,query,null,route),
                 "event-center/activities" or "event-center/activities/reset" or "event-center/pc-room"
-                    or "event-center/pc-room/reset" when body!=null=>Events(store,query,body,route),
+                    or "event-center/pc-room/reset" when body!=null=>Events(store,query,body,route,rebaseOnlineTime),
                 "guild-hall"=>Guild(store,query,body,false),
                 "guild-hall/finish-upgrade" when body!=null=>Guild(store,query,body,true),
                 "accounts/adventure" when body==null=>Adventure(store,uid),
-                "accounts/weekly-bindings"=>Weekly(store,uid,body,false),
-                "accounts/weekly-recommendations" when body==null=>Weekly(store,uid,null,true),
+                "accounts/weekly-bindings"=>Weekly(db,tx,store,uid,body,false),
+                "accounts/weekly-recommendations" when body==null=>Weekly(db,tx,store,uid,null,true),
                 _=>null
             };
         }
@@ -131,7 +132,7 @@ internal static partial class GmNativeGlobal
     private sealed record Policy(long Equipment=100,long World=100,long Epic=100,long Mythic=100,long Fatigue=1,
         bool Free=false,bool Unlimited=false);
 
-    private static object DropRates(Store db,JsonElement? body)
+    private static object DropRates(Store db,JsonElement? body,LocalWisdomEquipmentCatalog? equipment)
     {
         Policy Read()=>db.Read("""
             SELECT equipment_drop_percent,world_drop_percent,wisdom_epic_drop_percent,wisdom_mythic_drop_percent,
@@ -159,6 +160,7 @@ internal static partial class GmNativeGlobal
         }
         return new {revision=Revision(p),equipmentDropPercent=p.Equipment,worldDropPercent=p.World,
             wisdomEpicDropPercent=p.Epic,wisdomMythicDropPercent=p.Mythic,fatigueMultiplier=p.Fatigue,
+            wisdomBase=equipment?.WisdomBase,watcherBase=equipment?.WatcherBase,
             freeEntryMaterials=p.Free,ignoreEntryLimits=p.Unlimited,native=p==new Policy(),fatigueLimit=156,
             maximumDropPercent=10000,maximumFatigueMultiplier=10,gameplayApplied=true,message=body==null?"":"倍率设置已保存并生效。掉率从下一次开局起按新值计算，已经开始的副本不变。"};
     }

@@ -49,7 +49,14 @@ async function check(browser) {
     });
     await page.goto("http://127.0.0.1/");
     const get=selector=>page.locator(selector);
-    const go=tab=>get('[data-tab="'+tab+'"]').click();
+    const nav=get('.vb-navigation');
+    const go=async tab=>{
+        const title={overview:"角色总览",wardrobe:"暖暖搭配房"}[tab];
+        await nav.getByRole("searchbox",{name:"查找功能"}).fill(title);
+        await nav.getByRole("menuitem",{name:title,exact:true}).click();
+        await get('[data-panel="'+tab+'"]').waitFor();
+        if (tab==="overview") await get(".wb-inventory-open").click();
+    };
     const tile=key=>get('[data-inventory-key="'+key+'"]');
     const choose=action=>get('.item-manager-actions:visible [data-item-action="'+action+'"]').click();
     const field=name=>get('#item-manager-dialog [name="'+name+'"]');
@@ -104,7 +111,9 @@ async function check(browser) {
     const created=await save("add");
     assert.equal(created.itemId,103);
     assert.equal(created.destination,12);
-    await go("cargo");
+    assert.equal(await nav.getByRole("menuitem",{name:"仓库",exact:true}).isVisible(),false);
+    await get('#inventory-groups [data-group="cargo"]').click();
+    await get('.inventory-heading').getByText('仓库管理',{exact:true}).click();
     const vault=get('[data-cargo-key="12:1"]');
     await vault.dblclick();
     await field("count").fill("8");
@@ -132,11 +141,54 @@ async function check(browser) {
     // 模拟视图按存档槽位显示，切换或改变选区不能写入，背包全选不包含快捷栏。
     const before=writes.length;
     await go("overview");
-    await tile("0:9").waitFor();
     await get('[data-inventory-view="simulation"]').click();
+    await tile("0:9").waitFor();
     assert.equal(await get(".sim-scroll .sim-slot").count(),56);
     assert.equal(await get(".sim-scroll .sim-slot").first().getAttribute("data-inventory-key"),"0:9");
     assert.equal(await get(".sim-belt [data-inventory-key]").count(),2);
+    assert.equal(await nav.isVisible(),true);
+    assert.deepEqual(await get(".bag-window").evaluate(frame=>[frame.offsetWidth,frame.offsetHeight]),[256,558]);
+    assert.equal(await get(".bag-pin").isVisible(),true);
+    const space=scope=>get('#inventory-groups [data-group="'+scope+'"]').click();
+    assert.equal(await get(".overview-spaces").count(),0);
+    const readsBefore=gets.filter(path=>/\/(inventory|cargo)$/.test(path)).length;
+    const preview=get(".vault-preview");
+    const bagBox=await get(".bag-window").boundingBox(), vaultBox=await preview.boundingBox();
+    assert.equal(bagBox.y,vaultBox.y);
+    assert.ok(bagBox.x+bagBox.width<=vaultBox.x);
+    assert.equal(await get("#inventory-detail").isVisible(),false);
+    assert.equal(await get(".inventory-toolbar").isVisible(),false);
+    assert.equal(await preview.locator(".vault-footer,.vault-meter,.vault-coins").count(),0);
+    assert.equal(await tile("2:1").getAttribute("data-sim-key"),"2:1");
+    await preview.locator('[data-vault="12"]').click();
+    assert.equal(await tile("2:1").count(),0);
+    await tile("12:1").dblclick();
+    assert.equal(await field("count").inputValue(),"4");
+    await page.keyboard.press("Escape");
+    await preview.locator('[data-sim-key="12:0"]').click({button:"right"});
+    await get(".item-context-menu button").filter({hasText:"添加物品"}).click();
+    assert.equal(await field("destination").inputValue(),"12");
+    await page.keyboard.press("Escape");
+    await preview.locator('[data-vault="2"]').click();
+    await get('[data-inventory-view="list"]').click();
+    await space("cargo");
+    assert.ok(await get('#inventory-grid').evaluate(el=>el.classList.contains('is-list')));
+    assert.deepEqual(await get("#inventory-grid [data-inventory-key]").evaluateAll(
+        entries=>entries.map(entry=>entry.dataset.inventoryKey)),["2:1"]);
+    await get("#inventory-query").fill("无匹配");
+    await space("vault");
+    assert.equal(await get("#inventory-query").inputValue(),"");
+    assert.deepEqual(await get("#inventory-grid [data-inventory-key]").evaluateAll(
+        entries=>entries.map(entry=>entry.dataset.inventoryKey)),["12:1"]);
+    await space("cargo");
+    assert.equal(await get("#inventory-query").inputValue(),"无匹配");
+    await space("all");
+    await get('[data-inventory-view="simulation"]').click();
+    assert.equal(await get("#tool-page").inputValue(),"overview");
+    assert.equal(await get(".sim-scroll .sim-slot").count(),56);
+    assert.equal(gets.filter(path=>/\/(inventory|cargo)$/.test(path)).length,readsBefore);
+    assert.equal(writes.length,before);
+    await get(".bag-search").click();
     const selectAll=get(".item-manager-actions:visible input[type=checkbox]");
     await selectAll.check();
     assert.deepEqual(await get('.bag-window [data-inventory-key][aria-pressed="true"]').evaluateAll(
@@ -154,7 +206,9 @@ async function check(browser) {
     assert.equal(await get(".bag-materials").count(),0);
     await get('[data-inventory-view="list"]').click();
     await tile("0:5").waitFor();
-    await go("cargo");
+    assert.equal(await nav.getByRole("menuitem",{name:"仓库",exact:true}).isVisible(),false);
+    await get('#inventory-groups [data-group="cargo"]').click();
+    await get('.inventory-heading').getByText('仓库管理',{exact:true}).click();
     await vault.waitFor();
     await get('[data-cargo-view="simulation"]').click();
     assert.equal(await get('[data-cargo-grid="2"] .sim-slot').count(),24);
@@ -177,6 +231,7 @@ async function check(browser) {
         locked:true,unlockable:true,qualitySeed:0};
     inventory.push(worn);
     await go("overview");
+    await space("all");
     await page.evaluate(()=>loadInventory(true));
     await tile("3:12").dblclick();
     await field("upgradeLevel").fill("16");
