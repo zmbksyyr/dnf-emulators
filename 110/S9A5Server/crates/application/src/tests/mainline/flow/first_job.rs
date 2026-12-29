@@ -1,4 +1,5 @@
 use super::*;
+use game::inventory::{Assets, BAG_EQUIPMENT_PAGE, Item};
 use resources::quests::quest_progress_id;
 use wire::Packet;
 
@@ -112,6 +113,97 @@ fn v50_creation_branch_sells_prior_gear_before_next_reward() -> Result<()> {
     Ok(())
 }
 
+const SALE_TIME: u64 = 105;
+
+fn sell_gear(app: &App, s: &mut Session, batch: &[&Item]) -> Result<Assets> {
+    let character = s.selected.context("未选角")?;
+    let mut expected = app.db.assets(character)?;
+    ensure!(
+        batch.iter().all(|item| expected.items.contains(item)),
+        "待售装备已变更"
+    );
+    expected.expire_trade_locks(SALE_TIME);
+    let room = app
+        .resources
+        .catalog
+        .starting_town
+        .context("缺少赛丽亚房间")?;
+    s.loc = Location::new(room.town, room.area, room.x, room.y);
+    let mut sale = 2u32.to_le_bytes().to_vec();
+    sale.extend(15u32.to_le_bytes());
+    sale.push(batch.len().try_into()?);
+    let mut rows = Vec::new();
+    for item in batch {
+        let index = wire::inventory::client_bag_slot(item).context("没有客户端装备格")?;
+        expected.sell_bag_item(&app.resources.items, item.position.slot, 1)?;
+        sale.push(0);
+        sale.extend(index.to_le_bytes());
+        sale.extend(1u32.to_le_bytes());
+        sale.extend(((u32::from(index) + 1) * 2).to_le_bytes());
+        rows.push((index, 1));
+    }
+    let sold = app
+        .dispatch(s, 22, &sale, SALE_TIME)
+        .context("C22 出售前置奖励")?;
+    assert_eq!(sold[0], wire::shop::sold(expected.gold, &rows)?);
+    expected.revision += 1;
+    let after = app.db.assets(character)?;
+    assert_eq!(after, expected);
+    Ok(after)
+}
+
+// 3259 之后按实际奖励所缺的格数出售旧装备，不移除其他背包物品。
+pub(in crate::tests) fn sell_for_reward(
+    app: &App,
+    s: &mut Session,
+    quest: &resources::quests::Quest,
+    assets: &mut Assets,
+) -> Result<()> {
+    let role = s.role.as_ref().context("未选角")?;
+    let catalog = &app.resources.items;
+    let in_page =
+        |i: &&Item| i.position.container == Container::Bag && i.position.slot < BAG_EQUIPMENT_PAGE;
+    let free = usize::from(BAG_EQUIPMENT_PAGE) - assets.items.iter().filter(in_page).count();
+    let mut needed = 0;
+    for reward in quest
+        .progress
+        .items
+        .iter()
+        .chain(quest.rewards_for_character(role.job, role.grow))
+    {
+        if catalog.get(reward.template)?.ordinary_shop_equipment() {
+            needed += reward.quantity as usize;
+        }
+    }
+    if needed <= free {
+        return Ok(());
+    }
+    let mut gear: Vec<_> = assets
+        .items
+        .iter()
+        .filter(in_page)
+        .filter(|i| {
+            !i.bound()
+                && i.trade_lock(SALE_TIME) == game::inventory::TradeLockState::Unlocked
+                && i.quantity == 1
+                && wire::equipment::client_equipment(catalog, i).is_some()
+                && catalog.get(i.template).is_ok_and(|item| {
+                    item.ordinary_shop_equipment()
+                        && (item.equipment_sale.is_some() || item.sell_price.is_some())
+                })
+        })
+        .collect();
+    gear.sort_by_key(|item| item.identity());
+    let sell = gear.get(..needed - free).context("可出售的旧装备不足")?;
+    eprintln!(
+        "Q{} 需要 {needed} 格，空闲 {free} 格，出售 {} 件旧装备",
+        quest.progress.client_quest.unwrap(),
+        sell.len()
+    );
+    *assets = sell_gear(app, s, sell)?;
+    Ok(())
+}
+
 pub(in crate::tests) fn sell_for_3259(app: &App, slot: u16, split_sale: bool) -> Result<Session> {
     let (mut s, _) = enter(app, slot)?;
     let id = s.selected.context("未选角")?;
@@ -173,12 +265,6 @@ pub(in crate::tests) fn sell_for_3259(app: &App, slot: u16, split_sale: bool) ->
     };
     return_to_town(&mut s)?;
     // 赛丽亚的物品商店。只卖出最早一批奖励中需要腾出的格数。
-    let room = app
-        .resources
-        .catalog
-        .starting_town
-        .context("缺少赛丽亚房间")?;
-    let shop = Location::new(room.town, room.area, room.x, room.y);
     let first = cat.get(3145).unwrap();
     let to_sell: Vec<_> = before
         .items
@@ -195,23 +281,8 @@ pub(in crate::tests) fn sell_for_3259(app: &App, slot: u16, split_sale: bool) ->
     let mut sold_count = 0;
     let mut gold = before.gold;
     for batch in to_sell.chunks(if split_sale { 1 } else { to_sell.len() }) {
-        s.loc = shop;
-        let mut sale = 2u32.to_le_bytes().to_vec();
-        sale.extend(15u32.to_le_bytes());
-        sale.push(batch.len() as u8);
-        for item in batch {
-            let index = wire::inventory::client_bag_slot(item).context("没有客户端装备格")?;
-            sale.push(0);
-            sale.extend(index.to_le_bytes());
-            sale.extend(1u32.to_le_bytes());
-            sale.extend(((u32::from(index) + 1) * 2).to_le_bytes());
-        }
-        let sold = app
-            .dispatch(&mut s, 22, &sale, 105)
-            .context("C22 出售前置奖励")?;
-        assert_eq!(sold[0].body[0], 1);
+        let after = sell_gear(app, &mut s, batch)?;
         sold_count += batch.len();
-        let after = app.db.assets(id)?;
         assert_eq!(after.items.len() + sold_count, before.items.len());
         assert!(after.gold > gold);
         gold = after.gold;

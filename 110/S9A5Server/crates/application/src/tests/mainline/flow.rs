@@ -230,15 +230,15 @@ fn battle_with_rejoin(
 }
 
 pub(in crate::tests) fn play(app: &App, s: &mut Session, id: u16, answer: u8) -> Result<()> {
-    play_with_rejoin(app, s, id, answer, None)
+    play_step(app, s, id, answer, None)
 }
 
-pub(in crate::tests) fn play_with_rejoin(
+pub(in crate::tests) fn play_step(
     app: &App,
     s: &mut Session,
     id: u16,
     answer: u8,
-    mirror_slot: Option<u16>,
+    rejoin_slot: Option<u16>,
 ) -> Result<()> {
     let cat = &app.resources.quests.native_quests;
     let q = cat.get(id).context("未登记")?;
@@ -266,7 +266,7 @@ pub(in crate::tests) fn play_with_rejoin(
         Ok(Location::new(town, area, x.try_into()?, y.try_into()?))
     };
     if let Some((dungeon, _)) = app.resources.quests.story_room(q) {
-        battle_with_rejoin(app, s, id, dungeon, mirror_slot)?;
+        battle_with_rejoin(app, s, id, dungeon, rejoin_slot.filter(|_| id == 3215))?;
     } else {
         match &q.objective {
             Objective::Cinematic { town, area, .. } => {
@@ -328,7 +328,17 @@ pub(in crate::tests) fn play_with_rejoin(
         }
         s.loc = target;
     }
-    command(app, s, 34, id, &[255, 255, 1, 0, 255, 255]).context("交付")?;
+    if rejoin_slot.is_some()
+        && (q.awakening.is_some()
+            || matches!(
+                q.objective,
+                Objective::Collect { .. } | Objective::Deliver(_)
+            ))
+    {
+        claim_and_replay(app, s, id, q)?;
+    } else {
+        command(app, s, 34, id, &[255, 255, 1, 0, 255, 255]).context("交付")?;
+    }
     ensure!(
         app.db.progress(character, q.progress.id)?.claimed,
         "未持久化"
@@ -336,6 +346,86 @@ pub(in crate::tests) fn play_with_rejoin(
     if s.solo.is_some() {
         app.dispatch(s, 72, &[1, 2, 1], 104).context("返城")?;
     }
+    Ok(())
+}
+
+// 清场和通关经验已在交付前入账。保留原场景重发，分别核对扣料和觉醒。
+fn claim_and_replay(
+    app: &App,
+    s: &mut Session,
+    id: u16,
+    q: &resources::quests::Quest,
+) -> Result<()> {
+    let character = s.selected.context("未选角")?;
+    let catalog = &app.resources.catalog;
+    let ready = app.db.get(character)?;
+    let mut before = app.db.assets(character)?;
+    let mut claim = 34u16.to_le_bytes().to_vec();
+    claim.extend(id.to_le_bytes());
+    claim.extend([255, 255, 1, 0, 255, 255]);
+    let in_town = s.scene == crate::session::Scene::Town;
+    let reply = app.dispatch(s, 34, &claim, 104)?;
+    let saved = app.db.get(character)?;
+    let assets = app.db.assets(character)?;
+    let progress = app.db.progress(character, q.progress.id)?;
+    let credited = saved.cumulative_experience(catalog)? - ready.cumulative_experience(catalog)?;
+    assert_eq!(
+        credited,
+        u64::from(
+            app.resources
+                .quests
+                .native_quests
+                .experience(q, ready.level)
+                .unwrap_or(0)
+        )
+    );
+    let repeated = if let Some(stage) = q.awakening {
+        assert_eq!((ready.stage + 1, saved.stage), (stage, stage));
+        assert_eq!(
+            (saved.bonus_sp, saved.bonus_tp),
+            (ready.bonus_sp, ready.bonus_tp)
+        );
+        let ack = quests::awakened(id, &saved, credited.try_into()?)?;
+        let index = reply
+            .iter()
+            .position(|p| p == &ack)
+            .context("缺少觉醒交付回执")?;
+        assert!(reply[..index].contains(&wire::character::skill_book(&saved, catalog)?));
+        eprintln!(
+            "Q{id} 觉醒阶段 {stage}，任务实收经验 {credited}，可用点数 {:?}",
+            saved.points(catalog)?
+        );
+        quests::awakened(id, &saved, 0)?
+    } else {
+        let (Objective::Collect { items, .. } | Objective::Deliver(items)) = &q.objective else {
+            anyhow::bail!("Q{id} 非扣料或觉醒任务");
+        };
+        let receipt = |slots: &[(u16, u32)], experience: u32| match q.objective {
+            Objective::Deliver(_) if q.epic && in_town => {
+                quests::town_delivery_claim(id, slots, experience)
+            }
+            Objective::Deliver(_) => quests::delivery_claim(id, slots),
+            _ => quests::collection_claim(id, slots),
+        };
+        let consumed = game::quests::consume_collection(&mut before, &app.resources.items, items)?;
+        assert!(!consumed.is_empty());
+        assert_eq!(reply[0], receipt(&consumed, credited.try_into()?)?);
+        for cost in items {
+            let item = app.resources.items.get(cost.template)?;
+            assert_eq!(
+                game::quests::collection_held(&assets, item),
+                game::quests::collection_held(&before, item)
+            );
+        }
+        eprintln!("Q{id} 交付实扣 {consumed:?}");
+        receipt(&[], 0)?
+    };
+    let retry = app.dispatch(s, 34, &claim, 105)?;
+    assert_eq!(retry[0], repeated);
+    assert!(!retry.iter().any(|p| p.kind == 0 && matches!(p.id, 19 | 37)));
+    assert_eq!(app.db.assets(character)?, assets);
+    assert_eq!(app.db.progress(character, q.progress.id)?, progress);
+    assert_eq!(json!(app.db.get(character)?), json!(saved));
     Ok(())
 }
 
