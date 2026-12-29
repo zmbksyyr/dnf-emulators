@@ -166,6 +166,18 @@ impl App {
                 }
                 34 => {
                     let base = self.main_bag_template_for(&role)?;
+                    let town_bundle = session.scene == Scene::Town && collection.is_none()
+                        && entry.target == 1 && choices == 0 && awakening.is_none()
+                        && native.is_some_and(|q| q.epic && q.dungeon_movie.is_none()
+                            && q.npc_range.is_none() && q.meeting_guide.is_none()
+                            && matches!(q.objective, Objective::ReachTown(_) | Objective::Meet(_)));
+                    let supplies = town_bundle && character_rewards.is_empty() && entry.items.len() > 1
+                        && native.is_some_and(Quest::is_plain_epic_meeting)
+                        && entry.items.iter().all(|r| self.resources.items.get(r.template).is_ok_and(|item|
+                            matches!(item.bag_page, Some(resources::items::BagPage::Consumables))
+                                && item.max_stack > 1 && item.client_material.is_some()
+                                && item.epic_period_days.is_none() && item.shared_material_slot().is_none()));
+                    let mut before_supplies = None;
                     let mut before_grant = None;
                     let (saved, assets, updated) = tx.claim_progress(
                         entry.id,
@@ -188,6 +200,7 @@ impl App {
                                 progress.completed = entry.target;
                             }
                             before_grant = Some((assets.next_item_id, assets.gold));
+                            before_supplies = supplies.then(|| assets.clone());
                             self.grant_quest_reward(
                                 entry,
                                 progress,
@@ -206,9 +219,22 @@ impl App {
                             },
                         ),
                     )?;
-                    // 只按首次发奖新建的实例顺序同步。实物无法全部定位时保留背包快照。
+                    // 固定消耗品可叠到旧格。每种物品只变动一格时按实际背包顺序同步。
                     let mut reward_slots = false;
-                    if let Some((first_id, old_gold)) = before_grant {
+                    if let Some(before) = before_supplies {
+                        let mut slots = BTreeMap::new();
+                        for item in &entry.items {
+                            let Ok((update, Some(slot))) = inventory::pickup_inventory(
+                                &before, &assets, &self.resources.items, item.template, item.quantity,
+                            ) else { break };
+                            slots.insert(slot, update);
+                        }
+                        if slots.len() == entry.items.len() {
+                            reward.extend(slots.into_values());
+                            reward_slots = true;
+                        }
+                    } else if let Some((first_id, old_gold)) = before_grant {
+                        // 装备只同步本次新建的实例，无法全部定位时保留背包快照。
                         let town = ordinary_claim && session.scene == Scene::Town
                             && matches!(entry.solo, Some(SoloObjective::ClearMap { .. }))
                             && native.is_none_or(|q| q.epic)
@@ -225,11 +251,6 @@ impl App {
                                 Objective::Battle(SoloObjective::ClearMap { .. }) => q.dungeon_movie.is_some(),
                                 _ => false,
                             });
-                        let town_bundle = session.scene == Scene::Town && collection.is_none()
-                            && entry.target == 1 && choices == 0 && awakening.is_none()
-                            && native.is_some_and(|q| q.epic && q.dungeon_movie.is_none()
-                                && q.npc_range.is_none() && q.meeting_guide.is_none()
-                                && matches!(q.objective, Objective::ReachTown(_) | Objective::Meet(_)));
                         if story || town_bundle {
                             let count = entry.items.iter().chain(character_rewards.iter().copied())
                                 .map(|item| i64::from(item.quantity)).sum::<i64>();

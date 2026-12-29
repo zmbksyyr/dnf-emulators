@@ -1227,6 +1227,120 @@ fn v50_town_quest_equipment_updates_only_new_instances_once() -> Result<()> {
 }
 
 #[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 104 级城镇主线 12911 至 12931 的交接与逐格奖励"]
+fn v50_town_handoff_12911_to_12931_grants_rewards_once() -> Result<()> {
+    verify_town_handoff(false)
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12930 物品分到两个格时保留背包快照"]
+fn v50_town_handoff_split_stack_keeps_the_inventory_snapshot() -> Result<()> {
+    verify_town_handoff(true)
+}
+
+fn verify_town_handoff(split: bool) -> Result<()> {
+    let path = std::env::var_os("S9A5_PVF_INPUT").context("缺少 PVF")?.into();
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(PvfConfig { path }),
+        ..Config::default()
+    })?;
+    let history = app.wire.characters[1].town.iter_mut().find(|p| p.id == 342).unwrap();
+    *history = quests::completed(&[3156, 3514, 3616, 12124, 12384, 12909, 22468])?;
+    let (mut s, _) = login(&app, 11, 1);
+    let character = s.selected.unwrap();
+    s.refresh_role(app.db.change(character, |role| {
+        role.level = 104;
+        role.stage = 3;
+        role.experience = None;
+        role.skills.clear();
+        Ok(role.clone())
+    })?);
+    let catalog = &app.resources.quests.native_quests;
+    for (id, town, area, now) in [(12911u16, 80, 0, 100), (12930, 11, 0, 105), (12931, 40, 2, 110)] {
+        let q = catalog.get(id).with_context(|| format!("缺少任务 {id}"))?;
+        let [lo, hi] = id.to_le_bytes();
+        // 12930 在前一任务的交付地接取，接取成功后才切换到目标城镇。
+        if id == 12930 {
+            assert_eq!(s.town_region(), Some((80, 0)));
+        }
+        app.dispatch(&mut s, 31, &[31, 0, lo, hi], now).with_context(|| format!("接取 {id}"))?;
+        let role = app.db.get(character)?;
+        let state = app.character_quests(&role)?;
+        assert!(state.active.contains(&u32::from(id)));
+        let npc = q.npc(q.complete_npc.context("缺少交付人")?, &state.completed);
+        let [x, y] = app.resources.town_shops
+            .quest_npc_positions((town, area), npc, role.level, &state.completed, &state.active)
+            .next().with_context(|| format!("任务 {id} 在 {town}/{area} 缺少 NPC {npc}"))?;
+        s.loc = wire::town::Location::new(town, area, x.try_into()?, y.try_into()?);
+        app.dispatch(&mut s, 33, &[33, 0, lo, hi, 0, 0, 0, 0, 0], now + 1)?;
+        let ready = app.db.progress(character, q.progress.id)?;
+        assert!(ready.accepted && !ready.claimed && ready.completed == q.progress.target);
+
+
+        if id == 12930 {
+            // 两种消耗品叠入旧格，新模板另开一格。原背包顺序与任务声明顺序不同。
+            app.db.edit_assets(character, app.db.asset_revision(character)?, |assets, _| {
+                for template in [10000048, 10000049] {
+                    let item = app.resources.items.get(template)?;
+                    let count = if split && template == 10000049 { item.max_stack - 1 } else { 20 };
+                    assets.grant(item, count, serde_json::Value::Null)?;
+                }
+                Ok(())
+            })?;
+        }
+        let before = app.db.assets(character)?;
+        let claim = [34, 0, lo, hi, 255, 255, 1, 0, 255, 255];
+        let reply = app.dispatch(&mut s, 34, &claim, now + 2)?;
+        let saved = app.db.assets(character)?;
+        let grown = app.db.get(character)?;
+        assert!(app.db.progress(character, q.progress.id)?.claimed);
+        let earned = if id == 12931 { 11664 } else { 0 };
+        assert_eq!(saved.gold - before.gold, earned, "任务 {id}");
+        assert_eq!(catalog.gold(q, role.level), Some(earned));
+        let updates: Vec<_> = reply.iter().filter(|p| p.kind == 0 && p.id == 14).collect();
+        let repeat = app.dispatch(&mut s, 34, &claim, now + 3)?;
+        assert!(repeat.iter().any(|p| p.kind == 0 && p.id == 13));
+        assert!(!repeat.iter().any(|p| matches!(p.id, 14 | 37)));
+        assert_eq!(app.db.assets(character)?, saved);
+        assert_eq!(serde_json::json!(app.db.get(character)?), serde_json::json!(grown));
+        if split && id == 12930 {
+            assert!(updates.is_empty() && reply.iter().any(|p| p.kind == 0 && p.id == 13));
+            assert_eq!(saved.next_item_id - before.next_item_id, 2);
+            for (template, amount) in [(10000048, 10), (10000049, 10), (10343633, 1)] {
+                let quantity = |assets: &Assets| inventory::visible_bag_quantity(assets, &app.resources.items, template);
+                assert_eq!(quantity(&saved), quantity(&before) + amount);
+            }
+            return Ok(());
+        }
+        let expected: &[(u32, u32)] = match id {
+            12911 => &[(100090752, 1), (100140731, 1), (100190674, 1), (100240678, 1), (100290714, 1)],
+            12930 => &[(10000048, 30), (10000049, 30), (10343633, 1)],
+            _ => &[],
+        };
+        if earned == 0 {
+            assert_eq!(updates.len(), expected.len(), "任务 {id} 的物品通知");
+            assert!(!reply.iter().any(|p| p.id == 13));
+            for (packet, &(template, quantity)) in updates.iter().zip(expected) {
+                let item = saved.items.iter().find(|i| i.template == template).context("缺少奖励物品")?;
+                assert_eq!(item.quantity, quantity);
+                let slot = inventory::client_bag_slot(item).context("奖励缺少背包位置")?;
+                assert_eq!(**packet, inventory::bag_slot_update(slot, item.position, &saved, &app.resources.items)?);
+                if quantity == 30 {
+                    let old = before.items.iter().find(|it| it.identity() == item.identity()).unwrap();
+                    assert_eq!((old.position, old.quantity), (item.position, 20));
+                }
+            }
+            assert_eq!(saved.next_item_id - before.next_item_id, if id == 12911 { 5 } else { 1 });
+        } else {
+            assert_eq!(updates, [&inventory::gold_update(&saved)]);
+        }
+        assert!(reply.iter().any(|p| p.kind == 0 && p.id == 37));
+    }
+    Ok(())
+}
+
+#[test]
 #[ignore = "需要 S9A5_PVF_INPUT 指向本地 雾神版本原始 PVF"]
 fn v50_solo_quest_claim_is_scoped_and_replay_safe() {
     let path = std::env::var_os("S9A5_PVF_INPUT").unwrap().into();
