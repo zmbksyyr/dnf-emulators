@@ -277,6 +277,51 @@ fn story_layers_return_to_the_right_map_and_clear_once() -> Result<()> {
 
 #[test]
 #[ignore = "需要 V50 S9A5_PVF_INPUT"]
+fn story_12165_early_report_preserves_the_original_target_for_return() -> Result<()> {
+    use resources::dungeons::PvfDungeon;
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let dungeon = SoloDungeon::from_pvf(&mut archive, &PvfDungeon {
+        id: 100000006, maze: 3, town: 40, area: 7, selection: 0,
+        drops: Default::default(), clear_experience: None,
+    }, &mut ItemCatalog::default(), None, None)?;
+    assert_eq!(dungeon.story_quest(), Some(12165));
+    let room = dungeon.rooms.last().unwrap();
+    assert_eq!((room.cell, room.map), ([2, 2], 292106929));
+    assert!(room.return_to_original && room.return_gate.is_none() && room.return_movie.is_none());
+    let [boss] = room.monsters.as_slice() else { anyhow::bail!("回访原图应只有一个首领") };
+    assert!(boss.boss && !boss.ai_character && !boss.nonblocking && !boss.cinematic_retirement);
+    assert!(boss.deferred_parent.is_none());
+    let mut run = Run::new(1, 1, &dungeon);
+    run.set_room(dungeon.rooms.len() - 1, room);
+    assert!(run.confirm_loaded());
+    // 用本关唯一必需目标构造首访早报，验证回访仍可击杀同一对象。
+    let key = run.keys()[0];
+    let before = run.clone();
+    let rejected = run.kill(&dungeon, key, 2, true, false).is_err();
+    let unchanged = run == before;
+    assert!(run.settle(&dungeon).is_err());
+    for map in [100000295, room.map] {
+        assert!(run.switch_layer(&dungeon, room.cell)?);
+        assert!(run.confirm_loaded());
+        assert_eq!(run.current_map(), map);
+        run.validate_route(&dungeon)?;
+    }
+    assert!(run.restored);
+    assert_eq!(run.keys(), &[key]);
+    let hit = run.kill(&dungeon, key, 3, true, false)?;
+    assert!(
+        hit.is_some_and(|h| h.cleared && h.cleared_map == Some(room.map)),
+        "回访击杀未清场，首访拒绝={rejected}，首访状态未变={unchanged}"
+    );
+    assert!(rejected && unchanged);
+    assert_eq!(run.settle(&dungeon)?, 3);
+    assert!(run.kill(&dungeon, key, 4, true, false)?.is_none());
+    assert_eq!(run.cleared, Some(3));
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 V50 S9A5_PVF_INPUT"]
 fn ordinary_candidate_rooms_replay_the_selected_map_until_clear() -> Result<()> {
     use resources::dungeons::PvfDungeon;
     let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;

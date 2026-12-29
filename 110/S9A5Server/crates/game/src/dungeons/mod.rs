@@ -499,11 +499,13 @@ impl Run {
                 return Ok(None);
             }
         }
-        // 回访演出指定的奖励首领要保留到原图恢复；首访记死会让回访回执失效。
-        ensure!(
-            self.map != room.map || self.restored || !room.is_return_boss(monster),
-            "回访首领尚未进入结算阶段"
-        );
+        // 无首访门槛的原图可能只有一名首领，提前记为已击杀会让回访无法清场。
+        if room.return_to_original && self.map == room.map && !self.restored {
+            let sole_boss = room.return_gate.is_none() && actors.len() == 1
+                && monster.boss && !monster.ai_character && !monster.cinematic_retirement
+                && monster.deferred_parent.is_none();
+            ensure!(!sole_boss && !room.is_return_boss(monster), "回访首领尚未进入结算阶段");
+        }
         // 预定撤场的怪物也能先被击杀。奖励由本次死亡报告决定。
         if self.settled && monster.deferred_parent.is_some() {
             return Ok(None);
