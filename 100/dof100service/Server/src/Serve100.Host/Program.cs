@@ -202,6 +202,7 @@ public static class Program
             builder.Services.AddSingleton<ILocalInventoryActionCatalog,LocalInventoryActionCatalog>();
             builder.Services.AddSingleton<ILocalCountTicketCatalog,LocalCountTicketCatalog>();
             builder.Services.AddSingleton<ILocalTagItemCatalog,LocalTagItemCatalog>();
+            builder.Services.AddSingleton<ILocalRentalCatalog,LocalRentalCatalog>();
             builder.Services.AddSingleton<LocalAvatarConversionCatalog>();
             builder.Services.AddSingleton<LocalAvatarDisassemblyCatalog>();
             builder.Services.AddSingleton<LocalEmblemCompoundCatalog>();
@@ -646,11 +647,13 @@ public static class Program
         routes=LocalAncientHeroLuckyBoxModule.Routes(routes,services.GetRequiredService<LocalGmOperatorService>());
         routes=LocalFissureWatcherModule.Routes(routes);
         routes=routes.Concat(LocalAdventureModule.Routes(services.GetRequiredService<AdventureResources>().Rules,services.GetService<LocalPartyWorld>()));
-        if(delegatedCombat)routes=LocalTagItemModule.Routes(routes,services.GetRequiredService<ILocalTagItemCatalog>());
+        if(delegatedCombat)routes=LocalTagItemModule.Routes(routes,services.GetRequiredService<ILocalTagItemCatalog>(),services.GetService<LocalPartyWorld>());
         routes=LocalBattlePassModule.Routes(LocalPremiumModule.Routes(routes),()=>services.GetRequiredService<LocalCommerceCatalog>().BattlePass,
             services.GetRequiredService<LocalGuildService>().DailyContribution);
         routes=LocalPrivilegeModule.Routes(routes,id=>services.GetRequiredService<LocalCommerceCatalog>()
             .PrepareGrantedItem(id,services.GetRequiredService<LocalPvfItemTemplates>()),quests:quests);
+        if(delegatedCombat)routes=LocalRentalModule.Routes(routes,services.GetRequiredService<ILocalRentalCatalog>(),
+            id=>services.GetRequiredService<LocalCommerceCatalog>().PrepareGrantedItem(id,services.GetRequiredService<LocalPvfItemTemplates>()));
         routes=LocalAutomaticRepairModule.Routes(routes);
         routes=LocalCharacterServiceModule.Routes(LocalHpMpModule.Routes(routes.Concat(LocalSevenBuffModule.Routes())));
         routes=LocalCrystalContractModule.Routes(routes);
@@ -679,6 +682,7 @@ public static class Program
         routes=LocalWeeklyMissionModule.Routes(routes);
         var titleBook=services.GetRequiredService<LocalTitleBookCatalog>();
         var titles=new LocalTitleQuestModule(()=>titleBook.Rules);
+        routes=routes.Concat(LocalInquiryModule.Routes(services.GetService<LocalPartyWorld>(),(session,character,category)=>titles.Project(session,character,category)));
         routes=LocalInventoryActionModule.Routes(routes,quests,titles,services.GetRequiredService<SqliteStateStore>(),
             services.GetRequiredService<ILocalInventoryActionCatalog>());
         if(delegatedCombat)routes=LocalCountTicketModule.Routes(routes,services.GetRequiredService<ILocalCountTicketCatalog>());
@@ -728,6 +732,8 @@ public static class Program
             executor=new LocalOzmaCompoundExecutor(services.GetRequiredService<SqliteStateStore>(),
                 new LocalOzmaCompoundCatalog(services.GetRequiredService<LocalPvfItemTemplates>()),executor);
             services.GetRequiredService<LocalPvfItemTemplates>().Prepare([LocalTagItemRules.Creation]);
+            executor=new LocalRentalExecutor(services.GetRequiredService<SqliteStateStore>(),services.GetRequiredService<ILocalRentalCatalog>(),
+                services.GetRequiredService<ILocalItemTemplates>(),executor);
             executor=new LocalTagItemExecutor(services.GetRequiredService<SqliteStateStore>(),services.GetRequiredService<ILocalTagItemCatalog>(),
                 ()=>services.GetRequiredService<LocalCommerceCatalog>().BattlePass,()=>services.GetRequiredService<ILocalCommerceCatalog>().AccountCargo,
                 services.GetRequiredService<ILocalItemTemplates>(),executor);

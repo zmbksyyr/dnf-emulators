@@ -194,7 +194,7 @@ internal static partial class GmNativeGlobal
         if(scope is "login" or "all"||progress["LoginRewardDay"]==null)progress["LoginRewardDay"]="";
         if(scope is "rental" or "all")
             db.Write("DELETE FROM native_pcroom_rental_day WHERE account_id=@p0 AND day=@p1",uid,day);
-        if(scope is "rental" or "all"||progress["LegendaryRentalDay"]==null)progress["LegendaryRentalDay"]="";
+        if(scope is "rental" or "all"||progress["LegendaryRentalDay"]==null){progress["LegendaryRentalDay"]="";progress["RentalCharacters"]=new JsonArray();}
         progress["ObservedAt"]=db.Now;
         db.Save(uid,"pcroom_state",progress);
     }

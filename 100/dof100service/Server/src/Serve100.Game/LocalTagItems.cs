@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
-public enum LocalTagItemKind:byte { RosterImage,BattlePassExperience,Creation,AccountCargo }
+public enum LocalTagItemKind:byte { RosterImage,BattlePassExperience,Creation,AccountCargo,TownEffect }
 /// <summary>PVF [action type] 里的一种直接生效道具。A、B 为标签后的参数。</summary>
 public sealed record LocalTagItem(LocalTagItemKind Kind,int A=0,int B=0);
 public interface ILocalTagItemCatalog { LocalTagItem? Get(uint item); }
@@ -67,6 +67,7 @@ public static class LocalTagItemRules
                 var stage=cargo?.Stages.SingleOrDefault(s=>s.Previous==assets.AccountCargoCapacity)
                     ??throw LocalUseItemRules.Refuse("帐号金库已达到最高等级，道具已保留。");
                 return new(character,Consume() with {AccountCargoCapacity=stage.Capacity},[]);
+            case LocalTagItemKind.TownEffect:return new(character,Consume(),[]);
             default:throw new InvalidDataException("Unknown tag item");
         }
     }

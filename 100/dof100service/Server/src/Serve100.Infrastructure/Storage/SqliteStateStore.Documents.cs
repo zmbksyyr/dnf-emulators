@@ -5,8 +5,21 @@ using Db=Serve100.Infrastructure.Storage.NativeSaveExport.Database;
 
 namespace Serve100.Infrastructure.Storage;
 
-public sealed partial class SqliteStateStore:ILocalTagItemStore
+public sealed partial class SqliteStateStore:ILocalRentalStore
 {
+    public async Task<int> ReadPcRoomTierAsync(CancellationToken token)
+    {
+        if(_playersRoot is null)return 0;
+        try
+        {
+            using var db=await OpenLocal(token);
+            using var tx=db.BeginTransaction(deferred:true);
+            return new Db(db,tx).Value("SELECT document FROM native_event_center_config WHERE id=1") is string text
+                &&System.Text.Json.Nodes.JsonNode.Parse(text)?["PcRoomTier"] is {} tier?(int)tier:0;
+        }
+        catch(SqliteException ex){throw new LocalEntryPersistenceException("PcRoom",ex);}
+    }
+
     private static string? Document(Db sql,LocalAccountSnapshot account,bool shared,string domain)=>shared
         ?AdventureDoc(sql,AdventureUid(sql,account.Account),domain)
         :sql.Value("SELECT payload FROM native_character_doc WHERE character_id=@p0 AND domain=@p1",CompassOwner(sql,account),domain) as string;

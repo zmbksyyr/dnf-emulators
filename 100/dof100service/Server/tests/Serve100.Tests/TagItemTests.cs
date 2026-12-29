@@ -12,10 +12,13 @@ internal static class TagItemTests
     {
         yield return("Tag items are recognized by PVF action tags only",Tags);
         yield return("Roster background voucher unlocks one account image which C1724 can then select",Background);
+        yield return("Town firework C251 spends one item and shows N219",Firework);
+        yield return("Read-only inquiries always answer the client",Inquiry);
         yield return("Mood C254 saves per character, checks the title page and projects into the town profile",Mood);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
+        yield return("PC room gifts, weapon rental and privilege sets follow the tier, daily limits and PVF tables",Rentals);
         yield return("Battle pass, creation and account cargo tag items apply their PVF amounts and keep refused items",Effects);
     }
 
@@ -26,6 +29,10 @@ internal static class TagItemTests
         Check.Equal(new LocalTagItem(LocalTagItemKind.BattlePassExperience,18000),Parse("`[battle pass exp up]` 18000"));
         Check.Equal(new LocalTagItem(LocalTagItemKind.Creation,2000),Parse("`[book of genesis add piece of creation]` 2000"));
         Check.Equal(new LocalTagItem(LocalTagItemKind.AccountCargo),Parse("`[upgrade account cargo]`"));
+        LocalTagItem? Firework(string rest)=>LocalTagItemCatalog.Parse("[shared effect]\n1\n"+rest);
+        Check.Equal(new LocalTagItem(LocalTagItemKind.TownEffect),Firework("[string data]\n`A/5Colored_Firecracker.ani` `SOUND`\n[/string data]\n"));
+        Check.Equal(new LocalTagItem(LocalTagItemKind.TownEffect),Firework("[chn random image percent]\n0 50000 0 `a.ani` `b.ani`\n[/chn random image percent]\n"));
+        Check.True(Firework("[chn random image percent]\n0 100000 10002868 `a.ani`\n[/chn random image percent]\n") is null);
         Check.True(Parse("`[rent point]` 1") is null);Check.True(LocalTagItemCatalog.Parse("[name]\n`x`") is null);
         return Task.CompletedTask;
     }
@@ -34,7 +41,7 @@ internal static class TagItemTests
     {
         public LocalTagItem? Get(uint item)=>item switch
         {
-            490023515=>new(LocalTagItemKind.RosterImage,1,5),490705740=>new(LocalTagItemKind.BattlePassExperience,50),
+            2680401=>new(LocalTagItemKind.TownEffect),490023515=>new(LocalTagItemKind.RosterImage,1,5),490705740=>new(LocalTagItemKind.BattlePassExperience,50),
             490707650=>new(LocalTagItemKind.BattlePassExperience,18000),490023114=>new(LocalTagItemKind.Creation,2000),
             490705134=>new(LocalTagItemKind.AccountCargo),_=>null
         };
@@ -88,6 +95,103 @@ internal static class TagItemTests
         await send(1724,[1,5,0]);Check.Bytes([1,5,0,1],f.Frames.Single().Body[..4]);
         Check.Equal("LocalEntryList",(await send(8,[])).Outcome);Check.Bytes([1,5,0,1],f.Frames.Single().Body[..4]);
         await send(1724,[0,3,0]);Check.Bytes([0,3,0,1],f.Frames.Single().Body[..4]);
+    }
+
+    private static async Task Firework()
+    {
+        var (f,send,body)=await Open("firework");await using var _=f;
+        await Give(f,null,(2680401,2),(555,1));
+        ushort slot=LocalItemRules.All(f.Assets).Single(i=>i.Template.TemplateId==2680401).Slot;
+        // 普通使用通道不扣烟火。
+        Check.Equal("Inner",(await send(44,body(2680401))).Outcome);
+        byte[] use=new PacketWriter().U32(2680401).U16(slot).Bytes();
+        Check.Equal("LocalTownEffectUsed",(await send(251,use)).Outcome);
+        Check.Bytes(new PacketWriter().U8(1).U16(slot).U8(0).Bytes(),f.Frames[0].Body);
+        Check.Equal((ushort)219,f.Frames[1].Opcode);
+        Check.Bytes(new PacketWriter().U16((ushort)f.Account.Selected!.Id).U32(2680401).U8(0).Bytes(),f.Frames[1].Body);
+        Check.Equal(1u,Held(f,2680401));
+        Check.Equal("LocalTownEffectRejected",(await send(251,new PacketWriter().U32(555).U16(slot).Bytes())).Outcome);
+        Check.Bytes([0,22],f.Frames[0].Body[..2]);
+    }
+
+    private static async Task Inquiry()
+    {
+        var (f,_,_)=await Open("inquiry");await using var owner=f;
+        var routes=LocalInquiryModule.Routes(null,(_,_,_)=>[]).ToDictionary(r=>r.Key.Opcode,r=>r.Value);
+        async Task Send(ushort opcode,params byte[] body)
+        {
+            f.Frames.Clear();
+            await routes[opcode].HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode,1,false,body,[]),f.Context,default);
+        }
+        byte[] area=new byte[17];await Send(745,area);Check.Bytes([0,19],f.Frames.Single().Body[..2]);
+        area[16]=3;await Send(745,area);Check.Bytes([1],f.Frames.Single().Body);
+        await Send(863,7,1,0,0);Check.Equal((ushort)589,f.Frames.Single().Opcode);
+        Check.Bytes([7,1,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0],f.Frames.Single().Body);
+        await Send(1361);Check.True(f.Frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{1361,1434}));
+        ushort me=(ushort)f.Account.Selected!.Id;
+        await Send(375,0,0,1,2);Check.Equal(63,f.Frames.Single().Body.Length);
+        Check.Bytes(new PacketWriter().U8(1).U16(me).U8(2).U8(1).Bytes(),f.Frames.Single().Body[..5]);
+        await Send(375,99,0,0,1);Check.Equal(34,f.Frames.Single().Body.Length);
+    }
+
+    private static async Task Rentals()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var pvf=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var catalog=new LocalRentalCatalog(pvf);
+        Check.Equal(new LocalRentalPiece(401000096,7,3,0),catalog.Weapons(0)[0]);
+        Check.Equal(new LocalRentalPiece(401040084,11,7,10312123),catalog.Privilege(0,0,false)[0]);
+        for(byte job=0;job<16;job++){Check.True(catalog.Weapons(job).Length is 4 or 5,$"job {job}");}
+        // 三个辅助选项没有增益套装。
+        Check.Equal(129,Enumerable.Range(0,16*8*2).Count(i=>catalog.Privilege((byte)(i/16),(byte)(i%16/2),i%2==1).Length==12));
+        var templates=new LocalPvfItemTemplates(pvf);
+        Check.Equal(new DateTimeOffset(2026,12,23,6,0,0,TimeSpan.FromHours(8)).ToUnixTimeSeconds(),
+            LocalRentalRules.Deadline(new(2026,12,22,12,0,0,TimeSpan.FromHours(8))));
+        await using var f=await ActivityFixture.New("rentals",(store,inner,clock)=>new LocalRentalExecutor(store,catalog,templates,inner,clock));
+        // 资产规则按当前时间检查期限。
+        f.Time.Now=DateTimeOffset.UtcNow;
+        var routes=LocalRentalModule.Routes([new(new(TransportKind.Game,PacketDirection.ClientToServer,1,143),new Inner("LocalEntryTownReady"))],
+            catalog,id=>templates.Prepare([id])).ToDictionary(r=>r.Key.Opcode,r=>r.Value);
+        async Task<RouteResult> Send(ushort opcode,params byte[] body)
+        {
+            f.Frames.Clear();
+            return await routes[opcode].HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode,1,false,body,[]),f.Context,default);
+        }
+        void Sql(string text)
+        {
+            using var db=new Microsoft.Data.Sqlite.SqliteConnection("Data Source="+f.Path);db.Open();
+            using var command=db.CreateCommand();command.CommandText=text;command.ExecuteNonQuery();
+        }
+        await Send(143);Check.Equal(0,f.Frames.Count);
+        await Send(1542);Check.Bytes([0,19,0,3,0,0,0],f.Frames[0].Body);
+        Sql("INSERT INTO native_event_center_config(id,document,version) VALUES(1,'{\"PcRoomTier\":1}',1)");
+        await Send(143);
+        Check.True(f.Frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{66,1505,1627,1740}));
+        Check.Equal((byte)128,f.Frames[0].Body[2]);Check.Bytes([0,0,0,0,0],f.Frames[1].Body);Check.Bytes([0],f.Frames[2].Body);Check.Bytes([1],f.Frames[3].Body);
+        Check.Equal("LocalRentalSaved",(await Send(1542)).Outcome);
+        Check.Bytes([1,0,0,0,0],f.Frames[1].Body);Check.Bytes([0,0,0,0,1],f.Frames[2].Body);Check.Equal(1u,Held(f,490007905));
+        await Send(1542);Check.Bytes([0,19,0,1,0,0,0],f.Frames[0].Body);
+        {var r=await Send(1629);Check.True(r.Outcome=="LocalRentalSaved",r.Detail!);}Check.Equal(1u,Held(f,490018656));
+        await Send(1629);Check.Bytes([0,19,0,1,0,0,0],f.Frames[0].Body);
+        // 换租收回上一把，强化、锻造和 6 点到期来自资源表。
+        byte job1=f.Account.Selected!.Job;var weapons=catalog.Weapons(job1);
+        {var r=await Send(485,1,1,0,0);Check.True(r.Outcome=="LocalRentalSaved",r.Detail!);}
+        var row=LocalItemRules.All(f.Assets).Single(i=>i.Template.TemplateId==weapons[0].Item);
+        Check.Equal((7,3,true),(row.Attributes.Reinforcement,row.Attributes.Forge,row.Attributes.DisjointRestricted));
+        Check.Equal(LocalRentalRules.Deadline(f.Time.Now),row.Attributes.ExpiresAt!.Value);
+        {var r=await Send(485,1,1,0,1);Check.True(r.Outcome=="LocalRentalSaved",r.Detail!);}
+        Check.Equal(0u,Held(f,weapons[0].Item));Check.Equal(1u,Held(f,weapons[1].Item));
+        Check.Equal("LocalRentalRejected",(await Send(485,1,1,0,9)).Outcome);
+        byte[] rent=new byte[17];rent[13]=job1;
+        Check.Equal("LocalRentalRejected",(await Send(1769,rent)).Outcome);
+        long now=f.Time.Now.ToUnixTimeSeconds();
+        await Give(f,a=>a with {Premium=a.Premium with {Privilege=new(now,now+86400*30,LocalPrivilegeRules.Day(f.Time.Now),1)}});
+        {var r=await Send(1769,rent);Check.True(r.Outcome=="LocalRentalSaved",r.Detail!);}
+        Check.Equal(125,f.Frames[1].Body.Length);Check.Equal((byte)255,f.Frames[1].Body[1]);Check.Equal((byte)0,f.Frames[1].Body[37]);
+        Check.Equal(12,LocalItemRules.All(f.Assets).Count(i=>catalog.Privilege(job1,0,false).Any(p=>p.Item==i.Template.TemplateId)));
+        Check.Equal("LocalRentalRejected",(await Send(1769,rent)).Outcome);
+        rent[15]=1;{var r=await Send(1769,rent);Check.True(r.Outcome=="LocalRentalSaved",r.Detail!);}
+        Check.True(LocalItemRules.SameAssets(f.Assets,await f.Store.ReadAssetsAsync(f.Account,default)));
     }
 
     private static async Task Mood()

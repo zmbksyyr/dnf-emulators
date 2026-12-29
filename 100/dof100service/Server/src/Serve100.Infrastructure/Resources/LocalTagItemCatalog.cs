@@ -13,8 +13,16 @@ public sealed class LocalTagItemCatalog(PvfResourceProvider provider):ILocalTagI
 
     public static LocalTagItem? Parse(string text)
     {
-        if(!text.Contains("[action type]",StringComparison.Ordinal))return null;
+        bool effect=text.Contains("[shared effect]",StringComparison.Ordinal);
+        if(!effect&&!text.Contains("[action type]",StringComparison.Ordinal))return null;
         var script=new GiftResourceScript(text);
+        // 城镇烟火：[shared effect] 加动画。带随机画面时每条为画面、权重、奖品，有奖品的烟火不在这里处理。
+        if(effect&&script.Scalar("shared effect",0)==1&&!script.Has("action type"))
+        {
+            if(script.Has("chn random image percent"))
+                return GiftResourceScript.Numbers(script.Section("chn random image percent")) is [0,_,<=0]?new(LocalTagItemKind.TownEffect):null;
+            return script.Section("string data").Contains(".ani`",StringComparison.OrdinalIgnoreCase)?new(LocalTagItemKind.TownEffect):null;
+        }
         if(script.Tags("action type") is not [var tag])return null;
         return (tag,GiftResourceScript.Numbers(script.Section("action type"))) switch
         {
