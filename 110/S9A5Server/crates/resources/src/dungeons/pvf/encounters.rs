@@ -28,6 +28,14 @@ fn v50_opening_returns_only_from_a_matching_cinematic_layer() -> Result<()> {
         (100004364, 100007422, false),
         (100004367, 100007423, false),
     ]);
+    let direct: Vec<_> = dungeon.rooms.iter().filter(|r| r.immediate_origin).collect();
+    assert_eq!(direct.iter().map(|r| (r.map, r.enemies().count())).collect::<Vec<_>>(),
+        [(100004364, 10), (100004367, 9)]);
+    for r in &direct {
+        assert_eq!(r.final_map(), r.layers[0].map);
+        assert!(r.allows_exit_from(r.map) && r.allows_exit_from(r.final_map()));
+        assert!(!r.allows_exit_from(dungeon.rooms[0].map));
+    }
     let mut room = dungeon.rooms[0].as_ref().clone();
     assert_eq!(room.final_map(), room.map);
     assert_eq!(room.enemies().count(), 6);
@@ -47,7 +55,58 @@ fn v50_opening_returns_only_from_a_matching_cinematic_layer() -> Result<()> {
     room.layers[0].map = 100004553;
     room.layers[0].monsters[0].nonblocking = false;
     assert!(!check(&room));
+
+    let mut middle = direct[0].as_ref().clone();
+    let original = crate::towns::map_path(&maps[&(middle.map as i32)]);
+    let child = crate::towns::map_path(&maps[&(middle.layers[0].map as i32)]);
+    let a = scene.read(&original)?;
+    let b = scene.read(&child)?;
+    let finish = dungeon.rooms.last().unwrap().map;
+    let mut check = |r: &Room| cinematic::immediate_origin(&mut scene, r, (&original, &a), (&child, &b), finish);
+    assert!(check(&middle));
+    middle.layers[0].monsters.push(middle.monsters[0].clone());
+    assert!(!check(&middle));
+    middle.layers[0].monsters.clear();
+    middle.layers[0].object_rewards.push(crate::dungeons::ObjectReward {
+        association: 1, attempts: 1, pool: vec![(1, 1)],
+    });
+    assert!(!check(&middle));
     Ok(())
+}
+
+#[test]
+fn immediate_origin_requires_the_bound_layer_and_exact_action() {
+    let f = field_token;
+    let w = word_token;
+    let mut map = [f("[map index]"), int(2), f("[monster lock]"), w("false")];
+    let mut action = vec![
+        f("[TRIGGER]"), f("[ON START MAP]"), f("[DO BEHAVIOR]"), w("ME"), int(0), f("[/TRIGGER]"),
+        f("[BEHAVIOR]"), f("[CHANGE MAP]"), f("[TO ORIGIN]"), f("[IMMEDIATELY]"),
+        f("[/CHANGE MAP]"), f("[/BEHAVIOR]"),
+    ];
+    let check = cinematic::bound_origin_action;
+    assert!(check(&map, 2, &action));
+    assert!(!check(&map, 3, &action));
+    map[3] = w("true");
+    assert!(!check(&map, 2, &action));
+    map[3] = w("false");
+    action.push(f("[TRIGGER]"));
+    assert!(!check(&map, 2, &action));
+    action.pop();
+    action.remove(9);
+    assert!(!check(&map, 2, &action));
+
+    let mut movie = vec![
+        f("[MAP]"), int(3), f("[BEHAVIOR]"), f("[ACTOR]"), f("[TYPE]"), f("[MONSTER]"),
+        f("[INDEX]"), int(1), f("[POS]"), int(0), int(0), f("[/ACTOR]"), f("[DESTROY]"),
+        f("[IS SHOW DIE]"), int(1), f("[IS REWARD]"), int(0), f("[/DESTROY]"), f("[/BEHAVIOR]"),
+    ];
+    assert!(cinematic::origin_movie(&movie, 3));
+    assert!(!cinematic::origin_movie(&movie, 4));
+    movie[16] = int(1);
+    assert!(!cinematic::origin_movie(&movie, 3));
+    movie.drain(15..17);
+    assert!(!cinematic::origin_movie(&movie, 3));
 }
 
 #[test]

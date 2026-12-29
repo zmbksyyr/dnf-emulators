@@ -109,6 +109,9 @@ pub struct Room {
     pub return_to_original: bool,
     #[serde(skip)]
     post_clear_scenes: bool,
+    /// 中间房的进图动作要求立即回到原图，清场后可直接经相邻出口离开。
+    #[serde(skip)]
+    immediate_origin: bool,
     /// 原图等候的尾声演员，只接受电影指定的无奖励撤场。
     #[serde(skip)]
     pub epilogue_retirement: Option<u32>,
@@ -193,6 +196,11 @@ impl Room {
     pub fn final_map(&self) -> u32 {
         if self.return_to_original { self.map }
         else { self.battle_layers().last().map_or(self.map, |layer| layer.map) }
+    }
+
+    /// 只判断可通行的地图，战局还需核对加载、清场与邻接关系。
+    pub fn allows_exit_from(&self, map: u32) -> bool {
+        map == self.final_map() || self.immediate_origin && map == self.map
     }
 
     /// 在进入回访演出前，只等待明确绑定的触发对象。其他原图敌人留到返回后。

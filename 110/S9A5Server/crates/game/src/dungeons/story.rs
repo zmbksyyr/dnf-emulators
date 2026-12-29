@@ -363,15 +363,61 @@ fn story_12165_early_report_preserves_the_original_target_for_return() -> Result
     Ok(())
 }
 
+fn story_12898() -> Result<SoloDungeon> {
+    use resources::dungeons::PvfDungeon;
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    SoloDungeon::from_pvf(&mut archive, &PvfDungeon {
+        id: 100002726, maze: 0, town: 143, area: 2, selection: 0,
+        drops: Default::default(), clear_experience: None,
+    }, &mut ItemCatalog::default(), None, None)
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对中间房直达和旧版子图存档的过门与折返"]
+fn story_12898_preserves_cleared_originals_and_earlier_empty_layers() -> Result<()> {
+    let dungeon = story_12898()?;
+    for (map, next) in [(100004364, [2, 1]), (100004367, [4, 0])] {
+        let index = dungeon.rooms.iter().position(|r| r.map == map).unwrap();
+        let room = &dungeon.rooms[index];
+        let mut original = Run::new(28, 1, &dungeon);
+        original.set_room(index, room);
+        original.confirm_loaded();
+        for key in original.keys().to_vec() {
+            original.kill(&dungeon, key, 2, true, false)?;
+        }
+        // 原图可以直达，已经按旧路线切入空子图的战局也能原样恢复。
+        let mut child = original.clone();
+        assert!(child.switch_layer(&dungeon, room.cell)?);
+        assert_eq!(child.current_map(), room.layers[0].map);
+        for mut run in [original, child] {
+            let saved = run.clone();
+            run.resume(&dungeon, 3)?;
+            run.confirm_loaded();
+            assert!(run.walk(&dungeon, [9, 9]).is_err());
+            run.walk(&dungeon, next)?;
+            run.resume(&dungeon, 4)?;
+            if saved.current_map() == room.map {
+                let mut damaged = run.clone();
+                damaged.visited.get_mut(&index).unwrap().killed.pop_first();
+                assert!(damaged.validate_route(&dungeon).is_err());
+            }
+            run.confirm_loaded();
+            for key in run.keys().to_vec() {
+                run.kill(&dungeon, key, 5, true, false)?;
+            }
+            run.walk(&dungeon, room.cell)?;
+            run.validate_route(&dungeon)?;
+            assert_eq!(run.current_map(), saved.current_map());
+            assert_eq!((run.keys, run.killed, run.ground), (saved.keys, saved.killed, saved.ground));
+        }
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "需要 S9A5_PVF_INPUT，核对 12898 首房新旧存档与回走"]
 fn story_12898_preserves_old_linear_checkpoints_and_requires_new_originals() -> Result<()> {
-    use resources::dungeons::PvfDungeon;
-    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
-    let dungeon = SoloDungeon::from_pvf(&mut archive, &PvfDungeon {
-        id: 100002726, maze: 0, town: 143, area: 2, selection: 0,
-        drops: Default::default(), clear_experience: None,
-    }, &mut ItemCatalog::default(), None, None)?;
+    let dungeon = story_12898()?;
     let mut previous = dungeon.clone();
     std::sync::Arc::make_mut(&mut previous.rooms[0]).return_to_original = false;
     let (home, next) = ([0, 0], [1, 0]);

@@ -283,7 +283,7 @@ impl Run {
                 .zip(monsters)
                 .filter(|(_, monster)| !monster.nonblocking);
             ensure!(
-                (room.final_map() == cleared.map || self.legacy_opening(dungeon, index, cleared.map))
+                (room.allows_exit_from(cleared.map) || self.legacy_opening(dungeon, index, cleared.map))
                     && cleared.monsters.iter().copied().eq(room_monsters(monsters))
                     && combatants.clone().all(|(key, monster)| {
                         monster.deferred_parent.is_some() || cleared.killed.contains(&key)
@@ -384,7 +384,7 @@ impl Run {
         );
         let current = &dungeon.rooms[self.room];
         ensure!(
-            (self.map == current.final_map() && (!current.return_to_original || self.restored)
+            (current.allows_exit_from(self.map) && (!current.return_to_original || self.restored)
                 || self.legacy_opening(dungeon, self.room, self.map))
                 && self.room_cleared(self.current_monsters(current)),
             "应先完成当前房间的演出和战斗"

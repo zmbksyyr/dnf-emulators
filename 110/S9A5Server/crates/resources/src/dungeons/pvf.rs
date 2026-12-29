@@ -400,6 +400,7 @@ impl SoloDungeon {
         let paths = placements.iter().map(|(path, _, _)| path)
             .chain(layered.values().flatten().map(|(path, _)| path));
         let scripts = preparation.maps.load(archive, paths)?;
+        let finish_map = placements.iter().find_map(|(_, cell, map)| (*cell == finish).then_some(*map));
         let mut rooms = BTreeMap::new();
         let mut off_map_door = false;
         let mut ordinary_apc = false;
@@ -578,6 +579,7 @@ impl SoloDungeon {
                 tournament: bracket,
                 layers,
                 return_to_original,
+                immediate_origin: false,
                 post_clear_scenes,
                 epilogue_retirement,
                 return_gate,
@@ -588,13 +590,16 @@ impl SoloDungeon {
                 object_rewards: room_object_rewards,
                 scripted_clear_delay_ms,
             };
-            if cell == start && cell != finish && starts.len() == 1 && clear.is_none()
+            if cell != finish && starts.len() == 1 && clear.is_none()
                 && tutorial.is_none() && !tournament && entrance.maze_quest.is_some() && room.warps.is_empty()
                 && let Some([(layer_path, _)]) = layered.get(&cell).map(Vec::as_slice)
             {
-                room.return_to_original = cinematic::opening_return(
-                    &mut scene, &room, (&path, tokens), (layer_path, &scripts[layer_path.as_str()]),
-                );
+                let child = (layer_path.as_str(), &scripts[layer_path.as_str()][..]);
+                if cell == start {
+                    room.return_to_original = cinematic::opening_return(&mut scene, &room, (&path, tokens), child);
+                } else if let Some(goal) = finish_map {
+                    room.immediate_origin = cinematic::immediate_origin(&mut scene, &room, (&path, tokens), child, goal);
+                }
             }
             ensure!(rooms.insert(cell, room).is_none(), "同一迷宫格重复声明地图");
         }

@@ -284,6 +284,46 @@ pub(super) fn changes_map(scene: &mut SceneScripts<'_>, path: &str, tokens: &[To
     Ok(false)
 }
 
+/// 途中原图指定进图立即回原位。保留空演出层，清完原图也可走相邻门。
+pub(super) fn immediate_origin(
+    scene: &mut SceneScripts<'_>, room: &crate::dungeons::Room,
+    original: (&str, &[Token]), child: (&str, &[Token]), finish_map: u32,
+) -> bool {
+    let [layer] = room.layers.as_slice() else { return false };
+    if layer.map == room.map || !layer.monsters.is_empty() || !layer.object_rewards.is_empty()
+        || room.monsters.is_empty() || room.monsters.iter().any(|a| a.boss || a.champion || a.ai_character
+            || a.deferred_parent.is_some() || a.nonblocking || a.cinematic_retirement)
+    {
+        return false;
+    }
+    let Ok(action) = map_action(scene, original.0, original.1) else { return false };
+    if !bound_origin_action(original.1, layer.map, &action) {
+        return false;
+    }
+    !sections(child.1).any(|(tag, _)| tag == "[basic action]")
+        || startup_movie(scene, child.0, child.1).is_ok_and(|movie| origin_movie(&movie, finish_map))
+}
+
+// 有开场影片的空层仅接受绑定本迷宫末房的一次无奖励撤场。
+pub(super) fn origin_movie(movie: &[Token], finish_map: u32) -> bool {
+    let retirement = sections(movie).filter(|(tag, _)| matches!(*tag, "[DESTROY]" | "[IS REWARD]" | "[/DESTROY]"));
+    matches!(retirement.collect::<Vec<_>>().as_slice(),
+        [("[DESTROY]", []), ("[IS REWARD]", [reward]), ("[/DESTROY]", [])] if integer(reward) == Some(0))
+        && validate_movie(movie, finish_map, &[], false, true).is_ok()
+}
+
+pub(super) fn bound_origin_action(map: &[Token], layer: u32, action: &[Token]) -> bool {
+    let mut binding = sections(map).filter(|(tag, _)| matches!(*tag, "[map index]" | "[monster lock]"));
+    matches!((binding.next(), binding.next(), binding.next()),
+        (Some(("[map index]", [id])), Some(("[monster lock]", [lock])), None)
+        if super::positive(id) == Some(layer) && word(lock) == Some("false"))
+        && matches!(sections(action).collect::<Vec<_>>().as_slice(), [
+            ("[TRIGGER]", []), ("[ON START MAP]", []), ("[DO BEHAVIOR]", [owner, behavior]), ("[/TRIGGER]", []),
+            ("[BEHAVIOR]", []), ("[CHANGE MAP]", []), ("[TO ORIGIN]", []), ("[IMMEDIATELY]", []),
+            ("[/CHANGE MAP]", []), ("[/BEHAVIOR]", []),
+        ] if word(owner) == Some("ME") && integer(behavior) == Some(0))
+}
+
 /// 首格的两段开场各自切图。切图只声明落点和角色显隐，需同时核对原图战斗与唯一演出层。
 pub(super) fn opening_return(
     scene: &mut SceneScripts<'_>, room: &crate::dungeons::Room,
