@@ -11,6 +11,7 @@ mod tournament;
 mod maps;
 mod grid;
 mod sudden;
+pub mod advanced;
 pub mod harlem;
 pub mod stage;
 pub mod storm;
