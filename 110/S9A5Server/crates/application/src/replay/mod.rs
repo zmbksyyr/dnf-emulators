@@ -66,7 +66,7 @@ impl RecentRequests {
                     | AssetRoute::Repair
             )
         ) || matches!(op, 21 | 22 | wire::character::CREATE | wire::character::DELETE
-                | 12 | 13 | 15 | 16 | 28 | 29 | 39..=42 | 45 | 72 | 132 | 2043..=2046 | 2143);
+                | 12 | 13 | 15 | 16 | 28 | 29 | 39..=42 | 45 | 72 | 132 | 1422 | 2043..=2046 | 2143);
         // 只重放本连接实际换房后、尚未确认加载的最后一条普通移动。
         // 同一地图可能连续用于不同格，换序号时仍要逐字核对原请求。
         let walk = op == 45
@@ -96,6 +96,13 @@ impl RecentRequests {
                 .or(pending)
         {
             crate::diagnostics::record(|f| f.replayed = true);
+            if op == 1422 {
+                return if session.batch_offer.is_some() {
+                    app.dispatch(session, op, body, at)
+                } else {
+                    Ok(rejected(op, body))
+                };
+            }
             if walk && pending.is_none_or(|(n, _, _, _)| n != number) {
                 return Ok(rejected(op, body));
             }
@@ -176,7 +183,7 @@ impl RecentRequests {
                 wire::trade_locks::LOCK..=wire::trade_locks::CANCEL_UNLOCK => true,
                 wire::character::CREATE | wire::character::DELETE => true,
                 // 同一连接重选后，旧购买请求不能再次扣料、发货或占用新周期额度。
-                _ => matches!(*id, 18 | 21 | 305..=308 | 400 | wire::consumables::USE),
+                _ => matches!(*id, 18 | 21 | 305..=308 | 400 | 1422 | wire::consumables::USE),
             });
         } else if matches!(op, 1 | 3) {
             self.receipts.clear();
