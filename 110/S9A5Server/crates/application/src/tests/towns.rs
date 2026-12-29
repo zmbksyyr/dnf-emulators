@@ -216,7 +216,14 @@ fn v50_elvengard_seria_door_saves_the_outdoor_position() {
 
 #[test]
 fn v50_west_coast_seria_door_waits_for_client_return_movement() {
-    let app = app();
+    let mut app = app();
+    let route = resources::dungeons::SoloDungeon::parse(
+        br#"{"id":991,"town":40,"area":0,"rooms":[{"cell":[0,0],"map":1101,
+        "monsters":[{"ordinal":1,"template":7,"level":1,"boss":true}]}]}"#,
+        &app.resources.items,
+    )
+    .unwrap();
+    app.resources.solo_dungeons.insert(route.id, vec![route]);
     let west_coast = resources::TownSpawn {
         town: 40,
         area: 0,
@@ -306,6 +313,21 @@ fn v50_west_coast_seria_door_waits_for_client_return_movement() {
     assert_eq!(session.town_region(), Some((38, 0)));
 
     dispatch(&app, &mut session, 36, &move_town(room, west_coast, 0));
+    dispatch(&app, &mut session, 36, &enter);
+    dispatch(&app, &mut session, 7, &[]);
+    select_role(&mut session);
+    assert_eq!(session.town_position(), Some(room));
+
+    // 重选后可以直接选传送目的地，无需先询问房门返程位置。
+    assert!(dispatch(&app, &mut session, 623, &[20, 0, 30, 0, 0]).is_empty());
+    assert_eq!(session.town_region(), Some((38, 1)));
+    assert_eq!(app.db.get(2).unwrap().last_town, Some(room));
+    let packets = dispatch(&app, &mut session, 36, &move_town(room, west_coast, 5));
+    assert_eq!(packets[0], wire::a(36, [1]));
+    assert_eq!(packets.iter().map(|p| p.id).collect::<Vec<_>>(), [36, 23, 24, 5]);
+    assert_eq!(session.town_position(), Some(west_coast));
+    assert_eq!(app.db.get(2).unwrap().last_town, Some(west_coast));
+
     dispatch(&app, &mut session, 36, &enter);
     dispatch(&app, &mut session, 7, &[]);
     select_role(&mut session);
