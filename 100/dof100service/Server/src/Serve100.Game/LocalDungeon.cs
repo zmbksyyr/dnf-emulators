@@ -230,6 +230,8 @@ public interface ILocalDungeonCatalog
         =>doubleEpic?null:GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,challengeStage);
     LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage,bool doubleEpic,LocalWisdomBuff buff)
         =>buff.Kind!=0?null:GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,challengeStage,doubleEpic);
+    LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage,bool doubleEpic,LocalWisdomBuff buff,uint pursuitBonus)
+        =>pursuitBonus!=0?null:GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,challengeStage,doubleEpic,buff);
     bool IsQuestDestination(int gate,uint dungeon,LocalQuestDefinition quest)=>quest.DestinationDungeons.Contains(checked((int)dungeon));
 }
 /// <summary>独立入场从 402 分配，局内动态召唤和续进从已有对象之后继续分配。</summary>
@@ -1186,11 +1188,12 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
                 }
                 bool doubleEpic=LocalWisdomPotionRules.Applies(character.Gameplay,selectedDungeon,enter.PartySize,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                uint pursuit=LocalWisdomPotionRules.PursuitBonus(character.Gameplay,selectedDungeon,enter.PartySize,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
                 LocalWisdomBuff buff=default;
                 if(LocalFestivalCalendar.Active(2585)&&selectedDungeon is LocalWisdomRules.Dungeon or LocalWisdomRules.Watcher&&assetsStore is ILocalWiseDnfLifeStore exploration)
                     try{buff=LocalWiseDnfLifeRules.EntryBuff(await exploration.ReadWiseDnfLifeAsync(account,token),character.Job);}
                     catch(InvalidDataException){/* 活动存档不可用时按没有增益进图。 */}
-                try{definition=soloArena??enter.AeternaEntry??enter.CoupleEntry??(guide?RaidMap(selectedDungeon,arrivalMaze??seed):catalog.GetForCharacter(run.Gate,selectedDungeon,character,hint,eligible,enter.Difficulty,seed,enter.ChallengeStage,doubleEpic,buff));}
+                try{definition=soloArena??enter.AeternaEntry??enter.CoupleEntry??(guide?RaidMap(selectedDungeon,arrivalMaze??seed):catalog.GetForCharacter(run.Gate,selectedDungeon,character,hint,eligible,enter.Difficulty,seed,enter.ChallengeStage,doubleEpic,buff,pursuit));}
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 if(definition is null)return Result(LocalDungeonStatus.Rejected,run,reason:"No ordinary PVF maze is available");
                 if(LocalCountedDungeon.UsesLimit(definition.Id)&&assetsStore is null)
@@ -1351,7 +1354,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         try
                         {
                             LocalWisdomRules.Validate(definition.WisdomReward??throw new InvalidDataException("Wisdom outcome is absent"));
-                            if(definition.WisdomReward.DoubleEpic!=doubleEpic||definition.WisdomReward.Buff!=buff)
+                            if(definition.WisdomReward.DoubleEpic!=doubleEpic||definition.WisdomReward.Buff!=buff||definition.WisdomReward.PursuitBonus!=pursuit)
                                 throw new InvalidDataException("Wisdom roll differs from the admitted potion state");
                             if(progress.WatcherGauge<definition.WatcherGaugeCost)
                                 return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.Rejected,account,run,
@@ -1363,6 +1366,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                                     {Rejection=LocalDungeonRejection.WisdomTicketUnavailable,RequiredEntryTickets=definition.EntryTicketCount,RequiredEntryDungeon=definition.Id});
                             if(definition.WatcherGaugeCost>0)
                                 next=next with {Gameplay=next.Gameplay with {Progression=progress with {WatcherGauge=progress.WatcherGauge-definition.WatcherGaugeCost}}};
+                            if(pursuit!=0)next=next with {Gameplay=LocalWisdomPotionRules.SpendPursuit(next.Gameplay,definition.Id)};
                             if(doubleEpic)next=next with {Gameplay=LocalWisdomPotionRules.SpendEntry(next.Gameplay)};
                             string input=JsonSerializer.Serialize(new LocalWisdomEntryInput(LocalWisdomRules.Policy,account.OwnerGuid,account.Epoch,character.Id,
                                 started.RunId,definition.Id,definition.ResourceHash,definition.ResourceVariant,definition.Difficulty,definition.EntryTicketCount,

@@ -745,6 +745,7 @@ public static class Program
         routes=LocalSideEventsModule.AfterHandshake(routes);
         routes=LocalMockBattleModule.Routes(routes);
         routes=LocalMockBattleDungeonModule.Routes(routes,services.GetRequiredService<PvfResourceProvider>(),services.GetService<LocalPartyWorld>());
+        routes=LocalDropBuffIconModule.Routes(routes);
         var itemNames=new System.Collections.Concurrent.ConcurrentDictionary<uint,string?>();
         return LocalItemGainNoticeModule.Routes(routes,id=>itemNames.GetOrAdd(id,services.GetRequiredService<LocalPvfItemTemplates>().GmItemName));
     }

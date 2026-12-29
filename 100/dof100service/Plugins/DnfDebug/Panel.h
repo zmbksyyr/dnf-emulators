@@ -40,7 +40,7 @@ static const LONG SELECTABLE = ((1 << (A_STATS + 1)) - 1) & ~1;
 static DWORD g_gui_thread;
 static HANDLE g_sc_event;
 static volatile LONG g_sc_action = -1, g_shop_open;
-enum { UM_OPEN = WM_APP + 81, UM_TIP, UM_CONFIG };
+enum { UM_OPEN = WM_APP + 81, UM_CONFIG };
 
 static std::wstring key_name(int vk) {
     if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) return std::wstring(1, (wchar_t)vk);
@@ -164,26 +164,6 @@ static bool save_hotkey(int i, const Hotkey& k) {
     AcquireSRWLockExclusive(&g_keys_lock); g_keys[i] = k; ReleaseSRWLockExclusive(&g_keys_lock);
     return true;
 }
-// 提示统一由内辅的界面线程画在右上角；秒杀单独用时自己画。
-static HWND tip_owner(void) {
-    static HWND assist;
-    if (ASSIST) return g_gui_hwnd;
-    if (!assist || !IsWindow(assist)) {
-        assist = nullptr;
-        for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, L"DnfAssistPanel", L"内辅")) != nullptr;) {
-            DWORD pid = 0; GetWindowThreadProcessId(h, &pid); if (pid == GetCurrentProcessId()) { assist = h; break; }
-        }
-    }
-    return assist ? assist : g_gui_hwnd;
-}
-static void post_tip(const wchar_t* text, bool warn, int ms) {
-    HWND to = tip_owner(); if (!to) return;
-    size_t bytes = (wcslen(text) + 1) * 2; // 可能由另一个 DLL 释放，用进程堆
-    void* copy = HeapAlloc(GetProcessHeap(), 0, bytes); if (!copy) return;
-    memcpy(copy, text, bytes);
-    if (!PostMessageW(to, UM_TIP, (WPARAM)(ms * 2 + (warn ? 1 : 0)), (LPARAM)copy)) HeapFree(GetProcessHeap(), 0, copy);
-}
-static void show_tip(const wchar_t* text, bool warn) { post_tip(text, warn, warn ? 4000 : 3000); }
 static volatile LONG* feature_state(int a) {
     switch (a) {
     case A_KILL: return &g_kill_enabled; case A_KNIFE: return &g_knife_enabled; case A_DMG: return &g_dmg_enabled;
@@ -205,20 +185,20 @@ static void run_action(int a) {
     }
 #ifdef DNF_ASSIST
     if (a == A_WARP) {
-        if (!link_locate() || !warp_ready()) { show_tip(L"这个客户端版本不支持地图瞬移。", true); return; }
+        if (!link_locate() || !warp_ready()) { show_tip(L"这个客户端版本不支持地图瞬移。"); return; }
         LONG on = !g_warp_on; InterlockedExchange(&g_warp_on, on);
         WritePrivateProfileStringW(L"Assist", L"MapWarp", on ? L"1" : L"0", g_ini_path);
-        show_tip(on ? L"地图瞬移已开启，打开世界地图，点哪里就到哪里。" : L"地图瞬移已关闭。", false);
+        show_tip(on ? L"地图瞬移已开启，打开世界地图，点哪里就到哪里。" : L"地图瞬移已关闭。");
         PostMessageW(g_gui_hwnd, UM_CONFIG, 0, 0); request_game_tick(); return;
     }
 #endif
     if ((a == A_SELL && !(g_masks[0] | g_masks[1])) || (a == A_DISJOINT && !(g_masks[2] | g_masks[3]))) {
         PostMessageW(g_gui_hwnd, UM_OPEN, 3, 0);
-        show_tip(a == A_SELL ? L"先勾选要出售的品质，再按出售键。" : L"先勾选要分解的品质，再按分解键。", true); return;
+        show_tip(a == A_SELL ? L"先勾选要出售的品质，再按出售键。" : L"先勾选要分解的品质，再按分解键。"); return;
     }
     // 不跨房间排队执行拾取。操作尚未结束时告诉玩家此次按键没有发送。
     if (InterlockedCompareExchange(&g_sc_action, a, -1) == -1) SetEvent(g_sc_event);
-    else if (a == A_PICKUP) show_tip(L"上一次操作尚未完成，请稍后再拾取。", true);
+    else if (a == A_PICKUP) show_tip(L"上一次操作尚未完成，请稍后再拾取。");
 }
 // 由内辅的按键线程调用；只读按键状态，游戏在后台或正在录入键位时不触发。
 static void poll_hotkeys(void) {
@@ -265,8 +245,8 @@ static bool shortcut_call(const char* request, std::string& reply) {
     return reply.find('\n') != std::string::npos;
 }
 static void open_shop(LONG page) { // 1 商店 2 回收
-    if (!shop_locate()) { show_tip(L"这个客户端版本不支持自循环商店，已停用。", true); return; }
-    if (!ensure_tick_hook()) { show_tip(L"没有找到游戏窗口。", true); return; }
+    if (!shop_locate()) { show_tip(L"这个客户端版本不支持自循环商店，已停用。"); return; }
+    if (!ensure_tick_hook()) { show_tip(L"没有找到游戏窗口。"); return; }
     InterlockedExchange(&g_shop_result, 0);
     InterlockedExchange(&g_shop_req, page);
     if (!InterlockedExchange(&g_tick_pending, 1)) PostMessageW(g_game_hwnd, g_tick_msg, 0, 0);
@@ -274,7 +254,7 @@ static void open_shop(LONG page) { // 1 商店 2 回收
     LONG r = g_shop_result;
     if (InterlockedExchange(&g_shop_req, 0)) { InterlockedExchange(&g_tick_pending, 0); r = 4; }
     if (r == 1) return;
-    show_tip(r == 2 ? L"还没有连上游戏服务端。" : r == 3 ? L"商店窗口出错，已停用，请重启游戏。" : r == 4 ? L"游戏没有响应，请再试一次。" : L"商店没有打开，原因请看聊天栏。", true);
+    show_tip(r == 2 ? L"还没有连上游戏服务端。" : r == 3 ? L"商店窗口出错，已停用，请重启游戏。" : r == 4 ? L"游戏没有响应，请再试一次。" : L"商店没有打开，原因请看聊天栏。");
 }
 static DWORD WINAPI shortcut_worker(void*) {
     while (!g_stop) {
@@ -289,15 +269,18 @@ static DWORD WINAPI shortcut_worker(void*) {
         if (a == A_SELL || a == A_DISJOINT) { int at = a == A_SELL ? 0 : 2; snprintf(masks, sizeof(masks), " %ld %ld", g_masks[at], g_masks[at + 1]); }
         if (client_bind()) snprintf(mark, sizeof(mark), " #%lu", (unsigned long)GetCurrentProcessId());
         snprintf(request, sizeof(request), "%ls%s%s\n", g_actions[a].verb, masks, mark);
+#ifdef DNF_ASSIST
+        if (a == A_DISJOINT) result_keep();
+#endif
         std::string reply;
-        if (!shortcut_call(request, reply)) log_line("shortcut %ls: no reply from the local server", g_actions[a].verb), show_tip(L"没有连上本机服务端，请确认服务端已更新并在本机运行。", true);
+        if (!shortcut_call(request, reply)) log_line("shortcut %ls: no reply from the local server", g_actions[a].verb), show_tip(L"没有连上本机服务端，请确认服务端已更新并在本机运行。");
         else {
             size_t tab = reply.find('\t'), end = reply.find('\n');
             bool good = reply.compare(0, 3, "ok\t") == 0;
             std::string text = tab == std::string::npos || tab > end ? "" : reply.substr(tab + 1, end - tab - 1);
             wchar_t wide[256] = {}; MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, wide, 255);
             log_line("shortcut %ls: %s", g_actions[a].verb, reply.substr(0, end).c_str());
-            if (wide[0]) show_tip(wide, !good);
+            if (wide[0]) show_tip(wide);
         }
         InterlockedExchange(&g_sc_action, -1);
     }
@@ -601,7 +584,6 @@ static void follow(bool live) {
     if (!live) {
         for (FloatButton& b : g_buttons) if (IsWindowVisible(b.h)) ShowWindow(b.h, SW_HIDE);
         if (IsWindowVisible(g_gui_hwnd)) ShowWindow(g_gui_hwnd, SW_HIDE);
-        if (g_tip_hwnd && IsWindowVisible(g_tip_hwnd)) ShowWindow(g_tip_hwnd, SW_HIDE);
         return;
     }
     ClientToScreen(game, &o); RECT now = { o.x, o.y, o.x + c.right, o.y + c.bottom };
@@ -679,9 +661,9 @@ static void click(int id) {
     if (id == ACTIVATE) {
         if (!g_active && !g_selected) { say(L"先勾选要用的功能。", AMBER); return; }
         if (!g_active && !read_player()) { say(L"进入角色后再激活。", AMBER); return; }
-        InterlockedExchange(&g_active, !g_active); show_tip(g_active ? L"勾选的功能已激活。" : L"已全部停用。", false); redraw(); return;
+        InterlockedExchange(&g_active, !g_active); show_tip(g_active ? L"勾选的功能已激活。" : L"已全部停用。"); redraw(); return;
     }
-    if (id == CLEAR_ROOM) { show_tip(L"正在清理当前房间……", false); run_action(A_CLEAR); return; }
+    if (id == CLEAR_ROOM) { show_tip(L"正在清理当前房间……"); run_action(A_CLEAR); return; }
     if (id == WARP) { run_action(A_WARP); return; }
     if (id >= RUN_PICKUP && id <= RUN_DISJOINT) { run_action(A_PICKUP + id - RUN_PICKUP); return; }
     if (id >= SLOT && id < SLOT + RAPID_SLOTS) {
@@ -729,7 +711,6 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case UM_OPEN: open_panel((int)w); return 0;
     case UM_CONFIG: redraw(); return 0;
-    case UM_TIP: tip_show((wchar_t*)l, (w & 1) != 0, (int)(w >> 1)); HeapFree(GetProcessHeap(), 0, (void*)l); return 0;
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: paint_window(h); return 0;
     case WM_TIMER: if (w == 2) { follow(game_foreground()); return 0; } { uint64_t s = state_code(); if (s != last_state) { last_state = s; redraw(); } return 0; }
@@ -750,13 +731,12 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 }
 } // namespace ui
 
-// 第一次进入角色时，把常用键位在右上角提示一遍。
+// 第一次进入角色时，把常用键位在系统消息栏提示一遍。
 static void tip_keys(void) {
-    const int ms = 9000;
-    post_tip((L"内辅设置：" + ui::key_text(A_PANEL)).c_str(), false, ms);
-    post_tip((L"拾取：" + ui::key_text(A_PICKUP) + L"　分解：" + ui::key_text(A_DISJOINT) + L"　出售：" + ui::key_text(A_SELL)).c_str(), false, ms);
-    post_tip((L"全队顺图：" + ui::move_keys()).c_str(), false, ms);
-    post_tip((L"地图瞬移：" + ui::key_text(A_WARP) + (g_warp_on ? L"（已开启）" : L"（未开启）")).c_str(), false, ms);
+    show_tip((L"内辅设置：" + ui::key_text(A_PANEL)).c_str());
+    show_tip((L"拾取：" + ui::key_text(A_PICKUP) + L"　分解：" + ui::key_text(A_DISJOINT) + L"　出售：" + ui::key_text(A_SELL)).c_str());
+    show_tip((L"全队顺图：" + ui::move_keys()).c_str());
+    show_tip((L"地图瞬移：" + ui::key_text(A_WARP) + (g_warp_on ? L"（已开启）" : L"（未开启）")).c_str());
 }
 static DWORD WINAPI gui_worker(void*) {
     std::wstring client = g_dir; client.resize(client.find_last_of(L'\\') == std::wstring::npos ? 0 : client.find_last_of(L'\\'));

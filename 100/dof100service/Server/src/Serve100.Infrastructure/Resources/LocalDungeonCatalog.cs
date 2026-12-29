@@ -188,6 +188,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage,bool doubleEpic)
         =>GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,challengeStage,doubleEpic,default(LocalWisdomBuff));
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage,bool doubleEpic,LocalWisdomBuff buff)
+        =>GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,challengeStage,doubleEpic,buff,0);
+    public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage,bool doubleEpic,LocalWisdomBuff buff,uint pursuitBonus)
     {
         if(gate is >=320 and <=322)return challengeStage==0&&BladeSelectors(gate,character).Contains(id)
             ?BladeArea(id).SelectDifficulty(difficulty):null;
@@ -248,8 +250,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             var route=SelectWatcher(routes,seed);
             var rates=LocalPlayPolicy.Current;
             if(id==LocalWisdomRules.EndGuide)
-                return LocalWisdomRules.BindEndGuide(route,wisdomEquipment.PlanEndGuide(seed,rates.Epic,rates.Mythic));
-            return route with {WisdomReward=wisdomEquipment.PlanWatcher(seed,buff,rates.Epic,rates.Mythic,LocalHotUpdateOverrides.EpicMultiplier(character.Id))};
+                return LocalWisdomRules.BindEndGuide(route,wisdomEquipment.PlanEndGuide(seed,rates.Epic,rates.Mythic,pursuitBonus));
+            return route with {WisdomReward=wisdomEquipment.PlanWatcher(seed,buff,rates.Epic,rates.Mythic,LocalHotUpdateOverrides.EpicMultiplier(character.Id),pursuitBonus)};
         }
         if(id==LocalWisdomRules.Dungeon&&gate==LocalWisdomRules.Gate)
         {

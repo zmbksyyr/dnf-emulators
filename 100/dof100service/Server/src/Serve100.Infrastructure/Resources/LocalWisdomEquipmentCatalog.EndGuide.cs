@@ -46,32 +46,36 @@ public sealed partial class LocalWisdomEquipmentCatalog
     }
 
     // 先给神话留出概率上限，再按原表顺序分配同一张百万分票。未命中也不再重抽。
-    internal uint EndGuideGuestCode(uint ticket,int epicPercent=100,int mythicPercent=100)
+    // 追击药水给五名希洛克各加同样的权重，合计占满整张票时门将让位，保证一定出现。
+    internal uint EndGuideGuestCode(uint ticket,int epicPercent=100,int mythicPercent=100,uint pursuitBonus=0)
     {
         const uint total=LocalWisdomRules.Denominator;
         var mythic=_guests[^1];
-        ulong myth=LocalPlayPolicy.Scale(mythic.Weight,mythicPercent,total);
-        ulong epic=Math.Min(total-myth,LocalPlayPolicy.Scale(_siroccoWeight,epicPercent,total));
+        uint sirocco=checked(_siroccoWeight+pursuitBonus*(uint)(_guests.Length-1));
+        ulong myth=pursuitBonus!=0&&sirocco>=total?0:LocalPlayPolicy.Scale(mythic.Weight,mythicPercent,total);
+        ulong epic=Math.Min(total-myth,LocalPlayPolicy.Scale(sirocco,epicPercent,total));
         if(ticket>=epic)return ticket<epic+myth?mythic.Code:0;
-        ulong draw=(ulong)ticket*_siroccoWeight/epic;
+        ulong draw=(ulong)ticket*sirocco/epic;
         foreach(var rule in _guests)
         {
-            if(draw<rule.Weight)return rule.Code;
-            draw-=rule.Weight;
+            ulong weight=rule.Weight+pursuitBonus;
+            if(draw<weight)return rule.Code;
+            draw-=weight;
         }
         throw new InvalidDataException("End Guide encounter selection exceeds its source weights");
     }
 
-    public LocalWisdomReward PlanEndGuide(uint seed,int epicPercent=100,int mythicPercent=100)
+    public LocalWisdomReward PlanEndGuide(uint seed,int epicPercent=100,int mythicPercent=100,uint pursuitBonus=0)
     {
         // 守护者必掉的史诗不受乱入倍率或抽取次数影响。灵界之石和侧房引导石由独立掉落表给。
         var plan=Plan(seed,null,baseRates:new(LocalWisdomRules.Denominator,0,"pvf")) with
         {
             PillarRewards=false,NormalMaterials=[],AdventureMaterials=[],
-            GuestEpicPercent=epicPercent==100?null:epicPercent,GuestMythicPercent=mythicPercent==100?null:mythicPercent
+            GuestEpicPercent=epicPercent==100?null:epicPercent,GuestMythicPercent=mythicPercent==100?null:mythicPercent,
+            PursuitBonus=pursuitBonus
         };
         var next=SeededDraw(_guestSource,seed);
-        uint code=EndGuideGuestCode(next(LocalWisdomRules.Denominator),epicPercent,mythicPercent);
+        uint code=EndGuideGuestCode(next(LocalWisdomRules.Denominator),epicPercent,mythicPercent,pursuitBonus);
         if(code==0)return plan;
         var rule=_guests.Single(row=>row.Code==code);
         uint draw=next(checked((uint)rule.Prizes.Sum(row=>(long)row.Weight)));

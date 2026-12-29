@@ -119,18 +119,22 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
         var (session,context)=online[0];
         // 后面的处理有的会按当前账号读存档，整段都放在这个角色的账号下执行。
         using var scope=LocalAccountContext.Use(session.Account);
-        return parts[0] switch
+        context=LocalItemGainNoticeModule.Attach(context!);
+        var reply=parts[0] switch
         {
-            "pickup"=>await PickupAsync(session,context!,token),
-            "sell"=>await GearAsync(session,context!,mask,petMask,false,token),
-            "disjoint"=>await GearAsync(session,context!,mask,petMask,true,token),
-            "left"=>await MoveAsync(session,context!,-1,0,token),
-            "right"=>await MoveAsync(session,context!,1,0,token),
-            "up"=>await MoveAsync(session,context!,0,-1,token),
-            "down"=>await MoveAsync(session,context!,0,1,token),
-            "clear"=>await ClearAsync(session,context!,token),
+            "pickup"=>await PickupAsync(session,context,token),
+            "sell"=>await GearAsync(session,context,mask,petMask,false,token),
+            "disjoint"=>await GearAsync(session,context,mask,petMask,true,token),
+            "left"=>await MoveAsync(session,context,-1,0,token),
+            "right"=>await MoveAsync(session,context,1,0,token),
+            "up"=>await MoveAsync(session,context,0,-1,token),
+            "down"=>await MoveAsync(session,context,0,1,token),
+            "clear"=>await ClearAsync(session,context,token),
             _=>Warn("插件请求了未知动作，请更新插件。")
         };
+        // 拾取的“获得”由客户端自己打印；其余没有原生提示的入包留给下一次请求补发。
+        if(parts[0]=="pickup")LocalItemGainNoticeModule.Settle(session);else LocalItemGainNoticeModule.Flush(session);
+        return reply;
     }
 
     private static LocalDungeonState? Playing(GameSession session)
@@ -158,9 +162,8 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
             if(drop.Reward.IsGold)gold+=drop.Reward.Gold;else items+=drop.Reward.ItemCount;
         }
         log.LogInformation("ShortcutPickup {Run} {Items} {Gold} {Left}",run.RunId,items,gold,left);
-        string text=$"拾取物品 {items} 个，金币 {gold}。";
-        if(left!=0)return Warn(text+$"还有 {left} 份没捡起来，请检查背包空间。");
-        return items+gold>0?new(true,text):Warn("当前房间的掉落已被拾取。");
+        if(left!=0)return Warn($"还有 {left} 份没捡起来，请检查背包空间。");
+        return items+gold>0?new(true,""):Warn("当前房间的掉落已被拾取。");
     }
 
     private async Task<Reply> GearAsync(GameSession session,RouteContext context,int mask,int petMask,bool disjoint,CancellationToken token)
@@ -208,7 +211,7 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
         {
             // 挑选之后背包可能刚好变了；版本不一致就放弃，绝不按旧格子号处理别的装备。
             if(session.Snapshot.Get<LocalAssetsSnapshot>() is not {} current||current.Revision!=assets.Revision)return Warn("背包刚刚发生变化，请重新按键。");
-            var after=assets;long parts=0;int done=0;bool stopped=false;
+            var after=assets;int done=0;bool stopped=false;
             foreach(var command in commands)
             {
                 var outcome=(await session.SubmitAsync(command with {ExpectedRevision=after.Revision},token)).Outcome as LocalCommerceOutcome
@@ -221,7 +224,7 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
                 after=next;
                 if(command is LocalDisassembleCommand dis)
                 {
-                    done+=dis.Slots.Length;parts+=outcome.Grants.IsDefault?0:outcome.Grants.Sum(g=>(long)g.Granted);
+                    done+=dis.Slots.Length;
                     // 与 NPC 分解相同：先发实际成交的来源和产物，再替换背包。不能用 N13 刷新代替分解结果。宠物栏不走这个回执，直接刷新。
                     if(dis.List==0)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,26,0,
                         LocalCommercePackets.Disassembled(dis.List,dis.Tool,dis.Slots,outcome.Grants.Select(g=>(g.Slot,g.TemplateId,g.Granted)).ToArray())),token);
@@ -238,7 +241,8 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
             string tail=unsupported==0?"":$"另有 {unsupported} 件暂不支持{verb}。";
             if(locked!=0)tail+=$"已跳过 {locked} 件锁定装备。";
             if(stopped)tail+=$"还有 {picked.Length-done} 件没有{verb}，请检查背包空间。";
-            return new(!stopped,(disjoint?$"分解了 {done} 件装备，获得材料 {parts} 个。":$"出售了 {done} 件装备，获得 {after.Gold-assets.Gold} 金币。")+tail);
+            // 分解所得由客户端逐条打印“获得[…]”，这里只补充没处理完的说明。
+            return new(!stopped,(disjoint?"":$"出售了 {done} 件装备，获得 {after.Gold-assets.Gold} 金币。")+tail);
         }
         finally{LocalRevivalModule.ProjectionGate(session).Release();}
     }

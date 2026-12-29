@@ -122,7 +122,7 @@ internal static partial class LocalDungeonSettlementTests
             var removal=CinematicReport(f,slot);
             var report=battle?Death(removal.ActorKey,hero.Id):removal;
             if(!battle&&f.Run.Room==goal)
-                CombatRejected(await Combat(f,Death(removal.ActorKey,hero.Id)),$"{id} direct hit on movie slot {slot}");
+                CombatRejected(await Combat(f,Death(removal.ActorKey,ushort.MaxValue)),$"{id} unowned death on movie slot {slot}");
             var result=(LocalDungeonCombatOutcome)f.Apply(await Combat(f,report)).Outcome!;
             Check.True(result.Result==LocalDungeonCombatStatus.Accepted,$"{id} map={f.Run.Room!.MapId} slot={slot} {result.Reason??result.Status}");
             if(f.Run.Room!.Monsters[slot].AiScriptIndex is not null)Check.True(result.ExperienceAward==0&&result.Drops.IsEmpty);

@@ -171,8 +171,13 @@ internal static partial class LocalDungeonSettlementTests
             if(id==12394)await Kill(f,checked((ushort)(LocalDungeonNavigation.ActorBase(f.Run)+1)));
             Check.True(!f.Run.DungeonCleared&&f.Account.Selected!.Gameplay.Quests.Active[id].Remaining is [1]);
             var terminal=CinematicReport(f,slot);
-            CombatRejected(await Combat(f,Death(terminal.ActorKey,hero.Id)),"A direct hit cannot destroy the scene controller");
-            await Remove(slot);
+            CombatRejected(await Combat(f,Death(terminal.ActorKey,ushort.MaxValue)),"An unowned death cannot destroy the scene controller");
+            // 全屏伤害抢在电影之前打死 75099 时，客户端只报这一条玩家击杀。
+            var hit=id is 12386?Death(terminal.ActorKey,hero.Id,rows:1):terminal;
+            var ended=(LocalDungeonCombatOutcome)f.Apply(await Combat(f,hit)).Outcome!;
+            Check.True(ended.Result==LocalDungeonCombatStatus.Accepted&&ended.ProvenanceVersion==LocalDungeonCinematicDestroy.Version
+                &&ended.ExperienceAward==0&&ended.Drops.IsEmpty,$"{id} terminal {ended.Reason??ended.Status}");
+            Check.Equal(LocalDungeonCombatStatus.Replay,((LocalDungeonCombatOutcome)(await Combat(f,hit)).Outcome!).Result);
             Check.True(f.Run.DungeonCleared&&f.Account.Selected!.Gameplay.Quests.Active[id].Remaining is [0]);
             var target=LocalDungeonSettlementRules.ScriptedSettlementActor(f.Run);
             Check.Equal((ushort?)terminal.ActorKey,target);

@@ -219,8 +219,9 @@ internal static partial class LocalDungeonSettlementTests
         var scriptedState=new LocalDungeonState(Guid.NewGuid(),1,1,LocalDungeonPhase.Ready,2,[3343],scriptedDefinition)
             {Room=scriptedRoom,DeadActors=ImmutableHashSet.Create(scriptedFirst)};
         Check.True(LocalDungeonCombatRules.DungeonClearEvidence(scriptedState,scriptedRoom,cinematic:true));
-        // 没有电影销毁证明时，全 Type0 房不算通关（必须真的发生过脚本销毁）。
-        Check.True(!LocalDungeonCombatRules.DungeonClearEvidence(scriptedState,scriptedRoom,cinematic:false));
+        // 演员也可能先被玩家打死，全灭即通关；还活着时不算。
+        Check.True(LocalDungeonCombatRules.DungeonClearEvidence(scriptedState,scriptedRoom,cinematic:false));
+        Check.True(!LocalDungeonCombatRules.DungeonClearEvidence(scriptedState with {DeadActors=[]},scriptedRoom,cinematic:false));
         // 普通中间房全灭仅清房，不能结算整局。
         var ordinaryRoom=new LocalDungeonRoom(0,0,70001,[new(61175,70,0)]);
         var ordinary=await Seed("ordinary-no-boss",ordinaryRoom);

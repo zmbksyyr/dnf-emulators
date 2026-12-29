@@ -215,6 +215,27 @@ internal static partial class WisdomTests
         }
         Check.Equal(0U,equipment.EndGuideGuestCode(58000));
         Check.Equal(0U,equipment.EndGuideGuestCode(999999));
+        // 希洛克追击药水：每人 21000，门将仍是 5500；百分百药水占满整张票，不会落空也不会出门将。
+        begin=0;
+        foreach(uint code in guests)
+        {
+            uint limit=begin+(code==109013271?5500U:21000U);
+            Check.Equal(code,equipment.EndGuideGuestCode(begin,pursuitBonus:10500));
+            Check.Equal(code,equipment.EndGuideGuestCode(limit-1,pursuitBonus:10500));
+            begin=limit;
+        }
+        Check.Equal(0U,equipment.EndGuideGuestCode(110500,pursuitBonus:10500));
+        for(uint ticket=0;ticket<1000000;ticket+=199999)
+            Check.True(equipment.EndGuideGuestCode(ticket,pursuitBonus:189500) is >=109013265 and <=109013269);
+        Check.Equal(109013269U,equipment.EndGuideGuestCode(999999,pursuitBonus:189500));
+        // 普利昂追击药水只改普利昂的出现率，结果随入场冻结。
+        for(uint seed=0;seed<200;seed++)
+        {
+            var plain=equipment.PlanWatcher(seed,default,100,100,1);var chased=equipment.PlanWatcher(seed,default,100,100,1,150000);
+            Check.Equal(equipment.WatcherBase.Epic+150000,chased.BaseRates!.Epic);Check.Equal(plain.Outcome,chased.Outcome);
+            Check.Equal(plain.Pool==0&&plain.Outcome<equipment.WatcherBase.Mythic+equipment.WatcherBase.Epic+150000?(byte)2:plain.Pool,chased.Pool);
+            Check.True(!LocalWisdomRules.Same(plain,chased)&&LocalWisdomRules.Same(chased,equipment.PlanWatcher(seed,default,100,100,1,150000)));
+        }
         var sets=new Dictionary<uint,uint[]>
         {
             [109013265]=[100322830,100345356,100140559],

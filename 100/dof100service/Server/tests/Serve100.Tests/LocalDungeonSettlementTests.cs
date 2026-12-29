@@ -32,6 +32,11 @@ internal static partial class LocalDungeonSettlementTests
         yield return ("Story reports 12430 12376 12483: accept then C15 C16 C37 without quest hint",ReportedStoryGates);
         yield return ("Story cinematic terminals 12137 12386 12394 12398 12109 7964 wait for all movie blockers",StoryCinematicTerminals);
         yield return ("Story target layers",StoryTargetLayers);
+        for(int shard=0;shard<8;shard++)
+        {
+            int part=shard;
+            yield return ($"Story player kills never strand a scene actor {part}",()=>StoryPlayerKillSweep(part,8));
+        }
         yield return ("Dungeon elevator PVF ordinary and story C39 N254 C45",ElevatorRooms);
         yield return ("Story town NPC visibility",StoryTownNpcVisibility);
         yield return ("Story special layers 12424 return",ChaosReturn);

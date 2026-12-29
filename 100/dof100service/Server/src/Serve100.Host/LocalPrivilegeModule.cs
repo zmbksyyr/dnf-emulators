@@ -193,7 +193,7 @@ public static class LocalPrivilegeModule
                 {
                     var end=LocalPrivilegeLeaseRules.End(outcome!.Account.Premium.Privilege,clock());
                     var clockText=DateTimeOffset.FromUnixTimeSeconds(end).ToOffset(TimeSpan.FromHours(8));
-                    await Text($"优享租赁 · {(request!.Buff?"增益":"主")}装备 12 件已放入装备栏，{clockText:MM/dd HH:mm} 到期"+
+                    await Text($"优享租赁 · {(request!.Buff?"增益":"主")}装备 12 件，{clockText:MM/dd HH:mm} 到期"+
                         (request.Auto?"，穿戴结果以原窗口为准":""));
                     LocalItemGainNoticeModule.Settle(context.Session);
                 }
