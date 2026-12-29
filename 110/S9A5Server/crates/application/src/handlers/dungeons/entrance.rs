@@ -21,6 +21,10 @@ impl Session {
         allowed
     }
 
+    pub(crate) fn at_solo_result(&self) -> bool {
+        self.scene == Scene::Solo && self.solo.as_ref().is_some_and(|run| run.can_confirm_result())
+    }
+
     pub fn solo_choices(&self) -> &[u32] {
         &self.solo_choices
     }
@@ -67,7 +71,12 @@ impl App {
         if session.channel != 11 {
             return Vec::new();
         }
-        let Some(location) = session.town_region() else {
+        let location = if let Some(region) = session.town_region() {
+            region
+        } else if selection.is_none() && session.at_solo_result() {
+            // 结算页只刷新原入口的准入，不在副本内打开选图。
+            (session.loc.town, session.loc.area)
+        } else {
             return Vec::new();
         };
         self.resources

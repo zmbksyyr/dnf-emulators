@@ -56,6 +56,95 @@ fn town_clear_map_claim_reports_only_new_experience() -> Result<()> {
     Ok(())
 }
 
+fn story_gate_fixture(case: &str) -> Result<(App, Session)> {
+    let path = std::env::temp_dir().join(format!("s9a5-story-gate-{case}-{}.json", std::process::id()));
+    std::fs::write(
+        &path,
+        br#"{"id":990,"town":39,"area":0,"rooms":[{"cell":[0,0],"map":991,
+            "monsters":[{"ordinal":1,"template":992,"level":1,"boss":true}]}]}"#,
+    )?;
+    let next_path = path.with_extension("next.json");
+    std::fs::write(
+        &next_path,
+        br#"{"id":993,"town":39,"area":0,"minimum_level":6,"rooms":[{"cell":[0,0],"map":994,
+            "monsters":[{"ordinal":1,"template":995,"level":1,"boss":true}]}]}"#,
+    )?;
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        solo_dungeon: Some(SoloConfig::Routes(vec![
+            SoloConfig::File(path.clone()), SoloConfig::File(next_path.clone()),
+        ])),
+        ..Config::default()
+    })?;
+    std::fs::remove_file(path)?;
+    std::fs::remove_file(next_path)?;
+    app.resources.catalog.experience = (0..110).map(|n| n * 1000).collect();
+    app.resources.milestones = resources::quests::milestones::MilestoneCatalog::parse(
+        br#"[{"id":19,"name":"Courtyard","target":1,"client_quest":35019,"gold":32,
+              "experience":87,"solo":{"kind":"clear_map","dungeon":990,"map":991}},
+             {"id":20,"name":"Next","target":1,"client_quest":35020,"gold":1,"requires":19,"solo":{"kind":"clear","dungeon":993}}]"#,
+        &app.resources.items,
+    )?;
+    app.resources.quests.client_quests = vec![19, 20];
+    let (mut session, _) = login(&app, 11, 1);
+    let character = session.selected.unwrap();
+    session.refresh_role(app.db.change(character, |role| {
+        role.level = 5;
+        role.experience = Some(4950);
+        role.skills.clear();
+        Ok(role.clone())
+    })?);
+    session.loc = wire::town::Location::new(39, 0, 1, 1);
+    let permissions = app.solo_permissions(&session)?;
+    assert_eq!(wire::u16at(&permissions.body, 0)?, 2);
+    app.db.accept_quest(character, 19, None)?;
+    app.db.record_progress(character, 19, |p| {
+        p.advance(1);
+        Ok(())
+    })?;
+    let mut run = Run::new(1, 10, &app.resources.solo_dungeons[&990][0]);
+    run.loaded = true;
+    run.cleared = Some(11);
+    session.scene = Scene::Solo;
+    session.solo = Some(run);
+    assert!(app.solo_routes_here(&session, None).is_empty());
+    Ok((app, session))
+}
+
+#[test]
+fn settled_story_claim_and_successor_refresh_the_entrance_without_leaving() -> Result<()> {
+    let (app, mut session) = story_gate_fixture("claim")?;
+    let character = session.selected.unwrap();
+    session.solo.as_mut().unwrap().settled = true;
+    assert!(app.solo_routes_here(&session, Some(0)).is_empty());
+    let checkpoint = session.solo.clone();
+    // 合成定义只验证通过剧情资格检查以后的事务和投影。
+    for (op, id, first) in [(34u16, 35019u16, true), (31, 35020, false), (34, 35019, false)] {
+        let mut body = op.to_le_bytes().to_vec();
+        body.extend(id.to_le_bytes());
+        if op == 34 {
+            body.resize(10, 0);
+        }
+        let entry = app.resources.milestones.quest(id).unwrap();
+        let reply = app.quest_request(&mut session, character, op, &body, entry, None)?;
+        let refreshed = reply.last().unwrap();
+        assert_eq!(refreshed.id, 5);
+        assert_eq!(wire::u16at(&refreshed.body, 0)?, 3);
+        assert_eq!(wire::u32at(&refreshed.body, 12)?, 993);
+        assert_eq!(session.scene, Scene::Solo);
+        assert_eq!(session.solo, checkpoint);
+        if op == 34 {
+            assert_eq!(reply.iter().any(|p| p.id == 37), first);
+            assert_eq!(reply[0].body[3], 0);
+            assert_eq!(wire::u32at(&reply[0].body, 4)?, if first { 87 } else { 0 });
+            assert_eq!(reply.iter().any(|p| p.id == 14), first);
+        }
+    }
+    assert!(app.db.progress(character, 20)?.accepted);
+    assert_eq!(app.db.get(character)?.experience, Some(5037));
+    Ok(())
+}
+
 #[test]
 fn pending_answer_only_applies_to_its_own_claim_preview() {
     let id = 3868;
@@ -683,7 +772,12 @@ fn v50_solo_quest_claim_is_scoped_and_replay_safe() {
         }
         let role = app.db.get(character).unwrap();
         let response = app.dispatch(&mut session, 34, &body, 106).unwrap();
-        assert_eq!(response[0], quests::acknowledgment(34, id, 0));
+        if id == 3169 && matches!(quest.progress.solo, Some(SoloObjective::ClearMap { .. })) {
+            assert_eq!(response[0], quests::ordinary_claim(id, 0));
+            assert_eq!(response.last().unwrap().id, 5);
+        } else {
+            assert_eq!(response[0], quests::acknowledgment(34, id, 0));
+        }
         assert_eq!(app.db.assets(character).unwrap(), assets);
         assert_eq!(app.db.get(character).unwrap().experience, role.experience);
     }

@@ -84,11 +84,14 @@ impl App {
             let mut reward = None;
             let mut growth = Vec::new();
             let mut gold_update = None;
-            let town_claim = op == 34 && session.scene == Scene::Town
+            let settled = session.at_solo_result();
+            let ordinary_claim = op == 34
+                && (session.scene == Scene::Town || settled)
                 && awakening.is_none() && choices == 0
                 && native.is_none_or(|q| q.npc_range.is_none() && q.dungeon_movie.is_none())
                 && (matches!(entry.solo, Some(SoloObjective::ClearMap { .. }))
-                    || native.is_some_and(|q| matches!(q.objective, Objective::Meet(_))));
+                    || (session.scene == Scene::Town
+                        && native.is_some_and(|q| matches!(q.objective, Objective::Meet(_)))));
             let mut credited = 0;
             let mut collection_reply = collection
                 .filter(|_| op == 34)
@@ -221,12 +224,12 @@ impl App {
                         }
                     }
                     if let Some((updated_role, (updates, awakened))) = updated {
-                        if town_claim {
+                        if ordinary_claim {
                             let catalog = &self.resources.catalog;
                             credited = u32::try_from(
                                 updated_role.cumulative_experience(catalog)?
                                     .checked_sub(role.cumulative_experience(catalog)?)
-                                    .context("城镇交付后累计经验减少")?,
+                                    .context("任务交付后累计经验减少")?,
                             )?;
                         }
                         role = updated_role;
@@ -234,7 +237,7 @@ impl App {
                         growth = updates;
                         awakened_reply = awakened;
                     }
-                    if town_claim && gold > 0 && !states[&entry.id].claimed {
+                    if ordinary_claim && gold > 0 && !states[&entry.id].claimed {
                         gold_update = Some(inventory::gold_update(&assets));
                     }
                     reward = Some(inventory::main_inventory(
@@ -248,10 +251,10 @@ impl App {
                 _ => anyhow::bail!("无效任务命令"),
             };
             states.insert(entry.id, saved);
-            let refresh_permissions = matches!(op, 31 | 32 | 34)
-                && session.scene == Scene::Town
-                && session.channel == 11
-                && !self.resources.solo_dungeons.is_empty();
+            let refresh_permissions = session.channel == 11
+                && !self.resources.solo_dungeons.is_empty()
+                && ((session.scene == Scene::Town && matches!(op, 31 | 32 | 34))
+                    || (settled && matches!(op, 31 | 34)));
             let gate_fame = refresh_permissions
                 && self.solo_routes_here(&next, None).iter().any(|route| route.minimum_fame != 0);
             if inventory_state.is_none() && (gate_fame || self.quest_assets_needed(&role, &states)) {
@@ -284,7 +287,7 @@ impl App {
                         let script = &self.resources.quests.native_quests.scripts()[&quest];
                         quests::hunt_claim(quest, script.condition == "[hunt enemy]")
                     }
-                    (34, _) if town_claim => quests::town_claim(quest, credited),
+                    (34, _) if ordinary_claim => quests::ordinary_claim(quest, credited),
                     _ => quests::acknowledgment(op, quest, remaining),
                 }
             });

@@ -49,11 +49,11 @@ fn item_claim(quest: u16, condition: u8, consumed: &[(u16, u32)]) -> Result<Pack
     Ok(a(34, body))
 }
 
-pub fn town_claim(quest: u16, experience: u32) -> Packet {
+pub fn ordinary_claim(quest: u16, experience: u32) -> Packet {
     let mut body = [0; 11];
     body[0] = 1;
     body[1..3].copy_from_slice(&quest.to_le_bytes());
-    // 城镇普通清图或会面交付使用条件 0，没有消耗行或觉醒信息。
+    // 普通清图或城镇会面交付使用条件 0，没有消耗行或觉醒信息。
     body[4..8].copy_from_slice(&experience.to_le_bytes());
     a(34, body)
 }
