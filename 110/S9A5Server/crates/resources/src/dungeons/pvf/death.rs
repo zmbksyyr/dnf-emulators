@@ -52,6 +52,40 @@ pub fn death_movies(
     Ok(movies)
 }
 
+// 只接受原图直接摆放的普通随从。解析后同为战斗目标的精英和演出替身不能混入名单。
+pub(super) fn plain_boss_room(dungeon: u32, map: &[Token], actors: &[Monster]) -> bool {
+    if actors.len() < 2 || actors.iter().filter(|m| m.boss).count() != 1
+        || actors.iter().any(|m| m.ai_character || m.nonblocking || m.cinematic_retirement
+            || m.deferred_parent.is_some())
+    {
+        return false;
+    }
+    let fields: Vec<_> = sections(map).collect();
+    if fields.iter().any(|(tag, _)| matches!(*tag, "[basic action]" | "[monster team]" | "[ai character]"))
+        || !matches!(super::field(&fields, "[dungeon]"), [id] if positive(id) == Some(dungeon))
+        || !matches!(super::field(&fields, "[type]"), [kind] if word(kind) == Some("[boss]"))
+    {
+        return false;
+    }
+    let (rows, rest) = super::field(&fields, "[monster]").as_chunks::<10>();
+    rest.is_empty() && rows.len() == actors.len() && rows.iter().zip(actors).all(|(row, actor)|
+        positive(&row[0]) == Some(actor.template) && word(&row[8]) == Some("[fixed]")
+            && word(&row[9]) == Some(if actor.boss { "[boss]" } else { "[normal]" }))
+}
+
+pub(super) fn no_death_movies(
+    scene: &mut maps::SceneScripts<'_>, actors: &[Monster], monsters: &BTreeMap<i32, String>,
+) -> Result<bool> {
+    for actor in actors {
+        let Some(name) = monsters.get(&(actor.template as i32)) else { return Ok(false) };
+        let path = resource_path("monster", name);
+        if !scene.archive.contains(&path)? || sections(&scene.read(&path)?).any(|(tag, _)| tag == "[die cinematic]") {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// 仅从战斗首领自己的死亡演出识别关联的展示首领，不根据房内首领数量推断退场。
 pub(super) fn link_display_retirement(
     scene: &mut maps::SceneScripts<'_>, room: &mut super::Room, monsters: &BTreeMap<i32, String>,

@@ -292,6 +292,7 @@ impl SoloDungeon {
         let mut layered = BTreeMap::<[u8;2], Vec<(String, u32)>>::new();
         let mut rows = specification;
         let mut has_candidates = false;
+        let mut fixed_boss = false;
         while let [kind, x, y, map, tail @ ..] = rows {
             let (extra, rest) = tail.split_at(tail.iter().take_while(|v| v.kind == 0).count());
             rows = rest;
@@ -332,6 +333,9 @@ impl SoloDungeon {
             ensure!(word(kind) == Some(if cell == boss { "boss" } else { "map" })
                 || (tutorial.is_some() || entrance.maze_quest.is_some()) && word(kind) == Some("map"),
                 "迷宫存在未支持的地图声明");
+            if cell == boss {
+                fixed_boss = word(kind) == Some("boss") && extra.is_empty();
+            }
             placements.push((path, cell, map));
         }
         ensure!(rows.is_empty() && (1..=MAX_ROOMS).contains(&placements.len()), "迷宫地图表长度无效");
@@ -590,6 +594,20 @@ impl SoloDungeon {
                 && room.enemies().count() == 1 && room.monsters.iter().any(|m| m.nonblocking && m.cinematic_retirement)
             {
                 room.quest_scene_dummy = objects::quest_scene_dummy(&mut scene, tokens);
+            }
+            // 这两条剧情由首领死亡触发撤场。无动作的同型地图也可能要求逐个击败。
+            if cell == boss && fixed_boss && clear.is_none() && !tournament && tutorial.is_none()
+                && let Some(quest) = entrance.maze_quest
+                && matches!((quest, map), (13115, 100004705) | (13121, 100004737))
+                && matches!(story_quests, [id] if positive(id) == Some(quest))
+                && room.layers.is_empty() && room.warps.is_empty() && room.object_rewards.is_empty()
+                && room.boss_retirements.is_empty()
+                && death::plain_boss_room(config.id, tokens, &room.monsters)
+                // 补充资料不可读时保持逐个击败，不能让联动识别淘汰整条路线。
+                && matches!(quest_target_map(scene.archive, quest), Ok(Some(target)) if target == map)
+                && death::no_death_movies(&mut scene, &room.monsters, &monsters).unwrap_or(false)
+            {
+                room.boss_retirements = room.monsters.iter().filter(|m| !m.boss).map(|m| m.ordinal).collect();
             }
             if cell == finish && entrance.maze_quest.is_some() && tutorial.is_none()
                 && room.boss_retirements.is_empty()

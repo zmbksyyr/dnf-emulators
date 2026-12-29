@@ -207,6 +207,38 @@ fn only_matching_unrewarded_epilogues_move_the_wait_to_the_original_room() -> Re
 }
 
 #[test]
+fn plain_boss_room_requires_a_fixed_group_without_scripted_actors() -> Result<()> {
+    let f = field_token;
+    let w = word_token;
+    let catalog = (11..=12).map(|id| (id, String::new())).collect();
+    let mut map = vec![
+        f("[dungeon]"), int(10), f("[type]"), w("[boss]"), f("[monster]"),
+        int(11), int(1), int(0), int(1), int(1), int(0), int(1), int(1), w("[fixed]"), w("[normal]"),
+        int(12), int(1), int(0), int(1), int(1), int(0), int(1), int(1), w("[fixed]"), w("[boss]"),
+    ];
+    let group = |map: &[Token]| -> Result<_> {
+        let actors = read_monsters(map, None, 1, &catalog, None)?;
+        Ok(death::plain_boss_room(10, map, &actors))
+    };
+    assert!(group(&map)?);
+    for (pos, other) in [(1, int(9)), (3, w("[normal]")), (14, w("[named]")),
+        (14, w("[boss]")), (24, w("[normal]"))]
+    {
+        let mut changed = map.clone();
+        changed[pos] = other;
+        assert!(!group(&changed)?);
+    }
+    for extra in ["[basic action]", "[ai character]"] {
+        map.push(f(extra));
+        assert!(!group(&map)?);
+        map.pop();
+    }
+    map.extend([f("[monster team]"), int(100), int(0)]);
+    assert!(!group(&map)?);
+    Ok(())
+}
+
+#[test]
 fn intermediate_display_boss_needs_a_matching_hostile_sweep() -> Result<()> {
     let f = field_token;
     let w = word_token;
