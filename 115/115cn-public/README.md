@@ -6,6 +6,13 @@
 
 服务端仓库维护五个工程、GM 网页、配置模板和独立存档迁移工具。控制台、玩家登录器及运行包构建已拆到三合一仓库。旧版桌面工程可从[拆分前的提交](https://gitee.com/its_so_red_that_it_turns_grey/115cn-public/tree/5e8f758bd159f2433d6ca5af8fc302f394554e37)查阅。保留的旧版分卷和清单脚本仅供历史版本维护。新平台签名更新流程见[三合一 README](https://gitee.com/its_so_red_that_it_turns_grey/115cn-console/blob/main/README.md)。
 
+## 单机脚本 MOD 与连招预设（源码试用）
+
+- 服务端新增 [ModRuntime 构建与测试说明](tools/ModRuntime/README.md)。要同时使用带有单机 MOD 开关的控制台，并单独准备运行组件。仅拉取服务端代码、或使用旧版控制台不会启用。此改动没有发布到自动更新。
+- 四个包保留作者文件和说明，在[控制台仓库的自带 MOD 目录](https://gitee.com/its_so_red_that_it_turns_grey/115cn-console/tree/main/release/mods)统一维护，不需要改包。脚本包放在游戏目录的 Mods/Scripts，资源包放在 Mods/Resources。在控制台的 MOD 管理中选择组件，重启单机服。
+- 城镇实测看到了三名脚本角色、检测员护送和发言、西琳分身接受邀请并跨区跟随。两名西琳的副本战术未接入。聊天召唤和连招切换、实际施放仍待真客户端验证。
+- 连招用原生一键连招编辑和施放。城镇输入 #cs 2 保存当前配置、#c 2 切换、#c 1 返回原生配置；可保存第 2～9 套，不提供八个独立施放键。
+
 ## 2026 年 12 月 29 日服务端增量
 
 - 更新永久物品、品级调整箱和训练胶囊，改进连接回收及日志上限。征讨本准备房校验队伍和模式，七本按最高等级筛选主装备池，最后试炼清场后等待选层。
