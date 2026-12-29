@@ -61,6 +61,7 @@ pub struct Quest {
     character_rewards: Vec<(Option<u8>, Option<u8>, RewardItem)>,
     gold_multiple: u32,
     item_only_reward: bool,
+    pub fixed_story_accessories: bool,
     difficulty: String,
     reward_uses_role_level: bool,
 }
@@ -458,11 +459,11 @@ impl Catalog {
         let (index, percent) = table.level_factor(quest, level)?;
         let amount = i64::from(*table.gold.get(index)?);
         // 普通导航在读取 NPC 角色后才会消除。通讯引导、特殊触发沿用原来的金币规则。
-        if quest.item_only_reward && quest.epic && quest.progress.target == 1
+        let town_items = quest.item_only_reward && quest.epic && quest.progress.target == 1
             && matches!(quest.objective, Objective::Meet(_) | Objective::ReachTown(_))
             && quest.npc_range.is_none() && quest.meeting_guide.is_none()
-            && quest.dungeon_movie.is_none() && quest.question_choices == 0
-        {
+            && quest.dungeon_movie.is_none() && quest.question_choices == 0;
+        if town_items || quest.fixed_story_accessories {
             return Some(0);
         }
         let gold = amount.checked_mul(i64::from(percent))? / 100;
@@ -1169,6 +1170,17 @@ impl Quest {
         let item_only_reward = gold.is_none() && !fields.contains_key("[gold multiple]")
             && text(field("[reward type]")) == Some("[item]")
             && (!grants.is_empty() || !character_rewards.is_empty());
+        // 同一人委托并验收的清图主线，奖励恰好是项链、手镯、戒指各一件。
+        let fixed_story_accessories = item_only_reward && epic && target_count == 1
+            && matches!(objective, Objective::Battle(SoloObjective::ClearMap { .. }))
+            && complete_npc == Some(accept_npc) && !fields.contains_key("[episode town use]")
+            && minimum_room_transitions == 0 && dungeon_movie.is_none() && meeting_guide.is_none()
+            && npc_range.is_none() && awakening.is_none() && question_choices == 0
+            && character_rewards.is_empty() && grants.len() == 3
+            && (7..=9).all(|slot| grants.iter().any(|reward| reward.quantity == 1
+                && items.get(reward.template).is_ok_and(|item| {
+                    item.equipment_slot == Some(slot) && item.ordinary_shop_equipment()
+                })));
         let quest = Self {
             progress: Milestone {
                 id: quest_progress_id(id),
@@ -1219,6 +1231,7 @@ impl Quest {
             episode_town: fields.contains_key("[episode town use]"),
             gold_multiple: u32::try_from(scalar(field("[gold multiple]"), 100)?).ok()?,
             item_only_reward,
+            fixed_story_accessories,
             difficulty: field("[difficulty]")
                 .first()
                 .and_then(|token| {
@@ -2008,6 +2021,48 @@ mod tests {
         assert_eq!(catalog.gold(&guided, 1), Some(200));
         guided.meeting_guide = None;
         assert_eq!(catalog.gold(&guided, 1), Some(0));
+    }
+
+    #[test]
+    fn fixed_story_accessories_keep_explicit_gold_and_excludes_mixed_rewards() {
+        let field = |s: &str| Token { kind: 3, value: 0, text: Some(s.into()) };
+        let word = |s: &str| Token { kind: 6, value: 0, text: Some(s.into()) };
+        let int = |value| Token { kind: 0, value, text: None };
+        let items = ItemCatalog::parse(br#"[
+            {"template":10,"name":"amulet","max_stack":1,"equipment_slot":7,"client_equipment":{"template":10,"durability":30}},
+            {"template":11,"name":"ore","max_stack":10,"client_material":11,"bag_page":"materials"},
+            {"template":12,"name":"wrist","max_stack":1,"equipment_slot":8,"client_equipment":{"template":12,"durability":30}},
+            {"template":13,"name":"ring","max_stack":1,"equipment_slot":9,"client_equipment":{"template":13,"durability":30}}
+        ]"#).unwrap();
+        let catalog = Catalog {
+            rewards: Some(RewardTable {
+                gold: vec![0, 200], basic: 100, experience: vec![], difficulty: BTreeMap::new(),
+                penalties: [[10, 20, 50]; 2], epic_penalties: None,
+            }),
+            ..Catalog::default()
+        };
+        let reward = |tail: &[Token]| {
+            let mut data = vec![
+                field("[grade]"), word("[epic]"), field("[level]"), int(1), int(110),
+                field("[type]"), word("[clear map]"), field("[npc index]"), int(1),
+                field("[complete npc index]"), int(1), field("[int data]"), int(20),
+                field("[dungeon info]"), int(3), int(-1), field("[name]"), word("gear"),
+                field("[reward type]"), word("[item]"), field("[reward int data]"), int(10), int(1), int(12), int(1),
+            ];
+            data.extend_from_slice(tail);
+            let q = Quest::parse(41, &data, &items, &BTreeMap::new()).unwrap();
+            (q.fixed_story_accessories, catalog.gold(&q, 1).unwrap())
+        };
+        assert_eq!(reward(&[int(13), int(1)]), (true, 0));
+        assert_eq!(reward(&[]), (false, 200));
+        assert_eq!(reward(&[int(10), int(1)]), (false, 200));
+        assert_eq!(reward(&[int(13), int(2)]), (false, 200));
+        assert_eq!(reward(&[int(11), int(1)]), (false, 200));
+        assert_eq!(reward(&[int(13), int(1), int(0), int(0)]), (false, 200));
+        assert_eq!(reward(&[int(13), int(1), int(0), int(40)]), (false, 40));
+        assert_eq!(reward(&[int(13), int(1), field("[gold multiple]"), int(50)]), (false, 100));
+        assert_eq!(reward(&[int(13), int(1), int(11), int(1)]), (false, 200));
+        assert_eq!(reward(&[int(13), int(1), int(12), word("[job]"), int(16), int(1), int(1)]), (false, 200));
     }
 
     #[test]
