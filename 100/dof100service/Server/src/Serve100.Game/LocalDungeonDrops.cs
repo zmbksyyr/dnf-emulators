@@ -510,9 +510,12 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
                 BinaryPrimitives.WriteUInt16LittleEndian(core.AsSpan(20),LocalItemAmplificationRules.VisibleValue(
                     drop.Reward.AmplificationType,drop.Reward.AmplificationValue));raw=core.ToImmutableArray();
             }
-            var rune=talismans is not null&&store is ILocalTalismanStore stones
-                &&LocalExileRunePickup.Eligible(account,assets,context.Snapshot,run,room,source,drop)
-                ?await LocalExileRunePickup.PlanAsync(stones,talismans,account,drop,token):null;
+            var window=context.DungeonSaves;
+            bool exile=talismans is not null&&LocalExileRunePickup.Eligible(account,assets,context.Snapshot,run,room,source,drop);
+            // 符石要按库内的行分配格子，先落盘再读。
+            if(exile&&window!=null)await window.FlushAsync();
+            var rune=exile&&store is ILocalTalismanStore stones
+                ?await LocalExileRunePickup.PlanAsync(stones,talismans!,account,drop,token):null;
             ImmutableArray<LocalAssetGrant> grants=rune is null&&drop.Reward.Template is {} template
                 ?[new(template,drop.Reward.ItemCount,new(drop.Reward.QualitySeed,drop.Reward.Durability,Reinforcement:drop.Reward.Reinforcement,
                     AmplificationType:drop.Reward.AmplificationType,AmplificationValue:drop.Reward.AmplificationValue,
@@ -541,10 +544,8 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
             // depends on the slot chosen by the already validated asset plan.
             next=LocalReceiptAdditions.Append(next,new(key,input,result){SpecialGrants=special});
             var nextRun=run with {GroundDrops=run.GroundDrops.Remove(pickup.ObjectKey)};
-            var window=context.DungeonSaves;
-            if(window!=null&&rune!=null)await window.FlushAsync();
             var write=window!=null&&rune==null&&store is ILocalDungeonSaveStore batch
-                ?await batch.PrepareDungeonStepAsync(window,account,assets,nextCharacter,next,null,token)
+                ?await batch.PrepareDungeonStepAsync(window,account,assets,nextCharacter,next,null,null,token)
                 :drop.Reward.GoldenSand?await ((ILocalGoldenSandStore)store).PrepareGoldenSandAsync(account,assets,nextCharacter,next,drop,token)
                 :rune is not null?await ((ILocalTalismanStore)store).PrepareTalismanChangeAsync(account,assets,next,rune.Change,token)
                 :drop.Reward.IsGold&&weiyang is null&&ReferenceEquals(nextCharacter,character)

@@ -8,17 +8,17 @@ public sealed partial class SqliteStateStore : ILocalDungeonSaveStore
 {
     public ValueTask<IPreparedLocalAssetsWrite> PrepareDungeonStepAsync(LocalDungeonSaveWindow window,
         LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,
-        LocalBattlePassCombatProof? combat,CancellationToken token)
-        =>PrepareGameplayChangeCore(account,before,character,next,null,token,battlePassCombat:combat,
+        LocalBattlePassCombatProof? combat,(LocalDungeonState Run,LocalDungeonRoom Room,ushort Actor)? partyKill,CancellationToken token)
+        =>PrepareGameplayChangeCore(account,before,character,next,null,token,battlePassCombat:combat,partyKill:partyKill,
             dungeonGold:combat==null&&next.Gold>before.Gold,dungeonWindow:window);
 
     // 仍从标准 PrepareGameplayChangeCore 进入。只合并普通战斗与背包拾取，
-    // 有特殊资产、共享仓库、换级或额外业务凭据时先冲刷，再交给原事务。
+    // 有特殊资产、共享仓库或额外业务凭据时先冲刷，再交给原事务。
     private static bool CanStageDungeon(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter actor,
-        LocalAssetsSnapshot next,LocalReceiptAdditions receipts,LocalBattlePassCombatProof? combat)
-        =>actor.Level==account.Selected!.Level&&actor.State==account.Selected.State
+        LocalAssetsSnapshot next,LocalReceiptAdditions receipts,bool kill)
+        =>actor.State==account.Selected!.State
             &&actor.Gameplay.SpecialAssets==account.Selected.Gameplay.SpecialAssets
-            &&receipts.Keys.Length==1&&receipts.Keys[0].StartsWith(combat==null?"dungeon-pickup:":"dungeon-death:",StringComparison.Ordinal)
+            &&receipts.Keys.Length==1&&receipts.Keys[0].StartsWith(kill?"dungeon-death:":"dungeon-pickup:",StringComparison.Ordinal)
             &&next.Receipts[receipts.Keys[0]].SpecialGrants.IsDefault
             &&next.PendingExchange==null&&next.Exchange==before.Exchange&&SameCargo(before,next)
             &&LocalItemRules.SameAssets(before with {Items=next.Items,Weapons=next.Weapons,Gold=next.Gold,Receipts=next.Receipts},next);
@@ -36,6 +36,7 @@ public sealed partial class SqliteStateStore : ILocalDungeonSaveStore
 
     private DungeonStep StageDungeon(LocalDungeonSaveWindow window,LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalCharacter actor,LocalAssetsSnapshot next,LocalReceiptAdditions additions,LocalBattlePassCombatProof? combat,
+        (LocalDungeonState Run,LocalDungeonRoom Room,ushort Actor)? partyKill,
         LocalBattlePassGameplayProgress? progress,ImmutableArray<LocalActivityFact> facts)
     {
         if(progress==null&&combat!=null)_=combat.Events(account,before,next);
@@ -51,6 +52,8 @@ public sealed partial class SqliteStateStore : ILocalDungeonSaveStore
         };
         combat?.ValidateMaterialized(account,before,assets);
         var proposed=LocalAssetsRules.ProposedGameplayAccount(account,before,actor,assets);
+        if(partyKill is {} kill)
+            _=LocalDungeonCombatRules.ReadCommittedDeath(account,assets,kill.Run,kill.Room,kill.Actor,allowScriptTerminal:false);
         return new(this,window,account,before,proposed,assets,additions.Keys,progress,facts);
     }
 
@@ -97,14 +100,14 @@ public sealed partial class SqliteStateStore : ILocalDungeonSaveStore
         {
             update.Transaction=tx;
             update.CommandText="""
-                UPDATE local_entry_characters SET revision=$next,stats_json=$stats,gameplay_json=$profile,gold=$gold
+                UPDATE local_entry_characters SET revision=$next,level=$level,stats_json=$stats,gameplay_json=$profile,gold=$gold
                 WHERE id=$id AND account=$account AND revision=$revision AND gold=$oldGold AND gameplay_json=$original
                   AND EXISTS (SELECT 1 FROM local_entry_accounts WHERE account=$account AND owner=$owner AND epoch=$epoch
                     AND phase=$phase AND selected_id=$id AND asset_revision=$shared AND cera=$cera)
                 """;
             BindAccount(update);LocalExpected(update,expected);
             update.Parameters.AddWithValue("$id",actor.Id);update.Parameters.AddWithValue("$next",next.Revision);
-            update.Parameters.AddWithValue("$stats",stats);update.Parameters.AddWithValue("$profile",profile);
+            update.Parameters.AddWithValue("$level",actor.Level);update.Parameters.AddWithValue("$stats",stats);update.Parameters.AddWithValue("$profile",profile);
             update.Parameters.AddWithValue("$gold",next.Gold);update.Parameters.AddWithValue("$revision",before.Revision);
             update.Parameters.AddWithValue("$oldGold",before.Gold);update.Parameters.AddWithValue("$original",original);
             update.Parameters.AddWithValue("$shared",before.AccountRevision);update.Parameters.AddWithValue("$cera",before.Cera);

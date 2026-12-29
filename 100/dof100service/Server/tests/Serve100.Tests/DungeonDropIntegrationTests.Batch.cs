@@ -63,6 +63,39 @@ internal static partial class DungeonDropIntegrationTests
         Check.Equal(2L,Scalar(f.Database+".combat.db","SELECT count(*) FROM events WHERE kind='Death'"));
     }
 
+    // 队友击杀和清房也只改内存，写锁被占时照常回复，之后一次落盘。
+    private static async Task NativeBatchParty()
+    {
+        const int count=6;
+        await using var f=await Fixture.Create(count,dropCatalog:new RoomDrops(),nativePlayers:true);
+        using var socket=await f.Open();
+        await LocalEntryTests.List(socket);
+        ushort id=await LocalEntryTests.Create(socket,"SQUAD",2),mate=checked((ushort)(id+1));
+        await SelectTown(f,socket,id,3);
+        await Enter(f,socket,id,6);
+        await f.Owner.SubmitAsync(new LocalDungeonPartyRosterCommand(f.Run.RunId,2,[id,mate]),f.Token);
+        long revision=f.Character.Revision;
+        long Rows()=>Scalar(f.Database,"SELECT count(*) FROM s9a1_local_receipt_entries");
+        Sql(f.Database,"CREATE TABLE write_count(i INTEGER); CREATE TRIGGER count_updates AFTER UPDATE OF revision ON s9a1_local_entry_characters BEGIN INSERT INTO write_count VALUES(1); END;");
+        using(var blocker=Database(f.Database))
+        using(var held=blocker.BeginTransaction())
+        {
+            for(int i=0;i<count;i++)
+            {
+                ushort actor=(ushort)(402+i),killer=i%2==0?mate:id;
+                Check.True((await f.Owner.SubmitAsync(new LocalDungeonDeathCommand(actor,killer,Death(actor,killer).ToImmutableArray()),f.Token))
+                    .Outcome is LocalDungeonCombatOutcome {Result:LocalDungeonCombatStatus.Accepted});
+            }
+            Check.Equal(0L,Rows());
+            held.Rollback();
+        }
+        while(Rows()==0&&f.Owner.Snapshot.Active)await Task.Delay(10,f.Token);
+        Check.Equal((long)count,Rows());Check.Equal(1L,Scalar(f.Database,"SELECT count(*) FROM write_count"));
+        Check.Equal(revision+count,f.Character.Revision);
+        Check.Equal(count*10L,Scalar(f.Database,"SELECT experience FROM native_progress"));
+        Check.True(LocalItemRules.SameAssets(f.Assets,await f.Store.ReadAssetsAsync(f.Account,f.Token)));
+    }
+
     private static async Task NativeBatchClose()
     {
         foreach(bool fail in new[]{false,true})

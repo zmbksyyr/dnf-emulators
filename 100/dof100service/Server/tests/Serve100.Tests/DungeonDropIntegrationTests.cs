@@ -23,6 +23,7 @@ internal static partial class DungeonDropIntegrationTests
     {
         yield return("Dungeon native batch 120 ms coalesces while another writer is blocked and fences GM",NativeBatch);
         yield return("Dungeon native batch disconnect drains pending kills and failed SQL cannot partially grant",NativeBatchClose);
+        yield return("Dungeon native batch keeps teammate and room clearing kills in one save",NativeBatchParty);
         yield return("Dungeon burst of 40 deaths retains 1600 historical receipts and drains complete TCP replies",DeathBurst);
         yield return("Dungeon burst of 40 deaths retains 2458 large historical receipts and drains complete TCP replies",DeathBurstLargeHistory);
         yield return("Dungeon burst of 40 deaths with 3349 receipts 2905 quests and 70 assets drains complete TCP replies",DeathBurstRichProfile);

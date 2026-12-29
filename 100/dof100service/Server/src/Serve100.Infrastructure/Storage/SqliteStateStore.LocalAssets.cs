@@ -564,9 +564,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         if(progressed.Premium==next.Premium)progressProof=null;
         if(dungeonWindow!=null)
         {
-            if(_playersRoot!=null&&CanStageDungeon(expected,before,nextCharacter,next,receiptAdditions,battlePassCombat))
+            if(_playersRoot!=null&&CanStageDungeon(expected,before,nextCharacter,next,receiptAdditions,battlePassCombat is not null||partyKill is not null))
                 return StageDungeon(dungeonWindow,expected,before,nextCharacter,progressed,receiptAdditions,
-                    battlePassCombat,progressProof,activityFacts);
+                    battlePassCombat,partyKill,progressProof,activityFacts);
             await dungeonWindow.FlushAsync();
         }
         bool unchanged=itemProtection is null&&LocalItemRules.SameAssets(before,next) && nextCharacter.Level==expected.Selected!.Level && nextCharacter.State==expected.Selected.State

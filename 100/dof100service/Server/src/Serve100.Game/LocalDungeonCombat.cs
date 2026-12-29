@@ -867,6 +867,12 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Result(LocalDungeonCombatStatus status,ushort actor=0,string? reason=null)=>new("LocalDungeonCombat",
             new LocalDungeonCombatOutcome(status,account,assets,run,actor,Reason:reason));
+        // 补刀、清理和重放要核对库内收据，窗口里的先落盘。
+        async ValueTask<LocalAssetsSnapshot> SavedAssets()
+        {
+            if(context.DungeonSaves is {} pendingSaves)await pendingSaves.FlushAsync();
+            return await store.ReadAssetsAsync(account,token);
+        }
         LocalDungeonDeathCommand report;
         if(command is LocalFiendDrainCommand fiend)
         {
@@ -919,7 +925,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(run.Room is {} outer&&LocalChaosStory.IsRoom(run.Definition,outer)&&LocalEntryRules.Owns(account,context.SessionId)
             &&run.Current(account)&&report.ReportedOwnerKey==ushort.MaxValue)
         {
-            if(assets is null||!assets.Current(account))assets=await store.ReadAssetsAsync(account,token);
+            if(assets is null||!assets.Current(account))assets=await SavedAssets();
             try
             {
                 if(LocalChaosStory.AcknowledgeProxy(account,assets,run,report))return Result(LocalDungeonCombatStatus.Accepted);
@@ -973,7 +979,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             if(run.DeadActors.Contains(shared)&&!report.GmAuthorized
                 &&(LocalDungeonCinematicDestroy.Matches(report)||report.ReportedOwnerKey==character.Id))
             {
-                if(assets is null||!assets.Current(account))assets=await store.ReadAssetsAsync(account,token);
+                if(assets is null||!assets.Current(account))assets=await SavedAssets();
                 try{LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,shared);}
                 catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,shared,error.Message);}
                 return Result(LocalDungeonCombatStatus.Replay,shared,"Story ending shares the committed boss death");
@@ -1027,7 +1033,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         {
             // Administrative temporary actors never generate monster loot, EXP,
             // quest counters or clear eligibility. A repeated death is a no-op.
-            assets=await store.ReadAssetsAsync(account,token);LocalAssetsRules.Validate(assets,account);
+            assets=await SavedAssets();LocalAssetsRules.Validate(assets,account);
             bool replay=run.DeadActors.Contains(actor);
             return new("LocalDungeonCombat",new LocalDungeonCombatOutcome(replay?LocalDungeonCombatStatus.Replay:LocalDungeonCombatStatus.Accepted,
                 account,assets,run with {DeadActors=run.DeadActors.Add(actor)},actor,Apply:!replay){ProvenanceVersion="LocalGmApc/v1"});
@@ -1113,7 +1119,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         string key=LocalDungeonCombatRules.DeathKey(run,room,actor);
         const string deathConflict="Death qualification conflicts with its permanent receipt";
         if(removal || assets is null || !assets.Current(account))
-            assets=await store.ReadAssetsAsync(account,token);
+            assets=await SavedAssets();
         else if(assets.Receipts.TryGetValue(key,out var known))
         {
             // 已提交的普通 C39 绑定完整原文。原文不同只可判冲突，任何成功重放
@@ -1130,7 +1136,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                     &&saved.Body!=Convert.ToBase64String(report.CompleteBody.AsSpan()))
                     return Result(LocalDungeonCombatStatus.Rejected,actor,deathConflict);
             }
-            assets=await store.ReadAssetsAsync(account,token);
+            assets=await SavedAssets();
         }
         if(LocalWisdomRules.Supported(run.Definition?.Id))
         {
@@ -1591,16 +1597,18 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                 {PendingPassiveHunt=pendingPassiveClear,PendingMonsterHunt=pendingMonsterHunt}:null;
         var window=context.DungeonSaves;
         // An event drop can be queried against its durable daily cap immediately after C39.
-        if(window!=null&&(growth!=null||battlePassCombat==null||ground.Any(drop=>drop.Reward.GoldenSand)))
+        bool partyKill=playerKill&&teammate&&growth is null&&!dungeonClear&&!run.InCinematicLayer;
+        if(window!=null&&(growth!=null||dungeonClear||battlePassCombat==null&&!partyKill||ground.Any(drop=>drop.Reward.GoldenSand)))
         {
             await window.FlushAsync();
             window=null;
         }
         try{write=window!=null&&store is ILocalDungeonSaveStore batch
-            ?await batch.PrepareDungeonStepAsync(window,account,assets,nextCharacter,nextAssets,battlePassCombat,token)
+            ?await batch.PrepareDungeonStepAsync(window,account,assets,nextCharacter,nextAssets,battlePassCombat,
+                partyKill?(nextRun,room,actor):null,token)
             :battlePassCombat is not null
             ?await store.PrepareBattlePassCombatAsync(account,assets,nextCharacter,nextAssets,battlePassCombat,growth,token)
-            :playerKill&&teammate&&growth is null&&!dungeonClear&&!run.InCinematicLayer
+            :partyKill
                 ?await store.PreparePartyKillAsync(account,assets,nextCharacter,nextAssets,nextRun,room,actor,token)
             :growth is null?await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,nextAssets,token)
             :await store.PreparePetGrowthAsync(account,assets,growth,token);}

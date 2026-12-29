@@ -6,7 +6,7 @@ public interface ILocalDungeonSaveStore
 {
     ValueTask<IPreparedLocalAssetsWrite> PrepareDungeonStepAsync(LocalDungeonSaveWindow window,LocalAccountSnapshot account,
         LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,LocalBattlePassCombatProof? combat,
-        CancellationToken token);
+        (LocalDungeonState Run,LocalDungeonRoom Room,ushort Actor)? partyKill,CancellationToken token);
     Task SaveDungeonWindowAsync(LocalDungeonSaveWindow window);
 }
 
@@ -57,17 +57,18 @@ public sealed class LocalDungeonSaveWindow
         _store=null;
         try{await store.SaveDungeonWindowAsync(this);}
         catch(Exception ex){throw new DungeonSaveException(ex);}
-        _saved?.Invoke();
+        var saved=_saved;
+        Original=Latest=null;Before=Assets=null;_saved=null;
+        _keys.Clear();_facts.Clear();
+        saved?.Invoke();
     }
 
     internal static bool Ordinary(SessionCommand command,SessionSnapshot snapshot)
     {
-        if(snapshot.Get<LocalDungeonState>() is not {PartyMemberCount:1,Phase:LocalDungeonPhase.Ready,
-                DungeonCleared:false,Death:null,SoloLesson:null,InCinematicLayer:false,InCinematicPrelude:false,
-                Scene:{} room,Definition:{UsesOrdinaryRewards:true,DedicatedDropsOnly:false,EventDungeon:false,
-                    Abaddon:false,Hope:null,Tournament:null,WisdomReward:null,Aeterna:null,WeiyangDrops:null,
-                    SirocoRewards:null,ClassicReward:null,OzmaRewards:null,LegacyStage:null}} run
-            ||snapshot.Get<LocalChannelState>() is {Kind:not LocalChannelKind.Town}
+        if(snapshot.Get<LocalDungeonState>() is not {Phase:LocalDungeonPhase.Ready,DungeonCleared:false,
+                Death:null,SoloLesson:null,InCinematicLayer:false,InCinematicPrelude:false,
+                Scene:{} room,Definition:{Tournament:null}} run
+            ||snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.Oculus}
             ||snapshot.Get<LocalAccountSnapshot>() is not {Selected:{} actor} account
             ||!run.Current(account)||snapshot.Get<LocalAssetsSnapshot>() is not {} assets||!assets.Current(account)
             ||!run.PendingBossCleanup.IsEmpty||LocalDungeonStoryScene.IsEnding(run))return false;
@@ -75,16 +76,18 @@ public sealed class LocalDungeonSaveWindow
             return run.GroundDrops.TryGetValue(pickup.ObjectKey,out var drop)&&drop.Reward is {GoldenSand:false,Artifact:null,Weiyang:null}
                 &&drop.RoomX==room.X&&drop.RoomY==room.Y;
         if(command is not LocalDungeonDeathCommand {GmAuthorized:false,ActorKey:>0 and <ushort.MaxValue} death
-            ||death.ReportedOwnerKey!=actor.Id||!LocalDungeonCombatRules.BodyMatches(death))return false;
+            ||death.ReportedOwnerKey!=actor.Id&&!run.PartyActors.Contains(death.ReportedOwnerKey)||!LocalDungeonCombatRules.BodyMatches(death))return false;
         ushort id=(ushort)death.ActorKey;
         int index=id-LocalDungeonNavigation.SceneActorBase(run);
         if(index<0||index>=room.Monsters.Length||room.PassiveObjectCodes.Contains(id)
             ||room.SpecialMaterials.Any(s=>s.Code==id)||run.GmApcs.Any(a=>a.Actor==id))return false;
         var monster=room.Monsters[index];
-        return monster is {Type:0,BlocksRoom:true,Dummy:false,AiScriptIndex:null,ElevatorController:false,
-                JoustAnchor:null,StoryFriend:false,HellPhase:0}
-            &&!run.DeadActors.Contains(id)&&!assets.Receipts.ContainsKey(LocalDungeonCombatRules.DeathKey(run,room,id))
-            &&!LocalDungeonCombatRules.ClearsRoomOnDeath(run,run with {DeadActors=run.DeadActors.Add(id)},room,false);
+        if(monster is not {BlocksRoom:true,Dummy:false,AiScriptIndex:null,ElevatorController:false,JoustAnchor:null,StoryFriend:false}
+            ||LocalDungeonCombatRules.IsBossCleanupReport(death,monster))return false;
+        // 清房可以留在窗口，通关是关键点，必须先落盘再结算。
+        var next=run with {DeadActors=run.DeadActors.Add(id)};
+        return !(LocalDungeonCombatRules.ClearsRoomOnDeath(run,next,room,false)&&LocalDungeonCombatRules.DungeonClearEvidence(next,room,false))
+            &&!run.DeadActors.Contains(id)&&!assets.Receipts.ContainsKey(LocalDungeonCombatRules.DeathKey(run,room,id));
     }
 }
 
