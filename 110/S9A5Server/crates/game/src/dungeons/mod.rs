@@ -534,6 +534,9 @@ impl Run {
         let room = &dungeon.rooms[self.room];
         let actors = self.current_monsters(room);
         let monster = &actors[index];
+        ensure!(monster.ai_character || monster.boss
+            || room.scripted_retirement != Some((self.map, monster.ordinal)),
+            "该对象由演出自行撤场");
         if monster.nonblocking || self.map == room.map && !monster.ai_character
             && room.epilogue_retirement == Some(monster.ordinal)
         {

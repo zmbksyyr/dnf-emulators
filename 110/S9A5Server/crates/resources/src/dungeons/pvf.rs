@@ -554,16 +554,6 @@ impl SoloDungeon {
                 ensure!(bosses.next().is_none() && layers.is_empty(), "场景清场需要唯一战斗首领");
                 Some(objects::scripted_object_clear(scene.archive, tokens, object, boss.template)?)
             } else { None };
-            let empty_epilogue = post_clear_scenes && epilogue_retirement.is_none()
-                && matches!(layers.as_slice(), [layer] if layer.map != map
-                    && layer.monsters.is_empty() && layer.object_rewards.is_empty());
-            let boss_display_retirement = if cell == finish && entrance.maze_quest.is_some()
-                && tutorial.is_none() && (layers.is_empty() || empty_epilogue) && boss_retirements.is_empty()
-            {
-                death::display_retirement(&mut scene, map, &actors, &monsters, empty_epilogue)?
-            } else {
-                None
-            };
             let room_warps = warps.remove(&cell).unwrap_or_default();
             let scripted_warp = if tutorial.is_none() && !tournament && cell != finish
                 && layers.is_empty() && !return_to_original && let Some(quest) = entrance.maze_quest
@@ -589,10 +579,16 @@ impl SoloDungeon {
                 return_movie,
                 boss_retirements,
                 boss_retirement_threshold,
-                boss_display_retirement,
+                boss_display_retirement: None,
+                scripted_retirement: None,
                 object_rewards: room_object_rewards,
                 scripted_clear_delay_ms,
             };
+            if cell == finish && entrance.maze_quest.is_some() && tutorial.is_none()
+                && room.boss_retirements.is_empty()
+            {
+                death::link_display_retirement(&mut scene, &mut room, &monsters)?;
+            }
             if cell != finish && starts.len() == 1 && clear.is_none()
                 && tutorial.is_none() && !tournament && entrance.maze_quest.is_some() && room.warps.is_empty()
                 && let Some([(layer_path, _)]) = layered.get(&cell).map(Vec::as_slice)

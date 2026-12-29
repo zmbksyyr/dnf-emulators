@@ -217,16 +217,18 @@ fn story_death_movie_only_retires_the_linked_display_boss() -> Result<()> {
     let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
     let mut items = ItemCatalog::default();
     let experience = MonsterExperience::load(&mut archive)?;
-    for (id, maze, town, area, goal, expected) in [
-        (35, 3, 41, 2, 91442, Some(9)),
-        (151, 7, 41, 2, 91393, None),
-        (239, 1, 42, 3, 70161, None),
-        (239, 2, 42, 3, 70168, None),
-        (33, 0, 42, 3, 70145, None),
-        (153, 1, 42, 3, 70100, None),
-        (100002728, 0, 143, 2, 100004385, Some(3)),
-        (100002730, 0, 143, 2, 100004401, None),
-        (100002732, 0, 143, 2, 100004417, Some(3)),
+    for (id, maze, town, area, goal, expected, scripted) in [
+        (35, 3, 41, 2, 91442, Some(9), None),
+        (151, 7, 41, 2, 91393, None, None),
+        (239, 1, 42, 3, 70161, None, None),
+        (239, 2, 42, 3, 70168, None, None),
+        (33, 0, 42, 3, 70145, None, None),
+        (153, 1, 42, 3, 70100, None, None),
+        (100002728, 0, 143, 2, 100004385, Some(3), None),
+        (100002730, 0, 143, 2, 100004401, None, None),
+        (100002732, 0, 143, 2, 100004417, Some(3), None),
+        (100002735, 0, 143, 2, 100004441, Some(3), Some(1)),
+        (100002736, 0, 143, 2, 100004449, Some(3), Some(0)),
     ] {
         let route = SoloDungeon::from_pvf(&mut archive, &PvfDungeon {
             id, maze, town, area, selection: 0, drops: Default::default(), clear_experience: None,
@@ -234,6 +236,7 @@ fn story_death_movie_only_retires_the_linked_display_boss() -> Result<()> {
         let room = route.rooms.last().unwrap();
         assert_eq!(room.final_map(), goal);
         assert_eq!(room.boss_display_retirement, expected, "地图 {goal}");
+        assert_eq!(room.scripted_retirement, scripted.map(|ordinal| (goal, ordinal)), "地图 {goal}");
         assert_eq!(room.epilogue_retirement, (goal == 70145).then_some(2));
         if goal == 70145 {
             assert!(room.battle_layers().is_empty());
@@ -259,6 +262,21 @@ fn story_death_movie_only_retires_the_linked_display_boss() -> Result<()> {
         let linked = run.keys().iter().zip(run.current_monsters(room))
             .find_map(|(&key, actor)| (Some(key) == run.display_retirement()).then_some(actor.ordinal));
         assert_eq!(linked, expected, "地图 {goal} 读档后的展示首领");
+        if scripted.is_some() {
+            // 旧配置已经清场的战局，恢复时不追记退场或改写击杀、掉落。
+            let mut previous = route.clone();
+            let last = std::sync::Arc::make_mut(previous.rooms.last_mut().unwrap());
+            last.boss_display_retirement = None;
+            last.scripted_retirement = None;
+            let mut old = Run::new(123, 0, &previous);
+            replay_from(&mut old, &previous, goal)?;
+            assert!(old.display_retirement().is_none());
+            let mut resumed = old.clone();
+            resumed.resume(&route, 2)?;
+            assert!(resumed.confirm_loaded());
+            old.mark_checkpoint(2);
+            assert_eq!(resumed, old);
+        }
     }
     Ok(())
 }
