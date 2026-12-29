@@ -29,6 +29,8 @@ public sealed class LocalTagItemCatalog(PvfResourceProvider provider):ILocalTagI
             ("change bg select character",[>=0 and <=255 and var group,>=0 and <=short.MaxValue and var number])=>new(LocalTagItemKind.RosterImage,(int)group,(int)number),
             ("battle pass exp up",[>0 and <=int.MaxValue and var experience])=>new(LocalTagItemKind.BattlePassExperience,(int)experience),
             ("book of genesis add piece of creation",[>0 and <=int.MaxValue and var pieces])=>new(LocalTagItemKind.Creation,(int)pieces),
+            ("oculus time bonus",[>0 and <=100 and var percent])=>new(LocalTagItemKind.OculusTime,(int)percent)
+                {Dungeons=string.Join(' ',GiftResourceScript.Numbers(script.Section("action usable dungeon")))},
             ("upgrade account cargo",_)=>new(LocalTagItemKind.AccountCargo),
             _=>null
         };

@@ -3,9 +3,13 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
-public enum LocalTagItemKind:byte { RosterImage,BattlePassExperience,Creation,AccountCargo,TownEffect }
+public enum LocalTagItemKind:byte { RosterImage,BattlePassExperience,Creation,AccountCargo,TownEffect,OculusTime }
 /// <summary>PVF [action type] 里的一种直接生效道具。A、B 为标签后的参数。</summary>
-public sealed record LocalTagItem(LocalTagItemKind Kind,int A=0,int B=0);
+public sealed record LocalTagItem(LocalTagItemKind Kind,int A=0,int B=0)
+{
+    /// <summary>[action usable dungeon]，只有副本道具填写。</summary>
+    public string Dungeons {get;init;}="";
+}
 public interface ILocalTagItemCatalog { LocalTagItem? Get(uint item); }
 
 public sealed record LocalRosterImage(byte Group,ushort Number);
@@ -31,8 +35,9 @@ public sealed record LocalRosterImageCommand(byte? Group=null,ushort Number=0):S
 public sealed record LocalTagItemOutcome(LocalTagItemKind Kind,string? Reason=null,LocalAccountSnapshot? Account=null,
     LocalAssetsSnapshot? Assets=null,LocalRosterImages? Images=null):IModuleOutcome
 {
+    public LocalOculusState? Oculus {get;init;}
     public string Status=>Assets is not null||Images is not null?"Applied":"Rejected";
-    public ImmutableArray<IModuleState> StateChanges=>Account is not null&&Assets is not null?[Account,Assets]:[];
+    public ImmutableArray<IModuleState> StateChanges=>Account is null||Assets is null?[]:Oculus is null?[Account,Assets]:[Account,Assets,Oculus];
 }
 
 public static class LocalTagItemRules
@@ -87,6 +92,7 @@ public sealed class LocalTagItemExecutor(ILocalTagItemStore store,ILocalTagItemC
         if(account?.Selected is not {} character||!LocalEntryRules.Owns(account,context.SessionId))throw new LocalEntryLeaseException();
         try
         {
+            if(effect.Kind==LocalTagItemKind.OculusTime)return await OculusTime(use,effect,account,context,token);
             if(!LocalFatigueItemRules.CanUse(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))
                 return Fail("请回到城镇后再使用，道具已保留。");
             var now=_time.GetUtcNow();
@@ -106,6 +112,35 @@ public sealed class LocalTagItemExecutor(ILocalTagItemStore store,ILocalTagItemC
         }
         catch(InvalidDataException ex){return Fail(ex.Message);}
         catch(LocalEntryPersistenceException ex){return Fail(ex.Phase);}
+    }
+
+    // 神秘的结晶粉末：洞察之眼战斗中使用，每个角色每天一次。
+    private async ValueTask<CommandEffect> OculusTime(LocalTagItemCommand use,LocalTagItem effect,LocalAccountSnapshot account,
+        CommandContext context,CancellationToken token)
+    {
+        var party=context.Snapshot.Get<LocalOculusState>();
+        var run=context.Snapshot.Get<LocalDungeonState>();
+        if(party is not {Phase:LocalOculusPhase.Running}||run?.Current(account)!=true||run.RunId!=party.PartyId||run.DungeonCleared
+            ||!effect.Dungeons.Split(' ').Contains(run.Definition?.Id.ToString()))
+            throw LocalUseItemRules.Refuse("只能在洞察之眼：复活圣殿战斗中使用，道具已保留。");
+        var now=_time.GetUtcNow();
+        var assets=await store.ReadAssetsAsync(account,token);
+        var source=LocalUseItemRules.Source(assets,use.Slot,use.Item,now.ToUnixTimeMilliseconds());
+        string key=$"{LocalOculusRitualRules.ItemPrefix}{LocalOculusEntryRules.Periods(now).Day}:{use.Item}";
+        if(assets.Receipts.ContainsKey(key))throw LocalUseItemRules.Refuse("该道具今天已经使用过了，道具已保留。");
+        var next=LocalOculusRitualRules.UseItem(party,use.Item,key,effect.A,_time.GetTimestamp());
+        var character=account.Selected! with {Revision=checked(account.Selected!.Revision+1)};
+        var planned=LocalAssetMutations.PlanChange(account,assets,[new(source.InstanceId,1,source)],[],new(),
+            new LocalRewardReceipt(key,LocalOculusRitualRules.ItemInput(run.RunId,use.Item,effect.A),"used"));
+        var write=await store.PrepareTagItemAsync(account,assets,new(character,planned,[]),token);
+        try
+        {
+            LocalPreparedGameplayProof.Validate(write,account,assets,character,planned);
+            return new("LocalTagItem",Prepared:new LocalDungeonPreparedEffect(write,
+                new("LocalTagItem",new LocalTagItemOutcome(effect.Kind,Account:write.ProposedAccount,Assets:write.ProposedAssets){Oculus=next}),
+                new("LocalTagItem",new LocalTagItemOutcome(effect.Kind))));
+        }
+        catch{write.Dispose();throw;}
     }
 
     private async ValueTask<CommandEffect> Images(LocalRosterImageCommand request,LocalAccountSnapshot? account,Guid session,CancellationToken token)

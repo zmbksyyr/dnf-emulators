@@ -14,6 +14,7 @@ internal static class TagItemTests
         yield return("Roster background voucher unlocks one account image which C1724 can then select",Background);
         yield return("Town firework C251 spends one item and shows N219",Firework);
         yield return("Read-only inquiries always answer the client",Inquiry);
+        yield return("Oculus time item lowers ritual progress by its PVF percent and never below zero",OculusTime);
         yield return("Mood C254 saves per character, checks the title page and projects into the town profile",Mood);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
@@ -112,6 +113,21 @@ internal static class TagItemTests
         Check.Equal(1u,Held(f,2680401));
         Check.Equal("LocalTownEffectRejected",(await send(251,new PacketWriter().U32(555).U16(slot).Bytes())).Outcome);
         Check.Bytes([0,22],f.Frames[0].Body[..2]);
+    }
+
+    private static Task OculusTime()
+    {
+        var parsed=LocalTagItemCatalog.Parse("[action type]\n`[oculus time bonus]` 2\n[/action type]\n[action usable dungeon]\n100000007 100002669\n[/action usable dungeon]\n");
+        Check.Equal(new LocalTagItem(LocalTagItemKind.OculusTime,2){Dungeons="100000007 100002669"},parsed);
+        // 1000 秒，每秒 10 刻度。
+        var party=new LocalOculusState(default,1,1,1,default,1,0,LocalOculusPhase.Running,0,[],0,"") with {Ritual=new(0,10,1000,[])};
+        var used=LocalOculusRitualRules.UseItem(party,10313638,"a",2,1000);
+        Check.Equal(920_000L,LocalOculusRitualRules.Remaining(used.Ritual!,1000));Check.Equal((byte)8,used.PrayerProgress);
+        used=LocalOculusRitualRules.UseItem(used,10313638,"b",50,1000);
+        Check.Equal((byte)0,used.PrayerProgress);
+        try{LocalOculusRitualRules.UseItem(party,10313638,"a",2,10_000);Check.True(false,"expired ritual accepted");}
+        catch(InvalidDataException ex){Check.True(ex.Message.Contains("已经完成",StringComparison.Ordinal),ex.Message);}
+        return Task.CompletedTask;
     }
 
     private static async Task Inquiry()
@@ -233,7 +249,8 @@ internal static class TagItemTests
         var catalog=new LocalTagItemCatalog(pvf);
         foreach(var (item,effect) in new (uint,LocalTagItem)[]{(490023515,new(LocalTagItemKind.RosterImage,1,5)),(490021586,new(LocalTagItemKind.RosterImage,1,2)),
             (490707105,new(LocalTagItemKind.BattlePassExperience,5000)),(490705545,new(LocalTagItemKind.BattlePassExperience,1000)),
-            (490709375,new(LocalTagItemKind.Creation,5000)),(490705134,new(LocalTagItemKind.AccountCargo))})
+            (490709375,new(LocalTagItemKind.Creation,5000)),(490705134,new(LocalTagItemKind.AccountCargo)),
+            (10313638,new(LocalTagItemKind.OculusTime,2){Dungeons="100000007 100002669"}),(2680401,new(LocalTagItemKind.TownEffect)),(10002626,new(LocalTagItemKind.TownEffect))})
             Check.Equal(effect,catalog.Get(item));
         var pass=new LocalBattlePassDefinition(new string('A',64),1,2,3,ImmutableDictionary<int,ImmutableArray<LocalBattlePassReward>>.Empty,
             [..Enumerable.Repeat(100,100)]){Schedule=LocalBattlePassSchedule.Permanent};

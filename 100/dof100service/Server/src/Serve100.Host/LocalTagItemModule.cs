@@ -93,6 +93,7 @@ public static class LocalTagItemModule
             await Send(1,packet.Opcode,accepted);
             await Send(0,13,LocalAssetsModule.BagPacket(assets));
             if(result.Kind==LocalTagItemKind.AccountCargo)await Send(0,13,LocalAssetsModule.CargoPacket(assets,12));
+            if(result.Oculus is {} oculus)await Send(0,LocalOculusPackets.StateOpcode,LocalOculusModule.RunningState(oculus));
             string? done=result.Kind switch
             {
                 LocalTagItemKind.RosterImage=>"已获得背景画面，请在角色选择界面的设置中更换。",
