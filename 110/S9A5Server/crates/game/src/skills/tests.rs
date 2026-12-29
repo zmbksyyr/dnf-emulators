@@ -111,6 +111,45 @@ fn hunter() -> Result<(Catalog, Role)> {
 }
 
 #[test]
+fn reset_skills_refunds_purchases_and_preserves_granted_slots() -> Result<()> {
+    let (catalog, mut role) = hunter()?;
+    role.claimed_milestones.push(quest_progress_id(22619));
+    role.set_awakening(&catalog, 3)?;
+    let slot = role.skills.iter().find(|s| s.id == 101).unwrap().slot;
+    role.bind(&catalog, slot.try_into()?, 25)?;
+    let grants = role.skills.clone();
+    let bonus = (role.bonus_sp, role.bonus_tp);
+    role.learn(&catalog, &[(98, 1), (82, 1), (210, 1)])?;
+    assert_eq!(role.points(&catalog)?, (905, 19));
+
+    for _ in 0..2 {
+        role.reset_skills(&catalog)?;
+        assert_eq!(role.skills, grants);
+        assert_eq!((role.bonus_sp, role.bonus_tp), bonus);
+        assert_eq!(role.points(&catalog)?, (1000, 20));
+    }
+    role.learn(&catalog, &[(98, 1)])?;
+    assert_eq!(role.points(&catalog)?, (955, 20));
+    Ok(())
+}
+
+#[test]
+fn reset_skills_keeps_legacy_free_ranks_without_extending_them() -> Result<()> {
+    let (catalog, mut role) = hunter()?;
+    role.claimed_milestones.push(quest_progress_id(22619));
+    role.set_awakening(&catalog, 3)?;
+    let granted = role.skills.iter().find(|s| s.id == 101).unwrap().clone();
+    assert_eq!((granted.floor, granted.level), (4, 4));
+    role.claimed_milestones.clear();
+    role.level = 110;
+    role.learn(&catalog, &[(101, 1)])?;
+    role.reset_skills(&catalog)?;
+    assert!(role.skills.contains(&granted));
+    assert!(role.claimed_milestones.is_empty());
+    Ok(())
+}
+
+#[test]
 fn free_ranks_replace_overlapping_purchases_and_refund_only_the_paid_remainder() -> Result<()> {
     let (mut catalog, mut role) = hunter()?;
     // 合成首级全免、后续每级仍付 60 SP，检查已买级数与赠予下限部分重合。

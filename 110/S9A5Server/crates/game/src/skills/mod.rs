@@ -304,6 +304,16 @@ impl Role {
         self.available_points(c, changes.iter().all(|&(_, delta)| delta < 0))?;
         Ok(())
     }
+    pub fn reset_skills(&mut self, c: &Catalog) -> Result<()> {
+        // 先按当前职业和交付记录核对赠予，旧档的免费等级仍由原下限约束。
+        self.refresh(c, false)?;
+        self.skills.retain_mut(|row| {
+            row.level = row.floor;
+            row.level > 0
+        });
+        self.points(c)?;
+        Ok(())
+    }
     pub fn bind(&mut self, c: &Catalog, a: u8, b: u8) -> Result<()> {
         ensure!(
             [a, b]
