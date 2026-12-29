@@ -48,6 +48,10 @@ fn story_start(id: u16, level: u8) -> Result<(App, Session)> {
 fn reach_final_room(app: &App, s: &mut Session, id: u16, dungeon: u32, maze: u8) -> Result<()> {
     let (d, _, _) = enter_battle(app, s, id, dungeon)?;
     assert_eq!(d.maze, maze);
+    reach_room(app, s, d, d.rooms.len() - 1)
+}
+
+fn reach_room(app: &App, s: &mut Session, d: &SoloDungeon, target: usize) -> Result<()> {
     for i in path(d)? {
         if i != 0 {
             let mut move_to = [0; 11];
@@ -55,14 +59,14 @@ fn reach_final_room(app: &App, s: &mut Session, id: u16, dungeon: u32, maze: u8)
             app.dispatch(s, 45, &move_to, 102)?;
         }
         app.dispatch(s, 37, &[], 102)?;
-        if i + 1 == d.rooms.len() {
-            break;
+        if i == target {
+            return Ok(());
         }
         for (key, actor) in targets(app, s) {
             defeat_actor(app, s, key, actor)?;
         }
     }
-    Ok(())
+    anyhow::bail!("剧情路线未经过目标房间")
 }
 
 #[test]
@@ -251,5 +255,71 @@ fn v50_story_13563_reconfirms_the_town_movie_after_reselect() -> Result<()> {
     assert_eq!(progress()?, saved);
     assert_eq!(app.db.assets(character)?, assets);
     assert_eq!(json!(app.db.get(character)?), json!(role));
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 3754 首房及 3864 中间房的同格切层"]
+fn v50_story_early_layer_waits_for_native_targets() -> Result<()> {
+    for (id, level, dungeon, cell, exit, first, second, count) in [
+        (3754, 77, 104, [0, 2], [1, 2], 76650, 76662, 6),
+        (3864, 80, 194, [1, 1], [1, 2], 100008497, 70524, 5),
+    ] {
+        let (app, mut s) = story_start(id, level)?;
+        let (d, _, _) = enter_battle(&app, &mut s, id, dungeon)?;
+        assert_eq!(d.maze, 5);
+        let target = d.rooms.iter().position(|room| room.cell == cell).unwrap();
+        reach_room(&app, &mut s, d, target)?;
+        let run = s.solo.as_ref().unwrap();
+        assert_eq!(run.current_map(), first);
+        assert!(d.destination(run.room, exit).is_some());
+        // 3864 原图只有一个阻塞目标。两条路线均在首个必需对象确认前请求切层。
+        let actors = targets(&app, &s);
+        assert_eq!(actors.len(), if id == 3754 { 12 } else { 1 });
+        let mut layer = [0; 11];
+        layer[..2].copy_from_slice(&cell);
+        layer[10] = 1;
+        assert_eq!(app.dispatch(&mut s, 45, &layer, 102)?, [wire::a(45, [1])]);
+        let mut door = [0; 11];
+        door[..2].copy_from_slice(&exit);
+        let character = s.selected.unwrap();
+        for (i, &(key, actor)) in actors.iter().enumerate() {
+            let template = match (id, i) {
+                (3864, _) => 69722,
+                (_, 3..=8) => 61634,
+                _ => 64016,
+            };
+            assert_eq!((actor.ordinal, actor.template), (i as u32, template));
+            assert_eq!(actor.cinematic_retirement, id == 3754);
+            let last = i + 1 == actors.len();
+            if last {
+                let before = s.solo.clone();
+                assert!(app.dispatch(&mut s, 45, &door, 102).is_err());
+                assert_eq!(s.solo, before);
+                assert_eq!(app.db.solo_run(character, dungeon)?, before);
+            }
+            let reply = defeat_actor(&app, &mut s, key, actor)?;
+            assert_eq!(reply[0], wire::a(39, [1]));
+            let maps: Vec<_> = reply.iter().filter(|p| p.id == 29).collect();
+            assert_eq!(maps.len(), usize::from(last));
+            if last {
+                assert_eq!(wire::u32at(&maps[0].body, 32)?, second);
+            }
+        }
+        let run = s.solo.as_ref().unwrap();
+        assert_eq!(run.current_map(), second);
+        assert!(!run.loaded);
+        assert_eq!(app.db.solo_run(character, dungeon)?, s.solo);
+        let next = targets(&app, &s);
+        assert_eq!(next.len(), count);
+        let (key, actor) = next[0];
+        assert!(defeat_actor(&app, &mut s, key, actor).is_err());
+        assert_eq!(app.dispatch(&mut s, 45, &layer, 102)?, [wire::a(45, [1])]);
+        assert!(!s.solo.as_ref().unwrap().loaded);
+        app.dispatch(&mut s, 37, &[], 102)?;
+        assert!(app.dispatch(&mut s, 45, &door, 102).is_err());
+        defeat_actor(&app, &mut s, key, actor)?;
+        assert!(s.solo.as_ref().unwrap().defeated_actor(key));
+    }
     Ok(())
 }
