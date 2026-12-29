@@ -74,7 +74,7 @@ public sealed class Cn115WeaponMorphHandler(ICharacterStore characters, SqliteIn
                 {
                     refusal = request.Kind == Cn115WeaponMorph.MoldKind.Basic
                         ? "幻化失败，请检查本职业武器、锁定状态及神奇模具。"
-                        : "幻化失败，请检查武器类型、锁定状态及秘传模具。";
+                        : "幻化失败，请检查是否已收藏、武器类型、锁定状态及秘传模具。";
                     result = craft.CraftSelected(character,source,request.Kind,()=>session.Owns(stamp) && !ct.IsCancellationRequested);
                 }
             }
@@ -88,10 +88,12 @@ public sealed class Cn115WeaponMorphHandler(ICharacterStore characters, SqliteIn
         if (!session.Owns(stamp)) return;
         byte[] reply = result == MorphResult.Rejected ? [0,1,0] : [1];
         await connection.Sink.SendAsync(GamePacketCn115.Seal(1,OpCode,Cn115PacketCipher.Transform(keys,OpCode,reply,encrypt:true)),"Weapon morph result",ct);
-        if (result != MorphResult.Bag && session.Owns(stamp))
+        if (result is MorphResult.Mail or MorphResult.Rejected && session.Owns(stamp))
             await connection.Sink.SendAsync(Cn110EquipmentWave2.EquipmentNotice(keys,
                 result == MorphResult.Mail ? "背包已满，武器外观已发送至邮箱。" : refusal), "Morph result notice", ct);
         if (result != MorphResult.Rejected && session.Owns(stamp))
             await inventory.SendBagsAsync(connection,character,ct);
+        if (result == MorphResult.Registered && session.Owns(stamp) && inventory.WeaponSkins is { } skins)
+            await skins.SendSnapshotAsync(connection,character,ct);
     }
 }

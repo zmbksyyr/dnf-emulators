@@ -29,6 +29,14 @@ public sealed class Cn115Skins(PvfSkinCatalog catalog, SqliteSkinStore store, Sq
 		return rule?.Type == "[weapon]" && (rule.Jobs.Contains("[all]") || (job != null && rule.Jobs.Contains(job)));
 	}
 
+	internal bool CanRegisterLinus(CharacterRecord character, uint weapon, PvfContentRecord product)
+	{
+		if (!WeaponRegistration || product.Id != 490012391 || !CanCollect(character, weapon)) return false;
+		var attach = PvfUpgradeTicket.Values(product, "[attach type]");
+		return attach.Length == 1 && attach[0].ToString() == "[account]" &&
+			catalog.Unlock(product, inventory.ItemsNeverExpire, weapon).Skin == weapon;
+	}
+
 	public uint[] WeaponPage(CharacterRecord character, SkinOwnership owned) =>
 		owned.Character.Concat(owned.Account).Concat(store.SiblingSkinIds(character.AccountId, character.Id))
 			.Distinct().Where(id => CanCollect(character, id)).Order().ToArray();

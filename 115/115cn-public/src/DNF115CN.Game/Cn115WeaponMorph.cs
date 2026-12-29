@@ -67,7 +67,14 @@ public sealed class Cn115WeaponMorph(SqliteInventoryStore store, Cn115Inventory 
                 options.ShopConsumableFirstSlot, options.ShopConsumableLastSlot, now.ToUnixTimeSeconds(), Resolve);
         return store.CraftWithBagMold(character.AccountId, character.Id, weaponInstance,
             options.ShopMaterialFirstSlot, options.ShopMaterialLastSlot,
-            options.ShopConsumableFirstSlot, options.ShopConsumableLastSlot, now.ToUnixTimeSeconds(), Resolve);
+            options.ShopConsumableFirstSlot, options.ShopConsumableLastSlot, now.ToUnixTimeSeconds(), Resolve, Register);
+
+        // C1592 only: consume an account-bound Linus result in the same transaction. Other molds,
+        // cross-job weapons and tradeable results must still deliver the physical product.
+        bool Register(InventoryItemRecord source, InventoryItemRecord mold, MailAttachment product) =>
+            snapshot != null && kind == MoldKind.Premium && mold.Item == 490704427 &&
+            inventory.Stackable(product.Item) is { } output &&
+            inventory.WeaponSkins?.CanRegisterLinus(character, source.Item, output) == true;
 
         MailAttachment? Resolve(InventoryItemRecord weapon, InventoryItemRecord mold)
         {

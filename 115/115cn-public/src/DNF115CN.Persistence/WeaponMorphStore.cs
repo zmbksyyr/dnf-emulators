@@ -6,7 +6,7 @@ using Microsoft.Data.Sqlite;
 
 namespace DNF115CN.Persistence;
 
-public enum MorphResult { Rejected, Bag, Mail }
+public enum MorphResult { Rejected, Bag, Mail, Registered }
 
 public sealed partial class SqliteInventoryStore
 {
@@ -19,12 +19,14 @@ public sealed partial class SqliteInventoryStore
 
     public MorphResult CraftWithBagMold(long account, long character, long weapon,
         short materialFirst, short materialLast, short first, short last, long now,
-        Func<InventoryItemRecord, InventoryItemRecord, MailAttachment?> resolve) =>
-        CraftAppearance(account, character, weapon, null, materialFirst, materialLast, first, last, now, resolve);
+        Func<InventoryItemRecord, InventoryItemRecord, MailAttachment?> resolve,
+        Func<InventoryItemRecord, InventoryItemRecord, MailAttachment, bool>? register = null) =>
+        CraftAppearance(account, character, weapon, null, materialFirst, materialLast, first, last, now, resolve, register);
 
     private MorphResult CraftAppearance(long account, long character, long weapon, long? selected,
         short materialFirst, short materialLast, short first, short last, long now,
-        Func<InventoryItemRecord, InventoryItemRecord, MailAttachment?> resolve)
+        Func<InventoryItemRecord, InventoryItemRecord, MailAttachment?> resolve,
+        Func<InventoryItemRecord, InventoryItemRecord, MailAttachment, bool>? register = null)
     {
         if (weapon <= 0 || selected is <= 0 || weapon == selected || first < 0 || last < first ||
             materialFirst < 0 || materialLast < materialFirst) return MorphResult.Rejected;
@@ -47,11 +49,12 @@ public sealed partial class SqliteInventoryStore
             """;
         InventoryItemRecord? material = null;
         MailAttachment? product = null;
+        InventoryItemRecord source;
         uint count = 0;
         using (var reader = cmd.ExecuteReader())
         {
             if (!reader.Read() || reader.GetInt64(0) != weapon) return MorphResult.Rejected;
-            var source = Read(reader);
+            source = Read(reader);
             while (reader.Read())
             {
                 var candidate = Read(reader);
@@ -68,6 +71,19 @@ public sealed partial class SqliteInventoryStore
             BinaryPrimitives.ReadUInt32LittleEndian(product.State.AsSpan(2)) != product.Item ||
             BinaryPrimitives.ReadUInt32LittleEndian(product.State.AsSpan(6)) != 1) return MorphResult.Rejected;
 
+        bool direct = register?.Invoke(source, material, product) == true;
+        if (direct)
+        {
+            // Old characters can own this look even if account_skin has not been populated.
+            cmd.Parameters.AddWithValue("$skin", source.Item);
+            cmd.CommandText = """
+                SELECT 1 FROM character_skin s JOIN character c USING(character_id)
+                WHERE c.account_id=$a AND s.skin_id=$skin LIMIT 1
+                """;
+            if (cmd.ExecuteScalar() != null || !SqliteSkinStore.Unlock(db, tx, account, character,
+                    new SkinUnlock(source.Item, AccountWide: true))) return MorphResult.Rejected;
+        }
+
         cmd.Parameters.AddWithValue("$m", material.Instance);
         cmd.CommandText = "DELETE FROM character_item WHERE character_id=$c AND instance_id=$w";
         if (cmd.ExecuteNonQuery() != 1) return MorphResult.Rejected;
@@ -79,6 +95,12 @@ public sealed partial class SqliteInventoryStore
             cmd.CommandText = "UPDATE character_item SET state=$remaining WHERE character_id=$c AND instance_id=$m";
         }
         if (cmd.ExecuteNonQuery() != 1) return MorphResult.Rejected;
+
+        if (direct)
+        {
+            tx.Commit();
+            return MorphResult.Registered;
+        }
 
         cmd.Parameters.AddWithValue("$first", first);
         cmd.Parameters.AddWithValue("$last", last);
