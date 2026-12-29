@@ -759,12 +759,14 @@ fn v50_story_12898_crosses_two_original_rooms_and_accepts_12900() -> Result<()> 
     Ok(())
 }
 
-fn verify_display_clear(app: &App, s: &mut Session, d: &SoloDungeon, id: u16) -> Result<()> {
+fn verify_display_clear(
+    app: &App, s: &mut Session, d: &SoloDungeon, id: u16, ordinal: u32,
+) -> Result<()> {
     let hero = s.selected.unwrap();
     let [(key, boss)] = targets(app, s)[..] else {
         anyhow::bail!("任务 {id} 末房应仅有一个战斗目标");
     };
-    assert!(boss.boss && boss.ordinal == 1 && !boss.cinematic_retirement);
+    assert!(boss.boss && boss.ordinal == ordinal && !boss.cinematic_retirement);
     let run = s.solo.as_ref().unwrap();
     let (display, actor) = run.keys().iter().copied()
         .zip(run.current_monsters(&d.rooms[run.room]))
@@ -836,7 +838,7 @@ fn v50_story_12900_replays_display_retirement_once() -> Result<()> {
     let (d, _, _) = enter_battle(&app, &mut s, 12900, 100002728)?;
     app.dispatch(&mut s, 37, &[], 102)?;
     cross_story_doors(&app, &mut s, d, 100004378, [5, 9, 11, 11, 8, 10, 9])?;
-    verify_display_clear(&app, &mut s, d, 12900)?;
+    verify_display_clear(&app, &mut s, d, 12900, 1)?;
     settle_and_continue_story(&app, &mut s, 12900, 12902)
 }
 
@@ -851,7 +853,9 @@ fn v50_story_12902_and_12904_keep_distinct_boss_notices() -> Result<()> {
         anyhow::bail!("12902 末房应只有一个战斗目标");
     };
     let reply = defeat_actor(&app, &mut s, key, boss)?;
-    assert_eq!(reply.iter().filter(|p| p.kind == 0 && p.id == 38).count(), 1);
+    let mut drops = reply.iter().filter(|p| p.kind == 0 && p.id == 38);
+    assert_eq!(wire::u16at(&drops.next().context("缺少战斗首领掉落")?.body, 0)?, key);
+    assert!(drops.next().is_none());
     assert!(s.solo.as_ref().unwrap().display_retirement().is_none());
     settle_and_continue_story(&app, &mut s, 12902, 12904)?;
     app.dispatch(&mut s, 42, &[], 105)?;
@@ -860,6 +864,50 @@ fn v50_story_12902_and_12904_keep_distinct_boss_notices() -> Result<()> {
     let (d, _, _) = enter_battle(&app, &mut s, 12904, 100002732)?;
     app.dispatch(&mut s, 37, &[], 102)?;
     cross_story_doors(&app, &mut s, d, 100004410, [4, 9, 11, 8, 7, 8, 10])?;
-    verify_display_clear(&app, &mut s, d, 12904)?;
+    verify_display_clear(&app, &mut s, d, 12904, 1)?;
     settle_and_continue_story(&app, &mut s, 12904, 12907)
+}
+
+fn reject_scripted_actor(app: &App, s: &mut Session, d: &SoloDungeon, ordinal: u32) -> Result<()> {
+    let hero = s.selected.unwrap();
+    let run = s.solo.as_ref().unwrap();
+    let (key, actor) = run.keys().iter().copied().zip(run.current_monsters(&d.rooms[run.room]))
+        .find(|(_, actor)| actor.ordinal == ordinal && !actor.ai_character)
+        .context("当前地图缺少指定演出对象")?;
+    assert!(actor.cinematic_retirement && actor.nonblocking && !actor.boss);
+    let before = run.clone();
+    let assets = app.db.assets(hero)?;
+    let mut body = [0; 74];
+    body[..4].copy_from_slice(&u32::from(key).to_le_bytes());
+    body[4..6].copy_from_slice(&u16::MAX.to_le_bytes());
+    body[68] = 7;
+    assert!(app.dispatch(s, 39, &body, 102).is_err(), "地图 {} 对象 {ordinal}", before.current_map());
+    let [lo, hi] = key.to_le_bytes();
+    assert_eq!(wire::rejected(39, &body), [wire::a(39, [0, 18, 0, lo, hi])]);
+    assert_eq!(s.solo.as_ref(), Some(&before));
+    assert_eq!(app.db.solo_run(hero, d.id)?, Some(before));
+    assert_eq!(app.db.assets(hero)?, assets);
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12907 和 12908 末房的两种演出对象"]
+fn v50_story_12907_and_12908_only_notify_the_display_boss() -> Result<()> {
+    let history = vec![12912, 12896, 12898, 12900, 12902, 12904];
+    let (app, mut s) = story_start_from(12907, 103, 3, Some(history))?;
+    let (d, _, _) = enter_battle(&app, &mut s, 12907, 100002735)?;
+    app.dispatch(&mut s, 37, &[], 102)?;
+    cross_story_doors(&app, &mut s, d, 100004434, [5, 9, 7, 8, 11, 8, 7])?;
+    reject_scripted_actor(&app, &mut s, d, 1)?;
+    verify_display_clear(&app, &mut s, d, 12907, 0)?;
+    settle_and_continue_story(&app, &mut s, 12907, 12908)?;
+    app.dispatch(&mut s, 42, &[], 105)?;
+    assert_eq!((s.loc.town, s.loc.area), (143, 2));
+
+    let (d, _, _) = enter_battle(&app, &mut s, 12908, 100002736)?;
+    app.dispatch(&mut s, 37, &[], 102)?;
+    cross_story_doors(&app, &mut s, d, 100004442, [6, 7, 10, 8, 9, 8, 9])?;
+    verify_display_clear(&app, &mut s, d, 12908, 2)?;
+    reject_scripted_actor(&app, &mut s, d, 0)?;
+    settle_and_continue_story(&app, &mut s, 12908, 12909)
 }
