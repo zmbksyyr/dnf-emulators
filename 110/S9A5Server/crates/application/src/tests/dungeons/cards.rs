@@ -331,6 +331,9 @@ fn unowned_long_death_keeps_drops_without_personal_experience() -> Result<()> {
     let mut s = enter(&app, 100)?;
     app.dispatch(&mut s, 37, &[], 101)?;
     let keys = s.solo.as_ref().unwrap().keys().to_vec();
+    // 即使场景物件模板号恰好等于真实战斗键，也保留掉落及重复击杀规则。
+    let route = &mut app.resources.solo_dungeons.get_mut(&DUNGEON).unwrap()[0];
+    std::sync::Arc::make_mut(&mut route.rooms[0]).quest_scene_dummy = Some(keys[0]);
     let before = app.db.get(1)?.experience;
     for (index, owner) in [(0, u16::MAX), (1, 1), (2, 1), (3, u16::MAX)] {
         let mut report = u32::from(keys[index]).to_le_bytes().to_vec();

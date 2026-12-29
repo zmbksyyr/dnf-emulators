@@ -13,6 +13,26 @@ fn int(value: i32) -> Token {
 }
 
 #[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对定时自毁物件的唯一摆放"]
+fn v50_quest_scene_dummy_requires_one_valid_placement() -> Result<()> {
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let mut scene = maps::SceneScripts { archive: &mut archive, cache: &mut Default::default() };
+    let read = |scene: &mut maps::SceneScripts<'_>, map: &[Token]| objects::quest_scene_dummy(scene, map);
+    let mut map = vec![field_token("[passive object]"), int(10599), int(10), int(20), int(0)];
+    assert_eq!(read(&mut scene, &map), None);
+    map.extend([int(13099), int(20), int(40), int(0)]);
+    assert_eq!(read(&mut scene, &map), Some(13099));
+    map[6] = word_token("20");
+    assert_eq!(read(&mut scene, &map), None);
+    map[6] = int(20);
+    map.push(int(13099));
+    assert_eq!(read(&mut scene, &map), None);
+    map.extend([int(21), int(42), int(0)]);
+    assert_eq!(read(&mut scene, &map), None);
+    Ok(())
+}
+
+#[test]
 #[ignore = "需要 S9A5_PVF_INPUT，核对首格开场回访与同一迷宫的其他分层"]
 fn v50_opening_returns_only_from_a_matching_cinematic_layer() -> Result<()> {
     let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;

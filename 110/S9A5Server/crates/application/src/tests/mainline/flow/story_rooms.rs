@@ -868,6 +868,99 @@ fn v50_story_12902_and_12904_keep_distinct_boss_notices() -> Result<()> {
     settle_and_continue_story(&app, &mut s, 12904, 12907)
 }
 
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12934 和 12936 定时任务物件只应答且不代替战斗"]
+fn v50_story_12934_and_12936_acknowledge_only_the_placed_quest_object() -> Result<()> {
+    let (app, mut s) = story_start_from(12934, 104, 3, None)?;
+    let hero = s.selected.unwrap();
+    let mut report = [0; 74];
+    report[..4].copy_from_slice(&13099u32.to_le_bytes());
+    report[4..6].fill(255);
+    for (id, dungeon, next, maps) in [
+        (12934, 100002755, 12936, &[100004591, 100004593][..]),
+        (12936, 100002757, 12937, &[100004601][..]),
+    ] {
+        let (d, _, _) = enter_battle(&app, &mut s, id, dungeon)?;
+        let route = path(d)?;
+        assert_eq!(route.len(), 8);
+        let mut placed = Vec::new();
+        for (step, &i) in route.iter().enumerate() {
+            let room = &d.rooms[i];
+            if step > 0 {
+                let mut door = [0; 11];
+                door[..2].copy_from_slice(&room.cell);
+                app.dispatch(&mut s, 45, &door, 102)?;
+            }
+            assert!(app.dispatch(&mut s, 39, &report, 102).is_err());
+            app.dispatch(&mut s, 37, &[], 102)?;
+            let actors = targets(&app, &s);
+            if maps.contains(&room.map) {
+                placed.push(room.map);
+                assert_eq!(room.quest_scene_dummy, Some(13099));
+                assert_eq!(actors.len(), 1);
+                let state = || -> Result<_> {
+                    Ok((app.db.solo_run(hero, dungeon)?, app.db.assets(hero)?,
+                        json!(app.db.get(hero)?), app.db.progress(hero, quest_progress_id(id))?))
+                };
+                let before = state()?;
+                let mut wrong = report;
+                wrong[0] ^= 1;
+                let mut owned = report;
+                owned[4..6].copy_from_slice(&hero.to_le_bytes());
+                let mut movie = report;
+                movie[68] = 7;
+                let mut other = report;
+                other[68] = 1;
+                for body in [&wrong[..], &owned, &movie, &other, &report[..6], &report[..70]] {
+                    assert!(app.dispatch(&mut s, 39, body, 102).is_err());
+                }
+                let mut dead = s.clone();
+                dead.solo.as_mut().unwrap().dead = true;
+                assert!(app.dispatch(&mut dead, 39, &report, 102).is_err());
+                for _ in 0..2 {
+                    let (reply, facts) = crate::diagnostics::observe(|| app.dispatch(&mut s, 39, &report, 102));
+                    assert_eq!(reply?, [wire::a(39, [1])]);
+                    assert_eq!(facts.commits, 0);
+                }
+                if let Some(&j) = route.get(step + 1) {
+                    let mut door = [0; 11];
+                    door[..2].copy_from_slice(&d.rooms[j].cell);
+                    assert!(app.dispatch(&mut s, 45, &door, 102).is_err());
+                } else {
+                    assert!(app.dispatch(&mut s, 46, &[], 102).is_err());
+                }
+                assert_eq!(s.solo, before.0);
+                assert_eq!(state()?, before);
+            } else {
+                assert!(room.quest_scene_dummy.is_none());
+                assert!(app.dispatch(&mut s, 39, &report, 102).is_err());
+            }
+            for (key, actor) in actors {
+                let reply = if maps.contains(&room.map) {
+                    // 三处必需目标分别由演出、角色击杀、演出完成。
+                    let mut body = report;
+                    body[..4].copy_from_slice(&u32::from(key).to_le_bytes());
+                    if room.map == 100004593 {
+                        body[4..6].copy_from_slice(&hero.to_le_bytes());
+                    } else {
+                        body[68] = 7;
+                    }
+                    app.dispatch(&mut s, 39, &body, 102)?
+                } else {
+                    defeat_actor(&app, &mut s, key, actor)?
+                };
+                assert!(reply.iter().any(|p| p.kind == 0 && p.id == 38 && wire::u16at(&p.body, 0).ok() == Some(key)));
+            }
+            assert!(app.dispatch(&mut s, 39, &report, 102).is_err());
+        }
+        assert_eq!(placed, maps);
+        settle_and_continue_story(&app, &mut s, id, next)?;
+        assert!(app.dispatch(&mut s, 39, &report, 105).is_err());
+        app.dispatch(&mut s, 42, &[], 105)?;
+    }
+    Ok(())
+}
+
 fn reject_scripted_actor(app: &App, s: &mut Session, d: &SoloDungeon, ordinal: u32) -> Result<()> {
     let hero = s.selected.unwrap();
     let run = s.solo.as_ref().unwrap();
