@@ -205,7 +205,10 @@ fn training_crystals_preserve_assets_and_solo_deducts_once() {
             .dispatch(&app, &mut session, 18, 6, &spend, 8)
             .unwrap();
         assert_eq!(paid[0], ack(2, 2));
-        assert_eq!((paid[2].id, u32at(&paid[2].body, 9).unwrap()), (14, 6));
+        assert_eq!(paid.iter().map(|p| p.id).collect::<Vec<_>>(), [18, 14]);
+        assert_eq!(u16at(&paid[1].body, 3).unwrap(), 363);
+        assert_eq!(u32at(&paid[1].body, 5).unwrap(), 3033);
+        assert_eq!(u32at(&paid[1].body, 9).unwrap(), 6);
         let saved = app.db.assets(2).unwrap();
         assert_eq!(saved.revision, before.revision);
         assert_eq!(
@@ -221,9 +224,12 @@ fn training_crystals_preserve_assets_and_solo_deducts_once() {
                 .quantity,
             6
         );
-        recent
+        let retry = recent
             .dispatch(&app, &mut session, 18, 6, &spend, 9)
             .unwrap();
+        assert_eq!(retry.iter().map(|p| p.id).collect::<Vec<_>>(), [18, 13, 14]);
+        assert_eq!(retry[0].body[0], 0);
+        assert_eq!(retry[2], paid[1]);
         assert_eq!(app.db.assets(2).unwrap(), saved);
         app.dispatch(&mut session, 42, &[], 10).unwrap();
         enter(&mut session, 5000, 5000, 11);
@@ -231,6 +237,17 @@ fn training_crystals_preserve_assets_and_solo_deducts_once() {
             .dispatch(&app, &mut session, 18, 6, &spend, 12)
             .unwrap();
         assert_eq!(app.db.assets(2).unwrap(), saved);
+
+        app.dispatch(&mut session, 42, &[], 13).unwrap();
+        enter(&mut session, 0, 990, 14);
+        // 同一战斗中的普通丢弃和扣空仍发背包快照及共享余额。
+        let mut empty = spend;
+        empty[15] = 4;
+        for (body, remaining) in [(request(1), 4), (empty, 0)] {
+            let reply = app.dispatch(&mut session, 18, &body, 15).unwrap();
+            assert_eq!(reply.iter().map(|p| p.id).collect::<Vec<_>>(), [18, 13, 14]);
+            assert_eq!(u32at(&reply[2].body, 9).unwrap(), remaining);
+        }
     }
 }
 
@@ -297,6 +314,10 @@ fn native_solo_crystal_deducts_private_stack_once() {
     let packets = recent
         .dispatch(&app, &mut session, 18, 1, request, 1)
         .unwrap();
+    assert_eq!(packets.iter().map(|p| p.id).collect::<Vec<_>>(), [18, 14]);
+    assert_eq!(u16at(&packets[1].body, 3).unwrap(), 25);
+    assert_eq!(u32at(&packets[1].body, 5).unwrap(), 3037);
+    assert_eq!(u32at(&packets[1].body, 9).unwrap(), 298);
     assert_eq!(
         packets[0],
         wire::a(
@@ -321,6 +342,16 @@ fn native_solo_crystal_deducts_private_stack_once() {
             .quantity
     };
     assert_eq!((balance(private), balance(shared)), (298, 50));
+    // 同一次从私有格 25 和共享格 367 各扣两件，两个来源均有余量。
+    let mut batch = 23_u32.to_le_bytes().to_vec();
+    batch.extend(&request[6..17]);
+    batch.extend([26, 10, 8, 2, 16, 239, 2, 24, 221, 23, 32, 2]);
+    let reply = app.dispatch(&mut session, 18, &batch, 3).unwrap();
+    assert_eq!(reply.iter().map(|p| p.id).collect::<Vec<_>>(), [18, 13, 14]);
+    assert_eq!(u32at(&reply[2].body, 9).unwrap(), 48);
+    let paid = app.db.assets(2).unwrap();
+    let quantity = |pos| paid.items.iter().find(|i| i.position == pos).unwrap().quantity;
+    assert_eq!((quantity(private), quantity(shared)), (296, 48));
     drop(app);
     for path in [database, items, dungeon] {
         std::fs::remove_file(path).unwrap();

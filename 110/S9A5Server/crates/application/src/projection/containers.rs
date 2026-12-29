@@ -81,6 +81,7 @@ pub(crate) fn movement(
     character: u16,
     assets: &Assets,
     catalog: &ItemCatalog,
+    retry: bool,
 ) -> Result<Vec<Packet>> {
     if movement.from_list == movement.to_list && movement.from == movement.to {
         return Ok(vec![]);
@@ -126,6 +127,27 @@ pub(crate) fn movement(
             12 => packets.push(account_warehouse(assets, catalog)?),
             _ => (),
         };
+    }
+    if matches!((movement.from_list, movement.to_list), (0, 3) | (3, 0)) {
+        // 主背包快照不含穿戴格。按请求两端读取当前实物，空格也要同步。
+        for (list, slot) in [
+            (movement.from_list, movement.from),
+            (movement.to_list, movement.to),
+        ] {
+            let current = position(list, slot)?;
+            // 重发时原格可能已被背包快照不展示的实物占用，其他格和外观仍须恢复。
+            if retry
+                && current.container == Container::Bag
+                && assets.items.iter().any(|item| {
+                    item.position == current && inventory::client_id(catalog, item).is_none()
+                })
+            {
+                continue;
+            }
+            packets.push(inventory::slot_update(
+                list, slot, current, assets, catalog,
+            )?);
+        }
     }
     Ok(packets)
 }

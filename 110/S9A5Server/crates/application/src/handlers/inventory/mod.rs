@@ -257,15 +257,32 @@ impl App {
                     })?;
                     let (previous_locks, prior, prior_fame) =
                         before.context("缺少丢弃前的角色状态")?;
-                    let mut packets = vec![
-                        discard.ack(),
-                        inventory::main_inventory(base, &assets, &self.resources.items)?,
-                    ];
-                    packets.extend(crate::projection::containers::shared_updates(
-                        &discard,
-                        &assets,
-                        &self.resources.items,
-                    )?);
+                    let items = &self.resources.items;
+                    let mut packets = vec![discard.ack()];
+                    if s.scene == Scene::Solo
+                        && s.in_active_combat()
+                        && let [row] = discard.rows()
+                        && row.action == 2
+                        && (3033..=3037).contains(&row.template)
+                        && let Some(stack) = assets
+                            .items
+                            .iter()
+                            .find(|item| inventory::client_bag_slot(item) == Some(row.slot))
+                        && stack.quantity > 0
+                        && inventory::client_id(items, stack) == Some(row.template)
+                    {
+                        packets.push(inventory::bag_slot_update(
+                            row.slot,
+                            stack.position,
+                            &assets,
+                            items,
+                        )?);
+                    } else {
+                        packets.push(inventory::main_inventory(base, &assets, items)?);
+                        packets.extend(crate::projection::containers::shared_updates(
+                            &discard, &assets, items,
+                        )?);
+                    }
                     let change = prior_fame.map(|previous| (previous, fame(&assets)));
                     if let Some((previous, current)) = change {
                         if current.max(s.epic_fame_floor) != previous.max(s.epic_fame_floor) {
@@ -340,6 +357,7 @@ impl App {
                     id,
                     &assets,
                     &self.resources.items,
+                    false,
                 )?);
                 let fame = role.fame(
                     &self.resources.catalog,
