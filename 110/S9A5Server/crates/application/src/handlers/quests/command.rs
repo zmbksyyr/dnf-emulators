@@ -77,7 +77,7 @@ impl App {
                 _ => None,
             });
             let town_delivery = delivery && session.scene == Scene::Town && native.is_some_and(|q| q.epic);
-            let mut reward = None;
+            let mut reward = Vec::new();
             let mut growth = Vec::new();
             let mut gold_update = None;
             let settled = session.at_solo_result();
@@ -233,14 +233,26 @@ impl App {
                         growth = updates;
                         awakened_reply = awakened;
                     }
-                    if report_credit && gold > 0 && !states[&entry.id].claimed {
+                    // 城镇或已结算剧情内的纯收集交付，按实际扣料槽位同步余量。
+                    let update_slots = (session.scene == Scene::Town || settled) && !consumed.is_empty()
+                        && !delivery && native.is_none_or(|q| q.epic)
+                        && entry.items.is_empty() && character_rewards.is_empty();
+                    if (report_credit || update_slots) && gold > 0 && !states[&entry.id].claimed {
                         gold_update = Some(inventory::gold_update(&assets));
                     }
-                    reward = Some(inventory::main_inventory(
-                        base,
-                        &assets,
-                        &self.resources.items,
-                    )?);
+                    if update_slots {
+                        for &(slot, _) in &consumed {
+                            reward.push(inventory::bag_slot_update(
+                                slot + 1, game::inventory::Position::bag(slot)?, &assets, &self.resources.items,
+                            )?);
+                        }
+                    } else {
+                        reward.push(inventory::main_inventory(
+                            base,
+                            &assets,
+                            &self.resources.items,
+                        )?);
+                    }
                     inventory_state = Some(assets);
                     saved
                 }

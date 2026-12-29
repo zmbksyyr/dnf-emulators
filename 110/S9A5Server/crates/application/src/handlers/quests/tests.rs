@@ -146,6 +146,48 @@ fn settled_story_claim_and_successor_refresh_the_entrance_without_leaving() -> R
 }
 
 #[test]
+fn settled_collection_updates_consumed_slots_without_a_bag_snapshot() -> Result<()> {
+    let (mut app, mut session) = story_gate_fixture("collection")?;
+    let character = session.selected.unwrap();
+    session.solo.as_mut().unwrap().settled = true;
+    // 合成收集定义仅验证通过剧情资格检查后的交付，不开放配置任务的副本入口。
+    app.resources.items.append_debug_items(
+        br#"[{"template":904,"name":"Seal","max_stack":10,"client_material":904,"bag_page":"quest"}]"#,
+    )?;
+    app.resources.milestones = resources::quests::milestones::MilestoneCatalog::parse(
+        br#"[{"id":19,"name":"Recover seal","target":1,"client_quest":35019,"gold":32,"experience":10,
+            "collection":{"required":[{"template":904,"quantity":1}],"sources":[
+                {"dungeon":990,"monster":992,"template":904,"quantity":1,"percent":100}
+            ]}}]"#,
+        &app.resources.items,
+    )?;
+    app.resources.quests.client_quests = vec![19];
+    app.db.edit_assets(character, 0, |assets, _| {
+        assets.grant(app.resources.items.get(904)?, 1, serde_json::Value::Null)
+    })?;
+    let before = app.db.assets(character)?;
+    let entry = app.resources.milestones.quest(35019).unwrap();
+    let [lo, hi] = 35019u16.to_le_bytes();
+    let body = [34, 0, lo, hi, 0, 0, 0, 0, 0, 0];
+    let reply = app.quest_request(&mut session, character, 34, &body, entry, None)?;
+    let saved = app.db.assets(character)?;
+    assert_eq!(saved.gold, before.gold + 32);
+    assert!(!saved.items.iter().any(|item| item.template == 904));
+    assert_eq!(reply[0], wire::quests::collection_claim(35019, &[(BAG_QUEST_SLOTS.start, 1)])?);
+    assert_eq!(reply[1].id, 14);
+    assert_eq!(wire::u16at(&reply[1].body, 3)?, BAG_QUEST_SLOTS.start + 1);
+    assert_eq!(wire::u32at(&reply[1].body, 5)?, u32::MAX);
+    assert_eq!(reply[2], wire::inventory::gold_update(&saved));
+    assert_eq!(reply[3].id, 37);
+    assert!(!reply.iter().any(|packet| packet.id == 13));
+    let retry = app.quest_request(&mut session, character, 34, &body, entry, None)?;
+    assert_eq!(retry[1].id, 13);
+    assert!(!retry.iter().any(|packet| packet.id == 14));
+    assert_eq!(app.db.assets(character)?, saved);
+    Ok(())
+}
+
+#[test]
 fn pending_answer_only_applies_to_its_own_claim_preview() {
     let id = 3868;
     let key = resources::quests::quest_progress_id(id);
