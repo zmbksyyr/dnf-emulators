@@ -63,7 +63,9 @@ public sealed partial class GameServer
         var numbers = s.Anton.SquadNumbers;
         lock (numbers)
         {
-            foreach (var id in numbers.Keys.Where(id => !sessions.Any(p => p.PartyId == id)).ToArray())
+            var frozen = RaidIdentity(ModernRun(s)).Link;
+            foreach (var id in numbers.Keys.Where(id => !sessions.Any(p => p.PartyId == id) &&
+                        frozen?.Seats.ContainsValue(id) != true).ToArray())
                 numbers.Remove(id);
             foreach (var group in squads)
             {
@@ -152,7 +154,10 @@ public sealed partial class GameServer
         if(leader.Anton==null||leader.Anton.State!=AntonState.Recruiting||!IsModernRaidChannel(leader))return;
         var members=leader.PartyId==0?new[]{leader}:SpecialMembers(leader);
         foreach(var peer in members)peer.Anton=leader.Anton;
-        foreach(var peer in members)await AntonProjectAsync(peer.Stream,peer,create:true);
+        foreach(var peer in members){
+            await AntonProjectAsync(peer.Stream,peer,create:true);
+            await SendRaidSelectionAsync(peer);
+        }
     }
 
     private static void AntonRequire(GameSession s)
@@ -171,6 +176,8 @@ public sealed partial class GameServer
         if (raid == null) return;
         AntonVisit visitBefore = raid.Visit;
         if (!raid.Tick(AntonNow())) return;
+        if (visitBefore != null && raid.Visit == null)
+            await EndAntonMarkAsync(stream,s,visitBefore);
         _log.Write($"DIAG anton-tick char={s.Selected?.Id} state={raid.State} phase={raid.Phase} visit={(visitBefore == null ? 0 : visitBefore.Dungeon)}");
         await AntonProjectAsync(stream, s);
         if (visitBefore != null && raid.Visit == null && raid.State == AntonState.Fighting && s.Phase == "Dungeon")
@@ -191,7 +198,7 @@ public sealed partial class GameServer
         if (raid == null || s.Selected == null) return;
         long now = AntonNow();
         await SendAsync(stream, s, 0, 578, AntonPackets.Modify(raid, _online.TryGetValue(raid.CharacterId,out var raidLeader)?raidLeader.Selected:s.Selected, create ? 0 : 2, DisplayRoster(s)), "anton-modify578");
-        if(create && IsModernRaidChannel(s) && (raid.RaidType==6 || raid.CharacterId!=s.Selected.Id))
+        if(create && IsModernRaidChannel(s))
             await BindRaidRosterAsync(s,DisplayRoster(s));
         await SendAsync(stream, s, 0, 574, AntonPackets.State(raid), "anton-state574");
         if(IsModernRaidChannel(s)){
@@ -316,9 +323,10 @@ public sealed partial class GameServer
                         if(s.Anton!=null&&(s.Anton.CharacterId!=s.Selected.Id||s.Anton.State!=AntonState.Recruiting))throw new InvalidOperationException("Already in an active raid");
                         string title = ReadAntonStr(body, ref off);
                         if (string.IsNullOrWhiteSpace(title)) title = DefaultRaidTitle(s);
+                        var channel = ChannelOp1For(s);
                         var raid = s.Anton ?? new AntonRaid
                         {
-                            Id = ((uint)ChannelOp1For(s)[9] << 24) | ((uint)ChannelOp1For(s)[7] << 16) | ((uint)s.Selected.Id & 0xFFFFu),
+                            Id = AntonPackets.DirectoryId(channel[7], channel[9], s.Selected.Id),
                             RaidType = raidType,
                             CharacterId = s.Selected.Id,
                             Title = title,
@@ -363,7 +371,10 @@ public sealed partial class GameServer
                             if(s.PartyId!=0)
                                 await SendAsync(stream,s,0,9,NativePartyInfo(s),"raid-leader-squad9");
                         }
-                        await SyncRecruitingRaidPartyAsync(s);
+                        if(IsAntonChannel(s))
+                            await SendAsync(stream,s,0,578,AntonPackets.Modify(raid,s.Selected,0,DisplayRoster(s)),"anton-create578");
+                        else
+                            await SyncRecruitingRaidPartyAsync(s);
                         await SendAsync(stream, s, 1, 656, Packets.Ack(ack.ToArray()), "anton-ack656");
                         // The leader is no longer in the waiting pool after creation.
                         if (IsModernRaidChannel(s))
@@ -409,7 +420,7 @@ public sealed partial class GameServer
                         if(!started)await AntonFailAsync(stream,s,658,20,"missing raid entry ticket");
                         else if(s.Sirocco!=null||s.Ozma!=null||s.Prey!=null||s.CosmoFiend!=null){
                             s.Anton.State=AntonState.Fighting;
-                            var roster=RaidRoster(s);
+                            var roster=DisplayRoster(s);
                             var costs=ModernRaidEntryCosts(s);
                             foreach(var peer in RaidSessions(s)){
                                 await SendToSessionAsync(peer,0,578,AntonPackets.Modify(s.Anton,s.Selected,0,roster),"raid-start-roster578");
@@ -451,6 +462,7 @@ public sealed partial class GameServer
                     _log.Write($"DIAG anton-rejoin char={s.Selected.Id} raid={s.Anton.Id}");
                     await SendAsync(stream, s, 1, 660, Packets.Ack(), "anton-ack660");
                     await AntonProjectAsync(stream, s, create: true);
+                    if(IsModernRaidChannel(s))await SendRaidSelectionAsync(s);
                     break;
                 case 661:
                     await MoveRaidSeatAsync(stream,s,body);
@@ -639,10 +651,23 @@ public sealed partial class GameServer
     private async Task AntonLoadedAsync(Stream stream, GameSession s)
     {
         AntonRaid raid = s.Anton;
-        if (raid == null || raid.Visit == null || s.Selected == null) return;
-        await SendAsync(stream, s, 0, 571, AntonPackets.Participation(raid.Visit.Dungeon, true, s.Selected.Id), "anton-participation571");
+        if (raid?.Visit is not { } visit || s.Selected == null || visit.Token != s.AntonVisitToken) return;
+        // Each room has its own C37, but the dungeon visit has a single marker.
+        if (s.AntonMarkedVisit != visit.Token)
+        {
+            await SendAsync(stream, s, 0, 571, AntonPackets.Participation(visit.Dungeon, true, s.Selected.Id), "anton-participation571");
+            s.AntonMarkedVisit = visit.Token;
+        }
         await SendAsync(stream, s, 0, 570, AntonPackets.Symbols(raid), "anton-symbols570");
         _log.Write($"DIAG anton-loaded char={s.Selected.Id} dungeon={raid.Visit.Dungeon}");
+    }
+
+    private async Task EndAntonMarkAsync(Stream stream, GameSession s, AntonVisit visit)
+    {
+        if (s.AntonVisitToken == visit.Token) s.AntonVisitToken = Guid.Empty;
+        if (s.AntonMarkedVisit != visit.Token || s.Selected == null) return;
+        s.AntonMarkedVisit = Guid.Empty;
+        await SendAsync(stream, s, 0, 571, AntonPackets.Participation(visit.Dungeon, false, s.Selected.Id), "anton-leave571");
     }
 
     // op46 hook: the raid clear. Runs before the generic settlement; the
@@ -651,7 +676,7 @@ public sealed partial class GameServer
     private async Task<bool> HandleAntonClearAsync(Stream stream, GameSession s)
     {
         AntonRaid raid = s.Anton;
-        if (raid == null || raid.Visit == null || s.AntonVisitToken == Guid.Empty || raid.Visit.Token != s.AntonVisitToken) return false;
+        if (raid?.Visit is not { } visit || s.AntonVisitToken == Guid.Empty || visit.Token != s.AntonVisitToken) return false;
         long now = AntonNow();
         bool changed;
         try
@@ -660,11 +685,11 @@ public sealed partial class GameServer
         }
         catch (InvalidOperationException ex)
         {
-            _log.Write($"DIAG anton-clear-reject char={s.Selected?.Id} dungeon={raid.Visit.Dungeon} {ex.Message}");
+            _log.Write($"DIAG anton-clear-reject char={s.Selected?.Id} dungeon={visit.Dungeon} {ex.Message}");
             return false;
         }
-        s.AntonVisitToken = Guid.Empty;
-        _log.Write($"DIAG anton-clear char={s.Selected?.Id} dungeon={raid.Visit.Dungeon} phase={raid.Phase} state={raid.State} clears={raid.PhaseClears}");
+        await EndAntonMarkAsync(stream,s,visit);
+        _log.Write($"DIAG anton-clear char={s.Selected?.Id} dungeon={visit.Dungeon} phase={raid.Phase} state={raid.State} clears={raid.PhaseClears}");
         await AntonProjectAsync(stream, s);
         return changed;
     }
@@ -675,9 +700,10 @@ public sealed partial class GameServer
     {
         AntonRaid raid = s.Anton;
         if (raid == null || raid.Visit == null) return;
-        int dungeon = raid.Visit.Dungeon;
+        var visit = raid.Visit;
+        int dungeon = visit.Dungeon;
         raid.Abort();
-        s.AntonVisitToken = Guid.Empty;
+        await EndAntonMarkAsync(stream,s,visit);
         s.Town = AntonRaidCatalog.WaitingTown;
         s.Area = AntonRaidCatalog.WaitingArea;
         s.X = AntonRaidCatalog.WaitingX;

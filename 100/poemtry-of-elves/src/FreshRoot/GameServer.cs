@@ -185,6 +185,7 @@ public sealed partial class GameServer
                             if(!pendingFrame.IsCompleted)await StellaShowAsync(stream,session,DateTimeOffset.UtcNow);
                             if(!pendingFrame.IsCompleted && session.Ozma!=null && session.Phase=="Town" && session.DungeonId==0)
                                 await SyncOzmaMeterAsync(session,"tick");
+                            if(!pendingFrame.IsCompleted && session.Ozma is {Phase:2})await PollOzmaThroneAsync(session);
                             if (!pendingFrame.IsCompleted && session.TownPeerPositionDeadline != 0 &&
                                 Environment.TickCount64 >= session.TownPeerPositionDeadline)
                                 await SyncTownPresenceAsync(session, 0, Array.Empty<byte>());
@@ -209,6 +210,7 @@ public sealed partial class GameServer
                         await ReconcileTicketProjectionAsync(stream, session, op);
                         await DispatchAsync(stream, session, remote, op, body);
                         if (session.TakenOver) break;
+                        if(session.Ozma is {Phase:2})await PollOzmaThroneAsync(session);
                         if(session.Ozma!=null && session.Phase=="Town" && session.DungeonId==0)
                             await SyncOzmaMeterAsync(session,"tick");
                     await SyncTownPresenceAsync(session, op, body);
@@ -1035,6 +1037,9 @@ public sealed partial class GameServer
             if(session.TownPeerPositionDeadline==0&&peer.Phase=="Town"&&!peer.TownAvatarRefreshPending)await SendTownPeerInfoAsync(peer,session);
         }
         await RestoreTownPartyMembershipAsync(session);
+        // The returning client has now built its town actors. Replace the partial
+        // snapshot it received while other squad members were still in the dungeon.
+        if(session.NeedTownAvatarResend)await RestoreOzmaTownMapAsync(session);
             await RefreshTownSkillsAsync(stream,session);
         session.TownAvatarRefreshPending = false;
         session.NeedTownAvatarResend = false;
@@ -4367,7 +4372,8 @@ public sealed partial class GameServer
                 if(!validTutRoute){await SendAsync(stream,s,1,16,Packets.Fail(20),"tutorial-route-mismatch16");break;}
                 s.Phase="Town";
             }
-            if(s.Phase!="Town")break;
+            bool ozmaTransfer=_specialDispatch.Value==s && CanTransferOzma(s,BitConverter.ToUInt32(body,0));
+            if(s.Phase!="Town" && !ozmaTransfer)break;
             var entry=StorySelector.Resolve(s,body);
             if(entry.Dungeon!=BitConverter.ToUInt32(body,0)){
                 _log.Write($"DIAG story-route char={s.Selected?.Id} requested={BitConverter.ToUInt32(body,0)} dungeon={entry.Dungeon} hint={entry.Hint}");
@@ -4478,12 +4484,18 @@ var wisdomDrops=Drops.Read();
 			// op42 can send the player back to the pre-entry position.
 			if(s.DisassemblyShop!=null)await CloseNativeShopAsync(stream,s);
             s.VisitingMachine=null;
+            if(!ozmaTransfer){
             s.PreDungeonTown = s.Town;
 			s.PreDungeonArea = s.Area;
 			s.PreDungeonX = s.X;
 			s.PreDungeonY = s.Y;
 			s.PreDungeonDir = s.Dir;
-			if (TutorialCatalog.IsTutorial(s.DungeonId) && (object)s.Selected != null && CharStore.IsTutorialFinished(s.Selected))
+            }else{
+                s.OzmaPersonal=null;
+                s.MapId=0;s.Room=0;
+                _log.Write($"DIAG ozma-side-transfer char={s.Selected.Id} to={s.DungeonId}");
+            }
+            if (TutorialCatalog.IsTutorial(s.DungeonId) && (object)s.Selected != null && CharStore.IsTutorialFinished(s.Selected))
 			{
 				var introRoute = BladeIntroExit(s);
                 s.Town = (uint)(introRoute?.Town[0] ?? 38);
@@ -4664,7 +4676,8 @@ var wisdomDrops=Drops.Read();
             }
             await SendAsync(stream, s, 1, 37, Packets.Ack(), "ack-finish-loading37");
             if(s.MapId!=0 && RoomClearedFor(s))await SeriesFactAsync(stream,s,"map",s.MapId);
-			await SendAsync(stream, s, 0, 30, new byte[5], "finish-loading30-zeros");
+			if(s.OzmaRoomTransition)await SendOzmaRoomBeforeFinishAsync(s);
+            await SendAsync(stream, s, 0, 30, new byte[5], "finish-loading30-zeros");
 
 			await SendAsync(stream, s, 0, 19, SkillInfoFor(s, false, AvailableSp(s, s.Selected?.Level ?? 1), AvailableTp(s)), "finish-skill19");
 			await SendSkillSwitchAsync(stream, s, "finish-1361");
@@ -4724,7 +4737,7 @@ var wisdomDrops=Drops.Read();
               if(s.SpecialRunKind==12&&s.CosmoFiend!=null&&s.CosmoFiend.CoinsUsed>=CosmoFiendWarRun.CoinLimit){_log.Write($"DIAG cosmofiend-coin-limit id={s.Selected.Id} used={s.CosmoFiend.CoinsUsed} limit={CosmoFiendWarRun.CoinLimit}");await SendAsync(stream,s,1,41,new byte[]{0,0,0},"coin-rejected41-cosmofiend-limit");break;}
               if(s.SpecialRunKind==11&&s.BlackCrow!=null&&s.BlackCrow.CoinsUsed>=s.BlackCrow.CoinLimit){_log.Write($"DIAG blackcrow-coin-limit id={s.Selected.Id} used={s.BlackCrow.CoinsUsed} limit={s.BlackCrow.CoinLimit}");await SendAsync(stream,s,1,41,new byte[]{0,0,0},"coin-rejected41-blackcrow-limit");break;}
               var revived=_store.SpendRevivalCoin(s.Selected);
-              if(revived!=null){ApplyTicketRow(s,revived);if(s.Ozma!=null)await SyncOzmaMeterAsync(s,"coin");if(s.Oculus!=null){s.Oculus.CoinsUsed++;_log.Write($"DIAG oculus-coin-used id={s.Selected.Id} used={s.Oculus.CoinsUsed} limit={s.Oculus.CoinLimit}");}if(s.SiroccoChallenge!=null){s.SiroccoChallenge.CoinsUsed++;_log.Write($"DIAG sirocco-challenge-coin-used id={s.Selected.Id} used={s.SiroccoChallenge.CoinsUsed} limit={SiroccoChallengeDungeons.CoinLimit}");}if(s.Sirocco!=null){s.Sirocco.CoinsUsed++;_log.Write($"DIAG sirocco-raid-coin-used id={s.Selected.Id} used={s.Sirocco.CoinsUsed} limit={SiroccoDungeons.CoinLimitFor(s.DungeonId)}");}if(s.Prey!=null){s.Prey.CoinsUsed++;_log.Write($"DIAG prey-coin-used id={s.Selected.Id} used={s.Prey.CoinsUsed} limit={PreyRun.CoinLimit}");}if(s.CosmoFiend!=null){s.CosmoFiend.CoinsUsed++;_log.Write($"DIAG cosmofiend-coin-used id={s.Selected.Id} used={s.CosmoFiend.CoinsUsed} limit={CosmoFiendWarRun.CoinLimit}");}if(s.BlackCrow!=null){s.BlackCrow.CoinsUsed++;var bc2002=BuildBlackCrowState2002(s.BlackCrow,2);foreach(var bcMember in SpecialMembers(s))await SendAsync(bcMember.Stream,bcMember,0,2002,bc2002,"blackcrow-coin2002");_log.Write($"DIAG blackcrow-coin-used id={s.Selected.Id} used={s.BlackCrow.CoinsUsed} limit={s.BlackCrow.CoinLimit}");}s.PlayerDead=false;await SendAsync(stream,s,1,41,new byte[]{1,(byte)revived.Id,(byte)(revived.Id>>8),0},"coin-accepted41");await PublishPlayerLifeAsync(s);await SendAsync(stream,s,0,14,Packets.UpdateItem14(1,1,CharStore.GetInventory(revived).Where(i=>i.ItemId==1).Sum(i=>i.Count)),"revival-balance14");foreach(var oldCoin in beforeCoins.Where(i=>i.ItemId==1&&i.Slot!=1)){var next=CharStore.GetInventory(revived).FirstOrDefault(i=>i.Slot==oldCoin.Slot);if(next!=oldCoin)await SendAsync(stream,s,0,14,Packets.UpdateItem14(oldCoin.Slot,next.Count>0?1:uint.MaxValue,next.Count),"revival-coin14");}break;}
+              if(revived!=null){ApplyTicketRow(s,revived);if(s.Ozma!=null){s.Ozma.NoteThroneRevive(s.DungeonId);await SyncOzmaMeterAsync(s,"coin");}if(s.Oculus!=null){s.Oculus.CoinsUsed++;_log.Write($"DIAG oculus-coin-used id={s.Selected.Id} used={s.Oculus.CoinsUsed} limit={s.Oculus.CoinLimit}");}if(s.SiroccoChallenge!=null){s.SiroccoChallenge.CoinsUsed++;_log.Write($"DIAG sirocco-challenge-coin-used id={s.Selected.Id} used={s.SiroccoChallenge.CoinsUsed} limit={SiroccoChallengeDungeons.CoinLimit}");}if(s.Sirocco!=null){s.Sirocco.CoinsUsed++;_log.Write($"DIAG sirocco-raid-coin-used id={s.Selected.Id} used={s.Sirocco.CoinsUsed} limit={SiroccoDungeons.CoinLimitFor(s.DungeonId)}");}if(s.Prey!=null){s.Prey.CoinsUsed++;_log.Write($"DIAG prey-coin-used id={s.Selected.Id} used={s.Prey.CoinsUsed} limit={PreyRun.CoinLimit}");}if(s.CosmoFiend!=null){s.CosmoFiend.CoinsUsed++;_log.Write($"DIAG cosmofiend-coin-used id={s.Selected.Id} used={s.CosmoFiend.CoinsUsed} limit={CosmoFiendWarRun.CoinLimit}");}if(s.BlackCrow!=null){s.BlackCrow.CoinsUsed++;var bc2002=BuildBlackCrowState2002(s.BlackCrow,2);foreach(var bcMember in SpecialMembers(s))await SendAsync(bcMember.Stream,bcMember,0,2002,bc2002,"blackcrow-coin2002");_log.Write($"DIAG blackcrow-coin-used id={s.Selected.Id} used={s.BlackCrow.CoinsUsed} limit={s.BlackCrow.CoinLimit}");}s.PlayerDead=false;await SendAsync(stream,s,1,41,new byte[]{1,(byte)revived.Id,(byte)(revived.Id>>8),0},"coin-accepted41");await PublishPlayerLifeAsync(s);await SendAsync(stream,s,0,14,Packets.UpdateItem14(1,1,CharStore.GetInventory(revived).Where(i=>i.ItemId==1).Sum(i=>i.Count)),"revival-balance14");foreach(var oldCoin in beforeCoins.Where(i=>i.ItemId==1&&i.Slot!=1)){var next=CharStore.GetInventory(revived).FirstOrDefault(i=>i.Slot==oldCoin.Slot);if(next!=oldCoin)await SendAsync(stream,s,0,14,Packets.UpdateItem14(oldCoin.Slot,next.Count>0?1:uint.MaxValue,next.Count),"revival-coin14");}break;}
             }
             await SendAsync(stream,s,1,41,new byte[]{0,0,0},"coin-rejected41");break;
         case 39:
@@ -6009,6 +6022,27 @@ var wisdomDrops=Drops.Read();
 			{
 				RemoveTownView(source);
 			}
+            var sessions=await RefreshTownViewsLockedAsync(source,op);
+			if (disconnected || landing || !movement || source.Phase != "Town" || source.Selected == null)
+			{
+				return;
+			}
+			List<byte> move = new List<byte>();
+			Wire.PutU16(move, (ushort)source.Selected.Id);
+			move.AddRange(body.AsSpan(0, 7).ToArray());
+			foreach (GameSession item2 in sessions.Where((GameSession s) => SharesTown(source, s)))
+			{
+				await SendToSessionAsync(item2, 0, 22, move.ToArray(), $"town-peer-position22 char={source.Selected.Id} to={item2.Selected.Id}");
+			}
+		}
+		finally
+		{
+			_townGate.Release();
+		}
+	}
+
+    private async Task<GameSession[]> RefreshTownViewsLockedAsync(GameSession source,ushort op)
+    {
 			GameSession[] sessions = (from s in _online.Values.Distinct()
 				where s.Selected != null && s.Stream != null
 				select s).ToArray();
@@ -6046,10 +6080,26 @@ var wisdomDrops=Drops.Read();
 				bool reload = flag;
 				reload |= value != null && (value.Town != target.Town || value.Area != target.Area || value.Port != target.GamePort);
 				HashSet<int> known = value?.Peers ?? new HashSet<int>();
-				foreach (int item in known.Except(ids))
+				bool refreshOzmaMembers=false;
+                foreach (int item in known.Except(ids))
 				{
 					List<byte> list = new List<byte>();
-					Wire.PutU16(list, (ushort)item);
+                    // N6 means exit game on V34. A live squadmate walking to the
+                    // next raid area stays in the party and keeps the same relay.
+                    // N24 updates visibility. Replay N2 on reunion, never N9/N11.
+                    if (_online.TryGetValue(item,out var moved) && moved.Phase=="Town" &&
+                        moved.Stream!=null && moved.Selected?.Id==item && SameActiveParty(target,moved) &&
+                        target.Anton!=null && ReferenceEquals(target.Anton,moved.Anton) &&
+                        IsAnyRaidChannel(target) && (moved.Town!=target.Town || moved.Area!=target.Area))
+                    {
+                        target.KnownTownActors.TryRemove(item,out _);
+                        if(moved==source)
+                            await SendToSessionAsync(target,0,23,Packets.UserArea((uint)item,moved.Town,moved.Area,moved.X,moved.Y,moved.Dir),
+                                $"raid-peer-area23 char={item} to={target.Selected.Id}");
+                        _log.Write($"DIAG raid-peer-area viewer={target.Selected.Id} peer={item} party={target.PartyId} keep-relay");
+                        continue;
+                    }
+                    Wire.PutU16(list, (ushort)item);
 					await SendToSessionAsync(target, 0, 6, list.ToArray(), $"town-peer-leave6 char={item} to={target.Selected.Id}");
                     // Always drop the cached actor on leave, even for a party member:
                     // the client clears the actor on op6, so a reunion must replay op2.
@@ -6064,9 +6114,24 @@ var wisdomDrops=Drops.Read();
                         target.LastUdpHostSlot = byte.MaxValue;
                         await SendPartyHostAsync(target, _parties.Members(target.PartyId));
                     }
+                    if(target.Ozma is {Link.Team:true} oz && oz.Link.Seats.ContainsKey(item))
+                    {
+                        // N6 also removes the actor used by the raid roster. N752 carries
+                        // a state byte only. Restore the identity of a live raider, not
+                        // a town position, party host, or a second participation event.
+                        if(departed!=null && !SameActiveParty(target,departed) &&
+                           !oz.Finished && !oz.Failed && BattleMember(target,oz,target.GamePort) &&
+                           BattleMember(departed,oz,target.GamePort) && Visiting(departed))
+                        {
+                            await SendTownPeerInfoAsync(target,departed);
+                            _log.Write($"DIAG ozma-identity2 viewer={target.Selected.Id} peer={item} after=leave6");
+                        }
+                        refreshOzmaMembers=true;
+                    }
                     target.KnownTownActors.TryRemove(item,out _);
 				}
-				foreach (GameSession peer in peers.Where((GameSession s) => reload || !known.Contains(s.Selected.Id)))
+				if(refreshOzmaMembers && target.Ozma is { } raid)await SyncRaidMarksAsync(target,raid,replay:true);
+                foreach (GameSession peer in peers.Where((GameSession s) => reload || !known.Contains(s.Selected.Id)))
 				{
                     if (!SameActiveParty(target,peer) || !target.KnownTownActors.ContainsKey(peer.Selected.Id))
                         await SendTownPeerInfoAsync(target,peer);
@@ -6079,22 +6144,7 @@ var wisdomDrops=Drops.Read();
 				}
 				_townViews[target] = new TownView(target.Town, target.Area, target.GamePort, ids);
 			}
-			if (disconnected || landing || !movement || source.Phase != "Town" || source.Selected == null)
-			{
-				return;
-			}
-			List<byte> move = new List<byte>();
-			Wire.PutU16(move, (ushort)source.Selected.Id);
-			move.AddRange(body.AsSpan(0, 7).ToArray());
-			foreach (GameSession item2 in sessions.Where((GameSession s) => SharesTown(source, s)))
-			{
-				await SendToSessionAsync(item2, 0, 22, move.ToArray(), $"town-peer-position22 char={source.Selected.Id} to={item2.Selected.Id}");
-			}
-		}
-		finally
-		{
-			_townGate.Release();
-		}
+            return sessions;
 	}
 }
 

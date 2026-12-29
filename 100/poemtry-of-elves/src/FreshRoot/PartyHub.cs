@@ -55,10 +55,17 @@ public sealed class PartyHub
 		}
 	}
 
-    internal bool RestoreSeat(uint partyId, string account, uint charId, Dictionary<int,int> order)
+    internal bool RestoreSeat(uint partyId, string account, uint charId, Dictionary<int,int> order, bool restoreSolo=false)
     {
         lock (_gate)
         {
+            if(restoreSolo){
+                if(partyId==0 || partyId>=_nextId || _parties.ContainsKey(partyId) ||
+                    !order.TryGetValue((int)charId,out var original) || original!=0)return false;
+                _parties.Add(partyId,[(account,charId)]);
+                _lootNext[partyId]=0;
+                return true;
+            }
             if (!_parties.TryGetValue(partyId, out var list) || list.Count is 0 or >= 4 ||
                 !order.TryGetValue((int)charId, out int position) ||
                 list.Any(m => m.Account == account || m.CharId == charId || !order.ContainsKey((int)m.CharId)))
