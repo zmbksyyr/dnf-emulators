@@ -1,6 +1,72 @@
 use super::*;
 
 #[test]
+fn starter_weapon_uses_mapped_binding_durability_and_repair_price() -> anyhow::Result<()> {
+    use crate::session::Scene;
+
+    let client = crate::tests::app().resources.catalog.jobs[&16].weapons[1];
+    assert_ne!(client, 71);
+    let items =
+        std::env::temp_dir().join(format!("s9a5-starter-repair-{}.json", std::process::id()));
+    std::fs::write(
+        &items,
+        serde_json::to_vec(&json!([{
+            "template":71,"name":"Weapon","max_stack":1,"equipment_slot":0,"bind_on_equip":true,
+            "client_equipment":{"template":client,"durability":3},
+            "repair":{"grade":1,"price":60,"rate":0.5}
+        }]))?,
+    )?;
+    let app = App::fixture_from_config(&crate::Config {
+        database: ":memory:".into(),
+        items: Some(items.clone()),
+        ..Default::default()
+    });
+    std::fs::remove_file(items)?;
+    let app = app?;
+    let before = app.db.edit_assets(2, 0, |assets, _| assets.credit(10))?;
+    assert_eq!(
+        before.items[0].template,
+        app.resources.starter_weapons[&(16, 1)]
+    );
+    assert!(!before.items[0].bound());
+    let (mut session, _) = crate::tests::login(&app, 91, 1);
+    let remove = charm_move(9, 0, 3, 12, client);
+    app.dispatch(&mut session, 19, &remove, 0)?;
+    app.dispatch(&mut session, 19, &charm_move(9, client, 3, 12, 0), 0)?;
+    let worn = app.db.assets(2)?;
+    assert!(worn.items[0].bound());
+    assert_eq!(worn.items[0].identity(), before.items[0].identity());
+
+    session.scene = Scene::Island;
+    session.island.stage = game::legions::Stage::Fighting;
+    let wear = app.dispatch(&mut session, 48, &[12], 0)?;
+    assert_eq!(wear[0].id, 14);
+    assert_eq!(&wear[0].body[..5], &[3, 1, 0, 12, 0]);
+    assert_eq!(wear[0].body[3 + 0x59], 1);
+    assert_eq!(wire::u32at(&wear[0].body, 5)?, client);
+    assert_eq!(wire::u16at(&wear[0].body, 14)?, 2);
+    assert_eq!(app.db.assets(2)?.items[0].durability, Some(2));
+    session.scene = Scene::Town;
+    let repair = app.dispatch(&mut session, 23, &[3, 12, 0, 255, 255, 0, 0, 0], 0)?;
+    assert_eq!(repair.len(), 2);
+    assert_eq!(repair[0], wire::a(23, [1, 4, 0, 0, 0, 3, 12, 0, 0, 0]));
+    assert_eq!(repair[1].id, 14);
+    assert_eq!(&repair[1].body[..5], &[3, 1, 0, 12, 0]);
+    assert_eq!(wire::u16at(&repair[1].body, 14)?, 3);
+    let saved = app.db.assets(2)?;
+    assert_eq!(saved.gold, 4);
+    assert_eq!(saved.items, worn.items);
+    let removed = app.dispatch(&mut session, 19, &remove, 0)?;
+    let row = removed[1].body[5..]
+        .chunks_exact(203)
+        .find(|row| row[..2] == [9, 0])
+        .unwrap();
+    assert_eq!(wire::u16at(row, 11)?, 3);
+    assert_eq!(row[0x59], 1);
+    Ok(())
+}
+
+#[test]
 fn growth_reward_keeps_force_trade_attach_through_wear_and_repair() -> anyhow::Result<()> {
     use crate::session::Scene;
 
