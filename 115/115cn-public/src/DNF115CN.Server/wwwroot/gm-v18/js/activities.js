@@ -229,7 +229,9 @@
     chips.append(element('span', 'am-chip', `活动 ID ${row.id} · ${row.region} · ${categories[row.category] ?? '分类 ' + row.category}`),
       element('span', 'am-badge', extension(row.path)), element('span', 'am-state ' + tone, stateText));
     const path = element('p', 'am-path', row.path.toLowerCase());
-    path.append(element('span', '', ' • 仅接通活动开关与日历，玩法与领取协议待接通'));
+    path.append(element('span', '', row.id === 4171
+      ? ' • 命运抉择Ⅱ：开启后可进入副本，按实际完成的阶段结算。'
+      : ' • 活动开关与日历不代表对应玩法和奖励已开启。'));
     const checks = element('p', 'am-checks');
     for (const [label, ok, detail] of [
       ['脚本', row.form === 'ok', { ok: '', unsupported: '加密', absent: '缺失' }[row.form]],

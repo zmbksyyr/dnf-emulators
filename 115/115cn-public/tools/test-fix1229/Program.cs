@@ -173,6 +173,31 @@ try
         store.List(owner,hero.Id).Single(x=>x.Item==stone).State[13] == 0, "wearing stone removes seal");
     Check(!(bool)access.Invoke(null, [def, true, store.List(owner,hero.Id).Single(x=>x.Item==stone).State])!,
         "opened stone no longer accepted by account vault");
+    // Use the actual PVF recipes, with one shared vault and a nonzero wallet.
+    Sql($"UPDATE account_storage SET gold=105000000 WHERE account_id={owner}");
+    Grant(10404718,124);
+    Grant(10404807,125,1008);
+    Grant(10404719,126,2020);
+    Grant(10361516,127,5);
+    var craft = new Cn115SoleEquipment(store, inv, delivery, opts, catalog, (lo,hi)=>lo);
+    var make = new byte[16];
+    BinaryPrimitives.WriteUInt32LittleEndian(make.AsSpan(1),stone);
+    make[5]=1;
+    var made = craft.Execute(hero,2290,"make",make);
+    var newStone = store.List(owner,hero.Id).Single(x=>x.Item==stone && x.Address.Space==0);
+    Check(made.Response[0]==1 && store.Gold(owner,hero.Id)==40000000 && store.AccountVaultGold(owner,hero.Id)!.Gold==5000000,
+        "real recipe creates one stone from vault gold");
+    Check(craft.Execute(hero,2290,"make",make).Replayed &&
+        store.List(owner,hero.Id).Count(x=>x.Item==stone && x.Address.Space==0)==1, "creation replay no duplicate");
+    var raise = new byte[16];
+    BinaryPrimitives.WriteInt16LittleEndian(raise.AsSpan(2),newStone.Address.Slot);
+    raise[4]=1;
+    Check(craft.Execute(hero,2289,"quality",raise).Response[0]==1 && store.Gold(owner,hero.Id)==40000000 &&
+        store.AccountVaultGold(owner,hero.Id)!.Gold==1000000 &&
+        SoleEquipmentCn115.Quality(store.List(owner,hero.Id).Single(x=>x.Instance==newStone.Instance).State)==
+            SoleEquipmentCn115.Quality(newStone.State)+5, "real recipe raises precision from vault gold");
+    Check(craft.Execute(hero,2289,"quality",raise).Replayed &&
+        store.AccountVaultGold(owner,hero.Id)!.Gold==1000000, "quality replay no duplicate charge");
     Console.WriteLine($"PASS {passed} repair checks");
 }
 finally
