@@ -1332,7 +1332,7 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 				{
 					flag2 = (uint)(i.Address.Slot - 27) <= 4u;
 				}
-				flag = flag2 || (shield && i.Address.Slot == 24);
+				flag = flag2 || (i.Address.Slot == Cn115EquipmentSlots.SubWeapon && (shield || FitsSubWeapon(character, i.Item)));
 			}
 			return flag;
 		}).Select((InventoryItemRecord item) =>

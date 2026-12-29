@@ -114,6 +114,8 @@ try
     Check(inv.CanPlace(warrior, store.List(owner, hero.Id).Single(x => x.Item == 28208), new(3,24)), "actual subweapon eligibility");
     Check(inv.MoveWithResponse(warrior, shield, "wear") != null &&
         store.List(owner, hero.Id).Single(x=>x.Item==28208).Address == new ItemAddress(3,24), "subweapon equips through C19");
+    Check(inv.RosterAppearance(warrior).Any(x=>x.Slot == 24) &&
+        !inv.RosterAppearance(warrior with {Growth=3}).Any(x=>x.Slot == 24), "subweapon only visible in matching roster");
     var takeOff = new ItemMoveCn115.Request(3, 24, 28208, 0, 0, 9, 0, 0);
     Check(inv.MoveWithResponse(warrior, takeOff, "remove") != null &&
         store.List(owner, hero.Id).Single(x=>x.Item==28208).Address == new ItemAddress(0,9), "subweapon unequips");
@@ -178,4 +180,3 @@ finally
     db.ClearPool();
     temp.Delete(true);
 }
-
