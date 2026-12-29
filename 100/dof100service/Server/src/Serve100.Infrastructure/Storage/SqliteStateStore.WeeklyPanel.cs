@@ -52,9 +52,9 @@ public sealed partial class SqliteStateStore:ILocalWeeklyPanelStore
             weeks.Parameters.AddWithValue("$week",$"{LocalCountedDungeon.Prefix}{LocalCountedDungeon.Revelation}:{period.Week}:*");
             int revelation=checked((int)(long)weeks.ExecuteScalar()!);
             // 同一快照按主键前缀取数，不读其他角色的背包、掉落以及结算明细。
-            string[] prefixes=["prey:","fiendwar:","siroco:","ozma-normal:","hope-entry:","valley-dazzle-",
+            string[] prefixes=["prey:","fiendwar:","siroco:","ozma-normal:","hope-entry:","hope-ticket:","valley-dazzle-",
                 "evildom-entry:","evildom-credit:",LocalCountedDungeon.Prefix,"oculus-entry:","exile-entry:",
-                "exile-entry-ticket:","crow-entry:","crow-restore:","siroco-attempt:","dungeon-special:"];
+                "exile-entry-ticket:","crow-entry:","crow-restore:","siroco-attempt:","dungeon-special:",LocalDungeonSpecialRewardCredits.Prefix];
             using var query=db.StoreCommand();query.Transaction=tx;
             query.CommandText=string.Join(" UNION ALL ",prefixes.Select((_,n)=>
                 $"SELECT receipt_key,CAST(receipt_json AS BLOB) FROM local_receipt_entries WHERE character_id=$id AND receipt_key GLOB $p{n}"));

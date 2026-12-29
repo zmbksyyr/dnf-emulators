@@ -200,6 +200,10 @@ public static class Program
             builder.Services.AddSingleton<LocalAvatarDrillCatalog>();
             builder.Services.AddSingleton<LocalEmblemSocketCatalog>();
             builder.Services.AddSingleton<ILocalInventoryActionCatalog,LocalInventoryActionCatalog>();
+            builder.Services.AddSingleton<ILocalCountTicketCatalog,LocalCountTicketCatalog>();
+            builder.Services.AddSingleton<ILocalTagItemCatalog,LocalTagItemCatalog>();
+            builder.Services.AddSingleton<ILocalRentalCatalog,LocalRentalCatalog>();
+            builder.Services.AddSingleton<ILocalWeddingCatalog,LocalWeddingCatalog>();
             builder.Services.AddSingleton<LocalAvatarConversionCatalog>();
             builder.Services.AddSingleton<LocalAvatarDisassemblyCatalog>();
             builder.Services.AddSingleton<LocalEmblemCompoundCatalog>();
@@ -644,10 +648,16 @@ public static class Program
         routes=LocalAncientHeroLuckyBoxModule.Routes(routes,services.GetRequiredService<LocalGmOperatorService>());
         routes=LocalFissureWatcherModule.Routes(routes);
         routes=routes.Concat(LocalAdventureModule.Routes(services.GetRequiredService<AdventureResources>().Rules,services.GetService<LocalPartyWorld>()));
+        if(delegatedCombat)routes=LocalTagItemModule.Routes(routes,services.GetRequiredService<ILocalTagItemCatalog>(),services.GetService<LocalPartyWorld>(),
+            id=>services.GetRequiredService<LocalCommerceCatalog>().PrepareGrantedItem(id,services.GetRequiredService<LocalPvfItemTemplates>()));
         routes=LocalBattlePassModule.Routes(LocalPremiumModule.Routes(routes),()=>services.GetRequiredService<LocalCommerceCatalog>().BattlePass,
             services.GetRequiredService<LocalGuildService>().DailyContribution);
         routes=LocalPrivilegeModule.Routes(routes,id=>services.GetRequiredService<LocalCommerceCatalog>()
             .PrepareGrantedItem(id,services.GetRequiredService<LocalPvfItemTemplates>()),quests:quests);
+        if(delegatedCombat)routes=LocalRentalModule.Routes(routes,services.GetRequiredService<ILocalRentalCatalog>(),
+            id=>services.GetRequiredService<LocalCommerceCatalog>().PrepareGrantedItem(id,services.GetRequiredService<LocalPvfItemTemplates>()));
+        if(delegatedCombat)routes=LocalWeddingModule.Routes(routes,services.GetRequiredService<ILocalWeddingCatalog>(),
+            ()=>((LocalDungeonCatalog)services.GetRequiredService<ILocalDungeonCatalog>()).Couple);
         routes=LocalAutomaticRepairModule.Routes(routes);
         routes=LocalCharacterServiceModule.Routes(LocalHpMpModule.Routes(routes.Concat(LocalSevenBuffModule.Routes())));
         routes=LocalCrystalContractModule.Routes(routes);
@@ -676,18 +686,22 @@ public static class Program
         routes=LocalWeeklyMissionModule.Routes(routes);
         var titleBook=services.GetRequiredService<LocalTitleBookCatalog>();
         var titles=new LocalTitleQuestModule(()=>titleBook.Rules);
+        routes=routes.Concat(LocalMenuModule.Routes(services.GetRequiredService<SqliteStateStore>(),services.GetService<LocalPartyWorld>()));
+        routes=routes.Concat(LocalInquiryModule.Routes(services.GetService<LocalPartyWorld>(),(session,character,category)=>titles.Project(session,character,category)));
         routes=LocalInventoryActionModule.Routes(routes,quests,titles,services.GetRequiredService<SqliteStateStore>(),
             services.GetRequiredService<ILocalInventoryActionCatalog>());
+        if(delegatedCombat)routes=LocalCountTicketModule.Routes(routes,services.GetRequiredService<ILocalCountTicketCatalog>());
         routes=titles.Observe(routes);
         routes=LocalAvatarPresetModule.Routes(routes);
         routes=services.GetRequiredService<LocalGuildService>().ScrollRoutes(routes);
         routes=LocalFavorModule.Routes(routes);
         routes=LocalWeeklyPanelModule.Routes(routes);
+        routes=LocalMoodModule.Routes(routes,services.GetService<LocalPartyWorld>());
         LocalMileageLedger.Store=services.GetService<SqliteStateStore>();
         routes=LocalNativeGapModule.Routes(LocalPartyDungeonModule.Routes(NativeFinishedModule.Routes(LocalTutorialModule.Routes(LocalInventoryAcquisitionModule.Routes(LocalPetCareModule.Routes(LocalCommerceModule.WithCatalog(LocalFateBoxModule.Routes(LocalFateModule.Routes(routes,services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule,mining:true),
             services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<ILocalFateRewardBoxCatalog>()),services.GetRequiredService<ILocalCommerceCatalog>()),services.GetRequiredService<LocalCommerceCatalog>().PetCare))),
             ()=>services.GetRequiredService<LocalCommerceCatalog>().BattlePass,services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule,services.GetRequiredService<SqliteStateStore>(),titles,
-            supportStore:services.GetRequiredService<SqliteStateStore>(),quests:quests),services.GetService<LocalPartyWorld>()),
+            supportStore:services.GetRequiredService<SqliteStateStore>(),quests:quests,documents:services.GetRequiredService<SqliteStateStore>()),services.GetService<LocalPartyWorld>()),
             services.GetService<SqliteStateStore>(),titles);
         if(delegatedCombat)routes=LocalAeternaModule.Collect(routes,(LocalDungeonCatalog)services.GetRequiredService<ILocalDungeonCatalog>());
         var itemNames=new System.Collections.Concurrent.ConcurrentDictionary<uint,string?>();
@@ -722,6 +736,20 @@ public static class Program
                 services.GetRequiredService<LocalOculusBossEquipmentCatalog>()),executor);
             executor=new LocalOzmaCompoundExecutor(services.GetRequiredService<SqliteStateStore>(),
                 new LocalOzmaCompoundCatalog(services.GetRequiredService<LocalPvfItemTemplates>()),executor);
+            services.GetRequiredService<LocalPvfItemTemplates>().Prepare([LocalTagItemRules.Creation]);
+            var weddingFacts=new LocalActivityCatalog(services.GetRequiredService<PvfResourceProvider>(),services.GetRequiredService<LocalEquipmentCraftCatalog>());
+            executor=new LocalWeddingExecutor(services.GetRequiredService<SqliteStateStore>(),services.GetRequiredService<ILocalWeddingCatalog>(),id=>
+            {
+                services.GetRequiredService<LocalCommerceCatalog>().PrepareGrantedItem(id,services.GetRequiredService<LocalPvfItemTemplates>());
+                return services.GetRequiredService<ILocalItemTemplates>().Get(id);
+            },(dungeon,level)=>weddingFacts.Recommended(dungeon,level),executor);
+            executor=new LocalRentalExecutor(services.GetRequiredService<SqliteStateStore>(),services.GetRequiredService<ILocalRentalCatalog>(),
+                services.GetRequiredService<ILocalItemTemplates>(),executor);
+            executor=new LocalTagItemExecutor(services.GetRequiredService<SqliteStateStore>(),services.GetRequiredService<ILocalTagItemCatalog>(),
+                ()=>services.GetRequiredService<LocalCommerceCatalog>().BattlePass,()=>services.GetRequiredService<ILocalCommerceCatalog>().AccountCargo,
+                services.GetRequiredService<ILocalItemTemplates>(),executor);
+            executor=new LocalCountTicketExecutor(assets,services.GetRequiredService<ILocalCountTicketCatalog>(),
+                services.GetRequiredService<ILocalDungeonSpecialRewardCatalog>().DailyLimit,executor);
             executor=new LocalRaidItemExecutor(assets,new LocalRaidItemCatalog(services.GetRequiredService<PvfResourceProvider>(),
                 services.GetRequiredService<LocalPvfItemTemplates>()),executor);
             executor=new LocalTalismanExecutor(services.GetRequiredService<SqliteStateStore>(),
@@ -807,6 +835,7 @@ public static class Program
         executor=new LocalPetChangeExecutor(assets,services.GetRequiredService<LocalPetChangeCatalog>(),executor);
         executor=new LocalPetRenameExecutor(assets,services.GetRequiredService<LocalCommerceCatalog>().PetRenames,executor);
         executor=new LocalRandomBoxExecutor(assets,services.GetRequiredService<LocalPvfRandomBoxCatalog>(),executor);
+        executor=new LocalMoodExecutor(services.GetRequiredService<SqliteStateStore>(),()=>titleBook.Rules,executor);
         executor=new LocalWeeklyPanelExecutor(services.GetRequiredService<SqliteStateStore>(),
             new(()=>LocalWeeklyPanelCatalog.Defaults(services.GetRequiredService<PvfResourceProvider>())),executor);
         executor=new LocalFavorExecutor(services.GetRequiredService<SqliteStateStore>(),services.GetRequiredService<Lazy<LocalFavorRules>>(),

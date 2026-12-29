@@ -35,7 +35,7 @@ public static class LocalActorProjection
                 Privilege=owner.Premium.Privilege.Active(now),
                 BlackDiamond=owner.Premium.BlackDiamondExpiresAt>now.ToUnixTimeSeconds()};
         }
-        return LocalEntryPackets.Mode0(Bind(context,LocalUniqueAvatarActionModule.Decorate(context,LocalDisguiseModule.Decorate(context,character))),context.NativeTownProfile140);
+        return LocalEntryPackets.Mode0(Bind(context,LocalUniqueAvatarActionModule.Decorate(context,LocalDisguiseModule.Decorate(context,LocalMoodModule.Decorate(context,character)))),context.NativeTownProfile140);
     }
     private static LocalProficiencyView Proficiency(RouteContext context,LocalCharacter character)
     {

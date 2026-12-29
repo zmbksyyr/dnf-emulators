@@ -536,7 +536,7 @@ public static class LocalDungeonSettlementRules
                 if(run.Definition?.Abaddon!=true)throw new InvalidDataException("Abaddon material belongs to another dungeon");
                 LocalAbaddonRules.RequireReward(assets,run,abaddonReward);
             }
-            if(result.AbaddonMail is {} mail&&(result.AbaddonReward is null||mail.DeliveryKey!=LocalAbaddonMailRules.FinalKey(run.AbaddonEntry!.Day)
+            if(result.AbaddonMail is {} mail&&(result.AbaddonReward is null||!mail.DeliveryKey.StartsWith(LocalAbaddonMailRules.FinalKey(run.AbaddonEntry!.Day),StringComparison.Ordinal)
                 ||mail.Reward.Floor!=0||JsonSerializer.Serialize(mail.Reward.Reward)!=JsonSerializer.Serialize(result.AbaddonReward)))
                 throw new InvalidDataException("Abaddon settlement mail differs from its fixed entitlement");
             if(result.AbaddonTimes is {} times&&(run.Definition?.Abaddon!=true||times.Dungeon!=run.Definition.Id
@@ -1286,7 +1286,8 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             if(result.AbaddonReward is {} fixedMaterial)
             {
                 var row=run.Definition!.AbaddonMailRewards.Single(row=>row.Floor==0);
-                var delivery=LocalAbaddonMailRules.Deliver(resultCharacter,row,LocalAbaddonMailRules.FinalKey(run.AbaddonEntry!.Day),_time.GetUtcNow());
+                var delivery=LocalAbaddonMailRules.Deliver(resultCharacter,row,LocalAbaddonMailRules.FinalKey(run.AbaddonEntry!.Day,
+                    LocalAbaddonRules.Claims(assets.Receipts,run.AbaddonEntry.Day)),_time.GetUtcNow());
                 resultCharacter=delivery.Character;result=result with {AbaddonMail=delivery.Mail};
             }
             if(command is LocalDungeonPlayResultCommand&&run.Definition!.Abaddon)

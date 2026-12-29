@@ -65,7 +65,8 @@ public static class LocalWeeklyPanel
         string attempt=$"siroco-attempt:{period.Week}:";
         Add(20,Prefix(attempt),receipts.ContainsKey(attempt+period.Day)?1:0);
         Add(21,revelationWeek,Prefix($"{LocalCountedDungeon.Prefix}{LocalCountedDungeon.Revelation}:{period.Week}:{period.Day}:"),true);
-        void Card(byte column,uint id)=>Add(column,0,Prefix($"dungeon-special:{id}:{period.Day}:"));
+        void Card(byte column,uint id)=>Add(column,0,Math.Max(0,Prefix($"dungeon-special:{id}:{period.Day}:")
+            -LocalDungeonSpecialRewardCredits.Added(receipts,period.Day,id)));
         Card(10,LocalDungeonSpecialRewardRules.MineOfAbyss);Card(11,LocalDungeonSpecialRewardRules.MemoryLand);
         Card(12,LocalDungeonSpecialRewardRules.CryptOfPain);Card(13,LocalDungeonSpecialRewardRules.DarkTemple);
         for(byte i=0;i<4;i++)Card((byte)(22+i),100000522u+i);

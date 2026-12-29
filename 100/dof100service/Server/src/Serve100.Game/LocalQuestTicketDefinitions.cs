@@ -7,7 +7,7 @@ public interface ILocalGrantedQuestTickets
     LocalQuestTicketDefinition? GetGrantedQuestTicket(uint template);
 }
 
-public enum LocalQuestTicketKind { FirstAwakening,SecondAwakening,ThirdAwakening,AnyQuest,Quest,Achievement,All,Assist,Epic,Side,Gm,LevelUp }
+public enum LocalQuestTicketKind { FirstAwakening,SecondAwakening,ThirdAwakening,AnyQuest,Quest,Achievement,All,Assist,Epic,Side,Gm,LevelUp,LevelClear }
 
 // Acquisition and use keep separate level contracts: native ticket resources can
 // declare minimum0, while an intact ordinary inventory template starts at1.

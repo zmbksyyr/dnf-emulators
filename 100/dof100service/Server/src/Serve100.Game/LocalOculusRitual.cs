@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
+/// <summary>Actor 为 0 时来源是减少进行率的道具：Monster 为道具编号，DeathKey 为使用收据。</summary>
 public sealed record LocalOculusRitualReduction(ushort Actor,uint Monster,string DeathKey,int Percent,long AtTimestamp);
 public sealed record LocalOculusRitualState(long StartedAt,long Frequency,int LimitSeconds,
     ImmutableArray<LocalOculusRitualReduction> Reductions);
@@ -32,10 +33,10 @@ public static class LocalOculusRitualRules
         long previous=state.StartedAt;var actors=new HashSet<ushort>();var deaths=new HashSet<string>(StringComparer.Ordinal);
         foreach(var reduction in state.Reductions)
         {
-            if(reduction is null||reduction.Actor<402||reduction.Monster==0||reduction.Percent is <1 or >100
+            if(reduction is null||reduction.Actor is >0 and <402||reduction.Monster==0||reduction.Percent is <1 or >100
                 ||string.IsNullOrWhiteSpace(reduction.DeathKey)||reduction.DeathKey.Length>256
                 ||reduction.AtTimestamp<previous||reduction.AtTimestamp>observed
-                ||!actors.Add(reduction.Actor)||!deaths.Add(reduction.DeathKey))
+                ||reduction.Actor!=0&&!actors.Add(reduction.Actor)||!deaths.Add(reduction.DeathKey))
                 throw new InvalidDataException("Oculus ritual reduction has an invalid or repeated death source");
             remaining-=(decimal)reduction.AtTimestamp-previous;
             if(remaining<=0)throw new InvalidDataException("A late death cannot reverse an expired Oculus ritual");
@@ -65,6 +66,12 @@ public static class LocalOculusRitualRules
         LocalOculusSceneRules.Validate(account,assets,party,mode,run);
         foreach(var reduction in state.Reductions)
         {
+            if(reduction.Actor==0)
+            {
+                if(assets.Receipts.GetValueOrDefault(reduction.DeathKey)?.Input!=ItemInput(run.RunId,reduction.Monster,reduction.Percent))
+                    throw new InvalidDataException("Oculus ritual item reduction lacks its use receipt");
+                continue;
+            }
             var source=mode.Rules.KillTimeoverBonuses.SingleOrDefault(row=>row.Id==reduction.Monster);
             if(source==default||source.RawValue!=reduction.Percent)
                 throw new InvalidDataException("Oculus ritual reduction differs from the prepared named-monster bonus");
@@ -78,6 +85,17 @@ public static class LocalOculusRitualRules
         var proof=new LocalOculusRitualProof(Policy,run.RunId,mode.Mode,mode.Dungeon.Id,mode.SourceHash,
             state.StartedAt,observedTimestamp,frequency,state.LimitSeconds,state.Reductions,Remaining(state,observedTimestamp));
         ValidateProof(proof);return proof;
+    }
+
+    public static string ItemInput(Guid run,uint item,int percent)=>$"run={run:N};item={item};percent={percent}";
+    public const string ItemPrefix="oculus-time-item:v1:";
+    /// <summary>道具减少仪式进行率，进行率不会低于 0。</summary>
+    public static LocalOculusState UseItem(LocalOculusState party,uint item,string receipt,int percent,long observed)
+    {
+        var state=party.Ritual??throw new InvalidDataException("Oculus admitted ritual clock is absent");
+        if(Remaining(state,observed)==0)throw LocalUseItemRules.Refuse("复活仪式已经完成，道具已保留。");
+        var next=state with {Reductions=state.Reductions.Add(new(0,item,receipt,percent,observed))};
+        return party with {Ritual=next,PrayerProgress=Progress(next,observed)};
     }
 
     public static void ValidateProof(LocalOculusRitualProof proof)

@@ -79,6 +79,7 @@ public sealed partial class SqliteStateStore
                     SELECT @p0,@p1,@p2,@p3 WHERE (SELECT COUNT(*) FROM s9a1_auction_gold WHERE seller=@p0 AND sold=0)<60
                     """,actor.Id,sale.Template,sale.Price,AuctionNow()+sale.Hours*3600);
                 Changed(writer);
+                LogAuction(writer,actor.Id,LocalAuctionLogKind.Consign,sale.Template,1,LocalGoldAction.Amount(sale.Template),sale.Price,AuctionNow());
             };
         }
         else
@@ -116,6 +117,8 @@ public sealed partial class SqliteStateStore
                         writer.Execute("DELETE FROM s9a1_auction_gold WHERE id=@p0 AND seller=@p1 AND sold=@p2 AND (sold=1 OR expires<=@p3)",
                             id,actor.Id,sold?1:0,AuctionNow());
                         Changed(writer);
+                        if(!sold&&rows.Single(r=>r.Id==id) is var late)
+                            LogAuction(writer,actor.Id,LocalAuctionLogKind.Expired,late.Tier,1,LocalGoldAction.Amount(late.Tier),late.Price,AuctionNow());
                     }
                 };
             }
@@ -140,6 +143,8 @@ public sealed partial class SqliteStateStore
                             id,lot.Template,lot.Total,now);
                         Changed(writer);
                         RecordSale(writer,-id,lot.Template,1,lot.Total,now);
+                        LogAuction(writer,row.Seller,LocalAuctionLogKind.Consign,lot.Template,1,gold,lot.Total,now);
+                        LogAuction(writer,actor.Id,LocalAuctionLogKind.Buy,lot.Template,1,gold,lot.Total,now);
                     };
                 }
                 else
@@ -149,6 +154,7 @@ public sealed partial class SqliteStateStore
                     {
                         writer.Execute("DELETE FROM s9a1_auction_gold WHERE id=@p0 AND sold=0 AND seller=@p1",id,actor.Id);
                         Changed(writer);
+                        LogAuction(writer,actor.Id,LocalAuctionLogKind.Refund,lot.Template,1,gold,lot.Total,AuctionNow());
                     };
                 }
             }

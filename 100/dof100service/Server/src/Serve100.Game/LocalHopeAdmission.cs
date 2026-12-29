@@ -4,14 +4,16 @@ namespace Serve100.Game;
 public static class LocalHopeAdmission
 {
     public static string WeekPrefix(long week)=>$"hope-entry:v1:{week}:";
+    /// <summary>入场券抵扣收据。后接恢复的日期，0 表示只恢复周次数。</summary>
+    internal static string TicketPrefix(long week)=>$"hope-ticket:{week}:";
     private static string EntryKey(LocalOculusPeriods period,Guid run)=>$"{WeekPrefix(period.Week)}{period.Day}:{run:N}";
     private static string EntryInput(LocalDungeonState run)=>$"{run.CharacterId}:{run.Definition!.MazeIndex}:{run.Definition.ResourceHash}";
     private static string AreaKey(LocalDungeonState run,byte area)=>$"hope-area:v1:{run.RunId:N}:{area}";
 
     internal static (LocalReceiptCount Daily,LocalReceiptCount Weekly) Counters(LocalOculusPeriods period)
     {
-        string week=WeekPrefix(period.Week);
-        return (new($"{week}{period.Day}:"),new(week));
+        string week=WeekPrefix(period.Week),ticket=TicketPrefix(period.Week);
+        return (new($"{week}{period.Day}:",$"{ticket}{period.Day}:"),new(week,ticket));
     }
 
     public static (int Daily,int Weekly) Used(LocalAssetsSnapshot assets,LocalOculusPeriods period)
