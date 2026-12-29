@@ -537,7 +537,7 @@ public sealed class LocalExpertJobPlanner(ILocalExpertJobCatalog catalog,ILocalE
             if(Result.Enchanted==Guid.Empty)return assets;
             var rows=LocalItemRules.All(assets).ToList();
             int at=rows.FindIndex(x=>x.InstanceId==Result.Enchanted);
-            rows[at]=LocalEquipmentCraftRules.WithAttributes(rows[at],rows[at].Attributes with {Enchantment=Card,EnchantUpgradeCount=Stage});
+            rows[at]=LocalEquipmentCraftRules.WithAttributes(rows[at],rows[at].Attributes with {Enchantment=Card,EnchantUpgradeCount=Stage,RandomTitleEnchant=0});
             return LocalItemRules.WithItems(assets,rows);
         }
     }

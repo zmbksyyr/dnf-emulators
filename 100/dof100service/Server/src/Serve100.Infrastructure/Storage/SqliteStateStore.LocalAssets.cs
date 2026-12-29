@@ -822,6 +822,15 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
                 wallet.Parameters.AddWithValue("$owner",source.OwnerGuid==Guid.Empty?DBNull.Value:source.OwnerGuid.ToString("N"));wallet.Parameters.AddWithValue("$epoch",source.Epoch);
                 if(await wallet.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
             }
+            foreach(uint returned in before.CashPurchases.Keys.Where(key=>!materialized.CashPurchases.ContainsKey(key)))
+            {
+                // 读取时取最近一期，旧周期的行也要一起清掉。
+                using var history=db.StoreCommand();history.Transaction=transaction;
+                history.CommandText="DELETE FROM local_cash_purchases WHERE account=$account AND restriction_id=$id";
+                BindAccount(history);
+                history.Parameters.AddWithValue("$id",(long)returned);
+                await history.ExecuteNonQueryAsync(token);
+            }
             foreach(var purchase in materialized.CashPurchases.Where(p=>before.CashPurchases.GetValueOrDefault(p.Key)!=p.Value))
             {
                 using var history=db.StoreCommand();history.Transaction=transaction;

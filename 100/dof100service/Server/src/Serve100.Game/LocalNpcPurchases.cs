@@ -10,7 +10,10 @@ public sealed record LocalNpcPurchaseDefinition(LocalItemTemplate Product,Immuta
     public ImmutableArray<LocalNpcPurchaseLimit> AdditionalLimits {get;init;}=[];
     public bool ChooseOneMaterial {get;init;}
     public bool FreeEventGrant {get;init;}
+    // [refund purchase item]：买下返还商品时，把这些商品的已购次数退回来。
+    public ImmutableArray<LocalNpcPurchaseRefund> Refunds {get;init;}=[];
 }
+public sealed record LocalNpcPurchaseRefund(uint Template,ImmutableArray<LocalNpcPurchaseLimit> Limits);
 public sealed record LocalNpcPurchaseProof(LocalNpcBuyCommand Request,DateTimeOffset PurchasedAt,uint QualitySeed)
 {public LocalDungeonState? Dungeon {get;init;}}
 public sealed record LocalNpcPurchasePlan(LocalCharacter Character,LocalAssetsSnapshot Assets);
@@ -92,6 +95,24 @@ public static class LocalNpcPurchaseRules
             if(quota.Account)next=next with {CashPurchases=next.CashPurchases.SetItem(Counter(product.TemplateId),purchased)};
             else buyer=buyer with {Gameplay=buyer.Gameplay with {NpcPurchases=buyer.Gameplay.NpcPurchases.SetItem(product.TemplateId,purchased)}};
         }
+        foreach(var refund in rule.Refunds)
+            foreach(var quota in refund.Limits)
+            {
+                var window=Window(buyer,next,refund.Template,quota,proof.PurchasedAt);
+                if(window.Used==0)continue;
+                var left=window.Used>count?new LocalCashPurchaseCount(window.Start,window.Used-count):null;
+                if(quota.Account)
+                {
+                    uint key=Counter(refund.Template);
+                    next=next with {CashPurchases=left is null?next.CashPurchases.Remove(key):next.CashPurchases.SetItem(key,left)};
+                }
+                else
+                {
+                    var used=buyer.Gameplay.NpcPurchases;
+                    buyer=buyer with {Gameplay=buyer.Gameplay with
+                        {NpcPurchases=left is null?used.Remove(refund.Template):used.SetItem(refund.Template,left)}};
+                }
+            }
         return new(buyer,next);
     }
 
