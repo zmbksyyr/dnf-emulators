@@ -83,9 +83,12 @@ impl App {
             };
             let mut reward = None;
             let mut growth = Vec::new();
-            let town_clear = session.scene == Scene::Town
-                && matches!(entry.solo, Some(SoloObjective::ClearMap { .. }))
-                && awakening.is_none();
+            let mut gold_update = None;
+            let town_claim = op == 34 && session.scene == Scene::Town
+                && awakening.is_none() && choices == 0
+                && native.is_none_or(|q| q.npc_range.is_none() && q.dungeon_movie.is_none())
+                && (matches!(entry.solo, Some(SoloObjective::ClearMap { .. }))
+                    || native.is_some_and(|q| matches!(q.objective, Objective::Meet(_))));
             let mut credited = 0;
             let mut collection_reply = collection
                 .filter(|_| op == 34)
@@ -218,18 +221,21 @@ impl App {
                         }
                     }
                     if let Some((updated_role, (updates, awakened))) = updated {
-                        if town_clear {
+                        if town_claim {
                             let catalog = &self.resources.catalog;
                             credited = u32::try_from(
                                 updated_role.cumulative_experience(catalog)?
                                     .checked_sub(role.cumulative_experience(catalog)?)
-                                    .context("清图交付后累计经验减少")?,
+                                    .context("城镇交付后累计经验减少")?,
                             )?;
                         }
                         role = updated_role;
                         next.refresh_role(role.clone());
                         growth = updates;
                         awakened_reply = awakened;
+                    }
+                    if town_claim && gold > 0 && !states[&entry.id].claimed {
+                        gold_update = Some(inventory::gold_update(&assets));
                     }
                     reward = Some(inventory::main_inventory(
                         base,
@@ -278,7 +284,7 @@ impl App {
                         let script = &self.resources.quests.native_quests.scripts()[&quest];
                         quests::hunt_claim(quest, script.condition == "[hunt enemy]")
                     }
-                    (34, _) if town_clear => quests::clear_map_claim(quest, credited),
+                    (34, _) if town_claim => quests::town_claim(quest, credited),
                     _ => quests::acknowledgment(op, quest, remaining),
                 }
             });
@@ -290,6 +296,7 @@ impl App {
                 vec![response]
             };
             packets.extend(reward);
+            packets.extend(gold_update);
             packets.extend(growth);
             if op == 33 && (native.is_none() || collection.is_some()) {
                 return Ok(packets);

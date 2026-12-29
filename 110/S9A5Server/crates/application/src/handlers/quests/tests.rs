@@ -11,7 +11,7 @@ fn town_clear_map_claim_reports_only_new_experience() -> Result<()> {
     app.resources.catalog.experience = vec![0, 1000, 2000];
     app.resources.milestones = resources::quests::milestones::MilestoneCatalog::parse(
         br#"[{"id":19,"name":"Clear courtyard","target":1,"client_quest":35019,
-              "experience":357,"solo":{"kind":"clear_map","dungeon":990,"map":991}}]"#,
+              "gold":25,"experience":357,"solo":{"kind":"clear_map","dungeon":990,"map":991}}]"#,
         &app.resources.items,
     )?;
     app.resources.quests.client_quests = vec![19];
@@ -33,6 +33,7 @@ fn town_clear_map_claim_reports_only_new_experience() -> Result<()> {
         Ok(())
     })?;
     app.dispatch(&mut session, 31, &accept, 3)?;
+    let before = app.db.assets(character)?.gold;
     for (now, expected) in [(4, 200), (5, 0)] {
         let reply = app.dispatch(&mut session, 34, &claim, now)?;
         let ack = &reply[0];
@@ -42,6 +43,15 @@ fn town_clear_map_claim_reports_only_new_experience() -> Result<()> {
         assert_eq!(&ack.body[8..], &[0, 0, 0]);
         assert_eq!(reply.iter().any(|p| p.kind == 0 && p.id == 37), expected != 0);
         assert_eq!(app.db.get(character)?.experience, Some(2000));
+        let assets = app.db.assets(character)?;
+        assert_eq!(assets.gold, before + 25);
+        assert_eq!(reply[1].id, 13);
+        if expected != 0 {
+            assert_eq!(reply[2], inventory::gold_update(&assets));
+            assert_eq!(reply[3].id, 37);
+        } else {
+            assert!(!reply.iter().any(|p| p.id == 14));
+        }
     }
     Ok(())
 }
