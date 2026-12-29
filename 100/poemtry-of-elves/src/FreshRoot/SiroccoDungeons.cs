@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.IO;
 using System.Text.Json;
 
 namespace FreshRoot;
@@ -26,7 +27,7 @@ public static class SiroccoDungeons
         id is (>= 100000231u and <= 100000246u) // Normal / Hard
            or (>= 100000387u and <= 100000402u) // Guide
            or (>= 100000447u and <= 100000462u) // Squad (APC)
-           or (>= 100000343u and <= 100000358u) or 100000550u; // Hard CHN
+           or (>= 100000343u and <= 100000358u) or SiroccoRun.SkyCastle; // Hard CHN
 
     public static bool IsPhase2(uint id) =>
         id is (>= 100000261u and <= 100000274u) // Normal / Hard
@@ -46,7 +47,7 @@ public static class SiroccoDungeons
     public static readonly Lazy<SpecialDungeons.Layout[]> Layouts = new(() =>
     {
         using var f = PvfAssetCache.Open("FreshRoot.sirocco-raid-layouts.json");
-        return JsonSerializer.Deserialize<SpecialDungeons.Layout[]>(f)!;
+        return FixLayouts(JsonSerializer.Deserialize<SpecialDungeons.Layout[]>(f)!);
     });
 
     public static SpecialDungeons.Layout Find(uint id) => Layouts.Value.FirstOrDefault(l => l.Id == id);
@@ -55,6 +56,27 @@ public static class SiroccoDungeons
     {
         using var f = PvfAssetCache.Open("FreshRoot.sirocco-raid-rooms.json");
         foreach (var r in JsonSerializer.Deserialize<SiroccoChallengeDungeons.SpecialRoom[]>(f)!)
-            Packets.RegisterStartMapRoom(r.Id, r.X, r.Y, r.Monsters);
+            Packets.RegisterStartMapRoom(r.Id, r.X, r.Y, FixMonsters(r));
+    }
+
+    // Use fixed legal coordinates from the random boss tables
+    // so both clients load the same room. Keep other layouts unchanged.
+    private static SpecialDungeons.Layout[] FixLayouts(SpecialDungeons.Layout[] layouts)=>
+        layouts.Select(l=>l.Id switch {
+            100000236=>l with {Boss=100000724},
+            100000272=>l with {Boss=100000779},
+            100000348=>l with {Boss=100001358},
+            100000370=>l with {Boss=100001485},
+            _=>l
+        }).ToArray();
+    private static long[][] FixMonsters(SiroccoChallengeDungeons.SpecialRoom r){
+        long boss=r.Id switch {100000724=>109011199,100000846=>109011164,100000779=>109011155,
+            100001358=>109011825,100001419=>109011801,100001485=>109011797,_=>0};
+        if(boss==0&&r.Id is not (100001483 or 100000777))return r.Monsters;
+        var rows=r.Monsters.Select(x=>x.ToArray()).ToArray();
+        if(rows.Length==0)throw new InvalidDataException("缺少随机领主出生位 "+r.Id);
+        if(boss!=0)rows[0][1]=boss;
+        rows[0][3]=boss==0?0:3;
+        return rows;
     }
 }

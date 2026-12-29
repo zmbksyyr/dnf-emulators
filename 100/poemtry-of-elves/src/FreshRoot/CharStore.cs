@@ -1764,17 +1764,23 @@ public sealed partial class CharStore
 	// 的独立背包，FreshRoot 现在没有它的存储与下发管线（ItemContainer13 只回 3 字节空头，
 	// 城镇突发包里 31/38/46/48 容器全是空的）。以下区间与 pool-cleaned 逐条核对过，
 	// 是连续区间、无空洞（符文 8 段、护石 3 段），判定与逐 ID 查表等价。
-	public static bool IsRune(long itemId)
-	{
-		return (itemId >= 10321814 && itemId <= 10321833) || (itemId >= 10324860 && itemId <= 10324899) || (itemId >= 10600191 && itemId <= 10601510) || (itemId >= 10601706 && itemId <= 10607570) || (itemId >= 10607586 && itemId <= 10612565) || (itemId >= 10612806 && itemId <= 10616875) || (itemId >= 10616896 && itemId <= 10617155) || (itemId >= 10617436 && itemId <= 10617695);
-	}
+    // V34 [rune] and [talisman] ranges include both added careers and exclude unused IDs.
+    public static bool IsRune(long itemId) => itemId is
+            >=10321814 and <=10321833 or >=10324860 and <=10324899 or >=10600191 and <=10600640 or
+            >=10600671 and <=10600685 or >=10600701 and <=10600715 or >=10600746 and <=10600760 or
+            >=10600791 and <=10600805 or >=10600821 and <=10600835 or >=10600851 and <=10600865 or
+            >=10600881 and <=10601510 or >=10601706 and <=10601720 or >=10601751 and <=10601765 or
+            >=10601781 and <=10602095 or >=10602111 and <=10603670 or >=10603686 and <=10603730 or
+            >=10603746 and <=10603775 or >=10603791 and <=10603865 or >=10603896 and <=10605410 or
+            >=10605426 and <=10606235 or >=10606251 and <=10606805 or >=10606821 and <=10607570 or
+            >=10607586 and <=10607915 or >=10607931 and <=10607945 or >=10607961 and <=10612565 or
+            >=10612806 and <=10612835 or >=10612851 and <=10616875 or >=10616896 and <=10617155 or
+            >=10617436 and <=10617695 or >=490022310 and <=490022329 or >=490986000 and <=490986199;
 
-	public static bool IsTalisman(long itemId)
-	{
-		return (itemId == 100400000) || (itemId >= 100400002 && itemId <= 100400611) || (itemId >= 100400617 && itemId <= 100401470)
-            // 第五转职的护石使用独立编号，只接受实际护石表中存在的条目。
-            || (itemId is >= 400400000 and < 400401000 && FindTalisman((uint)itemId) != null);
-	}
+    public static bool IsTalisman(long itemId) => itemId is
+            100400000 or >=100400002 and <=100400611 or >=100400617 and <=100401470 or
+            >=400400000 and <=400400023 or >=400400048 and <=400400071 or >=400400800 and <=400400839;
+
     private static readonly HashSet<long> AdditionalGiftEmblems = new(){2500020,2500023,2500026,2500029,2500030,2510022,2510025,2510028,2510031,2510034,2520022,2520025,2520028,2520031,2520034,2530022,2530025,2530028,2530031,2530034,490706381,490706382,490706383};
 	private const long OldMapId = 10164759;
 
@@ -1805,68 +1811,27 @@ public sealed partial class CharStore
 
 	private static (int Start, int End)? PvfStackableTab(long itemId)
 	{
-		if (!PvfResources.Available) return null;
+		if (itemId <= 0 || itemId > uint.MaxValue) return null;
+		var known = BuiltInStackableTab(itemId);
+		if (!PvfResources.Available) return known;
 		return PvfStackableTabs.GetOrAdd(itemId, static id =>
 		{
-			try
+			if (PvfResources.TryReadByListId("list/stackable.lst", (uint)id, out _, out string script))
 			{
-				if (id <= 0 || id > uint.MaxValue) return null;
-				if (!PvfResources.TryReadByListId("list/stackable.lst", (uint)id, out string path, out string script)) return null;
+				// 商城目录同时包含材料、消耗品和礼盒，不能用目录推断背包。
 				string type = PvfParse.Token(script, "stackable type") ?? "";
-				if (type.StartsWith("[material expert job]", StringComparison.OrdinalIgnoreCase)) return ((int Start, int End)?)(233, 288);
-				// [material]/[etc] 只是 PVF 堆叠类型，不等于客户端材料栏：调整箱、增幅书、保护券、
-				// 通行证、任务完成券等商城/活动消耗品同样是 [material]/[etc]。只有非商城目录的
-				// [material] 才归材料栏 121-176；[etc] 与 stackable/cash 下的统一留在消耗品栏 65-120。
-				if (type.StartsWith("[material]", StringComparison.OrdinalIgnoreCase) && !path.StartsWith("stackable/cash/", StringComparison.OrdinalIgnoreCase)) return ((int Start, int End)?)(121, 176);
-				if (type.StartsWith("[quest]", StringComparison.OrdinalIgnoreCase)) return ((int Start, int End)?)(177, 232);
-				if (type.StartsWith("[avatar emblem]", StringComparison.OrdinalIgnoreCase)) return ((int Start, int End)?)(289, 360);
+				if (type == "[material]") {
+					string action = PvfParse.Token(script, "action type") ?? "";
+					if (action.EndsWith("protect equipment]", StringComparison.OrdinalIgnoreCase)) return (65,120);
+					return (121,176);
+				}
+				if (type == "[material expert job]") return (233,288);
+				if (type == "[quest]") return (177,232);
+				if (type == "[avatar emblem]") return (289,360);
+				return null;
 			}
-			catch { }
-			return null;
+			return BuiltInStackableTab(id);
 		});
-	}
-
-	private static bool IsMaterialTabItem(long itemId)
-	{
-		if (MailMaterialIds.Contains(itemId) || itemId is 490014022 or 490023244 || DungeonRewards.IsStoryMaterial(itemId)) return true;
-		var pvfTab = PvfStackableTab(itemId);
-		return pvfTab.HasValue && pvfTab.Value.Start == 121;
-	}
-
-	// 双向纠正旧存档：材料类误落消耗品栏 65-120 的（如新活动材料、PVF [material] 道具）迁回材料/任务/副职业/徽章栏；
-	// 之前被误按 [material]/[etc] 归进材料栏 121-176 的普通消耗品（调整箱、增幅书、通行证等）迁回消耗品栏 65-120。
-	public CharRow NormalizeMaterialSlots(CharRow expected)
-	{
-		if (expected == null) return expected;
-		var inv = GetInventory(expected);
-		bool changed = false;
-		foreach (var item in inv.Where(i => i.Slot is >= 65 and <= 120).ToArray())
-		{
-			var range = CategoryRange(item.ItemId);
-			if (range.Start is not (121 or 177 or 233 or 289)) continue;
-			var used = inv.Select(i => i.Slot).ToHashSet();
-			int target = FirstFreeSlot(used, range.Start, range.End);
-			if (target < 0) continue;
-			int at = inv.FindIndex(i => i.Slot == item.Slot);
-			if (at < 0) continue;
-			inv[at] = (target, item.ItemId, item.Count);
-			changed = true;
-			_log.Write($"DIAG material-slot-normalize char={expected.Id} item={item.ItemId} {item.Slot}->{target} count={item.Count}");
-		}
-		foreach (var item in inv.Where(i => i.Slot is >= 121 and <= 176).ToArray())
-		{
-			var range = CategoryRange(item.ItemId);
-			if (range.Start != 65 || range.End != 120) continue;
-			var used = inv.Select(i => i.Slot).ToHashSet();
-			int target = FirstFreeSlot(used, range.Start, range.End);
-			if (target < 0) continue;
-			int at = inv.FindIndex(i => i.Slot == item.Slot);
-			if (at < 0) continue;
-			inv[at] = (target, item.ItemId, item.Count);
-			changed = true;
-			_log.Write($"DIAG consumable-slot-normalize char={expected.Id} item={item.ItemId} {item.Slot}->{target} count={item.Count}");
-		}
-		return changed ? CommitCharacterState(expected, WithInventory(expected.StateJson, inv)) ?? expected : expected;
 	}
 
 	public static (int Start, int End) CategoryRange(long itemId)
@@ -1890,29 +1855,15 @@ public sealed partial class CharStore
 		{
 			return (Start: 9, End: 64);
 		}
-		int storyTab = DungeonRewards.StoryDropTab(itemId);
-		if (IsMaterialTabItem(itemId))
-		{
-			return (Start: 121, End: 176);
-		}
-		if (storyTab != 0) return (storyTab, storyTab + 55);
-		if (itemId == OldMapId || MailQuestIds.Contains(itemId))
-		{
-			return (Start: 177, End: 232);
-		}
-		if (MailExpertJobMaterialIds.Contains(itemId))
-		{
-			return (Start: 233, End: 288);
-		}
-		if (MailAvatarEmblemIds.Contains(itemId) || AdditionalGiftEmblems.Contains(itemId))
-		{
-			return (Start: 289, End: 344);
-		}
 		var pvfTab = PvfStackableTab(itemId);
-		if (pvfTab.HasValue)
-		{
-			return pvfTab.Value;
-		}
+		if (pvfTab.HasValue) return pvfTab.Value;
+		if (MailMaterialIds.Contains(itemId) || itemId is 490014022 or 490023244 || DungeonRewards.IsStoryMaterial(itemId))
+			return (121,176);
+		int storyTab = DungeonRewards.StoryDropTab(itemId);
+		if (storyTab != 0) return (storyTab, storyTab + 55);
+		if (itemId == OldMapId || MailQuestIds.Contains(itemId)) return (177,232);
+		if (MailExpertJobMaterialIds.Contains(itemId)) return (233,288);
+		if (MailAvatarEmblemIds.Contains(itemId) || AdditionalGiftEmblems.Contains(itemId)) return (289,360);
 		var questRange = QuestRewards.CategoryRange(itemId);
 		if (questRange.HasValue)
 		{
@@ -1989,7 +1940,8 @@ public sealed partial class CharStore
             return (CommitCharacterState(charRow, WithInventory(charRow.StateJson,items)),free[0],1,true);
         }
         var ranked=charRow.StateJson.Contains("EnchantStage",StringComparison.Ordinal)?GetCraftState(charRow):null;
-        int num = items.FindIndex(i=>i.ItemId==itemId && !(ranked?.GetValueOrDefault(i.Slot)?.EnchantStage>0));
+        var destination = CategoryRange(itemId);
+        int num = items.FindIndex(i=>i.ItemId==itemId && MatchesTab(i.Slot,destination) && !(ranked?.GetValueOrDefault(i.Slot)?.EnchantStage>0));
 		int num2;
 		long item;
 		bool item2;
@@ -2015,11 +1967,11 @@ public sealed partial class CharStore
 			num2 = -1;
 			// 快捷栏自动放（2026-12-03 用户定）：快捷栏相当于背包消耗品栏；收到物品时，
 			// 如果是消耗品（CategoryRange 65-120）且快捷栏没满，就按顺序放到快捷栏 3-8 格；
-			// 快捷栏满了再回落到消耗品栏。preferQuickbar=true 的调用方同样走快捷栏。
+			// 快捷栏满了再回落到消耗品栏。preferQuickbar 不得覆盖物品分类。
 			// 所有真实消耗品均可使用快捷栏3-8，不预留虚拟物品槽。
-			(int Start, int End) tuple = CategoryRange(itemId);
+			(int Start, int End) tuple = destination;
 			bool isConsumable = tuple.Start == 65 && tuple.End == 120;
-			if ((preferQuickbar && itemId != OldMapId) || isConsumable)
+			if (isConsumable)
 			{
 				num2 = FirstFreeSlot(hashSet, 3, 8);
 				if (num2 >= 0)

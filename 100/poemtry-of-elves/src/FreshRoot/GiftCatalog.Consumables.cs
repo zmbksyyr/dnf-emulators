@@ -64,8 +64,28 @@ public static partial class GiftCatalog
         rewards.Add(new(id,qty,Kind(id,"stackable"),Upgrade:upgrade));
         return -jar.Cost;
     }
+    private static readonly long[] CareerBoxIds=[490023514,490710903,10308573,10308574,10308575,10308576,10308577,10308578,490025809,490986201,490986202];
+    private static Dictionary<long,string>? careerBoxes;
+    internal static void WarmCareerBoxes()
+    {
+        if(!PvfResources.CareerTryGetList("list/stackable.lst",out var list))return;
+        var boxes=new Dictionary<long,string>();
+        foreach(var id in CareerBoxIds)
+            if(list.TryGetValue((uint)id,out var path) && PvfResources.CareerTryRead(path,out var text) &&
+               !string.IsNullOrWhiteSpace(text)) boxes[id]=text;
+        careerBoxes=boxes;
+    }
     private static bool Definition(long source,out string text)
     {
+        if(Array.IndexOf(CareerBoxIds,source)>=0)
+        {
+            if(careerBoxes!=null)
+            {
+                if(careerBoxes.TryGetValue(source,out text))return true;
+            }
+            else if(PvfResources.CareerTryGetList("list/stackable.lst",out var list) && list.TryGetValue((uint)source,out var path)
+                && PvfResources.CareerTryRead(path,out text) && !string.IsNullOrWhiteSpace(text))return true;
+        }
         if(IsJar(source) || source==490023114){ text="";return true; }
         if(source is 490019168 or 490019173 or 490019175)source+=1000; // same named return-day reward; earlier rows use unrelated scripts
         return Definitions.Value.TryGetValue(source,out text)||Extras.Value.Missing.TryGetValue(source,out text);

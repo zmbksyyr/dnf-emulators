@@ -106,6 +106,9 @@ public static class PvfModuleCache
     {
         ArgumentNullException.ThrowIfNull(module);
         ArgumentNullException.ThrowIfNull(build);
+        // Avoid importing unrelated caches for this PVF into a snapshot-based installation.
+        if (PvfResources.CareerOnly && module is not ("all-job-skills" or "talisman-box-pool" or
+            "saint-talisman-box-pool" or "rune-boxes" or "emblem-catalog")) return null;
         string key = module + "#" + schemaVersion;
         if (Memory.TryGetValue(key, out object? cached)) return (T)cached;
         object gate = ModuleGates.GetOrAdd(key, _ => new object());

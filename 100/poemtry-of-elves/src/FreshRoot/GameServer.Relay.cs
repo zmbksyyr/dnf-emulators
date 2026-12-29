@@ -100,6 +100,60 @@ public sealed partial class GameServer
                members.Any(m => m.Item1 == to.Account && m.Item2 == (uint)to.Selected!.Id);
     }
 
+    private bool SameSpecialParty(GameSession a, GameSession b, uint party)
+    {
+        return party != 0 && a != b && a.GamePort == b.GamePort &&
+            a.PartyId == party && b.PartyId == party &&
+            a.SpecialRunPartyId == party && b.SpecialRunPartyId == party &&
+            a.SpecialRunKind != 0 && a.SpecialRunKind == b.SpecialRunKind &&
+            CurrentPlayer(a) && CurrentPlayer(b);
+    }
+
+    // C16/C42 own _partyGate while moving members individually between town
+    // and a dungeon. Keep a reliable frame on the original reader until that
+    // operation finishes so a later sequence number cannot overtake it.
+    private async ValueTask<bool> RelayAfterTransitionAsync(GameSession a, GameSession b, CancellationToken ct)
+    {
+        uint party = a.PartyId;
+        if (a.PartyId == b.PartyId && a.Phase == "Town" && b.Phase == "Town")
+            return RelayMembers(a, b);
+        if (!SameSpecialParty(a, b, party)) return false;
+        uint dungeon = a.DungeonId != 0 ? a.DungeonId : b.DungeonId;
+        if (a.DungeonId != 0 && b.DungeonId != 0 && a.DungeonId != b.DungeonId)
+            return false;
+        // If dispatch completed between the first check and this snapshot,
+        // still validate both sessions against the original destination.
+        if (!await _partyGate.WaitAsync(TimeSpan.FromSeconds(2), ct)) return false;
+        try
+        {
+            if (a.PartyId != party || b.PartyId != party || !RelayMembers(a, b)) return false;
+            bool town = a.Phase == "Town" && b.Phase == "Town" && a.DungeonId == 0 && b.DungeonId == 0;
+            if (!town && (!SameSpecialParty(a, b, party) || dungeon == 0 || a.DungeonId != dungeon || b.DungeonId != dungeon ||
+                a.Phase is not ("DungeonSelect" or "Dungeon") || b.Phase is not ("DungeonSelect" or "Dungeon"))) return false;
+            _log.Write($"DIAG relay-transition-resumed party={party} dungeon={a.DungeonId} from={a.Selected.Id} to={b.Selected.Id}");
+            return true;
+        }
+        finally { _partyGate.Release(); }
+    }
+
+    // C16 and a relay reconnect can also overlap. Only wait for a known,
+    // still-online party member. Never deliver to a replacement game session.
+    private async ValueTask<RelayConnection?> WaitForSpecialRelayAsync(GameSession owner, uint peer, CancellationToken ct)
+    {
+        uint party = owner.PartyId;
+        if (party == 0 || owner.SpecialRunPartyId != party || owner.SpecialRunKind == 0) return null;
+        var member = SpecialMembers(owner).FirstOrDefault(p => (uint)p.Peer == peer);
+        if (member == null || !SameSpecialParty(owner, member, party)) return null;
+        for (int attempt = 0; attempt < 25; attempt++)
+        {
+            await Task.Delay(20, ct);
+            if (!SameSpecialParty(owner, member, party) || (uint)member.Peer != peer) return null;
+            if (_relayClients.TryGetValue(peer, out var link))
+                return link.Owner == member ? link : null;
+        }
+        return null;
+    }
+
     private async Task HandleRelayAsync(TcpClient client, CancellationToken ct)
     {
         uint identity = 0;
@@ -136,7 +190,7 @@ public sealed partial class GameServer
                     if (kind != 1 || frame.Length == 13 || source != login || frame[12] > 1)
                     {
                         if (Interlocked.Increment(ref _relayRejectedHeaders) <= 16)
-                            _log.Write($"DIAG relay-rejected-header peer={identity} bytes={frame.Length} kind={kind}");
+                            _log.Write($"DIAG relay-rejected-header peer={identity} bytes={frame.Length} kind={kind} sourceMatches={source==login} flag={frame[12]}");
                         throw new InvalidDataException("relay data header rejected");
                     }
                     BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(4), identity);
@@ -174,6 +228,7 @@ public sealed partial class GameServer
                             _log.Write($"DIAG relay-bootstrap-routing source={identity} slot={sourceSlot} party={owner.PartyId} targets=[{string.Join(",",destinations.Select(d=>d.Owner.Peer))}]");
                     }
                     else if (_relayClients.TryGetValue(target, out var link)) destinations = new[] { link };
+                    else if (await WaitForSpecialRelayAsync(owner, target, ct) is {} recovered) destinations = new[] { recovered };
                     else
                     {
                         if (owner.Phase == "DuelRoom" && TryQueueDuelRelayFrame(owner, target, frame))
@@ -198,7 +253,9 @@ public sealed partial class GameServer
                     {
                         // Re-check membership after acquiring the writer so a queued
                         // frame cannot be forwarded after either player leaves.
-                        if (!RelayMembers(owner, destination.Owner))
+                        if ((!RelayMembers(owner, destination.Owner) &&
+                             !await RelayAfterTransitionAsync(owner, destination.Owner, ct)) ||
+                            !_relayClients.TryGetValue(target, out var current) || current != destination)
                         {
                             if (++denied <= 4)
                                 _log.Write($"DIAG relay-drop-members source={identity} target={target} fromChar={owner.Selected?.Id} toChar={destination.Owner.Selected?.Id} parties={owner.PartyId}/{destination.Owner.PartyId} ports={owner.GamePort}/{destination.Owner.GamePort} phases={owner.Phase}/{destination.Owner.Phase} dungeons={owner.DungeonId}/{destination.Owner.DungeonId}");

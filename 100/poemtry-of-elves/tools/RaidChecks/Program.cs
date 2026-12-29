@@ -65,9 +65,8 @@ foreach(uint target in new uint[]{100000269,100000270,100000271}){
  if(run.Phase!=2 || run.Remaining(next)!=2400)throw new Exception("phase 2 clock");
  foreach(uint d in new uint[]{100000261,100000262,100000263,100000264,100000267,100000268,100000274})
     if(!run.MarkCleared(d,next))throw new Exception("phase 2 layer "+d);
- foreach(var other in new uint[]{100000269,100000270,100000271}.Where(x=>x!=target))
-    if(!run.MarkCleared(other,next)||run.Finished||run.MarkCleared(other,next))throw new Exception("premature coffin");
  if(!run.MarkCleared(target,next) || !run.Finished || run.MarkCleared(target,next))throw new Exception("true coffin");
+ if(new uint[]{100000269,100000270,100000271}.Any(id=>run.CanEnter(id,next)))throw new Exception("shared boss reopened");
 }
 var expiredAt=startedAt.AddHours(2);
 if(new SiroccoRun(1,startedAt).MarkCleared(100000246,expiredAt)||
@@ -153,7 +152,7 @@ if(credit.ClearedP1ByChar[1]!=1)throw new Exception("Prey duplicate credit");
 foreach(var (raid,max,ticket,baseRoute) in new (string,int,long,uint[])[]{
  ("Ozma",12,OzmaRun.EntryCostItem,[100000592,100000595,100000594,100000596,100000599,100000601,100000604,100000603,100000610,100000608,100000612]),
  ("Prey",12,PreyRun.EntryCostItem,[400000032,400000033,400000034,400000035,400000036,400000037,400000039,400000040,400000041,400000042,400000046]),
- ("Sirocco",16,SiroccoDungeons.EntryCostItem,[100000231,100000232,100000233,100000234,100000246,100000274,100000270,100000271,100000269]),
+ ("Sirocco",16,SiroccoDungeons.EntryCostItem,[100000231,100000232,100000233,100000234,100000246,100000274,100000269]),
  ("CosmoFiend",8,CosmoFiendWarRun.EntryCostItem,[291100340,291100341,291100364])
 })
 foreach(var n in new[]{args.Contains("--duo")?2:max}){
@@ -606,14 +605,14 @@ try{
    foreach(var p in players.Where(p=>p.Phase=="Town"))
      await Call("CompleteInitialTownAppearanceAsync",p.Stream,p,(ushort)35,new byte[7]);
  }
- async Task CheckOzmaTiming(object draw,int stage,int[] cursors){
+ async Task CheckTeamTiming(object draw,int stage,int[] cursors){
    await ConfirmTown();
    var field=typeof(GameSession).GetField("RaidDraw",flags)!;
    var before=players.ToDictionary(p=>p,p=>(Gold:CharStore.GetGold(p.Selected),Loot:CharStore.GetInventory(p.Selected).ToArray()));
    var watch=System.Diagnostics.Stopwatch.StartNew();
    var start=DateTimeOffset.UtcNow;
    int cursor=cursors[1];
-   for(int tick=1;tick<=18 && (tick==1 || players.Any(p=>field.GetValue(p)!=null));tick++){
+   for(int tick=1;tick<=24 && (tick==1 || players.Any(p=>field.GetValue(p)!=null));tick++){
      DateTimeOffset now=start.AddMilliseconds(500*tick);
      if(args.Contains("--realtime")){
        await Task.Delay(500);
@@ -636,20 +635,23 @@ try{
        int code=BitConverter.ToUInt16(bytes,pos+1);
        if(code is 2068 or 2069 or 588)notices.Add(code);
        if(code==574 && bytes[pos+16]==4)notices.Add(574);
+       if(raid=="Sirocco" && stage==2 && (code is 583 or 584 || code==574 && bytes[pos+16] is 1 or 3))
+          throw new Exception("battle clock replayed after success");
+       if(raid=="Sirocco" && code==588 && bytes[pos+17]!=stage-1)throw new Exception("stage index");
        if(code==587){
-         if(bytes[pos+17]!=players.Length)throw new Exception("missing Ozma card rows");
+         if(bytes[pos+17]!=players.Length)throw new Exception("missing team card rows");
          notices.Add(bytes[pos+16]);
        }
      }
-     int[] expectedNotices=stage==1?[574,588,3]:[2068,2069,574,588,1,3];
-     if(!notices.SequenceEqual(expectedNotices))throw new Exception($"Ozma stage={stage} char={p.Selected.Id} results={string.Join(",",notices)}");
+     int[] expectedNotices=stage==1?[574,588,3]:raid=="Sirocco"&&!hard?[574,588,1,3]:[2068,2069,574,588,1,3];
+     if(!notices.SequenceEqual(expectedNotices))throw new Exception($"{raid} stage={stage} char={p.Selected.Id} results={string.Join(",",notices)}");
      if(field.GetValue(p)!=null || before[p].Gold!=CharStore.GetGold(p.Selected) || !before[p].Loot.SequenceEqual(CharStore.GetInventory(p.Selected)))
-       throw new Exception("pending draw or duplicate Ozma award");
+       throw new Exception("pending draw or duplicate team award");
    }
-   Console.WriteLine($"PASS Ozma timing stage={stage} viewers={players.Length} realMs={watch.ElapsedMilliseconds} rewards unchanged");
-   if(stage==2){
+   Console.WriteLine($"PASS {raid} timing stage={stage} viewers={players.Length} realMs={watch.ElapsedMilliseconds} rewards unchanged");
+   if(stage==2 && (raid!="Sirocco" || hard)){
      var sales=Field<System.Collections.IList>("_sales");
-     if(sales.Count!=1)throw new Exception("missing or duplicate Ozma auction");
+     if(sales.Count!=1)throw new Exception("missing or duplicate team auction");
      var sale=sales[0];
      var preview=(DateTimeOffset)sale.GetType().GetField("PreviewAfter",flags).GetValue(sale);
      bool State(string name)=>(bool)sale.GetType().GetField(name,flags).GetValue(sale);
@@ -659,7 +661,7 @@ try{
      if(!State("Started") || State("Open"))throw new Exception("missing preview");
      await Call("AdvanceRaidSaleAsync",sale,preview.AddSeconds(10));
      if(!State("Open"))throw new Exception("first lot did not open");
-     Console.WriteLine("PASS Ozma auction list, preview and first lot without bidding");
+     Console.WriteLine("PASS team auction list, preview and first lot without bidding");
    }
  }
 
@@ -758,7 +760,7 @@ try{
    CheckMarks(new());
    if(players.Any(p=>p.Phase!="Town"))throw new Exception("gate return");
    Console.WriteLine($"PASS manual gates hard={hard} squads={leads.Length}");
-   route=hard ? [100000350,100000351,100000352,100000358,100000357,100000550,100000359,100000360,100000361,100000362,100000365,100000366,100000372,100000369,100000368,100000367] : [100000238,100000239,100000240,100000245,100000246,100000261,100000262,100000263,100000264,100000267,100000268,100000274,100000270,100000271,100000269];
+   route=hard ? [100000350,100000353,100000354,100000358,100000357,100000374,100000359,100000360,100000361,100000362,100000365,100000366,100000372,100000369] : [100000238,100000239,100000240,100000245,100000246,100000261,100000262,100000263,100000264,100000267,100000268,100000274,100000269];
  }
  if(raid=="CosmoFiend"){
     await Op(leader,16,[..BitConverter.GetBytes(291100364u),0]);
@@ -792,7 +794,7 @@ try{
     }
     Console.WriteLine("PASS shared phase 2 leader restart and maps");
   }
-  if(raid=="Sirocco" && d is 100000239 or 100000351 && leader.Sirocco.Floor!=2)throw new Exception("floor 2");
+  if(raid=="Sirocco" && d is 100000239 or 100000353 && leader.Sirocco.Floor!=2)throw new Exception("floor 2");
   if(raid=="Sirocco" && d is 100000246 or 100000358 && leader.Sirocco.Floor!=3)throw new Exception("floor 3");
   bool final=d==route.Last();
   int squad=final?0:Array.IndexOf(route,d)%(edge&&raid=="Prey"?2:squads);
@@ -866,7 +868,14 @@ try{
    Console.WriteLine($"AUDIT GAP {raid} {d} boss={Packets.IsBossRoom(lead.MapId)} map={lead.MapId} mobs={monsters.Length} settled={natural}");
    throw new Exception("clear failed");
   }
-  if(raid=="Sirocco" && !final && d==(hard?100000550u:100000246u)){
+  if(raid=="Sirocco" && (final || d==(hard?100000374u:100000246u))){
+    var draw=typeof(GameSession).GetField("RaidDraw",flags)!.GetValue(lead)??throw new Exception("no Sirocco team draw");
+    foreach(var member in active)await Op(member,46);
+    await Op(lead,42);
+    await CheckTeamTiming(draw,final?2:1,resultCursors);
+    CheckMarks(new());
+  }
+  if(raid=="Sirocco" && !final && d==(hard?100000374u:100000246u)){
     foreach(var p in players){
       if(Qty(p.Selected,10316031)<1 || Qty(p.Selected,10316032)<1)throw new Exception("missing p1 petals");
       if(Qty(p.Selected,10308807)!=0)throw new Exception("p1 notyeong");
@@ -887,7 +896,7 @@ try{
     }
     foreach(var member in active)await Op(member,46);
     await Op(active[0],42);
-    await CheckOzmaTiming(draw!,1,resultCursors);
+    await CheckTeamTiming(draw!,1,resultCursors);
     foreach(var p in players){
       if(drawField.GetValue(p)!=null)throw new Exception("ozma p1 draw not completed");
       if(Qty(p.Selected,490021192)<1 || Qty(p.Selected,490021193)<1)throw new Exception("missing ozma p1 orbs");
@@ -903,9 +912,7 @@ try{
     Console.WriteLine($"PASS Ozma phase1 draw players={players.Length}");
   }
   if(raid=="Sirocco" && final){
-    foreach(var p in active)await Op(p,46);
-    await Op(active[0],42);
-    CheckMarks(new());
+    if(!hard && Field<System.Collections.IList>("_sales").Count!=0)throw new Exception("normal auction");
     if(players.Any(p=>p.Phase!="Town"))throw new Exception("not in town");
     await Op(players[0],651,0);
     foreach(var p in players){
@@ -923,7 +930,7 @@ try{
              case 587:if(drawBytes[off+17]==0)throw new Exception("empty reward list");lists++;break;
            }
        }
-       if(results!=2||skip!=(p==players[0]?1:0)||lists<2)throw new Exception($"draw {p.Selected.Id} {results}/{skip}/{lists}");
+       if(results!=2||skip!=(p==players[0]?1:0)||lists!=3)throw new Exception($"draw {p.Selected.Id} {results}/{skip}/{lists}");
        if(!inv.Any(x=>x.ItemId==10316031))throw new Exception("no petals");
        if(Qty(p.Selected,10308807)!=200)throw new Exception($"notyeong {p.Selected.Id} {Qty(p.Selected,10308807)}");
        var account44=Packets.AccountMaterialInventory44(p.Selected);
@@ -957,7 +964,7 @@ try{
     var pending=players.Select(p=>drawField.GetValue(p)).FirstOrDefault(d=>d!=null);
     if(pending==null)throw new Exception("missing deferred Ozma stage 2 draw");
     await Op(active[0],42);
-    await CheckOzmaTiming(pending,2,resultCursors);
+    await CheckTeamTiming(pending,2,resultCursors);
    }
    await FlipAll(players);
    foreach(var p in players){
@@ -997,7 +1004,7 @@ try{
    online.TryRemove(missing.Selected.Id,out _);
    active=active.Skip(1).ToArray();
   }
-  if(raid!="Ozma" || (!final && d!=100000603u))await Op(active[0],42);
+  if((raid!="Ozma" || (!final && d!=100000603u)) && !(raid=="Sirocco" && d is 100000374u or 100000246u))await Op(active[0],42);
   if(raid=="Ozma")await ConfirmTown();
   if(raid=="Sirocco")CheckMarks(new());
   if(active.Any(s=>s.Phase!="Town")){Console.WriteLine("AUDIT return failed "+active[0].Phase);throw new Exception("route incomplete");}

@@ -33,12 +33,33 @@ public sealed partial class GameServer
             }
             return;
         }
-        if(run is SiroccoRun {Phase:2} && s.RaidClockPhase==0)
+        bool startSiroccoPhase2=run is SiroccoRun {Phase:2,Finished:false,Failed:false} &&
+            state==AntonState.Fighting && s.RaidClockPhase==0;
+        if(startSiroccoPhase2)
             await SendToSessionAsync(s,0,581,Array.Empty<byte>(),"sirocco-phase2-prepare581");
-        await SendToSessionAsync(s,0,574,[(byte)state,phase],"raid-clock574");
-        await SendToSessionAsync(s,0,583,timer,"raid-clock583");
-        await SendToSessionAsync(s,0,584,AntonPackets.Remaining(timer[0],left),$"raid-remaining584 char={s.Selected?.Id} phase={phase} seconds={left}");
-        if(!finished && left>0 && run is not OzmaRun)await SendLinkedMapsAsync(s,run);
+        // Replaying the clock on a return to town must not replay the battle intro.
+        bool sameState=s.RaidClockState==state && s.RaidClockPhase==phase && s.RaidClockDue==due;
+        // Team Sirocco's terminal timer still carries the former battle deadline.
+        // End the boss without installing another clock. For a deferred draw,
+        // the town-ready handler owns the single cleared state directly before N588.
+        bool teamClear=run is SiroccoRun {Link.Team:true,Finished:true,Phase:2};
+        if(teamClear){
+            if(sameState)return;
+            if(!RaidSettlesInTown(s))
+                await SendToSessionAsync(s,0,574,[(byte)state,phase],"sirocco-immediate-reward574");
+        }else{
+            if(run is not SiroccoRun {Link.Team:true} || !sameState || state==AntonState.Intermission)
+                await SendToSessionAsync(s,0,574,[(byte)state,phase],"raid-clock574");
+            await SendToSessionAsync(s,0,583,timer,"raid-clock583");
+            await SendToSessionAsync(s,0,584,AntonPackets.Remaining(timer[0],left),$"raid-remaining584 char={s.Selected?.Id} phase={phase} seconds={left}");
+        }
+        if(!finished && left>0 && run is not OzmaRun)await SendLinkedMapsAsync(s,run,startSiroccoPhase2);
+        if(teamClear){
+            var end=new AntonRaid();
+            end.Symbols[226]=0;
+            end.Symbols[231]=1;
+            await SendToSessionAsync(s,0,570,AntonPackets.Symbols(end),$"sirocco-final570 viewer={s.Selected.Id}");
+        }
         // N574 creates the map panel; replay the full roster after initialization,
         // including when the squad returns to town or explicitly synchronizes.
         if(!finished && left>0 && (run,s.Anton?.RaidType) is

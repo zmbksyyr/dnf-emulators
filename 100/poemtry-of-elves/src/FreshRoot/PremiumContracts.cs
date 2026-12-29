@@ -159,10 +159,11 @@ public sealed partial class GameServer {
   ApplyTicketRow(s,added.Row);
   st=isLogin?(st.Day,true,st.Box):(st.Day,st.Login,true);
   _pcRoomClaimed[s.Account]=st;
+  // V34 的 N1627 只缓存领取标记，C1629 成功回包才读取它并刷新租赁按钮。
+  await SendAsync(stream,s,0,1627,new byte[]{st.Box?(byte)1:(byte)0},"pcroom-rentalbox1627");
   await SendAsync(stream,s,1,op,new byte[]{1,0,0,0,0},"pcroom-reward-ack");
   await SendAsync(stream,s,0,14,Packets.UpdateItem14(added.Slot,rewardItem,added.NewCount,CharStore.GetUnsealed(added.Row),CharStore.GetDurability(added.Row)),"pcroom-reward-item14");
   await SendAsync(stream,s,0,1505,new byte[]{0,0,0,0,st.Login?(byte)1:(byte)0},"pcroom-login1505");
-  await SendAsync(stream,s,0,1627,new byte[]{st.Box?(byte)1:(byte)0},"pcroom-rentalbox1627");
   _log.Write($"DIAG pcroom-reward-ok op={op} char={s.Selected.Id} item={rewardItem} slot={added.Slot} count={added.NewCount}");
  }
 }
