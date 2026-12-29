@@ -13,6 +13,7 @@ internal static class SirocoPacketTests
         yield return("Siroco guide opens the central gate, updates the selected actor and counts down without Ozma notices",Guide);
         yield return("Siroco ordinary gates and guide branches reflect the current floor without crediting skipped nodes",Floors);
         yield return("Siroco second phase closes the true coffins until available and stops its clock on victory",Second);
+        yield return("Siroco hard boards list 17 and 14 maps and mirror the ordinary floors",Hard);
         yield return("Siroco C654 accepts only bounded coffin damage and publishes a single N570 symbol",Damage);
         yield return("Siroco phase two roster carries the started phase-one flag from the CN100 C658 reply",PhaseTwoRoster);
     }
@@ -99,6 +100,49 @@ internal static class SirocoPacketTests
             Check.Equal((byte)0,board[46+5*route]);
             Check.Equal((byte)3,board[51-5*route]);
         }
+        return Task.CompletedTask;
+    }
+
+    private static Task Hard()
+    {
+        static Dictionary<uint,byte> Board(byte[] body)
+        {
+            var reader=new PacketReader(body);reader.U8();
+            int count=reader.U8();
+            var rows=new Dictionary<uint,byte>();
+            for(int i=0;i<count;i++)rows.Add(reader.U32(),reader.U8());
+            Check.Equal(0u,reader.U32());reader.End();
+            return rows;
+        }
+        (Dictionary<uint,byte> Maps,Dictionary<int,int> Symbols) View(LocalSirocoRun run)
+        {
+            var rows=LocalRaidPackets.SirocoNotices(new(Start,0),Leader,run.Phase,run.Cleared,run.Available(0).ToHashSet(),
+                false,run.Finished,changed:true,hard:true).ToArray();
+            return(Board(rows.Single(r=>r.Opcode==572).Body),Symbols(rows[0].Body));
+        }
+        var run=new LocalSirocoRun(false,true);
+        var gates=View(run);
+        Check.True(gates.Maps.Count==17&&gates.Maps.ContainsKey(100000374)&&!gates.Maps.ContainsKey(100000549));
+        Check.Equal(4,gates.Maps.Count(m=>m.Value==0));
+        run=run with {Cleared=[100000343,100000344,100000345,100000346]};
+        Check.Equal(1,View(run).Symbols[201]);
+        run=run with {Cleared=run.Cleared.Add(100000350)};
+        var third=View(run);
+        Check.True(third.Symbols[201]==2&&third.Maps[100000351]==0&&third.Maps[100000354]==0&&third.Maps[100000357]==2);
+        run=run with {Cleared=run.Cleared.Union([100000353u,100000354u,100000355u,100000357u,100000358u])};
+        var last=View(run);
+        Check.True(run.Phase==0&&last.Symbols[201]==3&&last.Maps[100000374]==0&&last.Maps[100000353]==2);
+        Check.Equal((1,1),(last.Symbols[217],last.Symbols[218]));
+        run=run with {Cleared=run.Cleared.Add(100000374)};
+        var second=View(run);
+        Check.True(run.Phase==1&&second.Maps.Count==14&&second.Symbols[201]==4&&second.Maps[100000359]==0);
+        run=run with {Cleared=run.Cleared.Union([100000359u,100000360u,100000361u,100000362u,100000363u])};
+        Check.Equal((5,1,0),(View(run).Symbols[201],View(run).Symbols[219],View(run).Symbols[220]));
+        run=run with {Cleared=run.Cleared.Union([100000365u,100000366u,100000370u])};
+        Check.True(View(run).Symbols[230]==1&&View(run).Maps[100000367]==0);
+        run=run with {Cleared=run.Cleared.Add(100000368)};
+        Check.True(run.Finished&&View(run).Symbols[231]==1&&View(run).Maps[100000367]==3);
+        Check.True(!new LocalSirocoRun(false){Cleared=[100000367]}.Finished);
         return Task.CompletedTask;
     }
 

@@ -1164,7 +1164,7 @@ public static class LocalQuestsRules
     {
         if(!raid.Finished||raid.LastRun==Guid.Empty||raid.TitleGmClear)return c;
         if(raid.ValidSiroco&&raid.Siroco is {} siroco&&siroco.Cleared.Contains(dungeon)
-            &&(siroco.Single?dungeon==100000411:dungeon is >=100000269 and <=100000271))
+            &&(siroco.Single?dungeon==100000411:LocalSirocoRun.IsCoffin(dungeon)))
         {
             Count(siroco.Single?(ushort)8744:(ushort)16001);
             if(siroco.Single)c=LocalSirocoTrials.FinishRaid(c,raid.LastRun);

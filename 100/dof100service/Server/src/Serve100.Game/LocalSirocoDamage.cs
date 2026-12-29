@@ -13,10 +13,10 @@ public static class LocalSirocoDamage
     public const uint Lethal=10000;
     public static uint Symbol(uint dungeon)=>dungeon switch
     {
-        100000269 or 100000411=>227,100000270=>228,100000271=>229,_=>0
+        100000269 or 100000367 or 100000411=>227,100000270 or 100000368=>228,100000271 or 100000369=>229,_=>0
     };
     public static bool Controller(uint dungeon,LocalDungeonMonster monster)=>monster is {Type:3,Dummy:false,BlocksRoom:true}
-        &&(dungeon,monster.Code) is (>=100000269 and <=100000271,109011200) or (100000411,109012005);
+        &&(dungeon,monster.Code) is (>=100000269 and <=100000271,109011200) or (>=100000367 and <=100000369,109011826) or (100000411,109012005);
     public static bool Removal(uint dungeon,LocalDungeonMonster monster,LocalDungeonDeathCommand report)
         =>Controller(dungeon,monster)&&!report.GmAuthorized&&LocalDungeonCombatRules.BodyMatches(report)
             &&report.CompleteBody.Length==74&&(report.ReportedOwnerKey==ushort.MaxValue||report.ReportedOwnerKey==report.ActorKey);

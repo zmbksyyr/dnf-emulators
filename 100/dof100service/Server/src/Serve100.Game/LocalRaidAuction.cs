@@ -6,6 +6,8 @@ public sealed record LocalRaidLot(LocalItemTemplate Template,uint Count,int Open
 public interface ILocalRaidAuctionCatalog
 {
     ImmutableArray<LocalRaidLot> DrawAuction(int chaos,Func<int,int> roll);
+    /// <summary>希洛克困难通关后的竞拍品。</summary>
+    ImmutableArray<LocalRaidLot> DrawSirocoAuction(Func<int,int> roll);
 }
 
 public sealed record LocalRaidOffer(ushort Actor,string Name,int Gold);
@@ -33,38 +35,41 @@ public sealed record LocalRaidAuctionCommand(Guid Run,bool Settle=false):Session
             store is not ILocalRaidAuctionStore database||Run==Guid.Empty||
             snapshot.Get<LocalAccountSnapshot>() is not {Phase:LocalEntryPhase.TownReady,Selected:not null} account||
             !LocalEntryRules.Owns(account,context.SessionId)||snapshot.Get<LocalRaidState>() is not {} raid||
-            raid.LastRun!=Run||LocalRaidAuction.Chaos(raid)==0||
-            snapshot.Get<LocalChannelState>() is not {Ready:true,Kind:LocalChannelKind.Ozma,Position.Area:2}||
+            raid.LastRun!=Run||!LocalRaidAuction.Held(raid)||
+            snapshot.Get<LocalChannelState>() is not {Ready:true,Kind:LocalChannelKind.Ozma or LocalChannelKind.Siroco,Position.Area:2}||
             snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle})return rejected;
         var assets=await inventory.ReadAssetsAsync(account,token);
-        if(!assets.Receipts.ContainsKey(LocalOzmaRun.Key(Run)))return rejected;
-        if(!Settle)return Result(new("Drawn",catalog.DrawAuction(LocalRaidAuction.Chaos(raid),Random.Shared.Next)));
+        if(!assets.Receipts.ContainsKey(LocalRaidAuction.ClearKey(raid)))return rejected;
+        if(!Settle)return Result(new("Drawn",raid.ValidSiroco?catalog.DrawSirocoAuction(Random.Shared.Next)
+            :catalog.DrawAuction(LocalRaidAuction.Chaos(raid),Random.Shared.Next)));
         Ready.SetResult((database,new(account,assets)));
         if(await Release.Task.WaitAsync(token) is not {} result)return rejected;
         return Result(new("Settled",Account:result.Account,Assets:result.Assets));
     }
 }
 
-public sealed record LocalRaidSale(Guid Run,byte Index,LocalRaidLot Prize,LocalRaidOffer Winner)
+public sealed record LocalRaidSale(Guid Run,byte Index,LocalRaidLot Prize,LocalRaidOffer Winner,bool Siroco=false)
 {
-    public string Key=>$"ozma-bid:{Run:N}:{Index}";
+    public string Key=>$"{(Siroco?"siroco":"ozma")}-bid:{Run:N}:{Index}";
+    private string Clear=>Siroco?LocalSirocoRun.Key(Run):LocalOzmaRun.Key(Run);
+    private string Raid=>Siroco?"希洛克":"奥兹玛";
     public (LocalCharacter Character,LocalAssetsSnapshot Assets) Plan(LocalRaidAdmission seat,int seats,DateTimeOffset now)
     {
         var (account,assets)=seat;
         var actor=account.Selected!;
         bool won=Winner.Actor==actor.Id;
-        if(!assets.Receipts.ContainsKey(LocalOzmaRun.Key(Run))||assets.Receipts.ContainsKey(Key)||
+        if(!assets.Receipts.ContainsKey(Clear)||assets.Receipts.ContainsKey(Key)||
             Winner.Gold<Prize.Opening||won&&assets.Gold<Winner.Gold)
-            throw new InvalidDataException("Missing Ozma qualification, duplicate lot or insufficient bid funds");
+            throw new InvalidDataException("Missing raid qualification, duplicate lot or insufficient bid funds");
         int share=LocalRaidAuction.Split(Winner.Gold,seats).Share;
         var mail=actor.Gameplay.Mailbox;
         if(won)
         {
             var grant=LocalGiftBoxRules.Grant(Prize.Template,Prize.Count,now);
-            mail=LocalMailboxRules.DeliverRaidPrize(actor.Id,mail,Key,grant,now);
+            mail=LocalMailboxRules.DeliverRaidPrize(actor.Id,mail,Key,Raid,grant,now);
         }
         if(share>0)mail=LocalMailboxRules.Deliver(actor.Id,mail,Key+":share",
-            new("奥兹玛攻坚战","奥兹玛竞拍分红","奥兹玛竞拍分红",(uint)share,[]),checked((uint)now.ToUnixTimeSeconds())).Next;
+            new(Raid+"攻坚战",Raid+"竞拍分红",Raid+"竞拍分红",(uint)share,[]),checked((uint)now.ToUnixTimeSeconds())).Next;
         var character=actor with {Gameplay=actor.Gameplay with {Mailbox=mail}};
         var receipt=new LocalRewardReceipt(Key,$"{Winner.Actor}:{Winner.Gold}:{Prize.Template.TemplateId}:{Prize.Count}",$"{seats}:{share}",assets.Revision+1);
         var paid=LocalAssetsRules.PlanChange(account,assets,[],[],new(Gold:won?-Winner.Gold:0),receipt,character);
@@ -74,9 +79,9 @@ public sealed record LocalRaidSale(Guid Run,byte Index,LocalRaidLot Prize,LocalR
 
 public static partial class LocalMailboxRules
 {
-    internal static LocalMailboxState DeliverRaidPrize(ushort actor,LocalMailboxState mailbox,string key,
+    internal static LocalMailboxState DeliverRaidPrize(ushort actor,LocalMailboxState mailbox,string key,string raid,
         LocalAssetGrant grant,DateTimeOffset now)=>DeliverCore(actor,mailbox,key+":prize",
-        new("奥兹玛攻坚战","奥兹玛竞拍所得","奥兹玛竞拍所得",0,[grant]),checked((uint)now.ToUnixTimeSeconds()),false,true).Next;
+        new(raid+"攻坚战",raid+"竞拍所得",raid+"竞拍所得",0,[grant]),checked((uint)now.ToUnixTimeSeconds()),false,true).Next;
 }
 
 public sealed record LocalRaidAuction(ImmutableArray<LocalRaidLot> Lots,DateTimeOffset Deadline,
@@ -86,6 +91,10 @@ public sealed record LocalRaidAuction(ImmutableArray<LocalRaidLot> Lots,DateTime
     public bool Finished=>Index==Lots.Length;
     public static int Chaos(LocalRaidState team)=>team is {ValidOzma:true,Guide.Normal:true,Finished:true}
         ?team.Guide.Cleared.Count(id=>id is 100000595 or 100000600 or 100000606):0;
+
+    /// <summary>奥兹玛清过混沌图，或希洛克困难通关时开竞拍。</summary>
+    public static bool Held(LocalRaidState team)=>Chaos(team)!=0||team is {ValidSiroco:true,Siroco.Hard:true,Finished:true};
+    public static string ClearKey(LocalRaidState team)=>team.ValidSiroco?LocalSirocoRun.Key(team.LastRun):LocalOzmaRun.Key(team.LastRun);
 
     // CN100 BiddingSystem.cos. A manual bid may exceed the suggested increase.
     public static int? Minimum(int opening,int current)

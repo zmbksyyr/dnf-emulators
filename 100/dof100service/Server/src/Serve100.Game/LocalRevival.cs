@@ -247,7 +247,7 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
                 if(LocalRubyCurse.Supported(run.Definition!.Id))return Result(LocalRevivalStatus.Rejected,"Ruby PVF prohibits coin revival");
                 if(revive.Target!=character.Id)return Result(LocalRevivalStatus.Rejected,"Revival target is not the current player");
                 if(run.Death is null)return Result(run.LastRevived?LocalRevivalStatus.Replay:LocalRevivalStatus.Rejected,"Player is not dead");
-                if(run.Gate==LocalSirocoRun.Gate&&run.DeathCycle>(run.Definition.Id>=100000387?4:6))
+                if(run.Gate==LocalSirocoRun.Gate&&run.DeathCycle>(run.Definition.Id>=100000343?4:6))
                     return Result(LocalRevivalStatus.Rejected,"Siroco raid revival limit reached");
                 if(run.Gate==LocalSirocoChallenge.Gate&&run.DeathCycle>LocalSirocoChallenge.Coins)
                     return Result(LocalRevivalStatus.Rejected,"Siroco challenge revival limit reached");

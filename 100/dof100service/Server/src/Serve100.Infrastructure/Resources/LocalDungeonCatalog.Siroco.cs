@@ -32,24 +32,27 @@ public sealed partial class LocalDungeonCatalog
         ResourceIndex maps,ResourceIndex monsters)
     {
         var result=ImmutableDictionary.CreateBuilder<uint,SirocoMaze>();
-        foreach(bool single in new[]{false,true})
+        foreach(var (single,hard) in new[]{(false,false),(true,false),(false,true)})
         {
             try
             {
                 var config=resources.ReadText("etc/raid/siroco/siroco.etc",Budget);
                 var world=resources.ReadText(worlds.Entries[LocalSirocoRun.Gate],Budget);
                 var listed=Numbers(Block(world,"dungeon")).Chunk(2).Where(row=>row is [_, -1]).Select(row=>row[0]).ToHashSet();
-                var phases=PvfText.Blocks(config,single?"SINGLE RAID PHASE":"PHASE");
+                var phases=PvfText.Blocks(config,single?"SINGLE RAID PHASE":hard?"RAID PHASE OF HARDMODE":"PHASE");
                 if(phases.Length!=2||Numbers(Section(config,"PHASE TIME OVER")) is not [2400,2400]
-                    ||Numbers(Block(config,single?"SINGLE ENTRY COST":"ENTRY COST")) is not [var ticket,1]
-                    ||ticket!=(single?LocalSirocoRun.GuideTicket:LocalSirocoRun.NormalTicket))continue;
+                    ||Numbers(Block(config,single?"SINGLE ENTRY COST":hard?"HARD ENTRY COST":"ENTRY COST")) is not [var ticket,1]
+                    ||ticket!=new LocalSirocoRun(single,hard).Ticket)continue;
                 var mode=new Dictionary<uint,SirocoMaze>();
                 for(int phase=0;phase<2;phase++)
                 {
                     var ids=PvfText.Blocks(phases[phase],"DUNGEON INFO").Select(row=>PvfText.Scalar(row,"INDEX",0)).ToHashSet();
-                    int first=single?(phase==0?100000387:100000403):(phase==0?100000231:100000261);
-                    if(!ids.SetEquals(Enumerable.Range(first,phase==0?16:14)))throw new InvalidDataException("Siroco phase list differs");
-                    var rewards=ReadSirocoPool(phases[phase],phase);
+                    int first=single?(phase==0?100000387:100000403):hard?(phase==0?100000343:100000359):(phase==0?100000231:100000261);
+                    var expected=Enumerable.Range(first,phase==0?16:14).ToHashSet();
+                    // 549、550 在困难第一阶段始终隐藏，不会开放。
+                    if(hard&&phase==0){expected.Add(100000374);ids.ExceptWith([100000549,100000550]);}
+                    if(!ids.SetEquals(expected))throw new InvalidDataException("Siroco phase list differs");
+                    var rewards=ReadSirocoPool(phases[phase],phase,hard);
                     foreach(int number in ids)
                     {
                         uint id=(uint)number;
@@ -86,7 +89,7 @@ public sealed partial class LocalDungeonCatalog
                             EntryFatigueCost=0,RoomFatigueCost=0,DisableExperience=true,DisableDrops=true,
                             DisableClearReward=true,UsesOrdinaryRewards=false,ExperienceMultiplier=0,PartyLimit=1,
                             SirocoRewards=LocalSirocoRun.RewardMap(id)?new LocalRaidRewards(id,rewards.Hash,rewards.Boxes)
-                                {TrophyPool=single||phase==0?null:Trophies.Pools[LocalSirocoRun.NormalTicket]}:null};
+                                {TrophyPool=single||phase==0?null:Trophies.Pools[new LocalSirocoRun(single,hard).Ticket]}:null};
                         mode.Add(id,new(map,boss,positions));
                     }
                 }
@@ -101,7 +104,7 @@ public sealed partial class LocalDungeonCatalog
         return result.ToImmutable();
     }
 
-    private (string Hash,ImmutableArray<LocalRaidRewards.Booster> Boxes) ReadSirocoPool(string phase,int index)
+    private (string Hash,ImmutableArray<LocalRaidRewards.Booster> Boxes) ReadSirocoPool(string phase,int index,bool hard)
     {
         string rules=PvfText.Section(phase,"CLEAR REWARD ITEM");
         const string prefix="`squad_item`";
@@ -112,13 +115,13 @@ public sealed partial class LocalDungeonCatalog
                 throw new InvalidDataException("Invalid Siroco reward row");
             rows.Add((box,weight));
         }
-        if(rows.Count!=(index==0?1:13)||rows.Sum(b=>b.Weight)!=(index==0?100:10000))
+        if(rows.Count!=(index==0?1:hard?14:13)||rows.Sum(b=>b.Weight)!=(index==0?100:10000))
             throw new InvalidDataException("Incomplete Siroco rewards");
-        return ReadRaidBoosters(rules,rows);
+        return ReadRaidBoosters(rules,rows,groupLimit:hard?4:3);
     }
 
     private (string Hash,ImmutableArray<LocalRaidRewards.Booster> Boxes) ReadRaidBoosters(
-        string rules,IEnumerable<(int Box,int Weight)> rows,bool challenge=false,bool classic=false)
+        string rules,IEnumerable<(int Box,int Weight)> rows,bool challenge=false,bool classic=false,int groupLimit=3)
     {
         var sources=new List<string>{rules};
         var templates=new Dictionary<uint,LocalItemTemplate>();
@@ -152,7 +155,7 @@ public sealed partial class LocalDungeonCatalog
                 }
                 groups.Add(choices.ToImmutable());
             }
-            if((challenge?groups.Count!=(box==10319568?1:2):groups.Count<(classic?1:2)||groups.Count>3)
+            if((challenge?groups.Count!=(box==10319568?1:2):groups.Count<(classic?1:2)||groups.Count>groupLimit)
                 ||PvfText.Section(text,"stackable type")!="`[booster]` 0")
                 throw new InvalidDataException($"Invalid raid booster {box}");
             boxes.Add(new((uint)box,weight,groups.ToImmutable(),text.Contains("[set epic exchange instance type]",StringComparison.Ordinal)));

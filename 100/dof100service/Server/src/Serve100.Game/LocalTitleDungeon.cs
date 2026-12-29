@@ -105,7 +105,7 @@ public static class LocalTitleDungeon
         bool ozma=raid is {ValidOzma:true,Guide.Normal:true}&&raid.Guide.Cleared.Contains(dungeon);
         if(!siroco&&!ozma)return character;
         var roles=raid.TitleOfficers?.Instance==raid.Instance?raid.TitleOfficers:null;
-        bool final=raid.Finished&&(siroco?dungeon is >=100000269 and <=100000271:LocalOzmaRun.IsThrone(dungeon));
+        bool final=raid.Finished&&(siroco?LocalSirocoRun.IsCoffin(dungeon):LocalOzmaRun.IsThrone(dungeon));
         foreach(var rule in LocalTitleQuestRules.Catalog)
         {
             bool earned=rule.Quest switch

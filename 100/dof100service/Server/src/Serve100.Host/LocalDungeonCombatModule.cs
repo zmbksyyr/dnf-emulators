@@ -201,7 +201,7 @@ public static class LocalDungeonCombatModule
             if(LocalRaidPackets.SirocoGuardian(report.symbol))
             {
                 var snapshot=context.Session.Snapshot;
-                uint first=snapshot.Get<LocalRaidState>() is {ValidSiroco:true,Siroco:{} siroco}?(siroco.Single?100000387u:100000231u):0;
+                uint first=snapshot.Get<LocalRaidState>() is {ValidSiroco:true,Siroco:{} siroco}?siroco.FirstGate:0;
                 if(first==0||snapshot.Get<LocalDungeonState>() is not {Gate:LocalSirocoRun.Gate,Phase:LocalDungeonPhase.Ready,Definition:{} map}
                     ||map.Id!=first+report.symbol-203)return new("SirocoGuardianRejected");
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,570,packet.Sequence,
