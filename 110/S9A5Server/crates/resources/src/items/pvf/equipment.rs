@@ -761,6 +761,7 @@ pub(super) fn definition(
                 && !chain.iter().any(|layer| layer.account_warehouse_blocked),
             discard_blocked: chain.iter().any(|layer| layer.discard_blocked),
             warehouse_ticket: None,
+            level_up_ticket_maximum: None,
             client_equipment: Some(ClientEquipment {
                 template: id,
                 durability: if matches!(

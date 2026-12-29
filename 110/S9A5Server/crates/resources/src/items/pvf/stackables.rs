@@ -92,6 +92,7 @@ impl ItemCatalog {
             let mut quest = false;
             let mut recovery = false;
             let mut clear_boost = false;
+            let mut level_up = false;
             let mut legacy_acquisition = false;
             let mut enchant_table = false;
             let mut device = None;
@@ -119,6 +120,7 @@ impl ItemCatalog {
                     (3, "[equipment separate reinforcement ticket]") => forging = Some(tag),
                     (3, "[enchant table]") => enchant_table = true,
                     (6, "[upgrade cargo]") => ticket = true,
+                    (6, "[level up ticket]") => level_up = true,
                     (6, "[amplify protect equipment]") => protection = true,
                     (6, "[enchant waste]") => bead = true,
                     (6, "[add equipment socket]") if device.is_none() => device = Some(sockets::Kind::Equipment),
@@ -140,7 +142,7 @@ impl ItemCatalog {
             let enhancement = reinforcement.is_some() || amplification.is_some() || forging.is_some();
             if !ticket && !enhancement && protection.is_none() && bead.is_none() && socket_material.is_none()
                 && !quest && !legacy_acquisition && !path.starts_with("stackable/material/")
-                && !recovery && !clear_boost
+                && !recovery && !clear_boost && !level_up
                 && !ids.iter().any(|&id| dimensional.contains_key(&id) || crate::items::shared_material_slot(id).is_some())
             {
                 return Ok(());
@@ -465,6 +467,27 @@ fn stackable_definition<'a>(
         if text(Some(operation), 6) == Some("+") && integer(Some(amount)) == Some(story_food.1)
             && integer(Some(cadence)) == Some(1000) && text(Some(target), 6) == Some("myself"));
     let type_fields = field("[stackable type]");
+    // 仅登记可以确定的单级区间。其他动作仍走原有奖励物品分类。
+    let level_up_ticket_maximum = (|| {
+        if !matches!(type_fields, [kind, mode] if text(Some(kind), 6) == Some("[etc]") && integer(Some(mode)) == Some(1))
+            || !matches!(field("[action type]"), [action] if text(Some(action), 6) == Some("[level up ticket]"))
+            || !fields.contains_key("[/action type]")
+            || sections(tokens).any(|(tag, values)| matches!(tag,
+                "[stackable type]" | "[action type]" | "[minimum level]" | "[maximum level]" | "[levelup range]"
+            ) && values != field(tag))
+        {
+            return None;
+        }
+        let scalar = |key| match field(key) {
+            [value] => u8::try_from(integer(Some(value))?).ok(),
+            _ => None,
+        };
+        let maximum = scalar("[maximum level]")?;
+        if scalar("[levelup range]")? != 1 || maximum < scalar("[minimum level]")?.max(1) {
+            return None;
+        }
+        std::num::NonZeroU8::new(maximum)
+    })();
     let mut use_recipe = None;
     let page = match (
         ticket,
@@ -472,6 +495,7 @@ fn stackable_definition<'a>(
         integer(type_fields.get(1))?,
     ) {
         (true, "[etc]", 0) => BagPage::Consumables,
+        (false, "[etc]", 1) if level_up_ticket_maximum.is_some() => BagPage::Consumables,
         (false, "[etc]", 0 | 1) if equipment_consumable => BagPage::Consumables,
         (false, "[enchant waste]", 0) if equipment_consumable => BagPage::Consumables,
         (false, "[waste]", 0) if fields.contains_key("[exp bonus rate]") => {
@@ -630,7 +654,7 @@ fn stackable_definition<'a>(
         _ => None,
     };
     let ordinary_gold = !ticket && !enhancement_ticket && !equipment_consumable && !quest && !story_food
-        && !fields.contains_key("[exp bonus rate]")
+        && level_up_ticket_maximum.is_none() && !fields.contains_key("[exp bonus rate]")
         && !fields.keys().any(|tag| special_shop_cost(tag));
     Some(ItemDefinition {
         template: id,
@@ -664,12 +688,13 @@ fn stackable_definition<'a>(
         dimensional_blocked: false,
         dimensional_role_levels: None,
         minimum_level,
+        level_up_ticket_maximum,
         consumable: use_recipe.is_some(),
         use_recipe,
         buy_price: price.filter(|_| ordinary_gold).map(i64::from),
         sell_price: sale_value
             .map(|value| i64::from(value / 5))
-            .filter(|&value| value > 0 && !ticket && !quest),
+            .filter(|&value| value > 0 && !ticket && !quest && level_up_ticket_maximum.is_none()),
         equipment_sale: None,
         client_material: Some(id),
         bag_page: Some(page),
@@ -696,6 +721,46 @@ fn stackable_definition<'a>(
         wear_grow: None,
         pvf_wear: None,
     })
+}
+
+#[test]
+fn single_level_tickets_keep_script_limits_without_granting_use() {
+    let tag = |name: &str| Token { kind: 3, value: 0, text: Some(name.into()) };
+    let word = |name: &str| Token { kind: 6, value: 0, text: Some(name.into()) };
+    let int = |value| Token { kind: 0, value, text: None };
+    let ticket = |minimum, maximum, steps| vec![
+        tag("[stackable type]"), word("[etc]"), int(1),
+        tag("[action type]"), word("[level up ticket]"), tag("[/action type]"),
+        tag("[minimum level]"), int(minimum), tag("[maximum level]"), int(maximum),
+        tag("[levelup range]"), int(steps), tag("[price]"), int(100),
+    ];
+    let read = |tokens: &[Token]| stackable_definition(62, tokens, |_| None, None, false, false, None, false);
+    for (low, high) in [(0, 99), (1, 109), (12, 46)] {
+        let item = read(&ticket(low, high, 1)).unwrap();
+        assert_eq!(i32::from(item.minimum_level), low);
+        assert_eq!(i32::from(item.level_up_ticket_maximum.unwrap().get()), high);
+        assert!(matches!(item.bag_page, Some(BagPage::Consumables)));
+        assert!(!item.consumable && item.use_recipe.is_none());
+        assert!(item.buy_price.is_none() && item.sell_price.is_none());
+        let saved = serde_json::to_vec(&item).unwrap();
+        let restored: ItemDefinition = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(restored.level_up_ticket_maximum, item.level_up_ticket_maximum);
+    }
+    for tokens in [ticket(2, 1, 1), ticket(0, 0, 1), ticket(1, 256, 1), ticket(1, 99, 2)] {
+        assert!(read(&tokens).is_none());
+    }
+    let mut tokens = ticket(1, 50, 1);
+    assert!(read(&tokens[..10]).is_none());
+    tokens.extend([tag("[maximum level]"), int(51)]);
+    assert!(read(&tokens).is_none());
+    let reward = stackable_definition(62, &tokens, |_| None, None, false, true, None, true).unwrap();
+    assert!(reward.level_up_ticket_maximum.is_none());
+    let mut other = ticket(1, 50, 1);
+    other[4] = word("[unrelated]");
+    assert!(read(&other).is_none());
+    let mut open = ticket(1, 50, 1);
+    open.remove(5);
+    assert!(read(&open).is_none());
 }
 
 #[test]

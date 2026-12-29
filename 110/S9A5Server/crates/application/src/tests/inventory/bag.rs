@@ -1,4 +1,35 @@
 use super::*;
+
+#[test]
+fn level_ticket_shortcut_preserves_stack_without_enabling_generic_use() -> anyhow::Result<()> {
+    use game::inventory::Position;
+    let mut app = native_asset_app(None);
+    app.resources.items.append_debug_items(br#"[{"template":61,"name":"Ticket","max_stack":20,
+        "client_material":810061,"bag_page":"consumables","level_up_ticket_maximum":46,"fame":500}]"#)?;
+    app.db.edit_assets(2, 0, |assets, _| {
+        assets.grant(app.resources.items.get(61)?, 7, Value::Null)
+    })?;
+    let (mut session, _) = crate::tests::login(&app, 11, 1);
+    let before = app.db.assets(2)?;
+    let moved = app.dispatch(&mut session, 19, &charm_move(65, 810061, 0, 3, 0), 1)?;
+    assert!(!moved.iter().any(|p| p.id == 2265));
+    let saved = app.db.assets(2)?;
+    let ticket = saved.items.iter().find(|item| item.template == 61).unwrap();
+    assert_eq!(ticket.position, Position::shortcut(0)?);
+    assert_eq!(ticket.quantity, 7);
+    let (mut session, _) = crate::tests::login(&app, 11, 1);
+    assert_eq!(app.db.assets(2)?, saved);
+    let mut use_item = [0; 15];
+    use_item[0] = 3;
+    use_item[7..11].copy_from_slice(&810061u32.to_le_bytes());
+    assert!(app.dispatch(&mut session, wire::consumables::USE, &use_item, 2).is_err());
+    assert!(app.dispatch(&mut session, 19, &charm_move(3, 810061, 0, 121, 0), 2).is_err());
+    assert_eq!(app.db.assets(2)?, saved);
+    app.dispatch(&mut session, 19, &charm_move(3, 810061, 0, 65, 0), 3)?;
+    assert_eq!(app.db.assets(2)?.items, before.items);
+    Ok(())
+}
+
 #[test]
 fn roster_and_selection_resolve_character_by_persisted_slot() {
     let database =

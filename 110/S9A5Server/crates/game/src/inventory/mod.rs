@@ -588,7 +588,9 @@ impl Assets {
                     "不满足纹章穿戴条件"
                 );
             }
-            let consumable = definition.is_some_and(|item| item.use_recipe.is_some());
+            let consumable = definition.is_some_and(|item| {
+                item.use_recipe.is_some() || item.level_up_ticket_maximum.is_some()
+            });
             ensure!(
                 if definition.is_some_and(|item| item.charm) {
                     item.quantity == 1 && charm_position(item.position) && charm_position(target)
