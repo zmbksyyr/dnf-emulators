@@ -142,8 +142,8 @@ impl RecentRequests {
         {
             self.pending_walk = None;
         }
-        // 错误场景下购买或取消选图可能静默返回，只有成功应答才占用序号。
-        if matches!(op, 21 | 132)
+        // 错误场景下买卖或取消选图可能静默返回，只有成功应答才占用序号。
+        if matches!(op, 21 | 22 | 132)
             && !packets
                 .iter()
                 .any(|p| p.kind == 1 && p.id == op && p.body.first() == Some(&1))
@@ -179,11 +179,12 @@ impl RecentRequests {
                             .is_ok_and(|request| request.uses_shared_materials())
                 }
                 20 => body.first() == Some(&12),
+                // 重选后保留已成交的买卖记录，防止旧卖单再次卖出当前角色同格物品。
+                21 | 22 => true,
                 wire::sorting::LOCK | wire::sorting::UNLOCK => body.first() == Some(&12),
                 wire::trade_locks::LOCK..=wire::trade_locks::CANCEL_UNLOCK => true,
                 wire::character::CREATE | wire::character::DELETE => true,
-                // 同一连接重选后，旧购买请求不能再次扣料、发货或占用新周期额度。
-                _ => matches!(*id, 18 | 21 | 305..=308 | 400 | 1422 | wire::consumables::USE),
+                _ => matches!(*id, 18 | 305..=308 | 400 | 1422 | wire::consumables::USE),
             });
         } else if matches!(op, 1 | 3) {
             self.receipts.clear();
