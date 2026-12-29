@@ -568,7 +568,7 @@ impl SoloDungeon {
             {
                 story_warp::read(&mut scene, quest, &path, map, tokens, &actors, finish)
             } else { None };
-            let room = Room {
+            let mut room = Room {
                 cell,
                 map,
                 exits: Some(exits),
@@ -588,6 +588,14 @@ impl SoloDungeon {
                 object_rewards: room_object_rewards,
                 scripted_clear_delay_ms,
             };
+            if cell == start && cell != finish && starts.len() == 1 && clear.is_none()
+                && tutorial.is_none() && !tournament && entrance.maze_quest.is_some() && room.warps.is_empty()
+                && let Some([(layer_path, _)]) = layered.get(&cell).map(Vec::as_slice)
+            {
+                room.return_to_original = cinematic::opening_return(
+                    &mut scene, &room, (&path, tokens), (layer_path, &scripts[layer_path.as_str()]),
+                );
+            }
             ensure!(rooms.insert(cell, room).is_none(), "同一迷宫格重复声明地图");
         }
         ensure!(

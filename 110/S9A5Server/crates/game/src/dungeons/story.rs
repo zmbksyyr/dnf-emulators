@@ -364,6 +364,79 @@ fn story_12165_early_report_preserves_the_original_target_for_return() -> Result
 }
 
 #[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12898 首房新旧存档与回走"]
+fn story_12898_preserves_old_linear_checkpoints_and_requires_new_originals() -> Result<()> {
+    use resources::dungeons::PvfDungeon;
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let dungeon = SoloDungeon::from_pvf(&mut archive, &PvfDungeon {
+        id: 100002726, maze: 0, town: 143, area: 2, selection: 0,
+        drops: Default::default(), clear_experience: None,
+    }, &mut ItemCatalog::default(), None, None)?;
+    let mut previous = dungeon.clone();
+    std::sync::Arc::make_mut(&mut previous.rooms[0]).return_to_original = false;
+    let (home, next) = ([0, 0], [1, 0]);
+    let mut old = Run::new(27, 1, &previous);
+    old.confirm_loaded();
+    let keys = old.keys().to_vec();
+    assert_eq!(keys.len(), 6);
+    for &key in &keys {
+        assert!(old.kill(&previous, key, 2, true, false)?.is_some());
+    }
+
+    // 还在原房的旧战局保留现场。即使已清场也要先完整往返，不能抢过门。
+    let mut run = old.clone();
+    run.resume(&dungeon, 3)?;
+    run.confirm_loaded();
+    assert!(run.walk(&dungeon, next).is_err());
+    assert!(run.switch_layer(&dungeon, home)?);
+    let mut lost = run.clone();
+    lost.suspended = None;
+    assert!(lost.resume(&dungeon, 4).is_err());
+    run.resume(&dungeon, 4)?;
+    run.confirm_loaded();
+    assert!(run.walk(&dungeon, next).is_err());
+    assert!(run.switch_layer(&dungeon, home)?);
+    run.confirm_loaded();
+    assert_eq!((run.keys(), &run.killed, &run.ground), (keys.as_slice(), &old.killed, &old.ground));
+    assert!(run.kill(&dungeon, keys[0], 5, true, false)?.is_none());
+    run.walk(&dungeon, next)?;
+
+    // 旧版进子图时已经丢弃原图，存档往返须与仓储按原文比对的格式一致。
+    assert!(old.switch_layer(&previous, home)?);
+    let json = serde_json::to_string(&old)?;
+    assert!(!json.contains("opening_return"));
+    let mut child: Run = serde_json::from_str(&json)?;
+    child.validate_route(&dungeon)?;
+    assert_eq!(serde_json::to_string(&child)?, json);
+    child.resume(&dungeon, 4)?;
+    child.confirm_loaded();
+    assert!(!child.switch_layer(&dungeon, home)?);
+    assert_eq!(child.current_map(), 100004553);
+    assert!(child.killed.is_empty() && child.ground.is_empty());
+    child.walk(&dungeon, next)?;
+    child.validate_route(&dungeon)?;
+
+    // 在下一房保存后仍可折返，不重建原图和奖励。子图对象不匹配仍拒绝。
+    old.confirm_loaded();
+    old.walk(&previous, next)?;
+    let mut damaged = old.clone();
+    damaged.visited.get_mut(&0).unwrap().monsters.pop();
+    assert!(damaged.validate_route(&dungeon).is_err());
+    old.resume(&dungeon, 6)?;
+    old.confirm_loaded();
+    for key in old.keys().to_vec() {
+        old.kill(&dungeon, key, 7, true, false)?;
+    }
+    old.walk(&dungeon, home)?;
+    old.confirm_loaded();
+    assert_eq!(old.current_map(), 100004553);
+    assert!(old.killed.is_empty() && old.ground.is_empty());
+    assert!(!old.switch_layer(&dungeon, home)?);
+    old.validate_route(&dungeon)?;
+    Ok(())
+}
+
+#[test]
 #[ignore = "需要 V50 S9A5_PVF_INPUT"]
 fn ordinary_candidate_rooms_replay_the_selected_map_until_clear() -> Result<()> {
     use resources::dungeons::PvfDungeon;

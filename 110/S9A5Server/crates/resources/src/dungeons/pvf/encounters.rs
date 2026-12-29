@@ -13,6 +13,44 @@ fn int(value: i32) -> Token {
 }
 
 #[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对首格开场回访与同一迷宫的其他分层"]
+fn v50_opening_returns_only_from_a_matching_cinematic_layer() -> Result<()> {
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let dungeon = SoloDungeon::from_pvf(&mut archive, &PvfDungeon {
+        id: 100002726, maze: 0, town: 143, area: 2, selection: 0,
+        drops: Default::default(), clear_experience: None,
+    }, &mut ItemCatalog::default(), None, None)?;
+    assert_eq!(dungeon.story_quest(), Some(12898));
+    let layered = dungeon.rooms.iter().filter(|r| !r.layers.is_empty())
+        .map(|r| (r.map, r.layers[0].map, r.return_to_original)).collect::<Vec<_>>();
+    assert_eq!(layered, [
+        (100004362, 100004553, true),
+        (100004364, 100007422, false),
+        (100004367, 100007423, false),
+    ]);
+    let mut room = dungeon.rooms[0].as_ref().clone();
+    assert_eq!(room.final_map(), room.map);
+    assert_eq!(room.enemies().count(), 6);
+    assert_eq!((room.layers[0].map, room.layers[0].monsters.len()), (100004553, 3));
+    assert!(room.return_gate.is_none());
+
+    let maps = archive.shared_list("list/map.lst")?;
+    let original = crate::towns::map_path(&maps[&(room.map as i32)]);
+    let child = crate::towns::map_path(&maps[&(room.layers[0].map as i32)]);
+    let mut scene = maps::SceneScripts { archive: &mut archive, cache: &mut Default::default() };
+    let a = scene.read(&original)?;
+    let b = scene.read(&child)?;
+    let mut check = |r: &Room| cinematic::opening_return(&mut scene, r, (&original, &a), (&child, &b));
+    assert!(check(&room));
+    room.layers[0].map = dungeon.rooms[1].map;
+    assert!(!check(&room));
+    room.layers[0].map = 100004553;
+    room.layers[0].monsters[0].nonblocking = false;
+    assert!(!check(&room));
+    Ok(())
+}
+
+#[test]
 fn only_matching_unrewarded_epilogues_move_the_wait_to_the_original_room() -> Result<()> {
     let f = field_token;
     let movie = |map, index, reward| [

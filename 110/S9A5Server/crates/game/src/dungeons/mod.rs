@@ -84,6 +84,9 @@ pub struct Run {
     suspended: Option<ClearedRoom>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     restored: bool,
+    // 新版首房切入演出时必存原图。旧版单向子图没有原图快照。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    opening_return: bool,
 }
 
 fn difficulty_is_normal(difficulty: &u8) -> bool {
@@ -124,6 +127,7 @@ impl Run {
             visited: BTreeMap::new(),
             suspended: None,
             restored: false,
+            opening_return: false,
         };
         run.set_room(0, &dungeon.rooms[0]);
         run
@@ -182,6 +186,16 @@ impl Run {
         (0..count).map(move |actor| room_object_key(id, index, actor + offset))
     }
 
+    // 旧战局已清完首图才会进子图。沿用该局的子图终态，不补造原图击杀或掉落。
+    fn legacy_opening(&self, dungeon: &SoloDungeon, index: usize, map: u32) -> bool {
+        let room = &dungeon.rooms[index];
+        !self.opening_return && index == 0 && dungeon.rooms.len() > 1
+            && room.return_to_original && room.return_gate.is_none()
+            && matches!(room.battle_layers(), [layer] if layer.map == map
+                && !layer.monsters.is_empty()
+                && layer.monsters.iter().all(|actor| actor.nonblocking && actor.cinematic_retirement))
+    }
+
     pub fn validate_route(&self, dungeon: &SoloDungeon) -> Result<()> {
         ensure!(
             dungeon.allows_difficulty(self.difficulty),
@@ -235,7 +249,8 @@ impl Run {
         );
         // 回访子层结束时只能取回首访现场，重新生成原图会丢失已击杀对象和未拾取物。
         ensure!(
-            self.suspended.is_some() == (room.return_to_original && self.map != room.map)
+            self.suspended.is_some() == (room.return_to_original && self.map != room.map
+                && !self.legacy_opening(dungeon, self.room, self.map))
                 && (!self.restored || room.return_to_original && self.map == room.map),
             "回访状态与地图不符"
         );
@@ -268,7 +283,7 @@ impl Run {
                 .zip(monsters)
                 .filter(|(_, monster)| !monster.nonblocking);
             ensure!(
-                room.final_map() == cleared.map
+                (room.final_map() == cleared.map || self.legacy_opening(dungeon, index, cleared.map))
                     && cleared.monsters.iter().copied().eq(room_monsters(monsters))
                     && combatants.clone().all(|(key, monster)| {
                         monster.deferred_parent.is_some() || cleared.killed.contains(&key)
@@ -369,8 +384,10 @@ impl Run {
         );
         let current = &dungeon.rooms[self.room];
         ensure!(
-            self.map == current.final_map() && self.room_cleared(self.current_monsters(current)),
-            "应先清除当前房间的怪物"
+            (self.map == current.final_map() && (!current.return_to_original || self.restored)
+                || self.legacy_opening(dungeon, self.room, self.map))
+                && self.room_cleared(self.current_monsters(current)),
+            "应先完成当前房间的演出和战斗"
         );
         self.enter_connected_room(dungeon, cell)
     }
@@ -422,6 +439,8 @@ impl Run {
         let (actors, offset) = room.actors(saved.map).context("回访地图已变更")?;
         self.room = index;
         self.set_map(saved.map, actors, offset);
+        // 从相邻房间折返时，已清的原图同样不再重播开场。
+        self.restored = room.return_to_original && saved.map == room.map;
         self.killed = saved.killed;
         self.ground = saved.ground;
         Ok(())
@@ -472,13 +491,15 @@ impl Run {
         }
         if let Some(layer) = layer {
             if suspend {
+                if self.room == 0 && dungeon.rooms.len() > 1 {
+                    self.opening_return = true;
+                }
                 self.suspended = Some(self.take_room());
             }
             self.set_map(layer.map, &layer.monsters, layer.key_offset);
             self.set_object_drops(room);
         } else if let Some(saved) = self.suspended.take() {
             self.restore_room(self.room, room, saved)?;
-            self.restored = true;
         }
         Ok(true)
     }
