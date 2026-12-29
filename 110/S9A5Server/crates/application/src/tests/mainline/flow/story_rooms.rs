@@ -116,6 +116,51 @@ fn v50_story_6305_waits_for_both_targets_before_switching() -> Result<()> {
 }
 
 #[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12165 首访拒绝后回访通关和交付"]
+fn v50_story_12165_returns_to_the_boss_and_claims_once() -> Result<()> {
+    let (app, mut s) = story_start(12165, 97)?;
+    reach_final_room(&app, &mut s, 12165, 100000006, 3)?;
+    let character = s.selected.unwrap();
+    let progress = || app.db.progress(character, quest_progress_id(12165));
+    let state = || -> Result<_> {
+        Ok((app.db.assets(character)?, json!(app.db.get(character)?)))
+    };
+    let [(key, boss)] = targets(&app, &s)[..] else {
+        anyhow::bail!("12165 缺少唯一回访目标");
+    };
+    // 以本次分配的对象键提前上报，首访不能记击杀或达标。
+    let original = s.solo.clone();
+    let before = state()?;
+    assert!(defeat_actor(&app, &mut s, key, boss).is_err());
+    assert!(command(&app, &mut s, 33, 12165, &[0; 5]).is_err());
+    assert_eq!(s.solo, original);
+    assert_eq!(app.db.solo_run(character, 100000006)?, original);
+    assert_eq!(progress()?.completed, 0);
+    assert_eq!(state()?, before);
+
+    let layer = [2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+    for map in [100000295, 292106929] {
+        let reply = app.dispatch(&mut s, 45, &layer, 102)?;
+        assert!(reply.iter().any(|p| p.kind == 0 && p.id == 29));
+        app.dispatch(&mut s, 37, &[], 102)?;
+        assert_eq!(s.solo.as_ref().unwrap().current_map(), map);
+    }
+    defeat_actor(&app, &mut s, key, boss)?;
+    assert_eq!(progress()?.completed, 1);
+    app.dispatch(&mut s, 46, &[], 103)?;
+    assert!(s.at_solo_result());
+    assert_eq!(app.db.solo_run(character, 100000006)?, s.solo);
+    command(&app, &mut s, 33, 12165, &[0; 5])?;
+    let claim = [255, 255, 1, 0, 255, 255];
+    command(&app, &mut s, 34, 12165, &claim)?;
+    assert!(progress()?.claimed);
+    let paid = state()?;
+    command(&app, &mut s, 34, 12165, &claim)?;
+    assert_eq!(state()?, paid);
+    Ok(())
+}
+
+#[test]
 #[ignore = "需要 S9A5_PVF_INPUT，核对 13551 末房敌对 APC 的独立击杀条件"]
 fn v50_story_13551_requires_the_hostile_apc_after_four_monsters() -> Result<()> {
     let (app, mut s) = story_start(13551, 90)?;
