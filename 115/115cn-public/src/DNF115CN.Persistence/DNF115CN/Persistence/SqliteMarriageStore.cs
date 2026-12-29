@@ -78,9 +78,8 @@ public sealed class SqliteMarriageStore(SqliteConnectionFactory factory)
             CREATE INDEX IF NOT EXISTS wedding_members_by_couple ON wedding_couple_member(couple_id);
             """;
         cmd.ExecuteNonQuery();
-        // A ceremony is tied to two live sessions. Never finish it after a server restart.
-        cmd.CommandText = "UPDATE wedding_couple SET state=1,ceremony_at=NULL WHERE state=2";
-        cmd.ExecuteNonQuery();
+        // An existing booking may have been paid for. Never rewrite it during bootstrap.
+        // Both partners can confirm it again without another fee after a restart.
         tx.Commit();
     }
     public CharacterRecord? FindCharacter(long characterId)
@@ -177,11 +176,47 @@ public sealed class SqliteMarriageStore(SqliteConnectionFactory factory)
         return new MarriageRelation(id, firstId, secondId, state, 0, marriedAt, 0);
     }
 
+    // Renew an interrupted reservation in-place: preserve any old payer, gold and booking date.
+    // If the original valid slot is still ahead, keep it; never charge or award on a retry.
+    public (long At, byte Type)? BeginCeremony(MarriageRelation pair, byte type, long now, int delay)
+    {
+        if (pair.State is not (1 or 2) || type > 2) return null;
+        using var db=factory.Open();
+        using var tx=db.BeginTransaction();
+        using var cmd=db.CreateCommand();
+        cmd.Transaction=tx;
+        cmd.CommandText="""
+            UPDATE wedding_couple SET state=2,
+                ceremony_type=coalesce(ceremony_type,$type),
+                ceremony_at=CASE WHEN ceremony_at BETWEEN $now+1 AND $now+86400 THEN ceremony_at ELSE $at END
+            WHERE couple_id=$id AND state=$state AND first_character=$first AND second_character=$second
+            RETURNING ceremony_at,ceremony_type
+            """;
+        cmd.Parameters.AddWithValue("$id",pair.Id);
+        cmd.Parameters.AddWithValue("$first",pair.FirstId);
+        cmd.Parameters.AddWithValue("$second",pair.SecondId);
+        cmd.Parameters.AddWithValue("$state",pair.State);
+        cmd.Parameters.AddWithValue("$now",now);
+        cmd.Parameters.AddWithValue("$at",now+delay);
+        cmd.Parameters.AddWithValue("$type",type);
+        using var r=cmd.ExecuteReader();
+        if (!r.Read()) return null;
+        var schedule = (r.GetInt64(0),checked((byte)r.GetInt32(1)));
+        r.Close();
+        tx.Commit();
+        return schedule;
+    }
+
     public bool UpdateState(long id, byte expected, byte state, long marriedAt)
     {
         using SqliteConnection db = factory.Open();
         using SqliteCommand cmd = db.CreateCommand();
-        cmd.CommandText = "UPDATE wedding_couple SET state=$state, married_at=$married WHERE couple_id=$id AND state=$expected";
+        cmd.CommandText = """
+            UPDATE wedding_couple SET state=$state, married_at=$married,
+                ceremony_type=CASE WHEN $state=1 THEN NULL ELSE ceremony_type END,
+                ceremony_at=CASE WHEN $state=1 THEN NULL ELSE ceremony_at END
+            WHERE couple_id=$id AND state=$expected AND ($state=4 OR (ceremony_gold=0 AND coalesce(ceremony_payer,0)=0))
+            """;
         cmd.Parameters.AddWithValue("$expected", expected);
         cmd.Parameters.AddWithValue("$state", state);
         cmd.Parameters.AddWithValue("$married", marriedAt);
@@ -199,7 +234,7 @@ public sealed class SqliteMarriageStore(SqliteConnectionFactory factory)
         cmd.Transaction = tx;
         cmd.CommandText = """
             UPDATE wedding_couple SET ring_level=$level WHERE couple_id=$id AND state=4
-            AND ring_level=$level-1 AND $c IN (first_character,second_character)
+            AND max(0,ring_level)=$level-1 AND $c IN (first_character,second_character)
             """;
         cmd.Parameters.AddWithValue("$id", id);
         cmd.Parameters.AddWithValue("$level", level);
@@ -256,7 +291,9 @@ public sealed class SqliteMarriageStore(SqliteConnectionFactory factory)
         using var cmd = db.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
-            INSERT INTO wedding_daily_love(character_id,day) VALUES($c,$d)
+            INSERT INTO wedding_daily_love(character_id,day)
+            SELECT $c,$d WHERE NOT EXISTS (
+                SELECT 1 FROM wedding_couple_member WHERE character_id=$c AND replace(love_day,'-','') >= $d)
             ON CONFLICT(character_id) DO UPDATE SET day=excluded.day WHERE day<excluded.day
             """;
         cmd.Parameters.AddWithValue("$c", characterId);
@@ -272,10 +309,18 @@ public sealed class SqliteMarriageStore(SqliteConnectionFactory factory)
         return true;
     }
 
+    public static int CouponPoints(uint itemId) => itemId switch
+    {
+        10002901 => 1,
+        490703880 => 52,
+        490703877 or 490706238 => 520,
+        _ => 0
+    };
+
     public bool UseLoveItem(long coupleId, long characterId, int slot, uint itemId, out long points)
     {
         points = 0;
-        int delta = itemId switch { 10002901 => 1, 490706238 => 520, _ => 0 };
+        int delta = CouponPoints(itemId);
         if (delta == 0) return false;
         using var db = factory.Open();
         using var tx = db.BeginTransaction();
@@ -937,7 +982,7 @@ public sealed class SqliteMarriageStore(SqliteConnectionFactory factory)
 
     private static MarriageRelation Read(SqliteDataReader r) => new(
         r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), checked((byte)r.GetInt32(3)),
-        r.GetInt32(4), r.GetInt64(5), r.GetInt64(6));
+        Math.Max(0,r.GetInt32(4)), r.GetInt64(5), r.GetInt64(6));
 
     // No artificial energy source: only gauge already earned by a married character is spendable.
     public readonly record struct Capsule(int Gauge,int Owned,int Pending);

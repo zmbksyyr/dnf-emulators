@@ -114,7 +114,7 @@ public sealed partial class Cn115Marriage
 
     private bool GrantDailyTickets(CharacterRecord character, uint item, uint count, string day)
     {
-        Cn115StackGrantPlanner.Plan? plan = _inventory.PlanStackableReward(character, item, count);
+        Cn115StackGrantPlanner.Plan? plan = _inventory.PlanStackableReward(character, item, count, allowCoupleTicket: true);
         if (plan is null) return false;
         SqliteCashShopStore cash = new(_database);
         CashShopResult res = cash.Purchase(character.AccountId, character.Id, "WG" + Guid.NewGuid().ToString("N"), item, 0, plan.NewItems, 0L, plan.Updates,
@@ -453,12 +453,15 @@ public sealed partial class Cn115Marriage
             {
                 if (item.Address.Space == 0 && item.Address.Slot == slot)
                 {
-                    itemId = item.Item;
+                    var rule = _inventory.Stackable(item.Item);
+                    if (rule != null && !Cn115ItemExpiration.IsExpired(item.State,
+                        PvfStackableInventoryRules.Read(rule).ExpirationLocal,Clock.GetUtcNow(),_inventory.ItemsNeverExpire))
+                        itemId = item.Item;
                     break;
                 }
             }
         }
-        int points = itemId switch { 10002901 => 1, 490706238 => 520, _ => 0 };
+        int points = SqliteMarriageStore.CouponPoints(itemId);
         if (points <= 0)
         {
             _log.Write(ProtocolLogLevel.Warn, "MARRIAGE", $"love item rejected: slot={slot} item={itemId} self={selfId}", c.ConnectionId);
@@ -488,7 +491,7 @@ public sealed partial class Cn115Marriage
     private async Task SendInfoWithPartnerAsync(GameConnectionState c, long selfId, MarriageRelation relation, CancellationToken ct)
     {
         long love = _store.LovePoints(relation.Id, selfId);
-        await SendAsync(c, 0, NotiWeddingInfo, Info(ContextOf(relation), relation.State, relation.MarriedAt, love, relation.RingLevel), ct);
+        await SendAsync(c, 0, NotiWeddingInfo, Info(ContextOf(relation), VisibleState(relation), relation.MarriedAt, love, relation.RingLevel), ct);
         if (relation.State == 4)
             await TryBuildPartnerCardAsync(c, selfId, relation, ct);
     }
@@ -518,6 +521,21 @@ public sealed partial class Cn115Marriage
         await SendAsync(c, 1, CmdStorageToggle, OpenCloseAck(0, close != 0), ct);
         if (close == 0)
             await SendAsync(c, 0, NotiCoupleInven, Storage(relation.Id), ct);
+    }
+
+    // Shelf costs supplied by the NPC handler already include the number of exchanges.
+    // A template cost, on the other hand, is per delivered item. Never waive a second currency.
+    public static uint FurnitureCost(uint item, IReadOnlyDictionary<uint,uint>? shelf, uint[]? template, uint count)
+    {
+        const uint love = 10002606;
+        if (!IsFurnitureItem(item)) return 0;
+        if (shelf != null)
+        {
+            if (!shelf.TryGetValue(love,out uint cost)) return 0;
+            if (shelf.Count != 1 || cost == 0) throw new InvalidDataException("Mixed wedding shelf price");
+            return cost;
+        }
+        return template is [love, > 0] ? checked(template[1] * count) : 0;
     }
 
     public static bool IsFurnitureItem(uint itemId) =>
@@ -669,7 +687,7 @@ public sealed partial class Cn115Marriage
         CharacterRecord? character = _store.FindCharacter(selfId);
         if (character is null) { await SendAsync(c, 1, CmdTreeHarvest, AckResult(-1), ct); return; }
         (uint rewardItem, uint rewardCount) = RollTreeReward();
-        Cn115StackGrantPlanner.Plan? plan = _inventory.PlanStackableReward(character, rewardItem, rewardCount);
+        Cn115StackGrantPlanner.Plan? plan = _inventory.PlanStackableReward(character, rewardItem, rewardCount, allowCoupleTicket: true);
         if (plan is null)
         {
             await SendAsync(c, 1, CmdTreeHarvest, AckResult(-1), ct);
@@ -731,7 +749,7 @@ public sealed partial class Cn115Marriage
         MarriageRelation? relation = _store.FindByCharacter(character.Id);
         if (relation is null)
             return (0, 0, 0);
-        byte state = relation.State;
+        byte state = VisibleState(relation);
         byte ring = state == 4 ? checked((byte)Math.Clamp(relation.RingLevel, 0, 5)) : (byte)0;
         uint decoration = state == 4 ? DecorationScore(relation.Id) : 0;
         return (state, ring, decoration);
@@ -794,7 +812,7 @@ public sealed partial class Cn115Marriage
     private async Task PublishStateAsync(GameConnectionState c, long selfId, MarriageRelation relation, bool inHome, CancellationToken ct)
     {
         long selfLove = _store.LovePoints(relation.Id, selfId);
-        await SendAsync(c, 0, NotiWeddingInfo, Info(ContextOf(relation), relation.State, relation.MarriedAt, selfLove, relation.RingLevel), ct);
+        await SendAsync(c, 0, NotiWeddingInfo, Info(ContextOf(relation), VisibleState(relation), relation.MarriedAt, selfLove, relation.RingLevel), ct);
         if (relation.State != 4)
             return;
         // 95 参考实现会在 1003 之后立刻用 1037 重建伴侣预览缓存（1003 会清掉缓存）；

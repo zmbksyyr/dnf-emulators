@@ -83,11 +83,24 @@ try
     Check(store.FindByCharacter(1) is {State:1,SecondId:3} && !module.CanEnterHome(1),"both accept engagement");
     await module.HandleChatCommandAsync(first,1,1,"#结婚 beta",default);
     Check(store.FindByCharacter(3)?.State==1 && store.FindByCharacter(2)==null,"offline command cannot overwrite an engagement");
+    cmd.CommandText="""
+        UPDATE wedding_couple SET state=2,ceremony_type=2,ceremony_at=42,ceremony_payer=1,
+            ceremony_gold=100,booked_day='20200101',ring_level=-1;
+        UPDATE wedding_couple_member SET love_day='20191231' WHERE character_id=1;
+        """;
+    cmd.ExecuteNonQuery();
+    store.EnsureSchema();
+    cmd.CommandText="SELECT count(*) FROM wedding_couple WHERE state=2 AND ceremony_at=42 AND ceremony_gold=100 AND ceremony_payer=1";
+    Check(cmd.ExecuteScalar() is 1L && module.ActorState(store.FindCharacter(1)!).State==1,
+        "paid booking survives restart and can be re-confirmed by both partners");
     await Wire(first,1026,3,2);
     await Wire(other,1027,1,2);
     for(int n=0; n<100 && !log.Ops.Contains(998);n++) await Task.Delay(10);
     Check(module.CanEnterHome(1) && module.CanEnterHome(3) && log.Ops.Contains(995) && log.Ops.Contains(998),
         "online ceremony requires both peers and publishes completion");
+    cmd.CommandText="SELECT count(*) FROM wedding_couple WHERE state=4 AND ceremony_gold=100 AND ceremony_payer=1 AND ceremony_type=2";
+    Check(cmd.ExecuteScalar() is 1L && store.FindByCharacter(1)!.RingLevel==0,
+        "existing paid tier retained, legacy ring -1 starts at level zero");
     Check(module.PrivateGroup(first,101)==module.PrivateGroup(other,101) && module.PrivateGroup(local,101)==null,
         "wedding room is private to the pair");
     module.CanVisit = (_,hero,townId,area)=>townId==38 && area==0;
@@ -106,6 +119,7 @@ try
     Check(!module.CheckCoupleDungeonMembers([1],out _) && !module.CheckCoupleDungeonMembers([1,2],out _) &&
         !module.CheckCoupleDungeonMembers([1,1],out _),"reject invalid couple dungeon members");
     long pair = store.FindByCharacter(1)!.Id;
+    Check(!store.GrantDailyLove(pair,1,"20191231"),"member receipt from previous version is honored");
     Check(store.GrantDailyLove(pair,1,"20200101") && !store.GrantDailyLove(pair,1,"20200101") &&
         store.LovePoints(pair,3)==1,"daily point shared and credited once");
     static byte[] Core(uint id,short slot,uint qty)
@@ -143,6 +157,13 @@ try
     Seed(1,72,490706238,2);
     Check(store.UseLoveItem(pair,1,72,490706238,out var points) && points==521 &&
         !store.UseLoveItem(pair,1,72,490706238,out _) && Total(1,490706238)==1,"love cap does not consume item");
+    Check(Cn115Marriage.FurnitureCost(10002684,null,[10002606,80],2)==160 &&
+        Cn115Marriage.FurnitureCost(10002684,new Dictionary<uint,uint>{{10002606,160}},null,2)==160,
+        "template versus already-multiplied NPC shelf price");
+    bool rejectMixed=false;
+    try { Cn115Marriage.FurnitureCost(10002684,new Dictionary<uint,uint>{{10002606,160},{2,1}},null,2); }
+    catch(InvalidDataException) { rejectMixed=true; }
+    Check(rejectMixed,"no mixed-price currency is dropped");
     var delivery = new CashShopDelivery(10002684,new ItemAddress(0,73),Core(10002684,73,1),[],[]);
     CashShopStatus Buy(string key,uint cost) => cash.Purchase(1,1,key,delivery.Item,0,[delivery],commitCondition:
         (d,t)=>SqliteMarriageStore.BuyFurniture(d,t,pair,1,delivery.Item,1,73,cost)).Status;
@@ -200,6 +221,37 @@ try
         "same-account local marriage; cannot re-claim daily love");
     await module.HandleChatCommandAsync(first,1,1,"#离婚",default);
     Check(store.FindByCharacter(2)==null,"local divorce clears both sides");
+    if (args.Length==1)
+    {
+        using var probe=await DNF115CN.Pvf.PvfContentSource.OpenAsync(args[0],Path.Combine(temp.FullName,"pvf"));
+        var docs = new DNF115CN.Pvf.PvfDocuments(probe);
+        var pvf = new PvfContentStore(docs);
+        var names = new PvfStringTable(docs);
+        var opts = new Cn115BootstrapOptions {LocalPermanentItems=true};
+        var inv = new Cn115Inventory(items,pvf,opts,stackables:pvf);
+        var live = new Cn115Marriage(db,chars,inv,log,town);
+        var paid = store.CreateLocal(1,1,2,1)!;
+        var hero = store.FindCharacter(1)!;
+        Check(live.EnsureDailyTickets(hero,out var granted) && granted && Total(1,10002609)==3 &&
+            !live.EnsureDailyTickets(hero,out _) && Total(1,10002609)==3,"real PVF quest ticket grant once");
+        var shop = new Cn115ShopInventory(pvf,inv,opts);
+        Check(shop.Reject(10002609)!=null && shop.Reject(10002609,true)==null &&
+            shop.Plan([],[(10002684u,1u)],allowQuestItems:true)?.NewItems.Single().Address.Space==0 &&
+            shop.Plan([],[(10002910u,1u)])!=null, "real PVF default quest ban, furniture and capsule planning");
+        long sum=0;
+        foreach(var (id,qty,slot) in new[]{(490703877u,520,100),(490703880u,52,101)})
+        {
+            var record=pvf.FindStackable(id)!;
+            var name=names.Expand(record.Sections.GetProperty("[name]")[0][0].GetString()!);
+            Check(name.Contains(qty.ToString()) && record.Sections.GetProperty("[action type]")[0][0].GetString()=="[love point coupon]" &&
+                Cn115ItemExpiration.IsExpired(Core(id,(short)slot,1),PvfStackableInventoryRules.Read(record).ExpirationLocal,DateTimeOffset.UtcNow,false),
+                $"real PVF timed love coupon {qty}");
+            Seed(1,(short)slot,id,2);
+            sum+=qty;
+            Check(!store.UseLoveItem(paid.Id,1,slot+1,id,out _) && store.UseLoveItem(paid.Id,1,slot,id,out long pointsNow) &&
+                pointsNow==sum && Total(1,id)==1,$"exact-slot, one-item love coupon debit {qty}");
+        }
+    }
     Console.WriteLine($"Wedding: {count}/{count}");
 }
 finally

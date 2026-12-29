@@ -520,14 +520,16 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 			select i).ToArray();
 	}
 
-	internal Cn115StackGrantPlanner.Plan? PlanStackableReward(CharacterRecord character, uint item, uint count)
+	internal Cn115StackGrantPlanner.Plan? PlanStackableReward(CharacterRecord character, uint item, uint count, bool allowCoupleTicket = false)
 	{
 		if (stackables == null || item == 0 || count == 0)
 		{
 			return null;
 		}
 		Cn115ShopInventory cn115ShopInventory = new Cn115ShopInventory(stackables, this, options);
-		if (cn115ShopInventory.Reject(item) != null)
+		// 10002609 is a quest stackable. Permit this item only for wedding delivery.
+		bool weddingTicket = allowCoupleTicket && item == 10002609;
+		if (cn115ShopInventory.Reject(item, allowQuest: weddingTicket) != null)
 		{
 			return null;
 		}
@@ -551,7 +553,7 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 		IReadOnlyList<InventoryItemRecord> stored = Items(character);
 		(uint, uint)[] rewards = new (uint, uint)[1] { (item, count) };
 		int? avatarLastSlot = AvatarLastSlot(character);
-		return cn115ShopInventory.Plan(stored, rewards, null, null, null, allowQuestItems: false, null, avatarLastSlot);
+		return cn115ShopInventory.Plan(stored, rewards, null, null, null, allowQuestItems: weddingTicket, null, avatarLastSlot);
 	}
 
 	public IReadOnlyDictionary<uint, uint> SharedMaterials(CharacterRecord character)

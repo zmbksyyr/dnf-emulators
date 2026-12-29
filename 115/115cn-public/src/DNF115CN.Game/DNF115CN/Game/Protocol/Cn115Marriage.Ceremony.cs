@@ -20,6 +20,10 @@ public sealed partial class Cn115Marriage
     private sealed record Invite(long Connection, LogicalSession.IdentityStamp Sender, LogicalSession.IdentityStamp Target,
         long Couple, byte Op, byte Type, byte Time, long Expires);
     private readonly ConditionalWeakTable<GameConnectionState, Invite> _pending = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long,byte> _ceremonies = new();
+    // A persisted state=2 with no live timer must be confirmable again, not stuck in the waiting UI.
+    private byte VisibleState(MarriageRelation pair) =>
+        pair.State == 2 && !_ceremonies.ContainsKey(pair.Id) ? (byte)1 : pair.State;
     private const int HallArea = 6;
     private const int DelaySeconds = 300;
     public TimeProvider Clock { get; init; } = TimeProvider.System;
@@ -70,7 +74,7 @@ public sealed partial class Cn115Marriage
         if (target == 0 || target == self || op is not (1 or 2) || type > 2 ||
             Peer(c,target) is not { } peer ||
             (op == 1 && (own != null || _store.FindByCharacter(target) != null)) ||
-            (op == 2 && (own is not { State:1 } || PartnerOf(own,self) != target)))
+            (op == 2 && (own is not { State:1 or 2 } || _ceremonies.ContainsKey(own.Id) || PartnerOf(own,self) != target)))
         { await Ack(-2); return; }
 
         var invitation = new Invite(c.ConnectionId,c.Session.ReadIdentity(),peer.Session.ReadIdentity(),
@@ -107,13 +111,21 @@ public sealed partial class Cn115Marriage
         if (invite == null || sender == null)
         { await SendAsync(c,1,CmdResponse,ResponseAck(-2,from,op,response,0,0),ct); return; }
         MarriageRelation? pair = null;
+        (long At,byte Type)? booking = null;
         if (response == 0)
         {
             if (op == 1)
                 pair = _store.Engage(from,self,Clock.GetUtcNow().ToUnixTimeSeconds());
-            else if (_store.FindByCharacter(self) is { State:1 } engaged && engaged.Id == invite.Couple &&
-                     PartnerOf(engaged,self) == from && _store.UpdateState(engaged.Id,1,2,0))
-                pair = engaged with { State=2 };
+            else if (_store.FindByCharacter(self) is { State:1 or 2 } engaged && engaged.Id == invite.Couple &&
+                     PartnerOf(engaged,self) == from && _ceremonies.TryAdd(engaged.Id,0))
+            {
+                try
+                {
+                    booking=_store.BeginCeremony(engaged,invite.Type,Clock.GetUtcNow().ToUnixTimeSeconds(),DelaySeconds);
+                    if (booking.HasValue) pair=engaged with { State=2 };
+                }
+                finally { if (!booking.HasValue) _ceremonies.TryRemove(engaged.Id,out _); }
+            }
         }
         int result = response == 0 && pair == null ? -2 : 0;
         try
@@ -128,8 +140,8 @@ public sealed partial class Cn115Marriage
             var first = _store.FindCharacter(from);
             var second = _store.FindCharacter(self);
             if (first == null || second == null) return;
-            long when = Clock.GetUtcNow().ToUnixTimeSeconds() + DelaySeconds;
-            var schedule = BuildCeremony(checked((int)pair.Id),HallArea,when,c.Cn115ChannelNo,invite.Type,first,second);
+            var (when,tier)=booking!.Value;
+            var schedule = BuildCeremony(checked((int)pair.Id),HallArea,when,c.Cn115ChannelNo,tier,first,second);
             await SendAsync(c,0,995,schedule,ct);
             await SendAsync(sender,0,995,schedule,ct);
             if (!sender.Session.Owns(invite.Sender) || !c.Session.Owns(invite.Target) ||
@@ -141,7 +153,11 @@ public sealed partial class Cn115Marriage
         }
         finally
         {
-            if (pair is { State:2 }) _store.UpdateState(pair.Id,2,1,0);
+            if (pair is { State:2 })
+            {
+                try { _store.UpdateState(pair.Id,2,1,0); }
+                finally { _ceremonies.TryRemove(pair.Id,out _); }
+            }
         }
     }
 
@@ -175,14 +191,20 @@ public sealed partial class Cn115Marriage
         {
             try
             {
-                if (_store.UpdateState(pair.Id,2,1,0))
+                _store.UpdateState(pair.Id,2,1,0);
+                _ceremonies.TryRemove(pair.Id,out _);
+                if (_store.FindByContext(ContextOf(pair)) is { State:1 or 2 })
                 {
                     foreach (var (conn,owner) in new[] { (a,invite.Sender), (b,invite.Target) })
                         if (conn.Session.Owns(owner) && AtTown(conn,owner.Character!.Value))
                             await PublishStateAsync(conn,owner.Character.Value,pair with { State=1 },false,conn.Disconnected);
                 }
             }
-            catch (Exception ex) { _log.Write(ProtocolLogLevel.Warn,"WEDDING",$"Ceremony refresh: {ex.GetType().Name}",0); }
+            catch (Exception ex)
+            {
+                _ceremonies.TryRemove(pair.Id,out _);
+                _log.Write(ProtocolLogLevel.Warn,"WEDDING",$"Ceremony refresh: {ex.GetType().Name}",0);
+            }
         }
     }
 

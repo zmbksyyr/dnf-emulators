@@ -228,10 +228,12 @@ public sealed class Cn115NpcShopHandler(ushort opcode, ICharacterStore character
                             var quotaItem = offer.LimitItem == 0 ? pvfContentRecord : delivery.Stackable(offer.LimitItem)
                                 ?? throw new InvalidDataException("Missing replacement purchase limit item");
                             var calendar = quotaItem.Sections.TryGetProperty("[purchase carry over]", out _) ? Calendar(utcNow) : null;
-                            uint loveCost = 0;
+                            uint loveCost = equip == null && Cn115Marriage.IsFurnitureItem(request.Item)
+                                ? Cn115Marriage.FurnitureCost(request.Item, dictionary,
+                                    dictionary == null ? PvfNpcShopCatalog.FindRootIntegers(pvfContentRecord, "[need material]") : null, num)
+                                : 0;
                             Cn115NpcPurchase.Payment payment;
-                            if (dictionary == null && equip == null && Cn115Marriage.IsFurnitureItem(request.Item) &&
-                                PvfNpcShopCatalog.FindRootIntegers(pvfContentRecord, "[need material]") is [10002606, > 0])
+                            if (loveCost != 0)
                             {
                                 // Verify the exact shelf, template, place and quota; other purchases retain normal pricing.
                                 if (connection.QuestAdventure != null || (connection.QuestTownId ?? character.TownId) != 101 ||
@@ -239,7 +241,9 @@ public sealed class Cn115NpcShopHandler(ushort opcode, ICharacterStore character
                                     throw new InvalidDataException("Wedding furniture is only available in your wedding room");
                                 var limit = Cn115NpcPurchase.DailyLimit(pvfContentRecord, num, day, week, calendar);
                                 var costs = Cn115NpcPurchase.MaterialCosts(pvfContentRecord, num, limit != null);
-                                if (costs == null || costs.Count != 1 || !costs.TryGetValue(10002606, out loveCost) || loveCost == 0)
+                                if ((costs != null && (costs.Count != 1 || !costs.ContainsKey(10002606))) ||
+                                    (dictionary == null && costs == null) || offer.RequiresBoundMaterialItem ||
+                                    pvfContentRecord.Sections.TryGetProperty("[price]", out _))
                                     throw new InvalidDataException("Unverified wedding furniture cost");
                                 furniture = pair;
                                 payment = new Cn115NpcPurchase.Payment(0, null, inventory.MaterialItems(character)) { Limit = limit };
