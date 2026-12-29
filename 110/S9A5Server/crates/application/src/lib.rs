@@ -9,6 +9,7 @@ pub mod guilds;
 mod handlers;
 pub mod management;
 pub mod parties;
+pub mod player_mail;
 mod projection;
 mod replay;
 mod session;

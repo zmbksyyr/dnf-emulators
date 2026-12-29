@@ -7,7 +7,7 @@ use crate::{
 use anyhow::Result;
 use game::inventory::{AssetRepository, Assets, BAG_MATERIAL_SLOTS};
 
-fn peer<'a>(app: &'a App, session: &'a ClientSession) -> Peer<'a> {
+pub(super) fn peer<'a>(app: &'a App, session: &'a ClientSession) -> Peer<'a> {
     Peer {
         app,
         session,

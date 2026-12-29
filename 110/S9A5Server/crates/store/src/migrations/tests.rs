@@ -378,6 +378,61 @@ fn auction_orders_upgrade_from_v6_preserves_assets_and_rolls_back_on_failure() -
 }
 
 #[test]
+fn player_mail_upgrade_from_v7_preserves_system_mail_and_open_escrows() -> Result<()> {
+    let mut db = Connection::open_in_memory()?;
+    db.execute_batch("PRAGMA foreign_keys=ON")?;
+    for script in &MIGRATIONS[..7] {
+        db.execute_batch(script)?;
+    }
+    db.execute_batch(
+        "INSERT INTO accounts VALUES(17),(23);
+         INSERT INTO characters(id,account,slot,state) VALUES(5,17,0,'{}'),(6,23,0,'{}');
+         INSERT INTO character_assets(character_id,revision,gold) VALUES(5,3,100);
+         INSERT INTO character_blocks VALUES(6,5);
+         INSERT INTO system_mail VALUES(5,'waiting',901,3,100,'pending'),
+                                       (6,'done',901,4,101,'claimed'),
+                                       (5,'late',902,1,102,'expired');
+         INSERT INTO auction_orders(source,seller,offer,item,total,expires_at,state)
+         VALUES('sale',5,'{}','{}',17,100,'open');",
+    )?;
+    assert!(require_current(&db).is_err());
+    {
+        let tx = db.transaction()?;
+        tx.execute_batch("CREATE INDEX player_mail_sender ON characters(slot)")?;
+        assert!(apply(&tx).is_err());
+    }
+    assert_eq!(version(&db)?, 7);
+    assert!(db.prepare("SELECT * FROM player_mail").is_err());
+    for _ in 0..2 {
+        let tx = db.transaction()?;
+        assert!(!apply(&tx)?);
+        require_current(&tx)?;
+        let preserved: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM character_assets WHERE character_id=5 AND revision=3 AND gold=100)
+             AND EXISTS(SELECT 1 FROM character_blocks WHERE owner=6 AND target=5)
+             AND EXISTS(SELECT 1 FROM system_mail WHERE source='waiting' AND quantity=3 AND state='pending')
+             AND EXISTS(SELECT 1 FROM system_mail WHERE source='done' AND state='claimed')
+             AND EXISTS(SELECT 1 FROM system_mail WHERE source='late' AND state='expired')
+             AND EXISTS(SELECT 1 FROM auction_orders WHERE source='sale' AND state='open' AND total=17)
+             AND NOT EXISTS(SELECT 1 FROM player_mail)",
+            [],
+            |row| row.get(0),
+        )?;
+        assert!(preserved);
+        tx.commit()?;
+    }
+    let insert = "INSERT INTO player_mail VALUES('mail',5,?,'{}','{}',100,?)";
+    assert!(db.execute(insert, (5, "pending")).is_err());
+    assert!(db.execute(insert, (6, "expired")).is_err());
+    assert_eq!(db.execute(insert, (6, "returning"))?, 1);
+    assert!(db.execute(insert, (6, "pending")).is_err());
+    db.execute_batch("ALTER TABLE player_mail RENAME COLUMN item TO missing")?;
+    assert!(require_current(&db).is_err());
+    assert!(apply(&db.transaction()?).is_err());
+    Ok(())
+}
+
+#[test]
 fn rejects_unknown_and_newer_databases_without_writes() -> Result<()> {
     for (id, start) in [
         (0, 0),

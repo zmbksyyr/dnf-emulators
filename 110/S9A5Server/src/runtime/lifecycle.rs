@@ -95,6 +95,10 @@ pub(crate) fn run(path: &Path) -> Result<()> {
         let expired =
             expire_for_accounts(&app, secondary.as_ref(), cutoff, App::expire_system_mail)?;
         progress(completed(Some(expired)));
+        progress(Startup::Begin("player_mail_expiry"));
+        let bounced =
+            expire_for_accounts(&app, secondary.as_ref(), cutoff, App::expire_player_mail)?;
+        progress(completed(Some(bounced)));
         progress(Startup::Begin("auction_expiry"));
         let returned = expire_for_accounts(&app, secondary.as_ref(), cutoff, App::expire_auctions)?;
         progress(completed(Some(returned)));
@@ -148,12 +152,18 @@ pub(crate) fn run(path: &Path) -> Result<()> {
             cutoff,
             App::expire_system_mail,
         )?;
+        let bounced = expire_for_accounts(
+            &rt.app,
+            rt.secondary.as_ref(),
+            cutoff,
+            App::expire_player_mail,
+        )?;
         let returned =
             expire_for_accounts(&rt.app, rt.secondary.as_ref(), cutoff, App::expire_auctions)?;
         log.emit(
             Level::Info,
             "shutdown_complete",
-            move || json!({"expired_mail": expired, "expired_auctions": returned}),
+            move || json!({"expired_mail": expired, "returned_player_mail": bounced, "expired_auctions": returned}),
         );
         Ok(())
     })();
@@ -164,6 +174,7 @@ pub(crate) fn run(path: &Path) -> Result<()> {
             "database" => "database_initialization_failed",
             "listen" => "bind_failed",
             "mail_expiry" => "mail_expiry_failed",
+            "player_mail_expiry" => "player_mail_expiry_failed",
             "auction_expiry" => "auction_expiry_failed",
             "ready" => "publish_failed",
             "shutdown" => "cleanup_failed",
@@ -219,7 +230,9 @@ pub(crate) fn stop(config: &Path) -> Result<()> {
 #[cfg(debug_assertions)]
 #[test]
 fn mail_expiry_is_explicit_and_runs_for_both_configured_accounts() -> Result<()> {
-    use application::{ClientSession, MailAttachment, SecondaryAccount, auction, parties::Peer};
+    use application::{
+        ClientSession, MailAttachment, SecondaryAccount, auction, parties::Peer, player_mail,
+    };
     use std::time::{SystemTime, UNIX_EPOCH};
 
     let expire_system_mail = |app: &App, secondary: Option<&App>, now| {
@@ -273,7 +286,7 @@ fn mail_expiry_is_explicit_and_runs_for_both_configured_accounts() -> Result<()>
         }
         let parcel = MailAttachment {
             template: 201,
-            quantity: 1,
+            quantity: if std::ptr::eq(app, &b) { 2 } else { 1 },
             expires_at: 300,
         };
         app.deliver_system_mail(id, "listing", parcel, 3)?;
@@ -300,6 +313,17 @@ fn mail_expiry_is_explicit_and_runs_for_both_configured_accounts() -> Result<()>
             101,
             7
         )?);
+        if std::ptr::eq(app, &b) {
+            let attachment = player_mail::quote(seller, item.position.slot, 1, 8)?;
+            assert!(player_mail::send(
+                seller,
+                a.roles()?[0].id,
+                "return-test",
+                attachment,
+                100,
+                8
+            )?);
+        }
     }
     drop((a, b));
 
@@ -309,6 +333,14 @@ fn mail_expiry_is_explicit_and_runs_for_both_configured_accounts() -> Result<()>
     let (a, b) = open()?;
     assert_eq!(expire_system_mail(&a, None, 99)?, 0);
     assert_eq!(expire_system_mail(&a, None, 100)?, 1);
+    assert_eq!(
+        expire_for_accounts(&b, None, 100, App::expire_player_mail)?,
+        0
+    );
+    assert_eq!(
+        expire_for_accounts(&a, Some(&b), 100, App::expire_player_mail)?,
+        1
+    );
     assert_eq!(b.pending_system_mail(b.roles()?[0].id, 1)?.len(), 2);
     assert_eq!(expire_system_mail(&a, Some(&b), 100)?, 1);
     assert_eq!(expire_system_mail(&a, Some(&b), 101)?, 2);
@@ -324,6 +356,10 @@ fn mail_expiry_is_explicit_and_runs_for_both_configured_accounts() -> Result<()>
     drop((a, b));
     let (a, b) = open()?;
     assert_eq!(expire_system_mail(&a, Some(&b), 1)?, 0);
+    assert_eq!(
+        expire_for_accounts(&a, Some(&b), 100, App::expire_player_mail)?,
+        0
+    );
     assert_eq!(
         expire_for_accounts(&a, Some(&b), 101, App::expire_auctions)?,
         0

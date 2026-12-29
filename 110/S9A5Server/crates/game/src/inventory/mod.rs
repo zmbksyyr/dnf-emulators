@@ -8,6 +8,7 @@ use serde_json::Value;
 
 mod auction;
 mod consumables;
+mod escrow;
 mod exchange;
 mod shared_materials;
 mod trade_locks;

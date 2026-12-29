@@ -1,5 +1,6 @@
 //! 固定总价整单拍卖。来源、截止和当前 Unix 秒由服务端提供。
 //! 修改返回本次是否新提交。相同结果重放返回 false，不再扣发资产。
+pub use crate::exchange::quote;
 use crate::{App, parties::Peer};
 use anyhow::{Result, ensure};
 pub use game::inventory::StackOffer;
@@ -11,16 +12,8 @@ use std::ops::RangeInclusive;
 use store::AuctionClaim;
 pub use store::{Auction, AuctionSale, AuctionState};
 
-pub fn quote(actor: Peer<'_>, slot: u16, quantity: u32, now: u64) -> Result<StackOffer> {
-    let character = actor.member()?.character;
-    actor
-        .app
-        .assets(character)?
-        .offer_stack(&actor.app.resources.items, slot, quantity, now)
-}
-
 fn preflight(app: &App, role: &Role, bag: &Assets) -> Result<()> {
-    wire::inventory::main_inventory(app.main_bag_template_for(role)?, bag, &app.resources.items)?;
+    app.main_bag_packet(role, bag)?;
     Ok(())
 }
 

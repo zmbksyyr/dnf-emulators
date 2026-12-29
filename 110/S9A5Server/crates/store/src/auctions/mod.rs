@@ -3,11 +3,11 @@ mod read;
 
 pub use catalog::AuctionSale;
 
-use crate::{Store, StoreError, accounts::require_role, characters, inventory};
+use crate::{Store, accounts::require_role, characters, inventory};
 use anyhow::{Context, Result, ensure};
 use game::{
     Role,
-    inventory::{Assets, Container, Item, Position, StackOffer},
+    inventory::{Assets, Item, StackOffer},
 };
 pub(crate) use read::require_settled;
 use read::{expire_if_due, find};
@@ -37,55 +37,6 @@ pub struct Auction {
 pub enum AuctionClaim {
     Item(Item),
     Gold(u32),
-}
-
-fn quantity(assets: &Assets, template: u32) -> u64 {
-    assets
-        .items
-        .iter()
-        .filter(|item| {
-            item.position.container == Container::Bag
-                && item.template == template
-                && item.metadata.is_null()
-        })
-        .map(|item| u64::from(item.quantity))
-        .sum()
-}
-
-fn verify_escrow(before: &Assets, after: &Assets, offer: StackOffer, item: &Item) -> Result<()> {
-    let position = Position::bag(offer.slot)?;
-    let original = before
-        .items
-        .iter()
-        .find(|i| i.position == position)
-        .context("托管槽为空")?;
-    let split = offer.quantity < offer.stack;
-    let identity = if split {
-        (offer.character, before.next_item_id)
-    } else {
-        original.identity()
-    };
-    ensure!(
-        original.identity() == (offer.origin_character, offer.id)
-            && original.template == offer.template
-            && original.quantity == offer.stack
-            && (1..=offer.stack).contains(&offer.quantity)
-            && item.identity() == identity
-            && item.position == position
-            && item.template == offer.template
-            && item.quantity == offer.quantity
-            && item.metadata.is_null()
-            && item.durability.is_none()
-            && !item.sort_locked
-            && item.trade_lock_until.is_none()
-            && !after.items.iter().any(|other| other.identity() == identity)
-            && before.next_item_id.checked_add(i64::from(split)) == Some(after.next_item_id)
-            && before.gold == after.gold
-            && quantity(before, offer.template)
-                == quantity(after, offer.template) + u64::from(item.quantity),
-        "实物托管与报价不符"
-    );
-    Ok(())
 }
 
 impl Store {
@@ -124,15 +75,7 @@ impl Store {
                 now_secs: now,
                 ..self.asset_scope()
             };
-            let before = inventory::load(tx, scope, seller)?;
-            ensure!(
-                before.revision == offer.revision,
-                StoreError::AssetRevisionConflict
-            );
-            let mut after = before.clone();
-            let item = debit(&mut after, &role, offer)?;
-            verify_escrow(&before, &after, offer, &item)?;
-            inventory::save(tx, scope, seller, before, after)?;
+            let item = inventory::escrow_stack(tx, scope, &role, offer, debit)?;
             ensure!(
                 tx.execute(
                     "INSERT INTO auction_orders(source,seller,offer,item,total,expires_at,state)
@@ -264,15 +207,16 @@ impl Store {
                 now_secs: now,
                 ..self.asset_scope()
             };
-            let before = inventory::load(tx, scope, character)?;
-            let mut after = before.clone();
             let sql = if gold {
+                let before = inventory::load(tx, scope, character)?;
+                let mut after = before.clone();
                 grant(&mut after, &role, AuctionClaim::Gold(order.total))?;
                 ensure!(
                     before.gold.checked_add(i64::from(order.total)) == Some(after.gold)
                         && after.items == before.items,
                     "拍卖金币到账不符"
                 );
+                inventory::save(tx, scope, character, before, after)?;
                 "UPDATE auction_orders SET gold_claimed=1 WHERE source=? AND gold_claimed=0"
             } else {
                 let raw: String = tx.query_row(
@@ -280,22 +224,16 @@ impl Store {
                     [source],
                     |row| row.get(0),
                 )?;
-                let item: Item = serde_json::from_str(&raw)?;
-                let offer = order.offer;
-                ensure!(
-                    item.quantity == offer.quantity && item.template == offer.template,
-                    "托管实物与报价不符"
-                );
-                grant(&mut after, &role, AuctionClaim::Item(item))?;
-                ensure!(
-                    after.gold == before.gold
-                        && quantity(&after, offer.template)
-                            == quantity(&before, offer.template) + u64::from(offer.quantity),
-                    "拍卖实物入包数量不符"
-                );
+                inventory::receive_escrow(
+                    tx,
+                    scope,
+                    &role,
+                    order.offer,
+                    &raw,
+                    |assets, role, item| grant(assets, role, AuctionClaim::Item(item)),
+                )?;
                 "UPDATE auction_orders SET item_claimed=1 WHERE source=? AND item_claimed=0"
             };
-            inventory::save(tx, scope, character, before, after)?;
             ensure!(tx.execute(sql, [source])? == 1, "拍卖领取状态已变化");
             Ok(true)
         })

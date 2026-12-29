@@ -1,4 +1,5 @@
 mod containers;
+mod escrow;
 mod read;
 mod write;
 
@@ -8,6 +9,7 @@ use game::{
     accounts::AccountId,
     inventory::{AssetRepository, Assets},
 };
+pub(crate) use escrow::{escrow_stack, receive_escrow};
 pub(crate) use read::load;
 use rusqlite::{Transaction, params};
 pub(crate) use write::save;
