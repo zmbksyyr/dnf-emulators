@@ -8,6 +8,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/002_shortcut_stacks.sql"),
     include_str!("../../migrations/003_system_mail.sql"),
     include_str!("../../migrations/004_character_contacts.sql"),
+    include_str!("../../migrations/005_player_trade_receipts.sql"),
+    include_str!("../../migrations/006_guilds.sql"),
 ];
 pub(crate) const VERSION: i32 = MIGRATIONS.len() as i32;
 
@@ -91,6 +93,10 @@ fn validate(db: &Connection) -> Result<()> {
         "SELECT character_id,source,template,quantity,expires_at,state FROM system_mail",
         "SELECT id,owner,target FROM character_friends",
         "SELECT owner,target FROM character_blocks",
+        "SELECT event,offers FROM player_trade_receipts",
+        "SELECT id,name,master,revision FROM guilds",
+        "SELECT character_id,guild_id FROM guild_members",
+        "SELECT guild_id,inviter,target,revision,issued_at,expires_at FROM guild_invitations",
     ] {
         // SQLite 在执行语句时才会核对另一连接提交的结构变更。只校验表和列，不读业务行。
         db.prepare(&format!("{sql} LIMIT 0"))

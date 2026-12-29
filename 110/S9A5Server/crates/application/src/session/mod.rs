@@ -32,10 +32,13 @@ pub(crate) struct SoloRetry {
 
 #[derive(Clone)]
 pub struct Session {
+    /// 同一连接重选同一角色也会得到新绑定，候选会话的克隆保留原值。
+    pub(crate) binding: u64,
     pub(crate) role: Option<std::sync::Arc<Role>>,
     pub channel: u8,
     pub port: u16,
     pub account: Option<crate::AccountId>,
+    pub(crate) instance: Option<std::sync::Arc<()>>,
     pub selected: Option<u16>,
     pub scene: Scene,
     pub equipment_slot_unlocks: u8,
@@ -128,11 +131,14 @@ impl Session {
     }
 
     pub fn new(channel: u8, port: u16) -> Self {
+        static NEXT_BINDING: AtomicU64 = AtomicU64::new(1);
         Self {
+            binding: NEXT_BINDING.fetch_add(1, Ordering::Relaxed),
             role: None,
             channel,
             port,
             account: None,
+            instance: None,
             selected: None,
             scene: Scene::Selection,
             equipment_slot_unlocks: 0,

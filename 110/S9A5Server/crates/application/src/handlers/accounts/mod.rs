@@ -35,6 +35,7 @@ impl App {
             }
         }
         session.account = Some(account);
+        session.instance = Some(self.instance.clone());
         Ok(v)
     }
 }
@@ -42,9 +43,11 @@ impl App {
 impl Session {
     pub(crate) fn leave_character(&mut self, op: u16) -> Vec<Packet> {
         let account = self.account;
+        let instance = self.instance.take();
         *self = Self::new(self.channel, self.port);
         if op == 7 {
             self.account = account;
+            self.instance = instance;
         }
         vec![accounts::leave_character(op)]
     }

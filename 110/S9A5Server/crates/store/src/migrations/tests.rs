@@ -203,6 +203,104 @@ fn character_contacts_upgrade_from_v3_preserves_mail_and_cascades_deletion() -> 
 }
 
 #[test]
+fn exchange_upgrade_from_v4_preserves_contacts_items_and_mail() -> Result<()> {
+    let mut db = Connection::open_in_memory()?;
+    db.execute_batch("PRAGMA foreign_keys=ON")?;
+    for script in &MIGRATIONS[..4] {
+        db.execute_batch(script)?;
+    }
+    db.execute_batch(
+        "INSERT INTO accounts VALUES(17),(23);
+         INSERT INTO characters(id,account,slot,state) VALUES(5,17,0,'{}'),(6,23,0,'{}');
+         INSERT INTO character_assets(character_id,revision,gold,next_item_id) VALUES(5,3,100,8);
+         INSERT INTO character_items VALUES(5,5,7,901,2,0,120,'null',NULL,0,NULL);
+         INSERT INTO system_mail VALUES(5,'origin',1,2,100,'pending');
+         INSERT INTO character_friends(owner,target) VALUES(5,6);
+         INSERT INTO character_blocks VALUES(6,5);",
+    )?;
+    {
+        let tx = db.transaction()?;
+        tx.execute_batch("DROP TABLE character_blocks")?;
+        assert!(apply(&tx).is_err());
+        assert_eq!(version(&tx)?, VERSION);
+    }
+    assert_eq!(version(&db)?, 4);
+    assert!(db.prepare("SELECT * FROM player_trade_receipts").is_err());
+    for _ in 0..2 {
+        let tx = db.transaction()?;
+        assert!(!apply(&tx)?);
+        assert_eq!(version(&tx)?, VERSION);
+        let preserved: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM character_assets a JOIN character_items i USING(character_id)
+             WHERE a.character_id=5 AND a.revision=3 AND a.gold=100 AND a.next_item_id=8
+               AND i.origin_character=5 AND i.id=7 AND i.template=901 AND i.quantity=2 AND i.slot=120)
+             AND EXISTS(SELECT 1 FROM system_mail WHERE character_id=5 AND source='origin' AND state='pending')
+             AND EXISTS(SELECT 1 FROM character_friends WHERE owner=5 AND target=6 AND id=1)
+             AND EXISTS(SELECT 1 FROM character_blocks WHERE owner=6 AND target=5)
+             AND NOT EXISTS(SELECT 1 FROM player_trade_receipts)",
+            [],
+            |row| row.get(0),
+        )?;
+        assert!(preserved);
+        tx.commit()?;
+    }
+    db.execute_batch("ALTER TABLE player_trade_receipts RENAME COLUMN offers TO missing")?;
+    assert!(apply(&db.transaction()?).is_err());
+    Ok(())
+}
+
+#[test]
+fn guilds_upgrade_from_v5_preserves_receipts_and_recovers_from_failure() -> Result<()> {
+    let mut db = Connection::open_in_memory()?;
+    db.execute_batch("PRAGMA foreign_keys=ON")?;
+    for script in &MIGRATIONS[..5] {
+        db.execute_batch(script)?;
+    }
+    db.execute_batch(
+        "INSERT INTO accounts VALUES(17),(23);
+         INSERT INTO characters(id,account,slot,state) VALUES(5,17,0,'{}'),(6,23,0,'{}');
+         INSERT INTO character_assets(character_id,revision,gold) VALUES(5,3,100);
+         INSERT INTO character_blocks VALUES(5,6);
+         INSERT INTO player_trade_receipts VALUES('done','[[17,{}],[23,{}]]');",
+    )?;
+    {
+        let tx = db.transaction()?;
+        tx.execute_batch("CREATE INDEX guild_invitations_target ON characters(slot)")?;
+        assert!(apply(&tx).is_err());
+    }
+    assert_eq!(version(&db)?, 5);
+    assert!(db.prepare("SELECT * FROM guilds").is_err());
+    for _ in 0..2 {
+        let tx = db.transaction()?;
+        assert!(!apply(&tx)?);
+        assert_eq!(version(&tx)?, VERSION);
+        let preserved: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM characters c JOIN character_assets a ON c.id=a.character_id
+                    WHERE c.id=5 AND c.account=17 AND c.slot=0 AND a.revision=3 AND a.gold=100)
+             AND EXISTS(SELECT 1 FROM character_blocks WHERE owner=5 AND target=6)
+             AND EXISTS(SELECT 1 FROM player_trade_receipts WHERE event='done' AND offers='[[17,{}],[23,{}]]')
+             AND NOT EXISTS(SELECT 1 FROM guilds)
+             AND NOT EXISTS(SELECT 1 FROM guild_members)
+             AND NOT EXISTS(SELECT 1 FROM guild_invitations)",
+            [],
+            |row| row.get(0),
+        )?;
+        assert!(preserved);
+        tx.commit()?;
+    }
+    db.execute_batch(
+        "INSERT INTO guilds(name,master,revision) VALUES('One',5,1),('Two',6,1);
+         INSERT INTO guild_members(character_id,guild_id) VALUES(5,1);",
+    )?;
+    assert!(db.execute("INSERT INTO guild_members VALUES(5,2)", []).is_err());
+    assert!(db.execute("INSERT INTO guild_members VALUES(99,2)", []).is_err());
+    assert!(db.prepare("PRAGMA foreign_key_check")?.query([])?.next()?.is_none());
+    db.execute_batch("ALTER TABLE guild_invitations RENAME COLUMN expires_at TO missing")?;
+    assert!(apply(&db.transaction()?).is_err());
+    Ok(())
+}
+
+#[test]
 fn rejects_unknown_and_newer_databases_without_writes() -> Result<()> {
     for (id, start) in [
         (0, 0),

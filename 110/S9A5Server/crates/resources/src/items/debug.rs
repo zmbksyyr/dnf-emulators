@@ -43,6 +43,11 @@ impl ItemCatalog {
                 "物品定义无效，编号 {}",
                 item.template
             );
+            ensure!(
+                !item.free_transfer || (base.is_none() && item.transferable_stack()),
+                "只有纯调试目录的普通堆叠物可显式指定自由转移，编号 {}",
+                item.template
+            );
             if let Some(slot) = item.equipment_slot {
                 ensure!(
                     (slot < 16 || item.is_creature() || item.is_talisman() || item.is_medal())

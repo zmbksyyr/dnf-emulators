@@ -100,6 +100,8 @@ pub struct ItemDefinition {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub account_warehouse_allowed: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    free_transfer: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bind_on_equip: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub discard_blocked: bool,
@@ -352,6 +354,19 @@ pub struct EquipmentSale {
 }
 
 impl ItemDefinition {
+    pub fn transferable_stack(&self) -> bool {
+        self.free_transfer
+            && matches!(self.bag_page, Some(BagPage::Materials | BagPage::Consumables))
+            && (2..=i32::MAX as u32).contains(&self.max_stack)
+            && self.client_material.is_some()
+            && self.equipment_slot.is_none()
+            && self.client_equipment.is_none()
+            && self.epic_period_days.is_none()
+            && self.warehouse_ticket.is_none()
+            && self.socket_material.is_none()
+            && !self.bind_on_equip
+    }
+
     pub fn has_growth_options(&self) -> bool {
         self.custom_options.is_some() || self.client_equipment.is_some_and(|gear| gear.fixed_growth.is_some())
     }
@@ -586,6 +601,7 @@ impl ItemCatalog {
                 bag_page: None,
                 personal_warehouse_blocked: source.is_some_and(|item| item.personal_warehouse_blocked),
                 account_warehouse_allowed: source.is_some_and(|item| item.account_warehouse_allowed),
+                free_transfer: false,
                 bind_on_equip: source.is_some_and(|item| item.bind_on_equip),
                 discard_blocked: source.is_some_and(|item| item.discard_blocked),
                 warehouse_ticket: None,

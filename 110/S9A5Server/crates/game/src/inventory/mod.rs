@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 mod consumables;
+mod exchange;
 mod shared_materials;
 mod trade_locks;
 
@@ -15,6 +16,7 @@ use crate::{
     equipment::{fusion, jades, medals, sockets},
     pets::{self, PET_CAPACITY},
 };
+pub use exchange::{StackOffer, exchange_stacks};
 pub use trade_locks::{TradeLockAction, TradeLockState};
 
 pub const BAG_EQUIPMENT_PAGE: u16 = 56;
@@ -742,6 +744,17 @@ impl Assets {
         quantity: u32,
         metadata: Value,
     ) -> Result<()> {
+        self.grant_with_merge(definition, quantity, metadata, None, |_| true)
+    }
+
+    fn grant_with_merge(
+        &mut self,
+        definition: &ItemDefinition,
+        quantity: u32,
+        metadata: Value,
+        mut moved: Option<Item>,
+        can_merge: impl Fn(&Item) -> bool,
+    ) -> Result<()> {
         ensure!(
             quantity > 0
                 && (metadata.is_null() || metadata.is_object())
@@ -816,6 +829,7 @@ impl Assets {
                 && item.template == definition.template
                 && item.metadata == metadata
                 && item.trade_lock_until.is_none()
+                && can_merge(item)
             {
                 let add = definition
                     .max_stack
@@ -842,7 +856,13 @@ impl Assets {
                 } else {
                     metadata.clone()
                 };
-                self.insert_stack(definition.template, position, quantity, item_metadata)?;
+                if let Some(mut item) = moved.take() {
+                    item.quantity = quantity;
+                    item.position = position;
+                    self.items.push(item);
+                } else {
+                    self.insert_stack(definition.template, position, quantity, item_metadata)?;
+                }
                 remaining -= quantity;
             }
         }

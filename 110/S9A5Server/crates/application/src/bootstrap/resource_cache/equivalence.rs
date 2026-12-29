@@ -78,6 +78,11 @@ fn v50_cold_and_hot_catalogs_agree() -> Result<()> {
     );
     for item in cold.resources.items.definitions() {
         let restored = hot.resources.items.get(item.template)?;
+        ensure!(
+            item.transferable_stack() == restored.transferable_stack(),
+            "stack transfer {}",
+            item.template
+        );
         for &job in cold.resources.catalog.jobs.keys() {
             for (level, grow, skill) in [(1, 0, false), (110, 1, true)] {
                 ensure!(
