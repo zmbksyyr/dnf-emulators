@@ -294,6 +294,23 @@ fn gm_learning_rollback_and_reopen() {
     assert_eq!(r.stage, 0);
 }
 #[test]
+fn skill_refresh_failure_rolls_back_learning() {
+    let mut app = app();
+    let (mut session, _) = login(&app, 11, 3);
+    let original = app.db.get(4).unwrap();
+    let request = [0, 1, 82, 0, 0, 1, 0];
+    app.resources.catalog.experience = vec![0];
+    assert!(app.dispatch(&mut session, 29, &request, 0).is_err());
+    assert_eq!(app.db.get(4).unwrap().skills, original.skills);
+    assert_eq!(session.role.as_ref().unwrap().skills, original.skills);
+
+    app.resources.catalog.experience.clear();
+    let reply = dispatch(&app, &mut session, 29, &request);
+    assert_eq!(reply.iter().map(|p| p.id).collect::<Vec<_>>(), [29, 19]);
+    assert_eq!(reply[1], wire::town::book(&app.db.get(4).unwrap(), &app.resources.catalog).unwrap());
+}
+
+#[test]
 fn hunter_learning_requests() {
     let mut frames = Vec::new();
     for ids in [&[6u16, 7, 78, 80, 83, 85, 90, 91][..], &[82]] {
@@ -307,11 +324,25 @@ fn hunter_learning_requests() {
     }
     let mut history = Cursor::new(frames);
     for (count, spent) in [(8, 195), (1, 50)] {
-        let a = app();
+        let mut a = app();
+        a.resources.catalog.experience = (0..110).map(|i| i * 100).collect();
         let (mut s, _) = login(&a, 11, 3);
         let (op, _, request) = wire::read_request(&mut history).unwrap();
-        let before = a.db.get(4).unwrap().points(&a.resources.catalog).unwrap().0;
+        let original = a.db.get(4).unwrap();
+        let catalog = &a.resources.catalog;
+        let before = original.points(catalog).unwrap().0;
         let result = dispatch(&a, &mut s, op, &request);
+        let learned = a.db.get(4).unwrap();
+        assert_eq!(result.len(), 3);
+        assert_eq!((result[0].kind, result[0].id), (1, 29));
+        assert_eq!(result[1], wire::town::book(&learned, catalog).unwrap());
+        assert_eq!((result[2].kind, result[2].id), (0, 37));
+        let growth = &result[2].body;
+        assert_eq!(growth[0], original.level);
+        assert_eq!(&growth[1..9], &original.cumulative_experience(catalog).unwrap().to_le_bytes());
+        assert_eq!(wire::u16at(growth, 13).unwrap(), before - spent);
+        let total = catalog.sp[usize::from(original.level)] + original.bonus_sp;
+        assert_eq!(i32::from(wire::u16at(growth, 15).unwrap()), total);
         let ack = &result[0].body;
         assert_eq!((ack[0], ack[6]), (1, count));
         assert_eq!(wire::u16at(ack, 2).unwrap(), before - spent);

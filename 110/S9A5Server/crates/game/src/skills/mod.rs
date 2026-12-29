@@ -50,11 +50,13 @@ impl Role {
                 .is_none_or(|quest| self.claimed_milestones.contains(&quest_progress_id(quest)))
     }
 
+    pub fn total_sp(&self, c: &Catalog) -> Result<i32> {
+        c.sp[self.level as usize].checked_add(self.bonus_sp).context("SP overflow")
+    }
+
     fn budget(&self, c: &Catalog, legacy_prices: bool) -> Result<(i32, i32)> {
         let job = self.career(c)?;
-        let mut sp = c.sp[self.level as usize]
-            .checked_add(self.bonus_sp)
-            .context("SP overflow")?;
+        let mut sp = self.total_sp(c)?;
         let mut tp = c.tp[self.level as usize]
             .checked_add(self.bonus_tp)
             .context("TP overflow")?;

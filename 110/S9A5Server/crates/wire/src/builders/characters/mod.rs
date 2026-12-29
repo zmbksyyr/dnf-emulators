@@ -90,7 +90,8 @@ pub fn experience(role: &Role, catalog: &Catalog) -> Result<Packet> {
     let (sp, tp) = role.points(catalog)?;
     body[0] = role.level;
     body[1..9].copy_from_slice(&role.cumulative_experience(catalog)?.to_le_bytes());
-    for (offset, value) in [(13, sp), (15, sp), (17, tp), (19, tp)] {
+    let total_sp = role.total_sp(catalog)?.clamp(0, i32::from(u16::MAX)) as u16;
+    for (offset, value) in [(13, sp), (15, total_sp), (17, tp), (19, tp)] {
         body[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
     }
 
