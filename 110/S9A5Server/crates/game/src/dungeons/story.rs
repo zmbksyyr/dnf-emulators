@@ -396,11 +396,11 @@ fn story_12165_early_report_preserves_the_original_target_for_return() -> Result
     Ok(())
 }
 
-fn story_12898() -> Result<SoloDungeon> {
+fn opening_dungeon(id: u32) -> Result<SoloDungeon> {
     use resources::dungeons::PvfDungeon;
     let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
     SoloDungeon::from_pvf(&mut archive, &PvfDungeon {
-        id: 100002726, maze: 0, town: 143, area: 2, selection: 0,
+        id, maze: 0, town: 143, area: 2, selection: 0,
         drops: Default::default(), clear_experience: None,
     }, &mut ItemCatalog::default(), None, None)
 }
@@ -408,7 +408,7 @@ fn story_12898() -> Result<SoloDungeon> {
 #[test]
 #[ignore = "需要 S9A5_PVF_INPUT，核对中间房直达和旧版子图存档的过门与折返"]
 fn story_12898_preserves_cleared_originals_and_earlier_empty_layers() -> Result<()> {
-    let dungeon = story_12898()?;
+    let dungeon = opening_dungeon(100002726)?;
     for (map, next) in [(100004364, [2, 1]), (100004367, [4, 0])] {
         let index = dungeon.rooms.iter().position(|r| r.map == map).unwrap();
         let room = &dungeon.rooms[index];
@@ -450,14 +450,53 @@ fn story_12898_preserves_cleared_originals_and_earlier_empty_layers() -> Result<
 #[test]
 #[ignore = "需要 S9A5_PVF_INPUT，核对 12898 首房新旧存档与回走"]
 fn story_12898_preserves_old_linear_checkpoints_and_requires_new_originals() -> Result<()> {
-    let dungeon = story_12898()?;
+    opening_checkpoints(opening_dungeon(100002726)?, [0, 0], [1, 0], 6, 100004553, None)
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12909 首格演出退场和旧子图清场记录"]
+fn story_12909_returns_from_the_scripted_opening_and_preserves_old_checkpoints() -> Result<()> {
+    let dungeon = opening_dungeon(100002737)?;
+    let room = &dungeon.rooms[0];
+    let (home, next) = ([4, 1], [3, 1]);
+    assert_eq!(room.scripted_retirement, Some((100004550, 1)));
+    let mut run = Run::new(31, 1, &dungeon);
+    run.confirm_loaded();
+    let keys = run.keys().to_vec();
+    assert!(run.switch_layer(&dungeon, home)?);
+    assert_eq!(run.current_map(), 100004550);
+    run.resume(&dungeon, 2)?;
+    run.confirm_loaded();
+    let before = run.clone();
+    let actor = run.current_monsters(room).iter().position(|a| a.ordinal == 1).unwrap();
+    assert!(run.kill(&dungeon, run.keys()[actor], 3, false, true).is_err());
+    let unloaded = run.current_monsters(room).iter().position(|a| a.ordinal == 2).unwrap();
+    assert!(run.kill(&dungeon, run.keys()[unloaded], 3, true, false).is_err());
+    assert!(run.kill(&dungeon, run.keys()[unloaded], 3, false, true)?.is_none());
+    assert_eq!(run, before);
+    assert!(run.switch_layer(&dungeon, home)?);
+    run.confirm_loaded();
+    assert_eq!(run.current_map(), 100004450);
+    assert_eq!(run.keys(), keys);
+    for key in keys {
+        assert!(run.walk(&dungeon, next).is_err());
+        assert!(run.kill(&dungeon, key, 4, true, false)?.is_some());
+    }
+    run.walk(&dungeon, next)?;
+    opening_checkpoints(dungeon, home, next, 5, 100004550, Some(2))
+}
+
+fn opening_checkpoints(
+    dungeon: SoloDungeon, home: [u8; 2], next: [u8; 2], count: usize, child_map: u32, old_target: Option<u32>,
+) -> Result<()> {
     let mut previous = dungeon.clone();
-    std::sync::Arc::make_mut(&mut previous.rooms[0]).return_to_original = false;
-    let (home, next) = ([0, 0], [1, 0]);
+    let first = std::sync::Arc::make_mut(&mut previous.rooms[0]);
+    first.return_to_original = false;
+    first.scripted_retirement = None;
     let mut old = Run::new(27, 1, &previous);
     old.confirm_loaded();
     let keys = old.keys().to_vec();
-    assert_eq!(keys.len(), 6);
+    assert_eq!(keys.len(), count);
     for &key in &keys {
         assert!(old.kill(&previous, key, 2, true, false)?.is_some());
     }
@@ -490,13 +529,23 @@ fn story_12898_preserves_old_linear_checkpoints_and_requires_new_originals() -> 
     child.resume(&dungeon, 4)?;
     child.confirm_loaded();
     assert!(!child.switch_layer(&dungeon, home)?);
-    assert_eq!(child.current_map(), 100004553);
+    assert_eq!(child.current_map(), child_map);
     assert!(child.killed.is_empty() && child.ground.is_empty());
+    old.confirm_loaded();
+    if let Some(ordinal) = old_target {
+        // 旧线性子图仍需原有目标退场，新局的切回条件不能用来放行旧局。
+        let index = child.current_monsters(&dungeon.rooms[0]).iter().position(|a| a.ordinal == ordinal).unwrap();
+        let key = child.keys()[index];
+        assert!(child.walk(&dungeon, next).is_err());
+        assert!(child.kill(&dungeon, key, 5, false, true)?.is_some());
+        assert!(old.kill(&previous, key, 5, false, true)?.is_some());
+        old.validate_route(&dungeon)?;
+    }
+    let retired = child.killed.clone();
     child.walk(&dungeon, next)?;
     child.validate_route(&dungeon)?;
 
     // 在下一房保存后仍可折返，不重建原图和奖励。子图对象不匹配仍拒绝。
-    old.confirm_loaded();
     old.walk(&previous, next)?;
     let mut damaged = old.clone();
     damaged.visited.get_mut(&0).unwrap().monsters.pop();
@@ -508,8 +557,9 @@ fn story_12898_preserves_old_linear_checkpoints_and_requires_new_originals() -> 
     }
     old.walk(&dungeon, home)?;
     old.confirm_loaded();
-    assert_eq!(old.current_map(), 100004553);
-    assert!(old.killed.is_empty() && old.ground.is_empty());
+    assert_eq!(old.current_map(), child_map);
+    assert_eq!(old.killed, retired);
+    assert!(old.ground.is_empty());
     assert!(!old.switch_layer(&dungeon, home)?);
     old.validate_route(&dungeon)?;
     Ok(())

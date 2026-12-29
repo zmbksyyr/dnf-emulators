@@ -595,7 +595,7 @@ impl SoloDungeon {
             {
                 let child = (layer_path.as_str(), &scripts[layer_path.as_str()][..]);
                 if cell == start {
-                    room.return_to_original = cinematic::opening_return(&mut scene, &room, (&path, tokens), child);
+                    room.return_to_original = cinematic::opening_return(&mut scene, &mut room, (&path, tokens), child);
                 } else if let Some(goal) = finish_map {
                     room.immediate_origin = cinematic::immediate_origin(&mut scene, &room, (&path, tokens), child, goal);
                 }

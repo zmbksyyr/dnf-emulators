@@ -324,9 +324,9 @@ pub(super) fn bound_origin_action(map: &[Token], layer: u32, action: &[Token]) -
         ] if word(owner) == Some("ME") && integer(behavior) == Some(0))
 }
 
-/// 首格的两段开场各自切图。切图只声明落点和角色显隐，需同时核对原图战斗与唯一演出层。
+/// 首格进图和返回必须是同一组原图、演出层的两段开场。仅认可明确的无奖励撤场。
 pub(super) fn opening_return(
-    scene: &mut SceneScripts<'_>, room: &crate::dungeons::Room,
+    scene: &mut SceneScripts<'_>, room: &mut crate::dungeons::Room,
     original: (&str, &[Token]), child: (&str, &[Token]),
 ) -> bool {
     let [layer] = room.layers.as_slice() else { return false };
@@ -335,18 +335,37 @@ pub(super) fn opening_return(
     }
     let ordinary = |a: &Monster| !a.boss && !a.champion && !a.ai_character && a.deferred_parent.is_none();
     if !room.monsters.iter().all(|a| ordinary(a) && !a.nonblocking && !a.cinematic_retirement)
-        || !layer.monsters.iter().all(|a| ordinary(a) && a.nonblocking && a.cinematic_retirement)
+        || !layer.monsters.iter().all(|a| ordinary(a) && a.cinematic_retirement)
     {
         return false;
     }
     let mut switches = |(path, tokens): (&str, &[Token]), map, actors: &[Monster], view| {
-        let Ok(movie) = startup_movie(scene, path, tokens) else { return false };
+        let movie = startup_movie(scene, path, tokens).ok()?;
         let mut views = sections(&movie).filter(|(tag, _)| *tag == "[CHARACTER VIEW]");
-        matches!((views.next(), views.next()), (Some((_, [flag])), None) if integer(flag) == Some(view))
-            && !sections(&movie).any(|(tag, _)| tag == "[DESTROY]")
-            && validate_movie(&movie, map, actors, true, true).is_ok_and(|retired| retired.is_empty())
+        if !matches!((views.next(), views.next()), (Some((_, [flag])), None) if integer(flag) == Some(view)) {
+            return None;
+        }
+        let retired = validate_movie(&movie, map, actors, true, true).ok()?;
+        let count = sections(&movie).filter(|(tag, _)| *tag == "[DESTROY]").count();
+        (count == retired.len()).then_some(retired)
     };
-    switches(original, room.map, &room.monsters, 0) && switches(child, layer.map, &layer.monsters, 1)
+    if !switches(original, room.map, &room.monsters, 0).is_some_and(|r| r.is_empty()) {
+        return false;
+    }
+    let Some(retired) = switches(child, layer.map, &layer.monsters, 1) else { return false };
+    if retired.is_empty() {
+        return layer.monsters.iter().all(|a| a.nonblocking);
+    }
+    // 只忽略本次回访时随地图卸载的演员。保留子图原始阻塞标记，旧战局仍按原条件过门。
+    let Some((&ordinal, &false)) = retired.first_key_value() else { return false };
+    if retired.len() != 1 || !layer.object_rewards.is_empty()
+        || layer.monsters.iter().filter(|a| !a.nonblocking).count() != 1
+        || !layer.monsters.iter().any(|a| a.ordinal == ordinal && a.nonblocking)
+    {
+        return false;
+    }
+    room.scripted_retirement = Some((layer.map, ordinal));
+    true
 }
 
 /// 进入镜像层和返回原图都由 ACT 判断指定对象离场后播放的 CMT 决定。

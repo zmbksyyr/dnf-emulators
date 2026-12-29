@@ -48,7 +48,7 @@ fn v50_opening_returns_only_from_a_matching_cinematic_layer() -> Result<()> {
     let mut scene = maps::SceneScripts { archive: &mut archive, cache: &mut Default::default() };
     let a = scene.read(&original)?;
     let b = scene.read(&child)?;
-    let mut check = |r: &Room| cinematic::opening_return(&mut scene, r, (&original, &a), (&child, &b));
+    let mut check = |r: &Room| cinematic::opening_return(&mut scene, &mut r.clone(), (&original, &a), (&child, &b));
     assert!(check(&room));
     room.layers[0].map = dungeon.rooms[1].map;
     assert!(!check(&room));
@@ -71,6 +71,47 @@ fn v50_opening_returns_only_from_a_matching_cinematic_layer() -> Result<()> {
         association: 1, attempts: 1, pool: vec![(1, 1)],
     });
     assert!(!check(&middle));
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12909 首格回访对演出对象和物件奖励的限制"]
+fn v50_opening_script_requires_a_single_unrewarded_actor() -> Result<()> {
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let d = SoloDungeon::from_pvf(&mut archive, &PvfDungeon {
+        id: 100002737, maze: 0, town: 143, area: 2, selection: 0,
+        drops: Default::default(), clear_experience: None,
+    }, &mut ItemCatalog::default(), None, None)?;
+    let room = &d.rooms[0];
+    assert!(room.return_to_original && room.return_gate.is_none());
+    assert_eq!(room.scripted_retirement, Some((100004550, 1)));
+    let maps = archive.shared_list("list/map.lst")?;
+    let original = crate::towns::map_path(&maps[&(room.map as i32)]);
+    let child = crate::towns::map_path(&maps[&(room.layers[0].map as i32)]);
+    let mut scene = maps::SceneScripts { archive: &mut archive, cache: &mut Default::default() };
+    let a = scene.read(&original)?;
+    let b = scene.read(&child)?;
+    let mut check = |r: &mut Room| {
+        r.scripted_retirement = None;
+        cinematic::opening_return(&mut scene, r, (&original, &a), (&child, &b))
+    };
+    let mut changed = room.as_ref().clone();
+    assert!(check(&mut changed));
+    assert_eq!(changed.scripted_retirement, room.scripted_retirement);
+    changed.layers[0].monsters[2].cinematic_retirement = false;
+    assert!(!check(&mut changed));
+    changed.layers[0].monsters[2].cinematic_retirement = true;
+    changed.layers[0].monsters.swap(1, 2);
+    assert!(check(&mut changed));
+    assert_eq!(changed.scripted_retirement, room.scripted_retirement);
+    changed.layers[0].monsters[2].nonblocking = false;
+    changed.layers[0].monsters[1].nonblocking = true;
+    assert!(!check(&mut changed));
+    let mut rewarded = room.as_ref().clone();
+    rewarded.layers[0].object_rewards.push(crate::dungeons::ObjectReward {
+        association: 1, attempts: 1, pool: vec![(1, 1)],
+    });
+    assert!(!check(&mut rewarded));
     Ok(())
 }
 

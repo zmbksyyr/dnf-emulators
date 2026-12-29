@@ -186,14 +186,22 @@ impl Run {
         (0..count).map(move |actor| room_object_key(id, index, actor + offset))
     }
 
+    fn opening_layer(dungeon: &SoloDungeon, index: usize, map: u32) -> bool {
+        let room = &dungeon.rooms[index];
+        index == 0 && dungeon.rooms.len() > 1 && room.return_to_original && room.return_gate.is_none()
+            && matches!(room.battle_layers(), [layer] if layer.map == map && !layer.monsters.is_empty()
+                && layer.monsters.iter().all(|a| a.cinematic_retirement)
+                && (layer.monsters.iter().all(|a| a.nonblocking)
+                    || room.scripted_retirement.is_some_and(|(m, _)| m == map)))
+    }
+
     // 旧战局已清完首图才会进子图。沿用该局的子图终态，不补造原图击杀或掉落。
     fn legacy_opening(&self, dungeon: &SoloDungeon, index: usize, map: u32) -> bool {
-        let room = &dungeon.rooms[index];
-        !self.opening_return && index == 0 && dungeon.rooms.len() > 1
-            && room.return_to_original && room.return_gate.is_none()
-            && matches!(room.battle_layers(), [layer] if layer.map == map
-                && !layer.monsters.is_empty()
-                && layer.monsters.iter().all(|actor| actor.nonblocking && actor.cinematic_retirement))
+        !self.opening_return && Self::opening_layer(dungeon, index, map)
+    }
+
+    fn returning_from_opening(&self, dungeon: &SoloDungeon) -> bool {
+        self.opening_return && self.suspended.is_some() && Self::opening_layer(dungeon, self.room, self.map)
     }
 
     pub fn validate_route(&self, dungeon: &SoloDungeon) -> Result<()> {
@@ -482,7 +490,7 @@ impl Run {
         let ready = if suspend {
             self.reached_return_gate(room, &self.killed)
         } else {
-            self.room_cleared(self.current_monsters(room))
+            self.returning_from_opening(dungeon) || self.room_cleared(self.current_monsters(room))
         };
         if !ready {
             // 同格 C45 可能早于最后一条 C39，先保存请求，清场后再执行。
@@ -537,14 +545,15 @@ impl Run {
         ensure!(monster.ai_character || monster.boss
             || room.scripted_retirement != Some((self.map, monster.ordinal)),
             "该对象由演出自行撤场");
-        if monster.nonblocking || self.map == room.map && !monster.ai_character
+        let nonblocking = monster.nonblocking || self.returning_from_opening(dungeon);
+        if nonblocking || self.map == room.map && !monster.ai_character
             && room.epilogue_retirement == Some(monster.ordinal)
         {
             ensure!(
                 monster.cinematic_retirement && cinematic && !grants_drops,
                 "当前对象不参与战斗结算"
             );
-            if monster.nonblocking {
+            if nonblocking {
                 return Ok(None);
             }
         }
