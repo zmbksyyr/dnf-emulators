@@ -105,6 +105,97 @@ fn boss_report_reads_current_clear_state_without_killing() -> Result<()> {
 }
 
 #[test]
+fn boss_report_waits_for_the_final_battle_layer() -> Result<()> {
+    for ai in [false, true] {
+        let mut app = fixture(false, 0)?;
+        let route = &mut app.resources.solo_dungeons.get_mut(&DUNGEON).unwrap()[0];
+        let room = std::sync::Arc::make_mut(&mut route.rooms[0]);
+        let mut boss = room.monsters.pop().unwrap();
+        room.layers.push(resources::dungeons::Layer {
+            map: 1102,
+            monsters: vec![boss.clone()],
+            key_offset: 1,
+            object_rewards: vec![],
+        });
+        boss.ai_character = ai;
+        room.monsters = vec![boss];
+        let mut s = enter(&app, 100)?;
+        app.dispatch(&mut s, 37, &[], 101)?;
+        let key = s.solo.as_ref().unwrap().keys()[0];
+        let mut report = [0; 39];
+        report[..2].copy_from_slice(&1u16.to_le_bytes());
+        report[2..4].copy_from_slice(&key.to_le_bytes());
+        let saved = s.solo.clone();
+        assert_eq!(app.dispatch(&mut s, 117, &report, 102)?, [n(115, [0, 0])]);
+        assert_eq!(s.solo, saved);
+        let mut death = u32::from(key).to_le_bytes().to_vec();
+        death.extend(1u16.to_le_bytes());
+        let killed = app.dispatch(&mut s, 39, &death, 103)?;
+        assert!(!killed.iter().any(|p| matches!(p.id, 31 | 115)));
+        assert_eq!(app.dispatch(&mut s, 117, &report, 104)?, [n(115, [0, 0])]);
+
+        let mut change = [0; 11];
+        change[10] = 1;
+        let moved = app.dispatch(&mut s, 45, &change, 105)?;
+        assert_eq!(moved[1].id, 29);
+        assert_eq!(u32at(&moved[1].body, 32)?, 1102);
+        app.dispatch(&mut s, 37, &[], 106)?;
+        assert!(app.dispatch(&mut s, 117, &report, 107)?.is_empty());
+        let end = s.solo.as_ref().unwrap().keys()[0];
+        report[2..4].copy_from_slice(&end.to_le_bytes());
+        let [lo, hi] = end.to_le_bytes();
+        assert_eq!(app.dispatch(&mut s, 117, &report, 108)?, [n(115, [1, 0, lo, hi])]);
+        death[..4].copy_from_slice(&u32::from(end).to_le_bytes());
+        let clear = app.dispatch(&mut s, 39, &death, 109)?;
+        assert!(clear.ends_with(&[n(115, [1, 1, lo, hi]), n(31, [0])]));
+    }
+    Ok(())
+}
+
+#[test]
+fn cinematic_boss_does_not_replace_a_combat_boss_on_clear() -> Result<()> {
+    for mixed in [false, true] {
+        let mut app = fixture(false, 0)?;
+        let route = &mut app.resources.solo_dungeons.get_mut(&DUNGEON).unwrap()[0];
+        let actors = &mut std::sync::Arc::make_mut(&mut route.rooms[0]).monsters;
+        actors[2].boss = mixed;
+        actors[3].nonblocking = true;
+        actors[3].cinematic_retirement = true;
+        let mut s = enter(&app, 100)?;
+        app.dispatch(&mut s, 37, &[], 101)?;
+        let keys = s.solo.as_ref().unwrap().keys().to_vec();
+        let mut report = [0; 39];
+        report[..2].copy_from_slice(&1u16.to_le_bytes());
+        report[2..4].copy_from_slice(&keys[3].to_le_bytes());
+        assert!(app.dispatch(&mut s, 117, &report, 101)?.is_empty());
+        let mut notices = Vec::new();
+        for key in &keys[..3] {
+            let mut body = u32::from(*key).to_le_bytes().to_vec();
+            body.extend(1u16.to_le_bytes());
+            notices.extend(app.dispatch(&mut s, 39, &body, 102)?);
+        }
+        notices.retain(|p| matches!(p.id, 115 | 31));
+        let [lo, hi] = keys[2].to_le_bytes();
+        if mixed {
+            assert_eq!(notices, [n(115, [1, 1, lo, hi]), n(31, [0])]);
+        } else {
+            assert_eq!(notices, [n(31, [0])]);
+        }
+        let saved = s.solo.clone();
+        for _ in 0..2 {
+            assert_eq!(app.dispatch(&mut s, 117, &report, 103)?, [n(115, [0, 0])]);
+        }
+        assert_eq!(s.solo, saved);
+        assert_eq!(app.db.solo_run(1, DUNGEON)?, saved);
+        let mut resumed = enter(&app, 104)?;
+        let mut replay = app.dispatch(&mut resumed, 37, &[], 105)?;
+        replay.retain(|p| matches!(p.id, 115 | 31));
+        assert_eq!(replay, notices);
+    }
+    Ok(())
+}
+
+#[test]
 fn boss_clear_notifies_only_new_scripted_retirements_before_clear() -> Result<()> {
     let mut app = fixture(false, 0)?;
     let route = &mut app.resources.solo_dungeons.get_mut(&DUNGEON).unwrap()[0];

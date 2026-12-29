@@ -61,16 +61,26 @@ impl App {
             }
             117 if run.loaded && !run.dead => {
                 let room = &definition.rooms[run.room];
-                let key = solo_wire::boss_report_key(body, id).filter(|key| {
-                    room.tournament.is_none() && run.keys().iter()
-                        .zip(run.current_monsters(room))
-                        .any(|(k, m)| k == key && m.boss && !m.nonblocking)
+                let boss = solo_wire::boss_report_key(body, id).and_then(|key| {
+                    run.keys().iter().copied().zip(run.current_monsters(room))
+                        .find(|(k, m)| *k == key && m.boss && room.tournament.is_none())
                 });
-                if let Some(key) = key {
-                    vec![solo_wire::boss_status(key, run.cleared.is_some())]
-                } else {
-                    crate::diagnostics::reject("validate", "invalid_boss_report");
-                    vec![]
+                match boss {
+                    // 末房还有后续战斗层时，当前首领不代表最终清场对象。
+                    Some((_, m)) if !m.nonblocking
+                        && definition.tutorial.is_none()
+                        && run.room + 1 == definition.rooms.len()
+                        && !room.return_to_original
+                        && run.current_map() != room.final_map() => vec![n(115, [0, 0])],
+                    Some((key, m)) if !m.nonblocking => {
+                        vec![solo_wire::boss_status(key, run.cleared.is_some())]
+                    }
+                    Some((_, m)) if m.cinematic_retirement && run.cleared.is_some()
+                        && definition.tutorial.is_none() => vec![n(115, [0, 0])],
+                    _ => {
+                        crate::diagnostics::reject("validate", "invalid_boss_report");
+                        vec![]
+                    }
                 }
             }
             38 if run.loaded && !run.dead => vec![],
