@@ -479,6 +479,11 @@ impl Run {
             );
             return Ok(None);
         }
+        // 回访演出指定的奖励首领要保留到原图恢复；首访记死会让回访回执失效。
+        ensure!(
+            self.map != room.map || self.restored || !room.is_return_boss(monster),
+            "回访首领尚未进入结算阶段"
+        );
         // 预定撤场的怪物也能先被击杀。奖励由本次死亡报告决定。
         if self.settled && monster.deferred_parent.is_some() {
             return Ok(None);

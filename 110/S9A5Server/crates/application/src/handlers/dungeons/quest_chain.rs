@@ -84,7 +84,8 @@ fn v50_lotus_opening_and_mirror_wait_for_the_actual_gates() -> Result<()> {
         assert!(maps.next().is_none());
         if destination == room.map {
             assert_eq!(&body[..3], &[x, y, 2]);
-            assert_eq!(&body[31..], &[0, 0, 0xff]);
+            assert_eq!((body[31], wire::u32at(body, 32)?), (1, room.map));
+            assert_eq!(usize::from(body[36]), room.monsters.len());
         } else {
             assert_eq!(
                 (body[2], body[31], wire::u32at(body, 32)?),

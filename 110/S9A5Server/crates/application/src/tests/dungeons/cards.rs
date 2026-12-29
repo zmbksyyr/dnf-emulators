@@ -105,6 +105,69 @@ fn boss_report_reads_current_clear_state_without_killing() -> Result<()> {
 }
 
 #[test]
+fn return_movie_boss_can_only_be_defeated_after_revisiting() -> Result<()> {
+    let mut app = fixture(false, 0)?;
+    let route = &mut app.resources.solo_dungeons.get_mut(&DUNGEON).unwrap()[0];
+    let room = std::sync::Arc::make_mut(&mut route.rooms[0]);
+    room.monsters.retain(|m| matches!(m.ordinal, 1 | 4));
+    room.monsters[1].experience = 30;
+    room.return_to_original = true;
+    room.return_gate = Some(1);
+    room.return_movie = Some(Box::new(resources::dungeons::ReturnMovie {
+        id: 5,
+        monsters: [(4, true)].into(),
+    }));
+    room.layers.push(resources::dungeons::Layer {
+        map: 1102,
+        monsters: vec![],
+        key_offset: 2,
+        object_rewards: vec![],
+    });
+    let mut s = enter(&app, 100)?;
+    app.dispatch(&mut s, 37, &[], 101)?;
+    let keys = s.solo.as_ref().unwrap().keys().to_vec();
+    let hit = |key| [u32::from(key).to_le_bytes().as_slice(), &1u16.to_le_bytes()].concat();
+    app.dispatch(&mut s, 39, &hit(keys[0]), 102)?;
+    let boss = hit(keys[1]);
+    let saved = s.solo.clone();
+    let before = app.db.get(1)?.experience;
+    assert!(app.dispatch(&mut s, 39, &boss, 103).is_err());
+    let [lo, hi] = keys[1].to_le_bytes();
+    assert_eq!(wire::rejected(39, &boss), [a(39, [0, 18, 0, lo, hi])]);
+    assert_eq!(s.solo, saved);
+    assert_eq!(app.db.solo_run(1, DUNGEON)?, saved);
+    assert_eq!(app.db.get(1)?.experience, before);
+
+    let mut change = [0; 11];
+    change[10] = 1;
+    app.dispatch(&mut s, 45, &change, 104)?;
+    app.dispatch(&mut s, 37, &[], 105)?;
+    let back = app.dispatch(&mut s, 45, &change, 106)?;
+    let map = &back.iter().find(|p| p.id == 29).unwrap().body;
+    assert_eq!((map[2], map[31]), (2, 1));
+    assert_eq!((u32at(map, 32)?, map[36]), (1101, 2));
+    let loaded = app.dispatch(&mut s, 37, &[], 107)?;
+    let dead = loaded.iter().find(|p| p.id == 38).unwrap();
+    assert_eq!(u16at(&dead.body, 0)?, keys[0]);
+    // 没有回访演出时仍复用已缓存的原房，子层续局则重建。
+    let mut cached = app.resources.solo_dungeons[&DUNGEON][0].clone();
+    std::sync::Arc::make_mut(&mut cached.rooms[0]).return_movie = None;
+    let run = s.solo.as_ref().unwrap();
+    let build = |resume| wire::solo::layer_packet(run, &cached, &app.resources.items, resume);
+    assert_eq!(&build(false)?.body[31..], &[0, 0, 0xff]);
+    assert_eq!(build(true)?.body, *map);
+    assert_eq!(s.solo.as_ref().unwrap().keys(), keys);
+    let cleared = app.dispatch(&mut s, 39, &boss, 108)?;
+    assert!(cleared.contains(&n(31, [0])));
+    let credited = Some(before.unwrap_or(0) + 30);
+    assert_eq!(app.db.get(1)?.experience, credited);
+    let repeated = app.dispatch(&mut s, 39, &boss, 109)?;
+    assert!(!repeated.iter().any(|p| matches!(p.id, 31 | 37 | 115)));
+    assert_eq!(app.db.get(1)?.experience, credited);
+    Ok(())
+}
+
+#[test]
 fn boss_report_waits_for_the_final_battle_layer() -> Result<()> {
     for ai in [false, true] {
         let mut app = fixture(false, 0)?;

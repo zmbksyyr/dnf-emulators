@@ -80,7 +80,8 @@ pub fn layer_packet(
     let room = &dungeon.rooms[run.room];
     let returning = room.return_to_original && run.current_map() == room.map;
     // 切回原层和复用房间是两个独立字段。子层续局的客户端没有原房。
-    if returning && !rebuild_original {
+    // 回访演出要为奖励首领重新建立原图对象，不能仅发送复用标志。
+    if returning && !rebuild_original && !room.monsters.iter().any(|m| room.is_return_boss(m)) {
         let mut packet = map(room.map, room.cell, run.id as u32, None);
         packet.body[2] = 2;
         packet.body.truncate(31);
