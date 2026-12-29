@@ -52,10 +52,10 @@ pub fn death_movies(
     Ok(movies)
 }
 
-/// 只有战斗首领自己的死亡演出同时确认本体奖励和展示首领无奖励退场，才关联两者。
+/// 仅从战斗首领自己的死亡演出识别关联的展示首领，不根据房内首领数量推断退场。
 pub(super) fn display_retirement(
     scene: &mut maps::SceneScripts<'_>, map: u32, actors: &[Monster],
-    monsters: &BTreeMap<i32, String>,
+    monsters: &BTreeMap<i32, String>, empty_epilogue: bool,
 ) -> Result<Option<u32>> {
     let mut bosses = actors.iter().filter(|a| a.boss && !a.ai_character);
     let (Some(first), Some(second), None) = (bosses.next(), bosses.next(), bosses.next())
@@ -72,12 +72,26 @@ pub(super) fn display_retirement(
     let mob = scene.read(&path)?;
     let mut movies = sections(&mob).filter(|(tag, _)| *tag == "[die cinematic]")
         .flat_map(|(_, values)| movie_ids(values));
-    let (Some(id), None) = (movies.next(), movies.next()) else { return Ok(None) };
-    if !scene.archive.shared_list("list/cinematic.lst")?.contains_key(&id.value) {
+    // 同一死亡影片可以重复登记。出现不同引用时无法唯一确定退场对象。
+    let Some(id) = movies.next().filter(|id| positive(id).is_some()) else { return Ok(None) };
+    if movies.any(|other| positive(other) != positive(id))
+        || !scene.archive.shared_list("list/cinematic.lst")?.contains_key(&id.value)
+    {
         return Ok(None);
     }
     let movie = cinematic::read_movie(scene, id)?;
-    let expected = BTreeMap::from([(boss.ordinal, true), (display.ordinal, false)]);
+    let expected = if empty_epilogue {
+        // 仅有空尾层时，本体由战斗击杀，影片只负责一次无奖励展示退场。
+        if boss.deferred_parent.is_some() || display.deferred_parent.is_some()
+            || actors.iter().filter(|a| !a.nonblocking).count() != 1
+            || sections(&movie).filter(|(tag, _)| *tag == "[DESTROY]").count() != 1
+        {
+            return Ok(None);
+        }
+        BTreeMap::from([(display.ordinal, false)])
+    } else {
+        BTreeMap::from([(boss.ordinal, true), (display.ordinal, false)])
+    };
     Ok(cinematic::validate_movie(&movie, map, actors, false, true)
         .is_ok_and(|retired| retired == expected).then_some(display.ordinal))
 }

@@ -224,6 +224,9 @@ fn story_death_movie_only_retires_the_linked_display_boss() -> Result<()> {
         (239, 2, 42, 3, 70168, None),
         (33, 0, 42, 3, 70145, None),
         (153, 1, 42, 3, 70100, None),
+        (100002728, 0, 143, 2, 100004385, Some(3)),
+        (100002730, 0, 143, 2, 100004401, None),
+        (100002732, 0, 143, 2, 100004417, Some(3)),
     ] {
         let route = SoloDungeon::from_pvf(&mut archive, &PvfDungeon {
             id, maze, town, area, selection: 0, drops: Default::default(), clear_experience: None,
@@ -243,7 +246,19 @@ fn story_death_movie_only_retires_the_linked_display_boss() -> Result<()> {
             let next = route.rooms.iter().find(|r| r.map == 70096).unwrap();
             assert!(next.enemies().any(|m| m.experience > 0));
         }
-        replay(&route, goal)?;
+        if matches!(goal, 100004385 | 100004417) {
+            let tail = if goal == 100004385 { 100004548 } else { 100004549 };
+            assert!(matches!(room.layers.as_slice(), [layer] if layer.map == tail));
+            assert!(room.battle_layers().is_empty());
+        }
+        if goal == 100004401 {
+            assert!(room.layers.is_empty());
+        }
+        let mut run = Run::new(123, 0, &route);
+        replay_from(&mut run, &route, goal)?;
+        let linked = run.keys().iter().zip(run.current_monsters(room))
+            .find_map(|(&key, actor)| (Some(key) == run.display_retirement()).then_some(actor.ordinal));
+        assert_eq!(linked, expected, "地图 {goal} 读档后的展示首领");
     }
     Ok(())
 }
