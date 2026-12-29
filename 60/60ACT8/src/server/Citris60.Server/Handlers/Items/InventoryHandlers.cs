@@ -1504,6 +1504,7 @@ public sealed partial class ServerSession
                     break;
                 }
 
+                // 严格按 [cooltime maintenance] / [effect maintenance] 决定是否跨图/持久保留与刷新 NOTI 185
                 used = services.ConsumeWithCooldown(
                     charId,
                     slot,
@@ -1512,7 +1513,9 @@ public sealed partial class ServerSession
                     key,
                     rule.CoolTime,
                     rule);
-                if (used && rule.TownEffect && (rule.CoolTime > 0 || rule.EffectDuration > 0))
+                bool hasPersistentCool = rule.CoolTime > 0 && rule.CoolMaintenance is { Length: > 2 } && rule.CoolMaintenance[2] != 0;
+                bool hasPersistentEffect = rule.EffectDuration > 0 && rule.EffectMaintenance is { Length: > 2 } && rule.EffectMaintenance[2] != 0;
+                if (used && (hasPersistentCool || hasPersistentEffect || (rule.TownEffect && (rule.CoolTime > 0 || rule.EffectDuration > 0))))
                     refreshTimed = true;
                 break;
             }

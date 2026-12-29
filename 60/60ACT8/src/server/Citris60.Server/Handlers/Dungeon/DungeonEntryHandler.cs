@@ -520,6 +520,7 @@ public sealed partial class ServerSession
 
             DungeonWorldState world = character.dungeon.World();
             character.dungeon.activeDungeonId = dungeonId;
+            services.ResetConsumableCooldownsOnDungeonExit(character.selectedCharacter.CharacterId);
             character.dungeon.partyLoading = null;
             // 每次开启新副本对局时将动态对象 UID 归位至安全高位基址（>= 10000），彻底避开同频道玩家 ActorId 区间 [1, 9999]，并防止连续多局刷图耗尽 16 位 UID 空间。
             world.nextDungeonObjectId = Math.Max(
@@ -531,6 +532,7 @@ public sealed partial class ServerSession
                 {
                     if (member.Connection is not null)
                     {
+                        services.ResetConsumableCooldownsOnDungeonExit(member.State.CharacterId);
                         world.nextDungeonObjectId = Math.Max(
                             world.nextDungeonObjectId,
                             unchecked((ushort)(member.Connection.ActorId + 1)));

@@ -676,6 +676,8 @@ public sealed partial class ServerSession : IDisposable
     {
         if (Interlocked.Exchange(ref _disposed, 1) == 0)
         {
+            if (character.selectedCharacterValid)
+                services.ResetConsumableCooldownsOnRelog(character.selectedCharacter.CharacterId);
             services.Enchants.Cancel(services, character.actorConnection);
             CleanupSession();
         }
