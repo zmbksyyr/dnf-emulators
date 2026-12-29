@@ -12,6 +12,7 @@ internal static partial class LocalDungeonSettlementTests
 {
     internal static IEnumerable<(string,Func<Task>)> HopeCases()
     {
+        yield return ("Solo lesson C17 accepts exact phrases beside Aisha only",SoloLessonChat);
         yield return ("Operation Hope Harlem: PVF story replacement and C21 box purchase 1280 to 780",HopeMarket);
         yield return ("Operation Hope Harlem: 6170 hand-in and skipped story C36 C15 C16 C37",HopeGate);
         yield return ("Operation Hope missions: PVF nine areas, ACT controller, C39 and C34 replay",HopeMissions);

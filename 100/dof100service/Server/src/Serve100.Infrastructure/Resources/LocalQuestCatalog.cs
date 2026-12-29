@@ -54,7 +54,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         // The full directory depends only on this provider's immutable resources.
         // Explicit subsets still read just their own rows and title rewards.
         var prepared=selected is null
-            ?resources.Cached("quest-catalog","town-quest-guides-v21",()=>new CachedRows(PrepareRows(index,null))).Value
+            ?resources.Cached("quest-catalog","town-quest-guides-v22",()=>new CachedRows(PrepareRows(index,null))).Value
             :PrepareRows(index,selected);
         _quests=prepared.Quests;_experience=prepared.Experience;PastQuests=prepared.Past;TicketQuests=prepared.Tickets;
         SceneParents=PastQuests.Where(q=>!q.SceneFlags.IsEmpty).ToImmutableArray();
@@ -195,7 +195,10 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             if(LocalGameplayResourceText.Section(text,name).Length>0)throw new InvalidDataException("Quest owner/reward is unsupported: "+name);
         // Native [account quest] is a presence flag and is commonly empty.
         // 这三个任务不挂在 NPC 列表上，由剧情直接给出。
-        bool hiddenStory=id is 4740 or 12463 or 12829;
+        bool solo=Tag("grade")=="common unique"&&Tag("type")=="pvp quest"&&Scalar("exposed by npc",1)==0
+            &&Scalar("npc index",0)==157&&Scalar("complete npc index",0)==157
+            &&(Scalar("sub type",-1),Data("int data")) is (1,[15,0] or [10,1] or [10,2]) or (0,[15,3]);
+        bool hiddenStory=id is 4740 or 12463 or 12829||solo;
         if(LocalGameplayResourceText.Blocks(text,"account quest").Length>0 || Scalar("event",0)!=0 && !fateIntroduction && !fateDungeon
             || Scalar("creature kind",-1)>=0&&pet is null || Scalar("expert job type",-1)>=0 || Scalar("is event",0)!=0 || Scalar("is account",0)!=0 || Scalar("exposed by npc",1)==0&&!legacyUpper&&!hiddenStory)
             throw new InvalidDataException("Event/account/creature/profession/hidden quest eligibility is unsupported");
@@ -250,6 +253,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                 &&Data("level") is [96,10000]&&Data("pre required quest") is [12122]
                 &&Regex.IsMatch(LocalGameplayResourceText.Section(text,"go guide"),@"^\s*76\s+0\s+100000199\s+-1\s+")
                 =>LocalQuestKind.StormLaneNavigation,
+            "pvp quest" when solo=>LocalQuestKind.SoloDuel,
             "pvp quest" when id is 4742 or 4744=>LocalQuestKind.DuelRank,
             "hunt enemy"=>LocalQuestKind.HuntEnemy,"hunt monster"=>LocalQuestKind.HuntMonster,"seeking"=>LocalQuestKind.Seeking,
             "seek n meet npc"=>LocalQuestKind.SeekAndMeetNpc,"quest clear"=>LocalQuestKind.QuestClear,"reach the range"=>LocalQuestKind.ReachRange,
@@ -271,6 +275,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                 minimumDirectClears=(ushort)minimum;
                 break;
             case LocalQuestKind.DuelTraining:
+            case LocalQuestKind.SoloDuel:
             case LocalQuestKind.DuelRank:
                 break;
             case LocalQuestKind.UseItemAndMeetNpc:LocalCommunicatorResources.Parse(id,grade,subtype,data,text);break;

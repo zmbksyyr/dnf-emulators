@@ -71,13 +71,13 @@ public static class LocalTournamentRules
     // Local server policy: shuffle all fifteen resource candidates, put the
     // player at leaf zero and advance the rightmost NPC in each other subtree.
     // The native client proves the four-round structure, not server selection.
-    public static LocalDungeonDefinition Freeze(LocalDungeonDefinition definition,uint seed)
+    public static LocalDungeonDefinition Freeze(LocalDungeonDefinition definition,uint seed,LocalSoloLesson? lesson=null)
     {
         var tournament=definition.Tournament??throw new InvalidDataException("Missing tournament metadata");
         ValidateResource(definition,tournament);
         var bracket=tournament.Enemies.ToArray();var random=new Random(unchecked((int)seed));
         for(int i=bracket.Length-1;i>0;i--){int j=random.Next(i+1);(bracket[i],bracket[j])=(bracket[j],bracket[i]);}
-        var monsters=OpponentIndexes.Select(i=>new LocalDungeonMonster(bracket[i].Code,tournament.BasisLevel,0)).ToImmutableArray();
+        var monsters=OpponentIndexes.Select(i=>new LocalDungeonMonster(bracket[i].Code,lesson?.OpponentLevel??tournament.BasisLevel,0)).ToImmutableArray();
         var room=new LocalDungeonRoom(0,0,tournament.ArenaMapId,monsters,0);
         return definition with {Start=room,Rooms=[room],Tournament=tournament with {Bracket=bracket.ToImmutableArray()}};
     }
@@ -106,7 +106,7 @@ public static class LocalTournamentRules
             ||room.Companions.Length!=0||room.PassiveObjectCodes.Length!=0||definition.Rooms.Length!=1
             ||room!=definition.Start||definition.Rooms[0]!=definition.Start||room.Gates!=0
             ||room.Monsters.Where((m,i)=>m.Code!=tournament.Bracket[OpponentIndexes[i]].Code
-                ||m.Level!=tournament.BasisLevel||m.Type!=0||!m.BlocksRoom||m.AiScriptIndex is not null||m.Dummy).Any())
+                ||m.Level!=(run.SoloLesson?.OpponentLevel??tournament.BasisLevel)||m.Type!=0||!m.BlocksRoom||m.AiScriptIndex is not null||m.Dummy).Any())
             throw new InvalidDataException("Tournament actor plan differs from its frozen bracket");
         int count=run.DeadActors.Count;
         if(count>4||Enumerable.Range(0,count).Any(i=>!run.DeadActors.Contains(checked((ushort)(run.ActorFirst+i)))))
@@ -223,7 +223,7 @@ public sealed class LocalTournamentExecutor(ILocalAssetsStore store,ILocalItemTe
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
         if(command is LocalDungeonReturnCommand returning
-            &&context.Snapshot.Get<LocalDungeonState>() is {DungeonCleared:true,Definition.Tournament:not null})
+            &&context.Snapshot.Get<LocalDungeonState>() is {DungeonCleared:true,Definition.Tournament:not null,SoloLesson:null})
             return await inner.ExecuteAsync(returning with {TournamentItems=items},context,token);
         if(command is not (LocalTournamentCardsCommand or LocalTournamentClaimCommand))
             return await inner.ExecuteAsync(command,context,token);
@@ -237,6 +237,7 @@ public sealed class LocalTournamentExecutor(ILocalAssetsStore store,ILocalItemTe
             // UI requests prove completion against durable receipts, including
             // exact replays; cached receipt-shaped objects are not authority.
             assets=await store.ReadAssetsAsync(account,token);
+            if(run.SoloLesson!=null)return Fail(LocalTournamentStatus.Rejected,"Practice has no tournament material cards");
             var deaths=LocalTournamentRules.Proof(account,assets,run);
             if(command is LocalTournamentCardsCommand)
                 return new("LocalTournament",new LocalTournamentOutcome(LocalTournamentStatus.Cards,account,assets,run));

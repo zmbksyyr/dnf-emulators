@@ -27,7 +27,7 @@ public sealed class LocalTournamentExitExecutor(ILocalAssetsStore store,ICommand
             if(old?.TournamentExit==true&&old.Exited(account,run))
             {
                 if(exit.Action!=1||old.ExitBody!=body&&exit.Option!=3)return Reject("Tournament exit conflicts with the committed choice");
-                LocalTournamentRules.ReadClaimReceipt(account,assets,old.RunId,old.ExitDungeon);
+                if(!old.SoloLessonExit)LocalTournamentRules.ReadClaimReceipt(account,assets,old.RunId,old.ExitDungeon);
                 var returned=new LocalRevivalOutcome(LocalRevivalStatus.Returned,account,assets,run);
                 return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.ExitReplay,
                     account,run,old,assets){Return=returned});
@@ -35,7 +35,7 @@ public sealed class LocalTournamentExitExecutor(ILocalAssetsStore store,ICommand
             if(assets.Receipts.ContainsKey(LocalTournamentRules.ClaimKey(run)))LocalTournamentRules.RequireClaim(account,assets,run);
             else LocalTournamentRules.Proof(account,assets,run);
             var state=new LocalDungeonSettlementState(run.Owner,run.Epoch,run.CharacterId,run.RunId,0,ResultSent:true,LayoutSent:true)
-                {TournamentExit=true};
+                {TournamentExit=true,SoloLessonExit=run.SoloLesson!=null};
             if(exit.Action==2)return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(
                 LocalDungeonSettlementStatus.ChoicePreview,account,run,state,assets));
             state=state with {ExitOption=exit.Option,ExitBody=body,ExitDungeon=run.Definition!.Id,ExitGate=run.Gate};

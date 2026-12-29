@@ -18,6 +18,8 @@ internal static partial class LocalDungeonSettlementTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases() {
         yield return ("wedding-trial-pvf",WeddingTrialPvf);
+        yield return ("Solo skill learned current opponent combo window",LocalSoloSkillsTests.Run);
+        yield return ("Solo lesson PVF entry four wins replay and no tournament materials",SoloLessonPvf);
         yield return ("Story navigation keeps seven cached scenes and requires three current-run objectives",StoryNavigation);
         yield return ("Story boss deaths reuse the combat actor across seven PVF ending scenes",StoryBossDeaths);
         yield return ("Story combat settlement TCP PVF ClearMap HuntMonster HuntEnemy absent early late C117 and C46",StoryCombatSettlement);

@@ -18,6 +18,7 @@ public sealed record LocalDungeonSettlementState(Guid Owner,long Epoch,ushort Ch
     internal LocalWisdomRetry? WisdomRetry {get;init;}
     public bool PaidCardRevealed { get; init; }
     public bool TournamentExit {get;init;}
+    public bool SoloLessonExit {get;init;}
     public bool OculusMovieCompleted {get;init;}
     public long? FreeCardOpenedAt {get;init;}
     public bool FreeCardTimeoutBlocked {get;init;}

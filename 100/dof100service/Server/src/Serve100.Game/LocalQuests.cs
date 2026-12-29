@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace Serve100.Game;
 
-public enum LocalQuestKind { MeetNpc,ClearMap,HuntEnemy,HuntMonster,Seeking,SeekAndMeetNpc,QuestClear,ReachRange,ClearCondition,Unsupported,Cinematic,Question,UseItemAndMeetNpc,DuelTraining,FateDungeon,ExpertPractice,StormLaneNavigation,Dazzlement,RaidClear,StoryBook,DuelRank,SirocoTrial,EpicProduction,DirectQuestClear }
+public enum LocalQuestKind { MeetNpc,ClearMap,HuntEnemy,HuntMonster,Seeking,SeekAndMeetNpc,QuestClear,ReachRange,ClearCondition,Unsupported,Cinematic,Question,UseItemAndMeetNpc,DuelTraining,FateDungeon,ExpertPractice,StormLaneNavigation,Dazzlement,RaidClear,StoryBook,DuelRank,SirocoTrial,EpicProduction,DirectQuestClear,SoloDuel }
 public enum LocalQuestDungeonEventKind { MonsterKilled,RoomCleared,DungeonCleared }
 public sealed record LocalQuestDungeonEvent(string Key,int Dungeon,LocalQuestDungeonEventKind Kind,int MonsterCode=0,int MonsterKind=1,uint MapId=0,int Difficulty=0)
 {
@@ -221,7 +221,7 @@ public static class LocalQuestsRules
     public static LocalActiveQuest ImportActive(LocalQuestDefinition quest,uint packed)
     {
         var state=InitialActive(quest);
-        if(quest.Kind is LocalQuestKind.DuelTraining or LocalQuestKind.DuelRank or LocalQuestKind.Question or LocalQuestKind.UseItemAndMeetNpc or LocalQuestKind.EpicProduction
+        if(quest.Kind is LocalQuestKind.DuelTraining or LocalQuestKind.DuelRank or LocalQuestKind.SoloDuel or LocalQuestKind.Question or LocalQuestKind.UseItemAndMeetNpc or LocalQuestKind.EpicProduction
             or LocalQuestKind.SeekAndMeetNpc or LocalQuestKind.Cinematic or LocalQuestKind.StormLaneNavigation)
             throw new InvalidDataException("The quest requires additional progress evidence");
         int count=state.Remaining.Length;
@@ -239,8 +239,8 @@ public static class LocalQuestsRules
     {
         ImmutableArray<uint> remaining=q.Kind==LocalQuestKind.DuelTraining?q.Data.Take(3).Select(n=>checked((uint)n)).ToImmutableArray():q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster
             ?Enumerable.Range(0,LocalQuestHuntTarget.Rows(q)).Select(i=>LocalQuestHuntTarget.Read(q,i).Count).ToImmutableArray()
-            :[checked((uint)(q.Kind==LocalQuestKind.SirocoTrial?q.Data[0]:q.Kind==LocalQuestKind.RaidClear||q.Kind==LocalQuestKind.ClearCondition&&q.Data.Length==3&&q.Data[2]>1?q.Data[2]:1))];
-        var active=new LocalActiveQuest(q.Hash,remaining,q.Kind is LocalQuestKind.DuelTraining or LocalQuestKind.DuelRank?ImmutableHashSet.Create("duel-accept:"+Guid.NewGuid().ToString("N")):ImmutableHashSet<string>.Empty);
+            :[checked((uint)(q.Kind is LocalQuestKind.SirocoTrial or LocalQuestKind.SoloDuel?q.Data[0]:q.Kind==LocalQuestKind.RaidClear||q.Kind==LocalQuestKind.ClearCondition&&q.Data.Length==3&&q.Data[2]>1?q.Data[2]:1))];
+        var active=new LocalActiveQuest(q.Hash,remaining,q.Kind is LocalQuestKind.DuelTraining or LocalQuestKind.DuelRank or LocalQuestKind.SoloDuel?ImmutableHashSet.Create("duel-accept:"+Guid.NewGuid().ToString("N")):ImmutableHashSet<string>.Empty);
         ValidateActive(q,active);return active;
     }
     public static LocalCharacter Abandon(LocalCharacter c,ushort id,ILocalQuestCatalog catalog)
@@ -1368,6 +1368,7 @@ public static class LocalQuestsRules
             || active.Remaining.Any(n=>n>511) || active.Receipts is null)throw new InvalidDataException("Saved quest objective shape differs from its frozen PVF definition");
         if(q.Kind==LocalQuestKind.DuelTraining){LocalQuestDuelTraining.ValidateActive(q,active);return;}
         if(q.Kind==LocalQuestKind.DuelRank){LocalDuelStory.ValidateActive(q,active);return;}
+        if(q.Kind==LocalQuestKind.SoloDuel){LocalSoloLessons.ValidateActive(q,active);return;}
         if(q.Kind==LocalQuestKind.UseItemAndMeetNpc){LocalCommunicatorRules.ValidateActive(q,active);return;}
         if(q.Kind==LocalQuestKind.Question){LocalQuestQuestions.ValidateActive(q,active);return;}
         if(q is {Grade:"wedding",Kind:LocalQuestKind.ClearCondition}&&
@@ -1409,6 +1410,10 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
         bool gmTownHandIn=!inDungeon&&command is LocalQuestTriggerCommand or LocalQuestCompleteCommand
             &&account.Selected?.Gameplay.Quests.Active.GetValueOrDefault(id)?.GmReady==true;
         var channel=context.Snapshot.Get<LocalChannelState>();var definition=quests.Get(id);
+        if(definition?.Kind==LocalQuestKind.SoloDuel&&command is LocalQuestAcceptCommand or LocalQuestCompleteCommand
+            &&(!delegatedCombat||inDungeon||gmTownHandIn||channel is {Kind:not LocalChannelKind.Town}
+                ||account is not {Phase:LocalEntryPhase.TownReady,Selected:{} student}||!LocalSoloLessons.AtAisha(student)))
+            return Result(LocalGameplayStatus.Rejected,"Solo lessons require the town instructor");
         if(definition?.Grade=="wedding"&&command is LocalQuestAcceptCommand or LocalQuestCompleteCommand
             &&(inDungeon||account is not {Phase:LocalEntryPhase.TownReady,Selected:{} priestVisitor}
                 ||!LocalWeddingTrial.AtPriest(priestVisitor)))
@@ -1590,7 +1595,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     completionRun=LocalQuestsRules.RequireCompletedScriptTerminal(selected,before,q,quests,account);
                 else
                 {
-                    if(q.Kind==LocalQuestKind.DuelRank&&!LocalQuestsRules.IsCurrentDungeonCandidate(character,q,quests))
+                    if(q.Kind is LocalQuestKind.DuelRank or LocalQuestKind.SoloDuel&&!LocalQuestsRules.IsCurrentDungeonCandidate(character,q,quests))
                         throw new InvalidDataException("Duel lesson no longer belongs to the eligible quest branch");
                     if(q.Kind==LocalQuestKind.DirectQuestClear&&LocalQuestsRules.AcceptanceIssue(character,q,quests) is {} branchIssue)
                         throw new InvalidDataException(branchIssue);

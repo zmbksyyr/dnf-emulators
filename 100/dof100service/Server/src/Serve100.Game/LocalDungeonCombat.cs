@@ -1338,7 +1338,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
         }
         LocalQuestDropPlan questDrop;
-        try{questDrop=removal||!enableServerQuestDropRolls?new([],null):LocalQuestDrops.Plan(account,assets,run,key,monster.Code,
+        try{questDrop=removal||run.SoloLesson!=null||!enableServerQuestDropRolls?new([],null):LocalQuestDrops.Plan(account,assets,run,key,monster.Code,
                 monster.AiScriptIndex is null?(byte)1:(byte)2,quests,questItems);}
         catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
         bool apcIndependent=!removal&&drops is ILocalDungeonApcDropCatalog apcSource&&apcSource.SupportsApcIndependent(run,monster);
@@ -1500,14 +1500,20 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         // 击杀目标：客户端以冻结电影DESTROY上报(零奖励/零经验)，若目标正是进行中的
         // hunt enemy 任务目标，也要在击杀owner里推进计数，否则任务永远0/1、回调被拒。
         // Noire(3275)有独立电影任务路径，避免重复推进。
-        if(!removal||questTargetRemoval||cinematic&&monster.Type==3&&!LocalNoireCinematic.Loaded(run))
+        if(run.SoloLesson!=null)
+        {
+            if(!playerKill||report.ReportedOwnerKey!=character.Id)
+                nextRun=nextRun with {SoloLessonInvalid=true};
+            if(!nextRun.SoloLessonInvalid)nextCharacter=LocalSoloLessons.Win(nextCharacter,quests,nextRun);
+        }
+        else if(!removal||questTargetRemoval||cinematic&&monster.Type==3&&!LocalNoireCinematic.Loaded(run))
             nextCharacter=LocalQuestsRules.AdvanceDungeon(nextCharacter,assets,
                 new(key,checked((int)run.Definition.Id),LocalQuestDungeonEventKind.MonsterKilled,checked((int)monster.Code),MonsterKind:monster.AiScriptIndex is null?1:2,MapId:room.MapId,Difficulty:run.Definition.Difficulty)
                 {Boss=monster.Type==3,Named=LocalDungeonNamedExperienceRules.IsNamed(run.Definition,monster)},quests);
         if(!removal&&run.Definition.Hope is not null)
             nextCharacter=LocalOperationHope.AdvanceMission(nextCharacter,quests,nextRun,monster,key);
         if(cinematic&&LocalNoireCinematic.Loaded(run))nextCharacter=LocalNoireCinematic.Advance(nextCharacter,scriptProof!,key,quests);
-        nextCharacter=LocalStoryDungeonRules.Advance(nextCharacter,assets,nextRun,room,quests,clear,dungeonClear);
+        if(run.SoloLesson is null)nextCharacter=LocalStoryDungeonRules.Advance(nextCharacter,assets,nextRun,room,quests,clear,dungeonClear);
         string result=JsonSerializer.Serialize(new LocalDungeonDeathReceiptResult(actor,actual,clear,dungeonClear,
             LocalDungeonCombatRules.RoomMaps(room),nextRun.ClearElapsedMilliseconds,nextRun.MonsterExperienceTotals)
             {Drops=ground,DropRuleHash=dropHash,QuestDrop=questDrop.Receipt,MaterialPolicy=materialProof,OculusBossPolicy=bossDrop?.Proof,Luck=dropPlan.Luck,FirstHunt=firstHunt,ApcIndependentPolicy=apcIndependent?LocalDungeonApcDropRules.Create(run,monster,dropHash,rewards):null});
@@ -1540,7 +1546,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             if(clear&&run.Definition.Abaddon)nextAssets=LocalAbaddonRules.AttachRoom(nextAssets,nextRun,key);
             if(clear&&run.Definition.Abaddon)
                 (nextCharacter,nextAssets,abaddonMailId)=LocalAbaddonMailRules.Floor(nextCharacter,nextAssets,nextRun,key,_time.GetUtcNow());
-            if(dungeonClear)nextCharacter=LocalTitleDungeon.Cleared(nextCharacter,nextRun,nextAssets,
+            if(dungeonClear&&run.SoloLesson is null)nextCharacter=LocalTitleDungeon.Cleared(nextCharacter,nextRun,nextAssets,
                 context.Snapshot.Get<LocalTitleConsumable>()?.Run==run.RunId);
             nextAssets=LocalOculusBossDropRules.Attach(nextAssets,key,bossDrop?.Proof);
             if(exileDrop is not null)nextAssets=LocalReceiptAdditions.Append(nextAssets,exileDrop.Receipt);

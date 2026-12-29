@@ -186,6 +186,7 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
 public sealed record LocalDungeonStoryExperience(ImmutableArray<uint> BonusPercents);
 public interface ILocalDungeonCatalog
 {
+    LocalDungeonDefinition? SoloArena(uint id)=>null;
     // An isolated guide run never grants a town selector permission.
     LocalDungeonDefinition? ClassicRaidDungeon(uint id,uint seed=0)=>null;
     LocalClassicPrize? ClassicPrize(bool prey,bool single)=>null;
@@ -287,6 +288,9 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     public int NextGroundSlot { get; init; }=1;
     public ImmutableHashSet<(byte X,byte Y)> ClearedRooms { get; init; }=ImmutableHashSet<(byte,byte)>.Empty;
     public bool DungeonCleared { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public LocalSoloLesson? SoloLesson {get;init;}
+    public bool SoloLessonInvalid {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore] public LocalSoloSkills? SoloSkills {get;init;}
     public LocalTutorialScene? TutorialScene {get;init;}
     public LocalRubyEntry? RubyEntry {get;init;}
     public LocalOculusPeriods? HopePeriod {get;init;}
@@ -448,6 +452,7 @@ public sealed record LocalDungeonSelectCommand(uint Target) : SessionCommand;
 public sealed record LocalOperationHopeSelectCommand : SessionCommand;
 public sealed record LocalDungeonEnterCommand(uint Dungeon, bool NormalOptions, uint QuestHint, bool TrainingOptions=false) : SessionCommand
 {
+    public LocalSoloLesson? SoloLesson {get;init;}
     public LocalDungeonDefinition? AeternaEntry {get;init;}
     public LocalChannelState? ClassicArrival {get;init;}
     public byte Difficulty { get; init; }
@@ -889,6 +894,18 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 return await Selector(LocalDungeonStatus.SelectorOpened,selector,true,select.Target);
             case LocalDungeonEnterCommand enter:
                 var sourceRun=run;
+                LocalDungeonDefinition? soloArena=null;
+                if(enter.SoloLesson is {} request)
+                {
+                    if(!clientDelegatedCombat||current||channel is {Kind:not LocalChannelKind.Town}||enter.PartySize!=1
+                        ||account.Phase!=LocalEntryPhase.TownReady||enter.Dungeon!=request.Dungeon||enter.Difficulty!=2
+                        ||quests is null||LocalSoloLessons.Bind(character,quests,request) is not {} lesson
+                        ||catalog.SoloArena(request.Dungeon) is not {Tournament:not null} lessonMap)
+                        return Result(LocalDungeonStatus.Rejected,run,reason:"Duel lesson is not available here");
+                    soloArena=lessonMap;
+                    run=new(context.SessionId,account.Epoch,character.Id,LocalDungeonPhase.Selecting,16,[enter.Dungeon]){SoloLesson=lesson};
+                    current=true;
+                }
                 uint? arrivalMaze=null;
                 if(enter.ClassicArrival is {} arrival)
                 {
@@ -1007,7 +1024,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     }
                     return Result(LocalDungeonStatus.EntryReplay,run);
                 }
-                if(!guide&&enter.AeternaEntry is null&&((run.Gate!=LocalTutorialRules.Gate && towns.DungeonGate(character.Town,character.Area)!=run.Gate)
+                if(!guide&&enter.AeternaEntry is null&&soloArena is null&&((run.Gate!=LocalTutorialRules.Gate && towns.DungeonGate(character.Town,character.Area)!=run.Gate)
                     ||!catalog.AvailableForCharacter(run.Gate,character).Contains(enter.Dungeon)))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"The current entrance or quest qualification changed after selection");
                 uint hint=enter.QuestHint==uint.MaxValue?0:enter.QuestHint;
@@ -1130,7 +1147,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 if(LocalFestivalCalendar.Active(2585)&&LocalWisdomRules.Supported(selectedDungeon)&&assetsStore is ILocalWiseDnfLifeStore exploration)
                     try{buff=LocalWiseDnfLifeRules.EntryBuff(await exploration.ReadWiseDnfLifeAsync(account,token),character.Job);}
                     catch(InvalidDataException){/* 活动存档不可用时按没有增益进图。 */}
-                try{definition=enter.AeternaEntry??(guide?RaidMap(selectedDungeon,arrivalMaze??seed):catalog.GetForCharacter(run.Gate,selectedDungeon,character,hint,eligible,enter.Difficulty,seed,enter.ChallengeStage,doubleEpic,buff));}
+                try{definition=soloArena??enter.AeternaEntry??(guide?RaidMap(selectedDungeon,arrivalMaze??seed):catalog.GetForCharacter(run.Gate,selectedDungeon,character,hint,eligible,enter.Difficulty,seed,enter.ChallengeStage,doubleEpic,buff));}
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 if(definition is null)return Result(LocalDungeonStatus.Rejected,run,reason:"No ordinary PVF maze is available");
                 if(LocalCountedDungeon.UsesLimit(definition.Id)&&assetsStore is null)
@@ -1190,7 +1207,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 }
                 if(definition.Tournament is not null)
                 {
-                    try{definition=LocalTournamentRules.Freeze(definition,seed);}
+                    try{definition=LocalTournamentRules.Freeze(definition,seed,run.SoloLesson);}
                     catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 }
                 if(clientDelegatedCombat&&enter.PartySize==1&&enter.QuestHint==0&&assetsStore is ILocalJoustHuntStore hunt)
@@ -1314,7 +1331,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         if(preyAdmission is null)return Result(LocalDungeonStatus.Rejected,run,reason:"No pending Prey reinforcement");
                     }
                     if(team is not null)next=LocalTitleDungeon.EnterRaid(next,team,started);
-                    next=LocalDungeonEntryQuests.Apply(next,quests,definition.Id,definition.Difficulty,started.Seed,DateTimeOffset.UtcNow);
+                    if(started.SoloLesson is null)next=LocalDungeonEntryQuests.Apply(next,quests,definition.Id,definition.Difficulty,started.Seed,DateTimeOffset.UtcNow);
                     var write=await assetsStore.PrepareDungeonTransitionAsync(account,assets,next,nextAssets,token);
                     try{LocalPreparedGameplayProof.Validate(write,account,assets,next,nextAssets);return new("LocalDungeon",Prepared:new EntryPrepared(write,started,LocalDungeonStatus.EntryStarted,account,assets,sourceRun,allocation.Next,preyAdmission));}catch{write.Dispose();throw;}
                 }

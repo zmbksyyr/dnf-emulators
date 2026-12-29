@@ -92,6 +92,8 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
+        if(command is LocalSoloSkillCommand skill)
+            return LocalSoloSkills.Record(skill,context,Environment.TickCount64);
         if(command is LocalStaminaCommand stamina)
             return await LocalTownStamina.Execute(store,context,stamina,staminaTime??TimeProvider.System,token);
         if(command is LocalTownRecoveryConfirmedCommand confirmation)

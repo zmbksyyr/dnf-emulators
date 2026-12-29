@@ -693,6 +693,7 @@ public static class Program
         if(delegatedCombat)routes=LocalBlackCrowEliteModule.Wrap(routes,services.GetService<SqliteStateStore>());
         routes=LocalWeeklyMissionModule.Routes(routes);
         var titleBook=services.GetRequiredService<LocalTitleBookCatalog>();
+        if(delegatedCombat)routes=questModule.SoloRoutes(routes,services.GetRequiredService<LocalEntryModule>(),()=>titleBook.Rules);
         var titles=new LocalTitleQuestModule(()=>titleBook.Rules);
         routes=LocalInventoryActionModule.Routes(routes,quests,titles,services.GetRequiredService<SqliteStateStore>(),
             services.GetRequiredService<ILocalInventoryActionCatalog>());
