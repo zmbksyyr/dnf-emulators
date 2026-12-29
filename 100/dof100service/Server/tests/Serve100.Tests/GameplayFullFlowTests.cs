@@ -319,7 +319,8 @@ internal static partial class GameplayFullFlowTests
         await Kill(f,socket,Death(LocalDungeonNavigation.ActorBase(f.Run),id),13,10,false);
         await Move(f,socket,1,1,14,true,58549,0);await Loaded(socket,15,true);
         await Move(f,socket,2,1,16,true,76126,1);await Loaded(socket,17);
-        await Kill(f,socket,Death(LocalDungeonNavigation.ActorBase(f.Run),id),18,30,true);
+        ushort boss=LocalDungeonNavigation.ActorBase(f.Run);
+        await Kill(f,socket,Death(boss,id),18,30,true);await StorySettled(socket,18,boss);
         Check.Equal(0U,f.Character.Gameplay.Quests.Active[FirstQuest].Remaining.Single());
         string progressed=CharacterFacts(f.Database);var run=f.Run;
         // Independent synthetic vector from the native C33 field contract; no client increments.
@@ -330,11 +331,7 @@ internal static partial class GameplayFullFlowTests
         await LocalEntryTests.Send(socket,33,Convert.FromHexString("2100490C0100"),21);
         Check.Bytes([0,7,0],(await LocalEntryTests.ReadExpected(socket,1,33,21)).Body);await Barrier(socket,22);
         Check.Equal(progressed,CharacterFacts(f.Database));
-        byte[] entryResult=new byte[39];BinaryPrimitives.WriteUInt16LittleEndian(entryResult,id);BinaryPrimitives.WriteUInt16LittleEndian(entryResult.AsSpan(2),LocalDungeonNavigation.ActorBase(f.Run));
-        await LocalEntryTests.Send(socket,117,entryResult,23);
-        Check.Bytes([1,1,(byte)LocalDungeonNavigation.ActorBase(f.Run),(byte)(LocalDungeonNavigation.ActorBase(f.Run)>>8)],
-            (await LocalEntryTests.ReadExpected(socket,0,115,23)).Body);
-        Check.Bytes([0],(await LocalEntryTests.ReadExpected(socket,0,31,23)).Body);
+        await LateConfirmation(f,socket,id,boss,23);
         await Settlement(socket,Result(),23,30);
         Check.True(f.Owner.Snapshot.Get<LocalDungeonSettlementState>()!.Current(f.Account,f.Run));
         string settled=CharacterFacts(f.Database);
@@ -450,13 +447,10 @@ internal static partial class GameplayFullFlowTests
         await Move(f,socket,1,1,28,false,58549,0);await Loaded(socket,29,true);
         await Move(f,socket,2,1,30,true,76126,1);await Loaded(socket,31);
         ushort boss=LocalDungeonNavigation.ActorBase(f.Run);
-        await Kill(f,socket,Death(boss,id),32,30,true);
+        await Kill(f,socket,Death(boss,id),32,30,true);await StorySettled(socket,32,boss);
         Check.True(f.Run.DungeonCleared);Check.Equal(0U,f.Character.Gameplay.Quests.Active[FirstQuest].Remaining.Single());
         Check.Equal(30U,f.Character.Gameplay.Progression.Experience);
-        byte[] entryResult=new byte[39];BinaryPrimitives.WriteUInt16LittleEndian(entryResult,id);BinaryPrimitives.WriteUInt16LittleEndian(entryResult.AsSpan(2),boss);
-        await LocalEntryTests.Send(socket,117,entryResult,33);
-        Check.Bytes([1,1,(byte)boss,(byte)(boss>>8)],(await LocalEntryTests.ReadExpected(socket,0,115,33)).Body);
-        Check.Bytes([0],(await LocalEntryTests.ReadExpected(socket,0,31,33)).Body);
+        await LateConfirmation(f,socket,id,boss,33);
         byte[] result=Result();await Settlement(socket,result,34,30);
         string committed=CharacterFacts(f.Database);await Settlement(socket,result,35,30);
         Check.Equal(committed,CharacterFacts(f.Database));
@@ -700,6 +694,21 @@ internal static partial class GameplayFullFlowTests
         var exp=await LocalEntryTests.ReadExpected(socket,0,37,seq);Check.Equal(91,exp.Body.Length);Check.Equal((ulong)experience,BinaryPrimitives.ReadUInt64LittleEndian(exp.Body.AsSpan(1)));
         if(progressed)await QuestProjection(socket,seq,FirstQuest,0,false);
         Check.Equal(experience,f.Character.Gameplay.Progression.Experience);
+    }
+    // 剧情副本的首领死亡入库后由服务端直接结算，不等客户端的 C117。
+    private static async Task StorySettled(Socket socket,ushort seq,ushort boss)
+    {
+        Check.Bytes([1,1,(byte)boss,(byte)(boss>>8)],(await LocalEntryTests.ReadExpected(socket,0,115,seq)).Body);
+        Check.Bytes([0],(await LocalEntryTests.ReadExpected(socket,0,31,seq)).Body);
+    }
+    // 迟到的 C117 只重发确认，不再开启一次评分，也不写存档。
+    private static async Task LateConfirmation(Fixture f,Socket socket,ushort id,ushort boss,ushort seq)
+    {
+        string before=CharacterFacts(f.Database);var body=new byte[39];body[38]=1;
+        BinaryPrimitives.WriteUInt16LittleEndian(body,id);BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),boss);
+        await LocalEntryTests.Send(socket,117,body,seq);
+        Check.Bytes([1,1,(byte)boss,(byte)(boss>>8)],(await LocalEntryTests.ReadExpected(socket,0,115,seq)).Body);
+        await Barrier(socket,seq);Check.Equal(before,CharacterFacts(f.Database));
     }
     private static async Task Settlement(Socket socket,byte[] body,ushort seq,uint experience)
     {

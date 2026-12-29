@@ -668,8 +668,9 @@ internal static partial class QuestDungeonCompletionTests
                 return ValueTask.FromResult(new CommandEffect("SyntheticOrderedDungeonBootstrap",new SeedOutcome(Fixture)));
             var combat=new LocalDungeonCombatExecutor(Fixture.Store,Fixture.Catalog,new LocalGameplayRulesTests.ProgressionCatalog(),
                 new Experience(),new FoundationExecutor(),true);
-            return new LocalQuestsExecutor(Fixture.Store,Fixture.Catalog,new LocalGameplayRulesTests.ProgressionCatalog(),
-                Fixture.Items,combat).ExecuteAsync(command,context,token);
+            var quests=new LocalQuestsExecutor(Fixture.Store,Fixture.Catalog,new LocalGameplayRulesTests.ProgressionCatalog(),
+                Fixture.Items,combat);
+            return new LocalDungeonSettlementExecutor(Fixture.Store,Fixture.Store,quests).ExecuteAsync(command,context,token);
         }
     }
     private static Task OrderedTcp()=>OrderedTcp(false);
@@ -720,6 +721,9 @@ internal static partial class QuestDungeonCompletionTests
         Check.Bytes([(byte)actor,(byte)(actor>>8),0,0,0,0,255,0],(await LocalEntryTests.ReadExpected(client,0,38,108)).Body);
         var experience=await LocalEntryTests.ReadExpected(client,0,37,108);Check.Equal(91,experience.Body.Length);
         Check.Equal(25UL,BinaryPrimitives.ReadUInt64LittleEndian(experience.Body.AsSpan(1)));
+        // 首领死亡入库后服务端直接结算，不等客户端的 C117。
+        Check.Bytes([1,1,(byte)actor,(byte)(actor>>8)],(await LocalEntryTests.ReadExpected(client,0,115,108)).Body);
+        Check.Bytes([0],(await LocalEntryTests.ReadExpected(client,0,31,108)).Body);
         if(companion)
         {
             var cleared=owner.Snapshot.Get<LocalDungeonState>()!;Check.True(cleared.Room!.Companions.IsEmpty);

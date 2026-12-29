@@ -100,7 +100,11 @@ internal static class LocalGmGameTests
         Check.Equal(LocalGmStatus.Forbidden,((LocalGmOutcome)disabled.Outcome!).Result);Check.True(disabled.Prepared is null);
         Check.Equal(LocalGmStatus.Rejected,(await f.Gm(new("//item 110","sequence:1"))).Result);
         Check.Equal(LocalGmStatus.Rejected,(await f.Gm(Intent("//item 999"))).Result);
-        var original=f.Account;f.Account=original with {Phase=LocalEntryPhase.TownLoading};Check.Equal(LocalGmStatus.Rejected,(await f.Gm(command)).Result);f.Account=original;
+        var original=f.Account;f.Account=original with {Phase=LocalEntryPhase.CharacterList};Check.Equal(LocalGmStatus.Rejected,(await f.Gm(command)).Result);f.Account=original;
+        // 角色已载入即可发放，不要求先到达城镇。
+        var loading=await New("authorization-loading");
+        using(var write=await loading.Store.PrepareSaveAsync(loading.Account,loading.Account with {Phase=LocalEntryPhase.TownLoading},false,default)){write.Commit();loading.Account=write.Proposed;}
+        Check.Equal(LocalGmStatus.Granted,(await loading.Gm(Intent("//item 110"))).Result);Check.Equal(1u,loading.Assets.Items.Single().Count);
         var context=f.Context with {SessionId=Guid.NewGuid()};
         Check.Equal(LocalGmStatus.LeaseLost,((LocalGmOutcome)(await f.Executor().ExecuteAsync(command,context,default)).Outcome!).Result);
         await f.ColdUnchanged(before);
@@ -235,8 +239,9 @@ internal static class LocalGmGameTests
         f.Run=new(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,LocalDungeonPhase.Ready,2,[3u],definition)
             {RunId=Guid.NewGuid(),RewardLevel=1,Room=room,StartedAtTimestamp=Stopwatch.GetTimestamp(),InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0))};
         var drops=new Drops();var executor=f.Executor(catalog,drops:drops);
-        Check.Equal(LocalGmStatus.Rejected,(await f.Gm(Intent("//item 110"))).Result);
-        Check.Equal(LocalGmStatus.Rejected,(await f.Gm(Intent("//quest 200"),catalog)).Result);
+        // 发放不要求回城；同一任务已接取时不重复写入。
+        Check.Equal(LocalGmStatus.Granted,(await f.Gm(Intent("//item 110"))).Result);Check.Equal(1u,f.Assets.Items.Single().Count);
+        var held=f.Assets;Check.Equal(LocalGmStatus.Unchanged,(await f.Gm(Intent("//quest 200"),catalog)).Result);await f.ColdUnchanged(held);
         var plan=(LocalGmOutcome)(await executor.ExecuteAsync(new LocalGmKillPlanCommand(),f.Context,default)).Outcome!;
         Check.Equal(LocalGmStatus.KillPlanned,plan.Result);Check.True(plan.KillActors.SequenceEqual(new ushort[]{403,402}));var before=f.Assets;
         Check.Equal(LocalGmStatus.Rejected,((LocalGmOutcome)(await executor.ExecuteAsync(new LocalGmKillActorCommand(Guid.NewGuid(),402),f.Context,default)).Outcome!).Result);await f.ColdUnchanged(before);
