@@ -1095,6 +1095,140 @@ fn v50_settled_story_payout_uses_new_gear_and_wallet_once() -> Result<()> {
 }
 
 #[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对城镇到达与会面任务的多件装备交付"]
+fn v50_town_quest_equipment_updates_only_new_instances_once() -> Result<()> {
+    use game::inventory::BAG_EQUIPMENT_PAGE;
+    use serde_json::{Value, json};
+
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(PvfConfig {
+            path: std::env::var_os("S9A5_PVF_INPUT").context("缺少 PVF")?.into(),
+        }),
+        ..Config::default()
+    })?;
+    // 仅预置区域开放、地图阶段和缪斯三觉历史，两项任务均实际接取、达标和交付。
+    let history = app.wire.characters[1].town.iter_mut().find(|p| p.id == 342).unwrap();
+    *history = quests::completed(&[12124, 12384, 22468])?;
+    let (mut s, _) = login(&app, 11, 1);
+    let character = s.selected.unwrap();
+    s.refresh_role(app.db.change(character, |role| {
+        role.level = 101;
+        role.stage = 3;
+        role.experience = None;
+        role.skills.clear();
+        Ok(role.clone())
+    })?);
+    let catalog = &app.resources.quests.native_quests;
+    for (id, now) in [(12876u16, 100), (12877, 105)] {
+        let q = catalog.get(id).with_context(|| format!("缺少任务 {id}"))?;
+        let [lo, hi] = id.to_le_bytes();
+        app.dispatch(&mut s, 31, &[31, 0, lo, hi], now)?;
+        let role = app.db.get(character)?;
+        assert_eq!((role.job, role.grow, role.stage), (16, 1, 3));
+        let state = app.character_quests(&role)?;
+        let npc = q.npc(q.complete_npc.context("缺少交付人")?, &state.completed);
+        let [x, y] = app.resources.town_shops
+            .quest_npc_positions((80, 0), npc, role.level, &state.completed, &state.active)
+            .next().context("当前阶段缺少交付人")?;
+        s.loc = wire::town::Location::new(80, 0, x.try_into()?, y.try_into()?);
+        app.dispatch(&mut s, 33, &[33, 0, lo, hi, 0, 0, 0, 0, 0], now + 1)?;
+        let ready = app.db.progress(character, q.progress.id)?;
+        assert!(ready.accepted && !ready.claimed && ready.completed == q.progress.target);
+        let claim = [34, 0, lo, hi, 255, 255, 1, 0, 255, 255];
+        let rewards: Vec<_> = q.progress.items.iter()
+            .chain(q.rewards_for_character(role.job, role.grow)).collect();
+        assert_eq!(rewards.len(), 6, "任务 {id}");
+
+        // 只留比本次奖励少一格的空间，失败不能留下部分装备、成长或交付记录。
+        let initial = app.db.assets(character)?;
+        let used = initial.items.iter().filter(|item| {
+            item.position.container == Container::Bag && item.position.slot < BAG_EQUIPMENT_PAGE
+        }).count();
+        let filler = app.resources.items.get(rewards[0].template)?;
+        let count = usize::from(BAG_EQUIPMENT_PAGE) - used - rewards.len() + 1;
+        let packed = app.db.edit_assets(character, initial.revision, |assets, _| {
+            assets.grant(filler, count.try_into()?, Value::Null)
+        })?;
+        let error = app.dispatch(&mut s, 34, &claim, now + 2).unwrap_err();
+        assert_eq!(error.root_cause().to_string(), "背包空间不足");
+        assert_eq!(app.db.assets(character)?, packed);
+        assert_eq!(json!(app.db.get(character)?), json!(role));
+        assert_eq!(app.db.progress(character, q.progress.id)?, ready);
+        // 移除占位物，再给每个模板预置一件同款，首交只能同步新实例。
+        let before = app.db.edit_assets(character, packed.revision, |assets, _| {
+            assets.items.retain(|item| initial.items.contains(item));
+            for reward in &rewards {
+                let item = app.resources.items.get(reward.template)?;
+                assert!(item.ordinary_shop_equipment() && reward.quantity == 1);
+                assets.grant(item, 1, Value::Null)?;
+            }
+            Ok(())
+        })?;
+        let reply = app.dispatch(&mut s, 34, &claim, now + 3)?;
+        let saved = app.db.assets(character)?;
+        let grown = app.db.get(character)?;
+        let xp = catalog.experience(q, role.level).unwrap();
+        assert_eq!(grown.cumulative_experience(&app.resources.catalog)?
+            - role.cumulative_experience(&app.resources.catalog)?, u64::from(xp));
+        let ack = if matches!(q.objective, Objective::ReachTown(_)) {
+            quests::range_claim
+        } else {
+            quests::ordinary_claim
+        };
+        assert_eq!(reply[0], ack(id, xp));
+        assert_eq!(reply[1].id, 14, "任务 {id}");
+        assert_eq!(saved.next_item_id - before.next_item_id, rewards.len() as i64);
+        assert!(before.items.iter().all(|old| saved.items.contains(old)));
+        let mut packets = reply.iter().skip(1);
+        for (index, reward) in rewards.iter().enumerate() {
+            let serial = before.next_item_id + index as i64;
+            let item = saved.items.iter().find(|it| it.identity() == (character, serial)).unwrap();
+            assert_eq!(item.template, reward.template);
+            let slot = inventory::client_bag_slot(item).unwrap();
+            let update = inventory::bag_slot_update(slot, item.position, &saved, &app.resources.items)?;
+            assert_eq!(packets.next(), Some(&update));
+        }
+        assert_eq!(saved.gold - before.gold, catalog.gold(q, role.level).unwrap());
+        if saved.gold > before.gold {
+            assert_eq!(packets.next(), Some(&inventory::gold_update(&saved)));
+        }
+        assert_eq!(packets.next(), Some(&wire::character::experience(&grown, &app.resources.catalog)?));
+        assert!(!packets.clone().any(|p| p.id == 14));
+        let completed = packets.find(|p| p.id == 342).context("缺少完成列表")?;
+        assert!(quests::known_completed(&completed.body)?.contains(&u32::from(id)));
+        assert!(!reply.iter().any(|p| p.id == 13));
+        let retry = app.dispatch(&mut s, 34, &claim, now + 4)?;
+        assert_eq!(retry[0], ack(id, 0));
+        assert_eq!(retry[1].id, 13);
+        assert!(!retry.iter().any(|p| matches!(p.id, 14 | 37)));
+        assert_eq!(app.db.assets(character)?, saved);
+        assert_eq!(json!(app.db.get(character)?), json!(grown));
+        assert!(app.db.progress(character, q.progress.id)?.claimed);
+
+        // 固定奖励只给一件或混有材料时，保留整包更新和独立的金币通知。
+        if id == 12877 {
+            let mut entry: Milestone = serde_json::from_value(json!(q.progress))?;
+            entry.items.truncate(1);
+            for mixed in [false, true] {
+                if mixed {
+                    entry.items.push(catalog.get(3169).unwrap().progress.items[0].clone());
+                }
+                app.db.record_progress(character, q.progress.id, |p| {
+                    *p = ready;
+                    Ok(())
+                })?;
+                let reply = app.quest_request(&mut s, character, 34, &claim, &entry, Some(q))?;
+                assert_eq!(reply[1].id, 13);
+                assert_eq!(reply[2], inventory::gold_update(&app.db.assets(character)?));
+                assert_eq!(reply.iter().filter(|p| p.id == 14).count(), 1);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 #[ignore = "需要 S9A5_PVF_INPUT 指向本地 雾神版本原始 PVF"]
 fn v50_solo_quest_claim_is_scoped_and_replay_safe() {
     let path = std::env::var_os("S9A5_PVF_INPUT").unwrap().into();
