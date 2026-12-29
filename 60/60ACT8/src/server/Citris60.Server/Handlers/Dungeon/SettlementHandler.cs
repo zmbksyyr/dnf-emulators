@@ -406,20 +406,10 @@ public sealed partial class ServerSession
                 return DispatchResult.Disconnect;
 
             if (PremiumRules.PremiumActive(rewardPremiums, PremiumKind.BlackDiamond, nowSec))
-            {
-                var definitions = services.PremiumDefinitions();
-                if (!definitions.TryGetValue(PremiumRules.CitrisPremiumKind((ushort)PremiumKind.BlackDiamond), out PremiumDefinition? bonus))
-                    return DispatchResult.Disconnect;
-                input.PremiumBonusPercent = bonus.ExperiencePercent;
-            }
+                input.PremiumBonusPercent = PremiumRules.ResolveClearExperiencePercent(services.PremiumDefinitions(), PremiumKind.BlackDiamond);
 
             if (PremiumRules.PremiumActive(rewardPremiums, PremiumKind.QqPcRoom, nowSec))
-            {
-                var definitions = services.PremiumDefinitions();
-                if (!definitions.TryGetValue((ushort)PremiumKind.QqPcRoom, out PremiumDefinition? bonus))
-                    return DispatchResult.Disconnect;
-                input.PcRoomBonusPercent = bonus.ExperiencePercent;
-            }
+                input.PcRoomBonusPercent = PremiumRules.ResolveClearExperiencePercent(services.PremiumDefinitions(), PremiumKind.QqPcRoom);
 
             DnfLog.Info(
                 "server",
@@ -504,8 +494,9 @@ public sealed partial class ServerSession
             {
                 var fields = QuestRules.ReadQuestFields(services.Pvf.ReadText("dungeon/" + DungeonLoader.LowerPath(guildDungeonPath)));
                 if (!QuestRules.QuestNumbers(fields, "[risk dungeon]", out List<int> risk) || risk.Count > 1)
-                    return DispatchResult.Disconnect;
-                guildEligible = guildEligible || (risk.Count > 0 && risk[0] != 0);
+                    DnfLog.Warn("guild", $"invalid [risk dungeon] field in dungeon={character.dungeon.activeDungeonId} path={guildDungeonPath}; keeping guildEligible={guildEligible}");
+                else
+                    guildEligible = guildEligible || (risk.Count > 0 && risk[0] != 0);
             }
 
             var guildMembers = new List<long>();
