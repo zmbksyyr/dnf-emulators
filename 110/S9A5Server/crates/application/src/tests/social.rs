@@ -1,3 +1,5 @@
+mod chat;
+
 use crate::{App, ClientSession, Config, ContactAction, SecondaryAccount};
 use anyhow::Result;
 use std::time::{SystemTime, UNIX_EPOCH};

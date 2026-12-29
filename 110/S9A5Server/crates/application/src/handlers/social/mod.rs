@@ -1,5 +1,8 @@
+mod chat;
+
 use crate::{App, ClientSession, Contact, ContactAction};
 use anyhow::{Context, Result, ensure};
+pub use chat::{ChatInbox, ChatMessage, ChatScope};
 
 impl ClientSession {
     fn contact_owner(&self, app: &App) -> Result<u16> {
