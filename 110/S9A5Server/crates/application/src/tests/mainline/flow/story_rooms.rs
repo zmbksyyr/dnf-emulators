@@ -987,6 +987,73 @@ fn v50_story_12934_and_12936_acknowledge_only_the_placed_quest_object() -> Resul
     Ok(())
 }
 
+fn occupied_equipment_slots(assets: &game::inventory::Assets) -> usize {
+    assets.items.iter().filter(|item| {
+        item.position.container == Container::Bag && item.position.slot < game::inventory::BAG_EQUIPMENT_PAGE
+    }).count()
+}
+
+fn story_12945_with_two_free_slots() -> Result<(App, Session, i64)> {
+    use game::inventory::BAG_EQUIPMENT_PAGE;
+    let (app, mut s) = story_start_from(12945, 105, 3, None)?;
+    let hero = s.selected.unwrap();
+    let catalog = &app.resources.quests.native_quests;
+    let q = catalog.get(12945).context("缺少装备奖励任务")?;
+    let followup = catalog.get(13111).context("缺少接续任务")?;
+    assert!(followup.requires_quest(12945));
+    battle(&app, &mut s, 12945, 100002766)?;
+    let run = s.solo.as_ref().unwrap();
+    assert!(run.settled && run.current_map() == 100004675);
+    let role = app.db.get(hero)?;
+    assert_eq!((role.job, role.grow, role.stage), (16, 1, 3));
+    let rewards = q.progress.items.iter().chain(q.rewards_for_character(role.job, role.grow))
+        .map(|r| (r.template, r.quantity)).collect::<Vec<_>>();
+    assert_eq!(rewards, [(100301567, 1), (100313277, 1), (100323161, 1)]);
+    let progress = || app.db.progress(hero, q.progress.id);
+    let ready = progress()?;
+    assert!(ready.accepted && !ready.claimed && ready.completed == q.progress.target);
+    let initial = app.db.assets(hero)?;
+    assert_eq!(BAG_EQUIPMENT_PAGE, 56);
+    assert!(occupied_equipment_slots(&initial) < 54);
+    let filler = app.resources.items.get(rewards[0].0)?;
+    let packed = app.db.edit_assets(hero, initial.revision, |assets, _| {
+        assets.grant(filler, (54 - occupied_equipment_slots(&initial)).try_into()?, serde_json::Value::Null)
+    })?;
+    assert_eq!(occupied_equipment_slots(&packed), 54);
+    let saved = s.solo.clone();
+    let err = command(&app, &mut s, 34, 12945, &[255, 255, 1, 0, 255, 255]).unwrap_err();
+    assert_eq!(err.root_cause().to_string(), "背包空间不足");
+    assert_eq!(app.db.assets(hero)?, packed);
+    assert_eq!(json!(app.db.get(hero)?), json!(role));
+    assert_eq!(app.db.solo_run(hero, 100002766)?, saved);
+    assert_eq!(s.solo, saved);
+    assert_eq!(progress()?, ready);
+    assert!(command(&app, &mut s, 31, 13111, &[]).is_err());
+    assert!(!app.db.progress(hero, followup.progress.id)?.accepted);
+
+    Ok((app, s, initial.next_item_id))
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12945 交付失败后返城和重新登录"]
+fn v50_story_12945_keeps_the_completed_objective_after_a_failed_claim_and_return() -> Result<()> {
+    let (app, mut s, _) = story_12945_with_two_free_slots()?;
+    let hero = s.selected.unwrap();
+    let before = app.db.assets(hero)?;
+    let ready = app.db.progress(hero, quest_progress_id(12945))?;
+    let xp = app.db.get(hero)?.experience;
+    app.dispatch(&mut s, 42, &[], 105)?;
+    assert!(s.solo.is_none() && app.db.solo_run(hero, 100002766)?.is_none());
+    let (mut s, _) = login(&app, 11, 1);
+    assert_eq!(s.selected, Some(hero));
+    assert_eq!(app.db.progress(hero, quest_progress_id(12945))?, ready);
+    assert_eq!(app.db.get(hero)?.experience, xp);
+    assert_eq!(app.db.assets(hero)?, before);
+    assert!(command(&app, &mut s, 31, 13111, &[]).is_err());
+    assert!(!app.db.progress(hero, quest_progress_id(13111))?.accepted);
+    Ok(())
+}
+
 fn reject_scripted_actor(app: &App, s: &mut Session, d: &SoloDungeon, ordinal: u32) -> Result<()> {
     let hero = s.selected.unwrap();
     let run = s.solo.as_ref().unwrap();
