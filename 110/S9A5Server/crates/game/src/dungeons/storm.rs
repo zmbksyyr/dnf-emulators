@@ -1,4 +1,4 @@
-//! 风暴逆鳞离线入场。调用方提供本周账号记录、真实角色及材料快照。只返回应付项目，不扣资产。
+//! 风暴逆鳞与风暴幽城的离线战局。调用方提供周期、角色和资产快照，实际扣账由接入方处理。
 use super::{
     Run,
     admission::{FatigueCheck, check_fatigue},
@@ -8,12 +8,24 @@ use crate::{
     inventory::{Assets, BAG_MATERIAL_SLOTS, Container},
 };
 use anyhow::{Context, Result, ensure};
-use resources::dungeons::{FatigueRule, SoloDungeon, storm::Mode};
+use resources::dungeons::{
+    FatigueRule, SoloDungeon,
+    storm::{Landing, Mode},
+};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// 新局由服务端战局号取一次迷宫，独立于物品抽取。同一次开局重试不会改选其他迷宫。
+pub fn maze_draw(id: u64) -> impl FnOnce(u8) -> u8 {
+    let mut draw = super::loot_draw(id, 0, u64::from_le_bytes(*b"STORMMAP"));
+    move |count| draw(u64::from(count)) as u8
+}
 
 #[derive(Clone, Copy)]
 pub struct Entry<'a> {
+    pub town: u32,
+    pub area: u32,
+    pub selection: u32,
     pub level: u8,
     pub fame: u32,
     pub fatigue: Option<u16>,
@@ -25,6 +37,8 @@ impl Entry<'_> {
     fn check(self, dungeon: &SoloDungeon, id: u64) -> Result<()> {
         ensure!(
             id != 0
+                && (self.town, self.area) == (dungeon.town, dungeon.area)
+                && dungeon.matches_selection(self.selection)
                 && dungeon.allows_entry_with_fame(
                     self.level,
                     self.completed,
@@ -37,6 +51,51 @@ impl Entry<'_> {
     }
 }
 
+// 逐房对象一致还不足以证明走过必经房。按当前迷宫的门和定向传送核对已清区域，
+// 不能借尚未清理的房间或首领房连接分支。
+fn check_route(run: &Run, dungeon: &SoloDungeon) -> Result<()> {
+    run.validate_route(dungeon)?;
+    let last = dungeon.rooms.len() - 1;
+    let cleared = run.room_cleared(&dungeon.rooms[run.room].monsters);
+    let mut pending: BTreeSet<_> = run.visited.keys().copied().collect();
+    ensure!(
+        !pending.contains(&last)
+            && pending.insert(run.room)
+            && pending.remove(&0)
+            && run.cleared.is_some() == (run.room == last && cleared)
+            && run.cleared.is_none_or(|at| !run.dead && at >= run.started),
+        "风暴入口、已清记录或首领房状态不符"
+    );
+    let mut reached = vec![0];
+    while let Some(from) = reached.pop() {
+        if from == run.room && (!cleared || from == last) {
+            continue;
+        }
+        pending.retain(|&to| {
+            if dungeon.destination(from, dungeon.rooms[to].cell) == Some(to) {
+                reached.push(to);
+                return false;
+            }
+            true
+        });
+    }
+    ensure!(pending.is_empty(), "风暴战局缺少通往已访问房间的路径");
+    Ok(())
+}
+
+// 先在候选战局核对末房、加载和有效击杀。拒绝时保留原局及周次数。
+fn settle_once(run: &mut Run, dungeon: &SoloDungeon) -> Result<()> {
+    let mut next = run.clone();
+    let end = next.settle(dungeon)?;
+    run.require_new_settlement(&next)?;
+    ensure!(
+        end >= run.started && next.settled_in_last_room(dungeon),
+        "风暴末房未清场或时间不符"
+    );
+    *run = next;
+    Ok(())
+}
+
 #[derive(Clone, Copy)]
 pub struct Participant {
     pub account: AccountId,
@@ -44,23 +103,57 @@ pub struct Participant {
     pub week: i64,
 }
 
+// 战局号只在各自周记录中去重。续局时还要核对保存该战局的账号、角色和周期。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct WeeklyOwner {
+    account: u16,
+    character: u16,
+    week: i64,
+}
+
+impl Participant {
+    fn owner(self) -> WeeklyOwner {
+        WeeklyOwner {
+            account: self.account.0,
+            character: self.character,
+            week: self.week,
+        }
+    }
+}
+
+/// 本局服务端已确认的机关事件。距离取启用本次动作时的单人测量值，跟随物取 MOVE MAP 帧。
+#[derive(Clone, Copy)]
+pub struct WarpTrigger {
+    pub run_id: u64,
+    pub map: u32,
+    pub gate: u32,
+    pub to: [u8; 2],
+    pub action: usize,
+    pub frame: u32,
+    pub distance: u32,
+    pub following: Option<u32>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Week {
     account: u16,
     week: i64,
-    members: BTreeMap<u16, Member>,
+    members: BTreeMap<u16, Binding>,
     issued: BTreeMap<u64, u16>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Member {
-    claims: u8,
-    last_run: u64,
-    active: bool,
-    dungeon: u32,
-    maze: u8,
-    town: u32,
-    area: u32,
+/// 本周最后一局的实际战斗图和原门。放弃后仍保留首入记录。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Binding {
+    pub claims: u8,
+    pub last_run: u64,
+    pub active: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub abandoned: bool,
+    pub dungeon: u32,
+    pub maze: u8,
+    pub town: u32,
+    pub area: u32,
 }
 
 impl Week {
@@ -74,14 +167,8 @@ impl Week {
         })
     }
 
-    fn check(&self, player: Participant, dungeon: &SoloDungeon) -> Result<(u8, u8)> {
-        let Mode::Weekly {
-            characters,
-            rewards,
-        } = dungeon.storm().context("缺少逆鳞入口")?.mode
-        else {
-            anyhow::bail!("非周常不能使用逆鳞名额")
-        };
+    /// 先按角色取实际图号查档。记录只用于定位，是否能续局仍由 resume 核对。
+    pub fn binding(&self, player: Participant) -> Result<Option<Binding>> {
         ensure!(
             self.account != 0
                 && (self.account, self.week) == (player.account.0, player.week)
@@ -89,15 +176,38 @@ impl Week {
             "逆鳞周常账号、角色或周期不符"
         );
         ensure!(
+            self.members.iter().all(|(&who, m)| who != 0
+                && m.last_run != 0
+                && m.dungeon != 0
+                && self.issued.get(&m.last_run) == Some(&who)),
+            "逆鳞周常战局归属不符"
+        );
+        Ok(self.members.get(&player.character).copied())
+    }
+
+    fn check(
+        &self,
+        player: Participant,
+        dungeon: &SoloDungeon,
+    ) -> Result<(u8, u8, Option<Binding>)> {
+        let Mode::Weekly {
+            characters,
+            rewards,
+        } = dungeon.storm().context("缺少逆鳞入口")?.mode
+        else {
+            anyhow::bail!("非周常不能使用逆鳞名额")
+        };
+        let bound = self.binding(player)?;
+        ensure!(
             self.members.len() <= usize::from(characters)
-                && self.members.iter().all(|(&who, m)| who != 0
-                    && m.last_run != 0
-                    && self.issued.get(&m.last_run) == Some(&who)
-                    && m.claims <= rewards
-                    && (!m.active || m.claims < rewards)),
+                && self
+                    .members
+                    .values()
+                    .all(|m| m.claims <= rewards
+                        && (!m.active || !m.abandoned && m.claims < rewards)),
             "逆鳞周常记录无效"
         );
-        Ok((characters, rewards))
+        Ok((characters, rewards, bound))
     }
 
     /// 在本周记录副本上预演绑定和首入疲劳，需与战局和扣费一并保存。
@@ -109,9 +219,8 @@ impl Week {
         id: u64,
         now: u64,
     ) -> Result<(Run, u16)> {
-        let (characters, rewards) = self.check(player, dungeon)?;
+        let (characters, rewards, bound) = self.check(player, dungeon)?;
         entry.check(dungeon, id)?;
-        let bound = self.members.get(&player.character);
         ensure!(
             !self.issued.contains_key(&id)
                 && bound.map_or(self.members.len() < usize::from(characters), |m| !m.active
@@ -129,14 +238,16 @@ impl Week {
             "逆鳞首入疲劳不足或未确认"
         );
         let due = if bound.is_some() { 0 } else { cost };
-        let run = Run::new(id, now, dungeon);
+        let mut run = Run::new(id, now, dungeon);
+        run.weekly_owner = Some(player.owner());
         self.issued.insert(id, player.character);
         self.members.insert(
             player.character,
-            Member {
+            Binding {
                 claims: bound.map_or(0, |m| m.claims),
                 last_run: id,
                 active: true,
+                abandoned: false,
                 dungeon: dungeon.id,
                 maze: dungeon.maze,
                 town: dungeon.town,
@@ -147,19 +258,25 @@ impl Week {
     }
 
     fn current(&self, player: Participant, dungeon: &SoloDungeon, run: &Run) -> Result<()> {
-        self.check(player, dungeon)?;
-        let m = self
-            .members
-            .get(&player.character)
-            .context("未绑定周常名额")?;
+        let (_, _, bound) = self.check(player, dungeon)?;
+        let m = bound.context("未绑定周常名额")?;
         ensure!(
-            m.active
-                && !run.settled
-                && (m.last_run, m.dungeon, m.maze, m.town, m.area)
-                    == (run.id, dungeon.id, dungeon.maze, dungeon.town, dungeon.area),
+            run.weekly_owner == Some(player.owner()),
+            "逆鳞周常战局账号、角色或周期不符"
+        );
+        ensure!(
+            (m.last_run, m.dungeon, m.maze, m.town, m.area)
+                == (run.id, dungeon.id, dungeon.maze, dungeon.town, dungeon.area),
             "逆鳞周常与当前战局不符"
         );
-        run.validate_route(dungeon)
+        check_route(run, dungeon)?;
+        // 本周还有剩余次数时也能恢复上次结果。放弃新局不能借用此前的结算次数。
+        ensure!(
+            (m.active && !run.settled)
+                || (!m.active && !m.abandoned && m.claims > 0 && run.settled_in_last_room(dungeon)),
+            "逆鳞周常已放弃或结算状态不符"
+        );
+        Ok(())
     }
 
     pub fn resume(
@@ -173,10 +290,70 @@ impl Week {
         run.resume(dungeon, now)
     }
 
+    /// 普通走门不代表 ACT 已触发。DGN 定向机关只拦截声明方向，反向仍按原门网格检查。
+    pub fn walk(
+        &self,
+        player: Participant,
+        dungeon: &SoloDungeon,
+        run: &mut Run,
+        to: [u8; 2],
+    ) -> Result<()> {
+        self.current(player, dungeon, run)?;
+        run.walk(dungeon, to)
+    }
+
+    /// 只消费已确认的传送动作，清怪和走近都不会自动传送。
+    pub fn warp(
+        &self,
+        player: Participant,
+        dungeon: &SoloDungeon,
+        run: &mut Run,
+        event: WarpTrigger,
+    ) -> Result<Landing> {
+        self.current(player, dungeon, run)?;
+        let room = &dungeon.rooms[run.room];
+        ensure!(
+            run.id == event.run_id && run.current_map() == event.map && room.map == event.map,
+            "风暴机关事件不属于当前战局或地图"
+        );
+        let warp = dungeon
+            .storm()
+            .context("缺少逆鳞入口")?
+            .warps
+            .iter()
+            .find(|w| w.from == room.cell && w.gate == event.gate && w.to == event.to)
+            .context("风暴传送机关、起点或终点不符")?;
+        let landing = warp
+            .landings
+            .iter()
+            .find(|l| l.action == event.action && (l.frame[0]..=l.frame[1]).contains(&event.frame))
+            .context("风暴传送动作或触发帧不符")?;
+        let limit = if let Some(id) = landing.following {
+            ensure!(event.following == Some(id), "风暴传送缺少指定跟随对象");
+            warp.following_distance.context("风暴机关缺少跟随距离")?
+        } else {
+            warp.distance
+        };
+        ensure!(event.distance <= limit, "风暴传送距离过远");
+        ensure!(
+            run.keys()
+                .iter()
+                .zip(&room.monsters)
+                .all(|(key, actor)| actor.nonblocking
+                    || !warp.monsters.contains(&actor.template)
+                    || run.defeated_actor(*key)),
+            "风暴守卫尚未清空"
+        );
+        run.move_through_exit(dungeon, warp.to)?;
+        Ok(*landing)
+    }
+
     pub fn abandon(&mut self, player: Participant, dungeon: &SoloDungeon, run: &Run) -> Result<()> {
         self.current(player, dungeon, run)?;
         ensure!(run.cleared.is_none(), "已清场的逆鳞不能放弃");
-        self.members.get_mut(&player.character).unwrap().active = false;
+        let member = self.members.get_mut(&player.character).unwrap();
+        member.active = false;
+        member.abandoned = true;
         Ok(())
     }
 
@@ -188,13 +365,10 @@ impl Week {
         run: &mut Run,
     ) -> Result<()> {
         self.current(player, dungeon, run)?;
-        let mut next = run.clone();
-        next.settle(dungeon)?;
-        ensure!(next.settled_in_last_room(dungeon), "逆鳞末房未清场");
+        settle_once(run, dungeon)?;
         let m = self.members.get_mut(&player.character).unwrap();
         m.claims += 1;
         m.active = false;
-        *run = next;
         Ok(())
     }
 }
@@ -216,7 +390,8 @@ pub fn prepare_daily(
     id: u64,
     now: u64,
 ) -> Result<(Run, DailyCost)> {
-    let Mode::Daily { cost, tickets } = &dungeon.storm().context("缺少逆鳞入口")?.mode else {
+    let rules = dungeon.storm().context("缺少逆鳞入口")?;
+    let Mode::Daily { cost, tickets } = &rules.mode else {
         anyhow::bail!("非普通逆鳞入口")
     };
     let FatigueRule::Start { cost: fatigue, .. } = dungeon.fatigue else {
@@ -230,6 +405,7 @@ pub fn prepare_daily(
             && i.trade_lock_until.is_none()
             && i.metadata.is_null()
             && i.durability.is_none()
+            && rules.accepts_payment(i.template, entry.level, i.quantity)
     });
     let mut due = DailyCost {
         fatigue,
@@ -261,6 +437,182 @@ pub fn prepare_daily(
         "逆鳞疲劳余额不足或未确认"
     );
     Ok((Run::new(id, now, dungeon), due))
+}
+
+/// 普通逆鳞给出开局用量，幽城保留原生声明和核对结果，未知不代表免费。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cost {
+    Daily(DailyCost),
+    Castle {
+        fatigue: FatigueRule,
+        check: FatigueCheck,
+    },
+}
+
+/// 每次挑战都使用当时的角色和背包快照。通行证由服务端选择，续局不需要这些输入。
+#[derive(Clone, Copy)]
+pub struct Challenge<'a> {
+    pub account: AccountId,
+    pub assets: &'a Assets,
+    pub entry: Entry<'a>,
+    pub pass: Option<u32>,
+}
+
+/// 非周常战局的原始入口。Run 保存实际图、难度和迷宫，两个城镇共用战斗图时还要核对原门。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Visit {
+    account: u16,
+    character: u16,
+    town: u32,
+    area: u32,
+    root: u32,
+    #[serde(default)]
+    closed: bool,
+    pub run: Run,
+}
+
+impl Visit {
+    /// 重装原路线时和 Run 中的实际图号、难度、迷宫一起使用。
+    pub fn origin(&self) -> (u32, u32) {
+        (self.town, self.area)
+    }
+
+    /// 只供预演，不作为扣费成功的凭据。幽城未确认疲劳规则时也可离线验证路线。
+    pub fn prepare(
+        dungeon: &SoloDungeon,
+        challenge: Challenge<'_>,
+        id: u64,
+        now: u64,
+    ) -> Result<(Self, Cost)> {
+        let Challenge {
+            account,
+            assets,
+            entry,
+            pass,
+        } = challenge;
+        ensure!(
+            account.0 != 0 && assets.character != 0,
+            "缺少风暴账号或角色"
+        );
+        let rule = dungeon.storm().context("缺少风暴入口")?;
+        let (run, cost) = match rule.mode {
+            Mode::Daily { .. } => {
+                let (run, due) = prepare_daily(dungeon, assets, entry, pass, id, now)?;
+                (run, Cost::Daily(due))
+            }
+            Mode::Castle => {
+                ensure!(pass.is_none(), "风暴幽城不能使用逆鳞通行证");
+                entry.check(dungeon, id)?;
+                let check = check_fatigue(dungeon, None, entry.fatigue, None)?;
+                ensure!(
+                    dungeon.fatigue == FatigueRule::Unknown
+                        || matches!(check, FatigueCheck::Sufficient | FatigueCheck::NotRequired),
+                    "风暴幽城疲劳不足或未确认"
+                );
+                (
+                    Run::new(id, now, dungeon),
+                    Cost::Castle {
+                        fatigue: dungeon.fatigue,
+                        check,
+                    },
+                )
+            }
+            Mode::Weekly { .. } => anyhow::bail!("每周逆鳞必须核对周资格"),
+        };
+        Ok((
+            Self {
+                account: account.0,
+                character: assets.character,
+                town: dungeon.town,
+                area: dungeon.area,
+                root: rule.root,
+                closed: false,
+                run,
+            },
+            cost,
+        ))
+    }
+
+    fn check(&self, dungeon: &SoloDungeon, account: AccountId, character: u16) -> Result<()> {
+        ensure!(!self.closed, "风暴战局已离场");
+        let rule = dungeon.storm().context("缺少风暴入口")?;
+        ensure!(
+            account.0 != 0
+                && character != 0
+                && self.run.id != 0
+                && (self.account, self.character) == (account.0, character)
+                && (self.town, self.area, self.root) == (dungeon.town, dungeon.area, rule.root)
+                && rule.minimum_fame.is_some()
+                && !matches!(rule.mode, Mode::Weekly { .. }),
+            "风暴战局角色或入口不符"
+        );
+        check_route(&self.run, dungeon)?;
+        ensure!(
+            !self.run.settled || self.run.settled_in_last_room(dungeon),
+            "风暴结算现场不符"
+        );
+        Ok(())
+    }
+
+    pub fn resume(
+        &mut self,
+        dungeon: &SoloDungeon,
+        account: AccountId,
+        character: u16,
+        now: u64,
+    ) -> Result<()> {
+        self.check(dungeon, account, character)?;
+        self.run.resume(dungeon, now)
+    }
+
+    pub fn settle(
+        &mut self,
+        dungeon: &SoloDungeon,
+        account: AccountId,
+        character: u16,
+    ) -> Result<()> {
+        self.check(dungeon, account, character)?;
+        settle_once(&mut self.run, dungeon)
+    }
+
+    /// 主动离场或复活倒计时到期后结束原局。断线保留现场，不调用此方法。
+    pub fn leave(
+        &mut self,
+        dungeon: &SoloDungeon,
+        account: AccountId,
+        character: u16,
+    ) -> Result<()> {
+        self.check(dungeon, account, character)?;
+        self.closed = true;
+        Ok(())
+    }
+
+    /// 再挑战从同门同档重新选迷宫。先按原路线复核结算，再按新路线核对费用。
+    pub fn retry(
+        &mut self,
+        previous: &SoloDungeon,
+        dungeon: &SoloDungeon,
+        challenge: Challenge<'_>,
+        id: u64,
+        now: u64,
+    ) -> Result<Cost> {
+        self.check(previous, challenge.account, challenge.assets.character)?;
+        ensure!(
+            self.run.can_confirm_result()
+                && self.run.id != id
+                && previous.shares_entrance(dungeon)
+                && previous.id == dungeon.id
+                && dungeon
+                    .storm()
+                    .is_some_and(|r| r.root == self.root && r.difficulty == self.run.difficulty)
+                && now >= self.run.checkpoint_at
+                && self.run.cleared.is_some_and(|at| now >= at),
+            "风暴战局不可再次挑战"
+        );
+        let (next, cost) = Self::prepare(dungeon, challenge, id, now)?;
+        *self = next;
+        Ok(cost)
+    }
 }
 
 #[cfg(test)]

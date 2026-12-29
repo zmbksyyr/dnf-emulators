@@ -12,6 +12,7 @@ mod maps;
 mod grid;
 mod sudden;
 pub mod harlem;
+pub mod stage;
 pub mod storm;
 #[cfg(test)]
 mod ordinary_actors;
@@ -231,10 +232,17 @@ impl SoloDungeon {
         } else if entrance.maze_quest.is_none() {
             entrance.bind_maze(archive, config.id, field(maze, "[quest connection]"), story_quests)?;
         }
+        if entrance.storm.is_none() && entrance.maze_quest.is_none() && storm::dedicated(sections) {
+            bail!("风暴副本需要专用入口");
+        }
         let pools = objects::Pools::new(maze, sections);
+        // 风暴的全图禁经验标记可能位于最后一个迷宫之后，不能只检查抽中的那段。
+        let storm_no_exp = entrance.storm.as_ref().is_some_and(|s|
+            s.stage.disable_exp || s.stage.no_experience_monster_and_result);
+        let difficulty = entrance.storm.as_ref().map_or(0, |s| s.difficulty);
         let monster_experience = preparation.monster_experience
-            .filter(|_| tutorial.is_none())
-            .map(|rules| rules.route(header, maze, entrance.maze_quest.is_some()))
+            .filter(|_| tutorial.is_none() && !storm_no_exp)
+            .map(|rules| rules.route(header, maze, entrance.maze_quest.is_some(), difficulty))
             .transpose()?.flatten();
         let (starts, rest) = field(maze, "[start map]").as_chunks::<2>();
         ensure!(rest.is_empty(), "迷宫入口坐标不完整");
@@ -352,6 +360,9 @@ impl SoloDungeon {
         } else {
             door_grid(doors, width, height)?
         };
+        if entrance.storm.is_some() {
+            check_door_cells(&grid, width, &cells)?;
+        }
         let sudden = placements.iter().any(|(path, _, _)| path.contains("/suddendungeonmissionsystem/"));
         let minimum_fame = if sudden {
             let mut modes = sections.iter().filter(|(tag, _)| *tag == "[dungeon mode script]");
@@ -607,7 +618,8 @@ impl SoloDungeon {
         ordered.extend(rooms.into_values());
         ordered.push(last);
         let [clear_experience, higher_clear_experience @ ..] = config.clear_experience.map(|value| [value; 5]).unwrap_or_else(|| {
-            if header.iter().chain(maze).any(|(tag, _)| matches!(*tag, "[disable exp]" | "[no experience monster and result]"))
+            if storm_no_exp || entrance.storm.as_ref().is_some_and(|s| s.stage.disable_clear_reward)
+                || header.iter().chain(maze).any(|(tag, _)| matches!(*tag, "[disable exp]" | "[no experience monster and result]"))
                 || ordered.iter().flat_map(|r| r.enemies().chain(r.layers.iter()
                     .flat_map(|l| &l.monsters).filter(|m| !m.nonblocking))).all(|actor| actor.cinematic_retirement)
             {
@@ -620,7 +632,7 @@ impl SoloDungeon {
         } else {
             let ordinary = entrance.maze_quest.is_none() && config.drops.is_empty();
             let (materials, gold, equipment) = loot::load(
-                archive, sections, &ordered, &monsters, items, basis, ordinary, &mut preparation.loot,
+                archive, sections, &ordered, &monsters, items, basis, difficulty, ordinary, &mut preparation.loot,
             )?;
             (materials, Some(gold), equipment)
         };
@@ -875,6 +887,17 @@ pub(crate) fn decode_door_grid(raw: &str, width: u8, height: u8) -> Result<Vec<u
         .collect()
 }
 
+fn check_door_cells(grid: &[u8], width: u8, cells: &BTreeSet<[u8; 2]>) -> Result<()> {
+    let width = usize::from(width);
+    for (i, &mask) in grid.iter().enumerate() {
+        if mask != 0 {
+            let cell = [(i % width) as u8, (i / width) as u8];
+            ensure!(cells.contains(&cell), "迷宫门格 {cell:?} 没有对应地图");
+        }
+    }
+    Ok(())
+}
+
 fn check_connections(dungeon: &SoloDungeon) -> Result<()> {
     let mut visited = BTreeSet::from([0]);
     let mut pending = VecDeque::from([0]);
@@ -907,6 +930,24 @@ fn check_connections(dungeon: &SoloDungeon) -> Result<()> {
     ensure!(visited.len() == dungeon.rooms.len() || dungeon.story_quest().is_some()
         && visited.contains(&(dungeon.rooms.len() - 1)), "迷宫存在不可达地图");
     Ok(())
+}
+
+fn text_fields(text: &str) -> Result<Vec<(String, String)>> {
+    // 原始 COS 的整数可紧跟标签。归档脚本转出的文本会把整数单独放在下一行。
+    let mut clean = String::new();
+    // 原始 UTF-16 文本末字段后保留字符串结束符。数字中间出现的空字符仍须拒绝。
+    let mut rest = text.trim_end_matches('\0');
+    while let Some((before, comment)) = rest.split_once("/*") {
+        clean.push_str(before);
+        clean.push(' ');
+        rest = comment.split_once("*/").context("副本配置注释未闭合")?.1;
+    }
+    clean.push_str(rest);
+    let lines = clean
+        .lines()
+        .map(|line| line.split("//").next().unwrap())
+        .collect::<Vec<_>>();
+    Ok(crate::pvf::script::sections(&lines.join("\n").replace(']', "]\n")))
 }
 
 type Fields<'a> = &'a [(&'a str, &'a [Token])];

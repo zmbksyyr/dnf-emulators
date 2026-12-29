@@ -15,7 +15,7 @@ mod ordinary;
 // and route-specific rules survive when the catalog is published.
 #[derive(Default)]
 pub(super) struct Preparation {
-    rates: Option<DropRates>,
+    rates: [Option<DropRates>; 5],
     gold: Option<Vec<(u8, u32, u32)>>,
     tables: Option<DropTables>,
     proxies: BTreeMap<i32, bool>,
@@ -124,10 +124,13 @@ pub(super) fn load(
     monsters: &BTreeMap<i32, String>,
     items: &mut ItemCatalog,
     basis: u8,
+    difficulty: u8,
     ordinary_route: bool,
     prep: &mut Preparation,
 ) -> Result<(Option<MaterialDrops>, GoldDrops, Option<EquipmentDrops>)> {
-    let rates = prepared(&mut prep.rates, || DropRates::load(archive))?;
+    let column = usize::from(difficulty);
+    let slot = prep.rates.get_mut(column).context("掉落难度超出倍率表")?;
+    let rates = prepared(slot, || DropRates::load(archive, column))?;
     let (levels, templates) = drop_sources(rooms);
     let (restrict_items, restrict_gold) =
         restricted_monsters(archive, templates, monsters, &mut prep.restrictions)?;
@@ -734,7 +737,7 @@ struct DropRates {
 }
 
 impl DropRates {
-    fn load(archive: &mut Archive) -> Result<Self> {
+    fn load(archive: &mut Archive, column: usize) -> Result<Self> {
         let tokens = archive.read_tokens("etc/itemdropinfo_monseter.etc")?;
         let fields: Vec<_> = sections(&tokens).collect();
         let probabilities = numbers(field(&fields, "[drop prob]"))?;
@@ -748,12 +751,12 @@ impl DropRates {
         let difficulty = field(&fields, "[dungeon difficulty drop bonusrate]");
         let party = field(&fields, "[party member drop bonusrate]");
         ensure!(
-            rank.len() == 20 && difficulty.len() == 25 && party.len() == 20,
+            column < 5 && rank.len() == 20 && difficulty.len() == 25 && party.len() == 20,
             "怪物掉落倍率字段无效"
         );
         let mut scales = [[0.0; 2]; 3];
         for (channel, scale) in scales.iter_mut().enumerate() {
-            let common = rate(&difficulty[channel * 5])? * rate(&party[channel * 4])?;
+            let common = rate(&difficulty[channel * 5 + column])? * rate(&party[channel * 4])?;
             *scale = [
                 common * rate(&rank[channel * 4])?,
                 common * rate(&rank[channel * 4 + 3])?,
@@ -907,6 +910,35 @@ mod tests {
 
     fn int(value: i32) -> Token {
         Token { kind: 0, value, text: None }
+    }
+
+    #[test]
+    #[ignore = "需要本版原始资源"]
+    fn v50_storm_drop_rates_respect_selected_column() -> Result<()> {
+        use crate::dungeons::{DungeonLoader, PvfDungeon, storm::Guide};
+
+        let path = std::path::PathBuf::from(std::env::var_os("S9A5_PVF_INPUT").unwrap());
+        let mut archive = Archive::open(&path)?;
+        let guide = Guide::load(&mut archive)?;
+        let mut loader = DungeonLoader::new(&mut archive, None, None);
+        let mut items = ItemCatalog::default();
+        let source = PvfDungeon {
+            id: 100003295, town: 162, area: 1, selection: 0, maze: 0,
+            drops: Default::default(), clear_experience: None,
+        };
+        // 共用一次装配缓存，从高档切回普通，再切回高档。
+        for (difficulty, material, equipment) in [
+            (2, [16, 64], [43, 3628]),
+            (0, [10, 40], [27, 2268]),
+            (1, [14, 56], [37, 3175]),
+            (2, [16, 64], [43, 3628]),
+        ] {
+            let d = loader.storm(&guide, &source, difficulty, &mut items)?;
+            assert_eq!(d.gold_drops.as_ref().context("缺少逆鳞金币")?.rates, [750, 4950]);
+            assert_eq!(d.material_drops.as_ref().context("缺少逆鳞材料")?.rates[&140], material);
+            assert_eq!(d.equipment_drops.as_ref().context("缺少逆鳞装备")?.rates[&140], equipment);
+        }
+        Ok(())
     }
 
     #[test]

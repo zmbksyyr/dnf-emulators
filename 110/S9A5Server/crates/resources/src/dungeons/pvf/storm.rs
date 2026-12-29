@@ -1,10 +1,24 @@
 //! 风暴逆鳞与风暴幽城的独立选图。入口档位来自原生映射，不能用目标图编号绕过父图条件。
 use super::*;
-use crate::{dungeons::FatigueRule, pvf::script};
+use crate::dungeons::FatigueRule;
+
+mod warp;
+pub use warp::{Landing, Warp};
 
 const WEEKLY: &str = "outrage of storm";
 const DAILY: &str = "outrage of storm normal";
 const CASTLE: &str = "storm in castle";
+
+// 周常仍有普通收集任务入口。普通逆鳞和幽城的类型可能声明在最后一个迷宫之后。
+pub(super) fn dedicated(fields: Fields<'_>) -> bool {
+    fields.iter().any(|(tag, row)| {
+        *tag == "[dungeon type]"
+            && row
+                .iter()
+                .filter_map(word)
+                .any(|name| name.eq_ignore_ascii_case(DAILY) || name.eq_ignore_ascii_case(CASTLE))
+    })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pass {
@@ -17,6 +31,8 @@ pub struct Pass {
 pub struct Tickets {
     pub stones: BTreeSet<u32>,
     pub passes: BTreeMap<u32, Pass>,
+    // 保留原生券表，另列能仅凭背包快照核验的材料。
+    permanent: BTreeSet<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,8 +48,12 @@ pub struct Requirements {
     pub difficulty: u8,
     /// 未注明本图本档位的门槛时只可读取布局。
     pub minimum_fame: Option<u32>,
+    pub variable_fame: bool,
     pub mode: Mode,
+    pub stage: stage::StageRules,
+    pub warps: Vec<Warp>,
     shared_owners: BTreeSet<u32>,
+    payment_limits: BTreeMap<u32, (u8, u32)>,
 }
 
 impl SoloDungeon {
@@ -43,6 +63,12 @@ impl SoloDungeon {
 }
 
 impl Requirements {
+    pub fn accepts_payment(&self, template: u32, level: u8, quantity: u32) -> bool {
+        self.payment_limits
+            .get(&template)
+            .is_some_and(|&(minimum, limit)| level >= minimum && (1..=limit).contains(&quantity))
+    }
+
     pub(super) fn map_owner(&self, tokens: &[Token], dungeon: u32, boss: bool) -> Result<u32> {
         if !boss && self.mode != Mode::Castle || self.shared_owners.is_empty() {
             return Ok(dungeon);
@@ -101,7 +127,36 @@ impl Tickets {
                 );
             }
         }
-        Ok(Self { stones, passes })
+        let stackables = archive.shared_list("list/stackable.lst")?;
+        let mut permanent = BTreeSet::new();
+        for &id in stones.iter().chain(passes.keys()) {
+            let path = stackables
+                .get(&i32::try_from(id)?)
+                .context("逆鳞材料未登记")?;
+            let tokens = archive.read_tokens(&resource_path("stackable", path))?;
+            let fields = sections(&tokens).collect::<Vec<_>>();
+            ensure!(
+                matches!(values(&fields, "[stackable type]")?, [name, sub]
+                    if word(name) == Some("[material]") && sub.kind == 0 && sub.value == 0),
+                "逆鳞入场物品 {id} 不是普通材料"
+            );
+            if !fields.iter().any(|(tag, row)| match *tag {
+                "[expiration date]"
+                | "[daily delete item]"
+                | "[weekly delete item]"
+                | "[monthly delete]"
+                | "[fatiguetime monthly delete]" => true,
+                "[usable period]" => !matches!(*row, [n] if n.kind == 0 && n.value == 0),
+                _ => false,
+            }) {
+                permanent.insert(id);
+            }
+        }
+        Ok(Self {
+            stones,
+            passes,
+            permanent,
+        })
     }
 }
 
@@ -115,21 +170,7 @@ pub struct Guide {
 
 impl Guide {
     fn weekly_limits(text: &str) -> Result<(u32, u8, u8)> {
-        // 原始 COS 的整数可紧跟标签。归档脚本转出的文本会把整数单独放在下一行。
-        let mut clean = String::new();
-        // 原始 UTF-16 文本末字段后保留字符串结束符。数字中间出现的空字符仍须拒绝。
-        let mut rest = text.trim_end_matches('\0');
-        while let Some((before, comment)) = rest.split_once("/*") {
-            clean.push_str(before);
-            clean.push(' ');
-            rest = comment.split_once("*/").context("逆鳞周常注释未闭合")?.1;
-        }
-        clean.push_str(rest);
-        let lines = clean
-            .lines()
-            .map(|line| line.split("//").next().unwrap())
-            .collect::<Vec<_>>();
-        let fields = script::sections(&lines.join("\n").replace(']', "]\n"));
+        let fields = text_fields(text)?;
         let read = |tag: &str| -> Result<u32> {
             let mut rows = fields.iter().filter(|(name, _)| name == tag);
             let value = rows
@@ -194,14 +235,92 @@ fn destination(fields: Fields<'_>, root: u32, difficulty: u8) -> Result<u32> {
         .context("该风暴难度未开放")
 }
 
+// 通用掉落装配读取首组。这里只裁剪本次战斗 DGN 的字段视图，保留原档、迷宫和其他声明。
+fn select_drop_group(fields: &mut Vec<(&str, &[Token])>, difficulty: u8) -> Result<()> {
+    const START: &str = "[difficulty dropitem group list]";
+    const END: &str = "[/difficulty dropitem group list]";
+    ensure!(
+        values(fields, START)?.is_empty() && values(fields, END)?.is_empty(),
+        "风暴掉落组列表标记无效"
+    );
+    let begin = fields.iter().position(|(k, _)| *k == START).unwrap() + 1;
+    let end = fields.iter().position(|(k, _)| *k == END).unwrap();
+    let list = fields.get(begin..end).context("风暴掉落组列表顺序错误")?;
+    let mut selected = None;
+    let mut cursor = begin;
+    for (i, group) in list
+        .split_inclusive(|(tag, _)| *tag == "[/group info]")
+        .enumerate()
+    {
+        let [("[group info]", []), rows @ .., ("[/group info]", [])] = group else {
+            bail!("风暴掉落组未正确闭合")
+        };
+        ensure!(
+            !rows.iter().any(|(k, _)| *k == "[group info]"),
+            "风暴掉落组嵌套"
+        );
+        if i == usize::from(difficulty) {
+            ensure!(
+                !values(rows, "[item index]")?.is_empty()
+                    && !values(rows, "[normal group index]")?.is_empty(),
+                "风暴所选掉落组不完整"
+            );
+            selected = Some((cursor, cursor + group.len()));
+        }
+        cursor += group.len();
+    }
+    let (from, to) = selected.context("风暴副本缺少所选难度掉落组")?;
+    fields.drain(to..end);
+    fields.drain(begin..from);
+    Ok(())
+}
+
+// 根图决定去哪个 DGN；子图若也声明了开关或指定档位，不能忽略其中的禁用条件。
+fn check_difficulty(fields: Fields<'_>, family: &str, child: bool, difficulty: u8) -> Result<()> {
+    let declared = |name| fields.iter().any(|(tag, _)| *tag == name);
+    if child && declared("[difficulty level]") {
+        let open = values(fields, "[difficulty level]")?;
+        ensure!(
+            open.len() <= 5
+                && open.iter().all(|v| v.kind == 0 && matches!(v.value, 0 | 1))
+                && open.get(usize::from(difficulty)).and_then(positive) == Some(1),
+            "风暴子图未开放所选难度"
+        );
+    }
+    for (tag, required) in [
+        ("[difficulty]", family != CASTLE),
+        ("[designate dungeon difficulty]", child && family != CASTLE),
+    ] {
+        if required || declared(tag) {
+            ensure!(
+                number(fields, tag)? == u32::from(difficulty),
+                "风暴图指定难度不符"
+            );
+        }
+    }
+    Ok(())
+}
+
 impl DungeonLoader<'_> {
-    /// 预先装配一条已选定的路线，不把条目加入普通副本目录。
+    /// 按原迷宫号装配已选路线，续局不重新抽取。
     pub fn storm(
         &mut self,
         guide: &Guide,
         source: &PvfDungeon,
         difficulty: u8,
         items: &mut ItemCatalog,
+    ) -> Result<SoloDungeon> {
+        self.choose_storm(guide, source, difficulty, items, |_| source.maze)
+    }
+
+    /// 新局仅从所选档位的原生迷宫中选一次。由服务端按传入的迷宫数返回从 0 开始的序号。
+    pub fn choose_storm(
+        &mut self,
+        guide: &Guide,
+        source: &PvfDungeon,
+        difficulty: u8,
+        items: &mut ItemCatalog,
+        choose: impl FnOnce(u8) -> u8,
     ) -> Result<SoloDungeon> {
         ensure!(
             source.drops.is_empty() && source.clear_experience.is_none(),
@@ -243,7 +362,7 @@ impl DungeonLoader<'_> {
             "风暴请求与难度不匹配"
         );
         let current = self.archive.read_tokens(&path(id)?)?;
-        let fields = sections(&current).collect::<Vec<_>>();
+        let mut fields = sections(&current).collect::<Vec<_>>();
         ensure!(
             kind(&fields)? == family
                 && values(&fields, "[enter limit anti evil]")?.is_empty()
@@ -251,37 +370,38 @@ impl DungeonLoader<'_> {
                     == number(&header, "[minimum required level]")?,
             "风暴档位类型、等级或名望声明不一致"
         );
-        if id != root && family != WEEKLY {
+        if id != root
+            && (family != WEEKLY
+                || fields
+                    .iter()
+                    .any(|(tag, _)| *tag == "[difficulty another dungeon parent]"))
+        {
             ensure!(
                 number(&fields, "[difficulty another dungeon parent]")? == root,
                 "风暴子图归属不符"
             );
         }
-        if family != CASTLE {
-            ensure!(
-                number(&fields, "[difficulty]")? == u32::from(difficulty)
-                    && (id == root
-                        || number(&fields, "[designate dungeon difficulty]")?
-                            == u32::from(difficulty)),
-                "逆鳞子图难度不符"
-            );
-        }
+        check_difficulty(&fields, family, id != root, difficulty)?;
         let config = |id| PvfDungeon {
             id,
             town: source.town,
             area: source.area,
             maze: source.maze,
-            selection: source.selection,
+            // 保留区域默认选号。显式门号由城镇资源提供，两种请求恢复同一条路线。
+            selection: 0,
             drops: Default::default(),
             clear_experience: None,
         };
         let root_rules = Rules::load(self.archive, &config(root), &mut self.worlds)?;
         let mut entrance = Rules::load(self.archive, &config(id), &mut self.worlds)?;
         ensure!(
-            root_rules == entrance && entrance.maze_quest.is_none(),
+            root_rules == entrance
+                && entrance.maze_quest.is_none()
+                && (source.selection == 0 || source.selection == entrance.gate),
             "风暴入口条件不一致"
         );
         let mut shared_owners = BTreeSet::new();
+        let mut payment_limits = BTreeMap::new();
         let mode = match family {
             WEEKLY => {
                 ensure!(
@@ -301,6 +421,21 @@ impl DungeonLoader<'_> {
                 };
                 ensure!(alias.kind == 0 && alias.value == -4, "逆鳞材料别名不符");
                 let cost = positive(count).context("逆鳞材料数量无效")?;
+                items.prepare_reward_items(
+                    self.archive,
+                    guide.tickets.permanent.clone(),
+                    &mut None,
+                    false,
+                )?;
+                for &template in &guide.tickets.permanent {
+                    if let Ok(item) = items.get(template)
+                        && matches!(item.bag_page, Some(crate::items::BagPage::Materials))
+                        && item.epic_period_days.is_none()
+                    {
+                        payment_limits.insert(template, (item.minimum_level, item.max_stack));
+                    }
+                }
+                ensure!(!payment_limits.is_empty(), "逆鳞没有可核验的入场材料");
                 // 普通图末房可指向同一目录、同档周常图。只接受周常难度表明确给出的归属。
                 let weekly = self.archive.read_tokens(&path(guide.weekly)?)?;
                 let table = sections(&weekly).collect::<Vec<_>>();
@@ -345,10 +480,16 @@ impl DungeonLoader<'_> {
                 Mode::Castle
             }
         };
+        let variable_fame = fields.iter().any(|(k, _)| *k == "[variable fame dungeon]");
+        ensure!(
+            !variable_fame || values(&fields, "[variable fame dungeon]")?.is_empty(),
+            "风暴动态名望声明不符"
+        );
         // 普通逆鳞根图明确忽略难度检查且同表存在其它有效档位时，省略的首档按零处理。
         let minimum_fame = guide.fame.get(&id).copied().flatten().and_then(|row| {
             row[usize::from(difficulty)].or_else(|| {
-                (family == DAILY
+                (!variable_fame
+                    && family == DAILY
                     && id == root
                     && difficulty == 0
                     && row[1..].iter().any(Option::is_some)
@@ -360,12 +501,49 @@ impl DungeonLoader<'_> {
             root,
             difficulty,
             minimum_fame,
+            variable_fame,
             mode,
+            stage: stage::StageRules::read(&fields)?,
+            warps: Vec::new(),
             shared_owners,
+            payment_limits,
         }));
-        let dungeon = SoloDungeon::read_pvf(
+        let count = u8::try_from(
+            fields
+                .iter()
+                .filter(|(tag, _)| *tag == "[maze info]")
+                .count(),
+        )?;
+        ensure!(
+            count > 0
+                && !fields.iter().any(|(tag, _)| {
+                    matches!(*tag, "[difficulty maze]" | "[difficulty random maze]")
+                }),
+            "风暴迷宫为空或需要单独的难度选择规则"
+        );
+        let maze = choose(count);
+        ensure!(maze < count, "风暴迷宫序号越界");
+        // 风暴每个迷宫只有一组完整声明。遇到多入口或同格候选时不能默取第一项。
+        let selected = fields
+            .split(|(k, _)| *k == "[maze info]")
+            .nth(usize::from(maze) + 1)
+            .context("风暴迷宫不存在")?;
+        let (maps, tail) = values(selected, "[map specification]")?.as_chunks::<4>();
+        ensure!(
+            pair(values(selected, "[size]")?).is_some()
+                && pair(values(selected, "[start map]")?).is_some()
+                && pair(values(selected, "[boss map]")?).is_some()
+                && values(selected, "[greed]")?.len() == 1
+                && tail.is_empty()
+                && maps
+                    .iter()
+                    .all(|[kind, _, _, _]| matches!(word(kind), Some("map" | "boss"))),
+            "风暴迷宫的入口、门或固定地图声明不符"
+        );
+        select_drop_group(&mut fields, difficulty)?;
+        let mut dungeon = SoloDungeon::read_pvf(
             self.archive,
-            &config(id),
+            &PvfDungeon { maze, ..config(id) },
             items,
             &mut self.preparation,
             None,
@@ -388,6 +566,10 @@ impl DungeonLoader<'_> {
                 ),
             "风暴路线不适用于该疲劳或任务规则"
         );
+        if family == WEEKLY {
+            let warps = warp::load(self.archive, &dungeon)?;
+            dungeon.entrance.storm.as_deref_mut().unwrap().warps = warps;
+        }
         Ok(dungeon)
     }
 }

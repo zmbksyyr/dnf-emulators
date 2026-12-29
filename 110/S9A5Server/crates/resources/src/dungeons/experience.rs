@@ -43,7 +43,7 @@ fn scaled_experience(base: u32, rate: f64, weight: f64) -> Option<u32> {
 
 pub struct MonsterExperience {
     base: BTreeMap<i32, u32>,
-    normal_rate: f64,
+    rates: Vec<Option<f64>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -56,6 +56,7 @@ pub(super) enum MonsterRank {
 
 pub(super) struct MonsterExperienceRoute<'a> {
     rules: &'a MonsterExperience,
+    difficulty_rate: f64,
     rank_rates: [f64; 4],
 }
 
@@ -66,16 +67,20 @@ impl MonsterExperience {
         }
         let tokens = archive.read_tokens(PARAMETERS)?;
         let fields: BTreeMap<_, _> = sections(&tokens).collect();
-        let (Some([difficulty, ..]), Some([monster])) = (
+        let (Some(difficulty), Some([monster])) = (
             fields.get("[dungeon difficulty exp bonusrate]").copied(),
             fields.get("[monster exp bonusrate]").copied(),
         ) else {
             return Ok(None);
         };
-        let normal_rate = combine_rates(
-            factor(difficulty).filter(|rate| *rate >= 0.0).context("怪物经验的普通难度倍率无效")?,
-            factor(monster).filter(|rate| *rate >= 0.0).context("全局怪物经验倍率无效")?,
-        );
+        if difficulty.is_empty() {
+            return Ok(None);
+        }
+        let monster = factor(monster).filter(|rate| *rate >= 0.0).context("全局怪物经验倍率无效")?;
+        let rates = difficulty.iter().map(|value| {
+            factor(value).filter(|rate| *rate >= 0.0).map(|rate| combine_rates(rate, monster))
+        }).collect::<Vec<_>>();
+        ensure!(rates[0].is_some(), "怪物经验的普通难度倍率无效");
         let table = archive.read_tokens(MONSTER_TABLE)?;
         let (rows, rest) = table.as_chunks::<2>();
         ensure!(!rows.is_empty() && rest.is_empty(), "怪物经验表行不完整");
@@ -85,17 +90,19 @@ impl MonsterExperience {
                 "怪物经验表等级或经验无效");
             ensure!(base.insert(level.value, experience.value as u32).is_none(), "怪物经验表等级重复");
         }
-        Ok(Some(Self { base, normal_rate }))
+        Ok(Some(Self { base, rates }))
     }
 
     pub(super) fn route<'a>(
-        &'a self, header: &[(&str, &[Token])], maze: &[(&str, &[Token])], story: bool,
+        &'a self, header: &[(&str, &[Token])], maze: &[(&str, &[Token])], story: bool, difficulty: u8,
     ) -> Result<Option<MonsterExperienceRoute<'a>>> {
         let no_experience = header.iter().chain(maze)
             .any(|(tag, _)| matches!(*tag, "[no experience monster and result]" | "[disable exp]"));
         if no_experience {
             return Ok(None);
         }
+        let difficulty_rate = self.rates.get(usize::from(difficulty)).copied().flatten()
+            .context("所选难度的怪物经验倍率无效")?;
         let mut rank_rates = [1.0; 4];
         let mut story_rate = 1.0;
         let mut in_story_mode = false;
@@ -120,7 +127,7 @@ impl MonsterExperience {
                 _ => (),
             }
         }
-        Ok(Some(MonsterExperienceRoute { rules: self, rank_rates: rank_rates.map(|rate| combine_rates(rate, story_rate)) }))
+        Ok(Some(MonsterExperienceRoute { rules: self, difficulty_rate, rank_rates: rank_rates.map(|rate| combine_rates(rate, story_rate)) }))
     }
 }
 
@@ -128,7 +135,7 @@ impl MonsterExperienceRoute<'_> {
     pub(super) fn amount(&self, level: u8, rank: MonsterRank) -> Result<u32> {
         let base = *self.rules.base.get(&i32::from(level)).with_context(|| format!("缺少 {level} 级怪物经验"))?;
         // Match the declared PVF rates. Level-gap and party calculations still need verification.
-        scaled_experience(base, self.rules.normal_rate, self.rank_rates[rank as usize])
+        scaled_experience(base, self.difficulty_rate, self.rank_rates[rank as usize])
             .context("怪物经验超出奖励范围")
     }
 }
@@ -145,7 +152,7 @@ fn percent(values: &[Token]) -> Result<f64> {
 
 #[test]
 fn champion_experience_uses_its_own_rate_and_default() -> Result<()> {
-    let table = MonsterExperience { base: BTreeMap::from([(8, 100)]), normal_rate: 1.0 };
+    let table = MonsterExperience { base: BTreeMap::from([(8, 100)]), rates: vec![Some(1.0)] };
     let percent = |value| [value, 0].map(|value| Token { kind: 0, value, text: None });
     let fields: [(&str, &[Token]); 5] = [
         ("[monster exp rate]", &[]),
@@ -154,9 +161,9 @@ fn champion_experience_uses_its_own_rate_and_default() -> Result<()> {
         ("[BOSS]", &percent(200)),
         ("[CHAMPION]", &percent(150)),
     ];
-    let route = table.route(&fields[..4], &[], false)?.unwrap();
+    let route = table.route(&fields[..4], &[], false, 0)?.unwrap();
     assert_eq!(route.amount(8, MonsterRank::Champion)?, 100);
-    let route = table.route(&fields, &[], false)?.unwrap();
+    let route = table.route(&fields, &[], false, 0)?.unwrap();
     assert_eq!(route.amount(8, MonsterRank::Normal)?, 75);
     assert_eq!(route.amount(8, MonsterRank::Named)?, 125);
     assert_eq!(route.amount(8, MonsterRank::Champion)?, 150);
@@ -265,7 +272,7 @@ fn solo_experience_floors_once_for_monsters_and_clear_weights() -> Result<()> {
     let normal_rate = factor(&decimal(1.3)).unwrap();
     let kills = MonsterExperience {
         base: BTreeMap::from([(1, 500), (2, 499), (3, u32::MAX)]),
-        normal_rate,
+        rates: vec![Some(normal_rate), Some(2.0), Some(2.5), None],
     };
     let header: &[(&str, &[Token])] = &[
         ("[monster exp rate]", &[]),
@@ -275,14 +282,20 @@ fn solo_experience_floors_once_for_monsters_and_clear_weights() -> Result<()> {
         ("[increase exp rate]", &[number(80), number(0)]),
         ("[/story mode]", &[]),
     ];
-    let route = kills.route(header, &[], false)?.unwrap();
+    let route = kills.route(header, &[], false, 0)?.unwrap();
     // 500 × 1.3 × 70% = 455，直接浮点连乘会得到 454.99999999999994。
     assert_eq!(route.amount(1, MonsterRank::Normal)?, 455);
     assert_eq!(route.amount(2, MonsterRank::Normal)?, 454);
     assert!(route.amount(3, MonsterRank::Boss).is_err());
-    let story = kills.route(header, &[], true)?.unwrap();
+    for (difficulty, value) in [(1, 700), (2, 875)] {
+        let route = kills.route(header, &[], false, difficulty)?.unwrap();
+        assert_eq!(route.amount(1, MonsterRank::Normal)?, value);
+    }
+    assert!(kills.route(header, &[], false, 3).is_err());
+    assert!(kills.route(header, &[], false, 4).is_err());
+    let story = kills.route(header, &[], true, 0)?.unwrap();
     assert_eq!(story.amount(1, MonsterRank::Normal)?, 364);
-    assert!(kills.route(header, &[("[disable exp]", &[])], true)?.is_none());
+    assert!(kills.route(header, &[("[disable exp]", &[])], true, 0)?.is_none());
 
     let clear = ClearExperience {
         base: BTreeMap::from([(1, 500), (2, u32::MAX)]),
