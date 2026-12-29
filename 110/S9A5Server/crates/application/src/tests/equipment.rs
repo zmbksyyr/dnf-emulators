@@ -502,36 +502,73 @@ fn v50_gear_progression_preserves_instances_and_receipts() {
     enter_town(&app, &mut session, fusion_town);
     let mut detach = attach[..7].to_vec();
     detach.push(0);
-    let result = receipts
-        .dispatch(&app, &mut session, fusion::SEPARATE, 32, &detach, 7)
+
+    use game::inventory::{BAG_EQUIPMENT_PAGE, Container};
+    let full = app
+        .db
+        .edit_assets(id, fused.revision, |assets, _| {
+            let occupied = assets
+                .items
+                .iter()
+                .filter(|item| {
+                    item.position.container == Container::Bag
+                        && item.position.slot < BAG_EQUIPMENT_PAGE
+                })
+                .count();
+            let free = u32::from(BAG_EQUIPMENT_PAGE) - occupied as u32;
+            assets.grant(app.resources.items.get(template)?, free, Value::Null)
+        })
         .unwrap();
-    let saved = app.db.assets(id).unwrap();
-    let original = saved
+    let error = receipts
+        .dispatch(&app, &mut session, fusion::SEPARATE, 32, &detach, 7)
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("装备背包没有分离所需的空槽"));
+    assert_eq!(app.db.assets(id).unwrap(), full);
+
+    // 只腾出中间一格，返物后首包与重发读回的主背包应保持相同行序。
+    let hole = Position::bag(BAG_EQUIPMENT_PAGE / 2).unwrap();
+    let index = full
         .items
         .iter()
-        .find(|item| item.identity() == donor.identity())
+        .position(|item| item.position == hole && item.template == template)
         .unwrap();
-    assert_eq!(original.metadata, donor.metadata);
-    assert_eq!(original.durability, donor.durability);
-    assert_eq!(
-        saved
-            .items
-            .iter()
-            .find(|item| item.identity() == newer.identity())
-            .unwrap()
-            .metadata,
-        newer.metadata
-    );
+    let mut expected = app
+        .db
+        .edit_assets(id, full.revision, |assets, _| assets.take(index, 1))
+        .unwrap();
+    let result = receipts
+        .dispatch(&app, &mut session, fusion::SEPARATE, 32, &detach, 8)
+        .unwrap();
+    let mut returned = donor.clone();
+    returned.position = hole;
+    expected.items.insert(index, returned);
+    expected
+        .items
+        .iter_mut()
+        .find(|item| item.position == worn)
+        .unwrap()
+        .metadata = newer.metadata.clone();
+    expected.revision += 1;
+    assert_eq!(app.db.assets(id).unwrap(), expected);
+    assert_eq!(result[0].id, 13);
+    let row = result[0].body[5..]
+        .chunks_exact(203)
+        .find(|row| wire::u16at(row, 0).unwrap() == hole.slot + 9)
+        .unwrap();
+    assert_eq!(wire::u32at(row, 2).unwrap(), donor_template);
     let reply = result.last().unwrap();
     assert_eq!(
         (reply.id, reply.body.len(), reply.body[0]),
         (fusion::SEPARATE, 15, 1)
     );
+    assert_eq!(wire::u16at(&reply.body, 8).unwrap(), hole.slot + 9);
+    assert_eq!(wire::u32at(&reply.body, 10).unwrap(), donor_template);
     let retry = receipts
-        .dispatch(&app, &mut session, fusion::SEPARATE, 32, &detach, 8)
+        .dispatch(&app, &mut session, fusion::SEPARATE, 32, &detach, 9)
         .unwrap();
     assert_eq!(retry[0], fusion::failed(fusion::SEPARATE, 19));
-    assert_eq!(app.db.assets(id).unwrap(), saved);
+    assert!(retry[1] == result[0], "分离首包与重传的主背包内容不一致");
+    assert_eq!(app.db.assets(id).unwrap(), expected);
 }
 
 fn enter_town(app: &App, session: &mut Session, accepts: impl Fn((u32, u32), &[u32]) -> bool) {
