@@ -399,3 +399,95 @@ fn repair_accepts_wide_intermediate_cost_and_rejects_out_of_range_quote() -> any
     assert_eq!(app.db.assets(2)?, expected);
     Ok(())
 }
+
+#[test]
+#[ignore = "需要 S9A5_PVF_ACCEPTANCE_CONFIG 指定雾神版本原始资源"]
+fn native_low_level_coat_preserves_identity_through_wear_and_repair() -> anyhow::Result<()> {
+    const COAT: u32 = 400070176;
+    let path = std::env::var_os("S9A5_PVF_ACCEPTANCE_CONFIG").expect("PVF 配置");
+    let mut config = crate::Config::load(Path::new(&path))?;
+    config.database = ":memory:".into();
+    config.solo_dungeon = None;
+    let app = App::fixture_from_config(&config)?;
+    app.db.change(2, |role| {
+        role.level = 5;
+        Ok(())
+    })?;
+    let definition = app.resources.items.get(COAT)?;
+    let maximum = definition.client_equipment.unwrap().durability;
+    assert!(maximum > 0);
+    let price = definition.repair.expect("上衣应有修理报价");
+    let base = i64::from(price.price) * (i64::from(price.grade) + 5) / 10;
+    let cost = (base as f32 * price.rate / f32::from(maximum)).round() as i64;
+    eprintln!("上衣 {COAT} 耐久 {maximum}，单点修理费 {cost}");
+    let initial = app.db.edit_assets(2, 0, |assets, _| {
+        assets.grant(definition, 1, Value::Null)?;
+        // 和地面装备入包一致，显式存储领取时的耐久。
+        assets
+            .items
+            .iter_mut()
+            .find(|item| item.template == COAT)
+            .unwrap()
+            .durability = Some(maximum);
+        assets.credit(cost + 10)
+    })?;
+    let mut coat = initial
+        .items
+        .into_iter()
+        .find(|i| i.template == COAT)
+        .unwrap();
+    let (mut session, _) = crate::tests::login(&app, 11, 1);
+    let slot = u8::try_from(coat.position.slot + 9)?;
+    app.dispatch(&mut session, 19, &charm_move(slot, COAT, 3, 14, 0), 0)?;
+    coat.position = game::inventory::Position::worn(2)?;
+    assert!(app.db.assets(2)?.items.contains(&coat));
+
+    let mut travel = [0; 13];
+    travel[..4].copy_from_slice(&38u32.to_le_bytes());
+    travel[4..8].copy_from_slice(&2u32.to_le_bytes());
+    app.dispatch(&mut session, 36, &travel, 1)?;
+    app.dispatch(&mut session, 15, &2u32.to_le_bytes(), 2)?;
+    let mut entry = [0; 25];
+    entry[..4].copy_from_slice(&5u32.to_le_bytes());
+    app.dispatch(&mut session, 16, &entry, 3)?;
+    app.dispatch(&mut session, 37, &[], 4)?;
+    let mut recent = crate::replay::RecentRequests::default();
+    let wear = recent.dispatch(&app, &mut session, 48, 1, &[14], 5)?;
+    assert_eq!(wear[0].id, 14);
+    assert_eq!(wire::u32at(&wear[0].body, 5)?, COAT);
+    assert_eq!(wire::u16at(&wear[0].body, 14)?, maximum - 1);
+    coat.durability = Some(maximum - 1);
+    assert!(
+        recent
+            .dispatch(&app, &mut session, 48, 1, &[14], 5)?
+            .is_empty()
+    );
+    assert!(app.db.assets(2)?.items.contains(&coat));
+    app.dispatch(&mut session, 42, &[], 6)?;
+
+    let repair = [3, 14, 0, 255, 255, 0, 0, 0];
+    let repaired = recent.dispatch(&app, &mut session, 23, 2, &repair, 7)?;
+    assert_eq!(repaired.len(), 2);
+    assert_eq!(repaired[0], wire::a(23, [1, 10, 0, 0, 0, 3, 14, 0, 0, 0]));
+    assert_eq!(repaired[1].id, 14);
+    assert_eq!(&repaired[1].body[..5], &[3, 1, 0, 14, 0]);
+    assert_eq!(wire::u16at(&repaired[1].body, 14)?, maximum);
+    let saved = app.db.assets(2)?;
+    coat.durability = None;
+    assert_eq!(saved.gold, 10);
+    assert!(saved.items.contains(&coat));
+    assert_eq!(
+        recent.dispatch(&app, &mut session, 23, 2, &repair, 8)?,
+        [wire::a(23, [0, 17, 0])]
+    );
+    assert_eq!(app.db.assets(2)?, saved);
+    let (_, town) = crate::tests::login(&app, 11, 1);
+    assert_eq!(app.db.assets(2)?, saved);
+    let actor = town.iter().find(|p| p.id == 2 && p.body[0] == 1).unwrap();
+    let row = actor.body[347..]
+        .windows(12)
+        .find(|row| row[0] == 14 && row[1..5] == COAT.to_le_bytes())
+        .unwrap();
+    assert_eq!(wire::u16at(row, 10)?, maximum);
+    Ok(())
+}
