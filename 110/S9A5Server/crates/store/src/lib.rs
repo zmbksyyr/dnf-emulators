@@ -4,6 +4,7 @@ mod characters;
 mod database;
 mod dungeons;
 mod economy;
+mod exchange;
 mod inventory;
 mod legions;
 mod mail;

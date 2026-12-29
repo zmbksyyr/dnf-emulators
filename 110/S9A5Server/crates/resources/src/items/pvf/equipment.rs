@@ -754,6 +754,7 @@ pub(super) fn definition(
             bag_page: None,
             bind_on_equip: false,
             personal_warehouse_blocked: chain.iter().any(|layer| layer.personal_warehouse_blocked),
+            free_transfer: false,
             account_warehouse_allowed: matches!(
                 category,
                 Category::Ordinary | Category::Title | Category::Charm | Category::FusionStone

@@ -443,6 +443,45 @@ fn experience_potion(fields: &HashMap<&str, &[Token]>) -> Option<UseRecipe> {
     })
 }
 
+// 必须检查原始分段。只取 HashMap 中的最后一行会把冲突的绑定标记覆盖掉。
+fn free_transfer(tokens: &[Token]) -> bool {
+    let (mut free, mut ordinary, mut limit) = (false, false, false);
+    for (tag, values) in sections(tokens) {
+        match (tag, values) {
+            ("[attach type]", [value]) if !free && text(Some(value), 6) == Some("[free]") => {
+                free = true;
+            }
+            ("[stackable type]", [kind, mode]) if !ordinary => {
+                ordinary = matches!(
+                    (text(Some(kind), 6), integer(Some(mode))),
+                    (Some("[material]" | "[etc]"), Some(0))
+                        | (Some("[waste]"), Some(0 | 4 | 5))
+                );
+                if !ordinary {
+                    return false;
+                }
+            }
+            ("[stack limit]", [count]) if !limit && integer(Some(count)).is_some_and(|n| n > 1) => {
+                limit = true;
+            }
+            ("[usable period]", [value]) if integer(Some(value)) == Some(0) => (),
+            ("[action type]", [action])
+                if text(Some(action), 6) == Some("[amplify protect equipment]") => (),
+            ("[name]" | "[name2]" | "[explain]" | "[explain detail]" | "[flavor text]"
+                | "[grade]" | "[rarity]" | "[price]" | "[value]" | "[weight]"
+                | "[icon]" | "[field image]" | "[move wav]" | "[item group name]"
+                | "[icon marks]" | "[/icon marks]" | "[item category]" | "[/item category]"
+                | "[usable job]" | "[/usable job]" | "[minimum level]" | "[maximum level]"
+                | "[cool time]" | "[cooltime group]" | "[hp recovery]" | "[mp recovery]"
+                | "[/action type]" | "[action usable place]" | "[/action usable place]"
+                | "[check usable itemlevel]", _) => (),
+            // 含交易次数、期限、封装、交易渠道或尚未解释的限制时，不授予自由转移。
+            _ => return false,
+        }
+    }
+    free && ordinary
+}
+
 fn stackable_definition<'a>(
     id: u32,
     tokens: &[Token],
@@ -700,6 +739,9 @@ fn stackable_definition<'a>(
         bag_page: Some(page),
         bind_on_equip: false,
         personal_warehouse_blocked: quest || personal_blocked,
+        free_transfer: max_stack > 1 && !quest && !ticket
+            && matches!(field("[attach type]"), [value] if text(Some(value), 6) == Some("[free]"))
+            && free_transfer(tokens),
         account_warehouse_allowed: !quest
             && warehouse_attach_allowed(field("[attach type]"))
             && !fields
@@ -881,4 +923,57 @@ fn recovery_items_use_script_effects_and_keep_story_food_separate() {
         assert!(parse(path, 900, &food).is_none());
         assert!(parse(path, id, &script(5, group, effect, amount + 1)).is_none());
     }
+}
+
+#[test]
+fn transferable_stack_requires_explicit_free_unrestricted_sections() -> Result<()> {
+    let tag = |name: &str| Token { kind: 3, value: 0, text: Some(name.into()) };
+    let word = |value: &str| Token { kind: 6, value: 0, text: Some(value.into()) };
+    let number = |value| Token { kind: 0, value, text: None };
+    let parse = |tokens: &[Token]| {
+        stackable_definition(900, tokens, |_| None, None, false, true, None, false)
+    };
+    let material = [tag("[stackable type]"), word("[material]"), number(0)];
+    let mut free = vec![tag("[attach type]"), word("[free]")];
+    free.extend(material.clone());
+    free.extend([tag("[action type]"), word("[amplify protect equipment]"), tag("[/action type]")]);
+    let item = parse(&free).unwrap();
+    assert!(item.transferable_stack() && item.account_warehouse_allowed);
+    assert!(item.max_stack > 1);
+    let restored: ItemDefinition = rmp_serde::from_slice(&rmp_serde::to_vec_named(&item)?)?;
+    assert!(restored.transferable_stack());
+    let mut tool = vec![tag("[attach type]"), word("[free]")];
+    tool.extend([tag("[stackable type]"), word("[etc]"), number(0)]);
+    tool.extend([tag("[stack limit]"), number(1000)]);
+    assert!(parse(&tool).unwrap().transferable_stack());
+    let default = parse(&material).unwrap();
+    assert!(default.account_warehouse_allowed && !default.transferable_stack());
+    for attach in ["[account]", "[trade]", "[unknown]"] {
+        let mut other = free.clone();
+        other[1] = word(attach);
+        let item = parse(&other).unwrap();
+        assert_eq!(item.account_warehouse_allowed, attach == "[account]");
+        assert!(!item.transferable_stack());
+    }
+    for mut prefix in [
+        vec![tag("[attach type]"), word("[trade]")],
+        vec![tag("[attach type]"), word("[free]")],
+        vec![tag("[stackable type]"), word("[quest]"), number(0)],
+        vec![tag("[stack limit]"), number(1)],
+        vec![tag("[trade limit]"), number(0)],
+        vec![tag("[trade limit max]"), number(3)],
+        vec![tag("[usable period]"), number(30)],
+        vec![tag("[expiration date]"), word("2030-01-01")],
+        vec![tag("[impossible contents]"), word("[trade]")],
+        vec![tag("[purchase limit]")],
+        vec![tag("[auction only]")],
+        vec![tag("[unknown restriction]")],
+    ] {
+        prefix.extend(free.clone());
+        assert!(!parse(&prefix).is_some_and(|item| item.transferable_stack()));
+    }
+    let mut mixed = ItemCatalog::default();
+    let explicit = serde_json::to_vec(&[item])?;
+    assert!(mixed.append_debug_items(&explicit).is_err());
+    Ok(())
 }
