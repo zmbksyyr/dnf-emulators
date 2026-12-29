@@ -20,7 +20,7 @@ public sealed partial class GameServer {
   return party;
  }
  private async Task SendRaidSelectionAsync(GameSession member){
-  if(member.Anton is not {RaidType:6} raid || raid.CharacterId==member.Selected.Id)return;
+  if(member.Anton is not {RaidType:2 or 3 or 6 or 7} raid || raid.CharacterId==member.Selected.Id)return;
   await SendToSessionAsync(member,1,656,Packets.Ack(BitConverter.GetBytes(raid.Id)),
       $"raid-selected656 char={member.Selected.Id} raid={raid.Id}");
  }
@@ -69,12 +69,13 @@ public sealed partial class GameServer {
   }finally{_partyGate.Release();}
  }
  private int RaidCapacity(GameSession s)=>IsSpecialChannel(s,115)?8:IsSpecialChannel(s,113)?16:12;
- // C814 from the raid directory starts with channel, group and the local raid number.
+ // C814 single application: count, channel, local number (u16), group twice.
  // Resolve against the exact object shown by C1353. Never enroll a player until C11.
  private async Task HandleRaidApplicationAsync(Stream stream,GameSession from,byte[] body){
   var raid=from.ViewedRaid;
   if(body.Length!=13 || raid==null || !CurrentPlayer(from) || from.Anton!=null || from.PartyId!=0 ||
-     body[0]!=(byte)(raid.Id>>24) || body[1]!=(byte)(raid.Id>>16) ||
+     body[0]!=1 || body[1]!=(byte)(raid.Id>>16) ||
+     body[4]!=(byte)(raid.Id>>24) || body[5]!=(byte)(raid.Id>>24) ||
      BitConverter.ToUInt16(body,2)!=(ushort)raid.Id || raid.CharacterId is <=0 or >ushort.MaxValue){
    await SendAsync(stream,from,1,814,Packets.Fail(20),"raid-application-invalid814");
    return;
@@ -96,6 +97,7 @@ public sealed partial class GameServer {
    bool application=from.Anton==null&&to.Anton!=null;
    var raid=application?to.Anton:from.Anton;
    if(raid==null||raid.State!=AntonState.Recruiting)return false;
+   if(BlockedPair(from,to) || raid.InviteMode!=0 || RaidGuideMode(application?to:from) || (application?from:to).PartyId!=0)return false;
    if(application){if(!_online.TryGetValue(raid.CharacterId,out to))return false;}
    else if(from.Selected.Id!=raid.CharacterId||to.Anton!=null)return false;
    if(RaidRoster(application?to:from).Length>=RaidCapacity(from))return false;
@@ -135,7 +137,13 @@ public sealed partial class GameServer {
    foreach(var m in SpecialMembers(applicant)) {await SendToSessionAsync(m,0,9,NativePartyInfo(m),"raid-squad9");await SendPartyHostAsync(m,_parties.Members(m.PartyId));}
    foreach(var member in _online.Values.Where(p=>p.Anton==raid))await AntonProjectAsync(member.Stream,member,create:true);
    // Initialize the local raid selection after its directory and roster exist.
-   if(raid.RaidType==6)await SendRaidSelectionAsync(applicant);
+   await SendRaidSelectionAsync(applicant);
+   // Only the applicant requests a fresh C1353 after C656. Refresh all
+   // existing member views, including the leader's open formation panel.
+   if (raid.RaidType==7 && raid.State==AntonState.Recruiting)
+    foreach(var viewer in _online.Values.Where(p=>p!=applicant && p.Anton==raid &&
+       p.GamePort==leader.GamePort && p.Phase=="Town" && p.Stream!=null && CurrentPlayer(p)))
+     await SendRaidInfoAsync(viewer.Stream,viewer,[1,..BitConverter.GetBytes(raid.Id)]);
    _log.Write($"DIAG raid-joined char={applicant.Selected.Id} raid={raid.Id} squad={applicant.PartyId} members={RaidRoster(leader).Length}");
   }finally{_partyGate.Release();}
  }

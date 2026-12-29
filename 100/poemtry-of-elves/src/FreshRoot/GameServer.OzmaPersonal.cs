@@ -35,6 +35,7 @@ public sealed partial class OzmaRun
         counter = false;
         bool pattern;
         lock (Symbols) pattern = Symbols.GetValueOrDefault(255u) == 1;
+        if(Phase==2 && ActivePattern==255)pattern=true;
         lock (_meters)
         {
             RefreshMeters(now);
@@ -224,6 +225,11 @@ public sealed partial class GameServer
     {
         var scene = s.OzmaPersonal;
         if (scene == null) return false;
+        // SpecialDispatch already owns the non-reentrant party semaphore.
+        // A parent-room kill must never be routed to a personal victim.
+        if(_specialDispatch.Value==s && op is 39 or 45)
+            return scene.Matches(s) && scene.Phase!=OzmaPersonalPhase.Complete;
+        if(scene.Phase==OzmaPersonalPhase.Complete && op!=37)return false;
         if (!scene.Matches(s)) { s.OzmaPersonal = null; return false; }
         var now = DateTimeOffset.UtcNow;
         await TickOzmaPersonalAsync(s, now);
@@ -262,6 +268,8 @@ public sealed partial class GameServer
                 if (symbols.Length > 1)
                     await SendToSessionAsync(s, 0, 570, symbols, "ozma-personal-symbols570");
                 await SyncOzmaMeterAsync(s, "rejoin");
+                if (scene.Phase==OzmaPersonalPhase.Complete && s.Ozma is {Phase:2} raid)
+                    await SendOzmaStatusAsync(s,raid);
                 return true;
             }
             if (op == 39)

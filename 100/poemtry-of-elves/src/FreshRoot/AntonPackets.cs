@@ -32,20 +32,26 @@ public static class AntonPackets
         for (int i = 0; i < n; i++) w.Add(0);
     }
 
+    // CHANNELINFO fields 7 and 8 are group and channel respectively. V34 N578
+    // filters by both, and N571 looks up the first actor in that directory.
+    // Little-endian bytes: local number (u16), channel (u8), group (u8).
+    internal static uint DirectoryId(byte group, byte channel, int leader)
+        => ((uint)group << 24) | ((uint)channel << 16) | ((uint)leader & 0xffffu);
+
     // One raid member (used by the directory Object and the Modify create body).
     public readonly record struct Seat(CharRow Row, byte Squad, byte Position);
     private static void Member(List<byte> w, CharRow row, AntonRaid raid, byte squad = 1, byte position = 0)
     {
         Wire.PutU16(w, (ushort)row.Id);
         // The local participant lookup matches name and origin server. LV is at +0x3D.
-        w.Add((byte)(raid.Id >> 24));
+        w.Add((byte)(raid.Id >> 16)); // preserve the existing member identity byte
         PutStr(w, row.Name, 30);
         w.Add((byte)row.Job);
         w.Add((byte)CharStore.GetGrowType(row));
         w.Add(squad);
         w.Add(position);
         Wire.PutU32(w, (uint)row.Id);
-        w.Add((byte)(raid.Id >> 16));
+        w.Add((byte)(raid.Id >> 24));
         // The raid list projects member +0x3D into character level.
         // The channel index is already in the raid ID, not this byte.
         w.Add(checked((byte)row.Level));
