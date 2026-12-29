@@ -418,3 +418,60 @@ fn v50_story_3623_turns_in_at_level_70_and_opens_3625() -> Result<()> {
     assert!(app.db.progress(character, quest_progress_id(3625))?.accepted);
     Ok(())
 }
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 13570 末房连续切层、结算升级和接续 13572"]
+fn v50_story_13570_levels_on_clear_before_accepting_13572() -> Result<()> {
+    let (app, mut s) = story_start(13570, 92)?;
+    reach_final_room(&app, &mut s, 13570, 291100420, 2)?;
+    let character = s.selected.unwrap();
+    let run = s.solo.as_ref().unwrap();
+    assert_eq!(run.current_map(), 292106366);
+    let mut layer = [0; 11];
+    layer[..2].copy_from_slice(&app.frozen_solo_route(run).unwrap().rooms[run.room].cell);
+    layer[10] = 1;
+    for map in [292106367, 100007016] {
+        assert!(targets(&app, &s).is_empty());
+        let reply = app.dispatch(&mut s, 45, &layer, 102)?;
+        assert_eq!(reply[0], wire::a(45, [1]));
+        assert_eq!(reply[1].id, 29);
+        assert_eq!(wire::u32at(&reply[1].body, 32)?, map);
+        app.dispatch(&mut s, 37, &[], 102)?;
+    }
+    let mut actors = targets(&app, &s);
+    assert_eq!(actors.len(), 5);
+    let (last, target) = actors.pop().unwrap();
+    for (key, actor) in actors {
+        defeat_actor(&app, &mut s, key, actor)?;
+    }
+    assert!(app.dispatch(&mut s, 46, &[], 103).is_err());
+    defeat_actor(&app, &mut s, last, target)?;
+
+    // 只预置距升级差一点经验，升级和任务刷新由正式结算触发。
+    let catalog = &app.resources.catalog;
+    s.refresh_role(app.db.change(character, |role| {
+        assert_eq!(role.level, 92);
+        role.experience = Some(catalog.experience[92] - 1);
+        Ok(role.clone())
+    })?);
+    let result = app.dispatch(&mut s, 46, &[], 103)?;
+    let grown = app.db.get(character)?;
+    assert_eq!((grown.level, s.level()), (93, Some(93)));
+    assert!(result.contains(&wire::character::experience(&grown, catalog)?));
+    let mut updates = app.quest_snapshots(character)?.to_vec();
+    updates.push(app.solo_permissions(&s)?);
+    assert!(result.ends_with(&updates));
+    command(&app, &mut s, 33, 13570, &[0; 5])?;
+    let claim = [255, 255, 1, 0, 255, 255];
+    command(&app, &mut s, 34, 13570, &claim)?;
+    assert!(app.db.progress(character, quest_progress_id(13570))?.claimed);
+    let assets = app.db.assets(character)?;
+    let saved = app.db.get(character)?;
+    command(&app, &mut s, 34, 13570, &claim)?;
+    assert_eq!(app.db.assets(character)?, assets);
+    assert_eq!(json!(app.db.get(character)?), json!(saved));
+    command(&app, &mut s, 31, 13572, &[])?;
+    assert!(app.db.progress(character, quest_progress_id(13572))?.accepted);
+    assert!(s.at_solo_result());
+    Ok(())
+}
