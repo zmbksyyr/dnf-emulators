@@ -618,6 +618,19 @@ impl SoloDungeon {
             {
                 death::link_display_retirement(&mut scene, &mut room, &monsters)?;
             }
+            if cell == finish && clear.is_none() && fixed_boss && !tournament && tutorial.is_none()
+                && let Some(quest) = entrance.maze_quest
+                && room.scripted_retirements.is_empty() && room.epilogue_retirement.is_none()
+                && room.boss_display_retirement.is_none() && room.warps.is_empty()
+                && let Some([(layer_path, layer_map)]) = layered.get(&cell).map(Vec::as_slice)
+                && let Some((gate, ordinal)) = cinematic::retiring_before_switch(
+                    &mut scene, config.id, &room, (&path, tokens), (layer_path, &scripts[layer_path.as_str()]),
+                )
+                && matches!(quest_target_map(scene.archive, quest), Ok(Some(target)) if target == *layer_map)
+            {
+                room.monsters[gate].cinematic_retirement = false;
+                room.scripted_retirements = Box::new([(map, ordinal)]);
+            }
             if room.quest_scene_dummy.is_some() && room.boss_display_retirement.is_none()
                 && room.boss_retirements.is_empty() && room.scripted_retirements.is_empty()
             {

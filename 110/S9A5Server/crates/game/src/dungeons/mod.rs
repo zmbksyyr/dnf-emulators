@@ -549,9 +549,13 @@ impl Run {
         let room = &dungeon.rooms[self.room];
         let actors = self.current_monsters(room);
         let monster = &actors[index];
-        ensure!(monster.ai_character || !monster.nonblocking
-            || !room.scripted_retirements.contains(&(self.map, monster.ordinal)),
-            "该对象由演出自行撤场");
+        if !monster.ai_character && monster.nonblocking
+            && room.scripted_retirements.contains(&(self.map, monster.ordinal))
+        {
+            // 单向切层的原图在清场后才播放撤场影片，此前沿用普通演出确认。
+            ensure!(self.map == room.map && !room.return_to_original && !room.battle_layers().is_empty()
+                && !self.room_cleared(actors), "该对象由演出自行撤场");
+        }
         let nonblocking = monster.nonblocking || self.returning_from_opening(dungeon);
         if nonblocking || self.map == room.map && !monster.ai_character
             && room.epilogue_retirement == Some(monster.ordinal)

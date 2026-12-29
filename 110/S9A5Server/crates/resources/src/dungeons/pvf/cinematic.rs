@@ -368,6 +368,71 @@ pub(super) fn opening_return(
     true
 }
 
+// 只允许单个怪物序号。群组与重复动作在归并后可能掩盖先前的奖励标记。
+fn direct_retirements(movie: &[Token], expected: usize) -> bool {
+    let fields: Vec<_> = sections(movie).collect();
+    fields.iter().filter(|(tag, _)| *tag == "[DESTROY]").count() == expected
+        && fields.windows(8).filter(|row| matches!(*row, [
+            ("[BEHAVIOR]", []), ("[ACTOR]", []), ("[TYPE]", []), ("[MONSTER]", []),
+            ("[INDEX]", [_]), ("[POS]", [_, _]), ("[/ACTOR]", []), ("[DESTROY]", []),
+        ])).count() == expected
+}
+
+/// 原图首领清零才切层。只忽略换图前已被影片移除、在下一层重新登记的同模板演员。
+pub(super) fn retiring_before_switch(
+    scene: &mut SceneScripts<'_>, dungeon: u32, room: &crate::dungeons::Room,
+    original: (&str, &[Token]), child: (&str, &[Token]),
+) -> Option<(usize, u32)> {
+    let [layer] = room.battle_layers() else { return None };
+    if room.return_to_original || room.post_clear_scenes || room.map == layer.map
+        || !room.object_rewards.is_empty() || !layer.object_rewards.is_empty()
+        || room.monsters.iter().chain(&layer.monsters).any(|m| m.ai_character || m.deferred_parent.is_some())
+        || ![original.1, child.1].into_iter().all(|tokens| {
+            let fields: Vec<_> = sections(tokens).collect();
+            matches!(super::field(&fields, "[dungeon]"), [owner] if super::positive(owner) == Some(dungeon))
+        })
+    {
+        return None;
+    }
+    let action = map_action(scene, original.0, original.1).ok()?;
+    let (template, intro, exit) = super::actions::frame_movies(&action)?;
+    let fields: Vec<_> = sections(original.1).collect();
+    if !super::field(&fields, "[monster]").windows(11).any(|row|
+        super::positive(&row[0]) == Some(template) && row[8..].iter().filter_map(word)
+            .eq(["[fixed]", "[displayhuntdummy]", "[boss]"]))
+    {
+        return None;
+    }
+    let mut enemies = room.monsters.iter().enumerate().filter(|(_, m)| !m.nonblocking);
+    let (index, gate) = enemies.next()?;
+    if !gate.boss || !gate.cinematic_retirement || gate.template != template || enemies.next().is_some()
+        || room.monsters.iter().filter(|m| m.template == template).count() != 1
+    {
+        return None;
+    }
+    let opening = read_movie(scene, intro).ok()?;
+    if sections(&opening).any(|(tag, _)| tag == "[DESTROY]")
+        || !validate_movie(&opening, room.map, &room.monsters, false, true).ok()?.is_empty()
+    {
+        return None;
+    }
+    let movie = read_movie(scene, exit).ok()?;
+    let retired = validate_movie(&movie, room.map, &room.monsters, true, true).ok()?;
+    let (&ordinal, &false) = retired.first_key_value()? else { return None };
+    if retired.len() != 1 || !unrewarded_movie(&movie) || !direct_retirements(&movie, 1) {
+        return None;
+    }
+    let actor = room.monsters.iter().find(|m| m.ordinal == ordinal && m.nonblocking && m.cinematic_retirement && !m.boss)?;
+    let ending = startup_movie(scene, child.0, child.1).ok()?;
+    let last = validate_movie(&ending, layer.map, &layer.monsters, false, true).ok()?;
+    let mut required = layer.monsters.iter().filter(|m| !m.nonblocking);
+    let (Some(next), Some(boss), None) = (required.next(), required.next(), required.next()) else { return None };
+    (last.len() == 2 && direct_retirements(&ending, 2)
+        && next.template == actor.template && !next.boss && next.cinematic_retirement
+        && boss.boss && !boss.cinematic_retirement && last.get(&next.ordinal) == Some(&false)
+        && last.get(&boss.ordinal) == Some(&true)).then_some((index, ordinal))
+}
+
 /// 进入镜像层和返回原图都由 ACT 判断指定对象离场后播放的 CMT 决定。
 pub(super) fn cycle_gate(
     scene: &mut SceneScripts<'_>, path: &str, map: u32, tokens: &[Token], actors: &mut [Monster],

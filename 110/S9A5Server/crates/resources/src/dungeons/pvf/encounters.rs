@@ -207,6 +207,42 @@ fn only_matching_unrewarded_epilogues_move_the_wait_to_the_original_room() -> Re
 }
 
 #[test]
+#[ignore = "需要原生任务资源，核对 13128 切层前退场的演员与末层重用模板"]
+fn v50_layer_retirement_requires_matching_actors_and_movies() -> Result<()> {
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let dungeon = SoloDungeon::from_pvf(&mut archive, &PvfDungeon {
+        id: 100002781, maze: 0, town: 137, area: 1, selection: 0,
+        drops: Default::default(), clear_experience: None,
+    }, &mut ItemCatalog::default(), None, None)?;
+    let mut room = dungeon.rooms.last().unwrap().as_ref().clone();
+    assert_eq!(&*room.scripted_retirements, &[(100004785, 2)]);
+    assert!(!room.monsters[0].cinematic_retirement);
+    room.monsters[0].cinematic_retirement = true;
+    room.scripted_retirements = Box::new([]);
+    let maps = archive.shared_list("list/map.lst")?;
+    let original = crate::towns::map_path(&maps[&(room.map as i32)]);
+    let child = crate::towns::map_path(&maps[&(room.layers[0].map as i32)]);
+    let mut scene = maps::SceneScripts { archive: &mut archive, cache: &mut Default::default() };
+    let a = scene.read(&original)?;
+    let b = scene.read(&child)?;
+    let mut check = |id, r: &Room| cinematic::retiring_before_switch(
+        &mut scene, id, r, (&original, &a), (&child, &b),
+    );
+    assert_eq!(check(dungeon.id, &room), Some((0, 2)));
+    assert_eq!(check(dungeon.id + 1, &room), None);
+    let mut changed = room.clone();
+    changed.monsters[1].nonblocking = false;
+    assert_eq!(check(dungeon.id, &changed), None);
+    let mut changed = room.clone();
+    changed.layers[0].monsters[0].template += 1;
+    assert_eq!(check(dungeon.id, &changed), None);
+    let mut changed = room;
+    changed.layers[0].monsters[2].cinematic_retirement = true;
+    assert_eq!(check(dungeon.id, &changed), None);
+    Ok(())
+}
+
+#[test]
 #[ignore = "需要原生任务资源，核对 13124 两类首领和独立演出的撤场范围"]
 fn v50_staged_boss_requires_an_independent_display_group() -> Result<()> {
     let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
