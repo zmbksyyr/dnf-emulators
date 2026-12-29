@@ -28,6 +28,50 @@ fn battle(app: &App, s: &mut Session, id: u16, dungeon: u32) -> Result<()> {
     battle_with_rejoin(app, s, id, dungeon, None)
 }
 
+fn enter_battle<'a>(
+    app: &'a App,
+    s: &mut Session,
+    id: u16,
+    dungeon: u32,
+) -> Result<(&'a SoloDungeon, [u8; 25], Vec<wire::Packet>)> {
+    let character = s.selected.context("未选角")?;
+    let (completed, active) = app.entry_quest_states(character)?;
+    let level = app.db.get(character)?.level;
+    let d = app.resources.solo_dungeons[&dungeon]
+        .iter()
+        .find(|d| d.story_quest() == Some(id.into()) && d.allows_entry(level, &completed, &active))
+        .context("缺少符合当前阶段的任务迷宫")?;
+    s.loc = Location::new(d.town, d.area, 1, 1);
+    app.dispatch(s, 15, &d.selection.to_le_bytes(), 100)
+        .context("C15")?;
+    let mut entry = [0; 25];
+    entry[..4].copy_from_slice(&d.id.to_le_bytes());
+    entry[16..20].copy_from_slice(&u32::from(id).to_le_bytes());
+    let packets = app.dispatch(s, 16, &entry, 100).context("C16")?;
+    ensure!(
+        s.solo.as_ref().and_then(Run::maze) == Some(d.maze),
+        "未进入目标迷宫"
+    );
+    Ok((d, entry, packets))
+}
+
+fn defeat_actor(
+    app: &App,
+    s: &mut Session,
+    key: u16,
+    actor: &resources::dungeons::Monster,
+) -> Result<Vec<wire::Packet>> {
+    let mut body = u32::from(key).to_le_bytes().to_vec();
+    if actor.cinematic_retirement {
+        body.extend([255, 255]);
+        body.resize(70, 0);
+        body[68] = 7;
+    } else {
+        body.extend(s.selected.context("未选角")?.to_le_bytes());
+    }
+    app.dispatch(s, 39, &body, 102)
+}
+
 fn battle_with_rejoin(
     app: &App,
     s: &mut Session,
@@ -42,23 +86,7 @@ fn battle_with_rejoin(
         .native_quests
         .get(id)
         .context("缺少副本任务")?;
-    let (completed, active) = app.entry_quest_states(character)?;
-    let level = app.db.get(character)?.level;
-    let d = app.resources.solo_dungeons[&dungeon]
-        .iter()
-        .find(|d| d.story_quest() == Some(id.into()) && d.allows_entry(level, &completed, &active))
-        .context("缺少符合当前阶段的任务迷宫")?;
-    s.loc = Location::new(d.town, d.area, 1, 1);
-    app.dispatch(s, 15, &d.selection.to_le_bytes(), 100)
-        .context("C15")?;
-    let mut entry = [0; 25];
-    entry[..4].copy_from_slice(&d.id.to_le_bytes());
-    entry[16..20].copy_from_slice(&u32::from(id).to_le_bytes());
-    let mut packets = app.dispatch(s, 16, &entry, 100).context("C16")?;
-    ensure!(
-        s.solo.as_ref().and_then(Run::maze) == Some(d.maze),
-        "未进入目标迷宫"
-    );
+    let (d, entry, mut packets) = enter_battle(app, s, id, dungeon)?;
     if d.rooms[0].tournament.is_some() {
         tournament::rounds(app, s, id, d, &packets)?;
         return command(app, s, 33, id, &[0; 5]);
@@ -173,23 +201,14 @@ fn battle_with_rejoin(
                     ensure!(wire::u32at(row, 8)? == actor.template && row[21] == 0);
                     ensure!(row[13] == if actor.boss { 8 } else { 5 });
                 }
-                let mut body = u32::from(key).to_le_bytes().to_vec();
-                if actor.cinematic_retirement {
-                    body.extend([255, 255]);
-                    body.resize(70, 0);
-                    body[68] = 7;
-                } else {
-                    body.extend(character.to_le_bytes());
-                }
-                let killed = app
-                    .dispatch(s, 39, &body, 102)
+                let killed = defeat_actor(app, s, key, actor)
                     .with_context(|| format!("C39 地图 {} 对象 {}", room.map, actor.template))?;
                 if restored && original.is_some() && killed.contains(&wire::n(31, [0])) {
                     let cleared = app.db.solo_run(character, dungeon)?.context("清场未保存")?;
                     assert!(cleared.defeated_actor(key) && cleared.cleared.is_some());
                     let xp = app.db.get(character)?.experience;
                     let progress = app.db.progress(character, quest.progress.id)?;
-                    let duplicate = app.dispatch(s, 39, &body, 102)?;
+                    let duplicate = defeat_actor(app, s, key, actor)?;
                     assert_eq!(duplicate.len(), 2);
                     assert_eq!(duplicate[0], wire::a(39, [1]));
                     assert_eq!(duplicate[1].id, 38);
@@ -624,5 +643,6 @@ mod fame;
 pub(super) mod first_job;
 mod materials;
 mod side_quests;
+mod story_rooms;
 mod story_return;
 mod tournament;

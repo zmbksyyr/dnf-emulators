@@ -75,6 +75,78 @@ fn batch_refresh_requires_a_committed_book_and_never_changes_it() -> Result<()> 
 }
 
 #[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本版原始资源"]
+fn v50_level_batch_keeps_rewards_and_restores_the_next_offer() -> Result<()> {
+    let path = std::env::var_os("S9A5_PVF_INPUT").context("缺少 PVF")?.into();
+    let app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(PvfConfig { path }),
+        ..Config::default()
+    })?;
+    let accept = |s: &mut Session, id: u16| {
+        let [lo, hi] = id.to_le_bytes();
+        app.dispatch(s, 31, &[31, 0, lo, hi], 1).with_context(|| format!("接取任务 {id}"))
+    };
+    let previous_two = [
+        6305, 6306, 6307, 6308, 6330, 6331, 6332, 6335, 6336, 6337, 6338, 6339,
+        6340, 6344, 6345, 6346, 6347, 6348, 6349, 6350, 6351, 6352, 6356, 6357, 6358,
+    ];
+    for (slot, level, prior, expected, offer) in [
+        (1, 90, &[6303_u16][..], &previous_two[..], 13550),
+        (0, 80, &[3779, 3861], &[3864, 3865, 3866, 3867, 3868, 3870], 3875),
+        (2, 77, &[3753], &[3754, 3757, 3768, 3769], 3770),
+        (3, 90, &[6303, 6380], &previous_two, 13550),
+    ] {
+        let (mut s, _) = login(&app, 11, slot);
+        let character = s.selected.unwrap();
+        s.refresh_role(app.db.change(character, |role| {
+            role.created = true;
+            role.level = level;
+            role.grow = 1;
+            role.stage = 2;
+            role.experience = None;
+            role.skills.clear();
+            Ok(role.clone())
+        })?);
+        for &id in prior {
+            app.db.record_progress(character, resources::quests::quest_progress_id(id), |p| {
+                p.claimed = true;
+                Ok(())
+            })?;
+        }
+        accept(&mut s, expected[0])?;
+        let assets = app.db.assets(character)?;
+        let before = app.db.get(character)?;
+        let initial = app.dispatch(&mut s, 1422, &[0; 4], 2).with_context(|| format!("等级 {level}"))?;
+        assert_eq!(initial[0], a(1422, [1]));
+        let mut done: Vec<_> = prior.iter().chain(expected).copied().map(u32::from).collect();
+        let (mut completed, active) = app.entry_quest_states(character)?;
+        completed.sort_unstable();
+        done.sort_unstable();
+        assert_eq!(completed, done);
+        assert!(active.is_empty());
+        assert_eq!(s.batch_offer, Some(offer));
+        let [history, running, available] = app.quest_snapshots(character)?;
+        assert_eq!(&initial[1..5], &[history, available, running, app.solo_permissions(&s)?]);
+        for (op, body) in [(1449, &[][..]), (1422, &[0; 4])] {
+            let reply = app.dispatch(&mut s, op, body, 3)?;
+            assert_eq!(reply[0], a(op, [1]));
+            assert_eq!(&reply[1..5], &initial[1..5]);
+        }
+        assert_eq!(app.db.assets(character)?, assets);
+        let after = app.db.get(character)?;
+        assert_eq!((after.level, after.experience, after.stage),
+                   (before.level, before.experience, before.stage));
+        let (mut rejoined, _) = login(&app, 11, slot);
+        assert_eq!(rejoined.town_quests, s.town_quests);
+        assert!(app.dispatch(&mut rejoined, 1422, &[0; 4], 4).is_err());
+        accept(&mut rejoined, offer)?;
+        assert_eq!(app.entry_quest_states(character)?.1, [u32::from(offer)]);
+    }
+    Ok(())
+}
+
+#[test]
 fn unfinished_story_confirms_only_an_earlier_battle_layer() -> Result<()> {
     let mut room: resources::dungeons::Room = serde_json::from_str(
         r#"{"cell":[0,0],"map":101,"monsters":[{"ordinal":1,"template":201,"level":1}]}"#,
