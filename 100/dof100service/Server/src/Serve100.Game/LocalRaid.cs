@@ -15,6 +15,9 @@ public sealed record LocalRaidState(uint Key,LocalRaidOptions? Options) : IModul
     public LocalRaidTimer? Timer {get;init;}
     public LocalOzmaRun Guide {get;init;}=new();
     public uint Sanity {get;init;}=100;
+    /// <summary>「毁灭」刻印提高的理智上限。以开战时的刻印为准，中途刻印不影响本次攻坚。</summary>
+    public uint SanityBonus {get;init;}
+    public uint SanityLimit=>100+SanityBonus;
     public ushort GuideDeaths {get;init;}
     public LocalAssetGrant? PaidGuideTicket {get;init;}
     public uint PaidEntry {get;init;}
@@ -192,8 +195,10 @@ public static class LocalRaid
             var next=raid with {Timer=update,Classic=field};
             // SANITY HEAL BUFF ALWAYS GUIDE: every five seconds in camp. In battle
             // the same clock advances without restoring the player's gauge.
-            if(single&&clock.Running&&raid.Sanity<100&&context.Snapshot.Get<LocalDungeonState>() is null or {Phase:LocalDungeonPhase.Idle})
-                next=next with {Sanity=Math.Min(100u,raid.Sanity+10u*(uint)((update.Reported-clock.Reported)/5))};
+            if(single&&clock.Running&&raid.Sanity<raid.SanityLimit&&context.Snapshot.Get<LocalDungeonState>() is null or {Phase:LocalDungeonPhase.Idle})
+                next=next with {Sanity=Math.Min(raid.SanityLimit,raid.Sanity+10u*(uint)((update.Reported-clock.Reported)/5))};
+            if(!clock.Running&&(single||normal)&&character.Gameplay.OzmaPatterns is {SanityBonus:>0} patterns)
+                next=next with {SanityBonus=patterns.SanityBonus,Sanity=100+patterns.SanityBonus};
             // CH78 成品服 1.20 在倒计时结束时才扣引导票。扣票与 Opened 共用一次提交。
             if(!clock.Running&&single&&!free)
             {

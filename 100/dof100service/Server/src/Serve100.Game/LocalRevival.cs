@@ -332,7 +332,7 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
                 &&context.Snapshot.Get<LocalRaidState>() is {ValidOzma:true,Guide.Normal:false} raid)
             {
                 pending=pending! with {OzmaRetreatDungeon=run.Definition!.Id};
-                camp=raid with {Guide=raid.Guide with {RetryAfter=DateTimeOffset.UtcNow.AddSeconds(20)},Sanity=Math.Min(100u,raid.Sanity+10u)};
+                camp=raid with {Guide=raid.Guide with {RetryAfter=DateTimeOffset.UtcNow.AddSeconds(20)},Sanity=Math.Min(raid.SanityLimit,raid.Sanity+10u)};
             }
             // An island return leaves the wing. Staying on it would board the next eligible stop automatically.
             LocalChannelState? returning=null;

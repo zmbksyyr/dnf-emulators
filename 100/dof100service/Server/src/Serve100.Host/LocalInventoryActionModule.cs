@@ -43,7 +43,7 @@ public static class LocalInventoryActionModule
             return result;
         }
     }
-    public static LocalInventoryActionCommand? Parse(ushort opcode,ushort sequence,ReadOnlySpan<byte> body,Func<uint,bool>? isStone=null)
+    public static LocalInventoryActionCommand? Parse(ushort opcode,ushort sequence,ReadOnlySpan<byte> body,Func<uint,bool>? opensWindow=null)
     {
         if(opcode==44)
         {
@@ -54,7 +54,7 @@ public static class LocalInventoryActionModule
                 return new(LocalInventoryAction.Open,sequence,use.Slot,Template:use.TemplateId);
             if(LocalInventoryActionRules.Volume(use.TemplateId))
                 return new(LocalInventoryAction.StoryBook,sequence,use.Slot,Template:use.TemplateId);
-            return use.TemplateId is LocalInventoryActionRules.Ticket or LocalInventoryActionRules.Converter||isStone?.Invoke(use.TemplateId)==true
+            return use.TemplateId is LocalInventoryActionRules.Ticket or LocalInventoryActionRules.Converter||opensWindow?.Invoke(use.TemplateId)==true
                 ?new(LocalInventoryAction.Open,sequence,use.Slot,Template:use.TemplateId):null;
         }
         if(opcode==507)
@@ -127,7 +127,7 @@ public static class LocalInventoryActionModule
                     :LocalEquipmentCraftPackets.Rejected(opcode switch {1788=>1,780=>3,_=>20}));
                 return new("LocalInventoryActionRejected",reason);
             }
-            try{use=Parse(opcode,packet.Sequence,packet.Body,id=>catalog.StoneType(id) is not null);}
+            try{use=Parse(opcode,packet.Sequence,packet.Body,id=>catalog.StoneType(id) is not null||catalog.OpensConverter(id));}
             catch(ProtocolException ex)
             {
                 if(opcode==44||opcode==507&&packet.Body.Length!=19)return await inner!.HandleAsync(packet,context,token);

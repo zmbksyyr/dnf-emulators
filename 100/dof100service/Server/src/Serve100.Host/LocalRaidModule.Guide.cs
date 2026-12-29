@@ -190,5 +190,5 @@ public static partial class LocalRaidModule
     }
 
     internal static LocalOzmaProgress OzmaProgress(LocalRaidState raid)
-        =>new(raid.Guide.Phase,raid.Guide.Cleared,raid.Guide.AuxiliaryReset,raid.Sanity,raid.Guide.Alternate);
+        =>new(raid.Guide.Phase,raid.Guide.Cleared,raid.Guide.AuxiliaryReset,raid.Sanity,raid.Guide.Alternate,raid.SanityLimit);
 }

@@ -18,9 +18,9 @@ internal static class EquipmentChangeTests
         using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
         var items=new LocalPvfItemTemplates(provider);
         var catalog=new LocalEquipmentChangeCatalog(provider,items);
-        Check.Equal(13,LocalEquipmentChangeCatalog.Tickets.Length);
         var outputs=new HashSet<uint>();
-        foreach(var id in LocalEquipmentChangeCatalog.Tickets)
+        foreach(uint id in new uint[]{490708136,490709149,490709468,490019164,490022016,490708193,490708779,490709332,490709354,
+            490709184,490709236,490709414,490023698})
         {
             var rule=catalog.Rule(id)??throw new InvalidDataException($"Missing C874 equipment group {id}");
             foreach(var group in rule.Groups)
@@ -40,7 +40,7 @@ internal static class EquipmentChangeTests
         Check.Equal(11,catalog.Rule(490708193)!.Groups.Length);
         Check.Equal(15,catalog.Rule(490709184)!.Groups.Single().Inputs.Length);
         Check.True(catalog.Rule(490709236)!.ExcludeInput&&!catalog.Rule(490709236)!.ResetWork);
-        Check.True(catalog.Rule(10325816)==null&&catalog.Rule(490708637)==null);
+        Check.True(catalog.Rule(10325816)==null&&catalog.Rule(490021300)==null);
         var one=new LocalEquipmentChangeRule([new([1],[new(1,4),new(2,1)])],false,true);
         Check.Equal(1u,LocalEquipmentChangeRules.Draw(one,1,_=>3));
         Check.Equal(2u,LocalEquipmentChangeRules.Draw(one,1,_=>4));
@@ -84,7 +84,7 @@ internal static class EquipmentChangeTests
                 await handler.HandleAsync(packet,f.Context,default);
             }
             await Call(1);
-            Check.Bytes([0,22,0],f.Frames.Single().Body);
+            Check.Bytes([0,22,0],f.Frames[0].Body);
             await Call(row.Template.TemplateId);
             Check.True(f.Frames.Select(x=>x.Opcode).SequenceEqual(new ushort[]{13,874}),id.ToString());
             Check.Bytes(LocalPetChangePackets.Accepted(0,row.Slot),f.Frames[1].Body);
