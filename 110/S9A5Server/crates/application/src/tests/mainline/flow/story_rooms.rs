@@ -894,7 +894,13 @@ fn v50_story_12934_and_12936_acknowledge_only_the_placed_quest_object() -> Resul
             assert!(app.dispatch(&mut s, 39, &report, 102).is_err());
             app.dispatch(&mut s, 37, &[], 102)?;
             let actors = targets(&app, &s);
+            let keys = s.solo.as_ref().unwrap().keys();
+            let mut wrong = report;
+            let free = (13099..=u16::MAX)
+                .find(|n| Some(*n) != room.quest_scene_dummy && !keys.contains(n)).unwrap();
+            wrong[..4].copy_from_slice(&u32::from(free).to_le_bytes());
             if maps.contains(&room.map) {
+                assert!(!keys.contains(&13099));
                 placed.push(room.map);
                 assert_eq!(room.quest_scene_dummy, Some(13099));
                 assert_eq!(actors.len(), 1);
@@ -903,8 +909,6 @@ fn v50_story_12934_and_12936_acknowledge_only_the_placed_quest_object() -> Resul
                         json!(app.db.get(hero)?), app.db.progress(hero, quest_progress_id(id))?))
                 };
                 let before = state()?;
-                let mut wrong = report;
-                wrong[0] ^= 1;
                 let mut owned = report;
                 owned[4..6].copy_from_slice(&hero.to_le_bytes());
                 let mut movie = report;
@@ -933,7 +937,7 @@ fn v50_story_12934_and_12936_acknowledge_only_the_placed_quest_object() -> Resul
                 assert_eq!(state()?, before);
             } else {
                 assert!(room.quest_scene_dummy.is_none());
-                assert!(app.dispatch(&mut s, 39, &report, 102).is_err());
+                assert!(app.dispatch(&mut s, 39, &wrong, 102).is_err());
             }
             for (key, actor) in actors {
                 let reply = if maps.contains(&room.map) {
@@ -951,7 +955,8 @@ fn v50_story_12934_and_12936_acknowledge_only_the_placed_quest_object() -> Resul
                 };
                 assert!(reply.iter().any(|p| p.kind == 0 && p.id == 38 && wire::u16at(&p.body, 0).ok() == Some(key)));
             }
-            assert!(app.dispatch(&mut s, 39, &report, 102).is_err());
+            let finished = if room.quest_scene_dummy.is_some() { &report } else { &wrong };
+            assert!(app.dispatch(&mut s, 39, finished, 102).is_err());
         }
         assert_eq!(placed, maps);
         settle_and_continue_story(&app, &mut s, id, next)?;
