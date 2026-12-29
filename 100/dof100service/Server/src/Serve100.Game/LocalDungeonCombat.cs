@@ -198,16 +198,18 @@ public static partial class LocalDungeonCombatRules
             &&room.Monsters.Length>0&&room.Monsters.Any(m=>m.BlocksRoom&&m.Dummy)
             &&room.Monsters.All(m=>!m.BlocksRoom||m.Type!=3||m.Dummy);
     // PVF [boss map] 指定终点，怪物的 [boss] 只表示该生成物的品级。
-    // 普通终点可只有普通/精英怪。专用玩法、剧情终端和电影销毁仍走各自的通关条件。
+    // 普通终点可只有普通/精英怪。专用玩法和剧情终端仍走各自的通关条件。
+    // 电影会销毁的演员也可能先被玩家打死，谁最后退场都一样，清房即通关。
+    // 不阻塞房间的 Type3 是友方或布景，不当作待击杀的 Boss。
     // 帝国竞技场每关只有指定对手阻塞房间，终点清房就是击败最后一名对手。
     public static bool MarkerRoomClear(LocalDungeonDefinition definition,LocalDungeonRoom room,Func<int,bool> dead)
         =>definition.IsBossRoom(room)&&definition.Hope is null&&definition.Tournament is null
             &&definition.SpiritHeaven is null&&definition.WisdomReward is null
             &&(!definition.DedicatedDropsOnly||LocalEmpireArenaRules.Supported(definition.Id))
             &&definition.LegacyStage is null&&definition.OzmaRewards is null&&definition.SirocoRewards is null
-            &&room.ScriptTransfer is null&&(room.CinematicDestroys.IsEmpty||room.IndependentStage)&&room.StormCleanup is null
+            &&room.ScriptTransfer is null&&room.StormCleanup is null
             &&!LocalWisdomStory.CombatLayer(definition,room)&&!ForgottenForestRoom(definition,room)
-            &&room.Monsters.Any(m=>m.BlocksRoom)&&room.Monsters.All(m=>m.Type<3)
+            &&room.Monsters.Any(m=>m.BlocksRoom)&&room.Monsters.All(m=>!m.BlocksRoom||m.Type<3)
             &&room.Monsters.Select((m,i)=>(m,i)).All(row=>!row.m.BlocksRoom||dead(row.i));
     // 通往结算的通关依据。除真实 Type3 Boss 死亡外还有两种剧本形状：
     // 1) 剧情清图 Boss 房没有任何 Type3 生成物（如任务3343 map76317 只有 Type0
@@ -1068,7 +1070,8 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Storm Lane dummy requires its bound zero-reward cleanup report");
         bool movieApplies=endingLayer||!LocalStoryBossLayer.SharedLayer(run.Definition,room);
         bool cinematic=movieApplies&&LocalDungeonCinematicDestroy.Rule(room,index) is {} movieRule
-            &&LocalDungeonCinematicDestroy.Matches(report,run.Definition.Id,room.MapId,monster.Code,movieRule);
+            &&(LocalDungeonCinematicDestroy.Matches(report,run.Definition.Id,room.MapId,monster.Code,movieRule)
+                ||!endingLayer&&LocalDungeonCinematicDestroy.SceneActor(room,monster)&&LocalDungeonCinematicDestroy.Killed(report));
         if(run.Definition.Id==LocalWeiyangStory.Dungeon&&room.MapId==400000708)
         {
             if(!LocalWisdomStory.Loaded(run)||!cinematic&&!LocalWeiyangStory.PlayerKill(report,character.Id))
@@ -1077,10 +1080,9 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             if(!cinematic&&!run.DeadActors.Contains(actor)&&!LocalWeiyangStory.Active(character,quests))
                 return Result(LocalDungeonCombatStatus.Rejected,actor,"Weiyang boss requires the active story objective");
         }
-        // A cinematic control dummy may only be removed by its frozen DESTROY,
-        // never by an ordinary attributed kill (including a testing plugin).
-        if((monster.Dummy||room.IndependentStage)&&movieApplies&&LocalDungeonCinematicDestroy.Rule(room,index) is not null&&!cinematic&&!endingLayer)
-            return Result(LocalDungeonCombatStatus.Rejected,actor,"Cinematic control dummy requires its native destruction report");
+        // 过场控制的演员只接受电影销毁或带归属的击杀，两者都不发奖励。
+        if(LocalDungeonCinematicDestroy.SceneActor(room,monster)&&movieApplies&&LocalDungeonCinematicDestroy.Rule(room,index) is not null&&!cinematic&&!endingLayer)
+            return Result(LocalDungeonCombatStatus.Rejected,actor,"Cinematic control dummy requires a native destruction or attributed death");
         bool terminal=cinematic||LocalDungeonScriptTerminal.IsTarget(run,room,monster);
         if(terminal&&!cinematic&&!LocalDungeonScriptTerminal.ReportMatches(report,run))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Script terminal report differs from its bound native source");

@@ -46,6 +46,7 @@ public static class LocalDungeonScriptTerminal
     private static bool ReportMatches(LocalDungeonDeathCommand report,ushort quest,ushort character)=>quest==12176
         ?!report.GmAuthorized&&LocalDungeonCombatRules.BodyMatches(report)&&report.CompleteBody.Length==74&&report.CompleteBody[30]==0
             &&(report.ReportedOwnerKey==ushort.MaxValue||report.ReportedOwnerKey==character)&&report.CompleteBody[68] is 0 or 7
+            ||LocalDungeonCinematicDestroy.Killed(report)
         :!report.GmAuthorized
         &&LocalDungeonCombatRules.BodyMatches(report)
         // The two DESTROY terminals require the uncredited owner; Aganzo (3213)
@@ -55,7 +56,9 @@ public static class LocalDungeonScriptTerminal
         &&(quest is 12301 or 3148?report.ReportedOwnerKey==ushort.MaxValue
             :report.ReportedOwnerKey==character||quest==3213&&report.ReportedOwnerKey==ushort.MaxValue)
         &&character is >0 and <ushort.MaxValue&&(quest==3213||report.CompleteBody.Length==74&&report.CompleteBody[30]==0)
-        &&report.CompleteBody[68+14*report.CompleteBody[30]]==(quest is 12301 or 3148?7:0);
+        &&report.CompleteBody[68+14*report.CompleteBody[30]]==(quest is 12301 or 3148?7:0)
+        // 占位终点也会被全屏伤害抢先打死，带归属的死亡同样完成剧本，奖励仍为零。
+        ||quest is 12301 or 3148 or 6422&&character is >0 and <ushort.MaxValue&&LocalDungeonCinematicDestroy.Killed(report);
 
     private static bool SpawnMatches(ushort quest,LocalDungeonMonster monster)=>quest==3213
         ?monster is {Type:3,Dummy:false,BlocksRoom:true,AiScriptIndex:0}
@@ -154,12 +157,8 @@ public static class LocalDungeonScriptTerminal
         if(proof.Cinematic is not null){LocalDungeonCinematicDestroy.ValidateCommitted(input,result,receipt,readDependency);return;}
         var binding=Binding(input.Dungeon,input.MazeIndex,input.RoomX,input.RoomY,input.MapId,input.Maps);
         var storedBody=Convert.FromBase64String(input.Body).ToImmutableArray();
-        // Aganzo receipts may carry either FFFF or the player owner; replay must
-        // rebuild the same owner the durable body recorded. 智慧剧情层(12176) 同样按
-        // 收据 body 内的 owner 回放（PR#166）。
-        ushort storedOwner=input.Version==AganzoVersion||binding.Quest==12176&&storedBody.Length>=6
-            ?BinaryPrimitives.ReadUInt16LittleEndian(storedBody.AsSpan()[4..])
-            :binding.Quest is 12301 or 3148?ushort.MaxValue:input.Character;
+        // 归属可能是玩家，也可能无主，回放以收据 body 记录的归属为准。
+        ushort storedOwner=storedBody.Length>=6?BinaryPrimitives.ReadUInt16LittleEndian(storedBody.AsSpan()[4..]):ushort.MaxValue;
         var report=new LocalDungeonDeathCommand(input.Actor,storedOwner,storedBody);
         if(input.Source!=LocalDungeonCombatRules.Source||input.Version!=SourceVersion(proof)||input.Class!=1||input.Opcode!=39
             ||input.Code!=binding.Code||input.Level!=binding.Level||!SpawnMatches(binding.Quest,
