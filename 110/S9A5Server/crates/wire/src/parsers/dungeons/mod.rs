@@ -27,6 +27,15 @@ pub fn room_destination(body: &[u8]) -> Result<([u8; 2], bool)> {
     Ok(([body[0], body[1]], body[10] == 1))
 }
 
+pub fn boss_report_key(body: &[u8], actor: u16) -> Option<u16> {
+    if body.len() != 39 || u16at(body, 0).ok()? != actor
+        || u32at(body, 4).ok()? != 0 || body[12] != 0
+    {
+        return None;
+    }
+    u16at(body, 2).ok()
+}
+
 pub fn pickup_key(body: &[u8]) -> Result<u32> {
     ensure!(body.len() == 20 && body[4] == 0, "普通掉落拾取请求无效");
     u32at(body, 0)

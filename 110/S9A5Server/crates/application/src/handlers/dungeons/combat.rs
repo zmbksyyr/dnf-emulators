@@ -59,6 +59,20 @@ impl App {
                 }
                 packets
             }
+            117 if run.loaded && !run.dead => {
+                let room = &definition.rooms[run.room];
+                let key = solo_wire::boss_report_key(body, id).filter(|key| {
+                    room.tournament.is_none() && run.keys().iter()
+                        .zip(run.current_monsters(room))
+                        .any(|(k, m)| k == key && m.boss && !m.nonblocking)
+                });
+                if let Some(key) = key {
+                    vec![solo_wire::boss_status(key, run.cleared.is_some())]
+                } else {
+                    crate::diagnostics::reject("validate", "invalid_boss_report");
+                    vec![]
+                }
+            }
             38 if run.loaded && !run.dead => vec![],
             18 if run.loaded && !run.dead => vec![crystals(body)?],
             45 => {

@@ -40,10 +40,8 @@ impl App {
     ) -> Result<Vec<Packet>> {
         // 教程末房已自动返城，迟到的首领确认只复述刚提交的对象。
         if op == 117 && s.scene == Scene::Town && let Some(key) = s.tutorial_boss {
-            if b.len() == 39 && Some(u16at(b, 0)?) == s.selected
-                && u16at(b, 2)? == key && wire::u32at(b, 4)? == 0 && b[12] == 0
-            {
-                return Ok(vec![wire::solo::confirmed_boss(key)]);
+            if s.selected.and_then(|id| wire::solo::boss_report_key(b, id)) == Some(key) {
+                return Ok(vec![wire::solo::boss_status(key, true)]);
             }
             crate::diagnostics::reject("validate", "invalid_boss_report");
             return Ok(vec![]);

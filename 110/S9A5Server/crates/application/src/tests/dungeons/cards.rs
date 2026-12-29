@@ -76,6 +76,35 @@ fn reject_ordinary_result(app: &App, s: &mut Session) -> Result<()> {
 }
 
 #[test]
+fn boss_report_reads_current_clear_state_without_killing() -> Result<()> {
+    let app = fixture(false, 0)?;
+    let mut s = enter(&app, 100)?;
+    let keys = s.solo.as_ref().unwrap().keys().to_vec();
+    let [lo, hi] = keys[3].to_le_bytes();
+    let mut report = [0; 39];
+    report[..2].copy_from_slice(&1u16.to_le_bytes());
+    report[2..4].copy_from_slice(&keys[3].to_le_bytes());
+    assert!(app.dispatch(&mut s, 117, &report, 100)?.is_empty());
+    app.dispatch(&mut s, 37, &[], 101)?;
+    let before = s.solo.clone();
+    assert_eq!(app.dispatch(&mut s, 117, &report, 102)?, [n(115, [1, 0, lo, hi])]);
+    for (actor, key) in [(1u16, keys[0]), (2, keys[3])] {
+        let mut wrong = report;
+        wrong[..2].copy_from_slice(&actor.to_le_bytes());
+        wrong[2..4].copy_from_slice(&key.to_le_bytes());
+        assert!(app.dispatch(&mut s, 117, &wrong, 102)?.is_empty());
+    }
+    assert!(app.dispatch(&mut s, 117, &report[..38], 102)?.is_empty());
+    assert_eq!(s.solo, before);
+    assert_eq!(app.db.solo_run(1, DUNGEON)?, before);
+    clear(&app, &mut s, 103)?;
+    let cleared = s.solo.clone();
+    assert_eq!(app.dispatch(&mut s, 117, &report, 105)?, [n(115, [1, 1, lo, hi])]);
+    assert_eq!(app.db.solo_run(1, DUNGEON)?, cleared);
+    Ok(())
+}
+
+#[test]
 fn ordinary_multiple_bosses_resume_and_settle_only_after_every_enemy() -> Result<()> {
     let mut app = fixture(false, 100)?;
     let route = &mut app.resources.solo_dungeons.get_mut(&DUNGEON).unwrap()[0];
