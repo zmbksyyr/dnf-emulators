@@ -103,6 +103,7 @@ impl App {
                 let DeathReport {
                     object,
                     grants_drops,
+                    credits_experience,
                     reporter,
                 } = crate::diagnostics::parsed(DeathReport::parse(body, id))?;
                 let key = u16::try_from(object)?;
@@ -116,7 +117,9 @@ impl App {
                     }
                     if grants_drops {
                         progress.killed = Some((key, defeat.template));
-                        progress.experience = defeat.experience;
+                        if credits_experience {
+                            progress.experience = defeat.experience;
+                        }
                         progress.boss = defeat.boss;
                     } else {
                         progress.retired_actor = Some(defeat.template);

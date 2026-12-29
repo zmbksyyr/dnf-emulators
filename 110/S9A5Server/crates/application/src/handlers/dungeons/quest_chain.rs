@@ -847,15 +847,15 @@ fn v50_story_layers_helpers_and_town_movie() -> Result<()> {
                     .dispatch(&mut s, 39, &body, 104)
                     .with_context(|| format!("任务 {id} 地图 {map} 对象 {key}"))?;
                 if map == 100008324 && m.cinematic_retirement {
-                    let expected = if m.ordinal == 3 {
+                    // 无归属的长报告可参与掉落，首次和重发均不增加个人经验。
+                    if m.ordinal == 3 {
                         assert!(m.experience > 0);
-                        before + u64::from(m.experience)
-                    } else {
-                        before
-                    };
-                    assert_eq!(s.solo.as_ref().unwrap().experience.kill, expected);
-                    app.dispatch(&mut s, 39, &body, 104)?;
-                    assert_eq!(s.solo.as_ref().unwrap().experience.kill, expected);
+                    }
+                    assert!(!replies.iter().any(|p| p.id == 37));
+                    assert_eq!(s.solo.as_ref().unwrap().experience.kill, before);
+                    let repeat = app.dispatch(&mut s, 39, &body, 104)?;
+                    assert!(!repeat.iter().any(|p| p.id == 37));
+                    assert_eq!(s.solo.as_ref().unwrap().experience.kill, before);
                 }
                 if map == 100008324 && !m.cinematic_retirement {
                     assert_eq!(replies.iter().filter(|p| p.id == 29).count(), 1);

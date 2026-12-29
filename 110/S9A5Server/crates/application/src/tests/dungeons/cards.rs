@@ -259,6 +259,43 @@ fn cinematic_boss_does_not_replace_a_combat_boss_on_clear() -> Result<()> {
 }
 
 #[test]
+fn unowned_long_death_keeps_drops_without_personal_experience() -> Result<()> {
+    let mut app = fixture(false, 50)?;
+    let route = &mut app.resources.solo_dungeons.get_mut(&DUNGEON).unwrap()[0];
+    let room = std::sync::Arc::make_mut(&mut route.rooms[0]);
+    for actor in &mut room.monsters {
+        actor.experience = 10;
+    }
+    room.monsters[0].drops = Box::new([resources::quests::milestones::RewardItem {
+        template: 0, quantity: 5,
+    }]);
+    let mut s = enter(&app, 100)?;
+    app.dispatch(&mut s, 37, &[], 101)?;
+    let keys = s.solo.as_ref().unwrap().keys().to_vec();
+    let before = app.db.get(1)?.experience;
+    for (index, owner) in [(0, u16::MAX), (1, 1), (2, 1), (3, u16::MAX)] {
+        let mut report = u32::from(keys[index]).to_le_bytes().to_vec();
+        report.extend(owner.to_le_bytes());
+        report.resize(74, 0);
+        let reply = app.dispatch(&mut s, 39, &report, 102)?;
+        assert_eq!(reply[1].id, 38);
+        assert_eq!(u16at(&reply[1].body, 2)?, u16::from(index == 0));
+        assert_eq!(reply.iter().any(|p| p.id == 37), owner == 1);
+        assert_eq!(reply.iter().any(|p| p.id == 31), index == 3);
+        if index == 0 {
+            assert_eq!(app.db.get(1)?.experience, before);
+            let repeat = app.dispatch(&mut s, 39, &report, 103)?;
+            assert_eq!(u16at(&repeat[1].body, 2)?, 0);
+            assert!(!repeat.iter().any(|p| p.id == 37));
+        }
+    }
+    assert_eq!(s.solo.as_ref().unwrap().experience.kill_total(), 20);
+    app.dispatch(&mut s, 46, &[], 104)?;
+    assert_eq!(app.db.get(1)?.experience, Some(70));
+    Ok(())
+}
+
+#[test]
 fn boss_clear_notifies_only_new_scripted_retirements_before_clear() -> Result<()> {
     let mut app = fixture(false, 0)?;
     let route = &mut app.resources.solo_dungeons.get_mut(&DUNGEON).unwrap()[0];

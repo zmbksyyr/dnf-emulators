@@ -178,7 +178,7 @@ fn solo_kill_awards_experience_and_quest_progress_in_one_checkpoint() {
         body.extend(owner.to_le_bytes());
         body
     };
-    // 只有明确标为 7 的撤场回执不发奖励，普通匿名死亡仍计入击杀。
+    // 无奖励撤场不计经验，六字节匿名兼容报告沿用原击杀逻辑。
     let mut retirement = report(0, u16::MAX);
     retirement.resize(70, 0);
     retirement[68] = 7;
