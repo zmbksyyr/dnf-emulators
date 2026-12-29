@@ -284,7 +284,7 @@ public sealed class Cn115ShopInventory(PvfContentStore stackables, Cn115Inventor
 				PvfDevilContractCatalog devilContracts = equipment.DevilContracts;
 				if (devilContracts == null || !devilContracts.QuestHelpers.Contains(item))
 				{
-					Cn115ItemExpiration.Clear(array4);
+					Cn115ItemExpiration.MarkPermanent(array4, rule2.ExpirationLocal.HasValue || rule2.MonthlyDeletion);
 					goto IL_05a5;
 				}
 			}

@@ -5,9 +5,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Data.Sqlite;
-
 namespace DNF115CN.Persistence;
-
 public sealed class SqliteExplorerStore(SqliteConnectionFactory factory)
 {
 	public IReadOnlyList<long> RegisteredCharacters(long account)
@@ -24,7 +22,6 @@ public sealed class SqliteExplorerStore(SqliteConnectionFactory factory)
 		}
 		return list;
 	}
-
 	public bool RegisterCharacter(long account, long character, byte job, byte growth, byte minimumAwakening)
 	{
 		using SqliteConnection sqliteConnection = factory.Open();
@@ -51,7 +48,6 @@ public sealed class SqliteExplorerStore(SqliteConnectionFactory factory)
 		sqliteTransaction.Commit();
 		return true;
 	}
-
 	public bool RemoveCharacter(long account, byte job, byte growth)
 	{
 		using SqliteConnection sqliteConnection = factory.Open();
@@ -63,14 +59,12 @@ public sealed class SqliteExplorerStore(SqliteConnectionFactory factory)
 		sqliteCommand.ExecuteNonQuery();
 		return true;
 	}
-
 	public ExplorerCollectionReceipt? FindBookRegistration(long account, string operation)
 	{
 		using SqliteConnection sqliteConnection = factory.Open();
 		using SqliteTransaction tx = sqliteConnection.BeginTransaction();
 		return ReadBookReceipt(sqliteConnection, tx, account, operation);
 	}
-
 	private static ExplorerCollectionReceipt? ReadBookReceipt(SqliteConnection db, SqliteTransaction tx, long account, string operation)
 	{
 		using SqliteCommand sqliteCommand = db.CreateCommand();
@@ -81,7 +75,6 @@ public sealed class SqliteExplorerStore(SqliteConnectionFactory factory)
 		using SqliteDataReader sqliteDataReader = sqliteCommand.ExecuteReader();
 		return sqliteDataReader.Read() ? checked(new ExplorerCollectionReceipt(sqliteDataReader.GetInt64(0), (uint)sqliteDataReader.GetInt64(1), (short)sqliteDataReader.GetInt32(2), (uint)sqliteDataReader.GetInt64(3))) : null;
 	}
-
 	private static void SaveBookReceipt(SqliteConnection db, SqliteTransaction tx, long account, long character, uint book, short slot, uint item, string? operation)
 	{
 		if (operation == null)
@@ -99,7 +92,6 @@ public sealed class SqliteExplorerStore(SqliteConnectionFactory factory)
 		sqliteCommand.Parameters.AddWithValue("$i", item);
 		sqliteCommand.ExecuteNonQuery();
 	}
-
 	public ExplorerBookState Book(long account, uint book)
 	{
 		if (book > 1)
@@ -110,7 +102,6 @@ public sealed class SqliteExplorerStore(SqliteConnectionFactory factory)
 		using SqliteTransaction tx = sqliteConnection.BeginTransaction();
 		return ReadBook(sqliteConnection, tx, account, book);
 	}
-
 	private static ExplorerBookState ReadBook(SqliteConnection db, SqliteTransaction tx, long account, uint book)
 	{
 		checked
@@ -140,7 +131,6 @@ public sealed class SqliteExplorerStore(SqliteConnectionFactory factory)
 			return new ExplorerBookState(list, list2);
 		}
 	}
-
 	public ExplorerRegistrationStatus RegisterBook(long account, long character, uint book, InventoryItemRecord expected, uint canonical, bool consume, uint count, IReadOnlyList<ExplorerCollectionPlan> plans, long now, string? operation = null)
 	{
 		if (book > 1 || canonical == 0 || count == 0 || expected.Address.Space != 0 || expected.State.Length != 212 || !plans.Any((ExplorerCollectionPlan p) => p.Items.Contains(canonical)))
@@ -237,7 +227,6 @@ public sealed class SqliteExplorerStore(SqliteConnectionFactory factory)
 		sqliteTransaction.Commit();
 		return ExplorerRegistrationStatus.Applied;
 	}
-
     public (byte[] Name, long Experience, string CreatedAt)? VisibleOverview(long account, long character)
     {
         using var db = factory.Open();
@@ -254,7 +243,6 @@ public sealed class SqliteExplorerStore(SqliteConnectionFactory factory)
         using var reader = command.ExecuteReader();
         return reader.Read() ? ((byte[])reader[0], reader.GetInt64(1), reader.GetString(2)) : null;
     }
-
 	public long? ContributedExperience(long account)
 	{
 		using SqliteConnection sqliteConnection = factory.Open();
@@ -263,7 +251,6 @@ public sealed class SqliteExplorerStore(SqliteConnectionFactory factory)
 		sqliteCommand.CommandText = "SELECT (SELECT COALESCE(SUM(experience),0) FROM account_explorer_contribution WHERE account_id=$a) FROM account WHERE account_id=$a";
 		return (sqliteCommand.ExecuteScalar() is long value) ? new long?(value) : ((long?)null);
 	}
-
 	public ExplorerPurchaseStatus? FindPurchase(long account, long character, string operation, byte shop, uint item, uint quantity)
 	{
 		using SqliteConnection sqliteConnection = factory.Open();
@@ -278,6 +265,15 @@ public sealed class SqliteExplorerStore(SqliteConnectionFactory factory)
 			return null;
 		}
 		return (sqliteDataReader.GetInt64(0) == character && sqliteDataReader.GetInt32(1) == shop && sqliteDataReader.GetInt64(2) == item && sqliteDataReader.GetInt64(3) == quantity) ? ExplorerPurchaseStatus.Replayed : ExplorerPurchaseStatus.Invalid;
+	}
+	public byte[]? ReadName(long account)
+	{
+		using SqliteConnection sqliteConnection = factory.Open();
+		using SqliteCommand sqliteCommand = sqliteConnection.CreateCommand();
+		sqliteCommand.Parameters.AddWithValue("$a", account);
+		sqliteCommand.CommandText = "SELECT name FROM account_explorer WHERE account_id=$a";
+		object? value = sqliteCommand.ExecuteScalar();
+		return (value is byte[] bytes && bytes.Length != 0) ? bytes : null;
 	}
 
 	public ExplorerAccountState? Read(long account, IReadOnlyList<ExplorerCurrencyRule> rules, string period)
@@ -329,7 +325,6 @@ public sealed class SqliteExplorerStore(SqliteConnectionFactory factory)
 			return new ExplorerAccountState(experience, createdAt, name, list, dictionary);
 		}
 	}
-
 	public ExplorerPurchaseStatus Purchase(long account, long character, string operation, ExplorerPurchaseRule offer, uint quantity, IReadOnlyList<ExplorerCurrencyRule> rules, string period, IReadOnlyList<CashShopDelivery> deliveries, IReadOnlyList<InventoryStackUpdate> updates)
 	{
 		ValidateRules(rules, period);
@@ -416,7 +411,6 @@ public sealed class SqliteExplorerStore(SqliteConnectionFactory factory)
 		sqliteTransaction.Commit();
 		return ExplorerPurchaseStatus.Applied;
 	}
-
 	private static bool Exists(SqliteConnection db, SqliteTransaction tx, long account)
 	{
 		using SqliteCommand sqliteCommand = db.CreateCommand();
@@ -427,7 +421,6 @@ public sealed class SqliteExplorerStore(SqliteConnectionFactory factory)
 		sqliteCommand.CommandText = "SELECT COUNT(*) FROM account_explorer WHERE account_id=$a";
 		return Convert.ToInt64(sqliteCommand.ExecuteScalar()) == 1;
 	}
-
 	private static void ValidateRules(IReadOnlyList<ExplorerCurrencyRule> rules, string period)
 	{
 		if (period.Length != 6 || !period.All(char.IsAsciiDigit) || rules.Select((ExplorerCurrencyRule r) => r.Shop).Distinct().Count() != rules.Count || rules.Any((ExplorerCurrencyRule r) => r.Shop > 4 || (r.ExperiencePerPoint != 0 && r.PointsPerStep == 0)))
@@ -435,7 +428,6 @@ public sealed class SqliteExplorerStore(SqliteConnectionFactory factory)
 			throw new ArgumentException("Invalid explorer currency rules/period");
 		}
 	}
-
 	private static void Sync(SqliteConnection db, SqliteTransaction tx, long account, IReadOnlyList<ExplorerCurrencyRule> rules, string period)
 	{
 		using SqliteCommand sqliteCommand = db.CreateCommand();

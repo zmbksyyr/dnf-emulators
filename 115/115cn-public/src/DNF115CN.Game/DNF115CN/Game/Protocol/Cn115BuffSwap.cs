@@ -87,6 +87,8 @@ public sealed class Cn115BuffSwap(SqliteBuffSwapStore saved, SqliteInventoryStor
 					continue;
 				}
 				int itemBonus = ReadItemSkillLevelUp(reg.Item.Item, jobToken, skillId, isEquipment: true);
+				if (inventory.Rule(reg.Item.Item)?.Type == "[title name]")
+					itemBonus += Cn115TitleRandomEnchants.ResolveStateSkillLevel(inventory.DocumentsForEnchant, reg.Item.State, jobToken, skillId);
 				if (reg.Item.State.Length >= 19)
 				{
 					var ench = EquipmentEnhancementCn115.Read(reg.Item.State);

@@ -51,6 +51,8 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 
 	public PvfBoostUpTrainingItemRestrictions? TrainingRestrictions { get; set; }
 
+	public Func<CharacterRecord, byte[]?>? ExplorerName { get; set; }
+
 	public Func<CharacterRecord, uint>? ExplorerLevel { get; set; }
 
 	public Func<CharacterRecord, long?>? AccountExperience { get; set; }
@@ -662,7 +664,7 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 					{
 						dateTime = Cn110WeeklyEquipmentExpiry.Deadline(pvfContentRecord, dateTime, (time ?? TimeProvider.System).GetUtcNow());
 					}
-					if (ItemsNeverExpire ? Cn115ItemExpiration.Clear(array) : Cn115ItemExpiration.FillMissing(array, dateTime))
+					if (ItemsNeverExpire ? Cn115ItemExpiration.MarkPermanent(array, dateTime.HasValue) : Cn115ItemExpiration.FillMissing(array, dateTime))
 					{
 						(SqliteAccountCommonItemStore.IsAccountSpace(item.Address.Space) ? list2 : list).Add(new InventoryStateUpdate(item.Instance, item.State, array));
 					}
@@ -1267,17 +1269,27 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 		}).ToArray();
 	}
 
+	internal DNF115CN.Pvf.PvfDocuments? DocumentsForEnchant => stackables?.Runtime ?? content.Runtime;
+	public Func<CharacterRecord, uint>? SelectedWeaponLook { get; set; }
+	public Cn115Skins? WeaponSkins { get; set; }
+
 	public TownSlayerEntityCn115.Equipment[] Appearance(CharacterRecord character)
 	{
 		return Appearance(character, Items(character));
 	}
 
-	private TownSlayerEntityCn115.Equipment[] Appearance(CharacterRecord character, IReadOnlyList<InventoryItemRecord> items, bool transient = false)
+	private const uint ClearWeaponAvatar = 401600052;
+
+	private TownSlayerEntityCn115.Equipment[] Appearance(CharacterRecord character, IReadOnlyList<InventoryItemRecord> items, bool transient = false, bool skipTownLook = false, bool roster = false)
 	{
 		var links = transient ? null : store.AppearanceLinks(character.AccountId, character.Id);
+		uint weaponLook = !transient && items.Any(i => i.Address == new ItemAddress(3, 12))
+			? SelectedWeaponLook?.Invoke(character) ?? 0 : 0;
 		bool shield = character.Job == 12;
 		return items.Where((InventoryItemRecord i) =>
 		{
+			// Only the roster preview may omit an avatar. The actual equipped list must keep slot 10.
+			if (roster && weaponLook != 0 && i.Address.Slot == 10) return false;
 			bool flag = i.Address.Space == 3;
 			if (flag)
 			{
@@ -1292,25 +1304,42 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 		}).Select((InventoryItemRecord item) =>
 		{
 			byte[] array = new byte[26];
+			InventoryItemRecord? lookSource = null;
 			if (links != null && links.TryGetValue(item.Instance, out var look))
 			{
 				InventoryItemRecord inventoryItemRecord = items.FirstOrDefault((InventoryItemRecord i) => i.Instance == look);
 				if ((object)inventoryItemRecord != null && ValidCloneSource(item, inventoryItemRecord))
 				{
 					BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(13), inventoryItemRecord.Item);
+					lookSource = inventoryItemRecord;
 				}
 			}
-			if (Shape(item.Item) != TownEquipmentCn115.Shape.Avatar)
+			bool avatar = Shape(item.Item) == TownEquipmentCn115.Shape.Avatar;
+			if (!avatar)
 			{
 				array[0] = (byte)(EquipmentEnhancementCn115.Read(item.State).Reinforcement << 1);
 			}
-			return new TownSlayerEntityCn115.Equipment(checked((byte)item.Address.Slot), item.Item, new byte[4], array);
+			byte[] appearance = (lookSource ?? item).Auxiliary;
+			byte[] data = new byte[4];
+			if (avatar && appearance != null && appearance.Length != 0)
+			{
+				Array.Copy(appearance, data, Math.Min(4, appearance.Length));
+			}
+			uint visibleItem = item.Address.Slot == 12 && weaponLook != 0 ? weaponLook : item.Item;
+			if (!skipTownLook && weaponLook != 0 && item.Address.Slot == 10)
+			{
+				// Ordinary avatars ignore the visual source. Use a clear template only in the town preview.
+				if (!IsClone(item.Item) && Rule(ClearWeaponAvatar) is { Type: "[weapon avatar]" } clear &&
+				    clear.Jobs.Contains("[all]") && IsClone(ClearWeaponAvatar))
+					visibleItem = ClearWeaponAvatar;
+				BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(13), weaponLook);
+			}
+			return new TownSlayerEntityCn115.Equipment(checked((byte)item.Address.Slot), visibleItem, data, array);
 		}).ToArray();
 	}
-
 	public CharacterRosterCn115.Equipment[] RosterAppearance(CharacterRecord character)
 	{
-		return (from appearance in Appearance(character)
+		return (from appearance in Appearance(character, Items(character), skipTownLook: true, roster: true)
 			select new CharacterRosterCn115.Equipment(appearance.Slot, appearance.ItemId, appearance.Data, appearance.Tail)).ToArray();
 	}
 
@@ -1384,7 +1413,14 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 	{
 		byte[] array = FameStateCn115.Entity(Convert.FromHexString(options.TownEntityStateHex), fame);
 		array = RosterUnlocks?.ProjectEntity(character.AccountId, character.Id, array, character.Level) ?? array;
-		return ArtifactAvatars?.Project(character, array) ?? array;
+		array = ArtifactAvatars?.Project(character, array) ?? array;
+		if (ExplorerName != null && array.Length >= 55)
+		{
+			byte[]? name = ExplorerName(character);
+			array.AsSpan(39, 16).Clear();
+			if (name != null) name.AsSpan(0, Math.Min(16, name.Length)).CopyTo(array.AsSpan(39));
+		}
+		return array;
 	}
 
 	public byte[] BuildAppearance(GameConnectionState connection, CharacterRecord character)
@@ -1394,6 +1430,8 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 
 	private byte[] BuildAppearance(GameConnectionState connection, CharacterRecord character, IReadOnlyList<InventoryItemRecord>? items, uint? fame)
 	{
+		var visual = Appearance(character, items ?? Items(character));
+		if (Cn115ArtifactAvatars.InTown(connection)) visual = TownArtifactAppearance(character, visual, out _);
 		byte[] array = TownSlayerEntityCn115.Build(new TownSlayerEntityCn115.Body(connection.Cn115ServerNo, connection.Cn115ChannelNo, EntityState(character, fame ?? Fame(character)), checked((ushort)character.Id), character.NameBytes, new byte[5]
 		{
 			character.Job,
@@ -1401,7 +1439,7 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 			character.Level,
 			0,
 			0
-		}, Appearance(character, items ?? Items(character)), EntityTail(character, connection.Cn115ServerNo)));
+		}, visual, EntityTail(character, connection.Cn115ServerNo)));
 		return Cn115PacketCipher.BuildOp2(connection.Cn115KeyMaterial, array, compressed: true);
 	}
 
@@ -1537,6 +1575,7 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 		await SendAvatarSourcePositionsAsync(connection, character, ct);
 		await connection.Sink.SendAsync(frames[0], "CN115 saved equipment appearance", ct);
 		await connection.Sink.SendAsync(frames[1], "CN115 saved equipment stats", ct);
+		if (WeaponSkins != null) await WeaponSkins.RestoreWeaponAsync(connection, character, ct);
 		if (frames.Length == 3)
 		{
 			await connection.Sink.SendAsync(frames[2], "CN115 restore scene state after equipment refresh", ct);
@@ -1875,6 +1914,7 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 			if (stamp.Account == character.AccountId && stamp.Character == character.Id && connection.Session.Owns(stamp))
 			{
 				connection.FullInventorySent = stamp;
+				if (WeaponSkins != null) await WeaponSkins.RestoreWeaponAsync(connection, character, ct, "bags");
 			}
 		}
 	}

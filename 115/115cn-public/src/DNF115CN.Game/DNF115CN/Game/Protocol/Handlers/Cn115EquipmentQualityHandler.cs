@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using DNF115CN.Game.Diagnostics;
@@ -14,7 +15,6 @@ namespace DNF115CN.Game.Protocol.Handlers;
 public sealed class Cn115EquipmentQualityHandler(
 	ICharacterStore characters,
 	Cn115EquipmentQuality service,
-	Cn115Inventory inventory,
 	IProtocolLog log,
 	Cn115Storage? storage = null) : IGameMessageHandler
 {
@@ -60,36 +60,62 @@ public sealed class Cn115EquipmentQualityHandler(
 			identity = Cn115PacketCipher.Transform(keys, OpCode, frame.Span.Slice(13), encrypt: false);
 			ushort seq = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
 			string key = Cn110EconomicWireReplayR130.Resolve(character.AccountId, character.Id, "kaleido:81", seq, identity);
-			Cn115EquipmentQuality.Outcome outcome = service.Reset(character, key, identity, new byte[5]);
+			Cn115EquipmentQuality.Outcome outcome = service.Reset(character, key, identity);
 			committed = true;
 
 			if (!connection.Session.Owns(stamp))
 			{
 				return;
 			}
-			// Deliver N14 target slot update BEFORE S81 so client reads the updated quality seed when KaleidoBoxWindow refreshes.
-			ItemAddress[] editSlots = outcome.ConsumedBagAddress.HasValue
-				? [outcome.TargetAddress, outcome.ConsumedBagAddress.Value]
-				: [outcome.TargetAddress];
-			await inventory.SendEquipmentEditSlotsAsync(connection, character, stamp, editSlots, ct);
-			if (!connection.Session.Owns(stamp))
-			{
-				return;
-			}
+			// Native order verified on the live 56.0.21 client: S2C 81 receipt (9 bytes) first,
+			// then only the box row and target row as single-row N14 updates. Full bag snapshots
+			// and equipment stat refreshes would close KaleidoBoxWindow before the animation plays.
 			byte[] encrypted = Cn115PacketCipher.Transform(keys, OpCode, outcome.Use.Response, encrypt: true);
 			await connection.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, encrypted), "CN115 quality reset result", ct);
 			if (!connection.Session.Owns(stamp))
 			{
 				return;
 			}
-			await inventory.SendBagsAsync(connection, character, ct);
-			if (outcome.UsedVault && storage != null && connection.Session.Owns(stamp))
+
+			if (outcome.UsedVault)
 			{
-				await storage.SendAsync(connection, character, ct);
+				if (storage != null)
+				{
+					await storage.SendAsync(connection, character, ct);
+					if (!connection.Session.Owns(stamp))
+					{
+						return;
+					}
+				}
+				byte[] vaultTarget = BuildRecord(outcome.TargetAddress.Slot, outcome.TargetState);
+				await SendRowListAsync(connection, keys, outcome.TargetAddress.Space, [vaultTarget], "CN115 quality reset worn", ct);
 			}
-			if (connection.Session.Owns(stamp))
+			else if (outcome.ConsumedBagAddress.HasValue)
 			{
-				await inventory.RefreshAsync(connection, character, ct);
+				ItemAddress boxAddress = outcome.ConsumedBagAddress.Value;
+				byte[] boxRecord = outcome.BoxRemaining == 0 || outcome.BoxState is not { Length: 212 }
+					? new byte[212]
+					: outcome.BoxState.ToArray();
+				BinaryPrimitives.WriteInt16LittleEndian(boxRecord.AsSpan(0), boxAddress.Slot);
+				byte[] targetRecord = BuildRecord(outcome.TargetAddress.Slot, outcome.TargetState);
+				if (outcome.TargetAddress.Space == 0)
+				{
+					await SendRowListAsync(connection, keys, 0, [boxRecord, targetRecord], "CN115 quality reset inventory", ct);
+				}
+				else
+				{
+					await SendRowListAsync(connection, keys, 0, [boxRecord], "CN115 quality reset box", ct);
+					if (!connection.Session.Owns(stamp))
+					{
+						return;
+					}
+					await SendRowListAsync(connection, keys, outcome.TargetAddress.Space, [targetRecord], "CN115 quality reset target", ct);
+				}
+			}
+			else
+			{
+				byte[] targetRecord = BuildRecord(outcome.TargetAddress.Slot, outcome.TargetState);
+				await SendRowListAsync(connection, keys, outcome.TargetAddress.Space, [targetRecord], "CN115 quality reset target", ct);
 			}
 			if (!outcome.Use.Replayed)
 			{
@@ -106,5 +132,34 @@ public sealed class Cn115EquipmentQualityHandler(
 			}
 			log.Write(ProtocolLogLevel.Warn, "KALEIDO", $"Rejected op81: {ex.Message}; body={((identity == null) ? "<undecrypted>" : Convert.ToHexString(identity))}", connection.ConnectionId);
 		}
+	}
+
+	private static byte[] BuildRecord(short slot, byte[] state)
+	{
+		byte[] record = state.Length == 212 ? state.ToArray() : new byte[212];
+		BinaryPrimitives.WriteInt16LittleEndian(record.AsSpan(0), slot);
+		return record;
+	}
+
+	private static async Task SendRowListAsync(
+		GameConnectionState connection,
+		byte[] keys,
+		byte space,
+		byte[][] records,
+		string label,
+		CancellationToken ct)
+	{
+		int length = 3 + records.Length * 212;
+		byte[] body = new byte[(length + 7) / 8 * 8];
+		body[0] = space;
+		BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(1), checked((ushort)records.Length));
+		int offset = 3;
+		foreach (byte[] record in records)
+		{
+			record.CopyTo(body, offset);
+			offset += 212;
+		}
+		byte[] wire = Cn115PacketCipher.Transform(keys, 14, body, encrypt: true);
+		await connection.Sink.SendAsync(GamePacketCn115.Seal(0, 14, wire), label, ct);
 	}
 }

@@ -318,6 +318,13 @@ public sealed class Cn115EtcItemHandler(ICharacterStore characters, Cn115AvatarC
 			array = inventoryUseResult.Response;
 			log.Write(ProtocolLogLevel.Info, "ITEM", $"Avatar conversion committed replay={inventoryUseResult.Replayed}", connection.ConnectionId);
 		}
+		catch (Cn115Skins.WeaponRegistrationRefused ex) when (request != null)
+		{
+			log.Write(ProtocolLogLevel.Info, "SKINS", $"Weapon registration refused slot={request.SourceSlot}: {ex.Message}", connection.ConnectionId);
+			if (!connection.Session.Owns(r44Identity)) return;
+			await connection.Sink.SendAsync(Cn110EquipmentWave2.EquipmentNotice(keys, ex.Message), "Weapon appearance refused", ct);
+			array = ex.Response(request);
+		}
 		catch (Exception ex) when (!cubeCommitted && !delegated && (ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException))
 		{
 			log.Write(ProtocolLogLevel.Warn, "ITEM", $"Etc item not consumed (action={request?.Action}, slot={request?.SourceSlot}): {ex.Message}", connection.ConnectionId);

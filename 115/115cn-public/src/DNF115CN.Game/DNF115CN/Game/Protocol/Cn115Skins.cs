@@ -12,6 +12,33 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class Cn115Skins(PvfSkinCatalog catalog, SqliteSkinStore store, SqliteInventoryStore items, PvfContentStore stackables, Cn115Inventory inventory, Cn115BootstrapOptions options)
 {
+	public bool WeaponRegistration { get; init; }
+	public TimeProvider Clock { get; init; } = TimeProvider.System;
+	public sealed class WeaponRegistrationRefused(string message, bool alreadyOwned = false) : Exception(message)
+	{
+		public byte[] Response(EtcItemCn115.Request request) => alreadyOwned
+			? EtcItemCn115.Result(request, consumed: 0)
+			: EtcItemCn115.Result(request, 1);
+	}
+
+	private bool CanCollect(CharacterRecord character, uint id)
+	{
+		if (id is 0 or uint.MaxValue || catalog.Page(id).HasValue) return false;
+		var rule = inventory.Rule(id);
+		var job = PvfEnchantmentRules.ResolveJobToken(character.Job, inventory.JobToken(character));
+		return rule?.Type == "[weapon]" && (rule.Jobs.Contains("[all]") || (job != null && rule.Jobs.Contains(job)));
+	}
+
+	public uint[] WeaponPage(CharacterRecord character, SkinOwnership owned) =>
+		owned.Character.Where(id => CanCollect(character, id)).Distinct().Order().ToArray();
+
+	public uint ActiveWeapon(CharacterRecord character)
+	{
+		if (!WeaponRegistration) return 0;
+		uint id = store.SelectedWeapon(character.AccountId, character.Id);
+		return CanCollect(character, id) ? id : 0;
+	}
+
 	public const uint RegisterAction = 198u;
 
 	public const uint LegacyRegisterAction = 169u;
@@ -74,6 +101,14 @@ public sealed class Cn115Skins(PvfSkinCatalog catalog, SqliteSkinStore store, Sq
 		{
 			throw new InvalidDataException($"Unsupported skin selection context {r.Context} for category {r.Category}");
 		}
+		if (r.Category == 4)
+		{
+			uint id = r.Ids[0];
+			if (!WeaponRegistration || r.Ids.Skip(1).Any(v => v != 0) || (id != 0 && !CanCollect(character,id)) ||
+			    !store.SelectWeapon(character.AccountId, character.Id, id))
+				throw new InvalidDataException("Weapon appearance not owned or incompatible");
+			return r;
+		}
 		int count = SkinStorageCn115.Width(r.Category);
 		if (r.Ids.Skip(count).Any((uint i) => i != 0) || r.Ids.Take(count).Where((uint id, int i) => !catalog.Fits(id, r.Category, i)).Any())
 		{
@@ -100,9 +135,21 @@ public sealed class Cn115Skins(PvfSkinCatalog catalog, SqliteSkinStore store, Sq
 		}
 		InventoryItemRecord inventoryItemRecord = items.List(character.AccountId, character.Id).SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(0, r.SourceSlot)) ?? throw new InvalidDataException("Missing owned skin consumable");
 		PvfContentRecord pvfContentRecord = stackables.FindStackable(inventoryItemRecord.Item) ?? throw new InvalidDataException("Missing skin item PVF");
-		SkinUnlock skinUnlock = catalog.Unlock(pvfContentRecord, inventory.ItemsNeverExpire);
+		uint? weapon = null;
+		if (WeaponRegistration && inventoryItemRecord.Item is 10308800 or 490012391)
+		{
+			if (inventoryItemRecord.State.Length != 212 || Cn110InventorySortLocks.Locked(inventoryItemRecord.State) || inventoryItemRecord.State[109] != 0)
+				throw new WeaponRegistrationRefused("道具已锁定或状态异常。");
+			weapon = EquipmentEnhancementCn115.Read(inventoryItemRecord.State).Card;
+			if (!CanCollect(character, weapon.Value))
+				throw new WeaponRegistrationRefused("该外观不适用于当前职业，或来源武器无效。");
+			var owned = store.Read(character.AccountId, character.Id);
+			if (owned.Character.Contains(weapon.Value) || owned.Account.Contains(weapon.Value))
+				throw new WeaponRegistrationRefused("已收藏该武器外观，道具未消耗。", alreadyOwned: true);
+		}
+		SkinUnlock skinUnlock = catalog.Unlock(pvfContentRecord, inventory.ItemsNeverExpire, weapon);
 		PvfConsumableRules.Rule rule = PvfConsumableRules.Read(pvfContentRecord, inventory.ItemsNeverExpire);
-		DateTimeOffset utcNow = DateTimeOffset.UtcNow;
+		DateTimeOffset utcNow = Clock.GetUtcNow();
 		string[] unhandled = rule.UnhandledSections.Where((string s) => !SkinMetadata.Contains(s)).ToArray();
 		if (unhandled.Length != 0)
 		{
@@ -144,7 +191,10 @@ public sealed class Cn115Skins(PvfSkinCatalog catalog, SqliteSkinStore store, Sq
 			obj = null;
 		}
 		InventoryUseCooldown cooldown = (InventoryUseCooldown)obj;
-		return items.UseOnce(character.AccountId, character.Id, key, identity, inventoryItemRecord, array, Array.Empty<InventoryGrant>(), EtcItemCn115.Result(r, 0), null, cooldown, null, 0L, null, null, null, null, skinUnlock, null, null, null, null, null, null, null, null, null, null, null, 0) ?? throw new InvalidDataException("Skin is already owned, on cooldown or source changed; no item consumed");
+		var result = items.UseOnce(character.AccountId, character.Id, key, identity, inventoryItemRecord, array, Array.Empty<InventoryGrant>(), EtcItemCn115.Result(r, 0), null, cooldown, null, 0L, null, null, null, null, skinUnlock, null, null, null, null, null, null, null, null, null, null, null, 0);
+		if (result == null && weapon.HasValue)
+			throw new WeaponRegistrationRefused("武器外观正在冷却、已收藏或道具状态已变化，请核对后再试。");
+		return result ?? throw new InvalidDataException("Skin is already owned, on cooldown or source changed; no item consumed");
 	}
 
 	private uint[] ResolveSelected(CharacterRecord character, SkinOwnership owned, uint category)
@@ -192,6 +242,11 @@ public sealed class Cn115Skins(PvfSkinCatalog catalog, SqliteSkinStore store, Sq
 				.ToArray();
 			await SendAsync(connection, 0, 1545, SkinStorageCn115.Owned(page, character2, account, trailer), ct);
 		}
+		if (WeaponRegistration)
+		{
+			await SendAsync(connection, 0, 1545, SkinStorageCn115.Owned(4, WeaponPage(character, owned), Array.Empty<uint>(), trailer), ct);
+			await SendAsync(connection, 0, 1546, SkinStorageCn115.Selected(4, [ActiveWeapon(character)], trailer), ct);
+		}
 		foreach (uint category in Categories)
 		{
 			uint[] ids = ResolveSelected(character, owned, category);
@@ -200,8 +255,70 @@ public sealed class Cn115Skins(PvfSkinCatalog catalog, SqliteSkinStore store, Sq
 		}
 	}
 
+	// Keep the equipped avatar in the equipment list. Apply the visual selection after the list.
+	public Action<GameConnectionState, string, uint>? WeaponRestored { get; set; }
+
+	private sealed class LoginSelection
+	{
+		public SemaphoreSlim Gate { get; } = new(1, 1);
+		public DNF115CN.Game.Sessions.LogicalSession.IdentityStamp? Completed;
+	}
+	private readonly System.Runtime.CompilerServices.ConditionalWeakTable<GameConnectionState, LoginSelection> loginSelections = new();
+
+	// Confirm the saved weapon selection once per character login, before entering a dungeon.
+	public async Task ApplySavedWeaponAsync(GameConnectionState connection, CharacterRecord character, CancellationToken ct)
+	{
+		var session = connection.Session;
+		var stamp = session.ReadIdentity();
+		if (!WeaponRegistration || stamp.Account != character.AccountId || stamp.Character != character.Id ||
+		    !session.Owns(stamp) || connection.Cn115KeyMaterial is not { Length: 334 }) return;
+		var login = loginSelections.GetValue(connection, _ => new LoginSelection());
+		await login.Gate.WaitAsync(ct);
+		try
+		{
+			if (!session.Owns(stamp) || connection.QuestAdventure != null) return;
+			if (login.Completed == stamp)
+			{
+				await RestoreWeaponAsync(connection, character, ct, "town-return");
+				return;
+			}
+			uint id = ActiveWeapon(character);
+			if (id != 0 && session.Owns(stamp))
+			{
+				uint[] ids = new uint[20];
+				ids[0] = id;
+				await SendAsync(connection, 0, 1546, SkinStorageCn115.Selected(4, [id], trailer), ct);
+				if (!session.Owns(stamp) || connection.QuestAdventure != null) return;
+				await SendAsync(connection, 1, 1565, SkinStorageCn115.Acknowledge(new(4, 0, ids), trailer), ct);
+				WeaponRestored?.Invoke(connection, "login-apply", id);
+			}
+			if (session.Owns(stamp)) login.Completed = stamp;
+		}
+		finally { login.Gate.Release(); }
+	}
+
+	public async Task RestoreWeaponAsync(GameConnectionState connection, CharacterRecord character, CancellationToken ct, string reason = "equipment")
+	{
+		var stamp = connection.Session.ReadIdentity();
+		if (!WeaponRegistration || stamp.Account != character.AccountId || stamp.Character != character.Id ||
+		    !connection.Session.Owns(stamp) || connection.Cn115KeyMaterial is not { Length: 334 }) return;
+		uint id = ActiveWeapon(character);
+		if (id != 0 && connection.Session.Owns(stamp))
+		{
+			await SendAsync(connection, 0, 1546, SkinStorageCn115.Selected(4, [id], trailer), ct);
+			WeaponRestored?.Invoke(connection, reason, id);
+		}
+	}
+
 	public async Task SendSelectionAsync(GameConnectionState connection, CharacterRecord character, SkinStorageCn115.Selection selection, CancellationToken ct)
 	{
+		if (selection.Category == 4 && inventory.CanBuildAppearance)
+		{
+			var stamp = connection.Session.ReadIdentity();
+			if (stamp.Account != character.AccountId || stamp.Character != character.Id || !connection.Session.Owns(stamp)) return;
+			await connection.Sink.SendAsync(inventory.BuildAppearance(connection, character), "Weapon appearance refresh", ct);
+			if (!connection.Session.Owns(stamp)) return;
+		}
 		if (selection.Category == 0)
 		{
 			SkinOwnership owned = store.Read(character.AccountId, character.Id);

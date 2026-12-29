@@ -168,7 +168,7 @@ public sealed class PvfApostateCastleCatalog
 			select new Warp(new Position(w.Item1, w.Item2), new Position(w.Item3, w.Item4))).ToArray();
 		Warps = (from w in PvfAdventureBuilder.Warps(readOnlyList.ToArray())
 			select new Warp(new Position(w.Item1, w.Item2), new Position(w.Item3, w.Item4))).ToArray();
-		Drops = new PvfConquest115DropPool(readOnlyList, ctp, read("etc/dungeondroptablebygroup.etc"), findEquipment, findStackable);
+		Drops = new PvfConquest115DropPool(readOnlyList, ctp, read("etc/dungeondroptablebygroup.etc"), findEquipment, findStackable, requireHighestEquipmentLevel: true);
 		RulesHash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
 		{
 			Ctp = ctp.Sha256,
@@ -328,7 +328,11 @@ public sealed class PvfConquest115DropPool
 
 	public FixedItem? MonsterPiece { get; }
 
-	public PvfConquest115DropPool(IReadOnlyList<PvfToken> dungeonTokens, PvfCompiledTable ctp, IReadOnlyList<PvfToken> dropTableTokens, Func<uint, PvfContentRecord?> findEquipment, Func<uint, PvfContentRecord?> findStackable)
+	public PvfBoosterTable.Group[] TingRewardGroups { get; }
+
+	public PvfBoosterTable.Group[] MonsterPieceGroups { get; }
+
+	public PvfConquest115DropPool(IReadOnlyList<PvfToken> dungeonTokens, PvfCompiledTable ctp, IReadOnlyList<PvfToken> dropTableTokens, Func<uint, PvfContentRecord?> findEquipment, Func<uint, PvfContentRecord?> findStackable, bool requireHighestEquipmentLevel = false)
 	{
 		IReadOnlyList<PvfToken> tokens = PvfSpecialFields.Blocks(dungeonTokens, "difficulty dropitem group list").Single();
 		int[] source = ParseNormalGroupIndices(PvfSpecialFields.Integers(PvfSpecialFields.Blocks(tokens, "group info").Single(), "normal group index"));
@@ -359,6 +363,10 @@ public sealed class PvfConquest115DropPool
 					list.Add(new EquipmentCandidate((uint)item[0], item[1], num2));
 				}
 			}
+		}
+		if (requireHighestEquipmentLevel && list.Count > 0)
+		{
+			list = FilterHighestEquipmentLevel(list, findEquipment);
 		}
 		Equipment = list.ToArray();
 		IReadOnlyList<PvfToken>[] customGroups = PvfSpecialFields.Blocks(tokens, "custom group info").ToArray();
@@ -371,9 +379,11 @@ public sealed class PvfConquest115DropPool
 		TingReward = ParseTingReward(ctp, findStackable);
 		int? num3 = PvfCompiledTableHelpers.OptionalInt(ctp, -1L, "[monster piece reward]");
 		MonsterPiece = ((num3.HasValue && num3.GetValueOrDefault() > 0 && findStackable((uint)num3.Value) != null) ? new FixedItem((uint)num3.Value, 1u) : null);
+		TingRewardGroups = ReadBoosterGroups(TingReward, findStackable);
+		MonsterPieceGroups = ReadBoosterGroups(MonsterPiece, findStackable);
 	}
 
-	public PvfConquest115DropPool(IReadOnlyList<PvfToken> dungeonTokens, IReadOnlyList<PvfToken> cosTokens, IReadOnlyList<PvfToken> dropTableTokens, Func<uint, PvfContentRecord?> findEquipment, Func<uint, PvfContentRecord?> findStackable)
+	public PvfConquest115DropPool(IReadOnlyList<PvfToken> dungeonTokens, IReadOnlyList<PvfToken> cosTokens, IReadOnlyList<PvfToken> dropTableTokens, Func<uint, PvfContentRecord?> findEquipment, Func<uint, PvfContentRecord?> findStackable, bool requireHighestEquipmentLevel = false)
 	{
 		IReadOnlyList<PvfToken> tokens = PvfSpecialFields.Blocks(dungeonTokens, "difficulty dropitem group list").Single();
 		int[] source = ParseNormalGroupIndices(PvfSpecialFields.Integers(PvfSpecialFields.Blocks(tokens, "group info").Single(), "normal group index"));
@@ -405,6 +415,10 @@ public sealed class PvfConquest115DropPool
 				}
 			}
 		}
+		if (requireHighestEquipmentLevel && list.Count > 0)
+		{
+			list = FilterHighestEquipmentLevel(list, findEquipment);
+		}
 		Equipment = list.ToArray();
 		IReadOnlyList<PvfToken>[] customGroups = PvfSpecialFields.Blocks(tokens, "custom group info").ToArray();
 		NormalFixed = ParseCustomFixedItems(customGroups, "normal", findStackable);
@@ -416,6 +430,8 @@ public sealed class PvfConquest115DropPool
 		TingReward = ParseTingRewardTokens(cosTokens, findStackable);
 		int? num3 = PvfSpecialFields.OptionalInteger(cosTokens, "monster piece reward");
 		MonsterPiece = ((num3.HasValue && num3.GetValueOrDefault() > 0 && findStackable((uint)num3.Value) != null) ? new FixedItem((uint)num3.Value, 1u) : null);
+		TingRewardGroups = ReadBoosterGroups(TingReward, findStackable);
+		MonsterPieceGroups = ReadBoosterGroups(MonsterPiece, findStackable);
 	}
 
 	public PvfContentRewardRecipe.Selection[] Roll(Random random, bool isMatching, int equipmentCount = 2)
@@ -439,14 +455,116 @@ public sealed class PvfConquest115DropPool
 		FixedItem tingReward = TingReward;
 		if ((object)tingReward != null)
 		{
-			list.Add(new PvfContentRewardRecipe.Selection(tingReward.Item, tingReward.Count, null));
+			AppendOpenedBox(list, random, tingReward, TingRewardGroups);
 		}
 		FixedItem monsterPiece = MonsterPiece;
 		if ((object)monsterPiece != null)
 		{
-			list.Add(new PvfContentRewardRecipe.Selection(monsterPiece.Item, monsterPiece.Count, null));
+			AppendOpenedBox(list, random, monsterPiece, MonsterPieceGroups);
 		}
 		return list.ToArray();
+	}
+
+	// 两个固定礼盒不直接发放：服务器按礼盒 booster 表开奖，把开出的道具（虚拟智能掉落盒由
+	// ResolveSelections 的载体展开变成实际装备）追加在 [normal group index] 抽出的装备之后。
+	private const uint BoosterFailureDummy = 10330673u;
+
+	private static void AppendOpenedBox(List<PvfContentRewardRecipe.Selection> list, Random random, FixedItem box, PvfBoosterTable.Group[] groups)
+	{
+		if (groups.Length == 0)
+		{
+			list.Add(new PvfContentRewardRecipe.Selection(box.Item, box.Count, null));
+			return;
+		}
+		for (int i = 0; i < box.Count; i++)
+		{
+			foreach (PvfBoosterTable.Group group in groups)
+			{
+				long total = 0L;
+				foreach (PvfBoosterTable.Candidate candidate in group.Candidates)
+				{
+					total += candidate.Weight;
+				}
+				for (int draw = 0; draw < group.Draws; draw++)
+				{
+					if (total <= 0)
+					{
+						break;
+					}
+					long ticket = random.NextInt64(total);
+					PvfBoosterTable.Candidate? picked = null;
+					foreach (PvfBoosterTable.Candidate candidate2 in group.Candidates)
+					{
+						if (ticket < candidate2.Weight)
+						{
+							picked = candidate2;
+							break;
+						}
+						ticket -= candidate2.Weight;
+					}
+					if (picked == null || picked.Item == 0 || picked.Item == BoosterFailureDummy)
+					{
+						continue;
+					}
+					list.Add(new PvfContentRewardRecipe.Selection(picked.Item, picked.Quantity, null));
+				}
+			}
+		}
+	}
+
+	private static PvfBoosterTable.Group[] ReadBoosterGroups(FixedItem? box, Func<uint, PvfContentRecord?> findStackable)
+	{
+		if (box == null)
+		{
+			return Array.Empty<PvfBoosterTable.Group>();
+		}
+		PvfContentRecord record = findStackable(box.Item);
+		if (record == null)
+		{
+			return Array.Empty<PvfBoosterTable.Group>();
+		}
+		try
+		{
+			return PvfBoosterTable.Read(record, null, allowEmpty: true);
+		}
+		catch (InvalidDataException)
+		{
+			return Array.Empty<PvfBoosterTable.Group>();
+		}
+	}
+
+	private static List<EquipmentCandidate> FilterHighestEquipmentLevel(List<EquipmentCandidate> list, Func<uint, PvfContentRecord?> findEquipment)
+	{
+		// 掉落组里混有低等级/过期的旧装备组（如 Lv100 的 816 件旧换装，权重 300），
+		// 会按权重淹没当前等级装备。这里只保留当前等级最高的那一档装备。
+		Dictionary<uint, int> dictionary2 = new Dictionary<uint, int>();
+		int num4 = int.MinValue;
+		foreach (EquipmentCandidate equipmentCandidate in list)
+		{
+			if (!dictionary2.TryGetValue(equipmentCandidate.Item, out int value2))
+			{
+				value2 = (dictionary2[equipmentCandidate.Item] = EquipmentMinimumLevel(findEquipment(equipmentCandidate.Item)));
+			}
+			if (value2 > num4)
+			{
+				num4 = value2;
+			}
+		}
+		return list.Where((EquipmentCandidate c) => dictionary2[c.Item] >= num4).ToList();
+	}
+
+	private static int EquipmentMinimumLevel(PvfContentRecord? record)
+	{
+		if (record == null || !record.Sections.TryGetProperty("[minimum level]", out JsonElement value) || value.ValueKind != JsonValueKind.Array || value.GetArrayLength() == 0)
+		{
+			return -1;
+		}
+		JsonElement jsonElement = value[0];
+		if (jsonElement.ValueKind != JsonValueKind.Array || jsonElement.GetArrayLength() == 0 || jsonElement[0].ValueKind != JsonValueKind.Number)
+		{
+			return -1;
+		}
+		return jsonElement[0].GetInt32();
 	}
 
 	private static int[] ParseNormalGroupIndices(int[] raw)
@@ -1125,7 +1243,7 @@ public sealed class PvfFinalTrialCatalog
 		}
 		NormalTrials = list2.ToArray();
 		SpecialTrials = list3.ToArray();
-		Drops = new PvfConquest115DropPool(readOnlyList, pvfCompiledTable, read("etc/dungeondroptablebygroup.etc"), findEquipment, findStackable);
+		Drops = new PvfConquest115DropPool(readOnlyList, pvfCompiledTable, read("etc/dungeondroptablebygroup.etc"), findEquipment, findStackable, requireHighestEquipmentLevel: true);
 		RulesHash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
 		{
 			Ctp = pvfCompiledTable.Sha256,
@@ -1347,7 +1465,7 @@ public sealed class PvfMoonLakeCatalog
 		FeverMaxScore = PvfSpecialFields.OptionalInteger(tokens4, "max score") ?? 1000;
 		FeverKillScore = PvfSpecialFields.OptionalInteger(tokens4, "score per kill") ?? 125;
 		Floor1MazeCount = Math.Max(1, Enumerable.Count(source, (PvfToken t) => t.Kind == 3 && t.Label == "maze info"));
-		Drops = new PvfConquest115DropPool(readOnlyList2, readOnlyList, read("etc/dungeondroptablebygroup.etc"), findEquipment, findStackable);
+		Drops = new PvfConquest115DropPool(readOnlyList2, readOnlyList, read("etc/dungeondroptablebygroup.etc"), findEquipment, findStackable, requireHighestEquipmentLevel: true);
 		RulesHash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
 		{
 			Cos = readOnlyList.Select((PvfToken t) => new { t.Kind, t.Bits, t.Text }).ToArray(),
@@ -1519,7 +1637,7 @@ public sealed class PvfNightmareCatalog
 		WeeklyCoinLimit = 4;
 		WeeklyRecruiting = PvfCompiledTableHelpers.ReadArea(pvfCompiledTable, -1L, "[recruiting area]");
 		WeeklyWaiting = PvfCompiledTableHelpers.ReadArea(pvfCompiledTable, -1L, "[party waiting area]");
-		WeeklyDrops = new PvfConquest115DropPool(readOnlyList, pvfCompiledTable, read("etc/dungeondroptablebygroup.etc"), findEquipment, findStackable);
+		WeeklyDrops = new PvfConquest115DropPool(readOnlyList, pvfCompiledTable, read("etc/dungeondroptablebygroup.etc"), findEquipment, findStackable, requireHighestEquipmentLevel: true);
 		ChallengeCapacity = PvfCompiledTableHelpers.PositiveInt(pvfCompiledTable2, -1L, "[member limit for client]");
 		ChallengeFatigue = PvfCompiledTableHelpers.OptionalInt(pvfCompiledTable2, -1L, "[need fatigue]").GetValueOrDefault();
 		ChallengeTimeLimitSeconds = PvfCompiledTableHelpers.PositiveInt(pvfCompiledTable2, -1L, "[dungeon clear limit time]");
@@ -2021,7 +2139,7 @@ public sealed class PvfTempleOfDeathCatalog
 		});
 		Phase1MazeCount = Math.Max(1, array8.Length);
 		Phase2MazeCount = Math.Max(1, Enumerable.Count(source, (PvfToken t) => t.Kind == 3 && t.Label == "maze info"));
-		Drops = new PvfConquest115DropPool(readOnlyList3, readOnlyList, read("etc/dungeondroptablebygroup.etc"), findEquipment, findStackable);
+		Drops = new PvfConquest115DropPool(readOnlyList3, readOnlyList, read("etc/dungeondroptablebygroup.etc"), findEquipment, findStackable, requireHighestEquipmentLevel: true);
 		RulesHash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
 		{
 			Cos = readOnlyList.Select((PvfToken t) => new { t.Kind, t.Bits, t.Text }).ToArray(),
@@ -2474,7 +2592,7 @@ public sealed class PvfZodiacLibraryCatalog
 				select (uint)c[1]).ToArray();
 			Warps = (from w in PvfAdventureBuilder.Warps(readOnlyList.ToArray())
 				select new Warp(new Position(w.Item1, w.Item2), new Position(w.Item3, w.Item4))).ToArray();
-			Drops = new PvfConquest115DropPool(readOnlyList, pvfCompiledTable, read("etc/dungeondroptablebygroup.etc"), findEquipment, findStackable);
+			Drops = new PvfConquest115DropPool(readOnlyList, pvfCompiledTable, read("etc/dungeondroptablebygroup.etc"), findEquipment, findStackable, requireHighestEquipmentLevel: true);
 			RulesHash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
 			{
 				Ctp = pvfCompiledTable.Sha256,

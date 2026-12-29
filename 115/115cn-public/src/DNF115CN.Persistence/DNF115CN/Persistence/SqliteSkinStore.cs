@@ -70,6 +70,46 @@ public sealed class SqliteSkinStore(SqliteConnectionFactory factory)
 		sqliteCommand.ExecuteNonQuery();
 	}
 
+	// Keep the existing category CHECK constraints intact. Removing a collection entry also clears its selection.
+	internal static void EnsureWeaponSelection(SqliteConnection db)
+	{
+		using var cmd = db.CreateCommand();
+		cmd.CommandText = """
+			CREATE TABLE IF NOT EXISTS character_weapon_skin_selection(
+			    character_id INTEGER PRIMARY KEY, skin_id INTEGER NOT NULL,
+			    FOREIGN KEY(character_id,skin_id) REFERENCES character_skin(character_id,skin_id) ON DELETE CASCADE)
+			""";
+		cmd.ExecuteNonQuery();
+	}
+
+	public uint SelectedWeapon(long account, long character)
+	{
+		using var db = factory.Open();
+		using var cmd = db.CreateCommand();
+		cmd.CommandText = "SELECT s.skin_id FROM character_weapon_skin_selection s JOIN character c USING(character_id) JOIN character_skin k USING(character_id,skin_id) WHERE c.account_id=$a AND c.character_id=$c";
+		cmd.Parameters.AddWithValue("$a", account);
+		cmd.Parameters.AddWithValue("$c", character);
+		return checked((uint)(cmd.ExecuteScalar() as long? ?? 0));
+	}
+
+	public bool SelectWeapon(long account, long character, uint id)
+	{
+		using var db = factory.Open();
+		using var tx = db.BeginTransaction(deferred: false);
+		using var cmd = db.CreateCommand();
+		cmd.Transaction = tx;
+		cmd.Parameters.AddWithValue("$a", account);
+		cmd.Parameters.AddWithValue("$c", character);
+		cmd.Parameters.AddWithValue("$id", id);
+		cmd.CommandText = "SELECT 1 FROM character WHERE account_id=$a AND character_id=$c AND ($id=0 OR EXISTS(SELECT 1 FROM character_skin WHERE character_id=$c AND skin_id=$id))";
+		if (cmd.ExecuteScalar() == null) return false;
+		cmd.CommandText = id == 0 ? "DELETE FROM character_weapon_skin_selection WHERE character_id=$c" :
+			"INSERT INTO character_weapon_skin_selection(character_id,skin_id) VALUES($c,$id) ON CONFLICT(character_id) DO UPDATE SET skin_id=excluded.skin_id";
+		cmd.ExecuteNonQuery();
+		tx.Commit();
+		return true;
+	}
+
 	public uint[]? Selected(long account, long character, uint category)
 	{
 		using SqliteConnection sqliteConnection = factory.Open();

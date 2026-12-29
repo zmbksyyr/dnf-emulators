@@ -1,9 +1,12 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.IO.MemoryMappedFiles;
+using System.Linq;
 using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
@@ -19,71 +22,211 @@ public static class GmNativeRuntime
 
 	public static Action<string>? Trace { get; set; }
 
-	public static Func<bool> BindPotionDisplay(ServerConfig config, IPEndPoint client, IPEndPoint server)
+	public static PotionDisplayMonitor CreatePotionDisplayMonitor(ServerConfig config)
 	{
-		return new PotionDisplayProbe(config, client, server).Read;
+		return new PotionDisplayMonitor(config);
 	}
 
-	/// <summary>客户端 GM 药水显示就绪探针：后台定频刷新，前台零阻塞读取；60 秒无读取自动休眠并在下次 Read 时按需唤醒。</summary>
-	private sealed class PotionDisplayProbe
+	/// <summary>
+	/// 全服共享的客户端 GM 药水显示探针：所有连接共用一个后台循环，每次只抓取一次系统 TCP 表，
+	/// 同一客户端 PID 的共享内存只读取一次；连接空闲 60 秒后自动移除条目，无活跃连接时循环自动退出。
+	/// </summary>
+	public sealed class PotionDisplayMonitor
 	{
-		private readonly ServerConfig _config;
-		private readonly IPEndPoint _client;
-		private readonly IPEndPoint _server;
-		private readonly string? _expectedPath;
-		private long _ready;
-		private long _lastAccess = Environment.TickCount64;
-		private int _loopRunning;
-		private uint _pid;
-		private long _pidCheckedAt = -100000L;
-		private bool _moduleVerified;
-		private MemoryMappedFile? _map;
-		private MemoryMappedViewAccessor? _view;
-		private readonly byte[] _buffer = new byte[72];
-		private int _misses;
-		private double _openMs;
-		private double _viewMs;
+		private const long IdleTimeoutMs = 60000L;
 
-		public PotionDisplayProbe(ServerConfig config, IPEndPoint client, IPEndPoint server)
+		internal sealed class Entry(long id, IPEndPoint client, IPEndPoint server)
 		{
-			_config = config;
-			_client = client;
-			_server = server;
-			_expectedPath = string.IsNullOrWhiteSpace(config.ClientDirectory) ? null : Path.GetFullPath(Path.Combine(config.ClientDirectory, "DNF.exe"));
-			if (OperatingSystem.IsWindows() && _expectedPath != null)
+			public readonly long Id = id;
+
+			public readonly IPEndPoint Client = client;
+
+			public readonly IPEndPoint Server = server;
+
+			public long LastAccess = Environment.TickCount64;
+
+			public long PidCheckedAt = long.MinValue / 2;
+
+			public uint Pid;
+
+			public int Ready;
+		}
+
+		public sealed class Binding
+		{
+			private readonly PotionDisplayMonitor? _owner;
+
+			private readonly Entry? _entry;
+
+			private int _released;
+
+			internal Binding(PotionDisplayMonitor? owner, Entry? entry)
 			{
-				_loopRunning = 1;
-				_ = Task.Run(RefreshLoopAsync);
+				_owner = owner;
+				_entry = entry;
+			}
+
+			public bool Read()
+			{
+				PotionDisplayMonitor? owner = _owner;
+				Entry? entry = _entry;
+				if (owner == null || entry == null || Volatile.Read(ref _released) != 0)
+				{
+					return false;
+				}
+				Volatile.Write(ref entry.LastAccess, Environment.TickCount64);
+				owner.EnsureLoop();
+				return Volatile.Read(ref entry.Ready) != 0;
+			}
+
+			public void Release()
+			{
+				if (Interlocked.Exchange(ref _released, 1) != 0)
+				{
+					return;
+				}
+				PotionDisplayMonitor? owner = _owner;
+				Entry? entry = _entry;
+				if (owner != null && entry != null)
+				{
+					owner.RemoveEntry(entry);
+				}
 			}
 		}
 
-		public bool Read()
+		private sealed class PidProbe(string expectedPath)
 		{
-			Volatile.Write(ref _lastAccess, Environment.TickCount64);
-			if (Volatile.Read(ref _loopRunning) == 0 && OperatingSystem.IsWindows() && _expectedPath != null &&
+			private readonly string _expectedPath = expectedPath;
+			private bool _moduleVerified;
+			private MemoryMappedFile? _map;
+			private MemoryMappedViewAccessor? _view;
+			private readonly byte[] _buffer = new byte[72];
+			private int _misses;
+
+			public bool Read(ServerConfig config, uint pid)
+			{
+				if (!OperatingSystem.IsWindows())
+				{
+					return false;
+				}
+				if (!_moduleVerified)
+				{
+					using Process process = Process.GetProcessById((int)pid);
+					if (!string.Equals(process.MainModule?.FileName, _expectedPath, StringComparison.OrdinalIgnoreCase))
+					{
+						return false;
+					}
+					_moduleVerified = true;
+				}
+				if (_view == null)
+				{
+					_map = MemoryMappedFile.OpenExisting($"Local\\DNF115CN.GM.Runtime.{pid}", MemoryMappedFileRights.Read);
+					_view = _map.CreateViewAccessor(0L, 72L, MemoryMappedFileAccess.Read);
+					_misses = 0;
+				}
+				uint first = _view.ReadUInt32(24L);
+				_view.ReadArray(0L, _buffer, 0, 72);
+				uint second = _view.ReadUInt32(24L);
+				if (first != second || (first & 1) != 0)
+				{
+					_misses = 0;
+					return false;
+				}
+				Status? status = Decode(_buffer, pid, (uint)config.HttpPort, (ulong)Environment.TickCount64);
+				if (status == null)
+				{
+					if (++_misses >= 30)
+					{
+						CloseHandles();
+						_misses = 0;
+					}
+					return false;
+				}
+				_misses = 0;
+				return status.PotionDisplay;
+			}
+
+			public void CloseHandles()
+			{
+				_view?.Dispose();
+				_view = null;
+				_map?.Dispose();
+				_map = null;
+			}
+		}
+
+		private readonly ServerConfig _config;
+		private readonly string? _expectedPath;
+		private readonly ConcurrentDictionary<long, Entry> _entries = new ConcurrentDictionary<long, Entry>();
+		private long _nextEntryId;
+		private int _loopRunning;
+
+		internal PotionDisplayMonitor(ServerConfig config)
+		{
+			_config = config;
+			_expectedPath = string.IsNullOrWhiteSpace(config.ClientDirectory) ? null : Path.GetFullPath(Path.Combine(config.ClientDirectory, "DNF.exe"));
+		}
+
+		public Binding Bind(IPEndPoint client, IPEndPoint server)
+		{
+			if (!OperatingSystem.IsWindows() || _expectedPath == null)
+			{
+				return new Binding(null, null);
+			}
+			long id = Interlocked.Increment(ref _nextEntryId);
+			Entry entry = new Entry(id, client, server);
+			_entries[id] = entry;
+			EnsureLoop();
+			return new Binding(this, entry);
+		}
+
+		private void RemoveEntry(Entry entry)
+		{
+			((ICollection<KeyValuePair<long, Entry>>)_entries).Remove(new KeyValuePair<long, Entry>(entry.Id, entry));
+		}
+
+		private void EnsureLoop()
+		{
+			if (OperatingSystem.IsWindows() && _expectedPath != null && Volatile.Read(ref _loopRunning) == 0 &&
 				Interlocked.CompareExchange(ref _loopRunning, 1, 0) == 0)
 			{
 				_ = Task.Run(RefreshLoopAsync);
 			}
-			return Volatile.Read(ref _ready) != 0;
 		}
 
 		private async Task RefreshLoopAsync()
 		{
+			Dictionary<uint, PidProbe> probes = new Dictionary<uint, PidProbe>();
 			try
 			{
-				while (Environment.TickCount64 - Volatile.Read(ref _lastAccess) < 60000)
+				while (true)
 				{
+					long now = Environment.TickCount64;
+					KeyValuePair<long, Entry>[] snapshot = _entries.ToArray();
+					List<Entry> active = new List<Entry>(snapshot.Length);
+					foreach (KeyValuePair<long, Entry> pair in snapshot)
+					{
+						if (now - Volatile.Read(ref pair.Value.LastAccess) >= IdleTimeoutMs)
+						{
+							((ICollection<KeyValuePair<long, Entry>>)_entries).Remove(pair);
+							continue;
+						}
+						active.Add(pair.Value);
+					}
+					if (active.Count == 0)
+					{
+						break;
+					}
 					try
 					{
-						Probe();
+						ProbeOnce(active, probes, now);
 					}
 					catch (Exception)
 					{
 					}
 					try
 					{
-						await Task.Delay(1000).ConfigureAwait(false);
+						await Task.Delay(1000).ConfigureAwait(continueOnCapturedContext: false);
 					}
 					catch (Exception)
 					{
@@ -93,115 +236,140 @@ public static class GmNativeRuntime
 			}
 			finally
 			{
-				CloseHandles();
-				_pid = 0u;
-				_moduleVerified = false;
+				foreach (PidProbe value in probes.Values)
+				{
+					value.CloseHandles();
+				}
+				probes.Clear();
 				Volatile.Write(ref _loopRunning, 0);
-				if (Environment.TickCount64 - Volatile.Read(ref _lastAccess) < 60000 &&
-					OperatingSystem.IsWindows() && _expectedPath != null &&
-					Interlocked.CompareExchange(ref _loopRunning, 1, 0) == 0)
+				if (HasActiveEntry())
 				{
-					_ = Task.Run(RefreshLoopAsync);
+					EnsureLoop();
 				}
 			}
 		}
 
-		private void Probe()
+		private bool HasActiveEntry()
 		{
-			long started = Stopwatch.GetTimestamp();
-			double pidMs = 0.0;
-			double readMs = 0.0;
-			bool ready = false;
-			if (OperatingSystem.IsWindows() && _expectedPath != null)
+			long now = Environment.TickCount64;
+			foreach (KeyValuePair<long, Entry> item in _entries)
 			{
-				long tickCount = Environment.TickCount64;
-				if (_pid == 0 || tickCount - _pidCheckedAt >= 30000)
+				if (now - Volatile.Read(ref item.Value.LastAccess) < IdleTimeoutMs)
 				{
-					_pidCheckedAt = tickCount;
-					_pid = LocalTcpOwner.Find(_client, _server) ?? 0u;
-					_moduleVerified = false;
-					CloseHandles();
-					pidMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+					return true;
 				}
-				uint pid = _pid;
-				if (pid != 0 && pid <= int.MaxValue)
+			}
+			return false;
+		}
+
+		private void ProbeOnce(List<Entry> active, Dictionary<uint, PidProbe> probes, long now)
+		{
+			bool needTable = false;
+			for (int i = 0; i < active.Count; i++)
+			{
+				Entry entry = active[i];
+				if (entry.Pid == 0 || now - entry.PidCheckedAt >= 30000)
 				{
-					long readStart = Stopwatch.GetTimestamp();
-					try
+					needTable = true;
+					break;
+				}
+			}
+			if (needTable)
+			{
+				byte[]? table = LocalTcpOwner.CaptureTable();
+				for (int j = 0; j < active.Count; j++)
+				{
+					Entry entry2 = active[j];
+					if (entry2.Pid == 0 || now - entry2.PidCheckedAt >= 30000)
 					{
-						ready = ReadCached(pid);
+						entry2.PidCheckedAt = now;
+						uint newPid = table == null ? 0u : (LocalTcpOwner.Match(table, entry2.Client, entry2.Server) ?? 0u);
+						if (newPid != entry2.Pid)
+						{
+							entry2.Pid = newPid;
+							Volatile.Write(ref entry2.Ready, 0);
+						}
 					}
-					catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception or IOException or UnauthorizedAccessException)
+				}
+			}
+			HashSet<uint> used = new HashSet<uint>();
+			for (int k = 0; k < active.Count; k++)
+			{
+				uint pid = active[k].Pid;
+				if (pid != 0)
+				{
+					used.Add(pid);
+				}
+			}
+			if (probes.Count > 0)
+			{
+				List<uint>? stale = null;
+				foreach (uint existing in probes.Keys)
+				{
+					if (!used.Contains(existing))
 					{
-						CloseHandles();
-						_pid = 0u;
-						_moduleVerified = false;
+						(stale ??= new List<uint>()).Add(existing);
 					}
-					readMs = Stopwatch.GetElapsedTime(readStart).TotalMilliseconds;
 				}
-			}
-			Volatile.Write(ref _ready, ready ? 1L : 0L);
-			double totalMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-			if (totalMs >= 100.0)
-			{
-				Trace?.Invoke(FormattableString.Invariant($"pid={pidMs:F1} read={readMs:F1} total={totalMs:F1} open={_openMs:F1} view={_viewMs:F1} ready={(ready ? 1 : 0)}"));
-			}
-		}
-
-		private bool ReadCached(uint pid)
-		{
-			if (!OperatingSystem.IsWindows())
-			{
-				return false;
-			}
-			if (!_moduleVerified)
-			{
-				using Process process = Process.GetProcessById((int)pid);
-				if (!string.Equals(process.MainModule?.FileName, _expectedPath, StringComparison.OrdinalIgnoreCase))
+				if (stale != null)
 				{
-					return false;
+					foreach (uint id in stale)
+					{
+						if (probes.Remove(id, out PidProbe? probe))
+						{
+							probe.CloseHandles();
+						}
+					}
 				}
-				_moduleVerified = true;
 			}
-			if (_view == null)
+			Dictionary<uint, bool>? availability = null;
+			HashSet<uint>? failedPids = null;
+			if (used.Count > 0)
 			{
-				long openStart = Stopwatch.GetTimestamp();
-				_map = MemoryMappedFile.OpenExisting($"Local\\DNF115CN.GM.Runtime.{pid}", MemoryMappedFileRights.Read);
-				_view = _map.CreateViewAccessor(0L, 72L, MemoryMappedFileAccess.Read);
-				_openMs = Stopwatch.GetElapsedTime(openStart).TotalMilliseconds;
-				_misses = 0;
-			}
-			long viewStart = Stopwatch.GetTimestamp();
-			uint first = _view.ReadUInt32(24L);
-			_view.ReadArray(0L, _buffer, 0, 72);
-			uint second = _view.ReadUInt32(24L);
-			if (first != second || (first & 1) != 0)
-			{
-				_misses = 0;
-				_viewMs = Stopwatch.GetElapsedTime(viewStart).TotalMilliseconds;
-				return false;
-			}
-			Status? status = Decode(_buffer, pid, (uint)_config.HttpPort, (ulong)Environment.TickCount64);
-			_viewMs = Stopwatch.GetElapsedTime(viewStart).TotalMilliseconds;
-			if (status == null)
-			{
-				if (++_misses >= 30)
+				availability = new Dictionary<uint, bool>(used.Count);
+				uint[] pids = new uint[used.Count];
+				used.CopyTo(pids);
+				foreach (uint pid in pids)
 				{
-					CloseHandles();
-					_misses = 0;
+					bool ready = false;
+					if (pid <= int.MaxValue)
+					{
+						if (!probes.TryGetValue(pid, out PidProbe? probe))
+						{
+							probe = new PidProbe(_expectedPath!);
+							probes[pid] = probe;
+						}
+						long started = Stopwatch.GetTimestamp();
+						try
+						{
+							ready = probe.Read(_config, pid);
+						}
+						catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception or IOException or UnauthorizedAccessException)
+						{
+							probe.CloseHandles();
+							probes.Remove(pid);
+							(failedPids ??= new HashSet<uint>()).Add(pid);
+						}
+						double totalMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+						if (totalMs >= 100.0)
+						{
+							Trace?.Invoke(FormattableString.Invariant($"pid={pid} total={totalMs:F1} ready={(ready ? 1 : 0)}"));
+						}
+					}
+					availability[pid] = ready;
 				}
-				return false;
 			}
-			_misses = 0;
-			return status.PotionDisplay;
-		}
-
-		private void CloseHandles()
-		{
-			_view?.Dispose();
-			_view = null;
-			_map?.Dispose();
-			_map = null;
+			for (int m = 0; m < active.Count; m++)
+			{
+				Entry entry3 = active[m];
+				if (failedPids != null && failedPids.Contains(entry3.Pid))
+				{
+					entry3.Pid = 0u;
+					entry3.PidCheckedAt = long.MinValue / 2;
+				}
+				bool ready2 = entry3.Pid != 0 && availability != null && availability.TryGetValue(entry3.Pid, out bool value) && value;
+				Volatile.Write(ref entry3.Ready, ready2 ? 1 : 0);
+			}
 		}
 	}
 

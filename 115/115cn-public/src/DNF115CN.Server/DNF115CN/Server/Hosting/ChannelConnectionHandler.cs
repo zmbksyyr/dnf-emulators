@@ -24,8 +24,7 @@ public sealed class ChannelConnectionHandler(ServerLog log, ChannelDispatcher di
 
 	public Task OnConnectedAsync(Connection connection, SocketFrameWriter writer, CancellationToken ct)
 	{
-		LogicalSession orCreate = sessions.GetOrCreate(LogicalSessionStore.KeyForRemote(connection.RemoteAddress));
-		orCreate.Attach();
+		LogicalSession orCreate = sessions.Attach(LogicalSessionStore.KeyForRemote(connection.RemoteAddress));
 		IPacketSink packetSink2;
 		if (!batchRepliesPerRead)
 		{
@@ -55,7 +54,7 @@ public sealed class ChannelConnectionHandler(ServerLog log, ChannelDispatcher di
 		}
 		foreach (ChannelFrame item in scope.Splitter.Feed(data.Span))
 		{
-			scope.State.Seen.Add($"{item.Dialect}:{item.MsgNo}");
+			scope.State.NoteSeen($"{item.Dialect}:{item.MsgNo}");
 			if (item.Dialect == ChannelDialect.Unknown)
 			{
 				log.Write(LogLevel.Warn, "CHANNEL", $"无法识别的字节 {item.Raw.Length}B（三种已知头都不匹配），已转储；不回应", connection.Id);
@@ -84,8 +83,14 @@ public sealed class ChannelConnectionHandler(ServerLog log, ChannelDispatcher di
 			log.Write(LogLevel.Warn, "CHANNEL", $"断开时残留 {array.Length}B 未成帧字节", connection.Id);
 			log.Dump(connection.Id, "C2S", "channel", "pending-at-close", array);
 		}
-		log.Write(LogLevel.Info, "CHANNEL", $"连接结束 seen=[{string.Join(", ", connectionScope.State.Seen)}] scriptSent={connectionScope.State.ScriptSent} {connectionScope.Session}", connection.Id);
+		string seen = string.Join(", ", connectionScope.State.Seen);
+		if (connectionScope.State.SeenOmitted > 0)
+		{
+			seen += $", ... (+{connectionScope.State.SeenOmitted} more)";
+		}
+		log.Write(LogLevel.Info, "CHANNEL", $"连接结束 seen=[{seen}] packets={connectionScope.State.SeenTotal} scriptSent={connectionScope.State.ScriptSent} {connectionScope.Session}", connection.Id);
 		connectionScope.Session.Detach();
+		sessions.RemoveIfDetached(connectionScope.Session);
 		return Task.CompletedTask;
 	}
 }

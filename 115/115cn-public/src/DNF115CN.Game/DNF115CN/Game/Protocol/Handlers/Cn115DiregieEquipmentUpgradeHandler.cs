@@ -142,6 +142,7 @@ public sealed class Cn115DiregieEquipmentUpgradeHandler(
                 return;
             }
             await inventory.RefreshAsync(connection, character, ct);
+            if (connection.Session.Owns(identity)) await inventory.Armory.SendAsync(connection, character, ct);
         }
     }
 }

@@ -1,4 +1,6 @@
 using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -12,6 +14,34 @@ namespace DNF115CN.Game.Protocol;
 public sealed class Cn115EquipmentArmory(SqliteInventoryStore store, Cn115BootstrapOptions options, PvfEquipmentArmory? catalog = null)
 {
 	public PvfEquipmentArmory Catalog => catalog ?? PvfEquipmentArmory.Default;
+
+	private HashSet<uint>? michaela, diregie;
+
+	public void ConfigureStages(PvfMichaelaEquipmentUpgradeCatalog second, PvfDiregieEquipmentUpgradeCatalog first)
+	{
+		michaela = second.Groups.Values.SelectMany(group => group.Upgrades.Values).ToHashSet();
+		diregie = first.Groups.Values.SelectMany(group => group.Upgrades.Values).ToHashSet();
+	}
+
+	private byte[] BuildExtension(CharacterRecord character)
+	{
+		byte[] extension = Convert.FromHexString(options.ArmorySnapshotExtensionHex);
+		if (michaela == null || diregie == null) return extension;
+		if (extension.Length != EquipmentArmoryCn115.ExtensionSize)
+			throw new InvalidDataException("Invalid armory extension");
+		// 仅按当前穿戴计算五件防具的阶段，库存和背包不能提升角色进度。
+		int set = store.ArmoryHolyPartSet(character.AccountId, character.Id);
+		BinaryPrimitives.WriteInt32LittleEndian(extension.AsSpan(60), set);
+		extension.AsSpan(64, 20).Clear();
+		foreach (var item in store.List(character.AccountId, character.Id))
+		{
+			if (item.Address.Space != 3 || item.Address.Slot is < 14 or > 18) continue;
+			int stage = michaela.Contains(item.Item) || Cn115HolyEquipmentCatalog.IsBaseItem(item.Item)
+				? 2 : diregie.Contains(item.Item) ? 1 : 0;
+			BinaryPrimitives.WriteInt32LittleEndian(extension.AsSpan(64 + (item.Address.Slot - 14) * 4), stage);
+		}
+		return extension;
+	}
 
 	public void Initialize(CharacterRecord character)
 	{
@@ -39,7 +69,7 @@ public sealed class Cn115EquipmentArmory(SqliteInventoryStore store, Cn115Bootst
 	{
 		Initialize(character);
 		byte[] array = EquipmentArmoryCn115.Build(from i in store.Armory(character.AccountId, character.Id)
-			select new EquipmentArmoryCn115.Entry(i.Item, i.Quantity), Convert.FromHexString(options.ArmorySnapshotExtensionHex));
+			select new EquipmentArmoryCn115.Entry(i.Item, i.Quantity), BuildExtension(character));
 		using MemoryStream memoryStream = new MemoryStream();
 		using (ZLibStream zLibStream = new ZLibStream(memoryStream, CompressionLevel.Optimal, leaveOpen: true))
 		{

@@ -17,6 +17,12 @@ public sealed class PvfContentStore
 
 	private readonly ConcurrentDictionary<(string Kind, long Id), PvfContentRecord> records = new ConcurrentDictionary<(string, long), PvfContentRecord>();
 
+	private readonly ConcurrentDictionary<long, PvfContentRecord> resolvedEquipment = new ConcurrentDictionary<long, PvfContentRecord>();
+
+	private readonly ConcurrentDictionary<string, PvfContentRecord> equipmentImportPaths = new ConcurrentDictionary<string, PvfContentRecord>(StringComparer.Ordinal);
+
+	private const int RecordCacheLimit = 4096;
+
 	public PvfDocuments? Runtime => runtime;
 
 	public PvfContentStore(string path)
@@ -54,12 +60,22 @@ public sealed class PvfContentStore
 
 	public PvfContentRecord? FindEquipment(long id)
 	{
+		PvfContentRecord resolved;
+		if (resolvedEquipment.TryGetValue(id, out resolved))
+		{
+			return resolved;
+		}
 		PvfContentRecord pvfContentRecord = Find("equipment", id);
 		if ((object)pvfContentRecord == null)
 		{
 			return null;
 		}
-		return PvfEquipmentImports.Resolve(pvfContentRecord, FindEquipmentPath);
+		resolved = PvfEquipmentImports.Resolve(pvfContentRecord, FindEquipmentPath);
+		if (resolvedEquipment.Count < RecordCacheLimit)
+		{
+			resolvedEquipment.TryAdd(id, resolved);
+		}
+		return resolved;
 	}
 
 	public PvfContentRecord? FindStackable(long id)
@@ -351,6 +367,11 @@ public sealed class PvfContentStore
 	{
 		if (runtime != null)
 		{
+			PvfContentRecord cachedPath;
+			if (equipmentImportPaths.TryGetValue(path, out cachedPath))
+			{
+				return cachedPath;
+			}
 			string path2;
 			try
 			{
@@ -360,9 +381,19 @@ public sealed class PvfContentStore
 			{
 				return null;
 			}
+			if (equipmentImportPaths.TryGetValue(path2, out cachedPath))
+			{
+				return cachedPath;
+			}
 			JsonElement jsonElement = runtime.Script(path2);
 			JsonElement property = jsonElement.GetProperty("tokens");
-			return new PvfContentRecord(0L, path2, jsonElement.GetProperty("sha256").GetString(), PvfDocuments.Sections(property), property);
+			PvfContentRecord imported = new PvfContentRecord(0L, path2, jsonElement.GetProperty("sha256").GetString(), PvfDocuments.Sections(property), property);
+			if (equipmentImportPaths.Count < RecordCacheLimit)
+			{
+				equipmentImportPaths.TryAdd(path, imported);
+				equipmentImportPaths.TryAdd(path2, imported);
+			}
+			return imported;
 		}
 		using SqliteConnection sqliteConnection = Open();
 		using SqliteCommand sqliteCommand = sqliteConnection.CreateCommand();

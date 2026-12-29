@@ -12,7 +12,7 @@ using Microsoft.Data.Sqlite;
 
 namespace DNF115CN.Game.Protocol.Handlers;
 
-public sealed class Cn115EquipmentEnhancementHandler(ICharacterStore characters, Cn115EquipmentEnhancements service, Cn115Inventory inventory, IProtocolLog log, ushort opCode) : IGameMessageHandler
+public sealed class Cn115EquipmentEnhancementHandler(ICharacterStore characters, Cn115EquipmentEnhancements service, Cn115Inventory inventory, IProtocolLog log, ushort opCode, Cn115TitleRandomEnchants? titles = null) : IGameMessageHandler
 {
 	public byte Category => 1;
 
@@ -59,7 +59,7 @@ public sealed class Cn115EquipmentEnhancementHandler(ICharacterStore characters,
 			identity = Cn115PacketCipher.Transform(cn115KeyMaterial, opCode, frame.Span.Slice(13), encrypt: false);
 			ushort value = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
             string key = Cn110EconomicWireReplayR130.Resolve(character.AccountId,character.Id,$"enhance:{opCode}",value,identity);
-			InventoryUseResult inventoryUseResult = ((opCode == 272) ? service.Enchant(character, key, identity, Convert.FromHexString("0000000000")) : service.Invest(character, key, identity, Convert.FromHexString("0000000000")));
+			InventoryUseResult inventoryUseResult = ((opCode == 272) ? titles?.TryEnchant(character, key, identity, new byte[5]) ?? service.Enchant(character, key, identity, new byte[5]) : service.Invest(character, key, identity, Convert.FromHexString("0000000000")));
 			committed = true;
             byte[] array = Cn115PacketCipher.Transform(cn115KeyMaterial, opCode, inventoryUseResult.Response, encrypt: true);
 			if (!connection.Session.Owns(stamp)) return;

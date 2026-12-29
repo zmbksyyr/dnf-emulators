@@ -11,14 +11,13 @@ using DNF115CN.Server.Diagnostics;
 
 namespace DNF115CN.Server.Hosting;
 
-public sealed class GameConnectionHandler(ServerLog log, GameDispatcher dispatcher, LogicalSessionStore sessions, bool dumpRawReads, bool authenticatePerConnection = false, Func<IPEndPoint, IPEndPoint, Func<bool>>? potionDisplay = null) : IConnectionHandler
+public sealed class GameConnectionHandler(ServerLog log, GameDispatcher dispatcher, LogicalSessionStore sessions, bool dumpRawReads, bool authenticatePerConnection = false, Func<IPEndPoint, IPEndPoint, GmNativeRuntime.PotionDisplayMonitor.Binding>? potionDisplay = null) : IConnectionHandler
 {
 	public ListenerRole Role => ListenerRole.Game;
 
 	public async Task OnConnectedAsync(Connection connection, SocketFrameWriter writer, CancellationToken ct)
 	{
-		LogicalSession logicalSession = (authenticatePerConnection ? sessions.CreateConnectionSession() : sessions.GetOrCreate(LogicalSessionStore.KeyForRemote(connection.RemoteAddress)));
-		logicalSession.Attach();
+		LogicalSession logicalSession = sessions.Attach(authenticatePerConnection ? null : LogicalSessionStore.KeyForRemote(connection.RemoteAddress));
 		GameConnectionState gameConnectionState = new GameConnectionState(connection.Id, connection.LocalPort, writer, logicalSession)
 		{
 			PeerAddress = (connection.Remote as IPEndPoint)?.Address.MapToIPv6(),
@@ -35,9 +34,11 @@ public sealed class GameConnectionHandler(ServerLog log, GameDispatcher dispatch
 				}
 			}
 		};
-		if (connection.Remote is IPEndPoint arg && connection.Socket.LocalEndPoint is IPEndPoint arg2)
+		if (connection.Remote is IPEndPoint arg && connection.Socket.LocalEndPoint is IPEndPoint arg2 && potionDisplay != null)
 		{
-			gameConnectionState.GmPotionDisplayReady = potionDisplay?.Invoke(arg, arg2);
+			GmNativeRuntime.PotionDisplayMonitor.Binding binding = potionDisplay(arg, arg2);
+			gameConnectionState.GmPotionDisplayReady = binding.Read;
+			gameConnectionState.GmPotionDisplayRelease = binding.Release;
 		}
 		connection.State = gameConnectionState;
 		await dispatcher.SendFirstPacketAsync(gameConnectionState, ct).ConfigureAwait(continueOnCapturedContext: false);
@@ -94,14 +95,22 @@ public sealed class GameConnectionHandler(ServerLog log, GameDispatcher dispatch
 		{
 			log.Dump(connection.Id, "C2S", "game", "pending-at-close", array);
 		}
-		log.Write(LogLevel.Info, "GAME", $"连接结束 seen=[{string.Join(", ", state2.Seen)}] {state2.Session}", connection.Id);
+		string seen = string.Join(", ", state2.Seen);
+		if (state2.SeenOmitted > 0)
+		{
+			seen += $", ... (+{state2.SeenOmitted} more)";
+		}
+		log.Write(LogLevel.Info, "GAME", $"连接结束 seen=[{seen}] packets={state2.SeenTotal} {state2.Session}", connection.Id);
 		try
 		{
 			await dispatcher.DisconnectAsync(state2).ConfigureAwait(continueOnCapturedContext: false);
 		}
 		finally
 		{
+			state2.GmPotionDisplayRelease?.Invoke();
+			state2.GmPotionDisplayRelease = null;
 			state2.Session.Detach();
+			sessions.RemoveIfDetached(state2.Session);
 		}
 	}
 }

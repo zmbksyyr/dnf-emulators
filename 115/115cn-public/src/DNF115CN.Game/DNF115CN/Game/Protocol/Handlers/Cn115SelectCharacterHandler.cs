@@ -754,6 +754,7 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 		if (_inventory != null)
 		{
 			await _inventory.SendAvatarSourcePositionsAsync(connection, character, ct);
+			await _inventory.SendTownArtifactVisualAsync(connection, character, ct);
 		}
 		if (ExpertJobs != null)
 		{
@@ -771,6 +772,8 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 		{
 			await AfterTownInitializedAsync(connection, character, ct);
 		}
+		if (Skins != null && connection.QuestAdventure == null && connection.Session.Owns(skillOwner))
+			await Skins.ApplySavedWeaponAsync(connection, character, ct);
 		if (connection.TutorialReturnSent && specialRejectionNotice is { Length: > 0 } && connection.Session.Owns(skillOwner))
 		{
 			await connection.Sink.SendAsync(GamePacketCn115.Seal(0, 488, Cn115PacketCipher.Transform(keys, 488, SkillLearningCn115.Pad(Cn110RaidWave3.Notice(specialRejectionNotice), 16), encrypt: true)), "CN115 special channel fallback notice", ct).ConfigureAwait(continueOnCapturedContext: false);

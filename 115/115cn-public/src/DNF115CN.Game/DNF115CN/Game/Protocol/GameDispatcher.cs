@@ -201,7 +201,7 @@ public sealed class GameDispatcher(GameServices services, params IGameMessageHan
 			connection.GmUsage = GmUsage;
 		}
 		GameHeaderC2S value = GameHeaderC2S.Parse(frame.Span);
-		connection.Seen.Add($"({value.Category},{value.OpCode})");
+		connection.NoteSeen(value.Category, value.OpCode);
 		if (!_handlers.TryGetValue((value.Category, value.OpCode), out IGameMessageHandler handler))
 		{
 			services.Log.Write(ProtocolLogLevel.Info, "GAME", $"收到 {value}，尚无处理器，只记录", connection.ConnectionId);

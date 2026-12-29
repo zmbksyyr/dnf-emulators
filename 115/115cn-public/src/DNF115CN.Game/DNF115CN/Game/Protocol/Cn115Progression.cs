@@ -116,6 +116,12 @@ public sealed class Cn115Progression(ICharacterProgressStore store, Cn115Bootstr
 		}
 		array[0] = row.Level;
 		BinaryPrimitives.WriteInt64LittleEndian(array.AsSpan(1), row.Experience);
+		if (store is SqliteCharacterStore sqliteCharacterStore)
+		{
+			CharacterProficiencyRecord? proficiency = sqliteCharacterStore.FindProficiency(row.AccountId, row.Id);
+			BinaryPrimitives.WriteInt32LittleEndian(array.AsSpan(58), proficiency?.Level ?? 1);
+			BinaryPrimitives.WriteInt64LittleEndian(array.AsSpan(62), proficiency?.Experience ?? 0L);
+		}
 		if (Skills != null)
 		{
 			SkillPageRecord[] array2 = ((prepared == null) ? Skills.Read(row) : Skills.Preview(row, prepared));

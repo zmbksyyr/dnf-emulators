@@ -24,7 +24,11 @@ public sealed class Cn115EquipmentQuality(
 		bool UsedVault,
 		uint BoxItem,
 		uint OldSeed,
-		uint NewSeed);
+		uint NewSeed,
+		byte[] TargetState,
+		byte[]? BoxState,
+		ushort BoxSlot,
+		uint BoxRemaining);
 
 	private readonly TimeProvider time = clock ?? TimeProvider.System;
 
@@ -32,14 +36,20 @@ public sealed class Cn115EquipmentQuality(
 
 	public Cn115Inventory? Inventory { get; set; }
 
-	public Outcome Reset(CharacterRecord character, string key, byte[] identity, byte[] trailer)
+	public Outcome Reset(CharacterRecord character, string key, byte[] identity)
 	{
 		EquipmentQualityCn115.Request request = EquipmentQualityCn115.Parse(identity);
 		InventoryUseResult? replayed = store.FindUse(character.AccountId, character.Id, key, identity);
 		if (replayed != null)
 		{
-			ItemAddress replayedTarget = FindTarget(store.List(character.AccountId, character.Id), request)?.Address ?? new ItemAddress(request.TargetSpace, request.TargetSlot);
-			return new Outcome(replayed, replayedTarget, request.Mode == 0 && request.BoxSlot > 0 ? new ItemAddress(0, request.BoxSlot) : null, request.Mode == 1, request.BoxItem, 0u, 0u);
+			IReadOnlyList<InventoryItemRecord> replayOwned = store.List(character.AccountId, character.Id);
+			InventoryItemRecord? replayTarget = FindTarget(replayOwned, request);
+			ItemAddress replayedTarget = replayTarget?.Address ?? new ItemAddress(request.TargetSpace, request.TargetSlot);
+			ItemAddress? replayedBagAddress = request.Mode == 0 && request.BoxSlot > 0 ? new ItemAddress(0, request.BoxSlot) : null;
+			InventoryItemRecord? replayBox = replayedBagAddress.HasValue ? replayOwned.FirstOrDefault(i => i.Address == replayedBagAddress.Value) : null;
+			byte[]? replayBoxState = replayBox?.State;
+			uint replayRemaining = replayBoxState is { Length: 212 } ? BinaryPrimitives.ReadUInt32LittleEndian(replayBoxState.AsSpan(6)) : 0u;
+			return new Outcome(replayed, replayedTarget, replayedBagAddress, request.Mode == 1, request.BoxItem, 0u, 0u, replayTarget?.State ?? new byte[212], replayBoxState, (ushort)request.BoxSlot, replayRemaining);
 		}
 
 		bool permanentItems = options?.LocalPermanentItems ?? false;
@@ -83,7 +93,9 @@ public sealed class Cn115EquipmentQuality(
 
 		ushort responseSlot = selected.FromVault ? ushort.MaxValue : checked((ushort)selected.BoxRecord.Address.Slot);
 		uint remaining = currentCount - 1u;
-		byte[] response = EquipmentQualityCn115.Success(responseSlot, remaining, EquipmentQualityCn115.ResultKeepWindow, trailer);
+		byte[] response = EquipmentQualityCn115.Success(responseSlot, remaining, EquipmentQualityCn115.ResultKeepWindow);
+		byte[] boxState = selected.BoxRecord.State.ToArray();
+		BinaryPrimitives.WriteUInt32LittleEndian(boxState.AsSpan(6), remaining);
 
 		PvfConsumableRules.Rule boxConsumable = PvfConsumableRules.Read(selected.BoxScript, permanentItems);
 		InventoryUseCooldown? cooldown = null;
@@ -125,7 +137,11 @@ public sealed class Cn115EquipmentQuality(
 			selected.FromVault,
 			selected.BoxRecord.Item,
 			oldSeed,
-			newSeed);
+			newSeed,
+			nextState,
+			boxState,
+			responseSlot,
+			remaining);
 	}
 
 	private static InventoryItemRecord? FindTarget(IReadOnlyList<InventoryItemRecord> owned, EquipmentQualityCn115.Request request)

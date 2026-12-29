@@ -64,6 +64,28 @@ public static class Cn115ItemExpiration
 		return true;
 	}
 
+	/// <summary>
+	/// 本地永久物品：恢复写入远期到期时间（而不是 Clear 清零）。
+	/// 客户端会把带 [expiration date] 规则且到期字段为 0 的永久物品判为已过期。
+	/// </summary>
+	public static bool MarkPermanent(Span<byte> state, bool dated)
+	{
+		if (state.Length != 212)
+		{
+			throw new InvalidDataException("Invalid inventory row size");
+		}
+		uint num = BinaryPrimitives.ReadUInt32LittleEndian(state.Slice(56));
+		if (num == PermanentUntil || num == 2114380800u)
+		{
+			return false;
+		}
+		if (num == 0 && !dated)
+		{
+			return false;
+		}
+		return Extend(state, PermanentUntil);
+	}
+
 	public static DateTime NextMonthlyDeletion(DateTime local)
 	{
 		DateTime dateTime = new DateTime(local.Year, local.Month, 1, 6, 0, 0, DateTimeKind.Unspecified);
