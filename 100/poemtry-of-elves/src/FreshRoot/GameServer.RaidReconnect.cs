@@ -101,19 +101,26 @@ public sealed partial class GameServer
                 var (link, key) = RaidIdentity(run);
                 if (link == null || (lobby ? peer.Anton?.Id != raidId : key != raidId) || !link.Returns.TryGetValue(id, out var seat) ||
                     seat.Account != s.Account || seat.Until <= now || !LiveRun(run, now) ||
-                    !link.Seats.TryGetValue(id, out var squad) || squad != peer.PartyId) continue;
+                    !link.Seats.TryGetValue(id, out var squad)) continue;
+
+                // A one-person squad has no party object after disconnect. Only a
+                // surviving peer of this exact raid can vouch for its frozen seat.
+                bool solo = squad != peer.PartyId && peer.Anton != null && seat.Debit != Guid.Empty &&
+                    link.Seats.Values.Count(value => value == squad) == 1 &&
+                    link.Seats.TryGetValue(peer.Selected.Id, out var other) && other == peer.PartyId;
+                if (squad != peer.PartyId && !solo) continue;
 
                 var roster = _parties.Members(squad);
                 var members = LinkedPlayers(peer).Where(p => p.PartyId == squad).ToArray();
                 // Never insert into a live map or change card indices during settlement.
-                if (members.Length == 0 || members.Length != roster.Count ||
+                if ((members.Length == 0) != solo || members.Length != roster.Count ||
                     members.Any(p => p.Phase != "Town" || p.SettlementStarted ||
                         !roster.Contains((p.Account, (uint)p.Selected.Id)) ||
                         !link.Seats.TryGetValue(p.Selected.Id, out var home) || home != squad)) return false;
                 if(CharStore.RaidDebitId(s.Selected)!=seat.Debit ||
                     _store.SetRaidSeatWindow(s.Selected,seat.Debit,0) is not {} restored)return false;
                 ApplyTicketRow(s,restored);
-                if (!_parties.RestoreSeat(squad, s.Account, (uint)id, link.Order))
+                if (!_parties.RestoreSeat(squad, s.Account, (uint)id, link.Order, solo))
                 {
                     if(_store.SetRaidSeatWindow(restored,seat.Debit,seat.Until.ToUnixTimeSeconds()) is {} restoredSeat)
                         ApplyTicketRow(s,restoredSeat);
@@ -145,6 +152,7 @@ public sealed partial class GameServer
                         if (p == s && lobby) continue; // C660 sends the full projection after its ACK.
                         await SendToSessionAsync(p, 0, 578, AntonPackets.Modify(s.Anton, leader, 0, seats), "raid-rejoin578");
                         await BindRaidRosterAsync(p, seats);
+                        if(p==s)await SendRaidSelectionAsync(p);
                     }
                 }
                 if(s.Ozma!=null)await SyncOzmaMeterAsync(s,"camp");

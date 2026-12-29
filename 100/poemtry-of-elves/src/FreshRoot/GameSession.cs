@@ -216,6 +216,7 @@ public sealed partial class GameSession
     public bool SpecialPeerActorsInitialized;
     public bool OzmaRoomTransition;
     internal readonly System.Threading.SemaphoreSlim RaidMarkLock = new(1,1);
+    internal Guid RaidMarkInstance;
     internal readonly Dictionary<int,uint> RaidMarks = new();
     public uint RaidClockDue;
     public byte RaidClockPhase;
@@ -255,6 +256,7 @@ public sealed partial class GameSession
 	public PreyRun? Prey;
 	public AntonRaid? Anton;
 	public Guid AntonVisitToken;
+	internal Guid AntonMarkedVisit;
 	public ExileRun? Exile;
 	public BlackCrowRun? BlackCrow;
 	public SiroccoChallengeRun? SiroccoChallenge;

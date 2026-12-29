@@ -84,10 +84,33 @@ public sealed partial class GameServer
         // N2 appearance refresh can rebuild actors and drop their party pointer.
         // Rebind native membership before opening the existing teammate menu.
         if(partyMember)await RestoreTownPartyMembershipAsync(session);
+        uint context=0;
+        if(IsModernRaidChannel(session) && !partyMember && CurrentPlayer(target) && SharesTown(session,target) &&
+           !BlockedPair(session,target) && session.Account!=target.Account)
+        {
+            // Project the recruiting raid before opening the native menu.
+            // An invitation or application still requires the normal C11 reply.
+            if(session.Anton==null && session.PartyId==0 &&
+               target.Anton is {RaidType:2 or 3 or 6 or 7,State:AntonState.Recruiting,InviteMode:0} raid &&
+               raid.CharacterId==target.Selected.Id && !RaidGuideMode(target))
+            {
+                var seats=DisplayRoster(target);
+                await SendToSessionAsync(session,0,578,AntonPackets.Modify(raid,target.Selected,0,seats),"raid-menu-roster578");
+                session.ViewedRaid=raid;
+                context=raid.Id;
+            }
+            else if(session.Anton is {RaidType:2 or 3 or 6 or 7,State:AntonState.Recruiting,InviteMode:0} own &&
+                    own.CharacterId==session.Selected.Id && !RaidGuideMode(session) &&
+                    target.Anton==null && target.PartyId==0)
+            {
+                await BindRaidRosterAsync(session,DisplayRoster(session));
+                context=uint.MaxValue;
+            }
+        }
         var reply = new List<byte>();
         Wire.PutU16(reply, targetId);
         reply.Add(15);
-        Wire.PutU32(reply, 0);
+        Wire.PutU32(reply, context);
         Wire.PutU16(reply, target.PartyId == 0 ? ushort.MaxValue : (ushort)target.PartyId);
         await SendAsync(stream, session, 0, 7, reply.ToArray(), $"player-menu7 target={targetId}");
     }

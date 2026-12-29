@@ -143,7 +143,10 @@ public sealed partial class GameServer {
   bool phase1Done=!wasFinished&&phaseBefore==1&&!wasInBreak&&run.InBreak;
   bool phase2Done=!wasFinished&&run.Finished;
   if(phase1Done)await SettleRaidStageAsync(s,1,false,elapsed);
-  if(phase2Done)await SettleRaidStageAsync(s,2,true,elapsed);
+  if(phase2Done){
+    if(run.Link.Team)foreach(var peer in LinkedPlayers(s))await SendOzmaStatusAsync(peer,run);
+    await SettleRaidStageAsync(s,2,true,elapsed);
+  }
   await RefreshRaidClocksAsync(s,now);
  }
  // op46 settlement for Ozma raid: 阶段奖励统一由 N588/N587 翻牌结算发放

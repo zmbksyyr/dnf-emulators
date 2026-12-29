@@ -9,6 +9,7 @@ namespace FreshRoot;
 // Run-scoped. Never add virtual characters to the roster, rewards or personal counters.
 internal sealed class RaidLink
 {
+    internal readonly Guid Instance=Guid.NewGuid();
     internal readonly Dictionary<int,uint> Seats=new();
     internal readonly HashSet<uint> Contributors=new();
     internal readonly Dictionary<int,(string Account, DateTimeOffset Until, Guid Debit)> Returns=new();
@@ -53,7 +54,7 @@ public sealed partial class GameServer
 
     // N578 kind 3 binds the local raid ID before the client handles N574.
     private async Task BindRaidRosterAsync(GameSession peer,AntonPackets.Seat[] roster){
-        if(peer.Anton?.RaidType is not (6 or 7))return;
+        if(peer.Anton?.RaidType is not (2 or 3 or 6 or 7))return;
         await SendToSessionAsync(peer,0,578,AntonPackets.Modify(peer.Anton,peer.Selected,3,roster),
             $"raid-bind578 char={peer.Selected.Id} raid={peer.Anton.Id} seats={roster.Length}");
     }
@@ -72,7 +73,7 @@ public sealed partial class GameServer
     };
     private AntonPackets.Seat[] DisplayRoster(GameSession s){
         var real=RaidRoster(s);
-        return s.Anton?.RaidType==6 ? real.OrderBy(x=>x.Squad).ThenBy(x=>x.Position).ToArray() : real;
+        return s.Anton?.RaidType is 2 or 3 or 6 or 7 ? real.OrderBy(x=>x.Squad).ThenBy(x=>x.Position).ToArray() : real;
     }
     private static bool DoorsReady(SiroccoRun r,GameSession[] peers){
         if(r.GatesOpen || r.FirstGate==0 || r.Phase!=1 || r.InBreak || !r.Link.Complete(peers))return false;
@@ -154,6 +155,7 @@ public sealed partial class GameServer
 
     private async Task<bool> RouteRaidLinkAsync(GameSession s,ushort op,byte[] body){
         if(_specialDispatch.Value==s || ModernRun(s) is not {} run || !CurrentPlayer(s))return false;
+        if(run is OzmaRun encounter && await RouteOzmaThroneAsync(s,encounter,op,body))return true;
         if(op==16 && body.Length>=5){
             uint id=BitConverter.ToUInt32(body,0);
             if(run is SiroccoRun doors && SiroccoRun.IsGate(id) && doors.GateRank(id)<=doors.GateProgress){
@@ -166,7 +168,7 @@ public sealed partial class GameServer
             }
             bool unique=run is SiroccoRun ||
                 run is CosmoFiendWarRun && (CosmoFiendWarRun.Worlds.Contains(id) || CosmoFiendWarRun.Bases.Contains(id)) ||
-                run is OzmaRun && OzmaRun.Phase1Main.Contains(id) ||
+                run is OzmaRun && (OzmaRun.Phase1Main.Contains(id) || OzmaRun.Phase2Dungeons.Contains(id)) ||
                 run is PreyRun && (PreyRun.Sanctuaries.Contains(id) || PreyRun.NormalSanctuaries.Contains(id));
             if(run is CosmoFiendWarRun war && CosmoFiendWarRun.Worlds.Contains(id) &&
                 war.Link.Contributors.Contains(s.PartyId) && war.Link.Squads>1){
@@ -199,45 +201,89 @@ public sealed partial class GameServer
         return false;
     }
 
-    // N571 identifies participants by the same character IDs as N578.
-    // Track delivery per viewer so a panel rebuild can replay active rooms.
-    private async Task SyncRaidMarksAsync(GameSession viewer,SiroccoRun run,bool replay=false){
+    // V34 resolves the chat badge from the FIRST member of each N571 row.
+    // A row may cover one squad only, even if two squads use the same map.
+    private static bool RaidVisitOpen(object run,uint id) {
+        switch(run) {
+            case OzmaRun z:
+                return !z.InBreak && !z.Cleared.Contains(id) &&
+                    (z.Phase==1?OzmaRun.Phase1Dungeons:OzmaRun.Phase2Dungeons).Contains(id);
+            case SiroccoRun r:
+                if(r.InBreak || !SiroccoDungeons.IsRaidDungeon(id) || r.Cleared.Contains(id))return false;
+                if(r.TrialMode)return r.TrialOpen(id);
+                return id==100000550 || (r.Phase==1
+                    ? id>=r.FirstGate && id<r.FirstGate+16 && (id-r.FirstGate)/4==r.Floor
+                    : id>=r.CoffinStart && id<r.CoffinStart+14 && Math.Min((id-r.CoffinStart)/4,2u)+4==r.Floor);
+            case PreyRun p:
+                return !p.Cleared.Contains(id) && (p.Phase==1?PreyRun.IsPhase1(id):PreyRun.IsPhase2(id));
+            case CosmoFiendWarRun c:
+                return CosmoFiendWarRun.IsRaidMap(id) && !c.Cleared.Contains(id);
+            default:return false;
+        }
+    }
+
+    private async Task SyncRaidMarksAsync(GameSession viewer,object raidRun,bool replay=false){
         await viewer.RaidMarkLock.WaitAsync();
         try{
-            if(viewer.Stream==null || viewer.Sirocco!=run)return;
+            if(viewer.Stream==null || !ReferenceEquals(ModernRun(viewer),raidRun))return;
+            var link=RaidIdentity(raidRun).Link;
+            if(link==null || (!link.Team && raidRun is not SiroccoRun))return;
             var visible=new Dictionary<int,uint>();
-            if(!run.Finished && !run.Failed && !run.InBreak && run.Remaining(DateTimeOffset.UtcNow)>0){
-                foreach(var p in LinkedPlayers(viewer)){
-                    uint id=p.DungeonId;
-                    if(p.Phase!="Dungeon" || p.SettlementStarted || !run.Link.Seats.ContainsKey(p.Selected.Id)
-                       || !SiroccoDungeons.IsRaidDungeon(id) || run.Cleared.Contains(id))continue;
-                    if(run.TrialMode){ if(!run.TrialOpen(id))continue; }
-                    else if(id!=100000550 && (run.Phase==1
-                        ? id<run.FirstGate || id>=run.FirstGate+16 || (id-run.FirstGate)/4!=run.Floor
-                        : id<run.CoffinStart || id>=run.CoffinStart+14 || Math.Min((id-run.CoffinStart)/4,2u)+4!=run.Floor))continue;
-                    visible[p.Selected.Id]=id;
+            if(LiveRun(raidRun,DateTimeOffset.UtcNow)){
+                foreach(var party in LinkedPlayers(viewer).GroupBy(p=>p.PartyId)){
+                    uint id=party.First().DungeonId;
+                    if(!RaidVisitOpen(raidRun,id) ||
+                       !party.All(p=>link.Seats.GetValueOrDefault(p.Selected.Id)==p.PartyId &&
+                           (raidRun is not OzmaRun z || BattleMember(p,z,viewer.GamePort)) &&
+                           Visiting(p) && !p.SettlementStarted && p.DungeonId==id))continue;
+                    foreach(var peer in party)visible[peer.Selected.Id]=id;
                 }
             }
             var previous=viewer.RaidMarks;
-            async Task Notify(int who,uint dungeon,bool entered){
-                await SendToSessionAsync(viewer,0,571,AntonPackets.Participation((int)dungeon,entered,who),
-                    $"sirocco-mark571 viewer={viewer.Selected.Id} char={who} dungeon={dungeon} entered={entered}");
+            if(viewer.RaidMarkInstance!=link.Instance){
+                previous.Clear();
+                viewer.RaidMarkInstance=link.Instance;
+                viewer.OzmaMembersPacket=null;
+                viewer.OzmaBattlePacket=null;
             }
-            foreach(var (who,id) in previous)
-                if(visible.GetValueOrDefault(who)!=id)await Notify(who,id,false);
-            foreach(var (who,id) in visible)
-                if(replay || previous.GetValueOrDefault(who)!=id)await Notify(who,id,true);
+            var label=raidRun switch {OzmaRun=>"ozma",SiroccoRun=>"sirocco",PreyRun=>"prey",_=>"cosmo"};
+            async Task Delta(Dictionary<int,uint> current, Dictionary<int,uint> other, bool entering){
+                // N571 appends. Do not resend an unchanged row on a panel refresh.
+                var changes=current.Where(kv=>other.GetValueOrDefault(kv.Key)!=kv.Value);
+                foreach(var g in changes.GroupBy(kv=>(Room:kv.Value,Party:link.Seats.GetValueOrDefault(kv.Key)))){
+                    var ids=g.Select(kv=>kv.Key).OrderBy(id=>link.Order.GetValueOrDefault(id)).ThenBy(id=>id).ToArray();
+                    var data=new List<byte>{1};
+                    Wire.PutU32(data,g.Key.Room);
+                    data.Add(entering?(byte)1:(byte)0);
+                    data.Add(checked((byte)ids.Length));
+                    foreach(var id in ids)Wire.PutU16(data,(ushort)id);
+                    await SendToSessionAsync(viewer,0,571,data.ToArray(),
+                        $"{label}-mark571 viewer={viewer.Selected.Id} party={g.Key.Party} members={string.Join(",",ids)} dungeon={g.Key.Room} entered={entering}");
+                }
+            }
+            if(raidRun is OzmaRun team)await SendOzmaMembersAsync(viewer,team,replay);
+            await Delta(previous,visible,false);
+            await Delta(visible,previous,true);
+            if(raidRun is OzmaRun oz)await SendOzmaBattleRowsAsync(viewer,oz,visible,replay);
             previous.Clear();
             foreach(var (who,id) in visible)previous[who]=id;
         }finally{viewer.RaidMarkLock.Release();}
     }
 
     private async Task BroadcastRaidMarksAsync(GameSession s){
-        if(s.Sirocco is not {} run)return;
-        foreach(var viewer in LinkedPlayers(s))await SyncRaidMarksAsync(viewer,run);
+        var run=ModernRun(s);
+        if(run is not (SiroccoRun or OzmaRun or PreyRun or CosmoFiendWarRun))return;
+        foreach(var viewer in LinkedPlayers(s)){
+            // C16 can end the intermission before the first C37 or clock tick.
+            if(run is OzmaRun {Phase:2,InBreak:false} && viewer.RaidClockPhase!=1)
+                await SendRaidClockAsync(viewer,DateTimeOffset.UtcNow,force:false);
+            else await SyncRaidMarksAsync(viewer,run);
+        }
     }
 
     private async Task RaidRoomLoadedAsync(GameSession s){
+        if(s.Ozma is {Phase:2} z && OzmaRun.Phase2Throne.Contains(s.DungeonId))
+            foreach(var viewer in LinkedPlayers(s))await SendOzmaStatusAsync(viewer,z);
         await BroadcastRaidMarksAsync(s);
         if(s.Prey is {} p && PreyRun.IsSkyNest(s.DungeonId) && !p.NestEntered){
             p.NestEntered=true;
@@ -320,5 +366,6 @@ public sealed partial class GameServer
             default:return;
         }
         await SendToSessionAsync(s,0,572,AntonPackets.Dungeons(state),"raid-link572");
+        if(run is OzmaRun instance)await SendOzmaStatusAsync(s,instance);
     }
 }

@@ -54,15 +54,18 @@ foreach(int n in new[]{2,3,4}){
    await Op(a,45,[next.X,next.Y]);
    Check(team.All(p=>p.MapId==next.Id),$"move {d} {next.Id}");
    foreach(var p in team)p.Stream.SetLength(0);
-   foreach(var p in team.Reverse())await Call("SendSpecialDungeonPeersAsync",p);
-   await Call("SendSpecialDungeonPeersAsync",a);
+   foreach(var p in team.Reverse())await Op(p,37,new byte[8]);
+   await Op(a,37,new byte[8]);
    for(int i=0;i<n;i++){
     var bytes=((MemoryStream)team[i].Stream).ToArray();
+    bool finished=false;
     var slots=new List<int>();
     for(int pos=0;pos<bytes.Length;){
      int size=ToInt32(bytes,pos+3);
      Check(size>=16&&pos+size<=bytes.Length,"frame");
+     if(ToUInt16(bytes,pos+1)==30)finished=true;
      if(ToUInt16(bytes,pos+1)==29){
+      Check(!finished,"peer map received after finish loading");
       int slot=bytes[pos+size-1];
       var expected=Packets.ResumeStoryRoom(next.X,next.Y,523124044u);
       expected[^1]=(byte)slot;
@@ -71,6 +74,7 @@ foreach(int n in new[]{2,3,4}){
      }
      pos+=size;
     }
+    Check(finished,"no N30");
     Check(individual?slots.Order().SequenceEqual(Enumerable.Range(0,n).Except([i])):slots.Count==0,$"slots {d}/{next.Id}/{i} {string.Join(",",slots)}");
    }
    moves++;
