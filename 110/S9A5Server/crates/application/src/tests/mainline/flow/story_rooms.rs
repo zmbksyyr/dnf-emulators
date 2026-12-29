@@ -369,6 +369,17 @@ fn v50_gent_13111_meeting_and_13112_range_handoff() -> Result<()> {
 }
 
 #[test]
+#[ignore = "需要原生任务资源，核对根特 13116 会面与 13117 区域交接"]
+fn v50_gent_13116_and_13117_credit_gold_once() -> Result<()> {
+    let (app, mut s) = story_start(13116, 105)?;
+    s.loc = Location::new(6, 2, 562, 295);
+    check_town_gold(&app, &mut s, 13116, 13117, quests::ordinary_claim)?;
+    assert!(command(&app, &mut s, 33, 13117, &[0; 5]).is_err());
+    s.loc = Location::new(137, 0, 302, 215);
+    check_town_gold(&app, &mut s, 13117, 13118, quests::range_claim)
+}
+
+#[test]
 #[ignore = "需要 S9A5_PVF_INPUT，核对 13563 城镇演出重选后的确认、交付和重发"]
 fn v50_story_13563_reconfirms_the_town_movie_after_reselect() -> Result<()> {
     let (app, mut s) = story_start(13563, 91)?;
