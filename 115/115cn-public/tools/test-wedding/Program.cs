@@ -247,9 +247,18 @@ try
                 Cn115ItemExpiration.IsExpired(Core(id,(short)slot,1),PvfStackableInventoryRules.Read(record).ExpirationLocal,DateTimeOffset.UtcNow,false),
                 $"real PVF timed love coupon {qty}");
             Seed(1,(short)slot,id,2);
+            byte[] use=new byte[8];
+            BinaryPrimitives.WriteUInt16LittleEndian(use.AsSpan(1),(ushort)slot);
+            byte[] request = [..new byte[13],..Cn115PacketCipher.Transform(first.Cn115KeyMaterial!,1031,use,true)];
+            opts.LocalPermanentItems=false;
+            await live.HandleAsync(first,1031,request,default);
+            Check(Total(1,id)==2 && store.LovePoints(paid.Id,1)==sum,
+                $"expired coupon rejected without debit {qty}");
+            opts.LocalPermanentItems=true;
+            await live.HandleAsync(first,1031,request,default);
             sum+=qty;
-            Check(!store.UseLoveItem(paid.Id,1,slot+1,id,out _) && store.UseLoveItem(paid.Id,1,slot,id,out long pointsNow) &&
-                pointsNow==sum && Total(1,id)==1,$"exact-slot, one-item love coupon debit {qty}");
+            Check(!store.UseLoveItem(paid.Id,1,slot+1,id,out _) && store.LovePoints(paid.Id,1)==sum &&
+                Total(1,id)==1 && log.Ops.Contains(994),$"C1031 exact-slot, one-item love coupon debit {qty}");
         }
     }
     Console.WriteLine($"Wedding: {count}/{count}");
