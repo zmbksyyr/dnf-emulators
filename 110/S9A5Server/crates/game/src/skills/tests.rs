@@ -1,5 +1,69 @@
 use super::*;
 
+#[test]
+fn first_job_grants_replace_paid_ranks() -> Result<()> {
+    let catalog: Catalog =
+        serde_json::from_slice(include_bytes!("../../../../resources/catalog.json"))?;
+    // 技能 25 已学到当前等级上限，技能 65 还有提升余量，两者都只覆盖首级。
+    for (level, id, rank) in [(5, 25, 1u8), (8, 25, 2), (14, 65, 2)] {
+        let mut role = Role::new_character(&catalog, "Sword".into(), 0, 0)?;
+        role.level = level;
+        let (sp, tp) = role.points(&catalog)?;
+        role.learn(&catalog, &[(id, i16::from(rank))])?;
+        let slot = role.skills.iter().find(|r| r.id == id).unwrap().slot;
+        role.bind(&catalog, slot.try_into()?, 13)?;
+        assert_eq!(role.points(&catalog)?, (sp - 15 * u16::from(rank), tp));
+
+        role.choose_first_job(&catalog, 1)?;
+        let skill = role.skills.iter().find(|r| r.id == id).unwrap();
+        assert_eq!((skill.floor, skill.level, skill.slot), (1, rank, 13));
+        assert_eq!(role.points(&catalog)?, (sp - 15 * u16::from(rank - 1), tp));
+        if rank == 2 {
+            role.learn(&catalog, &[(id, -1)])?;
+        } else {
+            assert!(role.clone().learn(&catalog, &[(id, 1)]).is_err());
+        }
+        assert_eq!(role.points(&catalog)?, (sp, tp));
+        assert!(role.learn(&catalog, &[(id, -1)]).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn second_awakening_grant_preserves_passive_slot() -> Result<()> {
+    let catalog: Catalog =
+        serde_json::from_slice(include_bytes!("../../../../resources/catalog.json"))?;
+    for (level, rank) in [(75, 1u8), (78, 2)] {
+        let mut role = Role::new_character(&catalog, "Muse".into(), 16, 1)?;
+        role.level = level;
+        role.set_awakening(&catalog, 1)?;
+        let (sp, tp) = role.points(&catalog)?;
+        role.learn(&catalog, &[(61, i16::from(rank)), (210, 1)])?;
+        let slot = role.skills.iter().find(|r| r.id == 61).unwrap().slot;
+        role.bind(&catalog, slot.try_into()?, 130)?;
+        assert_eq!(role.points(&catalog)?, (sp - 80 * u16::from(rank), tp - 1));
+
+        role.set_awakening(&catalog, 2)?;
+        let skill = role.skills.iter().find(|r| r.id == 61).unwrap();
+        assert_eq!((skill.floor, skill.level, skill.slot), (1, rank, 130));
+        assert!(role.clone().bind(&catalog, 130, 0).is_err());
+        let balance = (sp - 80 * u16::from(rank - 1), tp - 1);
+        assert_eq!(role.points(&catalog)?, balance);
+
+        // 回退只撤销赠予，超出赠予的已购等级仍占原槽，不重复扣点。
+        role.set_awakening(&catalog, 1)?;
+        let skill = role.skills.iter().find(|r| r.id == 61);
+        assert_eq!(
+            skill.map(|r| (r.floor, r.level, r.slot)),
+            (rank == 2).then_some((0, 1, 130))
+        );
+        assert_eq!(role.points(&catalog)?, balance);
+        role.learn(&catalog, &[(210, -1)])?;
+        assert_eq!(role.points(&catalog)?, (balance.0, tp));
+    }
+    Ok(())
+}
+
 fn hunter() -> Result<(Catalog, Role)> {
     let mut catalog: Catalog =
         serde_json::from_slice(include_bytes!("../../../../resources/catalog.json"))?;
