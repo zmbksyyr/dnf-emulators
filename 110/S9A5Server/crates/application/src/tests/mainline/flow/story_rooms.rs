@@ -674,3 +674,87 @@ fn v50_story_12898_returns_to_the_opening_before_crossing() -> Result<()> {
     assert_eq!(app.db.solo_run(hero, d.id)?, s.solo);
     Ok(())
 }
+
+fn cross_story_doors(
+    app: &App, s: &mut Session, d: &SoloDungeon, first: u32, counts: [usize; 7],
+) -> Result<()> {
+    let hero = s.selected.unwrap();
+    let route = path(d)?;
+    assert_eq!(route.len(), counts.len() + 1);
+    for (i, (&index, count)) in route[1..].iter().zip(counts).enumerate() {
+        let map = first + i as u32;
+        assert_eq!(s.solo.as_ref().unwrap().current_map(), map);
+        let mut door = [0; 11];
+        door[..2].copy_from_slice(&d.rooms[index].cell);
+        let mut actors = targets(app, s);
+        assert_eq!(actors.len(), count, "地图 {map}");
+        let (last, target) = actors.pop().unwrap();
+        for (key, actor) in actors {
+            defeat_actor(app, s, key, actor)?;
+        }
+        // 分层中间房剩一个目标时不能走，清完后用同一扇门直接到相邻原图。
+        if matches!(map, 100004364 | 100004367 | 100004380 | 100004383) {
+            let before = s.solo.clone();
+            assert!(app.dispatch(s, 45, &door, 102).is_err());
+            assert_eq!(s.solo, before);
+            assert_eq!(app.db.solo_run(hero, d.id)?, before);
+        }
+        defeat_actor(app, s, last, target)?;
+        let reply = app.dispatch(s, 45, &door, 102).with_context(|| format!("地图 {map} 过门"))?;
+        assert_eq!(reply[0], wire::a(45, [1]));
+        assert_eq!((reply[1].id, wire::u32at(&reply[1].body, 32)?), (29, map + 1));
+        let saved = app.db.solo_run(hero, d.id)?.context("缺少过门后存档")?;
+        saved.validate_route(d)?;
+        assert_eq!(s.solo.as_ref(), Some(&saved));
+        assert_eq!(saved.current_map(), map + 1);
+        app.dispatch(s, 37, &[], 102)?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12898 原图清场过门、交付及 12900 直达末房"]
+fn v50_story_12898_crosses_two_original_rooms_and_accepts_12900() -> Result<()> {
+    let (app, mut s) = story_start_from(12898, 103, 3, Some(vec![12912, 12896]))?;
+    let (d, _, _) = enter_battle(&app, &mut s, 12898, 100002726)?;
+    let hero = s.selected.unwrap();
+    let mut layer = [0; 11];
+    layer[10] = 1;
+    app.dispatch(&mut s, 37, &[], 102)?;
+    for map in [100004553, 100004362] {
+        app.dispatch(&mut s, 45, &layer, 102)?;
+        app.dispatch(&mut s, 37, &[], 102)?;
+        assert_eq!(s.solo.as_ref().unwrap().current_map(), map);
+    }
+
+    cross_story_doors(&app, &mut s, d, 100004362, [6, 8, 10, 8, 7, 9, 8])?;
+    let [(key, boss)] = targets(&app, &s)[..] else {
+        anyhow::bail!("12898 末房应仅有一个必需目标");
+    };
+    defeat_actor(&app, &mut s, key, boss)?;
+    app.dispatch(&mut s, 46, &[], 103)?;
+    command(&app, &mut s, 33, 12898, &[0; 5])?;
+    for (op, body) in [(71, &[0, 0][..]), (69, &[]), (70, &[])] {
+        let reply = app.dispatch(&mut s, op, body, 104)?;
+        assert!(reply.iter().any(|p| p.kind == 1 && p.id == op && p.body.first() == Some(&1)));
+    }
+    command(&app, &mut s, 34, 12898, &[255, 255, 1, 0, 255, 255])?;
+    command(&app, &mut s, 31, 12900, &[])?;
+    assert!(s.at_solo_result());
+    assert!(app.db.progress(hero, quest_progress_id(12898))?.claimed);
+    let state = app.character_quests(&app.db.get(hero)?)?;
+    assert_eq!(state.completed.iter().filter(|&&id| id == 12898).count(), 1);
+    assert!(state.active.contains(&12900));
+
+    app.dispatch(&mut s, 42, &[], 105)?;
+    assert_eq!((s.loc.town, s.loc.area), (143, 2));
+    assert!(s.solo.is_none() && app.db.solo_run(hero, d.id)?.is_none());
+    let (next, _, _) = enter_battle(&app, &mut s, 12900, 100002728)?;
+    assert_eq!((next.town, next.area, next.maze), (143, 2, 0));
+    app.dispatch(&mut s, 37, &[], 102)?;
+    cross_story_doors(&app, &mut s, next, 100004378, [5, 9, 11, 11, 8, 10, 9])?;
+    assert_eq!(targets(&app, &s).len(), 1);
+    assert!(s.solo.as_ref().unwrap().cleared.is_none());
+    assert!(!app.db.progress(hero, quest_progress_id(12900))?.claimed);
+    Ok(())
+}
