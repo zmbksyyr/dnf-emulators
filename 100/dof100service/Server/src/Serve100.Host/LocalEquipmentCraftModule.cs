@@ -154,7 +154,7 @@ public static class LocalEquipmentCraftModule
                     await world.FinishUpgradeRoomAsync(context.Session,command,result,token);
                 if(opcode is 80 or 430 or 1734 && command.Method!=LocalEquipmentCraftMethod.MedalUpgrade && announcements is not null && !outcome.Replayed)
                     await announcements.BroadcastEquipmentUpgradeAsync(command,outcome,token);
-                return new("LocalEquipmentCrafted");
+                return new(opcode==80&&result.ResultCode==3?"LocalEquipmentDestroyed":"LocalEquipmentCrafted");
             }
             byte[] bag=LocalAssetsModule.BagPacket(assets),worn=LocalAssetsModule.WornPacket(assets);
             byte[] actor=LocalActorProjection.Mode1(context,LocalEntryModule.View(outcome.Account.Selected!),true);

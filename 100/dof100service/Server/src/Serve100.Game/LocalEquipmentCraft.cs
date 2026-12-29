@@ -95,6 +95,7 @@ public interface ILocalEquipmentCraftCatalog
         =>ImmutableDictionary<uint,uint>.Empty;
     ImmutableArray<ImmutableDictionary<uint,uint>> DestructionCapacityOptions(LocalEquipmentCraftEquipmentDefinition equipment)
         =>[DestructionRewards(equipment,0)];
+    (uint Piece,uint Count)? DestructionPieces(uint template,int seed)=>null;
 }
 public sealed record LocalEquipmentCraftCommand(ushort Sequence,LocalEquipmentCraftMethod Method,byte List,ushort Slot,uint TemplateId,
     short MaterialSlot=-1,short ProtectionSlot=-1,short Npc=-1,short NpcMaterialSlot=-1,byte SourceList=0,ushort SourceSlot=65535,
@@ -690,6 +691,18 @@ public static partial class LocalEquipmentCraftRules
         long target=(long)(unchecked((uint)seed)&int.MaxValue)%total,cumulative=0;
         foreach(var penalty in penalties){cumulative+=penalty.Weight;if(target<cumulative)return penalty.Loss;}
         return penalties[^1].Loss;
+    }
+    // 强化、增幅碎掉的史诗按收据里冻结的种子算出碎片，和材料返还在同一事务入账。
+    public static ImmutableDictionary<uint,uint>? DestroyedPieces(LocalAssetsSnapshot before,LocalAssetsSnapshot next,
+        ILocalEquipmentCraftCatalog catalog)
+    {
+        if(!next.Receipts.TryGetValue(Key(before),out var receipt)
+            || JsonSerializer.Deserialize<LocalEquipmentCraftResult>(receipt.Result) is not {ResultCode:3}
+            || JsonSerializer.Deserialize<LocalEquipmentCraftInput>(receipt.Input) is not
+                {Command.Method:LocalEquipmentCraftMethod.Reinforce or LocalEquipmentCraftMethod.Amplify} input)return null;
+        uint template=LocalItemRules.All(before).Single(row=>row.InstanceId==input.InstanceId).Template.TemplateId;
+        return catalog.DestructionPieces(template,input.RewardSeed) is {} pieces
+            ?ImmutableDictionary<uint,uint>.Empty.Add(pieces.Piece,pieces.Count):null;
     }
     public static ImmutableHashSet<Guid> ValidateTransition(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,
         LocalAssetsSnapshot next,ILocalEquipmentCraftCatalog? catalog,ILocalItemTemplates? templates)

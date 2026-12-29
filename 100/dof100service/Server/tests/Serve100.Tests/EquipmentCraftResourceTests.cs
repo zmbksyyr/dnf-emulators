@@ -18,7 +18,7 @@ internal static class EquipmentCraftResourceTests
         yield return("Equipment craft forging probabilities floor materials and enforce weapon and maximum level",()=>Run(ForgeQuotes));
         yield return("Equipment craft forging grammar rejects duplicate materials and invalid probability dimensions",()=>Run(ForgeMalformed));
         yield return("Equipment craft native100 destruction preserves cube floor selection fractional souls and independent capacity options",()=>Run(Destruction));
-        yield return("Equipment craft destruction rejects weighted dedicated and epic-piece wallet recipes",()=>Run(DestructionRestrictions));
+        yield return("Equipment craft destruction rejects weighted dedicated recipes and returns minimum cubes without a price",()=>Run(DestructionRestrictions));
         yield return("Equipment craft wisdom product remodel tables key groups select weighted failure penalties",()=>Run(RemodelQuotes));
         yield return("Equipment craft remodel grammar rejects invalid weights losses and duplicate groups",()=>Run(RemodelMalformed));
         yield return("Equipment craft preparation cache preserves metadata destruction recipes and source IO failures",()=>Run(PreparationCache));
@@ -34,6 +34,7 @@ internal static class EquipmentCraftResourceTests
         yield return("Equipment craft actual100 portable devices and fixed tickets via quick slots and TCP",CommerceIntegrationTests.EquipmentConsumableTcp);
         yield return("Equipment craft actual100 C393 then C80 keeps magic seal on katana 101010374 with a +12 ticket",CommerceIntegrationTests.MagicSealTicketTcp);
         yield return("Equipment craft actual100 portable amplifier 490708084 preserves mythic coat on success and grants all destruction returns on failure",EquipmentCraftTests.Amplifier);
+        yield return("Equipment craft actual100 destroyed epic earring credits pieces with its materials in one transaction",EquipmentCraftTests.DestroyedEpic);
         yield return("Equipment craft actual100 amplification book 490709503 validates target level and book identity before TCP replay and reconnect",CommerceIntegrationTests.EquipmentBookTcp);
     }
     private static Task Run(Action action){action();return Task.CompletedTask;}
@@ -61,8 +62,7 @@ internal static class EquipmentCraftResourceTests
             Entry("etc/upgrade_separate.etc",ForgeText()),
             Entry("etc/upgrade_remodel.etc",RemodelText()),
             Entry("etc/disjoint.etc",DestructionText()+"104 3333 42\n"),
-            Entry("equipment/pricetable.tbl","[rate]\n500 300 200\n"),
-            Entry("etc/epicpieceinfo.etc",PiecesText()));
+            Entry("equipment/pricetable.tbl","[rate]\n500 300 200\n"));
         string directory=Path.Combine(Program.Work,"craft-equipment-cache");
         string identity=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(source)));
         var expected=Equipment(rarity:6) with {ResourceHash=Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(accepted))),CanForge=false};
@@ -311,13 +311,13 @@ internal static class EquipmentCraftResourceTests
 
     private static void Destruction()
     {
-        var rules=LocalEquipmentCraftCatalog.ParseDestructionRules(DestructionText(),"[rate]\n500 300 200\n",PiecesText());
+        var rules=LocalEquipmentCraftCatalog.ParseDestructionRules(DestructionText(),"[rate]\n500 300 200\n");
         var definition=rules.Prepare(Equipment(rarity:6),"[value]\n10000\n");
         var random=new SequenceRandom([1,200000,0,400000,400000,50000]);
         var rewards=definition.Roll(random);
         Check.Equal(75u,rewards[3037]);Check.Equal(5u,rewards[11]);Check.Equal(4u,rewards[12]);Check.Equal(3,rewards.Count);
         Check.True(random.Bounds.SequenceEqual(new[]{2,1000000,1000000,1000000,1000000,1000000}));
-        var excluded=LocalEquipmentCraftCatalog.ParseDestructionRules(DestructionText().Replace("[exclude additional result expand]\n","[exclude additional result expand]\n100\n"),"[rate]\n500 300 200\n",PiecesText())
+        var excluded=LocalEquipmentCraftCatalog.ParseDestructionRules(DestructionText().Replace("[exclude additional result expand]\n","[exclude additional result expand]\n100\n"),"[rate]\n500 300 200\n")
             .Prepare(Equipment(rarity:6),"[value]\n10000\n").Roll(new Random(1));
         Check.True(!excluded.ContainsKey(12));
         foreach(string suffix in new[]{"[impossible contents]\n`[disjoint]`\n","[attach type]\n`[trade delete]`\n"})
@@ -354,28 +354,27 @@ internal static class EquipmentCraftResourceTests
     {
         const string price="[rate]\n500 300 200\n";
         string specific="[particular item]\n[input index]\n100\n[output index]\n3333 1000 7\n[/particular item]\n";
-        var fixedRule=LocalEquipmentCraftCatalog.ParseDestructionRules(DestructionText()+specific,price,PiecesText());
+        var fixedRule=LocalEquipmentCraftCatalog.ParseDestructionRules(DestructionText()+specific,price);
         var fixedDefinition=fixedRule.Prepare(Equipment(),"[value]\n10000\n");
         Check.Equal(7u,fixedDefinition.Roll(new Random(1))[3333]);
         Check.Equal(1,fixedDefinition.CapacityOptions().Length);Check.Equal(7u,fixedDefinition.CapacityOptions()[0][3333]);
         Check.Equal(1,fixedDefinition.CapacityOptions()[0].Count);
-        Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftCatalog.ParseDestructionRules(DestructionText()+specific.Replace("1000 7","999 7"),price,PiecesText())
+        Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftCatalog.ParseDestructionRules(DestructionText()+specific.Replace("1000 7","999 7"),price)
             .Prepare(Equipment(),"[value]\n10000\n"));
-        Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftCatalog.ParseDestructionRules(DestructionText(),price,PiecesText().Replace("999 900","100 900"))
-            .Prepare(Equipment(),"[value]\n10000\n"));
+        var unpriced=LocalEquipmentCraftCatalog.ParseDestructionRules(DestructionText(),price).Prepare(Equipment(),"[grade]\n50\n");
+        Check.Equal(1u,unpriced.CubeCount);Check.True(unpriced.Fixed is null);
         foreach(string invalid in new[]{DestructionText().Replace("3037 3037 3037","3038 3037 3037"),
             DestructionText().Replace("[cube creation const]\n100","[cube creation const]\n0"),
             DestructionText().Replace("[additional result]\n","[additional result]\n1 "),
             DestructionText().Replace("20 50 25 20","20 50 101 20"),
             DestructionText()+specific.Replace("[/particular item]","")})
-            Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftCatalog.ParseDestructionRules(invalid,price,PiecesText()));
+            Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftCatalog.ParseDestructionRules(invalid,price));
     }
     private sealed class SequenceRandom(int[] values):Random
     {
         private int _at;internal List<int> Bounds{get;}=[];
         public override int Next(int maximum){Bounds.Add(maximum);int value=values[_at++];Check.True(value>=0 && value<maximum);return value;}
     }
-    private static string PiecesText()=>"[equipment piece drop info]\n[piece list]\n999 900\n[/piece list]\n[/equipment piece drop info]\n";
     private static string DestructionText()=>"[cube index]\n`[no element]` 3037 3037 3037 3037 3037 3037 3037 3037 3037 3037\n"+
         "[cube creation const]\n100 1.5 1.5 1.5 1.5 1.5 1.5 1.5 1.5\n[additional result]\n0 0 0 0 0 0 2 10 11 0\n"+
         "[additional result const]\n0 0 0 0 0 0 20 50 25 20 0\n[additional result expand]\n0 0 0 0 0 0 1 12 0\n"+
