@@ -52,11 +52,12 @@ internal static partial class LocalDungeonSettlementTests
             Check.Equal((uint)(100000155+id-6069),definition.Start.MapId);
             Check.Equal(LocalDungeonStatus.Loaded,(await Navigate(new LocalDungeonLoadedCommand())).Result);
             ushort terminal=LocalDungeonNavigation.ActorBase(f.Run);
-            var removal=Death(terminal,ushort.MaxValue);
-            removal=removal with {CompleteBody=removal.CompleteBody.SetItem(68,7)};
+            // 6070 由玩家抢先打死演员，其余由电影销毁，两者都零奖励完成。无主且不是电影销毁的死亡不算。
+            var removal=id==6070?Death(terminal,selected.Id,rows:1):Death(terminal,ushort.MaxValue);
+            if(id!=6070)removal=removal with {CompleteBody=removal.CompleteBody.SetItem(68,7)};
             async Task<LocalDungeonCombatOutcome> Report(LocalDungeonDeathCommand command)
                 =>(LocalDungeonCombatOutcome)f.Apply(await Combat(f,command)).Outcome!;
-            Check.Equal(LocalDungeonCombatStatus.Rejected,(await Report(Death(terminal,selected.Id))).Result);
+            Check.Equal(LocalDungeonCombatStatus.Rejected,(await Report(Death(terminal,ushort.MaxValue))).Result);
             Check.Equal(1U,f.Account.Selected!.Gameplay.Quests.Active[id].Remaining[0]);
             var completed=await Report(removal);
             Check.True(completed.Result==LocalDungeonCombatStatus.Accepted,completed.Reason??completed.Status);
