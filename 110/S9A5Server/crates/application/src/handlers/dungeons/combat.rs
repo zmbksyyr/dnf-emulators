@@ -133,29 +133,13 @@ impl App {
                         if defeat.cinematic_retirement && let Some(destination) = definition.tutorial {
                             progress.tutorial_exit = Some((destination, key));
                         }
-                        // 武斗大会在原图打完全部对手后直接结算，客户端不走普通 C46。
-                        if definition.rooms[run.room].tournament.is_some() {
-                            let end = run.settle(definition)?;
-                            progress.tournament_rounds = Some(run.keys().len() as u8);
-                            let base = definition.clear_reward(run.difficulty);
-                            if base != 0 {
-                                progress.immediate_clear = Some(super::Reward::Clear {
-                                    base,
-                                    dungeon: run.dungeon_id(),
-                                    difficulty: run.difficulty,
-                                    elapsed_ms: end.saturating_sub(run.started).saturating_mul(1000),
-                                    members: 1,
-                                });
-                            }
-                        } else {
-                            // 末次击杀可以没有经验，通关仍须记下这一刻是否有药效。
-                            progress.capture_clear_potion = definition.clear_reward(run.difficulty) != 0;
-                            packets.extend(crate::projection::dungeons::clear_packets(
-                                run,
-                                definition,
-                                Some(key),
-                            ));
-                        }
+                        // 末次击杀可以没有经验，通关仍须记下这一刻是否有药效。
+                        progress.capture_clear_potion = definition.clear_reward(run.difficulty) != 0;
+                        packets.extend(crate::projection::dungeons::clear_packets(
+                            run,
+                            definition,
+                            Some(key),
+                        ));
                     } else if run.finish_requested_layer(definition)? {
                         packets.push(layer_packet(run, definition, items, next.solo_rebuild_original)?);
                     }

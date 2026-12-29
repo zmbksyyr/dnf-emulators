@@ -1,4 +1,107 @@
 use super::*;
+
+#[test]
+fn muse_awakening_waits_for_six_targets_before_switching_layer() -> anyhow::Result<()> {
+    use resources::dungeons::Layer;
+
+    for early in [true, false] {
+        // 只保留一觉迷宫末两格。左门可通行，不能因缺少相邻格而误判折返失败。
+        let path = std::env::temp_dir()
+            .join(format!("awakening-{}.json", crate::session::Session::serial()));
+        std::fs::write(
+            &path,
+            br#"{"id":7123,"maze":80,"town":39,"area":0,"allow_backtracking":true,"rooms":[
+                {"cell":[6,0],"map":100008905},
+                {"cell":[7,0],"map":100008906,"monsters":[
+                    {"ordinal":0,"template":7,"level":1,"boss":true}]}]}"#,
+        )?;
+        let loaded = App::fixture_from_config(&Config {
+            database: ":memory:".into(),
+            solo_dungeon: Some(SoloConfig::File(path.clone())),
+            ..Config::default()
+        });
+        std::fs::remove_file(path)?;
+        let mut app = loaded?;
+        let route = &mut app.resources.solo_dungeons.get_mut(&7123).unwrap()[0];
+        assert_eq!(route.destination(1, [6, 0]), Some(0));
+        let room = std::sync::Arc::make_mut(&mut route.rooms[1]);
+        let boss = room.monsters.pop().unwrap();
+        room.monsters = (0..6)
+            .map(|ordinal| {
+                let mut actor = boss.clone();
+                actor.ordinal = ordinal;
+                actor.boss = false;
+                actor
+            })
+            .collect();
+        room.layers.push(Layer {
+            map: 100008696,
+            monsters: vec![boss],
+            key_offset: 6,
+            object_rewards: vec![],
+        });
+        let enter = |now| -> anyhow::Result<_> {
+            let (mut s, _) = login(&app, 11, 0);
+            let mut entry = [0; 25];
+            entry[..4].copy_from_slice(&7123u32.to_le_bytes());
+            app.dispatch(&mut s, 15, &[0; 4], now)?;
+            app.dispatch(&mut s, 16, &entry, now)?;
+            let loaded = app.dispatch(&mut s, 37, &[], now)?;
+            Ok((s, loaded))
+        };
+        let (mut s, _) = enter(3)?;
+        let mut change = [0; 11];
+        change[0] = 7;
+        app.dispatch(&mut s, 45, &change, 4)?;
+        app.dispatch(&mut s, 37, &[], 5)?;
+        change[10] = 1;
+        if early {
+            assert_eq!(app.dispatch(&mut s, 45, &change, 6)?, [a(45, [1])]);
+        }
+
+        let keys = s.solo.as_ref().unwrap().keys().to_vec();
+        assert_eq!(keys.len(), 6);
+        let mut replies = Vec::new();
+        // 重复确认一个目标不能代替第六个。
+        for key in std::iter::once(keys[0]).chain(keys.iter().copied()) {
+            let mut death = u32::from(key).to_le_bytes().to_vec();
+            death.extend(1u16.to_le_bytes());
+            replies = app.dispatch(&mut s, 39, &death, 7)?;
+            assert_eq!(replies[0], a(39, [1]));
+            assert!(!replies.iter().any(|p| p.id == 31));
+            if key != keys[5] || !early {
+                assert!(!replies.iter().any(|p| p.id == 29));
+                assert_eq!(s.solo.as_ref().unwrap().current_map(), 100008906);
+            }
+        }
+        if !early {
+            let before = s.solo.clone();
+            let mut left = [0; 11];
+            left[0] = 6;
+            assert!(app.dispatch(&mut s, 45, &left, 8).is_err());
+            assert_eq!(s.solo, before);
+            assert_eq!(app.db.solo_run(1, 7123)?, before);
+            let (resumed, loaded) = enter(9)?;
+            s = resumed;
+            assert_eq!(s.solo.as_ref().unwrap().current_map(), 100008906);
+            let mut restored = loaded.iter().filter(|p| p.id == 38)
+                .map(|p| u16at(&p.body, 0)).collect::<anyhow::Result<Vec<_>>>()?;
+            restored.sort_unstable();
+            let mut expected = keys;
+            expected.sort_unstable();
+            assert_eq!(restored, expected);
+            replies = app.dispatch(&mut s, 45, &change, 9)?;
+        }
+        let mut maps = replies.iter().filter(|p| p.id == 29);
+        assert_eq!(u32at(&maps.next().unwrap().body, 32)?, 100008696);
+        assert!(maps.next().is_none());
+        app.dispatch(&mut s, 37, &[], 10)?;
+        assert_eq!(s.solo.as_ref().unwrap().current_map(), 100008696);
+        assert_eq!(app.db.solo_run(1, 7123)?, s.solo);
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "需要通过 S9A5_PVF_ACCEPTANCE_CONFIG 指定本地 雾神版本原始资源"]
 fn v50_hunter_awakening_retires_scripted_actors_and_commits_stage() {

@@ -3,6 +3,73 @@ use resources::{items::ItemCatalog, pvf::Archive};
 use std::collections::VecDeque;
 
 #[test]
+fn middle_room_keeps_a_pending_layer_between_two_reports_and_requires_the_new_fight() -> Result<()> {
+    let mut dungeon = SoloDungeon::parse(
+        br#"{"id":17,"town":1,"area":0,"rooms":[
+            {"cell":[0,1],"map":100},
+            {"cell":[1,1],"map":101,"monsters":[
+                {"ordinal":0,"template":1001,"level":1},
+                {"ordinal":1,"template":1002,"level":1}]},
+            {"cell":[1,2],"map":104,"monsters":[
+                {"ordinal":0,"template":1003,"level":1,"boss":true}]}]}"#,
+        &ItemCatalog::default(),
+    )?;
+    let room = std::sync::Arc::make_mut(&mut dungeon.rooms[1]);
+    room.monsters[0].cinematic_retirement = true;
+    room.layers.push(resources::dungeons::Layer {
+        map: 102, monsters: vec![room.monsters[1].clone()], key_offset: 2, object_rewards: vec![],
+    });
+    let mut run = Run::new(513, 1, &dungeon);
+    run.confirm_loaded();
+    run.walk(&dungeon, [1, 1])?;
+    run.confirm_loaded();
+    let keys = run.keys().to_vec();
+    run.kill(&dungeon, keys[0], 2, false, true)?;
+    assert!(!run.switch_layer(&dungeon, [1, 1])?);
+    assert!(run.walk(&dungeon, [1, 2]).is_err());
+    assert!(!run.finish_requested_layer(&dungeon)?);
+    run.kill(&dungeon, keys[1], 3, true, false)?;
+    assert!(run.finish_requested_layer(&dungeon)?);
+    assert_eq!(run.current_map(), 102);
+    run.confirm_loaded();
+    assert!(!run.finish_requested_layer(&dungeon)?);
+    assert!(run.kill(&dungeon, keys[1], 4, true, false).is_err());
+    assert!(run.walk(&dungeon, [1, 2]).is_err());
+    run.kill(&dungeon, run.keys()[0], 5, true, false)?;
+    run.walk(&dungeon, [1, 2])?;
+    assert_eq!(run.current_map(), 104);
+    Ok(())
+}
+
+#[test]
+fn consecutive_empty_layers_each_need_a_loaded_room_and_a_new_request() -> Result<()> {
+    let mut dungeon = SoloDungeon::parse(
+        br#"{"id":17,"town":1,"area":0,"rooms":[
+            {"cell":[0,0],"map":100},
+            {"cell":[1,0],"map":103,"monsters":[
+                {"ordinal":0,"template":1003,"level":1,"boss":true}]}]}"#,
+        &ItemCatalog::default(),
+    )?;
+    let room = std::sync::Arc::make_mut(&mut dungeon.rooms[0]);
+    for map in [101, 102] {
+        room.layers.push(resources::dungeons::Layer {
+            map, monsters: vec![], key_offset: 0, object_rewards: vec![],
+        });
+    }
+    let mut run = Run::new(513, 1, &dungeon);
+    run.confirm_loaded();
+    assert!(run.switch_layer(&dungeon, [0, 0])?);
+    assert!(!run.switch_layer(&dungeon, [0, 0])?);
+    run.confirm_loaded();
+    assert!(!run.finish_requested_layer(&dungeon)?);
+    assert_eq!(run.current_map(), 101);
+    assert!(run.walk(&dungeon, [1, 0]).is_err());
+    assert!(run.switch_layer(&dungeon, [0, 0])?);
+    assert_eq!(run.current_map(), 102);
+    Ok(())
+}
+
+#[test]
 fn monster_drops_stay_with_their_original_layer_on_resume() -> Result<()> {
     let items = ItemCatalog::parse(
         br#"[{"template":3,"name":"Clay","max_stack":20,"client_material":811003,"bag_page":"materials"}]"#,
