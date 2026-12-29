@@ -31,6 +31,17 @@ impl Kind {
     }
 }
 
+pub(super) fn dedicated(fields: Fields<'_>) -> bool {
+    fields.iter().any(|(tag, row)| {
+        *tag == "[dungeon type]"
+            && row.iter().filter_map(word).any(|name| {
+                [Kind::Dusk, Kind::Castle, Kind::Meister]
+                    .iter()
+                    .any(|kind| name.eq_ignore_ascii_case(kind.source().0))
+            })
+    })
+}
+
 /// 单个开放档位的入口资料。城镇与世界地图的条件由原生入口规则共同判定。
 pub struct Entrance {
     pub kind: Kind,

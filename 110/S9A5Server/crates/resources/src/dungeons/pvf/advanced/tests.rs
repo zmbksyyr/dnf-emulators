@@ -89,3 +89,32 @@ fn v50_advanced_entrances_check_gate_difficulty_and_requirements() -> Result<()>
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "需要本版原始资源"]
+fn v50_advanced_entrances_reject_ordinary_loading() -> Result<()> {
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let mut loader = DungeonLoader::new(&mut archive, None, None);
+    let mut items = ItemCatalog::default();
+    for (id, town, area) in [
+        (100003315, 137, 1),
+        (100002627, 22, 2),
+        (400001561, 140, 2),
+        (400001392, 140, 2),
+    ] {
+        let source = PvfDungeon {
+            id,
+            town,
+            area,
+            selection: 0,
+            maze: 0,
+            drops: Default::default(),
+            clear_experience: None,
+        };
+        let Err(error) = loader.configured(&source, &mut items) else {
+            panic!("普通入口误开高级图 {id}")
+        };
+        assert_eq!(error.to_string(), "高级图需要专用入口，不能按普通迷宫装配");
+    }
+    Ok(())
+}
