@@ -1,0 +1,7 @@
+# upstream: https://github.com/hackno0/dnf100-cn-mysql.git
+# rewritten_to: 100/dnf100-cn-mysql/
+# command: git filter-repo --strip-blobs-bigger-than 20M --to-subdirectory-filter 100/dnf100-cn-mysql --force
+# note: new=0000000000000000000000000000000000000000 means the commit became empty after stripping blobs >20MB and was dropped
+old                                      new
+32f1b582543976e8cfa1d48de6921c9b622c8757 c17ae365eeb3dabe0688b35586dec2b588fecde0
+b2953ecdd1f35360b9dd7c2429f50c4aea4d97f9 5304412a016c49b3d0d754db16b31754e9491402
