@@ -143,6 +143,11 @@ pub mod discard {
     pub use crate::parsers::inventory::discard::*;
 }
 
+pub mod disassembly {
+    pub use crate::parsers::inventory::disassembly::NpcDisassembly;
+    pub const DISJOINT_ITEM: u16 = super::CmdPacketType::DISJOINT_ITEM as u16;
+}
+
 pub mod sorting {
     pub use crate::builders::inventory::sorting::*;
     pub use crate::parsers::inventory::sorting::*;
