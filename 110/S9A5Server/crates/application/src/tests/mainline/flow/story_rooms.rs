@@ -1369,6 +1369,116 @@ fn v50_story_13126_waits_for_the_boss_after_eight_cinematic_reports() -> Result<
     settle_and_continue_story(&app, &mut s, 13126, 13128)
 }
 
+#[test]
+#[ignore = "需要原生任务资源，核对 13128 同格切换前后的对象身份和退场报告"]
+fn v50_story_13128_rejects_only_the_actor_retired_before_the_layer_change() -> Result<()> {
+    finish_13128(false)
+}
+
+#[test]
+#[ignore = "需要原生任务资源，核对 13128 切层前后重选和上层迟到报告"]
+fn v50_story_13128_resumes_each_layer_with_its_own_actor_keys() -> Result<()> {
+    finish_13128(true)
+}
+
+fn finish_13128(rejoin: bool) -> Result<()> {
+    let (app, mut s) = story_start_from(13128, 106, 3, None)?;
+    let (d, entry, _) = enter_battle(&app, &mut s, 13128, 100002781)?;
+    let hero = s.selected.unwrap();
+    let resume = |s: &mut Session| -> Result<()> {
+        if rejoin {
+            let before = s.solo.clone();
+            *s = login(&app, 11, 1).0;
+            s.loc = Location::new(d.town, d.area, 1, 1);
+            app.dispatch(s, 15, &d.selection.to_le_bytes(), 102)?;
+            app.dispatch(s, 16, &entry, 102)?;
+            app.dispatch(s, 37, &[], 102)?;
+            assert_eq!(s.solo, before);
+            assert_eq!(app.db.solo_run(hero, d.id)?, before);
+        }
+        Ok(())
+    };
+    let route = path(d)?;
+    assert_eq!(route.len(), 8);
+    reach_room(&app, &mut s, d, route[6])?;
+    for (key, actor) in targets(&app, &s) {
+        defeat_actor(&app, &mut s, key, actor)?;
+    }
+    let mut door = [0; 11];
+    door[..2].copy_from_slice(&d.rooms[route[7]].cell);
+    let enter = app.dispatch(&mut s, 45, &door, 102)?;
+    let map = enter.iter().find(|p| p.kind == 0 && p.id == 29).context("缺少原图")?;
+    assert_eq!((wire::u32at(&map.body, 32)?, map.body[36]), (100004785, 4));
+    app.dispatch(&mut s, 37, &[], 102)?;
+    let [(key, boss)] = targets(&app, &s)[..] else { anyhow::bail!("原图应有唯一战斗目标") };
+    let room = &d.rooms[route[7]];
+    assert!(boss.boss && boss.ordinal == 0 && !boss.cinematic_retirement);
+    assert_eq!([map.body[58], map.body[80], map.body[102], map.body[124]], [0, 1, 1, 1]);
+    assert_eq!(&*room.scripted_retirements, &[(100004785, 2)]);
+    check_background_exit(&app, &mut s, d, map, 2)?;
+    door[10] = 1;
+    let mut pending = s.solo.clone().unwrap();
+    assert!(!pending.switch_layer(d, room.cell)?);
+    assert_eq!(pending.current_map(), room.map);
+    let reply = defeat_actor(&app, &mut s, key, boss)?;
+    assert_eq!(reply[0], wire::a(39, [1]));
+    assert_eq!((reply[1].id, wire::u16at(&reply[1].body, 0)?), (38, key));
+    assert!(!reply.iter().any(|p| p.kind == 0 && matches!(p.id, 29 | 31)));
+    let original = s.solo.as_ref().unwrap();
+    let old_key = original.keys()[2];
+    let (_, drops) = original.defeated().find(|(k, _)| *k == key).context("缺少原图首领记录")?;
+    assert_eq!(reply[1], wire::solo::monster_drops(hero, key, &drops, &app.resources.items)?);
+    resume(&mut s)?;
+    let state = || app.db.progress(hero, quest_progress_id(13128));
+    let before = state()?;
+    assert_eq!(before.completed, 0);
+    reject_scripted_actor(&app, &mut s, d, 2)?;
+    check_background_exit(&app, &mut s, d, map, 1)?;
+    assert_eq!(state()?, before);
+    let moved = app.dispatch(&mut s, 45, &door, 102)?;
+    assert_eq!(moved[0], wire::a(45, [1]));
+    let next = &moved[1].body;
+    assert_eq!((wire::u32at(next, 32)?, next[36]), (100005059, 3));
+    assert_eq!([next[58], next[80], next[102]], [0, 1, 0]);
+    app.dispatch(&mut s, 37, &[], 102)?;
+    resume(&mut s)?;
+    let active = s.solo.clone();
+    assert!(!active.as_ref().unwrap().keys().contains(&old_key));
+    assert!(defeat_actor(&app, &mut s, old_key, &room.monsters[2]).is_err());
+    assert_eq!(s.solo, active);
+    assert_eq!(app.db.solo_run(hero, d.id)?, active);
+    let [(actor_key, actor), (boss_key, last)] = targets(&app, &s)[..] else {
+        anyhow::bail!("末层应保留两个独立目标")
+    };
+    assert!(actor.ordinal == 0 && actor.cinematic_retirement && !actor.boss);
+    assert_eq!(actor.template, room.monsters[2].template);
+    assert!(last.ordinal == 2 && last.boss && !last.cinematic_retirement);
+    let empty = wire::solo::monster_drops(hero, actor_key, &[], &app.resources.items)?;
+    assert_eq!(defeat_actor(&app, &mut s, actor_key, actor)?, [wire::a(39, [1]), empty]);
+    assert!(app.dispatch(&mut s, 46, &[], 102).is_err());
+    let mut report = [0; 74];
+    report[..4].copy_from_slice(&u32::from(boss_key).to_le_bytes());
+    report[4..6].fill(255);
+    let clear = app.dispatch(&mut s, 39, &report, 102)?;
+    assert_eq!(clear[0], wire::a(39, [1]));
+    assert_eq!((clear[1].id, wire::u16at(&clear[1].body, 0)?), (38, boss_key));
+    assert_eq!(clear[2], wire::solo::boss_status(boss_key, true));
+    assert_eq!(clear[3], wire::solo::cleared());
+    query_combat_boss(&app, &mut s, boss_key, true)?;
+    let assets = app.db.assets(hero)?;
+    let saved = app.db.solo_run(hero, d.id)?;
+    let (_, drops) = saved.as_ref().unwrap().defeated()
+        .find(|(k, _)| *k == boss_key).context("缺少末层首领记录")?;
+    assert_eq!(clear[1], wire::solo::monster_drops(hero, boss_key, &drops, &app.resources.items)?);
+    assert_eq!(app.dispatch(&mut s, 39, &report, 102)?, [
+        wire::a(39, [1]), wire::solo::monster_drops(hero, boss_key, &[], &app.resources.items)?,
+    ]);
+    assert_eq!(app.db.assets(hero)?, assets);
+    assert_eq!(app.db.solo_run(hero, d.id)?, saved);
+    assert_eq!(s.solo, saved);
+    settle_and_continue_story(&app, &mut s, 13128, 13130)
+}
+
 fn reject_scripted_actor(app: &App, s: &mut Session, d: &SoloDungeon, ordinal: u32) -> Result<()> {
     let hero = s.selected.unwrap();
     let run = s.solo.as_ref().unwrap();
