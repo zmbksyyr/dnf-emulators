@@ -130,6 +130,15 @@ pub struct Room {
     /// MAP 被动对象在首领死亡后自行销毁的演出时长，供验收端等待画面。
     #[serde(skip)]
     pub scripted_clear_delay_ms: Option<u32>,
+    /// 原图演出按阶段切换到指定格，不改变怪物的战斗或撤场身份。
+    #[serde(skip)]
+    pub scripted_warp: Option<StoryWarp>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct StoryWarp {
+    pub to: [u8; 2],
+    pub delay_ms: u32,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]

@@ -7,6 +7,7 @@ pub use death::death_movies;
 mod actions;
 mod objects;
 mod return_movie;
+mod story_warp;
 mod tournament;
 mod maps;
 mod grid;
@@ -559,11 +560,20 @@ impl SoloDungeon {
             } else {
                 None
             };
+            let room_warps = warps.remove(&cell).unwrap_or_default();
+            let scripted_warp = if tutorial.is_none() && !tournament && cell != finish
+                && layers.is_empty() && !return_to_original && let Some(quest) = entrance.maze_quest
+                && room_warps.as_slice() == [finish]
+                && maze.iter().filter(|(tag, _)| *tag == "[source grid pos]").count() == 1
+            {
+                story_warp::read(&mut scene, quest, &path, map, tokens, &actors, finish)
+            } else { None };
             let room = Room {
                 cell,
                 map,
                 exits: Some(exits),
-                warps: warps.remove(&cell).unwrap_or_default(),
+                warps: room_warps,
+                scripted_warp,
                 monsters: actors,
                 tournament: bracket,
                 layers,
