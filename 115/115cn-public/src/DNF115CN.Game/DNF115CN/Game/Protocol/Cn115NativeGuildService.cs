@@ -745,7 +745,7 @@ public sealed partial class Cn115NativeGuildService(SqliteConnectionFactory data
 					break;
 				}
 				await SendAsync(connection, 1, 1762, new byte[1] { 1 }, "GUILD-HALL-1762", ct);
-				if (connection.Session.Owns(owner)) await SendHallSyncAsync(connection, hall, ct);
+				if (connection.Session.Owns(owner)) await SendHallSyncAsync(connection, hall, ct, restoreBenefits: false);
 				break;
 			case 1763:
 				await HandleHallNpcRequestAsync(connection, characterRecord, body, ct).ConfigureAwait(continueOnCapturedContext: false);
@@ -1965,7 +1965,7 @@ public sealed partial class Cn115NativeGuildService(SqliteConnectionFactory data
 		await SendHallSyncAsync(connection, snapshot, ct).ConfigureAwait(continueOnCapturedContext: false);
 	}
 
-	private async Task SendHallSyncAsync(GameConnectionState connection, NativeGuildSnapshot snapshot, CancellationToken ct)
+	private async Task SendHallSyncAsync(GameConnectionState connection, NativeGuildSnapshot snapshot, CancellationToken ct, bool restoreBenefits = true)
 	{
 		var owner = connection.Session.ReadIdentity();
 		if (!connection.Session.Owns(owner) || owner.Character is not long ch || guild.GetGuildIdForCharacter(ch) != snapshot.GuildId) return;
@@ -1973,14 +1973,18 @@ public sealed partial class Cn115NativeGuildService(SqliteConnectionFactory data
 		if (!connection.Session.Owns(owner)) return;
 		await SendAsync(connection, 0, 1813, BuildN1813AllBenefits(snapshot.GuildBenefits, snapshot.PersonalBenefits), "GUILD-BENEFIT-N1813", ct).ConfigureAwait(continueOnCapturedContext: false);
 		if (!connection.Session.Owns(owner)) return;
-		foreach (var benefit in (snapshot.GuildBenefits ?? []).Concat(snapshot.PersonalBenefits ?? []))
+		// C1762 只查大厅，保持 1811 → 1813 → 1814；仅进城、入会等补发常驻效果。
+		if (restoreBenefits)
 		{
+			foreach (var benefit in (snapshot.GuildBenefits ?? []).Concat(snapshot.PersonalBenefits ?? []))
+			{
+				if (!connection.Session.Owns(owner)) return;
+				await SendAsync(connection, 0, 1812, BuildN1812BenefitInfo(benefit), "GUILD-BENEFIT-RESTORE-N1812", ct).ConfigureAwait(false);
+			}
 			if (!connection.Session.Owns(owner)) return;
-			await SendAsync(connection, 0, 1812, BuildN1812BenefitInfo(benefit), "GUILD-BENEFIT-RESTORE-N1812", ct).ConfigureAwait(false);
+			await SyncGuardianStoneAsync(connection, ch, snapshot, ct).ConfigureAwait(false);
+			if (!connection.Session.Owns(owner)) return;
 		}
-		if (!connection.Session.Owns(owner)) return;
-		await SyncGuardianStoneAsync(connection, ch, snapshot, ct).ConfigureAwait(false);
-		if (!connection.Session.Owns(owner)) return;
 		await SendAsync(connection, 0, 1814, BuildN1814TrainerBuffs(snapshot.TrainerBuffStates), "GUILD-TRAINER-N1814", ct).ConfigureAwait(continueOnCapturedContext: false);
 	}
 
