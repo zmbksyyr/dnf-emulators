@@ -369,7 +369,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalFavorPlan? favor=null,LocalCollectBoxPlan? collectBox=null,LocalAutumnTitleUpgradePlan? autumnTitle=null,ILocalItemTemplates? autumnTemplates=null,
         LocalEquipmentAssemblyProof? drawingRecipe=null,LocalAvatarPresetPlan? avatarPreset=null,
         LocalGiftMailCommand? cdkMail=null,LocalInventoryActionPlan? inventoryAction=null,
-        Guid evolved=default,Action<NativeSaveExport.Database>? onWrite=null,bool tagItem=false,IReadOnlyList<LocalMail>? inbox=null,
+        Guid evolved=default,Action<NativeSaveExport.Database>? onWrite=null,bool tagItem=false,Guid sealedPet=default,IReadOnlyList<LocalMail>? inbox=null,
         (LocalDungeonState Run,LocalDungeonRoom Room,ushort Actor)? partyKill=null,bool dungeonFatigue=false,bool dungeonGold=false)
     {
         LocalAssetsRules.Validate(before,expected);
@@ -508,6 +508,10 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         if(accountCargoOpen is not null)verifiedAssets=verifiedAssets with {AccountCargoCapacity=before.AccountCargoCapacity};
         // 直接生效道具的金库阶段和战令经验由道具规则给出，其余资产仍按普通规则核对。
         if(tagItem)verifiedAssets=verifiedAssets with {AccountCargoCapacity=before.AccountCargoCapacity,Premium=before.Premium};
+        // 封印只取走这一只宠物，其余宠物、装扮仍按普通规则核对。
+        if(sealedPet!=default&&expected.Selected!.Gameplay.SpecialAssets.Items is var owned&&owned.Single(i=>i.InstanceId==sealedPet) is var pet)
+            verifiedCharacter=verifiedCharacter with {Gameplay=verifiedCharacter.Gameplay with {SpecialAssets=
+                verifiedCharacter.Gameplay.SpecialAssets with {Items=verifiedCharacter.Gameplay.SpecialAssets.Items.Insert(owned.IndexOf(pet),pet)}}};
         // The exact attribute delta was checked by the item plan. Generic writes still cannot edit gear.
         if(webItems?.Action is LocalGmItemAction.Upgrade or LocalGmItemAction.Options or LocalGmItemAction.Manage)
             verifiedAssets=before with {Receipts=next.Receipts};

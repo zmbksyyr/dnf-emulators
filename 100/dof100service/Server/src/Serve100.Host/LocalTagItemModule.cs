@@ -7,11 +7,13 @@ namespace Serve100.Host;
 /// <summary>直接生效道具（C44 / C507）和选角界面背景（C1724，N1767）。</summary>
 public static class LocalTagItemModule
 {
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,ILocalTagItemCatalog catalog,LocalPartyWorld? world=null)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,ILocalTagItemCatalog catalog,LocalPartyWorld? world=null,Action<uint>? prepare=null)
     {
         foreach(var route in inner)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:7 or 8 or 44 or 507}
                 ?new(route.Key,new Handler(route.Value,catalog)):route;
+        BodyProbes.Register(988,new ParseBodyProbe(body=>{if(body.Length!=4)throw new ProtocolException("Pet seal request must be two U16");}));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,988),new PetSeal(catalog,prepare));
         BodyProbes.Register(251,new ParseBodyProbe(body=>{if(body.Length!=6)throw new ProtocolException("Town effect request must be U32 and U16");}));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,251),new TownEffect(catalog,world));
         BodyProbes.Register(1724,new ParseBodyProbe(body=>{if(body.Length!=3)throw new ProtocolException("Roster background request must be U8 and U16");}));
@@ -24,6 +26,36 @@ public static class LocalTagItemModule
         var writer=new PacketWriter().U8(images.Group).U16(images.Number).U8(checked((byte)images.Owned.Length));
         foreach(var image in images.Owned)writer.U8(image.Group).U16(image.Number).U32(int.MaxValue);
         return writer.Bytes();
+    }
+
+    // C988：封印胶囊格子 U16、宠物格子 U16，成功时原样返回。
+    private sealed class PetSeal(ILocalTagItemCatalog catalog,Action<uint>? prepare):IFrameHandler,IBodyProbe
+    {
+        public bool Accepts(WirePacket packet)=>packet.Body.Length==4;
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            ValueTask Send(byte kind,ushort opcode,byte[] body)=>context.SendAsync(
+                PacketCodec.EncodeGame(PacketDirection.ServerToClient,kind,opcode,packet.Sequence,body),token);
+            ushort slot=BinaryPrimitives.ReadUInt16LittleEndian(packet.Body),target=BinaryPrimitives.ReadUInt16LittleEndian(packet.Body.AsSpan(2));
+            if(context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Gameplay.SpecialAssets.Items
+                    .FirstOrDefault(x=>x.Location==7&&x.Slot==target) is {} pet&&catalog.Capsule(pet.Template.TemplateId) is >0 and var capsule)
+                prepare?.Invoke(capsule);
+            var result=(await context.Session.SubmitAsync(new LocalPetSealCommand(slot,target),token)).Outcome as LocalTagItemOutcome
+                ??throw new ProtocolException("Pet seal omitted its result");
+            if(result.Assets is not {} assets)
+            {
+                await Send(1,988,LocalEntryPackets.Failure(20));
+                await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(LocalUseItemRules.Notice(result.Reason)));
+                return new("LocalPetSealRejected",result.Reason);
+            }
+            var character=result.Account!.Selected!;
+            await Send(1,988,[1,..packet.Body]);
+            await Send(0,13,LocalAssetsModule.BagPacket(assets));
+            await Send(0,13,LocalSpecialAssetsModule.PetBagPacket(character,assets));
+            await Send(0,105,LocalSpecialAssetsPackets.Creatures(character.Gameplay.SpecialAssets.Items.Where(x=>x.Pet is not null)
+                .Select(x=>LocalSpecialAssetsModule.CreatureView(x,names:context.PetNames)).ToArray()));
+            return new("LocalPetSealed",target.ToString());
+        }
     }
 
     // C251：道具 U32、格子 U16。N219 让同场景玩家一起看到烟火。

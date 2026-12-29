@@ -4,12 +4,33 @@ using Serve100.Game;
 namespace Serve100.Infrastructure.Resources;
 
 /// <summary>按 [action type] 识别直接生效道具，同一标签的所有道具编号效果相同。</summary>
-public sealed class LocalTagItemCatalog(PvfResourceProvider provider):ILocalTagItemCatalog
+public sealed class LocalTagItemCatalog:ILocalTagItemCatalog
 {
-    private readonly CommerceResourceTexts _resources=new(provider);
+    private readonly CommerceResourceTexts _resources;
+    public LocalTagItemCatalog(PvfResourceProvider provider)
+    {
+        _resources=new(provider);
+        _capsules=new(()=>Capsules(_resources));
+    }
     private readonly ConcurrentDictionary<uint,LocalTagItem?> _items=new();
     public LocalTagItem? Get(uint item)=>_items.GetOrAdd(item,id=>
         _resources.TryResolve("stackable",id) is {} path?Parse(_resources.Text(path)):null);
+
+    // 胶囊的 [package data] 是宠物蛋。蛋和之后每一级宠物都用 [output index] 指向下一级。
+    private readonly Lazy<IReadOnlyDictionary<uint,uint>> _capsules;
+    public uint Capsule(uint pet)=>_capsules.Value.GetValueOrDefault(pet);
+    private static Dictionary<uint,uint> Capsules(CommerceResourceTexts resources)
+    {
+        var result=new Dictionary<uint,uint>();
+        foreach(var (capsule,path) in resources.Index("stackable"))
+        {
+            if(!path.Contains("CreatureCapsule_1000",StringComparison.OrdinalIgnoreCase))continue;
+            if(GiftResourceScript.Numbers(new GiftResourceScript(resources.Text(path)).Section("package data")) is not [var egg,1])continue;
+            for(uint pet=(uint)egg;pet!=0&&result.TryAdd(pet,(uint)capsule);)
+                pet=resources.TryResolve("equipment",pet) is {} next?new GiftResourceScript(resources.Text(next)).Scalar("output index",0):0;
+        }
+        return result;
+    }
 
     public static LocalTagItem? Parse(string text)
     {

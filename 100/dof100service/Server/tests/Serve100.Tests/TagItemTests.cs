@@ -15,6 +15,7 @@ internal static class TagItemTests
         yield return("Town firework C251 spends one item and shows N219",Firework);
         yield return("Read-only inquiries always answer the client",Inquiry);
         yield return("Oculus time item lowers ritual progress by its PVF percent and never below zero",OculusTime);
+        yield return("Pet seal C988 turns one bag pet into its capsule and keeps the rest",Seal);
         yield return("Mood C254 saves per character, checks the title page and projects into the town profile",Mood);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
@@ -40,6 +41,7 @@ internal static class TagItemTests
 
     private sealed class Catalog:ILocalTagItemCatalog
     {
+        public uint Capsule(uint pet)=>pet==63027?10002396u:0;
         public LocalTagItem? Get(uint item)=>item switch
         {
             2680401=>new(LocalTagItemKind.TownEffect),490023515=>new(LocalTagItemKind.RosterImage,1,5),490705740=>new(LocalTagItemKind.BattlePassExperience,50),
@@ -54,7 +56,7 @@ internal static class TagItemTests
     private static async Task<(ActivityFixture Fixture,Func<ushort,byte[],Task<RouteResult>> Send,Func<uint,byte[]> Body)> Open(string name,
         LocalBattlePassDefinition? pass=null,LocalAccountCargoDefinition? cargo=null)
     {
-        var templates=new ActivityFixture.Templates(_=>false);var catalog=new Catalog();
+        var templates=new ActivityFixture.Templates(_=>false);ILocalTagItemCatalog catalog=new Catalog();
         var f=await ActivityFixture.New(name,(store,inner,clock)=>new LocalTagItemExecutor(store,catalog,()=>pass,()=>cargo,templates,inner,clock));
         var routes=LocalTagItemModule.Routes(new ushort[]{8,44,507}.Select(op=>new KeyValuePair<RouteKey,IFrameHandler>(
             new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new Inner(op==8?"LocalEntryList":"Inner"))),catalog).ToDictionary(r=>r.Key.Opcode,r=>r.Value);
@@ -128,6 +130,29 @@ internal static class TagItemTests
         try{LocalOculusRitualRules.UseItem(party,10313638,"a",2,10_000);Check.True(false,"expired ritual accepted");}
         catch(InvalidDataException ex){Check.True(ex.Message.Contains("已经完成",StringComparison.Ordinal),ex.Message);}
         return Task.CompletedTask;
+    }
+
+    private static async Task Seal()
+    {
+        var (f,send,_)=await Open("pet-seal");await using var owner=f;
+        await Give(f,null,(LocalTagItemRules.SealCapsule,2));
+        LocalSpecialAssetGrant Pet(uint id)
+        {
+            var row=SpecialAssetsTests.Asset(LocalSpecialItemKind.Pet,0,id);
+            return new(row.Template,new(0,0),row.Core153,Pet:new(Guid.Empty,0,"PET",1,0,100,0,0,0,0,0));
+        }
+        var hero=f.Account.Selected!;
+        hero=hero with {Revision=hero.Revision+1,Gameplay=LocalSpecialAssetsRules.PlanGrant(hero.Gameplay,[Pet(63027),Pet(64000)])};
+        using(var save=await f.Store.PrepareTagItemAsync(f.Account,f.Assets,new(hero,f.Assets,[]),default)){save.Commit();await f.Reseed(save.ProposedAccount);}
+        ushort Slot(uint id)=>f.Account.Selected!.Gameplay.SpecialAssets.Items.Single(x=>x.Template.TemplateId==id).Slot;
+        ushort source=LocalItemRules.All(f.Assets).Single(i=>i.Template.TemplateId==LocalTagItemRules.SealCapsule).Slot;
+        Check.Equal("LocalPetSealRejected",(await send(988,new PacketWriter().U16(source).U16(Slot(64000)).Bytes())).Outcome);
+        byte[] body=new PacketWriter().U16(source).U16(Slot(63027)).Bytes();
+        var done=await send(988,body);Check.True(done.Outcome=="LocalPetSealed",done.Detail??"");
+        Check.Bytes([1,..body],f.Frames[0].Body);
+        Check.Equal(1u,Held(f,10002396));Check.Equal(1u,Held(f,LocalTagItemRules.SealCapsule));
+        Check.Equal(64000u,f.Account.Selected!.Gameplay.SpecialAssets.Items.Single().Template.TemplateId);
+        Check.True(LocalItemRules.SameAssets(f.Assets,await f.Store.ReadAssetsAsync(f.Account,default)));
     }
 
     private static async Task Inquiry()
@@ -247,6 +272,9 @@ internal static class TagItemTests
         using var config=EffectiveConfiguration.Load(Program.Root);
         using var pvf=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
         var catalog=new LocalTagItemCatalog(pvf);
+        // 蛋、孵化后和两次进化都装进同一种胶囊。
+        foreach(uint pet in new uint[]{63027,63028,63029,63030})Check.Equal(10002396u,catalog.Capsule(pet));
+        Check.Equal(10002422u,catalog.Capsule(63074));Check.Equal(0u,catalog.Capsule(64000));
         foreach(var (item,effect) in new (uint,LocalTagItem)[]{(490023515,new(LocalTagItemKind.RosterImage,1,5)),(490021586,new(LocalTagItemKind.RosterImage,1,2)),
             (490707105,new(LocalTagItemKind.BattlePassExperience,5000)),(490705545,new(LocalTagItemKind.BattlePassExperience,1000)),
             (490709375,new(LocalTagItemKind.Creation,5000)),(490705134,new(LocalTagItemKind.AccountCargo)),

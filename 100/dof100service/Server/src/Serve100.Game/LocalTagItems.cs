@@ -3,14 +3,21 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
-public enum LocalTagItemKind:byte { RosterImage,BattlePassExperience,Creation,AccountCargo,TownEffect,OculusTime }
+public enum LocalTagItemKind:byte { RosterImage,BattlePassExperience,Creation,AccountCargo,TownEffect,OculusTime,PetSeal }
 /// <summary>PVF [action type] 里的一种直接生效道具。A、B 为标签后的参数。</summary>
 public sealed record LocalTagItem(LocalTagItemKind Kind,int A=0,int B=0)
 {
     /// <summary>[action usable dungeon]，只有副本道具填写。</summary>
     public string Dungeons {get;init;}="";
 }
-public interface ILocalTagItemCatalog { LocalTagItem? Get(uint item); }
+public interface ILocalTagItemCatalog
+{
+    LocalTagItem? Get(uint item);
+    /// <summary>能装下这只宠物（蛋或孵化、进化后）的宠物胶囊，没有时为 0。</summary>
+    uint Capsule(uint pet)=>0;
+}
+/// <summary>用宠物封印胶囊把宠物栏里的宠物变成可交易的宠物胶囊。</summary>
+public sealed record LocalPetSealCommand(ushort Slot,ushort Pet):SessionCommand;
 
 public sealed record LocalRosterImage(byte Group,ushort Number);
 /// <summary>选角界面背景。基础组 0–5 所有账号自带，其余要用背景券学习。</summary>
@@ -23,7 +30,7 @@ public sealed record LocalRosterImages(byte Group,ushort Number,ImmutableArray<L
     public bool Selectable(byte group,ushort number)=>group==0&&number<=5||Owned.Contains(new(group,number));
 }
 
-public sealed record LocalTagItemPlan(LocalCharacter Character,LocalAssetsSnapshot Assets,ImmutableArray<LocalDocumentChange> Documents);
+public sealed record LocalTagItemPlan(LocalCharacter Character,LocalAssetsSnapshot Assets,ImmutableArray<LocalDocumentChange> Documents,Guid SealedPet=default);
 public interface ILocalTagItemStore:ILocalAssetsStore,ILocalDocumentStore
 {
     ValueTask<IPreparedLocalAssetsWrite> PrepareTagItemAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalTagItemPlan plan,CancellationToken token);
@@ -44,6 +51,25 @@ public static class LocalTagItemRules
 {
     // [book of genesis add piece of creation] 发放的道具：创造之痕。
     public const uint Creation=490022976;
+    public const uint SealCapsule=2683241;
+
+    public static LocalTagItemPlan Seal(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalItemAsset source,ushort slot,
+        ILocalTagItemCatalog catalog,ILocalItemTemplates templates,DateTimeOffset now)
+    {
+        var character=account.Selected!;
+        var state=character.Gameplay.SpecialAssets;
+        var pet=state.Items.SingleOrDefault(x=>x.Location==7&&x.Slot==slot&&x.Pet is not null)
+            ??throw LocalUseItemRules.Refuse("请选择宠物栏里的宠物，道具已保留。");
+        if(pet.Attributes.Locked)throw LocalUseItemRules.Refuse("宠物已锁定，请先解锁，道具已保留。");
+        uint capsule=catalog.Capsule(pet.Template.TemplateId);
+        if(capsule==0||pet.Attributes.ExpiresAt is not null)
+            throw LocalUseItemRules.Refuse("这只宠物不能封印，道具已保留。");
+        var template=templates.Get(capsule)??throw new InvalidDataException("宠物胶囊资源缺失。");
+        var next=character with {Revision=checked(character.Revision+1),
+            Gameplay=character.Gameplay with {SpecialAssets=state with {Items=state.Items.Remove(pet)}}};
+        return new(next,LocalAssetMutations.PlanChange(account,assets,[new(source.InstanceId,1,source)],
+            [LocalGiftBoxRules.Grant(template,1,now)],new()),[],pet.InstanceId);
+    }
 
     public static LocalTagItemPlan Plan(LocalTagItem effect,LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalItemAsset source,
         string? images,LocalBattlePassDefinition? pass,LocalAccountCargoDefinition? cargo,ILocalItemTemplates templates,DateTimeOffset now)
@@ -86,6 +112,7 @@ public sealed class LocalTagItemExecutor(ILocalTagItemStore store,ILocalTagItemC
     {
         var account=context.Snapshot.Get<LocalAccountSnapshot>();
         if(command is LocalRosterImageCommand choose)return await Images(choose,account,context.SessionId,token);
+        if(command is LocalPetSealCommand seal)return await Seal(seal,account,context,token);
         if(command is not LocalTagItemCommand use)return await inner.ExecuteAsync(command,context,token);
         var effect=catalog.Get(use.Item)??throw new InvalidDataException("Tag item was routed without its definition");
         CommandEffect Fail(string? reason)=>new("LocalTagItem",new LocalTagItemOutcome(effect.Kind,reason));
@@ -107,6 +134,31 @@ public sealed class LocalTagItemExecutor(ILocalTagItemStore store,ILocalTagItemC
                 LocalPreparedGameplayProof.Validate(write,account,assets,plan.Character,plan.Assets);
                 return new("LocalTagItem",Prepared:new LocalDungeonPreparedEffect(write,
                     new("LocalTagItem",new LocalTagItemOutcome(effect.Kind,Account:write.ProposedAccount,Assets:write.ProposedAssets)),Fail(null)));
+            }
+            catch{write.Dispose();throw;}
+        }
+        catch(InvalidDataException ex){return Fail(ex.Message);}
+        catch(LocalEntryPersistenceException ex){return Fail(ex.Phase);}
+    }
+
+    private async ValueTask<CommandEffect> Seal(LocalPetSealCommand request,LocalAccountSnapshot? account,CommandContext context,CancellationToken token)
+    {
+        static CommandEffect Fail(string? reason)=>new("LocalPetSeal",new LocalTagItemOutcome(LocalTagItemKind.PetSeal,reason));
+        if(account?.Selected is null||!LocalEntryRules.Owns(account,context.SessionId))throw new LocalEntryLeaseException();
+        try
+        {
+            if(!LocalFatigueItemRules.CanUse(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))
+                return Fail("请回到城镇后再使用，道具已保留。");
+            var now=_time.GetUtcNow();
+            var assets=await store.ReadAssetsAsync(account,token);
+            var source=LocalUseItemRules.Source(assets,request.Slot,LocalTagItemRules.SealCapsule,now.ToUnixTimeMilliseconds());
+            var plan=LocalTagItemRules.Seal(account,assets,source,request.Pet,catalog,templates,now);
+            var write=await store.PrepareTagItemAsync(account,assets,plan,token);
+            try
+            {
+                LocalPreparedGameplayProof.Validate(write,account,assets,plan.Character,plan.Assets);
+                return new("LocalPetSeal",Prepared:new LocalDungeonPreparedEffect(write,new("LocalPetSeal",
+                    new LocalTagItemOutcome(LocalTagItemKind.PetSeal,Account:write.ProposedAccount,Assets:write.ProposedAssets)),Fail(null)));
             }
             catch{write.Dispose();throw;}
         }

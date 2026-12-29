@@ -70,7 +70,7 @@ public sealed partial class SqliteStateStore:ILocalRentalStore
         });
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareTagItemAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalTagItemPlan plan,CancellationToken token)
-        =>await PrepareGameplayChangeCore(account,before,plan.Character,plan.Assets,null,token,tagItem:true,onWrite:sql=>
+        =>await PrepareGameplayChangeCore(account,before,plan.Character,plan.Assets,null,token,tagItem:true,sealedPet:plan.SealedPet,onWrite:sql=>
         {
             foreach(var change in plan.Documents)WriteDocument(sql,account,change);
         });
