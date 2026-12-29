@@ -321,15 +321,16 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,body),token);
             if(packet.Opcode==31&&outcome.Result==LocalGameplayStatus.Accepted
                 &&module._quests.Get(outcome.QuestId)?.Grade=="wedding")
-                await SendTrialHint(context,packet.Sequence,TrialHint(outcome.QuestId),token);
+                await SendTrialHint(context,packet.Sequence,"大司祭 · "+TrialHint(outcome.QuestId),token);
             if(packet.Opcode==34&&outcome.Result==LocalGameplayStatus.Rejected&&outcome.Assets is {} bag
                 &&outcome.Account.Selected is {} owner&&owner.Gameplay.Quests.Active.ContainsKey(outcome.QuestId)
                 &&module._quests.Get(outcome.QuestId) is {} daily)
             {
-                foreach(var (id,missing,locked) in LocalQuestsRules.DailyShortages(bag,daily))
+                var shortages=LocalQuestsRules.DailyShortages(bag,daily).Select(row=>
+                    $"{module._itemName?.Invoke(row.Template)??$"物品 {row.Template}"} ×{row.Missing}"+(row.Locked>0?$"（背包中有 {row.Locked} 个已锁定）":"")).ToArray();
+                if(shortages.Length!=0)
                 {
-                    var name=module._itemName?.Invoke(id)??$"物品 {id}";
-                    string hint=$"日常任务还缺{name} ×{missing}。"+(locked>0?$"背包中有 {locked} 个已锁定。":"");
+                    string hint="日常交付 · 还需未锁定的"+string.Join("、",shortages)+"。";
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
                         packet.Sequence,LocalServerNoticePackets.SystemLine(hint)),token);
                 }

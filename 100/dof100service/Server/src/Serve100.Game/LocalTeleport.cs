@@ -11,6 +11,9 @@ public sealed record LocalPrivilegeTeleportDefinition:LocalTeleportEffect
 /// <summary>公会窗口的传送：每次扣 5 个公会硬币（资源 [guild teleport cost]），没有冷却。</summary>
 public sealed record LocalGuildTeleportDefinition:LocalTeleportEffect
 {public const byte List=254;public const uint Coins=5;}
+/// <summary>内辅的地图瞬移：去处与瞬间移动药剂相同，不耗道具，没有冷却。</summary>
+public sealed record LocalAssistTeleportDefinition:LocalTeleportEffect
+{public const byte List=253;}
 public sealed record LocalAuraTeleportDefinition(uint Id,string ResourceHash,uint CooldownSeconds):LocalTeleportEffect;
 public interface ILocalTeleportCatalog
 {
@@ -44,6 +47,7 @@ public static class LocalTeleportRules
         var c=account.Selected??throw new InvalidDataException("Teleport has no selected character");
         if(effect is LocalPrivilegeTeleportDefinition privilege)return PlanPrivilege(account,before,use,privilege,now,towns,c);
         if(effect is LocalGuildTeleportDefinition guild)return PlanGuild(account,before,use,guild,now,towns,c);
+        if(effect is LocalAssistTeleportDefinition assist)return PlanAssist(account,before,use,assist,now,towns,c);
         if(effect is LocalAuraTeleportDefinition aura)return PlanAura(account,before,use,aura,now,towns,c);
         if(effect is not LocalTeleportDefinition definition)throw new InvalidDataException("Unknown teleport effect");
         if(!before.Current(account)||account.Phase!=LocalEntryPhase.TownReady||!c.Gameplay.Initialized||c.Gameplay.Progression.Hp==0
@@ -72,12 +76,27 @@ public static class LocalTeleportRules
         var gameplay=c.Gameplay with {TeleportPotionUsedAt=now};
         // Native selections supply an explicit town point; 0x7fff/0x7fff uses
         // the PVF's default arrival. Both paths keep the town catalog's eligibility.
-        var returnPoint=towns.IsRoom(destination.Town,destination.Area)&&!towns.IsRoom(c.Town,c.Area)&&towns.RecordsRoomReturnFrom(c.Town,c.Area)
-            ?LocalTownRules.RoomOrigin(c,towns):c.RoomReturnPoint;
+        var returnPoint=ReturnPoint(c,destination,towns);
         var character=c with {Town=destination.Town,Area=destination.Area,X=destination.X,Y=destination.Y,Direction=destination.Direction,
             State=0,Gameplay=gameplay,RoomReturnPoint=returnPoint};
         var assets=LocalAssetMutations.PlanChange(account,before,[new(source.InstanceId,1,source)],[],new(),nextCharacter:c with {State=0,Gameplay=gameplay});
         return new(use,definition,now,character,assets,towns);
+    }
+    private static LocalTownPoint? ReturnPoint(LocalCharacter c,LocalTownPoint to,ILocalTownRoutes towns)
+        =>towns.IsRoom(to.Town,to.Area)&&!towns.IsRoom(c.Town,c.Area)&&towns.RecordsRoomReturnFrom(c.Town,c.Area)
+            ?LocalTownRules.RoomOrigin(c,towns):c.RoomReturnPoint;
+    private static LocalTeleportPlan PlanAssist(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalTeleportCommand use,
+        LocalAssistTeleportDefinition effect,long now,ILocalTownRoutes towns,LocalCharacter c)
+    {
+        if(!before.Current(account)||account.Phase!=LocalEntryPhase.TownReady||!c.Gameplay.Initialized||c.Gameplay.Progression.Hp==0
+            ||use is not {List:LocalAssistTeleportDefinition.List,NativeMode:null}||use.Town>255||!towns.AllowsPosition(c,LocalTownRules.Point(c)))
+            throw new InvalidDataException("Assist teleport requires a ready town");
+        var destination=new LocalTownPoint((ushort)use.Town,use.Area,use.X,use.Y,5);
+        if(!towns.AllowsPosition(c,destination))throw new InvalidDataException("Assist teleport destination is not available");
+        var origin=c with {State=0};
+        var next=origin with {Town=destination.Town,Area=destination.Area,X=destination.X,Y=destination.Y,Direction=destination.Direction,
+            RoomReturnPoint=ReturnPoint(c,destination,towns)};
+        return new(use,effect,now,next,LocalAssetMutations.PlanChange(account,before,[],[],new(),nextCharacter:origin),towns);
     }
     // 优享礼遇个人传送（C1633），PVF [teleport cooltime] 5 秒，与光环传送共用冷却时间。
     private static LocalTeleportPlan PlanPrivilege(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalTeleportCommand use,
@@ -164,7 +183,7 @@ public sealed class LocalTeleportExecutor(ILocalAssetsStore store,ILocalTeleport
             if(!LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),recovery))
                 throw new InvalidDataException("Teleport requires a ready ordinary town");
             if(use.List is 3 or LocalPrivilegeTeleportDefinition.List or LocalGuildTeleportDefinition.List)LocalNativeItemSceneRules.RequireOrdinaryTown(context,account,towns);
-            LocalTeleportEffect? definition=use.List==LocalPrivilegeTeleportDefinition.List?new LocalPrivilegeTeleportDefinition():
+            LocalTeleportEffect? definition=use.List==LocalAssistTeleportDefinition.List?new LocalAssistTeleportDefinition():use.List==LocalPrivilegeTeleportDefinition.List?new LocalPrivilegeTeleportDefinition():
                 use.List==LocalGuildTeleportDefinition.List?new LocalGuildTeleportDefinition():use.List==3?catalog.Aura(use.TemplateId):catalog.Get(use.TemplateId);
             if(definition is null)throw new InvalidDataException("Teleport effect is not prepared");
             var plan=LocalTeleportRules.Plan(account,assets,use,definition,(clock??(()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))(),towns);

@@ -104,7 +104,7 @@ public static class LocalExpertJobModule
                 if(outcome.Status=="Replay"&&outcome.Assets is {} current)
                     await Send(context,packet,0,13,LocalAssetsModule.BagPacket(current),token);
                 if(!string.IsNullOrWhiteSpace(outcome.Reason))
-                    await Send(context,packet,0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(outcome.Reason),token);
+                    await Send(context,packet,0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(outcome.Reason),token);
                 return new("LocalExpertJob"+outcome.Status,outcome.Reason);
             }
             var state=LocalExpertJobRules.State(character.Gameplay);
@@ -146,7 +146,7 @@ public static class LocalExpertJobModule
             {
                 await Send(context,packet,1,packet.Opcode,LocalExpertJobPackets.Rejected(reply.Error),token);
                 if(!string.IsNullOrWhiteSpace(reply.Reason))
-                    await Send(context,packet,0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(reply.Reason),token);
+                    await Send(context,packet,0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(reply.Reason),token);
                 return new("LocalExpertServiceRejected",reply.Reason);
             }
             uint gold=checked((uint)assets.Gold);
@@ -240,7 +240,7 @@ public static class LocalExpertJobModule
                 catch(ProtocolException){reason="摊位请求无效。";}
             if(reason is null)return new(open?"LocalExpertStallOpened":"LocalExpertStallVisited");
             await Send(context,packet,1,packet.Opcode,LocalExpertJobPackets.Rejected(open?(ushort)7:(ushort)18),token);
-            await Send(context,packet,0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(reason),token);
+            await Send(context,packet,0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(reason),token);
             return new("LocalExpertStallRejected",reason);
         }
     }

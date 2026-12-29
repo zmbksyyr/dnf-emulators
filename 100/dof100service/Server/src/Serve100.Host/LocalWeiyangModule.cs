@@ -48,12 +48,14 @@ public static class LocalWeiyangModule
                 else await Notice(13,outcome.Grants.Any(g=>g.Location==LocalItemRules.CommonInventoryLocation)
                     ?LocalAssetsModule.CommonInventoryPacket(assets):LocalAssetsModule.BagPacket(assets));
             }
-            await Notice(488,LocalServerNoticePackets.Announcement(change.Put.IsEmpty
-                ?$"未央幻境通关，获得司南碎片 {outcome.Grants.Sum(g=>(long)g.Granted)} 个。"
-                :LocalWeiyangTicket.Find(change.Put[0].Template) is {Special:true}?"未央试炼中断，已退回单人试炼司南。":"未央幻境挑战中断，已退回损坏的司南。"));
+            await Notice(488,LocalServerNoticePackets.SystemLine(change.Put.IsEmpty
+                ?$"未央幻境 · 获得{Grade(outcome.Grants[0].TemplateId)}品司南碎片 {outcome.Grants.Sum(g=>(long)g.Granted)} 个，已放入账号共用材料栏。"
+                :$"未央幻境 · 挑战中断，已退回{(LocalWeiyangTicket.Find(change.Put[0].Template) is {Special:true}?"单人试炼司南":"损坏的司南")}。"));
+            LocalItemGainNoticeModule.Settle(context.Session);
         }
         ValueTask Notice(ushort opcode,byte[] body)=>context.SendAsync(
             PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
+        static string Grade(uint item)=>LocalWeiyangReturn.Fragments.IndexOf(item) switch{0=>"A",1=>"S",2=>"SS",_=>"SSS"};
     }
 
     private sealed class Leave(IFrameHandler inner):IFrameHandler,IBodyProbe

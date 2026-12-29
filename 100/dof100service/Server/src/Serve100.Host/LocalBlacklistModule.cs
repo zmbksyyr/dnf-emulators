@@ -89,12 +89,12 @@ public static class LocalBlacklistModule
                     await world.RefreshFriendRosterAsync(other,store,token);
             }
             if(row is null)
-                await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(result.Status switch
+                await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(result.Status switch
                 {
-                    "Self"=>"不能把自己账号的角色加入黑名单。",
-                    "Present"=>"对方已经在黑名单中。",
-                    "Full"=>$"黑名单已满 {LocalBlockedAccount.Maximum} 人，请先移除不需要的记录。",
-                    _=>packet.Opcode==LocalBlacklistPackets.AddOpcode?"没有找到这个角色或冒险团。":"黑名单中没有找到对应记录。"
+                    "Self"=>"不能将自己账号的角色加入黑名单。",
+                    "Present"=>"该冒险团已在黑名单中。",
+                    "Full"=>"黑名单已满，请先移除不需要的记录。",
+                    _=>packet.Opcode==LocalBlacklistPackets.AddOpcode?"未找到对应的角色或冒险团。":"未找到对应的黑名单记录。"
                 }));
             return new("LocalBlacklist"+result.Status);
 

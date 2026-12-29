@@ -79,7 +79,7 @@ public static partial class LocalRaidModule
     private sealed partial class Directory
     {
         private static ValueTask Explain(Peer p,string? reason)=>reason is null?ValueTask.CompletedTask:
-            Notify(p,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(reason));
+            Notify(p,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(reason));
 
         public async ValueTask AfterLeave(Peer p,long left)
         {

@@ -326,6 +326,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarConversionAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAvatarConversionPlan plan,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,conversion:plan);
+    public async ValueTask<IPreparedLocalAssetsWrite> PreparePetArtifactSaleAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalAssetsSnapshot next,ImmutableArray<Guid> artifacts,CancellationToken token)
+        =>await PrepareGameplayChangeCore(expected,before,character,next,null,token,soldArtifacts:artifacts);
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentDisassemblyAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalEquipmentDisassemblyPlan plan,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,LocalTitleItemEvents.Disassembled(expected.Selected??throw new LocalEntryLeaseException(),before,plan),plan.Assets,null,token,disassembly:plan);
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareEmblemCompoundAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalEmblemCompoundPlan plan,CancellationToken token)
@@ -371,7 +374,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalFavorPlan? favor=null,LocalCollectBoxPlan? collectBox=null,LocalAutumnTitleUpgradePlan? autumnTitle=null,ILocalItemTemplates? autumnTemplates=null,
         LocalEquipmentAssemblyProof? drawingRecipe=null,LocalAvatarPresetPlan? avatarPreset=null,
         LocalGiftMailCommand? cdkMail=null,LocalInventoryActionPlan? inventoryAction=null,
-        Guid evolved=default,Action<NativeSaveExport.Database>? onWrite=null,bool tagItem=false,Guid sealedPet=default,IReadOnlyList<LocalMail>? inbox=null,
+        Guid evolved=default,Action<NativeSaveExport.Database>? onWrite=null,bool tagItem=false,Guid sealedPet=default,ImmutableArray<Guid> soldArtifacts=default,IReadOnlyList<LocalMail>? inbox=null,
         (LocalDungeonState Run,LocalDungeonRoom Room,ushort Actor)? partyKill=null,bool dungeonFatigue=false,bool dungeonGold=false,
         LocalDungeonSaveWindow? dungeonWindow=null)
     {
@@ -512,6 +515,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         if(accountCargoOpen is not null)verifiedAssets=verifiedAssets with {AccountCargoCapacity=before.AccountCargoCapacity};
         // 直接生效道具的金库阶段和战令经验由道具规则给出，其余资产仍按普通规则核对。
         if(tagItem)verifiedAssets=verifiedAssets with {AccountCargoCapacity=before.AccountCargoCapacity,Premium=before.Premium};
+        // 内辅卖掉或分解的宠物装备：只允许恰好少掉这几件。
+        if((disassembly?.Artifacts??soldArtifacts) is {IsDefaultOrEmpty:false} artifacts)
+            verifiedCharacter=LocalPetArtifactTrade.Restore(verifiedCharacter,expected.Selected!,artifacts);
         // 封印只取走这一只宠物，其余宠物、装扮仍按普通规则核对。
         if(sealedPet!=default&&expected.Selected!.Gameplay.SpecialAssets.Items is var owned&&owned.Single(i=>i.InstanceId==sealedPet) is var pet)
             verifiedCharacter=verifiedCharacter with {Gameplay=verifiedCharacter.Gameplay with {SpecialAssets=

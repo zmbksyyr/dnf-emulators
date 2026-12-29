@@ -30,7 +30,7 @@ public static class LocalContainerCouponModule
                 if(cargo)bodies.Add((0,13,LocalAssetsModule.CargoPacket(assets,2)));
             }
             if(outcome.Result is LocalContainerCouponStatus.Rejected or LocalContainerCouponStatus.PersistenceFailure)
-                bodies.Add((0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(LocalUseItemRules.Notice(outcome.Reason))));
+                bodies.Add((0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(LocalUseItemRules.Notice(outcome.Reason))));
             var frames=bodies.Select(x=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,x.Class,x.Opcode,packet.Sequence,x.Body)).ToArray();
             foreach(var frame in frames)await context.SendAsync(frame,token);
             await context.RecordResultAsync("LocalContainerCoupon"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new {slot,cargo,outcome.Reason,ClientUI="NOT_OBSERVED"}));

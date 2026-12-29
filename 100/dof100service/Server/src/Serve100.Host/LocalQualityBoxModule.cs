@@ -67,7 +67,7 @@ public static class LocalQualityBoxModule
                 frames.Add(Ack(packet.Sequence,opcode,LocalQualityBoxPackets.Rejected()));
                 if(result.Result is LocalQualityBoxStatus.Rejected or LocalQualityBoxStatus.PersistenceFailure)
                     frames.Add(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,packet.Sequence,
-                    LocalServerNoticePackets.Announcement(LocalUseItemRules.Notice(result.Reason))));
+                    LocalServerNoticePackets.SystemLine(LocalUseItemRules.Notice(result.Reason))));
             }
             foreach(var frame in frames)await context.SendAsync(frame,token);
             await context.RecordResultAsync("LocalQualityBox"+result.Result,System.Text.Json.JsonSerializer.Serialize(new

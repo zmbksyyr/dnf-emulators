@@ -46,7 +46,7 @@ public static class LocalMonsterCardModule
                 await Send(1,packet.Opcode,LocalEntryPackets.Failure(20));
                 if(result.Result==LocalMonsterCardStatus.Replay&&result.Assets is {} current)await Send(0,13,LocalAssetsModule.BagPacket(current));
                 if(bind&&result.Reason==LocalMonsterCardRules.TowerUnavailable)
-                    await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(LocalMonsterCardRules.TowerUnavailable));
+                    await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(LocalMonsterCardRules.TowerUnavailable));
             }
             await context.RecordResultAsync("LocalMonsterCard"+result.Result,
                 $"Source={request.Source} Picks={request.Picks.Length} Card={result.Plan?.Card} Stage={result.Plan?.Stage} Success={result.Plan?.Success} {result.Reason}");

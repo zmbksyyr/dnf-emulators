@@ -44,7 +44,7 @@ public static class LocalVendingModule
                 await Send(1,packet.Opcode,LocalEntryPackets.Failure(20));
                 if(result.Result==LocalVendingStatus.Replay&&result.Assets is {} current)await Send(0,13,LocalAssetsModule.BagPacket(current));
                 if(result.Reason is {} info)await Send(0,LocalServerNoticePackets.Opcode,
-                    LocalServerNoticePackets.Announcement(LocalUseItemRules.Notice(info)));
+                    LocalServerNoticePackets.SystemLine(LocalUseItemRules.Notice(info)));
             }
             await context.RecordResultAsync("LocalVending"+result.Result,
                 $"Machine={request.Machine} Slot={request.Slot} Item={result.Prize?.Item} Count={result.Prize?.Count} {result.Reason}");

@@ -443,7 +443,7 @@ public static class Program
                     var operators=sp.GetRequiredService<LocalGmOperatorService>();var equipment=sp.GetRequiredService<LocalEquipmentCraftCatalog>();
                     return new LocalShortcutService(()=>operators.Sessions,session=>sp.GetRequiredService<TcpServer>().GameRoute(session),
                         opcode=>sp.GetRequiredService<TcpServer>().GameHandler(opcode),sp.GetRequiredService<ILocalCommerceCatalog>(),
-                        template=>equipment.FindEquipment(template)?.Rarity,sp.GetRequiredService<ILogger<LocalShortcutService>>(),
+                        template=>equipment.FindEquipment(template)?.Rarity??sp.GetRequiredService<LocalCommerceCatalog>().Rarity(template),sp.GetRequiredService<ILogger<LocalShortcutService>>(),
                         ()=>operators.Operations?.AssistEnabled()??true,quests:sp.GetRequiredService<ILocalQuestCatalog>());
                 });
             if(gmWeb && gameplay.LocalAccountEnabled)
@@ -671,7 +671,7 @@ public static class Program
         routes=routes.Concat(LocalSelfLoopModule.Routes(()=>services.GetRequiredService<LocalGmOperatorService>().Operations?.AssistEnabled()??true,
             services.GetService<SelfLoopStore>(),gmItems.PrepareItem,
             services.GetRequiredService<LocalGmPolicy>(),services.GetRequiredService<LocalPvfItemTemplates>().GmItemName,
-            template=>services.GetRequiredService<LocalEquipmentCraftCatalog>().FindEquipment(template)?.Rarity));
+            template=>services.GetRequiredService<LocalEquipmentCraftCatalog>().FindEquipment(template)?.Rarity,quests));
         routes=LocalAncientHeroLuckyBoxModule.Routes(routes,services.GetRequiredService<LocalGmOperatorService>());
         routes=LocalFissureWatcherModule.Routes(routes);
         routes=routes.Concat(LocalAdventureModule.Routes(services.GetRequiredService<AdventureResources>().Rules,services.GetService<LocalPartyWorld>()));
@@ -917,7 +917,7 @@ public static class Program
         executor=new LocalLevelTicketExecutor(assets,services.GetRequiredService<LocalPvfItemTemplates>(),(ILocalQuestTicketCatalog)quests,
             progression,services.GetRequiredService<ILocalSkillCatalog>(),services.GetRequiredService<ILocalTownRoutes>(),executor);
         executor=new LocalPlayerMailExecutor(services.GetRequiredService<ILocalPlayerMailStore>(),services.GetRequiredService<ILocalPlayerMailPolicy>(),executor);
-        executor=new LocalTradeExecutor(executor);
+        executor=new LocalTradeExecutor(assets,executor);
         executor=new LocalAuctionExecutor(services.GetRequiredService<SqliteStateStore>(),executor);
         executor=new LocalRevivalExecutor(assets,executor);
         executor=new LocalWiseDnfLifeExecutor(services.GetRequiredService<SqliteStateStore>(),assets,

@@ -57,7 +57,7 @@ public static class LocalTalismanModule
     private static async ValueTask<RouteResult> Finish(RouteContext context,WirePacket packet,LocalTalismanOutcome outcome,CancellationToken token)
     {
         if(outcome is not {Status:"Applied"}&&!string.IsNullOrWhiteSpace(outcome.Reason)&&outcome.Status!="Invalid")
-            await Send(context,packet,0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(outcome.Reason),token);
+            await Send(context,packet,0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(outcome.Reason),token);
         return new("LocalTalisman"+outcome.Status,outcome.Reason);
     }
 

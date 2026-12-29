@@ -36,7 +36,7 @@ public static class LocalAvatarDyeModule
             else
             {
                 bodies.Add((1,490,LocalAvatarDyePackets.Rejected()));
-                bodies.Add((0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(LocalUseItemRules.Notice(outcome.Reason))));
+                bodies.Add((0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(LocalUseItemRules.Notice(outcome.Reason))));
             }
             // Native ACK modifies the old target object. Replace the bags only
             // afterwards, and never repeat that success callback on replay.

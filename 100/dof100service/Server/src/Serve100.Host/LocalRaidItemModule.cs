@@ -56,7 +56,7 @@ public static class LocalRaidItemModule
                     FallenGear=>LocalEquipmentCraftPackets.Rejected(19),
                     _=>LocalEquipmentCraftPackets.Rejected(20)
                 });
-                await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(LocalUseItemRules.Notice(result.Reason)));
+                await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(LocalUseItemRules.Notice(result.Reason)));
                 return new("LocalRaidItemRejected",result.Reason);
             }
             // 三个变换窗口都在成功应答里按格子读取新装备，所以先发背包变化。

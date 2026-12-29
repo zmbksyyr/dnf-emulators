@@ -27,7 +27,7 @@ public static class LocalFatigueItemModule
             var bodies=new List<(byte Class,ushort Opcode,byte[] Body)>
                 {(1,507,outcome.Result==LocalFatigueItemStatus.Used?LocalQuestTicketPackets.Accepted(use):LocalQuestTicketPackets.Rejected(use))};
             if(outcome.Result is LocalFatigueItemStatus.Rejected or LocalFatigueItemStatus.PersistenceFailure)
-                bodies.Add((0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(LocalUseItemRules.Notice(outcome.Reason))));
+                bodies.Add((0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(LocalUseItemRules.Notice(outcome.Reason))));
             if(outcome.Result is LocalFatigueItemStatus.Used or LocalFatigueItemStatus.Replay)
             {
                 if(outcome.Account.Selected is not {} character||outcome.Assets is not {} assets)

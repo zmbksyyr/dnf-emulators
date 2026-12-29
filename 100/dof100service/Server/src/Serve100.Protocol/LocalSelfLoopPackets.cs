@@ -18,6 +18,11 @@ public static class LocalSelfLoopPackets
     public const ushort Opcode=0x7F44;
     public const uint PingMagic=0x31504C53; // "SLP1"
     public const int PingLength=8;
+    public const uint BindMagic=0x31424C53; // "SLB1"
+    public const int BindLength=8;
+    public const uint WarpMagic=0x31574C53; // "SLW1"
+    public const int WarpLength=20;
+    public const uint TipMagic=0x314E4C53; // "SLN1"
     public const uint ExchangeMagic=0x31584C53; // "SLX1"
     public const int ExchangeLength=32;
     public const uint OpenMagic=0x314F4C53; // "SLO1"
@@ -35,6 +40,25 @@ public static class LocalSelfLoopPackets
             throw new ProtocolException("Invalid self-loop ping");
         return BinaryPrimitives.ReadUInt32LittleEndian(body[4..]);
     }
+    /// <summary>认领：U32 标识、U32 随机编号。插件随后在本机管道里带同一编号，服务端就知道按键来自哪个角色。</summary>
+    public static bool IsBind(ReadOnlySpan<byte> body)=>Is(body,BindMagic);
+    public static uint ReadBind(ReadOnlySpan<byte> body)
+    {
+        if(body.Length!=BindLength||!IsBind(body))throw new ProtocolException("Invalid self-loop bind");
+        return BinaryPrimitives.ReadUInt32LittleEndian(body[4..]);
+    }
+    /// <summary>地图瞬移：U32 标识、U32 城镇、U32 区域、U32 横坐标、U32 纵坐标，都是客户端世界地图上点选的结果。</summary>
+    public static bool IsWarp(ReadOnlySpan<byte> body)=>Is(body,WarpMagic);
+    public static LocalTeleportRequest ReadWarp(ReadOnlySpan<byte> body)
+    {
+        if(body.Length!=WarpLength||!IsWarp(body))throw new ProtocolException("Invalid self-loop warp");
+        uint town=BinaryPrimitives.ReadUInt32LittleEndian(body[4..]),area=BinaryPrimitives.ReadUInt32LittleEndian(body[8..]),
+            x=BinaryPrimitives.ReadUInt32LittleEndian(body[12..]),y=BinaryPrimitives.ReadUInt32LittleEndian(body[16..]);
+        if(town>byte.MaxValue||area>byte.MaxValue||x>=0x7FFF||y>=0x7FFF)throw new ProtocolException("Invalid self-loop warp point");
+        return new(0,0,0,town,(byte)area,(ushort)x,(ushort)y);
+    }
+    /// <summary>让内辅在画面右上角显示一行字：U8 类型、U32 标识、U32 字节数、UTF-16 文字。没装内辅的客户端会忽略。</summary>
+    public static byte[] Tip(string text)=>new PacketWriter().U8(ShelfMode).U32(TipMagic).Block(System.Text.Encoding.Unicode.GetBytes(text)).Bytes();
     /// <summary>兑换：U32 标识、U32 商品、U32 货架版本、U32 次数、16 字节唯一编号。不带价格，也不带任何身份。</summary>
     public static LocalSelfLoopRequest ReadExchange(ReadOnlySpan<byte> body)
     {
@@ -58,6 +82,8 @@ public static class LocalSelfLoopPackets
     {
         if(IsExchange(body))ReadExchange(body);
         else if(IsPick(body))ReadPick(body);
+        else if(IsBind(body))ReadBind(body);
+        else if(IsWarp(body))ReadWarp(body);
         else if(!IsOpen(body))ReadPing(body);
         else if(body.Length!=OpenLength)throw new ProtocolException("Invalid self-loop open");
     }

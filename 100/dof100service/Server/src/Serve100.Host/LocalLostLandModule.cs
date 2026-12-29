@@ -36,7 +36,7 @@ public static class LocalLostLandModule
         if(outcome.Status=="Expired")
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,31,0,[0]),token);
         if(outcome.Notice is {} text)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,
-            LocalServerNoticePackets.Opcode,0,LocalServerNoticePackets.Announcement(text)),token);
+            LocalServerNoticePackets.Opcode,0,LocalServerNoticePackets.SystemLine(text)),token);
     }
 
     private static LocalDungeonWireDrop Wire(LocalLostLandGround drop)=>new(drop.Key,drop.Slot,drop.Item,drop.Quantity,false){IsStackable=true};
@@ -160,13 +160,13 @@ public static class LocalLostLandModule
                 {
                     var reason=state.Reason is {} message&&message.Any(ch=>ch>127)
                         ?message:"请检查图纸、材料、金币、道具锁和背包空间。";
-                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(
                         "制作未执行，图纸和材料未扣除。"+reason));
                 }
                 return new(status,state.Reason);
             }
             var c=state.Account.Selected!;
-            if(state.Notice is {} text)await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(text));
+            if(state.Notice is {} text)await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(text));
             if(state.Status is "Selector" or "Entered" or "EntryReplay" or "Loaded" or "LoadReplay")
             {
                 var phase=state.Status switch
@@ -216,7 +216,7 @@ public static class LocalLostLandModule
                     if(state.Status=="Assembled")
                         drawingNotice=announcements?.DrawingNotice(c.Id,state.Before!,spent.Select(p=>p.Slot).ToArray(),all[products[0].InstanceId]);
                     else
-                        await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(products.IsEmpty
+                        await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(products.IsEmpty
                             ?"制作失败，图纸和材料已消耗。":"制作失败，图纸和材料已消耗，返还物品已放入背包。"));
                     break;
                 }

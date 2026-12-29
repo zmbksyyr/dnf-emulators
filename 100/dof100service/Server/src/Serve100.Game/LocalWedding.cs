@@ -112,8 +112,8 @@ public static class LocalWeddingRules
         {
             if(wait>0)return $"离婚后需满一天才能再订婚，还需等待 {wait/60+1} 分钟。";
             var offers=book.Couples.Where(c=>c.Stage==LocalWeddingStage.Offered&&c.Second==self.Id).Select(c=>Name(c.First)).Where(n=>n!="").ToArray();
-            return offers.Length>0?$"收到 {string.Join("、",offers)} 的订婚申请。输入“同意订婚 {offers[0]}”即可订婚。"
-                :"输入“申请订婚 角色名”，再切换到对方角色输入“同意订婚 你的名字”。双方需同账号、异性、30 级以上。";
+            return offers.Length>0?$"收到{string.Join("、",offers)}的订婚申请。愿意订婚请在这里输入“同意订婚 角色名”，例如“同意订婚 {offers[0]}”。"
+                :"输入“申请订婚 角色名”。切换到对方后，在这里输入“同意订婚 发起者名字”。双方需同账号、异性、达到 30 级。";
         }
         if(couple.Stage==LocalWeddingStage.Offered)return $"已向 {Name(couple.Second)} 申请。请切换到对方输入“同意订婚 {self.Name}”，或输入“撤回订婚”。";
         var other=account.Characters.FirstOrDefault(c=>c.Id==couple.Other(self.Id));
@@ -372,14 +372,14 @@ public sealed class LocalWeddingExecutor(ILocalTagItemStore store,ILocalWeddingC
             {
                 // A=5 退婚，A=6 离婚。
                 if(couple is null or {Stage:LocalWeddingStage.Offered}||(couple.Stage==LocalWeddingStage.Married)!=(request.A==6))
-                    throw Refuse(request.A==6?"当前没有可解除的婚姻。":"当前没有可解除的婚约。");
+                    throw Refuse("当前没有可解除的婚约。");
                 var next=book with {Couples=book.Couples.Remove(couple)};
                 if(request.A==6)
                 {
                     long until=now.AddDays(1).ToUnixTimeSeconds();
                     foreach(ushort id in new[]{couple.First,couple.Second})next=next.With(next.Member(id) with {RemarryAt=until,Energy=0,Made=0,Received=0});
                 }
-                return Done(next,request.A==6?"已离婚，扣除 50 万金币。双方满一天后可再订婚，心意点保留。":"已退婚，扣除 50 万金币。",Assets(gold:LocalWeddingRules.SeparationFee));
+                return Done(next,request.A==6?$"已离婚，扣除{LocalWeddingRules.SeparationFee}金币。双方满一天可再订婚。个人心意点保留。":$"已退婚，扣除{LocalWeddingRules.SeparationFee}金币。",Assets(gold:LocalWeddingRules.SeparationFee));
             }
             case LocalWeddingAction.Widow:
                 if(couple is null or {Stage:LocalWeddingStage.Offered}||account.Characters.Any(c=>c.Id==couple.Other(self.Id)))throw Refuse("对方角色仍然存在，不能这样解除。");

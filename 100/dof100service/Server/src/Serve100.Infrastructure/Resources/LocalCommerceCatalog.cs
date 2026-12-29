@@ -355,6 +355,15 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     }
     public LocalCashPackageOffer ResolvePackage(uint template)
     {Ready();return _packages.GetValueOrDefault(template)??throw new InvalidDataException("Cash package opening is unavailable");}
+    /// <summary>装备资源里的品质，读不到返回空。宠物装备不在普通装备目录里，也从这里取。</summary>
+    public int? Rarity(uint template)
+    {
+        try
+        {
+            return _resources.TryResolve("equipment",template) is {} path&&CommerceResourceTexts.Number(_resources.Text(path),"rarity") is >=0 and <=7 and var value?(int)value:null;
+        }
+        catch(Exception error) when(error is IOException or InvalidDataException){return null;}
+    }
     private SaleTerms SaleFor(uint template)
     {
         Ready();

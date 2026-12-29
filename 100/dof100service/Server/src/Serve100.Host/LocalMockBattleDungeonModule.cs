@@ -158,7 +158,7 @@ public static class LocalMockBattleDungeonModule
             async ValueTask<RouteResult> RejectEntry(string message)
             {
                 await Send(1,packet.Opcode,packet.Opcode==15?LocalEntryPackets.Failure(4):LocalDungeonPackets.EntryRejected());
-                await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(message));
+                await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(message));
                 return new("LocalMockBattleEntryRejected",message);
             }
             ValueTask Send(byte type,ushort opcode,byte[] body)

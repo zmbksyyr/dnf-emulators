@@ -360,7 +360,7 @@ public static class LocalDungeonSettlementModule
                             await Notice(561,LocalQuestsModule.ProjectionPackets(character,bag,quests,inDungeon:true)
                                 .Single(packet=>packet.Opcode==561).Body);
                         if(outcome.Result==LocalDungeonSettlementStatus.Completed&&outcome.Joann is {} potion)
-                            await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+                            await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(
                                 $"乔安药剂：本次通关经验已翻倍，剩余 {potion.Remaining} 次。"));
                         if(outcome.Result==LocalDungeonSettlementStatus.Completed
                             &&(receipt.ClearExperienceAward!=0||receipt.RankExperienceAward!=0)

@@ -52,20 +52,20 @@ internal static class LocalDungeonFlow
                     _=>LocalDungeonPackets.EntryRejected()
                 });
                 if(outcome.Rejection==LocalDungeonRejection.ChallengeFameUnavailable)
-                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(
                         outcome.Run.Gate==LocalSirocoChallenge.Gate
                             ?$"名望不足，希洛克征战模式需要名望{LocalSirocoChallenge.Fame}。"
                             :$"名望不足，挑战模式需要名望{LocalFarmingDungeonRules.ChallengeFameRequirement}。"));
                 if(outcome.Rejection==LocalDungeonRejection.WisdomTicketUnavailable)await MissingWisdomTickets();
                 if(outcome.Rejection==LocalDungeonRejection.WatcherGaugeUnavailable)
-                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(
                         $"凝视之光不足，进入终末的引导需要{outcome.RequiredWatcherGauge}点，当前有{selected.Gameplay.Progression.WatcherGauge}点。"));
                 if(outcome.Rejection==LocalDungeonRejection.MaterialUnavailable)
-                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("入场材料不足，请检查背包中的材料数量和锁定状态。"));
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine("入场材料不足，请检查背包中的材料数量和锁定状态。"));
                 if(outcome.Rejection==LocalDungeonRejection.DailyEntriesExhausted)
-                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("今天的入场次数已用完。"));
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine("今天的入场次数已用完。"));
                 if(outcome.Rejection==LocalDungeonRejection.WeeklyEntriesExhausted)
-                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("本周的入场次数已用完。"));
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine("本周的入场次数已用完。"));
             }
             else if(packet.Opcode==15)await Reply(15,LocalEntryPackets.Failure(4));
             else if(packet.Opcode==LocalDungeonPackets.OperationHopeSelectOpcode)await Reply(packet.Opcode,LocalDungeonPackets.OperationHopeSelection(false));
@@ -175,7 +175,7 @@ internal static class LocalDungeonFlow
         return new("LocalDungeon"+outcome.Result);
         ValueTask Reply(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,op,packet.Sequence,body),token);
         ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,packet.Sequence,body),token);
-        ValueTask MissingWisdomTickets()=>Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+        ValueTask MissingWisdomTickets()=>Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(
             $"时间引导石不足，进入{LocalWisdomRules.Name(outcome.RequiredEntryDungeon)}需要{outcome.RequiredEntryTickets}个，请补足材料或使用有效通行证。"));
     }
 

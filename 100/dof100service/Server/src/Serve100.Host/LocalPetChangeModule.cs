@@ -30,7 +30,7 @@ public static class LocalPetChangeModule
                 await Send(1,874,equipment.Result==LocalPetChangeStatus.Used?
                     LocalPetChangePackets.Accepted(0,equipment.ResultSlot):LocalPetChangePackets.Rejected());
                 if(equipment.Result is LocalPetChangeStatus.Rejected or LocalPetChangeStatus.PersistenceFailure)
-                    await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(LocalUseItemRules.Notice(equipment.Reason)));
+                    await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(LocalUseItemRules.Notice(equipment.Reason)));
                 string outcome="LocalEquipmentChange"+equipment.Result;
                 await context.RecordResultAsync(outcome,equipment.Reason);
                 return new(outcome,equipment.Reason);

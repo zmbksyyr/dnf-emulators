@@ -193,7 +193,7 @@ public static class LocalEvildomWarModule
             if(!outcome.Accepted||outcome.State is not {} state)
             {
                 await Reply(context,packet,12,LocalOculusPackets.CommandRejected(),token);
-                await Notice(context,packet,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(outcome.Reason switch
+                await Notice(context,packet,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(outcome.Reason switch
                 {
                     "Level"=>"魔界大战需要角色达到 95 级（挑战模式 100 级）。",
                     "Capacity" or "Mode"=>"当前版本没有这个魔界大战模式。",
@@ -378,11 +378,11 @@ public static class LocalEvildomWarModule
                     if(outcome.MailId>0)
                     {
                         await LocalCommerceModule.ProjectMailAlarmAsync(context,packet.Sequence,outcome.Account,token);
-                        await LocalSemiRaidParty.SayAsync(context,packet.Sequence,"背包空间不足，魔界大战通关奖励已通过邮件发放。",token);
+                        await LocalSemiRaidParty.SayAsync(context,packet.Sequence,"背包空间不足，魔界大战通关奖励已寄往邮箱。",token);
                     }
                     else if(outcome.Assets is {} bag)await Notice(context,packet,13,LocalAssetsModule.BagPacket(bag),token);
                     else if(outcome.Reason is not null)
-                        await Notice(context,packet,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("魔界大战通关奖励未能放入背包，请清理背包后再挑战。"),token);
+                        await Notice(context,packet,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine("魔界大战通关奖励未能放入背包，请清理背包后再挑战。"),token);
                     if(outcome.Talismans is {} stones)
                         await Notice(context,packet,13,LocalTalismanPackets.Inventory(stones.Rows.Where(x=>!x.Worn).OrderBy(x=>x.Slot)
                             .Select(row=>LocalTalismanPackets.Row(row.Slot,row.Template,row.Sockets.AsSpan())).ToArray()),token);

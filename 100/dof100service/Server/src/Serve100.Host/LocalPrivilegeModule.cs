@@ -66,7 +66,7 @@ public static class LocalPrivilegeModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             ValueTask Send(byte cls,ushort opcode,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,cls,opcode,packet.Sequence,body),token);
-            ValueTask Text(string text)=>Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(text));
+            ValueTask Text(string text)=>Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(text));
             async Task<LocalPrivilegeOutcome> Submit(int tier)
             {
                 var effect=await context.Session.SubmitAsync(new LocalPrivilegeCommand(tier),token);
@@ -195,9 +195,10 @@ public static class LocalPrivilegeModule
                     var clockText=DateTimeOffset.FromUnixTimeSeconds(end).ToOffset(TimeSpan.FromHours(8));
                     await Text($"优享租赁 · {(request!.Buff?"增益":"主")}装备 12 件已放入装备栏，{clockText:MM/dd HH:mm} 到期"+
                         (request.Auto?"，穿戴结果以原窗口为准":""));
+                    LocalItemGainNoticeModule.Settle(context.Session);
                 }
                 else
-                    await Text("优享租赁失败："+RentReason(reason));
+                    await Text("优享租赁 · "+RentReason(reason));
                 await context.RecordResultAsync("LocalPrivilegeRent"+(outcome?.Status??"Rejected"),reason??"Lease committed");
                 return new("LocalPrivilegeRent"+(outcome?.Status??"Rejected"),reason);
             }
@@ -222,7 +223,7 @@ public static class LocalPrivilegeModule
                 bool ok=outcome?.Status=="Saved";
                 await Send(1,LocalPrivilegePackets.PanelOpcode,LocalPrivilegePackets.Claimed(ok));
                 if(ok)await Send(0,13,LocalAssetsModule.BagPacket(outcome!.Assets!));
-                else await Text("优享礼遇奖励领取失败："+reason switch
+                else await Text("优享礼遇 · "+reason switch
                 {
                     "Privilege service is not active"=>"特权未生效或已到期。",
                     "Privilege daily reward is already claimed"=>"今天的礼盒已经领过，早上 6 点后再来。",

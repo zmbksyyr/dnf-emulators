@@ -35,7 +35,7 @@ internal static partial class WisdomTests
         await server.StartAsync(token);await socket.ConnectAsync(IPAddress.Loopback,server.GamePort,token);
         System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
         var message=System.Text.Encoding.GetEncoding(936).GetBytes("时间引导石不足，进入裂缝注视者需要27个，请补足材料或使用有效通行证。");
-        var expected=new byte[5+message.Length];BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(1),(uint)message.Length);message.CopyTo(expected,5);
+        var expected=new byte[5+message.Length];expected[0]=2;BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(1),(uint)message.Length);message.CopyTo(expected,5);
         await LocalEntryTests.Send(socket,15,Convert.FromHexString("CFEAF505"),10);
         Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,15,10)).Body);
         foreach(ushort op in new ushort[]{36,5,27})await LocalEntryTests.ReadExpected(socket,0,op,10);

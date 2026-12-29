@@ -337,7 +337,7 @@ internal static partial class OculusPartyTests
     private static async Task ReadFailureNotice(Socket socket,ushort sequence,string expected)
     {
         var notice=await LocalEntryTests.ReadExpected(socket,0,488,sequence);
-        Check.Equal((byte)0,notice.Body[0]);
+        Check.Equal((byte)2,notice.Body[0]);
         uint bytes=BinaryPrimitives.ReadUInt32LittleEndian(notice.Body.AsSpan(1,4));
         Check.Equal(checked((uint)(notice.Body.Length-5)),bytes);
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);

@@ -59,7 +59,7 @@ public static class LocalAssetsModule
             {
                 await Reply(LocalInventorySortPackets.Rejected(dto.List));
                 if(outcome.Reason?.StartsWith("Sort metadata is unavailable",StringComparison.Ordinal)==true)
-                    await Notice(context,packet.Sequence,488,LocalServerNoticePackets.Announcement("该栏位中有暂不支持排序的物品，位置未改变。"),token);
+                    await Notice(context,packet.Sequence,488,LocalServerNoticePackets.SystemLine("该栏位中有暂不支持排序的物品，位置未改变。"),token);
             }
             else throw new ProtocolException("Unexpected inventory sort outcome");
             return new("LocalInventorySort"+outcome.Result,outcome.Reason);
