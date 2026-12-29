@@ -926,6 +926,17 @@ fn v50_story_12934_and_12936_acknowledge_only_the_placed_quest_object() -> Resul
                     assert_eq!(reply?, [wire::a(39, [1])]);
                     assert_eq!(facts.commits, 0);
                 }
+                let scripted: &[u32] = match room.map {
+                    100004591 => &[0, 2, 1],
+                    100004593 => &[4, 1],
+                    100004601 => &[4, 0],
+                    _ => unreachable!(),
+                };
+                assert_eq!(room.scripted_retirements.len(), scripted.len());
+                for &ordinal in scripted {
+                    assert!(room.scripted_retirements.contains(&(room.map, ordinal)));
+                    reject_scripted_actor(&app, &mut s, d, ordinal)?;
+                }
                 if let Some(&j) = route.get(step + 1) {
                     let mut door = [0; 11];
                     door[..2].copy_from_slice(&d.rooms[j].cell);
@@ -936,7 +947,7 @@ fn v50_story_12934_and_12936_acknowledge_only_the_placed_quest_object() -> Resul
                 assert_eq!(s.solo, before.0);
                 assert_eq!(state()?, before);
             } else {
-                assert!(room.quest_scene_dummy.is_none());
+                assert!(room.quest_scene_dummy.is_none() && room.scripted_retirements.is_empty());
                 assert!(app.dispatch(&mut s, 39, &wrong, 102).is_err());
             }
             for (key, actor) in actors {
@@ -957,6 +968,16 @@ fn v50_story_12934_and_12936_acknowledge_only_the_placed_quest_object() -> Resul
             }
             let finished = if room.quest_scene_dummy.is_some() { &report } else { &wrong };
             assert!(app.dispatch(&mut s, 39, finished, 102).is_err());
+            if room.map == 100004593 {
+                // 影片自行移除的展示首领仍能响应通关后的首领状态查询。
+                let run = s.solo.as_ref().unwrap();
+                let (&key, _) = run.keys().iter().zip(&room.monsters)
+                    .find(|(_, m)| m.boss && m.ordinal == 1).context("缺少展示首领")?;
+                let mut status = [0; 39];
+                status[..2].copy_from_slice(&hero.to_le_bytes());
+                status[2..4].copy_from_slice(&key.to_le_bytes());
+                assert_eq!(app.dispatch(&mut s, 117, &status, 102)?, [wire::n(115, [0, 0])]);
+            }
         }
         assert_eq!(placed, maps);
         settle_and_continue_story(&app, &mut s, id, next)?;
@@ -972,7 +993,8 @@ fn reject_scripted_actor(app: &App, s: &mut Session, d: &SoloDungeon, ordinal: u
     let (key, actor) = run.keys().iter().copied().zip(run.current_monsters(&d.rooms[run.room]))
         .find(|(_, actor)| actor.ordinal == ordinal && !actor.ai_character)
         .context("当前地图缺少指定演出对象")?;
-    assert!(actor.cinematic_retirement && actor.nonblocking && !actor.boss);
+    assert!(actor.cinematic_retirement && actor.nonblocking);
+    assert_eq!(actor.boss, run.current_map() == 100004593 && ordinal == 1);
     let before = run.clone();
     let assets = app.db.assets(hero)?;
     let mut body = [0; 74];
