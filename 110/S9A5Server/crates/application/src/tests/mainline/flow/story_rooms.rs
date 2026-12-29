@@ -280,6 +280,94 @@ fn v50_town_12945_claims_equipment_after_reselection() -> Result<()> {
     Ok(())
 }
 
+fn town_quest_claim(app: &App, s: &mut Session, id: u16) -> Result<Vec<wire::Packet>> {
+    let [lo, hi] = id.to_le_bytes();
+    app.dispatch(s, 34, &[34, 0, lo, hi, 255, 255, 1, 0, 255, 255], 108)
+}
+
+fn check_town_gold(
+    app: &App,
+    s: &mut Session,
+    id: u16,
+    next: u16,
+    ack: fn(u16, u32) -> wire::Packet,
+) -> Result<()> {
+    let hero = s.selected.unwrap();
+    let before = app.db.assets(hero)?;
+    let role = app.db.get(hero)?;
+    assert!(town_quest_claim(app, s, id).is_err());
+    assert!(command(app, s, 31, next, &[]).is_err());
+    command(app, s, 33, id, &[0; 5])?;
+    assert_eq!(app.db.assets(hero)?, before);
+    let reply = town_quest_claim(app, s, id)?;
+    let paid = app.db.assets(hero)?;
+    let grown = app.db.get(hero)?;
+    assert_eq!(reply[0], ack(id, 357222));
+    let updates: Vec<_> = reply.iter().filter(|p| p.id == 14 || p.id == 37).collect();
+    assert_eq!(updates, [
+        &wire::inventory::gold_update(&paid),
+        &wire::character::experience(&grown, &app.resources.catalog)?,
+    ]);
+    assert_eq!(paid.items, before.items);
+    assert_eq!(paid.next_item_id, before.next_item_id);
+    assert_eq!(paid.gold - before.gold, 11952);
+    let xp = |r: &game::Role| r.cumulative_experience(&app.resources.catalog);
+    assert_eq!(xp(&grown)? - xp(&role)?, 357222);
+    assert!(app.db.progress(hero, quest_progress_id(id))?.claimed);
+    let replay = town_quest_claim(app, s, id)?;
+    assert_eq!(replay[0], ack(id, 0));
+    assert_eq!(replay[1].id, 13);
+    assert!(!replay.iter().any(|p| matches!(p.id, 14 | 37)));
+    assert_eq!(app.db.assets(hero)?, paid);
+    assert_eq!(json!(app.db.get(hero)?), json!(grown));
+    assert!(!app.db.progress(hero, quest_progress_id(next))?.accepted);
+    command(app, s, 31, next, &[])?;
+    assert!(app.db.progress(hero, quest_progress_id(next))?.accepted);
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要原生任务资源，核对根特 13111 会面与 13112 区域达标后的交付"]
+fn v50_gent_13111_meeting_and_13112_range_handoff() -> Result<()> {
+    use wire::inventory;
+    let (app, mut s) = story_start(13111, 105)?;
+    let hero = s.selected.unwrap();
+    let before = app.db.edit_assets(hero, app.db.asset_revision(hero)?, |assets, _| {
+        for (template, amount) in [(10000048, 30), (10000049, 30), (10343633, 1)] {
+            assets.grant(app.resources.items.get(template)?, amount, serde_json::Value::Null)?;
+        }
+        Ok(())
+    })?;
+    s.loc = Location::new(6, 2, 562, 295);
+    assert!(town_quest_claim(&app, &mut s, 13111).is_err());
+    command(&app, &mut s, 33, 13111, &[0; 5])?;
+    let reply = town_quest_claim(&app, &mut s, 13111)?;
+    let supplies = app.db.assets(hero)?;
+    assert_eq!(reply[0], quests::ordinary_claim(13111, 357222));
+    assert_eq!(before.gold, supplies.gold);
+    assert_eq!(before.next_item_id, supplies.next_item_id);
+    for (i, (template, quantity)) in [(10000048, 40), (10000049, 40), (10343633, 2)].into_iter().enumerate() {
+        let old = before.items.iter().find(|it| it.template == template).unwrap();
+        let item = supplies.items.iter().find(|it| it.identity() == old.identity()).unwrap();
+        assert_eq!((item.position, item.quantity), (old.position, quantity));
+        let slot = inventory::client_bag_slot(item).unwrap();
+        assert_eq!(reply[1 + i], inventory::bag_slot_update(slot, item.position, &supplies, &app.resources.items)?);
+    }
+    assert_eq!(reply[4].id, 37);
+    assert_eq!(reply.iter().filter(|p| p.id == 14).count(), 3);
+    let repeat = town_quest_claim(&app, &mut s, 13111)?;
+    assert_eq!(repeat[0], quests::ordinary_claim(13111, 0));
+    assert!(!repeat.iter().any(|p| matches!(p.id, 14 | 37)));
+    assert_eq!(app.db.assets(hero)?, supplies);
+    assert!(!reply.iter().any(|p| p.id == 13));
+    assert!(app.db.progress(hero, quest_progress_id(13111))?.claimed);
+    assert!(!app.db.progress(hero, quest_progress_id(13112))?.accepted);
+    command(&app, &mut s, 31, 13112, &[])?;
+    assert!(command(&app, &mut s, 33, 13112, &[0; 5]).is_err());
+    s.loc = Location::new(6, 3, 196, 268);
+    check_town_gold(&app, &mut s, 13112, 13115, quests::range_claim)
+}
+
 #[test]
 #[ignore = "需要 S9A5_PVF_INPUT，核对 13563 城镇演出重选后的确认、交付和重发"]
 fn v50_story_13563_reconfirms_the_town_movie_after_reselect() -> Result<()> {
