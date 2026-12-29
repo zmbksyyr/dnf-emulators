@@ -70,7 +70,7 @@ public static class LocalOculusCoinRules
             try{input=JsonSerializer.Deserialize<DeathInput>(receipt.Input)??throw new InvalidDataException("Missing Oculus player-death input");}
             catch(JsonException error){throw new InvalidDataException("Invalid Oculus player-death input",error);}
             if(input.Version!=1||input.RunId!=run.RunId||input.CharacterId!=run.CharacterId||input.DeathCycle!=cycle
-                ||input.Room is null||input.RelatedActor!=0&&input.RelatedActor!=run.CharacterId)
+                ||input.Room is null)
                 throw new InvalidDataException("Oculus player-death input differs from the admitted character and cycle");
             uint priorCycle=0;LocalDungeonState? source=null;
             foreach(var scene in scenes)

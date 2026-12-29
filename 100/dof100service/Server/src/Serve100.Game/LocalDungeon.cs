@@ -561,12 +561,20 @@ public static class LocalDungeonNavigation
         {
             yield return room;
             if(room.CinematicPrelude is {} prelude)yield return prelude;
-            if(room.CinematicLayer is {} layer)yield return layer;
+            for(var layer=room.CinematicLayer;layer is not null;layer=layer.CinematicLayer)yield return layer;
         }
     }
     internal static bool ThroneFinale(LocalDungeonDefinition definition,LocalDungeonRoom room)
         =>definition.Id==100002482&&room is {MapId:100003309,CinematicLayer.MapId:100003347}
             &&definition.QuestConnections.Contains(12421);
+    // 剧情可在同一格连续换三、四层。每层加载后成为当前房，下一层继续挂在它的 CinematicLayer 上。
+    public static IEnumerable<LocalDungeonRoom> Stages(LocalDungeonRoom room)
+    {
+        for(var stage=room;stage is not null;stage=stage.CinematicLayer)yield return stage;
+    }
+    private static bool StageChain(LocalDungeonRoom room)
+        =>Stages(room).Skip(1).All(stage=>stage.IndependentStage&&stage.X==room.X&&stage.Y==room.Y)
+            &&Stages(room).Select(stage=>stage.MapId).Distinct().Count()==Stages(room).Count();
     private static bool StoryCast(LocalDungeonRoom room)
         =>room.CinematicLayer is {PresentationOnly:true} layer
             &&layer.Monsters.All(m=>!m.BlocksRoom&&m.Type==0&&m.AiScriptIndex is null);
@@ -596,7 +604,7 @@ public static class LocalDungeonNavigation
         // FFFF is a native sentinel; reserve it instead of wrapping a later
         // room's actors onto a previously allocated network key.
         var scenes=Scenes(rooms).ToArray();
-        if(rooms.Any(r=>r.CinematicLayer is {} layer&&(layer.CinematicLayer is not null||layer.X!=r.X||layer.Y!=r.Y
+        if(rooms.Any(r=>r.CinematicLayer is {} layer&&(layer.CinematicLayer is not null&&!StageChain(r)||layer.X!=r.X||layer.Y!=r.Y
                 ||layer.MapId==r.MapId||!layer.Monsters.IsEmpty&&!LocalDungeonScriptTerminal.SharedAwakeningLayer(definition,r)&&!LocalNoireCinematic.SharedLayer(definition,r)
                     &&!LocalStoryBossLayer.SharedLayer(definition,r)&&!StoryCast(r)&&!LocalWisdomStory.CombatLayer(definition,r)
                     &&!(layer.SharedDestination&&rooms.Any(b=>b.MapId==layer.MapId&&definition.IsBossRoom(b)&&b.Monsters.SequenceEqual(layer.Monsters)))
@@ -637,8 +645,8 @@ public static class LocalDungeonNavigation
         (int exit,int entry)=(x-room.X,y-room.Y) switch {(1,0)=>(1,4),(0,-1)=>(2,8),(-1,0)=>(4,1),(0,1)=>(8,2),_=>(0,0)};
         var target=OrderedRooms(run.Definition!).SingleOrDefault(r=>r.X==x&&r.Y==y);
         if(target is null||exit==0||(room.Gates&exit)==0||(target.Gates&entry)==0)throw new InvalidDataException("No connected ordinary room");
-        if(target.CinematicLayer is {IndependentStage:true} battle&&!run.Definition.IsBossRoom(target)
-            &&run.InitializedLayers.Contains((x,y)))return battle;
+        if(target.CinematicLayer is {IndependentStage:true}&&!run.Definition.IsBossRoom(target)
+            &&run.InitializedLayers.Contains((x,y)))return Stages(target).Last();
         return target;
     }
     public static ushort ActorBase(LocalDungeonState run)
@@ -650,6 +658,17 @@ public static class LocalDungeonNavigation
             throw new InvalidDataException("Dungeon run actor range is invalid");
         foreach(var item in rooms)
         {
+            if(item.CinematicLayer?.CinematicLayer is not null)
+            {
+                int stageOffset=offset;
+                foreach(var stage in Stages(item))
+                {
+                    if(stage.X==room.X&&stage.Y==room.Y&&stage.MapId==room.MapId)return checked((ushort)stageOffset);
+                    stageOffset=checked(stageOffset+stage.Monsters.Length+stage.Companions.Length);
+                }
+                if(item.X==room.X&&item.Y==room.Y)return checked((ushort)offset);
+                offset=stageOffset;continue;
+            }
             int layerMonsters=LocalWisdomStory.CombatLayer(run.Definition,item)||StoryCast(item)
                 ?item.CinematicLayer!.Monsters.Length:0;
             if(item.X==room.X&&item.Y==room.Y)return checked((ushort)(offset+
@@ -1570,6 +1589,12 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     if(!scriptExit)destination=LocalDungeonNavigation.PrepareMemoryLandBossRoom(run,destination);
                 }
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
+                // 开场电影只在创建房间时播放一次，并由它发出首次换层。剧情没走完就离开的格子，
+                // 回来必须重新创建，否则换层永远不会再触发。台湾版 3265 也是这样重播 414。
+                if(destination.CinematicLayer is {IndependentStage:true}&&destination.TransitionDeaths.IsEmpty
+                    &&!run.ClearedRooms.Contains((destination.X,destination.Y))&&!LocalChaosStory.IsRoom(run.Definition,destination))
+                    run=run with {InitializedRooms=run.InitializedRooms.Remove((destination.X,destination.Y)),
+                        InitializedLayers=run.InitializedLayers.Remove((destination.X,destination.Y))};
                 var changed=run with {Room=destination,SirocoDamage=0,PendingSirocoDeath=null,InCinematicLayer=false,TransitionMode=0,Phase=LocalDungeonPhase.Loading,Visited=run.Visited.Add((destination.X,destination.Y)),PendingBossCleanup=ImmutableDictionary<ushort,LocalDungeonPendingCleanup>.Empty,PendingWisdomLayer=null,AbaddonClock=null};
                 bool hopeCost=run.Definition!.Hope is not null&&LocalOperationHope.Paid(run.Definition,destination);
                 if(assetsStore is not null&&(hopeCost||run.Definition.RoomFatigueCost!=0)&&!run.Visited.Contains((destination.X,destination.Y)))
@@ -1613,7 +1638,9 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         // 颠倒的世界等剧情战斗舞台层：Loaded 后把 Room 换成舞台层，按普通房间战斗；
                         // 舞台层地图 100001178 同时是任务12308 的 [clear map] 目标。
                         var swapped=run with {Phase=LocalDungeonPhase.Ready,Room=combatLayer,
-                            InCinematicLayer=false,TransitionMode=0,InitializedLayers=run.InitializedLayers.Add((combatLayer.X,combatLayer.Y)),
+                            // 后面还有剧情层时，本格要继续接受下一次换层。
+                            InCinematicLayer=false,TransitionMode=0,InitializedLayers=combatLayer.CinematicLayer is null
+                                ?run.InitializedLayers.Add((combatLayer.X,combatLayer.Y)):run.InitializedLayers.Remove((combatLayer.X,combatLayer.Y)),
                             // 同坐标的开场清房不代表战斗已结束。保留所有已提交击杀及其独立编号。
                             ClearedRooms=run.ClearedRooms.Remove((combatLayer.X,combatLayer.Y)),
                             InitializedRooms=run.InitializedRooms.Add((combatLayer.X,combatLayer.Y))};

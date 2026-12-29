@@ -100,6 +100,10 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Weiyang story 8720 early C117 settles once and later reports only replay",()=>WeiyangSettlementTcp(true));
         yield return("Weiyang story 8720 cinematic DESTROY settles without C117",()=>WeiyangSettlementTcp(false,true));
         yield return("Weiyang story 8720 early C46 waits for C39 and rejects conflicting score without disconnect",()=>WeiyangSettlementTcp(true,earlyScore:true));
+        yield return("Early death before load 8720 boss is held without reply and settles after C37",()=>WeiyangSettlementTcp(false,beforeLoad:true));
+        yield return("Early death before load 8720 cinematic DESTROY settles after C37",()=>WeiyangSettlementTcp(false,true,beforeLoad:true));
+        yield return("Early death before load ordinary story boss settles after C37",()=>WeiyangSettlementTcp(false,beforeLoad:true,ordinary:true));
+        yield return("Weiyang story 8720 boss kill with a companion row settles",()=>WeiyangSettlementTcp(false,assisted:true));
     }
     private static Task Wire()
     {

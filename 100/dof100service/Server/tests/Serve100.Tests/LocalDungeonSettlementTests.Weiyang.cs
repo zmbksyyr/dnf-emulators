@@ -107,9 +107,8 @@ internal static partial class LocalDungeonSettlementTests
             =>(LocalDungeonCombatOutcome)f.Apply(await Combat(f,command)).Outcome!;
         Check.Equal(LocalDungeonCombatStatus.Rejected,(await Report(death)).Result);
         Check.Equal(LocalDungeonStatus.Loaded,(await Navigate(new LocalDungeonLoadedCommand())).Result);
-        Check.Equal(LocalDungeonCombatStatus.Rejected,(await Report(Death(terminal,selected.Id))).Result);
-        Check.Equal(LocalDungeonCombatStatus.Rejected,(await Report(kill with {CompleteBody=kill.CompleteBody.SetItem(31,0)})).Result);
-        Check.Equal(LocalDungeonCombatStatus.Rejected,(await Report(kill with {CompleteBody=kill.CompleteBody.SetItem(43,0)})).Result);
+        // 归属与普通首领同一口径：别人的击杀不算。
+        Check.Equal(LocalDungeonCombatStatus.Rejected,(await Report(Death(terminal,checked((ushort)(selected.Id+1))))).Result);
         Check.Equal(LocalDungeonStatus.Rejected,(await Navigate(new LocalDungeonMoveCommand(5,1))).Result);
         Check.Equal(LocalDungeonStatus.Rejected,(await Navigate(layer with {Sequence=22})).Result);
         Sql(f.Path,"CREATE TRIGGER weiyang_abort BEFORE UPDATE ON local_entry_characters BEGIN SELECT RAISE(ABORT,'rollback'); END");
@@ -146,30 +145,50 @@ internal static partial class LocalDungeonSettlementTests
     // 不依赖 PVF 的 8720 末房：已进剧情层、首领未死。走真实 TCP 路由核对结算顺序。
     // early=false：客户端不发 C117 也要结算，晚到的 C117 只算重放。
     // early=true：C117 先到、死亡后到，仍只结算一次。
-    private static async Task WeiyangSettlementTcp(bool early,bool movie=false,bool earlyScore=false)
+    // beforeLoad=true：跳过动画后首领一生成就死，C39 早于本房 C37。加载前不应答，加载后只记一次。
+    // assisted=true：宠物或同伴参与击杀，归属仍是本人，原生死亡包带两条统计行。
+    // ordinary=true：同样的顺序放到普通剧情图，证明不是 8720 专用处理。
+    private static async Task WeiyangSettlementTcp(bool early,bool movie=false,bool earlyScore=false,bool beforeLoad=false,
+        bool assisted=false,bool ordinary=false)
     {
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(40));
         var bootstrap=new SyntheticBootstrapExecutor();await using var owner=new GameSession(8,bootstrap);
         var quest=LocalQuestCatalog.Parse(8720,"[grade]\n`[side]`\n[job]\n`[all]`\n[level]\n100 10000\n[type]\n`[clear map]`\n[sub type]\n-1\n[int data]\n400000708\n[/int data]\n[dungeon info]\n400000186 -1\n[/dungeon info]\n")
             with {Hash=LocalWeiyangStory.QuestHash};
+        if(ordinary)quest=LocalQuestCatalog.Parse(3000,"[grade]\n`[epic]`\n[job]\n`[all]`\n[level]\n1 10000\n[type]\n`[clear map]`\n[sub type]\n-1\n[int data]\n901\n[/int data]\n[dungeon info]\n3 -1\n[/dungeon info]\n")
+            with {Hash=new('C',64)};
         var quests=new LocalGameplayRulesTests.QuestCatalog(quest);
         var scene=new LocalDungeonRoom(6,1,400000708,[new(407000676,95,3)],0){CinematicDestroys=[new(0,400000065,null,new('B',64))]};
         var room=new LocalDungeonRoom(6,1,400000709,[],4){CinematicLayer=scene};
         var definition=new LocalDungeonDefinition(LocalWeiyangStory.Dungeon,95,0,6,1,room){Difficulty=1,Rooms=[room],
             QuestConnections=ImmutableHashSet.Create(LocalWeiyangStory.Quest),ResourceHash=new('A',64),BasisLevel=95,ExperienceMultiplier=1};
         Check.True(LocalWeiyangStory.Layer(definition,room));
+        if(ordinary)
+        {
+            room=new LocalDungeonRoom(6,1,901,[new(12,95,3)]);
+            definition=definition with {Id=3,Start=room,Rooms=[room],QuestConnections=ImmutableHashSet.Create(quest.Id)};
+        }
         var f=await Seed("weiyang-tcp-"+early,room,quests:quests,owner:owner.Id,token:deadline.Token);
         var leveled=f.Account.Selected! with {Level=100};
         using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,leveled,f.Assets,deadline.Token))
         {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
         var at=ImmutableHashSet.Create(((byte)6,(byte)1));
         f.Run=f.Run with {Definition=definition,Gate=246,RewardLevel=100,Visited=at,InitializedRooms=at,InitializedLayers=at,InCinematicLayer=true};
+        if(ordinary)f.Run=f.Run with {Room=room,InitializedLayers=ImmutableHashSet<(byte,byte)>.Empty,InCinematicLayer=false};
+        if(beforeLoad)f.Run=f.Run with {Phase=LocalDungeonPhase.Loading,InitializedLayers=ImmutableHashSet<(byte,byte)>.Empty,
+            InitializedRooms=ordinary?ImmutableHashSet<(byte,byte)>.Empty:at};
         ushort player=f.Account.Selected!.Id,boss=LocalDungeonNavigation.SceneActorBase(f.Run);
         // 233256:957–958 的实战击杀和 C117，只改首领与角色编号；测试线路是旧的 39 字节格式，去掉末尾补零。
         var hit=Convert.FromHexString("BA01000001000000000000000000000000007D1E470000000000B03C000001110101000016470000000000010004045101000000015E3E016400000000581C0100000000E6056D01000000000000000000000000F574BC4D");
         BinaryPrimitives.WriteUInt32LittleEndian(hit,boss);
         BinaryPrimitives.WriteUInt16LittleEndian(hit.AsSpan(4),player);
         BinaryPrimitives.WriteUInt16LittleEndian(hit.AsSpan(33),player);
+        if(assisted)
+        {
+            // 第二行是同伴统计，与存档里两行的真实击杀同形。
+            byte[] row=[0x11,0xF1,0x90,0x01,0x10,0x27,0,0,0,0,0,0,1,0];
+            hit=[..hit[..45],..row,..hit[45..]];hit[30]=2;
+        }
         if(movie)
         {
             hit=Death(boss,ushort.MaxValue).CompleteBody.ToArray();
@@ -186,7 +205,8 @@ internal static partial class LocalDungeonSettlementTests
         bootstrap.Fixture=f;
         bootstrap.Inner=new LocalDungeonSettlementExecutor(f.Store,f.Store,new LocalRevivalExecutor(f.Store,
             new LocalDungeonCombatExecutor(f.Store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),new Exp(),
-                new LocalEntryExecutor(f.Store,new CommerceIntegrationTests.Characters()),true)));
+                new LocalDungeonExecutor(f.Store,new ExitTowns(),new ExitCatalog(definition),
+                    new LocalEntryExecutor(f.Store,new CommerceIntegrationTests.Characters()),f.Store,quests,true),true)));
         using var client=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};
         using var registration=deadline.Token.Register(client.Dispose);
         // 收完本次请求的全部应答：心跳应答之前的都算。
@@ -219,7 +239,14 @@ internal static partial class LocalDungeonSettlementTests
                 Check.True(!owner.Snapshot.Get<LocalDungeonState>()!.DungeonCleared);
                 Check.True(!owner.Snapshot.Get<LocalAssetsSnapshot>()!.Receipts.ContainsKey(LocalDungeonSettlementRules.EntryKey(f.Run)));
             }
-            var killed=await Request(39,hit,20);
+            if(beforeLoad)
+                foreach(ushort sequence in new ushort[]{18,22})
+                {
+                    // 客户端会重发，仍只保留一份。
+                    Check.Equal(0,(await Request(39,hit,sequence)).Count);
+                    Check.True(!owner.Snapshot.Get<LocalDungeonState>()!.DeadActors.Contains(boss));
+                }
+            var killed=beforeLoad?await Request(37,new byte[8],20):await Request(39,hit,20);
             Check.Equal(boss,BinaryPrimitives.ReadUInt16LittleEndian(One(killed,38)));
             Check.Bytes(confirmed,One(killed,115));
             if(earlyScore)
@@ -230,7 +257,7 @@ internal static partial class LocalDungeonSettlementTests
             }
             else Check.Bytes([0],One(killed,31));
             var run=owner.Snapshot.Get<LocalDungeonState>()!;var account=owner.Snapshot.Get<LocalAccountSnapshot>()!;
-            Check.True(run.DungeonCleared);Check.Equal(0U,account.Selected!.Gameplay.Quests.Active[8720].Remaining[0]);
+            Check.True(run.DungeonCleared);Check.Equal(0U,account.Selected!.Gameplay.Quests.Active[quest.Id].Remaining[0]);
             var saved=await f.Store.ReadAssetsAsync(account,deadline.Token);
             string stored=LocalDungeonSettlementRules.ReadEntry(account,saved,run).Body;
             Check.Equal(Convert.ToBase64String(early?native:LocalWeiyangStory.Confirmation(player,boss).AsSpan()),stored);

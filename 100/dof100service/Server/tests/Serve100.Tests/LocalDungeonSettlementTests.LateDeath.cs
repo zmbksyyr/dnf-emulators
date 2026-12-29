@@ -4,14 +4,15 @@ namespace Serve100.Tests;
 
 internal static partial class LocalDungeonSettlementTests
 {
-    private static async Task LateSettlementDeath()
+    internal static async Task LateSettlementDeath()
     {
         var paid=new PaidRewards();var free=new CardRewards();
         var f=await PaidRewardFixture("late-death",paid,free,100000);
         var account=f.Account;var assets=f.Assets;var run=f.Run;var settlement=f.Settlement;
         string frozen=assets.Receipts[LocalDungeonSettlementRules.ResultKey(run)].Result;
         var executor=new LocalRevivalExecutor(f.Store,new FoundationExecutor());
-        foreach(ushort related in new ushort[]{0,account.Selected!.Id,0})
+        // 第三个字段可以是击杀者编号（客户端 03DB63EC），不能因此拒绝。
+        foreach(ushort related in new ushort[]{0,account.Selected!.Id,ushort.MaxValue})
         {
             var effect=await executor.ExecuteAsync(new LocalPlayerDeathCommand(291,1110,related),f.Context,default);
             Check.True(effect.Prepared is null);
@@ -19,8 +20,6 @@ internal static partial class LocalDungeonSettlementTests
             f.Apply(effect);Check.True(ReferenceEquals(run,f.Run));
             await PaidUnchanged(f,account,assets,settlement);
         }
-        Check.Equal(LocalRevivalStatus.Rejected,((LocalRevivalOutcome)(await executor.ExecuteAsync(
-            new LocalPlayerDeathCommand(291,1110,ushort.MaxValue),f.Context,default)).Outcome!).Result);
         Check.Equal(LocalRevivalStatus.Rejected,((LocalRevivalOutcome)(await executor.ExecuteAsync(
             new LocalCoinRevivalCommand(account.Selected!.Id),f.Context,default)).Outcome!).Result);
         Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Execute(f,Free(),rewards:free,paidRewards:paid)).Result);

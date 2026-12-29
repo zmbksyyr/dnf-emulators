@@ -187,10 +187,8 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
         if(command is LocalPlayerDeathCommand or LocalCoinRevivalCommand
             && context.Snapshot.Get<LocalDungeonSettlementState>() is {} settlement && settlement.Current(account,run))
         {
-            if(command is not LocalPlayerDeathCommand lateDeath)
+            if(command is not LocalPlayerDeathCommand)
                 return Result(LocalRevivalStatus.Rejected,"The completed run is already in settlement");
-            if(lateDeath.RelatedActor!=0 && lateDeath.RelatedActor!=account.Selected!.Id)
-                return Result(LocalRevivalStatus.Rejected,"Unsupported related actor");
             // Native C40 may arrive after C117/C46 when a remaining attack kills
             // the local player. Preserve the committed clear and card plans;
             // ignoring this report grants no death, revival or reward fact.
@@ -206,10 +204,8 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
         }
         if((LocalWisdomRules.Supported(run.Definition?.Id)||LocalRubyCurse.Supported(run.Definition?.Id??0)
                 ||run.Gate==LocalSirocoChallenge.Gate)
-            &&run.DungeonCleared&&command is LocalPlayerDeathCommand wisdomDeath)
+            &&run.DungeonCleared&&command is LocalPlayerDeathCommand)
         {
-            if(wisdomDeath.RelatedActor!=0&&wisdomDeath.RelatedActor!=account.Selected!.Id)
-                return Result(LocalRevivalStatus.Rejected,"Unsupported related actor");
             assets=await store.ReadAssetsAsync(account,token);
             try
             {
@@ -234,7 +230,8 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
         switch(command)
         {
             case LocalPlayerDeathCommand death:
-                if(death.RelatedActor!=0 && death.RelatedActor!=character.Id)return Result(LocalRevivalStatus.Rejected,"Unsupported related actor");
+                // 客户端 03DB63EC：RelatedActor 按副本属性取值，可以是击杀者或场景里记录的角色编号，普通副本才是 0。
+                // 它只随死亡收据保存，不参与判定。
                 if(run.Death is not null)return LocalRevivalRules.Input(run,death)==run.Death.Input?Result(LocalRevivalStatus.Replay):Result(LocalRevivalStatus.Rejected,"Conflicting death report");
                 nextRun=run with {DeathCycle=checked(run.DeathCycle+1),LastRevived=false};
                 string input=LocalRevivalRules.Input(nextRun,death);

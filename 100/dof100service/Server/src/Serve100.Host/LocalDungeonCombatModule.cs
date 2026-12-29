@@ -7,9 +7,37 @@ namespace Serve100.Host;
 public static class LocalDungeonCombatModule
 {
     private sealed record EarlyPassiveReport(Guid RunId,LocalDungeonDeathCommand Report);
+    private sealed record EarlyDeathReport(Guid RunId,uint MapId,LocalDungeonDeathCommand Report,ushort Sequence);
     // An early passive C39 is held only for the live session until its C37
     // load confirmation. It is never a claim of progress or a synthesized kill.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid,System.Collections.Immutable.ImmutableArray<EarlyPassiveReport>> EarlyPassives=new();
+    // 跳过动画或一击秒杀时，本场生成位的 C39 会早于 C37。参考台湾版 GameServer.StoryDummy.cs：
+    // 加载前不应答也不记功，C37 后按原序号走同一条死亡流程。首领、小怪和占位怪共用。
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid,System.Collections.Immutable.ImmutableArray<EarlyDeathReport>> EarlyDeaths=new();
+    internal static bool IsEarlyDeathReport(LocalDungeonState? run,LocalDungeonDeathCommand report)
+    {
+        if(run is not {Phase:LocalDungeonPhase.Loading,InCinematicPrelude:false,Definition:not null,Scene:{} scene}||run.RunId==Guid.Empty
+            ||report.ActorKey is 0 or >=ushort.MaxValue||!LocalDungeonCombatRules.BodyMatches(report))return false;
+        long index=(long)report.ActorKey-LocalDungeonNavigation.SceneActorBase(run);
+        return index>=0&&index<scene.Monsters.Length&&!run.DeadActors.Contains((ushort)report.ActorKey);
+    }
+    private static void HoldEarlyDeath(GameSession session,LocalDungeonState run,LocalDungeonDeathCommand report,ushort sequence)
+    {
+        var item=new EarlyDeathReport(run.RunId,run.Scene!.MapId,report,sequence);
+        EarlyDeaths.AddOrUpdate(session.Id,System.Collections.Immutable.ImmutableArray.Create(item),(_,held)=>
+        {
+            held=held.RemoveAll(row=>row.RunId!=item.RunId||row.MapId!=item.MapId);
+            return held.Any(row=>row.Report.ActorKey==report.ActorKey)?held:held.Add(item);
+        });
+    }
+    private static async ValueTask ReplayEarlyDeathsAsync(RouteContext context,ILocalQuestCatalog quests,CancellationToken token)
+    {
+        if(!EarlyDeaths.TryRemove(context.Session.Id,out var held))return;
+        foreach(var item in held)
+            if(context.Session.Snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Ready} run
+                &&run.RunId==item.RunId&&run.Scene?.MapId==item.MapId)
+                await SubmitDeathAsync(item.Report,quests,context,item.Sequence,token);
+    }
     internal static bool IsEarlyPassiveReport(LocalDungeonState? run,LocalDungeonDeathCommand report)
     {
         if(run is not {Phase:LocalDungeonPhase.Loading,InCinematicLayer:false,Definition:{} definition}||run.RunId==Guid.Empty)return false;
@@ -67,7 +95,10 @@ public static class LocalDungeonCombatModule
         {
             var result=await inner.HandleAsync(packet,context,token);
             if(result.Outcome is "LocalDungeonLoaded" or "LocalDungeonLoadReplay")
+            {
                 await ReplayEarlyPassiveAsync(context,quests,packet.Sequence,token);
+                await ReplayEarlyDeathsAsync(context,quests,token);
+            }
             var run=context.Session.Snapshot.Get<LocalDungeonState>();var room=run?.Room??run?.Definition?.Start;
             if(result.Outcome is "LocalDungeonLoaded" or "LocalDungeonLoadReplay"&&run?.Phase==LocalDungeonPhase.Ready
                 &&room is not null&&room.Monsters.All(m=>!m.BlocksRoom)&&run.ClearedRooms.Contains((room.X,room.Y))
@@ -225,32 +256,42 @@ public static class LocalDungeonCombatModule
             var command=new LocalDungeonDeathCommand(report.ActorKey,report.ReportedOwnerKey,report.CompleteBody)
                 {TitleOfficers=LocalRaidModule.CurrentOfficers(context)};
             var before=context.Session.Snapshot.Get<LocalDungeonState>();
+            if(IsEarlyDeathReport(before,command))
+            {
+                HoldEarlyDeath(context.Session,before!,command,packet.Sequence);
+                return new("LocalDungeonEarlyDeathHeld",$"run={before!.RunId}; map={before.Scene!.MapId}; actor={command.ActorKey}");
+            }
             if(IsEarlyPassiveReport(before,command))HoldEarlyPassive(context.Session,before!,command);
+            return await SubmitDeathAsync(command,quests,context,packet.Sequence,token);
+        }
+    }
+    private static async ValueTask<RouteResult> SubmitDeathAsync(LocalDungeonDeathCommand command,ILocalQuestCatalog quests,
+        RouteContext context,ushort sequence,CancellationToken token)
+    {
             var result=await context.Session.SubmitAsync(command,token);
             var outcome=result.Outcome as LocalDungeonCombatOutcome??throw new ProtocolException("Unexpected delegated combat owner result");
             await context.RecordResultAsync("LocalDungeonCombat"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
                 {Source=LocalDungeonCombatRules.Source,Version=outcome.ProvenanceVersion,outcome.Run.RunId,outcome.Actor,outcome.PassiveObjectCode,
-                    Dungeon=outcome.Run.Definition?.Id,Map=outcome.Run.Scene?.MapId,ReportedActor=report.ActorKey,
-                    report.ReportedOwnerKey,outcome.ExperienceAward,outcome.QuestChanged,outcome.Run.DungeonCleared,outcome.Reason,
+                    Dungeon=outcome.Run.Definition?.Id,Map=outcome.Run.Scene?.MapId,ReportedActor=command.ActorKey,
+                    command.ReportedOwnerKey,outcome.ExperienceAward,outcome.QuestChanged,outcome.Run.DungeonCleared,outcome.Reason,
                     DropRuleHash=outcome.DropRuleHash,Drops=outcome.Drops.Select(d=>new
                     {d.ObjectKey,d.SceneSlot,Template=d.Reward.Template?.TemplateId??d.Reward.Artifact?.TemplateId,Count=d.Reward.ItemCount,d.Reward.Gold,d.Reward.QualitySeed,d.Reward.Durability}),
                     ProjectedDropCount=outcome.Result==LocalDungeonCombatStatus.Accepted?outcome.Drops.Length:0,
                     Revision=outcome.Account.Selected?.Revision,UI="NOT_OBSERVED"}));
             if(outcome.Result==LocalDungeonCombatStatus.Rejected)
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,39,packet.Sequence,
-                    LocalDungeonPackets.DeathRejected(report.ActorKey)),token);
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,39,sequence,
+                    LocalDungeonPackets.DeathRejected(command.ActorKey)),token);
             else
             {
                 // 原生客户端：先回 1/39 成功回执（8 字节，首字节 1），再推 0/38、0/37。
                 if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&(outcome.Result is LocalDungeonCombatStatus.Accepted or LocalDungeonCombatStatus.Replay
                     ||outcome.Result==LocalDungeonCombatStatus.Deferred&&(outcome.Run.PendingSirocoDeath is not null
                         ||outcome.Run.FiendPlanet?.PendingDeath is not null)))
-                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,39,packet.Sequence,
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,39,sequence,
                         [1,0,0,0,0,0,0,0]),token);
-                await ProjectDeathAsync(outcome,quests,context,packet.Sequence,token);
+                await ProjectDeathAsync(outcome,quests,context,sequence,token);
             }
             return new("LocalDungeonCombat"+outcome.Result,outcome.Reason);
-        }
     }
     public static async ValueTask ProjectDeathAsync(LocalDungeonCombatOutcome outcome,ILocalQuestCatalog quests,RouteContext context,ushort sequence,CancellationToken token,bool drainPending=true)
     {

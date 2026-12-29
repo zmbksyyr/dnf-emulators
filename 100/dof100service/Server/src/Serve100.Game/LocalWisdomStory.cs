@@ -34,5 +34,5 @@ public static class LocalWisdomStory
         &&run.InitializedLayers.Contains((room.X,room.Y))&&(run.InCinematicLayer||run.DungeonCleared&&!LocalChaosStory.IsRoom(run.Definition,room))
             ?room.CinematicLayer!:run.Room??run.Definition!.Start;
     public static IEnumerable<LocalDungeonRoom> CombatRooms(LocalDungeonDefinition definition)
-        =>LocalDungeonNavigation.OrderedRooms(definition).SelectMany(room=>CombatLayer(definition,room)?new[]{room,room.CinematicLayer!}:new[]{room});
+        =>LocalDungeonNavigation.OrderedRooms(definition).SelectMany(room=>CombatLayer(definition,room)?LocalDungeonNavigation.Stages(room):[room]);
 }

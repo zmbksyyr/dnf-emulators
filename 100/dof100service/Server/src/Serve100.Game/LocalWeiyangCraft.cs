@@ -22,6 +22,13 @@ public sealed record LocalWeiyangRow(byte List,ushort Slot,uint Template,string 
         return this with {Slot=slot,Core=bytes.ToImmutableArray()};
     }
 }
+/// <summary>会话里的佩戴玉石快照，只用于角色投影；写入始终以存档行为准。</summary>
+public sealed record LocalWeiyangWorn(Guid Owner,long Epoch,ushort Character,ImmutableArray<LocalWeiyangRow> Rows):IModuleState
+{
+    public bool Current(LocalAccountSnapshot account)=>account.OwnerGuid==Owner&&account.Epoch==Epoch&&account.Selected?.Id==Character;
+    public static LocalWeiyangWorn From(LocalAccountSnapshot account,IEnumerable<LocalWeiyangRow> rows)
+        =>new(account.OwnerGuid,account.Epoch,account.Selected!.Id,rows.Where(x=>x is {List:47,Slot:>=200}).OrderBy(x=>x.Slot).ToImmutableArray());
+}
 public sealed record LocalWeiyangChange(ImmutableArray<LocalWeiyangRow> Remove,ImmutableArray<LocalWeiyangRow> Put);
 public interface ILocalWeiyangCraftStore
 {
@@ -40,7 +47,8 @@ public sealed record LocalWeiyangCraftOutcome(string Status,LocalAccountSnapshot
 {
     /// <summary>这次入场已经结算完，不用再查。</summary>
     public LocalWeiyangSettled? Settled {get;init;}
-    public ImmutableArray<IModuleState> StateChanges=>Account is not null&&Assets is not null?[Account,Assets]:Settled is not null?[Settled]:[];
+    public LocalWeiyangWorn? Worn {get;init;}
+    public ImmutableArray<IModuleState> StateChanges=>Account is not null&&Assets is not null?Worn is null?[Account,Assets]:[Account,Assets,Worn]:Settled is not null?[Settled]:[];
 }
 
 public sealed partial class LocalWeiyangCraftExecutor(ILocalWeiyangCraftStore store,ILocalItemTemplates items,ICommandExecutor inner,
@@ -66,7 +74,12 @@ public sealed partial class LocalWeiyangCraftExecutor(ILocalWeiyangCraftStore st
             {
                 LocalPreparedGameplayProof.Validate(write,account,before,character,next);
                 var outcome=new LocalWeiyangCraftOutcome("Applied",write.ProposedAccount,write.ProposedAssets,change,
-                    LocalAssetMutations.Granted(before,write.ProposedAssets));
+                    LocalAssetMutations.Granted(before,write.ProposedAssets))
+                {
+                    // 只有 C19 能动佩戴槽，其余操作只接受包里的玉石。
+                    Worn=request is {Opcode:19,List:47}
+                        ?LocalWeiyangWorn.From(write.ProposedAccount,rows.Except(change.Remove).Concat(change.Put)):null
+                };
                 return new("LocalWeiyangCraft",Prepared:new Prepared(write,outcome,Fail("Commit")));
             }
             catch{write.Dispose();throw;}
