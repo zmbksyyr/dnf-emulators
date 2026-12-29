@@ -66,7 +66,7 @@ impl RecentRequests {
                     | AssetRoute::Repair
             )
         ) || matches!(op, 21 | 22 | wire::character::CREATE | wire::character::DELETE
-                | 12 | 13 | 15 | 16 | 28 | 29 | 39..=42 | 45 | 72 | 2043..=2046 | 2143);
+                | 12 | 13 | 15 | 16 | 28 | 29 | 39..=42 | 45 | 72 | 132 | 2043..=2046 | 2143);
         // 只重放本连接实际换房后、尚未确认加载的最后一条普通移动。
         // 同一地图可能连续用于不同格，换序号时仍要逐字核对原请求。
         let walk = op == 45
@@ -135,8 +135,8 @@ impl RecentRequests {
         {
             self.pending_walk = None;
         }
-        // 选角等场景可能静默忽略购买，未成交的请求不能占用入城后的订单序号。
-        if op == 21
+        // 错误场景下购买或取消选图可能静默返回，只有成功应答才占用序号。
+        if matches!(op, 21 | 132)
             && !packets
                 .iter()
                 .any(|p| p.kind == 1 && p.id == op && p.body.first() == Some(&1))

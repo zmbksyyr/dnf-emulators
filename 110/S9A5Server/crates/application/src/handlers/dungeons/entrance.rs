@@ -200,7 +200,7 @@ impl App {
     }
 
     fn permission_rows(
-        session: &Session,
+        level: Option<u8>,
         routes: &[&SoloDungeon],
         completed: &[u32],
         active: &[u32],
@@ -209,7 +209,7 @@ impl App {
         if routes.is_empty() {
             return Ok(Vec::new());
         }
-        let level = session.level().context("缺少普通副本角色等级")?;
+        let level = level.context("缺少普通副本角色等级")?;
         let mut allowed = BTreeMap::<u32, u8>::new();
         for route in routes
             .iter()
@@ -227,11 +227,7 @@ impl App {
     pub(crate) fn solo_permissions(&self, session: &Session) -> Result<Packet> {
         let routes = self.solo_routes_here(session, None);
         let (completed, active, fame) = self.route_admission(session, &routes, 0)?;
-        let rows = Self::permission_rows(session, &routes, &completed, &active, fame)?;
-        Ok(Session::standard_solo_permissions(
-            &self.resources.catalog,
-            &rows,
-        ))
+        self.route_permissions(session.level(), &routes, &completed, &active, fame)
     }
 
     /// 任务和道具事务内直接使用候选状态，不再进入仓储。
@@ -243,7 +239,18 @@ impl App {
         fame: u32,
     ) -> Result<Packet> {
         let routes = self.solo_routes_here(session, None);
-        let rows = Self::permission_rows(session, &routes, completed, active, fame)?;
+        self.route_permissions(session.level(), &routes, completed, active, fame)
+    }
+
+    pub(super) fn route_permissions(
+        &self,
+        level: Option<u8>,
+        routes: &[&SoloDungeon],
+        completed: &[u32],
+        active: &[u32],
+        fame: u32,
+    ) -> Result<Packet> {
+        let rows = Self::permission_rows(level, routes, completed, active, fame)?;
         Ok(Session::standard_solo_permissions(
             &self.resources.catalog,
             &rows,
@@ -283,7 +290,7 @@ impl App {
                     return Ok(None);
                 }
                 let (completed, active, fame) = self.route_admission(next, &routes, 0)?;
-                let allowed = Self::permission_rows(next, &routes, &completed, &active, fame)?;
+                let allowed = Self::permission_rows(next.level(), &routes, &completed, &active, fame)?;
                 ensure!(
                     !allowed.is_empty(),
                     "未达到此入口的副本等级、任务或名望条件"

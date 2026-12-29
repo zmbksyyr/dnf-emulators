@@ -869,9 +869,13 @@ fn v50_story_layers_helpers_and_town_movie() -> Result<()> {
                     app.db.progress(character, quest_progress_id(id))?.completed,
                     1
                 );
-                quest(&mut s, 33, id)?;
                 if index < stages.len() {
+                    assert!(quest(&mut s, 33, id).is_err());
                     assert!(quest(&mut s, 34, id).is_err());
+                    assert_eq!(app.db.solo_run(character, dungeon)?.as_ref(), Some(&saved));
+                    assert_eq!(app.db.progress(character, quest_progress_id(id))?.completed, 1);
+                } else {
+                    quest(&mut s, 33, id)?;
                 }
             }
         }

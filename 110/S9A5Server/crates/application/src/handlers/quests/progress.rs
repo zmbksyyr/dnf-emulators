@@ -43,7 +43,7 @@ impl App {
             .is_some_and(|&(level, _, _)| role.level >= level)
     }
 
-    pub(super) fn quest_assets_needed(
+    pub(crate) fn quest_assets_needed(
         &self,
         role: &game::Role,
         states: &BTreeMap<u32, Progress>,

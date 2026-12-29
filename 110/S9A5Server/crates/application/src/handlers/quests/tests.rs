@@ -5,6 +5,26 @@ use resources::dungeons::{PvfDungeon, SoloDungeon};
 use wire::a;
 
 #[test]
+fn unfinished_story_confirms_only_an_earlier_battle_layer() -> Result<()> {
+    let mut room: resources::dungeons::Room = serde_json::from_str(
+        r#"{"cell":[0,0],"map":101,"monsters":[{"ordinal":1,"template":201,"level":1}]}"#,
+    )?;
+    for map in [102, 103] {
+        room.layers.push(resources::dungeons::Layer {
+            map,
+            monsters: room.monsters.clone(),
+            key_offset: room.layers.len() + 1,
+            object_rewards: vec![],
+        });
+    }
+    assert!(!earlier_battle_layer(&room, 102, 102));
+    assert!(!earlier_battle_layer(&room, 102, 103));
+    assert!(!earlier_battle_layer(&room, 104, 102));
+    assert!(earlier_battle_layer(&room, 103, 102));
+    Ok(())
+}
+
+#[test]
 fn town_clear_map_claim_reports_only_new_experience() -> Result<()> {
     let mut app = App::fixture(std::path::Path::new(":memory:"), None)?;
     // 奖励超过剩余经验，确认应答使用实际入账值。
@@ -53,6 +73,53 @@ fn town_clear_map_claim_reports_only_new_experience() -> Result<()> {
             assert!(!reply.iter().any(|p| p.id == 14));
         }
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
+fn v50_clear_map_book_claim_is_scoped_to_the_story_entrance() -> Result<()> {
+    let path = std::env::var_os("S9A5_PVF_INPUT").context("缺少 PVF")?.into();
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(PvfConfig { path }),
+        solo_dungeon: Some(SoloConfig::Pvf(PvfDungeon {
+            id: 152, maze: 4, town: 42, area: 3, selection: 0,
+            drops: BTreeMap::new(), clear_experience: None,
+        })),
+        ..Config::default()
+    })?;
+    let history = app.wire.characters[0].town.iter_mut().find(|p| p.id == 342).unwrap();
+    *history = quests::completed(&[3250, 3253])?;
+    let (mut session, _) = login(&app, 11, 0);
+    let character = session.selected.unwrap();
+    let id = 3257u16;
+    let quest = app.resources.quests.native_quests.get(id).context("缺少清图任务")?;
+    let level = quest.level.0;
+    session.refresh_role(app.db.change(character, |role| {
+        role.level = level;
+        role.experience = Some(app.resources.catalog.experience[usize::from(level - 1)]);
+        role.skills.clear();
+        Ok(role.clone())
+    })?);
+    let [lo, hi] = id.to_le_bytes();
+    let claim = [34, 0, lo, hi, 255, 255, 1, 0, 255, 255];
+    session.loc = wire::town::Location::new(42, 3, 1, 1);
+    app.dispatch(&mut session, 31, &[31, 0, lo, hi], 1)?;
+    assert!(app.dispatch(&mut session, 34, &claim, 2).is_err());
+    app.db.record_progress(character, quest.progress.id, |p| {
+        p.advance(quest.progress.target);
+        Ok(())
+    })?;
+    let mut elsewhere = session.clone();
+    elsewhere.loc.area = 2;
+    assert!(app.dispatch(&mut elsewhere, 34, &claim, 3).is_err());
+    assert!(!app.db.progress(character, quest.progress.id)?.claimed);
+    app.dispatch(&mut session, 34, &claim, 4)?;
+    assert!(app.db.progress(character, quest.progress.id)?.claimed);
+    let assets = app.db.assets(character)?;
+    app.dispatch(&mut session, 34, &claim, 5)?;
+    assert_eq!(app.db.assets(character)?, assets);
     Ok(())
 }
 
@@ -109,6 +176,45 @@ fn story_gate_fixture(case: &str) -> Result<(App, Session)> {
     session.solo = Some(run);
     assert!(app.solo_routes_here(&session, None).is_empty());
     Ok((app, session))
+}
+
+#[test]
+fn clear_level_up_refreshes_quests_and_entrance_before_claim() -> Result<()> {
+    let (mut app, mut session) = story_gate_fixture("clear")?;
+    let character = session.selected.unwrap();
+    app.resources.solo_dungeons.get_mut(&990).unwrap()[0].clear_experience = 50;
+    app.db.checkpoint_solo(character, None, session.solo.as_ref())?;
+    let reply = app.dispatch(&mut session, 46, &[], 12)?;
+    assert_eq!(session.level(), Some(6));
+    assert_eq!(app.db.get(character)?.experience, Some(5000));
+    let mut expected = app.quest_snapshots(character)?.to_vec();
+    let allowed = app.solo_permissions(&session)?;
+    assert_eq!(wire::u32at(&allowed.body, 12)?, 993);
+    expected.push(allowed);
+    let refresh = |packets: Vec<wire::Packet>| packets.into_iter()
+        .filter(|p| p.kind == 0 && matches!(p.id, 342 | 291 | 21 | 5))
+        .collect::<Vec<_>>();
+    assert_eq!(refresh(reply), expected);
+    assert!(refresh(app.dispatch(&mut session, 46, &[], 13)?).is_empty());
+    assert_eq!(app.db.get(character)?.experience, Some(5000));
+    Ok(())
+}
+
+#[test]
+fn clear_level_up_refreshes_level_gate_without_a_quest_book() -> Result<()> {
+    let (mut app, mut session) = story_gate_fixture("level")?;
+    app.resources.quests.client_quests.clear();
+    for template in &mut app.wire.characters {
+        template.town.retain(|p| p.id != 342);
+    }
+    app.resources.solo_dungeons.get_mut(&990).unwrap()[0].clear_experience = 50;
+    app.db.checkpoint_solo(session.selected.unwrap(), None, session.solo.as_ref())?;
+    let reply = app.dispatch(&mut session, 46, &[], 12)?;
+    let allowed = app.solo_permissions(&session)?;
+    assert_eq!(wire::u32at(&allowed.body, 12)?, 993);
+    assert!(reply.contains(&allowed));
+    assert!(!reply.iter().any(|p| matches!(p.id, 342 | 291 | 21)));
+    Ok(())
 }
 
 #[test]

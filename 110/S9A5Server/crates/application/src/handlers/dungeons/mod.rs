@@ -123,9 +123,13 @@ impl App {
                     .solo_run(s.selected.context("缺少副本角色")?, entry.dungeon)?;
                 Some(self.enter_solo(next, entry, request.resumed.as_ref(), now)?)
             }
-            42 if matches!(next.scene, Scene::SoloSelection | Scene::Solo) => {
+            42 | 132
+                if next.scene == Scene::SoloSelection || (op == 42 && next.scene == Scene::Solo) =>
+            {
                 ensure!(body.is_empty(), "返回请求长度");
-                if s.scene == Scene::SoloSelection
+                // C132 仅取消选图，不能把未进入的旧战局作为退图对象。
+                if op == 42
+                    && s.scene == Scene::SoloSelection
                     && s.solo_retry.is_none()
                     && let [only] = s.solo_choices()
                 {
@@ -133,7 +137,7 @@ impl App {
                         .db
                         .solo_run(s.selected.context("缺少副本角色")?, *only)?;
                 }
-                let mut packets = vec![a(42, [1])];
+                let mut packets = vec![a(op, [1])];
                 packets.extend(next.exit_solo(&self.resources.catalog)?);
                 Some(packets)
             }
@@ -274,6 +278,7 @@ impl App {
                     now,
                     battle_progress.capture_clear_potion,
                     &mut next.epic_fame_floor,
+                    None,
                     kill.into_iter().chain(battle_progress.immediate_clear),
                 )
             });
