@@ -84,7 +84,7 @@ public sealed partial class Cn115RaidPreparation
             restored = new Lobby31(runId,owner,[owner],restoredMode == MichaelaMode.Single,restoredMode,home,Clock.GetUtcNow() - Cn110MichaelaLobbyR31.StartDelay)
             {
                 CountdownSent = true,
-                ExtraHpPercent = ParseMichaelaExtraHpPercent(roster.Options.NativeOptions),
+                ExtraHpPercent = ParseRaidExtraHpPercent(roster.Options.NativeFilter),
             };
             RestoreMichaelaRuntimeCheckpoint(restored);
         }

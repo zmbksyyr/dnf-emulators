@@ -438,12 +438,8 @@ public sealed partial class Cn115RaidPreparation
         public bool HardAuctionCompleteSent;
     }
 
-    internal static int ParseMichaelaExtraHpPercent(ReadOnlySpan<byte> options)
-    {
-        if (options.Length < 6 || options[5] == 0) return 0;
-        byte raw = options[5];
-        return raw <= 10 ? raw * 50 : Math.Min(500, (int)raw);
-    }
+    // C656 米歇尔、狄瑞吉共享的是 NativeFilter 的额外血量百分比，不是模式选项。
+    internal static int ParseRaidExtraHpPercent(uint nativeFilter) => (int)Math.Min(500u, nativeFilter);
 
     public MichaelaHardRulesOptions MichaelaHardRules { get; set; } = new();
 
@@ -576,7 +572,7 @@ public sealed partial class Cn115RaidPreparation
             }
             lobby = new(runIdR1729, ownerR1729, ownersR1729, dedicatedSolo, mode, home, Clock.GetUtcNow())
             {
-                ExtraHpPercent = ParseMichaelaExtraHpPercent(roster.Options.NativeOptions),
+                ExtraHpPercent = ParseRaidExtraHpPercent(roster.Options.NativeFilter),
             };
             if (openingRules != null && mode == MichaelaMode.Normal)
             {

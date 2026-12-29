@@ -1479,7 +1479,7 @@ public sealed partial class Cn115RaidPreparation
             lobby.ArkAngelKillStack = Math.Min(3, lobby.ArkAngelKillStack + 1);
 
         var placedDef = reserveDef with { LocId = locId };
-        var reserveNode = new MichaelaNodeState(lobby.NextObjectInstanceId++, placedDef);
+        var reserveNode = new MichaelaNodeState(lobby.NextObjectInstanceId++, placedDef, lobby.ExtraHpPercent);
         lobby.Nodes[locId] = reserveNode;
 
         if (setExecutionUi && lobby.UiExecutionTarget == 0)
