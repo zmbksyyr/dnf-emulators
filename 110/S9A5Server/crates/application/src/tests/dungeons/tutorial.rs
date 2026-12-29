@@ -249,6 +249,42 @@ fn select_character(app: &App, slot: u16) -> (Session, Vec<Packet>) {
     (session, packets)
 }
 
+#[test]
+fn fresh_tutorial_repeats_equipment_after_the_map_only_on_first_entry() -> anyhow::Result<()> {
+    let mut app = crate::tests::app();
+    let mut route = resources::dungeons::SoloDungeon::parse(
+        br#"{"id":991,"town":39,"area":0,"rooms":[{"cell":[0,0],"map":1101,
+        "monsters":[{"ordinal":1,"template":7,"level":1,"boss":true}]}]}"#,
+        &app.resources.items,
+    )?;
+    route.tutorial = Some(resources::TownSpawn { town: 39, area: 0, x: 12, y: 34 });
+    let id = route.id;
+    app.resources.solo_dungeons.insert(id, vec![route]);
+    let slot = create_opening(&app, 16, 1);
+    let character = app.db.role_at_slot(slot)?.id;
+    app.db.change(character, |role| {
+        role.pending_tutorial = Some(id);
+        Ok(())
+    })?;
+    let before = app.db.assets(character)?;
+    for fresh in [true, false] {
+        let (mut session, town) = login(&app, 11, slot);
+        let detail = town.iter().find(|p| p.id == 2 && p.body.first() == Some(&1)).unwrap();
+        assert_eq!(&detail.body[346..348], &[1, 12]);
+        app.dispatch(&mut session, 15, &id.to_le_bytes(), 1)?;
+        let mut request = [0; 25];
+        request[..4].copy_from_slice(&id.to_le_bytes());
+        let packets = app.dispatch(&mut session, 16, &request, 2)?;
+        assert_eq!(packets.iter().take(3).map(|p| p.id).collect::<Vec<_>>(), [16, 28, 29]);
+        assert_eq!(packets.len(), if fresh { 4 } else { 3 });
+        if fresh {
+            assert_eq!(&packets[3], detail);
+        }
+        assert_eq!(app.db.assets(character)?, before);
+    }
+    Ok(())
+}
+
 fn enter_tutorial(app: &App, session: &mut Session, gate: u32, id: u32) -> Packet {
     let choices = app.dispatch(session, 15, &gate.to_le_bytes(), 1).unwrap();
     assert_eq!(u32at(&choices[1].body, 7).unwrap(), id);
@@ -257,7 +293,7 @@ fn enter_tutorial(app: &App, session: &mut Session, gate: u32, id: u32) -> Packe
     entry[9..11].fill(255);
     let mut entered = app.dispatch(session, 16, &entry, 1).unwrap();
     assert_eq!(entered[1].id, 28);
-    let map = entered.pop().unwrap();
+    let map = entered.remove(2);
     assert_eq!(map.id, 29);
     map
 }
