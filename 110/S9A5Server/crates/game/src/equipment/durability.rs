@@ -52,7 +52,7 @@ impl Assets {
         &mut self,
         catalog: &ItemCatalog,
         target: Option<Position>,
-    ) -> Result<()> {
+    ) -> Result<Vec<Position>> {
         let mut repairs = Vec::new();
         let mut cost = 0i64;
         if let Some(position) = target {
@@ -104,10 +104,14 @@ impl Assets {
             repairs.push(index);
         }
         ensure!(self.gold >= cost, "修理金币不足");
-        for index in repairs {
-            self.items[index].durability = None;
-        }
         self.gold -= cost;
-        Ok(())
+        Ok(repairs
+            .into_iter()
+            .map(|index| {
+                let item = &mut self.items[index];
+                item.durability = None;
+                item.position
+            })
+            .collect())
     }
 }

@@ -178,8 +178,13 @@ impl App {
             let request = crate::diagnostics::parsed(inventory::RepairRequest::parse(b))?;
             let id = s.selected.context("缺少修理请求角色")?;
             return self.edit_player_assets(id, |_, assets, _| {
-                assets.repair_equipment(&self.resources.items, request.target)?;
-                Ok(vec![request.ack(assets.gold)?])
+                let catalog = &self.resources.items;
+                let changed = assets.repair_equipment(catalog, request.target)?;
+                let mut packets = vec![request.ack(assets.gold)?];
+                for position in changed {
+                    packets.push(request.update(position, assets, catalog)?);
+                }
+                Ok(packets)
             });
         }
         if op == 18 {

@@ -190,6 +190,14 @@ pub fn durability_update(
 }
 
 impl RepairRequest {
+    pub fn update(&self, repaired: Position, assets: &Assets, catalog: &ItemCatalog) -> Result<Packet> {
+        if let Some(target) = self.target {
+            ensure!(target == repaired, "修理位置与请求不符");
+            return slot_update(self.list, self.slot, repaired, assets, catalog);
+        }
+        durability_update(repaired, assets, catalog)
+    }
+
     pub fn ack(&self, gold: i64) -> Result<Packet> {
         let mut body = vec![1];
         body.extend(u32::try_from(gold)?.to_le_bytes());

@@ -57,7 +57,10 @@ fn growth_reward_keeps_force_trade_attach_through_wear_and_repair() -> anyhow::R
     assert_eq!(wire::u16at(&wear[0].body, 14)?, 2);
     check(&wear[0].body[3..]);
     session.scene = Scene::Town;
-    app.dispatch(&mut session, 23, &[3, 14, 0, 255, 255, 0, 0, 0], 0)?;
+    let repaired = app.dispatch(&mut session, 23, &[3, 14, 0, 255, 255, 0, 0, 0], 0)?;
+    assert_eq!(repaired.len(), 2);
+    check(&repaired[1].body[3..]);
+    assert_eq!(wire::u16at(&repaired[1].body, 14)?, 3);
     let removed = app.dispatch(&mut session, 19, &charm_move(9, 0, 3, 14, 811121), 0)?;
     let row = removed[1].body[5..]
         .chunks_exact(203)
@@ -204,7 +207,21 @@ fn combat_wear_and_town_repair_preserve_equipment_and_gold() {
     let repaired = recent
         .dispatch(&app, &mut session, 23, 23, &repair, 0)
         .unwrap();
-    assert_eq!(repaired, [wire::a(23, [1, 18, 0, 0, 0, 0, 255, 255, 0, 0])]);
+    let ack = wire::a(23, [1, 18, 0, 0, 0, 0, 255, 255, 0, 0]);
+    assert_eq!(repaired[0], ack);
+    let mut updates: Vec<_> = repaired[1..]
+        .iter()
+        .map(|packet| {
+            assert_eq!((packet.kind, packet.id, packet.body.len()), (0, 14, 206));
+            (
+                packet.body[0],
+                wire::u16at(&packet.body, 3).unwrap(),
+                wire::u16at(&packet.body, 14).unwrap(),
+            )
+        })
+        .collect();
+    updates.sort_unstable();
+    assert_eq!(updates, [(0, 3, 4), (3, 14, 3)]);
     let saved = app.db.assets(2).unwrap();
     assert!(saved.items.iter().all(|item| item.durability.is_none()));
     assert_eq!(saved.next_item_id, funded.next_item_id);
@@ -215,6 +232,8 @@ fn combat_wear_and_town_repair_preserve_equipment_and_gold() {
         [wire::a(23, [0, 17, 0])]
     );
     assert_eq!(app.db.assets(2).unwrap(), saved);
+    // 已满耐久时没有需要同步的格子。
+    assert_eq!(app.dispatch(&mut session, 23, &repair, 0).unwrap(), [ack]);
     session.scene = Scene::Island;
     session.island.stage = game::legions::Stage::Fighting;
     app.dispatch(&mut session, 48, &[14], 0).unwrap();
@@ -225,7 +244,11 @@ fn combat_wear_and_town_repair_preserve_equipment_and_gold() {
     let single = app
         .dispatch(&mut session, 23, &[0, 9, 0, 255, 255, 0, 0, 0], 0)
         .unwrap();
-    assert_eq!(single, [wire::a(23, [1, 12, 0, 0, 0, 0, 9, 0, 0, 0])]);
+    assert_eq!(single.len(), 2);
+    assert_eq!(single[0], wire::a(23, [1, 12, 0, 0, 0, 0, 9, 0, 0, 0]));
+    assert_eq!((single[1].kind, single[1].id), (0, 14));
+    assert_eq!(&single[1].body[..5], &[0, 1, 0, 9, 0]);
+    assert_eq!(wire::u16at(&single[1].body, 14).unwrap(), 3);
     let mut expected = saved.items.clone();
     expected
         .iter_mut()
@@ -290,7 +313,10 @@ fn repair_accepts_wide_intermediate_cost_and_rejects_out_of_range_quote() -> any
         .db
         .edit_assets(2, worn.revision, |assets, _| assets.credit(1))?;
     let repaired = recent.dispatch(&app, &mut session, 23, 1, &repair(14), 0)?;
-    assert_eq!(repaired, [wire::a(23, [1, 0, 0, 0, 0, 3, 14, 0, 0, 0])]);
+    assert_eq!(repaired.len(), 2);
+    assert_eq!(repaired[0], wire::a(23, [1, 0, 0, 0, 0, 3, 14, 0, 0, 0]));
+    assert_eq!(&repaired[1].body[..5], &[3, 1, 0, 14, 0]);
+    assert_eq!(wire::u16at(&repaired[1].body, 14)?, 128);
     expected.revision += 1;
     expected.gold = 0;
     expected
