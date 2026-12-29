@@ -28,7 +28,7 @@ impl App {
             .context("缺少频道登录模板")?;
         let mut v = vec![accounts::event(), accounts::login(channel, session.port)?];
         for p in &self.wire.login_aux {
-            if p.id == 1959 {
+            if p.id == accounts::SERVER_TIME {
                 v.push(accounts::server_time(now, p.kind))
             } else {
                 v.push(p.clone())

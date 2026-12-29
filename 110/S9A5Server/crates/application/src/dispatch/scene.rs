@@ -4,7 +4,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use game::Repository;
-use wire::{Packet, a, builders::accounts::server_time, u16at};
+use wire::{Packet, a, builders::accounts, u16at};
 
 impl App {
     pub(crate) fn town_move_permissions(
@@ -194,7 +194,7 @@ impl Session {
                 crate::diagnostics::route("fixed_reply");
                 return Ok(vec![a(op, [1, 0])]);
             }
-            1959 => return Ok(vec![server_time(now, 1)]),
+            accounts::SERVER_TIME => return Ok(vec![accounts::server_time(now, 1)]),
             217 => return Ok(vec![]),
             _ => {}
         }
