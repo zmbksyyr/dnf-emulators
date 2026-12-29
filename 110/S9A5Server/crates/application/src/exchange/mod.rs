@@ -8,6 +8,15 @@ use game::{
 };
 use wire::Packet;
 
+/// 仅预览本人可转移的实物，实际扣出仍在事务中按持久化版本复核。
+pub fn quote(actor: Peer<'_>, slot: u16, quantity: u32, now: u64) -> Result<StackOffer> {
+    let character = actor.member()?.character;
+    actor
+        .app
+        .assets(character)?
+        .offer_stack(&actor.app.resources.items, slot, quantity, now)
+}
+
 pub struct Exchange {
     event: String,
     members: [Member; 2],
@@ -153,13 +162,7 @@ impl Exchange {
                 exchange_stacks(&apps[0].resources.items, sources, offers, at)
             },
             |roles, assets| {
-                let project = |i: usize| {
-                    wire::inventory::main_inventory(
-                        apps[i].main_bag_template_for(roles[i])?,
-                        assets[i],
-                        &apps[i].resources.items,
-                    )
-                };
+                let project = |i: usize| apps[i].main_bag_packet(roles[i], assets[i]);
                 Ok([project(0)?, project(1)?])
             },
         )?;

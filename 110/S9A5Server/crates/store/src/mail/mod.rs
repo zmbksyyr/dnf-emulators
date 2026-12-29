@@ -1,3 +1,6 @@
+mod player;
+
+pub use player::{PlayerMail, PlayerMailState};
 use crate::{Store, accounts::require_role, inventory};
 use anyhow::{Context, Result, ensure};
 use game::{
@@ -253,6 +256,7 @@ impl Store {
 }
 
 pub(crate) fn remove_for_deletion(tx: &Transaction<'_>, character: u16, now: u64) -> Result<()> {
+    player::require_settled(tx, character)?;
     let pending: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM system_mail
          WHERE character_id=? AND state='pending' AND expires_at>?)",

@@ -13,7 +13,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-fn traders() -> Result<(App, App, ClientSession, ClientSession)> {
+pub(super) fn traders() -> Result<(App, App, ClientSession, ClientSession)> {
     let mut config = local_config();
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let items = std::env::temp_dir().join(format!("traders-{nonce}.json"));
@@ -32,7 +32,7 @@ fn traders() -> Result<(App, App, ClientSession, ClientSession)> {
     Ok((a, b, alice, bob))
 }
 
-fn give(peer: Peer<'_>, template: u32, quantity: u32) -> Result<Assets> {
+pub(super) fn give(peer: Peer<'_>, template: u32, quantity: u32) -> Result<Assets> {
     let character = peer.member()?.character;
     let current = peer.app.assets(character)?;
     peer.app

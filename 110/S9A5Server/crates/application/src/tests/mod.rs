@@ -1,4 +1,5 @@
 mod accounts;
+mod auction;
 mod characters;
 mod consumables;
 mod dungeons;
@@ -10,6 +11,7 @@ mod legions;
 mod mail;
 mod mainline;
 mod parties;
+mod player_mail;
 mod settings;
 mod shared_materials;
 mod skills;

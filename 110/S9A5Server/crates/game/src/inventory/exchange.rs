@@ -13,8 +13,23 @@ pub struct StackOffer {
     pub quantity: u32,
 }
 
+/// 当面换物、寄件和拍卖统一按当前材料库配置校验模板。
+pub fn transferable_stack(
+    catalog: &ItemCatalog,
+    template: u32,
+    shared_materials: bool,
+) -> Result<&ItemDefinition> {
+    let definition = catalog.get(template)?;
+    ensure!(
+        definition.transferable_stack()
+            && (!shared_materials || definition.shared_material_slot().is_none()),
+        "当前角色不能转移该物品"
+    );
+    Ok(definition)
+}
+
 impl Item {
-    fn plain_unlocked_stack(&self, now: u64) -> bool {
+    pub(super) fn plain_unlocked_stack(&self, now: u64) -> bool {
         self.metadata.is_null()
             && self.durability.is_none()
             && !self.sort_locked
@@ -32,13 +47,10 @@ impl Assets {
     ) -> Result<StackOffer> {
         let index = self.index(Position::bag(slot)?).context("报价槽为空")?;
         let item = &self.items[index];
-        let definition = catalog.get(item.template)?;
+        let definition = transferable_stack(catalog, item.template, self.shared_materials)?;
         let (container, slots) = storage(definition);
         ensure!(
-            definition.transferable_stack()
-                && container == Container::Bag
-                && slots.contains(&slot)
-                && (!self.shared_materials || definition.shared_material_slot().is_none()),
+            container == Container::Bag && slots.contains(&slot),
             "物品不能从该槽自由转移"
         );
         ensure!(
@@ -81,10 +93,7 @@ pub fn exchange_stacks(
             !other.items.iter().any(|item| item.identity() == (offer.origin_character, offer.id)),
             "双方实物编号重复"
         );
-        ensure!(
-            !other.shared_materials || catalog.get(offer.template)?.shared_material_slot().is_none(),
-            "接收方将入共享材料库"
-        );
+        transferable_stack(catalog, offer.template, other.shared_materials)?;
     }
     // 双方都先扣出，满页才能互相腾位。整堆换手保留来源，仅拆分产生新编号。
     let mut next = sources.map(Clone::clone);

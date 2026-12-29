@@ -1,5 +1,6 @@
 use anyhow::Result;
 use game::{Role, accounts::AccountId, guilds::Invitation};
+use game::{guilds::gold::{Action, Entry, Order}, inventory::AssetRepository};
 use rusqlite::Connection;
 use s9_store::{ContactAction, Database, GuildAction, Store};
 use std::{path::PathBuf, sync::Barrier};
@@ -55,6 +56,119 @@ fn invite(peer: &Store, target: u16) -> GuildAction<'_> {
 
 fn accept(invite: Invitation) -> GuildAction<'static> {
     GuildAction::Accept { invite, now: 11, capacity: 3 }
+}
+
+#[test]
+fn guild_gold_rollback_removal_reopen_and_personal_refund() -> Result<()> {
+    let (file, a, b) = fixture("gold-removal")?;
+    let guild = create(&a, 1, "One")?;
+    let invitation = a.change_guild(1, guild, 1, invite(&b, 3))?.1.unwrap();
+    b.change_guild(3, guild, 2, accept(invitation))?;
+    let before = b.edit_assets(3, b.asset_revision(3)?, |bag, _| {
+        bag.gold = 100;
+        Ok(())
+    })?;
+    let deposit = Order {
+        source: "deposit", guild, asset_revision: before.revision, amount: 80,
+        action: Action::Hold { roster_revision: 3 },
+    };
+    let submit = |store: &Store, order| {
+        store.escrow_guild_gold(3, order, |_| Ok(Some(100)), |_, _| Ok(()))
+    };
+    assert!(submit(&a, deposit).is_err());
+    assert!(a.personal_guild_gold(3).is_err());
+    assert!(a.guild_gold_ledger(2).is_err());
+    assert!(b.escrow_guild_gold(3, deposit, |_| Ok(None), |_, _| anyhow::bail!("projection")).is_err());
+    let db = Connection::open(&file.0)?;
+    db.execute_batch(
+        "CREATE TRIGGER skip_receipt BEFORE INSERT ON guild_gold_escrow BEGIN SELECT RAISE(IGNORE); END;"
+    )?;
+    assert!(submit(&b, deposit).is_err());
+    assert_eq!(b.assets(3)?, before);
+    assert!(a.guild_gold_ledger(1)?.entries.is_empty());
+    db.execute_batch("DROP TRIGGER skip_receipt")?;
+    assert!(submit(&b, deposit)?);
+    let refund = Order {
+        source: "part", amount: 30, asset_revision: b.asset_revision(3)?,
+        action: Action::Refund { original: "deposit", roster_revision: Some(3) }, ..deposit
+    };
+    assert!(submit(&b, refund)?);
+    assert!(!submit(&b, refund)?);
+    assert_eq!(b.assets(3)?.gold, 50);
+    db.execute_batch(
+        "CREATE TRIGGER skip_detach BEFORE UPDATE OF detached ON guild_gold_escrow
+         BEGIN SELECT RAISE(IGNORE); END;"
+    )?;
+    assert!(a.change_guild(1, guild, 3, GuildAction::Remove(3)).is_err());
+    assert_eq!(b.guild_gold_ledger(3)?.balance, 50);
+    assert!(!b.personal_guild_gold(3)?[0].detached);
+    db.execute_batch("DROP TRIGGER skip_detach")?;
+    a.change_guild(1, guild, 3, GuildAction::Remove(3))?;
+    assert!(b.delete_role(0, "Role3", |_| Ok(())).is_err());
+    drop((db, a, b));
+
+    let (a, b) = open(&file)?;
+    let ledger = a.guild_gold_ledger(1)?;
+    assert_eq!(ledger.balance, 0);
+    assert_eq!(ledger.entries, [
+        Entry::Hold { character: 3, amount: 80, detached: 50 },
+        Entry::Refund { character: 3, amount: 30 },
+    ]);
+    assert!(b.guild_gold_ledger(3).is_err());
+    assert!(!submit(&b, deposit)?);
+    assert!(!submit(&b, refund)?);
+    let rest = Order {
+        source: "rest", amount: 50, asset_revision: b.asset_revision(3)?,
+        action: Action::Refund { original: "deposit", roster_revision: None }, ..deposit
+    };
+    let current = b.assets(3)?;
+    assert!(b.escrow_guild_gold(3, rest, |_| Ok(Some(99)), |_, _| Ok(())).is_err());
+    assert!(b.escrow_guild_gold(3, rest, |_| Ok(None), |_, _| anyhow::bail!("projection")).is_err());
+    assert_eq!(b.assets(3)?, current);
+    assert_eq!(b.personal_guild_gold(3)?[0].remaining, 50);
+    assert!(submit(&b, rest)?);
+    assert!(!submit(&b, rest)?);
+    assert!(b.personal_guild_gold(3)?.is_empty());
+    assert_eq!(b.assets(3)?.gold, 100);
+    assert_eq!(a.guild_gold_ledger(1)?, ledger);
+    b.delete_role(0, "Role3", |_| Ok(()))?;
+    assert_eq!(a.guild_gold_ledger(1)?, ledger);
+    Ok(())
+}
+
+#[test]
+fn guild_gold_competing_refunds_commit_only_one_wallet_change() -> Result<()> {
+    let (file, a, _) = fixture("gold-race")?;
+    let guild = create(&a, 1, "One")?;
+    let before = a.edit_assets(1, a.asset_revision(1)?, |bag, _| {
+        bag.gold = 90;
+        Ok(())
+    })?;
+    let deposit = Order {
+        source: "deposit", guild, amount: 90, asset_revision: before.revision,
+        action: Action::Hold { roster_revision: 1 },
+    };
+    assert!(a.escrow_guild_gold(1, deposit, |_| Ok(None), |_, _| Ok(()))?);
+    let (other, _) = open(&file)?;
+    let revision = a.asset_revision(1)?;
+    let start = Barrier::new(2);
+    let refund = |store: &Store, source| {
+        let order = Order {
+            source, amount: 70, asset_revision: revision,
+            action: Action::Refund { original: "deposit", roster_revision: Some(1) }, ..deposit
+        };
+        start.wait();
+        store.escrow_guild_gold(1, order, |_| Ok(None), |_, _| Ok(()))
+    };
+    let (left, right) = std::thread::scope(|scope| {
+        let worker = scope.spawn(|| refund(&other, "other"));
+        (refund(&a, "first"), worker.join().unwrap())
+    });
+    assert_ne!(left.is_ok(), right.is_ok());
+    assert_eq!(a.assets(1)?.gold, 70);
+    assert_eq!(a.guild_gold_ledger(1)?.balance, 20);
+    assert_eq!(a.personal_guild_gold(1)?[0].remaining, 20);
+    Ok(())
 }
 
 #[test]
