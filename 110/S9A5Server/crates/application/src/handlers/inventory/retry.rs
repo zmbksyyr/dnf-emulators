@@ -6,7 +6,7 @@ use anyhow::Result;
 use game::{Repository, inventory::AssetRepository};
 use wire::{
     Packet,
-    inventory::{self, BagMove},
+    inventory,
     reinforcement, runes,
     sorting::{self, InventorySort, SortLock},
     trade_locks,
@@ -22,6 +22,7 @@ impl App {
     ) -> Result<Vec<Packet>> {
         let mut packets = wire::rejected(op, body);
         if (session.scene == Scene::Town
+            || op == 19 && session.at_solo_result()
             || matches!(op, 18 | wire::consumables::USE) && session.in_active_combat()
             || op == 18 && self.shared_materials && session.scene == Scene::Training)
             && let Some(id) = session.selected
@@ -33,6 +34,14 @@ impl App {
                 crate::diagnostics::route("training_crystals");
                 return Ok(vec![ack]);
             }
+            let movement = if op == 19 {
+                let Some(request) = self.bag_movement(session, id, body)? else {
+                    return Ok(packets);
+                };
+                Some(request)
+            } else {
+                None
+            };
             let discard = (op == 18)
                 .then(|| wire::discard::DiscardRequest::parse(body))
                 .transpose()?;
@@ -171,13 +180,12 @@ impl App {
                     );
                     packets.extend(self.equipment_actors(session, &assets, fame)?);
                 }
-            } else if op == 19 {
+            } else if let Some(movement) = movement {
                 use game::inventory::{BAG_EQUIPMENT_PAGE, Container};
 
-                let movement = BagMove::parse(body)?;
                 packets.extend(crate::projection::containers::movement(
                     &movement,
-                    base,
+                    (session.scene == Scene::Town).then_some(base),
                     id,
                     &assets,
                     &self.resources.items,
@@ -197,7 +205,7 @@ impl App {
                         &self.resources.items,
                         assets.fame_equipment(),
                     );
-                    packets.extend(self.equipment_actors(session, &assets, fame)?);
+                    packets.extend(self.movement_actors(session, &assets, fame)?);
                 }
                 let stored = trade_locks::rows(&assets, 0);
                 let current = trade_locks::rows(&assets, now);

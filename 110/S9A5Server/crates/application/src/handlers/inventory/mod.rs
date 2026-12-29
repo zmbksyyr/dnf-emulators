@@ -8,7 +8,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use game::{
     Role,
-    inventory::{AssetRepository, Assets, Container},
+    inventory::{AssetRepository, Assets, BAG_EQUIPMENT_PAGE, Container},
 };
 use wire::{
     Packet,
@@ -77,6 +77,45 @@ impl App {
             18 => AssetRoute::Other,
             _ => return None,
         })
+    }
+
+    fn bag_movement(&self, s: &Session, id: u16, body: &[u8]) -> Result<Option<BagMove>> {
+        if s.scene == Scene::Town {
+            return crate::diagnostics::parsed(BagMove::parse(body)).map(Some);
+        }
+        // 只接管剧情结算页的普通穿脱，其他请求沿用原场景处理。
+        let Some(run) = s.solo.as_ref() else { return Ok(None) };
+        if s.channel != 11 || !s.at_solo_result() || !self.frozen_solo_route(run).is_some_and(|route| {
+            route.story_quest().is_some() && route.tutorial.is_none()
+                && run.settled_in_last_room(route) && route.rooms[run.room].tournament.is_none()
+        }) {
+            return Ok(None);
+        }
+        let Ok(movement) = BagMove::parse(body) else { return Ok(None) };
+        let mut bag = inventory::position(movement.from_list, movement.from)?;
+        let mut worn = inventory::position(movement.to_list, movement.to)?;
+        if bag.container == Container::Worn {
+            std::mem::swap(&mut bag, &mut worn);
+        }
+        if bag.container != Container::Bag || bag.slot >= BAG_EQUIPMENT_PAGE
+            || worn.container != Container::Worn || worn.slot >= 16
+        {
+            return Ok(None);
+        }
+        ensure!(
+            s.role.as_ref().is_some_and(|role| role.id == id)
+                && self.db.solo_run(id, run.dungeon_id())?.as_ref() == Some(run),
+            "当前角色的剧情结算战局已变化"
+        );
+        Ok(Some(movement))
+    }
+
+    fn movement_actors(&self, s: &Session, assets: &Assets, fame: u32) -> Result<Vec<Packet>> {
+        if s.scene == Scene::Town {
+            return self.equipment_actors(s, assets, fame);
+        }
+        let id = s.selected.context("缺少换装角色")?;
+        Ok(vec![wire::character::fame(id, fame.max(s.epic_fame_floor))])
     }
 
     pub(crate) fn inventory_request(
@@ -316,10 +355,9 @@ impl App {
             }
         }
         if op == 19
-            && s.scene == Scene::Town
             && let Some(id) = s.selected
+            && let Some(movement) = self.bag_movement(s, id, b)?
         {
-            let movement = crate::diagnostics::parsed(BagMove::parse(b))?;
             if movement.changes_equipment() {
                 crate::diagnostics::route("equipment_change");
             }
@@ -353,7 +391,7 @@ impl App {
                 let mut packets = vec![movement.ack(quantity)];
                 packets.extend(crate::projection::containers::movement(
                     &movement,
-                    base,
+                    (s.scene == Scene::Town).then_some(base),
                     id,
                     &assets,
                     &self.resources.items,
@@ -365,7 +403,7 @@ impl App {
                     assets.fame_equipment(),
                 );
                 if movement.changes_equipment() || fame != prior_fame {
-                    packets.extend(self.equipment_actors(s, &assets, fame)?);
+                    packets.extend(self.movement_actors(s, &assets, fame)?);
                     packets.extend(self.equipment_quest_update(&role, prior_fame, fame, || {
                         tx.quest_progress(self.quest_progress_ids())
                     })?);
