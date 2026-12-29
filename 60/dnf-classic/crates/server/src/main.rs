@@ -25,6 +25,7 @@ mod fatigue_potion;
 mod enchant;
 mod item_attr;
 mod booster;
+mod megaphone;
 mod item_grant;
 mod options;
 mod party;
@@ -52,6 +53,7 @@ mod stamina;
 mod premium;
 mod tls;
 mod town_presence;
+mod disguise;
 use std::{
     collections::BTreeSet,
     env, fs,
@@ -92,6 +94,7 @@ struct Store {
     npc_recipes: Arc<std::collections::BTreeSet<u32>>,
     archive: Arc<dnf_pvf::Archive>,
     entry_consumables: Arc<BTreeSet<u32>>,
+    require_party_size: bool,
     equipment: Arc<dnf_pvf::equipment::Catalog>,
     equipment_rules: Arc<dnf_game::character::equipment::EquipmentRules>,
     equipment_types: Arc<std::collections::BTreeMap<u32, bool>>,
@@ -105,6 +108,7 @@ struct Store {
 }
 #[derive(Clone)]
 struct Stored {
+    costume: Option<disguise::Costume>,
     id: i64,
     character: Character,
 }
@@ -150,7 +154,7 @@ struct Shared {
     pvf_check: wire::tls::PvfCheck,
     favor_begin: u8,
     #[cfg(all(debug_assertions, not(feature = "packaged")))]
-    gm_listener: std::net::IpAddr,
+    gm_listener: Option<std::net::IpAddr>,
     lanes: std::collections::BTreeMap<u8,world::Lane>,
     world: Arc<world::World>,
     lobby: Mutex<channel::Channels>,
@@ -262,6 +266,11 @@ impl Store {
                 tx.execute("UPDATE characters SET pvp_exp=?1 WHERE pvp_grade=?2", params![lower, grade])?;
             }
         }
+        // CharacterStore.Core 的存量账号默认普通权限，保留已配置的账号标记。
+        if !tx.prepare("SELECT 1 FROM pragma_table_info('accounts') WHERE name='gm_enabled'")?.exists([])? {
+            tx.execute_batch("ALTER TABLE accounts ADD COLUMN gm_enabled INTEGER NOT NULL DEFAULT 0
+                              CHECK(gm_enabled IN (0,1))")?;
+        }
         tx.commit()?;
         db.pragma_update(None, "foreign_keys", true)?;
         #[cfg(all(debug_assertions, not(feature = "packaged")))]
@@ -323,6 +332,7 @@ impl Store {
             favor: Arc::new(dnf_pvf::npc::favor::NpcFavorCatalog::load(&archive)?),
             npc_recipes: Arc::new(dnf_pvf::recipe::CompoundRecipe::npc_recipes(&archive)?),
             entry_consumables: Arc::new(dnf_pvf::town::dungeon::DungeonScript::entry_consumables(&archive)?),
+            require_party_size: dungeon::require_party_size(path)?,
             equipment_rules: Arc::new(dnf_game::character::equipment::EquipmentRules::load(&archive)?),
             archive: Arc::new(archive),
             equipment_types: Arc::new(
@@ -347,6 +357,7 @@ impl Store {
         let mut rows = query
             .query_map([account], |r| {
                 Ok(Stored {
+                    costume: None,
                     id: r.get(0)?,
                     character: Character {
                         slot: r.get(1)?,
@@ -887,6 +898,12 @@ impl Session {
             wire::inventory::CLAIM_ITEM => {
                 reply = Some(vec![self.claim_item(&mut store, reader, &mut before_reply, &mut selected_frames)? as u8]);
             }
+            wire::chat::CHAT_COMMAND if matches!(frame.body.first(), Some(13..=15)) => {
+                if let Err(error) = self.megaphone(&mut store, &frame.body, &mut selected_frames) {
+                    server_error!("拒绝喇叭：{error:#}");
+                    reply = Some(vec![0, 8]);
+                }
+            }
             wire::chat::CHAT_COMMAND => {
                 // 聊天没有命令应答，收件人（含本人）统一从通知 12 得到实际发言。
                 if self.selected.is_some() && self.outbox.is_some()
@@ -970,8 +987,22 @@ impl Session {
                     None => self.increase_status(&mut store, &frame.body, &mut selected_frames)?,
                 });
             }
-            wire::booster::USE_BOOSTER_ITEM => {
-                reply = Some(self.use_booster(&mut store, &frame.body, &mut selected_frames)?);
+            wire::booster::USE_BOOSTER_ITEM | wire::booster::LOTTERY => {
+                reply = Some(self.use_booster(&mut store, &frame.body, &mut selected_frames,
+                    frame.opcode == wire::booster::LOTTERY)?);
+            }
+            wire::town::DISGUISE_REQUEST => {
+                if self.item_owner(&store).is_some()
+                    && store.parties.pvp_room(self.actor_id).is_none()
+                    && let Ok(target) = wire::town::Disguise::request(&frame.body)
+                {
+                    self.set_disguise(&mut store, target, &mut selected_frames)?;
+                }
+            }
+            wire::town::DISGUISE_CANCEL => {
+                if reader.padding().is_ok() && self.dungeon.is_none() {
+                    self.set_disguise(&mut store, wire::town::Disguise::None, &mut selected_frames)?;
+                }
             }
             wire::town::RECOVER_STAMINA => {
                 reply = Some(self.buy_stamina(&mut store, &frame.body, &mut selected_frames)?);
@@ -1325,6 +1356,12 @@ impl Session {
                     selected_frames.push(town_presence::user_state(self.actor_id));
                     store=self.enter_street(shared,store,state,&mut selected_frames)?;
                 } else {
+                    // 4B3265 由任一非停止方向解除 NPC，客户端的 E1 先到时这里已是原角色。
+                    if matches!(row.public_disguise(), wire::town::Disguise::Npc(_))
+                        && (direction != 5 || self.area.as_ref().is_some_and(|old| old.position != position))
+                    {
+                        self.set_disguise(&mut store, wire::town::Disguise::None, &mut selected_frames)?;
+                    }
                     self.area_dirty=true;
                     store.move_shop_owner(self.actor_id,state.position);
                     store.town.move_user(&state, speed)?;
@@ -1486,6 +1523,10 @@ fn serve(socket: TcpStream, shared: Arc<Shared>, mut permit: admission::Permit) 
                             .tick_boss_clear(&shared, deadline)
                             .map_err(std::io::Error::other)?;
                     }
+                    if let Some(until) = outbox.due_revival_timeout() {
+                        session.tick_revival_timeout(&shared, until).map_err(std::io::Error::other)?;
+                    }
+                    session.tick_disguise(&shared).map_err(std::io::Error::other)?;
                     session
                         .tick_status(&shared)
                         .map_err(std::io::Error::other)?;
@@ -1717,12 +1758,13 @@ fn run() -> Result<()> {
         format!("无法监听 {address}，请检查是否已有服务实例，或使用 --listen 指定独立地址")
     })?;
     let host = listener.local_addr()?.ip();
-    let local = host.is_loopback() && network.as_ref().is_none_or(|n| n.endpoint().ip().is_loopback());
+    let advertised = network.as_ref().map(|n| std::net::IpAddr::V4(*n.endpoint().ip()));
+    let local = host.is_loopback() && advertised.is_none_or(|ip| ip.is_loopback());
     let (channel_tls, relay_tls) = tls::configs(local)?;
     let shared = Arc::new(Shared {
         pvf_check,
         #[cfg(all(debug_assertions, not(feature = "packaged")))]
-        gm_listener: if local { host } else { std::net::Ipv4Addr::UNSPECIFIED.into() },
+        gm_listener: chat_gm::listener(host, advertised, env::var("DNF_DEV_LOCAL_GM").ok().as_deref()),
         channel_tls,
         limits: Default::default(),
         world:store.world.clone(),
