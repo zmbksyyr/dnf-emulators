@@ -364,7 +364,7 @@ pub(super) fn opening_return(
     {
         return false;
     }
-    room.scripted_retirement = Some((layer.map, ordinal));
+    room.scripted_retirements = Box::new([(layer.map, ordinal)]);
     true
 }
 
@@ -536,6 +536,27 @@ pub(super) fn opening_retirements(
         }
     }
     Ok(())
+}
+
+/// 任务物件所在原图只拒绝进图影片实际移除的非阻塞演员。保留展示首领身份供状态查询。
+pub(super) fn quest_scene_retirements(
+    scene: &mut SceneScripts<'_>, path: &str, tokens: &[Token], room: &mut super::Room,
+) {
+    if room.monsters.iter().any(|a| a.ai_character || a.deferred_parent.is_some() || !a.cinematic_retirement) {
+        return;
+    }
+    let Ok(movie) = startup_movie(scene, path, tokens) else { return };
+    // 同一演员可能同时被单独引用和分组引用，先逐项排除带奖励的动作。
+    if sections(&movie).any(|(tag, values)| tag == "[IS REWARD]"
+        && !matches!(values, [flag] if integer(flag) == Some(0)))
+    {
+        return;
+    }
+    let Ok(retired) = validate_movie(&movie, room.map, &room.monsters, false, true) else { return };
+    room.scripted_retirements = room.monsters.iter()
+        .filter(|a| a.nonblocking && retired.get(&a.ordinal) == Some(&false))
+        .map(|a| (room.map, a.ordinal))
+        .collect();
 }
 
 pub(super) fn validate_movie(movie: &[Token], map_id: u32, actors: &[Monster], layer: bool, story: bool) -> Result<BTreeMap<u32, bool>> {

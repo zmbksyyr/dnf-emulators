@@ -236,7 +236,7 @@ fn story_death_movie_only_retires_the_linked_display_boss() -> Result<()> {
         let room = route.rooms.last().unwrap();
         assert_eq!(room.final_map(), goal);
         assert_eq!(room.boss_display_retirement, expected, "地图 {goal}");
-        assert_eq!(room.scripted_retirement, scripted.map(|ordinal| (goal, ordinal)), "地图 {goal}");
+        assert_eq!(&*room.scripted_retirements, scripted.map(|ordinal| (goal, ordinal)).as_slice(), "地图 {goal}");
         assert_eq!(room.epilogue_retirement, (goal == 70145).then_some(2));
         if goal == 70145 {
             assert!(room.battle_layers().is_empty());
@@ -267,7 +267,7 @@ fn story_death_movie_only_retires_the_linked_display_boss() -> Result<()> {
             let mut previous = route.clone();
             let last = std::sync::Arc::make_mut(previous.rooms.last_mut().unwrap());
             last.boss_display_retirement = None;
-            last.scripted_retirement = None;
+            last.scripted_retirements = Box::new([]);
             let mut old = Run::new(123, 0, &previous);
             replay_from(&mut old, &previous, goal)?;
             assert!(old.display_retirement().is_none());
@@ -459,7 +459,7 @@ fn story_12909_returns_from_the_scripted_opening_and_preserves_old_checkpoints()
     let dungeon = opening_dungeon(100002737)?;
     let room = &dungeon.rooms[0];
     let (home, next) = ([4, 1], [3, 1]);
-    assert_eq!(room.scripted_retirement, Some((100004550, 1)));
+    assert_eq!(&*room.scripted_retirements, &[(100004550, 1)]);
     let mut run = Run::new(31, 1, &dungeon);
     run.confirm_loaded();
     let keys = run.keys().to_vec();
@@ -492,7 +492,7 @@ fn opening_checkpoints(
     let mut previous = dungeon.clone();
     let first = std::sync::Arc::make_mut(&mut previous.rooms[0]);
     first.return_to_original = false;
-    first.scripted_retirement = None;
+    first.scripted_retirements = Box::new([]);
     let mut old = Run::new(27, 1, &previous);
     old.confirm_loaded();
     let keys = old.keys().to_vec();

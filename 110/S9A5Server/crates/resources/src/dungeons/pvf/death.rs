@@ -105,7 +105,7 @@ pub(super) fn link_display_retirement(
         let Some(actor) = actors.iter().find(|a| !a.boss && !a.ai_character && a.nonblocking
             && a.cinematic_retirement && a.deferred_parent.is_none() && retired.contains_key(&a.ordinal))
         else { return Ok(()) };
-        room.scripted_retirement = Some((map, actor.ordinal));
+        room.scripted_retirements = Box::new([(map, actor.ordinal)]);
     }
     room.boss_display_retirement = Some(display.ordinal);
     Ok(())

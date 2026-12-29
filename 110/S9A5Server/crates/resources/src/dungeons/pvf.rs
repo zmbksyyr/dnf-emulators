@@ -580,7 +580,7 @@ impl SoloDungeon {
                 boss_retirements,
                 boss_retirement_threshold,
                 boss_display_retirement: None,
-                scripted_retirement: None,
+                scripted_retirements: Box::new([]),
                 quest_scene_dummy: None,
                 object_rewards: room_object_rewards,
                 scripted_clear_delay_ms,
@@ -595,6 +595,11 @@ impl SoloDungeon {
                 && room.boss_retirements.is_empty()
             {
                 death::link_display_retirement(&mut scene, &mut room, &monsters)?;
+            }
+            if room.quest_scene_dummy.is_some() && room.boss_display_retirement.is_none()
+                && room.boss_retirements.is_empty() && room.scripted_retirements.is_empty()
+            {
+                cinematic::quest_scene_retirements(&mut scene, &path, tokens, &mut room);
             }
             if cell != finish && starts.len() == 1 && clear.is_none()
                 && tutorial.is_none() && !tournament && entrance.maze_quest.is_some() && room.warps.is_empty()

@@ -192,7 +192,7 @@ impl Run {
             && matches!(room.battle_layers(), [layer] if layer.map == map && !layer.monsters.is_empty()
                 && layer.monsters.iter().all(|a| a.cinematic_retirement)
                 && (layer.monsters.iter().all(|a| a.nonblocking)
-                    || room.scripted_retirement.is_some_and(|(m, _)| m == map)))
+                    || room.scripted_retirements.iter().any(|&(m, _)| m == map)))
     }
 
     // 旧战局已清完首图才会进子图。沿用该局的子图终态，不补造原图击杀或掉落。
@@ -549,8 +549,8 @@ impl Run {
         let room = &dungeon.rooms[self.room];
         let actors = self.current_monsters(room);
         let monster = &actors[index];
-        ensure!(monster.ai_character || monster.boss
-            || room.scripted_retirement != Some((self.map, monster.ordinal)),
+        ensure!(monster.ai_character || !monster.nonblocking
+            || !room.scripted_retirements.contains(&(self.map, monster.ordinal)),
             "该对象由演出自行撤场");
         let nonblocking = monster.nonblocking || self.returning_from_opening(dungeon);
         if nonblocking || self.map == room.map && !monster.ai_character
