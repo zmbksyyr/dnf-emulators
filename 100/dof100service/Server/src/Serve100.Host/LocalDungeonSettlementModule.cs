@@ -354,6 +354,11 @@ public static class LocalDungeonSettlementModule
                         var receipt=outcome.Receipt??throw new ProtocolException("Settlement has no committed result");
                         await Notice(34,LocalDungeonSettlementPackets.PlayResult(character.Id,receipt.ElapsedMilliseconds,receipt.RankPoint));
                         await Notice(37,LocalActorProjection.Experience(context,character));
+                        if(outcome.Result==LocalDungeonSettlementStatus.Completed&&quests is not null&&outcome.Assets is {} bag
+                            &&character.Gameplay.Quests.Active.GetValueOrDefault(LocalWeddingTrial.Clear)?.Receipts
+                                .Contains($"dungeon-clear:{outcome.Run.RunId:N}")==true)
+                            await Notice(561,LocalQuestsModule.ProjectionPackets(character,bag,quests,inDungeon:true)
+                                .Single(packet=>packet.Opcode==561).Body);
                         if(outcome.Result==LocalDungeonSettlementStatus.Completed&&outcome.Joann is {} potion)
                             await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
                                 $"乔安药剂：本次通关经验已翻倍，剩余 {potion.Remaining} 次。"));

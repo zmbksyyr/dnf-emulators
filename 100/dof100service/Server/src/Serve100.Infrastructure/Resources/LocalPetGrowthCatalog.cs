@@ -8,15 +8,16 @@ public sealed class LocalPetGrowthCatalog : ILocalPetGrowthCatalog
 {
     private readonly CommerceResourceTexts _resources;
     private readonly LocalPetCareCatalog _care;
-    private LocalPetGrowthDefinition? _definition;
+    private ImmutableDictionary<uint,LocalPetGrowthDefinition> _definitions=ImmutableDictionary<uint,LocalPetGrowthDefinition>.Empty;
     public LocalPetGrowthCatalog(PvfResourceProvider provider,LocalPetCareCatalog care){_resources=new(provider);_care=care;}
     internal LocalPetGrowthCatalog(CommerceResourceTexts resources,LocalPetCareCatalog care){_resources=resources;_care=care;}
-    public LocalPetGrowthDefinition? Get(uint template)=>template==_definition?.Pet.TemplateId?_definition:null;
+    public LocalPetGrowthDefinition? Get(uint template)=>_definitions.GetValueOrDefault(template);
     public void Prepare()
     {
-        if(_care.GetPet(100330838) is not {} pet)return;
+        if(!_care.Pets.Any())return;
         const string path="creature/exptable.tbl";
-        _definition=Parse(pet,_resources.Text(path),_resources.Hash(path));
+        string text=_resources.Text(path),hash=_resources.Hash(path);
+        _definitions=_care.Pets.ToImmutableDictionary(p=>p.TemplateId,p=>Parse(p,text,hash));
     }
     public static LocalPetGrowthDefinition Parse(LocalPetCareDefinition pet,string text,string hash)
     {

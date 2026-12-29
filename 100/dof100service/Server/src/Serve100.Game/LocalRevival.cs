@@ -178,7 +178,7 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
         bool timedOut=LocalSemiRaidDeadline.Expired(context.Snapshot,account,run,DateTimeOffset.UtcNow);
         if(timedOut&&command is LocalPlayerDeathCommand)return Result(LocalRevivalStatus.Ignored,"Late death after semi-raid expiry");
         if(timedOut&&command is LocalCoinRevivalCommand)return Result(LocalRevivalStatus.Rejected,"Semi-raid has expired");
-        bool loadingReturn=(landExpired||timedOut)&&command is LocalDungeonReturnCommand&&run.Phase==LocalDungeonPhase.Loading;
+        bool loadingReturn=(landExpired||timedOut||run.MockBattle!=null&&run.Current(account))&&command is LocalDungeonReturnCommand&&run.Phase==LocalDungeonPhase.Loading;
         if(!loadingReturn&&!LocalRevivalRules.Active(account,run))return Result(LocalRevivalStatus.Rejected,"No current loaded run");
         if(LocalAbaddonMechanicsRules.Failed(run)&&command is not (LocalDungeonReturnCommand or LocalDungeonSelectionReturnCommand))
             return Result(LocalRevivalStatus.Ignored,"Abaddon failure is awaiting village return");
@@ -297,7 +297,7 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
                     ?LocalExperienceItemRules.RevivalCooldowns(character.Gameplay):character.Gameplay.PotionCooldowns}};
         if(status==LocalRevivalStatus.Returned&&run.Death!=null&&!run.DungeonCleared)
             nextCharacter=nextCharacter with {Gameplay=nextCharacter.Gameplay with {Weakness=LocalTownWeakness.Begin()}};
-        if(status==LocalRevivalStatus.Returned&&run.Phase==LocalDungeonPhase.Ready)
+        if(status==LocalRevivalStatus.Returned&&run.Phase==LocalDungeonPhase.Ready&&run.MockBattle==null)
             nextCharacter=LocalTitleQuestRules.ReturnToTown(nextCharacter);
         if(status==LocalRevivalStatus.Dead||status==LocalRevivalStatus.Revived&&nextAssets.Coin<assets.Coin)
             nextCharacter=LocalTitleDungeon.RaidFailure(nextCharacter,context.Snapshot.Get<LocalRaidState>(),run,

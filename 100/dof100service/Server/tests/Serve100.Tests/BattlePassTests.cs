@@ -200,6 +200,8 @@ internal static class BattlePassTests
         f.Sql("UPDATE local_entry_accounts SET cera=100000");await f.Reconnect(Guid.NewGuid());
         Check.Equal(LocalCommerceStatus.CashBought,(await Buy(f,105660)).Result);
         Check.Throws<InvalidDataException>(()=>LocalBattlePassRules.Claim(f.Account,f.Assets,new(2,1,50),Definition,items,DateTimeOffset.UtcNow));
+        Check.Throws<InvalidDataException>(()=>LocalBattlePassRules.Claim(f.Account,f.Assets,new(1,1,49),Definition,items,DateTimeOffset.UtcNow));
+        Check.Throws<InvalidDataException>(()=>LocalBattlePassRules.Claim(f.Account,f.Assets,new(1,0,50),Definition,items,DateTimeOffset.UtcNow));
         var all=LocalBattlePassRules.Claim(f.Account,f.Assets,new(1,1,50),Definition,items,DateTimeOffset.UtcNow);
         using(var write=await f.Store.PrepareBattlePassClaimAsync(f.Account,f.Assets,all,items,default))
         {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}

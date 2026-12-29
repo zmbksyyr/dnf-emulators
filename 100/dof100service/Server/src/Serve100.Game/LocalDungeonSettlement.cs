@@ -1139,6 +1139,8 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                     // A replay consumes the original plan, including legacy empty results.
                     // It must not reroll or acquire a reward after a catalog update.
                     uint rewardWeight=replay?0:LocalDungeonSettlementRules.RewardWeight(account,assets,run);
+                    if(rewardWeight>0&&run.WeddingTrialRun!=Guid.Empty)
+                        nextCharacter=LocalWeddingTrial.Settle(nextCharacter,run);
                     LocalDungeonCardRewardPlan? freeCard=null;LocalDungeonPaidCardRewardPlan? paidCard=null;
                     if(!replay&&!run.Definition!.DisableClearReward&&run.Definition.UsesOrdinaryRewards&&rewardWeight!=0)
                     {
@@ -1514,7 +1516,8 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         }
         if(old?.Current(account,run)!=true || !old.ResultSent || old.ExitOption is not null)
             return Reject("No current committed settlement result to exit");
-        if(command.Option==0 && run.Definition?.Abaddon!=true&&account.Selected.Gameplay.Progression.Fatigue==0)return Reject("No fatigue available for a retry");
+        if(command.Option==0&&run.Definition?.Abaddon!=true&&RetryExhausted(account.Selected))
+            return Reject("No fatigue available for a retry");
         var before=await ReadSettlementAssetsAsync(context.SessionId,account,token);
         var proof=LocalDungeonSettlementRules.ReadEntry(account,before,run,OculusScope(context,account,before,run));
         LocalDungeonSettlementRules.ReadResult(before,run,proof);
@@ -1540,6 +1543,10 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         }
         return inner.Prepared is {} prepared?new("LocalDungeonSettlement",Prepared:new ExitPrepared(prepared,Project)):Project(inner);
     }
+    // C72 only authorizes the return. Match the live GM exemption and 06:00
+    // refresh used by C16 without spending or persisting the next run's cost.
+    private bool RetryExhausted(LocalCharacter character)=>LocalPlayPolicy.Current.Fatigue!=0
+        &&LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,_time.GetUtcNow()).Fatigue==0;
     private async ValueTask<CommandEffect> ExitWisdomAsync(LocalDungeonSettlementExitCommand command,CommandContext context,
         LocalAccountSnapshot account,LocalDungeonState run,LocalDungeonSettlementState? old,CancellationToken token)
     {
@@ -1551,7 +1558,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             :LocalDarkDimension.Courtyard(run.Definition?.Id??0)?LocalDarkDimension.RequireClear(account,before,run)
             :LocalRubyCurse.Supported(run.Definition?.Id??0)
             ?LocalRubyCurse.RequireClear(account,before,run):LocalWisdomRules.RequireClear(account,before,run);
-        if(command.Option==0&&!LocalDarkDimension.Courtyard(run.Definition?.Id??0)&&LocalProgressionRules.RefreshFatigue(account.Selected!.Gameplay.Progression,_time.GetUtcNow()).Fatigue==0)
+        if(command.Option==0&&!LocalDarkDimension.Courtyard(run.Definition?.Id??0)&&RetryExhausted(account.Selected!))
             return Reject("No fatigue available for a special dungeon retry");
         if(command.Option==0&&LocalWisdomRules.Supported(run.Definition!.Id)&&!LocalWisdomRules.CanRetry(account,before,run.Definition,_time.GetUtcNow()))
             return Reject("Not enough time guide stones for a Wisdom retry");

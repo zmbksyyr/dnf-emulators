@@ -80,6 +80,7 @@ public static class LocalRaidTeam
             var (recipient,bag,award)=LocalClassicRewards.Credit(classic,credit.Dungeon,credit.ClassicReward,
                 character,before,credit.At,credit.Elapsed,prior.Key,credit.Winner,
                 classic.Finished?await inventory.ReadAbaddonHistoryAsync(account,token):[],credit.Team.PaidEntry);
+            recipient=LocalTitleDungeon.RaidCleared(recipient,credit.Team,credit.Dungeon);
             var prepared=await inventory.PrepareGameplayChangeAsync(account,before,recipient,bag,token);
             try
             {

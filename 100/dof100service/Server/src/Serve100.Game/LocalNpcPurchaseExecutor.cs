@@ -11,6 +11,13 @@ internal sealed class LocalNpcPurchaseExecutor(ILocalAssetsStore store,ILocalCom
         LocalNpcBuyCommand request,CommandContext context,CancellationToken token,LocalDungeonState? dungeon=null)
     {
         var now=clock?.Invoke()??DateTimeOffset.UtcNow;
+        if(request.Shop is 101262 or 400000158 or 400000187 or 400000188 or 400000189||request.Npc==20325)
+        {
+            if(dungeon!=null)throw LocalUseItemRules.Refuse("活动商店只在赛丽亚旅馆开放。");
+            string? state=request.Shop is 400000187 or 400000188&&store is ILocalSideEventsStore events
+                ?await events.ReadSideEventsAsync(account,token):null;
+            LocalSideEvents.RequireShop(account.Selected!,request,state);
+        }
         var source=new LocalNpcPurchaseProof(request,now,0){Dungeon=dungeon};
         var offer=LocalNpcPurchaseRules.Resolve(account,source,catalog);
         var rule=offer.Purchase??throw new InvalidDataException("NPC purchase definition is absent");

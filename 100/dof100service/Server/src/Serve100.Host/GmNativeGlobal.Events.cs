@@ -13,22 +13,33 @@ internal static partial class GmNativeGlobal
     private const string Featured="同期主打活动",Regular="常驻配套事件",Attendance="原生站街与签到";
     private static readonly Activity[] Activities=
     [
+        new(2107,"刃影之歌",Featured,"N108/C680/C681/N1588/N2085","event/songofbladespeceventscript.evt","刃影活动角色绑定与成长任务，同时控制 368、851。"),
+        new(2532,"阿拉德谋略战第二季",Featured,"N108/C1760/N1812–1816","event/gcontents/200114_monstermockbattle/monstermockbattle.evt","怪物召唤、编队、剧情与试炼。同步控制配套标志 2565。"),
+        new(601,"像素勇士大创造",Featured,"N108/C680/C681/N1940","event/chn_event/210311_bitandfigther/bitandfightereventinfo.evt","像素城镇建设、制作与探险。"),
+        new(2557,"飞空艇传说",Featured,"N108/C680/C681/N2072","live/event/chn/2021/0617_flyingshipstory/mission.evt","飞空艇航行、建设与贸易。"),
+        new(2208,"累计签到",Attendance,"N108/C1107/C681/N1084","event/chn_event/chn_totalattendance.evt","推荐地下城通关、签到与累计奖励。"),
+        new(2365,"骑士大竞猜",Featured,"N108/C1285–1287/N1232/C21","event/chn_event/chn_joust.evt","骑士竞猜、支援、结算与活动商店。"),
+        new(2403,"黄金之沙 神秘之瞳",Featured,"N108/C43/C1443/N1565/C21","event/chn_event/chn_harvest2017.evt","推荐地下城收集、眼瞳祈愿、累计奖励和真理之光兑换。"),
+        new(2347,"消暑果汁机",Attendance,"N108/322/C680","event/juicemakeevent.evt","每日四档水果礼盒，十种原版配方。"),
+        new(313,"累积在线得好礼",Attendance,"N108/C680/N1294","event/honeytime.evt","在线时间与累计天数奖励。"),
         new(4170,"地下城采矿大亨",Featured,"N108/C681","event/chn_event/aiolitemining.evt","矿区采集、熔炉抽取与兑换。"),
         new(374,"最强大作战",Featured,"N108/N1616/C680","event/properdungeonmissionevent.evt","每周推荐地下城与阶段补给。"),
         new(4171,"命运的抉择Ⅱ：混沌的余响",Featured,"N108/C681/C707","event/chn_event/eventfate.evt","关卡挑战与奖励兑换。"),
-        new(2585,"机智的畅玩探索",Featured,"N108/N2078/C1873","live/event/chn/2021/0914_wisednflife/","每日、每周与累计探索任务。"),
-        new(143,"裂缝注视者快车道",Featured,"N108/C613/C614/C694","event/specevent.evt","通行证与通关累计奖励。"),
+        new(2585,"机智的畅玩探索",Featured,"N108/N2035/C1873","live/event/chn/2021/0914_wisednflife/","每日、每周与累计探索任务。"),
+        new(143,"裂缝注视者快车道",Featured,"N108/C614/N538","event/specevent.evt","通行证与通关累计奖励。"),
         new(2531,"迎冒险家回归 多重好礼大派送",Featured,"N108/N1811/N1935/C1759","ui/event/chn_event_2020/returnevent/","回归签到和推荐地下城任务。"),
-        new(2615,"每周任务改版",Featured,"N108/N1769..1771","etc/adventurersystem/weeklymission.etc","周常任务与账号角色绑定。"),
+        new(2615,"每周任务改版",Featured,"N108/C1917/N2110","etc/adventurersystem/weeklymission.etc","周常任务与账号角色绑定。"),
+        new(2484,"DNF优享礼遇特权",Regular,"N108/N1632/C1632/C1633/C1769","etc/chn_privilegeservice.etc","控制主入口和租赁窗口，实际使用仍需账号特权和当日资格。",Calendar:false),
         new(2520,"阿拉德探险记 第7季",Featured,"N108/N1850/C1767/C1768","etc/aradpass_season7.etc","赛季任务和探险奖励。"),
         new(2554,"圣者遗物箱",Featured,"N108/EV2554","etc/randombox.etc","封印遗物和礼盒。"),
-        new(2583,"城镇氛围与定时调度",Regular,"N108/N2035","etc/townscheduler.etc","城镇节庆与活动 NPC 排班。",Calendar:false),
-        new(2602,"积分商城任务与成就",Regular,"N108/N2091/N2092/C1911","etc/chn_mileageshopmission.etc","商城积分任务及累计领取。",Calendar:false),
-        new(387,"周末/每周累计在线站街",Attendance,"N108/N1761/C680","event/periodconnectionkeepingevent.evt","累计在线时间与分期奖励。",false,true,"ev387"),
-        new(2586,"每日签到·再次相逢",Attendance,"N108/N2047/C1877","event/chn_event/chn_youcomeagaindailyattendance.evt","28 天签到记录。",false,true,"ev2586"),
-        new(228,"网吧在线站街时间点",Attendance,"N108/C624/N948/N99","etc/pcroomtimepoint.etc","网吧在线时间、每日和周期奖励。",false,false,"pcroom"),
-        new(115,"燃烧疲劳活动","增益活动","N108/C554/N476","etc/burningfatiguebanarea.etc","疲劳与副本经验加成开关。",false,false)
+        new(2583,"城镇氛围与定时调度",Regular,"N108","etc/townscheduler.etc","城镇节庆与活动 NPC 排班。",Calendar:false),
+        new(2602,"积分商城任务与成就",Regular,"N108/N2091/N2092/C1911","etc/chn_mileageshopmission.etc","日常任务、四档积分里程碑和独立成就。成就内容取决于当前版本的活动表。",Calendar:false),
+        new(387,"周末/每周累计在线站街",Attendance,"N108/N1761/C680","event/periodconnectionkeepingevent.evt","累计在线时间与分期奖励。",true,true,"ev387"),
+        new(2586,"每日签到·再次相逢",Attendance,"N108/N2047/C1877","event/chn_event/chn_youcomeagaindailyattendance.evt","28 天签到记录。",true,true,"ev2586"),
+        new(228,"网吧在线站街时间点",Attendance,"N108/C624/N948/C1542/C1629","etc/pcroomtimepoint.etc","网吧在线时间、每日和周期奖励。网吧等级特权单独设置。",true,false,"pcroom"),
+        new(115,"燃烧疲劳活动","增益活动","N108/C554/N476","etc/burningfatiguebanarea.etc","开启后在适用地下城内双倍消耗疲劳、获得双倍打怪经验。入场时确定本局是否生效。",true,false)
     ];
+    internal static string ActivityName(ushort id)=>Activities.Single(a=>a.Id==id).Title;
     private static readonly (string Name,int Type,int Buff,int Exp)[] PcTiers=
     [
         ("关闭",0,0,0),("史诗网吧特权（S级）",128,1249,20),("传说网吧特权（A级）",129,1250,20),("普通网吧特权（B级）",130,1251,10)
@@ -102,7 +113,7 @@ internal static partial class GmNativeGlobal
     {
         long? uid=body is {} args&&Optional(args,"accountId")!=null?Number(args,"accountId"):QueryId(query,"accountId");
         if(uid!=null)db.Account(uid.Value);
-        string day=DateTimeOffset.FromUnixTimeSeconds(db.Now).ToOffset(China).ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
+        string day=DateTimeOffset.FromUnixTimeSeconds(db.Now).ToOffset(China).AddHours(-6).ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
         var config=ReadConfig(db);
         bool reset=route.EndsWith("/reset",StringComparison.Ordinal);
         if(body is {} edit)
@@ -127,7 +138,7 @@ internal static partial class GmNativeGlobal
                         string scope=Text(edit,"scope");
                         if(scope is not ("daily" or "period" or "login" or "rental" or "all"))
                             throw new InvalidDataException("网吧重置范围无效。");
-                        ResetPc(db,uid.Value,day,scope);
+                        ResetPc(db,uid.Value,day,scope,rebaseOnlineTime);
                     }
                     else ResetActivity(db,uid.Value,day,Number(edit,"eventId"),rebaseOnlineTime);
                     break;
@@ -149,13 +160,13 @@ internal static partial class GmNativeGlobal
             if(config.Version!=version||!JsonNode.DeepEquals(document,config.Doc))throw new InvalidDataException("活动配置回读不符。");
             if(reset)
             {
-                bool applied=route=="event-center/activities/reset"&&Number(edit,"eventId")==387;
+                bool applied=route=="event-center/pc-room/reset"||route=="event-center/activities/reset"&&Number(edit,"eventId") is 228 or 387 or 2586;
                 return new {success=true,replay=false,configVersion=version,gameplayApplied=applied,
-                    message=applied?"已重置账号的累计在线时长与签到进度。":Stored};
+                    message=applied?"已重置该账号所选活动的进度。":Stored};
             }
         }
         uid??=db.Value("SELECT min(id) FROM account HAVING count(*)=1") as long?;
-        return EventView(db,config,uid,day,body!=null);
+        return EventView(db,config,uid,day,body!=null,route is "event-center/activities" or "event-center/pc-room");
     }
 
     private static void ResetActivity(Store db,long uid,string day,long id,Action<JsonObject>? rebaseOnlineTime)
@@ -166,6 +177,8 @@ internal static partial class GmNativeGlobal
                 var doc=db.Doc(uid,"period_connection")??new JsonObject();
                 doc["Edition"]=2;doc["CurrentPeriod"]=1;doc["OnlineSeconds"]=0;doc["ReachedMask"]=0;
                 doc["ClaimedMask"]=0;doc["SignedCount"]=0;doc["ObservedAt"]=db.Now;
+                doc.Remove("S9SignedWeek");
+                doc.Remove("S9WeekStart");
                 doc["ClearedRunIds"]=null;doc["Runs"]=new JsonArray();
                 rebaseOnlineTime?.Invoke(doc);
                 db.Save(uid,"period_connection",doc);
@@ -173,20 +186,22 @@ internal static partial class GmNativeGlobal
             case 2586:
                 db.Save(uid,"daily_attendance",new JsonObject
                 {
-                    ["Edition"]=2,["StartDay"]=day,["ClaimedDaysMask"]=0,["ComeAgainClaimed"]=false,["ObservedAt"]=db.Now
+                    ["Edition"]=2,["StartDay"]=DateTimeOffset.FromUnixTimeSeconds(db.Now).ToOffset(China).AddHours(-6).ToString("yyyy-MM-dd",CultureInfo.InvariantCulture),["ClaimedDaysMask"]=0,["ComeAgainClaimed"]=false,["ObservedAt"]=db.Now
                 });
                 break;
-            case 228:ResetPc(db,uid,day,"timepoint");break;
+            case 228:ResetPc(db,uid,day,"timepoint",rebaseOnlineTime);break;
             default:throw new InvalidDataException("该活动没有可重置的进度。");
         }
     }
 
-    private static void ResetPc(Store db,long uid,string day,string scope)
+    private static void ResetPc(Store db,long uid,string day,string scope,Action<JsonObject>? rebaseOnlineTime)
     {
         var progress=db.Doc(uid,"pcroom_state")??new JsonObject();
         bool daily=scope is "daily" or "all" or "timepoint"||Field(progress,"DayKey","")!=day;
         bool period=scope is "period" or "all" or "timepoint";
         progress["DayKey"]=day;
+        if(daily)rebaseOnlineTime?.Invoke(progress);
+        if(scope is "rental" or "all"||Field(progress,"LegendaryRentalDay","")!=day)progress.Remove("S9RentalCharacters");
         foreach(string key in new[]{"OnlineSeconds","QqClaimedMask","TimePointDailyClaimedMask"})
             if(daily||progress[key]==null)progress[key]=0;
         foreach(string key in new[]{"TimePointPeriodProgress","TimePointPeriodClaimedMask"})
@@ -199,21 +214,21 @@ internal static partial class GmNativeGlobal
         db.Save(uid,"pcroom_state",progress);
     }
 
-    private static object EventView(Store db,Config cfg,long? uid,string day,bool edited)
+    private static object EventView(Store db,Config cfg,long? uid,string day,bool edited,bool routeApplied)
     {
         var entries=cfg.Overrides();
         int tier=Field(cfg.Doc,"PcRoomTier",0),fatigueBonus=Field(cfg.Doc,"PcRoomFatigueBonus",0);
         var info=PcTiers[tier];
         var tiers=PcTiers.Select((t,i)=>new {tier=i,name=t.Name,premiumType=t.Type,buffIndex=t.Buff,expPercent=t.Exp,
-            summary=i==0?"关闭网吧特权。":$"原生档位的经验加成为 {t.Exp}%。{Preview}"}).ToArray();
+            summary=i==0?"关闭网吧特权。":$"普通地下城打怪经验加成 {t.Exp}%。"}).ToArray();
         var pc=uid is {} owner?db.Doc(owner,"pcroom_state"):null;
         bool today=Field(pc,"DayKey","")==day;
         long seconds=today?Field(pc,"OnlineSeconds",0L):0;
         int daily=today?Field(pc,"TimePointDailyClaimedMask",0):0,period=Field(pc,"TimePointPeriodClaimedMask",0),
             steps=Field(pc,"TimePointPeriodProgress",0);
         var progress=uid==null?null:new {accountId=uid,dayKey=day,onlineSeconds=seconds,
-            reachedQqStages=seconds==0?0:(int?)null,qqClaimedMask=today?Field(pc,"QqClaimedMask",0):0,
-            timePointDailyClaimedMask=daily,timePointPeriodProgress=steps,timePointPeriodClaimedMask=period,
+            reachedQqStages=tier is 1 or 2?Serve100.Game.LocalPcRoomRules.ReachedQqStages(seconds):0,qqClaimedMask=today?Field(pc,"QqClaimedMask",0):0,
+            timePointReachedStages=Serve100.Game.LocalPcRoomRules.ReachedStages(seconds),timePointDailyClaimedMask=daily,timePointPeriodProgress=steps,timePointPeriodClaimedMask=period,
             loginRewardClaimedToday=Field(pc,"LoginRewardDay","")==day,legendaryRentalClaimedToday=Field(pc,"LegendaryRentalDay","")==day,
             rent3thClaimedToday=db.Value("SELECT 1 FROM native_pcroom_rental_day WHERE account_id=@p0 AND day=@p1",uid,day)!=null};
         var pcRoom=new {tier,tierName=info.Name,premiumType=info.Type,buffIndex=info.Buff,fatigueBonus,maximumFatigueBonus=156,
@@ -251,6 +266,6 @@ internal static partial class GmNativeGlobal
                 resettable=a.Reset!=null,resetScope=a.Reset,protocolSummary=a.Protocol,pvfSource=a.Source,accountProgressSummary=Summary(a.Id)};
         }).ToArray();
         return new {revision=cfg.Tag,configVersion=cfg.Version,nowUnix=db.Now,isDefault=tier==0&&fatigueBonus==0&&entries.Count==0,
-            accountId=uid,pcRoom,activities,gameplayApplied=false,message=edited?Stored:Preview};
+            accountId=uid,pcRoom,activities,gameplayApplied=edited&&routeApplied,message="重新选角刷新活动入口。回归、优享和探险记仍需满足各自条件。网吧等级及疲劳配置在重新选角后刷新。"};
     }
 }

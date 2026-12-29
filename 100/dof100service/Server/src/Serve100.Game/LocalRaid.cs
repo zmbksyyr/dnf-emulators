@@ -190,6 +190,10 @@ public static class LocalRaid
                 return Expired();
             }
             var next=raid with {Timer=update,Classic=field};
+            if(raid.Siroco is {} doorsRun&&context.Snapshot.Get<LocalDungeonState>() is
+                {Gate:LocalSirocoRun.Gate,Phase:LocalDungeonPhase.Ready,DungeonCleared:false,Definition:{} gateMap} visit
+                &&doorsRun.SoloGate(gateMap.Id)&&visit.Current(account)&&LocalSirocoRun.GateExpired(visit,guide.Time))
+                return Result(new("ReturnExpired",character,raid.Key,next,channel));
             // SANITY HEAL BUFF ALWAYS GUIDE: every five seconds in camp. In battle
             // the same clock advances without restoring the player's gauge.
             if(single&&clock.Running&&raid.Sanity<100&&context.Snapshot.Get<LocalDungeonState>() is null or {Phase:LocalDungeonPhase.Idle})
@@ -271,7 +275,12 @@ public static class LocalRaid
                 if(!ready||raid.Timer!=null)return Refused(raid.Timer is null&&assets is not null
                     ?AdmissionRefusal(raid,assets,guide!.Time.GetUtcNow(),!free):null,"AdmissionUnavailable");
                 var starting=raid with {Timer=LocalRaidTimer.Begin(guide!.Time)};
+                // 多人开战走 LocalRaidPark，只有一人普通希洛克使用任选门顺位。
+                if(raid.Siroco is {Single:false} doors)
+                    starting=starting with {Siroco=doors with {SoloGateRanks=[1,2,3,4]}};
                 if(single||free)return Result(new("Starting",character,raid.Key,starting,channel));
+                if(raid.Classic is {Prey:true,Single:false} prey)
+                    starting=starting with {Classic=prey with {Towers=new(character.Id)}};
                 // Multi-member admission uses the separate shared transaction. Only a solo paid ticket can be returned here.
                 if(classic)starting=starting with {PaidGuideTicket=PaidTicket(tickets[0]),
                     PaidClassicWeek=WeeklyReceiptPeriod(guide!.Time.GetUtcNow())};

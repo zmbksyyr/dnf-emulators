@@ -300,9 +300,24 @@ internal static class WeeklyMissionTests
         await Click(1,true);await Click(1,false);await Click(2,true);
         Check.True((await f.Store.ReadSupportAsync(f.Account,now,default))!.Attendance is {DungeonClaimed:1,ClaimedMask:1,WelcomeClaimed:true});
         Check.True(new uint[]{490023252,490023280,490023294}.All(id=>f.Assets.Items.Count(r=>r.Template.TemplateId==id)==1));
+        // 06:00 只跨一次游戏日，时钟回拨、再向前和无资格账号均不得补出签到天数。
+        async Task<LocalSupportState> Visit(DateTimeOffset at)
+        {
+            var current=(await f.Store.ReadSupportAsync(f.Account,at,default))!;
+            return (await f.Store.TouchAttendanceAsync(f.Account,current,at,default))!;
+        }
+        Check.True((await Visit(At(23,5,59))).Attendance is {Days:1,DayKey:20261222});
+        Check.True((await Visit(At(23,6))).Attendance is {Days:2,DayKey:20261223});
+        Check.True((await Visit(At(23,5,59))).Attendance is {Days:2,DayKey:20261223});
+        Check.True((await Visit(At(23,6))).Attendance is {Days:2,DayKey:20261223});
         f.Time.Now=now.AddDays(2);
         await Play(f,("dungeon-settlement:v1:expired:result",new{Dungeon=100000151u},new{}));
         Check.Equal(10,(await f.Store.ReadSupportAsync(f.Account,f.Time.Now,default))!.Attendance!.DungeonClears);
+        var inactive=JsonNode.Parse(f.Document("return_system")!)!.AsObject();
+        inactive["UserType"]=0;
+        inactive["Extra"]!["EventAttendanceDayKey"]=20261222;
+        f.Write("return_system",inactive.ToJsonString());
+        Check.True((await Visit(At(23,6))).Attendance is {Days:2,DayKey:20261222});
     }
     private static LocalAssetsSnapshot With(LocalAssetsSnapshot assets,params (string Key,object Input,object Result)[] rows)
         =>assets with {Receipts=assets.Receipts.AddRange(rows.Select(row=>KeyValuePair.Create(row.Key,

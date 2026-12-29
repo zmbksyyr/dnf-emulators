@@ -62,6 +62,7 @@ internal static partial class DungeonDropIntegrationTests
         yield return("A21 seals TCP multiple same-ID rewards ordinary boundaries zero wins and policy provenance",A21MultipleSeals);
         yield return("World complete material recipe and emblem TCP preserves additive sources rollback UID replay and reconnect",CompleteWorldTcp);
         yield return("First hunt TCP commits source index together with death preserves rollback pickup replay and reconnect",FirstHuntTransactions);
+        yield return("First hunt TCP reads assisted and friendly APC 0111 kills on replay and next hunt",FirstHuntAssisted);
         yield return("First hunt TCP unknown COMMIT stops owner and reloads committed qualification without repeating first reward",FirstHuntUnknownCommit);
     }
     private static readonly string Hash=new('A',64);

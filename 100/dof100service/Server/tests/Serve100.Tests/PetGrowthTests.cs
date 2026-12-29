@@ -30,16 +30,20 @@ internal static class PetGrowthTests
         yield return("Pet growth dedicated proof rejects forged EXP fields death and unfed unknown pets",Proof);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return("Actual PVF golden Bobi experience table55 maximum20 and native cumulative315 boundary",Actual);}
+    {
+        yield return("Actual PVF golden Bobi experience table55 maximum20 and native cumulative315 boundary",Actual);
+        yield return("Pet growth quest forms use PVF floors, satiety clock, room receipt and N102 through level 50",QuestForms);
+    }
     private static LocalSpecialAsset Pet(LocalAccountSnapshot account)=>account.Selected!.Gameplay.SpecialAssets.Items.Single();
-    private static async Task<(QuestCinematicTests.Fixture F,Catalog C,LocalDungeonState Run)> Create()
+    private static async Task<(QuestCinematicTests.Fixture F,Catalog C,LocalDungeonState Run)> Create(
+        LocalSpecialTemplate? actual=null,ILocalPetCareCatalog? careCatalog=null)
     {
         var f=await QuestCinematicTests.Fixture.Create("pet-growth");var c=new Catalog();var character=f.Account.Selected!;
-        var template=SpecialAssetsTests.Template(LocalSpecialItemKind.Pet,id:100330838) with {ResourceHash=Hash};
+        var template=actual??(SpecialAssetsTests.Template(LocalSpecialItemKind.Pet,id:100330838) with {ResourceHash=Hash});
         var profile=LocalSpecialAssetsRules.PlanGrant(character.Gameplay,[LocalGiftSpecialRewards.Pet(template,DateTimeOffset.UtcNow,"Bobi")]);
         await f.Save(character with {Gameplay=profile});character=f.Account.Selected!;
         await f.Save(character with {Gameplay=character.Gameplay with {SpecialAssets=character.Gameplay.SpecialAssets with {Items=[Pet(f.Account) with {Location=3,Slot=26}]}}});
-        var care=LocalPetCareRules.Plan(f.Account,f.Assets,c,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),LocalPetClockMode.Spending,false);
+        var care=LocalPetCareRules.Plan(f.Account,f.Assets,careCatalog??c,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),LocalPetClockMode.Spending,false);
         using(var write=await f.Store.PreparePetCareAsync(f.Account,f.Assets,care,default))
         {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
         var room=new LocalDungeonRoom(0,0,76126,[new(1,5,0),new(2,5,0)]);
@@ -51,14 +55,14 @@ internal static class PetGrowthTests
     }
     private static CommandContext Context(QuestCinematicTests.Fixture f,LocalDungeonState run)=>f.Context() with
         {Snapshot=f.Context().Snapshot with {Modules=f.Context().Snapshot.Modules!.SetItem(typeof(LocalDungeonState),run)}};
-    private static LocalDungeonCombatExecutor Executor(QuestCinematicTests.Fixture f,Catalog c,ILocalDungeonDropCatalog? drops=null)=>new(f.Store,f.Catalog,
+    private static LocalDungeonCombatExecutor Executor(QuestCinematicTests.Fixture f,ILocalPetGrowthCatalog c,ILocalDungeonDropCatalog? drops=null)=>new(f.Store,f.Catalog,
         new LocalGameplayRulesTests.ProgressionCatalog(),new NoExperience(),new FoundationExecutor(),true,drops,petGrowth:c);
     private static LocalDungeonDeathCommand Death(QuestCinematicTests.Fixture f,ushort actor)
     {
         byte[] body=new byte[74];BinaryPrimitives.WriteUInt32LittleEndian(body,actor);BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),f.Account.Selected!.Id);
         return new(actor,f.Account.Selected.Id,body.ToImmutableArray());
     }
-    private static async Task<LocalDungeonCombatOutcome> Apply(QuestCinematicTests.Fixture f,Catalog c,LocalDungeonState run,ushort actor,
+    private static async Task<LocalDungeonCombatOutcome> Apply(QuestCinematicTests.Fixture f,ILocalPetGrowthCatalog c,LocalDungeonState run,ushort actor,
         ILocalDungeonDropCatalog? drops=null)
     {
         var effect=await Executor(f,c,drops).ExecuteAsync(Death(f,actor),Context(f,run),default);using var prepared=effect.Prepared;
@@ -168,5 +172,39 @@ internal static class PetGrowthTests
         var care=new LocalPetCareCatalog(provider);care.Prepare();var growth=new LocalPetGrowthCatalog(provider,care);growth.Prepare();var definition=growth.Get(100330838)!;
         Check.Equal(55,definition.Thresholds.Length);Check.Equal(315u,definition.Thresholds[18]);Check.Equal((byte)20,LocalPetGrowthRules.Level(definition,315));Check.True(growth.Get(63023) is null);
         return Task.CompletedTask;
+    }
+    private static async Task QuestForms()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var quests=new LocalQuestCatalog(provider);
+        quests.Prepare([2102,2104,2105,2108,2109,2110,2111,2112,20624,20625,20626,20627,20628]);
+        var commerce=new LocalCommerceCatalog(provider);
+        var care=commerce.PetCare;var growth=commerce.PetGrowth;
+        care.Prepare(quests.All);growth.Prepare();
+        var forms=quests.All.Select(q=>q.PetQuest!).ToArray();
+        var templates=forms.SelectMany(s=>s.Sources).Concat(forms.Where(s=>s.Output!=null).Select(s=>s.Output!.TemplateId)).Distinct().ToArray();
+        Check.Equal(18,templates.Length);
+        foreach(uint id in templates)
+        {
+            var d=growth.Get(id)!;
+            Check.True(d.Pet.QuestForm&&d.Pet==care.GetPet(id));
+            Check.Equal((byte)50,LocalPetGrowthRules.Level(d,d.Thresholds[48]));
+        }
+        Check.True(growth.Get(63007) is null&&care.GetPet(63007) is null&&growth.Get(63023) is null);
+        Check.Equal((byte)20,growth.Get(100330838)!.Pet.MaximumLevel);
+        Check.Bytes(Convert.FromHexString("200096030000"),LocalPetGrowthPackets.Experience(32,0,918));
+        Check.Throws<ProtocolException>(()=>LocalPetGrowthPackets.Experience(51,0,0));
+        var source=new LocalPvfSpecialTemplates(provider);source.Prepare([63001]);
+        var (f,_,run)=await Create(source.Get(63001)!,care);
+        Check.True(Pet(f.Account).Pet is {Level:1,Exp:0,SatietyClock.Mode:LocalPetClockMode.Spending});
+        var first=await Apply(f,growth,run,402);
+        Check.True(first.PetGrowth is null);
+        var clear=await Apply(f,growth,first.Run,403);
+        Check.Equal(new LocalPetGrowthNotification(20,0,316),clear.PetGrowth);
+        Check.Equal((byte)32,LocalPetGrowthRules.Level(growth.Get(63001)!,918));
+        Check.True((await Apply(f,growth,clear.Run,403)).PetGrowth is null);
+        await f.Reconnect(Guid.NewGuid());
+        Check.True(Pet(f.Account).Pet is {Level:20,Exp:316});
     }
 }

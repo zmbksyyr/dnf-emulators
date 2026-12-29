@@ -71,6 +71,9 @@ public sealed record LocalItemAttributes(uint QualitySeed,ushort Durability,byte
     public bool DisjointRestricted {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool BanTransportStone {get;init;}
+    // 优享礼遇装备租赁：0 非租件，9 主套，10 增益套。到期回收只认这个服务端标记与三条限制。
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public byte PrivilegeLease {get;init;}
     // Using the receiver as material later can lift only the inheritance restriction.
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool InheritedTransportRestriction {get;init;}
@@ -368,7 +371,8 @@ public static class LocalItemRules
         {Amalgamation:0,FusionGrades:0,FusionSource:null,ChangeAbility:0,PendingChangeAbility:0}
         // 新生成的可堆叠道具不允许带来源不明的附加数据；已有道具的使用走 OrdinaryNew。
         &&(row.Template.Kind==LocalItemKind.Stackable?PlainCore(row)||LocalMonsterCardRules.RankedNew(row):OrdinaryNew(row)||ReinforcedOrdinaryNew(row)||ForgedOrdinaryNew(row)
-            ||AmplifiedOrdinaryNew(row)||LocalMythologyRules.SupportedNew(row)||LocalOzmaCompound.SupportedNew(row));
+            ||AmplifiedOrdinaryNew(row)||LocalMythologyRules.SupportedNew(row)||LocalOzmaCompound.SupportedNew(row)
+            ||LocalPrivilegeLeaseRules.NewLease(row));
     private static bool AmplifiedOrdinaryNew(LocalItemAsset row)
     {
         if((!row.Template.PvfGiftItem&&row.Template.Kind!=LocalItemKind.Weapon&&!row.Template.WornSlotIsNative)

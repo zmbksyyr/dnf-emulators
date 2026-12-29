@@ -435,7 +435,10 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     command=new LocalDungeonEnterCommand(dungeon.Dungeon,LocalDungeonPackets.SupportedOptions(dungeon),dungeon.QuestHint,
                         LocalDungeonPackets.SupportedTrainingOptions(dungeon))
                         {Difficulty=dungeon.Difficulty,ChallengeStage=dungeon.Field5,PartySize=partySize};break;
-                case 37: LocalDungeonPackets.ReadLoaded(packet.Body);command=new LocalDungeonLoadedCommand();break;
+                case 37:
+                    LocalDungeonPackets.ReadLoaded(packet.Body);
+                    command=new LocalDungeonLoadedCommand{TraceTeam=LocalBlackCrowEliteModule.TraceTeam(context)};
+                    break;
                 case 191: var control=LocalDungeonPackets.ReadSceneControl(packet.Body);command=new LocalDungeonSceneControlCommand(control.State,control.Kind);break;
                 case 45:
                     var destination=LocalDungeonPackets.ReadMove(packet.Body);

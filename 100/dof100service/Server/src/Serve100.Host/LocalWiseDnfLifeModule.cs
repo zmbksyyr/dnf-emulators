@@ -37,6 +37,12 @@ public static class LocalWiseDnfLifeModule
     public static async Task<RouteResult> HandleAsync(WirePacket packet,RouteContext context,byte[] accepted,CancellationToken token)
     {
         var request=Read(packet.Body);
+        if(!LocalFestivalCalendar.Active(2585))
+        {
+            bool query=request.Action==LocalWiseDnfLifeAction.Refresh;
+            await Send(1,1873,query?accepted:[0,1,0,0,0,0,0,0]);
+            return new(query?"NativeLoginQueryAccepted":"NativeLoginQueryRejected","event=2585 closed");
+        }
         var outcome=await Submit(context.Session,request,token);
         bool rejected=outcome is {Result:LocalWiseDnfLifeStatus.Rejected};
         await Send(1,1873,rejected?[0,1,0,0,0,0,0,0]:accepted);
@@ -55,7 +61,7 @@ public static class LocalWiseDnfLifeModule
     /// <summary>进图扣了增益次数后，把剩余次数刷给客户端。</summary>
     public static async ValueTask ProjectAsync(RouteContext context,ushort sequence,CancellationToken token)
     {
-        if(await Submit(context.Session,new(LocalWiseDnfLifeAction.Refresh,0,0),token) is {Reason:null} outcome)
+        if(LocalFestivalCalendar.Active(2585)&&await Submit(context.Session,new(LocalWiseDnfLifeAction.Refresh,0,0),token) is {Reason:null} outcome)
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2035,sequence,
                 State(outcome.State,checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds()))),token);
     }

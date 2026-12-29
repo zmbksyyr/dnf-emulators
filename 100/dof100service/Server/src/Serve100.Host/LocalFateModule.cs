@@ -316,14 +316,14 @@ public static class LocalFateModule
                     throw new ProtocolException("Unsupported activity route");
                 }
                 // 原生首登在 C8 和 C4 后已下发完整 N108。C120 不再用三项旧列表覆盖活动 NPC 的开放条件。
-                if(packet.Opcode==120 && definition is not null && account?.Selected is not null
+                if(packet.Opcode==120 && account?.Selected is not null
                     && account.Phase==LocalEntryPhase.Selected
                     && !(Serve100.Protocol.Native.NativeGameCodec.Enabled && NativeFinishedModule.FirstLoginMode))
                 {
                     LocalEntryPackets.ReadEmptyRequest(packet.Body);
-                    var passActive=battlePass?.Active(DateTimeOffset.UtcNow)==true;
-                    await Send(context,packet.Sequence,0,108,LocalFatePackets.EventVisibility108(
-                        LocalServerActivities.Current.Where(id=>id!=2520||passActive).ToArray(),passActive?checked((uint)battlePass!.EndsAt):null),token);
+                    var template=Serve100.Protocol.Native.NativeFinishedTemplates.AfterSelect.Single(row=>row.Opcode==108);
+                    var calendar=NativeFinishedModule.PushBody(template,account,battlePass);
+                    await Send(context,packet.Sequence,0,108,LocalFestivalModule.Calendar(calendar),token);
                 }
                 var result=await inner.HandleAsync(packet,context,token);
                 if(result.Outcome=="LocalEntryTownLoading" && definition is not null)
@@ -347,6 +347,11 @@ public static class LocalFateModule
                 // Obes sends -1/-1 and zero coordinates for the return button.
                 // Resolve only that exact marker; Game still checks the actual and
                 // declared camp, level, phase, owner and the frozen NPC0 route.
+                if(!LocalFestivalCalendar.Active(4171)&&request.DestinationNpc==definition!.Town.CampNpc)
+                {
+                    await Send(context,packet.Sequence,1,36,LocalEntryPackets.TownChangeRejected(request.Town,request.Area),token);
+                    return new("LocalFateTownRejected","Event closed");
+                }
                 var returnPoint=definition!.Town.Seria;
                 var target=LocalFatePackets.IsNpcReturnSentinel(request)?request with
                     {Town=returnPoint.Town,Area=checked((byte)returnPoint.Area),X=returnPoint.X,
@@ -539,6 +544,8 @@ public static class LocalFateModule
                 if(outcome.Ground is {Claimed:false} ground)
                     Notice(40,LocalFatePackets.Ground40(actor.Id,ground.X,ground.Y,ground.SceneSlot,LocalFatePackets.GroundCore153(ground.Template.TemplateId)));
                 Ack(1919,LocalFatePackets.NodeAck());State();
+                if(!outcome.ActiveQuests.IsEmpty)
+                    Notice(561,LocalQuestsPackets.Active(outcome.ActiveQuests.Select(q=>new LocalActiveQuestWire(q.Id,q.Remaining)).ToArray()));
                 break;
             case LocalFateStatus.Result:case LocalFateStatus.ResultReplay:
                 var saved=character.Gameplay.Fate.Run??throw new ProtocolException("Activity result omitted its frozen run");

@@ -31,12 +31,12 @@ public static class LocalDungeonSpecialRewardPackets
         =>Remaining([(100000002U,remaining)]);
     public static byte[] Remaining(IReadOnlyList<(uint Dungeon,byte Remaining)> rows)
     {
-        // Nine daily rows, plus three Oculus, three Exile and four weekly Black Crow entries.
-        if(rows.Count is 0 or >19||rows.Select(row=>row.Dungeon).Distinct().Count()!=rows.Count
+        // Nine daily rows, three Oculus, three Exile, four Black Crow and the Revelation account reward.
+        if(rows.Count is 0 or >20||rows.Select(row=>row.Dungeon).Distinct().Count()!=rows.Count
             ||rows.Any(row=>row.Dungeon is not (100000002 or 100000176 or 100000177 or 100000178 or 100000179
                 or 100000522 or 100000523 or 100000524 or 100000525
                 or 100000007 or 400000389 or 100002669 or 100000381 or 100000386 or 100002668
-                or 100000521 or 100000526 or 100000527 or 100002663)||row.Remaining>32))
+                or 100000521 or 100000526 or 100000527 or 100002663 or 100000548)||row.Remaining>32))
             throw new ProtocolException("Special reward remaining snapshot exceeds its supported limits");
         var writer=new PacketWriter(1+5*rows.Count).U8((byte)rows.Count);
         foreach(var row in rows)writer.U32(row.Dungeon).U8(row.Remaining);

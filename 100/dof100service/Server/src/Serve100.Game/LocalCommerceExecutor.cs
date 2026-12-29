@@ -387,7 +387,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 case LocalNpcBuyCommand buy:
                     var offer=emergencyCube?catalog.ResolveEmergencyCube(buy.Template):dungeonRoom is null?catalog.ResolveNpc(character,buy.Npc,buy.Shop,buy.Template)
                         :catalog.ResolveDungeonNpc(character,run!.Definition!,dungeonRoom,buy.Npc,buy.Shop,buy.Template);
-                    if(offer.Purchase is not null)
+                    if(offer.Purchase is not null||buy.Shop==LocalGoldenDustRules.Shop||buy.Npc==LocalGoldenDustRules.Npc)
                         return await new LocalNpcPurchaseExecutor(store,catalog,clock).ExecuteAsync(account,before,buy,context,token,dungeonRoom is null?null:run);
                     uint count=offer.Equipment?buy.Count<=1?1u:throw new InvalidDataException("Equipment purchase requires one instance"):buy.Count;
                     if(count is <1 or >ushort.MaxValue)throw new InvalidDataException("NPC purchase amount outside native range");

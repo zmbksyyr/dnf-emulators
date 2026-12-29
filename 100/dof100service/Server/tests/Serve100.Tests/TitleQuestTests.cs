@@ -24,6 +24,8 @@ internal static partial class TitleQuestTests
         yield return("Title book refreshes the new character once when reselect skips 143",Reselect);
         yield return("A21 completed title refresh keeps the stored item and does not create local progress",Imported);
         yield return("Title pickup amounts, party requirement, SP return and scoped consumables",DungeonEvents);
+        yield return("Title C33 counter reads live Fiend bosses and rejects duplicate, dead or unpaid attacks",FiendCounter);
+        yield return("Title six postal sections require a new final slot and survive SQLite replay",PostalSections);
         if(Program.ExternalFixtures.Length!=0)
         {
             yield return("Title quest PVF and local TCP replay nine back attacks from 405 to 396",NativeProgress);
@@ -38,7 +40,8 @@ internal static partial class TitleQuestTests
         :SessionCommand,IModuleOutcome
     {
         public string Status=>"TestScene";
-        public ImmutableArray<IModuleState> StateChanges=>[Account,Assets,Run];
+        public LocalRaidState? Raid {get;init;}
+        public ImmutableArray<IModuleState> StateChanges=>Raid is {} raid?[Account,Assets,Run,raid]:[Account,Assets,Run];
     }
     private sealed class Executor:ICommandExecutor
     {

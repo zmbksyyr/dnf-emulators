@@ -28,10 +28,34 @@ public sealed class LocalTitleQuestModule(Func<ImmutableArray<LocalTitleRule>> l
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var before=context.Session.Snapshot;
-            var result=await inner.HandleAsync(packet,context,token);
+            var result=packet is {Class:1,Opcode:33,Body.Length:>=4}
+                &&titles._rules.Value.TryGetValue(BinaryPrimitives.ReadUInt16LittleEndian(packet.Body.AsSpan(2)),out var rule)
+                &&!rule.CounterBosses.IsDefaultOrEmpty
+                ?await titles.CounterAsync(rule,packet,context,token)
+                :await inner.HandleAsync(packet,context,token);
             await titles.AfterAsync(before,packet,context,token);
             return result;
         }
+    }
+
+    private async ValueTask<RouteResult> CounterAsync(LocalTitleRule rule,WirePacket packet,RouteContext context,CancellationToken token)
+    {
+        var dto=LocalQuestsPackets.ReadTrigger(packet.Body);
+        var result=LocalGameplayStatus.Rejected;
+        byte[] reply=LocalQuestsPackets.Rejected(7);
+        if(dto is {Trigger:0,Increment:0}&&context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {} hero
+            &&!ImportedCell(context.Session,hero,rule.Category,rule.Slot))
+        {
+            var command=new LocalTitleQuestCommand(rule,1,packet.Sequence){CounterEvent=true};
+            var effect=await context.Session.SubmitAsync(command,token);
+            if(effect.Outcome is not LocalTitleQuestOutcome outcome||outcome.Result==LocalGameplayStatus.LeaseLost)
+                throw new ProtocolException("Title counter lost its owner");
+            result=outcome.Result;
+            if(result is LocalGameplayStatus.Progressed or LocalGameplayStatus.Completed or LocalGameplayStatus.Unchanged)
+                reply=LocalQuestsPackets.Triggered(dto.Id,LocalTitleQuestRules.Remaining(outcome.Account.Selected!,rule));
+        }
+        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,33,packet.Sequence,reply),token);
+        return new("LocalTitleCounter"+result);
     }
 
     // 计时依附当前连接，切角色、进副本、换频道均丢弃。用单调时钟，正常心跳也会检查到期。
@@ -83,7 +107,7 @@ public sealed class LocalTitleQuestModule(Func<ImmutableArray<LocalTitleRule>> l
         var prior=before.Get<LocalAssetsSnapshot>();
         bool inventory=entering||old!.Level!=hero.Level||old.Gameplay.SpecialAssets.Items!=hero.Gameplay.SpecialAssets.Items
             ||assets!=null&&assets.Current(account)&&(prior==null||prior.Items!=assets.Items||prior.Weapons!=assets.Weapons);
-        if(inventory||due)
+        if(inventory||due||hero.Gameplay.PendingTitleSections is {Count:>0}&&hero.Gameplay.Mailbox.Mails.Count(m=>!m.Deleted)<100)
         {
             await ReviewAsync(context,hero,inventory,due,token);
             if(session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is not {} updated||updated.Id!=hero.Id)return;

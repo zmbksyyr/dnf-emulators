@@ -17,6 +17,7 @@ namespace Serve100.Tests;
 internal static partial class LocalDungeonSettlementTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases() {
+        yield return ("wedding-trial-pvf",WeddingTrialPvf);
         yield return ("Story navigation keeps seven cached scenes and requires three current-run objectives",StoryNavigation);
         yield return ("Story boss deaths reuse the combat actor across seven PVF ending scenes",StoryBossDeaths);
         yield return ("Story combat settlement TCP PVF ClearMap HuntMonster HuntEnemy absent early late C117 and C46",StoryCombatSettlement);
@@ -29,6 +30,7 @@ internal static partial class LocalDungeonSettlementTests
         yield return ("Story reports 12430 12376 12483: accept then C15 C16 C37 without quest hint",ReportedStoryGates);
         yield return ("Story cinematic terminals 12137 12386 12394 12398 12109 7964 wait for all movie blockers",StoryCinematicTerminals);
         yield return ("Story target layers",StoryTargetLayers);
+        yield return ("Dungeon elevator PVF ordinary and story C39 N254 C45",ElevatorRooms);
         yield return ("Story town NPC visibility",StoryTownNpcVisibility);
         yield return ("Story special layers 12424 return",ChaosReturn);
         foreach(var test in ClearExperienceCases())yield return test;

@@ -30,6 +30,23 @@ public sealed class LocalInventoryActionCatalog(PvfResourceProvider provider,Loc
     private readonly Lazy<ImmutableHashSet<ushort>> _eventCells=new(()=>EventCells(provider.ReadText("etc/titlebook.etc",1048576)));
     private readonly Lazy<ImmutableDictionary<uint,uint>> _upgrades=new(()=>BrightTable(provider.ReadText("etc/brightemblem_chn.etc",1048576)));
     private readonly ConcurrentDictionary<uint,int?> _stoneTypes=new();
+    private readonly ConcurrentDictionary<uint,LocalInventoryAction?> _dungeonTickets=new();
+    public LocalInventoryAction? DungeonTicket(uint item)=>_dungeonTickets.GetOrAdd(item,id=>
+    {
+        if(!_resources.Index("stackable").ContainsKey(id))return null;
+        var script=new GiftResourceScript(_resources.Text(_resources.Resolve("stackable",id)));
+        string action=script.Section("action type");
+        if(action=="`[add crackofdaybreak dungeon enter count]` 1"&&script.Section("cool time")=="10000"
+            &&script.Section("stack limit")=="1"&&script.Section("daily delete item")=="1")
+            return LocalInventoryAction.DaybreakExtra;
+        if(!action.StartsWith("`[add charac and account dungeonincount",StringComparison.Ordinal)
+            ||script.Section("action usable place")!="`[seria room]` `[village]`"||script.Section("use action packet")!="1"
+            ||script.Section("stack limit")!="1"||script.Section("weekly delete item")!="4")return null;
+        string operands=$" 1 1 {LocalCountedDungeon.Revelation}";
+        if(action=="`[add charac and account dungeonincount]`"+operands)return LocalInventoryAction.RevelationExtra;
+        if(action=="`[add charac and account dungeonincount reward]`"+operands)return LocalInventoryAction.RevelationRewardExtra;
+        return null;
+    });
     private readonly ConcurrentDictionary<int,StoneRule> _stoneRules=new();
     public ILocalEmblemCatalog Emblems=>emblems;
 
@@ -163,7 +180,6 @@ public sealed class LocalInventoryActionCatalog(PvfResourceProvider provider,Loc
         }
         string? required=id switch
         {
-            10306646=>"`[add crackofdaybreak dungeon enter count]` 1",
             LocalInventoryActionRules.Ticket=>"`[bright emblem upgrade]`",
             LocalInventoryActionRules.Converter=>"`[ozma dedicated converter]`",
             >=490021205 and <=490021207=>"`[add ozma dedicated option]` "+(id-490021205).ToString(CultureInfo.InvariantCulture),

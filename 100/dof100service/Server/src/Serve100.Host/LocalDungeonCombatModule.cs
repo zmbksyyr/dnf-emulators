@@ -198,20 +198,17 @@ public static class LocalDungeonCombatModule
             (uint symbol,uint damage) report;
             try{report=LocalRaidPackets.ReadSirocoDamage(packet.Body);}
             catch(ProtocolException){return new("SirocoDamageMalformed");}
+            var result=await context.Session.SubmitAsync(new LocalSirocoDamageCommand(report.symbol,report.damage),token);
             if(LocalRaidPackets.SirocoGuardian(report.symbol))
             {
-                var snapshot=context.Session.Snapshot;
-                uint first=snapshot.Get<LocalRaidState>() is {ValidSiroco:true,Siroco:{} siroco}?(siroco.Single?100000387u:100000231u):0;
-                if(first==0||snapshot.Get<LocalDungeonState>() is not {Gate:LocalSirocoRun.Gate,Phase:LocalDungeonPhase.Ready,Definition:{} map}
-                    ||map.Id!=first+report.symbol-203)return new("SirocoGuardianRejected");
+                if(result.Outcome is not LocalSirocoDamageOutcome {Status:"Guardian"})return new("SirocoGuardianRejected");
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,570,packet.Sequence,
                     LocalRaidPackets.SirocoGuardianDefeated(report.symbol)),token);
                 return new("SirocoGuardianDefeated");
             }
-            var result=await context.Session.SubmitAsync(new LocalSirocoDamageCommand(report.symbol,report.damage),token);
             if(result.Outcome is not LocalSirocoDamageOutcome {Next:{} run})return new("SirocoDamageRejected");
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,570,packet.Sequence,
-                LocalRaidPackets.SirocoDamage(report.symbol,report.damage)),token);
+                LocalRaidPackets.SirocoDamage(report.symbol,run.SirocoDamage)),token);
             if(run.SirocoDamage==LocalSirocoDamage.Lethal&&run.PendingSirocoDeath is not null)
             {
                 var commit=await context.Session.SubmitAsync(new LocalSirocoDrainCommand(run.RunId,LocalRaidModule.CurrentOfficers(context)),token);
@@ -285,6 +282,9 @@ public static class LocalDungeonCombatModule
                 var bodies=new List<(ushort Opcode,byte[] Body)>();
                 if(!widePassive)
                 {
+                    // N254 必须先于 N38 让原生电梯停稳，重复 C39 不重发。
+                    if(outcome.ElevatorStopped)
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,254,sequence,new byte[]{0,1}),token);
                     // The session has committed the death. Its notice needs only
                     // those frozen drops, not a second read of adventure progress.
                     var notice=LocalDungeonDropPackets.DeathNotice(outcome.Actor,
@@ -347,6 +347,13 @@ public static class LocalDungeonCombatModule
                 }
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.AbaddonMailId!=0)
                     await LocalAbaddonModule.ProjectMailAsync(outcome.Account,outcome.AbaddonMailId,context,sequence,token);
+                if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.OzmaMailId!=0
+                    &&outcome.Run.Definition?.Id==LocalCountedDungeon.Revelation)
+                {
+                    await LocalCommerceModule.ProjectMailAlarmAsync(context,sequence,outcome.Account,token);
+                    await LocalDungeonSpecialRewardsModule.ProjectAsync(context,sequence,token,revelation:true);
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,707,sequence,[]),token);
+                }
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.OzmaMailId!=0
                     &&outcome.Run.Gate==LocalSirocoChallenge.Gate)
                 {

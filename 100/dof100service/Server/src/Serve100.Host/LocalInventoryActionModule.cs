@@ -43,13 +43,15 @@ public static class LocalInventoryActionModule
             return result;
         }
     }
-    public static LocalInventoryActionCommand? Parse(ushort opcode,ushort sequence,ReadOnlySpan<byte> body,Func<uint,bool>? isStone=null)
+    public static LocalInventoryActionCommand? Parse(ushort opcode,ushort sequence,ReadOnlySpan<byte> body,Func<uint,bool>? isStone=null,
+        Func<ushort,uint>? bagTemplate=null,Func<uint,LocalInventoryAction?>? dungeonTicket=null)
     {
         if(opcode==44)
         {
             var use=LocalPotionPackets.Read(body);
             if(use.List!=0)return null;
-            if(use.TemplateId==10306646)return new(LocalInventoryAction.DaybreakExtra,sequence,use.Slot,Template:use.TemplateId);
+            if(dungeonTicket?.Invoke(use.TemplateId)==LocalInventoryAction.DaybreakExtra)
+                return new(LocalInventoryAction.DaybreakExtra,sequence,use.Slot,Template:use.TemplateId);
             if(LocalInventoryActionRules.GunbladerBook(use.TemplateId))
                 return new(LocalInventoryAction.Open,sequence,use.Slot,Template:use.TemplateId);
             if(LocalInventoryActionRules.Volume(use.TemplateId))
@@ -60,6 +62,14 @@ public static class LocalInventoryActionModule
         if(opcode==507)
         {
             var book=LocalQuestTicketPackets.Read(body);
+            // FreshRoot Revelation.cs 的 C507 按普通背包实物分流，动作值仅回显，服务端再核对当前槽和 PVF。
+            if(book.List==0&&bagTemplate?.Invoke(book.Slot) is >0 and var ticket&&dungeonTicket?.Invoke(ticket) is {} action
+                &&action is LocalInventoryAction.RevelationExtra or LocalInventoryAction.RevelationRewardExtra)
+            {
+                if(book.Reserved!=0||book.Argument0!=0||book.Argument1!=0||book.Action==139)
+                    throw new ProtocolException("Invalid Revelation voucher operands");
+                return new(action,sequence,book.Slot,Template:ticket);
+            }
             // This build dispatches [story book] at 139 (03A07D61), not 115's 137.
             if(book.Action!=139)return null;
             if(book.List!=0||book.Reserved!=0||book.Argument0 is 0 or >=30000||book.Argument1!=0)
@@ -127,7 +137,9 @@ public static class LocalInventoryActionModule
                     :LocalEquipmentCraftPackets.Rejected(opcode switch {1788=>1,780=>3,_=>20}));
                 return new("LocalInventoryActionRejected",reason);
             }
-            try{use=Parse(opcode,packet.Sequence,packet.Body,id=>catalog.StoneType(id) is not null);}
+            uint Template(ushort slot)=>context.Session.Snapshot.Get<LocalAssetsSnapshot>()?.Items
+                .SingleOrDefault(item=>item.Location==0&&item.Slot==slot)?.Template.TemplateId??0;
+            try{use=Parse(opcode,packet.Sequence,packet.Body,id=>catalog.StoneType(id) is not null,Template,catalog.DungeonTicket);}
             catch(ProtocolException ex)
             {
                 if(opcode==44||opcode==507&&packet.Body.Length!=19)return await inner!.HandleAsync(packet,context,token);
@@ -177,6 +189,18 @@ public static class LocalInventoryActionModule
                 }
             }
             if(opcode==507)await Send(1,507,LocalQuestTicketPackets.Accepted(LocalQuestTicketPackets.Read(packet.Body)));
+            if(use.Action is LocalInventoryAction.DaybreakExtra or LocalInventoryAction.RevelationExtra or LocalInventoryAction.RevelationRewardExtra)
+            {
+                await Send(0,14,LocalAssetsPackets.OrdinaryBagDelta(null,[],[use.Source]));
+                if(use.Action==LocalInventoryAction.DaybreakExtra)
+                    await LocalHarlemModule.PublishAsync(context,packet.Sequence,assets,token);
+                else
+                {
+                    await LocalDungeonSpecialRewardsModule.ProjectAsync(context,packet.Sequence,token,revelation:true);
+                    await Send(0,707,[]);
+                }
+                return new("LocalInventoryActionUsed");
+            }
             if(opcode==549)
             {
                 uint left=assets.Items.SingleOrDefault(x=>x.Location==0&&x.Slot==use.Source)?.Count??0;

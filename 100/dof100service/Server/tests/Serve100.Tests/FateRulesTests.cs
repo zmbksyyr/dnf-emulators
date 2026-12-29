@@ -16,6 +16,7 @@ internal static class FateRulesTests
         yield return("Fate five-phase route freezes complete bodies and retries without points or phase rewards",Routes);
         yield return("Fate ranks enforce blessing budgets sin unlock caps and three distinct owned effects",RanksAndEquipment);
         yield return("Fate daily and weekly reset boundaries preserve settled reward receipts",RewardCalendar);
+        yield return("Fate sin bonuses apply only to the first daily boss reward and respect the point cap",SinBonus);
         yield return("Fate actual owner entry collection pickup retries shared UID and scene high-water survive return",CollectionTransaction);
         yield return("Fate fifth phase ground pickup after settlement grants once and leaves the results intact",SettledPickup);
         yield return("Fate completed phase and system mail share rollback and known COMMIT failure",SettlementRollback);
@@ -128,7 +129,8 @@ internal static class FateRulesTests
     {
         var definition=Definition();LocalFateRules.ValidateDefinition(definition);
         var chosen=LocalFateRules.ChoosePresets(definition,maximum=>maximum-1);
-        Check.True(chosen.SequenceEqual(new[]{0,1,0,1,0,1,0,1,0,1}));
+        Check.True(chosen.SequenceEqual(new[]{4,1,4,1,4,1,4,1,4,1}));
+        Check.True(LocalFateRules.ChoosePresets(definition,_=>0).SequenceEqual(new[]{1,0,1,0,1,0,1,0,1,0}));
         Check.Throws<InvalidDataException>(()=>LocalFateRules.ChoosePresets(definition,maximum=>maximum));
         Check.Throws<InvalidDataException>(()=>LocalFateRules.ValidatePresets([0,0],definition));
         var profile=NewRun(definition);
@@ -203,6 +205,35 @@ internal static class FateRulesTests
         return Task.CompletedTask;
     }
 
+    private static Task SinBonus()
+    {
+        var definition=Definition() with
+        {
+            SinPointLimit=77000,
+            Sins=Enumerable.Repeat(new LocalFateRankRule(77,1000),7).ToImmutableArray()
+        };
+        foreach(var (rank,total) in new[]{(9,30),(10,33),(15,36),(30,39),(45,42),(60,45),(77,45)})
+        {
+            var profile=NewRun(definition) with {FullClears=1,Sins=[rank,0,0,0,0,0,0]};
+            foreach(int id in new[]{0,1})profile=LocalFateRules.Node(profile,definition,Node(0,id),FirstDay).Profile;
+            Check.Equal(10,profile.ArchangelPoints);
+            var first=LocalFateRules.Node(profile,definition,Node(0,2),FirstDay).Profile;
+            Check.Equal(total,first.Run!.EarnedPoints);
+            Check.Equal(total,first.ArchangelPoints);
+            var capped=profile with {ArchangelPoints=999};
+            Check.Equal(1000,LocalFateRules.Node(capped,definition,Node(0,2),FirstDay).Profile.ArchangelPoints);
+            var paid=LocalFateRules.Settle(first,definition,FirstDay,forfeit:true).Profile with {Run=NewRun(definition).Run};
+            var renewed=paid;
+            foreach(int id in new[]{0,1,2})
+            {
+                paid=LocalFateRules.Node(paid,definition,Node(0,id),FirstDay).Profile;
+                renewed=LocalFateRules.Node(renewed,definition,Node(0,id),FirstDay.AddDays(1)).Profile;
+            }
+            Check.Equal(total,paid.ArchangelPoints);
+            Check.Equal(total*2,renewed.ArchangelPoints);
+        }
+        return Task.CompletedTask;
+    }
     private static Task RewardCalendar()
     {
         var definition=Definition();

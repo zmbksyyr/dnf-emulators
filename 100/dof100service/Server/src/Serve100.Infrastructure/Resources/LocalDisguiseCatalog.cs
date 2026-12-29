@@ -11,11 +11,14 @@ public sealed class LocalDisguiseCatalog:ILocalDisguiseCatalog
     public LocalDisguiseCatalog(PvfResourceProvider provider)=>_resources=new(provider);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<uint,LocalDisguiseDefinition?> _potions=new();
     public LocalDisguiseDefinition? Find(uint item)=>item==LocalDisguiseRules.Book?Definition
-        :!LocalDisguiseRules.Expedition(item)?null:_potions.GetOrAdd(item,id=>
+        :!LocalDisguiseRules.Supported(item)?null:_potions.GetOrAdd(item,id=>
         {
             if(_resources.OptionalIndex("stackable").GetValueOrDefault(id) is not {} path)return null;
             string text=_resources.Text(path);
             var script=new GiftResourceScript(text);
+            if(id==LocalDisguiseRules.Lancelot&&(script.Section("string data").Trim()!="`monster`"
+                ||!GiftResourceScript.Numbers(script.Section("int data")).Select(n=>(int)n).SequenceEqual([110271,300])
+                ||!_resources.OptionalIndex("monster").ContainsKey(110271)))return null;
             return new(LocalPvfItemTemplates.Parse(id,false,text,_resources.Hash(path)),
                 GiftResourceScript.Numbers(script.Section("int data")).Chunk(2).Select(row=>new LocalDisguiseForm(2,(uint)row[0],(int)row[1])).ToImmutableArray());
         });

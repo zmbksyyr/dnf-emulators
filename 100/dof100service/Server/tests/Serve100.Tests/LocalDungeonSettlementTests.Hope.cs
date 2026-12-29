@@ -14,6 +14,9 @@ internal static partial class LocalDungeonSettlementTests
     {
         yield return ("Operation Hope Harlem: PVF story replacement and C21 box purchase 1280 to 780",HopeMarket);
         yield return ("Operation Hope Harlem: 6170 hand-in and skipped story C36 C15 C16 C37",HopeGate);
+        yield return ("Operation Hope missions: PVF nine areas, ACT controller, C39 and C34 replay",HopeMissions);
+        yield return ("Pet quest PVF binds thirteen QST CRE EQU rows and excludes eggs",PetQuestForms);
+        yield return ("Pet quest SQLite serial binding, rollback, replay and second owner",PetQuestCommit);
         yield return ("Operation Hope: PVF eight room combat, rollback, replay, settlement and durable fatigue",HopeRun);
         yield return ("Operation Hope: hidden East Slumber to Keeper Cliff without a death for the map controller",HopeCliff);
         yield return ("Operation Hope: four fatigue minimum, 6 daily / 30 weekly and Thursday 06:00 reset",HopeLimits);
@@ -193,6 +196,65 @@ internal static partial class LocalDungeonSettlementTests
         Check.Equal(550043u,f.Run.Room!.MapId);
         Check.Equal((ushort)152,f.Account.Selected!.Gameplay.Progression.Fatigue);
         Check.True(!f.Run.DungeonCleared);
+    }
+    private static async Task HopeMissions()
+    {
+        using var pvf=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var quests=new LocalQuestCatalog(pvf);
+        quests.Prepare([6170,6171,6172,6173,6174,6175,6176,6177,6178,6179]);
+        var items=new LocalPvfItemTemplates(pvf);items.Prepare([10307438]);
+        var layouts=OperationHopeRouteTests.LoadLayouts();
+        var missions=quests.All.Where(q=>q.HopeMission is not null).ToArray();
+        Check.Equal(9,missions.Length);
+        Check.Equal(4,missions.Count(q=>!q.HopeMission!.Arms.IsEmpty));
+        var f=await HopeFixture(156);f.Quests=quests;
+        var selecting=f.Run;f.Run=LocalDungeonState.Empty;
+        var hero=f.Account.Selected!;
+        foreach(var q in missions)
+        {
+            Check.True(q.Rewards is [{Template:10307438,Count:60}]);
+            Check.True(LocalQuestsRules.AcceptanceIssue(hero with {Gameplay=hero.Gameplay with {Quests=LocalQuestState.Empty}},q,quests) is not null);
+            Check.True(LocalQuestsRules.AcceptanceIssue(hero,q,quests) is null);
+            foreach(var d in layouts)
+                Check.True(d.Rooms.Any(r=>d.Hope!.Cells.TryGetValue(r.MapId,out var cell)&&cell.Mission==q.Id
+                    &&cell.Area==q.HopeMission!.Area&&r.Monsters.Any(m=>m.Code==q.Data[2])));
+        }
+        var owner=new LocalQuestsExecutor(f.Store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),items.Get,new FoundationExecutor());
+        async Task Quest(SessionCommand command,LocalGameplayStatus expected)
+        {
+            var result=(LocalGameplayOutcome)f.Apply(await owner.ExecuteAsync(command,f.Context,default)).Outcome!;
+            Check.True(result.Result==expected,result.Reason??result.Status);
+        }
+        await Quest(new LocalQuestAcceptCommand(6171),LocalGameplayStatus.Accepted);
+        await Quest(new LocalQuestCompleteCommand(6171),LocalGameplayStatus.Rejected);
+        Check.Equal(1,f.Account.Selected!.Gameplay.Quests.Active.Count);
+        f.Run=selecting;
+        var entry=new LocalDungeonExecutor(f.Store,new HopeTowns(),new HopeCatalog(layouts[1]),new FoundationExecutor(),f.Store,quests,true);
+        async Task<LocalDungeonStatus> Do(SessionCommand c)
+            =>((LocalDungeonOutcome)f.Apply(await entry.ExecuteAsync(c,f.Context,default)).Outcome!).Result;
+        Check.Equal(LocalDungeonStatus.EntryStarted,await Do(new LocalDungeonEnterCommand(8523,true,0)));
+        Check.Equal(LocalDungeonStatus.Loaded,await Do(new LocalDungeonLoadedCommand()));
+        for(ushort actor=402;actor<=422;actor++)await Kill(f,actor);
+        Check.Equal(LocalDungeonStatus.RoomStarted,await Do(new LocalDungeonMoveCommand(0,0)));
+        Check.Equal(LocalDungeonStatus.Loaded,await Do(new LocalDungeonLoadedCommand()));
+        Check.Equal(550064u,f.Run.Room!.MapId);
+        var marker=Report(443,ushort.MaxValue,7);
+        Check.True(f.Apply(await Combat(f,marker)).Outcome is LocalDungeonCombatOutcome {Result:LocalDungeonCombatStatus.Accepted});
+        for(ushort actor=423;actor<442;actor++)await Kill(f,actor);
+        LocalActiveQuest Progress()=>f.Account.Selected!.Gameplay.Quests.Active[6171];
+        Check.True(Progress().Remaining is [1]);
+        var last=Death(442,hero.Id);
+        (await Combat(f,last)).Prepared!.Dispose();
+        Check.True(Progress().Remaining is [1]);
+        await Kill(f,442);
+        Check.True(Progress().Remaining is [0]&&Progress().Receipts.SetEquals([LocalDungeonCombatRules.DeathKey(f.Run,f.Run.Room!,442)]));
+        Check.True(f.Apply(await Combat(f,last)).Outcome is LocalDungeonCombatOutcome {Result:LocalDungeonCombatStatus.Replay});
+        Check.Equal(1,Progress().Receipts.Count);
+        f.Run=LocalDungeonState.Empty;
+        await Quest(new LocalQuestCompleteCommand(6171),LocalGameplayStatus.Completed);
+        await Quest(new LocalQuestCompleteCommand(6171),LocalGameplayStatus.Completed);
+        var saved=await f.Store.ReadAssetsAsync(f.Account,default);
+        Check.True(saved.Items.Single(i=>i.Template.TemplateId==10307438).Count==60);
     }
     private static async Task HopeRun()
     {

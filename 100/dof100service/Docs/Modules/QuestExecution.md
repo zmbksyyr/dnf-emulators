@@ -2,6 +2,18 @@
 
 排查“已完成却没后续”先按一次入图的角色、局、地图和顺序号，依次核对目标余量、剧情终点、结算、任务交付、后继可接。任务手册显示余量为零，只能证明服务端投影了就绪状态。原文差异见[逐项清单说明](QuestReferenceDiff.md)，台湾版与本机的详细接口见[任务全生命周期](QuestReference.md)。
 
+## 通用目录之外的任务（2026-12-29）
+
+本次复核采用台湾 1.4 `fe7b0a06`。先查 `GameServer` 实际分派、目录加载和事件调用，再用本版 QST、装备、称号槽、ACT 与交付收据反查。运行 `Tool/Measure-QuestTriggers.ps1` 看到 `Unsupported` 时，先排除以下专用路径。下文原有行号仍对应各节注明的旧快照。
+
+| 机制 | 入口与边界 |
+| --- | --- |
+| 直接检查已交付任务 | `LocalQuestCatalog` 校验 `clear multi quest` 的 direct check、目标集合和最低完成数。`LocalQuestsRules.Remaining` 读真实完成位，C33 不创建子任务，C34 重新检查。 |
+| 宠物与材料 | `LocalQuestCatalog.Pet` 用 CRE 和 EQU 核对物种、等级、成宠和允许的后继。`LocalPetQuestRules` 在接取时绑定实例与序列，C19 换宠后刷新列表。C34 由 `PreparePetQuestAsync` 同一事务消费材料和变更原宠，进化收据按宠物保存，普通 NPC 步骤按角色保存。 |
+| 希望与场景 | `LocalQuestCatalog.Hope` 绑定分区和 ACT 波次，`LocalOperationHope.AdvanceMission` 读取真实击杀。隐藏场景由主线的级联标志开启，往事跳过和旧档 N342 也从主线完成位计算。 |
+| 大司祭 | C17 核对 NPC，`LocalWeddingTrial` 在普通单人入场绑定，C46 按本局首次通关推进，C34 校验交付。台湾单人试炼与原二人提示有差异，不建立婚姻关系。 |
+| 称号簿 | `LocalTitleBookCatalog` 按有效槽位载入。检查 `LocalTitleDungeon`、道具与角色事件、历史标志、`LocalTitleQuestModule` 和 `LocalTitleSection`。末格达成后排队邮寄，满箱保留。已停发的上游和缺前置的历史槽不能据此当成可新接。 |
+
 ## 参考实现
 
 台湾版采用 `DNF100CN-Perfect` 提交 `846ba134`，典藏版采用 `100CN典藏单机版-1.2修复源码.zip`，两者以下均从 `02-开发源码/精灵的诗歌/src/FreshRoot/` 查找。精灵版采用 `poemtry-of-elves` 提交 `55c2dfa` 下的 `src/FreshRoot/`。三套 100 版的常规运行入口都读已经整理的任务表，不能只看 QST 文本或某张目录表判断运行行为。以下行号对应这些快照。C 为请求，A 为应答，N 为通知。
