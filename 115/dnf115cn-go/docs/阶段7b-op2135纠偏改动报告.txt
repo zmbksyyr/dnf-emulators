@@ -1,0 +1,55 @@
+阶段7b op2135 实机纠偏 改动报告（hotfix-i）
+日期：2026-12-26
+状态：只读调查、规格、备份、改码、单测、gofmt/vet、hotfix-i 构建、launcher 三键指向、主库整理与复测夹具、integrity 均已完成；未启动登录器/服务端/客户端，未点界面。对应执行卡 `[workspace]\HANDOFF\口令-20261226-豆包-Go主线-阶段7b-op2135实机纠偏-升级材料与逻辑.txt`。
+
+一、结论
+1. 费用与扣取数值核查：Mode1（105固定/定制史诗→110神装备）每次 10327283（金绿柱石）300 + 金币 200,000；Mode2（雾神武器/领域之主）每次 10361514（传说灵魂）1、无金币；上述与 PVF 实表、官方 2025-01-16 装备改版页一致，**本轮不改费用数值**。用户反馈“材料不对”可确认的差异只有：10361514 在恢复版 R 属账号共享材料（SqliteAccountMaterialStore.ItemIds 含 10361514；R 还有 BulkPayments.MaterialStorage 同步；官方界面有“取用金库材料”），而阶段7 Go 只从角色背包 stackable_items 扣；另账号 40 次限额/command2640 未执行未下发。两项均按卡不扩大范围，在规格与下方给范围建议。
+2. “升级逻辑不对”已定位并修正三点：
+   - 旧实现把 `[required option level] 80` 无差别套到 Mode2 全部源件，用 `[167:175]` 经验按曲线算等级，再用 `[is not NewRandomOption]` 跳过部分武器，造成 401040140 无 notNew 被拒 5 次、117040127 需夹具伪造 9 亿经验、带 notNew 的武器直接跳过；两件领域之主防具靠伪造 290 万经验过关。现改为：**Mode2 武器不校验属性等级/经验（456 个表内武器即最终太初模板），只有领域之主防具校验 4 条属性等级均 ≥80（state[162:166] 四个 u8）**，不再依赖 IsNotNewRandomOption/经验曲线。
+   - 领域之主防具升级后官方明确“移除1~4属性”；旧实现只改 state[2:6] 模板并把经验保留在 212B 状态里。现改为领域之主成功时**清空 state[154:175]（4×u16 option id、4×u8 属性等级、transfer mask、u64 经验）并在同一事务删除 item_random_options 行**；Mode1 与 Mode2 武器仍只改模板、保留强化/增幅/耐久等字段。
+   - 角色提交层 `EquipmentUpgradeCommit` 新增 `ClearRandomOptions`：为 true 只允许 `[154:175]` 从 before 清零到 after、其它非 `[2:6]` 字节仍禁止变化，并纳入同一 SQLite 事务/物品回放幂等；失败回滚。
+3. item38：穿戴 space3 slot12 `401040130`（+12，耐久48）已升级为 `101040838` 属合法表内武器升级，结果同带 4 条 create option/notNew、打造与成长字段保留正确，**不还原**；`401040130` 另补背包槽18复测。原被拒的 item39（slot38 `401040140`）保持原样，现按新规则可直接复测通过。
+
+二、备份与基线
+- 源码/说明/清单：`W\backup-阶段7b-op2135纠偏-20261226\`（`src\` 下 7 个改前源码副本、`manifest.tsv`、`说明.txt` 含还原指令）
+- launcher 备份：`W\launcher\configs\launcher.json.hotfixi-pre.bak`（5,184 B，SHA-256 为 hotfix-h 版 `a2bb684c70426a010f284ad78bc03534b144c8f8ff13afd1316df3ffc782b60a`）
+- 主库备份：`W\launcher\data\characters.sqlite.7b-pre.bak`（323,584 B，integrity ok，SHA-256 `2b93aca4748cc76123fa7d02cf11227ebaa8501bec093bbca7d2b2135bb86703`）
+- 旧 exe（hotfix-a..h）、PVF、客户端、ref/G、其它模块均未动；Go 目录 `.go.<数字>` 残留文件未动。
+
+三、代码改动文件（根目录 T=...\diag-channelinfo-fix-20261224-0320\src\server）
+修改：
+- `cmd\channelprobe\equip_upgrade.go`：14,852 B / SHA-256 `1b517aaf42c54475a15ae98946c4555eddb1a3b689bdb9f9012ed448fd40636c` / 446 行。Mode2 以 `Rule.Type=="[weapon]"` 区分武器；武器跳过 option level/经验门槛；非武器领域之主校验 `state[162:166]` 四项 >=80，错误 `op2135 domain lord option N level X below required 80`（code19 不扣费）；领域之主成功清空 `[154:175]` 并置 `ClearedRandomOptions`；常量注释改 `equipUpgradeModeSacrosanct=2`；提交带 `ClearRandomOptions`。
+- `internal\characters\equipment_upgrade.go`：9,209 B / SHA-256 `c44b363681f618cc1203d1593612b23b9a91e073a787382a57084e92ac856305` / 239 行。新增 `ClearRandomOptions` 字段；校验仅 `[2:6]` 或 `[154:175]` 清零（after 必须全0）；事务内 `DELETE FROM item_random_options WHERE item_id=?`；replay 语义不变。
+- `cmd\channelprobe\main.go`：208,789 B / SHA-256 `2ba53224cada621ba3b19c7b0da849a08106121c8f86e9aef066eee8d22d242b` / 4,489 行。op2135 事件新增 `cleared_random_options` 字段；其余未动。
+- `cmd\channelprobe\equip_upgrade_test.go`：22,580 B / SHA-256 `e0ae82cef5f7e9cb6c785d0ed0d31ab496176c47fc7a840ad42964b57d0a21bf` / 480 行。替换测试为 `TestEquipUpgrade2135Mode2OptionLevelsAndWeaponBypass`（领域之主 79/80 边界、高经验零等级拒绝、80×4 成功且 [154:175] 清零、404030142 与 401040140 武器 exp0 均通过且保留 option 区）。
+- `internal\characters\equipment_upgrade_test.go`：13,431 B / SHA-256 `facf8efbf8f8276e6811b76690d628af0563356d44d1bf1c7457c832b79f4063` / 337 行。新增 `TestCommitEquipmentUpgradeOnceClearsDomainLordRandomOptions`（清状态+删 item_random_options+replay；未带标记修改 option 字节被拒）。
+- 未改：`internal\catalog\equipment_upgrade.go` 及 catalog 测试（已有 Rule.Type/RequiredOptionLevel/IsNotNewRandomOption 字段足够，legacy OptionLevel 保留但引擎不再调用）；op80/op205/2A/6c 等其它路径；PVF/客户端/旧 exe。
+
+四、单测 / 静态检查
+- gofmt：已对本次 5 个 Go 文件执行 gofmt -w，无格式输出。
+- go vet ./internal/characters ./cmd/channelprobe：exit 0（日志 `W\tools\tmp\stage7b-vet.log`）。
+- 目标单测本机均 PASS（设置 DNF_AMPLIFY_PVF 指向真实 PVF）：
+  - `go test ./internal/characters -run TestCommitEquipmentUpgradeOnce -count=1` → `ok dnflocal/internal/characters 2.611s`（日志 `W\tools\tmp\stage7b-characters-test.log`）；工具临时目录清理阶段报既有 `go: unlinkat ... go-build...: The directory is not empty.` 导致命令 exit 1，非测试失败。
+  - `go test ./cmd/channelprobe -run 'TestEquipUpgrade2135|TestEquipUpgradeRequestAndResponseEncoding' -count=1` → `ok dnflocal/cmd/channelprobe 2.643s`（日志 `W\tools\tmp\stage7b-channelprobe-test.log`）；同样因既有临时目录清理 exit 1，测试结果全部 PASS。
+- 全量 go test/vet 既有基线问题（缺 data/catalog/*.json；catalog/amplify.go:269 copylocks）未扩大范围处理。
+
+五、构建与 launcher
+- 构建：T 下 `go build -trimpath -o <BIN>\channelprobe-entry565-hotfix-i.exe ./cmd/channelprobe` → exit 0。
+- 产物：`[workspace]\DNF台改逆向资源\太初之路客户端逆向\频道协议P05-运行期观测-20261223\diag-channelinfo-fix-20261224-0320\bin\channelprobe-entry565-hotfix-i.exe`，14,522,368 B，SHA-256 `1f2c49b12cf4bf5863db5195f92953ad4353f2d678677c6aa33ff2bbe51faeae`。
+- `W\launcher\configs\launcher.json`：5,184 B / SHA-256 `754be03b960e9282fc302204234f0f5cbbb3c8be5a7d7fed63fd8dac70c17d03`；与 `launcher.json.hotfixi-pre.bak` JSON 逐键对比仅 `server.exePath` 与 `server.expectedExeSha256` 变化（`expectedExeSize` 同为 14,522,368 未变），按 configs 目录解析 exePath 指向 hotfix-i 且大小/SHA 与 expected 一致。未启动登录器/服务端/客户端。
+
+六、主库整理与复测夹具（详见 W\记录\20261226-阶段7b-夹具发放记录.md 与 ...-前后快照.json）
+- 主库发放前=7b-pre.bak（323,584B，SHA `2b93aca4...`，integrity ok）；改后 327,680B，SHA-256 `d099d16d1841ad206832b71c4550451185bb402185a218d42ac3f6f374ff7501`，`PRAGMA integrity_check=ok`，`-wal/-shm` 已 checkpoint 不存在。
+- char2 理塘王 gold `38,994,396`（≥2000 万，未补未扣）；槽73 金绿柱石 `5400→6600`（+1200，满足 Mode1≥20 次 ×300）；槽74 传说灵魂 `24`（≥20 次 ×1，未动）。
+- 表行数：items 36→46、item_growth 25→35、stackable_items 43→43、item_use_replay 69→69、item_random_options 2→2。
+- 既有结果整理：item38 保持 `101040838`（+12 状态/耐久保留，不还原）；item39 保持 `401040140`（原被拒件作现成复测）；item59/60/63 仅清零 item_growth `[154:175]` 中旧夹具伪造经验（2,900,000/2,900,000/900,000,000→0），模板/槽位/耐久未动；item55-58/61-62 未动。
+- 新增 10 件复测目标：space0 槽9–18，item ID 64–73：
+  - Mode1 4 件：slot9 100051198、slot10 100061081、slot11 102030716、slot12 100391013（exp0）；
+  - Mode2 领域之主防具 2 件：slot13 100090732、slot14 100140711，`state[162:166]=[80,80,80,80]`、exp0；
+  - Mode2 武器 4 件：slot15 404030142、slot16 402010137、slot17 117040127（旧需伪造 exp0 现应直接过）、slot18 401040130，全部 exp0/levels0；连同原 slot38 item39 401040140 共 5 件武器。
+- 复测覆盖：≥20 次点击材料/金币；Mode1 4 件、Mode2 武器 5 件、Mode2 防具 2 件；成功/拒绝边界（防具等级 79/80 可另由单测覆盖，实机可验 80×4 通过）。
+
+七、待实机确认与范围建议
+- 边界：本报告为按 PVF 实抽、客户端反编/R-G 蓝本、官方页面与单测反推；**未做任何实机点击验证**，启动登录器/服务端/客户端、点界面由用户本人执行。
+- 待实机确认：① `state[162:166]` 四属性等级布局与客户端“属性等级/说明”显示一致（按 R EquipmentOptionStateCn115 与官方“80级领域之主/移除1~4属性”反推）；② 456 个 Mode2 武器在 212B 状态无独立“星团点亮/记忆追溯”字段，本轮按表内最终太初模板放行，确认 401040140 原被拒件现可通过、117040127 exp0 可通过；③ 领域之主升级成功后客户端 tooltip 确实不再显示 1~4 属性且无异常刷新。
+- 范围建议（后续专项卡）：① 为 op2135 增加账号级 40 次限额计数（可复用 item_use_replay 或新增 account 表）、成功时扣 1 次并下发 command2640 `SACROSANCT_UPGRADE_ACCOUNT_LIMIT_COUNT_INFO`，等级/次数口径按官方“40次/账号（跨区单位）”；② 为 10361514 等 `SqliteAccountMaterialStore.ItemIds` 材料实现账号共享材料表/扣取/同步（含客户端“取用金库材料”与 BulkPayments.MaterialStorage 等价包），否则 Mode2 材料来源与 R/官服仍有差异；③ 以上两项会涉及账号存储与客户端协议，按本卡范围约束未在阶段7b实施。

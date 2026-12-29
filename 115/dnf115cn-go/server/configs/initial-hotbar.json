@@ -1,0 +1,9 @@
+{
+  "source_sha256": "1efd0c5a1d8250656f66a874069387218766104cad515efaf1751bf3ebdc9e07",
+  "job": "[archer]",
+  "advancement": 0,
+  "reference": "Character/Archer/Archer.chr initial skill order; matching creation-preset growth skills and create equipment list. IDs/types/custom HUD controls resolve from retained PVF definitions. Hotbar uses verified native slot order; screenshot is visual comparison only.",
+  "slots": [],
+  "source_initial_order": true,
+  "initial_visible_slots": 4
+}

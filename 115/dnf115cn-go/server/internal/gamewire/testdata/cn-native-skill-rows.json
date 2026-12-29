@@ -1,0 +1,54 @@
+{
+  "client_sha256": "2389f44aa15afc6b9c5031ef9340b97250ca5a00a147eb8feb52efc9ca85bc76",
+  "native_serializer": "0x1401fdf00",
+  "rows": [
+    {
+      "id": 179,
+      "level": 7,
+      "slot": 14,
+      "native_hex": "080e10b3011807"
+    },
+    {
+      "id": 174,
+      "level": 1,
+      "slot": 15,
+      "native_hex": "080f10ae011801"
+    },
+    {
+      "id": 169,
+      "level": 1,
+      "slot": 16,
+      "native_hex": "081010a9011801"
+    },
+    {
+      "id": 3,
+      "level": 1,
+      "slot": 0,
+      "native_hex": "080010031801"
+    },
+    {
+      "id": 190,
+      "level": 1,
+      "slot": 17,
+      "native_hex": "081110be011801"
+    },
+    {
+      "id": 452,
+      "level": 1,
+      "slot": 18,
+      "native_hex": "081210c4031801"
+    },
+    {
+      "id": 49,
+      "level": 1,
+      "slot": 199,
+      "native_hex": "08c70110311801"
+    },
+    {
+      "id": 65534,
+      "level": 255,
+      "slot": 254,
+      "native_hex": "08fe0110feff0318ff01"
+    }
+  ]
+}

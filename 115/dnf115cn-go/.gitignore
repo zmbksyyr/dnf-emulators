@@ -1,0 +1,49 @@
+# 构建产物
+bin/
+*.exe
+*.obj
+*.lib
+*.exp
+*.pdb
+*.dll
+*.so
+*.test
+tmp/
+launcher/tmp/
+launcher/bin/
+
+# 运行期数据 / 日志（含个人存档与账号）
+launcher/data/
+launcher/client-copy/
+launcher/run-*/
+launcher/launcher-events.jsonl
+launcher/proxy-calls.log
+launcher/configs/launcher.json
+launcher/configs/account.json
+launcher/configs/login-info.json
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite.bak*
+*.log
+*.jsonl
+
+# 本地夹具与 PVF 派生数据（体积大、且可能含个人数据）
+catalogs/
+fixtures/
+# 例外：登录器用的脚本夹具随仓库提供
+!launcher/fixtures/
+!launcher/fixtures/script-v5-17gid-cn.bin
+*.pvf
+*.i64
+*.id0
+*.id1
+*.nam
+*.til
+
+# 编辑器/临时
+*.bak
+*.orig
+*.go.[0-9]*
+.DS_Store
+Thumbs.db

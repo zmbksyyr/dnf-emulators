@@ -1,0 +1,36 @@
+{
+  "source_pvf_sha256": "61e4123b36d8e8367a4e9600486e395d91b30629c66c76a04466bb8c1b187cbe",
+  "source_file": "etc/channel_info.etc",
+  "source_text_sha256": "f1173d829f7b2bd675015056397eb3ecaf5f63503e136c871ef29b1757fd90ee",
+  "server_id": 2,
+  "channel_id": 33,
+  "channel_name": "Local Test",
+  "source_type": 0,
+  "online_type": 22,
+  "online_type_evidence": "90 reference maps regular type to 22; CN exact-build runtime validation pending",
+  "area": "[granfloris]",
+  "rules": [
+    5,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "dungeon_ids": [
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    1000
+  ],
+  "max_users": 10
+}

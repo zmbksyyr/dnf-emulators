@@ -1,0 +1,104 @@
+阶段5b 改动报告：重登仍重播的剧情摘要（StoryDigest）修复
+日期：2026-12-26
+============================================================
+
+【一句话结论】
+用户重登后仍重播的两段画面（“格兰之森剧情摘要”静帧、暗紫底羽毛 70% 视频）是 StoryDigest 第 1 段；根因是 Go 未在选角后发 NOTI 1370、未处理 CMD 1438，导致客户端已接受等级一直为 0。本轮按蓝本补齐 1438/1370、495/426、2079/2310 的编解码、SQLite 持久化、选角快照与请求处理，并迁移主库、构建 hotfix-d、改 launcher.json 三键。
+
+【证据原文】
+1. W\launcher\data\run\events.jsonl（hotfix-c 两次运行，288 行）：
+   - 客户端请求 handle 1438 一次（13B，空正文），495 两次（21B）；无 2079 请求。
+   - Go 旧逻辑无 1370/2310/426 下发记录，无 495/1438/2079 处理。
+2. 解密夹具：
+   - ...-request-31-id-495.bin.decrypted = 1000000001000000（guide=16）
+   - ...-request-41-id-495.bin.decrypted = 4100000001000000（guide=65）
+   - ...-request-32-id-1438.bin.decrypted = 空（0 字节）
+3. PVF 归属：etc/storydigest/digest.etc 第1段 [level] 17 23 / [scene] 1 / [ending] 901；scene 1 = Interface2/storyDigest/00_GranFloris.img；scene 901 = Video/Season01_02/origin_area01_HendonMyre.bk2。
+4. 蓝本：Cn115StoryDigestHandler.cs（Cat=1, Cmd=1438, Noti=1370, 1438 空正文, Snapshot 16B uint32 LE level）；Cn115SelectCharacterHandler.cs L230/L291-294（选角后发 1370）；Cn115UiGuideHandler.cs（495 8B / 426 快照）；Cn115SynopsisReadHandler.cs（2079 / 2310 快照）；StoryDigestCn115/UiGuideCn115/SynopsisCn115。
+
+【改动文件】
+既有文件（仅 1 个源码 + 1 个配置 + 主库）：
+- T\cmd\channelprobe\main.go
+  改前：4159 行 / 193119B / SHA-256 8d8e2f3aa4774d0011b642a362470442fcff28607eb634b5fdff617d5ffadc4b
+  改后：4270 行 / 198261B / SHA-256 7485bebece050abdfe1b02b4634b6f9563f5f77afc0315fa843c5d0d7f8b9b18
+- W\launcher\configs\launcher.json
+  改前（hotfix-c）：144 行 / 5184B / SHA-256 ba10fccb69afb0d0240d29511c39b24184afc8b387478df084d684982b248ff0
+  改后（hotfix-d）：144 行 / 5184B / SHA-256 2020e6a4eba6e441abc4cfe221ee8b2028ce3aea884e1002d826053cfbbb886b
+  仅改三键，其余 141 行逐行一致：
+    exePath = ..\..\..\..\DNF台改逆向资源\太初之路客户端逆向\频道协议P05-运行期观测-20261223\diag-channelinfo-fix-20261224-0320\bin\channelprobe-entry565-hotfix-d.exe
+    expectedExeSize = 14175744
+    expectedExeSha256 = 7c77ede3a141c78d270049986f289e782b60a943211f46c1d03238758da76534
+- W\launcher\data\characters.sqlite
+  迁移前备份 characters.sqlite.stage5b-pre.bak：274432B / SHA-256 30cb0ada8ee74a19ab17f22e58fb9457c265701dcb49932a44b7176aeaf1143f
+  迁移后主库：294912B / SHA-256 9bfc35f7fa35ff7491b7003161e8f13a017cd5ebdb4189ae94be926e4aefb465
+  新增表：character_story_digest、character_ui_guide、character_read_synopsis
+  char2 种子：story_digest last_level=115；ui_guide = 16,65；read_synopsis 空；PRAGMA integrity_check=ok
+
+新增源码（6 个生产文件）：
+- T\cmd\channelprobe\entry_selection_state.go：1686B / 55 行 / SHA-256 2a3a2623f63eeb15329e5135867c54108f72cabe50cf5a5369e344aa7b6d77b8
+- T\internal\gamewire\story_digest.go：801B / 29 行 / SHA-256 206d1a636bf75adf83385e8260d62789aa20749604539bbec59113c16c4b4c27
+- T\internal\gamewire\ui_guide.go：2130B / 68 行 / SHA-256 f108982aec0316b6caeb80da0a450773b3cf7727f1d7f36305ab497bba0912b9
+- T\internal\gamewire\synopsis.go：1157B / 40 行 / SHA-256 b5128265a751b0290f0efbc0eed77fe9c8a0def504e2c5bd8dcd4d5f4284295f
+- T\internal\characters\selection_state.go：6384B / 209 行 / SHA-256 a729afa657f5d691e9aa34876d41798aa28275c2994c236b000144636800eebc
+- T\internal\catalog\pvf_synopsis.go：3022B / 85 行 / SHA-256 16a455b1e946b027d90b6e256321029c903bf871f8fed27474c8828893153431
+
+新增测试（6 个）：
+- T\cmd\channelprobe\entry_selection_state_test.go：1598B / 47 行 / SHA-256 ef8c76ccd35220f7eda0fe14e7faccac6fe2f2d9d8836427f1f9e4181748bc55
+- T\internal\gamewire\story_digest_test.go：807B / 25 行 / SHA-256 8d8e4a6341bb012ced9e50dbbf1e7d261ea1cff759005c822f648f9612bfb7a7
+- T\internal\gamewire\ui_guide_test.go：1761B / 60 行 / SHA-256 1f2bbefb5e17fc39642cf82f3c5ca6688c67d3d6d037ec4cfc94e70122907e75
+- T\internal\gamewire\synopsis_test.go：1084B / 44 行 / SHA-256 3c6b90c50a13770c23543d9d1fb8488adb7b878ac078ad07be4df2a727740261
+- T\internal\characters\selection_state_test.go：2686B / 81 行 / SHA-256 0d732b6795121ae03ea097d14fe58b4b9551dfc028660df54890fa684ebd0350
+- T\internal\catalog\pvf_synopsis_test.go：1057B / 25 行 / SHA-256 be9facb78bdb45386a7f85f8b031b7cee625202634ea83f4e6a0918d8d2ffb2a
+
+文档/日志：
+- W\规格-阶段5b-剧情摘要重播-只读定位.md
+- W\阶段5b改动报告.txt（本文件，另有一份在备份目录）
+- W\阶段5b-go-vet.log
+- W\阶段5b-go-test-all.log
+
+【备份与 manifest】
+备份目录：W\backup-阶段5b-剧情摘要重播-20261226\
+- cmd\channelprobe\main.go（改前 4159 行 / 193119B / 8d8e2f3a…dc4b）
+- launcher.json.hotfix4-pre.bak（144 行 / 5184B / ba10fccb…8ff0）
+- evidence\1-格兰之森剧情摘要.png（1458723B / b44ae0a8…66b5）
+- evidence\2-羽毛视频70pct.png（686659B / dbc0bec4…eb19）
+- manifest.tsv、说明.txt、阶段5b改动报告.txt
+外部备份：W\launcher\configs\launcher.json.hotfix4-pre.bak（同哈希）、W\launcher\data\characters.sqlite.stage5b-pre.bak（274432B / 30cb0ada…143f）。
+
+【构建与测试】
+- 工具链：go1.26.5，GOTOOLCHAIN=local，GOFLAGS=-mod=readonly，CGO_ENABLED=0，TEMP/TMP=W\tools\tmp。
+- gofmt：改动/新增 13 个 Go 文件 `gofmt -l` 无输出。
+- go vet ./...：exit 1，仅既有告警 `internal\catalog\amplify.go:269:9: return copies lock value: ... Amplification contains sync.Mutex`（另带 go 工具 unlinkat 临时目录噪声）；新改包无新增 vet 诊断。
+- 定向 go test（全部包 PASS，但 go 工具测试后清理 TEMP 时报 `unlinkat ...\go-build... directory not empty` 导致命令 exit 1，属既有环境噪声）：
+  - go test -count=1 ./internal/gamewire -run 'TestStage5StoryDigestWire|TestStage5UiGuideWire|TestStage5SynopsisWire' → ok dnflocal/internal/gamewire
+  - go test -count=1 ./internal/catalog -run TestParseSynopsisText → ok dnflocal/internal/catalog
+  - go test -count=1 ./internal/characters -run TestSelectionStatePersistence → ok dnflocal/internal/characters
+  - go test -count=1 ./cmd/channelprobe -run TestSelectionStateSnapshotsOrderAndBodies → ok dnflocal/cmd/channelprobe
+- 全量 go test -count=1 ./...：exit 1；日志 438 行，5 个包 ok，9 个包 FAIL，142 条 `--- FAIL:`；抽样为既有缺夹具路径（如 ../../../data/catalog/shops.json 等）与 TempDir unlinkat 清理噪声；新测试定向运行无失败（全量日志中无新增测试失败记录）。日志见 W\阶段5b-go-test-all.log。
+- 构建：在 T 下 `go build -trimpath -o ...\bin\channelprobe-entry565-hotfix-d.exe ./cmd/channelprobe` → exit 0。
+  新 exe：T\..\bin\channelprobe-entry565-hotfix-d.exe
+  大小：14175744B；SHA-256：7c77ede3a141c78d270049986f289e782b60a943211f46c1d03238758da76534；构建时间 2026-12-26 01:23:30。
+  既有 hotfix-a/b/c exe 未动；未启动登录器/服务端/客户端（最终只读检查：无 dnf-launcher 进程，39400/39401/39501-39520 无监听）。
+
+【实现要点】
+- 选角快照插入（entry_selection_state.go L13-55）：在 selection 包（Kind=1, ID=4）之后立即插入 Kind=0 ID=1370 Body=16B story digest snapshot；入口包末尾依次追加 ID=2310 synopsis snapshot、ID=426 ui_guide snapshot。
+- main.go：
+  - 启动 L171-175 由 ImportSynopsisCatalog 读 PVF 的 dnfsynopsis.cos；L186 OpenSelectionState 建表。
+  - 选角 L902 读取 storyDigestLevel、L917-920 过滤 catalog 存在的 synopsis ids、L963 注入快照。
+  - 请求 1438 L3888-3903：仅在镇内正常状态、空正文校验通过 → AcceptStoryDigest（max last_level=角色等级）→ send(0,1370,16B) → 记 `story_digest_accepted` / `story_digest_snapshot_sent`。
+  - 请求 495 L3905-3921：8B 校验 → CompleteUIGuide 落库 → 记 `ui_guide_persisted`（蓝本仅落库不回包）。
+  - 请求 2079 L3923-3962：解析 id → 仅 catalog 存在时 MarkSynopsisRead → 读取全部有效已读并 send(0,2310,快照) → 记 `synopsis_read_saved` / 忽略不存在 id 记 `synopsis_read_ignored`。
+  - 原 143 教程确认分支（L3964-3981）保留不变，与 1438 无冲突。
+- 存储（selection_state.go）：三表 character_story_digest(character_id PK,last_level,updated_at)、character_ui_guide(character_id,guide)、character_read_synopsis(character_id,synopsis_id,read_at)；AcceptStoryDigest 按角色当前等级写最大 last_level；UIGuides 升序去重。
+
+【原因补记：为什么预置 char2=115 与 guides 16/65】
+旧 Go 从未给 char2 记录过剧情摘要等级/UiGuide，若不预置，客户端下一次 495/1438 之后仍按 0 级重播。最新客户端实测已经上报 guide=16、65 且角色等级为 115，因此迁移时写入 last_level=115、guides 16/65；后续客户端再发 495/1438 会按真实请求继续更新。Synopsis 无需预置（客户端未发 2079）。
+
+【复原指令】
+- 配置回退：Copy-Item W\launcher\configs\launcher.json.hotfix4-pre.bak W\launcher\configs\launcher.json -Force（指回 hotfix-c）。
+- 源码回退：用备份目录 cmd\channelprobe\main.go 覆盖 T\cmd\channelprobe\main.go，删除上述 12 个新增 .go 文件后重建/直接用 hotfix-c。
+- 主库回退（先关闭登录器/服务端；会丢掉迁移后的新表/种子及之后新进度）：备份/清理 characters.sqlite-wal/-shm 后，Copy-Item W\launcher\data\characters.sqlite.stage5b-pre.bak W\launcher\data\characters.sqlite -Force。
+
+【已排除项 / 未验证边界】
+- 已排除：不是 op143 教程确认缺失（hotfix-c 已在实机日志发出 16B ack）、不是 Synopsis 系统（2079 两次运行均未出现）。
+- 未实机验证：本轮未启动客户端/服务端，是否停止重播需用户本人重启登录器复测；以 events.jsonl 出现选角后的 `server_packet_sent command=1370` / `entry_packet_sent ... story_digest_snapshot`、`synopsis_snapshot`、`ui_guide_snapshot` 以及客户端不再重播第1段为准。若仍重播，请回报新的 events 片段及是否出现 1438 请求/1370 回包。

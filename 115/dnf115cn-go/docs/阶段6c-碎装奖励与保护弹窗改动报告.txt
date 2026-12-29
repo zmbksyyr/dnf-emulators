@@ -1,0 +1,91 @@
+# 阶段6c 碎装奖励与保护弹窗 改动报告（hotfix-g）
+
+状态：A 只读规格、B 改码/单测、gofmt/vet/test、hotfix-g 构建、launcher.json 三键、E 夹具均已完成；未启动登录器/服务端/客户端，未点界面。本报告对应执行卡 `[workspace]\HANDOFF\口令-20261226-豆包-Go主线-阶段6c-碎装奖励与保护弹窗修复.txt`。
+
+## 1. 改动文件、备份与基线
+
+### 1.1 本次实际改动（6 个文件）
+
+| 文件（相对 T=src\server） | 行数 | 字节 | SHA-256 |
+|---|---:|---:|---|
+| `internal\catalog\paid_upgrade.go` | 745 | 26116 | `1a6c4cfdbee67e8a096d84c01662c825773498a667fb43704308385e928af5b6` |
+| `internal\catalog\upgrade_ticket_test.go` | 329 | 13727 | `1dcb8df665161b40ff5d964ec82d7eea15fb323b9a5aef9009caf1ff5e7545c5` |
+| `internal\characters\upgrade_ticket.go` | 337 | 13583 | `30f2346250081236f80a58c2fce0c31bda23ac5b6e5a296f557be0d97b42a139` |
+| `internal\characters\upgrade_ticket_test.go` | 501 | 23847 | `767731782c786645c1b33946c6eb5ae177eec236497f953ed8beab45ebe2c31e` |
+| `cmd\channelprobe\equip_ticket.go` | 862 | 29196 | `b2702f17958de9c42d463435adb5d9ed49169b66ce83c23aa4cac9b77dfa674c` |
+| `cmd\channelprobe\equip_ticket_stage6_test.go` | 687 | 40130 | `5686f5f4e226d8b74457d14651107a7a38673c9bed3a2415af6867426522359b` |
+
+未改动（与阶段6c备份 manifest 逐文件 SHA 相同）：`cmd\channelprobe\main.go`（4382行/203482B/`4d1ab6dcd53162d0a1e8c3a83e5edfe286e9c2a2d4f8628d6dca66f8bfa856db`）、`cmd\channelprobe\equip_ticket_test.go`、`internal\catalog\disjoint.go`、`internal\catalog\upgrade_ticket.go`、`internal\gamewire\upgrade_ticket.go`、`internal\gamewire\upgrade_ticket_test.go`。旧 `channelprobe-entry565-hotfix-f.exe` 保持 14373376B / `da59f836809db0df2a9d011b57350c7508ef09460f1d9f0fe0de752dbe7364b3`，hotfix-a..f 均未动。
+
+### 1.2 动工前备份
+
+- 源码备份目录：`[workspace]\work\go-migrate-20261224\backup-阶段6c-碎装奖励与保护弹窗-20261226\`，含 12 个相对路径副本 + `manifest.tsv` + `说明.txt`；manifest 与 hotfix-f 基线不符项为空。12 项中 6 项本次改动（见上表），6 项保持 SAME（见 1.1）。
+- launcher 备份：`W\launcher\configs\launcher.json.hotfixg-pre.bak`（5184B，SHA `19e7ea27e2b48e2972779e11505b63a558c8be4bed4c7d1a6523d3b9c19b6974`，与改动前现行 launcher 一致，27–29 行指向 hotfix-f）。
+- 主库备份：`W\launcher\data\characters.sqlite.6c-pre.bak`（311296B，SHA `9a63687057577fd4f0f32cd99d3bbcd278afbbdeb824bbdfdfb39689e98d5ca0`，SQLite backup API，integrity ok）。夹具前主库 SHA `b43e3d3608baf7c95aff5d50d4580164e8478004b9170d02962c2380813ff95b`。
+
+## 2. A 只读规格结论（已写 `W\规格-模块02-碎装奖励与保护弹窗-阶段6c.md`）
+
+### A1 奖励内容
+
+- 实抽 `Script.inner.pvf` 的 `string/stackable.chn.str` 与 stackable 脚本：`3037 = 无色小晶块`（`[stackable type] [material] 2`，无 `[stack limit]`，有效上限 1,000,000）；`3243 = 强烈之痕迹`（`[material] 1`，无 `[stack limit]`，有效上限 1,000,000）；`3244 = 浓缩的纯洁之骸`（`[material] 1`，无 `[stack limit]`，有效上限 1,000,000）；`3242 = 矛盾的结晶体`（付费增幅材料，`[material] 1`）；`10007370 = 神圣的增幅保护券`。
+- 蓝本 `Cn115UpgradeTickets.PlanDestruction` / `PvfPaidUpgrade.DestructionBonus` 只给 `[disjoint bonus item]`（3243/3244），无无色字段；`[correction grade by rarity]`/`[compensate value/grade]` 不参与。
+- 无色出自 `etc/disjoint.etc` 的分解公式，Go 既有实现 `internal\catalog\disjoint.go:86-159 DisjointEquipment`：`[cube index] [no element]` 按 rarity 取 cube=3037；`[minimum level]` 落入 `[group] 0 115`；`[cube creation const]` 第 0 个数 `base=150`，后续按 rarity 取系数 `1.12 1.35 0.07 1.48 1.80 0.70 1.53 1.80 1.80`（rarity2=0.07，rarity4=1.80）；`count=max(1,floor(value×multiplier/base))`，`value` 取 `[value]` 否则 `[price]`。
+- 样例（`100050240`：coat，rarity2，minLevel80，`[value]=59040`）：普通强化 +12 → 无色 3037×27 + 3243×4（`(12-10)^2×1.0`）；增幅 +11 → 无色 3037×27 + 3244×1（`(11-10)^2×1.0`）。rarity4 实抽 `100050920`（minLevel100，仍落 `0..115` 组，`[value]` 更高）→ 无色 3037×1424；其 +12 bonus 权重 1.5：3243×6 / 3244×6。相同 value 59040 的 rarity4 对照值为 708（仅作对照，不是 100050920 实测值）。
+- 依据边界：无色公式是由 PVF 分解表 + 用户官服口径复原，蓝本未直接给无色，规格 A4 标“待实机确认”。
+
+### A2 落位
+
+- 实测 `StackableSlotRange`（`internal\catalog\item_page.go`）：`[material]` → **121..176**；`[quest]` → 177..232；`[material expert job]` → 233..288；其他默认 65..120。3037/3243/3244 的 `[stackable type]` 均为 `[material]`，所以均落在 121..176 材料页；旧代码搜索 9..159 导致落到 slot13 的问题已消除。
+- 规则：先按 `StackableDelta` 应用扣材料/保护券后的状态（`remaining>0` 更新数量，`After==0` 释放槽）；再按固定顺序 `[3037 无色, 3243/3244 bonus]` 逐条：①在该 kind 页 `[lo,hi]` 找同模板未满堆叠并取最小槽合并，`StackableGrant.Before` 写扣材料后的数量；②否则在 `[lo,hi]` 找最小未占用槽插入；③该页满则整单 `rejectUpgrade`，不跨页、不碎装、不扣金币/材料；④该 kind 不支持直接拒绝。两条奖励槽互不重复，前一条更新后的数量参与后一条判断。
+- 回执/事件口径：`Rewards` 写入全部实际发放条目（2 条），每项 `Count` 为本次新增数量（蓝本 `Cn115UpgradeTickets.cs:416-418` 对已有堆叠用 `After-Before` 增量，新堆叠为初始数量）；客户端 `cmd80_handler.c:425-488` 按 `[19]` 条数循环解析每条 10B（slot u16/template u32/count u32），支持多条；随后仍发 `command488 → command13 全量背包 → 外观刷新`，最终以 command13 为准。
+
+### A3 保护弹窗
+
+- 蓝本 `R\...\Cn115UpgradeTickets.cs:308-325`：保护触发（`flag4`）→ 目标等级到 Floor（旧券为 0）、消耗保护券 1、`flag5=false` 不碎装；`Success` 传 `failureResult=(byte)(flag4?2:penalty)`、`consumedProtectionSlot=(short)(flag4?protection.Slot:-1)`、`destructionRewards=null`。`UpgradeTicketCn115.cs:33,87-98` 与 Go 现状（`equip_ticket.go:615-617,806-822` 及主流程 `UpgradeTicketSlots`）一致：强化/增幅均发 `failureResult=2`、`ConsumedProtectionSlot=保护券槽`、`NewLevel=0`、不碎装、无奖励，并逐槽 command14 刷新目标/材料/保护券/金币。
+- 客户端反编译（`cmd80_handler.c`：读 `[8:10]`→v160 在 L263；failureResult=1/2 同路径在 L321-347、L402-593；L502 调 `sub_145A61060`；L505-511 若 v160≠0xFFFF 则查字符串 ID `0x88FC=35068` 并以公告 2875 显示）：`dnf_35068` 来自客户端按 ID 35068 查本地化字符串，`sub_1478F6ED0` 查表失败回退占位。实抽全部 `string/*.chn.str`：无独立 UI 字符串 ID 35068（`stackable` 中的 35068 均为 `name_...` 道具名子串）；即该台改客户端缺 ID 35068 本地化。
+- 结论：不是服务端 failureResult 错；把 2 改 1 仍走同一保护提示分支，把保护槽改 -1 会跳过公告但违反蓝本且不刷新保护券，属改错字段。**本轮服务端保持蓝本字段不变**；可验收替代方案是客户端侧补 ID 35068 简体中文文案（或 DSH 提供映射），否则主失败窗与库存正确、额外公告显示 `dnf_35068` 占位，按客户端本地化边界记录。
+
+## 3. B 实现细节（文件:行）
+
+1. `internal\catalog\paid_upgrade.go:614-641` 新增 `(*UpgradeTicketCatalog).DestructionColorless(template uint32) (DisjointReward, error)`：读取目标 `EquipmentScript`，在 `c.mu` 下读取 `etc/disjoint.etc`，构造 `Gameplay{Rules: {"etc/disjoint.etc": rule}, Items: {template: ...}}`，调用既有 `DisjointEquipment(template)`，校验模板/数量非零后返回；错误包装 `paid upgrade: destruction colorless: ...`。
+2. `cmd\channelprobe\equip_ticket.go:668-801` 重构碎装规划：L668 `remaining := source.Quantity - consume`，L670-680 先构造材料/保护券扣减 delta；L681-694 调用 `DestructionColorless(target.Template)` 与 `DestructionBonus`，构造 `planned=[无色, bonus]`（bonus count=0 时仅无色）；L702-724 用 `items`（space0）和扣减后的 `stackables` 构造 `stacks/occupied` 状态（扣减后 `After>0` 仍占同模板槽，`After==0` 释放槽）；L725-797 逐条检查 `StackableDef`/`StackableSlotRange`/`EffectiveStackLimit`，L746-765 在 `[lo,hi]` 找同模板可合并最小槽并写 `StackableGrant{Before: 扣后现有数量, Quantity: count, Merge:true}`；L766-793 否则在 `[lo,hi]` 找最小空槽插入；L774 页满/不支持 kind 时 `rejectUpgrade` 整单拒绝；L798-801 同时填充 `Rewards`（`Slot` 为该页槽位、`Item`、`Count=本次新增`）。不再有旧的 `bonusItem == source.Template` 拒绝（普通强化扣 3037 后奖励 3037 可合并/同模板复用）。L806-822 `EncodeUpgradeTicketSuccess` 原样接收多条 `Rewards`；2 条奖励回执总长 64B（`[0]=1`、`[12]=3`、`[19]=2`、20 起每条 10B）。保护分支 `failureArg=2` 仅保持原逻辑（L615-617），未改字段；后续发送路径未改。
+3. `internal\characters\upgrade_ticket.go:99-146` 校验放宽：`seen` 从 `map[uint16]bool` 改为 `map[uint16]StackableDelta`；同一槽奖励仅允许：合并 grant 要求该扣减 `After>0 && d.Template==g.Template && d.After==g.Before`；插入 grant 要求 `d.After==0`（扣光释放）；其余组合仍报 slots conflict。L258-303 同事务内先执行扣减（L187-217），再执行奖励：合并按当前 DB 数量==`g.Before` 更新为 `Before+Quantity`；插入校验无堆叠/无装备行后 INSERT；任一失败 `defer tx.Rollback()` 整体回滚（目标、装备成长、随机属性、钱包、材料、保护券、奖励全回退），重放命中 `item_use_replay` 直接返回缓存，不重复发/扣。
+4. `cmd\channelprobe\main.go` 不改：`rewardEvents`（L2362-2367）已遍历全部 `outcome.Rewards`，字段 `slot/template/count`；`baseEvent`（L2390）`rewards` 与 `upgrade_80_destroyed`（L2414-2424）`rewards` 均为全量列表；碎装发送顺序仍为 op80 response → `command488` 33B 碎装通告 → `command13` 全量背包 → 外观刷新。
+5. 事件示例（无保护碎装，源材料槽 122 时）：普通强化 +12 `upgrade_80_destroyed.rewards=[{"slot":122,"template":3037,"count":27},{"slot":121,"template":3243,"count":4}]`（3037 合并回源槽，3243 落最小空材料槽）；实际夹具现值为源槽 122×539 且已有 3243 槽 136×4，预计 `[{slot:122,template:3037,count:27},{slot:136,template:3243,count:4}]`（3243 合并）。增幅 +11 夹具现有 3242 槽 123、3244 槽 128、3037 槽 122，预计 `[{slot:122,template:3037,count:27},{slot:128,template:3244,count:1}]`。
+6. 保持项：付费材料扣 `row.count` 不变；成功只发逐槽 command14 不变；2A 券、Safe、2C 药水逻辑未改；portable 无保护 penalty3 仍保持拒绝。
+
+## 4. 构建、测试与 launcher
+
+- gofmt：对 6 个改动/新增 Go 文件执行 `gofmt -w`，`gofmt -l` 输出为空（`GOFMT_L=[]`）。
+- `go vet ./...`：仅既有告警 `internal\catalog\amplify.go:269:9: return copies lock value: dnflocal/internal/catalog.Amplification contains sync.Mutex`（exit 1；日志 `W\tools\tmp\stage6c_vet.log`，122B，SHA `1fa1aea838b0390f7c13df26071addb7217db7e49ff6552a1cca014725204d6d`）；本次改动处无新增告警。
+- 定向单测（`DNF_AMPLIFY_PVF=...\Script.inner.pvf`，均 PASS，原文节选）：
+  - `internal\characters`（`-work -count=1 -v -run TestCommitUpgradeTicket`）：`TestCommitUpgradeTicketOncePersistsGrowthStackablesAndReplay PASS`、`TestCommitUpgradeTicketOnceMultiStackableAndRollback PASS`、`TestCommitUpgradeTicketDestroyTargetAtomicRollbackAndReplay PASS`、`TestCommitUpgradeTicketDestroyTargetMultiGrantsMergeInsertRollbackAndReplay PASS`、`TestCommitUpgradeTicketDestroyTargetGrantReusesEmptiedSlotAndValidation PASS`；`ok dnflocal/internal/characters 1.895s`。
+  - `internal\catalog`（`-run TestPaidUpgradeDestruction(ColorlessFromRealPVF|BonusFromRealPVF)`）：`TestPaidUpgradeDestructionBonusFromRealPVF PASS (15.84s)`、`TestPaidUpgradeDestructionColorlessFromRealPVF PASS (14.92s)`；`ok dnflocal/internal/catalog 33.243s`。断言：3037/3243/3244 均 `[material]`、limit0→有效 1,000,000、range 121..176；`DestructionColorless(100050240)=3037×27`、`DestructionColorless(100050920)=3037×1424`；rare/epic 的 +11/+12 normal/amplify bonus 数字。
+  - `cmd\channelprobe`（`-run 'TestPaidUpgrade|TestPaidAndPortable'`）：11 条全 PASS（`TestPaidUpgradeQuoteGoldFormula`、`TestPaidUpgradeRejectsUnaffordableGold`、`TestPaidUpgradeSafeFailureIncrementsCounter`、`TestPaidUpgradeProtectionBlocksPenalty3AndWinsBadge`、`TestPaidUpgradeCommitReplayDoesNotDoubleCharge`、`TestPaidUpgradeDestructionNormalReward3243AndAmplifyReward3244`、`TestPaidUpgradeDestructionRewardMergeAndStackLimit`、`TestPaidUpgradeDestructionColorlessMergesIntoConsumedSlot`、`TestPaidUpgradeDestructionAmplifyLiveFixtureMerge`、`TestPaidUpgradeDestructionRewardMaterialPageFullRejects`、`TestPaidAndPortableUseUpgradePotionWhileSafeIgnores`）；`ok dnflocal/cmd/channelprobe 19.421s`。
+  - 旧断言更新点：`TestPaidUpgradeDestructionNormalReward3243AndAmplifyReward3244` 从 1 条奖励/slot9/56B 改为 2 条奖励/slot121+122/64B；`TestPaidUpgradeDestructionRewardMergeAndStackLimit` 的 3243 堆叠改放材料页 130 并补 3037 合并到 121、满堆叠时 3243 落最小空材料槽 122（不再用 slot70/9）；`TestPaidUpgradeProtectionBlocksPenalty3AndWinsBadge` 的无保护半段改为期望无色+bonus 两条奖励（材料页）并复用 2 条校验。新增：无色合并进被扣减的源槽（122×2000→1867，3243 落 121）、增幅实机夹具同款合并（122×539→566、128×1→2）、材料页 121..176 全满整单拒绝且金币/材料/目标不变、characters 多条 grant 同事务/回滚/replay、扣减槽复用/合并校验。
+- 全量 `go test -work -count=1 ./...`（工作目录 T，临时目录 E 盘）：日志 `W\tools\tmp\stage6c_gotest_full.log`（43903B，SHA `444989a888e028a90ca5bdab99d32912a29c516469302c2f8c75ac59cedccd01`，exit 1）。包级失败集合：`cmd/catalog560`、`cmd/channelprobe`、`internal/adminweb`、`internal/catalog`、`internal/characters`、`internal/gamewire`、`internal/quest`、`internal/tutorial`、`internal/world`；与既有基线 `W\阶段5b-go-test-all.log`（阶段6b报告已核）包级失败集合一致，原因主要是既有相对路径 data json 缺失、TEMP unlinkat 清理、既有基线断言（如 `SQL logic error: no such table: characters`、缺 `data/catalog/*.json`）；日志中无 `TestPaidUpgrade*`/`TestCommitUpgradeTicket*` 失败记录。既有环境失败单列，不是本次改动引入。
+- 构建：在 T 下 `GOOS=windows GOARCH=amd64 go build -trimpath -o <BIN>\channelprobe-entry565-hotfix-g.exe ./cmd/channelprobe`，exit 0。产物：`[workspace]\DNF台改逆向资源\太初之路客户端逆向\频道协议P05-运行期观测-20261223\diag-channelinfo-fix-20261224-0320\bin\channelprobe-entry565-hotfix-g.exe`，大小 **14385152B**，SHA-256 **`66b2dab93da3aae8872e10ed4f72556aa2310cf8e8bc512d766578838c677bb1`**（新名，保留 hotfix-a..f）。
+- launcher.json 三键修改（其余键未动）：`W\launcher\configs\launcher.json` 现为 `exePath=...\bin\channelprobe-entry565-hotfix-g.exe`、`expectedExeSize=14385152`、`expectedExeSha256=66b2dab93da3aae8872e10ed4f72556aa2310cf8e8bc512d766578838c677bb1`；修改后 5184B，SHA `dc8899d5213aa38f99836b342bd5b2f255aa28f728873cbc50802676341149e4`。与 `launcher.json.hotfixg-pre.bak` 逐行对照仅 6 行差异（3 旧 + 3 新 = 上述三处）；按 configs 目录解析 exePath 得到 hotfix-g，实际 size/SHA 与 expected 一致。**未启动登录器/服务端/客户端**。
+
+## 5. E 步骤夹具（已发，备份先行）
+
+- 记录：`W\记录\20261226-阶段6c-夹具发放记录.md`；前后快照：`W\记录\20261226-阶段6c-夹具-前后快照.json`；脚本：`W\tools\stage6c_apply_fixture.py`。
+- 备份：`W\launcher\data\characters.sqlite.6c-pre.bak`（311296B，SHA `9a63687057577fd4f0f32cd99d3bbcd278afbbdeb824bbdfdfb39689e98d5ca0`，integrity ok）。夹具前主库 `b43e3d3608baf7c95aff5d50d4580164e8478004b9170d02962c2380813ff95b`（311296B）→ 夹具后（close/checkpoint）`bc00f96c0959f87a3d336c7693dc52395f1d3e2bfa12c2f9a20a78b2fdfcb4e1`（319488B）；修改前后 `PRAGMA integrity_check` 均 `ok`。
+- 钱包：char2 gold **40,541,116**（≥1000万阈值，未补未动，cera=0）；3037 **slot122×539**、3242 **slot123×1947**（均≥500 阈值，本次未补未动）；3243 **slot136×4**、3244 **slot128×1** 原样；新增背包材料页槽 **129 = 10007370 神圣的增幅保护券×20**（vault 仍 slot7×198 未扣）；vault slot6 **2683432×99** 未动（按卡不动 2683432）。stackable 变动仅 `{slot:129, template:10007370, before:0, after:20}`。
+- 新增目标 4 件（模板均 `100050240` 密制绸缎布衣，稀有度2，MinimumLevel80，耐久60，space0）：
+
+| space | slot | item_id | template | level | AmplifyType | AmplifyValue | origin |
+|---|---:|---:|---:|---:|---:|---:|---|
+| 0 | 31 | 51 | 100050240 | 12 | 0 | 0 | `gm:stage6c:20261226:31:100050240` |
+| 0 | 32 | 52 | 100050240 | 12 | 0 | 0 | `gm:stage6c:20261226:32:100050240` |
+| 0 | 33 | 53 | 100050240 | 11 | 3 | 5 | `gm:stage6c:20261226:33:100050240` |
+| 0 | 34 | 54 | 100050240 | 11 | 3 | 5 | `gm:stage6c:20261226:34:100050240` |
+
+- 前后差异：新增 `items` 4 行、`item_growth` 4 行（state 均 212B）、`stackable_items` 1 行（129/10007370/20）；钱包、vault_stackables、item_random_options（3→3）、item_use_replay（55→55）、现有穿戴与已通过物品（space3 slot12 401040130/+12、slot14 100050240 lv11 amp[3,5]、slot16 100100171 lv12；space0 slot9-12/25-29/37-39）均未动。
+
+## 6. 未闭合/风险（≤3）与下一步建议（≤3）
+
+1. **保护弹窗 `dnf_35068` 属客户端本地化边界**：服务端按蓝本保持 `failureResult=2`、`ConsumedProtectionSlot=保护券槽` 未改；若客户端不补字符串 ID 35068 的简体中文文案，实机保护触发时主失败窗/库存正确，但额外公告仍会显示 `dnf_35068`。建议：由 DSH/客户端侧补本地化映射，或明确接受该占位。
+2. **无色奖励与两条回执为“PVF 公式 + 客户端动态解析”复原**：蓝本 `PlanDestruction` 原生只列 bonus、无无色；本实现按 `etc/disjoint.etc` 增发 3037，并把无色+bonus 两条写入回执 `Rewards`/事件，随后仍有 command13 全量背包快照。需实机确认数量（rarity2 +12 碎装应为 3037×27 + 3243×4；+11 增幅为 3037×27 + 3244×1）及客户端显示/合并结果与官服一致；若 DSH 要求回执只列 bonus 需再按复核改。
+3. **夹具中神圣的增幅保护券 10007370×20 已在背包 129 槽**：按阶段6b记录的行为，付费非 Safe 增幅会自动选中背包保护券，可能挡住“增幅无保护碎装”测试（普通强化不识别 10007370，不受影响）。建议下一步：先测普通强化 +12 目标（slot31/32）碎装无色+3243 落材料页；测增幅无保护碎装（slot33/34）前把 10007370 移出背包或放回 vault；测保护弹窗时保留/使用 10007370。3037×539/3242×1947 按阈值未补，多轮碎装消耗不足时再补发。
+- 边界：未启动登录器/服务端/客户端，未点界面，未发邮件；未改旧 exe/ref/G/PVF/catalog 现有数据/用户穿戴；阶段6c交接文档未写。

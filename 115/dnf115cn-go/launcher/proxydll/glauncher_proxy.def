@@ -1,0 +1,23 @@
+LIBRARY glauncher_sdk
+EXPORTS
+    GLauncherFree
+    GLauncherInitialize
+    GLauncherInitialize2
+    GLauncherInitialize3
+    GLauncherSetLogger
+    GLauncherSetLauncherEventCallback
+    GLauncherGetLoginInfoJsonStr
+    GLauncherGetInstallChannelInfo
+    GLauncherGetInstallChannelInfo3
+    GLauncherGetConfigChannelID
+    GLauncherGetLoginFrom
+    GLauncherGetMapleID
+    GLauncherGetMapleUrl
+    GLauncherGetMsdkWebTokenEncodeUrl
+    GLauncherAsyncAutoLogin
+    GLauncherAsyncCheckUpgrade
+    GLauncherAsyncGameEventNotify
+    GLauncherAsyncGetGameAccountLoginStr
+    GLauncherAsyncGetMsdkWebTokenEncodeUrl
+    GLauncherAsyncSetGameHwnd
+    GLauncherReportPlayerAction

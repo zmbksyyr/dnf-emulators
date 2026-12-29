@@ -1,0 +1,10 @@
+# upstream: https://github.com/weilan19971018-sudo/dnf115cn-go.git
+# rewritten_to: 115/dnf115cn-go/
+# command: git filter-repo --strip-blobs-bigger-than 20M --to-subdirectory-filter 115/dnf115cn-go --force
+# note: new=0000000000000000000000000000000000000000 means the commit became empty after stripping blobs >20MB and was dropped
+old                                      new
+0930b445b84884eb1eefaf41a167d9762f01bc43 8e0d8f0f7ed98d19f6bfaae32ed2ef47c72ff973
+936f125af822d8a6c9c0d9b44343a8eff71b098f 1fea19084509a35e72d2ab5096413b76374b6988
+e46445792fb387d2808b6935998f7287fbe7388b 3582e8d3b33da5e8e8cdba59506cbb40c237f7da
+e4954c441553d954ca369f7cf7508f153dcfd040 f1c1ea65ef20e57e8a019b6d622ed395958a9524
+f1c094936b5fa5b7d1a6f182dc5d680925df47a2 5fd325e374ca98a1f5b7e1492617191902a90d9d

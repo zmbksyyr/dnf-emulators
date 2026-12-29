@@ -1,0 +1,65 @@
+阶段7 op2135 装备升级 改动报告（hotfix-h）
+日期：2026-12-26
+状态：只读规格、备份、实现、单测、gofmt/vet/test、hotfix-h 构建、launcher.json 三键、步骤 E 夹具均已完成；未启动登录器/服务端/客户端，未点界面。对应执行卡 `[workspace]\HANDOFF\口令-20261226-豆包-Go主线-阶段7-op2135装备升级.txt`。
+
+一、结论
+已按恢复版蓝本 R 实现 56.5.15.0 op2135（Cn115EquipmentUpgradeHandler）：
+- op2135 请求/应答按 8 字节明文/8 字节回包（成功后零填充），Category=1 OpCode=2135。
+- 解析 `etc/newrandomoption/equipmentupgrade.cos`（Mode1 1731 对 / Mode2 467 对、两组的费用与等级/经验要求）、`etc/sacrosanctupgradelimitcount.cos`（AccountLimit=40，Limit 236 项，仅解析不执行）与 `etc/newrandomoption/randomoptionleveldesign.etc`（key0/key110 两条 100 级曲线）。
+- 实现 quotes（金币 + 背包 stackable 材料跨堆扣减）、状态/经验/选项等级校验、`[is not NewRandomOption]` 跳过门槛、穿戴槽基础校验（槽类型/职业/角色等级）、`item_use_replay` 幂等重放、`characters.CommitEquipmentUpgradeOnce` 原子提交（目标模板 + growth 状态 + 多堆材料 + 金币 + replay 单事务，失败回滚）。
+- 成功/重放后发 command13 全量背包快照；Space==3 时追加 command2 基础信息和 avatarVisualRefreshPackets 外观刷新；事件 `equip_upgrade_2135_OK/_replay/_material_shortage/_rejected/_failed/_bags_snapshot/_refresh_error` 与刷新事件落盘。
+- `AccountLimit`/`Limited`、账号共享材料库不在本阶段执行范围（蓝图 R 的 op2135 服务未使用限额字段；10361514 在 R 属账号共享材料，Go 侧按规格从角色背包扣减）。
+
+二、备份与基线
+- 阶段0源码/配置/主库备份目录：`W\backup-阶段7-op2135装备升级-20261226\`（含 `manifest.tsv`、`说明.txt` 与原文件副本）：
+  - server/cmd/channelprobe/main.go 4382 行 / 203,482 B / SHA-256 4d1ab6dcd53162d0a1e8c3a83e5edfe286e9c2a2d4f8628d6dca66f8bfa856db
+  - server/internal/catalog/upgrade_ticket.go 760 行 / 27,140 B / SHA-256 6b7413a3e6794fe30dd7d01c093afa3cc9c4746108a2e2ae81a510adc21ee0fe
+  - server/internal/characters/upgrade_ticket.go 337 行 / 13,583 B / SHA-256 30f2346250081236f80a58c2fce0c31bda23ac5b6e5a296f557be0d97b42a139
+- launcher 备份：`W\launcher\configs\launcher.json.hotfixh-pre.bak`（5,184 B / SHA-256 dc8899d5213aa38f99836b342bd5b2f255aa28f728873cbc50802676341149e4）。
+- 主库备份：`W\launcher\data\characters.sqlite.7-pre.bak`（323,584 B / SHA-256 4bb7dfb232d82d279b6e636e47b37b7670d7f1e4c2374b9bd1f8d6291615f253 / integrity ok）。
+- 基线说明：读取主库备份期间 WAL 被 SQLite 自动 checkpoint，主库由规格记录的 319,488 B / SHA bc00f96c...（WAL 708,672 B）变为 323,584 B / SHA 7a312d7a7a7a3f47d79d10c97d977a902824f55fd52a2055a9ab87d3ce7ae1bc（WAL 0 B）；已逐表核对 characters/wallets/stackable_items/items/item_growth/item_use_replay 与 7-pre 备份逻辑一致，未丢逻辑数据。
+- 旧 `channelprobe-entry565-hotfix-g.exe` 保持 14,385,152 B / SHA-256 66b2dab93da3aae8872e10ed4f72556aa2310cf8e8bc512d766578838c677bb1，未动；hotfix-a..g 均原地保留。
+
+三、代码改动文件（根目录 T = ...\diag-channelinfo-fix-20261224-0320\src\server）
+新增：
+- `internal\catalog\equipment_upgrade.go`：14,844 B / SHA-256 c151cc7f775d172a654c5751c177ecee8996a96befed75622f6e551ca7740054 / 512 行。PVF 文本表 tokenizer（UTF-16LE 文本经 Archive.ReadText 读取后转 Token：Type3 标签、Type0 整数、Type6 词）、flat 标量 section 解析（`[required option exp]` 等无闭合标签）、块 section 解析（upgrade list/required item/limit item list/level design）、装备脚本 `[usable job]` 与 `[is not NewRandomOption]` 解析、`StackableKind`（只校验 material 类型，不走 op80 section 白名单）、OptionLevel 两条曲线（含 64 位 type9 拼接）。
+- `internal\characters\equipment_upgrade.go`：8,603 B / SHA-256 159edb1155a2e8bef4914e0996fe994488b66d15e2cdc0c2d31c96cd09bdcb99 / 225 行。`CommitEquipmentUpgradeOnce`：复用 `item_use_replay`（operation key = `equipment-upgrade:{roleID}:{frameSequence}:{sha256(plain)[:8]}`，hash 为完整 32B SHA-256），同 key 同 hash 返回缓存且 Replayed=true，不同 hash 报错；校验目标行模板、growth 归一化（slot/template/durability、[6:10]=0）、多堆材料 before 精确匹配并扣减/删除、钱包 before 匹配并扣金币、`UPDATE items SET template=ResultTemplate`、upsert `item_growth`（只允许 [2:6] 变化）、写 replay，任何一步失败整事务回滚；无新增表。
+- `cmd\channelprobe\equip_upgrade.go`：13,583 B / SHA-256 dc843bae4c2e56de94ebd3d90e73e3c14f511c7dd135bfe8991d65f4038fb270 / 421 行。op2135 请求解析（len==8、Space∈{0,3}、Slot>=0、Mode∈{1,2}）、回包编码、报价校验、穿戴校验与 `equipUpgradeEngine.process` 流程；17=材料/金币不足(MaterialShortage)，19=其它拒绝/通用失败。
+- 测试：
+  - `internal\catalog\equipment_upgrade_test.go`：6,504 B / SHA-256 458c46e8c9efe4c13b8f9e6ba2e2e7a94d7636ef0e3b74c348d9e66452f8f93b / 164 行。
+  - `internal\characters\equipment_upgrade_test.go`：10,281 B / SHA-256 184d4d73cac31948a084e08f4d96f53637f5f99dbd22c28b11653356e89f979a / 262 行。
+  - `cmd\channelprobe\equip_upgrade_test.go`：19,736 B / SHA-256 a01fa8445747a31a7825dec6afe591a28e713b185c52f5fb617a127ed37612c5 / 417 行。
+修改：
+- `cmd\channelprobe\main.go`：4,488 行 / 208,726 B / SHA-256 9177be18438c02426bca077cc645d49458f43713c1e78fceab84eaf662179581。仅在 PVF catalog 加载后导入 `EquipmentUpgradeCatalog`，并在 op80 与 op205 分支之间加入 CMD2135 分支；其它路径未改。
+- 未修改：`upgrade_ticket.go`（catalog/characters）、op80/op205 路径、受保护只读文件、`.go.<数字>` 残留、PVF/客户端资源/主库既有物品与穿戴。
+
+四、单测 / 静态检查
+- gofmt：已对本次 7 个 Go 文件执行 gofmt -w，无格式差异。
+- go vet：
+  - `go vet ./internal/characters ./cmd/channelprobe` → exit 0。
+  - `go vet -copylocks=false ./...` → exit 0。
+  - `go vet ./...` 仅报既有基线问题 `internal\catalog\amplify.go:269:9: return copies lock value: dnflocal/internal/catalog.Amplification contains sync.Mutex`（非本次改动）。
+- 目标单测（设置 DNF_AMPLIFY_PVF 指向真实 PVF）全部 PASS：
+  - catalog：`TestEquipmentUpgradeCatalogTextTablesSynthetic`、`TestEquipmentUpgradeCatalogFromRealPVF`（真实 PVF 实抽校验：Mode1 1731、Mode2 467、费用、AccountLimit 40 / Limited 236、key0 Lv80 阈值 2,808,799 与 key110 Lv80 阈值 849,380,758 边界、经典/notNew 装备）均 PASS。
+  - characters：`TestCommitEquipmentUpgradeOncePersistsTemplateStackablesGoldAndReplay`、`...RollsBackOnGoldAndStackMismatch`、`...ChecksExistingGrowthNormalization` 均 PASS。
+  - cmd/channelprobe：`TestEquipUpgradeRequestAndResponseEncoding`、`...Mode1SuccessCrossStackAndReplay`、`...MaterialAndGoldShortage`、`...RejectsInvalidTargetsAndSlots`、`...Mode2OptionLevelAndNotNewException`、`...WornPlacementChecks` 均 PASS。
+  - 说明：本机 `go test` 在全部测试 PASS 后的工具临时目录清理阶段报 `go: unlinkat ...\p05-go-tmp\go-build...: The directory is not empty.`，导致命令退出码为 1（日志已存 `W\tools\tmp\stage7-targeted-tests.log` / `stage7-targeted-tests-clean.log`）；测试结果本身全部 PASS。
+- 全量 `go test ./...` 现状：仓库中多个既有测试依赖相对路径 `data/catalog/*.json` / `data/client-560/...` 或本机固定数据文件，该源码目录下这些夹具缺失，导致 tutorial/world/catalog/部分 characters/channelprobe 既有用例失败（失败原因均为缺文件或与本次无关的旧断言）；本次新增的 op2135 测试无失败。未修改任何既有测试或夹具数据。
+
+五、构建与 launcher
+- 构建命令：在 T 下 `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o <BIN>\channelprobe-entry565-hotfix-h.exe ./cmd/channelprobe`（GOROOT=go1.26.5，GOPATH=[workspace]\toolchains\gopath，GOCACHE=...\p05-go-cache，GOFLAGS=-mod=readonly，TMP 在 E 盘）→ exit 0。
+- 产物：`[workspace]\DNF台改逆向资源\太初之路客户端逆向\频道协议P05-运行期观测-20261223\diag-channelinfo-fix-20261224-0320\bin\channelprobe-entry565-hotfix-h.exe`，14,522,368 B，SHA-256 `1bc94a624194706c1e4f72a684c5d22467673029635b3085971fd8295c4e1250`。
+- `W\launcher\configs\launcher.json`：5,184 B / SHA-256 a2bb684c70426a010f284ad78bc03534b144c8f8ff13afd1316df3ffc782b60a；与 `launcher.json.hotfixh-pre.bak` JSON 对比仅 3 个键变化（server.exePath / server.expectedExeSize / server.expectedExeSha256），按 configs 目录解析 exePath 指向 hotfix-h，实际大小/SHA 与 expected 一致。未启动登录器/服务端/客户端。
+
+六、步骤 E 夹具
+- 主库 `W\launcher\data\characters.sqlite` 发放前 SHA-256 7a312d7a...（323,584 B / WAL 0 / integrity ok）；发放后 SHA-256 `92d565f9301afba3b0bf7db5cc0d75fd22e25818bbe9176cde309db4e7d62f59`（323,584 B / WAL 0 / integrity ok）。
+- char2 理塘王 gold 39,794,396 已 ≥ 2000 万，未补金币、钱包未动。
+- 新增材料：槽 73 `10327283`×6600（≥300×20=6000），槽 74 `10361514`×30（≥1×20=20）。
+- 新增目标装备槽 22–30 共 9 件（Mode1 4 件、Mode2 5 件，覆盖 key0/key110 两条经验曲线与 notNew 例外）：物品 ID 55–63、growth 行 9 条；只追加，不改既有物品/穿戴/材料槽。
+- 表行数前→后：items 27→36、item_growth 16→25、stackable_items 41→43；characters/wallets/item_use_replay/item_random_options 不变；无删除行。
+- 记录与快照：`W\记录\20261226-阶段7-夹具发放记录.md`、`W\记录\20261226-阶段7-夹具-前后快照.json`；脚本 `W\tools\tmp\stage7_fixture_grant.py`。
+
+七、待用户实机验证与证据边界
+- 本报告结论为按蓝本反推 + 单测/真实 PVF 校验 + 构建/配置/夹具核对，**未做任何实机点击验证**；启动登录器/服务端/客户端与点界面由用户本人执行。
+- 待实机确认点（与规格 A1.3 一致）：客户端发包的 Space/Slot/Mode 实际取值与界面流程、成功/失败大窗与提示、升级后客户端是否仅靠 command13 全量刷新即可更新装备槽/属性（若需逐槽 command14 再按实机日志调整，本阶段严格按规格未发逐槽包）、穿戴中升级的外观/面板刷新时序、AccountLimit/Limited 与账号共享材料在后续阶段的实现边界。
+- 保护边界：未修改 `W\launcher\configs\launcher.json` 三键以外字段；未修改 dstr.dat / Script.pvf / sk.dat / 客户端 / 主库既有物品；未启动任何进程；未处理 op80/op205/2C/团本等其它范围。

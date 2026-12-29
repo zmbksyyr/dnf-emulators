@@ -1,0 +1,16 @@
+序号	业务ID	差异等级	差异现象	缺在哪层	旧端/565证据	当前Go定位	影响	处理批次	状态
+1	频道缺失	P0	用户实机反馈“频道没有”；进入游戏后无频道信息/列表，CHANNELINFO通知未下发	服务端通知+数据+565协议结构	565 NOTI1 CHANNELINFO handler 0x50dc7d0/parser 0x93516b0（field2/3/5/6/7/8/9/11/12/13/14/30001/30005已取证）；旧端阶段11/45-47频道目录；验证-run33 events.jsonl 11/9/17→12/10/18握手完成	已改：internal/gamewire/channelinfo565.go + cmd/channelprobe/channel_info.go + main.go在login-reply-sent后选角前发NOTI1（field3=334B bootstrap keys）；internal/channel/channel.go保留11B预游戏目录层并解析source_type；离线新增单测全过，隔离候选已构建	离线链路已补齐，但565 56.5.15.0客户端界面可见/可操作与STUN/field30005等默认值待实机确认；旧msgNo1/2/5未实现	阶段01-频道	未验证
+2	游戏结束异常	P0	用户实机反馈退出/游戏结束异常	协议时序+服务端收尾+565适配	cmd/channelprobe/main.go:1129-1172：CMD2285回129B空简报，CMD7/3回MenuAck清selected，CMD3返回断连；run33未见完整退出/重登验证	仅最简ACK；无退出存档/会话清理/可重登集成测试	回选角/重登/退出确认可能卡死或状态残留	WP1-2	未通
+3	主线任务BUG	P0	角色2可接普通任务26502，但主线任务链仍有BUG	任务状态机+传送+追踪通知	run33 CMD36 `ff..ff 2d02d200 05 26000000...` 被拒；565主线291/342/21追踪点；阶段59-64、65（奖励已完成）	internal/quest/*、internal/world/session.go:120 只认相邻portal或旧尾[0,5]；CMD36 565形状不识别	主线无法继续/传送失败/目标不刷新	WP1-3	未通
+4	CMD36传送拒绝	P0	565实机请求被拒 destination absent from source portals	协议解码+语义	验证-run33 events.jsonl request_hex=ffffffffffffffff2d02d2000526000000000000000000000000000000000000（32B: dest=0xFFFFFFFF/0xFFFFFFFF, X=557,Y=210, Flag5, PrevTown=38, PrevArea=0, Tail[0,0]）	internal/gamewire/world_requests.go:45 IsTeleportSelection 要求 Tail[0,5]；internal/world/session.go:109 	CMD36链路中断	WP1-3	未通
+5	冒险团请求拒绝	P0	角色3实机 adventure_info_rejected，客户端反复请求CMD1395	565协议解码+应答结构	验证-run33 events.jsonl request_hex=03000000000000000000000000000000（u32角色号3+12B零）	main.go:1609 要求len=16且u16=role、plain[2]==2（旧55.9）；gamewire.AdventureInfo 5534B旧布局	冒险团界面打不开/无数据	WP1-4	未通
+6	冒险团整体缺失	P0	冒险团名单/成长/成就等业务不完整	数据表+状态+接口+565入口	夜间连跑03/04：account_explorer_*等旧端表域；旧端冒险团业务报告待逐项映射	internal/characters/adventure_collection.go 仅装备图鉴登记；无冒险团名单/成长/成就模块	用户点名核心缺口	WP1-4	未通
+7	公会整块缺失	P0	Go零公会实现	数据+业务+入口	夜间连跑04：115CN guild*13表+2触发器+3路由+85串	全仓guild 0命中	整块玩法不可用	WP2	未通
+8	假人机器人缺失	P0	Go零假人实现	数据+行为+入口	夜间连跑04：115CN robot_*11表+3路由+103串	全仓robot 0命中	整块玩法不可用	WP2	未通
+9	MOD Lua缺失	P0	Go零Lua/服务端MOD	引擎+接口	夜间连跑04：15串+dnf115_lua.dll 1.33MB；阶段42-44仅依赖参考	全仓无lua	扩展能力缺失	WP2	未通
+10	商城账户资金表缺失	P1	缺account_cash_point*/black_diamond/premium/collectbox对应	数据+业务	夜间连跑04	internal/characters 有cera/wallet但缺该表域	部分商城/黑钻/收藏箱功能缺失	WP2	未验证
+11	特殊副本缺失	P1	缺special_dungeon_*6表与难度规则	数据+规则+入口	夜间连跑04；旧端6表+6GM路由	仅有ordinary/quest/odyssey	特殊副本/raid不可用	WP2	未通
+12	掉落通道/组掉落未对齐	P1	drop prob通道3/4、目标PVF [group info]结构、清图奖励、exclude下游	解析+数值	阶段66-88；目标PVF存在[difficulty dropitem group list]/[group info]；上轮exclude gold drop已改但仅单测	internal/catalog/dungeon.go只解析部分；tutorial/loot.go部分	掉落数值偏差	WP2	未验证
+13	任务协议号未在565双证	P0	565仅有NOTI21 ACCEPTABLE_QUEST_LIST双证；其余任务协议未定位	协议取证	完成型收口-20261220：5条双证（NOTI21=0x50d6980）	internal/gamewire/quests.go 为旧协议推测	任务全链565适配不确定	WP1-3	未验证
+14	账户级任务未闭合	P1	account_finished_quest等映射未知	数据+逻辑	阶段59-64遗留	internal/quest 无account-wide完整实现	账号级任务行为缺失	WP2	未验证
+15	旧测试夹具缺失	P1	旧测试引用../../../data/catalog不存在，t.TempDir sqlite环境坑	测试基建	本机实测（摘要）	旧测试多失败或被跳过	不能凭旧测试发通过豁免	WP4	未通
