@@ -250,6 +250,15 @@ impl App {
                 }
                 _ => anyhow::bail!("无效任务命令"),
             };
+            // 普通主线会面只确认刚保存的目标。完整任务列表在交付后刷新。
+            if op == 33 && session.scene == Scene::Town
+                && native.is_some_and(Quest::is_plain_epic_meeting)
+                && quests::is_range_confirmation(body)
+            {
+                return Ok(vec![quests::acknowledgment(
+                    op, quest, entry.target.saturating_sub(saved.completed),
+                )]);
+            }
             states.insert(entry.id, saved);
             let refresh_permissions = session.channel == 11
                 && !self.resources.solo_dungeons.is_empty()
