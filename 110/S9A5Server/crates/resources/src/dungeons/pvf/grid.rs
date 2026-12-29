@@ -100,6 +100,10 @@ fn ordinary(fields: &[(&str, &[Token])]) -> bool {
 
 // 记录每个有普通声明的副本。缺项和已声明但不能准入必须分开，剧情、频道和特定模式不能替代普通档。
 fn read_normal_fame(tokens: &[Token]) -> BTreeMap<u32, Option<u32>> {
+    read_fame(tokens, |row| row[0])
+}
+
+pub(super) fn read_fame<T: Copy + Eq>(tokens: &[Token], select: impl Fn([Option<u32>; 5]) -> Option<T>) -> BTreeMap<u32, Option<T>> {
     let fields = sections(tokens).collect::<Vec<_>>();
     let mut result = BTreeMap::new();
     for block in fields.split(|(tag, _)| *tag == "[specific info]").skip(1) {
@@ -125,15 +129,17 @@ fn read_normal_fame(tokens: &[Token]) -> BTreeMap<u32, Option<u32>> {
                 };
                 fame.kind == 0 && fame.value >= 0 && seen.insert(kind, fame.value as u32).is_none()
             });
-        let normal = seen.get("normal").copied().filter(|_| valid);
+        let required = if valid {
+            select(["normal", "expert", "master", "king", "slayer"].map(|key| seen.get(key).copied()))
+        } else { None };
         for id in block
             .iter()
             .filter(|(tag, _)| *tag == "[dungeon index]")
             .flat_map(|(_, ids)| ids.iter().filter_map(positive))
         {
             // 冲突声明不降为零门槛。
-            let entry = result.entry(id).or_insert(normal);
-            if *entry != normal {
+            let entry = result.entry(id).or_insert(required);
+            if *entry != required {
                 *entry = None;
             }
         }

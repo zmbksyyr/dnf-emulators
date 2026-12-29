@@ -4,7 +4,9 @@ pub(crate) fn resource_path(directory: &str, path: &str) -> String {
     let path = path.trim_matches(['/', '\\']);
     let first = path.split(['/', '\\']).next().unwrap_or_default();
     let absolute = first.len() < path.len()
-        && (first.eq_ignore_ascii_case("contents") || first.eq_ignore_ascii_case(directory));
+        && (first.eq_ignore_ascii_case("contents") || first.eq_ignore_ascii_case(directory)
+            || directory == "monster" && first.eq_ignore_ascii_case("live")
+                && path.split(['/', '\\']).nth(1).is_some_and(|p| p.eq_ignore_ascii_case("event")));
     let mut result =
         String::with_capacity(path.len() + if absolute { 0 } else { directory.len() + 1 });
     if !absolute {
@@ -22,6 +24,9 @@ pub(crate) fn resource_path(directory: &str, path: &str) -> String {
 
 #[test]
 fn resolves_relative_and_content_archive_paths() {
+    assert_eq!(resource_path("monster", r"Live\Event\Chn\Boss.mob"), "live/event/chn/boss.mob");
+    assert_eq!(resource_path("dungeon", "Live/Event/Chn/Map.dgn"), "dungeon/live/event/chn/map.dgn");
+    assert_eq!(resource_path("monster", "Live/Foo.mob"), "monster/live/foo.mob");
     assert_eq!(resource_path("map", "Town/Foo.MAP"), "map/town/foo.map");
     assert_eq!(resource_path("map", "Map/Town/Foo.MAP"), "map/town/foo.map");
     assert_eq!(

@@ -2,6 +2,7 @@ pub mod admission;
 pub mod benefits;
 pub mod experience;
 pub mod harlem;
+pub mod storm;
 mod lifecycle;
 #[cfg(test)]
 mod story;
@@ -54,6 +55,8 @@ struct ClearedRoom {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run {
     pub id: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    weekly_owner: Option<storm::WeeklyOwner>,
     #[serde(default, skip_serializing_if = "experience::Experience::empty")]
     pub experience: experience::Experience,
     pub room: usize,
@@ -103,6 +106,7 @@ impl Run {
     pub fn new(id: u64, now: u64, dungeon: &SoloDungeon) -> Self {
         let mut run = Self {
             id,
+            weekly_owner: None,
             experience: Default::default(),
             room: 0,
             loaded: false,
@@ -361,6 +365,17 @@ impl Run {
     }
 
     pub fn walk(&mut self, dungeon: &SoloDungeon, cell: [u8; 2]) -> Result<()> {
+        if let Some(rules) = dungeon.storm() {
+            let from = dungeon.rooms.get(self.room).context("风暴房间不存在")?.cell;
+            ensure!(
+                !rules.warps.iter().any(|w| w.from == from && w.to == cell),
+                "该方向需要确认逆鳞传送动作"
+            );
+        }
+        self.move_through_exit(dungeon, cell)
+    }
+
+    fn move_through_exit(&mut self, dungeon: &SoloDungeon, cell: [u8; 2]) -> Result<()> {
         ensure!(
             self.loaded && !self.dead && self.cleared.is_none(),
             "当前不能换房"
