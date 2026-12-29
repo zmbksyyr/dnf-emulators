@@ -1,0 +1,15 @@
+{
+  "ServerHost": "127.0.0.1",
+  "GamePort": 7001,
+  "RegisterPort": 7003,
+  "ClientDir": "",
+  "ClientExe": "DNF.exe",
+  "MainAccount": "",
+  "MainPassword": "",
+  "SecondAccount": "",
+  "SecondPassword": "",
+  "ThirdAccount": "",
+  "ThirdPassword": "",
+  "FourthAccount": "",
+  "FourthPassword": ""
+}

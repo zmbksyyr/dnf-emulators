@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <link rel="icon" href="data:,">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ACT8 网页 GM 控制台 · 1227ACT8开源（发布版V）</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo"><img src="/act8-avatar.png" alt="ACT8 头像" title="ACT8 GM"></div>
+        <div>
+          <div class="brand-title">ACT8 GM</div>
+          <div class="brand-sub">网页控制台 · 本机 127.0.0.1</div>
+        </div>
+      </div>
+      <nav class="nav" id="nav">
+        <button class="nav-item active" data-view="overview"><span class="nav-dot"></span>总览</button>
+        <button class="nav-item" data-view="online"><span class="nav-dot"></span>在线角色</button>
+        <button class="nav-item" data-view="accounts"><span class="nav-dot"></span>账号与角色</button>
+        <button class="nav-item" data-view="grant"><span class="nav-dot"></span>发放物品</button>
+        <button class="nav-item" data-view="events"><span class="nav-dot"></span>活动开关</button>
+        <button class="nav-item" data-view="catalog"><span class="nav-dot"></span>套装图鉴</button>
+        <button class="nav-item" data-view="commands"><span class="nav-dot"></span>GM 指令簿</button>
+        <button class="nav-item" data-view="about"><span class="nav-dot"></span>关于与限制</button>
+      </nav>
+      <div class="sidebar-foot">
+        <div class="side-note">1227ACT8开源（发布版V）· 原版 23 项活动</div>
+        <div class="side-note dim">依据 ACT8 服务端（60ACT8 C# 底座）· 移植自 60ACT12(GM开源) · 物品库=ACT8 PVF</div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <h1 id="pageTitle">总览</h1>
+          <div class="crumb" id="pageCrumb">服务端状态、存档与物品目录概览</div>
+        </div>
+        <div class="pills">
+          <span class="pill" id="pillServer"><i class="dot"></i>检测中…</span>
+          <span class="pill" id="pillOnline"><i class="dot"></i>在线 0</span>
+          <span class="pill" id="pillCatalog"><i class="dot"></i>目录 —</span>
+          <button class="btn ghost small" id="btnRefreshAll" title="刷新全部状态">刷新</button>
+        </div>
+      </header>
+
+      <!-- 总览 -->
+      <section class="view active" id="view-overview">
+        <div class="cards" id="overviewCards"></div>
+        <div class="panel">
+          <div class="panel-head"><h2>运行环境</h2></div>
+          <div class="kv-grid" id="overviewEnv"></div>
+        </div>
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-head"><h2>快捷操作</h2></div>
+            <div class="btn-row wrap">
+              <button class="btn" data-goto="online">查看在线角色</button>
+              <button class="btn" data-goto="accounts">浏览账号角色</button>
+              <button class="btn" data-goto="grant">发放物品到邮箱</button>
+              <button class="btn" data-goto="catalog">搜索物品目录</button>
+              <button class="btn ghost" id="btnBackup">立即备份整库</button>
+              <button class="btn danger" id="btnShutdown">请求优雅停服</button>
+            </div>
+            <div class="hint">数值类直写仅在游戏服务端停止时可用；发放物品走角色邮箱，随时可用。</div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h2>使用提示</h2></div>
+            <ul class="tips">
+              <li>在线角色操作经服务端 GM 控制口执行（<code>//gold</code>、<code>//level</code>、<code>//item</code> 等）。</li>
+              <li>服务端未运行时，可离线修改点券 / GM 开关 / 金币 / 复活币 / 胜点，写前自动备份。</li>
+              <li>物品发放写入角色邮箱（<code>character_mail</code>），回游戏重新选角或过图后领取。</li>
+              <li>改动离线数值前请先关闭游戏/停服，避免与存档内存状态互相覆盖。</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- 在线角色 -->
+      <section class="view" id="view-online">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>在线角色</h2>
+            <button class="btn ghost small" id="btnRefreshOnline">刷新</button>
+          </div>
+          <div id="onlineState" class="empty">加载中…</div>
+          <div class="table-wrap"><table class="tbl" id="onlineTable"></table></div>
+        </div>
+        <div class="panel" id="onlinePanel" hidden>
+          <div class="panel-head">
+            <h2>角色操作 <span class="target-tag" id="onlineTarget"></span></h2>
+            <span class="badge" id="onlineGmBadge"></span>
+          </div>
+          <div class="op-grid">
+            <div class="op-card"><div class="op-title">等级与职业</div>
+              <div class="cmd-row"><button class="btn" data-gm="//up">升 1 级</button><button class="btn" data-gm="//down">降 1 级</button><button class="btn" data-gm="//level 60">满级 60</button></div>
+              <div class="inline-inputs"><label>设定等级<input id="inLevel" type="number" min="1" max="60" value="60"></label><button class="btn small" id="btnLevel">发送 //level</button></div>
+              <div class="inline-inputs"><label>转职分支 0–4<input id="inCareer" type="number" min="0" max="4" value="1"></label><label>觉醒 0–2<input id="inAwake" type="number" min="0" max="2" value="0"></label><button class="btn small" id="btnCareer">发送 //career</button></div>
+            </div>
+            <div class="op-card"><div class="op-title">货币与资源</div>
+              <div class="inline-inputs"><label>金币<input id="inGold" type="number" min="1" value="1000000"></label><button class="btn small" id="btnGold">发送 //gold</button></div>
+              <div class="inline-inputs"><label>点券<input id="inCera" type="number" min="1" value="100000"></label><button class="btn small" id="btnCera">发送 //cera</button></div>
+              <div class="inline-inputs"><label>复活币<input id="inCoin" type="number" min="1" value="10"></label><button class="btn small" id="btnCoin">发送 //coin</button></div>
+              <div class="inline-inputs"><label>胜点<input id="inPvp" type="number" min="1" value="1000"></label><button class="btn small" id="btnPvp">发送 //pvp</button></div>
+            </div>
+            <div class="op-card"><div class="op-title">物品与任务</div>
+              <div class="inline-inputs"><label>物品 ID<input id="inItemId" type="number" min="3" placeholder="如 27501"></label><label>数量<input id="inItemCount" type="number" min="1" value="1"></label><button class="btn small" id="btnItem">发送 //item</button></div>
+              <div class="inline-inputs"><label>任务 ID<input id="inQuestId" type="number" min="1"></label><button class="btn small" id="btnQuest">发送 //quest</button></div>
+              <div class="cmd-row"><button class="btn" data-gm="//killall">清怪 /killall</button><button class="btn" data-gm="//reset">重置技能</button></div>
+            </div>
+            <div class="op-card"><div class="op-title">其他</div>
+              <div class="cmd-row">
+                <button class="btn" data-gm="//next reinforce">下次强化必成</button>
+                <button class="btn" data-gm="//clear [all]">清理技能 //clear [all]</button>
+                <button class="btn ghost" id="btnToggleGm">切换账号 GM 权限</button>
+              </div>
+              <div class="inline-inputs grow"><label class="grow">自定义指令<input id="inCustomCmd" type="text" placeholder="//gold 10000 或 gold 10000"></label><button class="btn" id="btnCustomCmd">发送</button></div>
+            </div>
+          </div>
+          <div class="cmd-log" id="cmdLog"><div class="empty small">指令发送记录将显示在这里</div></div>
+        </div>
+      </section>
+
+      <!-- 账号与角色 -->
+      <section class="view" id="view-accounts">
+        <div class="split split-accounts">
+          <div class="panel acc-panel">
+            <div class="panel-head">
+              <h2>账号</h2>
+              <div class="head-tools"><input id="accSearch" class="inp" type="search" placeholder="搜索账号 / ID"><button class="btn ghost small" id="btnAccSearch">搜索</button></div>
+            </div>
+            <div class="table-wrap acc-wrap"><table class="tbl selectable" id="accTable"></table></div>
+          </div>
+          <div class="panel char-panel">
+            <div class="panel-head"><h2>角色 <span class="target-tag" id="accTarget"></span></h2></div>
+            <div class="table-wrap"><table class="tbl selectable" id="charTable"></table></div>
+            <div id="charDetail" class="detail" hidden>
+              <div class="detail-head"><h3 id="charDetailName"></h3><span class="badge" id="charDetailTag"></span></div>
+              <div class="kv-grid" id="charStats"></div>
+              <div class="edit-grid">
+                <div class="edit-card">
+                  <div class="op-title">账号离线修改</div>
+                  <div class="inline-inputs"><label>点券<input id="edCera" type="number" min="0"></label></div>
+                  <label class="chk"><input id="edGm" type="checkbox"> 账号 GM 权限</label>
+                  <div class="btn-row"><button class="btn" id="btnSaveAccount">保存账号数据</button></div>
+                </div>
+                <div class="edit-card">
+                  <div class="op-title">角色离线修改</div>
+                  <div class="inline-inputs"><label>金币<input id="edGold" type="number" min="0"></label><label>复活币<input id="edCoin" type="number" min="0"></label><label>胜点<input id="edWin" type="number" min="0"></label></div>
+                  <div class="btn-row"><button class="btn" id="btnSaveChar">保存角色数值</button></div>
+                </div>
+              </div>
+              <div class="edit-card" style="margin-top:10px">
+                <div class="op-title">任务完成（在线角色一键结单 · 每次完成发经验/金币/物品，背包放不下自动改发邮件）</div>
+                <div class="btn-row wrap">
+                  <button class="btn primary" id="btnQuestAll">一键完成所有任务</button>
+                  <button class="btn" id="btnQuestMain">一键完成主线任务</button>
+                  <button class="btn" id="btnQuestSub">一键完成支线任务</button>
+                  <button class="btn" id="btnQuestDaily">一键完成每日任务</button>
+                </div>
+                <div class="hint" id="questClearHint">需该角色在线且身处城镇（副本/决斗场内请先回城）。按 ACT8 任务表分级：主线=<code>[epic]</code>、支线=<code>[common unique]</code>、每日=<code>[daily]</code>/<code>[special daily]</code>；「所有任务」还包含重复/成就/活动类。转职、觉醒、副职、深渊资格等特殊奖励任务不会被一键结单。执行结果见游戏内聊天提示（以及背包已满时的系统邮件）。</div>
+              </div>
+              <div class="hint" id="editHint"></div>
+            </div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>角色背包 / 装备栏</h2><span class="muted" id="invHint">选择角色后显示</span></div>
+          <div class="table-wrap"><table class="tbl" id="invTable"></table></div>
+        </div>
+      </section>
+
+      <!-- 发放物品 -->
+      <section class="view" id="view-grant">
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-head"><h2>目标角色</h2><button class="btn ghost small" id="btnReloadGrantChars">刷新角色</button></div>
+            <div class="inline-inputs"><label class="grow">选择角色<select id="grantChar" class="inp"></select></label></div>
+            <div class="inline-inputs"><label>数量<input id="grantCount" type="number" min="1" value="1"></label></div>
+            <div class="hint">发放走角色邮箱（<code>character_mail</code>），服务端运行时也可用；领取方式：游戏内打开邮箱或重新选角。</div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h2>已选物品</h2></div>
+            <div id="grantPick" class="pick empty">尚未选择物品 —— 在下方搜索并点击一件物品</div>
+            <div class="equip-opts" id="grantEquipOpts">
+              <div class="op-title">装备投放选项 <span class="muted">（仅武器 / 防具 / 首饰生效）</span></div>
+              <div class="inline-inputs">
+                <label>强化 / 增幅等级<select id="grantReinforce" class="inp small" disabled><option value="0">无</option></select></label>
+                <label>增幅属性<select id="grantAmplify" class="inp small" disabled><option value="0">无</option></select></label>
+                <label>装备品级<select id="grantQuality" class="inp small" disabled><option value="default">默认</option></select></label>
+              </div>
+              <div class="hint" id="grantOptsHint">选择武器 / 防具 / 首饰后可设置：强化（增幅）等级 +1 ~ +31、增幅属性（力量 / 智力 / 体力 / 精神）、装备品级（默认 / 随机 / 最下级 / 下级 / 中级 / 上级 / 最上级）。装扮 / 称号 / 宠物 / 宠物装备与道具不支持这些选项。</div>
+            </div>
+            <div class="btn-row"><button class="btn primary" id="btnGrant" disabled>投入角色邮箱</button></div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head">
+            <h2>搜索物品 <span class="muted" id="grantTotal"></span></h2>
+            <div class="head-tools wrap">
+              <input id="grantSearch" class="inp" type="search" placeholder="物品名称 / ID（也可输入：史诗、太刀、重甲、鬼剑士、稀有装扮）">
+              <select id="grantKind" class="inp small" title="一级分类：装备 / 装扮 / 道具"><option value="">全部类别</option></select>
+              <select id="grantType" class="inp small" title="二级分类（随类别联动）"><option value="">全部类型</option></select>
+              <select id="grantGroup" class="inp small" title="三级细分：武器种类 / 护甲材质 / 首饰部位 / 宠物装备颜色"><option value="">全部细分</option></select>
+              <select id="grantSlot" class="inp small" title="防具部位：上衣 / 下装 / 鞋 / 护肩 / 腰带"><option value="">全部部位</option></select>
+              <select id="grantRarity" class="inp small" title="品质（客户端名称颜色）"><option value="">全部品质</option></select>
+              <select id="grantJob" class="inp small" title="适用职业（装备 / 装扮）"><option value="">全部职业</option></select>
+              <select id="grantLevel" class="inp small" title="穿戴等级（装备 / 装扮）"><option value="">全部等级</option></select>
+              <button class="btn ghost small" id="btnGrantSearch">搜索</button>
+              <button class="btn ghost small" id="btnGrantReset" title="清空全部筛选条件">清空筛选</button>
+            </div>
+          </div>
+          <div class="hint grant-hint" style="margin-top:0">
+            <b>分类只读自游戏脚本</b>（<code>Script.pvf</code>，GM 不会改动游戏文件）：<b>类别</b>（装备 / 装扮 / 道具）→ <b>类型</b> → <b>细分</b>（武器种类 / 护甲材质 / 首饰部位 / 宠物装备颜色）→ <b>部位</b>（仅防具：上衣 / 下装 / 鞋 / 护肩 / 腰带）；<b>装扮</b>的类型直接就是部位（上衣 / 下装 / 帽子…）。
+            例：装备 → 防具 → 重甲 → 鞋 = 重甲鞋；选下级会自动补全上级，改上级会自动清掉不再成立的下级。
+            <br>下拉后的数字 = 在当前其他条件下选该项会匹配的件数（0 件自动隐藏，已选项变 0 时保留并标 0 便于改回）。
+            <b>品质</b>按<b>客户端实际名称颜色</b>：其余装备 / 道具按 <code>[rarity]</code> = 普通(白) / 高级(蓝) / 稀有(紫) / 神器(粉) / 史诗(金) / 勇者(红)，没写 <code>[rarity]</code> 的显示「普通（默认）」（虚线徽章）；<b>装扮与宠物走客户端专用配色</b>：仅稀有一档（<code>[rarity] 2</code>）紫色，其余（含没写 <code>[rarity]</code> 的普通 / 高级装扮）客户端一律金色，GM 同显「金色」。装扮另在品质下方标装扮品级（普通 / 高级 / 稀有 / 活动装扮，来自 <code>[grade]</code>）。
+          </div>
+          <div class="table-wrap tall" id="grantWrap"><table class="tbl selectable" id="grantTable"></table></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head">
+            <h2>角色邮箱 <span class="muted" id="mailCount"></span></h2>
+            <div class="head-tools wrap">
+              <input id="mailSearch" class="inp" type="search" placeholder="物品名 / 物品ID / 邮件号 / 标题">
+              <button class="btn ghost small" id="btnMailSearch">查询</button>
+              <button class="btn ghost small" id="btnMailRefresh">刷新</button>
+            </div>
+          </div>
+          <div class="hint" style="margin-top:0">列出所选角色未删除的邮件（未领取排前）。误发的堆积邮件（如一次发了 100 万无色领不了）可在这里直接删除：写前自动整库备份，删除后游戏内关闭并重新打开邮箱（或重新选角）即可刷新。</div>
+          <div class="table-wrap"><table class="tbl" id="mailTable"></table></div>
+        </div>
+      </section>
+
+      <!-- 活动开关：dnf_event_log 逐项开关（服务端 1 秒内热加载，在线角色即时同步 NOTI 120） -->
+      <section class="view" id="view-events">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>运营活动开关 <span class="muted" id="evSummary">加载中…</span></h2>
+            <button class="btn ghost small" id="btnEventsRefresh">刷新</button>
+          </div>
+          <div class="ev-master" id="evMaster">
+            <div class="ev-master-main">
+              <label class="switch ev-master-switch" title="活动总开关：只有按下它，下方已勾选的活动才会生效">
+                <input type="checkbox" id="evMasterToggle">
+                <span class="track"></span>
+                <span class="state" id="evMasterState">关</span>
+              </label>
+              <div class="ev-master-title">
+                <b>活动总开关</b>
+                <span class="badge off" id="evMasterBadge">总开关关闭</span>
+                <span class="muted" id="evMasterDesc">默认关闭：下方活动的勾选只是备选，按下总开关后才生效</span>
+              </div>
+            </div>
+            <div class="ev-master-win">
+              <span class="ev-master-win-title">时间段启用（可选，年-月-日 时:分）</span>
+              <label>开始 <input type="datetime-local" id="evWinStart" step="60"></label>
+              <label>结束 <input type="datetime-local" id="evWinEnd" step="60"></label>
+              <button class="btn primary small" id="btnEvWinSave">按时段启用</button>
+              <button class="btn ghost small" id="btnEvWinClear">清空时段</button>
+            </div>
+            <div class="ev-master-tip" id="evMasterTip"></div>
+          </div>
+          <div class="pill-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+            <span class="pill" id="pillEvActive"><i class="dot"></i>已开启 —</span>
+            <span class="pill" id="pillEvServer"><i class="dot"></i>服务端生效 —</span>
+            <span class="pill" id="pillEvDisplay"><i class="dot"></i>仅客户端展示 —</span>
+          </div>
+          <div class="btn-row wrap">
+            <button class="btn primary small" id="btnEvAllOn">全部开启</button>
+            <button class="btn small" id="btnEvServerOn">仅开启服务端生效活动</button>
+            <button class="btn danger small" id="btnEvAllOff">全部关闭</button>
+            <button class="btn ghost small" id="btnEvDisplayOn">开启仅展示活动</button>
+          </div>
+          <div class="head-tools wrap" style="margin-top:10px">
+            <input id="evSearch" class="inp" type="search" placeholder="搜索活动 id / 名称 / 效果说明">
+            <select id="evFilter" class="inp">
+              <option value="all">全部活动</option>
+              <option value="active">生效中</option>
+              <option value="on">已勾选</option>
+              <option value="off">未勾选</option>
+              <option value="server">服务端生效</option>
+              <option value="display">仅客户端展示</option>
+            </select>
+          </div>
+          <div class="hint" style="margin-top:8px">
+            <b>本版口径（1227ACT8开源（发布版V））：</b>活动目录只保留 ACT8 原版游戏活动 <b>23 项</b>（编号 1–8、10、13、15、17、19、25、32、33、36、38、39、40、41、42、53），全部为服务端生效；名称 / 效果说明取自 ACT8 客户端 noti 120 官方横幅文案。<br>
+            <b>活动总开关（默认关闭）：</b>下方活动的勾选只是「备选」，<b>必须先把上方总开关打开才会生效</b>；总开关关闭时勾选/参数照常保存但不生效。设了时间段：只在开始~结束之间生效，到点自动结束并回关总开关；不设时间段：保持上一次总开关状态（长期生效直到手动关闭）。<br>
+            <b>参数怎么改：</b>带参数的活动在右侧「参数调整」列直接填数字，按回车或点【应用】（留空 = 用默认值；改完 1 秒内生效；开启状态下也能改）。默认参数：最大疲劳值 156、加倍经验 100%、复活币每日赠送 3、新建角色赠送物品 3、引导频道 20%、物品掉落率 1 倍、PVP 排名 2、继续投币 1、商城奖励 5%、快速组队奖励经验 20%、武侠剧 1、公会战 50%、死亡/迷妄之塔 50%、COF 指数 50%、角色活动 6、禁止街头争霸 50%、与圣职者组队 20%。<br>
+            <b>活动 5「新建角色赠送物品」：</b>右侧是 3 格<b>物品名称 + 数量</b>（输入名称后从下拉里点选，会变成「名称 #ID」；装备等不可堆叠的只能 1 件），点【应用】或按回车生效，<b>最多同时送 3 种不同物品</b>；全部留空 = 默认（复活币×参数 + 10,000 金币）。<br>
+            <b>活动 6「引导频道」：</b>右侧上半格是经验加成 %（参数），下半格是<b>固定指定的频道</b>——填 1 个或多个频道编号，逗号分隔（如 <code>06</code> 只限 06 交易-拍卖行频道；<code>06,23,24</code> 则这 3 个频道内通关经验奖励<b>都生效</b>），可从频道下拉里点选（变成「06 交易-拍卖行」也能识别），点【应用】或按回车生效；频道留空 = 不指定频道，沿用旧规则（Lv ≤ 18 新手全频道 +参数%）。<br>
+            <b>活动 41「角色活动」：</b>参数为当日职业（0 鬼剑士 / 1 格斗家 / 2 神枪手 / 3 魔法师 / 4 圣职者 / 5 暗夜使者 / 6 全职业，多个用 / 分隔，如 <code>1/2</code>）。<br>
+            勾选/取消勾选直接读写存档库 <code>dnf_event_log</code>：勾选 = 写入 <code>(event_type, parameter1, 0, now-5, 0)</code>，取消 = 删除该行（活动 5 自选物品存 <code>dnf_event_gift_items</code>、活动 6 指定频道存 <code>dnf_event_channels</code>，取消勾选不清空、下次勾选沿用）；总开关与时间段存 <code>dnf_event_master</code>（单行 id=1）、独立时段存 <code>dnf_event_windows</code>，<b>无需重启服务端</b>。<br>
+            <b>同步时机：</b>服务端 <code>EventRuntime</code> 每 1 秒重读该表，变化后马上通过 NOTI 120 把最新活动列表推给所有在线角色（在线 ≤1 秒实时生效）；选角进入城镇 / 切换频道 / 回城时还会再强制全量同步一次。关闭活动同样是 ≤1 秒内结束：新的判定立刻按关闭后的快照走（已经发到背包/邮箱的奖励不收回）。<br>
+            <b>关于编号：</b>本版只列出上述 23 项原版活动 id；<b>9、11</b> 等空号在 ACT8 客户端登记表与原版 event_runtime 里都不存在，不是遗漏。<br>
+            <b>掉率类活动：</b>本版仅活动 7「物品掉落率提升」，按倍率提高全局物品掉落概率（默认 1 倍）。
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>活动列表 <span class="muted" id="evCount"></span></h2></div>
+          <div class="table-wrap tall"><table class="tbl" id="eventsTable"></table></div>
+          <datalist id="evGiftList"></datalist>
+          <datalist id="evChannelList"></datalist>
+          <datalist id="evPotList"></datalist>
+          <datalist id="evVaultItemList"></datalist>
+          <datalist id="evVaultRegionList"></datalist>
+        </div>
+      </section>
+
+      <!-- 套装图鉴（PVF 套装资料 + 图鉴分布统计；单件检索/发放已合并到「发放物品」页） -->
+      <section class="view" id="view-catalog">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>图鉴总览 <span class="muted" id="catCount"></span></h2>
+            <div class="head-tools"><button class="btn ghost small" id="btnStatsReload">刷新统计</button></div>
+          </div>
+          <div class="stat-grid" id="catStats"><div class="empty">加载中…</div></div>
+          <div class="hint">本页为只读资料与分布统计；物品搜索 / 筛选已全部合并到「<a href="#grant" data-goto="grant">发放物品</a>」页（类别 / 类型 / 细分 / 品质 / 适用职业 / 穿戴等级）。下方套装图鉴支持整套一键发放到角色邮箱。</div>
+        </div>
+        <div class="grid-2 atlas-grid">
+          <div class="panel">
+            <div class="panel-head">
+              <h2>套装列表 <span class="muted" id="setCount"></span></h2>
+              <div class="head-tools wrap"><input id="setSearch" class="inp" type="search" placeholder="搜索套装名 / 部位 / 职业（如 贤者、重甲、太刀）"><button class="btn ghost small" id="btnSetSearch">搜索</button></div>
+            </div>
+            <div class="table-wrap tall"><table class="tbl selectable" id="setTable"></table></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h2>套装详情 <span class="target-tag" id="setDetailName"></span></h2><span class="badge" id="setDetailCount"></span></div>
+            <div id="setDetail" class="detail"><div class="empty">从左侧选择一个套装，查看成员与整套发放</div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- GM 指令簿 -->
+      <section class="view" id="view-commands">
+        <div class="panel">
+          <div class="panel-head"><h2>在线 GM 指令（聊天框 <code>//</code> 同款）</h2></div>
+          <p class="hint">以下指令由服务端 <code>GmHandlers / GmCommandRules</code> 解析；网页「在线角色」页会把指令经 GM 控制口（server.ini <code>[network] gm_control_port</code>，默认 127.0.0.1:27002）排入指定在线角色的执行队列，与在游戏聊天框输入 <code>//xxx</code> 等价。执行结果以游戏内表现与 <code>runtime\server_log.txt</code> 为准。</p>
+          <div class="table-wrap"><table class="tbl" id="cmdRefTable"></table></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>本机 GM 控制口协议（供脚本调用）</h2></div>
+          <pre class="code" id="ctlSample"></pre>
+        </div>
+      </section>
+
+      <!-- 关于 -->
+      <section class="view" id="view-about">
+        <div class="panel">
+          <div class="panel-head"><h2>实现说明</h2></div>
+          <div class="about-body">
+            <p><b>1227ACT8开源（发布版V）· 网页 GM</b> 是围绕 ACT8 服务端（60ACT8 C# 服务端，<code>60ACT8.Server.exe --webgm</code> 独立进程）与 ACT8 客户端 <code>Script.pvf</code> 构建的内置网页管理工具；由 <code>60ACT12(GM开源)</code> 移植并去掉假人配置页，物品库/套装/属性全部取自本版 ACT8 的 PVF 与存档库。本版 GM 只提供 ACT8 原版功能：活动目录为 23 项原版游戏活动。</p>
+            <ul class="tips">
+              <li><b>只读查询</b>：账号、角色、背包、物品目录直接读取 <code>runtime\dnf_60act8.sqlite</code> 与 PVF 目录（SQLite WAL 下运行中也可读）。</li>
+              <li><b>在线操作</b>：经 <code>[network] gm_control_port</code> 控制口与运行中的服务端通信（op=list / op=set_gm / 指令队列）。</li>
+              <li><b>离线修改</b>：仅服务端未运行时可用，写前用 <code>VACUUM INTO</code> 自动备份到 <code>runtime\webgm-backups\</code>（保留最近 30 份）。</li>
+              <li><b>物品发放</b>：向 <code>character_mail</code> 追加系统邮件（不过期，重新选角/过图后领取），在线也可用。发放武器 / 防具 / 首饰时可设置<b>强化（增幅）等级 +1~+31</b>、<b>增幅属性</b>（力量 / 智力 / 体力 / 精神，映射自 <code>etc/amplifyitem.etc</code> 的 <code>[option mapping table]</code>：1 体力=HP 上限、2 精神=MP 上限、3 力量=物理攻击、4 智力=魔法攻击）、<b>装备品级</b>（默认 / 随机 / 最下级 / 下级 / 中级 / 上级 / 最上级）。</li>
+              <li><b>角色邮箱</b>：发放物品页下方列出所选角色的邮件（未领取优先），可删除误发的堆积邮件（软删除 <code>deleted=1</code>，删除前自动整库备份；游戏内重开邮箱或重新选角后刷新）。</li>
+              <li><b>物品搜索（发放物品页）</b>：物品目录只读解析客户端 <code>Script.pvf</code>（<code>equipment.lst</code> / <code>stackable.lst</code> + 脚本 <code>[equipment type]</code> / <code>[stackable type]</code> / <code>[name]</code> / <code>[rarity]</code> / <code>[grade]</code> / <code>[item group name]</code> / <code>[minimum level]</code> / <code>[usable job]</code>，含中文名词条包；CP936 严格解码，未翻译韩文脚本按 CP949 原样读取），缓存于 <code>GM\cache\catalog.json</code>，<b>不会改动游戏文件</b>。三级分类：<b>类别</b>=装备 / 装扮 / 道具；<b>类型</b>=装备（武器 / 防具 / 首饰 / 称号 / 宠物 / 宠物装备）、装扮（上衣 / 下装 / 帽子 / 头发 / 脸部 / 胸部 / 腰部 / 鞋 / 皮肤）、道具（消耗品 / 材料 / 卡片 / 袖珍罐/魔盒 / 设计图 / 任务物品 / 礼包/箱子 / 徽章 / 其他）；<b>细分</b>=武器种类（太刀 / 巨剑…）/ 护甲材质（布甲 / 皮甲 / 轻甲 / 重甲 / 板甲）/ 首饰部位（戒指 / 项链 / 手镯）/ 宠物装备颜色；防具另有<b>部位</b>（上衣 / 下装 / 鞋 / 护肩 / 腰带）。例：装备 → 防具 → 重甲 → 鞋 单独筛出重甲鞋。<b>品质</b>=客户端实际名称颜色：其余装备 / 道具按 <code>[rarity]</code>（普通 / 高级 / 稀有 / 神器 / 史诗 / 勇者），没写时显示「普通（默认）」；<b>装扮与宠物按客户端专用配色</b>（客户端 <code>0x48b0b0 / 0x48af80</code>）：仅 <code>[rarity] 2</code> 紫色，其余（含没写 <code>[rarity]</code>）一律金色；装扮另显示 <code>[grade]</code> 品级（普通 / 高级 / 稀有 / 活动装扮）。另可按适用职业（装备 + 装扮）与穿戴等级筛选。</li>
+              <li><b>套装图鉴（原物品目录页）</b>：不再重复物品检索，改为只读的<b>图鉴分布统计</b>（类别 / 品质 / 细分 Top / 适用职业 / 穿戴等级）与 <b>PVF 套装图鉴</b>（解析 <code>[set name]</code> / <code>[set item]</code>，共 284 套（ACT8 PVF，含装备与装扮套装））：可按套装名 / 部位 / 职业搜索，查看成员明细，并支持<b>整套一键发放</b>到角色邮箱（<code>POST /api/grant-set</code>）；单件发放与装备投放属性仍在「发放物品」页。</li>
+              <li><b>穿戴限制提示</b>：发放物品页选中装备后，会对照当前目标角色的等级与职业提示“穿戴等级不足 / 仅限某职业”（仅提示，不阻止发放）。</li>
+              <li><b>活动开关（运营活动）</b>：只列出 ACT8 原版 23 项游戏活动（编号 1–8、10、13、15、17、19、25、32、33、36、38、39、40、41、42、53；名称取自 ACT8 客户端 noti 120 登记的 dnf.str 官方横幅文案），全部为<b>服务端生效</b>：无限疲劳值 1 / 网吧无限疲劳值 10、最大疲劳值 2、加倍经验值 3、复活币每日赠送 4 / 继续投币 13、新建角色赠送物品 5、引导频道 6、物品掉落率提升 7、PVP 排名 8、疯狂疲劳值 15、商城奖励 17、黄金卡牌活动 19、快速组队奖励经验 25、武侠剧 32、公会战活动 33、黄金哥布林 36、免费创建公会 38、死亡/迷妄之塔胜点活动 39、COF 指数活动 40、角色活动 41、禁止街头争霸活动 42、与圣职者组队 53。可逐项开关、改参数、设独立时段，一键全开 / 全关（批量操作前自动整库备份）。写库后服务端 <code>EventRuntime</code> 每 1 秒重读并热推送 NOTI 120 给在线角色，无需重启。</li>
+            </ul>
+            <p class="dim">研究参考：<code>60ACT5GM开源文件\DOF-game-S1A5-GMweb</code>（Java，AGPL-3.0）与 <code>DOF-game-S1A5-DLLEXT</code> 仅作架构与思路学习，本工具为独立编写的 C#/原生 JS 实现，未复制其源码。</p>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>当前环境</h2></div>
+          <div class="kv-grid" id="aboutEnv"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <div id="toast" class="toast" hidden></div>
+  <script src="/event_meta.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

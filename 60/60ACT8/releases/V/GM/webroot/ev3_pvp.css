@@ -1,0 +1,134 @@
+/* ==========================================================================
+   EV5-PVP · PVP 竞技（#events/pvp）· 宝莲云阙 三联版
+   卷轴外框 / 页头 / 拉伸把手 / 背景 全部沿用 ev2_theme 默认（与商城消费同款）
+   只定制中区：1822×646 宝莲云阙三幅同图头尾相连（活动模块落在每幅下方金框小画内）
+   ========================================================================== */
+
+.ev3-dlg[data-cat="pvp"] .ev3-sec[data-cat="pvp"]{
+  position: relative !important;
+}
+.ev3-dlg[data-cat="pvp"] .ev3-sec[data-cat="pvp"] > .ev3-sec-hd,
+.ev3-dlg[data-cat="pvp"] .ev3-sec[data-cat="pvp"] .ev3-mod-core,
+.ev3-dlg[data-cat="pvp"] .ev3-sec[data-cat="pvp"] .ev3-mod-vines{ display: none !important; }
+
+/* 中区：宝莲云阙三联 1822 × 646 */
+.ev3-dlg[data-cat="pvp"] .ev3-sec[data-cat="pvp"] .ev3-sec-rows{
+  position: relative !important;
+  display: block !important;
+  width: 1822px !important;
+  height: 646px !important;
+  max-width: 100% !important;
+  margin: 0 auto !important;
+  padding: 0 !important;
+  gap: 0 !important;
+  overflow: hidden !important;
+  border-radius: 12px;
+  background: url("/ev2_img/world_lotus_wide.png") 50% 50% / 100% 100% no-repeat !important;
+  box-shadow: 0 0 46px rgba(60,90,200,.22);
+}
+
+/* 三个模块热点：每幅一行（宽 188 / 高 155，叠在每幅下方打钩的金框小画上） */
+.ev3-dlg[data-cat="pvp"] .ev3-sec-rows > .ev2-row{
+  position: absolute !important; display: block !important;
+  width: 10.33% !important; height: 23.98% !important;
+  min-height: 0 !important; margin: 0 !important; padding: 0 !important;
+  border: 0 !important; border-radius: 0 !important;
+  background: none !important; box-shadow: none !important;
+  top: var(--y, 62.7%) !important; left: var(--x, 11.5%) !important;
+  container-type: inline-size;
+  cursor: pointer;
+  transition: filter .25s ease;
+}
+.ev3-dlg[data-cat="pvp"] .ev3-sec-rows > .ev2-row:hover{
+  transform: none; background: none !important; box-shadow: none !important;
+  filter: drop-shadow(0 0 14px rgba(255, 196, 96, .55)) brightness(1.05);
+}
+.ev3-dlg[data-cat="pvp"] .ev2-row > .ev2-lamp,
+.ev3-dlg[data-cat="pvp"] .ev2-row > .ev2-more{ display: none !important; }
+
+/* 圆镜中央暗晕：让金白文字压在日出海面上仍然清晰 */
+.ev3-dlg[data-cat="pvp"] .ev3-sec-rows > .ev2-row::before{
+  content: ""; position: absolute; left: 1%; right: 1%; top: 9%; bottom: 9%;
+  pointer-events: none;
+  background: radial-gradient(64% 60% at 50% 50%, rgba(3, 7, 18, .92) 0%, rgba(3, 7, 18, .80) 50%, rgba(3, 7, 18, .40) 76%, transparent 94%);
+  border-radius: 50%;
+}
+
+/* 标题：成长经验同款（#ffefcb / 800 + 暗影） */
+.ev3-dlg[data-cat="pvp"] .ev2-row > .ev2-name{
+  position: absolute !important; left: 0 !important; right: 0 !important;
+  top: calc(56% - 14.78cqw) !important;
+  width: auto !important; text-align: center; white-space: nowrap !important;
+  font-size: var(--nfs, 8.2cqw) !important; font-weight: 800 !important; line-height: 1.1 !important;
+  letter-spacing: .02cqw !important;
+  background: none !important; -webkit-background-clip: border-box !important; background-clip: border-box !important;
+  color: #ffefcb !important; -webkit-text-fill-color: #ffefcb !important;
+  animation: none !important; filter: none !important;
+  text-shadow: 0 1px 2px rgba(0,0,0,.95), 0 0 5px rgba(0,0,0,.88), 0 0 10px rgba(255,200,110,.40) !important;
+}
+.ev3-dlg[data-cat="pvp"] .ev2-row > .ev2-name .id{ display: none !important; }
+.ev3-dlg[data-cat="pvp"] .ev2-row > .ev2-name:hover{ color: #fff6dd !important; }
+
+/* 描述：成长经验同款金色流光字 */
+.ev3-dlg[data-cat="pvp"] .ev2-row > .ev2-one{
+  position: absolute !important; left: 0 !important; right: 0 !important;
+  top: calc(56% - 5.31cqw) !important;
+  width: auto !important; text-align: center;
+  white-space: nowrap !important; overflow: visible; text-overflow: clip;
+  font-size: 6.5cqw !important; font-weight: 600 !important; line-height: 1.26 !important;
+  letter-spacing: .02cqw !important;
+  color: #f4cf86 !important;
+  background: linear-gradient(100deg, #e6b767 0%, #ffe9b4 22%, #fffbea 36%, #f7cf7f 50%, #ffe9b4 64%, #e6b767 86%, #e6b767 100%) !important;
+  background-size: 260% 100% !important; background-position: 100% 0 !important;
+  -webkit-background-clip: text !important; background-clip: text !important;
+  -webkit-text-fill-color: transparent !important;
+  text-shadow: none !important;
+  filter: drop-shadow(0 1px 1.4px rgba(0,0,0,.95)) drop-shadow(0 0 2px rgba(0,0,0,.85))
+          drop-shadow(0 0 .9cqw rgba(255,208,120,.34));
+  animation: ev3GoldShine 4.6s linear infinite !important;
+}
+
+/* 参数徽章：成长经验同款（金框金底 + 菱形金点 + 700 字重） */
+.ev3-dlg[data-cat="pvp"] .ev2-row > .ev2-chip{
+  position: absolute !important; right: calc(50% + 1.2cqw) !important; left: auto !important;
+  top: calc(56% + 3.78cqw) !important;
+  max-width: none !important; height: 11.0cqw !important;
+  padding: 0 1.5cqw 0 1.2cqw !important;
+  display: inline-flex !important; align-items: center !important; justify-content: center !important;
+  gap: .6cqw !important;
+  border-radius: 1.4cqw !important;
+  font-size: 5.9cqw !important; font-weight: 700 !important; line-height: 1 !important; letter-spacing: .03cqw !important;
+  color: #fff4d2 !important;
+  border: 1px solid rgba(255,224,160,.86) !important;
+  background: linear-gradient(180deg, rgba(255,222,150,.40), rgba(184,128,46,.28) 55%, rgba(60,38,12,.55)) !important;
+  box-shadow: 0 .18cqw .9cqw rgba(0,0,0,.55), 0 0 1.2cqw rgba(240,195,107,.45), inset 0 1px 0 rgba(255,246,214,.4) !important;
+  text-shadow: 0 1px 1px rgba(0,0,0,.85) !important;
+}
+.ev3-dlg[data-cat="pvp"] .ev2-row > .ev2-chip::before{
+  content: ""; flex: 0 0 auto; width: .95cqw; height: .95cqw;
+  border-radius: .14cqw; transform: rotate(45deg);
+  background: linear-gradient(135deg, #fff5d2, #e2aa4c);
+  box-shadow: 0 0 .55cqw rgba(255,214,140,.85);
+}
+.ev3-dlg[data-cat="pvp"] .ev2-row > .ev2-chip.warn{
+  color: #ffe6b4 !important; border-color: rgba(255,214,150,.88) !important;
+  background: linear-gradient(180deg, rgba(255,208,140,.40), rgba(170,105,40,.26) 55%, rgba(64,40,14,.55)) !important;
+}
+.ev3-dlg[data-cat="pvp"] .ev2-row > .ev2-chip.red{
+  color: #ffd8d0 !important; border-color: rgba(255,160,140,.88) !important;
+  background: linear-gradient(180deg, rgba(255,140,120,.40), rgba(160,52,42,.26) 55%, rgba(72,20,16,.55)) !important;
+  box-shadow: 0 .18cqw .9cqw rgba(0,0,0,.55), 0 0 1.2cqw rgba(255,120,100,.42), inset 0 1px 0 rgba(255,236,226,.36) !important;
+}
+
+/* 开关：默认绿/灰外观，放大到宝石内可点 */
+.ev3-dlg[data-cat="pvp"] .ev2-row > .ev2-tg{
+  position: absolute !important; left: calc(50% + 1.2cqw) !important; right: auto !important;
+  top: calc(56% + 3.78cqw) !important; bottom: auto !important;
+  width: 18.6cqw !important; height: 10.6cqw !important;
+  border-radius: 999px;
+  box-shadow: 0 2px 8px rgba(0,0,0,.55);
+}
+.ev3-dlg[data-cat="pvp"] .ev2-row > .ev2-tg .knob2{
+  width: 8.6cqw !important; height: 8.6cqw !important; top: 1.0cqw !important; left: 1.0cqw !important;
+}
+.ev3-dlg[data-cat="pvp"] .ev2-row > .ev2-tg input:checked ~ .knob2{ left: 9.0cqw !important; }
