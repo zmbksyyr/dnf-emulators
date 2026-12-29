@@ -61,6 +61,40 @@ fn partial_exchange_preserves_source_and_merges_only_into_ordinary_stacks() -> R
 }
 
 #[test]
+fn incoming_stacks_only_merge_after_the_receivers_lock_expires() -> Result<()> {
+    let catalog = items()?;
+    let sender = bag(&catalog, 1, 901, 1)?;
+    let mut receiver = bag(&catalog, 2, 901, BAG_MATERIAL_SLOTS.len() as u32 * 10)?;
+    receiver.items[0].quantity = 9;
+    receiver.items[1].template = 902; // 只换出一件，不能靠腾格接收。
+    receiver.items[2].trade_lock_until = Some(1); // 已满，未接收的堆保持原样。
+    let offers = [
+        sender.offer_stack(&catalog, 120, 1, 100)?,
+        receiver.offer_stack(&catalog, 121, 1, 100)?,
+    ];
+    for until in [0, 101, 100, 99] {
+        receiver.items[0].trade_lock_until = Some(until);
+        assert!(receiver.clone().grant(catalog.get(901)?, 1, Value::Null).is_err());
+        let swapped = exchange_stacks(&catalog, [&sender, &receiver], offers, 100);
+        let mut received = receiver.clone();
+        let claim = received.receive_escrow(&catalog, sender.items[0].clone(), 100);
+        if until == 0 || until > 100 {
+            assert!(swapped.is_err() && claim.is_err());
+            assert_eq!(received, receiver);
+            continue;
+        }
+        claim?;
+        let mut expected = receiver.clone();
+        expected.items[0].quantity = 10;
+        expected.items[0].trade_lock_until = None;
+        assert_eq!(received, expected);
+        expected.items[1].quantity -= 1;
+        assert_eq!(swapped?[1], expected);
+    }
+    Ok(())
+}
+
+#[test]
 fn full_bags_swap_only_after_both_debits_and_roll_back_late_failure() -> Result<()> {
     let catalog = items()?;
     let full = BAG_MATERIAL_SLOTS.len() as u32 * 10;
