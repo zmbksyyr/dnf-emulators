@@ -70,6 +70,9 @@ fn configured_collection_is_granted_and_claimed_atomically() {
     assert_eq!(u32at(&accepted[0].body, 3).unwrap(), 3);
     assert!(app.dispatch(&mut session, 34, &claim, 1).is_err());
     app.dispatch(&mut session, 15, &[0; 4], 1).unwrap();
+    let cancel = app.dispatch(&mut session, 132, &[], 1).unwrap();
+    assert!(!cancel.iter().any(|p| matches!(p.id, 342 | 291 | 21)));
+    app.dispatch(&mut session, 15, &[0; 4], 1).unwrap();
     // 两个普通迷宫都已开放，只有其中一个能产出该任务物品。
     for wrong in [0, MILESTONE, u32::from(QUEST) + 65536] {
         let mut invalid = enter;
