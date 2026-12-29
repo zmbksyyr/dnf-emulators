@@ -690,6 +690,40 @@ fn skill_reset_preserves_grants_and_protects_later_learning() -> anyhow::Result<
 }
 
 #[test]
+fn skill_reset_after_reselection_ignores_prior_learning_and_moves() -> anyhow::Result<()> {
+    let mut app = app();
+    app.resources.catalog.experience = (0..110).map(|n| n * 100).collect();
+    let (mut s, _) = login(&app, 11, 3);
+    let mut recent = crate::replay::RecentRequests::default();
+    let base = app.db.get(4)?;
+    let learn = [0, 1, 82, 0, 0, 1, 0];
+    let reply = recent.dispatch(&app, &mut s, 29, 1, &learn, 1)?;
+    let from = reply[0].body[7];
+    let to = if from == 0 { 1 } else { 0 };
+    let shortcut = [0, from, to, 255, 255, 255, 255];
+    recent.dispatch(&app, &mut s, 28, 2, &shortcut, 2)?;
+    for (slot, seq) in [(3u16, 3), (1, 10)] {
+        recent.dispatch(&app, &mut s, 7, seq, &[], 3)?;
+        recent.dispatch(&app, &mut s, 4, seq + 1, &slot.to_le_bytes(), 4)?;
+        recent.dispatch(&app, &mut s, 666, seq + 2, &[], 5)?;
+        recent.dispatch(&app, &mut s, 483, seq + 3, &[0, 1], 6)?;
+        let current = app.db.get(slot + 1)?;
+        if slot == 3 {
+            assert_eq!(current.points(&app.resources.catalog)?, base.points(&app.resources.catalog)?);
+            assert!(!current.skills.iter().any(|row| row.id == 82));
+        }
+        assert!(recent.dispatch(&app, &mut s, 29, 1, &learn, 7)?.is_empty());
+        assert!(recent.dispatch(&app, &mut s, 28, 2, &shortcut, 8)?.is_empty());
+        check_skill_state(&app, &s, &current)?;
+        if slot == 3 {
+            assert_eq!(recent.dispatch(&app, &mut s, 29, seq + 4, &learn, 9)?[0].id, 29);
+            assert!(app.db.get(4)?.skills.iter().any(|row| row.id == 82));
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn skill_reset_rejects_invalid_requests_and_rolls_back_failed_refresh() -> anyhow::Result<()> {
     let path = std::env::temp_dir().join(format!("s9-reset-{}.sqlite", Session::serial()));
     let mut app = App::fixture(&path, None)?;

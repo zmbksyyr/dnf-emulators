@@ -185,9 +185,8 @@ impl RecentRequests {
                 .push_back((seq, op, receipt_body.to_vec(), ack));
         } else if op == 7 {
             self.receipts.retain_mut(|(_, id, body, ack)| match *id {
-                28 | 29 => ack.is_empty(),
-                // 重选后拦住旧重置请求，也不向新角色重放成功确认。
-                wire::character::SKILL_INIT => {
+                // 重选后保留已执行技能操作的请求标记，不向新角色重放旧确认。
+                28 | 29 | wire::character::SKILL_INIT => {
                     ack.clear();
                     true
                 }
