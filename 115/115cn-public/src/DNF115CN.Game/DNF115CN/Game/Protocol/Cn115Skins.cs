@@ -29,12 +29,13 @@ public sealed class Cn115Skins(PvfSkinCatalog catalog, SqliteSkinStore store, Sq
 		return rule?.Type == "[weapon]" && (rule.Jobs.Contains("[all]") || (job != null && rule.Jobs.Contains(job)));
 	}
 
-	internal bool CanRegisterLinus(CharacterRecord character, uint weapon, PvfContentRecord product)
+	internal MorphDelivery LinusDelivery(CharacterRecord character, uint weapon, PvfContentRecord product)
 	{
-		if (!WeaponRegistration || product.Id != 490012391 || !CanCollect(character, weapon)) return false;
+		if (!WeaponRegistration || product.Id != 490012391) return MorphDelivery.Product;
 		var attach = PvfUpgradeTicket.Values(product, "[attach type]");
-		return attach.Length == 1 && attach[0].ToString() == "[account]" &&
-			catalog.Unlock(product, inventory.ItemsNeverExpire, weapon).Skin == weapon;
+		if (attach.Length != 1 || attach[0].ToString() != "[account]") return MorphDelivery.Product;
+		return CanCollect(character, weapon) && catalog.Unlock(product, inventory.ItemsNeverExpire, weapon).Skin == weapon
+			? MorphDelivery.Register : MorphDelivery.AccountProduct;
 	}
 
 	public uint[] WeaponPage(CharacterRecord character, SkinOwnership owned) =>
