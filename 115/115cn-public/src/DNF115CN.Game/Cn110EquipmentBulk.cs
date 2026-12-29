@@ -11,7 +11,7 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed partial class Cn115Storage
 {
-    private static bool AllowsAccountStorage(PvfContentRecord record, bool equipment)
+    private static bool AllowsAccountStorage(PvfContentRecord record, bool equipment, byte[]? state = null)
     {
         // Native 10cd740 and 10cdfc0. Only a positive count followed by an account
         // ownership token permits the trade-limited branch. No trade is spent by a vault move.
@@ -27,7 +27,8 @@ public sealed partial class Cn115Storage
             rows[0][0].ValueKind != JsonValueKind.String) return false;
         var kind = rows[0][0].GetString();
         return kind is "[account]" or "[free]" || (equipment && kind == "[account equipped not trade]") ||
-               (kind == "[trade]" && accountLimit);
+               (kind == "[trade]" && accountLimit) ||
+               (equipment && record.Id is 100354181 or 100391142 && kind == "[sealing]" && state is { Length: 212 } && state[13] == 1);
     }
 
     private void SelectBeadSlot(CharacterRecord character, StorageSnapshot snapshot, InventoryItemRecord? source, uint count,

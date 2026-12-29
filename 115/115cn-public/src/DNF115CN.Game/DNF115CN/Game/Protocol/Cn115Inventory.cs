@@ -69,6 +69,8 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 
 	public PvfSoleEquipmentCatalog? SoleEquipment { get; set; }
 
+	public Cn115SoleEquipment? SoleEquipmentService { get; set; }
+
 	public PvfEquipmentPointCatalog? EquipmentPoints { get; set; }
 
 	public Cn115FameMaximumStore? FameMaximum { get; set; }
@@ -2145,13 +2147,13 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 
 	private byte[]? UnsealWornOdd(InventoryItemRecord item, ItemAddress destination)
 	{
-		bool flag = destination.Space != 47;
-		if (!flag)
+		bool flag = destination.Space == 3 && item.Item is 100354181 or 100391142;
+		if (destination.Space == 47)
 		{
 			short slot = destination.Slot;
-			flag = ((slot < 200 || slot > 208) ? true : false);
+			flag = slot >= 200 && slot <= 208;
 		}
-		if (!flag && item.State.Length == 212 && item.State[13] == 1)
+		if (flag && item.State.Length == 212 && item.State[13] == 1)
 		{
 			PvfContentRecord pvfContentRecord = Equipment(item.Item);
 			if ((object)pvfContentRecord != null && PvfUpgradeTicket.Values(pvfContentRecord, "[attach type]").Any((JsonElement v) => v.ValueKind == JsonValueKind.String && v.GetString() == "[sealing]"))

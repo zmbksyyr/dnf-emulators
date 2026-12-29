@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using DNF115CN.Persistence;
 
@@ -16,9 +17,21 @@ public static class Cn115EquipmentGold
         return error;
     }
 
-	public static Plan Quote(SqliteInventoryStore store, CharacterRecord character, uint total, bool allowAccountVault)
+	public static Plan Quote(SqliteInventoryStore store, CharacterRecord character, uint total, bool allowAccountVault, bool preferAccountVault = false)
 	{
 		uint num = checked((uint)store.Gold(character.AccountId, character.Id));
+		if (preferAccountVault && allowAccountVault && total > 0)
+		{
+			AccountVaultGoldBalance accountVaultGold = store.AccountVaultGold(character.AccountId, character.Id);
+			if (accountVaultGold != null && accountVaultGold.Capacity != 0 && accountVaultGold.Gold > 0)
+			{
+				uint vaultUse = Math.Min(total, accountVaultGold.Gold);
+				uint walletUse = total - vaultUse;
+				if (walletUse > num)
+					throw Insufficient("Insufficient carried and account-vault equipment gold", total, true);
+				return new Plan(num, walletUse, new EquipmentAccountGoldConsumption(accountVaultGold.Capacity, accountVaultGold.Gold, vaultUse));
+			}
+		}
 		if (total <= num)
 		{
 			return new Plan(num, total, null);

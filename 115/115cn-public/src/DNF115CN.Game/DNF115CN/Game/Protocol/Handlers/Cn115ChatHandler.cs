@@ -31,6 +31,7 @@ public sealed class Cn115ChatHandler : IGameMessageHandler
     public Cn115TownPresence? TownPresence { get; set; }
     public Cn115PartyDirectory? Parties { get; set; }
     public Cn115RaidDirectory? Raids { get; set; }
+    public Cn115SoleEquipment? SoleEquipment { get; set; }
     public Cn115QuestAdventure? AbyssAdventure { get; set; }
     public Cn115AiCompanionService? AiCompanions { get; set; }
     public Cn110GuildR28? Guild { get; set; }
@@ -198,6 +199,29 @@ public sealed class Cn115ChatHandler : IGameMessageHandler
             return;
         }
 
+        if (chatType is 0 or 2 or 3 && connection.QuestAdventure == null && !connection.QuestDungeonMenu &&
+            SoleEquipment?.TryTriggerTownChatEffect(character, text) is { } effect)
+        {
+            byte[] payload = new byte[effect.OpCode == 2653 ? 10 : 6];
+            if (effect.OpCode == 2653)
+            {
+                BinaryPrimitives.WriteUInt16LittleEndian(payload, characterWireId);
+                BinaryPrimitives.WriteUInt32LittleEndian(payload.AsSpan(2), effect.ItemId);
+                BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(6), effect.Parameter);
+            }
+            else
+            {
+                BinaryPrimitives.WriteInt32LittleEndian(payload, effect.Parameter);
+                BinaryPrimitives.WriteUInt16LittleEndian(payload.AsSpan(4), characterWireId);
+            }
+            var wire = Cn115PacketCipher.Transform(keys, effect.OpCode, payload, encrypt: true);
+            await connection.Sink.SendAsync(GamePacketCn115.Seal(0, effect.OpCode, wire), "CN115 sole town effect", ct);
+            foreach (var peer in CollectRecipients(connection, 0))
+                if (peer.QuestAdventure == null)
+                    await SendPeerBroadcastAsync(peer, payload, ct, effect.OpCode);
+            if (!connection.Session.Owns(stamp)) return;
+        }
+
         byte[] ackEncrypted = Cn115PacketCipher.Transform(keys, OpCode, new byte[] { 1 }, encrypt: true);
         await connection.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, ackEncrypted), "CN115 player chat S17", ct).ConfigureAwait(continueOnCapturedContext: false);
 
@@ -324,7 +348,7 @@ public sealed class Cn115ChatHandler : IGameMessageHandler
         return recipients;
     }
 
-    private async Task SendPeerBroadcastAsync(GameConnectionState peer, byte[] broadcastPlain, CancellationToken ct)
+    private async Task SendPeerBroadcastAsync(GameConnectionState peer, byte[] broadcastPlain, CancellationToken ct, ushort op = ChatBroadcastOpCode)
     {
         if (peer.StreamBroken || peer.Disconnected.IsCancellationRequested || peer.Session.State != SessionState.CharacterSelected)
         {
@@ -340,17 +364,17 @@ public sealed class Cn115ChatHandler : IGameMessageHandler
         {
             return;
         }
-        byte[] peerEncrypted = Cn115PacketCipher.Transform(peerKeys, ChatBroadcastOpCode, broadcastPlain, encrypt: true);
-        byte[] frame = GamePacketCn115.Seal(0, ChatBroadcastOpCode, peerEncrypted);
+        byte[] peerEncrypted = Cn115PacketCipher.Transform(peerKeys, op, broadcastPlain, encrypt: true);
+        byte[] frame = GamePacketCn115.Seal(0, op, peerEncrypted);
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(ct, peer.Disconnected);
         timeout.CancelAfter(PeerSendTimeoutMs);
         try
         {
-            await peer.Sink.SendAsync(frame, "CN115 peer chat S12", timeout.Token).ConfigureAwait(continueOnCapturedContext: false);
+            await peer.Sink.SendAsync(frame, $"CN115 peer chat S{op}", timeout.Token).ConfigureAwait(continueOnCapturedContext: false);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested || ex is not OperationCanceledException)
         {
-            _log.Write(ProtocolLogLevel.Warn, "CHAT", $"Peer chat S12 send skipped: {ex.Message}", peer.ConnectionId);
+            _log.Write(ProtocolLogLevel.Warn, "CHAT", $"Peer chat S{op} send skipped: {ex.Message}", peer.ConnectionId);
         }
     }
 

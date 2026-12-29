@@ -785,11 +785,12 @@ public sealed class ServerComposition : IAsyncDisposable
 			if (soleEquipment != null)
 			{
 				Cn115SoleEquipment service = new Cn115SoleEquipment(new SqliteInventoryStore(database), inventory, cn115ShopInventory2, config.Game.Bootstrap, soleEquipment);
-				ushort[] array5 = new ushort[2] { 2289, 2290 };
+				inventory.SoleEquipmentService = service;
+				ushort[] array5 = new ushort[3] { 2289, 2290, 2475 };
 				ushort[] array6 = array5;
 				foreach (ushort op in array6)
 				{
-					handlers.Add(new Cn115SoleEquipmentHandler(op, characters, service, inventory, config.Game.Bootstrap, log));
+					handlers.Add(new Cn115SoleEquipmentHandler(op, characters, service, inventory, config.Game.Bootstrap, log, cn115Storage));
 				}
 			}
 			Cn110EquipmentBulkPayments bulkPayments;
@@ -3450,6 +3451,7 @@ public sealed class ServerComposition : IAsyncDisposable
 					Odyssey = odyssey
 				});
 				Cn115ChatHandler cn115ChatHandler = new Cn115ChatHandler(characters, log, townPresence, parties, cn115RaidDirectory);
+				cn115ChatHandler.SoleEquipment = inventory?.SoleEquipmentService;
 				handlers.Add(cn115ChatHandler);
 				if (bootstrap3 != null)
 				{

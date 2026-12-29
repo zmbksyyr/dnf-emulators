@@ -17,6 +17,10 @@ public sealed class Cn115EquipmentArmory(SqliteInventoryStore store, Cn115Bootst
 
 	private HashSet<uint>? michaela, diregie;
 
+	internal int ArmorStage(uint item) =>
+		michaela?.Contains(item) == true || Cn115HolyEquipmentCatalog.IsBaseItem(item)
+			? 2 : diregie?.Contains(item) == true ? 1 : 0;
+
 	public void ConfigureStages(PvfMichaelaEquipmentUpgradeCatalog second, PvfDiregieEquipmentUpgradeCatalog first)
 	{
 		michaela = second.Groups.Values.SelectMany(group => group.Upgrades.Values).ToHashSet();
@@ -36,8 +40,7 @@ public sealed class Cn115EquipmentArmory(SqliteInventoryStore store, Cn115Bootst
 		foreach (var item in store.List(character.AccountId, character.Id))
 		{
 			if (item.Address.Space != 3 || item.Address.Slot is < 14 or > 18) continue;
-			int stage = michaela.Contains(item.Item) || Cn115HolyEquipmentCatalog.IsBaseItem(item.Item)
-				? 2 : diregie.Contains(item.Item) ? 1 : 0;
+			int stage = ArmorStage(item.Item);
 			BinaryPrimitives.WriteInt32LittleEndian(extension.AsSpan(64 + (item.Address.Slot - 14) * 4), stage);
 		}
 		return extension;

@@ -10,11 +10,17 @@ public static class SoleEquipmentCn115
 
 	public sealed record CreateRequest(byte Opaque, uint Item, int MaterialGroup);
 
+	public sealed record OptionRequest(byte Action, byte Space, short Slot, uint Item, ushort Option);
+
 	public const ushort QualityOpCode = 2289;
 
 	public const ushort CreateOpCode = 2290;
 
+	public const ushort OptionOpCode = 2475;
+
 	public const int QualityOffset = 203;
+
+	public const int OptionOffset = 154;
 
 	public static QualityRequest ParseQuality(ReadOnlySpan<byte> body)
 	{
@@ -32,6 +38,44 @@ public static class SoleEquipmentCn115
 			throw new InvalidDataException("Invalid sole creation request length");
 		}
 		return new CreateRequest(body[0], BinaryPrimitives.ReadUInt32LittleEndian(body.Slice(1)), BinaryPrimitives.ReadInt32LittleEndian(body.Slice(5)));
+	}
+
+	public static OptionRequest ParseOption(ReadOnlySpan<byte> body)
+	{
+		if (body.Length != 16)
+		{
+			throw new InvalidDataException("Invalid sole option request length");
+		}
+		byte action = body[0];
+		byte space = body[1];
+		short slot = BinaryPrimitives.ReadInt16LittleEndian(body.Slice(2));
+		uint item = BinaryPrimitives.ReadUInt32LittleEndian(body.Slice(6));
+		ushort option = BinaryPrimitives.ReadUInt16LittleEndian(body.Slice(10));
+		if (action != 0 || (space != 0 && space != 3) || slot < 0 || item == 0 || option == 0)
+		{
+			throw new InvalidDataException($"Invalid sole option request action={action} address=({space},{slot}) item={item} option={option}");
+		}
+		return new OptionRequest(action, space, slot, item, option);
+	}
+
+	public static ushort Option(ReadOnlySpan<byte> core)
+	{
+		if (core.Length != 212)
+		{
+			throw new InvalidDataException("Invalid sole equipment instance");
+		}
+		return BinaryPrimitives.ReadUInt16LittleEndian(core.Slice(OptionOffset));
+	}
+
+	public static byte[] WithOption(ReadOnlySpan<byte> core, ushort option)
+	{
+		if (core.Length != 212)
+		{
+			throw new InvalidDataException("Invalid sole equipment instance");
+		}
+		byte[] array = core.ToArray();
+		BinaryPrimitives.WriteUInt16LittleEndian(array.AsSpan(OptionOffset), option);
+		return array;
 	}
 
 	public static byte Quality(ReadOnlySpan<byte> core)
