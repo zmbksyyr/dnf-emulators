@@ -76,11 +76,7 @@ impl App {
                 Objective::UseItem(template) => Some(template),
                 _ => None,
             });
-            let item_claim = if delivery {
-                quests::delivery_claim
-            } else {
-                quests::collection_claim
-            };
+            let town_delivery = delivery && session.scene == Scene::Town && native.is_some_and(|q| q.epic);
             let mut reward = None;
             let mut growth = Vec::new();
             let mut gold_update = None;
@@ -95,12 +91,9 @@ impl App {
             let range_target = session.scene == Scene::Town && native.is_some_and(|q| {
                 q.npc_range.is_some() || matches!(q.objective, Objective::ReachTown(_))
             });
-            let report_credit = ordinary_claim || (op == 34 && range_target);
+            let report_credit = ordinary_claim || (op == 34 && (range_target || town_delivery));
             let mut credited = 0;
-            let mut collection_reply = collection
-                .filter(|_| op == 34)
-                .map(|_| item_claim(quest, &[]))
-                .transpose()?;
+            let mut consumed = Vec::new();
             let saved = match op {
                 31 => tx.accept_quest(entry.id, entry.requires)?,
                 32 => tx.record_progress(entry.id, Progress::abandon)?,
@@ -186,12 +179,11 @@ impl App {
                                     !delivery || progress.completed == entry.target,
                                     "尚未与交付 NPC 会面"
                                 );
-                                let consumed = game::quests::consume_collection(
+                                consumed = game::quests::consume_collection(
                                     assets,
                                     &self.resources.items,
                                     required,
                                 )?;
-                                collection_reply = Some(item_claim(quest, &consumed)?);
                                 progress.completed = entry.target;
                             }
                             self.grant_quest_reward(
@@ -288,6 +280,15 @@ impl App {
                 }
             } else {
                 entry.target.saturating_sub(saved.completed)
+            };
+            let collection_reply = if op != 34 || collection.is_none() {
+                None
+            } else if town_delivery {
+                Some(quests::town_delivery_claim(quest, &consumed, credited)?)
+            } else if delivery {
+                Some(quests::delivery_claim(quest, &consumed)?)
+            } else {
+                Some(quests::collection_claim(quest, &consumed)?)
             };
             let response = awakened_reply.or(collection_reply).unwrap_or_else(|| {
                 match (op, native.map(|definition| &definition.objective)) {

@@ -620,7 +620,10 @@ fn v50_quest_chain_on_growth_and_delivery() -> Result<()> {
         consumed.sort_unstable();
         assert_eq!(consumed.len(), items.len());
         let response = command(&mut resumed, 34, id, &claim)?;
-        assert_eq!(response[0], quests::delivery_claim(id, &consumed)?);
+        let curve = &app.resources.catalog;
+        let credit = app.db.get(character)?.cumulative_experience(curve)?
+            - before.cumulative_experience(curve)?;
+        assert_eq!(response[0], quests::town_delivery_claim(id, &consumed, credit.try_into()?)?);
         let saved = app.db.assets(character)?;
         assert_eq!(
             game::quests::collection_remaining(&saved, &app.resources.items, items)?,
@@ -633,7 +636,8 @@ fn v50_quest_chain_on_growth_and_delivery() -> Result<()> {
         assert!(available.contains(&next) && !available.contains(&id));
         assert!(response.contains(&quests::available(role.level, &available)?));
         let repeated = command(&mut resumed, 34, id, &claim)?;
-        assert_eq!(repeated[0], quests::delivery_claim(id, &[])?);
+        assert_eq!(repeated[0], quests::town_delivery_claim(id, &[], 0)?);
+        assert!(!repeated.iter().any(|packet| packet.id == 14));
         assert_eq!(app.db.assets(character)?, saved);
         assert_eq!(
             serde_json::to_value(app.db.get(character)?)?,
