@@ -46,11 +46,11 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         or LocalChannelCatalog.OculusId or LocalChannelCatalog.NativeOculusId or LocalChannelCatalog.ExileId or LocalChannelCatalog.BlackCrowId or LocalChannelCatalog.NormalFiendwarId||RaidChannel(channelId);
     /// <summary>团本频道的四人小队由攻坚队名册决定，不能自行邀请、踢人或转让。</summary>
     public static bool RaidChannel(int channelId)=>channelId is 45 or 50 or 67 or 76;
-    private sealed class Peer(GameSession session,Func<byte[],CancellationToken,ValueTask> send)
+    private sealed class Peer(GameSession session,Func<byte[],CancellationToken,ValueTask> send,ILogger log)
     {
         public Guid Id {get;}=session.Id;
         public GameSession Session {get;}=session;
-        public Func<byte[],CancellationToken,ValueTask> Send {get;}=send;
+        public PeerOutbox Outbox {get;}=new(session,send,log);
         public IPAddress? RemoteAddress {get;set;}
         public string Account {get;set;}="";
         public ushort Actor {get;set;}
@@ -90,8 +90,6 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         public HashSet<Guid> FriendRoster {get;}=[];
         // 对话窗以对方名字和区号为键。两端看到的区号可以不同，换角或断线即失效。
         public Dictionary<Guid,byte> ConversationRegions {get;}=[];
-        // 临时公告资料与真实角色的登记、撤销按接收连接串行。
-        public SemaphoreSlim ActorFrames {get;}=new(1,1);
         // 组队副本：连接的路由上下文与串行信箱（在该连接自己的上下文里执行跟随进图/重放），
         // 以及当前所在的组队副本运行。
         public RouteContext? Context {get;set;}
@@ -213,7 +211,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         {
             _log.LogDebug("PartyPeerRegister Session={Session} Account={Account} Remote={Remote}",session.Id,account,remote);
             if(_peers.TryGetValue(session.Id,out var previous))LeaveDungeonCore(previous);
-            var peer=new Peer(session,send){RemoteAddress=remote?.Address,Account=account,ChannelId=channelId,RoutingKey=routingKey,Context=context};
+            var peer=new Peer(session,send,_log){RemoteAddress=remote?.Address,Account=account,ChannelId=channelId,RoutingKey=routingKey,Context=context};
             _peers[session.Id]=peer;
             if(PartyChannel(channelId))StartMailbox(peer);
         }
@@ -1581,44 +1579,25 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         if(requested)_log.LogInformation("PartyLeft Party={Party} Actor={Actor} Kicked={Kicked}",party.Id,peer.Actor,kicked);
     }
 
-    private async ValueTask ReplyAsync(Peer target,ushort opcode,ushort sequence,byte[] body,CancellationToken token)
+    // 世界锁内只确认已接收这一组帧。TCP 发送队列满时只让该连接排队。
+    private static ValueTask ReplyAsync(Peer target,ushort opcode,ushort sequence,byte[] body,CancellationToken token)
     {
-        using var cts=CancellationTokenSource.CreateLinkedTokenSource(token);cts.CancelAfter(TimeSpan.FromSeconds(5));
-        try
-        {
-            byte[] raw=PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,sequence,body);
-            await target.Send(raw,cts.Token);
-        }
-        catch(Exception e) when(e is IOException or OperationCanceledException or ObjectDisposedException or System.Net.Sockets.SocketException)
-        {
-            _log.LogWarning(e,"PartyReplyFailed Session={Session} Opcode={Opcode}",target.Id,opcode);
-        }
+        if(!token.IsCancellationRequested)
+            _=target.Outbox.Post([PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,sequence,body)]);
+        return ValueTask.CompletedTask;
     }
 
-    private async ValueTask<bool> SendFramesAsync(Peer target,ushort sequence,IReadOnlyList<(byte Class,ushort Opcode,byte[] Body)> frames,CancellationToken token)
+    private static ValueTask<bool> SendFramesAsync(Peer target,ushort sequence,IReadOnlyList<(byte Class,ushort Opcode,byte[] Body)> frames,CancellationToken token)
     {
-        bool reserved=false;
-        try
+        if(token.IsCancellationRequested)return ValueTask.FromResult(false);
+        byte[][] packets=new byte[frames.Count][];
+        for(int i=0;i<frames.Count;i++)
         {
-            if(frames.Any(f=>f.Class==0&&f.Opcode is 2 or LocalPartyWorldPackets.ActorRemoveOpcode))
-            {
-                await target.ActorFrames.WaitAsync(token);
-                reserved=true;
-            }
-            foreach(var frame in frames)
-            {
-                using var cts=CancellationTokenSource.CreateLinkedTokenSource(token);cts.CancelAfter(TimeSpan.FromSeconds(5));
-                byte[] raw=PacketCodec.EncodeGame(PacketDirection.ServerToClient,frame.Class,frame.Opcode,sequence,frame.Body);
-                await target.Send(raw,cts.Token);
-            }
-            return true;
+            var frame=frames[i];
+            packets[i]=PacketCodec.EncodeGame(PacketDirection.ServerToClient,frame.Class,frame.Opcode,sequence,frame.Body);
         }
-        catch(Exception e) when(e is IOException or OperationCanceledException or ObjectDisposedException or System.Net.Sockets.SocketException)
-        {
-            _log.LogWarning(e,"PartySendFailed Session={Session} Frames={Count}",target.Id,frames.Count);
-            return false;
-        }
-        finally{if(reserved)target.ActorFrames.Release();}
+        var delivery=target.Outbox.Post(packets);
+        return ValueTask.FromResult(!delivery.IsCompleted||delivery.Result);
     }
 
     public ValueTask DisposeAsync()

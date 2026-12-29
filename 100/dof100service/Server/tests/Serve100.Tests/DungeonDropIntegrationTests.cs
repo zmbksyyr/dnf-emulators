@@ -21,6 +21,8 @@ internal static partial class DungeonDropIntegrationTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Dungeon native batch 120 ms coalesces while another writer is blocked and fences GM",NativeBatch);
+        yield return("Dungeon native batch disconnect drains pending kills and failed SQL cannot partially grant",NativeBatchClose);
         yield return("Dungeon burst of 40 deaths retains 1600 historical receipts and drains complete TCP replies",DeathBurst);
         yield return("Dungeon burst of 40 deaths retains 2458 large historical receipts and drains complete TCP replies",DeathBurstLargeHistory);
         yield return("Dungeon burst of 40 deaths with 3349 receipts 2905 quests and 70 assets drains complete TCP replies",DeathBurstRichProfile);
@@ -563,6 +565,7 @@ internal static partial class DungeonDropIntegrationTests
         public required TcpServer Server {get;init;}public required LocalEntryModule Entry {get;init;}
         public required DiagnosticTap Sink {get;init;}public required FixedDrops Drops {get;init;}
         public required CommitFaultStore Faults {get;init;}
+        public GameplayEventLogs? Logs {get;init;}
         private readonly CancellationTokenSource _deadline=new(TimeSpan.FromSeconds(70));
         private readonly List<(Socket Socket,CancellationTokenRegistration Registration)> _sockets=[];
         public List<GameSession> Sessions {get;}=[];public GameSession Owner=>Sessions.Last(s=>s.Snapshot.Get<LocalAccountSnapshot>() is not null);
@@ -578,6 +581,7 @@ internal static partial class DungeonDropIntegrationTests
             string path=Path.Combine(folder,nativePlayers?"players.sqlite3":"state.sqlite");
             var store=nativePlayers?SqliteStateStore.OpenPlayers(path,folder,reuseConnections:true):new SqliteStateStore(path);
             await store.InitializeLocalEntryAsync(default);
+            var logs=nativePlayers?new GameplayEventLogs(path,(_,error)=>throw error):null;
             var sink=new DiagnosticTap(Path.Combine(folder,"frames.jsonl"));var drops=new FixedDrops(ordinaryDrops);var faults=new CommitFaultStore(store);
             var quests=new LocalGameplayRulesTests.QuestCatalog();var skills=new LocalGameplayRulesTests.SkillsCatalog();var progress=new LocalGameplayRulesTests.ProgressionCatalog();
             var templates=new LocalGameplayCharacterTemplates(new LocalEntryTests.SyntheticTemplates(),skills,progress);
@@ -597,18 +601,18 @@ internal static partial class DungeonDropIntegrationTests
                 {
                     ICommandExecutor executor=new LocalEntryExecutor(store,templates,towns);
                     executor=new LocalDungeonExecutor(store,towns,new DungeonCatalog(monsters,definition),executor,store,quests,clientDelegatedCombat:true);
-                    executor=new LocalDungeonCombatExecutor(faults,quests,progress,new Experience(),executor,true,dropCatalog??drops,materialDrops:materials,objectDrops:dropCatalog as ILocalDungeonObjectDropCatalog,questItems:materialItems);
+                    executor=new LocalDungeonCombatExecutor(nativePlayers?store:faults,quests,progress,new Experience(),executor,true,dropCatalog??drops,materialDrops:materials,objectDrops:dropCatalog as ILocalDungeonObjectDropCatalog,questItems:materialItems);
                     executor=new LocalAssetsExecutor(store,executor);executor=new LocalSkillsExecutor(store,skills,progress,executor);
-                    executor=new LocalQuestsExecutor(store,quests,progress,_=>null,executor);executor=new LocalDungeonPickupExecutor(faults,executor);
+                    executor=new LocalQuestsExecutor(store,quests,progress,_=>null,executor);executor=new LocalDungeonPickupExecutor(nativePlayers?store:faults,executor);
                     executor=new LocalRevivalExecutor(store,executor);
                     if(materialItems is not null)executor=new LocalMailboxPresentationExecutor(executor);
                     if(reviewInventory is not null)executor=new LocalTitleQuestExecutor(store,executor,()=>[],
                         (character,_,_,_)=>{reviewInventory();return character;});
                     if(potions is not null)executor=new LocalPotionExecutor(faults,potions,executor,clientDelegatedCombatEnabled:true);
-                    var session=new GameSession(8,new ChannelEntryExecutor(executor));fixture!.Sessions.Add(session);
+                    var session=new GameSession(8,new ChannelEntryExecutor(executor)){RecordEvent=logs==null?null:logs.Record};fixture!.Sessions.Add(session);
                     announcements?.Register(session);return session;
                 },new LocalDeathLifecycle(entry));
-            fixture=new(){Store=store,Database=path,Server=server,Entry=entry,Sink=sink,Drops=drops,Faults=faults};
+            fixture=new(){Store=store,Database=path,Server=server,Entry=entry,Sink=sink,Drops=drops,Faults=faults,Logs=logs};
             try{await server.StartAsync(fixture.Token);return fixture;}catch{await fixture.DisposeAsync();throw;}
         }
         public async Task<Socket> Open()
@@ -621,6 +625,7 @@ internal static partial class DungeonDropIntegrationTests
         {
             int channel=Server.ChannelPort,game=Server.GamePort;_deadline.Cancel();foreach(var (socket,registration) in _sockets){socket.Dispose();registration.Dispose();}
             try{await Server.DisposeAsync();}finally{Entry.Dispose();await Sink.DisposeAsync();_deadline.Dispose();}
+            if(Logs!=null)await Logs.DisposeAsync();
             await Store.CheckpointPlayersAsync(default);
             Check.Equal(0,Server.ActiveConnections);Check.True(Sessions.All(s=>s.Completion.IsCompleted));
             foreach(int port in new[]{channel,game}.Where(p=>p>0)){using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);socket.Bind(new IPEndPoint(IPAddress.Loopback,port));}

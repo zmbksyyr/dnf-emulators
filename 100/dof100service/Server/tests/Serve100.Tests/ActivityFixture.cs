@@ -42,13 +42,14 @@ internal sealed class ActivityFixture:IAsyncDisposable
     internal LocalAccountSnapshot Account=>Session.Snapshot.Get<LocalAccountSnapshot>()!;
     internal LocalAssetsSnapshot Assets=>Session.Snapshot.Get<LocalAssetsSnapshot>()!;
 
-    internal static async Task<ActivityFixture> New(string name,Func<SqliteStateStore,ICommandExecutor,Clock,ICommandExecutor> executor)
+    internal static async Task<ActivityFixture> New(string name,Func<SqliteStateStore,ICommandExecutor,Clock,ICommandExecutor> executor,
+        bool reuseConnections=false)
     {
         var source=await LocalGmGameTests.New(name);
         string path=System.IO.Path.Combine(Program.Work,name+"-"+Guid.NewGuid().ToString("N"),"players.sqlite3");
         await SqliteStateStore.CreatePlayersAsync(path,source.Path,null,default);
         var clock=new Clock();
-        var store=SqliteStateStore.OpenPlayers(path,System.IO.Path.GetDirectoryName(path)!,clock:clock);
+        var store=SqliteStateStore.OpenPlayers(path,System.IO.Path.GetDirectoryName(path)!,clock:clock,reuseConnections:reuseConnections);
         await store.InitializeLocalEntryAsync(default);
         var session=new GameSession(8,new Bootstrap(executor(store,new FoundationExecutor(),clock)));
         var fixture=new ActivityFixture{Path=path,Store=store,Time=clock,Session=session};

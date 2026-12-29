@@ -41,15 +41,10 @@ public sealed partial class SqliteStateStore:ILocalPeriodConnectionStore
         if(_playersRoot==null)return LocalPeriodConnectionState.Default;
         try
         {
-            using var db=await OpenLocal(token);
+            using var db=await OpenLocal(token,readOnly:true);
             using var tx=db.BeginTransaction(deferred:true);
-            var current=await ReadLocalSnapshot(db,tx,token);
-            // C8 列表后、C4 选角前也会收到 EV387 查询。仅核对同一账号、会话、阶段，
-            // 此时没有角色资产，IncludeOnlineTime 不累计选角界面停留时长。
-            if(account is {Phase:LocalEntryPhase.CharacterList,Selected:null})Fence(current,account);
-            else FenceAssets(current,account);
             var sql=new Db(db,tx);
-            long uid=AdventureUid(sql,current.Account);
+            var (uid,current)=await ReadActivityOwner(db,tx,sql,account,token,allowRoster:true);
             string? raw=AdventureDoc(sql,uid,"period_connection");
             var state=IncludeOnlineTime(current,ParsePeriodConnection(uid,raw),raw);
             token.ThrowIfCancellationRequested();

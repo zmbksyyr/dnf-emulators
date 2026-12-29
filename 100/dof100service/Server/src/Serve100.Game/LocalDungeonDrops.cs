@@ -541,7 +541,11 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
             // depends on the slot chosen by the already validated asset plan.
             next=LocalReceiptAdditions.Append(next,new(key,input,result){SpecialGrants=special});
             var nextRun=run with {GroundDrops=run.GroundDrops.Remove(pickup.ObjectKey)};
-            var write=drop.Reward.GoldenSand?await ((ILocalGoldenSandStore)store).PrepareGoldenSandAsync(account,assets,nextCharacter,next,drop,token)
+            var window=context.DungeonSaves;
+            if(window!=null&&rune!=null)await window.FlushAsync();
+            var write=window!=null&&rune==null&&store is ILocalDungeonSaveStore batch
+                ?await batch.PrepareDungeonStepAsync(window,account,assets,nextCharacter,next,null,token)
+                :drop.Reward.GoldenSand?await ((ILocalGoldenSandStore)store).PrepareGoldenSandAsync(account,assets,nextCharacter,next,drop,token)
                 :rune is not null?await ((ILocalTalismanStore)store).PrepareTalismanChangeAsync(account,assets,next,rune.Change,token)
                 :drop.Reward.IsGold&&weiyang is null&&ReferenceEquals(nextCharacter,character)
                     ?await store.PrepareDungeonGoldAsync(account,assets,next,token)

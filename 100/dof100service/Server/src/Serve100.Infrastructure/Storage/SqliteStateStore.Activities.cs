@@ -27,12 +27,11 @@ public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissur
         if(_playersRoot==null)throw new InvalidDataException("Activities require a players database");
         try
         {
-            using var db=await OpenLocal(token);
+            using var db=await OpenLocal(token,readOnly:true);
             using var tx=db.BeginTransaction(deferred:true);
-            var current=await ReadLocalSnapshot(db,tx,token);
-            FenceAssets(current,account);
             var sql=new Db(db,tx);
-            var state=read(sql,AdventureUid(sql,current.Account),current);
+            var (uid,current)=await ReadActivityOwner(db,tx,sql,account,token);
+            var state=read(sql,uid,current);
             token.ThrowIfCancellationRequested();
             tx.CommitWrite();
             return state;

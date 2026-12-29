@@ -112,6 +112,13 @@ internal static class LocalAncientHeroLuckyBoxStorageTests
         var request=LocalAncientHeroLuckyBoxTests.Request(f.Assets,1,9) with {Sequence=18};
         var outcome=(LocalAncientHeroLuckyBoxOutcome)(await owner.SubmitAsync(request)).Outcome!;
         Check.True(outcome.Result==LocalAncientHeroLuckyBoxStatus.Opened,outcome.Reason??"");Check.True(outcome.Mailed);
+        var entry=LocalBoxEvent.From(request,outcome);
+        Check.True(entry is {Kind:"LuckyBox",Template:490708135,Count:10});
+        using var json=System.Text.Json.JsonDocument.Parse(entry!.RewardsJson);
+        var rows=json.RootElement.EnumerateArray().ToArray();
+        Check.True(rows.All(r=>r.GetProperty("Mailed").GetBoolean()));
+        Check.Equal(10,rows.Count(r=>!r.TryGetProperty("Limited",out _)));
+        Check.Equal(outcome.Results.Count(r=>r.LimitedCount>0),rows.Count(r=>r.TryGetProperty("Limited",out _)));
         var single=(LocalAncientHeroLuckyBoxOutcome)(await owner.SubmitAsync(request with {Sequence=19,Mode=0,SelectedBoxIndex=0})).Outcome!;
         Check.True(single.Result==LocalAncientHeroLuckyBoxStatus.Opened,single.Reason??"");
         f.Account=owner.Snapshot.Get<LocalAccountSnapshot>()!;
@@ -128,7 +135,9 @@ internal static class LocalAncientHeroLuckyBoxStorageTests
         Check.Equal(LocalAncientHeroLuckyBoxStatus.Opened,((LocalAncientHeroLuckyBoxOutcome)(await owner.SubmitAsync(request)).Outcome!).Result);
         f.Account=owner.Snapshot.Get<LocalAccountSnapshot>()!;f.Assets=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
         Check.Equal(19u,Count(f.Assets,490708135));Check.Equal(2u,Count(f.Assets,21));Check.Equal(10u,f.Assets.TreasureGauge);
-        Check.Equal(LocalAncientHeroLuckyBoxStatus.Replay,((LocalAncientHeroLuckyBoxOutcome)(await owner.SubmitAsync(request)).Outcome!).Result);
+        var replay=(LocalAncientHeroLuckyBoxOutcome)(await owner.SubmitAsync(request)).Outcome!;
+        Check.Equal(LocalAncientHeroLuckyBoxStatus.Replay,replay.Result);
+        Check.True(LocalBoxEvent.From(request,replay) is null);
         await Unchanged(f,f.Assets);
         var stale=f.Account;await f.Reconnect(Guid.NewGuid());var restored=f.Assets;
         Check.Equal(LocalAncientHeroLuckyBoxStatus.LeaseLost,((LocalAncientHeroLuckyBoxOutcome)(await owner.SubmitAsync(request with {Sequence=18})).Outcome!).Result);

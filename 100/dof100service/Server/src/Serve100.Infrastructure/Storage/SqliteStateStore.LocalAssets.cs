@@ -372,7 +372,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalEquipmentAssemblyProof? drawingRecipe=null,LocalAvatarPresetPlan? avatarPreset=null,
         LocalGiftMailCommand? cdkMail=null,LocalInventoryActionPlan? inventoryAction=null,
         Guid evolved=default,Action<NativeSaveExport.Database>? onWrite=null,bool tagItem=false,Guid sealedPet=default,IReadOnlyList<LocalMail>? inbox=null,
-        (LocalDungeonState Run,LocalDungeonRoom Room,ushort Actor)? partyKill=null,bool dungeonFatigue=false,bool dungeonGold=false)
+        (LocalDungeonState Run,LocalDungeonRoom Room,ushort Actor)? partyKill=null,bool dungeonFatigue=false,bool dungeonGold=false,
+        LocalDungeonSaveWindow? dungeonWindow=null)
     {
         LocalAssetsRules.Validate(before,expected);
         Guid? upgradedEquipment=null;
@@ -555,6 +556,13 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         // snapshot below. Materialized death validation still precedes every write.
         var progressed=progressProof?.ValidateAndApply(expected,before,nextCharacter,next)??next;
         if(progressed.Premium==next.Premium)progressProof=null;
+        if(dungeonWindow!=null)
+        {
+            if(_playersRoot!=null&&CanStageDungeon(expected,before,nextCharacter,next,receiptAdditions,battlePassCombat))
+                return StageDungeon(dungeonWindow,expected,before,nextCharacter,progressed,receiptAdditions,
+                    battlePassCombat,progressProof,activityFacts);
+            await dungeonWindow.FlushAsync();
+        }
         bool unchanged=itemProtection is null&&LocalItemRules.SameAssets(before,next) && nextCharacter.Level==expected.Selected!.Level && nextCharacter.State==expected.Selected.State
             && nextCharacter.Stats.Values.OrderBy(p=>p.Key).SequenceEqual(expected.Selected.Stats.Values.OrderBy(p=>p.Key))
             && LocalItemRules.SameProfile(nextCharacter.Gameplay,expected.Selected.Gameplay) && playerMail is null

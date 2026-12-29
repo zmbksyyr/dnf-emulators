@@ -1391,7 +1391,8 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             &&(report.ReportedOwnerKey==character.Id||assisted)&&store is ILocalGoldenSandStore sandStore&&questItems is not null
             &&rewards.Length<LocalDungeonDropRules.MaximumDropsPerDeath-(materialEligible?3:0))
         {
-            var sand=await LocalGoldenSandDrops.RollAsync(sandStore,account,run,room,actor,monster,questItems,token);
+            // Sand is credited on pickup (a barrier). The day read still sees the durable revision.
+            var sand=await LocalGoldenSandDrops.RollAsync(sandStore,context.DungeonSaves?.Original??account,run,room,actor,monster,questItems,token);
             if(sand!=null)
             {
                 rewards=rewards.Add(sand);
@@ -1588,7 +1589,16 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         var battlePassCombat=playerKill&&report.ReportedOwnerKey==character.Id
             ?new LocalBattlePassCombatProof(run,nextRun,room,actor)
                 {PendingPassiveHunt=pendingPassiveClear,PendingMonsterHunt=pendingMonsterHunt}:null;
-        try{write=battlePassCombat is not null
+        var window=context.DungeonSaves;
+        // An event drop can be queried against its durable daily cap immediately after C39.
+        if(window!=null&&(growth!=null||battlePassCombat==null||ground.Any(drop=>drop.Reward.GoldenSand)))
+        {
+            await window.FlushAsync();
+            window=null;
+        }
+        try{write=window!=null&&store is ILocalDungeonSaveStore batch
+            ?await batch.PrepareDungeonStepAsync(window,account,assets,nextCharacter,nextAssets,battlePassCombat,token)
+            :battlePassCombat is not null
             ?await store.PrepareBattlePassCombatAsync(account,assets,nextCharacter,nextAssets,battlePassCombat,growth,token)
             :playerKill&&teammate&&growth is null&&!dungeonClear&&!run.InCinematicLayer
                 ?await store.PreparePartyKillAsync(account,assets,nextCharacter,nextAssets,nextRun,room,actor,token)

@@ -170,6 +170,11 @@ public static class Program
             if(gameplay.LocalAccountEnabled)
             {
                 builder.Services.AddSingleton(new LocalGmPolicy(gameplay.GmAccounts));
+                builder.Services.AddSingleton(sp=>
+                {
+                    var logger=sp.GetRequiredService<ILogger<GameplayEventLogs>>();
+                    return new GameplayEventLogs(database,(kind,error)=>logger.LogWarning(error,"Gameplay log write failed {Kind}",kind));
+                });
                 // 自循环商店单独一个库文件，跟玩家存档放在同一目录，但互不掺杂。
                 builder.Services.AddSingleton(new SelfLoopStore(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(database))!,"self-loop.db"),database));
                 builder.Services.AddSingleton(sp=>new LocalGmOperatorService(root,sp.GetRequiredService<LocalGmPolicy>(),
@@ -375,7 +380,8 @@ public static class Program
                     ? GameplayRoutes(sp,gameplay.ClientDelegatedCombatEnabled)
                     : CounterModule.Routes(testModules.CounterEnabled).Concat(AdjustmentModule.Routes(testModules.SharedBoundaryEnabled)),preserveEntryEvidence:!gameplay.LocalAccountEnabled),
                 sp.GetRequiredService<IDiagnosticSink>(),sp.GetRequiredService<ILogger<TcpServer>>(),gameplay.LocalAccountEnabled
-                    ? ()=>sp.GetRequiredService<LocalGmOperatorService>().Register(new GameSession(options.SessionQueueCapacity,GameplayExecutor(sp,gameplay.ClientDelegatedCombatEnabled)))
+                    ? ()=>sp.GetRequiredService<LocalGmOperatorService>().Register(new GameSession(options.SessionQueueCapacity,GameplayExecutor(sp,gameplay.ClientDelegatedCombatEnabled))
+                        {RecordEvent=sp.GetRequiredService<GameplayEventLogs>().Record})
                     : testModules.CounterEnabled
                     ? ()=>new GameSession(options.SessionQueueCapacity,testModules.SharedBoundaryEnabled
                         ? new AdjustmentExecutor(sp.GetRequiredService<ICounterStore>(),sp.GetRequiredService<IAdjustmentStore>())

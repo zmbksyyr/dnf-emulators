@@ -12,7 +12,37 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     LocalPartyWorld? world=null,ServerOptions? serverOptions=null,LocalPartyOptions? partyOptions=null,
     LocalDuelLobby? duelLobby=null,LocalGuildService? guilds=null,ILocalQuestCatalog? questCatalog=null,LocalChannelSettings? channelSettings=null) : IConnectionLifecycle, IDisposable
 {
-    private readonly SemaphoreSlim _admission=new(1,1);
+    // 登录、顶号、旧连接清理只串行化同一账号。字典锁仅用于取得和归还引用，
+    // 等待旧会话落盘、数据库或网络时，其他账号可独立准入。
+    private sealed class Admission
+    {
+        public readonly SemaphoreSlim Gate=new(1,1);
+        public GameSession? Owner;
+        public int Users;
+    }
+    private readonly Dictionary<string,Admission> _admissions=new(StringComparer.Ordinal);
+    private async ValueTask<Admission> EnterAdmissionAsync(string account,CancellationToken token)
+    {
+        Admission entry;
+        lock(_admissions)
+        {
+            if(!_admissions.TryGetValue(account,out entry!))_admissions.Add(account,entry=new());
+            entry.Users++;
+        }
+        try {await entry.Gate.WaitAsync(token);return entry;}
+        catch {ReturnAdmission(account,entry,acquired:false);throw;}
+    }
+    private void ReturnAdmission(string account,Admission entry,bool acquired=true)
+    {
+        if(acquired)entry.Gate.Release();
+        lock(_admissions)
+        {
+            // 等待中的连接也持有引用，避免同一账号被拆到两把锁上。
+            if(--entry.Users!=0||entry.Owner!=null)return;
+            _admissions.Remove(account);
+            entry.Gate.Dispose();
+        }
+    }
     private readonly LocalGuildService? _guilds=guilds;
     private readonly ILocalQuestCatalog? _questCatalog=questCatalog;
     internal LocalGuildService? Guilds=>_guilds;
@@ -27,8 +57,6 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
         =>channelType==22&&character is {Town:38,Area:1}
             ?LocalEntryPackets.SeriaSign(character.RoomReturnPoint?.Town??38):null;
     private readonly Func<int,int> _channelPort=channelPort ?? (id=>id==19?gamePort():throw new InvalidOperationException("Channel endpoint is unavailable"));
-    // 每个账号同时只允许一个在线会话；单机只有 local 一个键。
-    private readonly Dictionary<string,GameSession> _active=new(StringComparer.Ordinal);
     // 外网多账号：连接时还不知道账号，等 1/1 带上登录令牌再准入。
     private readonly RemoteAccounts? _remoteAccounts=remoteAccounts;
     private readonly LocalPartyWorld? _world=world;
@@ -40,7 +68,14 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     private sealed record JobEffectRestore(long Started);
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<GameSession,JobEffectRestore> _jobEffects=new();
     internal TimeProvider OptionClock {get;init;}=TimeProvider.System;
-    public void Dispose()=>_admission.Dispose();
+    public void Dispose()
+    {
+        lock(_admissions)
+        {
+            foreach(var entry in _admissions.Values)entry.Gate.Dispose();
+            _admissions.Clear();
+        }
+    }
     public IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {
         foreach(ushort op in new ushort[]{8,679,692,5,6,4,120,143,63,1715,35,7,3,13,LocalEntryPackets.QuestAcceptOpcode,
@@ -166,18 +201,18 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     private async ValueTask AdmitAsync(RouteContext context,LocalChannelKind kind,byte type,bool sendChannelInformation,CancellationToken token)
     {
         string accountKey=context.Session.Account;
-        await _admission.WaitAsync(token);
+        var admission=await EnterAdmissionAsync(accountKey,token);
         try
         {
             // Join the old owner, never the old socket cleanup (which also uses this gate).
-            _active.TryGetValue(accountKey,out var old);
+            var old=admission.Owner;
             if(old!=null && old!=context.Session)
             {
                 old.Cancel();await old.Completion.WaitAsync(token);
                 await LeaveRaidAsync(old,true);
                 if(_world!=null)await _world.DisconnectAsync(old,token);
             }
-            _active[accountKey]=context.Session;
+            admission.Owner=context.Session;
             var result=await context.Session.SubmitAsync(new LocalLoginCommand(kind),token);
             var outcome=(LocalEntryOutcome)result.Outcome!;
             await context.RecordResultAsync("LocalAccount"+outcome.Status,$"session={context.Session.Id}; account={outcome.State.Account}; epoch={outcome.State.Epoch}");
@@ -204,7 +239,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 await SendOrDefer(context,PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalHotkeyPackets.NotificationOpcode,0,
                     LocalHotkeyPackets.Restore(outcome.State.Hotkeys.AsSpan())),token);
         }
-        finally {_admission.Release();}
+        finally {ReturnAdmission(accountKey,admission);}
     }
     public async ValueTask ClosedAsync(TransportKind transport,GameSession session)
     {
@@ -227,22 +262,22 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
         finally
         {
             TakeDeferred(session);
-            await _admission.WaitAsync();
-            try {if(_active.TryGetValue(session.Account,out var current)&&current==session)_active.Remove(session.Account);}
-            finally {_admission.Release();}
+            var admission=await EnterAdmissionAsync(session.Account,CancellationToken.None);
+            try {if(admission.Owner==session)admission.Owner=null;}
+            finally {ReturnAdmission(session.Account,admission);}
         }
     }
     private async ValueTask<bool> HasActiveLocalGameAsync(CancellationToken token)
     {
-        await _admission.WaitAsync(token);
+        var admission=await EnterAdmissionAsync(LocalAccountSnapshot.LocalAccount,token);
         try
         {
-            if(!_active.TryGetValue(LocalAccountSnapshot.LocalAccount,out var game))return false;
+            if(admission.Owner is not {} game)return false;
             var state=game.Snapshot;
             return state.Active&&state.Get<LocalAccountSnapshot>() is {} account
                 &&LocalEntryRules.Owns(account,game.Id,LocalAccountSnapshot.LocalAccount);
         }
-        finally{_admission.Release();}
+        finally{ReturnAdmission(LocalAccountSnapshot.LocalAccount,admission);}
     }
 
     public static byte[] ReadChannelScript(string path)

@@ -150,6 +150,7 @@ internal static partial class DungeonDropIntegrationTests
             int start=Math.Max(1,wave*size),end=(wave+1)*size;
             byte[] request=BurstPickup(wave);ushort seq=(ushort)(201+wave);
             for(int i=start;i<end;i++)await LocalEntryTests.Send(socket,39,Death((ushort)(402+i),id),(ushort)(100+i));
+            var pause=GC.GetTotalPauseDuration();int full=GC.CollectionCount(2);
             long sent=Stopwatch.GetTimestamp();
             await LocalEntryTests.Send(socket,43,request,seq);
             for(int i=start;i<end;i++)
@@ -160,7 +161,7 @@ internal static partial class DungeonDropIntegrationTests
             }
             await ReadPickup(socket,request,seq,id,wave!=0,(uint)(wave*17),carried:carried);
             double clientMs=Stopwatch.GetElapsedTime(sent).TotalMilliseconds;
-            Console.WriteLine($"MIXED_PICKUP seq={seq} kills={end-start} equipment={wave==0} clientMs={clientMs:F3}");
+            Console.WriteLine($"MIXED_PICKUP seq={seq} kills={end-start} equipment={wave==0} clientMs={clientMs:F3} pauseMs={(GC.GetTotalPauseDuration()-pause).TotalMilliseconds:F3} gen2={GC.CollectionCount(2)-full}");
         }
         await Barrier(socket,200);
         return count/size;

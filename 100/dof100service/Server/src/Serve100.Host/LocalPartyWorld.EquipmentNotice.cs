@@ -14,7 +14,7 @@ public sealed partial class LocalPartyWorld
         ushort viewerActor;
         int channel;
         byte[]? profile=null;
-        Task reservation;
+        Task<bool> delivery;
         await _gate.WaitAsync(token);
         try
         {
@@ -32,19 +32,16 @@ public sealed partial class LocalPartyWorld
                 }
                 else profile=source.Profile;
             }
-            // 在检查 Known 的同一临界区排队，实际等待和出站在世界锁外完成。
-            reservation=target.ActorFrames.WaitAsync(token);
+            // 与真实登记、移除共享同一条 FIFO，临时登记、公告和撤销作为一组入队。
+            byte[][] packets=profile is null?[notice]:
+                [PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2,0,profile),notice,
+                    PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,
+                        LocalPartyWorldPackets.ActorRemoveOpcode,0,ActorBody(actor))];
+            delivery=target.Outbox.Post(packets,()=>!token.IsCancellationRequested&&!target.Closed&&target.Actor==viewerActor&&target.ChannelId==channel
+                &&SessionCurrent(viewer,viewerActor,channel));
         }
         finally{_gate.Release();}
-        await reservation;
-        try
-        {
-            if(target.Closed||target.Actor!=viewerActor||target.ChannelId!=channel
-                ||!SessionCurrent(viewer,viewerActor,channel))return false;
-            await SendNoticeFramesAsync(target.Send,actor,profile,notice,token);
-            return true;
-        }
-        finally{target.ActorFrames.Release();}
+        return await delivery.WaitAsync(token);
     }
 
     internal static async ValueTask SendNoticeFramesAsync(Func<byte[],CancellationToken,ValueTask> send,

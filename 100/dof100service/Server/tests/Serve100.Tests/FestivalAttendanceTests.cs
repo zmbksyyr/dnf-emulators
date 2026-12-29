@@ -11,7 +11,9 @@ internal static class FestivalAttendanceTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Native town activity reads preserve progress across consecutive projections",TownActivityReadTests.Measure);
         yield return("EV2208 weekly thresholds, Thursday rollover, two makeups and both totals",Stamps);
+        yield return("Pooled activity reads share inventory scans and recheck both local and external writes",ActivityReadTests.PooledReads);
         yield return("EV313 six o'clock split, daily cap, permanent period masks",Honey);
         yield return("EV2208 C1107 C681, EV313 C680, settlement and durable mailbox",Flow);
         yield return("EV2347 online fruit mail, daily reset and C680 322 recipe transaction",Juice);

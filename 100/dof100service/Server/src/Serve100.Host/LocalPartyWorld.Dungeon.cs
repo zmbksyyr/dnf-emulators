@@ -140,6 +140,7 @@ public sealed partial class LocalPartyWorld
     // 在其首个 N29 之前与本局已进图者双向交换战斗外观和属性。尚未通过入场校验的成员不参与。
     private async ValueTask BindMapActorsAsync(PartyDungeonRun run,GameSession session,CancellationToken token)
     {
+        PeerOutbox ownOutbox;
         await _gate.WaitAsync(token);
         try
         {
@@ -150,6 +151,7 @@ public sealed partial class LocalPartyWorld
                 return;
             }
             if(!run.MapActors.Add(self.Id))return;
+            ownOutbox=self.Outbox;
             var own=BattleActor(self);
             foreach(var id in run.MapActors)
             {
@@ -162,6 +164,7 @@ public sealed partial class LocalPartyWorld
         }
         finally{_gate.Release();}
         await run.MapReady!.Task.WaitAsync(token);
+        await ownOutbox.DrainAsync(token);
 
         static (byte Class,ushort Opcode,byte[] Body)[] BattleActor(Peer source)
         {
@@ -195,6 +198,7 @@ public sealed partial class LocalPartyWorld
     public async ValueTask StartPartyDungeonAsync(GameSession session,LocalDungeonState run,CancellationToken token,PartyFollower? way=null)
     {
         Task? ready=null;
+        PeerOutbox leaderOutbox;
         await _gate.WaitAsync(token);
         try
         {
@@ -224,6 +228,7 @@ public sealed partial class LocalPartyWorld
                     &&!LocalRaid.IsGate(run.Gate)?new(TaskCreationOptions.RunContinuationsAsynchronously):null
             };
             ready=dungeonRun.MapReady?.Task;
+            leaderOutbox=leader.Outbox;
             dungeonRun.Members.Add(leader.Id);leader.Dungeon=dungeonRun;
             byte count=checked((byte)(followers.Length+1));
             if(way is null)dungeonRun.MapActors.Add(leader.Id);
@@ -256,7 +261,11 @@ public sealed partial class LocalPartyWorld
                 party.Id,leader.Actor,definition.Id,count);
         }
         finally{_gate.Release();}
-        if(ready is not null)await ready.WaitAsync(token);
+        if(ready is not null)
+        {
+            await ready.WaitAsync(token);
+            await leaderOutbox.DrainAsync(token);
+        }
     }
 
     private async ValueTask FollowAsync(Peer follower,LocalPartyEntry entry,PartyFollower way,RouteContext context,CancellationToken token)

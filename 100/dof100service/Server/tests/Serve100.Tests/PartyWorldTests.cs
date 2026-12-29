@@ -22,6 +22,7 @@ internal static partial class PartyWorldTests
         yield return("Oculus world CH65 native roster cancels and clears once per account",()=>OculusWorld(65));
         yield return("Party world protocol vectors and N9 single/multi layout",ProtocolVectors);
         yield return("Party world town presence movement area change and disconnect",TownPresence);
+        yield return("Party world slow peer never blocks other players or reorders N86",SlowPeer);
         yield return("Party world upgrade room C568 opens, streams reinforcement to spectators and closes",UpgradeRoom);
         yield return("N86 preserves known actors and temporarily projects strangers across channels",NativeEquipmentNotice);
         yield return("N86 party reservation C683 targets team and drains on leader selection once",ReserveLeaveNotices);
@@ -44,6 +45,7 @@ internal static partial class PartyWorldTests
         yield return("Megaphone C416 validates linked items, preserves padded links and sends N358 N14 A416 once",LinkedMegaphones);
         yield return("Party C10 C11 and C166 preserve request identity and exclude reselected peers",SelectionGuards);
         yield return("Party dungeon story 3145 exchanges both combat profiles between N28 and N29",()=>StoryMapActors(false));
+        yield return("Party dungeon slow peer holds only its own N29 behind both N2 profiles",()=>StoryMapActors(false,true));
         yield return("Party dungeon C15 opens once on both screens, C132 closes, C16 reuses selector",()=>StoryMapActors(true));
         yield return("Party dungeon forwards only newly committed C46 and C117 events after both loads",()=>SettlementForwarding(true));
         yield return("Party dungeon C45 C117 C46 reach the teammate once before the sender finishes projection",EarlyTransitions);
