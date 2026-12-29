@@ -33,7 +33,7 @@ public static class LocalRentalModule
             }
             await Send(0,13,LocalAssetsModule.BagPacket(assets));
             await Send(1,485,[1,0]);
-            await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine("网吧武器已放入装备栏，下次早 6 点回收。换租将收回原租赁武器。"));
+            await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine("网吧武器 · 下次早 6 点回收，换租将收回原租赁武器。"));
             LocalItemGainNoticeModule.Settle(context.Session);
             return new("LocalRentalSaved");
         }

@@ -71,8 +71,8 @@ public sealed partial class LocalGmOperatorService
                 string name=DungeonName(definition.Id);
                 var record=new GmClearRecord(0,now,account.Account,character.Id,character.Name,definition.Id,name,definition.Difficulty,
                     abandoned??run.ClearElapsedMilliseconds,members,announced.Length!=0,abandoned is not null);
-                // 通关播报只在画面右上角提示，不占喇叭。
-                if(announced.Length!=0)await BroadcastWorldAsync(LocalServerNoticePackets.Opcode,LocalSelfLoopPackets.Tip(ClearText(record,announced)),token);
+                // 通关播报写在系统消息栏，不占喇叭。
+                if(announced.Length!=0)await BroadcastWorldAsync(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(ClearText(record,announced)),token);
                 Operations.AddClear(record);
                 log.LogInformation("DungeonClearRecorded {Account} {Character} {Dungeon} {Difficulty} {ElapsedMilliseconds} {Members} {Broadcast} {Abandoned}",
                     record.Account,record.Character,record.Dungeon,record.Difficulty,record.ElapsedMilliseconds,members.Length,record.Broadcast,record.Abandoned);

@@ -10,6 +10,8 @@ internal sealed class LocalWisdomPotionCatalog
     private LocalWisdomPotionCatalog(){}
     private static bool IsCandidate(GiftResourceScript script)=>
         script.Section("stackable type")=="`[expert town potion]` 0"&&script.Section("minimum level")=="96";
+    /// <summary>满级城镇药水里还有别的效果，只有确认属于追击药水的才由这里处理。</summary>
+    public bool Handles(uint template)=>_effects.TryGetValue(template,out var effect)&&effect.Bonus!=0;
     public static bool IsCandidate(string definition)
     {
         if(!definition.Contains("`[expert town potion]`",StringComparison.Ordinal))return false;
@@ -27,6 +29,11 @@ internal sealed class LocalWisdomPotionCatalog
         var buffs=new Dictionary<uint,LocalWisdomPotion>();
         foreach(var (id,body) in Rows(resources.OptionalText("etc/variousbufflist.etc")??""))
         {
+            if(body.Contains("`the_watcher_of_crack_break_in_rate_up`",StringComparison.Ordinal))
+            {
+                if(Pursuit(id,body) is {} pursuit)buffs.Add(id,pursuit);
+                continue;
+            }
             if(!body.Contains("`guidance_of_wisdom_drop_Buff`",StringComparison.Ordinal))continue;
             var row=new GiftResourceScript(body);
             var effect=new GiftResourceScript(CommerceResourceTexts.Block(body,"effect"));
@@ -50,13 +57,31 @@ internal sealed class LocalWisdomPotionCatalog
         }
         return catalog;
     }
+    // 参数为每个目标怪物增加的权重和怪物编号。目标必须与该副本的常规乱入怪物一致。
+    private static LocalWisdomPotion? Pursuit(uint id,string body)
+    {
+        var row=new GiftResourceScript(body);
+        var effect=new GiftResourceScript(CommerceResourceTexts.Block(body,"effect"));
+        var apply=new GiftResourceScript(CommerceResourceTexts.Block(body,"apply type"));
+        uint dungeon=row.Section("apply dungeon type") switch
+        {
+            "`dugeon index` 100002511"=>LocalWisdomRules.Watcher,
+            "`dugeon index` 100002512"=>LocalWisdomRules.EndGuide,_=>0
+        };
+        uint[] targets=dungeon==LocalWisdomRules.Watcher?[109013261]:[109013265,109013266,109013267,109013268,109013269];
+        if(dungeon==0||row.Section("party member count")!="1 1"||apply.Section("type")!="`effect_apply`"
+            ||GiftResourceScript.Integers(effect.Section("param")) is not [>0 and <LocalWisdomRules.Denominator,..] param
+            ||!param.Skip(1).Order().SequenceEqual(targets)
+            ||GiftResourceScript.Integers(apply.Section("param")) is not [>0 and <=13,0] counts)return null;
+        return new((byte)counts[0]){Dungeon=dungeon,Bonus=param[0],Buff=id};
+    }
     public LocalPotionDefinition? TryParse(LocalItemTemplate template,string definition)
     {
         if(!_effects.TryGetValue(template.TemplateId,out var effect)||template.Kind!=LocalItemKind.Stackable||template.FirstBagSlot!=65)return null;
         try
         {
             var script=new GiftResourceScript(definition);
-            return new(template.TemplateId,template.ResourceHash,96,255,template.UsableJobs,null,null,script.Scalar("cool time",60000,int.MaxValue),
+            return new(template.TemplateId,template.ResourceHash,byte.Parse(script.Section("minimum level")??"96",CultureInfo.InvariantCulture),255,template.UsableJobs,null,null,script.Scalar("cool time",60000,int.MaxValue),
                 script.Has("cooltime group")?script.Scalar("cooltime group",0):null)
                 {AcquisitionTemplate=template,Wisdom=effect};
         }

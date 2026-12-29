@@ -47,6 +47,9 @@ public sealed record LocalWisdomReward(string Policy,string Hash,uint Outcome,by
     /// <summary>畅玩探索“获得指定套装”增益：史诗只从这一套里出，0 为不限。</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public int EpicSet {get;init;}
+    /// <summary>追击药水在本局给每个目标怪物增加的出现权重。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public uint PursuitBonus {get;init;}
     /// <summary>除指定套装外的畅玩探索增益。指定套装沿用 EpicSet，旧收据照常可读。</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public byte BuffKind {get;init;}
@@ -84,9 +87,9 @@ public sealed record LocalWisdomReward(string Policy,string Hash,uint Outcome,by
 public interface ILocalWisdomEquipmentCatalog
 {
     string Hash {get;}
-    LocalWisdomReward PlanWatcher(uint seed,LocalWisdomBuff buff,int epicPercent,int mythicPercent,double epicMultiplier)
+    LocalWisdomReward PlanWatcher(uint seed,LocalWisdomBuff buff,int epicPercent,int mythicPercent,double epicMultiplier,uint pursuitBonus=0)
         =>throw new InvalidDataException("This reward catalog does not support the Watcher of Crack");
-    LocalWisdomReward PlanEndGuide(uint seed,int epicPercent=100,int mythicPercent=100)=>throw new InvalidDataException("This reward catalog does not support End Guide");
+    LocalWisdomReward PlanEndGuide(uint seed,int epicPercent=100,int mythicPercent=100,uint pursuitBonus=0)=>throw new InvalidDataException("This reward catalog does not support End Guide");
     LocalWisdomReward Plan(uint seed);
     LocalWisdomReward Plan(uint seed,bool doubleEpic)=>doubleEpic
         ?throw new InvalidDataException("This reward catalog does not support Wisdom potions"):Plan(seed);
@@ -153,7 +156,7 @@ public static partial class LocalWisdomRules
     }
     public static bool Same(LocalWisdomReward a,LocalWisdomReward b)=>a.Policy==b.Policy&&a.Hash==b.Hash&&a.Outcome==b.Outcome&&a.PillarRewards==b.PillarRewards
         &&a.EndGuideGuest==b.EndGuideGuest&&a.GuestEpicPercent==b.GuestEpicPercent&&a.GuestMythicPercent==b.GuestMythicPercent
-        &&a.BaseRates==b.BaseRates&&a.DoubleEpic==b.DoubleEpic&&a.Buff==b.Buff&&a.ExtraEpic==b.ExtraEpic&&a.EpicPercent==b.EpicPercent&&a.MythicPercent==b.MythicPercent&&a.EpicRateMultiplier==b.EpicRateMultiplier
+        &&a.BaseRates==b.BaseRates&&a.PursuitBonus==b.PursuitBonus&&a.DoubleEpic==b.DoubleEpic&&a.Buff==b.Buff&&a.ExtraEpic==b.ExtraEpic&&a.EpicPercent==b.EpicPercent&&a.MythicPercent==b.MythicPercent&&a.EpicRateMultiplier==b.EpicRateMultiplier
         &&(a.WisdomRates is null?b.WisdomRates is null:a.WisdomRates.SequenceEqual(b.WisdomRates??[]))&&a.Pool==b.Pool&&a.Reward==b.Reward&&a.NormalMaterials.SequenceEqual(b.NormalMaterials)&&a.AdventureMaterials.SequenceEqual(b.AdventureMaterials);
     public static ushort RequireClear(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run)
     {

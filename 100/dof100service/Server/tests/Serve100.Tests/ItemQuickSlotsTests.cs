@@ -24,6 +24,7 @@ internal static class ItemQuickSlotsTests
         yield return("Item quick slots full consumable pages merge reuse debits and relocate pickups without overlapping grants",FullConsumables);
         yield return("Inventory acquisition native delta replaces consumed slot preserves wallet and excludes movement replay and owner changes",Projection);
         yield return("Item gain notice covers committed bag gains once, late gains and pickup, never movement",GainNotice);
+        yield return("Item gain notice sends native list0 and avatar delta before a full refresh and never repeats it",NativeGainNotice);
         yield return("Inventory acquisition mail real TCP delta rollback merge UID reopen and no false replay hint",CommerceIntegrationTests.AcquisitionMailTcp);
         yield return("Inventory acquisition equipment real TCP keeps native new-instance delta and replay full projection",CommerceIntegrationTests.AcquisitionEquipmentTcp);
         yield return("Item quick slots SQLite rollback reopen potion debit reward merge and discard preserve one UID",Storage);
@@ -281,6 +282,92 @@ internal static class ItemQuickSlotsTests
         var many=LocalItemGainNoticeModule.Lines(Enumerable.Range(1,20).Select(i=>((uint)i,(long)i,i%2==0?"材料栏":"消耗品栏")).ToArray(),_=>null,"邮箱 · 甲").ToArray();
         Check.True(many.Length>1&&many.All(line=>line.Length<=52)
             &&many.Any(line=>line.StartsWith("邮箱 · 甲 · 已放入材料栏  物品 2 ×2、物品 4 ×4",StringComparison.Ordinal)));
+    }
+    // 整包刷新之前补发只含新增行的 0/14，由客户端自己打印“获得”，不再发文字。
+    private static async Task NativeGainNotice()
+    {
+        var f=await PotionTests.Fixture.Create();var before=f.F.Assets;var account=f.F.Account;
+        var source=LocalItemRules.All(before).Single(r=>r.Template.TemplateId==10);
+        LocalAssetsSnapshot With(LocalAssetsSnapshot prior,uint count)=>prior with {Revision=prior.Revision+1,
+            Items=prior.Items.Select(r=>r.InstanceId==source.InstanceId?r with {Count=count}:r).ToImmutableArray()};
+        await using var session=new GameSession(9,new PublishExecutor());
+        var frames=new List<WirePacket>();
+        var context=new RouteContext(session,(frame,_)=>
+        {frames.Add(PacketCodec.Decode(frame,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
+        var inner=new RefreshHandler();
+        var routes=LocalItemGainNoticeModule.Routes(new ushort[]{160,26,1715}.Select(op=>new KeyValuePair<RouteKey,IFrameHandler>(
+            new(TransportKind.Game,PacketDirection.ClientToServer,1,op),inner)),_=>"测试药水").ToDictionary(r=>r.Key.Opcode,r=>r.Value);
+        async Task<ushort[]> Run(ushort op,LocalAssetsSnapshot next,params byte[][] bodies)
+        {
+            frames.Clear();inner.Next=[account,next];inner.Bodies=bodies;
+            await routes[op].HandleAsync(PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,op,1,[]),
+                TransportKind.Game,PacketDirection.ClientToServer),context,default);
+            return frames.Select(row=>row.Opcode).ToArray();
+        }
+        Check.True((await Run(1715,before,LocalAssetsModule.BagPacket(before))).SequenceEqual([(ushort)13]));
+        var gained=With(before,source.Count+3);
+        // 同一请求刷新两次也只补一次。
+        Check.True((await Run(160,gained,LocalAssetsModule.BagPacket(gained),LocalAssetsModule.BagPacket(gained))).SequenceEqual([(ushort)14,(ushort)13,(ushort)13]));
+        byte[] delta=frames[0].Body;
+        Check.Equal(3+ItemCore.Width,delta.Length);Check.Equal((byte)0,delta[0]);Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(delta.AsSpan(1)));
+        Check.Equal(source.Slot,BinaryPrimitives.ReadUInt16LittleEndian(delta.AsSpan(3)));
+        Check.Equal(source.Count+3,BinaryPrimitives.ReadUInt32LittleEndian(delta.AsSpan(9)));
+        // 没有新增、减少、换格都不补。
+        Check.True((await Run(160,gained,LocalAssetsModule.BagPacket(gained))).SequenceEqual([(ushort)13]));
+        var less=With(gained,source.Count);
+        Check.True((await Run(160,less,LocalAssetsModule.BagPacket(less))).SequenceEqual([(ushort)13]));
+        var moved=less with {Revision=less.Revision+1,Items=less.Items.Select(r=>r.InstanceId==source.InstanceId?r with {Slot=119}:r).ToImmutableArray()};
+        Check.True((await Run(160,moved,LocalAssetsModule.BagPacket(moved))).SequenceEqual([(ushort)13]));
+        // 换格同时增加时逐格数量对不上，回落到文字，不把整叠说成获得。
+        var both=less with {Revision=moved.Revision+1,Items=less.Items.Select(r=>r.InstanceId==source.InstanceId?r with {Count=source.Count+1}:r).ToImmutableArray()};
+        Check.True((await Run(160,both,LocalAssetsModule.BagPacket(both))).SequenceEqual([(ushort)13,(ushort)488]));
+        // 分解回执自带“获得”。
+        inner.Disassembled=true;var parts=With(both,source.Count+9);
+        Check.True((await Run(26,parts,LocalAssetsModule.BagPacket(parts))).SequenceEqual([(ushort)26,(ushort)13]));inner.Disassembled=false;
+        // 请求之外的主动推送同样由客户端提示，之后的请求不再补文字。
+        var pushed=With(parts,source.Count+12);await session.SubmitAsync(new PublishCommand([account,pushed]));frames.Clear();
+        await LocalItemGainNoticeModule.Attach(context).SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,0,LocalAssetsModule.BagPacket(pushed)),default);
+        LocalItemGainNoticeModule.Flush(session);
+        Check.True(frames.Select(row=>row.Opcode).SequenceEqual([(ushort)14,(ushort)13]));
+        Check.True((await Run(1715,pushed)).Length==0);
+        // 状态图标：客户端换场景会清掉，立即补发，画面加载完再补一次，之后不重复。
+        long now=1000;var hero=account.Selected!;
+        var buffed=account with {Phase=LocalEntryPhase.TownReady,Selected=hero with {Gameplay=hero.Gameplay with {WatcherPotion=new(5,long.MaxValue,150000,1330)}}};
+        var icon=LocalDropBuffIconModule.Routes([new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1715),inner)],()=>now).Single().Value;
+        inner.Bodies=[];
+        async Task<ushort[]> Icon(LocalDungeonState run)
+        {
+            frames.Clear();inner.Next=[buffed,run];
+            await icon.HandleAsync(PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,1715,1,[]),TransportKind.Game,PacketDirection.ClientToServer),context,default);
+            return frames.Select(row=>row.Opcode).ToArray();
+        }
+        var idle=LocalDungeonState.Empty;var ready=idle with {Phase=LocalDungeonPhase.Ready,RunId=Guid.NewGuid()};
+        Check.True((await Icon(idle)).SequenceEqual([(ushort)473]));Check.Equal(0,(await Icon(idle)).Length);
+        now+=3000;Check.True((await Icon(idle)).SequenceEqual([(ushort)473]));now+=60000;Check.Equal(0,(await Icon(idle)).Length);
+        Check.Equal(0,(await Icon(ready with {Phase=LocalDungeonPhase.Loading})).Length);
+        Check.True((await Icon(ready)).SequenceEqual([(ushort)473]));Check.True((await Icon(idle)).SequenceEqual([(ushort)473]));
+        // 装扮行带两段变长数据，取出的行要和整包里的一致。
+        var core=new byte[ItemCore.Width];BinaryPrimitives.WriteUInt16LittleEndian(core,5);BinaryPrimitives.WriteUInt32LittleEndian(core.AsSpan(2),777);
+        var other=core.ToArray();BinaryPrimitives.WriteUInt16LittleEndian(other,4);BinaryPrimitives.WriteUInt32LittleEndian(other.AsSpan(2),776);
+        byte[] first=[..other,2,0,0,0,9,9,0,0,0,0,1,0,0,0],second=[..core,0,0,0,0,4,0,0,0,1,2,3,4,2,0,0,0];
+        var avatar=LocalItemRules.All(parts).First() with {Location=1,Slot=5,Count=1,Template=PotionTests.Template(777)};
+        var held=avatar with {InstanceId=Guid.NewGuid(),Slot=4,Template=PotionTests.Template(776)};
+        var old=new LocalItemGainNoticeModule.Holdings(Guid.NewGuid(),1,1,[held],[],[],null);
+        byte[] full=[1,0,0,2,0,..first,..second],expected=[1,1,0,..second];
+        Check.True(LocalItemGainNoticeModule.NativeDelta(old,old with {Items=[held,avatar]},full,new HashSet<uint>())!.SequenceEqual(expected));
+        Check.True(LocalItemGainNoticeModule.NativeDelta(old,old with {Items=[held,avatar]},full,new HashSet<uint>{777}) is null);
+        Check.True(LocalItemGainNoticeModule.Announced(old,[expected]).SetEquals([777u]));
+    }
+    private sealed class RefreshHandler:IFrameHandler
+    {
+        public IModuleState[] Next=[];public byte[][] Bodies=[];public bool Disassembled;
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            await context.Session.SubmitAsync(new PublishCommand(Next),token);
+            if(Disassembled)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,26,packet.Sequence,[1]),token);
+            foreach(var body in Bodies)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,packet.Sequence,body),token);
+            return new("Published");
+        }
     }
     internal static LocalItemTemplate[] OrdinaryTypes()=>
     [

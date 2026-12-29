@@ -368,7 +368,7 @@ static void __fastcall shop_sender(uint32_t item, uint32_t count) {
         const ShopRow* hit = nullptr; int n = 0;
         for (const ShopRow& row : g_shop_rows) if (row.item == item) { hit = &row; ++n; }
         if (n == 1) { ShopRow copy = *hit; shop_buy(copy, 1); return; }
-        if (n) { show_tip(L"这件商品有几种价格，请点“购买”按钮再确认。", true); return; }
+        if (n) { show_tip(L"这件商品有几种价格，请点“购买”按钮再确认。"); return; }
     }
     g_shop.sender_original(item, count);
 }

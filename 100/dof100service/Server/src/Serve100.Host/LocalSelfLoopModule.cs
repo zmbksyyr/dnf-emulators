@@ -46,7 +46,7 @@ public static class LocalSelfLoopModule
             bool open=enabled?.Invoke()!=false;
             if(!open)
             {
-                if(warp)await Notice(LocalSelfLoopPackets.Tip("内辅已在 GM 工具里关闭。"));else await Say("内辅已在 GM 工具里关闭。");
+                await Say("内辅已在 GM 工具里关闭。");
                 return new("SelfLoopClosed","Assist is off");
             }
             if(warp)
@@ -58,7 +58,7 @@ public static class LocalSelfLoopModule
                 if(moved.Result is LocalTeleportStatus.Used or LocalTeleportStatus.Replay)
                     foreach(var p in LocalTeleportModule.Arrival(context,character,moved,quests).ToArray())
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,packet.Sequence,p.Body),token);
-                else await Notice(LocalSelfLoopPackets.Tip("现在去不了那里，请确认等级和任务条件，并在城镇里使用。"));
+                else await Say("现在去不了那里，请确认等级和任务条件，并在城镇里使用。");
                 await context.RecordResultAsync("AssistTeleport"+moved.Result,JsonSerializer.Serialize(new {to.Town,to.Area,to.X,to.Y,moved.Reason}));
                 return new("AssistTeleport"+moved.Result,moved.Reason);
             }

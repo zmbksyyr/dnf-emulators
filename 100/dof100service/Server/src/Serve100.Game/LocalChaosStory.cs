@@ -102,7 +102,7 @@ public static class LocalChaosStory
             return current&&(report.ReportedOwnerKey!=ushort.MaxValue||report.CompleteBody[30]>0);
         }
         return IsRoom(run.Definition,room)&&Returned(run)&&index is 1 or 2 or 3 or 4 or 6
-            &&LocalDungeonCinematicDestroy.Matches(report);
+            &&(LocalDungeonCinematicDestroy.Matches(report)||LocalDungeonCinematicDestroy.Killed(report));
     }
 
     public static void ValidateCommitted(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run,

@@ -83,7 +83,8 @@ public sealed class LocalDungeonSaveWindow
             ||room.SpecialMaterials.Any(s=>s.Code==id)||run.GmApcs.Any(a=>a.Actor==id))return false;
         var monster=room.Monsters[index];
         if(monster is not {BlocksRoom:true,Dummy:false,AiScriptIndex:null,ElevatorController:false,JoustAnchor:null,StoryFriend:false}
-            ||LocalDungeonCombatRules.IsBossCleanupReport(death,monster))return false;
+            ||LocalDungeonCombatRules.IsBossCleanupReport(death,monster)
+            ||LocalDungeonCinematicDestroy.SceneActor(room,monster)&&LocalDungeonCinematicDestroy.Rule(room,index) is not null)return false;
         // 清房可以留在窗口，通关是关键点，必须先落盘再结算。
         var next=run with {DeadActors=run.DeadActors.Add(id)};
         return !(LocalDungeonCombatRules.ClearsRoomOnDeath(run,next,room,false)&&LocalDungeonCombatRules.DungeonClearEvidence(next,room,false))

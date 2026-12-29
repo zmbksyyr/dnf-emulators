@@ -13,7 +13,7 @@ public static class LocalInventoryActionModule
         foreach(var route in routes)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:44 or 272 or 507}
                 ?new(route.Key,new Handler(quests,titles,store,catalog,route.Value))
-                :route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:26 or 120 or 143}
+                :route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:26 or 80 or 120 or 143}
                 ?new(route.Key,new EpicProjection(store,route.Value)):route;
         foreach(ushort opcode in new ushort[]{404,405,549,780,1788,1902})
         {
@@ -39,7 +39,7 @@ public static class LocalInventoryActionModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var result=await inner.HandleAsync(packet,context,token);
-            if(result.Outcome is "LocalEntryTownReady" or "LocalCommerceDisassembled")await Pieces(store,context,packet.Sequence,token);
+            if(result.Outcome is "LocalEntryTownReady" or "LocalCommerceDisassembled" or "LocalEquipmentDestroyed")await Pieces(store,context,packet.Sequence,token);
             return result;
         }
     }
