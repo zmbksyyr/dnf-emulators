@@ -37,6 +37,7 @@ public sealed class Cn115SoleEquipment(SqliteInventoryStore store, Cn115Inventor
 		{
 			if (!TownChatEffects.TryGetValue(item.Item, out var phrase) || phrase != trimmed ||
 				item.State.Length != 212 || item.State[13] != 0 ||
+				Cn115ItemExpiration.IsExpired(item.State, null, store.Clock.GetUtcNow(), inventory.ItemsNeverExpire) ||
 				BinaryPrimitives.ReadUInt32LittleEndian(item.State.AsSpan(2)) != item.Item ||
 				catalog.Find(item.Item) is not { } rule || SoleEquipmentCn115.Quality(item.State) < rule.Maximum ||
 				!MeetsTownChatEffectConditions(character, item.Item, worn)) continue;
@@ -210,7 +211,9 @@ public sealed class Cn115SoleEquipment(SqliteInventoryStore store, Cn115Inventor
 			SoleEquipmentCn115.OptionRequest optionRequest = SoleEquipmentCn115.ParseOption(identity);
 			optionTarget = readOnlyList.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(optionRequest.Space, optionRequest.Slot)) ?? throw new InvalidDataException("Missing owned sole equipment");
 			if (optionTarget.Item != optionRequest.Item || optionTarget.State.Length != 212 || optionTarget.State[13] != 0 ||
-				optionTarget.State[109] != 0 || Cn110InventorySortLocks.Locked(optionTarget.State) || BinaryPrimitives.ReadUInt32LittleEndian(optionTarget.State.AsSpan(2)) != optionTarget.Item)
+				optionTarget.State[109] != 0 || Cn110InventorySortLocks.Locked(optionTarget.State) ||
+				Cn115ItemExpiration.IsExpired(optionTarget.State, null, store.Clock.GetUtcNow(), inventory.ItemsNeverExpire) ||
+				BinaryPrimitives.ReadUInt32LittleEndian(optionTarget.State.AsSpan(2)) != optionTarget.Item)
 			{
 				throw new InvalidDataException("Invalid sole option item identity");
 			}
@@ -304,7 +307,7 @@ public sealed class Cn115SoleEquipment(SqliteInventoryStore store, Cn115Inventor
 			throw new InvalidDataException("Invalid sole equipment identity for reseal");
 		}
 		if (target.State[13] != 0 || target.State[109] != 0 || target.State[19] > 4 || Cn110InventorySortLocks.Locked(target.State) ||
-			Cn115ItemExpiration.IsExpired(target.State, null, DateTimeOffset.UtcNow, inventory.ItemsNeverExpire))
+			Cn115ItemExpiration.IsExpired(target.State, null, store.Clock.GetUtcNow(), inventory.ItemsNeverExpire))
 		{
 			throw new EquipmentQualityException(EquipmentQualityCn115.ErrorLockedOrSealed, "Sole equipment is locked, sealed or expired");
 		}
