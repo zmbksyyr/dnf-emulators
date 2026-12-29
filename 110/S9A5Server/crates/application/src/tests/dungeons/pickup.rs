@@ -252,6 +252,143 @@ fn solo_growth_drop_keeps_one_instance_through_reopen_retry_and_equip() {
 }
 
 #[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对剧情末房结算后的换装与重发"]
+fn v50_story_result_wear_and_retry_restore_only_the_current_slots() -> anyhow::Result<()> {
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig {
+            path: std::env::var_os("S9A5_PVF_INPUT").unwrap().into(),
+        }),
+        ..Config::default()
+    })?;
+    app.resources.items.append_debug_items(
+        br#"[{"template":2000000202,"name":"Coat","max_stack":1,"equipment_slot":2,"fame":345,
+             "client_equipment":{"template":2000000202,"durability":48}}]"#,
+    )?;
+    app.db.change(2, |role| {
+        role.level = 94;
+        role.experience = None;
+        role.skills.clear();
+        Ok(())
+    })?;
+    let (mut s, _) = login(&app, 11, 1);
+    // 按原生 13583 迷宫逐房清场，把结算前的同一战局放入会话与存档。
+    let route = app.resources.solo_dungeons[&291100422]
+        .iter()
+        .find(|d| d.story_quest() == Some(13583))
+        .unwrap();
+    let mut run = game::dungeons::Run::new(1, 1, route);
+    for i in crate::tests::mainline::path(route)? {
+        let room = &route.rooms[i];
+        if i != 0 {
+            run.walk(route, room.cell)?;
+        }
+        assert!(run.confirm_loaded());
+        for (key, actor) in run
+            .keys()
+            .to_vec()
+            .into_iter()
+            .zip(run.current_monsters(room))
+        {
+            if !actor.nonblocking {
+                let retire = actor.cinematic_retirement;
+                run.kill(route, key, 2, !retire, retire)?;
+            }
+        }
+    }
+    assert_eq!(run.current_map(), 292106642);
+    assert!(run.cleared.is_some());
+    app.db.checkpoint_solo(2, None, Some(&run))?;
+    s.scene = Scene::Solo;
+    s.solo = Some(run);
+    let before = app
+        .db
+        .edit_assets(2, app.db.asset_revision(2)?, |assets, _| {
+            assets.grant(app.resources.items.get(2000000202)?, 1, Value::Null)
+        })?;
+    let bag = Position::bag(0)?;
+    let worn = Position::worn(2)?;
+    let mut wear = shortcut_move(9, 2000000202, 1);
+    wear[11] = 3;
+    wear[12] = 14;
+    let mut recent = crate::replay::RecentRequests::default();
+    // 结算前静默的穿戴请求不能占用结算后的序号。
+    assert!(recent.dispatch(&app, &mut s, 19, 1, &wear, 3)?.is_empty());
+    assert_eq!(app.db.assets(2)?, before);
+    app.dispatch(&mut s, 46, &[], 3)?;
+    let base_fame = app.db.get(2)?.fame(
+        &app.resources.catalog,
+        &app.resources.items,
+        before.fame_equipment(),
+    );
+    let settled = s.solo.clone();
+    let mut stale = s.clone();
+    stale.solo.as_mut().unwrap().id += 1;
+    assert!(recent.dispatch(&app, &mut stale, 19, 3, &wear, 4).is_err());
+    assert_eq!(app.db.assets(2)?, before);
+
+    let moved = recent.dispatch(&app, &mut s, 19, 1, &wear, 4)?;
+    assert_eq!(moved[0], wire::inventory::BagMove::parse(&wear)?.ack(1));
+    let saved = app.db.assets(2)?;
+    assert_eq!(at(&saved, worn).identity(), at(&before, bag).identity());
+    assert!(saved.items.iter().all(|item| item.position != bag));
+    let updates = |assets: &Assets, fame| -> anyhow::Result<_> {
+        Ok([
+            wire::inventory::slot_update(0, 9, bag, assets, &app.resources.items)?,
+            wire::inventory::slot_update(3, 14, worn, assets, &app.resources.items)?,
+            wire::character::fame(2, fame),
+        ])
+    };
+    assert_eq!(moved[1..], updates(&saved, base_fame + 345)?);
+    assert!(recent.dispatch(&app, &mut stale, 19, 1, &wear, 5).is_err());
+    let retry = recent.dispatch(&app, &mut s, 19, 1, &wear, 5)?;
+    assert_eq!(retry[0], wire::rejected(19, &wear)[0]);
+    assert_eq!(retry[1..], moved[1..]);
+    assert_eq!(app.db.assets(2)?, saved);
+
+    let mut remove = shortcut_move(14, 2000000202, 1);
+    remove[0] = 3;
+    remove[12] = 9;
+    recent.dispatch(&app, &mut s, 19, 2, &remove, 6)?;
+    let removed = app.db.assets(2)?;
+    assert_eq!(removed.items, before.items);
+    let old = recent.dispatch(&app, &mut s, 19, 1, &wear, 7)?;
+    assert_eq!(old[0], retry[0]);
+    assert_eq!(old[1..], updates(&removed, base_fame)?);
+    // 仓库和时装穿戴位仍然不参与剧情结算换装。
+    for (seq, list) in [(4, 2), (5, 3)] {
+        let mut other = wear;
+        other[11] = list;
+        other[12] = 0;
+        assert!(
+            recent
+                .dispatch(&app, &mut s, 19, seq, &other, 7)?
+                .is_empty()
+        );
+    }
+    assert_eq!(app.db.assets(2)?, removed);
+    assert_eq!(s.solo, settled);
+    assert_eq!(app.db.solo_run(2, route.id)?, settled);
+    recent.dispatch(&app, &mut s, 72, 6, &[1, 2, 1], 8)?;
+    assert_eq!(s.scene, Scene::Town);
+    assert!(app.db.solo_run(2, route.id)?.is_none());
+    let town = recent.dispatch(&app, &mut s, 19, 1, &wear, 9)?;
+    assert_eq!(town[0], retry[0]);
+    assert_eq!(
+        town[1],
+        wire::inventory::main_inventory(
+            app.main_bag_template_for(&app.db.get(2)?)?,
+            &removed,
+            &app.resources.items,
+        )?
+    );
+    assert_eq!(town[2..4], old[1..3]);
+    assert_eq!(town.last(), old.last());
+    assert_eq!(app.db.assets(2)?, removed);
+    Ok(())
+}
+
+#[test]
 fn solo_multistack_consumable_is_one_drop_and_only_uses_its_page() {
     with_drop(101, 21, |config| {
         let app = App::fixture_from_config(config).unwrap();

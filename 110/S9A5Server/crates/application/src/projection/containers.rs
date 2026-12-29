@@ -77,7 +77,7 @@ pub(crate) fn shared_updates(
 
 pub(crate) fn movement(
     movement: &BagMove,
-    base: &[u8],
+    base: Option<&[u8]>,
     character: u16,
     assets: &Assets,
     catalog: &ItemCatalog,
@@ -120,7 +120,11 @@ pub(crate) fn movement(
     .flatten()
     {
         match list {
-            0 => packets.push(main_inventory(base, assets, catalog)?),
+            0 => {
+                if let Some(base) = base {
+                    packets.push(main_inventory(base, assets, catalog)?);
+                }
+            }
             1 => packets.push(avatar_inventory(assets, catalog)),
             2 => packets.push(warehouse(assets, catalog)),
             7 => packets.push(pet_inventory(character, assets, catalog)?),
