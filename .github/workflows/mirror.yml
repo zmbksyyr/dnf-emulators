@@ -107,6 +107,8 @@ jobs:
             "110|S9A5Server|https://github.com/DogDogWoW/S9A5Server.git"
             "110|S9A5ClientPatch|https://github.com/DogDogWoW/S9A5ClientPatch.git"
             "115|115us-public|https://gitee.com/its_so_red_that_it_turns_grey/115us-public.git"
+            "115|115cn-public|https://gitee.com/its_so_red_that_it_turns_grey/115cn-public.git"
+            "115|dnf115cn-go|https://github.com/weilan19971018-sudo/dnf115cn-go.git"
           )
 
           BASE="$(git rev-parse HEAD)"
@@ -256,6 +258,6 @@ jobs:
         run: |
           {
             echo "### Daily mirror $MIRROR_TS"
-            echo "- Upstreams configured: ${SYNC_TOTAL:-27}"
+            echo "- Upstreams configured: ${SYNC_TOTAL:-29}"
             echo "- Synced: ${SYNC_OK:-0}; newly merged: ${SYNC_MERGED:-0}; failed: ${SYNC_FAILED:-0}"
           } >> "$GITHUB_STEP_SUMMARY"
