@@ -181,6 +181,7 @@ impl App {
                     id,
                     &assets,
                     &self.resources.items,
+                    true,
                 )?);
                 let from = (movement.from_list, movement.from);
                 let to = (movement.to_list, movement.to);

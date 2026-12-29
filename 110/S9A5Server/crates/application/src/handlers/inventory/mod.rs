@@ -357,6 +357,7 @@ impl App {
                     id,
                     &assets,
                     &self.resources.items,
+                    false,
                 )?);
                 let fame = role.fame(
                     &self.resources.catalog,

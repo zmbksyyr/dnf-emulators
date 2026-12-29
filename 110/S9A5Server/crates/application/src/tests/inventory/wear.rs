@@ -56,6 +56,37 @@ fn ordinary_gear_swap_and_retry_refresh_both_slots() -> anyhow::Result<()> {
 }
 
 #[test]
+fn gear_retry_preserves_other_updates_for_a_hidden_bag_item() -> anyhow::Result<()> {
+    let mut app = native_asset_app(None);
+    app.resources.items.append_debug_items(
+        br#"[{"template":71,"name":"Coat","max_stack":1,"equipment_slot":2,"fame":20,
+            "client_equipment":{"template":810071,"durability":36}}]"#,
+    )?;
+    app.db.edit_assets(1, 0, |assets, _| {
+        assets.grant(app.resources.items.get(71)?, 1, Value::Null)?;
+        Ok(())
+    })?;
+    let (mut session, _) = crate::tests::login(&app, 11, 0);
+    let mut recent = crate::replay::RecentRequests::default();
+    let equip = charm_move(9, 810071, 3, 14, 0);
+    let first = recent.dispatch(&app, &mut session, 19, 1, &equip, 0)?;
+    let revision = app.db.asset_revision(1)?;
+    let saved = app.db.edit_assets(1, revision, |assets, _| {
+        assets.grant(app.resources.items.get(10)?, 1, json!({"custom": 1}))?;
+        Ok(())
+    })?;
+    let item = saved.items.iter().find(|item| item.template == 10).unwrap();
+    assert_eq!(wire::inventory::client_bag_slot(item), Some(9));
+    assert_eq!(wire::inventory::client_id(&app.resources.items, item), None);
+    let retry = recent.dispatch(&app, &mut session, 19, 1, &equip, 1)?;
+    assert_eq!(retry[1], first[1]);
+    assert_eq!(retry[2..], first[3..]);
+    assert!(retry.contains(&wire::character::fame(1, 20)));
+    assert_eq!(app.db.assets(1)?, saved);
+    Ok(())
+}
+
+#[test]
 fn player_title_move_projects_actors_and_restores_retry() {
     let items = std::env::temp_dir().join(format!("s9a5-gear-{}.json", std::process::id()));
     std::fs::write(
