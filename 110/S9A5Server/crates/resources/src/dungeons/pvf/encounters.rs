@@ -13,6 +13,41 @@ fn int(value: i32) -> Token {
 }
 
 #[test]
+fn only_matching_unrewarded_epilogues_move_the_wait_to_the_original_room() -> Result<()> {
+    let f = field_token;
+    let movie = |map, index, reward| [
+        f("[MAP]"), int(map), f("[BEHAVIOR]"), f("[ACTOR]"), f("[TYPE]"),
+        f("[MONSTER]"), f("[INDEX]"), int(index), f("[POS]"), int(0), int(0),
+        f("[/ACTOR]"), f("[DESTROY]"), f("[IS SHOW DIE]"), int(1),
+        f("[IS REWARD]"), int(reward), f("[/DESTROY]"), f("[/BEHAVIOR]"),
+    ];
+    for (template, reward, extra, expected) in [
+        (20, 0, false, true), (21, 0, false, false),
+        (20, 1, false, false), (20, 0, true, false),
+    ] {
+        let mut actors: Vec<Monster> = serde_json::from_str(r#"[
+            {"ordinal":0,"template":10,"level":1,"boss":true},
+            {"ordinal":2,"template":20,"level":1,"boss":true,"nonblocking":true}
+        ]"#)?;
+        let mut tail = actors[1].clone();
+        tail.ordinal = 0;
+        tail.template = template;
+        tail.nonblocking = false;
+        tail.cinematic_retirement = true;
+        let mut layer = Layer { map: 2, monsters: vec![tail], key_offset: 2, object_rewards: vec![] };
+        if extra {
+            layer.monsters.push(actors[0].clone());
+        }
+        cinematic::bind_epilogue(1, &mut actors, &movie(1, 2, 0), &mut layer, &movie(2, 0, reward));
+        assert_eq!(actors[1].cinematic_retirement, expected);
+        assert_eq!(!actors[1].nonblocking, expected);
+        assert_eq!(layer.monsters[0].nonblocking, expected);
+        assert!(!actors[0].nonblocking && !actors[0].cinematic_retirement);
+    }
+    Ok(())
+}
+
+#[test]
 fn intermediate_display_boss_needs_a_matching_hostile_sweep() -> Result<()> {
     let f = field_token;
     let w = word_token;

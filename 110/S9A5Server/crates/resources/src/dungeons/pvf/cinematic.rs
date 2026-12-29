@@ -315,6 +315,56 @@ pub(super) fn cycle_gate(
 }
 
 /// 同格剧情允许起始演出直接切层，或在真实首领死亡后由 ACT 触发切层。
+// 原图和尾层可各放置同模板演出首领。两段电影都明确无奖励撤场时，只等原图的回执。
+pub(super) fn story_epilogue(
+    scene: &mut SceneScripts<'_>, path: &str, map: u32, tokens: &[Token],
+    actors: &mut [Monster], layer: &mut super::Layer, ending: (&str, &[Token]),
+) -> Result<()> {
+    if !sections(tokens).any(|(tag, _)| tag == "[basic action]")
+        || !sections(ending.1).any(|(tag, _)| tag == "[basic action]")
+    {
+        return Ok(());
+    }
+    let action = map_action(scene, path, tokens)?;
+    let fields: Vec<_> = sections(&action).collect();
+    let blocks: Vec<_> = fields.split_inclusive(|(tag, _)| matches!(*tag, "[/TRIGGER]" | "[/BEHAVIOR]")).collect();
+    let [start, intro, death, exit, ..] = blocks.as_slice() else { return Ok(()) };
+    let Some(boss) = super::actions::defeated(death, 1, 0) else { return Ok(()) };
+    if !super::actions::startup(start) || super::actions::movie(intro).is_none()
+        || !actors.iter().filter(|a| !a.nonblocking).map(|a| (a.boss, a.template)).eq([(true, boss)])
+    {
+        return Ok(());
+    }
+    let [("[BEHAVIOR]", []), ("[CINEMATIC]", [id]), ("[SET TRIGGER ENABLE]", [_, on]),
+        ("[/BEHAVIOR]", [])] = *exit else { return Ok(()) };
+    if word(on) != Some("ON") { return Ok(()) }
+    let movie = read_movie(scene, id)?;
+    let Ok(tail) = startup_movie(scene, ending.0, ending.1) else { return Ok(()) };
+    bind_epilogue(map, actors, &movie, layer, &tail);
+    Ok(())
+}
+
+pub(super) fn bind_epilogue(
+    map: u32, actors: &mut [Monster], movie: &[Token], layer: &mut super::Layer, tail: &[Token],
+) {
+    let Ok(before) = validate_movie(movie, map, actors, false, true) else { return };
+    let Ok(after) = validate_movie(tail, layer.map, &layer.monsters, false, true) else { return };
+    let mut blockers = layer.monsters.iter_mut().filter(|a| !a.nonblocking);
+    let Some(last) = blockers.next() else { return };
+    if blockers.next().is_some() || !last.boss || last.ai_character || !last.cinematic_retirement
+        || after.len() != 1 || after.get(&last.ordinal) != Some(&false) || before.len() != 1
+    {
+        return;
+    }
+    let Some(actor) = actors.iter_mut().find(|a| a.nonblocking && !a.ai_character && a.boss
+        && a.template == last.template && before.get(&a.ordinal) == Some(&false)) else { return };
+    actor.nonblocking = false;
+    actor.cinematic_retirement = true;
+    actor.experience = 0;
+    last.nonblocking = true;
+    last.experience = 0;
+}
+
 pub(super) fn story_stage(
     scene: &mut SceneScripts<'_>, path: &str, map: u32, tokens: &[Token], actors: &mut [Monster], last: bool,
 ) -> Result<()> {

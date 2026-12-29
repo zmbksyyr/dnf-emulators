@@ -482,6 +482,14 @@ impl SoloDungeon {
                     cinematic::opening_retirements(&mut scene, layer_path, *layer_map, layer_tokens, &mut group)?;
                     layers.push(Layer {map:*layer_map, monsters:group, key_offset:0, object_rewards});
                 }
+                if original_goal && !return_to_original && let [layer] = layers.as_mut_slice()
+                    && layer.monsters.iter().any(|a| !a.nonblocking && a.cinematic_retirement)
+                    && matches!(cinematic::changes_map(&mut scene, &path, tokens), Ok(false))
+                {
+                    cinematic::story_epilogue(
+                        &mut scene, &path, map, tokens, &mut actors, layer, (end, &scripts[end.as_str()]),
+                    )?;
+                }
                 post_clear_scenes = original_goal && !return_to_original
                     && layers.iter().all(|layer| layer.monsters.iter().all(|a| a.nonblocking));
             }
