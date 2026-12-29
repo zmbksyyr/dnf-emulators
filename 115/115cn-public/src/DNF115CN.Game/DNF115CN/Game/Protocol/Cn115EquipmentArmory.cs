@@ -34,10 +34,10 @@ public sealed class Cn115EquipmentArmory(SqliteInventoryStore store, Cn115Bootst
 		if (extension.Length != EquipmentArmoryCn115.ExtensionSize)
 			throw new InvalidDataException("Invalid armory extension");
 		// 仅按当前穿戴计算五件防具的阶段，库存和背包不能提升角色进度。
-		int set = store.ArmoryHolyPartSet(character.AccountId, character.Id);
+		var (set, equipped) = store.ArmoryEquipmentView(character.AccountId, character.Id);
 		BinaryPrimitives.WriteInt32LittleEndian(extension.AsSpan(60), set);
 		extension.AsSpan(64, 20).Clear();
-		foreach (var item in store.List(character.AccountId, character.Id))
+		foreach (var item in equipped)
 		{
 			if (item.Address.Space != 3 || item.Address.Slot is < 14 or > 18) continue;
 			int stage = ArmorStage(item.Item);

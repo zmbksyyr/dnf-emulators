@@ -212,6 +212,20 @@ public sealed partial class SqliteInventoryStore(SqliteConnectionFactory factory
 			throw new ArgumentException("Invalid initial armory");
 		}
 		using SqliteConnection sqliteConnection = factory.Open();
+		// 选角和每次 N2610 快照都会走这里。已初始化的装备库只读验证归属，
+		// 首次初始化仍在写事务内复核角色并靠 INSERT OR IGNORE 串行播种。
+		using (SqliteCommand lookup = sqliteConnection.CreateCommand())
+		{
+			lookup.CommandText = """
+				SELECT EXISTS(SELECT 1 FROM character_armory_state s WHERE s.character_id=c.character_id)
+				FROM character c WHERE c.account_id=$account AND c.character_id=$character
+				""";
+			lookup.Parameters.AddWithValue("$account", account);
+			lookup.Parameters.AddWithValue("$character", character);
+			var initialized = lookup.ExecuteScalar();
+			if (initialized == null) return false;
+			if (Convert.ToInt32(initialized) == 1) return true;
+		}
 		using SqliteTransaction sqliteTransaction = sqliteConnection.BeginTransaction(deferred: false);
 		using SqliteCommand sqliteCommand = sqliteConnection.CreateCommand();
 		sqliteCommand.Transaction = sqliteTransaction;
