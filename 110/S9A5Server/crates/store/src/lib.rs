@@ -11,10 +11,12 @@ mod migrations;
 mod quests;
 mod settings;
 mod shops;
+mod social;
 
 pub use characters::RosterEntry;
 pub use dungeons::BattleQuests;
 pub use mail::{MailAttachment, MailState, SystemMail};
+pub use social::{Contact, ContactAction};
 pub use database::{
     Database, Store, StoreError,
     diagnostics::{database_failure, observe_writes},

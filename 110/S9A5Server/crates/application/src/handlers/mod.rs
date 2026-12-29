@@ -9,4 +9,5 @@ pub(crate) mod quests;
 pub(crate) mod settings;
 pub(crate) mod shops;
 pub(crate) mod skills;
+pub(crate) mod social;
 pub(crate) mod towns;

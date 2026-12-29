@@ -10,6 +10,7 @@ mod mainline;
 mod settings;
 mod shared_materials;
 mod skills;
+mod social;
 mod support;
 mod towns;
 mod trade_locks;
