@@ -725,10 +725,9 @@ fn sqlite_failure_does_not_publish_learn_or_abandon() {
     let reply = recent.dispatch(&a, &mut s, 29, 23, &learn, 101).unwrap();
     let changed = serde_json::to_value(a.db.get(5).unwrap()).unwrap();
     assert_ne!(changed, role);
-    assert_eq!(
-        recent.dispatch(&a, &mut s, 29, 23, &learn, 102).unwrap(),
-        reply
-    );
+    assert_eq!(reply.iter().map(|p| p.id).collect::<Vec<_>>(), [29, 19]);
+    let retry = recent.dispatch(&a, &mut s, 29, 23, &learn, 102).unwrap();
+    assert_eq!(retry.as_slice(), &reply[..1]);
     assert_eq!(serde_json::to_value(a.db.get(5).unwrap()).unwrap(), changed);
     let (mut s, _) = login(&a, 91, 3);
     create(&a, &mut s);
