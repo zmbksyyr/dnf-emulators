@@ -6,11 +6,12 @@ impl Catalog {
         &self, level: u8, job: u8, grow: u8, stage: u8,
         completed: &[u32], active: &[u32], answer: impl Fn(u16) -> Option<u8>,
     ) -> Option<(Vec<(u16, Option<u8>)>, u16)> {
-        let previous = level.checked_sub(1)?;
         let mut starts = active.iter().filter_map(|&id| u16::try_from(id).ok())
             .filter(|&id| self.get(id).is_some_and(|q| q.epic));
         let mut id = starts.next()?;
-        if starts.next().is_some() || self.get(id)?.level.0 != previous {
+        let mut last_level = self.get(id)?.level.0;
+        let span = level.checked_sub(last_level)?;
+        if starts.next().is_some() || !matches!(span, 1 | 2) {
             return None;
         }
         let others: Vec<_> = active.iter().copied().filter(|&q| q != u32::from(id)).collect();
@@ -23,7 +24,9 @@ impl Catalog {
         let choice = |pending, parent| if pending == Some(parent) { Some(0) } else { answer(parent) };
         loop {
             let quest = self.get(id)?;
-            if done.contains(&u32::from(id)) || others.contains(&u32::from(id))
+            // 从在途项开始沿前置推进，不能跳过中间等级或倒回更低等级。
+            if quest.level.0.checked_sub(last_level)? > 1
+                || done.contains(&u32::from(id)) || others.contains(&u32::from(id))
                 || u32::from(level) > quest.level.1 || quest.conflicts_with_active(&others)
                 || !quest.prerequisites_with_answers(&done, |q| choice(question, q))
             {
@@ -35,7 +38,11 @@ impl Catalog {
                     done.pop()?;
                     for (index, &child) in meetings.iter().enumerate() {
                         let selected = |q| if q == parent { Some(index as u8) } else { answer(q) };
-                        if !self.get(child)?.prerequisites_with_answers(&done, selected) {
+                        let meeting = self.get(child)?;
+                        if !meeting.matches_character(job, grow, stage)
+                            || u32::from(level) > meeting.level.1 || meeting.conflicts_with_active(&others)
+                            || !meeting.cascades.is_empty() || !meeting.prerequisites_with_answers(&done, selected)
+                        {
                             return None;
                         }
                         done.push(u32::from(child));
@@ -50,7 +57,10 @@ impl Catalog {
                 return (!pending_stage && quest.matches_character(job, grow, stage))
                     .then_some((plan, id));
             }
-            if quest.level.0 != previous || quest.cascade_ids().next().is_some() {
+            last_level = quest.level.0;
+            if span == 1 && !quest.cascades.is_empty()
+                || span == 2 && (quest.question_choices != 0 || quest.awakening.is_some())
+            {
                 return None;
             }
             // 仅处理段内未接的问答，各选项都须经一次同级会面汇入本级首项。
@@ -90,6 +100,10 @@ impl Catalog {
                     continue;
                 }
                 let candidate = self.get(next)?;
+                // 同一前置可能按职业分别提供问答，先排除当前角色不能接取的问答。
+                if candidate.question_choices != 0 && !candidate.matches_character(job, grow, stage) {
+                    continue;
+                }
                 if !candidate.completed_prerequisite_groups(&done).any(|group| group.contains(&id))
                     || !candidate.prerequisites_with_answers(&done, |q| choice(question, q))
                     || candidate.conflicts_with_active(&others)
@@ -101,6 +115,16 @@ impl Catalog {
                 }
             }
             id = successor?;
+            // 跨两级时，末项可引用一条未装配的隐藏记录。批量完成不改写它。
+            if !quest.cascades.is_empty() {
+                let [(None, linked)] = quest.cascades.as_slice() else { return None };
+                if self.get(id)?.level.0 != level || self.get(*linked).is_some()
+                    || self.scripts.get(linked)?.grade != "[invisible]"
+                    || others.contains(&u32::from(*linked))
+                {
+                    return None;
+                }
+            }
         }
     }
 
@@ -162,6 +186,42 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "需要本版原始资源"]
+    fn v50_epic_batch_ends_at_the_first_current_level_quest() -> anyhow::Result<()> {
+        let input = std::env::var_os("S9A5_PVF_INPUT").unwrap();
+        let mut archive = crate::pvf::Archive::open(std::path::Path::new(&input))?;
+        let mut items = ItemCatalog::parse(b"[]")?;
+        items.merge_from_pvf(&mut archive)?;
+        let (catalog, _) = items.load_quests(&mut archive)?;
+        let plan = |level, done: &[u32], active: &[u32]| {
+            catalog.previous_epic_segment(level, 16, 1, 2, done, active, |_| None)
+        };
+        let (segment, offer) = plan(90, &[6303], &[6305]).unwrap();
+        assert_eq!((segment.len(), offer), (25, 13550));
+        assert!(segment.ends_with(&[(6358, None), (6352, None)]));
+        assert_eq!(plan(90, &[6303, 6380], &[6305]), plan(90, &[6303], &[6305]));
+        assert_eq!(plan(90, &[], &[6305]), None);
+        assert_eq!(plan(90, &[6303], &[6305, 6344]), None);
+        assert_eq!(plan(91, &[6303], &[6305]), None);
+        assert_eq!(plan(90, &[6352], &[13550]), None);
+        let history = [3156, 3514, 3618, 3677, 3678, 22204];
+        let (segment, offer) = plan(76, &history, &[22205]).unwrap();
+        assert_eq!((segment.len(), offer), (12, 3767));
+        assert_eq!(catalog.previous_epic_segment(76, 16, 1, 1, &history, &[22205], |_| None), None);
+        let early = catalog.previous_epic_segment(23, 16, 1, 0, &[3191], &[3192], |_| None);
+        assert_eq!(early, Some(([3192, 21029, 3193, 3194, 3195, 3196].map(|id| (id, None)).to_vec(), 3197)));
+        assert_eq!(plan(77, &[3753], &[3754]),
+            Some((vec![(3754, None), (3757, None), (3768, None), (3769, None)], 3770)));
+        for (job, question, next) in [(16, 3868, 3870), (11, 3869, 3872)] {
+            let choice = catalog.previous_epic_segment(80, job, 1, 2, &[3779, 3861], &[3864], |_| None);
+            assert_eq!(choice, Some((vec![
+                (3864, None), (3865, None), (3866, None), (3867, None), (question, Some(0)), (next, None),
+            ], 3875)));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn epic_segment_starts_at_active_and_stops_before_current_level() {
         let mut catalog = chapter();
         let plan = |c: &Catalog, level, done: &[u32], active: &[u32]| {
@@ -185,6 +245,48 @@ mod tests {
     }
 
     #[test]
+    fn epic_batch_crosses_two_levels_only_on_a_complete_unbranched_path() {
+        let mut catalog = chapter();
+        catalog.quests.get_mut(&55).unwrap().level.0 = 9;
+        let plan = |c: &Catalog| c.previous_epic_segment(9, 1, 2, 2, &[50], &[51], |_| None);
+        assert_eq!(plan(&catalog), Some((vec![(51, None), (52, None), (53, None), (54, None)], 55)));
+        catalog.quests.get_mut(&54).unwrap().level.0 = 7;
+        assert_eq!(plan(&catalog), None);
+        catalog.quests.get_mut(&54).unwrap().level.0 = 8;
+        catalog.quests.get_mut(&52).unwrap().level.0 = 8;
+        assert_eq!(plan(&catalog), None);
+        catalog.quests.get_mut(&52).unwrap().level.0 = 7;
+        catalog.quests.get_mut(&53).unwrap().awakening = Some(2);
+        assert_eq!(plan(&catalog), None);
+        catalog.quests.get_mut(&53).unwrap().awakening = None;
+        catalog.quests.get_mut(&54).unwrap().prerequisites = vec![vec![53, 88]];
+        assert_eq!(plan(&catalog), None);
+        catalog.quests.get_mut(&54).unwrap().prerequisites = vec![vec![53]];
+        catalog.quests.get_mut(&56).unwrap().prerequisites = vec![vec![53]];
+        catalog.successors.get_mut(&53).unwrap().push(56);
+        assert_eq!(plan(&catalog), None);
+    }
+
+    #[test]
+    fn two_level_batch_only_skips_an_unconditional_hidden_link_at_the_end() {
+        let mut catalog = chapter();
+        catalog.quests.get_mut(&55).unwrap().level.0 = 9;
+        let plan = |c: &Catalog| c.previous_epic_segment(9, 1, 2, 2, &[50], &[51], |_| None);
+        catalog.quests.get_mut(&54).unwrap().cascades.push((None, 67));
+        assert_eq!(plan(&catalog), None);
+        catalog.scripts.insert(67, QuestScript { grade: "[side]".into(), ..Default::default() });
+        assert_eq!(plan(&catalog), None);
+        catalog.scripts.get_mut(&67).unwrap().grade = "[invisible]".into();
+        assert!(plan(&catalog).is_some());
+        assert_eq!(catalog.previous_epic_segment(9, 1, 2, 2, &[50], &[51, 67], |_| None), None);
+        catalog.quests.get_mut(&54).unwrap().cascades[0].0 = Some((2, 2));
+        assert_eq!(plan(&catalog), None);
+        catalog.quests.get_mut(&54).unwrap().cascades.clear();
+        catalog.quests.get_mut(&53).unwrap().cascades.push((None, 67));
+        assert_eq!(plan(&catalog), None);
+    }
+
+    #[test]
     fn epic_batch_keeps_only_the_first_meeting_of_a_complete_converging_question() {
         let mut catalog = chapter();
         catalog.quests.get_mut(&52).unwrap().question_choices = 3;
@@ -200,6 +302,12 @@ mod tests {
         catalog.quests.get_mut(&54).unwrap().prerequisites = vec![vec![53], vec![56], vec![57]];
         let plan = |c: &Catalog| c.previous_epic_segment(8, 1, 2, 2, &[50], &[51], |_| None);
         assert_eq!(plan(&catalog), Some((vec![(51, None), (52, Some(0)), (53, None)], 54)));
+        catalog.quests.get_mut(&56).unwrap().accept_collisions.push(88);
+        assert_eq!(catalog.previous_epic_segment(8, 1, 2, 2, &[50], &[51, 88], |_| None), None);
+        catalog.quests.get_mut(&56).unwrap().accept_collisions.clear();
+        catalog.quests.get_mut(&56).unwrap().character_targets.push((3, None, None));
+        assert_eq!(plan(&catalog), None);
+        catalog.quests.get_mut(&56).unwrap().character_targets.clear();
         catalog.quests.get_mut(&53).unwrap().prerequisites = vec![vec![52, 88]];
         assert_eq!(plan(&catalog), None);
         catalog.quests.get_mut(&53).unwrap().prerequisites = vec![vec![52]];

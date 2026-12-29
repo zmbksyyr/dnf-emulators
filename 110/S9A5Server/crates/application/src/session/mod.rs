@@ -58,7 +58,7 @@ pub struct Session {
     pub(crate) loc: Location,
     // 已提交的入城、任务接取和交付结果。会话候选共享列表，走路不查库。
     pub(crate) town_quests: Option<std::sync::Arc<(Vec<u32>, Vec<u32>)>>,
-    // 同一角色在本次城镇任务书完成上一等级后，允许再次同步的首个可接任务。
+    // 同一角色在本次城镇按等级完成主线后，允许再次同步的首个可接任务。
     pub(crate) batch_offer: Option<u16>,
     pub(super) seria_return_town: Option<u32>,
 }

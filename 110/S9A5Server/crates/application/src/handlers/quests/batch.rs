@@ -10,7 +10,7 @@ impl App {
             let (quests, offer) = catalog.previous_epic_segment(
                 role.level, role.job, role.grow, role.stage, &book.completed, &book.active,
                 |id| progress::question_answer(&book.states, id, None),
-            ).context("没有可完整结束的上一等级主线")?;
+            ).context("没有可按等级完成的连续主线")?;
             let mut keys = Vec::with_capacity(quests.len());
             for (id, answer) in quests {
                 let quest = catalog.get(id).context("缺少主线定义")?;
