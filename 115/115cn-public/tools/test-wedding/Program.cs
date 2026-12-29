@@ -86,6 +86,21 @@ try
     for(int n=0; n<100 && !log.Ops.Contains(998);n++) await Task.Delay(10);
     Check(module.CanEnterHome(1) && module.CanEnterHome(3) && log.Ops.Contains(995) && log.Ops.Contains(998),
         "online ceremony requires both peers and publishes completion");
+    Check(module.PrivateGroup(first,101)==module.PrivateGroup(other,101) && module.PrivateGroup(local,101)==null,
+        "wedding room is private to the pair");
+    module.CanVisit = (_,hero,townId,area)=>townId==38 && area==0;
+    town.IsPublicTownArea=(townId,area)=>townId==38 && area==0;
+    other.QuestTownId=38;
+    other.QuestTownArea=0;
+    await Wire(first,1038,3,0);
+    Check(first.QuestTownId==39,"partner visit requires a fresh destination check");
+    await Wire(first,1037,3,0);
+    other.QuestTownX++;
+    await Wire(first,1038,3,0);
+    Check(first.QuestTownId==39,"changed partner position invalidates old visit quote");
+    await Wire(first,1037,3,0);
+    await Wire(first,1038,3,0);
+    Check(first.QuestTownId==38 && first.QuestTownX==other.QuestTownX,"partner visit uses same-channel peer position");
     Check(!module.CheckCoupleDungeonMembers([1],out _) && !module.CheckCoupleDungeonMembers([1,2],out _) &&
         !module.CheckCoupleDungeonMembers([1,1],out _),"reject invalid couple dungeon members");
     long pair = store.FindByCharacter(1)!.Id;
@@ -158,6 +173,24 @@ try
     Seed(3,81,10002609);
     Check(module.ChargeCoupleDungeonTickets([1,3],out _) && Total(1,10002609)==0 && Total(3,10002609)==0,
         "deduct exactly three tickets each, including split stacks");
+    await Wire(first,1046,0,0);
+    Check(store.ReadCapsule(pair,1).Owned==0,"no free capsule without gauge");
+    cmd.Parameters.Clear();
+    cmd.CommandText="INSERT INTO wedding_capsule(couple_id,character_id,gauge) VALUES($id,1,2)";
+    cmd.Parameters.AddWithValue("$id",pair);
+    cmd.ExecuteNonQuery();
+    await Wire(first,1046,0,0);
+    await Wire(first,1046,0,0);
+    Check(store.ReadCapsule(pair,1) is { Owned:1, Gauge:0 },"capsule costs two gauge units");
+    await Wire(first,1047,0,0);
+    await Wire(first,1047,0,0);
+    Check(store.ReadCapsule(pair,1).Owned==0 && store.ReadCapsule(pair,3).Pending==1,
+        "capsule gift spends own count, credits partner once");
+    CashShopStatus Claim(string key,short slot) => cash.Purchase(2,3,key,10002910,0,
+        [new CashShopDelivery(10002910,new ItemAddress(0,slot),Core(10002910,slot,1),[],[])],
+        commitCondition:(d,t)=>SqliteMarriageStore.ClaimCapsule(d,t,pair,3,"20200101")).Status;
+    Check(Claim("capsule",90)==CashShopStatus.Applied && Claim("again",91)!=CashShopStatus.Applied &&
+        Total(3,10002910)==1 && store.ReadCapsule(pair,3).Pending==0,"one pending capsule, one delivery");
     Check(store.Delete(pair) && store.Storage(pair).Count==0 && !module.CanEnterHome(1) &&
         !module.CanEnterHome(3),"divorce clears shared storage and permissions");
     await module.HandleChatCommandAsync(first,1,1,"#结婚 beta",default);

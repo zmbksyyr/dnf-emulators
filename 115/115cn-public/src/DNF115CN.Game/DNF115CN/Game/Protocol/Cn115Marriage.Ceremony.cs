@@ -134,8 +134,8 @@ public sealed partial class Cn115Marriage
             await SendAsync(sender,0,995,schedule,ct);
             if (!sender.Session.Owns(invite.Sender) || !c.Session.Owns(invite.Target) ||
                 !AtTown(sender,from) || !AtTown(c,self)) return;
-            await SendHallTravelAsync(c,second,HallArea,_log,ct);
-            await SendHallTravelAsync(sender,first,HallArea,_log,ct);
+            await TravelAsync(c,second,39,HallArea,323,332,ct);
+            await TravelAsync(sender,first,39,HallArea,323,332,ct);
             _ = FinishCeremonyAsync(sender,c,first,second,invite,pair,when);
             pair = null; // scheduler now owns cleanup
         }
@@ -188,60 +188,57 @@ public sealed partial class Cn115Marriage
 
     private static bool InHall(GameConnectionState c,LogicalSession.IdentityStamp owner) =>
         c.Session.Owns(owner) && AtTown(c,owner.Character!.Value) && c.QuestTownId == 39 && c.QuestTownArea == HallArea;
-	internal static async Task SendHallTravelAsync(GameConnectionState connection, CharacterRecord character, int hallArea, IProtocolLog log, CancellationToken ct)
-	{
-		if (!AtTown(connection,character.Id) || connection.Cn115KeyMaterial is not { Length: 334 } keys)
-		{
-			return;
-		}
-		const ushort HallX = 323;
-		const ushort HallY = 332;
-		byte[] area = Convert.FromHexString("000026000000000000008d06de000503ed91e0433f0000000000000000000000");
-		byte[] users = Convert.FromHexString("2600000000000000010000008d06de00050300ad2db3bb35");
-		BinaryPrimitives.WriteUInt16LittleEndian(area, (ushort)character.Id);
-		BinaryPrimitives.WriteUInt16LittleEndian(users.AsSpan(10), (ushort)character.Id);
-		BinaryPrimitives.WriteUInt32LittleEndian(area.AsSpan(2), 39u);
-		BinaryPrimitives.WriteUInt32LittleEndian(area.AsSpan(6), (uint)hallArea);
-		BinaryPrimitives.WriteUInt16LittleEndian(area.AsSpan(10), HallX);
-		BinaryPrimitives.WriteUInt16LittleEndian(area.AsSpan(12), HallY);
-		area[14] = character.TownState;
-		BinaryPrimitives.WriteUInt32LittleEndian(users, 39u);
-		BinaryPrimitives.WriteUInt32LittleEndian(users.AsSpan(4), (uint)hallArea);
-		BinaryPrimitives.WriteUInt16LittleEndian(users.AsSpan(12), HallX);
-		BinaryPrimitives.WriteUInt16LittleEndian(users.AsSpan(14), HallY);
-		users[16] = character.TownState;
-		connection.QuestTownId = 39u;
-		connection.QuestTownArea = (uint)hallArea;
 
-		connection.QuestTownX = HallX;
-		connection.QuestTownY = HallY;
-		log.Write(ProtocolLogLevel.Info, "WEDDING", $"TRAVEL-HALL character={character.Id} town=39 area={hallArea} x={HallX} y={HallY}", connection.ConnectionId);
-		await connection.Sink.SendAsync(GamePacketCn115.Seal(0, 23, Cn115PacketCipher.Transform(keys, 23, area, encrypt: true)), "CN115 wedding hall destination", ct).ConfigureAwait(continueOnCapturedContext: false);
-		await connection.Sink.SendAsync(GamePacketCn115.Seal(0, 24, Cn115PacketCipher.Transform(keys, 24, users, encrypt: true)), "CN115 wedding hall local user", ct).ConfigureAwait(continueOnCapturedContext: false);
-	}
-	private static void WriteName(byte[] buffer, int offset, CharacterRecord? character)
-	{
-		if (character == null)
-		{
-			return;
-		}
-		byte[] name = character.NameBytes ?? Encoding.GetEncoding(936).GetBytes(character.Name ?? string.Empty);
-		int count = Math.Min(29, Math.Min(30, name.Length));
-		Array.Copy(name, 0, buffer, offset, count);
-	}
+    private async Task TravelAsync(GameConnectionState connection, CharacterRecord character, uint town,
+        uint destination, ushort x, ushort y, CancellationToken ct)
+    {
+        var owner = connection.Session.ReadIdentity();
+        if (owner.Character!=character.Id || !AtTown(connection,character.Id)) return;
+        byte[] area = Convert.FromHexString("000026000000000000008d06de000503ed91e0433f0000000000000000000000");
+        byte[] users = Convert.FromHexString("2600000000000000010000008d06de00050300ad2db3bb35");
+        BinaryPrimitives.WriteUInt16LittleEndian(area, (ushort)character.Id);
+        BinaryPrimitives.WriteUInt16LittleEndian(users.AsSpan(10), (ushort)character.Id);
+        BinaryPrimitives.WriteUInt32LittleEndian(area.AsSpan(2), town);
+        BinaryPrimitives.WriteUInt32LittleEndian(area.AsSpan(6), destination);
+        BinaryPrimitives.WriteUInt16LittleEndian(area.AsSpan(10), x);
+        BinaryPrimitives.WriteUInt16LittleEndian(area.AsSpan(12), y);
+        area[14] = character.TownState;
+        BinaryPrimitives.WriteUInt32LittleEndian(users, town);
+        BinaryPrimitives.WriteUInt32LittleEndian(users.AsSpan(4), destination);
+        BinaryPrimitives.WriteUInt16LittleEndian(users.AsSpan(12), x);
+        BinaryPrimitives.WriteUInt16LittleEndian(users.AsSpan(14), y);
+        users[16] = character.TownState;
+        connection.QuestTownId = town;
+        connection.QuestTownArea = destination;
 
-	internal static byte[] BuildCeremony(int context, int hallArea, long startAt, int channel, int weddingType, CharacterRecord? first, CharacterRecord? second, int remaining = 10)
-	{
-		byte[] body = new byte[79];
-		BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(0), (uint)context);
-		BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(4), (uint)hallArea);
-		BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(8), (uint)Math.Max(0, startAt));
-		BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(12), (uint)channel);
-		body[16] = (byte)weddingType;
-		WriteName(body, 17, first);
-		WriteName(body, 47, second);
-		BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(77), (ushort)Math.Clamp(remaining, 0, 65535));
-		return body;
-	}
+        connection.QuestTownX = x;
+        connection.QuestTownY = y;
+        await SendAsync(connection,0,23,area,ct);
+        if (connection.Session.Owns(owner)) await SendAsync(connection,0,24,users,ct);
+    }
+    private static void WriteName(byte[] buffer, int offset, CharacterRecord? character)
+    {
+        if (character == null)
+        {
+            return;
+        }
+        byte[] name = character.NameBytes ?? Encoding.GetEncoding(936).GetBytes(character.Name ?? string.Empty);
+        int count = Math.Min(29, Math.Min(30, name.Length));
+        Array.Copy(name, 0, buffer, offset, count);
+    }
+
+    internal static byte[] BuildCeremony(int context, int hallArea, long startAt, int channel, int weddingType, CharacterRecord? first, CharacterRecord? second, int remaining = 10)
+    {
+        byte[] body = new byte[79];
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(0), (uint)context);
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(4), (uint)hallArea);
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(8), (uint)Math.Max(0, startAt));
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(12), (uint)channel);
+        body[16] = (byte)weddingType;
+        WriteName(body, 17, first);
+        WriteName(body, 47, second);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(77), (ushort)Math.Clamp(remaining, 0, 65535));
+        return body;
+    }
 
 }

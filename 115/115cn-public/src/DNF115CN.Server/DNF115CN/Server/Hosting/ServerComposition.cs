@@ -2399,7 +2399,19 @@ public sealed class ServerComposition : IAsyncDisposable
 				if (content != null) marriage.ConfigureScoreCatalog(content);
 				marriageChat.Marriage = marriage;
 				foreach (var select in handlers.OfType<Cn115SelectCharacterHandler>()) select.Marriage = marriage;
-				if (cn115QuestAdventure != null) cn115QuestAdventure.Marriage = marriage;
+				if (cn115QuestAdventure != null)
+				{
+					cn115QuestAdventure.Marriage = marriage;
+					marriage.CanVisit = cn115QuestAdventure.AllowsPartnerVisit;
+				}
+				if (townPresence != null)
+				{
+					var street = townPresence.IsPublicTownArea;
+					var camp = townPresence.CampGroup;
+					townPresence.IsPublicTownArea = (town,area) => town != 101 && (town,area) != (39u,6u) && street?.Invoke(town,area) == true;
+					townPresence.CampGroup = (conn,town,area) => town == 101 || (town,area) == (39u,6u)
+						? marriage.PrivateGroup(conn,town) : camp?.Invoke(conn,town,area);
+				}
 				foreach (var shop in handlers.OfType<Cn115NpcShopHandler>()) shop.Marriage = marriage;
 				foreach (ushort op in Cn115Marriage.Commands)
 					handlers.Add(new Cn115MarriageHandler(op, marriage));

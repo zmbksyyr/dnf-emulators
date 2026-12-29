@@ -58,7 +58,7 @@ public sealed partial class Cn115Marriage
 
     public static ReadOnlySpan<ushort> Commands =>
         [CmdProposal, CmdResponse, CmdPartnerCard, CmdRingUpgrade, CmdLovePointItem, CmdStorageToggle,
-         CmdFurnitureMove, CmdFurnitureDelete, CmdTreePlant, CmdTreeWater, CmdTreeHarvest, CmdTreeRemove];
+         CmdFurnitureMove, CmdFurnitureDelete, CmdTreePlant, CmdTreeWater, CmdTreeHarvest, CmdTreeRemove, 1037, 1038, 1046, 1047, 1048];
 
     private readonly Cn115TownPresence? _town;
     private Func<uint, uint>? ScoreResolver;
@@ -297,13 +297,13 @@ public sealed partial class Cn115Marriage
 
     public async Task HandleAsync(GameConnectionState c, ushort op, ReadOnlyMemory<byte> frame, CancellationToken ct)
     {
-        if (frame.Length <= 13 || c.Cn115KeyMaterial is not { Length: 334 } keys
+        if (frame.Length < 13 || c.Cn115KeyMaterial is not { Length: 334 } keys
             || c.Session.State != SessionState.CharacterSelected
             || c.Session.SelectedCharacterId is not long selfId || c.Session.AccountId is not long accountId
             || !c.Session.Owns(c.Session.ReadIdentity()))
             return;
         byte[] body;
-        try { body = Cn115PacketCipher.Transform(keys, op, frame.Span.Slice(13), encrypt: false); }
+        try { body = frame.Length == 13 ? Array.Empty<byte>() : Cn115PacketCipher.Transform(keys, op, frame.Span.Slice(13), encrypt: false); }
         catch (ArgumentException) { return; }
 
         if (!AtTown(c,selfId) || (op is >= CmdFurnitureMove and <= CmdTreeRemove && (c.QuestTownId != 101 || c.QuestTownArea != 0)))
@@ -315,6 +315,8 @@ public sealed partial class Cn115Marriage
         {
             switch (op)
             {
+                case 1037 or 1038: await VisitAsync(c,selfId,op,ct); return;
+                case 1046 or 1047 or 1048: await CapsuleAsync(c,selfId,op,ct); return;
                 case CmdProposal: await HandleProposalAsync(c, selfId, body, ct); return;
                 case CmdResponse: await HandleResponseAsync(c, selfId, body, ct); return;
                 case CmdPartnerCard: await HandlePartnerCardAsync(c, selfId, body, ct); return;
@@ -776,7 +778,7 @@ public sealed partial class Cn115Marriage
 
     private async Task SendActorRefreshAsync(GameConnectionState c, long characterId, CancellationToken ct)
     {
-        if (c.Cn115KeyMaterial is not { Length: 334 } || c.StreamBroken || c.Disconnected.IsCancellationRequested) return;
+        if (!_inventory.CanBuildAppearance || c.Cn115KeyMaterial is not { Length: 334 } || c.StreamBroken || c.Disconnected.IsCancellationRequested) return;
         CharacterRecord? character = _store.FindCharacter(characterId);
         if (character is null) return;
         try
@@ -798,7 +800,7 @@ public sealed partial class Cn115Marriage
         // 95 参考实现会在 1003 之后立刻用 1037 重建伴侣预览缓存（1003 会清掉缓存）；
         // 115CN 对应为 1029。之前误用 1037 会触发 115 的“移动至伴侣房间”检查并弹“条件限制”公告。
         await TryBuildPartnerCardAsync(c, selfId, relation, ct);
-        // 115CN 的 1018 已被收集盒占用；旧婚姻胶囊通知不下发，避免污染收集盒快照。
+        await SendAsync(c,0,1006,CapsuleBody(_store.ReadCapsule(relation.Id,selfId)),ct);
         await SendAsync(c, 0, NotiCoupleRoom, RoomInfo(relation.Id), ct);
         await SendAsync(c, 0, NotiCoupleTree, TreeBody(relation.Id), ct);
         if (inHome)

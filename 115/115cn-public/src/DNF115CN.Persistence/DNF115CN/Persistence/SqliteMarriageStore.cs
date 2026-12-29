@@ -65,6 +65,16 @@ public sealed class SqliteMarriageStore(SqliteConnectionFactory factory)
             CREATE TABLE IF NOT EXISTS wedding_daily_love (
                 character_id INTEGER PRIMARY KEY REFERENCES character(character_id) ON DELETE CASCADE,
                 day TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS wedding_capsule (
+                couple_id INTEGER NOT NULL REFERENCES wedding_couple(couple_id) ON DELETE CASCADE,
+                character_id INTEGER NOT NULL REFERENCES character(character_id) ON DELETE CASCADE,
+                gauge INTEGER NOT NULL DEFAULT 0 CHECK(gauge BETWEEN 0 AND 10),
+                owned INTEGER NOT NULL DEFAULT 0 CHECK(owned BETWEEN 0 AND 10),
+                pending INTEGER NOT NULL DEFAULT 0 CHECK(pending>=0),
+                PRIMARY KEY(couple_id,character_id));
+            CREATE TABLE IF NOT EXISTS wedding_capsule_daily (
+                character_id INTEGER PRIMARY KEY REFERENCES character(character_id) ON DELETE CASCADE,
+                day TEXT NOT NULL, taken INTEGER NOT NULL CHECK(taken BETWEEN 1 AND 10));
             CREATE INDEX IF NOT EXISTS wedding_members_by_couple ON wedding_couple_member(couple_id);
             """;
         cmd.ExecuteNonQuery();
@@ -916,4 +926,74 @@ public sealed class SqliteMarriageStore(SqliteConnectionFactory factory)
     private static MarriageRelation Read(SqliteDataReader r) => new(
         r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), checked((byte)r.GetInt32(3)),
         r.GetInt32(4), r.GetInt64(5), r.GetInt64(6));
+
+    // No artificial energy source: only gauge already earned by a married character is spendable.
+    public readonly record struct Capsule(int Gauge,int Owned,int Pending);
+
+    public Capsule ReadCapsule(long coupleId, long characterId)
+    {
+        using var db = factory.Open();
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT gauge,owned,pending FROM wedding_capsule WHERE couple_id=$id AND character_id=$c";
+        cmd.Parameters.AddWithValue("$id", coupleId);
+        cmd.Parameters.AddWithValue("$c", characterId);
+        using var r=cmd.ExecuteReader();
+        return r.Read() ? new Capsule(r.GetInt32(0),r.GetInt32(1),r.GetInt32(2)) : default;
+    }
+
+    public int TransferCapsule(long coupleId, long characterId, bool make)
+    {
+        using var db=factory.Open();
+        using var tx=db.BeginTransaction();
+        using var cmd=db.CreateCommand();
+        cmd.Transaction=tx;
+        cmd.CommandText="""
+            SELECT CASE WHEN first_character=$c THEN second_character ELSE first_character END
+            FROM wedding_couple WHERE state=4 AND couple_id=$id AND $c IN(first_character,second_character)
+            """;
+        cmd.Parameters.AddWithValue("$c",characterId);
+        cmd.Parameters.AddWithValue("$id",coupleId);
+        if (cmd.ExecuteScalar() is not long partner) return -2;
+        cmd.CommandText=make ? """
+            UPDATE wedding_capsule SET gauge=gauge-2,owned=owned+1
+            WHERE couple_id=$id AND character_id=$c AND gauge>=2 AND owned<10
+            """ : """
+            UPDATE wedding_capsule SET owned=owned-1
+            WHERE couple_id=$id AND character_id=$c AND owned>0
+            """;
+        if (cmd.ExecuteNonQuery()!=1) return -4;
+        if (!make)
+        {
+            cmd.CommandText="""
+                INSERT INTO wedding_capsule(couple_id,character_id,pending) VALUES($id,$other,1)
+                ON CONFLICT(couple_id,character_id) DO UPDATE SET pending=pending+1
+                WHERE pending<2147483647
+                """;
+            cmd.Parameters.AddWithValue("$other",partner);
+            if (cmd.ExecuteNonQuery()!=1) return -5;
+        }
+        tx.Commit();
+        return 0;
+    }
+
+    public static bool ClaimCapsule(SqliteConnection db, SqliteTransaction tx, long coupleId, long characterId, string day)
+    {
+        using var cmd=db.CreateCommand();
+        cmd.Transaction=tx;
+        cmd.Parameters.AddWithValue("$c",characterId);
+        cmd.Parameters.AddWithValue("$id",coupleId);
+        cmd.CommandText="""
+            UPDATE wedding_capsule SET pending=pending-1
+            WHERE character_id=$c AND couple_id=$id AND pending>0
+            AND EXISTS (SELECT 1 FROM wedding_couple WHERE state=4 AND couple_id=$id AND $c IN(first_character,second_character))
+            """;
+        if (cmd.ExecuteNonQuery()!=1) return false;
+        cmd.CommandText="""
+            INSERT INTO wedding_capsule_daily(character_id,day,taken) VALUES($c,$day,1)
+            ON CONFLICT(character_id) DO UPDATE SET day=$day,taken=CASE WHEN day=$day THEN taken+1 ELSE 1 END
+            WHERE day<$day OR (day=$day AND taken<10)
+            """;
+        cmd.Parameters.AddWithValue("$day",day);
+        return cmd.ExecuteNonQuery()==1;
+    }
 }
