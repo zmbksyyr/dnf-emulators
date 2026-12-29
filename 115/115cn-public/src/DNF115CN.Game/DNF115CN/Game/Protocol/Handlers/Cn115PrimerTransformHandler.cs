@@ -73,13 +73,19 @@ public sealed class Cn115PrimerTransformHandler(ICharacterStore characters, Cn11
 			{
 				return;
 			}
-			response = service.Transform(character, operationKey, array, out mailed).Response;
+			string phases = "";
+			var phaseTimer = System.Diagnostics.Stopwatch.StartNew();
+			response = service.Transform(character, operationKey, array, out mailed, (name, elapsed) =>
+			{
+				if (phases.Length > 0) phases += ",";
+				phases += $"{name}={elapsed.TotalMilliseconds:F1}";
+			}).Response;
 			if (mailed)
 			{
 				connection.MailPollAt = 0L;
 				notice = "部分换下的原誓约/星蕴石或调适返还灵魂已寄至邮箱，请查收。";
 			}
-			log.Write(ProtocolLogLevel.Info, "PRIMER-TRANSFORM", $"Committed owned oath/crystal exchange; req={Describe(request)}; mailed={mailed}; payment checked against the character vault option", connection.ConnectionId);
+			log.Write(ProtocolLogLevel.Info, "PRIMER-TRANSFORM", $"Committed owned oath/crystal exchange; req={Describe(request)}; mailed={mailed}; elapsed={phaseTimer.Elapsed.TotalMilliseconds:F1}ms phases=[{phases}]; payment checked against the character vault option", connection.ConnectionId);
 		}
 		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is SqliteException) ? true : false)
 		{

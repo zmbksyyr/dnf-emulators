@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using DNF115CN.Persistence;
@@ -20,7 +21,19 @@ public sealed class Cn115PrimerTransform(SqliteInventoryStore store, Cn115Invent
 	}
 	public InventoryUseResult Transform(CharacterRecord character, string key, byte[] identity, out bool mailed)
 	{
+		return Transform(character, key, identity, out mailed, null);
+	}
+	public InventoryUseResult Transform(CharacterRecord character, string key, byte[] identity, out bool mailed, Action<string, TimeSpan>? phase)
+	{
 		mailed = false;
+		long phaseAt = Stopwatch.GetTimestamp();
+		void Phase(string name)
+		{
+			if (phase == null) return;
+			long now = Stopwatch.GetTimestamp();
+			phase(name, Stopwatch.GetElapsedTime(phaseAt, now));
+			phaseAt = now;
+		}
 		PrimerTransformCn115.Request request = PrimerTransformCn115.Parse(identity);
 		InventoryUseResult inventoryUseResult = store.FindUse(character.AccountId, character.Id, key, identity);
 		if ((object)inventoryUseResult != null)
@@ -31,12 +44,14 @@ public sealed class Cn115PrimerTransform(SqliteInventoryStore store, Cn115Invent
 		{
 			throw new InvalidDataException("Invalid oath exchange character/window");
 		}
+		Phase("lookup");
 		inventory.Armory.Initialize(character);
 		PvfEquipmentArmory catalog = inventory.Armory.Catalog;
 		Dictionary<uint, uint> stock = store.Armory(character.AccountId, character.Id).ToDictionary((ArmoryItemRecord r) => r.Item, (ArmoryItemRecord r) => r.Quantity);
 		IReadOnlyList<InventoryItemRecord> ownedList = store.List(character.AccountId, character.Id);
 		Dictionary<ItemAddress, InventoryItemRecord> owned = ownedList.ToDictionary((InventoryItemRecord r) => r.Address);
 		DateTimeOffset now = DateTimeOffset.UtcNow;
+		Phase("armory-init");
 
 		// Stage 1: validate every non-empty row (slot 49 + 38..48) and collect participating rows.
 		// Empty rows are excluded and their equipped items can never be pulled away by another slot.
@@ -60,6 +75,7 @@ public sealed class Cn115PrimerTransform(SqliteInventoryStore store, Cn115Invent
 			activeRowList.Add(activeRow);
 			activeRows[dstSlot] = activeRow;
 		}
+		Phase("validate");
 
 		HashSet<long> claimed = new HashSet<long>();
 		Dictionary<uint, uint> armoryUsed = new Dictionary<uint, uint>();
@@ -90,6 +106,7 @@ public sealed class Cn115PrimerTransform(SqliteInventoryStore store, Cn115Invent
 		{
 			relocationIndexBySlot[relocations[stage2Idx].Destination.Slot] = stage2Idx;
 		}
+		Phase("plan-moves");
 
 		// Stage 3: order-independent global allocation across all remaining changing destinations.
 		List<Cn110EquipmentWave2.ActivePrimerRow> pendingTargets = new List<Cn110EquipmentWave2.ActivePrimerRow>();
@@ -230,6 +247,7 @@ public sealed class Cn115PrimerTransform(SqliteInventoryStore store, Cn115Invent
 				materialCosts[material.Item] = checked(materialCosts.GetValueOrDefault(material.Item) + material.Count);
 			}
 		}
+		Phase("allocate");
 
 		// Stage 3.5: transfer awakening tune level (state[197]) for same-rarity transform,
 		// or refund cumulative awakening souls on cross-rarity transform (1.1.0 B18-01).
@@ -303,6 +321,7 @@ public sealed class Cn115PrimerTransform(SqliteInventoryStore store, Cn115Invent
 				}
 			}
 		}
+		Phase("awaken");
 
 		// Stage 4: return every un-reused displaced worn item to the equipment bag,
 		// overflowing cleanly to character mail when the equipment bag is full (1.1.0 B18-04).
@@ -344,10 +363,12 @@ public sealed class Cn115PrimerTransform(SqliteInventoryStore store, Cn115Invent
 			reserved.Add(freeSlot);
 			relocations.Add(new EquipmentRelocation(old, freeSlot, returnedStateOverrides.GetValueOrDefault(old.Instance)));
 		}
+		Phase("return-slots");
 
 		byte[] response = PrimerTransformCn115.Result(success: true, 0, request, options.ArmoryTransformResultValue);
 		if (relocations.Count == 0 && deliveries.Count == 0 && replacements.Count == 0)
 		{
+			Phase("commit");
 			return new InventoryUseResult(Replayed: false, response);
 		}
 		// Offset overlapping cross-rarity awakening refunds against same-batch material costs
@@ -434,6 +455,7 @@ public sealed class Cn115PrimerTransform(SqliteInventoryStore store, Cn115Invent
 				}
 			}
 		}
+		Phase("payment-quote");
 		long nowUnix = now.ToUnixTimeSeconds();
 		Guid mailReq = new Guid(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"primer-transform:{character.AccountId}:{character.Id}:{key}")).AsSpan(0, 16));
 		SpecialDungeonMail? overflowMail = mailAttachments.Count > 0
@@ -449,7 +471,9 @@ public sealed class Cn115PrimerTransform(SqliteInventoryStore store, Cn115Invent
 		uint goldCost = plan.GoldCost;
 		EquipmentSharedConsumption[] shared = plan.Shared;
 		EquipmentAccountGoldConsumption accountGold = plan.AccountGold;
-		return sqliteInventoryStore.EnhanceOnce(accountId, id, key, identity, null, null, materials, gold, goldCost, shared, response, null, null, deliveries, replacements, armoryChanges, null, null, null, relocations, null, accountGold, vaultMaterials: payment?.Vault, vaultInitialCapacity: options.SelectionStorageCapacity, mail: overflowMail) ?? throw new InvalidDataException("Oath/crystal ownership or payment changed");
+		InventoryUseResult result = sqliteInventoryStore.EnhanceOnce(accountId, id, key, identity, null, null, materials, gold, goldCost, shared, response, null, null, deliveries, replacements, armoryChanges, null, null, null, relocations, null, accountGold, vaultMaterials: payment?.Vault, vaultInitialCapacity: options.SelectionStorageCapacity, mail: overflowMail) ?? throw new InvalidDataException("Oath/crystal ownership or payment changed");
+		Phase("commit");
+		return result;
 	}
 
 	private bool Eligible(CharacterRecord character, PvfEquipmentRules.Rule rule)

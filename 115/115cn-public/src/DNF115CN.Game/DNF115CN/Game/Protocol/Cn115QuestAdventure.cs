@@ -5280,7 +5280,13 @@ public sealed partial class Cn115QuestAdventure
 				}
 			}
 		}
-		if (category != 0 || op != 30)
+		if (category != 0 || op is not (3 or 30)) return;
+		if (_inventory?.WeaponSkins is { } weaponSkins && c.QuestAdventure != null &&
+		    c.Session.AccountId is long owner && c.Session.SelectedCharacterId is long actor &&
+		    (op == 30 || (plain.Length >= 3 && BinaryPrimitives.ReadUInt16LittleEndian(plain.AsSpan(1)) == actor)) &&
+		    _characters.Find(owner, actor) is { } currentPlayer)
+			await weaponSkins.RestoreWeaponAsync(c, currentPlayer, ct, op == 30 ? "dungeon-loaded" : "self-state");
+		if (op != 30)
 		{
 			return;
 		}
@@ -8529,6 +8535,13 @@ public sealed partial class Cn115QuestAdventure
 						if (legions != null && !legions.CanEnterWaitingRoom(c, request10.TownId, request10.AreaId))
 						{
 							_log.Write(ProtocolLogLevel.Warn, "TOWN", "Rejected legion waiting-room entry without an owned party on this channel", c.ConnectionId);
+							return true;
+						}
+						Cn115Conquest115Preparation conquest = Conquest115;
+						if (conquest != null && !conquest.CanEnterWaitingRoom(c, request10.TownId, request10.AreaId))
+						{
+							_log.Write(ProtocolLogLevel.Warn, "TOWN", "Rejected conquest115 waiting-room entry without an owned mode party on this channel", c.ConnectionId);
+							await Send(c, 1, 36, Cn115TownMovementRequests.BuildSetUserAreaRejected(request10.TownId, request10.AreaId), ct).ConfigureAwait(continueOnCapturedContext: false);
 							return true;
 						}
 						PvfOdysseyCatalog.Node node = ((!teleport.HasValue) ? null : Odyssey?.Destination(character, request10));

@@ -266,7 +266,7 @@ public sealed class PvfSkinCatalog
 		}
 	}
 
-	public SkinUnlock Unlock(PvfContentRecord item, bool permanent = false)
+	public SkinUnlock Unlock(PvfContentRecord item, bool permanent = false, uint? weapon = null)
 	{
 		JsonElement[] array = PvfUpgradeTicket.Values(item, "[action type]");
 		JsonElement[] array2 = PvfUpgradeTicket.Values(item, "[action target]");
@@ -286,6 +286,15 @@ public sealed class PvfSkinCatalog
 			if (!array[i + 1].TryGetUInt32(out uint value))
 			{
 				throw new InvalidDataException($"Unsupported skin registration action for item {item.Id}");
+			}
+			if (weapon is uint source)
+			{
+				if (item.Id is not (10308800 or 490012391) || source is 0 or uint.MaxValue || skins.ContainsKey(source) ||
+				    skinIds.Length != 1 || value != 40000 || !skins.TryGetValue(value, out var template) || template.Type != "weapon skin" ||
+				    array2.Length != 1 || array2[0].ToString() != "[character]" || array3.Length != 1 || array3[0].ToString() != "[unlimit]")
+					throw new InvalidDataException("Weapon appearance template mismatch");
+				skinIds[i] = source;
+				continue;
 			}
 			if (!Page(value).HasValue)
 			{

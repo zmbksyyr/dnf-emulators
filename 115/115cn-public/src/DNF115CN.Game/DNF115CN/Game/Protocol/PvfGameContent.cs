@@ -3201,7 +3201,8 @@ public sealed class PvfGameContent : IDisposable
 				Source.Read(PvfAzureMainCatalog.Path),
 				Source.Read("etc/dungeondroptablebygroup.etc"),
 				id => Items.FindEquipment(checked((int)id)),
-				id => Items.FindStackable(checked((int)id))));
+				id => Items.FindStackable(checked((int)id)),
+				requireHighestEquipmentLevel: true));
 		}
 	}
 

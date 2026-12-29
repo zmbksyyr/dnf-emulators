@@ -183,9 +183,45 @@ public sealed class Cn115BoostUpTraining(SqliteBoostUpTrainingStore progress, Sq
 			return inventoryUseResult;
 		}
 		PvfBoostUpTrainingEnrollmentCatalog pvfBoostUpTrainingEnrollmentCatalog = Enrollment ?? throw new InvalidDataException("Training enrollment catalog is unavailable");
-		if ((object)State(character) != null || character.Level > pvfBoostUpTrainingEnrollmentCatalog.Level || !pvfBoostUpTrainingEnrollmentCatalog.AllowsBranch(character, (byte)request.TargetSpace) || inventory.Fame(character) >= pvfBoostUpTrainingEnrollmentCatalog.FameLimit || character.TownId != 38 || character.AreaId != 1 || !character.TutorialCompleted || (!inventory.ItemsNeverExpire && (Time.GetUtcNow() < pvfBoostUpTrainingEnrollmentCatalog.Begins || Time.GetUtcNow() >= pvfBoostUpTrainingEnrollmentCatalog.Ends)))
+		bool localPermanent = inventory.ItemsNeverExpire;
+		List<string> failures = new List<string>();
+		if (State(character) != null)
 		{
-			throw new InvalidDataException("Training capsule eligibility failed");
+			failures.Add("already enrolled");
+		}
+		if (character.Level > pvfBoostUpTrainingEnrollmentCatalog.Level)
+		{
+			failures.Add($"level {character.Level} > {pvfBoostUpTrainingEnrollmentCatalog.Level}");
+		}
+		if (!localPermanent && !pvfBoostUpTrainingEnrollmentCatalog.AllowsBranch(character, (byte)request.TargetSpace))
+		{
+			failures.Add($"branch {request.TargetSpace} not allowed for job={character.Job} growth={character.Growth}");
+		}
+		uint fame = localPermanent ? 0 : inventory.Fame(character);
+		if (!localPermanent && fame >= pvfBoostUpTrainingEnrollmentCatalog.FameLimit)
+		{
+			failures.Add($"fame {fame} >= {pvfBoostUpTrainingEnrollmentCatalog.FameLimit}");
+		}
+		if (character.TownId != 38)
+		{
+			failures.Add($"town {character.TownId} != 38");
+		}
+		if (character.AreaId != 1)
+		{
+			failures.Add($"area {character.AreaId} != 1");
+		}
+		if (!character.TutorialCompleted)
+		{
+			failures.Add("tutorial not completed");
+		}
+		DateTimeOffset now = Time.GetUtcNow();
+		if (!localPermanent && (now < pvfBoostUpTrainingEnrollmentCatalog.Begins || now >= pvfBoostUpTrainingEnrollmentCatalog.Ends))
+		{
+			failures.Add($"outside event period {pvfBoostUpTrainingEnrollmentCatalog.Begins:o}..{pvfBoostUpTrainingEnrollmentCatalog.Ends:o}");
+		}
+		if (failures.Count != 0)
+		{
+			throw new InvalidDataException("Training capsule eligibility failed: " + string.Join("; ", failures));
 		}
 		InventoryItemRecord inventoryItemRecord = inventory.Items(character).SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(request.SourceSpace, request.SourceSlot)) ?? throw new InvalidDataException("Training capsule is not owned");
 		PvfContentRecord? pvfContentRecord = delivery.Stackable(inventoryItemRecord.Item) ?? throw new InvalidDataException("Missing training capsule definition");

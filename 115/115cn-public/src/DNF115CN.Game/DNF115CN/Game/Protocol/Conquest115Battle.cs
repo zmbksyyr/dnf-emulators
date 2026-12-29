@@ -24,7 +24,6 @@ public sealed class Conquest115Battle(string id, long attempt, QuestAdventurePro
 
 		public bool PreservePreviousScene { get; set; }
 
-		public System.DateTimeOffset? SoloLobbyDue { get; set; }
 	}
 
 	public string RunId { get; } = id;

@@ -6,10 +6,8 @@ using System.Security.Cryptography;
 namespace DNF115CN.Protocol.Game;
 
 // C81 / S81 (ENUM_CMDPACKET_RESET_ITEM_ATTR, 0x51).
-// Wire layout verified against live CN115 client DNF(1).exe v56.2.17.0:
-//   C2S: 0x14330F59A / 0x147289DFD / 0x146ED5EAD (15B body padded to 16B)
-//   S2C: 0x144FAF120..0x144FAFA2D (RegCoreCmd 0x51 at 0x144FC0C0B)
-//   Quality seed math: 0x1430BEB40 + 0x147F05AB0 + 0x14921A620 (glibc rand_r)
+// C2S: 16-byte request body. S2C: 9-byte receipt verified against the CN115 56.0.21 client
+// (live capture order: S81 receipt first, then N14 box/target rows only).
 public static class EquipmentQualityCn115
 {
 	public const ushort OpCode = 81;
@@ -65,25 +63,22 @@ public static class EquipmentQualityCn115
 		return new Request(targetSlot, targetItem, targetSpace, boxSlot, mode, useVault, boxItem);
 	}
 
-	public static byte[] Success(ushort boxSlot, uint remainingBoxCount, ushort resultType = ResultKeepWindow, ReadOnlySpan<byte> trailer = default)
+	// Live CN115 56.0.21 client expects the original 9-byte S2C 81 receipt:
+	// [0]=1, [1..3]=box slot, [3..7]=remaining box count, [7..9]=result (1=keep window).
+	public static byte[] Success(ushort boxSlot, uint remainingBoxCount, ushort resultType = ResultKeepWindow)
 	{
-		byte[] result = new byte[16];
+		byte[] result = new byte[9];
 		result[0] = 1;
 		BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(1), boxSlot);
 		BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(3), remainingBoxCount);
 		BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(7), resultType);
-		if (trailer.Length == 5)
-		{
-			trailer.CopyTo(result.AsSpan(9));
-		}
 		return result;
 	}
 
 	public static byte[] Failure(ushort reason = ErrorGeneral)
 	{
-		byte[] result = new byte[16];
-		result[0] = 0;
-		BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(1), reason);
+		byte[] result = new byte[9];
+		BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(7), reason);
 		return result;
 	}
 

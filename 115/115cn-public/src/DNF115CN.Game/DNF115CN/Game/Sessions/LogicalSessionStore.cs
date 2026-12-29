@@ -46,6 +46,27 @@ public sealed class LogicalSessionStore(TimeSpan idleLifetime)
 		return value;
 	}
 
+	// 与断开回收共用同一把锁，避免刚拿到旧会话、尚未 Attach 时它被移出字典。
+	private readonly object lifecycle = new();
+
+	public LogicalSession Attach(string? sharedKey)
+	{
+		lock (lifecycle)
+		{
+			var session = sharedKey == null ? CreateConnectionSession() : GetOrCreate(sharedKey);
+			session.Attach();
+			return session;
+		}
+	}
+
+	public bool RemoveIfDetached(LogicalSession session)
+	{
+		lock (lifecycle)
+		{
+			return session.AttachedConnections == 0 && _sessions.TryRemove(new KeyValuePair<string, LogicalSession>(session.Key, session));
+		}
+	}
+
 	public IReadOnlyList<LogicalSession> All()
 	{
 		return _sessions.Values.ToArray();
@@ -56,9 +77,11 @@ public sealed class LogicalSessionStore(TimeSpan idleLifetime)
 		int num = 0;
 		foreach (LogicalSession value2 in _sessions.Values)
 		{
-			if (value2.AttachedConnections <= 0 && !(now - value2.LastSeenAt < idleLifetime) && _sessions.TryRemove(value2.Key, out LogicalSession _))
+			lock (lifecycle)
 			{
-				num++;
+				if (value2.AttachedConnections == 0 && now - value2.LastSeenAt >= idleLifetime &&
+					_sessions.TryRemove(new KeyValuePair<string, LogicalSession>(value2.Key, value2)))
+					num++;
 			}
 		}
 		return num;

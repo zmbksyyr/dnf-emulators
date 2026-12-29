@@ -9,25 +9,21 @@ using System.Threading;
 using System.Threading.Tasks;
 using DNF115CN.Persistence;
 using DNF115CN.Protocol.Game;
-
 namespace DNF115CN.Game.Protocol;
-
 public sealed class Cn115ExplorerClub(PvfExplorerClubCatalog catalog, SqliteExplorerStore store, ICharacterStore characters, Cn115Inventory inventory, Cn115ShopInventory delivery, TimeProvider? time = null)
 {
 	private readonly TimeProvider clock = time ?? TimeProvider.System;
-
 	private readonly ExplorerCurrencyRule[] currencies = catalog.Shops.Values.Select((ExplorerClubShop s) => new ExplorerCurrencyRule(s.Index, s.Maximum, s.ExperiencePerPoint, s.PointsPerStep, s.ResetPoints)).ToArray();
-
 	public PvfExplorerCollectionCatalog? CollectionCatalog { get; set; }
+	public byte[]? AccountName(long account) => store.ReadName(account);
+	public IReadOnlyList<long> RegisteredCharacters(long account) => store.RegisteredCharacters(account);
 
 	private string Period => clock.GetUtcNow().ToOffset(TimeSpan.FromHours(8)).AddHours(-6.0)
 		.ToString("yyyyMM", CultureInfo.InvariantCulture);
-
 	private static ExplorerCharacterCn115 ProjectCharacter(GameConnectionState connection, CharacterRecord c)
 	{
 		return checked(new ExplorerCharacterCn115(c.Job, c.Growth, (uint)c.Id, (uint)c.Id, c.NameBytes, connection.Cn115ServerNo, c.Awakening, c.Level));
 	}
-
 	public byte[] Candidates(GameConnectionState connection, long account, ExplorerClassCn115 request)
 	{
 		ExplorerCharacterCn115[] array = (from c in characters.List(account)
@@ -36,7 +32,6 @@ public sealed class Cn115ExplorerClub(PvfExplorerClubCatalog catalog, SqliteExpl
 			select ProjectCharacter(connection, c)).ToArray();
 		return ExplorerCollectionCn115.CandidatesReply(connection.Cn115ServerNo, array);
 	}
-
 	public byte[] RegisterCharacter(GameConnectionState connection, long account, ExplorerCharacterRegistrationCn115 request)
 	{
 		if (request.Server == connection.Cn115ServerNo && request.Class.Awakening == 2)
@@ -49,12 +44,10 @@ public sealed class Cn115ExplorerClub(PvfExplorerClubCatalog catalog, SqliteExpl
 		}
 		return ExplorerClubCn115.PurchaseReply(success: false, 3);
 	}
-
 	public byte[] RemoveCharacter(long account, ExplorerClassCn115 request)
 	{
 		return ExplorerClubCn115.PurchaseReply(request.Awakening == 2 && store.RemoveCharacter(account, request.Job, request.Growth), 3);
 	}
-
 	public async Task SendBooksAsync(GameConnectionState connection, long account, CancellationToken ct)
 	{
 		if (CollectionCatalog != null)
@@ -66,7 +59,6 @@ public sealed class Cn115ExplorerClub(PvfExplorerClubCatalog catalog, SqliteExpl
 			}
 		}
 	}
-
 	public (ExplorerRegistrationStatus Status, uint Item) RegisterBook(CharacterRecord character, ExplorerBookRegistrationCn115 request, string operation)
 	{
 		if (CollectionCatalog == null || request.Book > 1 || request.Operation != 0 || request.Space != 0 || (long)request.Slot > 32767L)
@@ -146,7 +138,6 @@ public sealed class Cn115ExplorerClub(PvfExplorerClubCatalog catalog, SqliteExpl
 		IL_0194:
 		return (Status: ExplorerRegistrationStatus.Invalid, Item: 0u);
 	}
-
 	public uint EffectLevel(long account)
 	{
 		long? num = store.ContributedExperience(account);
@@ -157,12 +148,9 @@ public sealed class Cn115ExplorerClub(PvfExplorerClubCatalog catalog, SqliteExpl
 		}
 		return 0u;
 	}
-
 	public byte[]? Query(GameConnectionState connection, long account, ExplorerQueryCn115 request)
         => QueryCore(connection, account, request, false);
-
     public Cn115TownPresence? TownPresence { get; set; }
-
     public byte[]? QueryVisible(GameConnectionState viewer, ExplorerQueryCn115 request)
     {
         var stamp = viewer.Session.ReadIdentity();
@@ -193,14 +181,12 @@ public sealed class Cn115ExplorerClub(PvfExplorerClubCatalog catalog, SqliteExpl
             (uint)(created.Year * 10000 + created.Month * 100 + created.Day), overview.Name,
             new ExplorerOverviewCn115(level.Level, level.Experience, (ushort)targetChars.Count, new Dictionary<byte,(uint,uint)>(), new Dictionary<uint,uint>())));
     }
-
     internal Task SendRosterOverviewAsync(GameConnectionState connection, long account, ushort actor, CancellationToken ct)
     {
         if (connection.Session.AccountId != account || connection.Session.SelectedCharacterId.HasValue) return Task.CompletedTask;
         var overview = QueryCore(connection, account, new ExplorerQueryCn115(actor, 0u), true);
         return overview == null ? Task.CompletedTask : SendAsync(connection, 0, 1331, overview[1..], ct);
     }
-
     private byte[]? QueryCore(GameConnectionState connection, long account, ExplorerQueryCn115 request, bool forRoster)
 	{
 		IReadOnlyList<CharacterRecord> readOnlyList = characters.List(account);
@@ -231,7 +217,6 @@ public sealed class Cn115ExplorerClub(PvfExplorerClubCatalog catalog, SqliteExpl
 		DateTimeOffset dateTimeOffset = DateTimeOffset.Parse(explorerAccountState.CreatedAt, CultureInfo.InvariantCulture).ToOffset(TimeSpan.FromHours(8));
 		return checked(ExplorerClubCn115.Overview(request, connection.Cn115ServerNo, connection.Cn115ChannelNo, (uint)(dateTimeOffset.Year * 10000 + dateTimeOffset.Month * 100 + dateTimeOffset.Day), explorerAccountState.Name, new ExplorerOverviewCn115(tuple.Item1, tuple.Item2, (ushort)readOnlyList.Count, explorerAccountState.Wallets.ToDictionary((ExplorerWallet w) => w.Shop, (ExplorerWallet w) => (Points: w.Points, Remainder: w.Remainder)), explorerAccountState.Purchases)));
 	}
-
 	public async Task SendSnapshotAsync(GameConnectionState connection, long account, long character, CancellationToken ct)
 	{
 		byte[] array = Query(connection, account, new ExplorerQueryCn115(checked((ushort)character), 0u));
@@ -240,7 +225,6 @@ public sealed class Cn115ExplorerClub(PvfExplorerClubCatalog catalog, SqliteExpl
 			await SendAsync(connection, 0, 1331, array[1..], ct);
 		}
 	}
-
 	public ExplorerPurchaseStatus Purchase(GameConnectionState connection, CharacterRecord character, string operation, ExplorerPurchaseCn115 order)
 	{
 		ExplorerPurchaseStatus? explorerPurchaseStatus = store.FindPurchase(character.AccountId, character.Id, operation, order.Shop, order.Item, order.Quantity);
@@ -268,7 +252,6 @@ public sealed class Cn115ExplorerClub(PvfExplorerClubCatalog catalog, SqliteExpl
 		}
 		return store.Purchase(character.AccountId, character.Id, operation, checked(new ExplorerPurchaseRule(order.Shop, order.Item, (uint)value2.Price, (uint)value2.Limit, catalog.RequiredCharacterExperience(value2.Level))), order.Quantity, currencies, Period, plan.NewItems, plan.Updates);
 	}
-
 	public static Task SendAsync(GameConnectionState connection, byte category, ushort opcode, byte[] body, CancellationToken ct)
 	{
 		bool flag = body.Length > 256;

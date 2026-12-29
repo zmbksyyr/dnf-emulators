@@ -206,6 +206,9 @@ public sealed class Cn115MoveItemHandler(ICharacterStore characters, Cn115Invent
             if (changesWorn || changesCharm)
                 await inventory.RefreshAsync(connection, character, ct);
         }
+		if (changesWorn && connection.Session.Owns(r44Identity) &&
+			(request.Bag == 3 && request.Slot is >= 14 and <= 18 || request.OtherBag == 3 && request.OtherSlot is >= 14 and <= 18))
+			await inventory.Armory.SendAsync(connection, character, ct);
 		log.Write(ProtocolLogLevel.Info, "ITEM", $"Saved move {request.Bag}/{request.Slot} to {request.OtherBag}/{request.OtherSlot} seq={sequence} committed={committed[1]}/{BinaryPrimitives.ReadInt16LittleEndian(committed.AsSpan(2))}->{committed[8]}/{BinaryPrimitives.ReadInt16LittleEndian(committed.AsSpan(9))}", connection.ConnectionId);
 	}
 }

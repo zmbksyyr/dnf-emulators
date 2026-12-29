@@ -1637,7 +1637,8 @@ public sealed class Conquest115Run
 				}
 				else
 				{
-					ReturnToFinalTrialLobby(random);
+					FloorDeadline = null; // 清场后只保留整场时限，以免等待选层时被送回大厅。
+					// 等客户端发 2423 再进入下一层；returnedToLobby 仅用于触发清场 31 包。
 					returnedToLobby = true;
 				}
 			}
@@ -2754,7 +2755,7 @@ public sealed class Conquest115Run
 	public bool SelectFinalTrialOption(long character, long connection, int group, int trialIndex, DateTimeOffset now)
 	{
 		Advance(now);
-		if (ContentKind != Kind.FinalTrial || State != RunState.Fighting || Floor != 0 || character != Leader)
+		if (ContentKind != Kind.FinalTrial || State != RunState.Fighting || (Floor != 0 && Floor != ClearedFloors) || character != Leader)
 		{
 			return false;
 		}
@@ -2779,7 +2780,7 @@ public sealed class Conquest115Run
 	public bool EnterNextFinalTrialFloor(long character, long connection, DateTimeOffset now, Func<int, uint?, QuestAdventureProfile> buildFloor)
 	{
 		Advance(now);
-		if (ContentKind != Kind.FinalTrial || State != RunState.Fighting || Floor != 0 || ClearedFloors >= 4 || character != Leader)
+		if (ContentKind != Kind.FinalTrial || State != RunState.Fighting || (Floor != 0 && Floor != ClearedFloors) || ClearedFloors >= 4 || character != Leader)
 		{
 			return false;
 		}

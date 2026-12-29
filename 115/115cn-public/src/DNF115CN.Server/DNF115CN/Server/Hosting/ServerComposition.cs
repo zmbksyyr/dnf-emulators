@@ -965,6 +965,14 @@ public sealed class ServerComposition : IAsyncDisposable
 				{
 					Storage = cn115Storage
 				});
+				if (live != null && pvfContentStore != null)
+				{
+					var morphStore = new SqliteInventoryStore(database);
+					var morph = new Cn115WeaponMorph(morphStore, inventory, config.Game.Bootstrap, TimeProvider.System)
+						{ Restricted = item => training?.Restrictions?.Read(item) != null };
+					handlers.Add(new Cn115WeaponMorphHandler(characters, morphStore, inventory, morph, log));
+					log.Write(ProtocolLogLevel.Info, "WEAPON-MORPH", "Weapon Morph 1.0.2 active");
+				}
 				string text5 = ((live != null) ? "" : config.Game.Bootstrap.DisjointCatalogPath);
 				if (text5 != null)
 				{
@@ -1269,6 +1277,7 @@ public sealed class ServerComposition : IAsyncDisposable
 					bootstrap3.ExplorerClub = explorer;
 				}
 				inventory.ExplorerLevel = (CharacterRecord character) => explorer.EffectLevel(character.AccountId);
+				inventory.ExplorerName = character => explorer.AccountName(character.AccountId);
 				if (odyssey != null)
 				{
 					odyssey.AdventurerLevel = explorer.EffectLevel;
@@ -1700,6 +1709,10 @@ public sealed class ServerComposition : IAsyncDisposable
 					ExpertJobs = cn110ExpertJobs,
 					SpecEvents = cn115SpecEvents2
 				});
+			}
+			if (inventory != null && progression != null && cn115ShopInventory != null)
+			{
+				handlers.Add(new Cn115ProficiencyUseHandler(characters, new SqliteInventoryStore(database), inventory, cn115ShopInventory, progression, log));
 			}
 			if (inventory != null && progression != null && pvfContentStore != null && content != null)
 			{
@@ -3926,9 +3939,11 @@ public sealed class ServerComposition : IAsyncDisposable
 					handlers.Add(new Cn115CharacterOrderHandler(characters, bootstrap3, log));
 					stacks = null;
 					pvfSkinCatalog = ((live != null) ? new PvfSkinCatalog(live.SkinStorage) : null);
-					cn115Skins = ((pvfSkinCatalog != null && inventory != null && pvfContentStore != null) ? new Cn115Skins(pvfSkinCatalog, new SqliteSkinStore(database), new SqliteInventoryStore(database), pvfContentStore, inventory, config.Game.Bootstrap) : null);
+					cn115Skins = ((pvfSkinCatalog != null && inventory != null && pvfContentStore != null) ? new Cn115Skins(pvfSkinCatalog, new SqliteSkinStore(database), new SqliteInventoryStore(database), pvfContentStore, inventory, config.Game.Bootstrap) { WeaponRegistration = true } : null);
 					if (cn115Skins != null)
 					{
+						inventory.SelectedWeaponLook = cn115Skins.ActiveWeapon;
+						inventory.WeaponSkins = cn115Skins;
 						handlers.Add(new Cn115SkinSelectionHandler(characters, cn115Skins, log));
 					}
 					cn115RosterBackgrounds = ((live != null && inventory != null && pvfContentStore != null) ? new Cn115RosterBackgrounds(new PvfRosterBackgroundCatalog(live.Documents.Tokens("etc/selectcharacterver2/selectcharacterver2.etc")), new SqliteRosterBackgroundStore(database), new SqliteInventoryStore(database), pvfContentStore, inventory, config.Game.Bootstrap, log) : null);
@@ -4396,7 +4411,12 @@ public sealed class ServerComposition : IAsyncDisposable
 							cn115EquipmentEnhancements.TrainingRestrictions = inventory.TrainingRestrictions;
 							cn115EquipmentEnhancements.Inventory = inventory;
 							Cn115EquipmentEnhancements service4 = cn115EquipmentEnhancements;
-							handlers.Add(new Cn115EquipmentEnhancementHandler(characters, service4, inventory, log, 272));
+							var titleEnchants = new Cn115TitleRandomEnchants(new SqliteInventoryStore(database), content, pvfContentStore, log, config.Game.Bootstrap)
+							{
+								Inventory = inventory,
+								TrainingRestrictions = inventory.TrainingRestrictions
+							};
+							handlers.Add(new Cn115EquipmentEnhancementHandler(characters, service4, inventory, log, 272, titleEnchants));
 							handlers.Add(new Cn115EquipmentEnhancementHandler(characters, service4, inventory, log, 205));
 							Cn115EquipmentPurify cn115EquipmentPurify = new Cn115EquipmentPurify(new SqliteInventoryStore(database), content, pvfContentStore, amplification, config.Game.Bootstrap)
 							{
@@ -4410,7 +4430,7 @@ public sealed class ServerComposition : IAsyncDisposable
 							Cn115EquipmentQuality cn115EquipmentQuality = new Cn115EquipmentQuality(new SqliteInventoryStore(database), content, pvfContentStore, config.Game.Bootstrap, cn115Storage);
 							cn115EquipmentQuality.TrainingRestrictions = inventory.TrainingRestrictions;
 							cn115EquipmentQuality.Inventory = inventory;
-							handlers.Add(new Cn115EquipmentQualityHandler(characters, cn115EquipmentQuality, inventory, log, cn115Storage));
+							handlers.Add(new Cn115EquipmentQualityHandler(characters, cn115EquipmentQuality, log, cn115Storage));
 						}
 						if (live != null && cn115ShopInventory != null)
 						{
@@ -4418,11 +4438,14 @@ public sealed class ServerComposition : IAsyncDisposable
 							{
 								BulkPayments = bulkPayments
 							}, inventory, log));
-							handlers.Add(new Cn115MichaelaEquipmentUpgradeHandler(characters, new Cn115MichaelaEquipmentUpgrade(new SqliteInventoryStore(database), inventory, cn115ShopInventory, config.Game.Bootstrap, new PvfMichaelaEquipmentUpgradeCatalog(live.Source.ReadRaw))
+							var michaelaCatalog = new PvfMichaelaEquipmentUpgradeCatalog(live.Source.ReadRaw);
+							var diregieCatalog = new PvfDiregieEquipmentUpgradeCatalog(live.Source.ReadRaw);
+							inventory.Armory.ConfigureStages(michaelaCatalog, diregieCatalog);
+							handlers.Add(new Cn115MichaelaEquipmentUpgradeHandler(characters, new Cn115MichaelaEquipmentUpgrade(new SqliteInventoryStore(database), inventory, cn115ShopInventory, config.Game.Bootstrap, michaelaCatalog)
 							{
 								BulkPayments = bulkPayments
 							}, inventory, log));
-							handlers.Add(new Cn115DiregieEquipmentUpgradeHandler(characters, new Cn115DiregieEquipmentUpgrade(new SqliteInventoryStore(database), new SqliteDiregieUnlockStore(database), inventory, cn115ShopInventory, config.Game.Bootstrap, new PvfDiregieEquipmentUpgradeCatalog(live.Source.ReadRaw))
+							handlers.Add(new Cn115DiregieEquipmentUpgradeHandler(characters, new Cn115DiregieEquipmentUpgrade(new SqliteInventoryStore(database), new SqliteDiregieUnlockStore(database), inventory, cn115ShopInventory, config.Game.Bootstrap, diregieCatalog)
 							{
 								BulkPayments = bulkPayments
 							}, inventory, log));
@@ -4768,7 +4791,8 @@ public sealed class ServerComposition : IAsyncDisposable
 	public IReadOnlyList<ListenerDefinition> BuildListeners()
 	{
 		ChannelConnectionHandler handler = new ChannelConnectionHandler(Log, ChannelDispatcher, Sessions, Config.Diagnostics.DumpRawReads, Config.Channel.BatchRepliesPerRead);
-		GameConnectionHandler handler2 = new GameConnectionHandler(Log, GameDispatcher, Sessions, Config.Diagnostics.DumpRawReads, Config.Game.FirstPacket == FirstPacketMode.Cn115, (IPEndPoint client, IPEndPoint server) => GmNativeRuntime.BindPotionDisplay(Config, client, server));
+		GmNativeRuntime.PotionDisplayMonitor potionDisplayMonitor = GmNativeRuntime.CreatePotionDisplayMonitor(Config);
+		GameConnectionHandler handler2 = new GameConnectionHandler(Log, GameDispatcher, Sessions, Config.Diagnostics.DumpRawReads, Config.Game.FirstPacket == FirstPacketMode.Cn115, potionDisplayMonitor.Bind);
 		List<ListenerDefinition> list = new List<ListenerDefinition>
 		{
 			new ListenerDefinition(Config.ChannelPort, handler, TimeSpan.FromMilliseconds(Config.Channel.WriteGapMs), TimeSpan.FromSeconds(Config.Channel.IdleTimeoutSeconds))

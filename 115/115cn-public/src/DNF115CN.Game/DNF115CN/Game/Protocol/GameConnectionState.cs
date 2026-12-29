@@ -121,6 +121,31 @@ public sealed class GameConnectionState(long connectionId, int localPort, IPacke
 
 	public List<string> Seen { get; } = new List<string>();
 
+	public int SeenTotal { get; private set; }
+
+	public int SeenOmitted { get; private set; }
+
+	private readonly HashSet<uint> seenKeys = new HashSet<uint>();
+
+	public void NoteSeen(byte category, ushort opCode)
+	{
+		SeenTotal++;
+		uint key = ((uint)category << 16) | opCode;
+		if (seenKeys.Contains(key))
+		{
+			return;
+		}
+		if (Seen.Count < 64)
+		{
+			seenKeys.Add(key);
+			Seen.Add($"({category},{opCode})");
+		}
+		else
+		{
+			SeenOmitted++;
+		}
+	}
+
 	public byte[]? Cn115KeyMaterial { get; set; }
 
 	public (long Character, bool Active, string Day)? BlackDiamondProjection { get; set; }
@@ -186,6 +211,8 @@ public sealed class GameConnectionState(long connectionId, int localPort, IPacke
 	public Cn115GmDungeonUsage? GmUsage { get; set; }
 
 	public Func<bool>? GmPotionDisplayReady { get; set; }
+
+	public Action? GmPotionDisplayRelease { get; set; }
 
 	public QuestAdventureState? QuestAdventure
 	{

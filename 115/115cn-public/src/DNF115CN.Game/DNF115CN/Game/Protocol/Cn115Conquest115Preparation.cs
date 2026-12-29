@@ -447,6 +447,27 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 		return false;
 	}
 
+	private static readonly Conquest115Run.Kind[] WaitingRoomKinds = Enum.GetValues<Conquest115Run.Kind>();
+
+	public bool CanEnterWaitingRoom(GameConnectionState c, uint town, uint area)
+	{
+		// 多种难度可共用等候区。匹配任一已启用的队伍模式即可。
+		bool gated = false;
+		foreach (var kind in WaitingRoomKinds)
+		{
+			byte mode = PartyModeFor(kind);
+			if (!IsModeEnabled(mode)) continue;
+			var rules = RulesFor(kind);
+			if (rules.Waiting.Town != town || rules.Waiting.Index != area ||
+				(rules.Recruiting.Town == town && rules.Recruiting.Index == area)) continue;
+			gated = true;
+			var party = parties.Find(c);
+			if (!Cn110WaitingRoomPolicy.OwnsParty(c, party)) return false;
+			if (party!.Options.Mode == mode) return true;
+		}
+		return !gated;
+	}
+
 	public void ValidateRecruitment(GameConnectionState c, PartyCn115.CreateRequest request)
 	{
 		uint valueOrDefault = c.QuestTownId.GetValueOrDefault();
@@ -2502,11 +2523,11 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 							SpecialDungeonOwner owner = new SpecialDungeonOwner(valueOrDefault, valueOrDefault2);
 							DateTimeOffset now = Clock.GetUtcNow();
 							string id = runId;
-							ushort num = opcode;
-							bool flag2 = ((num == 42 || num == 72) ? true : false);
+							ushort num;
+							bool flag2;
 							if (opcode != 2062)
 							{
-								await AdvanceAsync(id, ct, !flag2).ConfigureAwait(continueOnCapturedContext: false);
+								await AdvanceAsync(id, ct).ConfigureAwait(continueOnCapturedContext: false);
 							}
 							Conquest115Run run = runs.Find(owner, runId, now, advanceTime: opcode != 2062);
 							if (run == null || !run.Owns(owner.Account, owner.Character, c.ConnectionId))
@@ -3592,7 +3613,7 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 		goto IL_0b1e;
 	}
 
-	public async Task AdvanceAsync(string id, CancellationToken ct, bool allowSoloPortal = true)
+	public async Task AdvanceAsync(string id, CancellationToken ct)
 	{
 		if (!active.TryGetValue(id, out SpecialDungeonOwner owner) || adventure == null)
 		{
@@ -3604,30 +3625,6 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 		{
 			active.Remove(id);
 			return;
-		}
-		if (((run.ContentKind == Conquest115Run.Kind.FinalTrial && run.State == Conquest115Run.RunState.Fighting) & allowSoloPortal) && now < run.Deadline && run.Floor == 0 && run.Members.Count == 1 && battles.TryGetValue(id, out Conquest115Battle lobby) && lobby.Attempt == run.Attempt && lobby.Members.Count == 1)
-		{
-			Conquest115Battle.Participant solo = lobby.Members[0];
-			if ((object)solo != null)
-			{
-				DateTimeOffset? soloLobbyDue = solo.SoloLobbyDue;
-				if (soloLobbyDue.HasValue)
-				{
-					DateTimeOffset valueOrDefault = soloLobbyDue.GetValueOrDefault();
-					QuestAdventureState state = solo.State;
-					if (state != null && state.Loaded && now >= valueOrDefault && solo.Connection.QuestAdventure == solo.State && Live(solo.Connection, run.Members[0]) && run.Owns(solo.Account, solo.Character, solo.Connection.ConnectionId) && Commit(owner, id, $"solo-portal:{run.Attempt}", now, (Conquest115Run next) =>
-					{
-						if (next.Attempt != lobby.Attempt || !next.EnterNextFinalTrialFloor(solo.Character, solo.Connection.ConnectionId, now, finalTrialScene))
-						{
-							throw new InvalidDataException("Solo trial lobby changed");
-						}
-					}))
-					{
-						run = runs.Find(owner, id, now);
-						log.Write(ProtocolLogLevel.Info, "CONQUEST115", $"Solo portal floor={run.Floor} boss={run.CurrentFinalTrialBoss}", solo.Connection.ConnectionId);
-					}
-				}
-			}
 		}
 		if (!run.Closed)
 		{
@@ -3856,10 +3853,6 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 						try
 						{
 							await adventure.LoadConquest115Async(p, ct).ConfigureAwait(continueOnCapturedContext: false);
-							if (run.ContentKind == Conquest115Run.Kind.FinalTrial && run.Floor == 0 && run.Members.Count == 1)
-							{
-								p.SoloLobbyDue = Clock.GetUtcNow().AddSeconds(2.0);
-							}
 							log.Write(ProtocolLogLevel.Info, "CONQUEST115", $"Loaded dungeon={p.State.Profile.Id} map={p.State.CurrentRoom.Map.MapId} floor={run.Floor} actors={p.State.CurrentRoom.Map.Records.Length} boss={run.CurrentFinalTrialBoss}", p.Connection.ConnectionId);
 							await ReplayRoomAsync(run, p, ct).ConfigureAwait(continueOnCapturedContext: false);
 							if (p.PeerSyncPendingOnLoad)

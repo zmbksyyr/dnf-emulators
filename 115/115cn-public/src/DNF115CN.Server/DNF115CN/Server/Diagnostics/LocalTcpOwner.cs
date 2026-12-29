@@ -17,6 +17,17 @@ public static class LocalTcpOwner
 		{
 			return null;
 		}
+		byte[]? table = CaptureTable();
+		return table == null ? null : Match(table, client, server);
+	}
+
+	/// <summary>抓取一次系统 IPv4 TCP 连接表快照；调用方可用同一份快照匹配多条连接。</summary>
+	public static byte[]? CaptureTable()
+	{
+		if (!OperatingSystem.IsWindows())
+		{
+			return null;
+		}
 		uint bytes = 0u;
 		if (GetExtendedTcpTable(0, ref bytes, 0, 2u, 5u, 0u) != 122)
 		{
@@ -45,7 +56,7 @@ public static class LocalTcpOwner
 					{
 						byte[] array = new byte[bytes];
 						Marshal.Copy(num2, array, 0, array.Length);
-						return Match(array, client, server);
+						return array;
 					}
 					goto default;
 				default:

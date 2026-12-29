@@ -86,12 +86,13 @@ public static class SkinStorageCn115
 
 	public static byte[] Owned(byte page, IReadOnlyList<uint> character, IReadOnlyList<uint> account, ReadOnlySpan<byte> trailer)
 	{
-		bool flag = page is 0 or 1 or 2 or 3 or 7 or 8;
+		bool flag = page is 0 or 1 or 2 or 3 or 7 or 8 || (page == 4 && account.Count == 0);
 		if (!flag || character.Count > 65535 || account.Count > 65535 || character.Concat(account).Any((uint id) => (id == 0 || id == uint.MaxValue) ? true : false) || character.Distinct().Count() != character.Count || account.Distinct().Count() != account.Count)
 		{
 			throw new ArgumentException("Invalid permanent skin page");
 		}
-		byte[] array = Allocate(5 + 8 * (character.Count + account.Count), trailer);
+		int stride = page == 4 ? 4 : 8;
+		byte[] array = Allocate(5 + stride * (character.Count + account.Count), trailer);
 		array[0] = page;
 		int num = 1;
 		IReadOnlyList<uint>[] array2 = new IReadOnlyList<uint>[2] { character, account };
@@ -102,7 +103,7 @@ public static class SkinStorageCn115
 			foreach (uint item in readOnlyList)
 			{
 				BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(num), item);
-				num += 8;
+				num += stride;
 			}
 		}
 		return array;
@@ -131,7 +132,7 @@ public static class SkinStorageCn115
 		{
 			0u => 3,
 			1u => 20,
-			2u or 6u or 7u or 8u => 1,
+			2u or 4u or 6u or 7u or 8u => 1,
 			3u => 4,
 			_ => throw new InvalidDataException("Skin category is not implemented"),
 		};
