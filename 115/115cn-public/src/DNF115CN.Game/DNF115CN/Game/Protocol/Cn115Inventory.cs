@@ -184,6 +184,7 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 			case 21:
 			case 22:
 			case 23:
+			case 24:
 			case 25:
 				flag3 = true;
 				break;
@@ -885,6 +886,23 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 		return false;
 	}
 
+	public bool FitsSubWeapon(CharacterRecord character, uint item)
+	{
+		// 只有流浪武士（女鬼剑士第 4 转职，含觉醒）可以装备副武器，且副武器只能是光剑。
+		if (character.Job != 11 || character.Growth != 4)
+		{
+			return false;
+		}
+		PvfContentRecord? equipment = content.FindEquipment(item);
+		if (equipment == null)
+		{
+			return false;
+		}
+		string[] parts = equipment.Path.Replace('\\', '/').ToLowerInvariant().Split('/');
+		int at = Array.IndexOf(parts, "weapon");
+		return at >= 0 && at + 1 < parts.Length && parts[at + 1] == "beamsword";
+	}
+
 	public string? JobToken(CharacterRecord character)
 	{
 		string text = Skills?.Catalog.For(character.Job).JobToken;
@@ -1017,6 +1035,10 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 			string text = Cn115EquipmentSlots.Type(address.Slot, rule.Type);
 			if (text != null)
 			{
+				if (address.Slot == Cn115EquipmentSlots.SubWeapon && !FitsSubWeapon(character, item.Item))
+				{
+					return false;
+				}
 				string type = rule.Type;
 				if ((type == "[oath]" || type == "[primer]") && (character.Level < 115 || !Cn115EquipmentSlots.PrimerFits(address.Slot, rule.Type, PvfNpcShopCatalog.Scalar(content.FindEquipment(item.Item), "[rarity]"))))
 				{
@@ -1779,6 +1801,7 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 			case 21:
 			case 22:
 			case 23:
+			case 24:
 			case 25:
 				flag2 = true;
 				break;
