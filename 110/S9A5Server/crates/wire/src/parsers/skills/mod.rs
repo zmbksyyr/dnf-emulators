@@ -1,6 +1,11 @@
 use crate::{checked, u16at, u32at};
 use anyhow::{Result, ensure};
 
+pub fn reset(b: &[u8]) -> Result<()> {
+    ensure!(b == [0, 1], "技能重置仅支持主技能页和模式 1");
+    Ok(())
+}
+
 pub fn shortcut(b: &[u8]) -> Result<(u8, u8)> {
     let fields = if matches!(b.len(), 7 | 11) {
         checked(b, 7)?

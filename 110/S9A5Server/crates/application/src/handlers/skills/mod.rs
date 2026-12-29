@@ -1,14 +1,19 @@
-use crate::session::Session;
+use crate::session::{Scene, Session};
 use anyhow::Result;
 use game::Repository;
 use resources::Catalog;
 use wire::{
     Packet,
     builders::skills,
-    parsers::skills::{changes, shortcut},
+    parsers::skills::{changes, reset, shortcut},
 };
 
 impl Session {
+    pub(crate) fn can_reset_skills(&self) -> bool {
+        self.channel == 11 && self.scene == Scene::Town && self.solo.is_none()
+            && self.role.as_ref().is_some_and(|role| self.selected == Some(role.id))
+    }
+
     pub(crate) fn skill_request(
         &mut self,
         id: u16,
@@ -34,6 +39,24 @@ impl Session {
                     if !c.experience.is_empty() {
                         reply.push(wire::character::experience(r, c)?);
                     }
+                    Ok((reply, r.clone().into()))
+                })?;
+                self.role = Some(role);
+                packets
+            }
+            wire::character::SKILL_INIT => {
+                if !self.can_reset_skills() {
+                    crate::diagnostics::reject("validate", "wrong_scene");
+                    return Ok(Vec::new());
+                }
+                crate::diagnostics::parsed(reset(b))?;
+                let (packets, role) = db.change(id, |r| {
+                    r.reset_skills(c)?;
+                    let reply = vec![
+                        skills::book(r, c)?,
+                        wire::character::experience(r, c)?,
+                        skills::reset_done(),
+                    ];
                     Ok((reply, r.clone().into()))
                 })?;
                 self.role = Some(role);

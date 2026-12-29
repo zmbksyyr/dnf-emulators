@@ -57,6 +57,7 @@ impl RecentRequests {
         };
         // 选角时的旧卖单仍交给场景静默处理，入城后再核对成交记录。
         let track = (op == 22 && session.scene != Scene::Selection)
+            || (op == wire::character::SKILL_INIT && session.can_reset_skills())
             || matches!(
                 asset,
                 Some(
@@ -137,6 +138,7 @@ impl RecentRequests {
             .as_ref()
             .filter(|run| walk && run.loaded)
             .map(|run| (run.id, run.room));
+        let had_account = session.account.is_some();
         let packets = app.dispatch_routed(session, op, body, at, asset)?;
         if op == 45 {
             self.pending_walk = LoadingRoom::current(session)
@@ -146,7 +148,7 @@ impl RecentRequests {
             self.pending_walk = None;
         }
         // 物品移动、买卖、技能操作或取消选图可能静默返回，只有成功应答才占用序号。
-        if matches!(op, 19 | 21 | 22 | 28 | 29 | 132)
+        if matches!(op, 19 | 21 | 22 | 28 | 29 | 132 | wire::character::SKILL_INIT)
             && !packets
                 .iter()
                 .any(|p| p.kind == 1 && p.id == op && p.body.first() == Some(&1))
@@ -158,6 +160,14 @@ impl RecentRequests {
             return Ok(packets);
         }
         if track {
+            if op == wire::character::SKILL_INIT {
+                // 保留旧请求的防重记录，不再回送重置前的槽位、等级和点数。
+                for (_, id, _, ack) in &mut self.receipts {
+                    if matches!(*id, 28 | 29) {
+                        ack.clear();
+                    }
+                }
+            }
             if self.receipts.len() == 64 {
                 self.receipts.pop_front();
             }
@@ -174,7 +184,13 @@ impl RecentRequests {
             self.receipts
                 .push_back((seq, op, receipt_body.to_vec(), ack));
         } else if op == 7 {
-            self.receipts.retain(|(_, id, body, _)| match *id {
+            self.receipts.retain_mut(|(_, id, body, ack)| match *id {
+                28 | 29 => ack.is_empty(),
+                // 重选后拦住旧重置请求，也不向新角色重放成功确认。
+                wire::character::SKILL_INIT => {
+                    ack.clear();
+                    true
+                }
                 19 => {
                     body.first() == Some(&12)
                         || body.get(11) == Some(&12)
@@ -189,7 +205,7 @@ impl RecentRequests {
                 wire::character::CREATE | wire::character::DELETE => true,
                 _ => matches!(*id, 18 | 305..=308 | 400 | 1422 | wire::consumables::USE),
             });
-        } else if matches!(op, 1 | 3) {
+        } else if matches!(op, 1 | 3) && had_account != session.account.is_some() {
             self.receipts.clear();
         }
         Ok(packets)

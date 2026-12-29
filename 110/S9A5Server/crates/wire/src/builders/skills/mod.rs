@@ -44,6 +44,10 @@ pub fn moved(from: u8, to: u8) -> Packet {
     a(28, [1, 0, from, to])
 }
 
+pub fn reset_done() -> Packet {
+    a(crate::character::SKILL_INIT, [1, 0, 1])
+}
+
 pub fn learned(r: &Role, c: &Catalog, changes: &[(u16, i16)]) -> Result<Packet> {
     let (sp, tp) = r.points(c)?;
     let mut ack = vec![1, 0];
