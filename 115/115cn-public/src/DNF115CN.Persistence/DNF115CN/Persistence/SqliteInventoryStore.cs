@@ -1605,7 +1605,7 @@ public sealed partial class SqliteInventoryStore(SqliteConnectionFactory factory
 		return (obj != null && obj != DBNull.Value) ? Convert.ToInt32(obj) : 0;
 	}
 
-	public InventoryUseResult? EnhanceOnce(long account, long character, string key, byte[] identity, InventoryItemRecord? target, byte[]? replacement, IReadOnlyList<EquipmentMaterialConsumption> materials, uint expectedGold, uint goldCost, IReadOnlyList<EquipmentSharedConsumption> shared, byte[] response, uint? replacementItem = null, InventoryUseCooldown? cooldown = null, IReadOnlyList<CashShopDelivery>? deliveries = null, IReadOnlyList<EquipmentReplacement>? replacements = null, IReadOnlyList<ArmoryChange>? armory = null, IReadOnlyList<OptionCollectionChange>? collection = null, byte[]? replacementFusion = null, NpcFavorChange? npcFavor = null, IReadOnlyList<EquipmentRelocation>? relocations = null, EmblemUpgradeProgressChange? emblemProgress = null, EquipmentAccountGoldConsumption? accountGold = null, bool returnDestroyedFusion = false, DevilContractUse? devilUse = null, CharacterFatigueConsumption? fatigue = null, BoostUpTrainingState? trainingMission = null, IReadOnlyList<InventoryCraftRevision>? craftRevisions = null, byte[]? replacementAuxiliary = null, SubjugationProgress? subjugation = null, ArmoryExtractionQuota? extractionQuota = null, IReadOnlyList<EquipmentMaterialConsumption>? vaultMaterials = null, ushort vaultInitialCapacity = 24, Cn110ExpertJobChange? expertJob = null, Cn110UpgradePotionCheck? potionCheck = null, Cn110MonsterGrade? monsterGrade = null, bool allowMaterialMetadata = false, AdventureCheckpoint? adventureR380 = null, DiregieUnlockChange? diregieUnlock = null, int? sacrosanctAccountLimit = null, SpecialDungeonMail? mail = null, IReadOnlyList<(int Offset, int Length)>? allowedStateByteRanges = null)
+	public InventoryUseResult? EnhanceOnce(long account, long character, string key, byte[] identity, InventoryItemRecord? target, byte[]? replacement, IReadOnlyList<EquipmentMaterialConsumption> materials, uint expectedGold, uint goldCost, IReadOnlyList<EquipmentSharedConsumption> shared, byte[] response, uint? replacementItem = null, InventoryUseCooldown? cooldown = null, IReadOnlyList<CashShopDelivery>? deliveries = null, IReadOnlyList<EquipmentReplacement>? replacements = null, IReadOnlyList<ArmoryChange>? armory = null, IReadOnlyList<OptionCollectionChange>? collection = null, byte[]? replacementFusion = null, NpcFavorChange? npcFavor = null, IReadOnlyList<EquipmentRelocation>? relocations = null, EmblemUpgradeProgressChange? emblemProgress = null, EquipmentAccountGoldConsumption? accountGold = null, bool returnDestroyedFusion = false, DevilContractUse? devilUse = null, CharacterFatigueConsumption? fatigue = null, BoostUpTrainingState? trainingMission = null, IReadOnlyList<InventoryCraftRevision>? craftRevisions = null, byte[]? replacementAuxiliary = null, SubjugationProgress? subjugation = null, ArmoryExtractionQuota? extractionQuota = null, IReadOnlyList<EquipmentMaterialConsumption>? vaultMaterials = null, ushort vaultInitialCapacity = 24, Cn110ExpertJobChange? expertJob = null, Cn110UpgradePotionCheck? potionCheck = null, Cn110MonsterGrade? monsterGrade = null, bool allowMaterialMetadata = false, AdventureCheckpoint? adventureR380 = null, DiregieUnlockChange? diregieUnlock = null, int? sacrosanctAccountLimit = null, SpecialDungeonMail? mail = null, IReadOnlyList<(int Offset, int Length)>? allowedStateByteRanges = null, long? titleLotterySource = null)
 	{
 		if (deliveries == null)
 		{
@@ -2017,6 +2017,13 @@ public sealed partial class SqliteInventoryStore(SqliteConnectionFactory factory
 				sqliteCommand.Parameters.AddWithValue("$response", response);
 				sqliteCommand.CommandText = "INSERT INTO character_item_use(character_id,operation_key,request_hash,response) VALUES($character,$key,$hash,$response)";
 				sqliteCommand.ExecuteNonQuery();
+				// C27 passes exactly the opened instance; never count its keys, fees or double-draw prizes.
+				if (titleLotterySource.HasValue)
+				{
+					if (materials.Count == 0 || materials[0].Item.Instance != titleLotterySource.Value || materials[0].Count != 1)
+						return null;
+					RecordTitleUse(connection, transaction, character, materials[0].Item.Item);
+				}
 				if ((object)trainingMission != null && (trainingMission.Step != 10 || !SqliteBoostUpTrainingStore.CompleteMission(connection, transaction, account, character, trainingMission)))
 				{
 					return null;
@@ -3166,7 +3173,8 @@ public sealed partial class SqliteInventoryStore(SqliteConnectionFactory factory
 		}
 	}
 
-	public bool ConsumeSharedMaterials(long account, long character, IReadOnlyDictionary<uint, uint> costs, CubeContractConsumption? cubeContract = null)
+	public bool ConsumeSharedMaterials(long account, long character, IReadOnlyDictionary<uint, uint> costs,
+		CubeContractConsumption? cubeContract = null, (ushort Sequence, byte[] Identity)? cast = null)
 	{
 		int count = costs.Count;
 		bool flag = ((count > 32 || count == 0) ? true : false);
@@ -3195,6 +3203,11 @@ public sealed partial class SqliteInventoryStore(SqliteConnectionFactory factory
 			if (Convert.ToInt32(sqliteCommand.ExecuteScalar()) != 1)
 			{
 				flag = false;
+			}
+			else if (cast is { } packet && !ReserveCast(sqliteCommand, packet))
+			{
+				// A matching committed cast is a retry. The success reply is deterministic.
+				return true;
 			}
 			else if ((object)cubeContract != null && !SqliteCubeContractStore.AllowsConsumption(sqliteConnection, sqliteTransaction, account, character, cubeContract))
 			{
@@ -3225,6 +3238,24 @@ public sealed partial class SqliteInventoryStore(SqliteConnectionFactory factory
 			end_IL_005f:;
 		}
 		return flag;
+
+		// Same lifetime and sequence-reuse policy as R130, but the reservation and debit
+		// must commit together. Keep at most one receipt per character and sequence.
+		bool ReserveCast(SqliteCommand cmd, (ushort Sequence, byte[] Identity) packet)
+		{
+			long now = Clock.GetUtcNow().ToUnixTimeSeconds();
+			cmd.Parameters.AddWithValue("$sequence", packet.Sequence);
+			cmd.Parameters.AddWithValue("$hash", SHA256.HashData(packet.Identity));
+			cmd.Parameters.AddWithValue("$now", now);
+			cmd.CommandText = """
+				INSERT INTO cn110_economic_wire_r130(account_id,character_id,family,sequence,fingerprint,operation_key,expires_at)
+				VALUES($account,$character,'skill-material-cast',$sequence,$hash,'consumed',$now+900)
+				ON CONFLICT(account_id,character_id,family,sequence) DO UPDATE
+				SET fingerprint=excluded.fingerprint, expires_at=excluded.expires_at
+				WHERE expires_at < $now OR fingerprint <> excluded.fingerprint
+				""";
+			return cmd.ExecuteNonQuery() == 1;
+		}
 	}
 
 	public SpecialDungeonCommitResult? CommitSpecialDungeon(SpecialDungeonOwner actor, SpecialDungeonCheckpoint state, IReadOnlyList<SpecialDungeonOwner> roster, string key, byte[] identity, byte[] response, IReadOnlyList<SpecialDungeonEconomy> economy, IReadOnlyList<SpecialDungeonQuestProgress>? quests = null, bool requireActiveReplay = false, string? playClearCounter = null, IReadOnlyList<SqliteAdventureStore.TunerCheckpointR167>? adventureR410 = null) =>
@@ -4334,7 +4365,29 @@ public sealed partial class SqliteInventoryStore(SqliteConnectionFactory factory
 		return new InventoryUseResult(Replayed: true, (byte[])sqliteDataReader[1]);
 	}
 
-	public InventoryUseResult? UseOnce(long account, long character, string key, byte[] requestIdentity, InventoryItemRecord source, byte[]? remaining, IReadOnlyList<InventoryGrant> rewards, byte[] response, IReadOnlyList<InventoryStackUpdate>? stackUpdates = null, InventoryUseCooldown? cooldown = null, IReadOnlyList<PremiumGrant>? premiums = null, long nowSeconds = 0L, IReadOnlyList<InventoryConsumption>? materials = null, AdventureCheckpoint? adventure = null, InventoryTravelUpdate? travel = null, IReadOnlyList<EquipmentSharedConsumption>? sharedMaterials = null, SkinUnlock? skinUnlock = null, SpecialDungeonCheckpoint? specialDungeon = null, SpecialDungeonMail? mail = null, IReadOnlyList<CashShopDelivery>? fullDeliveries = null, WatcherGaugeChange? watcherGauge = null, ArbitratorProgressChange? arbitratorProgress = null, SpecialDungeonQuotaCredit? quotaCredit = null, AsrahanLibraryProgressChange? asrahanLibraryProgress = null, DungeonUsageDebit? dungeonUsage = null, CreatureSatietyChange? creatureSatiety = null, RosterBackgroundUnlock? rosterBackground = null, CharacterFatigueRecovery? fatigueRecovery = null, byte equipmentSlotUnlock = 0, BoostUpTrainingStart? boostUpTraining = null, BoostUpTrainingState? boostUpTrainingExpected = null, CharacterNameChange? characterName = null, ushort moodUnlock = 0, AvatarExpansionGrant? avatarExpansion = null, AvatarPresetExpansion? avatarPreset = null, StoryBookUnlock? storyBook = null, Cn110UpgradePotionEffect? upgradePotion = null, Cn110CreatureNameChange? creatureName = null, Cn110MonsterPiece? monsterPiece = null, bool markExperiencePotion = false, CharacterCapacityGrant? characterCapacity = null, InventoryExpansionGrant? inventoryExpansion = null, CharacterProficiencyChange? proficiency = null)
+	private static void RecordTitleUse(SqliteConnection connection, SqliteTransaction transaction, long character, uint item)
+	{
+		using var usage = connection.CreateCommand();
+		usage.Transaction = transaction;
+		usage.Parameters.AddWithValue("$character", character);
+		usage.Parameters.AddWithValue("$item", (long)item);
+		usage.CommandText = TitleUseSchema + """
+                    INSERT INTO character_title_use_count(character_id,item_id,use_level,uses)
+                    SELECT character_id,$item,level,1 FROM character WHERE character_id=$character
+                    ON CONFLICT(character_id,item_id,use_level) DO UPDATE SET uses=MIN(65535,uses+1)
+                    """;
+		usage.ExecuteNonQuery();
+	}
+
+	public const string TitleUseSchema = """
+        CREATE TABLE IF NOT EXISTS character_title_use_count(
+            character_id INTEGER NOT NULL REFERENCES character(character_id) ON DELETE CASCADE,
+            item_id INTEGER NOT NULL, use_level INTEGER NOT NULL, uses INTEGER NOT NULL,
+            PRIMARY KEY(character_id,item_id,use_level)
+        );
+        """;
+
+	public InventoryUseResult? UseOnce(long account, long character, string key, byte[] requestIdentity, InventoryItemRecord source, byte[]? remaining, IReadOnlyList<InventoryGrant> rewards, byte[] response, IReadOnlyList<InventoryStackUpdate>? stackUpdates = null, InventoryUseCooldown? cooldown = null, IReadOnlyList<PremiumGrant>? premiums = null, long nowSeconds = 0L, IReadOnlyList<InventoryConsumption>? materials = null, AdventureCheckpoint? adventure = null, InventoryTravelUpdate? travel = null, IReadOnlyList<EquipmentSharedConsumption>? sharedMaterials = null, SkinUnlock? skinUnlock = null, SpecialDungeonCheckpoint? specialDungeon = null, SpecialDungeonMail? mail = null, IReadOnlyList<CashShopDelivery>? fullDeliveries = null, WatcherGaugeChange? watcherGauge = null, ArbitratorProgressChange? arbitratorProgress = null, SpecialDungeonQuotaCredit? quotaCredit = null, AsrahanLibraryProgressChange? asrahanLibraryProgress = null, DungeonUsageDebit? dungeonUsage = null, CreatureSatietyChange? creatureSatiety = null, RosterBackgroundUnlock? rosterBackground = null, CharacterFatigueRecovery? fatigueRecovery = null, byte equipmentSlotUnlock = 0, BoostUpTrainingStart? boostUpTraining = null, BoostUpTrainingState? boostUpTrainingExpected = null, CharacterNameChange? characterName = null, ushort moodUnlock = 0, AvatarExpansionGrant? avatarExpansion = null, AvatarPresetExpansion? avatarPreset = null, StoryBookUnlock? storyBook = null, Cn110UpgradePotionEffect? upgradePotion = null, Cn110CreatureNameChange? creatureName = null, Cn110MonsterPiece? monsterPiece = null, bool markExperiencePotion = false, CharacterCapacityGrant? characterCapacity = null, InventoryExpansionGrant? inventoryExpansion = null, CharacterProficiencyChange? proficiency = null, bool recordTitleUse = false)
 	{
 		if (equipmentSlotUnlock != 0 && (equipmentSlotUnlock & (equipmentSlotUnlock - 1)) != 0)
 		{
@@ -4698,6 +4751,12 @@ public sealed partial class SqliteInventoryStore(SqliteConnectionFactory factory
 			sqliteCommand.Parameters.AddWithValue("$response", response);
 			sqliteCommand.CommandText = "INSERT INTO character_item_use(character_id,operation_key,request_hash,response) VALUES($character,$key,$hash,$response)";
 			sqliteCommand.ExecuteNonQuery();
+			// Only an actual one-unit debit counts. Replays returned before the mutation;
+			// practice preserves and unlimited effects leave the source stack unchanged.
+			if (recordTitleUse && source.State.Length == 212 && (remaining == null || remaining.Length == 212) &&
+				(long)BinaryPrimitives.ReadUInt32LittleEndian(source.State.AsSpan(6)) -
+				(remaining == null ? 0L : BinaryPrimitives.ReadUInt32LittleEndian(remaining.AsSpan(6))) == 1)
+				RecordTitleUse(sqliteConnection, sqliteTransaction, character, source.Item);
 			SqliteAccountMaterialStore.Normalize(sqliteConnection, sqliteTransaction, account);
 			if ((object)quotaCredit != null && Clock.GetUtcNow().ToUnixTimeSeconds() >= quotaCredit.ValidUntil)
 			{

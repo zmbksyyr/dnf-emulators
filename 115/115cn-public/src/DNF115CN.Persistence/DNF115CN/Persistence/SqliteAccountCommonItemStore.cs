@@ -318,7 +318,9 @@ public sealed class SqliteAccountCommonItemStore(SqliteConnectionFactory factory
 				{
 					List<InventoryItemRecord> source2 = Read(db, tx, account, space);
 					uint count = BinaryPrimitives.ReadUInt32LittleEndian(source.State.AsSpan(6));
-					InventoryItemRecord inventoryItemRecord = source2.FirstOrDefault((InventoryItemRecord i) => i.Item == source.Item && ((ReadOnlySpan<byte>)i.State.AsSpan(2, 4)).SequenceEqual((ReadOnlySpan<byte>)source.State.AsSpan(2, 4)) && ((ReadOnlySpan<byte>)i.State.AsSpan(10)).SequenceEqual((ReadOnlySpan<byte>)source.State.AsSpan(10)) && (long)BinaryPrimitives.ReadUInt32LittleEndian(i.State.AsSpan(6)) + (long)count <= int.MaxValue);
+					InventoryItemRecord inventoryItemRecord = source2.FirstOrDefault(i => i.Item == source.Item &&
+						InventoryStackCompatibility.SameMetadata(i.State, source.State) &&
+						(long)BinaryPrimitives.ReadUInt32LittleEndian(i.State.AsSpan(6)) + count <= int.MaxValue);
 					if ((object)inventoryItemRecord != null)
 					{
 						byte[] array = inventoryItemRecord.State.ToArray();

@@ -91,9 +91,12 @@ internal sealed class Cn115RaidAuctionEconomy(SqliteInventoryStore inventory, Pv
 		return (object)inventory.CommitSpecialDungeon(actor, state, owners, text, Encoding.UTF8.GetBytes(text), new byte[1] { 1 }, list) != null;
 	}
 
+	private static bool CompleteRoster(RaidAuction auction, SpecialDungeonOwner[] owners) =>
+		owners.All(o => o.Account > 0) && owners.Select(o => o.Character).Order().SequenceEqual(auction.Eligible);
+
 	public bool BidStandalone(SpecialDungeonOwner actor, string id, bool quick, int amount, DateTimeOffset now, RaidAuction auction, SpecialDungeonOwner[] owners, PvfRaidAuctionRules.Timing timing)
 	{
-		if (auction.State != RaidAuction.Stage.Bidding || now >= auction.Due || !auction.Eligible.Contains(actor.Character))
+		if (auction.State != RaidAuction.Stage.Bidding || now >= auction.Due || !owners.Contains(actor) || !CompleteRoster(auction, owners))
 		{
 			return false;
 		}
@@ -127,22 +130,16 @@ internal sealed class Cn115RaidAuctionEconomy(SqliteInventoryStore inventory, Pv
 		}
 		if (lot.Bidder != 0L && lot.Bidder != actor.Character)
 		{
-			SpecialDungeonOwner? prevOwner = owners.FirstOrDefault((SpecialDungeonOwner o) => o.Character == lot.Bidder);
-			if (prevOwner != null)
-			{
-				list.Add(MailPlan(prevOwner, id, $"refund:{auction.Index}:{auction.Revision}", new _003C_003Ez__ReadOnlySingleElementList<MailAttachment>(MailAttachment.Gold((uint)lot.Bid)), now));
-			}
+			var prevOwner = owners.Single(o => o.Character == lot.Bidder);
+			list.Add(MailPlan(prevOwner, id, $"refund:{auction.Index}:{auction.Revision}", [MailAttachment.Gold((uint)lot.Bid)], now));
 		}
-		if (!inventory.ApplyStandaloneAuctionEconomy(list))
-		{
-			return false;
-		}
-		return auction.Bid(actor.Character, amount, now, prices, timing);
+		return auction.CommitStandalone(next => next.Bid(actor.Character, amount, now, prices, timing),
+			() => inventory.ApplyStandaloneAuctionEconomy(list));
 	}
 
 	public bool SettleStandalone(string id, DateTimeOffset now, RaidAuction auction, SpecialDungeonOwner[] owners, PvfRaidAuctionRules.Timing timing)
 	{
-		if (auction.State != RaidAuction.Stage.Bidding || now < auction.Due)
+		if (auction.State != RaidAuction.Stage.Bidding || now < auction.Due || !CompleteRoster(auction, owners))
 		{
 			return false;
 		}
@@ -156,11 +153,7 @@ internal sealed class Cn115RaidAuctionEconomy(SqliteInventoryStore inventory, Pv
 			for (int i = 0; i < auction.Eligible.Count; i++)
 			{
 				long character = auction.Eligible[i];
-				SpecialDungeonOwner? owner = owners.FirstOrDefault((SpecialDungeonOwner o) => o.Character == character);
-				if (owner == null)
-				{
-					continue;
-				}
+				SpecialDungeonOwner owner = owners.Single(o => o.Character == character);
 				List<MailAttachment> list2 = new List<MailAttachment>();
 				if (character == current.Bidder)
 				{
@@ -181,11 +174,8 @@ internal sealed class Cn115RaidAuctionEconomy(SqliteInventoryStore inventory, Pv
 				}
 			}
 		}
-		if (list.Count > 0 && !inventory.ApplyStandaloneAuctionEconomy(list))
-		{
-			return false;
-		}
-		return auction.Settle(now, timing);
+		return auction.CommitStandalone(next => next.Settle(now, timing),
+			() => list.Count == 0 || inventory.ApplyStandaloneAuctionEconomy(list));
 	}
 
 	private SpecialDungeonEconomy MailPlan(SpecialDungeonOwner owner, string id, string operation, IReadOnlyList<MailAttachment> items, DateTimeOffset now)

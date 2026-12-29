@@ -13,6 +13,9 @@ public static class Cn115StackGrantPlanner
 	public sealed record Plan(CashShopDelivery[] NewItems, InventoryStackUpdate[] Updates);
 
 	public static Plan? Build(IReadOnlyList<InventoryItemRecord> stored, IReadOnlyList<Grant> grants)
+		=> Build(stored, grants, frozenGround: false);
+
+	internal static Plan? Build(IReadOnlyList<InventoryItemRecord> stored, IReadOnlyList<Grant> grants, bool frozenGround)
 	{
 		if (grants.Count > 1024)
 		{
@@ -71,7 +74,7 @@ public static class Cn115StackGrantPlanner
 					}
 					array2 = (updates.TryGetValue(value.Instance, out InventoryStackUpdate value3) ? value3.After : value.State);
 				}
-				if (array2 != null && SameStack(array2, grant.State))
+				if (array2 != null && SameStack(array2, grant.State, frozenGround))
 				{
 					uint num5 = BinaryPrimitives.ReadUInt32LittleEndian(array2.AsSpan(6));
 					if (num5 < grant.StackLimit)
@@ -98,11 +101,12 @@ public static class Cn115StackGrantPlanner
 		return new Plan(inserted.Values.ToArray(), updates.Values.ToArray());
 	}
 
-	private static bool SameStack(byte[] left, byte[] right)
+	private static bool SameStack(byte[] left, byte[] right, bool frozenGround)
 	{
 		if (left.Length == 212 && right.Length == 212 && ((ReadOnlySpan<byte>)left.AsSpan(2, 4)).SequenceEqual((ReadOnlySpan<byte>)right.AsSpan(2, 4)))
 		{
-			return Cn110StackCompatibility.State(left, right);
+			// Match the frozen drop validators: only slot and quantity can differ.
+			return frozenGround ? left.AsSpan(10).SequenceEqual(right.AsSpan(10)) : Cn110StackCompatibility.State(left, right);
 		}
 		return false;
 	}

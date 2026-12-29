@@ -527,6 +527,7 @@ public sealed class ServerComposition : IAsyncDisposable
 			if (inventory != null)
 			{
 				inventory.RosterUnlocks = rosterUnlocks;
+				inventory.TitleUseItems = titleAchievementCatalog?.UseItems;
 			}
 			if (inventory != null)
 			{
@@ -1125,7 +1126,7 @@ public sealed class ServerComposition : IAsyncDisposable
 			}
 			if (!handlers.Any((IGameMessageHandler h) => h.Category == 1 && h.OpCode == 409))
 			{
-				handlers.Add(new Cn115TitleAchievementHandler(titleAchievementStore, () => titleAchievementCatalog, characters, log));
+				handlers.Add(new Cn115TitleAchievementHandler(titleAchievementStore, () => titleAchievementCatalog, characters, log, inventory, titleBookStore, titleCollectionCatalog, config.Game.Bootstrap.ShopEquipmentQuality));
 			}
 			if (!handlers.Any((IGameMessageHandler h) => h.Category == 1 && h.OpCode == 560))
 			{
@@ -1743,6 +1744,7 @@ public sealed class ServerComposition : IAsyncDisposable
 			handlers.Add(new Cn115MonsterDeathHandler(characters, config.Game.Bootstrap, log, progression, tutorial, raidPreparation));
 			handlers.Add(new Cn115MoveMapHandler(characters, config.Game.Bootstrap, log, tutorial));
 			handlers.Add(new Cn115StoryEdgeHandler(characters, config.Game.Bootstrap));
+			handlers.Add(new Cn115TutorialConfirmHandler(characters, config.Game.Bootstrap, progression, tutorial, odyssey));
 			handlers.Add(new Cn115TutorialSettlementHandler(characters, config.Game.Bootstrap, progression, tutorial, log)
 			{
 				Odyssey = odyssey
@@ -1928,6 +1930,7 @@ public sealed class ServerComposition : IAsyncDisposable
 					cn115AcceptQuestHandler.Adventure = adventure;
 					cn115SelectCharacterHandler2.RestoreAdventureAsync = async (GameConnectionState connection, CharacterRecord player, CancellationToken ct) =>
 					{
+						await adventure.DeliverPendingEndkeeperOmenAsync(connection, player, ct);
 						if (training != null)
 						{
 							await training.RestoreAsync(connection, player, ct);
@@ -3473,6 +3476,7 @@ public sealed class ServerComposition : IAsyncDisposable
 						partyCreate.IsOtherGroup = cn115RaidDirectory.Contains;
 						handlers.Add(partyCreate);
 						handlers.Add(new Cn115SetUdpEndpointHandler(log));
+						int partyLinkIndex = handlers.Count;
 						handlers.Add(partyCreate.ConfigurePeerRelay(config.ResolveGameBindAddress(), config.ResolveAdvertiseAddress(),
 							new Cn115PartyDiagnosticHandler(2116, log, parties, cn115RaidDirectory)));
 						handlers.Add(new Cn115PartyDiagnosticHandler(960, log));
@@ -3655,6 +3659,13 @@ public sealed class ServerComposition : IAsyncDisposable
 							raidRecruitment.Legacy = cn115LegacyRaidPreparation;
 							handlers.Add(new Cn115RaidMovieHandler(raidPreparation));
 							handlers.Add(new Cn115RaidBidHandler(raidPreparation));
+							var wire = config.Game.Bootstrap.PartyWire;
+							if (wire.PeerRelayEnabled)
+							{
+								var relay = new Cn115PeerRelay(config.ResolveGameBindAddress(), wire.PeerRelayFirstPort, wire.PeerRelayPortCount);
+								var raidLinks = new Cn115RaidLinks(relay, config.ResolveAdvertiseAddress());
+								handlers[partyLinkIndex] = raidPreparation.AttachCombatLinks(raidLinks, handlers[partyLinkIndex]);
+							}
 							raidPreparation.Recover();
 							legions = new Cn115LegionPreparation(parties, legionCatalog, live.GetPvfSpecialChannels(), new LegionRunStore(sqliteSpecialDungeonStore, sqliteInventoryStore, legionCatalog)
 							{

@@ -74,7 +74,8 @@ public sealed class Cn115Premiums(SqlitePremiumStore store, TimeProvider? time =
 
 	public async Task SendAsync(GameConnectionState connection, long account, CancellationToken ct)
 	{
-		if (connection.Session.AccountId != account)
+		var owner = connection.Session.ReadIdentity();
+		if (owner.Account != account)
 		{
 			return;
 		}
@@ -87,19 +88,17 @@ public sealed class Cn115Premiums(SqlitePremiumStore store, TimeProvider? time =
 		PremiumState[] array = store.List(account);
 		foreach (PremiumState premiumState in array)
 		{
+			if (connection.Session.ReadIdentity() != owner) return;
 			await connection.Sink.SendAsync(GamePacketCn115.Seal(0, 66, Cn115PacketCipher.Transform(keys, 66, PremiumContractCn115.Build(premiumState.Type, Math.Max(0L, premiumState.UntilSeconds - now)), encrypt: true)), "CN115 persisted premium duration", ct);
 		}
-		if (CubeContract != null)
+		if (CubeContract != null && owner.Character is long character)
 		{
-			long? selectedCharacterId = connection.Session.SelectedCharacterId;
-			if (selectedCharacterId.HasValue)
-			{
-				long valueOrDefault = selectedCharacterId.GetValueOrDefault();
-				await CubeContract.SendSnapshotAsync(connection, account, valueOrDefault, ct);
-			}
+			if (!connection.Session.Owns(owner)) return;
+			await CubeContract.SendSnapshotAsync(connection, account, character, ct);
 		}
 		if (DevilContracts != null)
 		{
+			if (connection.Session.ReadIdentity() != owner) return;
 			await DevilContracts.SendAsync(connection, account, ct);
 		}
 	}

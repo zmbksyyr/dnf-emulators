@@ -5877,6 +5877,51 @@ public sealed partial class Cn115QuestAdventure
 		});
 	}
 
+	// A full bag and mailbox can leave a committed reward pending after the run closes.
+	public async Task DeliverPendingEndkeeperOmenAsync(GameConnectionState c, CharacterRecord player, CancellationToken ct)
+	{
+		if (EndkeeperOmen == null || _inventory == null || c.Disconnected.IsCancellationRequested)
+			return;
+		var owner = c.Session.ReadIdentity();
+		if (owner.Account != player.AccountId || owner.Character != player.Id)
+			return;
+		ct.ThrowIfCancellationRequested();
+		try
+		{
+			if (EndkeeperOmen.DeliverPending(player.AccountId, player.Id) > 0 &&
+				c.Session.Owns(owner) && !c.Disconnected.IsCancellationRequested)
+			{
+				c.MailPollAt = 0;
+				await _inventory.SendBagsAsync(c, player, ct);
+			}
+		}
+		catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or InvalidDataException or
+			ArgumentException or InvalidOperationException or OverflowException or KeyNotFoundException)
+		{
+			_log.Write(ProtocolLogLevel.Warn, "ENDKEEPER", "Omen recovery deferred: " + ex.GetType().Name, c.ConnectionId);
+		}
+	}
+
+	private async Task CommitEndkeeperOmenAsync(GameConnectionState c, QuestAdventureState run, CancellationToken ct)
+	{
+		if (run.Abyss == null || run.EndkeeperOmen is not { } decision || EndkeeperOmen == null ||
+			decision.Dungeon != run.Profile.Id || c.QuestAdventure != run ||
+			c.Session.AccountId != decision.AccountId || c.Session.SelectedCharacterId != decision.CharacterId)
+			return;
+
+		// The database receipt is authoritative. An older recovery snapshot could have marked
+		// the roll committed before delivery succeeded, or missed a transaction that did succeed.
+		var outcome = EndkeeperOmen.CommitOmen(decision, run.RunId);
+		if (run.EndkeeperOmenCommitted != outcome.Saved)
+		{
+			run.EndkeeperOmenCommitted = outcome.Saved;
+			SaveDurableTunerR167(run);
+		}
+		if (outcome.RewardsGranted > 0 && _inventory != null &&
+			_characters.Find(decision.AccountId, decision.CharacterId) is { } player)
+			await _inventory.SendBagsAsync(c, player, ct);
+	}
+
 	private async Task TryClear(GameConnectionState c, QuestAdventureState run, CancellationToken ct)
 	{
 		if (run.Conquest115 != null || run.AsrahanScriptorium != null || run.AsrahanLibrary != null || run.AsrahanPre != null || run.Legion != null || run.Raid != null || run.TotalWar != null || run.Meister != null || run.Castle != null || run.Seon != null || run.Oculus != null || run.BlackPurgatory != null || run.Tayberrs != null || run.Arbitrator != null || run.Storm != null || run.Assault != null || run.RubyCurse != null || run.Watcher != null || run.SpiritHeaven != null || run.Grief != null || run.Dazzlement != null || run.Grave != null || run.Inflorescence != null || run.Profile.IsTrainingRoom)
@@ -5894,18 +5939,8 @@ public sealed partial class Cn115QuestAdventure
 			return;
 		}
 		run.Clear = true;
-		if ((object)run.Abyss != null && run.EndkeeperOmen != null && EndkeeperOmen != null && !run.EndkeeperOmenCommitted)
-		{
-			run.EndkeeperOmenCommitted = true;
-			if (EndkeeperOmen.CommitOmen(run.EndkeeperOmen, run.RunId).RewardsGranted > 0 && _inventory != null)
-			{
-				CharacterRecord characterRecord = _characters.Find(run.EndkeeperOmen.AccountId, run.EndkeeperOmen.CharacterId);
-				if (characterRecord != null)
-				{
-					await _inventory.SendBagsAsync(c, characterRecord, ct);
-				}
-			}
-		}
+		if (run.EndkeeperOmen != null)
+			await CommitEndkeeperOmenAsync(c, run, ct);
 		SaveDurablePaidRecoveryR159(run);
 		SaveDurableOrdinarySoloR302(run);
 		SaveDurableStorySoloR319(run);
@@ -6839,7 +6874,9 @@ public sealed partial class Cn115QuestAdventure
 					return true;
 				}
 				num3 = op;
-				if (((num3 == 36 || num3 == 42) ? 1 : 0) != 0 && run == null && c.TutorialSettlementSent && !c.TutorialReturnSent)
+				// C475 can persist completion before C46. C42 still belongs to the tutorial until town return.
+				if (run == null && !c.TutorialReturnSent &&
+					((c.TutorialSettlementSent && num3 is 36 or 42) || (c.TutorialConfirmationSaved && num3 == 42)))
 				{
 					return false;
 				}
@@ -7506,6 +7543,8 @@ public sealed partial class Cn115QuestAdventure
 						if (run.TunerBattle != null && run.Clear)
 						{
 							Cn110TownReturnOwnershipR780.Lease tunerClearOwner = Cn110TownReturnOwnershipR780.Capture(c, run, character.AccountId, character.Id);
+							if (run.EndkeeperOmen != null)
+								await CommitEndkeeperOmenAsync(c, run, ct);
 							if (!Cn110TownReturnOwnershipR780.Current(c, tunerClearOwner))
 							{
 								return true;
@@ -7671,6 +7710,12 @@ public sealed partial class Cn115QuestAdventure
 						}
 						await Send(c, 0, 38, MonsterDeathCn115.Build(monster, Convert.FromHexString(_options.MonsterDeathTrailerHex)), ct);
 						_log.Write(ProtocolLogLevel.Info, "SCENE", $"Retired published actor quest={run.Profile.Quest} map={room.Map.MapId} actor={monster} template={areaId} first={syncedBeforeN30}; no combat reward", c.ConnectionId);
+						// This branch exits before combat fan-out. Retire the same scene actor
+						// on the other clients, still without granting a kill or a drop.
+						if (syncedBeforeN30 && run.OrdinaryPartyR175 != null)
+							await OrdinaryPartyShareDeathR175(run, monster, users, ct);
+						if (syncedBeforeN30 && run.TunerBattle != null)
+							await TunerShareDeath(run, monster, users, ct);
 						if (room.ClearSignalEntities.Contains(monster) && Cn115CheckpointQuests.CapturedActor(areaId) && _progression.Chain?.Objective(run.Profile.Quest) is PvfQuestObjectives.Checkpoints checkpoints && Cn115CheckpointQuests.Verified(run.Profile.Quest, checkpoints))
 						{
 							uint num7 = Cn115CheckpointQuests.ProgressMask(run.Profile.Quest, checkpoints);
@@ -8355,6 +8400,12 @@ public sealed partial class Cn115QuestAdventure
 				{
 					return true;
 				}
+				if (op == 46 && Cn110SettlementRequest.HasSupportedFrameLength(frame.Length) &&
+					run is { Clear: true, EndkeeperOmen: not null })
+				{
+					await CommitEndkeeperOmenAsync(c, run, ct);
+					if (c.QuestAdventure != run) return true;
+				}
 				if (op == 46 && Cn110SettlementRequest.HasSupportedFrameLength(frame.Length) && run != null && run.Clear && run.Settled && run.Profile.Ordinary && !run.Profile.IsWeiyang)
 				{
 					Cn115PacketCipher.Transform(keys, op, frame.Span.Slice(13), encrypt: false);
@@ -8395,54 +8446,40 @@ public sealed partial class Cn115QuestAdventure
 					Cn115OrdinaryCards.Plan cards = run.Cards;
 					if ((object)cards != null && OrdinaryCards != null)
 					{
+						var cardOwner = c.Session.ReadIdentity();
 						if (op == 70 && frame.Length == 13)
 						{
-							bool wasWarmedBeforeN30 = cards.FreeClaimed || OrdinaryCards.Claim(character, run, paid: false, allowMail: true);
-							if (wasWarmedBeforeN30)
-							{
-								CommitCardClaimDeliveryR286(c, character, run, paid: false);
-							}
-							await Send(c, 1, 70, Cn110CardDelivery.Layout(wasWarmedBeforeN30 ? ((ushort?)null) : new ushort?(4)), ct);
-							if (wasWarmedBeforeN30)
-							{
-								AcknowledgeCardClaimDeliveryR286(c, character, run, paid: false);
-							}
-							if (wasWarmedBeforeN30)
-							{
-								await PublishOrdinaryCardClaimR90Async(c, character, ct);
-							}
-							if (wasWarmedBeforeN30)
-							{
-								c.MailPollAt = 0L;
-							}
+							bool claimedFree = cards.FreeClaimed || OrdinaryCards.Claim(character, run, paid: false, allowMail: true);
+							bool queuedCard = claimedFree && CommitCardClaimDeliveryR286(c, character, run, paid: false, responseOp: 70);
+							await Send(c, 1, 70, Cn110CardDelivery.Layout(claimedFree ? null : (ushort)4, run), ct);
+							if (!claimedFree || !c.Session.Owns(cardOwner) || c.QuestAdventure != run || c.Disconnected.IsCancellationRequested)
+								return true;
+							await PublishOrdinaryCardClaimR90Async(c, character, ct);
+							if (!c.Session.Owns(cardOwner) || c.QuestAdventure != run || c.Disconnected.IsCancellationRequested)
+								return true;
+							if (queuedCard) AcknowledgeCardClaimDeliveryR286(c, character, run, paid: false);
+							c.MailPollAt = 0L;
 							await SendSettlementCardsClosed261Async(c, run.Profile.Id, ct, character, run);
 							return true;
 						}
 						if ((op == 71 && frame.Length == 21) || (op == 1426 && frame.Length == 13))
 						{
-							bool wasWarmedBeforeN30 = false;
+							bool paidSelection = false;
 							if (op == 71)
 							{
 								byte[] array32 = Cn115PacketCipher.Transform(keys, op, frame.Span.Slice(13), encrypt: false);
-								wasWarmedBeforeN30 = DungeonCardSelectionCn115.PaidRequest(array32) == 0;
-								if (!wasWarmedBeforeN30 && DungeonCardSelectionCn115.FreeRequest(array32) != 0)
+								if (!Cn115OrdinaryCards.TrySelection(array32, Cn115OrdinaryCards.OwnSeat(run), out paidSelection))
 								{
 									return true;
 								}
 							}
-							bool syncedBeforeN30 = OrdinaryCards.Claim(character, run, wasWarmedBeforeN30);
-							if (syncedBeforeN30)
-							{
-								CommitCardClaimDeliveryR286(c, character, run, wasWarmedBeforeN30);
-							}
-							await Send(c, 1, 71, Cn115OrdinaryCards.Selection(cards, syncedBeforeN30 ? ((ushort?)null) : new ushort?(4)), ct);
-							if (syncedBeforeN30)
-							{
-								AcknowledgeCardClaimDeliveryR286(c, character, run, wasWarmedBeforeN30);
-							}
-							if (syncedBeforeN30)
+							bool cardClaimed = OrdinaryCards.Claim(character, run, paidSelection);
+							bool queuedCard = cardClaimed && CommitCardClaimDeliveryR286(c, character, run, paidSelection, responseOp: 71);
+							bool cardDelivered = await SendOrdinarySelectionAsync(c, run, cards, cardClaimed, ct);
+							if (cardClaimed && cardDelivered && c.Session.Owns(cardOwner) && c.QuestAdventure == run && !c.Disconnected.IsCancellationRequested)
 							{
 								await PublishOrdinaryCardClaimR90Async(c, character, ct);
+								if (queuedCard) AcknowledgeCardClaimDeliveryR286(c, character, run, paidSelection);
 							}
 							return true;
 						}

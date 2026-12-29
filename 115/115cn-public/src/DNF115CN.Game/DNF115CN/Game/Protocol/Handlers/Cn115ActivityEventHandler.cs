@@ -30,22 +30,23 @@ public sealed class Cn115ActivityEventHandler(ushort opcode, Cn115ActivityEvents
 			log.Write(ProtocolLogLevel.Warn, "ACTIVITY", $"C{opcode} rejected: {ex.Message}", connection.ConnectionId);
 			return;
 		}
-		if (command.Event == 662)
+		var owner = connection.Session.ReadIdentity();
+		if (!connection.Session.Owns(owner)) return;
+		if (command.Event == 662 && training != null)
 		{
-			if (training != null)
-			{
-				await training.HandleAsync(connection, frame, ct);
-			}
+			await training.HandleAsync(connection, frame, ct);
 			return;
 		}
-		bool flag = events != null;
-		if (flag)
+		if (events != null && await events.HandleAsync(connection, opcode, command, ct)) return;
+		if (!connection.Session.Owns(owner)) return;
+		// C680 is a claim. C681 also carries one-way UI probes: e.g. 2791/2938
+		// at login had no paired S681 in the captured traffic.
+		if (opcode == 680 || command.Event is 313 or 2662 or 2833 or 2966)
 		{
-			flag = await events.HandleAsync(connection, opcode, command, ct);
+			byte[] failure = ActivityEventCn115.Failure(opcode, ActivityEventCn115.SilentError, command.Event);
+			await connection.Sink.SendAsync(GamePacketCn115.Seal(1, opcode,
+				Cn115PacketCipher.Transform(cn115KeyMaterial, opcode, failure, encrypt: true)), "CN115 unavailable activity", ct);
 		}
-		if (!flag)
-		{
-			log.Write(ProtocolLogLevel.Info, "ACTIVITY", $"C{opcode} event={command.Event} words={string.Join(',', command.Words)} 尚未接入或活动未开启，只记录", connection.ConnectionId);
-		}
+		log.Write(ProtocolLogLevel.Info, "ACTIVITY", $"C{opcode} event={command.Event} inactive or unsupported", connection.ConnectionId);
 	}
 }

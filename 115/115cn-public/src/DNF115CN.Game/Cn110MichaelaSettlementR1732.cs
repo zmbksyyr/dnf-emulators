@@ -292,6 +292,7 @@ public sealed partial class Cn115RaidPreparation
         byte[] departure = DeliveryIdentityR1732(578,remove);
         if (PartyRunStoreR1729 == null ||
             !PartyRunStoreR1729.AcknowledgePartyMemberR1725(owner,runId,"departed",departure,[1],rewardlessDeparture: rewardless)) return;
+        lobby.DepartedAfterSettlement.Add(character);
         try
         {
             InvokeSeasonRaidClear(account, character, Cn110MichaelaSingleAwardsR1730.Raid, rewardDifficulty, runId);
@@ -313,7 +314,10 @@ public sealed partial class Cn115RaidPreparation
             if (!rewardless && lobby.Mode == MichaelaMode.Hard && !lobby.HardAuctionOpened && Auction != null && MichaelaHardRules.HardAuctionEnabled)
             {
                 lobby.HardAuctionOpened = true;
-                long[] bidders = roster.Members.Select(m => m.Character).Distinct().ToArray();
+                // Refunds, winner mail and gold shares belong to the original eligible roster,
+                // not to the connections remaining when the clock expires.
+                lobby.HardAuctionOwners = roster.Members.Select(m => new SpecialDungeonOwner(m.Account, m.Character)).ToArray();
+                long[] bidders = lobby.HardAuctionOwners.Select(m => m.Character).ToArray();
                 lobby.HardAuction = Auction.OpenMichaelaHard(bidders, Clock.GetUtcNow(), Random.Shared, MichaelaHardRules.HardAuctionProbabilityBps);
                 if (lobby.HardAuction != null)
                 {
@@ -335,7 +339,7 @@ public sealed partial class Cn115RaidPreparation
         if (lobby.HardAuction is not { } auction || projection == null || Auction == null) return;
         var recipients = group.Members.Where(Current).Select(m => m.Connection!).ToArray();
         if (recipients.Length == 0) return;
-        var owners = group.Members.Select(m => new SpecialDungeonOwner(m.Account, m.Character)).ToArray();
+        var owners = lobby.HardAuctionOwners;
         DateTimeOffset now = Clock.GetUtcNow();
         byte[]? members2061 = !lobby.HardAuctionModelSent ? projection.AuctionMembers(owners, auction) : null;
         byte[]? preview2060 = !lobby.HardAuctionModelSent ? projection.AuctionPreview(auction, 0) : null;
@@ -380,7 +384,7 @@ public sealed partial class Cn115RaidPreparation
     {
         if (lobby.HardAuction is not { } auction || projection == null || Auction == null) return;
         if (c.Disconnected.IsCancellationRequested || c.StreamBroken || c.Cn115KeyMaterial is not { Length: 334 }) return;
-        var owners = group.Members.Select(m => new SpecialDungeonOwner(m.Account, m.Character)).ToArray();
+        var owners = lobby.HardAuctionOwners;
         DateTimeOffset now = Clock.GetUtcNow();
         await TrySend(c, 0, 2061, projection.AuctionMembers(owners, auction), ct);
         await TrySend(c, 0, 2060, projection.AuctionPreview(auction, 0), ct);
@@ -409,7 +413,7 @@ public sealed partial class Cn115RaidPreparation
         if (lobby.HardAuction is not { } auction || Auction == null || PartyRunStoreR1729 == null) return;
         if (auction.State != RaidAuction.Stage.Complete && now >= auction.Due)
         {
-            var owners = group.Members.Select(m => new SpecialDungeonOwner(m.Account, m.Character)).ToArray();
+            var owners = lobby.HardAuctionOwners;
             try
             {
                 if (Auction.AdvanceMichaelaHard(lobby.Owner, lobby.Id, PartyRunStoreR1729, now, auction, owners))
@@ -444,23 +448,30 @@ public sealed partial class Cn115RaidPreparation
         if (c.Cn115KeyMaterial is not { Length: 334 } keys || c.QuestAdventure != null || c.Disconnected.IsCancellationRequested) return false;
         Cn115RaidDirectory.Snapshot? snap = raids.Find(c);
         if (snap == null || !michaelaLobbies.TryGetValue(snap.Key, out var lobby) || lobby.HardAuction is not { } auction) return false;
-        if (c.Session.AccountId is not long acc || c.Session.SelectedCharacterId is not long ch) return true;
+        var session = c.Session.ReadIdentity();
+        if (session.Account is not long acc || session.Character is not long ch ||
+            !snap.Members.Any(m => m.Account == acc && m.Character == ch && m.Connection == c && Current(m))) return true;
+        bool accepted = false;
         try
         {
             byte[] plain = Cn115PacketCipher.Transform(keys, 1902, frame.Span.Slice(13), encrypt: false);
             RaidAuctionCn115.Request req = RaidAuctionCn115.ParseBid(plain);
             var actor = new SpecialDungeonOwner(acc, ch);
-            var owners = snap.Members.Select(m => new SpecialDungeonOwner(m.Account, m.Character)).ToArray();
+            var owners = lobby.HardAuctionOwners;
             long previousBidder = auction.Current?.Bidder ?? 0L;
             string reqKey = $"michaela-bid:{process}:{c.ConnectionId}:{ch}:{BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11))}";
+            bool replay = auction.StandaloneBids.ContainsKey(reqKey);
             if (!Auction.BidMichaelaHard(actor, lobby.Id, PartyRunStoreR1729, reqKey, plain[..5], req.Quick, req.Amount, Clock.GetUtcNow(), auction, owners))
             {
                 await TrySend(c, 1, 1902, projection.AuctionFailure(), ct);
             }
             else
             {
+                accepted = true;
                 await TrySend(c, 1, 1902, new byte[1] { 1 }, ct);
-                await projection.RewardInventory(c, ct);
+                if (replay && c.Session.Owns(session) && auction.Current != null)
+                    await TrySend(c, 1, 1902, projection.AuctionUpdate(auction, owners, 0, Clock.GetUtcNow()), ct);
+                if (c.Session.Owns(session)) await projection.RewardInventory(c, ct);
                 if (previousBidder != 0 && previousBidder != ch)
                 {
                     foreach (var pm in snap.Members.Where(m => m.Character == previousBidder && Current(m)))
@@ -469,10 +480,11 @@ public sealed partial class Cn115RaidPreparation
                 await PublishMichaelaHardAuctionAsync(snap, lobby, ct);
             }
         }
-        catch (Exception ex) when (ex is InvalidDataException or ArgumentException or OverflowException)
+        catch (Exception ex) when (ex is InvalidDataException or ArgumentException or OverflowException or System.Data.Common.DbException)
         {
-            log.Write(ProtocolLogLevel.Warn, "RAID", "Michaela C1902 rejected: " + ex.Message, c.ConnectionId);
-            await TrySend(c, 1, 1902, projection.AuctionFailure(), ct);
+            log.Write(ProtocolLogLevel.Warn, "RAID", accepted ? "Michaela C1902 committed; refresh interrupted" :
+                "Michaela C1902 rejected", c.ConnectionId);
+            if (!accepted && c.Session.Owns(session)) await TrySend(c, 1, 1902, projection.AuctionFailure(), ct);
         }
         return true;
     }

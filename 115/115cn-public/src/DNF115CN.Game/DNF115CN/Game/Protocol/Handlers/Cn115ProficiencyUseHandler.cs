@@ -104,6 +104,12 @@ public sealed class Cn115ProficiencyUseHandler(ICharacterStore characters, Sqlit
 				(int newLevel, long newExperience) = Cn115ProficiencyLeveling.Apply(oldLevel, oldExperience, checked(perUse * count));
 				if (oldLevel == newLevel && oldExperience == newExperience)
 					throw new InvalidDataException("Proficiency already at maximum");
+				// C30 acknowledges the whole batch, not a partial count. Reject it if
+				// even one fewer capsule would already have reached the same cap.
+				if (count > 1 && newLevel == Cn115ProficiencyLeveling.MaxLevel &&
+					newExperience == Cn115ProficiencyLeveling.MaxLevelExperience &&
+					Cn115ProficiencyLeveling.Apply(oldLevel, oldExperience, checked(perUse * (count - 1))) == (newLevel, newExperience))
+					throw new InvalidDataException("Proficiency batch exceeds the remaining capacity");
 				response = BuildSuccess(slot);
 				InventoryUseResult result = store.UseOnce(account, characterId, key, body, source, remaining, Array.Empty<InventoryGrant>(), response,
 					proficiency: new CharacterProficiencyChange(proficiency == null ? -1 : oldLevel, oldExperience, newLevel, newExperience))

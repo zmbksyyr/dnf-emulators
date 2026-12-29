@@ -46,9 +46,14 @@ public sealed class Cn115SoleEquipment(SqliteInventoryStore store, Cn115Inventor
 			}
 			inventoryItemRecord = readOnlyList.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(request.Space, request.Slot)) ?? throw new InvalidDataException("Missing owned sole equipment");
 			byte b = SoleEquipmentCn115.Quality(inventoryItemRecord.State);
-			if (BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(2)) != inventoryItemRecord.Item || (object)inventory.Rule(inventoryItemRecord.Item) == null)
+			// As with awakening, a sorting lock does not prevent an in-place change.
+			if (BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(2)) != inventoryItemRecord.Item
+				|| (object)inventory.Rule(inventoryItemRecord.Item) == null
+				|| inventoryItemRecord.State[13] != 0
+				|| inventoryItemRecord.State[109] != 0
+				|| Cn115ItemExpiration.IsExpired(inventoryItemRecord.State, null, store.Clock.GetUtcNow(), inventory.ItemsNeverExpire))
 			{
-				throw new InvalidDataException("Invalid sole equipment identity");
+				throw new InvalidDataException("Invalid, locked, sealed or expired sole equipment");
 			}
 			PvfSoleEquipmentCatalog.Rule rule = catalog.Find(inventoryItemRecord.Item) ?? throw new InvalidDataException("Not a PVF sole equipment");
 			if (b >= rule.Maximum)

@@ -541,7 +541,7 @@ public sealed partial class Cn115ActivityEvents
 		ActivityEventRecord activityEventRecord = store.Find(character.AccountId, 331);
 		AttendanceState attendanceState = Attendance(activityEventRecord, script);
 		ActivityClaimStatus status = ActivityClaimStatus.Conflict;
-		if (day < (uint)attendanceState.Days)
+		if (character.Level >= script.LevelLimit && day < (uint)attendanceState.Days && day < script.Days.Length && day < 32)
 		{
 			string text = $"day:{day}";
 			string fingerprint = Fingerprint(331, script.Edition, text, script.Days[day].Items);
@@ -594,11 +594,16 @@ public sealed partial class Cn115ActivityEvents
 
 	private async Task HoneyTimeAsync(GameConnectionState connection, CharacterRecord character, PvfHoneyTimeScript script, uint group, uint index, ushort replyOpcode, CancellationToken ct)
 	{
+		var owner = Cn110ProjectionIdentityR1680.Capture(connection, character);
+		bool CurrentOwner() => Cn110ProjectionIdentityR1680.Owns(connection, character, owner);
+		if (!CurrentOwner()) return;
 		FlushConnection(connection);
 		if (group == 0)
 		{
 			await SendHoneyTimeAsync(connection, character.AccountId, script, ct);
+			if (!CurrentOwner()) return;
 			await ReplyAsync(connection, 313, ActivityClaimStatus.Applied, Array.Empty<uint>(), ct, replyOpcode);
+			if (!CurrentOwner()) return;
 			return;
 		}
 		ActivityEventRecord activityEventRecord = store.Find(character.AccountId, 313);
@@ -642,7 +647,9 @@ public sealed partial class Cn115ActivityEvents
 		// Projection receipts recover interrupted delivery; they must not suppress a new live click.
 		// The native callback identifies the daily/period group and the selected reward index.
 		await SendHoneyTimeAsync(connection, character.AccountId, script, ct);
+		if (!CurrentOwner()) return;
 		await ReplyAsync(connection, 313, status, new uint[2] { group, index }, ct, replyOpcode);
+		if (!CurrentOwner()) return;
 		if ((uint)status <= 1u && projectionStageR440 < 1)
 			store.AdvanceProjectionR119(character.AccountId, character.Id, 313, script.Edition, text, 1, Now);
 		if ((uint)status <= 1u && projectionStageR440 < 2)
@@ -651,6 +658,7 @@ public sealed partial class Cn115ActivityEvents
         {
             if (group == 1)
                 await RecordHoneySpecR71AAsync(connection, character, honeyState.Day, index, ct);
+                if (!CurrentOwner()) return;
             store.AdvanceProjectionR820(character.AccountId, character.Id, 313,
                 script.Edition, text, 3, Now);
         }
@@ -718,11 +726,16 @@ public sealed partial class Cn115ActivityEvents
 
 	private async Task ConnectionAsync(GameConnectionState connection, CharacterRecord character, PvfPeriodConnectionScript script, ActivityEventCn115.Command command, CancellationToken ct)
 	{
+		var owner = Cn110ProjectionIdentityR1680.Capture(connection, character);
+		bool CurrentOwner() => Cn110ProjectionIdentityR1680.Owns(connection, character, owner);
+		if (!CurrentOwner()) return;
 		FlushConnection(connection);
 		if (command.Word(0) == 1)
 		{
 			await SendConnectionAsync(connection, character.AccountId, script, anchor: true, ct);
+			if (!CurrentOwner()) return;
 			await ReplyAsync(connection, 387, ActivityClaimStatus.Applied, Array.Empty<uint>(), ct);
+			if (!CurrentOwner()) return;
 			return;
 		}
 		ActivityEventRecord activityEventRecord = store.Find(character.AccountId, 387);
@@ -742,7 +755,7 @@ public sealed partial class Cn115ActivityEvents
 			{
 				Claimed = (connectionState.Claimed | (uint)((count > 0 && count < 32) ? (1 << count) : 0))
 			};
-			if ((object)accumulated != null && BitOperations.PopCount(connectionState.Signed) >= count && (connectionState.Claimed & (uint)(1 << count)) == 0)
+			if ((object)accumulated != null && count is > 0 and < 32 && BitOperations.PopCount(connectionState.Signed) >= count && (connectionState.Claimed & (uint)(1 << count)) == 0)
 			{
 				ActivityRewardItem item = accumulated.Item;
 				title = accumulated.Title;
@@ -793,11 +806,13 @@ public sealed partial class Cn115ActivityEvents
 		if (projectionStageR440 < 1)
 		{
 			await SendConnectionAsync(connection, character.AccountId, script, anchor: false, ct);
+			if (!CurrentOwner()) return;
 			if ((uint)status <= 1u) store.AdvanceProjectionR119(character.AccountId, character.Id, 387, script.Edition, text, 1, Now);
 		}
 		if (projectionStageR440 < 2)
 		{
 			await ReplyAsync(connection, 387, status, new uint[2] { 2u, target }, ct);
+			if (!CurrentOwner()) return;
 			if ((uint)status <= 1u) store.AdvanceProjectionR119(character.AccountId, character.Id, 387, script.Edition, text, 2, Now);
 		}
 		if ((uint)status <= 1u) store.CompleteProjectionR440(character.AccountId, character.Id, 387, script.Edition, text, 2);

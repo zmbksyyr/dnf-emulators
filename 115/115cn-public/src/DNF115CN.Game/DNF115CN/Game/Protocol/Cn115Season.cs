@@ -172,21 +172,12 @@ public sealed class Cn115Season
             {
                 return false;
             }
-            SeasonLevelState? updated = _store.ClaimStage(character.AccountId, _catalog.SeasonId, reward.BitMask, reward.Level, _catalog.Level);
+            SeasonLevelState? updated = _store.ClaimStage(character.AccountId, character.Id, _catalog.SeasonId,
+                reward.BitMask, reward.Level, _catalog.Level, plan.NewItems, plan.Updates);
             if (updated == null)
             {
                 _log.Write(ProtocolLogLevel.Warn, "CN115-SEASON", "Mist Oath state or inventory changed concurrently", connection.ConnectionId);
                 return false;
-            }
-            int index = 0;
-            foreach (CashShopDelivery delivery in plan.NewItems)
-            {
-                string grantKey = $"season-stage:{character.AccountId}:{_catalog.SeasonId}:{reward.Level}:{index++}";
-                if (!_inventory.Store.Grant(character.AccountId, character.Id, grantKey, delivery.Item, delivery.Address,
-                        delivery.State, delivery.Sockets, delivery.Auxiliary, delivery.AvatarSuffix))
-                {
-                    _log.Write(ProtocolLogLevel.Warn, "CN115-SEASON", "Mist Oath stage reward grant skipped " + grantKey, connection.ConnectionId);
-                }
             }
             _log.Write(ProtocolLogLevel.Info, "CN115-SEASON", $"CN115 saved Mist Oath stage reward={stage} bit={reward.BitMask}", connection.ConnectionId);
             if (!connection.Session.Owns(stamp)) return true;
@@ -241,7 +232,7 @@ public sealed class Cn115Season
                 return false;
             }
             Cn115StackGrantPlanner.Plan? plan = _planning.Plan(stored, new[] { (item, 1u) });
-            if (plan == null)
+            if (plan == null || plan.NewItems.Length != 1 || plan.NewItems[0].Item != item || plan.Updates.Length != 0)
             {
                 _log.Write(ProtocolLogLevel.Warn, "CN115-SEASON", "Mist Oath reward does not fit the owned inventory", connection.ConnectionId);
                 return false;
@@ -252,22 +243,12 @@ public sealed class Cn115Season
             }
             byte[] name = Encoding.UTF8.GetBytes(character.Name ?? string.Empty);
             uint createdAt = checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-            SeasonLevelState? updated = _store.AcquireOath(character.AccountId, _catalog.SeasonId,
-                _catalog.MaximumOathAcquisitions, _catalog.AcquisitionCount, item, name, createdAt);
+            SeasonLevelState? updated = _store.AcquireOath(character.AccountId, character.Id, _catalog.SeasonId,
+                _catalog.MaximumOathAcquisitions, _catalog.AcquisitionCount, plan.NewItems[0], name, createdAt);
             if (updated == null)
             {
                 _log.Write(ProtocolLogLevel.Warn, "CN115-SEASON", "Mist Oath state or inventory changed concurrently", connection.ConnectionId);
                 return false;
-            }
-            int deliveryIndex = 0;
-            foreach (CashShopDelivery delivery in plan.NewItems)
-            {
-                string grantKey = $"season-oath:{character.AccountId}:{_catalog.SeasonId}:{updated.Acquisitions}:{deliveryIndex++}";
-                if (!_inventory.Store.Grant(character.AccountId, character.Id, grantKey, delivery.Item, delivery.Address,
-                        delivery.State, delivery.Sockets, delivery.Auxiliary, delivery.AvatarSuffix))
-                {
-                    _log.Write(ProtocolLogLevel.Warn, "CN115-SEASON", "Mist Oath acquisition grant skipped " + grantKey, connection.ConnectionId);
-                }
             }
             _log.Write(ProtocolLogLevel.Info, "CN115-SEASON", $"CN115 saved Mist Oath oath={index} item={item}", connection.ConnectionId);
             if (!connection.Session.Owns(stamp)) return true;

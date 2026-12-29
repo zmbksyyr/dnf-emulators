@@ -33,6 +33,8 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 
 	internal SqliteInventoryStore Store => store;
 
+	public IReadOnlySet<uint>? TitleUseItems { get; set; }
+
 	public Cn115Skills? Skills { get; set; }
 
 	public Cn110TutorialRewards? TutorialRewards { get; set; }
@@ -741,13 +743,19 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 			}
 			return NewItemState(item, 46242u);
 		}
-		if ((object)stackables?.FindStackable(item) == null)
+		PvfContentRecord groundItem = stackables?.FindStackable(item);
+		if (groundItem == null)
 		{
 			throw new InvalidDataException($"Missing ground material {item}");
 		}
 		byte[] array = new byte[212];
 		BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(2), item);
 		BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(6), count);
+		// Frozen drops are verified byte-for-byte on pickup. Set the deadline before freezing.
+		if (ItemsNeverExpire && DevilContracts?.QuestHelpers.Contains(item) != true &&
+			(groundItem.Sections.TryGetProperty("[expiration date]", out _) ||
+			 groundItem.Sections.TryGetProperty("[fatiguetime monthly delete]", out _)))
+			Cn115ItemExpiration.MarkPermanent(array, dated: true);
 		return array;
 	}
 
@@ -1877,6 +1885,7 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 	public async Task SendBagsAsync(GameConnectionState connection, CharacterRecord character, CancellationToken ct, bool includeSymbolResonance)
 	{
 		LogicalSession.IdentityStamp stamp = connection.Session.ReadIdentity();
+		if (stamp.Account != character.AccountId || stamp.Character != character.Id || !connection.Session.Owns(stamp)) return;
 		connection.FullInventorySent = null;
 		ReconcileUnavailableItems(character);
 		EnsureFixedExpirations(character);
@@ -1888,23 +1897,27 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 		EnsureCharmSlots(character);
 		EnsureCreatureSlots(character);
 		EnsureEquipmentOptions(character);
+		if (!connection.Session.Owns(stamp)) return;
 		if (Creatures != null)
 		{
 			await Creatures.SendListAsync(connection, character, ct);
+			if (!connection.Session.Owns(stamp)) return;
 		}
 		InventoryCraftState craftView = store.ReadCraftState(character.AccountId, character.Id);
 		byte[][] array = BuildBags(connection, character, craftView.Items, craftView.Gold);
 		byte[][] array2 = array;
 		foreach (byte[] array3 in array2)
 		{
+			if (!connection.Session.Owns(stamp)) return;
 			await connection.Sink.SendAsync(array3, "CN115 owned inventory snapshot", ct);
 		}
+		if (!connection.Session.Owns(stamp)) return;
 		await SendAvatarSourcePositionsAsync(connection, character, ct);
-		if (EmblemUpgrade != null)
+		if (EmblemUpgrade != null && connection.Session.Owns(stamp))
 		{
 			await EmblemUpgrade.SendAsync(connection, character, ct);
 		}
-		if (includeSymbolResonance && SymbolEmblemResonance != null)
+		if (includeSymbolResonance && SymbolEmblemResonance != null && connection.Session.Owns(stamp))
 		{
 			await SymbolEmblemResonance.SendAsync(connection, character, ct);
 		}

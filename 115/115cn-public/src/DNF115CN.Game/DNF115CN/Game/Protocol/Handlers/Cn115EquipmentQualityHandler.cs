@@ -93,7 +93,8 @@ public sealed class Cn115EquipmentQualityHandler(
 			else if (outcome.ConsumedBagAddress.HasValue)
 			{
 				ItemAddress boxAddress = outcome.ConsumedBagAddress.Value;
-				byte[] boxRecord = outcome.BoxRemaining == 0 || outcome.BoxState is not { Length: 212 }
+				// A spent box's old slot may already contain a different item on replay.
+				byte[] boxRecord = outcome.BoxState is not { Length: 212 }
 					? new byte[212]
 					: outcome.BoxState.ToArray();
 				BinaryPrimitives.WriteInt16LittleEndian(boxRecord.AsSpan(0), boxAddress.Slot);

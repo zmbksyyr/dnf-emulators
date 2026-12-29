@@ -75,18 +75,11 @@ public sealed class Cn115ShopPurchaseHandler : IGameMessageHandler
 		{
 			return;
 		}
-		long? accountId = connection.Session.AccountId;
-		if (!accountId.HasValue)
+		var storageIdentity = connection.Session.ReadIdentity();
+		if (storageIdentity.Account is not long account || storageIdentity.Character is not long id || !connection.Session.Owns(storageIdentity))
 		{
 			return;
 		}
-		long account = accountId.GetValueOrDefault();
-		accountId = connection.Session.SelectedCharacterId;
-		if (!accountId.HasValue)
-		{
-			return;
-		}
-		long id = accountId.GetValueOrDefault();
 		CharacterRecord character = _characters.Find(account, id);
 		if ((object)character == null)
 		{
@@ -103,14 +96,14 @@ public sealed class Cn115ShopPurchaseHandler : IGameMessageHandler
 			return;
 		}
 		ushort sequence = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
-		var storageIdentity = connection.Session.ReadIdentity();
-        if (storageIdentity.Account != account || storageIdentity.Character != id || !connection.Session.Owns(storageIdentity)) return;
         HashSet<byte> expandedPersonalStorage = new HashSet<byte>();
 		bool equipmentChanged = false;
 		bool passBought = false;
 		bool boostUpPassBought = false;
 		for (int index = 0; index < cart.Entries.Count; index++)
 		{
+			// Each row is a separate transaction; the previous reply may have switched characters.
+			if (!connection.Session.Owns(storageIdentity)) return;
 			CashShopCn115.PurchaseEntry entry = cart.Entries[index];
 			byte[] requestIdentity = JsonSerializer.SerializeToUtf8Bytes(new
 			{
@@ -154,6 +147,7 @@ public sealed class Cn115ShopPurchaseHandler : IGameMessageHandler
                     }
                     string giftRequestKey = Cn110DailyGiftRequestR111.Key(
                         SystemMallGift.Today(), id, requestIdentity);
+                    if (!connection.Session.Owns(storageIdentity)) return;
                     var daily = SystemMallGift.PurchaseReplaySafe(account, id, giftRequestKey,
                         Convert.ToHexString(SHA256.HashData(requestIdentity)));
                     if (daily.Status is not (Cn110DailyGiftR47.PurchaseStatus.Applied or Cn110DailyGiftR47.PurchaseStatus.Replayed))
@@ -480,6 +474,7 @@ public sealed class Cn115ShopPurchaseHandler : IGameMessageHandler
 					Cn115Inventory.StampPurchasedAvatars(plan.NewItems, product.Item, num, avatarExpiry);
 				long num6 = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 				CashPurchaseGift purchaseGift = purchaseGifts?.Plan(account, key, entry.Commodity, entry.Quantity, num6);
+				if (!connection.Session.Owns(storageIdentity)) return;
 				CashShopResult result = _cash.Purchase(account, id, key, product.Commodity, price, plan.NewItems, goldPrice, plan.Updates, requestIdentity, limit, array2, num6, inventoryExpansionGrant, purchaseGift, storageExpansionGrant, null, cashEquipmentActivation, array, activityStateGrant, avatarExpansionGrant, renameTicket: isRenameTicket);
 				CashShopStatus status = result.Status;
 				if ((uint)status > 1u)
@@ -541,22 +536,28 @@ public sealed class Cn115ShopPurchaseHandler : IGameMessageHandler
 				await SendFailure(25, entry.Commodity, entry.Quantity);
 			}
 		}
+		if (!connection.Session.Owns(storageIdentity)) return;
 		await _balances.SendAsync(connection, account, ct);
+		if (!connection.Session.Owns(storageIdentity)) return;
 		await _inventory.SendBagsAsync(connection, character, ct);
 		if (equipmentChanged)
 		{
+			if (!connection.Session.Owns(storageIdentity)) return;
 			await _inventory.RefreshAsync(connection, character, ct);
 		}
 		if (_premiums != null)
 		{
+			if (!connection.Session.Owns(storageIdentity)) return;
 			await _premiums.SendAsync(connection, account, ct);
 		}
 		if (passBought && _passes != null)
 		{
+			if (!connection.Session.Owns(storageIdentity)) return;
 			await _passes.SendStateAsync(connection, account, ct);
 		}
 		if (boostUpPassBought && _boostUpPass != null)
 		{
+			if (!connection.Session.Owns(storageIdentity)) return;
 			await _boostUpPass.EnsurePurchaseRewardAndNotifyAsync(connection, character, ct);
 		}
 		if (_storage == null)
@@ -565,8 +566,10 @@ public sealed class Cn115ShopPurchaseHandler : IGameMessageHandler
 		}
 		foreach (byte item2 in expandedPersonalStorage)
 		{
+			if (!connection.Session.Owns(storageIdentity)) return;
 			await _storage.SendPersonalCapacityAsync(connection, character, item2, ct);
 		}
+		if (!connection.Session.Owns(storageIdentity)) return;
 		await _storage.SendAsync(connection, character, ct);
 		byte[] BuildSuccess(CashShopCn115.PurchaseEntry purchaseEntry, IReadOnlyList<CashShopCn115.Bonus> bonuses2)
 		{
@@ -575,6 +578,7 @@ public sealed class Cn115ShopPurchaseHandler : IGameMessageHandler
 		}
 		Task SendFailure(ushort error2, uint commodity, uint quantity)
 		{
+			if (!connection.Session.Owns(storageIdentity)) return Task.CompletedTask;
 			// Native 151ca80 uses the same S64 layout for reasons 10 and 20.
             // The deployed Protocol DLL accepts only the three older template reasons.
             byte[] body = CashShopCn115.BuildFailure(error2 is 10 or 20 ? (ushort)25 : error2, commodity, quantity, new byte[5]);
@@ -583,6 +587,7 @@ public sealed class Cn115ShopPurchaseHandler : IGameMessageHandler
 		}
 		Task SendSuccess(byte[] array3)
 		{
+			if (!connection.Session.Owns(storageIdentity)) return Task.CompletedTask;
 			return connection.Sink.SendAsync(array3, "CN115 committed shop purchase", ct);
 		}
 	}

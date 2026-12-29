@@ -38,25 +38,18 @@ public sealed class Cn115StackableUseHandler(ICharacterStore characters, SqliteI
 		{
 			return;
 		}
-		long? accountId = connection.Session.AccountId;
-		if (!accountId.HasValue)
+		var consumableIdentity = connection.Session.ReadIdentity();
+		if (consumableIdentity.Account is not long valueOrDefault || consumableIdentity.Character is not long valueOrDefault2 ||
+			!connection.Session.Owns(consumableIdentity))
 		{
 			return;
 		}
-		long valueOrDefault = accountId.GetValueOrDefault();
-		accountId = connection.Session.SelectedCharacterId;
-		if (!accountId.HasValue)
-		{
-			return;
-		}
-		long valueOrDefault2 = accountId.GetValueOrDefault();
 		CharacterRecord character = characters.Find(valueOrDefault, valueOrDefault2);
 		if ((object)character == null)
 		{
 			return;
 		}
-		var consumableIdentity = connection.Session.ReadIdentity();
-        if (!connection.Session.Owns(consumableIdentity) || consumableIdentity.Account != valueOrDefault || consumableIdentity.Character != valueOrDefault2) return;
+		if (!connection.Session.Owns(consumableIdentity)) return;
         byte[] array = new byte[16];
 		Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, frame.Span.Slice(13), encrypt: false).CopyTo(array, 0);
 		StackableUseCn115.Request request;
@@ -97,17 +90,23 @@ public sealed class Cn115StackableUseHandler(ICharacterStore characters, SqliteI
                 {
                     if (connection.QuestDungeonMenu || connection.QuestAdventure != null || connection.SceneEntrySent && !connection.TutorialReturnSent)
                         throw new InvalidDataException("Experience potion requires a town");
-                    array2 = inventory.UseExperiencePotion(character, inventoryItemRecord, script, request, key, array, clock.GetUtcNow()).Response;
+                    var now = clock.GetUtcNow();
+                    if (!connection.Session.Owns(consumableIdentity)) return;
+                    array2 = inventory.UseExperiencePotion(character, inventoryItemRecord, script, request, key, array, now).Response;
                 }
                 else if (request.Space == 0 && Cn110UpgradePotions.Matches(script))
                 {
                     bool town = !connection.QuestDungeonMenu && connection.QuestAdventure == null && (!connection.SceneEntrySent || connection.TutorialReturnSent);
-                    array2 = Cn110UpgradePotions.Use(store, inventory, character, request, key, array, inventoryItemRecord, script, town, clock.GetUtcNow()).Response;
+                    var now = clock.GetUtcNow();
+                    if (!connection.Session.Owns(consumableIdentity)) return;
+                    array2 = Cn110UpgradePotions.Use(store, inventory, character, request, key, array, inventoryItemRecord, script, town, now).Response;
                     refreshPotionTimer = true;
                 }
                 else if (request.Space == 7)
 				{
-					array2 = (inventory.Creatures ?? throw new InvalidDataException("Creature food service unavailable")).Feed(character, store, script, inventoryItemRecord, request, key, array, clock.GetUtcNow()).Response;
+					var now = clock.GetUtcNow();
+					if (!connection.Session.Owns(consumableIdentity)) return;
+					array2 = (inventory.Creatures ?? throw new InvalidDataException("Creature food service unavailable")).Feed(character, store, script, inventoryItemRecord, request, key, array, now).Response;
 				}
 				else
 				{
@@ -285,7 +284,8 @@ public sealed class Cn115StackableUseHandler(ICharacterStore characters, SqliteI
 					array2 = StackableUseCn115.BuildSuccess(request);
 					SpecialDungeonCheckpoint specialDungeon = (((object)unlimited == null) ? PreparePotion(connection, inventoryItemRecord.Item, rule, statPotion) : null);
 					inventory.BuildBags(connection, character);
-					InventoryUseResult inventoryUseResult2 = store.UseOnce(valueOrDefault, valueOrDefault2, key, array, inventoryItemRecord, array4, Array.Empty<InventoryGrant>(), array2, null, cooldown, null, 0L, null, null, null, null, null, specialDungeon, null, null, null, null, null, null, ((object)unlimited != null || owl || townSpeed) ? null : connection.GmUsage?.Prepare(connection, revive: false, inventoryItemRecord.Item), null, null, null, 0) ?? throw new InvalidDataException("Consumable cooldown or inventory conflict");
+					if (!connection.Session.Owns(consumableIdentity)) return;
+					InventoryUseResult inventoryUseResult2 = store.UseOnce(valueOrDefault, valueOrDefault2, key, array, inventoryItemRecord, array4, Array.Empty<InventoryGrant>(), array2, null, cooldown, null, 0L, null, null, null, null, null, specialDungeon, null, null, null, null, null, null, ((object)unlimited != null || owl || townSpeed) ? null : connection.GmUsage?.Prepare(connection, revive: false, inventoryItemRecord.Item), null, null, null, 0, recordTitleUse: !practicePreserve && inventory.TitleUseItems?.Contains(inventoryItemRecord.Item) == true) ?? throw new InvalidDataException("Consumable cooldown or inventory conflict");
 					array2 = inventoryUseResult2.Response;
                     refreshOwlStorage = owl;
 					if ((object)disguise != null && !inventoryUseResult2.Replayed)
@@ -325,11 +325,13 @@ public sealed class Cn115StackableUseHandler(ICharacterStore characters, SqliteI
         byte[] array5 = new byte[array2.Length];
 		Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, array2, encrypt: true).CopyTo(array5, 0);
 		await connection.Sink.SendAsync(GamePacketCn115.Seal(1, 44, array5), "CN115 consumable result", ct);
+		if (!connection.Session.Owns(consumableIdentity)) return;
         if (refreshPotionTimer && array2[0] == 1) await inventory.SendUpgradePotionTimersAsync(connection, character, consumableIdentity, request.Item, log, ct);
+		if (!connection.Session.Owns(consumableIdentity)) return;
 		await inventory.SendBagsAsync(connection, character, ct);
         if ((Cn115Storage.IsStorage(request.Space) || refreshOwlStorage && array2[0] == 1) && Storage != null && connection.Session.Owns(consumableIdentity))
             await Storage.SendAsync(connection, character, ct);
-		if (raids != null)
+		if (raids != null && connection.Session.Owns(consumableIdentity))
 		{
 			await raids.NotifyPotionsAsync(connection, ct);
 		}

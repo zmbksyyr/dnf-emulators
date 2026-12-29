@@ -129,7 +129,10 @@ public sealed class Cn115MoveItemHandler(ICharacterStore characters, Cn115Invent
 			try
 			{
 				byte[] requestIdentity = ItemMoveCn115.BuildRequest(request);
-				string key3 = $"move:{instance}:{connection.ConnectionId}:{BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11))}";
+				// A partial top-up can still match both slots after it commits. Keep its
+				// receipt across reconnects, but allow sequence reuse after expiry or a body change.
+				string key3 = Cn110EconomicWireReplayR130.Resolve(valueOrDefault, valueOrDefault2, "stack-move",
+					BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11)), requestIdentity);
                 if (!connection.Session.Owns(r44Identity)) return;
 				byte[] array2 = stacks.Move(character, request, key3, requestIdentity, body);
 				if (array2 != null)

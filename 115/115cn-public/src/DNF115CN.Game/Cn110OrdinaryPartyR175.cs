@@ -55,6 +55,8 @@ internal sealed class Cn110OrdinaryPartyR175
         state.Loaded = false;
     }
 
+    // Null for dedicated paid parties (R184); they use a separate card projection.
+    internal byte? OrdinaryMode { get; init; }
     internal object Gate { get; } = new();
     internal List<Participant> Members { get; } = new();
     internal ConcurrentDictionary<(int Room, int Layer, ushort Actor), byte[]> Deaths { get; } = new();

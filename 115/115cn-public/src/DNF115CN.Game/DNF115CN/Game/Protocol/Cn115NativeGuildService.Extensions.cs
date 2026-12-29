@@ -5,6 +5,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
+using DNF115CN.Game.Sessions;
 using System.Threading;
 using System.Threading.Tasks;
 using DNF115CN.Game.Diagnostics;
@@ -28,7 +30,8 @@ public sealed partial class Cn115NativeGuildService
         CharacterRecord character,
         string content,
         string receiptKey,
-        CancellationToken ct)
+        CancellationToken ct,
+        long? expectedGuild = null)
     {
         if (character.Id <= 0 || string.IsNullOrWhiteSpace(receiptKey))
         {
@@ -36,7 +39,7 @@ public sealed partial class Cn115NativeGuildService
         }
 
         NativeGuildSnapshot? snapBefore = guild.ReadNativeGuildSnapshot(character.Id);
-        if (snapBefore == null)
+        if (snapBefore == null || (expectedGuild.HasValue && expectedGuild.Value != snapBefore.GuildId))
         {
             return new(false, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, false);
         }
@@ -78,32 +81,20 @@ public sealed partial class Cn115NativeGuildService
             weeklyContribAim: guildCatalog.WeeklyContribAim,
             weeklyResetDayOfWeek: guildCatalog.WeeklyResetDayOfWeek,
             actionCode: 2,
-            weeklyRewardDelivery: weeklyRewardPlan);
+            weeklyRewardDelivery: weeklyRewardPlan,
+            coinDelivery: BuildGuildItemDeliveryPlan(character, PvfGuildCatalog.GuildCoinItemId, coins, $"guild-clear-coin:{receiptKey}"),
+            coinCap: (uint)guildCatalog.MaxPrivateCoinsForStoneLevel(snapBefore.HallRank),
+            expectedGuild: snapBefore.GuildId);
 
         if (!grant.Applied)
         {
             return grant;
         }
 
-        bool bagChanged = grant.WeeklyRewardDeliveredToBag;
-        if (grant.WeeklyRewardDeliveredInTx && !grant.WeeklyRewardDeliveredToBag)
-        {
+        bool bagChanged = grant.WeeklyRewardDeliveredToBag || grant.CoinsDeliveredToBag;
+        if ((grant.WeeklyRewardDeliveredInTx && !grant.WeeklyRewardDeliveredToBag) || grant.CoinsDeliveredToMail)
             connection.MailPollAt = 0;
-        }
-        uint deliveredCoins = 0;
-        if (grant.CoinsToDeliver > 0)
-        {
-            uint coinCap = (uint)guildCatalog.MaxPrivateCoinsForStoneLevel(grant.StoneLevel);
-            uint owned = guild.CountCharacterItem(character.Id, PvfGuildCatalog.GuildCoinItemId);
-            uint give = owned < coinCap ? Math.Min(grant.CoinsToDeliver, coinCap - owned) : 0u;
-            if (give > 0)
-            {
-                bool toBag = await DeliverGuildItemAsync(
-                    connection, character, PvfGuildCatalog.GuildCoinItemId, give, $"guild-clear-coin:{receiptKey}", ct).ConfigureAwait(false);
-                deliveredCoins = give;
-                if (toBag) bagChanged = true;
-            }
-        }
+        uint deliveredCoins = grant.CoinsToDeliver;
 
         if (grant.WeeklyRewardUnlocked)
         {
@@ -570,7 +561,7 @@ public sealed partial class Cn115NativeGuildService
 
     private async Task HandleRewardGuildSpecEventAsync(GameConnectionState connection, CharacterRecord character, byte[] body, CancellationToken ct)
     {
-        byte stepId = body.Length >= 1 ? body[0] : (byte)1;
+        byte stepId = body.Length >= 1 ? body[0] : (byte)0;
         GuildItemDeliveryPlan coinPlan = BuildGuildItemDeliveryPlan(character, PvfGuildCatalog.GuildCoinItemId, 100u, $"guild-spec-{stepId}", "公会活动");
         NativeGuildOpResult res = guild.ClaimGuildSpecEventReward(character.Id, stepId, out uint coinsReward, coinPlan);
         if (!res.Success)
@@ -595,43 +586,138 @@ public sealed partial class Cn115NativeGuildService
         }
     }
 
-    private async Task HandleFestivalMinigameStartAsync(GameConnectionState connection, byte[] body, CancellationToken ct)
+    // Each completed round consumes one C1764. A repeated C1765 must not
+    // silently advance to the next one of the five daily contribution slots.
+    private sealed class FestivalSession
     {
-        // C1764 (sub_145e8f470): 5B = u8 pad, u32 gameId -> S1764 (sub_145e8e840): [1, u32 status=0, u32 gameId, u32 extra=0] (13B)
-        uint gameId = body.Length >= 5 ? BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(1, 4)) : 0u;
-        byte[] s1764 = new byte[13];
-        s1764[0] = 1;
-        BinaryPrimitives.WriteUInt32LittleEndian(s1764.AsSpan(1, 4), 0u);
-        BinaryPrimitives.WriteUInt32LittleEndian(s1764.AsSpan(5, 4), gameId);
-        BinaryPrimitives.WriteUInt32LittleEndian(s1764.AsSpan(9, 4), 0u);
-        await SendAsync(connection, CategoryCmd, OpFestivalMinigameStart, s1764, "GUILD-FEST-1764", ct).ConfigureAwait(false);
+        public LogicalSession.IdentityStamp Owner;
+        public long Guild;
+        public string Day = "";
+        public uint Game;
+        public ushort Start;
+        public ushort? Finish;
+        public uint Score;
+        public bool Granted;
+        public int DanceStage;
+        public bool Started;
     }
 
-    private async Task HandleFestivalMinigameEndAsync(GameConnectionState connection, CharacterRecord character, byte[] body, CancellationToken ct)
+    private readonly ConditionalWeakTable<GameConnectionState, FestivalSession> festivals = new();
+
+    private FestivalSession? Festival(GameConnectionState connection, CharacterRecord character)
     {
-        // C1765 (sub_145e8f420): 9B = u8 pad, u32 gameId, u32 score -> S1765 (sub_145e8e420): [1, u32 status=0, u32 gameId] (9B)
-        uint gameId = body.Length >= 5 ? BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(1, 4)) : 0u;
-        string today = (time.GetUtcNow().ToOffset(TimeSpan.FromHours(8)) - TimeSpan.FromHours(6)).Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-
-        // Allow up to 5 daily festival minigame contribution grants
-        for (int attempt = 1; attempt <= 5; attempt++)
+        var stamp = connection.Session.ReadIdentity();
+        if (stamp.Account != character.AccountId || stamp.Character != character.Id || !connection.Session.Owns(stamp) ||
+            guild.GetGuildIdForCharacter(character.Id) is not long guildId) return null;
+        string day = (time.GetUtcNow().ToOffset(TimeSpan.FromHours(8)) - TimeSpan.FromHours(6))
+            .Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var state = festivals.GetOrCreateValue(connection);
+        if (state.Owner != stamp || state.Guild != guildId || state.Day != day)
         {
-            string receipt = $"festival:{today}:{gameId}:{attempt}";
-            NativeGuildActivityGrantResult grant = await RecordDungeonClearAsync(connection, character, "festival-minigame", receipt, ct).ConfigureAwait(false);
-            if (grant.Applied) break;
+            state = new FestivalSession { Owner = stamp, Guild = guildId, Day = day };
+            festivals.AddOrUpdate(connection, state);
         }
+        return state;
+    }
 
-        byte[] s1765 = new byte[9];
-        s1765[0] = 1;
-        BinaryPrimitives.WriteUInt32LittleEndian(s1765.AsSpan(1, 4), 0u);
-        BinaryPrimitives.WriteUInt32LittleEndian(s1765.AsSpan(5, 4), gameId);
-        await SendAsync(connection, CategoryCmd, OpFestivalMinigameEnd, s1765, "GUILD-FEST-1765", ct).ConfigureAwait(false);
+    private async Task HandleFestivalMinigameStartAsync(GameConnectionState connection, CharacterRecord character, byte[] body, ushort sequence, CancellationToken ct)
+    {
+        // C1764: pad, gameId. S1764: status, result, gameId, extra.
+        var state = Festival(connection, character);
+        if (state == null || body.Length < 5)
+        {
+            await SendAsync(connection, CategoryCmd, OpFestivalMinigameStart, BuildErrorReply(0x12), "GUILD-FEST-1764", ct);
+            return;
+        }
+        uint game = BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(1));
+        lock (state)
+        {
+            if (!state.Started || state.Start != sequence || state.Game != game)
+            {
+                state.Started = true;
+                state.Start = sequence;
+                state.Game = game;
+                state.Finish = null;
+                state.Granted = false;
+            }
+        }
+        byte[] reply = new byte[13];
+        reply[0] = 1;
+        BinaryPrimitives.WriteUInt32LittleEndian(reply.AsSpan(5), game);
+        await SendAsync(connection, CategoryCmd, OpFestivalMinigameStart, reply, "GUILD-FEST-1764", ct);
+    }
+
+    private async Task HandleFestivalMinigameEndAsync(GameConnectionState connection, CharacterRecord character, byte[] body, ushort sequence, CancellationToken ct)
+    {
+        // C1765: pad, gameId, score. Only a matching, live round can settle.
+        var state = Festival(connection, character);
+        uint game = body.Length >= 9 ? BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(1)) : 0;
+        uint score = body.Length >= 9 ? BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(5)) : 0;
+        bool settle = false, success = false;
+        if (state != null && body.Length >= 9)
+        {
+            lock (state)
+            {
+                if (state.Started && state.Game == game)
+                {
+                    if (!state.Finish.HasValue)
+                    {
+                        state.Finish = sequence;
+                        state.Score = score;
+                        settle = true;
+                    }
+                    else success = state.Granted && state.Finish == sequence && state.Score == score;
+                }
+            }
+            if (settle)
+            {
+                for (int attempt = 1; attempt <= 5; attempt++)
+                {
+                    if (!connection.Session.Owns(state.Owner)) return;
+                    string receipt = $"festival:{state.Day}:{game}:{attempt}";
+                    var grant = await RecordDungeonClearAsync(connection, character, "festival-minigame", receipt, ct, state.Guild);
+                    if (grant.Applied) { success = true; break; }
+                    if (grant.GuildId == 0) break;
+                }
+                lock (state)
+                {
+                    if (state.Finish != sequence || state.Game != game) return;
+                    state.Granted = success;
+                    if (!success) state.Finish = null;
+                }
+                if (!connection.Session.Owns(state.Owner)) return;
+            }
+        }
+        byte[] reply = success ? new byte[9] : BuildErrorReply(0x12);
+        if (success)
+        {
+            reply[0] = 1;
+            BinaryPrimitives.WriteUInt32LittleEndian(reply.AsSpan(5), game);
+        }
+        await SendAsync(connection, CategoryCmd, OpFestivalMinigameEnd, reply, "GUILD-FEST-1765", ct);
     }
 
     private async Task HandleGuildMiniGameDanceAsync(GameConnectionState connection, CharacterRecord character, byte[] body, CancellationToken ct)
     {
         // C1778 (sub_14514f110): S1778 [1, i32 result=1, i32 stage, i32 score] (13B) + N1911 (11B)
-        int stage = body.Length >= 4 ? Math.Clamp(BinaryPrimitives.ReadInt32LittleEndian(body.AsSpan(0, 4)), 1, 5) : 1;
+        var state = Festival(connection, character);
+        int stage = body.Length >= 4 ? BinaryPrimitives.ReadInt32LittleEndian(body) : 0;
+        if (state == null || stage is < 1 or > 5 || stage > state.DanceStage + 1)
+        {
+            await SendAsync(connection, CategoryCmd, OpGuildMiniGameDance, BuildErrorReply(0x12), "GUILD-DANCE-1778", ct);
+            return;
+        }
+        if (stage == 5 && state.DanceStage != 5)
+        {
+            var grant = await RecordDungeonClearAsync(connection, character, "festival-minigame", $"dance:{state.Day}", ct, state.Guild);
+            if (!connection.Session.Owns(state.Owner)) return;
+            if (!grant.Applied && grant.GuildId == 0)
+            {
+                await SendAsync(connection, CategoryCmd, OpGuildMiniGameDance, BuildErrorReply(0x43), "GUILD-DANCE-1778", ct);
+                return;
+            }
+        }
+        state.DanceStage = stage;
         byte[] s1778 = new byte[13];
         s1778[0] = 1;
         BinaryPrimitives.WriteInt32LittleEndian(s1778.AsSpan(1, 4), 1);
@@ -639,6 +725,7 @@ public sealed partial class Cn115NativeGuildService
         BinaryPrimitives.WriteInt32LittleEndian(s1778.AsSpan(9, 4), stage * 100);
         await SendAsync(connection, CategoryCmd, OpGuildMiniGameDance, s1778, "GUILD-DANCE-1778", ct).ConfigureAwait(false);
 
+        if (!connection.Session.Owns(state.Owner)) return;
         byte[] n1911 = new byte[11];
         n1911[0] = (byte)stage;
         n1911[1] = 5;
@@ -646,11 +733,6 @@ public sealed partial class Cn115NativeGuildService
         BinaryPrimitives.WriteInt32LittleEndian(n1911.AsSpan(3, 4), stage >= 5 ? 2 : 1);
         await SendAsync(connection, CategoryNoti, NotiGuildMiniGame, n1911, "GUILD-DANCE-N1911", ct).ConfigureAwait(false);
 
-        if (stage >= 5)
-        {
-            string today = (time.GetUtcNow().ToOffset(TimeSpan.FromHours(8)) - TimeSpan.FromHours(6)).Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-            await RecordDungeonClearAsync(connection, character, "festival-minigame", $"dance:{today}", ct).ConfigureAwait(false);
-        }
     }
 
     // ==================== ADDITIONAL WIRE BUILDERS ====================

@@ -24,6 +24,18 @@ public sealed class RaidAuction
 
 	private Checkpoint saved;
 
+	// The standalone auction itself lives only for this lobby. A successful C1902
+	// stays bound to its lot even after the next item opens.
+	internal readonly Dictionary<string, (SpecialDungeonOwner Owner, int Index, byte[] Identity)> StandaloneBids = new();
+
+	internal bool CommitStandalone(Func<RaidAuction, bool> transition, Func<bool> commit)
+	{
+		var next = new RaidAuction(Capture());
+		if (!transition(next) || !commit()) return false;
+		saved = next.saved;
+		return true;
+	}
+
 	public Stage State => saved.State;
 
 	public int Index => saved.Index;

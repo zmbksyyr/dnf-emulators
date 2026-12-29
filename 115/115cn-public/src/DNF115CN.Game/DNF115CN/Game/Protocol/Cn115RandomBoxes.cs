@@ -97,20 +97,13 @@ public sealed class Cn115RandomBoxes
 		{
 			return;
 		}
-		long? accountId = connection.Session.AccountId;
-		if (!accountId.HasValue)
+		var owner = connection.Session.ReadIdentity();
+		if (owner.Account is not long account || owner.Character is not long valueOrDefault || !connection.Session.Owns(owner))
 		{
 			return;
 		}
-		long account = accountId.GetValueOrDefault();
-		accountId = connection.Session.SelectedCharacterId;
-		if (!accountId.HasValue)
-		{
-			return;
-		}
-		long valueOrDefault = accountId.GetValueOrDefault();
 		CharacterRecord character = characters.Find(account, valueOrDefault);
-		if ((object)character == null)
+		if ((object)character == null || !connection.Session.Owns(owner))
 		{
 			return;
 		}
@@ -256,7 +249,7 @@ public sealed class Cn115RandomBoxes
 						}
 						goto IL_0743;
 					}
-					LotteryOpening lotteryOpening = OpenLottery(connection, character, key, array, request, source, pvfContentRecord, rule, readOnlyList);
+					LotteryOpening lotteryOpening = OpenLottery(connection, owner, character, key, array, request, source, pvfContentRecord, rule, readOnlyList);
 					array2 = lotteryOpening.Result.Response;
 					log.Write(ProtocolLogLevel.Info, "ITEM", $"Lottery opened item={source.Item} reward={lotteryOpening.Reward}x{lotteryOpening.Count} replay={lotteryOpening.Result.Replayed}", connection.ConnectionId);
 				}
@@ -363,6 +356,7 @@ public sealed class Cn115RandomBoxes
 				obj = null;
 			}
 			InventoryUseCooldown cooldown = (InventoryUseCooldown)obj;
+			if (!connection.Session.Owns(owner)) return;
 			InventoryUseResult inventoryUseResult2 = store.UseOnce(account, valueOrDefault, key, array, source, tuple.Item1.Remaining, Array.Empty<InventoryGrant>(), array2, tuple.Item3, cooldown, array3, num5 / 1000, tuple.Item2, mail: overflow, fullDeliveries: plan.NewItems) ?? throw new InvalidDataException("Sealed-item inventory or cooldown changed before commit");
 			array2 = inventoryUseResult2.Response;
 			log.Write(ProtocolLogLevel.Info, "ITEM", $"Sealed item opened opcode={opcode} item={source.Item} count={count} rewards={list.Count} replay={inventoryUseResult2.Replayed}", connection.ConnectionId);
@@ -387,10 +381,15 @@ public sealed class Cn115RandomBoxes
 			}
 			array2 = array5;
 		}
+		if (!connection.Session.Owns(owner)) return;
 		await connection.Sink.SendAsync(GamePacketCn115.Seal(1, opcode, Transform(array2, decrypt: false)), "CN115 sealed-item result", ct);
-		if (before == null || !await Cn110SealedItemUse.SendChangesAsync(connection, before, Snapshot(), ct))
+		if (!connection.Session.Owns(owner)) return;
+		if (before == null || !await Cn110SealedItemUse.SendChangesAsync(connection, owner, before, Snapshot(), ct))
+		{
+			if (!connection.Session.Owns(owner)) return;
 			await inventory.SendBagsAsync(connection, character, ct);
-		if (premiums != null)
+		}
+		if (premiums != null && connection.Session.Owns(owner))
 		{
 			await premiums.SendAsync(connection, account, ct);
 		}
@@ -432,7 +431,7 @@ public sealed class Cn115RandomBoxes
 		}
 	}
 
-	private LotteryOpening OpenLottery(GameConnectionState connection, CharacterRecord character, string key, byte[] request, RandomBoxCn115.Request classic, InventoryItemRecord source, PvfContentRecord script, PvfConsumableRules.Rule rules, IReadOnlyList<InventoryItemRecord> stored)
+	private LotteryOpening OpenLottery(GameConnectionState connection, LogicalSession.IdentityStamp owner, CharacterRecord character, string key, byte[] request, RandomBoxCn115.Request classic, InventoryItemRecord source, PvfContentRecord script, PvfConsumableRules.Rule rules, IReadOnlyList<InventoryItemRecord> stored)
 	{
 		if (classic.Mode != 0 || classic.Context != 0)
 		{
@@ -573,7 +572,9 @@ public sealed class Cn115RandomBoxes
 		IReadOnlyList<CashShopDelivery> newItems = plan2.NewItems;
 		IReadOnlyList<EquipmentReplacement> replacements = plan2.Updates.Select((InventoryStackUpdate u) => new EquipmentReplacement(u.Before, u.After)).ToArray();
 		DevilContractUse devilUse = devilContractUse;
-		return new LotteryOpening(sqliteInventoryStore.EnhanceOnce(accountId, id, key, request, null, null, array5, gold, goldCost, shared, response, null, cooldown, newItems, replacements, null, null, null, null, null, null, null, returnDestroyedFusion: false, devilUse) ?? throw new InvalidDataException("Lottery inventory, gold or cooldown changed before commit"), reward, displayCount);
+		if (!connection.Session.Owns(owner)) throw new InvalidDataException("Lottery selection changed before commit");
+		return new LotteryOpening(sqliteInventoryStore.EnhanceOnce(accountId, id, key, request, null, null, array5, gold, goldCost, shared, response, null, cooldown, newItems, replacements, null, null, null, null, null, null, null, returnDestroyedFusion: false, devilUse,
+			titleLotterySource: connection.QuestAdventure?.Profile.IsPractice != true && inventory.TitleUseItems?.Contains(source.Item) == true ? source.Instance : null) ?? throw new InvalidDataException("Lottery inventory, gold or cooldown changed before commit"), reward, displayCount);
 	}
 
 	private void ValidateUse(GameConnectionState connection, CharacterRecord character, PvfContentRecord script, PvfConsumableRules.Rule rules)

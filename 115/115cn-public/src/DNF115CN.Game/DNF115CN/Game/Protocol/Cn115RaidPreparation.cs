@@ -2051,13 +2051,15 @@ public sealed partial class Cn115RaidPreparation(Cn115RaidDirectory raids, PvfMo
 			CompleteAuctionDeparturesR74(id);
 			CompleteNabelAuctionDeparturesR125(id);
 			active.Remove(id);
-			(string, long)[] array = delivery.Keys.Where(((string, long) k) => k.Item1 == id).ToArray();
-			foreach ((string, long) key in array)
-			{
-				delivery.Remove(key);
-			}
+			CompleteModernExitStateR370(id);
 			if ((object)snapshot2 != null)
 			{
+				// Auction departures already disbanded leavers. The Inae members
+				// returning to recruitment still own the combat N9 on the client.
+				if (run.IsInae)
+				{
+					await SendInaePartyDisbandAsync(snapshot2, ct);
+				}
 				await DeliverRecruitmentRosterR88(snapshot2, ct);
 			}
 		}
@@ -3715,6 +3717,7 @@ public sealed partial class Cn115RaidPreparation(Cn115RaidDirectory raids, PvfMo
 
 	public async Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
 	{
+		if (c.Disconnected.IsCancellationRequested || c.StreamBroken) await RefreshCombatLinksAsync(ct);
 		await ReconcileMichaela(c, ct);
 		await ReconcileDiregieSingleR1760(c, ct);
 		await RetryModernDepartures(ct);
@@ -3919,6 +3922,12 @@ public sealed partial class Cn115RaidPreparation(Cn115RaidDirectory raids, PvfMo
 
 	public async Task AdvanceAsync(CancellationToken ct)
 	{
+		if (Auction?.HasDetachedBids == true)
+		{
+			Auction.SettleDetachedBids(Clock.GetUtcNow(), () =>
+				log.Write(ProtocolLogLevel.Warn, "RAID", "Detached Michaela settlement retained for retry"));
+		}
+		await RefreshCombatLinksAsync(ct);
 		await AdvanceDiregieCountdownsR1789(ct);
 		await AdvanceMichaelaCountdownsR1794(ct);
 		KeyValuePair<uint, Lobby31>[] array = michaelaLobbies.ToArray();
@@ -4459,7 +4468,7 @@ public sealed partial class Cn115RaidPreparation(Cn115RaidDirectory raids, PvfMo
 		{
 			michaelaOnlyLoop = false;
 		}
-		if (OperationGate != null && !stopping.IsCancellationRequested && (active.Count != 0 || votes.Count != 0 || michaelaLobbies.Count != 0 || diregieSingleRunsR1740.Count != 0 || pendingMichaelaSettlementTeardowns.Count != 0 || pendingNpcLeaves.Count != 0) && (loop == null || loop.IsCompleted))
+		if (OperationGate != null && !stopping.IsCancellationRequested && (active.Count != 0 || votes.Count != 0 || michaelaLobbies.Count != 0 || Auction?.HasDetachedBids == true || diregieSingleRunsR1740.Count != 0 || pendingMichaelaSettlementTeardowns.Count != 0 || pendingNpcLeaves.Count != 0) && (loop == null || loop.IsCompleted))
 		{
 			michaelaOnlyLoop = michaelaOnly && active.Count == 0 && votes.Count == 0 && diregieSingleRunsR1740.Count == 0;
 			long generation = Interlocked.Increment(ref loopGeneration);
@@ -4480,7 +4489,7 @@ public sealed partial class Cn115RaidPreparation(Cn115RaidDirectory raids, PvfMo
 				try
 				{
 					await AdvanceAsync(stopping.Token);
-					if (michaelaOnlyLoop && michaelaLobbies.Count == 0 && diregieSingleRunsR1740.Count == 0 && pendingMichaelaSettlementTeardowns.Count == 0 && votes.Count == 0 && active.Count == 0 && rooms.Count == 0 && roomReturns.Count == 0 && pendingNpcLeaves.Count == 0 && modernLeaves.Values.All((Cn110ModernRaidLeaveDeliveryR80 item) => item.Delivered))
+					if (michaelaOnlyLoop && michaelaLobbies.Count == 0 && Auction?.HasDetachedBids != true && diregieSingleRunsR1740.Count == 0 && pendingMichaelaSettlementTeardowns.Count == 0 && votes.Count == 0 && active.Count == 0 && rooms.Count == 0 && roomReturns.Count == 0 && pendingNpcLeaves.Count == 0 && modernLeaves.Values.All((Cn110ModernRaidLeaveDeliveryR80 item) => item.Delivered))
 					{
 						if (Volatile.Read(ref loopGeneration) == generation)
 						{
@@ -4536,6 +4545,8 @@ public sealed partial class Cn115RaidPreparation(Cn115RaidDirectory raids, PvfMo
 			await running;
 		}
 		stopping.Dispose();
+		combatLinks?.Dispose();
+		combatRosters.Clear();
 		if (Legacy != null)
 		{
 			await Legacy.DisposeAsync();
@@ -4658,12 +4669,14 @@ public sealed partial class Cn115RaidPreparation(Cn115RaidDirectory raids, PvfMo
 			PartyCn115.Member[] members = group.Select((Cn115RaidDirectory.Member m, int seat) => checked(new PartyCn115.Member((byte)seat, (ushort)m.Character, Convert.FromHexString(wire.MemberHex)))).ToArray();
 			byte[] body = PartyCn115.EncodeRoster((ushort)raid.Key, raid.Server, raid.Channel, options, members, leaderSeat, Convert.FromHexString(wire.InfoHex), Convert.FromHexString(wire.TailHex), default, 0, default);
 			body = Cn110PartyRosterFatigue.FromMembers(body, 0, RosterFatigue, group.Select((Cn115RaidDirectory.Member m) => (Account: m.Account, Character: m.Character)));
+			bool delivered = false;
 			foreach (Cn115RaidDirectory.Member member in group.Where(Current))
 			{
-				await SendRaidPartyNetworkPreludeAsync(group, member, raid.Key, "BAKAL", ct);
-				await TrySend(member.Connection, 0, 9, body, ct);
+				if (await SendRaidPartyNetworkPreludeAsync(group, member, raid.Key, "BAKAL", ct) &&
+					await TrySend(member.Connection, 0, 9, body, ct) && member.Connection == c)
+					delivered = true;
 			}
-			await TrySend(c, 1, 12, new byte[1] { 1 }, ct);
+			await TrySend(c, 1, 12, delivered ? new byte[1] { 1 } : LegionCommandCn115.Failure(wire.FailureCode), ct);
 		}
 		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException || ex is InvalidOperationException) ? true : false)
 		{
@@ -4743,10 +4756,13 @@ public sealed partial class Cn115RaidPreparation(Cn115RaidDirectory raids, PvfMo
 			inaePartyRostersR111.Add(key, value);
 		}
 		Dictionary<long, Cn115RaidDirectory.Member> recipientMembers = array.ToDictionary((Cn115RaidDirectory.Member member) => member.Connection.ConnectionId, (Cn115RaidDirectory.Member member) => member);
+		var inaeSeats = array.ToDictionary(m => m.Character, m => m.Seat);
 		return await value.PublishAsync(recipientMembers.Keys.ToArray(), roster, async (long connection, byte[] packet) =>
 		{
 			Cn115RaidDirectory.Member recipientMember = recipientMembers[connection];
-			return await SendRaidPartyNetworkPreludeAsync(array, recipientMember, raid.Key, "INAE", ct) && await PublishModernWireR1100Async(run, recipientMember.Connection, $"r1100:inae-party-roster:{connection}", 9, packet, () => TrySend(recipientMember.Connection, 0, 9, packet, ct));
+			return await SendRaidPartyNetworkPreludeAsync(array, recipientMember, raid.Key, "INAE", ct,
+				party: 1, wireSeats: inaeSeats) &&
+				await PublishModernWireR1100Async(run, recipientMember.Connection, $"r1100:inae-party-roster:{connection}", 9, packet, () => TrySend(recipientMember.Connection, 0, 9, packet, ct));
 		});
 	}
 
@@ -7054,11 +7070,8 @@ public sealed partial class Cn115RaidPreparation(Cn115RaidDirectory raids, PvfMo
 								if (opcode == 15 && array.Length == 8 && ((ReadOnlySpan<byte>)array.AsSpan(4)).IndexOfAnyExcept((byte)0) < 0)
 								{
 									int num = BinaryPrimitives.ReadInt32LittleEndian(array);
-									if (c.QuestAdventure != null || run.RuntimePhase.DungeonStates.GetValueOrDefault(num) != "open")
-									{
-										return true;
-									}
-									if (!run.CanEnterMistDungeon(actor, num, Clock.GetUtcNow()))
+									// Empty relay rooms are reached by a checked C2062 crossing, never a monster entry.
+									if (c.QuestAdventure != null || run.IsMistRelayDungeon(num) || !run.CanEnterMistDungeon(actor, num, Clock.GetUtcNow()))
 									{
 										return true;
 									}
@@ -7104,9 +7117,9 @@ public sealed partial class Cn115RaidPreparation(Cn115RaidDirectory raids, PvfMo
 												await DeliverMistEntriesR62(value.Item2.Members.Where((RaidBattle.Participant p) => p.Connection.QuestAdventure == p.State && !p.EntrySent), ct);
 												return true;
 											}
-											if (!run.CanEnterMistDungeon(actor, dungeon, Clock.GetUtcNow()))
+											if (run.IsMistRelayDungeon(dungeon) || !run.CanEnterMistDungeon(actor, dungeon, Clock.GetUtcNow()))
 											{
-												throw new InvalidDataException("Mist party is recovering or retry is locked");
+												throw new InvalidDataException("Mist party cannot enter this dungeon directly");
 											}
 											if (c.QuestAdventure != null || !c.QuestDungeonMenu || !mistMenus.TryGetValue(c.ConnectionId, out var value2) || value2 != dungeon)
 											{
@@ -7414,24 +7427,31 @@ public sealed partial class Cn115RaidPreparation(Cn115RaidDirectory raids, PvfMo
 								{
 								case 2193:
 								{
-									MistRaidCn115.SunMoonBuffRequest sunMoonBuffRequest = MistRaidCn115.ParseSunMoonBuff(array);
-									log.Write(ProtocolLogLevel.Info, "MIST-RAID", $"Sun/Moon buff select count={sunMoonBuffRequest.SelectionCount} index={sunMoonBuffRequest.BuffIndex}", c.ConnectionId);
-									await TrySend(c, 1, 2193, new byte[1] { 1 }, ct);
-									await Publish(OwnedMistRun(c, id), ct);
-									return true;
+									MistRaidCn115.ParseSunMoonBuff(array);
+									throw new InvalidDataException("No verified Sun/Moon selection is active for this scene");
 								}
 								case 2194:
 								{
 									int value4 = MistRaidCn115.ParseKeyPatternResult(array);
-									log.Write(ProtocolLogLevel.Info, "MIST-RAID", $"Key pattern result={value4}", c.ConnectionId);
-									if (value4 > 0)
+									int patternDungeon = checked((int)state.Profile.Id);
+									ModernRaidRun.MistActor? patternTarget = run.MistActors.SingleOrDefault(a => a.Dungeon == patternDungeon);
+									if (!state.Loaded || !member4.EntrySent || !member4.RoomSent || !member4.MistReady ||
+										(patternTarget == null ? !run.OwnsMistStaticRoom(actor, patternDungeon, state.Room, state.CurrentRoom.Map)
+											: patternTarget.Defeated || !member4.Spawned.Contains((state.RoomGeneration, patternTarget.Wire.Actor))))
 									{
-										string keyPatternReceipt = $"mist-key-pattern:{process}:{c.ConnectionId}:{BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11))}";
-										runs.Execute(new SpecialDungeonOwner(c.Session.AccountId.Value, actor), id, keyPatternReceipt, array, Clock.GetUtcNow(), (ModernRaidRun next) =>
+										throw new InvalidDataException("Mist pattern result precedes its owned ready scene");
+									}
+									string keyPatternReceipt = $"mist-key-pattern:{process}:{c.ConnectionId}:{BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11))}";
+									if ((object)runs.Execute(new SpecialDungeonOwner(c.Session.AccountId.Value, actor), id, keyPatternReceipt, array, Clock.GetUtcNow(), (ModernRaidRun next) =>
+									{
+										if (!next.ReportMistKeyPatternResult(actor, patternDungeon, value4, Clock.GetUtcNow()))
 										{
-											next.ReportMistKeyPatternResult(actor, (int)state.Profile.Id, value4, Clock.GetUtcNow());
-											return new ModernRaidRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
-										});
+											throw new InvalidDataException("Mist pattern result differs from its battle or HP lock");
+										}
+										return new ModernRaidRunStore.Transition(new byte[1] { 1 }, Array.Empty<SpecialDungeonEconomy>());
+									}) == null)
+									{
+										throw new InvalidDataException("Mist pattern checkpoint conflict");
 									}
 									await TrySend(c, 1, 2194, new byte[1] { 1 }, ct);
 									await Publish(OwnedMistRun(c, id), ct);
@@ -9645,10 +9665,7 @@ public sealed partial class Cn115RaidPreparation(Cn115RaidDirectory raids, PvfMo
 			{
 				continue;
 			}
-			ModernRaidRun.Member leader = (from m in run.ActiveMembers
-				where m.Party == party.Party
-				orderby m.Seat
-				select m).FirstOrDefault();
+			ModernRaidRun.Member leader = ModernRaidRun.ResolveNabelLeader(run.ActiveMembers, party.Party, run.Leader);
 			Cn115RaidDirectory.Member member = (((object)leader == null) ? null : raid.Members.SingleOrDefault((Cn115RaidDirectory.Member m) => m.Account == leader.Account && m.Character == leader.Character));
 			GameConnectionState c = member?.Connection;
 			if (c == null || !Current(member) || !run.Owns(member.Account, member.Character, c.ConnectionId) || c.QuestAdventure != null)
@@ -9808,7 +9825,7 @@ public sealed partial class Cn115RaidPreparation(Cn115RaidDirectory raids, PvfMo
 							}
 							PartyCn115.Member[] members = partyMembers.Select((ModernRaidRun.Member m, int idx) => checked(new PartyCn115.Member((byte)idx, (ushort)m.Character, Convert.FromHexString(NabelPartyWire.MemberHex)))).ToArray();
 							Cn115RaidDirectory.Member[] squadDirMembers = (from pm in partyMembers
-								select snapshot.Members.FirstOrDefault((Cn115RaidDirectory.Member m) => m.Account == pm.Account && m.Character == pm.Character && Current(m)) into m
+								select snapshot.Members.FirstOrDefault((Cn115RaidDirectory.Member m) => m.Account == pm.Account && m.Character == pm.Character) into m
 								where m != null
 								select (m)).ToArray();
 							byte leaderSeat = (byte)Math.Max(0, Array.FindIndex(partyMembers, (ModernRaidRun.Member m) => m.Character == run.Leader));
@@ -9825,13 +9842,15 @@ public sealed partial class Cn115RaidPreparation(Cn115RaidDirectory raids, PvfMo
 								throw new InvalidDataException("Nabel party creation replay differs");
 							}
 							Cn115RaidDirectory.Member actorDirMember = squadDirMembers.FirstOrDefault((Cn115RaidDirectory.Member m) => m.Character == actor);
+							var nabelSeats = members.ToDictionary(m => (long)m.Actor, m => m.Seat);
 							byte[] nabelPartyResponseR760 = new byte[1] { 1 };
 							if (await value.PublishAsync(async () =>
 							{
 								bool flag2 = actorDirMember != null;
 								if (flag2)
 								{
-									flag2 = !(await SendRaidPartyNetworkPreludeAsync(squadDirMembers, actorDirMember, snapshot.Key, "NABEL", ct));
+									flag2 = !(await SendRaidPartyNetworkPreludeAsync(squadDirMembers, actorDirMember, snapshot.Key, "NABEL", ct,
+										party: partyNo == 0 ? (byte)1 : partyNo, wireSeats: nabelSeats));
 								}
 								return !flag2 && await PublishModernWireR760Async(run, c, $"r760:nabel-party-roster:{deliveryKey.Sequence}", 9, body, () => TrySend(c, 0, 9, body, ct));
 							}, () =>
@@ -9850,7 +9869,8 @@ public sealed partial class Cn115RaidPreparation(Cn115RaidDirectory raids, PvfMo
 									GameConnectionState mc = member?.Connection;
 									if (mc != null && run.Owns(member.Account, member.Character, mc.ConnectionId) && !mc.StreamBroken && !mc.Disconnected.IsCancellationRequested)
 									{
-										await SendRaidPartyNetworkPreludeAsync(squadDirMembers, member, snapshot.Key, "NABEL", ct);
+										if (!await SendRaidPartyNetworkPreludeAsync(squadDirMembers, member, snapshot.Key, "NABEL", ct,
+											party: partyNo == 0 ? (byte)1 : partyNo, wireSeats: nabelSeats)) continue;
 										await PublishModernWireR760Async(run, mc, $"r760:nabel-party-roster:{deliveryKey.Sequence}:{mc.ConnectionId}", 9, body, () => TrySend(mc, 0, 9, body, ct));
 									}
 								}

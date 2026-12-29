@@ -44,7 +44,10 @@ public sealed partial class Cn115UpgradeTickets(SqliteInventoryStore store, PvfC
 			? FindVaultItem(character, r.SourceSpace, r.SourceSlot)
 			: readOnlyList.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(0, r.SourceSlot));
 		InventoryItemRecord inventoryItemRecord2 = readOnlyList.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(r.TargetSpace, r.TargetSlot)) ?? throw new InvalidDataException("Missing owned target");
-		if (inventoryItemRecord2.Item != r.TargetItem)
+		// All three upgrade methods can mutate the target; a failed roll may even delete it.
+		// Verify the serialized template as well as the owned row before selecting a method.
+		if (inventoryItemRecord2.Item != r.TargetItem || inventoryItemRecord2.State.Length != 212
+			|| BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord2.State.AsSpan(2)) != r.TargetItem)
 		{
 			throw new InvalidDataException("Upgrade target identity mismatch");
 		}
@@ -64,11 +67,11 @@ public sealed partial class Cn115UpgradeTickets(SqliteInventoryStore store, PvfC
 		{
 			throw new InvalidDataException("Missing owned ticket");
 		}
-		if (inventoryItemRecord2.Item != r.TargetItem
-			|| (!sourceFromVault && inventoryItemRecord.Instance == inventoryItemRecord2.Instance)
+		if ((!sourceFromVault && inventoryItemRecord.Instance == inventoryItemRecord2.Instance)
 			|| inventoryItemRecord.State.Length != 212
-			|| (sourceFromVault && (inventoryItemRecord.Sockets.Length != 0 || inventoryItemRecord.Auxiliary.Length != 0 || inventoryItemRecord.Fusion is { Length: > 0 } || BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(2)) != inventoryItemRecord.Item))
-			|| inventoryItemRecord2.State.Length != 212
+			|| inventoryItemRecord.Sockets.Length != 0 || inventoryItemRecord.Auxiliary.Length != 0
+			|| inventoryItemRecord.Fusion is { Length: > 0 }
+			|| BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(2)) != inventoryItemRecord.Item
 			|| inventoryItemRecord2.State[13] != 0
 			|| inventoryItemRecord2.State[109] != 0
 			|| Cn110InventorySortLocks.Locked(inventoryItemRecord2.State)
@@ -318,7 +321,12 @@ public sealed partial class Cn115UpgradeTickets(SqliteInventoryStore store, PvfC
 		else
 		{
 			PvfStackableInventoryRules.Rule rule = PvfStackableInventoryRules.Read(stackables.FindStackable(material) ?? throw new InvalidDataException("Material PVF missing"));
-			if ((object)source == null || source.State.Length != 212 || source.Sockets.Length != 0 || source.Auxiliary.Length != 0 || source.Fusion is { Length: > 0 } || BinaryPrimitives.ReadUInt32LittleEndian(source.State.AsSpan(2)) != material || !Cn115MaterialInventory.CanConsume(source, rule) || Cn115ItemExpiration.IsExpired(source.State, rule.ExpirationLocal, (time ?? TimeProvider.System).GetUtcNow(), options.LocalPermanentItems))
+			// Explicit vault slots are resolved by FindVaultItem and rechecked by
+			// Cn110ArmoryTransactions.Apply. CanConsume only recognizes inventory spaces.
+			if (source == null || source.State.Length != 212 || source.Sockets.Length != 0 || source.Auxiliary.Length != 0
+				|| source.Fusion is { Length: > 0 } || BinaryPrimitives.ReadUInt32LittleEndian(source.State.AsSpan(2)) != material
+				|| (!sourceFromVault && !Cn115MaterialInventory.CanConsume(source, rule))
+				|| Cn115ItemExpiration.IsExpired(source.State, rule.ExpirationLocal, (time ?? TimeProvider.System).GetUtcNow(), options.LocalPermanentItems))
 			{
 				throw new InvalidDataException("Invalid owned upgrade material");
 			}

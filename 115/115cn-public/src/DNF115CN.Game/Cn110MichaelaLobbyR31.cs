@@ -428,6 +428,8 @@ public sealed partial class Cn115RaidPreparation
         public readonly Dictionary<long, int> MemberClearedSites = new();
         public readonly Dictionary<long, int> MemberPotionUses = new();
         public RaidAuction? HardAuction;
+        public SpecialDungeonOwner[] HardAuctionOwners = [];
+        public readonly HashSet<long> DepartedAfterSettlement = new();
         public bool HardAuctionOpened;
         public bool HardAuctionModelSent;
         public int HardAuctionStartedIndex = -1;
@@ -669,6 +671,11 @@ public sealed partial class Cn115RaidPreparation
         if (connectedMembers.Length == 0)
         {
             lobby.Clock.Disconnect(now);
+            if (lobby.HardAuction != null)
+            {
+                await TickMichaelaHardAuctionAsync(key, group, lobby, now, ct);
+                if (!michaelaLobbies.ContainsKey(key)) return;
+            }
             if (lobby.Clock.Expired(now)) EndMichaela(key,lobby);
             return;
         }
@@ -692,6 +699,7 @@ public sealed partial class Cn115RaidPreparation
             bool CurrentR620() => ownerR620.Account == seat.Account && ownerR620.Character == seat.Character &&
                 c.Session.Owns(ownerR620) && Current(seat) && !c.Disconnected.IsCancellationRequested;
             if (!CurrentR620()) continue;
+            if (lobby.DepartedAfterSettlement.Contains(seat.Character)) continue;
             if (!lobby.PresentedMembers.Contains(seat.Character))
             {
                 if (c.QuestAdventure is { } scene && scene.MichaelaLobbyId != lobby.Id) continue;
@@ -805,6 +813,7 @@ public sealed partial class Cn115RaidPreparation
                 }
             }
         }
+        Auction?.DetachMichaelaBid(lobby.Id, lobby.HardAuction, lobby.HardAuctionOwners);
         raids.ReleaseRun(lobby.Id);
         michaelaLobbies.Remove(key);
         PartyRunStoreR1729?.DeleteMichaelaRuntimeR1800(lobby.Id);
@@ -830,6 +839,12 @@ public sealed partial class Cn115RaidPreparation
                 roster = raids.FindOwned(account, actor) ?? roster;
             }
             lobby.Clock.Reconnect();
+            if (lobby.DepartedAfterSettlement.Contains(actor))
+            {
+                if (lobby.HardAuction != null)
+                    await SyncMichaelaHardAuctionToMemberAsync(c, roster, lobby, ct);
+                return;
+            }
             lobby.OpeningShownMembers.Remove(actor);
             lobby.PresentedMembers.Remove(actor);
             lobby.AnnouncedMembers.Remove(actor);

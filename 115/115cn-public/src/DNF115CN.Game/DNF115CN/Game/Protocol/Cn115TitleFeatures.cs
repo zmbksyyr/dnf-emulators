@@ -15,7 +15,15 @@ using Microsoft.Data.Sqlite;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed record TitleAchievementDefinition(int QuestId, int CheckCount, int? RewardItemId);
+public sealed record TitleAchievementDefinition(int QuestId, int CheckCount, int? RewardItemId)
+{
+    internal TitleUseRule? UseRule { get; init; }
+}
+
+internal sealed record TitleUseRule(int MinLevel, int MaxLevel, int[] Items);
+
+internal sealed record TitleUseAward(TitleUseRule Rule, int Item, int Category, int Slot,
+    Cn115TitleWire110Store Book, Cn115Inventory Inventory, uint Quality);
 
 public sealed class Cn115TitleAchievementCatalog
 {
@@ -29,10 +37,14 @@ public sealed class Cn115TitleAchievementCatalog
 
     public IReadOnlyList<int> QuestIds => entries.Keys.Order().ToArray();
 
+    public IReadOnlySet<uint> UseItems { get; }
+
     public Cn115TitleAchievementCatalog(IReadOnlyDictionary<int, TitleAchievementDefinition> entries)
     {
         ArgumentNullException.ThrowIfNull(entries);
         this.entries = entries;
+        UseItems = entries.Values.Where(d => d.UseRule != null)
+            .SelectMany(d => d.UseRule!.Items).Select(item => (uint)item).ToHashSet();
     }
 
     public bool TryGet(int questId, out TitleAchievementDefinition definition)
@@ -147,7 +159,44 @@ public sealed class Cn115TitleAchievementCatalog
         {
             return null;
         }
-        return new TitleAchievementDefinition(questId, checkCount, rewardItemId);
+        return new TitleAchievementDefinition(questId, checkCount, rewardItemId)
+        {
+            UseRule = ParseUseRule(tokens, rewardItemId)
+        };
+    }
+
+    // A single fixed reward, no selection/postal/extra conditions. [int data]
+    // is an alternative count followed by (item, 1) pairs, not an item count to grant.
+    private static TitleUseRule? ParseUseRule(IReadOnlyList<PvfToken> tokens, int? reward)
+    {
+        if (reward is not > 0 || !tokens.Any(t => t.Label == "use item")) return null;
+        var labels = new Dictionary<string, int>();
+        for (int i = 0; i < tokens.Count; i++)
+        {
+            if (tokens[i].Label is not string label) continue;
+            if (label is not ("grade" or "title" or "check count" or "/check count" or "limit showing msg"
+                or "level" or "type" or "use item" or "int data" or "/int data" or "reward type"
+                or "item" or "reward int data" or "/reward int data" or "reward selection int data"
+                or "/reward selection int data" or "condition message" or "condition data" or "/condition data")
+                || !labels.TryAdd(label, i)) return null;
+        }
+        int[] Data(string tag) => labels.TryGetValue(tag, out int index)
+            ? tokens.Skip(index + 1).TakeWhile(t => t.IsInteger).Select(t => t.Bits).ToArray() : [];
+        bool Closed(string tag, int length) => labels.TryGetValue(tag, out int start)
+            && labels.TryGetValue("/" + tag, out int end) && end == start + 1 + length;
+        var levels = Data("level");
+        var items = Data("int data");
+        var rewards = Data("reward int data");
+        if (!labels.TryGetValue("type", out int type) || labels["use item"] != type + 1
+            || levels.Length != 2 || levels[0] < 1 || levels[0] > levels[1] || levels[1] > 10000
+            || items.Length < 3 || items[0] is < 1 or > 50 || items.Length != 1 + items[0] * 2
+            || !Closed("int data", items.Length) || !Closed("check count", 1)
+            || rewards.Length != 2 || rewards[0] != reward || rewards[1] != 1 || !Closed("reward int data", 2)
+            || !Closed("reward selection int data", 0)) return null;
+        var unique = new HashSet<int>();
+        for (int i = 1; i < items.Length; i += 2)
+            if (items[i] <= 0 || items[i + 1] != 1 || !unique.Add(items[i])) return null;
+        return new(levels[0], levels[1], unique.ToArray());
     }
 }
 
@@ -174,7 +223,7 @@ public sealed class Cn115TitleAchievementStore
             }
             using SqliteConnection connection = factory.Open();
             using SqliteCommand cmd = connection.CreateCommand();
-            cmd.CommandText = """
+            cmd.CommandText = SqliteInventoryStore.TitleUseSchema + """
                 CREATE TABLE IF NOT EXISTS character_title_achievement(
                     character_id INTEGER NOT NULL REFERENCES character(character_id) ON DELETE CASCADE,
                     quest_id INTEGER NOT NULL CHECK(quest_id BETWEEN 1 AND 65534),
@@ -187,6 +236,13 @@ public sealed class Cn115TitleAchievementStore
                     completed_at INTEGER NOT NULL,
                     PRIMARY KEY(character_id, quest_id)
                 );
+                CREATE TABLE IF NOT EXISTS character_title_progress_request(
+                    character_id INTEGER NOT NULL REFERENCES character(character_id) ON DELETE CASCADE,
+                    sequence INTEGER NOT NULL CHECK(sequence BETWEEN 0 AND 65535),
+                    quest_id INTEGER NOT NULL, delta INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+                    PRIMARY KEY(character_id, sequence)
+                );
+                CREATE INDEX IF NOT EXISTS ix_title_progress_expiry ON character_title_progress_request(character_id, expires_at);
                 CREATE TABLE IF NOT EXISTS character_title_animation(
                     character_id INTEGER PRIMARY KEY REFERENCES character(character_id) ON DELETE CASCADE,
                     item_id INTEGER NOT NULL CHECK(item_id BETWEEN 1 AND 4294967294)
@@ -198,6 +254,10 @@ public sealed class Cn115TitleAchievementStore
     }
 
     public (bool Applied, uint Remaining) Progress(long account, long character, int questId, uint delta, int targetCount, long now)
+        => Progress(account, character, questId, delta, targetCount, now, null);
+
+    internal (bool Applied, uint Remaining) Progress(long account, long character, int questId, uint delta, int targetCount, long now, ushort? sequence,
+        TitleUseAward? award = null)
     {
         EnsureSchema();
         if (questId is < Cn115TitleAchievementCatalog.MinQuestId or > Cn115TitleAchievementCatalog.MaxQuestId
@@ -242,6 +302,56 @@ public sealed class Cn115TitleAchievementStore
             }
         }
 
+        // C409 is only a refresh signal for verified item-use quests. Neither a
+        // pre-upgrade client counter nor the packet delta proves a use.
+        if (award != null)
+        {
+            using var evidence = connection.CreateCommand();
+            evidence.Transaction = transaction;
+            evidence.Parameters.AddWithValue("$c", character);
+            evidence.Parameters.AddWithValue("$min", award.Rule.MinLevel);
+            evidence.Parameters.AddWithValue("$max", award.Rule.MaxLevel);
+            string[] keys = award.Rule.Items.Select((_, i) => "$item" + i).ToArray();
+            for (int i = 0; i < keys.Length; i++) evidence.Parameters.AddWithValue(keys[i], award.Rule.Items[i]);
+            evidence.CommandText = $"""
+                SELECT COALESCE(SUM(uses),0) FROM character_title_use_count
+                WHERE character_id=$c AND use_level BETWEEN $min AND $max AND item_id IN ({string.Join(",", keys)})
+                """;
+            current = targetCount;
+            delta = (uint)Math.Min(current, (long)evidence.ExecuteScalar()!);
+            if (delta == current)
+            {
+                byte[] state = award.Inventory.NewItemState((uint)award.Item, award.Quality);
+                if (!award.Book.GrantAchievement(connection, transaction, character, questId, award.Item, award.Slot, state, now))
+                    return (false, 0);
+            }
+        }
+        // Match the economic wire retry window. Bind the sequence in the same
+        // transaction as the delta, and never replay a stale remaining count.
+        else if (sequence.HasValue)
+        {
+            using var receipt = connection.CreateCommand();
+            receipt.Transaction = transaction;
+            receipt.Parameters.AddWithValue("$c", character);
+            receipt.Parameters.AddWithValue("$now", now);
+            receipt.CommandText = "DELETE FROM character_title_progress_request WHERE character_id=$c AND expires_at<$now";
+            receipt.ExecuteNonQuery();
+            receipt.Parameters.AddWithValue("$seq", (int)sequence.Value);
+            receipt.Parameters.AddWithValue("$q", questId);
+            receipt.Parameters.AddWithValue("$d", (long)delta);
+            receipt.CommandText = """
+                INSERT INTO character_title_progress_request(character_id,sequence,quest_id,delta,expires_at)
+                VALUES ($c,$seq,$q,$d,$now+900)
+                ON CONFLICT(character_id,sequence) DO UPDATE SET
+                    quest_id=excluded.quest_id,delta=excluded.delta,expires_at=excluded.expires_at
+                WHERE quest_id<>excluded.quest_id OR delta<>excluded.delta
+                """;
+            if (receipt.ExecuteNonQuery() == 0)
+            {
+                transaction.Commit();
+                return (true, (uint)current);
+            }
+        }
         long next = delta >= current ? 0 : current - delta;
         if (next == 0)
         {
@@ -505,6 +615,10 @@ public sealed class Cn115TitleAchievementHandler : IGameMessageHandler
 {
     private readonly Cn115TitleAchievementStore store;
     private readonly Func<Cn115TitleAchievementCatalog?> catalogFactory;
+    private readonly Cn115Inventory? inventory;
+    private readonly Cn115TitleWire110Store? book;
+    private readonly PvfTitleCollectionCatalog? collection;
+    private readonly uint quality;
     private readonly ICharacterStore characters;
     private readonly IProtocolLog log;
 
@@ -515,20 +629,27 @@ public sealed class Cn115TitleAchievementHandler : IGameMessageHandler
         Cn115TitleAchievementStore store,
         Func<Cn115TitleAchievementCatalog?> catalogFactory,
         ICharacterStore characters,
-        IProtocolLog log)
+        IProtocolLog log,
+        Cn115Inventory? inventory = null,
+        Cn115TitleWire110Store? book = null,
+        PvfTitleCollectionCatalog? collection = null,
+        uint quality = 999999995u)
     {
         this.store = store ?? throw new ArgumentNullException(nameof(store));
         this.catalogFactory = catalogFactory ?? throw new ArgumentNullException(nameof(catalogFactory));
+        this.inventory = inventory;
+        this.book = book;
+        this.collection = collection;
+        this.quality = quality;
         this.characters = characters ?? throw new ArgumentNullException(nameof(characters));
         this.log = log ?? throw new ArgumentNullException(nameof(log));
     }
 
     public async Task HandleAsync(GameConnectionState connection, ReadOnlyMemory<byte> frame, CancellationToken ct)
     {
-        if (connection.Session.State != SessionState.CharacterSelected
-            || connection.Session.AccountId is not long accountId
-            || connection.Session.SelectedCharacterId is not long characterId
-            || characters.Find(accountId, characterId) == null)
+        var owner = connection.Session.ReadIdentity();
+        if (!connection.Session.Owns(owner) || owner.Account is not long accountId || owner.Character is not long characterId
+            || characters.Find(accountId, characterId) is not { } character)
         {
             return;
         }
@@ -561,9 +682,24 @@ public sealed class Cn115TitleAchievementHandler : IGameMessageHandler
             return;
         }
 
+        TitleUseAward? award = null;
+        if (definition.UseRule is { } rule && definition.RewardItemId is int item)
+        {
+            if (character.Level < rule.MinLevel || character.Level > rule.MaxLevel || book == null ||
+                inventory == null || collection == null || inventory.Rule((uint)item)?.Type != PvfTitleCatalogCn115.TitleTypeToken ||
+                !collection.TryGet((uint)item, out int category, out int index) ||
+                !collection.Entries.Any(e => e.GroupId == questId && e.ItemId == item && e.Category == category && e.Index == index))
+                return;
+            int slot = Cn115TitleWire110Store.BookSlot(category, index);
+            if (slot < 0) return;
+            book.EnsureSchema();
+            award = new(rule, item, category, slot, book, inventory, quality);
+        }
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var (applied, remaining) = store.Progress(accountId, characterId, (int)questId, delta, definition.CheckCount, now);
-        if (!applied)
+        if (!connection.Session.Owns(owner)) return;
+        var (applied, remaining) = store.Progress(accountId, characterId, (int)questId, delta, definition.CheckCount, now,
+            BinaryPrimitives.ReadUInt16LittleEndian(frame.Span[11..]), award);
+        if (!applied || !connection.Session.Owns(owner))
         {
             return;
         }
@@ -575,6 +711,8 @@ public sealed class Cn115TitleAchievementHandler : IGameMessageHandler
             "TITLE-ACHIEVEMENT-REPLY",
             log,
             ct).ConfigureAwait(false);
+        if (award != null && remaining == 0 && connection.Session.Owns(owner))
+            await Cn115TitleBookWire.RefreshCategoryAsync(connection, award.Book, characterId, award.Category, log, ct).ConfigureAwait(false);
     }
 }
 

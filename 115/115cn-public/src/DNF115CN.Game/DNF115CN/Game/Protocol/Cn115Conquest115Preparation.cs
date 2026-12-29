@@ -33,13 +33,22 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 		public bool SkipCampReturn;
 	}
 
-	private sealed class TempleVoteState(InaeCn115.MapVote request, DateTimeOffset deadline)
+	internal sealed class TempleVoteState(InaeCn115.MapVote request, DateTimeOffset deadline, byte starter)
 	{
-		public InaeCn115.MapVote Request = request;
+		public readonly InaeCn115.MapVote Request = request;
+		public readonly DateTimeOffset Deadline = deadline;
+		public readonly Dictionary<byte, bool?> Choices = new();
 
-		public DateTimeOffset Deadline = deadline;
+		public bool SameStart(byte seat, InaeCn115.MapVote candidate, DateTimeOffset now) =>
+			now < Deadline && starter == seat && Request.Body.AsSpan().SequenceEqual(candidate.Body);
 
-		public Dictionary<byte, bool?> Choices = new Dictionary<byte, bool?>();
+		public bool TryCast(byte seat, bool agree, DateTimeOffset now)
+		{
+			if (now >= Deadline || !Choices.TryGetValue(seat, out bool? prior) || (prior.HasValue && prior != agree))
+				return false;
+			Choices[seat] = agree;
+			return true;
+		}
 	}
 
 	private readonly string process = Guid.NewGuid().ToString("N");
@@ -1731,7 +1740,7 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 			return false;
 		}
 		Conquest115Battle.Participant actor = battle.Members.SingleOrDefault((Conquest115Battle.Participant p) => p.Connection == c);
-		if (actor == null)
+		if (actor == null || actor.State != questAdventure || actor.Character != specialDungeonOwner.Character || c.Disconnected.IsCancellationRequested)
 		{
 			return false;
 		}
@@ -1745,7 +1754,18 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 			int reqGroupIndex = ((req.Body.Length >= 41) ? BinaryPrimitives.ReadInt32LittleEndian(req.Body.AsSpan(37)) : (-1));
 			Conquest115Battle.Participant[] voters = battle.Members.Where((Conquest115Battle.Participant p) => p.State.Loaded && !p.Connection.Disconnected.IsCancellationRequested).ToArray();
 			byte[] seats = voters.Select((Conquest115Battle.Participant v) => v.Seat).Distinct().ToArray();
-			TempleVoteState vote = new TempleVoteState(req, utcNow.AddSeconds(8.5));
+			if (templeVotes.TryGetValue(runId, out var currentVote))
+			{
+				// A duplicate start may refresh the initiator, never reset the other seats or timer.
+				if (currentVote.SameStart(actor.Seat, req, utcNow))
+				{
+					await Send(c, 1, opcode, new byte[1] { 1 }, ct);
+					await Send(c, 0, 2619, InaeCn115.EncodeMapVoteState(currentVote.Choices), ct);
+				}
+				else await Send(c, 1, opcode, new byte[3] { 0, 1, 0 }, ct);
+				return true;
+			}
+			TempleVoteState vote = new TempleVoteState(req, utcNow.AddSeconds(8.5), actor.Seat);
 			byte[] array2 = seats;
 			foreach (byte b in array2)
 			{
@@ -1766,9 +1786,9 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 		{
 			bool agree = InaeCn115.ParseMapBallot(array);
 			log.Write(ProtocolLogLevel.Info, "CONQUEST115", $"TempleOfDeath vote ballot C2273 seat={actor.Seat} agree={agree}", c.ConnectionId);
-			await Send(c, 1, opcode, new byte[1] { 1 }, ct).ConfigureAwait(continueOnCapturedContext: false);
-			if (!templeVotes.TryGetValue(runId, out TempleVoteState vote))
+			if (!templeVotes.TryGetValue(runId, out TempleVoteState vote) || !vote.TryCast(actor.Seat, agree, utcNow))
 			{
+				await Send(c, 1, opcode, new byte[3] { 0, 1, 0 }, ct);
 				return true;
 			}
 			Conquest115Battle.Participant[] voters = battle.Members.Where((Conquest115Battle.Participant p) => p.State.Loaded && !p.Connection.Disconnected.IsCancellationRequested).ToArray();
@@ -1777,11 +1797,12 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 			{
 				vote.Choices.Remove(staleSeat);
 			}
-			vote.Choices[actor.Seat] = agree;
+			// Do not let the timeout path approve a negative vote if delivery is interrupted.
+			if (!agree) templeVotes.Remove(runId);
+			await Send(c, 1, opcode, new byte[1] { 1 }, ct);
 			await BroadcastTempleVoteAsync(voters, 2619, InaeCn115.EncodeMapVoteState(vote.Choices), ct).ConfigureAwait(continueOnCapturedContext: false);
 			if (!agree)
 			{
-				templeVotes.Remove(runId);
 				await BroadcastTempleVoteAsync(voters, 2620, InaeCn115.EncodeMapVoteResult(vote.Request, moved: false), ct).ConfigureAwait(continueOnCapturedContext: false);
 			}
 			else if (vote.Choices.Values.All((bool? v) => v == true))
@@ -1948,6 +1969,15 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 		}
 	}
 
+	internal static bool TryWorldBossMode(ReadOnlySpan<byte> body, out uint mode)
+	{
+		mode = 0;
+		// One u32 plus block padding. Invalid traffic must not reset an existing mode.
+		if (body.Length is not (4 or 8 or 16)) return false;
+		mode = Conquest115Cn115.ParseWorldBossModeSelect(body);
+		return mode is 0 or 1;
+	}
+
 	private async Task<bool> HandleWorldBossCommandAsync(GameConnectionState c, ushort opcode, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
 		if (WorldBossRules != null)
@@ -1962,7 +1992,11 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 				{
 				case 2353:
 				{
-					uint mode = ((array.Length >= 4) ? Conquest115Cn115.ParseWorldBossModeSelect(array) : 0u);
+					if (!TryWorldBossMode(array, out uint mode))
+					{
+						await Send(c, 1, 2353, new byte[3] { 0, 1, 0 }, ct);
+						return true;
+					}
 					worldBossSelectedModes[owner.Character] = mode;
 					await Send(c, 1, 2353, new byte[1] { 1 }, ct).ConfigureAwait(continueOnCapturedContext: false);
 					PvfWorldBossCatalog.BossRotation rot = WorldBossRules.ActiveRotation(now);

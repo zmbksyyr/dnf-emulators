@@ -6327,16 +6327,13 @@ public sealed partial class Cn115RaidPreparation
 			bool delivered = false;
 			foreach (Cn115RaidDirectory.Member member in group.Where(Current))
 			{
-				await SendRaidPartyNetworkPreludeAsync(group, member, raid.Key, "Diregie", ct, sendAppearances: true).ConfigureAwait(false);
-				if (await TrySend(member.Connection!, 0, 9, body, ct).ConfigureAwait(false))
+				if (!await SendRaidPartyNetworkPreludeAsync(group, member, raid.Key, "Diregie", ct, party: myParty).ConfigureAwait(false)) continue;
+				if (await TrySend(member.Connection!, 0, 9, body, ct).ConfigureAwait(false) && member.Connection == c)
 				{
 					delivered = true;
 				}
 			}
-			if (delivered)
-			{
-				await TrySend(c, 1, 12, new byte[1] { 1 }, ct).ConfigureAwait(false);
-			}
+			await TrySend(c, 1, 12, delivered ? new byte[1] { 1 } : LegionCommandCn115.Failure(MistPartyWire.FailureCode), ct).ConfigureAwait(false);
 			log.Write(ProtocolLogLevel.Info, "RAID", $"Diregie C12 party roster party={myParty} leaderSeat={leaderSeat} members={group.Length} bytes={body.Length}", c.ConnectionId);
 		}
 		catch (Exception ex) when (ex is InvalidDataException or ArgumentException or OverflowException)
@@ -6380,7 +6377,7 @@ public sealed partial class Cn115RaidPreparation
 		// 仅在真实断线重连或跨连接重绑战斗/安全区房间时重推小队 N11/N9，禁止在常规战斗或等候室每包轰炸 N9/N11。
 		if (group.Length > 1 && (justReconnected || hasActiveCombat || teammatesInField))
 		{
-			await SendRaidPartyNetworkPreludeAsync(group, selfMember, raid.Key, "Diregie-Reconnect", ct, sendAppearances: true).ConfigureAwait(false);
+			if (!await SendRaidPartyNetworkPreludeAsync(group, selfMember, raid.Key, "Diregie-Reconnect", ct, party: party).ConfigureAwait(false)) return;
 			PartyCn115.CreateRequest partyOpts = new PartyCn115.CreateRequest(0, 0, Encoding.ASCII.GetBytes($"Party : {party}"), checked((byte)Math.Max(group.Length, 4)), uint.MaxValue, 5, 0, 0, 0, 0, new byte[8] { 7, 7, 7, 7, 7, 7, 7, 7 }, 0u, 0u, 0, 0, 0u);
 			byte leaderSeat = ResolveRaidSquadLeaderSeat(group, run.Leader);
 			byte[] rosterBody = PartyCn115.EncodeRoster(
@@ -6401,7 +6398,7 @@ public sealed partial class Cn115RaidPreparation
 			{
 				if (peer.Character != character)
 				{
-					await SendRaidPartyNetworkPreludeAsync(group, peer, raid.Key, "Diregie-PeerReconnect", ct, sendAppearances: false).ConfigureAwait(false);
+					await SendRaidPartyNetworkPreludeAsync(group, peer, raid.Key, "Diregie-PeerReconnect", ct, sendAppearances: false, party: party).ConfigureAwait(false);
 				}
 			}
 		}

@@ -202,6 +202,8 @@ public sealed class GameConnectionState(long connectionId, int localPort, IPacke
 
 	public bool TutorialClearSent { get; set; }
 
+	internal bool TutorialConfirmationSaved { get; set; }
+
 	public bool TutorialSettlementSent { get; set; }
 
 	public bool TutorialSettlementKeyRequested { get; set; }
@@ -405,6 +407,7 @@ public sealed class GameConnectionState(long connectionId, int localPort, IPacke
 		DeadSceneMonsterIds.Clear();
 		NonBlockingSceneEntities.Clear();
 		TutorialClearSent = false;
+		TutorialConfirmationSaved = false;
 		TutorialSettlementSent = false;
 		TutorialSettlementKeyRequested = false;
 		TutorialReturnSent = false;

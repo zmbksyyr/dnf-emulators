@@ -159,6 +159,8 @@ public sealed class Cn115ShopInventory(PvfContentStore stackables, Cn115Inventor
 	{
 		List<Cn115StackGrantPlanner.Grant> list = new List<Cn115StackGrantPlanner.Grant>();
 		List<CashShopDelivery> list2 = new List<CashShopDelivery>();
+		// PlanGroundPickup carries a frozen instance, including any legacy deadline.
+		bool frozenGround = options.LocalPermanentItems && quickSlotFallback && preserved != null;
 		HashSet<ItemAddress> hashSet = stored.Select((InventoryItemRecord i) => i.Address).ToHashSet();
 		if (preserved != null && preserved.Count != rewards.Count)
 		{
@@ -284,7 +286,8 @@ public sealed class Cn115ShopInventory(PvfContentStore stackables, Cn115Inventor
 				PvfDevilContractCatalog devilContracts = equipment.DevilContracts;
 				if (devilContracts == null || !devilContracts.QuestHelpers.Contains(item))
 				{
-					Cn115ItemExpiration.MarkPermanent(array4, rule2.ExpirationLocal.HasValue || rule2.MonthlyDeletion);
+					if (!frozenGround)
+						Cn115ItemExpiration.MarkPermanent(array4, rule2.ExpirationLocal.HasValue || rule2.MonthlyDeletion);
 					goto IL_05a5;
 				}
 			}
@@ -299,7 +302,7 @@ public sealed class Cn115ShopInventory(PvfContentStore stackables, Cn115Inventor
 			bool flag2 = slotRange2.Space == 0 && Cn115StackableSlots.CanPlace(rule2, 3, options);
 			list.Add(Cn110StackPlacement.GroundRange(new Cn115StackGrantPlanner.Grant(item, item2, slotRange2.Space, slotRange2.First, slotRange2.Last, rule2.StackLimit ?? (flag ? int.MaxValue : options.ShopDefaultStackLimit), array4, (short)(flag2 ? 3 : 0), (short)(flag2 ? 8 : (-1))), options, quickSlotFallback));
 		}
-		Cn115StackGrantPlanner.Plan plan = Cn115StackGrantPlanner.Build(stored.Concat(list2.Select((CashShopDelivery i, int n) => new InventoryItemRecord(-1 - n, i.Item, i.Address, i.State, i.Sockets, i.Auxiliary))).ToArray(), list);
+		Cn115StackGrantPlanner.Plan plan = Cn115StackGrantPlanner.Build(stored.Concat(list2.Select((CashShopDelivery i, int n) => new InventoryItemRecord(-1 - n, i.Item, i.Address, i.State, i.Sockets, i.Auxiliary))).ToArray(), list, frozenGround);
 		if ((object)plan != null)
 		{
 			CashShopDelivery[] newItems = plan.NewItems;

@@ -116,7 +116,7 @@ public sealed partial class Cn115QuestAdventure
                     throw new InvalidDataException("Ordinary party member level or fatigue is insufficient");
                 players.Add(player);
             }
-            var team = new Cn110OrdinaryPartyR175();
+            var team = new Cn110OrdinaryPartyR175() { OrdinaryMode = party.Options.Mode };
             string runId = Guid.NewGuid().ToString("N");
             Cn115PartyDirectory.Member[] ordered = party.Members.OrderBy(member => member.Seat).ToArray();
             for (int index = 0; index < ordered.Length; index++)
@@ -624,7 +624,7 @@ public sealed partial class Cn115QuestAdventure
                     throw new InvalidDataException("R175 roster row missing");
             }
         }
-        var team = new Cn110OrdinaryPartyR175();
+        var team = new Cn110OrdinaryPartyR175() { OrdinaryMode = requested.Options.Mode };
         var cohort = new Cn110OrdinaryPartyCohortR175(runId, team, requested.Server, requested.Channel,
             requested.Leader, requested.Options, requested.Selection, requested.PvfFingerprint,
             requested.RulesHash, requested.Roster);
@@ -665,6 +665,16 @@ public sealed partial class Cn115QuestAdventure
         return cohort;
     }
 
+    // Reconnect replaces seats and explicit leaves remove them under the cohort lock.
+    // Keep network I/O and identity checks outside it.
+    internal static Cn110OrdinaryPartyR175.Participant[] SnapshotMembersR175(
+        QuestAdventureState run, Cn110OrdinaryPartyR175 team)
+    {
+        object gate = Cn110OrdinaryPartyPersistenceR175.TryGetValue(run, out var binding)
+            ? binding.Cohort.Gate : team.Gate;
+        lock (gate) return team.Members.ToArray();
+    }
+
     private async Task OrdinaryPartyShareDeathR175(
         QuestAdventureState run, ushort actor, byte[] request, CancellationToken ct)
     {
@@ -675,7 +685,7 @@ public sealed partial class Cn115QuestAdventure
         if (cohort != null) { lock (cohort.Gate) cohort.SharingDeath = true; }
         try
         {
-            foreach (var member in team.Members.Where(member => member.Current && member.State.Loaded &&
+            foreach (var member in SnapshotMembersR175(run, team).Where(member => member.Current && member.State.Loaded &&
                 !ReferenceEquals(member.State, run) && member.State.Room == run.Room &&
                 member.State.Layer == run.Layer && !member.State.Dead.Contains(actor)).ToArray())
             {

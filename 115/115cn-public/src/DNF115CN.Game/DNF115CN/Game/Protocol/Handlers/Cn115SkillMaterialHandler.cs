@@ -93,7 +93,8 @@ public sealed class Cn115SkillMaterialHandler(ICharacterStore characters, Sqlite
 			if (questAdventure != null && questAdventure.Loaded && !questAdventure.Settled)
 			{
 				QuestAdventureProfile profile = questAdventure.Profile;
-				if ((object)profile != null && profile.FreeSkillMaterials && (questAdventure.Profile.IsBoostUpTraining || questAdventure.Profile.IsPractice || questAdventure.Profile.CheckpointTargets.Length != 0))
+				if ((object)profile != null && profile.FreeSkillMaterials && (profile.IsBoostUpTraining || profile.IsPractice
+					|| profile.CheckpointTargets.Length != 0 || questAdventure.MichaelaLobbyId != null))
 				{
 					num = (request.Entries.All((SkillMaterialEntryCn115 row) =>
 					{
@@ -113,6 +114,13 @@ public sealed class Cn115SkillMaterialHandler(ICharacterStore characters, Sqlite
 			await c.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, array3, encrypt: true)), "CN115 PVF dungeon free skill materials", ct);
 			return;
 		}
+		// The protobuf length excludes cipher padding. Sequence numbers can be reused on a new run.
+		(ushort Sequence, byte[] Identity) Cast(QuestAdventureState run)
+		{
+			int length = checked(4 + (int)BinaryPrimitives.ReadUInt32LittleEndian(array));
+			var identity = System.Text.Encoding.UTF8.GetBytes(run.RunId + "\0").Concat(array.Take(length)).ToArray();
+			return (BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11)), identity);
+		}
 		bool success = false;
 		if ((object)request != null)
 		{
@@ -128,7 +136,7 @@ public sealed class Cn115SkillMaterialHandler(ICharacterStore characters, Sqlite
 				{
 					try
 					{
-						success = cn115CubeContract.Consume(character, request);
+						success = cn115CubeContract.Consume(character, request, Cast(questAdventure2));
 					}
 					catch (SqliteException ex2)
 					{
@@ -144,7 +152,7 @@ public sealed class Cn115SkillMaterialHandler(ICharacterStore characters, Sqlite
 			{
 				try
 				{
-					success = inventory.ConsumeSharedMaterials(valueOrDefault, id, request.Entries.ToDictionary((SkillMaterialEntryCn115 row) => row.Item, (SkillMaterialEntryCn115 row) => row.Count));
+					success = inventory.ConsumeSharedMaterials(valueOrDefault, id, request.Entries.ToDictionary((SkillMaterialEntryCn115 row) => row.Item, (SkillMaterialEntryCn115 row) => row.Count), cast: Cast(questAdventure2));
 				}
 				catch (SqliteException ex3)
 				{

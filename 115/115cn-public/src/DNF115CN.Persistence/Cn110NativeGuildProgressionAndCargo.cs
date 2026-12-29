@@ -37,7 +37,9 @@ public sealed record NativeGuildActivityGrantResult(
     bool WeeklyRewardUnlocked,
     bool AnyNpcUpgradeFinished = false,
     bool WeeklyRewardDeliveredInTx = false,
-    bool WeeklyRewardDeliveredToBag = false);
+    bool WeeklyRewardDeliveredToBag = false,
+    bool CoinsDeliveredToBag = false,
+    bool CoinsDeliveredToMail = false);
 
 public sealed record NativeGuildPendingApplication(
     long GuildId,
@@ -337,7 +339,10 @@ public sealed partial class Cn110GuildR28
         int weeklyContribAim = 1100,
         int weeklyResetDayOfWeek = 4,
         byte actionCode = 2,
-        GuildItemDeliveryPlan? weeklyRewardDelivery = null)
+        GuildItemDeliveryPlan? weeklyRewardDelivery = null,
+        GuildItemDeliveryPlan? coinDelivery = null,
+        uint coinCap = uint.MaxValue,
+        long? expectedGuild = null)
     {
         if (characterId <= 0 || string.IsNullOrWhiteSpace(receiptKey))
         {
@@ -356,6 +361,14 @@ public sealed partial class Cn110GuildR28
         if (!guildId.HasValue)
         {
             return new(false, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, false);
+        }
+
+        if (expectedGuild.HasValue && expectedGuild.Value != guildId.Value)
+            return new(false, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, false);
+        if (coinDelivery != null && coinsDelta > 0)
+        {
+            uint owned = CountCharacterInventoryItem(db, tx, characterId, coinDelivery.ItemId);
+            coinsDelta = owned < coinCap ? Math.Min(coinsDelta, coinCap - owned) : 0;
         }
 
         // Idempotent per-(character_id, receipt_key) guard
@@ -389,6 +402,15 @@ public sealed partial class Cn110GuildR28
             maxFunds, maxCrystal, maxWeeklyContrib, weeklyContribAim, today, currentWeek, nowUnix,
             actionCode, weeklyRewardDelivery);
 
+        if (coinDelivery != null && result.CoinsToDeliver > 0)
+        {
+            // Receipt and contribution must not survive failed delivery. GuildId == 0
+            // means a failed grant, not a receipt already consumed by an earlier clear.
+            var coins = coinDelivery with { Count = result.CoinsToDeliver };
+            if (!TryDeliverGuildItemInTx(db, tx, characterId, coins, nowUnix, out bool inBag))
+                return new(false, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, false);
+            result = result with { CoinsDeliveredToBag = inBag, CoinsDeliveredToMail = !inBag };
+        }
         tx.Commit();
         return result;
     }
@@ -832,6 +854,7 @@ public sealed partial class Cn110GuildR28
     {
         coinsReward = 0;
         if (stepId is < 1 or > 3) return new(false, 7);
+        if (itemDelivery == null) return new(false, 0x43);
         long nowUnix = Math.Max(1, clock.GetUtcNow().ToUnixTimeSeconds());
         using SqliteConnection db = factory.Open();
         EnsureTables(db);

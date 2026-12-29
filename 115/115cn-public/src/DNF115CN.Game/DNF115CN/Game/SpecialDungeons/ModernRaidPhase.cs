@@ -2602,13 +2602,18 @@ public sealed partial class ModernRaidPhase
 			return false;
 		}
 		PvfNabelCatalog.ObjectDefinition objectDefinition = NabelDefinition(id);
+		// Normal PVF reacts to NA/AN form changes, not to intermediate deaths.
+		// EL is different: the NA level-two rule itself places and upgrades EL.
+		bool nextForm = NabelScript.Mode == "normal" && (id is "NA" or "AN") && value.Level < objectDefinition.MaxLevel;
 		long[] array = value.Damage.ToArray();
 		array[party] = Math.Max(array[party], objectDefinition.StaticHp - array.Sum() + array[party]);
 		nabelObjects[id] = value with
 		{
 			Battle = false,
 			HoldingParty = 0,
-			Dead = true,
+			Dead = !nextForm,
+			// A new monster must not reuse the preceding form's kill receipt.
+			Generation = nextForm ? checked(++nabelSerial) : value.Generation,
 			Aim = false,
 			ReadyAttack = false,
 			Damage = array
@@ -2626,8 +2631,16 @@ public sealed partial class ModernRaidPhase
 		{
 			AtMilliseconds = nowMilliseconds
 		});
-		RememberGate(value);
-		Dispatch(new Event("on kill object", 0, 0, id));
+		if (nextForm)
+		{
+			Upgrade(id);
+			Drain();
+		}
+		else
+		{
+			RememberGate(value);
+			Dispatch(new Event("on kill object", 0, 0, id));
+		}
 		return true;
 	}
 
@@ -3114,12 +3127,18 @@ public sealed partial class ModernRaidPhase
 		}
 		case "init hp lock":
 		{
-			int hpLock = Symbol(NabelOperand(actions, ref i));
+			// These two PVF operands are constants, not mutable raid symbols.
+			int hpLock = NabelOperand(actions, ref i) switch
+			{
+				"const value 0" => 0,
+				"const value 1" => 1,
+				string symbol => Symbol(symbol)
+			};
 			if (text != null && nabelObjects.TryGetValue(text, out NabelObject value6))
 			{
 				nabelObjects[text] = value6 with
 				{
-					HpLock = NabelScript.Mode == "hard" && text == "NA" && value6.Level == 2 ? RemainingLocks(hpLock) : hpLock
+					HpLock = TracksNabelGates && text == "NA" && value6.Level == 2 ? RemainingLocks(hpLock) : hpLock
 				};
 				Revision++;
 			}
@@ -3131,7 +3150,7 @@ public sealed partial class ModernRaidPhase
 			{
 				nabelObjects[text] = value3 with
 				{
-					HpLock = NabelScript.Mode == "hard" && text == "NA" && value3.Level == 2 ? Math.Min(value3.HpLock, RemainingLocks(1)) : value3.HpLock - 1
+					HpLock = TracksNabelGates && text == "NA" && value3.Level == 2 ? Math.Min(value3.HpLock, RemainingLocks(1)) : value3.HpLock - 1
 				};
 				Revision++;
 				events.Enqueue(new Event("on break hp lock", 0, 0, text));
