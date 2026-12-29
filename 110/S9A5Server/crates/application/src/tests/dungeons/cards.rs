@@ -217,8 +217,10 @@ fn boss_report_waits_for_the_final_battle_layer() -> Result<()> {
 
 #[test]
 fn cinematic_boss_does_not_replace_a_combat_boss_on_clear() -> Result<()> {
-    for (mixed, linked) in [(false, false), (true, false), (true, true)] {
-        let mut app = fixture(false, 0)?;
+    for (mixed, linked, early) in [
+        (false, false, false), (true, false, false), (true, true, false), (true, true, true),
+    ] {
+        let mut app = fixture(false, 100)?;
         let route = &mut app.resources.solo_dungeons.get_mut(&DUNGEON).unwrap()[0];
         let room = std::sync::Arc::make_mut(&mut route.rooms[0]);
         room.boss_display_retirement = linked.then_some(room.monsters[3].ordinal);
@@ -233,6 +235,23 @@ fn cinematic_boss_does_not_replace_a_combat_boss_on_clear() -> Result<()> {
         report[..2].copy_from_slice(&1u16.to_le_bytes());
         report[2..4].copy_from_slice(&keys[3].to_le_bytes());
         assert!(app.dispatch(&mut s, 117, &report, 101)?.is_empty());
+        let mut retirement = [0; 74];
+        retirement[..2].copy_from_slice(&keys[3].to_le_bytes());
+        retirement[4..6].copy_from_slice(&u16::MAX.to_le_bytes());
+        retirement[68] = 7;
+        // 演出对象可能先单独退场。战斗首领清场时仍可联动通知同一对象。
+        let first = if early {
+            let before = s.solo.clone();
+            let experience = app.db.get(1)?.experience;
+            let mut reply = app.dispatch(&mut s, 39, &retirement, 101)?;
+            assert_eq!(s.solo, before);
+            assert_eq!(app.db.get(1)?.experience, experience);
+            assert_eq!(reply.len(), 2);
+            assert_eq!(reply[0], a(39, [1]));
+            reply.pop()
+        } else {
+            None
+        };
         let mut notices = Vec::new();
         for key in &keys[..3] {
             let mut body = u32::from(*key).to_le_bytes().to_vec();
@@ -244,6 +263,9 @@ fn cinematic_boss_does_not_replace_a_combat_boss_on_clear() -> Result<()> {
         if linked {
             assert_eq!(u16at(&drops[3].body, 0)?, keys[3]);
             assert_eq!(u16at(&drops[3].body, 2)?, 0);
+            if let Some(first) = first {
+                assert_eq!(&first, drops[3]);
+            }
             let at = notices.iter().position(|p| p.id == 115).unwrap();
             assert_eq!(&notices[at - 1], drops[3]);
         }
@@ -272,6 +294,25 @@ fn cinematic_boss_does_not_replace_a_combat_boss_on_clear() -> Result<()> {
         assert_eq!(app.dispatch(&mut resumed, 37, &[], 106)?, [a(37, [1])]);
         replay.retain(|p| matches!(p.id, 115 | 31));
         assert_eq!(replay, notices);
+
+        // 已登记的演出对象在结算后、选牌后退场，都不能再次清场或入账。
+        app.dispatch(&mut resumed, 46, &[], 107)?;
+        let settled = app.db.solo_run(1, DUNGEON)?;
+        let wallet = app.assets(1)?;
+        for now in [108, 110] {
+            if now == 110 {
+                app.dispatch(&mut resumed, 71, &[0, 0], 109)?;
+            }
+            let (reply, facts) = observe(|| app.dispatch(&mut resumed, 39, &retirement, now));
+            let empty = wire::solo::monster_drops(1, keys[3], &[], &app.resources.items)?;
+            assert_eq!(reply?, [a(39, [1]), empty]);
+            assert_eq!(facts.commits, 0);
+        }
+        assert!(app.dispatch(&mut resumed, 39, &retirement[..6], 111).is_err());
+        assert_eq!(resumed.solo, settled);
+        assert_eq!(app.db.solo_run(1, DUNGEON)?, settled);
+        assert_eq!(app.db.get(1)?.experience, Some(100));
+        assert_eq!(app.assets(1)?, wallet);
     }
     Ok(())
 }
