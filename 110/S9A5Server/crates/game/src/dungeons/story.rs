@@ -101,6 +101,43 @@ fn mirror_resume_uses_actor_keys_for_sparse_ordinals_and_optional_gates() -> Res
 }
 
 #[test]
+#[ignore = "需要 V50 S9A5_PVF_INPUT"]
+fn story_death_movie_only_retires_the_linked_display_boss() -> Result<()> {
+    use resources::dungeons::{MonsterExperience, PvfDungeon};
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let mut items = ItemCatalog::default();
+    let experience = MonsterExperience::load(&mut archive)?;
+    for (id, maze, town, area, goal, expected) in [
+        (35, 3, 41, 2, 91442, Some(9)),
+        (151, 7, 41, 2, 91393, None),
+        (239, 1, 42, 3, 70161, None),
+        (239, 2, 42, 3, 70168, None),
+        (33, 0, 42, 3, 70145, None),
+        (153, 1, 42, 3, 70100, None),
+    ] {
+        let route = SoloDungeon::from_pvf(&mut archive, &PvfDungeon {
+            id, maze, town, area, selection: 0, drops: Default::default(), clear_experience: None,
+        }, &mut items, None, experience.as_ref())?;
+        let room = route.rooms.last().unwrap();
+        assert_eq!(room.final_map(), goal);
+        assert_eq!(room.boss_display_retirement, expected, "地图 {goal}");
+        if goal == 70145 {
+            assert!(room.battle_layers().is_empty());
+            assert!(room.enemies().any(|a| a.ordinal == 2 && a.cinematic_retirement));
+        }
+        if goal == 70100 {
+            let mid = route.rooms.iter().find(|r| r.map == 70095).unwrap();
+            assert_eq!(mid.enemies().count(), 6);
+            assert!(mid.enemies().all(|m| m.experience == 0));
+            let next = route.rooms.iter().find(|r| r.map == 70096).unwrap();
+            assert!(next.enemies().any(|m| m.experience > 0));
+        }
+        replay(&route, goal)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn epilogue_waits_for_original_retirement_and_never_clears_twice() -> Result<()> {
     let mut dungeon = SoloDungeon::parse(
         br#"{"id":17,"town":1,"area":0,"rooms":[{"cell":[0,0],"map":100,"monsters":[

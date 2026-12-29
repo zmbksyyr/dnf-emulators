@@ -46,6 +46,9 @@ impl App {
                     for (key, drops) in run.defeated() {
                         packets.push(monster_drops(id, key, &drops, items)?);
                     }
+                    if let Some(key) = run.display_retirement() {
+                        packets.push(monster_drops(id, key, &[], items)?);
+                    }
                     if run.dead {
                         next.solo_death_deadline = run.revival_deadline(definition, now);
                         let [lo, hi] = id.to_le_bytes();

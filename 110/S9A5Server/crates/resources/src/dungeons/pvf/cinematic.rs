@@ -314,8 +314,7 @@ pub(super) fn cycle_gate(
     Ok(Some((gate.ordinal, movie)))
 }
 
-/// 同格剧情允许起始演出直接切层，或在真实首领死亡后由 ACT 触发切层。
-// 原图和尾层可各放置同模板演出首领。两段电影都明确无奖励撤场时，只等原图的回执。
+/// 原图和尾层可各放置同模板演出首领。两段电影都明确无奖励撤场时，只等原图的回执。
 pub(super) fn story_epilogue(
     scene: &mut SceneScripts<'_>, path: &str, map: u32, tokens: &[Token],
     actors: &mut [Monster], layer: &mut super::Layer, ending: (&str, &[Token]),
@@ -365,6 +364,7 @@ pub(super) fn bind_epilogue(
     last.experience = 0;
 }
 
+/// 同格剧情允许起始演出直接切层，或在真实首领死亡后由 ACT 触发切层。
 pub(super) fn story_stage(
     scene: &mut SceneScripts<'_>, path: &str, map: u32, tokens: &[Token], actors: &mut [Monster], last: bool,
 ) -> Result<()> {

@@ -551,6 +551,13 @@ impl SoloDungeon {
                 ensure!(bosses.next().is_none() && layers.is_empty(), "场景清场需要唯一战斗首领");
                 Some(objects::scripted_object_clear(scene.archive, tokens, object, boss.template)?)
             } else { None };
+            let boss_display_retirement = if cell == finish && entrance.maze_quest.is_some()
+                && tutorial.is_none() && layers.is_empty() && boss_retirements.is_empty()
+            {
+                death::display_retirement(&mut scene, map, &actors, &monsters)?
+            } else {
+                None
+            };
             let room = Room {
                 cell,
                 map,
@@ -565,6 +572,7 @@ impl SoloDungeon {
                 return_movie,
                 boss_retirements,
                 boss_retirement_threshold,
+                boss_display_retirement,
                 object_rewards: room_object_rewards,
                 scripted_clear_delay_ms,
             };

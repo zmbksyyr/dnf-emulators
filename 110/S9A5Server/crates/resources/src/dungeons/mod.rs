@@ -119,6 +119,9 @@ pub struct Room {
     pub boss_retirements: Vec<u32>,
     #[serde(skip)]
     pub boss_retirement_threshold: usize,
+    /// 战斗首领自身的死亡电影同时移除的展示首领。只补空掉落通知。
+    #[serde(skip)]
+    pub boss_display_retirement: Option<u32>,
     #[serde(skip)]
     pub object_rewards: Vec<ObjectReward>,
     /// MAP 被动对象在首领死亡后自行销毁的演出时长，供验收端等待画面。

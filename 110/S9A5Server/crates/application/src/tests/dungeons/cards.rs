@@ -217,10 +217,12 @@ fn boss_report_waits_for_the_final_battle_layer() -> Result<()> {
 
 #[test]
 fn cinematic_boss_does_not_replace_a_combat_boss_on_clear() -> Result<()> {
-    for mixed in [false, true] {
+    for (mixed, linked) in [(false, false), (true, false), (true, true)] {
         let mut app = fixture(false, 0)?;
         let route = &mut app.resources.solo_dungeons.get_mut(&DUNGEON).unwrap()[0];
-        let actors = &mut std::sync::Arc::make_mut(&mut route.rooms[0]).monsters;
+        let room = std::sync::Arc::make_mut(&mut route.rooms[0]);
+        room.boss_display_retirement = linked.then_some(room.monsters[3].ordinal);
+        let actors = &mut room.monsters;
         actors[2].boss = mixed;
         actors[3].nonblocking = true;
         actors[3].cinematic_retirement = true;
@@ -237,6 +239,14 @@ fn cinematic_boss_does_not_replace_a_combat_boss_on_clear() -> Result<()> {
             body.extend(1u16.to_le_bytes());
             notices.extend(app.dispatch(&mut s, 39, &body, 102)?);
         }
+        let drops: Vec<_> = notices.iter().filter(|p| p.id == 38).collect();
+        assert_eq!(drops.len(), if linked { 4 } else { 3 });
+        if linked {
+            assert_eq!(u16at(&drops[3].body, 0)?, keys[3]);
+            assert_eq!(u16at(&drops[3].body, 2)?, 0);
+            let at = notices.iter().position(|p| p.id == 115).unwrap();
+            assert_eq!(&notices[at - 1], drops[3]);
+        }
         notices.retain(|p| matches!(p.id, 115 | 31));
         let [lo, hi] = keys[2].to_le_bytes();
         if mixed {
@@ -252,6 +262,14 @@ fn cinematic_boss_does_not_replace_a_combat_boss_on_clear() -> Result<()> {
         assert_eq!(app.db.solo_run(1, DUNGEON)?, saved);
         let mut resumed = enter(&app, 104)?;
         let mut replay = app.dispatch(&mut resumed, 37, &[], 105)?;
+        let replayed: Vec<_> = replay.iter().filter(|p| p.id == 38).collect();
+        assert_eq!(replayed.len(), if linked { 4 } else { 3 });
+        if linked {
+            assert_eq!(u16at(&replayed[3].body, 0)?, keys[3]);
+            assert_eq!(u16at(&replayed[3].body, 2)?, 0);
+            assert!(!resumed.solo.as_ref().unwrap().defeated_actor(keys[3]));
+        }
+        assert_eq!(app.dispatch(&mut resumed, 37, &[], 106)?, [a(37, [1])]);
         replay.retain(|p| matches!(p.id, 115 | 31));
         assert_eq!(replay, notices);
     }
