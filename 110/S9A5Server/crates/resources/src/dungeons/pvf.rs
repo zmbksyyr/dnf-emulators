@@ -17,6 +17,8 @@ mod ordinary_actors;
 #[cfg(test)]
 mod champion;
 #[cfg(test)]
+mod encounters;
+#[cfg(test)]
 mod variants;
 #[cfg(test)]
 mod single_boss;
@@ -427,6 +429,7 @@ impl SoloDungeon {
             let mut return_movie = None;
             let mut return_to_original = false;
             let mut post_clear_scenes = false;
+            let mut epilogue_retirement = None;
             if let Some(stages) = layered.get(&cell) {
                 // QST 目标与末层切换动作共同区分线性切层、演出回访和战斗回访。
                 let end = &stages.last().unwrap().0;
@@ -479,6 +482,14 @@ impl SoloDungeon {
                     actions::characters(&mut scene, layer_tokens, &mut group, false)?;
                     cinematic::opening_retirements(&mut scene, layer_path, *layer_map, layer_tokens, &mut group)?;
                     layers.push(Layer {map:*layer_map, monsters:group, key_offset:0, object_rewards});
+                }
+                if original_goal && !return_to_original && let [layer] = layers.as_mut_slice()
+                    && layer.monsters.iter().any(|a| !a.nonblocking && a.cinematic_retirement)
+                    && matches!(cinematic::changes_map(&mut scene, &path, tokens), Ok(false))
+                {
+                    epilogue_retirement = cinematic::story_epilogue(
+                        &mut scene, &path, map, tokens, &mut actors, layer, (end, &scripts[end.as_str()]),
+                    )?;
                 }
                 post_clear_scenes = original_goal && !return_to_original
                     && layers.iter().all(|layer| layer.monsters.iter().all(|a| a.nonblocking));
@@ -541,6 +552,13 @@ impl SoloDungeon {
                 ensure!(bosses.next().is_none() && layers.is_empty(), "场景清场需要唯一战斗首领");
                 Some(objects::scripted_object_clear(scene.archive, tokens, object, boss.template)?)
             } else { None };
+            let boss_display_retirement = if cell == finish && entrance.maze_quest.is_some()
+                && tutorial.is_none() && layers.is_empty() && boss_retirements.is_empty()
+            {
+                death::display_retirement(&mut scene, map, &actors, &monsters)?
+            } else {
+                None
+            };
             let room = Room {
                 cell,
                 map,
@@ -551,10 +569,12 @@ impl SoloDungeon {
                 layers,
                 return_to_original,
                 post_clear_scenes,
+                epilogue_retirement,
                 return_gate,
                 return_movie,
                 boss_retirements,
                 boss_retirement_threshold,
+                boss_display_retirement,
                 object_rewards: room_object_rewards,
                 scripted_clear_delay_ms,
             };

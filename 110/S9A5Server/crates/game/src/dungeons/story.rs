@@ -102,6 +102,74 @@ fn mirror_resume_uses_actor_keys_for_sparse_ordinals_and_optional_gates() -> Res
 
 #[test]
 #[ignore = "需要 V50 S9A5_PVF_INPUT"]
+fn story_death_movie_only_retires_the_linked_display_boss() -> Result<()> {
+    use resources::dungeons::{MonsterExperience, PvfDungeon};
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let mut items = ItemCatalog::default();
+    let experience = MonsterExperience::load(&mut archive)?;
+    for (id, maze, town, area, goal, expected) in [
+        (35, 3, 41, 2, 91442, Some(9)),
+        (151, 7, 41, 2, 91393, None),
+        (239, 1, 42, 3, 70161, None),
+        (239, 2, 42, 3, 70168, None),
+        (33, 0, 42, 3, 70145, None),
+        (153, 1, 42, 3, 70100, None),
+    ] {
+        let route = SoloDungeon::from_pvf(&mut archive, &PvfDungeon {
+            id, maze, town, area, selection: 0, drops: Default::default(), clear_experience: None,
+        }, &mut items, None, experience.as_ref())?;
+        let room = route.rooms.last().unwrap();
+        assert_eq!(room.final_map(), goal);
+        assert_eq!(room.boss_display_retirement, expected, "地图 {goal}");
+        assert_eq!(room.epilogue_retirement, (goal == 70145).then_some(2));
+        if goal == 70145 {
+            assert!(room.battle_layers().is_empty());
+            assert!(room.enemies().any(|a| a.ordinal == 2 && a.cinematic_retirement));
+        }
+        if goal == 70100 {
+            let mid = route.rooms.iter().find(|r| r.map == 70095).unwrap();
+            assert_eq!(mid.enemies().count(), 6);
+            assert!(mid.enemies().all(|m| m.experience == 0));
+            let next = route.rooms.iter().find(|r| r.map == 70096).unwrap();
+            assert!(next.enemies().any(|m| m.experience > 0));
+        }
+        replay(&route, goal)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn epilogue_waits_for_original_retirement_and_never_clears_twice() -> Result<()> {
+    let mut dungeon = SoloDungeon::parse(
+        br#"{"id":17,"town":1,"area":0,"rooms":[{"cell":[0,0],"map":100,"monsters":[
+            {"ordinal":0,"template":10,"level":1,"boss":true},
+            {"ordinal":2,"template":20,"level":1,"nonblocking":true}]}]}"#,
+        &ItemCatalog::default(),
+    )?;
+    let room = std::sync::Arc::make_mut(&mut dungeon.rooms[0]);
+    // 资源层将纯演出尾层排除在战斗层之外，此处只重放原房两次回执。
+    room.monsters[1].boss = true;
+    room.monsters[1].nonblocking = false;
+    room.monsters[1].cinematic_retirement = true;
+    room.epilogue_retirement = Some(2);
+    let mut run = Run::new(1, 10, &dungeon);
+    run.confirm_loaded();
+    let keys = run.keys().to_vec();
+    assert!(!run.kill(&dungeon, keys[0], 11, true, false)?.unwrap().cleared);
+    assert!(run.cleared.is_none());
+    let pending = run.clone();
+    assert!(run.kill(&dungeon, keys[1], 12, true, false).is_err());
+    assert!(run.kill(&dungeon, keys[1], 12, false, false).is_err());
+    assert_eq!(run, pending);
+    let end = run.kill(&dungeon, keys[1], 12, false, true)?.unwrap();
+    assert!(end.cleared && end.drops.is_empty() && end.experience == 0);
+    assert!(run.kill(&dungeon, keys[1], 13, false, true)?.is_none());
+    assert_eq!((run.current_map(), run.cleared), (100, Some(12)));
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 V50 S9A5_PVF_INPUT"]
 fn story_layers_return_to_the_right_map_and_clear_once() -> Result<()> {
     let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
     let mut items = ItemCatalog::default();
@@ -115,6 +183,7 @@ fn story_layers_return_to_the_right_map_and_clear_once() -> Result<()> {
         (3215, 53543),
         (3232, 91337),
         (3244, 91437),
+        (3271, 70145),
         (3350, 76377),
         (3362, 100008696),
         (6348, 500194),
@@ -131,7 +200,7 @@ fn story_layers_return_to_the_right_map_and_clear_once() -> Result<()> {
         match quest {
             6348 => assert_eq!(last.scripted_clear_delay_ms, Some(5100)),
             12165 => assert!(last.return_to_original && last.return_gate.is_none()),
-            12900 => assert!(!last.layers.is_empty() && last.battle_layers().is_empty()),
+            3271 | 12900 => assert!(!last.layers.is_empty() && last.battle_layers().is_empty()),
             _ => (),
         }
         replay(dungeon, goal).with_context(|| format!("任务 {quest}"))?;
