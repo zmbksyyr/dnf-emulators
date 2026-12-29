@@ -71,6 +71,29 @@ public sealed class LocalPvfGiftBoxCatalog
         }
     }
     private sealed record PreparedGiftTemplate(LocalItemTemplate? Template,string? Error);
+    private sealed record GiftSource(bool Equipment,string Text,string Hash,PreparedGiftTemplate Parsed,GiftResourceScript? Script);
+    /// <summary>只读取和解析，不改目录状态，可以在多个线程上提前执行。</summary>
+    private GiftSource? Load(uint id)
+    {
+        string? path=_resources.TryResolve("equipment",id);bool equipment=path is not null;
+        path??=_resources.TryResolve("stackable",id);
+        if(path is null)return null;
+        string text=_resources.Text(path),hash=_resources.Hash(path);
+        // 8736 礼盒的三个选项已经在抽罐表中。只登记未开启的罐，实际抽取仍由抽罐表处理。
+        bool trialJar=!equipment&&id is >=490018171 and <=490018173;
+        string key=id.ToString(CultureInfo.InvariantCulture)+"|"+path;
+        var parsed=_resources.Cached("gift-template",key,()=>
+        {
+            try
+            {
+                var (definition,qualificationPath)=equipment?LocalPvfGiftItemTemplates.ResolveImport(_resources,path,text):(text,path);
+                var tokens=LocalPvfItemTemplates.HasQualificationField(definition)?_resources.WeaponRequirementTokens(qualificationPath):null;
+                return new PreparedGiftTemplate(LocalPvfGiftItemTemplates.Parse(id,equipment,definition,hash,tokens,lotteryCatalogSource:trialJar),null);
+            }
+            catch(InvalidDataException error){return new PreparedGiftTemplate(null,error.Message);}
+        });
+        return new(equipment,text,hash,parsed,parsed.Template is null?null:new GiftResourceScript(text));
+    }
     private int PrepareCore(IEnumerable<uint> roots,uint? specialRoot=null,HashSet<uint>? added=null)
     {
         var definitions=_definitions.ToBuilder();var templates=_templates.ToBuilder();var unavailable=_unavailable.ToBuilder();
@@ -82,37 +105,18 @@ public sealed class LocalPvfGiftBoxCatalog
         var prepared=added??new HashSet<uint>();
         int dependencies=0;
         var active=new HashSet<uint>();
-        void Visit(uint id)
+        void Visit(uint id,GiftSource? ready=null)
         {
             if(_prepared.Contains(id)||prepared.Contains(id))return;
             prepared.Add(id);active.Add(id);
             try
             {
-                string? path=_resources.TryResolve("equipment",id);bool equipment=path is not null;
-                path??=_resources.TryResolve("stackable",id);
-                if(path is null){unavailable[id]="Gift template is absent from the resource indices";return;}
-                string text=_resources.Text(path),hash=_resources.Hash(path);
-                LocalItemTemplate template;
-                try
-                {
-                    // 8736 礼盒的三个选项已经在抽罐表中。只登记未开启的罐，实际抽取仍由抽罐表处理。
-                    bool trialJar=!equipment&&id is >=490018171 and <=490018173;
-                    string key=id.ToString(CultureInfo.InvariantCulture)+"|"+path;
-                    var parsed=_resources.Cached("gift-template",key,()=>
-                    {
-                        try
-                        {
-                            var (definition,qualificationPath)=equipment?LocalPvfGiftItemTemplates.ResolveImport(_resources,path,text):(text,path);
-                            var tokens=LocalPvfItemTemplates.HasQualificationField(definition)?_resources.WeaponRequirementTokens(qualificationPath):null;
-                            return new PreparedGiftTemplate(LocalPvfGiftItemTemplates.Parse(id,equipment,definition,hash,tokens,lotteryCatalogSource:trialJar),null);
-                        }
-                        catch(InvalidDataException error){return new PreparedGiftTemplate(null,error.Message);}
-                    });
-                    template=parsed.Template??throw new InvalidDataException(parsed.Error);
-                    templates[id]=template;
-                }
-                catch(InvalidDataException ex){unavailable[id]=ex.Message;return;}
-                var script=new GiftResourceScript(text);string attach=script.Last("attach type");
+                var source=ready??Load(id);
+                if(source is null){unavailable[id]="Gift template is absent from the resource indices";return;}
+                var (equipment,text,hash,parsedTemplate,loaded)=source;
+                if(parsedTemplate.Template is not {} template||loaded is not {} script){unavailable[id]=parsedTemplate.Error??"";return;}
+                templates[id]=template;
+                string attach=script.Last("attach type");
                 // Startup also visits unrelated shop/equipment roots to classify
                 // acquisition. Only use sources and their dependencies take slots.
                 if(active.Count>1||!equipment&&IsUseSource(script,text))
@@ -223,7 +227,7 @@ public sealed class LocalPvfGiftBoxCatalog
                 return new(target,count,null,ordinary.Length==0?ex.Message:ordinary+"; "+ex.Message);
             }
         }
-        foreach(uint id in roots.Distinct())Visit(id);
+        foreach(var (id,ready) in roots.Distinct().Where(id=>!_prepared.Contains(id)&&!prepared.Contains(id)).Ahead(Load))Visit(id,ready);
         if(specialRoot is {} direct)ResolveSpecial(direct,1,0,0);
         _definitions=definitions.ToImmutable();_templates=templates.ToImmutable();_unavailable=unavailable.ToImmutable();
         _attachTypes=attachTypes.ToImmutable();

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Serve100.Game;
@@ -10,7 +11,7 @@ public sealed partial class LocalCommerceCatalog
     // declared NPC and purchase kind; the same material has two payment paths.
     private readonly Dictionary<(uint Npc,uint Item,byte Kind),LocalNpcOffer> _trades=[];
     private readonly HashSet<uint> _tradingNpcs=[];
-    private void PrepareTradingNpc(uint npc,string text,Dictionary<(uint Item,bool Product),LocalItemTemplate> templates,HashSet<uint> supported)
+    private void PrepareTradingNpc(uint npc,string text,ConcurrentDictionary<(uint Item,bool Product),LocalItemTemplate> templates,HashSet<uint> supported)
     {
         var blocks=Regex.Matches(text,@"\[trade item list\]\s+(\d+)\s+(.*?)\[/trade item list\]",RegexOptions.Singleline)
             .Where(m=>m.Groups[1].Value==npc.ToString(CultureInfo.InvariantCulture)).ToArray();

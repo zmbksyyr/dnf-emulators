@@ -1078,7 +1078,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             // Await all on failure too, before host/provider disposal can begin.
             // Fate reads only its own activity resources; the world job joins it where its result is needed.
             var fateTask=Task.Run(()=>fate?.Prepare()??0,cancellationToken);
-            (int Dungeon,int Fate,int Exchange,int Boxes) PrepareWorld()
+            int PrepareDefinitions()
             {
                 if(oculus is not null)
                 {
@@ -1105,6 +1105,10 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                         log.LogWarning("LocalMainlineMazeUnavailable Dungeon={Dungeon} Maze={Maze} Reason={Reason}",issue.Dungeon,issue.Maze,issue.Reason);
                 }
                 Phase("DungeonDefinitions");
+                return dungeonCount;
+            }
+            (int Fate,int Exchange,int Boxes) PrepareWorld()
+            {
                 int fateLayouts=fateTask.GetAwaiter().GetResult();
                 int fateExchangeCount=Optional("FateExchange",()=>fateExchange?.Prepare(fate?.Definition)??0,0);
                 int fateRewardBoxCount=Optional("FateRewardBoxes",()=>fateRewardBoxes?.Prepare(fateExchange?.Definition)??0,0);
@@ -1145,9 +1149,10 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                             challengePaidCardRewards.Prepare(preparedDungeons.PreparedDefinitions()),LocalGhentPremiumCardRewardCatalog.ChallengePolicyPrefix);
                 }
                 Phase("ChallengeCardRewards");
-                return (dungeonCount,fateLayouts,fateExchangeCount,fateRewardBoxCount);
+                return (fateLayouts,fateExchangeCount,fateRewardBoxCount);
             }
-            var worldTask=Task.Run(PrepareWorld,cancellationToken);
+            var definitionsTask=Task.Run(PrepareDefinitions,cancellationToken);
+            var worldTask=Task.Run(async ()=>{await definitionsTask;return PrepareWorld();},cancellationToken);
             // First C4 restores mood from the title book. First C120 projects quests.
             // Use only shared PVF data here. No player, session, store or wire access.
             var entryTask=Task.Run(()=>
@@ -1191,8 +1196,37 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                     "SpecialItemsAndCashAvatars",Math.Round(timer.Elapsed.TotalMilliseconds,2));
                 return prepared;
             },cancellationToken);
-            await Task.WhenAll(worldTask,commerceTask,characterResourcesTask,fateTask,entryTask);
-            var (dungeonCount,fateLayouts,fateExchangeCount,fateRewardBoxCount)=worldTask.Result;
+            // Boxes only read prepared roots and PVF data. Their owners finish here beside the world catalogs;
+            // item registration stays serial, in its original order, after the join.
+            var giftTask=Task.Run(async ()=>
+            {
+                await commerceTask;
+                var timer=System.Diagnostics.Stopwatch.StartNew();
+                uint[] existing=localStore is SqliteStateStore sqlite?(await sqlite.ReadOwnedItemTemplateIdsAsync(cancellationToken)).ToArray():[];
+                randomBoxes?.Prepare(new uint[]{490708133}.Concat(commerce!.TemplateIds).Concat(existing));
+                int lucky=ancientHeroLuckyBoxes?.Prepare(new uint[]{490708135,490018197}.Concat(commerce!.TemplateIds).Concat(existing))??0;
+                await definitionsTask;
+                // Preparing boxes extends the commerce roots, so the registration pass reuses this exact set.
+                uint[] roots=quests!.RewardTemplateIds.Concat(commerce!.TemplateIds).Concat(existing)
+                    .Concat(dungeons?.RubyResources?.TreasureIds??[]).Concat(LocalSupportGiftCatalog.TemplateIds).ToArray();
+                commerce.PrepareGiftBoxes(roots);
+                await characterResourcesTask;
+                cashAvatars?.PrepareGiftBoxes(quests.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existing));
+                uint[] avatarRoots=(cashAvatars?.TemplateIds??[]).Concat(commerce.GiftTemplateIds).Concat(commerce.TemplateIds).Concat(existing).ToArray();
+                await Task.WhenAll(
+                    Task.Run(()=>commerce.PrepareDyes(avatarRoots),cancellationToken),
+                    Task.Run(()=>commerce.PrepareAvatarAbilityChanges(avatarRoots),cancellationToken),
+                    Task.Run(()=>commerce.PreparePetHatches(existing),cancellationToken),
+                    Task.Run(()=>{commerce.PetCare.Prepare(quests.All);commerce.PetGrowth.Prepare();},cancellationToken),
+                    Task.Run(()=>commerce.PreparePetRenames(existing),cancellationToken),
+                    Task.Run(()=>commerce.PrepareLottery(commerce.TemplateIds.Concat(commerce.GiftTemplateIds).Concat(existing)),cancellationToken));
+                log.LogInformation("StartupTask Phase={Phase} Milliseconds={Milliseconds} ParallelGroup=WorldAndCommerce",
+                    "GiftBoxesAndLottery",Math.Round(timer.Elapsed.TotalMilliseconds,2));
+                return (Existing:existing,Lucky:lucky,Roots:roots,Gifts:commerce.GiftTemplateIds.ToArray());
+            },cancellationToken);
+            await Task.WhenAll(definitionsTask,worldTask,commerceTask,characterResourcesTask,fateTask,entryTask,giftTask);
+            int dungeonCount=definitionsTask.Result;
+            var (fateLayouts,fateExchangeCount,fateRewardBoxCount)=worldTask.Result;
             int commerceCount=commerceTask.Result;
             Phase("WorldAndCommerceJoin");
             int skillCount=characterResourcesTask.Result;
@@ -1207,22 +1241,21 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             items!.RegisterGiftTemplates(commerce.BattlePassRewardTemplates);
             if(vending is not null)items.RegisterGiftTemplates(vending.Templates);
             if(cargoStageGifts?.Source is {} cargoStageSource)items.RegisterGiftTemplates([cargoStageSource]);
-            uint[] existingIds=localStore is SqliteStateStore sqlite?(await sqlite.ReadOwnedItemTemplateIdsAsync(cancellationToken)).ToArray():[];
+            uint[] existingIds=giftTask.Result.Existing;
             if(randomBoxes is not null)
             {
-                randomBoxes.Prepare(new uint[]{490708133}.Concat(commerce.TemplateIds).Concat(existingIds));
                 items!.RegisterGiftTemplates(randomBoxes.Templates);
             }
             if(ancientHeroLuckyBoxes is not null)
             {
-                int luckyBoxCount=ancientHeroLuckyBoxes.Prepare(new uint[]{490708135,490018197}.Concat(commerce.TemplateIds).Concat(existingIds));
+                int luckyBoxCount=giftTask.Result.Lucky;
                 items!.RegisterGiftTemplates(ancientHeroLuckyBoxes.Templates);
                 foreach(var unavailable in ancientHeroLuckyBoxes.Unavailable)
                     log.LogWarning("LocalAncientHeroLuckyBoxUnavailable Template={Template} Reason={Reason}",unavailable.Key,unavailable.Value);
                 log.LogInformation("LocalAncientHeroLuckyBoxReady Sources={Sources} Open=1829 Finish=1830 Query=1831 Gauge=1987 ClientUI=NOT_OBSERVED",luckyBoxCount);
             }
             Phase("SpecialItemsAndCashAvatars");
-            int giftBoxes=commerce.PrepareGiftBoxes(quests!.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existingIds).Concat(dungeons?.RubyResources?.TreasureIds??[]).Concat(LocalSupportGiftCatalog.TemplateIds),items);
+            int giftBoxes=commerce.PrepareGiftBoxes(giftTask.Result.Roots,items);
             if(resources is PvfResourceProvider supportPvf)OptionalRun("SupportGift",()=>
             {
                 items!.PrepareSupportGifts(supportPvf,commerce);
@@ -1237,16 +1270,16 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             }
             catch(Exception contractError){log.LogWarning(contractError,"LocalContractsProbeFailed");}
             Phase("GiftBoxesAndContracts");
-            cashAvatars?.PrepareGiftBoxes(quests.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existingIds));
-            // Each owner only reads prepared roots and immutable PVF data, so they run together.
-            // Item registration stays serial, in the original order, after every owner has joined.
-            uint[] avatarRoots=(cashAvatars?.TemplateIds??[]).Concat(commerce.GiftTemplateIds).Concat(commerce.TemplateIds).Concat(existingIds).ToArray();
-            await Task.WhenAll(
-                Task.Run(()=>commerce.PrepareDyes(avatarRoots),cancellationToken),
-                Task.Run(()=>commerce.PrepareAvatarAbilityChanges(avatarRoots),cancellationToken),
-                Task.Run(()=>commerce.PreparePetHatches(existingIds),cancellationToken),
-                Task.Run(()=>{commerce.PetCare.Prepare(quests.All);commerce.PetGrowth.Prepare();},cancellationToken),
-                Task.Run(()=>commerce.PreparePetRenames(existingIds),cancellationToken));
+            // Support gifts and GM boxes add templates after the shared pass; only those additions are visited here.
+            uint[] addedGifts=commerce.GiftTemplateIds.Except(giftTask.Result.Gifts).ToArray();
+            if(addedGifts.Length!=0)
+            {
+                cashAvatars?.PrepareGiftBoxes(addedGifts);
+                commerce.PrepareDyes(addedGifts);
+                commerce.PrepareAvatarAbilityChanges(addedGifts);
+                commerce.PreparePetHatches(addedGifts);
+                commerce.PetRenames.Prepare(addedGifts);
+            }
             items.RegisterGiftTemplates(commerce.AvatarDyes.SourceTemplates);
             items.RegisterGiftTemplates(commerce.AvatarAbilityChanges.SourceTemplates);
             log.LogInformation("LocalGiftBoxesReady Boxes={Boxes} Templates={Templates} ClientUI=NOT_OBSERVED",giftBoxes,commerce.GiftTemplateIds.Count());
@@ -1267,7 +1300,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 try{items!.Prepare([starterId]);}
                 catch(Exception starterError){log.LogWarning("LocalStarterEquipmentUnavailable Template={Template} Reason={Reason}",starterId,starterError.Message);}
             }
-            int itemCount=items!.Prepare(quests.RewardTemplateIds.Concat(quests.MaterialTemplateIds).Concat(commerce.TemplateIds).Concat(existingIds).Concat(LocalDungeonCatalog.TournamentRewardTemplates)
+            int itemCount=items!.Prepare(quests!.RewardTemplateIds.Concat(quests.MaterialTemplateIds).Concat(commerce.TemplateIds).Concat(existingIds).Concat(LocalDungeonCatalog.TournamentRewardTemplates)
                 .Concat(LocalEpicProduction.Outputs).Concat(dungeons?.RubyResources?.TreasureIds??[]));
             Phase("ItemTemplates");
             if(ghentSpecial is not null)

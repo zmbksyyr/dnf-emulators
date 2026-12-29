@@ -1,7 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.IO.MemoryMappedFiles;
 using System.Text;
-using Microsoft.Win32.SafeHandles;
 
 namespace Serve100.Infrastructure.Resources;
 
@@ -12,8 +12,8 @@ namespace Serve100.Infrastructure.Resources;
 /// PVF entry. A PVF contains tens of thousands of small text resources; a
 /// directory with one file per entry makes the next startup spend more time in
 /// filesystem metadata and antivirus scans than in PVF decoding. The existing
-/// file is indexed once; requested records are read from disk, so the text
-/// stays in the reclaimable system file cache instead of the managed heap.
+/// file is indexed once; requested records are read through a mapped view, so the
+/// text stays in the reclaimable system file cache instead of the managed heap.
 /// </summary>
 internal sealed class PvfTextDiskCache : IDisposable
 {
@@ -30,7 +30,8 @@ internal sealed class PvfTextDiskCache : IDisposable
     private readonly object _gate = new();
     private readonly string _path;
     private Dictionary<int, Record> _records = new();
-    private SafeFileHandle? _source;
+    private MemoryMappedFile? _map;
+    private MemoryMappedViewAccessor? _source;
     private int _snapshotLength;
     private FileStream? _append;
     private int _recordCount;
@@ -54,31 +55,37 @@ internal sealed class PvfTextDiskCache : IDisposable
 
     public bool TryRead(int index, int maximumCharacters, out string text)
     {
+        text = "";
+        Record record;
+        MemoryMappedViewAccessor? source;
         lock (_gate)
         {
-            text = "";
             if (index < 0 || maximumCharacters < 0 || _disposed) return false;
             EnsureLoaded();
-            if (!_records.TryGetValue(index, out var record)) return false;
-            if (record.Text is { } written)
-            {
-                if (written.Length > maximumCharacters) return false;
-                text = written;
-                return true;
-            }
-            if (record.Offset < 0) return false;
-            byte[] rented = ArrayPool<byte>.Shared.Rent(record.ByteLength);
-            try
-            {
-                var bytes = rented.AsSpan(0, record.ByteLength);
-                if (!ReadSource(record.Offset, bytes)) return false;
-                if (bytes.Length > maximumCharacters && Encoding.UTF8.GetCharCount(bytes) > maximumCharacters)
-                    return false;
-                text = Encoding.UTF8.GetString(bytes);
-                return true;
-            }
-            finally { ArrayPool<byte>.Shared.Return(rented); }
+            if (!_records.TryGetValue(index, out record)) return false;
+            source = _source;
         }
+        if (record.Text is { } written)
+        {
+            if (written.Length > maximumCharacters) return false;
+            text = written;
+            return true;
+        }
+        if (record.Offset < 0 || source is null) return false;
+        // The snapshot never changes, so parallel catalogs copy and decode outside the lock.
+        byte[] rented = ArrayPool<byte>.Shared.Rent(record.ByteLength);
+        try
+        {
+            var bytes = rented.AsSpan(0, record.ByteLength);
+            // The view handle counts its readers; a concurrent Dispose only refuses new ones.
+            try { source.SafeMemoryMappedViewHandle.ReadSpan((ulong)record.Offset, bytes); }
+            catch (ObjectDisposedException) { return false; }
+            if (bytes.Length > maximumCharacters && Encoding.UTF8.GetCharCount(bytes) > maximumCharacters)
+                return false;
+            text = Encoding.UTF8.GetString(bytes);
+            return true;
+        }
+        finally { ArrayPool<byte>.Shared.Return(rented); }
     }
 
     public void TryWrite(int index, string text, int maximumCharacters)
@@ -155,7 +162,9 @@ internal sealed class PvfTextDiskCache : IDisposable
             Span<byte> header = stackalloc byte[Header.Length];
             stream.ReadExactly(header);
             if (!header.SequenceEqual(Header)) return;
-            _source = File.OpenHandle(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, FileOptions.RandomAccess);
+            var source = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1, FileOptions.RandomAccess);
+            _map = MemoryMappedFile.CreateFromFile(source, null, 0, MemoryMappedFileAccess.Read, HandleInheritability.None, leaveOpen: false);
+            _source = _map.CreateViewAccessor(0, length, MemoryMappedFileAccess.Read);
             _snapshotLength = (int)length;
             int offset = Header.Length;
             Span<byte> record = stackalloc byte[RecordHeaderBytes];
@@ -177,24 +186,6 @@ internal sealed class PvfTextDiskCache : IDisposable
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
-    }
-
-    private bool ReadSource(long offset, Span<byte> bytes)
-    {
-        if (_source is null) return false;
-        try
-        {
-            while (!bytes.IsEmpty)
-            {
-                int read = RandomAccess.Read(_source, bytes, offset);
-                if (read <= 0) return false;
-                offset += read;
-                bytes = bytes[read..];
-            }
-            return true;
-        }
-        catch (IOException) { return false; }
-        catch (UnauthorizedAccessException) { return false; }
     }
 
     private bool EnsureAppendStream()
@@ -229,6 +220,8 @@ internal sealed class PvfTextDiskCache : IDisposable
             _append = null;
             _source?.Dispose();
             _source = null;
+            _map?.Dispose();
+            _map = null;
             _snapshotLength = 0;
             _records = new();
         }
