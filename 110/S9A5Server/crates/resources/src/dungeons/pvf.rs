@@ -11,6 +11,7 @@ mod tournament;
 mod maps;
 mod grid;
 mod sudden;
+pub mod advanced;
 pub mod harlem;
 pub mod stage;
 pub mod storm;
@@ -215,6 +216,9 @@ impl SoloDungeon {
             fields = sections(&tokens).collect::<Vec<_>>();
             &fields
         };
+        if advanced::dedicated(sections) {
+            bail!("高级图需要专用入口，不能按普通迷宫装配");
+        }
         let mut mazes = sections.split(|(tag, _)| *tag == "[maze info]");
         let header = mazes.next().unwrap();
         let minimum = level(field(header, "[minimum required level]"), 1)?;
