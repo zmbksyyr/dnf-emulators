@@ -7,13 +7,13 @@
 ## 目录结构
 
 ```text
-60/    dnf-60-server/  dnf-classic/  dnf60-a4/  60ACT8/
+60/    dnf-60-server/  dnf-classic/  dnf60-a4/  60ACT8/  act4-serve/
 70/    Server-70s3a3/  Launcher-70s3a3/
 85/    rednf/
 86/    86JP/  86JPGMTool/  S4A12ClientPatch/  ServerS4A21/  S4A21GmTool/  S4A21ClientPatch/  DNF-Server-86-Version/
 90/    ServerS5A3/  PurpleMagic/  DNF90GM/  90UD/
 95/    95JP-Store/  ServerS5A9/
-100/   poemtry-of-elves/  dof100service/  100cn-diancang/
+100/   poemtry-of-elves/  dof100service/  100cn-diancang/  dnf100-cn-mysql/
 110/   110cn/  S9A5Server/  S9A5ClientPatch/
 115/   115us-public/  115cn-public/  dnf115cn-go/
 ```
@@ -35,6 +35,7 @@
 | [`dnf-classic`](60/dnf-classic) 〔上游〕 〔非模拟端〕 | 客户端 + 服务端 | 1moreScene · 薄许烟一缕_ 2026-12-20 [p/11315560536](https://tieba.baidu.com/p/11315560536)《rust开源重制客户端&服务端发布》 | Rust 源码级重制 60 客户端 + 服务端（参考 Citris 60），目标跨平台；已接入 PVF/ANI/UI/NPK/音效与频道、角色、装备、副本、组队、PVP 等；发布包约 0.9 GB 但无公开下载链接，需按 README 自行构建打包。 |
 | [`dnf60-a4`](60/dnf60-a4) 〔网盘〕 〔客户端〕 | 服务端 / 客户端补丁 / 登录器 / GM | 唐泽雪穗狐 2026-11-18 源码包；无贴吧原帖 | 按客户端二进制逆向的 `CHINA_SEASON2_ACT5` 60 级服务端，Java 25 + Netty 4.2 + SQLite；覆盖账号角色、技能任务、强化/增幅/附魔、商城、公会、PVP、死亡之塔、副本等，附 C++ 客户端补丁、登录网关、WPF 启动器与 GM 指令；需自备客户端与 `Script.pvf`。 |
 | [`60ACT8`](60/60ACT8) 〔上游〕 〔客户端〕 | 服务端 / 登录器 / GM / 客户端补丁 / 网页 GM | Faker567 · 贴吧用户_att8AGK 2026-12-28 [p/11344319037](https://tieba.baidu.com/p/11344319037)《60ACT8暗夜降临（开源）》 | ACT8（第一季第八章「暗夜降临」）客户端脱壳与服务端模拟，GPL-3.0；单仓库双发布线 V（原版净化）/ V1.0（自研扩展，含 105 度游戏管家、51 项活动、时装分解与宠物转化），共用 .NET 服务端 `Citris60.Server`（`VanillaEdition` 开关），含玩家/万能一键登录器、远程网页 GM 与客户端补丁；客户端基础包与两版 Overlay 走 Release 分卷分发；仓库内部分二进制文件为 Git LFS 指针（上游 LFS 对象不可用），需从上游 Release 或网盘获取，未实测；网盘 `60/60ACT8/` 备有 `1228ACT8开源(发布版V1.0).7z`、`1228ACT8开源（发布版V）.7z`（各约 1.4G）、`（通用）60ACT8核心文件.docx` 与 `（1228下午初版，账号无法注册补丁）60ACT8_20261228_hotfix.zip`。 |
+| [`act4-serve`](60/act4-serve) 〔上游〕 〔客户端〕 | 服务端 / GM | q997822739-afk · 唐泽雪穗狐 2026-11-25 [p/11229512168](https://tieba.baidu.com/p/11229512168)《ACT4开源修复仓库分享后续更新都发这》 | Java 服务端，面向 60 级 CHINA_SEASON2_ACT5（ACT4）客户端逆向实现，AGPL-3.0；含游戏逻辑、网络层、协议、PVF 解析、数据持久化与 GM 命令，侧重群服外网与组队/附魔/决斗场/公会技能修复；无 Release，仓库无超 20 MB 文件与 Git LFS 指针，不含客户端与 PVF，需自备客户端；网盘 `60/act4-serve/` 备有原帖分享的 `2K唐泽雪穗狐60ACT4修复外网源码` 目录（6 个文件），未实测。 |
 
 ### 70 · 70S3A3
 
@@ -84,6 +85,7 @@
 | [`poemtry-of-elves`](100/poemtry-of-elves) 〔上游〕 〔客户端〕 | 服务端 | ilzr1314 · 雒花无情 2025-12-12 [p/11284699384](https://tieba.baidu.com/p/11284699384)《Poetry of elves 服务端源码 + 客户端》 | 100CN 精灵之诗 V34.1.6.0 本地服务端，C#/.NET 10 + 文件存储，含 GM Web、管理器与测试探针；已接入账号/角色/城镇/技能/任务/仓库/组队/新手副本，主线等部分未完整测完；作者称仍在测试补齐其他角色建号流程；网盘备有 `DNF_SEASON4_OB_V34.1.6.0.rar`。 |
 | [`dof100service`](100/dof100service) 〔上游〕 〔客户端〕 | 服务端 + GM 控制台 | nnlt（城北徐公没我帅） · 唐泽雪穗狐 2026-12-14 [p/11292994537](https://tieba.baidu.com/p/11292994537)《Y佬100cn版本开源客户端可以复用告别mod时代》 | DNF100（S9A1）本地学习/测试服务端，.NET 10 + SQLite，`BUILD.bat` 一键生成 WinForms 控制台 + `Server/`；面向 WeGame DNF100 37.9.13，内置精简启动器与网页 GM；仅个人本机单机学习测试；原帖称后续更新不再开新帖，并给出同作者 `gitee.com/nnlt/dnf-gmtool` 线索（未纳入聚合）；网盘 `100客户端-Y/` 备有 `DNF100-37.9.13.0.7z.001~007`。 |
 | [`100cn-diancang`](100/100cn-diancang) 〔网盘〕 〔客户端〕 | 服务端 / 启动器 / MOD 与 GM / 客户端组件 | 100CN 典藏单机版作者（源码包未署名）；随 2026-12-22 V1.0 源码包发布，无贴吧原帖 | 100CN 典藏单机版 V1.0 修复源码（`20261222-065933`）：.NET 10 服务端（精灵之诗 FreshRoot 分支）、WinForms + WebView2 启动器、MOD 管理核心与 C++ 客户端组件；不含客户端、第三方引擎源码与存档。 |
+| [`dnf100-cn-mysql`](100/dnf100-cn-mysql) 〔上游〕 | 服务端 / 登录器 / GM 后台 / 部署工具 | hackno0 · 林深迷了路 2026-12-23 [p/11324385521](https://tieba.baidu.com/p/11324385521)《100cn开源 单机改联网-重构数据库-适配登录器GM后台》 | 基于甘之克少 100CN 典藏单机版的联机测试快照，C#/.NET + MySQL 8.4（Docker）+ 简易注册登录器与 GM 后台，Linux 服务端 + Windows x64 客户端；当前 Release v0.1.0-test 附 31 卷约 33.1 GB 客户端分卷与运行包，仅提供搭建、注册登录与 GM 测试入口，任务/副本/商城待逐项验证；仓库无超 20 MB 文件与 LFS 指针；未实测。 |
 
 ### 110 · 110CN 幽暗岛 / S9A5
 
