@@ -289,7 +289,7 @@ public static partial class LocalDungeonCombatRules
     {
         foreach(uint map in QuestRoomMaps(run.Definition!,room))character=LocalQuestsRules.AdvanceDungeon(character,assets,
             new(RoomKey(run,room)+":"+map,checked((int)run.Definition!.Id),LocalQuestDungeonEventKind.RoomCleared,MapId:map,Difficulty:run.Definition.Difficulty),quests);
-        return character;
+        return LocalOperationHope.AdvanceMissions(character,assets,run,room,quests);
     }
     // 100CN 单人 C39 的玩家伤害行。剧情和罗什都要区分真击杀与脚本移除。
     public static bool PlayerDamageKill(LocalDungeonDeathCommand report,ushort player)

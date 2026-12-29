@@ -54,7 +54,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         // The full directory depends only on this provider's immutable resources.
         // Explicit subsets still read just their own rows and title rewards.
         var prepared=selected is null
-            ?resources.Cached("quest-catalog","town-quest-guides-v18",()=>new CachedRows(PrepareRows(index,null))).Value
+            ?resources.Cached("quest-catalog","town-quest-guides-v19",()=>new CachedRows(PrepareRows(index,null))).Value
             :PrepareRows(index,selected);
         _quests=prepared.Quests;_experience=prepared.Experience;PastQuests=prepared.Past;TicketQuests=prepared.Tickets;
         All=_quests.Values.OrderBy(q=>q.Id).ToImmutableArray();
@@ -199,7 +199,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         bool districtHunt=grade=="auto daily mission"&&Tag("type")=="hunt monster";
         bool autoDaily=grade=="daily mission"&&(id==6117&&Tag("type")=="hunt monster"||id==8926&&Tag("type")=="condition under clear"
             ||id==8746&&Tag("type")=="raid phase clear");
-        if(grade is not ("" or "normal" or "side" or "sub" or "epic" or "episode" or "mission" or "achievement" or "common unique" or "realization" or "system")
+        if(grade is not ("" or "normal" or "side" or "sub" or "epic" or "episode" or "mission" or "achievement" or "common unique" or "realization" or "system" or LocalOperationHope.MissionGrade)
             &&!fateIntroduction&&!fateDungeon&&!dailyCollection&&!autoClear&&!districtHunt&&!autoDaily)
             throw new InvalidDataException("Repeated/daily or unknown quest grade is unsupported");
         int subtype=Scalar("sub type",-1);var data=Data("int data");
@@ -225,7 +225,10 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                 =>LocalQuestKind.StormLaneNavigation,
             "pvp quest" when id is 4742 or 4744=>LocalQuestKind.DuelRank,
             "hunt enemy"=>LocalQuestKind.HuntEnemy,"hunt monster"=>LocalQuestKind.HuntMonster,"seeking"=>LocalQuestKind.Seeking,
-            "seek n meet npc"=>LocalQuestKind.SeekAndMeetNpc,"quest clear"=>LocalQuestKind.QuestClear,"reach the range"=>LocalQuestKind.ReachRange,
+            "seek n meet npc"=>LocalQuestKind.SeekAndMeetNpc,"quest clear"=>LocalQuestKind.QuestClear,
+            // 355：完成列出的任务即达成，没有子任务。
+            "clear multi quest" when subtype==-1&&Scalar("multi condition min clear",0)==data.Length=>LocalQuestKind.QuestClear,
+            "reach the range"=>LocalQuestKind.ReachRange,
             "condition under clear"=>LocalQuestKind.ClearCondition,"look cinematic"=>LocalQuestKind.Cinematic,"question"=>LocalQuestKind.Question,"custom quest" or "self disjoint item" when LocalExpertJobRules.Route(id)?.Final==id=>LocalQuestKind.ExpertPractice,"use item n meet npc"=>LocalQuestKind.UseItemAndMeetNpc,"custom multi condition" when LocalQuestDuelTraining.IsKnown(id)=>LocalQuestKind.DuelTraining,"clear a dungeon" when fateDungeon=>LocalQuestKind.FateDungeon,
             // [裂缝注视者]被蚕食的裂缝：通关剧情本 100002576，目标行与 condition under clear 同形。
             "clear a dungeon" when (autoClear||grade is "episode" or "side" or "mission")&&subtype==6
@@ -303,7 +306,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                 if(!(type=="custom quest"&&subtype==1&&data.SequenceEqual(new[]{1,0,1})
                     ||type=="self disjoint item"&&subtype==0&&data.SequenceEqual(new[]{-2,-1,-1})))throw new InvalidDataException("Invalid expert practice objective");
                 break;
-            case LocalQuestKind.QuestClear: if(subtype!=2&&id!=8736||data.Length>511||data.Any(n=>n is <=0 or >=30000)||data.Distinct().Count()!=data.Length)throw new InvalidDataException("Invalid quest-clear children");children=data.Select(n=>(ushort)n).ToImmutableArray();break;
+            case LocalQuestKind.QuestClear: if(subtype!=2&&id!=8736&&type!="clear multi quest"||data.Length>511||data.Any(n=>n is <=0 or >=30000)||data.Distinct().Count()!=data.Length)throw new InvalidDataException("Invalid quest-clear children");children=data.Select(n=>(ushort)n).ToImmutableArray();break;
             case LocalQuestKind.ReachRange:
                 if(subtype==0)
                 {
@@ -431,7 +434,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                 &&LocalGameplayResourceText.Integers(rewardText).SequenceEqual(new[]{(int)expert.Job})){ }
             else if(autoClear&&Data("reward int data") is [var percent]&&percent is >0 and <=100)
                 levelPercent=(byte)percent;
-            else if(reward=="item")
+            else if(reward=="item"||reward=="operation hope"&&grade==LocalOperationHope.MissionGrade)
             {
                 // 亚瑟的两次对话：6211 → 决战准备 → 前往夜之摩天楼。0 100 是金币，不是物品 0。
                 bool isysIntroduction=(id==8925&&grade=="mission"&&required is [[6211]]
@@ -501,7 +504,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                     &&LocalGameplayResourceText.Blocks(text,"relation quest") is [var related]
                     &&ushort.TryParse(related.Trim(),out var successor)&&successor is >0 and <30000?successor:(ushort)0,
                 FateIntroduction=fateIntroduction,FateDungeon=fateDungeon,GoldAward=goldAward,GoldRequirement=goldRequirement,TpAward=tpAward,QuestionChoices=questionChoices,CanAbandon=Scalar("cant giveup",0)==0,RewardRows=rewardRows,DestinationDungeons=destinationDungeons,DestinationRequirements=destinationRequirements,AdvancementChain=chain,TownCinematicTarget=cinematicTarget,DropRules=LocalMainlineQuestDrops.Parse(id,grade,kind,materials,destinationDungeons,text),
-                LegacyUpperAwakening=legacyUpper,AcceptItems=ParseAcceptanceItems(text,kind,materials),SelectionRewardRows=selectionRows,CascadeClear=Data("casecade clear").Select(IdValue).Distinct().ToImmutableArray(),SkillEffects=SkillEffects(text)};
+                LegacyUpperAwakening=legacyUpper,AcceptItems=ParseAcceptanceItems(text,kind,materials),SelectionRewardRows=selectionRows,HiddenAfter=Data("condition quest hide").Select(IdValue).ToImmutableArray(),CascadeClear=Data("casecade clear").Select(IdValue).Distinct().ToImmutableArray(),SkillEffects=SkillEffects(text)};
     }
     // MiangDevilPalace_01..04.qst. Pin the exact NPCs, prerequisites, side
     // quest flags and the fourth objective's dungeon/map. Only the 0 100

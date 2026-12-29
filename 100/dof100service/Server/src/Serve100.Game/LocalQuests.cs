@@ -53,6 +53,8 @@ public sealed record LocalQuestDefinition(ushort Id,LocalQuestKind Kind,int Subt
     public int AdvancementChain {get;init;}
     public ImmutableArray<LocalSkillQuestEffect> SkillEffects {get;init;}=[];
     public ImmutableArray<ushort> CascadeClear {get;init;}=[];
+    // [condition quest hide]：列出的任务完成后不再新接，已接的照常做完。
+    public ImmutableArray<ushort> HiddenAfter {get;init;}=[];
     public ImmutableArray<LocalQuestRewardRow> RewardRows {get;init;}=[];
     public ImmutableArray<LocalQuestRewardRow> SelectionRewardRows {get;init;}=[];
     public ImmutableArray<int> DestinationDungeons {get;init;}=[];
@@ -143,6 +145,8 @@ public static class LocalQuestsRules
         bool finishingSide=active&&(q.Grade=="side"||LocalDungeonEntryQuests.EntryOnly(q));
         if(c.Level<q.MinimumLevel || c.Level>q.MaximumLevel&&!finishingSide&&!LocalDungeonEntryQuests.LateOffer(state,q,dungeonEntry) || q.Job>=0&&q.Job!=c.Job
             || q.Grow>=0&&q.Grow!=(c.Gameplay.Progression.GrowType&15))return "Quest level or character branch does not match";
+        if(!active&&q.HiddenAfter.Any(id=>state.Cleared.GetValueOrDefault(id)!=0))return "Quest offer has ended";
+        if(q.Grade==LocalOperationHope.MissionGrade&&!LocalOperationHope.Allowed(c))return "Operation Hope is not unlocked";
         if(LocalBladeStory.AcceptanceIssue(c,q.Id) is {} bladeIssue)return bladeIssue;
         if(LocalQuestAdvancement.AcceptanceIssue(c,q) is {} advancement)return advancement;
         if(LocalExpertJobRules.AcceptanceIssue(c,q.Id) is {} expert)return expert;
