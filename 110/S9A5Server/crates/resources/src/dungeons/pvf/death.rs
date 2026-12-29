@@ -73,10 +73,45 @@ pub(super) fn plain_boss_room(dungeon: u32, map: &[Token], actors: &[Monster]) -
             && word(&row[9]) == Some(if actor.boss { "[boss]" } else { "[normal]" }))
 }
 
+// 战斗首领和演出首领各有自己的退场条件。影片只用于核对演员，不能把它们计入随从。
+pub(super) fn staged_boss_room(
+    scene: &mut maps::SceneScripts<'_>, dungeon: u32, path: &str, map: &[Token], room: &super::Room,
+) -> Result<bool> {
+    let actors = &room.monsters;
+    let fields: Vec<_> = sections(map).collect();
+    let placements = super::field(&fields, "[monster]");
+    if !matches!(super::field(&fields, "[dungeon]"), [id] if positive(id) == Some(dungeon))
+        || !matches!(super::field(&fields, "[type]"), [kind] if word(kind) == Some("[boss]"))
+        || placements.iter().any(|t| matches!(word(t), Some("[named]" | "[NPC]")))
+        || !placements.windows(3).any(|row| row.iter().filter_map(word).eq(["[cinematic]", "[displayhuntdummy]", "[boss]"]))
+        || actors.iter().any(|m| m.ai_character || m.champion || m.deferred_parent.is_some()
+            || m.nonblocking != m.cinematic_retirement)
+        || room.enemies().filter(|m| m.boss).count() != 1
+        || !room.enemies().any(|m| !m.boss)
+    {
+        return Ok(false);
+    }
+    let action = cinematic::map_action(scene, path, map)?;
+    let Some((target, opening, ending)) = super::actions::frame_movies(&action) else { return Ok(false) };
+    let mut matched = actors.iter().filter(|m| m.template == target);
+    let (Some(display), None) = (matched.next(), matched.next()) else { return Ok(false) };
+    if !display.boss || !display.nonblocking {
+        return Ok(false);
+    }
+    let opening = cinematic::read_movie(scene, opening)?;
+    let ending = cinematic::read_movie(scene, ending)?;
+    if sections(&opening).any(|(tag, _)| tag == "[DESTROY]") || !cinematic::unrewarded_movie(&ending) {
+        return Ok(false);
+    }
+    cinematic::validate_movie(&opening, room.map, actors, false, true)?;
+    let retired = cinematic::validate_movie(&ending, room.map, actors, false, true)?;
+    Ok(actors.iter().filter(|m| m.boss && m.nonblocking).all(|m| retired.contains_key(&m.ordinal)))
+}
+
 pub(super) fn no_death_movies(
     scene: &mut maps::SceneScripts<'_>, actors: &[Monster], monsters: &BTreeMap<i32, String>,
 ) -> Result<bool> {
-    for actor in actors {
+    for actor in actors.iter().filter(|m| !m.nonblocking) {
         let Some(name) = monsters.get(&(actor.template as i32)) else { return Ok(false) };
         let path = resource_path("monster", name);
         if !scene.archive.contains(&path)? || sections(&scene.read(&path)?).any(|(tag, _)| tag == "[die cinematic]") {

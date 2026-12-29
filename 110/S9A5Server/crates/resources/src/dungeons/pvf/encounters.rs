@@ -207,6 +207,48 @@ fn only_matching_unrewarded_epilogues_move_the_wait_to_the_original_room() -> Re
 }
 
 #[test]
+#[ignore = "需要原生任务资源，核对 13124 两类首领和独立演出的撤场范围"]
+fn v50_staged_boss_requires_an_independent_display_group() -> Result<()> {
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let dungeon = SoloDungeon::from_pvf(&mut archive, &PvfDungeon {
+        id: 100002777, maze: 0, town: 137, area: 1, selection: 0,
+        drops: Default::default(), clear_experience: None,
+    }, &mut ItemCatalog::default(), None, None)?;
+    let mut room = dungeon.rooms.last().unwrap().as_ref().clone();
+    assert_eq!((room.map, room.boss_retirements.as_slice()), (100004753, &[1, 4, 5][..]));
+    assert!(room.boss_display_retirement.is_none());
+    let maps = archive.shared_list("list/map.lst")?;
+    let path = crate::towns::map_path(&maps[&(room.map as i32)]);
+    let mut scene = maps::SceneScripts { archive: &mut archive, cache: &mut Default::default() };
+    let tokens = scene.read(&path)?;
+    let action = cinematic::map_action(&mut scene, &path, &tokens)?;
+    let (_, _, ending) = actions::frame_movies(&action).context("缺少演出触发器")?;
+    let movie = cinematic::read_movie(&mut scene, ending)?;
+    assert!(cinematic::unrewarded_movie(&movie));
+    // 同一演员先有奖励、后无奖励，按序号合并会掩盖第一条动作。
+    let f = field_token;
+    let mut repeated = vec![f("[MAP]"), int(room.map as i32)];
+    for reward in [1, 0] {
+        repeated.extend([
+            f("[BEHAVIOR]"), f("[ACTOR]"), f("[TYPE]"), f("[MONSTER]"), f("[INDEX]"), int(2),
+            f("[POS]"), int(0), int(0), f("[/ACTOR]"), f("[DESTROY]"), f("[IS SHOW DIE]"), int(reward),
+            f("[IS REWARD]"), int(reward), f("[/DESTROY]"), f("[/BEHAVIOR]"),
+        ]);
+    }
+    let retired = cinematic::validate_movie(&repeated, room.map, &room.monsters, false, true)?;
+    assert_eq!(retired.get(&2), Some(&false));
+    assert!(!cinematic::unrewarded_movie(&repeated));
+    let mut matches = |r: &Room| death::staged_boss_room(&mut scene, dungeon.id, &path, &tokens, r);
+    assert!(matches(&room)?);
+    room.monsters[4].boss = true;
+    assert!(!matches(&room)?);
+    room.monsters[4].boss = false;
+    room.monsters[2].template = room.monsters[0].template;
+    assert!(!matches(&room)?);
+    Ok(())
+}
+
+#[test]
 fn plain_boss_room_requires_a_fixed_group_without_scripted_actors() -> Result<()> {
     let f = field_token;
     let w = word_token;

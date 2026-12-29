@@ -595,19 +595,23 @@ impl SoloDungeon {
             {
                 room.quest_scene_dummy = objects::quest_scene_dummy(&mut scene, tokens);
             }
-            // 这两条剧情由首领死亡触发撤场。无动作的同型地图也可能要求逐个击败。
+            // 仅在确认首领与随从联动的剧情中登记，外观相似的地图仍可要求逐个击败。
             if cell == boss && fixed_boss && clear.is_none() && !tournament && tutorial.is_none()
                 && let Some(quest) = entrance.maze_quest
-                && matches!((quest, map), (13115, 100004705) | (13121, 100004737))
                 && matches!(story_quests, [id] if positive(id) == Some(quest))
                 && room.layers.is_empty() && room.warps.is_empty() && room.object_rewards.is_empty()
                 && room.boss_retirements.is_empty()
-                && death::plain_boss_room(config.id, tokens, &room.monsters)
+                && match (quest, map) {
+                    (13115, 100004705) | (13121, 100004737) => death::plain_boss_room(config.id, tokens, &room.monsters),
+                    (13124, 100004753) => death::staged_boss_room(&mut scene, config.id, &path, tokens, &room)
+                        .unwrap_or(false),
+                    _ => false,
+                }
                 // 补充资料不可读时保持逐个击败，不能让联动识别淘汰整条路线。
                 && matches!(quest_target_map(scene.archive, quest), Ok(Some(target)) if target == map)
                 && death::no_death_movies(&mut scene, &room.monsters, &monsters).unwrap_or(false)
             {
-                room.boss_retirements = room.monsters.iter().filter(|m| !m.boss).map(|m| m.ordinal).collect();
+                room.boss_retirements = room.enemies().filter(|m| !m.boss).map(|m| m.ordinal).collect();
             }
             if cell == finish && entrance.maze_quest.is_some() && tutorial.is_none()
                 && room.boss_retirements.is_empty()

@@ -448,6 +448,24 @@ pub(super) fn movie<'a>(behavior: &[Field<'a>]) -> Option<&'a Token> {
     }
 }
 
+// 开场后逐帧检查指定模板的剩余数量，清零时由地图自身播放第二段影片。
+pub(super) fn frame_movies(action: &[Token]) -> Option<(u32, &Token, &Token)> {
+    let fields: Vec<_> = sections(action).collect();
+    let blocks: Vec<_> = fields.split_inclusive(|(tag, _)| matches!(*tag, "[/TRIGGER]" | "[/BEHAVIOR]")).collect();
+    let [start, intro, trigger, outro] = blocks.as_slice() else { return None };
+    let [
+        ("[TRIGGER]", []), ("[FRAME]", [a, b]), ("[WHICH MONSTER]", []), ("[CHECKUP]", []),
+        ("[IS INDEX]", [target]), ("[/IS INDEX]", []), ("[/CHECKUP]", []), ("[CHECKED NO]", []),
+        ("[==]", [count]), ("[DO BEHAVIOR]", [owner, command]), ("[/TRIGGER]", []),
+    ] = *trigger else { return None };
+    if !startup(start) || [a, b, count].into_iter().any(|n| integer(n) != Some(0))
+        || word(owner) != Some("ME") || integer(command) != Some(1)
+    {
+        return None;
+    }
+    Some((super::positive(target)?, movie(intro)?, movie(outro)?))
+}
+
 pub(super) fn defeated(trigger: &[Field<'_>], action: i32, remaining: usize) -> Option<u32> {
     let [
         ("[TRIGGER]", []),

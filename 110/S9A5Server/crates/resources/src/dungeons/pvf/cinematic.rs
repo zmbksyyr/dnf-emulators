@@ -538,6 +538,12 @@ pub(super) fn opening_retirements(
     Ok(())
 }
 
+// 同一演员可能同时被单独引用和分组引用，按序号归并前逐项核对奖励。
+pub(super) fn unrewarded_movie(movie: &[Token]) -> bool {
+    sections(movie).all(|(tag, values)| tag != "[IS REWARD]"
+        || matches!(values, [flag] if integer(flag) == Some(0)))
+}
+
 /// 任务物件所在原图只拒绝进图影片实际移除的非阻塞演员。保留展示首领身份供状态查询。
 pub(super) fn quest_scene_retirements(
     scene: &mut SceneScripts<'_>, path: &str, tokens: &[Token], room: &mut super::Room,
@@ -546,10 +552,7 @@ pub(super) fn quest_scene_retirements(
         return;
     }
     let Ok(movie) = startup_movie(scene, path, tokens) else { return };
-    // 同一演员可能同时被单独引用和分组引用，先逐项排除带奖励的动作。
-    if sections(&movie).any(|(tag, values)| tag == "[IS REWARD]"
-        && !matches!(values, [flag] if integer(flag) == Some(0)))
-    {
+    if !unrewarded_movie(&movie) {
         return;
     }
     let Ok(retired) = validate_movie(&movie, room.map, &room.monsters, false, true) else { return };
