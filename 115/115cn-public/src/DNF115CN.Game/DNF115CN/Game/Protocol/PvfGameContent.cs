@@ -1409,7 +1409,7 @@ public sealed class PvfGameContent : IDisposable
 			ExperimentalCheckpointQuests = experimentalCheckpointQuests
 		};
 		string text = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(templates)));
-		return Cached("adventures-cn110-training-v1:normal2:story3:ordinary4:sea-routes-v2:r15-maze-difficulty:special-passive-drops-v1:moonlake-1f-v3:checkpoints-all6-v1:story-layers-v4:story-movie-warps-v2:auto-revival-v1:wedding-couple-3541-v2:" + (experimentalCheckpointQuests ? "experimental:" : "verified:") + text, () => new PvfAdventureBuilder(this, templates).Build()).Deserialize<PvfAdventureCatalog>() ?? throw new InvalidDataException("Missing runtime PVF adventures");
+		return Cached("adventures-cn110-training-v1:normal2:story3:ordinary4:sea-routes-v2:r15-maze-difficulty:special-passive-drops-v1:moonlake-1f-v3:checkpoints-all6-v1:story-layers-v4:story-movie-warps-v2:auto-revival-v1:wedding-couple-3541-v3:" + (experimentalCheckpointQuests ? "experimental:" : "verified:") + text, () => new PvfAdventureBuilder(this, templates).Build()).Deserialize<PvfAdventureCatalog>() ?? throw new InvalidDataException("Missing runtime PVF adventures");
 	}
 
 	public QuestAdventureProfile LegacyHellScene(QuestAdventureProfile profile, PvfLegacyHellCatalog.Route route, PvfAdventureTemplates templates)

@@ -56,6 +56,10 @@ try
         var templates = JsonSerializer.Deserialize<PvfAdventureTemplates>(File.ReadAllText(args[2]),
             new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
         var adventures = live.Adventures(templates);
+        var couple = adventures.Ordinary.Single(p => p.Id == 3541);
+        Check(couple.Rooms.Length == 1 && couple.EntryDifficulties.SequenceEqual(new byte[]{2}) && couple.Difficulty == 2 &&
+            Cn115DungeonEntry.Parse(Convert.FromHexString(couple.RequestHex)) == new Cn115DungeonEntry(3541,0,2,0) &&
+            couple.NoFatigue && !couple.AllowsPractice && couple.DisableExperience && couple.NoClearGold, "夫妻副本实际 PVF 请求与难度一致");
         var destiny = adventures.Ordinary.FirstOrDefault(p => p.Id == 400001963 && p.Quest == 0);
         if (destiny == null)
             Console.WriteLine("Excluded: " + string.Join("; ", adventures.Excluded.Where(x => x.Dungeon == 400001963).Select(x => x.Reason)));
@@ -85,7 +89,7 @@ try
 
         var activity = new Cn115ActivityEvents(store, plan, () => null, activities.ActiveIds, characters, options.Fatigue, log);
         var adventure = new Cn115QuestAdventure(characters, new Cn115Progression(characters, options), new PvfQuestRewards(live.Items),
-            options, log, "", liveCatalog: new PvfAdventureCatalog([destiny!], [], [])) { WeeklyActivity = activity };
+            options, log, "", liveCatalog: new PvfAdventureCatalog(adventures.Ordinary, [], [])) { WeeklyActivity = activity };
         async Task Packet(ushort op, params byte[] plain)
         {
             byte[] encrypted = Cn115PacketCipher.Transform(connection.Cn115KeyMaterial, op, plain, true);

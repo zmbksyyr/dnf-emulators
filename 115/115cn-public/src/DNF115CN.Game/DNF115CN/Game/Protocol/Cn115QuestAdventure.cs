@@ -4780,7 +4780,9 @@ public sealed partial class Cn115QuestAdventure
 					continue;
 				}
 			}
-			throw new InvalidDataException("Invalid ordinary candidate profile");
+			throw new InvalidDataException($"Invalid ordinary candidate profile dungeon={ordinaryProfile.Id}, " +
+				$"ordinary={ordinaryProfile.Ordinary}, rooms={ordinaryProfile.Rooms.Length}, level={ordinaryProfile.MinimumLevel}, " +
+				$"difficulty={ordinaryProfile.Difficulty}, allowed={ordinaryProfile.EntryDifficulties.Contains(ordinaryProfile.Difficulty)}");
 		}
 		if (OrdinaryProfiles.Any((QuestAdventureProfile p) => (object)p.BossEntrance != null) && Convert.FromHexString(options.DungeonGateCompletionOpaqueHex).Length != 5)
 		{

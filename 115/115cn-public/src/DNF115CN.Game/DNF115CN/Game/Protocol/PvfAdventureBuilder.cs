@@ -1308,6 +1308,8 @@ internal sealed partial class PvfAdventureBuilder(PvfGameContent content, PvfAdv
 									DisableDrop = false,
 									EntryDifficulties = new byte[] { 2 }
 								};
+								// 启动校验要求请求、难度和准入列表一致；不能留下普通迷宫的默认难度。
+								item6 = item6.SelectDifficulty(2);
 							}
 						}
 						list.Add(item6);
