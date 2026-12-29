@@ -30,7 +30,7 @@ impl crate::ClientSession {
         let region = s.town_region()?;
         let character = s.selected?;
         let role = s.role.as_ref()?;
-        if s.account != Some(app.db.account_id())
+        if app.check_account(s).is_err()
             || role.id != character
             || role.pending_tutorial.is_some()
             || s.tutorial_skip.is_some()

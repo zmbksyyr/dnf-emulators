@@ -25,7 +25,7 @@ impl Peer<'_> {
         let s = &self.session.session;
         let account = s.account?;
         let character = s.selected?;
-        if s.channel != 11 || account != self.app.db.account_id() || s.role.as_ref()?.id != character
+        if s.channel != 11 || self.app.check_account(s).is_err() || s.role.as_ref()?.id != character
             || !(self.active)(self.connection, self.session)
         {
             return None;
@@ -42,8 +42,7 @@ impl Peer<'_> {
     }
 
     pub(crate) fn together(self, other: Self) -> Result<(Member, Member)> {
-        // 同一次 local_accounts 装配的入口共享资源实例，独立启动即使编号相同也不能互邀。
-        ensure!(std::ptr::eq(&*self.app.resources, &*other.app.resources), "组队双方不属于同一服务实例");
+        ensure!(std::sync::Arc::ptr_eq(&self.app.instance, &other.app.instance), "双方不属于同一服务实例");
         let a = self.binding().context("发起角色绑定已失效")?;
         let b = other.binding().context("对端角色绑定已失效")?;
         ensure!(a.presence.zip(b.presence).is_some_and(|(a, b)| a.same_area(b)), "双方不在同一公开区域");

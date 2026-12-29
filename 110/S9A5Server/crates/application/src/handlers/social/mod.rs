@@ -3,14 +3,10 @@ use anyhow::{Context, Result, ensure};
 
 impl ClientSession {
     fn contact_owner(&self, app: &App) -> Result<u16> {
+        app.check_account(&self.session)?;
         let owner = self.session.selected.context("尚未选择角色")?;
         ensure!(
-            self.account_id() == Some(app.db.account_id())
-                && self
-                    .session
-                    .role
-                    .as_ref()
-                    .is_some_and(|role| role.id == owner),
+            self.session.role.as_ref().is_some_and(|role| role.id == owner),
             "当前角色与账号不符"
         );
         Ok(owner)

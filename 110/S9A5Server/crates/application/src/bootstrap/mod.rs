@@ -556,8 +556,10 @@ impl App {
             starter_weapons,
         });
         let wire = Arc::new(wire);
+        let instance = Arc::new(());
         let view = |db| {
             let mut app = Self {
+                instance: Arc::clone(&instance),
                 shared_materials: config.shared_materials,
                 debug_epic_level_top_up: cfg!(any(debug_assertions, test))
                     && config.features.debug_epic_level_top_up,

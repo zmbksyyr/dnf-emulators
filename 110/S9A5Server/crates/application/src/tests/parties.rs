@@ -52,7 +52,7 @@ fn party_invites_reject_identical_roles_from_another_database() -> Result<()> {
     let alice = connect(&app, config.ordinary, Some("Cloud"))?;
     let _other_alice = connect(&other, config.ordinary, Some("Cloud"))?;
     let bob = connect(&local, port, Some("Flame"))?;
-    let other_bob = connect(&foreign, port, Some("Flame"))?;
+    let mut other_bob = connect(&foreign, port, Some("Flame"))?;
     assert_eq!(bob.account_id(), other_bob.account_id());
     assert_eq!(bob.town_presence(&local), other_bob.town_presence(&foreign));
     let active = |id, c: &ClientSession| {
@@ -60,6 +60,15 @@ fn party_invites_reject_identical_roles_from_another_database() -> Result<()> {
     };
     let a = Peer { app: &app, session: &alice, connection: 11, active: &active };
     let b = Peer { app: &local, session: &bob, connection: 22, active: &active };
+    // 保留另一实例的已选角色，只替换同编号的应用句柄，不能读取或写入本地角色。
+    let target = a.member()?.character;
+    assert!(other_bob.town_presence(&local).is_none());
+    assert!(other_bob.change_contact(&local, &app, target, crate::ContactAction::Block).is_err());
+    assert!(!bob.contact(&local, &app, target)?.blocked);
+    assert!(other_bob.dispatch(&local, 7, 7, &[], 7).is_err());
+    assert!(other_bob.expire(&local, 7).is_err());
+    assert!(Peer { session: &other_bob, ..b }.binding().is_none());
+    assert!(other_bob.town_presence(&foreign).is_some());
     let wrong = Peer { app: &foreign, session: &other_bob, ..b };
     let mut parties = Directory::new(4, Duration::from_secs(15))?;
     let now = Instant::now();
