@@ -177,3 +177,66 @@ fn v50_story_13561_switches_an_empty_layer_but_requires_the_last_target() -> Res
     assert!(progress()?.claimed);
     Ok(())
 }
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 13563 城镇演出重选后的确认、交付和重发"]
+fn v50_story_13563_reconfirms_the_town_movie_after_reselect() -> Result<()> {
+    let (app, mut s) = story_start(13563, 91)?;
+    let character = s.selected.unwrap();
+    let quest = app.resources.quests.native_quests.get(13563).unwrap();
+    let Objective::Cinematic {
+        town,
+        area,
+        npc,
+        movie,
+    } = quest.objective
+    else {
+        anyhow::bail!("13563 应为城镇演出");
+    };
+    assert_eq!((town, area, npc, movie), (14, 1, 100001497, 13523));
+    assert_eq!(quest.complete_npc, Some(npc));
+    let progress = || app.db.progress(character, quest.progress.id);
+    let confirm = |s: &mut Session| command(&app, s, 33, 13563, &[0; 5]);
+    s.loc = Location::new(14, 0, 1, 1);
+    assert!(confirm(&mut s).is_err());
+    assert_eq!(progress()?.completed, 0);
+    s.loc = Location::new(town, area, 1, 1);
+    confirm(&mut s)?;
+    let ready = progress()?;
+    assert!(ready.accepted && !ready.claimed && ready.completed == quest.progress.target);
+
+    let (mut s, _) = login(&app, 11, 1);
+    assert_eq!(s.selected, Some(character));
+    assert_eq!(progress()?, ready);
+    let role = app.db.get(character)?;
+    let state = app.character_quests(&role)?;
+    assert!(state.active.contains(&13563) && state.completed.contains(&13562));
+    assert!(quest.progress.items.is_empty());
+    assert!(
+        quest
+            .rewards_for_character(role.job, role.grow)
+            .next()
+            .is_none()
+    );
+    let mut body = 34u16.to_le_bytes().to_vec();
+    body.extend(13563u16.to_le_bytes());
+    body.extend([255, 255, 1, 0, 255, 255]);
+    s.loc = Location::new(14, 0, 1, 1);
+    assert!(app.dispatch(&mut s, 34, &body, 100).is_err());
+    assert_eq!(progress()?, ready);
+    s.loc = Location::new(town, area, 1, 1);
+    confirm(&mut s)?;
+    assert_eq!(progress()?, ready);
+    let reply = app.dispatch(&mut s, 34, &body, 101)?;
+    assert_eq!(reply[0], quests::cinematic_claim(13563));
+    let saved = progress()?;
+    assert!(saved.claimed);
+    let assets = app.db.assets(character)?;
+    let role = app.db.get(character)?;
+    let retry = app.dispatch(&mut s, 34, &body, 102)?;
+    assert_eq!(retry[0], reply[0]);
+    assert_eq!(progress()?, saved);
+    assert_eq!(app.db.assets(character)?, assets);
+    assert_eq!(json!(app.db.get(character)?), json!(role));
+    Ok(())
+}
