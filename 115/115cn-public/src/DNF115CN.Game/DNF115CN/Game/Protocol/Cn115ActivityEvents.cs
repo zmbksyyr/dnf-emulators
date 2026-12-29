@@ -182,6 +182,10 @@ public sealed partial class Cn115ActivityEvents
 		{
 			await BoostUpPass.SendTownAsync(connection, character, ct);
 		}
+		if (IsActive(DestinyEventId) && character.Level >= 100 && Cn110ProjectionIdentityR1680.Owns(connection, character, projectionOwnerR1680))
+		{
+			await SendDestinyStatusAsync(connection, character, ct);
+		}
         // R800: no owner-wide projection cleanup; callbacks above confirm only sent editions.
 	}
 
@@ -436,6 +440,13 @@ public sealed partial class Cn115ActivityEvents
 							bool flag;
 							switch (command.Event)
 							{
+							case 4171u:
+								if (opcode == 681)
+								{
+									await DestinyRequestAsync(connection, characterRecord, command, ct);
+									return true;
+								}
+								break;
 							case 331u:
 								if (opcode == 680)
 								{

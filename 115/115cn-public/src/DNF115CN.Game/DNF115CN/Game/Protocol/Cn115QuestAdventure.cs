@@ -62,14 +62,15 @@ public sealed partial class Cn115QuestAdventure
 
 	private readonly Cn115WeiyangRuntime? _weiyang;
 
-	public static readonly ushort[] OpCodes = new ushort[56]
+	public static readonly ushort[] OpCodes = new ushort[61]
 	{
 		2366, 2367, 2368, 2369, 2370, 2371, 2468, 2469, 2470, 2500,
 		15, 16, 35, 36, 37, 39, 42, 43, 45, 46,
 		69, 70, 71, 72, 132, 191, 33, 449, 450, 1519,
 		1584, 1893, 1894, 1417, 1418, 1426, 1783, 462, 2262, 2062,
 		2059, 2293, 2393, 2394, 2395, 2396, 2397, 2398, 2399, 2400,
-		2406, 2420, 2433, 2434, 2302, 2303
+		2406, 2420, 2433, 2434, 2302, 2303, 1944, 1945, 1895, 1896,
+		1897
 	};
 
 	internal Func<GameConnectionState, ushort, ReadOnlyMemory<byte>, CancellationToken, Task<bool>>? MichaelaFieldRequest { get; set; }
@@ -6208,6 +6209,8 @@ public sealed partial class Cn115QuestAdventure
 						character = _characters.Find(account, id);
 						if ((object)character != null && character.TutorialCompleted)
 						{
+							if (op is 1944 or 1945 or 1895 or 1896 or 1897)
+								return await HandleDestinyDungeonPacketAsync(c, character, keys, op, frame, ct);
 							run = c.QuestAdventure;
 							if (op == 1426 && frame.Length == 13 && run != null && run.Clear && run.Settled)
 							{
