@@ -135,8 +135,20 @@ public sealed partial class Cn115QuestAdventure
                 team.Members.Add(new(member.Account, member.Character, member.Seat, member.Connection!,
                     players[index], state, member.Identity!.Value));
             }
+            long[]? couple = null;
+            if (profile.Id == Cn115Marriage.CoupleDungeonId)
+            {
+                string? error = null;
+                couple = ordered.Select(m => (long)m.Character).ToArray();
+                if (Marriage == null || Cn115PartyDirectory.HumanMemberCount(party) != 2 ||
+                    selection.Practice || selection.Difficulty != 2 || !Marriage.CheckCoupleDungeonMembers(couple, out error))
+                    throw new InvalidDataException(error ?? "夫妻副本需要恰好两名在线夫妻。");
+            }
             bool started = parties!.TryStartOrdinaryR175(leaderConnection, party, runId, () =>
             {
+                // Party identity has been rechecked under the directory lock; only now take both tickets.
+                if (couple != null && !Marriage!.ChargeCoupleDungeonTickets(couple, out var chargeError))
+                    throw new InvalidDataException(chargeError ?? "夫妻副本入场券不足。");
                 foreach (Cn110OrdinaryPartyR175.Participant member in team.Members)
                 {
                     member.Connection.QuestAdventure = member.State;
@@ -160,6 +172,8 @@ public sealed partial class Cn115QuestAdventure
                     peerTimeout.CancelAfter(TimeSpan.FromSeconds(3));
                     if (relayEntry && member.Connection != leaderConnection)
                         await PrepareRelayMemberEntryAsync(member, peerTimeout.Token);
+                    if (couple != null)
+                        await Marriage!.RefreshBagsPublicAsync(member.Connection, member.Character, peerTimeout.Token);
                     await SendOrdinaryPartyEntryR175Async(member, peerTimeout.Token);
                 }
                 catch (Exception ex) when (ex is IOException || (ex is OperationCanceledException oce && (Cn110PartyEntryProjectionR71.IsDisconnectedRecipient(oce, member.Connection, ct) || !ct.IsCancellationRequested)))

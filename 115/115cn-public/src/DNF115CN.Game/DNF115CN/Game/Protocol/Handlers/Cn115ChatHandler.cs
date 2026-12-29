@@ -37,6 +37,7 @@ public sealed class Cn115ChatHandler : IGameMessageHandler
     public Cn110GuildR28? Guild { get; set; }
     public Func<GameConnectionState, long, long, string, CancellationToken, Task<string?>>? LocalCommand { get; set; }
 
+    public Cn115Marriage? Marriage { get; set; }
     public byte Category => 1;
 
     public ushort OpCode => ChatRequestOpCode;
@@ -151,6 +152,23 @@ public sealed class Cn115ChatHandler : IGameMessageHandler
                 }
                 await SendLocalChatNoticeAsync(connection, checked((ushort)characterId.Value), aiNotice, ct).ConfigureAwait(continueOnCapturedContext: false);
                 _log.Write(ProtocolLogLevel.Info, "CHAT", $"C17 #ai command executed char={characterId.Value} cmd={trimmed}", connection.ConnectionId);
+                return;
+            }
+        }
+        if (Marriage != null &&
+            (trimmed.StartsWith("#结婚", StringComparison.Ordinal) ||
+             trimmed.StartsWith("#离婚", StringComparison.Ordinal) ||
+             trimmed.StartsWith("#marry", StringComparison.OrdinalIgnoreCase)))
+        {
+            string? marriageNotice = await Marriage.HandleChatCommandAsync(connection, accountId.Value, characterId.Value, trimmed, ct).ConfigureAwait(false);
+            if (marriageNotice != null)
+            {
+                if (!connection.Session.Owns(stamp)) return;
+                byte[] marriageAck = Cn115PacketCipher.Transform(keys, OpCode, new byte[] { 1 }, encrypt: true);
+                await connection.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, marriageAck), "CN115 marriage command S17", ct).ConfigureAwait(false);
+                if (!connection.Session.Owns(stamp)) return;
+                await SendLocalChatNoticeAsync(connection, checked((ushort)characterId.Value), marriageNotice, ct).ConfigureAwait(false);
+                _log.Write(ProtocolLogLevel.Info, "CHAT", $"C17 marriage command executed char={characterId.Value}", connection.ConnectionId);
                 return;
             }
         }

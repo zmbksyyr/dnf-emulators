@@ -49,6 +49,8 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 
 	public Cn115RosterUnlocks? RosterUnlocks { get; set; }
 
+	public Func<CharacterRecord, (byte State, byte Ring, uint Decoration)>? MarriageState { get; set; }
+
 	public Cn115BlackDiamond? BlackDiamond { get; set; }
 
 	public PvfBoostUpTrainingItemRestrictions? TrainingRestrictions { get; set; }
@@ -1446,6 +1448,13 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 		byte[] array = FameStateCn115.Entity(Convert.FromHexString(options.TownEntityStateHex), fame);
 		array = RosterUnlocks?.ProjectEntity(character.AccountId, character.Id, array, character.Level) ?? array;
 		array = ArtifactAvatars?.Project(character, array) ?? array;
+		if (MarriageState != null && array.Length >= 29)
+		{
+			var marriage = MarriageState(character);
+			array[23] = marriage.State;
+			array[24] = marriage.Ring;
+			BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(25), marriage.Decoration);
+		}
 		if (ExplorerName != null && array.Length >= 55)
 		{
 			byte[]? name = ExplorerName(character);

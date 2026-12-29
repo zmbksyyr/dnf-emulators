@@ -87,6 +87,7 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 	public Cn115WishItemsHandler? Wishes { get; set; }
 
 	public Cn115ActivityEvents? ActivityEvents { get; set; }
+	public Cn115Marriage? Marriage { get; set; }
 
 	public Cn115ConquestEntrySync? ConquestEntries { get; set; }
 
@@ -771,6 +772,17 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 		if (AfterTownInitializedAsync != null && connection.Session.Owns(skillOwner))
 		{
 			await AfterTownInitializedAsync(connection, character, ct);
+		}
+		if (Marriage != null && connection.Session.Owns(skillOwner))
+		{
+			try
+			{
+				await Marriage.InitializeOnTownAsync(connection, character, ct);
+			}
+			catch (Exception ex) when (ex is InvalidDataException or Microsoft.Data.Sqlite.SqliteException or ArgumentException)
+			{
+				_log.Write(ProtocolLogLevel.Warn, "MARRIAGE", $"initialization skipped: {ex.Message}", connection.ConnectionId);
+			}
 		}
 		if (Skins != null && connection.QuestAdventure == null && connection.Session.Owns(skillOwner))
 			await Skins.ApplySavedWeaponAsync(connection, character, ct);

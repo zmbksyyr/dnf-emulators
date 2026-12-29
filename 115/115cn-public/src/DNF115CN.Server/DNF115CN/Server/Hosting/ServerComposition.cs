@@ -2393,6 +2393,17 @@ public sealed class ServerComposition : IAsyncDisposable
 			ConcurrentDictionary<long, long> onlineCharactersByConnection = new ConcurrentDictionary<long, long>();
 			ConcurrentDictionary<long, GameConnectionState> activeGameConnections = new ConcurrentDictionary<long, GameConnectionState>();
 			Cn115QuestAdventure cn115QuestAdventure = handlers.OfType<Cn115QuestAdventureHandler>().FirstOrDefault()?.Adventure;
+			if (inventory != null && handlers.OfType<Cn115ChatHandler>().FirstOrDefault() is { } marriageChat)
+			{
+				var marriage = new Cn115Marriage(database, characters, inventory, log, townPresence);
+				if (content != null) marriage.ConfigureScoreCatalog(content);
+				marriageChat.Marriage = marriage;
+				foreach (var select in handlers.OfType<Cn115SelectCharacterHandler>()) select.Marriage = marriage;
+				if (cn115QuestAdventure != null) cn115QuestAdventure.Marriage = marriage;
+				foreach (var shop in handlers.OfType<Cn115NpcShopHandler>()) shop.Marriage = marriage;
+				foreach (ushort op in Cn115Marriage.Commands)
+					handlers.Add(new Cn115MarriageHandler(op, marriage));
+			}
 			if (live != null && inventory != null)
 			{
 				Cn110MercenaryGroupCatalog cn110MercenaryGroupCatalog = Cn110MercenaryGroupCatalog.TryLoad(live.Source);

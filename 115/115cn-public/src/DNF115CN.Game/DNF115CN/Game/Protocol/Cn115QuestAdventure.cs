@@ -121,6 +121,7 @@ public sealed partial class Cn115QuestAdventure
 
 	public Cn115AiCompanionService? AiCompanions { get; set; }
 
+	public Cn115Marriage? Marriage { get; set; }
 	public Func<GameConnectionState, ushort, byte[], CancellationToken, Task>? ReleasePreviousOtherGroup { get; set; }
 
 	public PvfOrdinaryRewards? OrdinaryRewards => _ordinaryRewards;
@@ -8595,6 +8596,11 @@ public sealed partial class Cn115QuestAdventure
 						}
 						PvfOdysseyCatalog.Node node = ((!teleport.HasValue) ? null : Odyssey?.Destination(character, request10));
 						bool flag15 = Training?.CanEnterTown(c, character, request10.TownId, request10.AreaId) ?? false;
+						if (request10.TownId == 101 && (request10.AreaId != 0 || Marriage?.CanEnterHome(id) != true))
+						{
+							await Send(c, 1, 36, Cn115TownMovementRequests.BuildSetUserAreaRejected(request10.TownId, request10.AreaId), ct);
+							return true;
+						}
 						if ((request10.TownId != Training?.Catalog.Town) | flag15)
 						{
 							if (!flag15)
@@ -8684,6 +8690,11 @@ public sealed partial class Cn115QuestAdventure
 								if (!Cn110TownOwnershipR704.Current(c, townOwnerR704))
 								{
 									return true;
+								}
+								if (Marriage != null && (request10.TownId == 101 || Marriage.CanEnterHome(id)))
+								{
+									await Marriage.AfterTownTravelAsync(c, id, request10.TownId, request10.AreaId, ct);
+									if (!Cn110TownOwnershipR704.Current(c, townOwnerR704)) return true;
 								}
 								if (run != null)
 								{
@@ -9514,6 +9525,15 @@ public sealed partial class Cn115QuestAdventure
 						profile3 = questTournamentRun.Populate(profile3);
 					}
 					profile3 = profile3.SelectDifficulty(selection.Value.Difficulty);
+					if (profile3.Id == Cn115Marriage.CoupleDungeonId)
+					{
+						// Never fall through to solo or AI entry, including when the party dissolves mid-request.
+						if (Marriage == null || selection.Value.Quest != 0 || selection.Value.Mode != 0 ||
+							selection.Value.Practice || selection.Value.Difficulty != 2 ||
+							!await TryEnterOrdinaryPartyR175Async(c, character, profile3, selection.Value, OrdinaryPartyRequestR175(selection.Value), ct))
+							await RefuseEntryAsync(c, "夫妻副本需要恰好两名在线夫妻，以指定难度进入。", ct, 4);
+						return true;
+					}
 					if (IsRestoredSeaRoute(profile3.Id))
 					{
 						profile3 = profile3 with
