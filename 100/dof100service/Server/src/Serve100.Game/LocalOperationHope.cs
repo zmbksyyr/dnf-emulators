@@ -16,6 +16,7 @@ public static partial class LocalOperationHope
     public const uint Dungeon=8523;
     public const byte Difficulty=2,MinimumLevel=95,DailyLimit=6,WeeklyLimit=30;
     public const ushort Quest=6170,Fatigue=4;
+    public const string MissionGrade="op hope mission";
     public static bool Supported(uint id)=>id==Dungeon;
     // 跳过往事只记主线，不补 6170 支线。须已解放黑市且剧情推进到乔斯拉接替，
     // 或满级并完成魔界大战和后续主线。进行中或明确未完成的支线仍由原任务结算。
@@ -45,6 +46,17 @@ public static partial class LocalOperationHope
     public static bool Controller(LocalDungeonDefinition? d,LocalDungeonMonster monster)
         =>d is {Id:Dungeon,Hope:not null}&&monster is {Type:0,Code:107002930 or 107002931
             or 109006519 or 109006520 or 109006521 or 109006522};
+
+    // 6171、6172、6175、6176 的目标是检查器，它看着本房怪物全灭，自己可能不上报。
+    // 本房清场就是它的完成时刻，按房间回执计一次。
+    public static LocalCharacter AdvanceMissions(LocalCharacter character,LocalAssetsSnapshot assets,
+        LocalDungeonState run,LocalDungeonRoom room,ILocalQuestCatalog quests)
+    {
+        foreach(var checker in room.Monsters.Where(m=>Controller(run.Definition,m)&&m.Code is >=109006519 and <=109006522).DistinctBy(m=>m.Code))
+            character=LocalQuestsRules.AdvanceDungeon(character,assets,new($"{LocalDungeonCombatRules.RoomKey(run,room)}:{checker.Code}",
+                (int)Dungeon,LocalQuestDungeonEventKind.MonsterKilled,(int)checker.Code,Difficulty:run.Definition!.Difficulty),quests);
+        return character;
+    }
 
     public static LocalDungeonRoom Destination(LocalDungeonState run,byte x,byte y)
     {

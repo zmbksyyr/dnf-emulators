@@ -478,6 +478,7 @@ internal static class Program
                 .Concat(suite=="full"?Group(nameof(RubyCurseTests),RubyCurseTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(StormLaneTests),StormLaneTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(OperationHopeRouteTests),OperationHopeRouteTests.FullCases()):[])
+                .Concat(suite=="full"?Group(nameof(QuestOfferTests),QuestOfferTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(OperationHopeDropTests),OperationHopeDropTests.Cases()):[])
                 .Concat(suite=="full"?Group("OperationHopeIntegrationTests",LocalDungeonSettlementTests.HopeCases()):[])
                 .Concat(suite=="full"?Group(nameof(OculusBossEquipmentTests),OculusBossEquipmentTests.FullCases()):[])
