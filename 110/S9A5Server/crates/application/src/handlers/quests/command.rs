@@ -170,7 +170,8 @@ impl App {
                         && entry.target == 1 && choices == 0 && awakening.is_none()
                         && native.is_some_and(|q| q.epic && q.dungeon_movie.is_none()
                             && q.npc_range.is_none() && q.meeting_guide.is_none()
-                            && matches!(q.objective, Objective::ReachTown(_) | Objective::Meet(_)));
+                            && (matches!(q.objective, Objective::ReachTown(_) | Objective::Meet(_))
+                                || q.fixed_story_accessories));
                     let supplies = town_bundle && character_rewards.is_empty() && entry.items.len() > 1
                         && native.is_some_and(Quest::is_plain_epic_meeting)
                         && entry.items.iter().all(|r| self.resources.items.get(r.template).is_ok_and(|item|

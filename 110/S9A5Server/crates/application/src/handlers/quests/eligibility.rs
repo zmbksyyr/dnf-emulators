@@ -324,7 +324,12 @@ impl App {
                 here(original)
                     || phase_completion
                     || (definition.episode_town && awakened)
-                    || at_story_gate(),
+                    || at_story_gate()
+                    || (op == 34 && session.channel == 11 && session.solo.is_none()
+                        && location == resources::shops::STARTING_ROOM
+                        && progress.accepted && progress.completed >= entry.target
+                        && definition.fixed_story_accessories && self.resources.quests.story_room(definition).is_some()
+                        && self.resources.town_shops.allows_region(location, level, &completed, &active)),
                 "当前区域没有任务指定的 NPC"
             );
         }
