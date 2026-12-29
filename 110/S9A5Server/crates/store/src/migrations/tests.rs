@@ -301,6 +301,83 @@ fn guilds_upgrade_from_v5_preserves_receipts_and_recovers_from_failure() -> Resu
 }
 
 #[test]
+fn auction_orders_upgrade_from_v6_preserves_assets_and_rolls_back_on_failure() -> Result<()> {
+    let mut db = Connection::open_in_memory()?;
+    db.execute_batch("PRAGMA foreign_keys=ON")?;
+    for script in &MIGRATIONS[..6] {
+        db.execute_batch(script)?;
+    }
+    db.execute_batch(
+        "INSERT INTO accounts VALUES(17),(23);
+         INSERT INTO characters(id,account,slot,state) VALUES(5,17,0,'{}'),(6,23,0,'{}');
+         INSERT INTO character_assets(character_id,revision,gold,next_item_id) VALUES(5,3,100,10);
+         INSERT INTO character_items VALUES(5,5,9,901,3,0,120,'null',NULL,0,NULL);
+         INSERT INTO system_mail VALUES(5,'mail',901,2,100,'pending');
+         INSERT INTO player_trade_receipts VALUES('done','[[17,{}],[23,{}]]');
+         INSERT INTO guilds(name,master,revision) VALUES('One',5,1);
+         INSERT INTO guild_members VALUES(5,1);",
+    )?;
+    assert!(require_current(&db).is_err());
+    {
+        let tx = db.transaction()?;
+        tx.execute_batch("CREATE INDEX auction_orders_seller ON characters(slot)")?;
+        assert!(apply(&tx).is_err());
+    }
+    assert_eq!(version(&db)?, 6);
+    assert!(db.prepare("SELECT * FROM auction_orders").is_err());
+    for _ in 0..2 {
+        let tx = db.transaction()?;
+        assert!(!apply(&tx)?);
+        require_current(&tx)?;
+        let preserved: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM characters WHERE id=5 AND account=17 AND slot=0)
+             AND EXISTS(SELECT 1 FROM character_assets WHERE character_id=5 AND gold=100
+                        AND revision=3 AND next_item_id=10)
+             AND EXISTS(SELECT 1 FROM character_items WHERE character_id=5 AND id=9 AND quantity=3)
+             AND EXISTS(SELECT 1 FROM system_mail WHERE character_id=5 AND state='pending')
+             AND EXISTS(SELECT 1 FROM player_trade_receipts WHERE event='done' AND offers='[[17,{}],[23,{}]]')
+             AND EXISTS(SELECT 1 FROM guild_members WHERE guild_id=1 AND character_id=5)
+             AND NOT EXISTS(SELECT 1 FROM auction_orders)
+             AND NOT EXISTS(SELECT 1 FROM auction_favorites)",
+            [],
+            |row| row.get(0),
+        )?;
+        assert!(preserved);
+        tx.commit()?;
+    }
+    for invalid in [
+        "'sold',NULL,0,0,0",
+        "'sold',5,0,0,0",
+        "'sold',6,NULL,0,0",
+        "'sold',6,-1,0,0",
+        "'sold',6,1,0,0",
+        "'open',NULL,0,0,0",
+        "'open',NULL,NULL,1,0",
+        "'expired',NULL,NULL,0,1",
+    ] {
+        let sql =
+            format!("INSERT INTO auction_orders VALUES('order',5,'{{}}','{{}}',1,1,{invalid})");
+        assert!(db.execute(&sql, []).is_err());
+    }
+    db.execute(
+        "INSERT INTO auction_orders VALUES('paid',5,'{}','{}',1,1,'sold',6,0,0,0)",
+        [],
+    )?;
+    for change in [
+        "ALTER TABLE auction_orders RENAME COLUMN sold_at TO missing",
+        "DROP TABLE auction_favorites",
+    ] {
+        let tx = db.transaction()?;
+        tx.execute_batch(change)?;
+        assert!(require_current(&tx).is_err());
+    }
+    db.execute_batch("ALTER TABLE auction_orders RENAME COLUMN item TO missing")?;
+    assert!(require_current(&db).is_err());
+    assert!(apply(&db.transaction()?).is_err());
+    Ok(())
+}
+
+#[test]
 fn rejects_unknown_and_newer_databases_without_writes() -> Result<()> {
     for (id, start) in [
         (0, 0),

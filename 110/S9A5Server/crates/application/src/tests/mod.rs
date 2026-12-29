@@ -1,4 +1,5 @@
 mod accounts;
+mod auction;
 mod characters;
 mod consumables;
 mod dungeons;

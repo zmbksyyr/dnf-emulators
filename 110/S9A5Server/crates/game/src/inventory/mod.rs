@@ -6,6 +6,7 @@ use resources::items::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod auction;
 mod consumables;
 mod exchange;
 mod shared_materials;
@@ -16,6 +17,7 @@ use crate::{
     equipment::{fusion, jades, medals, sockets},
     pets::{self, PET_CAPACITY},
 };
+pub use auction::auction_stack;
 pub use exchange::{StackOffer, exchange_stacks};
 pub use trade_locks::{TradeLockAction, TradeLockState};
 

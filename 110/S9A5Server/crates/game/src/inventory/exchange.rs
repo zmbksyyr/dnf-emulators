@@ -14,7 +14,7 @@ pub struct StackOffer {
 }
 
 impl Item {
-    fn plain_unlocked_stack(&self, now: u64) -> bool {
+    pub(super) fn plain_unlocked_stack(&self, now: u64) -> bool {
         self.metadata.is_null()
             && self.durability.is_none()
             && !self.sort_locked

@@ -1,4 +1,5 @@
 //! 服务端用例入口。宿主只持有应用、配置和每条连接的会话句柄。
+pub mod auction;
 mod bootstrap;
 mod config;
 pub mod diagnostics;

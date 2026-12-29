@@ -15,10 +15,15 @@ use std::{
 };
 use std::{path::Path, time::Instant};
 
-fn expire_system_mail(app: &App, secondary: Option<&App>, now: u64) -> Result<usize> {
+fn expire_for_accounts(
+    app: &App,
+    secondary: Option<&App>,
+    now: u64,
+    expire: fn(&App, u64) -> Result<usize>,
+) -> Result<usize> {
     std::iter::once(app)
         .chain(secondary)
-        .map(|owner| owner.expire_system_mail(now))
+        .map(|owner| expire(owner, now))
         .sum()
 }
 
@@ -69,28 +74,30 @@ pub(crate) fn run(path: &Path) -> Result<()> {
                 });
             }
         };
-        let completed = Startup::Complete {
-            count: None,
+        let completed = |count| Startup::Complete {
+            count,
             skipped: 0,
             stats: None,
             cache: None,
             schema: None,
         };
-        progress(completed);
+        progress(completed(None));
         let (app, secondary) = App::local_accounts(&c, &mut progress)?;
-        ensure!(secondary.is_some() == c.secondary.is_some(), "账号入口未正确绑定");
+        ensure!(
+            secondary.is_some() == c.secondary.is_some(),
+            "账号入口未正确绑定"
+        );
         progress(Startup::Begin("listen"));
         let listeners = network::bind(&c)?;
-        progress(completed);
+        progress(completed(None));
+        let cutoff = now();
         progress(Startup::Begin("mail_expiry"));
-        let expired = expire_system_mail(&app, secondary.as_ref(), now())?;
-        progress(Startup::Complete {
-            count: Some(expired),
-            skipped: 0,
-            stats: None,
-            cache: None,
-            schema: None,
-        });
+        let expired =
+            expire_for_accounts(&app, secondary.as_ref(), cutoff, App::expire_system_mail)?;
+        progress(completed(Some(expired)));
+        progress(Startup::Begin("auction_expiry"));
+        let returned = expire_for_accounts(&app, secondary.as_ref(), cutoff, App::expire_auctions)?;
+        progress(completed(Some(returned)));
         progress(Startup::Begin("ready"));
         let ready = c.run_directory.join("ready.json");
         let stop = c.run_directory.join(format!("stop-{stamp}"));
@@ -134,11 +141,19 @@ pub(crate) fn run(path: &Path) -> Result<()> {
         if stop.exists() {
             fs::remove_file(stop)?
         }
-        let expired = expire_system_mail(&rt.app, rt.secondary.as_ref(), now())?;
+        let cutoff = now();
+        let expired = expire_for_accounts(
+            &rt.app,
+            rt.secondary.as_ref(),
+            cutoff,
+            App::expire_system_mail,
+        )?;
+        let returned =
+            expire_for_accounts(&rt.app, rt.secondary.as_ref(), cutoff, App::expire_auctions)?;
         log.emit(
             Level::Info,
             "shutdown_complete",
-            move || json!({"expired_mail": expired}),
+            move || json!({"expired_mail": expired, "expired_auctions": returned}),
         );
         Ok(())
     })();
@@ -149,6 +164,7 @@ pub(crate) fn run(path: &Path) -> Result<()> {
             "database" => "database_initialization_failed",
             "listen" => "bind_failed",
             "mail_expiry" => "mail_expiry_failed",
+            "auction_expiry" => "auction_expiry_failed",
             "ready" => "publish_failed",
             "shutdown" => "cleanup_failed",
             _ => "resource_load_failed",
@@ -203,14 +219,17 @@ pub(crate) fn stop(config: &Path) -> Result<()> {
 #[cfg(debug_assertions)]
 #[test]
 fn mail_expiry_is_explicit_and_runs_for_both_configured_accounts() -> Result<()> {
-    use application::{ClientSession, MailAttachment, SecondaryAccount};
+    use application::{ClientSession, MailAttachment, SecondaryAccount, auction, parties::Peer};
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    let expire_system_mail = |app: &App, secondary: Option<&App>, now| {
+        expire_for_accounts(app, secondary, now, App::expire_system_mail)
+    };
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let dir = std::env::temp_dir().join(format!("mail-expiry-{nonce}"));
     fs::create_dir(&dir)?;
     let items = dir.join("items.json");
-    fs::write(&items, br#"[{"template":201,"name":"Tea","max_stack":3,"client_material":810201,"bag_page":"consumables"}]"#)?;
+    fs::write(&items, br#"[{"template":201,"name":"Tea","max_stack":3,"client_material":810201,"bag_page":"consumables","free_transfer":true}]"#)?;
     let config = || Config {
         database: dir.join("test.sqlite"),
         items: Some(items.clone()),
@@ -252,6 +271,35 @@ fn mail_expiry_is_explicit_and_runs_for_both_configured_accounts() -> Result<()>
             };
             app.deliver_system_mail(id, &format!("test-{expires_at}"), parcel, 1)?;
         }
+        let parcel = MailAttachment {
+            template: 201,
+            quantity: 1,
+            expires_at: 300,
+        };
+        app.deliver_system_mail(id, "listing", parcel, 3)?;
+        let bag = app.claim_system_mail(id, "listing", 3)?;
+        let item = bag.items.iter().find(|item| item.template == 201).unwrap();
+        client.dispatch(app, 4, 4, &[0, 0], 4)?;
+        client.dispatch(app, 666, 5, &[], 5)?;
+        let mut travel = [0; 13];
+        travel[0] = 38;
+        client.dispatch(app, 36, 6, &travel, 6)?;
+        let active = |key, current: &ClientSession| key == 11 && std::ptr::eq(current, &client);
+        let seller = Peer {
+            app,
+            session: &client,
+            connection: 11,
+            active: &active,
+        };
+        let offer = auction::quote(seller, item.position.slot, 1, 7)?;
+        assert!(auction::list(
+            seller,
+            &format!("order-{id}"),
+            offer,
+            5,
+            101,
+            7
+        )?);
     }
     drop((a, b));
 
@@ -264,9 +312,22 @@ fn mail_expiry_is_explicit_and_runs_for_both_configured_accounts() -> Result<()>
     assert_eq!(b.pending_system_mail(b.roles()?[0].id, 1)?.len(), 2);
     assert_eq!(expire_system_mail(&a, Some(&b), 100)?, 1);
     assert_eq!(expire_system_mail(&a, Some(&b), 101)?, 2);
+    assert_eq!(
+        expire_for_accounts(&a, Some(&b), 100, App::expire_auctions)?,
+        0
+    );
+    assert_eq!(expire_for_accounts(&a, None, 101, App::expire_auctions)?, 1);
+    assert_eq!(
+        expire_for_accounts(&a, Some(&b), 101, App::expire_auctions)?,
+        1
+    );
     drop((a, b));
     let (a, b) = open()?;
     assert_eq!(expire_system_mail(&a, Some(&b), 1)?, 0);
+    assert_eq!(
+        expire_for_accounts(&a, Some(&b), 101, App::expire_auctions)?,
+        0
+    );
     for owner in [&a, &b] {
         let id = owner.roles()?[0].id;
         assert!(owner.pending_system_mail(id, 1)?.is_empty());
