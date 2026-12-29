@@ -101,7 +101,33 @@ static void result_keep(void) {
     else log_line("disjoint result window: code mismatch, popup unavailable");
     ReleaseSRWLockExclusive(&g_result_lock);
 }
+// 结果窗的位置照抄分解机窗口；那个窗口没开时坐标无效，弹窗会落在屏幕外，所以改放到屏幕中间。
+static const uint32_t RESULT_UI = 0xA2710F8, RESULT_LIST = 496, RESULT_ID = 630, MACHINE_ID = 908, RESULT_VTABLE = 0x86FB070, RESULT_MOVE = 0x509E1D0, RESULT_SCREEN = 0xA0CBEB8;
+static const uint8_t RESULT_MOVE_CODE[] = { 0x40,0x53,0x48,0x83,0xEC,0x20,0x89,0x54,0x24,0x30,0x48,0x8B,0xD9,0x44,0x89,0x44,0x24,0x34 };
+static uint8_t* volatile g_result_shown;
+static void result_place(void) { // 游戏线程
+    static ULONGLONG since;
+    if (!g_result_until && !g_result_shown) return;
+    __try {
+        uint8_t* ui = *(uint8_t**)(g_base + RESULT_UI); if (!ui) return;
+        auto opened = [ui](uint32_t id) -> uint8_t* {
+            uint8_t** list = (uint8_t**)(ui + RESULT_LIST + 32ull * id);
+            return list[0] != list[1] ? *(uint8_t**)list[0] : nullptr;
+        };
+        uint8_t* win = opened(RESULT_ID);
+        if (win == g_result_shown) return;
+        if (!win) { log_line("disjoint result window closed after %llu ms", GetTickCount64() - since); g_result_shown = nullptr; return; }
+        g_result_shown = win; since = GetTickCount64();
+        uint8_t* frame = *(uint64_t*)win == (uint64_t)(uintptr_t)g_base + RESULT_VTABLE ? *(uint8_t**)(win + 136) : nullptr;
+        if (!frame || memcmp(g_base + RESULT_MOVE, RESULT_MOVE_CODE, sizeof(RESULT_MOVE_CODE))) { log_line("disjoint result window: layout mismatch"); return; }
+        int* at = (int*)(frame + 0x8C); int* screen = (int*)(g_base + RESULT_SCREEN); // 横、纵、宽、高
+        bool machine = opened(MACHINE_ID) != nullptr; int x = at[0], y = at[1];
+        if (!machine) ((void (__fastcall*)(void*, int, int))(g_base + RESULT_MOVE))(frame, (screen[0] - at[2]) / 2, (screen[1] - at[3]) / 3);
+        log_line("disjoint result window opened at %d,%d size %dx%d screen %dx%d machine=%d now %d,%d visible=%d", x, y, at[2], at[3], screen[0], screen[1], (int)machine, at[0], at[1], (int)frame[0x88]);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { g_result_shown = nullptr; }
+}
 static void result_tick(void) {
+    if (g_result_until || g_result_shown) request_game_tick();
     AcquireSRWLockExclusive(&g_result_lock);
     if (g_result_until && GetTickCount64() >= g_result_until) { result_write(0xEB, 0x75); g_result_until = 0; }
     ReleaseSRWLockExclusive(&g_result_lock);
@@ -112,6 +138,7 @@ static void client_tick(void) {
     if (GetCurrentThreadId() != g_game_thread) return;
     if (g_link.state > 0 && InterlockedExchange(&g_bind_req, 0)) InterlockedExchange(&g_bind_done, client_send({ CLIENT_BIND, (uint32_t)GetCurrentProcessId() }) ? 1 : 2);
 #ifdef DNF_ASSIST
+    result_place();
     if (g_link.state > 0 && g_warp_state > 0) warp_tick();
 #endif
 }
