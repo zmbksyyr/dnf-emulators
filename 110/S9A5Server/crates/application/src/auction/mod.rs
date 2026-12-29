@@ -6,7 +6,7 @@ use anyhow::{Result, ensure};
 pub use game::inventory::StackOffer;
 use game::{
     Role,
-    inventory::{Assets, auction_stack},
+    inventory::{Assets, transferable_stack},
 };
 use std::ops::RangeInclusive;
 use store::AuctionClaim;
@@ -79,7 +79,7 @@ pub fn search(actor: Peer<'_>, filter: &AuctionFilter, now: u64) -> Result<Vec<L
                     .total
                     .as_ref()
                     .is_none_or(|r| r.contains(&order.total))
-                && auction_stack(&app.resources.items, offer.template, app.shared_materials).is_ok()
+                && transferable_stack(&app.resources.items, offer.template, app.shared_materials).is_ok()
         })
         .map(|order| Listing {
             template: order.offer.template,
@@ -103,7 +103,7 @@ pub fn set_favorite(actor: Peer<'_>, template: u32, add: bool) -> Result<bool> {
     let character = actor.member()?.character;
     let app = actor.app;
     if add {
-        auction_stack(&app.resources.items, template, app.shared_materials)?;
+        transferable_stack(&app.resources.items, template, app.shared_materials)?;
     }
     app.db.set_auction_favorite(character, template, add)
 }

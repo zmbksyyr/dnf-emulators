@@ -18,8 +18,7 @@ use crate::{
     equipment::{fusion, jades, medals, sockets},
     pets::{self, PET_CAPACITY},
 };
-pub use auction::auction_stack;
-pub use exchange::{StackOffer, exchange_stacks};
+pub use exchange::{StackOffer, exchange_stacks, transferable_stack};
 pub use trade_locks::{TradeLockAction, TradeLockState};
 
 pub const BAG_EQUIPMENT_PAGE: u16 = 56;

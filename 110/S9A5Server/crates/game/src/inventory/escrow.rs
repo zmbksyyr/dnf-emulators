@@ -37,23 +37,9 @@ impl Assets {
         Ok(item)
     }
 
-    pub(super) fn escrow_definition<'a>(
-        &self,
-        catalog: &'a ItemCatalog,
-        template: u32,
-    ) -> Result<&'a ItemDefinition> {
-        let definition = catalog.get(template)?;
-        ensure!(
-            definition.transferable_stack()
-                && (!self.shared_materials || definition.shared_material_slot().is_none()),
-            "当前角色不能接收该托管物品"
-        );
-        Ok(definition)
-    }
-
     /// 在仓储的候选资产上入包。空间不足等失败须丢弃整个候选，保留原托管。
     pub fn receive_escrow(&mut self, catalog: &ItemCatalog, item: Item, now: u64) -> Result<()> {
-        let definition = self.escrow_definition(catalog, item.template)?;
+        let definition = transferable_stack(catalog, item.template, self.shared_materials)?;
         ensure!(
             item.origin_character != 0
                 && item.id > 0
