@@ -24,7 +24,7 @@ pub fn check_fatigue(
         return Ok(NotRequired);
     }
     let threshold = match dungeon.fatigue {
-        FatigueRule::Unknown => return Ok(Unknown),
+        FatigueRule::Unknown | FatigueRule::PerRoom(0) => return Ok(Unknown),
         FatigueRule::Exempt => return Ok(NotRequired),
         FatigueRule::Minimum(minimum)
         | FatigueRule::Start {

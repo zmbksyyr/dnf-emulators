@@ -42,11 +42,12 @@ fn clear_room(run: &mut Run, dungeon: &SoloDungeon) -> Result<()> {
 
 fn clear_loaded_room(run: &mut Run, dungeon: &SoloDungeon) -> Result<()> {
     let room = &dungeon.rooms[run.room];
+    let now = run.checkpoint_at.max(1);
     let mut cleared = false;
     for (key, actor) in run.keys().to_vec().into_iter().zip(&room.monsters) {
         if !actor.nonblocking && actor.deferred_parent.is_none() {
             let cinematic = actor.cinematic_retirement;
-            if let Some(hit) = run.kill(dungeon, key, 1, !cinematic, cinematic)?
+            if let Some(hit) = run.kill(dungeon, key, now, !cinematic, cinematic)?
                 && hit.cleared
             {
                 assert!(!cleared);
@@ -1008,22 +1009,25 @@ fn v50_storm_castle_expert_requires_the_current_dungeon_threshold_on_each_challe
         let (mut v, _) = Visit::prepare(&d, challenge(Some((d.id, threshold))), 9, 0)?;
         replay_castle(&mut v, &d, account, 30)?;
         let mut broken = v.clone();
-        broken.variable_fame = None;
+        broken.castle.as_mut().unwrap().variable_fame = None;
         assert!(broken.resume(&d, account, 1, 2).is_err());
-        broken.variable_fame = Some((normal.id, threshold));
+        broken.castle.as_mut().unwrap().variable_fame = Some((normal.id, threshold));
         assert!(broken.resume(&d, account, 1, 2).is_err());
         v = serde_json::from_slice(&serde_json::to_vec(&v)?)?;
         v.resume(&d, account, 1, 2)?;
         assert_eq!(v.load_castle_room(&d, account, 1, 0)?, Some(0));
         v.settle(&d, account, 1)?;
         let before = v.clone();
+        assert!(Visit::prepare(&normal, challenge(None), 10, 3).is_ok());
+        assert!(v.retry(&d, &normal, challenge(None), 10, 3).is_err());
+        assert_eq!(v, before);
         for latest in [None, Some((d.id, threshold + 1))] {
             assert!(v.retry(&d, &d, challenge(latest), 10, 3).is_err());
             assert_eq!(v, before);
         }
         let updated = Some((d.id, threshold - 1));
         v.retry(&d, &d, challenge(updated), 10, 3)?;
-        assert_eq!(v.variable_fame, updated);
+        assert_eq!(v.castle.as_ref().unwrap().variable_fame, updated);
         assert_eq!(v.load_castle_room(&d, account, 1, 1)?, Some(1));
     }
     Ok(())
@@ -1127,11 +1131,29 @@ fn v50_storm_castle_reconnect_keeps_the_second_room_and_cleared_entrance() -> Re
         .unwrap();
     visit.run.walk(&d, exit.cell)?;
     visit.resume(&d, account, 1, 1)?;
+    // 当天耗尽时第二房仍记录为已加载。跨日恢复余额后只预扣尚未去过的新房。
+    let mut next_day = visit.clone();
+    assert_eq!(next_day.load_castle_room(&d, account, 1, 0)?, Some(0));
+    next_day = serde_json::from_slice(&serde_json::to_vec(&next_day)?)?;
+    next_day.resume(&d, account, 1, 86_401)?;
+    assert_eq!(next_day.load_castle_room(&d, account, 1, 10)?, Some(0));
+    clear_loaded_room(&mut next_day.run, &d)?;
+    let next = d
+        .rooms
+        .iter()
+        .skip(1)
+        .find(|r| d.destination(next_day.run.room, r.cell).is_some())
+        .unwrap();
+    next_day.run.walk(&d, next.cell)?;
+    assert_eq!(next_day.load_castle_room(&d, account, 1, 10)?, Some(1));
     assert_eq!(visit.load_castle_room(&d, account, 1, 2)?, Some(1));
     let mut invalid = visit.clone();
-    invalid.castle_loads = Some(1);
+    invalid.castle.as_mut().unwrap().loads = 1;
     assert!(invalid.resume(&d, account, 1, 2).is_err());
-    invalid.castle_loads = Some(3);
+    invalid.castle.as_mut().unwrap().loads = 3;
+    assert!(invalid.resume(&d, account, 1, 2).is_err());
+    let mut invalid = visit.clone();
+    invalid.castle.as_mut().unwrap().run_id += 1;
     assert!(invalid.resume(&d, account, 1, 2).is_err());
     let run = &visit.run;
     let original = (run.id, run.room, run.current_map(), run.keys().to_vec());

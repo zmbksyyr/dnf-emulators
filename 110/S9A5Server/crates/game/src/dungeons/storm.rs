@@ -469,6 +469,14 @@ pub struct Challenge<'a> {
     pub pass: Option<u32>,
 }
 
+/// 按原战局绑定准入和房间用量。离开过的房间必定已加载，断线时只需区分当前房是否已计入。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct CastleVisit {
+    run_id: u64,
+    variable_fame: Option<(u32, u32)>,
+    loads: usize,
+}
+
 /// 非周常战局的原始入口。Run 保存实际图、难度和迷宫，两个城镇共用战斗图时还要核对原门。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Visit {
@@ -478,10 +486,7 @@ pub struct Visit {
     area: u32,
     root: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    variable_fame: Option<(u32, u32)>,
-    // 离开过的房间必定已加载。另记本次挑战的首次加载数，断线清除 loaded 时仍能识别当前房。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    castle_loads: Option<usize>,
+    castle: Option<CastleVisit>,
     #[serde(default)]
     closed: bool,
     pub run: Run,
@@ -542,8 +547,11 @@ impl Visit {
                 town: dungeon.town,
                 area: dungeon.area,
                 root: rule.root,
-                variable_fame: entry.variable_fame,
-                castle_loads: (rule.mode == Mode::Castle).then_some(0),
+                castle: (rule.mode == Mode::Castle).then_some(CastleVisit {
+                    run_id: id,
+                    variable_fame: entry.variable_fame,
+                    loads: 0,
+                }),
                 closed: false,
                 run,
             },
@@ -558,9 +566,10 @@ impl Visit {
             account.0 != 0
                 && character != 0
                 && self.run.id != 0
+                && self.run.weekly_owner.is_none()
                 && (self.account, self.character) == (account.0, character)
                 && (self.town, self.area, self.root) == (dungeon.town, dungeon.area, rule.root)
-                && match self.variable_fame {
+                && match self.castle.as_ref().and_then(|c| c.variable_fame) {
                     Some((id, minimum)) =>
                         rule.mode == Mode::Castle
                             && rule.variable_fame
@@ -575,11 +584,12 @@ impl Visit {
         check_route(&self.run, dungeon)?;
         if rule.mode == Mode::Castle {
             let previous = self.run.visited.len();
-            let loads = self.castle_loads.context("幽城缺少原局加载记录")?;
+            let castle = self.castle.as_ref().context("幽城缺少原局加载记录")?;
             ensure!(
-                matches!(dungeon.fatigue, FatigueRule::PerRoom(1..))
-                    && (loads == previous + 1
-                        || loads == previous
+                castle.run_id == self.run.id
+                    && matches!(dungeon.fatigue, FatigueRule::PerRoom(1..))
+                    && (castle.loads == previous + 1
+                        || castle.loads == previous
                             && !self.run.loaded
                             && !self.run.dead
                             && self.run.killed.is_empty()
@@ -587,7 +597,7 @@ impl Visit {
                 "幽城房间加载记录与路线不符"
             );
         } else {
-            ensure!(self.castle_loads.is_none(), "普通逆鳞混入幽城加载记录");
+            ensure!(self.castle.is_none(), "普通逆鳞混入幽城加载记录");
         }
         ensure!(
             !self.run.settled || self.run.settled_in_last_room(dungeon),
@@ -620,13 +630,13 @@ impl Visit {
         let FatigueRule::PerRoom(cost) = dungeon.fatigue else {
             anyhow::bail!("当前副本不按房间消耗疲劳")
         };
-        let loaded = self.castle_loads.as_mut().context("当前不在风暴幽城")?;
+        let castle = self.castle.as_mut().context("当前不在风暴幽城")?;
         if self.run.loaded {
             return Ok(None);
         }
-        ensure!(*loaded > 0 || remaining >= cost, "幽城首房疲劳不足");
-        let due = if *loaded == self.run.visited.len() {
-            *loaded += 1;
+        ensure!(castle.loads > 0 || remaining >= cost, "幽城首房疲劳不足");
+        let due = if castle.loads == self.run.visited.len() {
+            castle.loads += 1;
             remaining.min(cost)
         } else {
             0
