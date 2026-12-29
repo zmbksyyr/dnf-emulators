@@ -13,6 +13,10 @@ fn targets<'a>(app: &'a App, s: &Session) -> Vec<(u16, &'a Monster)> {
 }
 
 fn story_start(id: u16, level: u8) -> Result<(App, Session)> {
+    story_start_from(id, level, 2, None)
+}
+
+fn story_start_from(id: u16, level: u8, stage: u8, history: Option<Vec<u32>>) -> Result<(App, Session)> {
     let mut app = App::fixture_from_config(&Config {
         database: ":memory:".into(),
         pvf: Some(PvfConfig {
@@ -25,16 +29,17 @@ fn story_start(id: u16, level: u8) -> Result<(App, Session)> {
     let role = app.db.role_at_slot(1)?;
     app.db.change(role.id, |role| {
         role.level = level;
-        role.stage = 2;
+        role.stage = stage;
         role.experience = None;
         role.skills.clear();
         Ok(())
     })?;
-    let history: Vec<_> =
+    let history = history.unwrap_or_else(|| {
         sweep::prior(&app.resources.quests.native_quests, id, role.job, role.grow)
             .into_iter()
             .map(u32::from)
-            .collect();
+            .collect()
+    });
     *app.wire.characters[1]
         .town
         .iter_mut()
@@ -598,5 +603,74 @@ fn v50_story_12415_can_leave_the_warp_without_a_kill() -> Result<()> {
     assert!(s.solo.is_none() && app.db.solo_run(hero, d.id)?.is_none());
     assert!(app.db.progress(hero, quest_progress_id(12415))?.claimed);
     assert!(app.db.progress(hero, quest_progress_id(12416))?.accepted);
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12898 首格往返、原房清场与回走"]
+fn v50_story_12898_returns_to_the_opening_before_crossing() -> Result<()> {
+    // 12912 开放 143/2 的入口，12896 是本次接取的直接前置。
+    let (app, mut s) = story_start_from(12898, 103, 3, Some(vec![12912, 12896]))?;
+    let (d, _, _) = enter_battle(&app, &mut s, 12898, 100002726)?;
+    assert_eq!((d.town, d.area, d.maze, d.rooms[0].cell), (143, 2, 0, [0, 0]));
+    let hero = s.selected.unwrap();
+    let mut layer = [0; 11];
+    layer[10] = 1;
+    let mut right = [0; 11];
+    right[0] = 1;
+    app.dispatch(&mut s, 37, &[], 102)?;
+    let original = targets(&app, &s);
+    assert_eq!(original.len(), 6);
+    assert_eq!(s.solo.as_ref().unwrap().current_map(), 100004362);
+    assert!(app.dispatch(&mut s, 45, &right, 102).is_err());
+
+    let mut recent = crate::replay::RecentRequests::default();
+    for (op, map) in [(1u8, 100004553), (2, 100004362)] {
+        let seq = u16::from(op);
+        let reply = recent.dispatch(&app, &mut s, 45, seq, &layer, 102)?;
+        let [ack, start] = reply.as_slice() else {
+            anyhow::bail!("首格切层应确认并下发地图 {map}");
+        };
+        assert_eq!(ack, &wire::a(45, [1]));
+        let body = &start.body;
+        assert_eq!((start.kind, start.id, body[2]), (0, 29, op));
+        if op == 1 {
+            assert_eq!((body[31], wire::u32at(body, 32)?, body[36]), (1, map, 3));
+            assert!(targets(&app, &s).is_empty());
+        } else {
+            assert_eq!(body.len(), 34);
+            assert_eq!(&body[31..], &[0, 0, 255]);
+        }
+        // 未确认加载前的重复请求不能跳过子图，也不能再开一次演出。
+        assert_eq!(app.dispatch(&mut s, 45, &layer, 102)?, [wire::a(45, [1])]);
+        let run = s.solo.as_ref().unwrap();
+        assert_eq!(run.current_map(), map);
+        assert!(!run.loaded);
+        run.validate_route(d)?;
+        assert_eq!(app.db.solo_run(hero, d.id)?, s.solo);
+        app.dispatch(&mut s, 37, &[], 102)?;
+        // 加载后的旧序号仍只确认，下一次切图必须来自新请求。
+        assert_eq!(recent.dispatch(&app, &mut s, 45, seq, &layer, 102)?, [wire::a(45, [1])]);
+        assert_eq!(s.solo.as_ref().unwrap().current_map(), map);
+    }
+    assert!(targets(&app, &s) == original);
+    let run = s.solo.as_ref().unwrap();
+    assert!(original.iter().all(|(key, _)| !run.defeated_actor(*key)));
+    assert!(app.dispatch(&mut s, 45, &right, 102).is_err());
+
+    // 继续模拟清场和相邻房回走，已清房不重播开场。
+    for (door, map) in [(right, 100004363), ([0; 11], 100004362)] {
+        for (key, actor) in targets(&app, &s) {
+            defeat_actor(&app, &mut s, key, actor)?;
+        }
+        app.dispatch(&mut s, 45, &door, 102)?;
+        app.dispatch(&mut s, 37, &[], 102)?;
+        assert_eq!(s.solo.as_ref().unwrap().current_map(), map);
+    }
+    assert_eq!(app.dispatch(&mut s, 45, &layer, 102)?, [wire::a(45, [1])]);
+    let run = s.solo.as_ref().unwrap();
+    assert!(original.iter().all(|(key, _)| run.defeated_actor(*key)));
+    run.validate_route(d)?;
+    assert_eq!(app.db.solo_run(hero, d.id)?, s.solo);
     Ok(())
 }
