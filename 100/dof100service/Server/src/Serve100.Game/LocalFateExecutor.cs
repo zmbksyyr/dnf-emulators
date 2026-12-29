@@ -7,7 +7,7 @@ namespace Serve100.Game;
 
 /// <summary>Activity commands share the existing owner, outer asset transaction and durable account fences.</summary>
 public sealed class LocalFateExecutor(ILocalAssetsStore store,ILocalFateCatalog catalog,ICommandExecutor inner,
-    Func<DateTimeOffset>? utcNow=null,Func<int,int>? entropy=null) : ICommandExecutor
+    Func<DateTimeOffset>? utcNow=null,Func<int,int>? entropy=null,ILocalQuestCatalog? quests=null) : ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -168,9 +168,16 @@ public sealed class LocalFateExecutor(ILocalAssetsStore store,ILocalFateCatalog 
                             nextProfile=nextProfile with {Run=nextProfile.Run! with {Drops=nextProfile.Run.Drops.Add(ground)}};
                         }
                     }
-                    if(!advance.Replay)nextAssets=Receipt(nextAssets,$"fate-node:{dungeon.RunId:N}:{node.Phase}:{node.Node}",
-                        JsonSerializer.Serialize(new{Policy=LocalFateRules.Policy,definition.ResourceHash,node.Phase,node.Node,Body=Convert.ToBase64String(node.CompleteBody.AsSpan()),ground}),
-                        JsonSerializer.Serialize(new{nextProfile.ArchangelPoints,nextProfile.StoryCount,Completed=nextProfile.Run!.CompletedPhases.Order()}));
+                    if(!advance.Replay)
+                    {
+                        string key=$"fate-node:{dungeon.RunId:N}:{node.Phase}:{node.Node}";
+                        nextAssets=Receipt(nextAssets,key,
+                            JsonSerializer.Serialize(new{Policy=LocalFateRules.Policy,definition.ResourceHash,node.Phase,node.Node,Body=Convert.ToBase64String(node.CompleteBody.AsSpan()),ground}),
+                            JsonSerializer.Serialize(new{nextProfile.ArchangelPoints,nextProfile.StoryCount,Completed=nextProfile.Run!.CompletedPhases.Order()}));
+                        // FreshRoot CommitDestinyStepAsync advances the quest on the last boss, even after today's chests.
+                        if(advance.Type==3&&nextProfile.Run.CompletedPhases.Count==definition.Rewards.Length&&quests is not null)
+                            gameplay=LocalQuestsRules.AdvanceFateFinal(character,nextProfile.Run,key,quests).Gameplay;
+                    }
                     break;
                 case LocalFateResultCommand result:
                     if(result.CompleteBody.IsDefault || result.CompleteBody.Length is not (8 or 16) || result.CompleteBody.AsSpan().Slice(4).IndexOfAnyExcept((byte)0)>=0)
@@ -322,8 +329,12 @@ public sealed class LocalFateExecutor(ILocalAssetsStore store,ILocalFateCatalog 
                 if(status==LocalFateStatus.Rank)nextFate=nextFate with {MutationRevision=write.ProposedAccount.Selected!.Revision};
                 if(command is LocalFateResultExitCommand && status==LocalFateStatus.Returned)
                     nextFate=nextFate with {ResultExitRevision=write.ProposedAccount.Selected!.Revision};
+                var saved=write.ProposedAccount.Selected!;
                 var outcome=new LocalFateOutcome(status,write.ProposedAccount,write.ProposedAssets,nextDungeon,nextFate,true)
                     {Definition=definition,Ground=ground,CollectionSlot=collectionSlot,ActorSpace=actorSpace,SceneSpace=sceneSpace,Recovery=recovery,RemoveInstanceBuff=removeBuff,
+                        ActiveQuests=ReferenceEquals(gameplay.Quests,character.Gameplay.Quests)?[]:
+                            saved.Gameplay.Quests.Active.Keys.Order().Select(id=>(id,LocalQuestsRules.Remaining(saved,
+                                write.ProposedAssets,quests!.Get(id)!,quests,inDungeon:true))).ToImmutableArray(),
                         MailChanged=!nextCharacter.Gameplay.Mailbox.Mails.SequenceEqual(character.Gameplay.Mailbox.Mails)};
                 return new("LocalFate",Prepared:new LocalDungeonPreparedEffect(write,new("LocalFate",outcome),Failure(LocalFateStatus.PersistenceFailure,"Activity COMMIT rolled back")));
             }

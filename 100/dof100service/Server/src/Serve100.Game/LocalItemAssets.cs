@@ -71,6 +71,9 @@ public sealed record LocalItemAttributes(uint QualitySeed,ushort Durability,byte
     public bool DisjointRestricted {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool BanTransportStone {get;init;}
+    // 优享礼遇装备租赁：0 非租件，9 主套，10 增益套。到期回收只认这个服务端标记与三条限制。
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public byte PrivilegeLease {get;init;}
     // Using the receiver as material later can lift only the inheritance restriction.
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool InheritedTransportRestriction {get;init;}
@@ -92,6 +95,9 @@ public sealed record LocalItemAttributes(uint QualitySeed,ushort Durability,byte
     public LocalMythologyState? Mythology {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public uint ChangeAbility {get;init;}
+    // 随机技能称号词条：低 16 位是 randomtitleenchant 表号，高 16 位是表内序号。与卡片附魔互斥。
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public uint RandomTitleEnchant {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public uint PendingChangeAbility {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
@@ -368,7 +374,8 @@ public static class LocalItemRules
         {Amalgamation:0,FusionGrades:0,FusionSource:null,ChangeAbility:0,PendingChangeAbility:0}
         // 新生成的可堆叠道具不允许带来源不明的附加数据；已有道具的使用走 OrdinaryNew。
         &&(row.Template.Kind==LocalItemKind.Stackable?PlainCore(row)||LocalMonsterCardRules.RankedNew(row):OrdinaryNew(row)||ReinforcedOrdinaryNew(row)||ForgedOrdinaryNew(row)
-            ||AmplifiedOrdinaryNew(row)||LocalMythologyRules.SupportedNew(row)||LocalOzmaCompound.SupportedNew(row));
+            ||AmplifiedOrdinaryNew(row)||LocalMythologyRules.SupportedNew(row)||LocalOzmaCompound.SupportedNew(row)
+            ||LocalPrivilegeLeaseRules.NewLease(row));
     private static bool AmplifiedOrdinaryNew(LocalItemAsset row)
     {
         if((!row.Template.PvfGiftItem&&row.Template.Kind!=LocalItemKind.Weapon&&!row.Template.WornSlotIsNative)
@@ -405,7 +412,7 @@ public static class LocalItemRules
             ||row.Template.Kind is LocalItemKind.Equipment or LocalItemKind.Weapon)
         && !row.Attributes.InitialAmplification&&row.Attributes.MagicSeal is null && row.Attributes.Mythology is null && row.Detail.IsEmpty && row.Attributes.Reinforcement==0
         && row.Attributes.Forge==0 && row.Attributes.AmplificationType==0 && row.Attributes.AmplificationValue==0
-        && row.Attributes.Enchantment==0 && row.Attributes.EnchantUpgradeCount==0
+        && row.Attributes.Enchantment==0 && row.Attributes.EnchantUpgradeCount==0 && row.Attributes.RandomTitleEnchant==0
         && (row.Attributes.Binding==(row.Template.InitialSealed?1:0) || row.Template.InitialSealed && row.Attributes.Binding==0) && !row.Attributes.Locked
         && row.Raw119.Length==119 && row.Raw119[13]==row.Attributes.Binding
         && (row.Template.CashPackage || row.Template.CashPackageReward || row.Template.PvfGiftItem

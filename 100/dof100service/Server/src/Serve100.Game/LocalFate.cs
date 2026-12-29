@@ -128,6 +128,7 @@ public sealed record LocalFateOutcome(LocalFateStatus Result,LocalAccountSnapsho
     public ushort? CollectionSlot { get; init; }
     public bool RemoveInstanceBuff { get; init; }
     public bool MailChanged { get; init; }
+    public ImmutableArray<(ushort Id,uint Remaining)> ActiveQuests {get;init;}=[];
     public bool RecoveredAbandonedRun { get; init; }
     public string Status=>"Fate"+Result;
     public ImmutableArray<IModuleState> StateChanges

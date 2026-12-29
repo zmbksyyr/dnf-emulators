@@ -130,7 +130,12 @@ public sealed partial class SqliteStateStore
                 Progress("Experience","GrowType","Hp","Mp");
                 Pull("ClassReplacementCount");
             }
-            if(Has("native_dungeon_fatigue"))Progress("Fatigue","FatigueDay","FatigueLimit");
+            if(Has("native_dungeon_fatigue")||Has("native_black_diamond_fatigue"))
+            {
+                Progress("Fatigue","FatigueDay","FatigueLimit");
+                foreach(string field in new[]{"PcRoomFatigueBonus","FatigueUsedAboveLimit"})
+                    if(native["Progression"]![field] is {} value)progress[field]=value.DeepClone();else progress.Remove(field);
+            }
         }
         to.Execute("""
             UPDATE local_entry_characters SET storage_slot=@p1,name=@p2,name_key=@p3,

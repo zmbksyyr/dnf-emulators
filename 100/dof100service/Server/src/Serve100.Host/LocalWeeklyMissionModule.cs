@@ -33,6 +33,7 @@ public static class LocalWeeklyMissionModule
     /// <summary>发送当前状态。没有接活动存档的宿主或存档损坏时不发；非强制时内容没变也不发。</summary>
     public static async ValueTask<bool> PushAsync(RouteContext context,ushort sequence,bool force,CancellationToken token)
     {
+        if(!LocalFestivalCalendar.Active(2615))return false;
         LocalWeeklyMissionOutcome? outcome;
         try{outcome=(await context.Session.SubmitAsync(new LocalWeeklyMissionQuery(),token)).Outcome as LocalWeeklyMissionOutcome;}
         catch(NotSupportedException){return false;}

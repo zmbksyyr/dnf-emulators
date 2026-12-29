@@ -67,9 +67,31 @@ public static class LocalDarkDimension
         return new(day,week,Math.Min(300,guard+150*(day-previous)),traces,completed,personal,total,awarded);
     }
 
+    // FreshRoot DarkDimensionCN.ObserveGroup。首图没有加载完整三人时，后续投影不能补记。
+    public static LocalBlackCrowEliteTeam? ObserveTeam(LocalDungeonState run,LocalBlackCrowEliteTeam? projected)
+    {
+        if(run is not {Gate:Gate,Definition:{Id:Trace} map,Phase:LocalDungeonPhase.Loading,PartyMemberCount:1}
+            ||run.RunId==Guid.Empty||projected is not {Kind:LocalBlackCrowEliteTeam.DarkGroup,Members.Length:3}
+            ||projected.Owner!=run.CharacterId)return null;
+        if(run.InitializedRooms.IsEmpty)return (run.Room??map.Start)==map.Start?projected:null;
+        return run.TraceTeam?.SameTraceTeam(projected)==true?run.TraceTeam:null;
+    }
+
+    // 与当局 C40、C41 已提交的同一轮次收据对照。单独用币、普通通关和已退场的队员不算。
+    private static bool EliteRescue(LocalCharacter hero,LocalAssetsSnapshot assets,LocalDungeonState run,LocalBlackCrowEliteTeam? current)
+    {
+        if(run is not {PartyMemberCount:1,TraceTeam:{} team,Death:null,LastRevived:true,DeathCycle:>0,TitleGmKill:false}
+            ||!team.SameTraceTeam(current)||team.Owner!=hero.Id||hero.Gameplay.Progression.Hp==0
+            ||run.Room is not {} room||!run.Definition!.IsBossRoom(room))return false;
+        string cycle=$"{run.RunId:N}:{run.DeathCycle}";
+        return assets.Receipts.TryGetValue("death:"+cycle,out var fallen)&&fallen.Result=="self-forfeit-hp0"
+            &&assets.Receipts.TryGetValue("revive:"+cycle,out var revival)&&revival.Input==fallen.Input
+            &&revival.Result=="coin:-1;hp/mp:maximum";
+    }
+
     public static (LocalCharacter Character,LocalAssetsSnapshot Assets,long Mail,LocalDarkBoard Board) Complete(
         LocalCharacter c,LocalAssetsSnapshot assets,LocalDungeonState run,string death,LocalDarkBoard board,
-        Func<uint,LocalItemTemplate?>? templates,DateTimeOffset now)
+        Func<uint,LocalItemTemplate?>? templates,DateTimeOffset now,LocalBlackCrowEliteTeam? current=null)
     {
         if(!run.DungeonCleared||run.Gate!=Gate||run.Definition is not {} definition||run.RunId==Guid.Empty
             ||!assets.Receipts.ContainsKey(death)||assets.Receipts.ContainsKey(Key(run))||run.CharacterId!=c.Id
@@ -80,6 +102,7 @@ public static class LocalDarkDimension
             ??throw new InvalidDataException($"Missing Dark Dimension reward {item}"),1,now));
         if(definition.Id==Trace)
         {
+            if(EliteRescue(c,assets,run,current))c=LocalTitleQuestRules.Credit(c,6540);
             if(board.TraceCount<5)Grant(TraceReward);
             board=board with {Guard=board.Guard-5,TraceCount=board.TraceCount+1};
         }

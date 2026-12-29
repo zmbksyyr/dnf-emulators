@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <PlatformTarget>x64</PlatformTarget>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <HostPath>../../Server/artifacts/bin/Serve100.Host/release</HostPath>
+    <MergePath>../../Work/MockBattlePvf/Runtime</MergePath>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Serve100.Infrastructure" HintPath="$(HostPath)/Serve100.Infrastructure.dll" />
+    <Reference Include="Serve100.Game" HintPath="$(HostPath)/Serve100.Game.dll" />
+    <Reference Include="PvfCode.Services" HintPath="$(MergePath)/PvfCode.Services.dll" />
+    <Reference Include="PvfCode.LoggerBase" HintPath="$(MergePath)/PvfCode.LoggerBase.dll" />
+    <Reference Include="PvfCode.Models" HintPath="$(MergePath)/PvfCode.Models.dll" />
+    <Reference Include="PvfCode.Dot" HintPath="$(MergePath)/PvfCode.Dot.dll" />
+    <Reference Include="ServiceLocator" HintPath="$(MergePath)/ServiceLocator.dll" />
+    <Reference Include="100CN.PvfMerge" HintPath="$(MergePath)/100CN.PvfMerge.dll" />
+  </ItemGroup>
+</Project>

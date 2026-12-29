@@ -700,6 +700,9 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                     ?(byte)teams[actors.Count]:null;
                 actors.Add(new(code,Width(level<=0?basis:level),type,blocks){Dummy=dummy,RidableTeam=ridableTeam});
             }
+            var passiveCodes=PassiveObjects(mapText,allowZero:mainline);
+            if(ElevatorActor(mapText,passiveCodes,knownMonster) is {} elevator)
+                actors.Add(elevator);
             if(id==100002476&&maze==0&&map==100003288)
                 actors[0]=actors[0] with {BlocksRoom=false};
             // 开场教学不走 mainline 语法，但传入 knownAic 后同样解析地图自带的敌我 APC。
@@ -882,14 +885,26 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                     string source=readMap(stage);
                     hash.AppendData(BitConverter.GetBytes(stage));hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(source)));
                     var cast=ImmutableArray<LocalDungeonMonster>.Empty;
-                    if(routed&&route!.Boss==map&&route.Target==stage&&StoryRouteTable.BattleTarget(route,stage))
+                    var sceneObjects=PassiveObjects(source,allowZero:mainline);
+                    if(ElevatorActor(source,sceneObjects,knownMonster) is {} controller)
+                    {
+                        // 电梯层的画外布景保留原出生槽。召唤器另占一行，独立结算本层的清房。
+                        if(!string.IsNullOrWhiteSpace(Block(source,"monster",optional:true)))
+                        {
+                            cast=ParseCombatLayerActors(source,knownMonster,objectTypes,basis);
+                            if(cast is [{Code:1,Type:0,Dummy:false}]&&Match(Block(source,"monster"),@"^\s*1\s+1\s+0\s+-?\d+\s+-\d+\s+").Success)
+                                cast=[cast[0] with {BlocksRoom=false,StoryFriend=true}];
+                        }
+                        cast=cast.Add(controller);
+                    }
+                    else if(routed&&route!.Boss==map&&route.Target==stage&&StoryRouteTable.BattleTarget(route,stage))
                     {
                         cast=ParseCombatLayerActors(source,knownMonster,objectTypes,basis);
                         if(!StoryRouteTable.Matches(stage,cast,out _)||cast.Count(m=>m is {Type:3,Dummy:false,BlocksRoom:true})!=1)
                             throw new InvalidDataException("Battle stage does not match its story route");
                     }
-                    cinematic=new(Width(x),Width(y),stage,cast,0)
-                        {PassiveObjectCodes=PassiveObjects(source,allowZero:mainline),NpcTemplates=UnconditionalNpcs(source),
+                    cinematic=new(Width(x),Width(y),stage,cast,cast.Any(m=>m.ElevatorController)?(byte)(gate-'A'):(byte)0)
+                        {PassiveObjectCodes=sceneObjects,NpcTemplates=UnconditionalNpcs(source),
                         IndependentStage=!cast.IsEmpty};
                     aliases=aliases.Remove(stage);
                     if(routed&&layers.Length>1&&layers.All(layer=>layer!=route!.Target))
@@ -921,7 +936,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             }
             if(specification.Kind=="boss"&&firstSpec.Map!=map)aliases=aliases.Add(firstSpec.Map);
             rooms.Add(new(Width(x),Width(y),map,actors.ToImmutable(),(byte)(gate-'A'))
-                {MapAliases=aliases.Remove(map),PassiveObjectCodes=PassiveObjects(mapText,allowZero:mainline),NpcTemplates=UnconditionalNpcs(mapText),
+                {MapAliases=aliases.Remove(map),PassiveObjectCodes=passiveCodes,NpcTemplates=UnconditionalNpcs(mapText),
                     SpecialMaterials=MaterialPlacements(mapText,materialTable),
                     Companions=companions,CinematicLayer=cinematic,CinematicPrelude=prelude});
         }
@@ -1123,6 +1138,19 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             ||values.Skip(1).Chunk(2).Any(row=>row[0] is <=0 or >=30000||row[1]!=-1))
             throw new InvalidDataException("Unsupported quest-maze connection qualification");
         return values.Skip(1).Chunk(2).Select(row=>(ushort)row[0]).ToImmutableHashSet();
+    }
+    // 1111/1113 是电梯两端。单个 1112 召唤器与四个事件位置共同声明控制怪，
+    // 普通 [item]、其他 [monster] 召唤器均不参与这条原生协议。
+    private static LocalDungeonMonster? ElevatorActor(string map,ImmutableArray<uint> objects,Func<uint,bool> knownMonster)
+    {
+        if(!objects.Contains(1111U)||!objects.Contains(1113U))return null;
+        var row=Match(Block(map,"special passive object",optional:true),
+            @"\A\s*1112\s+-?\d+\s+-?\d+\s+-?\d+\s+1\s+\x60\[monster\]\x60\s+(\d+)\s+(\d+)\s+-?\d+\s+-?\d+\s+-?\d+\s*\z");
+        if(!row.Success||!Match(Block(map,"event monster position",optional:true),@"\A\s*(?:-?\d+\s+){11}-?\d+\s*\z").Success)return null;
+        uint code=checked((uint)Number(row.Groups[1].Value));
+        if(!knownMonster(code)||!byte.TryParse(row.Groups[2].Value,out var level)||level==0)
+            throw new InvalidDataException("Invalid elevator control monster or level");
+        return new(code,level,0){ElevatorController=true};
     }
     private static ImmutableArray<uint> PassiveObjects(string map,bool allowZero=false)
     {

@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Text.Json;
 using Serve100.Game;
+using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Tests;
@@ -38,8 +39,9 @@ internal static partial class DuelTrainingPersistenceTests
     {
         private readonly ImmutableArray<LocalQuestDefinition> _definitions=
             [LocalQuestCatalog.Parse(2671,LocalGameplayRulesTests.MeetNpc),Definition(2672),Definition(2673),Definition(2674)];
-        public LocalQuestDefinition? Get(ushort id)=>_definitions.SingleOrDefault(q=>q.Id==id);
-        public ImmutableArray<LocalQuestDefinition> All=>_definitions;
+        public LocalQuestDefinition? Direct;
+        public LocalQuestDefinition? Get(ushort id)=>Direct?.Id==id?Direct:_definitions.SingleOrDefault(q=>q.Id==id);
+        public ImmutableArray<LocalQuestDefinition> All=>Direct is null?_definitions:_definitions.Add(Direct);
         public uint ExperienceReward(LocalQuestDefinition quest,byte level)=>25;
     }
     private static LocalQuestDefinition Definition(ushort id)=>LocalQuestCatalog.Parse(id,LocalGameplayRulesTests.MeetNpc) with
@@ -243,6 +245,27 @@ internal static partial class DuelTrainingPersistenceTests
     private static async Task ChainAndManual()
     {
         var f=await Fixture.Create("chain");string ordinary=Ordinary(f.F.Account.Selected!);
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var resources=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var catalog=new LocalQuestCatalog(resources);
+        catalog.Prepare([355,2674]);
+        var direct=f.Catalog.Direct=catalog.Get(355)!;
+        Check.True(direct.Kind==LocalQuestKind.DirectQuestClear&&direct.Children.IsEmpty&&direct.MinimumDirectClears==1,direct.UnsupportedReason??direct.Kind.ToString());
+        var script=resources.ReadText(resources.ReadIndex("quest",1048576).Entries[355],1048576);
+        var other=LocalQuestCatalog.Parse(17001,script.Replace("2674","2671 2673"));
+        Check.Equal(LocalQuestKind.DirectQuestClear,other.Kind);
+        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(17001,script.Replace("2674","2671 2671")));
+        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(17001,script.Replace("[multi condition direct check]","")));
+        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(2674,script));
+        uint Missing()=>LocalQuestsRules.Remaining(f.F.Account.Selected!,f.F.Assets,direct,f.Catalog);
+        var previous=LocalQuestsRules.Accept(f.F.Account.Selected!,f.F.Assets,other,f.Catalog);
+        Check.Equal(0u,LocalQuestsRules.Remaining(previous,f.F.Assets,other,f.Catalog));
+        f.Channel=new(LocalChannelKind.Town);await f.SelectPhase(LocalEntryPhase.TownReady);
+        await f.Apply(new LocalQuestAcceptCommand(direct.Id),LocalGameplayStatus.Accepted);
+        Check.Equal(1u,Missing());Check.Equal(1,f.F.Account.Selected!.Gameplay.Quests.Active.Count);
+        await f.Apply(new LocalQuestTriggerCommand(direct.Id,0,1),LocalGameplayStatus.Rejected);
+        await f.Apply(new LocalQuestCompleteCommand(direct.Id),LocalGameplayStatus.Rejected);
+        f.Channel=new(LocalChannelKind.RankedDuel,true,LocalDuelEntryRules.ArcadeEntrance);await f.SelectPhase();
         await f.Apply(new LocalQuestAcceptCommand(2673),LocalGameplayStatus.Rejected);
         await f.Apply(new LocalQuestAcceptCommand(2672),LocalGameplayStatus.Accepted);
         await f.Apply(new LocalQuestCompleteCommand(2672),LocalGameplayStatus.Rejected);
@@ -273,6 +296,7 @@ internal static partial class DuelTrainingPersistenceTests
         facts=f.F.Facts();assets=f.F.Assets;
         await f.Apply(new LocalDuelTrainingManualCommand(),LocalGameplayStatus.Progressed);await f.Apply(Trigger(2674,2),LocalGameplayStatus.Progressed);await f.Unchanged(facts,assets);Check.Equal(1u,f.Manuals);
         var staleManual=f.Context();await f.Reconnect();Check.Equal(1u,f.Manuals);Check.True(f.Active(2674).Remaining.All(n=>n==0));
+        Check.Equal(1u,Missing());
         facts=f.F.Facts();assets=f.F.Assets;
         var expired=await f.Executor(new LocalDuelTrainingManualCommand()).ExecuteAsync(new LocalDuelTrainingManualCommand(),staleManual,default);
         Check.True(expired.Prepared is null);Check.Equal(LocalGameplayStatus.LeaseLost,((LocalGameplayOutcome)expired.Outcome!).Result);await f.Unchanged(facts,assets);
@@ -288,6 +312,7 @@ internal static partial class DuelTrainingPersistenceTests
         var beforeReward=f.F.Account.Selected!;
         string rewarded=Ordinary(beforeReward with {Gameplay=beforeReward.Gameplay with {Progression=beforeReward.Gameplay.Progression with {Tp=11},DuelSkills=beforeReward.Gameplay.DuelSkills! with {Tp=6}}});
         await ClaimOnce(f,2674,75);Check.Equal(rewarded,Ordinary(f.F.Account.Selected!));
+        Check.Equal(0u,Missing());
         Check.Equal((ushort)11,f.F.Account.Selected!.Gameplay.Progression.Tp);Check.Equal(0u,f.Manuals);
         Check.Equal(4,f.F.Assets.Receipts.Count);Check.True(f.Training?.Current(f.F.Account)!=true);
         await f.Reconnect();facts=f.F.Facts();assets=f.F.Assets;
@@ -295,6 +320,10 @@ internal static partial class DuelTrainingPersistenceTests
         Check.Equal(75UL,f.F.Account.Selected!.Gameplay.Progression.Experience);
         Check.Equal((ushort)11,f.F.Account.Selected.Gameplay.Progression.Tp);Check.Equal(0u,f.Manuals);Check.Equal(rewarded,Ordinary(f.F.Account.Selected!));
         foreach(ushort id in new ushort[]{2672,2673,2674})Check.Equal((byte)1,f.F.Account.Selected.Gameplay.Quests.Cleared[id]);
+        f.Channel=new(LocalChannelKind.Town);await f.SelectPhase(LocalEntryPhase.TownReady);
+        Check.Equal(0u,Missing());
+        await ClaimOnce(f,direct.Id,100);
+        Check.Equal((ushort)11,f.F.Account.Selected!.Gameplay.Progression.Tp);
     }
     private static async Task ClaimOnce(Fixture f,ushort id,ulong experience)
     {

@@ -60,6 +60,7 @@ internal sealed class ActivityFixture:IAsyncDisposable
         return fixture;
     }
     internal async Task Reseed(LocalAccountSnapshot account)=>await Session.SubmitAsync(new Seed(account,await Store.ReadAssetsAsync(account,default)));
+    internal async Task Seat(LocalAccountSnapshot account)=>await Session.SubmitAsync(new Seed(account,Assets));
     internal string? Document(string domain)
     {
         using var db=new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path};Pooling=False");db.Open();

@@ -22,6 +22,50 @@ public sealed partial class LocalEquipmentCraftCatalog
         }
     }
 
+    private const string CardBead="`[enchant waste]` 0",RandomBead="`[auto enchant]` 0";
+    private ImmutableDictionary<uint,ImmutableArray<(uint Option,int Weight)>>? _randomTitles;
+
+    // 每段依次为表号和若干词条：序号、技能数 n、权重，再跟 n 组职业、技能、等级。
+    public static ImmutableDictionary<uint,ImmutableArray<(uint Option,int Weight)>> ParseRandomTitles(string text)
+    {
+        var tables=ImmutableDictionary.CreateBuilder<uint,ImmutableArray<(uint Option,int Weight)>>();
+        foreach(Match section in Regex.Matches(text.Replace("\r",""),@"(?ms)^\[index\]\s*\n(.*?)(?=^\[|\z)",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(5)))
+        {
+            var tokens=Regex.Matches(section.Groups[1].Value,@"`[^`]*`|\S+",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(5));
+            int at=0;
+            int Next()
+            {
+                EnchantRequire(at<tokens.Count&&int.TryParse(tokens[at].Value,NumberStyles.None,CultureInfo.InvariantCulture,out _),"random title table");
+                return int.Parse(tokens[at++].Value,CultureInfo.InvariantCulture);
+            }
+            int table=Next();
+            EnchantRequire(table is >0 and <=ushort.MaxValue,"random title table");
+            var options=ImmutableArray.CreateBuilder<(uint,int)>();
+            while(at<tokens.Count)
+            {
+                int sequence=Next(),skills=Next(),weight=Next();
+                EnchantRequire(sequence is >0 and <=ushort.MaxValue&&skills>0,"random title option");
+                at+=3*skills;
+                EnchantRequire(at<=tokens.Count,"random title option");
+                if(weight>0)options.Add(((uint)table|(uint)sequence<<16,weight));
+            }
+            tables[(uint)table]=options.ToImmutable();
+        }
+        return tables.ToImmutable();
+    }
+
+    public static LocalEquipmentEnchantDefinition ParseRandomEnchant(uint id,string bead,string beadHash,
+        IReadOnlyDictionary<uint,ImmutableArray<(uint Option,int Weight)>> tables)
+    {
+        var numbers=EnchantNumbers(bead,"random title enchant");
+        EnchantRequire(numbers.Length==1&&tables.TryGetValue(numbers[0],out var rows)&&!rows.IsEmpty,"random title table");
+        return ReadBead(id,bead,beadHash,RandomBead) with
+        {
+            EquipmentTypes=EnchantTypes(EnchantStrings(CommerceResourceTexts.Section(bead,"string data")),false),
+            RandomOptions=tables[numbers[0]]
+        };
+    }
+
     // Preparation owns PVF access. A card is a dependency of a bead, not a usable bead itself.
     public int PrepareEnchant(IEnumerable<uint> beadIds)
     {
@@ -33,9 +77,16 @@ public sealed partial class LocalEquipmentCraftCatalog
                 if(next.ContainsKey(id))continue;
                 string? path=_resources.TryResolve("stackable",id);if(path is null)continue;
                 string bead=_resources.Text(path);
-                if(!new GiftResourceScript(bead).Fields.Any(f=>f.Name=="stackable type"&&f.Value=="`[enchant waste]` 0"))continue;
+                string family=CommerceResourceTexts.Section(bead,"stackable type").Trim();
+                if(family is not (CardBead or RandomBead))continue;
                 try
                 {
+                    if(family==RandomBead)
+                    {
+                        _randomTitles??=ParseRandomTitles(_resources.Text("etc/randomtitleenchant.etc"));
+                        next.Add(id,ParseRandomEnchant(id,bead,_resources.Hash(path),_randomTitles));
+                        continue;
+                    }
                     uint card=EnchantCardIdentity(bead);
                     string? cardPath=_resources.TryResolve("stackable",card);if(cardPath is null)continue;
                     next.Add(id,ParseEnchant(id,bead,_resources.Hash(path),_resources.Text(cardPath),_resources.Hash(cardPath)));
@@ -48,8 +99,38 @@ public sealed partial class LocalEquipmentCraftCatalog
 
     public static LocalEquipmentEnchantDefinition ParseEnchant(uint id,string bead,string beadHash,string card,string cardHash,bool creature=false)
     {
-        EnchantRequire(id is >0 and <=int.MaxValue && EnchantHash(beadHash) && EnchantHash(cardHash),"resource identity");
-        EnchantRequire(CommerceResourceTexts.Section(bead,"stackable type").Trim()=="`[enchant waste]` 0","bead family");
+        EnchantRequire(EnchantHash(cardHash),"resource identity");
+        var definition=ReadBead(id,bead,beadHash,CardBead);
+        uint cardId=EnchantCardIdentity(bead);
+        EnchantRequire(CommerceResourceTexts.Section(card,"stackable type").Trim()=="`[material expert job]` 1","card family");
+        string[] strings=EnchantStrings(CommerceResourceTexts.Section(card,"string data"));
+        EnchantRequire(strings.Length>=2 && strings[0].Length>0,"card equipment types absent");
+        var types=EnchantTypes(strings.Skip(1),creature);
+        var targets=definition.TargetTemplateIds;
+        if(creature&&EnchantItemIds(card,"target item id") is {Length:>0} pets)
+        {
+            targets=targets.IsEmpty?pets:targets.Intersect(pets).ToImmutableArray();
+            EnchantRequire(!targets.IsEmpty,"bead and card target different pets");
+        }
+        return definition with {CardTemplateId=cardId,UpgradeLevels=EnchantLevels(card),EquipmentTypes=types,
+            TargetTemplateIds=targets,CardResourceHash=cardHash};
+    }
+
+    private static ImmutableArray<string> EnchantTypes(IEnumerable<string> names,bool creature)
+    {
+        string[] supported=["[weapon]","[title name]","[coat]","[shoulder]","[pants]","[waist]","[shoes]",
+            "[amulet]","[wrist]","[ring]","[support]","[magic stone]","[earring]"];
+        // 同一张卡片可以同时支持宠物等其他部位，保留装备部位即可；只有宠物专用卡没有可附魔的装备。
+        var types=names.Select(x=>x.ToLowerInvariant()).Distinct()
+            .Where(x=>creature?x=="[creature]":supported.Contains(x)).ToImmutableArray();
+        EnchantRequire(!types.IsEmpty,"card equipment types unsupported");
+        return types;
+    }
+
+    private static LocalEquipmentEnchantDefinition ReadBead(uint id,string bead,string beadHash,string family)
+    {
+        EnchantRequire(id is >0 and <=int.MaxValue && EnchantHash(beadHash),"resource identity");
+        EnchantRequire(CommerceResourceTexts.Section(bead,"stackable type").Trim()==family,"bead family");
         // 默认放行。拍卖起拍价、角标、使用地点等说明字段不影响附魔，不得因为“没见过”就拒绝。
         // 只有会改变附魔结果、而服务端执行不了的内容才拦。
         EnchantRequire(CommerceResourceTexts.Section(bead,"usable job").Trim() is "" or "`[all]`","bead use qualification");
@@ -65,24 +146,7 @@ public sealed partial class LocalEquipmentCraftCatalog
             EnchantRequire(materials[i]!=0&&materials[i]<=int.MaxValue&&materials[i+1]!=0&&!cost.ContainsKey(materials[i]),"bead material cost");
             cost.Add(materials[i],materials[i+1]);
         }
-        uint cardId=EnchantCardIdentity(bead);
-        EnchantRequire(CommerceResourceTexts.Section(card,"stackable type").Trim()=="`[material expert job]` 1","card family");
-        string[] strings=EnchantStrings(CommerceResourceTexts.Section(card,"string data"));
-        EnchantRequire(strings.Length>=2 && strings[0].Length>0,"card equipment types absent");
-        string[] types=strings.Skip(1).Select(x=>x.ToLowerInvariant()).Distinct().ToArray();
-        string[] supported=["[weapon]","[title name]","[coat]","[shoulder]","[pants]","[waist]","[shoes]",
-            "[amulet]","[wrist]","[ring]","[support]","[magic stone]","[earring]"];
-        // 同一张卡片可以同时支持宠物等其他部位，保留装备部位即可；只有宠物专用卡没有可附魔的装备。
-        types=types.Where(x=>creature?x=="[creature]":supported.Contains(x,StringComparer.OrdinalIgnoreCase)).ToArray();
-        EnchantRequire(types.Length!=0,"card equipment types unsupported");
-        var targets=EnchantItemIds(bead,"target item id");
-        if(creature&&EnchantItemIds(card,"target item id") is {Length:>0} pets)
-        {
-            targets=targets.IsEmpty?pets:targets.Intersect(pets).ToImmutableArray();
-            EnchantRequire(!targets.IsEmpty,"bead and card target different pets");
-        }
-        return new(id,cardId,EnchantLevels(card),types.ToImmutableArray(),
-            targets,EnchantItemIds(bead,"bead limited usable item"),beadHash,cardHash)
+        return new(id,0,[0],[],EnchantItemIds(bead,"target item id"),EnchantItemIds(bead,"bead limited usable item"),beadHash,"")
         {
             MinimumLevel=minimumLevel.Length==0?1:(int)Math.Min(minimumLevel[0],int.MaxValue),
             MaximumLevel=maximumLevel.Length==0?int.MaxValue:(int)Math.Min(maximumLevel[0],int.MaxValue),

@@ -30,6 +30,46 @@ public sealed class LocalMileageCatalog : ILocalMileageCatalog
         Load("etc/mileageshop.etc",14,prepare);
         Load("etc/mileageshop_chn.etc",9,prepare);
     }
+    public static ImmutableArray<LocalMileageAchievementRule> Achievements(PvfResourceProvider resources)
+        =>Achievements(resources.ReadText("etc/chn_mileageshopmission.etc",1048576));
+
+    // 37.9.13.0 053EA730 同表读取任务、里程碑与可选成就。053EB276 进入成就行，
+    // 053EB3DB 与普通任务共用 condition list，053EB4ED 循环读两个整数作为一档。
+    // 当前国服表缺成就行。仅接收能按类型和完整条件列表映射到现有计数器的行。
+    internal static ImmutableArray<LocalMileageAchievementRule> Achievements(string script)
+    {
+        static string? Conditions(string block)
+        {
+            var list=Regex.Match(block,@"\[condition list\]([\s\d]*)\[/condition list\]");
+            if(list.Success)return string.Join(',',Regex.Matches(list.Groups[1].Value,@"\d+").Select(n=>n.Value));
+            return block.Contains("[condition list]",StringComparison.Ordinal)?null:"";
+        }
+        var tasks=new Dictionary<(string Type,string Conditions),int>();
+        foreach(Match task in Regex.Matches(script,@"\[mission info\]([\s\S]*?)\[/mission info\]"))
+        {
+            var content=task.Groups[1].Value;
+            string type=Regex.Match(content,@"\[mission type\]\s*`([^`]+)`").Groups[1].Value;
+            if(type!=""&&int.TryParse(Regex.Match(content,@"\[mission index\]\s*(\d+)").Groups[1].Value,out int index)
+                &&index is >=1 and <=10&&Conditions(content) is {} conditions)tasks[(type,conditions)]=index;
+        }
+        var result=ImmutableArray.CreateBuilder<LocalMileageAchievementRule>();
+        foreach(Match section in Regex.Matches(script,@"\[achievement info\]([\s\S]*?)\[/achievement info\]"))
+        {
+            var block=section.Groups[1].Value;
+            // 053EB2E0、053EB32B、053EB383 依次读取编号和两组枚举。
+            // 只查已证实与任务共用的类型值，不能用成就名称推算条件。
+            var head=Regex.Match(block,@"^\s*\[[^\[\]/]+\]\s*(\d+)\s*\[[^\[\]/]+\]\s*`[^`]*`\s*\[[^\[\]/]+\]\s*`([^`]+)`");
+            if(!head.Success||!int.TryParse(head.Groups[1].Value,out int id)||id<1||Conditions(block) is not {} filter||
+                !tasks.TryGetValue((head.Groups[2].Value,filter),out int task))continue;
+            // 不把一串条件编号当作奖励。只匹配唯一的成对整数列表。
+            var tiers=Regex.Matches(block,@"\[(?!condition list\])([^\[\]/]+)\]([\s\d]+)\[/\1\]");
+            if(tiers.Count!=1)continue;
+            var numbers=Regex.Matches(tiers[0].Groups[2].Value,@"\d+").Select(m=>int.Parse(m.Value,CultureInfo.InvariantCulture)).ToArray();
+            if(numbers.Length==0||numbers.Length%2!=0)continue;
+            result.Add(new(id,task,[..numbers.Chunk(2).Select(p=>(p[0],p[1]))]));
+        }
+        return result.ToImmutable();
+    }
     private void Load(string path,int itemWidth,Action<uint> prepare)
     {
         string text;

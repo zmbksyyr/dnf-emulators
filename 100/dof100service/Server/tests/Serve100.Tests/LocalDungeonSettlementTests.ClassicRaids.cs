@@ -9,12 +9,19 @@ namespace Serve100.Tests;
 
 internal static partial class LocalDungeonSettlementTests
 {
-    private static async Task ClassicRaidRoutes()
+    private static Task ClassicRaidRoutes()=>ClassicRaidRoutes(false);
+    private static async Task ClassicRaidRoutes(bool interception)
     {
         using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),
             Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
         var catalog=new LocalDungeonCatalog(resources,itemTemplates:new LocalPvfItemTemplates(resources));
         var guide=new LocalOzmaGuide(catalog,new([]));
+        if(interception)
+        {
+            using var titles=LocalTitleQuestRules.UseCatalog(LocalTitleBookCatalog.Load(resources));
+            await Run(true,false,[4995,4996,4997,4998,5003]);
+            return;
+        }
         await Run(false,false,[]);
         await Run(true,true,[]);
         await Run(false,true,[5350,5351,5352,5353,5354,5358,5356]);
@@ -156,9 +163,55 @@ internal static partial class LocalDungeonSettlementTests
                 Check.Equal(LocalDungeonPhase.Idle,f.Run.Phase);
             }
             var mails=new HashSet<long>();
+            uint defence=0;
+            var goal=interception?LocalTitleQuestRules.Catalog.Single(r=>r.Quest==8921):null;
+            if(goal!=null)
+            {
+                Check.True(goal is {Goal:5,Disabled:false,SubType:0,Data:[0,3,7,13]});
+                defence=raid.Available(0).First(id=>id is >=4988 and <=4990);
+                Check.Equal(actor.Id,raid.Classic!.Towers!.Owner);
+                var initial=raid.Classic.Clear(defence,Guid.NewGuid(),0);
+                Check.True(!initial.Available(179).Contains(defence)&&initial.Available(180).Contains(defence));
+                Check.True(!(initial with {Towers=null}).Available(720).Contains(defence));
+                var hit=initial.Clear(4993,Guid.NewGuid(),180);
+                Check.True(hit.Towers is {Pending:2,East:360,West:540});
+                Check.True(hit.Advance(540).Advance(540).Towers is {Pending:5,East:720,West:720});
+                Check.True(hit.Clear(4994,Guid.NewGuid(),360).Towers is {Pending:3,East:720,West:540});
+                Check.True(LocalPreyTowers.Enter(raid with {Classic=hit,PaidEntry=0},actor.Id,1,defence,Guid.NewGuid(),720)==null);
+                Check.True(LocalPreyTowers.Enter(raid with {Classic=hit},0,1,defence,Guid.NewGuid(),720)==null);
+                route=[defence,4993,defence,defence,defence,defence,defence,..route];
+            }
             foreach(uint id in route)
             {
-                Check.True(raid.Available(0).Contains(id),$"CH{ch} closed {id}, open {string.Join(',',raid.Available(0))}");
+                if(goal!=null&&id==4993)
+                    raid=raid with {Timer=new(TimeProvider.System.GetTimestamp()-190*TimeProvider.System.TimestampFrequency,1,190)};
+                bool repeat=id==defence&&raid.Classic!.Cleared.Contains(id);
+                if(repeat&&raid.Classic!.Towers!.Encounters==0)
+                {
+                    raid=raid with {Timer=new(TimeProvider.System.GetTimestamp()-760*TimeProvider.System.TimestampFrequency,1,760)};
+                    var c=raid.Classic!;
+                    Check.True(c.Towers is {Pending:2,Encounters:0,Intercepts:0});
+                    Check.Equal(7,c.Advance(760).Towers!.Pending);
+                    var board=LocalRaidPackets.ClassicNotices(new(1,760),new(actor.Id,"普雷",1,0,100),
+                        new(true,false,1,false,c.Limit,c.Cleared,c.Health(760),c.Flight(760),0,0,c.StopMap,3),
+                        c.Available(760).ToHashSet()).Single(n=>n.Opcode==572).Body;
+                    int slot=Enumerable.Range(0,board[1]).Single(i=>BinaryPrimitives.ReadUInt32LittleEndian(board.AsSpan(2+5*i))==id);
+                    Check.Equal((byte)0,board[6+5*slot]);
+                    for(int attempt=1;attempt<=2;attempt++)
+                    {
+                        await Dungeon(new LocalDungeonSelectCommand(id),LocalDungeonStatus.SelectorOpened);
+                        await Dungeon(new LocalDungeonEnterCommand(id,true,0),LocalDungeonStatus.EntryStarted);
+                        await Dungeon(new LocalDungeonLoadedCommand(),LocalDungeonStatus.Loaded);
+                        Check.True(Apply(await revival.ExecuteAsync(new LocalDungeonReturnCommand(),Context(),default))
+                            is LocalRevivalOutcome {Result:LocalRevivalStatus.Returned});
+                        Check.True(Apply(await revival.ExecuteAsync(new LocalTownRecoveryConfirmedCommand(),Context(),default))
+                            is LocalTownRecoveryOutcome {Restored:true});
+                        Check.Equal(attempt,raid.Classic!.Towers!.Encounters);
+                        Check.Equal(0,raid.Classic.Towers.Intercepts);
+                    }
+                }
+                int elapsed=raid.Timer!.Reported;
+                Check.True(raid.Available(elapsed).Contains(id),$"CH{ch} closed {id}, open {string.Join(',',raid.Available(elapsed))}");
                 // 手选用例也模拟真实终战落点，防止在基地进图掩盖结算后仍留在罗什房的问题。
                 if(id is 291100364 or 291100339 or 5356)
                     channel=channel with {Position=new(57,(ushort)LocalClassicRaidRun.FiendArea(id),256,287,5)};
@@ -166,8 +219,13 @@ internal static partial class LocalDungeonSettlementTests
                 if(id==291100350)enter=enter with {ClassicArrival=channel};
                 else await Dungeon(new LocalDungeonSelectCommand(id),LocalDungeonStatus.SelectorOpened);
                 await Dungeon(enter with {Difficulty=4},LocalDungeonStatus.Rejected);
-                if(single)await Dungeon(enter with {PartySize=2},LocalDungeonStatus.Rejected);
+                if(single||repeat)await Dungeon(enter with {PartySize=2},LocalDungeonStatus.Rejected);
                 await Dungeon(enter,LocalDungeonStatus.EntryStarted);
+                if(repeat)
+                {
+                    await Dungeon(enter,LocalDungeonStatus.EntryReplay);
+                    Check.Equal(f.Run.RunId,raid.Classic!.Towers!.Visit);
+                }
                 var d=f.Run.Definition!;
                 Check.True(f.Run.Gate==mode.Gate&&d.Id==id);
                 foreach(var room in PathToBoss(d))
@@ -274,12 +332,28 @@ internal static partial class LocalDungeonSettlementTests
                 else if(id==291100364)Check.True(channel.Position is {Town:57,Area:30,X:256,Y:287});
                 Check.True(Apply(await revival.ExecuteAsync(new LocalTownRecoveryConfirmedCommand(),Context(),default))
                     is LocalTownRecoveryOutcome {Restored:true});
-                await Dungeon(new LocalDungeonSelectCommand(id),LocalDungeonStatus.Rejected);
+                if(goal!=null&&!raid.Finished)Check.Equal(goal.Goal,LocalTitleQuestRules.Remaining(f.Account.Selected!,goal));
+                if(!repeat||raid.Classic!.Towers!.Pending==0)await Dungeon(new LocalDungeonSelectCommand(id),LocalDungeonStatus.Rejected);
             }
             Check.True(raid.Finished&&!raid.Available(0).Any());
             var cold=new SqliteStateStore(f.Path);
             var durable=await cold.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
             var bag=await cold.ReadAssetsAsync(durable,default);
+            if(goal!=null)
+            {
+                var c=raid.Classic!;
+                Check.True(c.Towers is {Encounters:7,Intercepts:5,Pending:0});
+                Check.Equal(1,c.Cleared.Count(d=>d==defence));
+                Check.Equal((ushort)0,LocalTitleQuestRules.Remaining(durable.Selected!,goal));
+                var visitor=actor with {Gameplay=actor.Gameplay with {TitleRaidVisit=new(raid.Instance,raid.LastRun,5003,true)}};
+                ushort Left(LocalRaidState state)=>LocalTitleQuestRules.Remaining(LocalTitleDungeon.RaidCleared(visitor,state,5003),goal);
+                Check.Equal((ushort)0,Left(raid));
+                Check.Equal(goal.Goal,Left(raid with {PaidEntry=0}));
+                Check.Equal(goal.Goal,Left(raid with {TitleGmClear=true}));
+                Check.Equal(goal.Goal,Left(raid with {Classic=c with {Towers=c.Towers! with {Owner=0}}}));
+                Check.Equal(goal.Goal,Left(raid with {Classic=c with {Towers=c.Towers! with {Intercepts=4}}}));
+                Check.Equal(goal.Goal,Left(raid with {Classic=c with {Towers=c.Towers! with {Encounters=8}}}));
+            }
             Check.Equal(1,mails.Count);
             var items=durable.Selected!.Gameplay.Mailbox.Mails.Single(m=>mails.Contains(m.MailId)).Attachments;
             var expected=pool.Draw(raid.LastRun,route[^1],durable.Selected.Id,DateTimeOffset.UtcNow);

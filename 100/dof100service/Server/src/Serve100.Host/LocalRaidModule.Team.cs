@@ -134,6 +134,14 @@ public static partial class LocalRaidModule
                 if(team.State.Instance!=raid.Instance)return;
                 if(raid.LastRun==team.State.LastRun)
                 {
+                    // 入场占用援军，不等击杀才保存。撤退或断线续团不能退回这次遭遇。
+                    if(raid.Classic?.Towers is {} towers&&towers.Owner==winner.Id
+                        &&towers.Encounters>(team.State.Classic?.Towers?.Encounters??0))
+                    {
+                        team.State=team.State with {Timer=raid.Timer,Classic=raid.Classic};
+                        await Persist(team);
+                        return;
+                    }
                     if(raid.Timer is {} timer&&timer.Reported>(team.State.Timer?.Reported??-1))
                     {
                         bool opened=timer.Running&&team.State.Timer is {Running:false};

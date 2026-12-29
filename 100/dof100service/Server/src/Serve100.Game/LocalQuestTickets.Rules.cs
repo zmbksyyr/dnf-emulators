@@ -93,7 +93,7 @@ public static class LocalQuestTicketRules
             ||ticket.Arguments.Any(id=>id is 0 or >=30000)||ticket.Arguments.Distinct().Count()!=ticket.Arguments.Length))
             throw new InvalidDataException("Explicit quest ticket targets are invalid");
         int epicCap=character.Level;
-        if(ticket.Kind==LocalQuestTicketKind.Epic)
+        if(ticket.Kind is LocalQuestTicketKind.Epic or LocalQuestTicketKind.LevelClear)
         {
             if(ticket.Arguments.Length!=1||ticket.Arguments[0] is 0 or >255)
                 throw new InvalidDataException("Epic ticket level bound is invalid");
@@ -115,6 +115,9 @@ public static class LocalQuestTicketRules
             {
                 "common unique"=>"normal","episode"=>"side",_=>q.Grade
             });
+        // 只发称号的成就、支线任务。等级券同时完成主线，按每条任务区分。
+        bool TitleOnly(LocalQuestTicketQuestDefinition q)=>ticket.Kind is LocalQuestTicketKind.Achievement or LocalQuestTicketKind.Side
+            ||ticket.Kind==LocalQuestTicketKind.LevelClear&&q.Grade is "side" or "achievement";
         bool Scope(LocalQuestTicketQuestDefinition q)=>ticket.Kind switch
         {
             LocalQuestTicketKind.AnyQuest=>explicitIds.Contains(q.Id),
@@ -126,11 +129,12 @@ public static class LocalQuestTicketRules
             LocalQuestTicketKind.All=>q.Grade is "" or "normal" or "epic" or "side" or "achievement" or "common unique",
             LocalQuestTicketKind.Epic=>q.Grade=="epic"&&q.MinimumLevel<=epicCap,
             LocalQuestTicketKind.Gm=>q.Grade=="epic"&&q.MinimumLevel<=90,
+            LocalQuestTicketKind.LevelClear=>q.MinimumLevel<=epicCap&&(q.Grade=="epic"||TitleOnly(q)&&!q.TitleRewards.IsEmpty),
             _=>false
         };
         int eligibleLevel=ticket.Kind==LocalQuestTicketKind.LevelUp&&ticket.LevelUpTarget>character.Level
             ?ticket.LevelUpTarget-1:character.Level;
-        int scopeLevelCap=ticket.Kind==LocalQuestTicketKind.Epic?epicCap:ticket.Kind==LocalQuestTicketKind.Gm?Math.Min(90,(int)character.Level):eligibleLevel;
+        int scopeLevelCap=ticket.Kind is LocalQuestTicketKind.Epic or LocalQuestTicketKind.LevelClear?epicCap:ticket.Kind==LocalQuestTicketKind.Gm?Math.Min(90,(int)character.Level):eligibleLevel;
         var candidates=definitions.Where(Scope).OrderBy(q=>q.MinimumLevel).ThenBy(q=>q.Id).ToArray();
         var selectedIds=candidates.Select(q=>q.Id).ToHashSet();
         var children=new Queue<ushort>(candidates.SelectMany(q=>q.Children));
@@ -173,10 +177,10 @@ public static class LocalQuestTicketRules
                 ||!q.SkillEffects.IsEmpty||q.EquipmentSlotQuest||q.RewardType is not ("" or "item")
                 ||!q.CascadeClear.IsEmpty))
                 return "Level tickets only clear their declared quest grades without functional advancement rewards";
-            if((ticket.Kind is LocalQuestTicketKind.Achievement or LocalQuestTicketKind.Side)
+            if(TitleOnly(q)
                 &&(q.AdvancementChain!=0||q.AwakeningAward is not null||!q.SkillEffects.IsEmpty||q.RewardType=="slot expansion"))
                 return "Title-only quest tickets cannot award awakening, skills or equipment slots";
-            if((ticket.Kind is LocalQuestTicketKind.Achievement or LocalQuestTicketKind.Side)&&AchievementExcluded(q.Name))
+            if(TitleOnly(q)&&AchievementExcluded(q.Name))
                 return "Quest is excluded by achievement ticket resource text";
             if(q.ProhibitedFlags.Any(flag=>flag!="exposed by npc"||ticket.Kind is not (LocalQuestTicketKind.AnyQuest
                 or LocalQuestTicketKind.FirstAwakening or LocalQuestTicketKind.SecondAwakening or LocalQuestTicketKind.ThirdAwakening)))
@@ -266,7 +270,7 @@ public static class LocalQuestTicketRules
                         if(current.Gameplay.Quests.Cleared.GetValueOrDefault(id)==0&&!completed.Contains(id))completed.Add(id);
                     if(ticket.Kind==LocalQuestTicketKind.Quest||ticket.Kind==LocalQuestTicketKind.LevelUp&&ticket.LevelUpGold)
                         gold=checked(gold+row.GoldAward);
-                    if(ticket.Kind is LocalQuestTicketKind.Achievement or LocalQuestTicketKind.Side)
+                    if(TitleOnly(row))
                         foreach(var reward in row.RewardRows.Where(r=>row.TitleRewards.Contains(r.Item.Template)
                             &&(r.Job<0||r.Job==next.Job)&&(r.Grow<0||r.Grow==(next.Gameplay.Progression.GrowType&15))))
                             titles[reward.Item.Template]=checked(titles.GetValueOrDefault(reward.Item.Template)+reward.Item.Count);

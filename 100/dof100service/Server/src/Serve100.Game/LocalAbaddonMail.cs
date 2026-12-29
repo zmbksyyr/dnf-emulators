@@ -11,7 +11,7 @@ public sealed record LocalAbaddonClearTimes(uint Dungeon,uint Elapsed,uint Best)
 public static class LocalAbaddonMailRules
 {
     public static string FloorKey(long day,byte floor)=>$"abaddon-floor-mail:{day}:{floor}";
-    public static string FinalKey(long day)=>$"abaddon-final-mail:{day}";
+    public static string FinalKey(long day,int claim=0)=>$"abaddon-final-mail:{day}"+(claim==0?"":":"+claim);
     private static LocalSystemMailDraft Draft(LocalAbaddonMailReward row)
     {
         if(row.Floor>10||string.IsNullOrWhiteSpace(row.Table)||string.IsNullOrWhiteSpace(row.Sender)||string.IsNullOrWhiteSpace(row.Title)

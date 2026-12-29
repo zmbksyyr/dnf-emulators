@@ -2,6 +2,8 @@ using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Resources;
+using Serve100.Infrastructure.Storage;
+using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
@@ -13,13 +15,96 @@ internal static class EquipmentEnchantResourceTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return ("Equipment enchant bead resolves card identity, permitted types, upgrades and target intersections",Definition);
+        yield return ("Random title tables, beads and worn rows keep their packed entry",RandomTitles);
         yield return ("Equipment enchant bead resolves missing templates on demand and accepts expiring beads",OnDemand);
         yield return ("Equipment enchant beads ignore descriptive fields and keep level, item level and material rules",Lenient);
         yield return ("Equipment enchant resources reject ambiguous identities, unsupported use rules and malformed card tables",Reject);
         yield return ("Equipment craft material subtype1 admission and bead account-after-trade metadata stay explicit",Templates);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return ("Equipment enchant actual100 shoe and waist beads resolve their monster cards",ActualResources);}
+    {
+        yield return ("Random title beads roll a weighted entry and keep it across relogin",RandomTitleStore);
+        yield return ("Equipment enchant actual100 shoe and waist beads resolve their monster cards",ActualResources);
+    }
+    private static Task RandomTitles()
+    {
+        var tables=LocalEquipmentCraftCatalog.ParseRandomTitles("[index]\n7 1 1 0 `[swordman]` 4 1 2 2 30 `[at fighter]` 5 1 `[at fighter]` 6 2 9 1 70 `[swordman]` 8 1\n[/index]\n\n[index]\n10002 1 1 100 `[fighter]` 4 1\n[/index]\n");
+        Check.True(tables[7].SequenceEqual(new[]{(7u|2u<<16,30),(7u|9u<<16,70)}));
+        const string bead="[usable job]\n`[all]`\n[/usable job]\n[minimum level]\n1\n[stackable type]\n`[auto enchant]` 0\n[string data]\n`[title name]`\n[/string data]\n[random title enchant]\n7\n[bead limited usable item]\n8001 8002\n[/bead limited usable item]\n";
+        var definition=LocalEquipmentCraftCatalog.ParseRandomEnchant(7001,bead,Hash,tables);
+        Check.True(definition.CardTemplateId==0&&definition.EquipmentTypes.Single()=="[title name]"&&definition.LimitedTemplateIds.Length==2);
+        Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftCatalog.ParseRandomEnchant(7001,bead.Replace("\n7\n","\n8\n"),Hash,tables));
+        Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftCatalog.ParseRandomTitles("[index]\n7 1 2 100 `[swordman]` 4 1\n[/index]\n"));
+        // 外观包在 +49 写词条长度和四字节值，其余字段顺延。
+        var raw=new byte[119];var plain=LocalEquipmentPackets.NativeActorRow(new(13,8001,1,0,raw));
+        BitConverter.GetBytes(7u|9u<<16).CopyTo(raw,97);
+        var worn=LocalEquipmentPackets.NativeActorRow(new(13,8001,1,0,raw));
+        Check.Bytes([..plain[..49],4,0,0,0,7,0,9,0,..plain[53..]],worn);
+        return Task.CompletedTask;
+    }
+    private static async Task RandomTitleStore()
+    {
+        using var effective=EffectiveConfiguration.Load(Program.Root);
+        using var provider=new PvfResourceProvider(effective.PvfPath,effective.ClientProfilePath);
+        var templates=new LocalPvfItemTemplates(provider);
+        var catalog=new LocalEquipmentCraftCatalog(provider,items:templates);
+        const uint title=400330357,random=490709987;
+        var rule=catalog.FindEnchant(random)??throw new InvalidDataException("Missing 日月争辉称号宝珠");
+        Check.True(rule.LimitedTemplateIds.Contains(title)&&rule.RandomOptions.All(o=>(ushort)o.Option==10002));
+        var f=await LocalGmGameTests.New("title-bead",weight:1000000);
+        string path=Path.Combine(Program.Work,"title-bead-"+Guid.NewGuid().ToString("N"),"players.sqlite3");
+        await SqliteStateStore.CreatePlayersAsync(path,f.Path,null,default);
+        var store=SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!);
+        await store.InitializeLocalEntryAsync(default);
+        LocalAccountSnapshot account=null!;LocalAssetsSnapshot assets=null!;
+        async Task Login(Guid session)
+        {
+            using(var login=await store.PrepareLoginAsync(session,default)){login.Commit();account=login.Proposed;}
+            using(var select=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters.Single()},false,default))
+            {select.Commit();account=select.Proposed;}
+            assets=await store.ReadAssetsAsync(account,default);
+        }
+        LocalAssetGrant Grant(uint id,uint count)
+        {templates.PrepareGm(id);return LocalGiftBoxRules.Grant(templates.GetGm(id)!,count,DateTimeOffset.UtcNow);}
+        LocalItemAsset Title()=>LocalItemRules.All(assets).Single(i=>i.Template.TemplateId==title);
+        async Task Enchant(uint bead,int seed)
+        {
+            catalog.PrepareUse(title,bead);
+            var plan=LocalEquipmentCraftRules.Plan(account,assets,new(1,LocalEquipmentCraftMethod.Enchant,0,Title().Slot,title,
+                SourceSlot:LocalItemRules.All(assets).Single(i=>i.Template.TemplateId==bead).Slot),catalog,templates,0,seed);
+            using var write=await store.PrepareEquipmentCraftAsync(account,assets,plan.Assets,catalog,templates,default);
+            write.Commit();account=write.ProposedAccount;assets=write.ProposedAssets;
+        }
+        uint Saved()
+        {
+            using var db=new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Pooling=False");db.Open();
+            using var sql=db.CreateCommand();
+            sql.CommandText=$"SELECT coalesce(sum(random_title_enchant),0) FROM native_item_growth WHERE template={title}";
+            return (uint)(long)sql.ExecuteScalar()!;
+        }
+        var first=Guid.NewGuid();await Login(first);
+        var stock=LocalAssetMutations.PlanChange(account,assets,[],[Grant(title,1),Grant(random,3)],new());
+        using(var save=await store.PrepareGameplayChangeAsync(account,assets,account.Selected! with {Level=100},stock,default))
+        {save.Commit();account=save.ProposedAccount;assets=save.ProposedAssets;}
+        await Enchant(random,0);
+        Check.Equal(rule.RandomOptions[0].Option,Title().Attributes.RandomTitleEnchant);
+        await Enchant(random,rule.RandomOptions[0].Weight);
+        uint rolled=rule.RandomOptions[1].Option;
+        Check.Equal(rolled,Title().Attributes.RandomTitleEnchant);
+        Check.Equal(rolled,BitConverter.ToUInt32(LocalAssetsPackets.ItemRow(LocalAssetsModule.ItemView(Title())),97));
+        Check.Equal(rolled,Saved());
+        Check.Equal(1u,LocalItemRules.All(assets).Single(i=>i.Template.TemplateId==random).Count);
+        // 同一份存档重新登录后词条还在。
+        await store.ReleaseOwnerAsync(first,default);await Login(Guid.NewGuid());
+        Check.Equal(rolled,Title().Attributes.RandomTitleEnchant);
+        // 固定卡片会替换随机词条，反过来也一样。
+        var carded=LocalEquipmentCraftRules.WithAttributes(Title(),Title().Attributes with {RandomTitleEnchant=0,Enchantment=490706126});
+        var mixed=LocalItemRules.WithItems(assets,LocalItemRules.All(assets).Select(i=>i.Template.TemplateId==title?carded:i));
+        var replaced=LocalEquipmentCraftRules.Plan(account,mixed,new(2,LocalEquipmentCraftMethod.Enchant,0,carded.Slot,title,
+            SourceSlot:LocalItemRules.All(mixed).Single(i=>i.Template.TemplateId==random).Slot),catalog,templates,0,0);
+        var final=LocalItemRules.All(replaced.Assets).Single(i=>i.Template.TemplateId==title);
+        Check.True(final.Attributes.Enchantment==0&&final.Attributes.RandomTitleEnchant==rule.RandomOptions[0].Option);
+    }
     private static Task Definition()
     {
         var definition=LocalEquipmentCraftCatalog.ParseEnchant(7001,Bead+"[target item id]\n8001 8002\n[/target item id]\n[bead limited usable item]\n8002\n[/bead limited usable item]\n",Hash,Card,CardHash);

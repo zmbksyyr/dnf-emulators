@@ -353,8 +353,9 @@ internal static class NativePaddedRequestTests
                 .ToDictionary(row=>row.Key.Opcode,row=>row.Value);
             // The support, mileage and other town notifications keep their original order.
             // This account has no return-event entitlement or claim state.
-            ushort[] expected=[426,402,1616,539,538,2035,1981,1807,1808,1809,1810,1977,1978,1980,2078,413,
-                2091,1850,1851,1852,1863,476,2047,36,344,344,344,344,344,1331,345,1763,1883,183,1896];
+            // 1616、2047 由各自的执行器给出状态，本夹具没有接入，因此不发。
+            ushort[] expected=[426,402,539,538,2035,1981,1807,1808,1809,1810,1977,1978,1980,2078,413,
+                2091,1850,1851,1852,1863,476,36,344,344,344,344,344,1331,345,1763,1883,183,1896];
             var frames=new List<WirePacket>();
             var logs=new List<string?>();
             var context=new RouteContext(session,(bytes,_)=>
@@ -371,7 +372,7 @@ internal static class NativePaddedRequestTests
                 frames.Clear();logs.Clear();
                 await routes[143].HandleAsync(Packet(143,[0,31,0,0,0,1]),context,default);
                 Check.True(frames.All(p=>p.Opcode is not (1811 or 1935)));
-                Check.Equal((expectPushes?expected.Length:0)+1,frames.Count);
+                Check.Equal((expectPushes?string.Join(",",expected)+",":"")+"143",string.Join(",",frames.Select(p=>p.Opcode)));
                 if(expectPushes)
                 {
                     Check.True(frames.SkipLast(1).Select(p=>(p.Class,p.Opcode))

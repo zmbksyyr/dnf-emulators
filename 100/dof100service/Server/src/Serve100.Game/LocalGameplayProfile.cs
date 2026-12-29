@@ -26,6 +26,10 @@ public sealed record LocalProgressionState(ulong Experience,ushort Sp,ushort Tp,
     public int LuckPlayMinutes {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public int WatcherGauge {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public ushort PcRoomFatigueBonus {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public ushort FatigueUsedAboveLimit {get;init;}
     public static LocalProgressionState Empty { get; }=new(0,0,0,0,156,156,0,0,0);
 }
 public sealed record LocalActiveQuest(string ObjectiveHash,ImmutableArray<uint> Remaining,

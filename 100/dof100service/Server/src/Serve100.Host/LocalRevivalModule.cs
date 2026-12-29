@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using Serve100.Game;
 using Serve100.Protocol;
@@ -33,7 +34,12 @@ public static class LocalRevivalModule
         foreach(ushort opcode in new ushort[]{38,39,43,46,47,117})
         {
             var key=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,opcode);
-            if(registered.Add(key))yield return new(key,new SerializedHandler(new CombatReportHandler()));
+            if(!registered.Add(key))continue;
+            if(opcode==38)BodyProbes.Register(38,new ParseBodyProbe(body=>
+            {
+                if(body.Length is not (11 or 15))throw new ProtocolException("Unknown C38 skill report length");
+            }));
+            yield return new(key,new SerializedHandler(new CombatReportHandler()));
         }
         KeyValuePair<RouteKey,IFrameHandler> Register(RouteKey key,IFrameHandler handler)
         {registered.Add(key);return new(key,handler);}
@@ -219,6 +225,13 @@ public static class LocalRevivalModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             if(packet.Body.Length>4096)throw new ProtocolException("Combat report exceeds capacity");
+            if(packet is {Opcode:38,Body.Length:11 or 15}&&context.Skills is {} skills
+                &&context.Session.Snapshot.Get<LocalDungeonState>() is {SoloLesson.Combined:true} run)
+            {
+                ushort id=BinaryPrimitives.ReadUInt16LittleEndian(packet.Body.AsSpan(1));
+                var result=await context.Session.SubmitAsync(new LocalSoloSkillCommand(run.RunId,run.DeadActors.Count,id,skills),token);
+                return new("LocalSoloSkill"+(result.Outcome?.Status??"Ignored"));
+            }
             if(packet.Opcode==39)
             {
                 var death=LocalDungeonPackets.ReadDeathReport(packet.Body);

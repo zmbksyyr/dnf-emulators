@@ -9,6 +9,8 @@ public sealed record LocalTitleRule(uint Quest,int Category,ushort Slot,uint Ite
     public int SubType {get;init;}=-1;
     public ImmutableArray<int> DungeonLimits {get;init;}=[];
     public ImmutableArray<string> Tags {get;init;}=[];
+    public LocalTitleSection? SectionMail {get;init;}
+    public ImmutableArray<uint> CounterBosses {get;init;}=[];
 }
 
 public sealed partial record LocalGameplayProfile
@@ -18,6 +20,8 @@ public sealed partial record LocalGameplayProfile
     // 未出现的条目取本版 PVF 初值。0 是已取得的称号，不能在重登时回填初值。
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public ImmutableDictionary<uint,ushort>? TitleQuestRemaining {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public ImmutableHashSet<ushort>? PendingTitleSections {get;init;}
 }
 
 public static class LocalTitleQuestRules
@@ -40,7 +44,9 @@ public static class LocalTitleQuestRules
     {
         if(amount<=0||rule.Disabled||character.Level<rule.MinimumLevel)return character;
         int left=Remaining(character,rule);
-        return left==0?character:Set(character,rule.Quest,(ushort)Math.Max(0,left-amount));
+        if(left==0)return character;
+        var next=Set(character,rule.Quest,(ushort)Math.Max(0,left-amount));
+        return left<=amount&&rule.SectionMail is {} section?section.Queue(next,rule.Quest):next;
     }
 
     public static LocalCharacter Credit(LocalCharacter character,uint quest,int amount=1)
@@ -89,9 +95,6 @@ public static class LocalTitleQuestRules
         return left==0?character:Set(character,6532,(ushort)(left-Math.Min((uint)left,row.Count)));
     }
 
-    internal static LocalCharacter Advance(LocalCharacter character,LocalTitleRule rule,ushort remaining)
-        =>Set(character,rule.Quest,checked((ushort)(remaining-1)));
-
     internal static bool CanReport(LocalTitleRule rule,LocalCharacter character,LocalDungeonState run)
     {
         if(rule.Disabled||character.Level<rule.MinimumLevel||run.DungeonCleared||run.InCinematicLayer
@@ -122,6 +125,7 @@ public sealed record LocalTitleQuestCommand(LocalTitleRule Rule,uint Count,ushor
 {
     // 由服务端对照迁移簿中的分类、槽位、物品后提供，线上请求没有这个字段。
     public ushort? ImportedFor {get;init;}
+    public bool CounterEvent {get;init;}
 }
 internal sealed record LocalTitleReports(Guid Run,ImmutableHashSet<(uint Quest,ushort Sequence)> Accepted):IModuleState;
 public sealed record LocalTitleQuestOutcome(LocalGameplayStatus Result,LocalAccountSnapshot Account):IModuleOutcome
@@ -153,14 +157,16 @@ public sealed partial class LocalTitleQuestExecutor(ILocalAssetsStore store,ICom
             ||context.Snapshot.Get<LocalTownRecovery>()?.Current(account)==true
             ||!LocalTitleQuestRules.CanReport(rule,character,run))return Result(LocalGameplayStatus.Rejected);
         if(report.ImportedFor is {} owner&&owner!=character.Id)return Result(LocalGameplayStatus.Rejected);
+        if(report.CounterEvent&&!LocalTitleDungeon.FiendCounter(rule,character,context.Snapshot.Get<LocalRaidState>(),run))
+            return Result(LocalGameplayStatus.Rejected);
         ushort left=report.ImportedFor!=null?(ushort)0:LocalTitleQuestRules.Remaining(character,rule);
         if(left==0)return Result(rule.Category==1?LocalGameplayStatus.Unchanged:LocalGameplayStatus.Rejected);
-        if(!LocalTitleQuestRules.CanAdvance(rule,character,run))return Result(LocalGameplayStatus.Rejected);
+        if(!report.CounterEvent&&!LocalTitleQuestRules.CanAdvance(rule,character,run))return Result(LocalGameplayStatus.Rejected);
         var prior=context.Snapshot.Get<LocalTitleReports>();
         var accepted=prior?.Run==run.RunId?prior.Accepted:ImmutableHashSet<(uint,ushort)>.Empty;
         var key=(rule.Quest,report.Sequence);
         if(accepted.Contains(key))return Result(LocalGameplayStatus.Unchanged);
-        var next=LocalTitleQuestRules.Advance(character,rule,left);
+        var next=LocalTitleQuestRules.Credit(character,rule);
         return await SaveAsync(account,next,left==1?LocalGameplayStatus.Completed:LocalGameplayStatus.Progressed,
             new LocalTitleReports(run.RunId,accepted.Add(key)),token);
     }
@@ -173,6 +179,8 @@ public sealed partial class LocalTitleQuestExecutor(ILocalAssetsStore store,ICom
         if(account.Selected is not {Gameplay.Initialized:true} hero||hero.Id!=request.CharacterId||hero.Revision!=request.Revision)
             return Result(LocalGameplayStatus.Rejected);
         var next=hero;
+        if(account.Phase==LocalEntryPhase.TownReady&&hero.Gameplay.PendingTitleSections is {Count:>0})
+            next=LocalTitleSection.Deliver(next,DateTimeOffset.UtcNow);
         if(request.TownTime&&account.Phase==LocalEntryPhase.TownReady&&context.Snapshot.Get<LocalDungeonState>()?.Current(account)!=true)
             next=LocalTitleQuestRules.Credit(next,6595);
         LocalAssetsSnapshot? assets=null;
@@ -201,7 +209,10 @@ public sealed partial class LocalTitleQuestExecutor(ILocalAssetsStore store,ICom
             var write=await store.PrepareGameplayChangeAsync(account,before,next,before,token);
             try
             {
-                LocalPreparedGameplayProof.Validate(write,account,before,next,before);
+                if(next.Gameplay.Mailbox==account.Selected!.Gameplay.Mailbox)
+                    LocalPreparedGameplayProof.Validate(write,account,before,next,before);
+                else LocalCommerceExecutor.ValidatePrepared(account,before,next,
+                    LocalBattlePassGameplayProgress.Normalize(write,account,before,next,before),write.ProposedAccount,write.ProposedAssets);
                 var success=new LocalTitleQuestOutcome(status,write.ProposedAccount)
                 {StateChanges=reports==null?[write.ProposedAccount,write.ProposedAssets]:[write.ProposedAccount,write.ProposedAssets,reports]};
                 return new("LocalTitleQuest",Prepared:new LocalDungeonPreparedEffect(write,

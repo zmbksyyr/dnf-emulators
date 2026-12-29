@@ -15,6 +15,12 @@ public sealed partial class LocalDungeonCatalog
 
     public static ImmutableArray<uint> TournamentRewardTemplates {get;}=[3329,3323];
 
+    public LocalDungeonDefinition? SoloArena(uint id)
+    {
+        var map=Current().Advancement.FirstOrDefault(row=>row.Dungeon.Id==id&&row.Dungeon.Tournament!=null)?.Dungeon;
+        return map is null?null:map with {QuestConnections=ImmutableHashSet<ushort>.Empty};
+    }
+
     private ImmutableArray<TournamentBranch> BuildTournament(ResourceIndex worlds,ResourceIndex dungeons,
         ResourceIndex maps,ResourceIndex monsters)
     {

@@ -118,13 +118,17 @@ public static class LocalEquipmentPackets
             // N2 Mode1/3 会重建佩戴勋章。0x14340A5C0 读第二个变长块，
             // 0x14340A7CC 将四孔复制到物品核心 +0x65，随后还有标记和神话等字段。
             bool medal=row.Slot==32;
-            if(!medal&&raw[60]==0&&raw[0x47]==0&&raw[39]==0)return r;
-            var equipped=new PacketWriter(NativeActorRowWidth+2*4+3*3+6+8+16).Raw(r.AsSpan(0,30));
+            if(!medal&&raw[60]==0&&raw[0x47]==0&&raw[39]==0&&raw.AsSpan(97,4).IndexOfAnyExcept((byte)0)<0)return r;
+            var equipped=new PacketWriter(NativeActorRowWidth+2*4+3*3+6+8+16+4).Raw(r.AsSpan(0,30));
             WriteChronicle(equipped,raw);
             equipped.Raw(r.AsSpan(31,4));
             WriteSocketsAndOptions(equipped,raw);
-            if(medal)return equipped.Raw(r.AsSpan(39,14)).Block(raw.AsSpan(101,8)).Raw(r.AsSpan(57)).Bytes();
-            return equipped.Raw(r.AsSpan(39)).Bytes();
+            // +49 和 +53 是两个带长度的块：库存 +97 的随机称号词条、+101 的勋章孔。
+            equipped.Raw(r.AsSpan(39,10));
+            Late(equipped,raw.AsSpan(97,4));
+            if(medal)equipped.Block(raw.AsSpan(101,8));
+            else equipped.Raw(r.AsSpan(53,4));
+            return equipped.Raw(r.AsSpan(57)).Bytes();
         }
         // 原生读取器在耐久后多读两个字节，借用模板后多读一个 U32。
         // 光环附加块在第 22 字节后，徽章孔和染色在第 30 字节后，即使为空也要写长度。
@@ -172,10 +176,10 @@ public static class LocalEquipmentPackets
         w.U32(U32(0x38));
         WriteSocketsAndOptions(w,raw);
         w.U8(row.Forge).U8(raw[0x58]).U8(raw[0x59]).U16(U16(0x5a)).Raw(raw.AsSpan(0x5c,5));
-        Late(0x61,4);Late(0x65,8);w.U8(raw[0x6d]);Late(0x72,5);return w.Bytes();
-        void Late(int at,int width)
-        {var data=raw.AsSpan(at,width);w.Block(data.IndexOfAnyExcept((byte)0)>=0?data:ReadOnlySpan<byte>.Empty);}
+        Late(w,raw.AsSpan(0x61,4));Late(w,raw.AsSpan(0x65,8));w.U8(raw[0x6d]);Late(w,raw.AsSpan(0x72,5));return w.Bytes();
     }
+    private static void Late(PacketWriter writer,ReadOnlySpan<byte> data)
+        =>writer.Block(data.IndexOfAnyExcept((byte)0)>=0?data:ReadOnlySpan<byte>.Empty);
     // 库存按列存放，人物行按每条选项连续发送。期限、徽章、魔封与锻造块随条数后移。
     private static void WriteChronicle(PacketWriter writer,byte[] raw)
     {

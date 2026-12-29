@@ -5,12 +5,13 @@ public static class LocalPremiumPackets
     // 3060 121438 N1755 is a complete snapshot of the active contracts.
     public static byte[] Active(IReadOnlyList<(byte Type,ulong Remaining)> rows)
     {
-        if(rows.Count is <1 or >5||rows.Select(row=>row.Type).Distinct().Count()!=rows.Count)
+        // N1755 uses movzx at 03449D5D. N66 uses movsx at 0340FC90 and cannot carry these two types.
+        if(rows.Count is <1 or >6||rows.Count(row=>row.Type is 128 or 129)>1||rows.Select(row=>row.Type).Distinct().Count()!=rows.Count)
             throw new ProtocolException("Invalid active contract snapshot");
         var writer=new PacketWriter(1+9*rows.Count).U8((byte)rows.Count);
         foreach(var (type,remaining) in rows.OrderBy(row=>row.Type))
         {
-            if(type is not (22 or 27 or 56 or 84 or 97)||remaining is 0 or >253402300799UL)
+            if(type is not (22 or 27 or 56 or 84 or 97 or 128 or 129)||remaining is 0 or >253402300799UL)
                 throw new ProtocolException("Invalid active contract type or remaining duration");
             writer.U8(type).U64(remaining);
         }

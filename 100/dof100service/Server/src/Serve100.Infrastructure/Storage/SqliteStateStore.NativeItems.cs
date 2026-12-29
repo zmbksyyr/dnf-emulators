@@ -13,7 +13,7 @@ public sealed partial class SqliteStateStore
         return db.Read("""
             SELECT i.list,i.slot,i.template,i.data,i.durability,g.upgrade,g.forge,g.amplify_type,g.amplify_value,
                    g.enchant,g.enchant_level,g.cargo_locked,g.seal_state,d.expires_at,
-                   g.change_ability,g.pending_change_ability,g.amalgamation,g.custom_ability_grades,g.guild_medal_gems
+                   g.change_ability,g.pending_change_ability,g.amalgamation,g.custom_ability_grades,g.guild_medal_gems,g.random_title_enchant
             FROM native_item i LEFT JOIN native_item_growth g USING(character_id,list,slot,template)
             LEFT JOIN native_item_daily d ON d.scope=0 AND d.holder=i.character_id AND d.list=i.list
                 AND d.slot=i.slot AND d.template=i.template AND d.data=i.data
@@ -84,12 +84,13 @@ public sealed partial class SqliteStateStore
             var attributes=new LocalItemAttributes(stack?0:data,(ushort)N(4),(byte)N(5),(byte)N(6),(byte)N(7),
                 (ushort)N(8),(uint)N(9),(byte)N(12),ExpiresAt:expires,Locked:N(11)!=0){EnchantUpgradeCount=(byte)N(10)};
             byte[] bytes=new byte[119];
-            if(!stack&&row.FieldCount==19)
+            if(!stack&&row.FieldCount==20)
             {
                 if(LocalMedalInventory.IsMedal(template)&&!row.IsDBNull(18))
                     ((byte[])row[18]).CopyTo(bytes,101);
                 attributes=attributes with {ChangeAbility=(uint)N(14),PendingChangeAbility=(uint)N(15),
-                    Amalgamation=(uint)N(16),FusionGrades=N(16)==0?0:(ulong)N(17)};
+                    Amalgamation=(uint)N(16),FusionGrades=N(16)==0?0:(ulong)N(17),RandomTitleEnchant=(uint)N(19)};
+                BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(97),attributes.RandomTitleEnchant);
                 if(N(16)==0&&LocalAmalgamation.Group(template.TemplateId)==4&&N(17) is >=1 and <=3)
                     bytes[114]=(byte)N(17);
             }

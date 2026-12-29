@@ -73,7 +73,7 @@ public static partial class LocalRaidModule
             switch(outcome.Status)
             {
                 case "Sanity":
-                    await Notice(SanityOpcode,GuideSanity(c!.Id,outcome.Next!.Sanity));break;
+                    await Notice(SanityOpcode,GuideSanity(c!.Id,outcome.Next!.Sanity,outcome.Next.SanityLimit));break;
                 case "Searched":
                     var filter=ReadSearch(packet.Body);
                     byte[] rows=EmptySearch();

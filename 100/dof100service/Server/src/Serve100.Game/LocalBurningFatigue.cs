@@ -2,10 +2,7 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-// EV115 "燃烧疲劳" town HUD checkbox. Only the captured enable request
-// (8-byte 01 00...00) is recognized; the enabled state is a character receipt
-// projected as S0/476 with byte 2 set. No dungeon consumption or damage effect
-// is implemented here.
+// EV115. The 37.9.13.0 HUD writes 1 at RVA 0356F1AC and 0 at 0356F20A.
 public enum LocalBurningFatigueStatus { Changed,Replay,Invalid }
 public sealed record LocalBurningFatigueCommand(byte[] Payload) : SessionCommand;
 public sealed record LocalBurningFatigueOutcome(LocalBurningFatigueStatus Result,LocalAccountSnapshot Account,
@@ -20,9 +17,28 @@ public static class LocalBurningFatigueRules
 {
     public const string ReceiptKey="burning-fatigue:enabled";
     public const string ReceiptInput="event:115:open",ReceiptResult="enabled";
-    public static bool IsOpenRequest(ReadOnlySpan<byte> payload)=>
-        payload.Length==8&&payload[0]==1&&payload[1..].IndexOfAnyExcept((byte)0)<0;
-    public static bool IsEnabled(LocalAssetsSnapshot? assets)=>assets?.Receipts.ContainsKey(ReceiptKey)==true;
+    private const string TogglePrefix="burning-fatigue:toggle:";
+    public static bool IsToggleRequest(ReadOnlySpan<byte> payload)=>
+        payload.Length==8&&payload[0]<=1&&payload[1..].IndexOfAnyExcept((byte)0)<0;
+    public static bool IsOpenRequest(ReadOnlySpan<byte> payload)=>IsToggleRequest(payload)&&payload[0]==1;
+    public static bool IsEnabled(LocalAssetsSnapshot? assets)
+    {
+        if(assets is null||!assets.Receipts.ContainsKey(ReceiptKey))return false;
+        var last=assets.Receipts.Values.Where(r=>r.Key.StartsWith(TogglePrefix,StringComparison.Ordinal)).MaxBy(r=>r.Revision);
+        return last==null||last.Result==ReceiptResult;
+    }
+    internal static LocalRewardReceipt Toggle(LocalAssetsSnapshot assets,bool enabled)
+        =>new(assets.Receipts.ContainsKey(ReceiptKey)?TogglePrefix+assets.Revision:ReceiptKey,
+            enabled?ReceiptInput:"event:115:close",enabled?ReceiptResult:"disabled");
+
+    // etc/burningfatiguebanarea.etc: [burning event off town] and [burning event off dungeon].
+    public static bool AllowedTown(LocalCharacter character)=>character is not {Town:40,Area:8};
+    public static bool Active(LocalCharacter character,LocalAssetsSnapshot assets,LocalDungeonDefinition dungeon)
+        =>LocalFestivalCalendar.Active(115)&&AllowedTown(character)&&dungeon.Id is not (>=100000531 and <=100000539)
+            &&!dungeon.DisableExperience&&!dungeon.EventDungeon&&!dungeon.DedicatedDropsOnly
+            &&(dungeon.EntryFatigueCost!=0||dungeon.RoomFatigueCost!=0)&&IsEnabled(assets);
+    public static ushort Cost(LocalDungeonState run,ushort cost)=>run.BurningFatigue?(ushort)Math.Min(ushort.MaxValue,2*cost):cost;
+    public static uint Experience(LocalDungeonState run,uint amount)=>run.BurningFatigue?(uint)Math.Min(uint.MaxValue,2UL*amount):amount;
 }
 
 public sealed class LocalBurningFatigueExecutor(ILocalAssetsStore store,ICommandExecutor inner):ICommandExecutor
@@ -35,17 +51,19 @@ public sealed class LocalBurningFatigueExecutor(ILocalAssetsStore store,ICommand
         if(account.Selected is not {} character||!LocalEntryRules.Owns(account,context.SessionId))
             return new("LocalBurningFatigue",new LocalBurningFatigueOutcome(LocalBurningFatigueStatus.Invalid,account,assets,
                 LocalBurningFatigueRules.IsEnabled(assets),Reason:"No current selected character"));
-        if(!LocalBurningFatigueRules.IsOpenRequest(request.Payload))
+        if(!LocalBurningFatigueRules.IsToggleRequest(request.Payload)||!LocalFestivalCalendar.Active(115)
+            ||!LocalBurningFatigueRules.AllowedTown(character)
+            ||context.Snapshot.Get<LocalDungeonState>() is {Phase:not (LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting)})
             return new("LocalBurningFatigue",new LocalBurningFatigueOutcome(LocalBurningFatigueStatus.Invalid,account,assets,
                 LocalBurningFatigueRules.IsEnabled(assets),Reason:"Unsupported burning-fatigue payload"));
         try
         {
-        if(assets is null||!assets.Current(account))assets=await store.ReadAssetsAsync(account,token);
+            if(assets is null||!assets.Current(account))assets=await store.ReadAssetsAsync(account,token);
             LocalAssetsRules.Validate(assets,account);
-            if(LocalBurningFatigueRules.IsEnabled(assets))
-                return new("LocalBurningFatigue",new LocalBurningFatigueOutcome(LocalBurningFatigueStatus.Replay,account,assets,true));
-            var receipt=new LocalRewardReceipt(LocalBurningFatigueRules.ReceiptKey,LocalBurningFatigueRules.ReceiptInput,
-                LocalBurningFatigueRules.ReceiptResult);
+            bool enabled=request.Payload[0]==1;
+            if(LocalBurningFatigueRules.IsEnabled(assets)==enabled)
+                return new("LocalBurningFatigue",new LocalBurningFatigueOutcome(LocalBurningFatigueStatus.Replay,account,assets,enabled));
+            var receipt=LocalBurningFatigueRules.Toggle(assets,enabled);
             var nextAssets=LocalAssetMutations.PlanChange(account,assets,[],[],new(),receipt);
             var nextCharacter=character with {Revision=checked(character.Revision+1)};
             var write=await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,nextAssets,token);
@@ -53,7 +71,7 @@ public sealed class LocalBurningFatigueExecutor(ILocalAssetsStore store,ICommand
             {
                 LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,nextAssets);
                 var outcome=new LocalBurningFatigueOutcome(LocalBurningFatigueStatus.Changed,write.ProposedAccount,
-                    write.ProposedAssets,true,true){ChargedGold=assets.Gold-write.ProposedAssets.Gold};
+                    write.ProposedAssets,enabled,true){ChargedGold=assets.Gold-write.ProposedAssets.Gold};
                 return new("LocalBurningFatigue",Prepared:new Prepared(write,outcome));
             }
             catch{write.Dispose();throw;}

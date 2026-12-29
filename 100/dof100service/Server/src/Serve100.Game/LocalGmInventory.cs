@@ -263,13 +263,15 @@ internal static class LocalGmInventory
                 AmplificationType=type,AmplificationValue=value,
                 InitialAmplification=edit.Action=="add"?type!=0:!amplify&&a.InitialAmplification,
                 Enchantment=edit.Enchantment??a.Enchantment,
-                EnchantUpgradeCount=edit.Enchantment!=null&&edit.Enchantment!=a.Enchantment?(byte)0:a.EnchantUpgradeCount};
+                EnchantUpgradeCount=edit.Enchantment!=null&&edit.Enchantment!=a.Enchantment?(byte)0:a.EnchantUpgradeCount,
+                RandomTitleEnchant=edit.Enchantment is >0?0:a.RandomTitleEnchant};
         }
         var raw=row.Raw119.ToArray();
         if(edit.Binding is {} seal){a=a with {Binding=seal};raw[13]=seal;}
         if(edit.Upgrade!=null)raw[10]=a.Reinforcement;
         if(edit.Forge!=null)raw[0x57]=a.Forge;
-        if(edit.Enchantment!=null){BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(14),a.Enchantment);raw[18]=a.EnchantUpgradeCount;}
+        if(edit.Enchantment!=null){BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(14),a.Enchantment);raw[18]=a.EnchantUpgradeCount;
+            BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(97),a.RandomTitleEnchant);}
         if(edit.AmplificationType!=null||edit.AmplificationValue!=null)
         {
             raw[19]=a.VisibleAmplificationType;

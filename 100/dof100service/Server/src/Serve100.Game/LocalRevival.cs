@@ -92,6 +92,8 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
+        if(command is LocalSoloSkillCommand skill)
+            return LocalSoloSkills.Record(skill,context,Environment.TickCount64);
         if(command is LocalStaminaCommand stamina)
             return await LocalTownStamina.Execute(store,context,stamina,staminaTime??TimeProvider.System,token);
         if(command is LocalTownRecoveryConfirmedCommand confirmation)
@@ -178,7 +180,7 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
         bool timedOut=LocalSemiRaidDeadline.Expired(context.Snapshot,account,run,DateTimeOffset.UtcNow);
         if(timedOut&&command is LocalPlayerDeathCommand)return Result(LocalRevivalStatus.Ignored,"Late death after semi-raid expiry");
         if(timedOut&&command is LocalCoinRevivalCommand)return Result(LocalRevivalStatus.Rejected,"Semi-raid has expired");
-        bool loadingReturn=(landExpired||timedOut)&&command is LocalDungeonReturnCommand&&run.Phase==LocalDungeonPhase.Loading;
+        bool loadingReturn=(landExpired||timedOut||run.MockBattle!=null&&run.Current(account))&&command is LocalDungeonReturnCommand&&run.Phase==LocalDungeonPhase.Loading;
         if(!loadingReturn&&!LocalRevivalRules.Active(account,run))return Result(LocalRevivalStatus.Rejected,"No current loaded run");
         if(LocalAbaddonMechanicsRules.Failed(run)&&command is not (LocalDungeonReturnCommand or LocalDungeonSelectionReturnCommand))
             return Result(LocalRevivalStatus.Ignored,"Abaddon failure is awaiting village return");
@@ -247,7 +249,7 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
                 if(LocalRubyCurse.Supported(run.Definition!.Id))return Result(LocalRevivalStatus.Rejected,"Ruby PVF prohibits coin revival");
                 if(revive.Target!=character.Id)return Result(LocalRevivalStatus.Rejected,"Revival target is not the current player");
                 if(run.Death is null)return Result(run.LastRevived?LocalRevivalStatus.Replay:LocalRevivalStatus.Rejected,"Player is not dead");
-                if(run.Gate==LocalSirocoRun.Gate&&run.DeathCycle>(run.Definition.Id>=100000387?4:6))
+                if(run.Gate==LocalSirocoRun.Gate&&run.DeathCycle>(run.Definition.Id>=100000343?4:6))
                     return Result(LocalRevivalStatus.Rejected,"Siroco raid revival limit reached");
                 if(run.Gate==LocalSirocoChallenge.Gate&&run.DeathCycle>LocalSirocoChallenge.Coins)
                     return Result(LocalRevivalStatus.Rejected,"Siroco challenge revival limit reached");
@@ -297,7 +299,7 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
                     ?LocalExperienceItemRules.RevivalCooldowns(character.Gameplay):character.Gameplay.PotionCooldowns}};
         if(status==LocalRevivalStatus.Returned&&run.Death!=null&&!run.DungeonCleared)
             nextCharacter=nextCharacter with {Gameplay=nextCharacter.Gameplay with {Weakness=LocalTownWeakness.Begin()}};
-        if(status==LocalRevivalStatus.Returned&&run.Phase==LocalDungeonPhase.Ready)
+        if(status==LocalRevivalStatus.Returned&&run.Phase==LocalDungeonPhase.Ready&&run.MockBattle==null)
             nextCharacter=LocalTitleQuestRules.ReturnToTown(nextCharacter);
         if(status==LocalRevivalStatus.Dead||status==LocalRevivalStatus.Revived&&nextAssets.Coin<assets.Coin)
             nextCharacter=LocalTitleDungeon.RaidFailure(nextCharacter,context.Snapshot.Get<LocalRaidState>(),run,
@@ -332,7 +334,7 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
                 &&context.Snapshot.Get<LocalRaidState>() is {ValidOzma:true,Guide.Normal:false} raid)
             {
                 pending=pending! with {OzmaRetreatDungeon=run.Definition!.Id};
-                camp=raid with {Guide=raid.Guide with {RetryAfter=DateTimeOffset.UtcNow.AddSeconds(20)},Sanity=Math.Min(100u,raid.Sanity+10u)};
+                camp=raid with {Guide=raid.Guide with {RetryAfter=DateTimeOffset.UtcNow.AddSeconds(20)},Sanity=Math.Min(raid.SanityLimit,raid.Sanity+10u)};
             }
             // An island return leaves the wing. Staying on it would board the next eligible stop automatically.
             LocalChannelState? returning=null;

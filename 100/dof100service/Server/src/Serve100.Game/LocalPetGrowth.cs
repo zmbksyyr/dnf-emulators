@@ -17,10 +17,12 @@ public static class LocalPetGrowthRules
     public static void ValidateDefinition(LocalPetGrowthDefinition definition)
     {
         var p=definition.Pet;var t=definition.Thresholds;
-        if(p.TemplateId!=100330838||p.SpeciesId!=258||p.StartLevel!=1||p.MaximumLevel!=20||p.PermissionLevel!=1||p.OverskillLevel!=20
+        bool known=p.QuestForm?p is {TemplateId:>0,SpeciesId:>0,StartLevel:>=1 and <=50,MaximumLevel:50}:
+            p is {TemplateId:100330838,SpeciesId:258,StartLevel:1,MaximumLevel:20,PermissionLevel:1,OverskillLevel:20};
+        if(!known
             ||t.IsDefault||t.Length!=55||t[0]==0||t.Any(x=>x>int.MaxValue)||!t.Zip(t.Skip(1)).All(x=>x.First<x.Second)
             ||!new[]{p.EquipmentHash,p.SpeciesHash,p.CommonHash,definition.TableHash}.All(h=>h.Length==64&&h.All(Uri.IsHexDigit)))
-            throw new InvalidDataException("Pet growth resource is outside the verified golden Bobi contract");
+            throw new InvalidDataException("Pet growth resource is outside the prepared pet progression table");
     }
     public static byte Level(LocalPetGrowthDefinition definition,uint experience)
     {
@@ -69,7 +71,9 @@ public static class LocalPetGrowthRules
             ||Target(account,catalog,now) is not {} target)return null;
         RequireDeath(account,before,next,run,room,actor);
         var definition=catalog.Get(target.Template.TemplateId)!;var pet=target.Pet!;
-        uint exp=checked(pet.Exp+1);byte level=Level(definition,exp);
+        // 本服礼包新实例从 Lv1/0 起步。首次真实清房按 CRE 起始等级补足累计门槛，保留更高的原有经验。
+        uint floor=definition.Pet.StartLevel<=1?0:definition.Thresholds[definition.Pet.StartLevel-2];
+        uint exp=checked(Math.Max(pet.Exp,floor)+1);byte level=Level(definition,exp);
         var notification=new LocalPetGrowthNotification(level,0,exp);
         var item=target with {Pet=pet with {Level=level,Exp=exp}};
         changed=changed with {Gameplay=changed.Gameplay with {SpecialAssets=changed.Gameplay.SpecialAssets with
@@ -102,7 +106,7 @@ public static class LocalPetGrowthRules
         // Every other blocking death must already have a durable receipt.
         ushort first=LocalDungeonNavigation.ActorBase(run with {Room=room});
         for(int i=0;i<room.Monsters.Length;i++)
-            if(room.Monsters[i].BlocksRoom&&first+i!=actor)
+            if(room.Monsters[i].BlocksRoom&&first+i!=actor&&run.DeadActors.Contains(checked((ushort)(first+i))))
                 LocalDungeonCombatRules.ReadCommittedDeath(account,before,run,room,checked((ushort)(first+i)));
     }
     public static LocalCharacter RestoreDetails(LocalCharacter changed,LocalCharacter original)=>changed with

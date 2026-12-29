@@ -33,6 +33,9 @@ internal static class LocalPrivilegeTests
     {
         byte[] panel=LocalPrivilegePackets.Panel(true,0x01020304,true,5,1,8,30);
         Check.Bytes(Convert.FromHexString("000000000403020101050000000100000008000000"+"1E000000"+"00"),panel);Check.Equal(26,panel.Length);
+        // N1632 末字节是今日可租资格：符合 Renter==0||Renter==actor 时由模块传 true。
+        Check.Equal((byte)1,LocalPrivilegePackets.Panel(true,0x01020304,true,5,1,8,30,eligible:true)[25]);
+        Check.Equal((byte)0,LocalPrivilegePackets.Panel(false,0x01020304,true,5,1,8,30,eligible:true)[25]);
         Check.Bytes(Convert.FromHexString("02000000"+"00000000"+"00"+"00000000"+"00000000"+"08000000"+"00000000"+"00"),LocalPrivilegePackets.Panel(false,9,true,5,1,8,30));
         Check.Equal((1,15),LocalPrivilegePackets.ReadClaim(Claim(1,15)));Check.Throws<ProtocolException>(()=>LocalPrivilegePackets.ReadClaim(new byte[20]));
         Check.Equal((39U,(byte)2,(ushort)582,(ushort)177),LocalPrivilegePackets.ReadTeleport(Teleport(39,2,582,177)));
@@ -96,7 +99,8 @@ internal static class LocalPrivilegeTests
         Check.True(second.Result!=LocalCommerceStatus.CashBought);Check.Equal(rich.Cera-4900,f.Assets.Cera);
 
         var panel=(await Send(38,[])).Single(x=>x.Opcode==1632);
-        Check.Bytes(LocalPrivilegePackets.Panel(true,(uint)f.Account.Premium.Privilege.ExpiresAt,true,1,0,8,30),panel.Body);
+        // 刚开通时 Renter==0，今日可租；面板末字节为 1。
+        Check.Bytes(LocalPrivilegePackets.Panel(true,(uint)f.Account.Premium.Privilege.ExpiresAt,true,1,0,8,30,eligible:true),panel.Body);
         Check.Equal(0,(await Send(38,[])).Length);
         var daily=await Send(1632,Claim(0,0));Check.Bytes([1,0,0,0,0],daily.Single(x=>x.Class==1).Body);Check.Equal(1U,Count(LocalPrivilegeRules.DailyBox));
         Check.True(daily.Any(x=>x.Class==0&&x.Opcode==13));Check.Equal(LocalPrivilegeRules.DailyBox,prepared.Distinct().Single());

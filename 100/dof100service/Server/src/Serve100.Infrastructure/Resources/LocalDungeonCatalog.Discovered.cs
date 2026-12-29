@@ -6,6 +6,23 @@ namespace Serve100.Infrastructure.Resources;
 
 public sealed partial class LocalDungeonCatalog
 {
+    private LocalDungeonDefinition? _couple;
+    /// <summary>爱之摩伽陀：已婚角色从大司祭处直接进入，没有选图入口。</summary>
+    public LocalDungeonDefinition Couple
+    {
+        get
+        {
+            if(_couple is not null)return _couple;
+            var dungeons=resources.ReadIndex("dungeon",Budget);var maps=resources.ReadIndex("map",Budget);
+            var monsters=resources.ReadIndex("monster",Budget);var aics=resources.ReadIndex("aicharacter",Budget);
+            // DGN 没有写地图布局，房间由 MAP 的 [dungeon] 反向指定。
+            string text=resources.ReadText(dungeons.Entries[LocalWeddingRules.Dungeon],Budget)
+                .Replace("[start map]",$"[map specification]\n`boss` 0 0 {LocalWeddingRules.Room}\n[/map specification]\n[start map]",StringComparison.Ordinal);
+            return _couple=ParseDiscovered(LocalWeddingRules.Dungeon,text,
+                map=>resources.ReadDungeonMapText(maps.Entries[map],Budget),code=>monsters.Entries.ContainsKey(code),code=>aics.Entries.ContainsKey(code),
+                new LocalMonsterObjectTypes(resources,monsters.Entries).Lookup);
+        }
+    }
     // A world-map row grants eligibility only. Its maze must support ordinary
     // room movement, a killable boss and the ordinary entry transaction.
     internal static LocalDungeonDefinition ParseDiscovered(uint id,string text,Func<uint,string> readMap,
@@ -36,7 +53,7 @@ public sealed partial class LocalDungeonCatalog
                 throw new InvalidDataException("Dungeon identity or size exceeds the ordinary parser budget");
             string type=LocalGameplayResourceText.Tag(LocalGameplayResourceText.Section(text,"dungeon type"));
             bool common=Match(text,@"^\[black purgatory common dungeon\]").Success;
-            if(type is not ("" or "dungeon" or "crackofdaybreak dungeon")
+            if(type is not ("" or "dungeon" or "crackofdaybreak dungeon" or "wedding couple")
                 &&!(common&&type is "paradise of ruin" or "outskirt of los chest" or "cemetery of fear" or "cradle of despair"))
                 throw new InvalidDataException("Dungeon requires a dedicated mode: "+type);
             var special=Match(text,@"^\[(raid dungeon|guild dungeon|tag tournament dungeon|blood dungeon|evildom war dungeon|"

@@ -6,8 +6,10 @@ public sealed record LocalDungeonWireMonster(uint Code,byte Level,byte Type)
 {
     public byte? AiScriptIndex {get;init;}
     public uint? NativeSpawnIndex {get;init;}
+    public byte? SharedPlacement {get;init;}
     public ushort HellPhase {get;init;}
     public bool FriendlyFollower {get;init;}
+    public byte? SpecialPassiveIndex {get;init;}
     public byte? RidableTeam {get;init;}
 }
 public sealed record LocalDungeonWireCompanion(uint Code,byte Level,byte Type,byte ScriptIndex);
@@ -183,11 +185,14 @@ public static class LocalDungeonPackets
         {
             var m=run.Monsters[i];
             if(m.AiScriptIndex is >=64)throw new ProtocolException("Hostile APC script index exceeds its native bound");
+            if(m.SharedPlacement is {} anchor&&(anchor>=i||m.Type!=0||m.HellPhase!=0||m.AiScriptIndex!=null||m.NativeSpawnIndex!=null
+                ||run.Monsters[anchor] is not {Type:0,AiScriptIndex:null,NativeSpawnIndex:null,HellPhase:0,FriendlyFollower:false,SharedPlacement:null}))
+                throw new ProtocolException("Shared placement must refer to an earlier ordinary monster");
             // Native33E3355 reads an additional U8. The matched SceneCompat
             // AbsentFlag255 stub supplies255 without consuming wire bytes.
-            w.U16(m.HellPhase).U32(m.AiScriptIndex is {} script?(uint)script:m.NativeSpawnIndex??(uint)i).U16(checked((ushort)(run.ActorBase+i))).U32(m.Code).U8(m.Level)
-                .U8(m.HellPhase!=0?(byte)0:m.AiScriptIndex is null?m.Type:m.Type==3?(byte)8:(byte)5).U8(0).U8(m.HellPhase!=0?(byte)1:(byte)0);
-            if(native)w.U8(255).U32(m.FriendlyFollower?0U:m.RidableTeam??100U).U8(m.FriendlyFollower?(byte)1:(byte)0);
+            w.U16(m.HellPhase).U32(m.AiScriptIndex is {} script?(uint)script:m.NativeSpawnIndex??m.SharedPlacement??(uint)i).U16(checked((ushort)(run.ActorBase+i))).U32(m.Code).U8(m.Level)
+                .U8(m.HellPhase!=0?(byte)0:m.AiScriptIndex is null?m.Type:m.Type==3?(byte)8:(byte)5).U8(0).U8(m.HellPhase!=0||m.SpecialPassiveIndex.HasValue?(byte)1:(byte)0);
+            if(native)w.U8(m.SpecialPassiveIndex??255).U32(m.FriendlyFollower?0U:m.RidableTeam??100U).U8(m.FriendlyFollower?(byte)1:(byte)0);
             else w.U32(m.HellPhase!=0?100U:0U).U8(0);
         }
         for(int i=0;run.CreateRoom&&i<run.Companions.Count;i++)

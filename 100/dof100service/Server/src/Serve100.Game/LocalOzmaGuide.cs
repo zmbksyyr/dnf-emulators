@@ -24,9 +24,9 @@ public sealed class LocalOzmaGuide(ILocalDungeonCatalog catalog,LocalGmPolicy po
         &&account is {Phase:LocalEntryPhase.TownReady,Selected:{Level:>=100,Gameplay.Initialized:true} character}
         &&LocalRaid.EntryFlags(character).GetValueOrDefault((ushort)12312)!=0
         &&channel is {Ready:true,Kind:LocalChannelKind.Siroco,Position:{Town:83,Area:2}}
-        &&catalog.SirocoDungeon(run.Single?100000387u:100000231u) is {EntryFatigueCost:0,RoomFatigueCost:0}
-        &&catalog.SirocoDungeon(run.Single?100000401u:100000245u)?.SirocoRewards is not null
-        &&catalog.SirocoDungeon(run.Single?100000411u:100000269u)?.SirocoRewards is not null;
+        &&catalog.SirocoDungeon(run.FirstGate) is {EntryFatigueCost:0,RoomFatigueCost:0}
+        &&catalog.SirocoDungeon(run.Single?100000401u:run.Hard?100000374u:100000245u)?.SirocoRewards is not null
+        &&catalog.SirocoDungeon(run.Single?100000411u:run.Hard?100000367u:100000269u)?.SirocoRewards is not null;
     public bool NormalReady(LocalAccountSnapshot account,LocalChannelState channel,LocalRaidState raid)
         =>raid is {ValidOzma:true,Guide.Normal:true}
         &&account is {Phase:LocalEntryPhase.TownReady,Selected:{Level:>=100,Gameplay.Initialized:true} character}

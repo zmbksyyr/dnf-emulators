@@ -11,10 +11,12 @@ public sealed record LocalPastQuestDefinition(ushort Id,byte Level,int Job,int G
     ImmutableArray<LocalQuestTarget> Targets,ImmutableArray<LocalQuestTarget> NonTargets,string Hash)
 {
     public byte QuestionChoices {get;init;}
+    public ImmutableArray<ushort> SceneFlags {get;init;}=[];
 }
 public interface ILocalPastQuestCatalog
 {
     ImmutableArray<LocalPastQuestDefinition> PastQuests {get;}
+    ImmutableArray<LocalPastQuestDefinition> SceneParents=>[];
 }
 public sealed record LocalPastQuestsCommand(bool Preview,uint Target=0) : SessionCommand;
 
@@ -83,6 +85,10 @@ public static partial class LocalPastQuestsRules
                 foreach(var pair in tree){flags[pair.Key]=pair.Value;removed.Add(pair.Key);}changed=true;
             }
         }while(changed);
+        foreach(var parent in definitions)
+            if(!parent.SceneFlags.IsEmpty&&flags.GetValueOrDefault(parent.Id)!=0)
+                foreach(ushort flag in parent.SceneFlags)
+                    if(flags.GetValueOrDefault(flag)==0){flags[flag]=1;removed.Add(flag);}
         return removed.Count==0?profile.Quests:profile.Quests with
             {Cleared=flags.ToImmutable(),Active=profile.Quests.Active.RemoveRange(removed)};
     }

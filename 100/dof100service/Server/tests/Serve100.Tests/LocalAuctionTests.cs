@@ -307,6 +307,14 @@ internal static class LocalAuctionTests
         Check.Equal(5u,third.Assets.Items.Single().Count);
         Check.Equal(third,await Apply(third,new LocalAuctionCollect()));
         Check.Equal(10u,(await store.AuctionQuoteAsync(110,default)).Volumes[5]);
+        // 成交记录：挂单、成交、撤单、到期、出价各记一条，卖家和买家分开。
+        async Task<string> Log(LocalRaidAdmission side)=>string.Join(' ',(await store.AuctionLogAsync(side.Account.Selected!.Id,default))
+            .Reverse().Select(r=>$"{r.Kind}{r.Quantity}:{r.Gold}"));
+        Check.Equal("Sell5:0 Sell2:40 Sell3:63 Sell5:0 Refund5:0 Sell5:0 Expired5:0 Sell5:0 Sell5:72",await Log(seller));
+        Check.Equal("Buy2:40 Buy3:63 Bid5:60 Bid5:61",await Log(buyer));
+        Check.Equal("Bid5:72 Buy5:72",await Log(third));
+        Check.Bytes([1,1,0,2,110,0,0,0,5,0,0,0,72,0,0,0,7,0,0,0,9,0,0,0],
+            LocalAuctionModule.History([new(LocalAuctionLogKind.Bid,110,5,72,7,9)]));
 
         var sword=new LocalItemTemplate(120,LocalItemKind.Weapon,9,64,12,1,45,1,ushort.MaxValue,new string('A',64));
         using(var scope=LocalAccountContext.Use(seller.Account.Account))

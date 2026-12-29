@@ -30,8 +30,25 @@ public sealed class LocalInventoryActionCatalog(PvfResourceProvider provider,Loc
     private readonly Lazy<ImmutableHashSet<ushort>> _eventCells=new(()=>EventCells(provider.ReadText("etc/titlebook.etc",1048576)));
     private readonly Lazy<ImmutableDictionary<uint,uint>> _upgrades=new(()=>BrightTable(provider.ReadText("etc/brightemblem_chn.etc",1048576)));
     private readonly ConcurrentDictionary<uint,int?> _stoneTypes=new();
+    private readonly ConcurrentDictionary<uint,LocalInventoryAction?> _dungeonTickets=new();
+    public LocalInventoryAction? DungeonTicket(uint item)=>_dungeonTickets.GetOrAdd(item,id=>
+    {
+        if(!_resources.Index("stackable").ContainsKey(id))return null;
+        var script=new GiftResourceScript(_resources.Text(_resources.Resolve("stackable",id)));
+        // 只认动作标签和目标副本，同标签的道具编号效果相同。
+        string action=script.Section("action type");
+        if(action.StartsWith("`[add crackofdaybreak dungeon enter count]`",StringComparison.Ordinal))return LocalInventoryAction.DaybreakExtra;
+        if(!action.StartsWith("`[add charac and account dungeonincount",StringComparison.Ordinal)
+            ||!GiftResourceScript.Numbers(action).Any(n=>n==LocalCountedDungeon.Revelation))return null;
+        if(action.StartsWith("`[add charac and account dungeonincount]`",StringComparison.Ordinal))return LocalInventoryAction.RevelationExtra;
+        if(action.StartsWith("`[add charac and account dungeonincount reward]`",StringComparison.Ordinal))return LocalInventoryAction.RevelationRewardExtra;
+        return null;
+    });
     private readonly ConcurrentDictionary<int,StoneRule> _stoneRules=new();
     public ILocalEmblemCatalog Emblems=>emblems;
+    private readonly ConcurrentDictionary<uint,bool> _converters=new();
+    public bool OpensConverter(uint item)=>_converters.GetOrAdd(item,id=>_resources.TryResolve("stackable",id) is {} path
+        &&new GiftResourceScript(_resources.Text(path)).Tags("action type") is ["item change" or "epic converter select type"]);
 
     public LocalEquipmentEnchantDefinition? PetBead(uint template)
     {
@@ -163,7 +180,6 @@ public sealed class LocalInventoryActionCatalog(PvfResourceProvider provider,Loc
         }
         string? required=id switch
         {
-            10306646=>"`[add crackofdaybreak dungeon enter count]` 1",
             LocalInventoryActionRules.Ticket=>"`[bright emblem upgrade]`",
             LocalInventoryActionRules.Converter=>"`[ozma dedicated converter]`",
             >=490021205 and <=490021207=>"`[add ozma dedicated option]` "+(id-490021205).ToString(CultureInfo.InvariantCulture),

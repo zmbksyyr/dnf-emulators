@@ -96,7 +96,12 @@ public sealed partial class LocalCommerceCatalog
             Purchase=new(product,payments.ToImmutable(),limits.FirstOrDefault(),(byte)Math.Clamp(minimumLevel,0,byte.MaxValue))
             {
                 AdditionalLimits=limits.Skip(1).ToImmutableArray(),ChooseOneMaterial=alternative&&payments.Count!=0,
-                FreeEventGrant=eventGrant
+                FreeEventGrant=eventGrant,
+                Refunds=GiftResourceScript.Numbers(script.Last("refund purchase item")).Distinct()
+                    .Where(id=>id is >0 and <=int.MaxValue&&_resources.TryResolve("stackable",id) is not null)
+                    .Select(id=>new LocalNpcPurchaseRefund((uint)id,
+                        ReadNpcPurchaseLimits(NpcAcquisitionScript(_resources.Text(_resources.Resolve("stackable",id))))))
+                    .Where(row=>!row.Limits.IsEmpty).ToImmutableArray()
             }
         };
 

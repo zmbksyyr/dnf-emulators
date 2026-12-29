@@ -5,22 +5,50 @@ namespace Serve100.Game;
 
 // The single-player server can visit a multi-party floor one gate at a time.
 // Only a committed kill goes into Cleared. Inactive guide lanes are UI state.
-public sealed record LocalSirocoRun(bool Single)
+public sealed record LocalSirocoRun(bool Single,bool Hard=false)
 {
     public const int Gate=190,PhaseSeconds=2400;
-    public const uint NormalTicket=10316036,GuideTicket=10316916;
-    public uint Ticket=>Single?GuideTicket:NormalTicket;
+    public const uint NormalTicket=10316036,GuideTicket=10316916,HardTicket=490018323;
+    public uint Ticket=>Single?GuideTicket:Hard?HardTicket:NormalTicket;
     public ImmutableHashSet<uint> Cleared {get;init;}=ImmutableHashSet<uint>.Empty;
+    // 一人开普通团才分配灵魂顺位。入图仅预览，击杀结算提交后才固定本门顺位。
+    public ImmutableArray<int> SoloGateRanks {get;init;}=[];
+    // 普通 PHASE 的 SET TIMER 7 99999 300 从本次入图起算，切房和重发不续时。
+    public const int GateSeconds=300;
+    public bool SoloGate(uint dungeon)=>!SoloGateRanks.IsEmpty&&dungeon is >=100000231 and <=100000234;
+    public static bool GateExpired(LocalDungeonState run,TimeProvider time)=>
+        time.GetElapsedTime(run.StartedAtTimestamp)>=TimeSpan.FromSeconds(GateSeconds);
+    public ImmutableArray<int> RanksFor(uint dungeon)
+    {
+        if(!SoloGate(dungeon)||Cleared.Contains(dungeon))return SoloGateRanks;
+        int selected=(int)(dungeon-100000231);
+        int next=SoloGateRanks.IndexOf(1+Cleared.Count(id=>id is >=100000231 and <=100000234));
+        return SoloGateRanks.SetItem(selected,SoloGateRanks[next]).SetItem(next,SoloGateRanks[selected]);
+    }
     public Guid LastRun {get;init;}
-    public byte Phase=>(Single?Cleared.Contains(100000401):Cleared.Contains(100000245)&&Cleared.Contains(100000246))?(byte)1:(byte)0;
-    public bool Finished=>Single?Cleared.Contains(100000411):Cleared.Any(id=>id is >=100000269 and <=100000271);
-    public static bool IsMap(uint id)=>id is >=100000231 and <=100000246 or >=100000261 and <=100000274 or >=100000387 and <=100000416;
-    public static bool RewardMap(uint id)=>id is 100000245 or 100000246 or 100000401 or 100000411 or >=100000269 and <=100000271;
+    // 困难第一阶段要清完 357、358、374 三张守门图。
+    public byte Phase=>(Single?Cleared.Contains(100000401):Hard?Cleared.Contains(100000357)&&Cleared.Contains(100000358)&&Cleared.Contains(100000374)
+        :Cleared.Contains(100000245)&&Cleared.Contains(100000246))?(byte)1:(byte)0;
+    public bool Finished=>Single?Cleared.Contains(100000411):Cleared.Any(id=>IsCoffin(id)&&IsHard(id)==Hard);
+    public static bool IsHard(uint id)=>id is >=100000343 and <=100000372 or 100000374;
+    /// <summary>普通和困难的三棺，清掉任意一棺即通关。</summary>
+    public static bool IsCoffin(uint id)=>id is >=100000269 and <=100000271 or >=100000367 and <=100000369;
+    public static bool SecondPhase(uint id)=>id is >=100000261 and <=100000274 or >=100000359 and <=100000372 or >=100000403 and <=100000416;
+    public static bool IsMap(uint id)=>IsHard(id)||id is >=100000231 and <=100000246 or >=100000261 and <=100000274 or >=100000387 and <=100000416;
+    public static bool FirstReward(uint id)=>id is 100000245 or 100000246 or 100000401 or 100000357 or 100000358 or 100000374;
+    public static bool RewardMap(uint id)=>FirstReward(id)||id==100000411||IsCoffin(id);
+    public uint FirstGate=>Single?100000387u:Hard?100000343u:100000231u;
     public static string Key(Guid run)=>$"siroco:clear:v1:{run:N}";
     public static string DailyKey(DateTimeOffset now)
         =>FormattableString.Invariant($"siroco:day:{LocalOculusEntryRules.Periods(now).Day}");
     public static string WeeklyKey(DateTimeOffset now,int ordinal)
         =>FormattableString.Invariant($"siroco:week:{LocalRaid.WeeklyReceiptPeriod(now)}:{ordinal}");
+
+    // 困难另有每周一次的限制，同时占用普通的每日和每周次数。
+    public static string HardWeeklyKey(DateTimeOffset now)
+        =>FormattableString.Invariant($"siroco:hard-week:{LocalRaid.WeeklyReceiptPeriod(now)}");
+    public bool CanClear(LocalAssetsSnapshot assets,DateTimeOffset now)=>!assets.Receipts.ContainsKey(DailyKey(now))
+        &&!assets.Receipts.ContainsKey(WeeklyKey(now,2))&&!(Hard&&assets.Receipts.ContainsKey(HardWeeklyKey(now)));
 
     private uint[] Floor()
     {
@@ -38,6 +66,19 @@ public sealed record LocalSirocoRun(bool Single)
             if(!Done(100000414))return [100000414,100000415];
             if(!Done(100000416))return [100000415,100000416];
             return [100000411,100000415];
+        }
+        if(Hard)
+        {
+            // 第三层必打 353、354，351、352 是支援；第四层必打 357、358、374，355、356 是支援。
+            if(!Done(100000343)||!Done(100000344)||!Done(100000345)||!Done(100000346))
+                return [100000343,100000344,100000345,100000346];
+            if(!Done(100000350))return [100000347,100000348,100000349,100000350];
+            if(!Done(100000353)||!Done(100000354))return [100000351,100000352,100000353,100000354];
+            if(Phase==0)return [100000351,100000352,100000355,100000356,100000357,100000358,100000374];
+            if(!Done(100000359)||!Done(100000360)||!Done(100000361)||!Done(100000362))
+                return [100000359,100000360,100000361,100000362];
+            if(!Done(100000365)||!Done(100000366))return [100000363,100000364,100000365,100000366];
+            return [100000367,100000368,100000369,100000370,100000371,100000372];
         }
         if(!Done(100000231)||!Done(100000232)||!Done(100000233)||!Done(100000234))
             return [100000231,100000232,100000233,100000234];
@@ -60,7 +101,9 @@ public sealed record LocalSirocoRun(bool Single)
     {
         if(single)return [id];
         foreach(var group in (uint[][])[[100000231,100000232,100000233,100000234],[100000239,100000240],[100000245,100000246],
-            [100000261,100000262,100000263,100000264],[100000267,100000268]])
+            [100000261,100000262,100000263,100000264],[100000267,100000268],
+            [100000343,100000344,100000345,100000346],[100000353,100000354],[100000357,100000358,100000374],
+            [100000359,100000360,100000361,100000362],[100000365,100000366]])
             if(group.Contains(id))return group;
         return [id];
     }
@@ -90,7 +133,8 @@ public sealed record LocalSirocoRun(bool Single)
         if(!current.Available(elapsed).Contains(map.Id)||assets.Receipts.ContainsKey(key)||!LocalRaid.CanClear(raid,assets,now)
             ||current.LastRun!=Guid.Empty&&!assets.Receipts.ContainsKey(Key(current.LastRun)))
             throw new InvalidDataException("Unavailable Siroco clear");
-        var next=current with {Cleared=current.Cleared.Union(FastTest()?Siblings(current.Single,map.Id):[map.Id]),LastRun=run.RunId};
+        var next=current with {Cleared=current.Cleared.Union(FastTest()?Siblings(current.Single,map.Id):[map.Id]),
+            SoloGateRanks=current.RanksFor(map.Id),LastRun=run.RunId};
         bool first=current.Phase!=next.Phase;
         string slot=first?weekly+":first":weekly;
         long mail=0;
@@ -112,6 +156,7 @@ public sealed record LocalSirocoRun(bool Single)
         {
             string day=DailyKey(now);
             assets=LocalReceiptAdditions.Append(assets,new(day,input,result));
+            if(current.Hard)assets=LocalReceiptAdditions.Append(assets,new(HardWeeklyKey(now),input,result));
             if(mail!=0&&!current.Single&&map.SirocoRewards?.TrophyPool is {} pool)
                 assets=pool.Credit(assets,raid.PaidEntry,map.Id,run.RunId,key,now);
         }

@@ -36,7 +36,7 @@ public static class LocalRaidAuctionModule
     private static bool Camp(RouteContext context,Guid run)
     {
         var snapshot=context.Session.Snapshot;
-        return snapshot.Active&&snapshot.Get<LocalRaidState>() is {Finished:true,ValidOzma:true,Guide.Normal:true} raid&&
+        return snapshot.Active&&snapshot.Get<LocalRaidState>() is {Finished:true} raid&&LocalRaidAuction.Held(raid)&&
             raid.LastRun==run&&snapshot.Get<LocalChannelState>() is {Ready:true,Position.Area:2}&&
             snapshot.Get<LocalDungeonState>() is null or {Phase:LocalDungeonPhase.Idle};
     }
@@ -51,7 +51,7 @@ public static class LocalRaidAuctionModule
     private static async ValueTask SyncCardsAsync(RouteContext context,ushort sequence,bool completed,CancellationToken token)
     {
         var snapshot=context.Session.Snapshot;
-        if(snapshot.Get<LocalRaidState>() is not {} raid||LocalRaidAuction.Chaos(raid)==0||
+        if(snapshot.Get<LocalRaidState>() is not {} raid||!LocalRaidAuction.Held(raid)||
             snapshot.Get<LocalAccountSnapshot>() is not {Selected:{} actor} account||!Camp(context,raid.LastRun))return;
         var now=DateTimeOffset.UtcNow;
         foreach(var pair in Auctions)
@@ -70,7 +70,7 @@ public static class LocalRaidAuctionModule
                     var peer=member.Context.Session.Snapshot;
                     if(peer.Get<LocalRaidState>()?.LastRun!=room.Run||peer.Get<LocalAccountSnapshot>() is not {Selected:{} who} owner||
                         peer.Get<LocalAssetsSnapshot>() is not {} assets||!assets.Current(owner)||
-                        !assets.Receipts.ContainsKey(LocalOzmaRun.Key(room.Run)))continue;
+                        !assets.Receipts.ContainsKey(LocalRaidAuction.ClearKey(raid)))continue;
                     room.Seats[who.Id]=(owner.Account,member.Context);
                 }
                 room.Sale=new(draw.Lots,DateTimeOffset.UtcNow.AddSeconds(FinalMovieSeconds));
@@ -159,7 +159,7 @@ public static class LocalRaidAuctionModule
                 return;
             }
             var winner=sale.Leader;
-            if(winner!=null&&!await Settle(room,new(room.Run,sale.Index,sale.Current,winner),token))winner=null;
+            if(winner!=null&&!await Settle(room,new(room.Run,sale.Index,sale.Current,winner,raid.ValidSiroco),token))winner=null;
             room.Sale=next;
             room.Closed.Add(winner);
             if(winner!=null)
