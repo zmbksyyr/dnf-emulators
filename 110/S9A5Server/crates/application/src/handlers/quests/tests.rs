@@ -146,6 +146,63 @@ fn settled_story_claim_and_successor_refresh_the_entrance_without_leaving() -> R
 }
 
 #[test]
+fn town_clear_map_equipment_claim_uses_the_freed_slot_once() -> Result<()> {
+    use game::inventory::BAG_EQUIPMENT_PAGE;
+    let (mut app, mut session) = story_gate_fixture("gear")?;
+    let character = session.selected.unwrap();
+    session.solo = None;
+    session.scene = Scene::Town;
+    app.resources.items.append_debug_items(br#"[{
+        "template":501,"name":"Shoes","max_stack":1,"equipment_slot":5,
+        "client_equipment":{"template":810501,"durability":30}
+    }]"#)?;
+    let mut entry: Milestone = serde_json::from_value(serde_json::to_value(
+        app.resources.milestones.quest(35019).unwrap(),
+    )?)?;
+    entry.items.push(RewardItem { template: 501, quantity: 1 });
+    let [lo, hi] = 35019u16.to_le_bytes();
+    let claim = |session: &mut Session| {
+        app.quest_request(session, character, 34, &[34, 0, lo, hi, 0, 0, 0, 0, 0, 0], &entry, None)
+    };
+    let full = app.db.edit_assets(character, app.db.asset_revision(character)?, |assets, _| {
+        let used = assets.items.iter().filter(|item| {
+            item.position.container == Container::Bag && item.position.slot < BAG_EQUIPMENT_PAGE
+        }).count();
+        for _ in used..usize::from(BAG_EQUIPMENT_PAGE) {
+            assets.grant(app.resources.items.get(501)?, 1, serde_json::Value::Null)?;
+        }
+        Ok(())
+    })?;
+    let original = app.db.progress(character, entry.id)?;
+    assert_eq!(claim(&mut session).unwrap_err().root_cause().to_string(), "背包空间不足");
+    assert_eq!(app.db.assets(character)?, full);
+    assert_eq!(app.db.progress(character, entry.id)?, original);
+    let freed = full.items.iter().rev().find(|item| item.template == 501).unwrap();
+    let slot = inventory::client_bag_slot(freed).unwrap();
+    app.db.edit_assets(character, full.revision, |assets, _| {
+        let index = assets.items.iter().position(|item| item.position == freed.position).unwrap();
+        assets.take(index, 1)?;
+        Ok(())
+    })?;
+    let reply = claim(&mut session)?;
+    let saved = app.db.assets(character)?;
+    assert_eq!(saved.gold, full.gold + entry.gold);
+    let added = saved.items.iter().find(|item| item.position == freed.position).unwrap();
+    assert_ne!(added.id, freed.id);
+    assert_eq!(added.template, 501);
+    assert_eq!(reply[1].id, 14);
+    assert_eq!(reply[1], inventory::bag_slot_update(slot, freed.position, &saved, &app.resources.items)?);
+    assert_eq!(reply[2], inventory::gold_update(&saved));
+    assert_eq!(reply[3].id, 37);
+    assert!(!reply.iter().any(|p| p.id == 13));
+    let retry = claim(&mut session)?;
+    assert_eq!(retry[1].id, 13);
+    assert!(!retry.iter().any(|p| matches!(p.id, 14 | 37)));
+    assert_eq!(app.db.assets(character)?, saved);
+    Ok(())
+}
+
+#[test]
 fn settled_collection_updates_consumed_slots_without_a_bag_snapshot() -> Result<()> {
     let (mut app, mut session) = story_gate_fixture("collection")?;
     let character = session.selected.unwrap();

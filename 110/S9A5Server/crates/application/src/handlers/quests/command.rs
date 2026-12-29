@@ -186,6 +186,7 @@ impl App {
                                 )?;
                                 progress.completed = entry.target;
                             }
+                            let first_id = assets.next_item_id;
                             self.grant_quest_reward(
                                 entry,
                                 progress,
@@ -194,7 +195,23 @@ impl App {
                                 &character_rewards,
                                 native.is_some_and(|q| q.force_trade_attach),
                                 tx.now_secs(),
-                            )
+                            )?;
+                            // 城镇清图只奖一件装备时，按新实例定位，避免选中已有的同模板装备。
+                            if ordinary_claim && session.scene == Scene::Town
+                                && matches!(entry.solo, Some(SoloObjective::ClearMap { .. }))
+                                && native.is_none_or(|q| q.epic)
+                                && entry.items.len() + character_rewards.len() == 1
+                                && first_id.checked_add(1) == Some(assets.next_item_id)
+                                && let Some(item) = assets.items.iter()
+                                    .find(|item| item.identity() == (character, first_id))
+                                && self.resources.items.get(item.template)?.ordinary_shop_equipment()
+                                && let Some(slot) = inventory::client_bag_slot(item)
+                            {
+                                reward.push(inventory::bag_slot_update(
+                                    slot, item.position, assets, &self.resources.items,
+                                )?);
+                            }
+                            Ok(())
                         },
                         (experience != 0 || awakening.is_some()).then_some(
                             |role: &mut game::Role, assets: &Assets| {
@@ -246,7 +263,7 @@ impl App {
                                 slot + 1, game::inventory::Position::bag(slot)?, &assets, &self.resources.items,
                             )?);
                         }
-                    } else {
+                    } else if reward.is_empty() {
                         reward.push(inventory::main_inventory(
                             base,
                             &assets,
