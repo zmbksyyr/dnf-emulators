@@ -6,6 +6,7 @@ pub mod economy;
 pub mod equipment;
 pub mod inventory;
 pub mod legions;
+pub mod parties;
 pub mod pets;
 pub mod quests;
 pub mod settings;

@@ -5,6 +5,7 @@ pub mod diagnostics;
 mod dispatch;
 mod handlers;
 pub mod management;
+pub mod parties;
 mod projection;
 mod replay;
 mod session;

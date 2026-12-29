@@ -7,6 +7,7 @@ mod inventory;
 mod legions;
 mod mail;
 mod mainline;
+mod parties;
 mod settings;
 mod shared_materials;
 mod skills;
