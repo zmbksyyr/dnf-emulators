@@ -1545,7 +1545,7 @@ public sealed class PvfGameContent : IDisposable
 
 	public PvfActivityCatalog Activities(PvfStringTable strings)
 	{
-		return Cached("activities-v2", () => PvfActivityCatalog.Build(Source.Fingerprint, Read("list/event.lst"), (string path) =>
+		var catalog = Cached("activities-v2", () => PvfActivityCatalog.Build(Source.Fingerprint, Read("list/event.lst"), (string path) =>
 		{
 			try
 			{
@@ -1560,6 +1560,15 @@ public sealed class PvfGameContent : IDisposable
 				return ((IReadOnlyList<PvfToken>? Tokens, string Form))(Tokens: null, Form: "unsupported");
 			}
 		}, Source.Contains, Source.Contains("ui/event/informationbuttoninfo.evn") ? Read("ui/event/informationbuttoninfo.evn") : null, strings.Find)).Deserialize<PvfActivityCatalog>(JsonOptions) ?? throw new InvalidDataException("Missing PVF activity catalog");
+		// 115CN 的 list/event.lst 已摘掉 4171，但脚本、地下城和日历仍在。
+		// 在缓存外补可选目录项；不改默认开关、不覆盖后续 PVF 自带的登记。
+		const string root = "live/event/chn/2021/0914_decisionsuntodestiny2/";
+		if (catalog.Find(4171) != null || !Source.Contains(root + "decisionsuntodestiny2.evt") ||
+			!Source.Contains(root + "dungeon/decisionsuntodestiny2.dgn") || !Source.Contains(root + "ui/cal.xui"))
+			return catalog;
+		var destiny = new PvfActivityCatalog.Activity(4171, root + "decisionsuntodestiny2.evt", "decisionsuntodestiny2",
+			"国服", "命运抉择Ⅱ：混沌的余响", "活动脚本", "", root + "ui/cal.xui/0/0", "活动日历xui", 3, null, null, "ok");
+		return catalog with { Activities = catalog.Activities.Append(destiny).OrderBy(a => a.Id).ToArray() };
 	}
 
 	public PvfActivityEventScripts ActivityEventScripts(PvfStringTable strings)
