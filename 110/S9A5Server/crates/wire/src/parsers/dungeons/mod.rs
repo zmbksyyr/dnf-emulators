@@ -46,6 +46,8 @@ pub struct DeathReport {
     pub reporter: u16,
     pub grants_drops: bool,
     pub credits_experience: bool,
+    /// 无归属、无附加行的完整报告。是否为任务物件须另查当前房间。
+    pub quest_object_candidate: bool,
 }
 
 impl DeathReport {
@@ -72,6 +74,7 @@ impl DeathReport {
             grants_drops,
             // 六字节兼容报告沿用原有归属。完整报告允许掉落时仍可能没有个人击杀者。
             credits_experience: grants_drops && (body.len() == 6 || reporter == actor),
+            quest_object_candidate: reporter == u16::MAX && body.len() == 74 && body[30] == 0 && body[68] == 0,
         })
     }
 }

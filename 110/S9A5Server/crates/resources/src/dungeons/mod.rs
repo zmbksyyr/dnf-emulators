@@ -133,6 +133,9 @@ pub struct Room {
     pub scripted_retirement: Option<(u32, u32)>,
     #[serde(skip)]
     pub object_rewards: Vec<ObjectReward>,
+    /// 当前剧情原图唯一摆放、按自身动作销毁的任务物件模板。
+    #[serde(skip)]
+    pub quest_scene_dummy: Option<u16>,
     /// MAP 被动对象在首领死亡后自行销毁的演出时长，供验收端等待画面。
     #[serde(skip)]
     pub scripted_clear_delay_ms: Option<u32>,

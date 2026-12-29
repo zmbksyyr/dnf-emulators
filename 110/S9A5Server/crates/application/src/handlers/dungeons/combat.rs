@@ -111,9 +111,13 @@ impl App {
                     object,
                     grants_drops,
                     credits_experience,
+                    quest_object_candidate,
                     reporter,
                 } = crate::diagnostics::parsed(DeathReport::parse(body, id))?;
                 let key = u16::try_from(object)?;
+                if quest_object_candidate && run.can_acknowledge_quest_object(&definition.rooms[run.room], key) {
+                    return Ok(Some(vec![a(39, [1])]));
+                }
                 let cinematic = !grants_drops && reporter == u16::MAX;
                 let defeat = run.kill(definition, key, now, grants_drops, cinematic)?;
                 let drops = defeat.as_ref().map_or(&[][..], |defeat| &defeat.drops);

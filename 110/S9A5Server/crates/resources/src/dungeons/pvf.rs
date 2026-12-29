@@ -581,9 +581,16 @@ impl SoloDungeon {
                 boss_retirement_threshold,
                 boss_display_retirement: None,
                 scripted_retirement: None,
+                quest_scene_dummy: None,
                 object_rewards: room_object_rewards,
                 scripted_clear_delay_ms,
             };
+            if entrance.maze_quest.is_some() && tutorial.is_none() && !tournament
+                && room.layers.is_empty() && room.object_rewards.is_empty() && scripted_clear_delay_ms.is_none()
+                && room.enemies().count() == 1 && room.monsters.iter().any(|m| m.nonblocking && m.cinematic_retirement)
+            {
+                room.quest_scene_dummy = objects::quest_scene_dummy(&mut scene, tokens);
+            }
             if cell == finish && entrance.maze_quest.is_some() && tutorial.is_none()
                 && room.boss_retirements.is_empty()
             {

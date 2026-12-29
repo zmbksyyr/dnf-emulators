@@ -525,6 +525,13 @@ impl Run {
         })
     }
 
+    pub fn can_acknowledge_quest_object(&self, room: &Room, key: u16) -> bool {
+        self.loaded && !self.dead && self.cleared.is_none() && !self.settled
+            && self.map == room.map && room.quest_scene_dummy == Some(key)
+            // 模板号可能与本局已分配的战斗对象键相同，真实对象始终按击杀规则校验。
+            && !self.keys.contains(&key) && !self.room_cleared(&room.monsters)
+    }
+
     pub fn kill(
         &mut self,
         dungeon: &SoloDungeon,
