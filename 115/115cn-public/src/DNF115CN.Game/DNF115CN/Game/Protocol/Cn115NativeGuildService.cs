@@ -47,7 +47,7 @@ public sealed partial class Cn115NativeGuildService(SqliteConnectionFactory data
 
 		public bool Synced;
 
-		public (long Character, uint Id)? StoneBuff;
+		public (LogicalSession.IdentityStamp Owner, uint Id)? StoneBuff;
 	}
 
 	public sealed class Handler(ushort opcode, Cn115NativeGuildService service) : IGameMessageHandler
@@ -1995,7 +1995,7 @@ public sealed partial class Cn115NativeGuildService(SqliteConnectionFactory data
 		int level = snapshot?.Npcs?.FirstOrDefault(n => n.NpcId == 400001060)?.Level ?? 0;
 		uint id = level <= 0 ? 0u : (uint)(1275 + Math.Min(level, 5));
 		var marker = loginSync.GetOrCreateValue(connection);
-		if (marker.StoneBuff is { } old && old.Character == character)
+		if (marker.StoneBuff is { } old && old.Owner == owner)
 		{
 			if (old.Id == id) return;
 			await SendAsync(connection, 0, NotiCharacterDelBuff, BuildN474VariousBuffRemove(old.Id), "GUILD-STONE-N474", ct).ConfigureAwait(false);
@@ -2004,7 +2004,7 @@ public sealed partial class Cn115NativeGuildService(SqliteConnectionFactory data
 		marker.StoneBuff = null;
 		if (id == 0) return;
 		await SendAsync(connection, 0, NotiCharacterAddBuff, BuildN473VariousBuff(id), "GUILD-STONE-N473", ct).ConfigureAwait(false);
-		if (connection.Session.Owns(owner)) marker.StoneBuff = (character, id);
+		if (connection.Session.Owns(owner)) marker.StoneBuff = (owner, id);
 	}
 
 	private async Task RefreshGuildAppearanceAsync(GameConnectionState connection, CharacterRecord character, CancellationToken ct)

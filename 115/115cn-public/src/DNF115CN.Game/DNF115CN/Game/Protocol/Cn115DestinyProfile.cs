@@ -82,7 +82,6 @@ public sealed partial class Cn115ActivityEvents
 		return num;
 	}
 
-
 	// One revision per read/modify/write. Never retry an old state against a fresh revision.
 	private DestinyState? LoadDestiny(long account, out long revision)
 	{
@@ -142,7 +141,6 @@ public sealed partial class Cn115ActivityEvents
 		return array;
 	}
 
-
 	internal async Task SendDestinyStatusAsync(GameConnectionState connection, CharacterRecord character, CancellationToken ct)
 	{
 		if (!CanUseDestiny(connection, character) || LoadDestiny(character.AccountId, out _) is not { } state) return;
@@ -195,7 +193,6 @@ public sealed partial class Cn115ActivityEvents
 		}
 		return state with { Bless = values };
 	}
-
 
 	private async Task DestinyRequestAsync(GameConnectionState connection, CharacterRecord character,
 		ActivityEventCn115.Command command, CancellationToken ct)
@@ -289,7 +286,6 @@ public sealed partial class Cn115ActivityEvents
 		return 0;
 	}
 
-
 	internal bool BeginDestinyRun(GameConnectionState connection, CharacterRecord character)
 	{
 		var owner = connection.Session.ReadIdentity();
@@ -310,7 +306,7 @@ public sealed partial class Cn115ActivityEvents
 	internal bool DestinyDungeonClearNode(GameConnectionState c, CharacterRecord character, byte[] body)
 	{
 		if (body.Length != 8 || body[1] >= 5 || body[2] >= 15 ||
-			c.QuestAdventure is not { Settled: false } || CurrentDestiny(c, character) is not { } run)
+			c.QuestAdventure is not { Loaded: true, Settled: false } || CurrentDestiny(c, character) is not { } run)
 			return false;
 		int stage = body[1], node = body[2];
 		lock (run)
@@ -432,5 +428,4 @@ public sealed partial class Cn115ActivityEvents
 		}
 		return array;
 	}
-
 }
