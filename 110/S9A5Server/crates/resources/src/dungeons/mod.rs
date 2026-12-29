@@ -185,6 +185,15 @@ impl Room {
         !self.return_to_original || !actor.ai_character && Some(actor.ordinal) == self.return_gate
     }
 
+    /// 原图回访演出中明确带奖励、且不承担首访切层触发的怪物首领。
+    pub fn is_return_boss(&self, actor: &Monster) -> bool {
+        self.return_to_original && actor.boss && !actor.ai_character && !actor.nonblocking
+            && !self.awaits_before_return(actor)
+            && self.return_movie.as_ref().is_some_and(|movie| {
+                movie.monsters.get(&actor.ordinal) == Some(&true)
+            })
+    }
+
     pub fn actors(&self, map: u32) -> Option<(&[Monster], usize)> {
         if self.map == map {
             return Some((&self.monsters, 0));

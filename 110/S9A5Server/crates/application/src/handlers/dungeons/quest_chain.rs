@@ -84,7 +84,8 @@ fn v50_lotus_opening_and_mirror_wait_for_the_actual_gates() -> Result<()> {
         assert!(maps.next().is_none());
         if destination == room.map {
             assert_eq!(&body[..3], &[x, y, 2]);
-            assert_eq!(&body[31..], &[0, 0, 0xff]);
+            assert_eq!((body[31], wire::u32at(body, 32)?), (1, room.map));
+            assert_eq!(usize::from(body[36]), room.monsters.len());
         } else {
             assert_eq!(
                 (body[2], body[31], wire::u32at(body, 32)?),
@@ -846,15 +847,15 @@ fn v50_story_layers_helpers_and_town_movie() -> Result<()> {
                     .dispatch(&mut s, 39, &body, 104)
                     .with_context(|| format!("任务 {id} 地图 {map} 对象 {key}"))?;
                 if map == 100008324 && m.cinematic_retirement {
-                    let expected = if m.ordinal == 3 {
+                    // 无归属的长报告可参与掉落，首次和重发均不增加个人经验。
+                    if m.ordinal == 3 {
                         assert!(m.experience > 0);
-                        before + u64::from(m.experience)
-                    } else {
-                        before
-                    };
-                    assert_eq!(s.solo.as_ref().unwrap().experience.kill, expected);
-                    app.dispatch(&mut s, 39, &body, 104)?;
-                    assert_eq!(s.solo.as_ref().unwrap().experience.kill, expected);
+                    }
+                    assert!(!replies.iter().any(|p| p.id == 37));
+                    assert_eq!(s.solo.as_ref().unwrap().experience.kill, before);
+                    let repeat = app.dispatch(&mut s, 39, &body, 104)?;
+                    assert!(!repeat.iter().any(|p| p.id == 37));
+                    assert_eq!(s.solo.as_ref().unwrap().experience.kill, before);
                 }
                 if map == 100008324 && !m.cinematic_retirement {
                     assert_eq!(replies.iter().filter(|p| p.id == 29).count(), 1);

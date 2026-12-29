@@ -131,6 +131,9 @@ fn battle_with_rejoin(
                     assert!(loaded.iter().any(|p| p.kind == 0
                         && p.id == 38
                         && wire::u16at(&p.body, 0).ok() == Some(*gate)));
+                } else if room.monsters.iter().any(|m| room.is_return_boss(m)) {
+                    assert_eq!((body[2], body[31], wire::u32at(body, 32)?), (2, 1, room.map));
+                    assert_eq!(usize::from(body[36]), run.keys().len());
                 } else {
                     ensure!(
                         body.len() == 34 && body[2] == 2 && body[31..] == [0, 0, 0xff],

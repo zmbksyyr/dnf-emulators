@@ -59,6 +59,30 @@ impl App {
                 }
                 packets
             }
+            117 if run.loaded && !run.dead => {
+                let room = &definition.rooms[run.room];
+                let boss = solo_wire::boss_report_key(body, id).and_then(|key| {
+                    run.keys().iter().copied().zip(run.current_monsters(room))
+                        .find(|(k, m)| *k == key && m.boss && room.tournament.is_none())
+                });
+                match boss {
+                    // 末房还有后续战斗层时，当前首领不代表最终清场对象。
+                    Some((_, m)) if !m.nonblocking
+                        && definition.tutorial.is_none()
+                        && run.room + 1 == definition.rooms.len()
+                        && !room.return_to_original
+                        && run.current_map() != room.final_map() => vec![n(115, [0, 0])],
+                    Some((key, m)) if !m.nonblocking => {
+                        vec![solo_wire::boss_status(key, run.cleared.is_some())]
+                    }
+                    Some((_, m)) if m.cinematic_retirement && run.cleared.is_some()
+                        && definition.tutorial.is_none() => vec![n(115, [0, 0])],
+                    _ => {
+                        crate::diagnostics::reject("validate", "invalid_boss_report");
+                        vec![]
+                    }
+                }
+            }
             38 if run.loaded && !run.dead => vec![],
             18 if run.loaded && !run.dead => vec![crystals(body)?],
             45 => {
@@ -79,6 +103,7 @@ impl App {
                 let DeathReport {
                     object,
                     grants_drops,
+                    credits_experience,
                     reporter,
                 } = crate::diagnostics::parsed(DeathReport::parse(body, id))?;
                 let key = u16::try_from(object)?;
@@ -87,9 +112,14 @@ impl App {
                 let drops = defeat.as_ref().map_or(&[][..], |defeat| &defeat.drops);
                 let mut packets = vec![a(39, [1]), monster_drops(id, key, drops, items)?];
                 if let Some(defeat) = defeat {
+                    for retired in defeat.retired_keys {
+                        packets.push(monster_drops(id, retired, &[], items)?);
+                    }
                     if grants_drops {
                         progress.killed = Some((key, defeat.template));
-                        progress.experience = defeat.experience;
+                        if credits_experience {
+                            progress.experience = defeat.experience;
+                        }
                         progress.boss = defeat.boss;
                     } else {
                         progress.retired_actor = Some(defeat.template);

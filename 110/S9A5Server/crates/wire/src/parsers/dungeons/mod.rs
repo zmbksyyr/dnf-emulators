@@ -27,6 +27,15 @@ pub fn room_destination(body: &[u8]) -> Result<([u8; 2], bool)> {
     Ok(([body[0], body[1]], body[10] == 1))
 }
 
+pub fn boss_report_key(body: &[u8], actor: u16) -> Option<u16> {
+    if body.len() != 39 || u16at(body, 0).ok()? != actor
+        || u32at(body, 4).ok()? != 0 || body[12] != 0
+    {
+        return None;
+    }
+    u16at(body, 2).ok()
+}
+
 pub fn pickup_key(body: &[u8]) -> Result<u32> {
     ensure!(body.len() == 20 && body[4] == 0, "普通掉落拾取请求无效");
     u32at(body, 0)
@@ -36,6 +45,7 @@ pub struct DeathReport {
     pub object: u32,
     pub reporter: u16,
     pub grants_drops: bool,
+    pub credits_experience: bool,
 }
 
 impl DeathReport {
@@ -60,6 +70,8 @@ impl DeathReport {
             object: u32at(body, 0)?,
             reporter,
             grants_drops,
+            // 六字节兼容报告沿用原有归属。完整报告允许掉落时仍可能没有个人击杀者。
+            credits_experience: grants_drops && (body.len() == 6 || reporter == actor),
         })
     }
 }
@@ -86,11 +98,14 @@ fn solo_reports_distinguish_actor_and_cinematic_and_validate_result_choices() {
     assert_eq!((ordinary.object, ordinary.reporter), (1, 2));
     assert!(DeathReport::parse(&body, 3).is_err());
     body[4..].fill(255);
+    assert!(DeathReport::parse(&body, 2).unwrap().credits_experience);
     body.resize(70, 0);
+    let unowned = DeathReport::parse(&body, 2).unwrap();
+    assert!(unowned.grants_drops && !unowned.credits_experience);
     body[68] = 7;
     let cinematic = DeathReport::parse(&body, 2).unwrap();
     assert_eq!(cinematic.reporter, u16::MAX);
-    assert!(!cinematic.grants_drops);
+    assert!(!cinematic.grants_drops && !cinematic.credits_experience);
     assert_eq!(death_identity(&body, 2).unwrap(), (1, false));
     assert_eq!(result_choice(&[1, 3, 1]).unwrap(), [1, 3]);
     assert!(result_choice(&[2, 4, 1]).is_err());
