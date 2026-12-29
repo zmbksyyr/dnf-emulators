@@ -16,9 +16,9 @@ public sealed partial class SqliteStateStore : ILocalRaidAuctionStore
     }
     public Task<LocalRaidAdmission[]> SettleRaidAuctionAsync(LocalRaidSale sale,IReadOnlyList<LocalRaidAdmission> inputs,CancellationToken token)
     {
-        if(inputs.Count is <1 or >12||inputs.Count(s=>s.Account.Selected!.Id==sale.Winner.Actor)!=1
+        if(inputs.Count<1||inputs.Count>(sale.Siroco?16:12)||inputs.Count(s=>s.Account.Selected!.Id==sale.Winner.Actor)!=1
             ||inputs.Select(s=>s.Account.Account).Distinct(StringComparer.Ordinal).Count()!=inputs.Count)
-            throw new InvalidDataException("Invalid Ozma auction roster");
+            throw new InvalidDataException("Invalid raid auction roster");
         return WriteRaidAsync(inputs,null,sale,token);
     }
     private async Task<LocalRaidAdmission[]> WriteRaidAsync(IReadOnlyList<LocalRaidAdmission> inputs,

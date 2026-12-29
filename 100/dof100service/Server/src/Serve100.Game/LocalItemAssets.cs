@@ -92,6 +92,9 @@ public sealed record LocalItemAttributes(uint QualitySeed,ushort Durability,byte
     public LocalMythologyState? Mythology {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public uint ChangeAbility {get;init;}
+    // 随机技能称号词条：低 16 位是 randomtitleenchant 表号，高 16 位是表内序号。与卡片附魔互斥。
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public uint RandomTitleEnchant {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public uint PendingChangeAbility {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
@@ -405,7 +408,7 @@ public static class LocalItemRules
             ||row.Template.Kind is LocalItemKind.Equipment or LocalItemKind.Weapon)
         && !row.Attributes.InitialAmplification&&row.Attributes.MagicSeal is null && row.Attributes.Mythology is null && row.Detail.IsEmpty && row.Attributes.Reinforcement==0
         && row.Attributes.Forge==0 && row.Attributes.AmplificationType==0 && row.Attributes.AmplificationValue==0
-        && row.Attributes.Enchantment==0 && row.Attributes.EnchantUpgradeCount==0
+        && row.Attributes.Enchantment==0 && row.Attributes.EnchantUpgradeCount==0 && row.Attributes.RandomTitleEnchant==0
         && (row.Attributes.Binding==(row.Template.InitialSealed?1:0) || row.Template.InitialSealed && row.Attributes.Binding==0) && !row.Attributes.Locked
         && row.Raw119.Length==119 && row.Raw119[13]==row.Attributes.Binding
         && (row.Template.CashPackage || row.Template.CashPackageReward || row.Template.PvfGiftItem

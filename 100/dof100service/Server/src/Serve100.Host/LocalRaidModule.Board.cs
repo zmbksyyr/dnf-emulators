@@ -26,7 +26,7 @@ public static partial class LocalRaidModule
 
         private static async ValueTask Order(Lobby team,byte type,LocalRaidMapOrder order)
         {
-            if(order.Node>255&&!(type is 2 or 3?team.State.Classic?.Available(team.State.Timer!.Reported).Contains((uint)order.Node)==true:type==6?order.Node is >=100000231 and <=100000246 or >=100000261 and <=100000274
+            if(order.Node>255&&!(type is 2 or 3?team.State.Classic?.Available(team.State.Timer!.Reported).Contains((uint)order.Node)==true:type==6?team.State.Siroco?.Single==false&&order.Node>=0&&LocalSirocoRun.IsMap((uint)order.Node)&&LocalSirocoRun.IsHard((uint)order.Node)==team.State.Siroco.Hard
                                          :order.Node is >=100000592 and <=100000612))return;
             if(order.Remove)
             {

@@ -32,9 +32,9 @@ public sealed record LocalRaidState(uint Key,LocalRaidOptions? Options) : IModul
     public bool ValidClassic=>Classic is {} run&&Options is {Option1:0,Option2:0,Filter:>=1 and <=7} options
         &&(Channel,options.Raid,run.Prey) is (45,2,false) or (50,3,true)
         &&options.Option0==(run.Single?1:0)&&(!run.Single||options.Filter==7);
-    public bool ValidSiroco=>Options is {Raid:6,Option1:0,Option2:0,Filter:>=1 and <=7}&&Siroco is not null
-        &&(!Siroco.Single||Options.Filter==7)
-        &&(Channel,Options.Option0,Siroco.Single) is (67,0,false) or (67 or 68,1,true);
+    public bool ValidSiroco=>Options is {Raid:6,Option2:0,Filter:>=1 and <=7}&&Siroco is not null
+        &&(!Siroco.Single||Options.Filter==7)&&Siroco.Hard==(Options.Option1==1)
+        &&(Channel,Options.Option0,Options.Option1,Siroco.Single) is (67,0,0 or 1,false) or (67 or 68,1,0,true);
     public int Gate=>Classic?.Gate??(ValidSiroco?LocalSirocoRun.Gate:LocalOzmaGuide.Gate);
     public int Limit=>Classic?.Limit??(Siroco is null?Guide.Limit:LocalSirocoRun.PhaseSeconds);
     public int Preparation=>Classic is {Prey:true}?15:3;
@@ -115,9 +115,9 @@ public static class LocalRaid
         LocalChannelKind.Siroco=>83,LocalChannelKind.Ozma=>98,_=>throw new ArgumentOutOfRangeException(nameof(kind))
     };
     private static bool Supported(byte channel,LocalRaidOptions options)=>options is
-        {Filter:>=1 and <=7,Option1:0,Title.Length:>0 and <=255}&&(options.Option0==0||options.Filter==7)&&!string.IsNullOrWhiteSpace(options.Title)
-        &&!options.Title.Any(char.IsControl)&&(channel,options.Raid,options.Option0,options.Option2) is
-            (45,2,0 or 1,0) or (50,3,0 or 1,0) or (67,6,0 or 1,0) or (68,6,1,0) or (76,7,0,0) or (78,7,1,0);
+        {Filter:>=1 and <=7,Title.Length:>0 and <=255}&&(options.Option0==0||options.Filter==7)&&!string.IsNullOrWhiteSpace(options.Title)
+        &&!options.Title.Any(char.IsControl)&&(channel,options.Raid,options.Option0,options.Option1,options.Option2) is
+            (45,2,0 or 1,0,0) or (50,3,0 or 1,0,0) or (67,6,0 or 1,0,0) or (67,6,0,1,0) or (68,6,1,0,0) or (76,7,0,0,0) or (78,7,1,0,0);
 
     public static async ValueTask<CommandEffect> ExecuteAsync(ILocalEntryStore store,LocalRaidCommand command,
         CommandContext context,CancellationToken token,LocalOzmaGuide? guide=null)
@@ -241,7 +241,7 @@ public static class LocalRaid
                 var team=new LocalRaidState(key,options){Instance=Guid.NewGuid(),
                     Guide=new(){Normal=command.Channel==76,Alternate=command.Channel==78&&guide?.HasAlternateEntrance==true},
                     Classic=options.Raid is 2 or 3?new(options.Raid==3,options.Option0==1):null,
-                    Siroco=options.Raid==6?new(options.Option0==1):null};
+                    Siroco=options.Raid==6?new(options.Option0==1,options.Option1==1):null};
                 if(team.Classic is {} mode)team=team with {Classic=mode.Allocate(team.Instance)};
                 var lobby=channel with {Position=waiting,LastTransition=null};
                 bool gmOzma=guide?.Ready(account,lobby,team)==true;
@@ -307,7 +307,7 @@ public static class LocalRaid
         =>raid.Classic is {} classic
             ?!assets.Receipts.ContainsKey(LocalClassicRewards.Daily(classic,now))&&!assets.Receipts.ContainsKey(LocalClassicRewards.Weekly(classic,now,2))
             :raid.ValidSiroco
-            ?!assets.Receipts.ContainsKey(LocalSirocoRun.DailyKey(now))&&!assets.Receipts.ContainsKey(LocalSirocoRun.WeeklyKey(now,2))
+            ?raid.Siroco!.CanClear(assets,now)
             :!assets.Receipts.ContainsKey(LocalOzmaRun.DailyKey(now))&&!assets.Receipts.ContainsKey(LocalOzmaRun.WeeklyKey(now,2));
 
     // 归队进度序列化和失败退票都要保留原票的完整数据，空详情也是已初始化的数组。
@@ -319,7 +319,7 @@ public static class LocalRaid
     private static string TicketName(uint ticket)=>ticket switch
     {
         10306760=>"超时空漩涡普通票",10309054=>"超时空漩涡引导票",10308560=>"普雷普通票",10309342=>"普雷引导票",
-        LocalSirocoRun.NormalTicket=>"净化之圣物",LocalSirocoRun.GuideTicket=>"小型净化之圣物",
+        LocalSirocoRun.NormalTicket=>"净化之圣物",LocalSirocoRun.HardTicket=>"纯洁之圣物",LocalSirocoRun.GuideTicket=>"小型净化之圣物",
         LocalOzmaGuide.Ticket=>"黑色大地指向仪",_=>"破碎的黑色大地指向仪"
     };
     /// <summary>次数和门票哪一项不满足，就说哪一项。都满足时返回 null。</summary>
@@ -328,6 +328,8 @@ public static class LocalRaid
         string name=raid.Classic is {} mode?LocalClassicRewards.Name(mode):raid.ValidSiroco?"希洛克攻坚战":"奥兹玛攻坚战";
         if(assets.Receipts.ContainsKey(raid.Classic is {} weekly?LocalClassicRewards.Weekly(weekly,now,2):raid.ValidSiroco?LocalSirocoRun.WeeklyKey(now,2):LocalOzmaRun.WeeklyKey(now,2)))
             return $"本周的{name}通关次数已用完。";
+        if(raid is {ValidSiroco:true,Siroco.Hard:true}&&assets.Receipts.ContainsKey(LocalSirocoRun.HardWeeklyKey(now)))
+            return "本周的希洛克攻坚战困难模式已经通关过，请下周再来。";
         if(!CanClear(raid,assets,now))return $"今天的{name}通关次数已用完，请明天再来。";
         if(!needsTicket||Tickets(raid,assets,now).Length>0)return null;
         uint ticket=Ticket(raid);

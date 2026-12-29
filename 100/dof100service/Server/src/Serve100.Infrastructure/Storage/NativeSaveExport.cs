@@ -680,6 +680,13 @@ public static partial class NativeSaveExport
                             THEN excluded.custom_ability_grades ELSE native_item_growth.custom_ability_grades END
                     """,actor,item.List,item.Slot,item.Template,a.ChangeAbility,a.PendingChangeAbility,a.Amalgamation,
                     a.Amalgamation!=0?checked((long)a.FusionGrades):item.OzmaGrade);
+            if(a.RandomTitleEnchant!=0)
+                db.Execute("""
+                    INSERT INTO native_item_growth(character_id,list,slot,template,upgrade,amplify_type,amplify_value,
+                        enchant,enchant_level,random_title_enchant)
+                    VALUES(@p0,@p1,@p2,@p3,0,0,0,0,0,@p4)
+                    ON CONFLICT(character_id,list,slot) DO UPDATE SET random_title_enchant=excluded.random_title_enchant
+                    """,actor,item.List,item.Slot,item.Template,a.RandomTitleEnchant);
             if(a.Locked||a.Binding!=0||a.Reinforcement!=0||a.AmplificationType!=0||a.AmplificationValue!=0
                 ||a.Enchantment!=0||a.EnchantUpgradeCount!=0||a.Forge!=0)
                 db.Execute("""

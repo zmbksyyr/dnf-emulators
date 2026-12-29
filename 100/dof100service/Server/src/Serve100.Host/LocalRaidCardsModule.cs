@@ -42,7 +42,7 @@ public static class LocalRaidCardsModule
         if(snapshot.Get<LocalRaidState>() is not {} raid||raid.LastRun==Guid.Empty)return;
         if(completed==raid.LastRun)
         {
-            if(raid.Finished&&raid.ValidOzma)await LocalRaidAuctionModule.AfterCardsAsync(context,sequence,token);
+            if(LocalRaidAuction.Held(raid))await LocalRaidAuctionModule.AfterCardsAsync(context,sequence,token);
             return;
         }
         if(Committed(snapshot,raid) is {} award)
@@ -87,7 +87,7 @@ public static class LocalRaidCardsModule
         else if((raid.ValidSiroco?!LocalSirocoRun.RewardMap(input.Dungeon):!LocalOzmaRun.StageReward(input.Dungeon))
             ||!((raid.Siroco?.Cleared??raid.Guide.Cleared).Contains(input.Dungeon))
             ||raid.Finished!=(input.Dungeon is LocalOzmaRun.Throne or >=100000610 and <=100000612
-                or 100000411 or >=100000269 and <=100000271))
+                or 100000411||raid.ValidSiroco&&LocalSirocoRun.IsCoffin(input.Dungeon)))
             return null;
         var mail=box.Mails.FirstOrDefault(m=>m.MailId==delivery.MailId&&m.DeliveryKey==key);
         if(mail is null||mail.Deleted||mail.Fingerprint!=delivery.Fingerprint||mail.Attachments.IsDefaultOrEmpty
@@ -187,7 +187,7 @@ public static class LocalRaidCardsModule
             var cards=RewardCards(3,rows);
             // Ozma's final window looks up the current raid in the directory
             // before reading N588. Restore the live roster after the camp load.
-            if(raid.ValidOzma&&raid.Finished)
+            if(raid.ValidOzma&&raid.Finished||LocalRaidAuction.Held(raid))
             {
                 await Notice(577,LocalRaidModule.DirectoryBytes(context,raid));
                 await Notice(RosterOpcode,LocalRaidModule.RosterBytes(context,raid,true));

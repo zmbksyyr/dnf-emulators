@@ -35,12 +35,12 @@ public sealed partial class LocalDungeonCatalog
                 lotteryCatalogSource:item==10316048);
             return new(sku,(uint)price,template,count);
         }
-        void Read(string path,uint ticket,ImmutableArray<uint> finals)
+        void Read(string path,uint ticket,ImmutableArray<uint> finals,string cost="ENTRY COST",string phase="PHASE")
         {
             string raid=source.ReadText(path,Budget);
-            if(PvfText.Integers(PvfText.Section(raid,"ENTRY COST")) is not [var cost,1]||cost!=ticket)
+            if(PvfText.Integers(PvfText.Section(raid,cost)) is not [var price,1]||price!=ticket)
                 throw new InvalidDataException("Raid trophy entrance mismatch");
-            string table=PvfText.Section(PvfText.Blocks(raid,"PHASE")[^1],"CLEAR REWARD ITEM");
+            string table=PvfText.Section(PvfText.Blocks(raid,phase)[^1],"CLEAR REWARD ITEM");
             var choices=ImmutableArray.CreateBuilder<(int Weight,int Sku)>();
             foreach(string row in PvfText.Blocks(table,"STATE REWARD").Where(r=>r.StartsWith(tag,StringComparison.Ordinal)))
             {
@@ -54,10 +54,11 @@ public sealed partial class LocalDungeonCatalog
             if(choices.Count<2||!choices.Any(r=>r.Sku==-1))throw new InvalidDataException("Missing raid trophy pool");
             pools.Add(ticket,new(ticket,finals,choices.ToImmutable()));
         }
-        // 只接入本服已支持的普通攻坚终局。困难、引导和小队表不与普通模式合并。
+        // 只接入本服已支持的普通攻坚终局。希洛克困难单独成池，引导和小队表不接入。
         Read("etc/raid/prey/prey.etc",10308560,[5003]);
         Read("etc/raid/fiendwar_kr/fiendwar.etc",10306760,[291100339,291100364]);
         Read("etc/raid/siroco/siroco.etc",LocalSirocoRun.NormalTicket,[100000269,100000270,100000271]);
+        Read("etc/raid/siroco/siroco.etc",LocalSirocoRun.HardTicket,[100000367,100000368,100000369],"HARD ENTRY COST","RAID PHASE OF HARDMODE");
         Read("contents/2021/ozma_raid/etc/ozma.etc",LocalOzmaGuide.Ticket,[100000612]);
         return new(pools.ToImmutable(),offers.ToImmutable());
     }

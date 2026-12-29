@@ -340,8 +340,8 @@ public static class LocalDungeonSettlementModule
                             await Notice(37,LocalActorProjection.Experience(context,character));
                             // 成品服每扇门结算后 N573(地图, 阶段, 类别)：类别照抄抓包，侧门 1，238/239/261/268 为 2，其余 3。
                             uint door=outcome.Run.Definition!.Id;
-                            byte kind=door switch{100000241 or 100000242 or 100000265 or 100000266=>1,100000238 or 100000239 or 100000261 or 100000268=>2,_=>3};
-                            byte phase=door is >=100000261 and <=100000274 or >=100000403 and <=100000416?(byte)1:(byte)0;
+                            byte kind=LocalRaidPackets.SirocoNormalMap(door) switch{100000241 or 100000242 or 100000265 or 100000266=>1,100000238 or 100000239 or 100000261 or 100000268=>2,_=>3};
+                            byte phase=LocalSirocoRun.SecondPhase(door)?(byte)1:(byte)0;
                             await Notice(573,new PacketWriter(6).U32(door).U8(phase).U8(kind).Bytes());
                             await LocalRaidModule.ReturnClearedSirocoAsync(context,token);
                         }

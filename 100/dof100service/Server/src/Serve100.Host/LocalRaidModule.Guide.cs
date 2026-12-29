@@ -96,7 +96,7 @@ public static partial class LocalRaidModule
     {
         // 服务端重启后准备标记会丢；第二阶段一扇门都没打时同样接受这次 C658。
         if(context.Session.Snapshot.Get<LocalRaidState>() is not {ValidSiroco:true,Finished:false,Siroco:{Phase:1} siroco,Timer.Running:true}
-            ||!SirocoPhaseWait.TryGetValue(context.Session,out _)&&siroco.Cleared.Any(id=>id is >=100000261 and <=100000274 or >=100000403 and <=100000416))return false;
+            ||!SirocoPhaseWait.TryGetValue(context.Session,out _)&&siroco.Cleared.Any(LocalSirocoRun.SecondPhase))return false;
         SirocoPhaseWait.Remove(context.Session);
         var raid=context.Session.Snapshot.Get<LocalRaidState>()!;
         var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
@@ -171,7 +171,7 @@ public static partial class LocalRaidModule
                 open,opening,entered,status,changed,resuming,previousArea,previousCleared)
             :raid.Siroco is {} siroco
             ?SirocoNotices(clock,Member(leader),siroco.Phase,siroco.Cleared,open,
-                siroco.Single,siroco.Finished,opening,entered,status,changed)
+                siroco.Single,siroco.Finished,opening,entered,status,changed,siroco.Hard)
             :raid.Guide.Normal
             ?NormalOzmaNotices(clock,Member(leader),progress,open,opening,entered,status,changed)
             :OzmaNotices(clock,Member(leader),progress,opening,entered,status,changed,resuming:resuming);

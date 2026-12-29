@@ -20,7 +20,7 @@ public class LocalRaidRewards
     {
         bool siroco=LocalSirocoRun.RewardMap(dungeon)||dungeon==LocalSirocoChallenge.Last;
         if(!LocalOzmaRun.StageReward(dungeon)&&!siroco||resourceHash.Length!=64||!resourceHash.All(Uri.IsHexDigit)
-            ||boxes.IsDefaultOrEmpty||boxes.Any(box=>box.Weight<=0||box.Groups.IsDefaultOrEmpty||box.Groups.Length>3
+            ||boxes.IsDefaultOrEmpty||boxes.Any(box=>box.Weight<=0||box.Groups.IsDefaultOrEmpty||box.Groups.Length>(LocalSirocoRun.IsHard(dungeon)?4:3)
                 ||box.Groups.Any(group=>group.IsDefaultOrEmpty||group.Any(item=>item.Weight<=0||item.Count==0
                     ||item.Count>item.Template.StackLimit||!LocalItemRules.ValidTemplate(item.Template)
                     ||LocalDungeonDropRules.HasLifetime(item.Template)&&!(dungeon==LocalSirocoChallenge.Last
@@ -42,8 +42,8 @@ public class LocalRaidRewards
             return new("希洛克征战模式","希洛克征战通关奖励","已通关阴影之棺，请领取征战奖励。",0,attachments);
         if(LocalSirocoRun.RewardMap(Dungeon))
         {
-            string phase=Dungeon is 100000245 or 100000246 or 100000401?"第一阶段":"第二阶段";
-            string label=Dungeon is 100000401 or 100000411?"希洛克引导":"希洛克";
+            string phase=LocalSirocoRun.FirstReward(Dungeon)?"第一阶段":"第二阶段";
+            string label=Dungeon is 100000401 or 100000411?"希洛克引导":LocalSirocoRun.IsHard(Dungeon)?"希洛克困难":"希洛克";
             string subject=label+phase+"奖励";
             return new("希洛克攻坚战",subject,subject,0,attachments);
         }
