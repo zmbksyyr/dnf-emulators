@@ -285,6 +285,32 @@ fn v50_staged_boss_requires_an_independent_display_group() -> Result<()> {
 }
 
 #[test]
+fn route_clear_requires_matching_dungeon_mode_and_room_count() {
+    let f = field_token;
+    let goal = [
+        f("[type]"), word_token("[condition under clear]"), f("[sub type]"), int(11),
+        f("[dungeon info]"), int(10), int(-1), f("[int data]"), int(10), int(-1), int(7),
+    ];
+    assert!(route_clear_goal(&goal, 10, 8));
+    assert!(!route_clear_goal(&goal, 12, 8));
+    assert!(!route_clear_goal(&goal, 10, 7));
+    assert!(!route_clear_goal(&goal, 10, 9));
+    assert!(!route_clear_goal(&goal[..7], 10, 8));
+    let mut conflict = goal.to_vec();
+    conflict.extend([f("[int data]"), int(12), int(-1), int(7)]);
+    assert!(!route_clear_goal(&conflict, 10, 8));
+    for (i, other) in [(1, word_token("[clear map]")), (3, int(12)), (5, int(12)),
+        (6, int(0)), (8, int(12)), (9, int(0)), (10, int(6))] {
+        let mut changed = goal.clone();
+        changed[i] = other;
+        assert!(!route_clear_goal(&changed, 10, 8));
+    }
+    let mut with_drop = goal.to_vec();
+    with_drop.extend([f("[monster reward item]"), int(12)]);
+    assert!(!route_clear_goal(&with_drop, 10, 8));
+}
+
+#[test]
 fn plain_boss_room_requires_a_fixed_group_without_scripted_actors() -> Result<()> {
     let f = field_token;
     let w = word_token;

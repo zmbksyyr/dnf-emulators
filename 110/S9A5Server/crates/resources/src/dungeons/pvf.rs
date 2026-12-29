@@ -602,13 +602,18 @@ impl SoloDungeon {
                 && room.layers.is_empty() && room.warps.is_empty() && room.object_rewards.is_empty()
                 && room.boss_retirements.is_empty()
                 && match (quest, map) {
-                    (13115, 100004705) | (13121, 100004737) => death::plain_boss_room(config.id, tokens, &room.monsters),
+                    (13115, 100004705) | (13121, 100004737) | (13130, 100004801) =>
+                        death::plain_boss_room(config.id, tokens, &room.monsters),
                     (13124, 100004753) => death::staged_boss_room(&mut scene, config.id, &path, tokens, &room)
                         .unwrap_or(false),
                     _ => false,
                 }
                 // 补充资料不可读时保持逐个击败，不能让联动识别淘汰整条路线。
-                && matches!(quest_target_map(scene.archive, quest), Ok(Some(target)) if target == map)
+                && if quest == 13130 {
+                    quest_tokens(scene.archive, quest).is_ok_and(|q| route_clear_goal(&q, config.id, cells.len()))
+                } else {
+                    matches!(quest_target_map(scene.archive, quest), Ok(Some(target)) if target == map)
+                }
                 && death::no_death_movies(&mut scene, &room.monsters, &monsters).unwrap_or(false)
             {
                 room.boss_retirements = room.enemies().filter(|m| !m.boss).map(|m| m.ordinal).collect();
@@ -729,10 +734,31 @@ impl SoloDungeon {
     }
 }
 
-fn quest_target_map(archive: &mut Archive, quest: u32) -> Result<Option<u32>> {
+fn quest_tokens(archive: &mut Archive, quest: u32) -> Result<Vec<Token>> {
     let list = archive.shared_list("list/quest.lst")?;
-    let Some(path) = list.get(&(quest as i32)) else { return Ok(None) };
-    let tokens = archive.read_tokens(&path.replace('\\', "/").to_ascii_lowercase())?;
+    let Some(path) = list.get(&(quest as i32)) else { return Ok(Vec::new()) };
+    archive.read_tokens(&path.replace('\\', "/").to_ascii_lowercase())
+}
+
+// 条件通关指向副本而非单张地图。这里仅核对静态绑定，实际过门次数仍由战局结算。
+fn route_clear_goal(tokens: &[Token], dungeon: u32, rooms: usize) -> bool {
+    let tags = sections(tokens).collect::<Vec<_>>();
+    let keys = ["[type]", "[sub type]", "[int data]", "[dungeon info]", "[monster reward item]"];
+    if keys.iter().any(|key| tags.iter().filter(|(name, _)| name == key).count() > 1) {
+        return false;
+    }
+    matches!(field(&tags, "[type]"), [kind] if word(kind) == Some("[condition under clear]"))
+        && matches!(field(&tags, "[sub type]"), [kind] if positive(kind) == Some(11))
+        && matches!(field(&tags, "[dungeon info]"), [id, mode]
+            if positive(id) == Some(dungeon) && mode.kind == 0 && mode.value == -1)
+        && matches!(field(&tags, "[int data]"), [id, mode, count]
+            if positive(id) == Some(dungeon) && mode.kind == 0 && mode.value == -1
+                && positive(count).is_some_and(|n| n as usize + 1 == rooms))
+        && field(&tags, "[monster reward item]").is_empty()
+}
+
+fn quest_target_map(archive: &mut Archive, quest: u32) -> Result<Option<u32>> {
+    let tokens = quest_tokens(archive, quest)?;
     let tags = sections(&tokens).collect::<Vec<_>>();
     Ok(match (field(&tags, "[type]"), field(&tags, "[int data]")) {
         ([kind], [target]) if word(kind) == Some("[clear map]") => positive(target),
