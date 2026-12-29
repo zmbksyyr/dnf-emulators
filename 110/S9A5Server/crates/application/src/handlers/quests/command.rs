@@ -381,6 +381,7 @@ impl App {
                 )?);
             }
             if matches!(op, 31 | 32 | 34) {
+                next.batch_offer = None;
                 next.town_quests = Some((quests.completed, quests.active).into());
             }
             Ok(packets)

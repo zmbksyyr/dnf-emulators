@@ -1,3 +1,4 @@
+mod batch;
 mod claim;
 mod collection;
 mod command;
@@ -59,6 +60,9 @@ impl App {
         op: u16,
         b: &[u8],
     ) -> Result<Option<Vec<Packet>>> {
+        if matches!(op, 1422 | 1449) {
+            return self.quest_batch(s, op, b).map(Some);
+        }
         if op == 33
             && s.scene == Scene::Solo
             && let Some(packet) = self.solo_clear_quest_ack(s, b)?

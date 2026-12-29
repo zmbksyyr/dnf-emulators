@@ -1,6 +1,14 @@
 use crate::{u16at, u32at};
 use anyhow::{Result, ensure};
 
+pub fn check_batch_request(op: u16, body: &[u8]) -> Result<()> {
+    ensure!(
+        matches!((op, body), (1422, [0, 0, 0, 0]) | (1449, [])),
+        "不支持的任务批量完成请求"
+    );
+    Ok(())
+}
+
 /// 分派前只读编号，未接管的命令仍可交给后续处理器。
 pub fn peek_id(body: &[u8]) -> Result<u16> {
     u16at(body, 2)

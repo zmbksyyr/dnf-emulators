@@ -5,6 +5,76 @@ use resources::dungeons::{PvfDungeon, SoloDungeon};
 use wire::a;
 
 #[test]
+fn batch_refresh_requires_a_committed_book_and_never_changes_it() -> Result<()> {
+    let mut app = App::fixture(std::path::Path::new(":memory:"), None)?;
+    app.resources.milestones = resources::quests::milestones::MilestoneCatalog::parse(
+        br#"[{"id":19,"name":"Previous","track_practice":true,"target":1,"client_quest":35019,"gold":25},
+             {"id":20,"name":"Next","track_practice":true,"target":1,"client_quest":35020,"requires":22,"gold":1},
+             {"id":22,"name":"Last","track_practice":true,"target":1,"client_quest":35022,"requires":19,"gold":1},
+             {"id":21,"name":"Other","track_practice":true,"target":1,"client_quest":35021,"gold":1}]"#,
+        &app.resources.items,
+    )?;
+    app.resources.quests.client_quests = vec![19, 20, 21, 22];
+    let (mut s, _) = login(&app, 11, 1);
+    let character = s.selected.unwrap();
+    app.db.accept_quest(character, 21, None)?;
+    app.db.accept_quest(character, 19, None)?;
+    let gold = app.db.assets(character)?.gold;
+    assert!(app.dispatch(&mut s, 1449, &[], 1).is_err());
+    assert!(app.dispatch(&mut s, 1422, &[0; 4], 2).is_err());
+    // 第二行也写入后才发现后继不可接，两项都应撤回，重试从原在途任务开始。
+    let keys = || vec![(19, None), (22, Some(0))];
+    assert!(app.commit_quest_batch(&mut s, 1422, |_, _, _| Ok((keys(), 35021))).is_err());
+    assert!(s.batch_offer.is_none());
+    assert!(app.db.progress(character, 19)?.accepted);
+    assert_eq!(app.db.progress(character, 22)?, Progress::default());
+    assert!(app.commit_quest_batch(&mut s, 1422, |_, _, _| {
+        Ok((vec![(19, Some(0)), (22, None)], 35020))
+    }).is_err());
+    assert!(app.db.progress(character, 19)?.accepted);
+    let initial = app.commit_quest_batch(&mut s, 1422, |_, book, _| {
+        assert!(book.active.contains(&35019));
+        Ok((keys(), 35020))
+    })?;
+    for key in [19, 22] {
+        let p = app.db.progress(character, key)?;
+        assert!(p.claimed && !p.accepted);
+    }
+    let [done, active, available] = app.quest_snapshots(character)?;
+    let permissions = app.solo_permissions(&s)?;
+    let expected = [done, available, active, permissions];
+    assert_eq!(initial[0], a(1422, [1]));
+    assert_eq!(&initial[1..], &expected);
+    for op in [1449, 1422] {
+        let body = if op == 1422 { &[0; 4][..] } else { &[] };
+        let reply = app.dispatch(&mut s, op, body, 3)?;
+        assert_eq!(reply[0], a(op, [1]));
+        assert_eq!(&reply[1..], &expected);
+    }
+    for (op, body) in [(1422, &[1, 0, 0, 0][..]), (1422, &[]), (1449, &[0])] {
+        assert!(app.dispatch(&mut s, op, body, 4).is_err());
+    }
+    s.scene = Scene::Solo;
+    assert!(app.dispatch(&mut s, 1449, &[], 5).is_err());
+    let (mut rejoined, _) = login(&app, 11, 1);
+    assert_eq!(rejoined.town_quests, s.town_quests);
+    assert_eq!(app.db.progress(character, 22)?.completed, 1);
+    assert!(app.dispatch(&mut rejoined, 1449, &[], 6).is_err());
+    assert_eq!(app.db.assets(character)?.gold, gold);
+    assert!(app.db.progress(character, 21)?.accepted);
+    assert!(!app.db.progress(character, 20)?.accepted);
+    s.scene = Scene::Town;
+    let mut recent = crate::replay::RecentRequests::default();
+    recent.dispatch(&app, &mut s, 1422, 10, &[0; 4], 7)?;
+    let [lo, hi] = 35020u16.to_le_bytes();
+    app.dispatch(&mut s, 31, &[31, 0, lo, hi], 8)?;
+    assert_eq!(s.batch_offer, None);
+    assert_eq!(recent.dispatch(&app, &mut s, 1422, 10, &[0; 4], 9)?, wire::rejected(1422, &[0; 4]));
+    assert!(app.db.progress(character, 20)?.accepted);
+    Ok(())
+}
+
+#[test]
 fn unfinished_story_confirms_only_an_earlier_battle_layer() -> Result<()> {
     let mut room: resources::dungeons::Room = serde_json::from_str(
         r#"{"cell":[0,0],"map":101,"monsters":[{"ordinal":1,"template":201,"level":1}]}"#,

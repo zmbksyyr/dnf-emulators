@@ -43,6 +43,7 @@ fn single(
     job: u8,
     grow: u8,
     stage: u8,
+    verify_claim: bool,
 ) -> Result<()> {
     let cat = &app.resources.quests.native_quests;
     let q = cat.get(id).context("缺少任务")?;
@@ -115,8 +116,16 @@ fn single(
                 Ok(())
             })?;
     }
+    if verify_claim && let Objective::Collect { items, .. } = &q.objective {
+        let assets = app.db.assets(s.selected.unwrap())?;
+        for target in items {
+            let item = app.resources.items.get(target.template)?;
+            assert_eq!(game::quests::collection_held(&assets, item), 0);
+        }
+    }
     for (key, answer) in steps {
-        flow::play(app, &mut s, key, answer).with_context(|| format!("Q{key}"))?;
+        let rejoin = (key == id && verify_claim).then_some(u16::from(slot));
+        flow::play_step(app, &mut s, key, answer, rejoin).with_context(|| format!("Q{key}"))?;
     }
     Ok(())
 }
@@ -133,11 +142,8 @@ fn v50_other_job_delivery() -> Result<()> {
     sweep(false)
 }
 
-fn sweep(archer: bool) -> Result<()> {
-    let dir = PathBuf::from(std::env::var_os("S9A5_MAINLINE_AUDIT").context("缺少输出目录")?);
-    ensure!(dir.is_absolute());
-    fs::create_dir_all(&dir)?;
-    let mut app = App::fixture_from_config(&Config {
+fn fixture() -> Result<(App, Vec<(game::Role, Option<u32>)>)> {
+    let app = App::fixture_from_config(&Config {
         database: ":memory:".into(),
         pvf: Some(PvfConfig {
             path: std::env::var_os("S9A5_PVF_INPUT")
@@ -155,6 +161,77 @@ fn sweep(archer: bool) -> Result<()> {
             (r, weapon)
         })
         .collect();
+    Ok((app, roles))
+}
+
+fn matching_branch(app: &App, q: &resources::quests::Quest) -> Option<(u8, u8, u8)> {
+    app.resources
+        .starter_weapons
+        .keys()
+        .copied()
+        .flat_map(|(j, g)| (0..=3).map(move |s| (j, g, s)))
+        .filter(|&(j, g, s)| q.matches_character(j, g, s))
+        .min_by_key(|&(j, g, s)| (j != 16, g == 0, j, g, s))
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，逐条验证剧情战局内收集、携物交付、重发与重登"]
+fn v50_story_collection_claims_from_battle() -> Result<()> {
+    let (mut app, roles) = fixture()?;
+    // 普通副本收集 12485 由风暴入口用例独立覆盖。
+    for id in [3292, 3293, 3594, 3634] {
+        let q = app
+            .resources
+            .quests
+            .native_quests
+            .get(id)
+            .context("缺少收集任务")?;
+        assert!(
+            app.resources.quests.story_room(q).is_some(),
+            "Q{id} 缺少剧情入口"
+        );
+        if id == 3634 {
+            assert!(matches!(q.objective, Objective::Deliver(_)));
+            assert_eq!(q.delivery_maps, [91798]);
+        } else {
+            assert!(matches!(q.objective, Objective::Collect { .. }));
+        }
+        let (job, grow, stage) = matching_branch(&app, q).context("无匹配职业")?;
+        let slot = if job == 16 { u16::from(grow) } else { 1 };
+        single(&mut app, &roles, id, job, grow, stage, true)
+            .with_context(|| format!("任务 {id} 职业 {job}/{grow} 觉醒 {stage}"))?;
+        let (mut s, packets) = crate::tests::login(&app, 11, slot);
+        let character = s.selected.context("未选角")?;
+        if id == 3634 {
+            let before = app.db.assets(character)?;
+            let mut claim = 34u16.to_le_bytes().to_vec();
+            claim.extend(id.to_le_bytes());
+            claim.extend([255, 255, 1, 0, 255, 255]);
+            let err = app.dispatch(&mut s, 34, &claim, 106).unwrap_err();
+            assert_eq!(err.root_cause().to_string(), "任务需在副本内交付");
+            assert_eq!(app.db.assets(character)?, before);
+        }
+        let (completed, active) = app.entry_quest_states(character)?;
+        assert_eq!(
+            completed
+                .iter()
+                .filter(|&&key| key == u32::from(id))
+                .count(),
+            1
+        );
+        assert!(!active.contains(&u32::from(id)));
+        for snapshot in app.quest_snapshots(character)? {
+            assert!(packets.contains(&snapshot), "Q{id} 重登任务书不一致");
+        }
+    }
+    Ok(())
+}
+
+fn sweep(archer: bool) -> Result<()> {
+    let dir = PathBuf::from(std::env::var_os("S9A5_MAINLINE_AUDIT").context("缺少输出目录")?);
+    ensure!(dir.is_absolute());
+    fs::create_dir_all(&dir)?;
+    let (mut app, roles) = fixture()?;
     let filter = std::env::var("S9A5_SWEEP_IDS").unwrap_or_default();
     let only: BTreeSet<u16> = filter.split(',').filter_map(|v| v.parse().ok()).collect();
     let mut cases = Vec::new();
@@ -162,15 +239,7 @@ fn sweep(archer: bool) -> Result<()> {
         if !q.epic || !only.is_empty() && !only.contains(&id) {
             continue;
         }
-        let selected = app
-            .resources
-            .starter_weapons
-            .keys()
-            .copied()
-            .flat_map(|(j, g)| (0..=3).map(move |s| (j, g, s)))
-            .filter(|&(j, g, s)| q.matches_character(j, g, s))
-            .min_by_key(|&(j, g, s)| (j != 16, g == 0, j, g, s));
-        if let Some((job, grow, stage)) = selected
+        if let Some((job, grow, stage)) = matching_branch(&app, q)
             && (job == 16) == archer
         {
             cases.push((id, job, grow, stage));
@@ -179,7 +248,7 @@ fn sweep(archer: bool) -> Result<()> {
     let mut rows = Vec::new();
     let mut passed = 0;
     for (id, job, grow, stage) in cases {
-        let result = single(&mut app, &roles, id, job, grow, stage);
+        let result = single(&mut app, &roles, id, job, grow, stage, false);
         passed += usize::from(result.is_ok());
         rows.push(json!({"id":id,"job":job,"grow":grow,"stage":stage,"error":result.err().map(|e|format!("{e:#}"))}));
     }

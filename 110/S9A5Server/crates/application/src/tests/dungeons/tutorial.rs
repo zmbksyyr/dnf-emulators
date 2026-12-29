@@ -374,7 +374,7 @@ fn open_tutorial(app: &App, session: &mut Session) {
 #[test]
 #[ignore = "需要 S9A5_PVF_INPUT，关闭主线经验和名望补足，从真实建角检查自然成长"]
 fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
-    use crate::tests::mainline::{path, play_with_rejoin, sell_for_3259};
+    use crate::tests::mainline::{path, play_step, sell_for_3259, sell_for_reward};
     use anyhow::Context;
     use game::inventory::Container;
 
@@ -422,9 +422,13 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
     };
     // 只用脚本排出本段接续顺序。每一步仍须经实际角色的任务书、接取和交付校验。
     let mut steps = vec![3145u16];
+    let mut stage = role.stage;
     while let Some(&last) = steps.last() {
-        if last == 3259 {
+        if last == 21095 {
             break;
+        }
+        if let Some(new_stage) = quests.get(last).unwrap().awakening {
+            stage = new_stage;
         }
         let previous: Vec<u32> = steps.iter().copied().map(u32::from).collect();
         let next = quests
@@ -435,7 +439,7 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
                 !steps.contains(&id)
                     && quests.get(id).is_some_and(|q| {
                         q.epic
-                            && q.matches_character(role.job, role.grow, role.stage)
+                            && q.matches_character(role.job, role.grow, stage)
                             && q.prerequisites_met(&previous)
                     })
             })
@@ -451,11 +455,13 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
     for id in [
         4873, 3149, 3154, 3168, 3169, 3171, 3173, 3178, 3181, 3191, 21029, 3193, 3196, 3197, 3201,
         3214, 3215, 3216, 3217, 3223, 3226, 3227, 3230, 3231, 21001, 3232, 3240, 3244, 3247, 3257,
-        3259,
+        3259, 3332, 3355, 21096, 21095,
     ] {
         assert!(steps.contains(&id), "主线未经过 Q{id}");
     }
-    assert!(!steps.contains(&3237));
+    let full_bag = steps.iter().position(|&id| id == 3259).unwrap();
+    let other_branches = [21137u16, 22606, 22607];
+    assert!(!steps.contains(&3237) && other_branches.iter().all(|q| !steps.contains(q)));
     for (index, &id) in steps.iter().enumerate() {
         let saved = app.db.get(role.id)?;
         let mut before = app.db.assets(role.id)?;
@@ -603,10 +609,23 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
             assert!(!available.contains(&3237));
             reject(&mut session, 3237)?;
         }
+        if id == 21096 {
+            assert_eq!(saved.stage, 0);
+            assert_eq!(quest.awakening, Some(1));
+            assert!(state.completed.contains(&3332) && state.completed.contains(&3355));
+            for other in other_branches {
+                assert!(!available.contains(&other));
+                reject(&mut session, other)?;
+            }
+        }
+        if index > full_bag {
+            sell_for_reward(&app, &mut session, quest, &mut before)
+                .with_context(|| format!("为 Q{id} 奖励腾位"))?;
+        }
         if id == 3259 {
             session = sell_for_3259(&app, slot, true)?;
         } else {
-            play_with_rejoin(&app, &mut session, id, 0, (id == 3215).then_some(slot))
+            play_step(&app, &mut session, id, 0, Some(slot))
                 .with_context(|| format!("自然成长交付 Q{id}"))?;
         }
         let saved = app.db.get(role.id)?;
@@ -707,7 +726,7 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
                 "Q3191 未发放绑定职业装备"
             );
         }
-        if matches!(id, 3201 | 3215 | 3216 | 3257 | 3259) {
+        if matches!(id, 3201 | 3215 | 3216 | 3257) || index >= full_bag {
             let gear = |template| {
                 app.resources
                     .items
@@ -720,7 +739,9 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
                 .iter()
                 .chain(quest.rewards_for_character(role.job, role.grow))
                 .filter(|reward| gear(reward.template))
-                .map(|reward| (reward.template, reward.quantity))
+                .flat_map(|reward| {
+                    std::iter::repeat_n((reward.template, 1), reward.quantity as usize)
+                })
                 .collect();
             let mut received = Vec::new();
             let mut occupied = 0;
@@ -758,18 +779,6 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
                     item.template
                 );
             }
-            let mut claim = 34u16.to_le_bytes().to_vec();
-            claim.extend(id.to_le_bytes());
-            claim.extend([255, 255, 1, 0, 255, 255]);
-            let replay = app.dispatch(&mut session, 34, &claim, 105)?;
-            let expected = if quest.epic && quest.delivery_dungeon.is_none() {
-                wire::quests::town_delivery_claim(id, &[], 0)?
-            } else {
-                wire::quests::delivery_claim(id, &[])?
-            };
-            assert_eq!(replay[0], expected);
-            assert_eq!(app.db.assets(role.id)?, assets);
-            assert_eq!(app.db.get(role.id)?.experience, saved.experience);
         }
         let (resumed, town) = login(&app, 11, slot);
         session = resumed;
@@ -804,6 +813,32 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
         if matches!(id, 3232 | 3240) {
             assert!(completed.contains(&21001) && completed.contains(&3232));
             assert!(!completed.contains(&3237));
+        }
+        if matches!(id, 21096 | 21095) {
+            assert_eq!((current.stage, saved.stage), (1, 1));
+            assert_eq!(completed.iter().filter(|&&q| q == 21096).count(), 1);
+            for other in [21137, 22606, 22607, 12463, 12498] {
+                assert!(!completed.contains(&other));
+            }
+            let catalog = &app.resources.catalog;
+            assert_eq!(current.points(catalog)?, saved.points(catalog)?);
+            assert!(town.contains(&wire::character::skill_book(&saved, catalog)?));
+            assert!(town.contains(&wire::character::experience(&saved, catalog)?));
+            for snapshot in app.quest_snapshots(role.id)? {
+                assert!(town.contains(&snapshot), "Q{id} 重登任务书不一致");
+            }
+            let state = app.character_quests(current)?;
+            let offers = app.available_quests(current, &state, Some(&assets))?;
+            let next: Vec<_> = quests
+                .successors(id)
+                .iter()
+                .copied()
+                .filter(|&next| offers.contains(&next) && quests.get(next).is_some_and(|q| q.epic))
+                .collect();
+            eprintln!("Q{id} 重登后可接的后续主线 {next:?}");
+            if id == 21096 {
+                assert!(next.contains(&21095));
+            }
         }
         for &done in &steps[..=index] {
             assert!(completed.contains(&u32::from(done)), "重登缺少 Q{done}");
