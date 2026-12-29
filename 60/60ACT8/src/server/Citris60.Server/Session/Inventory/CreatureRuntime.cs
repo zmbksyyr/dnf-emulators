@@ -310,7 +310,16 @@ public sealed partial class ServerSession
                 (uint)amount,
                 (byte)rule.MaximumLevel,
                 CreatureRules.ReadCreatureExperience(services.Pvf.ReadText("creature/exptable.tbl")),
-                out CreatureRecord result))
+                (curItemKey, curLv) => CreatureRules.ResolveEvolutionChain(
+                    services.Pvf,
+                    services.EquipmentList,
+                    species,
+                    curItemKey,
+                    rule,
+                    curLv,
+                    ignoreEvolutionQuest: false),
+                out CreatureRecord result,
+                out byte evolvedSpecies))
         {
             return false;
         }
@@ -329,7 +338,79 @@ public sealed partial class ServerSession
         byte[] bytes = codec.EncodeServer(notice);
         DnfLog.Info(
             "server",
-            $"Citris creature experience uid={result.Uid} base={baseExp} bonus={bonus:F2} total={result.Experience} level={result.Level}");
-        return TcpServer.SendAll(client, bytes);
+            $"Citris creature experience uid={result.Uid} base={baseExp} bonus={bonus:F2} total={result.Experience} level={result.Level} evolvedSpecies={evolvedSpecies}");
+        if (!TcpServer.SendAll(client, bytes))
+            return false;
+
+        if (evolvedSpecies != 0)
+        {
+            if (!syncCreatureInventory())
+                return false;
+            if (!sendCreatureEvolutionSync(evolvedSpecies))
+                return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// 宠物进化后向客户端同步穿戴栏槽位 19 (NOTI 14) 与进化特效/物种变更 (NOTI 106: u8 species + u16 actorId)，
+    /// 在城镇中同步刷新外观缓存并广播同区域玩家（对应 ENUM_NOTIPACKET_EVOLUTE_CREATURE）。
+    /// </summary>
+    internal bool sendCreatureEvolutionSync(byte newSpecies)
+    {
+        if (newSpecies == 0 || !character.selectedCharacterValid)
+            return true;
+
+        List<CharacterItem> items = services.Characters.ListItems(character.selectedCharacter.CharacterId);
+        CharacterItem? evolvedPet = null;
+        for (int i = 0; i < items.Count; i++)
+        {
+            if (items[i].Space == 3 && items[i].SlotIndex == 19 && items[i].CreatureUid != 0)
+            {
+                evolvedPet = items[i];
+                break;
+            }
+        }
+
+        var codec = new WireCodec(services.Config.Mode);
+        if (evolvedPet is not null)
+        {
+            byte[] invBody = InventoryPackets.BuildInventorySync(3, [evolvedPet]);
+            if (invBody.Length > 0)
+            {
+                var invNotice = new WireFrame
+                {
+                    Type = 0,
+                    ProtocolId = (ushort)ServerNotification.UPDATE_ITEM_LIST,
+                    Body = invBody,
+                };
+                if (!TcpServer.SendAll(client, codec.EncodeServer(invNotice)))
+                    return false;
+            }
+        }
+
+        var evoBody = new ByteBuffer(3);
+        evoBody.U8(newSpecies);
+        evoBody.U16(character.selectedActorId);
+        var evoNotice = new WireFrame
+        {
+            Type = 0,
+            ProtocolId = (ushort)ServerNotification.CREATURE_EVOLUTION,
+            Body = evoBody.Raw(),
+        };
+        if (!TcpServer.SendAll(client, codec.EncodeServer(evoNotice)))
+            return false;
+
+        if (character.dungeon.activeDungeonId == 0)
+        {
+            refreshTownPresence(false);
+            services.Town.SendToArea(character.actorConnection, evoNotice);
+        }
+
+        DnfLog.Info(
+            "server",
+            $"Citris creature evolution character={character.selectedCharacter.CharacterId} item={evolvedPet?.ItemKey ?? 0} species={newSpecies}");
+        return true;
     }
 }

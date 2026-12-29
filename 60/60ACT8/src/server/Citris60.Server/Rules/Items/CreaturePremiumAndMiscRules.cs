@@ -20,11 +20,26 @@ public sealed class CreatureDefinition
     public bool Valid { get; set; }
     public uint Species { get; set; }
     public uint Subtype { get; set; }
+    public uint OutputItemKey { get; set; }
     public uint StartLevel { get; set; }
     public uint MaximumLevel { get; set; }
     public uint PermissionLevel { get; set; }
+    public uint EvolutionCreatureId { get; set; }
+    public int EvolutionLevel { get; set; } = -1;
+    public bool RequiresEvolutionQuest { get; set; }
     public byte ArtifactSlots { get; set; }
 }
+
+/// <summary>
+/// 宠物进化链路解析结果（用于 GM 进化/经验自动进化与副本经验自动进化同源计算）。
+/// </summary>
+public readonly record struct CreatureEvolutionTarget(
+    uint ItemKey,
+    uint Species,
+    byte MaximumLevel,
+    byte StartLevel,
+    bool Evolved,
+    bool PendingQuestEvolution);
 
 /// <summary>
 /// 宠物蛋/宠物本体装备脚本属性（对应 creature_rules.h CreatureEquipmentRule）。
@@ -183,6 +198,7 @@ public static class CreatureRules
 
         rule.Species = item.Species;
         rule.Subtype = item.Subtype;
+        rule.OutputItemKey = item.Output;
 
         var tokens = PvfScriptHelpers.ItemScriptTokens(creature);
         for (int i = 0; i + 1 < tokens.Count; i++)
@@ -206,6 +222,21 @@ public static class CreatureRules
                     return new CreatureDefinition();
                 rule.PermissionLevel = val;
             }
+            else if (tag == "[evolution creature id]")
+            {
+                if (ItemScriptSectionHelpers.StrictInt64(tokens[i + 1], out long val) && val > 0 && val <= byte.MaxValue)
+                    rule.EvolutionCreatureId = (uint)val;
+            }
+            else if (tag == "[evolution level]")
+            {
+                if (ItemScriptSectionHelpers.StrictInt64(tokens[i + 1], out long val) && val >= -1 && val <= byte.MaxValue)
+                    rule.EvolutionLevel = (int)val;
+            }
+            else if (tag == "[evolution quest]")
+            {
+                if (ItemScriptSectionHelpers.StrictInt64(tokens[i + 1], out long val))
+                    rule.RequiresEvolutionQuest = val != 0;
+            }
 
             if (tag == "[artifact slot]")
             {
@@ -226,6 +257,78 @@ public static class CreatureRules
                      rule.StartLevel <= rule.MaximumLevel &&
                      rule.MaximumLevel <= byte.MaxValue;
         return rule;
+    }
+
+    /// <summary>
+    /// 按 PVF 进化链解析宠物目标形态：
+    /// ignoreEvolutionQuest=false 时仅触发 [evolution quest] == 0 且达到 [evolution level] 的自动进化；
+    /// ignoreEvolutionQuest=true 时沿 [output index] + [evolution creature id] 进化至最终形态（供 //creature evolution 使用）。
+    /// </summary>
+    public static CreatureEvolutionTarget ResolveEvolutionChain(
+        PvfReader pvf,
+        IReadOnlyDictionary<uint, string> equipmentList,
+        IReadOnlyDictionary<uint, string> speciesMap,
+        uint startItemKey,
+        CreatureDefinition startDef,
+        byte projectedLevel,
+        bool ignoreEvolutionQuest)
+    {
+        uint curItem = startItemKey;
+        CreatureDefinition curDef = startDef;
+        bool evolved = false;
+        bool pendingQuest = false;
+        var visited = new HashSet<uint> { curItem };
+
+        for (int step = 0; step < 8; step++)
+        {
+            if (curDef.EvolutionCreatureId == 0 ||
+                curDef.OutputItemKey == 0 ||
+                curDef.EvolutionLevel <= 0 ||
+                !visited.Add(curDef.OutputItemKey))
+            {
+                break;
+            }
+
+            if (!ignoreEvolutionQuest)
+            {
+                if (projectedLevel < curDef.EvolutionLevel)
+                    break;
+                if (curDef.RequiresEvolutionQuest)
+                {
+                    pendingQuest = true;
+                    break;
+                }
+            }
+
+            if (!equipmentList.TryGetValue(curDef.OutputItemKey, out string? nextEqPath))
+                break;
+
+            string nextEqText = pvf.ReadText("equipment/" + nextEqPath);
+            CreatureEquipmentRule nextEq = ReadCreatureEquipment(nextEqText);
+            if (!nextEq.Valid ||
+                nextEq.Subtype != 0 ||
+                nextEq.Species != curDef.EvolutionCreatureId ||
+                !speciesMap.TryGetValue(nextEq.Species, out string? nextSpPath))
+            {
+                break;
+            }
+
+            CreatureDefinition nextDef = ReadCreatureDefinition(nextEqText, pvf.ReadText("creature/" + nextSpPath));
+            if (!nextDef.Valid)
+                break;
+
+            curItem = curDef.OutputItemKey;
+            curDef = nextDef;
+            evolved = true;
+        }
+
+        return new CreatureEvolutionTarget(
+            curItem,
+            curDef.Species,
+            (byte)curDef.MaximumLevel,
+            (byte)curDef.StartLevel,
+            evolved,
+            pendingQuest);
     }
 
     public static List<uint> ReadCreatureExperience(string text)

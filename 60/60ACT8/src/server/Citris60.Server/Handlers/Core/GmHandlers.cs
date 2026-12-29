@@ -81,6 +81,7 @@ public sealed partial class ServerSession
         var delivered = new List<CharacterItem>();
         var gmGuildMembers = new List<long>();
         CreatureRecord? updatedCreature = null;
+        byte evolvedCreatureSpecies = 0;
         string? customMessage = null;
         // s221 GM 等级指令（//levelto、//level up|down、//up|//down）：记录改级前的角色快照与联动结果，供发包与聊天回显使用
         CharacterRecord? gmLevelBefore = null;
@@ -242,6 +243,16 @@ public sealed partial class ServerSession
                             uint? addExp = command == 14 ? BinaryHelpers.RdU32(raw.AsSpan(1, 4)) : null;
                             double? setStomach = command == 15 ? Math.Min(100u, BinaryHelpers.RdU32(raw.AsSpan(1, 4))) : null;
                             bool evo = command == 16;
+                            Func<uint, byte, CreatureEvolutionTarget>? resolveEvolution = command is 14 or 16
+                                ? (curItemKey, curLv) => CreatureRules.ResolveEvolutionChain(
+                                    services.Pvf,
+                                    services.EquipmentList,
+                                    speciesMap,
+                                    curItemKey,
+                                    petDef,
+                                    curLv,
+                                    ignoreEvolutionQuest: evo)
+                                : null;
                             if ((command != 14 || (addExp ?? 0) > 0) &&
                                 services.Characters.UpdateGmEquippedCreature(
                                     accountId,
@@ -252,15 +263,33 @@ public sealed partial class ServerSession
                                     expTable,
                                     setStomach,
                                     evo,
-                                    out CreatureRecord petResult))
+                                    resolveEvolution,
+                                    out CreatureRecord petResult,
+                                    out byte evolvedSp,
+                                    out bool pendingQuestEvo))
                             {
                                 updatedCreature = petResult;
+                                evolvedCreatureSpecies = evolvedSp;
                                 success = true;
-                                customMessage = command == 14
-                                    ? $"Creature Lv{petResult.Level} Exp={petResult.Experience}."
-                                    : command == 15
-                                        ? $"Creature satiety set to {(int)petResult.Stomach}."
-                                        : $"Creature evolved to Lv{petResult.Level}.";
+                                if (command == 14)
+                                {
+                                    string suffix = pendingQuestEvo
+                                        ? " (next evolution requires quest or //creature evolution)"
+                                        : "";
+                                    customMessage = evolvedSp != 0
+                                        ? $"Creature Lv{petResult.Level} Exp={petResult.Experience} evolved (item={petResult.ItemKey}, species={evolvedSp}){suffix}."
+                                        : $"Creature Lv{petResult.Level} Exp={petResult.Experience}{suffix}.";
+                                }
+                                else if (command == 15)
+                                {
+                                    customMessage = $"Creature satiety set to {(int)petResult.Stomach}.";
+                                }
+                                else
+                                {
+                                    customMessage = evolvedSp != 0
+                                        ? $"Creature evolved to Lv{petResult.Level} (item={petResult.ItemKey}, species={evolvedSp})."
+                                        : $"Creature reached max Lv{petResult.Level} (no further evolution stage).";
+                                }
                             }
                         }
                     }
@@ -524,6 +553,8 @@ public sealed partial class ServerSession
                     return DispatchResult.Disconnect;
             }
             if (!syncCreatureInventory())
+                return DispatchResult.Disconnect;
+            if (evolvedCreatureSpecies != 0 && !sendCreatureEvolutionSync(evolvedCreatureSpecies))
                 return DispatchResult.Disconnect;
         }
 

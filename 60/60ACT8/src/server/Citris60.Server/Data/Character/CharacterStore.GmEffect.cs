@@ -277,9 +277,39 @@ public sealed partial class CharacterStore
         IReadOnlyList<uint>? thresholds,
         double? setStomach,
         bool evolveToMax,
-        out CreatureRecord result)
+        out CreatureRecord result,
+        Func<uint, byte, CreatureEvolutionTarget>? resolveEvolution = null)
+        => UpdateGmEquippedCreature(
+            accountId,
+            characterId,
+            creatureUid,
+            addExp,
+            maxLevel,
+            thresholds,
+            setStomach,
+            evolveToMax,
+            resolveEvolution,
+            out result,
+            out _,
+            out _);
+
+    public bool UpdateGmEquippedCreature(
+        long accountId,
+        long characterId,
+        uint creatureUid,
+        uint? addExp,
+        byte? maxLevel,
+        IReadOnlyList<uint>? thresholds,
+        double? setStomach,
+        bool evolveToMax,
+        Func<uint, byte, CreatureEvolutionTarget>? resolveEvolution,
+        out CreatureRecord result,
+        out byte evolvedSpecies,
+        out bool pendingQuestEvolution)
     {
         result = new CreatureRecord();
+        evolvedSpecies = 0;
+        pendingQuestEvolution = false;
         lock (_mutex)
         {
             if (_db is null || accountId <= 0 || characterId <= 0 || creatureUid == 0)
@@ -314,14 +344,32 @@ public sealed partial class CharacterStore
                 };
             }
 
+            uint originalItemKey = next.ItemKey;
+
             if (evolveToMax && maxLevel.HasValue && thresholds is not null && thresholds.Count >= maxLevel.Value && maxLevel.Value > 0)
             {
-                next.Level = maxLevel.Value;
-                next.Experience = thresholds[maxLevel.Value - 1];
+                byte effectiveMax = maxLevel.Value;
+                if (resolveEvolution is not null)
+                {
+                    CreatureEvolutionTarget target = resolveEvolution(next.ItemKey, next.Level);
+                    if (target.Evolved && target.ItemKey != 0)
+                    {
+                        next.ItemKey = target.ItemKey;
+                        evolvedSpecies = (byte)target.Species;
+                        if (target.MaximumLevel > 0)
+                            effectiveMax = target.MaximumLevel;
+                    }
+                }
+                if (thresholds.Count >= effectiveMax && effectiveMax > 0)
+                {
+                    next.Level = effectiveMax;
+                    next.Experience = thresholds[effectiveMax - 1];
+                }
             }
             else if (addExp.HasValue && maxLevel.HasValue && thresholds is not null && thresholds.Count >= maxLevel.Value && maxLevel.Value > 0)
             {
-                ulong total = Math.Min((ulong)int.MaxValue, (ulong)next.Experience + addExp.Value);
+                ulong cap = Math.Min((ulong)thresholds[maxLevel.Value - 1], (ulong)int.MaxValue);
+                ulong total = Math.Min(cap, (ulong)next.Experience + addExp.Value);
                 next.Experience = (uint)total;
                 byte lv = 1;
                 for (int i = 0; i < maxLevel.Value; i++)
@@ -331,21 +379,60 @@ public sealed partial class CharacterStore
                     else
                         break;
                 }
-                next.Level = lv;
+                next.Level = Math.Max(next.Level, lv);
+
+                if (resolveEvolution is not null)
+                {
+                    CreatureEvolutionTarget target = resolveEvolution(next.ItemKey, next.Level);
+                    pendingQuestEvolution = target.PendingQuestEvolution;
+                    if (target.Evolved && target.ItemKey != 0)
+                    {
+                        next.ItemKey = target.ItemKey;
+                        evolvedSpecies = (byte)target.Species;
+                        if (target.StartLevel > next.Level && target.StartLevel <= thresholds.Count)
+                        {
+                            next.Level = target.StartLevel;
+                            next.Experience = Math.Max(next.Experience, thresholds[next.Level - 1]);
+                        }
+                        if (target.MaximumLevel > 0 && target.MaximumLevel <= thresholds.Count)
+                        {
+                            ulong nextCap = Math.Min((ulong)thresholds[target.MaximumLevel - 1], (ulong)int.MaxValue);
+                            if (next.Experience > nextCap)
+                                next.Experience = (uint)nextCap;
+                            if (next.Level > target.MaximumLevel)
+                                next.Level = target.MaximumLevel;
+                        }
+                    }
+                }
             }
 
             if (setStomach.HasValue)
                 next.Stomach = Math.Clamp(setStomach.Value, 0.0, 100.0);
 
             using (var update = Prepare(
-                "UPDATE character_creatures SET experience=?2,level=?3,stomach=?4 WHERE creature_uid=?1;"))
+                "UPDATE character_creatures SET item_key=?2,experience=?3,level=?4,stomach=?5 WHERE creature_uid=?1 AND character_id=?6;"))
             {
                 if (!update.IsValid) return false;
                 update.BindInt64(1, creatureUid);
-                update.BindInt64(2, next.Experience);
-                update.BindInt(3, next.Level);
-                update.BindDouble(4, next.Stomach);
+                update.BindInt64(2, next.ItemKey);
+                update.BindInt64(3, next.Experience);
+                update.BindInt(4, next.Level);
+                update.BindDouble(5, next.Stomach);
+                update.BindInt64(6, characterId);
                 if (!update.StepDone() || Changes() != 1) return false;
+            }
+
+            // 若发生进化，在同一事务内同步更新穿戴槽 (space=3, slot=19) 的 item_key，保证两表严格一致
+            if (next.ItemKey != originalItemKey)
+            {
+                using var updateItem = Prepare(
+                    "UPDATE character_items SET item_key=?1 WHERE character_id=?2 AND item_space=3 AND slot_index=19 AND creature_uid=?3 AND item_key=?4;");
+                if (!updateItem.IsValid) return false;
+                updateItem.BindInt64(1, next.ItemKey);
+                updateItem.BindInt64(2, characterId);
+                updateItem.BindInt64(3, creatureUid);
+                updateItem.BindInt64(4, originalItemKey);
+                if (!updateItem.StepDone() || Changes() != 1) return false;
             }
 
             if (!tx.Commit()) return false;

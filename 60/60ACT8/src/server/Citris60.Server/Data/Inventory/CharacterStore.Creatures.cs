@@ -380,7 +380,7 @@ public sealed partial class CharacterStore
     // ---------------- data/creature_experience.cpp ----------------
 
     /// <summary>
-    /// 为当前出战且饱食度大于等于 1（或免充能）的宠物结算经验与升级（对应 creature_experience.cpp GainCreatureExperience）。
+    /// 为当前出战且饱食度大于等于 1（或免充能）的宠物结算经验、升级及自动进化（对应 creature_experience.cpp GainCreatureExperience）。
     /// </summary>
     public bool GainCreatureExperience(
         long accountId,
@@ -390,8 +390,21 @@ public sealed partial class CharacterStore
         byte maximumLevel,
         IReadOnlyList<uint> thresholds,
         out CreatureRecord result)
+        => GainCreatureExperience(accountId, characterId, uid, amount, maximumLevel, thresholds, null, out result, out _);
+
+    public bool GainCreatureExperience(
+        long accountId,
+        long characterId,
+        uint uid,
+        uint amount,
+        byte maximumLevel,
+        IReadOnlyList<uint> thresholds,
+        Func<uint, byte, CreatureEvolutionTarget>? resolveEvolution,
+        out CreatureRecord result,
+        out byte evolvedSpecies)
     {
         result = new CreatureRecord();
+        evolvedSpecies = 0;
 
         lock (_mutex)
         {
@@ -440,24 +453,65 @@ public sealed partial class CharacterStore
                 };
             }
 
-            if (next.Level < maximumLevel && (next.NoCharge || next.Stomach >= 1.0))
+            uint originalItemKey = next.ItemKey;
+            ulong cap = Math.Min((ulong)thresholds[maximumLevel - 1], (ulong)int.MaxValue);
+            bool gainAllowed = next.Level < maximumLevel && (next.NoCharge || next.Stomach >= 1.0);
+            bool modified = false;
+
+            if (gainAllowed || next.Experience > cap)
             {
-                ulong total = (ulong)next.Experience + amount;
-                if (total > int.MaxValue)
-                    return false;
+                next.Experience = gainAllowed
+                    ? (uint)Math.Min(cap, (ulong)next.Experience + amount)
+                    : (uint)cap;
+                next.Level = Math.Max(next.Level, UpperBoundLevel(thresholds, maximumLevel, next.Experience));
+                modified = true;
+            }
 
-                next.Experience = (uint)total;
-                next.Level = UpperBoundLevel(thresholds, maximumLevel, next.Experience);
+            if (resolveEvolution is not null && (next.NoCharge || next.Stomach >= 1.0))
+            {
+                CreatureEvolutionTarget target = resolveEvolution(next.ItemKey, next.Level);
+                if (target.Evolved && target.ItemKey != 0)
+                {
+                    next.ItemKey = target.ItemKey;
+                    evolvedSpecies = (byte)target.Species;
+                    if (target.StartLevel > next.Level && target.StartLevel <= thresholds.Count)
+                    {
+                        next.Level = target.StartLevel;
+                        next.Experience = Math.Max(next.Experience, thresholds[next.Level - 1]);
+                    }
+                    modified = true;
+                }
+            }
 
-                using var update = Prepare(
-                    "UPDATE character_creatures SET experience=?2,level=?3 WHERE creature_uid=?1;");
-                if (!update.IsValid)
-                    return false;
-                update.BindInt64(1, uid);
-                update.BindInt64(2, next.Experience);
-                update.BindInt(3, next.Level);
-                if (!update.StepDone() || Changes() != 1)
-                    return false;
+            if (modified)
+            {
+                using (var update = Prepare(
+                    "UPDATE character_creatures SET item_key=?2,experience=?3,level=?4 WHERE creature_uid=?1 AND character_id=?5;"))
+                {
+                    if (!update.IsValid)
+                        return false;
+                    update.BindInt64(1, uid);
+                    update.BindInt64(2, next.ItemKey);
+                    update.BindInt64(3, next.Experience);
+                    update.BindInt(4, next.Level);
+                    update.BindInt64(5, characterId);
+                    if (!update.StepDone() || Changes() != 1)
+                        return false;
+                }
+
+                if (next.ItemKey != originalItemKey)
+                {
+                    using var updateItem = Prepare(
+                        "UPDATE character_items SET item_key=?1 WHERE character_id=?2 AND item_space=3 AND slot_index=19 AND creature_uid=?3 AND item_key=?4;");
+                    if (!updateItem.IsValid)
+                        return false;
+                    updateItem.BindInt64(1, next.ItemKey);
+                    updateItem.BindInt64(2, characterId);
+                    updateItem.BindInt64(3, uid);
+                    updateItem.BindInt64(4, originalItemKey);
+                    if (!updateItem.StepDone() || Changes() != 1)
+                        return false;
+                }
             }
 
             if (!tx.Commit())
