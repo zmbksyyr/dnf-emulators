@@ -99,7 +99,7 @@ public static class LocalBlackCrowModule
         if(result.Outcome is LocalRevivalOutcome {Result:LocalRevivalStatus.Returned} returned)
             await LocalRevivalModule.SendAsync(returned,context,0,42,token);
         else if(result.Outcome is not LocalBlackCrowOutcome {Status:"Expired"})return;
-        await Notice(context,0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("黑鸦之境挑战时间已到，挑战失败。"),token);
+        await Notice(context,0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine("黑鸦之境挑战时间已到，挑战失败。"),token);
         await Counts(context,0,token);
     }
     /// <summary>死亡计时到点由连接时钟送回等候区后，补推停放进度。</summary>
@@ -217,11 +217,11 @@ public static class LocalBlackCrowModule
                     var reward=await Submit(context,new LocalBlackCrowRewardCommand(),token);
                     if(!reward.Accepted)
                         await Notice(context,packet.Sequence,LocalServerNoticePackets.Opcode,
-                            LocalServerNoticePackets.Announcement("黑鸦之境翻牌奖励未能入包，本周奖励次数未扣除。"),token);
+                            LocalServerNoticePackets.SystemLine("黑鸦之境翻牌奖励未能入包，本周奖励次数未扣除。"),token);
                     if(reward.MailId>0)
                     {
                         await Notice(context,packet.Sequence,LocalServerNoticePackets.Opcode,
-                            LocalServerNoticePackets.Announcement("背包空间不足，黑鸦之境翻牌奖励已通过邮件发放。"),token);
+                            LocalServerNoticePackets.SystemLine("背包空间不足，黑鸦之境翻牌奖励已寄往邮箱。"),token);
                         await LocalCommerceModule.ProjectMailAlarmAsync(context,packet.Sequence,reward.Account,token);
                     }
                     var result=await Inner(packet,context,token);
@@ -285,7 +285,7 @@ public static class LocalBlackCrowModule
             if(outcome is not {Accepted:true})
             {
                 await Reply(context,packet,12,LocalOculusPackets.CommandRejected(),token);
-                await Notice(context,packet.Sequence,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(outcome?.Reason switch
+                await Notice(context,packet.Sequence,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(outcome?.Reason switch
                 {
                     null=>"请先进入黑鸦之境频道再建队。",
                     "Level"=>"黑鸦之境需要角色达到 100 级。",
@@ -326,7 +326,7 @@ public static class LocalBlackCrowModule
             {
                 await Reply(context,packet,packet.Opcode,LocalBlackCrowPackets.Rejected(20),token);
                 if(outcome.Reason is "DailyLimit" or "WeeklyLimit")
-                    await Notice(context,packet.Sequence,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+                    await Notice(context,packet.Sequence,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(
                         outcome.Reason=="DailyLimit"?"黑鸦之境今日入场次数已用完。":"黑鸦之境本周入场次数已用完。"),token);
                 return new("LocalBlackCrowRejected",outcome.Reason);
             }

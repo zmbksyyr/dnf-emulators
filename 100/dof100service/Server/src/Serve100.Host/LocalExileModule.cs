@@ -151,7 +151,7 @@ public static class LocalExileModule
                     if(rewarded is {MailId:>0})await LocalCommerceModule.ProjectMailAlarmAsync(context,packet.Sequence,rewarded.Account,token);
                     if(rewarded is {Accepted:true,Reason:not null})
                     {
-                        await Notice(context,packet,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("流放者山脉通关奖励发放失败，本次未扣通关奖励次数。请检查背包和邮箱空间。"),token);
+                        await Notice(context,packet,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine("流放者山脉通关奖励发放失败，本次未扣通关奖励次数。请检查背包和邮箱空间。"),token);
                         result=result with {Detail=$"{result.Detail}; exileReward={rewarded.Reason}"};
                     }
                     if(Current(context) is {} after)await Notify(context,packet,after,token);
@@ -194,7 +194,7 @@ public static class LocalExileModule
             if(!outcome.Accepted||outcome.State is not {} state)
             {
                 await Reply(context,packet,12,LocalOculusPackets.CommandRejected(),token);
-                await Notice(context,packet,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(outcome.Reason switch
+                await Notice(context,packet,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(outcome.Reason switch
                 {
                     "Level"=>"流放者山脉需要角色达到 100 级。",
                     "Capacity" or "Mode"=>"当前版本没有这个流放者山脉模式。",
@@ -223,7 +223,7 @@ public static class LocalExileModule
             if(ticket is not {Status:"Used",Assets:{} assets,Rule:{} rule})
             {
                 await Reply(context,packet,507,LocalQuestTicketPackets.Rejected(use),token);
-                await Notice(context,packet,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(ticket.Reason switch
+                await Notice(context,packet,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(ticket.Reason switch
                 {
                     "Unused"=>ticket.Kind switch
                     {
@@ -273,7 +273,7 @@ public static class LocalExileModule
                     _=>null
                 };
                 if(message is not null)
-                    await Notice(context,packet,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(message),token);
+                    await Notice(context,packet,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(message),token);
                 return new("LocalExileStartRejected",outcome.Reason);
             }
             await Reply(context,packet,LocalExilePackets.StartOpcode,LocalExilePackets.Accepted(),token);

@@ -58,7 +58,7 @@ public static class LocalCollectBoxModule
             if(ok&&op!=1015)await Send(context,packet,0,13,LocalAssetsModule.BagPacket(outcome.Assets!),token);
             if(outcome.State is {} state)await Page(context,packet,state,state.Selected,token);
             if(!ok&&outcome.Reason is {Length:>0} message)
-                await Send(context,packet,0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(message),token);
+                await Send(context,packet,0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(message),token);
             return new("LocalCollectBox"+outcome.Status,outcome.Reason);
         }
     }

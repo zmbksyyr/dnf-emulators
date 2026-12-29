@@ -13,13 +13,13 @@ public static class LocalSelfLoopModule
     private sealed class Last {public long At=long.MinValue/2;public LocalSelfLoopDesk? Desk;}
 
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(Func<bool>? enabled=null,SelfLoopStore? shop=null,Action<uint>? prepare=null,
-        LocalGmPolicy? policy=null,Func<uint,string?>? names=null,Func<uint,int?>? rarity=null)
+        LocalGmPolicy? policy=null,Func<uint,string?>? names=null,Func<uint,int?>? rarity=null,ILocalQuestCatalog? quests=null)
     {
         // 客户端会把包体补零到加密块长，靠它挑出真实长度。
         BodyProbes.Register(LocalSelfLoopPackets.Opcode,new ParseBodyProbe(body=>LocalSelfLoopPackets.Validate(body)));
-        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalSelfLoopPackets.Opcode),new Handler(enabled,shop,prepare,policy,names,rarity));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalSelfLoopPackets.Opcode),new Handler(enabled,shop,prepare,policy,names,rarity,quests));
     }
-    private sealed class Handler(Func<bool>? enabled,SelfLoopStore? shop,Action<uint>? prepare,LocalGmPolicy? policy,Func<uint,string?>? names,Func<uint,int?>? rarity) : IFrameHandler
+    private sealed class Handler(Func<bool>? enabled,SelfLoopStore? shop,Action<uint>? prepare,LocalGmPolicy? policy,Func<uint,string?>? names,Func<uint,int?>? rarity,ILocalQuestCatalog? quests) : IFrameHandler
     {
         private readonly ConditionalWeakTable<GameSession,Last> recent=new();
 
@@ -31,14 +31,37 @@ public static class LocalSelfLoopModule
             async ValueTask Notice(byte[] body)=>await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,
                 LocalServerNoticePackets.Opcode,packet.Sequence,body),token);
             ValueTask Say(string text)=>Notice(LocalServerNoticePackets.SystemLine(text));
+            if(LocalSelfLoopPackets.IsBind(packet.Body))
+            {
+                LocalShortcutService.Bind(context.Session,LocalSelfLoopPackets.ReadBind(packet.Body));
+                return new("ShortcutBound");
+            }
+            bool warp=LocalSelfLoopPackets.IsWarp(packet.Body);
             bool browse=LocalSelfLoopPackets.IsOpen(packet.Body),manage=LocalSelfLoopPackets.IsPick(packet.Body);
             var request=LocalSelfLoopPackets.IsExchange(packet.Body)?LocalSelfLoopPackets.ReadExchange(packet.Body):(LocalSelfLoopRequest?)null;
-            uint ping=request is null&&!browse&&!manage?LocalSelfLoopPackets.ReadPing(packet.Body):0;
+            uint ping=request is null&&!browse&&!manage&&!warp?LocalSelfLoopPackets.ReadPing(packet.Body):0;
             // 账号只从连接本身认，包里不带也不信任何身份。
             if(context.Session.Snapshot.Get<LocalAccountSnapshot>() is not {Selected:{} character} account
                 ||!LocalEntryRules.Owns(account,context.Session.Id))return new("SelfLoopPingIgnored","No character is selected");
             bool open=enabled?.Invoke()!=false;
-            if(!open){await Say("内辅已在 GM 工具里关闭。");return new("SelfLoopClosed","Assist is off");}
+            if(!open)
+            {
+                if(warp)await Notice(LocalSelfLoopPackets.Tip("内辅已在 GM 工具里关闭。"));else await Say("内辅已在 GM 工具里关闭。");
+                return new("SelfLoopClosed","Assist is off");
+            }
+            if(warp)
+            {
+                var to=LocalSelfLoopPackets.ReadWarp(packet.Body);
+                var moved=(await context.Session.SubmitAsync(new LocalTeleportCommand(packet.Sequence,0,0,LocalAssistTeleportDefinition.List,to.Town,to.Area,to.X,to.Y),token)).Outcome
+                    as LocalTeleportOutcome??throw new ProtocolException("Teleport owner omitted its result");
+                if(moved.Result==LocalTeleportStatus.LeaseLost)throw new ProtocolException("Teleport account lease lost");
+                if(moved.Result is LocalTeleportStatus.Used or LocalTeleportStatus.Replay)
+                    foreach(var p in LocalTeleportModule.Arrival(context,character,moved,quests).ToArray())
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,packet.Sequence,p.Body),token);
+                else await Notice(LocalSelfLoopPackets.Tip("现在去不了那里，请确认等级和任务条件，并在城镇里使用。"));
+                await context.RecordResultAsync("AssistTeleport"+moved.Result,JsonSerializer.Serialize(new {to.Town,to.Area,to.X,to.Y,moved.Reason}));
+                return new("AssistTeleport"+moved.Result,moved.Reason);
+            }
             var last=recent.GetOrCreateValue(context.Session);
             LocalAssetsSnapshot Assets()=>context.Session.Snapshot.Get<LocalAssetsSnapshot>()??throw new InvalidDataException("请先进入城镇。");
             if(browse||manage)

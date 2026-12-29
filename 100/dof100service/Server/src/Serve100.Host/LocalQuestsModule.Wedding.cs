@@ -38,7 +38,7 @@ public sealed partial class LocalQuestsModule
                     ((ushort)(accept?31:34),packet.Sequence),context,token);
             string hint=c.Gameplay.Quests.Cleared.ContainsKey(id)?"两项考验均已交付。"
                 :accept?TrialHint(id):"请先在大司祭旁输入“考验接取”。";
-            await SendTrialHint(context,packet.Sequence,hint,token);
+            await SendTrialHint(context,packet.Sequence,"大司祭 · "+hint,token);
             return new("LocalWeddingTrialHint");
         }
     }

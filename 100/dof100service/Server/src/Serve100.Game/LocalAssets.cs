@@ -73,6 +73,9 @@ public interface ILocalAssetsStore
 {
     ValueTask<IPreparedLocalAssetsWrite> PrepareInventoryActionAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalInventoryActionPlan plan,CancellationToken token)
         =>throw new NotSupportedException("Inventory actions are not supported by this store");
+    ValueTask<IPreparedLocalAssetsWrite> PreparePetArtifactSaleAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalAssetsSnapshot next,ImmutableArray<Guid> artifacts,CancellationToken token)
+        =>throw new InvalidDataException("Pet equipment sale storage is unavailable");
     ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentDisassemblyAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalEquipmentDisassemblyPlan plan,CancellationToken token)
         =>throw new NotSupportedException("Equipment disassembly requires catalog-revalidated storage");

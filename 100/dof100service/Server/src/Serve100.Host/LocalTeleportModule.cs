@@ -15,6 +15,16 @@ public static class LocalTeleportModule
         BodyProbes.Register(LocalTeleportPackets.AuraOpcode,new ParseBodyProbe(body=>LocalTeleportPackets.ReadAura(body)));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalTeleportPackets.AuraOpcode),new Handler(quests,prepare));
     }
+    /// <summary>传送成功后让客户端换到新位置的几个包。</summary>
+    internal static IEnumerable<(byte Class,ushort Opcode,byte[] Body)> Arrival(RouteContext context,LocalCharacter? before,LocalTeleportOutcome outcome,ILocalQuestCatalog? quests)
+    {
+        var current=outcome.Account.Selected!;
+        var actor=LocalEntryModule.View(current);
+        yield return (0,23,LocalEntryPackets.Area(actor));
+        foreach(var p in LocalQuestsModule.ScenePackets(before,current,outcome.Assets,context.Session.Snapshot.Get<LocalChannelState>(),quests))
+            yield return (0,p.Opcode,p.Body);
+        yield return (0,24,LocalEntryPackets.Town(actor));
+    }
     private sealed class Handler(ILocalQuestCatalog? quests,Action<uint>? prepare=null):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
@@ -41,13 +51,7 @@ public static class LocalTeleportModule
                 {(1,packet.Opcode,success?LocalTeleportPackets.Accepted():LocalTeleportPackets.Rejected())};
             if(success)
             {
-                var current=outcome.Account.Selected!;
-                var actor=LocalEntryModule.View(current);
-                var channel=context.Session.Snapshot.Get<LocalChannelState>();
-                packets.Add((0,23,LocalEntryPackets.Area(actor)));
-                foreach(var p in LocalQuestsModule.ScenePackets(before,current,outcome.Assets,channel,quests))
-                    packets.Add((0,p.Opcode,p.Body));
-                packets.Add((0,24,LocalEntryPackets.Town(actor)));
+                packets.AddRange(Arrival(context,before,outcome,quests));
                 if(guild)packets.Add((0,13,LocalAssetsModule.BagPacket(outcome.Assets!)));
             }
             var frames=packets.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,packet.Sequence,p.Body)).ToArray();

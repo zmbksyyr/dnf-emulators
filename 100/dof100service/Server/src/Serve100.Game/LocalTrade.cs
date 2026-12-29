@@ -63,6 +63,24 @@ public static class LocalTradeRules
         return(nextA,nextB);
     }
 
+    /// <summary>成交后每个交易格的物品落在哪个背包格。同格先占新建的行，叠加进旧堆的指向那一堆。</summary>
+    public static (ushort TradeSlot,ushort BagSlot)[] Placed(LocalAssetsSnapshot before,LocalAssetsSnapshot after,
+        IEnumerable<KeyValuePair<ushort,LocalTradeOfferItem>> received)
+    {
+        var held=LocalItemRules.All(before).Select(row=>row.InstanceId).ToHashSet();
+        var bag=LocalItemRules.All(after).Where(row=>row.Location==0&&!LocalSharedMaterialRules.IsShared(row)).OrderBy(row=>row.Slot).ToArray();
+        var used=new HashSet<ushort>();var result=new List<(ushort,ushort)>();
+        foreach(var (slot,offer) in received)
+        {
+            var rows=bag.Where(row=>row.Template.TemplateId==offer.Source.Template.TemplateId).ToArray();
+            var row=rows.FirstOrDefault(row=>!held.Contains(row.InstanceId)&&!used.Contains(row.Slot))
+                ??rows.FirstOrDefault(row=>row.Template.Kind==LocalItemKind.Stackable);
+            if(row is null)continue;
+            used.Add(row.Slot);result.Add((slot,row.Slot));
+        }
+        return [..result];
+    }
+
     private static (List<LocalItemAsset> Remaining,List<LocalItemAsset> Moving) Take(LocalAssetsSnapshot assets,LocalTradeOffer give,ILocalPlayerMailPolicy policy)
     {
         if(give.Items.IsDefault || give.Items.Length>MaximumItems || give.Items.Any(x=>x is null))throw Reject(LocalTradeError.Invalid,"Trade offer is malformed");
@@ -88,8 +106,10 @@ public static class LocalTradeRules
         List<LocalItemAsset> received,uint goldOut,uint goldIn,Func<Guid> allocate)
     {
         var added=new List<Guid>();
-        foreach(var source in received)
+        foreach(var given in received)
         {
+            // 整理锁按原主人的角色和格子保存，不随物品转移；带着走会与读回的行不一致，整笔回滚。
+            var source=given.Attributes.NativeSortLocked?given with {Attributes=given.Attributes with {NativeSortLocked=false}}:given;
             uint left=source.Count;
             if(source.Template.Kind==LocalItemKind.Stackable)
                 foreach(var row in rows.Where(x=>x.Location==0 && !LocalSharedMaterialRules.IsShared(x) && x.Slot<=LocalItemRules.BagLastSlot(x,before)
@@ -161,13 +181,13 @@ public sealed record LocalTradeOutcome(LocalTradeStatus Result,LocalAccountSnaps
     public string Status=>Result.ToString();
     public ImmutableArray<IModuleState> StateChanges=>Apply && Account is not null && Assets is not null?[Account,Assets]:[];
 }
-public sealed class LocalTradeExecutor(ICommandExecutor inner) : ICommandExecutor
+public sealed class LocalTradeExecutor(ILocalAssetsStore store,ICommandExecutor inner) : ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
         if(command is not LocalTradeParkCommand park)return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>();var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
-        if(account is null || assets is null || !LocalEntryRules.Owns(account,context.SessionId) || !assets.Current(account)
+        if(account is null || assets is null || !LocalEntryRules.Owns(account,context.SessionId)
             || !LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))
         {
             park.Commit.Refuse(park.Side);
@@ -175,6 +195,8 @@ public sealed class LocalTradeExecutor(ICommandExecutor inner) : ICommandExecuto
         }
         try
         {
+            // 走路保存坐标只推进角色修订号，会话里的背包快照会落后，停住前按当前角色重读。
+            if(!assets.Current(account))assets=await store.ReadAssetsAsync(account,token);
             var result=await park.Commit.ParkAsync(park.Side,account,assets,token);
             return result is null
                 ?new("LocalTrade",new LocalTradeOutcome(LocalTradeStatus.Aborted,account,assets))

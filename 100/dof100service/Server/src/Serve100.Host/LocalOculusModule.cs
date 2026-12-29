@@ -52,7 +52,7 @@ public static partial class LocalOculusModule
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,12,packet.Sequence,
                             LocalOculusPackets.CommandRejected()),token);
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,488,packet.Sequence,
-                            LocalServerNoticePackets.Announcement("当前无法修改普通队伍；只有队长可在原队伍设置一致时重复建队。")),token);
+                            LocalServerNoticePackets.SystemLine("当前无法修改普通队伍；只有队长可在原队伍设置一致时重复建队。")),token);
                         return new("LocalOrdinaryPartyRejected","World party settings/leader mismatch");
                     }
                     var ordinary=await context.Session.SubmitAsync(new LocalOrdinaryPartyCreateCommand(create.KindRaw,create.TitleStyle,
@@ -76,7 +76,7 @@ public static partial class LocalOculusModule
                             LocalPartyPackets.Self(view,title),token);
                     }
                     else if(!party.Accepted)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,488,packet.Sequence,
-                        LocalServerNoticePackets.Announcement("当前无法创建普通队伍，请在普通城镇中结束挑战并退出已有队伍后重试。")),token);
+                        LocalServerNoticePackets.SystemLine("当前无法创建普通队伍，请在普通城镇中结束挑战并退出已有队伍后重试。")),token);
                     return new("LocalOrdinaryParty"+(party.Accepted?"Created":"Rejected"),party.Reason);
                 }
                 bool supported=create.TitleStyle==0&&create.Dungeon==0&&create.Difficulty==5
@@ -157,7 +157,7 @@ public static partial class LocalOculusModule
         // error0 has no useful explanation. Use the existing native UI503 notice;
         // never expose an arbitrary ledger/resource exception as player text.
         if(outcome.Result==LocalOculusStatus.Rejected&&requestOpcode is 12 or 1736)
-            await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(RejectionText(outcome,catalog)));
+            await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(RejectionText(outcome,catalog)));
         if(outcome.Result is LocalOculusStatus.Created or LocalOculusStatus.CreateReplay)
         {
             var party=outcome.Party!;

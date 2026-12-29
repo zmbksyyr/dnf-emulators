@@ -42,7 +42,7 @@ public static class LocalAvatarConversionModule
             {
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,507,packet.Sequence,LocalQuestTicketPackets.Rejected(dto)),token);
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,packet.Sequence,
-                    LocalServerNoticePackets.Announcement(FailureMessage(ex.Message))),token);
+                    LocalServerNoticePackets.SystemLine(FailureMessage(ex.Message))),token);
                 await context.RecordResultAsync("LocalAvatarConversionRejected",ex.Message);return new("LocalAvatarConversionRejected",ex.Message);
             }
             if(dto.Argument1>ushort.MaxValue)throw new ProtocolException("Conversion target exceeds native slot width");
@@ -52,7 +52,7 @@ public static class LocalAvatarConversionModule
             var bodies=new List<(byte Class,ushort Opcode,byte[] Body)>();
             bodies.Add((1,507,outcome.Result==LocalAvatarConversionStatus.Used?LocalQuestTicketPackets.Accepted(dto):LocalQuestTicketPackets.Rejected(dto)));
             if(outcome.Result is LocalAvatarConversionStatus.Rejected or LocalAvatarConversionStatus.PersistenceFailure)
-                bodies.Add((0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+                bodies.Add((0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(
                     outcome.Result==LocalAvatarConversionStatus.PersistenceFailure?"装扮变更保存失败，请稍后重试。":FailureMessage(outcome.Reason))));
             if(outcome.Result is LocalAvatarConversionStatus.Used or LocalAvatarConversionStatus.Replay)
             {

@@ -15,13 +15,13 @@ public static class LocalAvatarCompoundModule
         string hint=reason switch
         {
             "Compound avatar is locked"=>"选中的装扮已锁定。",
-            "Compound avatar has expired"=>"选中的装扮已过期。",
-            "Compound material grade or permission is invalid"=>"请选择本职业可合成的普通或高级装扮。",
-            "Compound requires two different avatars of the same part"=>"请选择两件同部位的装扮。",
-            "Compound avatar lifetimes cannot be mixed"=>"永久装扮与限时装扮不能混合。",
-            "Compound lifetime exceeds the native deadline"=>"合成后的期限超出可保存范围。",
-            "Compound output is not in the native selectable styles"=>"请选择本职业同部位的高级款式或随机款式。",
-            "Compound output ability or job is unavailable"=>"所选属性不适用于该职业或款式。",
+            "Compound avatar has expired"=>"装扮已过期。",
+            "Compound material grade or permission is invalid"=>"材料必须是本职业可合成的普通或高级装扮。",
+            "Compound requires two different avatars of the same part"=>"两件装扮的部位必须相同。",
+            "Compound avatar lifetimes cannot be mixed"=>"有期限和永久装扮不能混合合成。",
+            "Compound lifetime exceeds the native deadline"=>"两件装扮的剩余时间之和超出可保存范围。",
+            "Compound output is not in the native selectable styles"=>"请选择本职业、同部位的高级款式或随机款式。",
+            "Compound output ability or job is unavailable"=>"该款式不能选择这个属性。",
             "Avatar craft source is absent" or "Absolute compound source is absent"=>"请将合成器或次元玄晶放入背包后重选。",
             "Avatar craft source is invalid"=>"请核对合成器或次元玄晶的类型、职业和等级限制。",
             "Avatar craft source is locked"=>"合成器或次元玄晶已锁定。",
@@ -34,7 +34,7 @@ public static class LocalAvatarCompoundModule
             "Avatar craft requires normal material"=>"该合成器需要普通装扮。",
             "Avatar craft requires advanced material"=>"该合成需要高级装扮。",
             "Avatar craft requires rare material"=>"请选择稀有装扮。",
-            "Compound source material table differs" or "Compound job resource is absent"=>"该职业没有对应的装扮合成表。",
+            "Compound source material table differs" or "Compound job resource is absent"=>"本职业没有对应的装扮或属性，已保留所有材料。",
             "Compound source differs from the matched native family" or
             "Compound kind does not match its source resource"=>"请重新选择对应的合成器。",
             "Compound avatar is absent from its bag"=>"请先卸下装扮，再从装扮栏中选择。",
@@ -49,7 +49,7 @@ public static class LocalAvatarCompoundModule
             _=>"请重新选择合成器、装扮和属性。"
         };
         return context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,packet.Sequence,
-            LocalServerNoticePackets.SystemLine("装扮合成未扣材料。"+hint)),token);
+            LocalServerNoticePackets.SystemLine("装扮合成未消耗。"+hint)),token);
     }
     internal static async ValueTask<RouteResult> RejectAsync(RouteContext context,WirePacket packet,CancellationToken token,
         ushort opcode,string outcome,string reason)

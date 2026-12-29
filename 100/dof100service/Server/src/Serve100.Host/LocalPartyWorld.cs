@@ -999,7 +999,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
                 {
                     await SendFramesAsync(peer,sequence,[
                         (1,command,LocalPartyWorldPackets.ChatUnavailable()),
-                        (0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("加入公会后才能使用公会聊天。"))],token);
+                        (0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine("加入公会后才能使用公会聊天。"))],token);
                     return;
                 }
                 // 两种公会输入模式统一用频道 6 转发；物品链接与普通聊天共用 N356。

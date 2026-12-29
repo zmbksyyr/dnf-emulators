@@ -276,7 +276,7 @@ public sealed partial class LocalPartyWorld
         finally{_gate.Release();}
         string why=rejected?.Rejection==LocalDungeonRejection.FatigueUnavailable?"疲劳值不足":"当前状态无法进入";
         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,0,
-            LocalServerNoticePackets.Announcement("无法跟随队长进入副本："+why+"。")),token);
+            LocalServerNoticePackets.SystemLine("无法跟随队长进入副本："+why+"。")),token);
     }
 
     /// <summary>C37：同一组队副本内全员加载完成前扣住。返回 true 表示已扣住（稍后由信箱重放）。</summary>

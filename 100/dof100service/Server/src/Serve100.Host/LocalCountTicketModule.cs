@@ -38,7 +38,7 @@ public static class LocalCountTicketModule
             if(result.Assets is not {} assets)
             {
                 await Send(1,packet.Opcode,rejected);
-                await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(LocalUseItemRules.Notice(result.Reason)));
+                await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(LocalUseItemRules.Notice(result.Reason)));
                 return new("LocalCountTicketRejected",$"{item}; {result.Reason}");
             }
             await Send(1,packet.Opcode,accepted);

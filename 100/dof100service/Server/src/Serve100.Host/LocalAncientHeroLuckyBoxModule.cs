@@ -68,8 +68,8 @@ public static class LocalAncientHeroLuckyBoxModule
                 :LocalAncientHeroLuckyBoxPackets.Rejected());
             if(outcome.Assets is {} projected)
                 Add(0,1987,LocalAncientHeroLuckyBoxPackets.TreasureGauge(checked((int)projected.TreasureGauge)));
-            if(!opened)Add(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(Failure(outcome.Reason)));
-            if(outcome.Mailed)Add(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("背包空间不足，圣者遗物箱奖励已寄往邮箱。"));
+            if(!opened)Add(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(Failure(outcome.Reason)));
+            if(outcome.Mailed)Add(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine("背包空间不足，圣者遗物箱奖励已寄往邮箱。"));
             foreach(var frame in frames)await context.SendAsync(frame,token);
             if(outcome.Mailed)await LocalCommerceModule.ProjectMailAlarmAsync(context,packet.Sequence,outcome.Account,token);
             if(opened&&announcements is not null&&outcome.Account.Selected is {} actor)
@@ -134,9 +134,9 @@ public static class LocalAncientHeroLuckyBoxModule
     }
 
 
-    internal static string Failure(string? reason)=>"圣者遗物箱开启失败："+(reason switch
+    internal static string Failure(string? reason)=>"圣者遗物箱 · "+(reason switch
     {
-        "Asset destination category is full"=>"物品栏对应分类空间不足，请整理背包后再开启。",
+        "Asset destination category is full"=>"请整理背包后再开启。",
         "Mail visible/summary capacity exceeded" or "Visible mailbox is full" or "System mail identity or attachment capacity is invalid"
             =>"背包和邮箱都已满，请先领取信件或整理背包后再开启。",
         "Carried inventory weight would exceed the character limit"=>"获得奖励后会超过角色负重上限。",
@@ -146,7 +146,7 @@ public static class LocalAncientHeroLuckyBoxModule
         "Lucky-box source is absent"=>"背包中没有对应的圣者遗物箱。",
         "Lucky-box account gauge exceeds the PVF maximum"=>"账号宝物能量超出配置范围，请联系服主处理。",
         "Lucky-box source, mode or selected index is invalid"=>"箱子来源、开启方式或所选位置不正确。",
-        "Commit rolled back"=>"保存失败，本次开启已回滚。",
+        "Commit rolled back"=>"保存失败，请稍后重试。",
         null or ""=>"服务端未提供具体原因。",
         // Business reasons only, never exception stacks, private paths or packet prefixes.
         _=>new string(reason.Take(160).Select(c=>char.IsControl(c)?' ':c).ToArray())

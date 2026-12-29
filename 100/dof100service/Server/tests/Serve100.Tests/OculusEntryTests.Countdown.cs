@@ -233,7 +233,7 @@ internal static partial class OculusEntryTests
                 await LocalEntryTests.Send(socket,1736,[],sequence);
                 Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,1736,sequence)).Body);
                 var notice=await LocalEntryTests.ReadExpected(socket,0,488,sequence);
-                Check.Equal((byte)0,notice.Body[0]);
+                Check.Equal((byte)2,notice.Body[0]);
                 Check.Equal(checked((uint)(notice.Body.Length-5)),System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(notice.Body.AsSpan(1,4)));
                 System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
                 Check.Equal("洞察之眼的每日或每周入场次数已用尽。",System.Text.Encoding.GetEncoding(936).GetString(notice.Body,5,notice.Body.Length-5));

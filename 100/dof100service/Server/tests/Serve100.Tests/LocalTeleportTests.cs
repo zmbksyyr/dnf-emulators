@@ -29,6 +29,7 @@ internal static class LocalTeleportTests
         yield return("Teleport catalog recognizes resource type attributes and alternate IDs without authorizing unrelated items",Resources);
         yield return("Teleport potion transaction failure tamper cooldown ownership and reload preserve item and position",Transactions);
         yield return("Teleport from the guild window spends five guild coins and is refused without them",Guild);
+        yield return("Teleport from the assist map is free, has no cooldown and keeps town rules",Assist);
         yield return("Teleport personal aura native point qualification cooldown and cold inventory",Personal);
     }
     private static async Task Guild()
@@ -54,6 +55,18 @@ internal static class LocalTeleportTests
         Check.Equal(LocalTeleportStatus.Used,await Move(use));
         Check.Equal(2u,f.Assets.Items.Single().Count);Check.Equal(Arrival,LocalTownRules.Point(f.Account.Selected!));
         Check.Equal(LocalTeleportStatus.Rejected,await Move(use with {Sequence=8}));
+    }
+    private static async Task Assist()
+    {
+        var f=await LocalGmGameTests.New("assist-warp");
+        var executor=new LocalTeleportExecutor(f.Store,new Catalog(),new Towns(),new FoundationExecutor(),()=>2000000000000);
+        var use=new LocalTeleportCommand(7,0,0,LocalAssistTeleportDefinition.List,39,0,582,177);
+        async Task<LocalTeleportStatus> Move(LocalTeleportCommand command)
+            =>((LocalTeleportOutcome)f.Apply(await executor.ExecuteAsync(command,f.Context,default)).Outcome!).Result;
+        Check.Equal(LocalTeleportStatus.Rejected,await Move(use with {Town=76}));
+        Check.Equal(LocalTeleportStatus.Used,await Move(use));Check.Equal(Arrival,LocalTownRules.Point(f.Account.Selected!));
+        Check.Equal(LocalTeleportStatus.Used,await Move(use with {Sequence=8,X=600}));
+        Check.Equal((ushort)600,f.Account.Selected!.X);Check.True(f.Assets.Items.IsEmpty);
     }
     private static async Task Personal()
     {

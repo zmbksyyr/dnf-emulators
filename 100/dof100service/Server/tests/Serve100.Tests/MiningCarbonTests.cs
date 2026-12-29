@@ -99,7 +99,7 @@ internal static class MiningCarbonTests
             ore+=value;
             Check.Equal(ore,BinaryPrimitives.ReadInt32LittleEndian(sent[2].Body.AsSpan(8)));
             Check.Equal(ore,BinaryPrimitives.ReadInt32LittleEndian(sent[3].Body.AsSpan(8)));
-            Check.Bytes(LocalServerNoticePackets.Announcement($"已获得{value}个兰迪晶炭，矿区余额为{ore}。"),sent[4].Body);
+            Check.Bytes(LocalServerNoticePackets.SystemLine($"已获得{value}个兰迪晶炭，矿区余额为{ore}。"),sent[4].Body);
             sent.Clear();
             Check.Equal("LocalMiningCarbonRejected",(await route.HandleAsync(packet,context,default)).Outcome);
             Check.Equal((byte)0,sent[0].Body[0]);

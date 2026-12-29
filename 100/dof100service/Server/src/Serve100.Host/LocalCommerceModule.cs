@@ -8,20 +8,20 @@ namespace Serve100.Host;
 
 public static class LocalCommerceModule
 {
-    private static string AccountCargoFailure(ushort opcode,LocalCommerceOutcome outcome)
+    private static string AccountCargoFailure(LocalCommerceOutcome outcome)
     {
         string reason=outcome.Result==LocalCommerceStatus.PersistenceFailure?"保存失败，请稍后重试。":outcome.Reason switch
         {
-            "Account cargo opening state has changed"=>"账号金库状态已变化，请重新打开金库。",
-            "Account cargo opening level is insufficient"=>"角色等级未达到账号金库的开通要求。",
-            "Account cargo upgrade materials are insufficient"=>"扩容所需材料不足。",
-            "Account cargo upgrade gold is insufficient"=>"扩容所需金币不足。",
+            "Account cargo opening state has changed"=>"请重新打开金库核对当前容量。",
+            "Account cargo opening level is insufficient"=>"需要角色达到 60 级。",
+            "Account cargo upgrade materials are insufficient"=>$"{outcome.Assets?.AccountCargoCapacity} 格升至 {outcome.Assets?.AccountCargoCapacity+8} 格所需的无色小晶块不足。",
+            "Account cargo upgrade gold is insufficient"=>$"金币不足，当前有 {outcome.Assets?.Gold} 金币。",
             "Account cargo next stage requires its native cash purchase"=>"下一阶段需要在商城购买对应的扩容服务。",
-            "Account cargo is already at its maximum stage"=>"账号金库已达到最大容量。",
+            "Account cargo is already at its maximum stage"=>$"已达到上限 {outcome.Assets?.AccountCargoCapacity} 格。",
             "Account cargo resource is unavailable"=>"账号金库配置暂不可用。",
             _=>"当前账号金库操作条件不满足，请重新确认。"
         };
-        return (opcode==305?"开通账号金库":"扩容账号金库")+"失败："+reason;
+        return "帐号金库 · "+reason;
     }
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> WithCatalog(
         IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes,ILocalCommerceCatalog catalog)
@@ -163,7 +163,7 @@ public static class LocalCommerceModule
             if(opcode is 305 or 306 && outcome.Result is LocalCommerceStatus.Rejected or LocalCommerceStatus.PersistenceFailure)
             {
                 await Ack(LocalCommercePackets.Rejected(outcome.Error));
-                await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(AccountCargoFailure(opcode,outcome)));
+                await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(AccountCargoFailure(outcome)));
                 return new("LocalCommerce"+outcome.Result,outcome.Reason);
             }
             if(outcome.Result is LocalCommerceStatus.Rejected or LocalCommerceStatus.PersistenceFailure)
@@ -177,20 +177,20 @@ public static class LocalCommerceModule
                     await CashLimits(previous);
                 }
                 if(command is LocalMailClaimCommand&&(outcome.Error==0||outcome.Result==LocalCommerceStatus.PersistenceFailure))
-                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(MailClaimFailure(outcome)));
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(MailClaimFailure(outcome)));
                 if(command is LocalCashBuyCommand {Lines:[{Commodity:LocalSkillStyles.Commodity,Ordinary:true}]}
                     &&outcome is {Result:LocalCommerceStatus.Rejected,Error:20,Reason:LocalSkillStyles.AlreadyPurchasedReason,
                         Account.Selected.Gameplay.SkillStyles:not null})
-                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("当前角色已开通技能类型2，请在技能窗口切换，无需重复购买。"));
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine("该角色已永久开通第二套技能，无需重复购买。"));
                 if(command is LocalCashPackageOpenCommand or LocalAvatarBoxCommand)
-                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("打开失败："+(
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine("打开失败："+(
                         outcome.Result==LocalCommerceStatus.PersistenceFailure?"物品保存失败，请稍后重试。"
                         :outcome.PlayerMessage??"服务端校验没有通过，礼盒已保留，请联系管理员查看日志。")));
                 else if(command is LocalCashBuyCommand&&outcome.PlayerMessage is {} cashReason)
-                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("购买失败："+cashReason));
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine("商城 · "+cashReason+"点券未扣除。"));
                 if(command is LocalInventoryDiscardCommand or LocalSellCommand or LocalDisassembleCommand or LocalEquipmentRepairCommand {Quick:1}
                     ||command is LocalNpcBuyCommand)
-                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(InventoryFailure(command,outcome)));
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(InventoryFailure(command,outcome)));
                 return new("LocalCommerce"+outcome.Result,diagnostic);}
             var assets=outcome.Assets??throw new ProtocolException("Commerce result omitted its committed assets");
             switch(command)
@@ -476,14 +476,14 @@ public static class LocalCommerceModule
             ValueTask Mail(bool opening=false)=>ProjectMailboxAsync(context,packet.Sequence,outcome.Account,token,opening);
         }
         internal static string MailClaimFailure(LocalCommerceOutcome outcome)
-            =>"领取失败："+(outcome.Result==LocalCommerceStatus.PersistenceFailure?"物品保存失败，请稍后重试。":outcome.Reason switch
+            =>"邮箱 · 本次领取未取出，"+(outcome.Result==LocalCommerceStatus.PersistenceFailure?"背包变动未能保存，请稍后重试。":outcome.Reason switch
             {
                 "Carried inventory weight would exceed the character limit"=>"负重已满，请先整理背包。",
-                "Carried gold would exceed the prepared level limit"=>"角色携带金币已达到上限，请先存入金库。",
+                "Carried gold would exceed the prepared level limit"=>"领取后金币余额会超过上限。",
                 "Mail transfer requires an exact unlocked, unexpired committed escrow instance"=>"邮件里的物品已过期。",
                 "Mail claim is outside the published mailbox page" or "Mail claim is absent, deleted or already claimed"
-                    or "Mail assets are already claimed"=>"邮件已领取或已删除，请重新打开邮箱。",
-                "Saved ordinary asset has no authoritative weight metadata"=>"客户端资源里没有这件物品。",
+                    or "Mail assets are already claimed"=>"邮件状态有变化，请重新打开邮箱。",
+                "Saved ordinary asset has no authoritative weight metadata"=>"请核对附件资料或数量。",
                 _=>"服务端校验没有通过，不是背包空间问题，请联系管理员查看日志。"
             });
         private static string InventoryFailure(LocalCommerceCommand command,LocalCommerceOutcome outcome)
@@ -495,11 +495,11 @@ public static class LocalCommerceModule
             };
             string reason=outcome.Result==LocalCommerceStatus.PersistenceFailure?"物品保存失败，请稍后重试。":command is LocalNpcBuyCommand&&outcome.PlayerMessage is {} text0?text0:outcome.Reason switch
             {
-                "Disassembly requires equipment from the bag"=>"请从装备背包选择要分解的装备。",
-                "Acquired equipment forbids disassembly"=>"该装备禁止分解。",
-                "Fused equipment cannot be disassembled"=>"融合过的装备不能分解，请先分离。",
-                "PVF prohibits equipment disassembly"=>"该装备的资源规则禁止分解。",
-                "Asset destination category is full"=>"分解材料所在物品栏已满，请整理对应栏位。",
+                "Disassembly requires equipment from the bag"=>"请重新选择装备栏中要分解的物品。",
+                "Acquired equipment forbids disassembly"=>"所选装备中含有禁止分解的物品。",
+                "Fused equipment cannot be disassembled"=>"所选装备已融合，请先分离。",
+                "PVF prohibits equipment disassembly"=>"所选装备中含有禁止分解的物品。",
+                "Asset destination category is full"=>"分解产物放不下，请检查材料栏空位和叠放上限。",
                 "Carried gold would exceed the prepared level limit"=>"角色携带金币已达到上限，请先存入金库或减少携带金币。",
                 "Sale product is unavailable or requires unsupported rules"=>"该物品不允许出售或出售规则尚未接入。",
                 "NPC/shop has no supported binding in the declared dungeon room"=>"当前地下城的商店与资源不符，请重新打开商店。",

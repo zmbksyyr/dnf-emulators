@@ -91,5 +91,5 @@ internal static class LocalSemiRaidParty
 
     public static ValueTask SayAsync(RouteContext context,ushort sequence,string text,CancellationToken token)
         =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,sequence,
-            LocalServerNoticePackets.Announcement(text)),token);
+            LocalServerNoticePackets.SystemLine(text)),token);
 }

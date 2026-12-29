@@ -198,7 +198,7 @@ internal static partial class WisdomTests
             // Independent text/length expectation; do not reuse the notice builder.
             System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
             var message=System.Text.Encoding.GetEncoding(936).GetBytes("时间引导石不足，进入智慧的引导需要18个，请补足材料或使用有效通行证。");
-            var expected=new byte[5+message.Length];BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(1),(uint)message.Length);message.CopyTo(expected,5);
+            var expected=new byte[5+message.Length];expected[0]=2;BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(1),(uint)message.Length);message.CopyTo(expected,5);
             Check.Bytes(expected,(await LocalEntryTests.ReadExpected(socket,0,488,10)).Body);
             var beforeTarget=await Facts();var target=new byte[4];BinaryPrimitives.WriteUInt32LittleEndian(target,LocalWisdomRules.Dungeon);
             await LocalEntryTests.Send(socket,15,target,20);

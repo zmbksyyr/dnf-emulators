@@ -41,7 +41,7 @@ public sealed partial class LocalQuestsModule
                 return await inner.HandleAsync(packet,context,token);
             async ValueTask<RouteResult> Hint(string text)
             {
-                await SendTrialHint(context,packet.Sequence,text,token);
+                await SendTrialHint(context,packet.Sequence,"爱莎 · "+text,token);
                 return new("LocalSoloLessonHint");
             }
             if(phrase=="爱莎指引")return await Hint("单挑、擂台、配合、个人可在这里接取、挑战和交付。独胜、双胜、助阵直接挑战。输入“单挑请教”查看要求。");
@@ -77,12 +77,13 @@ public sealed partial class LocalQuestsModule
             if(action=="挑战")return await entry.EnterLessonAsync(lesson,packet.Sequence,context,token);
             string condition=lesson.Name switch
             {
-                "配合" or "助阵"=>"12 秒内使用两种不同的主动技能并打赢四轮记一次。",
-                "双胜"=>"同一擂台每连胜两轮记一次。",
-                "擂台"=>"打赢四轮记一次。",
-                _=>"每击败一名对手记一次。"
+                "配合"=>"12 秒内接连用两种已学主动技能，并打赢四轮，记一胜。",
+                "助阵"=>"单人助阵按配合训练，12 秒内使用两种不同的已学主动技能并打赢四轮，记一次。",
+                "双胜"=>"同一擂台每连续打倒两人记一次，四人最多两次。",
+                "擂台"=>"四轮连胜记一场擂台胜利。",
+                _=>"每打倒一名对手记一胜。"
             };
-            return await Hint($"{condition}进度 {lesson.Goal-left}/{lesson.Goal}。输入“{lesson.Name}挑战”。");
+            return await Hint($"爱莎旁输入“{lesson.Name}挑战”。进度 {lesson.Goal-left}/{lesson.Goal}。{condition}");
         }
     }
 }

@@ -380,7 +380,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 var target=actor==viewer.Id?context.Session:module._world is null?null:await module._world.ViewableAsync(context.Session,actor,token);
                 if(target?.Snapshot.Get<LocalAccountSnapshot>()?.Selected is not {} shown||shown.Id!=actor)
                 {
-                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("对方已离开当前频道，无法查看信息。"));
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine("对方已离开当前频道，无法查看信息。"));
                     return new("CharacterInformationUnavailable",$"actor={actor}");
                 }
                 await Notice(2,LocalActorProjection.Mode3(context with {Session=target},View(shown)));
@@ -422,7 +422,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                         LocalDungeonPackets.OperationHopeSelectOpcode=>LocalDungeonPackets.OperationHopeSelection(false),
                         _=>LocalDungeonPackets.EntryRejected()
                     });
-                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(refusal));
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(refusal));
                     await context.RecordResultAsync("LocalPartyDungeonGuard",$"role={role}");
                     return new("LocalPartyDungeonGuard",$"role={role}");
                 }
@@ -526,7 +526,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 if(!leave.Accepted)
                 {
                     await Reply(13,LocalPartyPackets.LeaveReply(false));
-                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(
                         "当前无法退出队伍，请先结束挑战、返回城镇并等待加载完成。"));
                     await context.RecordResultAsync("LocalPartyLeave"+leave.Status,leave.Reason);
                     return new("LocalPartyLeave"+leave.Status,leave.Reason);

@@ -37,7 +37,7 @@ public static class LocalTitleItemEvents
     }
 
     public static LocalCharacter Disassembled(LocalCharacter character,LocalAssetsSnapshot before,LocalEquipmentDisassemblyPlan plan)
-        =>Disassembled(character,before,plan.Assets);
+        =>LocalPetArtifactTrade.Remove(Disassembled(character,before,plan.Assets),plan.Artifacts);
 
     internal static LocalCharacter Disassembled(LocalCharacter character,LocalAssetsSnapshot before,LocalAssetsSnapshot after)
     {

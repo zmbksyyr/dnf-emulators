@@ -33,7 +33,7 @@ public static class LocalWatcherBoxModule
             if(result.Account.Selected is {} c)
                 await Send(0,2086,LocalFissureWatcherPackets.Balance(c.Gameplay.Progression.WatcherGauge));
             if(result.Result is LocalWatcherBoxStatus.Rejected or LocalWatcherBoxStatus.PersistenceFailure)
-                await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(LocalUseItemRules.Notice(result.Reason)));
+                await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(LocalUseItemRules.Notice(result.Reason)));
             await context.RecordResultAsync("LocalWatcherBox"+result.Result,$"Slot={use.Slot} Gauge={result.Account.Selected?.Gameplay.Progression.WatcherGauge}");
             return new("LocalWatcherBox"+result.Result,result.Reason);
         }

@@ -244,13 +244,13 @@ internal static class ItemQuickSlotsTests
         // 首次进城只建立基线。
         await Run(64,account,before);Check.Equal(0,lines.Count);
         var bought=With(before,source.Count+3);await Run(64,account,bought);
-        Check.Equal("获得 [测试药水] x3",lines.Single());
+        Check.Equal("测试药水 ×3 已放入"+LocalItemGainNoticeModule.Tab(0,source.Slot),lines.Single());
         await Run(1715);Check.Equal(1,lines.Count);
         // 拾取由客户端自带提示。
         var picked=With(bought,source.Count+5);await Run(43,account,picked);Check.Equal(1,lines.Count);
         // 请求之外入包的物品由下一次请求补发。
         var late=With(picked,source.Count+6);await session.SubmitAsync(new PublishCommand(account,late));
-        await Run(1715);Check.Equal(2,lines.Count);Check.Equal("获得 [测试药水] x1",lines[1]);
+        await Run(1715);Check.Equal(2,lines.Count);Check.Equal("测试药水 ×1 已放入"+LocalItemGainNoticeModule.Tab(0,source.Slot),lines[1]);
         // 开礼盒成功由客户端自带提示；失败时仍补发请求之外的入包。
         var opened=late;
         foreach(string outcome in new[]{"LocalTalismanApplied","LocalLotteryOpened"})
@@ -278,8 +278,9 @@ internal static class ItemQuickSlotsTests
         Check.Equal(0,LocalItemGainNoticeModule.Announced(state,[Delta(held.Slot,held.Template.TemplateId,held.Count-1)]).Count);
         Check.True(LocalItemGainNoticeModule.Announced(state,[Delta(held.Slot,held.Template.TemplateId,held.Count+1)]).Contains(held.Template.TemplateId));
         Check.True(LocalItemGainNoticeModule.Announced(state,[Delta(150,777,1)]).Contains(777));
-        var many=LocalItemGainNoticeModule.Lines(Enumerable.Range(1,20).Select(i=>((uint)i,(long)i)).ToArray(),_=>null).ToArray();
-        Check.True(many.Length>1&&many.All(line=>line.StartsWith("获得 [物品 ",StringComparison.Ordinal)&&line.Length<=60));
+        var many=LocalItemGainNoticeModule.Lines(Enumerable.Range(1,20).Select(i=>((uint)i,(long)i,i%2==0?"材料栏":"消耗品栏")).ToArray(),_=>null,"邮箱 · 甲").ToArray();
+        Check.True(many.Length>1&&many.All(line=>line.Length<=52)
+            &&many.Any(line=>line.StartsWith("邮箱 · 甲 · 已放入材料栏  物品 2 ×2、物品 4 ×4",StringComparison.Ordinal)));
     }
     internal static LocalItemTemplate[] OrdinaryTypes()=>
     [

@@ -86,7 +86,7 @@ public static class LocalAeternaModule
         await Send(context,sequence,0,1546,state.FaceSelection(view.Character),token);
     }
     private static ValueTask Announce(RouteContext context,ushort sequence,string text,CancellationToken token)
-        =>Send(context,sequence,0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("永恒大陆："+text),token);
+        =>Send(context,sequence,0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine("永恒大陆 · "+text),token);
 
     private static async ValueTask<LocalAeternaProgress?> VisitAsync(RouteContext context,View view,CancellationToken token,
         bool sample=true,ImmutableArray<uint> gear=default)
@@ -210,8 +210,8 @@ public static class LocalAeternaModule
             await Send(context,packet.Sequence,0,2019,progress.MonsterBook(catalog.Expedition.Rules),token);
             // 客户端不会自己提示探险经验，通关后由公告说明。
             int gained=session.Snapshot.Get<LocalDungeonState>()!.Definition!.Aeterna!.Experience;
-            await Announce(context,packet.Sequence,progress.Level>=catalog.Expedition.Rules.MaximumLevel?"通关成功，探险等级已满。"
-                :$"通关成功，获得 {gained} 点探险经验，当前探险等级 {progress.Level} 级。",token);
+            await Announce(context,packet.Sequence,progress.Level>=catalog.Expedition.Rules.MaximumLevel?"已通关，探险等级已满。"
+                :$"已通关，获得 {gained} 点探险经验，当前探险等级 {progress.Level}。",token);
             return routed;
 
             // 皮肤仓库的表情页按连接保存，角色进入城镇时发一次。
@@ -282,7 +282,7 @@ public static class LocalAeternaModule
             {
                 await MissionAsync(context,packet.Sequence,rules,state,token);
                 if(rules.Entry(made.Item)!=0)await Send(context,packet.Sequence,0,2020,state.GearBook(),token);
-                if(made.Great)await Announce(context,packet.Sequence,"制作大成功！",token);
+                if(made.Great)await Announce(context,packet.Sequence,"制作大成功",token);
             }
             return new("LocalAeterna"+packet.Opcode,command.ToString());
 
@@ -317,9 +317,9 @@ public static class LocalAeternaModule
                 var failed=result.Outcome as LocalDungeonOutcome;
                 return await Reject(failed?.Rejection switch
                 {
-                    LocalDungeonRejection.MaterialUnavailable=>$"守护神的金币不足，入场需要 {point.Target!.Cost} 个未锁定的金币。",
-                    LocalDungeonRejection.FatigueUnavailable=>"疲劳值不足。",
-                    _=>"入场失败，请重新选择怪物。"
+                    LocalDungeonRejection.MaterialUnavailable=>$"需要 {point.Target!.Cost} 枚未锁定的守护神的金币，本次未扣门票和疲劳。",
+                    LocalDungeonRejection.FatigueUnavailable=>"至少需要 1 点疲劳值，本次未扣门票和疲劳。",
+                    _=>"入场记录保存失败，请稍后再试，本次未扣门票和疲劳。"
                 },failed?.Reason??result.Status);
             }
             lock(view)view.Field=view.Field!.Consume(id,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
@@ -357,14 +357,14 @@ public static class LocalAeternaModule
                 await Announce(context,packet.Sequence,text,token);
                 return new("LocalAeternaSupplyRejected",text);
             }
-            if(Town(context) is not {} account)return await Reject("该道具只能在永恒大陆城镇使用，道具已保留。");
+            if(Town(context) is not {} account)return await Reject("请在永恒大陆城镇使用，未扣道具。");
             var view=Current(context,account);
             if(!way.IsEmpty)
             {
                 int required=world.AreaLevel((byte)way[0]);
-                if(LevelOf(context)<required)return await Reject($"前往该区域需要探险等级 {required} 级，道具已保留。");
+                if(LevelOf(context)<required)return await Reject($"前往该区域需要探险等级 {required} 级，未扣道具。");
                 var c=account.Selected!;
-                if((c.Area,c.X,c.Y)==((ushort)way[0],(ushort)way[1],(ushort)way[2]))return await Reject("已经在卷轴的目的地，道具已保留。");
+                if((c.Area,c.X,c.Y)==((ushort)way[0],(ushort)way[1],(ushort)way[2]))return await Reject("已经在卷轴的目的地，未扣道具。");
             }
             var spent=(await context.Session.SubmitAsync(new LocalAeternaCapsuleCommand(use.Slot,use.TemplateId,capsule),token)).Outcome as LocalAeternaOutcome
                 ??throw new ProtocolException("Expedition owner omitted its result");
@@ -428,7 +428,7 @@ public static class LocalAeternaModule
             if(!ok)
             {
                 refused??=LocalUseItemRules.Notice(outcome!.Reason);
-                await Send(context,packet.Sequence,0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(refused),token);
+                await Send(context,packet.Sequence,0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine("永恒大陆 · "+refused),token);
                 return new("LocalAeternaSpecialRejected",outcome?.Reason??refused);
             }
             if(outcome!.Assets is {} assets)await Send(context,packet.Sequence,0,13,LocalAssetsModule.BagPacket(assets),token);
