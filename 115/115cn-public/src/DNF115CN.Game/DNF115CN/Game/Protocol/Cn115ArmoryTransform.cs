@@ -9,7 +9,7 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115ArmoryTransform(SqliteInventoryStore store, Cn115Inventory inventory, Cn115ShopInventory delivery, Cn115BootstrapOptions options, Cn115Storage? storage = null)
+public sealed partial class Cn115ArmoryTransform(SqliteInventoryStore store, Cn115Inventory inventory, Cn115ShopInventory delivery, Cn115BootstrapOptions options, Cn115Storage? storage = null)
 {
 	public Cn115BoostUpTraining? Training { get; set; }
 
@@ -25,6 +25,8 @@ public sealed class Cn115ArmoryTransform(SqliteInventoryStore store, Cn115Invent
 		PvfEquipmentArmory catalog = inventory.Armory.Catalog;
 		Dictionary<uint, uint> available = store.Armory(character.AccountId, character.Id).ToDictionary((ArmoryItemRecord i) => i.Item, (ArmoryItemRecord i) => i.Quantity);
 		IReadOnlyList<InventoryItemRecord> readOnlyList = store.List(character.AccountId, character.Id);
+		if (request.Items.Any(c => Cn115HolyEquipmentCatalog.IsBaseItem(c.Item)))
+			return SwitchHoly(character, key, identity, request, readOnlyList, available);
 		List<EquipmentReplacement> list = new List<EquipmentReplacement>();
 		List<(uint, uint)> list2 = new List<(uint, uint)>();
 		Dictionary<uint, long> costs = new Dictionary<uint, long>();
@@ -42,6 +44,10 @@ public sealed class Cn115ArmoryTransform(SqliteInventoryStore store, Cn115Invent
 			{
 				throw new InvalidDataException("Transform equipment does not match the requested slot");
 			}
+			bool ascended = catalog.IsAscended(pvfContentRecord);
+			if (ascended && (character.Level < 115 || choice.Space == 36))
+				throw new InvalidDataException("Ascended armor requires a level 115 character and a source instance");
+			uint debit = choice.Item;
 			PvfEquipment115.Material[] array = catalog.TransformCost(pvfContentRecord, request.MaterialGroup) ?? throw new InvalidDataException("No current PVF transform recipe");
 			uint num2;
 			InventoryItemRecord inventoryItemRecord;
@@ -53,7 +59,7 @@ public sealed class Cn115ArmoryTransform(SqliteInventoryStore store, Cn115Invent
 			checked
 			{
 				num2 = ((choice.Space != 36) ? 1u : ((uint)request.Count));
-				if (num2 > catalog.Maximum(pvfContentRecord))
+				if (num2 > catalog.TransformMaximum(pvfContentRecord))
 				{
 					throw new InvalidDataException("Invalid equipment transform quantity");
 				}
@@ -75,18 +81,20 @@ public sealed class Cn115ArmoryTransform(SqliteInventoryStore store, Cn115Invent
 				inventoryItemRecord = readOnlyList.SingleOrDefault((InventoryItemRecord i) => i.Address == new ItemAddress(choice.Space, choice.Slot)) ?? throw new InvalidDataException("Transform source is not owned");
 				pvfContentRecord2 = inventory.Equipment(inventoryItemRecord.Item) ?? throw new InvalidDataException("Missing transform source definition");
 				PvfEquipmentRules.Rule rule2 = inventory.Rule(inventoryItemRecord.Item);
-				if ((object)rule2 == null || rule2.MinimumLevel != 115 || rule2.Type != rule.Type || !catalog.Contains(inventoryItemRecord.Item) || inventoryItemRecord.State.Length != 212 || BinaryPrimitives.ReadUInt32LittleEndian(inventoryItemRecord.State.AsSpan(2)) != inventoryItemRecord.Item || (choice.Space == 3 && choice.Slot != choice.EquipmentSlot) || (choice.Space == 0 && choice.Slot < 9) || inventoryItemRecord.State[13] != 0 || inventoryItemRecord.State[109] != 0 || Cn110InventorySortLocks.Locked(inventoryItemRecord.State) || Cn115ItemExpiration.IsExpired(inventoryItemRecord.State, null, DateTimeOffset.UtcNow, options.LocalPermanentItems))
+				if ((object)rule2 == null || rule2.MinimumLevel != 115 || rule2.Type != rule.Type ||
+					Cn115HolyEquipmentCatalog.IsBaseItem(inventoryItemRecord.Item) || ascended != catalog.IsAscended(pvfContentRecord2) ||
+					(!ascended && !catalog.Contains(inventoryItemRecord.Item)) ||
+					(choice.Space == 3 && choice.Slot != choice.EquipmentSlot) || (choice.Space == 0 && choice.Slot < 9))
 				{
-					throw new InvalidDataException("Invalid, locked, sealed or expired transform source instance");
+					throw new InvalidDataException("Invalid transform source or armor stage");
 				}
-				if (pvfContentRecord2.Sections.TryGetProperty("[impossible contents]", out var value) && value.ToString().Contains("equipment transform", StringComparison.Ordinal))
-				{
-					throw new InvalidDataException("PVF forbids equipment transformation");
-				}
+				CheckSource(inventoryItemRecord, pvfContentRecord2, ascended);
 				if (inventoryItemRecord.Item == choice.Item)
 				{
 					continue;
 				}
+				if (ascended)
+					debit = AscendedStock(pvfContentRecord, rule.Type, available);
 				flag2 = PvfEquipmentArmory.Rarity(pvfContentRecord2) == PvfEquipmentArmory.Rarity(pvfContentRecord);
 				costDiscount = (((object)training == null) ? null : Training.Catalog.Discounts.SingleOrDefault((PvfBoostUpTrainingModeCatalog.CostDiscount d) => d.Step == training.Step && d.State == training.Guide && d.Condition == 0));
 				if ((object)costDiscount != null && choice.Space == 3)
@@ -103,8 +111,8 @@ public sealed class Cn115ArmoryTransform(SqliteInventoryStore store, Cn115Invent
 				goto IL_056d;
 			}
 			IL_076c:
-			required[choice.Item] = checked(required.GetValueOrDefault(choice.Item) + num2);
-			Change(choice.Item, -checked((int)num2));
+			required[debit] = checked(required.GetValueOrDefault(debit) + num2);
+			Change(debit, -checked((int)num2));
 			continue;
 			IL_056d:
 			bool flag3 = (byte)num4 != 0;
@@ -172,7 +180,7 @@ public sealed class Cn115ArmoryTransform(SqliteInventoryStore store, Cn115Invent
 		{
 			throw new InvalidDataException("Not enough equipment in the character armory");
 		}
-		ArmoryChange[] array4 = deltas.Select((KeyValuePair<uint, int> r) => new ArmoryChange(r.Key, available.GetValueOrDefault(r.Key), r.Value, catalog.Maximum(inventory.Equipment(r.Key)), required.GetValueOrDefault(r.Key))).ToArray();
+		ArmoryChange[] array4 = deltas.Select((KeyValuePair<uint, int> r) => new ArmoryChange(r.Key, available.GetValueOrDefault(r.Key), r.Value, catalog.TransformMaximum(inventory.Equipment(r.Key)), required.GetValueOrDefault(r.Key))).ToArray();
 		var payment = new Cn110ArmoryCosts(store, delivery, options, options.ArmoryUseVaultMaterials ? storage : null).Quote(character, readOnlyList, costs);
         Cn115EquipmentCosts.Plan plan = payment.Bag;
 		Cn115ShopInventory cn115ShopInventory = delivery;

@@ -63,7 +63,7 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 
 	public PvfMagicSealCatalog? MagicSeals { get; set; }
 
-	public Cn115EquipmentArmory Armory { get; } = new Cn115EquipmentArmory(store, options, armoryCatalog);
+	public Cn115EquipmentArmory Armory { get; } = new Cn115EquipmentArmory(store, options, armoryCatalog, content);
 
 	public Cn115OptionCollection? OptionCollection { get; set; }
 

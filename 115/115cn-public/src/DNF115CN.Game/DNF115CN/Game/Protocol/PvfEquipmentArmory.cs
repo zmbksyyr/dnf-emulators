@@ -11,6 +11,9 @@ public sealed class PvfEquipmentArmory
 {
 	private readonly HashSet<uint> equipment;
 
+	private readonly HashSet<uint> holyEnabled = new();
+	internal bool HasHolySets { get; }
+
 	private readonly Dictionary<(string Type, int Rarity), uint> limits = new Dictionary<(string, int), uint>();
 
 	private readonly uint maximum;
@@ -47,6 +50,7 @@ public sealed class PvfEquipmentArmory
 		equipment = (from n in Rules.GetProperty("categories").EnumerateObject().SelectMany((JsonProperty p) => p.Value.EnumerateArray())
 			select n.GetUInt32()).Concat(Initial.Select((ArmoryItemRecord n) => n.Item)).ToHashSet();
 		Dictionary<string, JsonElement> dictionary = Rules.GetProperty("journal").EnumerateArray().ToDictionary((JsonElement n) => n.GetProperty("name").GetString());
+		HasHolySets = ReadHolySets(dictionary);
 		maximum = dictionary["max equipment count"].GetProperty("values")[0].GetUInt32();
 		JsonElement property = dictionary["max equipment count by equipment type"].GetProperty("values");
 		for (int num = 0; num < property.GetArrayLength(); num += 3)
@@ -60,10 +64,43 @@ public sealed class PvfEquipmentArmory
 		return equipment.Contains(item);
 	}
 
+	// The enable list also contains accessories and loose pieces. It is not
+	// the list of permanent grants, nor a general journal creation category.
+	private bool ReadHolySets(Dictionary<string, JsonElement> journal)
+	{
+		if (!journal.TryGetValue("holy equipment select", out var selection) ||
+			!journal.TryGetValue("holy equipment enable check", out var enabled)) return false;
+		var seen = new HashSet<int>();
+		foreach (var row in selection.GetProperty("children").EnumerateArray())
+		{
+			var parts = row.GetProperty("children").EnumerateArray().ToArray();
+			var sets = parts.Where(p => p.GetProperty("name").GetString() == "partset")
+				.SelectMany(p => p.GetProperty("values").EnumerateArray()).ToArray();
+			if (sets.Length != 1 || !sets[0].TryGetInt32(out int set) || !seen.Add(set) ||
+				Cn115HolyEquipmentCatalog.BaseItems(set) is not { } expected ||
+				!expected.Order().SequenceEqual(ListItems(parts).Order())) return false;
+		}
+		if (seen.Count != Cn115HolyEquipmentCatalog.SetIndices.Count) return false;
+		foreach (var row in enabled.GetProperty("children").EnumerateArray())
+			holyEnabled.UnionWith(ListItems(row.GetProperty("children").EnumerateArray()));
+		return holyEnabled.Count != 0;
+
+		static IEnumerable<uint> ListItems(IEnumerable<JsonElement> parts) =>
+			parts.Where(p => p.GetProperty("name").GetString() == "list")
+				.SelectMany(p => p.GetProperty("values").EnumerateArray()).Select(v => v.GetUInt32());
+	}
+
+	internal bool IsHolyEnabled(uint id) => holyEnabled.Contains(id);
+
+	internal bool IsAscended(PvfContentRecord item) =>
+		IsHolyEnabled(checked((uint)item.Id)) && !Cn115HolyEquipmentCatalog.IsBaseItem((uint)item.Id) &&
+		PvfEquipmentRules.Read(item) is { MinimumLevel: 115, Type: "[coat]" or "[shoulder]" or "[pants]" or "[shoes]" or "[waist]" }
+		&& Rarity(item) == "epic";
+
 	public PvfEquipment115.Material[]? TransformCost(PvfContentRecord item, int materialGroup)
 	{
 		PvfEquipmentRules.Rule rule = PvfEquipmentRules.Read(item);
-		if ((object)rule == null || !Contains(checked((uint)item.Id)))
+		if ((object)rule == null || (!Contains(checked((uint)item.Id)) && !IsAscended(item)))
 		{
 			return null;
 		}
@@ -158,6 +195,7 @@ public sealed class PvfEquipmentArmory
 
 	public PvfEquipment115.Material[]? CreationCost(uint item, int materialGroup)
 	{
+		if (Cn115HolyEquipmentCatalog.IsBaseItem(item)) return null;
 		foreach (JsonElement item2 in Rules.GetProperty("journal").EnumerateArray().Single((JsonElement n) => n.GetProperty("name").GetString() == "create cost")
 			.GetProperty("children")
 			.EnumerateArray())
@@ -185,18 +223,16 @@ public sealed class PvfEquipmentArmory
 	}
 
 	public uint Maximum(PvfContentRecord source)
+		=> Contains(checked((uint)source.Id)) ? StockLimit(source) : 0;
+
+	// C2260 can return ascended armor which has no ordinary category entry.
+	// Keep Maximum/Contains unchanged for extraction, creation and disassembly.
+	internal uint TransformMaximum(PvfContentRecord source)
+		=> Contains(checked((uint)source.Id)) || IsAscended(source) ? StockLimit(source) : 0;
+
+	internal uint StockLimit(PvfContentRecord source)
 	{
-		checked
-		{
-			if (Contains((uint)source.Id))
-			{
-				PvfEquipmentRules.Rule rule = PvfEquipmentRules.Read(source);
-				if ((object)rule != null)
-				{
-					return limits.GetValueOrDefault((rule.Type, (int)PvfNpcShopCatalog.Scalar(source, "[rarity]")), maximum);
-				}
-			}
-			return 0u;
-		}
+		var rule = PvfEquipmentRules.Read(source);
+		return rule == null ? 0 : limits.GetValueOrDefault((rule.Type, checked((int)PvfNpcShopCatalog.Scalar(source, "[rarity]"))), maximum);
 	}
 }

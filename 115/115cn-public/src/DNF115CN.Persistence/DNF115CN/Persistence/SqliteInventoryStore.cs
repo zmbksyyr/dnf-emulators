@@ -188,7 +188,14 @@ public sealed partial class SqliteInventoryStore(SqliteConnectionFactory factory
 	public IReadOnlyList<ArmoryItemRecord> Armory(long account, long character)
 	{
 		using SqliteConnection sqliteConnection = factory.Open();
+		return ReadArmory(sqliteConnection, null, account, character);
+	}
+
+	private static IReadOnlyList<ArmoryItemRecord> ReadArmory(SqliteConnection sqliteConnection,
+		SqliteTransaction? tx, long account, long character)
+	{
 		using SqliteCommand sqliteCommand = sqliteConnection.CreateCommand();
+		sqliteCommand.Transaction = tx;
 		sqliteCommand.CommandText = "SELECT a.item_id,a.quantity FROM character_armory_item a JOIN character c ON c.character_id=a.character_id WHERE c.account_id=$account AND c.character_id=$character ORDER BY a.item_id";
 		sqliteCommand.Parameters.AddWithValue("$account", account);
 		sqliteCommand.Parameters.AddWithValue("$character", character);
@@ -1619,7 +1626,7 @@ public sealed partial class SqliteInventoryStore(SqliteConnectionFactory factory
 		return (obj != null && obj != DBNull.Value) ? Convert.ToInt32(obj) : 0;
 	}
 
-	public InventoryUseResult? EnhanceOnce(long account, long character, string key, byte[] identity, InventoryItemRecord? target, byte[]? replacement, IReadOnlyList<EquipmentMaterialConsumption> materials, uint expectedGold, uint goldCost, IReadOnlyList<EquipmentSharedConsumption> shared, byte[] response, uint? replacementItem = null, InventoryUseCooldown? cooldown = null, IReadOnlyList<CashShopDelivery>? deliveries = null, IReadOnlyList<EquipmentReplacement>? replacements = null, IReadOnlyList<ArmoryChange>? armory = null, IReadOnlyList<OptionCollectionChange>? collection = null, byte[]? replacementFusion = null, NpcFavorChange? npcFavor = null, IReadOnlyList<EquipmentRelocation>? relocations = null, EmblemUpgradeProgressChange? emblemProgress = null, EquipmentAccountGoldConsumption? accountGold = null, bool returnDestroyedFusion = false, DevilContractUse? devilUse = null, CharacterFatigueConsumption? fatigue = null, BoostUpTrainingState? trainingMission = null, IReadOnlyList<InventoryCraftRevision>? craftRevisions = null, byte[]? replacementAuxiliary = null, SubjugationProgress? subjugation = null, ArmoryExtractionQuota? extractionQuota = null, IReadOnlyList<EquipmentMaterialConsumption>? vaultMaterials = null, ushort vaultInitialCapacity = 24, Cn110ExpertJobChange? expertJob = null, Cn110UpgradePotionCheck? potionCheck = null, Cn110MonsterGrade? monsterGrade = null, bool allowMaterialMetadata = false, AdventureCheckpoint? adventureR380 = null, DiregieUnlockChange? diregieUnlock = null, int? sacrosanctAccountLimit = null, SpecialDungeonMail? mail = null, IReadOnlyList<(int Offset, int Length)>? allowedStateByteRanges = null, long? titleLotterySource = null)
+	public InventoryUseResult? EnhanceOnce(long account, long character, string key, byte[] identity, InventoryItemRecord? target, byte[]? replacement, IReadOnlyList<EquipmentMaterialConsumption> materials, uint expectedGold, uint goldCost, IReadOnlyList<EquipmentSharedConsumption> shared, byte[] response, uint? replacementItem = null, InventoryUseCooldown? cooldown = null, IReadOnlyList<CashShopDelivery>? deliveries = null, IReadOnlyList<EquipmentReplacement>? replacements = null, IReadOnlyList<ArmoryChange>? armory = null, IReadOnlyList<OptionCollectionChange>? collection = null, byte[]? replacementFusion = null, NpcFavorChange? npcFavor = null, IReadOnlyList<EquipmentRelocation>? relocations = null, EmblemUpgradeProgressChange? emblemProgress = null, EquipmentAccountGoldConsumption? accountGold = null, bool returnDestroyedFusion = false, DevilContractUse? devilUse = null, CharacterFatigueConsumption? fatigue = null, BoostUpTrainingState? trainingMission = null, IReadOnlyList<InventoryCraftRevision>? craftRevisions = null, byte[]? replacementAuxiliary = null, SubjugationProgress? subjugation = null, ArmoryExtractionQuota? extractionQuota = null, IReadOnlyList<EquipmentMaterialConsumption>? vaultMaterials = null, ushort vaultInitialCapacity = 24, Cn110ExpertJobChange? expertJob = null, Cn110UpgradePotionCheck? potionCheck = null, Cn110MonsterGrade? monsterGrade = null, bool allowMaterialMetadata = false, AdventureCheckpoint? adventureR380 = null, DiregieUnlockChange? diregieUnlock = null, int? sacrosanctAccountLimit = null, SpecialDungeonMail? mail = null, IReadOnlyList<(int Offset, int Length)>? allowedStateByteRanges = null, long? titleLotterySource = null, HolyArmoryChange? holyArmory = null)
 	{
 		if (deliveries == null)
 		{
@@ -1700,7 +1707,7 @@ public sealed partial class SqliteInventoryStore(SqliteConnectionFactory factory
 			}
 			flag4 = flag2;
 		}
-		bool flag7 = flag4 || ((object)target == null && (replacement != null || (deliveries.Count == 0 && replacements.Count == 0 && relocations.Count == 0 && collection.Count == 0 && (object)npcFavor == null && (object)devilUse == null && (object)fatigue == null && monsterGrade == null))) || (replacement != null && (replacement.Length != 212 || BinaryPrimitives.ReadUInt32LittleEndian(replacement.AsSpan(2)) != (replacementItem ?? target.Item)));
+		bool flag7 = flag4 || ((object)target == null && (replacement != null || (deliveries.Count == 0 && replacements.Count == 0 && relocations.Count == 0 && collection.Count == 0 && (object)npcFavor == null && (object)devilUse == null && (object)fatigue == null && monsterGrade == null && holyArmory == null))) || (replacement != null && (replacement.Length != 212 || BinaryPrimitives.ReadUInt32LittleEndian(replacement.AsSpan(2)) != (replacementItem ?? target.Item)));
 		if (!flag7)
 		{
 			bool flag2;
@@ -1866,6 +1873,8 @@ public sealed partial class SqliteInventoryStore(SqliteConnectionFactory factory
 						return ((ReadOnlySpan<byte>)array2.AsSpan()).SequenceEqual((ReadOnlySpan<byte>)(byte[])sqliteDataReader[0]) ? new InventoryUseResult(Replayed: true, (byte[])sqliteDataReader[1]) : null;
 					}
 				}
+				if (holyArmory != null && !ApplyHolyArmory(connection, transaction, account, character, holyArmory, armory))
+					return null;
 				if (monsterGrade != null && !AdvanceMonsterGrade(connection,transaction,character,monsterGrade)) return null;
                 if (potionCheck != null && ReadUpgradePotion(connection, transaction, account, character, potionCheck.Mode, potionCheck.Now) != potionCheck.Effect) return null;
                 if (!AdvanceCraftRevisions(connection, transaction, character, craftRevisions, array2))

@@ -963,15 +963,17 @@ public sealed class ServerComposition : IAsyncDisposable
 				{
 					Storage = cn115Storage
 				});
-				handlers.Add(new Cn115ArmoryTransformHandler(characters, new Cn115ArmoryTransform(new SqliteInventoryStore(database), inventory, cn115ShopInventory2, config.Game.Bootstrap, cn115Storage)
+				var armoryTransform = new Cn115ArmoryTransform(new SqliteInventoryStore(database), inventory, cn115ShopInventory2, config.Game.Bootstrap, cn115Storage)
 				{
 					Training = training
-				}, inventory, config.Game.Bootstrap, log)
+				};
+				handlers.Add(new Cn115ArmoryTransformHandler(characters, armoryTransform, inventory, config.Game.Bootstrap, log)
 				{
 					Storage = cn115Storage
 				});
 				if (live != null && pvfContentStore != null)
 				{
+					handlers.Add(new Cn115HolyEquipmentHandler(characters, armoryTransform, inventory, log));
 					var morphStore = new SqliteInventoryStore(database);
 					var morph = new Cn115WeaponMorph(morphStore, inventory, config.Game.Bootstrap, TimeProvider.System)
 						{ Restricted = item => training?.Restrictions?.Read(item) != null };

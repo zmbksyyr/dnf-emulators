@@ -11,7 +11,7 @@ using DNF115CN.Protocol.Game;
 
 namespace DNF115CN.Game.Protocol;
 
-public sealed class Cn115EquipmentArmory(SqliteInventoryStore store, Cn115BootstrapOptions options, PvfEquipmentArmory? catalog = null)
+public sealed class Cn115EquipmentArmory(SqliteInventoryStore store, Cn115BootstrapOptions options, PvfEquipmentArmory? catalog = null, PvfContentStore? content = null)
 {
 	public PvfEquipmentArmory Catalog => catalog ?? PvfEquipmentArmory.Default;
 
@@ -27,15 +27,43 @@ public sealed class Cn115EquipmentArmory(SqliteInventoryStore store, Cn115Bootst
 		diregie = first.Groups.Values.SelectMany(group => group.Upgrades.Values).ToHashSet();
 	}
 
-	private byte[] BuildExtension(CharacterRecord character)
+	private int WornBaseSet(IReadOnlyList<(ItemAddress Address, uint Item)> equipped)
+	{
+		if (equipped.Count != 5 || content == null) return 0;
+		int suit = 0;
+		foreach (var (address, id) in equipped)
+		{
+			if (!Cn115HolyEquipmentCatalog.TryGetSet(id, out int set) || (suit != 0 && suit != set) ||
+				content.FindEquipment(id) is not { } item || PvfEquipmentRules.Read(item) is not { MinimumLevel: 115 } rule ||
+				rule.Type != Cn115EquipmentSlots.Type(address.Slot) || PvfNpcShopCatalog.Scalar(item, "[part set index]") != set)
+				return 0;
+			suit = set;
+		}
+		return suit;
+	}
+
+	private (IReadOnlyList<ArmoryItemRecord> Stock, byte[] Extension) Snapshot(CharacterRecord character)
 	{
 		byte[] extension = Convert.FromHexString(options.ArmorySnapshotExtensionHex);
-		if (michaela == null || diregie == null) return extension;
 		if (extension.Length != EquipmentArmoryCn115.ExtensionSize)
 			throw new InvalidDataException("Invalid armory extension");
 		// 仅按当前穿戴计算五件防具的阶段，库存和背包不能提升角色进度。
-		var (set, equipped) = store.ArmoryEquipmentView(character.AccountId, character.Id);
+		var (stock, set, equipped) = store.ArmorySnapshot(character.AccountId, character.Id);
+		if (character.Level >= 115 && Cn115HolyEquipmentCatalog.IsHolySetIndex(set) && Catalog.HasHolySets)
+		{
+			// Only repair existing unlocks. Ascended pieces have stage 2 as well
+			// but, unlike a complete base suit, cannot change the active set.
+			int next = WornBaseSet(equipped);
+			if (next == 0) next = set;
+			var bases = Cn115HolyEquipmentCatalog.AllBaseItems;
+			if (next != set || stock.Count(i => i.Quantity > 0 && Cn115HolyEquipmentCatalog.IsBaseItem(i.Item)) < bases.Count)
+			{
+				store.ReconcileHolyArmory(character.AccountId, character.Id, set, next, bases, equipped);
+				(stock, set, equipped) = store.ArmorySnapshot(character.AccountId, character.Id);
+			}
+		}
 		BinaryPrimitives.WriteInt32LittleEndian(extension.AsSpan(60), set);
+		if ((michaela == null || diregie == null) && set == 0) return (stock, extension);
 		extension.AsSpan(64, 20).Clear();
 		foreach (var item in equipped)
 		{
@@ -43,7 +71,7 @@ public sealed class Cn115EquipmentArmory(SqliteInventoryStore store, Cn115Bootst
 			int stage = ArmorStage(item.Item);
 			BinaryPrimitives.WriteInt32LittleEndian(extension.AsSpan(64 + (item.Address.Slot - 14) * 4), stage);
 		}
-		return extension;
+		return (stock, extension);
 	}
 
 	public void Initialize(CharacterRecord character)
@@ -71,8 +99,9 @@ public sealed class Cn115EquipmentArmory(SqliteInventoryStore store, Cn115Bootst
     public byte[] Build(GameConnectionState connection, CharacterRecord character)
 	{
 		Initialize(character);
-		byte[] array = EquipmentArmoryCn115.Build(from i in store.Armory(character.AccountId, character.Id)
-			select new EquipmentArmoryCn115.Entry(i.Item, i.Quantity), BuildExtension(character));
+		var (stock, extension) = Snapshot(character);
+		byte[] array = EquipmentArmoryCn115.Build(from i in stock
+			select new EquipmentArmoryCn115.Entry(i.Item, i.Quantity), extension);
 		using MemoryStream memoryStream = new MemoryStream();
 		using (ZLibStream zLibStream = new ZLibStream(memoryStream, CompressionLevel.Optimal, leaveOpen: true))
 		{
