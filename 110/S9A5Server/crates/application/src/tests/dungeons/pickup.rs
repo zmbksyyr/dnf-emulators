@@ -312,6 +312,9 @@ fn v50_story_result_wear_and_retry_restore_only_the_current_slots() -> anyhow::R
     wear[11] = 3;
     wear[12] = 14;
     let mut recent = crate::replay::RecentRequests::default();
+    // 结算前静默的穿戴请求不能占用结算后的序号。
+    assert!(recent.dispatch(&app, &mut s, 19, 1, &wear, 3)?.is_empty());
+    assert_eq!(app.db.assets(2)?, before);
     app.dispatch(&mut s, 46, &[], 3)?;
     let base_fame = app.db.get(2)?.fame(
         &app.resources.catalog,
