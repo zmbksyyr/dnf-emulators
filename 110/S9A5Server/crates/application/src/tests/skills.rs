@@ -484,3 +484,119 @@ fn v50_first_job_grants_replace_paid_rank_after_shortcut_move() -> anyhow::Resul
     }
     Ok(())
 }
+
+#[test]
+fn old_awakening_rank_is_saved_once_after_entry_succeeds() -> anyhow::Result<()> {
+    let path = std::env::temp_dir().join(format!("s9-awakening-{}.sqlite", Session::serial()));
+    let app = App::fixture(&path, None)?;
+    let (mut session, _) = login(&app, 11, 1);
+    dispatch(&app, &mut session, 7, &[]);
+    let original = app.db.get(2)?;
+    let old = app.db.change(2, |role| {
+        let r = role.skills.iter_mut().find(|r| r.id == 57).unwrap();
+        assert_eq!((r.floor, r.level), (13, 13));
+        r.floor = 1;
+        r.level = 1;
+        Ok(role.skills.clone())
+    })?;
+    dispatch(&app, &mut session, 4, &[1, 0]);
+    let sql = rusqlite::Connection::open(&path)?;
+    let fail = "CREATE TRIGGER reject_rank AFTER UPDATE OF state ON characters
+                BEGIN SELECT RAISE(ABORT,'rank rollback'); END;";
+    sql.execute_batch(fail)?;
+    // 其他频道沿用自身的入场及战局恢复事务。
+    let (other, _) = login(&app, 91, 1);
+    assert_eq!(other.role.as_ref().unwrap().skills, old);
+    let error = app.dispatch(&mut session, 666, &[], 1).unwrap_err();
+    assert!(format!("{error:#}").contains("rank rollback"));
+    assert_eq!(session.role.as_ref().unwrap().skills, old);
+    assert_eq!(app.db.get(2)?.skills, old);
+    sql.execute_batch("DROP TRIGGER reject_rank")?;
+    let town = app.dispatch(&mut session, 666, &[], 2)?;
+    assert!(town.contains(&wire::character::skill_book(&original, &app.resources.catalog)?));
+    assert_eq!(app.db.get(2)?.skills, original.skills);
+    sql.execute_batch(fail)?;
+    let (fresh, _) = login(&app, 11, 1);
+    assert_eq!(fresh.role.as_ref().unwrap().skills, original.skills);
+    drop(sql);
+    drop(app);
+    std::fs::remove_file(path)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对缪斯一觉主动技能随等级成长并保留快捷栏"]
+fn v50_muse_first_awakening_skill_grows_with_level() -> anyhow::Result<()> {
+    use anyhow::Context;
+    use game::quests::ProgressRepository;
+
+    let app = App::fixture_from_config(&crate::Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig {
+            path: std::env::var_os("S9A5_PVF_INPUT").context("缺少 PVF")?.into(),
+        }),
+        ..Default::default()
+    })?;
+    let catalog = &app.resources.catalog;
+    let id = app.db.role_at_slot(1)?.id;
+    let active = |role: &game::Role| {
+        let row = role.skills.iter().find(|r| r.id == 57).unwrap();
+        (row.floor, row.level, row.slot)
+    };
+    let slot = app.db.change(id, |role| {
+        assert_eq!((role.job, role.grow), (16, 1));
+        role.level = 54;
+        role.skills.clear();
+        role.set_awakening(catalog, 1)?;
+        let (floor, rank, from) = active(role);
+        assert_eq!((floor, rank), (1, 1));
+        let to = if from == 13 { 12 } else { 13 };
+        role.bind(catalog, from.try_into()?, to)?;
+        let gap = catalog.experience[54] - role.cumulative_experience(catalog)?;
+        role.gain_experience(catalog, gap)?;
+        assert_eq!(role.level, 55);
+        assert_eq!(active(role), (2, 2, u16::from(to)));
+        Ok(u16::from(to))
+    })?;
+    for (level, stage, rank, count, points) in [
+        (68, 1, 4, 13, (7110, 21)),
+        (95, 2, 10, 14, (13320, 48)),
+        (101, 3, 11, 16, (14970, 54)),
+    ] {
+        if stage == 3 {
+            app.db.record_progress(id, resources::quests::quest_progress_id(22468), |p| {
+                p.claimed = true;
+                Ok(())
+            })?;
+        }
+        app.db.change(id, |role| {
+            role.level = level;
+            role.experience = None;
+            role.set_awakening(catalog, stage)
+        })?;
+        let saved = app.db.get(id)?;
+        assert_eq!(active(&saved), (rank, rank, slot));
+        assert_eq!(saved.skills.len(), count);
+        assert!(saved.skills.iter().all(|r| r.level == r.floor));
+        assert!(saved.skills.iter().any(|r| r.id == 56 && r.floor == 1));
+        let second = saved.skills.iter().find(|r| r.id == 65);
+        assert_eq!(second.map(|r| r.floor), (stage == 3).then_some(4));
+        assert_eq!(saved.points(catalog)?, points);
+        // 旧存档只有一觉首级。入城应补齐该行，不能重置其它赠予或移动快捷栏。
+        app.db.change(id, |role| {
+            let row = role.skills.iter_mut().find(|r| r.id == 57).unwrap();
+            row.floor = 1;
+            row.level = 1;
+            Ok(())
+        })?;
+        let (mut s, town) = login(&app, 11, 1);
+        assert!(town.contains(&wire::character::skill_book(&saved, catalog)?));
+        assert_eq!(s.role.as_ref().unwrap().skills, saved.skills);
+        assert_eq!(app.db.get(id)?.skills, saved.skills);
+        for direction in [0, 1] {
+            assert!(app.dispatch(&mut s, 29, &[0, 1, 57, 0, direction, 1, 0], 1).is_err());
+            assert_eq!(app.db.get(id)?.skills, saved.skills);
+        }
+    }
+    Ok(())
+}

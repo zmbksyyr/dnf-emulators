@@ -79,11 +79,14 @@ impl App {
         if confirm_guide {
             next.tutorial_boss = None;
         }
+        let mut grew_awakening = false;
         let entry = if op == 666
             && s.scene == Scene::Selection
             && let Some(id) = s.selected
         {
-            let entry = self.town_entry(id)?;
+            let mut entry = self.town_entry(id)?;
+            grew_awakening = s.channel == 11 && std::sync::Arc::make_mut(&mut entry.role)
+                .grow_first_awakening(&self.resources.catalog)?;
             next.role = Some(entry.role.clone());
             Some(entry)
         } else {
@@ -133,6 +136,14 @@ impl App {
         self.commit_solo(s, &mut next, solo, tutorial_return, op, now, &mut packets)?;
         self.save_town_location(s, &mut next, op)?;
         if let Some(entry) = entry {
+            // 入城通知预检完成后，旧角色只补已赠的固定主动，保留事务内的其余角色数据。
+            if grew_awakening {
+                self.db.change(entry.role.id, |role| {
+                    role.grow_first_awakening(&self.resources.catalog)?;
+                    ensure!(role.skills == entry.role.skills, "入城时技能已变更");
+                    Ok(())
+                })?;
+            }
             next.batch_offer = None;
             next.town_quests = Some((entry.quests.completed, entry.quests.active).into());
         }
