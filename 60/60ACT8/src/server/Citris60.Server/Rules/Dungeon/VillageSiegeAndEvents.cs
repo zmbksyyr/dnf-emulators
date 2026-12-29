@@ -8,7 +8,6 @@
 // 本文件 L665 起是 EventEffects / EventRuntime 等运营活动代码，与攻城无关，仍在用。
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 using System.Globalization;
-using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Data.Sqlite;
 
@@ -50,15 +49,6 @@ public struct VillageSiegeWindow
 /// </summary>
 public sealed class VillageSiegePolicy
 {
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern uint GetPrivateProfileStringW(
-        string lpAppName, string lpKeyName, string lpDefault,
-        StringBuilder lpReturnedString, uint nSize, string lpFileName);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern uint GetPrivateProfileIntW(
-        string lpAppName, string lpKeyName, int nDefault, string lpFileName);
-
     public bool Enabled { get; set; }
     public bool AlwaysOpen { get; set; }
     public bool Valid { get; set; } = true;
@@ -146,9 +136,8 @@ public sealed class VillageSiegePolicy
                 return _cacheValue;
         }
 
-        var sb = new StringBuilder(4096);
-        uint count = GetPrivateProfileStringW("VillageSiege", "Windows", string.Empty, sb, 4096, path);
-        string windows = sb.ToString();
+        IniFile ini = IniFile.Load(path);
+        string windows = ini.GetString("VillageSiege", "Windows", string.Empty);
         VillageSiegePolicy result;
         bool badChars = false;
         foreach (char c in windows)
@@ -167,10 +156,10 @@ public sealed class VillageSiegePolicy
         else
         {
             result = Parse(
-                GetPrivateProfileIntW("VillageSiege", "Enabled", 0, path) != 0,
-                GetPrivateProfileIntW("VillageSiege", "AlwaysOpen", 0, path) != 0,
+                ini.GetUInt("VillageSiege", "Enabled", 0) != 0,
+                ini.GetUInt("VillageSiege", "AlwaysOpen", 0) != 0,
                 windows);
-            if (count >= 4095)
+            if (windows.Length >= 4095)
                 result.Valid = false;
         }
 
@@ -327,11 +316,6 @@ public readonly record struct VillageSiegeMilestone(uint Wins, uint Item, uint C
 /// </summary>
 public static class VillageSiegeRewardClock
 {
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern uint GetPrivateProfileStringW(
-        string lpAppName, string lpKeyName, string lpDefault,
-        StringBuilder lpReturnedString, uint nSize, string lpFileName);
-
     public const long Interval = 24L * 60L * 60L;
     public const long BuffDuration = 6L * 60L * 60L;
 
@@ -374,11 +358,9 @@ public static class VillageSiegeRewardClock
     {
         string parent = Path.GetDirectoryName(Path.GetFullPath(databasePath)) ?? string.Empty;
         string path = Path.Combine(parent, "village_siege.ini");
-        var sb = new StringBuilder(80);
-        uint count = GetPrivateProfileStringW("VillageSiege", "RewardResetAnchor", "2026-09-28 06:00", sb, 80, path);
-        if (count >= 79)
+        string value = IniFile.ReadString(path, "VillageSiege", "RewardResetAnchor", "2026-09-28 06:00");
+        if (value.Length >= 79)
             return -1;
-        string value = sb.ToString();
         foreach (char c in value)
         {
             if (c > 127)

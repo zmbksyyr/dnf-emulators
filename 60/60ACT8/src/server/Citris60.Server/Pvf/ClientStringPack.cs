@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Citris60.Server;
@@ -50,15 +49,6 @@ public sealed class ClientStringPack
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
     }
 
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern uint GetPrivateProfileIntW(
-        string lpAppName, string lpKeyName, int nDefault, string lpFileName);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern uint GetPrivateProfileStringW(
-        string lpAppName, string lpKeyName, string lpDefault,
-        StringBuilder lpReturnedString, uint nSize, string lpFileName);
-
     public string ClientDir { get; }
     public int Lang { get; }
     public int CodePage { get; }
@@ -82,21 +72,22 @@ public sealed class ClientStringPack
             ClientDir = Path.GetFullPath(clientDir);
             string iniPath = Path.Combine(ClientDir, "citris.ini");
 
-            Lang = File.Exists(iniPath)
-                ? unchecked((int)GetPrivateProfileIntW("Settings", "Lang", 3, iniPath))
-                : 3;
-
-            int spVal = 1;
             if (File.Exists(iniPath))
             {
-                var spRaw = new StringBuilder(32);
-                GetPrivateProfileStringW("Settings", "StringPack", string.Empty, spRaw, (uint)spRaw.Capacity, iniPath);
-                string trimmed = spRaw.ToString().Trim();
+                IniFile ini = IniFile.Load(iniPath);
+                Lang = unchecked((int)ini.GetUInt("Settings", "Lang", 3));
+                int spVal = 1;
+                string trimmed = ini.GetString("Settings", "StringPack", string.Empty).Trim();
                 if (trimmed.Length > 0 && int.TryParse(trimmed, out int parsed))
                     spVal = parsed;
+                StringPackValue = spVal;
+            }
+            else
+            {
+                Lang = 3;
+                StringPackValue = 1;
             }
 
-            StringPackValue = spVal;
             CodePage = MapLangToCodePage(Lang);
             Enabled = StringPackValue == 1;
         }

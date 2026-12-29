@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Runtime.InteropServices;
 
 namespace Citris60.Server;
 
@@ -9,56 +8,8 @@ namespace Citris60.Server;
 /// </summary>
 internal static class ItemScriptSectionHelpers
 {
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern uint GetPrivateProfileIntW(
-        string lpAppName, string lpKeyName, int nDefault, string lpFileName);
-
     public static uint ReadIniUInt(string section, string key, int defaultValue, string filePath)
-    {
-        if (OperatingSystem.IsWindows())
-            return GetPrivateProfileIntW(section, key, defaultValue, filePath);
-
-        return ReadIniUIntManaged(section, key, defaultValue, filePath);
-    }
-
-    private static uint ReadIniUIntManaged(string section, string key, int defaultValue, string filePath)
-    {
-        if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
-            return unchecked((uint)defaultValue);
-
-        try
-        {
-            string currentSection = string.Empty;
-            foreach (string rawLine in File.ReadLines(filePath))
-            {
-                string line = rawLine.Trim();
-                if (line.Length == 0 || line[0] == ';' || line[0] == '#')
-                    continue;
-                if (line[0] == '[' && line[^1] == ']')
-                {
-                    currentSection = line[1..^1].Trim();
-                    continue;
-                }
-                if (!currentSection.Equals(section, StringComparison.OrdinalIgnoreCase))
-                    continue;
-                int eq = line.IndexOf('=');
-                if (eq <= 0)
-                    continue;
-                string k = line[..eq].Trim();
-                if (!k.Equals(key, StringComparison.OrdinalIgnoreCase))
-                    continue;
-                string valText = line[(eq + 1)..].Trim();
-                return int.TryParse(valText, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed)
-                    ? unchecked((uint)parsed)
-                    : unchecked((uint)defaultValue);
-            }
-        }
-        catch
-        {
-            // 读取失败回退默认值
-        }
-        return unchecked((uint)defaultValue);
-    }
+        => IniFile.ReadUInt(filePath, section, key, defaultValue);
 
     public static Dictionary<string, List<List<string>>> ReadQuestFields(string source)
     {
