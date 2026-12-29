@@ -58,7 +58,10 @@ public sealed record LocalAssetsOutcome(LocalAssetsStatus Result, LocalAccountSn
     public ImmutableArray<IModuleState> StateChanges=>!Apply || Assets is null ? [] : Megaphone is {} sent?
         [Account,Assets,sent.Receipt]:ApplyAccount ? [Account,Assets] : [Assets];
 }
-public sealed record LocalAssetsReadCommand : SessionCommand;
+public sealed record LocalAssetsReadCommand : SessionCommand
+{
+    public bool SpaceSync {get;init;}
+}
 public sealed record LocalTownInventoryCommand : SessionCommand;
 public sealed record LocalAssetsMoveCommand(LocalAssetMove Move) : SessionCommand;
 public interface IPreparedLocalAssetsWrite : IDisposable
@@ -419,7 +422,8 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
         var previous=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Result(LocalAssetsStatus status,string? reason=null)=>new("LocalAssets",new LocalAssetsOutcome(status,account,previous,Reason:reason));
         if(!LocalEntryRules.Owns(account,context.SessionId))return Result(LocalAssetsStatus.LeaseLost);
-        bool duelLobby=command is (LocalAssetsMoveCommand or LocalInventorySortCommand)&&LocalAssetsRules.InDuelLobby(account,context.Snapshot);
+        bool duelLobby=command is (LocalAssetsMoveCommand or LocalInventorySortCommand or LocalAssetsReadCommand {SpaceSync:true})
+            &&LocalAssetsRules.InDuelLobby(account,context.Snapshot);
         if(!duelLobby&&!LocalAssetsRules.CanProject(account))return Result(LocalAssetsStatus.Rejected,"Selected character is not loaded");
         try
         {

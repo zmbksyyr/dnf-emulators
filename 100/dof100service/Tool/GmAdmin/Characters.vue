@@ -1,8 +1,9 @@
 <script setup>
 import { ref, shallowRef } from 'vue';
 import { useEventListener, useMutationObserver } from '@vueuse/core';
-import { Badge, Card, Progress, Tabs, TabsContent, TabsList, TabsTrigger, VbenButton } from '@vben-core/shadcn-ui';
-import { ChevronDown, Heart, HeartHandshake, Info, PackageOpen, Settings2, UserRound } from '@lucide/vue';
+import { Badge, Card, Progress, VbenButton } from '@vben-core/shadcn-ui';
+import PageSections from './PageSections.vue';
+import { ChevronDown, Heart, HeartHandshake, PackageOpen, Settings2, UserRound } from '@lucide/vue';
 
 // 只读取业务控制器已渲染的数据。既有表单、角色校验、委托事件和请求均保留在原面板。
 const find = selector => document.querySelector('#content ' + selector);
@@ -23,9 +24,7 @@ function observe(selector, update, options = { childList: true }) {
 const text = selector => find(selector)?.textContent || '';
 
 // 词条编辑、试衣间：窄屏保留同一批节点，切换时不清除未保存的属性和试穿。
-const help = mount('#eo-status');
 const equipment = mount('#eo-body', 'afterbegin');
-const showHelp = ref(false);
 const wardrobe = mount('.fitting-scene', 'afterend');
 const worn = ref(0);
 observe('#fitting-equipped', el => worn.value = el.querySelectorAll('button').length);
@@ -83,28 +82,18 @@ const records = ['roles', 'runs', 'parties', 'records'].map(id => {
   const node = source.closest('.qm-table') || source;
   const heading = node.previousElementSibling;
   heading.hidden = true;
-  return { id, node, title:heading.textContent };
+  return { id, nodes:[node], name:heading.textContent };
 }).filter(Boolean);
 const counts = ref({});
-function labelRows(body) {
-  const headers = body.closest('table').tHead.rows[0].cells;
-  const rows = [...body.rows].filter(row => row.cells.length > 1);
-  for (const row of rows) for (const cell of row.cells) {
-    if (cell.tagName === 'TD' && !cell.querySelector('button'))
-      cell.dataset.label = headers[cell.cellIndex].textContent;
-  }
-  return rows.length;
-}
 for (const record of records) {
   observe('#mercenary-' + record.id, el => {
     if (record.id === 'records') {
       counts.value.records = el.querySelectorAll('dt').length;
       return;
     }
-    counts.value[record.id] = labelRows(el);
-  });
+    counts.value[record.id] = window.GmUI.gridRows(el).length;
+  }, record.id === 'records' ? { childList:true } : { attributeFilter:['data-count'] });
 }
-function place(el, node) { if (el && node.parentElement !== el) el.append(node); }
 
 const wedding = mount('#wedding-summary');
 const marriage = shallowRef(null);
@@ -128,27 +117,23 @@ function filterRaid(key) {
   find('#quota-sections').dataset.filter = key;
 }
 observe('#quota-sections', el => {
-  const total = el.querySelectorAll('tbody tr').length;
-  if (!el.hidden) el.querySelectorAll('tbody').forEach(labelRows);
-  raid.value = el.hidden || !total ? null : [
-    ['all', '全部', total], ['limit', '已达上限', el.querySelectorAll('.raid-no-quota').length],
-    ['active', '进行中', el.querySelectorAll('.quota-badge-active').length],
+  const rows = Array.from(el.querySelectorAll('gm-grid')).flatMap(window.GmUI.gridRows);
+  raid.value = el.hidden || !rows.length ? null : [
+    ['all', '全部', rows.length], ['limit', '已达上限', rows.filter(r=>r.limited).length],
+    ['active', '进行中', rows.filter(r=>r.active).length],
   ];
   if (!raid.value?.some(([key, , count]) => key === raidFilter.value && count)) filterRaid('all');
 }, { childList:true, attributeFilter:['hidden'] });
-observe('[data-legacy-raid-table] tbody', labelRows);
 
 const benefits = mount('#premium-sheet', 'afterbegin');
 const categories = shallowRef([]);
 const category = ref('全部');
 function selectCategory(name) {
   category.value = name;
-  for (const group of find('#premium-table').tBodies)
-    group.hidden = name !== '全部' && group.querySelector('th')?.textContent !== name;
+  find('#premium-table')?.dispatchEvent(new CustomEvent('gm:category',{detail:name}));
 }
-observe('#premium-table', table => {
-  const groups = [...table.tBodies].filter(group => group.rows.length);
-  categories.value = ['全部', ...groups.map(group => group.querySelector('th').textContent)];
+useEventListener(find('#premium-table'), 'gm:categories', ({detail}) => {
+  categories.value = ['全部', ...detail];
   selectCategory(categories.value.includes(category.value) ? category.value : '全部');
 });
 useEventListener(document, 'dnf100:character-selected', () => {
@@ -159,11 +144,6 @@ useEventListener(document, 'dnf100:character-selected', () => {
 </script>
 
 <template>
-  <Teleport v-if="help" :to="help">
-    <VbenButton variant="link" size="sm" :aria-expanded="showHelp" @click="showHelp=!showHelp">
-      <Info class="size-4" />支持范围
-    </VbenButton>
-  </Teleport>
   <Teleport v-for="(item,index) in switches" :key="item.label" :to="item.slot">
     <div class="vc-switch grid grid-cols-2 gap-1 rounded-lg bg-muted p-1" role="group" :aria-label="item.label">
       <VbenButton v-for="(name,n) in item.names" :key="name" type="button" class="h-10 gap-2"
@@ -186,18 +166,7 @@ useEventListener(document, 'dnf100:character-selected', () => {
     <h3 class="mb-4 flex items-center gap-2 font-semibold text-base"><PackageOpen class="size-4 text-primary"/>发放预览</h3>
   </Teleport>
   <Teleport v-if="mercenary" :to="mercenary">
-    <Tabs class="vc-records" default-value="roles" :unmount-on-hide="false">
-      <div class="vb-ui">
-        <TabsList class="grid w-full h-auto grid-cols-2 sm:flex sm:w-fit" aria-label="佣兵记录">
-          <TabsTrigger class="min-h-9 gap-2" v-for="tab in records" :key="tab.id" :value="tab.id">
-            {{tab.title}}<Badge variant="secondary">{{counts[tab.id]}}</Badge>
-          </TabsTrigger>
-        </TabsList>
-      </div>
-      <TabsContent v-for="tab in records" :key="tab.id" :value="tab.id">
-        <div :ref="el=>place(el,tab.node)"></div>
-      </TabsContent>
-    </Tabs>
+    <PageSections class="vc-records" label="佣兵记录" :panes="records" :counts="counts"/>
   </Teleport>
   <Teleport v-if="wedding" :to="wedding">
     <div v-if="marriage" class="grid grid-cols-2 md:grid-cols-3 gap-3 mb-5">

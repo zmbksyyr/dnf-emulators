@@ -50,7 +50,7 @@ public sealed partial class LocalTitleQuestExecutor
             {
                 int key=rule.Category*256+rule.Slot;
                 if(rule.Item==command.Item&&!command.Imported.ContainsKey(key)&&!stored.ContainsKey(key)
-                    &&LocalTitleQuestRules.Remaining(hero,rule)==0)return new(rule.Item,key,Guid.Empty);
+                    &&LocalTitleQuestRules.OnShelf(hero,rule))return new(rule.Item,key,Guid.Empty);
             }
             return null;
         }

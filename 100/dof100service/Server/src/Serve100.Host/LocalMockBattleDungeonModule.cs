@@ -24,7 +24,9 @@ public static class LocalMockBattleDungeonModule
         {
             var session=context.Session;
             var entry=packet.Opcode==16?RequestParser.Enter(packet.Body):null;
-            var world=entry==null?null:MonsterMockBattleCN.FindWorldByDungeon(entry.Dungeon);
+            var world=packet.Opcode==15
+                ?MonsterMockBattleCN.FindWorldByDungeon(LocalDungeonPackets.ReadSelector(packet.Body))
+                :entry==null?null:MonsterMockBattleCN.FindWorldByDungeon(entry.Dungeon);
             if(world==null&&session.Snapshot.Get<LocalDungeonState>()?.MockBattle==null)
                 return await inner.HandleAsync(packet,context,token);
 
@@ -37,14 +39,24 @@ public static class LocalMockBattleDungeonModule
                 if(snapshot.Get<LocalAccountSnapshot>() is not {Phase:LocalEntryPhase.TownReady,Selected:{} actor} account
                     ||!LocalEntryRules.Owns(account,session.Id))
                     return new("LocalMockBattleIgnored","No active town lease");
-                if(entry!=null)
+                if(entry!=null||packet.Opcode==15&&world!=null)
                 {
                     if(world==null||scene.Current(account)||snapshot.Get<LocalTownRecovery>()?.Current(account)==true
                         ||snapshot.Get<LocalChannelState>() is {Kind:not LocalChannelKind.Town}
                         ||parties!=null&&await parties.InPartyAsync(session,token))
                         return await RejectEntry("单人活动只能从城镇进入。");
+                    if(!LocalFestivalCalendar.Active(MonsterMockBattleCN.Event))
+                        return await RejectEntry("阿拉德谋略战活动未开放。");
                     if(!Available(resources,world))
                         return await RejectEntry("未安装阿拉德谋略战第二季地图索引，无法载入战斗。");
+                    if(entry==null)
+                    {
+                        // C15 from the event window prepares the loader without a town gate.
+                        // Keep the session idle until C16 validates and commits the fight.
+                        await Send(1,15,[1,1,0]);
+                        await Send(0,27,LocalDungeonPackets.SelectorPreparation47());
+                        return new("LocalMockBattleSelector",$"dungeon={world.DungeonId}");
+                    }
                     var effect=await session.SubmitAsync(new LocalMockBattleEnter(world,unchecked((int)(entry.NativeExtension??0))),token);
                     if(effect.Outcome is not LocalMockBattleOutcome {Accepted:true,Run:{} started}
                         ||session.Snapshot.Get<LocalDungeonState>() is not {MockBattle:{} admitted} active
@@ -110,9 +122,15 @@ public static class LocalMockBattleDungeonModule
                         var returned=await session.SubmitAsync(new LocalDungeonReturnCommand(),token);
                         if(returned.Outcome is not LocalRevivalOutcome {Result:LocalRevivalStatus.Returned} town)
                             return new("LocalMockBattleReturnRejected");
-                        if(exit==null)await Send(1,42,LocalEntryPackets.Ack());
-                        else await Send(1,72,[1,exit.Action,exit.Option]);
+                        if(exit!=null)await Send(1,72,[1,exit.Action,exit.Option]);
                         await LocalRevivalModule.SendAsync(town,context,packet.Sequence,packet.Opcode,token);
+                        // FreshRoot: C72 commits through the same C42 exit as a retreat.
+                        await Send(0,2,LocalActorProjection.Mode1(context,LocalEntryModule.View(town.Account.Selected!),full:true));
+                        await Send(1,42,LocalEntryPackets.Ack());
+                        await Send(0,13,LocalAssetsModule.CommonInventoryPacket(town.Assets!));
+                        if((await session.SubmitAsync(new LocalMockBattleQuery(),token)).Outcome
+                            is LocalMockBattleOutcome {Accepted:true,Book:{} lobby})
+                            await Send(0,1812,MonsterMockBattleCN.BuildNoti1812(lobby,DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
                         return new("LocalMockBattleReturned");
                     default:
                         // No adjacent rooms, drops, character deaths, or normal dungeon cards.
@@ -132,12 +150,14 @@ public static class LocalMockBattleDungeonModule
                     await Send(0,13,LocalAssetsModule.BagPacket(assets));
                     await Send(0,13,LocalAssetsModule.CommonInventoryPacket(assets));
                 }
-                await Send(0,1812,MonsterMockBattleCN.BuildNoti1812(book,DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+                // Exiting sends the final book with the lobby, after S42.
+                if(packet.Opcode is 39 or 46)
+                    await Send(0,1812,MonsterMockBattleCN.BuildNoti1812(book,DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
                 return true;
             }
             async ValueTask<RouteResult> RejectEntry(string message)
             {
-                await Send(1,16,LocalDungeonPackets.EntryRejected());
+                await Send(1,packet.Opcode,packet.Opcode==15?LocalEntryPackets.Failure(4):LocalDungeonPackets.EntryRejected());
                 await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(message));
                 return new("LocalMockBattleEntryRejected",message);
             }

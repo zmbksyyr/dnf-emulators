@@ -21,28 +21,79 @@ internal static partial class LocalDungeonSettlementTests
         yield return("First-awakening 7123 ordinary story branches select their own mazes and preserve growth",OrdinaryAwakeningStory);
         yield return("First-awakening non-transfer movie room exits cinematic layer by ordinary MOVE_MAP to 53545",AwakeningNonTransferLayerExit);
         yield return("Captive believer3198 actual movie202 ACT destruction commits zero credit and opens penultimate room",CaptiveBelieverCinematic);
+        yield return("Jungle3199 delayed opening movie204 removes only reported slots before moving to room two",JungleOpeningCinematic);
         yield return("Dungeon cinematic actual PVF mushroom garden156 quest3452 layered room toggles in and back without freeze",MushroomGardenLayer);
     }
-    private static async Task CaptiveBelieverCinematic()
+    private static async Task<Fixture> BehemothRoom(ushort id,uint dungeon,uint map)
     {
         using var config=EffectiveConfiguration.Load(Program.Root);
         using var resources=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
-        var quests=new LocalQuestCatalog(resources);quests.Prepare();var quest=quests.Get(3198)!;
+        var quests=new LocalQuestCatalog(resources);quests.Prepare();var quest=quests.Get(id)!;
         var character=TownRouteCatalogTests.Character(26,quest.Required.SelectMany(g=>g).ToArray());
         character=character with {Gameplay=character.Gameplay with {Initialized=true,Quests=character.Gameplay.Quests with
             {Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(quest.Id,new(quest.Hash,[1],ImmutableHashSet<string>.Empty))}}};
-        var definition=new LocalDungeonCatalog(resources,quests).GetForCharacter(4,21,character,quest.Id,[quest.Id])
-            ??throw new InvalidDataException("Quest3198 maze unavailable");
-        var room=definition.Rooms.Single(r=>r.MapId==53363);
-        Check.Equal(10,room.Monsters.Length);Check.Equal(61103U,room.Monsters[9].Code);
-        Check.Equal(1,room.CinematicDestroys.Length);Check.True(room.CinematicDestroys[0] is {Index:9,Movie:202,TriggerIndex:null});
+        var definition=new LocalDungeonCatalog(resources,quests).GetForCharacter(4,dungeon,character,quest.Id,[quest.Id])
+            ??throw new InvalidDataException($"Quest{id} maze unavailable");
+        var room=definition.Rooms.Single(r=>r.MapId==map);
         var fixtureQuests=new LocalGameplayRulesTests.QuestCatalog(new[]{quest}.Concat(quest.Required.SelectMany(g=>g).Distinct().Select(id=>quests.Get(id)!)).ToArray());
-        var f=await Seed("captive-believer3198",room,quests:fixtureQuests);
+        var f=await Seed($"behemoth-{id}",room,quests:fixtureQuests);
         var selected=f.Account.Selected! with {Level=26,Gameplay=f.Account.Selected!.Gameplay with {Quests=character.Gameplay.Quests}};
         using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,selected,f.Assets,default))
         {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
         f.Run=f.Run with {Definition=definition,Room=room,Gate=4,RewardLevel=26,
             InitializedRooms=ImmutableHashSet.Create((room.X,room.Y)),Visited=ImmutableHashSet.Create((room.X,room.Y))};
+        return f;
+    }
+    private static async Task JungleOpeningCinematic()
+    {
+        var f=await BehemothRoom(3199,22,53365);
+        var definition=f.Run.Definition!;var room=definition.Start;
+        Check.True(room.Monsters.Length==5&&room.Monsters.All(m=>m.Code==62988&&m.BlocksRoom));
+        Check.True(room.CinematicDestroys is [{Index:0,Movie:204,TriggerIndex:null},{Index:1,Movie:204,TriggerIndex:null}]);
+        Check.Equal((ushort)402,LocalDungeonNavigation.ActorBase(f.Run));
+        var report=Report(402,ushort.MaxValue,7);
+        var run=f.Run;
+        f.Run=run with {InitializedRooms=[]};
+        CombatRejected(await Combat(f,report),"Opening actors require a confirmed room");
+        f.Run=run with {Definition=definition with {QuestConnections=[]}};
+        CombatRejected(await Combat(f,report),"Opening requires the accepted quest maze");
+        f.Run=run;
+        CombatRejected(await Combat(f,Report(404,ushort.MaxValue,7)),"Repeated monster code cannot authorize another slot");
+        CombatRejected(await Combat(f,Report(402,ushort.MaxValue,6)),"Wrong removal reason");
+        // Recorded order: the player kills slot 1 before its movie event, and APC 407 kills two others.
+        await Kill(f,403);
+        async Task Companion(ushort actor)
+        {
+            var result=(LocalDungeonCombatOutcome)f.Apply(await Combat(f,Report(actor,ushort.MaxValue,0,(0xF111,407,299,1,0)))).Outcome!;
+            Check.Equal(LocalDungeonCombatRules.CompanionVersion,result.ProvenanceVersion);
+        }
+        await Companion(406);
+        var removed=(LocalDungeonCombatOutcome)f.Apply(await Combat(f,report)).Outcome!;
+        Check.True(removed.Result==LocalDungeonCombatStatus.Accepted,removed.Reason??removed.Status);
+        Check.True(removed.ProvenanceVersion==LocalDungeonCinematicDestroy.Version&&removed.ExperienceAward==0&&removed.Drops.IsEmpty);
+        long revision=f.Assets.Revision;
+        Check.Equal(LocalDungeonCombatStatus.Replay,((LocalDungeonCombatOutcome)f.Apply(await Combat(f,report)).Outcome!).Result);
+        Check.Equal(revision,f.Assets.Revision);
+        await Companion(405);
+        Check.True(!f.Run.ClearedRooms.Contains((4,2)));
+        var navigation=new LocalDungeonExecutor(f.Store,new ExitTowns(),new ExitCatalog(definition),new FoundationExecutor(),f.Store,f.Quests,true);
+        var early=(LocalDungeonOutcome)f.Apply(await navigation.ExecuteAsync(new LocalDungeonMoveCommand(3,2){Sequence=99},f.Context,default)).Outcome!;
+        Check.Equal(LocalDungeonStatus.Rejected,early.Result);
+        await Kill(f,404);
+        Check.True(f.Run.ClearedRooms.Contains((4,2))&&!f.Run.DungeonCleared);
+        Check.Equal(1U,f.Account.Selected!.Gameplay.Quests.Active[3199].Remaining.Single());
+        var cold=await new SqliteStateStore(f.Path).ReadAssetsAsync(f.Account,default);
+        Check.True(LocalDungeonCombatRules.ReadCommittedDeath(f.Account,cold,f.Run,room,402).ScriptedRemoval);
+        Check.True(!LocalDungeonCombatRules.ReadCommittedDeath(f.Account,cold,f.Run,room,403).ScriptedRemoval);
+        var move=(LocalDungeonOutcome)f.Apply(await navigation.ExecuteAsync(new LocalDungeonMoveCommand(3,2){Sequence=100},f.Context,default)).Outcome!;
+        Check.True(move.Result==LocalDungeonStatus.RoomStarted,move.Reason??move.Status);Check.Equal(53366U,f.Run.Room!.MapId);
+    }
+    private static async Task CaptiveBelieverCinematic()
+    {
+        var f=await BehemothRoom(3198,21,53363);
+        var room=f.Run.Room!;var definition=f.Run.Definition!;
+        Check.Equal(10,room.Monsters.Length);Check.Equal(61103U,room.Monsters[9].Code);
+        Check.Equal(1,room.CinematicDestroys.Length);Check.True(room.CinematicDestroys[0] is {Index:9,Movie:202,TriggerIndex:null});
         var report=CinematicReport(f,9);
         CombatRejected(await Combat(f,CinematicReport(f,8)),"Reason7 must not remove another ordinary spawn");
         FailDeathReceipt(f,"captive_destroy_fail",report.ActorKey);

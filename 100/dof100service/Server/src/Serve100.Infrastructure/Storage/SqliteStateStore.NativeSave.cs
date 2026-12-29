@@ -127,7 +127,7 @@ public sealed partial class SqliteStateStore
             if(Doc("subjob") is {} subjob)profile=profile with {ExpertJob=NativeSaveExport.ReadExpertJob(subjob)};
             var state=states.GetValueOrDefault(sourceId)??throw new InvalidDataException("角色缺少任务记录。");
             ushort roomBonus=checked((ushort)LocalPcRoomRules.FatigueBonus);
-            ushort fatigueLimit=checked((ushort)((diamond?177:profile.Progression.FatigueLimit)+roomBonus));
+            ushort fatigueLimit=checked((ushort)((diamond?LocalPremiumRules.DiamondFatigueLimit:profile.Progression.FatigueLimit)+roomBonus));
             var progress=profile.Progression with {Experience=(ulong)info.Exp,GrowType=grow,
                 Hp=checked((uint)stats.Get("hp_max")),Mp=checked((uint)stats.Get("mp_max")),
                 FatigueLimit=fatigueLimit,Fatigue=checked((ushort)Math.Max(0,fatigueLimit-info.Used)),FatigueDay=info.Day,

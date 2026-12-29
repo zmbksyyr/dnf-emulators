@@ -104,7 +104,7 @@ public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissur
             var next=state.Clear(recommended);
             if(next.Proper!=state.Proper)WriteFestivalAttendance(sql,uid,doc,next);
         });
-        // Type 5 只在新增推荐地下城的结算收据时出现。同时结清在线整秒，跨周只带入本周时长。
+        // Type 5 来自推荐图首次通关的收据。同时结清在线整秒，跨周只带入本周时长。
         if(recommended>0&&LocalFestivalCalendar.Active(387))IgnoreDamaged(()=>
         {
             string? raw=AdventureDoc(sql,uid,"period_connection");

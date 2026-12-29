@@ -199,8 +199,10 @@ public sealed class LocalFestivalAttendanceExecutor(ILocalFestivalAttendanceStor
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         LocalFestivalAttendanceState? state=null;
         CommandEffect Invalid(string reason)=>new("LocalFestivalAttendance",new LocalFestivalAttendanceOutcome("Invalid",account,state,Reason:reason));
+        // 进决斗场也会自动发 C680(313,0) 刷新窗口，领取和制作仍禁止。
         if(account.Selected is not {} actor||!LocalEntryRules.Owns(account,context.SessionId)
-            ||context.Snapshot.Get<LocalChannelState>()?.Kind is LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel)
+            ||request.Action!=LocalFestivalAction.Query
+                &&context.Snapshot.Get<LocalChannelState>()?.Kind is LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel)
             return Invalid("No eligible selected character");
         try
         {

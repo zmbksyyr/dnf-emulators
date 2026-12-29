@@ -19,7 +19,13 @@ internal static class FestivalAttendanceTests
         yield return("EV2403 recommended death, C43 sand pickup, replay, daily cap and reset",GoldenSand);
         yield return("EV2365 optional visitor, N29 placement, C39 hunt quota and C43 fragments",JoustHunt);
         yield return("EV368/851 Blade-only binding, dungeon facts, levels and daily tiers",Blade);
-        if(Program.ExternalFixtures.Length!=0)yield return("EV2208 EV313 reward templates match both PVF tables",Resources);
+        yield return("EV368 N1588 displays zero for accounts without a Blade and tracks the registered roster index",BladeRoster);
+        yield return("EV368 C5 echoed ID registers only the new Blade via C681 and persists the roster index mapping",BladeCreation);
+        if(Program.ExternalFixtures.Length!=0)
+        {
+            yield return("EV2208 EV313 reward templates match both PVF tables",Resources);
+            yield return("EV313 C95 timed gift mail transfers into inventory once",TimedMail);
+        }
     }
 
     private static readonly DateTimeOffset First=new(2026,12,22,12,0,0,TimeSpan.FromHours(8));
@@ -89,10 +95,10 @@ internal static class FestivalAttendanceTests
         public bool JoustReady=>true;
         public int? Rarity(uint template)=>null;
     }
-    private sealed class Ping:IFrameHandler
+    private sealed class Ping(string outcome="LocalPing"):IFrameHandler
     {
         public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
-            =>ValueTask.FromResult(new RouteResult("LocalPing"));
+            =>ValueTask.FromResult(new RouteResult(outcome));
     }
     private sealed record SandScene(LocalDungeonState Scene):SessionCommand,IModuleOutcome
     {
@@ -362,6 +368,18 @@ internal static class FestivalAttendanceTests
         await Send(680,Convert.FromHexString("3901000000000000"),true);
         await Send(680,Convert.FromHexString("390100000100000000000000"),false);
         f.Time.Now=f.Time.Now.AddMinutes(30);
+        var town=f.Account;
+        var savedBook=f.Document("festival_attendance");
+        foreach(var channel in new[]{LocalChannelKind.FreeDuel,LocalChannelKind.RankedDuel})
+        {
+            await f.Seat(town,channel);
+            await Send(680,Convert.FromHexString("3901000000000000"),true);
+            Check.Equal((ushort)1294,f.Frames.Last().Opcode);
+            await Send(680,Convert.FromHexString("390100000100000000000000"),false);
+            Check.True(savedBook==f.Document("festival_attendance"));
+            Check.Equal(0,f.Account.Selected!.Gameplay.Mailbox.Mails.Length);
+        }
+        await f.Seat(town);
         await Send(680,Convert.FromHexString("390100000100000000000000"),true);
         Check.Equal(490021322u,f.Account.Selected!.Gameplay.Mailbox.Mails.Single().Attachments[0].Asset.Template.TemplateId);
         await Send(680,Convert.FromHexString("390100000100000000000000"),false);
@@ -384,6 +402,88 @@ internal static class FestivalAttendanceTests
         Check.Equal(5,f.Account.Selected!.Gameplay.Mailbox.Mails.Length);
         var saved=await f.Store.ReadFestivalAttendanceAsync(f.Account,default);
         Check.Equal((3,8,0),(saved.Stamps,saved.Claimed,saved.DailyMask));
+        using var entry=await f.Store.PrepareSaveAsync(f.Account,f.Account with {Phase=LocalEntryPhase.Selected},false,default);
+        entry.Commit();
+        await f.Seat(entry.Proposed,LocalChannelKind.RankedDuel);
+        await Send(680,Convert.FromHexString("3901000000000000"),true);
+        Check.Bytes(LocalFestivalAttendanceModule.Honey(saved),f.Frames.Last().Body);
+    }
+
+    private sealed class BladeTemplates:ILocalCharacterTemplates
+    {
+        public LocalCharacterTemplate? Get(byte job)=>job==11?new LocalEntryTests.SyntheticTemplates().Get(0)! with {Job=11}:null;
+        public LocalCharacterTemplate? Get(byte job,byte growType)=>growType==5&&Get(job) is {} template
+            ?template with {Gameplay=template.Gameplay with {Progression=template.Gameplay.Progression with {GrowType=5}}}:null;
+    }
+
+    private static async Task BladeCreation()
+    {
+        await using var f=await ActivityFixture.New("blade-create",(store,_,clock)=>
+            new LocalBladeFestivalExecutor(store,new ActivityFixture.Templates(_=>false),
+                new LocalEntryExecutor(store,new BladeTemplates()),clock.GetUtcNow));
+        using(var list=await f.Store.PrepareSaveAsync(f.Account,f.Account with {Phase=LocalEntryPhase.CharacterList,Selected=null},false,default))
+        {
+            list.Commit();
+            await f.Seat(list.Proposed);
+        }
+        using var entry=new LocalEntryModule(f.Store,[],()=>0);
+        var create=LocalBladeFestivalModule.Routes(entry.Routes()).Single(r=>r.Key.Opcode==5).Value;
+        var body=LocalEntryTests.CreateBody("BladeNew",11,[0,0,0,0,0,0,255,0,5,0,0,0]);
+        var result=await create.HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,5,562,false,body,[]),f.Context,default);
+        Check.Equal("LocalEntryCreated",result.Outcome);
+        ushort id=BinaryPrimitives.ReadUInt16LittleEndian(f.Frames.Single(p=>p.Opcode==5).Body.AsSpan(1));
+        var created=f.Account;
+        Check.True(id>=created.Characters.Length);
+        Check.Equal(created.Characters[1].Id,id);
+        Check.Bytes([0,0,255,255,255,255,0,0,0],f.Frames.Single(p=>p.Opcode==1588).Body);
+
+        async Task<string> Register(ushort value)
+        {
+            f.Frames.Clear();
+            var request=new PacketWriter(16).U32(368).U32(1).U32(value).U32(0).Bytes();
+            return (await LocalBladeFestivalModule.HandleAsync(
+                new(TransportKind.Game,PacketDirection.ClientToServer,1,681,565,false,request,[]),f.Context,default)).Outcome;
+        }
+        var cold=await f.Store.ReadLocalEntryAsync(created.OwnerGuid,created.Epoch,default);
+        await f.Seat(cold);
+        Check.Equal("LocalBladeFestivalInvalid",await Register(id));
+        Check.True(f.Document("blade_festival_2021")==null);
+        await f.Seat(created);
+        Check.Equal("LocalBladeFestivalChanged",await Register(id));
+        Check.Bytes([0,1,1,0,0,0,1,0,0],f.Frames[0].Body);
+        Check.Equal((ushort)1588,f.Frames[0].Opcode);
+        Check.Equal((byte)1,f.Frames.Single(p=>p.Opcode==681).Body[0]);
+        var saved=(await f.Store.ReadBladeBookAsync(cold,default)).Book;
+        Check.Equal(id,saved.Character);
+        Check.Equal((byte)1,saved.InitialLevel);
+        await f.Seat(cold);
+        Check.Equal("LocalBladeFestivalUnchanged",await Register(1));
+    }
+
+    private static async Task BladeRoster()
+    {
+        await using var f=await ActivityFixture.New("blade-roster",(store,inner,clock)=>
+            new LocalBladeFestivalExecutor(store,new ActivityFixture.Templates(_=>false),inner,clock.GetUtcNow));
+        var actor=f.Account.Selected!;
+        var roster=f.Account with {Phase=LocalEntryPhase.CharacterList,Selected=null};
+        async Task Refresh(LocalAccountSnapshot account,ushort opcode,string outcome)
+        {
+            await f.Seat(account);
+            f.Frames.Clear();
+            var handler=LocalBladeFestivalModule.Routes([
+                new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Ping(outcome))]).Single().Value;
+            await handler.HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode,17,false,[],[]),f.Context,default);
+            var frame=f.Frames.Single();
+            Check.Equal((ushort)1588,frame.Opcode);
+            Check.Bytes([0,0,255,255,255,255,0,0,0],frame.Body);
+        }
+        await Refresh(roster with {Characters=[]},8,"LocalEntryList");
+        await Refresh(roster with {Phase=LocalEntryPhase.Selected,Selected=actor},4,"LocalEntrySelected");
+        var blade=actor with {Id=77,Job=11,Level=50,Gameplay=actor.Gameplay with
+            {Progression=actor.Gameplay.Progression with {GrowType=5}}};
+        var book=LocalBladeFestivalRules.Register(new(),blade);
+        Check.Bytes([0,1,1,0,0,0,50,0,0],LocalBladeFestivalModule.Roster(roster with {Characters=[actor,blade]},book));
+        Check.Bytes([0,1,0,0,0,0,50,0,0],LocalBladeFestivalModule.Roster(roster with {Characters=[blade,actor]},book));
     }
 
     private static Task Blade()
@@ -414,6 +514,39 @@ internal static class FestivalAttendanceTests
         var max=LocalBladeFestivalRules.Visit(LocalBladeFestivalRules.Register(new(),capped),capped,1);
         Check.Throws<InvalidDataException>(()=>LocalBladeFestivalRules.Claim(max,1));
         return Task.CompletedTask;
+    }
+
+    private static async Task TimedMail()
+    {
+        using var pvf=new PvfResourceProvider(Path.Combine(Program.ExternalFixtures,"Script.pvf"),
+            Path.Combine(Program.ExternalFixtures,"Client100Profile.json"),stableSource:true);
+        var items=new LocalPvfItemTemplates(pvf);
+        foreach(uint id in LocalFestivalAttendanceRules.RewardTemplates)items.PrepareGm(id);
+        await using var f=await ActivityFixture.New("festival-mail",(store,inner,clock)=>
+            new LocalFestivalAttendanceExecutor(store,items,
+                new LocalCommerceExecutor(store,CommerceTests.FixtureCatalog(),items,inner),clock.GetUtcNow));
+        async Task Request(int index)
+        {
+            var result=await f.Session.SubmitAsync(new LocalFestivalAttendanceCommand(LocalFestivalAction.Daily,index),default);
+            var outcome=(LocalFestivalAttendanceOutcome)result.Outcome!;
+            Check.True(outcome.Status=="Changed",outcome.Reason??outcome.Status);
+        }
+        await f.Session.SubmitAsync(new LocalFestivalAttendanceCommand(LocalFestivalAction.Query,0),default);
+        f.Time.Now=f.Time.Now.AddMinutes(120);
+        for(int i=0;i<4;i++)await Request(i);
+        var attachments=f.Account.Selected!.Gameplay.Mailbox.Mails.Select(m=>m.Attachments.Single()).ToArray();
+        Check.Equal(490021322u,attachments[0].Asset.Template.TemplateId);
+        foreach(var attachment in attachments)
+        {
+            var effect=await f.Session.SubmitAsync(new LocalMailClaimCommand((ushort)(100+attachment.Asset.Count),[attachment.ClaimId]),default);
+            var outcome=(LocalCommerceOutcome)effect.Outcome!;
+            Check.True(outcome.Result==LocalCommerceStatus.MailClaimed,attachment.Asset.Template.TemplateId+" "+outcome.Reason);
+            var saved=await f.Store.ReadAssetsAsync(f.Account,default);
+            var received=saved.Items.Single(row=>row.Template.TemplateId==attachment.Asset.Template.TemplateId);
+            Check.Equal(attachment.Asset.Count,received.Count);
+            Check.True(received.Attributes.ExpiresAt==attachment.Asset.Attributes.ExpiresAt);
+            Check.Throws<InvalidDataException>(()=>LocalMailboxRules.ClaimIntoInventory(f.Account,saved,[attachment.ClaimId]));
+        }
     }
 
     private static Task Resources()

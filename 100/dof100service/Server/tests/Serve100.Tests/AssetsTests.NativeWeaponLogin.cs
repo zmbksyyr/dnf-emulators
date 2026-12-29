@@ -9,7 +9,7 @@ namespace Serve100.Tests;
 
 internal static partial class AssetsTests
 {
-    private sealed class WeaponLoginOwner(LocalCharacter actor,LocalAssetsSnapshot inventory):ICommandExecutor,ILocalAssetsStore
+    private sealed class WeaponLoginOwner(LocalCharacter actor,LocalAssetsSnapshot inventory,LocalChannelKind kind):ICommandExecutor,ILocalAssetsStore
     {
         public int Reads {get;private set;}
         public Task<LocalAssetsSnapshot> ReadAssetsAsync(LocalAccountSnapshot expected,CancellationToken token)
@@ -24,10 +24,16 @@ internal static partial class AssetsTests
         {
             var selected=new LocalAccountSnapshot("local",context.SessionId,1,LocalEntryPhase.Selected,[actor],actor);
             var loading=selected with {Phase=LocalEntryPhase.TownLoading};
+            var channel=context.Snapshot.Get<LocalChannelState>()??new LocalChannelState(kind);
             IModuleOutcome result=command switch
             {
-                ObserveFrameCommand=>new LocalEntryOutcome(LocalEntryStatus.Selected,selected,true),
+                ObserveFrameCommand=>new LocalEntryOutcome(LocalEntryStatus.Selected,selected,true){Channel=channel},
+                LocalGameplayInitializeCommand when LocalSkillBuilds.IsDuel(channel)=>
+                    new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,selected,inventory with {Owner=context.SessionId},Apply:true),
                 LocalGameplayInitializeCommand=>new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,selected,null),
+                LocalTownSyncCommand when LocalSkillBuilds.IsDuel(channel)=>
+                    new LocalEntryOutcome(channel.Ready?LocalEntryStatus.DuelReady:LocalEntryStatus.DuelLoading,selected)
+                    {Channel=channel with {Ready=true,DuelActorBound=channel.Ready,Position=LocalDuelEntryRules.Spawn(kind)}},
                 LocalTownSyncCommand=>new LocalEntryOutcome(LocalEntryStatus.TownLoading,loading,true),
                 LocalAdventureProgressCommand=>throw new NotSupportedException(), // This host has no adventure ledger.
                 _=>throw new InvalidOperationException(command.GetType().Name)
@@ -41,7 +47,10 @@ internal static partial class AssetsTests
         bool previous=NativeGameCodec.Enabled;
         try
         {
-            foreach(var (native,equipped,opcode) in new (bool,bool,ushort)[]{(true,true,120),(true,true,143),(true,false,120),(false,true,120)})
+            foreach(var (native,equipped,opcode,kind) in new (bool,bool,ushort,LocalChannelKind)[]{
+                (true,true,120,LocalChannelKind.Town),(true,true,143,LocalChannelKind.Town),
+                (true,false,120,LocalChannelKind.Town),(false,true,120,LocalChannelKind.Town),
+                (true,true,120,LocalChannelKind.RankedDuel),(true,true,143,LocalChannelKind.FreeDuel)})
             {
                 NativeGameCodec.Enabled=native;
                 var weapon=Weapon() with {Qualification=new(true,[new(0,95)])};
@@ -51,7 +60,10 @@ internal static partial class AssetsTests
                     Stats=new LocalEntryTests.SyntheticTemplates().Get(0)!.Stats,
                     Gameplay=new([new(95,1,0)],new(0,13,0,0,144,156,20261014,100,80),LocalQuestState.Empty,true)
                 };
-                var login=new WeaponLoginOwner(actor,inventory);
+                bool duel=kind!=LocalChannelKind.Town;
+                if(duel)actor=actor with {Level=100,Gameplay=actor.Gameplay with
+                    {DuelSkills=new([new(95,1,1)],10770,51){SpBudget=LocalSkillBuilds.DuelSpBudget}}};
+                var login=new WeaponLoginOwner(actor,inventory,kind);
                 await using var owner=new GameSession(8,new LocalAssetsExecutor(login,login));
                 await owner.SubmitAsync(new ObserveFrameCommand("Select"));
                 using var entry=new LocalEntryModule(new SqliteStateStore(Path.Combine(Program.Work,"weapon-login-unused.sqlite")),[],()=>0);
@@ -65,14 +77,32 @@ internal static partial class AssetsTests
                 },(_,_)=>ValueTask.CompletedTask);
                 Check.True(routes.TryGet(packet.Key,out var route));
                 await route.HandleAsync(packet,context,default);
-                Check.Equal(1,login.Reads);
+                Check.Equal(duel?0:1,login.Reads);
+                if(duel)
+                {
+                    // Both captured entries sent C120 twice, then C35 and a final C120.
+                    // Native Mode1 has its equipment count immediately after the mask.
+                    Check.Equal((byte)0,frames.Single(p=>p.Opcode==2&&p.Body[0]==1).Body[130]);
+                    Check.True(!frames.Any(p=>p.Opcode is 13 or 14 or 19));
+                    var ready=packet with {Opcode=120,Sequence=19,Body=[]};
+                    Check.True(routes.TryGet(ready.Key,out var sync));
+                    await sync.HandleAsync(ready,context,default);
+                    var full=frames.Single(p=>p.Sequence==19&&p.Opcode==2&&p.Body[0]==1);
+                    Check.Equal((byte)1,full.Body[130]);
+                    Check.True(frames.IndexOf(frames.Single(p=>p.Opcode==19))<frames.IndexOf(full));
+                    Check.True(!frames.Any(p=>p.Opcode is 13 or 14));
+                    var space=packet with {Opcode=862,Sequence=24,Body=[255]};
+                    Check.True(routes.TryGet(space.Key,out var resync));
+                    await resync.HandleAsync(space,context,default);
+                    Check.Bytes([1],frames.Single(p=>p.Opcode==862).Body);
+                }
                 int appearance=frames.FindIndex(p=>p.Opcode==2&&p.Body[0]==0);
-                int binding=frames.FindIndex(p=>p.Opcode==2&&p.Body[0]==1);
+                int binding=frames.FindLastIndex(p=>p.Opcode==2&&p.Body[0]==1);
                 int skills=frames.FindIndex(p=>p.Opcode==19);
                 // Legacy scene initialization shares 376 with command locks but has a three-byte body.
                 int locks=frames.FindIndex(p=>p.Opcode==376&&p.Body.Length==516);
                 int worn=frames.FindIndex(p=>p.Opcode==14&&p.Body[0]==3);
-                Check.Bytes(LocalSkillsModule.SkillsBody(actor),frames.Single(p=>p.Opcode==19).Body);
+                Check.Bytes(LocalSkillsModule.SkillsBody(LocalSkillBuilds.Display(actor,duel)),frames.Single(p=>p.Opcode==19).Body);
                 Check.Equal(1,frames.Count(p=>p.Opcode==LocalEntryPackets.SceneIndexInitializeOp&&p.Body.Length==3));
                 Check.Equal(1,frames.Count(p=>p.Opcode==376&&p.Body.Length==516));
                 Check.Equal(native?1:2,frames.Count(p=>p.Opcode==376));
@@ -83,6 +113,14 @@ internal static partial class AssetsTests
                     Check.Equal(Template,BinaryPrimitives.ReadUInt32LittleEndian(frames[worn].Body.AsSpan(5)));
                 }
                 else Check.True(worn<locks&&locks<skills);
+                if(duel)
+                {
+                    Check.Bytes(LocalAssetsModule.BagPacket(inventory),frames.Single(p=>p.Opcode==13&&p.Body[0]==0).Body);
+                    Check.True(frames.FindIndex(p=>p.Opcode==13&&p.Body[0]==0)<worn);
+                    frames.Clear();
+                    await route.HandleAsync(packet,context,default);
+                    Check.True(!frames.Any(p=>p.Opcode is 2 or 13 or 14 or 19));
+                }
                 Check.Equal(actor,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected);
             }
         }

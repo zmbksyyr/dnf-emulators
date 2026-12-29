@@ -269,12 +269,13 @@ internal static class LocalPremiumTests
         try
         {
             Serve100.Protocol.Native.NativeGameCodec.Enabled=true;
-            var view=new LocalCharacterView(1,"contract",0,20,0,123,new byte[92],true,FatigueUsed:10,FatigueLimit:177);
+            var view=new LocalCharacterView(1,"contract",0,20,0,123,new byte[92],true,FatigueUsed:4,FatigueLimit:188);
             var empty=LocalEntryPackets.Select(view);
             var active=LocalEntryPackets.Select(view,conquerorRemaining:1,skillMasterRemaining:2,
                 blackDiamondRemaining:3,growthRemaining:4,crystalRemaining:5);
             var list=LocalPremiumPackets.Active([(22,1UL),(27,2UL),(56,3UL),(84,4UL),(97,5UL)]);
-            Check.Bytes(Convert.FromHexString("0A00B100B100"),active.AsSpan(11,6).ToArray());
+            Check.Bytes(Convert.FromHexString("0400BC00BC00"),active.AsSpan(11,6).ToArray());
+            Check.Bytes(Convert.FromHexString("0400BC00000000000000"),LocalEntryPackets.Fatigue(view));
             Check.Bytes(list,active.AsSpan(17,list.Length).ToArray());
             Check.Bytes(empty[18..],active[(17+list.Length)..]);
             foreach(var actor in new[]{view,view with {Pet=new(100,30,"tiger",1,0,100,0,0,0,0,true)}})
@@ -291,6 +292,7 @@ internal static class LocalPremiumTests
                 {Premium=new(t+1,t+2){BlackDiamondExpiresAt=t+3,GrowthExpiresAt=t+4,CrystalExpiresAt=t+5}};
             static RouteKey Key(ushort op)=>new(TransportKind.Game,PacketDirection.ClientToServer,1,op);
             var handlers=LocalPremiumModule.Routes([new(Key(4),new ProjectionHandler("LocalEntrySelected")),
+                new(Key(197),new ProjectionHandler("LocalEntryOptionsSaved")),
                 new(Key(120),new ProjectionHandler("LocalEntryTownReady")),new(Key(1715),new ProjectionHandler())],()=>now)
                 .ToDictionary(pair=>pair.Key,pair=>pair.Value);
             var frames=new List<WirePacket>();
@@ -305,10 +307,25 @@ internal static class LocalPremiumTests
             }
             await session.SubmitAsync(new SetProjection(account));
             await Input(4);
-            Check.Equal(5,frames.Count);Check.True(frames.All(f=>f.Opcode==66));frames.Clear();
+            Check.Equal(0,frames.Count);
             await session.SubmitAsync(new SetProjection(account with {Phase=LocalEntryPhase.TownReady}));
             await Input(120);await Input(1715);
             Check.Equal(1,frames.Count);Check.Equal((ushort)1755,frames[0].Opcode);Check.Bytes(list,frames[0].Body);
+            // 重选时霸王仍有效，达人、成长和晶之契约都早已到期。保存外观也不应补发旧通知。
+            frames.Clear();
+            var reselected=account with {Premium=new(t+28*86400,t-90){GrowthExpiresAt=t-60,CrystalExpiresAt=t-30}};
+            await session.SubmitAsync(new SetProjection(reselected));
+            await Input(4);await Input(1715);
+            Check.Equal(0,frames.Count);
+            await session.SubmitAsync(new SetProjection(reselected with {Phase=LocalEntryPhase.TownReady}));
+            await Input(120);await Input(197);
+            Check.Equal((ushort)1755,frames.Single().Opcode);
+            Check.Bytes(LocalPremiumPackets.Active([(22,28UL*86400)]),frames.Single().Body);
+            frames.Clear();
+            now=now.AddDays(28);
+            await Input(1715);await Input(1715);
+            Check.Equal((ushort)66,frames.Single().Opcode);
+            Check.Bytes(LocalPremiumPackets.Status(22,0),frames.Single().Body);
         }
         finally{Serve100.Protocol.Native.NativeGameCodec.Enabled=native;}
     }

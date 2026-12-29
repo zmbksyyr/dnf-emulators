@@ -44,6 +44,13 @@ internal static class LocalMockBattleTests
         try
         {
             var live=LocalFestivalModule.Calendar(source);
+            var encoding=Encoding.GetEncoding(54936);
+            var requirement=encoding.GetBytes("100级角色可领取奖励");
+            Check.True(live.AsSpan().IndexOf(requirement)>=0);
+            Check.True(live.AsSpan().IndexOf(encoding.GetBytes("spec event window/0/0"))>=0);
+            LocalFestivalCalendar.Load("""{"ActivityOverrides":[{"EventId":143,"Mode":"on","CustomTitle":"快车道测试"}]}""");
+            var renamed=LocalFestivalModule.Calendar(source);
+            Check.True(renamed.AsSpan().IndexOf(encoding.GetBytes("快车道测试"))>=0&&renamed.AsSpan().IndexOf(requirement)>=0);
             foreach(ushort id in new ushort[]{322,374,387,2365,2403,2483,2484,2520,2586,2615,4170,4171,2378,414})
                 Check.True(Has(live,id));
             Check.True(!Has(live,2531)&&Has(live,115)&&Has(live,228)&&live.AsSpan().IndexOf(parameter)>=0);
@@ -60,6 +67,7 @@ internal static class LocalMockBattleTests
             Check.True(!Has(live,115)&&!Has(live,228)&&Has(live,143)&&Has(live,4171)&&Has(live,2615)&&Has(live,2378)&&Has(live,414));
             Check.True(live.AsSpan().IndexOf(Encoding.GetEncoding(54936).GetBytes("周常测试"))>=0);
             Check.True(live.AsSpan().IndexOf(Encoding.GetEncoding(54936).GetBytes("裂缝注视者快车道"))<0);
+            Check.True(live.AsSpan().IndexOf(requirement)<0);
         }
         finally{LocalFestivalCalendar.Load(null);}
         return Task.CompletedTask;
@@ -73,6 +81,11 @@ internal static class LocalMockBattleTests
         Check.Equal(BitConverter.ToUInt16(original)+visible.Length,(int)BitConverter.ToUInt16(projected));
         Check.True(projected.AsSpan().IndexOf(new PacketWriter().U16(2532).U32(0).U32(50).U32(1800).Bytes())>=0);
         foreach(var row in visible)projected=NativeEventListTemplate.WithoutEvent(projected,row.EventId);
+        // 原生行只允许改变采矿的日历分组，窗口路径、日期、材料和其他活动逐字节保留。
+        var mining=new PacketWriter().U16(4170).U32(0).Block([]).Block([]).U8(1).U8(2).U8(1).Bytes();
+        int start=original.AsSpan().IndexOf(mining);
+        Check.True(start>=0&&projected.AsSpan().IndexOf("AioliteMining/0/0"u8)>=0);
+        original[start+mining.Length-1]=3;
         Check.Bytes(original,projected);
         var setting=new LocalFestivalCalendar.Setting(2532,"scheduled",200,300);
         Check.True(!LocalFestivalCalendar.Enabled(setting,199)&&LocalFestivalCalendar.Enabled(setting,200)&&!LocalFestivalCalendar.Enabled(setting,300));

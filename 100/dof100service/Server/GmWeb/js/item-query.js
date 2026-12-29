@@ -19,14 +19,26 @@
     const goldSummary = byId("iq-gold-summary");
     const goldAccounts = byId("iq-gold-accounts");
     const goldCharacters = byId("iq-gold-characters");
-    let busy = false;
-
-    function node(tag, className, text) {
-        const el = document.createElement(tag);
-        if (className) el.className = className;
-        if (text != null) el.textContent = text;
-        return el;
-    }
+    const {el:node, setRows, pager, button, singleFlight} = GmUI;
+    const read = singleFlight(path => context.api(path));
+    const ranking = byId("iq-ranking");
+    const grid = GmUI.grid(["物品名称","物品 ID","持有角色","背包","角色仓库","穿戴","账号金库","邮件","合计 ↓"], "iq-rank-table");
+    grid.dataset.cards = "";
+    grid.dataset.widths = "48|auto|104|84|72|84|64|84|64|84";
+    ranking.append(grid);
+    const rankPager = pager(ranking, {label:"物品排行",size:5,onPage:offset => rank(offset)});
+    let mode = "ranking", rankOffset = 0, keyword = "", sequence = 0, loadedAt = 0;
+    let offsets = {}, activeId, matches;
+    const detailPages = [
+        [charsBody,"characters","characterOffset","持有角色"],
+        [vaultBody,"accounts","accountOffset","账号金库"],
+        [mailsBody,"mails","mailOffset","邮件附件"],
+        [goldAccounts,"accounts","accountOffset","账号金币"],
+        [goldCharacters,"characters","characterOffset","角色金币"]
+    ].map(([body,field,key,label])=>({
+        field,key,body,
+        pager:pager(body.closest(".iq-table-wrap"),{label,size:6,onPage:value=>details({...offsets,[key]:value})})
+    }));
     function fmt(value) {
         return Number(value || 0).toLocaleString("zh-CN");
     }
@@ -34,42 +46,33 @@
         statusEl.textContent = text || "";
         if (kind) statusEl.dataset.kind = kind; else delete statusEl.dataset.kind;
     }
-    function emptyRow(body, colspan, text) {
-        const tr = node("tr");
-        const td = node("td", "iq-empty", text);
-        td.colSpan = colspan;
-        tr.append(td);
-        body.append(tr);
-    }
-    function slotHint(slots) {
-        return Array.isArray(slots) && slots.length ? node("span", "iq-slot", "槽位 " + slots.join(", ")) : null;
-    }
-    function countTd(count, slots) {
-        const td = node("td", "num");
-        td.append(node("strong", null, fmt(count)));
-        const hint = slotHint(slots);
-        if (hint) td.append(hint);
-        return td;
+    const num = content => ({className:"num",content});
+    const muted = content => ({className:"iq-muted",content});
+    const nameCell = content => ({className:"iq-name",content});
+    function countCell(count, slots) {
+        const nodes = [node("strong","",fmt(count))];
+        if (Array.isArray(slots) && slots.length) nodes.push(node("span","iq-slot","槽位 "+slots.join(", ")));
+        return num(nodes);
     }
     function sumItem(label, value) {
         const wrap = node("span", "iq-sum-item");
         wrap.append(node("span", null, label), node("strong", null, fmt(value)));
         return wrap;
     }
-    function renderMatches(res, activeId) {
+    function renderMatches(res, selectedId) {
         matchesEl.replaceChildren();
         const list = Array.isArray(res.matches) ? res.matches : [];
         if (!list.length) { matchesEl.hidden = true; return; }
         matchesEl.hidden = false;
         matchesEl.append(node("span", null, "匹配到多个物品，点击切换："));
         for (const match of list) {
-            const btn = node("button", "iq-match" + (Number(match.id) === Number(activeId) ? " active" : ""));
+            const btn = node("button", "iq-match" + (Number(match.id) === Number(selectedId) ? " active" : ""));
             const label = node("span", null, match.name);
             const icon = createItemIcon(match.id, match.rarity, label);
             icon.tabIndex = -1;
             btn.append(icon, label, " #" + match.id);
             btn.type = "button";
-            btn.onclick = () => { if (!busy) search(String(match.id), true); };
+            btn.onclick = () => { activeId=match.id; resultEl.hidden=true; details(); };
             matchesEl.append(btn);
         }
     }
@@ -93,47 +96,25 @@
             sumItem("合计", summary.total)
         );
         const meta = [item.kind, item.type, item.rarityName, item.level ? ("Lv." + item.level) : "", item.path].filter(Boolean).join(" · ");
-        if (meta) summaryEl.append(node("span", "iq-sum-meta", "类型：" + meta));
-        renderMatches(res, item.id);
+        if (meta) {
+            const info = node("span", "iq-sum-meta", meta);
+            info.title = meta;
+            summaryEl.append(info);
+        }
+        renderMatches({matches}, item.id);
 
-        charsBody.replaceChildren();
-        const characters = Array.isArray(res.characters) ? res.characters : [];
-        for (const row of characters) {
-            const tr = node("tr");
-            const nameTd = node("td", "iq-name");
-            const dot = node("span", "iq-dot" + (row.online ? " online" : ""));
+        setRows(charsBody,(res.characters||[]).map(row=>{
+            const dot = node("span","iq-dot" + (row.online ? " online" : ""));
             dot.title = row.online ? "在线" : "离线";
-            nameTd.append(dot, document.createTextNode(row.name || ""));
-            tr.append(nameTd, node("td", "num", String(row.cid ?? "—")), node("td", "iq-muted", row.accountName || ""),
-                node("td", "num", row.uid || row.accountId || ""), node("td", "num", row.level ? String(row.level) : "—"),
-                countTd(row.bag, row.bagSlots), countTd(row.storage, row.storageSlots), countTd(row.equipped, row.equippedSlots),
-                node("td", "num", fmt(row.total)));
-            charsBody.append(tr);
-        }
-        noChars.hidden = characters.length > 0;
-
-        vaultBody.replaceChildren();
-        const vault = Array.isArray(res.accountVault) ? res.accountVault : [];
-        for (const row of vault) {
-            const tr = node("tr");
-            tr.append(node("td", "iq-name", row.accountName || ""), node("td", "num", row.accountId || row.uid || ""),
-                node("td", null, row.sourceLabel || ""), node("td", "num", String(row.slot)),
-                node("td", "num", fmt(row.count)));
-            vaultBody.append(tr);
-        }
-        noVault.hidden = vault.length > 0;
-
-        mailsBody.replaceChildren();
-        const mails = Array.isArray(res.mails) ? res.mails : [];
-        for (const row of mails) {
-            const tr = node("tr");
-            tr.append(node("td", "num", String(row.mailId)), node("td", "iq-name", row.accountName || ""),
-                node("td", null, row.characterName || "—"), node("td", "num", String(row.cid ?? "—")),
-                node("td", "num", fmt(row.count)), node("td", "iq-muted", row.expiresAt || ""));
-            mailsBody.append(tr);
-        }
-        noMails.hidden = mails.length > 0;
-        setStatus("已查询 " + (item.name || ("#" + item.id)) + "：持有角色 " + characters.length + " 个，合计 " + fmt(summary.total) + " 件。", "ok");
+            return [nameCell([dot,node("span","",row.name||"")]),num(String(row.cid??"—")),muted(row.accountName||""),
+                num(row.uid||row.accountId||""),num(row.level||"—"),countCell(row.bag,row.bagSlots),
+                countCell(row.storage,row.storageSlots),countCell(row.equipped,row.equippedSlots),num(fmt(row.total))];
+        }),noChars.textContent);
+        setRows(vaultBody,(res.accountVault||[]).map(row=>[nameCell(row.accountName||""),num(row.accountId||row.uid||""),
+            row.sourceLabel||"",num(String(row.slot)),num(fmt(row.count))]),noVault.textContent);
+        setRows(mailsBody,(res.mails||[]).map(row=>[num(String(row.mailId)),nameCell(row.accountName||""),
+            row.characterName||"—",num(String(row.cid??"—")),num(fmt(row.count)),muted(row.expiresAt||"")]),noMails.textContent);
+        setStatus("", null);
     }
     function renderGold(res) {
         resultEl.hidden = true;
@@ -148,64 +129,111 @@
             sumItem("邮件金币", totals.mailGold),
             sumItem("合计", totals.total)
         );
-        const accounts = Array.isArray(res.accounts) ? res.accounts : [];
-        goldAccounts.replaceChildren();
-        if (!accounts.length) emptyRow(goldAccounts, 7, "暂无金币数据。");
-        for (const row of accounts) {
-            const tr = node("tr");
-            tr.append(node("td", "iq-name", row.accountName || ""), node("td", "num", row.accountId || row.uid || ""),
-                node("td", "num", String(row.characters || 0)), node("td", "num", fmt(row.bagGold)),
-                node("td", "num", fmt(row.vaultGold)), node("td", "num", fmt(row.mailGold)),
-                node("td", "num", fmt(row.total)));
-            goldAccounts.append(tr);
-        }
-        const characters = Array.isArray(res.characters) ? res.characters : [];
-        goldCharacters.replaceChildren();
-        if (!characters.length) emptyRow(goldCharacters, 4, "暂无角色金币数据。");
-        for (const row of characters) {
-            const tr = node("tr");
-            tr.append(node("td", "iq-name", row.name || ""), node("td", "num", String(row.cid ?? "—")),
-                node("td", "iq-muted", row.accountName || ""), node("td", "num", fmt(row.gold)));
-            goldCharacters.append(tr);
-        }
-        setStatus("已查询全服金币：合计 " + fmt(totals.total) + " 金币。", "ok");
-    }
-    async function search(text, keepStatus) {
-        const q = String(text == null ? inputEl.value : text).trim();
-        if (!q) { setStatus("请输入物品 ID 或名称。", "error"); return; }
-        if (busy) return;
-        busy = true;
-        if (!keepStatus) setStatus("正在查询“" + q + "”…", null);
-        try {
-            const res = await context.api("item-query?q=" + encodeURIComponent(q));
-            renderItem(res);
-        } catch (error) {
-            setStatus(error.message || "查询失败。", "error");
-        } finally { busy = false; }
-    }
-    async function queryGold() {
-        if (busy) return;
-        busy = true;
-        setStatus("正在查询全服金币…", null);
-        try {
-            const res = await context.api("item-query/gold");
-            renderGold(res);
-        } catch (error) {
-            setStatus(error.message || "金币查询失败。", "error");
-        } finally { busy = false; }
-    }
-    function clearAll() {
-        inputEl.value = "";
-        matchesEl.replaceChildren();
-        matchesEl.hidden = true;
-        resultEl.hidden = true;
-        goldEl.hidden = true;
+        setRows(goldAccounts,(res.accounts||[]).map(row=>[nameCell(row.accountName||""),num(row.accountId||row.uid||""),
+            num(row.characters||0),num(fmt(row.bagGold)),num(fmt(row.vaultGold)),num(fmt(row.mailGold)),num(fmt(row.total))]),
+            "暂无金币数据。");
+        setRows(goldCharacters,(res.characters||[]).map(row=>[nameCell(row.name||""),num(String(row.cid??"—")),
+            muted(row.accountName||""),num(fmt(row.gold))]),"暂无角色金币数据。");
         setStatus("", null);
-        inputEl.focus();
     }
-    byId("iq-search").onclick = () => search(null, false);
-    byId("iq-gold").onclick = () => queryGold();
-    byId("iq-clear").onclick = () => clearAll();
-    inputEl.onkeydown = event => { if (event.key === "Enter") { event.preventDefault(); search(null, false); } };
-    if (!panel.hidden) inputEl.focus();
+    function failure(error) {
+        loadedAt = 0;
+        setStatus(error.message || "查询失败。", "error");
+    }
+    async function details(next = {}, refresh = false) {
+        const ticket = ++sequence, gold = mode === "gold";
+        const params = new URLSearchParams(next);
+        if (!gold) params.set("q", activeId ?? keyword);
+        params.set("limit", "6");
+        if (refresh) params.set("refresh", "1");
+        if (activeId == null || (gold ? goldEl.hidden : resultEl.hidden)) {
+            goldEl.hidden = resultEl.hidden = true;
+        }
+        setStatus("查询中…");
+        try {
+            const res = await read((gold ? "item-query/gold?" : "item-query?") + params);
+            if (ticket !== sequence) return;
+            offsets = next;
+            for (const part of gold ? detailPages.slice(3) : detailPages.slice(0,3)) {
+                const count = res.counts?.[part.field] ?? res[!gold && part.field==="accounts" ? "accountVault" : part.field]?.length ?? 0;
+                if (next[part.key] && next[part.key] >= count) return details({...next,[part.key]:0});
+                part.pager.update(count,next[part.key]);
+            }
+            if (gold) renderGold(res);
+            else {
+                if (activeId == null) matches = res.matches;
+                activeId = res.item.id;
+                renderItem(res);
+            }
+            loadedAt = Date.now();
+        } catch (error) { if (ticket === sequence) failure(error); }
+    }
+    let rankRows = [];
+    // 下方各明细独立翻页，只有排行或当前物品变化才更新上表。
+    function paintRank() {
+        setRows(grid,rankRows.map(row=>({...row,
+            attrs:{"aria-selected":String(String(row.dataset.id)===String(activeId))}})));
+    }
+    async function rank(offset = 0, refresh = false) {
+        mode = "ranking";
+        keyword = inputEl.value = "";
+        matches = null;
+        activeId = null;
+        const ticket = ++sequence;
+        goldEl.hidden = resultEl.hidden = true;
+        setStatus("读取全服排行…");
+        try {
+            const res = await read("item-query/ranking?limit="+rankPager.size+"&offset="+offset+(refresh?"&refresh=1":""));
+            if (ticket !== sequence) return;
+            if (offset && offset >= res.total) return rank();
+            rankRows = (res.items || []).map(item => {
+                const name = node("span","",item.name);
+                const choose = () => {
+                    if (activeId !== item.id) {
+                        activeId = item.id;
+                        paintRank();
+                    }
+                    resultEl.hidden = true;
+                    details();
+                };
+                const link = button("",choose,"iq-open");
+                link.append(createItemIcon(item.id,item.rarity,name),name);
+                return {dataset:{id:item.id},onclick:event=>{if (!link.contains(event.target)) choose();},
+                    cells:[link,muted(item.id),...["characters","bag","storage","equipped","accountVault","mail","total"]
+                        .map(field=>num(fmt(item[field])))]};
+            });
+            rankOffset = offset;
+            rankPager.update(res.total || 0,offset);
+            ranking.hidden = !rankRows.length;
+            activeId = res.items?.[0]?.id ?? null;
+            paintRank();
+            loadedAt = Date.now();
+            if (!rankRows.length) return setStatus("暂无持有记录");
+            return details({},refresh);
+        } catch (error) {
+            if (ticket === sequence) { ranking.hidden = true; failure(error); }
+        }
+    }
+    function search(gold = false, refresh = false) {
+        keyword = inputEl.value.trim();
+        if (!gold && !keyword) return rank(0,refresh);
+        mode = gold ? "gold" : "item";
+        matches = activeId = null;
+        ranking.hidden = true;
+        return details({},refresh);
+    }
+    function reload(refresh) {
+        if (mode === "ranking") return rank(rankOffset,refresh);
+        return details(offsets,refresh);
+    }
+    function open() {
+        if (!loadedAt || Date.now()-loadedAt>20000) reload(false);
+    }
+    byId("iq-search").onclick = () => search();
+    byId("iq-gold").onclick = () => search(true);
+    byId("iq-clear").onclick = () => rank();
+    byId("iq-reload").onclick = () => reload(true);
+    inputEl.onkeydown = event => { if (event.key === "Enter") { event.preventDefault(); search(); } };
+    document.querySelector('[data-tab="item-query"]').addEventListener("click",open);
+    if (!panel.hidden) open();
 })();

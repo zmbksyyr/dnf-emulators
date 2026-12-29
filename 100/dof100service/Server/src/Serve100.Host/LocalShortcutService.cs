@@ -190,7 +190,6 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
             }
             await Notice(13,LocalAssetsModule.BagPacket(after));
             await Notice(14,LocalAssetsPackets.OrdinaryBagUpdate(checked((uint)after.Gold),[]));
-            await LocalItemProtectionModule.ReplayLocksAsync(context,0,after,token);
             if(locked!=0)await LockedMessage();
             log.LogInformation("ShortcutGear {Action} {Items}",verb,string.Join(',',picked.Select(r=>$"{r.Slot}:{r.Template.TemplateId}")));
             string tail=unsupported==0?"":$"另有 {unsupported} 件暂不支持{verb}。";

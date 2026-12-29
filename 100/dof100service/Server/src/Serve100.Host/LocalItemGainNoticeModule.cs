@@ -19,9 +19,10 @@ public static class LocalItemGainNoticeModule
     public sealed record Holdings(Guid Owner,long Epoch,int Character,ImmutableArray<LocalItemAsset> Items,
         ImmutableArray<LocalWeaponAsset> Weapons,ImmutableArray<LocalSpecialAsset> Special,ImmutableArray<LocalTalismanRow>? Talismans)
     {
+        public ImmutableDictionary<int,LocalItemAsset> StoredTitles {get;init;}=ImmutableDictionary<int,LocalItemAsset>.Empty;
         public bool SameOwner(Holdings other)=>Owner==other.Owner&&Epoch==other.Epoch&&Character==other.Character;
         public bool SameRows(Holdings other)=>Items==other.Items&&Weapons==other.Weapons&&Special==other.Special
-            &&Nullable.Equals(Talismans,other.Talismans);
+            &&StoredTitles==other.StoredTitles&&Nullable.Equals(Talismans,other.Talismans);
     }
     private sealed class Baseline{public Holdings? Value;}
 
@@ -53,6 +54,12 @@ public static class LocalItemGainNoticeModule
             byte[][] sent;
             lock(deltas)sent=deltas.ToArray();
             var announced=Announced(before,sent);
+            // 已达成任务格首次穿戴才生成实例。只排除这一件已在簿内取得的称号，保留同期其他入包提示。
+            if(packet.Opcode==405&&result.Outcome=="LocalPhysicalTitleMoved"
+                &&context.Session.Snapshot.Get<LocalInventoryActionReplay>()?.Request is
+                    {Action:LocalInventoryAction.WithdrawTitle,List:3} wear
+                &&!before.StoredTitles.ContainsKey(wear.Target*256+wear.Material))
+                announced.Add(wear.Template);
             foreach(string line in Lines(Gains(before,current).Where(row=>!announced.Contains(row.Template)).ToArray(),itemName))
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
                     packet.Sequence,LocalServerNoticePackets.SystemLine(line)),token);
@@ -96,7 +103,7 @@ public static class LocalItemGainNoticeModule
             ||assets.Owner!=account.OwnerGuid||assets.Epoch!=account.Epoch)return null;
         var stones=snapshot.Get<LocalTalismanState>();
         return new(assets.Owner,assets.Epoch,assets.CharacterId,assets.Items,assets.Weapons,character.Gameplay.SpecialAssets.Items,
-            stones is not null&&stones.Current(account)?stones.Rows:null);
+            stones is not null&&stones.Current(account)?stones.Rows:null){StoredTitles=character.Gameplay.StoredTitles};
     }
 
     /// <summary>整理、穿脱、拆分和存取仓库的总数不变，不算获得。</summary>
@@ -108,6 +115,7 @@ public static class LocalItemGainNoticeModule
         void Rows(Holdings value,int sign)
         {
             foreach(var row in value.Items)Add(row.Template.TemplateId,sign*(long)row.Count);
+            foreach(var row in value.StoredTitles.Values)Add(row.Template.TemplateId,sign*(long)row.Count);
             foreach(var row in value.Weapons)Add(row.Weapon.TemplateId,sign);
             foreach(var row in value.Special)Add(row.Template.TemplateId,sign);
         }

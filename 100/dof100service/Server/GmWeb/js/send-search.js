@@ -1,6 +1,6 @@
 "use strict";
 (() => {
-    // 每个目录只留最近一页。混合发放时一页通常能供相邻两屏使用。
+    // 混排时一页通常能供相邻两屏使用。短时间切回其他分类时复用对应的原始目录页。
     let recent, sequence = 0;
     const jobs = ["swordman","fighter","gunner","mage","priest","at gunner","thief","at fighter",
         "at mage","demonic swordman","creator mage","at swordman","knight","demonic lancer","at priest","gun blader"];
@@ -45,7 +45,7 @@
     async function load(source, start, end, limit) {
         if (source.items && (start >= source.total || start === end ||
             (start >= source.start && end <= source.start + source.items.length))) return source;
-        const data = await api(source.url + "&offset=" + start + "&limit=" + limit);
+        const data = await read(source.url + "&offset=" + start + "&limit=" + limit, false, pages);
         let {items, total} = data;
         if (source.browse) items = data.rows.map(fromServer);
         if (source.lookup && !start && !total && window.GmCapabilities?.implemented("give.search")) {
@@ -72,11 +72,11 @@
         let sources = catalogs(options, q), warning;
         if (!sources.length) return {items:[], total:0};
         const key = JSON.stringify([!!window.GmCopy?.active, sources.map(s => [s.url, !!s.skin])]);
-        if (recent?.key === key && !(recent.warning && offset === 0)) {
+        if (recent?.key === key && recent.until > Date.now() && !(recent.warning && offset === 0)) {
             ({sources, warning} = recent);
         }
         function done(items, total) {
-            if (ticket === sequence) recent = total ? {key, sources, warning} : undefined;
+            if (ticket === sequence) recent = total ? {key, sources, warning, until:Date.now()+30000} : undefined;
             return warning ? {items, total, warning} : {items, total};
         }
         async function single(source) {
@@ -124,5 +124,36 @@
         }
         return done(items, total);
     }
-    window.GmSendSearch = {search, copyOnly};
+    // 只复用静态发放模板、职业套装和外观卡列表。角色状态、存档版本与写请求不进入缓存。
+    const templates = new Map(), pages = new Map();
+    const keyFor = path => (window.GmCopy?.active ? "copy:" : "live:") + path;
+    function read(path, fresh = false, cache = templates) {
+        const key = keyFor(path), hit = cache.get(key);
+        if (hit?.pending) return hit.pending;
+        if (!fresh && hit?.until > Date.now()) return hit.value;
+        const entry = {};
+        entry.pending = api(path).then(value => {
+            if (path.startsWith("items/") && Number(value?.id) !== Number(path.slice(6)))
+                throw Error("物品 ID 与返回的模板不符。");
+            entry.value = value;
+            entry.until = Date.now() + (cache === pages ? 30000 : 60000);
+            entry.pending = null;
+            if ((value?.grantable === false || (cache === pages && !value?.total)) && cache.get(key) === entry) cache.delete(key);
+            return value;
+        }).catch(error => {
+            if (cache.get(key) === entry) cache.delete(key);
+            throw error;
+        });
+        cache.set(key, entry);
+        if (cache.size > (cache === pages ? 16 : 128)) cache.delete(cache.keys().next().value);
+        return entry.pending;
+    }
+    function clear() {
+        templates.clear();
+        pages.clear();
+        recent = undefined;
+        ++sequence;
+    }
+    window.GmSendSearch = {search, copyOnly, read, clear};
+    window.document?.getElementById("refresh")?.addEventListener("click", clear);
 })();

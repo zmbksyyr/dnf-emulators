@@ -5,25 +5,19 @@
     const day = 86400, forever = 4294967295;
     const groups = [["会员特权",[56,131]],["普通契约",[22,27,84,97]],["魔王之契约",[249,250,251,252,253,254,255]]];
     const names = {8:"商贸许可证",22:"霸王之契约",27:"达人之契约",56:"黑钻会员",84:"成长之契约",97:"晶之契约",121:"特权（名称待确认）",131:"优享礼遇"};
-    const effects = {56:"疲劳上限 +21，击杀经验 +5%",131:"可指定期限或永久开通",22:"可穿戴更高等级的装备",
+    const effects = {131:"可指定期限或永久开通",22:"可穿戴更高等级的装备",
         27:"可提前学习高等级技能",84:"击杀经验 +20%",97:"晶体赋予武器属性"};
     const nameOf = t => names[t.type] || t.name?.replace(/^魔王之契约：/,"") || "契约 #" + t.type;
-    const effectOf = t => effects[t.type] || (t.type === 250 ? "每个角色每天 " + t.dailyLimit + " 组" : "每天 " + t.dailyLimit + " 次");
-    function make(tag,text,cls) {
-        const n = document.createElement(tag);
-        if (text != null) n.textContent = text;
-        if (cls) n.className = cls;
-        return n;
-    }
+    const effectOf = t => t.type === 56 ? "疲劳上限 +" + t.effects["[fatigue]"][0] + "，击杀经验 +" + t.effects["[exp]"][0] + "%"
+        : effects[t.type] || (t.type === 250 ? "每个角色每天 " + t.dailyLimit + " 组" : "每天 " + t.dailyLimit + " 次");
+    const {textEl:make, button:makeButton} = window.GmUI;
     panel.innerHTML = '<div class="pc-head"><div><div class="pc-name">会员契约 <span>账号共享</span></div>' +
         '<div id="premium-notice" role="status"></div></div><div class="pc-target"><label>当前账号 ' +
         '<select id="premium-account" aria-label="当前账号与角色"></select></label><button id="premium-reload" type="button">刷新</button></div></div>' +
-        '<div id="premium-sheet" hidden><div class="pc-scroll"><table id="premium-table" aria-label="账号会员契约"><thead><tr>' +
-        '<th>分类</th><th>编号</th><th>契约名称</th><th>权益与次数</th><th>状态</th><th>到期时间（北京时间）</th><th>剩余</th>' +
-        '<th colspan="2">操作</th></tr></thead></table></div><div class="pc-foot"><span id="premium-count"></span>' +
+        '<div id="premium-sheet" hidden><div class="pc-scroll"><gm-grid data-cards id="premium-table" aria-label="账号会员契约" class="gm-grid" data-headings="分类|编号|契约名称|权益与次数|状态|到期时间（北京时间）|剩余|操作" data-widths="48|100|60|166|auto|86|180|122|130"></gm-grid></div><div class="pc-foot"><span id="premium-count"></span>' +
         '<button type="button" id="premium-more" aria-controls="premium-archive" aria-expanded="false"></button></div>' +
         '<div id="premium-archive" hidden></div></div>';
-    const dialog = make("dialog",null,"pc-dialog");
+    const dialog = GmUI.modal("pc-dialog");
     dialog.setAttribute("aria-labelledby","premium-title");
     dialog.innerHTML = '<form novalidate><div class="pc-heading"><div><div id="premium-title"></div><div id="premium-owner"></div></div>' +
         '<button type="button" data-cancel aria-label="退出修改">×</button></div><div class="pc-body">' +
@@ -41,7 +35,8 @@
     const el = id => document.getElementById("premium-" + id);
     const table = el("table"), picker = el("account"), submit = el("submit");
     const requests = new Map();
-    let owner, data, loadedAt, draft, seq = 0, saving = false;
+    let owner, data, loadedAt, draft, seq = 0, saving = false, reading = false;
+    const timers = [];
     const now = () => data.now + Math.floor((performance.now() - loadedAt) / 1000);
     const time = n => new Date((n + 28800)*1000).toISOString().slice(0,16).replace("T"," ");
     const permanent = t => t.type === 131 && t.until === forever;
@@ -54,7 +49,10 @@
         if (n >= 3600) return Math.floor(n/3600) + " 小时";
         return Math.ceil(n/60) + " 分钟";
     }
-    const current = () => owner && gm.getCharacter()?.id === owner.id && gm.getCharacter()?.accountId === owner.accountId;
+    const current = () => {
+        const role = gm.getCharacter();
+        return owner && role && role.id === owner.id && role.accountId === owner.accountId && role.cid === owner.cid;
+    };
     function reason() {
         const caps = window.GmCapabilities;
         if (caps?.loaded && !caps.implemented("account.premium")) return "本服未开放会员契约。";
@@ -65,7 +63,7 @@
     function controls() {
         const locked = saving || gm.getStatus().busy;
         picker.disabled = locked;
-        el("reload").disabled = locked || !gm.getCharacter();
+        el("reload").disabled = locked || reading || !gm.getCharacter();
         if (!data) return;
         const issue = reason();
         el("notice").textContent = issue || "同一账号的角色共享契约。保存后同步在线角色，离线时写入存档。";
@@ -78,48 +76,42 @@
         el("more").textContent = (hidden ? "查看" : "收起") + "未接入的契约（" + el("archive").childElementCount + "）" + (hidden ? "⌄" : "⌃");
     }
     el("more").onclick = () => {el("archive").hidden = !el("archive").hidden; more();};
+    let availableRows = [];
+    table.addEventListener("gm:grid-ready",controls);
+    table.addEventListener("gm:category",({detail})=>{
+        GmUI.setRows(table,detail==="全部" ? availableRows : availableRows.filter(row=>row.cells[0]===detail));
+    });
     function draw() {
+        timers.length = 0;
         const byId = new Map(data.types.map(t => [t.type,t]));
         const old = data.types.filter(t => t.implemented === false);
-        const body = document.createDocumentFragment();
+        const rows = [];
         let count = 0, enabled = 0;
         for (const [category, ids] of groups) {
             const list = ids.map(id => byId.get(id)).filter(t => t && t.implemented !== false);
-            const group = make("tbody");
-            list.forEach((t, i) => {
-                const row = group.insertRow();
-                row.dataset.type = t.type;
-                if (!i) {
-                    const label = make("th",category);
-                    label.scope = "rowgroup";
-                    label.rowSpan = list.length;
-                    row.append(label);
-                }
+            list.forEach(t => {
                 const on = t.until > now();
                 count++;
                 if (on) enabled++;
-                const state = make("td");
-                state.append(make("span",on ? "已开通" : t.until ? "已到期" : "未开通",on ? "pc-green" : ""));
-                row.append(make("td",t.type),make("td",nameOf(t),"pc-text"),make("td",effectOf(t),"pc-text"),state,
-                    make("td",expiry(t)),make("td",left(t),"pc-left"));
+                const state = make("span",on ? "已开通" : t.until ? "已到期" : "未开通",on ? "pc-green" : "");
+                const cell = make("span",left(t),"pc-left");
+                if (on && !permanent(t)) timers.push({item:t,cell});
+                const actions = [];
                 function action(key,text) {
-                    const button = make("button",text,key === "open" ? "pc-green" : "");
-                    button.type = "button";
+                    const button = makeButton(text, () => edit(t,key), key === "open" ? "pc-green" : "");
                     button.dataset.action = key;
                     button.setAttribute("aria-label",text + nameOf(t));
-                    button.onclick = () => edit(t,key);
-                    const cell = make("td",null,"pc-action");
-                    cell.append(button);
-                    row.append(cell);
+                    actions.push(button);
                 }
                 action(on ? "renew" : "open",on ? permanent(t) ? "修改" : "续期" : "开通");
                 if (on) action("close","关闭");
-                else row.append(make("td","—","pc-action"));
+                rows.push({dataset:{type:t.type},cells:[category,t.type,nameOf(t),effectOf(t),state,
+                    expiry(t),cell,{className:"pc-action",content:actions}]});
             });
-            body.append(group);
         }
-        table.querySelectorAll("tbody").forEach(n => n.remove());
-        table.append(body);
+        availableRows = rows;
+        if (window.GmCopy?.active || !document.querySelector("#gm-vben")) GmUI.setRows(table,rows);
+        else table.dispatchEvent(new CustomEvent("gm:categories",{detail:[...new Set(rows.map(row=>row.cells[0]))]}));
         el("count").textContent = "可管理 " + count + " 项　·　已开通 " + enabled + " 项";
         el("more").hidden = !old.length;
         el("archive").replaceChildren(...old.map(t => {
@@ -132,10 +124,12 @@
         controls();
     }
     async function load() {
-        if (panel.hidden || saving) return;
+        if (panel.hidden || saving || (reading && current() && owner.revision===gm.getCharacter()?.revision)) return;
         const ticket = ++seq;
         if (dialog.open) cancel();
         owner = gm.getCharacter();
+        reading = !!owner;
+        timers.length = 0;
         data = null;
         el("sheet").hidden = true;
         const roster = gm.getCharacters();
@@ -155,6 +149,8 @@
             draw();
         } catch (e) {
             if (ticket === seq) {data = null; el("notice").textContent = e.message;}
+        } finally {
+            if (ticket === seq) {reading=false; controls();}
         }
     }
     function preview() {
@@ -199,10 +195,10 @@
         el("days").value = "30";
         el("until").value = time(Math.min(forever,(permanent(item) ? now() : Math.max(now(),item.until || 0)) + 30*day)).replace(" ","T");
         preview();
-        dialog.showModal();
+        GmUI.openModal(dialog);
         dialog.querySelector(close ? "button[data-cancel]" : '[data-term][aria-pressed="true"]').focus();
     }
-    function cancel() {if (!saving) {draft = null; dialog.close();}}
+    function cancel() {if (!saving) {draft = null; GmUI.closeModal(dialog);}}
     dialog.oncancel = e => {e.preventDefault(); cancel();};
     dialog.querySelectorAll("[data-cancel]").forEach(b => b.onclick = cancel);
     dialog.querySelectorAll("[data-term]").forEach(b => b.onclick = () => {
@@ -251,16 +247,15 @@
         }
     };
     picker.onchange = () => gm.selectCharacter(picker.value);
-    el("reload").onclick = () => refresh();
+    el("reload").onclick = load;
     new MutationObserver(() => {if (!panel.hidden) load();}).observe(panel,{attributes:true,attributeFilter:["hidden"]});
     document.addEventListener("dnf100:character-selected",load);
     document.addEventListener("dnf100:state-changed",controls);
     setInterval(() => {
-        if (!data || panel.hidden || saving) return;
-        for (const row of table.querySelectorAll("tbody tr")) {
-            const item = data.types.find(t => t.type === Number(row.dataset.type));
-            if ((item.until > now()) !== !!row.querySelector("span.pc-green")) {draw();break;}
-            const cell = row.querySelector(".pc-left"), remaining = left(item);
+        if (!data || panel.hidden || document.hidden || saving) return;
+        for (const {item,cell} of timers) {
+            if (item.until <= now()) {draw();break;}
+            const remaining = left(item);
             if (cell.textContent !== remaining) cell.textContent = remaining;
         }
         if (draft) preview();

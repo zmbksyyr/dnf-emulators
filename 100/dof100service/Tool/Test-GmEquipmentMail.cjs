@@ -37,7 +37,7 @@ const env = {
     document: {createElement: () => new Element(), createDocumentFragment: () => new Element(), querySelector: $, addEventListener() {}},
     crypto: {randomUUID: () => '00000000-0000-4000-8000-' + String(++nextId).padStart(12, '0')},
     lock() { env.updateEquipmentControls(); }, afterMailDelivery() {}, gmSaveText: original => original,
-    confirm: () => true, message(...args) { messages.push(args); }, refresh() {},
+    GmUI: {confirm: async () => true, openModal: el=>el.open=true, closeModal: el=>el.open=false}, message(...args) { messages.push(args); }, refresh() {},
     async api(route, body) {
         if (body) {
             writes.push({route, body});

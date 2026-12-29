@@ -36,19 +36,18 @@
     // 未加入清单的输入随角色切换，不写浏览器存储。已加入的清单仍由 GmBatch 绑定原收件人。
     const drafts = new Map();
     let draftKey, draft;
-    const fieldKey = input => input.classList.contains("stack-quantity")
-        ? "item:" + input.closest("tr").dataset.itemId : input;
     window.GmDraftQuantity = id => draft?.get("item:" + id);
-    byId("stack-results").addEventListener("input", event => {
-        const input = event.target;
-        if (input.matches(".stack-quantity")) draft?.set(fieldKey(input), input.value);
-    });
+    window.GmSetDraftQuantity = (id, count) => {
+        draft?.set("item:" + id, count);
+        const input = document.querySelector('#stack-results tr[data-item-id="' + id + '"] .stack-quantity:enabled');
+        if (input && input.valueAsNumber !== count) input.value = count;
+    };
     function switchDraft(who) {
         const key = who && JSON.stringify([who.accountId,who.uid,who.id,who.cid,who.name]);
         if (key === draftKey) return;
         const inputs = document.querySelectorAll(
-            "#batch-code,#batch-count,#batch-text,#stack-results .stack-quantity");
-        if (draft) for (const input of inputs) draft.set(fieldKey(input),input.value);
+            "#batch-code,#batch-count,#batch-text");
+        if (draft) for (const input of inputs) draft.set(input,input.value);
         draftKey = key;
         // 列表重绘时按物品编号恢复数量，不保存已被替换的输入框。
         draft = key ? drafts.get(key) || new Map() : null;
@@ -58,9 +57,12 @@
             if (drafts.size > 32) drafts.delete(drafts.keys().next().value);
         }
         for (const input of inputs) {
-            const value = draft?.get(fieldKey(input)) ?? (input.classList.contains("stack-quantity")
-                ? String(window.GmFavorites.count(input.closest("tr").dataset.itemId)) : input.defaultValue);
+            const value = draft?.get(input) ?? input.defaultValue;
             if (input.value !== value) input.value = value;
+        }
+        for (const input of document.querySelectorAll("#stack-results .stack-quantity:enabled")) {
+            const id = Number(input.closest("tr").dataset.itemId);
+            input.value = window.GmDraftQuantity(id) ?? GmFavorites.count(id);
         }
     }
     let previousRows;

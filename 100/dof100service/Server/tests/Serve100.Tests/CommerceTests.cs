@@ -110,13 +110,13 @@ internal static partial class CommerceTests
         // Matched 100070719 uses item value136960 and skill-level value2 in this container.
         const string skill="[all skill item container]\n[all skill item]\n[skill apply condition]\n[value]\n2\n[/skill apply condition]\n[/all skill item]\n[/all skill item container]\n";
         var catalog=FixtureCatalog(equipment:true,equipmentSuffix:skill);
-        Check.Equal(20u,catalog.SalePrice(20));
+        Check.Equal(18u,catalog.SalePrice(20));
         Check.Equal(1u,catalog.DisassemblyRewards(20,new Random(1))[10]);
         var fallback=FixtureCatalog(equipment:true,equipmentSuffix:skill,change:(texts,_)=>
             texts["equipment/local.equ"]=texts["equipment/local.equ"].Replace("[value]\n100\n",""));
-        Check.Equal(20u,fallback.SalePrice(20));
+        Check.Equal(18u,fallback.SalePrice(20));
         Check.Equal(1u,fallback.DisassemblyRewards(20,new Random(1))[10]);
-        Check.Equal(20u,FixtureCatalog(equipment:true,equipmentSuffix:"[detail explain]\n`description\n[value]\n999999\n`\n"+skill).SalePrice(20));
+        Check.Equal(18u,FixtureCatalog(equipment:true,equipmentSuffix:"[detail explain]\n`description\n[value]\n999999\n`\n"+skill).SalePrice(20));
         foreach(string suffix in new[]{skill+"[value]\n200\n",skill+"[price]\n200\n",
             skill.Replace("[/all skill item container]\n",""),"[/all skill item container]\n", "[all skill item container]\n"+skill})
             Check.Throws<InvalidDataException>(()=>FixtureCatalog(equipment:true,equipmentSuffix:suffix).PreheatItem(20));

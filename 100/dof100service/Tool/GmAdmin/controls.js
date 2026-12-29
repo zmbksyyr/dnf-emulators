@@ -1,4 +1,5 @@
 import { buttonVariants } from '@vben-core/shadcn-ui';
+import { useDraggable, useEventListener } from '@vueuse/core';
 
 // 给沿用原提交控制器的命令按钮应用 Vben 变体。物品、装备格、筛选标签和表格行保留专用状态。
 const primary = [
@@ -20,7 +21,7 @@ const commands = [
 ].join(',');
 const variants = new Map(['default','destructive','outline'].map(variant =>
   [variant, buttonVariants({variant}).split(' ')]));
-function decorate(root) {
+export function decorate(root) {
   for (const button of root.querySelectorAll('button:not(.vb-control)')) {
     if (!button.matches(commands) || button.closest('.vb-ui,[data-panel=overview],table,[role=tablist],.gm-catalog-pager,.send-modes,#send-types,.gm-targets')) continue;
     const variant = button.matches(danger.join(',')) ? 'destructive' :
@@ -28,10 +29,44 @@ function decorate(root) {
     button.classList.add('vb-control','vp-command',...variants.get(variant));
   }
 }
+// 分隔条复用同一套拖动与键盘事件。业务页负责尺寸范围、单位转换和偏好保存。
+export function connectResize(handle, {read, apply, save, reset, step, scale = () => Math.sign(step)}) {
+  const axis = handle.getAttribute('aria-orientation') === 'vertical' ? 'x' : 'y';
+  const keys = axis === 'x' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
+  let pointer, origin, initial, ratio;
+  function finish(event) {
+    if (pointer !== event.pointerId) return;
+    pointer = undefined;
+    save();
+  }
+  useDraggable(handle, {
+    axis, draggingElement:handle,
+    onStart(offset, event) {
+      if (!event.isPrimary || pointer !== undefined) return false;
+      handle.setPointerCapture(event.pointerId);
+      pointer = event.pointerId;
+      origin = (axis === 'x' ? event.clientX : event.clientY) - offset[axis];
+      initial = read();
+      ratio = scale();
+    },
+    onMove(position, event) {
+      if (pointer === event.pointerId) apply(initial + (position[axis] - origin) * ratio);
+    },
+    onEnd:(_, event) => finish(event),
+  });
+  useEventListener(handle, 'lostpointercapture', finish);
+  if (reset) useEventListener(handle, 'dblclick', reset);
+  useEventListener(handle, 'keydown', event => {
+    if (!keys.includes(event.key)) return;
+    event.preventDefault();
+    apply(read() + (event.key === keys[0] ? -step : step));
+    save();
+  });
+}
 export function connectControls() {
-  decorate(document.getElementById('content'));
-  // 部分对话框第一次使用时才会创建。用原生 open 事件处理，避免每次刷新整张物品表都扫描一遍。
-  document.addEventListener('beforetoggle', event => {
-    if (event.target instanceof HTMLDialogElement && event.newState==='open') decorate(event.target);
-  }, true);
+  window.GmTargets.connectResize(connectResize);
+  window.GmLayout.connectResize(connectResize);
+  const opened = event => decorate(event.target);
+  document.addEventListener('gm:modal-open', opened, true);
+  return ()=>document.removeEventListener('gm:modal-open', opened, true);
 }

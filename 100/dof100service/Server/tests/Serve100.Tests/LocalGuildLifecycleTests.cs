@@ -28,6 +28,8 @@ internal static class LocalGuildLifecycleTests
         yield return("Guild applications retain every row beyond 8192 bytes and bind both region widths",ApplicationKeys);
         yield return("Guild queries preserve padded fields, page boundaries and terminal cursors",Pages);
         yield return("Guild CH34 keeps names after town changes, counts dungeon members and reports character exit",Presence);
+        yield return("Guild dungeon status follows entry and return for open and newly opened rosters",DungeonRoster);
+        yield return("Guild cross-channel dungeon state keeps the real channel without placement or interactions",CrossChannelDungeonRoster);
         yield return("Guild remote roster registers same-channel actors for menus without town placement",RemoteRoster);
         yield return("Guild failed admission does not leak into the next file commit",SaveFailure);
         yield return("Guild recruitment, tag search, direct joining and member memo share one roster",Recruitment);
@@ -99,7 +101,7 @@ internal static class LocalGuildLifecycleTests
             new LocalChannelState(LocalChannelKind.Town,true){SelectionGeneration=generation}));
     }
 
-    private sealed class Fixture(byte channel=19):IAsyncDisposable
+    private sealed class Fixture(byte channel=19,byte? targetChannel=null):IAsyncDisposable
     {
         public readonly GameSession Master=new(8,new Executor()){Account="master"};
         public readonly GameSession Creator=new(8,new Executor()){Account="creator"};
@@ -129,13 +131,14 @@ internal static class LocalGuildLifecycleTests
         }
         internal async Task Register(GameSession session,ushort actor,string name)
         {
+            byte location=session==Target?targetChannel??channel:channel;
             await Select(session,actor,name,1);
             await World.RegisterAsync(session,(raw,_)=>
             {
                 Received.Enqueue((actor,PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient)));
                 return ValueTask.CompletedTask;
-            },new IPEndPoint(IPAddress.Loopback,40000+actor),channel,session.Account,actor,default);
-            await World.EnterTownAsync(session,new LocalCharacterView(actor,name,0,100,0,1,new byte[92],true,38,0,450,234,5,3){Channel=channel},[],default);
+            },new IPEndPoint(IPAddress.Loopback,40000+actor),location,session.Account,actor,default);
+            await World.EnterTownAsync(session,new LocalCharacterView(actor,name,0,100,0,1,new byte[92],true,38,0,450,234,5,3){Channel=location},[],default);
         }
         public async Task Send(GameSession sender,ushort opcode,byte[] body,ushort error=0,byte[]? success=null,Func<byte[]>? result=null)
         {
@@ -509,6 +512,52 @@ internal static class LocalGuildLifecycleTests
         Check.Bytes([3,0],f.Notice(1,6));
     }
 
+    private static async Task DungeonRoster()
+    {
+        await using var f=new Fixture(34);await f.Start();
+        var guild=f.Store.Data.Guilds.Single();
+        await f.Send(f.Master,151,To("Eve"));await f.Send(f.Target,152,[1]);
+        P.MemberRow[] members=[new(1,"Tom","",100,0,0,1,true,34,0),new(3,"Eve","",100,0,0,4,true,34,0)];
+        await f.Send(f.Master,67,[],success:P.MemberList(67,guild.Id,guild.Name,members));
+        f.Received.Clear();
+        await f.World.SetInDungeonAsync(f.Target,true,default);
+        Check.Bytes(LocalDungeonPackets.State(3),f.Notice(1,3));
+        Check.True(!f.Received.Any(x=>x.Actor==1&&x.Frame.Opcode is 2 or 6 or 23));
+        Check.Bytes([3,0],f.Notice(2,6));
+        Check.True(await f.World.ViewableAsync(f.Master,3,default) is null);
+        var view=new LocalCharacterView(3,"Eve",0,100,0,1,new byte[92],true,38,2,450,234,5,3){Channel=34};
+        f.Received.Clear();
+        await f.World.ReturnToTownAsync(f.Target,view,default);
+        Check.Bytes([1,3,0,0],f.Notice(1,3));
+        Check.True(!f.Received.Any(x=>x.Actor==1&&x.Frame.Opcode is 2 or 6 or 23));
+        await f.World.SetInDungeonAsync(f.Target,true,default);
+        f.Received.Clear();
+        await f.World.ReturnToTownAsync(f.Target,view with {Area=0},default);
+        Check.Bytes([1,3,0,0],f.Notice(1,3));
+        Check.True(f.Received.Any(x=>x.Actor==1&&x.Frame.Opcode==23));
+    }
+
+    private static async Task CrossChannelDungeonRoster()
+    {
+        await using var f=new Fixture(34,19);await f.Start();
+        var guild=f.Store.Data.Guilds.Single();
+        await f.Send(f.Master,151,To("Eve"));await f.Send(f.Target,152,[1]);
+        P.MemberRow[] members=[new(1,"Tom","",100,0,0,1,true,34,0),new(3,"Eve","",100,0,0,4,true,19,0)];
+        f.Received.Clear();
+        await f.Send(f.Master,140,[0,0,0,0],success:P.MemberList(140,guild.Id,guild.Name,members));
+        Check.Bytes([1,3,0,0],f.Notice(1,3));
+        Check.True(await f.World.ViewableAsync(f.Master,3,default) is null);
+        await f.World.SetInDungeonAsync(f.Target,true,default);
+        Check.Bytes(LocalDungeonPackets.State(3),f.Notice(1,3));
+        await f.Send(f.Master,67,[],success:P.MemberList(67,guild.Id,guild.Name,members));
+        await f.World.SetInDungeonAsync(f.Target,false,default);
+        Check.Bytes([1,3,0,0],f.Notice(1,3));
+        Check.True(!f.Received.Any(x=>x.Actor==1&&x.Frame.Opcode is 6 or 23));
+        Check.True(await f.World.ViewableAsync(f.Master,3,default) is null);
+        await f.World.ClearCharacterAsync(f.Target,default);
+        Check.Bytes([3,0],f.Notice(1,6));
+    }
+
     private static async Task Presence()
     {
         await using var f=new Fixture(34);await f.Start();
@@ -528,8 +577,12 @@ internal static class LocalGuildLifecycleTests
         Check.Bytes(P.ActorGuild(3,guild.Id,guild.Name),f.Received.Single(x=>x.Actor==1&&x.Frame.Opcode==283).Frame.Body);
         Check.Bytes(P.ActorGuild(1,guild.Id,guild.Name),f.Received.Single(x=>x.Actor==3&&x.Frame.Opcode==283).Frame.Body);
         await f.World.SetInDungeonAsync(f.Target,true,default);
+        f.Received.Clear();
         await f.Send(f.Master,140,[0,0,0,0],success:P.MemberList(140,guild.Id,guild.Name,
             [new(1,"Tom","",100,0,0,1,true,34,0),new(3,"Eve","",100,0,0,4,true,34,0)]));
+        Check.Bytes(LocalDungeonPackets.State(3),f.Notice(1,3));
+        Check.True(f.Received.Where(x=>x.Actor==1&&x.Frame.Opcode is 2 or 3 or 6 or 23)
+            .Select(x=>x.Frame.Opcode).SequenceEqual(new ushort[]{2,3}));
         Check.Bytes(grades,f.Received.Single(x=>x.Actor==1&&x.Frame.Opcode==1447).Frame.Body);
         var left=new TaskCompletionSource<ushort>(TaskCreationOptions.RunContinuationsAsynchronously);
         f.World.GuildPresenceChanged+=(peer,online)=>

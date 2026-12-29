@@ -1,4 +1,5 @@
 "use strict";
+const {answerConfirm} = require('./GmConfirm.cjs');
 // Browser-only contract test. No live account, database or game client.
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
@@ -53,8 +54,8 @@ async function check(browser) {
     const loc=s=>page.locator(s), click=s=>loc(s).click(), tab=action=>click("#gm-transfer [data-action="+action+"]");
     const selected=()=>loc("#gm-transfer .tr-groups input:checked").evaluateAll(list=>list.map(el=>el.value));
     const run=async()=>{
-        page.once("dialog",dialog=>dialog.accept());
         await click("#transfer-run");
+        await answerConfirm(page);
         await loc("#gm-transfer").waitFor({state:"hidden"});
     };
     const load=async()=>{
@@ -66,9 +67,6 @@ async function check(browser) {
         await page.getByRole("menuitem",{name:"角色备份",exact:true}).click();
     };
     await page.goto("http://127.0.0.1/");
-    await loc(".gm-target-role.active").waitFor({state:"attached"});
-    await page.keyboard.press("Alt+k");
-    await click("#gm-role-picker[open] #gm-target-pin");
     await loc("#workspace .gm-target-role.active").waitFor();
     await openTransfer();
     assert.deepEqual(await selected(),personal);
@@ -148,6 +146,17 @@ async function check(browser) {
     assert.equal(details.length,0);
     assert.deepEqual(errors,[]);
     console.log("GM transfer: download, preview, single overwrite, selective import, account import, shared data, clone, password passed.");
+    await page.evaluate(()=>GmNavigation.routes.get("overview").click());
+    await page.waitForFunction(()=>document.querySelectorAll(".wb-roles button[aria-pressed]").length===12);
+    await page.locator(".wb-roles .gm-ui-pager button").last().click();
+    await page.locator(".wb-roles").getByText("测试12",{exact:true}).waitFor();
+    await page.evaluate(()=>GmNavigation.routes.get("account-manager").click());
+    await page.locator("#am-list .gm-ui-pager button").last().click();
+    assert.equal(await page.locator("#am-list .am-player").count(),12);
+    assert.equal(await page.locator("#am-list").evaluate(el=>el.style.getPropertyValue("--gm-row-offset")),"12");
+    await page.locator("#am-list").dispatchEvent("gm:locate-account");
+    await page.locator("#am-list tr.is-selected").waitFor();
+    assert.deepEqual(errors,[]);
     console.log("Synthetic 503-character roster rendered in "+elapsed+" ms (intercepted); no extra progress requests, stable rows and scroll.");
 }
 (async()=>{

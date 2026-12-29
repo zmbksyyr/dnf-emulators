@@ -81,7 +81,7 @@
     #premium-archive { grid-template-columns: 1fr; }
     #premium-table thead small { display: none; }
 }
-.arad-app dialog.pc-dialog { width: 448px; padding: 0; border-radius: 9px; border-color: var(--border); }
+.arad-app section:where([data-gm-modal]).pc-dialog { width: 448px; padding: 0; border-radius: 9px; border-color: var(--border); }
 .pc-dialog .pc-heading, .pc-dialog .pc-body, .pc-dialog .pc-footer { padding: 18px 23px; }
 .pc-dialog .pc-heading { border-bottom: 1px solid var(--border); flex-wrap: nowrap; }
 .pc-dialog .pc-heading > button { background: transparent; border-color: transparent; padding: 4px 8px; }

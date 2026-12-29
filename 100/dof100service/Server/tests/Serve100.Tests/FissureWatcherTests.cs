@@ -27,12 +27,19 @@ internal static class FissureWatcherTests
         DateTimeOffset At(int day)=>new(2026,12,day,12,0,0,TimeSpan.FromHours(8));
         ImmutableArray<LocalActivityFact> clears=[new(18,10,LocalFissureWatcherRules.Dungeon),new(18,1,1),new(5,9)];
         var state=LocalFissureWatcherRules.Visit(new(),At(22));
-        foreach(int id in new[]{2,3,4,5,6,7,8,0})Check.Throws<InvalidDataException>(()=>LocalFissureWatcherPlan.Create(state,id));
+        foreach(int id in new[]{2,3,4,5,6,7,8,0})Check.Throws<InvalidDataException>(()=>LocalFissureWatcherPlan.Create(state,id,100));
+        foreach(var mission in LocalFissureWatcherRules.Missions)
+        {
+            var done=state with {Progress=state.Progress.Clear().Add(mission.Id,mission.Goal)};
+            Check.Throws<InvalidDataException>(()=>LocalFissureWatcherPlan.Create(done,mission.Id,99));
+            var claimed=LocalFissureWatcherPlan.Create(done,mission.Id,100).After;
+            Check.Bytes(LocalFissureWatcherModule.State(claimed,100),LocalFissureWatcherModule.State(claimed,99));
+        }
         state=LocalFissureWatcherRules.Apply(state,clears);
         int P(int id)=>state.Progress.GetValueOrDefault(id);
         Check.Equal((1,5,10,10,1,1,10),(P(1),P(2),P(3),P(4),P(5),P(6),P(7)));
-        foreach(int id in new[]{1,2,3})state=LocalFissureWatcherPlan.Create(state,id).After;
-        Check.Throws<InvalidDataException>(()=>LocalFissureWatcherPlan.Create(state,2));
+        foreach(int id in new[]{1,2,3})state=LocalFissureWatcherPlan.Create(state,id,100).After;
+        Check.Throws<InvalidDataException>(()=>LocalFissureWatcherPlan.Create(state,2,100));
         // 同一天再打不重复累计天数。
         state=LocalFissureWatcherRules.Apply(state,clears);Check.Equal((1,20),(P(5),P(7)));
         state=LocalFissureWatcherRules.Visit(state,At(23));
@@ -40,8 +47,13 @@ internal static class FissureWatcherTests
         for(int day=23;day<=26;day++)state=LocalFissureWatcherRules.Apply(LocalFissureWatcherRules.Visit(state,At(day)),clears);
         // 24 日是周四，每周任务重新计数。
         Check.Equal((30,5,60),(P(4),P(5),P(7)));
-        Check.Equal(2u,LocalFissureWatcherPlan.Create(state,5).Mission.Count);
+        Check.Equal(2u,LocalFissureWatcherPlan.Create(state,5,100).Mission.Count);
         return Task.CompletedTask;
+    }
+    private static async Task SetLevel(ActivityFixture f,byte level)
+    {
+        using var save=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected! with {Level=level},f.Assets,default);
+        save.Commit();await f.Reseed(save.ProposedAccount);
     }
     private sealed class EntryReply:IFrameHandler
     {
@@ -53,6 +65,7 @@ internal static class FissureWatcherTests
     {
         await using var f=await ActivityFixture.New("fissure-login",(store,inner,clock)=>
             new LocalFissureWatcherExecutor(store,store,new ActivityFixture.Templates(_=>false),inner,clock.GetUtcNow));
+        await SetLevel(f,100);
         bool previous=NativeGameCodec.Enabled;
         try
         {
@@ -98,6 +111,17 @@ internal static class FissureWatcherTests
             WirePacket Packet(byte[] body)=>new(TransportKind.Game,PacketDirection.ClientToServer,1,614,312,false,body,[]);
             Check.True(probe.Accepts(Packet(request))&&!probe.Accepts(Packet(request[..15])));
             var push=NativeFinishedTemplates.AfterBootstrap.Single(row=>row.Opcode==538);
+            await SetLevel(f,99);
+            var underLevel=Convert.FromHexString(UnclaimedHex);underLevel[6]=0;
+            Check.Bytes(underLevel,await LocalFissureWatcherModule.Bootstrap(f.Session,push.Body,default));
+            var original=f.Document("spec_event");
+            await route.HandleAsync(Packet(request),f.Context,default);
+            Check.Equal((ushort)538,f.Frames.Single().Opcode);
+            Check.Bytes(underLevel,f.Frames.Single().Body);
+            Check.True(original==f.Document("spec_event"));
+            Check.True(!LocalItemRules.All(f.Assets).Any(row=>row.Template.TemplateId==490023471));
+            f.Frames.Clear();
+            await SetLevel(f,100);
             Check.Bytes(Convert.FromHexString(UnclaimedHex),await LocalFissureWatcherModule.Bootstrap(f.Session,push.Body,default));
 
             await route.HandleAsync(Packet(request),f.Context,default);

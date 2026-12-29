@@ -12,6 +12,13 @@ public sealed record LocalGiftSpecialProduct(LocalSpecialTemplate Template,Immut
 // Pending complete instances only. The shared prepared transaction owns GUIDs, detail IDs and pet serials.
 public static class LocalGiftSpecialRewards
 {
+    // C160 无可选属性的装扮传 FF，PVF 将这类装扮表示为唯一的 0 号属性。
+    internal static byte SelectedAbility(ImmutableDictionary<byte,ushort> abilities,byte selected)
+    {
+        if(selected!=byte.MaxValue)return selected;
+        if(abilities.Count==1&&abilities.ContainsKey(0))return 0;
+        throw new InvalidDataException("Avatar gift requires a selectable ability");
+    }
     // 没有让玩家选属性的来源用第一个合法属性；宠物没有属性。
     public static byte DefaultAbility(LocalGiftSpecialProduct product)=>product.Template.Kind!=LocalSpecialItemKind.Avatar?(byte)0
         :product.Abilities.Where(row=>(row.Value&product.Template.UsableJobs)!=0).Select(row=>row.Key).DefaultIfEmpty((byte)0).Min();

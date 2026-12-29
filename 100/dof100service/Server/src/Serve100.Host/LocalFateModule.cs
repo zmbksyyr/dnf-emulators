@@ -246,9 +246,10 @@ public static class LocalFateModule
                 // After reselecting a character the start page sends action 0.
                 // Query the saved state without debiting, granting or saving.
                 bool channelInitial=kind==0&&context.ChannelId>0
-                    &&context.ChannelId is not (LocalChannelCatalog.FreeDuelId or LocalChannelCatalog.RankedDuelId)
                     &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null,Phase:not LocalEntryPhase.CharacterList};
-                if(mining&&(channelInitial||kind is >=1 and <=11)
+                // 决斗场的入场查询只确认收到，不打开矿场或推进计时。
+                bool openMine=channelInitial&&context.ChannelId is not (LocalChannelCatalog.FreeDuelId or LocalChannelCatalog.RankedDuelId);
+                if(mining&&(openMine||kind is >=1 and <=11)
                     &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null,Phase:LocalEntryPhase.TownReady})
                     return await Mining(packet,context,kind,token);
                 if(kind is not (0 or 1 or 2 or 8))
@@ -275,9 +276,6 @@ public static class LocalFateModule
                     if(FirstTimerUpdate(context.Session,BinaryPrimitives.ReadUInt32LittleEndian(packet.Body[8..])) is {} timer)
                         await Send(context,packet.Sequence,0,1984,timer,token);
                 }
-                // A newly opened ordinary channel connection reports action 0;
-                // the observed reply is the same success echo as action 1.
-                // The two duel lobby endpoints keep their distinct native reply.
                 // An unbound context (channel 0) is not a channel connection.
                 await Send(context,packet.Sequence,1,681,channelInitial
                     ?LocalFatePackets.Event4170Success(0):LocalFatePackets.Event4170Reply(kind),token);

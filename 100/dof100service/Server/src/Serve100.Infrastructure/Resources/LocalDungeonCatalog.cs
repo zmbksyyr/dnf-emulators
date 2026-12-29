@@ -34,7 +34,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         public ImmutableDictionary<uint,ImmutableArray<LocalDungeonDefinition>> Counted {get;init;}=ImmutableDictionary<uint,ImmutableArray<LocalDungeonDefinition>>.Empty;
         public ImmutableDictionary<uint,LocalDungeonDefinition> Training {get;init;}=ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
         public ImmutableArray<LocalDungeonDefinition> Wisdom {get;init;}=[];
-        public ImmutableArray<(uint Weight,LocalDungeonDefinition Dungeon)> Watcher {get;init;}=[];
+        public ImmutableDictionary<uint,ImmutableArray<(uint Weight,LocalDungeonDefinition Dungeon)>> Watcher {get;init;}
+            =ImmutableDictionary<uint,ImmutableArray<(uint,LocalDungeonDefinition)>>.Empty;
         public ImmutableArray<LocalDungeonDefinition> StormLane {get;init;}=[];
         public ImmutableArray<LocalDungeonDefinition> Hope {get;init;}=[];
         public ImmutableArray<LocalDungeonDefinition> Ruby {get;init;}=[];
@@ -101,7 +102,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             .Concat(snapshot.PassOrdinary.Values).Concat(snapshot.Advancement.Select(row=>row.Dungeon)).Concat(snapshot.Mainline?.Definitions??[])
             .Concat(snapshot.Farming.Select(row=>row.Dungeon)).Concat(snapshot.Training.Values).Concat(snapshot.LegacyRaids.Values)
             .Concat(snapshot.Counted.Values.SelectMany(rows=>rows))
-            .Concat(snapshot.Wisdom).Concat(snapshot.Watcher.Select(row=>row.Dungeon)).Concat(snapshot.StormLane).Concat(snapshot.Hope).Concat(snapshot.Ruby).Concat(snapshot.Abaddon).Concat(snapshot.ValleyTower)
+            .Concat(snapshot.Wisdom).Concat(snapshot.Watcher.Values.SelectMany(rows=>rows.Select(row=>row.Dungeon))).Concat(snapshot.StormLane).Concat(snapshot.Hope).Concat(snapshot.Ruby).Concat(snapshot.Abaddon).Concat(snapshot.ValleyTower)
             .Concat(snapshot.SpiritHeaven).Concat(snapshot.Grief).Concat(snapshot.Grave).Concat(snapshot.Entrances.Definitions).ToImmutableArray();
     }
     public ImmutableArray<LocalDungeonResourceIssue> UnavailableMainlineMazes=>Current().Mainline?.Issues??[];
@@ -162,7 +163,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(character.Gameplay.Initialized&&OrdinaryGate(gate,character))
             ids.AddRange(snapshot.LegacyRaids.Values.Where(row=>LegacyRaidGate(row.Id)==gate&&character.Level>=row.MinimumLevel).Select(row=>row.Id));
         if(gate==LocalWisdomRules.Gate&&!snapshot.Wisdom.IsEmpty&&WisdomAllowed(character))ids.Add(LocalWisdomRules.Dungeon);
-        if(gate==LocalWisdomRules.Gate&&!snapshot.Watcher.IsEmpty&&WatcherAllowed(character))ids.Add(LocalWisdomRules.Watcher);
+        if(gate==LocalWisdomRules.Gate&&WatcherAllowed(character))ids.AddRange(snapshot.Watcher.Keys);
         if(gate==LocalStormLaneRules.Gate&&LocalStormLaneRules.Allowed(character))ids.AddRange(snapshot.StormLane.Select(row=>row.Id));
         if(gate==LocalOperationHope.Gate&&!snapshot.Hope.IsEmpty&&LocalOperationHope.Allowed(character))ids.Add(LocalOperationHope.Dungeon);
         if(gate==LocalRubyCurse.Gate&&LocalRubyCurse.Allowed(character))ids.AddRange(snapshot.Ruby.Select(row=>row.Id));
@@ -240,10 +241,16 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             return gate==LocalOperationHope.Gate&&difficulty==LocalOperationHope.Difficulty&&challengeStage==0&&questHint==0
                 &&LocalOperationHope.Allowed(character)&&Current().Hope is {Length:5} hope
                 ?hope[hope[0].Hope!.MazeIndex(seed)]:null;
-        if(id==LocalWisdomRules.Watcher&&gate==LocalWisdomRules.Gate)
-            return difficulty==0&&challengeStage==0&&wisdomEquipment is not null&&WatcherAllowed(character)&&!Current().Watcher.IsEmpty
-                ?SelectWatcher(Current().Watcher,seed) with {WisdomReward=wisdomEquipment.PlanWatcher(seed,buff,LocalPlayPolicy.Current.Epic,
-                    LocalPlayPolicy.Current.Mythic,LocalHotUpdateOverrides.EpicMultiplier(character.Id))}:null;
+        if(LocalWisdomRules.IsWatcher(id))
+        {
+            if(gate!=LocalWisdomRules.Gate||difficulty!=0||challengeStage!=0||wisdomEquipment is null
+                ||!WatcherAllowed(character)||!Current().Watcher.TryGetValue(id,out var routes))return null;
+            var route=SelectWatcher(routes,seed);
+            var rates=LocalPlayPolicy.Current;
+            if(id==LocalWisdomRules.EndGuide)
+                return LocalWisdomRules.BindEndGuide(route,wisdomEquipment.PlanEndGuide(seed,rates.Epic,rates.Mythic));
+            return route with {WisdomReward=wisdomEquipment.PlanWatcher(seed,buff,rates.Epic,rates.Mythic,LocalHotUpdateOverrides.EpicMultiplier(character.Id))};
+        }
         if(id==LocalWisdomRules.Dungeon&&gate==LocalWisdomRules.Gate)
         {
             if(!WisdomAllowed(character)||challengeStage!=0||difficulty>1||Current().Wisdom.IsEmpty||wisdomEquipment is null)return null;
@@ -401,7 +408,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 .Concat(new uint[]{LocalSpiritHeavenRules.Dungeon})
                 .Concat(Enumerable.Range((int)LocalGriefRules.FirstDungeon,LocalGriefRules.TopFloor).Select(id=>(uint)id))
                 .Concat(new uint[]{LocalGraveRules.Dungeon})
-                .Concat(new uint[]{7123,5100,100000194,100000325,291100433,291100434,100000006,100000156,123,124,LocalWisdomRules.Dungeon,LocalWisdomRules.Watcher}).ToHashSet();
+                .Concat(new uint[]{7123,5100,100000194,100000325,291100433,291100434,100000006,100000156,123,124,LocalWisdomRules.Dungeon,LocalWisdomRules.Watcher,LocalWisdomRules.EndGuide}).ToHashSet();
             var mainline=quests is null?null:LocalMainlineDungeonCatalog.Prepare(resources,quests,legacy);
             var farmingAics=quests is null?null:resources.ReadIndex("aicharacter",Budget);
             var farming=ImmutableArray<FarmingBranch>.Empty;
@@ -430,11 +437,12 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                     resources.ReadText("etc/hellparty.etc",Budget),
                     map=>resources.ReadDungeonMapText(maps.Entries[map],Budget),code=>monsters.Entries.ContainsKey(code),wisdomEquipment.Hash,
                     resources.ReadText("etc/freepassitem.etc",Budget),resources.ReadText("etc/detectionstone.etc",Budget));
-            var watcher=wisdomEquipment is null?ImmutableArray<(uint,LocalDungeonDefinition)>.Empty:
-                BuildWatcher(resources.ReadText(worlds.Entries[LocalWisdomRules.Gate],Budget),resources.ReadText(dungeons.Entries[LocalWisdomRules.Watcher],Budget),
+            var watcher=wisdomEquipment is null?ImmutableDictionary<uint,ImmutableArray<(uint,LocalDungeonDefinition)>>.Empty:
+                new[]{LocalWisdomRules.Watcher,LocalWisdomRules.EndGuide}.ToImmutableDictionary(id=>id,id=>
+                BuildWatcher(id,resources.ReadText(worlds.Entries[LocalWisdomRules.Gate],Budget),resources.ReadText(dungeons.Entries[id],Budget),
                     map=>resources.ReadDungeonMapText(maps.Entries[map],Budget),code=>monsters.Entries.ContainsKey(code),wisdomEquipment.Hash,
                     resources.ReadText("etc/freepassitem.etc",Budget),resources.ReadText("etc/detectionstone.etc",Budget),
-                    resources.ReadText(LocalWisdomEquipmentCatalog.WatcherPath,Budget));
+                    resources.ReadText(LocalWisdomEquipmentCatalog.WatcherPath,Budget)));
             var storm=quests is null?ImmutableArray<LocalDungeonDefinition>.Empty:
                 BuildStormLane(resources.ReadText(worlds.Entries[LocalStormLaneRules.Gate],Budget),resources.ReadText("etc/dungeonetc/stormlane.etc",Budget),
                     id=>resources.ReadText(dungeons.Entries[id],Budget),id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),code=>monsters.Entries.ContainsKey(code),
@@ -953,6 +961,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         var definition=new LocalDungeonDefinition(id,Width(Scalar(text,"minimum required level",1)),(byte)maze,Width(boss[0]),Width(boss[1]),first)
             {Rooms=rooms.ToImmutable(),ExperienceMultiplier=multiplier,ResourceHash=Convert.ToHexString(hash.GetHashAndReset()),QuestConnections=connections,
                 BasisLevel=Width(basis),Difficulty=Width(Scalar(text,"designate dungeon difficulty",0)),SelectableDifficulties=selectableDifficulties,
+                DimensionCoinLimit=DimensionCoinLimit(text),
                 StoryExperience=ParseStoryExperience(text,connections),
                 NamedMonsterCodes=ParseNamedMonsters(text,knownMonster),
                 DisableDrops=Match(text,@"^\[disable drop item\]").Success,
@@ -966,6 +975,16 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 DifficultyDropItems=DifficultyDropItems(text)};
         LocalDungeonNavigation.OrderedRooms(definition);return definition;
     }
+    // 本版两份 [dimension dungeon] 的 [coin info] 均为启用标志，随后五档各为相同的额度和标志。
+    // 只用于校验称号条件，不改变复活入口或其他副本的复活限制。
+    private static byte DimensionCoinLimit(string text)
+    {
+        if(!Match(text,@"^\[dimension dungeon\]").Success)return 0;
+        var info=Numbers(Block(text,"coin info",optional:true));
+        if(info is not [1,>0 and <=byte.MaxValue and var limit,1,_,1,_,1,_,1,_,1])return 0;
+        return info[3]==limit&&info[5]==limit&&info[7]==limit&&info[9]==limit?(byte)limit:(byte)0;
+    }
+
     private static bool HellDungeonFlag(string text)
     {
         // Native 0580E50D..0580E529 reads I32, compares with zero and writes

@@ -1,0 +1,36 @@
+/* 账号与公会目录共用相同的行高、选中和分页样式。 */
+#gm-vben #content :is(.am-accounts,.gh-list) {
+    overflow-y:auto; max-height:548px; border-radius:8px;
+    border:1px solid var(--vb-line); overscroll-behavior:contain;
+}
+#gm-vben #content :is(.am-accounts,.gh-list):empty { display:none }
+#gm-vben #content :is(.am-directory,.gh-directory) .gm-ui-pager:not([hidden]) {
+    gap:5px; justify-content:space-between;
+    :is(input,button) {min-width:0; padding-inline:6px}
+    input {width:38px}
+    span:first-child {display:none}
+}
+@container gm-workarea (max-width:720px) {
+    #gm-vben #content :is(.am-accounts,.gh-list) {max-height:170px}
+}
+#gm-vben #content #am-status:empty {display:none}
+#gm-vben #content #am-list {
+    container:am-detail / inline-size;
+    :is(.am-owner,.am-identity,.am-meta,.am-player) {display:flex; gap:8px; align-items:center; flex-wrap:wrap}
+    .am-identity {margin-inline-end:auto; min-width:0}
+    h3 {font-size:18px; margin:0; overflow-wrap:anywhere}
+    .am-table-wrap {border:0}
+    .am-actions {flex-wrap:wrap}
+    .am-player {flex-wrap:nowrap}
+    .am-avatar {
+        display:block; width:32px; height:32px; flex:none; border-radius:7px;
+        background:#100f10 url("../assets/class-portraits.png") no-repeat; background-size:800% 800%;
+    }
+    .am-name {min-width:0; overflow-wrap:anywhere}
+    small {display:block; font-size:12px; color:var(--vb-muted); font-variant-numeric:tabular-nums}
+}
+#gm-vben #content :is(#am-list,.am-entry) .online {color:#139466}
+[data-theme=dark] #gm-vben #content :is(#am-list,.am-entry) .online {color:#55d6a4}
+@container am-detail (max-width:420px) {
+    #gm-vben #content #am-list .am-identity {width:100%}
+}

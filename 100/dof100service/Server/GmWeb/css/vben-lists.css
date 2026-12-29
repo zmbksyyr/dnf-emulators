@@ -24,46 +24,6 @@
 #gm-vben #content .vb-list :is(#am-status,#iq-status)[data-kind=error] { color:var(--destructive-text,#e5484d) }
 #gm-vben #content .vb-list .vb-ui button { gap:6px }
 
-/* 收件人和查询区独立。保留 #stack-search 直接子级及业务分页对可用高度的测量。 */
-#gm-vben #content .vb-list #stack-search {
-    display:grid; grid-template-columns:minmax(150px,1fr) auto auto auto auto;
-    row-gap:12px; margin-bottom:12px;
-}
-#gm-vben #content .vb-list #stack-search :is(#send-recipient-bar,#send-filters,#send-warning) { grid-column:1/-1 }
-#gm-vben #content .vb-list #stack-search #send-recipient-bar {
-    margin:0; padding:0 0 12px; border-bottom:1px solid var(--vb-line); gap:8px;
-}
-#gm-vben #content .vb-list #send-recipient-bar #send-recipient { min-width:0; max-width:100%; height:36px }
-#gm-vben #content .vb-list #stack-search :is(.vb-list-search,#stack-query) { grid-column:1; grid-row:2 }
-#gm-vben #content .vb-list #stack-search #stack-query { min-width:0; padding-left:34px }
-#gm-vben #content .vb-list #send-filter.has-filter { color:var(--vb-primary); border-color:var(--vb-primary) }
-#gm-vben #content .vb-list #stack-search #send-filters { border:0; background:var(--vb-hover); padding:10px; gap:8px }
-#gm-vben #content .vb-list #send-types label { margin:0 }
-#gm-vben #content .vb-list #stack-search :is(.send-modes,#send-types)>* { flex:1 }
-@container vb-list (max-width:730px) {
-    #gm-vben #content .vb-list #stack-search { grid-template-columns:minmax(0,1fr) auto auto; gap:8px 5px }
-    #gm-vben #content .vb-list #stack-search :is(.vb-list-search,#stack-query) { grid-column:1/3 }
-    #gm-vben #content .vb-list #stack-search #send-types { display:flex; min-width:0 }
-    #gm-vben #content .vb-list #stack-search #send-recipient-bar { padding-bottom:8px; gap:6px }
-    #gm-vben #content .vb-list #stack-search #send-recipient-bar select { width:0; flex:1 }
-    #gm-vben #content .vb-list #stack-search #send-recipient-bar label { display:none }
-    #gm-vben #content .vb-list #stack-search #send-recipient-hint:not(:empty) { flex-basis:100% }
-}
-@container vb-list (max-width:460px) {
-    #gm-vben #content .vb-list #stack-search { grid-template-columns:minmax(0,1fr) minmax(85px,31%) }
-    #gm-vben #content .vb-list #stack-search :is(.vb-list-search,#stack-query) { grid-column:1 }
-    #gm-vben #content .vb-list #stack-search #send-types { grid-column:1/-1 }
-    #gm-vben #content .vb-list #stack-search #send-recipient-bar .send-modes button { padding-inline:5px }
-    #gm-vben #content .vb-list #stack-search #send-filters:not([hidden]) {
-        display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; padding:8px; max-height:max(176px,25dvh);
-    }
-    #gm-vben #content .vb-list #stack-search #send-filters .send-filter-line:not([hidden]) { display:contents }
-    #gm-vben #content .vb-list #stack-search #send-filters select { width:100%; min-width:0; height:32px }
-    #gm-vben #content .vb-list #stack-search #send-filters label { grid-column:1/-1 }
-    #gm-vben #content .vb-list #stack-search #send-filters #stack-reset { grid-column:1/-1; width:100%; min-height:34px }
-    #gm-vben #content .vb-list #stack-search #send-filters:not(:has(#send-equipment-options:not([hidden]))) #stack-reset { grid-column:auto }
-}
-
 /* 邮件统计直接并入状态选择。窄屏每封邮件分三行，单选、全选及删除仍用原节点。 */
 #gm-vben #content .vb-list.mail-manager .mail-manager-heading {
     display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-bottom:5px;
@@ -131,16 +91,11 @@
 #gm-vben #content .vb-list .am-stat:first-child { padding-left:0; border:0 }
 #gm-vben #content .vb-list .am-stat-value { font-size:21px; font-weight:600; line-height:1.3 }
 #gm-vben #content .vb-list .am-stat:nth-child(3) strong { color:#159b72 }
-#gm-vben #content .vb-list .am-card { border:0; padding:0; border-radius:0; min-width:0 }
-#gm-vben #content .vb-list .am-account-head {
-    position:static; border:0; background:none; box-shadow:none; padding:10px 0 0; height:auto;
-}
-#gm-vben #content .vb-list .am-account-title h3 { font-size:15px }
 #gm-vben #content .vb-list .am-tag { border:0; background:var(--vb-hover); color:var(--vb-muted); border-radius:4px; font-size:12px; white-space:normal; overflow-wrap:anywhere }
 #gm-vben #content .vb-list .am-table-wrap { border:1px solid var(--vb-line); border-radius:6px }
 #gm-vben #content .vb-list .am-toolbar #am-status { order:5; margin-inline-start:auto }
 #gm-vben #content .vb-list .vb-list-empty { display:flex; justify-content:center }
-#gm-vben #content .vb-list:has(:is(#iq-result,#iq-gold-result):not([hidden])) .vb-list-empty { display:none }
+#gm-vben #content .vb-list:has(:is(#iq-result,#iq-gold-result,#iq-ranking,#iq-status:not(:empty)):not([hidden])) .vb-list-empty { display:none }
 #gm-vben #content .vb-list :is(#iq-result,#iq-gold-result):not([hidden]) { display:grid; grid-template-columns:minmax(0,1fr); gap:14px }
 #gm-vben #content .vb-list .iq-summary {
     display:flex; flex-wrap:wrap; gap:12px 24px; background:var(--vb-hover); color:var(--vb-text); padding:14px;
@@ -171,36 +126,53 @@
 #gm-vben #content .vb-list #qm-message { color:var(--vb-text); padding:6px 0 }
 #gm-vben #content .vb-list .qm-table td small { color:var(--vb-muted) }
 
-/* 多列表格窄屏下按记录排列，字段名由实际表头提供。 */
+/* 副本目录使用独立序号列，保留窄屏字段标签和公共隔行色。 */
+#gm-vben #content #dungeon-grid tr > td.dungeon-index:first-child:not([colspan]) {
+    position:static; padding-inline:0;
+    &::after { content:none }
+}
+#gm-vben #content #dungeon-grid .dungeon-detail-row { white-space:normal; overflow-wrap:anywhere }
+@container vb-list (width > 800px) {
+    #gm-vben #content .vb-list .dungeon-catalog .catalog-table-scroll {
+        max-height:max(300px,calc(100dvh - 335px)); scroll-padding-block-start:40px;
+    }
+    #gm-vben #content #dungeon-grid { border-collapse:separate; border-spacing:0 }
+    #gm-vben #content #dungeon-grid thead th {
+        position:sticky; top:0; z-index:2; height:40px; vertical-align:middle; white-space:nowrap;
+    }
+    #gm-vben #content #dungeon-grid .dungeon-index {
+        width:50px; min-width:50px; text-align:center; padding-inline:0;
+    }
+    #gm-vben #content #dungeon-grid td.dungeon-index { color:var(--vb-muted) }
+    #gm-vben #content #dungeon-grid .dungeon-id { min-width:62px; white-space:nowrap }
+}
+
+/* 副本目录保留独立展开行，普通网格走 data-cards。 */
 @container vb-list (max-width:800px) {
-    #gm-vben #content .vb-list :is(.qm-table,.catalog-table-scroll,.am-table-wrap,.iq-table-wrap) { max-height:none; overflow:visible }
-    #gm-vben #content .vb-list :is(.qm-table table,.catalog-table,.am-table,.iq-table),
-    #gm-vben #content .vb-list :is(.qm-table,.catalog-table,.am-table,.iq-table) tbody {
-        display:block; width:100%; min-width:0; max-width:100%;
+    #gm-vben #content .vb-list .catalog-table-scroll { max-height:none; overflow:visible }
+    #gm-vben #content .vb-list .catalog-table:not([data-cards]) {
+        &, tbody { display:block; width:100%; min-width:0; max-width:100% }
+        thead { display:none }
+        tbody tr:not([hidden]) {
+            display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,164px),1fr));
+            padding:12px 8px; gap:9px 14px; border-bottom:1px solid var(--vb-line); align-items:start;
+        }
+        tbody tr td {
+            display:block; min-width:0; max-width:none; padding:0; position:static; white-space:normal;
+            border:0; background:none; box-shadow:none; overflow-wrap:anywhere; text-align:left; font-size:13px;
+        }
+        td[data-column]:not([data-column=""],:has(button))::before {
+            content:attr(data-column); display:block; font-size:12px; line-height:1.5; color:var(--vb-muted);
+        }
+        td:is([colspan],:has(button),:has(details)) { grid-column:1/-1 }
+        tbody tr td:has(button) { display:flex; flex-wrap:wrap; gap:6px }
+        td button { margin:0; min-height:34px }
     }
-    #gm-vben #content .vb-list :is(.qm-table,.catalog-table,.am-table,.iq-table) thead { display:none }
-    #gm-vben #content .vb-list :is(.qm-table,.catalog-table,.am-table,.iq-table) tbody tr:not([hidden]) {
-        display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,164px),1fr));
-        padding:12px 8px; gap:9px 14px; border-bottom:1px solid var(--vb-line); align-items:start;
-    }
-    #gm-vben #content .vb-list :is(.qm-table,.catalog-table,.am-table,.iq-table) tbody tr td {
-        display:block; min-width:0; max-width:none; padding:0; position:static; white-space:normal;
-        border:0; background:none; box-shadow:none; overflow-wrap:anywhere; text-align:left; font-size:13px;
-    }
-    #gm-vben #content .vb-list :is(.qm-table,.catalog-table,.am-table,.iq-table) td[data-column]:not([data-column=""],:has(button))::before {
-        content:attr(data-column); display:block; font-size:12px; line-height:1.5; color:var(--vb-muted);
-    }
-    #gm-vben #content .vb-list :is(.qm-table,.catalog-table,.am-table,.iq-table) td:is([colspan],:has(button),:has(details)) { grid-column:1/-1 }
-    #gm-vben #content .vb-list #qm-rows tr td:first-child:has(input) { grid-column:1/-1; grid-row:1; justify-self:end; z-index:1 }
-    #gm-vben #content .vb-list #qm-rows tr td:first-child::before { display:none }
-    #gm-vben #content .vb-list #qm-rows tr td:nth-child(2) { grid-column:1/-1; grid-row:1; padding-right:34px }
-    #gm-vben #content .vb-list #qm-rows tr td:nth-child(2)::before { display:none }
-    #gm-vben #content .vb-list :is(.qm-table,.catalog-table,.am-table,.iq-table) tbody tr td:has(button) {
-        display:flex; flex-wrap:wrap; gap:6px;
-    }
-    #gm-vben #content .vb-list :is(.qm-table,.catalog-table,.am-table,.iq-table) td button { margin:0; min-height:34px }
 }
 @container vb-list (max-width:560px) {
+    #gm-vben #content .vb-list .catalog-table:not([data-cards]) tbody tr:not([hidden]) {
+        grid-template-columns:repeat(2,minmax(0,1fr));
+    }
     #gm-vben #content .vb-list .am-stats { grid-template-columns:repeat(2,minmax(0,1fr)); row-gap:12px }
     #gm-vben #content .vb-list .am-stat:nth-child(3) { border-left:0; padding-left:0 }
     #gm-vben #content .vb-list .am-stat-value { font-size:18px }
@@ -224,18 +196,29 @@
     #gm-vben #content .vb-list .iq-summary > strong { grid-column:1/-1 }
     #gm-vben #content .vb-list .iq-summary.is-gold { grid-template-columns:repeat(2,minmax(0,1fr)) }
     #gm-vben #content .vb-list .am-toolbar #am-status { margin-inline-start:0; width:100% }
-    #gm-vben #content .vb-list :is(.qm-table,.catalog-table,.am-table,.iq-table) tbody tr:not([hidden]) {
-        grid-template-columns:repeat(2,minmax(0,1fr));
-    }
 }
 
-/* 发送方式改为单一“优先入包”勾选；窄屏也保留该控件。 */
-#gm-vben #content .vb-list #stack-search #send-recipient-bar .send-modes label.send-prefer-bag {
-    display:flex; align-items:center; gap:6px; padding-inline:10px; cursor:pointer;
+#gm-vben #content .iq-rank-table { font-variant-numeric:tabular-nums }
+#gm-vben #content .iq-rank-table .vxe-body--row { cursor:pointer }
+#gm-vben #content .iq-rank-table [data-heading="合计 ↓"] { font-weight:650 }
+#gm-vben #content .iq-rank-table button.iq-open { min-width:0; max-width:100%; height:auto; min-height:28px; padding:0; border:0; box-shadow:none; background:transparent; color:inherit; display:flex; gap:8px; align-items:center; text-align:left }
+#gm-vben #content .iq-open span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:24cqi }
+#gm-vben #content .iq-open .gm-item-icon { width:26px; height:26px; flex:none }
+#gm-vben #content .iq-table-wrap .gm-ui-pager { position:sticky; left:0; bottom:0; background:var(--vb-panel) }
+@container (max-width:900px) {
+  #gm-vben #content .iq-table-wrap .gm-ui-pager { position:static }
 }
-#gm-vben #content .vb-list #stack-search #send-recipient-bar .send-prefer-bag input {
-    width:15px; height:15px; margin:0; accent-color:var(--vb-primary); cursor:pointer;
+@container (max-width:520px) {
+  #gm-vben #content .iq-open span:last-child { max-width:37cqi }
 }
-#gm-vben #content .vb-list #stack-search #send-recipient-bar .send-prefer-bag:has(input:disabled) {
-    opacity:.55; cursor:not-allowed;
+
+#gm-vben #content .vb-list #iq-ranking { margin:0; padding:0; background:none; border:0; box-shadow:none; min-width:0 }
+#gm-vben #content .vb-list #iq-ranking:not([hidden]) + #iq-result {gap:8px}
+@container vb-list (min-width:901px) {
+  /* 排行上表已有数量分布，下方保留所选物品、类型和标识。 */
+  #gm-vben #content .vb-list #iq-ranking:not([hidden]) + #iq-result .iq-summary {
+      padding:6px 10px; gap:10px; align-items:center; flex-wrap:nowrap;
+  }
+  #gm-vben #content .vb-list #iq-ranking:not([hidden]) + #iq-result .iq-summary .iq-sum-item:not(:first-child) {display:none}
+  #gm-vben #content .vb-list #iq-ranking:not([hidden]) + #iq-result .iq-summary > .iq-sum-meta {width:auto; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis}
 }

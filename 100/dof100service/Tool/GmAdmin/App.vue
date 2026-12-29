@@ -1,5 +1,5 @@
 <script setup>
-import { connectControls } from './controls.js';
+import { usePanels } from './usePanels.js';
 import Workspace from './Workspace.vue';
 import PageFrame from './PageFrame.vue';
 import Lists from './Lists.vue';
@@ -14,13 +14,20 @@ import { Breadcrumb, BreadcrumbList, BreadcrumbItem, BreadcrumbPage, BreadcrumbS
   Input, VbenDropdownMenu, VbenIconButton, buttonVariants } from '@vben-core/shadcn-ui';
 import { Swords, Users, Package, ScrollText, Settings, Star, Search, Sun, Moon,
   Layers, Send, ChartNoAxesColumn, ChevronDown, Ellipsis, LayoutDashboard, Boxes,
-  Shield, BookOpen, Sparkles, Archive, Mail, RefreshCw, CircleUserRound,
+  Shield, BookOpen, Sparkles, Archive, Mail, RefreshCw, CircleUserRound, PanelLeftClose, PanelLeftOpen,
   Heart, Database, Shirt, Store, Map, SlidersHorizontal, Trophy, Megaphone,
   Gift, Calendar, Castle, WandSparkles, Coins, Flame, Bot, UserRoundCheck, Globe } from '@lucide/vue';
 
 const { routes, nav, groups, contextual, aliases, pinned, tabs, active, read, save, syncPins } = window.GmNavigation;
 const liveWorkspace = !window.GmCopy?.active;
+const definitions = GmUI.pages;
 const current = ref(active), open = ref(tabs), favorites = ref(pinned);
+if (liveWorkspace) usePanels(current);
+const density = ref(read('gm-table-density','compact')==='normal' ? 'normal':'compact');
+watch(density,value=>{
+  document.documentElement.dataset.gmDensity=value;
+  save('gm-table-density',value);
+},{immediate:true});
 const mobile = useMediaQuery('(max-width: 999px)');
 const phone = useMediaQuery('(max-width: 760px)');
 const collapsed = ref(read('gm-vben-collapse', false));
@@ -95,6 +102,7 @@ function tabOptions({key}) {
 }
 const more = ref([]);
 function documentRefresh() { document.getElementById('refresh').click(); }
+function expandTargets() { document.getElementById('gm-target-pin').click(); }
 function actions() {
   const buttons=[...toolHeader.querySelectorAll('button:not(#refresh)')].filter(b=>!b.hidden&&!b.matches('.arad-character-open')&&!b.getClientRects().length);
   const art=document.getElementById('gm-art-open');
@@ -107,6 +115,8 @@ function actions() {
   if (phone.value && !contextual.includes(current.value)) more.value.push({
     value:'pin',icon:Star,label:favorite.value?'移出常用功能':'加入常用功能',handler:pin
   });
+  more.value.push({value:'density',icon:SlidersHorizontal,label:density.value==='compact'?'常规行距':'紧凑行距',
+    handler:()=>{density.value=density.value==='compact'?'normal':'compact';}});
   more.value.push({value:'motion',icon:Sparkles,label:document.documentElement.dataset.motion==='off'?'开启动效':'关闭动效',
     handler:()=>{
       const root=document.documentElement;
@@ -136,8 +146,8 @@ onMounted(()=>{
     el.classList.add('vb-control',...buttonVariants({variant:primary?'default':'outline'}).split(' '));
   }
   content.value.append(main);
-  if (liveWorkspace) connectControls();
-  document.getElementById('search').placeholder='账号 / 角色 / UID / CID';
+
+  document.getElementById('search').placeholder='账号、角色或 ID';
   toggle()?.setAttribute('aria-label','打开功能导航');
   document.querySelector('.vb-more button').setAttribute('aria-label','更多操作');
   document.querySelector('#gm-work-tabs-manage button').setAttribute('aria-label','页签管理');
@@ -185,6 +195,8 @@ onMounted(()=>{
     </template>
     <template #header>
       <div class="vb-bar" :data-page="current">
+        <VbenIconButton v-if="!definitions[current]?.scope" id="gm-target-expand" title="展开账号与角色" aria-label="展开账号与角色"
+          aria-controls="gm-targets" @click="expandTargets"><PanelLeftOpen :size="17"/></VbenIconButton>
         <Breadcrumb v-if="!mobile" class="ml-2 shrink-0">
           <BreadcrumbList>
             <BreadcrumbItem>{{category}}</BreadcrumbItem>
@@ -223,6 +235,7 @@ onMounted(()=>{
     </template>
     <template #content><div ref="content" class="vb-content"></div></template>
   </VbenAdminLayout>
+  <Teleport to="#gm-target-collapse"><PanelLeftClose :size="16"/></Teleport>
   <Teleport v-if="liveWorkspace" to=".arad-overview-side">
     <Workspace @go="go"/>
   </Teleport>

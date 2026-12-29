@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Serve100.Game;
 using Serve100.Host;
+using Serve100.Infrastructure.Resources;
 using Serve100.Protocol;
 
 namespace Serve100.Tests;
@@ -11,6 +12,52 @@ internal static class LocalProperDungeonTests
     {
         yield return("EV374 weekly clears, deadline, grade and one bonus",Rules);
         yield return("EV374 C680 and N1616 use committed recommended clears and reward mail",Flow);
+    }
+
+    public static IEnumerable<(string,Func<Task>)> FullCases()
+    {
+        yield return("EV374 PVF guide clears refresh N1616 without cards and enable one weekly claim",Guides);
+    }
+
+    private static async Task Guides()
+    {
+        using var pvf=new PvfResourceProvider(Path.Combine(Program.ExternalFixtures,"Script.pvf"),
+            Path.Combine(Program.ExternalFixtures,"Client100Profile.json"),stableSource:true);
+        var catalog=new LocalActivityCatalog(pvf,null);
+        await using var f=await ActivityFixture.New("proper-guides",(store,inner,clock)=>
+            new LocalProperDungeonExecutor(store,new ActivityFixture.Templates(_=>false),inner,clock.GetUtcNow));
+        f.Store.BindActivityCatalog(catalog);
+        async Task Death(uint dungeon,bool cleared,bool dummy=false)
+        {
+            string key="dungeon-death:"+Guid.NewGuid().ToString("N");
+            var row=new LocalRewardReceipt(key,JsonSerializer.Serialize(new{Dungeon=dungeon,Dummy=dummy}),
+                JsonSerializer.Serialize(new{DungeonCleared=cleared}));
+            var after=f.Assets with {Receipts=f.Assets.Receipts.Add(key,row)};
+            using var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected! with {Level=100},after,default);
+            write.Commit();
+            await f.Reseed(write.ProposedAccount);
+        }
+        await Death(LocalWisdomRules.Watcher,false);
+        await Death(LocalWisdomRules.Watcher,true,dummy:true);
+        await Death(100000178,true); // 普通推荐图还要等翻牌结算收据
+        Check.Equal(0,(await f.Store.ReadProperDungeonAsync(f.Account,default)).Clears[0]);
+        int clears=0;
+        foreach(uint dungeon in new[]{LocalWisdomRules.Watcher,LocalWisdomRules.EndGuide,LocalWisdomRules.Dungeon})
+        {
+            Check.True(catalog.Recommended(dungeon,100),dungeon.ToString());
+            await Death(dungeon,true);
+            var run=LocalDungeonState.Empty with {DungeonCleared=true,Definition=new(dungeon,100,0,0,0,new(0,0,1,[]))};
+            var outcome=new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Accepted,f.Account,f.Assets,run,1){DungeonClearCommitted=true};
+            f.Frames.Clear();
+            await LocalDungeonCombatModule.ProjectDeathAsync(outcome,new LocalGameplayRulesTests.QuestCatalog(),f.Context,42,default);
+            Check.Equal(++clears,BitConverter.ToInt32(f.Frames.Single(p=>p.Opcode==1616).Body,1));
+            Check.True(!LocalActivityFacts.Collect(f.Account,f.Assets,f.Account.Selected!,f.Assets,null,catalog).Any(x=>x.Type==5));
+        }
+        var packet=new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,680,43,false,
+            new[]{374,1,0}.SelectMany(BitConverter.GetBytes).ToArray(),[]);
+        Check.Equal("LocalProperDungeonChanged",(await LocalProperDungeonModule.HandleAsync(packet,f.Context,default)).Outcome);
+        Check.Equal("LocalProperDungeonInvalid",(await LocalProperDungeonModule.HandleAsync(packet,f.Context,default)).Outcome);
+        Check.Equal(490023680u,f.Account.Selected!.Gameplay.Mailbox.Mails.Single().Attachments.Single().Asset.Template.TemplateId);
     }
 
     private static Task Rules()

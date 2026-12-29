@@ -25,9 +25,12 @@ internal static partial class TitleQuestTests
         yield return("A21 completed title refresh keeps the stored item and does not create local progress",Imported);
         yield return("Title pickup amounts, party requirement, SP return and scoped consumables",DungeonEvents);
         yield return("Title C33 counter reads live Fiend bosses and rejects duplicate, dead or unpaid attacks",FiendCounter);
+        yield return("Title C33 explosion requires the live PVF actor and counts once per sequence",ExplosionEvent);
+        yield return("Title dimension coin limit requires solo paid revivals in the same run",DimensionCoinLimit);
         yield return("Title six postal sections require a new final slot and survive SQLite replay",PostalSections);
         if(Program.ExternalFixtures.Length!=0)
         {
+            yield return("Title storage C404 C405 double click, earned wear and physical return across SQLite login",Storage);
             yield return("Title quest PVF and local TCP replay nine back attacks from 405 to 396",NativeProgress);
             yield return("Title entry inventory review and five-hour clock survive SQLite reconnect",Review);
             yield return("Title first bootstrap includes qualifying inventory before S143",FirstBootstrap);
@@ -49,9 +52,9 @@ internal static partial class TitleQuestTests
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
             =>command is SetScene scene?ValueTask.FromResult(new CommandEffect("TestScene",scene)):Inner.ExecuteAsync(command,context,token);
     }
-    private sealed class Client(Fixture f,GameSession session)
+    private sealed class Client(Fixture f,GameSession session,LocalTitleQuestModule? titles=null)
     {
-        private readonly IFrameHandler _handler=LocalNativeGapModule.Routes([],f.Store,new LocalTitleQuestModule(
+        private readonly IFrameHandler _handler=LocalNativeGapModule.Routes([],f.Store,titles??new LocalTitleQuestModule(
             ()=>[new LocalTitleRule(Quest,1,1,26649,500,10,"get score",[5,1],false)])).Single(r=>r.Key.Opcode==409).Value;
         public Task Enter(LocalDungeonState run)=>session.SubmitAsync(new SetScene(f.Account,f.Assets,run));
         public async Task<WirePacket[]> Report(ushort sequence,uint id=Quest,uint count=1)
@@ -162,12 +165,15 @@ internal static partial class TitleQuestTests
             foreach(ushort n in new ushort[]{0,405})
             {
                 await f.Save(hero with {Revision=f.Account.Selected!.Revision,Gameplay=hero.Gameplay with
-                    {TitleQuestRemaining=ImmutableDictionary<uint,ushort>.Empty.Add(Quest,n)}});
+                    {TitleQuestRemaining=ImmutableDictionary<uint,ushort>.Empty.Add(Quest,n),
+                        CloneTitle=n==0?new(26649,257,Guid.Empty):null}});
                 await session.SubmitAsync(new SetScene(f.Account,f.Assets,LocalDungeonState.Empty));
                 await Send(4);await Send(120);
-                Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{344,344,344,344,344,345}));
+                Check.True(frames.Select(p=>p.Opcode).SequenceEqual(n==0
+                    ?new ushort[]{344,344,344,344,344,345,560}:new ushort[]{344,344,344,344,344,345}));
+                if(n==0)Check.Bytes(LocalTitleQuestPackets.CloneResult(26649),frames[^1].Body);
                 Check.Equal(n==0?1:0,BitConverter.ToInt32(frames[1].Body,7));
-                CheckList(frames[^1].Body,n);
+                CheckList(frames[5].Body,n);
                 await Send(120);Check.Equal(0,frames.Count);
             }
         }

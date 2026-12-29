@@ -528,7 +528,9 @@ public static partial class LocalEntryPackets
     {
         var tag=town?character.NameTag:null;
         // Mode0/Mode2 摘要没有剩余时间字段；过期装扮只保留在 Mode1 和物品明细中。
-        var worn=Equipment(character).Where(row=>row.Slot==12||row.Slot<12&&row.AvatarLifetimeSeconds>=0).ToArray();
+        // 城镇 Mode0 还需要第 13 槽的实物称号。Mode1 只有装备详情时，头顶没有基础动画。
+        var worn=Equipment(character).Where(row=>row.Slot==12||town&&row.Slot==13
+            ||row.Slot<12&&row.AvatarLifetimeSeconds>=0).ToArray();
         // 城镇显示顺序是武器幻化、武器装扮（10 号槽）、原武器。选角客户端先画 10 号槽，有幻化时不能下发武器装扮。
         if(!town&&character.WeaponSkin!=0&&worn.Any(row=>row.Slot==12))worn=worn.Where(row=>row.Slot!=10).ToArray();
         writer.U8(checked((byte)(worn.Length+(tag is null?0:1))));

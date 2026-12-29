@@ -67,16 +67,11 @@
     border-bottom: 1px solid var(--border);
     background: none;
 }
-#content .gm-list-table :is(.gm-inventory-item,.item-name-with-icon) { display: flex; align-items: center; gap: 10px; min-width: 0; }
-#content .gm-list-table :is(.gm-item-icon,.item-result-icon) { flex: none; width: 34px; height: 34px; margin: 0; }
+#content .gm-list-table .gm-inventory-item { display: flex; align-items: center; gap: 10px; min-width: 0; }
+#content .gm-list-table .gm-item-icon { flex: none; width: 34px; height: 34px; margin: 0; }
 #content .gm-list-table .item-card-name { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
 #content .gm-list-table td button { min-height: 32px; padding: 3px 12px; }
 #content .gm-list-table td button + button { margin-left: 6px; }
-#content .gm-stack-table .stack-quantity { width: 100%; min-height: 32px; padding: 3px 8px; }
-.gm-stack-table th:nth-child(2) { width: 15%; }
-.gm-stack-table th:nth-child(3) { width: 120px; }
-.gm-stack-table th:nth-child(4) { width: 110px; }
-.gm-stack-table th:nth-child(5) { width: 150px; }
 
 /* The pager is a sibling of the scrolling list, including on the item tab. */
 #content .gm-catalog-footer {
@@ -90,22 +85,7 @@
     gap: 4px 14px;
     font-size: 14px;
 }
-.gm-catalog-pager {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    white-space: nowrap;
-    font-variant-numeric: tabular-nums;
-}
-#content .gm-catalog-pager button { min-height: 32px; padding: 2px 9px; }
-#content .gm-catalog-pager input {
-    width: 58px;
-    min-height: 32px;
-    padding: 2px 4px;
-    text-align: center;
-    background: var(--surface);
-}
-#content .gm-catalog-pager span, .gm-page-count { color: var(--text-muted); }
+.gm-page-count { color: var(--text-muted); }
 
 /* 邮件沿用同一分页控件和高度监听。表内只保留水平滚动供窄窗口使用。 */
 #content > .mail-manager:not([hidden]) {
@@ -139,19 +119,9 @@
 #content .mail-table .mail-date:hover { overflow: visible; position: relative; background: var(--surface-hover); }
 #content .mail-table :is(.mail-party-sender,.mail-party-system) { font-size: 13px; }
 #content .mail-table .mail-party-system { color: var(--text-muted); }
-/* 地方不够时先让物品名放得下。 */
-@container gm-catalog (max-width: 960px) {
-    .gm-stack-table :is(th,td):nth-child(2):not([colspan]) { display: none; }
-    .gm-stack-table th:nth-child(4) { width: 90px; }
-    .gm-stack-table th:nth-child(3) { width: 110px; }
-}
 /* 账号栏和导航会改变实际宽度，所以按工作区而不是窗口判断。 */
 @container gm-catalog (max-width: 620px) {
     #content #stack-query { flex-basis: 100%; }
-    #content .gm-catalog-pager .gm-page-edge { display: none; }
-    #content .gm-catalog-pager { gap: 4px; }
-    #content .gm-catalog-pager input { width: 46px; }
-    .gm-stack-table :is(th,td):nth-child(2):not([colspan]) { display: none; }
 }
 
 /* 邮件记录查看范围：当前角色 / 全服记录 / 指定账号，以及收件人第二行（账号 · UID · CID）。 */

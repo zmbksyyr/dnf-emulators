@@ -299,6 +299,8 @@ public static class LocalDungeonCombatModule
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted)
                 {
                     var character=outcome.Account.Selected!;
+                    if(outcome.Run.Definition?.WisdomReward?.BuffDropped(outcome.Drops)==true)
+                        await LocalWiseDnfLifeModule.ProjectAsync(context,sequence,token);
                     if(outcome.WatcherGaugeChanged)
                         bodies.Add((2087,LocalFissureWatcherPackets.MemberBalance(character.Id,character.Gameplay.Progression.WatcherGauge)));
                     if(outcome.Run is {Gate:37,DungeonCleared:true}&&context.Guilds is {} guilds)
@@ -345,6 +347,10 @@ public static class LocalDungeonCombatModule
                     bodies.Add((102,LocalPetGrowthPackets.Experience(petGrowth.Level,petGrowth.Mode,petGrowth.Experience)));
                 foreach(var p in bodies)
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,p.Opcode,sequence,p.Body,compressed:p.Opcode==356),token);
+                // 引导图没有普通翻牌结算，推荐图进度与首次通关同事务提交。
+                if(outcome.DungeonClearCommitted&&LocalWisdomRules.Supported(outcome.Run.Definition?.Id)
+                    &&await LocalProperDungeonModule.BootstrapAsync(context.Session,token) is {Length:>0} progress374)
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1616,sequence,progress374),token);
                 if(outcome.DungeonClearCommitted&&outcome.DarkBoard is {} dark)
                 {
                     await LocalSemiRaidLobbyModule.SendDarkBoard(context,sequence,dark,token);

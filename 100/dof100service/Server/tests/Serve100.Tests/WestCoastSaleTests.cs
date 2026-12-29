@@ -33,7 +33,7 @@ internal static class WestCoastSaleTests
             ["npc/machine.npc"]="[role]\n`[item shop]` 95 `[disjoint item]` 0\n[/role]\n",
             ["itemshop/machine.shp"]="[NPC]\n317\n[type]\n`[weapon shop]`\n[sell info]\n[item list]\n[/item list]\n[/sell info]\n",
             ["stackable/filler.stk"]="[price]\n5\n[value]\n10\n[stackable type]\n`[waste]` 0\n[minimum level]\n1\n[usable job]\n`[all]`\n",
-            ["equipment/test.equ"]="[price]\n100\n[value]\n100\n[rarity]\n0\n[minimum level]\n1\n[equipment type]\n`[weapon]`\n",
+            ["equipment/test.equ"]="[price]\n400\n[value]\n288\n[rarity]\n0\n[minimum level]\n1\n[equipment type]\n`[weapon]`\n[durability]\n45\n",
             ["equipment/pricetable.tbl"]="[rate]\n200\n",
             ["etc/chn_coupon.etc"]="",["etc/disjoint.etc"]="",["etc/chn_cerashop_multibonus.etc"]="",
             ["etc/(r)cerashop.etc"]="[recoveryitem]\n99 10 1 0 0 1 `filler` 0 0\n[/recoveryitem]\n"
@@ -62,7 +62,9 @@ internal static class WestCoastSaleTests
         using(var write=await f.Store.PrepareSaveAsync(f.Account,f.Account with {Selected=character},false,default)){write.Commit();f.Account=write.Proposed;}
         f.Assets=await f.Store.ReadAssetsAsync(f.Account,default);
         var items=new CommerceIntegrationTests.Items();
-        await f.Save(f.Account.Selected!,LocalAssetMutations.PlanChange(f.Account,f.Assets,[],[new(items.Get(20)!,4,new(77,45))],new(Gold:100)));
+        var weapon=items.Get(20)!;
+        await f.Save(f.Account.Selected!,LocalAssetMutations.PlanChange(f.Account,f.Assets,[],[
+            new(weapon,2,new(77,45)),new(weapon,1,new(77,20)),new(weapon,1,new(77,45))],new(Gold:100)));
         var executor=new LocalCommerceExecutor(f.Store,Fixture(),items,new FoundationExecutor());
         async Task<LocalCommerceOutcome> Execute(ushort seq,string hex,LocalCommerceReplay? replay=null)
         {
@@ -73,7 +75,8 @@ internal static class WestCoastSaleTests
         }
         const string single="3D0100005F000000010009000100000015000000";
         const string batch="3D0100005F00000002000A000100000017000000000B000100000019000000";
-        var sold=await Execute(1,single);Check.Equal(LocalCommerceStatus.Sold,sold.Result);Check.Equal(120L,f.Assets.Gold);Check.Equal(3,f.Assets.Weapons.Length);
+        // 满耐久先截断 288 × 200 / 1000 得 57，再取九折为 51。
+        var sold=await Execute(1,single);Check.Equal(LocalCommerceStatus.Sold,sold.Result);Check.Equal(151L,f.Assets.Gold);Check.Equal(3,f.Assets.Weapons.Length);
         var before=f.Assets;Check.Equal(LocalCommerceStatus.Replayed,(await Execute(1,single,sold.Replay)).Result);await f.ColdUnchanged(before);
         Check.Equal(LocalCommerceStatus.Rejected,(await Execute(2,"3D0100005F00000002000A000100000017000000003F000100000081000000")).Result);await f.ColdUnchanged(before);
         using(var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=f.Path,Pooling=false}.ToString()))
@@ -84,8 +87,12 @@ internal static class WestCoastSaleTests
             command.CommandText="DROP TRIGGER sale_fail";command.ExecuteNonQuery();
         }
         var survivor=LocalItemRules.All(before).Single(w=>w.Slot==12);
-        Check.Equal(LocalCommerceStatus.Sold,(await Execute(4,batch)).Result);Check.Equal(160L,f.Assets.Gold);
+        // 同一模板的 10 格满耐久得 51，11 格耐久 20/45 先截断 25.6 得 25，再取九折为 22。
+        var batchSold=await Execute(4,batch);
+        Check.Equal(LocalCommerceStatus.Sold,batchSold.Result);Check.Equal(224L,f.Assets.Gold);
         Check.True(LocalItemRules.Same(survivor,LocalItemRules.All(f.Assets).Single()));await f.ColdUnchanged(f.Assets);
+        var after=f.Assets;
+        Check.Equal(LocalCommerceStatus.Replayed,(await Execute(4,batch,batchSold.Replay)).Result);await f.ColdUnchanged(after);
     }
     private static Task Actual()
     {

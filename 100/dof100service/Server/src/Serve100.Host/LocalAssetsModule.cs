@@ -6,7 +6,7 @@ namespace Serve100.Host;
 /// <summary>Extends existing entry routes; lifecycle and the account owner remain LocalEntryModule's.</summary>
 public static class LocalAssetsModule
 {
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> entryRoutes,Action<IEnumerable<LocalInventorySortSource>>? prepareSort=null)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> entryRoutes,Action<IEnumerable<LocalInventorySortSource>>? prepareSort=null,LocalPartyWorld? world=null)
     {
         foreach(var route in entryRoutes)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:143 or 120}
@@ -17,7 +17,7 @@ public static class LocalAssetsModule
         BodyProbes.Register(LocalItemProtectionPackets.PositionLockOpcode,new ParseBodyProbe(body=>LocalItemProtectionPackets.Read(body)));
         BodyProbes.Register(LocalItemProtectionPackets.PositionUnlockOpcode,new ParseBodyProbe(body=>LocalItemProtectionPackets.Read(body)));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,862),new SpaceSyncHandler());
-        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,19),new MoveHandler());
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,19),new MoveHandler(world));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,20),new SortHandler(prepareSort));
         foreach(var route in LocalItemProtectionModule.RouteHandlers())yield return route;
     }
@@ -53,7 +53,6 @@ public static class LocalAssetsModule
                 if(dto.List==7)await Notice(context,packet.Sequence,105,LocalSpecialAssetsPackets.Creatures(
                     character.Gameplay.SpecialAssets.Items.Where(r=>r.Pet is not null)
                         .Select(r=>LocalSpecialAssetsModule.CreatureView(r,character.Gameplay.SpecialAssets.TownDisplay,context.PetNames)).ToArray()),token);
-                if(dto.List==0)await LocalItemProtectionModule.ReplayLocksAsync(context,packet.Sequence,assets,token);
                 await Reply(ack);
             }
             else if(outcome.Result is LocalAssetsStatus.Rejected or LocalAssetsStatus.PersistenceFailure)
@@ -76,7 +75,6 @@ public static class LocalAssetsModule
         var effect=await context.Session.SubmitAsync(new LocalInventoryExpiryCommand(),token);
         if(effect.Outcome is not LocalAssetsOutcome {Result:LocalAssetsStatus.Projected,ApplyAccount:true,Assets:{} after})return;
         await Notice(context,0,13,BagPacket(after),token);
-        await LocalItemProtectionModule.ReplayLocksAsync(context,0,after,token);
     }
     private sealed class ProjectionHandler(IFrameHandler entry) : IFrameHandler
     {
@@ -85,6 +83,8 @@ public static class LocalAssetsModule
             var before=context.Session.Snapshot.Get<LocalAccountSnapshot>();
             var result=await entry.HandleAsync(packet,context,token);
             var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
+            // Native duel binds gear only on DuelReady. C862 owns the explicit
+            // bag refresh, including the worn list, in this channel.
             // Complete bag replacement belongs to this selection's first town
             // projection, whether the client begins with120 or143. Sync retries
             // keep the existing ACK/confirmation contract and never reset a bag.
@@ -106,7 +106,7 @@ public static class LocalAssetsModule
             return result;
         }
     }
-    private sealed class MoveHandler : IFrameHandler
+    private sealed class MoveHandler(LocalPartyWorld? world) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -142,8 +142,11 @@ public static class LocalAssetsModule
             var run=context.Session.Snapshot.Get<LocalDungeonState>();
             if(run is not null && run.Current(outcome.Account)
                 && run.Phase is LocalDungeonPhase.Loading or LocalDungeonPhase.Ready)
+                return new("LocalAssets"+outcome.Result);
+            if(move.SourceList==3&&move.SourceSlot==13||move.DestinationList==3&&move.DestinationSlot==13)
             {
-                await LocalItemProtectionModule.ReplayLocksAsync(context,packet.Sequence,assets,token);
+                await LocalActorProjection.TitleAsync(context,outcome.Account.Selected!,packet.Sequence,
+                    outcome.Result==LocalAssetsStatus.Moved?world:null,true,token);
                 return new("LocalAssets"+outcome.Result);
             }
             var view=LocalEntryModule.View(outcome.Account.Selected!);
@@ -153,7 +156,6 @@ public static class LocalAssetsModule
             // empty weapon sentinel on unequip and the committed view on replay.
             if(move.SourceList==3 && move.SourceSlot==12 || move.DestinationList==3 && move.DestinationSlot==12)
                 await Notice(context,packet.Sequence,2,LocalActorProjection.Mode0(context,view),token);
-            await LocalItemProtectionModule.ReplayLocksAsync(context,packet.Sequence,assets,token);
             return new("LocalAssets"+outcome.Result);
             ValueTask Reply(byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,19,packet.Sequence,body),token);
         }
@@ -163,7 +165,7 @@ public static class LocalAssetsModule
         row.Template.Kind!=LocalItemKind.Stackable,row.Attributes.Reinforcement,row.Attributes.Forge,row.Attributes.VisibleAmplificationType,
         row.Attributes.VisibleAmplificationValue,row.Attributes.Binding)
         {Emblem=LocalEmblemRules.IsEmblem(row.Template),Amalgamation=row.Attributes.Amalgamation,
-            ChangeAbility=row.Attributes.ChangeAbility};
+            ChangeAbility=row.Attributes.ChangeAbility,AccountBoundByTrade=row.Attributes.AccountBoundByTrade};
     // 033CF4B7、033D01D0、03F481BE 都以 FF 请求重新同步。客户端 033AAB30
     // 成功分支不再读字段，失败分支在错误码之后还取一个标志字节。
     private sealed class SpaceSyncHandler:IFrameHandler
@@ -172,7 +174,7 @@ public static class LocalAssetsModule
         {
             if(packet.Body.Length is <1 or >16||packet.Body[0]!=0xFF||packet.Body.AsSpan(1).IndexOfAnyExcept((byte)0)>=0)
                 return await Reject();
-            var read=await context.Session.SubmitAsync(new LocalAssetsReadCommand(),token);
+            var read=await context.Session.SubmitAsync(new LocalAssetsReadCommand {SpaceSync=true},token);
             if(read.Outcome is not LocalAssetsOutcome {Result:LocalAssetsStatus.Projected,Assets:{} assets,Account.Selected:{} actor})
                 return await Reject();
             var special=actor.Gameplay.SpecialAssets;
@@ -190,7 +192,6 @@ public static class LocalAssetsModule
             var worn=WornPacket(assets);
             foreach(var bag in bags)await Notice(context,packet.Sequence,13,bag,token);
             await Notice(context,packet.Sequence,14,worn,token);
-            await LocalItemProtectionModule.ReplayLocksAsync(context,packet.Sequence,assets,token);
             await Reply([1]);
             return new("LocalItemSpaceSynchronized",$"lists={bags.Count}");
 
@@ -266,7 +267,6 @@ public static class LocalAssetsModule
         LocalAssetsRules.Validate(assets,account);
         var packets=GameplayPackets(assets,context.CashPurchaseLimits,account.Selected,context.CharacterCashPurchaseLimits,context.CashPurchasePolicies,context.CharacterCashPurchasePolicies);
         foreach(var packet in packets)await Notice(context,sequence,packet.Opcode,packet.Body,token);
-        await LocalItemProtectionModule.ReplayLocksAsync(context,sequence,assets,token);
     }
     private static ValueTask Notice(RouteContext context,ushort sequence,ushort opcode,byte[] body,CancellationToken token)
         =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);

@@ -20,7 +20,7 @@ function setup(stack, equipment, copy = false) {
         return {items:items.slice(start, start + Number(params.limit)), total:items.length};
     }};
     vm.runInNewContext(source, env, {filename:file});
-    return {calls, fail, search:env.window.GmSendSearch.search};
+    return {calls, fail, ...env.window.GmSendSearch};
 }
 const rows = (start, count) => Array.from({length:count}, (_, i) => ({id:start + i, name:'模板' + i}));
 const ids = page => Array.from(page.items, r => r.id);
@@ -72,6 +72,16 @@ async function main() {
     assert.match((await search({q:'测试'})).warning, /装备/);
     fail.clear();
     assert.equal((await search({q:'测试'})).total, 10000, '从首页重新查询已恢复的目录');
+    const cached = setup(rows(1,20), rows(100,20));
+    const current = {limit:10,stack:false};
+    await Promise.all([cached.search(current), cached.search(current)]);
+    await cached.search({...current,offset:10});
+    await cached.search({limit:10,equipment:false});
+    await cached.search(current);
+    assert.equal(cached.calls.length,3,'并发、回到上一页和切回分类都复用有效目录页');
+    cached.clear();
+    await cached.search(current);
+    assert.equal(cached.calls.length,4, '显式刷新失效');
     const local = setup([], [{id:1, type:'weapon'}]);
     assert.equal((await local.search({stack:false,type:'skin-card'})).total,0);
     assert.equal((await local.search({stack:false,type:'artifact red'})).total,0);

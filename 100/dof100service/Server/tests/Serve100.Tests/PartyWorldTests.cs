@@ -30,6 +30,7 @@ internal static partial class PartyWorldTests
         yield return("Party world private Seria rooms hide peers even in party and restore outdoor actors",SeriaPrivate);
         yield return("Party world CH34 town presence and movement stay isolated from CH19",CatalogTownPresence);
         yield return("Party world peer projection forwards own mode1 between mode0 and 0/3",PeerBinding);
+        yield return("C560 title animation updates visible peers, late entrants and cancellation",TitleBinding);
         yield return("Party world invite answer kick leader leave chat and disconnect",PartyLifecycle);
         yield return("Semi raid clear return removes each member and finally the party",SemiRaidFinished);
         yield return("Party world repeated C12 with a live roster never emits a failure announcement",CreateWithRoster);
@@ -908,6 +909,51 @@ internal static partial class PartyWorldTests
         Check.Equal((ushort)2,toB[1].Opcode);Check.Bytes(Binding(1),toB[1].Body);
         Check.Equal((ushort)3,toB[2].Opcode);Check.Equal("01010000",Convert.ToHexString(toB[2].Body));
         Check.Equal((ushort)23,toB[3].Opcode);
+    }
+
+    private static async Task TitleBinding()
+    {
+        await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
+        var a=new Peer(1,"ALPHA",38,0);var b=new Peer(2,"BETA",38,0);
+        var other=new Peer(3,"OTHER",38,1);var late=new Peer(4,"LATE",38,0);
+        foreach(var p in new[]{a,b,other,late})await Register(world,p,p.Actor,p.Name);
+        await Enter(world,a);await Enter(world,b);await Enter(world,other);
+        var native=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            var view=a.View() with {CloneTitle=26649};
+            var selected=LocalEntryPackets.Mode1(view);
+            var clear=LocalEntryPackets.Mode1(a.View());
+            a.Clear();b.Clear();other.Clear();late.Clear();
+            await world.TitleChangedAsync(a.Session,b.View(),clear,default);
+            Check.Equal(0,b.Frames().Count);
+            await world.TitleChangedAsync(a.Session,view,selected,default);
+            Check.Equal(0,a.Frames().Count);Check.Equal(0,other.Frames().Count);
+            Check.Bytes(selected,b.Frames().Single().Body);
+            await Enter(world,late);
+            Check.Bytes(selected,late.Frames().Single(p=>p.Opcode==2&&p.Body[0]==1).Body);
+            b.Clear();late.Clear();other.Clear();
+            await world.TitleChangedAsync(a.Session,a.View(),clear,default);
+            Check.Bytes(clear,b.Frames().Single().Body);
+            Check.Bytes(clear,late.Frames().Single().Body);
+            Check.Equal(0,other.Frames().Count);
+            var worn=a.View() with {Worn=[new(13,26655,50000,0,new byte[119])]};
+            var profile=LocalEntryPackets.Mode0(worn);
+            var binding=LocalEntryPackets.Mode1(worn);
+            b.Clear();late.Clear();
+            await world.TitleChangedAsync(a.Session,worn,binding,default,profile);
+            foreach(var peer in new[]{b,late})
+            {
+                Check.Equal(2,peer.Frames().Count);
+                Check.Bytes(profile,peer.Frames()[0].Body);Check.Bytes(binding,peer.Frames()[1].Body);
+            }
+            var next=new Peer(5,"NEXT",38,0);
+            await Register(world,next,5,next.Name);await Enter(world,next);
+            Check.True(next.Frames().Any(p=>p.Opcode==2&&p.Body.SequenceEqual(profile)));
+            Check.True(next.Frames().Any(p=>p.Opcode==2&&p.Body.SequenceEqual(binding)));
+        }
+        finally{NativeGameCodec.Enabled=native;}
     }
 
     private static async Task PartyLifecycle()

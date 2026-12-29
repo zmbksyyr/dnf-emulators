@@ -41,7 +41,7 @@ public static class LocalMockBattleDungeon
         var room=new LocalDungeonRoom(0,0,world.MapId,[..monsters.Select(code=>new LocalDungeonMonster(code,95,0))],0);
         var definition=new LocalDungeonDefinition(world.DungeonId,1,0,0,1,room)
         {
-            Rooms=[room],BasisLevel=95,EventDungeon=true,DisableExperience=true,DisableClearReward=true,DisableDrops=true
+            Rooms=[room],Difficulty=1,BasisLevel=95,EventDungeon=true,DisableExperience=true,DisableClearReward=true,DisableDrops=true
         };
         return new(account.OwnerGuid,account.Epoch,account.Selected!.Id,LocalDungeonPhase.Loading,-1,[world.DungeonId],
             definition,(uint)Random.Shared.Next(1,int.MaxValue))

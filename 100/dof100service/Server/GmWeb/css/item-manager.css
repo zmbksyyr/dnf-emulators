@@ -14,12 +14,10 @@
 #inventory-query { min-width:160px; }
 .cargo-manager .mail-manager-heading input { flex:1; min-width:180px; }
 .arad-app .inventory-grid .inventory-tile[hidden],.item-picker[hidden] { display:none; }
-.item-number,.gm-list-table tr[data-item-row]>td:first-child>:first-child::before {
+.item-number {
     font-size:13px; font-weight:500; font-variant-numeric:tabular-nums; color:var(--text-muted); flex:none;
 }
 .item-number { margin-right:8px; }
-.gm-list-table tr[data-item-row] { counter-set:item-index var(--row-index); }
-.gm-list-table tr[data-item-row]>td:first-child>:first-child::before { content:counter(item-index); }
 .arad-app .inventory-grid.is-list .inventory-slot { width:136px; }
 .item-context-menu {
     margin:0; inset:auto; padding:5px; width:160px; max-height:calc(100vh - 12px); overflow:auto;

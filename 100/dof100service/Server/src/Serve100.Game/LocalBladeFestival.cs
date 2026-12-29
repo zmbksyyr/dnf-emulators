@@ -127,8 +127,12 @@ public sealed class LocalBladeFestivalExecutor(ILocalBladeFestivalStore store,IL
                 &&context.Snapshot.Get<LocalChannelState>()?.Kind is null or LocalChannelKind.Town;
             if(request.Action==LocalBladeFestivalAction.Register)
             {
-                if((uint)request.Value>=account.Characters.Length)return Invalid("Unknown character");
-                var target=account.Characters[request.Value];
+                // 精灵版新建流程回送 S5 的 ID，即使与别的角色下标重合也优先匹配本次候选。
+                // 已有角色的指定请求仍使用当前名单下标。
+                var target=account.NewBladeCandidateId!=0&&request.Value==account.NewBladeCandidateId
+                    ?account.Characters.FirstOrDefault(c=>c.Id==request.Value)
+                    :(uint)request.Value<account.Characters.Length?account.Characters[request.Value]:null;
+                if(target==null)return Invalid("Unknown character");
                 if(!LocalEntryRules.CanManageRoster(account)&&(!town||actor!.Id!=target.Id))return Invalid("Invalid registration phase");
                 book=LocalBladeFestivalRules.Register(old,target);
             }

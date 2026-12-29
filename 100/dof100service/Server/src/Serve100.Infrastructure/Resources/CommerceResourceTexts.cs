@@ -122,14 +122,16 @@ internal sealed partial class CommerceResourceTexts
         return values.ToArray();
     }
     public static double Number(string text,string tag,double fallback=0)=>Numbers(Section(text,tag)).FirstOrDefault(fallback);
-    /// <summary>装备出售价：原价 × pricetable.tbl 的 [rate] / 1000；分解数量也以它为基数。</summary>
-    public static uint EquipmentSalePrice(double value,string priceTable)
+    public static uint EquipmentSaleRate(string priceTable)
     {
         var rates=Numbers(Section(priceTable,"rate"));
         if(rates.Length==0 || rates[0] is <=0 or >1000 || rates[0]!=Math.Truncate(rates[0]))
             throw new InvalidDataException("Equipment sell rate invalid");
-        return (uint)Math.Max(1,checked((long)value*(long)rates[0])/1000);
+        return (uint)rates[0];
     }
+    // 分解按基础价值计算，不受装备当前耐久和卖店九折影响。
+    public static uint EquipmentDisassemblyValue(double value,uint rate)
+        =>(uint)Math.Max(1,checked((long)value*rate)/1000);
     // Equipment skill containers have their own [value] (for example, skill levels).
     // They are not the item's monetary value. Keep duplicate monetary fields invalid.
     public static double ItemValue(string text,double missing=-1)

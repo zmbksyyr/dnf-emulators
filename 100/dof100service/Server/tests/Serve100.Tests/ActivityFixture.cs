@@ -9,10 +9,10 @@ namespace Serve100.Tests;
 // 活动用例共用：玩家库、可拨动的时钟，以及只认活动命令的会话。
 internal sealed class ActivityFixture:IAsyncDisposable
 {
-    private sealed record Seed(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets):SessionCommand,IModuleOutcome
+    private sealed record Seed(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets,LocalChannelKind Channel=LocalChannelKind.Town):SessionCommand,IModuleOutcome
     {
         public string Status=>"Seed";
-        public ImmutableArray<IModuleState> StateChanges=>[Account,Assets,new LocalChannelState(LocalChannelKind.Town)];
+        public ImmutableArray<IModuleState> StateChanges=>[Account,Assets,new LocalChannelState(Channel)];
     }
     private sealed class Bootstrap(ICommandExecutor executor):ICommandExecutor
     {
@@ -60,7 +60,7 @@ internal sealed class ActivityFixture:IAsyncDisposable
         return fixture;
     }
     internal async Task Reseed(LocalAccountSnapshot account)=>await Session.SubmitAsync(new Seed(account,await Store.ReadAssetsAsync(account,default)));
-    internal async Task Seat(LocalAccountSnapshot account)=>await Session.SubmitAsync(new Seed(account,Assets));
+    internal async Task Seat(LocalAccountSnapshot account,LocalChannelKind channel=LocalChannelKind.Town)=>await Session.SubmitAsync(new Seed(account,Assets,channel));
     internal string? Document(string domain)
     {
         using var db=new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path};Pooling=False");db.Open();

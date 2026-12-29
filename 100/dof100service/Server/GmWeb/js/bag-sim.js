@@ -5,10 +5,7 @@
     if(!panel)return;
     const modes=panel.querySelector(".inventory-view-switch");
     const preference="gm100.overview-view.v1";
-    const button=(text,action)=>{
-        const b=inventoryNode("button",text);
-        b.type="button";b.onclick=action;return b;
-    };
+    const {button}=window.GmUI;
     let desktopView="simulation";
     try{
         const saved=localStorage.getItem(preference);
@@ -65,8 +62,7 @@
     });
     const route=key=>document.querySelector('.tool-navigation [data-tab="'+key+'"]')?.click();
     const iconButton=(id,label,action)=>{
-        const b=button("",action);
-        b.className="bag-icon bag-"+id;
+        const b=button("",action,"bag-icon bag-"+id);
         b.title=label;
         b.setAttribute("aria-label",label);
         return b;
@@ -115,7 +111,7 @@
     function tabs(choices,current,go){
         const nav=inventoryNode("div",undefined,"sim-sections");
         choices.forEach((title,index)=>{
-            const b=button(title,()=>go(index));
+            const b=button(title,()=>go(index),"");
             b.setAttribute("aria-pressed",String(index===current));
             nav.append(b);
         });
@@ -155,8 +151,7 @@
                 }
                 if(item.locked)tile.append(inventoryNode("span","锁","sim-locked"));
             }else if(item&&extra&&item.listType===46){
-                tile=button("",()=>panel.querySelector(".talisman-open")?.click());
-                tile.className="sim-slot";
+                tile=button("",()=>panel.querySelector(".talisman-open")?.click(),"sim-slot");
                 tile.append(createItemIcon(item.itemId,inventoryRarity(item)));
                 tile.setAttribute("aria-label",tile.title=place+"  ·  #"+item.itemId+"  ·  查看护石栏详情");
             }else{

@@ -41,10 +41,23 @@ public sealed partial class LocalPartyWorld
         finally{_gate.Release();}
     }
 
+    // 普通城镇频道共享公会名册，其他组队频道仍限本频道。交互独立检查频道和 Usable。
+    private bool GuildRosterChannel(Peer viewer,Peer subject)=>viewer.ChannelId==subject.ChannelId
+        ?PartyChannel(viewer.ChannelId):OrdinaryTown(viewer.ChannelId)&&OrdinaryTown(subject.ChannelId);
     private bool GuildRosterPeer(Peer viewer,Peer subject)=>viewer.GuildRoster.Contains(subject.Id)
-        &&viewer.ChannelId==subject.ChannelId&&Usable(viewer)&&Usable(subject);
+        &&GuildRosterChannel(viewer,subject)&&Online(viewer)&&Online(subject);
 
-    // C67/C140 的同频道右键菜单依赖本地角色表。先登记资料，只有实际同场景时才允许 N23 落地。
+    private async ValueTask RestoreGuildTownStateAsync(Peer subject,CancellationToken token)
+    {
+        // 不同区域的名册对象不会重发外观，单独恢复 N3。相同场景由 Projection 随 N23 恢复。
+        foreach(var viewer in _peers.Values)
+            if(GuildRosterPeer(viewer,subject)&&viewer.Known.ContainsKey(subject.Id)
+                &&!SameScene(viewer,subject)&&!SameParty(viewer,subject))
+                await SendFramesAsync(viewer,0,[(0,LocalPartyWorldPackets.UserStateOpcode,
+                    LocalPartyWorldPackets.UserState(subject.Actor,LocalPartyWorldPackets.TownState))],token);
+    }
+
+    // C67/C140 的状态和同频道右键菜单依赖本地角色表。仅同场景时允许 N23 落地。
     internal async ValueTask RegisterGuildRosterAsync(GameSession session,ushort actor,
         IReadOnlyList<LocalGuildPackets.MemberRow> rows,CancellationToken token)
     {
@@ -55,10 +68,11 @@ public sealed partial class LocalPartyWorld
                 ||GuildMembersOf?.Invoke(actor) is not {} members)return;
             foreach(var row in rows)
             {
-                if(!row.Online||row.Id==actor||row.Channel!=viewer.Channel||!members.Contains(row.Id)
-                    ||FindActor(row.Id) is not {} subject||!Online(subject)||subject.ChannelId!=viewer.ChannelId)continue;
+                if(!row.Online||row.Id==actor||!members.Contains(row.Id)
+                    ||FindActor(row.Id) is not {} subject||!Online(subject)||row.Channel!=subject.Channel
+                    ||!GuildRosterChannel(viewer,subject))continue;
                 viewer.GuildRoster.Add(subject.Id);
-                if(GuildRosterPeer(viewer,subject))await RegisterRemoteActorAsync(viewer,subject,token);
+                await RegisterRemoteActorAsync(viewer,subject,token);
             }
         }
         finally{_gate.Release();}

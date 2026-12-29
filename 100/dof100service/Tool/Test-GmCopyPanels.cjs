@@ -24,6 +24,7 @@ async function run() {
         });
         await page.goto("http://gm-copy.test/");
         await page.evaluate(()=>{
+            document.documentElement.setAttribute("data-gm-widgets-only","");
             window.GmCopy={active:true};
             window.GmCapabilities={implemented:()=>true};
             window.GmCatalogLayout={capacity:()=>8,onResize:()=>{}};
@@ -53,8 +54,11 @@ async function run() {
                 for(let node=document.querySelector("[data-panel="+name+"]");node;node=node.parentElement)node.hidden=false;
             }
         });
-        for(const file of ["gm-target","paged-list","drop-preview","item-icons","mail-manager","inventory"])
+        for(const file of ["gm-target","gm-components","paged-list","drop-preview","item-icons","mail-manager","inventory"])
             await page.addScriptTag({path:path.join(root,"js",file+".js")});
+        await page.addStyleTag({path:path.join(root,"gm-base.css")});
+        await page.addStyleTag({path:path.join(root,"css","vben-admin.css")});
+        await page.addScriptTag({path:path.join(root,"js","vben-admin.js")});
         await page.evaluate(()=>{
             const view=document.querySelector("#gm-drop-preview");
             view.hidden=false;

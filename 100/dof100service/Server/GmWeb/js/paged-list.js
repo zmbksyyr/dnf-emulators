@@ -1,37 +1,23 @@
 "use strict";
 // 新页面共用的列表：按面积铺满，一页放不下就翻页，不在列表里滚动。
 window.GmPages = (() => {
-    function el(tag, className = "", text) {
-        const node = document.createElement(tag);
-        if (className) node.className = className;
-        if (text !== undefined) node.textContent = text;
-        return node;
-    }
-    function button(text, onclick, className = "secondary") {
-        const node = el("button", className, text);
-        node.type = "button";
-        node.onclick = onclick;
-        return node;
-    }
-    // load(offset, limit) 返回 {total, items}；render(item) 返回一个元素。
-    function list(host, {label, minWidth = 10000, rowHeight = 50, empty = "没有符合条件的内容", load, render, header}) {
+    const {el,button,debounce} = window.GmUI;
+    // 普通目录返回元素，指定 grid 时返回 VXE 行。两者共用页容量、偏移和过期响应处理。
+    function list(host, {label, minWidth = 10000, rowHeight = 50, empty = "没有符合条件的内容", load, render, header, grid}) {
         host.classList.add("gm-paged");
-        const box = el("div", "gm-paged-rows"), foot = el("div", "gm-paged-foot");
-        box.setAttribute("role", "list");
-        box.setAttribute("aria-label", label);
+        const box = el("div", grid ? "gm-paged-grid" : "gm-paged-rows");
+        if (grid) box.append(grid);
+        else box.setAttribute("role", "list");
+        (grid || box).setAttribute("aria-label", label);
         if (header) host.append(header);
-        host.append(box, foot);
-        const count = el("span", "gm-paged-count"), input = el("input");
-        input.type = "number";
-        input.min = "1";
-        input.dataset.noSlider = "";
-        input.setAttribute("aria-label", label + "页码");
-        const pages = el("span"), prev = button("‹", () => go(offset - size)), next = button("›", () => go(offset + size));
-        prev.setAttribute("aria-label", label + "上一页");
-        next.setAttribute("aria-label", label + "下一页");
-        input.onchange = () => go((Math.min(Math.max(1, input.valueAsNumber || 1), Math.max(1, Math.ceil(total / size))) - 1) * size);
-        foot.append(count, prev, input, pages, next);
+        host.append(box);
+        const pager = GmUI.pager(host,{label,compact:true,onPage:go});
         let offset = 0, size = 0, total = 0, sequence = 0;
+        function display(records, text) {
+            if (grid) return GmUI.setRows(grid,records,text);
+            box.replaceChildren(...records);
+            if (!records.length) box.append(el("p", "gm-paged-empty", text));
+        }
         async function go(position = offset) {
             if (!box.clientWidth) return;
             size = window.GmCatalogLayout.capacity(box, minWidth, rowHeight);
@@ -42,21 +28,14 @@ window.GmPages = (() => {
                 if (current !== sequence || !reply) return;
                 total = reply.total;
                 if (offset && offset >= total) return go((Math.ceil(total / size) - 1) * size);
-                box.replaceChildren(...reply.items.map(render));
-                if (!reply.items.length) box.append(el("p", "gm-paged-empty", reply.empty || empty));
+                box.style.setProperty("--gm-row-offset", offset);
+                display(reply.items.map(render), reply.empty || empty);
             } catch (error) {
                 if (current !== sequence) return;
                 total = 0;
-                box.replaceChildren(el("p", "gm-paged-empty", error.message));
+                display([], error.message);
             }
-            const last = Math.max(1, Math.ceil(total / size));
-            count.textContent = `共 ${total.toLocaleString("zh-CN")}`;
-            input.value = String(offset / size + 1);
-            input.max = String(last);
-            pages.textContent = "/ " + last;
-            prev.disabled = offset <= 0;
-            next.disabled = offset + size >= total;
-            input.disabled = last <= 1;
+            pager.update(total,offset,size);
         }
         window.GmCatalogLayout.onResize(box, () => {
             if (window.GmCatalogLayout.capacity(box, minWidth, rowHeight) !== size) go();
@@ -67,15 +46,10 @@ window.GmPages = (() => {
             clear(text) {
                 ++sequence;
                 total = 0;
-                box.replaceChildren(el("p", "gm-paged-empty", text));
-                count.textContent = pages.textContent = input.value = "";
-                prev.disabled = next.disabled = input.disabled = true;
+                display([], text);
+                pager.clear();
             }
         };
-    }
-    function debounce(work, wait = 250) {
-        let timer = 0;
-        return () => { clearTimeout(timer); timer = setTimeout(work, wait); };
     }
     function select(label, options) {
         const node = el("select");

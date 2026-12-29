@@ -488,10 +488,22 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
                 if(!peer.Ready&&!peer.Located)return;
                 // 同队队友保留彼此的角色对象：组队副本里客户端经中继按 actor 同步队友。
                 foreach(var other in _peers.Values.Where(p=>p!=peer&&!p.Closed&&!SameParty(p,peer)).ToArray())
-                    if(other.Known.Remove(peer.Id,out var knownPeer))
+                {
+                    // 公会名册依赖角色表。N3(1) 会移出城镇场景，N6 则会连名册绑定一起删除。
+                    if(GuildRosterPeer(other,peer)&&other.Known.ContainsKey(peer.Id))
+                    {
+                        if(await SendFramesAsync(other,0,[(0,LocalPartyWorldPackets.UserStateOpcode,LocalDungeonPackets.State(peer.Actor))],token))
+                            other.Known[peer.Id]=(peer.Actor,false);
+                    }
+                    else if(other.Known.Remove(peer.Id,out var knownPeer))
                         await SendFramesAsync(other,0,[(0,LocalPartyWorldPackets.ActorRemoveOpcode,ActorBody(knownPeer.Actor))],token);
+                }
                 foreach(var known in peer.Known.Keys.ToArray())
-                    if(!_peers.TryGetValue(known,out var mate)||!SameParty(mate,peer))peer.Known.Remove(known);
+                {
+                    if(_peers.TryGetValue(known,out var mate)&&SameParty(mate,peer))continue;
+                    if(mate is not null&&GuildRosterPeer(peer,mate))peer.Known[known]=(mate.Actor,false);
+                    else peer.Known.Remove(known);
+                }
                 peer.Ready=false;peer.Located=false;
                 // Only this actor left town. Preserve existing party identities and
                 // fill missing ones without reconciling every pair in the channel.
@@ -506,6 +518,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             {
                 if(peer.Actor==0||peer.Profile is null||peer.View is null)return;
                 peer.Ready=true;peer.Located=true;
+                await RestoreGuildTownStateAsync(peer,token);
                 await ReconcileAroundAsync(peer,token);
             }
         }
@@ -548,6 +561,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             if(!_peers.TryGetValue(session.Id,out var peer)||peer.Closed||peer.Actor==0||peer.Actor!=view.Id||peer.Profile is null)return false;
             peer.View=view;peer.Town=view.Town;peer.Area=view.Area;peer.X=view.X;peer.Y=view.Y;
             peer.Direction=view.Direction;peer.State=view.AreaState;peer.Ready=true;peer.Located=true;
+            await RestoreGuildTownStateAsync(peer,token);
             // 只有多人跟随进图才建立 Dungeon。最后一人留图时要保留主机槽，落地后再明确删除旧队。
             if(peer.Dungeon is not null&&PartyOfCore(peer) is {Raid.Team:0,Settings.SemiRaidType:0} party
                 &&!party.Members.Any(member=>member!=peer))
@@ -1123,14 +1137,33 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         return new PacketWriter(13).U16(peer.Actor).U32(peer.Town).U8(peer.Duel==null?peer.Area:(byte)254).U16(peer.X).U16(peer.Y)
             .U8(direction).U8(peer.State).Bytes();
     }
+    // 穿脱同时更新 Mode0 实物摘要及 Mode1 详情。单独切换动画只变动 Mode1。
+    internal async ValueTask TitleChangedAsync(GameSession session,LocalCharacterView view,byte[] binding,CancellationToken token,byte[]? profile=null)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(session.Id,out var me)||me.Actor!=view.Id||me.View is null||!me.Current)return;
+            me.View=me.View with {CloneTitle=view.CloneTitle,Worn=view.Worn};
+            if(profile!=null)me.Profile=profile;
+            me.Binding=binding;
+            (byte Class,ushort Opcode,byte[] Body)[] frames=profile is null?[(0,2,binding)]:[(0,2,profile),(0,2,binding)];
+            foreach(var target in _peers.Values)
+                if(target!=me&&SameScene(me,target)&&target.Known.ContainsKey(me.Id))
+                    await SendFramesAsync(target,0,frames,token);
+        }
+        finally{_gate.Release();}
+    }
+
     // Reference order: appearance (mode0), the player's own mode1 user info,
     // user state, placement. FreshRoot (same client build) always sends the
     // mode1 for town peers; without it the native peer stays half-initialized.
-    private (byte Class,ushort Opcode,byte[] Body)[] Projection(Peer source,bool placed)
+    private (byte Class,ushort Opcode,byte[] Body)[] Projection(Peer source,bool placed,bool inDungeon=false)
     {
         var frames=new List<(byte Class,ushort Opcode,byte[] Body)>{(0,2,source.Profile!)};
         if(source.Binding is not null)frames.Add((0,2,source.Binding));
-        frames.Add((0,LocalPartyWorldPackets.UserStateOpcode,LocalPartyWorldPackets.UserState(source.Actor,LocalPartyWorldPackets.TownState)));
+        frames.Add((0,LocalPartyWorldPackets.UserStateOpcode,inDungeon?LocalDungeonPackets.State(source.Actor)
+            :LocalPartyWorldPackets.UserState(source.Actor,LocalPartyWorldPackets.TownState)));
         if(placed)frames.Add((0,LocalPartyWorldPackets.AreaNoticeOpcode,Placement(source)));
         if(GuildLabelOf?.Invoke(source.Actor) is {} guild)
             frames.Add((0,LocalGuildPackets.ActorGuildNoticeOpcode,guild));
@@ -1165,7 +1198,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             target.Known.Remove(source.Id);
             await SendFramesAsync(target,0,[(0,LocalPartyWorldPackets.ActorRemoveOpcode,ActorBody(known.Actor))],token);
         }
-        if((same||party||roster)&&await SendFramesAsync(target,0,Projection(source,placed:same),token))
+        if((same||party||roster)&&await SendFramesAsync(target,0,Projection(source,placed:same,inDungeon:roster&&!party&&!source.Located),token))
             target.Known[source.Id]=(source.Actor,same);
     }
     private async ValueTask ReconcileAroundAsync(Peer peer,CancellationToken token,HashSet<Peer>? refreshed=null)
@@ -1206,7 +1239,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
                 }
                 else if(SameParty(source,target)||GuildRosterPeer(target,source)||FriendRosterPeer(target,source))
                 {
-                    if(await SendFramesAsync(target,0,Projection(source,placed:false),token))target.Known[source.Id]=(source.Actor,false);
+                    await RegisterRemoteActorAsync(target,source,token);
                 }
             }
         }
@@ -1390,7 +1423,8 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
     private async ValueTask<bool> RegisterRemoteActorAsync(Peer viewer,Peer subject,CancellationToken token)
     {
         if(viewer==subject||viewer.Known.ContainsKey(subject.Id))return true;
-        if(!await SendFramesAsync(viewer,0,Projection(subject,placed:false),token))return false;
+        bool inDungeon=!subject.Located&&!SameParty(viewer,subject)&&GuildRosterPeer(viewer,subject);
+        if(!await SendFramesAsync(viewer,0,Projection(subject,placed:false,inDungeon:inDungeon),token))return false;
         viewer.Known[subject.Id]=(subject.Actor,false);
         return true;
     }

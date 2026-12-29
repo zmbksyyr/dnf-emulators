@@ -40,7 +40,7 @@
 #gm-favorites .gf-row + .gf-row { border-top: 1px solid var(--border); }
 #gm-favorites button.gm-item-star, #gm-favorites button.gf-star { padding: 0; font-size: 13px; }
 #gm-favorite-menu {
-    position: fixed; inset: auto; margin: 0; padding: 4px;
+    position:relative; margin:0; padding:4px;
     color: var(--text); background: var(--surface-raised);
     border: 1px solid var(--text-muted); border-radius: 5px; box-shadow: 0 6px 22px #0005;
 }

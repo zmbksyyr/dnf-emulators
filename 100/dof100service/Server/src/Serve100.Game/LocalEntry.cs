@@ -20,6 +20,7 @@ public sealed record LocalChannelState(LocalChannelKind Kind,bool Ready=false,Lo
     // Session-only selection identity. A successful character re-selection must
     // not inherit a party created for the previous selection of the same UID.
     public long SelectionGeneration { get; init; }
+    public bool DuelActorBound {get;init;}
     public bool WulingChannel { get; init; }
 }
 public static class LocalDuelEntryRules
@@ -72,6 +73,8 @@ public sealed record LocalAccountSnapshot(string Account, Guid OwnerGuid, long E
     LocalSceneTransition? LastSceneTransition=null, long AssetRevision=0) : IModuleState
 {
     public const string LocalAccount="local";
+    // 仅本次选角会话使用。新建刃影后，客户端在 C681 中原样回送 S5 的角色 ID。
+    [System.Text.Json.Serialization.JsonIgnore] public ushort NewBladeCandidateId { get; init; }
     public ImmutableDictionary<ushort,bool> AccountStoryBooks { get; init; }=ImmutableDictionary<ushort,bool>.Empty;
     public long AccountCargoGold { get; init; }
     public long EventCera { get; init; }
@@ -295,7 +298,8 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     if(template==null || template.Job!=create.Job || template.Gameplay.Progression.GrowType!=create.GrowType)
                         return Result(LocalEntryStatus.JobUnavailable);
                     uint created=checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-                    return Prepared(await store.PrepareCreateAsync(before,create.Name,template,created,token),before,LocalEntryStatus.Created);
+                    return Prepared(await store.PrepareCreateAsync(before,create.Name,template,created,token),before,LocalEntryStatus.Created,
+                        createdName:create.Name);
                 case LocalDeleteCommand delete:
                     if(before.Phase!=LocalEntryPhase.CharacterList)return Result(LocalEntryStatus.InvalidPhase);
                     if(delete.DisplayIndex>=before.Characters.Length)return Result(LocalEntryStatus.DeleteRejected,"Index");
@@ -350,7 +354,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                         }
                     }
                     return Prepared(await store.PrepareSaveAsync(before,current with {Phase=LocalEntryPhase.Selected,Selected=selected},false,token),before,LocalEntryStatus.Selected,
-                        channel:channel with {Ready=false,Position=null,LastTransition=null,WulingChannel=wuling,
+                        channel:channel with {Ready=false,DuelActorBound=false,Position=null,LastTransition=null,WulingChannel=wuling,
                             SelectionGeneration=checked(channel.SelectionGeneration+1)});
                 case LocalTownSyncCommand sync:
                     if(!LocalEntryRules.CanTownSync(before))return Result(LocalEntryStatus.InvalidPhase);
@@ -358,7 +362,8 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     // Duel lobby admission never promotes the durable town phase:
                     // durable town writes, shops and dungeon entry remain unavailable.
                     if(duel)return new("LocalEntry",new LocalEntryOutcome(channel.Ready?LocalEntryStatus.DuelReady:LocalEntryStatus.DuelLoading,before)
-                        {Channel=channel with {Ready=true,Position=channel.Ready?channel.Position:LocalDuelEntryRules.Spawn(channel.Kind)}});
+                        {Channel=channel with {Ready=true,DuelActorBound=channel.Ready,
+                            Position=channel.Ready?channel.Position:LocalDuelEntryRules.Spawn(channel.Kind)}});
                     if(sync.BootstrapOnly && before.Selected is { } pending && LocalTutorialRules.Pending(pending)
                                                 && (before.Phase is LocalEntryPhase.TownLoading or LocalEntryPhase.TownReady))return Result(LocalEntryStatus.TownSyncIgnored);
                     if(before.Phase==LocalEntryPhase.TownReady)return Result(LocalEntryStatus.AlreadyTownReady);
@@ -615,9 +620,9 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
         catch(LocalEntryPersistenceException ex){return Result(LocalEntryStatus.PersistenceFailure,ex.Phase);}
     }
     private static CommandEffect Prepared(IPreparedLocalEntryWrite write,LocalAccountSnapshot before,LocalEntryStatus status,
-        byte transitionKind=0,uint targetNpcId=0,LocalChannelState? channel=null,bool nativeNpc=false)
+        byte transitionKind=0,uint targetNpcId=0,LocalChannelState? channel=null,bool nativeNpc=false,string? createdName=null)
     {
-        try{return new("LocalEntry",Prepared:new LocalPrepared(write,before,status,transitionKind,targetNpcId,channel,nativeNpc));}
+        try{return new("LocalEntry",Prepared:new LocalPrepared(write,before,status,transitionKind,targetNpcId,channel,nativeNpc,createdName));}
         catch{write.Dispose();throw;}
     }
     private sealed class LocalPrepared : IPreparedCommandEffect
@@ -626,10 +631,19 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
         private readonly LocalAccountSnapshot _before;
         private int _disposed;
         public CommandEffect Success { get; }
-        public LocalPrepared(IPreparedLocalEntryWrite write,LocalAccountSnapshot before,LocalEntryStatus status,byte transitionKind,uint targetNpcId,LocalChannelState? channel,bool nativeNpc)
+        public LocalPrepared(IPreparedLocalEntryWrite write,LocalAccountSnapshot before,LocalEntryStatus status,byte transitionKind,uint targetNpcId,LocalChannelState? channel,bool nativeNpc,string? createdName)
         {
             _write=write;_before=before;
             var next=write.Proposed;
+            ushort candidate=0;
+            if(createdName!=null)
+            {
+                var created=next.Characters.Single(c=>c.Name==createdName);
+                if(LocalBladeStory.IsBlade(created)&&LocalFestivalCalendar.Active(368))candidate=created.Id;
+            }
+            else if(next.Phase==LocalEntryPhase.CharacterList&&before.NewBladeCandidateId!=0
+                &&next.Characters.Any(c=>c.Id==before.NewBladeCandidateId))
+                candidate=before.NewBladeCandidateId;
             // A source-confirmed once-per-empty-roster probe is connection state, not character data.
             bool probe=status is LocalEntryStatus.List or LocalEntryStatus.Created or LocalEntryStatus.Returned
                 ? next.Characters.IsEmpty : next.Phase==LocalEntryPhase.CharacterList && before.EmptyRosterProbe;
@@ -639,7 +653,8 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                 : status is LocalEntryStatus.PositionSaved or LocalEntryStatus.MotionSaved or LocalEntryStatus.TownLoading or LocalEntryStatus.TownReady
                     or LocalEntryStatus.OculusLoading or LocalEntryStatus.OculusReady or LocalEntryStatus.OptionsSaved
                     ? before.LastSceneTransition : null;
-            Success=new("LocalEntry",new LocalEntryOutcome(status,next with {EmptyRosterProbe=probe,LastSceneTransition=trace},ApplyState:true){Channel=channel});
+            Success=new("LocalEntry",new LocalEntryOutcome(status,next with
+                {EmptyRosterProbe=probe,LastSceneTransition=trace,NewBladeCandidateId=candidate},ApplyState:true){Channel=channel});
         }
         public CommandEffect? Commit()
         {

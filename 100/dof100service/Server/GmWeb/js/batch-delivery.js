@@ -17,7 +17,9 @@
         try {
             // Share concurrent lookups, but revalidate the catalog and limit on each send.
             if (!inFlight.has(itemId)) {
-                inFlight.set(itemId, api("items/" + itemId).finally(() => inFlight.delete(itemId)));
+                const path = "items/" + itemId;
+                const task = window.GmSendSearch?.read(path, true) ?? api(path);
+                inFlight.set(itemId, task.finally(() => inFlight.delete(itemId)));
             }
             const detail = await inFlight.get(itemId);
             if (detail?.id !== itemId) return {...row, error: "物品代码与返回的物品信息不符。"};

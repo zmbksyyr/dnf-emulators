@@ -4,15 +4,14 @@ using Serve100.Protocol;
 
 namespace Serve100.Host;
 
-/// <summary>A21 迁移角色的称号簿：选角后按五个分类下发。没有称号簿数据的存档不发。</summary>
+/// <summary>读取 A21 迁移档的五类称号。由 LocalTitleQuestModule 合并进本版 N344、N345。</summary>
 public static class LocalTitleBookPackets
 {
-    public const ushort NotificationOpcode=358;
     private const int RecordSize=85;
     // general、specific、pvp、despair、event 每类的格数。
     private static readonly int[] Capacities=[80,170,50,100,100];
 
-    /// <summary>玩家存档路径，启动时设置；为空时不下发。</summary>
+    /// <summary>玩家存档路径，启动时设置。为空时没有迁移记录。</summary>
     public static string? DatabasePath {get;set;}
 
     public static byte[] Category(int category,ReadOnlySpan<byte> blob)
@@ -20,7 +19,7 @@ public static class LocalTitleBookPackets
         var rows=new PacketWriter();int count=0;
         for(int i=0;i<Capacities[category]&&(i+1)*RecordSize<=blob.Length;i++)
         {
-            // 每条记录前 22 字节就是下发内容：格子 U16、称号 I32，其余字段原样。
+            // 前 22 字节为基础行。N344 在合并整页时再补扩展长度和有效期。
             var row=blob.Slice(i*RecordSize,22);
             if(BinaryPrimitives.ReadInt32LittleEndian(row[2..])<=0)continue;
             rows.Raw(row);count++;

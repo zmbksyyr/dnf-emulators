@@ -259,7 +259,85 @@ internal static partial class WisdomTests
         }
     }
 
-    private sealed record FundEntry(uint Count=36) : SessionCommand;
+    private static async Task EndGuideAdmissionTcp()
+    {
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(40));var token=deadline.Token;
+        var store=new SqliteStateStore(Path.Combine(Program.Work,"end-guide-"+Guid.NewGuid().ToString("N")+".db"));
+        await store.InitializeLocalEntryAsync(token);
+        var room=new LocalDungeonRoom(0,0,100,[new(109013262,135,0)]);
+        var epic=new LocalDungeonDropReward(0,new(120,LocalItemKind.Weapon,9,64,12,1,45,1,1,new('B',64)),123,45);
+        var definition=new LocalDungeonDefinition(LocalWisdomRules.EndGuide,100,0,0,0,room)
+            {Rooms=[room],SelectableDifficulties=[0],EntryTicketCount=27,EntryFatigueCost=8,RoomFatigueCost=0,ResourceHash=new('A',64),
+                DisableClearReward=true,WatcherGaugeCost=100000,WatcherCap=300000,WisdomReward=new(LocalWisdomRules.Policy,new('D',64),600,2,epic)};
+        await using var owner=new GameSession(8,new EntryExecutor(store,definition,false,false));
+        foreach(var command in new SessionCommand[]{new LocalLoginCommand(),new LocalListCommand(),new LocalCreateCommand(0,"ENDGUIDE"),
+            new LocalSelectCommand(0),new LocalTownSyncCommand(),new LocalTownSyncCommand(),new FundEntry(53,99999)})
+            await owner.SubmitAsync(command,token);
+        using var entry=new LocalEntryModule(store,[1],()=>0);
+        await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(entry.Routes(),false),
+            new MemorySink(),NullLogger.Instance,()=>owner,nativePartyNotices:true);
+        using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};
+        using var cancellation=token.Register(socket.Dispose);
+        await server.StartAsync(token);await socket.ConnectAsync(IPAddress.Loopback,server.GamePort,token);
+        await LocalEntryTests.Send(socket,15,new byte[4],10);
+        Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,15,10)).Body);
+        foreach(ushort op in new ushort[]{36,5,27})await LocalEntryTests.ReadExpected(socket,0,op,10);
+        // 按同类引导图的模式位构造 25 字节 C16，末尾为谋略战未选择的 -1。
+        var enter=Convert.FromHexString("D0EAF5050000000100FFFF00000000000000000000FFFFFFFF");
+        var request=RequestParser.Enter(enter);
+        Check.True(LocalDungeonPackets.SupportedOptions(request));
+        Check.True(LocalDungeonPackets.SupportedOptions(RequestParser.Enter(enter.AsSpan(0,21))));
+        foreach(var invalid in new[]{request with {Field8=1},request with {Difficulty=1},request with {NativeExtension=1},
+            request with {Dungeon=100002576}})Check.True(!LocalDungeonPackets.SupportedOptions(invalid));
+        var before=await Facts();
+        Check.Equal((99999,53L,0,false),(before.Gauge,before.Stones,before.Receipts,before.Retry));
+        await LocalEntryTests.Send(socket,16,enter,11);
+        Check.Bytes([0,4,0,0],(await LocalEntryTests.ReadExpected(socket,1,16,11)).Body);
+        var notice=(await LocalEntryTests.ReadExpected(socket,0,488,11)).Body;
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        Check.True(System.Text.Encoding.GetEncoding(936).GetString(notice.AsSpan(5)).Contains("凝视之光"));
+        Check.Equal(before,await Facts());
+        Check.Equal(LocalDungeonPhase.Selecting,owner.Snapshot.Get<LocalDungeonState>()!.Phase);
+        await owner.SubmitAsync(new FundEntry(1,100000),token);
+        var funded=await Facts();Check.True(funded.Retry);
+        await LocalEntryTests.Send(socket,16,enter,12);
+        var accepted=(await LocalEntryTests.ReadExpected(socket,1,16,12)).Body;
+        Check.Equal((byte)1,accepted[0]);
+        Check.Bytes([0,0,0,0],(await LocalEntryTests.ReadExpected(socket,0,2086,12)).Body);
+        foreach(ushort op in new ushort[]{13,5,2,2,28,29,36,2,120})
+        {
+            var packet=await LocalEntryTests.ReadExpected(socket,0,op,12);
+            if(op==28)Check.Equal(100002512U,BinaryPrimitives.ReadUInt32LittleEndian(packet.Body));
+        }
+        var run=owner.Snapshot.Get<LocalDungeonState>()!;Check.Equal(LocalDungeonPhase.Loading,run.Phase);
+        var admitted=await Facts();
+        Check.Equal((0,27L,(ushort)(funded.Fatigue-8),1,false),
+            (admitted.Gauge,admitted.Stones,admitted.Fatigue,admitted.Receipts,admitted.Retry));
+        var paid=await store.ReadAssetsAsync(owner.Snapshot.Get<LocalAccountSnapshot>()!,token);
+        LocalWisdomRules.RequireEntry(paid,run);
+        Check.Throws<InvalidDataException>(()=>LocalWisdomRules.RequireEntry(paid,run with {Definition=run.Definition! with {WatcherGaugeCost=0}}));
+        await LocalEntryTests.Send(socket,16,enter,13);
+        Check.Bytes(accepted,(await LocalEntryTests.ReadExpected(socket,1,16,13)).Body);
+        await LocalEntryTests.Send(socket,37,new byte[8],14);
+        await LocalEntryTests.ReadExpected(socket,1,37,14);
+        foreach(ushort op in new ushort[]{37,30,120,36,3})await LocalEntryTests.ReadExpected(socket,0,op,14);
+        Check.Bytes(LocalFissureWatcherPackets.MemberBalance(run.CharacterId,0),(await LocalEntryTests.ReadExpected(socket,0,2087,14)).Body);
+        Check.Equal(run.RunId,owner.Snapshot.Get<LocalDungeonState>()!.RunId);
+        Check.Equal(LocalDungeonPhase.Ready,owner.Snapshot.Get<LocalDungeonState>()!.Phase);
+        Check.Equal(admitted,await Facts());
+
+        async Task<(long Revision,int Gauge,long Stones,ushort Fatigue,int Receipts,bool Retry)> Facts()
+        {
+            var account=await store.ReadLocalEntryAsync(owner.Id,owner.Snapshot.Get<LocalAccountSnapshot>()!.Epoch,token);
+            var assets=await store.ReadAssetsAsync(account,token);var actor=account.Selected!;
+            return(actor.Revision,actor.Gameplay.Progression.WatcherGauge,
+                LocalItemRules.All(assets).Where(item=>item.Template.TemplateId==LocalWisdomRules.Ticket).Sum(item=>(long)item.Count),
+                actor.Gameplay.Progression.Fatigue,assets.Receipts.Keys.Count(key=>key.StartsWith("wisdom-entry:",StringComparison.Ordinal)),
+                LocalWisdomRules.CanRetry(account,assets,definition,DateTimeOffset.UtcNow));
+        }
+    }
+
+    private sealed record FundEntry(uint Count=36,int? Gauge=null) : SessionCommand;
     private sealed record EntryFunded(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets) : IModuleOutcome
     {
         public string Status=>"EntryFunded";
@@ -276,11 +354,12 @@ internal static partial class WisdomTests
         public LocalCharacterTemplate? Get(byte job)=>new LocalEntryTests.SyntheticTemplates().Get(job) is {} template
             ?template with {Gameplay=new([],new(0,13,0,0,156,156,0,100,80),LocalQuestState.Empty,true)}:null;
     }
-    private sealed class EntryExecutor(SqliteStateStore store,LocalDungeonDefinition definition,bool gm,bool unavailable) : ICommandExecutor
+    private sealed class EntryExecutor(SqliteStateStore store,LocalDungeonDefinition definition,bool gm,bool unavailable,
+        ILocalDungeonCatalog? routes=null,ILocalDungeonDropCatalog? loot=null) : ICommandExecutor
     {
         private readonly ICommandExecutor inner=new LocalGmExecutor(store,new LocalGameplayRulesTests.QuestCatalog([]),_=>null,new LocalGmPolicy(["local"]),new LocalDungeonSettlementExecutor(store,store,new LocalDungeonCombatExecutor(store,new LocalGameplayRulesTests.QuestCatalog([]),
-            new LocalGameplayRulesTests.ProgressionCatalog(),new WisdomExperience(),new LocalRevivalExecutor(store,new LocalDungeonExecutor(store,new WisdomTowns(),unavailable?new UnavailableWisdomDungeon():new WisdomDungeon(definition),
-            new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new EntryTemplates(),new WisdomTowns())),store,clientDelegatedCombat:true)),true,new EntryPillarDrops())));
+            new LocalGameplayRulesTests.ProgressionCatalog(),new WisdomExperience(),new LocalRevivalExecutor(store,new LocalDungeonExecutor(store,new WisdomTowns(),routes??(unavailable?new UnavailableWisdomDungeon():new WisdomDungeon(definition)),
+            new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new EntryTemplates(),new WisdomTowns())),store,clientDelegatedCombat:true)),true,loot??new EntryPillarDrops())));
         public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
         {
             // Independent authorized-GM fixture: production authorization remains
@@ -293,8 +372,10 @@ internal static partial class WisdomTests
             if(command is not FundEntry fund)return await inner.ExecuteAsync(command,context,token);
             var account=context.Snapshot.Get<LocalAccountSnapshot>()!;var assets=await store.ReadAssetsAsync(account,token);
             var stone=new LocalItemTemplate(LocalWisdomRules.Ticket,LocalItemKind.Stackable,121,176,ushort.MaxValue,999999,0,1,ushort.MaxValue,new('C',64));
-            var plan=LocalAssetMutations.PlanChange(account,assets,[],[new(stone,fund.Count,new(0,0))],new());
-            return new("Fixture",Prepared:new EntryFunding(await store.PrepareGameplayChangeAsync(account,assets,account.Selected!,plan,token)));
+            var actor=account.Selected!;
+            if(fund.Gauge is {} gauge)actor=actor with {Gameplay=actor.Gameplay with {Progression=actor.Gameplay.Progression with {WatcherGauge=gauge}}};
+            var plan=LocalAssetMutations.PlanChange(account,assets,[],[new(stone,fund.Count,new(0,0))],new(),nextCharacter:actor);
+            return new("Fixture",Prepared:new EntryFunding(await store.PrepareGameplayChangeAsync(account,assets,actor,plan,token)));
         }
     }
     private sealed class UnavailableWisdomDungeon:ILocalDungeonCatalog
@@ -308,7 +389,8 @@ internal static partial class WisdomTests
     {
         public string Hash=>new('D',64);
         public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
-            =>monster.HellPhase==0?[new(1)]:monster.HellPhase==3?LocalWisdomRules.PhaseRewards(run.Definition!.WisdomReward!,run.Definition.Difficulty,3).Insert(0,new(5))
+            =>monster.EndGuideGuest?[run.Definition!.WisdomReward!.EndGuideGuest!.Reward]
+                :monster.HellPhase==0?[new(1)]:monster.HellPhase==3?LocalWisdomRules.PhaseRewards(run.Definition!.WisdomReward!,run.Definition.Difficulty,3).Insert(0,new(5))
                 :LocalWisdomRules.PhaseRewards(run.Definition!.WisdomReward!,run.Definition.Difficulty,monster.HellPhase);
     }
     private static Task NativeEntryOptionsTcp()=>NativeEntryOptionsTcp(false);

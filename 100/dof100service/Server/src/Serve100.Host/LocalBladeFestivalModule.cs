@@ -34,7 +34,7 @@ public static class LocalBladeFestivalModule
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes)
     {
         foreach(var route in routes)
-            yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:8 or 120 or 46}
+            yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:4 or 5 or 6 or 8 or 120 or 46}
                 ?new(route.Key,new Refresh(route.Value)):route;
     }
     private sealed class Refresh(IFrameHandler inner):IFrameHandler,IBodyProbe
@@ -44,17 +44,29 @@ public static class LocalBladeFestivalModule
         {
             var result=await inner.HandleAsync(packet,context,token);
             if(!LocalFestivalCalendar.Active(368)||context.Session.Snapshot.Get<LocalAccountSnapshot>() is not {} owner)return result;
-            bool roster=packet.Opcode==8&&LocalEntryRules.CanManageRoster(owner)&&owner.Characters.Any(LocalBladeStory.IsBlade);
+            // N108 creates EV368 with its registration count set to -1. Both the list and
+            // selection need N1588 even when the account has never created a Blade.
+            bool roster=result.Outcome is "LocalEntryList" or "LocalEntrySelected" or "LocalEntryCreated" or "LocalEntryDeleted";
+            if(roster&&!owner.Characters.Any(LocalBladeStory.IsBlade))
+            {
+                await SendRoster(context,owner,new(),packet.Sequence,token);
+                return result;
+            }
             if(!roster&&(owner.Selected is not {} actor||!LocalBladeStory.IsBlade(actor)
                 ||result.Outcome is not ("LocalEntryTownReady" or "LocalDungeonSettlementCompleted")))return result;
             var effect=await context.Session.SubmitAsync(new LocalBladeFestivalCommand(roster?LocalBladeFestivalAction.Roster:LocalBladeFestivalAction.Visit),token);
-            if(effect.Outcome is LocalBladeFestivalOutcome {Book:{} book})await Push(context,owner,book,roster,packet.Sequence,token);
+            if(effect.Outcome is LocalBladeFestivalOutcome {Book:{} book})
+            {
+                if(roster)await SendRoster(context,owner,book,packet.Sequence,token);
+                else await Push(context,owner,book,packet.Sequence,token);
+            }
             return result;
         }
     }
-    private static async ValueTask Push(RouteContext context,LocalAccountSnapshot owner,LocalBladeBook book,bool roster,ushort sequence,CancellationToken token)
+    private static ValueTask SendRoster(RouteContext context,LocalAccountSnapshot owner,LocalBladeBook book,ushort sequence,CancellationToken token)
+        =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1588,sequence,Roster(owner,book)),token);
+    private static async ValueTask Push(RouteContext context,LocalAccountSnapshot owner,LocalBladeBook book,ushort sequence,CancellationToken token)
     {
-        if(roster)await Send(1588,Roster(owner,book));
         if(owner.Selected is not {} actor||!LocalBladeStory.IsBlade(actor))return;
         bool member=book.Member(actor);
         var info=new byte[43];
@@ -83,7 +95,8 @@ public static class LocalBladeFestivalModule
         {
             if(outcome.Assets!=null)
                 foreach(var (opcode,body) in LocalCommerceModule.MailboxProjection(outcome.Account))await Send(0,opcode,body);
-            await Push(context,outcome.Account,book,request!.Action==LocalBladeFestivalAction.Register,packet.Sequence,token);
+            if(request!.Action==LocalBladeFestivalAction.Register)await SendRoster(context,outcome.Account,book,packet.Sequence,token);
+            await Push(context,outcome.Account,book,packet.Sequence,token);
         }
         var ack=new byte[ok?45:packet.Opcode==681?47:7];
         if(ok)ack[0]=1;

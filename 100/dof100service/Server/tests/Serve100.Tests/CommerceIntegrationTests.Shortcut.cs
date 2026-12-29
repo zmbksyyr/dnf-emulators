@@ -135,11 +135,11 @@ internal static partial class CommerceIntegrationTests
         var second=await Run(owner,new LocalNpcBuyCommand(64,20,0,1,2));Check.Equal(LocalCommerceStatus.Bought,second.Result);
         sent.Clear();replies.Clear();
         var parts=await service.RunAsync("disjoint 2",default);Check.True(parts.Ok,parts.Text);Check.Equal(1,Gear());
-        Check.True(sent.SequenceEqual(new ushort[]{26,13,14,251,488}));
+        Check.True(sent.SequenceEqual(new ushort[]{26,13,251,14,488}));
         Check.Equal((byte)1,replies[0].Class);
         var material=LocalItemRules.All(owner.Snapshot.Get<LocalAssetsSnapshot>()!).Single(r=>r.Template.TemplateId==10);
         Check.Bytes(LocalCommercePackets.Disassembled(0,ushort.MaxValue,[10],[(material.Slot,10u,1u)]),replies[0].Body);
-        Check.Bytes(LocalItemProtectionPackets.EquipmentLocked(0,9),replies[3].Body);
+        Check.Bytes(LocalItemProtectionPackets.EquipmentLocked(0,9),replies[2].Body);
         await Lock(true);sent.Clear();replies.Clear();
         parts=await service.RunAsync("disjoint 2",default);Check.True(parts.Ok,parts.Text);Check.Equal(0,Gear());
         Check.True(sent.SequenceEqual(new ushort[]{26,13,14}));

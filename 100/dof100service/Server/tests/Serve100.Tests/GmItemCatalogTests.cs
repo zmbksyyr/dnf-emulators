@@ -9,6 +9,90 @@ internal static class GmItemCatalogTests
     {
         yield return ("GM name catalog cold build warm reuse replacement corruption and cancellation", Cache);
         yield return ("GM item catalog parses level rarity jobs and stackable type", Metadata);
+        yield return ("GM tooltip preserves panel values and excludes conditional fields", TooltipFields);
+    }
+
+    private static Task TooltipFields()
+    {
+        const string path = "equipment/title.equ";
+        const string title = """
+            [HP MAX]
+            300
+            [MP MAX]
+            310
+            [HP regen speed]
+            40
+            [MP regen speed]
+            8
+            [stuck]
+            -2
+            [stuck resistance]
+            20
+            [flavor text]
+            `<Title Reward>
+            [if]
+            [attack success]
+            End`
+            [if]
+            [attack success]
+            1
+            [/if]
+            [then]
+            [all elemental attack]
+            10
+            [if]
+            [move speed]
+            90
+            [/if]
+            [physical critical hit]
+            3
+            [/then]
+            [all elemental attack]
+            15
+            [fame table]
+            `title` 100
+            [jump power]
+            12
+            """;
+        const string fame = """
+            [info]
+            [type]
+            `title`
+            [table]
+            1 315 100 783
+            [/table]
+            [/info]
+            [info]
+            [type]
+            `creature`
+            [table]
+            100 752
+            [/table]
+            [/info]
+            """;
+        string file = ResourceCacheTests.Write("gm-tooltip", (path, Encoding.ASCII.GetBytes(title), 0),
+            ("etc/famevalueinfo.etc", Encoding.ASCII.GetBytes(fame), 0),
+            ("equipment/pet.equ", Encoding.ASCII.GetBytes("[fame table]\n`creature` 100"), 0),
+            ("equipment/fixed.equ", Encoding.ASCII.GetBytes("[fame table]\n`title` 100\n[fame value]\n192"), 0));
+        using var provider = new PvfResourceProvider(file);
+        var items = new LocalPvfItemTemplates(provider);
+        var fields = items.GmItemFields(path);
+        Check.Equal("300", fields["hp max"].Single());
+        Check.Equal("310", fields["mp max"].Single());
+        Check.Equal("40", fields["hp regen speed"].Single());
+        Check.Equal("8", fields["mp regen speed"].Single());
+        Check.Equal("-2", fields["stuck"].Single());
+        Check.Equal("20", fields["stuck resistance"].Single());
+        Check.Equal("<Title Reward>\n[if]\n[attack success]\nEnd", fields["flavor text"].Single());
+        Check.Equal("15", fields["all elemental attack"].Single());
+        Check.True(fields["fame table"].SequenceEqual(new[] {"title", "100"}));
+        Check.Equal("12", fields["jump power"].Single());
+        Check.True(!fields.ContainsKey("attack success") && !fields.ContainsKey("move speed") && !fields.ContainsKey("physical critical hit"));
+        Check.Equal(11, fields.Count);
+        Check.Equal("783", fields["fame value"].Single());
+        Check.Equal("752", items.GmItemFields("equipment/pet.equ")["fame value"].Single());
+        Check.Equal("192", items.GmItemFields("equipment/fixed.equ")["fame value"].Single());
+        return Task.CompletedTask;
     }
 
     internal static string Write(string label, string name = "Healing potion") => ResourceCacheTests.Write(label,

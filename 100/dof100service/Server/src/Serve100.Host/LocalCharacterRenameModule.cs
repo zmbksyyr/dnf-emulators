@@ -8,11 +8,17 @@ public static class LocalCharacterRenameModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
     {
+        IFrameHandler? returnToRoster=null;
         foreach(var route in inner)
+        {
+            if(route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:7})
+                returnToRoster=route.Value;
             if(route.Key is not {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:135 or 501})yield return route;
-        foreach(ushort opcode in new ushort[]{135,501})yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(opcode));
+        }
+        if(returnToRoster is null)throw new InvalidOperationException("Character rename requires the return-to-roster route");
+        foreach(ushort opcode in new ushort[]{135,501})yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(opcode,returnToRoster));
     }
-    private sealed class Handler(ushort opcode):IFrameHandler
+    private sealed class Handler(ushort opcode,IFrameHandler returnToRoster):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -25,6 +31,9 @@ public static class LocalCharacterRenameModule
             var body=outcome.Result is LocalCharacterRenameStatus.Activated or LocalCharacterRenameStatus.Changed?LocalCharacterRenamePackets.Accepted()
                 :LocalCharacterRenamePackets.Rejected(outcome.Result==LocalCharacterRenameStatus.NameTaken?(ushort)20:opcode==135?(ushort)2:(ushort)19);
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,packet.Sequence,body),token);
+            // 本版 S501 成功只清除角色序号，不会发 C7。沿用正常回选角的保存、清场和 S7，原生客户端再发 C8。
+            if(outcome.Result==LocalCharacterRenameStatus.Activated)
+                await returnToRoster.HandleAsync(packet with {Opcode=7,Body=[],Raw=[]},context,token);
             await context.RecordResultAsync("LocalCharacterRename"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
                 {opcode,outcome.Reason,Character=outcome.Account.Selected?.Id,ClientUI="NOT_OBSERVED"}));
             return new("LocalCharacterRename"+outcome.Result,outcome.Reason);

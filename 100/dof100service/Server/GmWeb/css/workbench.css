@@ -25,26 +25,6 @@
     color:var(--text); background:var(--surface-hover); border-color:var(--text-faint);
 }
 .arad-app button:is(.primary,.write,[type=submit]):not(:disabled):hover { background:var(--accent); color:var(--canvas); }
-.arad-app .arad-sidebar { background:var(--surface); border-color:var(--border); padding:14px 10px 6px; }
-.arad-sidebar .arad-brand { display:grid; grid-template-columns:1fr; gap:3px; align-items:center; color:var(--text); margin:0 6px 14px; }
-.arad-brand strong { font-size:16px; font-weight:600; }
-.arad-brand span { grid-column:1/-1; font-size:11px; letter-spacing:1.7px; color:var(--text-muted); }
-.arad-app .arad-nav-search { padding-inline:8px; }
-.arad-sidebar .tool-navigation.tabs { margin-top:6px; gap:2px; padding-bottom:10px; }
-.arad-sidebar .tool-navigation .gm-nav-heading {
-    min-height:32px; flex:0 0 auto; gap:6px; padding:0 6px; color:var(--text-muted); font-size:13px;
-    border:0; border-radius:0; border-top:1px solid var(--border); margin-top:5px;
-}
-.arad-sidebar .tool-navigation .gm-nav-heading:first-child { border:0; margin:0; }
-.gm-nav-heading span { margin-left:auto; font-size:12px; }
-.gm-nav-heading[aria-expanded=true] { font-weight:600; }
-.arad-sidebar .tool-navigation .gm-nav-heading.has-active { color:var(--text); }
-.gm-nav-list { flex:none; }
-.arad-sidebar .tool-navigation .tab { gap:0; font-size:14px; padding:3px 10px; min-height:32px; line-height:1.35; }
-.arad-sidebar .tool-navigation .tab span:last-child { overflow:hidden; text-overflow:ellipsis; }
-.arad-sidebar .tool-navigation .tab.active { color:var(--accent); border-color:transparent; border-left-color:var(--accent); background:var(--surface-selected); }
-.arad-sidebar .tool-navigation .tab:hover { color:var(--accent); background:var(--surface-hover); }
-.arad-sidebar .tool-navigation .ui-icon { width:17px; height:17px; }
 .arad-main { background:var(--canvas); }
 .arad-main .tool-header { background:var(--surface); padding:6px 14px; gap:7px; min-height:46px; }
 .arad-main .tool-header h1 { font-size:18px; line-height:1.35; }
@@ -64,19 +44,17 @@
 #gm-targets .gm-target-tools button { min-height:28px; font-size:13px; padding:2px 6px; }
 #gm-role-width { position:absolute; right:-4px; top:0; bottom:0; width:8px; z-index:3; cursor:col-resize; touch-action:none; }
 #gm-role-width:hover, #gm-role-width:focus-visible { background:var(--accent-border); }
-dialog #gm-role-width { display:none; }
+section:where([data-gm-modal]) #gm-role-width { display:none; }
 @media (min-width:761px) {
-    .arad-sidebar { width:var(--gm-sidebar); }
     .arad-main { margin-left:var(--gm-sidebar); }
     .gm-targets-on .arad-app .arad-main main#workspace { grid-template-columns:var(--gm-role-width,250px) minmax(0,1fr); }
-    .arad-app .arad-main #detail, .arad-app.studio-mode .arad-main #detail { padding:8px 10px; }
+    .arad-app .arad-main #detail { padding:8px 10px; }
 }
 @media (min-width:761px) and (max-width:1230px) {
     :root { --gm-sidebar:148px; }
     .arad-main .tool-header .header-actions { gap:4px; }
     .arad-main .tool-header button { padding-inline:6px; }
     .gm-targets-on .tool-header .arad-character-open { display:none; }
-    .arad-sidebar .tool-navigation .tab { font-size:13px; }
 }
 @media (max-width:760px) {
     .arad-main .tool-header { flex-wrap:wrap; padding:5px 9px; }
@@ -104,19 +82,12 @@ dialog #gm-role-width { display:none; }
 #content #stack-search #batch-open:hover { color:var(--accent); border-color:var(--accent-border); }
 #content .gm-list-table th { height:34px; font-size:13px; font-weight:500; }
 #content .gm-list-table :is(th,td) { padding:0 8px; }
-#content .gm-list-table :is(.gm-item-icon,.item-result-icon) { width:28px; height:28px; }
-#content .gm-list-table :is(.gm-item-icon,.item-result-icon) img { max-width:100%; max-height:100%; }
+#content .gm-list-table .gm-item-icon { width:28px; height:28px; }
+#content .gm-list-table .gm-item-icon img { max-width:100%; max-height:100%; }
 #content .gm-list-table .item-card-name { font-size:14px; }
 #content .gm-list-table td button { min-height:28px; min-width:28px; padding:2px 7px; color:var(--gm-link); background:none; border-color:var(--border); font-size:13px; }
 #content .gm-list-table td button:not(:disabled):hover { background:var(--surface-hover); color:var(--accent); border-color:var(--accent-border); }
-#content .gm-stack-table .stack-quantity { width:100%; min-height:29px; height:29px; padding:2px 6px; }
-#content .gm-stack-table th:nth-child(3) { width:108px; }
-#content .gm-stack-table th:nth-child(4) { width:96px; }
-#content .gm-stack-table th:nth-child(5) { width:158px; }
 #content .gm-catalog-footer { padding-top:8px; gap:4px 9px; }
-#content .gm-catalog-pager { gap:4px; }
-#content .gm-catalog-pager button { padding:2px 8px; min-height:30px; font-size:13px; }
-#content .gm-catalog-pager input { min-height:30px; }
 #content .gm-list-table { font-size:13px; }
 /* 连续加清单的轻反馈不会压住任何按钮；未确认/失败仍用可交互的完整提示。 */
 .arad-app .gm-feedback.gm-inline-added {
@@ -133,12 +104,5 @@ dialog #gm-role-width { display:none; }
 #content .mail-filters { flex-wrap:wrap; }
 @container gm-catalog (max-width:540px) {
     #content [data-panel=stackables] .inventory-table-wrap { overflow-x:auto; }
-    #content .gm-stack-table { min-width:350px; }
-    #content .gm-stack-table :is(th,td) { padding-inline:3px; }
-    #content .gm-stack-table :is(th,td):nth-child(3):not([colspan]) { display:none; }
-    #content .gm-stack-table th:nth-child(5) { width:126px; }
-    #content .gm-stack-table td button { padding-inline:4px; }
-    #content .gm-stack-table td button + button { margin-left:3px; }
-    #content .gm-stack-table th:nth-child(4) { width:76px; }
 }
 @media(prefers-reduced-motion:reduce) { .arad-app * { transition:none !important; animation:none !important; } }

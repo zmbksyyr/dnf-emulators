@@ -1,9 +1,11 @@
 using System.Buffers.Binary;
+using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Data.Sqlite;
 using Serve100.Game;
 using Serve100.Host;
+using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
@@ -13,7 +15,8 @@ internal static class A21MigrationTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("A21 MD5 account logs in once and is rehashed",Password);
-        yield return("A21 title book sends only occupied records",TitleBook);
+        yield return("A21 title book reads only occupied records",TitleBook);
+        yield return("A21 mood selection and restore use the same character, slots and titles as N345",TitleMood);
         yield return("A21 accessories without durability stay valid",Durability);
     }
     private static Task Password()
@@ -59,6 +62,53 @@ internal static class A21MigrationTests
             finally{LocalTitleBookPackets.DatabasePath=null;}
         }
         return Task.CompletedTask;
+    }
+    private static async Task TitleMood()
+    {
+        ImmutableArray<LocalTitleRule> rules=[new(6592,1,100,26701,5,35,"custom quest",[],false),
+            new(6593,1,101,26702,30,35,"custom quest",[],false),new(6594,1,102,26703,30,35,"custom quest",[],false)];
+        await using var f=await ActivityFixture.New("a21-mood",(store,inner,clock)=>new LocalMoodExecutor(store,()=>rules,inner));
+        var hero=f.Account.Selected!;
+        using var db=new SqliteConnection("Data Source="+f.Path+";Pooling=False");db.Open();
+        using var command=db.CreateCommand();
+        command.CommandText="CREATE TABLE character_titlebook(character_id INTEGER PRIMARY KEY,general BLOB,specific BLOB,pvp BLOB,despair BLOB,event BLOB)";
+        command.ExecuteNonQuery();
+        var blob=new byte[103*85];
+        foreach(var rule in rules)LocalTitleQuestPackets.Entry(rule.Slot,rule.Item).CopyTo(blob,rule.Slot*85);
+        command.CommandText="INSERT OR REPLACE INTO character_titlebook(character_id,specific) VALUES($id,$page)";
+        command.Parameters.AddWithValue("$id",hero.Id);command.Parameters.AddWithValue("$page",blob);
+        command.ExecuteNonQuery();
+        var path=LocalTitleBookPackets.DatabasePath;
+        try
+        {
+            LocalTitleBookPackets.DatabasePath=f.Path;
+            var titles=new LocalTitleQuestModule(()=>rules);
+            var handler=LocalMoodModule.Routes([],titles:titles).Single().Value;
+            async Task Choose()
+            {
+                f.Frames.Clear();
+                await handler.HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,254,1,false,[33,0],[]),f.Context,default);
+            }
+            var imported=titles.ImportedQuests(f.Session,hero);
+            Check.True(imported.SetEquals(rules.Select(r=>r.Quest)));
+            Check.Bytes(LocalTitleQuestPackets.Progress(id=>imported.Contains(id)?(ushort)0:null),titles.Project(f.Session,hero));
+            await Choose();Check.Bytes([1,33,0],f.Frames[0].Body);
+            var restored=await f.Session.SubmitAsync(new LocalMoodCommand(null,hero.Id,imported));
+            Check.True(restored.Outcome is LocalMoodOutcome {State.Id:33});
+            ushort other=(ushort)(hero.Id^1);
+            Check.True(titles.ImportedQuests(f.Session,hero with {Id=other}).IsEmpty);
+            var stale=await f.Session.SubmitAsync(new LocalMoodCommand(33,other,imported));
+            Check.True(stale.Outcome is LocalMoodOutcome {Status:"Rejected"});
+            LocalTitleQuestPackets.Entry(102,26702).CopyTo(blob,102*85);
+            command.ExecuteNonQuery();
+            await Choose();Check.Bytes([0,1],f.Frames.Single().Body[..2]);
+            var partial=titles.ImportedQuests(f.Session,hero);
+            Check.True(partial.SetEquals([6592u,6593u]));
+            await f.Session.SubmitAsync(new LocalMoodCommand(null,hero.Id,partial));
+            Check.Equal((ushort)0,f.Session.Snapshot.Get<LocalMoodState>()!.Id);
+            Check.Equal(hero.Gameplay.TitleQuestRemaining,f.Account.Selected!.Gameplay.TitleQuestRemaining);
+        }
+        finally{LocalTitleBookPackets.DatabasePath=path;}
     }
     private static Task Durability()
     {

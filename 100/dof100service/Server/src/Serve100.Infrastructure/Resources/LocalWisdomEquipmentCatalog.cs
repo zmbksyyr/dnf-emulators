@@ -8,8 +8,8 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-/// <summary>两图共用 area78 装备池，入场时分别使用各自的基础概率。</summary>
-public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,LocalPvfItemTemplates items,
+/// <summary>智慧、裂缝与终末共用 78 区装备池，终末乱入另取 120 区。</summary>
+public sealed partial class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,LocalPvfItemTemplates items,
     LocalOculusBossEquipmentCatalog equipment,uint wisdomEpic=LocalWisdomEquipmentCatalog.DefaultEpic,
     uint wisdomMythic=LocalWisdomEquipmentCatalog.DefaultMythic):ILocalWisdomEquipmentCatalog
 {
@@ -57,7 +57,8 @@ public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,Lo
     {
         if(_hash is not null)return _count;
         int prepared=equipment.Prepare();
-        WatcherBase=ParseWatcherRates(resources.ReadText(WatcherPath,1048576));
+        string watcher=resources.ReadText(WatcherPath,1048576);
+        WatcherBase=ParseWatcherRates(watcher);
         WisdomBase=ParseWisdomRates(resources.ReadText("etc/supportdropsystem.etc",1048576),wisdomEpic,wisdomMythic);
         string table=resources.ReadText("etc/helldropepicitemtable.etc",1048576);
         var area=Regex.Matches(table,@"\[drop area\]\s*(\d+)(.*?)\[/drop area\]",RegexOptions.Singleline)
@@ -76,19 +77,20 @@ public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,Lo
             m.Groups[2].Value!="490020105"||!LocalGameplayResourceText.Integers(m.Groups[3].Value)
                 .SequenceEqual(new[]{1000000,1000000,1000000,1000000,1000000,1,2,3,4,1,1,255,-1,0})))
             throw new InvalidDataException("Wisdom direct material requires its complete PVF flag0 solo source");
-        _products=pairs.Select(row=>
+        LocalItemTemplate Equipment(uint id)
         {
-            var template=items.Get(row.Id);
+            var template=items.Get(id);
             if(template is null)
             {
-                string path=texts.Resolve("equipment",row.Id),script=texts.Text(path);
-                template=LocalGhentSpecialRewardCatalog.ParseTemplate(row.Id,true,script,texts.Hash(path),texts.WeaponRequirementTokens(path));
+                string path=texts.Resolve("equipment",id),script=texts.Text(path);
+                template=LocalGhentSpecialRewardCatalog.ParseTemplate(id,true,script,texts.Hash(path),texts.WeaponRequirementTokens(path));
                 items.RegisterGiftTemplates([template]);
             }
             if(!LocalItemRules.ValidTemplate(template)||template.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment))
-                throw new InvalidDataException("Wisdom product cannot be acquired as a complete ordinary instance");
-            return(template,row.Weight);
-        }).ToImmutableArray();
+                throw new InvalidDataException("Guidance equipment cannot be acquired as a complete ordinary instance");
+            return template;
+        }
+        _products=pairs.Select(row=>(Equipment(row.Id),row.Weight)).ToImmutableArray();
         items.Prepare([..MaterialIds,LocalWisdomRules.WatcherCrystal]);
         LocalItemTemplate Material(uint id)
         {
@@ -103,6 +105,7 @@ public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,Lo
             return template;
         }
         _materials=MaterialIds.ToImmutableDictionary(id=>id,Material);_watcherCrystal=Material(LocalWisdomRules.WatcherCrystal);
+        PrepareEndGuideGuests(watcher,table,Equipment,Material);
         _hash=Sha(LocalWisdomRules.Policy+"\n"+equipment.Hash+"\n"+Sha(table)+"\n"+Sha(independent)+"\n"+
             string.Join('\n',_products.Select(p=>$"{p.Template.TemplateId}:{p.Weight}:{p.Template.ResourceHash}"))+"\n"+
             string.Join('\n',_materials.OrderBy(p=>p.Key).Select(p=>$"{p.Key}:{p.Value.ResourceHash}"))+
@@ -127,23 +130,31 @@ public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,Lo
         =>Plan(seed,null,doubleEpic,buff,epicPercent,mythicPercent,epicMultiplier);
     public LocalWisdomReward Plan(uint seed,bool doubleEpic,LocalWisdomBuff buff,int epicPercent,int mythicPercent,double epicMultiplier,double[]? wisdomRates)
         =>Plan(seed,null,doubleEpic,buff,epicPercent,mythicPercent,epicMultiplier,wisdomRates);
-    internal LocalWisdomReward Plan(uint seed,Func<uint,uint>? random,bool doubleEpic=false,LocalWisdomBuff buff=default,int epicPercent=100,int mythicPercent=100,double epicMultiplier=1,double[]? wisdomRates=null,
-        LocalWisdomBaseRates? baseRates=null)
+    private static Func<uint,uint> SeededDraw(string source,uint seed)
     {
-        baseRates??=WisdomBase;
         uint sequence=0;
-        uint Next(uint bound)
+        return bound=>
         {
             if(bound==0)throw new InvalidDataException("Wisdom draw has no candidates");
-            if(random is not null){uint draw=random(bound);return draw<bound?draw:throw new InvalidDataException("Wisdom selector exceeds its bound");}
             ulong limit=(1UL<<32)/bound*bound;
             for(int attempt=0;attempt<64;attempt++)
             {
                 uint value=BinaryPrimitives.ReadUInt32LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(
-                    Hash+"\n"+seed.ToString(CultureInfo.InvariantCulture)+"\n"+sequence+"\n"+attempt)));
+                    source+"\n"+seed.ToString(CultureInfo.InvariantCulture)+"\n"+sequence+"\n"+attempt)));
                 if(value<limit){sequence++;return value%bound;}
             }
             throw new InvalidDataException("Wisdom rejection draw exceeded its budget");
+        };
+    }
+    internal LocalWisdomReward Plan(uint seed,Func<uint,uint>? random,bool doubleEpic=false,LocalWisdomBuff buff=default,int epicPercent=100,int mythicPercent=100,double epicMultiplier=1,double[]? wisdomRates=null,
+        LocalWisdomBaseRates? baseRates=null)
+    {
+        baseRates??=WisdomBase;
+        var drawFrom=random??SeededDraw(Hash,seed);
+        uint Next(uint bound)
+        {
+            uint draw=drawFrom(bound);
+            return draw<bound?draw:throw new InvalidDataException("Wisdom selector exceeds its bound");
         }
         uint outcome=Next(LocalWisdomRules.Denominator);byte selected=LocalWisdomRules.Pool(outcome,doubleEpic,epicPercent,mythicPercent,
             buff.Kind==LocalWisdomBuff.Mythic?buff.Value:0,epicMultiplier,wisdomRates,baseRates);

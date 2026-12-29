@@ -19,9 +19,11 @@ internal static partial class TitleQuestTests
     {
         using var pvf=TitleResources();
         var rules=LocalTitleBookCatalog.Load(pvf);
-        var rule=rules.Single(r=>!r.CounterBosses.IsDefaultOrEmpty);
-        Check.Equal(7006u,rule.Quest);
+        var rule=rules.Single(r=>r.Quest==7006);
         Check.True(rule.CounterBosses.Order().SequenceEqual(new uint[]{107013148,107013178}));
+        var ordinary=rules.Single(r=>r.Quest==8909);
+        Check.True(ordinary.CounterBosses.Order().SequenceEqual(new uint[]{110709,110978}));
+        Check.True(ordinary is {Goal:100,SubType:25,DungeonLimits:[4953,4978]});
         var executor=new Executor();await using var session=new GameSession(8,executor);
         var f=await Fixture.Create("title-counter",session.Id);
         executor.Inner=new LocalTitleQuestExecutor(f.Store,new FoundationExecutor(),()=>rules);
@@ -36,7 +38,7 @@ internal static partial class TitleQuestTests
         await f.Save(LocalTitleDungeon.EnterRaid(f.Account.Selected! with {Level=100},team,run));
         var titles=new LocalTitleQuestModule(()=>rules);
         var route=titles.Observe([new(new(TransportKind.Game,PacketDirection.ClientToServer,1,33),new EntryReply())]).Single().Value;
-        async Task Send(ushort seq,LocalRaidState raid,LocalDungeonState scene,byte extra,ushort? left)
+        async Task Send(ushort seq,LocalRaidState? raid,LocalDungeonState scene,byte extra,ushort? left,ushort quest=7006)
         {
             await session.SubmitAsync(new SetScene(f.Account,f.Assets,scene){Raid=raid});
             var frames=new List<WirePacket>();
@@ -44,10 +46,10 @@ internal static partial class TitleQuestTests
                 frames.Add(PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient));
                 return ValueTask.CompletedTask;
             },(_,_)=>ValueTask.CompletedTask);
-            var body=new PacketWriter().U16(33).U16(7006).U8(extra).U8(0).Bytes();
+            var body=new PacketWriter().U16(33).U16(quest).U8(extra).U8(0).Bytes();
             var packet=PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,33,seq,body);
             await route.HandleAsync(PacketCodec.Decode(packet,TransportKind.Game,PacketDirection.ClientToServer),context,default);
-            Check.Bytes(left.HasValue?LocalQuestsPackets.Triggered(7006,left.Value):LocalQuestsPackets.Rejected(),frames.First().Body);
+            Check.Bytes(left.HasValue?LocalQuestsPackets.Triggered(quest,left.Value):LocalQuestsPackets.Rejected(),frames.First().Body);
             f.Account=session.Snapshot.Get<LocalAccountSnapshot>()!;
             f.Assets=session.Snapshot.Get<LocalAssetsSnapshot>()!;
         }
@@ -62,8 +64,33 @@ internal static partial class TitleQuestTests
         await Send(10,team,run,0,99);
         Check.Equal(first,f.Facts());
         await Send(11,team,run,0,98);
+        await Send(12,team,run,0,null,8909);
+        const int budget=1048576;
+        var dungeons=pvf.ReadIndex("dungeon",budget).Entries;
+        var maps=pvf.ReadIndex("map",budget).Entries;
+        var mobs=pvf.ReadIndex("monster",budget).Entries;
+        var aics=pvf.ReadIndex("aicharacter",budget).Entries;
+        var normal=LocalDungeonCatalog.ParseDiscovered(LocalNormalFiend.Dungeon,
+            pvf.ReadText(dungeons[LocalNormalFiend.Dungeon],budget),id=>pvf.ReadDungeonMapText(maps[id],budget),
+            id=>mobs.ContainsKey(id),id=>aics.ContainsKey(id));
+        var fight=normal.Rooms.Single(r=>r.Monsters.Any(m=>ordinary.CounterBosses.Contains(m.Code)));
+        var scene=Battle(f.Account) with {Definition=normal,Gate=201,Room=fight,
+            InitializedRooms=ImmutableHashSet.Create((fight.X,fight.Y))};
+        await Send(13,null,scene,0,null);
+        await Send(13,null,scene with {InitializedRooms=[]},0,null,8909);
+        await Send(13,null,scene with {TitleGmKill=true},0,null,8909);
+        await Send(13,null,scene with {DeadActors=ImmutableHashSet.Create(LocalDungeonNavigation.ActorBase(scene))},0,null,8909);
+        await Send(13,null,scene with {Room=normal.Start,InitializedRooms=ImmutableHashSet.Create((normal.Start.X,normal.Start.Y))},0,null,8909);
+        await Send(13,null,scene,0,99,8909);
+        string hit=f.Facts();
+        await Send(13,null,scene,0,99,8909);
+        Check.Equal(hit,f.Facts());
+        var selfReport=await session.SubmitAsync(new LocalTitleQuestCommand(ordinary,1,14));
+        Check.True(selfReport.Outcome is LocalTitleQuestOutcome {Result:LocalGameplayStatus.Rejected});
+        await Send(14,null,scene,0,98,8909);
         await f.Reconnect(Guid.NewGuid());
         Check.Equal((ushort)98,f.Account.Selected!.Gameplay.TitleQuestRemaining![rule.Quest]);
+        Check.Equal((ushort)98,f.Account.Selected!.Gameplay.TitleQuestRemaining![ordinary.Quest]);
     }
 
     private static async Task PostalSections()

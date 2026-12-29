@@ -7,6 +7,9 @@ public sealed record RouteResult(string Outcome, string? Detail = null);
 public sealed record RouteContext(GameSession Session, Func<byte[], CancellationToken, ValueTask> SendAsync,
     Func<string,string?,ValueTask> RecordResultAsync)
 {
+    // 只包原始出口一次。with { SendAsync=... } 的暂存、过滤及 N13 转 N14 均在它之前执行。
+    public Func<byte[],CancellationToken,ValueTask> SendAsync {get;init;}
+        =LocalItemProtectionModule.WithLockReplay(Session,SendAsync);
     public int ChannelId { get; init; } = 19;
     /// <summary>TCP 对端地址；外网中继用它核对 UDP 来源 IP。</summary>
     public System.Net.IPEndPoint? RemoteEndPoint { get; init; }

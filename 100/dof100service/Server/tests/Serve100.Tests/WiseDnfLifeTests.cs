@@ -19,6 +19,7 @@ internal static class WiseDnfLifeTests
         yield return("WiseDnfLife native 1873 preserves full request, empty refusal and short body boundary",NativeLengths);
         yield return("WiseDnfLife periods, login, online seconds and refused claims",Periods);
         yield return("WiseDnfLife committed receipts become mission progress",Facts);
+        yield return("WiseDnfLife spends buffs only on the matching Wisdom or Watcher epic drop",EpicDrops);
         yield return("WiseDnfLife players storage claims, rewards, progress and damaged document",Storage);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
@@ -128,8 +129,9 @@ internal static class WiseDnfLifeTests
         {
             var active=LocalWiseDnfLifePlan.Create(stocked,new(LocalWiseDnfLifeAction.SelectBuff,kind,0)).After;
             var buff=LocalWiseDnfLifeRules.EntryBuff(active,7);
-            Check.Equal(new LocalWisdomBuff(kind,value),buff);Check.Equal(kind!=6,buff.Consumed);
+            Check.Equal(new LocalWisdomBuff(kind,value),buff);Check.Equal(kind!=6,buff.Consumable);
             var used=LocalWiseDnfLifeRules.Apply(active,[new(LocalActivityFacts.ExplorationBuffUsed,kind)]);
+            if(kind==LocalWisdomBuff.Mythic){Check.Equal(active,used);continue;}
             Check.Equal(stocked.BuffCounts[kind]-1,(int)used.BuffCounts[kind]);
             Check.Equal(stocked.BuffCounts[kind]>1?kind:(byte)0,used.ActiveBuff);
             Check.Equal(stocked.BuffCounts.Sum(count=>count)-1,used.BuffCounts.Sum(count=>count));
@@ -170,13 +172,53 @@ internal static class WiseDnfLifeTests
         Check.True(Collect(With(("siroco:clear:v1:a",new{Dungeon=100000411u},new{Finished=true}))).SequenceEqual([new(20),new(21,17)]));
         Check.True(Collect(With(("siroco:clear:v1:a",new{Dungeon=100000410u},new{Finished=false}))).Length==0);
         Check.True(Collect(With(("ozma-guide:clear:v1:a",new{Dungeon=1u},new{Finished=true}))).SequenceEqual([new(20),new(21,25)]));
-        Check.True(Collect(With(("wisdom-entry:a",new{Reward=new{EpicSet=38}},new{}))).SequenceEqual([new(LocalActivityFacts.ExplorationBuffUsed,5)]));
-        Check.True(Collect(With(("wisdom-entry:a",new{Reward=new{BuffKind=3,BuffValue=7}},new{}))).SequenceEqual([new(LocalActivityFacts.ExplorationBuffUsed,3)]));
+        Check.Equal(0,Collect(With(("wisdom-entry:a",new{Reward=new{EpicSet=38}},new{}))).Length);
+        Check.Equal(0,Collect(With(("wisdom-entry:a",new{Reward=new{BuffKind=3,BuffValue=7}},new{}))).Length);
         Check.Equal(0,Collect(With(("wisdom-entry:a",new{Reward=new{BuffKind=6,BuffValue=2}},new{}))).Length);
         Check.Equal(0,Collect(With(("wisdom-entry:a",new{Reward=new{Pool=0}},new{}))).Length);
         Check.True(Collect(With(("dungeon-special:a",new{},new{}))).SequenceEqual([new(7)]));
         // 解析不了的收据只是不计进度。
         Check.Equal(0,Collect(before with {Receipts=before.Receipts.Add("dungeon-death:x",new("dungeon-death:x","not json","{"))}).Length);
+    }
+    private static async Task EpicDrops()
+    {
+        await using var f=await ActivityFixture.New("wise-epic",(_,inner,_)=>inner);
+        var run=Guid.NewGuid();
+        const uint watcherBoss=109013263;
+        LocalDungeonDropReward epic=new(0,new(123,LocalItemKind.Equipment,0,23,13,1,10,100,1,new string('A',64)),17,10);
+        var other=epic with {QualitySeed=18};
+        int Used(uint dungeon,uint code,byte kind,byte pool,params LocalDungeonDropReward[] loot)
+        {
+            string entry=$"wisdom-entry:{run:N}",key="dungeon-death:drop";
+            var plan=new LocalWisdomReward(LocalWisdomRules.Policy,new string('B',64),700,pool,pool==0?null:epic)
+                {BuffKind=kind==5?(byte)0:kind,EpicSet=kind==5?38:0,ExtraEpic=kind==4?epic:null};
+            var admitted=f.Assets with {Receipts=f.Assets.Receipts.Add(entry,new(entry,
+                JsonSerializer.Serialize(new{Dungeon=dungeon,Run=run,Reward=plan}),"admitted"))};
+            var drops=loot.Select((item,i)=>new LocalDungeonGroundDrop((uint)i+1,0,0,1,1,key,item)).ToImmutableArray();
+            var after=admitted with {Receipts=admitted.Receipts.Add(key,new(key,
+                JsonSerializer.Serialize(new{RunId=run,Dungeon=dungeon,Code=code}),
+                JsonSerializer.Serialize(new{Drops=drops,DungeonCleared=dungeon==LocalWisdomRules.Watcher})))};
+            int Count(LocalAssetsSnapshot from,LocalAssetsSnapshot to)=>LocalActivityFacts.Collect(f.Account,from,f.Account.Selected!,to,null,null)
+                .Where(row=>row.Type==LocalActivityFacts.ExplorationBuffUsed).Select(row=>row.Amount).SingleOrDefault();
+            Check.Equal(0,Count(f.Assets,admitted));
+            Check.Equal(0,Count(after,after));
+            return Count(admitted,after);
+        }
+        foreach(var (dungeon,source) in new[]{(LocalWisdomRules.Dungeon,LocalWisdomRules.PillarMarker),(LocalWisdomRules.Watcher,watcherBoss)})
+        {
+            foreach(byte kind in new byte[]{1,2,3,4,5})
+            {
+                Check.Equal(0,Used(dungeon,source,kind,0));
+                Check.Equal(0,Used(dungeon,source,kind,1,epic));
+                Check.Equal(0,Used(dungeon,source,kind,3,epic));
+                Check.Equal(0,Used(dungeon,source,kind,2,other));
+                Check.Equal(kind==4?0:(int)kind,Used(dungeon,source,kind,2,epic));
+            }
+            Check.Equal(4,Used(dungeon,source,4,2,epic,epic));
+            Check.Equal(0,Used(dungeon,source,6,2,epic));
+            Check.Equal(0,Used(dungeon,1,1,2,epic));
+        }
+        Check.Equal(0,Used(LocalWisdomRules.EndGuide,109013262,1,2,epic));
     }
     private static async Task Storage()
     {

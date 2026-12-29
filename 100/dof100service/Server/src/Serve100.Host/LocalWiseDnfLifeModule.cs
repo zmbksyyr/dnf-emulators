@@ -58,7 +58,7 @@ public static class LocalWiseDnfLifeModule
         ValueTask Send(byte cls,ushort opcode,byte[] body)
             =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,cls,opcode,packet.Sequence,body),token);
     }
-    /// <summary>进图扣了增益次数后，把剩余次数刷给客户端。</summary>
+    /// <summary>对应史诗落地扣次后，把剩余次数刷给客户端。</summary>
     public static async ValueTask ProjectAsync(RouteContext context,ushort sequence,CancellationToken token)
     {
         if(LocalFestivalCalendar.Active(2585)&&await Submit(context.Session,new(LocalWiseDnfLifeAction.Refresh,0,0),token) is {Reason:null} outcome)

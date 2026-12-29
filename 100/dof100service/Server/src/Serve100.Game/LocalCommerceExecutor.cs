@@ -470,7 +470,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         if(line.List!=0 || line.Count==0)throw new InvalidDataException("Sale requires ordinary inventory");
                         var row=LocalItemRules.All(before).SingleOrDefault(a=>a.Location==0 && a.Slot==line.Slot)??throw new InvalidDataException("Sale source is absent");
                         if(line.Count>row.Count || row.Template.Kind!=LocalItemKind.Stackable && line.Count!=1)throw new InvalidDataException("Sale amount exceeds source quantity");
-                        credit=checked(credit+(long)catalog.SalePrice(row.Template.TemplateId,character.Id)*line.Count);debits.Add(new(row.InstanceId,line.Count,row));
+                        credit=checked(credit+(long)catalog.SalePrice(row,character.Id)*line.Count);debits.Add(new(row.InstanceId,line.Count,row));
                     }
                     next=LocalAssetMutations.PlanChange(account,before,debits.ToImmutable(),[],new(Gold:credit));status=LocalCommerceStatus.Sold;break;
                 case LocalDisassembleCommand dis:

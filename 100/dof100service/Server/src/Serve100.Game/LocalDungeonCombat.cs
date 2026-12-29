@@ -262,7 +262,7 @@ public static partial class LocalDungeonCombatRules
         }
         ushort first=LocalDungeonNavigation.ActorBase(next with {Room=room});
         bool dead(int index)=>next.DeadActors.Contains(checked((ushort)(first+index)));
-        if(next.Definition?.Id==LocalWisdomRules.Watcher)
+        if(LocalWisdomRules.IsWatcher(next.Definition?.Id))
             return room.Monsters.Select((m,i)=>(m,i)).Any(row=>LocalWisdomRules.IsWatcherBoss(next.Definition,row.m)&&dead(row.i));
         if(room.Monsters.Select((m,i)=>(m,i)).Any(row=>row.m.Type==3&&dead(row.i)))return true;
         if(ForgottenForestRoom(next.Definition,room))return room.Monsters.Select((m,i)=>(m,i)).All(row=>dead(row.i));
@@ -827,6 +827,10 @@ public static partial class LocalDungeonCombatRules
                 ||(run.Definition.DisableDrops||room.Monsters[index].ElevatorController||room.Monsters[index].AiScriptIndex is not null&&ordinary.ApcIndependentPolicy is null)&&(!ordinary.Drops.IsEmpty||ordinary.DropRuleHash.Length!=0))
                 throw new InvalidDataException("Committed death violates the dungeon reward restrictions");
             LocalDungeonDropRules.ValidateDrops(run,room,actor,account.Selected!.Id,result.Drops);
+            if(room.Monsters[index].EndGuideGuest&&(input.ExperienceAward!=0||result.ExperienceAward!=0
+                ||run.Definition is not {Id:LocalWisdomRules.EndGuide,WisdomReward.EndGuideGuest:{} guest}
+                ||guest.Code!=room.Monsters[index].Code||result.Drops is not [var prize]||prize.Reward!=guest.Reward))
+                throw new InvalidDataException("Committed guest death differs from its End Guide admission");
             LocalWisdomRules.RequirePillarDeathRewards(account,assets,run,room,input,result,receipt.Revision);
             RequireActorRewardShape(input,result);
             LocalDungeonFirstHuntRules.ValidateCommitted(assets,input,result,receipt);
@@ -1104,6 +1108,8 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(cleanup&&LocalWisdomRules.IsWatcherBoss(run.Definition,monster))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Watcher boss cannot be removed as an uncredited add");
         bool removal=terminal||stormCleanup||cleanup||unattributed;
+        if(removal&&monster.EndGuideGuest)
+            return Result(LocalDungeonCombatStatus.Rejected,actor,"End Guide guest requires a credited kill");
         string key=LocalDungeonCombatRules.DeathKey(run,room,actor);
         const string deathConflict="Death qualification conflicts with its permanent receipt";
         if(removal || assets is null || !assets.Current(account))
@@ -1264,7 +1270,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             try{LocalWisdomRules.RequirePillarPrerequisites(account,assets,run,room);}
             catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
         }
-        uint basis=removal||monster.ElevatorController||monster.JoustAnchor!=null||run.Definition.DisableExperience||monster.AiScriptIndex is not null||monster.HellPhase==8?0:experience.Reward(run.Definition,monster,run.RewardLevel);
+        uint basis=removal||monster.EndGuideGuest||monster.ElevatorController||monster.JoustAnchor!=null||run.Definition.DisableExperience||monster.AiScriptIndex is not null||monster.HellPhase==8?0:experience.Reward(run.Definition,monster,run.RewardLevel);
         // Clear and rank EXP derive from the committed kill totals. Apply EV115 only once.
         basis=LocalBurningFatigueRules.Experience(run,basis);
         uint award=LocalPremiumRules.DungeonExperience(account.Premium,basis,_time.GetUtcNow(),run.PcRoomExpPercent);
@@ -1348,7 +1354,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         string dropHash=noDrops?"":drops?.Hash??"";
         if(!noDrops&&drops is not null&&(dropHash.Length!=64||!dropHash.All(Uri.IsHexDigit)))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Prepared ground reward provenance is unavailable");
-        bool itemsRestricted=drops is ILocalDungeonItemDropRestrictionCatalog restrictionSource&&restrictionSource.RestrictsItems(monster);
+        bool itemsRestricted=monster.EndGuideGuest||drops is ILocalDungeonItemDropRestrictionCatalog restrictionSource&&restrictionSource.RestrictsItems(monster);
         bool materialEligible=!itemsRestricted&&!nativeDropOnly&&!removal&&!monster.ElevatorController&&!report.GmAuthorized&&companion==0&&report.ReportedOwnerKey==character.Id
             &&materialDrops is not null&&LocalAwakeningMaterialDropRules.Eligible(run,monster);
         if(materialEligible&&(materialDrops!.Hash.Length!=64||!materialDrops.Hash.All(Uri.IsHexDigit)))
@@ -1356,7 +1362,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         LocalDungeonDropPlan dropPlan;LocalDungeonFirstHuntProof? firstHunt;
         try
         {
-            firstHunt=LocalDungeonFirstHuntRules.Plan(account,assets,run,room,actor,monster,!removal&&!monster.ElevatorController,drops?.FirstHuntPolicy);
+            firstHunt=LocalDungeonFirstHuntRules.Plan(account,assets,run,room,actor,monster,!removal&&!monster.ElevatorController&&!monster.EndGuideGuest,drops?.FirstHuntPolicy);
             dropPlan=noDrops||drops is null?new([]):drops.Plan(run,actor,monster,character,firstHunt);
             LocalDungeonLuckRules.ValidateProof(dropPlan.Luck);
         }

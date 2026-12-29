@@ -28,14 +28,15 @@ public static class LocalPremiumModule
         {
             var result=await inner.HandleAsync(packet,context,token);
             await ProjectAsync(context,packet.Sequence,clock(),token,packet.Opcode==64,
-                result.Outcome is "LocalEntryTownReady" or "LocalEntryOculusReady");
+                result.Outcome is "LocalEntryTownReady" or "LocalEntryOculusReady",
+                selected:result.Outcome=="LocalEntrySelected");
             return result;
         }
     }
 
     // 购买、进城、GM 变更共用同一份客户端已接收的状态。N66 负责关闭，N1755 只含有效项。
     internal static async ValueTask ProjectAsync(RouteContext context,ushort sequence,DateTimeOffset now,CancellationToken token,
-        bool purchase=false,bool entered=false,LocalAccountPremium? previous=null)
+        bool purchase=false,bool entered=false,LocalAccountPremium? previous=null,bool selected=false)
     {
         var projection=Sent.GetOrCreateValue(context.Session);
         await projection.Gate.WaitAsync(token);
@@ -45,8 +46,9 @@ public static class LocalPremiumModule
             if(account?.Selected is not {} character||!LocalEntryRules.Owns(account,context.Session.Id))
             {projection.Last.Clear();return;}
             bool duel=LocalSkillBuilds.IsDuel(context.Session.Snapshot.Get<LocalChannelState>());
-            // C4 时角色物品尚未装入。首次进城完成后补一次 N1755 全表，
-            // 即使 C4 的逐条 N66 已经记入缓存，也要让客户端按完整清单恢复。
+            // 原生 S4 已含有效契约。选角只记录当前状态，避免把历史期限当作在线变更发 N66。
+            // 进城后仍用 N1755 同步有效清单。
+            bool selectedSnapshot=selected&&Serve100.Protocol.Native.NativeGameCodec.Enabled;
             bool snapshot=(purchase||entered||previous!=null)&&Serve100.Protocol.Native.NativeGameCodec.Enabled,changed=false;
             List<(byte Type,ulong Remaining)>? active=null;
             foreach(byte type in new[]{LocalPremiumRules.Conqueror,LocalPremiumRules.SkillMaster,LocalPremiumRules.BlackDiamond,LocalPremiumRules.Growth,LocalPremiumRules.Crystal})
@@ -58,7 +60,7 @@ public static class LocalPremiumModule
                 var last=projection.Last.GetValueOrDefault(type);
                 if(last==stamp)continue;
                 if(snapshot&&remaining!=0)changed=true;
-                else if(deadline!=0||last is {Active:true}||previous!=null&&LocalPremiumRules.Deadline(previous,type)!=0)
+                else if(!selectedSnapshot&&(deadline!=0||last is {Active:true}||previous!=null&&LocalPremiumRules.Deadline(previous,type)!=0))
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,66,sequence,
                         LocalPremiumPackets.Status(type,remaining)),token);
                 projection.Last[type]=stamp;

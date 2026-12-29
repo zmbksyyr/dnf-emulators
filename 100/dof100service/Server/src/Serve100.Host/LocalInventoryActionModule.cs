@@ -90,7 +90,8 @@ public static class LocalInventoryActionModule
             var r=new PacketReader(body);
             int list=r.I32(),slot=r.I32();uint item=r.U32();int category=r.I32(),cell=r.I32();
             if(list is not (0 or 3)||slot is <-1 or >=ushort.MaxValue||slot==-1&&(list!=0||opcode!=405)
-                ||category is <0 or >4||cell is <0 or >=256||item is 0 or uint.MaxValue)
+                ||category is <0 or >4||cell is <0 or >=256||item==uint.MaxValue
+                ||item==0&&!(opcode==405&&list==3&&slot==13))
                 throw new ProtocolException("Invalid title coordinates");
             return new(opcode==404?LocalInventoryAction.DepositTitle:LocalInventoryAction.WithdrawTitle,
                 sequence,slot==-1?ushort.MaxValue:(ushort)slot,(byte)list,(ushort)category,(ushort)cell,Template:item);
@@ -129,9 +130,9 @@ public static class LocalInventoryActionModule
             ValueTask Send(byte cls,ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(
                 PacketDirection.ServerToClient,cls,op,packet.Sequence,body),token);
             LocalInventoryActionCommand? use=null;
-            async ValueTask<RouteResult> Failure(string? reason)
+            async ValueTask<RouteResult> Failure(string? reason,ushort titleError=20)
             {
-                await Send(1,opcode,opcode is 404 or 405?new PacketWriter().U8(0).U16(20).U32(use?.List??0).U32(use?.Target??0).Bytes()
+                await Send(1,opcode,opcode is 404 or 405?new PacketWriter().U8(0).U16(titleError).U32(use?.List??0).U32(use?.Target??0).Bytes()
                     :opcode==44?LocalPotionPackets.Rejected(LocalPotionPackets.Read(packet.Body))
                     :opcode==507?LocalQuestTicketPackets.Rejected(LocalQuestTicketPackets.Read(packet.Body))
                     :LocalEquipmentCraftPackets.Rejected(opcode switch {1788=>1,780=>3,_=>20}));
@@ -146,6 +147,9 @@ public static class LocalInventoryActionModule
                 return await Failure(ex.Message);
             }
             if(use is null)return await inner!.HandleAsync(packet,context,token);
+            // 03B43F27：卸下时紧随 C404 的 C405 针对客户端原先的空格。成功会把刚存回的称号再穿上。
+            // 033E0F93：错误 2 静默解锁穿戴栏和指定页，不能把 0 当作任意物品号。
+            if(opcode==405&&use.Template==0)return await Failure("Empty worn title selection",2);
             if(opcode is 404 or 405&&context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {} owner
                 &&titles.ImportedCell(context.Session,owner,use.Target,use.Material))
                 return await Failure("Imported title entry has no verified inventory identity");
@@ -153,7 +157,7 @@ public static class LocalInventoryActionModule
             var effect=await context.Session.SubmitAsync(use,token);
             var result=effect.Outcome as LocalInventoryActionResult??throw new ProtocolException("Item action omitted its result");
             if(result.Status=="LeaseLost")throw new ProtocolException("Inventory owner retired");
-            if(result.Status is not ("Used" or "Opened")||result.Assets is not {} assets)return await Failure(result.Reason??result.Status);
+            if(result.Status is not ("Used" or "Opened" or "TitleReplayed")||result.Assets is not {} assets)return await Failure(result.Reason??result.Status);
             var actor=result.Account.Selected!;
             if(opcode is 404 or 405)
             {
@@ -165,15 +169,25 @@ public static class LocalInventoryActionModule
                         :LocalAssetsPackets.OrdinaryBagUpdate(null,[view]));
                 else
                 {
+                    if(result.ReturnedToBag is {} bagSlot)
+                    {
+                        var displaced=assets.Items.Single(x=>x.Location==0&&x.Slot==bagSlot);
+                        await Send(0,14,LocalAssetsPackets.OrdinaryBagUpdate(null,[LocalAssetsModule.ItemView(displaced)]));
+                    }
                     await Send(0,14,LocalAssetsPackets.OrdinaryWornUpdate(result.Slot,view));
-                    await LocalQuestsModule.ProjectEquipmentSlotsAsync(context,packet.Sequence,actor,token);
-                    await Send(0,2,LocalActorProjection.Mode0(context,LocalEntryModule.View(actor)));
+                    await titles.RefreshTitleAsync(context,actor,packet.Sequence,token,worn:true,replay:result.Status=="TitleReplayed");
                 }
-                await Send(0,LocalTitleQuestPackets.Category,titles.Project(context.Session,actor,use.Target));
-                // 取出或替换正在展示的实物时，称号簿刷新后同步取消动画。
-                if(displayed is not null&&actor.Gameplay.CloneTitle is null)
-                    await Send(1,LocalTitleQuestPackets.Clone,LocalTitleQuestPackets.CloneResult(0));
-                return new("LocalPhysicalTitleMoved");
+                // 右键和「佩戴称号」共用 S404/S405。客户端按坐标移动原对象，再在 033E0F5F 重算佩戴标记。
+                // 精灵 GameServer.TitleBook：正常穿脱不要在两次回执之间用 N344 清空整页并重建对象。
+                bool refreshPage=use.List==0||result.ReturnedToBag!=null||result.Status=="TitleReplayed";
+                if(refreshPage)await Send(0,LocalTitleQuestPackets.Category,titles.Project(context.Session,actor,use.Target));
+                // 穿戴分支已给本人发过 Mode1。重建整页才需恢复动画，取走展示物仍同步清除。
+                if(use.List==0&&displayed!=actor.Gameplay.CloneTitle)
+                    await titles.RefreshTitleAsync(context,actor,packet.Sequence,token);
+                if(displayed is not null&&(refreshPage||displayed!=actor.Gameplay.CloneTitle))
+                    await Send(1,LocalTitleQuestPackets.Clone,LocalTitleQuestPackets.CloneResult(actor.Gameplay.CloneTitle?.Visible(
+                        actor.Gameplay.StoredTitles,DateTimeOffset.UtcNow.ToUnixTimeSeconds())??0));
+                return new(result.Status=="TitleReplayed"?"LocalPhysicalTitleReplayed":"LocalPhysicalTitleMoved");
             }
             if(opcode==44)
             {

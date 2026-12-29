@@ -244,14 +244,17 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
+            var channel=context.Session.Snapshot.Get<LocalChannelState>();
             var result=await entry.HandleAsync(packet,context,token);
+            bool duelBinding=result.Outcome=="LocalEntryDuelReady"&&Serve100.Protocol.Native.NativeGameCodec.Enabled
+                &&channel is {DuelActorBound:false};
             // Each supported channel rebuilds the native task book. Publish the
             // existing completed flags so client-side entry checks see the same facts.
-            if(result.Outcome is "LocalEntryTownLoading" or "LocalEntryDuelLoading" or "LocalEntryOculusLoading" && context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:{} character}
+            if((duelBinding||result.Outcome is "LocalEntryTownLoading" or "LocalEntryDuelLoading" or "LocalEntryOculusLoading") && context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:{} character}
                 &&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} assets)
             {
                 await module.ProjectAsync(context,packet.Sequence,character,assets,token);
-                if(character.Level>=55&&LocalEpicProduction.Read(character,assets,DateTimeOffset.UtcNow) is {} machine)
+                if(!duelBinding&&character.Level>=55&&LocalEpicProduction.Read(character,assets,DateTimeOffset.UtcNow) is {} machine)
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1346,packet.Sequence,
                         ProductionInfo(character.Id,machine)),token);
             }
@@ -416,6 +419,11 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
     public static byte[] NativeCleared(LocalCharacter character,LocalChannelState? channel=null,ILocalQuestCatalog? quests=null)
     {
         var flags=LocalQuestDuelTraining.LobbyFlags(character,channel,LocalRaid.EntryFlags(character,forQuestBook:true));
+        // GM 升降觉醒保留真实任务进度。只在 N342 按当前阶段投影下篇终点，
+        // 不改上篇 6413（它还决定 SP 折扣）或已完成任务的原始计数。
+        const ushort thirdAwakening=6423;
+        if(character.Gameplay.Progression.GrowType>>4!=3)flags=flags.Remove(thirdAwakening);
+        else if(!flags.ContainsKey(thirdAwakening))flags=flags.Add(thirdAwakening,1);
         // 老存档可能只存了主线。只读真实完成位，不能用选图或频道临时通行位触发场景。
         if(quests is ILocalPastQuestCatalog past)
             foreach(var parent in past.SceneParents)

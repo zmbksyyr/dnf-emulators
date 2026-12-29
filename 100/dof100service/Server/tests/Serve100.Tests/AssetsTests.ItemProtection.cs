@@ -286,6 +286,22 @@ internal static partial class AssetsTests
         Check.True(after.Items.Single(row=>row.InstanceId==pinned.InstanceId) is
             {Slot:66,Count:3,Attributes:{NativeSortLocked:true,Locked:false}});
         Check.Equal((ushort)65,after.Items.Single(row=>row.InstanceId==loose.InstanceId).Slot);
+        var locked=after.Items.Single(row=>row.InstanceId==pinned.InstanceId);
+        Check.True(LocalItemRules.Stack(locked,pinned)&&LocalItemRules.Stack(pinned,locked));
+        Check.True(!LocalItemRules.Stack(locked,pinned with {Attributes=pinned.Attributes with {Locked=true}}));
+        Check.True(!LocalItemRules.Stack(locked,pinned with {Attributes=pinned.Attributes with {ExpiresAt=int.MaxValue}}));
+        var grant=new LocalAssetGrant(pinned.Template,3,pinned.Attributes);
+        var next=LocalAssetMutations.PlanGrant(f.Account,after,grant);
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,after,f.Account.Selected!,next,default))
+        {
+            write.Commit();
+            var saved=await f.Store.ReadAssetsAsync(write.ProposedAccount,default);
+            Check.Equal(after.Items.Length,saved.Items.Length);
+            Check.True(saved.Items.Single(row=>row.InstanceId==pinned.InstanceId) is
+                {Slot:66,Count:5,Attributes:{NativeSortLocked:true,Locked:false}});
+            Check.True(saved.Items.Single(row=>row.InstanceId==loose.InstanceId) is
+                {Slot:65,Count:2,Attributes:{NativeSortLocked:false}});
+        }
     }
 
     // C1/706 body observed from the 100 client: list U8, slot U16, zero tail.
@@ -356,6 +372,11 @@ internal static partial class AssetsTests
         Check.True(worn is {Location:3,Slot:19,Attributes:{Locked:true,NativeLockOverlay:true,NativeSortLocked:true}});
         Check.True(LocalItemRules.Same(worn,f.Account.Selected!.Worn.Single(row=>row.InstanceId==f.Primary)));
         Check.Bytes(Convert.FromHexString("0100031300010000"),LocalItemProtectionModule.LockStates(restored)!);
+        f.Sent.Clear();
+        await f.Context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,14,342,
+            LocalAssetsPackets.OrdinaryWornUpdate(19,LocalAssetsModule.ItemView(worn))),default);
+        Check.True(f.Sent.Select(p=>p.Opcode).SequenceEqual(new ushort[]{14,251}));
+        Check.Bytes(Convert.FromHexString("0100031300010000"),f.Sent[1].Body);
         await SendProtection(f,HttpCommand.EquipmentUnlock,Convert.FromHexString("03130000000000000000000000000000"),343);
         Check.Equal(2,f.Sent.Count);
         Check.True(f.Account.Selected!.Worn.Single(row=>row.InstanceId==f.Primary).Attributes is
@@ -446,8 +467,41 @@ internal static partial class AssetsTests
         var unlocked=await f.Store.ReadAssetsAsync(f.Account,default);
         Check.True(unlocked.Items.Single(i=>i.InstanceId==f.Primary).Attributes is {Locked:false,NativeSortLocked:false});
     }
+    private static async Task ItemProtectionProjection()
+    {
+        await using var f=await NewProtectionFixture("projection");
+        var context=f.Context;
+        byte[] gear=Convert.FromHexString("0013000000000000");
+        await SendProtection(f,HttpCommand.EquipmentLock,gear,1);
+        await SendProtection(f,HttpCommand.PositionLock,gear,2);
+        await SendProtection(f,HttpCommand.PositionLock,Convert.FromHexString("0042000000000000"),3);
+        var gearView=LocalAssetsModule.ItemView(f.Assets.Items.Single(r=>r.InstanceId==f.Primary));
+        var stack=LocalAssetsModule.ItemView(f.Assets.Items.Single(r=>r.Slot==66));
+        async Task Project(ushort op,byte[] body,params ushort[] expected)
+        {
+            f.Sent.Clear();
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,0,body),default);
+            Check.True(f.Sent.Select(p=>p.Opcode).SequenceEqual(expected));
+            Check.True(f.Sent.All(p=>p.Sequence==0));
+            Check.Bytes(body,f.Sent[0].Body);
+        }
+        await Project(13,LocalAssetsModule.BagPacket(f.Assets),13,251,705,705);
+        await Project(14,LocalAssetsPackets.OrdinaryBagUpdate(1,[stack]),14,705);
+        Check.Bytes(LocalItemProtectionPackets.Accepted(0,66),f.Sent[1].Body);
+        await Project(14,LocalAssetsPackets.OrdinaryBagUpdate(null,[gearView]),14,251,705);
+        Check.Bytes(LocalItemProtectionPackets.EquipmentLocked(0,19),f.Sent[1].Body);
+        Check.Bytes(LocalItemProtectionPackets.Accepted(0,19),f.Sent[2].Body);
+        await Project(14,LocalAssetsPackets.OrdinaryBagUpdate(10,[],1),14);
+        await Project(14,LocalAssetsPackets.OrdinaryBagDelta(null,[],[19]),14);
+        await Project(14,LocalAssetsPackets.OrdinaryBagUpdate(null,[gearView with {TemplateId=ProtectionTemplate+1}]),14);
+        await Project(13,LocalAssetsModule.CargoPacket(f.Assets,2),13);
+        await SendProtection(f,HttpCommand.PositionUnlock,gear,4);
+        await Project(14,LocalAssetsPackets.OrdinaryBagUpdate(null,[gearView]),14,251);
+    }
     private static IEnumerable<(string,Func<Task>)> ItemProtectionCases()
     {
+        yield return("Item protection full bag and delta replay only matching live slots",ItemProtectionProjection);
+        yield return("Item protection C35 town recovery restores both lock icons once without sorting",ItemProtectionTownRecovery);
         yield return("Item protection locks sorts and unlocks inside a loaded dungeon room",ItemProtectionDungeon);
         yield return("Item protection captured 267/268/705 request ACK and 251 push bytes",ItemProtectionWire);
         yield return("Item protection Ctrl pins an ordinary stack through consumable sorting and readback",StackPositionLock);

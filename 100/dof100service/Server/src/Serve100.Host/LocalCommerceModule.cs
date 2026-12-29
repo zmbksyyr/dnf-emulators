@@ -408,8 +408,6 @@ public static class LocalCommerceModule
                 await Notice(13,LocalAssetsModule.BagPacket(assets));
                 if(assets.Items.Any(row=>row.Location==7))await Notice(13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets));
                 if(assets.Items.Any(row=>row.Location==LocalMedalInventory.Location))await Notice(13,LocalAssetsModule.MedalPacket(assets));
-                // N13 replaces the client's bag objects, including the lock icons on untouched slots.
-                await LocalItemProtectionModule.ReplayLocksAsync(context,packet.Sequence,assets,token);
             }
             ValueTask GiftResult(ushort sourceSlot,uint openCount=1)
             {

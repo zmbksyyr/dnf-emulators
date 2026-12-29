@@ -23,6 +23,8 @@ public static class LocalPremiumRules
     public const byte Conqueror=22;
     public const byte SkillMaster=27;
     public const byte BlackDiamond=56;
+    public const int DiamondFatigueBonus=32;
+    public const int DiamondFatigueLimit=156+DiamondFatigueBonus;
     public const byte Crystal=97;
     public const byte Growth=84;
     public const uint GrowthCommodity=105772,GrowthTemplateId=490706835,GrowthGold=2_000_000;
@@ -74,9 +76,10 @@ public static class LocalPremiumRules
         =>(uint)Math.Min(uint.MaxValue,(ulong)amount*(100u+(growth?20u:0)+(diamond?5u:0)+(uint)pcRoom)/100);
     public static LocalProgressionState DiamondFatigue(LocalProgressionState progress,LocalAccountPremium premium,DateTimeOffset now)
     {
-        if(progress.FatigueLimit-progress.PcRoomFatigueBonus is not (156 or 177))return progress;
+        // 旧存档黑钻上限为 177，按当天已用量换算。自定义上限保持原值。
+        if(progress.FatigueLimit-progress.PcRoomFatigueBonus is not (156 or 177 or DiamondFatigueLimit))return progress;
         ushort extra=checked((ushort)LocalPcRoomRules.FatigueBonus);
-        ushort limit=checked((ushort)((premium.BlackDiamondExpiresAt>now.ToUnixTimeSeconds()?177:156)+extra));
+        ushort limit=checked((ushort)((premium.BlackDiamondExpiresAt>now.ToUnixTimeSeconds()?DiamondFatigueLimit:156)+extra));
         if(limit==progress.FatigueLimit&&extra==progress.PcRoomFatigueBonus)return progress;
         // Preserve all usage if the operator lowers a bonus and restores it on the same day.
         int used=progress.FatigueLimit-progress.Fatigue+progress.FatigueUsedAboveLimit;

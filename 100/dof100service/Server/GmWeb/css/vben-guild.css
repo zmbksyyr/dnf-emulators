@@ -1,0 +1,61 @@
+#gm-vben #content .gh-directory .gh-tools {margin-bottom:10px; flex-wrap:nowrap}
+#gm-vben #content .gh-directory #gh-search {width:0; min-width:0; flex:1; padding-inline:9px}
+#gm-vben #content #gh-reload {padding-inline:10px; flex:none}
+#gm-vben #content #gh-list .hint {text-align:center; padding-block:12px}
+#gm-vben #content .gh-inspector {
+    container:gh-detail / inline-size;
+    display:flex; flex-direction:column; gap:14px; overflow-wrap:anywhere;
+    :is([hidden],#gh-status:empty,#ghs-status:empty,#ghs-target:empty,#gh-write-hint:empty) {display:none}
+}
+#gm-vben #content #ghs-bar {
+    display:flex; align-items:center; gap:10px 16px; flex-wrap:wrap;
+    background:var(--gm-table-head); padding:8px 12px; border-radius:8px;
+    label {display:inline-flex; gap:6px; color:var(--vb-text); font-size:13px; align-items:center; min-height:0; margin:0}
+    input[type=checkbox] {appearance:auto; accent-color:var(--vb-primary); width:16px; height:16px; min-height:0; margin:0}
+    button {font-size:12px; min-height:28px; height:auto; padding:4px 8px; box-shadow:none}
+    .hint {margin:0}
+}
+#gm-vben #content #gh-body {
+    gap:12px; min-width:0;
+    .gh-heading {display:flex; align-items:center; flex-wrap:wrap; gap:6px 12px; padding:4px 0}
+    #gh-title {font-size:18px; font-weight:600; margin:0; color:var(--vb-text)}
+    #gh-badge {background:var(--gm-row-hover); color:var(--vb-primary); padding:3px 7px; border:none; border-radius:5px}
+    :is(#gh-scope,#gh-meta) {margin:0}
+    #gh-nav {margin:0}
+    [data-gh-pane].ec-card {padding:6px 0; border:0; border-radius:0; box-shadow:none}
+    .gh-info summary {cursor:pointer; font-size:12px; color:var(--vb-primary)}
+    .gh-info[open] {max-width:100%; color:var(--vb-muted)}
+    .gh-hurry {display:flex; gap:5px; flex-wrap:wrap}
+    .gh-edit-line label {min-width:0; flex:1 1 135px; grid-template-columns:minmax(0,1fr); margin:0}
+    .gh-edit-line label :is(input,select) {min-width:0; width:100%}
+    .drop-defaults {display:grid; gap:16px; grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr))}
+    .drop-defaults label:not([hidden]) {
+        display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center;
+        gap:5px; min-width:0; line-height:23px; margin:0;
+    }
+    .drop-defaults label .hint {grid-area:1/2; justify-self:end}
+    .drop-defaults input {grid-area:2/1/3/3; width:100%; min-width:0}
+    .drop-defaults input:has(+ .arad-number-open) {grid-column-end:2}
+    .drop-defaults .arad-number-open {grid-area:2/2; width:auto; min-height:34px; margin:0; padding-inline:8px; box-shadow:none}
+    #gh-form .ec-pcroom-footer {margin-top:18px; padding-top:12px}
+    #gh-slots {
+        grid-template-columns:repeat(auto-fit,minmax(min(100%,172px),1fr)); gap:10px;
+        >div {padding:9px; gap:5px; border-color:var(--vb-line)}
+        strong {padding:2px 4px; font-size:13px}
+        .gh-trainer-slot {display:flex; align-items:center; gap:6px; padding:4px; border-radius:5px}
+        .gh-trainer-slot:has(:checked.gm-bulk-check) {background:var(--gm-row-selected)}
+        .gm-bulk-check {margin:0; flex:none}
+        .gm-bulk-check:disabled {cursor:default; opacity:.42}
+        label {flex:1; min-width:0; margin:0; font-size:12px; gap:5px; white-space:nowrap}
+        select {flex:1; width:0; min-width:0; font-size:13px; padding-inline:5px; height:32px}
+    }
+    #gh-finish-upgrade {align-self:flex-start; justify-self:start}
+    #gh-records p {margin:0; padding:10px; border-radius:5px}
+    #gh-records p:nth-child(even) {background:var(--gm-row-stripe)}
+    gm-grid input {width:100%;min-width:0}
+}
+@container gh-detail (max-width:420px) {
+    #gm-vben #content #ghs-bar {gap:8px 12px}
+    #gm-vben #content #ghs-bar strong {order:-2; flex:1 0 50%}
+    #gm-vben #content #ghs-refresh {order:-1}
+}

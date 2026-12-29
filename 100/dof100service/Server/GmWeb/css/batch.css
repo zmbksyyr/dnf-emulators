@@ -11,19 +11,29 @@
 }
 #gm-batch .gm-batch-head { border-bottom: 1px solid var(--border); padding: 13px 20px; gap: 18px; }
 #gm-batch .gm-batch-head h2 { margin: 0; font-size: 18px; white-space: nowrap; }
+#gm-batch #batch-title { display:flex; gap:8px; align-items:center; font-weight:600; font-size:16px; }
+#gm-batch #batch-title svg { color:var(--accent); order:-1; }
+#gm-batch #batch-library-toggle { display:none; }
 #gm-batch #batch-target { font-size: 14px; color: var(--text-muted); overflow-wrap: anywhere; }
-#gm-batch #batch-close { margin-left: auto; font-size: 14px; line-height: 18px; }
+#gm-batch #batch-close { margin-left:auto; }
+#gm-batch #batch-close:has(svg), #mail-overlay #mail-form #mail-close:has(svg) {
+    display:grid; place-content:center; padding:0; width:32px; height:32px; min-height:0;
+    font-size:0; color:var(--text-muted); background:none; border:0;
+}
+#gm-batch #batch-close:hover, #mail-overlay #mail-form #mail-close:hover { background:var(--surface-hover); }
 #gm-batch .gm-batch-body { display: grid; grid-template-columns: 245px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); flex: 1; min-height: 0; }
 #gm-batch section {
     display: flex; flex-direction: column; gap: 12px; overflow: auto;
     border: 0; border-radius: 0; box-shadow: none; margin: 0; padding: 17px;
     background: transparent; min-width: 0; min-height: 0;
 }
-#gm-batch .gm-library { background: var(--canvas); border-right: 1px solid var(--border); gap: 9px; padding: 15px; }
+#gm-batch .gm-library { background:color-mix(in srgb,var(--canvas) 60%,var(--surface)); border-right:1px solid var(--border); gap:12px; padding:15px; }
 #gm-batch .gm-library > .gm-batch-line:first-child { justify-content: space-between; }
 #gm-batch .gm-library > input { width: 100%; }
 #gm-batch .gm-presets-filter button, #gm-batch .gm-presets-files button { flex: 1; padding-inline: 5px; }
-#gm-batch .gm-presets-filter button[aria-pressed=true] { color: var(--accent); background: var(--surface-selected); border-color: var(--accent-border); }
+#gm-batch .gm-presets-filter { padding:3px; gap:2px; background:var(--canvas); border-radius:8px; }
+#gm-batch .gm-presets-filter button { background:none; border:0; box-shadow:none; font-size:13px; }
+#gm-batch .gm-presets-filter button[aria-pressed=true] { color:var(--accent); background:var(--surface); box-shadow:0 1px 3px #0002; }
 #batch-list { flex: 1; overflow: auto; min-height: 90px; scrollbar-width: thin; color: var(--text-muted); }
 #batch-list .gm-preset {
     margin: 0 0 7px; display: flex; align-items: center;
@@ -41,47 +51,70 @@
 #gm-batch .gm-batch-editor :is(#batch-code,#batch-name) { flex: 1 1 150px; width: auto; }
 #gm-batch .gm-batch-editor button { white-space: nowrap; }
 #gm-batch #batch-delete { color: var(--danger); }
-#gm-batch #batch-code-form { padding: 11px; border: 1px solid var(--border); border-radius: 8px; background: var(--canvas); }
+#gm-batch #batch-code-form { padding:12px; border:0; border-radius:8px; background:color-mix(in srgb,var(--canvas) 65%,var(--surface)); }
 #gm-batch #batch-code-form label { display: flex; align-items: center; gap: 6px; margin: 0; }
 #gm-batch #batch-code-form input { background: var(--surface); }
 #gm-batch input[type=number] { width: 92px; }
 #gm-batch #batch-paste-box { display: flex; align-items: center; gap: 9px; }
 #gm-batch #batch-text { flex: 1; resize: vertical; line-height: 1.5; }
 #gm-batch .gm-batch-table { flex: 1; min-height: 120px; overflow: auto; border-radius: 8px; border: 1px solid var(--border); scrollbar-width: thin; }
-#gm-batch table { width: 100%; border-spacing: 0; border-collapse: separate; margin: 0; }
-#gm-batch :is(th,td) { padding: 5px 10px; text-align: left; }
-#gm-batch th { position: sticky; top: 0; background: var(--surface-raised); z-index: 1; }
-#gm-batch td { white-space: normal; overflow-wrap: anywhere; vertical-align: middle; }
-#gm-batch td small { display: block; font-size: 13px; font-variant-numeric: tabular-nums; }
-#gm-batch td input[type=number] { padding-block: 5px; }
-#gm-batch :is(th,td):nth-child(2) { width: 112px; }
-#gm-batch :is(th,td):nth-child(3) { width: 26%; color: var(--text-muted); }
-#gm-batch :is(th,td):last-child { width: 75px; }
-#gm-batch td button { padding: 3px 8px; min-height: 34px; }
-#gm-batch tr[data-state=success] td:nth-child(3) { color: var(--success); }
-#gm-batch tr[data-state=queued] td:nth-child(3) { color: var(--notice-text); }
-#gm-batch tr:is([data-state=unknown],[data-state=error]) td:nth-child(3), #gm-batch #batch-feedback.error { color: var(--danger); }
-#batch-empty { margin: 48px 15px; text-align: center; color: var(--text-muted); }
-#gm-batch #batch-feedback { font-size: 14px; min-height: 26px; overflow-wrap: anywhere; }
+#batch-rows small { display:block; font-size:13px; font-variant-numeric:tabular-nums; }
+#gm-batch .batch-item { display:flex; align-items:center; gap:10px; min-width:0; }
+#gm-batch .batch-item .gm-item-icon { flex:none; width:36px; height:36px; border-radius:7px; }
+#gm-batch .batch-item img { width:100%; height:100%; object-fit:contain; }
+#gm-batch .batch-item small { font-size:12px; color:var(--text-muted); }
+#gm-batch .batch-item > div { min-width:0; font-size:14px; font-weight:500; }
+#batch-rows .batch-result { color:var(--text-muted); }
+#batch-rows .batch-result::before { content:""; display:inline-block; margin:0 7px 2px 0; border-radius:50%; width:6px; height:6px; background:currentColor; }
+#gm-batch #batch-rows button { padding:3px 8px; min-height:34px; color:var(--text-muted); background:none; border:0; }
+#gm-batch #batch-rows button:hover:enabled { color:var(--danger); background:var(--danger-bg); }
+#gm-batch #batch-rows input[type=number] { padding-block:5px; min-width:0; width:100%; }
+#batch-rows [data-state=success] .batch-result { color:var(--success); }
+#batch-rows [data-state=queued] .batch-result { color:var(--notice-text); }
+#batch-rows :is([data-state=unknown],[data-state=error]) .batch-result, #gm-batch #batch-feedback.error { color:var(--danger); }
+#gm-batch #batch-feedback { color:var(--text-muted); font-size:13px; overflow-wrap:anywhere; }
+#gm-batch #batch-feedback:empty { display:none; }
 #gm-batch .gm-batch-foot { flex-wrap: wrap; padding: 12px 18px; border-top: 1px solid var(--border); }
 #gm-batch .gm-batch-foot span { color: var(--text-muted); font-size: 14px; }
 #gm-batch #batch-clear { margin-left: auto; }
 #gm-batch #batch-send { padding: 7px 20px; }
+/* 清单只有五列。侧栏展开后仍放得下完整行，手机才把数量和操作排到右侧。 */
+@media (width > 550px) {
+    #gm-batch #batch-rows {container-name:none}
+}
 @media (max-width: 850px) {
-    .arad-app #gm-batch { overflow: auto; }
+    .arad-app #gm-batch { width:calc(100vw - 20px); height:calc(100dvh - 20px); }
+    #gm-batch #batch-library-toggle { display:block; margin-left:auto; font-size:13px; }
+    #gm-batch #batch-library-toggle[aria-expanded=true] { color:var(--accent); background:var(--surface-selected); }
+    #gm-batch:has(#batch-library-toggle[aria-expanded=false]) .gm-library { display:none; }
+    #gm-batch #batch-close { margin-left:0; }
     #gm-batch .gm-batch-body { display: block; overflow: auto; }
     #gm-batch .gm-library { padding: 10px; display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 7px; }
     #gm-batch #batch-list { grid-column: 1 / -1; min-height: 0; max-height: 135px; grid-row: 3; }
     #gm-batch .gm-batch-editor { padding: 10px; }
-    #gm-batch .gm-batch-table { min-height: 175px; max-height: 52dvh; flex: auto; }
-    #gm-batch .gm-batch-table table { min-width: 500px; }
+    #gm-batch .gm-batch-table { min-height:0; overflow:visible; flex:auto; }
     #gm-batch .gm-batch-head { flex-wrap: wrap; padding: 10px; gap: 4px; }
     #batch-target { width: 100%; order: 1; }
     #gm-batch .gm-batch-foot { padding: 9px; }
     #gm-batch .gm-batch-foot span { display: none; }
 }
 @media (max-width: 550px) {
+    #gm-batch #batch-rows .vxe-body--row {
+        grid-template-columns:26px minmax(0,1fr) 74px; align-items:center; gap:5px 8px; padding:9px 6px;
+    }
+    #gm-batch #batch-rows .vxe-body--row > td::before {content:none}
+    #gm-batch #batch-rows .col--seq {grid-row:1 / 3}
+    #gm-batch #batch-rows [data-heading="操作"] {grid-column:3;text-align:center}
+    #gm-batch #batch-rows [data-heading="发放状态"] {grid-column:2}
+    #gm-batch #batch-rows .batch-item {gap:6px}
+    #gm-batch #batch-rows .batch-item .gm-item-icon {width:28px;height:28px}
     #gm-batch .gm-library { display: flex; align-items: stretch; }
     #gm-batch #batch-list { flex: auto; }
-    #gm-batch #batch-summary { width: 100%; }
+    #gm-batch #batch-target { font-size:12px; }
+    #gm-batch #batch-code-form { display:grid; grid-template-columns:minmax(0,1fr) auto; padding:9px; }
+    #gm-batch #batch-code-form label { font-size:13px; }
+    #gm-batch #batch-code-form input[type=number] { width:72px; }
+    #gm-batch #batch-code-form #batch-code { min-width:0; width:100%; }
+    #gm-batch .gm-batch-foot { gap:5px; font-size:13px; }
+    #gm-batch .gm-batch-foot button { padding-inline:8px; font-size:13px; }
 }

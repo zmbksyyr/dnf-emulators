@@ -69,7 +69,7 @@ public static class NativeEventListTemplate
 
     public sealed record Activity(ushort Id,string? Name,string Description,string Image,uint Start,uint End);
 
-    public sealed record CalendarEdit(ushort Id,bool Open,bool? Detail,string? Title,string DefaultTitle,uint? Start,uint? End);
+    public sealed record CalendarEdit(ushort Id,bool Open,bool? Detail,string? Title,string DefaultTitle,uint? Start,uint? End,string? Description=null);
 
     // 不能用合成活动行替换登录模板。旧行中有本版专用的图文、日期和非显示字段。
     public static byte[] UpdateCalendar(ReadOnlySpan<byte> source,IReadOnlyDictionary<ushort,CalendarEdit> settings,long now)
@@ -108,7 +108,10 @@ public static class NativeEventListTemplate
                 image=r.Block(r.Remaining);description=r.Block(r.Remaining);icon=r.U8();
             }
             if(!show)continue;
+            // 日历自动加载首项。采矿的 AioliteMining/0/0 会打开完整窗口，移到「特殊」组，保留点击入口。
+            if(id==4170&&tag==1)tag=3;
             if(row.Title!=null||!detail)name=title=encoding.GetBytes(row.Title??row.DefaultTitle);
+            if(row.Description!=null)description=encoding.GetBytes(row.Description);
             if(row.Start is {} begin&&row.End is {} end)
             {
                 from=id==2520?Math.Max(from,begin):begin;

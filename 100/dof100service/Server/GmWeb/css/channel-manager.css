@@ -11,13 +11,7 @@
 .channel-manager .cm-status[data-kind="warn"]{color:var(--accent)}
 .channel-manager .cm-status[data-kind="error"]{color:var(--danger)}
 .channel-manager .cm-table-wrap{overflow:auto;border:1px solid var(--border);border-radius:10px;background:var(--surface);flex:1;min-height:160px}
-.channel-manager .cm-table{width:100%;border-collapse:collapse;font-size:13px}
-.channel-manager .cm-table th,.channel-manager .cm-table td{padding:7px 10px;border-bottom:1px solid var(--border);text-align:left;white-space:nowrap}
-.channel-manager .cm-table th{position:sticky;top:0;background:var(--surface-raised);font-weight:600;color:var(--text-muted);z-index:1}
-.channel-manager .cm-table th:first-child,.channel-manager .cm-table td:first-child{text-align:center;width:64px}
-.channel-manager .cm-table td.cm-name{font-weight:600}
-.channel-manager .cm-table tbody tr:hover{background:var(--surface-hover)}
-.channel-manager .cm-table tr.cm-off td.cm-name{color:var(--text-faint);font-weight:500}
+.channel-manager .cm-name{font-weight:600}
+.channel-manager .cm-off .cm-name{color:var(--text-faint);font-weight:500}
 .channel-manager .cm-table input[type="checkbox"]{width:16px;height:16px;accent-color:var(--accent);cursor:pointer}
 .channel-manager .cm-table input[type="checkbox"]:disabled{cursor:not-allowed;opacity:.6}
-.channel-manager .cm-table .cm-empty{text-align:center;color:var(--text-faint);padding:22px 10px}

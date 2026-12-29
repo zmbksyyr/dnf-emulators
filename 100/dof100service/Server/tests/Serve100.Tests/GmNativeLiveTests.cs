@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -59,7 +60,8 @@ internal static class GmNativeLiveTests
                 Check.Equal(cold.Premium.BlackDiamondExpiresAt,f.Account.Premium.BlackDiamondExpiresAt);
             }
             await Edit(56,true,36);
-            Check.Equal((ushort)177,f.Account.Selected!.Gameplay.Progression.FatigueLimit);
+            Check.Equal((ushort)188,f.Account.Selected!.Gameplay.Progression.FatigueLimit);
+            Check.Equal((ushort)188,BinaryPrimitives.ReadUInt16LittleEndian(f.Frames.Single(p=>p.Opcode==36).Body.AsSpan(2)));
             Check.True(f.Frames.Any(p=>p.Opcode==1755));
             await Edit(84,true,1755);
             Check.Equal(125u,LocalPremiumRules.DungeonExperience(f.Account.Premium,100,DateTimeOffset.UtcNow));
@@ -108,7 +110,7 @@ internal static class GmNativeLiveTests
         await f.Store.EditOfflinePlayersAsync((db,tx)=>GmNativeCharacter.Handle(db,tx,1,1,"premium",
             JsonSerializer.SerializeToElement(new {type=56,days=1})),default,"local",premiumSkills:skills);
         using var next=await f.Store.PrepareLoginAsync(Guid.NewGuid(),default);
-        Check.Equal((ushort)177,next.Proposed.Characters.Single().Gameplay.Progression.FatigueLimit);
+        Check.Equal((ushort)188,next.Proposed.Characters.Single().Gameplay.Progression.FatigueLimit);
         Check.True(next.Proposed.Premium.BlackDiamondExpiresAt>0);
     }
 }

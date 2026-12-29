@@ -74,13 +74,30 @@ public sealed partial class SqliteStateStore:ILocalGmAuctionStore
         return new(count,rows,now);
     }
 
-    private static bool Auctionable(LocalItemAsset row,ILocalPlayerMailPolicy policy)
+    private static bool Auctionable(LocalItemAsset row,ILocalPlayerMailPolicy policy,long listingEnd)
     {
-        if(!LocalItemRules.SupportedNew(row)||row.Template.AccountAfterFirstTrade||row.Attributes.EpicExchangeInstance)return false;
+        if(!LocalItemRules.SupportedNew(row)||row.Attributes.AccountBoundByTrade||row.Attributes.EpicExchangeInstance)return false;
+        if(row.Template.AccountAfterFirstTrade)
+        {
+            var t=row.Template;
+            return t.Kind==LocalItemKind.Stackable&&t.PvfGiftItem&&row.Location==0&&LocalItemRules.BagLocation(t)==0
+                &&!LocalSharedMaterialRules.IsShared(row)&&!t.AccountCommonInventory&&!t.FateCollection&&!t.CashPackage&&!t.CashPackageReward
+                &&row.Attributes is {Locked:false,Binding:0}&&row.Detail.IsEmpty
+                &&policy.Attachment(t.TemplateId) is {Rule:LocalMailAttachmentRule.TradeLimit} limit
+                &&limit.TemplateId==t.TemplateId&&limit.ResourceHash==t.ResourceHash
+                &&(row.Attributes.ExpiresAt is {} end?end>listingEnd:!limit.LifetimeRestricted);
+        }
         if(!LocalSharedMaterialRules.IsShared(row))return LocalTradeRules.Tradable(row,policy)==LocalTradeError.None;
         return LocalSharedMaterialRules.Plain(row)&&policy.Attachment(row.Template.TemplateId) is
             {Rule:LocalMailAttachmentRule.Free,LifetimeRestricted:false} material&&material.ResourceHash==row.Template.ResourceHash;
     }
+
+    // 只绑定成交的数量。托管、部分成交余量、撤单和流拍保留卖家原始状态与期限。
+    private static LocalItemAsset AuctionPurchase(LocalItemAsset item,uint count)=>item with
+    {
+        Count=count,
+        Attributes=item.Template.AccountAfterFirstTrade?item.Attributes with {AccountBoundByTrade=true}:item.Attributes
+    };
 
     /// <summary>
     /// 机器人装备挂牌的购买资格。封装类装备（PVF attach type = [sealing]）以
@@ -153,11 +170,12 @@ public sealed partial class SqliteStateStore:ILocalGmAuctionStore
         if(action is LocalAuctionList sell)
         {
             var row=LocalItemRules.All(before).SingleOrDefault(x=>x.Location==0&&x.Slot==sell.Slot);
+            long listingEnd=AuctionNow()+sell.Hours*3600L;
             if(row is null||row.Template.TemplateId!=sell.Template||sell.Quantity==0||sell.Quantity>row.Count
                 ||row.Template.Kind!=LocalItemKind.Stackable&&sell.Quantity!=1||sell.Bag is not (0 or 36)
                 ||sell.Bag==36&&!LocalSharedMaterialRules.IsShared(row)||sell.Hours is not (24 or 48)
                 ||sell.Total==uint.MaxValue&&sell.Opening==0||sell.Total!=uint.MaxValue&&(sell.Total<sell.Quantity||sell.Total>int.MaxValue)
-                ||sell.Opening>int.MaxValue||sell.Opening>sell.Total||!Auctionable(row,policy))
+                ||sell.Opening>int.MaxValue||sell.Opening>sell.Total||!Auctionable(row,policy,listingEnd))
                 throw new InvalidDataException("Auction requires a transferable inventory item and valid prices");
             next=LocalAssetMutations.PlanChange(account,before,[new(row.InstanceId,sell.Quantity,row)],[],new(),receipt);
             string frozen=JsonSerializer.Serialize(row with {InstanceId=Guid.Empty,Count=sell.Quantity});
@@ -168,7 +186,7 @@ public sealed partial class SqliteStateStore:ILocalGmAuctionStore
                     INSERT INTO s9a1_auction_listing(seller,template,item,quantity,total,expires)
                     SELECT @p0,@p1,@p2,@p3,@p4,@p5 WHERE
                         (SELECT COUNT(*) FROM s9a1_auction_listing WHERE seller=@p0 AND quantity>0)<60
-                    """,actor.Id,sell.Template,frozen,sell.Quantity,sell.Total,AuctionNow()+sell.Hours*3600);
+                    """,actor.Id,sell.Template,frozen,sell.Quantity,sell.Total,listingEnd);
                 Changed(sql);
                 long listing=Convert.ToInt64(sql.Value("SELECT last_insert_rowid()"));
                 SaveAuctionTraits(sql,listing,traits);
@@ -209,6 +227,7 @@ public sealed partial class SqliteStateStore:ILocalGmAuctionStore
                 foreach(var (lot,json) in expired)
                 {
                     var item=ReadEscrow(lot,json);
+                    if(lot.Expires==0)item=AuctionPurchase(item,lot.Quantity);
                     try
                     {
                         next=LocalAssetMutations.PlanGrant(account,next,new LocalAssetGrant(item.Template,lot.Quantity,item.Attributes,item.Raw119,item.Detail));
@@ -262,7 +281,7 @@ public sealed partial class SqliteStateStore:ILocalGmAuctionStore
                 {
                     if(entry.Seller!=actor.Id||lot.Bidder!=0)throw new InvalidDataException("Cannot cancel this listing");
                 }
-                else if(entry.Account==account.Account||lot.Expires<=AuctionNow()||!(botSeller?AuctionBotBuyable(item,policy):Auctionable(item,policy)))
+                else if(entry.Account==account.Account||lot.Expires<=AuctionNow()||!(botSeller?AuctionBotBuyable(item,policy):Auctionable(item,policy,lot.Expires)))
                     throw new InvalidDataException("Auction item unavailable or belongs to this account");
                 if(action is LocalAuctionBid offer)
                 {
@@ -304,7 +323,7 @@ public sealed partial class SqliteStateStore:ILocalGmAuctionStore
                         // 拍卖成交不直接塞进背包：按原托管实例（保留封装/强化等）寄到买家邮箱。
                         long mailNow=AuctionNow();
                         string mailKey=$"auction-buy:{lot.Id}:{actor.Id}:{lot.Quantity}:{lot.Total}";
-                        var mailItem=count==item.Count?item:item with {Count=count};
+                        var mailItem=AuctionPurchase(item,count);
                         var delivery=LocalMailboxRules.DeliverAuction(actor.Id,actor.Gameplay.Mailbox,mailKey,"拍卖行购买",mailItem,checked((uint)mailNow));
                         if(!delivery.Created)throw new InvalidDataException("Auction mail already delivered");
                         resultActor=actor with {Gameplay=actor.Gameplay with {Mailbox=delivery.Next}};

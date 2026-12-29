@@ -14,10 +14,8 @@
 .sv-recharge{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:12px 0}
 .sv-recharge input{width:140px}
 .sv-scroll{max-height:62vh;overflow:auto}
-.sv-table{border-collapse:collapse;font-size:14px}
-.sv-table th{position:sticky;top:0;background:var(--surface-raised);z-index:1}
-.sv-table th,.sv-table td{padding:6px;border-bottom:1px solid var(--border);white-space:nowrap;vertical-align:top}
-.sv-table input{width:150px}.sv-table textarea{width:340px;min-height:70px}
+.sv-table :is(input,textarea){width:100%;min-width:0}
+.sv-table textarea{min-height:70px;resize:vertical}
 .sv-table .changed{border-color:var(--accent)}
 .sv-actions button{margin-right:6px}
 @media(max-width:900px){.sv-layout{grid-template-columns:1fr}#sv-groups{max-height:220px}}

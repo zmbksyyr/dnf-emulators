@@ -15,7 +15,65 @@ internal static class ThirdAwakeningFlowTests
         yield return("Third awakening scroll and four steps SQLite projection materials battle rollback replay skills and reconnect",Lifecycle);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return("Third awakening actual PVF earlier story eligibility scroll prerequisites four steps skills and episode routes",ActualResources);}
+    {
+        yield return("Third awakening actual PVF earlier story eligibility scroll prerequisites four steps skills and episode routes",ActualResources);
+        yield return("Third awakening skill tree for direct advancement and male spitfire temporary passives",SkillTree);
+    }
+    private static Task SkillTree()
+    {
+        using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
+        var skills=new LocalSkillCatalog(resources);skills.Prepare([2,9,10]);
+        var growth=new LocalProgressionCatalog(resources);growth.Prepare([2,9,10]);
+        var start=LocalGameplayProfile.Empty with {Initialized=true,SkillStyles=new(0,new([],0,0)),DuelSkills=new([],0,0)};
+        LocalGameplayProfile Change(LocalGameplayProfile from,int stage,byte job=2)=>
+            LocalGmAdvancement.Plan(job,100,from,job==2?4:0,stage,skills.AdvancementBranches(job),skills,growth,0,0);
+        static void Pages(LocalGameplayProfile profile,ushort id,byte rank)
+        {
+            foreach(var page in new[]{LocalSkillStyles.CapturePage(profile),profile.SkillStyles!.Other,profile.DuelSkills!})
+                Check.Equal(rank,page.Skills.SingleOrDefault(s=>s.Id==id)?.Level??(byte)0);
+        }
+        var actor=TownRouteCatalogTests.Character(100) with {Job=2};
+        var first=Change(start,1);
+        Pages(first,69,1);Pages(first,70,1);Pages(first,117,0);
+        Check.Throws<LocalSkillRuleException>(()=>LocalSkillsRules.Train(2,100,first,new(0,0,[new(116,1,false)]),skills));
+        var second=Change(start,2);
+        Pages(second,69,1);Pages(second,70,1);Pages(second,117,1);Pages(second,116,0);
+        var active=LocalSkillsRules.Train(2,100,second,new(0,0,[new(116,1,false)]),skills);
+        Check.Equal(200,second.Progression.Sp-active.Sp);
+        var paid=LocalSkillsRules.Train(2,100,second,new(0,0,[new(321,2,false),new(329,1,false)]),skills);
+        Check.Equal(180,second.Progression.Sp-paid.Sp);
+        Check.Equal((byte)0,LocalQuestsModule.NativeCleared(actor with {Gameplay=second})[4+6423]);
+        var third=Change(start,3);
+        Pages(third,339,1);
+        var flags=LocalQuestsModule.NativeCleared(actor with {Gameplay=third});
+        Check.Equal((byte)1,flags[4+6423]);
+        Check.Equal((byte)0,flags[4+6413]);
+        Check.True(third.Quests.Cleared.IsEmpty);
+        foreach(ushort id in new ushort[]{321,329})
+            Check.Throws<LocalSkillRuleException>(()=>LocalSkillsRules.Train(2,100,third,new(0,0,[new(id,1,false)]),skills));
+        foreach(ushort id in new ushort[]{339,340,341})
+            Check.True(skills.Get(2,id)!.Available(third)&&skills.Get(2,id)!.Cap(100,0x34)>0);
+        var completed=third with {Quests=third.Quests with {Cleared=third.Quests.Cleared.Add(6413,1).Add(6423,2)}};
+        Check.Equal((byte)2,LocalQuestsModule.NativeCleared(actor with {Gameplay=completed})[4+6423]);
+        foreach(int stage in new[]{2,1,0})
+        {
+            var lowered=Change(completed,stage);
+            Check.Equal(completed.Quests,lowered.Quests);
+            var wire=LocalQuestsModule.NativeCleared(actor with {Gameplay=lowered});
+            Check.Equal((byte)0,wire[4+6423]);Check.Equal((byte)1,wire[4+6413]);
+            Pages(lowered,339,0);Pages(lowered,116,(byte)(stage==2?4:0));
+            Pages(lowered,70,(byte)(stage>=1?1:0));
+            Check.Equal((byte)2,LocalQuestsModule.NativeCleared(actor with {Gameplay=Change(lowered,3)})[4+6423]);
+        }
+        foreach(byte job in new byte[]{9,10})
+            foreach(int stage in new[]{1,2,3})
+            {
+                var profile=Change(start,stage,job);
+                foreach(var grant in skills.AdvancementGrants(job,100,(byte)(stage<<4)))
+                    Pages(profile,grant.Id,grant.Level);
+            }
+        return Task.CompletedTask;
+    }
     private static Task ActualResources()
     {
         using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));

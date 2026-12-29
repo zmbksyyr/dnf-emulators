@@ -4,8 +4,7 @@
     "use strict";
     const main = document.querySelector(".arad-main");
     const page = document.getElementById("tool-page");
-    const globalPages = new Set(["event-center", "drop-rates", "dungeon-rules", "guild-hall", "gifts", "clears", "assist", "self-loop"]);
-    const wideEditors = new Set(["wardrobe", "equip-options", "cargo", "weiyang", "save-values"]);
+    const {pages} = GmUI;
     const pref = (key, fallback = "") => {
         try { return localStorage.getItem("gm-layout-" + key) ?? fallback; } catch { return fallback; }
     };
@@ -17,7 +16,7 @@
     const context = document.querySelector(".operation-context");
     if (context) document.querySelector(".tool-header h1").after(context);
 
-    // 默认不占工作区宽度。只在用户明确固定、且当前页面够宽时移动同一份名单。
+    // 桌面默认常驻。窄屏和全服页临时改用抽屉，保留用户手动收起和调整宽度的偏好。
     const pin = document.createElement("button");
     pin.type = "button";
     pin.id = "gm-target-pin";
@@ -25,7 +24,7 @@
     pin.textContent = "固定到侧栏";
     pin.setAttribute("aria-controls", "gm-targets");
     document.getElementById("arad-character-title").after(pin);
-    let keepTargets = pref("targets") === "open";
+    let keepTargets = pref("targets") !== "closed";
     let wasPinned;
     // 右边缘可拖动，双击回到自适应宽度。窄窗口仍复用同一份角色列表。
     const gripX = document.createElement("div");
@@ -37,40 +36,22 @@
     gripX.title = "拖动调整宽度，双击恢复默认";
     document.getElementById("gm-targets").append(gripX);
     let preferredWidth = Number(pref("roleWidth")) || 0;
+    let mainWidth = main.clientWidth;
     const setWidth = () => {
-        const max = Math.max(224, Math.min(420, main.clientWidth - (wideEditors.has(page.value) ? 850 : 664)));
-        const autoWidth = Math.min(390, Math.round(innerWidth * (innerWidth >= 1720 ? .21 : .18)));
-        const width = Math.min(max, Math.max(224, preferredWidth || autoWidth));
+        const max = Math.max(200, Math.min(420, mainWidth - (pages[page.value]?.wide ? 760 : 620)));
+        const width = Math.min(max, Math.max(200, preferredWidth || 216));
+        if (gripX.getAttribute("aria-valuenow") === String(width) &&
+            gripX.getAttribute("aria-valuemax") === String(max)) return;
         main.style.setProperty("--gm-role-width", width + "px");
-        gripX.setAttribute("aria-valuemin", 224);
+        gripX.setAttribute("aria-valuemin", 200);
         gripX.setAttribute("aria-valuemax", max);
         gripX.setAttribute("aria-valuenow", width);
     };
-    gripX.onpointerdown = event => { if (event.button === 0) gripX.setPointerCapture(event.pointerId); };
-    gripX.onpointermove = event => {
-        if (!gripX.hasPointerCapture(event.pointerId)) return;
-        preferredWidth = event.clientX - main.getBoundingClientRect().left;
-        setWidth();
-    };
-    function saveWidth() {
-        preferredWidth = Number(gripX.getAttribute("aria-valuenow"));
-        remember("roleWidth", preferredWidth);
-    }
-    gripX.onlostpointercapture = saveWidth;
-    gripX.ondblclick = () => { preferredWidth = 0; remember("roleWidth", ""); setWidth(); };
-    gripX.onkeydown = event => {
-        if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
-        event.preventDefault();
-        preferredWidth = Number(gripX.getAttribute("aria-valuenow")) + (event.key === "ArrowRight" ? 16 : -16);
-        setWidth();
-        saveWidth();
-    };
     function fit() {
-        const allowed = !globalPages.has(page.value) && innerHeight >= 540 &&
-            innerWidth >= (wideEditors.has(page.value) ? 1280 : page.value === "overview" ? 1250 : 1000);
+        const allowed = !pages[page.value]?.scope && innerHeight >= 540 && innerWidth >= 1000;
         const pinned = allowed && keepTargets;
         if (pinned) setWidth();
-        pin.hidden = !allowed || pinned;
+        if (pin.hidden !== (!allowed || pinned)) pin.hidden = !allowed || pinned;
         if (pinned !== wasPinned) {
             document.documentElement.classList.toggle("gm-targets-on", pinned);
             window.GmTargets.sync(pinned);
@@ -78,11 +59,12 @@
         }
     }
     window.GmLayout = {
+        connectResize,
         collapseTargets() {
             keepTargets = false;
             remember("targets", "closed");
             fit();
-            document.querySelector(".arad-character-open").focus({preventScroll:true});
+            document.getElementById("gm-target-expand").focus({preventScroll:true});
         }
     };
     pin.onclick = () => {
@@ -92,6 +74,13 @@
         document.getElementById("search").focus();
     };
     document.querySelectorAll(".tool-navigation [data-tab]").forEach(tab => tab.addEventListener("click", fit));
+    // 标签切换时不在面板刚显隐后同步计算布局。收起菜单和窗口缩放都会改变真实可用宽度。
+    new ResizeObserver(([entry]) => {
+        const width = Math.round(entry.contentRect.width);
+        if (mainWidth === width) return;
+        mainWidth = width;
+        if (wasPinned) setWidth();
+    }).observe(main);
     window.addEventListener("resize", fit);
     fit();
 
@@ -170,25 +159,20 @@
         remember("showLog", closed ? "0" : "1");
         render();
     };
-    let start;
-    grip.onpointerdown = event => {
-        if (event.button !== 0) return;
-        start = log.offsetHeight + event.clientY;
-        grip.setPointerCapture(event.pointerId);
-    };
-    grip.onpointermove = event => {
-        if (!grip.hasPointerCapture(event.pointerId)) return;
-        height = Math.min(limit(), Math.max(76, start - event.clientY));
-        resize();
-    };
-    grip.onlostpointercapture = () => remember("logHeight", height);
-    grip.onkeydown = event => {
-        if (!["ArrowUp","ArrowDown"].includes(event.key)) return;
-        event.preventDefault();
-        height = Math.min(limit(), Math.max(76, log.offsetHeight + (event.key === "ArrowUp" ? 24 : -24)));
-        remember("logHeight", height);
-        resize();
-    };
+    function connectResize(bind) {
+        const readWidth = () => Number(gripX.getAttribute("aria-valuenow"));
+        bind(gripX, {
+            step:16, read:readWidth,
+            apply(value) { preferredWidth = value; setWidth(); },
+            save() { preferredWidth = readWidth(); remember("roleWidth", preferredWidth); },
+            reset() { preferredWidth = 0; remember("roleWidth", ""); setWidth(); }
+        });
+        bind(grip, {
+            step:-24, read:() => log.offsetHeight,
+            apply(value) { height = Math.min(limit(), Math.max(76, value)); resize(); },
+            save:() => remember("logHeight", height)
+        });
+    }
     window.addEventListener("resize", resize);
     document.addEventListener("dnf100:history-updated", render);
     render();

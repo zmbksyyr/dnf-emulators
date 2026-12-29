@@ -63,7 +63,8 @@ public static class LocalCommercePackets
             for(int i=0;i<attributes;i++)
             {
                 int offset=at+1+5*i;uint id=BinaryPrimitives.ReadUInt32LittleEndian(body[offset..]);
-                if(!unique.Contains(id) || !seen.Add(id) || body[offset+4]==255){valid=false;break;}
+                // C160 uses FF for an avatar with no selectable ability. The PVF owner validates it.
+                if(!unique.Contains(id) || !seen.Add(id)){valid=false;break;}
                 choices[i]=new(id,body[offset+4]);
             }
             if(valid)candidates.Add(new(ids,choices));

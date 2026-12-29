@@ -147,10 +147,16 @@
 #gm-targets #characters .gm-target-caption:empty, #gm-target-caption, #gm-accounts .gm-target-no { display:none; }
 #gm-targets #gm-accounts .am-state { padding-left:5px; }
 #gm-targets #gm-accounts .am-state::after { content:attr(aria-label); }
+.gm-role-portrait, #gm-targets #gm-target-roles .gm-target-no {
+    background:#100f10 url("../assets/class-portraits.png") no-repeat; background-size:800% 800%;
+}
+.gm-role-portrait {
+    display:inline-block; flex:none; vertical-align:middle; border-radius:4px;
+    width:var(--gm-portrait-size,24px); height:var(--gm-portrait-size,24px);
+}
 #gm-targets #gm-target-roles .gm-target-no {
     justify-self:center; width:38px; height:38px; margin:0; font-size:0;
     border:1px solid var(--border); border-radius:4px;
-    background:#100f10 url("../assets/class-portraits.png") no-repeat; background-size:800% 800%;
 }
 #gm-targets #gm-target-roles .gm-target-no:not(:has(+ .online)) { filter:grayscale(1); opacity:.7; }
 #gm-targets #gm-target-roles .gm-target-no:has(+ .online) { border:2px solid var(--table-online); }
@@ -193,7 +199,7 @@
     overflow-wrap: anywhere;
 }
 #gm-target-menu {
-    position: fixed; z-index: 10000; width: 184px;
+    margin:0; position:relative; width:184px;
     overflow: auto; max-height: calc(100dvh - 12px);
     padding: 6px; border-radius: 7px;
     border: 1px solid var(--text-faint); background: var(--surface-raised);

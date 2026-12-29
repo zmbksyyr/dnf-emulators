@@ -8,7 +8,7 @@
     root.classList.add("ec-card");
     root.innerHTML = `
         <header class="ec-card-head">
-            <div><h3>角色补给 · 公会硬币与金币</h3><p class="hint">发给顶部选中的角色，直接进背包，不使用公会公共资金。公会硬币 ID：490011648。</p></div>
+            <div><h3>角色补给</h3><p class="hint">发至当前角色背包，不扣公会资金。</p></div>
             <div><button type="button" class="secondary" data-switch>切换角色</button>
             <button type="button" class="secondary" data-read>刷新余额</button></div>
         </header>
@@ -80,7 +80,8 @@
         const count = coins.valueAsNumber, amount = gold.valueAsNumber, who = start.who;
         if (!count && !amount) { note.textContent = "请填写追加数量，或选择教官等级补缺。"; return; }
         if (start.gold + amount > 2147483647) { note.textContent = "追加后金币不能超过 2,147,483,647。"; return; }
-        if (!confirm("给「" + hall.name + "」的「" + who.name + "」追加公会硬币 " + fmt(count) + " 枚、金币 " + fmt(amount) + "？")) return;
+        if (!await GmUI.confirm("给「" + hall.name + "」的「" + who.name + "」追加公会硬币 " + fmt(count) + " 枚、金币 " + fmt(amount) + "？")) return;
+        if (writing || seq !== serial || start !== snapshot || !current(who) || window.DNF100GMContext.getStatus().busy) return;
         writing = busy = true;
         lock(); controls();
         const path = "characters/" + who.id + "/";
@@ -116,7 +117,11 @@
     el("[data-switch]").onclick = () => document.querySelector(".arad-character-open")?.click();
     el("[data-read]").onclick = load;
     document.addEventListener("dnf100:guild-loading",() => { ++serial; hall = snapshot = null; controls(); });
-    document.addEventListener("dnf100:guild-loaded",e => { hall = e.detail; load(); });
+    document.addEventListener("dnf100:guild-loaded",e => {
+        hall = e.detail;
+        if (!root.hidden) load();
+    });
+    document.addEventListener("dnf100:guild-supply-open",()=>{ if (hall && !snapshot) load(); });
     document.addEventListener("dnf100:state-changed",controls);
     controls();
 })();

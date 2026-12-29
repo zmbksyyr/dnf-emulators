@@ -26,12 +26,27 @@ window.GmTarget = (() => {
         return [character.name, character.classId == null ? "" : characterJob(character), character.accountName, character.accountId,
             character.uid, character.cid].join(" ").toLowerCase().includes(query);
     }
-    async function inventoryGrant(base, payload) {
+    // 快捷发送只取名单里第一位在线角色。菜单打开后名单变化时，不能把这次点击转给另一个人。
+    const identity = role => role && JSON.stringify([role.accountId, role.uid, role.id, role.cid, role.name]);
+    const firstOnline = () => window.GmCopy?.active ? null : rows.find(role => role.online);
+    function quickRecipients() {
+        const online = firstOnline(), choices = [];
+        if (online) choices.push({kind:"online", name:online.name, key:identity(online)});
+        else if (!window.GmCopy?.active) choices.push({kind:"online", name:"无人在线", disabled:true});
+        // 即使两组同名也保留各自入口，校验时分别追踪在线名单和工作台选中项。
+        if (selected) choices.push({kind:"selected", name:selected.name, key:identity(selected)});
+        return choices;
+    }
+    function resolveQuick(choice) {
+        const role = choice.kind === "online" ? firstOnline() : selected;
+        return identity(role) === choice.key ? role : null;
+    }
+    async function inventoryGrant(base, payload, role = selected) {
         const [wallet] = await api(base + "inventory");
         if (!wallet) throw Error("读取背包版本失败，请刷新后重试。");
-        const reason = issue(selected, wallet) || wallet.refusal;
+        const reason = issue(role, wallet) || wallet.refusal;
         if (reason) throw Error(reason);
         return {...payload, revision:wallet.revision, accountRevision:wallet.accountRevision};
     }
-    return {roster, issue, display, matches, inventoryGrant};
+    return {roster, issue, display, matches, inventoryGrant, identity, quickRecipients, resolveQuick};
 })();

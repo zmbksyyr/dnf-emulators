@@ -314,7 +314,7 @@ public static partial class NativeSaveExport
             // A same-day PC room downgrade must not erase what was already spent.
             int used=progress.FatigueLimit-progress.Fatigue+progress.FatigueUsedAboveLimit;
             if(DateOnly.TryParseExact(progress.FatigueDay.ToString(CultureInfo.InvariantCulture),"yyyyMMdd",
-                CultureInfo.InvariantCulture,DateTimeStyles.None,out var day)&&used is >=0 and <=333)
+                CultureInfo.InvariantCulture,DateTimeStyles.None,out var day)&&used>=0&&used<=LocalPremiumRules.DiamondFatigueLimit+156)
             {
                 string date=day.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
                 db.Execute("""
