@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -28,8 +29,10 @@ public sealed class Cn115PastQuestsHandler(bool prepare, ICharacterStore charact
 
 	public async Task HandleAsync(GameConnectionState connection, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
-		bool pastQuestsPending = connection.PastQuestsPending;
-		connection.PastQuestsPending = false;
+		var stamp = connection.Session.ReadIdentity();
+		var preview = connection.PastQuestsPending;
+		connection.PastQuestsPending = null;
+		bool pastQuestsPending = preview?.Valid(connection.Session, DateTimeOffset.UtcNow) == true;
 		if (connection.Session.State != SessionState.CharacterSelected)
 		{
 			return;
@@ -79,24 +82,32 @@ public sealed class Cn115PastQuestsHandler(bool prepare, ICharacterStore charact
 			log.Write(ProtocolLogLevel.Warn, "QUEST-PAST", $"C{OpCode} rejected character={id} frame={frame.Length} armed={pastQuestsPending} town={connection.QuestTownId?.ToString() ?? "none"}; no mutation", connection.ConnectionId);
 			return;
 		}
-		if (prepare)
-		{
-			await connection.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, PastQuestsCn115.Success(), encrypt: true)), "CN115 past main quests ready", ct);
-			connection.PastQuestsPending = true;
-			log.Write(ProtocolLogLevel.Info, "QUEST-PAST", $"C1422 character={id} ready below level={character.Level}; awaiting C2279", connection.ConnectionId);
-			return;
-		}
+		IReadOnlyList<ushort> Plan(CharacterRecord owner, IReadOnlyList<uint> done, IReadOnlyList<QuestRecord> active, IReadOnlySet<ushort> history) =>
+			progression.Chain.PastStoryCompletion(owner, done, active, includeCurrentLevel: false,
+				sameLevelHistory: owner.Level == options.SupportedTownMaximumLevel ? history : null);
+
 		QuestSkipResult result;
 		try
 		{
+			if (prepare)
+			{
+				var planned = sqliteCharacterStore.PreviewQuestSkip(account, id, Plan);
+				if (planned == null || !connection.Session.Owns(stamp)) return;
+				await connection.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, PastQuestsCn115.Success(), encrypt: true)), "CN115 past main quests ready", ct);
+				if (connection.Session.Owns(stamp))
+					connection.PastQuestsPending = new(stamp, DateTimeOffset.UtcNow.AddMinutes(1), planned.ToHashSet());
+				return;
+			}
+			// Revalidate inside the existing write transaction. A stale/empty preview
+			// refreshes the quest UI but can never complete a newly unlocked chain.
 			result = sqliteCharacterStore.SkipQuestsWithMaterials(account, id,
-                progression.Chain.PastStoryMaterials,
-                (owner, done, active, history) =>
-                progression.Chain.PastStoryCompletion(owner, done, active, includeCurrentLevel: false, sameLevelHistory: owner.Level == options.SupportedTownMaximumLevel ? history : null));
+				progression.Chain.PastStoryMaterials,
+				(owner, done, active, history) => preview!.Valid(connection.Session, DateTimeOffset.UtcNow)
+					? preview.Confirm(Plan(owner, done, active, history)) : Array.Empty<ushort>());
 		}
 		catch (Exception ex) when (ex is SqliteException or ArgumentException or System.IO.InvalidDataException or OverflowException)
 		{
-			log.Write(ProtocolLogLevel.Warn, "QUEST-PAST", $"C2279 character={id} rolled back: {ex.Message}; retry allowed", connection.ConnectionId);
+			log.Write(ProtocolLogLevel.Warn, "QUEST-PAST", $"C{OpCode} character={id} rolled back: {ex.Message}; retry allowed", connection.ConnectionId);
 			return;
 		}
 		if ((object)result == null)
@@ -104,6 +115,7 @@ public sealed class Cn115PastQuestsHandler(bool prepare, ICharacterStore charact
             log.Write(ProtocolLogLevel.Warn, "QUEST-PAST", $"C2279 character={id} no commit (quest material capacity or stale state); retry allowed", connection.ConnectionId);
 			return;
 		}
+		if (!connection.Session.Owns(stamp)) return;
 		CharacterRecord row = result.Character;
         if (result.InventoryChanged && progression.Inventory != null)
             await progression.Inventory.SendBagsAsync(connection, row, ct);

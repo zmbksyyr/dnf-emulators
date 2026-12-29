@@ -3718,6 +3718,7 @@ public sealed partial class Cn115RaidPreparation(Cn115RaidDirectory raids, PvfMo
 	public async Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
 	{
 		if (c.Disconnected.IsCancellationRequested || c.StreamBroken) await RefreshCombatLinksAsync(ct);
+		await RecoverDetachedRaidRewardAsync(c, ct);
 		await ReconcileMichaela(c, ct);
 		await ReconcileDiregieSingleR1760(c, ct);
 		await RetryModernDepartures(ct);

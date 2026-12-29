@@ -829,7 +829,7 @@ public sealed partial class Cn115Skills(SqliteSkillStore store, PvfSkillCatalog 
         if (!connection.Session.Owns(stamp)) return;
         await RestoreSwitchesAsync(connection, character, ct, pages);
         if (!connection.Session.Owns(stamp)) return;
-        if (Guides != null) await Guides.RestoreAsync(connection, character, ct);
+        if (Guides != null) await Guides.RestoreAsync(connection, character, ct, pages);
 	}
 
 	public static bool CustomizationUnlocked(CharacterRecord character, bool early = false)

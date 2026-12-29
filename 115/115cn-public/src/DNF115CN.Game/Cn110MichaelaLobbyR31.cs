@@ -893,7 +893,7 @@ public sealed partial class Cn115RaidPreparation
             var leavingOwner = new SpecialDungeonOwner(account, actor);
             PartyRunSnapshotR1725? snap = PartyRunStoreR1729.PartySnapshotR1725(leavingOwner, lobby.Id);
             PartyRunMemberR1725? memberSnap = snap?.Members.SingleOrDefault(m => m.Owner == leavingOwner);
-            if (memberSnap is { Active: true })
+            if (memberSnap is { Active: true, Cleared: false })
             {
                 string phase = memberSnap.Loaded ? "abandoned" : "cancelled";
                 PartyRunStoreR1729.AcknowledgePartyMemberR1725(leavingOwner, lobby.Id, phase,

@@ -230,11 +230,29 @@ public sealed partial class Cn115RaidPreparation
             elapsedSeconds = (uint)Math.Max(1L, (long)(Clock.GetUtcNow() - origin).TotalSeconds);
         }
 
+        if (activeGroup?.RunId != runId || activeLobby?.Id != runId ||
+            !activeGroup.Members.Any(m => m.Connection == c && m.Account == account && m.Character == character) ||
+            WaitingForRaidReward(c, runId)) return;
         Cn110MichaelaSingleAwardsR1730.FrozenDraw draw = awards.Freeze(owner, runId, Random.Shared, rewardDifficulty);
-        bool matchInsufficientClears = activeLobby?.Mode == MichaelaMode.Match &&
-            !Cn110MichelRaidR39.MatchRewardEligible(activeLobby.MemberClearedSites.GetValueOrDefault(character));
-        bool rewardless = matchInsufficientClears || (!awards.Committed(owner, runId) &&
-            awards.Settle(owner, runId, Clock.GetUtcNow(), Random.Shared, rewardDifficulty) == null);
+        bool rewardless = false;
+        if (!awards.Committed(owner, runId))
+        {
+            rewardless = activeLobby.Mode == MichaelaMode.Match &&
+                !Cn110MichelRaidR39.MatchRewardEligible(activeLobby.MemberClearedSites.GetValueOrDefault(character)) &&
+                Cn110RaidRewardClaim.Find(PartyRunStoreR1729!, owner, runId) == null;
+            if (!rewardless)
+            {
+                var result = awards.TrySettle(owner, runId, Clock.GetUtcNow(), Random.Shared, rewardDifficulty);
+                if (result.Deferred)
+                {
+                    // Keep the roster attached, but do not re-enter the dungeon while the player makes space.
+                    activeLobby.PresentedMembers.Add(character);
+                    await DeferRaidRewardAsync(c, owner, runId, ct);
+                    return;
+                }
+                rewardless = result.WeeklyCap;
+            }
+        }
 
         if (activeGroup != null && activeLobby != null)
             await BroadcastMichaelaScoresR2Async(activeGroup, activeLobby, ct, targetOnly: c);
@@ -242,15 +260,14 @@ public sealed partial class Cn115RaidPreparation
         byte[] open = RaidCommandCn115.EncodeState8(4,0);
         if (rewardless)
         {
-            // Weekly cap reached or inventory unavailable: gracefully finish UI & return to town
-            // instead of trapping the player in the dungeon forever.
+            // Only an actual cap or insufficient match clears can end without a grant.
             await TrySend(c,0,588,RaidResultCn115.Encode(success: true, 0, elapsedSeconds, 0, 4, 1),ct);
             await TrySend(c,0,574,open,ct);
             await TrySend(c,0,587,RaidRewardCn115.Encode(13, 0, Array.Empty<RaidRewardCn115.Member>()),ct);
             await TrySend(c,0,574,RaidCommandCn115.EncodeState8(6,0),ct);
             await TrySend(c,0,2952,new byte[4],ct);
             log.Write(ProtocolLogLevel.Info, "RAID",
-                $"Michaela weekly reward cap reached [tag={MichaelaParityLogTag}] run={runId} actor={owner.Character}; settled without reward",
+                $"Michaela reward unavailable (weekly limit or match eligibility) [tag={MichaelaParityLogTag}] run={runId} actor={owner.Character}; settled without reward",
                 c.ConnectionId);
         }
         else

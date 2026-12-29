@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using DNF115CN.Persistence;
 using DNF115CN.Protocol.Game;
 
@@ -10,6 +11,24 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class Cn115ArmoryCreation(SqliteInventoryStore store, Cn115Inventory inventory, Cn115ShopInventory delivery, Cn115BootstrapOptions options, Cn115Storage? storage = null)
 {
+	private bool MatchesSlot(EquipmentArmoryCreateCn115.Choice choice)
+	{
+		var rule = inventory.Rule(choice.Item);
+		if (rule == null) return false;
+		string? slotType = Cn115EquipmentSlots.Type(choice.EquipmentSlot, rule.Type);
+		if (rule.Type != "[amalgamation stone]") return rule.Type == slotType;
+
+		// C2266 indexes a fusion stone by the part it fuses with, not the stone's worn slot.
+		return rule.MinimumLevel == 115 && slotType != null &&
+			inventory.Armory.Catalog.Rules.GetProperty("categories").TryGetProperty("amalgamation group", out var group) &&
+			group.ValueKind == JsonValueKind.Array && group.EnumerateArray().Any(id => id.GetUInt32() == choice.Item) &&
+			inventory.Equipment(choice.Item) is { } stone &&
+			stone.Sections.TryGetProperty("[amalgamation part]", out var parts) &&
+			parts.ValueKind == JsonValueKind.Array && parts.GetArrayLength() == 1 &&
+			parts[0].ValueKind == JsonValueKind.Array && parts[0].GetArrayLength() == 1 &&
+			parts[0][0].ValueKind == JsonValueKind.String && parts[0][0].GetString() == slotType;
+	}
+
 	public InventoryUseResult Create(CharacterRecord character, string key, byte[] identity)
 	{
 		EquipmentArmoryCreateCn115.Request request = EquipmentArmoryCreateCn115.Parse(identity);
@@ -25,8 +44,7 @@ public sealed class Cn115ArmoryCreation(SqliteInventoryStore store, Cn115Invento
 		EquipmentArmoryCreateCn115.Choice[] items = request.Items;
 		foreach (EquipmentArmoryCreateCn115.Choice choice in items)
 		{
-			PvfEquipmentRules.Rule rule = inventory.Rule(choice.Item);
-			if ((object)rule == null || rule.Type != Cn115EquipmentSlots.Type(choice.EquipmentSlot, rule.Type))
+			if (!MatchesSlot(choice))
 			{
 				throw new InvalidDataException("Creation item does not match its equipment slot");
 			}

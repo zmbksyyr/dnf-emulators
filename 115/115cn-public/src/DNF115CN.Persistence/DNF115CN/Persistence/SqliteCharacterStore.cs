@@ -1190,11 +1190,22 @@ public sealed partial class SqliteCharacterStore(SqliteConnectionFactory factory
     public QuestSkipResult? SkipQuestsWithMaterials(long account, long character,
         Func<CharacterRecord, IReadOnlyList<uint>, IReadOnlyList<QuestRecord>, IReadOnlyList<ushort>, IReadOnlyList<InventoryItemRecord>, QuestSkipMaterialPlan?>? materials,
         Func<CharacterRecord, IReadOnlyList<uint>, IReadOnlyList<QuestRecord>, IReadOnlySet<ushort>, IReadOnlyList<ushort>> plan)
+        => PlanQuestSkip(account, character, materials, plan, preview: false);
+
+    // Read the same completed/active/sibling snapshot as the confirmation, with
+    // no item allocation or write lock on the preview path.
+    public IReadOnlyList<ushort>? PreviewQuestSkip(long account, long character,
+        Func<CharacterRecord, IReadOnlyList<uint>, IReadOnlyList<QuestRecord>, IReadOnlySet<ushort>, IReadOnlyList<ushort>> plan)
+        => PlanQuestSkip(account, character, null, plan, preview: true)?.Completed;
+
+    private QuestSkipResult? PlanQuestSkip(long account, long character,
+        Func<CharacterRecord, IReadOnlyList<uint>, IReadOnlyList<QuestRecord>, IReadOnlyList<ushort>, IReadOnlyList<InventoryItemRecord>, QuestSkipMaterialPlan?>? materials,
+        Func<CharacterRecord, IReadOnlyList<uint>, IReadOnlyList<QuestRecord>, IReadOnlySet<ushort>, IReadOnlyList<ushort>> plan, bool preview)
 	{
 		checked
 		{
 			using SqliteConnection sqliteConnection = factory.Open();
-			using SqliteTransaction sqliteTransaction = sqliteConnection.BeginTransaction(deferred: false);
+			using SqliteTransaction sqliteTransaction = sqliteConnection.BeginTransaction(deferred: preview);
 			using SqliteCommand sqliteCommand = sqliteConnection.CreateCommand();
 			sqliteCommand.Transaction = sqliteTransaction;
 			sqliteCommand.CommandText = "SELECT character_id, account_id, slot, name, name_bytes, job, growth, level, experience, tutorial_completed, awakening, town_id, area_id, town_x, town_y, town_state, equipment_slot_flags, odyssey_created, odyssey_graduated, creation_options, fixed_slot FROM character WHERE account_id=$account AND character_id=$id";
@@ -1238,9 +1249,9 @@ public sealed partial class SqliteCharacterStore(SqliteConnectionFactory factory
 			{
 				throw new ArgumentException("Invalid quest skip plan");
 			}
-			if (array.Length == 0)
+			if (preview || array.Length == 0)
 			{
-				return new QuestSkipResult(characterRecord, Array.Empty<ushort>());
+				return new QuestSkipResult(characterRecord, array);
 			}
 			bool inventoryChanged = false;
             if (materials != null)

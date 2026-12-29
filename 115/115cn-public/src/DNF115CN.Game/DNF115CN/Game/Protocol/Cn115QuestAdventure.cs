@@ -154,6 +154,12 @@ public sealed partial class Cn115QuestAdventure
 
 	public TimeProvider Clock { get; set; } = TimeProvider.System;
 
+	// A Quest == 0 profile alone is not proof of a standalone ordinary run.
+	internal static bool IsOrdinarySoloRevive(QuestAdventureState run) =>
+		run.OrdinaryPartyR175 == null && run.OrdinaryClock != null && run.Abyss == null &&
+		Cn110OrdinaryEntriesR98.TryGetValue(run, out var entry) && entry.Mode == 0 && !entry.Practice &&
+		!Cn110SpecialSharedRunsR118.TryGetValue(run, out _);
+
 	public TimeSpan ElevatorInterval { get; set; } = TimeSpan.FromSeconds(15L);
 
 	public Cn115GravePreparation? Grave { get; set; }
@@ -8866,6 +8872,7 @@ public sealed partial class Cn115QuestAdventure
 				GameConnectionState gameConnectionState;
 				object obj;
 				int num19;
+				(LogicalSession.IdentityStamp Owner, uint Town, uint Area, DateTimeOffset Until)? returnPlacement;
 				switch (op)
 				{
 				case 42:
@@ -8894,6 +8901,9 @@ public sealed partial class Cn115QuestAdventure
 						}
 						RestoreTownPlacement(c, character);
 						PlaceParadoxReturnTown(c, run);
+						returnPlacement = c.QuestTownId is uint destination
+							? (townOwnerR704.Identity, destination, c.QuestTownArea, Clock.GetUtcNow().AddSeconds(30))
+							: null;
 						await Send(c, 0, 36, run.Profile.IsWeiyang ? AdventureStatus(run, run.CurrentRoom) : Convert.FromHexString(_options.TutorialReturnHex), ct);
 						await Send(c, 1, 42, Convert.FromHexString(_options.LoadingAckHex), ct);
 						await Cn115TownQuestRefresh.SendAsync(c, id, character.TownState, _options, ct);
@@ -8911,18 +8921,17 @@ public sealed partial class Cn115QuestAdventure
 						obj = null;
 						goto IL_15e24;
 					}
+					// A late C42 may refresh the original area once, never a later town or selection.
+					var recent = c.RecentDungeonAbandon;
+					c.RecentDungeonAbandon = null;
 					await Send(c, 1, 42, Convert.FromHexString(_options.LoadingAckHex), ct);
-					(long, DateTimeOffset)? recentDungeonAbandon = c.RecentDungeonAbandon;
-					if (recentDungeonAbandon.HasValue)
+					if (recent is { } placement && placement.Owner.Character == id && c.Session.Owns(placement.Owner) &&
+						placement.Town == c.QuestTownId && placement.Area == c.QuestTownArea &&
+						Clock.GetUtcNow() < placement.Until && Cn110CharacterBulk.InTown(c))
 					{
-						(long, DateTimeOffset) valueOrDefault10 = recentDungeonAbandon.GetValueOrDefault();
-						if (valueOrDefault10.Item1 == id && Clock.GetUtcNow() < valueOrDefault10.Item2 && Cn110CharacterBulk.InTown(c))
-						{
-							c.RecentDungeonAbandon = null;
-							await Cn115TownQuestRefresh.SendAsync(c, id, character.TownState, _options, ct);
-							await Cn115TownQuestRefresh.RestoreUserStateAsync(c, id, ct);
-							_log.Write(ProtocolLogLevel.Info, "TOWN", "Replayed town placement after repeated dungeon return", c.ConnectionId);
-						}
+						await Cn115TownQuestRefresh.SendAsync(c, id, character.TownState, _options, ct);
+						await Cn115TownQuestRefresh.RestoreUserStateAsync(c, id, ct);
+						_log.Write(ProtocolLogLevel.Info, "TOWN", "Replayed town placement after repeated dungeon return", c.ConnectionId);
 					}
 					goto IL_1657a;
 				}
@@ -8960,7 +8969,7 @@ public sealed partial class Cn115QuestAdventure
 					{
 						await ShowParadoxTownBoard(c, character, ct);
 					}
-					c.RecentDungeonAbandon = (id, Clock.GetUtcNow().AddSeconds(30.0));
+					c.RecentDungeonAbandon = returnPlacement;
 					c.QuestObservedCinematics.Clear();
 					_log.Write(ProtocolLogLevel.Info, "TOWN", $"Abandoned dungeon={run.Profile.Id} quest={run.Profile.Quest} settled={run.Settled}; town={c.QuestTownId} area={c.QuestTownArea} pos=({c.QuestTownX},{c.QuestTownY}); no settlement reward", c.ConnectionId);
 					goto IL_1657a;

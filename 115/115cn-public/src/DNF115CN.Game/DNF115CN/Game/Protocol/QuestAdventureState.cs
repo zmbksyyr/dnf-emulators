@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using DNF115CN.Game.Protocol.Handlers;
+using DNF115CN.Game.Sessions;
 using DNF115CN.Persistence;
 using DNF115CN.Protocol.Game;
 
@@ -121,6 +122,11 @@ public sealed partial class QuestAdventureState
 	public DungeonCharacterLife? Life { get; set; }
 
 	public HashSet<string> LifeRequests { get; }
+
+	// A projection receipt, not a charge receipt. Never persist it or copy it to a resumed room.
+	internal sealed record SoloReviveAck(LogicalSession.IdentityStamp Owner, long Connection, string Request,
+		DungeonCharacterLife Alive, int Room, int Layer, int Visit);
+	internal SoloReviveAck? LastSoloRevive { get; set; }
 
 	public QuestTournamentRun? Tournament { get; set; }
 

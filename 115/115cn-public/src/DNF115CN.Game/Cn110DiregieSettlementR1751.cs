@@ -46,9 +46,20 @@ public sealed partial class Cn115RaidPreparation
         }
         if (!CurrentR1767() || group.RunId != run.Id) return;
 
+        if (WaitingForRaidReward(c, run.Id)) return;
         Cn110DiregieSingleAwardsR1740.FrozenDraw draw = awards.Freeze(memberOwner,run.Id,Random.Shared);
-        bool rewardless = !awards.Committed(memberOwner,run.Id) &&
-            awards.Settle(memberOwner,run.Id,Clock.GetUtcNow(),Random.Shared) == null;
+        bool rewardless = false;
+        if (!awards.Committed(memberOwner,run.Id))
+        {
+            var result = awards.TrySettle(memberOwner, run.Id, Clock.GetUtcNow(), Random.Shared,
+                run.DedicatedSoloR1789 ? "single" : "normal");
+            if (result.Deferred)
+            {
+                await DeferRaidRewardAsync(c, memberOwner, run.Id, ct);
+                return;
+            }
+            rewardless = result.WeeklyCap;
+        }
 
         DateTimeOffset started = run.WorldStartedAtR2 ??
             (run.NativeCountdownStartedAtR1786 != default ? run.NativeCountdownStartedAtR1786 : Clock.GetUtcNow().AddSeconds(-1));
@@ -57,8 +68,7 @@ public sealed partial class Cn115RaidPreparation
         byte[] open = RaidCommandCn115.EncodeState8(4,0);
         if (rewardless)
         {
-            // Weekly cap reached or inventory unavailable: cleanly finish settlement UI and exit
-            // instead of softlocking the player inside the cleared Diregie stage.
+            // A failed delivery keeps its original draw; only a real cap ends without a grant.
             await TrySend(c,0,588,RaidResultCn115.Encode(success: true, 0, elapsedSeconds, 0, 0, 0),ct);
             await TrySend(c,0,574,open,ct);
             await TrySend(c,0,587,RaidRewardCn115.Encode(13, 0, Array.Empty<RaidRewardCn115.Member>()),ct);

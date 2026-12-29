@@ -20,7 +20,7 @@ public sealed class GameConnectionState(long connectionId, int localPort, IPacke
 
 	private QuestAdventureState? questAdventure;
 
-    internal (long Character, DateTimeOffset Until)? RecentDungeonAbandon { get; set; }
+    internal (LogicalSession.IdentityStamp Owner, uint Town, uint Area, DateTimeOffset Until)? RecentDungeonAbandon { get; set; }
 
 	internal IReadOnlyDictionary<int, long>? PublishedRoster { get; set; }
     internal bool HadHiddenCharacters { get; set; }
@@ -259,7 +259,20 @@ public sealed class GameConnectionState(long connectionId, int localPort, IPacke
 
 	public bool QuestDungeonMenu { get; set; }
 
-	public bool PastQuestsPending { get; set; }
+	internal sealed record PastQuestPreview(LogicalSession.IdentityStamp Owner, DateTimeOffset Until, IReadOnlySet<ushort> Quests)
+	{
+		internal bool Valid(LogicalSession session, DateTimeOffset now) => now < Until && session.Owns(Owner);
+
+		// Never apply a partial plan: later rows can depend on a newly eligible earlier row.
+		internal IReadOnlyList<ushort> Confirm(IReadOnlyList<ushort> current)
+		{
+			foreach (ushort id in current)
+				if (!Quests.Contains(id)) return Array.Empty<ushort>();
+			return current;
+		}
+	}
+
+	internal PastQuestPreview? PastQuestsPending { get; set; }
 
 	public bool QuestContinuationRetryRequested { get; set; }
 
@@ -436,7 +449,7 @@ public sealed class GameConnectionState(long connectionId, int localPort, IPacke
 		QuestProgressChanged = false;
 		ReturnedQuestCinematic = null;
 		EnteredTownCinematic = null;
-		PastQuestsPending = false;
+		PastQuestsPending = null;
 		PendingNpcRangeCallbacks.Clear();
 		PendingTownTeleport = null;
 		ProjectedSocialCompanionIds.Clear();

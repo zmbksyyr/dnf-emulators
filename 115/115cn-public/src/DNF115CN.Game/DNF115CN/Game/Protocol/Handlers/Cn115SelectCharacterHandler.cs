@@ -609,7 +609,7 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 						}
 						if (learning.Guides != null)
 						{
-							await learning.Guides.RestoreAsync(connection, character, ct);
+							await learning.Guides.RestoreAsync(connection, character, ct, skillPages);
 						}
 					}
 					_log.Write(ProtocolLogLevel.Info, "SKILLS", $"Sent notification19 object={character.Id} pages=2 skills={_skills.Length / 3}", connection.ConnectionId);
