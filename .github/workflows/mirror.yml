@@ -171,25 +171,13 @@ jobs:
               printf '%s\t%s\t%s\n' "$level" "$dir" "$last_date" >> "$TMP/last-updates.tsv"
             fi
 
-            # 仅当 .gitattributes 启用 Git LFS 时，扫描全历史剔除 LFS 指针文件
+            # 上游若使用 Git LFS，在对象层面剔除 LFS 指针 blob
             # （部分上游的 LFS 对象在服务器缺失会导致 GitHub GH008 拒绝推送；实际二进制大文件到 Release/网盘获取）
-            lfs_paths=()
-            if git -C "$src" show HEAD:.gitattributes 2>/dev/null | grep -q 'filter=lfs'; then
-              while read -r sha path; do
-                [ -n "$path" ] || continue
-                if git -C "$src" cat-file blob "$sha" 2>/dev/null | head -c 56 | grep -q 'version https://git-lfs.github.com/spec/v1'; then
-                  lfs_paths+=(--path "$path")
-                fi
-              done < <(git -C "$src" rev-list --objects --all | sort -u -k2,2)
-              if [ "${#lfs_paths[@]}" -gt 0 ]; then
-                lfs_paths+=(--invert-paths)
-                echo "$rel: stripping ${#lfs_paths[@]} Git LFS pointer paths"
-              fi
-            fi
+            lfs_cb='if blob.data.startswith(b"version https://git-lfs.github.com/spec/v1"): blob.skip()'
 
             # ① 剔除历史中单个超过 20MB 的 blob 与 LFS 指针；② 把全部历史重写进 <level>/<dir>/ 子目录。
             # 两步合并在同一次 filter-repo 调用中完成，commit-map 直接是「上游原始 SHA → 最终 SHA」。
-            if ! (cd "$src" && git filter-repo --strip-blobs-bigger-than 20M --to-subdirectory-filter "$rel" --force "${lfs_paths[@]}" >/dev/null); then
+            if ! (cd "$src" && git filter-repo --strip-blobs-bigger-than 20M --to-subdirectory-filter "$rel" --force --blob-callback "$lfs_cb" >/dev/null); then
               echo "::warning::git filter-repo failed for $rel; keeping existing main content."
               failed=$((failed + 1))
               continue
