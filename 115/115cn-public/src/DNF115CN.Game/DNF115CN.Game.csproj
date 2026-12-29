@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>DNF115CN.Game</AssemblyName>
+    <GenerateAssemblyInfo>False</GenerateAssemblyInfo>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>14.0</LangVersion>
+    <Nullable>annotations</Nullable>
+    <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
+    <CheckForOverflowUnderflow>False</CheckForOverflowUnderflow>
+    
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Companion.lua" LogicalName="DNF115CN.Companion.lua" />
+    <ProjectReference Include="..\DNF115CN.Persistence\DNF115CN.Persistence.csproj" />
+    <ProjectReference Include="..\DNF115CN.Protocol\DNF115CN.Protocol.csproj" />
+    <ProjectReference Include="..\DNF115CN.Pvf\DNF115CN.Pvf.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.11" />
+  </ItemGroup>
+</Project>

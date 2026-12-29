@@ -1,0 +1,13 @@
+[dungeon]
+  `[bel_myre_duchy]` `<4::channel_info_dname_1>`
+
+[/dungeon]
+
+[dungeon]
+  `[trade]` `<4::channel_info_dname_2>`
+
+[/dungeon]
+
+[server] 1
+   11 `Bel Myre` 22 `[bel_myre_duchy]`  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 ``
+[/server]

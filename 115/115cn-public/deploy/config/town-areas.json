@@ -1,0 +1,4086 @@
+{
+ "source": "docs\\evidence\\pvf-content-20260912\\towns-with-map.json",
+ "sourceFingerprint": "4e1eca11f8ae44eaccc51e2194315cf4d0adc7bcdc191b3c6c881636cd7c0435",
+ "towns": [
+  {
+   "id": 6,
+   "script": "town/gent.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 53,
+     "odysseyMinimumLevel": 50,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 53,
+     "odysseyMinimumLevel": 50,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 53,
+     "odysseyMinimumLevel": 50,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 53,
+     "odysseyMinimumLevel": 50,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 4,
+     "minimumLevel": 60,
+     "odysseyMinimumLevel": 50,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 5,
+     "minimumLevel": 90,
+     "odysseyMinimumLevel": 50,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 9,
+   "script": "town/lufthafen.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 60,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 60,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 10,
+   "script": "town/fair_pvp.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 50,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 50,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 50,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 70,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 4,
+     "minimumLevel": 50,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 5,
+     "minimumLevel": 50,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 6,
+     "minimumLevel": 50,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 7,
+     "minimumLevel": 50,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 11,
+   "script": "town/shonan.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 66,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 66,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 66,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 12,
+   "script": "town/timegate.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 67,
+     "odysseyMinimumLevel": 47,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 14,
+   "script": "town/slough.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 74,
+     "odysseyMinimumLevel": 56,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 74,
+     "odysseyMinimumLevel": 56,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 74,
+     "odysseyMinimumLevel": 56,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 74,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 4,
+     "minimumLevel": 76,
+     "odysseyMinimumLevel": 56,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 18,
+   "script": "town/kor_shonan_holy.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 66,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 66,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 66,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 66,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 19,
+   "script": "town/battleship_raid.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 20,
+   "script": "town/battleship_normal.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 76,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 76,
+     "odysseyMinimumLevel": 38,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 76,
+     "odysseyMinimumLevel": 38,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 22,
+   "script": "town/jelva.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 77,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 77,
+     "odysseyMinimumLevel": 61,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 77,
+     "odysseyMinimumLevel": 61,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 77,
+     "odysseyMinimumLevel": 61,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 4,
+     "minimumLevel": 77,
+     "odysseyMinimumLevel": 61,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 30,
+   "script": "town/metrocenter.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 81,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 81,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 81,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 31,
+   "script": "town/centralpark.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 82,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 82,
+     "odysseyMinimumLevel": 65,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 82,
+     "odysseyMinimumLevel": 65,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 82,
+     "odysseyMinimumLevel": 65,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 32,
+   "script": "town/jelva_raid.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 86,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 86,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 86,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 86,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 4,
+     "minimumLevel": 86,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 35,
+   "script": "town/devildom_contact.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 82,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      2941
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 85,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 36,
+   "script": "town/moonlight_tavern_screenmode.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 37,
+   "script": "town/moonlight_tavern_placemode.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 38,
+   "script": "town/new_elvengard.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 1,
+     "odysseyMinimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 1,
+     "odysseyMinimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 14,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 4,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 5,
+     "minimumLevel": 50,
+     "odysseyMinimumLevel": 114,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 6,
+     "minimumLevel": 50,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 39,
+   "script": "town/new_hendonmyre.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 15,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 15,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 15,
+     "odysseyMinimumLevel": 44,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 15,
+     "odysseyMinimumLevel": 44,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 4,
+     "minimumLevel": 15,
+     "odysseyMinimumLevel": 44,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 5,
+     "minimumLevel": 41,
+     "odysseyMinimumLevel": 44,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 6,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 7,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 8,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 9,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 10,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 11,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 12,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 13,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 14,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 15,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 16,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 17,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 18,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 19,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 20,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 21,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 22,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 23,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 24,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 25,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 26,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 27,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 28,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 29,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 30,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 31,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 32,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 33,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 34,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 35,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 40,
+   "script": "town/new_westcoast.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 15,
+     "odysseyMinimumLevel": 35,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 15,
+     "odysseyMinimumLevel": 35,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 15,
+     "odysseyMinimumLevel": 35,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 15,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 4,
+     "minimumLevel": 21,
+     "odysseyMinimumLevel": 35,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 5,
+     "minimumLevel": 15,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 6,
+     "minimumLevel": 95,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 7,
+     "minimumLevel": 15,
+     "odysseyMinimumLevel": 73,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 8,
+     "minimumLevel": 100,
+     "odysseyMinimumLevel": 73,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 41,
+   "script": "town/new_alfhlyra.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 29,
+     "odysseyMinimumLevel": 38,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 29,
+     "odysseyMinimumLevel": 38,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 29,
+     "odysseyMinimumLevel": 38,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 29,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 4,
+     "minimumLevel": 35,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 42,
+   "script": "town/new_underfoot.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 36,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 36,
+     "odysseyMinimumLevel": 42,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 36,
+     "odysseyMinimumLevel": 42,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 36,
+     "odysseyMinimumLevel": 42,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 43,
+   "script": "town/new_stormpass.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 50,
+     "odysseyMinimumLevel": 45,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 50,
+     "odysseyMinimumLevel": 45,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 50,
+     "odysseyMinimumLevel": 45,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 44,
+   "script": "town/new_death_valley.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 45,
+   "script": "town/new_backstreet.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 54,
+   "script": "town/blackmarket.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 83,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 83,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 83,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 83,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 4,
+     "minimumLevel": 87,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 55,
+   "script": "town/180621_cosmofiend_epic.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8664
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8665
+     ],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 57,
+   "script": "town/180621_cosmofiend_kr.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 4,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 5,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 6,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 7,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 8,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 9,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 10,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 11,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 12,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 13,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 14,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 15,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 16,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 17,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 18,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 19,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 20,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 21,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 22,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 23,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 24,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 25,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 26,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 27,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 28,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 29,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 30,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 31,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 32,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 33,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 34,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 35,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 36,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 37,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 38,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 39,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 40,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 41,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 42,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 43,
+     "minimumLevel": 90,
+     "requiredQuests": [
+      8672
+     ],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 59,
+   "script": "town/prey_raid.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 95,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 95,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 95,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 95,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 4,
+     "minimumLevel": 95,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 5,
+     "minimumLevel": 95,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 60,
+   "script": "town/ashy_graveyard.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 85,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 85,
+     "odysseyMinimumLevel": 68,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 85,
+     "odysseyMinimumLevel": 68,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 85,
+     "odysseyMinimumLevel": 68,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 62,
+   "script": "town/stadium.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 94,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 63,
+   "script": "town/stadium_quest.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 87,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 68,
+   "script": "town/theevildomwar.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 88,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 88,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 88,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 70,
+   "script": "town/sainthorn_heaven.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 91,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 91,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 91,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 91,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 4,
+     "minimumLevel": 91,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 75,
+   "script": "town/episode_death_valley1.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 95,
+     "requiredQuests": [],
+     "excludedQuests": [
+      6066
+     ]
+    }
+   ]
+  },
+  {
+   "id": 81,
+   "script": "town/theoculus.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 4,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 89,
+   "script": "town/lemiedia_basilica.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 15,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 15,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 15,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 76,
+   "script": "town/airship.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 94,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 78,
+   "script": "town/airship_public.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 94,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 79,
+   "script": "town/airship_public_raid.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 80,
+   "script": "town/chesttown.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 95,
+     "odysseyMinimumLevel": 72,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 95,
+     "odysseyMinimumLevel": 72,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 97,
+     "odysseyMinimumLevel": 72,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 98,
+     "odysseyMinimumLevel": 78,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 82,
+   "script": "town/episode_room_for_memory.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 95,
+     "requiredQuests": [],
+     "excludedQuests": [
+      6423
+     ]
+    }
+   ]
+  },
+  {
+   "id": 85,
+   "script": "town/black_purgatory.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 83,
+   "script": "town/siroco_raid.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 92,
+   "script": "town/chantri.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 97,
+     "odysseyMinimumLevel": 77,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 97,
+     "odysseyMinimumLevel": 77,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 97,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 98,
+   "script": "town/ozma_raid.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 127,
+   "script": "town/event_5th_viking_pubtycoon.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 136,
+   "script": "town/dungeonandlifetown.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 150,
+   "script": "town/dungeonandlife_landmark.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 137,
+   "script": "town/herringarchipelago.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 103,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 103,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 139,
+   "script": "town/wahrheit.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 108,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 108,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 140,
+   "script": "town/namenlos.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 108,
+     "odysseyMinimumLevel": 85,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 108,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 110,
+     "odysseyMinimumLevel": 85,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 108,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 141,
+   "script": "town/noblessecode.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 4,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 5,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 6,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 7,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 8,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 9,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 10,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 11,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 12,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 13,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 14,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 15,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 16,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 17,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 18,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 19,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 20,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 21,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 22,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 23,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 24,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 25,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 26,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 27,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 28,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 29,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 30,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 31,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 32,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 33,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 34,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 35,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 36,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 37,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 38,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 39,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 40,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 41,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 42,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 43,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 44,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 45,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 46,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 47,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 48,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 49,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 50,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 143,
+   "script": "town/sanctusbellum.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 146,
+   "script": "town/stolenlandispins.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 149,
+   "script": "town/episode_sainthorn_heaven.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 95,
+     "requiredQuests": [
+      13658
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 95,
+     "requiredQuests": [
+      13658
+     ],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 161,
+   "script": "town/machinerevolution.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 152,
+   "script": "town/bakal_raid.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 4,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 156,
+   "script": "town/temporarycamp.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 157,
+   "script": "town/geonhwamun.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 110,
+     "requiredQuests": [
+      21006
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 110,
+     "requiredQuests": [
+      21006
+     ],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 162,
+   "script": "town/airship_public_110.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 110,
+     "requiredQuests": [
+      13488
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 110,
+     "requiredQuests": [
+      13488
+     ],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 160,
+   "script": "town/dimensioncloister.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 166,
+   "script": "town/libraryofmemory.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 110,
+     "odysseyMinimumLevel": 85,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 168,
+   "script": "town/cheongyeon.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 110,
+     "odysseyMinimumLevel": 96,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 110,
+     "odysseyMinimumLevel": 96,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 110,
+     "odysseyMinimumLevel": 96,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 110,
+     "odysseyMinimumLevel": 96,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 4,
+     "minimumLevel": 110,
+     "odysseyMinimumLevel": 96,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 5,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 6,
+     "minimumLevel": 110,
+     "odysseyMinimumLevel": 96,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 7,
+     "minimumLevel": 108,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 169,
+   "script": "town/cheongyeon_airshipcenter.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 174,
+   "script": "town/airship_public_seon.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 110,
+     "requiredQuests": [
+      21115
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 110,
+     "requiredQuests": [
+      21115
+     ],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 178,
+   "script": "town/duskyisland.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 182,
+   "script": "town/watchervilage.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 110,
+     "odysseyMinimumLevel": 99,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 110,
+     "odysseyMinimumLevel": 99,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 183,
+   "script": "town/unknown_forest.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 199,
+   "script": "town/theborderline.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 184,
+   "script": "town/asrahan.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 110,
+     "odysseyMinimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 110,
+     "odysseyMinimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 110,
+     "odysseyMinimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 185,
+   "script": "town/asrahan_pre.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 186,
+   "script": "town/asrahan_raid.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 202,
+   "script": "town/mu_shelter.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 208,
+   "script": "town/memoryoffeat.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 198,
+   "script": "town/forestofawakening.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 203,
+   "script": "town/ahreumvalley.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 110,
+     "odysseyMinimumLevel": 103,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 110,
+     "odysseyMinimumLevel": 103,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 209,
+   "script": "town/inae.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 112,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 112,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 112,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 112,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 4,
+     "minimumLevel": 112,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 5,
+     "minimumLevel": 112,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 6,
+     "minimumLevel": 112,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 210,
+   "script": "town/crimsonminevillage.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 110,
+     "odysseyMinimumLevel": 105,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 110,
+     "odysseyMinimumLevel": 105,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 211,
+   "script": "town/shelterofscatteredstars.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 114,
+     "odysseyMinimumLevel": 106,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 114,
+     "odysseyMinimumLevel": 106,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 216,
+   "script": "town/dreamywhitecloudvalley.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 217,
+   "script": "town/dreamysolidaris.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 214,
+   "script": "town/templeofdeath.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 213,
+   "script": "town/azuremain.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 215,
+   "script": "town/shelterofscatteredstars_moonlake.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 220,
+   "script": "town/unshacklednightmare.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 221,
+   "script": "town/unshacklednightmare_challenge.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 222,
+   "script": "town/2025_boostup.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 4,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 5,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 6,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 7,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 8,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 9,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 10,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 204,
+   "script": "town/venus.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 219,
+   "script": "town/templeofbeauty.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 115,
+     "odysseyMinimumLevel": 108,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 115,
+     "odysseyMinimumLevel": 108,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 223,
+   "script": "town/biddingtown.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 205,
+   "script": "town/artificialgodraid.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 224,
+   "script": "town/forgedgod_nabel.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 115,
+     "odysseyMinimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 115,
+     "odysseyMinimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 225,
+   "script": "town/inaeduskwar_raid.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 230,
+   "script": "town/worldbosscontagion.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 228,
+   "script": "town/delezie_of_plague.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 233,
+   "script": "town/delezie_of_plague_azuremain.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 115,
+     "odysseyMinimumLevel": 113,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 115,
+     "odysseyMinimumLevel": 113,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 234,
+   "script": "town/delezie_of_plague_match.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 218,
+   "script": "town/bleedingmine.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 235,
+   "script": "town/inaeduskwar_scenario_liemen.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 115,
+     "odysseyMinimumLevel": 111,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 241,
+   "script": "town/finalsanctuary_scenario.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 242,
+   "script": "town/godforsakenplaza_scenario.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 243,
+   "script": "town/bridgeofruin_scenario.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 240,
+   "script": "town/grandconstellationturtlelibrary.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 237,
+   "script": "town/godforsaken_plaza.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 110,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 238,
+   "script": "town/mercenarygroup.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 239,
+   "script": "town/apocalypse.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 247,
+   "script": "town/apocalypse_scenario.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 246,
+   "script": "town/thefinaltrial.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 248,
+   "script": "town/halloftrials.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 244,
+   "script": "town/michaelaoftheholyeye_raid.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 252,
+   "script": "town/gardenofdeity_scenario.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 255,
+   "script": "town/defianceofafterglow.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "script": "town/guildagit_2019.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 4,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 5,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 6,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 7,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 8,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 9,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 10,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 11,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 99,
+   "script": "town/chn_tournament.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 101,
+   "script": "town/coupleroom.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 107,
+   "script": "town/chn_weekdungeon.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 115,
+     "requiredQuests": [
+      26580
+     ],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 115,
+   "script": "town/chn_fiendwar_normal.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 90,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 90,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 117,
+   "script": "town/chn_teaching_xian.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 95,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 4,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 121,
+   "script": "town/chn_relic_building.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 122,
+   "script": "town/chn_relic_secret_building.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 17,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 123,
+   "script": "town/alfhlyra.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 4,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 5,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 125,
+   "script": "town/chn_miangdevilpalce.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 100,
+     "requiredQuests": [
+      8717
+     ],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 100,
+     "requiredQuests": [
+      8718
+     ],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 126,
+   "script": "town/chn_miangdevilpalce_channel.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 100,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 145,
+   "script": "town/chn_18th_anniversarytown.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 245,
+   "script": "town/chn_2026_chunjie_event.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 115,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 267,
+   "script": "town/chn_wandering_band.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 3,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 4,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  },
+  {
+   "id": 236,
+   "script": "town/sidegameplay.twn",
+   "areas": [
+    {
+     "id": 0,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 1,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    },
+    {
+     "id": 2,
+     "minimumLevel": 1,
+     "requiredQuests": [],
+     "excludedQuests": []
+    }
+   ]
+  }
+ ]
+}

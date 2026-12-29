@@ -1,0 +1,20 @@
+[Bb]in/
+[Oo]bj/
+.vs/
+out/
+logs/
+runtime/
+recordings/
+node_modules/
+artifacts/
+
+# Local settings, identity and save files
+deploy/config/server.json
+*.key
+*.pfx
+*.pem
+*.db
+*.db-*
+*.sqlite*
+.env
+.env.*

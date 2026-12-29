@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>DNF115CN.Protocol</AssemblyName>
+    <GenerateAssemblyInfo>False</GenerateAssemblyInfo>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>14.0</LangVersion>
+    <Nullable>annotations</Nullable>
+    <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
+    <CheckForOverflowUnderflow>False</CheckForOverflowUnderflow>
+    <RootNamespace />
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="DNF115CN.KhazadTables" LogicalName="DNF115CN.KhazadTables" />
+    <EmbeddedResource Include="DNF115CN.algo06_misty1_s7.bin" LogicalName="DNF115CN.algo06_misty1_s7.bin" />
+    <EmbeddedResource Include="DNF115CN.algo06_misty1_s9.bin" LogicalName="DNF115CN.algo06_misty1_s9.bin" />
+    <EmbeddedResource Include="DNF115CN.algo07_blowfish_sboxes.bin" LogicalName="DNF115CN.algo07_blowfish_sboxes.bin" />
+  </ItemGroup>
+</Project>
