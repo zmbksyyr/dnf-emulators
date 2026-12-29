@@ -91,11 +91,16 @@ fn v50_level_batch_keeps_rewards_and_restores_the_next_offer() -> Result<()> {
         6305, 6306, 6307, 6308, 6330, 6331, 6332, 6335, 6336, 6337, 6338, 6339,
         6340, 6344, 6345, 6346, 6347, 6348, 6349, 6350, 6351, 6352, 6356, 6357, 6358,
     ];
+    let before_96 = [
+        13595, 12122, 12123, 12124, 12125, 12126, 12128, 12129, 12130, 12131, 12132,
+        12134, 12135, 12137, 12138, 12139, 12140, 12141, 12142, 12143, 12144, 12145,
+    ];
     for (slot, level, prior, expected, offer) in [
         (1, 90, &[6303_u16][..], &previous_two[..], 13550),
         (0, 80, &[3779, 3861], &[3864, 3865, 3866, 3867, 3868, 3870], 3875),
         (2, 77, &[3753], &[3754, 3757, 3768, 3769], 3770),
         (3, 90, &[6303, 6380], &previous_two, 13550),
+        (4, 96, &[13594], &before_96, 12147),
     ] {
         let (mut s, _) = login(&app, 11, slot);
         let character = s.selected.unwrap();
@@ -114,9 +119,17 @@ fn v50_level_batch_keeps_rewards_and_restores_the_next_offer() -> Result<()> {
                 Ok(())
             })?;
         }
-        accept(&mut s, expected[0])?;
         let assets = app.db.assets(character)?;
         let before = app.db.get(character)?;
+        // 即使上段已经交付，未接取下一段首项也不能直接补记主线。
+        let pending = app.character_quests(&before)?;
+        assert!(pending.active.is_empty());
+        assert!(app.dispatch(&mut s, 1422, &[0; 4], 1).is_err());
+        assert!(s.batch_offer.is_none());
+        assert_eq!(app.character_quests(&before)?.states, pending.states);
+        assert_eq!(app.db.assets(character)?, assets);
+        accept(&mut s, expected[0])?;
+        assert_eq!(app.entry_quest_states(character)?.1, [u32::from(expected[0])]);
         let initial = app.dispatch(&mut s, 1422, &[0; 4], 2).with_context(|| format!("等级 {level}"))?;
         assert_eq!(initial[0], a(1422, [1]));
         let mut done: Vec<_> = prior.iter().chain(expected).copied().map(u32::from).collect();
@@ -139,9 +152,13 @@ fn v50_level_batch_keeps_rewards_and_restores_the_next_offer() -> Result<()> {
                    (before.level, before.experience, before.stage));
         let (mut rejoined, _) = login(&app, 11, slot);
         assert_eq!(rejoined.town_quests, s.town_quests);
+        assert!(app.dispatch(&mut rejoined, 1449, &[], 4).is_err());
         assert!(app.dispatch(&mut rejoined, 1422, &[0; 4], 4).is_err());
         accept(&mut rejoined, offer)?;
-        assert_eq!(app.entry_quest_states(character)?.1, [u32::from(offer)]);
+        let (mut history, active) = app.entry_quest_states(character)?;
+        history.sort_unstable();
+        assert_eq!(history, done);
+        assert_eq!(active, [u32::from(offer)]);
     }
     Ok(())
 }
