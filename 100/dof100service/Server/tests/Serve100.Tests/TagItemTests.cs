@@ -14,6 +14,7 @@ internal static class TagItemTests
         yield return("Roster background voucher unlocks one account image which C1724 can then select",Background);
         yield return("Town firework C251 spends one item and shows N219",Firework);
         yield return("Read-only inquiries always answer the client",Inquiry);
+        yield return("Quick chat pages and option switches survive a reload and reach N173",Menu);
         yield return("Oculus time item lowers ritual progress by its PVF percent and never below zero",OculusTime);
         yield return("Pet seal C988 turns one bag pet into its capsule and keeps the rest",Seal);
         yield return("Mood C254 saves per character, checks the title page and projects into the town profile",Mood);
@@ -77,6 +78,22 @@ internal static class TagItemTests
         save.Commit();await f.Reseed(save.ProposedAccount);
     }
     private static uint Held(ActivityFixture f,uint id)=>(uint)LocalItemRules.All(f.Assets).Where(i=>i.Template.TemplateId==id).Sum(i=>i.Count);
+
+    private static async Task Menu()
+    {
+        var f=await ActivityFixture.New("menu",(store,inner,clock)=>inner);await using var _=f;
+        var routes=LocalMenuModule.Routes(f.Store,null).ToDictionary(r=>r.Key.Opcode,r=>r.Value);
+        async Task Send(ushort opcode,byte[] body)=>await routes[opcode].HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode,1,false,body,[]),f.Context,default);
+        var page=new byte[300];"hi\0stale"u8.CopyTo(page);"end"u8.CopyTo(page.AsSpan(240));
+        await Send(368,[1,44,1,0,0,..page]);await Send(1932,[1,1]);await Send(1932,[0,0]);await Send(469,[]);
+        Check.Equal((ushort)402,f.Frames.Single().Opcode);
+        var saved=LocalQuickPhrases.Read(await f.Store.ReadDocumentAsync(f.Account,true,LocalQuickPhrases.Domain,default))!;
+        Check.Equal(0x30002u,saved.Flags);Check.Equal(0,saved.First.Length);
+        Check.Bytes("hi\0\0\0\0"u8.ToArray(),saved.Second[..6]);Check.Bytes("end"u8.ToArray(),saved.Second[240..243]);
+        var restored=LocalGameOptionPackets.Restore([],saved.First,saved.Second,saved.Flags);
+        Check.Equal(12+300+4,restored.Length);Check.Bytes([0,0,0,0,0,0,0,0,44,1,0,0,(byte)'h'],restored[..13]);
+        Check.Throws<ProtocolException>(()=>LocalGameOptionPackets.ReadPhrases(new byte[305]));
+    }
 
     private static async Task Background()
     {

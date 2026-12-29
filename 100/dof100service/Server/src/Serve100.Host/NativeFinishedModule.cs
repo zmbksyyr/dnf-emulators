@@ -53,7 +53,7 @@ public static class NativeFinishedModule
 
     // 1/8 的角色列表 0/2 之后紧跟 0/1767（16 字节 0）和 0/108（活动列表，与选角后那份相同）。
     // 首登顺序：0/2、0/1767、0/173（恢复设置或初始化默认值）、0/108。0/173 登录时不发（LocalEntryModule），只在这里发一次。
-    private static NativeFinishedTemplates.Push[] AfterList(RouteContext context)
+    private static async ValueTask<NativeFinishedTemplates.Push[]> AfterList(RouteContext context,ILocalDocumentStore? documents,CancellationToken token)
     {
         var list=new List<NativeFinishedTemplates.Push>{new(1767,"00000000000000000000000000000000")};
         // 成品服 020727、022819 两次同连接回选都只有 N2、N1767。新连接仍需恢复设置和活动列表。
@@ -63,8 +63,11 @@ public static class NativeFinishedModule
             if(flags.RosterSent)return [..list];
             flags.RosterSent=true;
         }
-        var options=context.Session.Snapshot.Get<LocalAccountSnapshot>()?.GameOptions??default;
-        list.Add(new(LocalGameOptionPackets.NotificationOpcode,Convert.ToHexString(LocalGameOptionPackets.Restore(options.AsSpan()))));
+        var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
+        var options=account?.GameOptions??default;
+        var phrases=account is null||documents is null?null:LocalQuickPhrases.Read(await documents.ReadDocumentAsync(account,true,LocalQuickPhrases.Domain,token));
+        list.Add(new(LocalGameOptionPackets.NotificationOpcode,Convert.ToHexString(phrases is null?LocalGameOptionPackets.Restore(options.AsSpan())
+            :LocalGameOptionPackets.Restore(options.AsSpan(),phrases.First,phrases.Second,phrases.Flags))));
         list.Add(NativeFinishedTemplates.AfterSelect.First(p=>p.Opcode==108));
         return [..list];
     }
@@ -73,7 +76,7 @@ public static class NativeFinishedModule
         [new(13,"0218000000000000"),..NativeFinishedTemplates.AfterSelect];
 
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes,
-        Func<LocalBattlePassDefinition?>? battlePass=null,LocalBattlePassSchedule? schedule=null,ILocalMiningStore? mining=null,LocalTitleQuestModule? titles=null,ILocalSupportStore? supportStore=null,ILocalQuestCatalog? quests=null)
+        Func<LocalBattlePassDefinition?>? battlePass=null,LocalBattlePassSchedule? schedule=null,ILocalMiningStore? mining=null,LocalTitleQuestModule? titles=null,ILocalSupportStore? supportStore=null,ILocalQuestCatalog? quests=null,ILocalDocumentStore? documents=null)
     {
         if(!NativeGameCodec.Enabled){foreach(var route in routes)yield return route;yield break;}
         var registered=new HashSet<RouteKey>();
@@ -83,7 +86,7 @@ public static class NativeFinishedModule
             if(route.Key is not {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1})
             {yield return route;continue;}
             IFrameHandler handler=route.Key.Opcode is 4 or 8 or 36 or 63 or 120 or 143
-                ?new PushAfter(route.Value,battlePass,schedule,mining,titles,supportStore,quests):route.Value;
+                ?new PushAfter(route.Value,battlePass,schedule,mining,titles,supportStore,quests,documents):route.Value;
             if(RosterReplies.ContainsKey(route.Key.Opcode))handler=new BeforeSelection(handler);
             yield return new(route.Key,handler);
         }
@@ -247,7 +250,7 @@ public static class NativeFinishedModule
         NativeFinishedTemplates.AfterBootstrap.Where(p=>p.Opcode is LocalTitleQuestPackets.Category or LocalTitleQuestPackets.List).ToArray();
     private static readonly NativeFinishedTemplates.Push[] MiningSnapshot=
         [NativeFinishedTemplates.AfterBootstrap.Single(p=>p.Opcode==1981)];
-    private sealed class PushAfter(IFrameHandler inner,Func<LocalBattlePassDefinition?>? battlePass,LocalBattlePassSchedule? schedule,ILocalMiningStore? mining,LocalTitleQuestModule? titles,ILocalSupportStore? supportStore,ILocalQuestCatalog? quests) : IFrameHandler
+    private sealed class PushAfter(IFrameHandler inner,Func<LocalBattlePassDefinition?>? battlePass,LocalBattlePassSchedule? schedule,ILocalMiningStore? mining,LocalTitleQuestModule? titles,ILocalSupportStore? supportStore,ILocalQuestCatalog? quests,ILocalDocumentStore? documents) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -312,7 +315,7 @@ public static class NativeFinishedModule
             NativeFinishedTemplates.Push[]? pushes=packet.Opcode switch
             {
                 36 when result.Outcome=="LocalEntryTutorialReturnEcho"&&FirstBootstrap(context.Session)=>AfterOpening,
-                8 when FirstLoginMode&&result.Outcome.Contains("List",StringComparison.Ordinal)=>AfterList(context),
+                8 when FirstLoginMode&&result.Outcome.Contains("List",StringComparison.Ordinal)=>await AfterList(context,documents,token),
                 4 when FirstLoginMode&&selected=>AfterSelect,
                 63 when FirstLoginMode&&result.Outcome.Contains("AccountInfo",StringComparison.Ordinal)=>NativeFinishedTemplates.AfterAccountInfo,
                 // 再登模式进城没有 0/342、0/1367、0/1330，且 0/1141 已由原处理器发出，补发会重复。
