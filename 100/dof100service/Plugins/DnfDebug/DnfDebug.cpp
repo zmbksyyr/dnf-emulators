@@ -53,8 +53,8 @@
 #include <algorithm>
 #include "dnf100_plugin_api.h"
 
-#define DNFDEBUG_VERSION "v27"
-#define DNFDEBUG_VERSION_W L"v27"
+#define DNFDEBUG_VERSION "v30"
+#define DNFDEBUG_VERSION_W L"v30"
 // 同一份源码编两个 DLL：DnfAssist.dll（DNF_ASSIST，内辅：拾取/出售/分解/顺图，人人可用）和
 // DnfDebug.dll（秒杀等调试功能，客户端里有这个文件就加载）。各有自己的按钮、面板、ini 和日志。
 #ifdef DNF_ASSIST
@@ -799,7 +799,8 @@ static void ghost_game_tick(uint64_t player) {
 
 #include <vector>
 #include "GameLink.h"
-static void show_tip(const wchar_t* text, bool warn);
+static void show_tip(const wchar_t* text);
+static void tip_tick(void);
 #include "ShopWindow.h"
 
 static bool ensure_tick_hook(void);
@@ -813,6 +814,7 @@ static void game_tick(void) {
     ghost_game_tick(player);
     shop_game_tick();
     client_tick();
+    tip_tick();
     pins_tick(player);
     if ((killing() || g_knife_enabled) && player) kill_tick(player);
 }
@@ -1389,13 +1391,13 @@ static DWORD WINAPI assist_worker(void*) { // 内辅只管按键和 ini
     for (uint64_t next = 0; !g_stop; Sleep(10)) {
         poll_hotkeys();
         rapid_tick();
+        result_tick();
         static uint64_t next_map; static bool greeted;
         if (g_warp_on && greeted && GetTickCount64() >= next_map) { next_map = GetTickCount64() + 50; request_game_tick(); }
         if (GetTickCount64() < next) continue;
         next = GetTickCount64() + 500;
         if (!greeted && g_gui_hwnd && read_player()) {
             greeted = true; shop_locate(); link_locate(); warp_ready();
-            request_game_tick(); // 接上右上角提示
             tip_keys();
         }
         if (cfg_timestamp_changed()) { remember_cfg_timestamp(); load_hotkeys(); if (g_gui_hwnd) PostMessageW(g_gui_hwnd, UM_CONFIG, 0, 0); }
@@ -1467,7 +1469,7 @@ static DWORD WINAPI worker(void*) {
         for (int a = A_KILL; a <= A_STATS; ++a) {
             LONG on = *feature_state(a) != 0; if ((shown >> a & 1) == on) continue;
             shown ^= 1L << a;
-            if (now >= quiet) show_tip((std::wstring(g_actions[a].label) + (on ? L" 已开启" : L" 已关闭")).c_str(), false);
+            if (now >= quiet) show_tip((std::wstring(g_actions[a].label) + (on ? L" 已开启" : L" 已关闭")).c_str());
         }
         bool pins = g_speed_enabled || g_stats_enabled || pins_touched();
         bool need_tick = killing() || g_knife_enabled || g_ghost_enabled || g_ghost_toggle_req || pins;

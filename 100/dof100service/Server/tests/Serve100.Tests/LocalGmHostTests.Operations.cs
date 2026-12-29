@@ -196,8 +196,8 @@ internal static partial class LocalGmHostTests
             Clear(3200);
             string text=$"{selected.Name} 通关 幽暗密林（勇士级），用时 3.2秒";
             WirePacket notice;
-            do notice=await LocalEntryTests.Read(socket);while(notice.Opcode!=LocalMegaphonePackets.PlainNotice);
-            Check.Equal(Convert.ToHexString(LocalMegaphonePackets.System(text,LocalPartyWorld.TownChannelId)),Convert.ToHexString(notice.Body));
+            do notice=await LocalEntryTests.Read(socket);while(notice.Opcode!=LocalServerNoticePackets.Opcode);
+            Check.Equal(Convert.ToHexString(LocalServerNoticePackets.SystemLine(text)),Convert.ToHexString(notice.Body));
             await Check.Eventually(()=>store.Clears(new()).Total==1);
             var row=store.Clears(new()).Items.Single();
             Check.Equal(3200u,row.ElapsedMilliseconds);Check.True(row.Broadcast);Check.Equal("player01",row.Account);
@@ -232,13 +232,13 @@ internal static partial class LocalGmHostTests
             Check.True(LocalGmOperatorService.Abandoned(With(left),With(LocalDungeonState.Empty,
                 new LocalBlackCrowState(owner.Id,1,selected.Id,0,LocalBlackCrowPhase.Running){Parked=left})) is null);
             owner.Published!(With(left),town);
-            do notice=await LocalEntryTests.Read(socket);while(notice.Opcode!=LocalMegaphonePackets.PlainNotice);
+            do notice=await LocalEntryTests.Read(socket);while(notice.Opcode!=LocalServerNoticePackets.Opcode);
             await Check.Eventually(()=>store.Clears(new(Abandoned:true)).Total==1);
             var gone=store.Clears(new(Abandoned:true)).Items.Single();
             Check.True(gone.Abandoned&&gone.Broadcast&&gone.ElapsedMilliseconds<60000);
             string leaving=LocalGmOperatorService.ClearText(gone,gone.Members);
             Check.True(leaving.StartsWith($"{selected.Name} 中途放弃 幽暗密林（勇士级），用时 ",StringComparison.Ordinal),leaving);
-            Check.Equal(Convert.ToHexString(LocalMegaphonePackets.System(leaving,LocalPartyWorld.TownChannelId)),Convert.ToHexString(notice.Body));
+            Check.Equal(Convert.ToHexString(LocalServerNoticePackets.SystemLine(leaving)),Convert.ToHexString(notice.Body));
             Check.Equal(1,store.Clears(new(Abandoned:false)).Total);
             Check.True(LocalMegaphonePackets.System(new string('测',400)+"<😀>",1).Length<330);
             _=LocalMegaphonePackets.System("<😀>\n",1);

@@ -5,6 +5,7 @@ using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
+using Serve100.Protocol.Native;
 
 namespace Serve100.Tests;
 
@@ -130,9 +131,22 @@ internal static class WeiyangCraftFlowTests
         var equip=Convert.FromHexString("2FC80000000000000000002F03003BC6DD1700000000FFFFFFFF000000000000");
         var rows=await Run(19,equip,19);
         Check.True(rows.Any(x=>x is {List:47,Slot:200,Identity:"47-3"}));
+        // 佩戴后任何一次角色投影都要带上玉石，否则客户端会把属性清掉。
+        LocalCharacterView Worn()=>LocalWeiyangModule.Decorate(context,LocalEntryModule.View(Owner().Selected!));
+        var jadeRow=Convert.FromHexString("C83BC6DD1708000000320000000000000000000000");
+        Check.True(Worn().Jades is [{Slot:200,TemplateId:jade}]);
+        NativeGameCodec.Enabled=true;
+        try
+        {
+            foreach(var body in new[]{LocalActorProjection.Mode1(context,LocalEntryModule.View(Owner().Selected!)),
+                LocalActorProjection.Mode3(context,LocalEntryModule.View(Owner().Selected!))})
+                Check.True(body.AsSpan().IndexOf([(byte)1,..jadeRow])>0,"Worn jade is missing from the actor projection");
+            Check.True(LocalActorProjection.Mode1(context,LocalEntryModule.View(Owner().Selected!),duelLoading:true).AsSpan().IndexOf(jadeRow)<0);
+        }
+        finally{NativeGameCodec.Enabled=false;}
         var unequip=Convert.FromHexString("2FC8003BC6DD17000000002F03000000000000000000FFFFFFFF000000000000");
         rows=await Run(19,unequip,19);
-        Check.True(rows.Any(x=>x is {List:47,Slot:3,Identity:"47-3"}));
+        Check.True(rows.Any(x=>x is {List:47,Slot:3,Identity:"47-3"})&&Worn().Jades.Count==0);
         // 成品服 233256 #2638 的请求形状：司南栏内换格，换过去再换回来。
         var ticketMove=Convert.FromHexString("30160000000000000000003003000000000000000000FFFFFFFF000000000000");
         BitConverter.GetBytes(bound[3]).CopyTo(ticketMove,14);

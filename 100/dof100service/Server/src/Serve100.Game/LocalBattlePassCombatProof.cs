@@ -60,7 +60,6 @@ public sealed record LocalBattlePassCombatProof(LocalDungeonState BeforeRun,Loca
         var body=Convert.FromBase64String(input.Body).ToImmutableArray();
         var report=new LocalDungeonDeathCommand(Actor,body.Length>=6?BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan()[4..]):(ushort)0,body);
         if(!LocalDungeonCombatRules.BodyMatches(report)||report.ReportedOwnerKey!=account.Selected!.Id
-            ||BeforeRun.InCinematicLayer&&BeforeRun.Definition!.Id==LocalWeiyangStory.Dungeon&&!LocalWeiyangStory.PlayerKill(report,account.Selected.Id)
             ||LocalDungeonCombatRules.Input(account,BeforeRun,Room,Actor,monster,report,input.ExperienceHash,input.ExperienceAward)!=receipt.Input
             ||JsonSerializer.Serialize(result)!=receipt.Result||result.Actor!=Actor||result.ExperienceAward>input.ExperienceAward
             ||result.Maps.IsDefault||!result.Maps.SequenceEqual(LocalDungeonCombatRules.RoomMaps(Room))

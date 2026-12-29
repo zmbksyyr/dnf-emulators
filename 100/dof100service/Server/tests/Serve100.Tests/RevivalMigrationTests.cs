@@ -18,6 +18,7 @@ internal static partial class RevivalMigrationTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("Revival late C40 after committed settlement is ignored for any related actor",LocalDungeonSettlementTests.LateSettlementDeath);
         yield return("Revival independent native death6 ACK4 state4 and currency119 vectors",Wire);
         yield return("Revival deadline is monotonic and only current cycle can expire",Deadline);
         yield return("Revival late request returns without spending and recovery denies all town interactions",LateRequest);

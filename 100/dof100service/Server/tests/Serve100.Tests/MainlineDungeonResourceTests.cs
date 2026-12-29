@@ -67,6 +67,8 @@ internal static partial class MainlineDungeonResourceTests
         yield return ("Actual Abaddon opening story 6069 through 6071 checks movie receipts and gate",LocalDungeonSettlementTests.AbaddonStory);
         yield return ("Actual Dark Dimension story gate 187 matches the three quest rooms and excludes repeatable entry",DarkDimensionEpisode);
         yield return ("Actual Poongjin training gate 102 C15 C16 C37 admits room 5000 without fatigue or rewards",PoongjinTraining);
+        yield return ("Actual story chain models keep every declared layer",LocalDungeonSettlementTests.StoryChainModels);
+        yield return ("Actual story chains advance every layer before completing 3265 7911 7962 7979",LocalDungeonSettlementTests.StoryChains);
         yield return ("Actual Weiyang 8720 selector entry cinematic proof rollback replay and settlement",LocalDungeonSettlementTests.WeiyangStory);
         yield return ("Actual Soldoros tower episode and Elting Memorial story gates validate quests and rooms",SoldorosEpisode);
         yield return ("Actual standalone quest mazes bind episode mission and side objectives to their PVF selectors",StandaloneQuestMazes);
@@ -624,7 +626,8 @@ internal static partial class MainlineDungeonResourceTests
         Check.Equal(LocalQuestKind.ClearMap,guardQuest.Kind);Check.True(guardQuest.Data.SequenceEqual(new[]{70174}));
         var guardDungeon=definitions.Single(d=>d.Id==154&&d.QuestConnections.Contains(3265));
         var guardRoom=guardDungeon.Rooms.Single(r=>r.X==1&&r.Y==0);
-        Check.Equal(70138U,guardRoom.MapId);Check.True(guardRoom.MapAliases.SetEquals(new uint[]{70172,70173,70174}));
+        Check.Equal(70138U,guardRoom.MapId);Check.True(LocalDungeonNavigation.Stages(guardRoom).Select(r=>r.MapId).SequenceEqual([70138U,70172U,70173U,70174U]));
+        guardRoom=LocalDungeonNavigation.Stages(guardRoom).Last();
         var guardActor=TownRouteCatalogTests.Character(49,3264);
         guardActor=guardActor with {Gameplay=guardActor.Gameplay with {Initialized=true,Quests=guardActor.Gameplay.Quests with
             {Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(3265,new(guardQuest.Hash,[1],ImmutableHashSet<string>.Empty))}}};

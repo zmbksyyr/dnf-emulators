@@ -22,9 +22,8 @@ public static class LocalQuestRoute
         =>character.Gameplay.Quests.Active.Any(pair=>pair.Value.Remaining is [>0]
             &&quests.Get(pair.Key) is {Kind:LocalQuestKind.Cinematic,UnsupportedReason:null,DungeonCinematicTarget:{} movie} quest
             &&Connected(dungeon,quest)&&AllowsMovie(quest,dungeon.Id,movie.Map)
-            &&(movie.Map==room.MapId||movie.Map==room.CinematicLayer?.MapId));
+            &&LocalDungeonNavigation.Stages(room).Any(stage=>stage.MapId==movie.Map));
 
     public static bool ContainsMap(LocalDungeonRoom room,uint map)
-        =>room.MapId==map||room.MapAliases.Contains(map)
-            ||room.CinematicLayer is {} layer&&(layer.MapId==map||layer.MapAliases.Contains(map));
+        =>LocalDungeonNavigation.Stages(room).Any(stage=>stage.MapId==map||stage.MapAliases.Contains(map));
 }

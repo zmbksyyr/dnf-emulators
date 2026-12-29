@@ -149,7 +149,8 @@ public sealed record LocalWeiyangOutcome(LocalAccountSnapshot Account,string Sta
     public ImmutableArray<LocalWeiyangRow> Odd {get;init;}=[];
     /// <summary>C1782 应答里的结果码：7 等级不足，8 疲劳不足，22 魔化值不足。</summary>
     public byte Error {get;init;}
-    public ImmutableArray<IModuleState> StateChanges=>Imported is not null?[Account,Imported]:
+    public LocalWeiyangWorn? Worn {get;init;}
+    public ImmutableArray<IModuleState> StateChanges=>Worn is not null?Imported is null?[Worn]:[Account,Imported,Worn]:
         Selection is null?[]:Entry is null?[Selection]:Entry.StateChanges.Add(Selection).Add(new LocalWeiyangAdmission(Entry.Run.RunId));
 }
 
@@ -188,13 +189,14 @@ public sealed class LocalWeiyangExecutor(ILocalWeiyangStore store,LocalWeiyangRu
                             LocalPreparedGameplayProof.Validate(transfer,account,bag,character,planned);
                             var updated=tickets.AddRange(incoming).OrderBy(x=>x.Slot).ToImmutableArray();
                             var outcome=new LocalWeiyangOutcome(transfer.ProposedAccount,"Inventory",Inventory:updated)
-                                {Imported=transfer.ProposedAssets,Odd=odd};
+                                {Imported=transfer.ProposedAssets,Odd=odd,Worn=LocalWeiyangWorn.From(transfer.ProposedAccount,odd)};
                             return new("LocalWeiyang",Prepared:new Prepared(transfer,outcome,Reject("Commit")));
                         }
                         catch{transfer.Dispose();throw;}
                     }
                 }
-                return new("LocalWeiyang",new LocalWeiyangOutcome(account,"Inventory",Inventory:tickets){Odd=odd});
+                return new("LocalWeiyang",new LocalWeiyangOutcome(account,"Inventory",Inventory:tickets)
+                    {Odd=odd,Worn=LocalWeiyangWorn.From(account,odd)});
             }
             if(rules is null
                 ||character is not {Level:100,Gameplay.Initialized:true}||character.Gameplay.Progression.Hp==0

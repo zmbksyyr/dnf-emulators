@@ -17,11 +17,6 @@ public static class LocalWeiyangStory
             &&layer.Monsters[0] is {Code:407000676,Level:95,Type:3,Dummy:false,BlocksRoom:true,AiScriptIndex:null}
             &&layer.CinematicDestroys[0] is {Index:0,Movie:400000065,TriggerIndex:null};
 
-    // 233256:957 的 C39 是单人实战击杀，后一帧为真实 C117。不能用零行的普通
-    // owner 报告代替伤害行，也不能把旧电影 DESTROY 当成有经验和掉落的击杀。
-    public static bool PlayerKill(LocalDungeonDeathCommand report,ushort player)
-        =>LocalDungeonCombatRules.PlayerDamageKill(report,player);
-
     /// <summary>首领死亡入库后服务端自己提交的 39 字节确认；客户端不一定会发 C117。</summary>
     public static ImmutableArray<byte> Confirmation(ushort player,ushort actor)
     {

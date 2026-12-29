@@ -33,6 +33,14 @@ public static class LocalWeiyangModule
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalWeiyangPackets.FundingOpcode),new Funding());
     }
 
+    public static LocalCharacterView Decorate(RouteContext context,LocalCharacterView character)
+    {
+        var snapshot=context.Session.Snapshot;
+        if(snapshot.Get<LocalAccountSnapshot>() is not {} account||character.Id!=account.Selected?.Id
+            ||snapshot.Get<LocalWeiyangWorn>() is not {} worn||!worn.Current(account))return character;
+        return character with {Jades=worn.Rows.Select(x=>new LocalWornJadeView((byte)x.Slot,x.Template,x.Core.AsSpan(128,16).ToArray())).ToArray()};
+    }
+
     /// <summary>离开未央后结算那张票。通关的组队票发碎片，没打完的票退回损坏司南。</summary>
     internal static async ValueTask SettleAsync(RouteContext context,ushort sequence,bool login,CancellationToken token)
     {
@@ -127,6 +135,10 @@ public static class LocalWeiyangModule
             if(result.Outcome!="LocalEntryTownReady")return result;
             await SettleAsync(context,packet.Sequence,true,token);
             var inventory=await InventoryAsync(context,packet.Sequence,true,token);
+            // 进城时的 Mode1 早于玉石读取，佩戴属性由 Mode1 应用，补发一次。
+            if(inventory?.Worn is {Rows.IsEmpty:false}&&context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {} wearer)
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2,packet.Sequence,
+                    LocalActorProjection.Mode1(context,LocalSpecialAssetsModule.Decorate(wearer,LocalEntryModule.View(wearer)),true)),token);
             if(context.ChannelId==LocalChannelCatalog.WeiyangId&&inventory is LocalWeiyangOutcome
                 {Status:"Inventory",Account:{Selected:{} character} account})
             {

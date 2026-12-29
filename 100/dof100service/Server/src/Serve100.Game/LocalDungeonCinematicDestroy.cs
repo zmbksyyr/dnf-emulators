@@ -22,6 +22,13 @@ public static class LocalDungeonCinematicDestroy
             &&(code,rule.Movie,rule.Index,rule.TriggerIndex) is (33,105,0,null) or (50094,106,1,2)
             &&!report.GmAuthorized&&LocalDungeonCombatRules.BodyMatches(report)&&report.ReportedOwnerKey==ushort.MaxValue
             &&report.CompleteBody.Length==74&&report.CompleteBody[30]==0&&report.CompleteBody[68]==0;
+    // 占位怪和剧情层演员可被全屏伤害抢先打死，客户端随后不再补报电影销毁。
+    // 带归属或伤害统计的死亡同样算退场，奖励仍为零。无统计的无主死亡不算。
+    public static bool Killed(LocalDungeonDeathCommand report)
+        =>!report.GmAuthorized&&LocalDungeonCombatRules.BodyMatches(report)
+            &&(report.ReportedOwnerKey!=ushort.MaxValue||report.CompleteBody[30]>0)
+            &&report.CompleteBody[68+14*report.CompleteBody[30]] is 0 or 7;
+    public static bool SceneActor(LocalDungeonRoom room,LocalDungeonMonster monster)=>monster.Dummy||room.IndependentStage||room.MapId==LocalChaosStory.Outer;
     public static LocalDungeonCinematicDestroyRule? Rule(LocalDungeonRoom room,int index)
         =>room.CinematicDestroys.SingleOrDefault(r=>r.Index==index);
     // 独立清图支线可只声明地图。接取时已验证本局迷宫连接，冷读时仍须命中同一张目标图。
@@ -40,7 +47,8 @@ public static class LocalDungeonCinematicDestroy
         var rule=Rule(room,index)??throw new InvalidDataException("No frozen cinematic DESTROY for this generated actor");
         if(LocalNoireCinematic.SharedLayer(definition,room)&&!LocalNoireCinematic.Loaded(run))
             throw new InvalidDataException("Noire destruction requires its loaded final movie layer");
-        if(!Matches(report,definition.Id,room.MapId,room.Monsters[index].Code,rule)||report.ActorKey!=actor||!run.Current(account)||!assets.Current(account)
+        if(!Matches(report,definition.Id,room.MapId,room.Monsters[index].Code,rule)&&!(SceneActor(room,room.Monsters[index])&&Killed(report))
+            ||report.ActorKey!=actor||!run.Current(account)||!assets.Current(account)
             ||run.Phase!=LocalDungeonPhase.Ready||run.Death is not null||!run.InitializedRooms.Contains((room.X,room.Y))
             ||account.Selected is not {Gameplay.Initialized:true} character||character.Gameplay.Progression.Hp==0)
             throw new InvalidDataException("Cinematic destruction requires its current loaded living owner");
@@ -81,9 +89,10 @@ public static class LocalDungeonCinematicDestroy
             throw new InvalidDataException("Weiyang destruction differs from its quest and layer");
         if(input is {Dungeon:239,MazeIndex:2,MapId:70168})LocalNoireCinematic.ValidateSource(input);
         var body=Convert.FromBase64String(input.Body).ToImmutableArray();
-        var report=new LocalDungeonDeathCommand(input.Actor,ushort.MaxValue,body);
+        ushort owner=body.Length<6?ushort.MaxValue:System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan()[4..]);
+        var report=new LocalDungeonDeathCommand(input.Actor,owner,body);
         if(input.Source!=LocalDungeonCombatRules.Source||input.Version!=Version||input.Class!=1||input.Opcode!=39
-            ||input.AiScriptIndex is not null||!Matches(report,input.Dungeon,input.MapId,input.Code,rule)
+            ||input.AiScriptIndex is not null||!Matches(report,input.Dungeon,input.MapId,input.Code,rule)&&!Killed(report)
             ||(rule.Movie==0?rule.ActionTarget!=input.Code||rule.TriggerIndex!=null:rule.ActionTarget!=null)
             ||rule.Hash.Length!=64||!rule.Hash.All(Uri.IsHexDigit)
             ||proof.QuestId==0||proof.QuestHash.Length!=64||!proof.QuestHash.All(Uri.IsHexDigit)

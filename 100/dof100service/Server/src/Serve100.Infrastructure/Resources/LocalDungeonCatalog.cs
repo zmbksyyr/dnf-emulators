@@ -188,6 +188,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage,bool doubleEpic)
         =>GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,challengeStage,doubleEpic,default(LocalWisdomBuff));
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage,bool doubleEpic,LocalWisdomBuff buff)
+        =>GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,challengeStage,doubleEpic,buff,0);
+    public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage,bool doubleEpic,LocalWisdomBuff buff,uint pursuitBonus)
     {
         if(gate is >=320 and <=322)return challengeStage==0&&BladeSelectors(gate,character).Contains(id)
             ?BladeArea(id).SelectDifficulty(difficulty):null;
@@ -248,8 +250,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             var route=SelectWatcher(routes,seed);
             var rates=LocalPlayPolicy.Current;
             if(id==LocalWisdomRules.EndGuide)
-                return LocalWisdomRules.BindEndGuide(route,wisdomEquipment.PlanEndGuide(seed,rates.Epic,rates.Mythic));
-            return route with {WisdomReward=wisdomEquipment.PlanWatcher(seed,buff,rates.Epic,rates.Mythic,LocalHotUpdateOverrides.EpicMultiplier(character.Id))};
+                return LocalWisdomRules.BindEndGuide(route,wisdomEquipment.PlanEndGuide(seed,rates.Epic,rates.Mythic,pursuitBonus));
+            return route with {WisdomReward=wisdomEquipment.PlanWatcher(seed,buff,rates.Epic,rates.Mythic,LocalHotUpdateOverrides.EpicMultiplier(character.Id),pursuitBonus)};
         }
         if(id==LocalWisdomRules.Dungeon&&gate==LocalWisdomRules.Gate)
         {
@@ -919,29 +921,6 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                         aliases=aliases.Except(layers);
                 }
             }
-            // Quest3452 蘑菇庄园(156) story maze start room(0,4)=70193 carries two
-            // layered cutscene maps (70202/70351). Native client asks MOVE_MAP mode1
-            // here; without a CinematicLayer the transition is rejected and the
-            // player scene freezes with an invisible character. Both maps are script
-            // scenery: merge their frozen passive/NPC declarations and never generate
-            // combat actors for the layer.
-            if(mainline&&id==156&&maze==1&&map==70193&&(x,y)==(0,4))
-            {
-                if(!aliases.SetEquals(new uint[]{70202,70351}))
-                    throw new InvalidDataException("Mushroom Garden cinematic layer declaration changed");
-                var layerPassive=ImmutableHashSet.CreateBuilder<uint>();
-                var layerNpcs=ImmutableHashSet.CreateBuilder<uint>();
-                foreach(uint layerMap in new uint[]{70202,70351})
-                {
-                    string layerText=readMap(layerMap);
-                    hash.AppendData(BitConverter.GetBytes(layerMap));hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(layerText)));
-                    layerPassive.UnionWith(PassiveObjects(layerText,allowZero:true));
-                    layerNpcs.UnionWith(UnconditionalNpcs(layerText));
-                }
-                cinematic=new(Width(x),Width(y),70202,[],0)
-                    {PassiveObjectCodes=layerPassive.Order().ToImmutableArray(),NpcTemplates=layerNpcs.ToImmutable()};
-                aliases=aliases.Remove(70202).Remove(70351); // Cinematic loading is not a combat clear fact.
-            }
             if(specification.Kind=="boss"&&firstSpec.Map!=map)aliases=aliases.Add(firstSpec.Map);
             rooms.Add(new(Width(x),Width(y),map,actors.ToImmutable(),(byte)(gate-'A'))
                 {MapAliases=aliases.Remove(map),PassiveObjectCodes=passiveCodes,NpcTemplates=UnconditionalNpcs(mapText),
@@ -1171,7 +1150,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             throw new InvalidDataException("Invalid elevator control monster or level");
         return new(code,level,0){ElevatorController=true};
     }
-    private static ImmutableArray<uint> PassiveObjects(string map,bool allowZero=false)
+    internal static ImmutableArray<uint> PassiveObjects(string map,bool allowZero=false)
     {
         bool declared=Match(map,@"^\[passive object\]").Success;
         string[] tokens=Block(map,"passive object",optional:!declared).Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
@@ -1191,7 +1170,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         }
         return codes.MoveToImmutable();
     }
-    private static ImmutableHashSet<uint> UnconditionalNpcs(string map)
+    internal static ImmutableHashSet<uint> UnconditionalNpcs(string map)
     {
         var blocks=Regex.Matches(map,@"^\[NPC\]\s*(.*?)^\[/NPC\]",RegexOptions.Multiline|RegexOptions.Singleline|RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
         if(blocks.Count!=1)return ImmutableHashSet<uint>.Empty;

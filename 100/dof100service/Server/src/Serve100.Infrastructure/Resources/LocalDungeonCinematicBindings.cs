@@ -86,6 +86,7 @@ internal sealed partial class LocalDungeonCinematicBindings(PvfResourceProvider 
             if(route is not null)
             {
                 room=StoryRouteTable.ProjectFriends(route,room);
+                if(BindStageChain(definition,room,route) is {} chain)return chain;
                 if(room.CinematicLayer is {IndependentStage:true} battle)
                     return room with {CinematicLayer=StoryRouteTable.ProjectFriends(route,battle)};
                 if(quests?.Get(route.Quest) is {} quest&&LocalQuestRoute.MatchesClearMap(quest,definition.Id,route.Target))
@@ -118,7 +119,8 @@ internal sealed partial class LocalDungeonCinematicBindings(PvfResourceProvider 
         if(rooms.SequenceEqual(definition.Rooms))return definition;
         var rules=rooms.SelectMany(r=>r.CinematicDestroys.Select(rule=>$"{r.X},{r.Y},{r.MapId}:{rule}"));
         var stages=rooms.Where(r=>r.CinematicLayer is {IndependentStage:true} or {SharedDestination:true}).Select(r=>
-            $"{r.MapId}>{r.CinematicLayer!.MapId}:{_transitions.GetValueOrDefault(r.MapId)}:{string.Join(',',r.TransitionDeaths)}:{string.Join(',',r.CinematicLayer.CinematicDestroys)}");
+            $"{r.MapId}>{r.CinematicLayer!.MapId}:{_transitions.GetValueOrDefault(r.MapId)}:{string.Join(',',r.TransitionDeaths)}:{string.Join(',',r.CinematicLayer.CinematicDestroys)}"
+            +string.Concat(LocalDungeonNavigation.Stages(r.CinematicLayer).Skip(1).Select(s=>$">{s.MapId}:{_transitions.GetValueOrDefault(s.MapId)}:{string.Join(',',s.CinematicDestroys)}")));
         return definition with {Rooms=rooms,Start=rooms.Single(r=>r.X==definition.Start.X&&r.Y==definition.Start.Y),
             ResourceHash=Hash(definition.ResourceHash+"\n"+string.Join('\n',rules.Concat(stages)))};
     }

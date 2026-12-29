@@ -1138,7 +1138,8 @@ public static class LocalQuestsRules
             {
                 // 两层各有战斗事实。切换后仍然可以核实前一张图独立的清场证据。
                 yield return room;
-                if(loaded||run.Room==layer)yield return layer;
+                foreach(var stage in LocalDungeonNavigation.Stages(layer))
+                    if(loaded||run.Room==stage)yield return stage;
             }
             else if(loaded&&run.Room==layer)yield return layer;
             else yield return room;

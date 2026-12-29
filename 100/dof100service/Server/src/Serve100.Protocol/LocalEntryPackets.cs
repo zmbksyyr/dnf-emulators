@@ -86,6 +86,8 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     public uint CloneTitle {get;init;}
     // 九个符文孔依次对应护石槽 34..36，每枚护石三个；0 表示空孔。
     public IReadOnlyList<uint> SocketedRunes {get;init;}=[];
+    // 佩戴中的未央玉石，槽位 200..208。
+    public IReadOnlyList<LocalWornJadeView> Jades {get;init;}=[];
     // 100CN 20261218-022507 / conn9 N2 247,727 and N37 277..405.
     // Account EXP and the growth capsule continue accruing beyond level 100.
     internal static ulong VisibleExperience(byte level,ulong accumulated)=>
@@ -96,6 +98,8 @@ public readonly record struct LocalProficiencyView(uint Level,ulong Experience);
 public sealed record LocalUniqueAvatarActionView(byte Action,byte Kind);
 public sealed record LocalDisguiseView(byte Kind,uint TemplateId);
 public sealed record LocalActorSkillView(ushort Slot,ushort Id,byte Level);
+/// <summary>Options 是实例 +128 起的 16 字节：四个词条编号、四个数值和填充。</summary>
+public sealed record LocalWornJadeView(byte Slot,uint TemplateId,byte[] Options);
 public sealed record LocalNameTagView(uint TemplateId,uint ExpiresAt);
 
 public sealed record LocalWeaponView(uint TemplateId,uint QualitySeed,ushort Durability);
@@ -642,7 +646,10 @@ public static partial class LocalEntryPackets
         while(runes>0&&character.SocketedRunes[runes-1]==0)runes--;
         writer.U32(character.CloneTitle).U8(checked((byte)runes));
         for(int i=0;i<runes;i++)writer.U32(character.SocketedRunes[i]);
-        writer.U8(0); // 0340B21F：符文之后的附加行数。
+        // 0340B20B 先清空客户端的佩戴玉石，0340B21F 再按行读 U8 槽位、U32 编号和 16 字节词条，最后重算属性。
+        // 写 0 行等于把玉石属性全部卸掉。
+        writer.U8(checked((byte)character.Jades.Count));
+        foreach(var jade in character.Jades)writer.U8(jade.Slot).U32(jade.TemplateId).Raw(jade.Options);
         // 0376AA50 → 03769BE0 仅在 Mode1 读取技能和登记行数。部位由 N1360/1361 按当前实例位置恢复。
         if(includeBuff)writer.U16(character.BuffSkill).U8(0);
         if(character.NameTag is {} status)

@@ -32,6 +32,11 @@ internal static partial class LocalDungeonSettlementTests
         yield return ("Story reports 12430 12376 12483: accept then C15 C16 C37 without quest hint",ReportedStoryGates);
         yield return ("Story cinematic terminals 12137 12386 12394 12398 12109 7964 wait for all movie blockers",StoryCinematicTerminals);
         yield return ("Story target layers",StoryTargetLayers);
+        for(int shard=0;shard<8;shard++)
+        {
+            int part=shard;
+            yield return ($"Story player kills never strand a scene actor {part}",()=>StoryPlayerKillSweep(part,8));
+        }
         yield return ("Dungeon elevator PVF ordinary and story C39 N254 C45",ElevatorRooms);
         yield return ("Story town NPC visibility",StoryTownNpcVisibility);
         yield return ("Story special layers 12424 return",ChaosReturn);
@@ -100,6 +105,10 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Weiyang story 8720 early C117 settles once and later reports only replay",()=>WeiyangSettlementTcp(true));
         yield return("Weiyang story 8720 cinematic DESTROY settles without C117",()=>WeiyangSettlementTcp(false,true));
         yield return("Weiyang story 8720 early C46 waits for C39 and rejects conflicting score without disconnect",()=>WeiyangSettlementTcp(true,earlyScore:true));
+        yield return("Early death before load 8720 boss is held without reply and settles after C37",()=>WeiyangSettlementTcp(false,beforeLoad:true));
+        yield return("Early death before load 8720 cinematic DESTROY settles after C37",()=>WeiyangSettlementTcp(false,true,beforeLoad:true));
+        yield return("Early death before load ordinary story boss settles after C37",()=>WeiyangSettlementTcp(false,beforeLoad:true,ordinary:true));
+        yield return("Weiyang story 8720 boss kill with a companion row settles",()=>WeiyangSettlementTcp(false,assisted:true));
     }
     private static Task Wire()
     {

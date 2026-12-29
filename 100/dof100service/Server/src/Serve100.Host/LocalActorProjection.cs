@@ -56,7 +56,7 @@ public static class LocalActorProjection
         // FreshRoot DuelBurstAsync uses SelectedUserInfo549For with zero equipment.
         // Native Mode1 serializes all supplied rows even when full is false.
         character=duelLoading?character with {Weapon=null,Worn=[],Pet=null,PetSkin=null,NameTag=null,CloneTitle=0,
-            Talismans=[],SocketedRunes=[]}:LocalTalismanModule.Decorate(context,character);
+            Talismans=[],SocketedRunes=[],Jades=[]}:LocalWeiyangModule.Decorate(context,LocalTalismanModule.Decorate(context,character));
         return LocalEntryPackets.Mode1(Bind(context,character),full);
     }
     // 背包和称号簿穿脱共用城镇外观路径。先发实物摘要，再发包含替换动画的装备详情。
@@ -77,7 +77,7 @@ public static class LocalActorProjection
     {
         if(context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {} current&&current.Id==character.Id)
             character=character with {AdventureLevel=LocalAdventureModule.Level(context.Session)};
-        return LocalEntryPackets.Mode3(Bind(context,LocalTalismanModule.Decorate(context,character)));
+        return LocalEntryPackets.Mode3(Bind(context,LocalWeiyangModule.Decorate(context,LocalTalismanModule.Decorate(context,character))));
     }
     public static byte[] ActorDisplayRemove(RouteContext context,LocalCharacterView character,bool nativePartyNotices)
         =>LocalEntryPackets.ActorDisplayRemove(Bind(context,character),nativePartyNotices);

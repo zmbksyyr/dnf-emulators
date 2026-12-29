@@ -13,14 +13,13 @@ public sealed partial class LocalEquipmentCraftCatalog
 
     public void PrepareDestruction(IEnumerable<uint> ids)
     {
-        var rules=_destructionRules??=ParseDestructionRules(_resources.Text("etc/disjoint.etc"),_resources.Text("equipment/pricetable.tbl"),
-            _resources.Text("etc/epicpieceinfo.etc"));
+        var rules=_destructionRules??=ParseDestructionRules(_resources.Text("etc/disjoint.etc"),_resources.Text("equipment/pricetable.tbl"));
         var next=_destructionDefinitions.ToBuilder();
         foreach(uint id in ids.Distinct())
         {
             if(next.ContainsKey(id) || !_equipment.TryGetValue(id,out var equipment))continue;
             string path=_resources.Resolve("equipment",id);
-            var prepared=_resources.Cached("craft-destruction",id.ToString(CultureInfo.InvariantCulture)+"|"+path,
+            var prepared=_resources.Cached("craft-destruction-returns",id.ToString(CultureInfo.InvariantCulture)+"|"+path,
                 ()=>ReadDestruction(rules,equipment,path));
             if(prepared.Supported)
                 next.Add(id,new(equipment,rules.CubeId,prepared.CubeCount,rules.Rows[equipment.Rarity],prepared.SuppressSoul,prepared.Fixed));
@@ -45,6 +44,11 @@ public sealed partial class LocalEquipmentCraftCatalog
             throw new InvalidDataException("Equipment lacks a complete prepared native100 destruction recipe");
         return definition.Roll(new Random(seed));
     }
+
+    // 史诗碎片进账号钱包，不占背包，所以不在材料返还里。不可分解的装备没有碎片。
+    public (uint Piece,uint Count)? DestructionPieces(uint template,int seed)
+        =>_destructionDefinitions.TryGetValue(template,out var definition) && definition.Fixed is not {Count:0}
+            ?_commerce?.DisassemblyPieces(template,new Random(seed)):null;
 
     public ImmutableArray<ImmutableDictionary<uint,uint>> DestructionCapacityOptions(LocalEquipmentCraftEquipmentDefinition equipment)
     {
@@ -122,7 +126,7 @@ public sealed partial class LocalEquipmentCraftCatalog
         }
     }
     internal sealed record DestructionRules(uint CubeId,double CubeBase,int EquipmentSellRate,ImmutableArray<DestructionRow> Rows,
-        ImmutableHashSet<uint> ExcludeSouls,ImmutableDictionary<uint,ImmutableDictionary<uint,uint>?> Specific,ImmutableHashSet<uint> EpicPieces)
+        ImmutableHashSet<uint> ExcludeSouls,ImmutableDictionary<uint,ImmutableDictionary<uint,uint>?> Specific)
     {
         internal DestructionDefinition Prepare(LocalEquipmentCraftEquipmentDefinition equipment,string item)
         {
@@ -136,9 +140,8 @@ public sealed partial class LocalEquipmentCraftCatalog
             if(Specific.TryGetValue(equipment.TemplateId,out var specific))
                 return specific is not null?new(equipment,CubeId,0,row,true,specific):
                     throw new InvalidDataException("Weighted or multiple-outcome destruction recipe is unsupported");
-            // Epic pieces belong to their dedicated persistent wallet; ordinary stackable grants cannot replace it.
-            if(EpicPieces.Contains(equipment.TemplateId))throw new InvalidDataException("Destruction requires the epic-piece wallet");
-            double rawValue=CommerceResourceTexts.ItemValue(item);
+            // 没有售价的装备按 0 计，返还最低数量。
+            double rawValue=CommerceResourceTexts.ItemValue(item,0);
             if(!double.IsFinite(rawValue) || rawValue<0 || rawValue>int.MaxValue || rawValue!=Math.Truncate(rawValue))
                 throw new InvalidDataException("Equipment destruction monetary value is invalid");
             long sale=checked((long)rawValue*EquipmentSellRate)/1000;
@@ -149,7 +152,7 @@ public sealed partial class LocalEquipmentCraftCatalog
         }
     }
 
-    internal static DestructionRules ParseDestructionRules(string disjoint,string price,string pieces)
+    internal static DestructionRules ParseDestructionRules(string disjoint,string price)
     {
         var script=CraftScript(disjoint);var cubeSections=script.Fields.Where(f=>f.Name=="cube index")
             .Select(f=>CraftTokens(f.Value)).Where(t=>t.Length>0 && t[0]=="`[no element]`").ToArray();
@@ -214,22 +217,7 @@ public sealed partial class LocalEquipmentCraftCatalog
             if(source==0 || output==0 || count==0)throw new InvalidDataException("Dedicated destruction event has an invalid identity or count");
             Specific(source,ImmutableDictionary<uint,uint>.Empty.Add(output,count));
         }
-        var pieceScript=CraftScript(pieces);var pieceFields=pieceScript.Fields;
-        var pieceLists=pieceFields.Where(f=>f.Name=="piece list").ToArray();
-        var opens=pieceFields.Select((f,i)=>(f.Name,i)).Where(f=>f.Name=="equipment piece drop info").Select(f=>f.i).ToArray();
-        var closes=pieceFields.Select((f,i)=>(f.Name,i)).Where(f=>f.Name=="/equipment piece drop info").Select(f=>f.i).ToArray();
-        int listAt=pieceFields.ToList().FindIndex(f=>f.Name=="piece list");
-        if(pieceLists.Length!=1 || opens.Length!=1 || closes.Length!=1 || listAt<=opens[0] || listAt+1>=closes[0] ||
-            pieceFields[listAt+1].Name!="/piece list")throw new InvalidDataException("Destruction epic-piece exclusion catalog is incomplete");
-        var pieceValues=CraftTokens(pieceLists[0].Value);
-        if(pieceValues.Length==0 || pieceValues.Length%2!=0)throw new InvalidDataException("Epic-piece exclusions require equipment/piece pairs");
-        var pieceEquipment=ImmutableHashSet.CreateBuilder<uint>();var pieceIds=new HashSet<uint>();
-        for(int i=0;i<pieceValues.Length;i+=2)
-        {
-            uint equipment=(uint)CraftInt(pieceValues[i],int.MaxValue),piece=(uint)CraftInt(pieceValues[i+1],int.MaxValue);
-            if(equipment==0 || piece==0 || !pieceEquipment.Add(equipment) || !pieceIds.Add(piece))throw new InvalidDataException("Invalid or duplicate epic-piece exclusion identity");
-        }
-        return new(cubeIds[0],cube[0],CraftInt(rate[0],int.MaxValue),rows.MoveToImmutable(),exclude,specific.ToImmutable(),pieceEquipment.ToImmutable());
+        return new(cubeIds[0],cube[0],CraftInt(rate[0],int.MaxValue),rows.MoveToImmutable(),exclude,specific.ToImmutable());
     }
 
     private static ImmutableArray<ImmutableArray<uint>> DestructionRows(string[] values)

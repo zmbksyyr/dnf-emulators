@@ -697,7 +697,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(talismanChange is not null)WriteTalismanRows(db,transaction,current,talismanChange);
             if(favor is not null)SaveFavor(db,transaction,current,favor);
             if(collectBox is not null)SaveCollectBox(db,transaction,current,collectBox);
-            UpdateEpicPieces(db,transaction,current,disassembly?.EpicPieces??expertDisassembly?.Pieces,inventoryAction?.Epic);
+            UpdateEpicPieces(db,transaction,current,disassembly?.EpicPieces??expertDisassembly?.Pieces
+                ??(craftCatalog is not null&&!unchanged?LocalEquipmentCraftRules.DestroyedPieces(before,next,craftCatalog):null),inventoryAction?.Epic);
             if(!compassImport.IsDefaultOrEmpty)InsertCompasses(db,transaction,current,compassImport);
             if(weiyang is not null)
             {
