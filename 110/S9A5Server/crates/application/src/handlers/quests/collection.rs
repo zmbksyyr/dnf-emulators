@@ -48,7 +48,7 @@ impl App {
                     u32::from(role.level) <= quest.level.1
                         && quest.matches_character(role.job, role.grow, role.stage)
                 })
-                || game::quests::collection_held(assets, self.resources.items.get(row.template)?)
+                || game::quests::collection_available(assets, self.resources.items.get(row.template)?)
                     >= required
             {
                 continue;
@@ -82,7 +82,7 @@ impl App {
             let mut missing = 0u32;
             for item in required {
                 let definition = self.resources.items.get(item.template)?;
-                let held = game::quests::collection_held(assets, definition);
+                let held = game::quests::collection_available(assets, definition);
                 missing = missing.saturating_add(item.quantity.saturating_sub(held));
             }
             return Ok(quests::delivery_remaining(missing, progress.completed != 0));

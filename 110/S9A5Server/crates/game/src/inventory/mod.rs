@@ -688,6 +688,8 @@ impl Assets {
             let other = &self.items[destination];
             if item.template == other.template
                 && item.metadata == other.metadata
+                && item.trade_lock_until.is_none()
+                && other.trade_lock_until.is_none()
                 && !item.sort_locked
                 && !other.sort_locked
             {
@@ -707,6 +709,7 @@ impl Assets {
                 self.items[destination].sort_locked = false;
             }
         } else if quantity < count {
+            ensure!(self.items[source].trade_lock_until.is_none(), "交易保护中的物品不可拆分");
             let mut part = self.items[source].clone();
             part.id = self.next_item_id;
             part.origin_character = self.character;
@@ -812,6 +815,7 @@ impl Assets {
                 && slots.contains(&item.position.slot)
                 && item.template == definition.template
                 && item.metadata == metadata
+                && item.trade_lock_until.is_none()
             {
                 let add = definition
                     .max_stack
@@ -881,6 +885,7 @@ impl Assets {
             .filter_map(|(index, item)| {
                 (item.position.container == Container::Bag
                     && slots.contains(&item.position.slot)
+                    && item.trade_lock_until.is_none()
                     && !item.sort_locked)
                     .then_some(index)
             })
