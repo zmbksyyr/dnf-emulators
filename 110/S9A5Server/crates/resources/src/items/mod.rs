@@ -523,9 +523,20 @@ impl ItemCatalog {
 
     pub fn register_starter_weapon(&mut self, job: u8, grow: u8, client: u32) -> Result<u32> {
         ensure!(client > 1 && client <= i32::MAX as u32, "初始武器模板无效");
-        let template = 0xf0000000 | (u32::from(job) << 8) | u32::from(grow);
+        let starter_id = |job: u8, grow: u8| 0xf0000000 | (u32::from(job) << 8) | u32::from(grow);
+        let template = starter_id(job, grow);
         ensure!(!self.0.contains_key(&template), "初始武器目录编号已被占用");
-        let source = self.0.get(&client);
+        // 职业目录给出客户端编号。异号回查时跳过已为其他分支生成的初始武器。
+        let weapon = |item: &&ItemDefinition| {
+            item.equipment_slot == Some(0) && item.ordinary_shop_equipment()
+                && item.client_equipment.is_some_and(|gear| gear.template == client)
+        };
+        let source = self.0.get(&client).filter(weapon).or_else(|| {
+            self.0.values().filter(weapon).find(|item| {
+                !matches!((item.wear_job, item.wear_grow),
+                    (Some(job), Some(grow)) if item.template == starter_id(job, grow))
+            })
+        });
         let repair = source.and_then(|item| item.repair);
         let name = source.map_or_else(|| format!("职业 {job} 分支 {grow} 初始武器"), |item| item.name.clone());
         let durability = source
@@ -568,16 +579,10 @@ impl ItemCatalog {
                 equipment_sale: None,
                 client_material: None,
                 bag_page: None,
-                personal_warehouse_blocked: self
-                    .0
-                    .get(&client)
-                    .is_some_and(|item| item.personal_warehouse_blocked),
-                account_warehouse_allowed: self
-                    .0
-                    .get(&client)
-                    .is_some_and(|item| item.account_warehouse_allowed),
-                bind_on_equip: self.0.get(&client).is_some_and(|item| item.bind_on_equip),
-                discard_blocked: self.0.get(&client).is_some_and(|item| item.discard_blocked),
+                personal_warehouse_blocked: source.is_some_and(|item| item.personal_warehouse_blocked),
+                account_warehouse_allowed: source.is_some_and(|item| item.account_warehouse_allowed),
+                bind_on_equip: source.is_some_and(|item| item.bind_on_equip),
+                discard_blocked: source.is_some_and(|item| item.discard_blocked),
                 warehouse_ticket: None,
                 client_equipment: Some(ClientEquipment {
                     template: client,

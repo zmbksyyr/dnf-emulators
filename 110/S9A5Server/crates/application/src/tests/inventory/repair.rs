@@ -1,6 +1,72 @@
 use super::*;
 
 #[test]
+fn starter_weapon_uses_mapped_binding_durability_and_repair_price() -> anyhow::Result<()> {
+    use crate::session::Scene;
+
+    let client = crate::tests::app().resources.catalog.jobs[&16].weapons[1];
+    assert_ne!(client, 71);
+    let items =
+        std::env::temp_dir().join(format!("s9a5-starter-repair-{}.json", std::process::id()));
+    std::fs::write(
+        &items,
+        serde_json::to_vec(&json!([{
+            "template":71,"name":"Weapon","max_stack":1,"equipment_slot":0,"bind_on_equip":true,
+            "client_equipment":{"template":client,"durability":3},
+            "repair":{"grade":1,"price":60,"rate":0.5}
+        }]))?,
+    )?;
+    let app = App::fixture_from_config(&crate::Config {
+        database: ":memory:".into(),
+        items: Some(items.clone()),
+        ..Default::default()
+    });
+    std::fs::remove_file(items)?;
+    let app = app?;
+    let before = app.db.edit_assets(2, 0, |assets, _| assets.credit(10))?;
+    assert_eq!(
+        before.items[0].template,
+        app.resources.starter_weapons[&(16, 1)]
+    );
+    assert!(!before.items[0].bound());
+    let (mut session, _) = crate::tests::login(&app, 91, 1);
+    let remove = charm_move(9, 0, 3, 12, client);
+    app.dispatch(&mut session, 19, &remove, 0)?;
+    app.dispatch(&mut session, 19, &charm_move(9, client, 3, 12, 0), 0)?;
+    let worn = app.db.assets(2)?;
+    assert!(worn.items[0].bound());
+    assert_eq!(worn.items[0].identity(), before.items[0].identity());
+
+    session.scene = Scene::Island;
+    session.island.stage = game::legions::Stage::Fighting;
+    let wear = app.dispatch(&mut session, 48, &[12], 0)?;
+    assert_eq!(wear[0].id, 14);
+    assert_eq!(&wear[0].body[..5], &[3, 1, 0, 12, 0]);
+    assert_eq!(wear[0].body[3 + 0x59], 1);
+    assert_eq!(wire::u32at(&wear[0].body, 5)?, client);
+    assert_eq!(wire::u16at(&wear[0].body, 14)?, 2);
+    assert_eq!(app.db.assets(2)?.items[0].durability, Some(2));
+    session.scene = Scene::Town;
+    let repair = app.dispatch(&mut session, 23, &[3, 12, 0, 255, 255, 0, 0, 0], 0)?;
+    assert_eq!(repair.len(), 2);
+    assert_eq!(repair[0], wire::a(23, [1, 4, 0, 0, 0, 3, 12, 0, 0, 0]));
+    assert_eq!(repair[1].id, 14);
+    assert_eq!(&repair[1].body[..5], &[3, 1, 0, 12, 0]);
+    assert_eq!(wire::u16at(&repair[1].body, 14)?, 3);
+    let saved = app.db.assets(2)?;
+    assert_eq!(saved.gold, 4);
+    assert_eq!(saved.items, worn.items);
+    let removed = app.dispatch(&mut session, 19, &remove, 0)?;
+    let row = removed[1].body[5..]
+        .chunks_exact(203)
+        .find(|row| row[..2] == [9, 0])
+        .unwrap();
+    assert_eq!(wire::u16at(row, 11)?, 3);
+    assert_eq!(row[0x59], 1);
+    Ok(())
+}
+
+#[test]
 fn growth_reward_keeps_force_trade_attach_through_wear_and_repair() -> anyhow::Result<()> {
     use crate::session::Scene;
 
@@ -57,7 +123,10 @@ fn growth_reward_keeps_force_trade_attach_through_wear_and_repair() -> anyhow::R
     assert_eq!(wire::u16at(&wear[0].body, 14)?, 2);
     check(&wear[0].body[3..]);
     session.scene = Scene::Town;
-    app.dispatch(&mut session, 23, &[3, 14, 0, 255, 255, 0, 0, 0], 0)?;
+    let repaired = app.dispatch(&mut session, 23, &[3, 14, 0, 255, 255, 0, 0, 0], 0)?;
+    assert_eq!(repaired.len(), 2);
+    check(&repaired[1].body[3..]);
+    assert_eq!(wire::u16at(&repaired[1].body, 14)?, 3);
     let removed = app.dispatch(&mut session, 19, &charm_move(9, 0, 3, 14, 811121), 0)?;
     let row = removed[1].body[5..]
         .chunks_exact(203)
@@ -204,7 +273,21 @@ fn combat_wear_and_town_repair_preserve_equipment_and_gold() {
     let repaired = recent
         .dispatch(&app, &mut session, 23, 23, &repair, 0)
         .unwrap();
-    assert_eq!(repaired, [wire::a(23, [1, 18, 0, 0, 0, 0, 255, 255, 0, 0])]);
+    let ack = wire::a(23, [1, 18, 0, 0, 0, 0, 255, 255, 0, 0]);
+    assert_eq!(repaired[0], ack);
+    let mut updates: Vec<_> = repaired[1..]
+        .iter()
+        .map(|packet| {
+            assert_eq!((packet.kind, packet.id, packet.body.len()), (0, 14, 206));
+            (
+                packet.body[0],
+                wire::u16at(&packet.body, 3).unwrap(),
+                wire::u16at(&packet.body, 14).unwrap(),
+            )
+        })
+        .collect();
+    updates.sort_unstable();
+    assert_eq!(updates, [(0, 3, 4), (3, 14, 3)]);
     let saved = app.db.assets(2).unwrap();
     assert!(saved.items.iter().all(|item| item.durability.is_none()));
     assert_eq!(saved.next_item_id, funded.next_item_id);
@@ -215,6 +298,8 @@ fn combat_wear_and_town_repair_preserve_equipment_and_gold() {
         [wire::a(23, [0, 17, 0])]
     );
     assert_eq!(app.db.assets(2).unwrap(), saved);
+    // 已满耐久时没有需要同步的格子。
+    assert_eq!(app.dispatch(&mut session, 23, &repair, 0).unwrap(), [ack]);
     session.scene = Scene::Island;
     session.island.stage = game::legions::Stage::Fighting;
     app.dispatch(&mut session, 48, &[14], 0).unwrap();
@@ -225,7 +310,11 @@ fn combat_wear_and_town_repair_preserve_equipment_and_gold() {
     let single = app
         .dispatch(&mut session, 23, &[0, 9, 0, 255, 255, 0, 0, 0], 0)
         .unwrap();
-    assert_eq!(single, [wire::a(23, [1, 12, 0, 0, 0, 0, 9, 0, 0, 0])]);
+    assert_eq!(single.len(), 2);
+    assert_eq!(single[0], wire::a(23, [1, 12, 0, 0, 0, 0, 9, 0, 0, 0]));
+    assert_eq!((single[1].kind, single[1].id), (0, 14));
+    assert_eq!(&single[1].body[..5], &[0, 1, 0, 9, 0]);
+    assert_eq!(wire::u16at(&single[1].body, 14).unwrap(), 3);
     let mut expected = saved.items.clone();
     expected
         .iter_mut()
@@ -290,7 +379,10 @@ fn repair_accepts_wide_intermediate_cost_and_rejects_out_of_range_quote() -> any
         .db
         .edit_assets(2, worn.revision, |assets, _| assets.credit(1))?;
     let repaired = recent.dispatch(&app, &mut session, 23, 1, &repair(14), 0)?;
-    assert_eq!(repaired, [wire::a(23, [1, 0, 0, 0, 0, 3, 14, 0, 0, 0])]);
+    assert_eq!(repaired.len(), 2);
+    assert_eq!(repaired[0], wire::a(23, [1, 0, 0, 0, 0, 3, 14, 0, 0, 0]));
+    assert_eq!(&repaired[1].body[..5], &[3, 1, 0, 14, 0]);
+    assert_eq!(wire::u16at(&repaired[1].body, 14)?, 128);
     expected.revision += 1;
     expected.gold = 0;
     expected
@@ -305,5 +397,97 @@ fn repair_accepts_wide_intermediate_cost_and_rejects_out_of_range_quote() -> any
         [wire::a(23, [0, 17, 0])]
     );
     assert_eq!(app.db.assets(2)?, expected);
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_ACCEPTANCE_CONFIG 指定雾神版本原始资源"]
+fn native_low_level_coat_preserves_identity_through_wear_and_repair() -> anyhow::Result<()> {
+    const COAT: u32 = 400070176;
+    let path = std::env::var_os("S9A5_PVF_ACCEPTANCE_CONFIG").expect("PVF 配置");
+    let mut config = crate::Config::load(Path::new(&path))?;
+    config.database = ":memory:".into();
+    config.solo_dungeon = None;
+    let app = App::fixture_from_config(&config)?;
+    app.db.change(2, |role| {
+        role.level = 5;
+        Ok(())
+    })?;
+    let definition = app.resources.items.get(COAT)?;
+    let maximum = definition.client_equipment.unwrap().durability;
+    assert!(maximum > 0);
+    let price = definition.repair.expect("上衣应有修理报价");
+    let base = i64::from(price.price) * (i64::from(price.grade) + 5) / 10;
+    let cost = (base as f32 * price.rate / f32::from(maximum)).round() as i64;
+    eprintln!("上衣 {COAT} 耐久 {maximum}，单点修理费 {cost}");
+    let initial = app.db.edit_assets(2, 0, |assets, _| {
+        assets.grant(definition, 1, Value::Null)?;
+        // 和地面装备入包一致，显式存储领取时的耐久。
+        assets
+            .items
+            .iter_mut()
+            .find(|item| item.template == COAT)
+            .unwrap()
+            .durability = Some(maximum);
+        assets.credit(cost + 10)
+    })?;
+    let mut coat = initial
+        .items
+        .into_iter()
+        .find(|i| i.template == COAT)
+        .unwrap();
+    let (mut session, _) = crate::tests::login(&app, 11, 1);
+    let slot = u8::try_from(coat.position.slot + 9)?;
+    app.dispatch(&mut session, 19, &charm_move(slot, COAT, 3, 14, 0), 0)?;
+    coat.position = game::inventory::Position::worn(2)?;
+    assert!(app.db.assets(2)?.items.contains(&coat));
+
+    let mut travel = [0; 13];
+    travel[..4].copy_from_slice(&38u32.to_le_bytes());
+    travel[4..8].copy_from_slice(&2u32.to_le_bytes());
+    app.dispatch(&mut session, 36, &travel, 1)?;
+    app.dispatch(&mut session, 15, &2u32.to_le_bytes(), 2)?;
+    let mut entry = [0; 25];
+    entry[..4].copy_from_slice(&5u32.to_le_bytes());
+    app.dispatch(&mut session, 16, &entry, 3)?;
+    app.dispatch(&mut session, 37, &[], 4)?;
+    let mut recent = crate::replay::RecentRequests::default();
+    let wear = recent.dispatch(&app, &mut session, 48, 1, &[14], 5)?;
+    assert_eq!(wear[0].id, 14);
+    assert_eq!(wire::u32at(&wear[0].body, 5)?, COAT);
+    assert_eq!(wire::u16at(&wear[0].body, 14)?, maximum - 1);
+    coat.durability = Some(maximum - 1);
+    assert!(
+        recent
+            .dispatch(&app, &mut session, 48, 1, &[14], 5)?
+            .is_empty()
+    );
+    assert!(app.db.assets(2)?.items.contains(&coat));
+    app.dispatch(&mut session, 42, &[], 6)?;
+
+    let repair = [3, 14, 0, 255, 255, 0, 0, 0];
+    let repaired = recent.dispatch(&app, &mut session, 23, 2, &repair, 7)?;
+    assert_eq!(repaired.len(), 2);
+    assert_eq!(repaired[0], wire::a(23, [1, 10, 0, 0, 0, 3, 14, 0, 0, 0]));
+    assert_eq!(repaired[1].id, 14);
+    assert_eq!(&repaired[1].body[..5], &[3, 1, 0, 14, 0]);
+    assert_eq!(wire::u16at(&repaired[1].body, 14)?, maximum);
+    let saved = app.db.assets(2)?;
+    coat.durability = None;
+    assert_eq!(saved.gold, 10);
+    assert!(saved.items.contains(&coat));
+    assert_eq!(
+        recent.dispatch(&app, &mut session, 23, 2, &repair, 8)?,
+        [wire::a(23, [0, 17, 0])]
+    );
+    assert_eq!(app.db.assets(2)?, saved);
+    let (_, town) = crate::tests::login(&app, 11, 1);
+    assert_eq!(app.db.assets(2)?, saved);
+    let actor = town.iter().find(|p| p.id == 2 && p.body[0] == 1).unwrap();
+    let row = actor.body[347..]
+        .windows(12)
+        .find(|row| row[0] == 14 && row[1..5] == COAT.to_le_bytes())
+        .unwrap();
+    assert_eq!(wire::u16at(row, 10)?, maximum);
     Ok(())
 }

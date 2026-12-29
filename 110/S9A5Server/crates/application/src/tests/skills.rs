@@ -294,6 +294,23 @@ fn gm_learning_rollback_and_reopen() {
     assert_eq!(r.stage, 0);
 }
 #[test]
+fn skill_refresh_failure_rolls_back_learning() {
+    let mut app = app();
+    let (mut session, _) = login(&app, 11, 3);
+    let original = app.db.get(4).unwrap();
+    let request = [0, 1, 82, 0, 0, 1, 0];
+    app.resources.catalog.experience = vec![0];
+    assert!(app.dispatch(&mut session, 29, &request, 0).is_err());
+    assert_eq!(app.db.get(4).unwrap().skills, original.skills);
+    assert_eq!(session.role.as_ref().unwrap().skills, original.skills);
+
+    app.resources.catalog.experience.clear();
+    let reply = dispatch(&app, &mut session, 29, &request);
+    assert_eq!(reply.iter().map(|p| p.id).collect::<Vec<_>>(), [29, 19]);
+    assert_eq!(reply[1], wire::town::book(&app.db.get(4).unwrap(), &app.resources.catalog).unwrap());
+}
+
+#[test]
 fn hunter_learning_requests() {
     let mut frames = Vec::new();
     for ids in [&[6u16, 7, 78, 80, 83, 85, 90, 91][..], &[82]] {
@@ -307,11 +324,25 @@ fn hunter_learning_requests() {
     }
     let mut history = Cursor::new(frames);
     for (count, spent) in [(8, 195), (1, 50)] {
-        let a = app();
+        let mut a = app();
+        a.resources.catalog.experience = (0..110).map(|i| i * 100).collect();
         let (mut s, _) = login(&a, 11, 3);
         let (op, _, request) = wire::read_request(&mut history).unwrap();
-        let before = a.db.get(4).unwrap().points(&a.resources.catalog).unwrap().0;
+        let original = a.db.get(4).unwrap();
+        let catalog = &a.resources.catalog;
+        let before = original.points(catalog).unwrap().0;
         let result = dispatch(&a, &mut s, op, &request);
+        let learned = a.db.get(4).unwrap();
+        assert_eq!(result.len(), 3);
+        assert_eq!((result[0].kind, result[0].id), (1, 29));
+        assert_eq!(result[1], wire::town::book(&learned, catalog).unwrap());
+        assert_eq!((result[2].kind, result[2].id), (0, 37));
+        let growth = &result[2].body;
+        assert_eq!(growth[0], original.level);
+        assert_eq!(&growth[1..9], &original.cumulative_experience(catalog).unwrap().to_le_bytes());
+        assert_eq!(wire::u16at(growth, 13).unwrap(), before - spent);
+        let total = catalog.sp[usize::from(original.level)] + original.bonus_sp;
+        assert_eq!(i32::from(wire::u16at(growth, 15).unwrap()), total);
         let ack = &result[0].body;
         assert_eq!((ack[0], ack[6]), (1, count));
         assert_eq!(wire::u16at(ack, 2).unwrap(), before - spent);
@@ -340,4 +371,75 @@ fn hunter_learning_requests() {
         dispatch(&a, &mut fresh, 7, &[]);
     }
     assert_eq!(history.position(), history.get_ref().len() as u64);
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，首次转职覆盖已购技能并保留换槽结果"]
+fn v50_first_job_grants_replace_paid_rank_after_shortcut_move() -> anyhow::Result<()> {
+    use anyhow::Context;
+
+    let app = App::fixture_from_config(&crate::Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig {
+            path: std::env::var_os("S9A5_PVF_INPUT")
+                .context("缺少 PVF")?
+                .into(),
+        }),
+        ..Default::default()
+    })?;
+    let catalog = &app.resources.catalog;
+    let id = app.db.role_at_slot(0)?.id;
+    let points = app.db.change(id, |role| {
+        let gap = catalog.experience[4] - role.cumulative_experience(catalog)?;
+        role.gain_experience(catalog, gap)?;
+        assert_eq!((role.job, role.grow, role.level), (0, 0, 5));
+        role.points(catalog)
+    })?;
+    let (mut session, _) = login(&app, 11, 0);
+    let skill = &catalog.jobs[&0].skills[&25];
+    let price = u16::try_from(skill.price(1, false)?)?;
+    assert!(price > 0);
+    let bought = app.dispatch(&mut session, 29, &[0, 1, 25, 0, 0, 1, 0], 1)?;
+    let ack = &bought[0].body;
+    assert_eq!(wire::u16at(ack, 2)?, points.0 - price);
+    assert_eq!((wire::u16at(ack, 8)?, ack[10]), (25, 1));
+    let from = ack[7];
+    let to = if from == 13 { 12 } else { 13 };
+    let moved = app.dispatch(&mut session, 28, &[0, from, to, 255, 255, 255, 255], 2)?;
+    assert_eq!(moved, [wire::a(28, [1, 0, from, to])]);
+    let paid = app.db.get(id)?;
+    let row = paid.skills.iter().find(|r| r.id == 25).unwrap();
+    assert_eq!((row.floor, row.level, row.slot), (0, 1, u16::from(to)));
+    assert_eq!(paid.points(catalog)?, (points.0 - price, points.1));
+
+    let mut request = [0; 14];
+    request[13] = 1;
+    let changed = app.dispatch(&mut session, 1881, &request, 3)?;
+    assert_eq!(changed.last(), Some(&wire::a(1881, [1])));
+    let saved = app.db.get(id)?;
+    assert_eq!((saved.grow, saved.stage, saved.level), (1, 0, 5));
+    let row = saved.skills.iter().find(|r| r.id == 25).unwrap();
+    assert_eq!((row.floor, row.level, row.slot), (1, 1, u16::from(to)));
+    assert_eq!(saved.points(catalog)?, points);
+    assert_eq!(session.role.as_deref().unwrap().skills, saved.skills);
+    let book = wire::character::skill_book(&saved, catalog)?;
+    assert!(changed.contains(&book));
+
+    let (mut fresh, town) = login(&app, 11, 0);
+    let loaded = fresh.role.as_deref().unwrap();
+    assert_eq!((loaded.id, loaded.grow), (id, 1));
+    assert_eq!(loaded.skills, saved.skills);
+    assert_eq!(loaded.points(catalog)?, points);
+    assert!(town.contains(&book));
+    // 已赠的一级不可退还，角色等级也尚不足以学习第二级。
+    assert!(skill.required + skill.step > i32::from(saved.level));
+    for direction in [1, 0] {
+        let body = [0, 1, 25, 0, direction, 1, 0];
+        assert!(app.dispatch(&mut fresh, 29, &body, 4).is_err());
+        let unchanged = app.db.get(id)?;
+        assert_eq!(unchanged.skills, saved.skills);
+        assert_eq!(unchanged.points(catalog)?, points);
+        assert_eq!(fresh.role.as_deref().unwrap().skills, saved.skills);
+    }
+    Ok(())
 }

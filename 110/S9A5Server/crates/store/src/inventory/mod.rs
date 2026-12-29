@@ -75,14 +75,17 @@ impl Store {
         self.write(|tx| {
             let account = self.account_id();
             let mut role = self.skill_role(tx, character)?;
-            let previous = (role.clear_potion, role.last_town);
+            let effects = |role: &game::Role| {
+                (role.clear_potion, role.last_town, role.level, role.experience)
+            };
+            let previous = effects(&role);
             let scope = self.asset_scope();
             let before = read::load_at_revision(tx, scope, character, Some(revision))?;
             let mut after = before.clone();
             let output = consume(&mut after, &mut role)?;
             anyhow::ensure!(role.id == character, "角色编号不可变更");
             save(tx, scope, character, before, after)?;
-            if previous != (role.clear_potion, role.last_town) {
+            if previous != effects(&role) {
                 crate::characters::save_role(tx, account, &role)?;
             }
             Ok((role, output))

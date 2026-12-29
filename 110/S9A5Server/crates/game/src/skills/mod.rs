@@ -50,11 +50,13 @@ impl Role {
                 .is_none_or(|quest| self.claimed_milestones.contains(&quest_progress_id(quest)))
     }
 
+    pub fn total_sp(&self, c: &Catalog) -> Result<i32> {
+        c.sp[self.level as usize].checked_add(self.bonus_sp).context("SP overflow")
+    }
+
     fn budget(&self, c: &Catalog, legacy_prices: bool) -> Result<(i32, i32)> {
         let job = self.career(c)?;
-        let mut sp = c.sp[self.level as usize]
-            .checked_add(self.bonus_sp)
-            .context("SP overflow")?;
+        let mut sp = self.total_sp(c)?;
         let mut tp = c.tp[self.level as usize]
             .checked_add(self.bonus_tp)
             .context("TP overflow")?;
@@ -147,13 +149,6 @@ impl Role {
                 while i32::from(rank) < cap && d.price(rank + 1, true)? == 0 {
                     rank += 1
                 }
-                if changing
-                    && rank > 0
-                    && let Some(row) = self.skills.iter_mut().find(|row| row.id == d.id)
-                {
-                    // 觉醒后只延续超出免费范围的已购等级，避免将重合部分再加一次。
-                    row.floor = row.floor.max(rank);
-                }
                 grant(d.id, rank)
             }
         }
@@ -161,8 +156,10 @@ impl Role {
             let d = job.skills.get(&r.id).context("存档技能不在资源中")?;
             let floor = grants.iter().find(|g| g.0 == r.id).map_or(0, |g| g.1);
             if changing {
+                // 新赠予覆盖已购的同一级，失效的旧赠予也不能变成已购等级。
+                let paid = r.level.saturating_sub(r.floor.max(floor));
                 r.level = floor
-                    .saturating_add(r.level.saturating_sub(r.floor))
+                    .saturating_add(paid)
                     .min(d.limit(self.grow, self.stage) as u8)
             }
             r.floor = floor;
