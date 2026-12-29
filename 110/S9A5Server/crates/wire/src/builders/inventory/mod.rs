@@ -1,5 +1,6 @@
 pub mod consumables;
 pub mod discard;
+pub mod disassembly;
 pub mod sorting;
 pub mod trade_locks;
 

@@ -52,6 +52,17 @@ impl ItemCatalog {
                     item.template
                 );
             }
+            if let Some(maximum) = item.level_up_ticket_maximum {
+                ensure!(
+                    maximum.get() >= item.minimum_level
+                        && matches!(item.bag_page, Some(BagPage::Consumables))
+                        && item.client_material.is_some() && item.equipment_slot.is_none()
+                        && !item.consumable && item.use_recipe.is_none()
+                        && item.warehouse_ticket.is_none() && item.reinforcement_ticket.is_none()
+                        && item.amplification_ticket.is_none() && item.forging_ticket.is_none(),
+                    "单级升级券资源无效，编号 {}", item.template
+                );
+            }
             if let Some(ticket) = &item.warehouse_ticket {
                 ensure!(
                     matches!(item.bag_page, Some(BagPage::Consumables))
@@ -287,6 +298,24 @@ impl ItemCatalog {
         Ok(catalog)
     }
 
+}
+
+#[test]
+fn level_ticket_requires_a_valid_consumable_page_and_range() {
+    use serde_json::json;
+    let ticket = json!({"template":61,"name":"Level ticket","max_stack":12,"client_material":61,
+        "minimum_level":5,"level_up_ticket_maximum":45,"bag_page":"consumables"});
+    let parse = |value| ItemCatalog::parse(&serde_json::to_vec(&[value]).unwrap());
+    assert!(parse(ticket.clone()).is_ok());
+    for (key, value) in [
+        ("minimum_level", json!(46)), ("level_up_ticket_maximum", json!(0)),
+        ("equipment_slot", json!(1)), ("client_material", json!(null)),
+        ("bag_page", json!("materials")), ("consumable", json!(true)),
+    ] {
+        let mut invalid = ticket.clone();
+        invalid[key] = value;
+        assert!(parse(invalid).is_err(), "{key}");
+    }
 }
 
 #[test]

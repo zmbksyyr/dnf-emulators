@@ -1,4 +1,6 @@
 pub mod account_warehouse;
+mod disassembly;
+pub use disassembly::ordinary_disassembly_materials;
 mod debug;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -76,6 +78,9 @@ pub struct ItemDefinition {
     pub dimensional_role_levels: Option<[u8; 2]>,
     #[serde(default)]
     pub minimum_level: u8,
+    /// 仅表示一次升一级的券及其等级上限，不授权通用消耗或任务完成。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level_up_ticket_maximum: Option<std::num::NonZeroU8>,
     #[serde(default)]
     pub consumable: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -584,6 +589,7 @@ impl ItemCatalog {
                 bind_on_equip: source.is_some_and(|item| item.bind_on_equip),
                 discard_blocked: source.is_some_and(|item| item.discard_blocked),
                 warehouse_ticket: None,
+                level_up_ticket_maximum: None,
                 client_equipment: Some(ClientEquipment {
                     template: client,
                     durability,

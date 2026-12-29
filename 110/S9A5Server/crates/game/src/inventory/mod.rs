@@ -588,7 +588,9 @@ impl Assets {
                     "不满足纹章穿戴条件"
                 );
             }
-            let consumable = definition.is_some_and(|item| item.use_recipe.is_some());
+            let consumable = definition.is_some_and(|item| {
+                item.use_recipe.is_some() || item.level_up_ticket_maximum.is_some()
+            });
             ensure!(
                 if definition.is_some_and(|item| item.charm) {
                     item.quantity == 1 && charm_position(item.position) && charm_position(target)
@@ -686,6 +688,8 @@ impl Assets {
             let other = &self.items[destination];
             if item.template == other.template
                 && item.metadata == other.metadata
+                && item.trade_lock_until.is_none()
+                && other.trade_lock_until.is_none()
                 && !item.sort_locked
                 && !other.sort_locked
             {
@@ -705,6 +709,7 @@ impl Assets {
                 self.items[destination].sort_locked = false;
             }
         } else if quantity < count {
+            ensure!(self.items[source].trade_lock_until.is_none(), "交易保护中的物品不可拆分");
             let mut part = self.items[source].clone();
             part.id = self.next_item_id;
             part.origin_character = self.character;
@@ -810,6 +815,7 @@ impl Assets {
                 && slots.contains(&item.position.slot)
                 && item.template == definition.template
                 && item.metadata == metadata
+                && item.trade_lock_until.is_none()
             {
                 let add = definition
                     .max_stack
@@ -879,6 +885,7 @@ impl Assets {
             .filter_map(|(index, item)| {
                 (item.position.container == Container::Bag
                     && slots.contains(&item.position.slot)
+                    && item.trade_lock_until.is_none()
                     && !item.sort_locked)
                     .then_some(index)
             })

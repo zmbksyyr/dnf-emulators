@@ -379,6 +379,49 @@ fn town_clear_map_equipment_claim_uses_the_freed_slot_once() -> Result<()> {
 }
 
 #[test]
+fn protected_collection_stack_is_not_ready_or_consumed_after_reselection() -> Result<()> {
+    let mut app = App::fixture(std::path::Path::new(":memory:"), None)?;
+    app.resources.items.append_debug_items(
+        br#"[{"template":904,"name":"Seal","max_stack":10,"client_material":904,"bag_page":"quest"}]"#,
+    )?;
+    app.resources.milestones = resources::quests::milestones::MilestoneCatalog::parse(
+        br#"[{"id":19,"name":"Recover seal","target":1,"client_quest":35019,"gold":32,
+            "collection":{"required":[{"template":904,"quantity":1}],"sources":[
+                {"dungeon":990,"monster":992,"template":904,"quantity":1,"percent":100}
+            ]}}]"#,
+        &app.resources.items,
+    )?;
+    app.resources.quests.client_quests = vec![19];
+    let (mut session, _) = login(&app, 11, 1);
+    let character = session.selected.unwrap();
+    let seal = app.resources.items.get(904)?;
+    app.db.edit_assets(character, 0, |assets, _| {
+        assets.grant(seal, 1, serde_json::Value::Null)?;
+        assets.items.last_mut().unwrap().trade_lock_until = Some(0);
+        Ok(())
+    })?;
+    let before = app.db.assets(character)?;
+    let [lo, hi] = 35019u16.to_le_bytes();
+    let accept = app.dispatch(&mut session, 31, &[31, 0, lo, hi], 1)?;
+    assert_eq!(wire::u32at(&accept[0].body, 3)?, 1);
+    let (mut session, town) = login(&app, 11, 1);
+    assert!(town.contains(&quests::active_progress(&[(35019, 1)])?));
+    let claim = [34, 0, lo, hi, 0, 0, 0, 0, 0, 0];
+    assert!(app.dispatch(&mut session, 34, &claim, 2).is_err());
+    assert_eq!(app.db.assets(character)?, before);
+    assert!(!app.db.progress(character, 19)?.claimed);
+    app.db.edit_assets(character, before.revision, |assets, _| {
+        assets.grant(seal, 1, serde_json::Value::Null)
+    })?;
+    let reply = app.dispatch(&mut session, 34, &claim, 3)?;
+    assert_eq!(reply[0], quests::collection_claim(35019, &[(BAG_QUEST_SLOTS.start + 1, 1)])?);
+    let saved = app.db.assets(character)?;
+    assert_eq!(saved.items, before.items);
+    assert_eq!(saved.gold, before.gold + 32);
+    Ok(())
+}
+
+#[test]
 fn settled_collection_updates_consumed_slots_without_a_bag_snapshot() -> Result<()> {
     let (mut app, mut session) = story_gate_fixture("collection")?;
     let character = session.selected.unwrap();

@@ -22,8 +22,23 @@ fn collection_stacks(assets: &Assets, item: &ItemDefinition) -> impl Iterator<It
         })
 }
 
+/// 掉落上限按实物计算，交易保护不增加可掉落数量。
 pub fn collection_held(assets: &Assets, item: &ItemDefinition) -> u32 {
     collection_stacks(assets, item)
+        .map(|(_, quantity)| quantity)
+        .fold(0, u32::saturating_add)
+}
+
+fn usable_stacks<'a>(
+    assets: &'a Assets,
+    item: &'a ItemDefinition,
+) -> impl Iterator<Item = (usize, u32)> {
+    collection_stacks(assets, item)
+        .filter(|&(index, _)| assets.items[index].trade_lock_until.is_none())
+}
+
+pub fn collection_available(assets: &Assets, item: &ItemDefinition) -> u32 {
+    usable_stacks(assets, item)
         .map(|(_, quantity)| quantity)
         .fold(0, u32::saturating_add)
 }
@@ -59,7 +74,7 @@ pub fn collection_remaining(
     let mut remaining = 0;
     for (index, target) in collection_items(items, required).enumerate() {
         let (item, quantity) = target?;
-        if collection_held(assets, item) < quantity {
+        if collection_available(assets, item) < quantity {
             remaining |= 1u32 << index;
         }
     }
@@ -78,7 +93,7 @@ pub fn consume_collection(
     let mut plan = Vec::new();
     for target in collection_items(items, required) {
         let (item, mut left) = target?;
-        for (index, available) in collection_stacks(assets, item) {
+        for (index, available) in usable_stacks(assets, item) {
             let take = left.min(available);
             if take == 0 {
                 break;
