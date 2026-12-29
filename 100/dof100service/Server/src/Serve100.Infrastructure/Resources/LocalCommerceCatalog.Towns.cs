@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.RegularExpressions;
@@ -33,9 +34,13 @@ public sealed partial class LocalCommerceCatalog
         // resources. No per-job reparse of the same item or entire product list.
         var products=new Dictionary<uint,LocalNpcOffer?>();
         var productFailures=new Dictionary<uint,string>();
-        var purchaseTemplates=new Dictionary<(uint Item,bool Product),LocalItemTemplate>();
+        var purchaseTemplates=new ConcurrentDictionary<(uint Item,bool Product),LocalItemTemplate>();
         var reportedProducts=new HashSet<(uint Npc,uint Shop,uint Item)>();
         var trading=_resources.OptionalText("etc/tradingsystem.etc");
+        // 商店之间大量共用商品，先把全部货架的商品一次读齐。
+        ReadProducts(_resources.OptionalIndex("itemshop").Where(row=>row.Key is >0 and <=uint.MaxValue)
+            .Select(row=>_resources.OptionalText(row.Value)).OfType<string>()
+            .SelectMany(text=>LocalPvfNpcShopCatalog.AllProducts(text,_resources)));
         foreach(uint npc in _townScenes.Npcs.Order())
         {
             string? path=_resources.TryResolve("npc",npc);
@@ -80,30 +85,40 @@ public sealed partial class LocalCommerceCatalog
 
         static uint Owner(string script)
             =>LocalPvfNpcShopCatalog.Values(CommerceResourceTexts.Section(script,"NPC")).FirstOrDefault(id=>id is >0 and <=uint.MaxValue) is var id?(uint)id:0;
+        void ReadProducts(IEnumerable<uint> items)
+        {
+            foreach(var (item,row) in items.Distinct().Where(id=>!products.ContainsKey(id)).Ahead(ReadProduct))
+            {
+                products.Add(item,row.Offer);
+                if(row.Failure is not null)productFailures.Add(item,row.Failure);
+            }
+        }
+        (LocalNpcOffer? Offer,string? Failure) ReadProduct(uint item)
+        {
+            try
+            {
+                try
+                {
+                    var offer=shops.ReadProduct(item);
+                    return(UpgradeNpcPurchase(new(item,checked((uint)offer.UnitPrice),offer.Equipment),purchaseTemplates),null);
+                }
+                catch(InvalidDataException)
+                {
+                    return(ReadNpcPurchase(item,purchaseTemplates),null);
+                }
+            }
+            catch(InvalidDataException ex){return(null,ex.Message);}
+            catch(FileNotFoundException){return(null,"An offered item resource is unavailable");}
+        }
         void PrepareProducts(uint npc,uint owner,uint shop,string shopPath,string shopScript)
         {
             if(!_shops.Add(shop))return;
-            foreach(uint item in LocalPvfNpcShopCatalog.AllProducts(shopScript,_resources))
+            var stock=LocalPvfNpcShopCatalog.AllProducts(shopScript,_resources).ToArray();
+            ReadProducts(stock);
+            foreach(uint item in stock)
             {
                 if(SeriaExchange?.Product.TemplateId==item&&owner==2&&shop==15)continue;
-                if(!products.TryGetValue(item,out var product))
-                {
-                    try
-                    {
-                        try
-                        {
-                            var offer=shops.ReadProduct(item);
-                            product=UpgradeNpcPurchase(new(item,checked((uint)offer.UnitPrice),offer.Equipment),purchaseTemplates);
-                        }
-                        catch(InvalidDataException)
-                        {
-                            product=ReadNpcPurchase(item,purchaseTemplates);
-                        }
-                    }
-                    catch(InvalidDataException ex){productFailures[item]=ex.Message;}
-                    catch(FileNotFoundException){productFailures[item]="An offered item resource is unavailable";}
-                    products.Add(item,product);
-                }
+                var product=products[item];
                 if(product is null)
                 {
                     string reason=productFailures.GetValueOrDefault(item,"Unsupported product");

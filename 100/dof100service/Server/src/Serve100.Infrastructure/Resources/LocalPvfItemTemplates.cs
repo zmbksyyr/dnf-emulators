@@ -45,43 +45,9 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
         // Publish only after the whole batch is prepared. Batches containing
         // already registered or unsupported items need no replacement dictionary.
         Dictionary<uint,LocalItemTemplate>? next=null;
-        foreach(uint id in ids.Distinct())
+        foreach(var (id,(equipment,definition,hash,row,discard)) in ids.Distinct().Where(id=>!_templates.ContainsKey(id)).Ahead(ReadOrdinary))
         {
-            if((next??_templates).ContainsKey(id))continue;string? path=_resources.TryResolve("equipment",id);bool equipment=path is not null;path??=_resources.Resolve("stackable",id);
-            string definition=_resources.Text(path),hash=_resources.Hash(path);
-            // Existing saves can contain a standalone event item with no parent
-            // gift box left. Do not reuse a negative ordinary-template cache entry.
-            // 命运硬币也是 [waste] 1，但没有普通恢复行。与 GM、礼盒使用同一种消耗品模板。
-            bool eventConsumable=!equipment&&(id==1047||LocalRaidPotions.Dungeons(id) is not null||LocalWisdomPotionCatalog.IsCandidate(definition)
-                ||definition.Contains("[exp bonus rate]",StringComparison.Ordinal)
-                ||definition.Contains("[add watcher gauge]",StringComparison.Ordinal)
-                ||definition.Contains("`[quest_growth_drug]`",StringComparison.Ordinal)
-                ||definition.Contains("`[item upgrad buff ",StringComparison.Ordinal)
-                ||definition.Contains("`[event action]`",StringComparison.Ordinal));
-            // Retry tickets expire at the weekly reset. Do not reuse the ordinary
-            // template cache entry that omitted their deletion calendar.
-            bool retry=!equipment&&(LocalBlackCrowCounts.Handles(id)||id is LocalEvildomWarAdmission.Ticket or LocalSemiRaidRetryCommand.ExileTicket);
-            // 任务预热、重登与礼盒注册共用同一份取得模板，保留试制品礼盒的有效期。
-            bool questReward=!equipment&&id is 490018170 or 10302653 or 10302667 or >=10095687 and <=10095690
-                or >=490022958 and <=490022967;
-            var key=id.ToString(CultureInfo.InvariantCulture)+"|"+path
-                +(questReward?"|quest-reward-v1":retry?"|semi-raid-retry-v1":eventConsumable?"|event-use-v1":!equipment&&id is 6500 or 6501?"|finish-potion-v1":
-                    !equipment&&id is 3243 or 3244?"|upgrade-return-v1":"");
-            var parsed=_resources.Cached("ordinary-template",key,()=>
-            {
-                try
-                {
-                var tokens=HasQualificationField(definition)?_resources.WeaponRequirementTokens(path):null;
-                var template=!equipment&&definition.Contains("[teleport potion]",StringComparison.Ordinal)
-                    &&new GiftResourceScript(definition).Section("stackable type")=="`[teleport potion]` 0"
-                    ?ParseGm(id,false,definition,hash,tokens)!
-                    :!equipment&&(questReward||retry||eventConsumable||LocalPvfPotionCatalog.IsOculusPotion(id)||LocalExperienceBookResources.IsBook(id)||id==490014289)
-                    ?LocalPvfGiftItemTemplates.Parse(id,false,definition,hash,tokens):Parse(id,equipment,definition,hash,tokens);
-                return new PreparedOrdinaryTemplate(template);
-                }
-                catch(InvalidDataException){return new PreparedOrdinaryTemplate(null);}
-            });
-            if(parsed.Template is not {} prepared)continue;
+            if(row is not {} prepared)continue;
             (next??=new Dictionary<uint,LocalItemTemplate>(_templates))[id]=prepared;
             if(equipment)_magicSeal.Prepare(id,definition,hash);
             _potions.Prepare(prepared,definition);
@@ -90,10 +56,50 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
             Teleports.Prepare(prepared,definition);
             _fatigueItems.Prepare(prepared,definition);
             PrepareEventAction(prepared,definition);
-            if(LocalPvfInventoryDiscard.Parse(prepared,definition) is {} discard)_discard=_discard.SetItem(id,discard);
+            if(discard is not null)_discard=_discard.SetItem(id,discard);
         }
         if(next is not null)_templates=next;
         return _templates.Count;
+    }
+    // Reads and parses only. Runs on several threads; registration above stays on the caller.
+    private (bool Equipment,string Definition,string Hash,LocalItemTemplate? Template,LocalInventoryDiscardDefinition? Discard) ReadOrdinary(uint id)
+    {
+        string? path=_resources.TryResolve("equipment",id);bool equipment=path is not null;path??=_resources.Resolve("stackable",id);
+        string definition=_resources.Text(path),hash=_resources.Hash(path);
+        // Existing saves can contain a standalone event item with no parent
+        // gift box left. Do not reuse a negative ordinary-template cache entry.
+        // 命运硬币也是 [waste] 1，但没有普通恢复行。与 GM、礼盒使用同一种消耗品模板。
+        bool eventConsumable=!equipment&&(id==1047||LocalRaidPotions.Dungeons(id) is not null||LocalWisdomPotionCatalog.IsCandidate(definition)
+            ||definition.Contains("[exp bonus rate]",StringComparison.Ordinal)
+            ||definition.Contains("[add watcher gauge]",StringComparison.Ordinal)
+            ||definition.Contains("`[quest_growth_drug]`",StringComparison.Ordinal)
+            ||definition.Contains("`[item upgrad buff ",StringComparison.Ordinal)
+            ||definition.Contains("`[event action]`",StringComparison.Ordinal));
+        // Retry tickets expire at the weekly reset. Do not reuse the ordinary
+        // template cache entry that omitted their deletion calendar.
+        bool retry=!equipment&&(LocalBlackCrowCounts.Handles(id)||id is LocalEvildomWarAdmission.Ticket or LocalSemiRaidRetryCommand.ExileTicket);
+        // 任务预热、重登与礼盒注册共用同一份取得模板，保留试制品礼盒的有效期。
+        bool questReward=!equipment&&id is 490018170 or 10302653 or 10302667 or >=10095687 and <=10095690
+            or >=490022958 and <=490022967;
+        var key=id.ToString(CultureInfo.InvariantCulture)+"|"+path
+            +(questReward?"|quest-reward-v1":retry?"|semi-raid-retry-v1":eventConsumable?"|event-use-v1":!equipment&&id is 6500 or 6501?"|finish-potion-v1":
+                !equipment&&id is 3243 or 3244?"|upgrade-return-v1":"");
+        var parsed=_resources.Cached("ordinary-template",key,()=>
+        {
+            try
+            {
+            var tokens=HasQualificationField(definition)?_resources.WeaponRequirementTokens(path):null;
+            var template=!equipment&&definition.Contains("[teleport potion]",StringComparison.Ordinal)
+                &&new GiftResourceScript(definition).Section("stackable type")=="`[teleport potion]` 0"
+                ?ParseGm(id,false,definition,hash,tokens)!
+                :!equipment&&(questReward||retry||eventConsumable||LocalPvfPotionCatalog.IsOculusPotion(id)||LocalExperienceBookResources.IsBook(id)||id==490014289)
+                ?LocalPvfGiftItemTemplates.Parse(id,false,definition,hash,tokens):Parse(id,equipment,definition,hash,tokens);
+            return new PreparedOrdinaryTemplate(template);
+            }
+            catch(InvalidDataException){return new PreparedOrdinaryTemplate(null);}
+        });
+        return (equipment,definition,hash,parsed.Template,
+            parsed.Template is {} prepared?LocalPvfInventoryDiscard.Parse(prepared,definition):null);
     }
     public bool IsCatalystWeapon(LocalItemTemplate template)
     {
@@ -134,7 +140,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
     private void RegisterGiftTemplatesCore(IEnumerable<LocalItemTemplate> templates)
     {
         var next=new Dictionary<uint,LocalItemTemplate>(_templates);
-        foreach(var template in templates)
+        foreach(var (template,(definition,discard)) in templates.Ahead(ReadRegistered))
         {
             if(!LocalItemRules.ValidTemplate(template))throw new InvalidDataException("Prepared gift template is invalid");
             if(next.TryGetValue(template.TemplateId,out var existing) && existing!=template)
@@ -148,13 +154,12 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
             {
                 // Registering a gift dependency must not bypass ordinary equipment preparation.
                 string path=_resources.Resolve("equipment",template.TemplateId);
-                _magicSeal.Prepare(template.TemplateId,_resources.Text(path),_resources.Hash(path));
+                _magicSeal.Prepare(template.TemplateId,definition,_resources.Hash(path));
             }
             next[template.TemplateId]=template;
-            PrepareDiscard(template);
+            if(discard is not null)_discard=_discard.SetItem(template.TemplateId,discard);
             if(template.Kind==LocalItemKind.Stackable && template.FirstBagSlot==65)
             {
-                string definition=_resources.Text(_resources.Resolve("stackable",template.TemplateId));
                 _potions.Prepare(template,definition);
                 _experienceItems.Prepare(template,definition);
                 _levelTickets.Prepare(template,definition);
@@ -167,9 +172,12 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
     }
     private void PrepareDiscard(LocalItemTemplate template)
     {
-        string path=_resources.Resolve(template.Kind==LocalItemKind.Stackable?"stackable":"equipment",template.TemplateId);
-        if(LocalPvfInventoryDiscard.Parse(template,_resources.Text(path)) is {} discard)
-            _discard=_discard.SetItem(template.TemplateId,discard);
+        if(ReadRegistered(template).Discard is {} discard)_discard=_discard.SetItem(template.TemplateId,discard);
+    }
+    private (string Definition,LocalInventoryDiscardDefinition? Discard) ReadRegistered(LocalItemTemplate template)
+    {
+        string text=_resources.Text(_resources.Resolve(template.Kind==LocalItemKind.Stackable?"stackable":"equipment",template.TemplateId));
+        return (text,LocalPvfInventoryDiscard.Parse(template,text));
     }
     public LocalMagicSealDefinition? GetMagicSeal(uint template)=>_magicSeal.GetMagicSeal(template);
     public IEnumerable<uint> PreparedTemplateIds=>_templates.Keys;

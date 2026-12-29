@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.RegularExpressions;
@@ -34,7 +35,7 @@ public sealed partial class LocalCommerceCatalog
             .DistinctBy(offer=>offer.TemplateId).OrderBy(offer=>offer.TemplateId).ToImmutableArray();
     }
 
-    private LocalNpcOffer UpgradeNpcPurchase(LocalNpcOffer ordinary,Dictionary<(uint Item,bool Product),LocalItemTemplate> templates)
+    private LocalNpcOffer UpgradeNpcPurchase(LocalNpcOffer ordinary,ConcurrentDictionary<(uint Item,bool Product),LocalItemTemplate> templates)
     {
         // Keep the exact existing DPL contract and its dedicated grant path.
         if(ordinary.TemplateId is 490016725 or 490016727)return ordinary;
@@ -63,7 +64,7 @@ public sealed partial class LocalCommerceCatalog
     }
 
     // 只读取价格、兑换材料、限购次数和购买等级，其他字段不影响能否购买。
-    private LocalNpcOffer ReadNpcPurchase(uint item,Dictionary<(uint Item,bool Product),LocalItemTemplate> templates)
+    private LocalNpcOffer ReadNpcPurchase(uint item,ConcurrentDictionary<(uint Item,bool Product),LocalItemTemplate> templates)
     {
         string? path=_resources.TryResolve("equipment",item);bool equipment=path is not null;
         path??=_resources.Resolve("stackable",item);
@@ -132,7 +133,7 @@ public sealed partial class LocalCommerceCatalog
             try{template=LocalPvfGiftItemTemplates.Parse(id,isEquipment,text,_resources.Hash(resource),tokens,shopProductSource:shopProduct,shopPaymentSource:!shopProduct);}
             catch(InvalidDataException ex)
             {throw new InvalidDataException($"NPC {(id==item?"product":"payment")} {id} has an incomplete acquisition template: {ex.Message}",ex);}
-            templates.Add((id,shopProduct),template);return template;
+            return templates.GetOrAdd((id,shopProduct),template);
         }
     }
 

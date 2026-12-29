@@ -129,11 +129,10 @@ public sealed partial class LocalPvfItemTemplates
         var equipment=_resources.Index("equipment");
         var stackable=_resources.Index("stackable");
         long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        foreach(var (key,path) in _resources.NativeStackables())
+        foreach(var ((key,_),text) in _resources.NativeStackables().Where(row=>row.Key is >0 and <=uint.MaxValue)
+            .Ahead(row=>_resources.OptionalText(row.Value) is {} found&&found.Contains("`[recipe]`",StringComparison.Ordinal)?found:null))
         {
-            if(key is <=0 or >uint.MaxValue)continue;
-            var text=_resources.OptionalText(path);
-            if(text is null||!text.Contains("`[recipe]`",StringComparison.Ordinal))continue;
+            if(text is null)continue;
             uint paper=(uint)key;
             try
             {

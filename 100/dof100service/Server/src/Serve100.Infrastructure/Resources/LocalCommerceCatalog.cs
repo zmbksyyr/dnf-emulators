@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.RegularExpressions;
@@ -106,7 +107,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
                 try{stock=Enumerable.Range(0,16).Select(job=>LocalPvfNpcShopCatalog.ParseProducts(script,job)).ToArray();}
                 catch(InvalidDataException ex){_townGaps.Add(new(npc,shop,path,ex.Message));continue;}
                 var purchases=new Dictionary<uint,LocalNpcOffer?>();
-                var purchaseTemplates=new Dictionary<(uint Item,bool Product),LocalItemTemplate>();
+                var purchaseTemplates=new ConcurrentDictionary<(uint Item,bool Product),LocalItemTemplate>();
                 for(byte job=0;job<16;job++)
                     foreach(long id in stock[job])
                     {
