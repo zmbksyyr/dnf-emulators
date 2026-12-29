@@ -323,3 +323,98 @@ fn v50_story_early_layer_waits_for_native_targets() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 70 级剧情 3623 结算交付与后继 3625"]
+fn v50_story_3623_turns_in_at_level_70_and_opens_3625() -> Result<()> {
+    use game::inventory::{Assets, BAG_EQUIPMENT_PAGE};
+
+    let (app, mut s) = story_start(3623, 70)?;
+    let character = s.selected.unwrap();
+    let catalog = &app.resources.quests.native_quests;
+    let quest = catalog.get(3623).unwrap();
+    let progress = || app.db.progress(character, quest.progress.id);
+    reach_final_room(&app, &mut s, 3623, 515, 0)?;
+    assert_eq!(s.solo.as_ref().unwrap().current_map(), 91703);
+    for (key, actor) in targets(&app, &s) {
+        defeat_actor(&app, &mut s, key, actor)?;
+    }
+    let result = app.dispatch(&mut s, 46, &[], 103)?;
+    assert!(result.contains(&wire::a(46, [1])));
+    assert!(s.solo.as_ref().unwrap().can_confirm_result());
+    command(&app, &mut s, 33, 3623, &[0; 5])?;
+    let ready = progress()?;
+    assert!(ready.accepted && !ready.claimed);
+    assert_eq!(ready.completed, quest.progress.target);
+    for (op, body) in [(71, &[0, 0][..]), (69, &[]), (70, &[])] {
+        let reply = app.dispatch(&mut s, op, body, 104)?;
+        assert!(reply.iter().any(|p| p.kind == 1 && p.id == op && p.body.first() == Some(&1)));
+    }
+    let before = app.db.get(character)?;
+    assert_eq!(before.level, 70);
+    let rewards: Vec<_> = quest
+        .progress
+        .items
+        .iter()
+        .chain(quest.rewards_for_character(before.job, before.grow))
+        .collect();
+    assert_eq!(rewards.len(), 3);
+    for reward in &rewards {
+        assert_eq!(reward.quantity, 1);
+        let item = app.resources.items.get(reward.template)?;
+        assert!(item.ordinary_shop_equipment());
+    }
+    // 仅改变测试库存，保持同一个已结算战局、目标进度和交付请求。
+    let free = |assets: &Assets| {
+        let used = assets.items.iter().filter(|item| {
+            item.position.container == Container::Bag && item.position.slot < BAG_EQUIPMENT_PAGE
+        });
+        usize::from(BAG_EQUIPMENT_PAGE) - used.count()
+    };
+    let filler = app.resources.items.get(rewards[0].template)?;
+    let initial = app.db.assets(character)?;
+    let mut assets = app.db.edit_assets(character, initial.revision, |assets, _| {
+        assets.grant(filler, free(assets).try_into()?, serde_json::Value::Null)
+    })?;
+    let claim = |s: &mut Session| command(&app, s, 34, 3623, &[255, 255, 1, 0, 255, 255]);
+    for slots in 0..rewards.len() {
+        assert_eq!(free(&assets), slots);
+        let error = claim(&mut s).unwrap_err();
+        assert_eq!(error.root_cause().to_string(), "背包空间不足");
+        assert_eq!(app.db.assets(character)?, assets);
+        assert_eq!(json!(app.db.get(character)?), json!(before));
+        assert_eq!(progress()?, ready);
+        assets = app.db.edit_assets(character, assets.revision, |assets, _| {
+            let identity = (character, initial.next_item_id + slots as i64);
+            let index = assets.items.iter().position(|item| item.identity() == identity).unwrap();
+            assert_eq!(assets.items[index].template, filler.template);
+            assets.take(index, 1)?;
+            Ok(())
+        })?;
+    }
+    assert_eq!(free(&assets), 3);
+    claim(&mut s).context("结算交付 3623")?;
+    assert!(progress()?.claimed);
+    let saved = app.db.assets(character)?;
+    assert_eq!(free(&saved), 0);
+    assert!(assets.items.iter().all(|old| saved.items.contains(old)));
+    for reward in rewards {
+        let quantity = |assets: &Assets| {
+            wire::inventory::visible_bag_quantity(assets, &app.resources.items, reward.template)
+        };
+        assert_eq!(quantity(&saved), quantity(&assets) + 1);
+    }
+    assert_eq!(saved.gold - assets.gold, catalog.gold(quest, 70).unwrap());
+    let role = app.db.get(character)?;
+    assert_eq!(
+        role.cumulative_experience(&app.resources.catalog)?
+            - before.cumulative_experience(&app.resources.catalog)?,
+        u64::from(catalog.experience(quest, 70).unwrap())
+    );
+    claim(&mut s)?;
+    assert_eq!(app.db.assets(character)?, saved);
+    assert_eq!(json!(app.db.get(character)?), json!(role));
+    command(&app, &mut s, 31, 3625, &[]).context("接取后继 3625")?;
+    assert!(app.db.progress(character, quest_progress_id(3625))?.accepted);
+    Ok(())
+}
