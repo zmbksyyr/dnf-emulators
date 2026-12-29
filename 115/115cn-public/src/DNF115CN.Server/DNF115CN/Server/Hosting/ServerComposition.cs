@@ -4822,7 +4822,6 @@ public sealed class ServerComposition : IAsyncDisposable
 			bool NeedSecondBind(IPAddress ip)
 			{
 				if (ip.Equals(iPAddress) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any)) return false;
-				if (!Config.Game.Bootstrap.PartyWire.PeerRelayEnabled) return true;
 				if (iPAddress.Equals(IPAddress.Any)) return false;
 				return IPAddress.IsLoopback(ip) || System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
 					.Any(n => n.GetIPProperties().UnicastAddresses.Any(a => ip.Equals(a.Address)));

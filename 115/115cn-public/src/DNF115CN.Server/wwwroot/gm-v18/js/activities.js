@@ -274,6 +274,13 @@
       reset.onclick = () => apply([{ id: row.id, action: 'reset', expectedRevision: row.revision }], `${row.name}（${row.id}）已恢复默认。`);
       foot.append(reset);
     }
+    if (row.id === 877) {
+      title.textContent = '神驹保卫战 · 已保护';
+      toggle.textContent = '禁止开启';
+      toggle.dataset.protected = 'true';
+      save.dataset.protected = 'true';
+      plan.textContent = '此活动会导致商店图标空白，已停止下发。若图标仍为空，请完全退出并重启游戏。';
+    }
     foot.append(save);
     node.append(head, chips, path, checks, period, plan, schedule, display, foot,
       element('p', 'am-note', '立即开关会清除定时计划；保存定时后由服务端自动切换并刷新在线角色。'));
@@ -301,13 +308,15 @@
   function controls() {
     panel.querySelectorAll('button,select,input').forEach(control => {
       if (control.closest('.am-search') || control.closest('.am-reason') || control.closest('.am-toolbar label')) return;
-      control.disabled = busy || (!view && !control.classList.contains('am-reload'));
+      control.disabled = control.dataset.protected === 'true' || busy || (!view && !control.classList.contains('am-reload'));
     });
   }
   function bulk(on) {
-    const rows = view?.activities.filter(matches).filter(row => on ? !row.active || !row.detailed : row.active) ?? [];
-    if (!rows.length) { message(on ? '筛选结果都已开启。' : '筛选结果都未开启。'); return; }
-    if (!confirm(`${on ? '开启' : '关闭'}当前筛选的 ${rows.length} 个活动？在线角色会立即收到新的活动表。`)) return;
+    const selected = view?.activities.filter(matches) ?? [];
+    const skip = on && selected.some(row => row.id === 877) ? '已跳过活动 877，避免商店图标空白。' : '';
+    const rows = selected.filter(row => on ? row.id !== 877 && (!row.active || !row.detailed) : row.active);
+    if (!rows.length) { message(on ? skip || '筛选结果都已开启。' : '筛选结果都未开启。'); return; }
+    if (!confirm(`${on ? '开启' : '关闭'}当前筛选的 ${rows.length} 个活动？${skip}在线角色会立即收到新的活动表。`)) return;
     apply(rows.slice(0, 300).map(row => ({ id: row.id, action: on ? 'on' : 'off', expectedRevision: row.revision })),
       `已${on ? '开启' : '关闭'} ${Math.min(rows.length, 300)} 个活动。`);
   }
