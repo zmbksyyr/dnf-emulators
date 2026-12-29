@@ -34,6 +34,7 @@ pub struct Drop {
 pub struct Defeat {
     pub boss: bool,
     pub cinematic_retirement: bool,
+    pub retired_keys: Vec<u16>,
     pub template: u32,
     pub experience: u32,
     pub drops: Vec<Drop>,
@@ -485,6 +486,7 @@ impl Run {
         if !self.killed.insert(key) {
             return Ok(None);
         }
+        let mut retired_keys = Vec::new();
         if monster.boss && !room.boss_retirements.is_empty() {
             let survivors = self
                 .keys
@@ -499,7 +501,8 @@ impl Run {
                 })
                 .collect::<Vec<_>>();
             if survivors.len() > room.boss_retirement_threshold {
-                self.killed.extend(survivors);
+                self.killed.extend(survivors.iter().copied());
+                retired_keys = survivors;
             }
         }
         let mut drops = Vec::new();
@@ -571,6 +574,7 @@ impl Run {
         Ok(Some(Defeat {
             boss: monster.boss,
             cinematic_retirement: cinematic && monster.cinematic_retirement,
+            retired_keys,
             template: monster.template,
             experience: if grants_drops { monster.experience } else { 0 },
             drops,
@@ -627,6 +631,7 @@ fn scripted_boss_retirement_keeps_early_kills_and_awards_the_boss_once() {
         (boss.experience, boss.cleared_map, boss.cleared),
         (123, Some(76136), true)
     );
+    assert_eq!(boss.retired_keys, [keys[1]]);
     assert!(run.defeated_actor(keys[1]));
     assert!(!run.defeated_actor(keys[3]));
     assert!(

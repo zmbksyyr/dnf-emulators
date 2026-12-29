@@ -101,6 +101,9 @@ impl App {
                 let drops = defeat.as_ref().map_or(&[][..], |defeat| &defeat.drops);
                 let mut packets = vec![a(39, [1]), monster_drops(id, key, drops, items)?];
                 if let Some(defeat) = defeat {
+                    for retired in defeat.retired_keys {
+                        packets.push(monster_drops(id, retired, &[], items)?);
+                    }
                     if grants_drops {
                         progress.killed = Some((key, defeat.template));
                         progress.experience = defeat.experience;

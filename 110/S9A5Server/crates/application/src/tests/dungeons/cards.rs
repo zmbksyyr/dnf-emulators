@@ -105,6 +105,44 @@ fn boss_report_reads_current_clear_state_without_killing() -> Result<()> {
 }
 
 #[test]
+fn boss_clear_notifies_only_new_scripted_retirements_before_clear() -> Result<()> {
+    let mut app = fixture(false, 0)?;
+    let route = &mut app.resources.solo_dungeons.get_mut(&DUNGEON).unwrap()[0];
+    let room = std::sync::Arc::make_mut(&mut route.rooms[0]);
+    room.boss_retirements = vec![1, 2, 3];
+    for actor in &mut room.monsters {
+        actor.experience = 10;
+    }
+    let mut s = enter(&app, 100)?;
+    app.dispatch(&mut s, 37, &[], 101)?;
+    let keys = s.solo.as_ref().unwrap().keys().to_vec();
+    let death = |key: u16| {
+        let mut report = u32::from(key).to_le_bytes().to_vec();
+        report.extend(1u16.to_le_bytes());
+        report
+    };
+    app.dispatch(&mut s, 39, &death(keys[0]), 102)?;
+    let packets = app.dispatch(&mut s, 39, &death(keys[3]), 103)?;
+    assert_eq!(
+        packets.iter().take(6).map(|p| p.id).collect::<Vec<_>>(),
+        [39, 38, 38, 38, 115, 31]
+    );
+    for (packet, expected) in packets[1..4].iter().zip([keys[3], keys[1], keys[2]]) {
+        assert_eq!(u16at(&packet.body, 0)?, expected);
+        assert_eq!(u16at(&packet.body, 2)?, 0);
+    }
+    let saved = app.db.solo_run(1, DUNGEON)?;
+    for key in [keys[1], keys[3]] {
+        let repeated = app.dispatch(&mut s, 39, &death(key), 104)?;
+        assert_eq!(repeated.len(), 2);
+        assert_eq!(u16at(&repeated[1].body, 0)?, key);
+    }
+    assert_eq!(app.db.solo_run(1, DUNGEON)?, saved);
+    assert_eq!(app.db.get(1)?.experience, Some(20));
+    Ok(())
+}
+
+#[test]
 fn ordinary_multiple_bosses_resume_and_settle_only_after_every_enemy() -> Result<()> {
     let mut app = fixture(false, 100)?;
     let route = &mut app.resources.solo_dungeons.get_mut(&DUNGEON).unwrap()[0];
