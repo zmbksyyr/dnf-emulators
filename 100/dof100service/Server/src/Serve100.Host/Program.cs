@@ -195,6 +195,11 @@ public static class Program
                 var testStore=new SqliteStateStore(testDatabase);builder.Services.AddSingleton<ICounterStore>(testStore);
                 if(testModules.SharedBoundaryEnabled)builder.Services.AddSingleton<IAdjustmentStore>(testStore);
             }
+            if(partyEnabled)
+            {
+                LocalCompanionTeam.Configure(Path.Combine(Path.GetDirectoryName(pvf)!,"CompanionMaps.json"),pvfSha256);
+                Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new {Kind="CompanionResources",LocalCompanionTeam.Available}));
+            }
             builder.Services.AddSingleton(_=>new PvfResourceProvider(pvf,effective.ClientProfilePath,
                 Path.Combine(root,"runtime","cache"),pvfSha256,stableSource:true));
             builder.Services.AddSingleton(sp=>new AdventureResources(sp.GetRequiredService<PvfResourceProvider>(),
@@ -359,16 +364,23 @@ public static class Program
                     ??sp.GetRequiredService<LocalEntryModule>(),sp.GetRequiredService<ILocalOculusCatalog>(),reconnect:sp.GetService<LocalSemiRaidReconnect>(),
                     dropSource:gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<ILocalDungeonDropCatalog>():null,
                     blackCrow:gameplay.ClientDelegatedCombatEnabled?()=>sp.GetRequiredService<Lazy<LocalBlackCrowRules?>>().Value:null,
-                    aeterna:gameplay.ClientDelegatedCombatEnabled?()=>((LocalDungeonCatalog)sp.GetRequiredService<ILocalDungeonCatalog>()).Expedition.Rules:null));
+                    aeterna:gameplay.ClientDelegatedCombatEnabled?()=>((LocalDungeonCatalog)sp.GetRequiredService<ILocalDungeonCatalog>()).Expedition.Rules:null,
+                    world:sp.GetService<LocalPartyWorld>()));
             }
             if(partyEnabled)
-                builder.Services.AddSingleton(sp=>new LocalPartyWorld(partyOptions,options,sp.GetRequiredService<ILoggerFactory>().CreateLogger<LocalPartyWorld>(),
+                builder.Services.AddSingleton(sp=>{
+                var world=new LocalPartyWorld(partyOptions,options,sp.GetRequiredService<ILoggerFactory>().CreateLogger<LocalPartyWorld>(),
                     sp.GetRequiredService<LocalChannelCatalog>())
                 {
                     // 玩家交易：跨账号单事务互换，复用玩家邮件已预热的 PVF 交易限制/重量策略。
                     TradeStore=gameplay.LocalAccountEnabled?sp.GetRequiredService<SqliteStateStore>():null,
                     TradePolicy=gameplay.LocalAccountEnabled?sp.GetService<ILocalPlayerMailPolicy>():null,
                     ExpertServices=gameplay.LocalAccountEnabled&&gameplay.ClientDelegatedCombatEnabled?ExpertServices(sp):null
+                };
+                if(gameplay.ClientDelegatedCombatEnabled)
+                    world.CompanionCatalog(sp.GetRequiredService<ILocalSkillCatalog>(),sp.GetRequiredService<ILocalProgressionCatalog>(),
+                        sp.GetService<ILocalTownRoutes>());
+                return world;
                 });
             if(gameplay.LocalAccountEnabled)
                 builder.Services.AddSingleton(sp=>new LocalGuildService(new Serve100.Infrastructure.Storage.LocalGuildFileStore(root),
@@ -893,6 +905,7 @@ public static class Program
         executor=new LocalCrystalContractExecutor(assets,executor);
         executor=new LocalBuffRegistrationExecutor(assets,services.GetRequiredService<ILocalSkillCatalog>(),executor);
         executor=new LocalEpicWishExecutor(assets,executor);
+        executor=new LocalCompanionSettingsExecutor(assets,executor);
         executor=new LocalBattlePassExecutor(assets,services.GetRequiredService<LocalCommerceCatalog>().BattlePass,services.GetRequiredService<ILocalItemTemplates>(),executor,
             guildContribution:services.GetRequiredService<LocalGuildService>().DailyContribution);
         executor=new LocalPrivilegeExecutor(assets,services.GetRequiredService<ILocalItemTemplates>(),executor,

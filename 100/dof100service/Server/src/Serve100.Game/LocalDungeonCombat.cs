@@ -344,9 +344,14 @@ public static partial class LocalDungeonCombatRules
         }
         return false;
     }
-    public static ushort ReportedCompanion(LocalDungeonState run,LocalDungeonDeathCommand report)
+    public static ushort ReportedCompanion(LocalDungeonState run,LocalDungeonDeathCommand report,bool committed=false)
     {
         if(run.RunId==Guid.Empty||run.Definition is not {} definition||report.ReportedOwnerKey!=ushort.MaxValue||!BodyMatches(report))return 0;
+        if(run.Companions is {} team)
+            foreach(var bot in team.Here(run))
+                if((committed||!run.DeadActors.Contains(bot.Actor))&&
+                    (HasCompanionParticipation(report,bot.Actor,0xF111)||HasCompanionParticipation(report,bot.Actor,0x0111)))
+                    return bot.Actor;
         foreach(var apc in run.GmApcs)
             if(apc.Faction==LocalGmApcFaction.Friendly&&LocalGmApcRules.InRoom(apc,run)
                 &&HasCompanionParticipation(report,apc.Actor,0xF111))return apc.Actor;
@@ -758,7 +763,7 @@ public static partial class LocalDungeonCombatRules
                 LocalDungeonSummonRules.ValidateCommitted(input,assets,receipt.Revision);
             else if(input.CompanionActor!=0)
             {
-                if(ReportedCompanion(run with {Room=room,InCinematicLayer=false},report)!=input.CompanionActor)
+                if(ReportedCompanion(run with {Room=room,InCinematicLayer=false},report,committed:true)!=input.CompanionActor)
                     throw new InvalidDataException("Committed companion attribution is invalid");
             }
             else if(input.Version==UnattributedVersion)
@@ -1031,14 +1036,16 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                     return Result(LocalDungeonCombatStatus.Rejected,actor,"Wisdom pillar still has a living earlier phase");
             }
         }
-        if(run.GmApcs.Any(a=>a.Actor==actor&&LocalGmApcRules.InRoom(a,run)))
+        bool friendlyBot=run.Companions is {} bots&&bots.Here(run).Any(c=>c.Actor==actor);
+        if(friendlyBot||run.GmApcs.Any(a=>a.Actor==actor&&LocalGmApcRules.InRoom(a,run)))
         {
             // Administrative temporary actors never generate monster loot, EXP,
             // quest counters or clear eligibility. A repeated death is a no-op.
             assets=await SavedAssets();LocalAssetsRules.Validate(assets,account);
             bool replay=run.DeadActors.Contains(actor);
             return new("LocalDungeonCombat",new LocalDungeonCombatOutcome(replay?LocalDungeonCombatStatus.Replay:LocalDungeonCombatStatus.Accepted,
-                account,assets,run with {DeadActors=run.DeadActors.Add(actor)},actor,Apply:!replay){ProvenanceVersion="LocalGmApc/v1"});
+                account,assets,run with {DeadActors=run.DeadActors.Add(actor)},actor,Apply:!replay)
+                {ProvenanceVersion=friendlyBot?"LocalCompanion/v1":"LocalGmApc/v1"});
         }
         ushort first=LocalDungeonNavigation.ActorBase(run with {Room=room});
         int index=actor-first;

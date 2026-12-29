@@ -71,6 +71,11 @@ foreach($rel in @('channel_info.etc','resource-manifest.json','README.md','Pvf\s
     New-Item -ItemType Directory -Force -Path (Split-Path $dst) | Out-Null
     Copy-Item -LiteralPath $src -Destination $dst
 }
+# 智能队友的映射和 PVF 指纹由 Build-CompanionPvf 生成，必须成套随资源发布。
+$companionMap=Join-Path $dataSrc 'Pvf\CompanionMaps.json'
+if(Test-Path -LiteralPath $companionMap){
+    Copy-Item -LiteralPath $companionMap,"$companionMap.sha256" -Destination (Join-Path $serverStage 'Data\Pvf')
+}
 
 # ── 5. 客户端插件（嵌进控制台和玩家登录器）、控制台 ──
 Step '编译客户端插件'

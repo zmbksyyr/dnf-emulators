@@ -46,6 +46,13 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         or LocalChannelCatalog.OculusId or LocalChannelCatalog.NativeOculusId or LocalChannelCatalog.ExileId or LocalChannelCatalog.BlackCrowId or LocalChannelCatalog.NormalFiendwarId||RaidChannel(channelId);
     /// <summary>团本频道的四人小队由攻坚队名册决定，不能自行邀请、踢人或转让。</summary>
     public static bool RaidChannel(int channelId)=>channelId is 45 or 50 or 67 or 76;
+    // 引导团本和独立副本大厅只给本人投影智能队友，不能借此获得玩家互见或组队资格。
+    internal static bool CompanionRaidChannel(int channelId)=>RaidChannel(channelId)
+        ||channelId is LocalChannelCatalog.SirocoGuideId or LocalChannelCatalog.OzmaId;
+    internal bool CompanionChannel(int channelId)=>PartyChannel(channelId)||CompanionRaidChannel(channelId)
+        ||channelId is LocalChannelCatalog.EmpireArenaId or LocalChannelCatalog.WulingId or LocalChannelCatalog.WeiyangId
+            or 72 or LocalChannelCatalog.DarkDimensionId or LocalChannelCatalog.AeternaId;
+    private bool PrivateCompanionChannel(int channelId)=>!PartyChannel(channelId)&&CompanionChannel(channelId);
     private sealed class Peer(GameSession session,Func<byte[],CancellationToken,ValueTask> send,ILogger log)
     {
         public Guid Id {get;}=session.Id;
@@ -69,6 +76,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         public byte State {get;set;}
         public bool Located {get;set;}
         public bool Ready {get;set;}
+        public bool CompanionLocated {get;set;}
         public bool PresencePublished {get;set;}
         public bool Closed {get;set;}
         public uint PathMtu {get;set;}=512;
@@ -84,6 +92,10 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         public string DirectoryKeyword {get;set;}="";
         // 队伍可以保留跨区身份，但只有已发送 N23 的角色才在城镇落地。
         public Dictionary<Guid,(ushort Actor,bool Placed)> Known {get;}=[];
+        public CompanionWalk? CompanionTown {get;set;}
+        public StreetScene? Street {get;set;}
+        public int StreetPage {get;set;}=-1;
+        public ushort NextStreetActor {get;set;}=0xefff;
         // 仅记录本连接已收到的公会名册，不给未打开名册的一方反向登记。
         public HashSet<Guid> GuildRoster {get;}=[];
         // 角色好友为单向关系，跨区只保留资料，不投影坐标。
@@ -379,7 +391,15 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             peer.Town=view.Town;peer.Area=view.Area;peer.X=view.X;peer.Y=view.Y;
             peer.Direction=view.Direction;peer.State=view.AreaState;
             peer.Located=peer.Ready=PartyChannel(peer.ChannelId)||DuelChannel(peer.ChannelId);
+            peer.CompanionLocated=PrivateCompanionChannel(peer.ChannelId);
             _byActor[peer.Actor]=peer.Id;
+            // Reassign any private display number before a real N2 for this
+            // newly online character can be published to its viewer.
+            if(actorChanged)
+                foreach(var viewer in _peers.Values)
+                    if(viewer.CompanionTown is {} walk&&walk.Members.Any(m=>m.Actor==peer.Actor)
+                        ||viewer.Street?.Rows.Any(r=>r.Member.Actor==peer.Actor)==true)
+                        await RefreshCompanionTownAsync(viewer,token);
             if(DuelChannel(peer.ChannelId))
             {
                 PublishPresence(peer);
@@ -387,8 +407,12 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
                 await DuelList(peer,token,sequence);
                 return;
             }
-            // 特殊频道仅接入跨频道联系人、私聊和公会，保留其原生场景和组队规则。
-            if(!peer.Located){PublishPresence(peer);return;}
+            if(!peer.Located)
+            {
+                PublishPresence(peer);
+                if(peer.CompanionLocated)await RefreshCompanionTownAsync(peer,token);
+                return;
+            }
             // Town user state for the player itself, as the reference server restores after 0/36.
             await SendFramesAsync(peer,0,[(0,LocalPartyWorldPackets.UserStateOpcode,
                 LocalPartyWorldPackets.UserState(peer.Actor,LocalPartyWorldPackets.TownState))],token);
@@ -415,11 +439,19 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         await _gate.WaitAsync(token);
         try
         {
-            if(_peers.TryGetValue(session.Id,out var peer)&&PublishPresence(peer)
-                &&_parties.Values.Any(p=>!p.Implicit&&p.LeaderPeer?.ChannelId==peer.ChannelId))
+            if(!_peers.TryGetValue(session.Id,out var peer))return;
+            if(PublishPresence(peer)&&_parties.Values.Any(p=>!p.Implicit&&p.LeaderPeer?.ChannelId==peer.ChannelId))
                 await BroadcastDirectoryAsync(peer,token);
+            await RefreshCompanionTownAsync(peer,token);
         }
         finally{_gate.Release();}
+    }
+
+    private ValueTask UpdatePrivateTownAsync(Peer peer,LocalCharacterView view,CancellationToken token)
+    {
+        peer.View=view;peer.Town=view.Town;peer.Area=view.Area;peer.X=view.X;peer.Y=view.Y;
+        peer.Direction=view.Direction;peer.State=view.AreaState;peer.CompanionLocated=true;
+        return RefreshCompanionTownAsync(peer,token);
     }
 
     public async ValueTask UpdateTownAsync(GameSession session,LocalCharacterView view,CancellationToken token)
@@ -429,6 +461,11 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         {
             if(!_peers.TryGetValue(session.Id,out var peer)||peer.Closed||peer.Profile is null)return;
             if(peer.Actor!=view.Id)return;
+            if(PrivateCompanionChannel(peer.ChannelId))
+            {
+                await UpdatePrivateTownAsync(peer,view,token);
+                return;
+            }
             if(peer.Town!=view.Town||peer.Area!=view.Area)
             {
                 await CloseSelectorCoreAsync(peer,token);
@@ -451,19 +488,26 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         finally{_gate.Release();}
     }
 
-    public async ValueTask<bool> MoveAsync(GameSession session,byte[] seven,ushort sequence,CancellationToken token)
+    public async ValueTask<bool> MoveAsync(GameSession session,byte[] seven,ushort sequence,CancellationToken token,bool companionsOnly=false)
     {
         if(seven.Length!=7)return false;
         await _gate.WaitAsync(token);
         try
         {
-            if(!_peers.TryGetValue(session.Id,out var peer)||peer.Closed||!peer.Ready||!peer.Located||peer.Actor==0)return false;
+            if(!_peers.TryGetValue(session.Id,out var peer)||peer.Closed||peer.Actor==0)return false;
+            if(!peer.CompanionLocated&&(!peer.Ready||!peer.Located))return false;
             if(peer.Duel!=null)return false;
             peer.X=BinaryPrimitives.ReadUInt16LittleEndian(seven);
             peer.Y=BinaryPrimitives.ReadUInt16LittleEndian(seven[2..]);
+            if(peer.CompanionLocated||companionsOnly)
+            {
+                await MoveCompanionTownAsync(peer,seven,token);
+                return true;
+            }
             byte[] body=new byte[9];BinaryPrimitives.WriteUInt16LittleEndian(body,peer.Actor);seven.CopyTo(body,2);
             foreach(var target in _peers.Values.Where(p=>p!=peer&&!p.Closed&&p.Ready&&p.Located&&p.Duel==null&&SameScene(peer,p)).ToArray())
                 await SendFramesAsync(target,0,[(0,LocalPartyWorldPackets.PositionNoticeOpcode,body)],token);
+            await MoveCompanionTownAsync(peer,seven,token);
             return true;
         }
         finally{_gate.Release();}
@@ -476,8 +520,16 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         try
         {
             if(!_peers.TryGetValue(session.Id,out var peer)||peer.Closed)return;
+            if(PrivateCompanionChannel(peer.ChannelId))
+            {
+                peer.CompanionLocated=!inDungeon&&peer.Current;
+                if(inDungeon)await ClearCompanionTownAsync(peer,token);
+                else await RefreshCompanionTownAsync(peer,token);
+                return;
+            }
             if(inDungeon)
             {
+                await ClearCompanionTownAsync(peer,token);
                 peer.WatchingSelector=false;
                 await CancelTradeForAsync(peer,"EnterDungeon",token);
                 await LeaveUpgradeRoomAsync(peer,token);
@@ -557,6 +609,11 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         try
         {
             if(!_peers.TryGetValue(session.Id,out var peer)||peer.Closed||peer.Actor==0||peer.Actor!=view.Id||peer.Profile is null)return false;
+            if(PrivateCompanionChannel(peer.ChannelId))
+            {
+                await UpdatePrivateTownAsync(peer,view,token);
+                return true;
+            }
             peer.View=view;peer.Town=view.Town;peer.Area=view.Area;peer.X=view.X;peer.Y=view.Y;
             peer.Direction=view.Direction;peer.State=view.AreaState;peer.Ready=true;peer.Located=true;
             await RestoreGuildTownStateAsync(peer,token);
@@ -574,6 +631,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
                 await BroadcastDirectoryAsync(peer,token);
             }
             // 退图恢复期间 LocalPartyLeaveCommand 会拒绝，只在回城确认后清理 C12 的角色侧登记。
+            await RefreshCompanionTownAsync(peer,token);
             leftOrdinary=peer.PartyId is null&&session.Snapshot.Get<LocalOrdinaryPartyState>() is {Active:true};
             _log.LogInformation("PartyPeerReturnedTown Session={Session} Actor={Actor} Town={Town}/{Area}",peer.Id,peer.Actor,peer.Town,peer.Area);
         }
@@ -614,6 +672,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
 
     public async ValueTask InviteAsync(GameSession session,LocalPartyWorldPackets.PeerRequest request,ushort sequence,CancellationToken token)
     {
+        if(request.Mode is 0 or 15&&await TryCompanionInviteAsync(session,request,sequence,token))return;
         // 菜单不受影响；组队、决斗与交易邀请被对方屏蔽时按拒绝处理。
         var blockers=request.Mode==15?[]:await BlockersAsync(session,token);
         await _gate.WaitAsync(token);
@@ -906,6 +965,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
                 (0,LocalPartyWorldPackets.RosterOpcode,DeleteBody(party.Id,group,channel))],token);
             await CloseSelectorCoreAsync(target,token);
             party.Slots[slot]=null;target.PartyId=null;ClearPendingFor(target);
+            await RefreshCompanionTownAsync(target,token);
             RelayDirectory?.Leave(target.RoutingKey);
             if(_relay is not null){if(party.Members.Count()>=2)_relay.Sync(party.Id,RelayMembers(party));else _relay.Remove(party.Id);}
             await PublishPartyAsync(party,0,token);
@@ -954,6 +1014,8 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
 
     public async ValueTask ChatAsync(GameSession session,byte mode,byte[] text,CancellationToken token,ushort sequence=0,byte[]? links=null,uint liveRoomId=0)
     {
+        if(mode is 2 or 3&&links is not {Length:>0}
+            &&await CompanionChatAsync(session,text,sequence,token))return;
         var blockers=await BlockersAsync(session,token);
         await _gate.WaitAsync(token);
         try
@@ -1085,6 +1147,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         return account is null||account is {Phase:LocalEntryPhase.TownReady,Selected:{} selected}&&selected.Id==actor;
     }
     private bool Usable(Peer p)=>!DuelChannel(p.ChannelId)&&!p.Closed&&SessionCurrent(p)&&p.Actor!=0&&p.Profile is not null&&p.Located&&p.Ready;
+    private bool CompanionUsable(Peer p)=>p.CompanionLocated?p.Current&&SessionCurrent(p):Usable(p);
     private Peer? FindActor(ushort actor)=>_byActor.TryGetValue(actor,out var id)&&_peers.TryGetValue(id,out var peer)?peer:null;
     private Party? PartyOfCore(Peer peer)=>peer.PartyId is {} id&&_parties.TryGetValue(id,out var party)&&party.Slots.OfType<Peer>().Any(p=>p.Id==peer.Id)?party:null;
     private LocalPartyView Snapshot(Party party)
@@ -1208,6 +1271,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             await ReconcileTownPeerAsync(peer,other,same,party,token,refreshed);
         }
         await SendRoomListAsync(peer,token);
+        await RefreshCompanionTownAsync(peer,token);
     }
 
     private async ValueTask ReconcileAllAsync(CancellationToken token)
@@ -1245,6 +1309,8 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
 
     private async ValueTask RemoveFromSceneCoreAsync(Peer peer,CancellationToken token)
     {
+        peer.CompanionLocated=false;
+        await ClearCompanionTownAsync(peer,token);
         await LeaveUpgradeRoomAsync(peer,token);
         await LeaveDuel(peer,false,token);
         // 角色对象移除时客户端会一并撤掉摊位。
@@ -1503,6 +1569,8 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             foreach(var source in members.Where(p=>p!=target&&!target.Known.ContainsKey(p.Id)))
                 if(await SendFramesAsync(target,0,Projection(source,placed:false),token))target.Known[source.Id]=(source.Actor,false);
         var failed=await SendPartyStateAsync(party,members,token);
+        foreach(var member in members)
+            await RefreshCompanionTownAsync(member,token);
         if(failed.Count>0)
         {
             foreach(var member in failed)
@@ -1571,6 +1639,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         int slot=Array.IndexOf(party.Slots,peer);
         if(slot>=0)party.Slots[slot]=null;
         peer.PartyId=null;ClearPendingFor(peer);
+        if(requested||deleteToLeaver)await RefreshCompanionTownAsync(peer,token);
         RelayDirectory?.Leave(peer.RoutingKey);
         foreach(var member in party.Slots.OfType<Peer>().ToArray())ClearPendingFor(member);
         if(_relay is not null){if(party.Members.Count()>=2)_relay.Sync(party.Id,RelayMembers(party));else _relay.Remove(party.Id);}

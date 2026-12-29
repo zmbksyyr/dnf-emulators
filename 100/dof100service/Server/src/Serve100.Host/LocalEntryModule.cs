@@ -438,14 +438,16 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 return new("LocalFreeDuelInRoom");
             }
             int partySize=1;
+            LocalRaidSquadEntry? raidSquad=null;
             LocalPartyView? worldParty=null;
             if(packet.Opcode==13&&module._world!=null&&!LocalPartyWorld.RaidChannel(context.ChannelId))
                 worldParty=await module._world.PartyOfAsync(context.Session,token);
             if(packet.Opcode is 15 or 16 or LocalDungeonPackets.OperationHopeSelectOpcode&&module._world!=null&&!LocalPartyWorld.Forwarding)
             {
                 // 多人队伍：只有队长选图/进图，队员由组队副本跟随进入；特殊副本暂不支持组队。
-                var (role,count)=await module._world.DungeonRoleAsync(context.Session,token);
+                var (role,count,squad)=await module._world.DungeonEntryPartyAsync(context.Session,token);
                 partySize=count;
+                raidSquad=squad;
                 string? refusal=role==PartyDungeonRole.Member?"组队中只有队长可以选择副本，请等待队长进入。"
                     :role==PartyDungeonRole.Leader&&packet.Opcode==16&&(lesson!=null||PartyUnsupported(RequestParser.Enter(packet.Body).Dungeon))
                     ?"该副本暂不支持组队进入；请先退出队伍后单人进入。":null;
@@ -486,10 +488,14 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     var dungeon=RequestParser.Enter(packet.Body);
                     command=new LocalDungeonEnterCommand(dungeon.Dungeon,LocalDungeonPackets.SupportedOptions(dungeon),dungeon.QuestHint,
                         LocalDungeonPackets.SupportedTrainingOptions(dungeon))
-                        {Difficulty=dungeon.Difficulty,ChallengeStage=dungeon.Field5,PartySize=partySize};break;
+                        {Difficulty=dungeon.Difficulty,ChallengeStage=dungeon.Field5,PartySize=partySize,RaidSquad=raidSquad};break;
                 case 37:
                     LocalDungeonPackets.ReadLoaded(packet.Body);
-                    command=new LocalDungeonLoadedCommand{TraceTeam=LocalBlackCrowEliteModule.TraceTeam(context)};
+                    command=new LocalDungeonLoadedCommand
+                    {
+                        TraceTeam=LocalBlackCrowEliteModule.TraceTeam(context),
+                        CompanionRoom=LocalDungeonFlow.PendingCompanions(context.Session)
+                    };
                     break;
                 case 191: var control=LocalDungeonPackets.ReadSceneControl(packet.Body);command=new LocalDungeonSceneControlCommand(control.State,control.Kind);break;
                 case 45:
@@ -647,7 +653,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     await town.CompleteReservedLeavesAsync(context.Session,token);
                     if(partySize>1)await town.OpenPartySelectorAsync(context.Session,dungeonOutcome.Run,token);
                 }
-                if(module._world!=null&&module._world.PartyChannel(context.ChannelId)&&packet.Opcode==16
+                if(module._world!=null&&module._world.CompanionChannel(context.ChannelId)&&packet.Opcode==16
                     &&dungeonOutcome.Result is LocalDungeonStatus.EntryStarted or LocalDungeonStatus.EntryReplay)
                     await module._world.SetInDungeonAsync(context.Session,true,token);
                 if(packet.Opcode==45&&dungeonOutcome.Result==LocalDungeonStatus.RoomStarted
@@ -880,7 +886,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                         var confirmed=await context.Session.SubmitAsync(new LocalTownRecoveryConfirmedCommand(signal,recovery.RunId),token);
                         if(confirmed.Outcome is LocalTownRecoveryOutcome {Restored:true,Account.Selected:{} openingActor})
                         {
-                            if(module._world!=null&&module._world.PartyChannel(context.ChannelId))
+                            if(module._world!=null&&module._world.CompanionChannel(context.ChannelId))
                                 await module._world.ReturnToTownAsync(context.Session,View(openingActor),token);
                             await context.RecordResultAsync("TownStateRestored","Tutorial stage 31 followed by C120; UI=NOT_OBSERVED");
                         }
@@ -909,7 +915,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     await Reply(LocalEntryPackets.QuestAcceptOpcode,LocalEntryPackets.Failure(0));
                     await context.RecordResultAsync("PENDING_QuestRejected",$"quest={((LocalRejectQuestCommand)command).QuestId}; not accepted; no state/database change");break;
                 case LocalEntryStatus.PositionSaved: // Native C2S35 has no class1 ACK.
-                    if(module._world!=null&&module._world.PartyChannel(context.ChannelId)&&packet.Body.Length>=7)
+                    if(module._world!=null&&module._world.CompanionChannel(context.ChannelId)&&packet.Body.Length>=7)
                     {
                         if(!await module._world.MoveAsync(context.Session,packet.Body[..7],packet.Sequence,token)
                             &&outcome.State.Selected is {} townReturn)
@@ -921,11 +927,12 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     if(module._duelLobby!=null)await module._duelLobby.MoveAsync(context,packet.Sequence,token);
                     break;
                 case LocalEntryStatus.RaidMovementObserved: // Channel position only; no native movement ACK.
-                    if(module._world!=null&&LocalPartyWorld.RaidChannel(context.ChannelId)&&packet.Body.Length>=7
-                        &&!await module._world.MoveAsync(context.Session,packet.Body[..7],packet.Sequence,token))
+                case LocalEntryStatus.OculusMovementObserved:
+                    if(module._world!=null&&module._world.CompanionChannel(context.ChannelId)&&packet.Body.Length>=7
+                        &&!await module._world.MoveAsync(context.Session,packet.Body[..7],packet.Sequence,token,
+                            companionsOnly:outcome.Status==LocalEntryStatus.OculusMovementObserved))
                         await module._world.ReturnToTownAsync(context.Session,TownView(),token);
                     break;
-                case LocalEntryStatus.OculusMovementObserved:break; // Channel position only; no native movement ACK.
                 case LocalEntryStatus.RaidAreaChanged:
                 case LocalEntryStatus.OculusAreaChanged:
                     if(outcome.LeftFiendRaid is {} departed)
@@ -937,7 +944,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     var lobbyArea=TownView();
                     await Notice(LocalEntryPackets.AreaOpcode,LocalEntryPackets.Area(lobbyArea));
                     await Notice(LocalEntryPackets.TownOpcode,LocalEntryPackets.Town(lobbyArea));
-                    if(module._world!=null&&(LocalPartyWorld.RaidChannel(context.ChannelId)||LocalChannelCatalog.IsOculus(context.ChannelId)))
+                    if(module._world!=null&&module._world.CompanionChannel(context.ChannelId))
                         await module._world.UpdateTownAsync(context.Session,lobbyArea,token);
                     if(outcome.LeftFiendRaid!=null)await Notice(LocalRaidPackets.CountersOpcode,LocalRaidPackets.Counters());
                     if(context.Session.Snapshot.Get<LocalRaidState>() is {ValidClassic:true,Timer.Running:true})
@@ -957,7 +964,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     break;
                 case LocalEntryStatus.DungeonMotionObserved:break; // Dungeon motion must not overwrite the durable town return point.
                 case LocalEntryStatus.MotionSaved: // Fixed fae623 has no gameplay reply.
-                    if(module._world!=null&&module._world.PartyChannel(context.ChannelId)&&packet.Body.Length>=7)
+                    if(module._world!=null&&module._world.CompanionChannel(context.ChannelId)&&packet.Body.Length>=7)
                     {
                         if(!await module._world.MoveAsync(context.Session,packet.Body[..7],packet.Sequence,token)
                             &&outcome.State.Selected is {} motionReturn)
@@ -977,7 +984,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     await RefreshConversation();
                     await Notice(LocalEntryPackets.TownOpcode,LocalEntryPackets.Town(town));
                     if(RoomSign() is {} movedSign)await Notice(LocalEntryPackets.SeriaSignOpcode,movedSign);
-                    if(module._world!=null&&module._world.PartyChannel(context.ChannelId))
+                    if(module._world!=null&&module._world.CompanionChannel(context.ChannelId))
                         await module._world.UpdateTownAsync(context.Session,town,token);
                     break;
                 case LocalEntryStatus.RoomReturned:
@@ -987,7 +994,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     await Notice(LocalEntryPackets.AreaOpcode,LocalEntryPackets.Area(returned));
                     await RefreshConversation();
                     await Notice(LocalEntryPackets.TownOpcode,LocalEntryPackets.Town(returned));
-                    if(module._world!=null&&module._world.PartyChannel(context.ChannelId))
+                    if(module._world!=null&&module._world.CompanionChannel(context.ChannelId))
                         await module._world.UpdateTownAsync(context.Session,returned,token);
                     break;
             }

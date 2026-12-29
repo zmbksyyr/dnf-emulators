@@ -284,7 +284,7 @@ public static partial class LocalRaidModule
             var actor=LocalEntryModule.View(c) with {Town=(byte)point.Town,Area=checked((byte)point.Area),X=point.X,Y=point.Y,Direction=point.Direction,AreaState=1};
             await Notify(p,23,LocalEntryPackets.Area(actor));await Notify(p,24,LocalEntryPackets.Town(actor));
             await Notify(p,CountersOpcode,Counters());
-            if(World is not null&&LocalPartyWorld.RaidChannel(p.Channel))await World.UpdateTownAsync(p.Context.Session,actor,CancellationToken.None);
+            if(World is not null&&LocalPartyWorld.CompanionRaidChannel(p.Channel))await World.UpdateTownAsync(p.Context.Session,actor,CancellationToken.None);
         }
     }
 }

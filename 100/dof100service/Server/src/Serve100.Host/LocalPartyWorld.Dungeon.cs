@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using Serve100.Game;
@@ -67,11 +68,26 @@ public sealed partial class LocalPartyWorld
 
     public async ValueTask<(PartyDungeonRole Role,int Count)> DungeonRoleAsync(GameSession session,CancellationToken token)
     {
+        var party=await DungeonEntryPartyAsync(session,token);
+        return (party.Role,party.Count);
+    }
+
+    internal async ValueTask<(PartyDungeonRole Role,int Count,LocalRaidSquadEntry? Squad)> DungeonEntryPartyAsync(
+        GameSession session,CancellationToken token)
+    {
         await _gate.WaitAsync(token);
         try
         {
-            if(!_peers.TryGetValue(session.Id,out var peer)||PartyOfCore(peer) is not {} party||party.Members.Count()<2)return (PartyDungeonRole.Solo,1);
-            return (party.Leader==peer.Id?PartyDungeonRole.Leader:PartyDungeonRole.Member,party.Members.Count());
+            if(!_peers.TryGetValue(session.Id,out var peer)||PartyOfCore(peer) is not {} party||party.Members.Count()<2)
+                return (PartyDungeonRole.Solo,1,null);
+            int count=party.Members.Count();
+            if(party.Leader!=peer.Id)return (PartyDungeonRole.Member,count,null);
+            LocalRaidSquadEntry? squad=null;
+            if(party.Raid.Team!=0&&session.Snapshot.Get<LocalRaidState>() is {} raid
+                &&party.Members.All(m=>m.Session.Snapshot.Get<LocalRaidState>() is {} other
+                    &&other.Key==party.Raid.Team&&other.Instance==raid.Instance&&other.PaidEntry==raid.PaidEntry))
+                squad=new(party.Raid.Team,raid.Instance,party.Raid.Squad,peer.Actor,party.Members.Select(m=>m.Actor).ToImmutableHashSet());
+            return (PartyDungeonRole.Leader,count,squad);
         }
         finally{_gate.Release();}
     }
@@ -216,6 +232,8 @@ public sealed partial class LocalPartyWorld
             // 奥兹玛在副本里直接切图时，同一局的队友还没回城，也要一起带走。
             bool Switching(Peer m)=>party.Raid.Team!=0&&previous is not null&&m.Dungeon==previous&&m.Current&&SessionCurrent(m);
             var followers=party.Members.Where(m=>m!=leader&&m.Mailbox is not null&&(Usable(m)&&m.Dungeon is null||Switching(m))).ToArray();
+            if(run.RaidSquad is {} squad&&(party.Raid!=(squad.Team,squad.Squad)
+                ||!squad.Members.SetEquals(followers.Select(p=>p.Actor).Append(leader.Actor))))return;
             foreach(var moving in followers.Where(m=>m.Dungeon is not null))LeaveDungeonCore(moving);
             if(followers.Length==0||definition.PartyLimit>0&&followers.Length+1>definition.PartyLimit)
             {
@@ -233,6 +251,9 @@ public sealed partial class LocalPartyWorld
             byte count=checked((byte)(followers.Length+1));
             if(way is null)dungeonRun.MapActors.Add(leader.Id);
             var actors=followers.Select(f=>f.Actor).Append(leader.Actor).ToImmutableHashSet();
+            // 队员信箱可能立即执行；投递前给所有人发布同一份小队快照。
+            var departing=followers.Prepend(leader).ToArray();
+            PublishCompanionPlayers(departing);
             // 队长本局回写队员集合与人数：击杀归属可为任一队员、掉落表按全队人数选列。
             Enqueue(leader,async(context,ct)=>
             {
@@ -331,6 +352,28 @@ public sealed partial class LocalPartyWorld
             &&SessionCurrent(session,loaded.Actor,loaded.ChannelId)?loaded.Run:null);
     }
 
+    // 队长在前，其余按队伍槽位。攻坚队已拆成小队，N29 与 C37 都只读快照，不重新获取世界锁。
+    private sealed record CompanionRoster(ImmutableArray<LocalCompanionPlayer> Players);
+    private static readonly ConditionalWeakTable<GameSession,CompanionRoster> CompanionRosters=new();
+    private static LocalCompanionPlayer CompanionPlayer(LocalCharacter c)=>new(c.Id,c.Job,
+        (byte)(c.Gameplay.Progression.GrowType&15),c.Level,LocalCompanionSettings.For(c));
+
+    private static void PublishCompanionPlayers(Peer[] members)
+    {
+        var players=ImmutableArray.CreateBuilder<LocalCompanionPlayer>(members.Length);
+        foreach(var mate in members)
+            if(mate.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {} member&&member.Id==mate.Actor)
+                players.Add(CompanionPlayer(member));
+        var roster=new CompanionRoster(players.ToImmutable());
+        foreach(var mate in members)CompanionRosters.AddOrUpdate(mate.Session,roster);
+    }
+
+    internal static ImmutableArray<LocalCompanionPlayer> EntryCompanionPlayers(GameSession session)
+    {
+        if(CompanionRosters.TryGetValue(session,out var roster))return roster.Players;
+        return session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {} self?[CompanionPlayer(self)]:[];
+    }
+
     /// <summary>发送者处理完成后，把同一请求重放到同一组队副本内其他已加载队员的上下文。</summary>
     public async ValueTask ForwardAsync(GameSession session,PartyDungeonRun run,WirePacket packet,IFrameHandler handler,CancellationToken token)
     {
@@ -349,8 +392,17 @@ public sealed partial class LocalPartyWorld
     {
         if(peer.Dungeon is not {} run)return;
         _loadedRuns.TryRemove(peer.Id,out _);
+        CompanionRosters.Remove(peer.Session);
         peer.Dungeon=null;
         run.Members.Remove(peer.Id);run.Loaded.Remove(peer.Id);run.HeldLoads.Remove(peer.Id);run.MapActors.Remove(peer.Id);
+        if(run.Members.Count!=0)
+        {
+            // 包括首房跟随失败。队长退图时，原槽位靠前的在图成员接任。
+            var remaining=run.Members.Select(id=>_peers[id]).ToArray();
+            if(PartyOfCore(remaining[0]) is {} party)
+                remaining=party.Members.Where(p=>p.Dungeon==run).OrderByDescending(p=>p.Id==party.Leader).ToArray();
+            PublishCompanionPlayers(remaining);
+        }
         run.ReleaseMap();
         if(releaseLoads)ReleaseLoadsCore(run);
     }

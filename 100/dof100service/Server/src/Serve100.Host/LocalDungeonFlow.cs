@@ -5,6 +5,25 @@ namespace Serve100.Host;
 
 internal static class LocalDungeonFlow
 {
+    // Bind C37 to the projection actually sent in N29. A teammate leaving
+    // while loading must not register an extra actor that nobody received.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<GameSession,LocalCompanionRoom> Pending=new();
+    internal static LocalCompanionRoom? PendingCompanions(GameSession session)=>
+        Pending.TryGetValue(session,out var room)?room:null;
+
+    private static byte[] StartRoom(RouteContext context,LocalDungeonState state,LocalDungeonWireRun packet)
+    {
+        Pending.Remove(context.Session);
+        if(!LocalCompanionTeam.Available||!packet.CreateRoom||!Serve100.Protocol.Native.NativeGameCodec.Enabled)
+            return LocalDungeonPackets.Start(packet);
+        var plan=LocalCompanionTeam.Plan(state,LocalPartyWorld.EntryCompanionPlayers(context.Session));
+        if(plan==null||packet.Map!=plan.Map)return LocalDungeonPackets.Start(packet);
+        var result=LocalDungeonPackets.Start(packet with {Map=plan.Alias,
+            Companions=[..packet.Companions,..plan.Actors.Select(a=>new LocalDungeonWireCompanion(
+                a.Template,a.Level,5,a.ScriptIndex){FriendlyActor=a.Actor})]});
+        Pending.AddOrUpdate(context.Session,plan);
+        return result;
+    }
     internal static LocalDungeonWireMonster[] WireMonsters(LocalDungeonDefinition dungeon,LocalDungeonRoom room)
     {
         int escort=LocalWisdomStory.StormEscortIndex(dungeon,room);
@@ -188,7 +207,7 @@ internal static class LocalDungeonFlow
             await Notice(1770,LocalOculusModule.Rooms(roomParty,outcome.Run));
         if(dungeon.Id==LocalWisdomRules.Dungeon&&outcome.Run.CreateCurrentRoom)
             await Notice(1774,LocalDungeonPackets.WisdomPreparedDrop(WisdomDropType(dungeon)));
-        await Notice(29,LocalDungeonPackets.Start(new(dungeon.Id,dungeon.MazeIndex,dungeon.BossX,dungeon.BossY,next.X,next.Y,next.MapId,outcome.Run.Seed,
+        await Notice(29,StartRoom(context,outcome.Run,new(dungeon.Id,dungeon.MazeIndex,dungeon.BossX,dungeon.BossY,next.X,next.Y,next.MapId,outcome.Run.Seed,
             WireMonsters(dungeon,next),LocalDungeonNavigation.SceneActorBase(outcome.Run),outcome.Run.CreateCurrentRoom)
             {Companions=next.Companions.Select(c=>new LocalDungeonWireCompanion(c.Code,c.Level,c.Type,c.ScriptIndex)).ToArray(),TransitionMode=outcome.Run.TransitionMode}));
         if(outcome.Run.Gate!=LocalSirocoRun.Gate)await Notice(36,LocalEntryPackets.Fatigue(actor));
@@ -296,7 +315,7 @@ internal static class LocalDungeonFlow
             else
             {
                 if(beforeMap is not null)await beforeMap();
-                await Notice(29,LocalDungeonPackets.Start(run));
+                await Notice(29,StartRoom(context,outcome.Run,run));
             }
         }
         if(outcome.Run.Gate!=LocalSirocoRun.Gate)await Notice(36,LocalEntryPackets.Fatigue(actor));

@@ -405,7 +405,8 @@ internal static partial class TownRouteCatalogTests
     internal static Task ValidateActualResources(LocalTownRoutes routes)
     {
         Check.Equal(95, routes.TownCount); Check.Equal(473, routes.DeclaredAreaCount); Check.Equal(468, routes.Prepare());
-        Check.Equal(618, routes.ResourceProbes.Length);
+        // 518 ordinary route maps plus the shared gate floor and five display-only maps.
+        Check.Equal(624, routes.ResourceProbes.Length);
         foreach(ushort quest in new ushort[]{12353,12363})
         {
             var resident=Character(100,quest) with {Town=92,Area=0,X=800,Y=169};
@@ -416,7 +417,13 @@ internal static partial class TownRouteCatalogTests
         Check.True(!routes.AllowsTransition(Character(100),Point(92,0),routes.RoomEntryPoint));
         CheckMiangTransfer(routes);
         CheckNormalRaidTransfer(routes);
-        Check.Equal(518, routes.ResourceProbes.Count(probe => probe.Path.EndsWith(".map", StringComparison.OrdinalIgnoreCase)));
+        var maps=routes.ResourceProbes.Where(probe=>probe.Path.EndsWith(".map",StringComparison.OrdinalIgnoreCase)).ToArray();
+        static bool Display(string path)=>path.Equals("map/common/(r)gate_seria.map",StringComparison.OrdinalIgnoreCase)
+            ||path.StartsWith("CommonMap/Town/210527_OzmaRaid/",StringComparison.OrdinalIgnoreCase)
+            ||path.EndsWith("/(r)Gate_dnfaos.map",StringComparison.OrdinalIgnoreCase)
+            ||path.EndsWith("/DecisionsUntoDestiny2.map",StringComparison.OrdinalIgnoreCase);
+        Check.Equal(518,maps.Count(p=>!Display(p.Path)));
+        Check.Equal(6,maps.Count(p=>Display(p.Path)));
         Check.Equal(95, routes.ResourceProbes.Count(probe => probe.Path.EndsWith(".twn", StringComparison.OrdinalIgnoreCase)));
         Check.True(routes.DeclaredRouteCount > 800, "Whole catalog retains ordinary, animated and phase declarations");
         var character = Character(100, 3156, 3159, 3161, 3223, 3248, 3280, 3616, 3194, 3332);

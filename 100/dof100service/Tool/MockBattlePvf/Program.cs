@@ -11,7 +11,7 @@ using ServiceLocator;
 using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Resources.NativePvf100;
 
-internal static class BuildMockBattle
+internal static partial class BuildMockBattle
 {
     private sealed record Edit(string Owner,string Target,bool Merge,string Hash,string RepairKey);
     private const int Budget=1024*1024;
@@ -34,6 +34,11 @@ internal static class BuildMockBattle
             return File.Exists(file)?System.Runtime.InteropServices.NativeLibrary.Load(file):IntPtr.Zero;
         };
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        if(args is [_,_,_,_,"--companions" or "--verify-companions",var zip,var fresh])
+        {
+            BuildCompanions(Path.Combine(work,"Companions"),source,output,profile,zip,fresh,args[4]=="--verify-companions");
+            return;
+        }
         if(args is [_,_,_,_,"--watcher-text"])
         {
             UpdateWatcherText(Path.Combine(work,"Watcher"),source,output,profile);

@@ -12,7 +12,10 @@ public sealed record LocalDungeonWireMonster(uint Code,byte Level,byte Type)
     public byte? SpecialPassiveIndex {get;init;}
     public byte? RidableTeam {get;init;}
 }
-public sealed record LocalDungeonWireCompanion(uint Code,byte Level,byte Type,byte ScriptIndex);
+public sealed record LocalDungeonWireCompanion(uint Code,byte Level,byte Type,byte ScriptIndex)
+{
+    public ushort? FriendlyActor {get;init;}
+}
 public sealed record LocalDungeonWireRun(uint Dungeon,byte Maze,byte BossX,byte BossY,byte X,byte Y,uint Map,uint Seed,
     IReadOnlyList<LocalDungeonWireMonster> Monsters,ushort ActorBase=402,bool CreateRoom=true)
 {
@@ -203,10 +206,10 @@ public static class LocalDungeonPackets
             var companion=run.Companions[i];
             // Native category5 selects the MapScript AIC vector by ScriptIndex;
             // it shares the patched21-byte spawn grammar, not monster ownership.
-            w.U16(0).U32(companion.ScriptIndex).U16(checked((ushort)(run.ActorBase+run.Monsters.Count+i)))
+            w.U16(0).U32(companion.ScriptIndex).U16(companion.FriendlyActor??checked((ushort)(run.ActorBase+run.Monsters.Count+i)))
                 .U32(companion.Code).U8(companion.Level).U8(companion.Type).U8(0).U8(0);
             if(native)w.U8(255);
-            w.U32(0).U8(0);
+            w.U32(0).U8(companion.FriendlyActor.HasValue?(byte)1:(byte)0);
         }
         return w.Raw(new byte[3]).U8(255).Bytes();
     }

@@ -22,6 +22,7 @@ public sealed class LocalTownRoutes : ILocalTownRoutes
     public ImmutableArray<ResourceProbe> ResourceProbes => _catalog?.ResourceProbes ?? _focused!.ResourceProbes;
     public ImmutableArray<TownRoutingGap> CatalogGaps => _catalog?.CatalogGaps ?? [];
     public LocalTownPoint RoomEntryPoint => _catalog?.RoomEntryPoint ?? _focused!.RoomEntryPoint;
+    public LocalTownLayout Layout(ushort town,ushort area,LocalCharacter? character=null)=>_routes.Layout(town,area,character);
     public bool IsRoom(ushort town, ushort area) => _routes.IsRoom(town, area);
     public bool AllowsPosition(ushort town, ushort area, byte level, ushort x, ushort y) =>
         _routes.AllowsPosition(town, area, level, x, y);

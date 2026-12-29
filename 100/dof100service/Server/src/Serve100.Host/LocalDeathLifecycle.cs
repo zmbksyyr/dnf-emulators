@@ -7,7 +7,7 @@ namespace Serve100.Host;
 // the existing session queue and never owns or mutates a gameplay snapshot.
 public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusCatalog? oculus=null,TimeProvider? timeProvider=null,
     ILocalDungeonDropCatalog? dropSource=null,Func<LocalBlackCrowRules?>? blackCrow=null,LocalSemiRaidReconnect? reconnect=null,
-    Func<LocalAeternaRules>? aeterna=null) : IConnectionLifecycle
+    Func<LocalAeternaRules>? aeterna=null,LocalPartyWorld? world=null) : IConnectionLifecycle
 {
     private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     private sealed record Clock(CancellationTokenSource Cancellation,Task Task);
@@ -197,7 +197,10 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                     {
                         var tick=await context.Session.SubmitAsync(new LocalOculusClockCommand(party!.PartyId),token);
                         if(tick.Outcome is LocalDungeonOutcome {Result:LocalDungeonStatus.EntryStarted} started)
+                        {
+                            if(world!=null)await world.SetInDungeonAsync(context.Session,true,token);
                             await LocalDungeonFlow.SendAutomaticEntryAsync(started,context,token);
+                        }
                         if(tick.Outcome is LocalOculusOutcome outcome)
                         {
                             if(countdownDue&&outcome is {Result:LocalOculusStatus.Failed,Apply:false})

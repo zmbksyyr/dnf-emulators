@@ -41,7 +41,7 @@ public static partial class LocalRaidModule
     private static long _number;
     internal static ushort Next()=>checked((ushort)((Interlocked.Increment(ref _number)-1)%65534+1));
 
-    private sealed class Handler:IFrameHandler
+    private sealed class Handler(LocalPartyWorld? world=null):IFrameHandler
     {
 
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
@@ -131,6 +131,8 @@ public static partial class LocalRaidModule
                     X=point.X,Y=point.Y,Direction=point.Direction,AreaState=1};
                 await Notice(23,LocalEntryPackets.Area(actor));
                 await Notice(24,LocalEntryPackets.Town(actor));
+                if(world!=null&&LocalPartyWorld.CompanionRaidChannel(context.ChannelId)&&!LocalPartyWorld.RaidChannel(context.ChannelId))
+                    await world.UpdateTownAsync(context.Session,actor,token);
                 await Notice(CountersOpcode,Counters());
             }
         }
