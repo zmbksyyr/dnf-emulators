@@ -218,6 +218,8 @@ internal static class Program
                 .Concat(Group(nameof(LocalEquipmentFameTests),LocalEquipmentFameTests.Cases()))
                 .Concat(Group(nameof(OzmaCompoundTests),OzmaCompoundTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(OzmaCompoundTests),OzmaCompoundTests.FullCases()):[])
+                .Concat(Group(nameof(CountTicketTests),CountTicketTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(CountTicketTests),CountTicketTests.FullCases()):[])
                 .Concat(Group(nameof(RaidItemTests),RaidItemTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(RaidItemTests),RaidItemTests.FullCases()):[])
                 .Concat(Group(nameof(EquipmentCraftPacketTests),EquipmentCraftPacketTests.Cases()))

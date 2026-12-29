@@ -28,12 +28,27 @@ public static class LocalAbaddonRules
         &&character.Level>=(First(id)?95:96)&&character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)6071)!=0;
     public static string EntryKey(Guid run)=>$"abaddon-entry:{run:N}";
     public static string RoomKey(Guid run,byte x,byte y)=>$"abaddon-room:{run:N}:{x}:{y}";
-    public static string RewardKey(long day)=>$"abaddon-fixed:{day}";
+    // 第一次领取沿用只有日期的键，每张追加券之后的领取依次编号。
+    public static string RewardKey(long day,int claim=0)=>$"abaddon-fixed:{day}"+(claim==0?"":":"+claim);
+    public static string TicketPrefix(long day)=>$"abaddon-ticket:{day}:";
+    private static int Tickets(ImmutableDictionary<string,LocalRewardReceipt> receipts,long day)
+        =>receipts.Keys.Count(k=>k.StartsWith(TicketPrefix(day),StringComparison.Ordinal));
+    /// <summary>当天已领取的固定奖励次数，也是下一次领取的编号。</summary>
+    public static int Claims(ImmutableDictionary<string,LocalRewardReceipt> receipts,long day)
+    {
+        int claim=0;
+        while(receipts.ContainsKey(RewardKey(day,claim)))claim++;
+        return claim;
+    }
+    private static int ClaimIndex(string key,long day)
+        =>key==RewardKey(day)?0:key.StartsWith(RewardKey(day)+":",StringComparison.Ordinal)&&int.TryParse(key.AsSpan(RewardKey(day).Length+1),out int claim)
+            &&claim>0&&key==RewardKey(day,claim)?claim:throw new InvalidDataException("Abaddon reward claim has an unknown key");
     public static LocalAbaddonFixedReward? Reward(LocalAssetsSnapshot assets,LocalDungeonState run)
     {
         RequireEntry(assets,run);long day=run.AbaddonEntry!.Day;
-        if(assets.Receipts.TryGetValue(RewardKey(day),out var prior))
-        {ValidateClaim(new(assets.CharacterId,"",assets.Receipts),prior);return null;}
+        int claims=Claims(assets.Receipts,day);
+        for(int i=0;i<claims;i++)ValidateClaim(new(assets.CharacterId,"",assets.Receipts),assets.Receipts[RewardKey(day,i)]);
+        if(claims>Tickets(assets.Receipts,day))return null;
         return run.Definition!.AbaddonReward;
     }
     public static ImmutableArray<LocalAssetGrant> Grants(LocalAbaddonFixedReward reward)
@@ -58,14 +73,15 @@ public static class LocalAbaddonRules
     }
     public static LocalAssetsSnapshot AttachReward(LocalAssetsSnapshot assets,LocalDungeonState run,string resultKey,LocalAbaddonFixedReward reward,bool mailed=false)
     {
-        var claim=new LocalAbaddonRewardClaim(run.AbaddonEntry!,resultKey,reward);string key=RewardKey(claim.Entry.Day);
+        var claim=new LocalAbaddonRewardClaim(run.AbaddonEntry!,resultKey,reward);string key=RewardKey(claim.Entry.Day,Claims(assets.Receipts,claim.Entry.Day));
         return LocalReceiptAdditions.Append(assets,new(key,JsonSerializer.Serialize(claim),mailed?"mailed-fixed-material":"claimed-fixed-material"));
     }
     private static LocalAbaddonRewardClaim ValidateClaim(LocalAbaddonHistory history,LocalRewardReceipt receipt)
     {
         var claim=JsonSerializer.Deserialize<LocalAbaddonRewardClaim>(receipt.Input)??throw new InvalidDataException("Abaddon reward claim is absent");
         var entry=ReadEntry(history,claim.Entry.Run);
-        if(receipt.Key!=RewardKey(entry.Day)||entry!=claim.Entry||First(entry.Dungeon)||receipt.Revision<=history.Receipts[EntryKey(entry.Run)].Revision
+        int index=ClaimIndex(receipt.Key,entry.Day);
+        if(entry!=claim.Entry||First(entry.Dungeon)||receipt.Revision<=history.Receipts[EntryKey(entry.Run)].Revision
             ||receipt.Result is not ("claimed-fixed-material" or "mailed-fixed-material")||receipt.Input!=JsonSerializer.Serialize(claim)
             ||!history.Receipts.TryGetValue(claim.ResultKey,out var result)||result.Revision!=receipt.Revision||!receipt.Grants.SequenceEqual(result.Grants)
             ||JsonSerializer.Deserialize<LocalDungeonSettlementReceiptInput>(result.Input) is not {} input
@@ -77,7 +93,7 @@ public static class LocalAbaddonRules
         var settled=JsonSerializer.Deserialize<LocalDungeonSettlementReceiptResult>(result.Result)!;
         if(receipt.Result=="claimed-fixed-material")
         {if(settled.AbaddonMail is not null)throw new InvalidDataException("Legacy Abaddon bag reward cannot acquire a second mail");ValidateGrants(claim.Reward,result.Grants);}
-        else if(!result.Grants.IsEmpty||settled.AbaddonMail is not {} mail||mail.DeliveryKey!=LocalAbaddonMailRules.FinalKey(entry.Day)
+        else if(!result.Grants.IsEmpty||settled.AbaddonMail is not {} mail||mail.DeliveryKey!=LocalAbaddonMailRules.FinalKey(entry.Day,index)
             ||mail.MailId!=LocalMailboxRules.StableId($"mail:{entry.Character}:{mail.DeliveryKey}")||mail.Reward.Floor!=0
             ||JsonSerializer.Serialize(mail.Reward.Reward)!=JsonSerializer.Serialize(claim.Reward))
             throw new InvalidDataException("Abaddon mailed claim has no matching fixed settlement delivery");
@@ -86,8 +102,9 @@ public static class LocalAbaddonRules
     public static void RequireReward(LocalAssetsSnapshot assets,LocalDungeonState run,LocalAbaddonFixedReward reward)
     {
         RequireEntry(assets,run);
-        if(!assets.Receipts.TryGetValue(RewardKey(run.AbaddonEntry!.Day),out var receipt)
-            ||ValidateClaim(new(assets.CharacterId,"",assets.Receipts),receipt).Entry.Run!=run.RunId
+        long day=run.AbaddonEntry!.Day;
+        if(Enumerable.Range(0,Claims(assets.Receipts,day)).Count(i=>
+                ValidateClaim(new(assets.CharacterId,"",assets.Receipts),assets.Receipts[RewardKey(day,i)]).Entry.Run==run.RunId)!=1
             ||JsonSerializer.Serialize(run.Definition!.AbaddonReward)!=JsonSerializer.Serialize(reward))
             throw new InvalidDataException("Abaddon settlement has no matching fixed material claim");
     }
@@ -126,12 +143,12 @@ public static class LocalAbaddonRules
             if(First(entry.Dungeon)&&proof.Y==0&&proof.X is >=1 and <=10)floors.Add(proof.X);
             if(!First(entry.Dungeon)&&proof.Terminal)cleared=true;
         }
-        bool rewarded=false;
+        int rewarded=0,tickets=Tickets(history.Receipts,day);
         foreach(var claim in history.Receipts.Values.Where(row=>row.Key.StartsWith("abaddon-fixed:",StringComparison.Ordinal)))
-            if(ValidateClaim(history,claim).Entry.Day==day)rewarded=true;
+            if(ValidateClaim(history,claim).Entry.Day==day)rewarded++;
         foreach(var claim in history.Receipts.Values.Where(row=>row.Key.StartsWith("abaddon-floor-mail:",StringComparison.Ordinal)))
             _=LocalAbaddonMailRules.ReadFloor(history,claim);
-        return new(history.Character,history.Name,checked((byte)floors.Count),today.Any(row=>First(row.Dungeon)),today.Any(row=>row.Fatigue==10),cleared,rewarded);
+        return new(history.Character,history.Name,checked((byte)floors.Count),today.Any(row=>First(row.Dungeon)),today.Count(row=>row.Fatigue==10)>tickets,cleared,rewarded>tickets);
     }
     public static long Day(IEnumerable<LocalAbaddonHistory> history,DateTimeOffset now)
     {

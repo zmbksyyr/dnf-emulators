@@ -52,12 +52,13 @@ public static class LocalEntryQuotas
         var exile=LocalExileCounts.Read(assets,now);
         rows.Add(new("weekly:exile","weekly","流放者山脉",Cycle,exile.DailyUsed,1,exile.WeeklyUsed,2,
             Math.Max(exile.BossUsed,LocalExileRewardRules.CardUsed(assets,now)),LocalExileRewardRules.WeeklyRewards,"周奖励为首领掉落和通关翻牌，一起重置。"));
-        byte specialUsed=LocalOculusRewardEntitlements.Used(assets,now,out var oculus);
+        var (specialUsed,specialTotal)=LocalOculusRewardEntitlements.Count(assets,now,out var oculus);
         rows.Add(new("weekly:oculus","weekly","洞察之眼",Cycle,oculus.DailyUsed,1,oculus.WeeklyUsed,2,
-            ProtectedNote:$"只重置入场；本周特奖 {specialUsed}/{LocalOculusRewardEntitlements.WeeklyLimit} 不重置。"));
+            ProtectedNote:$"只重置入场；本周特奖 {specialUsed}/{specialTotal} 不重置。"));
         rows.Add(new("weekly:rift","weekly","魔界裂缝","日 06:00",Count($"rift-entry:v1:{Rift}:{day}:"),null,null,null));
         foreach(var row in Specials)
-            rows.Add(new("daily:"+row.Dungeon,"daily_special",row.Name,"日 06:00",LocalDungeonSpecialRewardRules.Used(assets,day,row.Dungeon),
+            rows.Add(new("daily:"+row.Dungeon,"daily_special",row.Name,"日 06:00",
+                Math.Max(0,LocalDungeonSpecialRewardRules.Used(assets,day,row.Dungeon)-LocalDungeonSpecialRewardCredits.Added(assets.Receipts,day,row.Dungeon)),
                 specialLimit?.Invoke(row.Dungeon) is >0 and var limit?limit:null,null,null,ProtectedNote:"每日特奖次数。"));
         return rows.ToImmutable();
     }
@@ -87,7 +88,7 @@ public static class LocalEntryQuotas
             }
             else if(key.StartsWith("daily:",StringComparison.Ordinal))Remove($"dungeon-special:{id}:{day}:",$"dungeon-special-credit:{id}:{day}:");
             else if(id=="rift")Remove($"rift-entry:v1:{Rift}:{day}:");
-            else if(id=="hope")Remove(LocalHopeAdmission.WeekPrefix(p.Week));
+            else if(id=="hope")Remove(LocalHopeAdmission.WeekPrefix(p.Week),LocalHopeAdmission.TicketPrefix(p.Week));
             else if(id=="evildomwar")
                 foreach(string entry in LocalEvildomWarAdmission.Restores(current,p))Add(entry,"gm","restored");
             else if(id=="black1")

@@ -45,16 +45,18 @@ public sealed partial class SqliteStateStore:ILocalWeeklyPanelStore
             var now=OnlineClock.GetUtcNow();var period=LocalOculusEntryRules.Periods(now);
             using var weeks=db.StoreCommand();weeks.Transaction=tx;
             weeks.CommandText="""
-                SELECT count(*) FROM local_receipt_entries WHERE character_id IN
-                  (SELECT id FROM local_entry_characters WHERE account=$account) AND receipt_key GLOB $week
+                SELECT receipt_key FROM local_receipt_entries WHERE character_id IN
+                  (SELECT id FROM local_entry_characters WHERE account=$account) AND receipt_key GLOB $entries
                 """;
             BindAccount(weeks);
-            weeks.Parameters.AddWithValue("$week",$"{LocalCountedDungeon.Prefix}{LocalCountedDungeon.Revelation}:{period.Week}:*");
-            int revelation=checked((int)(long)weeks.ExecuteScalar()!);
+            weeks.Parameters.AddWithValue("$entries",LocalCountedDungeon.Prefix+"*");
+            var entries=new List<string>();
+            using(var rows=weeks.ExecuteReader())while(rows.Read())entries.Add(rows.GetString(0));
+            int revelation=Math.Max(0,LocalCountedDungeon.RevelationEntries(entries,period.Week));
             // 同一快照按主键前缀取数，不读其他角色的背包、掉落以及结算明细。
-            string[] prefixes=["prey:","fiendwar:","siroco:","ozma-normal:","hope-entry:","valley-dazzle-",
+            string[] prefixes=["prey:","fiendwar:","siroco:","ozma-normal:","hope-entry:","hope-ticket:","valley-dazzle-",
                 "evildom-entry:","evildom-credit:",LocalCountedDungeon.Prefix,"oculus-entry:","exile-entry:",
-                "exile-entry-ticket:","crow-entry:","crow-restore:","siroco-attempt:","dungeon-special:"];
+                "exile-entry-ticket:","crow-entry:","crow-restore:","siroco-attempt:","dungeon-special:",LocalDungeonSpecialRewardCredits.Prefix];
             using var query=db.StoreCommand();query.Transaction=tx;
             query.CommandText=string.Join(" UNION ALL ",prefixes.Select((_,n)=>
                 $"SELECT receipt_key,CAST(receipt_json AS BLOB) FROM local_receipt_entries WHERE character_id=$id AND receipt_key GLOB $p{n}"));

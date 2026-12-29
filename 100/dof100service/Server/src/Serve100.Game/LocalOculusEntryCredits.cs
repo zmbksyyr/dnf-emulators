@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
-// Appended by offline database maintenance or by the GM quota page; never by a client request.
+// Appended by offline database maintenance, the GM quota page or a spent retry ticket.
 public sealed record LocalOculusEntryCreditReceipt(string Policy,Guid OperationId,ushort CharacterId,
     Guid RunId,long EntryRevision,string EntryInput,DateTimeOffset CreditedAt,long Day,long Week,
     bool ReleaseDaily,bool ReleaseWeekly,string Reason);

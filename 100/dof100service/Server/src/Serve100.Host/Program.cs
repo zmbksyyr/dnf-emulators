@@ -200,6 +200,7 @@ public static class Program
             builder.Services.AddSingleton<LocalAvatarDrillCatalog>();
             builder.Services.AddSingleton<LocalEmblemSocketCatalog>();
             builder.Services.AddSingleton<ILocalInventoryActionCatalog,LocalInventoryActionCatalog>();
+            builder.Services.AddSingleton<ILocalCountTicketCatalog,LocalCountTicketCatalog>();
             builder.Services.AddSingleton<LocalAvatarConversionCatalog>();
             builder.Services.AddSingleton<LocalAvatarDisassemblyCatalog>();
             builder.Services.AddSingleton<LocalEmblemCompoundCatalog>();
@@ -678,6 +679,7 @@ public static class Program
         var titles=new LocalTitleQuestModule(()=>titleBook.Rules);
         routes=LocalInventoryActionModule.Routes(routes,quests,titles,services.GetRequiredService<SqliteStateStore>(),
             services.GetRequiredService<ILocalInventoryActionCatalog>());
+        if(delegatedCombat)routes=LocalCountTicketModule.Routes(routes,services.GetRequiredService<ILocalCountTicketCatalog>());
         routes=titles.Observe(routes);
         routes=LocalAvatarPresetModule.Routes(routes);
         routes=services.GetRequiredService<LocalGuildService>().ScrollRoutes(routes);
@@ -722,6 +724,8 @@ public static class Program
                 services.GetRequiredService<LocalOculusBossEquipmentCatalog>()),executor);
             executor=new LocalOzmaCompoundExecutor(services.GetRequiredService<SqliteStateStore>(),
                 new LocalOzmaCompoundCatalog(services.GetRequiredService<LocalPvfItemTemplates>()),executor);
+            executor=new LocalCountTicketExecutor(assets,services.GetRequiredService<ILocalCountTicketCatalog>(),
+                services.GetRequiredService<ILocalDungeonSpecialRewardCatalog>().DailyLimit,executor);
             executor=new LocalRaidItemExecutor(assets,new LocalRaidItemCatalog(services.GetRequiredService<PvfResourceProvider>(),
                 services.GetRequiredService<LocalPvfItemTemplates>()),executor);
             executor=new LocalTalismanExecutor(services.GetRequiredService<SqliteStateStore>(),

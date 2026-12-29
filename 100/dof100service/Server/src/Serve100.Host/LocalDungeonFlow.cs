@@ -326,7 +326,7 @@ internal static class LocalDungeonFlow
         if(outcome.OculusEntryCounts is {} counts)await Notice(1769,LocalOculusModule.EntryCounters(counts));
         ValueTask Notice(ushort opcode,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
     }
-    private static async ValueTask AbaddonAsync(RouteContext context,ushort sequence,CancellationToken token)
+    internal static async ValueTask AbaddonAsync(RouteContext context,ushort sequence,CancellationToken token)
     {
         var result=await context.Session.SubmitAsync(new LocalAbaddonViewCommand(),token);
         var view=result.Outcome as LocalAbaddonViewOutcome??throw new ProtocolException("Abaddon account view is absent");
