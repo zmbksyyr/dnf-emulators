@@ -434,7 +434,8 @@ public static class Program
                  wisdomEquipment:gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<LocalWisdomEquipmentCatalog>():null,
                  tutorials:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalTutorialCatalog>():null,
                  vending:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalVendingCatalog>():null,
-                 scrollGuilds:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalGuildService>():null));
+                 scrollGuilds:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalGuildService>():null,
+                 titleBook:sp.GetService<LocalTitleBookCatalog>()));
             if(gameplay.LocalAccountEnabled)builder.Services.AddSingleton<IHostedService>(sp=>sp.GetRequiredService<LocalGmOperatorService>());
             if(gameplay.LocalAccountEnabled)
                 builder.Services.AddSingleton<IHostedService>(sp=>
@@ -1009,7 +1010,8 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
     LocalPvfRandomBoxCatalog? randomBoxes=null,LocalPvfAncientHeroLuckyBoxCatalog? ancientHeroLuckyBoxes=null,
     LocalAltarPrizeCatalog? altarPrizes=null,LocalDisguiseCatalog? disguises=null,LocalPvfCharacterRenameCatalog? characterRenames=null,
     LocalPvfCargoStageGiftCatalog? cargoStageGifts=null,
-    LocalWisdomEquipmentCatalog? wisdomEquipment=null,LocalTutorialCatalog? tutorials=null,LocalVendingCatalog? vending=null,LocalGuildService? scrollGuilds=null) : IHostedService
+    LocalWisdomEquipmentCatalog? wisdomEquipment=null,LocalTutorialCatalog? tutorials=null,LocalVendingCatalog? vending=null,LocalGuildService? scrollGuilds=null,
+    LocalTitleBookCatalog? titleBook=null) : IHostedService
 {
     private readonly CancellationTokenSource _watchStop=new();
     private Task _watch=Task.CompletedTask;
@@ -1145,6 +1147,24 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 return (dungeonCount,fateLayouts,fateExchangeCount,fateRewardBoxCount);
             }
             var worldTask=Task.Run(PrepareWorld,cancellationToken);
+            // First C4 restores mood from the title book. First C120 projects quests.
+            // Use only shared PVF data here. No player, session, store or wire access.
+            var entryTask=Task.Run(()=>
+            {
+                var timer=System.Diagnostics.Stopwatch.StartNew();
+                int titles=titleBook?.Rules.Length??0;
+                log.LogInformation("StartupTask Phase=EntryTitleBook Milliseconds={Milliseconds} Titles={Titles}",
+                    Math.Round(timer.Elapsed.TotalMilliseconds,2),titles);
+                timer.Restart();
+                if(templates!.Get(0) is {} template)
+                {
+                    var preview=new LocalCharacter(1,0,"Warm",0,100,1,1,template.Stats,38,1,200,240,5,0,template.SourceHash)
+                        {Gameplay=template.Gameplay with {Initialized=true}};
+                    _=LocalQuestsModule.ProjectionPackets(preview,new LocalAssetsSnapshot(Guid.Empty,1,preview.Id,1,[]),quests!);
+                }
+                log.LogInformation("StartupTask Phase=EntryQuestProjection Milliseconds={Milliseconds}",
+                    Math.Round(timer.Elapsed.TotalMilliseconds,2));
+            },cancellationToken);
             var commerceTask=Task.Run(()=>
             {
                 var timer=System.Diagnostics.Stopwatch.StartNew();
@@ -1170,7 +1190,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                     "SpecialItemsAndCashAvatars",Math.Round(timer.Elapsed.TotalMilliseconds,2));
                 return prepared;
             },cancellationToken);
-            await Task.WhenAll(worldTask,commerceTask,characterResourcesTask,fateTask);
+            await Task.WhenAll(worldTask,commerceTask,characterResourcesTask,fateTask,entryTask);
             var (dungeonCount,fateLayouts,fateExchangeCount,fateRewardBoxCount)=worldTask.Result;
             int commerceCount=commerceTask.Result;
             Phase("WorldAndCommerceJoin");

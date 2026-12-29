@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace Serve100.Game;
 
@@ -12,6 +14,18 @@ public sealed record LocalQuestTicketCompletion(LocalCharacter Character,Immutab
 /// material debits, experience and ordinary item rewards are deliberately absent.</summary>
 public static class LocalQuestTicketRules
 {
+    // Reuse only the immutable definition index, never a player's qualification or reward plan.
+    // A rebuilt catalog has its own backing array and cannot inherit an old index.
+    private static readonly ConditionalWeakTable<LocalQuestTicketQuestDefinition[],Dictionary<ushort,LocalQuestTicketQuestDefinition>> Indexes=new();
+    private static Dictionary<ushort,LocalQuestTicketQuestDefinition> Index(LocalQuestTicketQuestDefinition[] rows)
+    {
+        var byId=new Dictionary<ushort,LocalQuestTicketQuestDefinition>(rows.Length);
+        foreach(var row in rows)
+            if(row is null||row.Id is 0 or >=30000||!byId.TryAdd(row.Id,row))
+                throw new InvalidDataException("Quest ticket catalog is unavailable or invalid");
+        return byId;
+    }
+
     // Native action130 checks the active/manual lists before sending507. Slot
     // qualification quests have a supported ticket path even when their ordinary
     // combat/material objective is unsupported. Project only eligible metadata;
@@ -66,9 +80,9 @@ public static class LocalQuestTicketRules
             ||character.Gameplay.Progression.GrowType>>4>3||(character.Gameplay.Progression.GrowType&15)>5)
             throw new InvalidDataException("Quest ticket requires an initialized valid character");
         if(ticket.UnsupportedReason is {} unsupported)throw new InvalidDataException(unsupported);
-        if(definitions.IsDefault||definitions.IsEmpty&&ticket.Kind!=LocalQuestTicketKind.LevelUp||definitions.Length>=30000||definitions.Any(q=>q is null||q.Id is 0 or >=30000)
-            ||definitions.Select(q=>q.Id).Distinct().Count()!=definitions.Length)
+        if(definitions.IsDefault||definitions.IsEmpty&&ticket.Kind!=LocalQuestTicketKind.LevelUp||definitions.Length>=30000)
             throw new InvalidDataException("Quest ticket catalog is unavailable or invalid");
+        var catalog=Indexes.GetValue(ImmutableCollectionsMarshal.AsArray(definitions)!,Index);
         if(character.Level<ticket.MinimumLevel||character.Level>ticket.MaximumLevel
             ||(ticket.UsableJobs&(1<<character.Job))==0||(ticket.ImpossibleJobs&(1<<character.Job))!=0
             ||ticket.UnableUseGrowTypes.Contains((character.Job,(byte)(character.Gameplay.Progression.GrowType&15))))
@@ -100,7 +114,6 @@ public static class LocalQuestTicketRules
             // The QA75 resource says Lv1..74; QA15/49 explicitly include15/49.
             epicCap=Math.Min(character.Level,ticket.Arguments[0]==75?74:checked((int)ticket.Arguments[0]));
         }
-        var catalog=definitions.ToDictionary(q=>q.Id);
         // This PVF retired6410..6412 but retained6413 as the upper-stage flag,
         // skill-discount effect and scroll reward. Do not fabricate the retired
         // quests or clear the replacement story12313. The latter collides with6413.
@@ -135,7 +148,10 @@ public static class LocalQuestTicketRules
         int eligibleLevel=ticket.Kind==LocalQuestTicketKind.LevelUp&&ticket.LevelUpTarget>character.Level
             ?ticket.LevelUpTarget-1:character.Level;
         int scopeLevelCap=ticket.Kind is LocalQuestTicketKind.Epic or LocalQuestTicketKind.LevelClear?epicCap:ticket.Kind==LocalQuestTicketKind.Gm?Math.Min(90,(int)character.Level):eligibleLevel;
-        var candidates=definitions.Where(Scope).OrderBy(q=>q.MinimumLevel).ThenBy(q=>q.Id).ToArray();
+        var scoped=ticket.Kind==LocalQuestTicketKind.AnyQuest
+            ?explicitIds.Where(catalog.ContainsKey).Select(id=>catalog[id])
+            :definitions.Where(Scope);
+        var candidates=scoped.OrderBy(q=>q.MinimumLevel).ThenBy(q=>q.Id).ToArray();
         var selectedIds=candidates.Select(q=>q.Id).ToHashSet();
         var children=new Queue<ushort>(candidates.SelectMany(q=>q.Children));
         while(children.TryDequeue(out ushort childId))
