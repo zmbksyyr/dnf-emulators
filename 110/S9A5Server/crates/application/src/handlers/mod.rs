@@ -4,6 +4,7 @@ pub(crate) mod dungeons;
 pub(crate) mod equipment;
 pub(crate) mod inventory;
 pub(crate) mod legions;
+pub(crate) mod mail;
 pub(crate) mod quests;
 pub(crate) mod settings;
 pub(crate) mod shops;

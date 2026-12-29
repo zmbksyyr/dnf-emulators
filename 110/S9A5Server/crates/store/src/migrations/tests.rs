@@ -87,6 +87,68 @@ fn shortcut_stacks_upgrade_preserves_items_and_can_retry() -> Result<()> {
 }
 
 #[test]
+fn system_mail_upgrade_from_v2_rolls_back_and_preserves_recipients() -> Result<()> {
+    let mut db = Connection::open_in_memory()?;
+    db.execute_batch("PRAGMA foreign_keys=ON")?;
+    for script in &MIGRATIONS[..2] {
+        db.execute_batch(script)?;
+    }
+    db.execute_batch(
+        "INSERT INTO accounts VALUES(17);
+         INSERT INTO characters(id,account,slot,state) VALUES(5,17,0,'{}');
+         INSERT INTO character_assets(character_id,revision,gold) VALUES(5,3,100);",
+    )?;
+    {
+        let tx = db.transaction()?;
+        tx.execute_batch("CREATE INDEX system_mail_inbox ON characters(slot)")?;
+        assert!(apply(&tx).is_err());
+    }
+    assert_eq!(version(&db)?, 2);
+    assert!(db.prepare("SELECT * FROM system_mail").is_err());
+    for _ in 0..2 {
+        let tx = db.transaction()?;
+        assert!(!apply(&tx)?);
+        assert_eq!(version(&tx)?, VERSION);
+        assert_eq!(
+            tx.query_row("SELECT count(*) FROM system_mail", [], |r| r
+                .get::<_, i32>(0))?,
+            0
+        );
+        let stored = tx.query_row(
+            "SELECT account,slot,a.revision,gold FROM characters c
+             JOIN character_assets a ON a.character_id=c.id WHERE c.id=5",
+            [],
+            |r| {
+                Ok((
+                    r.get::<_, u16>(0)?,
+                    r.get::<_, u16>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                ))
+            },
+        )?;
+        assert_eq!(stored, (17, 0, 3, 100));
+        assert!(
+            tx.execute(
+                "INSERT INTO system_mail VALUES(9,'origin',1,1,100,'pending')",
+                [],
+            )
+            .is_err()
+        );
+        assert!(
+            tx.prepare("PRAGMA foreign_key_check")?
+                .query([])?
+                .next()?
+                .is_none()
+        );
+        tx.commit()?;
+    }
+    db.execute_batch("ALTER TABLE system_mail DROP COLUMN quantity")?;
+    assert!(apply(&db.transaction()?).is_err());
+    Ok(())
+}
+
+#[test]
 fn rejects_unknown_and_newer_databases_without_writes() -> Result<()> {
     for (id, start) in [
         (0, 0),

@@ -5,6 +5,7 @@ mod dungeons;
 mod equipment;
 mod inventory;
 mod legions;
+mod mail;
 mod mainline;
 mod settings;
 mod shared_materials;

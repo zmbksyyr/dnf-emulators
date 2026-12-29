@@ -6,6 +6,7 @@ const APPLICATION_ID: i32 = i32::from_be_bytes(*b"S9A5");
 const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/001_initial.sql"),
     include_str!("../../migrations/002_shortcut_stacks.sql"),
+    include_str!("../../migrations/003_system_mail.sql"),
 ];
 pub(crate) const VERSION: i32 = MIGRATIONS.len() as i32;
 
@@ -86,6 +87,7 @@ fn validate(db: &Connection) -> Result<()> {
         "SELECT character_id,dungeon_id,state FROM solo_runs",
         "SELECT character_id,run_id,ground_key FROM solo_drop_receipts",
         "SELECT character_id,state FROM island_runs",
+        "SELECT character_id,source,template,quantity,expires_at,state FROM system_mail",
     ] {
         // SQLite 在执行语句时才会核对另一连接提交的结构变更。只校验表和列，不读业务行。
         db.prepare(&format!("{sql} LIMIT 0"))
