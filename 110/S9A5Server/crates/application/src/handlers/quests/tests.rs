@@ -5,6 +5,246 @@ use resources::dungeons::{PvfDungeon, SoloDungeon};
 use wire::a;
 
 #[test]
+fn town_clear_map_claim_reports_only_new_experience() -> Result<()> {
+    let mut app = App::fixture(std::path::Path::new(":memory:"), None)?;
+    // 奖励超过剩余经验，确认应答使用实际入账值。
+    app.resources.catalog.experience = vec![0, 1000, 2000];
+    app.resources.milestones = resources::quests::milestones::MilestoneCatalog::parse(
+        br#"[{"id":19,"name":"Clear courtyard","target":1,"client_quest":35019,
+              "gold":25,"experience":357,"solo":{"kind":"clear_map","dungeon":990,"map":991}}]"#,
+        &app.resources.items,
+    )?;
+    app.resources.quests.client_quests = vec![19];
+    let (mut session, _) = login(&app, 11, 1);
+    let character = session.selected.unwrap();
+    session.refresh_role(app.db.change(character, |role| {
+        role.level = 2;
+        role.experience = Some(1800);
+        role.skills.clear();
+        Ok(role.clone())
+    })?);
+    let [lo, hi] = 35019u16.to_le_bytes();
+    let accept = [31, 0, lo, hi];
+    let claim = [34, 0, lo, hi, 0, 0, 0, 0, 0, 0];
+    app.dispatch(&mut session, 31, &accept, 1)?;
+    assert!(app.dispatch(&mut session, 34, &claim, 2).is_err());
+    app.db.record_progress(character, 19, |progress| {
+        progress.advance(1);
+        Ok(())
+    })?;
+    app.dispatch(&mut session, 31, &accept, 3)?;
+    let before = app.db.assets(character)?.gold;
+    for (now, expected) in [(4, 200), (5, 0)] {
+        let reply = app.dispatch(&mut session, 34, &claim, now)?;
+        let ack = &reply[0];
+        assert_eq!((ack.kind, ack.id), (1, 34));
+        assert_eq!(&ack.body[..4], &[1, lo, hi, 0]);
+        assert_eq!(wire::u32at(&ack.body, 4)?, expected);
+        assert_eq!(&ack.body[8..], &[0, 0, 0]);
+        assert_eq!(reply.iter().any(|p| p.kind == 0 && p.id == 37), expected != 0);
+        assert_eq!(app.db.get(character)?.experience, Some(2000));
+        let assets = app.db.assets(character)?;
+        assert_eq!(assets.gold, before + 25);
+        assert_eq!(reply[1].id, 13);
+        if expected != 0 {
+            assert_eq!(reply[2], inventory::gold_update(&assets));
+            assert_eq!(reply[3].id, 37);
+        } else {
+            assert!(!reply.iter().any(|p| p.id == 14));
+        }
+    }
+    Ok(())
+}
+
+fn story_gate_fixture(case: &str) -> Result<(App, Session)> {
+    let path = std::env::temp_dir().join(format!("s9a5-story-gate-{case}-{}.json", std::process::id()));
+    std::fs::write(
+        &path,
+        br#"{"id":990,"town":39,"area":0,"rooms":[{"cell":[0,0],"map":991,
+            "monsters":[{"ordinal":1,"template":992,"level":1,"boss":true}]}]}"#,
+    )?;
+    let next_path = path.with_extension("next.json");
+    std::fs::write(
+        &next_path,
+        br#"{"id":993,"town":39,"area":0,"minimum_level":6,"rooms":[{"cell":[0,0],"map":994,
+            "monsters":[{"ordinal":1,"template":995,"level":1,"boss":true}]}]}"#,
+    )?;
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        solo_dungeon: Some(SoloConfig::Routes(vec![
+            SoloConfig::File(path.clone()), SoloConfig::File(next_path.clone()),
+        ])),
+        ..Config::default()
+    })?;
+    std::fs::remove_file(path)?;
+    std::fs::remove_file(next_path)?;
+    app.resources.catalog.experience = (0..110).map(|n| n * 1000).collect();
+    app.resources.milestones = resources::quests::milestones::MilestoneCatalog::parse(
+        br#"[{"id":19,"name":"Courtyard","target":1,"client_quest":35019,"gold":32,
+              "experience":87,"solo":{"kind":"clear_map","dungeon":990,"map":991}},
+             {"id":20,"name":"Next","target":1,"client_quest":35020,"gold":1,"requires":19,"solo":{"kind":"clear","dungeon":993}}]"#,
+        &app.resources.items,
+    )?;
+    app.resources.quests.client_quests = vec![19, 20];
+    let (mut session, _) = login(&app, 11, 1);
+    let character = session.selected.unwrap();
+    session.refresh_role(app.db.change(character, |role| {
+        role.level = 5;
+        role.experience = Some(4950);
+        role.skills.clear();
+        Ok(role.clone())
+    })?);
+    session.loc = wire::town::Location::new(39, 0, 1, 1);
+    let permissions = app.solo_permissions(&session)?;
+    assert_eq!(wire::u16at(&permissions.body, 0)?, 2);
+    app.db.accept_quest(character, 19, None)?;
+    app.db.record_progress(character, 19, |p| {
+        p.advance(1);
+        Ok(())
+    })?;
+    let mut run = Run::new(1, 10, &app.resources.solo_dungeons[&990][0]);
+    run.loaded = true;
+    run.cleared = Some(11);
+    session.scene = Scene::Solo;
+    session.solo = Some(run);
+    assert!(app.solo_routes_here(&session, None).is_empty());
+    Ok((app, session))
+}
+
+#[test]
+fn settled_story_claim_and_successor_refresh_the_entrance_without_leaving() -> Result<()> {
+    let (app, mut session) = story_gate_fixture("claim")?;
+    let character = session.selected.unwrap();
+    session.solo.as_mut().unwrap().settled = true;
+    assert!(app.solo_routes_here(&session, Some(0)).is_empty());
+    let checkpoint = session.solo.clone();
+    // 合成定义只验证通过剧情资格检查以后的事务和投影。
+    for (op, id, first) in [(34u16, 35019u16, true), (31, 35020, false), (34, 35019, false)] {
+        let mut body = op.to_le_bytes().to_vec();
+        body.extend(id.to_le_bytes());
+        if op == 34 {
+            body.resize(10, 0);
+        }
+        let entry = app.resources.milestones.quest(id).unwrap();
+        let reply = app.quest_request(&mut session, character, op, &body, entry, None)?;
+        let refreshed = reply.last().unwrap();
+        assert_eq!(refreshed.id, 5);
+        assert_eq!(wire::u16at(&refreshed.body, 0)?, 3);
+        assert_eq!(wire::u32at(&refreshed.body, 12)?, 993);
+        assert_eq!(session.scene, Scene::Solo);
+        assert_eq!(session.solo, checkpoint);
+        if op == 34 {
+            assert_eq!(reply.iter().any(|p| p.id == 37), first);
+            assert_eq!(reply[0].body[3], 0);
+            assert_eq!(wire::u32at(&reply[0].body, 4)?, if first { 87 } else { 0 });
+            assert_eq!(reply.iter().any(|p| p.id == 14), first);
+        }
+    }
+    assert!(app.db.progress(character, 20)?.accepted);
+    assert_eq!(app.db.get(character)?.experience, Some(5037));
+    Ok(())
+}
+
+#[test]
+fn town_clear_map_equipment_claim_uses_the_freed_slot_once() -> Result<()> {
+    use game::inventory::BAG_EQUIPMENT_PAGE;
+    let (mut app, mut session) = story_gate_fixture("gear")?;
+    let character = session.selected.unwrap();
+    session.solo = None;
+    session.scene = Scene::Town;
+    app.resources.items.append_debug_items(br#"[{
+        "template":501,"name":"Shoes","max_stack":1,"equipment_slot":5,
+        "client_equipment":{"template":810501,"durability":30}
+    }]"#)?;
+    let mut entry: Milestone = serde_json::from_value(serde_json::to_value(
+        app.resources.milestones.quest(35019).unwrap(),
+    )?)?;
+    entry.items.push(RewardItem { template: 501, quantity: 1 });
+    let [lo, hi] = 35019u16.to_le_bytes();
+    let claim = |session: &mut Session| {
+        app.quest_request(session, character, 34, &[34, 0, lo, hi, 0, 0, 0, 0, 0, 0], &entry, None)
+    };
+    let full = app.db.edit_assets(character, app.db.asset_revision(character)?, |assets, _| {
+        let used = assets.items.iter().filter(|item| {
+            item.position.container == Container::Bag && item.position.slot < BAG_EQUIPMENT_PAGE
+        }).count();
+        for _ in used..usize::from(BAG_EQUIPMENT_PAGE) {
+            assets.grant(app.resources.items.get(501)?, 1, serde_json::Value::Null)?;
+        }
+        Ok(())
+    })?;
+    let original = app.db.progress(character, entry.id)?;
+    assert_eq!(claim(&mut session).unwrap_err().root_cause().to_string(), "背包空间不足");
+    assert_eq!(app.db.assets(character)?, full);
+    assert_eq!(app.db.progress(character, entry.id)?, original);
+    let freed = full.items.iter().rev().find(|item| item.template == 501).unwrap();
+    let slot = inventory::client_bag_slot(freed).unwrap();
+    app.db.edit_assets(character, full.revision, |assets, _| {
+        let index = assets.items.iter().position(|item| item.position == freed.position).unwrap();
+        assets.take(index, 1)?;
+        Ok(())
+    })?;
+    let reply = claim(&mut session)?;
+    let saved = app.db.assets(character)?;
+    assert_eq!(saved.gold, full.gold + entry.gold);
+    let added = saved.items.iter().find(|item| item.position == freed.position).unwrap();
+    assert_ne!(added.id, freed.id);
+    assert_eq!(added.template, 501);
+    assert_eq!(reply[1].id, 14);
+    assert_eq!(reply[1], inventory::bag_slot_update(slot, freed.position, &saved, &app.resources.items)?);
+    assert_eq!(reply[2], inventory::gold_update(&saved));
+    assert_eq!(reply[3].id, 37);
+    assert!(!reply.iter().any(|p| p.id == 13));
+    let retry = claim(&mut session)?;
+    assert_eq!(retry[1].id, 13);
+    assert!(!retry.iter().any(|p| matches!(p.id, 14 | 37)));
+    assert_eq!(app.db.assets(character)?, saved);
+    Ok(())
+}
+
+#[test]
+fn settled_collection_updates_consumed_slots_without_a_bag_snapshot() -> Result<()> {
+    let (mut app, mut session) = story_gate_fixture("collection")?;
+    let character = session.selected.unwrap();
+    session.solo.as_mut().unwrap().settled = true;
+    // 合成收集定义仅验证通过剧情资格检查后的交付，不开放配置任务的副本入口。
+    app.resources.items.append_debug_items(
+        br#"[{"template":904,"name":"Seal","max_stack":10,"client_material":904,"bag_page":"quest"}]"#,
+    )?;
+    app.resources.milestones = resources::quests::milestones::MilestoneCatalog::parse(
+        br#"[{"id":19,"name":"Recover seal","target":1,"client_quest":35019,"gold":32,"experience":10,
+            "collection":{"required":[{"template":904,"quantity":1}],"sources":[
+                {"dungeon":990,"monster":992,"template":904,"quantity":1,"percent":100}
+            ]}}]"#,
+        &app.resources.items,
+    )?;
+    app.resources.quests.client_quests = vec![19];
+    app.db.edit_assets(character, 0, |assets, _| {
+        assets.grant(app.resources.items.get(904)?, 1, serde_json::Value::Null)
+    })?;
+    let before = app.db.assets(character)?;
+    let entry = app.resources.milestones.quest(35019).unwrap();
+    let [lo, hi] = 35019u16.to_le_bytes();
+    let body = [34, 0, lo, hi, 0, 0, 0, 0, 0, 0];
+    let reply = app.quest_request(&mut session, character, 34, &body, entry, None)?;
+    let saved = app.db.assets(character)?;
+    assert_eq!(saved.gold, before.gold + 32);
+    assert!(!saved.items.iter().any(|item| item.template == 904));
+    assert_eq!(reply[0], wire::quests::collection_claim(35019, &[(BAG_QUEST_SLOTS.start, 1)])?);
+    assert_eq!(reply[1].id, 14);
+    assert_eq!(wire::u16at(&reply[1].body, 3)?, BAG_QUEST_SLOTS.start + 1);
+    assert_eq!(wire::u32at(&reply[1].body, 5)?, u32::MAX);
+    assert_eq!(reply[2], wire::inventory::gold_update(&saved));
+    assert_eq!(reply[3].id, 37);
+    assert!(!reply.iter().any(|packet| packet.id == 13));
+    let retry = app.quest_request(&mut session, character, 34, &body, entry, None)?;
+    assert_eq!(retry[1].id, 13);
+    assert!(!retry.iter().any(|packet| packet.id == 14));
+    assert_eq!(app.db.assets(character)?, saved);
+    Ok(())
+}
+
+#[test]
 fn pending_answer_only_applies_to_its_own_claim_preview() {
     let id = 3868;
     let key = resources::quests::quest_progress_id(id);
@@ -631,7 +871,12 @@ fn v50_solo_quest_claim_is_scoped_and_replay_safe() {
         }
         let role = app.db.get(character).unwrap();
         let response = app.dispatch(&mut session, 34, &body, 106).unwrap();
-        assert_eq!(response[0], quests::acknowledgment(34, id, 0));
+        if id == 3169 && matches!(quest.progress.solo, Some(SoloObjective::ClearMap { .. })) {
+            assert_eq!(response[0], quests::ordinary_claim(id, 0));
+            assert_eq!(response.last().unwrap().id, 5);
+        } else {
+            assert_eq!(response[0], quests::acknowledgment(34, id, 0));
+        }
         assert_eq!(app.db.assets(character).unwrap(), assets);
         assert_eq!(app.db.get(character).unwrap().experience, role.experience);
     }

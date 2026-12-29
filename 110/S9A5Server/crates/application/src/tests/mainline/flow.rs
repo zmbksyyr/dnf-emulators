@@ -10,6 +10,11 @@ fn command(app: &App, s: &mut Session, op: u16, id: u16, tail: &[u8]) -> Result<
     body.extend(id.to_le_bytes());
     body.extend(tail);
     let packets = app.dispatch(s, op, &body, 100)?;
+    if op == 33 && tail == [0; 5]
+        && app.resources.quests.native_quests.get(id).is_some_and(|q| q.is_plain_epic_meeting())
+    {
+        assert_eq!(packets, [quests::acknowledgment(33, id, 0)]);
+    }
     ensure!(
         packets
             .iter()

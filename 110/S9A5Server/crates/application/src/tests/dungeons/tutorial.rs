@@ -762,7 +762,12 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
             claim.extend(id.to_le_bytes());
             claim.extend([255, 255, 1, 0, 255, 255]);
             let replay = app.dispatch(&mut session, 34, &claim, 105)?;
-            assert_eq!(replay[0], wire::quests::delivery_claim(id, &[])?);
+            let expected = if quest.epic && quest.delivery_dungeon.is_none() {
+                wire::quests::town_delivery_claim(id, &[], 0)?
+            } else {
+                wire::quests::delivery_claim(id, &[])?
+            };
+            assert_eq!(replay[0], expected);
             assert_eq!(app.db.assets(role.id)?, assets);
             assert_eq!(app.db.get(role.id)?.experience, saved.experience);
         }
