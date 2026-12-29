@@ -166,6 +166,7 @@ impl App {
                 }
                 34 => {
                     let base = self.main_bag_template_for(&role)?;
+                    let mut before_grant = None;
                     let (saved, assets, updated) = tx.claim_progress(
                         entry.id,
                         revision.context("缺少任务资产版本")?,
@@ -186,7 +187,7 @@ impl App {
                                 )?;
                                 progress.completed = entry.target;
                             }
-                            let first_id = assets.next_item_id;
+                            before_grant = Some((assets.next_item_id, assets.gold));
                             self.grant_quest_reward(
                                 entry,
                                 progress,
@@ -195,23 +196,7 @@ impl App {
                                 &character_rewards,
                                 native.is_some_and(|q| q.force_trade_attach),
                                 tx.now_secs(),
-                            )?;
-                            // 城镇清图只奖一件装备时，按新实例定位，避免选中已有的同模板装备。
-                            if ordinary_claim && session.scene == Scene::Town
-                                && matches!(entry.solo, Some(SoloObjective::ClearMap { .. }))
-                                && native.is_none_or(|q| q.epic)
-                                && entry.items.len() + character_rewards.len() == 1
-                                && first_id.checked_add(1) == Some(assets.next_item_id)
-                                && let Some(item) = assets.items.iter()
-                                    .find(|item| item.identity() == (character, first_id))
-                                && self.resources.items.get(item.template)?.ordinary_shop_equipment()
-                                && let Some(slot) = inventory::client_bag_slot(item)
-                            {
-                                reward.push(inventory::bag_slot_update(
-                                    slot, item.position, assets, &self.resources.items,
-                                )?);
-                            }
-                            Ok(())
+                            )
                         },
                         (experience != 0 || awakening.is_some()).then_some(
                             |role: &mut game::Role, assets: &Assets| {
@@ -221,6 +206,47 @@ impl App {
                             },
                         ),
                     )?;
+                    // 只按首次发奖新建的实例顺序同步。实物无法全部定位时保留背包快照。
+                    let mut story_slots = false;
+                    if let Some((first_id, old_gold)) = before_grant {
+                        let town = ordinary_claim && session.scene == Scene::Town
+                            && matches!(entry.solo, Some(SoloObjective::ClearMap { .. }))
+                            && native.is_none_or(|q| q.epic)
+                            && entry.items.len() + character_rewards.len() == 1
+                            && first_id.checked_add(1) == Some(assets.next_item_id);
+                        let story = settled && assets.gold > old_gold && collection.is_none()
+                            && choices == 0 && awakening.is_none()
+                            && native.is_some_and(|q| q.epic && match q.objective {
+                                Objective::Battle(SoloObjective::Clear { .. }) => q.minimum_room_transitions == 0
+                                    && self.resources.quests.native_quests.scripts().get(&quest).is_some_and(|script| {
+                                        script.condition == "[condition under clear]" && script.subtype == Some(11)
+                                    }),
+                                Objective::Battle(SoloObjective::Kill { .. }) => q.progress.target == 1,
+                                Objective::Battle(SoloObjective::ClearMap { .. }) => q.dungeon_movie.is_some(),
+                                _ => false,
+                            });
+                        if story {
+                            let count = entry.items.iter().chain(character_rewards.iter().copied())
+                                .map(|item| i64::from(item.quantity)).sum::<i64>();
+                            story_slots = first_id.checked_add(count) == Some(assets.next_item_id);
+                        }
+                        if town || story_slots {
+                            for id in first_id..assets.next_item_id {
+                                if let Some(item) = assets.items.iter().find(|item| item.identity() == (character, id))
+                                    && self.resources.items.get(item.template)?.ordinary_shop_equipment()
+                                    && let Some(slot) = inventory::client_bag_slot(item)
+                                {
+                                    reward.push(inventory::bag_slot_update(
+                                        slot, item.position, &assets, &self.resources.items,
+                                    )?);
+                                } else {
+                                    reward.clear();
+                                    story_slots = false;
+                                    break;
+                                }
+                            }
+                        }
+                    }
                     // 只在首次交付的同一事务内登记 QST 联动历史，不复发奖励或执行觉醒。
                     if let Some(definition) = native.filter(|_| !states[&entry.id].claimed) {
                         for linked in definition.cascade_for(role.grow, role.stage) {
@@ -254,7 +280,7 @@ impl App {
                     let update_slots = (session.scene == Scene::Town || settled) && !consumed.is_empty()
                         && !delivery && native.is_none_or(|q| q.epic)
                         && entry.items.is_empty() && character_rewards.is_empty();
-                    if (report_credit || update_slots) && gold > 0 && !states[&entry.id].claimed {
+                    if (report_credit || update_slots || story_slots) && gold > 0 && !states[&entry.id].claimed {
                         gold_update = Some(inventory::gold_update(&assets));
                     }
                     if update_slots {
@@ -263,7 +289,7 @@ impl App {
                                 slot + 1, game::inventory::Position::bag(slot)?, &assets, &self.resources.items,
                             )?);
                         }
-                    } else if reward.is_empty() {
+                    } else if reward.is_empty() && !story_slots {
                         reward.push(inventory::main_inventory(
                             base,
                             &assets,
@@ -275,10 +301,12 @@ impl App {
                 }
                 _ => anyhow::bail!("无效任务命令"),
             };
-            // 普通主线会面只确认刚保存的目标。完整任务列表在交付后刷新。
+            // 普通主线会面和单目标城镇演出只确认刚保存的进度，交付时再刷新任务列表。
             if op == 33 && session.scene == Scene::Town
-                && native.is_some_and(Quest::is_plain_epic_meeting)
                 && quests::is_range_confirmation(body)
+                && native.is_some_and(|q| q.is_plain_epic_meeting()
+                    || (q.epic && entry.target == 1 && !range_target
+                        && matches!(q.objective, Objective::Cinematic { .. })))
             {
                 return Ok(vec![quests::acknowledgment(
                     op, quest, entry.target.saturating_sub(saved.completed),

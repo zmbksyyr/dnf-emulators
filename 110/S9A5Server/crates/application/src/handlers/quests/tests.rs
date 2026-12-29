@@ -959,6 +959,125 @@ fn v50_solo_clear_quest_ack_uses_persisted_progress() {
 }
 
 #[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本版原始资源"]
+fn v50_settled_story_payout_uses_new_gear_and_wallet_once() -> Result<()> {
+    let app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(PvfConfig {
+            path: std::env::var_os("S9A5_PVF_INPUT").context("缺少 PVF")?.into(),
+        }),
+        ..Config::default()
+    })?;
+    let catalog = &app.resources.quests.native_quests;
+    let prepare = |id: u16, slot| -> Result<_> {
+        let (mut s, _) = login(&app, 11, slot);
+        let character = s.selected.unwrap();
+        let q = catalog.get(id).with_context(|| format!("缺少任务 {id}"))?;
+        let (dungeon, _) = app.resources.quests.story_room(q).with_context(|| format!("缺少剧情入口 {id}"))?;
+        let route = app.resources.solo_dungeons[&dungeon].iter()
+            .find(|route| route.story_quest() == Some(id.into())).unwrap();
+        let ending: SoloDungeon = serde_json::from_value(serde_json::json!({
+            "id":dungeon, "town":route.town, "area":route.area, "maze":route.maze,
+            "rooms":[{"cell":[0,0],"map":route.rooms.last().unwrap().final_map()}],
+        }))?;
+        let mut run = Run::new(7, 100, &ending);
+        run.loaded = true;
+        run.cleared = Some(102);
+        run.settled = true;
+        s.scene = Scene::Solo;
+        s.solo = Some(run);
+        let level = q.level.0;
+        s.refresh_role(app.db.change(character, |role| {
+            role.level = level;
+            role.experience = Some(app.resources.catalog.experience[usize::from(level - 1)]);
+            role.skills.clear();
+            Ok(role.clone())
+        })?);
+        for &prior in &catalog.scripts()[&id].prerequisites[0] {
+            app.db.record_progress(character, resources::quests::quest_progress_id(prior.try_into()?), |p| {
+                p.claimed = true;
+                Ok(())
+            })?;
+        }
+        app.db.record_progress(character, q.progress.id, |p| {
+            p.accepted = true;
+            p.completed = q.progress.target;
+            Ok(())
+        })?;
+        let [lo, hi] = id.to_le_bytes();
+        Ok((s, character, q, [34, 0, lo, hi, 255, 255, 1, 0, 255, 255]))
+    };
+    for (id, gear) in [(3526, 0), (3543, 3), (3571, 0), (3596, 1), (3598, 0), (3599, 0), (4861, 0)] {
+        let (mut s, character, q, body) = prepare(id, 1)?;
+        let role = app.db.get(character)?;
+        let templates: Vec<_> = q.progress.items.iter().chain(q.rewards_for_character(role.job, role.grow))
+            .flat_map(|item| std::iter::repeat_n(item.template, item.quantity as usize)).collect();
+        assert_eq!(templates.len(), gear, "Q{id}");
+        let before = if gear > 0 {
+            // 固定装备和职业装备均预置同款，发奖时不能同步到旧格。
+            app.db.edit_assets(character, app.db.asset_revision(character)?, |assets, _| {
+                for &template in &templates {
+                    assets.grant(app.resources.items.get(template)?, 1, serde_json::Value::Null)?;
+                }
+                Ok(())
+            })?
+        } else {
+            app.db.assets(character)?
+        };
+        let reply = app.dispatch(&mut s, 34, &body, 103).with_context(|| format!("交付 {id}"))?;
+        let saved = app.db.assets(character)?;
+        assert_eq!(saved.gold - before.gold, catalog.gold(q, q.level.0).unwrap());
+        assert_eq!(saved.next_item_id - before.next_item_id, gear as i64, "Q{id}");
+        let mut updates = Vec::new();
+        for (index, template) in templates.into_iter().enumerate() {
+            let old = before.items.iter().find(|it| it.template == template).unwrap();
+            assert!(saved.items.contains(old));
+            let serial = before.next_item_id + index as i64;
+            let item = saved.items.iter().find(|it| it.identity() == (character, serial)).unwrap();
+            assert_eq!(item.template, template);
+            assert_ne!(item.position, old.position);
+            updates.push(inventory::bag_slot_update(
+                inventory::client_bag_slot(item).unwrap(), item.position, &saved, &app.resources.items,
+            )?);
+        }
+        updates.push(inventory::gold_update(&saved));
+        let ack = match id {
+            3599 | 4861 => quests::cinematic_claim(id),
+            3543 => quests::acknowledgment(34, id, 0),
+            _ => quests::hunt_claim(id, id != 3571),
+        };
+        assert_eq!(reply[0], ack);
+        assert_eq!(reply[1].id, 14, "Q{id}");
+        assert_eq!(reply[1..=updates.len()], updates);
+        assert_eq!(reply[updates.len() + 1].id, 37);
+        assert!(!reply.iter().any(|p| p.id == 13));
+        let retry = app.dispatch(&mut s, 34, &body, 104)?;
+        assert_eq!(retry[0], reply[0]);
+        assert_eq!(retry[1].id, 13);
+        assert!(!retry.iter().any(|p| matches!(p.id, 14 | 37)));
+        assert_eq!(app.db.assets(character)?, saved);
+    }
+    // 未结算、另有过图次数要求或普通清图都保留快照。
+    let (mut s, _, _, body) = prepare(3526, 3)?;
+    s.solo.as_mut().unwrap().settled = false;
+    assert_eq!(app.dispatch(&mut s, 34, &body, 103)?[1].id, 13);
+    let (mut s, _, _, body) = prepare(13130, 3)?;
+    assert_eq!(app.dispatch(&mut s, 34, &body, 103)?[1].id, 13);
+    let (mut s, character, _, body) = prepare(3170, 2)?;
+    let plain = app.dispatch(&mut s, 34, &body, 103)?;
+    assert_eq!(plain[1].id, 13);
+    assert_eq!(plain[2], inventory::gold_update(&app.db.assets(character)?));
+    // 混合奖励即使已定位前几件装备，也不能只推送部分槽位。
+    let (mut s, character, q, body) = prepare(3543, 2)?;
+    let mut mixed: Milestone = serde_json::from_value(serde_json::to_value(&q.progress)?)?;
+    mixed.items.push(catalog.get(3169).unwrap().progress.items[0].clone());
+    let reply = app.quest_request(&mut s, character, 34, &body, &mixed, Some(q))?;
+    assert_eq!(reply[1].id, 13);
+    assert!(!reply.iter().any(|p| p.id == 14));
+    Ok(())
+}
+
+#[test]
 #[ignore = "需要 S9A5_PVF_INPUT 指向本地 雾神版本原始 PVF"]
 fn v50_solo_quest_claim_is_scoped_and_replay_safe() {
     let path = std::env::var_os("S9A5_PVF_INPUT").unwrap().into();
