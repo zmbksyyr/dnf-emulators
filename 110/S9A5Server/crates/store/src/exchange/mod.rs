@@ -60,6 +60,10 @@ impl Store {
                 sources.iter().zip(offers).all(|(a, o)| a.revision == o.revision),
                 StoreError::AssetRevisionConflict
             );
+            ensure!(
+                crate::social::read(tx, roles[0].id, roles[1].id)?.can_contact,
+                "接收者已拒绝交易邀请"
+            );
             let next = exchange(sources.each_ref(), offers, first.now_secs)?;
             let output = project(roles.each_ref(), next.each_ref())?;
             for ((scope, before), after) in [first, second].into_iter().zip(sources).zip(next) {

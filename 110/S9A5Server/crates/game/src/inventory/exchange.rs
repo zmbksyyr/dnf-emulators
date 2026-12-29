@@ -86,16 +86,21 @@ pub fn exchange_stacks(
             "接收方将入共享材料库"
         );
     }
-    // 双方都先扣出，满页才能互相腾位。接收方合堆或用自身序号分配新实物。
+    // 双方都先扣出，满页才能互相腾位。整堆换手保留来源，仅拆分产生新编号。
     let mut next = sources.map(Clone::clone);
-    for (assets, offer) in next.iter_mut().zip(offers) {
+    let mut whole = [None, None];
+    for (i, (assets, offer)) in next.iter_mut().zip(offers).enumerate() {
         let index = assets.index(Position::bag(offer.slot)?).context("报价槽为空")?;
         assets.items[index].trade_lock_until = None; // 已复核未锁定或等待期已满。
-        assets.take(index, offer.quantity)?;
+        if offer.quantity == offer.stack {
+            whole[1 - i] = Some(assets.items.remove(index));
+        } else {
+            assets.take(index, offer.quantity)?;
+        }
     }
-    for (assets, incoming) in next.iter_mut().zip(offers.into_iter().rev()) {
+    for ((assets, incoming), moved) in next.iter_mut().zip(offers.into_iter().rev()).zip(whole) {
         let definition = catalog.get(incoming.template)?;
-        assets.grant_with_merge(definition, incoming.quantity, Value::Null, |item| {
+        assets.grant_with_merge(definition, incoming.quantity, Value::Null, moved, |item| {
             item.plain_unlocked_stack(now)
         })?;
         // 与仓储读回顺序相同，空出的较早槽位不能排在已有堆叠之后。

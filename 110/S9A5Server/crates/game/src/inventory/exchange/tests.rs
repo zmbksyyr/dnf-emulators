@@ -73,12 +73,13 @@ fn full_bags_swap_only_after_both_debits_and_roll_back_late_failure() -> Result<
     assert_eq!([&a, &b], original.each_ref());
     let second = b.offer_stack(&catalog, 120, 10, 1)?;
     let next = exchange_stacks(&catalog, [&a, &b], [first, second], 1)?;
-    for (assets, expected) in next.iter().zip([902, 901]) {
+    for ((assets, expected), incoming) in next.iter().zip([902, 901]).zip([second, first]) {
         let slot = Position::bag(120)?;
         let item = assets.items.iter().find(|item| item.position == slot).unwrap();
         assert_eq!(assets.items.len(), BAG_MATERIAL_SLOTS.len());
         assert_eq!((item.template, item.quantity), (expected, 10));
-        assert_eq!(item.identity(), (assets.character, a.next_item_id));
+        assert_eq!(item.identity(), (incoming.origin_character, incoming.id));
+        assert_eq!(assets.next_item_id, a.next_item_id);
     }
     Ok(())
 }

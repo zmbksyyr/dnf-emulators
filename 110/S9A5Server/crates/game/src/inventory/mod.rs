@@ -744,7 +744,7 @@ impl Assets {
         quantity: u32,
         metadata: Value,
     ) -> Result<()> {
-        self.grant_with_merge(definition, quantity, metadata, |_| true)
+        self.grant_with_merge(definition, quantity, metadata, None, |_| true)
     }
 
     fn grant_with_merge(
@@ -752,6 +752,7 @@ impl Assets {
         definition: &ItemDefinition,
         quantity: u32,
         metadata: Value,
+        mut moved: Option<Item>,
         can_merge: impl Fn(&Item) -> bool,
     ) -> Result<()> {
         ensure!(
@@ -855,7 +856,13 @@ impl Assets {
                 } else {
                     metadata.clone()
                 };
-                self.insert_stack(definition.template, position, quantity, item_metadata)?;
+                if let Some(mut item) = moved.take() {
+                    item.quantity = quantity;
+                    item.position = position;
+                    self.items.push(item);
+                } else {
+                    self.insert_stack(definition.template, position, quantity, item_metadata)?;
+                }
                 remaining -= quantity;
             }
         }
