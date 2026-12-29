@@ -27,8 +27,6 @@ pub struct BattleProgress {
     tutorial_exit: Option<(resources::TownSpawn, u16)>,
     pub experience: u32,
     capture_clear_potion: bool,
-    immediate_clear: Option<Reward>,
-    tournament_rounds: Option<u8>,
     pub cleared: bool,
     pub cleared_map: Option<u32>,
 }
@@ -271,15 +269,14 @@ impl App {
                 boss: battle_progress.boss,
                 clears_dungeon: battle_progress.cleared,
             });
-            let award = (kill.is_some() || battle_progress.immediate_clear.is_some()
-                || battle_progress.capture_clear_potion).then(|| {
+            let award = (kill.is_some() || battle_progress.capture_clear_potion).then(|| {
                 self.battle_award(
                     character,
                     now,
                     battle_progress.capture_clear_potion,
                     &mut next.epic_fame_floor,
                     None,
-                    kill.into_iter().chain(battle_progress.immediate_clear),
+                    kill,
                 )
             });
             if advances.is_empty() && collections.is_empty() && award.is_none() {
@@ -329,11 +326,6 @@ impl App {
                     packets.extend(updates);
                 }
                 packets.extend(update.into_iter().flatten());
-            }
-            if let Some(rounds) = battle_progress.tournament_rounds
-                && let Some(run) = next.solo.as_ref()
-            {
-                packets.push(wire::solo::tournament_result(rounds, run.experience.clear_total()));
             }
         }
         Ok(())

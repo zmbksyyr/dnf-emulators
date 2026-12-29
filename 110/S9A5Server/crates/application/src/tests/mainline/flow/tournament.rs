@@ -1,7 +1,7 @@
 use super::*;
 use wire::{Packet, u16at, u32at};
 
-// 对阵和战斗对象均从 N372 读取。四轮共用 N373 场地，期间没有普通换房和 C46。
+// 对阵和战斗对象均从 N372 读取。四轮共用 N373 场地，末轮清场后用 C46 结算。
 pub(super) fn rounds(
     app: &App,
     s: &mut Session,
@@ -67,17 +67,27 @@ pub(super) fn rounds(
         ensure!(
             !replies
                 .iter()
-                .any(|p| p.kind == 0 && matches!(p.id, 29 | 31 | 35 | 115 | 373))
+                .any(|p| p.kind == 0 && matches!(p.id, 29 | 35 | 115 | 373 | 374))
         );
+        let won = i + 1 == opponents.len();
+        ensure!(replies.iter().filter(|p| p.id == 31).count() == usize::from(won));
+        let result = if won {
+            let result = app.dispatch(s, 46, &[], 103)?;
+            ensure!(result[0] == wire::a(46, [1]) && result[1].id == 34);
+            ensure!(!result.iter().any(|p| p.id == 35));
+            result
+        } else {
+            ensure!(command(app, s, 33, id, &[0; 5]).is_err());
+            Vec::new()
+        };
         let run = app
             .db
             .solo_run(character, d.id)?
             .context("武斗战局未落库")?;
         let progress = app.db.progress(character, q.progress.id)?;
-        let won = i + 1 == opponents.len();
         ensure!(run.defeated_actor(key) && run.can_confirm_result() == won);
         ensure!(progress.completed == if won { q.progress.target } else { 0 });
-        let mut results = replies.iter().filter(|p| p.kind == 0 && p.id == 374);
+        let mut results = result.iter().filter(|p| p.kind == 0 && p.id == 374);
         if won {
             let body = &results.next().context("缺少 N374")?.body;
             ensure!(body.len() == 8 && body[0] == 4 && body[5..] == [0; 3]);

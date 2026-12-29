@@ -50,7 +50,6 @@ impl App {
             }
             let old_level = role.level;
             let mut refresh = false;
-            // 武斗大会末轮同时结算击杀与通关，只投影一次最终成长。
             for reward in rewards {
                 let rules = Rules {
                     catalog: &self.resources.catalog,

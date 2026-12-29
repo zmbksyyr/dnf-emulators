@@ -525,9 +525,7 @@ fn result_preview_and_exit_recheck_the_current_run_even_when_numbers_repeat() ->
                 }
             }
             clear(&app, &mut s, at + 1)?;
-            if !tournament {
-                app.dispatch(&mut s, 46, &[], at + 3)?;
-            }
+            app.dispatch(&mut s, 46, &[], at + 3)?;
             let mut stale = s.clone();
             let settled = app.db.solo_run(1, DUNGEON)?;
             for _ in 0..2 {
@@ -589,22 +587,63 @@ fn resume_requires_loaded_room_before_confirming_a_settled_free_card() -> Result
 }
 
 #[test]
+fn tournament_without_clear_experience_still_confirms_its_own_result() -> Result<()> {
+    let app = fixture(true, 0)?;
+    let mut s = enter(&app, 100)?;
+    let before = app.db.get(1)?.experience;
+    assert!(app.dispatch(&mut s, 46, &[], 100).is_err());
+    clear(&app, &mut s, 101)?;
+    let reply = app.dispatch(&mut s, 46, &[], 103)?;
+    assert_eq!(reply.len(), 3);
+    assert_eq!(reply[0], a(46, [1]));
+    assert_eq!(reply[1].id, 34);
+    assert_eq!(reply[2], wire::solo::tournament_result(4, 0));
+    assert_eq!(app.dispatch(&mut s, 46, &[], 104)?, reply);
+    assert_eq!(app.db.get(1)?.experience, before);
+    Ok(())
+}
+
+#[test]
 fn tournament_uses_its_own_cards_before_and_after_reconnect() -> Result<()> {
     let app = fixture(true, 100)?;
     let mut s = enter(&app, 100)?;
+    let before = app.db.get(1)?.experience;
     let result = clear(&app, &mut s, 101)?;
-    assert!(result.iter().any(|p| p.id == 374));
+    assert_eq!(result.iter().filter(|p| p.id == 31).count(), 1);
+    assert!(!result.iter().any(|p| matches!(p.id, 35 | 115 | 374)));
+    assert!(!s.solo.as_ref().unwrap().can_confirm_result());
+    assert_eq!(app.db.get(1)?.experience, before);
+    assert!(app.dispatch(&mut s, 72, &[2, 2, 1], 103).is_err());
+    // 已清场、未结算时重连，先恢复清场，再由 C46 确认通关收益。
+    let mut s = enter(&app, 104)?;
+    assert!(app.dispatch(&mut s, 46, &[], 104).is_err());
+    let restored = app.dispatch(&mut s, 37, &[], 105)?;
+    assert!(restored.iter().any(|p| p.id == 31));
+    assert!(!restored.iter().any(|p| p.id == 374));
+    let settled = app.dispatch(&mut s, 46, &[], 106)?;
+    assert_eq!(settled[0], a(46, [1]));
+    assert_eq!(settled[1].id, 34);
+    assert_eq!(settled[2], wire::solo::tournament_result(4, 100));
+    assert_eq!(settled[3].id, 37);
+    assert!(!settled.iter().any(|p| p.id == 35));
+    let saved = app.db.solo_run(1, DUNGEON)?;
+    assert_eq!(app.dispatch(&mut s, 46, &[], 107)?, settled);
+    assert_eq!(app.db.solo_run(1, DUNGEON)?, saved);
+    assert_eq!(app.db.get(1)?.experience, Some(100));
     assert!(s.solo.as_ref().unwrap().can_confirm_result());
-    reject_ordinary_result(&app, &mut s)?;
+    for op in [69, 70, 71] {
+        assert!(app.dispatch(&mut s, op, if op == 71 { &[0, 0] } else { &[] }, 108).is_err());
+    }
     let mut original = s;
     let mut s = enter(&app, 110)?;
     // 旧连接已加载，存档在本次重登后须等新连接确认房间。
-    for (op, body) in [(449, &[][..]), (450, &[0, 0][..]), (72, &[2, 2, 1][..])] {
+    for (op, body) in [(46, &[][..]), (449, &[][..]), (450, &[0, 0][..]), (72, &[2, 2, 1][..])] {
         assert!(app.dispatch(&mut original, op, body, 110).is_err());
     }
     let restored = app.dispatch(&mut s, 37, &[], 111)?;
     assert!(restored.iter().any(|p| p.id == 374));
-    reject_ordinary_result(&app, &mut s)?;
+    assert!(!restored.iter().any(|p| p.id == 31));
+    assert_eq!(app.dispatch(&mut s, 46, &[], 111)?, settled);
     let wallet = app.assets(1)?;
     assert_eq!(
         app.dispatch(&mut s, 449, &[], 112)?,
