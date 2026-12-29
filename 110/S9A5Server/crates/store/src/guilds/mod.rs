@@ -1,3 +1,5 @@
+mod gold;
+
 use crate::{Store, accounts::require_role, social};
 use anyhow::{Context, Result, ensure};
 use game::guilds::{Guild, GuildState, Invitation};
@@ -105,6 +107,7 @@ fn admit(tx: &Transaction<'_>, id: u32, character: u16) -> Result<()> {
 
 pub(crate) fn remove_for_deletion(tx: &Transaction<'_>, character: u16) -> Result<()> {
     ensure!(membership(tx, character)?.is_none(), "请先退出公会");
+    gold::require_settled(tx, character)?;
     clear_invitations(tx, character, None)
 }
 
@@ -213,6 +216,7 @@ impl Store {
                         guild.leave(character, expected)?;
                         character
                     };
+                    gold::detach(tx, id, target)?;
                     tx.execute(
                         "DELETE FROM guild_members WHERE guild_id=? AND character_id=?",
                         (id, target),
@@ -223,11 +227,12 @@ impl Store {
                     tx.execute("DELETE FROM guild_invitations WHERE guild_id=?", [id])?;
                 }
                 GuildAction::Disband => {
-                    // 当前公会没有独立资产。接入仓库或资金后需在此复核未清义务。
                     ensure!(
                         guild.state().master == character && guild.state().members.len() == 1,
                         "仅剩会长一人时才可解散"
                     );
+                    gold::detach(tx, id, character)?;
+                    gold::require_empty(tx, id)?;
                     ensure!(
                         tx.execute(
                             "DELETE FROM guilds WHERE id=? AND master=? AND revision=?",

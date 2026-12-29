@@ -1,3 +1,5 @@
+mod gold;
+
 use super::parties::{connect, local_config};
 use crate::{
     App, ClientSession, Config, ContactAction,

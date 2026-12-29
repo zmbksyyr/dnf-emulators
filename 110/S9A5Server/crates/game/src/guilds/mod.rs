@@ -1,6 +1,8 @@
 //! 公会成员以持久化角色号标识。调用方在同一事务中确认角色归属、跨会唯一、
 //! 名称与费用等资格，按当前 revision 提交。时间与容量由服务端提供。
 
+pub mod gold;
+
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};

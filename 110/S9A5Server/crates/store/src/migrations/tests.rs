@@ -497,3 +497,51 @@ fn baseline_and_version_roll_back_with_failed_initialization() -> Result<()> {
     tx.commit()?;
     Ok(())
 }
+
+#[test]
+fn guild_funds_upgrade_from_v8_preserves_unsettled_mail_and_orders() -> Result<()> {
+    let mut db = Connection::open_in_memory()?;
+    db.execute_batch("PRAGMA foreign_keys=ON")?;
+    for script in &MIGRATIONS[..8] {
+        db.execute_batch(script)?;
+    }
+    db.execute_batch(
+        "INSERT INTO accounts VALUES(17),(23);
+         INSERT INTO characters(id,account,slot,state) VALUES(5,17,0,'{}'),(6,23,0,'{}');
+         INSERT INTO character_assets(character_id,revision,gold) VALUES(5,3,100);
+         INSERT INTO guilds(name,master,revision) VALUES('One',5,2);
+         INSERT INTO guild_members VALUES(5,1),(6,1);
+         INSERT INTO player_mail VALUES('return',5,6,'{}','{}',100,'returning');
+         INSERT INTO auction_orders(source,seller,offer,item,total,expires_at,state)
+         VALUES('sale',5,'{}','{}',17,100,'open');",
+    )?;
+    assert!(require_current(&db).is_err());
+    {
+        let tx = db.transaction()?;
+        tx.execute_batch("CREATE INDEX guild_gold_pending ON characters(slot)")?;
+        assert!(apply(&tx).is_err());
+    }
+    assert_eq!(version(&db)?, 8);
+    assert!(db.prepare("SELECT * FROM guild_gold_escrow").is_err());
+    for _ in 0..2 {
+        let tx = db.transaction()?;
+        assert!(!apply(&tx)?);
+        require_current(&tx)?;
+        let preserved: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM guilds WHERE id=1 AND master=5 AND revision=2)
+             AND (SELECT count(*) FROM guild_members WHERE guild_id=1)=2
+             AND EXISTS(SELECT 1 FROM character_assets WHERE character_id=5 AND revision=3 AND gold=100)
+             AND EXISTS(SELECT 1 FROM player_mail WHERE source='return' AND state='returning')
+             AND EXISTS(SELECT 1 FROM auction_orders WHERE source='sale' AND state='open' AND total=17)
+             AND NOT EXISTS(SELECT 1 FROM guild_gold_escrow)",
+            [],
+            |row| row.get(0),
+        )?;
+        assert!(preserved);
+        tx.commit()?;
+    }
+    db.execute_batch("ALTER TABLE guild_gold_escrow RENAME COLUMN detached TO missing")?;
+    assert!(require_current(&db).is_err());
+    assert!(apply(&db.transaction()?).is_err());
+    Ok(())
+}

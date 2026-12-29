@@ -1,5 +1,7 @@
 //! 公会离线入口。发起者与受邀者取当前连接绑定，已入会成员可按本会角色号管理。
 //! 准入、容量、期限和时间由服务端提供，不能直接采用客户端上报值。
+pub mod gold;
+
 use crate::parties::Peer;
 use anyhow::Result;
 pub use game::guilds::{Guild, Invitation};
