@@ -114,6 +114,162 @@ fn gear_upgrade_checks_result_requirements_only_when_worn() -> anyhow::Result<()
     Ok(())
 }
 
+// 小、中成长石各一颗，分别结算大成功倍率。
+fn assert_growth_result(start: u64, experience: u64, limit: u64) {
+    let rolls = [1, 2, 5, 10];
+    assert!(
+        rolls.into_iter().any(|small| {
+            rolls
+                .into_iter()
+                .any(|medium| experience == (start + 500 * small + 20_000 * medium).min(limit))
+        }),
+        "成长前 {start}，成长后 {experience}，经验上限 {limit}"
+    );
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_ACCEPTANCE_CONFIG 指定雾神版本原始资源"]
+fn growth_uses_saved_drop_experience_even_when_template_starts_at_cap() -> anyhow::Result<()> {
+    use game::inventory::{Assets, Item};
+    use serde_json::json;
+
+    let path = std::env::var_os("S9A5_PVF_ACCEPTANCE_CONFIG").expect("PVF 配置");
+    let mut config = Config::load(Path::new(&path))?;
+    config.database = ":memory:".into();
+    let mut app = App::fixture_from_config(&config)?;
+    let rules = app.resources.equipment.gear_growth.as_ref().unwrap();
+    let limit = rules.limit(app.resources.items.get(100051198)?)?;
+    let template = 810202u32;
+    app.resources
+        .items
+        .append_debug_items(&serde_json::to_vec(&json!([{
+            "template":template,"name":"Coat","max_stack":1,"equipment_slot":2,"minimum_level":105,
+            "client_equipment":{"template":template,"durability":52,"fixed_growth":[5,6,7,8],
+                                "initial_growth_exp":limit}
+        }]))?)?;
+    let items = &app.resources.items;
+    let weapon = items.get(117020204)?;
+    assert!(weapon.minimum_level < 105 && weapon.has_growth_options());
+    let (mut session, _) = crate::tests::login(&app, 11, 3);
+    enter_town(&app, &mut session, |loc, completed| {
+        app.resources
+            .town_shops
+            .offers_gear_growth(loc, 110, completed)
+    });
+    let id = 4;
+    let initial = app
+        .db
+        .edit_assets(id, app.db.asset_revision(id)?, |assets, _| {
+            for (material, count) in [(template, 1), (10354296, 3), (10354297, 3), (10327283, 1)] {
+                assets.grant(items.get(material)?, count, Value::Null)?;
+            }
+            assets.grant(weapon, 1, Value::Null)?;
+            assets.grant(
+                items.get(template)?,
+                1,
+                Assets::growth_metadata([1, 2, 3, 4], 0),
+            )?;
+            assets.gold = 1_000;
+            Ok(())
+        })?;
+    let request = |target: &Item| {
+        let mut body = [0; 36];
+        body[14..16].copy_from_slice(&(target.position.slot + 9).to_le_bytes());
+        body[16..20].copy_from_slice(&target.template.to_le_bytes());
+        body[20] = 1;
+        body[24] = 1;
+        body
+    };
+    let mut coats = initial.items.iter().filter(|i| i.template == template);
+    let first = coats.next().unwrap();
+    let second = coats.next().unwrap();
+    let body = request(first);
+    let prepare = |state| {
+        app.db
+            .edit_assets(id, app.db.asset_revision(id)?, |assets, _| {
+                let coat = assets
+                    .items
+                    .iter_mut()
+                    .find(|i| i.position == first.position)
+                    .unwrap();
+                coat.durability = Some(48);
+                coat.metadata = state;
+                Ok(())
+            })
+    };
+    let mut receipts = crate::replay::RecentRequests::default();
+    // 实物满级和没有词条而沿用模板初值的旧档均不可继续成长。
+    for state in [Assets::growth_metadata([1, 2, 3, 4], limit), Value::Null] {
+        let full = prepare(state)?;
+        let error = receipts
+            .dispatch(&app, &mut session, gear_growth::GROW, 30, &body, 2)
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("已经达到成长上限"));
+        assert_eq!(app.db.assets(id)?, full);
+    }
+
+    // 地面物品固化时的词条、耐久与经验都可能不同于当前模板，零经验会省略存储。
+    let short = prepare(Assets::growth_metadata([1, 2, 3, 4], 100))?;
+    let error = receipts
+        .dispatch(&app, &mut session, gear_growth::GROW, 30, &body, 3)
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("材料不足"));
+    assert_eq!(app.db.assets(id)?, short);
+    let ready = app.db.edit_assets(id, short.revision, |assets, _| {
+        assets.grant(items.get(10327283)?, 5, Value::Null)
+    })?;
+    // 已有词条的低等级原生武器仍不能用成长石。
+    let low = initial
+        .items
+        .iter()
+        .find(|i| i.template == weapon.template)
+        .unwrap();
+    assert!(
+        receipts
+            .dispatch(&app, &mut session, gear_growth::GROW, 29, &request(low), 3)
+            .is_err()
+    );
+    assert_eq!(app.db.assets(id)?, ready);
+    for (seq, target, start) in [(30, first, 100), (31, second, 0)] {
+        let mut before = app.db.assets(id)?;
+        let body = request(target);
+        let packets = receipts.dispatch(&app, &mut session, gear_growth::GROW, seq, &body, 4)?;
+        let saved = app.db.assets(id)?;
+        let grown = saved
+            .items
+            .iter()
+            .find(|i| i.position == target.position)
+            .unwrap();
+        assert_growth_result(start, grown.growth_exp(), limit);
+        before.revision += 1;
+        before.gold -= 255;
+        for item in &mut before.items {
+            match item.template {
+                10354296 | 10354297 => item.quantity -= 1,
+                10327283 => item.quantity -= 2,
+                _ if item.position == target.position => {
+                    item.metadata["growth_exp"] = grown.growth_exp().into()
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(saved, before);
+        let row = packets
+            .iter()
+            .find(|p| p.id == 14 && wire::u32at(&p.body, 5).ok() == Some(template))
+            .unwrap();
+        assert_eq!(wire::u16at(&row.body, 3)?, grown.position.slot + 9);
+        assert_eq!(
+            &row.body[3 + 0xa7..3 + 0xaf],
+            &grown.growth_exp().to_le_bytes()
+        );
+        let retry = receipts.dispatch(&app, &mut session, gear_growth::GROW, seq, &body, 5)?;
+        assert!(retry.contains(row));
+        assert_eq!(app.db.assets(id)?, saved);
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "需要 S9A5_PVF_ACCEPTANCE_CONFIG 指定 雾神版本原始资源"]
 fn v50_gear_progression_preserves_instances_and_receipts() {
@@ -207,13 +363,15 @@ fn v50_gear_progression_preserves_instances_and_receipts() {
     assert_eq!(grown.position, target.position);
     assert_eq!(grown.fixed_growth(), target.fixed_growth());
     assert_eq!(grown.reinforcement(), 7);
-    let total = grown.growth_exp() - target.growth_exp();
-    let rolls = [1, 2, 5, 10];
-    assert!(rolls.into_iter().any(|small| {
-        rolls
-            .into_iter()
-            .any(|medium| total == 500 * small + 20_000 * medium)
-    }));
+    let limit = app
+        .resources
+        .equipment
+        .gear_growth
+        .as_ref()
+        .unwrap()
+        .limit(app.resources.items.get(template).unwrap())
+        .unwrap();
+    assert_growth_result(target.growth_exp(), grown.growth_exp(), limit);
     assert!(
         !saved
             .items
