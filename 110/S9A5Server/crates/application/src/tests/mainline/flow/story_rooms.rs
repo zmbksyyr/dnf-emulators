@@ -1413,6 +1413,61 @@ fn v50_story_13152_waits_for_separate_kills_and_the_last_boss() -> Result<()> {
     settle_and_continue_story(&app, &mut s, 13152, 13153)
 }
 
+#[test]
+#[ignore = "需要原生任务资源，核对 12954 先击败两名普通敌人后的末房退场"]
+fn v50_story_12954_retires_two_after_the_first_pair() -> Result<()> {
+    clear_with_early_kills(12954, 100002845, 100005273, 2, 2, 12956)
+}
+
+#[test]
+#[ignore = "需要原生任务资源，核对 12970 同模板普通敌人与首领的退场顺序"]
+fn v50_story_12970_distinguishes_the_same_template_from_the_boss() -> Result<()> {
+    clear_with_early_kills(12970, 100002861, 100005401, 1, 3, 12971)
+}
+
+#[test]
+#[ignore = "需要原生任务资源，核对 13456 先击败一名普通敌人后的七名随从"]
+fn v50_story_13456_retires_seven_after_the_first_enemy() -> Result<()> {
+    clear_with_early_kills(13456, 100002901, 100005689, 1, 7, 13458)
+}
+
+fn clear_with_early_kills(id: u16, dungeon: u32, map: u32, early: usize, count: usize, next: u16) -> Result<()> {
+    let (app, mut s) = story_start_from(id, 109, 3, None)?;
+    let (d, _, _) = enter_battle(&app, &mut s, id, dungeon)?;
+    reach_room(&app, &mut s, d, d.rooms.len() - 1)?;
+    let run = s.solo.as_ref().unwrap();
+    assert_eq!(run.current_map(), map);
+    let first = early as u32 + 1;
+    assert!(d.rooms[run.room].boss_retirements.iter().copied().eq(first..first + count as u32));
+    if id == 12970 {
+        let actors = targets(&app, &s);
+        assert_eq!(actors[0].1.template, actors[1].1.template);
+        assert!(!actors[0].1.boss && actors[1].1.boss);
+    }
+    verify_group_retirement(&app, &mut s, d, early, early, count)?;
+    settle_and_continue_story(&app, &mut s, id, next)
+}
+
+#[test]
+#[ignore = "需要原生任务资源，核对 12970 同模板的普通敌人不能被首领替代"]
+fn v50_story_12970_keeps_the_first_enemy_when_the_boss_falls_early() -> Result<()> {
+    let (app, mut s) = story_start_from(12970, 109, 3, None)?;
+    let (d, _, _) = enter_battle(&app, &mut s, 12970, 100002861)?;
+    reach_room(&app, &mut s, d, d.rooms.len() - 1)?;
+    let targets = targets(&app, &s);
+    let (first, normal) = targets[0];
+    let (key, boss) = targets[1];
+    assert_eq!(normal.template, boss.template);
+    let reply = defeat_actor(&app, &mut s, key, boss)?;
+    assert!(!reply.iter().any(|p| p.kind == 0 && p.id == 31));
+    let run = s.solo.as_ref().unwrap();
+    assert!(!run.defeated_actor(first) && run.cleared.is_none());
+    assert!(targets[1..].iter().all(|(key, _)| run.defeated_actor(*key)));
+    let finish = defeat_actor(&app, &mut s, first, normal)?;
+    assert_eq!(finish.iter().filter(|p| p.kind == 0 && p.id == 31).count(), 1);
+    Ok(())
+}
+
 fn query_combat_boss(app: &App, s: &mut Session, key: u16, cleared: bool) -> Result<()> {
     let mut report = [0; 39];
     report[..2].copy_from_slice(&s.selected.unwrap().to_le_bytes());
