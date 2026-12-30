@@ -173,6 +173,37 @@ public sealed partial class ServerSession
             character.characterLease = null;
             return DispatchResult.Disconnect;
         }
+        if (reconciled.ExpertJob is >= 1 and <= 4 &&
+            services.TryGetExpertMaxExperience(reconciled.ExpertJob, out uint maxExpertExp))
+        {
+            uint clampedExp = Math.Min(reconciled.ExpertExperience, maxExpertExp);
+            List<CharacterSkill>? expectedExpertSkills = services.BuildExpertPassiveSkills(
+                reconciled.Job,
+                reconciled.ExpertJob,
+                clampedExp);
+
+            bool expOverCap = reconciled.ExpertExperience > maxExpertExp;
+            bool skillLagging = expectedExpertSkills is { Count: > 0 } &&
+                                expectedExpertSkills.Any(req =>
+                                    !reconciled.Skills.Any(s =>
+                                        s.Tree == req.Tree && s.SkillId == req.SkillId && s.Level >= req.Level));
+
+            if ((expOverCap || skillLagging) &&
+                services.Characters.NormalizeExpertProgress(
+                    accountId,
+                    reconciled.CharacterId,
+                    reconciled.ExpertJob,
+                    maxExpertExp,
+                    expectedExpertSkills) &&
+                services.Characters.Get(accountId, slot, out CharacterRecord normalized))
+            {
+                DnfLog.Info(
+                    "server",
+                    $"Citris expert normalized character={reconciled.CharacterId} exp={reconciled.ExpertExperience}->{normalized.ExpertExperience}");
+                reconciled = normalized;
+            }
+        }
+
         character.selectedCharacter = reconciled;
 
         var codec = new WireCodec(services.Config.Mode);
@@ -335,6 +366,7 @@ public sealed partial class ServerSession
                         "server",
                         $"Citris skill info sent ok={(skillsSent ? 1u : 0u)} count={character.selectedCharacter.Skills.Count} body={skills.Body.Length}");
 
+                    services.ResetConsumableCooldownsOnRelog(character.selectedCharacter.CharacterId);
                     if (!syncExpertJob() || !syncTimedItems() || !syncItemLocks(true))
                         return DispatchResult.Disconnect;
 
@@ -412,6 +444,9 @@ public sealed partial class ServerSession
     internal DispatchResult Handle_RETURN_SELECT_CHARACTER(WireFrame frame)
     {
         _ = frame;
+        if (character.selectedCharacterValid)
+            services.ResetConsumableCooldownsOnRelog(character.selectedCharacter.CharacterId);
+
         if (character.selectedCharacterValid &&
             (!services.Mentors.Settle(services, character.selectedCharacter.CharacterId) ||
              !services.Mentors.Presence(services, character.actorConnection, false)))

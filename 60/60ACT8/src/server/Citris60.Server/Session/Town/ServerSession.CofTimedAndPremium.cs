@@ -139,11 +139,17 @@ public sealed partial class ServerSession
                 continue;
 
             if (!services.StackableList.TryGetValue(itemId, out string? path))
-                return false;
+            {
+                DnfLog.Warn("server", $"Citris timed item missing in stackable list item={itemId}; skipping clear-exp bonus");
+                continue;
+            }
 
             ConsumableRule rule = ConsumableRules.ReadConsumableRule(services.Pvf.ReadText("stackable/" + path));
             if (!rule.Valid)
-                return false;
+            {
+                DnfLog.Warn("server", $"Citris timed item invalid consumable rule item={itemId} path={path}; skipping clear-exp bonus");
+                continue;
+            }
             if (rule.ExperienceBonus > 0)
                 rate = rule.ExperienceBonus;
         }

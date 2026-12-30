@@ -81,12 +81,14 @@ public sealed partial class ServerSession
         var delivered = new List<CharacterItem>();
         var gmGuildMembers = new List<long>();
         CreatureRecord? updatedCreature = null;
+        byte evolvedCreatureSpecies = 0;
         string? customMessage = null;
         // s221 GM 等级指令（//levelto、//level up|down、//up|//down）：记录改级前的角色快照与联动结果，供发包与聊天回显使用
         CharacterRecord? gmLevelBefore = null;
         bool gmLevelRespec = false;
         bool gmLevelCareerChanged = false;
         bool gmLevelExpertCleared = false;
+        bool gmExpertSkillsChanged = false;
         // s233：降级自动卸下的穿戴物（装备/称号/装扮/宠物）与因目标容器已满未能卸下的件数
         List<UnequipGearMove> gmLevelUnequipped = [];
         int gmLevelUnequipSkipped = 0;
@@ -169,14 +171,28 @@ public sealed partial class ServerSession
                     byte targetAwakening = raw[2];
                     if (services.CareerSkillSet(current.Job, targetGrow, targetAwakening, out List<CharacterSkill> careerSet))
                     {
-                        success = services.Characters.GmChangeCareer(
-                            accountId,
-                            current.CharacterId,
-                            current.Job,
-                            targetGrow,
-                            targetAwakening,
-                            careerSet,
-                            services.ExperienceThresholds);
+                        bool expertSkillsOk = true;
+                        if (current.ExpertJob != 0)
+                        {
+                            List<CharacterSkill>? expertSkills = services.BuildExpertPassiveSkills(
+                                current.Job,
+                                current.ExpertJob,
+                                current.ExpertExperience);
+                            expertSkillsOk = expertSkills is not null &&
+                                             CharacterGrowthAndSkillRules.MergeGrantedSkills(careerSet, expertSkills, out _);
+                        }
+
+                        if (expertSkillsOk)
+                        {
+                            success = services.Characters.GmChangeCareer(
+                                accountId,
+                                current.CharacterId,
+                                current.Job,
+                                targetGrow,
+                                targetAwakening,
+                                careerSet,
+                                services.ExperienceThresholds);
+                        }
                     }
                 }
             }
@@ -242,6 +258,16 @@ public sealed partial class ServerSession
                             uint? addExp = command == 14 ? BinaryHelpers.RdU32(raw.AsSpan(1, 4)) : null;
                             double? setStomach = command == 15 ? Math.Min(100u, BinaryHelpers.RdU32(raw.AsSpan(1, 4))) : null;
                             bool evo = command == 16;
+                            Func<uint, byte, CreatureEvolutionTarget>? resolveEvolution = command is 14 or 16
+                                ? (curItemKey, curLv) => CreatureRules.ResolveEvolutionChain(
+                                    services.Pvf,
+                                    services.EquipmentList,
+                                    speciesMap,
+                                    curItemKey,
+                                    petDef,
+                                    curLv,
+                                    ignoreEvolutionQuest: evo)
+                                : null;
                             if ((command != 14 || (addExp ?? 0) > 0) &&
                                 services.Characters.UpdateGmEquippedCreature(
                                     accountId,
@@ -252,15 +278,33 @@ public sealed partial class ServerSession
                                     expTable,
                                     setStomach,
                                     evo,
-                                    out CreatureRecord petResult))
+                                    resolveEvolution,
+                                    out CreatureRecord petResult,
+                                    out byte evolvedSp,
+                                    out bool pendingQuestEvo))
                             {
                                 updatedCreature = petResult;
+                                evolvedCreatureSpecies = evolvedSp;
                                 success = true;
-                                customMessage = command == 14
-                                    ? $"Creature Lv{petResult.Level} Exp={petResult.Experience}."
-                                    : command == 15
-                                        ? $"Creature satiety set to {(int)petResult.Stomach}."
-                                        : $"Creature evolved to Lv{petResult.Level}.";
+                                if (command == 14)
+                                {
+                                    string suffix = pendingQuestEvo
+                                        ? " (next evolution requires quest or //creature evolution)"
+                                        : "";
+                                    customMessage = evolvedSp != 0
+                                        ? $"Creature Lv{petResult.Level} Exp={petResult.Experience} evolved (item={petResult.ItemKey}, species={evolvedSp}){suffix}."
+                                        : $"Creature Lv{petResult.Level} Exp={petResult.Experience}{suffix}.";
+                                }
+                                else if (command == 15)
+                                {
+                                    customMessage = $"Creature satiety set to {(int)petResult.Stomach}.";
+                                }
+                                else
+                                {
+                                    customMessage = evolvedSp != 0
+                                        ? $"Creature evolved to Lv{petResult.Level} (item={petResult.ItemKey}, species={evolvedSp})."
+                                        : $"Creature reached max Lv{petResult.Level} (no further evolution stage).";
+                                }
                             }
                         }
                     }
@@ -348,11 +392,15 @@ public sealed partial class ServerSession
                 uint amount = BinaryHelpers.RdU32(raw.AsSpan(1, 4));
                 if (amount > 0 && amount <= int.MaxValue)
                 {
+                    services.TryGetExpertMaxExperience(character.selectedCharacter.ExpertJob, out uint maxExp);
                     success = services.Characters.AddGmExpertExperience(
                         accountId,
                         character.selectedCharacter.CharacterId,
                         amount,
-                        out uint newExp);
+                        out uint newExp,
+                        out gmExpertSkillsChanged,
+                        maxExp,
+                        (job, expertJob, exp) => services.BuildExpertPassiveSkills(job, expertJob, exp));
                     customMessage = success
                         ? $"Expert experience updated to {newExp}."
                         : "Learn an expert job first.";
@@ -525,6 +573,8 @@ public sealed partial class ServerSession
             }
             if (!syncCreatureInventory())
                 return DispatchResult.Disconnect;
+            if (evolvedCreatureSpecies != 0 && !sendCreatureEvolutionSync(evolvedCreatureSpecies))
+                return DispatchResult.Disconnect;
         }
 
         if (success && command is 18 or 24)
@@ -547,18 +597,7 @@ public sealed partial class ServerSession
             if (!services.Characters.Get(accountId, character.selectedCharacter.Slot, out CharacterRecord refreshed))
                 return DispatchResult.Disconnect;
             character.selectedCharacter = refreshed;
-            var identity = new WireFrame
-            {
-                Type = 0,
-                ProtocolId = (ushort)ServerNotification.USERINFO,
-                Body = WorldAndPvpPackets.BuildCurrentCharacterInfo(
-                    character.selectedCharacter,
-                    character.selectedActorId,
-                    services.Characters.ListItems(character.selectedCharacter.CharacterId),
-                    services.ChannelServerGroup),
-            };
-            services.Town.Refresh(character.actorConnection, identity.Body);
-            if (!TcpServer.SendAll(client, codec.EncodeServer(identity)) || !syncExpertJob())
+            if (!syncExpertProgress(syncSkills: gmExpertSkillsChanged))
                 return DispatchResult.Disconnect;
         }
 

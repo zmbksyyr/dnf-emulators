@@ -520,6 +520,7 @@ public sealed partial class ServerSession
 
             DungeonWorldState world = character.dungeon.World();
             character.dungeon.activeDungeonId = dungeonId;
+            services.ResetConsumableCooldownsOnDungeonExit(character.selectedCharacter.CharacterId);
             character.dungeon.partyLoading = null;
             // 每次开启新副本对局时将动态对象 UID 归位至安全高位基址（>= 10000），彻底避开同频道玩家 ActorId 区间 [1, 9999]，并防止连续多局刷图耗尽 16 位 UID 空间。
             world.nextDungeonObjectId = Math.Max(
@@ -531,6 +532,7 @@ public sealed partial class ServerSession
                 {
                     if (member.Connection is not null)
                     {
+                        services.ResetConsumableCooldownsOnDungeonExit(member.State.CharacterId);
                         world.nextDungeonObjectId = Math.Max(
                             world.nextDungeonObjectId,
                             unchecked((ushort)(member.Connection.ActorId + 1)));
@@ -725,8 +727,62 @@ public sealed partial class ServerSession
                     dungeon = loadedDungeon;
             }
 
+            bool TryResolveRandomHellSpecial(string singleMazeScript, bool bypassQuest, out SpecialDungeonEntry found)
+            {
+                found = new SpecialDungeonEntry();
+                if (services.Pvf is null || string.IsNullOrEmpty(singleMazeScript))
+                    return false;
+
+                var wmpIds = new List<ushort>();
+                string wmpList = services.Pvf.ReadText("worldmap/worldmap.lst");
+                DungeonLoader.ParseDungeonIds(wmpList, wmpIds);
+                foreach (ushort wid in wmpIds)
+                {
+                    if (!DungeonLoader.FindListPath(wmpList, wid, out string wpath))
+                        continue;
+
+                    if (DungeonEntryRules.ReadHellEntry(
+                            singleMazeScript,
+                            services.Pvf.ReadText("worldmap/" + DungeonLoader.LowerPath(wpath)),
+                            dungeonId,
+                            [],
+                            out found,
+                            ticket: false,
+                            bypassQuest: bypassQuest))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
+            string randomHellCandidateScript = entryScript;
+            if (dungeon is not null &&
+                entryValid &&
+                requestedMode != 1 &&
+                !character.tutorialActive &&
+                character.dungeon.towerFloor == 0 &&
+                DungeonLoader.SelectDungeonMaze(
+                    entryScript,
+                    character.dungeon.dungeonDifficulty,
+                    false,
+                    questMembers,
+                    completedQuests,
+                    out string preselectedHellScript,
+                    out _,
+                    true,
+                    services.QuestCatalog))
+            {
+                randomHellCandidateScript = preselectedHellScript;
+            }
+            else if (!string.IsNullOrEmpty(mazeScript))
+            {
+                randomHellCandidateScript = mazeScript;
+            }
+
             if (dungeon is not null && partyEntry)
-                entryValid = entryValid && prepareRandomHell(dungeon, entryMembers, entryScript);
+                entryValid = entryValid && prepareRandomHell(dungeon, entryMembers, randomHellCandidateScript);
 
             if (dungeon is not null &&
                 entryValid &&
@@ -740,51 +796,42 @@ public sealed partial class ServerSession
                                      (character.gmHellLuckPoint > 0 &&
                                       (character.gmHellLuckPoint >= 100 ||
                                        DungeonRandom.NextUInt32Inclusive(Random.Shared, 0, 99) < (uint)character.gmHellLuckPoint));
-                if (triggerGmHell)
+                if (triggerGmHell &&
+                    TryResolveRandomHellSpecial(randomHellCandidateScript, bypassQuest: true, out SpecialDungeonEntry gmSpecial))
                 {
-                    var wmpIds = new List<ushort>();
-                    string wmpList = services.Pvf.ReadText("worldmap/worldmap.lst");
-                    DungeonLoader.ParseDungeonIds(wmpList, wmpIds);
-                    foreach (ushort wid in wmpIds)
-                    {
-                        if (!DungeonLoader.FindListPath(wmpList, wid, out string wpath))
-                            continue;
-                        if (DungeonEntryRules.ReadHellEntry(
-                                entryScript,
-                                services.Pvf.ReadText("worldmap/" + DungeonLoader.LowerPath(wpath)),
-                                dungeon.DungeonId,
-                                [],
-                                out SpecialDungeonEntry gmSpecial,
-                                ticket: false,
-                                bypassQuest: true))
-                        {
-                            character.dungeon.specialEntry = gmSpecial;
-                            world.HellActive = true;
-                            character.gmForceHellNext = false;
-                            DnfLog.Info(
-                                "server",
-                                $"Citris GM hell triggered dungeon={dungeon.DungeonId} sealMap={gmSpecial.SealMap} seal={gmSpecial.SealX},{gmSpecial.SealY}");
-                            break;
-                        }
-                    }
+                    character.dungeon.specialEntry = gmSpecial;
+                    world.HellActive = true;
+                    character.gmForceHellNext = false;
+                    DnfLog.Info(
+                        "server",
+                        $"Citris GM hell triggered dungeon={dungeon.DungeonId} sealMap={gmSpecial.SealMap} seal={gmSpecial.SealX},{gmSpecial.SealY}");
                 }
             }
 
             if (dungeon is not null && entryValid && requestedMode != 1 && world.HellActive)
             {
-                entryValid = DungeonLoader.SelectDungeonMaze(
-                                 entryScript,
-                                 character.dungeon.dungeonDifficulty,
-                                 false,
-                                 questMembers,
-                                 completedQuests,
-                                 out mazeScript,
-                                 out mazeIndex,
-                                 true,
-                                 services.QuestCatalog) &&
-                             DungeonLoader.LoadDungeon(services.Pvf!, dungeonId, out loadedDungeon, mazeScript);
-                loadedDungeon.MazeIndex = mazeIndex;
-                dungeon = entryValid ? loadedDungeon : null;
+                if (DungeonLoader.SelectDungeonMaze(
+                        entryScript,
+                        character.dungeon.dungeonDifficulty,
+                        false,
+                        questMembers,
+                        completedQuests,
+                        out mazeScript,
+                        out mazeIndex,
+                        true,
+                        services.QuestCatalog) &&
+                    DungeonLoader.LoadDungeon(services.Pvf!, dungeonId, out loadedDungeon, mazeScript) &&
+                    TryResolveRandomHellSpecial(mazeScript, bypassQuest: true, out SpecialDungeonEntry syncedSpecial))
+                {
+                    character.dungeon.specialEntry = syncedSpecial;
+                    loadedDungeon.MazeIndex = mazeIndex;
+                    dungeon = loadedDungeon;
+                }
+                else
+                {
+                    entryValid = false;
+                    dungeon = null;
+                }
             }
 
             if (world.HellActive)

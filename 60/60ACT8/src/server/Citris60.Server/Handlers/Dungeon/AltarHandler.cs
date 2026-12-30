@@ -119,17 +119,11 @@ public sealed partial class ServerSession
             if (!PremiumRules.PremiumActive(premiums, kind, nowSec))
                 continue;
 
-            ushort defKey = kind == PremiumKind.BlackDiamond
-                ? PremiumRules.CitrisPremiumKind((ushort)kind)
-                : (ushort)kind;
-
-            if (!services.PremiumDefinitions().TryGetValue(defKey, out PremiumDefinition? definition))
-                return false;
-
+            ushort percent = PremiumRules.ResolveClearExperiencePercent(services.PremiumDefinitions(), kind);
             if (kind == PremiumKind.BlackDiamond)
-                input.PremiumBonusPercent = definition.ExperiencePercent;
+                input.PremiumBonusPercent = percent;
             else
-                input.PcRoomBonusPercent = definition.ExperiencePercent;
+                input.PcRoomBonusPercent = percent;
         }
 
         if (!ExperienceAndFatigueRules.CalculateCitrisBaseClearExp(input, out ClearExperienceReward experience))

@@ -62,15 +62,19 @@ public sealed partial class CharacterStore
     /// </summary>
     internal bool CommitExpertTradeLocked(long characterId, ExpertTrade trade)
     {
+        bool clampingOverCap = trade is not null &&
+                               trade.ExperienceCap > 0 &&
+                               trade.PreviousExperience > trade.ExperienceCap &&
+                               trade.Experience == trade.ExperienceCap;
         if (trade is null ||
             trade.Job == 0 ||
             trade.Job > 4 ||
             (!trade.Disjoint && trade.Recipe == 0) ||
             trade.Recipe > int.MaxValue ||
-            trade.Experience < trade.PreviousExperience ||
+            (!clampingOverCap && trade.Experience < trade.PreviousExperience) ||
             trade.Experience > int.MaxValue ||
             trade.Revision >= int.MaxValue ||
-            (trade.Learn && trade.Experience != trade.PreviousExperience))
+            (trade.Learn && !clampingOverCap && trade.Experience != trade.PreviousExperience))
         {
             return false;
         }
@@ -117,7 +121,7 @@ public sealed partial class CharacterStore
                 item.ItemCount == 0 ||
                 item.CreatureUid != 0 ||
                 trade.EnchantCard > int.MaxValue ||
-                (trade.EnchantCard == 0 && trade.Experience != trade.PreviousExperience))
+                (trade.EnchantCard == 0 && !clampingOverCap && trade.Experience != trade.PreviousExperience))
             {
                 return false;
             }
@@ -806,6 +810,72 @@ public sealed partial class CharacterStore
                 return 19;
 
             return 0;
+        }
+    }
+
+    /// <summary>
+    /// 规范化历史超限的副职业经验与滞后的副职业被动技能等级（兼容老存档上线自愈）。
+    /// </summary>
+    public bool NormalizeExpertProgress(
+        long accountId,
+        long characterId,
+        byte expertJob,
+        uint maxExperience,
+        List<CharacterSkill>? expectedSkills)
+    {
+        if (accountId <= 0 || characterId <= 0 || expertJob == 0 || expertJob > 4 || maxExperience == 0 || maxExperience > int.MaxValue)
+            return false;
+
+        lock (_mutex)
+        {
+            if (_db is null)
+                return false;
+
+            using var tx = BeginWrite();
+            if (!tx.Ok)
+                return false;
+
+            uint currentExp;
+            using (var read = Prepare(
+                "SELECT c.expert_job,c.expert_exp FROM characters c JOIN accounts a ON a.account_id=c.account_id " +
+                "WHERE c.character_id=?2 AND a.account_id=?1;"))
+            {
+                if (!read.IsValid)
+                    return false;
+                read.BindInt64(1, accountId);
+                read.BindInt64(2, characterId);
+                if (!read.StepRow() || read.ColInt(0) != expertJob)
+                    return false;
+                currentExp = read.ColUInt(1);
+            }
+
+            bool changed = false;
+            if (currentExp > maxExperience)
+            {
+                using var update = Prepare(
+                    "UPDATE characters SET expert_exp=?3,expert_revision=expert_revision+1,updated_at=CURRENT_TIMESTAMP " +
+                    "WHERE character_id=?2 AND account_id=?1 AND expert_job=?4;");
+                if (!update.IsValid)
+                    return false;
+                update.BindInt64(1, accountId);
+                update.BindInt64(2, characterId);
+                update.BindInt64(3, maxExperience);
+                update.BindInt(4, expertJob);
+                if (!update.StepDone() || Changes() != 1)
+                    return false;
+                changed = true;
+            }
+
+            if (expectedSkills is { Count: > 0 })
+            {
+                var grants = new List<CharacterSkill>(expectedSkills);
+                if (!GrantSkillsLocked(characterId, grants))
+                    return false;
+                if (grants.Count > 0)
+                    changed = true;
+            }
+
+            return changed && tx.Commit();
         }
     }
 }

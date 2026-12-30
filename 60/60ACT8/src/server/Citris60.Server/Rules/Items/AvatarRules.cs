@@ -243,6 +243,7 @@ public struct AvatarPurchase
     public uint Cera;
     public long ExpiresAt;
     public ushort Option;
+    public byte[]? Sockets;
 }
 
 /// <summary>
@@ -312,7 +313,7 @@ public static class AvatarShopRules
             return false;
 
         var tokens = PvfScriptHelpers.ItemScriptTokens(text);
-        var periods = new List<uint[]>();
+        var periods = new List<(uint[] Row, byte[]? Sockets)>();
         if (!ReadAvatarAbilityCount(tokens, out int abilities))
             return false;
 
@@ -335,13 +336,15 @@ public static class AvatarShopRules
 
                     if (row[4] > 5 || tokens.Count - i < (int)row[4])
                         return false;
+                    byte[]? sockets = row[4] > 0 ? new byte[30] : null;
                     for (uint socket = 0; socket < row[4]; socket++, i++)
                     {
-                        string tok = tokens[i];
-                        if (tok.Length < 3 || tok[0] != '`' || tok[^1] != '`')
+                        ushort socketType = AvatarSocketRules.AvatarSocketType(tokens[i]);
+                        if (socketType == 0)
                             return false;
+                        sockets![6 * (int)socket] = (byte)socketType;
                     }
-                    periods.Add(row);
+                    periods.Add((row, sockets));
                 }
                 if (i == tokens.Count)
                     return false;
@@ -354,8 +357,8 @@ public static class AvatarShopRules
             return false;
         }
 
-        uint[] period = periods[catalogPeriod - 1];
-        if (period[0] > 365 || period[1] > int.MaxValue || period[2] != 0 || period[3] > int.MaxValue || period[4] != 0)
+        (uint[] period, byte[]? selectedSockets) = periods[catalogPeriod - 1];
+        if (period[0] > 365 || period[1] > int.MaxValue || period[2] != 0 || period[3] > int.MaxValue || period[4] > 5)
             return false;
 
         result.Gold = period[1];
@@ -363,6 +366,7 @@ public static class AvatarShopRules
         result.Cera = period[3];
         result.ExpiresAt = period[0] == 0 ? 0L : now + (long)period[0] * 86400L;
         result.Option = abilities != 0 ? selection.Option : (ushort)0;
+        result.Sockets = selectedSockets;
         return true;
     }
 }

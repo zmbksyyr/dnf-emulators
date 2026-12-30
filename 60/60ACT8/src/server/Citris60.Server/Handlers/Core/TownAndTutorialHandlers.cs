@@ -340,6 +340,7 @@ public sealed partial class ServerSession
         world.Altar = null;
         character.dungeon.partyReturnTogether = false;
         character.dungeon.activeDungeonId = 0;
+        services.ResetConsumableCooldownsOnDungeonExit(character.selectedCharacter.CharacterId);
 #if !VANILLA
         services.Qol.NoteInfArmorDungeonExit(character.selectedCharacter.CharacterId);   // s194：离本清 in_dungeon（seq/used 保留）
 #endif

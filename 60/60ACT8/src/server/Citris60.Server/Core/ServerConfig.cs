@@ -1,5 +1,4 @@
 ﻿using System.Net;
-using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Citris60.Server;
@@ -71,15 +70,6 @@ public sealed class ServerConfig
 
 public static class RuntimeConfig
 {
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern uint GetPrivateProfileStringW(
-        string lpAppName, string lpKeyName, string lpDefault,
-        StringBuilder lpReturnedString, uint nSize, string lpFileName);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern uint GetPrivateProfileIntW(
-        string lpAppName, string lpKeyName, int nDefault, string lpFileName);
-
     public static string ServerExecutableDirectory()
     {
         string? processDir = Path.GetDirectoryName(Environment.ProcessPath);
@@ -224,12 +214,11 @@ public static class RuntimeConfig
     {
         string fullDir = Path.GetFullPath(directory);
         string iniFile = Path.Combine(fullDir, "server.ini");
+        IniFile ini = IniFile.Load(iniFile);
 
         string ReadAddress(string key, string current)
         {
-            var sb = new StringBuilder(256);
-            GetPrivateProfileStringW("network", key, current, sb, (uint)sb.Capacity, iniFile);
-            string text = EnsureAscii(sb.ToString());
+            string text = EnsureAscii(ini.GetString("network", key, current));
             if (!IPAddress.TryParse(text, out var ip) || ip.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
                 throw new InvalidOperationException($"server.ini requires IPv4 addresses ({key}={text})");
             return text;
@@ -237,7 +226,7 @@ public static class RuntimeConfig
 
         ushort ReadRequiredPort(string key, ushort current)
         {
-            uint n = GetPrivateProfileIntW("network", key, current, iniFile);
+            uint n = ini.GetUInt("network", key, current);
             if (n == 0 || n > 65535)
                 throw new InvalidOperationException($"server.ini port must be 1..65535 ({key}={n})");
             return (ushort)n;
@@ -245,7 +234,7 @@ public static class RuntimeConfig
 
         ushort ReadOptionalPort(string key, ushort current)
         {
-            uint n = GetPrivateProfileIntW("network", key, current, iniFile);
+            uint n = ini.GetUInt("network", key, current);
             if (n > 65535)
                 throw new InvalidOperationException($"server.ini optional port must be 0..65535 ({key}={n})");
             return (ushort)n;
@@ -265,48 +254,41 @@ public static class RuntimeConfig
         config.RegisterPort = ReadOptionalPort("register_port", config.RegisterPort);
         config.DebugControlPort = ReadOptionalPort("debug_control_port", config.DebugControlPort);
 
-        var botPasswordBuf = new StringBuilder(64);
-        GetPrivateProfileStringW("network", "a12_bot_password", "", botPasswordBuf, (uint)botPasswordBuf.Capacity, iniFile);
-        config.A12BotPassword = botPasswordBuf.ToString().Trim();
+        config.A12BotPassword = ini.GetString("network", "a12_bot_password", string.Empty).Trim();
 
-        var channelNameBuf = new StringBuilder(64);
-        GetPrivateProfileStringW("network", "channel_name", config.ChannelName, channelNameBuf, (uint)channelNameBuf.Capacity, iniFile);
-        if (channelNameBuf.ToString().Trim().Length > 0)
-            config.ChannelName = channelNameBuf.ToString().Trim();
+        string channelName = ini.GetString("network", "channel_name", config.ChannelName).Trim();
+        if (channelName.Length > 0)
+            config.ChannelName = channelName;
 
-        var channelSource = new StringBuilder(16);
-        GetPrivateProfileStringW("network", "channel_source", "pvf", channelSource, (uint)channelSource.Capacity, iniFile);
-        config.PreferDiskChannelScript = string.Equals(channelSource.ToString().Trim(), "disk", StringComparison.OrdinalIgnoreCase);
+        string channelSource = ini.GetString("network", "channel_source", "pvf").Trim();
+        config.PreferDiskChannelScript = string.Equals(channelSource, "disk", StringComparison.OrdinalIgnoreCase);
 
-        var pvfName = new StringBuilder(520);
-        GetPrivateProfileStringW("pvf", "file", config.PvfPath, pvfName, (uint)pvfName.Capacity, iniFile);
+        string pvfName = ini.GetString("pvf", "file", config.PvfPath);
         if (pvfName.Length > 0)
-            config.PvfPath = pvfName.ToString();
+            config.PvfPath = pvfName;
 
-        var dbName = new StringBuilder(520);
-        GetPrivateProfileStringW("database", "file", config.DatabasePath, dbName, (uint)dbName.Capacity, iniFile);
+        string dbName = ini.GetString("database", "file", config.DatabasePath);
         if (dbName.Length > 0)
-            config.DatabasePath = dbName.ToString();
+            config.DatabasePath = dbName;
 
-        config.SeedDefaultAccount = GetPrivateProfileIntW("database", "seed_default_account",
-            config.SeedDefaultAccount ? 1 : 0, iniFile) != 0;
-        config.AutoRegisterOnLogin = GetPrivateProfileIntW("database", "auto_register_on_login",
-            config.AutoRegisterOnLogin ? 1 : 0, iniFile) != 0;
-        config.ClientGmMode = GetPrivateProfileIntW("gameplay", "client_gm_mode",
-            config.ClientGmMode ? 1 : 0, iniFile) != 0;
-        config.PvpAnyChannel = GetPrivateProfileIntW("gameplay", "pvp_any_channel",
-            config.PvpAnyChannel ? 1 : 0, iniFile) != 0;
+        config.SeedDefaultAccount = ini.GetUInt("database", "seed_default_account",
+            config.SeedDefaultAccount ? 1 : 0) != 0;
+        config.AutoRegisterOnLogin = ini.GetUInt("database", "auto_register_on_login",
+            config.AutoRegisterOnLogin ? 1 : 0) != 0;
+        config.ClientGmMode = ini.GetUInt("gameplay", "client_gm_mode",
+            config.ClientGmMode ? 1 : 0) != 0;
+        config.PvpAnyChannel = ini.GetUInt("gameplay", "pvp_any_channel",
+            config.PvpAnyChannel ? 1 : 0) != 0;
 
-        var clientDirBuf = new StringBuilder(520);
-        GetPrivateProfileStringW("client", "dir", string.Empty, clientDirBuf, (uint)clientDirBuf.Capacity, iniFile);
-        string configuredClientDir = clientDirBuf.ToString().Trim();
+        string configuredClientDir = ini.GetString("client", "dir", string.Empty).Trim();
         if (configuredClientDir.Length > 0)
             config.ClientDir = configuredClientDir;
 
         string killCeraIni = Path.Combine(fullDir, "kill_cera.ini");
         if (File.Exists(killCeraIni))
         {
-            uint K(string key, uint def) => GetPrivateProfileIntW("kill_cera", key, (int)def, killCeraIni);
+            IniFile killIni = IniFile.Load(killCeraIni);
+            uint K(string key, uint def) => killIni.GetUInt("kill_cera", key, (int)def);
             config.KillCera = new KillCeraRules
             {
                 Enabled = K("enabled", 0) != 0,
@@ -331,9 +313,10 @@ public static class RuntimeConfig
         string relayIni = Path.Combine(dir, "relay.ini");
         if (!File.Exists(relayIni)) return;
 
-        uint tcp = GetPrivateProfileIntW("server", "this_tcp_port", config.RelayTcpPort, relayIni);
-        uint udp = GetPrivateProfileIntW("server", "this_udp_port", config.RelayUdpPort, relayIni);
-        uint count = GetPrivateProfileIntW("server", "max_client", (int)config.RelayMaxClients, relayIni);
+        IniFile ini = IniFile.Load(relayIni);
+        uint tcp = ini.GetUInt("server", "this_tcp_port", config.RelayTcpPort);
+        uint udp = ini.GetUInt("server", "this_udp_port", config.RelayUdpPort);
+        uint count = ini.GetUInt("server", "max_client", (int)config.RelayMaxClients);
         if (tcp > ushort.MaxValue || udp > ushort.MaxValue || count == 0)
             throw new InvalidOperationException("Invalid relay.ini port or max_client");
 
@@ -341,9 +324,7 @@ public static class RuntimeConfig
         config.RelayUdpPort = (ushort)udp;
         config.RelayMaxClients = count;
 
-        var host = new StringBuilder(256);
-        GetPrivateProfileStringW("server", "this_ip", string.Empty, host, (uint)host.Capacity, relayIni);
-        config.RelayHost = EnsureAscii(host.ToString());
+        config.RelayHost = EnsureAscii(ini.GetString("server", "this_ip", string.Empty));
     }
 
     private static string ResolveOne(string baseDir, string path)
