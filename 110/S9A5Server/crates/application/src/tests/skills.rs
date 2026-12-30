@@ -385,7 +385,7 @@ fn hunter_learning_requests() {
         let total = catalog.sp[usize::from(original.level)] + original.bonus_sp;
         assert_eq!(i32::from(wire::u16at(growth, 15).unwrap()), total);
         let ack = &result[0].body;
-        assert_eq!((ack[0], ack[6]), (1, count));
+        assert_eq!((ack[0], ack[6], ack.last()), (1, count, Some(&0)));
         assert_eq!(wire::u16at(ack, 2).unwrap(), before - spent);
         let target = if count == 1 {
             assert_eq!(wire::u16at(ack, 8).unwrap(), 82);
@@ -657,7 +657,7 @@ fn skill_batch_learning_checks_the_whole_request_and_commits_once() -> anyhow::R
     assert_eq!(reply.iter().map(|p| p.id).collect::<Vec<_>>(), [29, 19, 37]);
     assert_eq!(reply[1], wire::town::book(&expected, catalog)?);
     let ack = &reply[0].body;
-    assert_eq!((ack[0], ack[6]), (1, 2));
+    assert_eq!((ack[0], ack[6], ack.len(), ack.last()), (1, 2, 18, Some(&1)));
     assert_eq!((wire::u16at(ack, 2)?, wire::u16at(ack, 4)?), expected.points(catalog)?);
     for (offset, id) in [(7, 6), (12, 82)] {
         let row = expected.skills.iter().find(|row| row.id == id).unwrap();
