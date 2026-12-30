@@ -138,6 +138,34 @@ fn v50_white_cloud_keeps_progress_on_original_battle_and_requires_real_boss() ->
         ] {
             assert!(progress.defeat(&rule, battle, invalid).is_err());
         }
+        // 同一房间的附属对象不在固定目标组内。
+        let named = event(109015765);
+        assert_eq!(named.map, 100008771);
+        let mut same_room = progress.clone();
+        assert!(
+            same_room
+                .defeat(
+                    &rule,
+                    battle,
+                    Defeated {
+                        ordinal: 1 - named.ordinal,
+                        ..named
+                    }
+                )
+                .is_err()
+        );
+        assert_eq!(same_room, progress);
+        assert!(same_room.defeat(&rule, battle, named)?);
+        assert!(
+            Progress::start(
+                &rule,
+                Battle {
+                    members: 5,
+                    ..battle
+                }
+            )
+            .is_err()
+        );
         assert_eq!(progress.gauge(), 0);
         for (n, template) in [109015750, 109015755, 109015760, 109015765, 109015770]
             .into_iter()
@@ -166,6 +194,19 @@ fn v50_white_cloud_keeps_progress_on_original_battle_and_requires_real_boss() ->
         repeated.defeated.push(first);
         assert!(repeated.validate(&rule, battle).is_err());
         assert_eq!(progress.gauge(), rule.maximum);
+        let mut alternate = progress.clone();
+        alternate.defeated.swap(0, 1);
+        alternate.validate(&rule, battle)?;
+        if required < 5 {
+            assert!(alternate.defeat(&rule, battle, intrusion)?);
+            assert!(!alternate.defeat(&rule, battle, intrusion)?);
+            assert_eq!(alternate.gauge(), rule.maximum);
+            assert!(!alternate.cleared());
+        }
+        let mut premature = alternate.clone();
+        let end = premature.defeated.len() - 1;
+        premature.defeated.swap(0, end);
+        assert!(premature.validate(&rule, battle).is_err());
         assert!(progress.defeat(&rule, battle, boss)?);
         assert!(progress.cleared());
         let after = progress.clone();
@@ -175,6 +216,22 @@ fn v50_white_cloud_keeps_progress_on_original_battle_and_requires_real_boss() ->
         }
         assert_eq!(progress, after);
         progress.validate(&rule, battle)?;
+        let mut reordered = after.clone();
+        reordered.defeated.swap(0, required);
+        assert!(reordered.validate(&rule, battle).is_err());
+        let other = loader.white_cloud_objectives((difficulty + 1) % 3)?;
+        assert!(progress.validate(&other, battle).is_err());
+        for members in 2..=4 {
+            let group = Battle { members, ..battle };
+            let mut replay = Progress::start(&rule, group)?;
+            for &death in &after.defeated {
+                assert!(replay.defeat(&rule, group, death)?);
+            }
+            assert!(replay.cleared());
+            assert_eq!(replay.gauge(), rule.maximum);
+            replay.validate(&rule, group)?;
+            assert!(replay.validate(&rule, battle).is_err());
+        }
     }
     Ok(())
 }
