@@ -12,16 +12,18 @@ const T = () => require('pvftext');
 function inv() { return require('inventory'); }
 
 /**
- * 发放奖励（交易式，背包满回滚返回 null）。0 金币、1 复活币（加到 slot 1）、其他进背包。
+ * 发放奖励（交易式，背包满回滚返回 null）。0 金币、1 复活币（加到 slot 1）、契约类道具直接激活账号会员（A12 special_reward_grant.h），其他进背包。
  * @param {Session} s
  * @param {Array<{itemId:number,count:number,upgrade?:number}>} rewards
  * @returns {{entries:Array<{slot:number,itemId:number,count:number,row?:ItemRow}>, gold:boolean, coin:boolean}|null}
  */
 function grant(s, rewards) {
   const I = inv();
+  const cs = require('cashshop');
   const snap = I.snapshot(s);
   const items = [];
   const extra = [];
+  const premiums = [];
   let gold = false, coin = false;
   for (const r of rewards) {
     if (!r || !(r.count > 0)) continue;
@@ -36,6 +38,12 @@ function grant(s, rewards) {
         continue;
       }
     }
+    const pm = (s.account && s.account.kv) ? cs.premiumPurchase(r.itemId, r.count) : null;
+    if (pm) {
+      premiums.push(pm);
+      extra.push({ slot: 0xFFFF, itemId: r.itemId, count: r.count, premium: pm });
+      continue;
+    }
     if (!I.itemDef(r.itemId)) { snap.restore(); return null; }
     items.push(r);
   }
@@ -45,6 +53,13 @@ function grant(s, rewards) {
     const src = items.find(x => x.itemId === e.itemId);
     if (src && src.upgrade && I.isEquipment(e.itemId)) e.row.upgrade = src.upgrade;
   }
+  // 契约时长仅在物品成功入包后生效，避免背包满回滚时白送契约。
+  const touchedKinds = {};
+  for (const pm of premiums) {
+    cs.grantPremium(s, pm.kind, pm.seconds);
+    touchedKinds[pm.kind] = true;
+  }
+  for (const kind of Object.keys(touchedKinds)) cs.sendPremiumUpdate(s, Number(kind));
   return { entries: got.concat(extra), gold, coin };
 }
 
