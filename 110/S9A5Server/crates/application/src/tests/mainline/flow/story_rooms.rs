@@ -1200,6 +1200,15 @@ fn clear_escort(id: u16, dungeon: u32, map: u32, boss: usize, group: &[u32], act
         assert_eq!(s.solo, before);
         Ok(())
     };
+    if id == 13133 {
+        // 结算前影片尚未清理演员，普通退场确认不能推进战斗。
+        let actor_key = run.keys()[3];
+        let before = s.solo.clone();
+        let exit = defeat_actor(&app, &mut s, actor_key, &room.monsters[3])?;
+        assert_eq!(exit, [wire::a(39, [1]),
+            wire::solo::monster_drops(s.selected.unwrap(), actor_key, &[], &app.resources.items)?]);
+        assert_eq!(s.solo, before);
+    }
     if !display.boss {
         check_exit(&mut s)?;
         assert!(s.solo.as_ref().unwrap().cleared.is_none());
@@ -1217,6 +1226,12 @@ fn clear_escort(id: u16, dungeon: u32, map: u32, boss: usize, group: &[u32], act
         app.dispatch(&mut s, op, body, 104)?;
     }
     check_exit(&mut s)?;
+    if id == 13133 {
+        let hero = s.selected.unwrap();
+        let progress = app.db.progress(hero, quest_progress_id(id))?;
+        reject_scripted_actor(&app, &mut s, d, 3)?;
+        assert_eq!(app.db.progress(hero, quest_progress_id(id))?, progress);
+    }
     command(&app, &mut s, 33, id, &[0; 5])?;
     command(&app, &mut s, 34, id, &[255, 255, 1, 0, 255, 255])?;
     command(&app, &mut s, 31, id + 1, &[])?;
