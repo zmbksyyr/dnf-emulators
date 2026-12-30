@@ -10,6 +10,8 @@ pub struct Library {
     route: SoloDungeon,
     quest: u32,
     target_index: usize,
+    areas: Vec<[i32; 4]>,
+    creation_triggers: Vec<u8>,
 }
 
 impl Library {
@@ -27,6 +29,15 @@ impl Library {
 
     pub fn target_index(&self) -> usize {
         self.target_index
+    }
+
+    pub fn areas(&self) -> &[[i32; 4]] {
+        &self.areas
+    }
+
+    /// 按原主怪摆放顺序对应的分区创建序号，实际创建时机由专用场景确认。
+    pub fn creation_triggers(&self) -> &[u8] {
+        &self.creation_triggers
     }
 }
 
@@ -65,6 +76,65 @@ fn check_target(actors: &[Monster], target: u32) -> Result<usize> {
         && !boss.ai_character && boss.deferred_parent.is_none() && bosses.next().is_none(),
         "单格指定首领与地图中的唯一战斗首领不符");
     Ok(index)
+}
+
+fn contains([x, y, w, h]: [i32; 4], px: i32, py: i32) -> bool {
+    let dx = i64::from(px) - i64::from(x);
+    let dy = i64::from(py) - i64::from(y);
+    (0..i64::from(w)).contains(&dx) && (0..i64::from(h)).contains(&dy)
+}
+
+fn highest_trigger(config: &str) -> Result<u8> {
+    let fields = text_fields(config)?;
+    let mut rows = fields.iter().filter(|(tag, _)| tag == "[boss map highest monster trigger index]");
+    let (_, value) = rows.next().context("书库缺少首领创建序号")?;
+    let highest = value.trim().parse::<u8>()?;
+    ensure!(highest > 0 && rows.next().is_none(), "书库首领创建序号无效或重复");
+    Ok(highest)
+}
+
+fn creation_areas(fields: Fields<'_>, actors: &[Monster], target: usize, highest: u8)
+    -> Result<(Vec<[i32; 4]>, Vec<u8>)> {
+    ensure!(values(fields, "[arcade scroll area]")?.is_empty()
+        && values(fields, "[/arcade scroll area]")?.is_empty()
+        && matches!(values(fields, "[arcade scroll check type]")?, [kind]
+            if word(kind) == Some("not exist enemy")), "书库分区移动条件不符");
+    let start = fields.iter().position(|(tag, _)| *tag == "[arcade scroll area]").unwrap();
+    let end = fields.iter().position(|(tag, _)| *tag == "[/arcade scroll area]").unwrap();
+    let rows = fields.get(start + 1..end).context("书库分区声明未闭合")?;
+    ensure!(rows.len() == usize::from(highest) + 1, "书库分区数量与最高创建序号不符");
+    let mut areas = Vec::new();
+    for (tag, row) in rows {
+        let [x, y, w, h] = *row else { bail!("书库分区坐标不完整") };
+        ensure!(*tag == "[area]" && [x, y, w, h].iter().all(|v| v.kind == 0)
+            && w.value > 0 && h.value > 0, "书库分区坐标无效");
+        areas.push([x.value, y.value, w.value, h.value]);
+    }
+    let [x, y, _, _] = values(fields, "[dungeon start area]")? else { bail!("书库入口坐标不完整") };
+    let area_at = |x, y| {
+        let mut matches = areas.iter().enumerate().filter(|(_, area)| contains(**area, x, y));
+        let (index, _) = matches.next()?;
+        matches.next().is_none().then_some(index)
+    };
+    ensure!(x.kind == 0 && y.kind == 0 && area_at(x.value, y.value) == Some(0), "书库起点不在独立首区");
+    let triggers = values(fields, "[monster create trigger]")?;
+    ensure!(values(fields, "[/monster create trigger]")?.is_empty()
+        && triggers.len() == actors.len(), "书库主怪创建条件不完整");
+    let (placements, tail) = values(fields, "[monster]")?.as_chunks::<10>();
+    ensure!(tail.is_empty() && placements.len() == actors.len(), "书库需要原主怪固定摆放");
+    let mut creation = Vec::new();
+    for ((row, trigger), actor) in placements.iter().zip(triggers).zip(actors) {
+        ensure!(row[..8].iter().all(|v| v.kind == 0) && positive(&row[0]) == Some(actor.template)
+            && word(&row[8]) == Some("[fixed]") && word(&row[9]) == Some(if actor.boss { "[boss]" } else { "[normal]" })
+            && trigger.kind == 0 && (1..=i32::from(highest)).contains(&trigger.value)
+            && area_at(row[3].value, row[4].value) == Some(trigger.value as usize),
+            "书库怪物创建序号或原分区位置不符");
+        creation.push(trigger.value as u8);
+    }
+    ensure!((1..=highest).all(|index| creation.contains(&index))
+        && creation.get(target) == Some(&highest) && creation.iter().filter(|&&index| index == highest).count() == 1,
+        "书库分区未连续登记或末区首领不符");
+    Ok((areas, creation))
 }
 
 fn flags(fields: Fields<'_>, key: &str, expected: i32) -> Result<()> {
@@ -152,6 +222,9 @@ impl DungeonLoader<'_> {
         ensure!(actors.len() <= MAX_ROOM_MONSTERS && actors.iter().all(|actor|
             !actor.nonblocking && !actor.cinematic_retirement && !actor.ai_character && actor.deferred_parent.is_none()),
             "书库存在未支持的战斗对象");
+        let config = self.archive.read_text("contents/2024/asrahanlibrary/etc/asrahanlibrary.cos")?;
+        let map_fields = sections(&script).collect::<Vec<_>>();
+        let (areas, creation_triggers) = creation_areas(&map_fields, &actors, target_index, highest_trigger(&config)?)?;
         let mut route = SoloDungeon {
             id: source.id,
             town: source.town,
@@ -187,6 +260,6 @@ impl DungeonLoader<'_> {
         };
         route.validate(&ItemCatalog::default())?;
         check_connections(&route)?;
-        Ok(Library { route, quest, target_index })
+        Ok(Library { route, quest, target_index, areas, creation_triggers })
     }
 }

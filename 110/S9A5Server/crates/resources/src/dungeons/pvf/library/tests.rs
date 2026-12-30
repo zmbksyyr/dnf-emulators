@@ -60,6 +60,16 @@ fn single_boss_requires_one_matching_combat_target() {
 }
 
 #[test]
+fn library_highest_creation_trigger_requires_single_positive_declaration() -> Result<()> {
+    let source = "[boss map highest monster trigger index] 3";
+    assert_eq!(highest_trigger(source)?, 3);
+    assert!(highest_trigger(&format!("{source}\n{source}")).is_err());
+    assert!(highest_trigger("[boss map highest monster trigger index] 0").is_err());
+    assert!(highest_trigger("[boss map highest monster trigger index] 3 4").is_err());
+    Ok(())
+}
+
+#[test]
 #[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本 PVF"]
 fn v50_library_single_boss_requires_completed_quest_and_stays_closed() -> Result<()> {
     let path = std::path::PathBuf::from(std::env::var_os("S9A5_PVF_INPUT").unwrap());
@@ -91,9 +101,26 @@ fn v50_library_single_boss_requires_completed_quest_and_stays_closed() -> Result
     let script = archive.read_tokens(&crate::towns::map_path(&maps[&(map as i32)]))?;
     let actors = read_monsters(&script, Some(config.id), basis, &monsters, None)?;
     assert_eq!(actors.len(), 17);
-    check_target(&actors, target)?;
+    let target_index = check_target(&actors, target)?;
     assert!(check_target(&actors, target + 1).is_err());
     assert!(read_monsters(&script, Some(config.id + 1), basis, &monsters, None).is_err());
+    let map_fields = sections(&script).collect::<Vec<_>>();
+    let (areas, creation) = creation_areas(&map_fields, &actors, target_index, 3)?;
+    assert_eq!(areas, [[6, -232, 1150, 700], [1110, -232, 1150, 700],
+        [2213, -231, 1150, 700], [3308, -232, 1150, 700]]);
+    assert_eq!(creation, [3, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2]);
+    assert!(creation_areas(&map_fields, &actors, target_index, 2).is_err());
+    let mut wrong_trigger = values(&map_fields, "[monster create trigger]")?.to_vec();
+    wrong_trigger[1].value = 2;
+    let mut invalid = map_fields.clone();
+    invalid.iter_mut().find(|(tag, _)| *tag == "[monster create trigger]").unwrap().1 = &wrong_trigger;
+    assert!(creation_areas(&invalid, &actors, target_index, 3).is_err());
+    let mut invalid = map_fields.clone();
+    let first_area = invalid.iter().position(|(tag, _)| *tag == "[arcade scroll area]").unwrap() + 1;
+    let mut wrong_area = invalid[first_area].1.to_vec();
+    wrong_area[2].value = 1;
+    invalid[first_area].1 = &wrong_area;
+    assert!(creation_areas(&invalid, &actors, target_index, 3).is_err());
 
     let mut duplicate = maze.to_vec();
     duplicate.push(("[hunt boss]", field(maze, "[hunt boss]")));
@@ -128,6 +155,8 @@ fn v50_library_single_boss_requires_completed_quest_and_stays_closed() -> Result
     assert_eq!(route.rooms.len(), 1);
     assert_eq!(route.rooms[0].map, map);
     assert_eq!(route.rooms[0].monsters.len(), 17);
+    assert_eq!(library.areas(), areas.as_slice());
+    assert_eq!(library.creation_triggers(), creation.as_slice());
     assert_eq!(route.rooms[0].monsters[library.target_index()].template, target);
     assert!(route.rooms[0].monsters[library.target_index()].boss);
     assert!(route.destination(0, [1, 0]).is_none());
