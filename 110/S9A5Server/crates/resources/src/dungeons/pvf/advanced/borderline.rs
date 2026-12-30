@@ -24,6 +24,19 @@ pub struct Requirements {
     stops: Vec<Stop>,
 }
 
+/// 手册与组队资格的原生声明，可独立于地图及战局读取。
+pub struct Admission {
+    pub recruiting: TownSpawn,
+    pub waiting: TownSpawn,
+    pub dungeon: u32,
+    pub channel: u32,
+    pub guide_level: u8,
+    pub guide_quest: u32,
+    pub join_quest: u32,
+    channel_fame: u32,
+    minimum_fame: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Stop {
     first: [u8; 2],
@@ -239,25 +252,22 @@ impl Requirements {
 }
 
 impl DungeonLoader<'_> {
-    /// 由调用者选定本局的原生路线编号。重建时沿用原编号，不自行重抽。
-    pub fn borderline(
-        &mut self,
-        difficulty: u8,
-        route: u32,
-        items: &mut ItemCatalog,
-    ) -> Result<SoloDungeon> {
-        let data = text_fields(
+    fn borderline_data(&mut self) -> Result<Vec<(String, String)>> {
+        text_fields(
             &self
                 .archive
                 .read_text("contents/2024/theborderline/etc/theborderline.cos")?,
-        )?;
-        let dungeon = scalar(&data, "[dungeon index]")?;
-        let waiting = location(&data, "[party waiting area]")?;
-        let recruiting = location(&data, "[recruiting area]")?;
-        let join_quest = scalar(&data, "[need quest party join]")?;
+        )
+    }
+
+    fn read_borderline_admission(&mut self, data: &[(String, String)], difficulty: u8) -> Result<Admission> {
+        let dungeon = scalar(data, "[dungeon index]")?;
+        let waiting = location(data, "[party waiting area]")?;
+        let recruiting = location(data, "[recruiting area]")?;
+        let join_quest = scalar(data, "[need quest party join]")?;
         ensure!(
-            dungeon == scalar(&data, "[incount dungeon index]")?
-                && dungeon == scalar(&data, "[reward dungeon index]")?
+            dungeon == scalar(data, "[incount dungeon index]")?
+                && dungeon == scalar(data, "[reward dungeon index]")?
                 && recruiting.town == waiting.town
                 && recruiting.area != waiting.area
                 && self
@@ -288,6 +298,29 @@ impl DungeonLoader<'_> {
                 .contains_key(&i32::try_from(guide_quest)?),
             "异面边界手册任务未登记"
         );
+        Ok(Admission {
+            recruiting, waiting, dungeon, channel, guide_level, guide_quest, join_quest,
+            channel_fame, minimum_fame,
+        })
+    }
+
+    pub fn borderline_admission(&mut self) -> Result<Admission> {
+        let data = self.borderline_data()?;
+        self.read_borderline_admission(&data, 0)
+    }
+
+    /// 由调用者选定本局的原生路线编号。重建时沿用原编号，不自行重抽。
+    pub fn borderline(
+        &mut self,
+        difficulty: u8,
+        route: u32,
+        items: &mut ItemCatalog,
+    ) -> Result<SoloDungeon> {
+        let data = self.borderline_data()?;
+        let Admission {
+            recruiting, waiting, dungeon, channel, guide_level, guide_quest, join_quest,
+            channel_fame, minimum_fame,
+        } = self.read_borderline_admission(&data, difficulty)?;
         let source = PvfDungeon {
             id: dungeon,
             town: waiting.town,

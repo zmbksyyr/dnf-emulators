@@ -86,6 +86,11 @@ impl App {
         if let Some(packets) = self.quest_command(s, op, b)? {
             return Ok(packets);
         }
+        if op == wire::CmdPacketType::SELECT_HIGHER_DUNGEON_BUFF as u16
+            && let Some(packets) = self.borderline_buff_request(s, b)?
+        {
+            return Ok(packets);
+        }
         self.dispatch_scene(s, op, b, now)
     }
 }

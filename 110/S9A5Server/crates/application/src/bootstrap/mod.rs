@@ -49,6 +49,7 @@ pub(crate) struct Resources {
     pub(crate) town_shops: resources::shops::Catalog,
     pub(crate) equipment: equipment::EquipmentRules,
     pub(crate) solo_dungeons: BTreeMap<u32, Vec<SoloDungeon>>,
+    pub(crate) borderline_admission: Option<resources::dungeons::advanced::borderline::Admission>,
     // 只存副本编号和路线下标，入口共享同一份迷宫与房间定义。
     routes_by_region: BTreeMap<(u32, u32), Vec<(u32, usize)>>,
     pub(crate) tutorials: resources::tutorial::Catalog,
@@ -425,6 +426,16 @@ impl App {
             );
             variants.push(dungeon);
         }
+        let borderline_admission = loader.as_mut().filter(|_| use_native_routes)
+            .and_then(|loader| match loader.borderline_admission() {
+                Ok(admission) => Some(admission),
+                Err(error) => {
+                    if profile.details() {
+                        eprintln!("跳过异面边界前置：{error:#}");
+                    }
+                    None
+                }
+            });
         drop(loader);
         drop(archive);
         profile.mark("archive_release");
@@ -549,6 +560,7 @@ impl App {
             town_shops,
             equipment,
             solo_dungeons,
+            borderline_admission,
             routes_by_region,
             tutorials,
             #[cfg(debug_assertions)]
