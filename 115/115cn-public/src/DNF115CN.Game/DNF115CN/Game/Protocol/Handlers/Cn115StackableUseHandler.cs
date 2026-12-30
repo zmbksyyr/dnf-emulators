@@ -2,6 +2,7 @@ using System;
 using System.Buffers.Binary;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -26,6 +27,28 @@ public sealed class Cn115StackableUseHandler(ICharacterStore characters, SqliteI
 	public byte Category => 1;
 
 	public ushort OpCode => 44;
+
+	private sealed class ExpertTownBuffState
+	{
+		public long CharacterId;
+		public long ExpiresUnix;
+	}
+
+	private static readonly ConditionalWeakTable<GameConnectionState, ExpertTownBuffState> ExpertTownBuffs = new();
+
+	private static long ExpertTownBuffExpiry(GameConnectionState connection, long characterId, long nowUnix)
+	{
+		ExpertTownBuffState state = ExpertTownBuffs.GetOrCreateValue(connection);
+		lock (state)
+		{
+			if (state.CharacterId != characterId || state.ExpiresUnix <= nowUnix)
+			{
+				state.CharacterId = characterId;
+				state.ExpiresUnix = nowUnix + 300;
+			}
+			return state.ExpiresUnix;
+		}
+	}
 
 	public async Task HandleAsync(GameConnectionState connection, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
@@ -66,6 +89,8 @@ public sealed class Cn115StackableUseHandler(ICharacterStore characters, SqliteI
 		byte[] array2;
         bool refreshPotionTimer = false;
         bool refreshOwlStorage = false;
+        bool applyExpertTownBuff = false;
+        long expertTownBuffExpiry = 0L;
 		try
 		{
 			if (inventory.AccountItems != null && await inventory.AccountItems.TryUseCharacterScaleAsync(connection, character, request, array, key, ct)) return;
@@ -114,13 +139,24 @@ public sealed class Cn115StackableUseHandler(ICharacterStore characters, SqliteI
 					bool statPotion = PvfClientStatPotion.Validate(script);
                     bool townSpeed = rule.Type == "[town status potion]" && statPotion;
                     bool owl = Cn110TownConsumables.IsOwl(script);
-                    if (townSpeed || owl)
+                    bool expertTownPotion = Cn110TownConsumables.IsExpertTownPotion(script);
+					// 原始“魔力果汁”(1085) 的 PVF 脚本只有 [waste] 类型和展示字段，
+					// 30% 回蓝与无冷却效果由客户端按道具内置逻辑直接执行，没有 [mp recovery] 节。
+					// 仅对这一个已知精确脚本放行正常扣数量，避免放行其他缺少效果定义的可疑 [waste] 道具。
+					bool legacyClientManaPotion = rule.Item == 1085 && rule.Type == "[waste]" &&
+						string.Equals(script.Path, "stackable/ade_mana.stk", StringComparison.OrdinalIgnoreCase) &&
+						rule.Hp == null && rule.Mp == null && rule.Cure == null && rule.Sanity == null &&
+						rule.Package.Length == 0 && rule.Cures.Length == 0;
+                    if (townSpeed || owl || expertTownPotion)
                     {
                         if (request.Space != 0 || connection.QuestDungeonMenu || connection.QuestAdventure != null ||
                             connection.SceneEntrySent && !connection.TutorialReturnSent || owl && Storage == null)
                             throw new InvalidDataException("Town item requires a carried slot in town");
                         if (owl && (rule.Type != "[unlimited waste]" || rule.CooldownGroup != 70 || rule.CooldownMilliseconds != 3000))
                             throw new InvalidDataException("Unrecognized storage owl definition");
+                        if (expertTownPotion && (rule.Type != "[expert town potion]" || statPotion || rule.Hp != null || rule.Mp != null ||
+                            rule.Cure != null || rule.Sanity != null || rule.Package.Length != 0 || rule.Dungeons.Length != 0))
+                            throw new InvalidDataException("Unrecognized expert town potion definition");
                     }
                     bool elementalPotion = Cn110CombatPotions.Elemental(script, rule);
                     if (elementalPotion && Cn115Storage.IsStorage(request.Space))
@@ -147,7 +183,7 @@ public sealed class Cn115StackableUseHandler(ICharacterStore characters, SqliteI
 							throw new InvalidDataException("Quest helper requires a live dungeon and an unexpired daily instance");
 						}
 					}
-					if ((rule.Type != "[waste]" && !townSpeed && !owl && (object)unlimited == null && (object)disguise == null && !compatibility.UnlimitedRecovery) || ((object)rule.Hp == null && (object)rule.Mp == null && (object)rule.Cure == null && (object)rule.Sanity == null && !fateCoin && !owl && !statPotion && !elementalPotion && !helper && (object)disguise == null) || character.Level < rule.MinimumLevel || Cn115ItemExpiration.IsExpired(inventoryItemRecord.State, rule.ExpirationLocal, clock.GetUtcNow(), inventory.ItemsNeverExpire))
+					if ((rule.Type != "[waste]" && !townSpeed && !owl && !expertTownPotion && (object)unlimited == null && (object)disguise == null && !compatibility.UnlimitedRecovery) || ((object)rule.Hp == null && (object)rule.Mp == null && (object)rule.Cure == null && (object)rule.Sanity == null && !fateCoin && !owl && !statPotion && !elementalPotion && !helper && (object)disguise == null && !expertTownPotion && !legacyClientManaPotion) || character.Level < rule.MinimumLevel || Cn115ItemExpiration.IsExpired(inventoryItemRecord.State, rule.ExpirationLocal, clock.GetUtcNow(), inventory.ItemsNeverExpire))
 					{
 						goto IL_0563;
 					}
@@ -179,6 +215,7 @@ public sealed class Cn115StackableUseHandler(ICharacterStore characters, SqliteI
 						return !flag3 && !compatibility.Handles(s) && (!statPotion || !PvfClientStatPotion.Handles(s)) && (!helper || !PvfClientQuestHelper.Handles(s)) && ((object)unlimited == null || !PvfClientUnlimitedBuff.Handles(s)) && ((object)disguise == null || !PvfClientDisguise.Handles(s))
                             && !(selfStatus && s == Cn110CombatPotions.SelfStatusTag)
                                 && !(elementalPotion && s == Cn110CombatPotions.ElementTag)
+                            && !(expertTownPotion && s == "[cooltime maintenance]")
                             && !(rule.Cures.Length != 0 && s == Cn110CombatPotions.ExceptionalCureTag)
                             && s != Cn110ConsumableRestrictions.ExcludedTag && s != Cn110ConsumableRestrictions.ExclusiveTag;
 					}))
@@ -285,9 +322,14 @@ public sealed class Cn115StackableUseHandler(ICharacterStore characters, SqliteI
 					SpecialDungeonCheckpoint specialDungeon = (((object)unlimited == null) ? PreparePotion(connection, inventoryItemRecord.Item, rule, statPotion) : null);
 					inventory.BuildBags(connection, character);
 					if (!connection.Session.Owns(consumableIdentity)) return;
-					InventoryUseResult inventoryUseResult2 = store.UseOnce(valueOrDefault, valueOrDefault2, key, array, inventoryItemRecord, array4, Array.Empty<InventoryGrant>(), array2, null, cooldown, null, 0L, null, null, null, null, null, specialDungeon, null, null, null, null, null, null, ((object)unlimited != null || owl || townSpeed) ? null : connection.GmUsage?.Prepare(connection, revive: false, inventoryItemRecord.Item), null, null, null, 0, recordTitleUse: !practicePreserve && inventory.TitleUseItems?.Contains(inventoryItemRecord.Item) == true) ?? throw new InvalidDataException("Consumable cooldown or inventory conflict");
+					InventoryUseResult inventoryUseResult2 = store.UseOnce(valueOrDefault, valueOrDefault2, key, array, inventoryItemRecord, array4, Array.Empty<InventoryGrant>(), array2, null, cooldown, null, 0L, null, null, null, null, null, specialDungeon, null, null, null, null, null, null, ((object)unlimited != null || owl || townSpeed || expertTownPotion) ? null : connection.GmUsage?.Prepare(connection, revive: false, inventoryItemRecord.Item), null, null, null, 0, recordTitleUse: !practicePreserve && inventory.TitleUseItems?.Contains(inventoryItemRecord.Item) == true) ?? throw new InvalidDataException("Consumable cooldown or inventory conflict");
 					array2 = inventoryUseResult2.Response;
                     refreshOwlStorage = owl;
+                    applyExpertTownBuff = expertTownPotion && !inventoryUseResult2.Replayed;
+                    if (applyExpertTownBuff)
+                    {
+                        expertTownBuffExpiry = ExpertTownBuffExpiry(connection, character.Id, clock.GetUtcNow().ToUnixTimeSeconds());
+                    }
 					if ((object)disguise != null && !inventoryUseResult2.Replayed)
 					{
 						inventory.Disguises.Arm(connection, character, inventoryItemRecord.Item, disguise);
@@ -326,9 +368,23 @@ public sealed class Cn115StackableUseHandler(ICharacterStore characters, SqliteI
 		Cn115PacketCipher.Transform(cn115KeyMaterial, OpCode, array2, encrypt: true).CopyTo(array5, 0);
 		await connection.Sink.SendAsync(GamePacketCn115.Seal(1, 44, array5), "CN115 consumable result", ct);
 		if (!connection.Session.Owns(consumableIdentity)) return;
+        if (applyExpertTownBuff && array2[0] == 1)
+        {
+            byte[] buff = new byte[17];
+            buff[0] = 1;
+            BinaryPrimitives.WriteInt32LittleEndian(buff.AsSpan(1), 1397);
+            BinaryPrimitives.WriteInt32LittleEndian(buff.AsSpan(5), checked((int)expertTownBuffExpiry));
+            await Cn115TitleBookWire.SendAsync(connection, 0, 473, buff, "TOWN-SPEED-BUFF", log, ct);
+        }
+        if (!connection.Session.Owns(consumableIdentity)) return;
         if (refreshPotionTimer && array2[0] == 1) await inventory.SendUpgradePotionTimersAsync(connection, character, consumableIdentity, request.Item, log, ct);
 		if (!connection.Session.Owns(consumableIdentity)) return;
-		await inventory.SendBagsAsync(connection, character, ct);
+		if (array2[0] != 1)
+			await inventory.SendBagsAsync(connection, character, ct);
+		else if (!Cn115Storage.IsStorage(request.Space))
+		{
+			await inventory.SendSpacesSnapshotAsync(connection, character, [request.Space], ct);
+		}
         if ((Cn115Storage.IsStorage(request.Space) || refreshOwlStorage && array2[0] == 1) && Storage != null && connection.Session.Owns(consumableIdentity))
             await Storage.SendAsync(connection, character, ct);
 		if (raids != null && connection.Session.Owns(consumableIdentity))

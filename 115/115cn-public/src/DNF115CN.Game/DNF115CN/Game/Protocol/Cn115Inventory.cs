@@ -1651,7 +1651,7 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 		return BuildBags(connection, character, owned, gold, mainBagOnly: false);
 	}
 
-	private byte[][] BuildBags(GameConnectionState connection, CharacterRecord character, IReadOnlyList<InventoryItemRecord>? owned, uint? gold, bool mainBagOnly)
+	private byte[][] BuildBags(GameConnectionState connection, CharacterRecord character, IReadOnlyList<InventoryItemRecord>? owned, uint? gold, bool mainBagOnly, byte[]? onlySpaces = null)
 	{
 		IReadOnlyList<InventoryItemRecord> readOnlyList = owned ?? Items(character);
 		QuestAdventureState questAdventure = connection.QuestAdventure;
@@ -1675,7 +1675,7 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 		{
 			readOnlyList = Creatures.Project(character, readOnlyList);
 		}
-		if (!mainBagOnly && AccountCommonItemsEnabled)
+		if (!mainBagOnly && onlySpaces == null && AccountCommonItemsEnabled)
 		{
 			InventoryItemRecord[] filteredCharItems = readOnlyList.Where((InventoryItemRecord i) => !SqliteAccountCommonItemStore.IsAccountSpace(i.Address.Space)).ToArray();
 			IReadOnlyList<InventoryItemRecord> readOnlyList3 = store.AccountCommonItems(character.AccountId);
@@ -1695,7 +1695,11 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 		}
 		List<byte[]> list = new List<byte[]>();
 		byte[] array2;
-		if (mainBagOnly)
+		if (onlySpaces != null)
+		{
+			array2 = onlySpaces;
+		}
+		else if (mainBagOnly)
 		{
 			array2 = new byte[1];
 		}
@@ -1911,6 +1915,40 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 				Items = items
 			});
 		}
+	}
+
+	public async Task SendSpacesSnapshotAsync(GameConnectionState connection, CharacterRecord character, IEnumerable<byte> spaces, CancellationToken ct)
+	{
+		byte[] targets = spaces.Distinct().OrderBy((byte space) => space).ToArray();
+		// Only project carried bags with a known wire layout. Account and special
+		// spaces also depend on reconciliation performed by the full refresh.
+		if (targets.Length == 0 || targets.Any(space => space is not (0 or 1 or 7)) ||
+			connection.FullInventorySent != connection.Session.ReadIdentity())
+		{
+			await SendBagsAsync(connection, character, ct);
+			return;
+		}
+		LogicalSession.IdentityStamp stamp = connection.Session.ReadIdentity();
+		if (stamp.Account != character.AccountId || stamp.Character != character.Id || !connection.Session.Owns(stamp)) return;
+		if (targets.Contains((byte)7) && Creatures != null)
+		{
+			await Creatures.SendListAsync(connection, character, ct);
+			if (!connection.Session.Owns(stamp)) return;
+		}
+		InventoryCraftState craftView = store.ReadCraftState(character.AccountId, character.Id);
+		byte[][] packets = BuildBags(connection, character, craftView.Items, craftView.Gold, mainBagOnly: false, onlySpaces: targets);
+		foreach (byte[] packet in packets)
+		{
+			if (!connection.Session.Owns(stamp)) return;
+			await connection.Sink.SendAsync(packet, "CN115 targeted inventory snapshot", ct);
+		}
+		if (!connection.Session.Owns(stamp)) return;
+		if (targets.Contains((byte)1))
+		{
+			await SendAvatarSourcePositionsAsync(connection, character, ct);
+		}
+		if (connection.Session.Owns(stamp) && targets.Contains((byte)0))
+			Cn115WeiyangCraftViews.Remember(connection, craftView);
 	}
 
 	public Task SendBagsAsync(GameConnectionState connection, CharacterRecord character, CancellationToken ct)

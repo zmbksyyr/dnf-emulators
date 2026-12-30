@@ -26,9 +26,20 @@ Check(Cn115WeaponMorph.Product(10308836, false) == 0 && Cn115WeaponMorph.Product
 Check(Cn115WeaponMorphHandler.Selection([4,2,0,0,0,0,9,0])?.Slot == 9 &&
     Cn115WeaponMorphHandler.Selection([4,2,0,0,0,0,8,0]) == null && SkinStorageCn115.Width(4) == 1, "幻化选槽及外观页");
 Check(Cn115ProficiencyLeveling.Apply(1, 1_039_999, 1) == (2, 0L) &&
-    Cn115ProficiencyLeveling.Apply(305, 589999999, 1) == (305, 589999999L), "熟练度跨级与封顶");
+    Cn115ProficiencyLeveling.Apply(305, 589999999, 1) == (305, 590000000L), "熟练度跨级及突破旧上限");
 Check(Cn115ProficiencyLeveling.Apply(342, 700000000, 1) == (342, 700000000L) &&
-    Cn115ProficiencyLeveling.Apply(305, 600000000, 1) == (305, 600000000L), "历史熟练度超限时保留等级与经验");
+    Cn115ProficiencyLeveling.Apply(305, 150644626480L, 1) == (305, 150644626480L), "历史熟练度超限时保留等级与经验");
+Check(Cn115ProficiencyLeveling.Apply(305, 150644626478L, 5) == (305, 150644626479L) &&
+    Cn115ProficiencyLeveling.Apply(305, 150644626479L, 1) == (305, 150644626479L), "熟练度按末档封顶");
+Check(Convert.ToHexString(OathSelectionCn115.Performance(0x1234, 0x01020304)) == "3412040302010000" &&
+    OathSelectionCn115.Snapshot(5, new byte[11]).Length == 16, "誓约首次演出与快照分帧");
+var representative = new ExplorerCharacterCn115(5, 1, 753, 753, "Hero"u8.ToArray(), 4, 3, 115);
+var candidate = ExplorerCollectionCn115.CandidatesReply(4, [representative]).AsSpan(4).ToArray();
+var collected = ExplorerCollectionCn115.Roster([representative], [new(5, 1, 3)]);
+Check(candidate.Length == 52 && candidate[8] == 115 && candidate[20] == 'H' && candidate[42] == 4 &&
+    collected.Length == 5500 && BinaryPrimitives.ReadUInt32LittleEndian(collected.AsSpan(8)) == 753 &&
+    collected[12] == 'H' && collected[44] == 3 && collected[48] == 115 && collected[5202] == 3,
+    "冒险图鉴候选与登记行分别下发等级、姓名和角色编号");
 var sessions = new LogicalSessionStore();
 var session = sessions.Attach("test");
 var shared = sessions.Attach("test");
@@ -65,6 +76,12 @@ try
         legacy.Rollback();
         cmd.Transaction = null;
     }
+    cmd.CommandText = "DROP TABLE character_oath_performance";
+    cmd.ExecuteNonQuery();
+    var oaths = new SqliteOathSelectionStore(db);
+    Check(bootstrap.Migrate() == 83 && !oaths.MarkPerformance(2, 1, 150) && oaths.MarkPerformance(1, 1, 150)
+        && bootstrap.Migrate() == 83 && !new SqliteOathSelectionStore(db).MarkPerformance(1, 1, 150)
+        && oaths.MarkPerformance(1, 1, 151), "誓约旧库补表、账号归属、重开去重与换装");
     var skins = new SqliteSkinStore(db);
     Check(!skins.SelectWeapon(2, 1, 123) && !skins.SelectWeapon(1, 1, 456) &&
         skins.SelectWeapon(1, 1, 123) && skins.SelectedWeapon(1, 1) == 123 &&
@@ -137,6 +154,7 @@ if (args.Length == 0) return;
 if (args.Length != 2) throw new ArgumentException("请指定客户端副本目录和独立缓存目录");
 using var source = await PvfContentSource.OpenAsync(args[0], args[1]);
 var live = new PvfGameContent(source);
+await new InventoryRefreshTests().Run(live);
 Check(Cn115HolyEquipmentCatalog.AllBaseItems.Count == 132 &&
     Cn115HolyEquipmentCatalog.AllBaseItems.All(i => live.Items.FindEquipment((int)i) != null), "十二套圣遗物物品索引");
 var tokens = live.Documents.Tokens("etc/randomtitleenchant.etc");

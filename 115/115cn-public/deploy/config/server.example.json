@@ -21,6 +21,7 @@
   },
   "game": {
     "bootstrap": {
+      "questAssistantBonusPercent": 50,
       "fiendWarSinglePlayerEnabled": true,
       "sirocoSinglePlayerEnabled": true,
       "ozmaSinglePlayerEnabled": true,

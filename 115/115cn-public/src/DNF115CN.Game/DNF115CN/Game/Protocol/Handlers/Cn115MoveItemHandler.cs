@@ -123,6 +123,12 @@ public sealed class Cn115MoveItemHandler(ICharacterStore characters, Cn115Invent
 			}
 			return;
 		}
+		// Cross-bag moves can change both containers and equipment projections.
+		Task RefreshMovedBagsAsync() =>
+			request.Bag == request.OtherBag && request.Bag is 0 or 7
+				? inventory.SendSpacesSnapshotAsync(connection, character, [request.Bag], ct)
+				: inventory.SendBagsAsync(connection, character, ct);
+
 		if (stacks != null && (object)inventory.Rule(request.Item) == null && (object)inventory.Rule(request.OtherItem) == null)
 		{
 			inventory.BuildBags(connection, character);
@@ -150,7 +156,7 @@ public sealed class Cn115MoveItemHandler(ICharacterStore characters, Cn115Invent
 				log.Write(ProtocolLogLevel.Warn, "ITEM", "Stack movement rejected: " + ex4.Message, connection.ConnectionId);
 			}
             if (!connection.Session.Owns(r44Identity)) return;
-			await inventory.SendBagsAsync(connection, character, ct);
+			await RefreshMovedBagsAsync();
 			return;
 		}
 		bool changesWorn = request.Bag == 3 || request.OtherBag == 3 || (request.Bag == 47 && request.Slot >= 200) || (request.OtherBag == 47 && request.OtherSlot >= 200);
@@ -186,7 +192,7 @@ public sealed class Cn115MoveItemHandler(ICharacterStore characters, Cn115Invent
 		catch (Exception ex5) when ((ex5 is InvalidDataException || ex5 is ArgumentException || ex5 is OverflowException || ex5 is SqliteException) ? true : false)
 		{
 			log.Write(ProtocolLogLevel.Warn, "ITEM", $"Rejected move {request.Bag}/{request.Slot} to {request.OtherBag}/{request.OtherSlot} seq={sequence} item={request.Item} other={request.OtherItem}: {ex5.Message}", connection.ConnectionId);
-			await inventory.SendBagsAsync(connection, character, ct);
+			await RefreshMovedBagsAsync();
             if (changesWorn) await inventory.RefreshAsync(connection, character, ct);
 			return;
 		}
@@ -196,7 +202,7 @@ public sealed class Cn115MoveItemHandler(ICharacterStore characters, Cn115Invent
             log.Write(ProtocolLogLevel.Warn, "ITEM", $"Rejected move {request.Bag}/{request.Slot} to {request.OtherBag}/{request.OtherSlot} seq={sequence} item={request.Item} other={request.OtherItem}", connection.ConnectionId);
             if (changesWorn)
             {
-                await inventory.SendBagsAsync(connection, character, ct);
+                await RefreshMovedBagsAsync();
                 await inventory.RefreshAsync(connection, character, ct);
             }
             return;
@@ -205,7 +211,7 @@ public sealed class Cn115MoveItemHandler(ICharacterStore characters, Cn115Invent
 		await connection.Sink.SendAsync(GamePacketCn115.Seal(1, 19, Cn115PacketCipher.Transform(keys, 19, committed, encrypt: true)), "CN115 committed item movement", ct);
         if (!changesWorn || !await inventory.TryRefreshOrdinaryMoveAsync(connection, character, committed, ct))
         {
-            await inventory.SendBagsAsync(connection, character, ct);
+            await RefreshMovedBagsAsync();
             if (changesWorn || changesCharm)
                 await inventory.RefreshAsync(connection, character, ct);
         }

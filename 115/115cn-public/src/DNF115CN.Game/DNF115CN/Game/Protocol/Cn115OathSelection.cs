@@ -12,7 +12,9 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class Cn115OathSelection(SqliteOathSelectionStore selections, SqliteInventoryStore items, PvfOathSelectionCatalog catalog, Cn115BootstrapOptions options)
 {
-	private sealed record CachedSnapshot(long CharacterId, long ProjectionRevision, byte[] Payload);
+	private sealed record CachedSnapshot(long CharacterId, long ProjectionRevision, uint Item, byte[] Payload);
+
+	public Func<uint, int>? EquipmentRarity { get; init; }
 
 	private static readonly ConditionalWeakTable<GameConnectionState, CachedSnapshot> LastSnapshot = new();
 
@@ -155,9 +157,15 @@ public sealed class Cn115OathSelection(SqliteOathSelectionStore selections, Sqli
 		// Without an equipped oath, the unresolved snapshot can provoke an
 		// automatic client selection request (2382) on login and every gear move.
 		// Do not advertise an oath selection state for an absent oath item.
-		if (!HasEquippedOath(character))
+		IReadOnlyList<InventoryItemRecord> owned = items.List(character.AccountId, character.Id);
+		uint item = Worn(character, owned)?.Item ?? 0;
+		bool sameCharacter = LastSnapshot.TryGetValue(connection, out CachedSnapshot? previous) &&
+			previous.CharacterId == character.Id;
+		if (character.Level < 115 || item == 0 || catalog.Default(item) == 0)
 		{
-			LastSnapshot.Remove(connection);
+			// Preserve an empty baseline so the next equip differs from a login snapshot.
+			if (connection.Session.Owns(identity))
+				LastSnapshot.AddOrUpdate(connection, new CachedSnapshot(character.Id, 0, 0, []));
 			return;
 		}
 		connection.TrackCharacterProjection();
@@ -166,11 +174,11 @@ public sealed class Cn115OathSelection(SqliteOathSelectionStore selections, Sqli
 		{
 			return;
 		}
-		byte[] array = OathSelectionCn115.Snapshot(Current(character), ReinforceState(character));
+		byte[] array = OathSelectionCn115.Snapshot(Current(character, owned), ReinforceState(character));
 		long revision = connection.CharacterProjectionRevision;
-		if (force || !LastSnapshot.TryGetValue(connection, out CachedSnapshot? previous) ||
-			previous.CharacterId != character.Id ||
-			previous.ProjectionRevision != revision ||
+		bool changedItem = sameCharacter && previous!.Item != item;
+		if (force || !sameCharacter || changedItem ||
+			previous!.ProjectionRevision != revision ||
 			!previous.Payload.AsSpan().SequenceEqual(array))
 		{
 			if (!connection.Session.Owns(identity) || connection.StreamBroken || connection.Disconnected.IsCancellationRequested)
@@ -180,7 +188,16 @@ public sealed class Cn115OathSelection(SqliteOathSelectionStore selections, Sqli
 			await connection.Sink.SendAsync(GamePacketCn115.Seal(0, 2833, Cn115PacketCipher.Transform(cn115KeyMaterial, 2833, array, encrypt: true)), "CN115 saved oath big-node selection", ct);
 			if (connection.Session.Owns(identity))
 			{
-				LastSnapshot.AddOrUpdate(connection, new CachedSnapshot(character.Id, revision, array));
+				LastSnapshot.AddOrUpdate(connection, new CachedSnapshot(character.Id, revision, item, array));
+				if (changedItem && character.Id is > 0 and <= ushort.MaxValue && EquipmentRarity?.Invoke(item) is 4 or 8 &&
+					!connection.StreamBroken && !connection.Disconnected.IsCancellationRequested &&
+					selections.MarkPerformance(character.AccountId, character.Id, item) && connection.Session.Owns(identity))
+				{
+					const ushort op = OathSelectionCn115.PerformanceOpCode;
+					byte[] body = OathSelectionCn115.Performance((ushort)character.Id, item);
+					await connection.Sink.SendAsync(GamePacketCn115.Seal(0, op,
+						Cn115PacketCipher.Transform(cn115KeyMaterial, op, body, encrypt: true)), "CN115 first oath equip", ct);
+				}
 			}
 		}
 	}

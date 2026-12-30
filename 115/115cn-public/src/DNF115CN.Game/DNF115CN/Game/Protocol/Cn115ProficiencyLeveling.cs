@@ -8,7 +8,7 @@ namespace DNF115CN.Game.Protocol;
 public static class Cn115ProficiencyLeveling
 {
 	public const int MaxLevel = 305;
-	public const long MaxLevelExperience = 589999999L;
+	public static long MaxLevelExperience => NextLevelRequirements[^1];
 	// Zero-based storage: index L-1 holds honorlevel.etc table entry [L]; current level L needs entry [L+1] => index L.
 	private static readonly long[] NextLevelRequirements = new long[]
 	{

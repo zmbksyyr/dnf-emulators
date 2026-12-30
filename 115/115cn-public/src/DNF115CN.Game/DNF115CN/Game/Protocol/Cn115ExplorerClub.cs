@@ -24,6 +24,19 @@ public sealed class Cn115ExplorerClub(PvfExplorerClubCatalog catalog, SqliteExpl
 	{
 		return checked(new ExplorerCharacterCn115(c.Job, c.Growth, (uint)c.Id, (uint)c.Id, c.NameBytes, connection.Cn115ServerNo, c.Awakening, c.Level));
 	}
+	private byte[] CollectionRoster(GameConnectionState connection, long account, IReadOnlyList<CharacterRecord> roster)
+	{
+		HashSet<long> registered = store.RegisteredCharacters(account).ToHashSet();
+		var classes = roster.Where(c => c.Growth > 0 || c.Job is 9 or 10)
+			.GroupBy(c => (c.Job, c.Growth)).OrderBy(g => g.Key.Job).ThenBy(g => g.Key.Growth)
+			.Take(100).ToArray();
+		var representatives = classes.Select(g => g.OrderByDescending(c => registered.Contains(c.Id))
+			.ThenByDescending(c => c.Awakening).ThenByDescending(c => c.Level).ThenBy(c => c.Id).First())
+			.Select(c => ProjectCharacter(connection, c)).ToArray();
+		var attained = classes.Select(g => new ExplorerClassCn115(g.Key.Job, g.Key.Growth, g.Max(c => c.Awakening))).ToArray();
+		return ExplorerCollectionCn115.Roster(representatives, attained);
+	}
+
 	public byte[] Candidates(GameConnectionState connection, long account, ExplorerClassCn115 request)
 	{
 		ExplorerCharacterCn115[] array = (from c in characters.List(account)
@@ -34,10 +47,10 @@ public sealed class Cn115ExplorerClub(PvfExplorerClubCatalog catalog, SqliteExpl
 	}
 	public byte[] RegisterCharacter(GameConnectionState connection, long account, ExplorerCharacterRegistrationCn115 request)
 	{
-		if (request.Server == connection.Cn115ServerNo && request.Class.Awakening == 2)
+		if (request.Server == connection.Cn115ServerNo && request.Class.Awakening is 2 or 3)
 		{
 			CharacterRecord characterRecord = characters.Find(account, request.Character);
-			if ((object)characterRecord != null && characterRecord.Job == request.Class.Job && characterRecord.Growth == request.Class.Growth && store.RegisterCharacter(account, characterRecord.Id, characterRecord.Job, characterRecord.Growth, 2))
+			if ((object)characterRecord != null && characterRecord.Job == request.Class.Job && characterRecord.Growth == request.Class.Growth && store.RegisterCharacter(account, characterRecord.Id, characterRecord.Job, characterRecord.Growth, request.Class.Awakening))
 			{
 				return ExplorerCollectionCn115.CharacterReply(ProjectCharacter(connection, characterRecord));
 			}
@@ -46,7 +59,7 @@ public sealed class Cn115ExplorerClub(PvfExplorerClubCatalog catalog, SqliteExpl
 	}
 	public byte[] RemoveCharacter(long account, ExplorerClassCn115 request)
 	{
-		return ExplorerClubCn115.PurchaseReply(request.Awakening == 2 && store.RemoveCharacter(account, request.Job, request.Growth), 3);
+		return ExplorerClubCn115.PurchaseReply(request.Awakening is 2 or 3 && store.RemoveCharacter(account, request.Job, request.Growth), 3);
 	}
 	public async Task SendBooksAsync(GameConnectionState connection, long account, CancellationToken ct)
 	{
@@ -160,18 +173,9 @@ public sealed class Cn115ExplorerClub(PvfExplorerClubCatalog catalog, SqliteExpl
         if (!targetChars.Any(c => c.Id == request.Character)) return null;
         if (request.Mode == 2)
         {
-            HashSet<long> registered = store.RegisteredCharacters(target).ToHashSet();
-            ExplorerCharacterCn115[] registeredList = (from c in targetChars
-                where registered.Contains(c.Id)
-                orderby c.Job, c.Growth
-                select ProjectCharacter(viewer, c)).ToArray();
-            ExplorerClassCn115[] attained = (from c in targetChars
-                where c.Growth > 0
-                group c by (Job: c.Job, Growth: c.Growth) into g
-                orderby g.Key.Job, g.Key.Growth
-                select new ExplorerClassCn115(g.Key.Job, g.Key.Growth, g.Max((CharacterRecord c) => c.Awakening))).ToArray();
+            byte[] roster = CollectionRoster(viewer, target, targetChars);
             if (!viewer.Session.Owns(stamp) || TownPresence.VisibleAccount(viewer, request.Character) != target) return null;
-            return ExplorerClubCn115.Roster(request, viewer.Cn115ServerNo, viewer.Cn115ChannelNo, ExplorerCollectionCn115.Roster(registeredList, attained));
+            return ExplorerClubCn115.Roster(request, viewer.Cn115ServerNo, viewer.Cn115ChannelNo, roster);
         }
         if (store.VisibleOverview(target, request.Character) is not { } overview) return null;
         var level = catalog.Project(overview.Experience);
@@ -201,17 +205,8 @@ public sealed class Cn115ExplorerClub(PvfExplorerClubCatalog catalog, SqliteExpl
 		}
 		if (request.Mode == 2)
 		{
-			HashSet<long> registered = store.RegisteredCharacters(account).ToHashSet();
-			ExplorerCharacterCn115[] registered2 = (from c in readOnlyList
-				where registered.Contains(c.Id)
-				orderby c.Job, c.Growth
-				select ProjectCharacter(connection, c)).ToArray();
-			ExplorerClassCn115[] attained = (from c in readOnlyList
-				where c.Growth > 0
-				group c by (Job: c.Job, Growth: c.Growth) into g
-				orderby g.Key.Job, g.Key.Growth
-				select new ExplorerClassCn115(g.Key.Job, g.Key.Growth, g.Max((CharacterRecord c) => c.Awakening))).ToArray();
-			return ExplorerClubCn115.Roster(request, connection.Cn115ServerNo, connection.Cn115ChannelNo, ExplorerCollectionCn115.Roster(registered2, attained));
+			return ExplorerClubCn115.Roster(request, connection.Cn115ServerNo, connection.Cn115ChannelNo,
+				CollectionRoster(connection, account, readOnlyList));
 		}
 		(uint, ulong) tuple = catalog.Project(explorerAccountState.Experience);
 		DateTimeOffset dateTimeOffset = DateTimeOffset.Parse(explorerAccountState.CreatedAt, CultureInfo.InvariantCulture).ToOffset(TimeSpan.FromHours(8));

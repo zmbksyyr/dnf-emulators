@@ -831,7 +831,11 @@ public sealed class ServerComposition : IAsyncDisposable
 					inventory.SymbolEmblemResonance = symbolResonance;
 					handlers.Add(new Cn115SymbolEmblemResonanceHandler(SymbolEmblemResonanceCn115.StartOpCode, characters, symbolResonance, inventory, config.Game.Bootstrap, log, mail));
 					handlers.Add(new Cn115SymbolEmblemResonanceHandler(SymbolEmblemResonanceCn115.AttemptOpCode, characters, symbolResonance, inventory, config.Game.Bootstrap, log, mail));
-					Cn115OathSelection cn115OathSelection = new Cn115OathSelection(new SqliteOathSelectionStore(database), new SqliteInventoryStore(database), new PvfOathSelectionCatalog(live.Source), config.Game.Bootstrap);
+					Cn115OathSelection cn115OathSelection = new Cn115OathSelection(new SqliteOathSelectionStore(database), new SqliteInventoryStore(database), new PvfOathSelectionCatalog(live.Source), config.Game.Bootstrap)
+					{
+						EquipmentRarity = item => inventory.Equipment(item) is { } record
+							? (int)PvfNpcShopCatalog.Scalar(record, "[rarity]") : -1
+					};
 					inventory.OathSelection = cn115OathSelection;
 					handlers.Add(new Cn115OathSelectionHandler(characters, cn115OathSelection, config.Game.Bootstrap, log));
 					PvfSeasonLevelCatalog pvfSeasonLevelCatalog = new PvfSeasonLevelCatalog(live.Source);

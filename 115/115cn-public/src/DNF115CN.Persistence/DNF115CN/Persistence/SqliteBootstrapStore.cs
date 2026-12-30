@@ -1685,6 +1685,7 @@ public sealed class SqliteBootstrapStore(SqliteConnectionFactory factory) : IBoo
 			SqliteSeasonStore.EnsureTables(val);
 			EnsureCn110ToolCompatSchema(val);
 			SqliteProficiencyStore.EnsureSchema(val);
+			SqliteOathSelectionStore.EnsurePerformanceSchema(val);
 			SqliteSkinStore.EnsureWeaponSelection(val);
 			return 83;
 		}
