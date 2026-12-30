@@ -7,6 +7,7 @@
 // @category 物品
 // @desc 请求：u16 主背包槽位。礼盒（[stackable type] [legacy]/[stackable legacy]/[upgradable legacy]）按 A12 lottery.openLottery 抽取并扣 1 个；成功回 1:29（A12）：u8 1 + u16 礼盒槽 + u16 结果槽 + u32 物品 + u32 数量(装备为品级种子；金币奖励时物品 0、数量 = 金币余额) + u16 耐久 + u8 强化 + u8 增幅类型 + u16 增幅数值，再发 0:14。失败 {0, 14 等级 / 17 / 4 背包满}。与 C# 的冲突：C# 把 29 当作“删除物品”（HandleDeleteItem：删除该格并回 {1, u16 槽位}）；这里只有该格不是礼盒且可丢弃、未锁定时才按 C# 删除。
 
+// A12 普通成功回包在增幅数值后还有一个 u32 期限字段，共 23 字节。
 function handle(s, pkt) {
   pkt = require('proto').a12Decrypt(pkt);
   if (!s.ch) return;
@@ -16,7 +17,8 @@ function handle(s, pkt) {
   if (r.ok) {
     const x = r.result;
     s.reply(29, writer().u8(1).u16(slot).u16(x.slot).u32(x.itemId).u32(x.itemId ? inv.wireCount(x) : x.count)
-      .u16(x.durability || 0).u8(x.upgrade || 0).u8(x.amplifyType || 0).u16(x.amplifyValue || 0));
+      .u16(x.durability || 0).u8(x.upgrade || 0).u8(x.amplifyType || 0).u16(x.amplifyValue || 0)
+      .u32(0)); // A12 period，与普通背包行一致，当前奖励无期限。
     const rows = r.entries.filter(e => e.row && e.slot !== 1).map(e => e.row);
     rows.push(inv.liveRow(s, inv.SPACE.BAG, slot) || { slot, itemId: 0, count: 0 });
     const coin = r.entries.find(e => e.slot === 1);
