@@ -77,6 +77,21 @@ fn flags(fields: Fields<'_>, key: &str, expected: i32) -> Result<()> {
 }
 
 impl DungeonLoader<'_> {
+    /// 原生书库入口，只读装配，不登记为普通副本。
+    pub fn library_entrance(&mut self) -> Result<Library> {
+        let entry = self.library(&PvfDungeon {
+            id: 100004006,
+            town: 184,
+            area: 2,
+            selection: 0,
+            maze: 0,
+            drops: Default::default(),
+            clear_experience: None,
+        })?;
+        ensure!(entry.gate() == 374, "书库专用门不符");
+        Ok(entry)
+    }
+
     /// 动态核对原门、任务、统一名望、疲劳、单格与指定首领。只提供离线资格与战局定义。
     pub fn library(&mut self, source: &PvfDungeon) -> Result<Library> {
         ensure!(source.maze == 0 && source.selection == 0 && source.drops.is_empty()

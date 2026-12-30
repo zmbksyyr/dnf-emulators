@@ -115,7 +115,7 @@ fn arbitrator_menu_rejects_noncontiguous_or_unknown_difficulty_flags() -> Result
 #[ignore = "需要 S9A5_PVF_INPUT 指向本地原生资源"]
 fn v50_arbitrator_menu_uses_native_entrance_and_fame() -> Result<()> {
     let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
-    let menu = DungeonLoader::new(&mut archive, None, None).arbitrator_menu()?;
+    let mut menu = DungeonLoader::new(&mut archive, None, None).arbitrator_menu()?;
     assert_eq!(menu.permission(110, &[12122, 21237], &[], 40047), Some((MENU_DUNGEON, 1)));
     assert_eq!(menu.permission(110, &[12122, 21237, 21116], &[21117], 40047), Some((MENU_DUNGEON, 1)));
     assert_eq!(menu.permission(109, &[12122, 21237], &[], u32::MAX), None);
@@ -123,6 +123,28 @@ fn v50_arbitrator_menu_uses_native_entrance_and_fame() -> Result<()> {
     assert_eq!(menu.permission(110, &[21237], &[12122], u32::MAX), None);
     assert_eq!(menu.permission(110, &[12122], &[21237], u32::MAX), None);
     assert_eq!(menu.permission(110, &[21115, 21237], &[], u32::MAX), None);
+    assert!([12122, 21115, 21237].into_iter()
+        .all(|quest| menu.completion_quest_ids().any(|id| id == quest)));
+    for (region, own, other) in [(MENU_REGIONS[0], 12122, 21115), (MENU_REGIONS[1], 21115, 12122)] {
+        assert!(menu.supports_region(region));
+        assert_eq!(menu.permission_at(region, 110, &[own, 21237], &[], 40047), Some((MENU_DUNGEON, 1)));
+        assert_eq!(menu.permission_at(region, 110, &[own, 21237, 21116], &[21117], 40047), Some((MENU_DUNGEON, 1)));
+        assert_eq!(menu.permission_at(region, 109, &[own, 21237], &[], u32::MAX), None);
+        assert_eq!(menu.permission_at(region, 110, &[own, 21237], &[], 40046), None);
+        assert_eq!(menu.permission_at(region, 110, &[other, 21237], &[own], u32::MAX), None);
+        assert_eq!(menu.permission_at(region, 110, &[own, other], &[21237], u32::MAX), None);
+    }
+    for region in [(174, 0), (78, 1), (168, 5)] {
+        assert!(!menu.supports_region(region));
+        assert_eq!(menu.permission_at(region, 110, &[12122, 21115, 21237], &[], u32::MAX), None);
+    }
+    let second = menu.entrances[1].take();
+    assert!(menu.supports_region(MENU_REGIONS[0]));
+    assert!(!menu.supports_region(MENU_REGIONS[1]));
+    menu.entrances[1] = second;
+    menu.entrances[0] = None;
+    assert!(!menu.supports_region(MENU_REGIONS[0]));
+    assert_eq!(menu.permission_at(MENU_REGIONS[1], 110, &[21115, 21237], &[], 40047), Some((MENU_DUNGEON, 1)));
     Ok(())
 }
 

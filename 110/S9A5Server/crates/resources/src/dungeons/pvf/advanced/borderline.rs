@@ -5,6 +5,14 @@ use crate::dungeons::exit_bits;
 #[cfg(test)]
 mod tests;
 
+const CHANNEL: u32 = 95;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Area {
+    Recruiting,
+    Waiting,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Requirements {
     pub recruiting: TownSpawn,
@@ -30,11 +38,50 @@ pub struct Admission {
     pub waiting: TownSpawn,
     pub dungeon: u32,
     pub channel: u32,
+    pub channel_level: u8,
+    pub channel_quest: u32,
     pub guide_level: u8,
     pub guide_quest: u32,
     pub join_quest: u32,
-    channel_fame: u32,
-    minimum_fame: u32,
+    pub channel_fame: u32,
+    minimum_fames: [u32; 3],
+    rules: Rules,
+}
+
+impl Admission {
+    pub fn area(&self, channel: u32, town: u32, area: u32) -> Option<Area> {
+        if channel != self.channel {
+            return None;
+        }
+        if (town, area) == (self.recruiting.town, self.recruiting.area) {
+            Some(Area::Recruiting)
+        } else if (town, area) == (self.waiting.town, self.waiting.area) {
+            Some(Area::Waiting)
+        } else {
+            None
+        }
+    }
+
+    pub fn minimum_fame(&self, difficulty: u8) -> Option<u32> {
+        self.minimum_fames.get(usize::from(difficulty)).copied()
+    }
+
+    /// 频道静态门槛与入队任务、档位分开核对。
+    pub fn meets_channel_conditions(&self, level: u8, completed: &[u32], fame: u32) -> bool {
+        level >= self.channel_level
+            && completed.contains(&self.channel_quest)
+            && fame >= self.channel_fame
+    }
+
+    /// 本版已证频道及入队条件；不授予实际队伍、入场或活动资格。
+    pub fn meets_known_requirements(
+        &self, difficulty: u8, level: u8, completed: &[u32], active: &[u32], fame: u32,
+    ) -> bool {
+        self.meets_channel_conditions(level, completed, fame)
+            && level >= self.rules.minimum_level
+            && self.minimum_fame(difficulty).is_some_and(|required| fame >= required)
+            && self.rules.allows(completed, active)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,7 +97,7 @@ impl SoloDungeon {
     }
 }
 
-fn fame(tokens: &[Token], dungeon: u32, difficulty: u8) -> Result<(u32, u32, u32)> {
+fn fame(tokens: &[Token], dungeon: u32) -> Result<(u32, u32, [u32; 3])> {
     let tags = sections(tokens).collect::<Vec<_>>();
     let mut found = None;
     for block in tags.split(|(key, _)| *key == "[specific info]").skip(1) {
@@ -89,12 +136,30 @@ fn fame(tokens: &[Token], dungeon: u32, difficulty: u8) -> Result<(u32, u32, u32
                 && tiers.iter().all(|k| by_tier.contains_key(k)),
             "异面边界名望档位不完整"
         );
-        let tier = tiers
-            .get(usize::from(difficulty))
-            .context("异面边界难度未开放")?;
-        found = Some((channel, minimum, by_tier[*tier]));
+        found = Some((channel, minimum, tiers.map(|tier| by_tier[tier])));
     }
     found.context("缺少异面边界名望")
+}
+
+fn channel_qualification(data: &[(String, String)], join_quest: u32) -> Result<(u8, u32)> {
+    let mut found = None;
+    for block in data.split(|(tag, _)| tag == "[channel]").skip(1) {
+        let end = block.iter().position(|(tag, _)| tag == "[/channel]");
+        let fields = &block[..end.unwrap_or(block.len())];
+        if !fields.iter().any(|(tag, row)| tag == "[type]"
+            && row.split_whitespace().any(|v| v.parse().ok() == Some(CHANNEL))) {
+            continue;
+        }
+        ensure!(end.is_some_and(|i| block[i].1.trim().is_empty()) && found.is_none()
+            && fields.len() == 5 && scalar(fields, "[type]")? == CHANNEL
+            && integers(fields, "[enter quest bit position]")? == [0]
+            && scalar(fields, "[party join invite quest]")? == join_quest,
+            "异面边界频道或入队邀请条件不符");
+        let level = u8::try_from(scalar(fields, "[limit level]")?)?;
+        let quest = scalar(fields, "[quest index]")?;
+        found = Some((level, quest));
+    }
+    found.context("缺少异面边界频道资格")
 }
 
 fn stops(data: &[(String, String)], route: u32) -> Result<Vec<Stop>> {
@@ -260,7 +325,7 @@ impl DungeonLoader<'_> {
         )
     }
 
-    fn read_borderline_admission(&mut self, data: &[(String, String)], difficulty: u8) -> Result<Admission> {
+    fn read_borderline_admission(&mut self, data: &[(String, String)]) -> Result<Admission> {
         let dungeon = scalar(data, "[dungeon index]")?;
         let waiting = location(data, "[party waiting area]")?;
         let recruiting = location(data, "[recruiting area]")?;
@@ -276,12 +341,16 @@ impl DungeonLoader<'_> {
                     .contains_key(&i32::try_from(join_quest)?),
             "异面边界入口或任务不一致"
         );
-        let (channel, channel_fame, minimum_fame) = fame(
+        let (channel, channel_fame, minimum_fames) = fame(
             &self
                 .archive
                 .read_tokens("etc/dungeonetc/antievilinfo.etc")?,
             dungeon,
-            difficulty,
+        )?;
+        ensure!(channel == CHANNEL, "异面边界频道不符");
+        let (channel_level, channel_quest) = channel_qualification(
+            &text_fields(&self.archive.read_text("etc/enterablespecialchannel.cos")?)?,
+            join_quest,
         )?;
         let recommendations = self.archive.read_text(
             "contents/2022/110levelextensionsystem/contentsguide/cos/dungeonlistguideinfo.cos",
@@ -292,21 +361,66 @@ impl DungeonLoader<'_> {
             channel,
             recruiting,
         )?;
-        ensure!(
-            self.archive
-                .shared_list("list/quest.lst")?
-                .contains_key(&i32::try_from(guide_quest)?),
-            "异面边界手册任务未登记"
-        );
+        let quests = self.archive.shared_list("list/quest.lst")?;
+        ensure!(quests.contains_key(&i32::try_from(guide_quest)?)
+            && quests.contains_key(&i32::try_from(channel_quest)?), "异面边界任务未登记");
+
+        let channels = self.archive.read_tokens("etc/clientchannelinfo.etc")?;
+        let fields = sections(&channels).collect::<Vec<_>>();
+        let mut found = false;
+        for block in fields.split(|(tag, _)| *tag == "[client channel info]").skip(1) {
+            let end = block.iter().position(|(tag, _)| *tag == "[/client channel info]");
+            let rows = &block[..end.unwrap_or(block.len())];
+            if rows.iter().any(|(tag, values)| *tag == "[channel type]"
+                && values.iter().any(|v| positive(v) == Some(channel))) {
+                ensure!(!found && end.is_some_and(|i| block[i].1.is_empty())
+                    && number(rows, "[channel type]")? == channel
+                    && number(rows, "[seriaRoomTown]")? == recruiting.town
+                    && number(rows, "[seriaRoomArea]")? == 0
+                    && number(rows, "[isSemiRaid]")? == 1
+                    && number(rows, "[isRaid]")? == 0
+                    && number(rows, "[isLegion]")? == 0,
+                    "异面边界频道类型或初始区域不符");
+                found = true;
+            }
+        }
+        ensure!(found, "异面边界频道未登记");
+        let towns = self.archive.shared_list("list/town.lst")?;
+        let path = towns.get(&i32::try_from(recruiting.town)?).context("异面边界城镇未登记")?;
+        let town = self.archive.read_tokens(&resource_path("town", path))?;
+        let recruit = crate::towns::area(&town, recruiting.area)?;
+        let recruit_level = u8::try_from(number(&sections(recruit).collect::<Vec<_>>(), "[need level]")?)?;
+        let source = PvfDungeon {
+            id: dungeon, town: waiting.town, area: waiting.area, selection: 0, maze: 0,
+            drops: Default::default(), clear_experience: None,
+        };
+        let mut rules = Rules::load(self.archive, &source, &mut self.worlds)?;
+        ensure!(rules.gate == 371 && recruit_level > 0, "异面边界候战门或招募区域无效");
+        let dungeons = self.archive.shared_list("list/dungeon.lst")?;
+        let path = dungeons.get(&i32::try_from(dungeon)?).context("异面边界副本未登记")?;
+        let tokens = self.archive.read_tokens(&resource_path("dungeon", path))?;
+        let fields = sections(&tokens).collect::<Vec<_>>();
+        let levels = values(&fields, "[difficulty level]")?;
+        ensure!(matches!(values(&fields, "[dungeon type]")?, [v] if word(v) == Some("the borderline"))
+            && levels.len() == 5 && levels.iter().zip([1, 1, 1, 0, 0])
+                .all(|(v, flag)| v.kind == 0 && v.value == flag), "异面边界开放档位不符");
+        let level = u8::try_from(number(&fields, "[minimum required level]")?)?;
+        ensure!(level > 0, "异面边界最低等级无效");
+        rules.minimum_level = rules.minimum_level.max(level).max(recruit_level).max(channel_level);
+        for quest in [channel_quest, join_quest] {
+            if !rules.town_quests.completed.contains(&quest) {
+                rules.town_quests.completed.push(quest);
+            }
+        }
         Ok(Admission {
             recruiting, waiting, dungeon, channel, guide_level, guide_quest, join_quest,
-            channel_fame, minimum_fame,
+            channel_level, channel_quest, channel_fame, minimum_fames, rules,
         })
     }
 
     pub fn borderline_admission(&mut self) -> Result<Admission> {
         let data = self.borderline_data()?;
-        self.read_borderline_admission(&data, 0)
+        self.read_borderline_admission(&data)
     }
 
     /// 由调用者选定本局的原生路线编号。重建时沿用原编号，不自行重抽。
@@ -317,10 +431,12 @@ impl DungeonLoader<'_> {
         items: &mut ItemCatalog,
     ) -> Result<SoloDungeon> {
         let data = self.borderline_data()?;
+        let admission = self.read_borderline_admission(&data)?;
+        let minimum_fame = admission.minimum_fame(difficulty).context("异面边界难度未开放")?;
         let Admission {
             recruiting, waiting, dungeon, channel, guide_level, guide_quest, join_quest,
-            channel_fame, minimum_fame,
-        } = self.read_borderline_admission(&data, difficulty)?;
+            channel_fame, rules: mut entrance, ..
+        } = admission;
         let source = PvfDungeon {
             id: dungeon,
             town: waiting.town,
@@ -330,7 +446,6 @@ impl DungeonLoader<'_> {
             drops: Default::default(),
             clear_experience: None,
         };
-        let mut entrance = Rules::load(self.archive, &source, &mut self.worlds)?;
         let list = self.archive.shared_list("list/dungeon.lst")?;
         let path = list
             .get(&i32::try_from(dungeon)?)
@@ -354,7 +469,6 @@ impl DungeonLoader<'_> {
                 && !fields.iter().any(|(k, _)| *k == "[quest connection]"),
             "异面边界难度或专用规则不符"
         );
-        entrance.town_quests.completed.push(join_quest);
         entrance.borderline = Some(Box::new(Requirements {
             recruiting,
             waiting,

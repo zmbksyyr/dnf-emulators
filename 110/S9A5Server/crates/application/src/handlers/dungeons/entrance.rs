@@ -74,7 +74,7 @@ impl App {
         selection: Option<u32>,
     ) -> Option<&arbitrator::Menu> {
         let menu = self.resources.arbitrator_menu.as_ref()?;
-        (session.channel == 11 && session.town_region() == Some(arbitrator::MENU_REGION)
+        (session.channel == 11 && session.town_region().is_some_and(|region| menu.supports_region(region))
             && selection.is_none_or(|key| key == 0)).then_some(menu)
     }
 
@@ -272,7 +272,7 @@ impl App {
         let routes = self.solo_routes_here(session, None);
         let rows = Self::permission_rows(session.level(), &routes, completed, active, fame)?;
         let menu = self.arbitrator_menu_here(session, None).and_then(|menu| {
-            session.level().and_then(|level| menu.permission(level, completed, active, fame))
+            menu.permission_at(session.town_region()?, session.level()?, completed, active, fame)
         });
         Ok(Session::standard_solo_permissions(&self.resources.catalog, rows, menu))
     }
@@ -330,7 +330,7 @@ impl App {
                 let (completed, active, fame) = self.route_admission(next, &routes, 0)?;
                 let allowed = Self::permission_rows(next.level(), &routes, &completed, &active, fame)?;
                 let menu = menu.and_then(|menu| {
-                    next.level().and_then(|level| menu.permission(level, &completed, &active, fame))
+                    menu.permission_at(next.town_region()?, next.level()?, &completed, &active, fame)
                 });
                 ensure!(
                     !allowed.is_empty() || menu.is_some(),

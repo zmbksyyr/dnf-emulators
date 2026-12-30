@@ -232,6 +232,19 @@ fn ordinary_material(archive: &mut Archive, id: u32) -> Result<()> {
 }
 
 impl DungeonLoader<'_> {
+    /// 原生记录室入口，只读装配，不登记为普通副本。
+    pub fn scriptorium_entrance(&mut self) -> Result<Scriptorium> {
+        self.scriptorium(&PvfDungeon {
+            id: 100003899,
+            town: 184,
+            area: 2,
+            selection: 0,
+            maze: 0,
+            drops: Default::default(),
+            clear_experience: None,
+        })
+    }
+
     pub fn scriptorium(&mut self, source: &PvfDungeon) -> Result<Scriptorium> {
         ensure!(
             source.maze == 0

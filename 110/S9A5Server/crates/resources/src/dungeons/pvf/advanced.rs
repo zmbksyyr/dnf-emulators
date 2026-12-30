@@ -97,6 +97,14 @@ impl Entrance {
         self.rules.gate
     }
 
+    /// 入口引用的已完成任务编号，用于读取存量角色历史。
+    pub fn completion_quest_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        std::iter::once(self.quest)
+            .chain(self.rules.town_quests.completed.iter().copied())
+            .chain(self.rules.town_quests.completed_any.iter().copied())
+            .chain(self.rules.dungeon_quests.iter().copied())
+    }
+
     /// 选号 0 仅表示当前待机区的默认门。
     pub fn matches_selection(&self, town: u32, area: u32, selection: u32, dungeon: u32) -> bool {
         (town, area) == (self.waiting.town, self.waiting.area)
@@ -213,6 +221,29 @@ fn check_difficulty(kind: Kind, fields: Fields<'_>, difficulty: u8) -> Result<()
 }
 
 impl DungeonLoader<'_> {
+    /// 白云溪谷及索利达里斯只读取三个已证档位的独立入口。
+    pub fn white_sea_entrances(&mut self, kind: Kind) -> Result<[Entrance; 3]> {
+        let (dungeon, area, gate) = match kind {
+            Kind::WhiteCloudValley => (100003312, 5, 352),
+            Kind::Solidaris => (100003318, 7, 354),
+            _ => bail!("该玩法不属于白海两处高级入口"),
+        };
+        let data = text_fields(&self.archive.read_text(kind.source().1)?)?;
+        let recruiting = location(&data, "[recruiting area]")?;
+        let entries = [
+            self.advanced_entrance(kind, 0)?,
+            self.advanced_entrance(kind, 1)?,
+            self.advanced_entrance(kind, 2)?,
+        ];
+        ensure!(
+            entries.iter().all(|entry| entry.dungeon == dungeon
+                && (entry.waiting.town, entry.waiting.area, entry.gate()) == (168, area, gate)
+                && entry.waiting == recruiting),
+            "白海专用图、招募区或候战门不符"
+        );
+        Ok(entries)
+    }
+
     /// 只读取本档入口。实验室核对两张图的准入条件，首入只能选阻截图。
     pub fn advanced_entrance(&mut self, kind: Kind, difficulty: u8) -> Result<Entrance> {
         let (_, path) = kind.source();

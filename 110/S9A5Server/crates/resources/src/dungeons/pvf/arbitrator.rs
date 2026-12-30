@@ -30,18 +30,40 @@ fn validate_type(fields: Fields<'_>) -> Result<()> {
     Ok(())
 }
 
-/// 已实证的飞船共用选图菜单。权限仅供展示，不能建立付费战局。
+/// 两处原生共用选图入口。权限仅供展示，不能建立付费战局。
 pub const MENU_DUNGEON: u32 = 100003305;
 pub const MENU_REGION: (u32, u32) = (78, 0);
+pub const MENU_REGIONS: [(u32, u32); 2] = [MENU_REGION, (174, 1)];
 
 pub struct Menu {
-    entrance: Rules,
+    entrances: [Option<Rules>; 2],
     minimum_level: u8,
     minimum_fame: u32,
     maximum_difficulty: u8,
 }
 
 impl Menu {
+    fn entrance(&self, region: (u32, u32)) -> Option<&Rules> {
+        let index = MENU_REGIONS.iter().position(|&candidate| candidate == region)?;
+        self.entrances[index].as_ref()
+    }
+
+    pub fn supports_region(&self, region: (u32, u32)) -> bool {
+        self.entrance(region).is_some()
+    }
+
+    /// 两处入口使用各自的城镇及世界地图任务历史。
+    pub fn completion_quest_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.entrances.iter().flatten().flat_map(|rules| {
+            rules.town_quests.completed.iter()
+                .chain(&rules.town_quests.completed_any)
+                .chain(&rules.town_quests.closed)
+                .chain(&rules.dungeon_quests)
+                .copied()
+        })
+    }
+
+    /// 原飞船菜单查询继续使用其独立的入口条件。
     pub fn permission(
         &self,
         level: u8,
@@ -49,8 +71,20 @@ impl Menu {
         active: &[u32],
         fame: u32,
     ) -> Option<(u32, u8)> {
-        (level >= self.minimum_level && fame >= self.minimum_fame
-            && self.entrance.allows(completed, active))
+        self.permission_at(MENU_REGION, level, completed, active, fame)
+    }
+
+    pub fn permission_at(
+        &self,
+        region: (u32, u32),
+        level: u8,
+        completed: &[u32],
+        active: &[u32],
+        fame: u32,
+    ) -> Option<(u32, u8)> {
+        let entrance = self.entrance(region)?;
+        (level >= self.minimum_level.max(entrance.minimum_level) && fame >= self.minimum_fame
+            && entrance.allows(completed, active))
             .then_some((MENU_DUNGEON, self.maximum_difficulty))
     }
 }
@@ -399,37 +433,46 @@ fn read_passes(archive: &mut Archive, items: &mut ItemCatalog) -> Result<Vec<Pas
 }
 
 impl DungeonLoader<'_> {
-    /// 读取已实证的 78/0 入口资格。无需装配地图、材料、通行证或结算。
+    /// 分别读取两个原生门区的资格。无需装配地图、材料、通行证或结算。
     pub fn arbitrator_menu(&mut self) -> Result<Menu> {
-        let source = PvfDungeon {
-            id: MENU_DUNGEON,
-            town: MENU_REGION.0,
-            area: MENU_REGION.1,
-            selection: 0,
-            maze: 0,
-            drops: Default::default(),
-            clear_experience: None,
-        };
-        let entrance = Rules::load(self.archive, &source, &mut self.worlds)?;
         let list = self.archive.shared_list("list/dungeon.lst")?;
-        let path = list.get(&(source.id as i32)).context("仲裁者副本未登记")?;
+        let path = list.get(&(MENU_DUNGEON as i32)).context("仲裁者副本未登记")?;
         let tokens = self.archive.read_tokens(&resource_path("dungeon", path))?;
         let fields = sections(&tokens).collect::<Vec<_>>();
         validate_type(&fields)?;
         ensure!(
             !advanced::dedicated(&fields)
-                && entrance.active_quests.is_empty()
-                && entrance.maze_quest.is_none()
                 && fields.iter().any(|(tag, _)| *tag == "[maze info]")
                 && fields.iter().all(|(tag, row)| *tag != "[quest connection]" || row.is_empty()),
             "仲裁者菜单不能绑定剧情或其他专用入口"
         );
         let minimum_level = u8::try_from(single(&fields, "[minimum required level]")?)?;
+        let [first, second] = MENU_REGIONS.map(|(town, area)| -> Result<Rules> {
+            let source = PvfDungeon {
+                id: MENU_DUNGEON,
+                town,
+                area,
+                selection: 0,
+                maze: 0,
+                drops: Default::default(),
+                clear_experience: None,
+            };
+            let entrance = Rules::load(self.archive, &source, &mut self.worlds)?;
+            ensure!(entrance.active_quests.is_empty() && entrance.maze_quest.is_none(),
+                "仲裁者菜单不能使用剧情入口");
+            Ok(entrance)
+        });
+        let entrances = match (first, second) {
+            (Ok(first), Ok(second)) => [Some(first), Some(second)],
+            (Ok(first), Err(_)) => [Some(first), None],
+            (Err(_), Ok(second)) => [None, Some(second)],
+            (Err(error), Err(_)) => return Err(error.context("两处仲裁者菜单入口均不可用")),
+        };
         Ok(Menu {
-            minimum_level: entrance.minimum_level.max(minimum_level),
-            minimum_fame: harlem::all_difficulty_fame(self.archive, source.id)?,
+            minimum_level,
+            minimum_fame: harlem::all_difficulty_fame(self.archive, MENU_DUNGEON)?,
             maximum_difficulty: menu_difficulty(&fields)?,
-            entrance,
+            entrances,
         })
     }
 

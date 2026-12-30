@@ -51,6 +51,10 @@ pub(crate) struct Resources {
     pub(crate) ispins: Option<resources::dungeons::advanced::ispins::Entrance>,
     pub(crate) warpath: Option<resources::dungeons::advanced::warpath::Entrance>,
     pub(crate) gaebolg: Option<resources::dungeons::advanced::gaebolg::Entrance>,
+    pub(crate) library: Option<resources::dungeons::library::Library>,
+    pub(crate) scriptorium: Option<resources::dungeons::scriptorium::Scriptorium>,
+    pub(crate) white_cloud: Option<[resources::dungeons::advanced::Entrance; 3]>,
+    pub(crate) solidaris: Option<[resources::dungeons::advanced::Entrance; 3]>,
     pub(crate) synopses: BTreeMap<u32, u32>,
     pub(crate) mist: Option<resources::dungeons::advanced::mist::Entrance>,
     pub(crate) account_warehouse_rules: Option<account_warehouse::Catalog>,
@@ -450,16 +454,9 @@ impl App {
             );
             variants.push(dungeon);
         }
-        let borderline_admission = loader.as_mut().filter(|_| use_native_routes)
-            .and_then(|loader| match loader.borderline_admission() {
-                Ok(admission) => Some(admission),
-                Err(error) => {
-                    if profile.details() {
-                        eprintln!("跳过异面边界前置：{error:#}");
-                    }
-                    None
-                }
-            });
+        let borderline_admission = loader.as_mut().and_then(|loader| {
+            optional_entrance(&mut profile, "borderline", loader.borderline_admission().map(Some))
+        });
         let cloister = loader.as_mut().and_then(|d| {
             optional_entrance(&mut profile, "cloister", d.cloister_entrance())
         });
@@ -480,6 +477,22 @@ impl App {
         });
         let mist = loader.as_mut().and_then(|d| {
             optional_entrance(&mut profile, "mist", d.mist_curtain().map(Some))
+        });
+        let library = loader.as_mut().and_then(|d| {
+            optional_entrance(&mut profile, "library", d.library_entrance().map(Some))
+        });
+        let scriptorium = loader.as_mut().and_then(|d| {
+            optional_entrance(&mut profile, "scriptorium", d.scriptorium_entrance().map(Some))
+        });
+        let white_cloud = loader.as_mut().and_then(|d| {
+            optional_entrance(&mut profile, "white_cloud", d.white_sea_entrances(
+                resources::dungeons::advanced::Kind::WhiteCloudValley,
+            ).map(Some))
+        });
+        let solidaris = loader.as_mut().and_then(|d| {
+            optional_entrance(&mut profile, "solidaris", d.white_sea_entrances(
+                resources::dungeons::advanced::Kind::Solidaris,
+            ).map(Some))
         });
         let arbitrator_menu = loader.as_mut().filter(|_| {
             use_native_routes
@@ -569,7 +582,17 @@ impl App {
             bakal.as_ref().map(|v| v.guide.quest),
             gaebolg.as_ref().map(|v| v.quest),
             mist.as_ref().map(|v| v.channel_quest),
-        ].into_iter().flatten() {
+            borderline_admission.as_ref().map(|v| v.channel_quest),
+            borderline_admission.as_ref().map(|v| v.join_quest),
+            borderline_admission.as_ref().map(|v| v.guide_quest),
+            library.as_ref().map(|v| v.quest()),
+            scriptorium.as_ref().map(|v| v.quest),
+        ].into_iter().flatten().chain(
+            white_cloud.iter().chain(solidaris.iter())
+                .flat_map(|entries| entries.iter().flat_map(|entry| entry.completion_quest_ids()))
+        ).chain(
+            arbitrator_menu.iter().flat_map(|menu| menu.completion_quest_ids())
+        ) {
             let Ok(quest) = u16::try_from(id) else { continue };
             let progress = resources::quests::quest_progress_id(quest);
             if !quests.client_quests.contains(&progress)
@@ -635,6 +658,10 @@ impl App {
             ispins,
             warpath,
             gaebolg,
+            library,
+            scriptorium,
+            white_cloud,
+            solidaris,
             synopses,
             mist,
             account_warehouse_rules,
