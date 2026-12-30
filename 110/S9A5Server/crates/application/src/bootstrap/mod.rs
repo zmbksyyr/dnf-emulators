@@ -8,6 +8,7 @@ use anyhow::{Context, Result, ensure};
 use game::{Repository, Role, shops::Vendor};
 use resources::{
     Catalog,
+    collection_box,
     dungeons::{ClearExperience, MonsterExperience, SoloDungeon},
     items::ItemCatalog,
     items::account_warehouse,
@@ -45,6 +46,7 @@ pub(crate) struct Resources {
     pub(crate) milestones: MilestoneCatalog,
     pub(crate) quests: quests::QuestIndex,
     pub(crate) account_warehouse_rules: Option<account_warehouse::Catalog>,
+    pub(crate) collection_boxes: Option<collection_box::Catalog>,
     pub(crate) vendor: Option<Vendor>,
     pub(crate) town_shops: resources::shops::Catalog,
     pub(crate) equipment: equipment::EquipmentRules,
@@ -223,6 +225,7 @@ impl App {
         profile.resources("quests_shops", archive.as_mut());
         profile.begin("workshop");
         let equipment = equipment::EquipmentRules::load(archive.as_mut(), &mut items)?;
+        let collection_boxes = archive.as_mut().map(collection_box::Catalog::load).transpose()?.flatten();
         profile.resources("workshop", archive.as_mut());
         profile.begin("dungeons");
         let use_native_routes = archive.is_some() && !isolated_routes;
@@ -545,6 +548,7 @@ impl App {
             milestones,
             quests,
             account_warehouse_rules,
+            collection_boxes,
             vendor: config.vendor.clone(),
             town_shops,
             equipment,

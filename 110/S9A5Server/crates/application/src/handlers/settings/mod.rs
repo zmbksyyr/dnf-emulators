@@ -2,6 +2,8 @@ use crate::{App, session::Session};
 use anyhow::{Context, Result};
 use game::Repository;
 use wire::{Packet, settings};
+mod collection_box;
+
 impl App {
     pub(crate) fn settings_request(
         &self,

@@ -1,6 +1,7 @@
 //! Static definitions and read-only archive access.
 pub mod catalog;
 pub mod characters;
+pub mod collection_box;
 pub mod dungeons;
 pub mod equipment;
 pub mod items;

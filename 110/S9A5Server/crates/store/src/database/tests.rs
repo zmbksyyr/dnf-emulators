@@ -42,6 +42,7 @@ fn rejected_creation_can_drop_an_uncalled_callback_under_lock() -> Result<()> {
         claimed_milestones: Vec::new(),
         created: true,
         last_town: None,
+        selected_collection_box: None,
         pending_tutorial: None,
         skipped_cinematics: Default::default(),
         clear_potion: None,

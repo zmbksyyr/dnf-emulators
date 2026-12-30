@@ -1,6 +1,11 @@
 use crate::{checked, u16at, u32at};
 use anyhow::{Result, ensure};
 
+pub fn parse_collection_choice(body: &[u8]) -> Result<u8> {
+    ensure!(body.len() == 1 && body[0] != 0, "收集箱选择请求无效");
+    Ok(body[0])
+}
+
 pub(crate) const SKIP_BYTES: usize = 5000;
 
 pub fn parse_cinematic_skip(body: &[u8]) -> Result<u16> {

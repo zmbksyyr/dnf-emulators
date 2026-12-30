@@ -71,6 +71,9 @@ impl App {
             Some(_) => return self.inventory_request(s, op, b, now),
             None => {}
         }
+        if op == wire::CmdPacketType::SELECT_COLLECTBOX as u16 {
+            return self.collection_box_request(s, b, now);
+        }
         if let Some(packets) = self.settings_request(s, op, b)? {
             return Ok(packets);
         }

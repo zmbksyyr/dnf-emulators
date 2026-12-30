@@ -1,5 +1,17 @@
-use crate::{Packet, n, u32at};
+use crate::{Packet, a, n, u32at};
 use anyhow::{Result, ensure};
+
+pub fn empty_collection_box(index: u8, selected: bool, seconds: u32) -> Packet {
+    let mut body = [0; 8];
+    body[0] = index;
+    body[1] = u8::from(selected);
+    body[2..6].copy_from_slice(&seconds.to_le_bytes());
+    n(crate::NotiPacketType::COLLECT_BOX as u16, body)
+}
+
+pub fn collection_choice(index: u8) -> Packet {
+    a(crate::CmdPacketType::SELECT_COLLECTBOX as u16, [1, index])
+}
 
 pub fn skipped_cinematics(role: &game::Role) -> Result<Packet> {
     const SIZE: usize = crate::parsers::settings::SKIP_BYTES;

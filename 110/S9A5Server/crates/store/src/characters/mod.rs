@@ -13,6 +13,29 @@ pub(crate) use write::save_role;
 pub type RosterEntry = (u16, Role, Vec<EquippedEnhancement>);
 
 impl Store {
+    /// 只更新角色的收集箱选择。回包预检与实际角色、资产的读取使用同一事务。
+    pub fn select_collection_box<T>(
+        &self,
+        character: u16,
+        selection: u8,
+        now: u64,
+        project: impl FnOnce(&Role, &game::inventory::Assets) -> Result<T>,
+    ) -> Result<(Role, T)> {
+        ensure!(selection != 0, "收集箱编号无效");
+        self.write(|tx| {
+            let mut role = self.skill_role(tx, character)?;
+            let scope = crate::inventory::AssetScope { now_secs: now, ..self.asset_scope() };
+            let assets = crate::inventory::load(tx, scope, character)?;
+            let changed = role.selected_collection_box != Some(selection);
+            role.selected_collection_box = Some(selection);
+            let output = project(&role, &assets)?;
+            if changed {
+                save_role(tx, self.account_id(), &role)?;
+            }
+            Ok((role, output))
+        })
+    }
+
     /// 只取本职业分支的折扣进度。入城优先复用任务快照，其余按角色与进度联合主键读取。
     fn skill_claims(
         &self,
