@@ -15,6 +15,10 @@ pub(crate) fn selected(templates: &Templates, role: &Role) -> Result<Vec<Packet>
             character::reset_story(story);
         }
     }
+    // 开场引导只由当前角色的持久步骤投影，不能沿用历史选角模板。
+    packets.retain(|packet| {
+        (packet.kind, packet.id) != (0, wire::NotiPacketType::DUNGEON_AND_LIFE_NPC as u16)
+    });
     Ok(packets)
 }
 

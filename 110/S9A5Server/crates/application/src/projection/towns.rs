@@ -85,7 +85,9 @@ pub(crate) fn enter(
         out.push(wire::settings::skipped_cinematics(r)?);
     }
     for base in &t.town {
-        if base.id == 1352 {
+        if base.id == 1352
+            || (base.kind, base.id) == (0, wire::NotiPacketType::DUNGEON_AND_LIFE_NPC as u16)
+        {
             continue;
         }
         let mut p = base.clone();
@@ -105,6 +107,9 @@ pub(crate) fn enter(
             _ => {}
         }
         out.push(p)
+    }
+    if r.dungeon_life_opening_seen {
+        out.push(wire::settings::dungeon_life_opening());
     }
     Ok(out)
 }

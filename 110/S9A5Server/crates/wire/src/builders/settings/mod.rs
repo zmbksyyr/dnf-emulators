@@ -1,6 +1,16 @@
 use crate::{Packet, n, u32at};
 use anyhow::{Result, ensure};
 
+/// 仅投影已确认的地下城与生活开场引导步骤。
+pub fn dungeon_life_opening() -> Packet {
+    use crate::parsers::settings::{DUNGEON_LIFE_OPENING, DUNGEON_LIFE_OPENING_STEP};
+    let mut body = vec![1];
+    body.extend(DUNGEON_LIFE_OPENING.to_le_bytes());
+    body.resize(24, 0);
+    body.push(DUNGEON_LIFE_OPENING_STEP);
+    n(crate::NotiPacketType::DUNGEON_AND_LIFE_NPC as u16, body)
+}
+
 pub fn skipped_cinematics(role: &game::Role) -> Result<Packet> {
     const SIZE: usize = crate::parsers::settings::SKIP_BYTES;
     let mut body = (SIZE as u32).to_le_bytes().to_vec();

@@ -35,6 +35,7 @@ impl App {
                         last_town: None,
                         pending_tutorial: None,
                         skipped_cinematics: Default::default(),
+                        dungeon_life_opening_seen: false,
                         clear_potion: None,
                     };
                     role.refresh(c, false)?;

@@ -2,6 +2,17 @@ use crate::{checked, u16at, u32at};
 use anyhow::{Result, ensure};
 
 pub(crate) const SKIP_BYTES: usize = 5000;
+pub(crate) const DUNGEON_LIFE_OPENING: u32 = 400001302;
+pub(crate) const DUNGEON_LIFE_OPENING_STEP: u8 = 1;
+
+pub fn parse_dungeon_life_opening(body: &[u8]) -> Result<()> {
+    let body = checked(body, 5)?;
+    ensure!(
+        u32at(body, 0)? == DUNGEON_LIFE_OPENING && body[4] == DUNGEON_LIFE_OPENING_STEP,
+        "未确认的地下城与生活引导步骤"
+    );
+    Ok(())
+}
 
 pub fn parse_cinematic_skip(body: &[u8]) -> Result<u16> {
     let scene = u16at(checked(body, 2)?, 0)?;
