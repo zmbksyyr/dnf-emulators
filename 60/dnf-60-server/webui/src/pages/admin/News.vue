@@ -5,6 +5,7 @@ import { toast } from '../../stores/toast.js'
 import { confirm } from '../../stores/dialogs.js'
 import { fmtTime, truncate } from '../../utils/format.js'
 import UiCard from '../../components/UiCard.vue'
+import UiIcon from '../../components/UiIcon.vue'
 import UiTable from '../../components/UiTable.vue'
 import UiButton from '../../components/UiButton.vue'
 import UiInput from '../../components/UiInput.vue'
@@ -13,6 +14,8 @@ import UiSwitch from '../../components/UiSwitch.vue'
 import UiTag from '../../components/UiTag.vue'
 import UiDialog from '../../components/UiDialog.vue'
 import UiFormItem from '../../components/UiFormItem.vue'
+import UiSelect from '../../components/UiSelect.vue'
+import UiTabs from '../../components/UiTabs.vue'
 
 const list = ref([])
 const loading = ref(false)
@@ -25,11 +28,25 @@ const columns = [
   { key: 'published', title: '发布', width: '80px', align: 'center' },
   { key: 'author', title: '作者', width: '110px' },
   { key: 'created_at', title: '发布时间', width: '170px' },
-  { key: 'actions', title: '操作', width: '130px' },
+  { key: 'actions', title: '操作', width: '140px' },
 ]
+const state = ref('all')
+const category = ref(null)
+const stateTabs = [{ key: 'all', label: '全部' }, { key: 'on', label: '已发布' }, { key: 'off', label: '草稿' }]
+const catOptions = computed(() => [...new Set([...CATS, ...list.value.map((n) => n.category).filter(Boolean)])].map((c) => ({ label: c, value: c })))
+const filtering = computed(() => !!(q.value || category.value !== null || state.value !== 'all'))
+function resetFilters() {
+  q.value = ''
+  category.value = null
+  state.value = 'all'
+}
 const shown = computed(() => {
   const k = q.value.trim().toLowerCase()
-  return k ? list.value.filter((n) => (n.title + ' ' + n.content).toLowerCase().includes(k)) : list.value
+  return list.value.filter((n) => {
+    if (state.value !== 'all' && !!n.published !== (state.value === 'on')) return false
+    if (category.value !== null && n.category !== category.value) return false
+    return !k || (n.title + ' ' + n.content).toLowerCase().includes(k)
+  })
 })
 async function load() {
   loading.value = true
@@ -80,8 +97,10 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page-head">
+  <div class="page-head ops-hero">
+    <span class="ops-hero__icon" aria-hidden="true"><UiIcon name="news" :size="26" /></span>
     <div class="page-head__main">
+      <div class="ops-hero__eyebrow" aria-hidden="true">ANNOUNCEMENTS</div>
       <div class="page-title">公告管理</div>
       <div class="page-desc">门户首页显示已发布的公告，置顶的排在最前。</div>
     </div>
@@ -90,9 +109,17 @@ onMounted(load)
       <UiButton type="primary" icon="plus" @click="openEdit(null)">发布公告</UiButton>
     </div>
   </div>
-  <UiCard flush>
-    <div class="filter-bar"><UiInput v-model="q" icon="search" clearable placeholder="搜索标题或内容" /></div>
-    <UiTable :columns="columns" :data="shown" :loading="loading" empty-text="还没有公告">
+  <UiCard flush class="ops-list ops-list--news">
+    <div class="filter-bar">
+      <UiTabs v-model="state" variant="pill" :tabs="stateTabs" />
+      <UiInput v-model="q" icon="search" clearable placeholder="搜索标题或内容" />
+      <UiSelect v-model="category" :options="catOptions" placeholder="全部分类" clearable />
+      <span class="ops-meta">
+        <span>{{ filtering ? '筛选出 ' + shown.length + ' / ' + list.length : '共 ' + list.length }} 条公告</span>
+        <UiButton v-if="filtering" size="sm" type="ghost" icon="x" @click="resetFilters">重置筛选</UiButton>
+      </span>
+    </div>
+    <UiTable :columns="columns" :data="shown" :loading="loading" :empty-text="filtering ? '没有符合筛选条件的公告' : '还没有公告'">
       <template #cell-title="{ row }">
         <span class="cell-stack"><b>{{ row.title }}</b><span class="cell-sub ellipsis">{{ truncate(row.content, 80) }}</span></span>
       </template>

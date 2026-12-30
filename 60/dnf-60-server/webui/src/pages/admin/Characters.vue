@@ -1,5 +1,5 @@
 <script setup vapor>
-import { ref, reactive, onMounted, watch } from 'vue'
+import { ref, reactive, computed, onMounted, watch, nextTick } from 'vue'
 import { characterApi } from '../../api/index.js'
 import { router } from '../../router/index.js'
 import { isSuper } from '../../stores/auth.js'
@@ -8,6 +8,7 @@ import { confirm } from '../../stores/dialogs.js'
 import { JOBS, JOB_COLORS, JOB_SHORT, fullJobName, jobName, villageName } from '../../utils/constants.js'
 import { fmtTime, fmtAgo, fmtNum, fmtGold, fmtSeconds, debounce } from '../../utils/format.js'
 import UiCard from '../../components/UiCard.vue'
+import UiIcon from '../../components/UiIcon.vue'
 import UiTable from '../../components/UiTable.vue'
 import UiButton from '../../components/UiButton.vue'
 import UiInput from '../../components/UiInput.vue'
@@ -26,16 +27,16 @@ const list = ref([])
 const loading = ref(false)
 
 const columns = [
-  { key: 'id', title: 'ID', width: '80px' },
+  { key: 'id', title: 'ID', width: '70px' },
   { key: 'name', title: '角色', minWidth: '200px' },
-  { key: 'username', title: '账号', width: '130px' },
-  { key: 'level', title: '等级', width: '80px', align: 'right' },
-  { key: 'gold', title: '金币', width: '110px', align: 'right' },
-  { key: 'fatigue', title: '疲劳', width: '100px', align: 'right' },
-  { key: 'village', title: '位置', width: '110px' },
-  { key: 'play_seconds', title: '游戏时长', width: '110px' },
-  { key: 'last_login_at', title: '最近登录', width: '110px' },
-  { key: 'actions', title: '操作', width: '150px' },
+  { key: 'username', title: '账号', width: '110px' },
+  { key: 'level', title: '等级', width: '70px', align: 'right' },
+  { key: 'gold', title: '金币', width: '100px', align: 'right' },
+  { key: 'fatigue', title: '疲劳', width: '90px', align: 'right' },
+  { key: 'village', title: '位置', width: '140px' },
+  { key: 'play_seconds', title: '游戏时长', width: '100px' },
+  { key: 'last_login_at', title: '最近登录', width: '100px' },
+  { key: 'actions', title: '操作', width: '170px' },
 ]
 const jobOptions = JOBS.map((n, i) => ({ label: n, value: i }))
 const tab = ref(f.deleted ? 'deleted' : 'normal')
@@ -57,6 +58,15 @@ watch(() => f.q, () => search())
 watch(() => [f.job, f.online], () => { page.value = 1; load() })
 watch(tab, (t) => { f.deleted = t === 'deleted'; page.value = 1; router.setQuery({ deleted: f.deleted ? '1' : null }); load() })
 
+const filtering = computed(() => !!(f.q || f.job !== null || f.online))
+async function resetFilters() {
+  // job / online 变化会由上面的 watch 重新查询；只改了关键字时这里直接查询
+  const watched = f.job !== null || f.online
+  Object.assign(f, { q: '', job: null, online: false })
+  await nextTick()
+  search.cancel()
+  if (!watched) { page.value = 1; load() }
+}
 async function restore(c) {
   if (!(await confirm({ title: '恢复角色', message: `恢复角色「${c.name}」？若原名已被占用将保留当前名称。` }))) return
   const r = await characterApi.restore(c.id)
@@ -76,24 +86,29 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page-head">
+  <div class="page-head ops-hero">
+    <span class="ops-hero__icon" aria-hidden="true"><UiIcon name="sword" :size="26" /></span>
     <div class="page-head__main">
+      <div class="ops-hero__eyebrow" aria-hidden="true">CHARACTERS</div>
       <div class="page-title">角色管理</div>
       <div class="page-desc">在线角色的修改会在其会话线程中执行并即时推送到客户端。</div>
     </div>
     <div class="page-actions"><UiButton icon="refresh" @click="load">刷新</UiButton></div>
   </div>
-  <UiCard flush>
-    <div style="padding: 0 16px">
+  <UiCard flush class="ops-list ops-list--characters">
+    <div class="ops-tabs">
       <UiTabs v-model="tab" :tabs="[{ key: 'normal', label: '正常角色' }, { key: 'deleted', label: '已删除' }]" />
     </div>
     <div class="filter-bar">
       <UiInput v-model="f.q" icon="search" clearable placeholder="角色名 / 角色 ID / 账号名" @enter="search.cancel(); page = 1; load()" />
       <UiSelect v-model="f.job" :options="jobOptions" placeholder="全部职业" clearable />
       <UiSwitch v-model="f.online" size="sm" label="仅在线" />
-      <span class="right muted small">共 {{ fmtNum(total) }} 个角色</span>
+      <span class="ops-meta">
+        <span>{{ filtering ? '找到 ' : '共 ' }}{{ fmtNum(total) }} 个角色</span>
+        <UiButton v-if="filtering" size="sm" type="ghost" icon="x" @click="resetFilters">重置筛选</UiButton>
+      </span>
     </div>
-    <UiTable :columns="columns" :data="list" :loading="loading" clickable :row-class="(r) => (r.online ? 'is-online' : '')" @row-click="open">
+    <UiTable :columns="columns" :data="list" :loading="loading" clickable :empty-text="filtering ? '没有符合筛选条件的角色' : tab === 'deleted' ? '没有已删除的角色' : '还没有角色'" :row-class="(r) => (r.online ? 'is-online' : '')" @row-click="open">
       <template #cell-name="{ row }">
         <span class="cell-main">
           <span class="job-badge" :style="{ background: JOB_COLORS[row.job] || '#888' }">{{ JOB_SHORT[row.job] || '?' }}</span>

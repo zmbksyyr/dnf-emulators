@@ -38,6 +38,15 @@ function toggle(setRef, v) {
   else s.add(v)
   setRef.value = s
 }
+const DEFAULT_LEVELS = ['INFO', 'WARN', 'ERROR']
+const filtering = computed(() => !!(keyword.value || session.value) || levels.value.size !== DEFAULT_LEVELS.length || !DEFAULT_LEVELS.every((l) => levels.value.has(l)) || cats.value.size !== Object.keys(LOG_CATEGORIES).length)
+function resetFilters() {
+  levels.value = new Set(DEFAULT_LEVELS)
+  cats.value = new Set(Object.keys(LOG_CATEGORIES))
+  keyword.value = ''
+  kw.value = ''
+  session.value = null
+}
 const sessions = computed(() => {
   const m = new Map()
   for (const e of logs.value) if (e.session) m.set(e.session, (m.get(e.session) || 0) + 1)
@@ -105,16 +114,8 @@ function resume() {
 <template>
   <div class="logs-page">
     <div class="logs-bar">
-      <div class="logs-bar__group">
-        <button v-for="l in LOG_LEVELS" :key="l" type="button" class="log-chip" :class="['is-' + l.toLowerCase(), { 'is-on': levels.has(l) }]" @click="toggle(levels, l)">
-          {{ l }}<span v-if="counts[l]" class="log-chip__n">{{ counts[l] }}</span>
-        </button>
-      </div>
-      <div class="logs-bar__group">
-        <button v-for="(n, c) in LOG_CATEGORIES" :key="c" type="button" class="log-chip" :class="{ 'is-on': cats.has(c) }" @click="toggle(cats, c)">{{ n }}</button>
-      </div>
-      <UiInput v-model="keyword" size="sm" icon="search" clearable placeholder="关键字（/正则/）" style="width: 220px" />
-      <UiSelect v-model="session" size="sm" :options="sessions" filterable clearable placeholder="全部会话" pop-width="280px" style="width: 160px" />
+      <UiInput v-model="keyword" class="logs-bar__search" size="sm" icon="search" clearable placeholder="关键字（/正则/）" />
+      <UiSelect v-model="session" class="logs-bar__session" size="sm" :options="sessions" filterable clearable placeholder="全部会话" pop-width="280px" />
       <span class="logs-bar__right">
         <span class="logs-state" :title="STATE_TIP[streamState] || ''">
           <i class="status-dot" :class="streamState === 'open' || streamState === 'waiting' ? 'is-on' : streamState === 'error' ? 'is-off' : 'is-warn'"></i>
@@ -125,6 +126,19 @@ function resume() {
         <UiButton size="sm" icon="trash" title="只清空当前页面显示" @click="clearView">清屏</UiButton>
         <UiButton v-if="isSuper" size="sm" type="danger-text" title="清空服务端保存的日志" @click="clearServer">清空服务端</UiButton>
       </span>
+    </div>
+    <div class="logs-filters">
+      <span class="logs-filters__label">级别</span>
+      <div class="logs-bar__group">
+        <button v-for="l in LOG_LEVELS" :key="l" type="button" class="log-chip" :class="['is-' + l.toLowerCase(), { 'is-on': levels.has(l) }]" :aria-pressed="levels.has(l)" @click="toggle(levels, l)">
+          {{ l }}<span v-if="counts[l]" class="log-chip__n">{{ counts[l] }}</span>
+        </button>
+      </div>
+      <span class="logs-filters__label">类别</span>
+      <div class="logs-bar__group">
+        <button v-for="(n, c) in LOG_CATEGORIES" :key="c" type="button" class="log-chip" :class="{ 'is-on': cats.has(c) }" :aria-pressed="cats.has(c)" @click="toggle(cats, c)">{{ n }}</button>
+      </div>
+      <UiButton v-if="filtering" size="sm" type="ghost" icon="x" @click="resetFilters">重置筛选</UiButton>
     </div>
     <div v-if="paused" class="logs-paused"><UiIcon name="pause" :size="13" /> 已暂停接收显示（后台仍在缓存新日志，继续后补齐）</div>
     <div class="logs-main">
@@ -166,7 +180,7 @@ function resume() {
     </div>
     <div class="hint-bar">
       <span>显示 {{ shown.length }} / {{ logs.length }} 条（最多保留 {{ MAX_LOGS }} 条）</span>
-      <span class="right">点击日志查看详情；数据包日志按 16 字节分行显示十六进制</span>
+      <span class="right logs-hint">点击日志查看详情；数据包日志按 16 字节分行显示十六进制</span>
     </div>
   </div>
 </template>

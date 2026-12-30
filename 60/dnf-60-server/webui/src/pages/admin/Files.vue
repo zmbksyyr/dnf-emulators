@@ -49,7 +49,7 @@ const columns = [
   { key: 'sha256', title: 'SHA-256', width: '110px' },
   { key: 'category', title: '分类', width: '120px' },
   { key: 'required', title: '仅缺失时下载', width: '96px', align: 'center', tip: '开启后：客户端已有该文件时不强制与服务器一致（required=false），适合玩家可自定义的配置文件' },
-  { key: 'actions', title: '操作', width: '176px' },
+  { key: 'actions', title: '操作', width: '196px', ellipsis: false },
 ]
 const catOptions = Object.entries(FILE_CATEGORIES).map(([value, label]) => ({ label, value, desc: value }))
 
@@ -305,60 +305,80 @@ async function clearAll() {
   }
 }
 
-onMounted(() => { loadDir(); loadStatus() })
-onBeforeUnmount(() => { clearTimeout(pollTimer); if (uploads.active) cancelUpload() })
+// ---------- 目录树展开（窄屏默认收起，以浮层方式展开） ----------
+const wide = window.matchMedia('(min-width: 901px)')
+const treeOpen = ref(wide.matches)
+const onWide = (e) => { treeOpen.value = e.matches }
+function pickDir(path) {
+  go(path)
+  if (!wide.matches) treeOpen.value = false
+}
+
+onMounted(() => { loadDir(); loadStatus(); wide.addEventListener('change', onWide) })
+onBeforeUnmount(() => { clearTimeout(pollTimer); if (uploads.active) cancelUpload(); wide.removeEventListener('change', onWide) })
 </script>
 
 <template>
   <div class="files-page">
-  <div class="page-head files-head">
-    <div class="page-head__main">
+  <header class="sx-hero sx-hero--compact files-hero">
+  <div class="files-head">
+    <div class="files-head__main">
+      <div class="sx-kicker">CLIENT FILES · 更新清单</div>
       <div class="page-title">客户端文件管理</div>
       <div class="page-desc">上传即发布更新：登录器按文件清单（SHA-256）比对后自动下载有变化的文件。</div>
     </div>
     <div class="page-actions">
       <UiButton icon="refresh" @click="refreshAll">刷新</UiButton>
       <UiButton icon="search" :loading="status?.scanning" @click="rescan">重新扫描</UiButton>
+      <span class="files-head__sep"></span>
       <UiButton type="danger-text" icon="trash" :loading="clearing" :disabled="viewingIsActive || uploads.active" :title="viewingIsActive ? '激活版本不能清空，请先激活其他版本' : '删除该版本游戏目录下的全部文件'" @click="clearAll">清空全部文件</UiButton>
     </div>
   </div>
 
-  <div class="ui-card files-stats">
-    <div class="files-stat"><span class="files-stat__ico"><UiIcon name="file" :size="15" /></span><div><b>{{ fmtNum(status?.fileCount) }}</b><span>文件数</span></div></div>
-    <div class="files-stat"><span class="files-stat__ico"><UiIcon name="database" :size="15" /></span><div><b>{{ fmtBytes(status?.totalSize) }}</b><span>总大小</span></div></div>
-    <div class="files-stat"><span class="files-stat__ico"><UiIcon name="package" :size="15" /></span><div><b>{{ fmtNum(status?.patchFiles) }}</b><span>补丁文件</span></div></div>
-    <div class="files-stat"><span class="files-stat__ico"><UiIcon name="history" :size="15" /></span><div><b :title="fmtTime(status?.lastScanAt)">{{ status?.lastScanAt ? fmtAgo(status.lastScanAt) : '—' }}</b><span>上次扫描</span></div></div>
+  <div class="sx-tiles files-stats">
     <div class="files-stat files-stat--scan">
-      <span class="files-stat__ico" :class="status?.scanning ? 'is-busy' : 'is-ok'"><UiIcon :name="status?.scanning ? 'refresh' : 'checkCircle'" :spin="!!status?.scanning" :size="15" /></span>
       <div v-if="status?.scanning" class="flex-1">
+        <span><UiIcon name="refresh" spin :size="12" /> 正在扫描</span>
         <UiProgress :value="status.done" :max="status.total || 1" :text="fmtNum(status.done) + ' / ' + fmtNum(status.total)" />
-        <span>正在扫描</span>
       </div>
-      <div v-else><b class="success-text">空闲</b><span>扫描状态</span></div>
+      <div v-else><span>扫描状态</span><b class="success-text"><i class="status-dot is-on"></i> 空闲</b></div>
     </div>
+    <div class="files-stat"><div><span>文件数</span><b>{{ fmtNum(status?.fileCount) }}</b></div></div>
+    <div class="files-stat"><div><span>总大小</span><b>{{ fmtBytes(status?.totalSize) }}</b></div></div>
+    <div class="files-stat"><div><span>补丁文件</span><b>{{ fmtNum(status?.patchFiles) }}</b></div></div>
+    <div class="files-stat"><div><span>上次扫描</span><b :title="fmtTime(status?.lastScanAt)">{{ status?.lastScanAt ? fmtAgo(status.lastScanAt) : '—' }}</b></div></div>
     <div class="files-meta">
       <div class="files-meta__row"><span>清单版本</span><code class="mono ellipsis" :title="status?.version">{{ status?.version || '—' }}</code></div>
       <div class="files-meta__row"><span>根目录</span><code class="mono ellipsis" :title="status?.root">{{ status?.root || '—' }}</code></div>
     </div>
   </div>
-  <div class="ui-card files-box" :class="{ 'is-drag': dragOver }" @dragenter.prevent="onDragEnter" @dragover.prevent @dragleave="onDragLeave" @drop="onDrop">
+  </header>
+
+  <div class="ui-card files-box" :class="{ 'is-drag': dragOver, 'is-tree-closed': !treeOpen }" @dragenter.prevent="onDragEnter" @dragover.prevent @dragleave="onDragLeave" @drop="onDrop">
+    <div class="files-mask" @click="treeOpen = false"></div>
     <aside class="files-tree">
-      <div class="files-tree__root" :class="{ 'is-selected': dir === '' }" @click="go('')"><UiIcon name="home" :size="14" /> 游戏根目录</div>
-      <UiTree ref="tree" :load="treeLoad" :selected-key="dir || null" empty-text="无子目录" @select="(n) => go(n.key)" />
+      <div class="files-tree__title">目录</div>
+      <div class="files-tree__body">
+        <div class="files-tree__root" :class="{ 'is-selected': dir === '' }" @click="pickDir('')"><UiIcon name="home" :size="14" /> 游戏根目录</div>
+        <UiTree ref="tree" :load="treeLoad" :selected-key="dir || null" empty-text="无子目录" @select="(n) => pickDir(n.key)" />
+      </div>
     </aside>
     <section class="files-main">
-      <div class="files-bar">
+      <div class="files-path">
+        <UiButton size="sm" :type="treeOpen ? 'default' : 'ghost'" icon="folderOpen" :title="treeOpen ? '收起目录树' : '展开目录树'" @click="treeOpen = !treeOpen">目录树</UiButton>
         <div class="files-crumbs">
           <template v-for="(c, i) in crumbs" :key="c.path">
             <UiIcon v-if="i > 0" name="chevronRight" :size="12" class="muted" />
             <a href="#" :class="{ 'is-cur': i === crumbs.length - 1 }" @click.prevent="go(c.path)">{{ c.label }}</a>
           </template>
         </div>
-        <UiInput v-model="q" size="sm" icon="search" clearable placeholder="筛选当前目录" style="width: 180px" />
+        <UiInput v-model="q" class="files-search" size="sm" icon="search" clearable placeholder="筛选当前目录" />
+      </div>
+      <div class="files-bar">
         <UiButton size="sm" icon="upload" type="primary" :disabled="uploads.active" @click="fileInput.click()">上传文件</UiButton>
         <UiButton size="sm" icon="folder" :disabled="uploads.active" @click="folderInput.click()">上传文件夹</UiButton>
-        <UiCheckbox v-model="contentsOnly" label="仅上传文件夹内的内容" title="勾选：选中 client 文件夹时，只把里面的文件传到当前目录；不勾选：连 client 文件夹本身一起传" />
         <UiButton size="sm" icon="plus" @click="mkdir">新建目录</UiButton>
+        <UiCheckbox v-model="contentsOnly" label="仅上传文件夹内的内容" title="勾选：选中 client 文件夹时，只把里面的文件传到当前目录；不勾选：连 client 文件夹本身一起传" />
         <input ref="fileInput" type="file" multiple hidden @change="onPickFiles" />
         <input ref="folderInput" type="file" webkitdirectory directory multiple hidden @change="onPickFolder" />
       </div>

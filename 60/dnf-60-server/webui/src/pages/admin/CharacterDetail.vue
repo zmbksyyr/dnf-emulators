@@ -292,61 +292,61 @@ onMounted(() => load())
     </UiEmpty>
   </div>
   <template v-else-if="data">
-    <!-- 角色卡片 -->
-    <div class="char-hero" :style="{ '--job-color': JOB_COLORS[ch.job] || '#888' }">
-      <div class="char-hero__avatar">
-        <span class="char-hero__emblem">{{ JOB_SHORT[ch.job] || '?' }}</span>
-        <span class="char-hero__lv">Lv.{{ ch.level }}</span>
-      </div>
-      <div class="char-hero__main">
-        <div class="char-hero__name">
-          {{ ch.name }}
-          <UiTag v-if="online" type="success" dot>在线 · 会话 #{{ data.sessionId }}</UiTag>
-          <UiTag v-else>离线</UiTag>
-          <UiTag v-if="ch.deleted" type="danger">已删除</UiTag>
+    <!-- 角色头部：身份与操作 → 关键数值 → 归属信息 → 生效方式 -->
+    <a href="/admin/characters" class="char-back" @click.prevent="router.push('/admin/characters')"><UiIcon name="chevronLeft" :size="13" /> 角色列表</a>
+    <div class="ui-card char-head" :style="{ '--job-color': JOB_COLORS[ch.job] || '#888' }">
+      <div class="char-head__top">
+        <span class="char-head__avatar">{{ JOB_SHORT[ch.job] || '?' }}</span>
+        <div class="char-head__id">
+          <div class="char-head__name">
+            {{ ch.name }}
+            <UiTag v-if="online" type="success" dot>在线 · 会话 #{{ data.sessionId }}</UiTag>
+            <UiTag v-else>离线</UiTag>
+            <UiTag v-if="ch.deleted" type="danger">已删除</UiTag>
+          </div>
+          <div class="text-2"><b class="num">Lv.{{ ch.level }}</b> {{ fullJobName(ch.job, ch.growType) }}<template v-if="ch.growType"> · {{ jobName(ch.job) }}</template><template v-if="ch.awakening"> · 觉醒 {{ ch.awakening }}</template></div>
         </div>
-        <div class="char-hero__job">{{ fullJobName(ch.job, ch.growType) }}<template v-if="ch.growType"> · {{ jobName(ch.job) }}</template><template v-if="ch.awakening"> · 觉醒 {{ ch.awakening }}</template></div>
-        <div class="char-hero__stats">
-          <div><span>金币</span><b :title="fmtNum(ch.gold)">{{ fmtGold(ch.gold) }}</b></div>
-          <div><span>经验</span><b>{{ fmtNum(ch.exp) }}</b></div>
-          <div class="char-hero__fatigue"><span>疲劳 {{ fatigueLeft }} / {{ (ch.fatigueMax || 0) + (ch.fatigueBuff || 0) }}</span><UiProgress :value="fatigueLeft" :max="(ch.fatigueMax || 0) + (ch.fatigueBuff || 0) || 1" :height="5" color="var(--warning)" /></div>
-          <div><span>位置</span><b>{{ villageName(ch.village) }} · {{ ch.area }}</b></div>
-          <div><span>SP / TP</span><b>{{ ch.sp }} / {{ ch.tp }}</b></div>
-          <div><span>决斗胜点</span><b>{{ fmtNum(ch.winPoint) }}</b></div>
-        </div>
-        <div class="char-hero__meta">
-          <span>角色 ID <b class="mono">{{ ch.id }}</b></span>
-          <span>账号 <a href="#" @click.prevent="router.push({ path: '/admin/accounts', query: { q: data.account?.username } })">{{ data.account?.username }}</a>（{{ roleName(data.account?.role) }}）</span>
-          <span>点券 {{ fmtNum(data.account?.cera) }}</span>
-          <span>游戏时长 {{ fmtSeconds(ch.playSeconds) }}</span>
-          <span>创建于 {{ fmtTime(ch.createdAt, false) }}</span>
-          <span>最近登录 {{ ch.lastLoginAt ? fmtAgo(ch.lastLoginAt) : '—' }}</span>
+        <div class="char-head__actions">
+          <UiButton type="primary" icon="gift" @click="giveOpen = true">发放物品</UiButton>
+          <UiButton icon="mail" @click="mailOpen = true">发送邮件</UiButton>
+          <UiButton icon="zap" @click="gm.open = true">GM 动作</UiButton>
+          <UiButton type="ghost" square icon="refresh" :loading="loading" title="重新读取" @click="load(true)" />
+          <span v-if="online || isSuper" class="char-head__sep"></span>
+          <UiButton v-if="online" type="warning" icon="logout" @click="kick">踢下线</UiButton>
+          <UiButton v-if="isSuper && !ch.deleted" type="danger-text" icon="trash" @click="remove">删除</UiButton>
+          <UiButton v-if="isSuper && ch.deleted" icon="undo" @click="restore">恢复</UiButton>
         </div>
       </div>
-      <div class="char-hero__actions">
-        <UiButton type="primary" icon="gift" @click="giveOpen = true">发放物品</UiButton>
-        <UiButton icon="mail" @click="mailOpen = true">发送邮件</UiButton>
-        <UiButton icon="zap" @click="gm.open = true">GM 动作</UiButton>
-        <UiButton v-if="online" type="warning" icon="logout" @click="kick">踢下线</UiButton>
-        <UiButton v-if="isSuper && !ch.deleted" type="danger-text" icon="trash" @click="remove">删除</UiButton>
-        <UiButton v-if="isSuper && ch.deleted" icon="undo" @click="restore">恢复</UiButton>
-        <UiButton type="ghost" icon="refresh" :loading="loading" title="重新读取" @click="load(true)" />
+      <div class="char-head__stats">
+        <div><span>金币</span><b :title="fmtNum(ch.gold)">{{ fmtGold(ch.gold) }}</b></div>
+        <div><span>经验</span><b>{{ fmtNum(ch.exp) }}</b></div>
+        <div><span>疲劳 {{ fatigueLeft }} / {{ (ch.fatigueMax || 0) + (ch.fatigueBuff || 0) }}</span><UiProgress :value="fatigueLeft" :max="(ch.fatigueMax || 0) + (ch.fatigueBuff || 0) || 1" :height="5" color="var(--warning)" /></div>
+        <div><span>位置</span><b>{{ villageName(ch.village) }} · {{ ch.area }}</b></div>
+        <div><span>SP / TP</span><b>{{ ch.sp }} / {{ ch.tp }}</b></div>
+        <div><span>决斗胜点</span><b>{{ fmtNum(ch.winPoint) }}</b></div>
+      </div>
+      <div class="char-head__meta">
+        <span>角色 ID <b class="mono">{{ ch.id }}</b></span>
+        <span>账号 <a href="#" @click.prevent="router.push({ path: '/admin/accounts', query: { q: data.account?.username } })">{{ data.account?.username }}</a>（{{ roleName(data.account?.role) }}）</span>
+        <span>点券 {{ fmtNum(data.account?.cera) }}</span>
+        <span>游戏时长 {{ fmtSeconds(ch.playSeconds) }}</span>
+        <span>创建于 {{ fmtTime(ch.createdAt, false) }}</span>
+        <span>最近登录 {{ ch.lastLoginAt ? fmtAgo(ch.lastLoginAt) : '—' }}</span>
+      </div>
+      <div class="char-head__mode" :class="online ? 'is-online' : ''">
+        <UiIcon :name="online ? 'zap' : 'database'" :size="14" />
+        <span v-if="online">角色在线：显示的是内存中的实时存档，修改会在该玩家的会话线程中执行并即时推送到客户端（需要 gm 公共库支持，否则重新登录后生效）。</span>
+        <span v-else>角色离线：修改直接写入数据库，下次登录生效。</span>
       </div>
     </div>
 
-    <div class="notice mb-12" :class="online ? 'notice--success' : 'notice--info'">
-      <UiIcon :name="online ? 'zap' : 'database'" :size="15" />
-      <span v-if="online">角色在线：显示的是内存中的实时存档，修改会在该玩家的会话线程中执行并即时推送到客户端（需要 gm 公共库支持，否则重新登录后生效）。</span>
-      <span v-else>角色离线：修改直接写入数据库，下次登录生效。</span>
-    </div>
-
-    <UiCard flush>
-      <div style="padding: 0 12px"><UiTabs v-model="tab" :tabs="tabs" /></div>
+    <UiCard flush class="char-body">
+      <div class="char-tabs"><UiTabs v-model="tab" :tabs="tabs" /></div>
 
       <!-- 基础属性 -->
       <div v-if="tab === 'basic'" class="char-tab">
-        <div v-for="g in FIELDS" :key="g.group">
-          <div class="form-section">{{ g.group }}</div>
+        <div v-for="g in FIELDS" :key="g.group" class="char-group">
+          <h3 class="char-group__title">{{ g.group }}</h3>
           <div class="form-grid">
             <UiFormItem v-for="f in g.items" :key="f.key" :label="f.label" :error="formErr[f.key]">
               <UiSelect v-if="f.type === 'select'" v-model="form[f.key]" :options="f.options" />
@@ -366,7 +366,7 @@ onMounted(() => load())
       <!-- 物品 -->
       <div v-else-if="tab === 'items'" class="char-tab">
         <div class="toolbar mb-12">
-          <UiInput v-model="itemFilter" icon="search" clearable placeholder="按物品 ID 或名称筛选" style="width: 260px" />
+          <UiInput v-model="itemFilter" icon="search" clearable placeholder="按物品 ID 或名称筛选" style="width: 260px; max-width: 100%" />
           <span v-if="catalogState.items === false" class="muted small"><UiIcon name="info" :size="13" /> {{ catalogState.itemsError || '物品目录接口未就绪' }}，只显示物品 ID</span>
           <UiButton class="right" type="primary" icon="gift" @click="giveOpen = true">发放物品</UiButton>
         </div>
@@ -398,7 +398,7 @@ onMounted(() => load())
       </div>
 
       <!-- 技能 -->
-      <div v-else-if="tab === 'skills'" class="char-tab is-flush">
+      <div v-else-if="tab === 'skills'" class="char-tab is-flush ops-list--skills">
         <UiTable :columns="skillCols" :data="data.skills || []" :row-key="(r) => r.tree + '-' + r.skillId" empty-text="没有技能数据" size="sm">
             <template #cell-name="{ row }">
               <span v-if="skillNames.get(Number(row.skillId))" class="cell-main">
@@ -413,7 +413,7 @@ onMounted(() => load())
       </div>
 
       <!-- 任务 -->
-      <div v-else-if="tab === 'quests'" class="char-tab is-flush">
+      <div v-else-if="tab === 'quests'" class="char-tab is-flush ops-list--quests">
         <div class="filter-bar">
           <span class="small">进行中 <b>{{ activeQuests }}</b> 个，已完成 <b>{{ quests.length - activeQuests }}</b> 个</span>
           <span v-if="catalogState.quests === false" class="muted small">（任务目录接口未就绪，不显示名称）</span>
@@ -430,7 +430,7 @@ onMounted(() => load())
       </div>
 
       <!-- 副本 -->
-      <div v-else-if="tab === 'dungeons'" class="char-tab is-flush">
+      <div v-else-if="tab === 'dungeons'" class="char-tab is-flush ops-list--dungeons">
         <UiTable :columns="dungeonCols" :data="data.dungeons || []" row-key="dungeonId" empty-text="没有副本进度" size="sm">
           <template #cell-name="{ row }">{{ dungeonNames.get(Number(row.dungeonId))?.name || '—' }}</template>
         </UiTable>
@@ -446,14 +446,14 @@ onMounted(() => load())
       </div>
 
       <!-- KV -->
-      <div v-else-if="tab === 'kv'" class="char-tab is-flush">
+      <div v-else-if="tab === 'kv'" class="char-tab is-flush ops-list--kv">
         <UiTable :columns="[{ key: 'k', title: '键', width: '220px', mono: true }, { key: 'v', title: '值（JSON）', minWidth: '300px' }]" :data="kv" row-key="k" empty-text="没有扩展数据" size="sm" clickable @row-click="(r) => (kvView = r)">
           <template #cell-v="{ row }"><code class="small ellipsis" style="display: block">{{ truncate(row.v, 160) }}</code></template>
         </UiTable>
       </div>
 
       <!-- 邮件 -->
-      <div v-else-if="tab === 'mails'" class="char-tab is-flush">
+      <div v-else-if="tab === 'mails'" class="char-tab is-flush ops-list--mails">
         <div class="filter-bar">
           <span class="muted small">最近 50 封</span>
           <UiButton class="right" icon="mail" @click="mailOpen = true">发送邮件</UiButton>

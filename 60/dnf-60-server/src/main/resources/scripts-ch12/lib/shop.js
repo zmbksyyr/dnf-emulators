@@ -157,7 +157,9 @@ function sell(s, wire, slot, count) {
  * C# HandleRepairEquip 内联公式 max(1, max(10,value)×缺失/(最大×10)) 作为 PVF 费用为 0 时的回退。
  */
 function repairCostOf(row) {
-  const def = inv().itemDef(row.itemId);
+  const I = inv();
+  if (!row || I.isAvatarItem(row.itemId)) return -1;
+  const def = I.itemDef(row.itemId);
   if (!def || !def.isEquipment() || !(def.durability > 0) || row.durability >= def.durability) return -1;
   const missing = def.durability - Number(row.durability || 0);
   let c = Math.floor(Number(def.repairCostAt(row.durability || 0, row.upgrade || 0)) || 0);
@@ -166,18 +168,27 @@ function repairCostOf(row) {
 }
 
 /**
- * 修理。slot = 0xFFFF 时修理该空间全部（C#：穿戴栏全部；A12：背包全部）。
+ * 修理。slot = 0xFFFF 时为全部修理（DNF.exe sub_422790 / A12 equipment_repair.cpp）：
+ * 无视请求中的 wire，同时修理穿戴栏（space=3, slot 0..22）与背包快捷栏（space=0, slot 3..8）。
  * @param {Session} s
  * @param {number} wire 0 背包 / 3 穿戴
  * @param {number} slot
- * @returns {{ok:boolean, error?:number, cost?:number, count?:number}} error 1 无可修理、2 金币不足（C#）
+ * @returns {{ok:boolean, error?:number, cost?:number, count?:number, worn?:boolean}}
+ *   error 17 无效/无可修理、10 金币不足（DNF.exe sub_422790）
  */
 function repair(s, wire, slot) {
   const I = inv();
-  if (!s.ch || (wire !== 0 && wire !== 3)) return { ok: false, error: 1 };
+  if (!s.ch || (wire !== 0 && wire !== 3)) return { ok: false, error: 17 };
   const space = I.wireToSpace(wire);
-  const rows = slot === 0xFFFF ? s.ch.items.where(space).filter(r => r.itemId > 0 && !I.isExpired(r))
-    : [I.liveRow(s, space, slot)].filter(Boolean);
+  let rows;
+  if (slot === 0xFFFF) {
+    const wornRows = s.ch.items.where(I.SPACE.WORN).filter(r => r.itemId > 0 && r.slot <= 22 && !I.isExpired(r));
+    const quickRows = s.ch.items.where(I.SPACE.BAG).filter(r => r.itemId > 0 && r.slot >= 3 && r.slot <= 8 && !I.isExpired(r));
+    rows = wornRows.concat(quickRows);
+  } else {
+    if ((space === I.SPACE.WORN && slot > 22) || (space === I.SPACE.BAG && slot < 3)) return { ok: false, error: 17 };
+    rows = [I.liveRow(s, space, slot)].filter(Boolean);
+  }
   let total = 0;
   const todo = [];
   for (const r of rows) {
@@ -186,11 +197,11 @@ function repair(s, wire, slot) {
     total += c;
     todo.push(r);
   }
-  if (!todo.length) return { ok: false, error: 1 };
-  if (total > I.gold(s)) return { ok: false, error: 2 };
+  if (!todo.length) return { ok: false, error: 17 };
+  if (total > I.gold(s)) return { ok: false, error: 10 };
   for (const r of todo) r.durability = I.itemDef(r.itemId).durability;
   I.addGold(s, -total);
-  return { ok: true, cost: total, count: todo.length, worn: space === I.SPACE.WORN };
+  return { ok: true, cost: total, count: todo.length, worn: todo.some(r => r.space === I.SPACE.WORN) };
 }
 
 // ---------------------------------------------------------------------------

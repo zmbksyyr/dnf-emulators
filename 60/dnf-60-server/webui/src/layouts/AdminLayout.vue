@@ -9,6 +9,9 @@ import { roleName } from '../utils/constants.js'
 import { confirm } from '../stores/dialogs.js'
 import UiIcon from '../components/UiIcon.vue'
 import UiDropdown from '../components/UiDropdown.vue'
+import UiDialog from '../components/UiDialog.vue'
+import UiInput from '../components/UiInput.vue'
+import { onBeforeUnmount } from 'vue'
 
 const route = router.current
 const collapsed = ref(localStorage.getItem('dnf.sidebar') === '1')
@@ -53,6 +56,46 @@ const crumbs = computed(() => {
   out.push({ label: route.meta.title || '' })
   return out
 })
+const group = computed(() => {
+  const to = route.meta.parent || route.path
+  return menu.value.find((g) => g.items.some((i) => i.to === to))?.group || ''
+})
+
+// ---------- 快速跳转（Ctrl/⌘ + K） ----------
+const palette = ref(false)
+const keyword = ref('')
+const cursor = ref(0)
+const matches = computed(() => {
+  const k = keyword.value.trim().toLowerCase()
+  return menu.value
+    .flatMap((g) => g.items.map((i) => ({ ...i, group: g.group })))
+    .filter((i) => !k || (i.label + i.group + i.to).toLowerCase().includes(k))
+})
+watch(keyword, () => { cursor.value = 0 })
+function openPalette() {
+  keyword.value = ''
+  cursor.value = 0
+  palette.value = true
+}
+function go(item) {
+  if (!item) return
+  palette.value = false
+  router.push(item.to)
+}
+function onPaletteKey(e) {
+  const n = matches.value.length
+  if (e.key === 'ArrowDown') { e.preventDefault(); cursor.value = n ? (cursor.value + 1) % n : 0 }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); cursor.value = n ? (cursor.value - 1 + n) % n : 0 }
+  else if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); go(matches.value[cursor.value]) }
+}
+function onGlobalKey(e) {
+  // 编辑器内的 Ctrl+K 是 Monaco 的组合键前缀，不拦截
+  if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'k' || e.target.closest?.('.monaco-editor')) return
+  e.preventDefault()
+  openPalette()
+}
+window.addEventListener('keydown', onGlobalKey)
+onBeforeUnmount(() => window.removeEventListener('keydown', onGlobalKey))
 const userMenu = computed(() => [
   { label: '返回门户首页', value: 'portal', icon: 'home' },
   { label: theme.value === 'dark' ? '切换浅色主题' : '切换深色主题', value: 'theme', icon: theme.value === 'dark' ? 'sun' : 'moon' },
@@ -78,6 +121,11 @@ async function onUser(cmd) {
         <img src="/favicon.svg" alt="" width="28" height="28" />
         <span class="a-brand__text">DNF 60 <small>管理控制台</small></span>
       </RLink>
+      <button type="button" class="a-search" title="快速跳转 (Ctrl/⌘ + K)" @click="openPalette">
+        <UiIcon name="search" :size="15" />
+        <span class="a-menu__label">快速跳转</span>
+        <kbd>⌘K</kbd>
+      </button>
       <nav class="a-menu">
         <div v-for="g in menu" :key="g.group" class="a-menu__group">
           <div class="a-menu__title">{{ g.group }}</div>
@@ -98,6 +146,10 @@ async function onUser(cmd) {
       <header class="a-top">
         <button type="button" class="a-top__btn a-top__menu" title="菜单" @click="mobileOpen = !mobileOpen"><UiIcon name="menu" :size="18" /></button>
         <div class="a-crumbs">
+          <template v-if="group">
+            <span class="a-crumbs__group">{{ group }}</span>
+            <UiIcon name="chevronRight" :size="13" class="muted a-crumbs__group" />
+          </template>
           <template v-for="(c, i) in crumbs" :key="i">
             <UiIcon v-if="i > 0" name="chevronRight" :size="13" class="muted" />
             <RLink v-if="c.to" :to="c.to" class="a-crumbs__link" active-class="">{{ c.label }}</RLink>
@@ -120,5 +172,18 @@ async function onUser(cmd) {
       </header>
       <main class="a-main" :class="{ 'is-full': route.meta.full }"><slot /></main>
     </div>
+    <UiDialog v-model:open="palette" title="快速跳转" width="480px" mask-closable>
+      <div class="cmdk" @keydown="onPaletteKey">
+        <UiInput v-model="keyword" icon="search" placeholder="输入页面名称，↑↓ 选择，回车打开" autofocus />
+        <div class="cmdk__list">
+          <button v-for="(m, i) in matches" :key="m.to" type="button" class="cmdk__item" :class="{ 'is-active': i === cursor }" @mousemove="cursor = i" @click="go(m)">
+            <UiIcon :name="m.icon" :size="16" />
+            <span>{{ m.label }}</span>
+            <small>{{ m.group }}</small>
+          </button>
+          <div v-if="!matches.length" class="cmdk__empty">没有匹配的页面</div>
+        </div>
+      </div>
+    </UiDialog>
   </div>
 </template>

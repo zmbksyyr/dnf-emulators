@@ -57,28 +57,40 @@ async function submit() {
 </script>
 
 <template>
-  <section class="p-auth">
-    <div class="p-auth__card">
-      <h1 class="p-auth__title">注册账号</h1>
-      <p class="p-auth__sub">账号用于登录器和游戏，注册后即可下载补丁进入游戏。</p>
-      <div v-if="closed" class="p-auth__error"><UiIcon name="ban" :size="14" /> 当前服务器未开放注册，请联系管理员。</div>
-      <form @submit.prevent="submit">
-        <UiFormItem label="账号" :error="errors.username" hint="3~20 位字母、数字或下划线，注册后不可修改">
-          <UiInput v-model="form.username" size="lg" icon="user" maxlength="20" placeholder="请输入账号" autocomplete="username" autofocus :invalid="!!errors.username" @blur="form.username && (errors.username = checkUsername(form.username))" />
-        </UiFormItem>
-        <UiFormItem label="密码" :error="errors.password" hint="6~32 位可见字符（字母、数字、符号），不能包含 ? 和 &quot;">
-          <UiInput v-model="form.password" size="lg" type="password" icon="lock" maxlength="32" placeholder="请输入密码" autocomplete="new-password" :invalid="!!errors.password" @blur="form.password && (errors.password = checkPassword(form.password))" />
-          <div v-if="form.password && !errors.password" class="p-strength" :class="'is-' + strength">
-            <i></i><i></i><i></i><span>{{ ['', '弱', '中', '强'][strength] }}</span>
-          </div>
-        </UiFormItem>
-        <UiFormItem label="确认密码" :error="errors.confirm">
-          <UiInput v-model="form.confirm" size="lg" type="password" icon="lock" maxlength="32" placeholder="再次输入密码" autocomplete="new-password" :invalid="!!errors.confirm" @enter="submit" />
-        </UiFormItem>
-        <div v-if="serverError" class="p-auth__error">{{ serverError }}</div>
-        <UiButton type="primary" size="lg" block native-type="submit" :loading="loading" :disabled="closed">注册</UiButton>
-      </form>
-      <div class="p-auth__foot">已有账号？<RLink to="/login">去登录</RLink></div>
+  <section class="p-auth p-scene">
+    <div class="p-auth__box">
+      <aside class="p-auth__aside">
+        <span class="p-kicker">DNF 60 怀旧服</span>
+        <h2>开启你的<em>冒险</em></h2>
+        <p>三步开始冒险：</p>
+        <ol class="p-auth__steps">
+          <li class="is-current">注册游戏账号</li>
+          <li><RLink to="/download">下载游戏补丁</RLink></li>
+          <li>登录进入游戏</li>
+        </ol>
+      </aside>
+      <div class="p-auth__card">
+        <h1 class="p-auth__title">注册账号</h1>
+        <p class="p-auth__sub">账号用于登录器和游戏，注册后即可下载补丁进入游戏。</p>
+        <div v-if="closed" class="p-auth__error"><UiIcon name="ban" :size="14" /> 当前服务器未开放注册，请联系管理员。</div>
+        <form @submit.prevent="submit">
+          <UiFormItem label="账号" :error="errors.username" hint="3~20 位字母、数字或下划线，注册后不可修改">
+            <UiInput v-model="form.username" size="lg" icon="user" maxlength="20" placeholder="请输入账号" autocomplete="username" autofocus :invalid="!!errors.username" @blur="form.username && (errors.username = checkUsername(form.username))" />
+          </UiFormItem>
+          <UiFormItem label="密码" :error="errors.password" hint="6~32 位可见字符（字母、数字、符号），不能包含 ? 和 &quot;">
+            <UiInput v-model="form.password" size="lg" type="password" icon="lock" maxlength="32" placeholder="请输入密码" autocomplete="new-password" :invalid="!!errors.password" @blur="form.password && (errors.password = checkPassword(form.password))" />
+            <div v-if="form.password && !errors.password" class="p-strength" :class="'is-' + strength">
+              <i></i><i></i><i></i><span>{{ ['', '弱', '中', '强'][strength] }}</span>
+            </div>
+          </UiFormItem>
+          <UiFormItem label="确认密码" :error="errors.confirm">
+            <UiInput v-model="form.confirm" size="lg" type="password" icon="lock" maxlength="32" placeholder="再次输入密码" autocomplete="new-password" :invalid="!!errors.confirm" @enter="submit" />
+          </UiFormItem>
+          <div v-if="serverError" class="p-auth__error" role="alert">{{ serverError }}</div>
+          <UiButton type="primary" size="lg" block native-type="submit" :loading="loading" :disabled="closed">注册</UiButton>
+        </form>
+        <div class="p-auth__foot">已有账号？<RLink to="/login">去登录</RLink></div>
+      </div>
     </div>
   </section>
 </template>

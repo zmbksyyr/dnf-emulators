@@ -20,6 +20,9 @@ function handle(s, pkt) {
   const m = cargo.readMove(pkt);
   const r = cargo.move(s, m);
   if (!r.ok) {
+    if (m.srcWire === 2 || m.dstWire === 2 || m.srcWire === 12 || m.dstWire === 12) {
+      log.warn('仓库移动失败', m.srcWire + ':' + m.srcSlot + '/' + m.srcItem + 'x' + m.count, '->', m.dstWire + ':' + m.dstSlot + '/' + m.dstItem);
+    }
     s.reply(P.C2S.MOVE_ITEMSPACE, writer().u8(0).u8(0x15).u8(m.srcWire).u8(m.dstWire));
     return;
   }

@@ -126,71 +126,86 @@ async function save() {
   }
 }
 
+const activeVersion = computed(() => versions.items.find((v) => v.active) || null)
+
 onMounted(refresh)
 </script>
 
 <template>
-  <div class="page-head">
-    <div class="page-head__main">
-      <div class="page-title">客户端版本管理</div>
-      <div class="page-desc">每个版本拥有独立的协议脚本、Script.pvf 与客户端文件，在协议管理、PVF 管理、文件管理页面顶部用标签切换。同一时刻只有一个激活版本为在线服务提供数据。</div>
+  <header class="sx-hero">
+    <div class="page-head">
+      <div class="page-head__main">
+        <div class="sx-kicker">CLIENT RELEASES · 版本</div>
+        <div class="page-title">客户端版本管理</div>
+        <div class="page-desc">每个版本拥有独立的协议脚本、Script.pvf 与客户端文件，在协议管理、PVF 管理、文件管理页面顶部用标签切换。同一时刻只有一个激活版本为在线服务提供数据。</div>
+      </div>
+      <div class="page-actions">
+        <UiButton icon="refresh" :loading="versions.loading" @click="refresh">刷新</UiButton>
+        <UiButton v-if="isSuper" type="primary" icon="plus" @click="openCreate">新建版本</UiButton>
+      </div>
     </div>
-    <div class="page-actions">
-      <UiButton icon="refresh" :loading="versions.loading" @click="refresh">刷新</UiButton>
-      <UiButton v-if="isSuper" type="primary" icon="plus" @click="openCreate">新建版本</UiButton>
+    <div v-if="versions.items.length" class="sx-tiles ver-summary">
+      <div class="ver-summary__main"><span>在线服务使用</span><b v-if="activeVersion"><i class="status-dot is-on"></i> {{ activeVersion.name }}</b><b v-else class="warning-text">当前没有激活版本</b></div>
+      <div><span>版本总数</span><b>{{ versions.items.length }}</b></div>
+      <div><span>PVF 待应用变更</span><b>{{ fmtNum(versions.items.reduce((n, v) => n + (v.pendingEdits || 0), 0)) }}</b></div>
+      <div><span>缺少 Script.pvf</span><b>{{ versions.items.filter((v) => !v.pvfExists).length }}</b></div>
     </div>
-  </div>
+  </header>
 
   <div v-if="!versions.loaded && versions.loading" class="center" style="padding: 60px"><UiSpinner text="加载中…" /></div>
   <UiEmpty v-else-if="!versions.items.length" icon="layers" :text="versions.error || '没有客户端版本'" />
-  <div v-else class="ver-grid">
-    <section v-for="v in versions.items" :key="v.code" class="ui-card ver-card" :class="{ 'is-active': v.active }">
-      <header class="ver-card__head">
-        <span class="ver-card__ico"><UiIcon :name="v.active ? 'checkCircle' : 'layers'" :size="18" /></span>
-        <div class="ver-card__title">
-          <b>{{ v.name }}</b>
-          <span class="flex gap-4 wrap">
-            <UiTag size="sm" class="mono">{{ v.code }}</UiTag>
-            <UiTag v-if="v.active" size="sm" type="success" dot>激活中</UiTag>
-            <UiTag v-if="v.builtin" size="sm" type="info">内置</UiTag>
-            <UiTag v-else size="sm">自定义</UiTag>
-          </span>
+  <template v-else>
+    <div class="ver-grid">
+      <section v-for="v in versions.items" :key="v.code" class="ui-card ver-card" :class="{ 'is-active': v.active }">
+        <header class="ver-card__head">
+          <span class="ver-card__mark" aria-hidden="true">{{ v.code.toUpperCase() }}</span>
+          <span class="ver-card__ico"><UiIcon :name="v.active ? 'checkCircle' : 'layers'" :size="20" /></span>
+          <div class="ver-card__title">
+            <b>{{ v.name }}</b>
+            <span class="flex gap-4 wrap">
+              <UiTag size="sm" class="mono">{{ v.code }}</UiTag>
+              <UiTag v-if="v.builtin" size="sm" type="info">内置</UiTag>
+              <UiTag v-else size="sm">自定义</UiTag>
+            </span>
+          </div>
+          <UiTag v-if="v.active" type="success" dot>激活中</UiTag>
+        </header>
+        <div class="ver-card__stats">
+          <button type="button" class="ver-stat" title="打开该版本的协议管理" @click="openScoped(v, '/admin/scripts')">
+            <span><UiIcon name="code" :size="12" /> 协议脚本</span><b>{{ fmtNum(v.scripts) }}</b>
+          </button>
+          <button type="button" class="ver-stat" title="打开该版本的 PVF 管理" @click="openScoped(v, '/admin/pvf')">
+            <span><UiIcon name="layers" :size="12" /> Script.pvf</span>
+            <b :class="{ 'danger-text': !v.pvfExists }">{{ v.pvfExists ? fmtBytes(v.pvfSize) : '缺失' }}</b>
+            <small v-if="v.pendingEdits" class="warning-text">{{ v.pendingEdits }} 待应用</small>
+          </button>
+          <button type="button" class="ver-stat" title="打开该版本的文件管理" @click="openScoped(v, '/admin/files')">
+            <span><UiIcon name="folder" :size="12" /> 客户端文件</span><b>{{ fmtNum(v.files) }}</b>
+          </button>
         </div>
-        <UiButton v-if="isSuper && !v.active" size="sm" type="primary" icon="power" :loading="busy.code === v.code && busy.action === 'activate'"
-          :disabled="!!busy.code" :title="v.pvfExists ? '切换为激活版本' : '该版本还没有 Script.pvf'" @click="activate(v)">激活</UiButton>
-      </header>
-      <div class="ver-card__stats">
-        <button type="button" class="ver-stat" title="打开该版本的协议管理" @click="openScoped(v, '/admin/scripts')">
-          <b>{{ fmtNum(v.scripts) }}</b><span><UiIcon name="code" :size="12" /> 协议脚本</span>
-        </button>
-        <button type="button" class="ver-stat" title="打开该版本的 PVF 管理" @click="openScoped(v, '/admin/pvf')">
-          <b :class="{ 'danger-text': !v.pvfExists }">{{ v.pvfExists ? fmtBytes(v.pvfSize) : '缺失' }}</b>
-          <span><UiIcon name="layers" :size="12" /> Script.pvf<template v-if="v.pendingEdits"> · {{ v.pendingEdits }} 待应用</template></span>
-        </button>
-        <button type="button" class="ver-stat" title="打开该版本的文件管理" @click="openScoped(v, '/admin/files')">
-          <b>{{ fmtNum(v.files) }}</b><span><UiIcon name="folder" :size="12" /> 客户端文件</span>
-        </button>
-      </div>
-      <table class="kv-table small ver-card__kv">
-        <tbody>
-          <tr><th>游戏目录</th><td class="mono ellipsis" :title="v.gameRoot">{{ v.gameRoot }}<UiTag v-if="!v.gameRootExists" size="sm" type="warning">不存在</UiTag></td></tr>
-          <tr><th>Script.pvf</th><td class="mono ellipsis" :title="v.pvfPath">{{ v.pvfPath }}</td></tr>
-          <tr><th>补丁文件集</th><td class="mono ellipsis" :title="v.patchDir">{{ v.patchExists ? v.patchDir : '无（不同步补丁）' }}</td></tr>
-          <tr v-if="v.remark"><th>备注</th><td>{{ v.remark }}</td></tr>
-          <tr><th>更新</th><td>{{ fmtTime(v.updatedAt) }}<template v-if="v.updatedBy"> · {{ v.updatedBy }}</template></td></tr>
-        </tbody>
-      </table>
-      <div v-if="!v.pvfExists" class="notice notice--warning ver-card__notice">
-        <UiIcon name="alert" :size="14" />
-        <span>该版本还没有 Script.pvf，不能激活。请在<a href="#" @click.prevent="openScoped(v, '/admin/files')">文件管理</a>中切换到该版本，把客户端文件上传到它的游戏目录。</span>
-      </div>
-      <footer v-if="isSuper" class="ver-card__foot">
-        <UiButton size="sm" type="text" icon="edit" @click="openEdit(v)">编辑</UiButton>
-        <UiButton v-if="!v.builtin && !v.active" size="sm" type="danger-text" icon="trash" :loading="busy.code === v.code && busy.action === 'delete'"
-          :disabled="!!busy.code" @click="remove(v)">删除</UiButton>
-      </footer>
-    </section>
-  </div>
+        <dl class="ver-card__kv">
+          <div><dt>游戏目录</dt><dd><span class="mono" :title="v.gameRoot">{{ v.gameRoot }}</span><UiTag v-if="!v.gameRootExists" size="sm" type="warning">不存在</UiTag></dd></div>
+          <div><dt>Script.pvf</dt><dd><span class="mono" :title="v.pvfPath">{{ v.pvfPath }}</span></dd></div>
+          <div><dt>补丁文件集</dt><dd><span class="mono" :title="v.patchDir">{{ v.patchExists ? v.patchDir : '无（不同步补丁）' }}</span></dd></div>
+          <div v-if="v.remark"><dt>备注</dt><dd>{{ v.remark }}</dd></div>
+        </dl>
+        <div v-if="!v.pvfExists" class="notice notice--warning ver-card__notice">
+          <UiIcon name="alert" :size="14" />
+          <span>该版本还没有 Script.pvf，不能激活。请在<a href="#" @click.prevent="openScoped(v, '/admin/files')">文件管理</a>中切换到该版本，把客户端文件上传到它的游戏目录。</span>
+        </div>
+        <footer class="ver-card__foot">
+          <span class="ver-card__time">更新于 {{ fmtTime(v.updatedAt) }}<template v-if="v.updatedBy"> · {{ v.updatedBy }}</template></span>
+          <span v-if="isSuper" class="ver-card__actions">
+            <UiButton v-if="!v.builtin && !v.active" size="sm" type="danger-text" icon="trash" :loading="busy.code === v.code && busy.action === 'delete'"
+              :disabled="!!busy.code" @click="remove(v)">删除</UiButton>
+            <UiButton size="sm" icon="edit" @click="openEdit(v)">编辑</UiButton>
+            <UiButton v-if="!v.active" size="sm" type="primary" icon="power" :loading="busy.code === v.code && busy.action === 'activate'"
+              :disabled="!!busy.code" :title="v.pvfExists ? '切换为激活版本' : '该版本还没有 Script.pvf'" @click="activate(v)">激活</UiButton>
+          </span>
+        </footer>
+      </section>
+    </div>
+  </template>
 
   <UiDialog v-model:open="ed.open" :title="ed.mode === 'create' ? '新建客户端版本' : '编辑「' + ed.name + '」'" width="600px">
     <UiFormItem v-if="ed.mode === 'create'" label="版本代号" required :error="ed.err.code" hint="唯一标识，创建后不能修改，例如 ch7">

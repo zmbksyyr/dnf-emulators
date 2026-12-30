@@ -1,5 +1,5 @@
 <script setup vapor>
-import { ref, reactive, onMounted, watch } from 'vue'
+import { ref, reactive, computed, onMounted, watch, nextTick } from 'vue'
 import { accountApi } from '../../api/index.js'
 import { router } from '../../router/index.js'
 import { auth, isSuper } from '../../stores/auth.js'
@@ -32,14 +32,14 @@ const loading = ref(false)
 const columns = [
   { key: 'id', title: 'ID', width: '64px' },
   { key: 'username', title: '账号', minWidth: '160px' },
-  { key: 'role', title: '身份', width: '100px' },
-  { key: 'status', title: '状态', width: '100px' },
-  { key: 'cera', title: '点券 / 代币券', width: '120px', align: 'right' },
-  { key: 'rates', title: '掉落 / 稀有倍率', width: '130px', align: 'center' },
-  { key: 'character_count', title: '角色', width: '72px', align: 'center' },
-  { key: 'last_login_at', title: '最近登录', width: '150px' },
+  { key: 'role', title: '身份', width: '80px' },
+  { key: 'status', title: '状态', width: '90px' },
+  { key: 'cera', title: '点券 / 代币券', width: '150px', align: 'right' },
+  { key: 'rates', title: '掉落 / 稀有倍率', width: '110px', align: 'center' },
+  { key: 'character_count', title: '角色', width: '64px', align: 'center' },
+  { key: 'last_login_at', title: '最近登录', width: '140px' },
   { key: 'created_at', title: '注册时间', width: '140px' },
-  { key: 'actions', title: '操作', width: '168px' },
+  { key: 'actions', title: '操作', width: '110px' },
 ]
 const roleOptions = ROLES.map((n, i) => ({ label: n, value: i }))
 const statusOptions = [{ label: '正常', value: 0 }, { label: '封禁', value: 1 }]
@@ -58,6 +58,14 @@ async function load() {
 }
 const search = debounce(() => { page.value = 1; load() }, 350)
 watch(() => f.q, () => search())
+const filtering = computed(() => !!(f.q || f.role !== null || f.status !== null))
+async function resetFilters() {
+  Object.assign(f, { q: '', role: null, status: null })
+  await nextTick()
+  search.cancel()
+  page.value = 1
+  load()
+}
 
 // ---------- 详情抽屉 ----------
 const drawer = ref(false)
@@ -200,10 +208,12 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page-head">
+  <div class="page-head ops-hero">
+    <span class="ops-hero__icon" aria-hidden="true"><UiIcon name="users" :size="26" /></span>
     <div class="page-head__main">
+      <div class="ops-hero__eyebrow" aria-hidden="true">ACCOUNTS</div>
       <div class="page-title">账号管理</div>
-      <div class="page-desc">共 {{ fmtNum(total) }} 个账号。点券、封禁等修改对在线玩家即时生效。</div>
+      <div class="page-desc">点击行查看详情与角色列表。点券、封禁等修改对在线玩家即时生效。</div>
     </div>
     <div class="page-actions">
       <UiButton icon="refresh" @click="load">刷新</UiButton>
@@ -211,16 +221,20 @@ onMounted(load)
     </div>
   </div>
 
-  <UiCard flush>
+  <UiCard flush class="ops-list ops-list--accounts">
     <div class="filter-bar">
       <UiInput v-model="f.q" icon="search" clearable placeholder="账号名 / ID / 登录 IP" @enter="search.cancel(); page = 1; load()" />
       <UiSelect v-model="f.role" :options="roleOptions" placeholder="全部身份" clearable @change="page = 1; load()" />
       <UiSelect v-model="f.status" :options="statusOptions" placeholder="全部状态" clearable @change="page = 1; load()" />
+      <span class="ops-meta">
+        <span>{{ filtering ? '找到 ' : '共 ' }}{{ fmtNum(total) }} 个账号</span>
+        <UiButton v-if="filtering" size="sm" type="ghost" icon="x" @click="resetFilters">重置筛选</UiButton>
+      </span>
     </div>
-    <UiTable :columns="columns" :data="list" :loading="loading" clickable @row-click="openDetail">
+    <UiTable :columns="columns" :data="list" :loading="loading" clickable :empty-text="filtering ? '没有符合筛选条件的账号' : '暂无账号'" @row-click="openDetail">
       <template #cell-username="{ row }">
         <span class="cell-main">
-          <i class="status-dot" :class="{ 'is-on': row.online }" :title="row.online ? '在线' : '离线'"></i>
+          <span class="ops-avatar" :class="'ops-avatar--' + (row.id % 5)">{{ (row.username || '?').slice(0, 1).toUpperCase() }}<i class="status-dot" :class="{ 'is-on': row.online }" :title="row.online ? '在线' : '离线'"></i></span>
           <span class="cell-stack"><b>{{ row.username }}</b><span v-if="row.email" class="cell-sub">{{ row.email }}</span></span>
         </span>
       </template>
@@ -246,7 +260,6 @@ onMounted(load)
       <template #cell-actions="{ row }">
         <span class="row-actions" @click.stop>
           <UiButton size="sm" type="text" @click="openEdit(row)">编辑</UiButton>
-          <UiButton size="sm" type="text" @click="openPwd(row)">重置密码</UiButton>
           <UiDropdown :items="moreItems(row)" @command="(c) => onMore(c, row)">
             <UiButton size="sm" type="ghost" square icon="more" title="更多" />
           </UiDropdown>
@@ -264,17 +277,23 @@ onMounted(load)
       <UiButton v-if="detail" size="sm" icon="edit" @click="openEdit(detail)">编辑</UiButton>
     </template>
     <div v-if="detail">
+      <div class="acc-head">
+        <span class="acc-head__avatar">{{ (detail.username || '?').slice(0, 1).toUpperCase() }}</span>
+        <div class="flex-1 cell-stack">
+          <b>{{ detail.username }}</b>
+          <span class="cell-sub mono">ID {{ detail.id }}</span>
+        </div>
+        <UiTag :type="ROLE_TYPES[detail.role]" size="sm">{{ roleName(detail.role) }}</UiTag>
+        <UiTag v-if="detail.status" type="danger" size="sm">封禁</UiTag><UiTag v-else type="success" size="sm">正常</UiTag>
+        <UiTag v-if="detail.online" type="primary" size="sm" dot>在线</UiTag>
+      </div>
+      <div v-if="detail.status" class="notice notice--danger mb-12"><UiIcon name="alert" :size="14" /><span>封禁原因：{{ detail.ban_reason || '—' }}</span></div>
+      <div class="acc-stats">
+        <div><span>点券</span><b class="num">{{ fmtNum(detail.cera) }}</b></div>
+        <div><span>代币券</span><b class="num">{{ fmtNum(detail.cera_point) }}</b></div>
+        <div><span>角色栏位上限</span><b class="num">{{ detail.max_slots }}</b></div>
+      </div>
       <div class="desc-list mb-16">
-        <div class="desc-list__item"><span class="desc-list__label">账号 ID</span><span class="desc-list__value mono">{{ detail.id }}</span></div>
-        <div class="desc-list__item"><span class="desc-list__label">身份</span><span class="desc-list__value"><UiTag :type="ROLE_TYPES[detail.role]" size="sm">{{ roleName(detail.role) }}</UiTag></span></div>
-        <div class="desc-list__item"><span class="desc-list__label">状态</span><span class="desc-list__value">
-          <UiTag v-if="detail.status" type="danger" size="sm">封禁</UiTag><UiTag v-else type="success" size="sm">正常</UiTag>
-          <UiTag v-if="detail.online" type="primary" size="sm" dot style="margin-left: 6px">在线</UiTag>
-        </span></div>
-        <div v-if="detail.status" class="desc-list__item"><span class="desc-list__label">封禁原因</span><span class="desc-list__value">{{ detail.ban_reason || '—' }}</span></div>
-        <div class="desc-list__item"><span class="desc-list__label">点券</span><span class="desc-list__value num">{{ fmtNum(detail.cera) }}</span></div>
-        <div class="desc-list__item"><span class="desc-list__label">代币券</span><span class="desc-list__value num">{{ fmtNum(detail.cera_point) }}</span></div>
-        <div class="desc-list__item"><span class="desc-list__label">角色栏位上限</span><span class="desc-list__value">{{ detail.max_slots }}</span></div>
         <div class="desc-list__item"><span class="desc-list__label">掉落 / 稀有倍率</span><span class="desc-list__value">
           <UiTag v-if="detail.dropRate != null || detail.rarityRate != null" type="info" size="sm">
             {{ detail.dropRate != null ? 'x' + detail.dropRate : '全局' }} / {{ detail.rarityRate != null ? 'x' + detail.rarityRate : '全局' }}

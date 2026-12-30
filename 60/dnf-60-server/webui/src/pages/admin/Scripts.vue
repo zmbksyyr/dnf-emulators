@@ -43,6 +43,8 @@ const editorRef = ref(null)
 const newOpen = ref(false)
 const newPreset = ref(null)
 const reloading = ref(false)
+/** 窄屏下编辑时的脚本列表抽屉 */
+const listOpen = ref(false)
 let timer = 0
 
 watch(tab, (t) => router.setQuery({ tab: t === 'console' ? 'console' : null, session: t === 'console' ? router.current.query.session : null }))
@@ -217,10 +219,13 @@ onBeforeUnmount(() => clearInterval(timer))
       <UiTabs v-model="tab" :tabs="[{ key: 'scripts', label: '协议脚本', icon: 'code', badge: totals.all || '' }, { key: 'console', label: 'JS 控制台', icon: 'terminal' }]">
         <template #extra>
           <template v-if="tab === 'scripts'">
-            <span v-if="totals.errors" class="small danger-text"><UiIcon name="xCircle" :size="12" /> {{ totals.errors }} 个脚本有错误</span>
-            <UiButton size="sm" icon="refresh" :loading="reloading" @click="reloadAll">全部重新加载</UiButton>
-            <UiButton size="sm" icon="hash" @click="newFromPacket">从协议号新建</UiButton>
-            <UiButton size="sm" type="primary" icon="plus" @click="newScript">新建脚本</UiButton>
+            <button v-if="totals.errors" type="button" class="scripts-top__errors" :class="{ 'is-active': onlyErrors }" title="只看有错误的脚本" @click="onlyErrors = !onlyErrors"><UiIcon name="xCircle" :size="12" /> {{ totals.errors }} 个脚本有错误</button>
+            <UiButton v-if="editing" class="scripts-top__list" size="sm" icon="sidebar" title="显示 / 隐藏脚本列表" @click="listOpen = !listOpen">列表</UiButton>
+            <UiButton v-if="editing" class="scripts-top__back" size="sm" type="ghost" icon="list" title="返回列表总览" @click="closeEditor">总览</UiButton>
+            <span class="tool-sep"></span>
+            <UiButton size="sm" type="ghost" icon="refresh" title="全部重新加载" :loading="reloading" @click="reloadAll">全部重新加载</UiButton>
+            <UiButton size="sm" icon="hash" title="从协议号新建" @click="newFromPacket">从协议号新建</UiButton>
+            <UiButton size="sm" type="primary" icon="plus" title="新建脚本" @click="newScript">新建脚本</UiButton>
           </template>
         </template>
       </UiTabs>
@@ -232,9 +237,21 @@ onBeforeUnmount(() => clearInterval(timer))
     </div>
     <JsConsole v-if="tab === 'console'" />
 
-    <div v-else class="scripts-body" :class="{ 'is-editing': editing }">
+    <div v-else class="scripts-body" :class="{ 'is-editing': editing, 'is-list-open': listOpen }">
       <!-- 列表 / 筛选 -->
       <aside class="scripts-side">
+        <div v-if="!editing" class="scripts-hero">
+          <div class="scripts-hero__intro">
+            <h1>协议脚本</h1>
+            <p>处理客户端协议、定义公共库、响应服务器事件。保存即热更新，玩家不掉线。</p>
+          </div>
+          <div class="scripts-stats">
+            <div class="scripts-stat is-all"><span class="scripts-stat__icon"><UiIcon name="code" :size="18" /></span><b>{{ totals.all }}</b><span>脚本总数</span></div>
+            <button type="button" class="scripts-stat is-error" :class="{ 'is-active': onlyErrors }" :aria-pressed="onlyErrors" title="只看有错误的脚本" @click="onlyErrors = !onlyErrors"><span class="scripts-stat__icon"><UiIcon name="xCircle" :size="18" /></span><b>{{ totals.errors }}</b><span>有错误</span></button>
+            <button type="button" class="scripts-stat is-mod" :class="{ 'is-active': onlyModified }" :aria-pressed="onlyModified" title="只看已修改的脚本" @click="onlyModified = !onlyModified"><span class="scripts-stat__icon"><UiIcon name="edit" :size="18" /></span><b>{{ totals.modified }}</b><span>已修改</span></button>
+            <div class="scripts-stat is-off"><span class="scripts-stat__icon"><UiIcon name="lock" :size="18" /></span><b>{{ totals.disabled }}</b><span>已停用</span></div>
+          </div>
+        </div>
         <div class="scripts-filter">
           <UiInput v-model="q" size="sm" icon="search" clearable placeholder="协议号（十进制/0x）/ 常量名 / 中文名" />
           <div class="flex gap-8">
@@ -260,7 +277,7 @@ onBeforeUnmount(() => clearInterval(timer))
               <span>{{ g.label }}</span><span class="muted">{{ g.items.length }}</span>
             </div>
             <template v-if="!collapsed.has(g.key)">
-              <div v-for="s in g.items" :key="s.id" class="script-item" :class="{ 'is-active': s.id === selectedId && !draft, 'is-disabled': !s.enabled }" :title="s.description || s.title" @click="open(s)">
+              <div v-for="s in g.items" :key="s.id" class="script-item" :class="{ 'is-active': s.id === selectedId && !draft, 'is-disabled': !s.enabled }" :title="s.description || s.title" @click="listOpen = false; open(s)">
                 <div class="script-item__top">
                   <span v-if="s.kind === 'PROTOCOL'" class="script-item__id mono">{{ s.packetId }}</span>
                   <span class="ellipsis flex-1">{{ s.title || s.name }}</span>
@@ -277,9 +294,10 @@ onBeforeUnmount(() => clearInterval(timer))
         </div>
       </aside>
 
+      <div v-if="editing && listOpen" class="ide-mask" @click="listOpen = false"></div>
+
       <!-- 编辑器 -->
       <section v-if="editing" class="scripts-editor">
-        <div class="scripts-editor__close"><UiButton size="sm" type="ghost" icon="list" title="返回列表总览" @click="closeEditor">总览</UiButton></div>
         <ScriptEditor v-if="draft" ref="editorRef" :key="'new' + draftKey" :draft="draft" :categories="categories" @saved="onSaved" @deleted="onDeleted" @dirty="(v) => (editorDirty = v)" />
         <ScriptEditor v-else ref="editorRef" :key="selectedId" :script-id="selectedId" :categories="categories" @saved="onSaved" @deleted="onDeleted" @dirty="(v) => (editorDirty = v)" />
       </section>
@@ -288,10 +306,11 @@ onBeforeUnmount(() => clearInterval(timer))
       <section v-else class="scripts-overview">
         <div v-if="loadError" class="notice notice--danger" style="margin: 16px"><UiIcon name="alert" :size="14" /><span>脚本列表加载失败：{{ loadError }}</span></div>
         <div v-if="loading && !scripts.length" class="center" style="padding: 60px"><UiSpinner text="加载中…" /></div>
-        <UiEmpty v-else-if="!groups.length && !loadError" icon="code" :text="scripts.length ? '没有匹配的脚本' : '还没有脚本'">
+        <UiEmpty v-else-if="!groups.length && !loadError" icon="code" :text="scripts.length ? '没有匹配的脚本' : '还没有脚本'"
+          :desc="scripts.length ? '换一个关键字，或清除类型、分类与状态筛选。' : '脚本用于处理协议、定义公共库和响应事件，保存后立即热更新。'">
           <UiButton type="primary" icon="plus" @click="newScript">新建脚本</UiButton>
         </UiEmpty>
-        <div v-for="g in groups" :key="g.key" class="scripts-group">
+        <div v-for="g in groups" :key="g.key" class="scripts-group" :class="'is-' + g.key.replace(':', '-').toLowerCase()">
           <div class="scripts-group__head" @click="toggleGroup(g.key)">
             <UiIcon :name="collapsed.has(g.key) ? 'chevronRight' : 'chevronDown'" :size="14" />
             <UiIcon :name="g.icon" :size="15" />

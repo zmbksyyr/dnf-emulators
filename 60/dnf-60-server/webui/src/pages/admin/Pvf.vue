@@ -32,6 +32,9 @@ const TAB_KEYS = ['files', 'items', 'pending', 'backups']
 const tab = ref(TAB_KEYS.includes(router.current.query.tab) && !(router.current.query.tab === 'items' && !viewingIsActive.value) ? router.current.query.tab : 'files')
 watch(tab, (t) => router.setQuery({ tab: t === 'files' ? null : t }))
 const canWrite = computed(() => isSuper.value)
+// 窄屏下目录树是抽屉；引用解析面板可开合
+const sideOpen = ref(!router.current.query.path)
+const showLinks = ref(window.innerWidth > 1100)
 
 // =====================================================================
 // 待应用变更
@@ -166,7 +169,9 @@ async function openFile(p, opts = {}) {
   await loadDoc(p, opts)
 }
 function onSelect(n) {
-  if (n.leaf) openFile(n.key)
+  if (!n.leaf) return
+  sideOpen.value = false
+  openFile(n.key)
 }
 async function switchView(mode) {
   if (mode === (isPendingView.value ? 'pending' : 'original')) return
@@ -457,9 +462,10 @@ function openItemFile(edit = false) {
       <UiTabs v-model="tab" :tabs="tabs">
         <template #extra>
           <template v-if="canWrite">
-            <UiButton size="sm" icon="filePlus" @click="newOpen = true">新增文件</UiButton>
-            <UiButton size="sm" icon="upload" @click="openUpload('')">上传</UiButton>
-            <UiButton size="sm" icon="refresh" :loading="reloading" @click="reloadPvf">重新加载</UiButton>
+            <UiButton size="sm" type="ghost" icon="filePlus" title="新增文件" @click="newOpen = true">新增文件</UiButton>
+            <UiButton size="sm" type="ghost" icon="upload" title="上传" @click="openUpload('')">上传</UiButton>
+            <UiButton size="sm" type="ghost" icon="refresh" title="重新加载" :loading="reloading" @click="reloadPvf">重新加载</UiButton>
+            <span class="tool-sep"></span>
             <button type="button" class="pvf-apply-btn" :class="{ 'is-empty': !pending.count, 'is-busy': pending.applying }"
               :title="pending.count ? '把全部待应用变更写入 Script.pvf' : '没有待应用的变更'" @click="pending.applying ? (applyDlg.open = true) : openApply()">
               <UiIcon :name="pending.applying ? 'refresh' : 'zap'" :size="14" :spin="pending.applying" />
@@ -476,16 +482,16 @@ function openItemFile(edit = false) {
     </div>
 
     <!-- 文件浏览 -->
-    <div v-show="tab === 'files'" class="split">
-      <aside class="split__side" style="width: 320px">
-        <div style="padding: 8px"><UiInput v-model="q" size="sm" icon="search" clearable placeholder="搜索文件路径（如 equipment/ 或 .stk）" /></div>
-        <div class="pane-body" style="padding: 0 4px 8px">
+    <div v-show="tab === 'files'" class="split pvf-files" :class="{ 'is-side-open': sideOpen }">
+      <aside class="split__side pvf-side">
+        <div class="pvf-side__search"><UiInput v-model="q" size="sm" icon="search" clearable placeholder="搜索文件路径（如 equipment/ 或 .stk）" /></div>
+        <div class="pane-body pvf-side__tree">
           <template v-if="q.trim()">
             <div v-if="searching" class="center" style="padding: 16px"><UiSpinner :size="16" /></div>
             <div v-else-if="!results?.length" class="muted small center" style="padding: 16px">没有匹配的文件</div>
             <template v-else>
               <div class="muted small" style="padding: 4px 8px">{{ results.length >= 500 ? '前 500 个结果' : results.length + ' 个结果' }}</div>
-              <div v-for="r in results" :key="r.path" class="ui-tree__node" :class="[pendingMap.get(r.path) ? 'is-pending is-' + kindOf(pendingMap.get(r.path)) : '', { 'is-selected': r.path === path }]" :title="r.path" @click="openFile(r.path)">
+              <div v-for="r in results" :key="r.path" class="ui-tree__node" :class="[pendingMap.get(r.path) ? 'is-pending is-' + kindOf(pendingMap.get(r.path)) : '', { 'is-selected': r.path === path }]" :title="r.path" @click="sideOpen = false; openFile(r.path)">
                 <UiIcon name="fileText" :size="13" class="ui-tree__icon" />
                 <span class="ui-tree__label ellipsis">{{ r.path }}</span>
                 <span v-if="pendingMap.get(r.path)" class="ui-tree__badge" :class="'is-' + MARK[kindOf(pendingMap.get(r.path))].type">{{ MARK[kindOf(pendingMap.get(r.path))].badge }}</span>
@@ -501,8 +507,10 @@ function openItemFile(edit = false) {
           <UiIcon name="chevronRight" :size="14" class="right" />
         </div>
       </aside>
+      <div v-if="sideOpen" class="ide-mask pvf-side-mask" @click="sideOpen = false"></div>
       <section class="split__main">
         <div class="pane-head pvf-head">
+          <UiButton class="pvf-side-toggle" size="sm" icon="folder" title="文件目录" @click="sideOpen = !sideOpen">目录</UiButton>
           <span class="pane-head__title mono ellipsis" :title="path">{{ path || '未打开文件' }}</span>
           <template v-if="doc">
             <UiTag v-if="docKind === 'modify'" size="sm" type="warning" dot title="有待应用的修改">待应用 · 修改</UiTag>
@@ -524,6 +532,7 @@ function openItemFile(edit = false) {
             <UiButton v-if="doc.hasPending" size="sm" icon="diff" @click="showDiff()">差异</UiButton>
             <UiDropdown :items="moreItems" @command="onMore"><UiButton size="sm" type="ghost" square icon="more" title="更多" /></UiDropdown>
           </span>
+          <UiButton class="pvf-links-toggle" :class="{ right: !doc }" size="sm" :type="showLinks ? 'default' : 'ghost'" icon="link" title="字符串引用解析" @click="showLinks = !showLinks">引用<template v-if="links.length"> {{ links.length }}</template></UiButton>
         </div>
         <div v-if="doc && docKind === 'delete'" class="pvf-doc-banner is-danger">
           <UiIcon name="trash" :size="15" /><span>此文件已标记删除，一键应用时会从 PVF 中移除。下面显示的是原版内容。<template v-if="doc.pendingNote">备注：{{ doc.pendingNote }}</template></span>
@@ -540,8 +549,15 @@ function openItemFile(edit = false) {
           <div class="pvf-viewer__code">
             <div v-if="fileLoading" class="monaco-host__loading"><UiSpinner text="正在解析…" /></div>
             <UiEmpty v-else-if="fileError" icon="alert" :text="fileError" />
-            <UiEmpty v-else-if="!path" icon="layers" text="从左侧目录树选择文件"
-              :desc="canWrite ? '打开文件后可在线编辑：保存为待应用变更 → 审阅差异 → 一键应用到 Script.pvf。' : 'PVF 文件只读显示；编辑需要超级管理员。'" />
+            <UiEmpty v-else-if="!path" class="pvf-welcome" icon="layers" text="从目录树选择文件"
+              :desc="canWrite ? '可在目录树中逐级展开，或在顶部输入路径片段搜索。' : 'PVF 文件只读显示；编辑需要超级管理员。'">
+              <ol v-if="canWrite" class="pvf-guide">
+                <li><b>编辑并保存</b><span>打开文件，点「编辑」，按 Ctrl+S 存为待应用变更</span></li>
+                <li><b>审阅差异</b><span>在「待应用变更」中逐项核对，可随时撤销</span></li>
+                <li><b>一键应用</b><span>写入 Script.pvf；在线玩家会被断开</span></li>
+              </ol>
+              <UiButton class="pvf-side-toggle" icon="folder" @click="sideOpen = true">打开目录</UiButton>
+            </UiEmpty>
             <UiEmpty v-else-if="doc?.binary" icon="package" text="二进制文件，不能文本编辑"
               :desc="fmtBytes(doc.size) + ' · SHA-256 ' + (doc.sha256 || '—')">
               <UiButton v-if="canWrite" icon="upload" @click="openUpload(path)">上传文件替换</UiButton>
@@ -549,8 +565,11 @@ function openItemFile(edit = false) {
             <MonacoEditor v-else ref="editorRef" v-model="content" :language="language" :read-only="!(editing && canEdit)"
               :word-wrap="wrap ? 'on' : 'off'" minimap :path="'file:///pvf/doc-' + docSeq + '.txt'" @save="save" />
           </div>
-          <aside class="pvf-links">
-            <div class="form-section">字符串引用解析</div>
+          <aside v-show="showLinks" class="pvf-links">
+            <div class="ide-panel-head">
+              <b>字符串引用解析</b>
+              <button type="button" class="ui-dialog__close right" title="关闭引用面板" @click="showLinks = false"><UiIcon name="x" :size="14" /></button>
+            </div>
             <div class="flex gap-4">
               <UiInput v-model="link" size="sm" mono placeholder="例如 <3::name_100>" @enter="resolveLink()" />
               <UiButton size="sm" :loading="linkLoading" @click="resolveLink()">解析</UiButton>
@@ -579,12 +598,12 @@ function openItemFile(edit = false) {
     </div>
 
     <!-- 物品目录 -->
-    <div v-if="tab === 'items'" class="split">
-      <section class="split__main" style="padding: 12px; background: var(--bg-elev)">
+    <div v-if="tab === 'items'" class="split pvf-items">
+      <section class="split__main pvf-items__main">
         <ItemPicker :selected-id="item?.id ?? null" view="grid" :page-size="60" @pick="pickItem" />
       </section>
-      <aside class="split__side pvf-item" style="width: 340px; border-left: 1px solid var(--border); border-right: 0">
-        <UiEmpty v-if="!item" icon="package" text="选择物品查看详情" />
+      <aside class="split__side pvf-item">
+        <UiEmpty v-if="!item" icon="package" text="选择物品查看详情" desc="点击左侧的物品，这里显示属性和对应的 PVF 源文件。" />
         <div v-else class="pvf-item__body">
           <div class="pvf-item__head">
             <ItemIcon :item="itemDetail || item" :size="56" />

@@ -14,6 +14,20 @@ const loading = ref(true)
 const error = ref('')
 const showAll = ref(false)
 const openFaq = ref(-1)
+const platform = ref('win')
+// macOS 包不可用时始终显示 Windows 内容
+const os = computed(() => (macInfo.value?.available && platform.value === 'mac' ? 'mac' : 'win'))
+const anchors = computed(() => [
+  { id: 'dl-get', label: '下载' },
+  ...(os.value === 'win' ? [{ id: 'dl-steps', label: '安装步骤' }, { id: 'dl-av', label: '杀软提示' }] : []),
+  { id: 'dl-sha', label: 'SHA-256' },
+  { id: 'dl-files', label: '文件清单' },
+  { id: 'dl-faq', label: '常见问题' },
+])
+function goto(id) {
+  const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  document.getElementById(id)?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' })
+}
 
 const files = computed(() => {
   const list = info.value?.files || []
@@ -53,7 +67,10 @@ onMounted(async () => {
   }
   try {
     const r = await fetch('/api/patch/mac')
-    if (r.ok) macInfo.value = await r.json()
+    if (r.ok) {
+      macInfo.value = await r.json()
+      if (/Macintosh/.test(navigator.userAgent)) platform.value = 'mac'
+    }
   } catch {}
 })
 </script>
@@ -73,12 +90,20 @@ onMounted(async () => {
     </div>
   </section>
 
-  <section class="p-section">
-    <div class="p-container">
-      <div v-if="loading" class="p-panel p-empty"><UiSpinner text="正在获取补丁信息…" /></div>
-      <div v-else-if="error" class="p-panel p-empty"><UiIcon name="alert" :size="20" /> 补丁信息获取失败：{{ error }}</div>
-      <template v-else>
-        <div class="p-dl-main">
+  <div class="p-container dl-body">
+    <nav v-if="!loading && !error" class="dl-nav" aria-label="页内导航">
+      <button v-for="a in anchors" :key="a.id" type="button" @click="goto(a.id)">{{ a.label }}</button>
+    </nav>
+
+    <div v-if="loading" class="p-panel p-empty dl-state"><UiSpinner text="正在获取补丁信息…" /></div>
+    <div v-else-if="error" class="p-panel p-empty dl-state"><UiIcon name="alert" :size="20" /> 补丁信息获取失败：{{ error }}</div>
+    <template v-else>
+      <section id="dl-get" class="dl-sec">
+        <div v-if="macInfo?.available" class="dl-platform" role="group" aria-label="选择平台">
+          <button type="button" :class="{ 'is-active': os === 'win' }" :aria-pressed="os === 'win'" @click="platform = 'win'"><UiIcon name="monitor" :size="16" /> Windows</button>
+          <button type="button" :class="{ 'is-active': os === 'mac' }" :aria-pressed="os === 'mac'" @click="platform = 'mac'"><UiIcon name="monitor" :size="16" /> macOS</button>
+        </div>
+        <div v-if="os === 'win'" class="dl-win">
           <div class="p-dl-card is-primary p-dl-feature">
             <div class="p-dl-card__badge">推荐</div>
             <div class="p-dl-feature__top">
@@ -88,6 +113,14 @@ onMounted(async () => {
                 <p>解压后运行其中的安装器：自动连接本服务器，选择游戏目录，在线下载修复文件与登录器并逐个校验 SHA-256，最后创建快捷方式。</p>
               </div>
             </div>
+            <div class="p-dl-feature__foot">
+              <a v-if="info.installerAvailable" class="p-btn p-btn--primary p-btn--lg" href="/download/patch.zip">
+                <UiIcon name="download" :size="18" /> 下载 patch.zip
+              </a>
+              <div v-else class="p-dl-card__warn"><UiIcon name="alert" :size="15" /> 服务器还没有构建补丁安装器，请先使用下方的离线完整补丁。</div>
+              <span class="p-dl-card__meta">Windows 10 / 11（自带 .NET Framework 4.8）· 不需要管理员权限 · 不写注册表</span>
+            </div>
+            <div class="dl-label">patch.zip 内含</div>
             <div class="p-dl-feature__zip">
               <div class="p-dl-zipfile"><UiIcon name="shieldCheck" :size="15" /><span class="mono">DNF60怀旧服补丁安装器.exe</span><small>{{ info.installer ? fmtBytes(info.installer.size) : '—' }} · 在线安装器，exe 内不含补丁文件</small></div>
               <div class="p-dl-zipfile"><UiIcon name="settings" :size="15" /><span class="mono">server.ini</span><small>已写入服务器地址 {{ info.serverUrl }}</small></div>
@@ -98,14 +131,8 @@ onMounted(async () => {
               <div><UiIcon name="shieldCheck" :size="16" /><b>先校验后写入</b><span>全部文件下载并通过 SHA-256 校验后才写入游戏目录</span></div>
               <div><UiIcon name="undo" :size="16" /><b>失败不留痕</b><span>任何文件失败，游戏目录保持原样；被替换的文件自动备份</span></div>
             </div>
-            <div class="p-dl-feature__foot">
-              <a v-if="info.installerAvailable" class="p-btn p-btn--primary p-btn--lg" href="/download/patch.zip">
-                <UiIcon name="download" :size="18" /> 下载 patch.zip
-              </a>
-              <div v-else class="p-dl-card__warn"><UiIcon name="alert" :size="15" /> 服务器还没有构建补丁安装器，请先使用右侧的离线完整补丁。</div>
-              <span class="p-dl-card__meta">Windows 10 / 11（自带 .NET Framework 4.8）· 不需要管理员权限 · 不写注册表</span>
-            </div>
           </div>
+          <h2 class="dl-label">其他下载方式</h2>
           <div class="p-dl-side">
             <div class="p-dl-mini">
               <div class="p-dl-mini__icon"><UiIcon name="archive" :size="22" :stroke="1.6" /></div>
@@ -139,21 +166,23 @@ onMounted(async () => {
             </div>
           </div>
         </div>
-
-        <div v-if="macInfo?.available" class="p-dl-mini mt-16" style="border-color: rgba(224, 168, 74, .35); background: linear-gradient(180deg, rgba(40, 32, 36, .95), rgba(22, 18, 22, .95));">
-          <div class="p-dl-mini__icon" style="width: 52px; height: 52px;"><UiIcon name="monitor" :size="26" :stroke="1.6" /></div>
+        <div v-else class="p-dl-card is-primary dl-mac">
+          <div class="p-dl-card__icon"><UiIcon name="monitor" :size="26" :stroke="1.6" /></div>
           <div class="p-dl-mini__main">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <b style="font-size:17px;">macOS 客户端（Apple Silicon / Intel）</b>
-              <span style="font-size:11px;padding:1px 8px;border-radius:10px;background:rgba(224,168,74,.18);color:var(--primary);font-weight:700;">DMG</span>
+            <div class="dl-mac__title">
+              <h3>macOS 客户端（Apple Silicon / Intel）</h3>
+              <span class="dl-tag">DMG</span>
             </div>
             <span>内置 macOS 原生登录器、A12 客户端补丁与 CrossOver 24.0.7 Wine 运行环境，无需另装 Wine 或 Homebrew。拖入「应用程序」打开后，登录器会自动从服务器下载全部剩余游戏资源（约 {{ serverStatus?.totalSize ? fmtBytes(serverStatus.totalSize) : '2.7 GB' }}，支持断点续传与 SHA-256 校验）。</span>
             <small>{{ macInfo.filename || 'DNF60-macOS.dmg' }} · {{ macInfo.size ? fmtBytes(macInfo.size) : '—' }} · macOS 13+（Apple Silicon 需已安装 Rosetta 2）</small>
           </div>
-          <a class="p-btn p-btn--primary" href="/download/mac.dmg"><UiIcon name="download" :size="16" /> 下载 macOS 版</a>
+          <a class="p-btn p-btn--primary p-btn--lg" href="/download/mac.dmg"><UiIcon name="download" :size="16" /> 下载 macOS 版</a>
         </div>
+      </section>
 
-        <div class="p-section__head mt-24"><h2 class="p-section__title">安装步骤</h2><span class="p-section__sub">全程约 3~5 分钟（已有原版客户端时）</span></div>
+      <template v-if="os === 'win'">
+        <section id="dl-steps" class="dl-sec">
+          <div class="p-section__head"><h2 class="p-section__title">安装步骤</h2><span class="p-section__sub">全程约 3~5 分钟（已有原版客户端时）</span></div>
         <ol class="p-dl-steps">
           <li><span>1</span><div><b>下载并解压</b><p>下载 <code>patch.zip</code>，把里面的全部文件解压到<b>同一个文件夹</b>。不要在压缩包里直接双击运行：安装器要从旁边的 <code>server.ini</code> 读取服务器地址。</p></div></li>
           <li><span>2</span><div><b>运行安装器，选择游戏目录</b><p>安装器会自动探测已安装的客户端（包含 <code>Script.pvf</code> 或 <code>ImagePacks2</code> 的目录）。没有原版客户端时可以选一个空目录。</p></div></li>
@@ -161,17 +190,12 @@ onMounted(async () => {
           <li><span>4</span><div><b>打开登录器</b><p>勾选创建桌面快捷方式，运行 <code>DNFLauncher.exe</code>。它比对服务器的文件清单<template v-if="serverStatus?.manifestVersion">（当前版本 <code>{{ serverStatus.manifestVersion }}</code>）</template>，只下载有变化的文件。</p></div></li>
           <li><span>5</span><div><b>登录游戏</b><p>输入账号密码登录，选择频道开始冒险。还没有账号？<RLink to="/register">先注册一个</RLink>。</p></div></li>
         </ol>
+        </section>
 
-        <div class="p-two-col mt-24">
-          <div>
-            <div class="p-section__head"><h2 class="p-section__title">关于杀毒软件提示</h2></div>
-            <div class="p-panel p-av">
+        <section id="dl-av" class="dl-sec">
+          <div class="p-section__head"><h2 class="p-section__title">关于杀毒软件提示</h2></div>
+          <div class="p-panel p-av">
               <p class="p-av__lead">部分杀毒软件（含 Windows Defender、SmartScreen）可能把安装器或登录器标记为「未知程序」甚至误报。原因和处理方法如下：</p>
-              <div class="p-av__why">
-                <div><UiIcon name="shield" :size="16" /><div><b>未签名的新程序</b><span>安装器和登录器没有购买代码签名证书，下载量也少，没有「信誉」，SmartScreen 会提示「未知发布者」，云查杀可能按启发式规则拦截。</span></div></div>
-                <div><UiIcon name="download" :size="16" /><div><b>会下载 dll 到游戏目录</b><span>安装器从服务器下载 exe / dll 写入另一个程序（游戏）的目录，这是典型的「下载器」行为特征，即使下载的都是补丁文件。</span></div></div>
-                <div><UiIcon name="plug" :size="16" /><div><b>version.dll 插件加载器</b><span>补丁中的 <code>version.dll</code> 会在游戏启动时加载 <code>plugins/</code> 下的修复插件，这是让老客户端在现代 Windows 上正常运行、连接本服务器的必要部分，但「DLL 劫持」式的加载方式容易被启发式规则命中。</span></div></div>
-              </div>
               <div class="p-av__how">
                 <b>如何添加信任</b>
                 <ol>
@@ -180,12 +204,22 @@ onMounted(async () => {
                   <li>火绒、360、腾讯电脑管家等：在信任区 / 白名单中添加游戏目录，然后重新运行安装器（被拦截的文件会在下一次安装时补齐）。</li>
                 </ol>
               </div>
+            <details class="dl-why">
+              <summary>为什么会被标记？<UiIcon name="chevronDown" :size="16" /></summary>
+              <div class="p-av__why">
+                <div><UiIcon name="shield" :size="16" /><div><b>未签名的新程序</b><span>安装器和登录器没有购买代码签名证书，下载量也少，没有「信誉」，SmartScreen 会提示「未知发布者」，云查杀可能按启发式规则拦截。</span></div></div>
+                <div><UiIcon name="download" :size="16" /><div><b>会下载 dll 到游戏目录</b><span>安装器从服务器下载 exe / dll 写入另一个程序（游戏）的目录，这是典型的「下载器」行为特征，即使下载的都是补丁文件。</span></div></div>
+                <div><UiIcon name="plug" :size="16" /><div><b>version.dll 插件加载器</b><span>补丁中的 <code>version.dll</code> 会在游戏启动时加载 <code>plugins/</code> 下的修复插件，这是让老客户端在现代 Windows 上正常运行、连接本服务器的必要部分，但「DLL 劫持」式的加载方式容易被启发式规则命中。</span></div></div>
+              </div>
+            </details>
               <div class="p-av__promise"><UiIcon name="shieldCheck" :size="18" /><span>服务端<b>不会对安装器和登录器做任何修改</b>：下载的 exe 与构建产物逐字节相同，服务器地址写在旁边的 <code>server.ini</code> 里，而不是写进 exe。安装器不写注册表、不提权、不启动隐藏进程。你可以用下面的 SHA-256 校验文件是否完整。</span></div>
-            </div>
           </div>
-          <div>
-            <div class="p-section__head"><h2 class="p-section__title">SHA-256 校验</h2></div>
-            <div class="p-panel">
+        </section>
+      </template>
+
+      <section id="dl-sha" class="dl-sec">
+        <div class="p-section__head"><h2 class="p-section__title">SHA-256 校验</h2><span class="p-section__sub">点击哈希值即可复制</span></div>
+        <div class="p-panel">
               <div v-for="h in hashes" :key="h.name" class="p-hash">
                 <div class="p-hash__head"><b class="mono">{{ h.name }}</b><span class="muted small">{{ h.size ? fmtBytes(h.size) : '' }}</span></div>
                 <div class="p-hash__sub">{{ h.alias }}</div>
@@ -201,23 +235,26 @@ certutil -hashfile DNFLauncher.exe SHA256</pre>
                   <pre class="mono">shasum -a 256 ~/Downloads/{{ macInfo.filename || 'DNF60-macOS.dmg' }}</pre>
                 </template>
               </div>
-            </div>
-          </div>
         </div>
+      </section>
 
-        <div class="p-section__head mt-24">
+      <section id="dl-files" class="dl-sec">
+        <div class="p-section__head">
           <h2 class="p-section__title">补丁文件清单</h2>
           <span class="p-section__sub">{{ fmtNum(info.files?.length || 0) }} 个文件，共 {{ fmtBytes(info.size) }} · 安装器在线下载这些文件并逐个校验 SHA-256</span>
         </div>
         <div class="p-panel">
           <div v-if="!info.files?.length" class="p-empty">补丁暂未包含文件</div>
-          <table v-else class="p-table">
+          <table v-else class="p-table dl-files">
             <thead><tr><th>文件</th><th class="is-right">大小</th><th>SHA-256</th></tr></thead>
             <tbody>
               <tr v-for="f in files" :key="f.path">
                 <td class="mono">{{ f.path }}</td>
                 <td class="is-right num">{{ fmtBytes(f.size) }}</td>
-                <td class="mono p-table__hash" :title="f.sha256" @click="copy(f.sha256, 'SHA-256 已复制')">{{ f.sha256 ? f.sha256.slice(0, 16) + '…' : '—' }}</td>
+                <td class="mono">
+                  <button v-if="f.sha256" type="button" class="p-table__hash" :title="f.sha256" @click="copy(f.sha256, 'SHA-256 已复制')">{{ f.sha256.slice(0, 16) }}…<UiIcon name="copy" :size="12" /></button>
+                  <span v-else>—</span>
+                </td>
               </tr>
             </tbody>
           </table>
@@ -225,20 +262,23 @@ certutil -hashfile DNFLauncher.exe SHA256</pre>
             {{ showAll ? '收起' : '显示全部 ' + info.files.length + ' 个文件' }}
           </button>
         </div>
-      </template>
+      </section>
+    </template>
 
-      <div class="p-section__head mt-24"><h2 class="p-section__title">常见问题</h2></div>
+    <section id="dl-faq" class="dl-sec">
+      <div class="p-section__head"><h2 class="p-section__title">常见问题</h2></div>
       <div class="p-faq">
         <div v-for="(f, i) in FAQ" :key="i" class="p-faq__item" :class="{ 'is-open': openFaq === i }">
-          <button type="button" class="p-faq__q" @click="openFaq = openFaq === i ? -1 : i">
+          <button type="button" class="p-faq__q" :aria-expanded="openFaq === i" @click="openFaq = openFaq === i ? -1 : i">
             <span>{{ f.q }}</span><UiIcon name="chevronDown" :size="16" />
           </button>
           <div v-if="openFaq === i" class="p-faq__a">{{ f.a }}</div>
         </div>
       </div>
       <div class="p-dl-more">
-        <UiIcon name="rocket" :size="16" /> 想自己搭建同款怀旧服、登录后台发放装备或用豆包 AI 管理 GM？查看 <RLink to="/docs/deploy">私有部署与 GM 图文教程</RLink> 或访问 <a href="https://github.com/onlyGuo/dnf-60-server" target="_blank" rel="noopener">GitHub 开源仓库</a>。
+        <UiIcon name="rocket" :size="16" />
+        <p>想自己搭建同款怀旧服、登录后台发放装备或用豆包 AI 管理 GM？查看 <RLink to="/docs/deploy">私有部署与 GM 图文教程</RLink> 或访问 <a href="https://github.com/onlyGuo/dnf-60-server" target="_blank" rel="noopener">GitHub 开源仓库</a>。</p>
       </div>
-    </div>
-  </section>
+    </section>
+  </div>
 </template>

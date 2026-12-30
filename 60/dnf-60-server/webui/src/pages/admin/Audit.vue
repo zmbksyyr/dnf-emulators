@@ -3,6 +3,7 @@ import { ref, onMounted, watch } from 'vue'
 import { adminApi } from '../../api/index.js'
 import { fmtTime, fmtNum, truncate, debounce } from '../../utils/format.js'
 import UiCard from '../../components/UiCard.vue'
+import UiIcon from '../../components/UiIcon.vue'
 import UiTable from '../../components/UiTable.vue'
 import UiButton from '../../components/UiButton.vue'
 import UiInput from '../../components/UiInput.vue'
@@ -43,15 +44,23 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page-head">
+  <div class="page-head ops-hero">
+    <span class="ops-hero__icon" aria-hidden="true"><UiIcon name="shield" :size="26" /></span>
     <div class="page-head__main">
+      <div class="ops-hero__eyebrow" aria-hidden="true">AUDIT TRAIL</div>
       <div class="page-title">审计日志</div>
-      <div class="page-desc">控制台与接口的全部写操作记录，共 {{ fmtNum(total) }} 条。</div>
+      <div class="page-desc">控制台与接口的全部写操作记录。点击行查看完整详情。</div>
     </div>
     <div class="page-actions"><UiButton icon="refresh" :loading="loading" @click="load">刷新</UiButton></div>
   </div>
-  <UiCard flush>
-    <div class="filter-bar"><UiInput v-model="q" icon="search" clearable placeholder="搜索操作者 / 操作 / 对象" @enter="search.cancel(); page = 1; load()" /></div>
+  <UiCard flush class="ops-list ops-list--audit">
+    <div class="filter-bar">
+      <UiInput v-model="q" icon="search" clearable placeholder="搜索操作者 / 操作 / 对象" @enter="search.cancel(); page = 1; load()" />
+      <span class="ops-meta">
+        <span>{{ q ? '找到 ' : '共 ' }}{{ fmtNum(total) }} 条记录</span>
+        <UiButton v-if="q" size="sm" type="ghost" icon="x" @click="q = ''">重置筛选</UiButton>
+      </span>
+    </div>
     <UiTable :columns="columns" :data="list" :loading="loading" size="sm" clickable empty-text="没有审计记录" @row-click="(r) => (detail = r)">
       <template #cell-created_at="{ row }">{{ fmtTime(row.created_at) }}</template>
       <template #cell-action="{ row }"><UiTag size="sm" :type="DANGER.test(row.action) ? 'danger' : 'default'">{{ row.action }}</UiTag></template>

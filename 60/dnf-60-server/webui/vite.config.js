@@ -10,13 +10,13 @@ export default defineConfig({
     host: true,
     proxy: {
       '/api': { target: backend, changeOrigin: true, ws: false },
-      '/download': { target: backend, changeOrigin: true },
+      '^/download/': { target: backend, changeOrigin: true },
     },
   },
   preview: {
     proxy: {
       '/api': { target: backend, changeOrigin: true },
-      '/download': { target: backend, changeOrigin: true },
+      '^/download/': { target: backend, changeOrigin: true },
     },
   },
   worker: {

@@ -105,17 +105,24 @@ function effects(itemId) {
  */
 function use(s, slot, wire) {
   const I = inv();
-  if (!s.ch || wire !== 0 || !((slot >= 3 && slot <= 8) || (slot >= 41 && slot <= 72))) return { ok: false };
+  if (!s.ch) return { ok: false, reason: 'noChar' };
+  if (wire !== 0) return { ok: false, reason: 'badWire' };
+  if (!((slot >= 3 && slot <= 8) || (slot >= 41 && slot <= 72))) return { ok: false, reason: 'badSlot' };
   const row = I.liveRow(s, I.SPACE.BAG, slot);
-  if (!row || I.isEquipment(row.itemId) || row.count <= 0) return { ok: false };
+  if (!row) return { ok: false, reason: 'emptySlot' };
+  if (I.isEquipment(row.itemId)) return { ok: false, reason: 'isEquip', itemId: row.itemId, count: Number(row.count) || 0 };
+  if (!(row.count > 0)) return { ok: false, reason: 'zeroCount', itemId: row.itemId, count: Number(row.count) || 0 };
   const r = rule(row.itemId);
-  if (!r.valid || Number(s.ch.level) < r.minLevel) return { ok: false };
+  if (!r.valid) return { ok: false, reason: 'invalidType', itemId: row.itemId, count: Number(row.count) || 0 };
+  if (Number(s.ch.level) < r.minLevel) {
+    return { ok: false, reason: 'minLevel', itemId: row.itemId, count: Number(row.count) || 0, lv: Number(s.ch.level), minLv: r.minLevel };
+  }
   // 契约道具（霸王之契约/达人之契约/拍卖行优惠券）：消耗 1 个，立即延长账号会员并下发 0:66。
   if (r.premium) {
     const cs = require('cashshop');
     const itemId = row.itemId;
     const pp = cs.premiumPurchase(itemId, 1);
-    if (!pp) return { ok: false };
+    if (!pp) return { ok: false, reason: 'badPremium', itemId, count: Number(row.count) || 0 };
     I.takeFrom(s, I.SPACE.BAG, slot, 1);
     cs.grantPremium(s, pp.kind, pp.seconds);
     cs.sendPremiumUpdate(s, pp.kind);
@@ -128,7 +135,7 @@ function use(s, slot, wire) {
     const remain = fatigueRemain(s);
     if (remain > fp.maxRemain) {
       log.info('魔界抗疲劳秘药拒绝：剩余疲劳 ' + remain + ' > ' + fp.maxRemain);
-      return { ok: false, reason: 'fatigueThreshold', remain, maxRemain: fp.maxRemain };
+      return { ok: false, reason: 'fatigueThreshold', itemId: row.itemId, count: Number(row.count) || 0, remain, maxRemain: fp.maxRemain };
     }
     I.takeFrom(s, I.SPACE.BAG, slot, 1);
     const before = Number(s.ch.fatigueUsed) || 0;
@@ -139,18 +146,26 @@ function use(s, slot, wire) {
   }
   // 恢复疲劳的城镇药水：疲劳已满时不可使用，避免白白消耗。
   const fatiguePotion = r.expertTownPotion && FATIGUE_TOWN_POTIONS[row.itemId] > 0;
-  if (fatiguePotion && !(Number(s.ch.fatigueUsed) > 0)) return { ok: false };
+  if (fatiguePotion && !(Number(s.ch.fatigueUsed) > 0)) {
+    return { ok: false, reason: 'fatigueFull', itemId: row.itemId, count: Number(row.count) || 0 };
+  }
   const dungeon = P.inDungeon(s);
-  if (r.townEffect ? dungeon : !dungeon) return { ok: false };
+  if (r.townEffect ? dungeon : !dungeon) {
+    return { ok: false, reason: r.townEffect ? 'townOnlyInDungeon' : 'dungeonOnlyInTown', itemId: row.itemId, count: Number(row.count) || 0 };
+  }
   // 塔内临时消耗品（6500..6999）只能在死亡之塔/迷妄之塔中使用
   if (I.isTowerItem && I.isTowerItem(row.itemId)) {
     const dg = s.data && s.data.dg;
-    if (!(dungeon && dg && dg.tower)) return { ok: false };
+    if (!(dungeon && dg && dg.tower)) {
+      return { ok: false, reason: 'towerOnly', itemId: row.itemId, count: Number(row.count) || 0 };
+    }
   }
   const key = r.hasCoolGroup ? 'g' + r.coolGroup : 'i' + row.itemId;
   const cool = s.data.itemCool || (s.data.itemCool = {});
   const now = server.now;
-  if (cool[key] && cool[key] > now) return { ok: false };
+  if (cool[key] && cool[key] > now) {
+    return { ok: false, reason: 'cooldown', itemId: row.itemId, count: Number(row.count) || 0, coolKey: key, coolLeftMs: cool[key] - now };
+  }
   if (r.coolTime > 0) cool[key] = now + r.coolTime;
   const itemId = row.itemId;
   I.takeFrom(s, I.SPACE.BAG, slot, 1);
