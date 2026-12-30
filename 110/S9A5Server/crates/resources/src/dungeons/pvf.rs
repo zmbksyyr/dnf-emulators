@@ -7,6 +7,7 @@ pub use death::death_movies;
 mod actions;
 mod objects;
 mod return_movie;
+mod story_warp;
 mod tournament;
 mod maps;
 mod grid;
@@ -419,6 +420,7 @@ impl SoloDungeon {
         let paths = placements.iter().map(|(path, _, _)| path)
             .chain(layered.values().flatten().map(|(path, _)| path));
         let scripts = preparation.maps.load(archive, paths)?;
+        let finish_map = placements.iter().find_map(|(_, cell, map)| (*cell == finish).then_some(*map));
         let mut rooms = BTreeMap::new();
         let mut off_map_door = false;
         let mut ordinary_apc = false;
@@ -576,32 +578,64 @@ impl SoloDungeon {
                 ensure!(bosses.next().is_none() && layers.is_empty(), "场景清场需要唯一战斗首领");
                 Some(objects::scripted_object_clear(scene.archive, tokens, object, boss.template)?)
             } else { None };
-            let boss_display_retirement = if cell == finish && entrance.maze_quest.is_some()
-                && tutorial.is_none() && layers.is_empty() && boss_retirements.is_empty()
+            let room_warps = warps.remove(&cell).unwrap_or_default();
+            let scripted_warp = if tutorial.is_none() && !tournament && cell != finish
+                && layers.is_empty() && !return_to_original && let Some(quest) = entrance.maze_quest
+                && room_warps.as_slice() == [finish]
+                && maze.iter().filter(|(tag, _)| *tag == "[source grid pos]").count() == 1
             {
-                death::display_retirement(&mut scene, map, &actors, &monsters)?
-            } else {
-                None
-            };
-            let room = Room {
+                story_warp::read(&mut scene, quest, &path, map, tokens, &actors, finish)
+            } else { None };
+            let mut room = Room {
                 cell,
                 map,
                 exits: Some(exits),
-                warps: warps.remove(&cell).unwrap_or_default(),
+                warps: room_warps,
+                scripted_warp,
                 monsters: actors,
                 tournament: bracket,
                 layers,
                 return_to_original,
+                immediate_origin: false,
                 post_clear_scenes,
                 epilogue_retirement,
                 return_gate,
                 return_movie,
                 boss_retirements,
                 boss_retirement_threshold,
-                boss_display_retirement,
+                boss_display_retirement: None,
+                scripted_retirements: Box::new([]),
+                quest_scene_dummy: None,
                 object_rewards: room_object_rewards,
                 scripted_clear_delay_ms,
             };
+            if entrance.maze_quest.is_some() && tutorial.is_none() && !tournament
+                && room.layers.is_empty() && room.object_rewards.is_empty() && scripted_clear_delay_ms.is_none()
+                && room.enemies().count() == 1 && room.monsters.iter().any(|m| m.nonblocking && m.cinematic_retirement)
+            {
+                room.quest_scene_dummy = objects::quest_scene_dummy(&mut scene, tokens);
+            }
+            if cell == finish && entrance.maze_quest.is_some() && tutorial.is_none()
+                && room.boss_retirements.is_empty()
+            {
+                death::link_display_retirement(&mut scene, &mut room, &monsters)?;
+            }
+            if room.quest_scene_dummy.is_some() && room.boss_display_retirement.is_none()
+                && room.boss_retirements.is_empty() && room.scripted_retirements.is_empty()
+            {
+                cinematic::quest_scene_retirements(&mut scene, &path, tokens, &mut room);
+            }
+            if cell != finish && starts.len() == 1 && clear.is_none()
+                && tutorial.is_none() && !tournament && entrance.maze_quest.is_some() && room.warps.is_empty()
+                && let Some([(layer_path, _)]) = layered.get(&cell).map(Vec::as_slice)
+            {
+                let child = (layer_path.as_str(), &scripts[layer_path.as_str()][..]);
+                if cell == start {
+                    room.return_to_original = cinematic::opening_return(&mut scene, &mut room, (&path, tokens), child);
+                } else if let Some(goal) = finish_map {
+                    room.immediate_origin = cinematic::immediate_origin(&mut scene, &room, (&path, tokens), child, goal);
+                }
+            }
             ensure!(rooms.insert(cell, room).is_none(), "同一迷宫格重复声明地图");
         }
         ensure!(

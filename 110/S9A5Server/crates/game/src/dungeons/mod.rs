@@ -87,6 +87,9 @@ pub struct Run {
     suspended: Option<ClearedRoom>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     restored: bool,
+    // 新版首房切入演出时必存原图。旧版单向子图没有原图快照。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    opening_return: bool,
 }
 
 fn difficulty_is_normal(difficulty: &u8) -> bool {
@@ -128,6 +131,7 @@ impl Run {
             visited: BTreeMap::new(),
             suspended: None,
             restored: false,
+            opening_return: false,
         };
         run.set_room(0, &dungeon.rooms[0]);
         run
@@ -186,6 +190,24 @@ impl Run {
         (0..count).map(move |actor| room_object_key(id, index, actor + offset))
     }
 
+    fn opening_layer(dungeon: &SoloDungeon, index: usize, map: u32) -> bool {
+        let room = &dungeon.rooms[index];
+        index == 0 && dungeon.rooms.len() > 1 && room.return_to_original && room.return_gate.is_none()
+            && matches!(room.battle_layers(), [layer] if layer.map == map && !layer.monsters.is_empty()
+                && layer.monsters.iter().all(|a| a.cinematic_retirement)
+                && (layer.monsters.iter().all(|a| a.nonblocking)
+                    || room.scripted_retirements.iter().any(|&(m, _)| m == map)))
+    }
+
+    // 旧战局已清完首图才会进子图。沿用该局的子图终态，不补造原图击杀或掉落。
+    fn legacy_opening(&self, dungeon: &SoloDungeon, index: usize, map: u32) -> bool {
+        !self.opening_return && Self::opening_layer(dungeon, index, map)
+    }
+
+    fn returning_from_opening(&self, dungeon: &SoloDungeon) -> bool {
+        self.opening_return && self.suspended.is_some() && Self::opening_layer(dungeon, self.room, self.map)
+    }
+
     pub fn validate_route(&self, dungeon: &SoloDungeon) -> Result<()> {
         ensure!(
             dungeon.allows_difficulty(self.difficulty),
@@ -239,7 +261,8 @@ impl Run {
         );
         // 回访子层结束时只能取回首访现场，重新生成原图会丢失已击杀对象和未拾取物。
         ensure!(
-            self.suspended.is_some() == (room.return_to_original && self.map != room.map)
+            self.suspended.is_some() == (room.return_to_original && self.map != room.map
+                && !self.legacy_opening(dungeon, self.room, self.map))
                 && (!self.restored || room.return_to_original && self.map == room.map),
             "回访状态与地图不符"
         );
@@ -272,10 +295,12 @@ impl Run {
                 .zip(monsters)
                 .filter(|(_, monster)| !monster.nonblocking);
             ensure!(
-                room.final_map() == cleared.map
+                (room.allows_exit_from(cleared.map) || self.legacy_opening(dungeon, index, cleared.map))
                     && cleared.monsters.iter().copied().eq(room_monsters(monsters))
                     && combatants.clone().all(|(key, monster)| {
                         monster.deferred_parent.is_some() || cleared.killed.contains(&key)
+                            // 剧情传送不击杀房内的演出对象。旧存档已登记的退场仍按原键验证。
+                            || room.scripted_warp.is_some() && monsters.len() == 1 && monster.cinematic_retirement
                     })
                     && combatants
                         .filter(|(key, _)| cleared.killed.contains(key))
@@ -382,9 +407,34 @@ impl Run {
         );
         let current = &dungeon.rooms[self.room];
         ensure!(
-            self.map == current.final_map() && self.room_cleared(self.current_monsters(current)),
-            "应先清除当前房间的怪物"
+            (current.allows_exit_from(self.map) && (!current.return_to_original || self.restored)
+                || self.legacy_opening(dungeon, self.room, self.map))
+                && self.room_cleared(self.current_monsters(current)),
+            "应先完成当前房间的演出和战斗"
         );
+        self.enter_connected_room(dungeon, cell)
+    }
+
+    pub fn walk_after_loading(
+        &mut self, dungeon: &SoloDungeon, cell: [u8; 2], elapsed_seconds: u64,
+    ) -> Result<()> {
+        let room = &dungeon.rooms[self.room];
+        let Some(warp) = room.scripted_warp.filter(|warp| warp.to == cell) else {
+            return self.walk(dungeon, cell);
+        };
+        ensure!(
+            self.loaded && !self.dead && self.cleared.is_none() && self.map == room.final_map(),
+            "当前不能换房"
+        );
+        // 两次请求的时钟都向下取整，差值要多一刻度才保证经过完整阶段。
+        ensure!(
+            elapsed_seconds > u64::from(warp.delay_ms).div_ceil(1000),
+            "剧情传送尚未开放"
+        );
+        self.enter_connected_room(dungeon, cell)
+    }
+
+    fn enter_connected_room(&mut self, dungeon: &SoloDungeon, cell: [u8; 2]) -> Result<()> {
         let index = dungeon
             .destination(self.room, cell)
             .context("目标不在当前房间的出口")?;
@@ -412,6 +462,8 @@ impl Run {
         let (actors, offset) = room.actors(saved.map).context("回访地图已变更")?;
         self.room = index;
         self.set_map(saved.map, actors, offset);
+        // 从相邻房间折返时，已清的原图同样不再重播开场。
+        self.restored = room.return_to_original && saved.map == room.map;
         self.killed = saved.killed;
         self.ground = saved.ground;
         Ok(())
@@ -453,7 +505,7 @@ impl Run {
         let ready = if suspend {
             self.reached_return_gate(room, &self.killed)
         } else {
-            self.room_cleared(self.current_monsters(room))
+            self.returning_from_opening(dungeon) || self.room_cleared(self.current_monsters(room))
         };
         if !ready {
             // 同格 C45 可能早于最后一条 C39，先保存请求，清场后再执行。
@@ -462,13 +514,15 @@ impl Run {
         }
         if let Some(layer) = layer {
             if suspend {
+                if self.room == 0 && dungeon.rooms.len() > 1 {
+                    self.opening_return = true;
+                }
                 self.suspended = Some(self.take_room());
             }
             self.set_map(layer.map, &layer.monsters, layer.key_offset);
             self.set_object_drops(room);
         } else if let Some(saved) = self.suspended.take() {
             self.restore_room(self.room, room, saved)?;
-            self.restored = true;
         }
         Ok(true)
     }
@@ -484,6 +538,13 @@ impl Run {
         self.keys.iter().zip(actors).all(|(key, monster)| {
             monster.nonblocking || monster.deferred_parent.is_some() || self.killed.contains(key)
         })
+    }
+
+    pub fn can_acknowledge_quest_object(&self, room: &Room, key: u16) -> bool {
+        self.loaded && !self.dead && self.cleared.is_none() && !self.settled
+            && self.map == room.map && room.quest_scene_dummy == Some(key)
+            // 模板号可能与本局已分配的战斗对象键相同，真实对象始终按击杀规则校验。
+            && !self.keys.contains(&key) && !self.room_cleared(&room.monsters)
     }
 
     pub fn kill(
@@ -503,22 +564,28 @@ impl Run {
         let room = &dungeon.rooms[self.room];
         let actors = self.current_monsters(room);
         let monster = &actors[index];
-        if monster.nonblocking || self.map == room.map && !monster.ai_character
+        ensure!(monster.ai_character || !monster.nonblocking
+            || !room.scripted_retirements.contains(&(self.map, monster.ordinal)),
+            "该对象由演出自行撤场");
+        let nonblocking = monster.nonblocking || self.returning_from_opening(dungeon);
+        if nonblocking || self.map == room.map && !monster.ai_character
             && room.epilogue_retirement == Some(monster.ordinal)
         {
             ensure!(
                 monster.cinematic_retirement && cinematic && !grants_drops,
                 "当前对象不参与战斗结算"
             );
-            if monster.nonblocking {
+            if nonblocking {
                 return Ok(None);
             }
         }
-        // 回访演出指定的奖励首领要保留到原图恢复；首访记死会让回访回执失效。
-        ensure!(
-            self.map != room.map || self.restored || !room.is_return_boss(monster),
-            "回访首领尚未进入结算阶段"
-        );
+        // 无首访门槛的原图可能只有一名首领，提前记为已击杀会让回访无法清场。
+        if room.return_to_original && self.map == room.map && !self.restored {
+            let sole_boss = room.return_gate.is_none() && actors.len() == 1
+                && monster.boss && !monster.ai_character && !monster.cinematic_retirement
+                && monster.deferred_parent.is_none();
+            ensure!(!sole_boss && !room.is_return_boss(monster), "回访首领尚未进入结算阶段");
+        }
         // 预定撤场的怪物也能先被击杀。奖励由本次死亡报告决定。
         if self.settled && monster.deferred_parent.is_some() {
             return Ok(None);

@@ -328,7 +328,10 @@ impl App {
             run.resume(definition, now)?;
             run
         } else {
-            Run::start(Session::serial(), now, definition, request.difficulty)?
+            let id = (0..=u16::MAX).map(|_| Session::serial())
+                .find(|&id| !Run::conflicts_with_quest_object(id, definition))
+                .context("无法分配与剧情物件分离的战斗对象键")?;
+            Run::start(id, now, definition, request.difficulty)?
         };
         let mut packets = vec![a(16, [1])];
         if let Some(bracket) = &definition.rooms[run.room].tournament {
@@ -355,6 +358,7 @@ impl App {
         next.solo = Some(run);
         next.scene = Scene::Solo;
         next.solo_choices.clear();
+        next.solo_room_loaded_at = None;
         next.solo_death_deadline = None;
         Ok(packets)
     }

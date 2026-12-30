@@ -109,6 +109,9 @@ pub struct Room {
     pub return_to_original: bool,
     #[serde(skip)]
     post_clear_scenes: bool,
+    /// 中间房的进图动作要求立即回到原图，清场后可直接经相邻出口离开。
+    #[serde(skip)]
+    immediate_origin: bool,
     /// 原图等候的尾声演员，只接受电影指定的无奖励撤场。
     #[serde(skip)]
     pub epilogue_retirement: Option<u32>,
@@ -125,11 +128,26 @@ pub struct Room {
     /// 战斗首领自身的死亡电影同时移除的展示首领。只补空掉落通知。
     #[serde(skip)]
     pub boss_display_retirement: Option<u32>,
+    /// 只由影片移除的非阻塞演员。地图与怪物序号同时匹配时不接受死亡报告。
+    #[serde(skip)]
+    pub scripted_retirements: Box<[(u32, u32)]>,
     #[serde(skip)]
     pub object_rewards: Vec<ObjectReward>,
+    /// 当前剧情原图唯一摆放、按自身动作销毁的任务物件模板。
+    #[serde(skip)]
+    pub quest_scene_dummy: Option<u16>,
     /// MAP 被动对象在首领死亡后自行销毁的演出时长，供验收端等待画面。
     #[serde(skip)]
     pub scripted_clear_delay_ms: Option<u32>,
+    /// 原图演出按阶段切换到指定格，不改变怪物的战斗或撤场身份。
+    #[serde(skip)]
+    pub scripted_warp: Option<StoryWarp>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct StoryWarp {
+    pub to: [u8; 2],
+    pub delay_ms: u32,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -184,6 +202,11 @@ impl Room {
     pub fn final_map(&self) -> u32 {
         if self.return_to_original { self.map }
         else { self.battle_layers().last().map_or(self.map, |layer| layer.map) }
+    }
+
+    /// 只判断可通行的地图，战局还需核对加载、清场与邻接关系。
+    pub fn allows_exit_from(&self, map: u32) -> bool {
+        map == self.final_map() || self.immediate_origin && map == self.map
     }
 
     /// 在进入回访演出前，只等待明确绑定的触发对象。其他原图敌人留到返回后。

@@ -13,6 +13,10 @@ fn targets<'a>(app: &'a App, s: &Session) -> Vec<(u16, &'a Monster)> {
 }
 
 fn story_start(id: u16, level: u8) -> Result<(App, Session)> {
+    story_start_from(id, level, 2, None)
+}
+
+fn story_start_from(id: u16, level: u8, stage: u8, history: Option<Vec<u32>>) -> Result<(App, Session)> {
     let mut app = App::fixture_from_config(&Config {
         database: ":memory:".into(),
         pvf: Some(PvfConfig {
@@ -25,16 +29,17 @@ fn story_start(id: u16, level: u8) -> Result<(App, Session)> {
     let role = app.db.role_at_slot(1)?;
     app.db.change(role.id, |role| {
         role.level = level;
-        role.stage = 2;
+        role.stage = stage;
         role.experience = None;
         role.skills.clear();
         Ok(())
     })?;
-    let history: Vec<_> =
+    let history = history.unwrap_or_else(|| {
         sweep::prior(&app.resources.quests.native_quests, id, role.job, role.grow)
             .into_iter()
             .map(u32::from)
-            .collect();
+            .collect()
+    });
     *app.wire.characters[1]
         .town
         .iter_mut()
@@ -113,6 +118,51 @@ fn v50_story_6305_waits_for_both_targets_before_switching() -> Result<()> {
     defeat_actor(&app, &mut s, key, target)?;
     assert_eq!(progress()?.completed, 1);
     command(&app, &mut s, 33, 6305, &[0; 5])
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12165 首访拒绝后回访通关和交付"]
+fn v50_story_12165_returns_to_the_boss_and_claims_once() -> Result<()> {
+    let (app, mut s) = story_start(12165, 97)?;
+    reach_final_room(&app, &mut s, 12165, 100000006, 3)?;
+    let character = s.selected.unwrap();
+    let progress = || app.db.progress(character, quest_progress_id(12165));
+    let state = || -> Result<_> {
+        Ok((app.db.assets(character)?, json!(app.db.get(character)?)))
+    };
+    let [(key, boss)] = targets(&app, &s)[..] else {
+        anyhow::bail!("12165 缺少唯一回访目标");
+    };
+    // 以本次分配的对象键提前上报，首访不能记击杀或达标。
+    let original = s.solo.clone();
+    let before = state()?;
+    assert!(defeat_actor(&app, &mut s, key, boss).is_err());
+    assert!(command(&app, &mut s, 33, 12165, &[0; 5]).is_err());
+    assert_eq!(s.solo, original);
+    assert_eq!(app.db.solo_run(character, 100000006)?, original);
+    assert_eq!(progress()?.completed, 0);
+    assert_eq!(state()?, before);
+
+    let layer = [2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+    for map in [100000295, 292106929] {
+        let reply = app.dispatch(&mut s, 45, &layer, 102)?;
+        assert!(reply.iter().any(|p| p.kind == 0 && p.id == 29));
+        app.dispatch(&mut s, 37, &[], 102)?;
+        assert_eq!(s.solo.as_ref().unwrap().current_map(), map);
+    }
+    defeat_actor(&app, &mut s, key, boss)?;
+    assert_eq!(progress()?.completed, 1);
+    app.dispatch(&mut s, 46, &[], 103)?;
+    assert!(s.at_solo_result());
+    assert_eq!(app.db.solo_run(character, 100000006)?, s.solo);
+    command(&app, &mut s, 33, 12165, &[0; 5])?;
+    let claim = [255, 255, 1, 0, 255, 255];
+    command(&app, &mut s, 34, 12165, &claim)?;
+    assert!(progress()?.claimed);
+    let paid = state()?;
+    command(&app, &mut s, 34, 12165, &claim)?;
+    assert_eq!(state()?, paid);
+    Ok(())
 }
 
 #[test]
@@ -870,4 +920,700 @@ fn v50_story_13570_levels_on_clear_before_accepting_13572() -> Result<()> {
     assert!(app.db.progress(character, quest_progress_id(13572))?.accepted);
     assert!(s.at_solo_result());
     Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12415 中途传送、末房清场和返城"]
+fn v50_story_12415_can_leave_the_warp_without_a_kill() -> Result<()> {
+    let (app, mut s) = story_start(12415, 100)?;
+    let hero = s.selected.unwrap();
+    let (d, _, _) = enter_battle(&app, &mut s, 12415, 100002476)?;
+    let room = d.rooms.iter().position(|r| r.map == 100003288).context("缺少传送房")?;
+    assert_eq!((d.maze, d.rooms[room].cell), (0, [5, 0]));
+    reach_room(&app, &mut s, d, room)?;
+    let original = s.solo.clone();
+    let state = || -> Result<_> {
+        Ok((
+            app.db.assets(hero)?,
+            json!(app.db.get(hero)?),
+            app.db.progress(hero, quest_progress_id(12415))?,
+        ))
+    };
+    let before = state()?;
+    assert!(before.2.accepted && before.2.completed == 0 && !before.2.claimed);
+
+    // 首次加载在 102 秒。重复确认不能重置传送计时，到时也只能去指定格。
+    let right = [6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    for now in [105, 106, 109] {
+        assert!(app.dispatch(&mut s, 45, &right, now).is_err());
+        assert_eq!(app.db.solo_run(hero, d.id)?, original);
+        assert_eq!(state()?, before);
+    }
+    app.dispatch(&mut s, 37, &[], 115)?;
+    assert!(app.dispatch(&mut s, 45, &right, 117).is_err());
+    let mut wrong = right;
+    wrong[0] = 4;
+    assert!(app.dispatch(&mut s, 45, &wrong, 122).is_err());
+    assert_eq!(s.solo, original);
+    assert_eq!(app.db.solo_run(hero, d.id)?, original);
+    assert_eq!(state()?, before);
+
+    let reply = app.dispatch(&mut s, 45, &right, 122)?;
+    assert_eq!(reply.len(), 2);
+    assert_eq!(reply[0], wire::a(45, [1]));
+    assert_eq!((reply[1].id, wire::u32at(&reply[1].body, 32)?), (29, 100003289));
+    let saved = app.db.solo_run(hero, d.id)?.context("缺少传送后存档")?;
+    saved.validate_route(d)?;
+    assert_eq!(s.solo.as_ref(), Some(&saved));
+    assert_eq!(saved.experience, original.unwrap().experience);
+    assert_eq!(state()?, before);
+
+    app.dispatch(&mut s, 37, &[], 123)?;
+    assert!(app.dispatch(&mut s, 46, &[], 123).is_err());
+    for (key, actor) in targets(&app, &s) {
+        let mut body = u32::from(key).to_le_bytes().to_vec();
+        if actor.cinematic_retirement {
+            body.extend([255, 255]);
+            body.resize(70, 0);
+            body[68] = 7;
+        } else {
+            body.extend(hero.to_le_bytes());
+        }
+        app.dispatch(&mut s, 39, &body, 124)?;
+    }
+    app.dispatch(&mut s, 46, &[], 125)?;
+    assert!(s.at_solo_result());
+    for (op, id, tail) in [
+        (33u16, 12415u16, &[0; 5][..]),
+        (34, 12415, &[255, 255, 1, 0, 255, 255]),
+        (31, 12416, &[]),
+    ] {
+        let mut body = op.to_le_bytes().to_vec();
+        body.extend(id.to_le_bytes());
+        body.extend_from_slice(tail);
+        let reply = app.dispatch(&mut s, op, &body, 126)?;
+        assert!(reply.iter().any(|p| p.kind == 1 && p.id == op && p.body.first() == Some(&1)));
+    }
+    app.dispatch(&mut s, 72, &[1, 2, 1], 127)?;
+    assert_eq!((s.loc.town, s.loc.area), (97, 0));
+    assert!(s.solo.is_none() && app.db.solo_run(hero, d.id)?.is_none());
+    assert!(app.db.progress(hero, quest_progress_id(12415))?.claimed);
+    assert!(app.db.progress(hero, quest_progress_id(12416))?.accepted);
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12898 首格往返、原房清场与回走"]
+fn v50_story_12898_returns_to_the_opening_before_crossing() -> Result<()> {
+    // 12912 开放 143/2 的入口，12896 是本次接取的直接前置。
+    let (app, mut s) = story_start_from(12898, 103, 3, Some(vec![12912, 12896]))?;
+    let (d, _, _) = enter_battle(&app, &mut s, 12898, 100002726)?;
+    assert_eq!((d.town, d.area, d.maze, d.rooms[0].cell), (143, 2, 0, [0, 0]));
+    let hero = s.selected.unwrap();
+    let mut layer = [0; 11];
+    layer[10] = 1;
+    let mut right = [0; 11];
+    right[0] = 1;
+    app.dispatch(&mut s, 37, &[], 102)?;
+    let original = targets(&app, &s);
+    assert_eq!(original.len(), 6);
+    assert_eq!(s.solo.as_ref().unwrap().current_map(), 100004362);
+    assert!(app.dispatch(&mut s, 45, &right, 102).is_err());
+
+    let mut recent = crate::replay::RecentRequests::default();
+    for (op, map) in [(1u8, 100004553), (2, 100004362)] {
+        let seq = u16::from(op);
+        let reply = recent.dispatch(&app, &mut s, 45, seq, &layer, 102)?;
+        let [ack, start] = reply.as_slice() else {
+            anyhow::bail!("首格切层应确认并下发地图 {map}");
+        };
+        assert_eq!(ack, &wire::a(45, [1]));
+        let body = &start.body;
+        assert_eq!((start.kind, start.id, body[2]), (0, 29, op));
+        if op == 1 {
+            assert_eq!((body[31], wire::u32at(body, 32)?, body[36]), (1, map, 3));
+            assert!(targets(&app, &s).is_empty());
+        } else {
+            assert_eq!(body.len(), 34);
+            assert_eq!(&body[31..], &[0, 0, 255]);
+        }
+        // 未确认加载前的重复请求不能跳过子图，也不能再开一次演出。
+        assert_eq!(app.dispatch(&mut s, 45, &layer, 102)?, [wire::a(45, [1])]);
+        let run = s.solo.as_ref().unwrap();
+        assert_eq!(run.current_map(), map);
+        assert!(!run.loaded);
+        run.validate_route(d)?;
+        assert_eq!(app.db.solo_run(hero, d.id)?, s.solo);
+        app.dispatch(&mut s, 37, &[], 102)?;
+        // 加载后的旧序号仍只确认，下一次切图必须来自新请求。
+        assert_eq!(recent.dispatch(&app, &mut s, 45, seq, &layer, 102)?, [wire::a(45, [1])]);
+        assert_eq!(s.solo.as_ref().unwrap().current_map(), map);
+    }
+    assert!(targets(&app, &s) == original);
+    let run = s.solo.as_ref().unwrap();
+    assert!(original.iter().all(|(key, _)| !run.defeated_actor(*key)));
+    assert!(app.dispatch(&mut s, 45, &right, 102).is_err());
+
+    // 继续模拟清场和相邻房回走，已清房不重播开场。
+    for (door, map) in [(right, 100004363), ([0; 11], 100004362)] {
+        for (key, actor) in targets(&app, &s) {
+            defeat_actor(&app, &mut s, key, actor)?;
+        }
+        app.dispatch(&mut s, 45, &door, 102)?;
+        app.dispatch(&mut s, 37, &[], 102)?;
+        assert_eq!(s.solo.as_ref().unwrap().current_map(), map);
+    }
+    assert_eq!(app.dispatch(&mut s, 45, &layer, 102)?, [wire::a(45, [1])]);
+    let run = s.solo.as_ref().unwrap();
+    assert!(original.iter().all(|(key, _)| run.defeated_actor(*key)));
+    run.validate_route(d)?;
+    assert_eq!(app.db.solo_run(hero, d.id)?, s.solo);
+    Ok(())
+}
+
+fn cross_story_doors(
+    app: &App, s: &mut Session, d: &SoloDungeon, first: u32, counts: [usize; 7],
+) -> Result<()> {
+    let hero = s.selected.unwrap();
+    let route = path(d)?;
+    assert_eq!(route.len(), counts.len() + 1);
+    for (i, (&index, count)) in route[1..].iter().zip(counts).enumerate() {
+        let map = first + i as u32;
+        assert_eq!(s.solo.as_ref().unwrap().current_map(), map);
+        let mut door = [0; 11];
+        door[..2].copy_from_slice(&d.rooms[index].cell);
+        let mut actors = targets(app, s);
+        assert_eq!(actors.len(), count, "地图 {map}");
+        let (last, target) = actors.pop().unwrap();
+        for (key, actor) in actors {
+            defeat_actor(app, s, key, actor)?;
+        }
+        // 分层房剩一个战斗目标时不能走，清完后再走同一扇门。
+        if matches!(map, 100004364 | 100004367 | 100004380 | 100004383 | 100004398 | 100004413 | 100004450) {
+            let before = s.solo.clone();
+            assert!(app.dispatch(s, 45, &door, 102).is_err());
+            assert_eq!(s.solo, before);
+            assert_eq!(app.db.solo_run(hero, d.id)?, before);
+        }
+        defeat_actor(app, s, last, target)?;
+        let reply = app.dispatch(s, 45, &door, 102).with_context(|| format!("地图 {map} 过门"))?;
+        assert_eq!(reply[0], wire::a(45, [1]));
+        assert_eq!((reply[1].id, wire::u32at(&reply[1].body, 32)?), (29, map + 1));
+        let saved = app.db.solo_run(hero, d.id)?.context("缺少过门后存档")?;
+        saved.validate_route(d)?;
+        assert_eq!(s.solo.as_ref(), Some(&saved));
+        assert_eq!(saved.current_map(), map + 1);
+        app.dispatch(s, 37, &[], 102)?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12898 原图清场过门、交付及 12900 直达末房"]
+fn v50_story_12898_crosses_two_original_rooms_and_accepts_12900() -> Result<()> {
+    let (app, mut s) = story_start_from(12898, 103, 3, Some(vec![12912, 12896]))?;
+    let (d, _, _) = enter_battle(&app, &mut s, 12898, 100002726)?;
+    let hero = s.selected.unwrap();
+    let mut layer = [0; 11];
+    layer[10] = 1;
+    app.dispatch(&mut s, 37, &[], 102)?;
+    for map in [100004553, 100004362] {
+        app.dispatch(&mut s, 45, &layer, 102)?;
+        app.dispatch(&mut s, 37, &[], 102)?;
+        assert_eq!(s.solo.as_ref().unwrap().current_map(), map);
+    }
+
+    cross_story_doors(&app, &mut s, d, 100004362, [6, 8, 10, 8, 7, 9, 8])?;
+    let [(key, boss)] = targets(&app, &s)[..] else {
+        anyhow::bail!("12898 末房应仅有一个必需目标");
+    };
+    defeat_actor(&app, &mut s, key, boss)?;
+    app.dispatch(&mut s, 46, &[], 103)?;
+    command(&app, &mut s, 33, 12898, &[0; 5])?;
+    for (op, body) in [(71, &[0, 0][..]), (69, &[]), (70, &[])] {
+        let reply = app.dispatch(&mut s, op, body, 104)?;
+        assert!(reply.iter().any(|p| p.kind == 1 && p.id == op && p.body.first() == Some(&1)));
+    }
+    command(&app, &mut s, 34, 12898, &[255, 255, 1, 0, 255, 255])?;
+    command(&app, &mut s, 31, 12900, &[])?;
+    assert!(s.at_solo_result());
+    assert!(app.db.progress(hero, quest_progress_id(12898))?.claimed);
+    let state = app.character_quests(&app.db.get(hero)?)?;
+    assert_eq!(state.completed.iter().filter(|&&id| id == 12898).count(), 1);
+    assert!(state.active.contains(&12900));
+
+    app.dispatch(&mut s, 42, &[], 105)?;
+    assert_eq!((s.loc.town, s.loc.area), (143, 2));
+    assert!(s.solo.is_none() && app.db.solo_run(hero, d.id)?.is_none());
+    let (next, _, _) = enter_battle(&app, &mut s, 12900, 100002728)?;
+    assert_eq!((next.town, next.area, next.maze), (143, 2, 0));
+    app.dispatch(&mut s, 37, &[], 102)?;
+    cross_story_doors(&app, &mut s, next, 100004378, [5, 9, 11, 11, 8, 10, 9])?;
+    assert_eq!(targets(&app, &s).len(), 1);
+    assert!(s.solo.as_ref().unwrap().cleared.is_none());
+    assert!(!app.db.progress(hero, quest_progress_id(12900))?.claimed);
+    Ok(())
+}
+
+fn verify_display_clear(
+    app: &App, s: &mut Session, d: &SoloDungeon, id: u16, ordinal: u32,
+) -> Result<()> {
+    let hero = s.selected.unwrap();
+    let [(key, boss)] = targets(app, s)[..] else {
+        anyhow::bail!("任务 {id} 末房应仅有一个战斗目标");
+    };
+    assert!(boss.boss && boss.ordinal == ordinal && !boss.cinematic_retirement);
+    let run = s.solo.as_ref().unwrap();
+    let (display, actor) = run.keys().iter().copied()
+        .zip(run.current_monsters(&d.rooms[run.room]))
+        .find(|(_, actor)| actor.ordinal == 3 && actor.boss)
+        .context("末房缺少展示首领")?;
+    assert!(actor.nonblocking && actor.cinematic_retirement);
+    let state = || -> Result<_> {
+        Ok((
+            app.db.solo_run(hero, d.id)?, app.db.progress(hero, quest_progress_id(id))?,
+            app.db.assets(hero)?, json!(app.db.get(hero)?),
+        ))
+    };
+    let before = state()?;
+    let empty = wire::solo::monster_drops(hero, display, &[], &app.resources.items)?;
+    let retired = defeat_actor(app, s, display, actor)?;
+    assert_eq!(retired, [wire::a(39, [1]), empty]);
+    let mut report = [0; 39];
+    report[..2].copy_from_slice(&hero.to_le_bytes());
+    report[2..4].copy_from_slice(&key.to_le_bytes());
+    assert_eq!(app.dispatch(s, 117, &report, 102)?, [wire::solo::boss_status(key, false)]);
+    assert_eq!(s.solo, before.0);
+    assert_eq!(state()?, before);
+
+    // 战斗首领倒下时重发同一条无奖励退场通知，展示首领不计入击杀。
+    let clear = defeat_actor(app, s, key, boss)?;
+    let [ack, drops, replay, status, done, rest @ ..] = clear.as_slice() else {
+        anyhow::bail!("末房缺少清场通知");
+    };
+    assert_eq!(ack, &wire::a(39, [1]));
+    assert_eq!((drops.kind, drops.id, wire::u16at(&drops.body, 0)?), (0, 38, key));
+    assert_eq!(replay, &retired[1]);
+    assert_eq!(status, &wire::solo::boss_status(key, true));
+    assert_eq!(done, &wire::solo::cleared());
+    assert!(!rest.iter().any(|p| matches!(p.id, 38 | 115 | 31)));
+    let saved = state()?;
+    let run = saved.0.as_ref().context("缺少末房清场存档")?;
+    run.validate_route(d)?;
+    assert!(run.cleared.is_some() && run.defeated_actor(key) && !run.defeated_actor(display));
+    assert_eq!(app.dispatch(s, 117, &report, 102)?, [wire::solo::boss_status(key, true)]);
+    for (object, monster) in [(key, boss), (display, actor)] {
+        let empty = wire::solo::monster_drops(hero, object, &[], &app.resources.items)?;
+        assert_eq!(defeat_actor(app, s, object, monster)?, [wire::a(39, [1]), empty]);
+    }
+    assert_eq!(s.solo, saved.0);
+    assert_eq!(state()?, saved);
+    Ok(())
+}
+
+fn settle_and_continue_story(app: &App, s: &mut Session, id: u16, next: u16) -> Result<()> {
+    let hero = s.selected.unwrap();
+    app.dispatch(s, 46, &[], 103)?;
+    command(app, s, 33, id, &[0; 5])?;
+    for (op, body) in [(71, &[0, 0][..]), (69, &[]), (70, &[])] {
+        let reply = app.dispatch(s, op, body, 104)?;
+        assert!(reply.iter().any(|p| p.kind == 1 && p.id == op && p.body.first() == Some(&1)));
+    }
+    command(app, s, 34, id, &[255, 255, 1, 0, 255, 255])?;
+    command(app, s, 31, next, &[])?;
+    assert!(s.at_solo_result());
+    assert!(app.db.progress(hero, quest_progress_id(id))?.claimed);
+    assert!(app.db.progress(hero, quest_progress_id(next))?.accepted);
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12900 展示首领退场、清场重报与接续 12902"]
+fn v50_story_12900_replays_display_retirement_once() -> Result<()> {
+    let (app, mut s) = story_start_from(12900, 103, 3, Some(vec![12912, 12896, 12898]))?;
+    let (d, _, _) = enter_battle(&app, &mut s, 12900, 100002728)?;
+    app.dispatch(&mut s, 37, &[], 102)?;
+    cross_story_doors(&app, &mut s, d, 100004378, [5, 9, 11, 11, 8, 10, 9])?;
+    verify_display_clear(&app, &mut s, d, 12900, 1)?;
+    settle_and_continue_story(&app, &mut s, 12900, 12902)
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12902 单首领、12904 展示首领与后继接取"]
+fn v50_story_12902_and_12904_keep_distinct_boss_notices() -> Result<()> {
+    let (app, mut s) = story_start_from(12902, 103, 3, Some(vec![12912, 12896, 12898, 12900]))?;
+    let (d, _, _) = enter_battle(&app, &mut s, 12902, 100002730)?;
+    app.dispatch(&mut s, 37, &[], 102)?;
+    cross_story_doors(&app, &mut s, d, 100004394, [4, 11, 9, 7, 8, 9, 9])?;
+    let [(key, boss)] = targets(&app, &s)[..] else {
+        anyhow::bail!("12902 末房应只有一个战斗目标");
+    };
+    let reply = defeat_actor(&app, &mut s, key, boss)?;
+    let mut drops = reply.iter().filter(|p| p.kind == 0 && p.id == 38);
+    assert_eq!(wire::u16at(&drops.next().context("缺少战斗首领掉落")?.body, 0)?, key);
+    assert!(drops.next().is_none());
+    assert!(s.solo.as_ref().unwrap().display_retirement().is_none());
+    settle_and_continue_story(&app, &mut s, 12902, 12904)?;
+    app.dispatch(&mut s, 42, &[], 105)?;
+    assert_eq!((s.loc.town, s.loc.area), (143, 2));
+
+    let (d, _, _) = enter_battle(&app, &mut s, 12904, 100002732)?;
+    app.dispatch(&mut s, 37, &[], 102)?;
+    cross_story_doors(&app, &mut s, d, 100004410, [4, 9, 11, 8, 7, 8, 10])?;
+    verify_display_clear(&app, &mut s, d, 12904, 1)?;
+    settle_and_continue_story(&app, &mut s, 12904, 12907)
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12934 和 12936 定时任务物件只应答且不代替战斗"]
+fn v50_story_12934_and_12936_acknowledge_only_the_placed_quest_object() -> Result<()> {
+    let (app, mut s) = story_start_from(12934, 104, 3, None)?;
+    let hero = s.selected.unwrap();
+    let mut report = [0; 74];
+    report[..4].copy_from_slice(&13099u32.to_le_bytes());
+    report[4..6].fill(255);
+    for (id, dungeon, next, maps) in [
+        (12934, 100002755, 12936, &[100004591, 100004593][..]),
+        (12936, 100002757, 12937, &[100004601][..]),
+    ] {
+        let (d, _, _) = enter_battle(&app, &mut s, id, dungeon)?;
+        let route = path(d)?;
+        assert_eq!(route.len(), 8);
+        let mut placed = Vec::new();
+        for (step, &i) in route.iter().enumerate() {
+            let room = &d.rooms[i];
+            if step > 0 {
+                let mut door = [0; 11];
+                door[..2].copy_from_slice(&room.cell);
+                app.dispatch(&mut s, 45, &door, 102)?;
+            }
+            assert!(app.dispatch(&mut s, 39, &report, 102).is_err());
+            app.dispatch(&mut s, 37, &[], 102)?;
+            let actors = targets(&app, &s);
+            let keys = s.solo.as_ref().unwrap().keys();
+            let mut wrong = report;
+            let free = (13099..=u16::MAX)
+                .find(|n| Some(*n) != room.quest_scene_dummy && !keys.contains(n)).unwrap();
+            wrong[..4].copy_from_slice(&u32::from(free).to_le_bytes());
+            if maps.contains(&room.map) {
+                assert!(!keys.contains(&13099));
+                placed.push(room.map);
+                assert_eq!(room.quest_scene_dummy, Some(13099));
+                assert_eq!(actors.len(), 1);
+                let state = || -> Result<_> {
+                    Ok((app.db.solo_run(hero, dungeon)?, app.db.assets(hero)?,
+                        json!(app.db.get(hero)?), app.db.progress(hero, quest_progress_id(id))?))
+                };
+                let before = state()?;
+                let mut owned = report;
+                owned[4..6].copy_from_slice(&hero.to_le_bytes());
+                let mut movie = report;
+                movie[68] = 7;
+                let mut other = report;
+                other[68] = 1;
+                for body in [&wrong[..], &owned, &movie, &other, &report[..6], &report[..70]] {
+                    assert!(app.dispatch(&mut s, 39, body, 102).is_err());
+                }
+                let mut dead = s.clone();
+                dead.solo.as_mut().unwrap().dead = true;
+                assert!(app.dispatch(&mut dead, 39, &report, 102).is_err());
+                for _ in 0..2 {
+                    let (reply, facts) = crate::diagnostics::observe(|| app.dispatch(&mut s, 39, &report, 102));
+                    assert_eq!(reply?, [wire::a(39, [1])]);
+                    assert_eq!(facts.commits, 0);
+                }
+                let scripted: &[u32] = match room.map {
+                    100004591 => &[0, 2, 1],
+                    100004593 => &[4, 1],
+                    100004601 => &[4, 0],
+                    _ => unreachable!(),
+                };
+                assert_eq!(room.scripted_retirements.len(), scripted.len());
+                for &ordinal in scripted {
+                    assert!(room.scripted_retirements.contains(&(room.map, ordinal)));
+                    reject_scripted_actor(&app, &mut s, d, ordinal)?;
+                }
+                if let Some(&j) = route.get(step + 1) {
+                    let mut door = [0; 11];
+                    door[..2].copy_from_slice(&d.rooms[j].cell);
+                    assert!(app.dispatch(&mut s, 45, &door, 102).is_err());
+                } else {
+                    assert!(app.dispatch(&mut s, 46, &[], 102).is_err());
+                }
+                assert_eq!(s.solo, before.0);
+                assert_eq!(state()?, before);
+            } else {
+                assert!(room.quest_scene_dummy.is_none() && room.scripted_retirements.is_empty());
+                assert!(app.dispatch(&mut s, 39, &wrong, 102).is_err());
+            }
+            for (key, actor) in actors {
+                let reply = if maps.contains(&room.map) {
+                    // 三处必需目标分别由演出、角色击杀、演出完成。
+                    let mut body = report;
+                    body[..4].copy_from_slice(&u32::from(key).to_le_bytes());
+                    if room.map == 100004593 {
+                        body[4..6].copy_from_slice(&hero.to_le_bytes());
+                    } else {
+                        body[68] = 7;
+                    }
+                    app.dispatch(&mut s, 39, &body, 102)?
+                } else {
+                    defeat_actor(&app, &mut s, key, actor)?
+                };
+                assert!(reply.iter().any(|p| p.kind == 0 && p.id == 38 && wire::u16at(&p.body, 0).ok() == Some(key)));
+            }
+            let finished = if room.quest_scene_dummy.is_some() { &report } else { &wrong };
+            assert!(app.dispatch(&mut s, 39, finished, 102).is_err());
+            if room.map == 100004593 {
+                // 影片自行移除的展示首领仍能响应通关后的首领状态查询。
+                let run = s.solo.as_ref().unwrap();
+                let (&key, _) = run.keys().iter().zip(&room.monsters)
+                    .find(|(_, m)| m.boss && m.ordinal == 1).context("缺少展示首领")?;
+                let mut status = [0; 39];
+                status[..2].copy_from_slice(&hero.to_le_bytes());
+                status[2..4].copy_from_slice(&key.to_le_bytes());
+                assert_eq!(app.dispatch(&mut s, 117, &status, 102)?, [wire::n(115, [0, 0])]);
+            }
+        }
+        assert_eq!(placed, maps);
+        settle_and_continue_story(&app, &mut s, id, next)?;
+        assert!(app.dispatch(&mut s, 39, &report, 105).is_err());
+        app.dispatch(&mut s, 42, &[], 105)?;
+    }
+    Ok(())
+}
+
+fn occupied_equipment_slots(assets: &game::inventory::Assets) -> usize {
+    assets.items.iter().filter(|item| {
+        item.position.container == Container::Bag && item.position.slot < game::inventory::BAG_EQUIPMENT_PAGE
+    }).count()
+}
+
+fn story_12945_with_two_free_slots() -> Result<(App, Session, i64)> {
+    use game::inventory::BAG_EQUIPMENT_PAGE;
+    let (app, mut s) = story_start_from(12945, 105, 3, None)?;
+    let hero = s.selected.unwrap();
+    let catalog = &app.resources.quests.native_quests;
+    let q = catalog.get(12945).context("缺少装备奖励任务")?;
+    let followup = catalog.get(13111).context("缺少接续任务")?;
+    assert!(followup.requires_quest(12945));
+    battle(&app, &mut s, 12945, 100002766)?;
+    let run = s.solo.as_ref().unwrap();
+    assert!(run.settled && run.current_map() == 100004675);
+    let role = app.db.get(hero)?;
+    assert_eq!((role.job, role.grow, role.stage), (16, 1, 3));
+    let rewards = q.progress.items.iter().chain(q.rewards_for_character(role.job, role.grow))
+        .map(|r| (r.template, r.quantity)).collect::<Vec<_>>();
+    assert_eq!(rewards, [(100301567, 1), (100313277, 1), (100323161, 1)]);
+    let progress = || app.db.progress(hero, q.progress.id);
+    let ready = progress()?;
+    assert!(ready.accepted && !ready.claimed && ready.completed == q.progress.target);
+    let initial = app.db.assets(hero)?;
+    assert_eq!(BAG_EQUIPMENT_PAGE, 56);
+    assert!(occupied_equipment_slots(&initial) < 54);
+    let filler = app.resources.items.get(rewards[0].0)?;
+    let packed = app.db.edit_assets(hero, initial.revision, |assets, _| {
+        assets.grant(filler, (54 - occupied_equipment_slots(&initial)).try_into()?, serde_json::Value::Null)
+    })?;
+    assert_eq!(occupied_equipment_slots(&packed), 54);
+    let saved = s.solo.clone();
+    let err = command(&app, &mut s, 34, 12945, &[255, 255, 1, 0, 255, 255]).unwrap_err();
+    assert_eq!(err.root_cause().to_string(), "背包空间不足");
+    assert_eq!(app.db.assets(hero)?, packed);
+    assert_eq!(json!(app.db.get(hero)?), json!(role));
+    assert_eq!(app.db.solo_run(hero, 100002766)?, saved);
+    assert_eq!(s.solo, saved);
+    assert_eq!(progress()?, ready);
+    assert!(command(&app, &mut s, 31, 13111, &[]).is_err());
+    assert!(!app.db.progress(hero, followup.progress.id)?.accepted);
+
+    Ok((app, s, initial.next_item_id))
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12945 交付失败后返城和重新登录"]
+fn v50_story_12945_keeps_the_completed_objective_after_a_failed_claim_and_return() -> Result<()> {
+    let (app, mut s, _) = story_12945_with_two_free_slots()?;
+    let hero = s.selected.unwrap();
+    let before = app.db.assets(hero)?;
+    let ready = app.db.progress(hero, quest_progress_id(12945))?;
+    let xp = app.db.get(hero)?.experience;
+    app.dispatch(&mut s, 42, &[], 105)?;
+    assert!(s.solo.is_none() && app.db.solo_run(hero, 100002766)?.is_none());
+    let (mut s, _) = login(&app, 11, 1);
+    assert_eq!(s.selected, Some(hero));
+    assert_eq!(app.db.progress(hero, quest_progress_id(12945))?, ready);
+    assert_eq!(app.db.get(hero)?.experience, xp);
+    assert_eq!(app.db.assets(hero)?, before);
+    assert!(command(&app, &mut s, 31, 13111, &[]).is_err());
+    assert!(!app.db.progress(hero, quest_progress_id(13111))?.accepted);
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12945 三件装备占格、回滚与同一战局重试"]
+fn v50_story_12945_retries_three_equipment_rewards_in_the_same_result() -> Result<()> {
+    let (app, mut s, filler) = story_12945_with_two_free_slots()?;
+    let hero = s.selected.unwrap();
+    let saved = s.solo.clone();
+    let role = app.db.get(hero)?;
+    let [lo, hi] = 12945u16.to_le_bytes();
+    let claim = [34, 0, lo, hi, 255, 255, 1, 0, 255, 255];
+    let rewards = [(100301567, 1), (100313277, 1), (100323161, 1)];
+    // 只移除一个占位实例，保持角色、迷宫和奖励选择不变。
+    let before = app.db.edit_assets(hero, app.db.asset_revision(hero)?, |assets, _| {
+        let index = assets.items.iter().position(|item| item.identity() == (hero, filler))
+            .context("缺少占位装备")?;
+        assets.take(index, 1)
+    })?;
+    assert_eq!(occupied_equipment_slots(&before), 53);
+    let reply = app.dispatch(&mut s, 34, &claim, 105)?;
+    assert!(reply[0].kind == 1 && reply[0].id == 34 && reply[0].body[0] == 1);
+    let paid = app.db.assets(hero)?;
+    assert_eq!(occupied_equipment_slots(&paid), 56);
+    assert_eq!(paid.next_item_id - before.next_item_id, 3);
+    assert!(before.items.iter().all(|old| paid.items.contains(old)));
+    for (index, (template, quantity)) in rewards.into_iter().enumerate() {
+        let identity = (hero, before.next_item_id + index as i64);
+        let item = paid.items.iter().find(|it| it.identity() == identity).context("缺少新增装备")?;
+        assert_eq!((item.template, item.quantity), (template, quantity));
+    }
+    let grown = app.db.get(hero)?;
+    assert!(grown.cumulative_experience(&app.resources.catalog)? > role.cumulative_experience(&app.resources.catalog)?);
+    assert!(app.db.progress(hero, quest_progress_id(12945))?.claimed);
+    let replay = app.dispatch(&mut s, 34, &claim, 106)?;
+    assert!(replay[0].kind == 1 && replay[0].id == 34 && replay[0].body[0] == 1);
+    assert_eq!(app.db.assets(hero)?, paid);
+    assert_eq!(json!(app.db.get(hero)?), json!(grown));
+    assert_eq!(s.solo, saved);
+    assert_eq!(app.db.solo_run(hero, 100002766)?, saved);
+    command(&app, &mut s, 31, 13111, &[])?;
+    assert!(app.db.progress(hero, quest_progress_id(13111))?.accepted);
+    Ok(())
+}
+
+fn reject_scripted_actor(app: &App, s: &mut Session, d: &SoloDungeon, ordinal: u32) -> Result<()> {
+    let hero = s.selected.unwrap();
+    let run = s.solo.as_ref().unwrap();
+    let (key, actor) = run.keys().iter().copied().zip(run.current_monsters(&d.rooms[run.room]))
+        .find(|(_, actor)| actor.ordinal == ordinal && !actor.ai_character)
+        .context("当前地图缺少指定演出对象")?;
+    assert!(actor.cinematic_retirement && actor.nonblocking);
+    assert_eq!(actor.boss, run.current_map() == 100004593 && ordinal == 1);
+    let before = run.clone();
+    let assets = app.db.assets(hero)?;
+    let mut body = [0; 74];
+    body[..4].copy_from_slice(&u32::from(key).to_le_bytes());
+    body[4..6].copy_from_slice(&u16::MAX.to_le_bytes());
+    body[68] = 7;
+    assert!(app.dispatch(s, 39, &body, 102).is_err(), "地图 {} 对象 {ordinal}", before.current_map());
+    let [lo, hi] = key.to_le_bytes();
+    assert_eq!(wire::rejected(39, &body), [wire::a(39, [0, 18, 0, lo, hi])]);
+    assert_eq!(s.solo.as_ref(), Some(&before));
+    assert_eq!(app.db.solo_run(hero, d.id)?, Some(before));
+    assert_eq!(app.db.assets(hero)?, assets);
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12907 和 12908 末房的两种演出对象"]
+fn v50_story_12907_and_12908_only_notify_the_display_boss() -> Result<()> {
+    let history = vec![12912, 12896, 12898, 12900, 12902, 12904];
+    let (app, mut s) = story_start_from(12907, 103, 3, Some(history))?;
+    let (d, _, _) = enter_battle(&app, &mut s, 12907, 100002735)?;
+    app.dispatch(&mut s, 37, &[], 102)?;
+    cross_story_doors(&app, &mut s, d, 100004434, [5, 9, 7, 8, 11, 8, 7])?;
+    reject_scripted_actor(&app, &mut s, d, 1)?;
+    verify_display_clear(&app, &mut s, d, 12907, 0)?;
+    settle_and_continue_story(&app, &mut s, 12907, 12908)?;
+    app.dispatch(&mut s, 42, &[], 105)?;
+    assert_eq!((s.loc.town, s.loc.area), (143, 2));
+
+    let (d, _, _) = enter_battle(&app, &mut s, 12908, 100002736)?;
+    app.dispatch(&mut s, 37, &[], 102)?;
+    cross_story_doors(&app, &mut s, d, 100004442, [6, 7, 10, 8, 9, 8, 9])?;
+    verify_display_clear(&app, &mut s, d, 12908, 2)?;
+    reject_scripted_actor(&app, &mut s, d, 0)?;
+    settle_and_continue_story(&app, &mut s, 12908, 12909)
+}
+
+fn return_from_story_opening(rejoin: bool) -> Result<(App, Session)> {
+    let history = vec![12912, 12896, 12898, 12900, 12902, 12904, 12907, 12908];
+    let (app, mut s) = story_start_from(12909, 104, 3, Some(history))?;
+    let (d, entry, _) = enter_battle(&app, &mut s, 12909, 100002737)?;
+    assert_eq!((d.town, d.area, d.maze, d.rooms[0].cell), (143, 2, 0, [4, 1]));
+    let hero = s.selected.unwrap();
+    app.dispatch(&mut s, 37, &[], 102)?;
+    let original = targets(&app, &s);
+    assert_eq!(original.len(), 5);
+    let assets = app.db.assets(hero)?;
+    let xp = app.db.get(hero)?.experience;
+    let mut layer = [0; 11];
+    layer[..2].copy_from_slice(&[4, 1]);
+    layer[10] = 1;
+    let mut door = [0; 11];
+    door[..2].copy_from_slice(&[3, 1]);
+    let reply = app.dispatch(&mut s, 45, &layer, 102)?;
+    assert_eq!(reply[0], wire::a(45, [1]));
+    let child = &reply.get(1).context("首房演出层未加载")?.body;
+    assert_eq!((reply[1].id, child[2], child[31], wire::u32at(child, 32)?, child[36]),
+        (29, 1, 1, 100004550, 5));
+    assert_eq!(app.dispatch(&mut s, 45, &layer, 102)?, [wire::a(45, [1])]);
+    app.dispatch(&mut s, 37, &[], 102)?;
+    if rejoin {
+        s = login(&app, 11, 1).0;
+        s.loc = Location::new(d.town, d.area, 1, 1);
+        app.dispatch(&mut s, 15, &d.selection.to_le_bytes(), 102)?;
+        app.dispatch(&mut s, 16, &entry, 102)?;
+        app.dispatch(&mut s, 37, &[], 102)?;
+        assert!(s.solo_rebuild_original);
+    }
+    assert_eq!(s.solo.as_ref().unwrap().current_map(), 100004550);
+    assert!(app.dispatch(&mut s, 45, &door, 102).is_err());
+    reject_scripted_actor(&app, &mut s, d, 1)?;
+    let reply = app.dispatch(&mut s, 45, &layer, 102)?;
+    let [ack, origin] = reply.as_slice() else { anyhow::bail!("演出返回缺少原房通知") };
+    assert_eq!(ack, &wire::a(45, [1]));
+    assert_eq!((origin.id, origin.body[2], origin.body[31]), (29, 2, u8::from(rejoin)));
+    if rejoin {
+        assert_eq!((wire::u32at(&origin.body, 32)?, origin.body[36]), (100004450, 5));
+    } else {
+        assert_eq!(&origin.body[31..], &[0, 0, 255]);
+    }
+    assert_eq!(app.dispatch(&mut s, 45, &layer, 102)?, [wire::a(45, [1])]);
+    app.dispatch(&mut s, 37, &[], 102)?;
+    assert!(targets(&app, &s) == original);
+    let run = s.solo.as_ref().unwrap();
+    run.validate_route(d)?;
+    assert!(original.iter().all(|(key, _)| !run.defeated_actor(*key)));
+    assert_eq!(app.db.solo_run(hero, d.id)?, s.solo);
+    assert_eq!(app.db.assets(hero)?, assets);
+    assert_eq!(app.db.get(hero)?.experience, xp);
+    assert!(app.dispatch(&mut s, 45, &door, 102).is_err());
+    Ok((app, s))
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12909 首格无奖励回访和末房剧情清场"]
+fn v50_story_12909_returns_without_combat_and_accepts_12911() -> Result<()> {
+    let (app, mut s) = return_from_story_opening(false)?;
+    let d = app.frozen_solo_route(s.solo.as_ref().unwrap()).context("战局缺少任务迷宫")?;
+    cross_story_doors(&app, &mut s, d, 100004450, [5, 6, 7, 8, 9, 7, 10])?;
+    let [(key, boss)] = targets(&app, &s)[..] else { anyhow::bail!("末房需要唯一演出首领") };
+    assert!(boss.boss && boss.ordinal == 9 && boss.cinematic_retirement);
+    let reply = defeat_actor(&app, &mut s, key, boss)?;
+    assert_eq!(reply[0], wire::a(39, [1]));
+    assert_eq!(reply[1], wire::solo::monster_drops(s.selected.unwrap(), key, &[], &app.resources.items)?);
+    assert_eq!(reply[2], wire::solo::boss_status(key, true));
+    assert_eq!(reply[3], wire::solo::cleared());
+    settle_and_continue_story(&app, &mut s, 12909, 12911)?;
+    app.dispatch(&mut s, 42, &[], 105)?;
+    assert_eq!((s.loc.town, s.loc.area), (143, 2));
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12909 在子层重选后重建原房"]
+fn v50_story_12909_rejoins_the_opening_and_rebuilds_original() -> Result<()> {
+    return_from_story_opening(true).map(drop)
 }

@@ -284,6 +284,90 @@ pub(super) fn changes_map(scene: &mut SceneScripts<'_>, path: &str, tokens: &[To
     Ok(false)
 }
 
+/// 途中原图指定进图立即回原位。保留空演出层，清完原图也可走相邻门。
+pub(super) fn immediate_origin(
+    scene: &mut SceneScripts<'_>, room: &crate::dungeons::Room,
+    original: (&str, &[Token]), child: (&str, &[Token]), finish_map: u32,
+) -> bool {
+    let [layer] = room.layers.as_slice() else { return false };
+    if layer.map == room.map || !layer.monsters.is_empty() || !layer.object_rewards.is_empty()
+        || room.monsters.is_empty() || room.monsters.iter().any(|a| a.boss || a.champion || a.ai_character
+            || a.deferred_parent.is_some() || a.nonblocking || a.cinematic_retirement)
+    {
+        return false;
+    }
+    let Ok(action) = map_action(scene, original.0, original.1) else { return false };
+    if !bound_origin_action(original.1, layer.map, &action) {
+        return false;
+    }
+    !sections(child.1).any(|(tag, _)| tag == "[basic action]")
+        || startup_movie(scene, child.0, child.1).is_ok_and(|movie| origin_movie(&movie, finish_map))
+}
+
+// 有开场影片的空层仅接受绑定本迷宫末房的一次无奖励撤场。
+pub(super) fn origin_movie(movie: &[Token], finish_map: u32) -> bool {
+    let retirement = sections(movie).filter(|(tag, _)| matches!(*tag, "[DESTROY]" | "[IS REWARD]" | "[/DESTROY]"));
+    matches!(retirement.collect::<Vec<_>>().as_slice(),
+        [("[DESTROY]", []), ("[IS REWARD]", [reward]), ("[/DESTROY]", [])] if integer(reward) == Some(0))
+        && validate_movie(movie, finish_map, &[], false, true).is_ok()
+}
+
+pub(super) fn bound_origin_action(map: &[Token], layer: u32, action: &[Token]) -> bool {
+    let mut binding = sections(map).filter(|(tag, _)| matches!(*tag, "[map index]" | "[monster lock]"));
+    matches!((binding.next(), binding.next(), binding.next()),
+        (Some(("[map index]", [id])), Some(("[monster lock]", [lock])), None)
+        if super::positive(id) == Some(layer) && word(lock) == Some("false"))
+        && matches!(sections(action).collect::<Vec<_>>().as_slice(), [
+            ("[TRIGGER]", []), ("[ON START MAP]", []), ("[DO BEHAVIOR]", [owner, behavior]), ("[/TRIGGER]", []),
+            ("[BEHAVIOR]", []), ("[CHANGE MAP]", []), ("[TO ORIGIN]", []), ("[IMMEDIATELY]", []),
+            ("[/CHANGE MAP]", []), ("[/BEHAVIOR]", []),
+        ] if word(owner) == Some("ME") && integer(behavior) == Some(0))
+}
+
+/// 首格进图和返回必须是同一组原图、演出层的两段开场。仅认可明确的无奖励撤场。
+pub(super) fn opening_return(
+    scene: &mut SceneScripts<'_>, room: &mut crate::dungeons::Room,
+    original: (&str, &[Token]), child: (&str, &[Token]),
+) -> bool {
+    let [layer] = room.layers.as_slice() else { return false };
+    if room.map == layer.map || room.monsters.is_empty() || layer.monsters.is_empty() {
+        return false;
+    }
+    let ordinary = |a: &Monster| !a.boss && !a.champion && !a.ai_character && a.deferred_parent.is_none();
+    if !room.monsters.iter().all(|a| ordinary(a) && !a.nonblocking && !a.cinematic_retirement)
+        || !layer.monsters.iter().all(|a| ordinary(a) && a.cinematic_retirement)
+    {
+        return false;
+    }
+    let mut switches = |(path, tokens): (&str, &[Token]), map, actors: &[Monster], view| {
+        let movie = startup_movie(scene, path, tokens).ok()?;
+        let mut views = sections(&movie).filter(|(tag, _)| *tag == "[CHARACTER VIEW]");
+        if !matches!((views.next(), views.next()), (Some((_, [flag])), None) if integer(flag) == Some(view)) {
+            return None;
+        }
+        let retired = validate_movie(&movie, map, actors, true, true).ok()?;
+        let count = sections(&movie).filter(|(tag, _)| *tag == "[DESTROY]").count();
+        (count == retired.len()).then_some(retired)
+    };
+    if !switches(original, room.map, &room.monsters, 0).is_some_and(|r| r.is_empty()) {
+        return false;
+    }
+    let Some(retired) = switches(child, layer.map, &layer.monsters, 1) else { return false };
+    if retired.is_empty() {
+        return layer.monsters.iter().all(|a| a.nonblocking);
+    }
+    // 只忽略本次回访时随地图卸载的演员。保留子图原始阻塞标记，旧战局仍按原条件过门。
+    let Some((&ordinal, &false)) = retired.first_key_value() else { return false };
+    if retired.len() != 1 || !layer.object_rewards.is_empty()
+        || layer.monsters.iter().filter(|a| !a.nonblocking).count() != 1
+        || !layer.monsters.iter().any(|a| a.ordinal == ordinal && a.nonblocking)
+    {
+        return false;
+    }
+    room.scripted_retirements = Box::new([(layer.map, ordinal)]);
+    true
+}
+
 /// 进入镜像层和返回原图都由 ACT 判断指定对象离场后播放的 CMT 决定。
 pub(super) fn cycle_gate(
     scene: &mut SceneScripts<'_>, path: &str, map: u32, tokens: &[Token], actors: &mut [Monster],
@@ -452,6 +536,27 @@ pub(super) fn opening_retirements(
         }
     }
     Ok(())
+}
+
+/// 任务物件所在原图只拒绝进图影片实际移除的非阻塞演员。保留展示首领身份供状态查询。
+pub(super) fn quest_scene_retirements(
+    scene: &mut SceneScripts<'_>, path: &str, tokens: &[Token], room: &mut super::Room,
+) {
+    if room.monsters.iter().any(|a| a.ai_character || a.deferred_parent.is_some() || !a.cinematic_retirement) {
+        return;
+    }
+    let Ok(movie) = startup_movie(scene, path, tokens) else { return };
+    // 同一演员可能同时被单独引用和分组引用，先逐项排除带奖励的动作。
+    if sections(&movie).any(|(tag, values)| tag == "[IS REWARD]"
+        && !matches!(values, [flag] if integer(flag) == Some(0)))
+    {
+        return;
+    }
+    let Ok(retired) = validate_movie(&movie, room.map, &room.monsters, false, true) else { return };
+    room.scripted_retirements = room.monsters.iter()
+        .filter(|a| a.nonblocking && retired.get(&a.ordinal) == Some(&false))
+        .map(|a| (room.map, a.ordinal))
+        .collect();
 }
 
 pub(super) fn validate_movie(movie: &[Token], map_id: u32, actors: &[Monster], layer: bool, story: bool) -> Result<BTreeMap<u32, bool>> {

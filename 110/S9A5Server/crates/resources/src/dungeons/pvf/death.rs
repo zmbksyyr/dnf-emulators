@@ -52,34 +52,71 @@ pub fn death_movies(
     Ok(movies)
 }
 
-/// 只有战斗首领自己的死亡演出同时确认本体奖励和展示首领无奖励退场，才关联两者。
-pub(super) fn display_retirement(
-    scene: &mut maps::SceneScripts<'_>, map: u32, actors: &[Monster],
-    monsters: &BTreeMap<i32, String>,
-) -> Result<Option<u32>> {
+/// 仅从战斗首领自己的死亡演出识别关联的展示首领，不根据房内首领数量推断退场。
+pub(super) fn link_display_retirement(
+    scene: &mut maps::SceneScripts<'_>, room: &mut super::Room, monsters: &BTreeMap<i32, String>,
+) -> Result<()> {
+    let map = room.map;
+    let actors = &room.monsters;
+    let empty_epilogue = room.post_clear_scenes && room.epilogue_retirement.is_none()
+        && matches!(room.layers.as_slice(), [layer] if layer.map != map
+            && layer.monsters.is_empty() && layer.object_rewards.is_empty());
+    if !room.layers.is_empty() && !empty_epilogue {
+        return Ok(());
+    }
     let mut bosses = actors.iter().filter(|a| a.boss && !a.ai_character);
     let (Some(first), Some(second), None) = (bosses.next(), bosses.next(), bosses.next())
-    else { return Ok(None) };
+    else { return Ok(()) };
     let (boss, display) = if first.nonblocking { (second, first) } else { (first, second) };
     if boss.nonblocking || boss.cinematic_retirement || !display.nonblocking
         || !display.cinematic_retirement || actors.iter().any(|a| !a.nonblocking && !a.boss)
     {
-        return Ok(None);
+        return Ok(());
     }
-    let Some(name) = monsters.get(&(boss.template as i32)) else { return Ok(None) };
+    let Some(name) = monsters.get(&(boss.template as i32)) else { return Ok(()) };
     let path = resource_path("monster", name);
-    if !scene.archive.contains(&path)? { return Ok(None) }
+    if !scene.archive.contains(&path)? { return Ok(()) }
     let mob = scene.read(&path)?;
-    let mut movies = sections(&mob).filter(|(tag, _)| *tag == "[die cinematic]")
-        .flat_map(|(_, values)| movie_ids(values));
-    let (Some(id), None) = (movies.next(), movies.next()) else { return Ok(None) };
+    let Some(id) = unique_death_movie(&mob) else { return Ok(()) };
     if !scene.archive.shared_list("list/cinematic.lst")?.contains_key(&id.value) {
-        return Ok(None);
+        return Ok(());
     }
     let movie = cinematic::read_movie(scene, id)?;
-    let expected = BTreeMap::from([(boss.ordinal, true), (display.ordinal, false)]);
-    Ok(cinematic::validate_movie(&movie, map, actors, false, true)
-        .is_ok_and(|retired| retired == expected).then_some(display.ordinal))
+    let Ok(retired) = cinematic::validate_movie(&movie, map, actors, false, true) else { return Ok(()) };
+    if retired.get(&display.ordinal) != Some(&false) {
+        return Ok(());
+    }
+    if !empty_epilogue && retired.len() == 2 && retired.get(&boss.ordinal) == Some(&true) {
+        room.boss_display_retirement = Some(display.ordinal);
+        return Ok(());
+    }
+    // 本体由战斗击败。空尾层只退展示首领，无分层的双目标影片另行移除一名普通演员。
+    let count = if empty_epilogue { 1 } else { 2 };
+    if boss.deferred_parent.is_some() || display.deferred_parent.is_some()
+        || actors.iter().filter(|a| !a.nonblocking).count() != 1
+        || retired.len() != count || retired.values().any(|&reward| reward)
+        || sections(&movie).filter(|(tag, _)| *tag == "[DESTROY]").count() != count
+        // 分组动作可能重复引用同一对象，不能只看按序号归并后的奖励标记。
+        || sections(&movie).any(|(tag, v)| tag == "[IS REWARD]" && !matches!(v, [flag] if flag.value == 0))
+    {
+        return Ok(());
+    }
+    if !empty_epilogue {
+        let Some(actor) = actors.iter().find(|a| !a.boss && !a.ai_character && a.nonblocking
+            && a.cinematic_retirement && a.deferred_parent.is_none() && retired.contains_key(&a.ordinal))
+        else { return Ok(()) };
+        room.scripted_retirements = Box::new([(map, actor.ordinal)]);
+    }
+    room.boss_display_retirement = Some(display.ordinal);
+    Ok(())
+}
+
+fn unique_death_movie(mob: &[Token]) -> Option<&Token> {
+    let mut movies = sections(mob).filter(|(tag, _)| *tag == "[die cinematic]")
+        .flat_map(|(_, values)| movie_ids(values));
+    let id = movies.next()?;
+    let first = positive(id)?;
+    movies.all(|other| positive(other) == Some(first)).then_some(id)
 }
 
 fn movie_ids(values: &[Token]) -> impl Iterator<Item = &Token> {
@@ -94,6 +131,17 @@ fn movie_ids(values: &[Token]) -> impl Iterator<Item = &Token> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_movie_requires_one_distinct_positive_reference() {
+        let tag = || Token { kind: 3, value: 0, text: Some("[die cinematic]".into()) };
+        let id = |value| Token { kind: 0, value, text: None };
+        let read = |a, b| unique_death_movie(&[tag(), id(a), tag(), id(b)]).map(|m| m.value);
+        assert_eq!(read(7, 7), Some(7));
+        assert_eq!(read(7, 8), None);
+        assert_eq!(read(0, 0), None);
+        assert_eq!(read(7, -1), None);
+    }
 
     #[test]
     #[ignore = "需要 S9A5_PVF_INPUT，核对死亡演出的地图、对象序号和多片引用"]

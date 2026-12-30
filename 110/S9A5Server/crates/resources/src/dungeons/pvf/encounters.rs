@@ -13,6 +13,164 @@ fn int(value: i32) -> Token {
 }
 
 #[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对定时自毁物件的唯一摆放"]
+fn v50_quest_scene_dummy_requires_one_valid_placement() -> Result<()> {
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let mut scene = maps::SceneScripts { archive: &mut archive, cache: &mut Default::default() };
+    let read = |scene: &mut maps::SceneScripts<'_>, map: &[Token]| objects::quest_scene_dummy(scene, map);
+    let mut map = vec![field_token("[passive object]"), int(10599), int(10), int(20), int(0)];
+    assert_eq!(read(&mut scene, &map), None);
+    map.extend([int(13099), int(20), int(40), int(0)]);
+    assert_eq!(read(&mut scene, &map), Some(13099));
+    map[6] = word_token("20");
+    assert_eq!(read(&mut scene, &map), None);
+    map[6] = int(20);
+    map.push(int(13099));
+    assert_eq!(read(&mut scene, &map), None);
+    map.extend([int(21), int(42), int(0)]);
+    assert_eq!(read(&mut scene, &map), None);
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对首格开场回访与同一迷宫的其他分层"]
+fn v50_opening_returns_only_from_a_matching_cinematic_layer() -> Result<()> {
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let dungeon = SoloDungeon::from_pvf(&mut archive, &PvfDungeon {
+        id: 100002726, maze: 0, town: 143, area: 2, selection: 0,
+        drops: Default::default(), clear_experience: None,
+    }, &mut ItemCatalog::default(), None, None)?;
+    assert_eq!(dungeon.story_quest(), Some(12898));
+    let layered = dungeon.rooms.iter().filter(|r| !r.layers.is_empty())
+        .map(|r| (r.map, r.layers[0].map, r.return_to_original)).collect::<Vec<_>>();
+    assert_eq!(layered, [
+        (100004362, 100004553, true),
+        (100004364, 100007422, false),
+        (100004367, 100007423, false),
+    ]);
+    let direct: Vec<_> = dungeon.rooms.iter().filter(|r| r.immediate_origin).collect();
+    assert_eq!(direct.iter().map(|r| (r.map, r.enemies().count())).collect::<Vec<_>>(),
+        [(100004364, 10), (100004367, 9)]);
+    for r in &direct {
+        assert_eq!(r.final_map(), r.layers[0].map);
+        assert!(r.allows_exit_from(r.map) && r.allows_exit_from(r.final_map()));
+        assert!(!r.allows_exit_from(dungeon.rooms[0].map));
+    }
+    let mut room = dungeon.rooms[0].as_ref().clone();
+    assert_eq!(room.final_map(), room.map);
+    assert_eq!(room.enemies().count(), 6);
+    assert_eq!((room.layers[0].map, room.layers[0].monsters.len()), (100004553, 3));
+    assert!(room.return_gate.is_none());
+
+    let maps = archive.shared_list("list/map.lst")?;
+    let original = crate::towns::map_path(&maps[&(room.map as i32)]);
+    let child = crate::towns::map_path(&maps[&(room.layers[0].map as i32)]);
+    let mut scene = maps::SceneScripts { archive: &mut archive, cache: &mut Default::default() };
+    let a = scene.read(&original)?;
+    let b = scene.read(&child)?;
+    let mut check = |r: &Room| cinematic::opening_return(&mut scene, &mut r.clone(), (&original, &a), (&child, &b));
+    assert!(check(&room));
+    room.layers[0].map = dungeon.rooms[1].map;
+    assert!(!check(&room));
+    room.layers[0].map = 100004553;
+    room.layers[0].monsters[0].nonblocking = false;
+    assert!(!check(&room));
+
+    let mut middle = direct[0].as_ref().clone();
+    let original = crate::towns::map_path(&maps[&(middle.map as i32)]);
+    let child = crate::towns::map_path(&maps[&(middle.layers[0].map as i32)]);
+    let a = scene.read(&original)?;
+    let b = scene.read(&child)?;
+    let finish = dungeon.rooms.last().unwrap().map;
+    let mut check = |r: &Room| cinematic::immediate_origin(&mut scene, r, (&original, &a), (&child, &b), finish);
+    assert!(check(&middle));
+    middle.layers[0].monsters.push(middle.monsters[0].clone());
+    assert!(!check(&middle));
+    middle.layers[0].monsters.clear();
+    middle.layers[0].object_rewards.push(crate::dungeons::ObjectReward {
+        association: 1, attempts: 1, pool: vec![(1, 1)],
+    });
+    assert!(!check(&middle));
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12909 首格回访对演出对象和物件奖励的限制"]
+fn v50_opening_script_requires_a_single_unrewarded_actor() -> Result<()> {
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let d = SoloDungeon::from_pvf(&mut archive, &PvfDungeon {
+        id: 100002737, maze: 0, town: 143, area: 2, selection: 0,
+        drops: Default::default(), clear_experience: None,
+    }, &mut ItemCatalog::default(), None, None)?;
+    let room = &d.rooms[0];
+    assert!(room.return_to_original && room.return_gate.is_none());
+    assert_eq!(&*room.scripted_retirements, &[(100004550, 1)]);
+    let maps = archive.shared_list("list/map.lst")?;
+    let original = crate::towns::map_path(&maps[&(room.map as i32)]);
+    let child = crate::towns::map_path(&maps[&(room.layers[0].map as i32)]);
+    let mut scene = maps::SceneScripts { archive: &mut archive, cache: &mut Default::default() };
+    let a = scene.read(&original)?;
+    let b = scene.read(&child)?;
+    let mut check = |r: &mut Room| {
+        r.scripted_retirements = Box::new([]);
+        cinematic::opening_return(&mut scene, r, (&original, &a), (&child, &b))
+    };
+    let mut changed = room.as_ref().clone();
+    assert!(check(&mut changed));
+    assert_eq!(changed.scripted_retirements, room.scripted_retirements);
+    changed.layers[0].monsters[2].cinematic_retirement = false;
+    assert!(!check(&mut changed));
+    changed.layers[0].monsters[2].cinematic_retirement = true;
+    changed.layers[0].monsters.swap(1, 2);
+    assert!(check(&mut changed));
+    assert_eq!(changed.scripted_retirements, room.scripted_retirements);
+    changed.layers[0].monsters[2].nonblocking = false;
+    changed.layers[0].monsters[1].nonblocking = true;
+    assert!(!check(&mut changed));
+    let mut rewarded = room.as_ref().clone();
+    rewarded.layers[0].object_rewards.push(crate::dungeons::ObjectReward {
+        association: 1, attempts: 1, pool: vec![(1, 1)],
+    });
+    assert!(!check(&mut rewarded));
+    Ok(())
+}
+
+#[test]
+fn immediate_origin_requires_the_bound_layer_and_exact_action() {
+    let f = field_token;
+    let w = word_token;
+    let mut map = [f("[map index]"), int(2), f("[monster lock]"), w("false")];
+    let mut action = vec![
+        f("[TRIGGER]"), f("[ON START MAP]"), f("[DO BEHAVIOR]"), w("ME"), int(0), f("[/TRIGGER]"),
+        f("[BEHAVIOR]"), f("[CHANGE MAP]"), f("[TO ORIGIN]"), f("[IMMEDIATELY]"),
+        f("[/CHANGE MAP]"), f("[/BEHAVIOR]"),
+    ];
+    let check = cinematic::bound_origin_action;
+    assert!(check(&map, 2, &action));
+    assert!(!check(&map, 3, &action));
+    map[3] = w("true");
+    assert!(!check(&map, 2, &action));
+    map[3] = w("false");
+    action.push(f("[TRIGGER]"));
+    assert!(!check(&map, 2, &action));
+    action.pop();
+    action.remove(9);
+    assert!(!check(&map, 2, &action));
+
+    let mut movie = vec![
+        f("[MAP]"), int(3), f("[BEHAVIOR]"), f("[ACTOR]"), f("[TYPE]"), f("[MONSTER]"),
+        f("[INDEX]"), int(1), f("[POS]"), int(0), int(0), f("[/ACTOR]"), f("[DESTROY]"),
+        f("[IS SHOW DIE]"), int(1), f("[IS REWARD]"), int(0), f("[/DESTROY]"), f("[/BEHAVIOR]"),
+    ];
+    assert!(cinematic::origin_movie(&movie, 3));
+    assert!(!cinematic::origin_movie(&movie, 4));
+    movie[16] = int(1);
+    assert!(!cinematic::origin_movie(&movie, 3));
+    movie.drain(15..17);
+    assert!(!cinematic::origin_movie(&movie, 3));
+}
+
+#[test]
 fn only_matching_unrewarded_epilogues_move_the_wait_to_the_original_room() -> Result<()> {
     let f = field_token;
     let movie = |map, index, reward| [
