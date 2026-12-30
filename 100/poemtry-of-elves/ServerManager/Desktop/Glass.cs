@@ -72,8 +72,8 @@ partial class Glass : Window
     static void Open(string path) => Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
     static string Root;
     static string FileAt(string path) => P.GetFullPath(path, Root);
-    static readonly string[] names = { "运行概览", "角色管理", "活动管理", "拍卖行", "副本次数", "运行日志", "服务设置" };
-    static readonly string[] icons = { "\uE80F", "\uE716", "\uE787", "\uE7BF", "\uE9D9", "\uE8A5", "\uE713" };
+    static readonly string[] names = { "运行概览", "角色管理", "活动管理", "拍卖行", "副本次数", "假人管理", "运行日志", "服务设置" };
+    static readonly string[] icons = { "\uE80F", "\uE716", "\uE787", "\uE7BF", "\uE9D9", "\uE902", "\uE8A5", "\uE713" };
     readonly Button[] nav = new Button[names.Length];
     StackPanel body; TextBlock title, clock, badge; ScrollViewer scroll;
     int page; bool working;
@@ -123,7 +123,7 @@ partial class Glass : Window
         var menu = Stack(side);
         for (int i = 0; i < names.Length; i++)
         {
-            int index = i; var b = nav[i] = Act(menu, "", () => ShowPage(index)); b.HorizontalContentAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(0, 0, 0, 7); b.Padding = new Thickness(15, 13, 8, 13);
+            int index = i; var b = nav[i] = Act(menu, "", () => ShowPage(index)); b.HorizontalContentAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(0, 0, 0, 5); b.Padding = new Thickness(15, 11, 8, 11);
             var line = new StackPanel { Orientation = Orientation.Horizontal }; b.Content = line;
             var icon = T(line, icons[i], 17); icon.FontFamily = new FontFamily("Segoe MDL2 Assets"); icon.Margin = new Thickness(0, 0, 13, 0); var label = T(line, names[i], 15); label.ClearValue(ForegroundProperty); icon.ClearValue(ForegroundProperty);
         }
@@ -146,9 +146,11 @@ partial class Glass : Window
     void Maximize() => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     void ShowPage(int i)
     {
+        if (robotSaving) return;
+        robotRefresh = null;
         page = i; title.Text = names[i]; body.Children.Clear(); scroll.ScrollToTop();
         for (int k = 0; k < nav.Length; k++) { nav[k].Background = k == i ? Fade("#4889FF", "#3454DB") : B("#12FFFFFF"); nav[k].Foreground = B(k == i ? "White" : muted); }
-        switch (i) { case 0: Home(); break; case 1: Players(); break; case 2: Events(); break; case 3: Auction(); break; case 4: Counts(); break; case 5: Logs(); break; case 6: Settings(); break; }
+        switch (i) { case 0: Home(); break; case 1: Players(); break; case 2: Events(); break; case 3: Auction(); break; case 4: Counts(); break; case 5: Robots(); break; case 6: Logs(); break; case 7: Settings(); break; }
     }
     [STAThread]
     public static void Main(string[] args)

@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup><EmbeddedResource Include="v34-stackable-tabs.json" /></ItemGroup>
   <ItemGroup><EmbeddedResource Include="story-cast.json" /></ItemGroup>
   <ItemGroup><EmbeddedResource Include="quest-dungeons.json.gz" /></ItemGroup>
   <PropertyGroup>

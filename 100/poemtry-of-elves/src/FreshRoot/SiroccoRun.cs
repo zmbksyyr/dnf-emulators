@@ -16,7 +16,8 @@ public sealed class SiroccoRun
         !Enumerable.Range(0,4).All(i=>Cleared.Contains(CoffinStart+(uint)i))?4:
         Cleared.Contains(CoffinStart+6)&&Cleared.Contains(CoffinStart+7)?6:5 :
         !GatesOpen?0:!Cleared.Contains(FirstGate+7)?1:
-        Cleared.Contains(FirstGate+8) && Cleared.Contains(FirstGate+9)?3:2;
+        Cleared.Contains(MemoryPair) && Cleared.Contains(MemoryPair+1)?3:2;
+    private uint MemoryPair=>FirstGate+(FirstGate==HardGate?10u:8u);
     public bool GatesOpen => GateProgress==4;
     public int GateProgress { get; private set; }
     public int ResetCount { get; private set; }
@@ -25,8 +26,8 @@ public sealed class SiroccoRun
     public static uint GateBase(uint id)=>id is >=100000343 and <=100000346 ? HardGate : NormalGate;
     public static bool IsGate(uint id)=>id is >=100000231 and <=100000234 or >=100000343 and <=100000346;
     public static bool IsTeamMap(uint id)=>id is >=100000231 and <=100000246 or >=100000261 and <=100000274
-        or >=100000343 and <=100000372 or 100000550;
-    public bool CorrectSet(uint id) => FirstGate==0 || (FirstGate==HardGate)==(id is >=100000343 and <=100000372 or 100000550);
+        or >=100000343 and <=100000372 or SkyCastle;
+    public bool CorrectSet(uint id) => FirstGate==0 || (FirstGate==HardGate)==(id is >=100000343 and <=100000372 or SkyCastle);
     public uint NextGate => FirstGate==0 || GatesOpen ? 0 : FirstGate+(uint)Array.IndexOf(order,(byte)(GateProgress+1));
     internal void ChooseGate(uint id){
         if(FirstGate==0 && IsGate(id)) FirstGate=GateBase(id);
@@ -93,6 +94,10 @@ public sealed class SiroccoRun
     public void Tick(DateTimeOffset now)
     {
         if (Finished || Failed) return;
+        if(Phase==2 && !TrialMode && !Resonance && reopenOppression!=default && now>=reopenOppression){
+            Cleared.Remove(CoffinStart+11);
+            reopenOppression=default;
+        }
         if (InBreak && now >= BreakEndsAt) Resume(now);
         else if (!InBreak && now >= ExpiresAt) Failed = true;
     }
@@ -111,8 +116,11 @@ public sealed class SiroccoRun
         maps.Add(dungeon);
     }
     internal bool FlipEligible(int character)=>personal.TryGetValue(character,out var maps) && maps.Count>=2;
-    public const uint SkyCastle=100000550;
-    public int TrueCoffins=>Enumerable.Range(8,3).Count(i=>Cleared.Contains(CoffinStart+(uint)i));
+    public const uint SkyCastle=100000374;
+    // 三个真理之棺共享终局。压抑轮转和再次开放的计时仅属于当前攻坚团。
+    private int turnsToResonance=Random.Shared.Next(1,4);
+    private DateTimeOffset reopenOppression;
+    internal bool Resonance=>turnsToResonance==0;
 
     public bool TrialOpen(uint id)
     {
@@ -177,6 +185,7 @@ public sealed class SiroccoRun
         if (!SiroccoDungeons.IsRaidDungeon(id) || Cleared.Contains(id)) return false;
         if(Link.Team && !IsTeamMap(id))return false;
         if(IsTeamMap(id) && (!CorrectSet(id) || (!GatesOpen && !IsGate(id))))return false;
+        if(FirstGate==HardGate && id==HardGate+13)return false;
         if(id==SkyCastle && (FirstGate!=HardGate || Floor!=3))return false;
         if(IsTeamMap(id) && GatesOpen && id!=SkyCastle){
             if(Phase==1 && SiroccoDungeons.IsPhase1(id) && (id-FirstGate)/4!=Floor)return false;
@@ -202,6 +211,8 @@ public sealed class SiroccoRun
         if(IsGate(id) || !CanEnter(id,now))return false;
         if (!Cleared.Add(id)) return false;
         CoinsUsed = 0;
+        if(Phase==2 && id==CoffinStart+11 && !Resonance && --turnsToResonance>0)
+            reopenOppression=now.AddSeconds(30);
         bool endPursuit=IsTeamMap(id)
             ? Cleared.Contains(FirstGate+14) && Cleared.Contains(FirstGate+15) && (FirstGate!=HardGate || Cleared.Contains(SkyCastle))
             : SiroccoDungeons.IsPhase1Final(id);
@@ -211,7 +222,7 @@ public sealed class SiroccoRun
             BreakEndsAt = now.AddSeconds(SiroccoDungeons.BreakSeconds);
             return true;
         }
-        if (Phase == 2 && SiroccoDungeons.IsPhase2Final(id) && (!IsTeamMap(id) || TrueCoffins==3))
+        if (Phase == 2 && SiroccoDungeons.IsPhase2Final(id))
         {
             Finished = true;
             return true;

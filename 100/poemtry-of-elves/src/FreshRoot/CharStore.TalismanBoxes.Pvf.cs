@@ -33,7 +33,7 @@ public sealed partial class CharStore
         {
             var normal = LoadTalismanPool();
             var saint = LoadSaintTalismanPool();
-            return normal.Length == 630 && saint.Length == 882
+            return normal.Count(v=>v.Id is <400400800 or >400400839)==630 && saint.Count(v=>v.Id is <400400800 or >400400839)==882
                 && normal.Any(v => v.Id == 100400307 && v.Rarity == 2 && v.Jobs.Contains("swordman") && v.Grows.Contains(1) && v.Level == 95)
                 && normal.Any(v => v.Rarity == 3 && v.Level == 95)
                 && !normal.Any(v => v.Id == 100400000)
@@ -84,8 +84,8 @@ public sealed partial class CharStore
 
     private static BoxReward[]? BuildTalismanPool(int level, string module)
     {
-        if (!PvfResources.Available) { _talismanPoolReport = "pvf unavailable"; return null; }
-        string[] paths = PvfResources.FindPaths("equipment/character/common/talisman/", ".equ");
+        if (!PvfResources.CareerAvailable) { _talismanPoolReport = "pvf unavailable"; return null; }
+        string[] paths = PvfResources.CareerFindPaths("equipment/character/common/talisman/", ".equ");
         if (paths.Length == 0)
         {
             _talismanPoolReport = "talisman paths missing";
@@ -101,7 +101,7 @@ public sealed partial class CharStore
             if (file.StartsWith("chn_", StringComparison.OrdinalIgnoreCase)) file = file[4..];
             if (!file.EndsWith(".equ", StringComparison.OrdinalIgnoreCase)) return;
             if (!uint.TryParse(file[..^4], out uint id)) return;
-            if (!PvfResources.TryRead(path, out string text)) { System.Threading.Interlocked.Increment(ref failed); return; }
+            if (!PvfResources.CareerTryRead(path, out string text)) { System.Threading.Interlocked.Increment(ref failed); return; }
             int eq = text.IndexOf("[equipment type]", StringComparison.OrdinalIgnoreCase);
             if (eq < 0) return;
             int lineEnd = text.IndexOf('\n', eq);
@@ -133,7 +133,7 @@ public sealed partial class CharStore
     private static Dictionary<(int Group, int Mode, int Rarity), CompoundRecipe> LoadCompoundRecipes()
     {
         var result = new Dictionary<(int Group, int Mode, int Rarity), CompoundRecipe>();
-        if (PvfResources.Available && PvfResources.TryRead("etc/runesystem.etc", out string etc))
+        if (PvfResources.CareerAvailable && PvfResources.CareerTryRead("etc/runesystem.etc", out string etc))
         {
             foreach (Match block in CompoundInfoBlock.Matches(etc))
             {

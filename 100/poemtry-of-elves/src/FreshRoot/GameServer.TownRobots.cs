@@ -24,76 +24,127 @@ internal sealed partial record TownResume
 
 public sealed partial class GameServer
 {
-    private sealed record RobotZone(uint Town,uint Area,int Count);
-    private sealed record RobotConfig(bool Enabled, bool AllowFollow, int ShoutSeconds,
-        string[] Names, string[] Messages, RobotZone[] Zones);
-    private sealed class TownRobot(CharRow row, RobotZone home, int port)
+    private sealed record Profile(int Id,string Name,int Job,int Level,byte Branch,RobotZone Home);
+    private sealed class TownRobot(Profile profile,int port)
     {
-        internal readonly GameSession Actor = new() { Selected=row, AdventureGroup="", GamePort=port, Phase="Town", Stream=Stream.Null };
-        internal readonly RobotZone Home = home;
+        internal readonly GameSession Actor = new() {
+            Selected=new CharRow(profile.Id,"",0,profile.Name,profile.Level,profile.Job,
+                CharStore.NewState(profile.Job,profile.Level,profile.Branch)),
+            AdventureGroup="", GamePort=port, Phase="Town", Stream=Stream.Null };
+        internal readonly RobotZone Home = profile.Home;
         internal GameSession Leader;
         internal int LeaderId, GoalX, GoalY, Steps;
         internal long NextMove;
     }
 
-    // Visual actors are never authenticated, registered as players, or passed to PartyHub.
-    // Each occupied normal channel owns its town population. Access is serialized by _townGate.
-    private RobotConfig _robotConfig;
+    // Profiles are lightweight. Allocate GameSession objects only on occupied streets.
+    private volatile RobotConfig _robotConfig;
+    internal int OnlinePlayerCount => _online.Count;
+    private string _robotPath, _robotRevision, _robotError;
+    private readonly SemaphoreSlim _robotWake = new(0,1);
     private HashSet<int> _robotPorts;
-    private readonly List<(CharRow Row,RobotZone Home)> _robotProfiles = new();
+    private List<Profile> _robotProfiles = new();
     private readonly Dictionary<int,List<TownRobot>> _robotChannels = new();
     private readonly Dictionary<(int Port,uint Town,uint Area),long> _robotSpeech = new();
 
+    private List<Profile> PrepareRobots(RobotConfig config)
+    {
+        var profiles=new List<Profile>();
+        if(!config.Enabled)return profiles;
+        config.Validate();
+        if(config.Zones.Any(z=>SeriaExits.ContainsKey((z.Town,z.Area)) || z.Town==8 ||
+            TownResume.RobotStreet(z.Town,z.Area)==null))throw new InvalidDataException("配置包含不可行走的城镇区域。");
+        var roster=_store.ListAllCharacters();
+        var ids=roster.Select(c=>c.Id).ToHashSet();
+        var used=roster.Select(c=>c.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var names=config.Names.Where(used.Add).ToArray();
+        int id=60000;
+        int[] jobs=[0,11,3,5,4,1,2,6,7,8,12,13,14,15];
+        foreach(var zone in config.Zones)
+        for(int i=0;i<zone.Count;i++)
+        {
+            int index=profiles.Count;
+            while(id>50000 && ids.Contains(id))id--;
+            if(id<=50000 || index>=names.Length)throw new InvalidDataException("排除与玩家重名的名字后，可用名字或编号不足。");
+            int job=jobs[index%jobs.Length],level=100-index%5;
+            byte branch=(byte)((level==100?48:32)+1+index%3);
+            profiles.Add(new(id--,names[index],job,level,branch,zone));
+        }
+        return profiles;
+    }
+
+    private void InstallRobots(RobotConfig config,List<Profile> profiles,string revision)
+    {
+        _robotProfiles=profiles;
+        _robotRevision=revision;
+        _robotError=null;
+        _robotPorts=_table?.Endpoints.Where(e=>e.Def.Type==22).Select(e=>e.Port).ToHashSet()
+            ?? new HashSet<int>{_cfg.GamePort};
+        _robotConfig=config.Enabled?config:null;
+        if(config.Enabled && _robotWake.CurrentCount==0)_robotWake.Release();
+        _log.Write($"town-robots enabled={config.Enabled} profiles={profiles.Count} zones={config.Zones.Length} shout={config.ShoutSeconds}");
+    }
+
     internal void LoadTownRobots(string root)
     {
-        string path=Path.Combine(root,"town-robots.json");
-        if (!File.Exists(path)) return;
+        _robotPath=Path.Combine(root,"town-robots.json");
+        if(!File.Exists(_robotPath))return;
         try
         {
-            var config=JsonSerializer.Deserialize<RobotConfig>(File.ReadAllText(path));
-            if (config?.Enabled!=true) return;
-            if (config.Names==null || config.Zones==null || config.Messages==null ||
-                config.ShoutSeconds is <0 or >86400 || config.Zones.Any(z=>z==null || z.Count is <1 or >24 ||
-                SeriaExits.ContainsKey((z.Town,z.Area)) || z.Town==8 || TownResume.RobotStreet(z.Town,z.Area)==null) ||
-                config.Zones.Sum(z=>z.Count)>128 || config.Zones.GroupBy(z=>(z.Town,z.Area)).Any(g=>g.Count()>1) ||
-                config.Messages.Any(m=>string.IsNullOrWhiteSpace(m)||m.Length>60||m.Any(char.IsControl)))
-                throw new InvalidDataException("invalid robot zones, population or chat settings");
-            var roster=_store.ListAllCharacters();
-            var ids=roster.Select(c=>c.Id).ToHashSet();
-            var used=roster.Select(c=>c.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var names=config.Names.Where(n=>!string.IsNullOrWhiteSpace(n) && n.Length<=8 &&
-                n.All(char.IsLetterOrDigit) && used.Add(n)).ToArray();
-            int id=60000;
-            int[] jobs=[0,11,3,5,4,1,2,6,7,8,12,13,14,15];
-            foreach (var zone in config.Zones)
-            for (int i=0;i<zone.Count;i++)
-            {
-                int index=_robotProfiles.Count;
-                while(id>50000 && ids.Contains(id)) id--;
-                if (id<=50000 || index>=names.Length) throw new InvalidDataException("insufficient unique robot names or ids");
-                int job=jobs[index%jobs.Length],level=100-index%5;
-                byte branch=(byte)((level==100?48:32)+1+index%3);
-                var row=new CharRow(id--,"",0,names[index],level,job,CharStore.NewState(job,level,branch));
-                _robotProfiles.Add((row,zone));
-            }
-            _robotPorts=_table?.Endpoints.Where(e=>e.Def.Type==22).Select(e=>e.Port).ToHashSet()
-                ?? new HashSet<int>{_cfg.GamePort};
-            _robotConfig=config;
-            _log.Write($"town-robots enabled profiles={_robotProfiles.Count} zones={config.Zones.Length} shout={config.ShoutSeconds}");
+            var (config,revision)=RobotConfig.Read(_robotPath);
+            InstallRobots(config,PrepareRobots(config),revision);
         }
         catch(Exception e)
         {
-            _robotProfiles.Clear();
+            _robotError=e.Message;
             _log.Write($"town-robots disabled {e.Message}");
         }
+    }
+
+    private object RobotSnapshot() => new {
+        enabled=_robotConfig!=null, profiles=_robotProfiles.Count, channels=_robotChannels.Count,
+        active=_robotChannels.Values.Sum(x=>x.Count),
+        following=_robotChannels.Values.Sum(x=>x.Count(b=>b.Leader!=null)),
+        revision=_robotRevision, error=_robotError,
+        streets=_robotChannels.Values.SelectMany(b=>b).GroupBy(b=>(b.Actor.Town,b.Actor.Area))
+            .Select(g=>new {town=g.Key.Town,area=g.Key.Area,count=g.Count()}).ToArray()
+    };
+
+    internal async Task<object> TownRobotControl(JsonElement payload,bool update)
+    {
+        RobotConfig config=null;
+        List<Profile> profiles=null;
+        string revision=null;
+        if(update)
+        {
+            config=payload.GetProperty("config").Deserialize<RobotConfig>(RobotConfig.Json)
+                ?? throw new InvalidDataException("没有收到假人配置。");
+            revision=payload.GetProperty("revision").GetString();
+            profiles=PrepareRobots(config);
+        }
+        if(!await _townGate.WaitAsync(2500))throw new IOException("城镇正在同步，请稍后重试。");
+        try
+        {
+            if(!update)return RobotSnapshot();
+            var saved=config.Save(_robotPath,revision);
+            // Remove the old identities first. A renamed profile may reuse the same ID.
+            _robotConfig=null;
+            _robotChannels.Clear();
+            _robotSpeech.Clear();
+            try { await RefreshTownViewsLockedAsync(null,0); }
+            finally { InstallRobots(config,profiles,saved); }
+            if(config.Enabled)await RefreshTownViewsLockedAsync(null,0);
+            return RobotSnapshot();
+        }
+        finally { _townGate.Release(); }
     }
 
     // A dungeon transition discards the town view. Keep real party members cached.
     private void RemoveTownView(GameSession s)
     {
-        if (!_townViews.Remove(s,out var last) || _robotConfig==null) return;
+        if (!_townViews.Remove(s,out var last)) return;
         foreach(var profile in _robotProfiles)
-            if(last.Peers.Contains(profile.Row.Id))s.KnownTownActors.TryRemove(profile.Row.Id,out _);
+            if(last.Peers.Contains(profile.Id))s.KnownTownActors.TryRemove(profile.Id,out _);
     }
 
     private bool RobotViewer(GameSession s) => s!=null && s.Phase=="Town" && s.DungeonId==0 &&
@@ -103,22 +154,28 @@ public sealed partial class GameServer
     private void PlanTownRobots(GameSession[] viewers)
     {
         if (_robotConfig==null || (viewers.Length==0 && _robotChannels.Count==0)) return;
-        var occupied=viewers.Where(RobotViewer).Select(s=>s.GamePort).ToHashSet();
-        foreach (var port in _robotChannels.Keys.Except(occupied).ToArray())
-        {
-            _robotChannels.Remove(port);
-            foreach(var key in _robotSpeech.Keys.Where(k=>k.Port==port).ToArray()) _robotSpeech.Remove(key);
-        }
-        foreach(int port in occupied)
+        var streets=viewers.Where(RobotViewer).Select(s=>(s.GamePort,s.Town,s.Area)).ToHashSet();
+        var occupied=streets.Select(k=>k.GamePort).ToHashSet();
+        foreach (var port in _robotChannels.Keys.Except(occupied).ToArray()) _robotChannels.Remove(port);
+        foreach(var key in _robotSpeech.Keys.Where(k=>!streets.Contains(k)).ToArray()) _robotSpeech.Remove(key);
+        foreach(var port in occupied)
         {
             if (!_robotChannels.TryGetValue(port,out var bots))
-                _robotChannels[port]=bots=_robotProfiles.Select(p=>new TownRobot(p.Row,p.Home,port)).ToList();
+                bots=new List<TownRobot>();
+            foreach(var bot in bots)
+                if(bot.Leader is {} leader && (!RobotViewer(leader) || leader.GamePort!=port ||
+                   leader.Selected?.Id!=bot.LeaderId || TownResume.RobotStreet(leader.Town,leader.Area)==null))
+                    bot.Leader=null;
+            bots.RemoveAll(bot=>bot.Leader==null && !streets.Contains((port,bot.Home.Town,bot.Home.Area)));
+            foreach(var profile in _robotProfiles)
+                if(streets.Contains((port,profile.Home.Town,profile.Home.Area)) &&
+                    !bots.Any(b=>b.Actor.Selected.Id==profile.Id))
+                    bots.Add(new TownRobot(profile,port));
+            if(bots.Count==0){_robotChannels.Remove(port);continue;}
+            _robotChannels[port]=bots;
             foreach (var bot in bots)
             {
                 var leader=bot.Leader;
-                if (leader!=null && (!RobotViewer(leader) || leader.GamePort!=port || leader.Selected?.Id!=bot.LeaderId ||
-                    TownResume.RobotStreet(leader.Town,leader.Area)==null))
-                    bot.Leader=leader=null;
                 var actor=bot.Actor;
                 uint town=leader?.Town??bot.Home.Town,area=leader?.Area??bot.Home.Area;
                 if (actor.Town==town && actor.Area==area && bot.NextMove!=0) continue;
@@ -202,6 +259,7 @@ public sealed partial class GameServer
         await _townGate.WaitAsync();
         try
         {
+            if(_robotConfig==null || _robotChannels.Count==0)return;
             foreach(var group in _online.Values.Where(RobotViewer).GroupBy(s=>(s.GamePort,s.Town,s.Area)))
             {
                 var bots=VisibleRobots(group.First()).ToArray();
@@ -232,12 +290,12 @@ public sealed partial class GameServer
 
     internal async Task RunTownRobotsAsync(CancellationToken ct)
     {
-        if(_robotConfig==null) return;
         using var timer=new PeriodicTimer(TimeSpan.FromMilliseconds(400));
         try
         {
             while(await timer.WaitForNextTickAsync(ct))
             {
+                while(_robotConfig==null)await _robotWake.WaitAsync(ct);
                 if(_online.IsEmpty) continue;
                 try { await TickTownRobotsAsync(Environment.TickCount64); }
                 catch(Exception e) { _log.Write($"town-robots tick failed {e.Message}"); }

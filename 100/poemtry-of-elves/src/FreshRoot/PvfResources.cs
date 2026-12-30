@@ -26,7 +26,10 @@ public static class PvfResources
     private static int _attempted;
     private static bool _resolved;
 
-    public static bool Available
+    // Opt-in for installations that used embedded gameplay tables before adding the two careers.
+    internal static bool CareerOnly { get; private set; }
+    public static bool Available => !CareerOnly && CareerAvailable;
+    internal static bool CareerAvailable
     {
         get { EnsureAttempted(); lock (Gate) return _archive != null || _resolved; }
     }
@@ -75,9 +78,12 @@ public static class PvfResources
         lock (Gate)
         {
             DisposeArchive();
+            CareerOnly = false;
             _log = log;
             _error = null;
             _resolved = false;
+            CareerOnly = cfg?.CareerPvfOnly == true;
+            if (CareerOnly) log?.Write("DIAG PVF scope=career skills, runes, stones, emblems and explicit gift definitions");
             string? selected = null;
             string? env = Environment.GetEnvironmentVariable("PVF_PATH")?.Trim();
             if (!string.IsNullOrEmpty(env))
@@ -119,6 +125,7 @@ public static class PvfResources
         lock (Gate)
         {
             DisposeArchive();
+            CareerOnly = false;
             _log = log;
             _error = null;
             _resolved = false;
@@ -192,6 +199,7 @@ public static class PvfResources
         lock (Gate)
         {
             DisposeArchive();
+            CareerOnly = false;
             _path = null;
             _resolved = false;
             _error = null;
@@ -238,6 +246,12 @@ public static class PvfResources
 
     public static bool TryRead(string relativePath, out string text)
     {
+        if (CareerOnly) { text="";return false; }
+        return CareerTryRead(relativePath,out text);
+    }
+
+    internal static bool CareerTryRead(string relativePath, out string text)
+    {
         text = "";
         if (string.IsNullOrWhiteSpace(relativePath)) return false;
         string key = relativePath.Replace('\\', '/').TrimStart('/');
@@ -279,6 +293,12 @@ public static class PvfResources
     // 枚举归档中满足前缀/后缀的文件路径（供需要全量扫描 stackable 等目录的模块使用）。
     public static string[] FindPaths(string prefix, string suffix)
     {
+        if (CareerOnly) { return Array.Empty<string>(); }
+        return CareerFindPaths(prefix,suffix);
+    }
+
+    internal static string[] CareerFindPaths(string prefix, string suffix)
+    {
         EnsureAttempted();
         lock (Gate)
         {
@@ -297,8 +317,14 @@ public static class PvfResources
 
     public static bool TryGetList(string listPath, out IReadOnlyDictionary<uint, string> entries)
     {
+        if (CareerOnly) { entries=new Dictionary<uint,string>();return false; }
+        return CareerTryGetList(listPath,out entries);
+    }
+
+    internal static bool CareerTryGetList(string listPath, out IReadOnlyDictionary<uint, string> entries)
+    {
         entries = new Dictionary<uint, string>();
-        if (!TryRead(listPath, out string raw)) return false;
+        if (!CareerTryRead(listPath, out string raw)) return false;
         lock (Gate)
         {
             if (ListCache.TryGetValue(listPath, out var cached))

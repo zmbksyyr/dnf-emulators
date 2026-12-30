@@ -94,10 +94,10 @@ public static class RuneBoxCatalog
 
     private static Data? BuildFromPvf()
     {
-        if (!PvfResources.Available) { _buildReport = "pvf unavailable"; return null; }
+        if (!PvfResources.CareerAvailable) { _buildReport = "pvf unavailable"; return null; }
 
         var choices = new Dictionary<string, Choice>(StringComparer.Ordinal);
-        if (PvfResources.TryRead("etc/runesystem.etc", out string etc))
+        if (PvfResources.CareerTryRead("etc/runesystem.etc", out string etc))
         {
             foreach (Match block in ChooseBlock.Matches(etc))
             {
@@ -112,7 +112,7 @@ public static class RuneBoxCatalog
         }
         if (choices.Count == 0) { _buildReport = "runesystem.etc choices missing"; return null; }
 
-        if (!PvfResources.TryGetList("list/stackable.lst", out var stackables) || stackables.Count == 0)
+        if (!PvfResources.CareerTryGetList("list/stackable.lst", out var stackables) || stackables.Count == 0)
         {
             _buildReport = "list/stackable.lst missing";
             return null;
@@ -123,7 +123,7 @@ public static class RuneBoxCatalog
         Parallel.For(0, entries.Length, i =>
         {
             var kv = entries[i];
-            if (!PvfResources.TryRead(kv.Value, out string text))
+            if (!PvfResources.CareerTryRead(kv.Value, out string text))
             {
                 Interlocked.Increment(ref scanFailed);
                 return;
@@ -135,7 +135,7 @@ public static class RuneBoxCatalog
             boxIdMap[kv.Key] = new Box(family, mode);
         });
 
-        string[] runePaths = PvfResources.FindPaths("stackable/rune/", ".stk");
+        string[] runePaths = PvfResources.CareerFindPaths("stackable/rune/", ".stk");
         var runes = new ConcurrentDictionary<uint, RuneInfo>();
         int runeFailed = 0;
         Parallel.For(0, runePaths.Length, i =>
@@ -146,7 +146,7 @@ public static class RuneBoxCatalog
             if (file.StartsWith("chn_", StringComparison.OrdinalIgnoreCase)) file = file[4..];
             if (!file.EndsWith(".stk", StringComparison.OrdinalIgnoreCase)) return;
             if (!uint.TryParse(file[..^4], out uint id)) return;
-            if (!PvfResources.TryRead(path, out string text)) { Interlocked.Increment(ref runeFailed); return; }
+            if (!PvfResources.CareerTryRead(path, out string text)) { Interlocked.Increment(ref runeFailed); return; }
             if (text.IndexOf("`[rune]`", StringComparison.Ordinal) < 0) return;
             string job = PvfParse.BracketTokens(PvfParse.Section(text, "usable job")).FirstOrDefault() ?? "";
             int grow = PvfParse.Int(text, "usable first growtype", 0);

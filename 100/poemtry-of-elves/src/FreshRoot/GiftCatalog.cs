@@ -121,6 +121,9 @@ public static partial class GiftCatalog
         // [set epic exchange instance type] 同样只是给产出的史诗装备打"可/不可用于黑暗灵魂转换器"
         // 的语义标记，装备携带的字段由脚本自身决定。两者都不影响服务端开盒与发奖，不再拒绝。
         if(outfit)text="";
+        if(source.ItemId is 490986201 or 490986202 &&
+            (row.Level<95 || (CharStore.GetGrowType(row)&15)!=5 || row.Job!=(source.ItemId==490986201?5:14)))
+            throw new InvalidDataException("Wrong talisman box job or level");
         if(opcode is 27 or 44 && !IsJar(source.ItemId)&&!IsFixedUse(source.ItemId))
             throw new InvalidDataException("Wrong consumable type");
         if(CharStore.IsLockedForOpening(row,slot))throw new InvalidDataException("Source item is locked");
@@ -315,7 +318,9 @@ public static partial class GiftCatalog
                 if(reward.Kind is not ("etc" or "stackable" or "equipment" or "emblem" or "booster"))
                     throw new InvalidDataException("Unsupported gift reward kind: "+reward.Kind);
                 bool equipment=reward.Kind=="equipment";
-                int existing=equipment?-1:inventory.FindIndex(i=>i.ItemId==reward.Item && (reward.Kind!="emblem" || i.Slot is >=289 and <=360));
+                var range=equipment?(Start:9,End:64):reward.Kind=="emblem"?(Start:289,End:360):CharStore.CategoryRange(reward.Item);
+                int existing=equipment?-1:inventory.FindIndex(i=>i.ItemId==reward.Item &&
+                    CharStore.MatchesTab(i.Slot,range) && !CharStore.IsLockedForOpening(row,i.Slot));
                 if(existing>=0)
                 {
                     var old=inventory[existing];long count=checked(old.Count+reward.Count);
@@ -326,11 +331,10 @@ public static partial class GiftCatalog
                 {
                     for(long n=0;n<(equipment?reward.Count:1);n++)
                     {
-                        var range=equipment?(Start:9,End:64):reward.Kind=="emblem"?(Start:289,End:360):CharStore.CategoryRange(reward.Item);
                         if(CharStore.IsRune(reward.Item)||CharStore.IsTalisman(reward.Item))throw new InvalidDataException("Unsupported gift reward container");
                         var used=inventory.Select(i=>i.Slot).ToHashSet();
-                        int last=largePack||IsJar(source.ItemId)
-                            ? Math.Min(range.End,range.Start+23+CharStore.GetExpansionExtraSlots(row)):range.End;
+                        int last=largePack||IsJar(source.ItemId)||range.Start is 121 or 177 or 233
+                            ? CharStore.LastOpenSlot(row,range):range.End;
                         int free=CharStore.FirstFreeSlot(used,range.Start,last);
                         if(free<0 && largePack){
                             // These four fixed packs contain 57-65 distinct items for a 56-slot tab.

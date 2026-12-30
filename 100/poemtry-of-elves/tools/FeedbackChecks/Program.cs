@@ -39,6 +39,8 @@ CharRow Enchanter(int id)
         expert_job_exp=1195,expert_job_durability=400});
 }
 var db=storage.Seed([
+    Hero(36,new{inventory=new int[][]{[69,490018656,1]}}),
+    Hero(37,new{inventory=Enumerable.Range(3,118).Select(i=>new[]{i,490710312,1}).ToArray()}),
     Enchanter(33),Enchanter(34),
     Hero(35,new{inventory=new int[][]{[65,2681590,1],[66,2681593,2]}}),
     Hero(29,new{inventory=new int[][]{[233,10089633,4],[234,10089711,1],[235,10012512,1]}}),
@@ -100,6 +102,24 @@ byte[] Move(byte src,ushort from,uint id,byte dst,ushort to,uint target=0)=>
     [src,..GetBytes(from),..GetBytes(id),..GetBytes(1u),dst,..GetBytes(to),..GetBytes(target),..new byte[10]];
 byte[] Use(ushort slot,uint action)=>[..GetBytes(slot),..new byte[5],..GetBytes(action),..new byte[8]];
 long Count(int id,long item)=>CharStore.GetInventory(db.FindCharacter(id)!).Where(t=>t.ItemId==item).Sum(t=>t.Count);
+{
+    var pc=Player(36);
+    Check((await Command(pc,1542,[]))[0]==1 && Count(36,490007905)==1,"PC room login gift");
+    Check((await Command(pc,1629,[])) is [1,0,0,0,0] && Count(36,490018656)==2,"rental box stack");
+    // V34 samples the cached rental flag when it handles the success reply.
+    var frames=Frames(pc);
+    int ackAt=frames.FindIndex(f=>f.Cls==1 && f.Op==1629);
+    Check(frames.Take(ackAt).LastOrDefault(f=>f.Cls==0 && f.Op==1627).Data is [1],
+        "N1627 claimed flag must arrive before C1629 refresh");
+    Check((await Command(Player(36),1629,[]))[0]==0 && Count(36,490018656)==2,"rental box relog replay");
+
+    var packed=Player(37);
+    Check((await Command(packed,1629,[]))[0]==0 && Count(37,490018656)==0 &&
+        !Frames(packed).Any(f=>f.Op==1627 && f.Data is [1]),"full inventory must not mark claimed");
+    var freed=db.RemoveInventoryItem(packed.Account,37,490710312,1);
+    Check(freed.Ok && (await Command(Player(37),1629,[]))[0]==1 && Count(37,490018656)==1,"rental box retry");
+    Console.WriteLine("PASS PC room rental N1627 before C1629, stacking, relog, full bag and retry");
+}
 if(args.Contains("--ports")){
     var cards=Player(29);
     byte[] Upgrade(ushort target,params ushort[] mats)=>[0,..GetBytes(target),(byte)mats.Length,..mats.SelectMany(x=>new byte[]{0,(byte)x,(byte)(x>>8)})];

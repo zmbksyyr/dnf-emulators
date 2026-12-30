@@ -2378,13 +2378,9 @@ public sealed partial class GameServer
 			}
 			(int Start, int End) tuple2 = CharStore.CategoryRange(item.Item2);
 			int item2 = tuple2.Start;
-			int item3 = tuple2.End;
+			int item3 = CharStore.LastOpenSlot(selected,tuple2);
 			HashSet<int> used = new HashSet<int>(inventory.Select(((int Slot, long ItemId, long Count) i) => i.Slot));
 			bagSlot = CharStore.FirstFreeSlot(used, item2, item3);
-			if (bagSlot < 0)
-			{
-				bagSlot = CharStore.FirstFreeSlot(used, 3, 65535);
-			}
 			if (bagSlot < 0)
 			{
 				return MoveFail("backpack is full");
@@ -2703,16 +2699,8 @@ public sealed partial class GameServer
 		return new MoveOutcome(Ok: true, "", itemId, moveValue, dstSlot, MainBagChanged: true, WornChanged: false, new List<int>());
 		static bool Allowed(long itemId2, int slot)
 		{
-			if (slot >= 3 && slot <= 8)
-			{
-				return true;
-			}
-			var (num2, num3) = CharStore.CategoryRange(itemId2);
-			if (slot >= num2)
-			{
-				return slot <= num3;
-			}
-			return false;
+			return !CharStore.IsRune(itemId2) && !CharStore.IsTalisman(itemId2)
+                && CharStore.MatchesTab(slot,CharStore.CategoryRange(itemId2));
 		}
 	}
 
@@ -5162,6 +5150,7 @@ var wisdomDrops=Drops.Read();
             }
             if(s.SpecialRunKind==6||(s.SpecialRunKind==11&&s.BlackCrow!=null))await SendSpecialRunningAsync(stream,s);
             if(s.StoryParty!=null || (SpecialDungeons.Find(s.DungeonId)!=null&&!s.SpecialPeerActorsInitialized))await SendPreMap29PeersAsync(s);
+            if(s.SpecialRunKind==SiroccoDungeons.Kind)await SendGateObjectsBeforeSpawnAsync(s);
             await SendAsync(stream, s, 0, 29, room29.ToArray(), $"start-map29-room{s.Room}");
             if(s.DungeonId!=100002457u)
                 await SendAsync(stream, s, 0, 36, FatiguePacketFor(s), "next-room-fatigue36");

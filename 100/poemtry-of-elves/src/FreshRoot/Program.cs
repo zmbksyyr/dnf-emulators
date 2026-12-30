@@ -156,6 +156,7 @@ public static class Program
 			int emblemCount = EmblemCatalog.Warmup();
 			int enchantCount = EnchantCatalog.Warmup();
 			int giftCount = GiftCatalog.Warmup();
+			if (PvfResources.CareerAvailable) GiftCatalog.WarmCareerBoxes();
 			int avatarConvertCount = AvatarConversionCatalog.Warmup();
 			int cargoCount = AccountCargoPolicy.Warmup();
 			int growthCount = GrowthBoosterCatalog.Warmup();

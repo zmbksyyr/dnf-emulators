@@ -4,4 +4,7 @@
   <UseWPF>true</UseWPF><AssemblyName>服务端管理器</AssemblyName>
   <ImplicitUsings>enable</ImplicitUsings><Nullable>disable</Nullable>
  </PropertyGroup>
+ <ItemGroup>
+  <Compile Include="../../src/FreshRoot/TownRobotSettings.cs" Link="TownRobotSettings.cs"/>
+ </ItemGroup>
 </Project>

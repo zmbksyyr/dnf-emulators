@@ -57,6 +57,8 @@ public sealed partial class GmApplication
             _log.Write($"GM drops-reload revision={result.Revision} dungeons={string.Join(",",result.Values.Keys)}");
             return DropControl.Status(result);
         }
+        case "town-robots-status": return await _game.TownRobotControl(payload,false);
+        case "town-robots-update": return await _game.TownRobotControl(payload,true);
         case "status":
 			return Status();
 		case "characters":
@@ -218,6 +220,8 @@ public sealed partial class GmApplication
 		{
 			ready = true,
 			profile = "FreshRoot",
+			robotManagement = true,
+			online = _game?.OnlinePlayerCount ?? 0,
 			backend = _store.Backend,
 			accounts = accounts,
 			characters = characters

@@ -2563,19 +2563,19 @@ using (var lkDb=new TestDatabase("inventory_lock"))
         "activity/mail grants supply usable expansion item variants");
     Console.WriteLine("PASS expansion item unified purchase/use/normalize");
 }
-// 材料栏归类与旧存档迁移：非商城 [material] 材料（490023244 精炼的魂灭结晶等）进材料栏 121-176；
-// [etc] 与 stackable/cash 下的 [material]/[etc] 消耗品（调整箱 15、通行证 490710281、保护券 490710315等）留在消耗品栏 65-120。奇异矿石 2683441 属于材料栏；
+// 材料栏归类与旧存档迁移：包括商城来源的 [material] 材料（490023244 精炼的魂灭结晶等）进材料栏 121-176；
+// 调整箱 15 和带保护动作的保护券 490710315 等留在消耗品栏 65-120。奇异矿石 2683441 属于材料栏；
 // BOSS 掉落池按 PVF 独立掉落/智能掉落/特殊奖励 booster 包含 100 级神器/传说/史诗/神话装备，而不是固定保底旧装备。
 {
     Check(CharStore.CategoryRange(490023244)==(121,176) && CharStore.CategoryRange(2683441)==(121,176)
-        && CharStore.CategoryRange(15)==(65,120) && CharStore.CategoryRange(490710281)==(65,120)
+        && CharStore.CategoryRange(15)==(65,120) && CharStore.CategoryRange(490710281)==(121,176) && CharStore.CategoryRange(490706388)==(121,176) && CharStore.CategoryRange(490706389)==(121,176)
         && CharStore.CategoryRange(490710315)==(65,120) && CharStore.CategoryRange(1117)==(65,120),
         "material tab keeps only real materials; consumables stay in 65-120");
     using var matDb=new TestDatabase("material_slots");
     var matHero=new CharRow(960,"matacct",0,"mather",100,0,
         JsonSerializer.Serialize(new{level=100,job=0,gold=0,inventory=new object[]{
             new object[]{66,490023244,115}, new object[]{67,15,1}, new object[]{68,1117,1},
-            new object[]{121,3166,5}, new object[]{122,10313057,10}, new object[]{150,490710281,5}}}));
+            new object[]{121,3166,5}, new object[]{122,10313057,10}, new object[]{5,490710281,5},new object[]{69,490706388,7},new object[]{70,490706389,17},new object[]{126,490710315,1}}}));
     matDb.Seed(matHero);
     var matStore=matDb.Open();
     var matSaved=matStore.NormalizeMaterialSlots(matHero);
@@ -2583,7 +2583,10 @@ using (var lkDb=new TestDatabase("inventory_lock"))
     Check(matInv.Single(i=>i.ItemId==490023244).Slot is >=121 and <=176
         && matInv.Single(i=>i.ItemId==15).Slot is >=65 and <=120
         && matInv.Single(i=>i.ItemId==1117).Slot is >=65 and <=120
-        && matInv.Single(i=>i.ItemId==490710281).Slot is >=65 and <=120
+        && matInv.Single(i=>i.ItemId==490710281).Slot is >=121 and <=176
+        && matInv.Single(i=>i.ItemId==490706388 && i.Count==7).Slot is >=121 and <=176
+        && matInv.Single(i=>i.ItemId==490706389 && i.Count==17).Slot is >=121 and <=176
+        && matInv.Single(i=>i.ItemId==490710315).Slot is >=65 and <=120
         && matInv.Single(i=>i.ItemId==10313057).Slot==122,
         "misplaced materials migrate to material tab and misrouted consumables migrate back to 65-120");
     // 账号金库取出商城 [material] 物品：客户端按材料栏空槽下发 160/161，服务端自动落到消耗品栏允许槽而不是拒绝。
