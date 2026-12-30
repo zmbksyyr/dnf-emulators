@@ -91,6 +91,46 @@ fn sp_discount_rejects_invalid_or_ambiguous_fields() {
 }
 
 #[test]
+fn offer_skill_guide_requires_one_empty_ordinary_marker() -> Result<()> {
+    let plain = skill("[type]\n`[active]`\n[offer skill guide]\n[required level]\n20")?;
+    assert!(plain.offer_skill_guide);
+    let restored: Skill = rmp_serde::from_slice(&rmp_serde::to_vec_named(&plain)?)?;
+    assert!(restored.offer_skill_guide);
+    let mut old = serde_json::to_value(&plain)?;
+    old.as_object_mut().unwrap().remove("offer_skill_guide");
+    let restored: Skill = rmp_serde::from_slice(&rmp_serde::to_vec_named(&old)?)?;
+    assert!(!restored.offer_skill_guide);
+    for script in [
+        "[type]\n`[active]`",
+        "[offer skill guide]\n1",
+        "[offer skill guide]\n[offer skill guide]",
+        "[pvp]\n[offer skill guide]\n[/pvp]",
+    ] {
+        assert!(!skill(script)?.offer_skill_guide);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本版原始 PVF"]
+fn v50_offer_skill_guide_matches_native_muse_skills() -> Result<()> {
+    let path = std::path::PathBuf::from(std::env::var_os("S9A5_PVF_INPUT").unwrap());
+    let mut archive = crate::pvf::Archive::open(&path)?;
+    let list = archive.read_list("skill/skilllist.lst")?;
+    let skills = load(&mut archive, &resource_path("skill", &list[&16]))?;
+    assert_eq!(skills.values().filter(|skill| skill.offer_skill_guide)
+        .map(|skill| skill.id).collect::<Vec<_>>(), [45, 54, 77]);
+    for (id, level) in [(45, 20), (54, 45)] {
+        let skill = &skills[&id];
+        assert!(skill.offer_skill_guide && !skill.passive && !skill.tp);
+        assert_eq!(skill.required, level);
+        assert!(skill.limit(1, 0) > 0 && skill.limit(2, 0) == 0);
+    }
+    assert_eq!(skills[&77].limit(1, 0), 0);
+    Ok(())
+}
+
+#[test]
 #[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
 fn native_archer_sp_discounts_follow_each_branch() -> Result<()> {
     let path = std::path::PathBuf::from(std::env::var_os("S9A5_PVF_INPUT").unwrap());

@@ -41,6 +41,44 @@ pub fn discount_milestones(catalog: &Catalog) -> BTreeMap<(u8, u8), BTreeSet<u32
 }
 
 impl Role {
+    pub fn offer_skill_guide_branch(&self) -> bool {
+        (self.job, self.grow) == (16, 1)
+    }
+
+    pub fn offer_skill_guide_candidates<'a>(&'a self, catalog: &'a Catalog) -> impl Iterator<Item = u16> + 'a {
+        catalog.jobs.get(&self.job)
+            .filter(move |_| self.offer_skill_guide_branch())
+            .into_iter()
+            .flat_map(|career| career.skills.values())
+            .filter(move |skill| skill.offer_skill_guide && !skill.passive && !skill.tp
+                && skill.required > 0 && i32::from(self.level) >= skill.required
+                && skill.limit(self.grow, self.stage) > 0)
+            .map(|skill| skill.id)
+    }
+
+    pub fn record_offer_skill_guide(&mut self, catalog: &Catalog, skill: u16) -> Result<bool> {
+        ensure!(self.stage == 0 && self.offer_skill_guide_candidates(catalog).any(|id| id == skill),
+            "当前职业阶段或技能不满足推荐引导资格");
+        Ok(self.offer_skill_guides.insert(skill))
+    }
+
+    pub fn allows_switch_skill(&self, c: &Catalog, id: u16) -> bool {
+        if (self.job, self.grow, id) != (16, 1, 48) {
+            return false;
+        }
+        let Some(skill) = c.jobs.get(&self.job).and_then(|job| job.skills.get(&id)) else {
+            return false;
+        };
+        !skill.passive && !skill.tp && self.skills.iter().any(|row| {
+            let rank = i32::from(row.level);
+            row.id == id && rank > 0 && rank <= skill.limit(self.grow, self.stage)
+                && skill.required + (rank - 1) * skill.step <= i32::from(self.level)
+                && skill.needs.iter().all(|(id, level)| {
+                    self.skills.iter().any(|row| row.id == *id && row.level >= *level)
+                })
+        })
+    }
+
     fn skill_discount(&self, skill: &Skill) -> bool {
         // 原生减免任务同时授予三觉，旧调试目录只有金额时沿用阶段条件。
         self.stage == 3

@@ -2,7 +2,7 @@ use super::{Packet, a, character, u16at};
 
 pub fn rejected(op: u16, request: &[u8]) -> Vec<Packet> {
     match op {
-        35 | 38 | 48 | 197 | 368 | 439 | 623 => vec![],
+        35 | 38 | 48 | 197 | 368 | 439 | 623 | super::settings::OFFER_SKILL_GUIDE_CHANGE => vec![],
         15 => vec![a(15, [0, 9, 0])],
         16 => vec![a(16, [0, 9, 0, 0])],
         character::CREATE | character::DELETE => vec![a(op, [0, 2, 0])],

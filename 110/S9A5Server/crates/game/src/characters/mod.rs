@@ -36,6 +36,8 @@ pub struct Role {
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub skipped_cinematics: std::collections::BTreeSet<u16>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub offer_skill_guides: std::collections::BTreeSet<u16>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub read_synopses: std::collections::BTreeSet<u32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dungeon_life_opening_seen: bool,
@@ -72,6 +74,7 @@ impl Role {
             selected_collection_box: None,
             pending_tutorial: None,
             skipped_cinematics: Default::default(),
+            offer_skill_guides: Default::default(),
             read_synopses: Default::default(),
             dungeon_life_opening_seen: false,
         };

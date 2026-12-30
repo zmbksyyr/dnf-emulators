@@ -77,6 +77,7 @@ pub mod character {
     pub const CONFIRM_NAME: u16 = super::CmdPacketType::CHECK_PVP_PRIVATE_CHARACTER as u16;
     pub const CHANGE_GROW_TYPE: u16 = super::CmdPacketType::CHANGE_GROW_TYPE as u16;
     pub const SKILL_INIT: u16 = super::CmdPacketType::SKILL_INIT as u16;
+    pub const SKILL_QUICK_SLOT_SORT: u16 = super::CmdPacketType::SKILL_QUICK_SLOT_SORT as u16;
 }
 
 pub mod town {
@@ -135,6 +136,7 @@ pub mod mailbox {
 
 pub mod settings {
     pub use crate::{builders::settings::*, parsers::settings::*};
+    pub const OFFER_SKILL_GUIDE_CHANGE: u16 = super::CmdPacketType::OFFER_SKILL_GUIDE_CHANGE as u16;
     pub const SYNOPSIS_READ: u16 = super::CmdPacketType::SYNOPSIS_READ as u16;
 }
 

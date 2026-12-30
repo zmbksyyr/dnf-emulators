@@ -9,6 +9,7 @@ pub(crate) fn selected(templates: &Templates, role: &Role) -> Result<Vec<Packet>
         packet.kind != 0
             || ![
                 1370,
+                wire::NotiPacketType::OFFER_SKILL_GUIDE as u16,
                 wire::NotiPacketType::SYNOPSIS_TABLE_INFO as u16,
                 wire::NotiPacketType::DUNGEON_AND_LIFE_NPC as u16,
             ].contains(&packet.id)

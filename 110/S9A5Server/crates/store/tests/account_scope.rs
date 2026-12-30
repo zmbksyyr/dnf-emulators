@@ -53,6 +53,7 @@ fn role(id: u16) -> Role {
         selected_collection_box: None,
         pending_tutorial: None,
         skipped_cinematics: Default::default(),
+        offer_skill_guides: Default::default(),
         read_synopses: Default::default(),
         dungeon_life_opening_seen: false,
         clear_potion: None,
