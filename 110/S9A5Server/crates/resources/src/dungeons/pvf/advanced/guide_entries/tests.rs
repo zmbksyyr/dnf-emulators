@@ -83,6 +83,8 @@ fn guide_entries_reject_missing_duplicate_conflicting_fields() -> Result<()> {
             "2 `limit fame` 123\n2 `limit fame` 123",
         ),
         ("[/text info]", "[unrecognised section]"),
+        ("[contents guide info]", "[contents guide info] 1"),
+        ("[/contents guide info]", "[/contents guide info] 1"),
         ("[/contents guide info]", ""),
     ] {
         let modified = raw.replace(from, to);

@@ -69,10 +69,14 @@ impl GuideEntry {
 
 fn guide_block(fields: &[(String, String)], dungeon: u32) -> Result<&[(String, String)]> {
     let mut found = None;
-    for block in fields
-        .split(|(tag, _)| tag == "[contents guide info]")
-        .skip(1)
-    {
+    let mut starts = fields
+        .iter()
+        .enumerate()
+        .filter(|(_, (tag, _))| tag == "[contents guide info]")
+        .peekable();
+    while let Some((start, (_, opening))) = starts.next() {
+        let next = starts.peek().map_or(fields.len(), |(index, _)| *index);
+        let block = &fields[start + 1..next];
         let end = block
             .iter()
             .position(|(tag, _)| tag == "[/contents guide info]");
@@ -85,14 +89,15 @@ fn guide_block(fields: &[(String, String)], dungeon: u32) -> Result<&[(String, S
         });
         if target {
             ensure!(
-                end.is_some()
+                opening.trim().is_empty()
+                    && end.is_some_and(|i| block[i].1.trim().is_empty())
                     && block
                         .iter()
                         .filter(|(tag, _)| tag == "[/contents guide info]")
                         .count()
                         == 1
                     && found.replace(card).is_none(),
-                "手册卡片未结束或重复"
+                "手册卡片边界无效或重复"
             );
         }
     }
