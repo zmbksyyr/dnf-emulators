@@ -1637,6 +1637,11 @@ function followerRoomFatigue(s, x, y) {
  */
 function followMove(s, o) {
   if (!active(s)) return;
+  const run = state(s);
+  if (o.lootRoomSeq) {
+    if ((run.partyRunKey || '') !== o.lootRun || (run.lootRoomSeq || 0) >= o.lootRoomSeq) return;
+    run.lootRoomSeq = o.lootRoomSeq;
+  }
   followerRoomFatigue(s, o.x, o.y);
   s.notify(N.HOST_INFO, writer().u8(o.host));
   s.reply(P.C2S.MOVE_MAP, writer().u8(1));
@@ -1660,7 +1665,7 @@ function forwardToLeader(s, id, pkt) {
     leaderLeft(s, d.leaderSid, d.partyId);
     return true;
   }
-  server.post(d.leaderSid, 'dungeon', 'memberPacket', s.id, id, bytesToArray(pkt.raw()));
+  server.post(d.leaderSid, 'dungeon', 'memberPacket', s.id, id, bytesToArray(pkt.raw()), d.partyRunKey || '', d.lootRoomSeq || 0, s.ch ? s.ch.id : 0);
   return true;
 }
 
@@ -1671,12 +1676,23 @@ function forwardToLeader(s, id, pkt) {
  * @param {number} id 协议号
  * @param {number[]} raw 载荷
  */
-function memberPacket(s, memberSid, id, raw) {
+function memberPacket(s, memberSid, id, raw, sourceRun, sourceRoom, sourceCid) {
   if (!active(s)) return;
   const d = state(s);
   if (!d.followers || d.followers.indexOf(memberSid) < 0) return; // 只接受本次副本的队员
   const pkt = reader(raw);
-  if (id === P.C2S.DIE_MONSTER) require('combat').dieMonster(s, pkt, memberSid);
+  if (id === P.C2S.DIE_MONSTER) {
+    const m = server.session(memberSid);
+    if (!m || m.closed || !sourceCid || m.characterId !== sourceCid) return;
+    const p = require('party').of(s);
+    if (!p || p.id !== d.partyId || !p.members[p.leader] || p.members[p.leader].sid !== s.id ||
+      !p.members.some(x => x && x.sid === memberSid && x.cid === sourceCid)) return;
+    if (d.returning || !sourceRun || d.partyRunKey !== sourceRun || (d.lootRoomSeq || 0) !== sourceRoom) {
+      m.reply(P.C2S.DIE_MONSTER, writer().u8(1));
+      return;
+    }
+    require('combat').dieMonster(s, pkt, memberSid);
+  }
   else if (id === P.C2S.MOVE_MAP) moveRoom(s, pkt.u8(), pkt.u8(), memberSid);
   else if (id === P.C2S.GET_ITEM) require('drops').pickup(s, pkt, memberSid);
 }
@@ -1747,6 +1763,7 @@ function moveRoom(s, x, y, fromSid) {
     else s.reply(P.C2S.MOVE_MAP, writer().u8(0).u8(19));
     return;
   }
+  d.lootRoomSeq = (d.lootRoomSeq || 0) + 1;
   d.drops = {};
   const revisit = !!room.visited;
   inst.currentX = room.x;
@@ -1776,7 +1793,7 @@ function moveRoom(s, x, y, fromSid) {
     // A12: 0:225 is Altar START_MAP, do not send ROOM_CLEAR_GATE
   }
   if (d.followers && d.followers.length) {
-    const o = { x: room.x, y: room.y, host, room: bytesToArray(body.toBytes()), destroyed, cleared };
+    const o = { lootRun: d.partyRunKey || '', lootRoomSeq: d.lootRoomSeq, x: room.x, y: room.y, host, room: bytesToArray(body.toBytes()), destroyed, cleared };
     for (const sid of d.followers) server.post(sid, 'dungeon', 'followMove', o);
   }
 }

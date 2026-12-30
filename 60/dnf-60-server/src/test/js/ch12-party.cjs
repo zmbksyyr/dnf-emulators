@@ -4,3 +4,4 @@ require('./party/verify.cjs');
 require('./party/capacity.cjs');
 require('./party/wire.cjs');
 require('./party/visibility.cjs');
+require('./party/quests.cjs');
