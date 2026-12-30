@@ -24,18 +24,18 @@ fn v50_shop_recovery_items_from_bag_and_shortcut() {
         .edit_assets(4, assets().revision, |wallet, _| wallet.credit(1000))
         .unwrap();
     let balance = assets().gold;
-    let mut buy = |template: u32| {
+    let mut buy = |template: u32, extended: bool| {
         let mut body = template.to_le_bytes().to_vec();
         for value in [2u32, 94, 144] {
             body.extend(value.to_le_bytes());
         }
-        body.push(0);
+        body.resize(if extended { 21 } else { 17 }, 0);
         let packets = app.dispatch(&mut session, 21, &body, 91).unwrap();
         assert_eq!(u32at(&packets[0].body, 23).unwrap(), template);
         wire::u16at(&packets[0].body, 21).unwrap()
     };
-    let hp = buy(1106);
-    let mp = buy(1112);
+    let hp = buy(1106, false);
+    let mp = buy(1112, true);
     assert_eq!(assets().gold, balance - 400);
     let mut movement = [0; 28];
     movement[1..3].copy_from_slice(&mp.to_le_bytes());

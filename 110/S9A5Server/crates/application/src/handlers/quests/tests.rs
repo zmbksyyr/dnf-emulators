@@ -1161,8 +1161,25 @@ fn v50_town_quest_equipment_updates_only_new_instances_once() -> Result<()> {
         assert_eq!(app.db.assets(character)?, packed);
         assert_eq!(json!(app.db.get(character)?), json!(role));
         assert_eq!(app.db.progress(character, q.progress.id)?, ready);
+        let mut client = crate::ClientSession::new(s.channel, s.port);
+        client.session = s.clone();
+        let full = app.db.edit_assets(character, packed.revision, |assets, _| {
+            assets.grant(filler, (rewards.len() - 1).try_into()?, Value::Null)
+        })?;
+        let (rejection, facts) = crate::diagnostics::observe(|| client.dispatch(&app, 34, 1, &claim, now + 2));
+        if id == 12876 {
+            assert_eq!(rejection?, [wire::a(34, [0, 4, 0])]);
+            assert_eq!(facts.reason, Some("quest_equipment_bag_full"));
+        } else {
+            // 会面后给固定六件的任务仍走原拒绝路径。
+            assert!(rejection.unwrap_err().is::<game::inventory::BagFull>());
+        }
+        assert_eq!((facts.commits, facts.rollbacks, facts.transaction_failures), (0, 1, 0));
+        assert_eq!(app.db.assets(character)?, full);
+        assert_eq!(json!(app.db.get(character)?), json!(role));
+        assert_eq!(app.db.progress(character, q.progress.id)?, ready);
         // 移除占位物，再给每个模板预置一件同款，首交只能同步新实例。
-        let before = app.db.edit_assets(character, packed.revision, |assets, _| {
+        let before = app.db.edit_assets(character, full.revision, |assets, _| {
             assets.items.retain(|item| initial.items.contains(item));
             for reward in &rewards {
                 let item = app.resources.items.get(reward.template)?;
@@ -1171,7 +1188,7 @@ fn v50_town_quest_equipment_updates_only_new_instances_once() -> Result<()> {
             }
             Ok(())
         })?;
-        let reply = app.dispatch(&mut s, 34, &claim, now + 3)?;
+        let reply = client.dispatch(&app, 34, 1, &claim, now + 3)?;
         let saved = app.db.assets(character)?;
         let grown = app.db.get(character)?;
         let xp = catalog.experience(q, role.level).unwrap();
@@ -1202,6 +1219,9 @@ fn v50_town_quest_equipment_updates_only_new_instances_once() -> Result<()> {
         let completed = packets.find(|p| p.id == 342).context("缺少完成列表")?;
         assert!(quests::known_completed(&completed.body)?.contains(&u32::from(id)));
         assert!(!reply.iter().any(|p| p.id == 13));
+        let repeat = client.dispatch(&app, 34, 1, &claim, now + 4)?;
+        assert!(!repeat.iter().any(|p| matches!(p.id, 14 | 37)));
+        s = client.session;
         let retry = app.dispatch(&mut s, 34, &claim, now + 4)?;
         assert_eq!(retry[0], ack(id, 0));
         assert_eq!(retry[1].id, 13);

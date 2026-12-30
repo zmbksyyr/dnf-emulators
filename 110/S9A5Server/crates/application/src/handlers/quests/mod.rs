@@ -28,11 +28,11 @@ use std::collections::BTreeMap;
 use wire::{Packet, equipment, inventory, quests};
 
 #[derive(Debug)]
-pub(crate) struct SpecialEquipmentBagFull;
+pub(crate) struct QuestEquipmentBagFull;
 
-impl std::fmt::Display for SpecialEquipmentBagFull {
+impl std::fmt::Display for QuestEquipmentBagFull {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("主线特殊装备奖励空间不足")
+        f.write_str("主线装备奖励空间不足")
     }
 }
 

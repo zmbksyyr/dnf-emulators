@@ -32,10 +32,10 @@ impl Session {
                 vec![skills::moved(from, to)]
             }
             29 => {
-                let changes = crate::diagnostics::parsed(changes(b))?;
+                let (changes, batch) = crate::diagnostics::parsed(changes(b))?;
                 let (packets, role) = db.change(id, |r| {
                     r.learn(c, &changes)?;
-                    let mut reply = vec![skills::learned(r, c, &changes)?, skills::book(r, c)?];
+                    let mut reply = vec![skills::learned(r, c, &changes, batch)?, skills::book(r, c)?];
                     if !c.experience.is_empty() {
                         reply.push(wire::character::experience(r, c)?);
                     }

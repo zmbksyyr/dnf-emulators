@@ -19,7 +19,7 @@ pub fn shortcut(b: &[u8]) -> Result<(u8, u8)> {
     Ok((fields[1], fields[2]))
 }
 
-pub fn changes(b: &[u8]) -> Result<Vec<(u16, i16)>> {
+pub fn changes(b: &[u8]) -> Result<(Vec<(u16, i16)>, bool)> {
     ensure!(b.len() >= 3, "技能请求不完整");
     let base = 3 + 4 * usize::from(b[1]);
     let len = if b.len() == base + 1 || b.len() == base + 5 {
@@ -28,13 +28,13 @@ pub fn changes(b: &[u8]) -> Result<Vec<(u16, i16)>> {
         base
     };
     let fields = checked(b, len)?;
-    ensure!(
-        fields[0] == 0 && fields[base - 1..].iter().all(|v| *v == 0),
-        "无效技能页"
-    );
+    let tail = &fields[base - 1..];
+    let batch = fields[1] > 1 && tail == [1, 0];
+    ensure!(fields[0] == 0 && (batch || matches!(tail, [0] | [0, 0])), "无效技能页或学习模式");
     let mut changes = vec![];
     for row in fields[2..base - 1].as_chunks::<4>().0 {
         ensure!(row[2] <= 1 && row[3] > 0, "无效技能等级");
+        ensure!(!batch || row[2] == 0, "批量学习模式不能退还技能");
         changes.push((
             u16at(row, 0)?,
             if row[2] == 1 {
@@ -44,7 +44,22 @@ pub fn changes(b: &[u8]) -> Result<Vec<(u16, i16)>> {
             },
         ))
     }
-    Ok(changes)
+    Ok((changes, batch))
+}
+
+#[test]
+fn skill_batch_flag_requires_multiple_positive_changes_on_the_main_page() {
+    let batch = [0, 2, 6, 0, 0, 2, 7, 0, 0, 3, 1, 0];
+    assert_eq!(changes(&batch).unwrap(), (vec![(6, 2), (7, 3)], true));
+    for (at, value) in [(0, 1), (4, 1), (8, 1), (9, 0), (10, 2), (11, 1)] {
+        let mut invalid = batch;
+        invalid[at] = value;
+        assert!(changes(&invalid).is_err());
+    }
+    assert!(changes(&batch[..11]).is_err());
+    assert!(changes(&[0, 1, 6, 0, 0, 1, 1, 0]).is_err());
+    assert!(changes(&[0, 0, 1, 0]).is_err());
+    assert_eq!(changes(&[0, 2, 6, 0, 0, 2, 7, 0, 1, 3, 0, 0]).unwrap(), (vec![(6, 2), (7, -3)], false));
 }
 
 #[test]
@@ -54,9 +69,9 @@ fn skill_fields_preserve_slot_order_signed_ranks_and_tails() {
     assert!(shortcut(&[0, 4, 9, 255, 255, 255, 255, 1]).is_err());
     assert_eq!(
         changes(&[0, 2, 6, 0, 0, 2, 7, 0, 1, 3, 0]).unwrap(),
-        vec![(6, 2), (7, -3)]
+        (vec![(6, 2), (7, -3)], false)
     );
-    assert_eq!(changes(&[0, 1, 6, 0, 0, 1, 0, 0]).unwrap(), vec![(6, 1)]);
+    assert_eq!(changes(&[0, 1, 6, 0, 0, 1, 0, 0]).unwrap(), (vec![(6, 1)], false));
     assert!(changes(&[0, 1, 6, 0, 1, 0, 0]).is_err());
     assert!(changes(&[0, 1, 6, 0, 0, 1, 0, 1]).is_err());
 }

@@ -214,10 +214,19 @@ impl App {
                                 native.is_some_and(|q| q.force_trade_attach),
                                 tx.now_secs(),
                             ).map_err(|err| {
-                                if native.is_some_and(|q| q.fixed_story_special_equipment)
-                                    && err.is::<game::inventory::BagFull>()
-                                {
-                                    err.context(SpecialEquipmentBagFull)
+                                if !err.is::<game::inventory::BagFull>() {
+                                    return err;
+                                }
+                                // 到达城镇后按当前职业给一把武器和五件防具，缺一件或混有固定奖励均不匹配。
+                                let class_gear = town_bundle && gold == 0 && entry.items.is_empty()
+                                    && native.is_some_and(|q| !q.episode_town && matches!(q.objective, Objective::ReachTown(_)))
+                                    && character_rewards.len() == 6
+                                    && [0, 2, 3, 4, 5, 6].into_iter().all(|slot| character_rewards.iter().any(|reward| {
+                                        reward.quantity == 1 && self.resources.items.get(reward.template)
+                                            .is_ok_and(|item| item.ordinary_shop_equipment() && item.equipment_slot == Some(slot))
+                                    }));
+                                if class_gear || native.is_some_and(|q| q.fixed_story_special_equipment || q.fixed_story_accessories) {
+                                    err.context(QuestEquipmentBagFull)
                                 } else {
                                     err
                                 }

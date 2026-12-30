@@ -218,10 +218,14 @@ impl App {
             let id = s.selected.context("缺少修理请求角色")?;
             return self.edit_player_assets(id, |_, assets, _| {
                 let catalog = &self.resources.items;
+                let before_gold = assets.gold;
                 let changed = assets.repair_equipment(catalog, request.target)?;
                 let mut packets = vec![request.ack(assets.gold)?];
                 for position in changed {
                     packets.push(request.update(position, assets, catalog)?);
+                }
+                if assets.gold != before_gold {
+                    packets.push(inventory::gold_update(assets));
                 }
                 Ok(packets)
             });

@@ -48,7 +48,7 @@ pub fn reset_done() -> Packet {
     a(crate::character::SKILL_INIT, [1, 0, 1])
 }
 
-pub fn learned(r: &Role, c: &Catalog, changes: &[(u16, i16)]) -> Result<Packet> {
+pub fn learned(r: &Role, c: &Catalog, changes: &[(u16, i16)], batch: bool) -> Result<Packet> {
     let (sp, tp) = r.points(c)?;
     let mut ack = vec![1, 0];
     ack.extend(sp.to_le_bytes());
@@ -64,6 +64,6 @@ pub fn learned(r: &Role, c: &Catalog, changes: &[(u16, i16)]) -> Result<Packet> 
         ack.extend(id.to_le_bytes());
         ack.extend([row.level, 0])
     }
-    ack.push(0);
+    ack.push(u8::from(batch));
     Ok(a(29, ack))
 }

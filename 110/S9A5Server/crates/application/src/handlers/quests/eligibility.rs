@@ -132,6 +132,14 @@ impl App {
                     && states.get(&previous.progress.id).is_some_and(|p| p.claimed),
                 "先结算并领取当前剧情任务"
             );
+            // 同版确认的两条觉醒授予接续须返回城镇后接取。
+            ensure!(
+                !matches!(
+                    (previous.progress.client_quest, quest, definition.awakening),
+                    (Some(3355), 21096, Some(1)) | (Some(22467), 22468, Some(3))
+                ),
+                "该觉醒任务须返回城镇后接取"
+            );
         }
         if dungeon_claim && !dungeon_delivery {
             let run = session.solo.as_ref().context("缺少剧情领奖战局")?;
