@@ -2,6 +2,7 @@
 use super::*;
 use crate::TownSpawn;
 
+pub mod guide_entries;
 #[cfg(test)]
 mod tests;
 
