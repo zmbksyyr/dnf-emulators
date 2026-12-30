@@ -24,6 +24,7 @@ use wire::{
 pub struct BattleProgress {
     pub boss: bool,
     pub killed: Option<(u16, u32)>,
+    pub collection_retirements: Vec<(u16, u32)>,
     pub retired_actor: Option<u32>,
     tutorial_exit: Option<(resources::TownSpawn, u16)>,
     pub experience: u32,
@@ -364,6 +365,12 @@ impl App {
                         .get(&(run.dungeon_id(), monster))
                 })
                 .map_or(&[][..], Vec::as_slice);
+            let linked_collections = next.solo.as_ref().map_or_else(Vec::new, |run| {
+                battle_progress.collection_retirements.iter().filter_map(|&(key, monster)| {
+                    self.linked_collection_quest(run, monster).map(|quest| (key, monster, quest))
+                }).collect::<Vec<_>>()
+            });
+            let has_collections = !collections.is_empty() || !linked_collections.is_empty();
             let kill = (battle_progress.experience != 0).then_some(Reward::Kill {
                 base: battle_progress.experience,
                 boss: battle_progress.boss,
@@ -379,7 +386,7 @@ impl App {
                     kill,
                 )
             });
-            if advances.is_empty() && collections.is_empty() && award.is_none() {
+            if advances.is_empty() && !has_collections && award.is_none() {
                 self.db
                     .checkpoint_solo(character, previous_solo, next.solo.as_ref())?;
             } else {
@@ -390,7 +397,7 @@ impl App {
                     run,
                     &advances,
                     &self.resources.quests.client_quests,
-                    !collections.is_empty(),
+                    has_collections,
                     award.as_ref().is_some_and(|(inspect, _)| *inspect),
                     award.map(|(_, apply)| apply),
                     |id| self.is_collection_quest(id),
@@ -404,6 +411,9 @@ impl App {
                                 states,
                                 assets,
                             )?;
+                        }
+                        for &(key, monster, quest) in &linked_collections {
+                            self.grant_collection_items(run, key, monster, &[quest], states, assets)?;
                         }
                         Ok(())
                     },

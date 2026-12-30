@@ -126,6 +126,52 @@ pub(super) fn story_encounter(
     Ok(())
 }
 
+// Q3292 的末房只由首领清零触发第二段影片，且三个战斗随从明确带任务奖励标志。
+pub(super) fn quest_3292_collection_retirements(
+    scene: &mut super::maps::SceneScripts<'_>,
+    path: &str,
+    tokens: &[Token],
+    room: &super::Room,
+) -> bool {
+    if !room.monsters.iter().map(|actor| (
+        actor.ordinal, actor.template, actor.boss, actor.nonblocking, actor.cinematic_retirement,
+    )).eq([
+        (0, 109015047, false, false, false),
+        (1, 109015214, true, false, false),
+        (2, 109015211, false, false, false),
+        (3, 109015048, false, false, false),
+        (4, 63821, true, true, true),
+        (5, 109015679, true, true, true),
+    ]) || room.monsters.iter().any(|actor| actor.ai_character || actor.deferred_parent.is_some())
+    {
+        return false;
+    }
+    let Ok(action) = cinematic::map_action(scene, path, tokens) else { return false };
+    let fields: Vec<_> = sections(&action).collect();
+    let blocks: Vec<_> = fields.split_inclusive(|(tag, _)| matches!(*tag, "[/TRIGGER]" | "[/BEHAVIOR]")).collect();
+    let [start, intro, death, outro] = blocks.as_slice() else { return false };
+    let Some(outro_movie) = movie(outro) else { return false };
+    // 该 ACT 的计数条件在 CHECKUP 内，并显式启用一次性触发器。
+    let boss_dead = matches!(*death, [
+        ("[TRIGGER]", []), ("[LIMIT]", [limit]), ("[ENABLE]", [enabled]),
+        ("[WHICH MONSTER]", []), ("[CHECKUP]", []), ("[IS INDEX]", [target]),
+        ("[/IS INDEX]", []), ("[CHECKED NO]", []), ("[==]", [count]),
+        ("[/CHECKUP]", []), ("[DO BEHAVIOR]", [owner, behavior]), ("[/TRIGGER]", []),
+    ] if integer(limit) == Some(1) && word(enabled) == Some("ON")
+        && integer(target) == Some(109015214) && integer(count) == Some(0)
+        && word(owner) == Some("ME") && integer(behavior) == Some(1));
+    if !startup(start) || movie(intro).and_then(integer) != Some(523)
+        || !boss_dead || integer(outro_movie) != Some(524)
+    {
+        return false;
+    }
+    let Ok(movie) = cinematic::read_movie(scene, outro_movie) else { return false };
+    let expected = [(0, true), (2, true), (3, true), (4, false), (5, false)];
+    cinematic::matches_cast(&movie, room, 1, &expected).unwrap_or(false)
+        && cinematic::matches_sequence(&movie, room.map,
+            &[(0, true), (2, true), (3, true), (5, false), (4, false)]).unwrap_or(false)
+}
+
 pub(super) fn interpret(
     scene: &mut super::maps::SceneScripts<'_>,
     path: &str,

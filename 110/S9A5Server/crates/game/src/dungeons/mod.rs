@@ -44,6 +44,7 @@ pub struct Defeat {
     pub boss: bool,
     pub cinematic_retirement: bool,
     pub retired_keys: Vec<u16>,
+    pub collection_retirements: Vec<(u16, u32)>,
     pub template: u32,
     pub experience: u32,
     pub drops: Vec<Drop>,
@@ -641,6 +642,7 @@ impl Run {
             return Ok(None);
         }
         let mut retired_keys = Vec::new();
+        let mut collection_retirements = Vec::new();
         if monster.boss && !room.boss_retirements.is_empty() {
             let survivors = self
                 .keys
@@ -655,6 +657,14 @@ impl Run {
                 })
                 .collect::<Vec<_>>();
             if survivors.len() > room.boss_retirement_threshold {
+                if grants_drops && !room.boss_collection_retirements.is_empty() {
+                    collection_retirements = self.keys.iter().zip(actors)
+                        .filter_map(|(&key, actor)| {
+                            (survivors.contains(&key)
+                                && room.boss_collection_retirements.contains(&actor.ordinal))
+                                .then_some((key, actor.template))
+                        }).collect();
+                }
                 self.killed.extend(survivors.iter().copied());
                 retired_keys = survivors;
             }
@@ -738,6 +748,7 @@ impl Run {
             boss: monster.boss,
             cinematic_retirement: cinematic && monster.cinematic_retirement,
             retired_keys,
+            collection_retirements,
             template: monster.template,
             experience: if grants_drops { monster.experience } else { 0 },
             drops,

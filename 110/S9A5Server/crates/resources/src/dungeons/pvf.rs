@@ -691,6 +691,7 @@ impl SoloDungeon {
                 return_gate,
                 return_movie,
                 boss_retirements,
+                boss_collection_retirements: Vec::new(),
                 boss_retirement_threshold,
                 boss_display_retirement: None,
                 scripted_retirements: Box::new([]),
@@ -705,6 +706,13 @@ impl SoloDungeon {
                 room.quest_scene_dummy = objects::quest_scene_dummy(&mut scene, tokens);
             }
             let mut result_actors = Vec::new();
+            if config.id == 46 && cell == finish && entrance.maze_quest == Some(3292)
+                && room.map == 92046 && room.layers.is_empty() && room.boss_retirements.is_empty()
+                && actions::quest_3292_collection_retirements(&mut scene, &path, tokens, &room)
+            {
+                room.boss_retirements = vec![0, 2, 3];
+                room.boss_collection_retirements = vec![0, 2, 3];
+            }
             // 仅在确认首领与随从联动的剧情中登记，外观相似的地图仍可要求逐个击败。
             if cell == boss && fixed_boss && clear.is_none() && !tournament && tutorial.is_none()
                 && let Some(quest) = entrance.maze_quest

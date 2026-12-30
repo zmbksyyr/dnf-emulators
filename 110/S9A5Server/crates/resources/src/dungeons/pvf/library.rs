@@ -150,6 +150,7 @@ impl DungeonLoader<'_> {
                 cell: [0, 0], map, exits: Some(0), warps: Vec::new(), monsters: actors,
                 tournament: None, layers: Vec::new(), return_to_original: false, post_clear_scenes: false,
                 epilogue_retirement: None, return_gate: None, return_movie: None, boss_retirements: Vec::new(),
+                boss_collection_retirements: Vec::new(),
                 boss_retirement_threshold: 0, boss_display_retirement: None, object_rewards: Vec::new(),
                 scripted_clear_delay_ms: None, immediate_origin: false,
                 scripted_retirements: Box::new([]), quest_scene_dummy: None, scripted_warp: None,
