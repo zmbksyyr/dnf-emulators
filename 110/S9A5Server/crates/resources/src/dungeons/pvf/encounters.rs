@@ -383,6 +383,12 @@ fn plain_boss_room_requires_a_fixed_group_without_scripted_actors() -> Result<()
         Ok(death::plain_boss_room(10, map, &actors))
     };
     assert!(group(&map)?);
+    let actors = read_monsters(&map, None, 1, &catalog, None)?;
+    assert!(!death::fixed_boss_group(10, &map, &actors, "[normal]"));
+    let mut ordinary = map.clone();
+    ordinary[3] = w("[normal]");
+    assert!(death::fixed_boss_group(10, &ordinary, &actors, "[normal]"));
+    assert!(!death::fixed_boss_group(11, &ordinary, &actors, "[normal]"));
     for (pos, other) in [(1, int(9)), (3, w("[normal]")), (14, w("[named]")),
         (14, w("[boss]")), (24, w("[normal]"))]
     {

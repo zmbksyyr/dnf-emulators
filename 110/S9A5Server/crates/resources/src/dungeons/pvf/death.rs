@@ -54,6 +54,11 @@ pub fn death_movies(
 
 // 只接受原图直接摆放的普通随从。解析后同为战斗目标的精英和演出替身不能混入名单。
 pub(super) fn plain_boss_room(dungeon: u32, map: &[Token], actors: &[Monster]) -> bool {
+    fixed_boss_group(dungeon, map, actors, "[boss]")
+}
+
+// 迷宫里的固定首领格也可能引用普通类型地图，类型须与对应剧情相符。
+pub(super) fn fixed_boss_group(dungeon: u32, map: &[Token], actors: &[Monster], expected: &str) -> bool {
     if actors.len() < 2 || actors.iter().filter(|m| m.boss).count() != 1
         || actors.iter().any(|m| m.ai_character || m.nonblocking || m.cinematic_retirement
             || m.deferred_parent.is_some())
@@ -63,7 +68,7 @@ pub(super) fn plain_boss_room(dungeon: u32, map: &[Token], actors: &[Monster]) -
     let fields: Vec<_> = sections(map).collect();
     if fields.iter().any(|(tag, _)| matches!(*tag, "[basic action]" | "[monster team]" | "[ai character]"))
         || !matches!(super::field(&fields, "[dungeon]"), [id] if positive(id) == Some(dungeon))
-        || !matches!(super::field(&fields, "[type]"), [kind] if word(kind) == Some("[boss]"))
+        || !matches!(super::field(&fields, "[type]"), [kind] if word(kind) == Some(expected))
     {
         return false;
     }

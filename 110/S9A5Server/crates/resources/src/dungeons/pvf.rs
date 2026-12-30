@@ -595,6 +595,7 @@ impl SoloDungeon {
             {
                 room.quest_scene_dummy = objects::quest_scene_dummy(&mut scene, tokens);
             }
+            let mut first_follower = 0;
             let mut result_actor = None;
             // 仅在确认首领与随从联动的剧情中登记，外观相似的地图仍可要求逐个击败。
             if cell == boss && fixed_boss && clear.is_none() && !tournament && tutorial.is_none()
@@ -605,6 +606,17 @@ impl SoloDungeon {
                 && match (quest, map) {
                     (13115, 100004705) | (13121, 100004737) | (13130, 100004801) =>
                         death::plain_boss_room(config.id, tokens, &room.monsters),
+                    (12954, 100005273) | (12970, 100005401) | (13456, 100005689) => {
+                        // 首领前面的普通敌人单独结算，不随同模板的首领一起撤下。
+                        let (boss, total, kind) = match quest {
+                            12954 => (2, 5, "[normal]"),
+                            12970 => (1, 5, "[normal]"),
+                            _ => (1, 9, "[boss]"),
+                        };
+                        first_follower = boss as u32 + 1;
+                        room.monsters.len() == total && room.monsters[boss].boss
+                            && death::fixed_boss_group(config.id, tokens, &room.monsters, kind)
+                    }
                     (13140, 100004865) | (13150, 100004937) =>
                         room.monsters.len() == 6 && room.monsters[0].boss
                             && death::plain_boss_room(config.id, tokens, &room.monsters),
@@ -623,7 +635,8 @@ impl SoloDungeon {
                 }
                 && death::no_death_movies(&mut scene, &room.monsters, &monsters).unwrap_or(false)
             {
-                room.boss_retirements = room.enemies().filter(|m| !m.boss).map(|m| m.ordinal).collect();
+                room.boss_retirements = room.enemies().filter(|m| !m.boss && m.ordinal >= first_follower)
+                    .map(|m| m.ordinal).collect();
                 if let Some(ordinal) = result_actor {
                     room.scripted_retirements = Box::new([(map, ordinal)]);
                 }
