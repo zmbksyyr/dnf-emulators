@@ -71,3 +71,14 @@ s.channelId=chan;ap.apEvent(s,'login');
 const last=[...inbox.values()][3];mail(s,{u32:()=>last.id});assert.equal(notified[12],1);attempt(3,false);assert.equal(award,4);
 attempt(0,false);
 assert.equal(award,4);console.log('PASS',chan,cases,'PVF login frames, 4 tiers, invalid input, closed contexts, duplicates, full bag, cross-day, stale session, receipt rollback, mailbox sync');
+
+// Jar credit requires a confirmed source from an eligible NPC.
+s.ch={id:202,level:60,kv:new Map()};s.data={};ap.apEvent(s,'login');
+const start=get().total;
+ap.apSpecial(s,'jar',undefined);
+assert.equal(get().total,start);
+pvf.npcs={shop:no=>no===9?{items:[7125]}:null};
+ap.apSpecial(s,'jar',7010);
+assert.equal(get().total,start);
+ap.apSpecial(s,'jar',7125);
+assert.equal(get().total,start+1);

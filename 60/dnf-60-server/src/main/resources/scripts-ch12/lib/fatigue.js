@@ -364,6 +364,8 @@ function apClear(s,d,rank) {
 function apSpecial(s,kind,id) {
   try {
     if (kind==='jar') {
+      // A missing source cannot establish eligibility for the jar task.
+      if (!Number.isSafeInteger(id) || id < 1) return;
       const found=[9,13,14,23,27].some(no=>{
         const shop=pvf.npcs.shop(no);return shop && Array.from(shop.items).includes(id);
       });
