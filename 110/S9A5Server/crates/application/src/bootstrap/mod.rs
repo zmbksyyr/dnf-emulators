@@ -44,6 +44,7 @@ pub(crate) struct Resources {
     pub(crate) items: ItemCatalog,
     pub(crate) milestones: MilestoneCatalog,
     pub(crate) quests: quests::QuestIndex,
+    pub(crate) synopses: BTreeMap<u32, u32>,
     pub(crate) account_warehouse_rules: Option<account_warehouse::Catalog>,
     pub(crate) vendor: Option<Vendor>,
     pub(crate) town_shops: resources::shops::Catalog,
@@ -220,6 +221,8 @@ impl App {
             )
         };
         profile.count(native_quests.definitions().len());
+        let synopses = archive.as_mut().map(resources::quests::load_synopses)
+            .transpose()?.unwrap_or_default();
         profile.resources("quests_shops", archive.as_mut());
         profile.begin("workshop");
         let equipment = equipment::EquipmentRules::load(archive.as_mut(), &mut items)?;
@@ -544,6 +547,7 @@ impl App {
             items,
             milestones,
             quests,
+            synopses,
             account_warehouse_rules,
             vendor: config.vendor.clone(),
             town_shops,

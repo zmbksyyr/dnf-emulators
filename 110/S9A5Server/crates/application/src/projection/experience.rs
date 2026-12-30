@@ -5,6 +5,9 @@ use wire::{Packet, Templates, character};
 
 pub(crate) fn selected(templates: &Templates, role: &Role) -> Result<Vec<Packet>> {
     let mut packets = templates.role_template(role)?.select.clone();
+    packets.retain(|packet| {
+        packet.kind != 0 || packet.id != wire::NotiPacketType::SYNOPSIS_TABLE_INFO as u16
+    });
     if role.created {
         let response = packets
             .iter_mut()

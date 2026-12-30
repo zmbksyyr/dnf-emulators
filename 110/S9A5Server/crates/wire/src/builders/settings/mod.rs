@@ -13,6 +13,39 @@ pub fn skipped_cinematics(role: &game::Role) -> Result<Packet> {
     Ok(n(1352, body))
 }
 
+pub fn read_synopses(ids: &std::collections::BTreeSet<u32>) -> Result<Packet> {
+    let count = u16::try_from(ids.len())?;
+    ensure!(!ids.contains(&0), "已读梗概编号无效");
+    let mut body = Vec::with_capacity(3 + 4 * usize::from(count));
+    body.push(0);
+    body.extend(count.to_le_bytes());
+    for id in ids {
+        body.extend(id.to_le_bytes());
+    }
+    Ok(n(crate::NotiPacketType::SYNOPSIS_TABLE_INFO as u16, body))
+}
+
+#[test]
+fn synopsis_read_checks_exact_request_and_sorted_reply() -> Result<()> {
+    use crate::settings::parse_synopsis_read;
+    use std::collections::BTreeSet;
+
+    let mut body = [0; 17];
+    body[..13].fill(0x85);
+    body[13..].copy_from_slice(&756u32.to_le_bytes());
+    assert_eq!(parse_synopsis_read(&body)?, 756);
+    assert!(parse_synopsis_read(&body[..16]).is_err());
+    assert!(parse_synopsis_read(&[0; 18]).is_err());
+    assert!(parse_synopsis_read(&[0; 21]).is_err());
+    assert!(parse_synopsis_read(&[0; 17]).is_err());
+    assert_eq!(
+        read_synopses(&BTreeSet::from([756, 42]))?,
+        n(2318, [0, 2, 0, 42, 0, 0, 0, 244, 2, 0, 0])
+    );
+    assert!(read_synopses(&BTreeSet::from([0])).is_err());
+    Ok(())
+}
+
 pub fn character_options(options: &[u8; 1024]) -> Packet {
     let mut body = Vec::with_capacity(1028);
     body.extend(1024u32.to_le_bytes());

@@ -84,8 +84,13 @@ pub(crate) fn enter(
     if !r.skipped_cinematics.is_empty() {
         out.push(wire::settings::skipped_cinematics(r)?);
     }
+    if !r.read_synopses.is_empty() {
+        out.push(wire::settings::read_synopses(&r.read_synopses)?);
+    }
     for base in &t.town {
-        if base.id == 1352 {
+        if base.id == 1352
+            || (base.kind == 0 && base.id == wire::NotiPacketType::SYNOPSIS_TABLE_INFO as u16)
+        {
             continue;
         }
         let mut p = base.clone();

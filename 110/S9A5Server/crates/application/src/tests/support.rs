@@ -35,6 +35,7 @@ impl App {
                         last_town: None,
                         pending_tutorial: None,
                         skipped_cinematics: Default::default(),
+                        read_synopses: Default::default(),
                         clear_potion: None,
                     };
                     role.refresh(c, false)?;
