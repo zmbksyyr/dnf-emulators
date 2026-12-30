@@ -942,6 +942,84 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "需要本版原始资源"]
+    fn v50_seon_drop_groups_and_rates_keep_the_actual_difficulty_cache() -> Result<()> {
+        use crate::dungeons::{DungeonLoader, PvfDungeon, SoloDungeon};
+
+        let path = std::path::PathBuf::from(std::env::var_os("S9A5_PVF_INPUT").unwrap());
+        let mut archive = Archive::open(&path)?;
+        let mut items = ItemCatalog::parse(b"[]")?;
+        items.merge_from_pvf(&mut archive)?;
+        let source = PvfDungeon {
+            id: 100003307, town: 168, area: 5, selection: 0, maze: 0,
+            drops: Default::default(), clear_experience: None,
+        };
+        let list = archive.shared_list("list/dungeon.lst")?;
+        let tokens = archive.read_tokens(&resource_path("dungeon", &list[&(source.id as i32)]))?;
+        let fields: Vec<_> = sections(&tokens).collect();
+        let raw = block(&fields, "[difficulty dropitem group list]", "[/difficulty dropitem group list]")
+            .context("缺少神界原生掉落组")?;
+        let groups: Vec<_> = raw.split(|(tag, _)| *tag == "[group info]").skip(1).map(|rows| {
+            let end = rows.iter().position(|(tag, _)| *tag == "[/group info]")
+                .context("缺少神界掉落组结束声明")?;
+            Ok(&rows[..end])
+        }).collect::<Result<_>>()?;
+        let columns: [&[i32]; 5] = [
+            &[1, 10901, 5, 20002, 20004, 20006, 20007, 20044],
+            &[1, 10901, 6, 20002, 20004, 20006, 20007, 20010, 20044],
+            &[1, 10901, 6, 20002, 20004, 20006, 20007, 20010, 20044],
+            &[1, 10901, 7, 20002, 20004, 20006, 20007, 20010, 20044, 20008],
+            &[1, 10901, 8, 20002, 20004, 20006, 20007, 20010, 20044, 20009, 20005],
+        ];
+        assert_eq!(groups.len(), columns.len());
+
+        // 独立读取每个原始组和每列倍率，作为共享装配缓存的对照。
+        let mut expected = Vec::new();
+        for (column, group) in groups.into_iter().enumerate() {
+            assert_eq!(numbers(field(group, "[item index]"))?, [10326880, 10326884]);
+            assert_eq!(numbers(field(group, "[normal group index]"))?.as_slice(), columns[column]);
+            let mut native = vec![("[dungeon type]", field(&fields, "[dungeon type]")),
+                ("[difficulty dropitem group list]", &[]), ("[group info]", &[])];
+            native.extend_from_slice(group);
+            native.extend([("[/group info]", &[][..]), ("[/difficulty dropitem group list]", &[])]);
+            let mut tables = None;
+            let parsed = DropGroups::load(&mut archive, &native, &mut tables, &mut BTreeMap::new())?
+                .context("缺少可装配的神界分组")?;
+            // 两个代理分别是装备和材料。装备固定用 10901，分档差异在后一组。
+            assert_eq!(parsed.equipment, [10901]);
+            assert_eq!(&parsed.materials[1..], &columns[column][3..]);
+            let equipment = parsed.equipment_pool(&parsed.equipment, &items);
+            let materials = parsed.materials(&mut archive, &mut items, &mut Materials::default())?
+                .context("缺少可装配的神界材料池")?;
+            let rates = DropRates::load(&mut archive, column)?;
+            expected.push((equipment, materials, rates.at(140, 0)?, rates.at(140, 1)?, rates.at(140, 2)?));
+        }
+        assert!(expected.iter().all(|(equipment, ..)| equipment == &expected[0].0));
+        assert!(expected[0].1 != expected[4].1);
+        let mut loader = DungeonLoader::new(&mut archive, None, None);
+        let mut high = None::<SoloDungeon>;
+        for difficulty in [4u8, 0, 1, 2, 3, 4] {
+            let route = loader.seon_variant_for_test(&source, &mut items, difficulty)?;
+            assert_eq!(route.designated_difficulty(), Some(difficulty));
+            let (equipment, materials, gold_rate, material_rate, equipment_rate) = &expected[difficulty as usize];
+            let gear = route.equipment_drops.as_ref().context("缺少神界装备池")?;
+            let material = route.material_drops.as_ref().context("缺少神界材料池")?;
+            assert!(gear.normal.as_ref() == equipment && gear.ordinary.is_empty());
+            assert!(material.pool.as_ref() == materials.as_ref());
+            assert_eq!(route.gold_drops.as_ref().context("缺少神界金币")?.rates, *gold_rate);
+            assert_eq!(material.rates[&140], *material_rate);
+            assert_eq!(gear.rates[&140], *equipment_rate);
+            if let Some(first) = high.as_ref().filter(|_| difficulty == 4) {
+                assert!(route == *first);
+                assert!(Arc::ptr_eq(&gear.normal, &first.equipment_drops.as_ref().unwrap().normal));
+            } else if difficulty == 4 {
+                high = Some(route);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     #[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本 PVF"]
     fn v50_native_pool_routes() -> Result<()> {
         use crate::dungeons::{DungeonLoader, PvfDungeon};

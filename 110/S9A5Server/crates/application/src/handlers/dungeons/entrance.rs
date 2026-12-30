@@ -12,10 +12,13 @@ use wire::{
     town::{permission, scene},
 };
 
+// 每张图的最高展示难度与当前是否有可选档位。仅展示项不能参与入场或退图恢复。
+type PermissionRows = BTreeMap<u32, (u8, bool)>;
+
 impl Session {
-    fn standard_solo_permissions(catalog: &Catalog, routes: &[(u32, u8)]) -> Packet {
+    fn standard_solo_permissions(catalog: &Catalog, routes: &PermissionRows) -> Packet {
         let mut allowed = permission(catalog, false);
-        for &(dungeon, maximum) in routes {
+        for (&dungeon, &(maximum, _)) in routes {
             add_permission(&mut allowed, dungeon, maximum);
         }
         allowed
@@ -33,12 +36,14 @@ impl Session {
         (self.scene == Scene::SoloSelection).then_some((self.loc.town, self.loc.area))
     }
 
-    fn open_solo(&mut self, catalog: &Catalog, routes: Vec<(u32, u8)>) -> Result<Vec<Packet>> {
+    fn open_solo(&mut self, catalog: &Catalog, routes: PermissionRows) -> Result<Vec<Packet>> {
         let character = self.selected.context("缺少选图角色")?;
         let allowed = Self::standard_solo_permissions(catalog, &routes);
         self.scene = Scene::SoloSelection;
         self.solo_death_deadline = None;
-        self.solo_choices = routes.into_iter().map(|(id, _)| id).collect();
+        self.solo_choices = routes.into_iter()
+            .filter_map(|(id, (_, eligible))| eligible.then_some(id))
+            .collect();
         let mut packets = vec![a(15, [1]), allowed, scene(character, 1)];
         packets.extend(crate::projection::towns::loading());
         Ok(packets)
@@ -205,23 +210,21 @@ impl App {
         completed: &[u32],
         active: &[u32],
         fame: u32,
-    ) -> Result<Vec<(u32, u8)>> {
+    ) -> Result<PermissionRows> {
+        let mut rows = PermissionRows::new();
         if routes.is_empty() {
-            return Ok(Vec::new());
+            return Ok(rows);
         }
         let level = level.context("缺少普通副本角色等级")?;
-        let mut allowed = BTreeMap::<u32, u8>::new();
-        for route in routes
-            .iter()
-            .filter(|route| route.allows_entry_with_fame(level, completed, active, fame))
-        {
-            let difficulty = route.maximum_difficulty();
-            allowed
-                .entry(route.id)
-                .and_modify(|maximum| *maximum = (*maximum).max(difficulty))
-                .or_insert(difficulty);
+        for route in routes {
+            let eligible = route.allows_entry_with_fame(level, completed, active, fame);
+            if eligible || route.visible_on_seon_menu(level, completed, active) {
+                let (maximum, selectable) = rows.entry(route.id).or_default();
+                *maximum = (*maximum).max(route.maximum_difficulty());
+                *selectable |= eligible;
+            }
         }
-        Ok(allowed.into_iter().collect())
+        Ok(rows)
     }
 
     pub(crate) fn solo_permissions(&self, session: &Session) -> Result<Packet> {
@@ -276,7 +279,7 @@ impl App {
                     "职业教程副本与当前角色不符"
                 );
                 let tutorial = self.solo_tutorial(id).context("缺少当前职业教程副本")?;
-                vec![(id, tutorial.maximum_difficulty())]
+                PermissionRows::from([(id, (tutorial.maximum_difficulty(), true))])
             } else {
                 let routes = if let Some(retry) = next.solo_retry {
                     let mut routes = self.solo_routes_here(next, None);

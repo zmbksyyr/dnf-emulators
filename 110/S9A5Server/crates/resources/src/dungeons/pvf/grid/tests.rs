@@ -143,9 +143,15 @@ fn ordinary_fame_requires_explicit_consistent_normal_value() {
     let mut rows = block(86, 0);
     rows.extend(block(87, 1));
     rows.extend(block(87, 1));
-    for scope in ["[mode]", "[channel kind]"] {
+    for scope in ["[worldmap index]", "[wolrdmap index]"] {
+        let mut world = block(100002950, 4176);
+        world.splice(1..1, [tag(scope), number(324)]);
+        assert_eq!(read_normal_fame(&world)[&100002950], Some(4176));
+    }
+    for scope in ["[mode]", "[channel kind]", "[channel enter min fame]"] {
         let mut scoped = block(87, 0);
-        scoped.insert(1, tag(scope));
+        scoped.splice(1..1, [tag(scope), number(1)]);
+        assert!(read_normal_fame(&scoped).is_empty(), "{scope}");
         rows.extend(scoped);
     }
     let mut incomplete = block(92, 0);

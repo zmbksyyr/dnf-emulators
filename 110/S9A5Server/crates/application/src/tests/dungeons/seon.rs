@@ -52,11 +52,19 @@ fn v50_rain_waterfall_seon_permissions_and_four_room_entry_then_abandon() -> Res
 
     // 旧测试角色的名望底值用于隔离档位边界。生产资源阈值和选图规则没有改写。
     app.resources.catalog.fame = 23258;
-    let (_, denied) = rain_region(&app, 5, 100)?;
-    assert_eq!(permission_level(&denied, RAIN), None);
+    let (mut below, denied) = rain_region(&app, 5, 100)?;
+    assert_eq!(permission_level(&denied, RAIN), Some(4));
+    let displayed = app.dispatch(&mut below, 15, &[0; 4], 100)?;
+    assert_eq!(permission_level(&displayed, RAIN), Some(4));
+    assert!(!below.solo_choices().contains(&RAIN));
+    let mut locked = [0; 25];
+    locked[..4].copy_from_slice(&RAIN.to_le_bytes());
+    assert!(app.dispatch(&mut below, 16, &locked, 100).is_err());
+    app.dispatch(&mut below, 132, &[], 100)?;
+    assert!(app.db.solo_run(2, RAIN)?.is_none());
     app.resources.catalog.fame = 42820;
     let (_, lower) = rain_region(&app, 5, 101)?;
-    assert_eq!(permission_level(&lower, RAIN), Some(3));
+    assert_eq!(permission_level(&lower, RAIN), Some(4));
     app.resources.catalog.fame = 42821;
     let (_, elsewhere) = rain_region(&app, 1, 102)?;
     assert_eq!(permission_level(&elsewhere, RAIN), None);
@@ -261,6 +269,129 @@ fn v50_seon_six_dungeons_keep_five_native_difficulties_and_gate_identity() -> Re
             assert!(app.db.solo_run(2, id)?.is_none());
             now += 2;
         }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
+fn v50_seon_each_fame_threshold_is_rechecked_on_entry_and_resume() -> Result<()> {
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig { path: std::env::var_os("S9A5_PVF_INPUT").unwrap().into() }),
+        ..Config::default()
+    })?;
+    let history = app.wire.characters[1].town.iter_mut().find(|packet| packet.id == 342).unwrap();
+    let count = u32at(&history.body, 0)? + 3;
+    history.body[..4].copy_from_slice(&count.to_le_bytes());
+    history.body.extend([21191u32, 21194, 21237].into_iter().flat_map(u32::to_le_bytes));
+
+    let mut now = 300;
+    for (difficulty, required) in [23259, 29369, 33989, 38095, 42821].into_iter().enumerate() {
+        let difficulty = difficulty as u8;
+        let mut entry = [0; 25];
+        entry[..4].copy_from_slice(&RAIN.to_le_bytes());
+        entry[4] = difficulty;
+        app.resources.catalog.fame = required - 1;
+        let (_, lower) = rain_region(&app, 5, now)?;
+        assert_eq!(permission_level(&lower, RAIN), Some(4));
+
+        app.resources.catalog.fame = required;
+        let (mut session, exact) = rain_region(&app, 5, now + 1)?;
+        assert_eq!(permission_level(&exact, RAIN), Some(4));
+        let opened = app.dispatch(&mut session, 15, &[0; 4], now + 2)?;
+        assert_eq!(permission_level(&opened, RAIN), Some(4));
+        let choices = session.solo_choices().to_vec();
+        app.resources.catalog.fame = required - 1;
+        assert!(app.dispatch(&mut session, 16, &entry, now + 3).is_err());
+        assert_eq!(session.scene, Scene::SoloSelection);
+        assert_eq!(session.solo_choices(), choices);
+        assert!(app.db.solo_run(2, RAIN)?.is_none());
+        app.resources.catalog.fame = required;
+        app.dispatch(&mut session, 16, &entry, now + 4)?;
+        let saved = app.db.solo_run(2, RAIN)?.context("缺少神界原局")?;
+        assert_eq!((saved.maze(), saved.difficulty), (Some(0), difficulty));
+
+        let (mut resumed, _) = rain_region(&app, 5, now + 5)?;
+        app.dispatch(&mut resumed, 15, &[0; 4], now + 6)?;
+        app.resources.catalog.fame = required - 1;
+        assert!(app.dispatch(&mut resumed, 16, &entry, now + 7).is_err());
+        assert_eq!(app.db.solo_run(2, RAIN)?.as_ref(), Some(&saved));
+        app.resources.catalog.fame = required;
+        let mut wrong = entry;
+        wrong[4] = difficulty.checked_sub(1).unwrap_or(1);
+        assert!(app.dispatch(&mut resumed, 16, &wrong, now + 8).is_err());
+        assert_eq!(app.db.solo_run(2, RAIN)?.as_ref(), Some(&saved));
+        app.dispatch(&mut resumed, 16, &entry, now + 9)?;
+        assert_eq!(resumed.solo.as_ref().unwrap().id, saved.id);
+        app.dispatch(&mut resumed, 42, &[], now + 10)?;
+        assert!(app.db.solo_run(2, RAIN)?.is_none());
+
+        // 仅放入通用 C72 完成后已有的再次挑战入口条件，独立复核选图，不模拟神界清场奖励。
+        if difficulty == 2 {
+            resumed.solo_retry = Some(crate::session::SoloRetry { character: 2, dungeon: RAIN, maze: 0, difficulty });
+            let reopened = app.dispatch(&mut resumed, 15, &RAIN.to_le_bytes(), now + 11)?;
+            assert_eq!(permission_level(&reopened, RAIN), Some(4));
+            assert!(app.dispatch(&mut resumed, 16, &wrong, now + 12).is_err());
+            app.resources.catalog.fame = required - 1;
+            assert!(app.dispatch(&mut resumed, 16, &entry, now + 13).is_err());
+            assert_eq!(resumed.solo_retry.unwrap().difficulty, difficulty);
+            assert_eq!(resumed.scene, Scene::SoloSelection);
+            assert!(app.db.solo_run(2, RAIN)?.is_none());
+            app.resources.catalog.fame = required;
+            app.dispatch(&mut resumed, 16, &entry, now + 14)?;
+            let run = resumed.solo.as_ref().unwrap();
+            assert_ne!(run.id, saved.id);
+            assert_eq!((run.maze(), run.difficulty), (Some(0), difficulty));
+            app.dispatch(&mut resumed, 42, &[], now + 15)?;
+        }
+        now += 20;
+    }
+    Ok(())
+}
+
+// 三处菜单在后续普通图任务尚未完成时也有两行，当前角色只能看到这些档位。
+#[test]
+#[ignore = "需要本版原始资源"]
+fn v50_seon_display_keeps_both_rows_without_granting_the_missing_quest() -> Result<()> {
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig { path: std::env::var_os("S9A5_PVF_INPUT").unwrap().into() }),
+        ..Config::default()
+    })?;
+    app.resources.catalog.fame = 35878;
+    for (town, area, prerequisite, first) in [
+        (177u32, 1u32, 21166u32, CLOUD),
+        (168, 6, 21192, 100003308),
+        (168, 7, 21194, 100003310),
+    ] {
+        let history = app.wire.characters[1].town.iter_mut().find(|packet| packet.id == 342).unwrap();
+        let mut completed = wire::quests::known_completed(&history.body)?;
+        completed.retain(|id| !matches!(*id, 21166 | 21185 | 21192 | 21194 | 21221 | 21237));
+        completed.push(prerequisite);
+        history.body = (completed.len() as u32).to_le_bytes().to_vec();
+        history.body.extend(completed.into_iter().flat_map(u32::to_le_bytes));
+        let (mut session, _) = login(&app, 11, 1);
+        let mut position = [0; 13];
+        position[..4].copy_from_slice(&town.to_le_bytes());
+        position[4..8].copy_from_slice(&area.to_le_bytes());
+        let entered = app.dispatch(&mut session, 36, &position, 501)?;
+        let opened = app.dispatch(&mut session, 15, &[0; 4], 502)?;
+        for id in [first, first + 1] {
+            assert_eq!(permission_level(&entered, id), Some(4), "{town}/{area} {id}");
+            assert_eq!(permission_level(&opened, id), Some(4));
+            assert!(!session.solo_choices().contains(&id));
+            let mut request = [0; 25];
+            request[..4].copy_from_slice(&id.to_le_bytes());
+            for difficulty in [0, 4] {
+                request[4] = difficulty;
+                assert!(app.dispatch(&mut session, 16, &request, 503).is_err());
+            }
+            assert!(app.db.solo_run(2, id)?.is_none());
+        }
+        let cancelled = app.dispatch(&mut session, 132, &[], 504)?;
+        assert!(cancelled.contains(&a(132, [1])));
+        assert_eq!(permission_level(&cancelled, first), Some(4));
     }
     Ok(())
 }

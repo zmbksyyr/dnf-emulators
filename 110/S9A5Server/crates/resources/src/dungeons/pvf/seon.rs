@@ -83,6 +83,24 @@ pub(super) fn select_drop_group<'a>(fields: Fields<'a>, difficulty: u8) -> Resul
 }
 
 #[cfg(test)]
+impl DungeonLoader<'_> {
+    /// 仅供原生掉落缓存定向按指定顺序复用装配；普通 configured 仍需拒绝单个神界档位。
+    pub(in crate::dungeons) fn seon_variant_for_test(
+        &mut self, source: &PvfDungeon, items: &mut ItemCatalog, difficulty: u8,
+    ) -> Result<SoloDungeon> {
+        let rules = Rules::load(self.archive, source, &mut self.worlds)?;
+        let list = self.archive.shared_list("list/dungeon.lst")?;
+        let path = list.get(&i32::try_from(source.id)?).context("缺少神界 DGN")?;
+        let tokens = self.archive.read_tokens(&resource_path("dungeon", path))?;
+        let fields = sections(&tokens).collect::<Vec<_>>();
+        let rules = requirements(self.archive, source, rules, &fields, &mut self.preparation.seon_fame)?
+            .into_iter().find(|rules| rules.seon.is_some_and(|(index, _)| index == difficulty))
+            .context("神界难度不存在")?;
+        SoloDungeon::read_pvf(self.archive, source, items, &mut self.preparation, None, rules, Some(&fields))
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -110,8 +128,20 @@ mod tests {
         assert_eq!(grid::read_seon_fame(&unordered)[&7], None);
         let mut conflicting = tokens.clone();
         conflicting[13] = num(51);
-        conflicting.extend(tokens);
+        conflicting.extend(tokens.clone());
         assert_eq!(grid::read_seon_fame(&conflicting)[&7], None);
+        for scope in ["[mode]", "[channel kind]", "[channel enter min fame]", "[worldmap index]", "[wolrdmap index]"] {
+            let mut scoped = tokens.clone();
+            scoped[13] = num(51);
+            scoped.splice(1..1, [token(3, scope), num(1)]);
+            assert!(grid::read_seon_fame(&scoped).is_empty(), "{scope}");
+            scoped.extend(tokens.clone());
+            assert_eq!(grid::read_seon_fame(&scoped)[&7], Some([10, 20, 30, 40, 50]));
+        }
+        let mut story = tokens;
+        story[3] = token(3, "[story mode difficult]");
+        story[14] = token(3, "[/story mode difficult]");
+        assert!(grid::read_seon_fame(&story).is_empty());
     }
 
     #[test]
