@@ -3,6 +3,7 @@ pub mod benefits;
 pub mod experience;
 pub mod harlem;
 pub mod library;
+pub mod scriptorium;
 pub mod storm;
 mod lifecycle;
 #[cfg(test)]

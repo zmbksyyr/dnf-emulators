@@ -14,6 +14,7 @@ mod sudden;
 pub mod advanced;
 pub mod harlem;
 pub mod library;
+pub mod scriptorium;
 pub mod stage;
 pub mod storm;
 #[cfg(test)]
