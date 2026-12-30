@@ -108,8 +108,13 @@ public static class Client110AssetsSkillsModule
         await NoticeAsync(context, seq, Client110EntryPackets.CargoNoticeOpcode, CargoPacket110(assets, 2), token);
         await NoticeAsync(context, seq, Client110EntryPackets.CargoNoticeOpcode, CargoPacket110(assets, 0x31), token);
         await NoticeAsync(context, seq, Client110EntryPackets.CargoNoticeOpcode, CargoPacket110(assets, 12), token);
-        if(BuildAccountMaterialInventoryChangePacket110(null,assets,context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Adventure.Arad,force:true) is {} accountMaterials)
-            await NoticeAsync(context,seq,Client110EntryPackets.CargoNoticeOpcode,accountMaterials,token);
+        // List 44 is shared. An open Fate event also needs the empty snapshot to clear the previous character.
+        var arad = context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Adventure.Arad;
+        var list44 = context.Client110Fate?.Definition is { EventId: LocalFatePackets.EventId, ArchivedEventReactivated: true }
+            ? LocalFateModule.CollectionPacket(assets, arad, client110: true)
+            : BuildAccountMaterialInventoryChangePacket110(null, assets, arad, force: true);
+        if (list44 is not null)
+            await NoticeAsync(context, seq, Client110EntryPackets.CargoNoticeOpcode, list44, token);
         // Native N13 clears the selected container before iterating its rows, including count 0.
         // Emit 188B N13(list=47) (including worn slot 200 / virtual worn slots 201..208) and N13(list=48) on login.
         await NoticeAsync(context, seq, Client110EntryPackets.CargoNoticeOpcode, WeiyangOddBagPacket110(assets), token);
