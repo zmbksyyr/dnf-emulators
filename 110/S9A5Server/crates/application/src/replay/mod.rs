@@ -52,6 +52,8 @@ impl RecentRequests {
         let asset = app.asset_route(op, body);
         let receipt_body = if matches!(asset, Some(AssetRoute::Discard)) {
             &body[..4 + wire::u32at(body, 0)? as usize]
+        } else if op == 21 {
+            wire::shop::Purchase::buy_body(body).unwrap_or(body)
         } else {
             body
         };
