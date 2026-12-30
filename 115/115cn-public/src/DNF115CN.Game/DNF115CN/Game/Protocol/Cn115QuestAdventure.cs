@@ -121,6 +121,8 @@ public sealed partial class Cn115QuestAdventure
 
 	public Cn115AiCompanionService? AiCompanions { get; set; }
 
+	public Cn115DungeonLife? DungeonLife { get; set; }
+
 	public Cn115Marriage? Marriage { get; set; }
 	public Func<GameConnectionState, ushort, byte[], CancellationToken, Task>? ReleasePreviousOtherGroup { get; set; }
 
@@ -2943,14 +2945,14 @@ public sealed partial class Cn115QuestAdventure
 		}
 	}
 
-	private static uint AllocateOrdinaryDropKey(GameConnectionState c, QuestAdventureState run)
+	internal static uint AllocateOrdinaryDropKey(GameConnectionState c, QuestAdventureState run)
 	{
 		uint key = c.NextOrdinaryDrop;
 		if (key == 0u)
 		{
 			key = 1u;
 		}
-		while (run.Drops.ContainsKey(key) || run.DropLayers.ContainsKey(key) || run.PickedDrops.Contains(key))
+		while (run.PlayerDrops.ContainsKey(key) || run.Drops.ContainsKey(key) || run.DropLayers.ContainsKey(key) || run.PickedDrops.Contains(key))
 		{
 			if (key == uint.MaxValue)
 			{
@@ -8140,7 +8142,7 @@ public sealed partial class Cn115QuestAdventure
 						return true;
 					}
 				}
-				if (op == 43 && run != null && run.Loaded && _inventory != null && (_ordinaryRewards != null || run.Drops.Count > 0))
+				if (op == 43 && run != null && run.Loaded && _inventory != null && (_ordinaryRewards != null || run.Drops.Count > 0 || run.PlayerDrops.Count > 0))
 				{
 					if (frame.Length != 37)
 					{
@@ -8658,13 +8660,18 @@ public sealed partial class Cn115QuestAdventure
 								BinaryPrimitives.WriteUInt16LittleEndian(navPlain.AsSpan(12), request10.X);
 								BinaryPrimitives.WriteUInt16LittleEndian(navPlain.AsSpan(14), request10.Y);
 								navPlain[16] = request10.Direction;
-								bool syncedBeforeN30 = !flag15 && (ChannelOwnsTown(request10.TownId) || (SpecialChannelTown?.Matches(c) ?? false) || (_towns?.DisablesSavePoint(request10.TownId) ?? false));
-								CharacterLocation? previousVillage = ((IsSeria(request10.TownId, request10.AreaId) && run == null && c.QuestTownId != Training?.Catalog.Town) ? PreviousVillageLocation(c, character) : ((CharacterLocation?)null));
+								bool syncedBeforeN30 = !flag15 && (Cn115DungeonLife.IsHome(request10.TownId) || ChannelOwnsTown(request10.TownId) || (SpecialChannelTown?.Matches(c) ?? false) || (_towns?.DisablesSavePoint(request10.TownId) ?? false));
+								CharacterLocation? previousVillage = (((IsSeria(request10.TownId, request10.AreaId) || Cn115DungeonLife.IsHome(request10.TownId)) && run == null && c.QuestTownId != Training?.Catalog.Town) ? PreviousVillageLocation(c, character) : ((CharacterLocation?)null));
 								if (!Cn110TownOwnershipR704.Current(c, townOwnerR704))
 								{
 									return true;
 								}
 								CharacterLocation location = new CharacterLocation(request10.TownId, request10.AreaId, request10.X, request10.Y, request10.Direction);
+								if (Cn115DungeonLife.IsHome(request10.TownId))
+								{
+									location = previousVillage ?? new CharacterLocation(38, 1, 544, 311, 5);
+									if (previousVillage.HasValue) syncedBeforeN30 = false;
+								}
 								if (!(teleport.HasValue ? _characters.SaveTownTeleportR136(account, id, teleport.Value.Cosmetic, location, previousVillage) : (syncedBeforeN30 || _characters.SaveLocation(account, id, location, previousVillage))))
 								{
 									throw new InvalidDataException("Selected character disappeared while saving town location");
@@ -8698,6 +8705,12 @@ public sealed partial class Cn115QuestAdventure
 								if (!Cn110TownOwnershipR704.Current(c, townOwnerR704))
 								{
 									return true;
+								}
+								c.DungeonLifeReadyPending = DungeonLife != null && Cn115DungeonLife.IsHome(request10.TownId);
+								if (c.DungeonLifeReadyPending && run == null)
+								{
+									await DungeonLife.SyncAsync(c, ct);
+									if (!Cn110TownOwnershipR704.Current(c, townOwnerR704)) return true;
 								}
 								if (Marriage != null && (request10.TownId == 101 || Marriage.CanEnterHome(id)))
 								{
@@ -8779,6 +8792,11 @@ public sealed partial class Cn115QuestAdventure
 						}
 					}
 					await ResumeNpcRangeCallbacks(c, character, ct);
+					if (c.DungeonLifeReadyPending && DungeonLife != null && c.QuestTownId is 136 or 150)
+					{
+						c.DungeonLifeReadyPending = false;
+						await DungeonLife.SyncAsync(c, ct);
+					}
 					await TryEnterTownCinematicAsync(c, character, ct);
 					return true;
 				}
@@ -12423,6 +12441,8 @@ public sealed partial class Cn115QuestAdventure
 			_log.Write(ProtocolLogLevel.Warn, "DUNGEON", $"Pickup skipped: stale ordinary party ownership run={run.RunId} key={key}", c.ConnectionId);
 			return false;
 		}
+		if (acknowledge && run.PlayerDrops.TryGetValue(key, out var scene))
+			return await PickupPlayerDrop(c, run, character, key, scene, ct);
 		if (acknowledge && run.Loaded && run.PickedDrops.Contains(key) && run.Drops.TryGetValue(key, out (int, DungeonDropCn115.Drop) value) && value.Item1 == run.Room && (run.Profile.IsWeiyang || run.DropLayers.GetValueOrDefault(key, -1) == run.Layer) && run.PickupReplies.TryGetValue(key, out byte[] value2))
 		{
 			await ReplayCommittedGroundPickupR89Async(c, character, value2, ct);
@@ -12550,14 +12570,14 @@ public sealed partial class Cn115QuestAdventure
 		if (questTownId.HasValue)
 		{
 			uint valueOrDefault = questTownId.GetValueOrDefault();
-			if (!IsSeria(valueOrDefault, c.QuestTownArea) && !ChannelOwnsTown(valueOrDefault))
+			if (!Cn115DungeonLife.IsHome(valueOrDefault) && !IsSeria(valueOrDefault, c.QuestTownArea) && !ChannelOwnsTown(valueOrDefault))
 			{
 				PvfTownCatalog towns = _towns;
 				if (towns == null || !towns.DisablesSavePoint(valueOrDefault))
 				{
 					return new CharacterLocation(valueOrDefault, c.QuestTownArea, c.QuestTownX, c.QuestTownY, character.TownState);
 				}
-				if (!IsSeria(character.TownId, character.AreaId) && !ChannelOwnsTown(character.TownId))
+				if (!Cn115DungeonLife.IsHome(character.TownId) && !IsSeria(character.TownId, character.AreaId) && !ChannelOwnsTown(character.TownId))
 				{
 					PvfTownCatalog towns2 = _towns;
 					if (towns2 == null || !towns2.DisablesSavePoint(character.TownId))
@@ -12641,7 +12661,7 @@ public sealed partial class Cn115QuestAdventure
 		return true;
 		bool Allowed(CharacterLocation p)
 		{
-			if (!IsSeria(p.TownId, p.AreaId))
+			if (!Cn115DungeonLife.IsHome(p.TownId) && !IsSeria(p.TownId, p.AreaId))
 			{
 				PvfTownCatalog towns = _towns;
 				if (towns == null || !towns.DisablesSavePoint(p.TownId))

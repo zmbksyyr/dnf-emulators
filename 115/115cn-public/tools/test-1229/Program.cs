@@ -155,6 +155,7 @@ if (args.Length != 2) throw new ArgumentException("请指定客户端副本目�
 using var source = await PvfContentSource.OpenAsync(args[0], args[1]);
 var live = new PvfGameContent(source);
 await new InventoryRefreshTests().Run(live);
+await new ExplorerTests().Run(live);
 Check(Cn115HolyEquipmentCatalog.AllBaseItems.Count == 132 &&
     Cn115HolyEquipmentCatalog.AllBaseItems.All(i => live.Items.FindEquipment((int)i) != null), "十二套圣遗物物品索引");
 var tokens = live.Documents.Tokens("etc/randomtitleenchant.etc");

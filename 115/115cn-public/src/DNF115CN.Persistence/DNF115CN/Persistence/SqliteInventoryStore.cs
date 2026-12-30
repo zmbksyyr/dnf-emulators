@@ -1460,7 +1460,7 @@ public sealed partial class SqliteInventoryStore(SqliteConnectionFactory factory
         return cmd.ExecuteScalar() != null;
     }
 
-    public bool ApplyDungeonReward(long account, long character, string key, long expectedExperience, uint experience, byte level, uint gold, InventoryGrant? item = null, IReadOnlyList<CashShopDelivery>? deliveries = null, IReadOnlyList<InventoryStackUpdate>? stackUpdates = null, AdventureCheckpoint? adventure = null, IReadOnlyList<InventoryItemRecord>? expectedInventory = null, IReadOnlyList<QuestRecord>? expectedQuests = null, uint goldCost = 0u, DevilContractUse? devilUse = null, CharacterFatigueConsumption? fatigue = null, SpecialDungeonMail? mail = null)
+    public bool ApplyDungeonReward(long account, long character, string key, long expectedExperience, uint experience, byte level, uint gold, InventoryGrant? item = null, IReadOnlyList<CashShopDelivery>? deliveries = null, IReadOnlyList<InventoryStackUpdate>? stackUpdates = null, AdventureCheckpoint? adventure = null, IReadOnlyList<InventoryItemRecord>? expectedInventory = null, IReadOnlyList<QuestRecord>? expectedQuests = null, uint goldCost = 0u, DevilContractUse? devilUse = null, CharacterFatigueConsumption? fatigue = null, SpecialDungeonMail? mail = null, PlayerDrop? playerDrop = null)
 	{
 		SqliteAdventureStore.Validate(adventure);
         if (fatigue != null) SqliteFatigueStore.Validate(fatigue);
@@ -1496,8 +1496,9 @@ public sealed partial class SqliteInventoryStore(SqliteConnectionFactory factory
 		sqliteCommand.CommandText = "SELECT COUNT(*) FROM character_inventory_grant WHERE character_id=$id AND grant_key=$key";
 		if (Convert.ToInt64(sqliteCommand.ExecuteScalar()) != 0L)
 		{
-			return (object)adventure == null || SqliteAdventureStore.Matches(sqliteConnection, sqliteTransaction, character, adventure);
+			return playerDrop == null && ((object)adventure == null || SqliteAdventureStore.Matches(sqliteConnection, sqliteTransaction, character, adventure));
 		}
+		if (playerDrop != null && (playerDrop.Receipt != key || !TakeDrop(sqliteCommand, playerDrop))) return false;
 		if (num != expectedExperience)
 		{
 			return false;

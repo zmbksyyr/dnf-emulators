@@ -8,5 +8,6 @@
   <ItemGroup>
     <ProjectReference Include="../../src/DNF115CN.Game/DNF115CN.Game.csproj" />
     <None Include="../../deploy/Schema/BootstrapSchema.sql" Link="Schema/BootstrapSchema.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../deploy/config/server.example.json" Link="server.example.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

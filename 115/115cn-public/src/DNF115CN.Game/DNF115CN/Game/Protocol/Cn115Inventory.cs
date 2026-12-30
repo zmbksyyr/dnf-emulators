@@ -49,6 +49,8 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 
 	public Cn115RosterUnlocks? RosterUnlocks { get; set; }
 
+	public Cn115Achievements? Achievements { get; set; }
+
 	public Func<CharacterRecord, (byte State, byte Ring, uint Decoration)>? MarriageState { get; set; }
 
 	public Cn115BlackDiamond? BlackDiamond { get; set; }
@@ -827,6 +829,32 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 		return null;
 	}
 
+	public bool ReturnPlayerDrop(CharacterRecord character, PlayerDrop drop, out ushort slot)
+	{
+		var item = drop.Attachment;
+		slot = 0;
+		if (SqliteAccountMaterialStore.Contains(item.Item))
+		{
+			slot = checked((ushort)(363 + SqliteAccountMaterialStore.ItemIds.ToList().IndexOf(item.Item)));
+			return store.ReturnSharedDrop(character, drop);
+		}
+		var pickup = PlanGroundPickup(character, item.State, item);
+		if (pickup == null) return false;
+		slot = checked((ushort)pickup.Slot);
+		return store.ApplyDungeonReward(character.AccountId, character.Id, drop.Receipt, character.Experience, 0,
+			character.Level, 0, null, pickup.Plan.NewItems, pickup.Plan.Updates, playerDrop: drop);
+	}
+
+	internal void RecoverPlayerDrops(CharacterRecord character)
+	{
+		foreach (var drop in store.PendingDrops(character))
+		{
+			// A full compartment or a changed PVF must not block the next login or erase escrow.
+			try { ReturnPlayerDrop(character, drop, out _); }
+			catch (Exception e) when (e is InvalidDataException or ArgumentException or OverflowException) { }
+		}
+	}
+
 	public bool ApplyGroundPickup(CharacterRecord character, string key, uint gold, GroundPickup? pickup, AdventureCheckpoint? adventure = null)
 	{
 		return store.ApplyDungeonReward(character.AccountId, character.Id, key, character.Experience, 0u, character.Level, gold, null, pickup?.Plan.NewItems, pickup?.Plan.Updates, adventure);
@@ -1450,6 +1478,8 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 		byte[] array = FameStateCn115.Entity(Convert.FromHexString(options.TownEntityStateHex), fame);
 		array = RosterUnlocks?.ProjectEntity(character.AccountId, character.Id, array, character.Level) ?? array;
 		array = ArtifactAvatars?.Project(character, array) ?? array;
+		if (Achievements != null && array.Length >= 146)
+			BinaryPrimitives.WriteInt32LittleEndian(array.AsSpan(142), Achievements.Reputation(character.AccountId));
 		if (MarriageState != null && array.Length >= 29)
 		{
 			var marriage = MarriageState(character);

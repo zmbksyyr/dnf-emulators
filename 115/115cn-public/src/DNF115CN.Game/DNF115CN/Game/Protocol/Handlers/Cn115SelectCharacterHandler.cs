@@ -208,6 +208,7 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 			_log.Write(ProtocolLogLevel.Warn, "SELECT", "Requested slot is not owned by the authenticated account", connection.ConnectionId);
 			return;
 		}
+		character = Cn115DungeonLife.LoginTown(character);
 		if (ProjectChannelTown != null && (object)ProjectChannelTown(connection, character) == null)
 		{
 			_log.Write(ProtocolLogLevel.Warn, "SELECT", "Character cannot enter the selected special channel", connection.ConnectionId);
@@ -307,8 +308,11 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 			connection.ResetArtifactAvatar?.Invoke();
 			connection.ResetDisguise?.Invoke();
 			connection.Session.SelectCharacter(character.Id);
+			connection.AchievementOwner = null;
+			connection.DungeonLifeReadyPending = false;
 			RetryClubReward?.Invoke(accountId2, character.Id);
 			LogicalSession.IdentityStamp timerOwner = connection.Session.ReadIdentity();
+			_inventory?.RecoverPlayerDrops(character);
 			_inventory?.ArtifactAvatars?.Reset(character.Id);
 			if (ExpertJobs != null)
 			{
@@ -531,6 +535,7 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 				}
 			}
 		});
+		character = Cn115DungeonLife.LoginTown(character);
 		string? specialRejectionNotice = SpecialChannelRejectionNotice?.Invoke(connection, character);
 		if (ProjectChannelTown != null)
 		{
@@ -769,6 +774,8 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 		{
 			await connection.RestoreTownBuffBindings(connection, character.Id, ct);
 		}
+		if (_inventory?.Achievements is { } achievements && connection.Session.Owns(skillOwner))
+			await achievements.LoginAsync(connection, character, ct);
 		if (AfterTownInitializedAsync != null && connection.Session.Owns(skillOwner))
 		{
 			await AfterTownInitializedAsync(connection, character, ct);
