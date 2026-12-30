@@ -28,6 +28,8 @@ pub struct Role {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_town: Option<resources::TownSpawn>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub story_digest_level: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_tutorial: Option<u32>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub skipped_cinematics: std::collections::BTreeSet<u16>,
@@ -60,6 +62,7 @@ impl Role {
             claimed_milestones: Vec::new(),
             created: true,
             last_town: None,
+            story_digest_level: None,
             pending_tutorial: None,
             skipped_cinematics: Default::default(),
         };

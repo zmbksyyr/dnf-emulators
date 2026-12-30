@@ -33,6 +33,7 @@ impl App {
                         skills: Vec::new(),
                         created: false,
                         last_town: None,
+                        story_digest_level: None,
                         pending_tutorial: None,
                         skipped_cinematics: Default::default(),
                         clear_potion: None,

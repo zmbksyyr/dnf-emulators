@@ -1,4 +1,141 @@
 use super::*;
+
+#[test]
+fn story_digest_persists_actual_viewed_level_across_reselection() -> anyhow::Result<()> {
+    const OP: u16 = wire::CmdPacketType::STORY_DIGEST_UPDATE as u16;
+    let path = std::env::temp_dir().join(format!("s9a5-story-digest-{}.sqlite", std::process::id()));
+    let mut app = App::fixture(&path, None)?;
+    let id = app.db.role_at_slot(1)?.id;
+    let other = app.db.role_at_slot(2)?.id;
+    let same_id_ack = wire::a(1370, [7]);
+    let template = &mut app.wire.characters[1];
+    for packets in [&mut template.select, &mut template.town] {
+        packets.insert(0, wire::n(1370, 90u32.to_le_bytes()));
+        packets.push(wire::n(1370, 110u32.to_le_bytes()));
+        packets.push(same_id_ack.clone());
+    }
+    let template = &mut app.wire.characters[2];
+    template.select.retain(|p| !(p.kind == 0 && p.id == 1370));
+    template.town.retain(|p| !(p.kind == 0 && p.id == 1370));
+    let set_level = |level| app.db.change(id, |role| {
+        role.level = level;
+        role.stage = 0;
+        role.experience = None;
+        role.skills.clear();
+        Ok(())
+    });
+    set_level(17)?;
+    assert!(serde_json::to_value(app.db.get(id)?)?.get("story_digest_level").is_none());
+    let assert_stage = |packets: &[Packet], ack: u16, expected: u32| {
+        let digest: Vec<_> = packets.iter().enumerate().filter(|(_, p)| p.kind == 0 && p.id == 1370).collect();
+        assert_eq!(digest.len(), 1);
+        assert_eq!(digest[0].1.body, expected.to_le_bytes());
+        let ack_index = packets.iter().position(|p| p.kind == 1 && p.id == ack).unwrap();
+        assert!(ack_index < digest[0].0);
+        if ack == 666 {
+            let location = packets.iter().position(|p| p.kind == 0 && p.id == 23).unwrap();
+            assert!(digest[0].0 < location);
+        }
+    };
+    let select = |s: &mut Session, slot: u16, expected: u32| -> anyhow::Result<()> {
+        let packets = app.dispatch(s, 4, &slot.to_le_bytes(), 1)?;
+        assert_stage(&packets, 4, expected);
+        if slot == 1 {
+            assert!(packets.contains(&same_id_ack));
+        }
+        Ok(())
+    };
+    let enter = |s: &mut Session, expected: u32, at| -> anyhow::Result<()> {
+        let packets = app.dispatch(s, 666, &[], at)?;
+        assert_stage(&packets, 666, expected);
+        if s.selected == Some(id) {
+            assert!(packets.contains(&same_id_ack));
+        }
+        Ok(())
+    };
+    let mut s = Session::new(11, 33102);
+    assert!(app.dispatch(&mut s, OP, &[], 1)?.is_empty());
+    app.dispatch(&mut s, 1, b"\x05\0\0\x0010001", 1)?;
+    assert!(app.dispatch(&mut s, OP, &[], 1)?.is_empty());
+    select(&mut s, 1, 0)?;
+    assert!(app.dispatch(&mut s, OP, &[], 1)?.is_empty());
+    assert_eq!(app.db.get(id)?.story_digest_level, None);
+    enter(&mut s, 0, 2)?;
+    assert!(!app.dispatch(&mut s, 666, &[], 2)?.iter().any(|p| p.kind == 0 && p.id == 1370));
+    let assets = app.assets(id)?;
+    let quests = app.db.quest_progress(id, app.quest_progress_ids())?;
+    let mut wrong = s.clone();
+    wrong.scene = crate::session::Scene::SoloSelection;
+    assert!(app.dispatch(&mut wrong, OP, &[], 2)?.is_empty());
+    assert!(app.dispatch(&mut s, OP, &[0], 2).is_err());
+    assert_eq!(app.db.get(id)?.story_digest_level, None);
+    let db = rusqlite::Connection::open(&path)?;
+    db.execute_batch("CREATE TRIGGER fail_story_digest BEFORE UPDATE ON characters
+        BEGIN SELECT RAISE(ABORT, 'test'); END;")?;
+    assert!(app.dispatch(&mut s, OP, &[], 2).is_err());
+    assert_eq!(s.role.as_ref().unwrap().story_digest_level, None);
+    assert_eq!(app.db.get(id)?.story_digest_level, None);
+    db.execute_batch("DROP TRIGGER fail_story_digest")?;
+    drop(db);
+    assert!(app.dispatch(&mut s, OP, &[], 3)?.is_empty());
+    assert_eq!(app.db.get(id)?.story_digest_level, Some(17));
+    let (reply, writes) = store::observe_writes(|| app.dispatch(&mut s, OP, &[], 3));
+    assert!(reply?.is_empty());
+    assert_eq!(writes.commits, 0);
+
+    set_level(19)?;
+    app.dispatch(&mut s, 7, &[], 4)?;
+    select(&mut s, 1, 17)?;
+    assert!(app.dispatch(&mut s, OP, &[], 4)?.is_empty());
+    assert_eq!(app.db.get(id)?.story_digest_level, Some(17));
+    enter(&mut s, 17, 4)?;
+    // 模拟角色已经升级但旧会话快照尚未更新，读取须使用持久角色实际等级。
+    set_level(26)?;
+    assert_eq!(s.role.as_ref().unwrap().level, 19);
+    assert!(app.dispatch(&mut s, OP, &[], 5)?.is_empty());
+    assert_eq!(app.db.get(id)?.story_digest_level, Some(26));
+    assert_eq!(s.role.as_ref().unwrap().story_digest_level, Some(26));
+    set_level(29)?;
+    app.dispatch(&mut s, 7, &[], 6)?;
+    select(&mut s, 1, 26)?;
+    enter(&mut s, 26, 6)?;
+    app.dispatch(&mut s, 7, &[], 6)?;
+    select(&mut s, 2, 0)?;
+    enter(&mut s, 0, 6)?;
+    assert_eq!(app.db.get(other)?.story_digest_level, None);
+    assert_eq!(app.assets(id)?, assets);
+    assert_eq!(app.db.quest_progress(id, app.quest_progress_ids())?, quests);
+
+    app.dispatch(&mut s, 7, &[], 6)?;
+    let mut create = b"\x10\x06\0\0\0Digest".to_vec();
+    create.extend([0, 0, 1, 0, 255, 1, 3, 0, 0, 0, 0]);
+    let created = app.dispatch(&mut s, wire::character::CREATE, &create, 6)?;
+    let slot = wire::u16at(&created[0].body, 1)?;
+    let new = app.db.role_at_slot(slot)?;
+    assert!(new.created);
+    select(&mut s, slot, 0)?;
+    enter(&mut s, 0, 7)?;
+    assert!(app.dispatch(&mut s, OP, &[], 7)?.is_empty());
+    assert_eq!(app.db.get(new.id)?.story_digest_level, Some(1));
+    app.dispatch(&mut s, 7, &[], 8)?;
+    select(&mut s, slot, 1)?;
+    enter(&mut s, 1, 8)?;
+    drop(app);
+
+    let app = App::fixture(&path, None)?;
+    assert_eq!(app.db.get(id)?.story_digest_level, Some(26));
+    assert_eq!(app.db.get(other)?.story_digest_level, None);
+    let (s, town) = login(&app, 11, 1);
+    assert_stage(&town, 666, 26);
+    assert_eq!(s.role.as_ref().unwrap().story_digest_level, Some(26));
+    let (s, town) = login(&app, 11, 2);
+    assert_stage(&town, 666, 0);
+    assert_eq!(s.role.as_ref().unwrap().story_digest_level, None);
+    drop(app);
+    std::fs::remove_file(path)?;
+    Ok(())
+}
+
 #[test]
 fn skipped_cinematics_reopen_for_only_the_reporting_character() -> anyhow::Result<()> {
     let path = std::env::temp_dir().join(format!("s9a5-cinematics-{}.sqlite", std::process::id()));

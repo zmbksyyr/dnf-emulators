@@ -11,10 +11,9 @@ pub(crate) fn selected(templates: &Templates, role: &Role) -> Result<Vec<Packet>
             .find(|packet| packet.kind == 1 && packet.id == 4)
             .context("缺少角色选择回执")?;
         character::selection(response, role)?;
-        if let Some(story) = packets.iter_mut().find(|packet| packet.id == 1370) {
-            character::reset_story(story);
-        }
     }
+    packets.retain(|packet| !(packet.kind == 0 && packet.id == 1370));
+    packets.push(character::story_digest(role.story_digest_level.unwrap_or(0)));
     Ok(packets)
 }
 

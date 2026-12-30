@@ -1,4 +1,4 @@
-use crate::{App, session::Session};
+use crate::{App, session::{Scene, Session}};
 use anyhow::{Context, Result};
 use game::Repository;
 use wire::{Packet, settings};
@@ -9,6 +9,26 @@ impl App {
         op: u16,
         b: &[u8],
     ) -> Result<Option<Vec<Packet>>> {
+        if op == wire::CmdPacketType::STORY_DIGEST_UPDATE as u16 {
+            crate::diagnostics::route("story_digest");
+            let Some(character) = s.selected.filter(|id| {
+                s.account.is_some() && s.scene == Scene::Town
+                    && s.role.as_ref().is_some_and(|role| role.id == *id)
+            }) else {
+                crate::diagnostics::reject("validate", "story_digest_wrong_scene");
+                return Ok(Some(vec![]));
+            };
+            crate::diagnostics::parsed(settings::parse_story_digest_update(b))?;
+            let current = self.db.get(character)?;
+            if current.story_digest_level != Some(current.level) {
+                let updated = self.db.change(character, |saved| {
+                    saved.story_digest_level = Some(saved.level);
+                    Ok(saved.clone())
+                })?;
+                s.refresh_role(updated);
+            }
+            return Ok(Some(vec![]));
+        }
         if op == 197 && s.account.is_some() {
             self.db
                 .save_account_options(crate::diagnostics::parsed(settings::parse_account(b))?)?;

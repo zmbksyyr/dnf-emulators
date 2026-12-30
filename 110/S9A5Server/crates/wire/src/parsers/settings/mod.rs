@@ -9,6 +9,11 @@ pub fn parse_cinematic_skip(body: &[u8]) -> Result<u16> {
     Ok(scene)
 }
 
+pub fn parse_story_digest_update(body: &[u8]) -> Result<()> {
+    ensure!(body.is_empty(), "剧情摘要请求正文不为空");
+    Ok(())
+}
+
 pub fn parse_character(body: &[u8]) -> Result<&[u8; 1024]> {
     ensure!(
         body.len() == 1028 && u32at(body, 0)? == 1024,
