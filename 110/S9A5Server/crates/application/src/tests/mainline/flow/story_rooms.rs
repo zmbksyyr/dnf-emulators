@@ -420,6 +420,102 @@ fn v50_story_3623_turns_in_at_level_70_and_opens_3625() -> Result<()> {
 }
 
 #[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 3623 满包返城、重选及腾位交付"]
+fn v50_story_3623_full_bag_reentry_preserves_claim() -> Result<()> {
+    use game::inventory::{Assets, BAG_EQUIPMENT_PAGE};
+
+    let (app, mut s) = story_start(3623, 70)?;
+    let character = s.selected.unwrap();
+    let quest = app.resources.quests.native_quests.get(3623).unwrap();
+    reach_final_room(&app, &mut s, 3623, 515, 0)?;
+    for (key, actor) in targets(&app, &s) {
+        defeat_actor(&app, &mut s, key, actor)?;
+    }
+    app.dispatch(&mut s, 46, &[], 103)?;
+    command(&app, &mut s, 33, 3623, &[0; 5])?;
+    let progress = || app.db.progress(character, quest.progress.id);
+    let ready = progress()?;
+    assert!(ready.accepted && !ready.claimed);
+    assert_eq!(ready.completed, quest.progress.target);
+    let role = app.db.get(character)?;
+    let rewards: Vec<_> = quest
+        .progress
+        .items
+        .iter()
+        .chain(quest.rewards_for_character(role.job, role.grow))
+        .collect();
+    assert_eq!(rewards.len(), 3);
+    let filler = app.resources.items.get(rewards[0].template)?;
+    let free = |assets: &Assets| {
+        let used = assets.items.iter().filter(|item| {
+            item.position.container == Container::Bag && item.position.slot < BAG_EQUIPMENT_PAGE
+        });
+        usize::from(BAG_EQUIPMENT_PAGE) - used.count()
+    };
+    let initial = app.db.assets(character)?;
+    let full = app.db.edit_assets(character, initial.revision, |assets, _| {
+        assets.grant(filler, free(assets).try_into()?, serde_json::Value::Null)
+    })?;
+    assert_eq!(free(&full), 0);
+    let claim = |s: &mut Session| command(&app, s, 34, 3623, &[255, 255, 1, 0, 255, 255]);
+    let reject = |s: &mut Session| -> Result<()> {
+        let error = claim(s).unwrap_err();
+        assert_eq!(error.root_cause().to_string(), "背包空间不足");
+        assert_eq!(app.db.assets(character)?, full);
+        assert_eq!(progress()?, ready);
+        assert_eq!(json!(app.db.get(character)?), json!(role));
+        Ok(())
+    };
+    reject(&mut s).context("结算满包")?;
+    app.dispatch(&mut s, 72, &[1, 2, 1], 104)?;
+    assert_eq!(s.town_region(), Some((12, 0)));
+    assert!(app.db.solo_run(character, 515)?.is_none());
+    for _ in 0..3 {
+        reject(&mut s).context("城镇满包")?;
+    }
+    let (mut s, _) = login(&app, 11, 1);
+    // 该离线前置角色没有实际走图；将会话恢复到已证实的城镇位置核验交付。
+    s.loc = Location::new(38, 1, 1, 1);
+    for _ in 0..4 {
+        reject(&mut s).context("重选满包")?;
+    }
+    let available = app.db.edit_assets(character, full.revision, |assets, _| {
+        for offset in 0..3 {
+            let identity = (character, initial.next_item_id + offset);
+            let index = assets
+                .items
+                .iter()
+                .position(|item| item.identity() == identity)
+                .unwrap();
+            assets.take(index, 1)?;
+        }
+        Ok(())
+    })?;
+    assert_eq!(free(&available), 3);
+    claim(&mut s).context("重选腾位后交付")?;
+    assert!(progress()?.claimed);
+    let saved = app.db.assets(character)?;
+    assert_eq!(free(&saved), 0);
+    assert_eq!(
+        saved.gold - available.gold,
+        app.resources.quests.native_quests.gold(quest, 70).unwrap()
+    );
+    for reward in rewards {
+        let quantity = |assets: &Assets| {
+            wire::inventory::visible_bag_quantity(assets, &app.resources.items, reward.template)
+        };
+        assert_eq!(quantity(&saved), quantity(&available) + u64::from(reward.quantity));
+    }
+    let paid = app.db.get(character)?;
+    claim(&mut s)?;
+    assert_eq!(app.db.assets(character)?, saved);
+    assert_eq!(json!(app.db.get(character)?), json!(paid));
+    command(&app, &mut s, 31, 3625, &[])?;
+    assert!(app.db.progress(character, quest_progress_id(3625))?.accepted);
+    Ok(())
+}
+
+#[test]
 #[ignore = "需要 S9A5_PVF_INPUT，核对 13570 末房连续切层、结算升级和接续 13572"]
 fn v50_story_13570_levels_on_clear_before_accepting_13572() -> Result<()> {
     let (app, mut s) = story_start(13570, 92)?;
