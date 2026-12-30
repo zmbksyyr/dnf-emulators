@@ -198,3 +198,82 @@ fn v50_guide_entries_native_navigation_and_requirements() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn handbook_channel_conditions_require_a_single_closed_matching_range() -> Result<()> {
+    let row = "[channel]\n[type] 82\n[quest index] 5\n[limit level] 110\n[open event] 7\n[is follow channel enable]\n[/channel]";
+    let other = row.replace("[type] 82", "[type] 83").replace("index] 5", "index] 6");
+    let read = |s: &str| channel_requirements(&text_fields(s)?, 82);
+    assert_eq!(read(&format!("{other}\n{row}"))?, (110, 5));
+    assert!(read(&other).is_err());
+    assert!(read(&format!("{row}\n{row}")).is_err());
+    for bad in [
+        "[open event] 7\n[open event] 7",
+        "[open event] 0",
+        "[enter quest bit position] 1 2",
+        "[quest index] 6",
+        "[limit level] 109",
+        "[unknown condition] 0",
+    ] {
+        assert!(read(&row.replace("[open event] 7", bad)).is_err());
+    }
+    assert!(read(&row.replace("[/channel]", "")).is_err());
+    assert!(read(&row.replace("[channel]", "[channel] 0")).is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本版原始 PVF"]
+fn handbook_channel_conditions_match_the_six_native_entrances() -> Result<()> {
+    let path = std::path::PathBuf::from(std::env::var_os("S9A5_PVF_INPUT").unwrap());
+    let mut archive = Archive::open(&path)?;
+    for (channel, quest) in [
+        (81, 13763),
+        (82, 21019),
+        (83, 21019),
+        (84, 21092),
+        (88, 21245),
+        (96, 22735),
+    ] {
+        assert_eq!(entry_requirements(&mut archive, channel)?, (110, quest));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本版原始 PVF"]
+fn handbook_special_maps_are_never_ordinary_town_choices() -> Result<()> {
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let paths = archive.shared_list("list/dungeon.lst")?;
+    for id in (100003149..=100003165)
+        .chain(100003877..=100003881)
+        .chain([100004079, 100004080, 100003219])
+    {
+        let tokens = archive.read_tokens(&resource_path("dungeon", &paths[&id]))?;
+        assert!(dedicated(&sections(&tokens).collect::<Vec<_>>()), "{id}");
+    }
+    let mut loader = DungeonLoader::new(&mut archive, None, None);
+    for (town, area, id) in [
+        (161, 2, 100003219),
+        (152, 2, 100003149),
+        (152, 3, 100003150),
+        (152, 4, 100003152),
+        (198, 2, 100003878),
+        (198, 3, 100003877),
+    ] {
+        let config = PvfDungeon {
+            id,
+            town,
+            area,
+            selection: 0,
+            maze: 0,
+            drops: Default::default(),
+            clear_experience: None,
+        };
+        let err = loader.configured(&config, &mut ItemCatalog::default()).err().unwrap();
+        if town != 198 {
+            assert!(format!("{err:#}").contains("高级图需要专用入口"), "{id} {err:#}");
+        }
+    }
+    Ok(())
+}

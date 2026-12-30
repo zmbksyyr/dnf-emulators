@@ -4,6 +4,7 @@ use crate::TownSpawn;
 
 pub mod asrahan;
 pub mod borderline;
+pub mod gaebolg;
 pub mod guide_entries;
 pub mod mist;
 pub mod noblesse;
@@ -60,6 +61,11 @@ pub(super) fn dedicated(fields: Fields<'_>) -> bool {
                         .any(|kind| name.eq_ignore_ascii_case(kind))
                     || name.eq_ignore_ascii_case("asrahan")
                     || name.eq_ignore_ascii_case("pre asrahan")
+                    || name.eq_ignore_ascii_case("code name gaebolg")
+                    || name.eq_ignore_ascii_case("forest of awakening normal")
+                    || name.eq_ignore_ascii_case("forest of awakening hard")
+                    || name.eq_ignore_ascii_case("pre bakal")
+                    || name.eq_ignore_ascii_case("bakal")
             })
     })
 }
@@ -116,6 +122,55 @@ fn scalar(data: &[(String, String)], tag: &str) -> Result<u32> {
     };
     ensure!(n > 0, "高级图 {tag} 必须为正");
     Ok(n)
+}
+
+const CHANNELS: &str = "etc/enterablespecialchannel.cos";
+
+/// 专用入口的等级与任务条件。活动和跟随标记不构成开服、换线或建队授权。
+fn channel_requirements(fields: &[(String, String)], channel: u32) -> Result<(u8, u32)> {
+    let mut found = None;
+    let mut blocks = fields
+        .iter()
+        .enumerate()
+        .filter(|(_, (tag, _))| tag == "[channel]")
+        .peekable();
+    while let Some((index, (_, opening))) = blocks.next() {
+        let next = blocks.peek().map_or(fields.len(), |(i, _)| *i);
+        let section = &fields[index + 1..next];
+        let end = section.iter().position(|(tag, _)| tag == "[/channel]");
+        let body = &section[..end.unwrap_or(section.len())];
+        if !body.iter().any(|(tag, row)| {
+            tag == "[type]" && row.split_whitespace().any(|v| v.parse().ok() == Some(channel))
+        }) {
+            continue;
+        }
+        ensure!(
+            opening.trim().is_empty()
+                && end.is_some_and(|i| section[i].1.trim().is_empty())
+                && scalar(body, "[type]")? == channel,
+            "专用频道资格范围无效"
+        );
+        let mut seen = BTreeSet::new();
+        for (tag, row) in body {
+            ensure!(seen.insert(tag), "专用频道资格字段重复");
+            match tag.as_str() {
+                "[type]" | "[limit level]" | "[quest index]" => {}
+                "[open event]" | "[enter quest bit position]" => {
+                    scalar(body, tag)?;
+                }
+                "[is follow channel enable]" if row.trim().is_empty() => {}
+                _ => bail!("未识别的专用频道资格条件 {tag}"),
+            }
+        }
+        let level = u8::try_from(scalar(body, "[limit level]")?)?;
+        let quest = scalar(body, "[quest index]")?;
+        ensure!(found.replace((level, quest)).is_none(), "专用频道资格重复");
+    }
+    found.context("缺少专用频道资格")
+}
+
+fn entry_requirements(archive: &mut Archive, channel: u32) -> Result<(u8, u32)> {
+    channel_requirements(&text_fields(&archive.read_text(CHANNELS)?)?, channel)
 }
 
 fn location(data: &[(String, String)], tag: &str) -> Result<TownSpawn> {

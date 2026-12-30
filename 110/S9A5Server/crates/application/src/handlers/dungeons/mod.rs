@@ -2,6 +2,7 @@ pub mod asrahan;
 mod combat;
 mod entrance;
 mod experience;
+mod gaebolg;
 #[cfg(test)]
 mod quest_chain;
 mod settlement;
