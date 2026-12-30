@@ -76,6 +76,7 @@ pub mod character {
     pub const CHECK_NAME: u16 = super::CmdPacketType::CHECK_DOUBLE_CHARACTER_NAME as u16;
     pub const CONFIRM_NAME: u16 = super::CmdPacketType::CHECK_PVP_PRIVATE_CHARACTER as u16;
     pub const CHANGE_GROW_TYPE: u16 = super::CmdPacketType::CHANGE_GROW_TYPE as u16;
+    pub const SKILL_INIT: u16 = super::CmdPacketType::SKILL_INIT as u16;
 }
 
 pub mod town {

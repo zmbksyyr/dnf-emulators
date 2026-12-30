@@ -134,16 +134,21 @@ fn five_roles_channels_training_and_town() {
                     assert_eq!(wire::u16at(&p.body, 334).unwrap(), 4400);
                 }
             }
+            let (_, v) = login(&app, ch, slot);
+            let book = |role| wire::character::skill_book(role, &app.resources.catalog).unwrap();
+            assert!(v.contains(&book(&r)), "N19 slot {slot}");
+            let mut legacy = r.clone();
+            if slot != 0 {
+                // 旧模板的一觉主动只有首级，单独核对成长后，其余字段仍逐字对照。
+                let id = [57, 24, 95, 127][usize::from(slot - 1)];
+                let skill = legacy.skills.iter_mut().find(|s| s.id == id).unwrap();
+                assert_eq!((skill.floor, skill.level), (13, 13));
+                skill.floor = 1;
+                skill.level = 1;
+            }
             if slot != 3 {
                 let old = baseline.iter().find(|v| v.id == 19).unwrap();
-                let (_, v) = login(&app, ch, slot);
-                let new = v.iter().find(|p| p.id == 19).unwrap();
-                assert_eq!(
-                    new.body,
-                    old.body,
-                    "N19 slot {slot}, skills {:?}",
-                    r.skills.iter().map(|s| s.id).collect::<Vec<_>>()
-                );
+                assert_eq!(book(&legacy).body, old.body, "N19 slot {slot}");
             }
             dispatch(&app, &mut s, 36, &[9, 0, 0, 0, 3, 0, 0, 0, 9, 1, 0, 2, 5]);
             dispatch(&app, &mut s, 15, &5000u32.to_le_bytes());

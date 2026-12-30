@@ -138,6 +138,7 @@ impl ClientSession {
                 7 => Some("character_reselect"),
                 28 => Some("skill_shortcut"),
                 29 => Some("skill_learn"),
+                wire::character::SKILL_INIT => Some("skill_reset"),
                 31 => Some("quest_accept"),
                 32 => Some("quest_abandon"),
                 33 => Some("quest_progress"),

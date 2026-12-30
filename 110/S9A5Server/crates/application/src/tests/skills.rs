@@ -311,6 +311,47 @@ fn skill_refresh_failure_rolls_back_learning() {
 }
 
 #[test]
+fn skill_retries_after_town_entry_commit_once() -> anyhow::Result<()> {
+    let mut app = app();
+    app.resources.catalog.experience = (0..110).map(|i| i * 100).collect();
+    let catalog = &app.resources.catalog;
+    let (mut session, _) = login(&app, 11, 3);
+    let mut recent = crate::replay::RecentRequests::default();
+    recent.dispatch(&app, &mut session, 7, 3, &[], 1)?;
+    recent.dispatch(&app, &mut session, 4, 4, &[3, 0], 1)?;
+
+    let before = app.db.get(4)?;
+    let (sp, tp) = before.points(catalog)?;
+    let mut expected = before.clone();
+    expected.learn(catalog, &[(82, 1)])?;
+    let from = u8::try_from(expected.skills.iter().find(|r| r.id == 82).unwrap().slot)?;
+    let to = if from == 0 { 1 } else { 0 };
+    let learn = [0, 1, 82, 0, 0, 1, 0];
+    let shortcut = [0, from, to, 255, 255, 255, 255];
+    assert!(recent.dispatch(&app, &mut session, 29, 5, &learn, 1)?.is_empty());
+    assert!(recent.dispatch(&app, &mut session, 28, 6, &shortcut, 2)?.is_empty());
+    assert_eq!(app.db.get(4)?.skills, before.skills);
+
+    recent.dispatch(&app, &mut session, 666, 7, &[], 3)?;
+    let learned = recent.dispatch(&app, &mut session, 29, 5, &learn, 4)?;
+    assert_eq!(learned.iter().map(|p| p.id).collect::<Vec<_>>(), [29, 19, 37]);
+    assert_eq!(app.db.get(4)?.skills, expected.skills);
+    let moved = recent.dispatch(&app, &mut session, 28, 6, &shortcut, 5)?;
+    assert_eq!(moved, [wire::a(28, [1, 0, from, to])]);
+    let saved = app.db.get(4)?;
+    assert_eq!(saved.skills.iter().find(|r| r.id == 82).unwrap().slot, u16::from(to));
+    assert_eq!(saved.points(catalog)?, (sp - 50, tp));
+
+    assert_eq!(recent.dispatch(&app, &mut session, 29, 5, &learn, 6)?, &learned[..1]);
+    assert_eq!(recent.dispatch(&app, &mut session, 28, 6, &shortcut, 7)?, moved);
+    let after = app.db.get(4)?;
+    assert_eq!(after.skills, saved.skills);
+    assert_eq!(after.points(catalog)?, (sp - 50, tp));
+    assert_eq!(session.role.as_ref().unwrap().skills, saved.skills);
+    Ok(())
+}
+
+#[test]
 fn hunter_learning_requests() {
     let mut frames = Vec::new();
     for ids in [&[6u16, 7, 78, 80, 83, 85, 90, 91][..], &[82]] {
@@ -441,5 +482,296 @@ fn v50_first_job_grants_replace_paid_rank_after_shortcut_move() -> anyhow::Resul
         assert_eq!(unchanged.points(catalog)?, points);
         assert_eq!(fresh.role.as_deref().unwrap().skills, saved.skills);
     }
+    Ok(())
+}
+
+#[test]
+fn old_awakening_rank_is_saved_once_after_entry_succeeds() -> anyhow::Result<()> {
+    let path = std::env::temp_dir().join(format!("s9-awakening-{}.sqlite", Session::serial()));
+    let app = App::fixture(&path, None)?;
+    let (mut session, _) = login(&app, 11, 1);
+    dispatch(&app, &mut session, 7, &[]);
+    let original = app.db.get(2)?;
+    let old = app.db.change(2, |role| {
+        let r = role.skills.iter_mut().find(|r| r.id == 57).unwrap();
+        assert_eq!((r.floor, r.level), (13, 13));
+        r.floor = 1;
+        r.level = 1;
+        Ok(role.skills.clone())
+    })?;
+    dispatch(&app, &mut session, 4, &[1, 0]);
+    let sql = rusqlite::Connection::open(&path)?;
+    let fail = "CREATE TRIGGER reject_rank AFTER UPDATE OF state ON characters
+                BEGIN SELECT RAISE(ABORT,'rank rollback'); END;";
+    sql.execute_batch(fail)?;
+    // 其他频道沿用自身的入场及战局恢复事务。
+    let (other, _) = login(&app, 91, 1);
+    assert_eq!(other.role.as_ref().unwrap().skills, old);
+    let error = app.dispatch(&mut session, 666, &[], 1).unwrap_err();
+    assert!(format!("{error:#}").contains("rank rollback"));
+    assert_eq!(session.role.as_ref().unwrap().skills, old);
+    assert_eq!(app.db.get(2)?.skills, old);
+    sql.execute_batch("DROP TRIGGER reject_rank")?;
+    let town = app.dispatch(&mut session, 666, &[], 2)?;
+    assert!(town.contains(&wire::character::skill_book(&original, &app.resources.catalog)?));
+    assert_eq!(app.db.get(2)?.skills, original.skills);
+    sql.execute_batch(fail)?;
+    let (fresh, _) = login(&app, 11, 1);
+    assert_eq!(fresh.role.as_ref().unwrap().skills, original.skills);
+    drop(sql);
+    drop(app);
+    std::fs::remove_file(path)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对缪斯一觉主动技能随等级成长并保留快捷栏"]
+fn v50_muse_first_awakening_skill_grows_with_level() -> anyhow::Result<()> {
+    use anyhow::Context;
+    use game::quests::ProgressRepository;
+
+    let app = App::fixture_from_config(&crate::Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig {
+            path: std::env::var_os("S9A5_PVF_INPUT").context("缺少 PVF")?.into(),
+        }),
+        ..Default::default()
+    })?;
+    let catalog = &app.resources.catalog;
+    let id = app.db.role_at_slot(1)?.id;
+    let active = |role: &game::Role| {
+        let row = role.skills.iter().find(|r| r.id == 57).unwrap();
+        (row.floor, row.level, row.slot)
+    };
+    let slot = app.db.change(id, |role| {
+        assert_eq!((role.job, role.grow), (16, 1));
+        role.level = 54;
+        role.skills.clear();
+        role.set_awakening(catalog, 1)?;
+        let (floor, rank, from) = active(role);
+        assert_eq!((floor, rank), (1, 1));
+        let to = if from == 13 { 12 } else { 13 };
+        role.bind(catalog, from.try_into()?, to)?;
+        let gap = catalog.experience[54] - role.cumulative_experience(catalog)?;
+        role.gain_experience(catalog, gap)?;
+        assert_eq!(role.level, 55);
+        assert_eq!(active(role), (2, 2, u16::from(to)));
+        Ok(u16::from(to))
+    })?;
+    for (level, stage, rank, count, points) in [
+        (68, 1, 4, 13, (7110, 21)),
+        (95, 2, 10, 14, (13320, 48)),
+        (101, 3, 11, 16, (14970, 54)),
+    ] {
+        if stage == 3 {
+            app.db.record_progress(id, resources::quests::quest_progress_id(22468), |p| {
+                p.claimed = true;
+                Ok(())
+            })?;
+        }
+        app.db.change(id, |role| {
+            role.level = level;
+            role.experience = None;
+            role.set_awakening(catalog, stage)
+        })?;
+        let saved = app.db.get(id)?;
+        assert_eq!(active(&saved), (rank, rank, slot));
+        assert_eq!(saved.skills.len(), count);
+        assert!(saved.skills.iter().all(|r| r.level == r.floor));
+        assert!(saved.skills.iter().any(|r| r.id == 56 && r.floor == 1));
+        let second = saved.skills.iter().find(|r| r.id == 65);
+        assert_eq!(second.map(|r| r.floor), (stage == 3).then_some(4));
+        assert_eq!(saved.points(catalog)?, points);
+        // 旧存档只有一觉首级。入城应补齐该行，不能重置其它赠予或移动快捷栏。
+        app.db.change(id, |role| {
+            let row = role.skills.iter_mut().find(|r| r.id == 57).unwrap();
+            row.floor = 1;
+            row.level = 1;
+            Ok(())
+        })?;
+        let (mut s, town) = login(&app, 11, 1);
+        assert!(town.contains(&wire::character::skill_book(&saved, catalog)?));
+        assert_eq!(s.role.as_ref().unwrap().skills, saved.skills);
+        assert_eq!(app.db.get(id)?.skills, saved.skills);
+        for direction in [0, 1] {
+            assert!(app.dispatch(&mut s, 29, &[0, 1, 57, 0, direction, 1, 0], 1).is_err());
+            assert_eq!(app.db.get(id)?.skills, saved.skills);
+        }
+        // 在同一角色的三段觉醒分别学习 SP、TP 技能，重置后仍应保留刚核对的赠予和槽位。
+        app.dispatch(&mut s, 29, &[0, 2, 56, 0, 0, 1, 210, 0, 0, 1, 0], 2)?;
+        let (sp, tp) = app.db.get(id)?.points(catalog)?;
+        assert!(sp < points.0 && tp < points.1);
+        assert_eq!(app.dispatch(&mut s, 483, &[0, 1], 3)?, [
+            wire::character::skill_book(&saved, catalog)?,
+            wire::character::experience(&saved, catalog)?,
+            wire::a(483, [1, 0, 1]),
+        ]);
+        check_skill_state(&app, &s, &saved)?;
+    }
+    Ok(())
+}
+
+fn check_skill_state(app: &App, s: &Session, expected: &game::Role) -> anyhow::Result<()> {
+    let saved = app.db.get(expected.id)?;
+    let catalog = &app.resources.catalog;
+    for role in [&saved, s.role.as_deref().unwrap()] {
+        assert_eq!(role.id, expected.id);
+        assert_eq!(role.skills, expected.skills);
+        assert_eq!((role.bonus_sp, role.bonus_tp), (expected.bonus_sp, expected.bonus_tp));
+        assert_eq!(role.points(catalog)?, expected.points(catalog)?);
+    }
+    Ok(())
+}
+
+#[test]
+fn skill_reset_preserves_grants_and_protects_later_learning() -> anyhow::Result<()> {
+    let mut app = app();
+    app.resources.catalog.experience = (0..110).map(|n| n * 100).collect();
+    let catalog = &app.resources.catalog;
+    app.db.change(2, |role| {
+        role.bonus_sp = 37;
+        role.bonus_tp = 2;
+        Ok(())
+    })?;
+    let (mut s, _) = login(&app, 11, 1);
+    let from = s.role.as_ref().unwrap().skills.iter().find(|r| r.id == 61).unwrap().slot;
+    let shortcut = [0, from.try_into()?, 130, 255, 255, 255, 255];
+    let mut recent = crate::replay::RecentRequests::default();
+    recent.dispatch(&app, &mut s, 28, 8, &shortcut, 1)?;
+    let base = app.db.get(2)?;
+    assert!(base.skills.iter().any(|r| (r.id, r.floor, r.slot) == (61, 1, 130)));
+    assert!(base.skills.iter().any(|r| r.id == 57 && r.floor == 13));
+    let (sp, tp) = base.points(catalog)?;
+    let learn = [0, 2, 61, 0, 0, 1, 210, 0, 0, 1, 0];
+    recent.dispatch(&app, &mut s, 29, 9, &learn, 2)?;
+    let paid = app.db.get(2)?;
+    assert_eq!(paid.points(catalog)?, (sp - 45, tp - 1));
+    let reply = |role: &game::Role| -> anyhow::Result<_> {
+        Ok([
+            wire::character::skill_book(role, catalog)?,
+            wire::character::experience(role, catalog)?,
+            wire::a(483, [1, 0, 1]),
+        ])
+    };
+    // 第二次已无可退等级，仍须刷新。随后重新学习，旧请求只能复述确认。
+    for seq in [10, 11] {
+        assert_eq!(recent.dispatch(&app, &mut s, 483, seq, &[0, 1], 3)?, reply(&base)?);
+        check_skill_state(&app, &s, &base)?;
+    }
+    recent.dispatch(&app, &mut s, 29, 12, &learn, 4)?;
+    // 被忽略的请求未改变账号状态，不能清空已成功的重置记录。
+    assert!(recent.dispatch(&app, &mut s, 1, 13, &[], 4)?.is_empty());
+    assert_eq!(recent.dispatch(&app, &mut s, 483, 11, &[0, 1], 5)?, [wire::a(483, [1, 0, 1])]);
+    assert!(recent.dispatch(&app, &mut s, 28, 8, &shortcut, 5)?.is_empty());
+    assert!(recent.dispatch(&app, &mut s, 29, 9, &learn, 5)?.is_empty());
+    check_skill_state(&app, &s, &paid)?;
+
+    let other = app.db.get(4)?;
+    for (slot, seq, original) in [(1u16, 20, &base), (3, 21, &other)] {
+        let now = u64::from(seq);
+        recent.dispatch(&app, &mut s, 7, 13, &[], now)?;
+        recent.dispatch(&app, &mut s, 4, 14, &slot.to_le_bytes(), now)?;
+        recent.dispatch(&app, &mut s, 666, 15, &[], now)?;
+        if slot == 3 {
+            recent.dispatch(&app, &mut s, 29, 16, &[0, 1, 82, 0, 0, 1, 0], now)?;
+        }
+        let learned = app.db.get(original.id)?;
+        assert_ne!(learned.skills, original.skills);
+        assert!(recent.dispatch(&app, &mut s, 483, 10, &[0, 1], now)?.is_empty());
+        assert!(recent.dispatch(&app, &mut s, 29, 9, &learn, now)?.is_empty());
+        check_skill_state(&app, &s, &learned)?;
+        assert_eq!(recent.dispatch(&app, &mut s, 483, seq, &[0, 1], now)?, reply(original)?);
+        check_skill_state(&app, &s, original)?;
+    }
+    recent.dispatch(&app, &mut s, 3, 22, &[], 22)?;
+    let (mut fresh, _) = login(&app, 11, 3);
+    assert_eq!(recent.dispatch(&app, &mut fresh, 483, 10, &[0, 1], 23)?, reply(&other)?);
+    Ok(())
+}
+
+#[test]
+fn skill_reset_after_reselection_ignores_prior_learning_and_moves() -> anyhow::Result<()> {
+    let mut app = app();
+    app.resources.catalog.experience = (0..110).map(|n| n * 100).collect();
+    let (mut s, _) = login(&app, 11, 3);
+    let mut recent = crate::replay::RecentRequests::default();
+    let base = app.db.get(4)?;
+    let learn = [0, 1, 82, 0, 0, 1, 0];
+    let reply = recent.dispatch(&app, &mut s, 29, 1, &learn, 1)?;
+    let from = reply[0].body[7];
+    let to = if from == 0 { 1 } else { 0 };
+    let shortcut = [0, from, to, 255, 255, 255, 255];
+    recent.dispatch(&app, &mut s, 28, 2, &shortcut, 2)?;
+    for (slot, seq) in [(3u16, 3), (1, 10)] {
+        recent.dispatch(&app, &mut s, 7, seq, &[], 3)?;
+        recent.dispatch(&app, &mut s, 4, seq + 1, &slot.to_le_bytes(), 4)?;
+        recent.dispatch(&app, &mut s, 666, seq + 2, &[], 5)?;
+        recent.dispatch(&app, &mut s, 483, seq + 3, &[0, 1], 6)?;
+        let current = app.db.get(slot + 1)?;
+        if slot == 3 {
+            assert_eq!(current.points(&app.resources.catalog)?, base.points(&app.resources.catalog)?);
+            assert!(!current.skills.iter().any(|row| row.id == 82));
+        }
+        assert!(recent.dispatch(&app, &mut s, 29, 1, &learn, 7)?.is_empty());
+        assert!(recent.dispatch(&app, &mut s, 28, 2, &shortcut, 8)?.is_empty());
+        check_skill_state(&app, &s, &current)?;
+        if slot == 3 {
+            assert_eq!(recent.dispatch(&app, &mut s, 29, seq + 4, &learn, 9)?[0].id, 29);
+            assert!(app.db.get(4)?.skills.iter().any(|row| row.id == 82));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn skill_reset_rejects_invalid_requests_and_rolls_back_failed_refresh() -> anyhow::Result<()> {
+    let path = std::env::temp_dir().join(format!("s9-reset-{}.sqlite", Session::serial()));
+    let mut app = App::fixture(&path, None)?;
+    let (mut s, _) = login(&app, 11, 3);
+    let base = app.db.get(4)?;
+    let mut recent = crate::replay::RecentRequests::default();
+    let learn = [0, 1, 82, 0, 0, 1, 0];
+    let learned = recent.dispatch(&app, &mut s, 29, 1, &learn, 1)?;
+    let paid = app.db.get(4)?;
+    assert_ne!(paid.skills, base.skills);
+    for body in [&[][..], &[0], &[0, 1, 0], &[1, 1], &[0, 0], &[0, 2]] {
+        assert!(recent.dispatch(&app, &mut s, 483, 2, body, 2).is_err());
+        check_skill_state(&app, &s, &paid)?;
+    }
+    assert_eq!(recent.dispatch(&app, &mut s, 29, 1, &learn, 2)?, &learned[..1]);
+    let (mut other, _) = login(&app, 91, 3);
+    assert!(app.dispatch(&mut other, 483, &[0, 1], 3)?.is_empty());
+    check_skill_state(&app, &other, &paid)?;
+    app.dispatch(&mut s, 15, &5000u32.to_le_bytes(), 3)?;
+    assert_eq!(s.scene, crate::session::Scene::Gate);
+    assert!(app.dispatch(&mut s, 483, &[0, 1], 3)?.is_empty());
+    check_skill_state(&app, &s, &paid)?;
+    app.dispatch(&mut s, 42, &[], 3)?;
+    recent.dispatch(&app, &mut s, 7, 1, &[], 4)?;
+    recent.dispatch(&app, &mut s, 4, 2, &[3, 0], 4)?;
+    assert!(recent.dispatch(&app, &mut s, 483, 3, &[0, 1], 4)?.is_empty());
+    check_skill_state(&app, &s, &paid)?;
+    recent.dispatch(&app, &mut s, 666, 4, &[], 5)?;
+    app.resources.catalog.experience = vec![0];
+    assert!(recent.dispatch(&app, &mut s, 483, 3, &[0, 1], 6).is_err());
+    check_skill_state(&app, &s, &paid)?;
+    app.resources.catalog.experience = (0..110).map(|n| n * 100).collect();
+    let sql = rusqlite::Connection::open(&path)?;
+    sql.execute_batch("CREATE TRIGGER reject_reset AFTER UPDATE OF state ON characters
+                       BEGIN SELECT RAISE(ABORT,'reset rollback'); END;")?;
+    let err = recent.dispatch(&app, &mut s, 483, 3, &[0, 1], 7).unwrap_err();
+    assert!(format!("{err:#}").contains("reset rollback"));
+    check_skill_state(&app, &s, &paid)?;
+    sql.execute_batch("DROP TRIGGER reject_reset")?;
+    drop(sql);
+    let retry = recent.dispatch(&app, &mut s, 483, 3, &[0, 1], 8)?;
+    assert_eq!(retry.last(), Some(&wire::a(483, [1, 0, 1])));
+    check_skill_state(&app, &s, &base)?;
+    drop(app);
+    let reopened = App::fixture(&path, None)?;
+    let (fresh, _) = login(&reopened, 11, 3);
+    check_skill_state(&reopened, &fresh, &base)?;
+    drop(reopened);
+    std::fs::remove_file(path)?;
     Ok(())
 }
