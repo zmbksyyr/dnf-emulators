@@ -60,7 +60,7 @@ impl App {
             .solo_dungeons
             .get(&run.dungeon_id())?
             .iter()
-            .find(|route| route.maze == maze)
+            .find(|route| route.maze == maze && route.allows_difficulty(run.difficulty))
     }
 
     pub(crate) fn solo_routes_here(
@@ -135,7 +135,7 @@ impl App {
                     fame >= route.minimum_fame && run.settled_in_last_room(route)
                         && route.allows_quest_result(level, &completed, &active)
                 }))
-                && request.difficulty <= route.maximum_difficulty()
+                && route.allows_difficulty(request.difficulty)
                 && (request.quest == 0
                     || route.story_quest() == Some(request.quest)
                     || (route.story_quest().is_none()

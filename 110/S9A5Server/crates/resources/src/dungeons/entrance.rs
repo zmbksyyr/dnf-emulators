@@ -17,6 +17,8 @@ pub(super) struct Rules {
     pub active_quests: Vec<u32>,
     pub maze_quest: Option<u32>,
     pub harlem: Option<Box<super::harlem::Requirements>>,
+    /// 神界普通副本由同一原始迷宫按每个开放档位单独装配名望与奖励表。
+    pub seon: Option<(u8, u32)>,
     pub storm: Option<Box<super::storm::Requirements>>,
 }
 
@@ -437,11 +439,13 @@ pub(super) fn discover(
         let header = mazes.next().unwrap_or_default();
         let quest_list = header.iter().find(|(tag, _)| *tag == "[quest list]").map_or(&[][..], |(_, row)| *row);
         let mut story_only = false;
+        let mut seon = false;
         for (tag, row) in header {
             match *tag {
                 "[tutorial dungeon]" => return Ok(()),
                 "[dungeon type]" => match *row {
                     [kind] if matches!(kind.text.as_deref(), Some("normal" | "[normal]" | "outrage of storm")) => (),
+                    [kind] if is_word(kind, "seon normal") => seon = true,
                     [kind] if matches!(kind.text.as_deref(), Some("dungeon" | "Mt range of exile quest")) => story_only = true,
                     _ => return Ok(()),
                 },
@@ -453,6 +457,10 @@ pub(super) fn discover(
         for (maze, rows) in mazes.enumerate() {
             let Ok(maze) = u8::try_from(maze) else { break };
             let connection = rows.iter().find(|(tag, _)| *tag == "[quest connection]").map_or(&[][..], |(_, row)| *row);
+            // 神界普通白图先接入已核对的原始默认迷宫；其他布局及注视度迷宫需独立证据。
+            if seon && (maze != 0 || !connection.is_empty()) {
+                continue;
+            }
             if connection.is_empty() && (story_only || maze != 0 && Some(maze) != ordinary && !circulation) {
                 continue;
             }

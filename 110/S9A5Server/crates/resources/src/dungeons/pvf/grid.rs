@@ -103,6 +103,15 @@ fn read_normal_fame(tokens: &[Token]) -> BTreeMap<u32, Option<u32>> {
     read_fame(tokens, |row| row[0])
 }
 
+// 神界五档必须各有独立且递增的实际名望声明，不用推荐表或普通零门槛补缺。
+pub(super) fn read_seon_fame(tokens: &[Token]) -> BTreeMap<u32, Option<[u32; 5]>> {
+    read_fame(tokens, |row| {
+        let [Some(a), Some(b), Some(c), Some(d), Some(e)] = row else { return None };
+        let values = [a, b, c, d, e];
+        (a > 0 && values.windows(2).all(|pair| pair[0] < pair[1])).then_some(values)
+    })
+}
+
 pub(super) fn read_fame<T: Copy + Eq>(tokens: &[Token], select: impl Fn([Option<u32>; 5]) -> Option<T>) -> BTreeMap<u32, Option<T>> {
     let fields = sections(tokens).collect::<Vec<_>>();
     let mut result = BTreeMap::new();

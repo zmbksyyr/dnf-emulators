@@ -243,12 +243,13 @@ pub struct Monster {
 
 impl SoloDungeon {
     pub fn maximum_difficulty(&self) -> u8 {
-        self.difficulty_level_bonus.len() as u8
+        self.entrance.seon.map_or(self.difficulty_level_bonus.len() as u8, |(difficulty, _)| difficulty)
     }
 
     pub fn designated_difficulty(&self) -> Option<u8> {
         self.harlem().map(|rule| rule.difficulty)
             .or_else(|| self.storm().map(|rule| rule.difficulty))
+            .or_else(|| self.entrance.seon.map(|(difficulty, _)| difficulty))
     }
 
     pub fn allows_difficulty(&self, difficulty: u8) -> bool {
