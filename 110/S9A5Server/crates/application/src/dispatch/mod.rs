@@ -78,6 +78,11 @@ impl App {
         if op == wire::CmdPacketType::SELECT_COLLECTBOX as u16 {
             return self.collection_box_request(s, b, now);
         }
+        if op == wire::asrahan::COST_QUERY
+            && s.channel == resources::dungeons::advanced::asrahan::CHANNEL
+        {
+            return self.asrahan_cost_request(s, b, now);
+        }
         if let Some(packets) = self.settings_request(s, op, b)? {
             return Ok(packets);
         }

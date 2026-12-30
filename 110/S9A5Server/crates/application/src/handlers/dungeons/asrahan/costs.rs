@@ -1,14 +1,72 @@
 //! 普通攻坚招募阶段的单成员费用查询。
-use crate::{App, ClientSession, diagnostics};
-use anyhow::{Context, Result, ensure};
+use crate::{App, ClientSession, diagnostics, session::Session};
+use anyhow::{Context, Result};
 use game::{dungeons::asrahan::available_ticket, inventory::AssetRepository, parties::Member};
-use resources::dungeons::advanced::asrahan::Entrance;
+use resources::dungeons::advanced::asrahan::{CHANNEL, Entrance};
 use wire::{
     Packet,
     asrahan::{cost_ack, cost_info, cost_request},
 };
 
 pub use game::dungeons::asrahan::Recruitment;
+
+pub(crate) struct CostSource {
+    entrance: Entrance,
+    current: Box<dyn Fn(Member) -> Option<Recruitment> + Send + Sync>,
+}
+
+impl App {
+    /// 由团业务提供本版入口和实时普通招募名册。每次查询重新取值，不在连接中保存团状态。
+    pub fn set_asrahan_recruitment(
+        &mut self,
+        entrance: Entrance,
+        current: impl Fn(Member) -> Option<Recruitment> + Send + Sync + 'static,
+    ) {
+        self.asrahan_recruitment = Some(CostSource {
+            entrance,
+            current: Box::new(current),
+        });
+    }
+
+    pub(crate) fn asrahan_cost_request(
+        &self,
+        s: &Session,
+        body: &[u8],
+        now: u64,
+    ) -> Result<Vec<Packet>> {
+        diagnostics::route("asrahan_cost");
+        let Some(source) = &self.asrahan_recruitment else {
+            diagnostics::reject("validate", "asrahan_recruitment_unavailable");
+            return Ok(vec![]);
+        };
+        let Some(member) = waiting_member(s, &source.entrance) else {
+            diagnostics::reject("validate", "wrong_scene");
+            return Ok(vec![]);
+        };
+        diagnostics::parsed(cost_request(body))?;
+        let team = (source.current)(member);
+        if !team.is_some_and(|t| t.require_member(&source.entrance, member).is_ok()) {
+            diagnostics::reject("validate", "asrahan_recruitment_mismatch");
+            return Ok(vec![]);
+        }
+        Ok(cost_packets(self, &source.entrance, member.character, now)?.into())
+    }
+}
+
+fn waiting_member(s: &Session, entrance: &Entrance) -> Option<Member> {
+    let character = s.selected?;
+    (s.channel == CHANNEL
+        && s.in_town_region(entrance.waiting.0, entrance.waiting.1)
+        && s.solo.is_none()
+        && s.role
+            .as_ref()
+            .is_some_and(|r| r.id == character && r.pending_tutorial.is_none()))
+    .then_some(Member {
+        account: s.account?,
+        character,
+        binding: s.binding,
+    })
+}
 
 /// 输入来自服务器当前招募状态。不会创建团、开始、补票或消费。
 pub fn query_cost(
@@ -23,22 +81,12 @@ pub fn query_cost(
     diagnostics::parsed(cost_request(body))?;
     let s = &client.session;
     app.check_account(s)?;
-    let who = s.selected.context("费用查询须先选角")?;
-    ensure!(
-        s.channel == team.channel
-            && s.in_town_region(entrance.waiting.0, entrance.waiting.1)
-            && s.solo.is_none()
-            && s.role
-                .as_ref()
-                .is_some_and(|r| r.id == who && r.pending_tutorial.is_none()),
-        "费用查询须由本团候战区的当前角色发起"
-    );
-    let member = Member {
-        account: app.db.account_id(),
-        character: who,
-        binding: s.binding,
-    };
+    let member = waiting_member(s, entrance).context("费用查询须由本团候战区的当前角色发起")?;
     team.require_member(entrance, member)?;
+    cost_packets(app, entrance, member.character, now)
+}
+
+fn cost_packets(app: &App, entrance: &Entrance, who: u16, now: u64) -> Result<[Packet; 2]> {
     let assets = app.db.assets(who)?;
     let enough = available_ticket(entrance, &assets, who, now)?.is_some();
     Ok([
@@ -62,7 +110,7 @@ mod tests {
         let mut loader = DungeonLoader::new(&mut archive, None, None);
         let room = loader.asrahan_room(100003657)?;
         let entry = room.entrance();
-        let app = App::fixture_from_config(&Config {
+        let mut app = App::fixture_from_config(&Config {
             database: ":memory:".into(),
             ..Config::default()
         })?;
@@ -186,6 +234,54 @@ mod tests {
         assert_eq!(ask(&client, &team, &[1], 49)?, expected);
         assert_eq!(app.assets(id)?, active);
         assert_eq!(team, team_before);
+        check_dispatch(&mut app, client, entry, team, expected)?;
+        assert_eq!(app.assets(id)?, active);
+        Ok(())
+    }
+
+    fn check_dispatch(
+        app: &mut App,
+        mut client: ClientSession,
+        entry: &Entrance,
+        team: Recruitment,
+        expected: [Packet; 2],
+    ) -> Result<()> {
+        use std::sync::{Arc, Mutex};
+        use wire::asrahan::COST_QUERY;
+
+        // 同一请求序号只读当前名册与门票，不能把过期前的结果重放给新绑定。
+        let id = team.members[0].character;
+        let ask = |app: &App, client: &mut ClientSession, body: &[u8], now| {
+            let (result, writes) =
+                store::observe_writes(|| client.dispatch(app, COST_QUERY, 17, body, now));
+            assert_eq!((writes.commits, writes.rollbacks, writes.failures), (0, 0, 0));
+            result
+        };
+        assert!(ask(app, &mut client, &[0], 49)?.is_empty());
+        let current = Arc::new(Mutex::new(Some(team.clone())));
+        let source = Arc::clone(&current);
+        app.set_asrahan_recruitment(entry.clone(), move |_| source.lock().unwrap().clone());
+        for kind in [0, 1, 0] {
+            assert_eq!(ask(app, &mut client, &[kind], 49)?, expected);
+        }
+        assert!(ask(app, &mut client, &[2], 49).is_err());
+        assert_eq!(
+            ask(app, &mut client, &[0], 50)?,
+            [cost_info(id, 0, 0)?, cost_ack()]
+        );
+        current.lock().unwrap().as_mut().unwrap().active = false;
+        assert!(ask(app, &mut client, &[0], 50)?.is_empty());
+        *current.lock().unwrap() = None;
+        assert!(ask(app, &mut client, &[1], 50)?.is_empty());
+        *current.lock().unwrap() = Some(team);
+        client.session.loc.area = entry.return_to.1;
+        assert!(ask(app, &mut client, &[0], 50)?.is_empty());
+        client.session = login(app, 11, 1).0;
+        client.session.channel = CHANNEL;
+        client.session.loc.town = entry.waiting.0;
+        client.session.loc.area = entry.waiting.1;
+        assert_eq!(client.session.selected, Some(id));
+        assert!(ask(app, &mut client, &[1], 50)?.is_empty());
         Ok(())
     }
 }

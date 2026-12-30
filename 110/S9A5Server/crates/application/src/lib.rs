@@ -30,6 +30,7 @@ pub struct App {
     // 同次装配的本地账号共享身份标记。独立启动可有相同账号和角色编号。
     instance: std::sync::Arc<()>,
     dungeon_benefits: Option<Box<dyn Fn(AccountId, u16, u64) -> DungeonBenefits + Send + Sync>>,
+    asrahan_recruitment: Option<asrahan::CostSource>,
     db: store::Store,
     resources: bootstrap::Shared<bootstrap::Resources>,
     wire: bootstrap::Shared<wire::Templates>,

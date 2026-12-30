@@ -696,6 +696,7 @@ impl App {
                 db,
                 wire: Shared(Arc::clone(&wire)),
                 dungeon_benefits: None,
+                asrahan_recruitment: None,
             };
             if let Some(schedule) = benefits.clone() {
                 app.set_dungeon_benefits(move |account, character, at| {

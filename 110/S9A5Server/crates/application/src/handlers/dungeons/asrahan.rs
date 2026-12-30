@@ -1,5 +1,6 @@
 //! 已授权雾神团战的首房加载与离场离线入口。
 mod costs;
+pub(crate) use costs::CostSource;
 pub use costs::{Recruitment, query_cost};
 use anyhow::{Result, bail, ensure};
 use resources::dungeons::advanced::asrahan::Room;
