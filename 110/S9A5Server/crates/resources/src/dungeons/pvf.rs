@@ -607,11 +607,14 @@ impl SoloDungeon {
                     | (13146, 100004913) | (13439, 100005577)
                     | (13147, 100004921) | (13155, 100004969)
                     | (13438, 100005569) | (13441, 100005593)
-                    | (13462, 100005737) | (13480, 100005881) =>
+                    | (13462, 100005737) | (13480, 100005881)
+                    | (13473, 100005825) | (13483, 100005905) =>
                         death::escort_room(&mut scene, config.id, &path, tokens, &room, &mut result_actor)
                             .unwrap_or(false).then_some(match quest {
                                 13462 => 3,
                                 13480 => 5,
+                                13473 => 17,
+                                13483 => 13,
                                 _ => 0,
                             }),
                     (13124, 100004753) => death::staged_boss_room(&mut scene, config.id, &path, tokens, &room)

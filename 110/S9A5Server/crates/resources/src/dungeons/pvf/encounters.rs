@@ -296,6 +296,7 @@ fn v50_escort_room_requires_matching_combat_and_cinematic_groups() -> Result<()>
         (100002798, 137, &[0, 1, 2, 3]), (100002804, 137, &[0, 1, 2, 3]),
         (100002886, 140, &[2, 3, 4]), (100002889, 140, &[9, 10, 11, 12, 13, 14, 15, 16, 17]),
         (100002907, 140, &[3, 4, 15, 16, 17]), (100002925, 140, &[5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]),
+        (100002918, 140, &[17]), (100002928, 140, &[13, 14, 15, 16, 17, 18]),
     ] {
         let d = SoloDungeon::from_pvf(&mut archive, &PvfDungeon {
             id, maze: 0, town, area: 1, selection: 0,
@@ -311,7 +312,7 @@ fn v50_escort_room_requires_matching_combat_and_cinematic_groups() -> Result<()>
         } else {
             assert!(room.scripted_retirements.is_empty());
         }
-        if matches!(id, 100002797 | 100002887) {
+        if matches!(id, 100002797 | 100002887 | 100002918 | 100002928) {
             let action = cinematic::map_action(&mut scene, &path, &tokens)?;
             assert!(actions::frame_movies(&action).is_none());
             let fields = sections(&action).collect::<Vec<_>>();
@@ -320,6 +321,9 @@ fn v50_escort_room_requires_matching_combat_and_cinematic_groups() -> Result<()>
             let movie = cinematic::read_movie(&mut scene, actions::movie(parts.next().unwrap()).unwrap())?;
             let boss = room.enemies().find(|m| m.boss).unwrap().ordinal;
             assert!(cinematic::escort_ending(&movie, &room, boss, false).is_err());
+            if matches!(id, 100002918 | 100002928) {
+                check_airship_retirements(&room, &movie, boss)?;
+            }
         }
         let mut matches = |r: &Room| death::escort_room(&mut scene, id, &path, &tokens, r, &mut None);
         assert!(matches(&room)?);
@@ -334,9 +338,10 @@ fn v50_escort_room_requires_matching_combat_and_cinematic_groups() -> Result<()>
         if id == 100002787 { continue; }
         room.monsters[group[0] as usize].champion = false;
         let boss = room.enemies().find(|m| m.boss).unwrap().ordinal;
-        if matches!(id, 100002907 | 100002925) {
+        if matches!(id, 100002907 | 100002925 | 100002918 | 100002928) {
             let mut changed = room.clone();
-            changed.monsters[1].template += 1;
+            let index = if matches!(id, 100002918 | 100002928) { group[0] as usize } else { 1 };
+            changed.monsters[index].template += 1;
             assert!(!matches(&changed)?);
             let mut changed = room.clone();
             changed.monsters.iter_mut().find(|m| m.nonblocking && m.boss).unwrap().template += 1;
@@ -369,6 +374,49 @@ fn v50_escort_room_requires_matching_combat_and_cinematic_groups() -> Result<()>
         }
         room.monsters[boss as usize].template += 1;
         assert!(!matches(&room)?);
+    }
+    Ok(())
+}
+
+fn check_airship_retirements(room: &Room, movie: &[Token], boss: u32) -> Result<()> {
+    assert!(death::airship_ending(room, movie)?);
+    // 不可用普通随从名单代替含重复动作与替身的战后影片。
+    assert!(cinematic::escort_ending(movie, room, boss, true).is_err());
+    let mut changed = movie.to_vec();
+    let flag = changed.iter().position(|v| v.kind == 3 && v.text.as_deref() == Some("[IS REWARD]")).unwrap();
+    changed[flag + 1] = int(0);
+    assert!(!death::airship_ending(room, &changed)?);
+    let mut swapped = movie.to_vec();
+    let mut start = 0;
+    let mut monsters = Vec::new();
+    let mut object = None;
+    for (i, token) in movie.iter().enumerate() {
+        match token.text.as_deref() {
+            Some("[BEHAVIOR]") => start = i,
+            Some("[DESTROY]") => {
+                for (j, row) in movie[start..i].windows(3).enumerate() {
+                    if row[1].text.as_deref() != Some("[INDEX]") { continue; }
+                    match row[0].text.as_deref() {
+                        Some("[MONSTER]") => monsters.push(start + j + 2),
+                        Some("[PASSIVE OBJECT INDEX]") => object = Some(start + j),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    swapped.swap(monsters[0], monsters[1]);
+    assert!(!death::airship_ending(room, &swapped)?);
+    if room.map == 100005825 {
+        // 4 第二次退场时不发奖。被动对象 0 与怪物 0 使用不同的序号空间。
+        let mut repeated = movie.to_vec();
+        assert_eq!(repeated[monsters[11]].value, 4);
+        repeated[monsters[11]] = int(6);
+        assert!(!death::airship_ending(room, &repeated)?);
+        let mut passive = movie.to_vec();
+        passive[object.unwrap()] = field_token("[MONSTER]");
+        assert!(!death::airship_ending(room, &passive).unwrap_or(false));
     }
     Ok(())
 }

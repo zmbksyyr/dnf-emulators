@@ -653,7 +653,49 @@ pub(super) fn matches_cast(
 fn validate_retirements(
     movie: &[Token], map_id: u32, actors: &[Monster], layer: bool, story: bool, defeated: Option<(u32, bool)>,
 ) -> Result<BTreeMap<u32, bool>> {
-    let fields = sections(&movie).collect::<Vec<_>>();
+    let mut retired = BTreeMap::new();
+    visit_retirements(movie, map_id, layer, story, |selector, index, rewarded| {
+        let mut matching = actors.iter().filter(|actor| !actor.ai_character).filter(|actor|
+            if selector == "[MONSTER]" { actor.ordinal == index } else { actor.template == index });
+        let Some(actor) = matching.next() else {
+            if defeated.is_none() && (story || layer) && !rewarded { return Ok(()); }
+            anyhow::bail!("过场撤场对象未在房间登记");
+        };
+        if let Some((boss, boss_in_group)) = defeated {
+            let expected = if actor.ordinal == boss { boss_in_group } else { !actor.boss && !actor.nonblocking };
+            ensure!(rewarded == expected, "首领、随从与演出对象撤场标记不符");
+        }
+        ensure!(matching.next().is_none() && (layer || rewarded || actor.nonblocking
+            || actor.cinematic_retirement || defeated.is_some_and(|(boss, _)| boss == actor.ordinal)),
+            "过场撤场不得跳过战斗对象");
+        if story || layer || actor.cinematic_retirement {
+            retired.insert(actor.ordinal, rewarded);
+        }
+        Ok(())
+    })?;
+    if !story && !layer {
+        ensure!(retired.len() == actors.iter().filter(|actor| actor.cinematic_retirement).count(),
+            "过场必须覆盖所有需要撤场的对象");
+    }
+    Ok(retired)
+}
+
+// 影片可多次操作同一个角色。按动作先后核对序号和奖励标记，不合并成最终状态。
+pub(super) fn matches_sequence(movie: &[Token], map: u32, expected: &[(u32, bool)]) -> Result<bool> {
+    let mut expected = expected.iter();
+    let mut matched = true;
+    visit_retirements(movie, map, false, true, |selector, index, rewarded| {
+        matched &= selector == "[MONSTER]" && expected.next() == Some(&(index, rewarded));
+        Ok(())
+    })?;
+    Ok(matched && expected.next().is_none())
+}
+
+fn visit_retirements(
+    movie: &[Token], map_id: u32, layer: bool, story: bool,
+    mut visit: impl FnMut(&str, u32, bool) -> Result<()>,
+) -> Result<()> {
+    let fields = sections(movie).collect::<Vec<_>>();
     let maps: Vec<_> = fields.iter().filter_map(|(tag, values)| (*tag == "[MAP]").then_some(*values)).collect();
     ensure!(matches!(maps.as_slice(), [[id]] if integer(id) == i32::try_from(map_id).ok())
         && !fields.iter().any(|(tag, _)| *tag == "[CREATE MONSTER]"),
@@ -671,7 +713,6 @@ fn validate_retirements(
     } else {
         ensure!(moves.is_empty(), "非分层过场不能切换地图");
     }
-    let mut retired = BTreeMap::new();
     for behavior in fields.split(|(tag, _)| *tag == "[BEHAVIOR]").skip(1) {
         if layer && behavior.iter().any(|(tag, _)| *tag == "[CHANGE MAP]") {
             // 切换后的撤场使用下一张地图的序号空间。
@@ -703,29 +744,10 @@ fn validate_retirements(
                 anyhow::bail!("过场撤场对象声明无效");
             };
             let index = u32::try_from(integer(index).context("过场对象编号无效")?)?;
-            let mut matching = actors.iter().filter(|actor| !actor.ai_character).filter(|actor|
-                if *selector == "[MONSTER]" { actor.ordinal == index } else { actor.template == index });
-            let Some(actor) = matching.next() else {
-                if defeated.is_none() && (story || layer) && !rewarded { continue; }
-                anyhow::bail!("过场撤场对象未在房间登记");
-            };
-            if let Some((boss, boss_in_group)) = defeated {
-                let expected = if actor.ordinal == boss { boss_in_group } else { !actor.boss && !actor.nonblocking };
-                ensure!(rewarded == expected, "首领、随从与演出对象撤场标记不符");
-            }
-            ensure!(matching.next().is_none() && (layer || rewarded || actor.nonblocking
-                || actor.cinematic_retirement || defeated.is_some_and(|(boss, _)| boss == actor.ordinal)),
-                "过场撤场不得跳过战斗对象");
-            if story || layer || actor.cinematic_retirement {
-                retired.insert(actor.ordinal, rewarded);
-            }
+            visit(selector, index, rewarded)?;
         }
     }
-    if !story && !layer {
-        ensure!(retired.len() == actors.iter().filter(|actor| actor.cinematic_retirement).count(),
-            "过场必须覆盖所有需要撤场的对象");
-    }
-    Ok(retired)
+    Ok(())
 }
 
 fn actor_targets<'a, 'b>(target: &'a [(&'b str, &'b [Token])]) -> Option<&'a [[(&'b str, &'b [Token]); 6]]> {

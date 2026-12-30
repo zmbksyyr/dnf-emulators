@@ -179,15 +179,16 @@ pub(super) fn escort_room(
             | (100004913, 10, 7, 1) | (100005577, 14, 6, 13)
             | (100004921, 8, 5, 4) | (100004969, 10, 5, 4)
             | (100005569, 11, 4, 5) | (100005593, 28, 10, 19)
-            | (100005737, 18, 7, 2) | (100005881, 19, 18, 4))
+            | (100005737, 18, 7, 2) | (100005881, 19, 18, 4)
+            | (100005825, 18, 7, 5) | (100005905, 19, 7, 5))
     {
         return Ok(false);
     }
     let action = cinematic::map_action(scene, path, map)?;
     let steps = sections(&action).collect::<Vec<_>>();
     let blocks: Vec<_> = steps.split_inclusive(|(tag, _)| matches!(*tag, "[/TRIGGER]" | "[/BEHAVIOR]")).collect();
-    // 没有开场影片。战后影片把已击败的首领列在随从组中，只校验标记，不再结算首领。
-    if matches!(room.map, 100004913 | 100005577) {
+    // 没有开场影片。首领倒下后播放战后影片，影片中已经结算的目标不能再次发奖。
+    if matches!(room.map, 100004913 | 100005577 | 100005825 | 100005905) {
         let [trigger, outro] = blocks.as_slice() else { return Ok(false) };
         if super::actions::frame_trigger(trigger, 0) != Some((boss.template, 0))
             || actors.iter().filter(|m| m.template == boss.template).count() != 1
@@ -197,6 +198,9 @@ pub(super) fn escort_room(
         }
         let Some(ending) = super::actions::movie(outro) else { return Ok(false) };
         let ending = cinematic::read_movie(scene, ending)?;
+        if matches!(room.map, 100005825 | 100005905) {
+            return airship_ending(room, &ending);
+        }
         cinematic::escort_ending(&ending, room, boss.ordinal, true)?;
         return Ok(true);
     }
@@ -295,6 +299,37 @@ fn paired_actors(
         && cinematic::matches_cast(opening, room, boss.ordinal, &[])?
         && cinematic::matches_cast(ending, room, boss.ordinal, &[
             (19, true), (23, false), (24, false), (25, false), (26, false), (27, false),
+        ])?)
+}
+
+// 两段飞船演出都使用序号 6 作为替身。影片的撤场名单包含已击败目标，不能直接当作随从名单。
+pub(super) fn airship_ending(room: &super::Room, movie: &[Token]) -> Result<bool> {
+    let actors = &room.monsters;
+    if !matches!((room.map, actors.len()), (100005825, 18) | (100005905, 19))
+        || !actors[6].boss || !actors[6].nonblocking || actors[6].template != 75099
+        || actors.iter().enumerate().any(|(i, m)| m.ordinal != i as u32)
+    {
+        return Ok(false);
+    }
+    let combat = room.enemies().map(|m| (m.ordinal, m.template));
+    if room.map == 100005825 {
+        // 0 与 17 同模板。0–4 各自结算，只有 17 跟随首领离场。
+        return Ok(combat.eq([
+            (0, 109014496), (1, 109014497), (2, 109014498), (3, 109014498), (4, 109014497),
+            (5, 109014546), (17, 109014496),
+        ]) && actors[8..=11].iter().map(|m| m.template).eq([109013589, 109013590, 109013589, 109013590])
+            && cinematic::matches_sequence(movie, room.map, &[
+                (0, true), (2, true), (1, true), (3, true), (5, true), (4, true),
+                (17, false), (10, false), (9, false), (8, false), (11, false), (4, false), (6, false), (6, false),
+            ])?);
+    }
+    Ok(combat.eq([
+        (5, 109014545), (13, 109013588), (14, 109013588), (15, 109013588),
+        (16, 109013587), (17, 109013587), (18, 109013587),
+    ]) && actors[7..=12].iter().all(|m| m.template == 109013588)
+        && cinematic::matches_sequence(movie, room.map, &[
+            (16, true), (17, true), (15, true), (13, true), (18, true), (14, true),
+            (11, false), (10, false), (9, false), (8, false), (7, false), (12, false), (6, true),
         ])?)
 }
 
