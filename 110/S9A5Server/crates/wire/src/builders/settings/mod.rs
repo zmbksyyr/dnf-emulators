@@ -1,6 +1,39 @@
 use crate::{Packet, a, n, u32at};
 use anyhow::{Result, ensure};
 
+pub fn hotkey_options(hotkeys: &[u8]) -> Result<Packet> {
+    game::settings::validate_hotkey_options(hotkeys)?;
+    let mut body = Vec::with_capacity(5 + hotkeys.len());
+    body.push(0);
+    body.extend(u32::try_from(hotkeys.len())?.to_le_bytes());
+    body.extend(hotkeys);
+    Ok(n(crate::NotiPacketType::HOTKEY_OPTION as u16, body))
+}
+
+#[test]
+fn hotkey_options_check_length_and_verified_compatibility_tail() -> Result<()> {
+    use crate::settings::parse_hotkeys;
+    assert_eq!(parse_hotkeys(&[3, 0, 0, 0, 88, 9, 10])?, &[88, 9, 10]);
+    assert_eq!(parse_hotkeys(&[3, 0, 0, 0, 88, 9, 10, 1, 0])?, &[88, 9, 10]);
+    assert_eq!(hotkey_options(&[88, 9, 10])?, n(440, [0, 3, 0, 0, 0, 88, 9, 10]));
+    for body in [&[][..], &[0, 0, 0, 0], &[3, 0, 0, 0, 88, 9],
+        &[1, 0, 0, 0, 88, 1], &[1, 0, 0, 0, 88, 0, 0],
+        &[1, 0, 0, 0, 88, 1, 1], &[255; 4]] {
+        assert!(parse_hotkeys(body).is_err());
+    }
+    let max = game::settings::HOTKEY_MAX_BYTES;
+    let mut body = (max as u32).to_le_bytes().to_vec();
+    body.extend(vec![0x6d; max]);
+    assert_eq!(parse_hotkeys(&body)?.len(), max);
+    assert_eq!(hotkey_options(&body[4..])?.body.len(), max + 5);
+    body[0..4].copy_from_slice(&((max + 1) as u32).to_le_bytes());
+    body.push(0);
+    assert!(parse_hotkeys(&body).is_err());
+    assert!(hotkey_options(&body[4..]).is_err());
+    assert!(hotkey_options(&[]).is_err());
+    Ok(())
+}
+
 /// 仅投影已确认的地下城与生活开场引导步骤。
 pub fn dungeon_life_opening() -> Packet {
     use crate::parsers::settings::{DUNGEON_LIFE_OPENING, DUNGEON_LIFE_OPENING_STEP};

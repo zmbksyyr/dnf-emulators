@@ -44,6 +44,17 @@ impl App {
         op: u16,
         b: &[u8],
     ) -> Result<Option<Vec<Packet>>> {
+        if op == wire::CmdPacketType::SAVE_GAME_OPTION_2 as u16 {
+            crate::diagnostics::route("account_hotkeys");
+            self.check_account(s)?;
+            if s.account.is_none() {
+                crate::diagnostics::reject("validate", "hotkeys_without_account");
+                return Ok(Some(vec![]));
+            }
+            let hotkeys = crate::diagnostics::parsed(settings::parse_hotkeys(b))?;
+            self.db.save_hotkey_options(hotkeys)?;
+            return Ok(Some(vec![]));
+        }
         if op == wire::CmdPacketType::STORY_DIGEST_UPDATE as u16 {
             crate::diagnostics::route("story_digest");
             let Some(character) = s.selected.filter(|id| {

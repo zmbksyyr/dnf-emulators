@@ -3,7 +3,8 @@ use anyhow::{Context, Result, ensure};
 use game::{
     accounts::AccountId,
     settings::{
-        AccountOptions, CharacterOptions, QUICK_CHAT_SLOTS, QuickChat, validate_quick_chat_slot,
+        AccountOptions, CharacterOptions, QUICK_CHAT_SLOTS, QuickChat, validate_hotkey_options,
+        validate_quick_chat_slot,
     },
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -41,6 +42,34 @@ impl Store {
                 ensure!(
                     read_account(tx, self.account_id())?.as_ref() == Some(options),
                     "账号设置写入结果不一致"
+                );
+            }
+            Ok(())
+        })
+    }
+
+    pub fn hotkey_options(&self) -> Result<Option<Vec<u8>>> {
+        let db = self.conn()?;
+        read_hotkeys(&db, self.account_id())
+    }
+
+    pub fn save_hotkey_options(&self, hotkeys: &[u8]) -> Result<()> {
+        validate_hotkey_options(hotkeys)?;
+        let account = self.account_id();
+        let mut db = self.conn()?;
+        if read_hotkeys(&db, account)?.as_deref() == Some(hotkeys) {
+            return Ok(());
+        }
+        crate::database::write_on(&mut db, |tx| {
+            if read_hotkeys(tx, account)?.as_deref() != Some(hotkeys) {
+                tx.execute(
+                    "INSERT INTO account_hotkeys(account_id,hotkeys) VALUES(?,?)
+                     ON CONFLICT(account_id) DO UPDATE SET hotkeys=excluded.hotkeys",
+                    params![account.0, hotkeys],
+                )?;
+                ensure!(
+                    read_hotkeys(tx, account)?.as_deref() == Some(hotkeys),
+                    "账号热键写入结果不一致"
                 );
             }
             Ok(())
@@ -168,4 +197,16 @@ fn read_account(db: &Connection, account: AccountId) -> Result<Option<AccountOpt
             |row| row.get(0),
         )
         .optional()?)
+}
+
+fn read_hotkeys(db: &Connection, account: AccountId) -> Result<Option<Vec<u8>>> {
+    let hotkeys: Option<Vec<u8>> = db.query_row(
+        "SELECT hotkeys FROM account_hotkeys WHERE account_id=?",
+        [account.0],
+        |row| row.get(0),
+    ).optional()?;
+    if let Some(hotkeys) = &hotkeys {
+        validate_hotkey_options(hotkeys)?;
+    }
+    Ok(hotkeys)
 }

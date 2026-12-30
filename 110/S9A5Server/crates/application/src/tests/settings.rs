@@ -1,6 +1,117 @@
 use super::*;
 
 #[test]
+fn account_hotkeys_persist_across_reselection_and_isolate_accounts() -> anyhow::Result<()> {
+    use crate::tests::parties::{connect, local_config};
+    use wire::settings::hotkey_options;
+    const SAVE: u16 = wire::CmdPacketType::SAVE_GAME_OPTION_2 as u16;
+    const NOTICE: u16 = wire::NotiPacketType::HOTKEY_OPTION as u16;
+    let mut config = local_config();
+    config.database = std::env::temp_dir().join(format!("s9a5-account-hotkeys-{}.sqlite", std::process::id()));
+    let (primary, secondary) = App::local_accounts(&config, &mut |_| {})?;
+    let secondary = secondary.unwrap();
+    let port = config.secondary.unwrap().ordinary;
+    drop(connect(&primary, config.ordinary, Some("First"))?);
+    drop(connect(&primary, config.ordinary, Some("Second"))?);
+    drop(connect(&secondary, port, Some("Other"))?);
+    let login = |app: &App, channel, port| -> anyhow::Result<Session> {
+        let mut session = Session::new(channel, port);
+        let id = app.db.account_id().0.to_string();
+        let mut body = (id.len() as u32).to_le_bytes().to_vec();
+        body.extend(id.as_bytes());
+        app.dispatch(&mut session, 1, &body, 0)?;
+        Ok(session)
+    };
+    let request = |data: &[u8], tail: &[u8]| {
+        let mut body = (data.len() as u32).to_le_bytes().to_vec();
+        body.extend(data);
+        body.extend(tail);
+        body
+    };
+    let assert_restore = |packets: &[Packet], data: &[u8]| -> anyhow::Result<()> {
+        let notice: Vec<_> = packets.iter().filter(|p| p.kind == 0 && p.id == NOTICE).collect();
+        assert_eq!(notice, [&hotkey_options(data)?]);
+        Ok(())
+    };
+    let first = [0x41, 0, 0x7f];
+    let mut s = Session::new(11, config.ordinary);
+    assert!(primary.dispatch(&mut s, SAVE, &request(&first, &[]), 0)?.is_empty());
+    assert!(primary.db.hotkey_options()?.is_none());
+    s = login(&primary, 11, config.ordinary)?;
+    let empty = primary.dispatch(&mut s, 4, &[0, 0], 0)?;
+    assert!(!empty.iter().any(|p| p.kind == 0 && p.id == NOTICE));
+    let town = primary.dispatch(&mut s, 666, &[], 0)?;
+    assert!(town.iter().filter(|p| p.kind == 0 && p.id == NOTICE).all(|p| p.body == [0; 5]));
+    primary.dispatch(&mut s, 7, &[], 1)?;
+    assert!(primary.dispatch(&mut s, SAVE, &request(&first, &[]), 1)?.is_empty());
+    assert_eq!(primary.db.hotkey_options()?.as_deref(), Some(first.as_slice()));
+    let (repeat, writes) = store::observe_writes(|| primary.dispatch(&mut s, SAVE, &request(&first, &[]), 1));
+    assert!(repeat?.is_empty());
+    assert_eq!(writes.commits, 0);
+    let mut t = login(&secondary, 11, port)?;
+    assert!(secondary.db.hotkey_options()?.is_none());
+    assert!(secondary.dispatch(&mut s, SAVE, &request(&first, &[]), 1).is_err());
+    assert!(secondary.db.hotkey_options()?.is_none());
+    let foreign = [0x33, 0x12];
+    assert!(secondary.dispatch(&mut t, SAVE, &request(&foreign, &[1, 0]), 2)?.is_empty());
+    assert_eq!(secondary.db.hotkey_options()?.as_deref(), Some(foreign.as_slice()));
+
+    let selected = primary.dispatch(&mut s, 4, &[0, 0], 3)?;
+    assert_restore(&selected, &first)?;
+    let ack = selected.iter().position(|p| p.kind == 1 && p.id == 4).unwrap();
+    assert_eq!(selected[ack + 1].id, 376);
+    assert_eq!(selected[ack + 2], hotkey_options(&first)?);
+    let town = primary.dispatch(&mut s, 666, &[], 3)?;
+    assert_restore(&town, &first)?;
+    let index = town.iter().position(|p| p.kind == 0 && p.id == NOTICE).unwrap();
+    assert!(town.iter().enumerate().all(|(i,p)| p.kind != 0 || !matches!(p.id, 2 | 19) || i < index));
+    assert!(!primary.dispatch(&mut s, 666, &[], 3)?.iter().any(|p| p.kind == 0 && p.id == NOTICE));
+    let id = s.selected.unwrap();
+    primary.db.save_account_options(&[7; 510])?;
+    primary.db.save_character_options(id, &[9; 1024])?;
+    primary.db.save_quick_chat(None, 0, &[3; 300])?;
+    let role = primary.db.get(id)?;
+    let assets = primary.assets(id)?;
+    let replacement = vec![0x63; 848];
+    let body = request(&replacement, &[1, 0]);
+    let raw = rusqlite::Connection::open(&config.database)?;
+    raw.execute_batch("CREATE TRIGGER fail_hotkey_update BEFORE UPDATE ON account_hotkeys
+        BEGIN SELECT RAISE(ABORT, 'test'); END;")?;
+    assert!(primary.dispatch(&mut s, SAVE, &body, 4).is_err());
+    assert_eq!(primary.db.hotkey_options()?.as_deref(), Some(first.as_slice()));
+    raw.execute_batch("DROP TRIGGER fail_hotkey_update")?;
+    drop(raw);
+    assert!(primary.dispatch(&mut s, SAVE, &request(&replacement, &[0, 1]), 4).is_err());
+    assert!(primary.dispatch(&mut s, SAVE, &request(&[], &[]), 4).is_err());
+    assert_eq!(primary.db.hotkey_options()?.as_deref(), Some(first.as_slice()));
+    assert!(primary.dispatch(&mut s, SAVE, &body, 5)?.is_empty());
+    assert_eq!(primary.db.hotkey_options()?.as_deref(), Some(replacement.as_slice()));
+    assert_eq!(primary.db.account_options()?, Some([7; 510]));
+    assert_eq!(primary.db.character_options(id)?, [9; 1024]);
+    assert_eq!(primary.db.quick_chat(id)?[0], Some([3; 300]));
+    assert_eq!(serde_json::to_value(primary.db.get(id)?)?, serde_json::to_value(role)?);
+    assert_eq!(primary.assets(id)?, assets);
+    primary.dispatch(&mut s, 7, &[], 6)?;
+    let selected = primary.dispatch(&mut s, 4, &[1, 0], 6)?;
+    assert_restore(&selected, &replacement)?;
+    assert_restore(&primary.dispatch(&mut s, 666, &[], 6)?, &replacement)?;
+    assert_restore(&secondary.dispatch(&mut t, 4, &[0, 0], 6)?, &foreign)?;
+    drop((s, t, primary, secondary));
+
+    let (primary, secondary) = App::local_accounts(&config, &mut |_| {})?;
+    let secondary = secondary.unwrap();
+    let mut s = login(&primary, 91, config.island)?;
+    assert_restore(&primary.dispatch(&mut s, 4, &[0, 0], 7)?, &replacement)?;
+    let mut t = login(&secondary, 11, port)?;
+    assert_restore(&secondary.dispatch(&mut t, 4, &[0, 0], 7)?, &foreign)?;
+    assert_eq!(primary.db.account_options()?, Some([7; 510]));
+    assert_eq!(primary.db.character_options(id)?, [9; 1024]);
+    drop((s, t, primary, secondary));
+    std::fs::remove_file(config.database)?;
+    Ok(())
+}
+
+#[test]
 fn story_digest_persists_actual_viewed_level_across_reselection() -> anyhow::Result<()> {
     const OP: u16 = wire::CmdPacketType::STORY_DIGEST_UPDATE as u16;
     let path = std::env::temp_dir().join(format!("s9a5-story-digest-{}.sqlite", std::process::id()));

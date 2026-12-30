@@ -61,6 +61,18 @@ pub fn parse_account(body: &[u8]) -> Result<&[u8; 510]> {
     Ok(body[4..].try_into()?)
 }
 
+/// 兼容仅长度与正文的请求，以及本版确认的两个尾字节。
+pub fn parse_hotkeys(body: &[u8]) -> Result<&[u8]> {
+    let length = usize::try_from(u32at(body, 0)?)?;
+    ensure!((1..=game::settings::HOTKEY_MAX_BYTES).contains(&length), "热键设置长度不符");
+    let end = 4 + length;
+    ensure!(
+        body.len() == end || (body.len() == end + 2 && body[end..] == [1, 0]),
+        "热键设置长度或兼容尾字段不符"
+    );
+    Ok(&body[4..end])
+}
+
 pub fn parse_quick_chat(body: &[u8]) -> Result<(u8, bool, &[u8; 300])> {
     ensure!(
         body.len() == 306 && body[0] <= 1 && u32at(body, 1)? == 300 && body[305] <= 1,
