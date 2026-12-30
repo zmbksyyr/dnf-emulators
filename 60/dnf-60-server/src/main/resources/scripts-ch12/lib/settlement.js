@@ -12,6 +12,121 @@ const P = require('proto');
 const CARD_TIMEOUT_MS = 3950;
 const EPLP_WAIT_MS = 60000;
 
+/** A12 0:34 PLAY_RESULT（DNF.exe sub_43B450，7 字节：u8 rankByte + u32 elapsedMs + u8 timeBonus + u8 rawScore）。 */
+const N_PLAY_RESULT = 34;
+
+/** 评分码映射（scripts-ch12 内部 30..105 ⇄ etc/ranksysteminfo.etc 0..99）。 */
+const RANK_CODES = [105, 95, 85, 70, 55, 45, 40, 35];
+const DEFAULT_RANK_GRADES = [99, 97, 95, 81, 76, 71, 66, 61];
+const CODE_TO_A12_GRADE = { 105: 99, 95: 97, 85: 95, 70: 81, 55: 76, 45: 71, 40: 66, 35: 61, 30: 0 };
+
+let _rankCfgCache = null;
+
+/**
+ * 解析并缓存 etc/ranksysteminfo.etc（对齐 A12 proto/play_result.h BuildPlayResult）。
+ * @returns {{grades:number[], averages:Object, bonuses:Array<{threshold:number, bonus:number}>}}
+ */
+function loadRankConfig() {
+  if (_rankCfgCache) return _rankCfgCache;
+  const grades = [];
+  const averages = {};
+  const bonuses = [];
+  try {
+    const text = String(pvf.text('etc/ranksysteminfo.etc') || '');
+    let section = '';
+    for (const orig of text.split(/\r?\n/)) {
+      const idx = orig.indexOf('//');
+      const line = (idx >= 0 ? orig.slice(0, idx) : orig).trim();
+      if (!line) continue;
+      if (line.charAt(0) === '[') {
+        section = line.toLowerCase();
+        continue;
+      }
+      const parts = line.split(/\s+/);
+      if (section === '[rank grade]') {
+        for (const p of parts) {
+          const g = parseInt(p, 10);
+          if (isFinite(g) && g >= 0 && g <= 255) grades.push(g);
+        }
+      } else if (section === '[dungeon clear time average]') {
+        if (parts.length >= 7) {
+          const id = parseInt(parts[0], 10);
+          const party = parseInt(parts[1], 10);
+          if (party === 1 && isFinite(id)) {
+            averages[id] = [
+              parseInt(parts[2], 10) || 0,
+              parseInt(parts[3], 10) || 0,
+              parseInt(parts[4], 10) || 0,
+              parseInt(parts[5], 10) || 0,
+              parseInt(parts[6], 10) || 0,
+            ];
+          }
+        }
+      } else if (section === '[dungeon clear time reduction bonus]') {
+        if (parts.length >= 2) {
+          const threshold = parseInt(parts[0], 10);
+          const bonus = parseInt(parts[1], 10);
+          if (isFinite(threshold) && isFinite(bonus) && bonus >= 0 && bonus <= 255) {
+            bonuses.push({ threshold, bonus });
+          }
+        }
+      }
+    }
+  } catch (e) {
+    log.warn('读取 etc/ranksysteminfo.etc 失败，使用默认评分表:', String(e));
+  }
+  _rankCfgCache = {
+    grades: grades.length >= 5 ? grades : DEFAULT_RANK_GRADES.slice(),
+    averages,
+    bonuses,
+  };
+  return _rankCfgCache;
+}
+
+/**
+ * 按 A12 BuildPlayResult（etc/ranksysteminfo.etc）将 0..100 原始评分与耗时换算为 0:34 载荷字段与内部评分码。
+ * @param {number} dungeonId
+ * @param {number} difficulty
+ * @param {number} rawScore 0..100
+ * @param {number} elapsedMs
+ * @returns {{rawScore:number, timeBonus:number, rankByte:number, rankCode:number, rankBonusIndex:number}}
+ */
+function buildA12PlayResult(dungeonId, difficulty, rawScore, elapsedMs) {
+  const cfg = loadRankConfig();
+  const s = Math.max(0, Math.min(100, rawScore | 0));
+  const diff = Math.max(0, Math.min(4, difficulty | 0));
+  const avgRow = cfg.averages[dungeonId];
+  const avg = avgRow ? (avgRow[diff] || 0) : 0;
+  let timeBonus = 0;
+  if (avg > 0 && elapsedMs > 0) {
+    const saved = avg - elapsedMs;
+    for (const b of cfg.bonuses) {
+      if (b.threshold <= saved) timeBonus = b.bonus;
+    }
+  }
+  const total = s + timeBonus;
+  let rankByte = 0;
+  let rankCode = 30;
+  let rankBonusIndex = -1;
+  for (let i = 0; i < cfg.grades.length; i++) {
+    if (cfg.grades[i] <= total) {
+      rankByte = cfg.grades[i];
+      rankCode = i < RANK_CODES.length ? RANK_CODES[i] : 30;
+      if (i < 5) rankBonusIndex = 4 - i;
+      break;
+    }
+  }
+  return { rawScore: s, timeBonus, rankByte, rankCode, rankBonusIndex };
+}
+
+function bytesHexPrefix(raw, maxLen) {
+  if (!raw || !raw.length) return '';
+  const n = Math.min(raw.length, maxLen || 32);
+  let out = '';
+  for (let i = 0; i < n; i++) out += ((raw[i] & 0xFF) < 16 ? '0' : '') + (raw[i] & 0xFF).toString(16);
+  return out;
+}
+
 /**
  * 评分码规范化（C# NormalizeClearRankCode，客户端 0xAA41AB）：35 E、40 D、45 C、55 B、70 A、85 S、95 SS、105 SSS 原样；
  * 30 或（0 且分数 0）为 F；否则按分数换算。
@@ -34,33 +149,42 @@ function normalizeRank(rawGrade, score) {
 }
 
 /**
- * 49 SET_PLAY_RESULT（C# HandleClearRankReport）：载荷 ≥22 字节时读取 u32 队伍分（偏移 12）、u16 评分码（偏移 20，取低字节）、
- * u32 个人分（偏移 24）。回 1:49 {1}；Boss 已死且尚未结算时发 0:35。
+ * 49 SET_PLAY_RESULT（A12 DNF.exe sub_444E20 → handlers/settlement.cpp）：
+ * body[0] 为客户端 0..100 实时评分（u8），其余字段为连击/伤害等统计。
+ * 兼容旧版：若 body[0] > 100 且长度 ≥ 22，回退为不采信 A12 字节而使用副本累计分。
+ * 回 1:49 {1}；Boss 已死且尚未结算时发 0:34 + 0:35。
  * @param {Session} s
  * @param {PacketReader} pkt
  */
 function playResult(s, pkt) {
   const dungeon = require('dungeon');
   const d = dungeon.state(s);
-  if (d && pkt.length() >= 22) {
-    pkt.seek(12);
-    const partyScore = pkt.u32();
-    pkt.seek(20);
-    const rawGrade = pkt.u16() & 0xFF;
-    let playerScore = 0;
-    if (pkt.length() >= 28) { pkt.seek(24); playerScore = pkt.u32(); }
-    d.lastScore = playerScore > 0 ? playerScore : partyScore;
-    d.lastGrade = rawGrade;
+  if (d && pkt) {
+    const raw = typeof pkt.raw === 'function' ? pkt.raw() : [];
+    const len = raw ? raw.length : pkt.length();
+    d.lastResultLen = len;
+    d.lastResultHex = bytesHexPrefix(raw, 32);
+    if (len >= 1) {
+      const b0 = raw[0] & 0xFF;
+      if (b0 <= 100) {
+        d.lastA12Score = b0;
+        d.lastScore = b0;
+        d.lastGrade = 0xFF;
+      } else {
+        d.lastA12Score = null;
+        log.warn('SET_PLAY_RESULT 首字节异常 b0=' + b0 + ' len=' + len + ' hex=' + d.lastResultHex);
+      }
+    }
   }
   s.reply(P.C2S.SET_PLAY_RESULT, writer().u8(1));
   if (d && dungeon.active(s) && d.bossKilled && !d.cards && !d.tutorial) sendClear(s);
 }
 
 /**
- * 0:35 通关结算（C# SendClearDungeon）。载荷：u8 评分码 + u32 分数 + u32 通关经验 + u32 评分加成经验 + u32 0 + u8 评分码 + 7×u32 0
- * + 免费卡预发放（u8 1 + u16 槽位 + u32 物品 + u32 堆叠总数（装备 0）+ u16 耐久（装备）+ u8 0 + u16 0）
- * + 上排免费卡 4 个座位（座位 0：u8 2 + [u32 0, u32 奖励金币] + [u32 物品, u32 数量]；其余 u8 0）+ u32 黄金卡费用
- * + 4×u8 0（VIP）+ 4×u8 0（网吧）+ u32 耗时毫秒。
+ * 0:34 PLAY_RESULT + 0:35 通关结算（A12 DNF.exe sub_43B450 / sub_43B5D0）。
+ * 0:34（7 字节）：u8 rankByte + u32 clearMs + u8 timeBonus + u8 rawScore（由 etc/ranksysteminfo.etc 计算）。
+ * 0:35：u32 baseExp + u32 rankExp + u32 partyExp + u32 avatarExp + u8 eventType + 9×u32
+ * + 免费卡预发放 + 4×freeCard + u32 goldCardCost + 4×goldCard + 4×pcroomCard + u32 clearMs + u8 0。
  * 随后：经验 0:37、免费卡金币、通关记录与难度解锁（0:5）、任务通关条件（1:35）与 [clear reward item]（0:14）。
  * @param {Session} s
  */
@@ -70,8 +194,20 @@ function sendClear(s) {
   const inv = require('inventory');
   const d = dungeon.state(s);
   const basisLv = Math.max(1, d.basisLevel || 1);
-  const score = d.lastScore > 0 ? d.lastScore : (d.inst ? Math.max(0, d.inst.totalScore) : 0);
-  const rank = normalizeRank(d.lastGrade, score);
+  const clearMs = Math.max(5000, server.now - (d.startMs || server.now));
+  let score;
+  let rank;
+  let a12Pr;
+  if (d.lastA12Score !== undefined && d.lastA12Score !== null) {
+    a12Pr = buildA12PlayResult(d.dungeonId, d.difficulty, d.lastA12Score, clearMs);
+    score = a12Pr.rawScore;
+    rank = a12Pr.rankCode;
+  } else {
+    score = d.lastScore > 0 ? d.lastScore : (d.inst ? Math.max(0, d.inst.totalScore) : 0);
+    rank = normalizeRank(d.lastGrade, score);
+    const fbByte = CODE_TO_A12_GRADE[rank] !== undefined ? CODE_TO_A12_GRADE[rank] : 0;
+    a12Pr = { rawScore: fbByte, timeBonus: 0, rankByte: fbByte, rankCode: rank, rankBonusIndex: -1 };
+  }
   const cexp = pvf.dungeons.clearExp(basisLv, d.difficulty, d.expMult || 1, rank);
   const baseExp = Number(cexp.base), rankExp = Number(cexp.rank);
   const free = require('drops').rollClearCardA12(basisLv, d.difficulty, false, s);
@@ -100,7 +236,10 @@ function sendClear(s) {
   }
   require('exp').addExp(s, baseExp + rankExp);
   require('quests').sendQuestList(s);
-  const clearMs = Math.max(5000, server.now - (d.startMs || server.now));
+
+  // 0:34 PLAY_RESULT (DNF.exe sub_43B450, 2011 CN A12): u8 rankByte + u32 clearMs + u8 timeBonus + u8 rawScore
+  const elapsedU32 = Math.max(0, Math.min(0xFFFFFFFF, Math.floor(clearMs)));
+  s.notify(N_PLAY_RESULT, writer().u8(a12Pr.rankByte).u32(elapsedU32).u8(a12Pr.timeBonus).u8(a12Pr.rawScore));
 
   // 0:35 CLEAR_REWARD (DNF.exe sub_43B5D0, 2011 CN A12):
   //   无前导 u8（sub_36C464A 是 isInDungeon 判断，不读包；cls=0 分发器也不剥字节）！
@@ -128,9 +267,12 @@ function sendClear(s) {
   w.u32(cost);
   for (let i = 0; i < 4; i++) w.u8(0);
   for (let i = 0; i < 4; i++) w.u8(0);
-  w.u32(clearMs).u8(0);
+  w.u32(elapsedU32).u8(0);
   s.notify(dungeon.N.CLEAR_REWARD, w);
-  log.info('通关结算 评分', rank, '分数', score, '经验', baseExp, '+', rankExp, '免费卡', free.itemId, 'x', free.count, '黄金卡', gold.itemId, '费用', cost);
+  log.info('通关结算 副本', d.dungeonId, '难度', d.difficulty, '评分', rank, '分数', score,
+    'a12(' + a12Pr.rankByte + '+' + a12Pr.timeBonus + ')',
+    'len=' + (d.lastResultLen || 0), 'hex=' + (d.lastResultHex || ''),
+    '经验', baseExp, '+', rankExp, '免费卡', free.itemId, 'x', free.count, '黄金卡', gold.itemId, '费用', cost);
 
   // 通关记录 + 难度解锁（持久化到 character_dungeons）
   const rec = dungeon.recordClear(ch, d.dungeonId, d.difficulty, rank, clearMs);
@@ -277,7 +419,7 @@ function selectCard(s, type, idx) {
 }
 
 module.exports = {
-  CARD_TIMEOUT_MS, EPLP_WAIT_MS, normalizeRank, playResult, sendClear, clearRewardItems, scoreScroll, goldBonusGold,
+  N_PLAY_RESULT, CARD_TIMEOUT_MS, EPLP_WAIT_MS, loadRankConfig, buildA12PlayResult, normalizeRank, playResult, sendClear, clearRewardItems, scoreScroll, goldBonusGold,
   cardRightState, startEplpWait, sendCardState, selectCard,
 };
 
