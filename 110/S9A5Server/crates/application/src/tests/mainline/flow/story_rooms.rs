@@ -1347,6 +1347,57 @@ fn v50_story_13121_distinguishes_background_actors_from_boss_followers() -> Resu
     settle_and_continue_story(&app, &mut s, 13121, 13124)
 }
 
+#[test]
+#[ignore = "需要原生任务资源，核对 13140 开场切层和五名随从退场"]
+fn v50_story_13140_uses_the_opening_layer_before_the_boss_group() -> Result<()> {
+    clear_after_opening(13140, 100002791, 100004858, 100005060, 100004865, 13141)
+}
+
+#[test]
+#[ignore = "需要原生任务资源，核对 13150 开场切回原图和五名随从退场"]
+fn v50_story_13150_returns_to_the_original_map_before_the_boss_group() -> Result<()> {
+    clear_after_opening(13150, 100002800, 100005061, 100004930, 100004937, 13152)
+}
+
+fn clear_after_opening(id: u16, dungeon: u32, first: u32, battle: u32, end: u32, next: u16) -> Result<()> {
+    let (app, mut s) = story_start_from(id, 107, 3, None)?;
+    let (d, _, _) = enter_battle(&app, &mut s, id, dungeon)?;
+    app.dispatch(&mut s, 37, &[], 102)?;
+    let run = s.solo.as_ref().unwrap();
+    assert_eq!(run.current_map(), first);
+    assert!(targets(&app, &s).is_empty());
+    let mut opening = [0; 11];
+    opening[..2].copy_from_slice(&d.rooms[run.room].cell);
+    opening[10] = 1;
+    let moved = app.dispatch(&mut s, 45, &opening, 102)?;
+    assert_eq!(wire::u32at(&moved[1].body, 32)?, battle);
+    assert_eq!(s.solo.as_ref().unwrap().current_map(), battle);
+    reach_room(&app, &mut s, d, d.rooms.len() - 1)?;
+    assert_eq!(s.solo.as_ref().unwrap().current_map(), end);
+    verify_group_retirement(&app, &mut s, d, 0, 0, 5)?;
+    settle_and_continue_story(&app, &mut s, id, next)
+}
+
+#[test]
+#[ignore = "需要原生任务资源，核对 13152 不使用首领随从联动"]
+fn v50_story_13152_waits_for_separate_kills_and_the_last_boss() -> Result<()> {
+    let (app, mut s) = story_start_from(13152, 107, 3, None)?;
+    let (d, _, _) = enter_battle(&app, &mut s, 13152, 100002802)?;
+    reach_room(&app, &mut s, d, d.rooms.len() - 1)?;
+    let run = s.solo.as_ref().unwrap();
+    assert_eq!(run.current_map(), 100004953);
+    assert!(d.rooms[run.room].boss_retirements.is_empty());
+    let group = targets(&app, &s);
+    assert_eq!(group.len(), 5);
+    for (i, (key, actor)) in group.into_iter().enumerate() {
+        assert_eq!(actor.boss, i == 4);
+        let result = defeat_actor(&app, &mut s, key, actor)?;
+        assert_eq!(result.iter().filter(|p| p.kind == 0 && p.id == 38).count(), 1);
+        assert_eq!(result.iter().any(|p| p.kind == 0 && p.id == 31), i == 4);
+    }
+    settle_and_continue_story(&app, &mut s, 13152, 13153)
+}
+
 fn query_combat_boss(app: &App, s: &mut Session, key: u16, cleared: bool) -> Result<()> {
     let mut report = [0; 39];
     report[..2].copy_from_slice(&s.selected.unwrap().to_le_bytes());
