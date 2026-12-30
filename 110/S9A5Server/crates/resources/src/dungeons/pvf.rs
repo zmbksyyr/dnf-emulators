@@ -240,6 +240,14 @@ impl SoloDungeon {
         if entrance.storm.is_none() && entrance.maze_quest.is_none() && storm::dedicated(sections) {
             bail!("风暴副本需要专用入口");
         }
+        if matches!(config.id, 100002511 | 100002512)
+            && tutorial.is_none() && entrance.maze_quest.is_none()
+            && header.iter().chain(maze).any(|(tag, row)| {
+                *tag == "[dungeon type]" && row.iter().any(|token| word(token) == Some("guidance of wisdom"))
+            })
+        {
+            bail!("裂缝副本需要专用入口");
+        }
         let pools = objects::Pools::new(maze, sections);
         // 风暴的全图禁经验标记可能位于最后一个迷宫之后，不能只检查抽中的那段。
         let storm_no_exp = entrance.storm.as_ref().is_some_and(|s|
