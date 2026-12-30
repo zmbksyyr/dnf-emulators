@@ -16,6 +16,7 @@ pub(super) struct Rules {
     pub dungeon_quests: Vec<u32>,
     pub active_quests: Vec<u32>,
     pub maze_quest: Option<u32>,
+    pub arbitrator: Option<Box<super::arbitrator::Requirements>>,
     pub harlem: Option<Box<super::harlem::Requirements>>,
     pub storm: Option<Box<super::storm::Requirements>>,
 }

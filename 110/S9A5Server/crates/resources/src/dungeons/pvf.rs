@@ -12,6 +12,7 @@ mod maps;
 mod grid;
 mod sudden;
 pub mod advanced;
+pub mod arbitrator;
 pub mod harlem;
 pub mod stage;
 pub mod storm;
@@ -229,6 +230,12 @@ impl SoloDungeon {
         if entrance.harlem.is_none() && (harlem::dedicated(header) || harlem::dedicated(maze)) {
             bail!("该地下城需要专用入口，不能按普通迷宫装配");
         }
+        let arbitrator = entrance.arbitrator.is_some();
+        if !arbitrator && field(maze, "[quest connection]").is_empty()
+            && matches!(field(header, "[dungeon type]"), [kind] if word(kind)==Some("arbitrator"))
+        {
+            bail!("均衡仲裁者需要专用入口");
+        }
         let story_quests = field(header, "[quest list]");
         if tutorial.is_some() {
             ensure!(header.iter().chain(maze).any(|(tag, values)| *tag == "[tutorial dungeon]"
@@ -245,7 +252,7 @@ impl SoloDungeon {
             s.stage.disable_exp || s.stage.no_experience_monster_and_result);
         let difficulty = entrance.storm.as_ref().map_or(0, |s| s.difficulty);
         let monster_experience = preparation.monster_experience
-            .filter(|_| tutorial.is_none() && !storm_no_exp)
+            .filter(|_| tutorial.is_none() && !storm_no_exp && !arbitrator)
             .map(|rules| rules.route(header, maze, entrance.maze_quest.is_some(), difficulty))
             .transpose()?.flatten();
         let (starts, rest) = field(maze, "[start map]").as_chunks::<2>();
@@ -269,7 +276,7 @@ impl SoloDungeon {
                 Some([("[clear condition]", []), (kind @ ("[hunt boss]" | "[clear map]" | "[destroy object]"), [id, count]),
                       ("[/clear condition]", [])]) if positive(count) == Some(1) => {
                     let target = positive(id).context("清场目标无效")?;
-                    if entrance.maze_quest.is_none() {
+                    if entrance.maze_quest.is_none() && !(arbitrator && *kind == "[hunt boss]") {
                         let dungeon_type = field(maze, "[dungeon type]").first()
                             .or_else(|| field(header, "[dungeon type]").first())
                             .and_then(|t| t.text.as_deref()).unwrap_or("未声明");
@@ -439,9 +446,15 @@ impl SoloDungeon {
             let bracket = if tournament {
                 Some(tournament::opponents(tokens, &monsters, basis, monster_experience.as_ref(), &mut actors)?)
             } else { None };
-            let room_object_rewards = objects::read(archive, tokens, &pools, items, &monsters,
-                monster_experience.as_ref(), &mut actors, &mut preparation.objects, tutorial.is_some())
-                .with_context(|| format!("PVF 地图 {map} 的场景对象"))?;
+            let room_object_rewards = if let Some(rule) = entrance.arbitrator.as_ref().filter(|_| cell == finish) {
+                // 专用装配已核对末房唯一的深渊柱及两阶段分组。
+                rule.pillar.place(map, basis, &monsters, &mut actors)?;
+                Vec::new()
+            } else {
+                objects::read(archive, tokens, &pools, items, &monsters, monster_experience.as_ref(),
+                    &mut actors, &mut preparation.objects, tutorial.is_some())
+                    .with_context(|| format!("PVF 地图 {map} 的场景对象"))?
+            };
             let mut scene = maps::SceneScripts { archive, cache: &mut preparation.maps };
             if place_actors {
                 actions::characters(&mut scene, tokens, &mut actors, false)
@@ -622,7 +635,7 @@ impl SoloDungeon {
         ordered.extend(rooms.into_values());
         ordered.push(last);
         let [clear_experience, higher_clear_experience @ ..] = config.clear_experience.map(|value| [value; 5]).unwrap_or_else(|| {
-            if storm_no_exp || entrance.storm.as_ref().is_some_and(|s| s.stage.disable_clear_reward)
+            if arbitrator || storm_no_exp || entrance.storm.as_ref().is_some_and(|s| s.stage.disable_clear_reward)
                 || header.iter().chain(maze).any(|(tag, _)| matches!(*tag, "[disable exp]" | "[no experience monster and result]"))
                 || ordered.iter().flat_map(|r| r.enemies().chain(r.layers.iter()
                     .flat_map(|l| &l.monsters).filter(|m| !m.nonblocking))).all(|actor| actor.cinematic_retirement)
@@ -631,7 +644,7 @@ impl SoloDungeon {
             }
             preparation.experience.map_or([0; 5], |rules| rules.amounts(config.id, basis, header))
         });
-        let (material_drops, gold_drops, equipment_drops) = if tutorial.is_some() || tournament {
+        let (material_drops, gold_drops, equipment_drops) = if arbitrator || tutorial.is_some() || tournament {
             (None, None, None)
         } else {
             let ordinary = entrance.maze_quest.is_none() && config.drops.is_empty();
