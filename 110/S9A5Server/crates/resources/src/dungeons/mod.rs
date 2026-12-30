@@ -9,7 +9,7 @@ mod loot;
 mod pvf;
 
 pub use experience::{ClearExperience, MonsterExperience};
-pub use pvf::{DungeonLoader, advanced, death_movies, harlem, library, scriptorium, stage, storm};
+pub use pvf::{DungeonLoader, advanced, arbitrator, death_movies, harlem, library, scriptorium, stage, storm};
 pub(crate) use pvf::decode_door_grid;
 
 use crate::{items::ItemCatalog, quests::milestones::RewardItem};
@@ -266,13 +266,15 @@ pub struct Monster {
 
 impl SoloDungeon {
     pub fn maximum_difficulty(&self) -> u8 {
-        self.difficulty_level_bonus.len() as u8
+        self.entrance.seon.map_or(self.difficulty_level_bonus.len() as u8, |(difficulty, _)| difficulty)
     }
 
     pub fn designated_difficulty(&self) -> Option<u8> {
         self.harlem().map(|rule| rule.difficulty)
+            .or_else(|| self.arbitrator().map(|rule| rule.difficulty))
             .or_else(|| self.storm().map(|rule| rule.difficulty))
             .or_else(|| self.borderline().map(|rule| rule.difficulty))
+            .or_else(|| self.entrance.seon.map(|(difficulty, _)| difficulty))
     }
 
     pub fn allows_difficulty(&self, difficulty: u8) -> bool {
@@ -344,6 +346,14 @@ impl SoloDungeon {
     /// 未提供角色装备快照时，只能确认零名望门槛的路线。
     pub fn allows_entry(&self, level: u8, completed: &[u32], active: &[u32]) -> bool {
         self.allows_entry_with_fame(level, completed, active, 0)
+    }
+
+    /// 神界普通菜单展示当前城镇门的全部已装配档位，入图仍另查本图任务与名望。
+    pub fn visible_on_seon_menu(&self, level: u8, completed: &[u32], active: &[u32]) -> bool {
+        self.entrance.seon.is_some()
+            && self.story_quest().is_none()
+            && level >= self.minimum_level
+            && self.entrance.town_quests.allows(completed, active)
     }
 
     pub fn allows_entry_with_fame(&self, level: u8, completed: &[u32], active: &[u32], fame: u32) -> bool {

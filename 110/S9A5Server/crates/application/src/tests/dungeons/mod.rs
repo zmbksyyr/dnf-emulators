@@ -30,6 +30,8 @@ mod collection;
 
 mod native;
 
+mod seon;
+
 mod settlement;
 
 mod potion;
