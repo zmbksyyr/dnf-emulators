@@ -221,7 +221,7 @@ function claimMailsNow(s) {
 
 // 同 mail.autoClaimGm。缺省保留原行为，显式设为布尔 false 后仅拍卖行改为手领。
 function autoClaimAuction() {
-  return server.kvGet('mail.autoClaimAuction', true) !== false;
+  return typeof server.kvGet !== 'function' || server.kvGet('mail.autoClaimAuction', true) !== false;
 }
 
 /** 通知某角色（若在线）领取系统邮件。 */
