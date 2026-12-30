@@ -3,6 +3,7 @@ mod combat;
 mod entrance;
 mod experience;
 mod gaebolg;
+mod mist;
 #[cfg(test)]
 mod quest_chain;
 mod settlement;

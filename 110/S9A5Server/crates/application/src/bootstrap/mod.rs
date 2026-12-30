@@ -50,6 +50,7 @@ pub(crate) struct Resources {
     pub(crate) ispins: Option<resources::dungeons::advanced::ispins::Entrance>,
     pub(crate) warpath: Option<resources::dungeons::advanced::warpath::Entrance>,
     pub(crate) gaebolg: Option<resources::dungeons::advanced::gaebolg::Entrance>,
+    pub(crate) mist: Option<resources::dungeons::advanced::mist::Entrance>,
     pub(crate) account_warehouse_rules: Option<account_warehouse::Catalog>,
     pub(crate) vendor: Option<Vendor>,
     pub(crate) town_shops: resources::shops::Catalog,
@@ -468,6 +469,9 @@ impl App {
         let gaebolg = loader.as_mut().and_then(|d| {
             optional_entrance(&mut profile, "gaebolg", d.gaebolg_entrance())
         });
+        let mist = loader.as_mut().and_then(|d| {
+            optional_entrance(&mut profile, "mist", d.mist_curtain().map(Some))
+        });
         let arbitrator_menu = loader.as_mut().filter(|_| {
             use_native_routes
                 && !solo_dungeons.contains_key(&resources::dungeons::arbitrator::MENU_DUNGEON)
@@ -555,6 +559,7 @@ impl App {
             warpath.as_ref().map(|v| v.quest),
             bakal.as_ref().map(|v| v.guide.quest),
             gaebolg.as_ref().map(|v| v.quest),
+            mist.as_ref().map(|v| v.channel_quest),
         ].into_iter().flatten() {
             let Ok(quest) = u16::try_from(id) else { continue };
             let progress = resources::quests::quest_progress_id(quest);
@@ -621,6 +626,7 @@ impl App {
             ispins,
             warpath,
             gaebolg,
+            mist,
             account_warehouse_rules,
             vendor: config.vendor.clone(),
             town_shops,
