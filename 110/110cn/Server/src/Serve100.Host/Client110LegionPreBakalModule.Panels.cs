@@ -460,7 +460,7 @@ public static partial class Client110LegionPreBakalModule
             context,
             Client110LegionPreBakalPackets.LegionEntryCharacInfoNoticeOpcode,
             sequence,
-            BuildNotice2262(ownState, runtime.Catalog, runtime.StrictGates, authState),
+            BuildNotice2262(ownState, runtime.Catalog, runtime.EnforceWeeklyQuotas, authState),
             token);
 
         // 3. 按当前特殊频道推送专属状态面板
@@ -511,9 +511,9 @@ public static partial class Client110LegionPreBakalModule
         lock (state.SyncRoot)
         {
             int limit = Math.Clamp((int)runtime.Catalog.PreBakal.WeeklyEntryLimit, 1, byte.MaxValue);
-            int used = runtime.StrictGates ? state.PreBakalWeeklyEntryUsed : 0;
+            int used = runtime.EnforceWeeklyQuotas ? state.PreBakalWeeklyEntryUsed : 0;
             remainingEntries = (byte)Math.Clamp(limit - used, 0, byte.MaxValue);
-            rewardUsed = runtime.StrictGates && state.PreBakalWeeklyRewardClaimed ? 1u : 0u;
+            rewardUsed = runtime.EnforceWeeklyQuotas && state.PreBakalWeeklyRewardClaimed ? 1u : 0u;
         }
 
         byte[] n537 = LocalEvildomWarPackets.Counters(runtime.Catalog.PreBakal.DungeonId, remainingEntries, remainingEntries);

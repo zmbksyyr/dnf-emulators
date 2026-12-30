@@ -329,7 +329,9 @@ internal static class Client110GameplayRoutes
                 partyDungeons: services.GetService<LocalPartyDungeonCoordinator>(),
                 preBakalStartCountdownMs: 6000,
                 battlePass: battlePass110,
-                onContentCleared: onGrowthContentCleared110, dumplings: restaurantStore),
+                onContentCleared: onGrowthContentCleared110, dumplings: restaurantStore,
+                enforceWeeklyQuotas: bakalOptions110.EnforceWeeklyQuotas,
+                weeklyStore: services.GetService<IClient110AdvancedDungeonStore>()),
             "Client110LegionPreBakal");
 
         // 8. Ruby Treasure, Weiyang, Oculus + 110CN M1 Advanced Dungeons (ch88) & M2 Noblesse Code (ch80)

@@ -204,6 +204,8 @@ public static partial class Program
                 ? resources : null;
             return new Client110BakalRaidOptions(
                 StrictGates:options.Client110StrictEndgameGates,
+                EnforceWeeklyQuotas:options.Client110StrictEndgameGates||options.Client110EnforceEndgameQuotas,
+                WeeklyStore:sp.GetService<IClient110AdvancedDungeonStore>(),
                 CustomRewardPool:bakal.BasicFlipRewardPool.Concat(bakal.SpecialFlipRewardPool).Append(bakal.HardModeBonusRewardItemId).ToArray(),
                 ItemTemplates:sp.GetService<ILocalItemTemplates>(),
                 PrepareItems:pvf is null ? null : ids => _ = pvf.Prepare(ids),
