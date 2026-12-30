@@ -604,6 +604,8 @@ impl SoloDungeon {
                 && match (quest, map) {
                     (13115, 100004705) | (13121, 100004737) | (13130, 100004801) =>
                         death::plain_boss_room(config.id, tokens, &room.monsters),
+                    (13132, 100004817) | (13133, 100004825) | (13134, 100004833) =>
+                        death::escort_room(&mut scene, config.id, &path, tokens, &room).unwrap_or(false),
                     (13124, 100004753) => death::staged_boss_room(&mut scene, config.id, &path, tokens, &room)
                         .unwrap_or(false),
                     _ => false,

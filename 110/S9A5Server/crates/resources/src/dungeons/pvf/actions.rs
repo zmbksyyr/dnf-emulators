@@ -466,6 +466,22 @@ pub(super) fn frame_movies(action: &[Token]) -> Option<(u32, &Token, &Token)> {
     Some((super::positive(target)?, movie(intro)?, movie(outro)?))
 }
 
+// 计数比较位于 CHECKUP 内，不能套用普通死亡触发器。
+pub(super) fn escort_trigger(trigger: &[Field<'_>]) -> Option<u32> {
+    let [
+        ("[TRIGGER]", []), ("[LIMIT]", [limit]), ("[WHICH MONSTER]", []),
+        ("[CHECKUP]", []), ("[IS INDEX]", [id]), ("[/IS INDEX]", []),
+        ("[CHECKED NO]", []), (op, [n]), ("[/CHECKUP]", []),
+        ("[DO BEHAVIOR]", [owner, action]), ("[/TRIGGER]", []),
+    ] = trigger else { return None };
+    if integer(limit)? != 1 || word(owner)? != "ME" || integer(action)? != 1
+        || !matches!((*op, integer(n)?), ("[==]", 0) | ("[<]", 1))
+    {
+        return None;
+    }
+    super::positive(id)
+}
+
 pub(super) fn defeated(trigger: &[Field<'_>], action: i32, remaining: usize) -> Option<u32> {
     let [
         ("[TRIGGER]", []),

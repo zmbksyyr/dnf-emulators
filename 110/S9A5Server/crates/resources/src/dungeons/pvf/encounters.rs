@@ -274,6 +274,7 @@ fn v50_staged_boss_requires_an_independent_display_group() -> Result<()> {
     let retired = cinematic::validate_movie(&repeated, room.map, &room.monsters, false, true)?;
     assert_eq!(retired.get(&2), Some(&false));
     assert!(!cinematic::unrewarded_movie(&repeated));
+    assert!(cinematic::escort_ending(&repeated, &room, 0).is_err());
     let mut matches = |r: &Room| death::staged_boss_room(&mut scene, dungeon.id, &path, &tokens, r);
     assert!(matches(&room)?);
     room.monsters[4].boss = true;
@@ -282,6 +283,58 @@ fn v50_staged_boss_requires_an_independent_display_group() -> Result<()> {
     room.monsters[2].template = room.monsters[0].template;
     assert!(!matches(&room)?);
     Ok(())
+}
+
+#[test]
+#[ignore = "需要原生任务资源，核对战斗首领、演员和影片的撤场条件"]
+fn v50_escort_room_requires_matching_combat_and_cinematic_groups() -> Result<()> {
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let maps = archive.shared_list("list/map.lst")?;
+    for (id, group) in [(100002785, &[0, 1, 2, 3, 4, 5, 7][..]), (100002786, &[4, 5, 6]), (100002787, &[2, 3, 4])] {
+        let d = SoloDungeon::from_pvf(&mut archive, &PvfDungeon {
+            id, maze: 0, town: 137, area: 1, selection: 0,
+            drops: Default::default(), clear_experience: None,
+        }, &mut ItemCatalog::default(), None, None)?;
+        let mut room = d.rooms.last().unwrap().as_ref().clone();
+        assert_eq!(room.boss_retirements, group);
+        let path = crate::towns::map_path(&maps[&(room.map as i32)]);
+        let mut scene = maps::SceneScripts { archive: &mut archive, cache: &mut Default::default() };
+        let tokens = scene.read(&path)?;
+        let mut matches = |r: &Room| death::escort_room(&mut scene, id, &path, &tokens, r);
+        assert!(matches(&room)?);
+        let mut extra = room.monsters[group[0] as usize].clone();
+        extra.ordinal = room.monsters.len() as u32;
+        room.monsters.push(extra);
+        assert!(!matches(&room)?);
+        room.monsters.pop();
+        let follower = &mut room.monsters[group[0] as usize];
+        follower.champion = true;
+        assert!(!matches(&room)?);
+        if id == 100002787 { continue; }
+        room.monsters[group[0] as usize].champion = false;
+        let boss = room.enemies().find(|m| m.boss).unwrap().ordinal;
+        room.monsters[boss as usize].template += 1;
+        assert!(!matches(&room)?);
+    }
+    Ok(())
+}
+
+#[test]
+fn escort_trigger_requires_the_last_combat_boss() {
+    let f = field_token;
+    let mut rule = [
+        f("[TRIGGER]"), f("[LIMIT]"), int(1), f("[WHICH MONSTER]"), f("[CHECKUP]"),
+        f("[IS INDEX]"), int(11), f("[/IS INDEX]"), f("[CHECKED NO]"), f("[==]"), int(0),
+        f("[/CHECKUP]"), f("[DO BEHAVIOR]"), word_token("ME"), int(1), f("[/TRIGGER]"),
+    ];
+    let trigger = |r: &[Token]| actions::escort_trigger(&sections(r).collect::<Vec<_>>());
+    assert_eq!(trigger(&rule), Some(11));
+    rule[10] = int(1);
+    assert_eq!(trigger(&rule), None);
+    rule[9] = f("[<]");
+    assert_eq!(trigger(&rule), Some(11));
+    rule[14] = int(0);
+    assert_eq!(trigger(&rule), None);
 }
 
 #[test]

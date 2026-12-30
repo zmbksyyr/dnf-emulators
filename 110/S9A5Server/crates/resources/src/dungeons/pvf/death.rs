@@ -108,6 +108,50 @@ pub(super) fn staged_boss_room(
     Ok(actors.iter().filter(|m| m.boss && m.nonblocking).all(|m| retired.contains_key(&m.ordinal)))
 }
 
+// 首领退场只联动普通随从。开场影片的退场者和战后影片中的替身都不参与战斗。
+pub(super) fn escort_room(
+    scene: &mut maps::SceneScripts<'_>, dungeon: u32, path: &str, map: &[Token], room: &super::Room,
+) -> Result<bool> {
+    let fields: Vec<_> = sections(map).collect();
+    let actors = &room.monsters;
+    let mut bosses = room.enemies().filter(|m| m.boss);
+    let (Some(boss), None) = (bosses.next(), bosses.next()) else { return Ok(false) };
+    if !matches!(super::field(&fields, "[dungeon]"), [id] if positive(id) == Some(dungeon))
+        || !matches!(super::field(&fields, "[type]"), [kind] if word(kind) == Some("[boss]"))
+        || super::field(&fields, "[monster]").iter().any(|v| matches!(word(v), Some("[named]" | "[NPC]")))
+        || actors.iter().any(|m| m.ai_character || m.champion || m.deferred_parent.is_some()
+            || m.nonblocking != m.cinematic_retirement)
+        || !matches!((room.map, actors.len(), room.enemies().count(), boss.ordinal),
+            (100004817, 10, 8, 6) | (100004825, 7, 4, 0) | (100004833, 5, 4, 0))
+    {
+        return Ok(false);
+    }
+    let action = cinematic::map_action(scene, path, map)?;
+    let steps = sections(&action).collect::<Vec<_>>();
+    let blocks: Vec<_> = steps.split_inclusive(|(tag, _)| matches!(*tag, "[/TRIGGER]" | "[/BEHAVIOR]")).collect();
+    let [start, intro, tail @ ..] = blocks.as_slice() else { return Ok(false) };
+    let Some(opening) = super::actions::movie(intro).filter(|_| super::actions::startup(start)) else { return Ok(false) };
+    let opening = cinematic::read_movie(scene, opening)?;
+    let entered = cinematic::validate_movie(&opening, room.map, actors, false, true)?;
+    if room.map == 100004833 {
+        let mut extras = actors.iter().filter(|m| m.nonblocking);
+        return Ok(tail.is_empty() && cinematic::unrewarded_movie(&opening)
+            && matches!((extras.next(), extras.next()), (Some(m), None)
+                if !m.boss && entered.get(&m.ordinal) == Some(&false)));
+    }
+    let [trigger, outro] = tail else { return Ok(false) };
+    let Some(ending) = super::actions::movie(outro) else { return Ok(false) };
+    if sections(&opening).any(|(tag, _)| tag == "[DESTROY]")
+        || super::actions::escort_trigger(trigger) != Some(boss.template)
+        || actors.iter().filter(|m| m.template == boss.template).count() != 1
+        || actors.iter().filter(|m| m.boss && m.nonblocking).count() != 1
+    {
+        return Ok(false);
+    }
+    let ending = cinematic::read_movie(scene, ending)?;
+    cinematic::escort_ending(&ending, room, boss.ordinal)
+}
+
 pub(super) fn no_death_movies(
     scene: &mut maps::SceneScripts<'_>, actors: &[Monster], monsters: &BTreeMap<i32, String>,
 ) -> Result<bool> {
