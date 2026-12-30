@@ -36,6 +36,17 @@ const SOCKET_COUNT: u16 = 9;
 pub(crate) const MEDAL_CAPACITY: u16 = 56;
 pub(crate) const MEDAL_BAG_CAPACITY: u16 = 112;
 
+#[derive(Debug)]
+pub struct BagFull;
+
+impl std::fmt::Display for BagFull {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("背包空间不足")
+    }
+}
+
+impl std::error::Error for BagFull {}
+
 impl Assets {
     pub fn add_starter_weapon(&mut self, template: u32) -> Result<()> {
         self.insert_stack(
@@ -873,7 +884,7 @@ impl Assets {
                 remaining -= quantity;
             }
         }
-        ensure!(remaining == 0, "背包空间不足");
+        ensure!(remaining == 0, BagFull);
         Ok(())
     }
 

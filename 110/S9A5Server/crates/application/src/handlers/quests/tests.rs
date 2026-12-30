@@ -439,7 +439,9 @@ fn town_clear_map_equipment_claim_uses_the_freed_slot_once() -> Result<()> {
         Ok(())
     })?;
     let original = app.db.progress(character, entry.id)?;
-    assert_eq!(claim(&mut session).unwrap_err().root_cause().to_string(), "背包空间不足");
+    let error = claim(&mut session).unwrap_err();
+    assert!(error.is::<game::inventory::BagFull>());
+    assert_eq!(error.root_cause().to_string(), "背包空间不足");
     assert_eq!(app.db.assets(character)?, full);
     assert_eq!(app.db.progress(character, entry.id)?, original);
     let freed = full.items.iter().rev().find(|item| item.template == 501).unwrap();
