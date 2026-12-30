@@ -40,6 +40,9 @@ let _towerDropCache = {};
 let _dropProbCache = null;
 let _hellDropCache = null;
 let _questEnemyRewardCache = {};
+let _objDropEtcCache = null;
+let _dgnObjPoolCache = {};
+let _mapSpoCache = {};
 
 const GLOBAL_RATE_KEY = 'drop.rates';
 const ACCOUNT_RATE_KEY = 'dropRates';
@@ -653,6 +656,266 @@ function rollClearCardA12(dungeonLevel, difficulty, isGold, s) {
   return { itemId: fb, count: 2, durability: 0, rarity: def ? def.rarity : 0 };
 }
 
+/** 2011 CN A12 可破坏物掉落（etc/itemdropinfo_object.etc + etc/itemdropinfo_common.etc + .dgn [special passive object item] + .map [special passive object]）。 */
+function objectDropTable() {
+  if (_objDropEtcCache) return _objDropEtcCache;
+  const bands = [];
+  const gold = {};
+  const ranges = {};
+  let equipRarity = [700000, 944900, 999900, 1000000];
+  let equipScale = 1000000;
+  try {
+    const raw = stripComments(pvf.text('etc/itemdropinfo_object.etc'));
+    const pm = raw.match(/\[drop prob\]([\s\S]*?)(?:\r?\n\[|$)/i);
+    if (pm) {
+      for (const ln of pm[1].split(/\r?\n/)) {
+        const s = ln.trim();
+        if (!s || s[0] === '[') continue;
+        const p = s.split(/\s+/).map(Number);
+        if (p.length >= 7 && p.every(n => isFinite(n))) {
+          bands.push({ min: p[0], max: p[1], gold: p[2], cons: p[3], equip: p[4] });
+        }
+      }
+    }
+    const rm = raw.match(/\[basis of rarity dicision\]([\s\S]*?)(?:\r?\n\[|$)/i);
+    if (rm) {
+      const lines = rm[1].split(/\r?\n/).map(l => l.trim()).filter(l => l && l[0] !== '[');
+      if (lines.length >= 2) {
+        const nums = lines[1].split(/\s+/).map(Number).filter(n => isFinite(n) && n > 0);
+        if (nums.length >= 4) {
+          equipRarity = nums.slice(0, 4);
+          equipScale = nums[3] > 10000 ? 1000000 : 10000;
+        }
+      }
+    }
+    const lm = raw.match(/\[item drop ref table\]([\s\S]*?)(?:\r?\n\[|$)/i);
+    if (lm) {
+      for (const ln of lm[1].split(/\r?\n/)) {
+        const s = ln.trim();
+        if (!s || s[0] === '[') continue;
+        const p = s.split(/\s+/).map(Number);
+        if (p.length >= 3 && p.every(n => isFinite(n))) {
+          ranges[p[0]] = { minus: p[1], plus: p[2] };
+        }
+      }
+    }
+  } catch (e) {
+    log.warn('解析 etc/itemdropinfo_object.etc 失败:', String(e));
+  }
+  try {
+    const craw = stripComments(pvf.text('etc/itemdropinfo_common.etc'));
+    const gm = craw.match(/\[gold drop ref table\]([\s\S]*?)(?:\r?\n\[|$)/i);
+    if (gm) {
+      for (const ln of gm[1].split(/\r?\n/)) {
+        const s = ln.trim();
+        if (!s || s[0] === '[') continue;
+        const p = s.split(/\s+/).map(Number);
+        if (p.length >= 3 && p.every(n => isFinite(n))) {
+          gold[p[0]] = { base: p[1], spread: p[2] };
+        }
+      }
+    }
+  } catch (e) {
+    log.warn('解析 etc/itemdropinfo_common.etc 失败:', String(e));
+  }
+  _objDropEtcCache = { bands, gold, ranges, equipRarity, equipScale };
+  return _objDropEtcCache;
+}
+
+function dungeonObjectPools(dungeonId) {
+  if (Object.prototype.hasOwnProperty.call(_dgnObjPoolCache, dungeonId)) return _dgnObjPoolCache[dungeonId];
+  const pools = [];
+  const dungeonObjChoices = [];
+  try {
+    const def = pvf.dungeons.get(dungeonId);
+    const txt = def && def.path ? stripComments(pvf.text(def.path)) : '';
+    const sm = txt.match(/\[special passive object item\]([\s\S]*?)\[\/special passive object item\]/i);
+    if (sm) {
+      const nums = sm[1].trim().split(/\s+/).filter(Boolean).map(Number);
+      for (let i = 0; i < nums.length;) {
+        if (nums.length - i < 3 || !isFinite(nums[i]) || !isFinite(nums[i + 1]) || !isFinite(nums[i + 2])) break;
+        const level = nums[i + 1] | 0;
+        const count = nums[i + 2] | 0;
+        i += 3;
+        if (count < 0 || i + count * 2 > nums.length) break;
+        const choices = [];
+        for (let j = 0; j < count; j++, i += 2) {
+          const itemId = nums[i] | 0;
+          const wt = nums[i + 1] | 0;
+          if (itemId > 0 && wt > 0) choices.push({ id: itemId, wt });
+        }
+        pools.push({ level, choices });
+      }
+    }
+    const dm = txt.match(/\[dungeon object drop\]([\s\S]*?)\[\/dungeon object drop\]/i);
+    if (dm) {
+      const nums = dm[1].trim().split(/\s+/).filter(Boolean).map(Number);
+      for (let i = 0; i + 1 < nums.length; i += 2) {
+        const itemId = nums[i] | 0;
+        const wt = nums[i + 1] | 0;
+        if (itemId > 0 && wt > 0) dungeonObjChoices.push({ id: itemId, wt });
+      }
+    }
+  } catch (e) {
+    log.warn('解析副本可破坏物掉落池失败 dungeon=' + dungeonId + ':', String(e));
+  }
+  const res = { pools, dungeonObjChoices };
+  _dgnObjPoolCache[dungeonId] = res;
+  return res;
+}
+
+function mapSpecialObjects(mapId) {
+  if (Object.prototype.hasOwnProperty.call(_mapSpoCache, mapId)) return _mapSpoCache[mapId];
+  const entries = [];
+  try {
+    const md = pvf.dungeons.map(mapId);
+    const txt = md && md.path ? stripComments(pvf.text(md.path)) : '';
+    const sm = txt.match(/\[special passive object\]([\s\S]*?)\[\/special passive object\]/i);
+    if (sm) {
+      const tokens = sm[1].trim().split(/\s+/).filter(Boolean);
+      let pos = 0;
+      let binding = 0;
+      while (pos + 5 <= tokens.length) {
+        const objTpl = parseInt(tokens[pos], 10);
+        const x = parseInt(tokens[pos + 1], 10);
+        const y = parseInt(tokens[pos + 2], 10);
+        const z = parseInt(tokens[pos + 3], 10);
+        const actions = parseInt(tokens[pos + 4], 10);
+        if (!isFinite(objTpl) || !isFinite(x) || !isFinite(y) || !isFinite(z) || !isFinite(actions) || actions < 0) break;
+        pos += 5;
+        const itemActions = [];
+        for (let a = 0; a < actions && pos < tokens.length; a++) {
+          const type = tokens[pos++];
+          if (type === '`[hellparty]`' || type === '[hellparty]') {
+            while (pos < tokens.length && tokens[pos] !== '`[/hellparty]`' && tokens[pos] !== '[/hellparty]') pos++;
+            if (pos < tokens.length) pos++;
+            continue;
+          }
+          if (pos + 5 > tokens.length) { pos = tokens.length; break; }
+          const a0 = parseInt(tokens[pos], 10) | 0;
+          const a1 = parseInt(tokens[pos + 1], 10) | 0;
+          const a2 = parseInt(tokens[pos + 2], 10) | 0;
+          pos += 5;
+          if (type === '`[item]`' || type === '[item]') {
+            itemActions.push({ poolIdx: a0, specificTrials: a1, commonTrials: a2 });
+          }
+        }
+        if (itemActions.length > 0) {
+          entries.push({ binding, x, y, itemActions });
+          binding++;
+        }
+      }
+    }
+  } catch (e) {
+    log.warn('解析地图可破坏物失败 map=' + mapId + ':', String(e));
+  }
+  _mapSpoCache[mapId] = entries;
+  return entries;
+}
+
+function pickWeightedObjectDrop(choices, dropRate) {
+  if (!choices || !choices.length || !(dropRate > 0)) return 0;
+  let total = 0;
+  for (const c of choices) total += c.wt;
+  if (total <= 0) return 0;
+  if (dropRate === 1) {
+    const roll = util.random(0, 10000);
+    let acc = 0;
+    for (const c of choices) {
+      acc += c.wt;
+      if (roll <= acc) return c.id;
+    }
+    return 0;
+  }
+  const scaledTotal = total * dropRate;
+  const maxRoll = scaledTotal > 10000 ? scaledTotal : 10000;
+  const roll = util.random(0, Math.max(0, Math.floor(maxRoll)));
+  let acc = 0;
+  for (const c of choices) {
+    acc += c.wt * dropRate;
+    if (roll <= acc) return c.id;
+  }
+  return 0;
+}
+
+/**
+ * 为首次进入的房间预生成并绑定可破坏物掉落（对齐 A12 DropRules::Buildings + 0:29 16 字节条目）。
+ * 掉落同步登记进 d.drops，使客户端敲碎建筑后拾取（1:46 GET_ITEM）正常入包。
+ * 如尖晶石(3123)、萤石(3124)、锆石(3125)、龙人之眼(3128)等天空之城材料均来自此处。
+ * @param {Session} s
+ * @param {Object} d
+ * @param {Room} room
+ * @returns {Array<{binding:number,obj:number,itemId:number,count:number,durability:number,rarity:number}>}
+ */
+function rollRoomObjectDrops(s, d, room) {
+  if (!d || !room || d.tutorial || d.tower || d.altar) return [];
+  const entries = mapSpecialObjects(room.mapId);
+  if (!entries.length) return [];
+  const dgn = dungeonObjectPools(d.dungeonId);
+  if (!dgn.pools.length && !dgn.dungeonObjChoices.length) return [];
+  const tbl = objectDropTable();
+  const eff = effectiveRates(s);
+  const basisLv = Math.max(1, Math.min(99, (d.basisLevel || (d.inst && d.inst.basisLevel) || 1) | 0));
+  const out = [];
+  if (!d.drops) d.drops = {};
+  const pushDrop = (entry, itemId, count, durability, rarity) => {
+    if (out.length >= 250) return;
+    const obj = nextDropObj(s);
+    const rec = { obj, itemId, count, durability: durability || 0, rarity: rarity || 0, x: entry.x, y: entry.y };
+    d.drops[obj] = rec;
+    out.push({ binding: entry.binding, obj, itemId, count, durability: rec.durability, rarity: rec.rarity });
+  };
+  for (const entry of entries) {
+    if (out.length >= 250) break;
+    if (entry.binding > 255) break;
+    for (const act of entry.itemActions) {
+      if (out.length >= 250) break;
+      const pool = dgn.pools[act.poolIdx];
+      if (!pool) continue;
+      const itemLv = pool.level === -1 ? basisLv : Math.max(1, Math.min(99, pool.level));
+      if (act.commonTrials > 0 && eff.dropRate > 0) {
+        const band = tbl.bands.find(b => itemLv >= b.min && itemLv <= b.max);
+        const gRef = tbl.gold[itemLv];
+        const lRange = tbl.ranges[itemLv] || { minus: 6, plus: 2 };
+        const goldChance = band ? Math.min(10000, Math.round(band.gold * eff.dropRate)) : 0;
+        const eqChance = band ? Math.min(10000, Math.round(band.equip * eff.dropRate)) : 0;
+        const scaledRarity = eqChance > 0 ? scaleRarityThresholds(tbl.equipRarity, tbl.equipScale, eff.rarityRate, 2) : null;
+        for (let t = 0; t < act.commonTrials && out.length < 250; t++) {
+          if (gRef && goldChance > 0 && util.random(0, 10000) < goldChance) {
+            const pct = util.random(-gRef.spread, gRef.spread);
+            const amt = Math.max(1, Math.floor(gRef.base + gRef.base * pct / 100));
+            pushDrop(entry, 0, amt, 0, 0);
+          }
+          if (eqChance > 0 && scaledRarity && util.random(0, 10000) <= eqChance) {
+            const rarity = rollRarityFrom(scaledRarity, tbl.equipScale);
+            const minLv = Math.max(1, itemLv - lRange.minus);
+            const maxLv = Math.max(minLv, itemLv + lRange.plus - 1);
+            const eq = pvf.items.randomEquipment(minLv, maxLv, rarity);
+            if (eq) pushDrop(entry, eq.id, 1, eq.durability, eq.rarity);
+          }
+        }
+      }
+      if (act.specificTrials > 0) {
+        for (let t = 0; t < act.specificTrials && out.length < 250; t++) {
+          const itemId = pickWeightedObjectDrop(pool.choices, eff.dropRate);
+          if (itemId > 0) {
+            const def = pvf.items.get(itemId);
+            if (def) pushDrop(entry, itemId, 1, def.isEquipment() ? def.durability : 0, def.rarity);
+          }
+        }
+      }
+      if (dgn.dungeonObjChoices.length > 0 && out.length < 250) {
+        const dItem = pickWeightedObjectDrop(dgn.dungeonObjChoices, eff.dropRate);
+        if (dItem > 0) {
+          const def = pvf.items.get(dItem);
+          if (def) pushDrop(entry, dItem, 1, def.isEquipment() ? def.durability : 0, def.rarity);
+        }
+      }
+    }
+  }
+  return out;
+}
+
 /**
  * 某只怪物的掉落（A12 完整规则）：
  *  - 死亡之塔：按 [death tower item] 掉落；
@@ -947,5 +1210,6 @@ module.exports = {
   isGoldItem, nextDropObj, writeDrop, rollForKill, rollClearCardA12, rollWorldDropA12,
   getGlobalRates, setGlobalRates, getAccountRates, setAccountRates, effectiveRates,
   scaleRarityThresholds, hellDropTable, rollHellDrops,
+  objectDropTable, dungeonObjectPools, mapSpecialObjects, rollRoomObjectDrops,
   questEnemyRewardItems, grantQuestKillItems, pickup, grant, grantPickup, restoreDrop, registerDrop, dropItem,
 };

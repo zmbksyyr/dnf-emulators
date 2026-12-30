@@ -224,7 +224,7 @@ function dungeonInfoBody(d) {
  * @param {Room} room
  * @returns {PacketWriter}
  */
-function enterRoomBody(room, revisit) {
+function enterRoomBody(room, revisit, objectDrops) {
   // 2011 CN A12 0:29 (0x0044E030): mode=0 表示重访已进入过的房间（仅 8 字节，客户端保留已死怪物与已破坏建筑等状态）
   if (revisit) {
     return writer().u8(room.x).u8(room.y).u32(12345).u8((room.hellDifficulty || 0) & 0xFF).u8(0);
@@ -242,7 +242,15 @@ function enterRoomBody(room, revisit) {
     w.u16(hw).u32(m.spawnIndex >>> 0).u16(m.objId).u16(m.monsterId)
       .u8(Math.max(1, Math.min(255, m.level))).u8(m.kind !== undefined ? m.kind : m.role).u8(hid).u8(0);
   }
-  w.u8(0).u8(hellFlag);
+  // 2011 CN A12 0:29 (0x0044E5B8): u8 count + N×(u8 binding, u16 uid, u32 itemId, u32 addInfo, u16 dur, u8 upg, u16 upgVal) + u8 hellEnabled
+  const dropsList = objectDrops && objectDrops.length ? objectDrops.slice(0, 250) : [];
+  w.u8(dropsList.length);
+  for (const o of dropsList) {
+    const addInfo = (o.itemId === 0 || !(o.durability > 0)) ? (o.count >>> 0) : 0;
+    w.u8(o.binding & 0xFF).u16(o.obj & 0xFFFF).u32(o.itemId >>> 0)
+      .u32(addInfo >>> 0).u16((o.durability || 0) & 0xFFFF).u8(0).u16(0);
+  }
+  w.u8(hellFlag);
   return w;
 }
 
@@ -1398,6 +1406,7 @@ function enter(s, dungeonId, difficulty, mode) {
 
   const start = inst.startRoom();
   if (!isAltar) consumeRoomFatigue(s, start);
+  let startRoomBody = null;
   if (start) {
     inst.currentX = start.x;
     inst.currentY = start.y;
@@ -1407,7 +1416,9 @@ function enter(s, dungeonId, difficulty, mode) {
       const seed = (d.startMs + start.mapId * 31) >>> 0;
       s.notify(altar.N_ALTAR_START_MAP, altar.startMapBody(start, seed));
     } else {
-      s.notify(N.START_MAP, enterRoomBody(start));
+      const objDrops = (!isTower && !tutorial) ? require('drops').rollRoomObjectDrops(s, d, start) : [];
+      startRoomBody = enterRoomBody(start, false, objDrops);
+      s.notify(N.START_MAP, startRoomBody);
     }
   }
   if (!tutorial && dungeonId > 0 && dungeonId < 10000 && !ch.dungeons.has(dungeonId)) {
@@ -1419,7 +1430,7 @@ function enter(s, dungeonId, difficulty, mode) {
     server.post(sid, 'dungeon', 'followEnter', s.id, {
       dungeonId, difficulty: diff, mode: mode | 0, tutorial, hostSlot: d.hostSlot, actors: actors || [],
       basisLevel: inst.basisLevel, expMult: inst.expIncreasingPoint, partyId: d.partyId,
-      info: bytesToArray(info.toBytes()), room: start ? bytesToArray(enterRoomBody(start).toBytes()) : null,
+      info: bytesToArray(info.toBytes()), room: startRoomBody ? bytesToArray(startRoomBody.toBytes()) : null,
       usesFatigue: d.usesFatigue, weaknessExempt: d.weaknessExempt,
     });
   }
@@ -1645,9 +1656,10 @@ function moveRoom(s, x, y, fromSid) {
     log.info('A12 祭坛换房 ->', room.x, room.y, 'mapId', room.mapId);
     return;
   }
-  const body = enterRoomBody(room, revisit);
+  const objDrops = (!revisit && !d.altar && !d.tower && !d.tutorial) ? require('drops').rollRoomObjectDrops(s, d, room) : [];
+  const body = enterRoomBody(room, revisit, objDrops);
   s.notify(N.START_MAP, body);
-  log.info('A12 MOVE_MAP ->', room.x, room.y, 'mapId', room.mapId, 'revisit', revisit, 'mobs', room.aliveMonsters.length);
+  log.info('A12 MOVE_MAP ->', room.x, room.y, 'mapId', room.mapId, 'revisit', revisit, 'mobs', room.aliveMonsters.length, 'objDrops', objDrops.length);
   // 重访发 mode=0 时客户端保留本地房间状态（已破坏建筑不会复活），无需重放 0:38（0:38 只作用于怪物/APC）。
   const destroyed = revisit ? [] : Array.from(room.destroyedObjects).map(Number);
   for (const id of destroyed) s.notify(N.DIE_MONSTER, deathNoDropBody(id));
