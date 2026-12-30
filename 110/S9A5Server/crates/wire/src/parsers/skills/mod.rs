@@ -1,6 +1,11 @@
 use crate::{checked, u16at, u32at};
 use anyhow::{Result, ensure};
 
+pub fn switch_selection(b: &[u8]) -> Result<u16> {
+    ensure!(b == [48, 0, 38, 50, 255, 255], "未支持的技能换装选择请求");
+    Ok(48)
+}
+
 pub fn reset(b: &[u8]) -> Result<()> {
     ensure!(b == [0, 1], "技能重置仅支持主技能页和模式 1");
     Ok(())

@@ -5,7 +5,7 @@ use resources::Catalog;
 use wire::{
     Packet,
     builders::skills,
-    parsers::skills::{changes, reset, shortcut},
+    parsers::skills::{changes, reset, shortcut, switch_selection},
 };
 
 impl Session {
@@ -42,6 +42,24 @@ impl Session {
                     Ok((reply, r.clone().into()))
                 })?;
                 self.role = Some(role);
+                self.switch_skill = self.switch_skill.filter(|skill| {
+                    self.role.as_ref().is_some_and(|role| role.allows_switch_skill(c, *skill))
+                });
+                packets
+            }
+            1421 => {
+                crate::diagnostics::route("skill_switch_selection");
+                if !self.can_reset_skills() {
+                    crate::diagnostics::reject("validate", "wrong_scene");
+                    return Ok(Vec::new());
+                }
+                let skill = crate::diagnostics::parsed(switch_selection(b))?;
+                let selected = db.get(id)?.allows_switch_skill(c, skill).then_some(skill);
+                if selected.is_none() {
+                    crate::diagnostics::reject("validate", "switch_skill_unavailable");
+                }
+                let packets = skills::switch_selection(selected);
+                self.switch_skill = selected;
                 packets
             }
             wire::character::SKILL_INIT => {
@@ -60,6 +78,9 @@ impl Session {
                     Ok((reply, r.clone().into()))
                 })?;
                 self.role = Some(role);
+                self.switch_skill = self.switch_skill.filter(|skill| {
+                    self.role.as_ref().is_some_and(|role| role.allows_switch_skill(c, *skill))
+                });
                 packets
             }
             _ => unreachable!(),

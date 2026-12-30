@@ -41,6 +41,23 @@ pub fn discount_milestones(catalog: &Catalog) -> BTreeMap<(u8, u8), BTreeSet<u32
 }
 
 impl Role {
+    pub fn allows_switch_skill(&self, c: &Catalog, id: u16) -> bool {
+        if (self.job, self.grow, id) != (16, 1, 48) {
+            return false;
+        }
+        let Some(skill) = c.jobs.get(&self.job).and_then(|job| job.skills.get(&id)) else {
+            return false;
+        };
+        !skill.passive && !skill.tp && self.skills.iter().any(|row| {
+            let rank = i32::from(row.level);
+            row.id == id && rank > 0 && rank <= skill.limit(self.grow, self.stage)
+                && skill.required + (rank - 1) * skill.step <= i32::from(self.level)
+                && skill.needs.iter().all(|(id, level)| {
+                    self.skills.iter().any(|row| row.id == *id && row.level >= *level)
+                })
+        })
+    }
+
     fn skill_discount(&self, skill: &Skill) -> bool {
         // 原生减免任务同时授予三觉，旧调试目录只有金额时沿用阶段条件。
         self.stage == 3

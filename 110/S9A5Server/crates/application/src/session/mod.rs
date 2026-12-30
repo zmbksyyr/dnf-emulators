@@ -40,6 +40,7 @@ pub struct Session {
     pub account: Option<crate::AccountId>,
     pub(crate) instance: Option<std::sync::Arc<()>>,
     pub selected: Option<u16>,
+    pub(crate) switch_skill: Option<u16>,
     pub scene: Scene,
     pub equipment_slot_unlocks: u8,
     // 仅供当前主线的角色显示使用，不进入角色存档或其他玩法的准入计算。
@@ -141,6 +142,7 @@ impl Session {
             account: None,
             instance: None,
             selected: None,
+            switch_skill: None,
             scene: Scene::Selection,
             equipment_slot_unlocks: 0,
             epic_fame_floor: 0,

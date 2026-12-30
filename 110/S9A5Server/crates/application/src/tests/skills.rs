@@ -1,5 +1,113 @@
 use super::*;
 
+#[test]
+fn skill_switch_selection_requires_current_learned_skill_and_refreshes_empty_list() -> anyhow::Result<()> {
+    const OP: u16 = wire::CmdPacketType::SKILL_SWITCH_INVENTORY as u16;
+    const REQUEST: [u8; 6] = [48, 0, 38, 50, 255, 255];
+    let mut app = app();
+    app.resources.catalog.experience = (0..110).map(|n| n * 100).collect();
+    let (mut s, _) = login(&app, 11, 1);
+    let id = s.selected.unwrap();
+    let mut recent = crate::replay::RecentRequests::default();
+    let original = app.db.get(id)?;
+    assert_eq!((original.job, original.grow), (16, 1));
+    assert!(!original.skills.iter().any(|row| row.id == 48));
+    let assets = app.assets(id)?;
+    let check = |packets: &[Packet], success| -> anyhow::Result<()> {
+        assert_eq!(packets.len(), if success { 4 } else { 3 });
+        assert_eq!(packets[0], wire::a(OP, if success { vec![1] } else { vec![0, 0, 0] }));
+        let list = packets.last().unwrap();
+        assert_eq!((list.kind, list.id, list.body.len(), list.body[0]), (0, 1360, 191, 38));
+        for (part, row) in list.body[1..].chunks_exact(5).enumerate() {
+            assert_eq!(row, [0, part as u8, 50, 255, 255]);
+        }
+        for (packet, &head) in packets[1..packets.len() - 1].iter().zip([0u16, 48].iter()) {
+            assert_eq!((packet.kind, packet.id, packet.body.len()), (0, 1361, 193));
+            assert_eq!(wire::u16at(&packet.body, 0)?, head);
+            assert_eq!(&packet.body[2..], &list.body);
+        }
+        Ok(())
+    };
+    let choose = |recent: &mut crate::replay::RecentRequests, session: &mut Session, at, success| -> anyhow::Result<()> {
+        let id = session.selected.unwrap();
+        let before = serde_json::to_vec(&app.db.get(id)?)?;
+        let assets = app.assets(id)?;
+        let (packets, facts) = crate::diagnostics::observe(|| recent.dispatch(&app, session, OP, 40, &REQUEST, at));
+        check(&packets?, success)?;
+        assert!(!facts.replayed);
+        assert_eq!((facts.commits, facts.rollbacks, facts.transaction_failures), (0, 0, 0));
+        assert_eq!(serde_json::to_vec(&app.db.get(id)?)?, before);
+        assert_eq!(app.assets(id)?, assets);
+        assert_eq!(session.switch_skill, success.then_some(48));
+        Ok(())
+    };
+    choose(&mut recent, &mut s, 1, false)?;
+    // 同版学习前置与目标技能使用真实 C29，不预先登记任何换装技能。
+    if !original.skills.iter().any(|row| row.id == 44 && row.level > 0) {
+        recent.dispatch(&app, &mut s, 29, 41, &[0, 1, 44, 0, 0, 1, 0], 2)?;
+    }
+    let learn = [0, 1, 48, 0, 0, 1, 0];
+    assert_eq!(recent.dispatch(&app, &mut s, 29, 42, &learn, 2)?[0].body[0], 1);
+    let learned = app.db.get(id)?;
+    assert!(learned.skills.iter().any(|row| row.id == 48 && row.level == 1));
+    let mut wrong_branch = learned.clone();
+    wrong_branch.grow = 2;
+    assert!(!wrong_branch.allows_switch_skill(&app.resources.catalog, 48));
+    assert_eq!(s.switch_skill, None);
+    choose(&mut recent, &mut s, 3, true)?;
+    choose(&mut recent, &mut s, 4, true)?;
+
+    for (index, value) in [(0, 0), (0, 49), (2, 37), (3, 49), (4, 0), (5, 0)] {
+        let mut invalid = REQUEST;
+        invalid[index] = value;
+        assert!(recent.dispatch(&app, &mut s, OP, 40, &invalid, 4).is_err());
+    }
+    assert!(recent.dispatch(&app, &mut s, OP, 40, &REQUEST[..5], 4).is_err());
+    let mut extra = REQUEST.to_vec();
+    extra.push(0);
+    assert!(recent.dispatch(&app, &mut s, OP, 40, &extra, 4).is_err());
+    assert_eq!(s.switch_skill, Some(48));
+    let mut wrong = s.clone();
+    wrong.scene = crate::session::Scene::SoloSelection;
+    assert!(app.dispatch(&mut wrong, OP, &REQUEST, 4)?.is_empty());
+    assert_eq!(wrong.switch_skill, Some(48));
+    check_skill_state(&app, &s, &learned)?;
+
+    // 重选清除旧连接绑定选择；其他分支不能使用同号技能的旧选择。
+    recent.dispatch(&app, &mut s, 7, 47, &[], 5)?;
+    assert_eq!(s.switch_skill, None);
+    assert!(app.dispatch(&mut s, OP, &REQUEST, 5)?.is_empty());
+    recent.dispatch(&app, &mut s, 4, 48, &2u16.to_le_bytes(), 5)?;
+    assert!(app.dispatch(&mut s, OP, &REQUEST, 5)?.is_empty());
+    recent.dispatch(&app, &mut s, 666, 49, &[], 5)?;
+    choose(&mut recent, &mut s, 5, false)?;
+    recent.dispatch(&app, &mut s, 7, 50, &[], 6)?;
+    recent.dispatch(&app, &mut s, 4, 51, &1u16.to_le_bytes(), 6)?;
+    recent.dispatch(&app, &mut s, 666, 52, &[], 6)?;
+    assert_eq!(s.switch_skill, None);
+    choose(&mut recent, &mut s, 6, true)?;
+
+    // 退还及重置后清理失去资格的选择，原回复仍按各自技能协议返回。
+    let unlearn = [0, 1, 48, 0, 1, 1, 0];
+    recent.dispatch(&app, &mut s, 29, 43, &unlearn, 7)?;
+    assert_eq!(s.switch_skill, None);
+    choose(&mut recent, &mut s, 7, false)?;
+    recent.dispatch(&app, &mut s, 29, 44, &learn, 8)?;
+    choose(&mut recent, &mut s, 8, true)?;
+    // 旧会话仍记录已学技能时，持久角色已失去该技能也不得继续选择。
+    app.db.change(id, |role| { role.skills.retain(|row| row.id != 48); Ok(()) })?;
+    assert!(s.role.as_ref().unwrap().skills.iter().any(|row| row.id == 48));
+    choose(&mut recent, &mut s, 9, false)?;
+    recent.dispatch(&app, &mut s, 29, 45, &learn, 10)?;
+    choose(&mut recent, &mut s, 10, true)?;
+    let reset = recent.dispatch(&app, &mut s, 483, 46, &[0, 1], 11)?;
+    assert!(reset.contains(&wire::a(483, [1, 0, 1])));
+    assert_eq!(s.switch_skill, None);
+    choose(&mut recent, &mut s, 11, false)?;
+    assert_eq!(app.assets(id)?, assets);
+    Ok(())
+}
+
 fn set_hunter_discount_quest(app: &mut App) {
     let skills = &mut app.resources.catalog.jobs.get_mut(&16).unwrap().skills;
     for id in [94, 98, 101] {
