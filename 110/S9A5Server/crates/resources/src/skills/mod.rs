@@ -11,6 +11,8 @@ pub struct Skill {
     pub passive: bool,
     pub fixed: bool,
     pub tp: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub offer_skill_guide: bool,
     pub required: i32,
     pub step: i32,
     pub max: i32,
@@ -187,6 +189,9 @@ pub(crate) fn load(source: &mut impl ScriptSource, skill_list: &str) -> Result<B
         let tp = number(rows, "[feature skill type]", 0) != 0;
         let (discount_quest, discounts) = sp_discount(rows)
             .with_context(|| format!("技能 {id} 的 SP 折扣定义无效，来源 {path}"))?;
+        let mut guides = rows.iter().filter(|(key, _)| key == "[offer skill guide]");
+        let offer_skill_guide = guides.next().is_some_and(|(_, value)| value.trim().is_empty())
+            && guides.next().is_none();
         let skill = Skill {
             command: if number(rows, "[command customizing]", 1) == 1
                 && !tag(rows, "[type]").eq_ignore_ascii_case("`[passive]`")
@@ -199,6 +204,7 @@ pub(crate) fn load(source: &mut impl ScriptSource, skill_list: &str) -> Result<B
             passive: tag(rows, "[type]").eq_ignore_ascii_case("`[passive]`"),
             fixed: rows.iter().any(|r| r.0 == "[fixed level skill]"),
             tp,
+            offer_skill_guide,
             required: number(rows, "[required level]", 1),
             step: number(rows, "[required level range]", 0),
             max: number(rows, "[maximum level]", 1),

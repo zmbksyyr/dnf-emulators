@@ -1,8 +1,21 @@
 use crate::{checked, u16at, u32at};
 use anyhow::{Result, ensure};
 
+pub fn switch_selection(b: &[u8]) -> Result<u16> {
+    ensure!(b == [48, 0, 38, 50, 255, 255], "未支持的技能换装选择请求");
+    Ok(48)
+}
+
 pub fn reset(b: &[u8]) -> Result<()> {
     ensure!(b == [0, 1], "技能重置仅支持主技能页和模式 1");
+    Ok(())
+}
+
+pub fn shortcut_refresh(b: &[u8]) -> Result<()> {
+    ensure!(
+        b.len() == 28 && b[21..] == [0; 7],
+        "技能快捷槽整理请求形态未支持"
+    );
     Ok(())
 }
 
@@ -74,4 +87,18 @@ fn skill_fields_preserve_slot_order_signed_ranks_and_tails() {
     assert_eq!(changes(&[0, 1, 6, 0, 0, 1, 0, 0]).unwrap(), (vec![(6, 1)], false));
     assert!(changes(&[0, 1, 6, 0, 1, 0, 0]).is_err());
     assert!(changes(&[0, 1, 6, 0, 0, 1, 0, 1]).is_err());
+}
+
+#[test]
+fn skill_shortcut_refresh_requires_the_exact_zero_tail() {
+    let mut body = [0; 28];
+    body[..21].fill(17);
+    assert!(shortcut_refresh(&body).is_ok());
+    assert!(shortcut_refresh(&body[..27]).is_err());
+    assert!(shortcut_refresh(&[0; 32]).is_err());
+    for at in 21..28 {
+        body[at] = 1;
+        assert!(shortcut_refresh(&body).is_err());
+        body[at] = 0;
+    }
 }

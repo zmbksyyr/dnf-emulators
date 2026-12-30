@@ -334,6 +334,7 @@ mod tests {
             dungeon_life_opening_seen: false,
             pending_tutorial: None,
             skipped_cinematics: Default::default(),
+            offer_skill_guides: Default::default(),
             clear_potion: None,
         };
         let database = Database::open_with_secondary(

@@ -285,6 +285,182 @@ fn dungeon_life_opening_persists_only_the_reported_character_and_step() -> anyho
 }
 
 #[test]
+fn offer_skill_guide_empty_projection_follows_observed_growth_and_town_order() -> anyhow::Result<()> {
+    let mut app = app();
+    let skills = &mut app.resources.catalog.jobs.get_mut(&16).unwrap().skills;
+    for id in [45, 54] {
+        skills.get_mut(&id).unwrap().offer_skill_guide = true;
+    }
+    let who = app.db.role_at_slot(1)?.id;
+    let catalog = &app.resources.catalog;
+    let position = |packets: &[Packet], kind, id| {
+        packets.iter()
+            .position(|packet| (packet.kind, packet.id) == (kind, id))
+            .unwrap()
+    };
+    for (level, visible) in [
+        (20, false), (38, false), (39, false), (42, false), (43, true), (50, true),
+    ] {
+        let before = app.db.change(who, |role| {
+            role.stage = 0;
+            role.level = level;
+            role.skills.clear();
+            role.refresh(catalog, false)?;
+            Ok(role.clone())
+        })?;
+        assert_eq!((before.job, before.grow, before.stage, before.level), (16, 1, 0, level));
+        // 低等级已经有原生候选，仍不能提前同步首次空集合。
+        assert!(before.offer_skill_guide_candidates(catalog).any(|id| id == 45));
+        let (_, entered) = login(&app, 11, 1);
+        assert!(!entered.iter().any(|p| (p.kind, p.id) == (0, 402)));
+        let ack = position(&entered, 1, 666);
+        let book = position(&entered, 0, 19);
+        let town = position(&entered, 0, 23);
+        assert!(ack < book && ack < town);
+        assert_eq!(
+            entered.iter().filter(|p| (p.kind, p.id) == (0, 1485)).count(),
+            usize::from(visible),
+        );
+        if visible {
+            let guide = position(&entered, 0, 1485);
+            assert_eq!(entered[guide], wire::n(1485, [0]));
+            assert!(book < guide && town < guide);
+        }
+        let saved = app.db.get(who)?;
+        assert_eq!(saved.skills, before.skills);
+        assert_eq!(saved.points(catalog)?, before.points(catalog)?);
+        assert!(saved.offer_skill_guides.is_empty());
+    }
+
+    // 兼容低等级旧档只限制首次空投影，原有记录仍可回读。
+    let (mut session, _) = login(&app, 11, 1);
+    assert!(app.dispatch(
+        &mut session, wire::settings::OFFER_SKILL_GUIDE_CHANGE, &[1, 0, 45, 0, 2], 1,
+    )?.is_empty());
+    app.db.change(who, |role| {
+        role.level = 38;
+        role.refresh(catalog, false)
+    })?;
+    let (_, entered) = login(&app, 11, 1);
+    let guide = position(&entered, 0, 1485);
+    assert_eq!(entered[guide], wire::n(1485, [1, 45, 0, 5]));
+    assert!(position(&entered, 0, 19) < guide);
+    assert!(position(&entered, 0, 23) < guide);
+    assert_eq!(entered.iter().filter(|p| (p.kind, p.id) == (0, 1485)).count(), 1);
+    assert_eq!(app.db.get(who)?.offer_skill_guides, std::collections::BTreeSet::from([45]));
+    Ok(())
+}
+
+#[test]
+fn offer_skill_guide_records_only_current_branch_and_restores_on_town_entry() -> anyhow::Result<()> {
+    use game::inventory::AssetRepository;
+    use std::collections::BTreeSet;
+    use wire::settings::{OFFER_SKILL_GUIDE_CHANGE, offer_skill_guides};
+
+    let path = std::env::temp_dir().join(format!("s9a5-offer-guide-{}.sqlite", std::process::id()));
+    let mut app = App::fixture(&path, None)?;
+    let career = app.resources.catalog.jobs.get_mut(&16).unwrap();
+    for id in [45, 54, 77] {
+        career.skills.get_mut(&id).unwrap().offer_skill_guide = true;
+    }
+    let who = app.db.role_at_slot(1)?.id;
+    let catalog = &app.resources.catalog;
+    let before = app.db.change(who, |role| {
+        role.stage = 0;
+        role.level = 50;
+        role.skills.clear();
+        role.refresh(catalog, false)?;
+        role.learn(catalog, &[(69, 1), (45, 6)])?;
+        Ok(role.clone())
+    })?;
+    assert!(!before.skills.iter().any(|row| row.id == 54));
+    let points = before.points(catalog)?;
+    let assets = app.db.assets(who)?;
+    let request = |app: &App, s: &mut Session, skill: u16, interaction: u8| {
+        let [lo, hi] = skill.to_le_bytes();
+        app.dispatch(s, OFFER_SKILL_GUIDE_CHANGE, &[1, 0, lo, hi, interaction], 1)
+    };
+
+    // 合成通知锚点，只检查入城插入位置。实际模板缺锚点时仍能读回。
+    app.wire.characters[usize::from(who - 1)].town.push(wire::n(402, []));
+    let mut s = Session::new(11, 33102);
+    dispatch(&app, &mut s, 1, b"\x05\0\0\x0010001");
+    dispatch(&app, &mut s, 8, &[]);
+    let selected = dispatch(&app, &mut s, 4, &[1, 0]);
+    assert!(!selected.iter().any(|p| p.id == 1485));
+    let initial = dispatch(&app, &mut s, 666, &[]);
+    let anchor = initial.iter().position(|packet| packet.id == 402).unwrap();
+    assert_eq!(initial[anchor + 1], wire::n(1485, [0]));
+    assert!(serde_json::to_value(&before)?.get("offer_skill_guides").is_none());
+    let db = rusqlite::Connection::open(&path)?;
+    db.execute_batch("CREATE TRIGGER fail_offer_guide BEFORE UPDATE ON characters
+        BEGIN SELECT RAISE(ABORT, 'test'); END;")?;
+    assert!(request(&app, &mut s, 54, 1).is_err());
+    assert!(app.db.get(who)?.offer_skill_guides.is_empty());
+    assert!(s.role.as_ref().unwrap().offer_skill_guides.is_empty());
+    db.execute_batch("DROP TRIGGER fail_offer_guide;")?;
+    drop(db);
+
+    assert!(request(&app, &mut s, 54, 1)?.is_empty());
+    let (mut s, entered) = login(&app, 11, 1);
+    assert!(entered.contains(&wire::n(1485, [1, 54, 0, 5])));
+    assert!(request(&app, &mut s, 45, 2)?.is_empty());
+    let both = BTreeSet::from([45, 54]);
+    let (reply, writes) = store::observe_writes(|| request(&app, &mut s, 45, 2));
+    assert!(reply?.is_empty());
+    assert_eq!(writes.commits, 0);
+    assert!(request(&app, &mut s, 69, 1).is_err());
+    assert!(request(&app, &mut s, 77, 1).is_err());
+    assert!(request(&app, &mut s, 45, 3).is_err());
+    assert!(app.dispatch(&mut s, OFFER_SKILL_GUIDE_CHANGE, &[1, 0, 45, 0], 1).is_err());
+    let mut wrong = s.clone();
+    wrong.scene = crate::session::Scene::Solo;
+    assert!(request(&app, &mut wrong, 45, 2).is_err());
+    let sibling = app.db.role_at_slot(2)?.id;
+    app.db.change(sibling, |role| {
+        role.grow = 1;
+        role.stage = 0;
+        role.level = 50;
+        role.skills.clear();
+        role.refresh(&app.resources.catalog, false)
+    })?;
+    let (_, entered) = login(&app, 11, 2);
+    assert!(entered.contains(&wire::n(1485, [0])));
+    let other_id = app.db.role_at_slot(3)?.id;
+    app.db.change(other_id, |role| {
+        role.stage = 0;
+        role.level = 50;
+        role.skills.clear();
+        role.refresh(&app.resources.catalog, false)
+    })?;
+    let (mut other, entered) = login(&app, 11, 3);
+    assert!(!entered.iter().any(|p| p.id == 1485));
+    assert!(request(&app, &mut other, 77, 1).is_err());
+    assert!(app.db.get(other.selected.unwrap())?.offer_skill_guides.is_empty());
+    let saved = app.db.get(who)?;
+    assert_eq!(saved.offer_skill_guides, both);
+    assert_eq!(saved.skills, before.skills);
+    assert_eq!(saved.points(&app.resources.catalog)?, points);
+    assert_eq!(app.db.assets(who)?, assets);
+
+    // 后续觉醒继续保存原引导选择，独立于技能赠予变化。
+    app.db.change(who, |role| role.set_awakening(&app.resources.catalog, 1))?;
+    drop(app);
+    let app = App::fixture(&path, None)?;
+    let (_, entered) = login(&app, 11, 1);
+    assert!(entered.contains(&offer_skill_guides(&both)?));
+    assert_eq!(entered.iter().filter(|p| p.id == 1485).count(), 1);
+    assert!(!entered.iter().any(|p| p.id == 402));
+    let guide = entered.iter().position(|p| (p.kind, p.id) == (0, 1485)).unwrap();
+    for (kind, id) in [(1, 666), (0, 19), (0, 23)] {
+        assert!(entered.iter().position(|p| (p.kind, p.id) == (kind, id)).unwrap() < guide);
+    }
+    drop(app);
+    std::fs::remove_file(path)?;
+    Ok(())
+}
+
+#[test]
 fn skipped_cinematics_reopen_for_only_the_reporting_character() -> anyhow::Result<()> {
     let path = std::env::temp_dir().join(format!("s9a5-cinematics-{}.sqlite", std::process::id()));
     let app = App::fixture(&path, None)?;
