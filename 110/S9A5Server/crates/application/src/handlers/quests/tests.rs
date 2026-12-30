@@ -411,6 +411,93 @@ fn settled_story_claim_and_successor_refresh_the_entrance_without_leaving() -> R
 }
 
 #[test]
+fn quest_gate_refresh_skips_empty_catalog_and_nonordinary_channel() -> Result<()> {
+    let (mut app, mut session) = story_gate_fixture("no-refresh")?;
+    let character = session.selected.unwrap();
+    session.scene = Scene::Town;
+    session.solo = None;
+    let routes = std::mem::take(&mut app.resources.solo_dungeons);
+    assert!(!routes.is_empty() && app.resources.arbitrator_menu.is_none());
+    let [lo, hi] = 35019u16.to_le_bytes();
+    let claim = app.dispatch(&mut session, 34, &[34, 0, lo, hi, 0, 0, 0, 0, 0, 0], 12)?;
+    assert_eq!((claim[0].kind, claim[0].id), (1, 34));
+    assert!(app.db.progress(character, 19)?.claimed);
+    for id in [342, 291, 21] {
+        assert!(claim.iter().any(|p| (p.kind, p.id) == (0, id)));
+    }
+    assert!(!claim.iter().any(|p| (p.kind, p.id) == (0, 5)));
+
+    app.resources.solo_dungeons = routes;
+    let (mut island, _) = login(&app, 91, 1);
+    assert_eq!(island.selected, Some(character));
+    assert_eq!(island.scene, Scene::Town);
+    let [lo, hi] = 35020u16.to_le_bytes();
+    let accepted = app.dispatch(&mut island, 31, &[31, 0, lo, hi], 13)?;
+    assert_eq!((accepted[0].kind, accepted[0].id), (1, 31));
+    assert!(app.db.progress(character, 20)?.accepted);
+    for id in [342, 291, 21] {
+        assert!(accepted.iter().any(|p| (p.kind, p.id) == (0, id)));
+    }
+    assert!(!accepted.iter().any(|p| (p.kind, p.id) == (0, 5)));
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本版原始资源"]
+fn quest_gate_refresh_projects_the_native_arbitrator_menu_without_solo_routes() -> Result<()> {
+    use resources::dungeons::{DungeonLoader, arbitrator};
+
+    let path = std::env::var_os("S9A5_PVF_INPUT").context("缺少 PVF")?;
+    let mut archive = resources::pvf::Archive::open(std::path::Path::new(&path))?;
+    let menu = DungeonLoader::new(&mut archive, None, None).arbitrator_menu()?;
+    let mut app = App::fixture(std::path::Path::new(":memory:"), None)?;
+    assert!(app.resources.solo_dungeons.is_empty());
+    app.resources.arbitrator_menu = Some(menu);
+    app.resources.catalog.fame = 40047;
+    // 以合成进度模拟菜单已证的完成条件，原生入口与档位仍直接读 PVF。
+    app.resources.milestones = resources::quests::milestones::MilestoneCatalog::parse(
+        br#"[{"id":19,"name":"Menu prerequisite","target":1,"track_practice":true,"client_quest":21237,"gold":1}]"#,
+        &app.resources.items,
+    )?;
+    app.resources.quests.client_quests = vec![19];
+    let history = app.wire.characters[1].town.iter_mut().find(|p| p.id == 342).unwrap();
+    let mut completed = wire::quests::known_completed(&history.body)?;
+    completed.retain(|id| !matches!(*id, 12122 | 21237));
+    completed.push(12122);
+    history.body = (completed.len() as u32).to_le_bytes().to_vec();
+    history.body.extend(completed.into_iter().flat_map(u32::to_le_bytes));
+
+    let (mut session, _) = login(&app, 11, 1);
+    let character = session.selected.unwrap();
+    assert_eq!(session.level(), Some(110));
+    let (town, area) = arbitrator::MENU_REGION;
+    session.loc = wire::town::Location::new(town, area, 1, 1);
+    assert_eq!(session.town_region(), Some(arbitrator::MENU_REGION));
+    let base = wire::n(5, [1, 0, 136, 19, 0, 0, 0]);
+    assert_eq!(app.solo_permissions(&session)?, base);
+    let [lo, hi] = 21237u16.to_le_bytes();
+    let accepted = app.dispatch(&mut session, 31, &[31, 0, lo, hi], 1)?;
+    assert_eq!(accepted.last(), Some(&base));
+    assert!(app.db.progress(character, 19)?.accepted);
+    app.db.record_progress(character, 19, |progress| {
+        progress.advance(1);
+        Ok(())
+    })?;
+    let claimed = app.dispatch(&mut session, 34, &[34, 0, lo, hi, 0, 0, 0, 0, 0, 0], 2)?;
+    let mut body = vec![2, 0, 136, 19, 0, 0, 0];
+    body.extend(arbitrator::MENU_DUNGEON.to_le_bytes());
+    body.push(1);
+    let expected = wire::n(5, body);
+    assert_eq!(claimed.last(), Some(&expected));
+    assert_eq!(claimed.iter().filter(|p| (p.kind, p.id) == (0, 5)).count(), 1);
+    assert_eq!(app.solo_permissions(&session)?, expected);
+    assert!(app.db.progress(character, 19)?.claimed);
+    assert_eq!(session.scene, Scene::Town);
+    assert!(session.solo.is_none() && session.solo_choices().is_empty());
+    Ok(())
+}
+
+#[test]
 fn town_clear_map_equipment_claim_uses_the_freed_slot_once() -> Result<()> {
     use game::inventory::BAG_EQUIPMENT_PAGE;
     let (mut app, mut session) = story_gate_fixture("gear")?;
