@@ -44,6 +44,7 @@ pub struct Defeat {
     pub boss: bool,
     pub cinematic_retirement: bool,
     pub retired_keys: Vec<u16>,
+    pub collection_retirements: Vec<(u16, u32)>,
     pub template: u32,
     pub experience: u32,
     pub drops: Vec<Drop>,
@@ -313,6 +314,8 @@ impl Run {
                         monster.deferred_parent.is_some() || cleared.killed.contains(&key)
                             // 剧情传送不击杀房内的演出对象。旧存档已登记的退场仍按原键验证。
                             || room.scripted_warp.is_some() && monsters.len() == 1 && monster.cinematic_retirement
+                            // 旧版白云溪谷已经离开此房，保留当时已通过的房间。
+                            || cleared.map == room.map && room.post_boss_retirement == Some(monster.ordinal)
                     })
                     && combatants
                         .filter(|(key, _)| cleared.killed.contains(key))
@@ -504,6 +507,12 @@ impl Run {
         // 从相邻房间折返时，已清的原图同样不再重播开场。
         self.restored = room.return_to_original && saved.map == room.map;
         self.killed = saved.killed;
+        if saved.map == room.map && let Some(ordinal) = room.post_boss_retirement
+            && let Some((key, _)) = self.keys.iter().zip(actors).find(|(_, actor)| actor.ordinal == ordinal)
+        {
+            // 回到旧版已通过的房间时只恢复无奖励退场记录，不再次结算首领或演出。
+            self.killed.insert(*key);
+        }
         self.ground = saved.ground;
         Ok(())
     }
@@ -604,6 +613,11 @@ impl Run {
         let room = &dungeon.rooms[self.room];
         let actors = self.current_monsters(room);
         let monster = &actors[index];
+        if self.map == room.map && room.post_boss_retirement == Some(monster.ordinal) {
+            ensure!(cinematic && !grants_drops && self.keys.iter().zip(actors).any(|(key, actor)| {
+                actor.boss && !actor.nonblocking && self.killed.contains(key)
+            }), "须在首领倒下后确认无奖励退场");
+        }
         if !monster.ai_character && monster.nonblocking
             && room.scripted_retirements.contains(&(self.map, monster.ordinal))
         {
@@ -641,6 +655,7 @@ impl Run {
             return Ok(None);
         }
         let mut retired_keys = Vec::new();
+        let mut collection_retirements = Vec::new();
         if monster.boss && !room.boss_retirements.is_empty() {
             let survivors = self
                 .keys
@@ -655,6 +670,14 @@ impl Run {
                 })
                 .collect::<Vec<_>>();
             if survivors.len() > room.boss_retirement_threshold {
+                if grants_drops && !room.boss_collection_retirements.is_empty() {
+                    collection_retirements = self.keys.iter().zip(actors)
+                        .filter_map(|(&key, actor)| {
+                            (survivors.contains(&key)
+                                && room.boss_collection_retirements.contains(&actor.ordinal))
+                                .then_some((key, actor.template))
+                        }).collect();
+                }
                 self.killed.extend(survivors.iter().copied());
                 retired_keys = survivors;
             }
@@ -738,6 +761,7 @@ impl Run {
             boss: monster.boss,
             cinematic_retirement: cinematic && monster.cinematic_retirement,
             retired_keys,
+            collection_retirements,
             template: monster.template,
             experience: if grants_drops { monster.experience } else { 0 },
             drops,

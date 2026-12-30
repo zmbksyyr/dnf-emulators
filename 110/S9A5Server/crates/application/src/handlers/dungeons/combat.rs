@@ -128,6 +128,7 @@ impl App {
                     }
                     if grants_drops {
                         progress.killed = Some((key, defeat.template));
+                        progress.collection_retirements = defeat.collection_retirements;
                         if credits_experience {
                             progress.experience = defeat.experience;
                         }

@@ -688,9 +688,11 @@ impl SoloDungeon {
                 immediate_origin: false,
                 post_clear_scenes,
                 epilogue_retirement,
+                post_boss_retirement: None,
                 return_gate,
                 return_movie,
                 boss_retirements,
+                boss_collection_retirements: Vec::new(),
                 boss_retirement_threshold,
                 boss_display_retirement: None,
                 scripted_retirements: Box::new([]),
@@ -698,6 +700,14 @@ impl SoloDungeon {
                 object_rewards: room_object_rewards,
                 scripted_clear_delay_ms,
             };
+            if entrance.maze_quest == Some(21180) && config.id == 100003349 && map == 100009061
+                && death::cloud_scene_exit(&mut scene, &path, tokens, &room).unwrap_or(false)
+            {
+                let actor = &mut room.monsters[6];
+                actor.nonblocking = false;
+                actor.experience = 0;
+                room.post_boss_retirement = Some(actor.ordinal);
+            }
             if entrance.maze_quest.is_some() && tutorial.is_none() && !tournament
                 && room.layers.is_empty() && room.object_rewards.is_empty() && scripted_clear_delay_ms.is_none()
                 && room.enemies().count() == 1 && room.monsters.iter().any(|m| m.nonblocking && m.cinematic_retirement)
@@ -705,6 +715,13 @@ impl SoloDungeon {
                 room.quest_scene_dummy = objects::quest_scene_dummy(&mut scene, tokens);
             }
             let mut result_actors = Vec::new();
+            if config.id == 46 && cell == finish && entrance.maze_quest == Some(3292)
+                && room.map == 92046 && room.layers.is_empty() && room.boss_retirements.is_empty()
+                && actions::quest_3292_collection_retirements(&mut scene, &path, tokens, &room)
+            {
+                room.boss_retirements = vec![0, 2, 3];
+                room.boss_collection_retirements = vec![0, 2, 3];
+            }
             // 仅在确认首领与随从联动的剧情中登记，外观相似的地图仍可要求逐个击败。
             if cell == boss && fixed_boss && clear.is_none() && !tournament && tutorial.is_none()
                 && let Some(quest) = entrance.maze_quest

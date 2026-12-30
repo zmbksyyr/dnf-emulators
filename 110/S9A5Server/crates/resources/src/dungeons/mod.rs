@@ -115,6 +115,9 @@ pub struct Room {
     /// 原图等候的尾声演员，只接受电影指定的无奖励撤场。
     #[serde(skip)]
     pub epilogue_retirement: Option<u32>,
+    /// 首领倒下后必须确认无奖励退场，才能离开当前剧情房间的演员序号。
+    #[serde(skip)]
+    pub post_boss_retirement: Option<u32>,
     /// 原图击杀此序号后进入演出，末层切回原图继续战斗。
     #[serde(skip)]
     pub return_gate: Option<u32>,
@@ -123,6 +126,9 @@ pub struct Room {
     pub return_movie: Option<Box<ReturnMovie>>,
     #[serde(skip)]
     pub boss_retirements: Vec<u32>,
+    /// 原片明确给奖励、且已确认与本任务收集有关的联动序号。
+    #[serde(skip)]
+    pub boss_collection_retirements: Vec<u32>,
     #[serde(skip)]
     pub boss_retirement_threshold: usize,
     /// 战斗首领自身的死亡电影同时移除的展示首领。只补空掉落通知。
@@ -467,6 +473,12 @@ impl SoloDungeon {
                     last.enemies().any(|actor| actor.ordinal == *ordinal && !actor.boss
                         && !actor.cinematic_retirement && actor.deferred_parent.is_none())
                 }))), "首领触发的撤场名单只能属于对应任务末房");
+        ensure!(value.rooms[..value.rooms.len() - 1].iter().all(|room| room.boss_collection_retirements.is_empty())
+            && (last.boss_collection_retirements.is_empty() || (self.id == 46
+                && self.story_quest() == Some(3292) && last.map == 92046
+                && last.boss_collection_retirements == [0, 2, 3]
+                && last.boss_collection_retirements.iter().all(|ordinal| last.boss_retirements.contains(ordinal)))),
+            "收集奖励联动只能属于已确认任务末房的撤场序号");
         for room in &value.rooms {
             let mut offset = room_key_capacity(&room.monsters, &room.layers)?;
             let mut maps = BTreeSet::from([room.map]);

@@ -173,6 +173,18 @@ mod tests {
             check(kind, now, n)?
         }
         assert_eq!(app.assets(id)?, active);
+
+        // 即使仍持有可用门票及原团授权，雾之幕候战区也不能查询普通雾神费用。
+        let expected = ask(&client, &team, &[1], 49)?;
+        client.session.channel = 92;
+        client.session.loc = wire::town::Location::new(185, 2, 0, 0);
+        assert!(ask(&client, &team, &[1], 49).is_err());
+        assert_eq!(app.assets(id)?, active);
+        client.session.channel = 93;
+        client.session.loc.town = entry.waiting.0;
+        client.session.loc.area = entry.waiting.1;
+        assert_eq!(ask(&client, &team, &[1], 49)?, expected);
+        assert_eq!(app.assets(id)?, active);
         assert_eq!(team, team_before);
         Ok(())
     }
