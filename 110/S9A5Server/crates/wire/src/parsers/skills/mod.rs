@@ -6,6 +6,14 @@ pub fn reset(b: &[u8]) -> Result<()> {
     Ok(())
 }
 
+pub fn shortcut_refresh(b: &[u8]) -> Result<()> {
+    ensure!(
+        b.len() == 28 && b[21..] == [0; 7],
+        "技能快捷槽整理请求形态未支持"
+    );
+    Ok(())
+}
+
 pub fn shortcut(b: &[u8]) -> Result<(u8, u8)> {
     let fields = if matches!(b.len(), 7 | 11) {
         checked(b, 7)?
@@ -74,4 +82,18 @@ fn skill_fields_preserve_slot_order_signed_ranks_and_tails() {
     assert_eq!(changes(&[0, 1, 6, 0, 0, 1, 0, 0]).unwrap(), (vec![(6, 1)], false));
     assert!(changes(&[0, 1, 6, 0, 1, 0, 0]).is_err());
     assert!(changes(&[0, 1, 6, 0, 0, 1, 0, 1]).is_err());
+}
+
+#[test]
+fn skill_shortcut_refresh_requires_the_exact_zero_tail() {
+    let mut body = [0; 28];
+    body[..21].fill(17);
+    assert!(shortcut_refresh(&body).is_ok());
+    assert!(shortcut_refresh(&body[..27]).is_err());
+    assert!(shortcut_refresh(&[0; 32]).is_err());
+    for at in 21..28 {
+        body[at] = 1;
+        assert!(shortcut_refresh(&body).is_err());
+        body[at] = 0;
+    }
 }

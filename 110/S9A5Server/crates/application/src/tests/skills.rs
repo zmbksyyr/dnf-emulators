@@ -824,3 +824,111 @@ fn skill_reset_rejects_invalid_requests_and_rolls_back_failed_refresh() -> anyho
     std::fs::remove_file(path)?;
     Ok(())
 }
+
+#[test]
+fn skill_shortcut_refresh_reads_the_current_page_after_reset_and_learning() -> anyhow::Result<()> {
+    use game::inventory::AssetRepository;
+
+    let mut app = app();
+    app.resources.catalog.experience = (0..110).map(|n| n * 100).collect();
+    let (mut s, _) = login(&app, 11, 3);
+    let mut recent = crate::replay::RecentRequests::default();
+    let base = app.db.get(4)?;
+    let learn = [0, 1, 82, 0, 0, 1, 0];
+    recent.dispatch(&app, &mut s, 29, 1, &learn, 1)?;
+    assert_ne!(app.db.get(4)?.skills, base.skills);
+    recent.dispatch(&app, &mut s, 483, 2, &[0, 1], 2)?;
+    check_skill_state(&app, &s, &base)?;
+    let learned = recent.dispatch(&app, &mut s, 29, 3, &learn, 3)?;
+    let paid = app.db.get(4)?;
+    let assets = app.db.assets(4)?;
+    let body = [0; 28];
+    let result = |role: &game::Role| -> anyhow::Result<_> {
+        Ok([
+            wire::character::skill_book(role, &app.resources.catalog)?,
+            wire::a(778, [1, 0, 0, 0, 0]),
+        ])
+    };
+    let (reply, writes) = store::observe_writes(|| recent.dispatch(&app, &mut s, 778, 4, &body, 4));
+    assert_eq!(reply?, result(&paid)?);
+    assert_eq!(writes.commits, 0);
+    assert_eq!(learned[1], result(&paid)?[0]);
+    let (reply, writes) = store::observe_writes(|| recent.dispatch(&app, &mut s, 778, 4, &body, 5));
+    assert_eq!(reply?, result(&paid)?);
+    assert_eq!(writes.commits, 0);
+    check_skill_state(&app, &s, &paid)?;
+
+    let from = learned[0].body[7];
+    let to = if from == 0 { 1 } else { 0 };
+    recent.dispatch(&app, &mut s, 28, 5, &[0, from, to, 255, 255, 255, 255], 6)?;
+    let moved = app.db.get(4)?;
+    assert_ne!(moved.skills, paid.skills);
+    // 用旧的连接缓存模拟同一角色的技能页过时，仍应读取当前持久状态。
+    s.role = Some(paid.into());
+    let (reply, writes) = store::observe_writes(|| recent.dispatch(&app, &mut s, 778, 4, &body, 7));
+    assert_eq!(reply?, result(&moved)?);
+    assert_eq!(writes.commits, 0);
+    check_skill_state(&app, &s, &moved)?;
+    assert_eq!(app.db.assets(4)?, assets);
+
+    recent.dispatch(&app, &mut s, 7, 6, &[], 8)?;
+    recent.dispatch(&app, &mut s, 4, 7, &[3, 0], 8)?;
+    let town = recent.dispatch(&app, &mut s, 666, 8, &[], 8)?;
+    assert!(town.contains(&result(&moved)?[0]));
+    assert_eq!(recent.dispatch(&app, &mut s, 778, 4, &body, 9)?, result(&moved)?);
+    check_skill_state(&app, &s, &moved)?;
+    Ok(())
+}
+
+#[test]
+fn skill_shortcut_refresh_rejects_unbound_scenes_shapes_and_unavailable_skill_pages() -> anyhow::Result<()> {
+    use game::inventory::AssetRepository;
+
+    let mut app = app();
+    let (mut s, _) = login(&app, 11, 3);
+    let mut recent = crate::replay::RecentRequests::default();
+    let before = app.db.get(4)?;
+    let assets = app.db.assets(4)?;
+    let body = [0; 28];
+    let mut unknown = body;
+    unknown[26] = 1;
+    for invalid in [&body[..27], &unknown[..]] {
+        let (reply, writes) = store::observe_writes(|| recent.dispatch(&app, &mut s, 778, 1, invalid, 1));
+        assert!(reply.is_err());
+        assert_eq!(writes.commits, 0);
+        check_skill_state(&app, &s, &before)?;
+    }
+    let mut unauthenticated = Session::new(11, 33102);
+    assert!(app.dispatch(&mut unauthenticated, 778, &body, 2)?.is_empty());
+    let (mut other_channel, _) = login(&app, 91, 3);
+    assert!(app.dispatch(&mut other_channel, 778, &body, 2)?.is_empty());
+    check_skill_state(&app, &other_channel, &before)?;
+    let binding = s.role.clone();
+    s.role = Some(app.db.get(2)?.into());
+    assert!(app.dispatch(&mut s, 778, &body, 2)?.is_empty());
+    s.role = binding;
+    s.tutorial_skip = Some(1);
+    assert!(app.dispatch(&mut s, 778, &body, 2)?.is_empty());
+    s.tutorial_skip = None;
+    for scene in [crate::session::Scene::Selection, crate::session::Scene::Gate, crate::session::Scene::Training] {
+        s.scene = scene;
+        assert!(app.dispatch(&mut s, 778, &body, 2)?.is_empty());
+    }
+    s.scene = crate::session::Scene::Town;
+    check_skill_state(&app, &s, &before)?;
+
+    let skill = before.skills[0].id;
+    let career = app.resources.catalog.jobs.get_mut(&before.job).unwrap();
+    let definition = career.skills.remove(&skill).unwrap();
+    let (reply, writes) = store::observe_writes(|| recent.dispatch(&app, &mut s, 778, 1, &body, 3));
+    assert!(reply.is_err());
+    assert_eq!(writes.commits, 0);
+    app.resources.catalog.jobs.get_mut(&before.job).unwrap().skills.insert(skill, definition);
+    check_skill_state(&app, &s, &before)?;
+    let (reply, writes) = store::observe_writes(|| recent.dispatch(&app, &mut s, 778, 1, &body, 4));
+    assert_eq!(reply?, [wire::character::skill_book(&before, &app.resources.catalog)?, wire::a(778, [1, 0, 0, 0, 0])]);
+    assert_eq!(writes.commits, 0);
+    check_skill_state(&app, &s, &before)?;
+    assert_eq!(app.db.assets(4)?, assets);
+    Ok(())
+}

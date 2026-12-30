@@ -5,7 +5,7 @@ use resources::Catalog;
 use wire::{
     Packet,
     builders::skills,
-    parsers::skills::{changes, reset, shortcut},
+    parsers::skills::{changes, reset, shortcut, shortcut_refresh},
 };
 
 impl Session {
@@ -60,6 +60,26 @@ impl Session {
                     Ok((reply, r.clone().into()))
                 })?;
                 self.role = Some(role);
+                packets
+            }
+            wire::character::SKILL_QUICK_SLOT_SORT => {
+                if !self.can_reset_skills()
+                    || self.selected != Some(id)
+                    || self.account.is_none()
+                    || self.tutorial_skip.is_some()
+                {
+                    crate::diagnostics::reject("validate", "wrong_scene");
+                    return Ok(Vec::new());
+                }
+                crate::diagnostics::parsed(shortcut_refresh(b))?;
+                let role = db.get(id)?;
+                if role.pending_tutorial.is_some() {
+                    crate::diagnostics::reject("validate", "wrong_scene");
+                    return Ok(Vec::new());
+                }
+                // 已证形态只读回当前技能页，重复请求也重新读取持久状态。
+                let packets = vec![skills::book(&role, c)?, skills::shortcut_refreshed()];
+                self.refresh_role(role);
                 packets
             }
             _ => unreachable!(),

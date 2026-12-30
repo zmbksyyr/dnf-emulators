@@ -48,6 +48,10 @@ pub fn reset_done() -> Packet {
     a(crate::character::SKILL_INIT, [1, 0, 1])
 }
 
+pub fn shortcut_refreshed() -> Packet {
+    a(crate::character::SKILL_QUICK_SLOT_SORT, [1, 0, 0, 0, 0])
+}
+
 pub fn learned(r: &Role, c: &Catalog, changes: &[(u16, i16)], batch: bool) -> Result<Packet> {
     let (sp, tp) = r.points(c)?;
     let mut ack = vec![1, 0];
