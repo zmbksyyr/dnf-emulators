@@ -42,8 +42,12 @@ fn rejected_creation_can_drop_an_uncalled_callback_under_lock() -> Result<()> {
         claimed_milestones: Vec::new(),
         created: true,
         last_town: None,
+        story_digest_level: None,
+        selected_collection_box: None,
         pending_tutorial: None,
         skipped_cinematics: Default::default(),
+        read_synopses: Default::default(),
+        dungeon_life_opening_seen: false,
         clear_potion: None,
     };
     let observed = Cell::new(None);

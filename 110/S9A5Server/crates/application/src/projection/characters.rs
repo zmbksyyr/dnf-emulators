@@ -32,6 +32,13 @@ impl App {
         entry: Option<&TownEntry>,
         packets: &mut Vec<Packet>,
     ) -> Result<()> {
+        let entering_town = s.scene == Scene::Selection && next.scene == Scene::Town;
+        if entering_town || (op == 4 && s.selected.is_none() && next.selected.is_some()) {
+            // 收集箱只由普通频道入城时的当前角色和原生目录投影。
+            packets.retain(|packet| {
+                (packet.kind, packet.id) != (0, wire::NotiPacketType::COLLECT_BOX as u16)
+            });
+        }
         if op == 4
             && s.selected.is_none()
             && let Some(character) = next.selected
@@ -54,7 +61,7 @@ impl App {
                 .context("缺少选角成功回包")?;
             packets.insert(index + 1, settings::character_options(&options));
         }
-        if s.scene == Scene::Selection && next.scene == Scene::Town {
+        if entering_town {
             let entry = entry.context("缺少入城数据")?;
             let role = entry.role.as_ref();
             let id = role.id;
@@ -183,6 +190,9 @@ impl App {
                 } else {
                     packets.extend(updates);
                 }
+            }
+            if next.channel == 11 && next.solo.is_none() {
+                self.append_collection_boxes(role, now, packets);
             }
         }
         Ok(())

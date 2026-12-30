@@ -81,8 +81,8 @@ pub fn selection(packet: &mut Packet, role: &Role) -> Result<()> {
 
     Ok(())
 }
-pub fn reset_story(packet: &mut Packet) {
-    packet.body = 0u32.to_le_bytes().to_vec();
+pub fn story_digest(level: u8) -> Packet {
+    n(crate::NotiPacketType::STORY_DIGEST_INFO as u16, u32::from(level).to_le_bytes())
 }
 
 pub fn experience(role: &Role, catalog: &Catalog) -> Result<Packet> {

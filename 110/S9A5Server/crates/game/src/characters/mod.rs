@@ -28,9 +28,17 @@ pub struct Role {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_town: Option<resources::TownSpawn>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub story_digest_level: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_collection_box: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_tutorial: Option<u32>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub skipped_cinematics: std::collections::BTreeSet<u16>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub read_synopses: std::collections::BTreeSet<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dungeon_life_opening_seen: bool,
 }
 impl Role {
     pub fn new_character(catalog: &Catalog, name: String, job: u8, grow: u8) -> Result<Self> {
@@ -60,8 +68,12 @@ impl Role {
             claimed_milestones: Vec::new(),
             created: true,
             last_town: None,
+            story_digest_level: None,
+            selected_collection_box: None,
             pending_tutorial: None,
             skipped_cinematics: Default::default(),
+            read_synopses: Default::default(),
+            dungeon_life_opening_seen: false,
         };
         role.refresh(catalog, false)?;
         role.points(catalog)?;

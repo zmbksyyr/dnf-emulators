@@ -2,7 +2,9 @@ mod batch;
 mod delivery;
 pub mod milestones;
 mod script;
+mod synopsis;
 pub use script::QuestScript;
+pub use synopsis::load_synopses;
 
 use crate::{
     items::{BagPage, ItemCatalog},
