@@ -742,6 +742,7 @@ fn stackable_definition<'a>(
         free_transfer: max_stack > 1 && !quest && !ticket
             && matches!(field("[attach type]"), [value] if text(Some(value), 6) == Some("[free]"))
             && free_transfer(tokens),
+        mail_equipment: false,
         account_warehouse_allowed: !quest
             && warehouse_attach_allowed(field("[attach type]"))
             && !fields

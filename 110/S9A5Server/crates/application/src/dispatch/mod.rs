@@ -71,6 +71,10 @@ impl App {
             Some(_) => return self.inventory_request(s, op, b, now),
             None => {}
         }
+        if matches!(op, wire::mailbox::OPEN | wire::mailbox::REMOVE | wire::mailbox::EXTRACT
+            | wire::mailbox::QUERY_RECIPIENT | wire::mailbox::SEND | wire::mailbox::MULTI_SEND) {
+            return self.mailbox_request(s, op, b, now);
+        }
         if let Some(packets) = self.settings_request(s, op, b)? {
             return Ok(packets);
         }

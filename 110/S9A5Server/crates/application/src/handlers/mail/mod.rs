@@ -1,3 +1,7 @@
+mod inbox;
+pub(crate) mod notify;
+mod send;
+
 use crate::{App, MailAttachment};
 use anyhow::{Result, ensure};
 use game::inventory::Assets;
@@ -5,8 +9,8 @@ use resources::items::{BagPage, ItemDefinition};
 use serde_json::Value;
 
 impl App {
-    fn mail_item(&self, attachment: MailAttachment) -> Result<&ItemDefinition> {
-        let item = self.resources.items.get(attachment.template)?;
+    fn mail_item(&self, template: u32) -> Result<&ItemDefinition> {
+        let item = self.resources.items.get(template)?;
         ensure!(
             item.max_stack > 1
                 && item.equipment_slot.is_none()
@@ -30,7 +34,7 @@ impl App {
         attachment: MailAttachment,
         now: u64,
     ) -> Result<bool> {
-        self.mail_item(attachment)?;
+        self.mail_item(attachment.template)?;
         self.db.deliver_mail(character, source, attachment, now)
     }
 
@@ -47,11 +51,16 @@ impl App {
         self.db.expire_due_mail(now)
     }
 
+    /// 扫描带展示信封的整封到期，原有单件接口保留各自的统计口径。
+    pub fn expire_mailbox(&self, now: u64) -> Result<usize> {
+        self.db.expire_mailbox(now)
+    }
+
     /// 只接受持久来源键。模板和数量取事务内的原始附件，按当前资源重新验证。
     pub fn claim_system_mail(&self, character: u16, source: &str, now: u64) -> Result<Assets> {
         self.db
             .claim_mail(character, source, now, |assets, role, attachment| {
-                let item = self.mail_item(attachment)?;
+                let item = self.mail_item(attachment.template)?;
                 assets.grant(item, attachment.quantity, Value::Null)?;
                 wire::inventory::main_inventory(
                     self.main_bag_template_for(role)?,
