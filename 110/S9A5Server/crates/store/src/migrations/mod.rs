@@ -14,6 +14,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/008_player_mail.sql"),
     include_str!("../../migrations/009_guild_funds.sql"),
     include_str!("../../migrations/010_mailbox.sql"),
+    include_str!("../../migrations/011_collection_box.sql"),
 ];
 pub(crate) const VERSION: i32 = MIGRATIONS.len() as i32;
 
@@ -106,6 +107,8 @@ fn validate(db: &Connection) -> Result<()> {
         "SELECT source,sender,recipient,offer,item,expires_at,state FROM player_mail",
         "SELECT id,sender,recipient,source,sender_code,sender_name,recipient_name,message,display_time,expires_at,business_day,postage,opened,saved,return_opened,return_saved,hidden,return_hidden FROM mailbox_letters",
         "SELECT id,letter,system_owner,system_source,player_source,gold,gold_state FROM mailbox_parts",
+        "SELECT account_id,revision FROM collection_box_accounts",
+        "SELECT account_id,box_id,position,template,deposited_by,origin_character,item_id,item FROM collection_box_items",
         "SELECT id,source,guild_id,character_id,roster_revision,asset_revision,amount,original,remaining,detached FROM guild_gold_escrow",
     ] {
         // SQLite 在执行语句时才会核对另一连接提交的结构变更。只校验表和列，不读业务行。

@@ -201,7 +201,7 @@ impl Position {
     }
 }
 
-fn storage(definition: &ItemDefinition) -> (Container, std::ops::Range<u16>) {
+pub(crate) fn storage(definition: &ItemDefinition) -> (Container, std::ops::Range<u16>) {
     if let Some(jade) = &definition.jade {
         let first = u16::from(jade.bag_start());
         (Container::Jade, first..first + 100)
