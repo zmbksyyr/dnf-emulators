@@ -190,6 +190,7 @@ public sealed partial class GameServer
                 return true;
             }
             bool unique=run is SiroccoRun ||
+                run is CosmoFiendWarRun {Field:not null} && CosmoFiendWarRun.IsRaidMap(id) ||
                 run is CosmoFiendWarRun && (CosmoFiendWarRun.Worlds.Contains(id) || CosmoFiendWarRun.Bases.Contains(id)) ||
                 run is OzmaRun && (OzmaRun.Phase1Main.Contains(id) || OzmaRun.Phase2Dungeons.Contains(id)) ||
                 run is PreyRun && (PreyRun.Sanctuaries.Contains(id) || PreyRun.NormalSanctuaries.Contains(id));
@@ -203,7 +204,8 @@ public sealed partial class GameServer
                 return true;
             }
         }
-        if(op==39 && IsWorldBoss(s) && !s.SettlementStarted && !WorldsReady(s)){
+        if(op==39 && IsWorldBoss(s) && !s.SettlementStarted &&
+           (!WorldsReady(s) || (s.CosmoFiend.Link.Team && !s.CosmoFiend.BossExposed(s.DungeonId)))){
             _log.Write($"DIAG raid-world-wait party={s.PartyId} map={s.MapId}");
             return true;
         }
@@ -253,13 +255,16 @@ public sealed partial class GameServer
             var link=RaidIdentity(raidRun).Link;
             if(link==null || (!link.Team && raidRun is not SiroccoRun))return;
             var visible=new Dictionary<int,uint>();
-            if(LiveRun(raidRun,DateTimeOffset.UtcNow)){
+            // Keep Fiend War markers on the actual occupants until C42 moves
+            // them to town. Closing the entrance does not move the squad.
+            bool fiend=raidRun is CosmoFiendWarRun {Failed:false};
+            if(LiveRun(raidRun,DateTimeOffset.UtcNow) || raidRun is CosmoFiendWarRun {Finished:true,Failed:false}){
                 foreach(var party in LinkedPlayers(viewer).GroupBy(p=>p.PartyId)){
                     uint id=party.First().DungeonId;
-                    if(!RaidVisitOpen(raidRun,id) ||
+                    if(!(fiend ? CosmoFiendWarRun.IsRaidMap(id) : RaidVisitOpen(raidRun,id)) ||
                        !party.All(p=>link.Seats.GetValueOrDefault(p.Selected.Id)==p.PartyId &&
                            (raidRun is not OzmaRun z || BattleMember(p,z,viewer.GamePort)) &&
-                           Visiting(p) && !p.SettlementStarted && p.DungeonId==id))continue;
+                           Visiting(p) && (fiend || !p.SettlementStarted) && p.DungeonId==id))continue;
                     foreach(var peer in party)visible[peer.Selected.Id]=id;
                 }
             }
@@ -269,6 +274,9 @@ public sealed partial class GameServer
                 viewer.RaidMarkInstance=link.Instance;
                 viewer.OzmaMembersPacket=null;
                 viewer.OzmaBattlePacket=null;
+                viewer.FiendWarSymbols=null;
+                viewer.FiendWarAreas.Clear();
+                viewer.FiendWarPhase=0;
             }
             var label=raidRun switch {OzmaRun=>"ozma",SiroccoRun=>"sirocco",PreyRun=>"prey",_=>"cosmo"};
             async Task Delta(Dictionary<int,uint> current, Dictionary<int,uint> other, bool entering){
@@ -294,6 +302,7 @@ public sealed partial class GameServer
             await Delta(previous,visible,false);
             await Delta(visible,previous,true);
             if(raidRun is OzmaRun oz)await SendOzmaBattleRowsAsync(viewer,oz,visible,replay);
+            if(raidRun is CosmoFiendWarRun war)await SendFiendWarProgressAsync(viewer,war,visible,replay);
             else if(raidRun is SiroccoRun si)await SiroccoBattleRows(viewer,si,visible,replay);
             else if(raidRun is PreyRun {Flight:not null} normal)
                 await SendPreyRowsAsync(viewer,normal,visible,replay);
@@ -314,6 +323,17 @@ public sealed partial class GameServer
     }
 
     private async Task RaidRoomLoadedAsync(GameSession s){
+        if(s.CosmoFiend is {Link.Team:true} && s.FiendWarSymbols!=null){
+            // The new scene needs both recovery values as well as the HUD,
+            // even if the lobby already saw the same HP values.
+            if(IsWorldBoss(s))s.FiendWarSymbols[95]=s.FiendWarSymbols[96]=-1;
+            s.FiendWarSymbols[110]=s.FiendWarSymbols[111]=-1;
+        }
+        if(s.CosmoFiend is {Link.Team:true} war && IsWorldBoss(s) && WorldsReady(s)){
+            var members=LinkedPlayers(s);
+            if(members.All(p=>IsWorldBoss(p) && p.SpecialPeerReadyMap==p.MapId && !p.SettlementStarted))
+                lock(war)war.StartPatterns();
+        }
         if(s.Ozma is {Phase:2} z && OzmaRun.Phase2Throne.Contains(s.DungeonId))
             foreach(var viewer in LinkedPlayers(s))await SendOzmaStatusAsync(viewer,z);
         await BroadcastRaidMarksAsync(s);
@@ -409,7 +429,7 @@ public sealed partial class GameServer
                     if(p.Flight==null || id<10000)Add(id,p.Cleared.Contains(id),!PreyRun.Phase2Gated.Contains(id) || p.NestEntered);
                 break;
             case CosmoFiendWarRun c when c.Link.Team:
-                foreach(uint id in CosmoFiendWarRun.Bases.Concat(CosmoFiendWarRun.Worlds))
+                for(uint id=291100339;id<=291100364;id++)
                     Add(id,c.Cleared.Contains(id),!CosmoFiendWarRun.Worlds.Contains(id)||c.BasesOpen);
                 break;
             default:return;

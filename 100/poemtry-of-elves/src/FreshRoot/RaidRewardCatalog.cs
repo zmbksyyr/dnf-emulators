@@ -121,9 +121,9 @@ public static class RaidRewardCatalog
     private static Dictionary<(RaidRewardMode Mode, int Phase), List<RewardRow>> ParseRaid(string path)
     {
         var result = new Dictionary<(RaidRewardMode, int), List<RewardRow>>();
-        // Prey needs its reward tables even when general PVF access is disabled.
+        // Fiend War and Prey need their reward tables even when general PVF access is disabled.
         string text;
-        if (path == PreyPath)
+        if (path is FiendWarPath or PreyPath)
         {
             if (!PvfResources.CareerTryRead(path, out text)) return result;
         }

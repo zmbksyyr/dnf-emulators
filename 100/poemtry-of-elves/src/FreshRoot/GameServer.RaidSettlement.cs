@@ -170,6 +170,8 @@ public sealed partial class GameServer
     private static bool RaidStageEligible(GameSession winner,GameSession p,int stage,bool final)
     {
         if(!final)return true;
+        if(winner.SpecialRunKind==12 && winner.CosmoFiend is {Field:not null} war)
+            return war.ClearCounts.GetValueOrDefault(p.Selected.Id)>0;
         if(winner.SpecialRunKind==9 && winner.Prey is {} prey)
         {
             return prey.RewardEligible((uint)p.Selected.Id);
@@ -182,6 +184,7 @@ public sealed partial class GameServer
     private static bool RaidSplitsRewardChannels(GameSession winner)=>winner.SpecialRunKind switch
     {
         9=>winner.Prey is {Link.Team:true,GuideMode:false},
+        12=>winner.CosmoFiend is {Link.Team:true} && CosmoFiendWarRun.IsRaidMap(winner.DungeonId),
         10=>SiroccoRewardMode(winner) is RaidRewardMode.Guide or RaidRewardMode.Normal or RaidRewardMode.Hard,
         8=>OzmaRewardMode(winner.DungeonId) is RaidRewardMode.Guide or RaidRewardMode.Normal,
         _=>false
@@ -192,6 +195,7 @@ public sealed partial class GameServer
     private static bool RaidSettlesInTown(GameSession winner)=>winner.SpecialRunKind switch
     {
         9=>winner.Prey is {Link.Team:true,GuideMode:false},
+        12=>winner.CosmoFiend is {Link.Team:true} && CosmoFiendWarRun.IsRaidMap(winner.DungeonId),
         10=>SiroccoRewardMode(winner)==RaidRewardMode.Guide || winner.Sirocco is {Link.Team:true},
         8=>OzmaRewardMode(winner.DungeonId) is RaidRewardMode.Guide or RaidRewardMode.Normal,
         _=>false
@@ -294,8 +298,8 @@ public sealed partial class GameServer
             {
                 // Deliver the reserved items on victory. The same draw's
                 // Granted set prevents the result presentation from paying twice.
-                if(final && draw.PreyTeam)await GrantRaidDrawAsync(draw,p,now);
-                if(final && p.PartyId!=winner.PartyId)
+                if(final && (draw.FiendWarTeam || draw.PreyTeam))await GrantRaidDrawAsync(draw,p,now);
+                if(final && !draw.FiendWarTeam && p.PartyId!=winner.PartyId)
                 {
                     if(draw.PreyTeam){
                         p.PreDungeonTown=59;p.PreDungeonArea=2;p.PreDungeonX=550;p.PreDungeonY=230;p.PreDungeonDir=5;
@@ -327,7 +331,7 @@ public sealed partial class GameServer
         }
         if(final)
         {
-            foreach(var p in members.Where(p=>p.PartyId!=winner.PartyId))
+            foreach(var p in members.Where(p=>!draw.FiendWarTeam && p.PartyId!=winner.PartyId))
             {
                 p.SpecialRunKind=0;p.SpecialRunPartyId=0;p.SpecialRunMembers=0;
                 p.Ozma=null;p.Prey=null;p.Sirocco=null;p.CosmoFiend=null;
@@ -339,7 +343,7 @@ public sealed partial class GameServer
         }
         if(deferred)
         {
-            foreach(var p in members.Where(p=>draw.Has(p) && p.Phase=="Town"))
+            foreach(var p in members.Where(p=>draw.Has(p) && (p.Phase=="Town" || draw.FiendWarTeam && p.SettlementPublished)))
                 await BeginDeferredRaidDrawAsync(p,now);
             _log.Write($"DIAG raid-draw-deferred-wait key={key} stage={stage} members={draw.Members.Count}");
         }

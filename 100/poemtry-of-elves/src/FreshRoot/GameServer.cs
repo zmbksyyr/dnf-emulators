@@ -3115,6 +3115,10 @@ public sealed partial class GameServer
             }
             if(await RouteOzmaPersonalAsync(s,op,body))return;
         }
+        if(op==1546 && s.CosmoFiend is {Link.Team:true}){
+            await HandleFiendWarWorldReportAsync(s,body);
+            return;
+        }
         if((op is 16 or 39 or 654) && await RouteRaidLinkAsync(s,op,body))return;
         if(op is 331 or 332){await SkillCommandAsync(stream,s,op,body);return;}
         if(op is 1585 or 1586 or 1587){await HandleAvatarPresetAsync(stream,s,op,body);return;}
@@ -4249,6 +4253,16 @@ public sealed partial class GameServer
                 await SendAsync(stream,s,1,36,Packets.Fail(20),"prey-invalid-area");
                 break;
             }
+            if(s.CosmoFiend is {Field:not null,Finished:false,Failed:false} fieldRun){
+                uint nextArea=body[4];
+                if(s.Phase!="Town" || BitConverter.ToUInt32(body,0)!=57 ||
+                   !fieldRun.CanStep(s.Area,nextArea) ||
+                   (nextArea!=2 && nextArea!=s.Area &&
+                    LinkedPlayers(s).Count(m=>m!=s && m.Town==57 && m.Area==nextArea)>=4)){
+                    await SendAsync(stream,s,1,36,Packets.Fail(20),"fiendwar-invalid-sector");
+                    break;
+                }
+            }
             bool fromGuideRoom=s.Town is 38 or 132 && s.Area==1;
             if (s.ChannelEntryAreaPending)
             {
@@ -4298,6 +4312,7 @@ public sealed partial class GameServer
             _log.Write($"DIAG op36-set-area id={s.Selected?.Id} town={s.Town} area={s.Area} x={s.X} y={s.Y} dir={s.Dir}");
 			RememberVillage(s);
             await SendTownAreaAsync(stream, s);
+            if(s.CosmoFiend is {Field:not null,Finished:false,Failed:false})await BroadcastRaidMarksAsync(s);
             if(s.Town==133 && fromGuideRoom && BladeTownGuideEnabled(s))
                 await SendBladeRoadArrivalAsync(stream,s);
             if(s.Town==SiroccoChallengeDungeons.WaitingTown&&(s.Area==SiroccoChallengeDungeons.WaitingArea||(IsSpecialChannel(s,110)&&s.Area==SiroccoChallengeDungeons.ReturnArea)))await SendSiroccoChallengeSequentialAsync(stream,s);
@@ -4572,6 +4587,7 @@ var wisdomDrops=Drops.Read();
             s.StoryObjectReports.Clear();
             s.LayerBossConfirmed=s.LayerSceneConfirmed=false;
             s.MapId = s.SpecialRunKind==6&&s.Oculus!=null?s.Oculus.EntryMap:s.SpecialRunKind==11&&s.BlackCrow!=null&&s.BlackCrow.LastMapId!=0?s.BlackCrow.LastMapId:s.Season?.Dungeon.First??sirocoLayout?.First??Packets.DungeonFirstRoom(s.DungeonId);
+            if(s.ActiveFiendMaze!=0)s.MapId+=FiendWarMaps.Offset(s.ActiveFiendMaze);
             // DIAG delos-enter: 切斯特小镇 4 副本（德洛斯矿山/记忆之地/痛苦地下室/黑暗神殿 _0/_1/_2）
             // 的首房来自 PVF 真实 .dgn（DungeonRooms），不再回落到副本 ID 本身（100000176 曾误取洞察之眼房间数据致闪退）。
             if(s.DungeonId is 100000176u or 100000177u or 100000178u or 100000179u or 100000180u or 100000181u)_log.Write($"DIAG delos-enter id={s.Selected?.Id} dungeon={s.DungeonId} firstRoom={s.MapId} rooms={Packets.DungeonRooms(s.DungeonId).Length}");
@@ -4656,6 +4672,10 @@ var wisdomDrops=Drops.Read();
             SirocoQuestChain.ApplyDungeonInfo(dungeonInfo28,sirocoLayout);
             if(sirocoLayout==null&&AutogenDungeons.TryGeneric(s.DungeonId,out var autogenInfo))dungeonInfo28[7]=autogenInfo.Maze;
             SpecialDungeons.ApplyInfo(dungeonInfo28,s.DungeonId);
+            if(s.SpecialRunKind==12 && s.CosmoFiend?.Field!=null && CosmoFiendWarRun.IsRaidMap(s.DungeonId)){
+                dungeonInfo28[7]=s.ActiveFiendMaze;
+                _log.Write($"DIAG fiendwar-layout char={s.Selected.Id} dungeon={s.DungeonId} maze={s.ActiveFiendMaze} first={s.MapId}");
+            }
             TutorialCatalog.ApplyInfo(dungeonInfo28,s.DungeonId);
             if(s.Season is {} season)
             {
@@ -5160,7 +5180,7 @@ var wisdomDrops=Drops.Read();
 			}
 			else
 			{
-				var (num62, num63) = Packets.RoomAt(s.DungeonId, b2, b3);
+				var (num62, num63) = s.RoomForSession(b2,b3);
 
 				if (num63 < 0)
 				{
@@ -5333,6 +5353,11 @@ var wisdomDrops=Drops.Read();
             if(counted==null)_log.Write($"DIAG dungeon-count-save-failed id={s.Selected.Id} dungeon={s.DungeonId}");
             else if(!ReferenceEquals(counted,s.Selected)){s.Selected=counted;int ri=s.Roster.FindIndex((CharRow c)=>c.Id==s.Selected.Id);if(ri>=0)s.Roster[ri]=s.Selected;_log.Write($"DIAG dungeon-count-clear id={s.Selected.Id} dungeon={s.DungeonId}");}
             if(SpecialRewardCatalog.TryGet(s.DungeonId,out _)||BlackCrowRun.IsBlackCrowDungeon(s.DungeonId)){var scNow=DateTimeOffset.UtcNow;await SendAsync(stream,s,0,1734,OculusRules.RewardCountsPacket(_store.DisplayDungeonCounts(s.Selected,scNow),_store.SpecialRewardCountRows(s.Selected,scNow)),"settle-special-counts1734");}
+            if(s.SpecialRunKind==12 && s.CosmoFiend is {Field:not null} completedField &&
+                CosmoFiendWarRun.IsRaidMap(s.DungeonId)){
+                await FinishFiendWarRoomAsync(s,completedField);
+                break;
+            }
             if(s.Sirocco?.Finished==true && SiroccoRun.IsTeamMap(s.DungeonId)){
                 s.FreeCardClaimed=true;
                 await SendAsync(stream,s,0,31,new byte[]{1},"sirocco-team-return31");

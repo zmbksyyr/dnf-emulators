@@ -1,9 +1,17 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 
 namespace FreshRoot;
+
+public sealed partial class GameSession
+{
+    internal Dictionary<int,int>? FiendWarSymbols;
+    internal byte FiendWarPhase;
+    internal Dictionary<int,byte> FiendWarAreas=new();
+}
 
 public sealed partial class GameServer
 {
@@ -150,6 +158,10 @@ public sealed partial class GameServer
             }
             var run = new CosmoFiendWarRun((uint)s.Selected.Id, now);
             run.Link.Start(party, _parties);
+            if(run.Link.Team){
+                run.Field=new FiendWarField(run);
+                if(s.Anton is {RaidType:2} roster)roster.FiendWarClears=run.ClearCounts;
+            }
             for (int i = 0; i < party.Length; i++)
             {
                 party[i].CosmoFiend = run;
@@ -169,7 +181,13 @@ public sealed partial class GameServer
                     .Sum(i => i.Count);
                 await SendAsync(p.Stream, p, 0, 585, CosmoFiendWarRun.CostPacket((ushort)p.Selected.Id, true, left), "cosmofiend-start-cost599");
                 await SendAsync(p.Stream, p, 0, 581, Array.Empty<byte>(), "cosmofiend-start-prepare595");
-                if(ackOp!=658)await SendRaidClockAsync(p,now); // C658 refreshes after N578.
+                if(run.Field!=null){
+                var point=CosmoFiendWarRun.Sectors[2];
+                p.ChannelEntryAreaPending=false;
+                p.Town=57; p.Area=2; p.X=point.X; p.Y=point.Y; p.Dir=5;
+                await SendTownAreaAsync(p.Stream,p);
+            }
+            if(ackOp!=658)await SendRaidClockAsync(p,now); // C658 refreshes after N578.
                 await SendDungeonCountsAsync(p.Stream, p);
             }
             return true;
@@ -180,6 +198,132 @@ public sealed partial class GameServer
         }
     }
 
+    // N1513 uses the area index in fiendwar.etc, not the dungeon ID used by N571.
+    // Remove departed members before adding their new location. The client
+    // stores one member map per area; updating one does not clear the others.
+    private async Task SendFiendWarAreasAsync(GameSession viewer,
+        IReadOnlyDictionary<int,uint> visits,GameSession[] live,bool replay)
+    {
+        var previous=viewer.FiendWarAreas;
+        var current=live.ToDictionary(p=>p.Selected.Id,p=>
+            visits.TryGetValue(p.Selected.Id,out var dungeon) ? CosmoFiendWarRun.RaidArea(dungeon) :
+            p.Town==57 && p.Area is >=2 and <=31 ? (byte)p.Area : (byte)2);
+        var rows=new List<byte>{0};
+        void Add(uint action,int id,byte area){
+            Wire.PutU32(rows,action);
+            rows.Add(area);
+            Wire.PutU32(rows,(uint)id);
+            Wire.PutU32(rows,0);
+            rows[0]++;
+        }
+        foreach(var pair in previous)
+            if(!current.TryGetValue(pair.Key,out byte area) || pair.Value!=area)Add(2,pair.Key,pair.Value);
+        foreach(var pair in current.OrderBy(kv=>kv.Key))
+            if(replay || previous.GetValueOrDefault(pair.Key)!=pair.Value)Add(1,pair.Key,pair.Value);
+        if(rows[0]==0)return;
+        await SendToSessionAsync(viewer,0,1513,rows.ToArray(),
+            $"fiendwar-areas1513 viewer={viewer.Selected.Id} members={string.Join(",",current.Select(p=>$"{p.Key}@{p.Value}"))}");
+        viewer.FiendWarAreas=current;
+    }
+
+    private async Task HandleFiendWarWorldReportAsync(GameSession s,byte[] body)
+    {
+        var war=s.CosmoFiend;
+        if(body.Length!=8 || war==null || !CurrentPlayer(s) || !IsWorldBoss(s) ||
+           s.SpecialPeerReadyMap!=s.MapId || s.SettlementStarted || !war.PatternsStarted ||
+           !LiveRun(war,DateTimeOffset.UtcNow) || !WorldsReady(s))return;
+        var party=_parties.Members(s.PartyId);
+        int host=HostSlotFor(s,party);
+        if(host>=party.Count || party[host].Item2!=(uint)s.Selected.Id)return;
+        int side=CosmoFiendWarRun.WorldSide(s.DungeonId);
+        int kind=BitConverter.ToInt32(body,0),value=BitConverter.ToInt32(body,4);
+        lock(war){
+            if(!war.ApplyWorldReport(side,kind,value))return;
+            _log.Write($"DIAG fiendwar-report1546 char={s.Selected.Id} side={side} kind={kind} value={value} planets={war.Planets} hp={war.WorldHp[0]}/{war.WorldHp[1]} view={war.WorldViewHp[0]}/{war.WorldViewHp[1]}");
+        }
+        await BroadcastRaidMarksAsync(s);
+    }
+
+    private async Task SendFiendWarProgressAsync(GameSession viewer,CosmoFiendWarRun war,
+        IReadOnlyDictionary<int,uint> visits,bool replay,bool syncPositions=true)
+    {
+        var live=LinkedPlayers(viewer);
+        bool active=!war.Finished && !war.Failed;
+        if(syncPositions && active && war.Field!=null && CosmoFiendWarRun.Worlds.All(visits.Values.Contains))
+            war.Field.SetWorlds(true);
+        if(active && viewer.FiendWarPhase!=2){
+            // The Fiend War controller has a separate lifecycle from N574.
+            await SendToSessionAsync(viewer,0,1511,[1,0,0],"fiendwar-prepare1511");
+            await SendToSessionAsync(viewer,0,1511,[2,0,0],"fiendwar-start1511");
+            viewer.FiendWarPhase=2;
+            replay=true;
+        }
+        if(active && syncPositions)await SendFiendWarAreasAsync(viewer,visits,live,replay);
+        if(war.Field is {} field && (active || field.LostAt!=0))
+            await SendFiendFieldAsync(viewer,war,field,replay);
+        var state=new AntonRaid();
+        for(int i=0;i<CosmoFiendWarRun.Bases.Length;i++)
+            state.Symbols[86+i]=war.Cleared.Contains(CosmoFiendWarRun.Bases[i])?0:1;
+        void World(int side,uint dungeon){
+            bool done=war.Cleared.Contains(dungeon);
+            bool inside=visits.Values.Contains(dungeon);
+            bool atBoss=inside && live.Any(m=>m.DungeonId==dungeon && IsWorldBoss(m) && m.SpecialPeerReadyMap==m.MapId);
+            state.Symbols[92+side]=done?10:atBoss?war.WorldAction[side]:inside?2:war.BasesOpen?1:0;
+            state.Symbols[95+side]=done?0:war.WorldHp[side];
+            state.Symbols[110+side]=done?0:war.WorldViewHp[side];
+        }
+        lock(war){
+            World(0,291100364);
+            World(1,291100339);
+            state.Symbols[94]=war.Planets;
+        }
+        state.Symbols[105]=1;
+        var delta=new AntonRaid();
+        bool roundChanged=viewer.FiendWarSymbols?.GetValueOrDefault(94)!=state.Symbols[94] &&
+                          state.Symbols[94] is 0 or 1111;
+        foreach(var (key,value) in state.Symbols){
+            // Avoid redisplaying command-center announcements on HP ticks.
+            if(viewer.FiendWarSymbols==null || viewer.FiendWarSymbols.GetValueOrDefault(key)!=value ||
+               (roundChanged && key is 95 or 96) ||
+               (replay && key is 92 or 93 or 94 or 95 or 96 or 110 or 111))
+                delta.Symbols[key]=value;
+        }
+        if(delta.Symbols.Count>0){
+            // V34 consumes 92..96 in the encounter and 110/111 in its own HP panel.
+            await SendToSessionAsync(viewer,0,1518,AntonPackets.Symbols(delta),
+                $"fiendwar-symbols1518 char={viewer.Selected.Id} top={state.Symbols[92]}/{state.Symbols[95]} bottom={state.Symbols[93]}/{state.Symbols[96]} planets={state.Symbols[94]} view={state.Symbols[110]}/{state.Symbols[111]}");
+            viewer.FiendWarSymbols=state.Symbols;
+        }
+        if(!active && viewer.FiendWarPhase==2){
+            // V34: 3 replays the opening, 4 opens an empty result before
+            // the elapsed time is available. Success is presented once by
+            // N574/N588 at phase clear. Only failure needs a terminal N1511.
+            if(!war.Finished)
+                await SendToSessionAsync(viewer,0,1511,[5,0,0],"fiendwar-end1511 phase=5");
+            viewer.FiendWarPhase=war.Finished?(byte)4:(byte)5;
+            viewer.FiendWarAreas.Clear();
+        }
+    }
+
+
+    // Use the native C46 completion reports. Battlefields have their own
+    // navigable maps in town 57. A normal sector clear resumes that map.
+    private async Task FinishFiendWarRoomAsync(GameSession p, CosmoFiendWarRun war)
+    {
+        p.FreeCardClaimed=true;
+        if(CosmoFiendWarRun.Worlds.Contains(p.DungeonId)){
+            if(war.Finished)await BeginDeferredRaidDrawAsync(p,DateTimeOffset.UtcNow);
+            return;
+        }
+        if(war.Finished || war.Failed || _specialDispatch.Value!=null)return;
+        var party=SpecialMembers(p);
+        if(party.Length==0 || party.Length!=p.SpecialRunMembers ||
+            party.Any(m=>m.CosmoFiend!=war || m.Phase!="Dungeon" || m.DungeonId!=p.DungeonId ||
+                         !m.SettlementStarted || !m.SettlementPublished))return;
+        var leader=party[0];
+        _log.Write($"DIAG fiendwar-sector-ready party={p.PartyId} area={CosmoFiendWarRun.RaidArea(p.DungeonId)}");
+        await RetreatSpecialPartyAsync(leader.Stream,leader,"fiendwar-sector",[],clearedReturn:true);
+    }
     private async Task MarkCosmoFiendClearAsync(GameSession s)
     {
         if (s.SpecialRunKind != CosmoFiendWarRun.Kind || s.CosmoFiend == null || !CosmoFiendWarRun.IsCosmoFiendDungeon(s.DungeonId)) return;
@@ -188,8 +332,26 @@ public sealed partial class GameServer
         int elapsed = (int)Math.Max(0, (now - run.StartedAt).TotalSeconds);
         bool wasFinished = run.Finished;
         bool changed = run.MarkCleared(s.DungeonId, now);
-        _log.Write($"DIAG cosmofiend-clear id={s.Selected?.Id} raid={run.Id} dungeon={s.DungeonId} changed={changed} finished={run.Finished} cleared=[{string.Join(",", run.Cleared)}]");
+        _log.Write($"DIAG cosmofiend-clear id={s.Selected?.Id} raid={run.Id} dungeon={s.DungeonId} changed={changed} finished={run.Finished} elapsed={elapsed} cleared=[{string.Join(",", run.Cleared)}]");
         if (!changed) return;
+        if(run.Field!=null){
+            var members=LinkedPlayers(s);
+            foreach(var member in members.Where(p=>p.PartyId==s.PartyId && p.DungeonId==s.DungeonId &&
+                        run.Link.Seats.GetValueOrDefault(p.Selected.Id)==s.PartyId)){
+                int id=member.Selected.Id;
+                run.ClearCounts[id]=(byte)Math.Min(byte.MaxValue,run.ClearCounts.GetValueOrDefault(id)+1);
+            }
+            // Do not replay the phase clock or mix per-sector wins with weekly clears.
+            if(s.Anton is {RaidType:2} raid){
+                var roster=DisplayRoster(s);
+                foreach(var viewer in members.Where(p=>p.Anton==raid)){
+                    try{await BindRaidRosterAsync(viewer,roster);}
+                    catch(Exception e) when(e is IOException or ObjectDisposedException or System.Net.Sockets.SocketException){
+                        _log.Write($"DIAG fiendwar-roster disconnected char={viewer.Selected.Id}");
+                    }
+                }
+            }
+        }
         if(CosmoFiendWarRun.Worlds.Contains(s.DungeonId))run.Link.Contributors.Add(s.PartyId);
         if (!wasFinished && run.Finished) await SettleRaidStageAsync(s, 1, true, elapsed);
         await RefreshRaidClocksAsync(s,now);
