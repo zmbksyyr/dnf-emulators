@@ -1270,6 +1270,36 @@ fn v50_story_21172_retires_six_without_counting_the_dummy() -> Result<()> {
     settle_and_continue_story(&app, &mut s, 21172, 21173)
 }
 
+#[test]
+#[ignore = "需要原生任务资源，核对 13473 五名独立敌人与同模板随从"]
+fn v50_story_13473_keeps_the_first_five_enemies_separate() -> Result<()> {
+    clear_airship(13473, 100002918, 100005825, &[17], 5, 13476)
+}
+
+#[test]
+#[ignore = "需要原生任务资源，核对 13483 六名随从的战斗迟报"]
+fn v50_story_13483_retires_six_without_a_second_reward() -> Result<()> {
+    clear_airship(13483, 100002928, 100005905, &[13, 14, 15, 16, 17, 18], 0, 13485)
+}
+
+fn clear_airship(id: u16, dungeon: u32, map: u32, group: &[u32], early: usize, next: u16) -> Result<()> {
+    let (app, mut s) = story_start_from(id, 109, 3, None)?;
+    let (d, _, _) = enter_battle(&app, &mut s, id, dungeon)?;
+    reach_room(&app, &mut s, d, d.rooms.len() - 1)?;
+    let run = s.solo.as_ref().unwrap();
+    let room = &d.rooms[run.room];
+    assert_eq!(run.current_map(), map);
+    assert_eq!(room.boss_retirements, group);
+    assert!(room.monsters[6].boss && room.monsters[6].nonblocking);
+    let display = run.keys()[6];
+    let combat = run.keys()[5];
+    query_combat_boss(&app, &mut s, combat, false)?;
+    verify_group_retirement(&app, &mut s, d, 5, early, group.len())?;
+    query_combat_boss(&app, &mut s, combat, true)?;
+    assert!(!s.solo.as_ref().unwrap().defeated_actor(display));
+    settle_and_continue_story(&app, &mut s, id, next)
+}
+
 fn clear_escort(
     id: u16, dungeon: u32, map: u32, boss: usize, group: &[u32], actors: &[usize], next: u16,
 ) -> Result<()> {
@@ -1380,9 +1410,14 @@ fn verify_group_retirement(
     assert_eq!(s.solo, saved.0);
     let run = s.solo.as_ref().unwrap();
     assert!(run.cleared.is_some() && run.defeated_actor(key) && actors.iter().all(|(key, _)| run.defeated_actor(*key)));
-    for (&(other, _), drop) in actors[early..].iter().zip(&drops[1..]) {
+    for (&(other, target), drop) in actors[early..].iter().zip(&drops[1..]) {
         let empty = wire::solo::monster_drops(hero, other, &[], &app.resources.items)?;
         assert_eq!(*drop, empty);
+        if matches!(d.id, 100002918 | 100002928) {
+            // 随从的战斗上报可能在首领清场后才到达，仍只确认一次空掉落。
+            assert_eq!(defeat_actor(app, s, other, target)?, [wire::a(39, [1]), empty]);
+            continue;
+        }
         let mut report = [0; 70];
         report[..4].copy_from_slice(&u32::from(other).to_le_bytes());
         report[4..6].fill(255);
