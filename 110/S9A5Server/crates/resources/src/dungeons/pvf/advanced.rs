@@ -1,15 +1,21 @@
-//! 贵族机要·暮色、毁坏的寂静城和机械七战神实验室的专用选图入口。
+//! 高级副本的专用选图入口与角色资格。
 use super::*;
 use crate::TownSpawn;
 
+pub mod guide_entries;
+pub mod noblesse;
+pub mod solidaris;
 #[cfg(test)]
 mod tests;
+pub mod white_cloud;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Dusk,
     Castle,
     Meister,
+    WhiteCloudValley,
+    Solidaris,
 }
 
 impl Kind {
@@ -27,6 +33,14 @@ impl Kind {
                 "meister laboratory",
                 "contents/2022/meisterlaboratory/etc/meisterlaboratory.etc",
             ),
+            Self::WhiteCloudValley => (
+                "white cloud valley",
+                "contents/2023/seon/whitecloudvalley/etc/main.cos",
+            ),
+            Self::Solidaris => (
+                "solidaris",
+                "contents/2023/seon/solidaris/etc/solidaris.cos",
+            ),
         }
     }
 }
@@ -35,9 +49,12 @@ pub(super) fn dedicated(fields: Fields<'_>) -> bool {
     fields.iter().any(|(tag, row)| {
         *tag == "[dungeon type]"
             && row.iter().filter_map(word).any(|name| {
-                [Kind::Dusk, Kind::Castle, Kind::Meister]
+                [Kind::Dusk, Kind::Castle, Kind::Meister, Kind::WhiteCloudValley, Kind::Solidaris]
                     .iter()
                     .any(|kind| name.eq_ignore_ascii_case(kind.source().0))
+                    || ["noblesse code", "noblesse code boss"]
+                        .iter()
+                        .any(|kind| name.eq_ignore_ascii_case(kind))
             })
     })
 }
@@ -108,6 +125,23 @@ fn location(data: &[(String, String)], tag: &str) -> Result<TownSpawn> {
     })
 }
 
+fn check_difficulty(kind: Kind, fields: Fields<'_>, difficulty: u8) -> Result<()> {
+    let mut rows = fields.iter().filter(|(tag, _)| *tag == "[difficulty level]");
+    let levels = rows.next().context("高级图缺少难度声明")?.1;
+    // 白云溪谷在首个迷宫前有两处相同声明。不能让冲突行覆盖先前的限制。
+    ensure!(
+        rows.all(|(_, other)| kind == Kind::WhiteCloudValley && *other == levels),
+        "高级图难度重复或冲突"
+    );
+    ensure!(
+        levels.len() == 5
+            && levels.iter().all(|v| v.kind == 0 && matches!(v.value, 0 | 1))
+            && levels.get(usize::from(difficulty)).and_then(positive) == Some(1),
+        "高级图该难度未开放"
+    );
+    Ok(())
+}
+
 impl DungeonLoader<'_> {
     /// 只读取本档入口。实验室核对两张图的准入条件，首入只能选阻截图。
     pub fn advanced_entrance(&mut self, kind: Kind, difficulty: u8) -> Result<Entrance> {
@@ -130,7 +164,8 @@ impl DungeonLoader<'_> {
             {
                 (first, Some(second))
             }
-            (Kind::Dusk | Kind::Castle, &[id]) if id > 0 => (id, None),
+            (Kind::Dusk | Kind::Castle | Kind::WhiteCloudValley | Kind::Solidaris, &[id])
+                if id > 0 => (id, None),
             _ => bail!("高级图入口图号不符"),
         };
         let tokens = self
@@ -201,15 +236,7 @@ impl DungeonLoader<'_> {
                 && values(&fields, "[enter limit anti evil]")?.is_empty(),
             "高级图类型或名望声明不符"
         );
-        let levels = values(&fields, "[difficulty level]")?;
-        ensure!(
-            levels.len() == 5
-                && levels
-                    .iter()
-                    .all(|v| v.kind == 0 && matches!(v.value, 0 | 1))
-                && levels.get(usize::from(difficulty)).and_then(positive) == Some(1),
-            "高级图该难度未开放"
-        );
+        check_difficulty(kind, &fields, difficulty)?;
         let level = u8::try_from(number(&fields, "[minimum required level]")?)?;
         ensure!(level > 0, "高级图最低等级无效");
         Ok((rules, level))

@@ -1,6 +1,22 @@
 use super::*;
 
 #[test]
+fn white_cloud_repeated_difficulty_must_agree_and_stay_local() -> Result<()> {
+    let tag = "[difficulty level]";
+    let flags = [1, 1, 1, 0, 0].map(|value| Token { kind: 0, value, text: None });
+    let same: Fields<'_> = &[(tag, &flags), (tag, &flags)];
+    check_difficulty(Kind::WhiteCloudValley, same, 2)?;
+    assert!(check_difficulty(Kind::WhiteCloudValley, same, 3).is_err());
+    assert!(check_difficulty(Kind::Solidaris, same, 2).is_err());
+    assert!(check_difficulty(Kind::Dusk, same, 2).is_err());
+    let mut other = flags.clone();
+    other[2].value = 0;
+    let conflict: Fields<'_> = &[(tag, &flags), (tag, &other)];
+    assert!(check_difficulty(Kind::WhiteCloudValley, conflict, 0).is_err());
+    Ok(())
+}
+
+#[test]
 fn advanced_fields_keep_duplicated_identical_waiting_area_only() -> Result<()> {
     let tag = "[party waiting area]";
     let raw = "[party waiting area] 137 1 225 300\n[party waiting area]\n137 1 225 300\0";
@@ -53,6 +69,26 @@ fn v50_advanced_entrances_check_gate_difficulty_and_requirements() -> Result<()>
             13721,
             [26933, 31159, 33043],
         ),
+        (
+            Kind::WhiteCloudValley,
+            100003312,
+            168,
+            5,
+            352,
+            21237,
+            21194,
+            [36132, 47624, 54098],
+        ),
+        (
+            Kind::Solidaris,
+            100003318,
+            168,
+            7,
+            354,
+            21237,
+            21194,
+            [36132, 47624, 54098],
+        ),
     ] {
         for (index, fame) in levels.into_iter().enumerate() {
             let difficulty = index as u8;
@@ -75,10 +111,25 @@ fn v50_advanced_entrances_check_gate_difficulty_and_requirements() -> Result<()>
             assert!(!entry.matches_selection(town, area - 1, gate, dungeon));
             assert!(!entry.matches_selection(town, area, gate + 1, dungeon));
             assert!(!entry.matches_selection(town, area, gate, 400001392));
+            if matches!(kind, Kind::WhiteCloudValley | Kind::Solidaris) {
+                for invalid in [100003306, 100003942, 100003943, 100003384] {
+                    assert!(!entry.matches_selection(town, area, gate, invalid));
+                }
+                let (other_area, other_gate, other_dungeon, paired_gate) = if kind == Kind::WhiteCloudValley {
+                    (7, 354, 100003318, 356)
+                } else {
+                    (5, 352, 100003312, 357)
+                };
+                assert!(!entry.matches_selection(town, other_area, 0, dungeon));
+                assert!(!entry.matches_selection(town, area, other_gate, dungeon));
+                assert!(!entry.matches_selection(town, area, gate, other_dungeon));
+                assert!(!entry.matches_selection(town, area, paired_gate, dungeon));
+            }
             let completed = [quest, other];
             assert!(entry.allows(110, &completed, &[], fame));
             assert!(!entry.allows(109, &completed, &[], fame));
             assert!(!entry.allows(110, &completed, &[], fame - 1));
+            assert!(!entry.allows(110, &[other], &[quest], fame));
             for single in completed {
                 assert!(!entry.allows(110, &[single], &[], fame));
             }
@@ -101,6 +152,8 @@ fn v50_advanced_entrances_reject_ordinary_loading() -> Result<()> {
         (100002627, 22, 2),
         (400001561, 140, 2),
         (400001392, 140, 2),
+        (100003312, 168, 5),
+        (100003318, 168, 7),
     ] {
         let source = PvfDungeon {
             id,

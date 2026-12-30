@@ -2,10 +2,12 @@ pub mod admission;
 pub mod benefits;
 pub mod experience;
 pub mod harlem;
+pub mod solidaris;
 pub mod storm;
 mod lifecycle;
 #[cfg(test)]
 mod story;
+pub mod white_cloud;
 
 use anyhow::{Context, Result, ensure};
 use resources::dungeons::{
