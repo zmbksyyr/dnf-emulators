@@ -13,17 +13,43 @@ namespace Serve100.Tests;
 
 internal static partial class LocalDungeonSettlementTests
 {
+    // 过场层里的怪由玩家打死时，掉落子表看到的房间和首号必须就是当前场景，否则击杀被拒、副本卡住。
+    internal static Task StoryLayerDropScenes()
+    {
+        using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),
+            Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var quests=new LocalQuestCatalog(resources);quests.Prepare();
+        int scenes=0;var bad=new List<string>();
+        foreach(var definition in new LocalDungeonCatalog(resources,quests).PreparedDefinitions())
+        foreach(var room in definition.Rooms.Where(r=>r.CinematicLayer is {Monsters.IsEmpty:false}
+            &&!LocalWisdomStory.StormLayer(definition,r)&&!LocalChaosStory.IsRoom(definition,r)))
+        {
+            var run=new LocalDungeonState(Guid.NewGuid(),1,1,LocalDungeonPhase.Ready,162,[definition.Id],definition,123)
+                {RunId=Guid.NewGuid(),ActorFirst=900,Room=room,InCinematicLayer=true,Visited=[(room.X,room.Y)],
+                InitializedRooms=[(room.X,room.Y)],InitializedLayers=[(room.X,room.Y)]};
+            var scene=LocalDungeonDropCatalog.DropScene(run);scenes++;
+            if(scene.Room!=run.Scene||LocalDungeonNavigation.ActorBase(scene)!=LocalDungeonNavigation.SceneActorBase(run))
+                bad.Add($"{definition.Id}/{definition.MazeIndex}:{room.MapId}->{room.CinematicLayer!.MapId}");
+        }
+        Console.WriteLine($"  story layer scenes {scenes}");
+        Check.True(scenes>0&&bad.Count==0,string.Join(" ",bad));
+        return Task.CompletedTask;
+    }
+
     internal static async Task WeiyangStory()
     {
         using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),
             Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
         var quests=new LocalQuestCatalog(resources);quests.Prepare();
         var towns=new LocalTownRoutes(resources);var catalog=new LocalDungeonCatalog(resources,quests);
-        await WeiyangBoss(quests,towns,catalog,native:false);
-        await WeiyangBoss(quests,towns,catalog,native:true);
+        // 真服务端击杀要先算掉落，这里接上同一份掉落表。
+        var drops=new LocalDungeonDropCatalog(resources,new LocalPvfItemTemplates(resources));
+        drops.Prepare(catalog.PreparedDefinitions().Where(d=>d.Id==LocalWeiyangStory.Dungeon));
+        await WeiyangBoss(quests,towns,catalog,drops,native:false);
+        await WeiyangBoss(quests,towns,catalog,drops,native:true);
     }
 
-    private static async Task WeiyangBoss(LocalQuestCatalog quests,LocalTownRoutes towns,LocalDungeonCatalog catalog,bool native)
+    private static async Task WeiyangBoss(LocalQuestCatalog quests,LocalTownRoutes towns,LocalDungeonCatalog catalog,LocalDungeonDropCatalog drops,bool native)
     {
         var quest=quests.Get(8720)!;
         const uint dungeon=400000186;
@@ -104,7 +130,7 @@ internal static partial class LocalDungeonSettlementTests
             :Confirmation(terminal,selected.Id);
         var death=native?kill:removal;
         async Task<LocalDungeonCombatOutcome> Report(LocalDungeonDeathCommand command)
-            =>(LocalDungeonCombatOutcome)f.Apply(await Combat(f,command)).Outcome!;
+            =>(LocalDungeonCombatOutcome)f.Apply(await Combat(f,command,drops:drops)).Outcome!;
         Check.Equal(LocalDungeonCombatStatus.Rejected,(await Report(death)).Result);
         Check.Equal(LocalDungeonStatus.Loaded,(await Navigate(new LocalDungeonLoadedCommand())).Result);
         // 归属与普通首领同一口径：别人的击杀不算。

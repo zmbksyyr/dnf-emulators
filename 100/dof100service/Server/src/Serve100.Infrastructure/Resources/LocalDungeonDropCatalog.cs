@@ -871,7 +871,11 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
                 throw new InvalidDataException("Story drops require a loaded combat layer");
             return run with {Room=origin.CinematicLayer!,InCinematicLayer=false};
         }
-        return run;
+        if(!run.InCinematicLayer||run.Scene is not {} scene)return run;
+        // 其余剧情层（如 8720 末房）也按当前场景算掉落。各子表用 ActorBase 核对编号，
+        // 层内怪物的首号可能排在底图之后，也可能与底图首领共用，这里换算成同一个首号。
+        var staged=run with {Room=scene,InCinematicLayer=false,InCinematicPrelude=false};
+        return staged with {ActorFirst=checked((ushort)(run.ActorFirst+LocalDungeonNavigation.SceneActorBase(run)-LocalDungeonNavigation.ActorBase(staged)))};
     }
     private ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,LuckDraw? luck,uint firstMultiplier=1)
     {

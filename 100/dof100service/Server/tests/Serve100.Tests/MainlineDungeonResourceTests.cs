@@ -69,6 +69,7 @@ internal static partial class MainlineDungeonResourceTests
         yield return ("Actual Poongjin training gate 102 C15 C16 C37 admits room 5000 without fatigue or rewards",PoongjinTraining);
         yield return ("Actual story chain models keep every declared layer",LocalDungeonSettlementTests.StoryChainModels);
         yield return ("Actual story chains advance every layer before completing 3265 7911 7962 7979",LocalDungeonSettlementTests.StoryChains);
+        yield return ("Story layer drops use the current scene and actor range",LocalDungeonSettlementTests.StoryLayerDropScenes);
         yield return ("Actual Weiyang 8720 selector entry cinematic proof rollback replay and settlement",LocalDungeonSettlementTests.WeiyangStory);
         yield return ("Actual Soldoros tower episode and Elting Memorial story gates validate quests and rooms",SoldorosEpisode);
         yield return ("Actual standalone quest mazes bind episode mission and side objectives to their PVF selectors",StandaloneQuestMazes);
