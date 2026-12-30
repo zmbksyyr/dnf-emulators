@@ -122,6 +122,18 @@ fn v50_white_sea_party_mismatch_keeps_town_role_and_original_session() -> anyhow
     );
     assert_eq!(s.island, before.island);
     assert_eq!(app.db.assets(id)?, assets);
+    // 错区的静默同样没有成功回执，返回原区后同序仍须重新判定。
+    s.loc.area = 5;
+    let (restored, facts) = crate::diagnostics::observe(|| {
+        recent.dispatch(&app, &mut s, 12, 40, &original, 103)
+    });
+    assert_eq!(restored?, [a(12, [0, 19, 0]), previous.unwrap()]);
+    assert!(!facts.replayed);
+    assert_eq!((facts.commits, facts.rollbacks, facts.transaction_failures), (0, 0, 0));
+    assert_eq!(s.town_position(), before.town_position());
+    assert_eq!(s.island, before.island);
+    assert_eq!(app.db.assets(id)?, assets);
+    assert_eq!(app.entry_quest_states(id)?, quests);
 
     // 独立白海候选基线使用已装配的普通入口，确认正常选图及成功回执仍可重放。
     let ordinary = app

@@ -115,9 +115,11 @@ fn v50_borderline_buff_rejects_without_writes_before_join_quest() -> anyhow::Res
     let role = serde_json::to_vec(&app.db.get(id)?)?;
     let assets = app.db.assets(id)?;
     let quests = app.db.quest_progress(id, app.quest_progress_ids())?;
+    let mut expected = None;
     for seq in [14, 14, 15] {
         let (packets, facts) = crate::diagnostics::observe(|| client.dispatch(&app, 12, seq, &party, 106));
         let packets = packets?;
+        assert_eq!(expected.get_or_insert_with(|| packets.clone()).as_slice(), packets.as_slice());
         assert_eq!(packets.len(), 2);
         assert_eq!(packets[0], a(12, [0, 19, 0]));
         let prompt = &packets[1];
@@ -138,6 +140,21 @@ fn v50_borderline_buff_rejects_without_writes_before_join_quest() -> anyhow::Res
     client.session.channel = 11;
     assert!(client.dispatch(&app, 12, 14, &party, 106)?.is_empty());
     client.session.channel = 95;
+    travel[4..8].copy_from_slice(&0u32.to_le_bytes());
+    let moved = client.dispatch(&app, 36, 16, &travel, 107)?;
+    assert!(moved.contains(&a(36, [1])));
+    assert_eq!(client.session.town_region(), Some((199, 0)));
+    assert!(client.dispatch(&app, 12, 15, &party, 107)?.is_empty());
+    travel[4..8].copy_from_slice(&1u32.to_le_bytes());
+    let moved = client.dispatch(&app, 36, 17, &travel, 108)?;
+    assert!(moved.contains(&a(36, [1])));
+    assert_eq!(client.session.town_region(), Some((199, 1)));
+    for seq in [15, 14] {
+        let (out, facts) = crate::diagnostics::observe(|| client.dispatch(&app, 12, seq, &party, 108));
+        assert_eq!(out?, *expected.as_ref().unwrap());
+        assert!(!facts.replayed);
+        assert_eq!((facts.commits, facts.rollbacks, facts.transaction_failures), (0, 0, 0));
+    }
     let mut different = client.session.clone();
     different.channel = 11;
     assert!(app.dispatch(&mut different, 12, &party, 106)?.is_empty());

@@ -145,16 +145,10 @@ impl RecentRequests {
         {
             self.pending_walk = None;
         }
-        // 高阶建队的特定拒绝没有提交队伍，重传按当前资格重新生成失败确认及提示。
-        if op == wire::CmdPacketType::SET_PARTY_INFO as u16
-            && matches!(packets.as_slice(), [ack, notice]
-                if ack.kind == 1 && ack.id == op && ack.body == [0, 19, 0]
-                    && notice.kind == 0 && notice.id == wire::NotiPacketType::SERVER_NOTICE_MESSAGE as u16)
-        {
-            return Ok(packets);
-        }
-        // 物品移动、买卖或取消选图可能静默返回，只有成功应答才占用序号。
-        if matches!(op, 19 | 21 | 22 | 132)
+        // 高阶建队失败或错区静默均须按当前资格重新判断，其他既有请求仍按成功应答记录。
+        let advanced_party = op == wire::CmdPacketType::SET_PARTY_INFO as u16
+            && wire::parsers::legions::advanced_party_request(body).is_some();
+        if (advanced_party || matches!(op, 19 | 21 | 22 | 132))
             && !packets
                 .iter()
                 .any(|p| p.kind == 1 && p.id == op && p.body.first() == Some(&1))
