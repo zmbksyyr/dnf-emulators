@@ -72,10 +72,10 @@ impl Visit {
         &self.run
     }
 
-    fn check(&self, library: &Library, account: AccountId, character: u16, now: u64) -> Result<()> {
+    fn check(&self, library: &Library, account: AccountId, character: u16, run_id: u64, now: u64) -> Result<()> {
         let dungeon = library.route();
         let run = &self.run;
-        ensure!(!self.closed && account.0 != 0 && character != 0 && run.id != 0
+        ensure!(!self.closed && account.0 != 0 && character != 0 && run_id != 0 && run.id == run_id
             && (self.account, self.character) == (account.0, character)
             && self.origin == (dungeon.town, dungeon.area, library.gate())
             && run.maze() == Some(dungeon.maze) && run.room == 0 && run.difficulty == 0
@@ -90,22 +90,24 @@ impl Visit {
         run.validate_route(dungeon)
     }
 
-    pub fn resume(&mut self, library: &Library, account: AccountId, character: u16, now: u64) -> Result<()> {
-        self.check(library, account, character, now)?;
+    /// 当前局号由调用方的权威战局记录提供，不能从待恢复副本对象自行取值。
+    pub fn resume(&mut self, library: &Library, account: AccountId, character: u16, run_id: u64, now: u64) -> Result<()> {
+        self.check(library, account, character, run_id, now)?;
         self.run.resume(library.route(), now)
     }
 
-    pub fn load(&mut self, library: &Library, account: AccountId, character: u16, now: u64) -> Result<bool> {
-        self.check(library, account, character, now)?;
+    /// 仅确认服务器当前授权的原局加载。
+    pub fn load(&mut self, library: &Library, account: AccountId, character: u16, run_id: u64, now: u64) -> Result<bool> {
+        self.check(library, account, character, run_id, now)?;
         self.run.mark_checkpoint(now);
         Ok(self.run.confirm_loaded())
     }
 
     /// 记录一次已确认的战斗对象死亡。普通对象不决定终局，指定首领只触发一次。
     pub fn defeat(&mut self, library: &Library, account: AccountId, character: u16, report: Death, now: u64) -> Result<Option<Defeat>> {
-        self.check(library, account, character, now)?;
+        self.check(library, account, character, report.run_id, now)?;
         let run = &mut self.run;
-        ensure!(run.loaded && report.run_id == run.id && report.map == run.current_map()
+        ensure!(run.loaded && report.map == run.current_map()
             && run.keys().contains(&report.key), "书库死亡回执不属于已加载的原局对象");
         if run.defeated_actor(report.key) {
             return Ok(None);
@@ -121,9 +123,9 @@ impl Visit {
         }
     }
 
-    /// 已确认首领死亡后结束离线原局。原生禁用普通结果牌，不增加结算或奖励回执。
-    pub fn leave(&mut self, library: &Library, account: AccountId, character: u16, now: u64) -> Result<()> {
-        self.check(library, account, character, now)?;
+    /// 已确认首领死亡后结束当前授权的离线原局。原生禁用普通结果牌，不增加结算或奖励回执。
+    pub fn leave(&mut self, library: &Library, account: AccountId, character: u16, run_id: u64, now: u64) -> Result<()> {
+        self.check(library, account, character, run_id, now)?;
         ensure!(self.run.loaded && self.run.cleared.is_some(), "书库尚未确认指定首领死亡");
         self.run.mark_checkpoint(now);
         self.closed = true;
@@ -159,17 +161,24 @@ fn v50_library_visit_requires_qualification_and_clears_only_target() -> Result<(
     }
     assert!(Visit::prepare(&library, entry, 0, 100).is_err());
     let mut visit = Visit::prepare(&library, entry, 42, 100)?;
+    let mut other = Visit::prepare(&library, entry, 43, 100)?;
+    let current_run = other.run().id;
+    let other_saved = other.clone();
     let normal = visit.run().keys().iter().copied().find(|&key| key != visit.target).unwrap();
     let normal_report = Death { run_id: 42, map: 100012185, key: normal };
     let target_report = Death { key: visit.target, ..normal_report };
     let saved = visit.clone();
     assert!(visit.defeat(&library, account, character, target_report, 100).is_err());
-    assert!(visit.load(&library, AccountId(2), character, 100).is_err());
+    assert!(visit.load(&library, AccountId(2), character, 42, 100).is_err());
+    assert!(visit.load(&library, account, character, current_run, 101).is_err());
+    assert!(other.load(&library, account, character, 42, 101).is_err());
+    assert!(other.resume(&library, account, character, 42, 101).is_err());
+    assert_eq!(other, other_saved);
     assert_eq!(visit, saved);
-    assert!(visit.load(&library, account, character, 101)?);
-    assert!(!visit.load(&library, account, character, 101)?);
+    assert!(visit.load(&library, account, character, 42, 101)?);
+    assert!(!visit.load(&library, account, character, 42, 101)?);
     let saved = visit.clone();
-    assert!(visit.leave(&library, account, character, 101).is_err());
+    assert!(visit.leave(&library, account, character, 42, 101).is_err());
     assert!(visit.defeat(&library, account, character, target_report, 100).is_err());
     for invalid in [Death { run_id: 41, ..target_report }, Death { map: 100012186, ..target_report }, Death { key: 0, ..target_report }] {
         assert!(visit.defeat(&library, account, character, invalid, 101).is_err());
@@ -181,10 +190,15 @@ fn v50_library_visit_requires_qualification_and_clears_only_target() -> Result<(
 
     let mut restored: Visit = serde_json::from_str(&serde_json::to_string(&visit)?)?;
     assert_eq!(restored, visit);
-    assert!(restored.resume(&library, account, character + 1, 104).is_err());
-    restored.resume(&library, account, character, 104)?;
+    assert!(restored.resume(&library, account, character + 1, 42, 104).is_err());
+    assert!(restored.resume(&library, account, character, current_run, 104).is_err());
+    assert_eq!(restored, visit);
+    restored.resume(&library, account, character, 42, 104)?;
+    let saved = restored.clone();
+    assert!(restored.load(&library, account, character, current_run, 105).is_err());
+    assert_eq!(restored, saved);
     assert!(restored.defeat(&library, account, character, target_report, 104).is_err());
-    assert!(restored.load(&library, account, character, 105)?);
+    assert!(restored.load(&library, account, character, 42, 105)?);
     assert_eq!(restored.defeat(&library, account, character, normal_report, 105)?, None);
     assert_eq!(restored.defeat(&library, account, character, target_report, 106)?, Some(Defeat::Target));
     assert_eq!(restored.run().cleared, Some(106));
@@ -193,26 +207,29 @@ fn v50_library_visit_requires_qualification_and_clears_only_target() -> Result<(
     let mut invalid = restored.clone();
     invalid.run.cleared = None;
     let saved = invalid.clone();
-    assert!(invalid.resume(&library, account, character, 108).is_err());
+    assert!(invalid.resume(&library, account, character, 42, 108).is_err());
     assert_eq!(invalid, saved);
     let mut invalid = restored.clone();
     invalid.target = normal;
     let saved = invalid.clone();
-    assert!(invalid.resume(&library, account, character, 108).is_err());
+    assert!(invalid.resume(&library, account, character, 42, 108).is_err());
     assert_eq!(invalid, saved);
     let remaining = restored.run().keys().iter().copied().find(|&key| !restored.run().defeated_actor(key)).unwrap();
     assert!(restored.defeat(&library, account, character, Death { key: remaining, ..target_report }, 108).is_err());
     let mut restored: Visit = serde_json::from_str(&serde_json::to_string(&restored)?)?;
-    restored.resume(&library, account, character, 109)?;
-    restored.load(&library, account, character, 110)?;
+    restored.resume(&library, account, character, 42, 109)?;
+    restored.load(&library, account, character, 42, 110)?;
     assert_eq!(restored.run().cleared, Some(106));
     assert!(!restored.run().settled && restored.run().ground.is_empty());
-    restored.leave(&library, account, character, 111)?;
-    assert!(restored.resume(&library, account, character, 112).is_err());
-    assert!(restored.leave(&library, account, character, 112).is_err());
+    let saved = restored.clone();
+    assert!(restored.leave(&library, account, character, current_run, 111).is_err());
+    assert_eq!(restored, saved);
+    restored.leave(&library, account, character, 42, 111)?;
+    assert!(restored.resume(&library, account, character, 42, 112).is_err());
+    assert!(restored.leave(&library, account, character, 42, 112).is_err());
 
-    let mut all_normal = Visit::prepare(&library, entry, 43, 200)?;
-    all_normal.load(&library, account, character, 201)?;
+    let mut all_normal = other;
+    all_normal.load(&library, account, character, 43, 201)?;
     for key in all_normal.run().keys().to_vec() {
         if key != all_normal.target {
             assert_eq!(all_normal.defeat(&library, account, character, Death { run_id: 43, map: 100012185, key }, 202)?, Some(Defeat::Enemy));

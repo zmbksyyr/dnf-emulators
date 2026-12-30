@@ -978,7 +978,7 @@ fn all_difficulty_fame(tokens: &[Token], dungeon: u32) -> Result<u32> {
         let end = block.iter().position(|(tag, _)| *tag == "[/specific info]");
         let closed = end.is_some_and(|index| block[index].1.is_empty());
         let block = &block[..end.unwrap_or(block.len())];
-        if block.iter().any(|(tag, _)| matches!(*tag, "[channel kind]" | "[channel enter min fame]" | "[mode]"))
+        if block.iter().any(|(tag, _)| matches!(*tag, "[channel kind]" | "[channel enter min fame]" | "[mode]" | "[wolrdmap index]" | "[worldmap index]"))
             || !block.iter().any(|(tag, row)| *tag == "[dungeon index]" && row.iter().any(|id| positive(id) == Some(dungeon)))
         {
             continue;

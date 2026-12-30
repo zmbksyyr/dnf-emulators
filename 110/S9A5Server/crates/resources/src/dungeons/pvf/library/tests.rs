@@ -31,10 +31,13 @@ fn library_requires_unique_positive_unscoped_all_difficulty_fame() -> Result<()>
     let mut normal = rule.clone();
     normal[4] = token(6, "normal");
     assert!(all_difficulty_fame(&normal, 7).is_err());
-    for tag in ["[channel kind]", "[channel enter min fame]", "[mode]"] {
+    for tag in ["[channel kind]", "[channel enter min fame]", "[mode]", "[wolrdmap index]", "[worldmap index]"] {
         let mut scoped = block(1);
         scoped.splice(3..3, [token(3, tag), num(1)]);
         assert!(all_difficulty_fame(&scoped, 7).is_err());
+        let mut unscoped_first = rule.clone();
+        unscoped_first.extend(scoped.clone());
+        assert_eq!(all_difficulty_fame(&unscoped_first, 7)?, 46203);
         scoped.extend(rule.clone());
         assert_eq!(all_difficulty_fame(&scoped, 7)?, 46203);
     }
@@ -65,6 +68,9 @@ fn v50_library_single_boss_requires_completed_quest_and_stays_closed() -> Result
         id: 100004006, town: 184, area: 2, selection: 0, maze: 0,
         drops: Default::default(), clear_experience: None,
     };
+    let fame = archive.read_tokens("etc/dungeonetc/antievilinfo.etc")?;
+    assert_eq!(all_difficulty_fame(&fame, config.id)?, 46203);
+    assert_eq!(all_difficulty_fame(&fame, 100003899)?, 46203);
     let rules = Rules::load(&mut archive, &config, &mut None)?;
     assert_eq!((rules.gate, rules.minimum_level), (374, 110));
     assert!(!rules.allows(&[], &[]));
