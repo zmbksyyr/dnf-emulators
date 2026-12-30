@@ -6,6 +6,7 @@ import { toast } from '../../stores/toast.js'
 import { confirm } from '../../stores/dialogs.js'
 import { fmtTime, fmtNum, truncate, copyText, debounce } from '../../utils/format.js'
 import UiCard from '../../components/UiCard.vue'
+import UiIcon from '../../components/UiIcon.vue'
 import UiTable from '../../components/UiTable.vue'
 import UiButton from '../../components/UiButton.vue'
 import UiInput from '../../components/UiInput.vue'
@@ -131,19 +132,25 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page-head">
+  <div class="page-head ops-hero">
+    <span class="ops-hero__icon" aria-hidden="true"><UiIcon name="alert" :size="26" /></span>
     <div class="page-head__main">
+      <div class="ops-hero__eyebrow" aria-hidden="true">CRASH REPORTS</div>
       <div class="page-title">崩溃日志</div>
-      <div class="page-desc">客户端发生崩溃或玩家在登录器「设置 → 上传诊断日志」时自动汇总到这里（含解码后的 DNF.trc、plugins.log 及核心补丁校验），共 {{ fmtNum(total) }} 条。</div>
+      <div class="page-desc">客户端发生崩溃或玩家在登录器「设置 → 上传诊断日志」时自动汇总到这里（含解码后的 DNF.trc、plugins.log 及核心补丁校验）。</div>
     </div>
     <div class="page-actions">
       <UiButton v-if="isSuper && total > 0" type="danger-text" icon="trash" @click="clearAll">清空全部</UiButton>
       <UiButton icon="refresh" :loading="loading" @click="load">刷新</UiButton>
     </div>
   </div>
-  <UiCard flush>
+  <UiCard flush class="ops-list ops-list--crashes">
     <div class="filter-bar">
       <UiInput v-model="q" icon="search" clearable placeholder="搜索账号 / IP / 崩溃模块偏移 / 退出码 / 目录" @enter="search.cancel(); page = 1; load()" />
+      <span class="ops-meta">
+        <span>{{ q ? '找到 ' : '共 ' }}{{ fmtNum(total) }} 条上报</span>
+        <UiButton v-if="q" size="sm" type="ghost" icon="x" @click="q = ''">重置筛选</UiButton>
+      </span>
     </div>
     <UiTable :columns="columns" :data="list" :loading="loading" size="sm" clickable empty-text="暂无客户端崩溃或诊断上报记录" @row-click="openDetail">
       <template #cell-created_at="{ row }">{{ fmtTime(row.created_at) }}</template>
@@ -171,14 +178,15 @@ onMounted(load)
 
   <UiDialog :open="!!detail" :title="detail ? `客户端崩溃/诊断报告 #${detail.id}` : ''" width="880px" mask-closable @close="detail = null">
     <template v-if="detail">
-      <UiTabs v-model="tab" :tabs="tabs" style="margin-bottom: 12px">
-        <template #extra>
-          <div class="flex gap-8">
-            <UiButton size="sm" icon="copy" @click="copyCurrent">复制当前页</UiButton>
-            <UiButton v-if="isSuper" size="sm" type="danger-text" icon="trash" @click="removeOne(detail)">删除</UiButton>
-          </div>
-        </template>
-      </UiTabs>
+      <div class="crash-head">
+        <UiTag size="sm" :type="triggerMeta(detail.trigger_type).type">{{ triggerMeta(detail.trigger_type).label }}</UiTag>
+        <span class="small muted">{{ detail.username || '（未记录账号）' }} · {{ fmtTime(detail.created_at) }}</span>
+        <span class="right flex gap-8">
+          <UiButton size="sm" icon="copy" @click="copyCurrent">复制当前页</UiButton>
+          <UiButton v-if="isSuper" size="sm" type="danger-text" icon="trash" @click="removeOne(detail)">删除</UiButton>
+        </span>
+      </div>
+      <UiTabs v-model="tab" :tabs="tabs" class="mb-12" />
 
       <div v-if="tab === 'overview'">
         <table class="kv-table" style="margin-bottom: 12px">

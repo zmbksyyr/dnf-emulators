@@ -44,7 +44,8 @@ const metaErr = reactive({ name: '', packetId: '', cls: '' })
 const note = ref('')
 const saving = ref(false)
 const view = ref('code')
-const showMeta = ref(localStorage.getItem('dnf.script.meta') !== '0')
+// 窄屏下属性面板是覆盖在编辑器上的抽屉，默认收起（不写回偏好）
+const showMeta = ref(window.innerWidth > 1100 && localStorage.getItem('dnf.script.meta') !== '0')
 const showLogs = ref(localStorage.getItem('dnf.script.logs') === '1')
 watch(showMeta, (v) => localStorage.setItem('dnf.script.meta', v ? '1' : '0'))
 watch(showLogs, (v) => localStorage.setItem('dnf.script.logs', v ? '1' : '0'))
@@ -344,8 +345,10 @@ defineExpose({ isDirty: () => dirty.value, save })
         </div>
         <div class="se-actions">
           <UiSwitch :model-value="meta.enabled" size="sm" label="启用" @change="toggleEnabled" />
-          <UiInput v-model="note" size="sm" placeholder="修改备注（可选）" maxlength="255" style="width: 170px" @enter="save" />
+          <span class="tool-sep"></span>
+          <UiInput v-model="note" class="se-note" size="sm" placeholder="修改备注（可选）" maxlength="255" @enter="save" />
           <UiButton type="primary" size="sm" icon="save" :loading="saving" :disabled="!isNew && !dirty" title="保存并热更新 (Ctrl+S)" @click="save">保存</UiButton>
+          <span class="tool-sep"></span>
           <UiButton size="sm" :type="showMeta ? 'default' : 'ghost'" icon="sidebar" title="脚本属性" @click="showMeta = !showMeta">属性</UiButton>
           <UiButton size="sm" :type="showLogs ? 'default' : 'ghost'" icon="activity" title="运行日志" @click="showLogs = !showLogs">日志</UiButton>
           <UiDropdown :items="moreItems" @command="onMore"><UiButton size="sm" type="ghost" square icon="more" title="更多" /></UiDropdown>
@@ -407,7 +410,10 @@ defineExpose({ isDirty: () => dirty.value, save })
 
         <!-- 属性 -->
         <aside v-if="showMeta" class="se-meta">
-          <div class="form-section">脚本属性</div>
+          <div class="ide-panel-head">
+            <b>脚本属性</b>
+            <button type="button" class="ui-dialog__close right" title="关闭属性面板" @click="showMeta = false"><UiIcon name="x" :size="14" /></button>
+          </div>
           <UiFormItem label="类型">
             <UiSelect v-model="meta.kind" :options="kindOptions" :disabled="!isNew" />
           </UiFormItem>

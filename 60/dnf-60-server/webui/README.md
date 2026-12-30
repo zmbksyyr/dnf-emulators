@@ -99,7 +99,7 @@ webui/
    │  ├─ db/                数据表格、表结构、SQL 控制台
    │  ├─ files/             文本文件在线编辑
    │  └─ scripts/           脚本编辑器、新建对话框、JS 控制台、运行日志面板、模板
-   ├─ styles/               base（主题变量）、components、admin、portal
+   ├─ styles/               base（主题变量）、components、admin/（外框、公共、运营、服务器、开发）、portal/（外框与各页面）
    └─ utils/                格式化、游戏常量与账号/密码校验、地址与端口校验 net.js、Markdown 渲染 markdown.js
 ```
 

@@ -82,6 +82,7 @@ function mark(text) {
 function openResult(r) {
   q.value = ''
   query.value = ''
+  navOpen.value = false
   router.push('/docs/' + r.slug + (r.id ? '#' + r.id : ''))
   if (r.slug === slug.value) scrollToHash(r.id)
 }
@@ -89,8 +90,8 @@ const searchEl = ref(null)
 function onKey(e) {
   if ((e.key === 'k' && (e.ctrlKey || e.metaKey)) || (e.key === '/' && !/input|textarea/i.test(document.activeElement?.tagName || ''))) {
     e.preventDefault()
-    searchEl.value?.focus()
-    searchEl.value?.select()
+    navOpen.value = true // 窄屏下目录是抽屉，先展开搜索框才能聚焦
+    nextTick(() => { searchEl.value?.focus(); searchEl.value?.select() })
   }
 }
 
@@ -98,6 +99,7 @@ function onKey(e) {
 const article = ref(null)
 const active = ref('')
 const navOpen = ref(false)
+const tocOpen = ref(false)
 async function onArticleClick(e) {
   const btn = e.target.closest('[data-copy]')
   if (btn) {
@@ -134,6 +136,12 @@ function onOutline(e, h) {
   scrollToHash(h.id)
   history.replaceState(null, '', route.path + '#' + h.id)
 }
+async function onInlineOutline(e, h) {
+  e.preventDefault()
+  tocOpen.value = false
+  await nextTick() // 先收起目录，再按收起后的布局计算滚动位置
+  onOutline(e, h)
+}
 let raf = 0
 function onScroll() {
   cancelAnimationFrame(raf)
@@ -149,6 +157,7 @@ function onScroll() {
 }
 watch([slug, () => route.hash], async () => {
   navOpen.value = false
+  tocOpen.value = false
   await nextTick()
   if (route.hash) setTimeout(() => scrollToHash(decodeURIComponent(route.hash.slice(1))), 30)
   onScroll()
@@ -169,8 +178,13 @@ onBeforeUnmount(() => {
 <template>
   <div class="docs">
     <div class="docs__wrap">
-      <aside class="docs-side" :class="{ 'is-open': navOpen }">
+      <div v-if="navOpen" class="docs-scrim" @click="navOpen = false"></div>
+      <aside class="docs-side" :class="{ 'is-open': navOpen }" @keydown.esc="navOpen = false">
         <div class="docs-side__inner">
+          <div class="docs-side__head">
+            <b>文档目录</b>
+            <button type="button" class="p-icon-btn" aria-label="关闭目录" @click="navOpen = false"><UiIcon name="x" :size="18" /></button>
+          </div>
           <a href="https://github.com/onlyGuo/dnf-60-server" target="_blank" rel="noopener" class="docs-gh">
             <UiIcon name="github" :size="18" />
             <div class="docs-gh__text">
@@ -197,7 +211,7 @@ onBeforeUnmount(() => {
               <span class="docs-result__snip" v-html="mark(r.snippet)"></span>
             </button>
           </div>
-          <nav v-else class="docs-nav">
+          <nav v-else class="docs-nav" @click="navOpen = false">
             <div v-for="g in DOC_GROUPS" :key="g.group" class="docs-nav__group">
               <div class="docs-nav__title"><UiIcon :name="g.icon" :size="14" />{{ g.group }}</div>
               <RLink v-for="d in g.items" :key="d.slug" :to="'/docs/' + d.slug" class="docs-nav__item" :class="{ 'is-active': d.slug === slug }" active-class="">{{ d.title }}</RLink>
@@ -207,10 +221,18 @@ onBeforeUnmount(() => {
       </aside>
 
       <main class="docs-main">
-        <button type="button" class="docs-menu" @click="navOpen = !navOpen"><UiIcon name="menu" :size="16" /> 私有部署与文档目录</button>
+        <button type="button" class="docs-menu" :aria-expanded="navOpen" @click="navOpen = !navOpen"><UiIcon name="menu" :size="16" /> 私有部署与文档目录</button>
         <template v-if="doc">
           <div class="docs-crumb">
             <RLink to="/docs" active-class="">私有部署</RLink><UiIcon name="chevronRight" :size="12" /><span>{{ meta?.group }}</span><UiIcon name="chevronRight" :size="12" /><b>{{ meta?.title }}</b>
+          </div>
+          <div v-if="outline.length" class="docs-inline-toc">
+            <button type="button" class="docs-inline-toc__btn" :aria-expanded="tocOpen" @click="tocOpen = !tocOpen">
+              <span>本页目录</span><UiIcon :name="tocOpen ? 'chevronUp' : 'chevronDown'" :size="14" />
+            </button>
+            <div v-show="tocOpen" class="docs-inline-toc__list">
+              <a v-for="h in outline" :key="h.id" :href="'#' + h.id" class="docs-toc__item" :class="['is-h' + h.depth, { 'is-active': active === h.id }]" @click="onInlineOutline($event, h)">{{ h.text }}</a>
+            </div>
           </div>
           <article ref="article" class="md" @click="onArticleClick" v-html="doc.html"></article>
           <nav class="docs-pager">
@@ -234,5 +256,6 @@ onBeforeUnmount(() => {
         </div>
       </aside>
     </div>
+    <button v-show="!navOpen" type="button" class="docs-fab" aria-label="打开文档目录" @click="navOpen = true"><UiIcon name="menu" :size="18" /> 目录</button>
   </div>
 </template>

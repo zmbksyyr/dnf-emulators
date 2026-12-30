@@ -173,19 +173,22 @@ onMounted(load)
 
 <template>
   <div class="db-data">
-    <div class="filter-bar db-toolbar">
-      <UiInput v-model="search" size="sm" icon="search" clearable placeholder="全文搜索（文本与整数列）" style="width: 240px" @enter="doSearch" @clear="doSearch" />
+    <div class="db-toolbar">
+      <UiInput v-model="search" class="db-toolbar__search" size="sm" icon="search" clearable placeholder="全文搜索（文本与整数列）" @enter="doSearch" @clear="doSearch" />
       <span class="db-filter-add">
         <UiSelect v-model="newFilter.col" size="sm" :options="colOptions" filterable placeholder="列" style="width: 140px" pop-width="240px" />
         <span class="muted">=</span>
-        <UiInput v-model="newFilter.value" size="sm" placeholder="值" style="width: 120px" @enter="addFilter" />
+        <UiInput v-model="newFilter.value" size="sm" placeholder="值" @enter="addFilter" />
         <UiButton size="sm" icon="filter" @click="addFilter">筛选</UiButton>
       </span>
-      <UiTag v-for="f in filters" :key="f.col" type="primary" closable @close="removeFilter(f)"><span class="mono">{{ f.col }} = {{ f.value === '' ? "''" : f.value }}</span></UiTag>
       <span class="right flex gap-8">
         <UiButton size="sm" icon="refresh" :loading="loading" @click="load">刷新</UiButton>
         <UiButton size="sm" type="primary" icon="plus" :disabled="!meta.length" @click="openInsert">新增行</UiButton>
       </span>
+    </div>
+    <div v-if="filters.length" class="db-chips">
+      <span class="muted small">筛选条件</span>
+      <UiTag v-for="f in filters" :key="f.col" type="primary" closable @close="removeFilter(f)"><span class="mono">{{ f.col }} = {{ f.value === '' ? "''" : f.value }}</span></UiTag>
     </div>
     <div v-if="error" class="notice notice--danger" style="margin: 12px"><UiIcon name="alert" :size="14" /><span>{{ error }}</span></div>
     <div class="db-grid">
@@ -206,7 +209,7 @@ onMounted(load)
         </template>
       </UiTable>
     </div>
-    <div class="hint-bar">
+    <div class="hint-bar db-foot">
       <span>双击单元格编辑（<kbd>Enter</kbd> 保存，<kbd>Esc</kbd> 取消）</span>
       <span v-if="!pk.length && meta.length" class="warning-text">· 该表没有主键，不能按行编辑/删除</span>
       <span v-else-if="pk.length">· 主键：<span class="mono">{{ pk.join(', ') }}</span></span>

@@ -71,7 +71,7 @@ async function save() {
 
 <template>
   <UiDialog :open="open" title="新增 PVF 文件" width="760px" @close="emit('update:open', false)">
-    <div class="form-grid" style="grid-template-columns: minmax(0, 1fr) 220px">
+    <div class="form-grid pvf-new-grid">
       <UiFormItem label="PVF 内路径" required :error="f.error" hint="小写、正斜杠，例如 etc/my_table.etc；保存后在一键应用时写入 PVF">
         <UiInput v-model="f.path" mono autofocus placeholder="例如 etc/my_table.etc" :invalid="!!f.error" />
       </UiFormItem>

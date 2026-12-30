@@ -18,6 +18,7 @@ import UiDropdown from '../../components/UiDropdown.vue'
 import UiRadioCards from '../../components/UiRadioCards.vue'
 import UiEmpty from '../../components/UiEmpty.vue'
 import UiTable from '../../components/UiTable.vue'
+import UiTabs from '../../components/UiTabs.vue'
 
 const list = ref([])
 const settings = ref(null)
@@ -27,6 +28,13 @@ const lastAt = ref(0)
 const busy = reactive({}) // id -> 'start' | 'stop' | 'restart' | 'delete'
 const view = ref(localStorage.getItem('dnf.channels.view') === 'table' ? 'table' : 'cards')
 let timer = 0
+const FILTERS = [
+  { key: 'all', label: '全部', match: () => true },
+  { key: 'running', label: '运行中', match: (c) => c.running },
+  { key: 'stopped', label: '未运行', match: (c) => !c.running },
+  { key: 'issue', label: '异常 / 待处理', match: (c) => (!c.running && !!c.error) || !!c.restartPending },
+]
+const filter = ref('all')
 
 async function load(silent = true) {
   if (loading.value) return
@@ -68,6 +76,9 @@ const sum = computed(() => {
     pending: l.filter((c) => c.restartPending).length,
   }
 })
+
+const shown = computed(() => list.value.filter(FILTERS.find((x) => x.key === filter.value).match))
+const filterTabs = computed(() => FILTERS.map((x) => ({ key: x.key, label: x.label, badge: list.value.filter(x.match).length })))
 
 /** 运行状态：running | stopped | failed | pending | disabled */
 function stateOf(c) {
@@ -251,77 +262,91 @@ const columns = [
 </script>
 
 <template>
-  <div class="page-head">
-    <div class="page-head__main">
-      <div class="page-title">频道管理</div>
-      <div class="page-desc">
-        频道配置保存在数据库，新建、修改、启停立即生效。状态每 5 秒刷新
-        <span v-if="lastAt"> · 更新于 {{ fmtTime(lastAt).slice(11) }}</span>
-        <span v-if="error" class="danger-text"> · {{ error }}</span>
+  <header class="sx-hero">
+    <div class="page-head">
+      <div class="page-head__main">
+        <div class="sx-kicker">CHANNELS · 频道</div>
+        <div class="page-title">频道管理</div>
+        <div class="page-desc">
+          频道配置保存在数据库，新建、修改、启停立即生效。状态每 5 秒刷新
+          <span v-if="lastAt"> · 更新于 {{ fmtTime(lastAt).slice(11) }}</span>
+          <span v-if="error" class="danger-text"> · {{ error }}</span>
+        </div>
+      </div>
+      <div class="page-actions">
+        <UiButton icon="refresh" :loading="loading" @click="load(false)">刷新</UiButton>
+        <UiButton type="primary" icon="plus" @click="openCreate">新建频道</UiButton>
       </div>
     </div>
-    <div class="page-actions">
-      <span class="ui-btn-group">
-        <UiButton size="sm" :type="view === 'cards' ? 'primary' : 'default'" icon="grid" title="卡片" @click="setView('cards')" />
-        <UiButton size="sm" :type="view === 'table' ? 'primary' : 'default'" icon="list" title="表格" @click="setView('table')" />
-      </span>
-      <UiButton icon="refresh" :loading="loading" @click="load(false)">刷新</UiButton>
-      <UiButton type="primary" icon="plus" @click="openCreate">新建频道</UiButton>
+    <div class="ch-overview sx-tiles">
+      <div class="ch-stat ch-stat--main">
+        <span>运行中</span>
+        <b>{{ sum.running }}<small> / {{ sum.total }} 个频道</small></b>
+        <div class="ch-bar" aria-hidden="true">
+          <i v-for="c in list" :key="c.id" :class="'is-' + stateOf(c).key" :title="c.id + ' ' + c.name + '：' + stateOf(c).label"></i>
+        </div>
+      </div>
+      <div class="ch-stat"><span>在线玩家</span><b>{{ fmtNum(sum.online) }}<small> / {{ fmtNum(sum.capacity) }}</small></b></div>
+      <div class="ch-stat"><span>TCP 连接</span><b>{{ fmtNum(sum.connections) }}</b></div>
+      <div class="ch-stat" :class="{ 'is-bad': sum.failed }"><span>监听失败</span><b>{{ sum.failed }}</b></div>
+      <div class="ch-stat" :class="{ 'is-warn': sum.pending }"><span>重启待生效</span><b>{{ sum.pending }}</b></div>
     </div>
-  </div>
-
-  <div class="ch-stats">
-    <div class="ch-stat"><span>运行中</span><b>{{ sum.running }}<small> / {{ sum.total }}</small></b></div>
-    <div class="ch-stat"><span>在线玩家</span><b>{{ fmtNum(sum.online) }}<small> / {{ fmtNum(sum.capacity) }}</small></b></div>
-    <div class="ch-stat"><span>TCP 连接</span><b>{{ fmtNum(sum.connections) }}</b></div>
-    <div class="ch-stat" :class="{ 'is-bad': sum.failed }"><span>监听失败</span><b>{{ sum.failed }}</b></div>
-    <div class="ch-stat" :class="{ 'is-warn': sum.pending }"><span>重启待生效</span><b>{{ sum.pending }}</b></div>
-  </div>
+  </header>
   <div v-if="sum.paused" class="notice notice--warning mb-16"><UiIcon name="alert" :size="16" /><span>频道已暂停接受新连接（PVF 一键应用或从备份恢复进行中），完成后自动恢复。</span></div>
 
   <div v-if="!list.length && loading" class="ui-card" style="padding: 60px; text-align: center"><UiSpinner text="正在加载…" /></div>
   <div v-else-if="!list.length" class="ui-card"><UiEmpty icon="radio" text="还没有频道" desc="网关只下发运行中的频道，没有频道时玩家无法进入游戏。"><UiButton type="primary" icon="plus" @click="openCreate">新建频道</UiButton></UiEmpty></div>
 
-  <div v-else-if="view === 'cards'" class="ch-grid">
-    <div v-for="c in list" :key="c.id" class="ch-card ui-card" :class="'is-' + stateOf(c).key">
-      <div class="ch-card__head">
-        <span class="ch-card__no">{{ c.id }}</span>
-        <div class="ch-card__title">
-          <b class="ellipsis">{{ c.name }}</b>
-          <span class="ch-card__sub">
-            <UiTag size="sm" :type="c.type === 'pvp' ? 'danger' : 'default'">{{ TYPE_LABEL[c.type] || c.type }}</UiTag>
-            <span v-if="!c.enabled" class="muted small">已停用</span>
-            <span v-if="c.remark" class="muted small ellipsis" :title="c.remark">{{ c.remark }}</span>
-          </span>
-        </div>
-        <UiTag :type="stateOf(c).type" dot>{{ stateOf(c).label }}</UiTag>
-      </div>
-      <div class="ch-card__body">
-        <div class="ch-card__load">
-          <div class="flex between small"><span class="muted">在线 / 上限</span><span class="num"><b>{{ fmtNum(c.online) }}</b> / {{ fmtNum(c.maxUsers) }}</span></div>
-          <UiProgress :value="c.online || 0" :max="c.maxUsers || 1" auto :height="6" />
-        </div>
-        <div class="ch-card__kv">
-          <div><span>端口</span><b class="mono">{{ c.port }}<template v-if="c.restartPending"> <small class="warning-text">（监听中 {{ c.listeningPort }}）</small></template></b></div>
-          <div><span>连接数</span><b class="num">{{ fmtNum(c.connections) }}</b></div>
-          <div class="is-wide"><span>地址</span><b><span class="muted">{{ hostLabel(c) }}</span> <span class="mono" :class="{ 'danger-text': !c.host }">→ {{ c.host || '未解析' }}</span></b></div>
-          <div class="is-wide"><span>启动时间</span><b>{{ c.startedAt ? fmtTime(c.startedAt) + '（已运行 ' + fmtDuration(Date.now() - c.startedAt) + '）' : '—' }}</b></div>
-        </div>
-        <div v-if="c.error && !c.running" class="ch-card__err"><UiIcon name="alert" :size="14" /><span>{{ c.error }}</span></div>
-        <div v-if="c.restartPending" class="ch-card__warn"><UiIcon name="refresh" :size="14" /><span>端口已改为 {{ c.port }}，重启后生效</span></div>
-      </div>
-      <div class="ch-card__foot">
-        <UiButton v-if="!c.running" size="sm" type="success" icon="play" :loading="busy[c.id] === 'start'" :disabled="!!busy[c.id]" @click="start(c)">启动</UiButton>
-        <UiButton v-else size="sm" icon="stop" :loading="busy[c.id] === 'stop'" :disabled="!!busy[c.id]" @click="stop(c)">停止</UiButton>
-        <UiButton size="sm" icon="refresh" :type="c.restartPending ? 'warning' : 'default'" :loading="busy[c.id] === 'restart'" :disabled="!!busy[c.id]" @click="restart(c)">重启</UiButton>
-        <UiButton size="sm" icon="edit" :disabled="!!busy[c.id]" @click="openEdit(c)">编辑</UiButton>
-        <UiButton class="right" size="sm" type="ghost" icon="trash" title="删除频道" :loading="busy[c.id] === 'delete'" :disabled="!!busy[c.id]" @click="remove(c)" />
-      </div>
+  <template v-else>
+    <div class="ch-toolbar">
+      <UiTabs v-model="filter" :tabs="filterTabs" variant="pill" />
+      <span class="ui-btn-group ch-toolbar__view">
+        <UiButton size="sm" :type="view === 'cards' ? 'primary' : 'default'" icon="grid" title="卡片视图" @click="setView('cards')">卡片</UiButton>
+        <UiButton size="sm" :type="view === 'table' ? 'primary' : 'default'" icon="list" title="表格视图" @click="setView('table')">表格</UiButton>
+      </span>
     </div>
-  </div>
 
-  <div v-else class="ui-card is-flush">
-    <UiTable :columns="columns" :data="list" row-key="id">
+    <div v-if="!shown.length" class="ui-card"><UiEmpty icon="radio" text="没有符合条件的频道" /></div>
+
+    <div v-else-if="view === 'cards'" class="ch-grid">
+      <article v-for="c in shown" :key="c.id" class="ch-card ui-card" :class="'is-' + stateOf(c).key">
+        <header class="ch-card__head">
+          <span class="ch-card__no" title="频道号">{{ c.id }}</span>
+          <div class="ch-card__title">
+            <b class="ellipsis" :title="c.name">{{ c.name }}</b>
+            <span class="ch-card__sub">
+              <UiTag size="sm" :type="c.type === 'pvp' ? 'danger' : 'default'">{{ TYPE_LABEL[c.type] || c.type }}</UiTag>
+              <span v-if="!c.enabled" class="muted small nowrap">已停用</span>
+              <span v-if="c.remark" class="muted small ellipsis" :title="c.remark">{{ c.remark }}</span>
+            </span>
+          </div>
+          <UiTag :type="stateOf(c).type" dot>{{ stateOf(c).label }}</UiTag>
+        </header>
+        <div class="ch-card__body">
+          <div class="ch-card__load">
+            <div class="ch-card__online"><b class="num">{{ fmtNum(c.online) }}</b><span class="muted">/ {{ fmtNum(c.maxUsers) }} 在线</span><span class="right muted small num">{{ fmtNum(c.connections) }} 个连接</span></div>
+            <UiProgress :value="c.online || 0" :max="c.maxUsers || 1" auto :height="6" />
+          </div>
+          <dl class="ch-card__kv">
+            <div><dt>端口</dt><dd class="mono">{{ c.port }}<small v-if="c.restartPending" class="warning-text">（监听中 {{ c.listeningPort }}）</small></dd></div>
+            <div><dt>地址</dt><dd><span class="mono" :class="{ 'danger-text': !c.host }">{{ c.host || '未解析' }}</span> <span class="muted small">{{ hostLabel(c) }}</span></dd></div>
+            <div><dt>启动时间</dt><dd>{{ c.startedAt ? fmtTime(c.startedAt) + '（已运行 ' + fmtDuration(Date.now() - c.startedAt) + '）' : '—' }}</dd></div>
+          </dl>
+          <div v-if="c.error && !c.running" class="ch-card__err"><UiIcon name="alert" :size="14" /><span>{{ c.error }}</span></div>
+          <div v-if="c.restartPending" class="ch-card__warn"><UiIcon name="refresh" :size="14" /><span>端口已改为 {{ c.port }}，重启后生效</span></div>
+        </div>
+        <footer class="ch-card__foot">
+          <UiButton v-if="!c.running" size="sm" type="success" icon="play" :loading="busy[c.id] === 'start'" :disabled="!!busy[c.id]" @click="start(c)">启动</UiButton>
+          <UiButton v-else size="sm" icon="stop" :loading="busy[c.id] === 'stop'" :disabled="!!busy[c.id]" @click="stop(c)">停止</UiButton>
+          <UiButton size="sm" icon="refresh" :type="c.restartPending ? 'warning' : 'default'" :loading="busy[c.id] === 'restart'" :disabled="!!busy[c.id]" @click="restart(c)">重启</UiButton>
+          <UiButton size="sm" icon="edit" :disabled="!!busy[c.id]" @click="openEdit(c)">编辑</UiButton>
+          <UiButton class="right" size="sm" type="ghost" square icon="trash" title="删除频道" :loading="busy[c.id] === 'delete'" :disabled="!!busy[c.id]" @click="remove(c)" />
+        </footer>
+      </article>
+    </div>
+
+    <div v-else class="ui-card is-flush ch-table">
+      <UiTable :columns="columns" :data="shown" row-key="id">
       <template #cell-id="{ row }">
         <span class="cell-main"><span class="ch-no-sm">{{ row.id }}</span><span class="cell-stack"><b>{{ row.name }}</b><span v-if="row.remark" class="cell-sub ellipsis">{{ row.remark }}</span></span></span>
       </template>
@@ -343,8 +368,9 @@ const columns = [
           </UiDropdown>
         </span>
       </template>
-    </UiTable>
-  </div>
+      </UiTable>
+    </div>
+  </template>
 
   <UiDialog v-model:open="f.open" :title="f.mode === 'create' ? '新建频道' : '编辑频道 ' + f.id" width="640px">
     <div class="form-grid form-grid--3">

@@ -24,30 +24,34 @@ async function logout() {
 </script>
 
 <template>
-  <div class="portal">
+  <div class="portal" @keydown.esc="menuOpen = false">
     <header class="p-header">
       <div class="p-container p-header__inner">
         <RLink to="/" class="p-logo" :exact="true" active-class="">
-          <img src="/favicon.svg" alt="" width="34" height="34" />
+          <img src="/favicon.svg" alt="" width="32" height="32" />
           <span class="p-logo__text"><span><b>DNF</b> 60 怀旧服</span><small>地下城与勇士 · 国服 60 版本</small></span>
         </RLink>
-        <nav class="p-nav" :class="{ 'is-open': menuOpen }">
-          <RLink to="/" exact>首页</RLink>
-          <a href="/webplay/" class="p-nav__sub">网页版试玩</a>
-          <RLink to="/download">下载</RLink>
-          <RLink to="/docs" class="p-nav__icon"><UiIcon name="rocket" :size="14" />私有部署</RLink>
-          <RLink to="/rank">排行榜</RLink>
-          <RLink to="/letter" class="p-nav__letter"><UiIcon name="feather" :size="14" />写给勇士的一封信</RLink>
-          <a href="https://github.com/onlyGuo/dnf-60-server" target="_blank" rel="noopener" class="p-nav__gh" title="GitHub - onlyGuo/dnf-60-server: DNF 60 服务器"><UiIcon name="github" :size="15" />GitHub</a>
-          <template v-if="auth.token">
-            <RLink to="/me">个人中心</RLink>
-            <RLink v-if="isGm" to="/admin">管理控制台</RLink>
-            <a href="#" class="p-nav__sub" @click.prevent="logout">退出</a>
-          </template>
-          <template v-else>
-            <RLink to="/login">登录</RLink>
-            <RLink to="/register" class="p-nav__cta">注册账号</RLink>
-          </template>
+        <nav class="p-nav" :class="{ 'is-open': menuOpen }" aria-label="主导航">
+          <div class="p-nav__main">
+            <RLink to="/" exact>首页</RLink>
+            <RLink to="/download">下载</RLink>
+            <a href="/webplay/">网页版试玩</a>
+            <RLink to="/rank">排行榜</RLink>
+            <RLink to="/docs">私有部署</RLink>
+            <RLink to="/letter" title="写给勇士的一封信">写给勇士的一封信</RLink>
+          </div>
+          <div class="p-nav__account">
+            <a href="https://github.com/onlyGuo/dnf-60-server" target="_blank" rel="noopener" class="p-nav__gh" title="GitHub - onlyGuo/dnf-60-server: DNF 60 服务器"><UiIcon name="github" :size="16" /><span>GitHub</span></a>
+            <template v-if="auth.token">
+              <RLink v-if="isGm" to="/admin">管理控制台</RLink>
+              <RLink to="/me" class="p-nav__cta"><UiIcon name="user" :size="14" />个人中心</RLink>
+              <a href="#" class="p-nav__quit" title="退出登录" @click.prevent="logout"><UiIcon name="logout" :size="15" /><span>退出</span></a>
+            </template>
+            <template v-else>
+              <RLink to="/login">登录</RLink>
+              <RLink to="/register" class="p-nav__cta">注册账号</RLink>
+            </template>
+          </div>
         </nav>
         <div class="p-header__status" :title="statusError || '当前在线人数'">
           <i class="status-dot" :class="statusError ? 'is-off' : serverStatus ? 'is-on' : ''"></i>
@@ -55,29 +59,39 @@ async function logout() {
           <span v-else-if="online !== null">在线 <b>{{ online }}</b></span>
           <span v-else>连接中…</span>
         </div>
-        <button type="button" class="p-menu-btn" aria-label="菜单" @click="menuOpen = !menuOpen">
+        <button type="button" class="p-menu-btn" aria-label="菜单" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">
           <UiIcon :name="menuOpen ? 'x' : 'menu'" :size="22" />
         </button>
       </div>
     </header>
     <main class="p-main"><slot /></main>
     <footer class="p-footer">
-      <div class="p-container p-footer__inner">
-        <div>
-          <div class="p-footer__brand">DNF 60 怀旧服</div>
-          <div class="muted small">本服务器仅供学习交流，请支持正版游戏。游戏客户端版权归原权利人所有。</div>
+      <div class="p-container">
+        <div class="p-footer__cols">
+          <div class="p-footer__about">
+            <div class="p-footer__brand">DNF 60 怀旧服</div>
+            <p>本服务器仅供学习交流，请支持正版游戏。游戏客户端版权归原权利人所有。</p>
+            <p>勇士集结地 · QQ 群 866626769</p>
+          </div>
+          <div class="p-footer__links">
+            <b>开始游戏</b>
+            <a href="/webplay/">网页版试玩</a>
+            <RLink to="/download">下载</RLink>
+            <RLink to="/register">注册</RLink>
+          </div>
+          <div class="p-footer__links">
+            <b>社区</b>
+            <RLink to="/rank">排行榜</RLink>
+            <RLink to="/letter">写给勇士的一封信</RLink>
+          </div>
+          <div class="p-footer__links">
+            <b>开服与开源</b>
+            <RLink to="/docs">私有部署</RLink>
+            <a href="https://github.com/onlyGuo/dnf-60-server" target="_blank" rel="noopener">GitHub 开源</a>
+            <RLink to="/admin">控制台</RLink>
+          </div>
         </div>
-        <div class="p-footer__links">
-          <a href="/webplay/">网页版试玩</a>
-          <RLink to="/download">下载</RLink>
-          <RLink to="/docs">私有部署</RLink>
-          <a href="https://github.com/onlyGuo/dnf-60-server" target="_blank" rel="noopener">GitHub 开源</a>
-          <RLink to="/rank">排行榜</RLink>
-          <RLink to="/letter">写给勇士的一封信</RLink>
-          <RLink to="/register">注册</RLink>
-          <RLink to="/admin">控制台</RLink>
-        </div>
-        <div class="muted small">勇士集结地 · QQ 群 866626769 · © {{ year }} DNF 60 怀旧服</div>
+        <div class="p-footer__copy">© {{ year }} DNF 60 怀旧服</div>
       </div>
     </footer>
   </div>

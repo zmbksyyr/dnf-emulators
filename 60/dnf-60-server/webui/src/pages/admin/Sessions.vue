@@ -8,6 +8,7 @@ import { confirm } from '../../stores/dialogs.js'
 import { fmtAgo, fmtNum, fmtTime, fmtDuration } from '../../utils/format.js'
 import { jobName, JOB_COLORS, JOB_SHORT, SCRIPT_SCOPES } from '../../utils/constants.js'
 import UiCard from '../../components/UiCard.vue'
+import UiIcon from '../../components/UiIcon.vue'
 import UiTable from '../../components/UiTable.vue'
 import UiButton from '../../components/UiButton.vue'
 import UiInput from '../../components/UiInput.vue'
@@ -25,16 +26,16 @@ const now = ref(Date.now())
 let timer = 0
 
 const columns = [
-  { key: 'id', title: '会话', width: '80px' },
-  { key: 'scope', title: '来源', width: '110px' },
-  { key: 'username', title: '账号', width: '140px' },
+  { key: 'id', title: '会话', width: '70px' },
+  { key: 'scope', title: '来源', width: '100px' },
+  { key: 'username', title: '账号', width: '110px' },
   { key: 'characterName', title: '角色', minWidth: '180px' },
-  { key: 'remoteIp', title: 'IP', width: '140px', mono: true },
-  { key: 'traffic', title: '收 / 发包', width: '120px', align: 'right' },
-  { key: 'lane', title: '线程', width: '64px', align: 'center' },
-  { key: 'connectedAt', title: '连接时长', width: '110px' },
-  { key: 'lastActiveAt', title: '最后活跃', width: '100px' },
-  { key: 'actions', title: '操作', width: '230px' },
+  { key: 'remoteIp', title: 'IP', width: '135px', mono: true },
+  { key: 'traffic', title: '收 / 发包', width: '140px', align: 'right' },
+  { key: 'lane', title: '线程', width: '56px', align: 'center' },
+  { key: 'connectedAt', title: '连接时长', width: '100px' },
+  { key: 'lastActiveAt', title: '最后活跃', width: '90px' },
+  { key: 'actions', title: '操作', width: '185px' },
 ]
 const scopeOptions = [{ label: '频道', value: 'CHANNEL' }, { label: '网关', value: 'BRIDGE' }]
 const filtered = computed(() => {
@@ -50,8 +51,15 @@ const stats = computed(() => ({
   total: list.value.length,
   playing: list.value.filter((s) => s.characterId).length,
   channel: list.value.filter((s) => s.scope === 'CHANNEL').length,
+  players: new Set(list.value.filter((s) => s.accountId).map((s) => s.accountId)).size,
 }))
 
+const filtering = computed(() => !!(q.value || scope.value || onlyPlaying.value))
+function resetFilters() {
+  q.value = ''
+  scope.value = null
+  onlyPlaying.value = false
+}
 async function load() {
   loading.value = true
   try {
@@ -82,23 +90,35 @@ onBeforeUnmount(() => clearInterval(timer))
 </script>
 
 <template>
-  <div class="page-head">
+  <div class="page-head ops-hero">
+    <span class="ops-hero__icon" aria-hidden="true"><UiIcon name="wifi" :size="26" /></span>
     <div class="page-head__main">
+      <div class="ops-hero__eyebrow" aria-hidden="true">LIVE SESSIONS</div>
       <div class="page-title">在线会话</div>
-      <div class="page-desc">共 {{ stats.total }} 个连接，{{ stats.playing }} 名玩家已进入角色，频道连接 {{ stats.channel }} 个</div>
+      <div class="page-desc">实时查看全部连接，可踢下线或对会话执行脚本。</div>
     </div>
     <div class="page-actions">
       <UiSwitch v-model="auto" size="sm" label="自动刷新" @change="schedule" />
       <UiButton icon="refresh" :loading="loading" @click="load">刷新</UiButton>
     </div>
   </div>
-  <UiCard flush>
+  <div class="ops-tiles">
+    <div class="ops-tile"><span>连接总数</span><b>{{ fmtNum(stats.total) }}</b></div>
+    <div class="ops-tile is-green"><span>已进入角色</span><b>{{ fmtNum(stats.playing) }}</b></div>
+    <div class="ops-tile is-violet"><span>频道连接</span><b>{{ fmtNum(stats.channel) }}</b></div>
+    <div class="ops-tile is-amber"><span>已登录账号</span><b>{{ fmtNum(stats.players) }}</b></div>
+  </div>
+  <UiCard flush class="ops-list ops-list--sessions">
     <div class="filter-bar">
       <UiInput v-model="q" icon="search" clearable placeholder="账号 / 角色 / IP / 会话号" />
       <UiSelect v-model="scope" :options="scopeOptions" placeholder="全部来源" clearable />
       <UiSwitch v-model="onlyPlaying" size="sm" label="只看已选角色" />
+      <span class="ops-meta">
+        <span>{{ filtering ? '筛选出 ' + filtered.length + ' / ' + list.length : '共 ' + list.length }} 个会话</span>
+        <UiButton v-if="filtering" size="sm" type="ghost" icon="x" @click="resetFilters">重置筛选</UiButton>
+      </span>
     </div>
-    <UiTable :columns="columns" :data="filtered" :loading="loading && !list.length" empty-text="当前没有在线会话">
+    <UiTable :columns="columns" :data="filtered" :loading="loading && !list.length" :empty-text="filtering ? '没有符合筛选条件的会话' : '当前没有在线会话'">
       <template #cell-id="{ row }"><span class="mono">#{{ row.id }}</span></template>
       <template #cell-scope="{ row }">
         <UiTag :type="row.scope === 'CHANNEL' ? 'primary' : 'default'" size="sm">{{ SCRIPT_SCOPES[row.scope] || row.scope }}</UiTag>
@@ -124,8 +144,8 @@ onBeforeUnmount(() => clearInterval(timer))
       <template #cell-actions="{ row }">
         <span class="row-actions">
           <UiButton v-if="row.characterId" size="sm" type="text" @click="router.push('/admin/characters/' + row.characterId)">角色详情</UiButton>
-          <UiButton v-if="auth.role >= 2" size="sm" type="text" icon="terminal" @click="runJs(row)">执行 JS</UiButton>
           <UiButton size="sm" type="danger-text" @click="kick(row)">踢下线</UiButton>
+          <UiButton v-if="auth.role >= 2" size="sm" type="ghost" square icon="terminal" title="执行 JS" @click="runJs(row)" />
         </span>
       </template>
     </UiTable>

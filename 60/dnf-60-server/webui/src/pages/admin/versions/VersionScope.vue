@@ -40,20 +40,20 @@ onMounted(() => { loadVersions(true).catch(() => {}) })
   <div class="vscope">
     <div class="vscope-bar">
       <span class="vscope-bar__title"><UiIcon name="layers" :size="14" /> 客户端版本</span>
-      <UiTabs v-if="versions.loaded" :model-value="viewingCode" :tabs="tabs" size="sm" @change="pick" />
+      <UiTabs v-if="versions.loaded" :model-value="viewingCode" :tabs="tabs" variant="pill" size="sm" @change="pick" />
       <span v-else-if="versions.error" class="danger-text small">版本列表加载失败：{{ versions.error }}</span>
       <UiSpinner v-else :size="14" />
-      <span class="vscope-bar__hint">
+      <span class="vscope-bar__hint" :class="{ 'is-inactive': versions.loaded && !viewingIsActive && viewingInfo }">
         <template v-if="versions.loaded && !viewingIsActive && viewingInfo">
           <UiIcon name="info" :size="13" />
-          正在查看未激活的「{{ viewingInfo.name }}」：这里的修改不影响在线玩家，激活该版本后生效
+          <span>正在查看未激活的「{{ viewingInfo.name }}」：这里的修改不影响在线玩家，激活该版本后生效</span>
         </template>
         <template v-else-if="versions.loaded && viewingInfo">
           <UiIcon name="checkCircle" :size="13" class="success-text" />
-          「{{ viewingInfo.name }}」是激活版本，{{ props.label || '修改' }}即对在线服务生效
+          <span class="ellipsis">「{{ viewingInfo.name }}」是激活版本，{{ props.label || '修改' }}即对在线服务生效</span>
         </template>
       </span>
-      <UiButton v-if="isSuper" size="sm" type="ghost" icon="settings" @click="router.push('/admin/versions')">版本管理</UiButton>
+      <UiButton v-if="isSuper" class="vscope-bar__manage" size="sm" type="ghost" icon="settings" title="版本管理" @click="router.push('/admin/versions')"><span class="vscope-bar__manage-text">版本管理</span></UiButton>
     </div>
     <div v-if="versions.loaded" class="vscope-body">
       <component :is="props.page" :key="viewingCode" />
