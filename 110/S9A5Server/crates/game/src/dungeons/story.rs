@@ -3,6 +3,50 @@ use resources::{items::ItemCatalog, pvf::Archive};
 use std::collections::VecDeque;
 
 #[test]
+fn post_boss_retirement_preserves_an_already_passed_legacy_room() -> Result<()> {
+    let mut dungeon = SoloDungeon::parse(
+        br#"{"id":17,"town":1,"area":0,"allow_backtracking":true,"rooms":[
+            {"cell":[0,0],"map":100,"monsters":[
+                {"ordinal":0,"template":1001,"level":1},
+                {"ordinal":6,"template":1002,"level":1,"nonblocking":true}]},
+            {"cell":[1,0],"map":101},
+            {"cell":[2,0],"map":102,"monsters":[{"ordinal":0,"template":1003,"level":1,"boss":true}]}]}"#,
+        &ItemCatalog::default(),
+    )?;
+    let room = std::sync::Arc::make_mut(&mut dungeon.rooms[0]);
+    room.monsters[0].boss = true;
+    room.monsters[1].cinematic_retirement = true;
+    let mut run = Run::new(13, 1, &dungeon);
+    run.confirm_loaded();
+    let keys = run.keys().to_vec();
+    run.kill(&dungeon, keys[0], 2, true, false)?;
+    assert!(run.kill(&dungeon, keys[1], 2, false, true)?.is_none());
+    run.walk(&dungeon, [1, 0])?;
+    assert_eq!(run.visited[&0].killed, BTreeSet::from([keys[0]]));
+
+    let room = std::sync::Arc::make_mut(&mut dungeon.rooms[0]);
+    room.monsters[1].nonblocking = false;
+    room.post_boss_retirement = Some(6);
+    let ledger = run.experience.clone();
+    run.resume(&dungeon, 3)?;
+    assert_eq!(run.current_map(), 101);
+    assert_eq!(run.visited[&0].killed, BTreeSet::from([keys[0]]));
+    run.confirm_loaded();
+    run.walk(&dungeon, [0, 0])?;
+    assert_eq!(run.current_map(), 100);
+    assert!(run.defeated_actor(keys[0]) && run.defeated_actor(keys[1]));
+    assert!(run.ground.is_empty());
+    assert_eq!(run.experience, ledger);
+    run.confirm_loaded();
+    let saved = run.clone();
+    assert!(run.kill(&dungeon, keys[1], 4, false, true)?.is_none());
+    assert_eq!(run, saved);
+    run.walk(&dungeon, [1, 0])?;
+    run.validate_route(&dungeon)?;
+    Ok(())
+}
+
+#[test]
 fn timed_story_warp_preserves_both_visited_room_histories() -> Result<()> {
     let mut dungeon = SoloDungeon::parse(
         br#"{"id":17,"town":1,"area":0,"rooms":[

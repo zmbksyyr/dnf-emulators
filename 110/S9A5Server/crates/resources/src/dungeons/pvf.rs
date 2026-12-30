@@ -688,6 +688,7 @@ impl SoloDungeon {
                 immediate_origin: false,
                 post_clear_scenes,
                 epilogue_retirement,
+                post_boss_retirement: None,
                 return_gate,
                 return_movie,
                 boss_retirements,
@@ -698,6 +699,14 @@ impl SoloDungeon {
                 object_rewards: room_object_rewards,
                 scripted_clear_delay_ms,
             };
+            if entrance.maze_quest == Some(21180) && config.id == 100003349 && map == 100009061
+                && death::cloud_scene_exit(&mut scene, &path, tokens, &room).unwrap_or(false)
+            {
+                let actor = &mut room.monsters[6];
+                actor.nonblocking = false;
+                actor.experience = 0;
+                room.post_boss_retirement = Some(actor.ordinal);
+            }
             if entrance.maze_quest.is_some() && tutorial.is_none() && !tournament
                 && room.layers.is_empty() && room.object_rewards.is_empty() && scripted_clear_delay_ms.is_none()
                 && room.enemies().count() == 1 && room.monsters.iter().any(|m| m.nonblocking && m.cinematic_retirement)

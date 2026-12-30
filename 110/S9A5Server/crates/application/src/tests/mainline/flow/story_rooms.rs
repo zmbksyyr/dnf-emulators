@@ -1880,6 +1880,162 @@ fn v50_story_21172_retires_six_without_counting_the_dummy() -> Result<()> {
 }
 
 #[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 21180 前置房的首领、无奖励退场与过门时序"]
+fn v50_story_21180_checks_the_scene_exit_before_and_after_retirement() -> Result<()> {
+    const QUEST: u16 = 21180;
+    const DUNGEON: u32 = 100003349;
+    const MAP: u32 = 100009061;
+    let (mut app, mut s) = story_start_from(QUEST, 110, 3, None)?;
+    app.resources.catalog.fame = 23259;
+    let hero = s.selected.context("缺少剧情角色")?;
+    let d = app.resources.solo_dungeons[&DUNGEON].iter().find(|route| {
+        route.story_quest() == Some(u32::from(QUEST)) && route.designated_difficulty() == Some(2)
+    }).context("缺少原生剧情难度2")?;
+    let room_index = d.rooms.iter().position(|room| room.map == MAP).context("缺少剧情前置房")?;
+    let room = &d.rooms[room_index];
+    assert_eq!(room.cell, [3, 0]);
+    assert_eq!(room.monsters.iter().map(|m| (m.ordinal, m.template)).collect::<Vec<_>>(), [
+        (0, 109015765), (1, 75099), (2, 109016067), (3, 109016061),
+        (4, 109016060), (5, 109016168), (6, 109015766),
+    ]);
+    assert!(room.monsters[0].boss && !room.monsters[0].nonblocking);
+    assert!(room.monsters[1].cinematic_retirement && room.monsters[2..6].iter().all(|m| m.nonblocking));
+    assert_eq!(room.post_boss_retirement, Some(6));
+    assert!(room.monsters[6].cinematic_retirement && !room.monsters[6].nonblocking);
+
+    let mut entry = [0; 25];
+    entry[..4].copy_from_slice(&DUNGEON.to_le_bytes());
+    entry[4] = 2;
+    entry[16..20].copy_from_slice(&u32::from(QUEST).to_le_bytes());
+    let mut door = [0; 118];
+    door[..2].copy_from_slice(&[3, 1]);
+    let enter = |s: &mut Session| -> Result<Vec<wire::Packet>> {
+        s.loc = Location::new(d.town, d.area, 1, 1);
+        app.dispatch(s, 15, &d.selection.to_le_bytes(), 102)?;
+        app.dispatch(s, 16, &entry, 102)
+    };
+    let state = || -> Result<_> {
+        let role = app.db.get(hero)?;
+        Ok((app.db.assets(hero)?, role.level, role.experience, app.db.progress(hero, quest_progress_id(QUEST))?))
+    };
+    let report = |key: u16, reward: bool| {
+        let mut body = vec![0; if reward { 88 } else { 74 }];
+        body[..4].copy_from_slice(&u32::from(key).to_le_bytes());
+        if reward {
+            body[4..6].copy_from_slice(&hero.to_le_bytes());
+            body[30] = 1;
+        } else {
+            body[4..6].fill(255);
+            body[68] = 7;
+        }
+        body
+    };
+    let check_door = |packets: &[wire::Packet]| -> Result<()> {
+        assert_eq!(packets[0], wire::a(45, [1]));
+        let map = packets.iter().find(|p| p.kind == 0 && p.id == 29).context("过门缺少目标地图")?;
+        assert_eq!((map.body[..2].to_vec(), wire::u32at(&map.body, 32)?), (vec![3, 1], 100009062));
+        Ok(())
+    };
+
+    for (confirm_exit, reload) in [(false, false), (false, true), (true, true)] {
+        enter(&mut s)?;
+        reach_room(&app, &mut s, d, room_index)?;
+        let run = s.solo.as_ref().unwrap();
+        assert_eq!((run.current_map(), run.difficulty, run.keys().len()), (MAP, 2, 7));
+        let keys = run.keys().to_vec();
+        let before_boss = s.solo.clone();
+        let before_award = state()?;
+        assert!(app.dispatch(&mut s, 45, &door, 102).is_err());
+        assert_eq!(s.solo, before_boss);
+        assert_eq!(app.db.solo_run(hero, DUNGEON)?, before_boss);
+        assert_eq!(state()?, before_award);
+        if !reload {
+            // 原生退场影片以首领归零为条件。提前报告不能记作影片已经完成。
+            assert!(app.dispatch(&mut s, 39, &report(keys[6], false), 102).is_err());
+            assert_eq!(s.solo, before_boss);
+            assert_eq!(app.db.solo_run(hero, DUNGEON)?, before_boss);
+            assert_eq!(state()?, before_award);
+        }
+
+        let boss = app.dispatch(&mut s, 39, &report(keys[0], true), 102)?;
+        assert_eq!(boss[0], wire::a(39, [1]));
+        assert_eq!(wire::u16at(&boss[1].body, 0)?, keys[0]);
+        assert!(!boss.iter().any(|p| p.kind == 0 && p.id == 31));
+        assert!(s.solo.as_ref().unwrap().defeated_actor(keys[0]));
+        let after_boss = s.solo.clone();
+        let after_award = state()?;
+
+        // 演出目标的带奖励报告不能替代随后合法的无奖励退场。
+        assert!(app.dispatch(&mut s, 39, &report(keys[6], true), 102).is_err());
+        assert_eq!(s.solo, after_boss);
+        assert_eq!(app.db.solo_run(hero, DUNGEON)?, after_boss);
+        assert_eq!(state()?, after_award);
+        for _ in 0..2 {
+            let expected = [wire::a(39, [1]), wire::solo::monster_drops(hero, keys[1], &[], &app.resources.items)?];
+            assert_eq!(app.dispatch(&mut s, 39, &report(keys[1], false), 102)?, expected);
+            assert_eq!(state()?, after_award);
+        }
+        // 阵营0的四个对象均无需作为门的击杀条件，且任何报告都不能产生收益。
+        for &key in &keys[2..6] {
+            let before = s.solo.clone();
+            assert!(app.dispatch(&mut s, 39, &report(key, true), 102).is_err());
+            if let Ok(reply) = app.dispatch(&mut s, 39, &report(key, false), 102) {
+                assert_eq!(reply, [wire::a(39, [1]), wire::solo::monster_drops(hero, key, &[], &app.resources.items)?]);
+            }
+            assert_eq!(s.solo, before);
+            assert_eq!(app.db.solo_run(hero, DUNGEON)?, before);
+            assert_eq!(state()?, after_award);
+        }
+
+        if confirm_exit {
+            let empty = wire::solo::monster_drops(hero, keys[6], &[], &app.resources.items)?;
+            let expected = [wire::a(39, [1]), empty];
+            assert_eq!(app.dispatch(&mut s, 39, &report(keys[6], false), 102)?, expected);
+            assert!(s.solo.as_ref().unwrap().defeated_actor(keys[6]));
+            let saved = s.solo.clone();
+            assert_eq!(app.db.solo_run(hero, DUNGEON)?, saved);
+            assert_eq!(app.dispatch(&mut s, 39, &report(keys[6], false), 102)?, expected);
+            assert_eq!(app.db.solo_run(hero, DUNGEON)?, saved);
+            assert_eq!(s.solo, saved);
+            assert_eq!(state()?, after_award);
+        }
+        let before_reload = s.solo.clone().unwrap();
+        assert_eq!(before_reload.defeated_actor(keys[6]), confirm_exit);
+        if reload {
+            s = login(&app, 11, 1).0;
+            let resumed = enter(&mut s)?;
+            let map = resumed.iter().find(|p| p.kind == 0 && p.id == 29).context("重选缺少原图")?;
+            assert_eq!((wire::u32at(&map.body, 32)?, map.body[36]), (MAP, 7));
+            assert_eq!(map.body[37..37 + 7 * 22].chunks_exact(22).map(|row| row[21]).collect::<Vec<_>>(), [0, 1, 1, 1, 1, 1, 0]);
+            let loaded = app.dispatch(&mut s, 37, &[], 102)?;
+            let run = s.solo.as_ref().unwrap();
+            assert_eq!((run.id, run.current_map(), run.keys()), (before_reload.id, MAP, keys.as_slice()));
+            assert!(run.defeated_actor(keys[0]));
+            assert_eq!(run.defeated_actor(keys[6]), confirm_exit);
+            assert!(loaded.iter().any(|p| p.kind == 0 && p.id == 38 && wire::u16at(&p.body, 0).ok() == Some(keys[0])));
+            let empty = wire::solo::monster_drops(hero, keys[6], &[], &app.resources.items)?;
+            assert_eq!(loaded.contains(&empty), confirm_exit);
+            assert_eq!(app.db.solo_run(hero, DUNGEON)?.as_ref(), Some(run));
+            assert_eq!(state()?, after_award);
+        }
+
+        let before_door = s.solo.clone();
+        let result = app.dispatch(&mut s, 45, &door, 102);
+        if confirm_exit {
+            check_door(&result.context("合法无奖励退场后仍无法过门")?)?;
+        } else {
+            assert!(result.is_err(), "未确认序号6退场即能通过剧情房间");
+            assert_eq!(s.solo, before_door);
+            assert_eq!(app.db.solo_run(hero, DUNGEON)?, before_door);
+        }
+        assert_eq!(state()?, after_award);
+        app.dispatch(&mut s, 42, &[], 102)?;
+        assert!(app.db.solo_run(hero, DUNGEON)?.is_none());
+    }
+    Ok(())
+}
+
+#[test]
 #[ignore = "需要原生任务资源，核对 13473 五名独立敌人与同模板随从"]
 fn v50_story_13473_keeps_the_first_five_enemies_separate() -> Result<()> {
     clear_airship(13473, 100002918, 100005825, &[17], 5, 13476)

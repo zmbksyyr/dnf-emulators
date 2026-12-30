@@ -52,6 +52,51 @@ pub fn death_movies(
     Ok(movies)
 }
 
+// 白云溪谷该中间房的六名电影演员中，只有阵营100的普通演员需要确认退场。
+pub(super) fn cloud_scene_exit(
+    scene: &mut maps::SceneScripts<'_>, path: &str, map: &[Token], room: &super::Room,
+) -> Result<bool> {
+    let fields: Vec<_> = sections(map).collect();
+    if room.map != 100009061 || !room.layers.is_empty()
+        || super::field(&fields, "[monster team]").iter().map(|t| (t.kind, t.value))
+            .ne([100, 100, 0, 0, 0, 0, 100].map(|v| (0, v)))
+        || room.monsters.iter().map(|m| m.template).ne([
+            109015765, 75099, 109016067, 109016061, 109016060, 109016168, 109015766,
+        ])
+        || room.monsters.iter().enumerate().any(|(i, m)| m.ordinal != i as u32 || m.ai_character
+            || m.deferred_parent.is_some() || m.boss != (i < 2)
+            || m.nonblocking != (i != 0) || m.cinematic_retirement != (i != 0))
+    {
+        return Ok(false);
+    }
+    let action = cinematic::map_action(scene, path, map)?;
+    let steps: Vec<_> = sections(&action).collect();
+    let blocks: Vec<_> = steps.split_inclusive(|(tag, _)| matches!(*tag, "[/TRIGGER]" | "[/BEHAVIOR]")).collect();
+    let [start, intro, trigger, outro, ..] = blocks.as_slice() else { return Ok(false) };
+    let Some(opening) = super::actions::movie(intro).filter(|_| super::actions::startup(start)) else { return Ok(false) };
+    let Some(ending) = super::actions::movie(outro) else { return Ok(false) };
+    let [
+        ("[TRIGGER]", []), ("[LIMIT]", [limit]), ("[WHICH MONSTER]", []),
+        ("[CHECKUP]", []), ("[IS INDEX]", [boss]), ("[/IS INDEX]", []), ("[/CHECKUP]", []),
+        ("[CHECKED NO]", []), ("[==]", [remaining]), ("[DO BEHAVIOR]", [owner, first]),
+        ("[DO BEHAVIOR]", [next_owner, next]), ("[/TRIGGER]", []),
+    ] = *trigger else { return Ok(false) };
+    let number = |token: &Token, value| token.kind == 0 && token.value == value;
+    if positive(opening) != Some(16825) || positive(ending) != Some(16826)
+        || positive(boss) != Some(109015765) || !number(limit, 1) || !number(remaining, 0)
+        || word(owner) != Some("ME") || !number(first, 1)
+        || word(next_owner) != Some("ME") || !number(next, 2)
+    {
+        return Ok(false);
+    }
+    let opening = cinematic::read_movie(scene, opening)?;
+    let ending = cinematic::read_movie(scene, ending)?;
+    Ok(cinematic::matches_sequence(&opening, room.map, &[])?
+        && cinematic::matches_sequence(&ending, room.map, &[
+            (1, false), (4, false), (5, false), (2, false), (3, false), (6, false),
+        ])?)
+}
+
 // 只在已知任务和末图中按摆放顺序划分。首领之前的普通敌人各自结算，不能按模板合并。
 pub(super) fn fixed_followers(quest: u32, dungeon: u32, map: &[Token], room: &super::Room) -> Option<u32> {
     let actors = &room.monsters;

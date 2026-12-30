@@ -115,6 +115,9 @@ pub struct Room {
     /// 原图等候的尾声演员，只接受电影指定的无奖励撤场。
     #[serde(skip)]
     pub epilogue_retirement: Option<u32>,
+    /// 首领倒下后必须确认无奖励退场，才能离开当前剧情房间的演员序号。
+    #[serde(skip)]
+    pub post_boss_retirement: Option<u32>,
     /// 原图击杀此序号后进入演出，末层切回原图继续战斗。
     #[serde(skip)]
     pub return_gate: Option<u32>,
