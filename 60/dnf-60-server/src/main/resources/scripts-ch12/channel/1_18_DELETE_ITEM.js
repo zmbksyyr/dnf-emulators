@@ -14,8 +14,12 @@ function handle(s, pkt) {
   if (!s.ch) return;
   const space = pkt.u8();
   const n = pkt.u8();
-  const fail = () => s.reply(P.C2S.DELETE_ITEM, writer().u8(0).u8(23).u8(space));
-  if ((space !== inv.WIRE.BAG && space !== inv.WIRE.AVATAR) || n < 1 || n > 100) return fail();
+  const fail = (reason, detail) => {
+    log.warn('DELETE_ITEM fail space=' + space + ' n=' + n + ' reason=' + reason
+      + ' inDungeon=' + P.inDungeon(s) + (detail ? ' ' + detail : ''));
+    s.reply(P.C2S.DELETE_ITEM, writer().u8(0).u8(23).u8(space));
+  };
+  if ((space !== inv.WIRE.BAG && space !== inv.WIRE.AVATAR) || n < 1 || n > 100) return fail('badHeader');
   const dbSpace = inv.wireToSpace(space);
   const slotMin = space === inv.WIRE.AVATAR ? 0 : 3;
   const req = [];
@@ -23,16 +27,25 @@ function handle(s, pkt) {
   for (let i = 0; i < n; i++) req.push({ reason: pkt.u16(), slot: pkt.u16(), itemId: pkt.u32(), amount: pkt.u32() });
   for (const e of req) {
     const row = inv.liveRow(s, dbSpace, e.slot);
-    if (!row || row.itemId !== e.itemId || e.slot < slotMin || seen.has(e.slot)) return fail();
+    const reqInfo = 'req=' + e.reason + ':' + e.slot + '/' + e.itemId + 'x' + e.amount;
+    if (!row) return fail('emptySlot', reqInfo);
+    const rowInfo = reqInfo + ' row=' + row.itemId + 'x' + row.count + (inv.isLocked(row) ? ' locked' : '');
+    if (row.itemId !== e.itemId) return fail('itemMismatch', rowInfo);
+    if (e.slot < slotMin) return fail('badSlot', rowInfo);
+    if (seen.has(e.slot)) return fail('dupSlot', rowInfo);
     seen.add(e.slot);
     const def = inv.itemDef(row.itemId);
     const eq = inv.isEquipment(row.itemId);
-    if (!def || inv.isLocked(row) || !(e.amount > 0) || e.amount > row.count || (eq && e.amount !== 1)) return fail();
+    if (!def) return fail('noDef', rowInfo);
+    if (inv.isLocked(row)) return fail('locked', rowInfo);
+    if (!(e.amount > 0) || e.amount > row.count) return fail('badAmount', rowInfo);
+    if (eq && e.amount !== 1) return fail('equipAmount', rowInfo);
     if (e.reason === 1) {
-      if (!def.canDestroy()) return fail();
+      if (!def.canDestroy()) return fail('cantDestroy', rowInfo);
     } else if (e.reason === 2) {
-      if (!P.inDungeon(s) || eq) return fail();
-    } else return fail();
+      if (!P.inDungeon(s)) return fail('notInDungeon', rowInfo);
+      if (eq) return fail('equipInDungeon', rowInfo);
+    } else return fail('badReason', rowInfo);
   }
   const w = writer().u8(1).u8(space).u8(req.length);
   for (const e of req) {

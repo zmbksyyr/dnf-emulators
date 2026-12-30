@@ -122,6 +122,42 @@ static void InstallDiagHooks(HMODULE hExe) {
             }
         }
     }
+    // Unpacked 2011 CN A12 DNF.exe sub_D73E40 (channel description lookup called from sub_D74250):
+    // When a channel name is not found in ChannelScript.pvf's vector ([this+14096]), the fallback
+    // path at 0x00D73FE7 initializes an empty std::wstring (_Myres=7, _Mysize=0, _Buf[0]=0) and
+    // then literally executes `push ebx (0); call _wcslen` at 0x00D73FF1..0x00D73FF6, crashing
+    // deterministically with 0xC0000005 at DNF.exe+0xB15371 (0x00F15371).
+    // Replacing 0x00D73FF6..0x00D74006 (17 bytes: call _wcslen; add esp,8; push eax; push ebx;
+    // mov ecx,esi; call sub_403F10) with `add esp,8` + 14 NOPs cleans both sub_4807C0 and
+    // `push ebx` args and falls straight into the epilogue returning the valid empty wstring.
+    if (VirtualQuery((void*)0x00D73FE7, &mbi, sizeof(mbi)) && mbi.State == MEM_COMMIT) {
+        static const BYTE kExpected[32] = {
+            0xC7, 0x46, 0x18, 0x07, 0x00, 0x00, 0x00, // mov dword ptr [esi+18h], 7
+            0x89, 0x5E, 0x14,                         // mov [esi+14h], ebx
+            0x53,                                     // push ebx (0)
+            0x66, 0x89, 0x5E, 0x04,                   // mov [esi+4], bx
+            0xE8, 0x72, 0x13, 0x1A, 0x00,             // call _wcslen
+            0x83, 0xC4, 0x08,                         // add esp, 8
+            0x50,                                     // push eax
+            0x53,                                     // push ebx
+            0x8B, 0xCE,                               // mov ecx, esi
+            0xE8, 0x09, 0xFF, 0x68, 0xFF              // call sub_403F10
+        };
+        if (memcmp((const void*)0x00D73FE7, kExpected, sizeof(kExpected)) == 0) {
+            BYTE patch[17];
+            patch[0] = 0x83; patch[1] = 0xC4; patch[2] = 0x08; // add esp, 8
+            memset(patch + 3, 0x90, sizeof(patch) - 3);        // 14 NOPs
+            DWORD oldProt = 0;
+            if (VirtualProtect((void*)0x00D73FF6, sizeof(patch), PAGE_EXECUTE_READWRITE, &oldProt)) {
+                memcpy((void*)0x00D73FF6, patch, sizeof(patch));
+                VirtualProtect((void*)0x00D73FF6, sizeof(patch), oldProt, &oldProt);
+                FlushInstructionCache(GetCurrentProcess(), (void*)0x00D73FF6, sizeof(patch));
+                HostLog("[core-a12][ui] Patched sub_D73E40 wcslen(NULL) crash at 0x00D73FF6");
+            }
+        } else {
+            HostLog("[core-a12][ui] sub_D73E40 signature mismatch at 0x00D73FE7; skip patch");
+        }
+    }
 }
 
 static void InitPluginsDir(HMODULE hSelf) {

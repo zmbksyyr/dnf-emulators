@@ -224,7 +224,7 @@ function dungeonInfoBody(d) {
  * @param {Room} room
  * @returns {PacketWriter}
  */
-function enterRoomBody(room, revisit) {
+function enterRoomBody(room, revisit, objectDrops) {
   // 2011 CN A12 0:29 (0x0044E030): mode=0 表示重访已进入过的房间（仅 8 字节，客户端保留已死怪物与已破坏建筑等状态）
   if (revisit) {
     return writer().u8(room.x).u8(room.y).u32(12345).u8((room.hellDifficulty || 0) & 0xFF).u8(0);
@@ -242,7 +242,15 @@ function enterRoomBody(room, revisit) {
     w.u16(hw).u32(m.spawnIndex >>> 0).u16(m.objId).u16(m.monsterId)
       .u8(Math.max(1, Math.min(255, m.level))).u8(m.kind !== undefined ? m.kind : m.role).u8(hid).u8(0);
   }
-  w.u8(0).u8(hellFlag);
+  // 2011 CN A12 0:29 (0x0044E5B8): u8 count + N×(u8 binding, u16 uid, u32 itemId, u32 addInfo, u16 dur, u8 upg, u16 upgVal) + u8 hellEnabled
+  const dropsList = objectDrops && objectDrops.length ? objectDrops.slice(0, 250) : [];
+  w.u8(dropsList.length);
+  for (const o of dropsList) {
+    const addInfo = (o.itemId === 0 || !(o.durability > 0)) ? (o.count >>> 0) : 0;
+    w.u8(o.binding & 0xFF).u16(o.obj & 0xFFFF).u32(o.itemId >>> 0)
+      .u32(addInfo >>> 0).u16((o.durability || 0) & 0xFFFF).u8(0).u16(0);
+  }
+  w.u8(hellFlag);
   return w;
 }
 
@@ -1291,11 +1299,17 @@ function enter(s, dungeonId, difficulty, mode) {
     appearRule = null;
     inst = pvf.dungeons.buildInstance(dungeonId, diff);
   }
-  // 兼容旧版 jar（DungeonCatalog 解析多 [maze info] 会混入分支迷宫的起点/Boss，导致默认网格下无门）：重抽直到起点与 Boss 房门掩码均非 0。
+  // 兼容旧版 jar：
+  // 1) DungeonCatalog 解析多 [maze info] 会混入分支迷宫的起点/Boss，导致默认网格下无门；
+  // 2) 部分副本（如石巨人塔 2003/2010 等 31 个副本）存在与起点同门掩码但无 [dungeon start area] 的普通房，
+  //    随到该房时人物会卡在画面左上角空中 (0,0)。重抽并在兜底时用 buildQuestMazeInstance 选带出生区的起点房。
   if (inst && !questMaze && !tutorial && !isTower && !isAltar && def && (def.gridWidth * def.gridHeight > 1)) {
+    const poolAll = Array.from(pvf.dungeons.mapPool(dungeonId) || []);
+    const hasStartAreaFor = (gate) => poolAll.some(m => !m.isBossMap && (m.capableGateMask & gate) === gate && mapHasStartArea(m.id));
     const okInst = (x) => {
       const sr = x.startRoom();
       if (!sr || sr.gateMask === 0) return false;
+      if (hasStartAreaFor(sr.gateMask) && !mapHasStartArea(sr.mapId)) return false;
       if (x.hasBossRoom) {
         const br = x.bossRoom();
         if (!br || br.gateMask === 0) return false;
@@ -1306,7 +1320,15 @@ function enter(s, dungeonId, difficulty, mode) {
       const cand = pvf.dungeons.buildInstance(dungeonId, diff);
       if (cand) inst = cand;
     }
-    if (!okInst(inst)) log.warn('副本起点/Boss门掩码仍为 0', dungeonId, 'start=', inst.startX, inst.startY, 'boss=', inst.bossX, inst.bossY);
+    if (!okInst(inst)) {
+      const rawDgnF = String(pvf.text(def.path) || '');
+      const mazesF = splitDungeonMazes(rawDgnF);
+      if (mazesF.length) {
+        const fb = buildQuestMazeInstance(def, diff, mazesF[0], null, null);
+        if (fb && okInst(fb)) inst = fb;
+      }
+    }
+    if (!okInst(inst)) log.warn('副本起点/Boss门掩码或出生区仍为异常', dungeonId, 'start=', inst.startX, inst.startY, 'map=', inst.startRoom() && inst.startRoom().mapId, 'boss=', inst.bossX, inst.bossY);
   }
   if (!inst) {
     s.reply(P.C2S.SELECT_DUNGEON, writer().u8(0).u8(0x08));
@@ -1384,6 +1406,7 @@ function enter(s, dungeonId, difficulty, mode) {
 
   const start = inst.startRoom();
   if (!isAltar) consumeRoomFatigue(s, start);
+  let startRoomBody = null;
   if (start) {
     inst.currentX = start.x;
     inst.currentY = start.y;
@@ -1393,7 +1416,9 @@ function enter(s, dungeonId, difficulty, mode) {
       const seed = (d.startMs + start.mapId * 31) >>> 0;
       s.notify(altar.N_ALTAR_START_MAP, altar.startMapBody(start, seed));
     } else {
-      s.notify(N.START_MAP, enterRoomBody(start));
+      const objDrops = (!isTower && !tutorial) ? require('drops').rollRoomObjectDrops(s, d, start) : [];
+      startRoomBody = enterRoomBody(start, false, objDrops);
+      s.notify(N.START_MAP, startRoomBody);
     }
   }
   if (!tutorial && dungeonId > 0 && dungeonId < 10000 && !ch.dungeons.has(dungeonId)) {
@@ -1405,7 +1430,7 @@ function enter(s, dungeonId, difficulty, mode) {
     server.post(sid, 'dungeon', 'followEnter', s.id, {
       dungeonId, difficulty: diff, mode: mode | 0, tutorial, hostSlot: d.hostSlot, actors: actors || [],
       basisLevel: inst.basisLevel, expMult: inst.expIncreasingPoint, partyId: d.partyId,
-      info: bytesToArray(info.toBytes()), room: start ? bytesToArray(enterRoomBody(start).toBytes()) : null,
+      info: bytesToArray(info.toBytes()), room: startRoomBody ? bytesToArray(startRoomBody.toBytes()) : null,
       usesFatigue: d.usesFatigue, weaknessExempt: d.weaknessExempt,
     });
   }
@@ -1631,9 +1656,10 @@ function moveRoom(s, x, y, fromSid) {
     log.info('A12 祭坛换房 ->', room.x, room.y, 'mapId', room.mapId);
     return;
   }
-  const body = enterRoomBody(room, revisit);
+  const objDrops = (!revisit && !d.altar && !d.tower && !d.tutorial) ? require('drops').rollRoomObjectDrops(s, d, room) : [];
+  const body = enterRoomBody(room, revisit, objDrops);
   s.notify(N.START_MAP, body);
-  log.info('A12 MOVE_MAP ->', room.x, room.y, 'mapId', room.mapId, 'revisit', revisit, 'mobs', room.aliveMonsters.length);
+  log.info('A12 MOVE_MAP ->', room.x, room.y, 'mapId', room.mapId, 'revisit', revisit, 'mobs', room.aliveMonsters.length, 'objDrops', objDrops.length);
   // 重访发 mode=0 时客户端保留本地房间状态（已破坏建筑不会复活），无需重放 0:38（0:38 只作用于怪物/APC）。
   const destroyed = revisit ? [] : Array.from(room.destroyedObjects).map(Number);
   for (const id of destroyed) s.notify(N.DIE_MONSTER, deathNoDropBody(id));

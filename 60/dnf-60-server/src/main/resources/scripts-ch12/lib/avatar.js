@@ -114,4 +114,246 @@ function disjointAvatar(s, slot, key) {
   return { ok: true, yields: got, space };
 }
 
-module.exports = { MAX_SOCKETS, isAvatar, sockets, writeSockets, addSocket, useEmblem, disjointAvatar };
+// ---------------------------------------------------------------------------
+// 102 COMPOUND_AVATAR（A12 handlers/avatar_compound.cpp + avatar_compound.h）
+// ---------------------------------------------------------------------------
+
+const COMPOUND_PARTS = ['hat', 'hair', 'face', 'coat', 'pants', 'shoes', 'neck', 'belt'];
+let _compoundCache = null;
+let _upperBonusCache = null;
+
+function upperBindCubeBonus() {
+  if (_upperBonusCache !== null) return _upperBonusCache;
+  const t = T();
+  const toks = t.tokens('etc/serverparameter.etc') || [];
+  let val = 0;
+  for (let i = 0; i + 1 < toks.length; i++) {
+    if (toks[i] === '[upper bind cube rate bonus]') {
+      const n = t.num(toks[i + 1]);
+      val = (n != null && n >= 0 && n <= 10000) ? n : 0;
+      break;
+    }
+  }
+  _upperBonusCache = val;
+  return val;
+}
+
+function compoundTableIndex() {
+  if (_compoundCache) return _compoundCache;
+  const t = T();
+  const map = {};
+  const toks = t.tokenize(pvf.text('etc/compoundavatar.etc') || '');
+  for (let i = 0; i + 1 < toks.length; i += 2) {
+    const id = t.num(toks[i]);
+    const file = t.unquote(toks[i + 1]);
+    if (id > 0 && file) map[id] = file;
+  }
+  _compoundCache = { index: map, rules: {} };
+  return _compoundCache;
+}
+
+function parseCompoundRule(text) {
+  const t = T();
+  const toks = t.tokenize(text || '');
+  const rule = {
+    valid: false,
+    grade: 0,
+    upperGrade: 0,
+    parts: COMPOUND_PARTS.map(() => ({ rate: 0, upperRate: 0, rare: [], normal: [] })),
+    materials: [],
+    upperMaterials: [],
+  };
+  for (let i = 0; i < toks.length; i++) {
+    const tag = toks[i];
+    if (tag === '[grade]' || tag === '[upper grade]') {
+      const n = t.num(toks[++i]);
+      if (n == null || n < 0) return rule;
+      if (tag === '[grade]') rule.grade = n; else rule.upperGrade = n;
+    } else if (tag === '[rare rate]' || tag === '[upper rare rate]') {
+      const upper = tag === '[upper rare rate]';
+      const end = upper ? '[/upper rare rate]' : '[/rare rate]';
+      for (++i; i < toks.length && toks[i] !== end; i += 2) {
+        const pName = t.unquote(toks[i]);
+        const pIdx = COMPOUND_PARTS.indexOf(pName);
+        const rate = t.num(toks[i + 1]);
+        if (pIdx < 0 || rate == null || rate < 0 || rate > 10000) return rule;
+        if (upper) rule.parts[pIdx].upperRate = rate; else rule.parts[pIdx].rate = rate;
+      }
+      if (i >= toks.length) return rule;
+    } else {
+      const isMat = tag === '[material]';
+      const isUpperMat = tag === '[material_upper]';
+      let pIdx = -1;
+      if (!isMat && !isUpperMat) {
+        pIdx = COMPOUND_PARTS.findIndex(n => tag === '[' + n + ' avatar]');
+        if (pIdx < 0) continue;
+      }
+      const count = t.num(toks[++i]);
+      if (count == null || count < 0 || count > 10000) return rule;
+      const end = '[/' + tag.substring(1);
+      let rows = 0;
+      for (++i; i < toks.length && toks[i] !== end; i += 2, rows++) {
+        const item = t.num(toks[i]);
+        const weight = t.num(toks[i + 1]);
+        if (!item || !weight || weight <= 0) return rule;
+        if (isMat) rule.materials.push({ itemId: item, count: weight });
+        else if (isUpperMat) rule.upperMaterials.push({ itemId: item, count: weight });
+        else if (rows < count) rule.parts[pIdx].rare.push({ itemId: item, weight });
+        else rule.parts[pIdx].normal.push({ itemId: item, weight });
+      }
+      if (i >= toks.length || rows < count || ((isMat || isUpperMat) && rows !== count)) return rule;
+    }
+  }
+  rule.valid = rule.grade > 0 && rule.upperGrade > 0 && rule.materials.length > 0;
+  return rule;
+}
+
+function compoundRuleForJob(job) {
+  const c = compoundTableIndex();
+  const key = Number(job) + 1;
+  if (Object.prototype.hasOwnProperty.call(c.rules, key)) return c.rules[key];
+  const file = c.index[key];
+  if (!file) { c.rules[key] = null; return null; }
+  const text = pvf.text('etc/' + file) || pvf.text('etc/' + file.toLowerCase()) || '';
+  const r = parseCompoundRule(text);
+  c.rules[key] = r.valid ? r : null;
+  return c.rules[key];
+}
+
+function readAvatarAbilityCount(itemId) {
+  const t = T();
+  const toks = t.itemTokens(itemId) || [];
+  let count = 0;
+  for (let i = 0; i < toks.length; i++) {
+    if (toks[i] !== '[avatar select ability]') continue;
+    for (++i; i < toks.length && toks[i] !== '[/avatar select ability]';) {
+      const width = toks[i] === '`[SKILL_LEVEL]`' ? 4 : 3;
+      if (toks.length - i < width) return -1;
+      count++;
+      i += width;
+    }
+    if (i >= toks.length) return -1;
+  }
+  return count;
+}
+
+function pickWeighted(pool) {
+  let total = 0;
+  for (const r of pool) total += r.weight;
+  if (total <= 0) return 0;
+  let roll = util.random(0, total - 1);
+  for (const r of pool) {
+    if (roll < r.weight) return r.itemId;
+    roll -= r.weight;
+  }
+  return 0;
+}
+
+/**
+ * 102 时装合成（A12 Handle_COMPOUND_AVATAR）。
+ * @param {Session} s
+ * @param {{toolSlot:number, firstSlot:number, firstItem:number, secondSlot:number, secondItem:number, requestedItem:number, option:number, random:number, mode:number}} req
+ * @returns {{ok:boolean, error?:number, consumed?:Array<{wire:number,slot:number,count:number}>, result?:Object}}
+ */
+function compoundAvatar(s, req) {
+  const I = inv();
+  if (!s.ch || P.inDungeon(s)) return { ok: false, error: 17 };
+  if (req.toolSlot < 3 || req.toolSlot > 231 || req.firstSlot > 104 || req.secondSlot > 104 ||
+      req.firstSlot === req.secondSlot || !req.firstItem || !req.secondItem ||
+      req.option > 99 || (req.random !== 0 && req.random !== 1) || (req.mode !== 0 && req.mode !== 1)) {
+    return { ok: false, error: 17 };
+  }
+  const first = avatarRow(s, req.firstSlot, req.firstItem);
+  const second = avatarRow(s, req.secondSlot, req.secondItem);
+  const tool = I.liveRow(s, I.SPACE.BAG, req.toolSlot);
+  if (!first || !second || !tool) return { ok: false, error: 22 };
+  if (I.isLocked(first) || I.isLocked(second)) return { ok: false, error: 23 };
+
+  const fDef = I.itemDef(first.itemId);
+  const sDef = I.itemDef(second.itemId);
+  if (!fDef || !sDef || !fDef.isEquipment() || !sDef.isEquipment()) return { ok: false, error: 23 };
+
+  const job = Number(s.ch.job);
+  const rule = compoundRuleForJob(job);
+  if (!rule || fDef.wearSlot < 0 || fDef.wearSlot > 7 || fDef.wearSlot !== sDef.wearSlot) {
+    return { ok: false, error: 23 };
+  }
+  if (!fDef.usableBy(job) || !sDef.usableBy(job)) return { ok: false, error: 23 };
+
+  const fRarity = Number(fDef.rarity || 0);
+  const sRarity = Number(sDef.rarity || 0);
+  const fGrade = Number(fDef.grade || 0);
+  const sGrade = Number(sDef.grade || 0);
+  if (fRarity > 1 || sRarity > 1 || fGrade !== sGrade) return { ok: false, error: 23 };
+
+  const now = server.unix;
+  const fExp = Number(first.expireAt || 0);
+  const sExp = Number(second.expireAt || 0);
+  if ((fExp === 0) !== (sExp === 0)) return { ok: false, error: 23 };
+  if (fExp > 0 && (fExp <= now + 5 || sExp <= now + 5)) return { ok: false, error: 23 };
+
+  const upper = req.mode === 1;
+  const mats = upper ? rule.upperMaterials : rule.materials;
+  if (!mats.length || tool.itemId !== mats[0].itemId || tool.count < mats[0].count) {
+    return { ok: false, error: 22 };
+  }
+  if (fGrade !== rule.grade && fGrade !== rule.upperGrade) return { ok: false, error: 23 };
+
+  const part = rule.parts[fDef.wearSlot];
+  if (!part || !part.rare.length || !part.normal.length) return { ok: false, error: 23 };
+
+  let resultItem = 0;
+  if (req.random === 1) {
+    let rate = fGrade === rule.grade ? part.rate : part.upperRate;
+    if (upper) rate = Math.min(10000, rate + upperBindCubeBonus());
+    const pool = util.random(0, 9999) < rate ? part.rare : part.normal;
+    resultItem = pickWeighted(pool);
+  } else {
+    const match = part.normal.find(x => x.itemId === req.requestedItem);
+    resultItem = match ? match.itemId : 0;
+  }
+  if (!resultItem) return { ok: false, error: 23 };
+
+  const rDef = I.itemDef(resultItem);
+  if (!rDef || !rDef.isEquipment() || Number(rDef.space) !== 1 ||
+      rDef.wearSlot !== fDef.wearSlot || !rDef.usableBy(job)) {
+    return { ok: false, error: 23 };
+  }
+  const abilities = readAvatarAbilityCount(resultItem);
+  if (abilities < 0 || (abilities > 0 ? req.option >= abilities : req.option !== 0)) {
+    return { ok: false, error: 23 };
+  }
+
+  const snap = I.snapshot(s);
+  const toolNeed = mats[0].count;
+  const toolLeft = tool.count - toolNeed;
+  const fSpace = first.space, fSlot = first.slot;
+  const sSpace = second.space, sSlot = second.slot;
+  I.takeFrom(s, I.SPACE.BAG, req.toolSlot, toolNeed);
+  s.ch.items.remove(fSpace, fSlot);
+  s.ch.items.remove(sSpace, sSlot);
+
+  const dstSlot = I.firstEmptyIn(s.ch, I.SPACE.AVATAR, I.SLOTS.AVATAR[0], I.SLOTS.AVATAR[1]);
+  if (dstSlot < 0) { snap.restore(); return { ok: false, error: 4 }; }
+  const expireAt = fExp > 0 ? (fExp + sExp - now) : 0;
+  const created = s.ch.items.put([I.SPACE.AVATAR, dstSlot], I.putValues({
+    itemId: resultItem,
+    count: 1,
+    upgrade: 0,
+    durability: req.option,
+    grade: Number(rDef.grade || 0),
+    expireAt,
+    extra: null,
+  }));
+  const consumed = [
+    { wire: I.spaceToWire(I.SPACE.BAG), slot: req.toolSlot, count: toolNeed },
+    { wire: I.spaceToWire(fSpace), slot: fSlot, count: 1 },
+    { wire: I.spaceToWire(sSpace), slot: sSlot, count: 1 },
+  ];
+  return { ok: true, consumed, result: created };
+}
+
+module.exports = {
+  MAX_SOCKETS, isAvatar, sockets, writeSockets, addSocket, useEmblem, disjointAvatar,
+  compoundRuleForJob, compoundAvatar,
+};
