@@ -94,6 +94,7 @@ public static partial class Program
                 typeof(ILocalGuildGrowthStore),
                 typeof(ILocalGuildDungeonStore),
                 typeof(ILocalGuildPartyDungeonStore),
+                typeof(IClient110WeeklyReceiptStore),
             })
                 builder.Services.AddSingleton(storeContract,sp=>sp.GetRequiredService<MySqlStateStore>());
         }
@@ -747,7 +748,11 @@ public static partial class Program
              client110Supplemental:BindClient110BridgeGlobals(sp,bridge110,options.Client110StrictEndgameGates)));
         if(gameplay.LocalAccountEnabled)builder.Services.AddSingleton<IHostedService>(sp=>sp.GetRequiredService<LocalGmOperatorService>());
         if(gameplay.LocalAccountEnabled)builder.Services.AddSingleton<IHostedService,LocalAuctionExpiryService>();
-        if(gameplay.LocalAccountEnabled)builder.Services.AddHostedService<OfflineReceiptArchiveService>();
+        if(gameplay.LocalAccountEnabled)
+        {
+            builder.Services.AddHostedService<OfflineReceiptArchiveService>();
+            builder.Services.AddHostedService<IdleStorageCacheService>();
+        }
     }
 
     private static bool CanCompleteHardSiroco(IServiceProvider sp)

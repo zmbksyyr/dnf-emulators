@@ -471,6 +471,27 @@ public static class Client110AssetsSkillsModule
                 || outcome.Assets is not { } assets || outcome.Move is not { } move)
                 throw new ProtocolException("Asset result omitted its committed projection");
 
+            // ACK19 exchanges the two client objects before N14 rebuilds them. Retire a
+            // moving safety indicator while the original object still occupies that slot.
+            // Use only committed endpoints (the client may omit the worn template).
+            bool wearMove = command.Client110WearMove && (move.SourceList, move.DestinationList) is (0, 3) or (3, 0);
+            LocalItemAsset? bagItem = null, wornItem = null;
+            if (wearMove)
+            {
+                ushort bagSlot = move.SourceList == 0 ? move.SourceSlot : move.DestinationSlot;
+                ushort wornSlot = move.SourceList == 3 ? move.SourceSlot : move.DestinationSlot;
+                var items = LocalItemRules.All(assets);
+                bagItem = items.SingleOrDefault(i => i.Location == 0 && i.Slot == bagSlot);
+                wornItem = items.SingleOrDefault(i => i.Location == 3 && i.Slot == wornSlot);
+                if (outcome.Result == LocalAssetsStatus.Moved && bagItem is not null && wornItem is not null
+                    && bagItem.Attributes.Locked != wornItem.Attributes.Locked)
+                {
+                    var oldSlot = wornItem.Attributes.Locked ? bagItem : wornItem;
+                    await NoticeAsync(context, packet.Sequence, Client110ItemLockPackets.ItemUnlockNoticeOpcode,
+                        Client110ItemLockPackets.ItemUnlockNotice(oldSlot.Location, oldSlot.Slot), token);
+                }
+            }
+
             await ReplyAsync(context, 19, packet.Sequence,
                 LocalAssetsPackets.MoveAccepted(move.SourceList, move.SourceSlot, move.Count, move.DestinationList, move.DestinationSlot), token);
 
@@ -560,9 +581,21 @@ public static class Client110AssetsSkillsModule
                 }
             }
 
-            if (command.Client110WearMove && (move.SourceList, move.DestinationList) is (0,3) or (3,0))
+            if (wearMove)
+            {
+                // The bag UI also caches a separate per-slot sort pin. Reapply the
+                // returning item's own flag after the final bag/worn projections.
+                if (bagItem is not null && (LocalInventorySortRules.HasBagSortLock(bagItem)
+                    || wornItem is not null && LocalInventorySortRules.HasBagSortLock(wornItem)))
+                {
+                    ushort opcode = LocalInventorySortRules.HasBagSortLock(bagItem)
+                        ? Client110AssetsPackets.BagSortLockOpcode : Client110AssetsPackets.BagSortUnlockOpcode;
+                    await ReplyAsync(context, opcode, packet.Sequence,
+                        Client110AssetsPackets.BagSortLockReply(0, bagItem.Slot, accepted: true), token);
+                }
                 await SyncMoveLocksAsync(context, packet.Sequence, move,
-                    LocalItemRules.All(assets).Select(i => (i.Location, i.Slot, i.Attributes)), token);
+                    new[] { bagItem, wornItem }.OfType<LocalItemAsset>().Select(i => (i.Location, i.Slot, i.Attributes)), token);
+            }
             return new("Client110Assets" + outcome.Result);
         }
 
@@ -610,7 +643,13 @@ public static class Client110AssetsSkillsModule
             }
             .GroupBy(x => x.List);
 
-            bool twoWaySwap = command.SourceTemplate != 0 && command.DestinationTemplate != 0;
+            // A populated hover hint also occurs on a merge. Only clear and recreate
+            // objects if the committed source actually received the other item.
+            bool twoWaySwap = command.SourceTemplate != 0 && command.DestinationTemplate != 0
+                && move.DestinationSlot == command.DestinationSlot
+                && allRows.Any(r => r.Location == move.SourceList && r.Slot == move.SourceSlot
+                    && r.Template.TemplateId == command.DestinationTemplate)
+                && (command.SourceTemplate != command.DestinationTemplate || move.Count == 0);
             bool isEquipSwap = (move.SourceList, move.DestinationList) is (0, 3) or (3, 0);
             foreach (var group in slotsByList)
             {
@@ -618,6 +657,8 @@ public static class Client110AssetsSkillsModule
                 // Worn instances are restored separately, after any Mode0/Mode1 reset.
                 if (list == 3) continue;
                 ushort[] slots = group.Select(x => x.Slot).Distinct().ToArray();
+                if (list == move.DestinationList && TryGetRedirectedBagSlot(command, move, out var hovered))
+                    slots = [.. slots, hovered];
                 // Auto-unequip may nominate a stale empty bag slot. Reassert its
                 // occupant as well as the free slot actually used by the owner.
                 if (list == 0 && move.SourceList == 0 && move.DestinationList == 3
@@ -640,6 +681,15 @@ public static class Client110AssetsSkillsModule
                 await NoticeAsync(context, sequence, 14,
                     Client110AssetsPackets.OrdinaryBagDelta(list, present, cleared), token);
             }
+        }
+
+        // The native drag UI can still hold the item under the cursor after the server
+        // chooses a compatible stack elsewhere. Restore that slot on both commit and retry.
+        private static bool TryGetRedirectedBagSlot(LocalAssetMove command, LocalAssetMoveResult move, out ushort slot)
+        {
+            slot = command.DestinationSlot;
+            return move.SourceList is 2 or 12 or LocalItemRules.ExtendedPersonalCargoLocation
+                && move.DestinationList == 0 && slot is >= 3 and <= 374 && slot != move.DestinationSlot;
         }
 
         private static async ValueTask ReassertOrdinaryMoveDelta110Async(
@@ -665,7 +715,11 @@ public static class Client110AssetsSkillsModule
                 var afterBySlot = afterRows.Where(row => row.Location == list).ToDictionary(row => row.Slot);
                 var changedSlots = new HashSet<ushort>();
                 if (list == move.SourceList) changedSlots.Add(move.SourceSlot);
-                if (list == move.DestinationList) changedSlots.Add(move.DestinationSlot);
+                if (list == move.DestinationList)
+                {
+                    changedSlots.Add(move.DestinationSlot);
+                    if (TryGetRedirectedBagSlot(command, move, out var hovered)) changedSlots.Add(hovered);
+                }
 
                 foreach (var (slot, afterRow) in afterBySlot)
                 {
