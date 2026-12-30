@@ -1291,11 +1291,17 @@ function enter(s, dungeonId, difficulty, mode) {
     appearRule = null;
     inst = pvf.dungeons.buildInstance(dungeonId, diff);
   }
-  // 兼容旧版 jar（DungeonCatalog 解析多 [maze info] 会混入分支迷宫的起点/Boss，导致默认网格下无门）：重抽直到起点与 Boss 房门掩码均非 0。
+  // 兼容旧版 jar：
+  // 1) DungeonCatalog 解析多 [maze info] 会混入分支迷宫的起点/Boss，导致默认网格下无门；
+  // 2) 部分副本（如石巨人塔 2003/2010 等 31 个副本）存在与起点同门掩码但无 [dungeon start area] 的普通房，
+  //    随到该房时人物会卡在画面左上角空中 (0,0)。重抽并在兜底时用 buildQuestMazeInstance 选带出生区的起点房。
   if (inst && !questMaze && !tutorial && !isTower && !isAltar && def && (def.gridWidth * def.gridHeight > 1)) {
+    const poolAll = Array.from(pvf.dungeons.mapPool(dungeonId) || []);
+    const hasStartAreaFor = (gate) => poolAll.some(m => !m.isBossMap && (m.capableGateMask & gate) === gate && mapHasStartArea(m.id));
     const okInst = (x) => {
       const sr = x.startRoom();
       if (!sr || sr.gateMask === 0) return false;
+      if (hasStartAreaFor(sr.gateMask) && !mapHasStartArea(sr.mapId)) return false;
       if (x.hasBossRoom) {
         const br = x.bossRoom();
         if (!br || br.gateMask === 0) return false;
@@ -1306,7 +1312,15 @@ function enter(s, dungeonId, difficulty, mode) {
       const cand = pvf.dungeons.buildInstance(dungeonId, diff);
       if (cand) inst = cand;
     }
-    if (!okInst(inst)) log.warn('副本起点/Boss门掩码仍为 0', dungeonId, 'start=', inst.startX, inst.startY, 'boss=', inst.bossX, inst.bossY);
+    if (!okInst(inst)) {
+      const rawDgnF = String(pvf.text(def.path) || '');
+      const mazesF = splitDungeonMazes(rawDgnF);
+      if (mazesF.length) {
+        const fb = buildQuestMazeInstance(def, diff, mazesF[0], null, null);
+        if (fb && okInst(fb)) inst = fb;
+      }
+    }
+    if (!okInst(inst)) log.warn('副本起点/Boss门掩码或出生区仍为异常', dungeonId, 'start=', inst.startX, inst.startY, 'map=', inst.startRoom() && inst.startRoom().mapId, 'boss=', inst.bossX, inst.bossY);
   }
   if (!inst) {
     s.reply(P.C2S.SELECT_DUNGEON, writer().u8(0).u8(0x08));
