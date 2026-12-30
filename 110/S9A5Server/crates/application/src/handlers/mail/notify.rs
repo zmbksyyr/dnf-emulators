@@ -73,26 +73,63 @@ impl App {
         now: u64,
         read: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
+        self.with_mailbox_notice(session, now, false, read)
+    }
+
+    /// 成功的领取或管理已经完整刷新视图。失败恢复原标记，后续调度失败不改变已提交的回执。
+    pub(crate) fn with_mailbox_notice_refresh<T>(
+        &self,
+        session: &Session,
+        now: u64,
+        refresh: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        self.with_mailbox_notice(session, now, true, refresh)
+    }
+
+    fn with_mailbox_notice<T>(
+        &self,
+        session: &Session,
+        now: u64,
+        committed_refresh: bool,
+        read: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
         let pending = {
             let mut state = lock(&self.mail_notices);
-            state.current(session).map(|entry| {
-                entry.dirty = false;
-                entry.expires_at = None;
-            })
+            state
+                .current(session)
+                .map(|entry| (std::mem::take(&mut entry.dirty), entry.expires_at.take()))
         };
-        let Some(()) = pending else { return read() };
+        let Some((dirty, expires_at)) = pending else {
+            return read();
+        };
         let who = session.selected.context("缺少收件角色")?;
-        let result = read().and_then(|value| Ok((value, self.db.next_mailbox_expiry(who)?)));
+        let result = read();
+        let deadline = result
+            .as_ref()
+            .ok()
+            .map(|_| self.db.next_mailbox_expiry(who));
         if let Some(entry) = lock(&self.mail_notices).current(session) {
-            if let Ok((_, deadline)) = &result {
-                entry.retry_after = 0;
-                entry.expires_at = entry.expires_at.into_iter().chain(*deadline).min();
-            } else {
-                entry.dirty = true;
-                entry.retry_after = now.saturating_add(5);
+            match &deadline {
+                Some(Ok(deadline)) => {
+                    entry.retry_after = 0;
+                    entry.expires_at = entry.expires_at.into_iter().chain(*deadline).min();
+                }
+                None if committed_refresh => {
+                    entry.dirty |= dirty;
+                    entry.expires_at = entry.expires_at.into_iter().chain(expires_at).min();
+                }
+                _ => {
+                    entry.dirty = true;
+                    entry.retry_after = now.saturating_add(5);
+                }
             }
         }
-        result.map(|(value, _)| value)
+        // 刷新事务已经成功时，调度读回失败只触发稍后重试，不能把原回执改为失败。
+        if committed_refresh {
+            return result;
+        }
+        let _ = deadline.transpose()?;
+        result
     }
 }
 

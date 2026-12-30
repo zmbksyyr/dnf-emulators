@@ -616,6 +616,115 @@ fn mailbox_policy_must_be_complete_and_postage_must_fit_before_loading() -> Resu
 }
 
 #[test]
+fn mailbox_policy_switch_keeps_sibling_claim_and_return() -> Result<()> {
+    use crate::{App, ClientSession, Config};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let mut config = Config {
+        database: std::env::temp_dir().join(format!("s9a5-mail-policy-switch-{nonce}.sqlite")),
+        mail_policy: Some(POLICY),
+        ..Config::default()
+    };
+    let app = App::fixture_from_config(&config)?;
+    let mut client = ClientSession::new(11, 33102);
+    client.dispatch(&app, 1, 1, b"\x05\0\0\x0010001", 1)?;
+    client.dispatch(&app, 4, 2, &1u16.to_le_bytes(), 2)?;
+    client.dispatch(&app, 666, 3, &[], 3)?;
+    let sender = client.session.selected.unwrap();
+    let receiver = app.db.role_at_slot(2)?;
+    let recipient = receiver.id;
+    app.db
+        .edit_assets(sender, app.db.asset_revision(sender)?, |bag, _| {
+            bag.gold = 200;
+            Ok(())
+        })?;
+    let recipient_before = app.assets(recipient)?;
+    for (seq, gold, at) in [(4, 30, 10), (5, 25, 11)] {
+        let body = send_body(mailbox::SEND, &receiver.name, gold, &[[0; 11]], "", 7, 0)?;
+        assert_eq!(
+            client.dispatch(&app, mailbox::SEND, seq, &body, at)?[0],
+            mailbox::compat_send_ack(mailbox::SEND)?
+        );
+    }
+    let sent = app.assets(sender)?;
+    assert_eq!(
+        sent.gold,
+        200 - 55 - i64::from(POLICY.postage(0, 30)? + POLICY.postage(0, 25)?)
+    );
+    let incoming = app.db.mailbox(recipient, 11)?;
+    assert_eq!(incoming.len(), 2);
+    let first = incoming
+        .iter()
+        .find(|l| l.attachments[0].contents == Contents::Gold(30))
+        .unwrap();
+    let claim = |key: u64| {
+        let mut body = vec![0, 1, 0, 0, 0];
+        body.extend(key.to_le_bytes());
+        body
+    };
+    let first_request = claim(first.attachments[0].key);
+    drop((app, client));
+
+    config.mail_policy = None;
+    let app = App::fixture_from_config(&config)?;
+    let mut client = ClientSession::new(11, 33102);
+    client.dispatch(&app, 1, 1, b"\x05\0\0\x0010001", 12)?;
+    client.dispatch(&app, 4, 2, &2u16.to_le_bytes(), 12)?;
+    let entered = client.dispatch(&app, 666, 3, &[], 12)?;
+    assert!(entered.contains(&mailbox::alarm(2)?));
+    assert_eq!(app.db.mailbox(recipient, 12)?, incoming);
+    let reply_name = app.db.get(sender)?.name;
+    let disabled = send_body(mailbox::SEND, &reply_name, 0, &[[0; 11]], "text", 7, 0)?;
+    assert!(rejected(
+        client.dispatch(&app, mailbox::SEND, 4, &disabled, 12),
+        mailbox::SEND
+    ));
+    assert_eq!(app.assets(recipient)?, recipient_before);
+    assert_eq!(app.assets(sender)?, sent);
+    assert!(app.db.mailbox(sender, 12)?.is_empty());
+
+    assert!(
+        client
+            .dispatch(&app, mailbox::OPEN, 5, &[0], 12)?
+            .contains(&mailbox::open_ack())
+    );
+    client.dispatch(&app, mailbox::EXTRACT, 6, &first_request, 12)?;
+    let received = app.assets(recipient)?;
+    assert_eq!(received.gold, recipient_before.gold + 30);
+    assert!(rejected(
+        client.dispatch(&app, mailbox::EXTRACT, 7, &first_request, 12),
+        mailbox::EXTRACT
+    ));
+    client.dispatch(&app, 7, 8, &[], 72)?;
+    client.dispatch(&app, 4, 9, &1u16.to_le_bytes(), 72)?;
+    let entered = client.dispatch(&app, 666, 10, &[], 72)?;
+    assert!(entered.contains(&mailbox::alarm(1)?));
+    assert!(app.db.mailbox(recipient, 72)?.is_empty());
+    let returned = app.db.mailbox(sender, 72)?;
+    assert_eq!(returned[0].attachments[0].contents, Contents::Gold(25));
+    let return_request = claim(returned[0].attachments[0].key);
+    client.dispatch(&app, mailbox::EXTRACT, 11, &return_request, 72)?;
+    let final_sender = app.assets(sender)?;
+    assert_eq!(final_sender.gold, sent.gold + 25);
+    assert!(rejected(
+        client.dispatch(&app, mailbox::EXTRACT, 12, &return_request, 72),
+        mailbox::EXTRACT
+    ));
+    assert_eq!(app.assets(recipient)?, received);
+    drop((app, client));
+
+    config.mail_policy = Some(POLICY);
+    let app = App::fixture_from_config(&config)?;
+    assert_eq!(app.assets(sender)?, final_sender);
+    assert_eq!(app.assets(recipient)?, received);
+    assert!(app.db.mailbox(sender, 73)?[0].attachments.is_empty());
+    drop(app);
+    std::fs::remove_file(config.database)?;
+    Ok(())
+}
+
+#[test]
 fn mailbox_send_reselection_keeps_receipt_bound_to_original_sender() -> Result<()> {
     let (mut left, right, mut alice, bob) = traders()?;
     left.mail_policy = Some(POLICY);

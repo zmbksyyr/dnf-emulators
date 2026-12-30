@@ -30,6 +30,14 @@ impl Item {
 }
 
 impl Assets {
+    /// 无属性堆叠附件单次入包的理论上限，沿用实际发放所用的容器及共享槽。
+    pub fn system_mail_stack_capacity(definition: &ItemDefinition, shared_materials: bool) -> u64 {
+        let (_, slots) = storage(definition);
+        let shared_slot = shared_materials && definition.shared_material_slot().is_some();
+        (u64::from(slots.end - slots.start) + u64::from(shared_slot))
+            * u64::from(definition.max_stack)
+    }
+
     pub fn offer_mail(
         &self,
         catalog: &ItemCatalog,

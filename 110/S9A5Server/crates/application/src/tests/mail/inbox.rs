@@ -215,6 +215,183 @@ fn mailbox_full_bag_rejects_the_batch_then_retries_exact_keys() -> Result<()> {
 }
 
 #[test]
+fn mailbox_system_attachment_capacity_guards_only_new_delivery() -> Result<()> {
+    use game::inventory::{BAG_MATERIAL_SLOTS, Container};
+
+    let mut cfg = scratch()?;
+    cfg.mail_policy = Some(crate::MailPolicy {
+        server: 7,
+        group: 9,
+        lifetime_seconds: 60,
+        base_fee: 1,
+        fee_per_item: 2,
+        gold_percent: 0,
+        gold_fee_cap: 0,
+    });
+    let app = inbox(&cfg)?;
+    let capacity = BAG_MATERIAL_SLOTS.len() as u32 * 10;
+    let too_large = MailGift {
+        quantity: capacity + 1,
+        ..INK
+    };
+    let full = app
+        .db
+        .edit_assets(2, app.db.asset_revision(2)?, |assets, _| {
+            assets.grant(
+                app.resources.items.get(INK.template)?,
+                capacity,
+                Value::Null,
+            )
+        })?;
+
+    // 保存旧记录仍允许查询和同源幂等重试，不因新投递校验而改变历史单据。
+    let old = draft("before-capacity-guard")?;
+    assert!(app.db.deliver_letter(&old, &[too_large], NOW)?);
+    let history = app.db.mailbox(2, NOW)?;
+    assert!(!app.deliver_system_letter(&old, &[too_large], NOW + 1)?);
+    assert_eq!(app.db.mailbox(2, NOW + 1)?, history);
+
+    let new = draft("capacity-guard")?;
+    assert!(
+        app.deliver_system_letter(&new, &[too_large], NOW + 1)
+            .is_err()
+    );
+    assert_eq!(app.db.mailbox(2, NOW + 1)?, history);
+    assert_eq!(app.assets(2)?, full);
+    let valid = MailGift {
+        quantity: capacity,
+        ..INK
+    };
+    // 目前背包全满，理论上可以腾出空间，仍允许新信投递。
+    assert!(app.deliver_system_letter(&new, &[valid], NOW + 1)?);
+    let letters = app.db.mailbox(2, NOW + 1)?;
+    assert_eq!(letters.len(), 2);
+    let key = letters[0].attachments[0].key;
+    drop(app);
+
+    // 关闭寄件开关后重新打开同一数据库，历史邮件和合法新附件均保留。
+    cfg.mail_policy = None;
+    let app = inbox(&cfg)?;
+    assert_eq!(app.db.mailbox(2, NOW + 2)?, letters);
+    assert!(!app.deliver_system_letter(&new, &[valid], NOW + 2)?);
+    let (mut session, _) = login(&app, 11, 1);
+    let open = app.dispatch(&mut session, OPEN, &[0], NOW + 2)?;
+    assert_eq!(open[1].body[0], 2);
+    let extract = request(EXTRACT, &[key]);
+    assert_eq!(
+        app.dispatch(&mut session, EXTRACT, &extract, NOW + 2)?,
+        [mailbox::extract_full_bag()]
+    );
+    assert_eq!(app.assets(2)?, full);
+    assert_eq!(app.db.mailbox(2, NOW + 2)?, letters);
+    let empty = app.db.edit_assets(2, full.revision, |assets, _| {
+        assets.items.retain(|item| {
+            item.position.container != Container::Bag
+                || !BAG_MATERIAL_SLOTS.contains(&item.position.slot)
+        });
+        Ok(())
+    })?;
+    let claimed = app.dispatch(&mut session, EXTRACT, &extract, NOW + 3)?;
+    assert_eq!(claimed[0], mailbox::extract_ack(&[(letters[0].key, key)])?);
+    let saved = app.assets(2)?;
+    assert_eq!(saved.revision, empty.revision + 1);
+    assert_eq!(
+        saved
+            .items
+            .iter()
+            .filter(|item| item.template == INK.template)
+            .map(|item| item.quantity)
+            .sum::<u32>(),
+        capacity
+    );
+    assert_eq!(app.db.mailbox(2, NOW + 3)?[1], history[0]);
+    drop(app);
+    std::fs::remove_file(cfg.database)?;
+    Ok(())
+}
+
+#[test]
+fn mailbox_system_attachment_capacity_counts_enabled_shared_slot() -> Result<()> {
+    use game::inventory::{BAG_CONSUMABLE_SLOTS, BAG_MATERIAL_SLOTS, Container};
+
+    for shared in [false, true] {
+        let mut cfg = scratch()?;
+        cfg.shared_materials = shared;
+        let mut app = inbox(&cfg)?;
+        app.resources.items.append_debug_items(br#"[
+            {"template":3033,"name":"Crystal","max_stack":10,"client_material":3033,"bag_page":"materials"},
+            {"template":204,"name":"Potion","max_stack":10,"client_material":810204,"bag_page":"consumables"}
+        ]"#)?;
+        let capacity = (BAG_MATERIAL_SLOTS.len() as u32 + u32::from(shared)) * 10;
+        let letter = draft("shared-capacity-guard")?;
+        let gift = MailGift {
+            template: 3033,
+            quantity: capacity,
+        };
+        let too_large = MailGift {
+            quantity: capacity + 1,
+            ..gift
+        };
+        assert!(
+            app.deliver_system_letter(&letter, &[too_large], NOW)
+                .is_err()
+        );
+        assert!(app.db.mailbox(2, NOW)?.is_empty());
+        assert!(app.deliver_system_letter(&letter, &[gift], NOW)?);
+        let (mut session, _) = login(&app, 11, 1);
+        let incoming = app.db.mailbox(2, NOW)?;
+        let key = incoming[0].attachments[0].key;
+        let claimed = app.dispatch(&mut session, EXTRACT, &request(EXTRACT, &[key]), NOW + 1)?;
+        assert_eq!(claimed[0], mailbox::extract_ack(&[(incoming[0].key, key)])?);
+        let saved = app.assets(2)?;
+        let total = |container| {
+            saved
+                .items
+                .iter()
+                .filter(|item| {
+                    item.template == gift.template && item.position.container == container
+                })
+                .map(|item| item.quantity)
+                .sum::<u32>()
+        };
+        assert_eq!(total(Container::Bag), BAG_MATERIAL_SLOTS.len() as u32 * 10);
+        assert_eq!(total(Container::SharedMaterial), u32::from(shared) * 10);
+
+        let consumable = MailGift {
+            template: 204,
+            quantity: BAG_CONSUMABLE_SLOTS.len() as u32 * 10,
+        };
+        let too_large = MailGift {
+            quantity: consumable.quantity + 1,
+            ..consumable
+        };
+        let letter = draft("consumable-capacity-guard")?;
+        assert!(
+            app.deliver_system_letter(&letter, &[too_large], NOW + 1)
+                .is_err()
+        );
+        assert!(app.deliver_system_letter(&letter, &[consumable], NOW + 1)?);
+        let incoming = app.db.mailbox(2, NOW + 1)?;
+        let key = incoming[0].attachments[0].key;
+        let claimed = app.dispatch(&mut session, EXTRACT, &request(EXTRACT, &[key]), NOW + 2)?;
+        assert_eq!(claimed[0], mailbox::extract_ack(&[(incoming[0].key, key)])?);
+        assert_eq!(
+            app.assets(2)?
+                .items
+                .iter()
+                .filter(|item| item.template == consumable.template
+                    && item.position.container == Container::Bag)
+                .map(|item| item.quantity)
+                .sum::<u32>(),
+            consumable.quantity
+        );
+        drop(app);
+        std::fs::remove_file(cfg.database)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn mailbox_shared_material_claim_projects_both_real_slots_and_never_reissues() -> Result<()> {
     use game::{
         Repository,

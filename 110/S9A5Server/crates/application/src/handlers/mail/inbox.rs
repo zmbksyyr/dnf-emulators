@@ -144,9 +144,24 @@ impl App {
 
     /// 仅接受服务端确定的来源、显示资料和实际到期时间。已存在的无展示信件保持原接口。
     pub fn deliver_system_letter(&self, draft: &Draft, gifts: &[Gift], now: u64) -> Result<bool> {
-        let fresh = self
-            .db
-            .deliver_letter_checked(draft, gifts, now, |inbox| self.check_mail_projection(inbox))?;
+        let fresh = self.db.deliver_letter_checked(draft, gifts, now, |inbox| {
+            // 仅复核新投递的单附件。既有信件与同源重试保持原单，不要求收件人当前有空格。
+            for gift in gifts {
+                let definition = self.resources.items.get(gift.template)?;
+                if definition.client_equipment.is_none() {
+                    self.mail_item(gift.template)?;
+                    ensure!(
+                        u64::from(gift.quantity)
+                            <= Assets::system_mail_stack_capacity(
+                                definition,
+                                self.shared_materials
+                            ),
+                        "系统单附件超出背包理论容量"
+                    );
+                }
+            }
+            self.check_mail_projection(inbox)
+        })?;
         if fresh {
             self.mark_mailbox_changed(draft.recipient);
         }
@@ -177,7 +192,7 @@ impl App {
 
     fn extract_letter_items(&self, who: u16, keys: &[u64], now: u64) -> Result<Vec<Packet>> {
         let items = &self.resources.items;
-        let result = self.db.extract_mailbox(
+        self.db.extract_mailbox(
             who,
             keys,
             now,
@@ -210,14 +225,7 @@ impl App {
                 self.append_mail_refresh(&mut packets, inbox)?;
                 Ok(packets)
             },
-        );
-        match result {
-            Err(e) if e.is::<BagFull>() => {
-                diagnostics::reject("validate", "mail_inventory_full");
-                Ok(vec![mailbox::extract_full_bag()])
-            }
-            other => other,
-        }
+        )
     }
 
     pub(crate) fn mailbox_request(
@@ -259,7 +267,16 @@ impl App {
                     self.mail_policy.is_none() || keys.len() <= 100,
                     "参考兼容领取一次最多一百项"
                 );
-                self.extract_letter_items(who, &keys, now)
+                let result = self.with_mailbox_notice_refresh(s, now, || {
+                    self.extract_letter_items(who, &keys, now)
+                });
+                match result {
+                    Err(e) if e.is::<BagFull>() => {
+                        diagnostics::reject("validate", "mail_inventory_full");
+                        Ok(vec![mailbox::extract_full_bag()])
+                    }
+                    other => other,
+                }
             }
             mailbox::REMOVE => {
                 diagnostics::route("mail_change");
@@ -274,10 +291,12 @@ impl App {
                     "未配置扩展读信规则"
                 );
                 let keys = &request.mail_keys;
-                self.db.change_mailbox(who, keys, now, change, |letters| {
-                    let mut out = vec![mailbox::compat_change_ack(keys, request.state)?];
-                    self.append_mail_refresh(&mut out, letters)?;
-                    Ok(out)
+                self.with_mailbox_notice_refresh(s, now, || {
+                    self.db.change_mailbox(who, keys, now, change, |letters| {
+                        let mut out = vec![mailbox::compat_change_ack(keys, request.state)?];
+                        self.append_mail_refresh(&mut out, letters)?;
+                        Ok(out)
+                    })
                 })
             }
             mailbox::QUERY_RECIPIENT | mailbox::SEND | mailbox::MULTI_SEND => {

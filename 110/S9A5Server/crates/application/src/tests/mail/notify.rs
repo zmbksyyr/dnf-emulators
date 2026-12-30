@@ -176,6 +176,107 @@ fn mailbox_notice_projection_failure_retries_later_without_losing_mail() -> Resu
 }
 
 #[test]
+fn mailbox_receipt_refresh_consumes_only_completed_notice_reads() -> Result<()> {
+    use game::inventory::BAG_MATERIAL_SLOTS;
+
+    let mut app = crate::tests::app();
+    app.resources.items.append_debug_items(br#"[
+        {"template":201,"name":"Ink","max_stack":10,"client_material":810201,"bag_page":"materials"},
+        {"template":202,"name":"Fill","max_stack":10,"client_material":810202,"bag_page":"materials"}
+    ]"#)?;
+    let mut client = login_select(&app, 33102, 1)?;
+    let recipient = client.session.selected.unwrap();
+    client.dispatch(&app, 666, 3, &[], 3)?;
+    assert!(app.deliver_system_letter(
+        &draft(recipient, "first-attachment", b"gift"),
+        &[MailGift {
+            template: 201,
+            quantity: 2
+        }],
+        10
+    )?);
+    client.dispatch(&app, mailbox::OPEN, 4, &[0], 10)?;
+    let first = app.db.mailbox(recipient, 10)?[0].clone();
+    let key = first.attachments[0].key;
+    assert!(!client.has_mailbox_notice(10));
+    let full = app
+        .db
+        .edit_assets(recipient, app.db.asset_revision(recipient)?, |assets, _| {
+            assets.grant(
+                app.resources.items.get(202)?,
+                BAG_MATERIAL_SLOTS.len() as u32 * 10,
+                serde_json::Value::Null,
+            )
+        })?;
+    assert!(app.deliver_system_letter(&draft(recipient, "before-claim", b"second"), &[], 11)?);
+    assert!(client.has_mailbox_notice(11));
+    let pending = app.db.mailbox(recipient, 11)?;
+    let mut extract = vec![0, 1, 0, 0, 0];
+    extract.extend(key.to_le_bytes());
+    let mut remove = vec![1, 0, 0, 0];
+    remove.extend(first.key.to_le_bytes());
+    remove.extend([0, 0]);
+    assert!(
+        client
+            .dispatch(&app, mailbox::REMOVE, 5, &remove, 11)
+            .is_err()
+    );
+    assert!(client.has_mailbox_notice(11));
+    assert_eq!(app.db.mailbox(recipient, 11)?, pending);
+
+    // 满包只有拒绝应答；新信的提醒和真实资产、信件状态保持原值。
+    assert_eq!(
+        client.dispatch(&app, mailbox::EXTRACT, 6, &extract, 11)?,
+        [mailbox::extract_full_bag()]
+    );
+    assert!(client.has_mailbox_notice(11));
+    assert_eq!(app.assets(recipient)?, full);
+    assert_eq!(app.db.mailbox(recipient, 11)?, pending);
+    app.db.edit_assets(recipient, full.revision, |assets, _| {
+        let index = assets
+            .items
+            .iter()
+            .position(|item| item.template == 202)
+            .unwrap();
+        assets.take(index, 10)
+    })?;
+    let claimed = client.dispatch(&app, mailbox::EXTRACT, 7, &extract, 11)?;
+    assert_eq!(claimed[0], mailbox::extract_ack(&[(first.key, key)])?);
+    assert!(claimed.iter().any(|p| p.id == mailbox::LIST));
+    assert_eq!(claimed.last(), Some(&mailbox::alarm(1)?));
+    assert!(!client.has_mailbox_notice(11));
+    assert!(client.expire(&app, 11)?.is_none());
+
+    // 已领的第一封可以删除；该次完整刷新包含随后到账的新信。
+    assert!(app.deliver_system_letter(&draft(recipient, "before-remove", b"third"), &[], 12)?);
+    assert!(client.has_mailbox_notice(12));
+    let removed = client.dispatch(&app, mailbox::REMOVE, 8, &remove, 12)?;
+    assert_eq!(removed[0], mailbox::remove_ack(&[first.key])?);
+    assert_eq!(removed.last(), Some(&mailbox::alarm(2)?));
+    assert!(!client.has_mailbox_notice(12));
+    assert!(client.expire(&app, 12)?.is_none());
+
+    // 模拟刷新已读取快照、但尚未更新通知调度时有新的信件完成提交。
+    assert!(app.deliver_system_letter(&draft(recipient, "before-refresh", b"fourth"), &[], 13)?);
+    let snapshot = app.with_mailbox_notice_refresh(&client.session, 13, || {
+        let letters = app.db.mailbox(recipient, 13)?;
+        assert!(app.deliver_system_letter(
+            &draft(recipient, "during-refresh", b"fifth"),
+            &[],
+            13
+        )?);
+        Ok(letters)
+    })?;
+    assert_eq!(snapshot.len(), 3);
+    assert!(client.has_mailbox_notice(13));
+    let pushed = client.expire(&app, 13)?.unwrap();
+    assert_eq!(pushed.last(), Some(&mailbox::alarm(4)?));
+    assert!(!client.has_mailbox_notice(13));
+    assert_eq!(client.deadline(), Some(100));
+    Ok(())
+}
+
+#[test]
 fn mailbox_first_text_open_refreshes_read_status_and_alarm_together() -> Result<()> {
     let app = crate::tests::app();
     let mut client = login_select(&app, 33102, 1)?;
