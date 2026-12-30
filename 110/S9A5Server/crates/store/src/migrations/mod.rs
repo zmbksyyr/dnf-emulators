@@ -16,6 +16,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/010_mailbox.sql"),
     include_str!("../../migrations/011_collection_box.sql"),
     include_str!("../../migrations/012_account_hotkeys.sql"),
+    include_str!("../../migrations/013_roster_layout.sql"),
 ];
 pub(crate) const VERSION: i32 = MIGRATIONS.len() as i32;
 
@@ -80,7 +81,7 @@ pub(crate) fn require_current(db: &Connection) -> Result<()> {
 fn validate(db: &Connection) -> Result<()> {
     for sql in [
         "SELECT id FROM accounts",
-        "SELECT id,account,slot,state,revision,imported FROM characters",
+        "SELECT id,account,slot,state,revision,imported,roster_order,roster_showcase FROM characters",
         "SELECT account_id,options FROM account_options",
         "SELECT account_id,hotkeys FROM account_hotkeys",
         "SELECT character_id,options FROM character_options",

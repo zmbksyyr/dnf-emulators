@@ -86,7 +86,7 @@ impl RecentRequests {
                         | AssetRoute::Repair
                 )
             )
-            || matches!(op, 21 | wire::character::CREATE | wire::character::DELETE
+            || matches!(op, 21 | wire::character::CREATE | wire::character::DELETE | wire::character::CHANGE_SLOT
                 | 12 | 13 | 15 | 16 | 28 | 29 | 39..=42 | 45 | 72 | 132 | 1422 | 2043..=2046 | 2143);
         // 只重放本连接实际换房后、尚未确认加载的最后一条普通移动。
         // 同一地图可能连续用于不同格，换序号时仍要逐字核对原请求。
@@ -157,6 +157,14 @@ impl RecentRequests {
                 };
                 let role = game::Repository::get(&app.db, id)?;
                 return Ok(vec![wire::builders::skills::command_ack(&role, &app.resources.catalog)?]);
+            }
+            if op == wire::character::CHANGE_SLOT {
+                if !session.can_manage_characters() {
+                    return Ok(rejected(op, body));
+                }
+                let mut packets = ack.clone();
+                packets.extend(app.dispatch(session, 8, &[], at)?);
+                return Ok(packets);
             }
             return Ok(ack.clone());
         }
@@ -231,7 +239,7 @@ impl RecentRequests {
                 21 | 22 | wire::mailbox::SEND | wire::mailbox::MULTI_SEND => true,
                 wire::sorting::LOCK | wire::sorting::UNLOCK => body.first() == Some(&12),
                 wire::trade_locks::LOCK..=wire::trade_locks::CANCEL_UNLOCK => true,
-                wire::character::CREATE | wire::character::DELETE => true,
+                wire::character::CREATE | wire::character::DELETE | wire::character::CHANGE_SLOT => true,
                 _ => matches!(*id, 18 | 305..=308 | 400 | 1422 | wire::consumables::USE),
             });
         } else if matches!(op, 1 | 3) && had_account != session.account.is_some() {

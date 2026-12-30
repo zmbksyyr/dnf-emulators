@@ -1,4 +1,5 @@
 mod fame;
+pub mod roster;
 
 use crate::skills::Row;
 use anyhow::{Context, Result, ensure};

@@ -10,7 +10,7 @@ use read::{roster, roster_assets};
 use std::collections::BTreeMap;
 pub(crate) use write::save_role;
 
-pub type RosterEntry = (u16, Role, Vec<EquippedEnhancement>);
+pub type RosterEntry = (u16, Role, Vec<EquippedEnhancement>, u8);
 
 impl Store {
     /// 只更新角色的收集箱选择。回包预检与实际角色、资产的读取使用同一事务。
@@ -131,6 +131,28 @@ impl Store {
         self.snapshot(|tx| roster_assets(tx, self.account_id()))
     }
 
+    pub fn change_roster_layout<T>(
+        &self,
+        expected: Option<&[(u16, u8)]>,
+        drag: game::characters::roster::Drag,
+        project: impl FnOnce(bool, &[RosterEntry]) -> Result<T>,
+    ) -> Result<T> {
+        self.write(|tx| {
+            let account = self.account_id();
+            let current: Vec<_> = read::roster_layout(tx, account)?.into_iter()
+                .map(|(id, _, showcase)| (id, showcase)).collect();
+            // C295 按显示行定位，旧名册请求不能移动后来占用同一行的角色。
+            let current_view = expected == Some(current.as_slice());
+            if current_view {
+                let next = drag.apply(&current)?;
+                if next != current {
+                    write::save_layout(tx, account, &next)?;
+                }
+            }
+            project(current_view, &roster_assets(tx, account)?)
+        })
+    }
+
     pub fn create_role<T>(
         &self,
         mut role: Role,
@@ -157,6 +179,11 @@ impl Store {
                 let mut assets = original.clone();
                 assets.add_starter_weapon(template)?;
                 crate::inventory::save(tx, scope, role.id, original, assets)?;
+            }
+            let layout = read::roster_layout(tx, self.account_id())?;
+            if layout.iter().any(|&(_, order, _)| order.is_some()) {
+                let positions: Vec<_> = layout.into_iter().map(|(id, _, show)| (id, show)).collect();
+                write::save_layout(tx, self.account_id(), &positions)?;
             }
             project(slot, &role, &roster_assets(tx, self.account_id())?)
         })

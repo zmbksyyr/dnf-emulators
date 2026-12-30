@@ -34,6 +34,42 @@ fn empty_database_uses_registered_scripts_and_reopens_without_seeding() -> Resul
 }
 
 #[test]
+fn roster_layout_upgrade_from_v12_preserves_identity_and_scopes_positions() -> Result<()> {
+    let mut db = Connection::open_in_memory()?;
+    db.execute_batch("PRAGMA foreign_keys=ON")?;
+    for script in &MIGRATIONS[..12] {
+        db.execute_batch(script)?;
+    }
+    db.execute_batch("INSERT INTO accounts VALUES(17),(23);
+        INSERT INTO account_hotkeys VALUES(17,x'0102');
+        INSERT INTO characters(id,account,slot,state,revision) VALUES
+            (7,17,4,'{}',42),(8,17,9,'{}',0),(9,23,4,'{}',0);")?;
+    db.execute_batch("CREATE INDEX character_roster_order ON characters(slot)")?;
+    let tx = db.transaction()?;
+    assert!(apply(&tx).is_err());
+    tx.rollback()?;
+    assert_eq!(version(&db)?, 12);
+    assert!(db.prepare("SELECT roster_order, roster_showcase FROM characters").is_err());
+    db.execute_batch("DROP INDEX character_roster_order")?;
+    let tx = db.transaction()?;
+    assert!(!apply(&tx)?);
+    assert_eq!(version(&tx)?, VERSION);
+    assert_eq!(tx.query_row("SELECT count(*) FROM characters WHERE roster_order IS NULL AND roster_showcase=0", [], |r| r.get::<_, i64>(0))?, 3);
+    tx.execute("UPDATE characters SET roster_order=0,roster_showcase=3 WHERE id=7", [])?;
+    assert!(tx.execute("UPDATE characters SET roster_order=0 WHERE id=8", []).is_err());
+    assert!(tx.execute("UPDATE characters SET roster_showcase=3 WHERE id=8", []).is_err());
+    tx.execute("UPDATE characters SET roster_order=0,roster_showcase=3 WHERE id=9", [])?;
+    assert_eq!(tx.query_row("SELECT slot,state,revision FROM characters WHERE id=7", [], |r| Ok((r.get::<_, u16>(0)?, r.get::<_, String>(1)?, r.get::<_, u32>(2)?)))?, (4, "{}".into(), 42));
+    tx.commit()?;
+    let tx = db.transaction()?;
+    assert!(!apply(&tx)?);
+    assert_eq!(tx.query_row("SELECT count(*) FROM characters WHERE roster_showcase=3", [], |r| r.get::<_, i64>(0))?, 2);
+    assert_eq!(tx.query_row("SELECT hotkeys FROM account_hotkeys WHERE account_id=17", [], |r| r.get::<_, Vec<u8>>(0))?, [1, 2]);
+    tx.commit()?;
+    Ok(())
+}
+
+#[test]
 fn shortcut_stacks_upgrade_preserves_items_and_can_retry() -> Result<()> {
     let mut db = Connection::open_in_memory()?;
     db.execute_batch("PRAGMA foreign_keys=ON")?;

@@ -4,6 +4,17 @@ use game::{Role, accounts::AccountId, equipment::EquippedEnhancement};
 use rusqlite::{Connection, OptionalExtension};
 use std::collections::BTreeMap;
 
+pub(super) fn roster_layout(db: &Connection, account: AccountId) -> Result<Vec<(u16, Option<u8>, u8)>> {
+    let mut statement = db.prepare(
+        "SELECT id,roster_order,roster_showcase FROM characters WHERE account=?
+         ORDER BY roster_showcase != 0,
+                  CASE WHEN roster_showcase=0 THEN coalesce(roster_order,65536+slot)
+                       ELSE roster_showcase END,slot",
+    )?;
+    Ok(statement.query_map([account.0], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 pub(super) fn roster(db: &Connection, account: AccountId) -> Result<Vec<(u16, Role)>> {
     let mut statement =
         db.prepare("SELECT slot,state,id FROM characters WHERE account=? ORDER BY slot")?;
@@ -41,13 +52,12 @@ pub(super) fn roster_assets(db: &Connection, account: AccountId) -> Result<Vec<R
                 &serde_json::from_str(&metadata)?,
             ));
     }
-    Ok(roster(db, account)?
-        .into_iter()
-        .map(|(slot, role)| {
-            let items = equipped.remove(&role.id).unwrap_or_default();
-            (slot, role, items)
-        })
-        .collect())
+    let mut rows: BTreeMap<_, _> = roster(db, account)?.into_iter()
+        .map(|(slot, role)| (role.id, (slot, role))).collect();
+    roster_layout(db, account)?.into_iter().map(|(id, _, showcase)| {
+        let (slot, role) = rows.remove(&id).context("名册角色不存在")?;
+        Ok((slot, role, equipped.remove(&id).unwrap_or_default(), showcase))
+    }).collect()
 }
 
 fn decode_role(id: u16, state: &str) -> Result<Role> {

@@ -2,6 +2,19 @@ use anyhow::{Result, ensure};
 use game::{Role, accounts::AccountId};
 use rusqlite::{Connection, Transaction, params};
 
+pub(super) fn save_layout(tx: &Transaction<'_>, account: AccountId, positions: &[(u16, u8)]) -> Result<()> {
+    ensure!(positions.len() <= 100 && positions.iter().map(|&(id, _)| id)
+        .collect::<std::collections::BTreeSet<_>>().len() == positions.len(), "名册排列无效");
+    // 在同一事务中释放旧显示位置，避免交换时撞上唯一约束。角色槽位和状态独立。
+    ensure!(tx.execute("UPDATE characters SET roster_order=NULL,roster_showcase=0 WHERE account=?", [account.0])?
+        == positions.len(), "名册角色数量改变");
+    for (order, &(id, showcase)) in positions.iter().enumerate() {
+        ensure!(tx.execute("UPDATE characters SET roster_order=?,roster_showcase=? WHERE account=? AND id=?",
+            params![u8::try_from(order)?, showcase, account.0, id])? == 1, "名册角色不存在");
+    }
+    Ok(())
+}
+
 pub(super) fn insert_role(
     tx: &Transaction<'_>,
     account: AccountId,

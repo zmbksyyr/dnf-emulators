@@ -7,6 +7,8 @@ use wire::{
     u16at, u32at,
 };
 
+mod roster;
+
 #[test]
 fn empty_roster_creates_first_character_and_protects_it_from_legacy_import() {
     let dir = std::env::temp_dir().join(format!("empty-roster-{}", std::process::id()));

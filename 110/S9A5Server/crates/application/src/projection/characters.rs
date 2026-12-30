@@ -9,7 +9,7 @@ impl App {
     pub(crate) fn roster_packet(&self, roles: &[store::RosterEntry]) -> Result<Packet> {
         character::roster(
             &self.wire,
-            roles.iter().map(|(slot, role, templates)| {
+            roles.iter().map(|(slot, role, templates, showcase)| {
                 (
                     *slot,
                     role,
@@ -18,6 +18,7 @@ impl App {
                         &self.resources.items,
                         templates.iter().copied(),
                     ),
+                    *showcase,
                 )
             }),
         )
