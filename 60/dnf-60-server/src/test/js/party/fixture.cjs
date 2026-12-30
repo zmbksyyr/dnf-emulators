@@ -48,6 +48,7 @@ function world() {
   }
   const libs = {
     drops: { rollRoomObjectDrops: () => [] }, quests: { sendDungeonList() { }, activeRows: () => [], sendQuestList() { } }, inventory: { clearTowerItems: () => 0, sendFull() { } }, skills: { sendSkillList() { } }, charlist: { send() { }, frame: () => Buffer.alloc(0) }, charstats: { send() { }, buildStats: ch => writer().u8(1).u16(1).u16(ch.id) }, fatigue: { sendFatigue() { }, sendStamina() { }, maxOf: () => 156, consume: s => s.ch.fatigueUsed++ },
+    shop: { enterSecret() {} }, // Optional post-entry shop hook (tested separately).
     trade: { handlePeer() { throw Error('unexpected trade dispatch') } }
   };
   const load = (file, ret = 'module.exports') => Function('module', 'require', 'writer', 'reader', 'util', 'log', 'pvf', 'server', read(file) + '\nreturn ' + ret)(
