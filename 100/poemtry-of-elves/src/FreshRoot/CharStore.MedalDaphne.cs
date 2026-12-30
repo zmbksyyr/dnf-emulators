@@ -246,13 +246,7 @@ public sealed partial class CharStore
                 if (amount == 0) break;
             }
         }
-        var old = inv.FirstOrDefault(i => i.ItemId == item);
-        int slot = old.ItemId > 0 ? old.Slot : FirstFreeSlot(inv.Select(i => i.Slot).ToHashSet(), CategoryRange(item).Start, CategoryRange(item).End);
-        if (slot < 0) return null;
-        long total = checked(old.Count + quantity);
-        if (total > int.MaxValue) return null;
-        if (old.ItemId > 0) inv.Remove(old);
-        inv.Add((slot, item, total));
+        if (!TryPlaceShopGrant(row, inv, item, quantity, CategoryRange(item).Start != 9, out int slot)) return null;
         var saved = CommitCharacterState(row, WithGold(WithInventory(row.StateJson, inv), GetGold(row) - (int)goldCost));
         return saved == null ? null : new(saved, slot, item, quantity);
     }

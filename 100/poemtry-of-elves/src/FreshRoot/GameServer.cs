@@ -937,6 +937,7 @@ public sealed partial class GameServer
         if(s.Selected!=null)ApplyTicketRow(s,_store.NormalizeAvatarOptions(s.Selected)??s.Selected);
         if(s.Selected!=null)ApplyTicketRow(s,_store.NormalizeExpansionItems(s.Selected)??s.Selected);
         if(s.Selected!=null)ApplyTicketRow(s,_store.NormalizeMaterialSlots(s.Selected));
+        if(s.Selected!=null)ApplyTicketRow(s,_store.NormalizeShopEquipment(s.Selected));
         if(s.Selected!=null)ApplyTicketRow(s,_store.NormalizeRevivalCoins(s.Selected));
         if(s.Selected!=null)ApplyTicketRow(s,_store.NormalizeSeriaDailyQuest(s.Selected));
         if(s.Selected!=null && !IsDuelChannel(s))ApplyTicketRow(s,_store.NormalizeBladeStarter(s.Selected));
