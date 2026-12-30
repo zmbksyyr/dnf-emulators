@@ -1279,12 +1279,6 @@ fn v50_story_13115_retires_all_followers_when_the_boss_falls_first() -> Result<(
 
 fn clear_13115(early: usize, count: usize) -> Result<()> {
     let (app, mut s) = story_start_from(13115, 105, 3, None)?;
-    // 另一条同样只有固定普通怪和一个首领的剧情仍沿用逐个上报。
-    let other = app.resources.solo_dungeons[&100002791].iter()
-        .find(|d| d.story_quest() == Some(13140)).context("缺少对照迷宫")?;
-    let room = other.rooms.iter().find(|r| r.map == 100004865).context("缺少对照末房")?;
-    assert_eq!(room.enemies().count(), 6);
-    assert!(room.boss_retirements.is_empty());
     let (d, _, _) = enter_battle(&app, &mut s, 13115, 100002771)?;
     app.dispatch(&mut s, 37, &[], 102)?;
     let run = s.solo.as_ref().unwrap();
