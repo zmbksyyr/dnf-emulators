@@ -5,6 +5,12 @@ const GUIDE: &str = "contents/2022/noblessecode/etc/noblessecode.etc";
 const CHANNEL: u32 = 80;
 const WORLDMAP: u32 = 325;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Area {
+    Recruiting,
+    Waiting,
+}
+
 pub struct Entrance {
     pub recruiting: (u32, u32),
     pub waiting: (u32, u32),
@@ -15,6 +21,18 @@ pub struct Entrance {
 }
 
 impl Entrance {
+    /// 频道及区域身份查询。等待区仅验证身份，不表示已完成编队。
+    pub fn area(&self, channel: u32, town: u32, area: u32) -> Option<Area> {
+        if channel != CHANNEL {
+            return None;
+        }
+        if (town, area) == self.recruiting {
+            Some(Area::Recruiting)
+        } else {
+            ((town, area) == self.waiting).then_some(Area::Waiting)
+        }
+    }
+
     /// 招募仅选择难度；等待区和内部地图均不作为普通选图入口。
     pub fn matches_selection(&self, town: u32, area: u32, difficulty: u8) -> bool {
         (town, area) == self.recruiting && difficulty == self.difficulty

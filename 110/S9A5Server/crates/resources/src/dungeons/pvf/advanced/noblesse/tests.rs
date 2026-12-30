@@ -66,6 +66,11 @@ fn v50_noblesse_entrance_checks_recruiting_difficulty_and_channel_qualification(
         assert_eq!((entry.recruiting, entry.waiting), ((141, 1), (141, 2)));
         assert_eq!((entry.minimum_level, entry.quest, entry.difficulty, entry.minimum_fame),
             (110, 13488, difficulty, fame));
+        assert_eq!(entry.area(80, 141, 1), Some(Area::Recruiting));
+        assert_eq!(entry.area(80, 141, 2), Some(Area::Waiting));
+        assert_eq!(entry.area(80, 141, 0), None);
+        assert_eq!(entry.area(80, 137, 1), None);
+        assert_eq!(entry.area(11, 141, 1), None);
         assert!(entry.matches_selection(141, 1, difficulty));
         assert!(!entry.matches_selection(141, 2, difficulty));
         assert!(!entry.matches_selection(137, 1, difficulty));

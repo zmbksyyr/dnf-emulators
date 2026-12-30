@@ -55,8 +55,11 @@ pub(crate) struct Resources {
     pub(crate) scriptorium: Option<resources::dungeons::scriptorium::Scriptorium>,
     pub(crate) white_cloud: Option<[resources::dungeons::advanced::Entrance; 3]>,
     pub(crate) solidaris: Option<[resources::dungeons::advanced::Entrance; 3]>,
+    pub(crate) classic_advanced: BTreeMap<u32, [resources::dungeons::advanced::Entrance; 3]>,
+    pub(crate) noblesse: Option<[resources::dungeons::advanced::noblesse::Entrance; 3]>,
     pub(crate) synopses: BTreeMap<u32, u32>,
     pub(crate) mist: Option<resources::dungeons::advanced::mist::Entrance>,
+    pub(crate) storm_entrances: Vec<resources::dungeons::storm::Entrance>,
     pub(crate) account_warehouse_rules: Option<account_warehouse::Catalog>,
     pub(crate) collection_boxes: Option<collection_box::Catalog>,
     pub(crate) vendor: Option<Vendor>,
@@ -475,6 +478,28 @@ impl App {
         let gaebolg = loader.as_mut().and_then(|d| {
             optional_entrance(&mut profile, "gaebolg", d.gaebolg_entrance())
         });
+        let mut classic_advanced = BTreeMap::new();
+        if let Some(d) = loader.as_mut() {
+            use resources::dungeons::advanced::Kind;
+            for (name, kind) in [("dusk", Kind::Dusk), ("castle", Kind::Castle), ("meister", Kind::Meister)] {
+                let entries = (|| Ok(Some([
+                    d.advanced_entrance(kind, 0)?,
+                    d.advanced_entrance(kind, 1)?,
+                    d.advanced_entrance(kind, 2)?,
+                ])))();
+                if let Some(entries) = optional_entrance(&mut profile, name, entries) {
+                    classic_advanced.insert(entries[0].dungeon, entries);
+                }
+            }
+        }
+        let noblesse = loader.as_mut().and_then(|d| {
+            let entries = (|| Ok(Some([
+                d.noblesse_entrance(0)?,
+                d.noblesse_entrance(1)?,
+                d.noblesse_entrance(2)?,
+            ])))();
+            optional_entrance(&mut profile, "noblesse", entries)
+        });
         let mist = loader.as_mut().and_then(|d| {
             optional_entrance(&mut profile, "mist", d.mist_curtain().map(Some))
         });
@@ -494,6 +519,9 @@ impl App {
                 resources::dungeons::advanced::Kind::Solidaris,
             ).map(Some))
         });
+        let storm_entrances = loader.as_mut().and_then(|d| {
+            optional_entrance(&mut profile, "storm", d.storm_entrances().map(Some))
+        }).unwrap_or_default();
         let arbitrator_menu = loader.as_mut().filter(|_| {
             use_native_routes
                 && !solo_dungeons.contains_key(&resources::dungeons::arbitrator::MENU_DUNGEON)
@@ -592,6 +620,12 @@ impl App {
                 .flat_map(|entries| entries.iter().flat_map(|entry| entry.completion_quest_ids()))
         ).chain(
             arbitrator_menu.iter().flat_map(|menu| menu.completion_quest_ids())
+        ).chain(
+            classic_advanced.values().flat_map(|entries| entries.iter().map(|entry| entry.quest))
+        ).chain(
+            noblesse.iter().flat_map(|entries| entries.iter().map(|entry| entry.quest))
+        ).chain(
+            storm_entrances.iter().flat_map(|entry| entry.completion_quest_ids())
         ) {
             let Ok(quest) = u16::try_from(id) else { continue };
             let progress = resources::quests::quest_progress_id(quest);
@@ -662,8 +696,11 @@ impl App {
             scriptorium,
             white_cloud,
             solidaris,
+            classic_advanced,
+            noblesse,
             synopses,
             mist,
+            storm_entrances,
             account_warehouse_rules,
             collection_boxes,
             vendor: config.vendor.clone(),

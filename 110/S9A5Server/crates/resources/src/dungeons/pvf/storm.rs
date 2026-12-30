@@ -188,28 +188,29 @@ pub struct Guide {
     fame: BTreeMap<u32, Option<[Option<u32>; 5]>>,
 }
 
+fn guide_number(fields: &[(String, String)], tag: &str) -> Result<u32> {
+    let mut rows = fields.iter().filter(|(name, _)| name == tag);
+    let value = rows
+        .next()
+        .with_context(|| format!("逆鳞周常缺少 {tag}"))?
+        .1
+        .trim()
+        .parse()
+        .with_context(|| format!("逆鳞周常 {tag} 需要单个正整数"))?;
+    ensure!(
+        rows.next().is_none() && value > 0,
+        "逆鳞周常 {tag} 重复或无效"
+    );
+    Ok(value)
+}
+
 impl Guide {
     fn weekly_limits(text: &str) -> Result<(u32, u8, u8)> {
         let fields = text_fields(text)?;
-        let read = |tag: &str| -> Result<u32> {
-            let mut rows = fields.iter().filter(|(name, _)| name == tag);
-            let value = rows
-                .next()
-                .with_context(|| format!("逆鳞周常缺少 {tag}"))?
-                .1
-                .trim()
-                .parse()
-                .with_context(|| format!("逆鳞周常 {tag} 需要单个正整数"))?;
-            ensure!(
-                rows.next().is_none() && value > 0,
-                "逆鳞周常 {tag} 重复或无效"
-            );
-            Ok(value)
-        };
         Ok((
-            read("[dungeon index]")?,
-            u8::try_from(read("[max charac count]")?)?,
-            u8::try_from(read("[max reward count]")?)?,
+            guide_number(&fields, "[dungeon index]")?,
+            u8::try_from(guide_number(&fields, "[max charac count]")?)?,
+            u8::try_from(guide_number(&fields, "[max reward count]")?)?,
         ))
     }
 
@@ -321,7 +322,220 @@ fn check_difficulty(fields: Fields<'_>, family: &str, child: bool, difficulty: u
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Qualification {
+    RoleRequirementsMet,
+    CurrentFameRequired,
+}
+
+/// 单个门区的一档只读入口资格。未包含周记录、材料、疲劳和战局。
+pub struct Entrance {
+    pub root: u32,
+    pub dungeon: u32,
+    pub town: u32,
+    pub area: u32,
+    pub difficulty: u8,
+    pub minimum_level: u8,
+    pub minimum_fame: Option<u32>,
+    pub variable_fame: bool,
+    rules: Rules,
+}
+
+impl Entrance {
+    pub fn gate(&self) -> u32 {
+        self.rules.gate
+    }
+
+    pub fn matches_selection(
+        &self, town: u32, area: u32, selection: u32, requested: u32, difficulty: u8,
+    ) -> bool {
+        (self.town, self.area, self.difficulty) == (town, area, difficulty)
+            && (selection == 0 || selection == self.gate())
+            && (requested == self.root || requested == self.dungeon)
+    }
+
+    pub fn completion_quest_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.rules.town_quests.completed.iter()
+            .chain(&self.rules.town_quests.completed_any)
+            .chain(&self.rules.town_quests.closed)
+            .chain(&self.rules.dungeon_quests)
+            .copied()
+    }
+
+    pub fn qualification(
+        &self, level: u8, completed: &[u32], active: &[u32], fame: u32,
+    ) -> Option<Qualification> {
+        if level < self.minimum_level || !self.rules.allows(completed, active) {
+            return None;
+        }
+        if self.variable_fame {
+            return Some(Qualification::CurrentFameRequired);
+        }
+        self.minimum_fame.filter(|&minimum| fame >= minimum)
+            .map(|_| Qualification::RoleRequirementsMet)
+    }
+}
+
+struct RouteSource {
+    family: &'static str,
+    root: u32,
+    id: u32,
+    base: Vec<Token>,
+    current: Vec<Token>,
+    entrance: Rules,
+}
+
+fn storm_path(list: &BTreeMap<i32, String>, id: u32) -> Result<String> {
+    let raw = list.get(&i32::try_from(id)?).context("风暴副本未登记")?;
+    // 不能让尚未实现准入的 Live/Event 活动进入公共的普通副本扫描。
+    let path = raw.replace('\\', "/").to_ascii_lowercase();
+    Ok(if path.starts_with("live/event/") { path } else { resource_path("dungeon", raw) })
+}
+
+fn storm_config(source: &PvfDungeon, id: u32) -> PvfDungeon {
+    PvfDungeon {
+        id,
+        town: source.town,
+        area: source.area,
+        maze: source.maze,
+        // 保留区域默认选号。显式门号由城镇资源提供，两种请求恢复同一条路线。
+        selection: 0,
+        drops: Default::default(),
+        clear_experience: None,
+    }
+}
+
+fn storm_fame(
+    fields: Fields<'_>, family: &str, root: u32, id: u32, difficulty: u8,
+    fame: &BTreeMap<u32, Option<[Option<u32>; 5]>>,
+) -> Result<(Option<u32>, bool)> {
+    let variable_fame = fields.iter().any(|(k, _)| *k == "[variable fame dungeon]");
+    ensure!(
+        !variable_fame || values(fields, "[variable fame dungeon]")?.is_empty(),
+        "风暴动态名望声明不符"
+    );
+    // 普通逆鳞根图明确忽略难度检查且同表存在其它有效档位时，省略的首档按零处理。
+    let minimum_fame = fame.get(&id).copied().flatten()
+        .filter(|_| !variable_fame)
+        .and_then(|row| {
+            row[usize::from(difficulty)].or_else(|| {
+                (family == DAILY
+                    && id == root
+                    && difficulty == 0
+                    && row[1..].iter().any(Option::is_some)
+                    && values(fields, "[ignore check difficulty]").is_ok_and(|v| v.is_empty()))
+                .then_some(0)
+            })
+        });
+    Ok((minimum_fame, variable_fame))
+}
+
 impl DungeonLoader<'_> {
+    fn storm_source(
+        &mut self, list: &BTreeMap<i32, String>, weekly: Option<u32>, source: &PvfDungeon,
+        difficulty: u8,
+    ) -> Result<RouteSource> {
+        let requested = self.archive.read_tokens(&storm_path(list, source.id)?)?;
+        let request = sections(&requested).collect::<Vec<_>>();
+        let family = match kind(&request)? {
+            WEEKLY => WEEKLY,
+            DAILY => DAILY,
+            CASTLE => CASTLE,
+            _ => bail!("不属于风暴指南"),
+        };
+        let root = match family {
+            WEEKLY => weekly.context("缺少周常风暴根图")?,
+            _ => {
+                if request.iter().any(|(tag, _)| *tag == "[difficulty another dungeon parent]") {
+                    number(&request, "[difficulty another dungeon parent]")?
+                } else {
+                    source.id
+                }
+            }
+        };
+        let base = self.archive.read_tokens(&storm_path(list, root)?)?;
+        let header = sections(&base).collect::<Vec<_>>();
+        let id = destination(&header, root, difficulty)?;
+        ensure!(
+            kind(&header)? == family && (source.id == root || source.id == id),
+            "风暴请求与难度不匹配"
+        );
+        let current = self.archive.read_tokens(&storm_path(list, id)?)?;
+        let fields = sections(&current).collect::<Vec<_>>();
+        ensure!(
+            kind(&fields)? == family
+                && values(&fields, "[enter limit anti evil]")?.is_empty()
+                && number(&fields, "[minimum required level]")?
+                    == number(&header, "[minimum required level]")?,
+            "风暴档位类型、等级或名望声明不一致"
+        );
+        if id != root && (family != WEEKLY
+            || fields.iter().any(|(tag, _)| *tag == "[difficulty another dungeon parent]")) {
+            ensure!(
+                number(&fields, "[difficulty another dungeon parent]")? == root,
+                "风暴子图归属不符"
+            );
+        }
+        check_difficulty(&fields, family, id != root, difficulty)?;
+        let root_rules = Rules::load(self.archive, &storm_config(source, root), &mut self.worlds)?;
+        let entrance = Rules::load(self.archive, &storm_config(source, id), &mut self.worlds)?;
+        ensure!(
+            root_rules == entrance
+                && entrance.maze_quest.is_none()
+                && (source.selection == 0 || source.selection == entrance.gate),
+            "风暴入口条件不一致"
+        );
+        Ok(RouteSource { family, root, id, base, current, entrance })
+    }
+
+    /// 仅读取同版已知的普通、每周逆鳞和幽城入口，不装配迷宫或入场物品。
+    pub fn storm_entrances(&mut self) -> Result<Vec<Entrance>> {
+        let weekly = self.archive.read_text("etc/dungeonetc/outrageofstormdungeoninfo.cos")
+            .and_then(|text| guide_number(&text_fields(&text)?, "[dungeon index]")).ok();
+        let tokens = self.archive.read_tokens("etc/dungeonetc/antievilinfo.etc")?;
+        let fame = grid::read_fame(&tokens, Some);
+        let list = self.archive.shared_list("list/dungeon.lst")?;
+        let mut entries = Vec::new();
+        for (root, family, tiers) in [(weekly, WEEKLY, 3), (Some(100003295), DAILY, 3), (Some(400002192), CASTLE, 2)] {
+            let Some(root) = root else { continue };
+            for (town, area) in [(162, 1), (174, 1), (78, 0)] {
+                for difficulty in 0..tiers {
+                    let source = PvfDungeon {
+                        id: root, town, area, selection: 0, maze: 0,
+                        drops: Default::default(), clear_experience: None,
+                    };
+                    let entry = (|| -> Result<Entrance> {
+                        let route = self.storm_source(&list, weekly, &source, difficulty)?;
+                        ensure!(route.family == family && route.root == root, "风暴预检入口身份不符");
+                        if family == CASTLE {
+                            let origin = storm_path(&list, root)?;
+                            let directory = origin.rsplit_once('/').context("幽城目录无效")?.0;
+                            ensure!(directory.starts_with("live/event/")
+                                && storm_path(&list, route.id)?.rsplit_once('/').map(|v| v.0) == Some(directory),
+                                "幽城预检子图归属不符");
+                        }
+                        let fields = sections(&route.current).collect::<Vec<_>>();
+                        let (minimum_fame, variable_fame) =
+                            storm_fame(&fields, family, root, route.id, difficulty, &fame)?;
+                        ensure!(minimum_fame.is_some() || (family == CASTLE && variable_fame),
+                            "风暴本档名望条件缺失");
+                        let minimum_level = u8::try_from(number(&fields, "[minimum required level]")?)?
+                            .max(route.entrance.minimum_level);
+                        Ok(Entrance {
+                            root, dungeon: route.id, town, area, difficulty, minimum_level,
+                            minimum_fame, variable_fame, rules: route.entrance,
+                        })
+                    })();
+                    if let Ok(entry) = entry {
+                        entries.push(entry);
+                    }
+                }
+            }
+        }
+        ensure!(!entries.is_empty(), "缺少可核对的风暴入口");
+        Ok(entries)
+    }
+
     /// 按原迷宫号装配已选路线，续局不重新抽取。
     pub fn storm(
         &mut self,
@@ -347,79 +561,11 @@ impl DungeonLoader<'_> {
             "风暴路线不接受奖励覆盖"
         );
         let list = self.archive.shared_list("list/dungeon.lst")?;
-        let path = |id: u32| -> Result<String> {
-            let raw = list.get(&i32::try_from(id)?).context("风暴副本未登记")?;
-            // 不能让尚未实现准入的 Live/Event 活动进入公共的普通副本扫描。
-            let path = raw.replace('\\', "/").to_ascii_lowercase();
-            Ok(if path.starts_with("live/event/") {
-                path
-            } else {
-                resource_path("dungeon", raw)
-            })
-        };
-        let requested = self.archive.read_tokens(&path(source.id)?)?;
-        let request = sections(&requested).collect::<Vec<_>>();
-        let family = kind(&request)?;
-        let root = match family {
-            WEEKLY => guide.weekly,
-            DAILY | CASTLE => {
-                if request
-                    .iter()
-                    .any(|(tag, _)| *tag == "[difficulty another dungeon parent]")
-                {
-                    number(&request, "[difficulty another dungeon parent]")?
-                } else {
-                    source.id
-                }
-            }
-            _ => bail!("不属于风暴指南"),
-        };
-        let base = self.archive.read_tokens(&path(root)?)?;
+        let path = |id| storm_path(&list, id);
+        let RouteSource { family, root, id, base, current, mut entrance } =
+            self.storm_source(&list, Some(guide.weekly), source, difficulty)?;
         let header = sections(&base).collect::<Vec<_>>();
-        let id = destination(&header, root, difficulty)?;
-        ensure!(
-            kind(&header)? == family && (source.id == root || source.id == id),
-            "风暴请求与难度不匹配"
-        );
-        let current = self.archive.read_tokens(&path(id)?)?;
         let mut fields = sections(&current).collect::<Vec<_>>();
-        ensure!(
-            kind(&fields)? == family
-                && values(&fields, "[enter limit anti evil]")?.is_empty()
-                && number(&fields, "[minimum required level]")?
-                    == number(&header, "[minimum required level]")?,
-            "风暴档位类型、等级或名望声明不一致"
-        );
-        if id != root
-            && (family != WEEKLY
-                || fields
-                    .iter()
-                    .any(|(tag, _)| *tag == "[difficulty another dungeon parent]"))
-        {
-            ensure!(
-                number(&fields, "[difficulty another dungeon parent]")? == root,
-                "风暴子图归属不符"
-            );
-        }
-        check_difficulty(&fields, family, id != root, difficulty)?;
-        let config = |id| PvfDungeon {
-            id,
-            town: source.town,
-            area: source.area,
-            maze: source.maze,
-            // 保留区域默认选号。显式门号由城镇资源提供，两种请求恢复同一条路线。
-            selection: 0,
-            drops: Default::default(),
-            clear_experience: None,
-        };
-        let root_rules = Rules::load(self.archive, &config(root), &mut self.worlds)?;
-        let mut entrance = Rules::load(self.archive, &config(id), &mut self.worlds)?;
-        ensure!(
-            root_rules == entrance
-                && entrance.maze_quest.is_none()
-                && (source.selection == 0 || source.selection == entrance.gate),
-            "风暴入口条件不一致"
-        );
         let mut shared_owners = BTreeSet::new();
         let mut payment_limits = BTreeMap::new();
         let mode = match family {
@@ -500,28 +646,8 @@ impl DungeonLoader<'_> {
                 Mode::Castle
             }
         };
-        let variable_fame = fields.iter().any(|(k, _)| *k == "[variable fame dungeon]");
-        ensure!(
-            !variable_fame || values(&fields, "[variable fame dungeon]")?.is_empty(),
-            "风暴动态名望声明不符"
-        );
-        // 普通逆鳞根图明确忽略难度检查且同表存在其它有效档位时，省略的首档按零处理。
-        let minimum_fame = guide
-            .fame
-            .get(&id)
-            .copied()
-            .flatten()
-            .filter(|_| !variable_fame)
-            .and_then(|row| {
-                row[usize::from(difficulty)].or_else(|| {
-                    (family == DAILY
-                        && id == root
-                        && difficulty == 0
-                        && row[1..].iter().any(Option::is_some)
-                        && values(&fields, "[ignore check difficulty]").is_ok_and(|v| v.is_empty()))
-                    .then_some(0)
-                })
-            });
+        let (minimum_fame, variable_fame) =
+            storm_fame(&fields, family, root, id, difficulty, &guide.fame)?;
         entrance.storm = Some(Box::new(Requirements {
             root,
             difficulty,
@@ -568,7 +694,7 @@ impl DungeonLoader<'_> {
         select_drop_group(&mut fields, difficulty)?;
         let mut dungeon = SoloDungeon::read_pvf(
             self.archive,
-            &PvfDungeon { maze, ..config(id) },
+            &PvfDungeon { maze, ..storm_config(source, id) },
             items,
             &mut self.preparation,
             None,
