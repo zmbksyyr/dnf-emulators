@@ -8,6 +8,12 @@ const CHANNEL: u32 = 92;
 const WORLD: u32 = 361;
 const TYPE: &str = "pre asrahan";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Area {
+    Recruiting,
+    Waiting,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Weather {
     Sunny,
@@ -60,6 +66,8 @@ pub struct Entrance {
     pub dungeon: u32,
     pub channel: u32,
     pub minimum_level: u8,
+    pub channel_minimum_level: u8,
+    pub channel_quest: u32,
     pub guide_quest: u32,
     pub channel_fame: u32,
     pub normal_fame: u32,
@@ -78,6 +86,19 @@ impl Entrance {
         self.rules.gate
     }
 
+    pub fn area(&self, channel: u32, town: u32, area: u32) -> Option<Area> {
+        if channel != self.channel {
+            return None;
+        }
+        if (town, area) == (self.recruiting.town, self.recruiting.area) {
+            Some(Area::Recruiting)
+        } else if (town, area) == (self.waiting.town, self.waiting.area) {
+            Some(Area::Waiting)
+        } else {
+            None
+        }
+    }
+
     pub fn matches_selection(&self, channel: u32, town: u32, area: u32, selection: u32, dungeon: u32) -> bool {
         channel == self.channel
             && (town, area) == (self.waiting.town, self.waiting.area)
@@ -85,10 +106,20 @@ impl Entrance {
             && dungeon == self.dungeon
     }
 
-    /// 仅核对已读取的静态条件，不表示具备实际专用战局资格。
+    /// 原有静态资料核对，最低等级同时包含指南条件。
     pub fn meets_channel_conditions(&self, level: u8, completed: &[u32], active: &[u32], fame: u32) -> bool {
         level >= self.minimum_level
             && fame >= self.channel_fame
+            && self.rules.allows(completed, active)
+    }
+
+    /// 当前角色的已证专用频道条件，尚不包含实际组队、活动或难度选择资格。
+    pub fn meets_known_requirements(
+        &self, level: u8, completed: &[u32], active: &[u32], fame: u32,
+    ) -> bool {
+        level >= self.channel_minimum_level
+            && fame >= self.channel_fame
+            && completed.contains(&self.channel_quest)
             && self.rules.allows(completed, active)
     }
 
@@ -365,14 +396,17 @@ impl DungeonLoader<'_> {
         }
         let (channel_fame, normal_fame, expert_fame) = fame(
             &self.archive.read_tokens("etc/dungeonetc/antievilinfo.etc")?, dungeon)?;
+        let (channel_level, channel_quest) = entry_requirements(self.archive, CHANNEL)?;
         let guide = text_fields(&self.archive.read_text(RECOMMENDATIONS)?)?;
         let (guide_level, guide_quest) = recommendation(&guide, dungeon, recruiting, channel_fame)?;
-        ensure!(guide_level > 0 && self.archive.shared_list("list/quest.lst")?
-            .contains_key(&i32::try_from(guide_quest)?), "雾之幕指南等级或任务未登记");
+        let quests = self.archive.shared_list("list/quest.lst")?;
+        ensure!(guide_level > 0 && quests.contains_key(&i32::try_from(guide_quest)?)
+            && quests.contains_key(&i32::try_from(channel_quest)?), "雾之幕指南或频道任务未登记");
         Ok(Entrance {
             recruiting, waiting, dungeon, channel: CHANNEL,
             minimum_level: level.max(recommended).max(recruiting_level).max(rules.minimum_level).max(guide_level),
-            guide_quest,
+            channel_minimum_level: level.max(recruiting_level).max(rules.minimum_level).max(channel_level),
+            channel_quest, guide_quest,
             channel_fame, normal_fame, expert_fame, layout, weekly_order,
             monster_positions, linked_positions, beasts, targets, rules,
         })

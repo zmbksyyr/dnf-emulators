@@ -106,14 +106,20 @@ fn mist_curtain_records_accept_native_whitespace_and_reject_bad_boundaries() -> 
 fn v50_mist_curtain_entrance_and_all_weather_map_candidates_match() -> Result<()> {
     let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
     let mut loader = DungeonLoader::new(&mut archive, None, None);
-    let entry = loader.mist_curtain()?;
+    let mut entry = loader.mist_curtain()?;
     assert_eq!((entry.recruiting.town, entry.recruiting.area, entry.recruiting.x, entry.recruiting.y),
         (185, 1, 700, 280));
     assert_eq!((entry.waiting.town, entry.waiting.area, entry.waiting.x, entry.waiting.y),
         (185, 2, 600, 200));
     assert_eq!((entry.channel, entry.gate(), entry.dungeon, entry.minimum_level, entry.guide_quest),
         (92, 361, 100003689, 110, 22603));
+    assert_eq!((entry.channel_minimum_level, entry.channel_quest), (110, 22603));
     assert_eq!((entry.channel_fame, entry.normal_fame, entry.expert_fame), (51693, 51693, 55034));
+    assert_eq!(entry.area(92, 185, 1), Some(Area::Recruiting));
+    assert_eq!(entry.area(92, 185, 2), Some(Area::Waiting));
+    for wrong in [(92, 185, 0), (93, 185, 2), (92, 186, 2), (93, 186, 2)] {
+        assert_eq!(entry.area(wrong.0, wrong.1, wrong.2), None);
+    }
     assert!(entry.matches_selection(92, 185, 2, 361, 100003689));
     assert!(entry.matches_selection(92, 185, 2, 0, 100003689));
     assert!(!entry.matches_selection(93, 185, 2, 361, 100003689));
@@ -129,6 +135,22 @@ fn v50_mist_curtain_entrance_and_all_weather_map_candidates_match() -> Result<()
     assert!(!entry.meets_guide_conditions(110, &[], &[22603], 51693));
     assert!(!entry.meets_guide_conditions(109, &[22603], &[], 51693));
     assert!(!entry.meets_guide_conditions(110, &[22603], &[], 51692));
+    assert!(!entry.meets_known_requirements(110, &[], &[22603], 51693));
+    assert!(!entry.meets_known_requirements(110, &[22581], &[], 51693));
+    assert!(!entry.meets_known_requirements(109, &[22603], &[], 51693));
+    assert!(!entry.meets_known_requirements(110, &[22603], &[], 51692));
+    assert!(entry.meets_known_requirements(110, &[22603], &[], 51693));
+    assert!(entry.meets_known_requirements(110, &[22603], &[], 55034));
+    // 即使手册任务改为另一个编号，频道仍独立核对原生频道任务。
+    entry.guide_quest = 22581;
+    assert!(entry.meets_known_requirements(110, &[22603], &[], 51693));
+    assert!(!entry.meets_known_requirements(110, &[22581], &[], 51693));
+    assert!(entry.meets_guide_conditions(110, &[22581], &[], 51693));
+    entry.minimum_level = 111;
+    assert!(entry.meets_known_requirements(110, &[22603], &[], 51693));
+    assert!(!entry.meets_guide_conditions(110, &[22581], &[], 51693));
+    entry.minimum_level = 110;
+    entry.guide_quest = 22603;
     let layout = &entry.layout;
     assert_eq!((layout.width, layout.height, layout.cells.len()), (5, 4, 15));
     assert_eq!((layout.start, layout.boss), ([2, 2], [2, 0]));
