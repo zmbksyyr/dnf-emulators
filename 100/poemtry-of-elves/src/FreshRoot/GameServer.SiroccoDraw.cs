@@ -16,7 +16,7 @@ internal sealed class SiroccoDraw
     internal readonly bool Deferred;
     internal readonly bool SplitChannels;
     internal readonly bool OzmaNextPhase;
-    internal bool TeamPresentation,TeamSirocco;
+    internal bool TeamPresentation,TeamSirocco,PreyTeam;
     internal readonly Dictionary<int,GameSession> Members=new();
     internal readonly Dictionary<int,CharRow> Rows=new();
     internal readonly Dictionary<int,(uint Item,uint Count)[]> Items=new();
@@ -36,6 +36,8 @@ internal sealed class SiroccoDraw
         TeamPresentation |= Deferred && p.Ozma is {Link.Team:true} && p.SpecialRunKind==8;
         if(Deferred && p.Sirocco is {Link.Team:true} && p.SpecialRunKind==10)
             TeamPresentation=TeamSirocco=true;
+        if(Deferred && p.SpecialRunKind==9 && p.Prey is {Link.Team:true,GuideMode:false})
+            TeamPresentation=PreyTeam=true;
         p.RaidDraw=this;
     }
     internal bool Has(GameSession p)=>p.Selected!=null && p.RaidDraw==this &&
@@ -157,7 +159,10 @@ public sealed partial class GameServer
         try{
             await GrantRaidDrawAsync(draw,p,now);
             if(draw.TeamPresentation){
-                if(draw.Stage==2){
+                if(draw.PreyTeam)
+                    foreach(var peer in draw.Live.Where(m=>m.PartyId!=p.PartyId))
+                        await SendDrawAsync(p,2,UserInfo637For(peer,2,peer:true),"prey-member");
+                if(draw.Stage==2 && !draw.PreyTeam){
                     var sale=_sales.FirstOrDefault(v=>v.TeamPresentation && v.Includes(p));
                     if(sale!=null)await ShowSaleAsync(sale,p);
                 }
@@ -168,9 +173,9 @@ public sealed partial class GameServer
                 await SendDrawAsync(p,588,result,"stage-result");
                 var pending=new Queue<SiroccoDraw.DeliveryStep>();
                 // Allow the native clear animation to load. Only client C651 requests a movie skip.
-                var cardsAt=draw.TeamSirocco?now.AddSeconds(3):now;
+                var cardsAt=draw.PreyTeam?DateTimeOffset.UtcNow.AddSeconds(3):draw.TeamSirocco?now.AddSeconds(3):now;
                 if(draw.HasChannel(0))pending.Enqueue(new(cardsAt,587,draw.Cards(1,0),"reward-party"));
-                if(draw.HasChannel(1))pending.Enqueue(new(cardsAt,587,draw.Cards(3,1),"reward-squad"));
+                if(draw.HasChannel(1))pending.Enqueue(new(draw.PreyTeam?cardsAt.AddMilliseconds(1200):cardsAt,587,draw.Cards(3,1),"reward-squad"));
                 draw.Pending[id]=pending;
                 _log.Write($"DIAG team-card-start char={id} stage={draw.Stage} entries={draw.Members.Count}");
                 return;

@@ -51,6 +51,9 @@ public sealed partial class GameServer {
  }
  private async Task SpecialDispatchAsync(GameSession p,string remote,ushort op,byte[] body){var previous=_specialDispatch.Value;_specialDispatch.Value=p;try{await DispatchAsync(p.Stream,p,remote,op,body);}finally{_specialDispatch.Value=previous;}}
  private async Task<bool> RouteSpecialPartyAsync(Stream stream,GameSession s,string remote,ushort op,byte[] body){
+  if(op==16 && _specialDispatch.Value!=s && s.Prey?.Flight!=null){
+   await SendAsync(stream,s,1,16,Packets.Fail(20),"prey-wait-for-station");return true;
+  }
   if(_specialDispatch.Value!=s&&s.SpecialRunKind==6&&s.Oculus?.Completed==true&&op is 42 or 72 or 1735)return await FinishOculusPartyAsync(stream,s,remote,op,body);
 
   // C42/C72 can arrive from either client after the team was already moved.
@@ -90,7 +93,13 @@ public sealed partial class GameServer {
    if(s.SpecialRunKind==11&&s.BlackCrow!=null&&s.SettlementStarted)return await RetreatSpecialPartyAsync(stream,s,remote,body,true);
    if(s.SpecialRunKind==10&&s.Sirocco!=null&&s.SettlementStarted)return await RetreatSpecialPartyAsync(stream,s,remote,body,true);
    if(s.SpecialRunKind==8&&s.Ozma!=null&&s.SettlementStarted)return await RetreatSpecialPartyAsync(stream,s,remote,body,true);
-   if(s.SpecialRunKind==9&&s.Prey!=null&&s.SettlementStarted)return await RetreatSpecialPartyAsync(stream,s,remote,body,true);
+   if(s.SpecialRunKind==9&&s.Prey!=null&&s.SettlementStarted){
+    var members=SpecialMembers(s);
+    if(s.Prey.Flight!=null && body.Length==0 && members.FirstOrDefault()==s &&
+       members.All(p=>p.Phase=="Dungeon" && p.DungeonId==s.DungeonId))
+     foreach(var peer in members)await SendToSessionAsync(peer,1,72,[1,1,2],"prey-close-dungeon-menu72");
+    return await RetreatSpecialPartyAsync(stream,s,remote,body,true);
+   }
    if(s.SpecialRunKind==12&&s.CosmoFiend!=null&&s.SettlementStarted)return await RetreatSpecialPartyAsync(stream,s,remote,body,true);
    return await AbandonSpecialPartyAsync(stream,s,remote,body);
   }
@@ -174,6 +183,8 @@ public sealed partial class GameServer {
     if(!await FinishEvildomRewardsAsync(party)){await SendAsync(stream,s,1,42,Packets.Fail(22),"special-return-reward-full42");return true;}
    }
    bool clearRun=clearedReturn&&((s.SpecialRunKind==5&&s.Evildom?.Completed==true)||(s.SpecialRunKind==8&&s.Ozma?.Finished==true)||(s.SpecialRunKind==9&&s.Prey?.Finished==true)||(s.SpecialRunKind==10&&s.Sirocco?.Finished==true)||(s.SpecialRunKind==12&&s.CosmoFiend?.Finished==true)||(s.SpecialRunKind==7&&s.Exile?.Phase==ExileRun.PhaseCompleted)||(s.SpecialRunKind==11&&s.BlackCrow!=null));
+   if(s.Prey?.Flight is {} bird && s.Phase=="Dungeon")
+    bird.Leave(party,s.DungeonId,s.Prey,DateTimeOffset.UtcNow,!clearedReturn);
    if(!clearedReturn && s.Ozma is {Phase:2} retreat && retreat.Link.Team && OzmaRun.Phase2Dungeons.Contains(s.DungeonId)){
        var at=DateTimeOffset.UtcNow;
        foreach(var member in party)retreat.RetreatMember(member.Selected.Id,at);
@@ -186,14 +197,22 @@ public sealed partial class GameServer {
     foreach(var kv in s.KilledByMap)s.BlackCrow.SavedKills[kv.Key]=new HashSet<uint>(kv.Value);
    }
    foreach(var p in party){
-    // Ozma (kind 8) / Prey (kind 9) / Sirocco Raid (kind 10) / Cosmo Fiend War (kind 12) keep the pre-entry town saved at op16.
+    if(p.Prey?.Flight!=null){
+     bool grounded=clearRun || p.Prey.Finished || p.Prey.Failed;
+     p.PreDungeonTown=59;p.PreDungeonArea=grounded?2u:3u;
+     p.PreDungeonX=grounded?550:1100;p.PreDungeonY=grounded?230:165;p.PreDungeonDir=5;
+    }
     if(p.SpecialRunKind is not (8 or 9 or 10 or 12)){p.PreDungeonTown=p.SpecialRunKind==6?81u:p.SpecialRunKind==7?93u:p.SpecialRunKind==11?85u:67u;p.PreDungeonArea=p.SpecialRunKind==6&&p.SpecialPartyMode==3?4u:p.SpecialRunKind==7?2u:p.SpecialRunKind==11?2u:2u;
     p.PreDungeonX=p.SpecialRunKind==6?530:p.SpecialRunKind==7?700:p.SpecialRunKind==11?500:468;p.PreDungeonY=p.SpecialRunKind==6?230:p.SpecialRunKind==7?260:p.SpecialRunKind==11?220:208;p.PreDungeonDir=5;}
     p.KnownTownActors.Clear();
     await SpecialDispatchAsync(p,remote,42,Array.Empty<byte>());
     if(p.SpecialRunKind==11&&p.PartyId!=0)await SendToSessionAsync(p,0,9,NativePartyInfo(p,refresh:true),"blackcrow-return-party9");
     p.DungeonId=0;p.MapId=0;p.AutoCardDue=default;p.PlayerDead=false;p.SettlementStarted=p.SettlementPublished=false;if(p.SpecialRunKind==7&&p.Exile!=null){p.Exile.ActiveDungeon=0;p.Exile.ActiveBattle=Guid.Empty;}
-    if(!clearRun)await SendSpecialRunningAsync(p.Stream,p);
+    // C42 already switched scenes. A second N574 recreates the V34 raid
+    // window. The existing BroadcastRaidMarksAsync below sends the changes.
+    if(!clearRun && p.Prey?.Flight!=null)
+     await SendRaidClockAsync(p,DateTimeOffset.UtcNow,force:false);
+    else if(!clearRun)await SendSpecialRunningAsync(p.Stream,p);
     await SendDungeonCountsAsync(p.Stream,p);
    }
    if(clearRun)foreach(var p in party){ResetRaidCards(p);bool wasBc=p.SpecialRunKind==11;p.SpecialRunPartyId=0;p.SpecialRunKind=0;p.SpecialRunMembers=0;p.Evildom=null;p.Oculus=null;p.Ozma=null;p.Prey=null;p.Sirocco=null;p.CosmoFiend=null;p.Exile=null;p.BlackCrow=null;if(wasBc)await SendAsync(p.Stream,p,0,2002,BuildBlackCrowState2002(5,2),"blackcrow-state2002-clear");}

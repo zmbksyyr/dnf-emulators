@@ -151,7 +151,7 @@ credit.MarkCleared(400000032,1,DateTimeOffset.UtcNow);
 if(credit.ClearedP1ByChar[1]!=1)throw new Exception("Prey duplicate credit");
 foreach(var (raid,max,ticket,baseRoute) in new (string,int,long,uint[])[]{
  ("Ozma",12,OzmaRun.EntryCostItem,[100000592,100000595,100000594,100000596,100000599,100000601,100000604,100000603,100000610,100000608,100000612]),
- ("Prey",12,PreyRun.EntryCostItem,[400000032,400000033,400000034,400000035,400000036,400000037,400000039,400000040,400000041,400000042,400000046]),
+ ("Prey",12,PreyRun.EntryCostItem,[4995,4988,4991,4993,4996,4989,4997,4994,4992,4998,5003]),
  ("Sirocco",16,SiroccoDungeons.EntryCostItem,[100000231,100000232,100000233,100000234,100000246,100000274,100000269]),
  ("CosmoFiend",8,CosmoFiendWarRun.EntryCostItem,[291100340,291100341,291100364])
 })
@@ -180,6 +180,25 @@ try{
  Task Op(GameSession s,ushort op,params byte[] body)=>Call("DispatchAsync",s.Stream,s,"fixture",op,body);
  long Qty(CharRow r,long item)=>CharStore.GetInventory(r).Where(x=>x.ItemId==item).Sum(x=>x.Count);
  var leader=players[0];
+ if(raid=="Prey"){
+  var channelInfo=typeof(GameServer).GetMethod("ChannelOp1For",flags);
+  byte[] GetInfo(int gamePort)=>(byte[])channelInfo.Invoke(game,new object[]{new GameSession{GamePort=gamePort}});
+  var ordinary=table.Endpoints.First(e=>e.Def.Group==115).Port;
+  var before=GetInfo(ordinary);
+  foreach(var viewer in players.Take(2)){
+   var start=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+   var info=GetInfo(viewer.GamePort);
+   var end=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+   if(info.Length!=28 || BitConverter.ToUInt32(info,0)!=24 || info[7]!=114 || info[12]!=0x58)
+    throw new Exception("Prey CHANNELINFO layout");
+   using var reader=new BinaryReader(new MemoryStream(info,13,5));
+   long stamp=reader.Read7BitEncodedInt64();
+   if(stamp<start || stamp>end || reader.BaseStream.Position!=5 || !info.AsSpan(18).SequenceEqual(before.AsSpan(18)))
+    throw new Exception("Prey stale or malformed channel clock");
+  }
+  if(!before.SequenceEqual(GetInfo(ordinary)))throw new Exception("Prey mutated another channel");
+  Console.WriteLine("PASS Prey CHANNELINFO UTC time, payload and other channel isolation");
+ }
  // The shared dungeon refresh must use each recipient's equipment and sockets.
  foreach(var member in players.Take(2)){
   uint item=(uint)(100400002+member.Selected.Id);
@@ -314,7 +333,7 @@ try{
     void Member(int id){
         if(BitConverter.ToUInt16(reply,pos)!=id)throw new Exception("raid-info id");
         int len=BitConverter.ToInt32(reply,pos+3);
-        if(System.Text.Encoding.ASCII.GetString(reply,pos+7,len)!="hero"+id||reply[pos+17+len]!=100)throw new Exception("raid-info name/level");
+        if(System.Text.Encoding.ASCII.GetString(reply,pos+7,len)!="hero"+id||reply[pos+17+len]!=(raid=="Prey"?0:100))throw new Exception("raid-info name/level");
         if(reply[pos+2]!=channelNo || reply[pos+15+len]!=groupNo || reply[pos+16+len]!=100 || reply[pos+9+len]!=1+(id-1)/groupSize || reply[pos+10+len]!=(id-1)%groupSize)
             throw new Exception($"raid-info level/squad/seat for {id}");
         if(reply[pos+33+len]!=(raid=="Prey"?10*(1+(id-1)/groupSize)+(id-1)%groupSize+1:0))throw new Exception("prey seat");
@@ -387,6 +406,11 @@ try{
  Console.WriteLine($"AUDIT {raid} {n} squads={string.Join(",",players.GroupBy(s=>s.PartyId).Select(g=>g.Count()))}");
  Task Start()=>Call("Start"+raid+(raid=="CosmoFiend"?"War":"Raid")+"Async",leader.Stream,leader,Array.Empty<byte>(),(ushort)667);
  var last=players.Last();
+ if(raid=="Prey"){
+   await Op(leader,658);
+   if(players.Any(p=>p.Prey!=null || Qty(db.FindCharacter(p.Selected.Id),ticket)!=2))throw new Exception("Prey charge outside waiting room");
+   foreach(var p in players){p.Town=59;p.Area=2;}
+ }
  // Stale last member still passes the inventory precheck. No earlier debit may survive.
  var stale=db.ApplyItemMove(last.Account,last.Selected.Id,null,[],null,null)!;
  await Start();
@@ -397,9 +421,19 @@ try{
  last.Selected=db.AddInventoryItem(last.Account,last.Selected.Id,ticket,2).Row!;
  var beforeStart=players.ToDictionary(p=>p,p=>(int)p.Stream.Length);
  await Op(leader,658);
+ if(raid=="Prey"){
+   if(players.Any(p=>p.Town!=59||p.Area!=2||p.Prey==null))throw new Exception("forced deck before C36");
+   foreach(var player in players.Take(n-1))
+     await Op(player,36,[..BitConverter.GetBytes(59u),3,140,4,176,0,5,..BitConverter.GetBytes(59u),2,0,0,0,0,0,0]);
+   await Call("TickPreyFlightAsync",players[^1],leader.Prey,leader.Prey.StartedAt.AddSeconds(4));
+   if(players.Any(p=>p.Town!=59||p.Area!=3||p.Prey==null))throw new Exception("not aboard");
+   await Op(leader,16,[..BitConverter.GetBytes(4995u),0]);
+   if(leader.Phase!="Town")throw new Exception("manual select bypassed flight");
+   Console.WriteLine("PASS Prey waiting-room debit guard, all on deck, no direct C16");
+ }
  foreach(var p in players){
   var data=((MemoryStream)p.Stream).ToArray();
-  int state=-1,timer=-1,remain=-1,full=-1,bound=-1,afterMap=-1;
+  int state=-1,timer=-1,remain=-1,full=-1,bound=-1,afterMap=-1,symbols=-1,preySnapshot=-1,deck=-1;
   for(int i=beforeStart[p];i<data.Length;i+=BitConverter.ToInt32(data,i+3)){
    if(data[i]!=0)continue;
    switch(BitConverter.ToUInt16(data,i+1)){
@@ -423,11 +457,16 @@ try{
       full=i;
       if(BitConverter.ToInt32(data,i+20)!=0 || data[i+24+29+70+5]!=n)throw new Exception("start roster");
       state=timer=remain=-1;break;
+    case 570:symbols=i;break;
+    case 572:preySnapshot=i;break;
+    case 23:if(raid=="Prey" && BitConverter.ToUInt32(data,i+18)==59 && data[i+22]==3)deck=i;break;
     case 574:state=i;break;
     case 583:timer=i;break;
     case 584:remain=i;break;
    }
   }
+  if(raid=="Prey" && (symbols<0 || preySnapshot<0 || deck<=symbols || deck<=preySnapshot || deck<=afterMap))
+     throw new Exception($"deck before radar symbols={symbols} states={preySnapshot} roster={afterMap} area={deck}");
   if(afterMap<=remain)throw new Exception("no map roster after clock");
   if(!(full>=0 && bound>full && state>bound))throw new Exception("bind order");
   if(state<0||timer<=state||remain<=timer||data[state+16]!=2||BitConverter.ToUInt32(data,remain+17)==0||
@@ -442,9 +481,9 @@ try{
     await Op(p,12,req);
     if(ms.ToArray()[offset+16]!=1 || party!=p.PartyId)throw new Exception("raid party acknowledgement");
  }
- if(raidType is 6 or 7){
+ if(raidType is 3 or 6 or 7){
    foreach(byte action in new byte[]{0,1}){
-     byte[] cmd=[action,0,0,0,7,0,0,0,2,0,0,0];
+     byte[] cmd=[action,0,0,0,(byte)(raidType==3?1:7),0,0,0,..BitConverter.GetBytes(raidType==3?301:2)];
      var offsets=players.ToDictionary(x=>x,x=>(int)x.Stream.Length);
      await Op(leader,1634,cmd);
      foreach(var x in players){
@@ -454,7 +493,20 @@ try{
        byte[] notice=[raidType,1,0,0,0,..cmd];
        if(bytes[noticeAt]!=0 || BitConverter.ToUInt16(bytes,noticeAt+1)!=1786 ||
           !bytes.Skip(noticeAt+16).Take(17).SequenceEqual(notice))throw new Exception("marker notice");
+       if(raidType==3){
+          int cue=noticeAt+BitConverter.ToInt32(bytes,noticeAt+3);
+          if(bytes[cue]!=0 || BitConverter.ToUInt16(bytes,cue+1)!=12 || bytes[cue+16]!=57 ||
+             BitConverter.ToUInt16(bytes,cue+17)!=0 || BitConverter.ToInt32(bytes,cue+20)<=0)
+             throw new Exception("Prey ping must use non-modal raid feed");
+       }
      }
+   }
+   if(raidType==3){
+     var prev=players[1].Stream.Length;
+     foreach(var area in new[]{0,3,300,317,320,321}){
+       await Op(leader,1634,[0,0,0,0,1,0,0,0,..BitConverter.GetBytes(area)]);
+     }
+     if(players[1].Stream.Length!=prev)throw new Exception("Prey invalid phase one marker");
    }
    var end=leader.Stream.Length;
    await Op(players[1],1634,new byte[12]);
@@ -462,6 +514,28 @@ try{
    Console.WriteLine($"PASS marker {raid} players={n}");
  }
  Console.WriteLine($"PASS clock {raid} players={n}");
+ if(raid=="Prey" && n>groupSize){
+    // Let a different squad leave the deck, then rejoin without a logout.
+    var other=players[groupSize];
+    await Call("RefreshTownViewsLockedAsync",leader,(ushort)0);
+    int cursor=(int)leader.Stream.Length;
+    var home=other.Area;
+    other.Area=4;
+    await Call("RefreshTownViewsLockedAsync",other,(ushort)36);
+    other.Area=home;
+    await Call("RefreshTownViewsLockedAsync",other,(ushort)36);
+    var data=((MemoryStream)leader.Stream).ToArray();
+    int updates=0;
+    for(int off=cursor;off<data.Length;off+=BitConverter.ToInt32(data,off+3)){
+       if(data[off]!=0)continue;
+       int message=BitConverter.ToUInt16(data,off+1);
+       if(message==6 && BitConverter.ToUInt16(data,off+16)==other.Selected.Id)
+          throw new Exception("Prey N6 for live raider");
+       if(message==24)updates++;
+    }
+    if(updates<2)throw new Exception("Prey missing changed town visibility");
+    Console.WriteLine("PASS Prey other squad leaves deck and returns with N24, no N6");
+ }
  if(args.Contains("--badges")){
    // Camp area changes must not tear down an online squad or replay its UDP handshake.
    if(groupSize>1){
@@ -596,8 +670,80 @@ try{
     fresh.CosmoFiend!=leader.CosmoFiend || db.FindCharacter(snapshot.Id).StateJson!=snapshot.StateJson)
      throw new Exception("reconnect state or duplicate charge");
  players[^1]=fresh;
+ if(raid=="Prey" && (fresh.Town!=59||fresh.Area!=3))throw new Exception("Prey rejoined wrong map");
+ async Task Fly(GameSession[] squad,uint dungeon){
+   var run=leader.Prey;
+   var flight=typeof(PreyRun).GetField("Flight",flags)!.GetValue(run)!;
+   byte area=dungeon is 4988 or 4989 or 4990 or 5003?(byte)5:(byte)4;
+   foreach(var p in squad){
+     if(p.Town!=59||p.Area!=3)throw new Exception($"not on bird {p.Town}/{p.Area}");
+     await Op(p,36,[..BitConverter.GetBytes(59u),area,..BitConverter.GetBytes((ushort)(area==4?910:1420)),170,0,5]);
+     if(p.Area!=area)throw new Exception("denied valid bird gate");
+   }
+   for(int hop=0;hop<16 && squad[0].Phase=="Town";hop++){
+     var due=(DateTimeOffset)flight.GetType().GetField("Arrival",flags)!.GetValue(flight)!;
+     await Call("TickPreyFlightAsync",leader,run,due);
+   }
+   if(squad.Any(p=>p.Phase!="DungeonSelect" || p.DungeonId!=dungeon))throw new Exception($"failed landing {dungeon}: {squad[0].DungeonId} {squad[0].Phase}");
+   Console.WriteLine($"PASS Prey landing area={area} dungeon={dungeon} squad={squad.Length}");
+ }
  Console.WriteLine($"PASS stale entry rollback and fresh session rejoin {raid}");
  if(n==2){
+   if(raid=="Prey"){
+     // Keep the normal landing / dungeon-ready handlers, step only the server nestClock.
+     var run=leader.Prey;
+     var bird=typeof(PreyRun).GetField("Flight",flags)!.GetValue(run)!;
+     object Invoke(string name,params object[] a)=>bird.GetType().GetMethod(name,flags)!.Invoke(bird,a)!;
+     var firstStop=(DateTimeOffset)bird.GetType().GetField("Arrival",flags)!.GetValue(bird)!;
+     await Fly([leader],4995);
+     await Op(leader,37);
+     if((int)Invoke("DungeonSeconds",leader.PartyId,4995u,firstStop.AddSeconds(19))!=281 ||
+        (int)Invoke("DungeonSeconds",leader.PartyId,4995u,firstStop.AddSeconds(301))!=0 ||
+        Invoke("DungeonSeconds",fresh.PartyId,4995u,firstStop)!=null ||
+        Invoke("DungeonSeconds",leader.PartyId,4996u,firstStop)!=null)
+         throw new Exception("Prey N773 deadline, clamp or scope");
+     Console.WriteLine("PASS Prey N773 landing +19=281, expiration=0, no other party or dungeon");
+     await Op(leader,40,new byte[6]);
+     if(!leader.PlayerDead)throw new Exception("death missing");
+     await Call("TickPreyFlightAsync",leader,run,firstStop.AddSeconds(1));
+     await Call("TickPreyFlightAsync",leader,run,firstStop.AddSeconds(10));
+     if(leader.Phase!="Dungeon")throw new Exception("no revive window");
+     await Call("TickPreyFlightAsync",leader,run,firstStop.AddSeconds(11));
+     if(leader.Phase!="Town"||leader.Area!=3||leader.PlayerDead||leader.Prey!=run||
+        run.ClearsByChar.Count!=0 || Qty(db.FindCharacter(leader.Selected.Id),ticket)!=1)
+          throw new Exception("wipe return or debit");
+     Console.WriteLine("PASS Prey wipe grace -> deck, no clear, no second charge");
+     Invoke("Revive",leader.PartyId);
+     if((int)Invoke("Used",fresh.PartyId)!=0 || (int)Invoke("Used",leader.PartyId)!=1)throw new Exception("shared Prey revive cap");
+     foreach(uint id in PreyRun.Sanctuaries)run.MarkCleared(id,1,firstStop);
+     if(run.Phase!=2 || run.CanEnter(4999,firstStop) || run.CanEnter(5001,firstStop))throw new Exception("support open before nest");
+     run.MarkCleared(5002,2,firstStop);
+     Invoke("RefreshTimedState",run,firstStop.AddSeconds(329));
+     if(run.CanEnter(5002,firstStop.AddSeconds(329)))throw new Exception("garden early");
+     Invoke("RefreshTimedState",run,firstStop.AddSeconds(330));
+     if(!run.CanEnter(5002,firstStop.AddSeconds(330)) || (bool)Invoke("Drain",firstStop.AddSeconds(360)) ||
+        !(bool)Invoke("Drain",firstStop.AddSeconds(361)))throw new Exception("garden cooldown or shield");
+     var nestClock=firstStop.AddSeconds(365);
+     Invoke("EnterNest",nestClock);
+     run.NestEntered=true;
+     var forced=(HashSet<uint>)bird.GetType().GetField("PendingSupportExit",flags)!.GetValue(bird)!;
+     Invoke("RefreshTimedState",run,nestClock.AddSeconds(419));
+     if(forced.Count>0)throw new Exception("nest early timeout");
+     Invoke("RefreshTimedState",run,nestClock.AddSeconds(420));
+     if(!forced.Remove(5003))throw new Exception("nest timeout missing");
+     Invoke("Leave",new[]{leader},5003u,run,nestClock,true);
+     if(run.NestEntered || !forced.SetEquals([4999u,5001u]) ||
+        (bool)Invoke("ReadyForNest",new[]{leader},nestClock.AddSeconds(89)) ||
+        !(bool)Invoke("ReadyForNest",new[]{leader},nestClock.AddSeconds(90)) ||
+        !(bool)Invoke("ReadyForNest",new[]{fresh},nestClock))throw new Exception("nest support/retry scope");
+     forced.Clear();
+     run.NestEntered=true;run.MarkCleared(5001,2,nestClock);run.MarkCleared(4999,2,nestClock);
+     Invoke("RefreshTimedState",run,nestClock.AddSeconds(29));
+     if(forced.Count!=0)throw new Exception("groggy too short");
+     Invoke("RefreshTimedState",run,nestClock.AddSeconds(30));
+     if(!forced.Contains(5003))throw new Exception("groggy did not close");
+     Console.WriteLine("PASS Prey garden 330/360, tower 30, nest 420/retry 90, squad revive and support exit");
+   }
    Console.WriteLine($"PASS duo {raid} team2 captain");
    if(raid!="Ozma")continue;
  }
@@ -637,19 +783,19 @@ try{
        if(code==574 && bytes[pos+16]==4)notices.Add(574);
        if(raid=="Sirocco" && stage==2 && (code is 583 or 584 || code==574 && bytes[pos+16] is 1 or 3))
           throw new Exception("battle clock replayed after success");
-       if(raid=="Sirocco" && code==588 && bytes[pos+17]!=stage-1)throw new Exception("stage index");
+       if((raid is "Sirocco" or "Prey") && code==588 && bytes[pos+17]!=stage-1)throw new Exception("stage index");
        if(code==587){
-         if(bytes[pos+17]!=players.Length)throw new Exception("missing team card rows");
+         if(bytes[pos+17]!=(raid=="Prey" && edge?8:players.Length))throw new Exception($"missing team card rows {bytes[pos+17]}");
          notices.Add(bytes[pos+16]);
        }
      }
-     int[] expectedNotices=stage==1?[574,588,3]:raid=="Sirocco"&&!hard?[574,588,1,3]:[2068,2069,574,588,1,3];
+     int[] expectedNotices=raid=="Prey"?[574,588,1,3]:stage==1?[574,588,3]:raid=="Sirocco"&&!hard?[574,588,1,3]:[2068,2069,574,588,1,3];
      if(!notices.SequenceEqual(expectedNotices))throw new Exception($"{raid} stage={stage} char={p.Selected.Id} results={string.Join(",",notices)}");
      if(field.GetValue(p)!=null || before[p].Gold!=CharStore.GetGold(p.Selected) || !before[p].Loot.SequenceEqual(CharStore.GetInventory(p.Selected)))
        throw new Exception("pending draw or duplicate team award");
    }
    Console.WriteLine($"PASS {raid} timing stage={stage} viewers={players.Length} realMs={watch.ElapsedMilliseconds} rewards unchanged");
-   if(stage==2 && (raid!="Sirocco" || hard)){
+   if(stage==2 && raid!="Prey" && (raid!="Sirocco" || hard)){
      var sales=Field<System.Collections.IList>("_sales");
      if(sales.Count!=1)throw new Exception("missing or duplicate team auction");
      var sale=sales[0];
@@ -767,7 +913,72 @@ try{
     if(leader.Phase!="Town")throw new Exception("early Cosmo");
     route=[291100361,291100362,291100363,291100339,291100364];
  }
+ if(raid=="Prey"){
+   var bird=typeof(PreyRun).GetField("Flight",flags)!.GetValue(leader.Prey)!;
+   var stops=(Dictionary<int,uint>)bird.GetType().GetField("Stops",flags)!.GetValue(bird)!;
+   if(!new[]{301,305,309,313}.All(i=>PreyRun.IsSanctuary(stops[i])) || stops.Count!=14 ||
+      stops.Values.Distinct().Count()!=14)throw new Exception("invalid Prey circuit");
+   foreach(var viewer in players){
+     byte[] radarWire=((MemoryStream)viewer.Stream).ToArray();
+     var radar=new Dictionary<int,int>();
+     for(int i=0;i<radarWire.Length;i+=BitConverter.ToInt32(radarWire,i+3)){
+       if(radarWire[i]!=0 || BitConverter.ToUInt16(radarWire,i+1)!=570)continue;
+       for(int j=0;j<radarWire[i+16];j++)radar[BitConverter.ToInt32(radarWire,i+17+8*j)]=BitConverter.ToInt32(radarWire,i+21+8*j);
+     }
+     foreach(int station in Enumerable.Range(301,16)){
+       int type=stops.GetValueOrDefault(station) switch{4993 or 4994=>1,4991 or 4992=>2,4988 or 4989 or 4990=>3,>=4995 and <=4998=>4,_=>0};
+       if(radar.GetValueOrDefault(station+100,-1)!=type)throw new Exception($"Prey missing type at {station}");
+     }
+   }
+   Console.WriteLine("PASS Prey all 16 radar types including empty and squad ping");
+   foreach(var member in players){
+     member.Peer=10000+member.Selected.Id;
+     member.UdpEndpoint=new PartyUdp.UdpEndpoint(5,0x0100007f,0x0100007f,(ushort)(8000+member.Selected.Id),512);
+   }
+   route=stops.Where(e=>e.Key<=313).OrderBy(e=>e.Key).Select(e=>e.Value).Append(5003u).ToArray();
+ }
  foreach(uint d in route){
+  if(raid=="Prey" && d==5003){
+    foreach(var viewer in players){
+      byte[] bytes=((MemoryStream)viewer.Stream).ToArray();
+      int snapshots=0,previous=-1;
+      bool awaitingDungeons=false;
+      var symbols=new Dictionary<int,int>();
+      for(int i=0;i<bytes.Length;i+=BitConverter.ToInt32(bytes,i+3)){
+        if(bytes[i]!=0)continue;
+        int code=BitConverter.ToUInt16(bytes,i+1);
+        if(code==570){
+          symbols.Clear();
+          for(int j=0;j<bytes[i+16];j++)
+            symbols[BitConverter.ToInt32(bytes,i+17+8*j)]=BitConverter.ToInt32(bytes,i+21+8*j);
+        }
+        if(code==574 && bytes[i+16]==2){
+          if(bytes[i+17]==1){
+            if(previous!=570 || symbols.GetValueOrDefault(105)!=1 || symbols.GetValueOrDefault(106)!=1 ||
+               symbols.GetValueOrDefault(202)!=10 || symbols.GetValueOrDefault(204)!=317 ||
+               !new[]{5002,4999,5001,5003}.SequenceEqual(Enumerable.Range(317,4).Select(k=>symbols.GetValueOrDefault(k))) ||
+               Enumerable.Range(301,16).Any(k=>symbols.GetValueOrDefault(k,-1)!=0 || symbols.GetValueOrDefault(k+100,-1)!=0))
+              throw new Exception($"Prey stale radar before phase two for {viewer.Selected.Id}");
+            awaitingDungeons=true;
+            snapshots++;
+          }else if(snapshots>0)throw new Exception("Prey phase regressed");
+        }
+        if(code==572 && awaitingDungeons){
+          if(bytes[i+17]!=4)throw new Exception("Prey wrong phase two dungeon count");
+          awaitingDungeons=false;
+        }
+        previous=code;
+      }
+      if(snapshots==0 || awaitingDungeons)throw new Exception("Prey missing phase two radar");
+    }
+    Console.WriteLine($"PASS Prey interior N570 -> N574 -> N572, no outer ring, viewers={players.Length}");
+    long off=players[1].Stream.Length;
+    await Op(leader,1634,Convert.FromHexString("01000000000000003D010000"));
+    var ping=((MemoryStream)players[1].Stream).ToArray();
+    if(ping.Length<=off || BitConverter.ToUInt16(ping,(int)off+1)!=1786 ||
+       BitConverter.ToInt32(ping,(int)off+29)!=317)throw new Exception("Prey stage 2 Grand Garden ping");
+    Console.WriteLine("PASS Prey stage two C1634 target 317");
+  }
   if(raid=="Sirocco" && d is 100000261 or 100000359){
     var run=leader.Sirocco;
     if(!run.InBreak || players.Any(x=>x.SiroccoRewards.Length!=0))throw new Exception("phase 1 reward or break");
@@ -810,6 +1021,30 @@ try{
    }
   }
   var active=players.Skip(groupSize*squad).Take(groupSize).ToArray();
+  var beforeLanding=raid=="Prey"?players.ToDictionary(p=>p,p=>(int)p.Stream.Length):null;
+  void CheckPreyLimit(uint dungeon,GameSession[] recipients,bool first){
+    int limit=dungeon switch {4988 or 4989 or 4990=>240,5003=>420,_=>300};
+    foreach(var p in players){
+      var wire=((MemoryStream)p.Stream).ToArray();
+      int count=0,last=-1;
+      for(int pos=beforeLanding![p];pos<wire.Length;pos+=BitConverter.ToInt32(wire,pos+3)){
+        if(wire[pos]!=0)continue;
+        int code=BitConverter.ToUInt16(wire,pos+1);
+        if(code==773){
+          int seconds=BitConverter.ToInt32(wire,pos+16);
+          if(!recipients.Contains(p) || BitConverter.ToInt32(wire,pos+3)!=20 ||
+             seconds<limit-10 || seconds>limit || last>=0 && seconds>last)
+            throw new Exception($"Prey N773 invalid char={p.Selected.Id} dungeon={dungeon} left={seconds}");
+          last=seconds;
+          count++;
+        }
+        if(code==30 && recipients.Contains(p) && last<0)throw new Exception("Prey N30 before dungeon limit");
+      }
+      if(count!=(recipients.Contains(p)?1:0))throw new Exception($"Prey N773 count={count} for {p.Selected.Id} d={dungeon}");
+      beforeLanding[p]=wire.Length;
+    }
+    Console.WriteLine($"PASS Prey N773 before N30 dungeon={dungeon} limit={limit} viewers={recipients.Length} first={first}");
+  }
   if(raid=="CosmoFiend" && d==291100339){
     foreach(uint world in new uint[]{291100339,291100364}){
       var side=world==291100339?active:players.Take(groupSize).ToArray();
@@ -822,9 +1057,38 @@ try{
       if(!Packets.IsBossRoom(side[0].MapId))throw new Exception("world boss");
     }
   }else if(raid!="CosmoFiend" || !final){
-  await Op(active[0],16,[..BitConverter.GetBytes(d),0]);
+  if(raid=="Prey")await Fly(active,d);
+  else await Op(active[0],16,[..BitConverter.GetBytes(d),0]);
   if(active.Any(s=>s.DungeonId!=d||s.Phase!="DungeonSelect")){Console.WriteLine($"AUDIT blocked {d} {active[0].Phase} {active[0].DungeonId}");throw new Exception("route incomplete");}
-  foreach(var s in active)await Op(s,37);
+  if(raid=="Prey"){
+    // The first loader must have all its peers before N9 caches their endpoints,
+    // even while the other three clients have yet to send C37.
+    foreach(var s in (edge?active.Reverse():active)){
+      int offset=(int)s.Stream.Length;
+      await Op(s,37);
+      byte[] buf=((MemoryStream)s.Stream).ToArray();
+      int info=-1,endpoints=-1,party=-1,host=-1;
+      for(int i=offset;i<buf.Length;i+=BitConverter.ToInt32(buf,i+3)){
+        if(buf[i]!=0)continue;
+        switch(BitConverter.ToUInt16(buf,i+1)){
+          case 2:info=i;break;
+          case 11:
+            endpoints=i;
+            int count=buf[i+16];
+            if(count!=active.Length-1 || !Enumerable.Range(0,count)
+                .Select(j=>(int)BitConverter.ToUInt16(buf,i+17+j*22)).Order()
+                .SequenceEqual(active.Where(m=>m!=s).Select(m=>(int)m.Selected.Id).Order()))
+                throw new Exception("Prey N11 incomplete or cross-party peers");
+            break;
+          case 9:party=i;break;
+          case 26:host=i;break;
+        }
+      }
+      if(info<0 || endpoints<=info || party<=endpoints || host<=party)
+        throw new Exception($"Prey loader {s.Selected.Id} N2={info} N11={endpoints} N9={party} N26={host}");
+    }
+    Console.WriteLine($"PASS Prey each loader N2 -> N11 -> N9 -> N26 dungeon={d} reverse={edge}");
+  }else foreach(var s in active)await Op(s,37);
   }
   if(active.Any(s=>s.DungeonId!=d||s.Phase!="Dungeon"||s.MapId==0))throw new Exception("load");
   var lead=active[0];
@@ -832,16 +1096,59 @@ try{
     CheckMarks(active.ToDictionary(p=>p.Selected.Id,p=>d));
     Console.WriteLine($"PASS N571 room={d} viewers={players.Length} members={active.Length}");
   }
+  if(raid=="Prey"){
+   CheckMarks(active.ToDictionary(p=>p.Selected.Id,p=>d));
+   foreach(var viewer in players){
+    var stream=((MemoryStream)viewer.Stream).ToArray();
+    int members=-1,battle=-1,time=-1;
+    for(int off=0;off<stream.Length;off+=BitConverter.ToInt32(stream,off+3)){
+     if(stream[off]!=0)continue;
+     switch(BitConverter.ToUInt16(stream,off+1)){
+      case 752:members=off+16;break;
+      case 621:battle=off+16;break;
+      case 584:time=off+16;break;
+     }
+    }
+    if(members<0 || BitConverter.ToUInt32(stream,members)!=players.Length ||
+       Enumerable.Range(0,players.Length).Any(i=>stream[members+6+i*3]!=0))throw new Exception("Prey member state");
+    if(battle<0 || stream[battle]!=1 || BitConverter.ToUInt16(stream,battle+1)!=squad+1 ||
+       stream[battle+3]!=active.Length || !active.Select(p=>p.Selected.Id).Order().SequenceEqual(
+       Enumerable.Range(0,active.Length).Select(i=>(int)BitConverter.ToUInt16(stream,battle+4+2*i)).Order()))
+       throw new Exception($"Prey battle squad {squad+1} viewer={viewer.Selected.Id}");
+    if(time<0 || BitConverter.ToUInt32(stream,time+1) is 0 or >3600)throw new Exception("Prey scene timer");
+   }
+   CheckPreyLimit(d,active,true);
+   Console.WriteLine($"PASS Prey N752 N571 N621 N584 squad={squad+1} dungeon={d}");
+  }
   if(raid=="Prey" && final && (!lead.Prey.NestEntered || !lead.Prey.CanEnter(400000043,DateTimeOffset.UtcNow)))throw new Exception("nest");
   if(final && edge && raid=="Prey"){
-   await Op(players[4],16,[..BitConverter.GetBytes(400000046u),0]);
+   await Fly(players.Skip(4).Take(4).ToArray(),4999);
    foreach(var other in players.Skip(4).Take(4))await Op(other,37);
+   CheckPreyLimit(4999,players.Skip(4).Take(4).ToArray(),true);
    if(players[4].Phase!="Dungeon")throw new Exception("concurrent squad did not load");
   }
   var beforeFinal=players.ToDictionary(p=>p,p=>CharStore.GetInventory(p.Selected).ToArray());
   if(!Packets.IsBossRoom(lead.MapId)&&Packets.TryGetBossRoomCoords(d,out var bx,out var by)){
    await Op(lead,45,bx,by);
    foreach(var s in active)await Op(s,37);
+   if(raid=="Prey")CheckPreyLimit(d,active,false);
+  }
+  if(raid=="Prey" && d==5003){
+    var flight=typeof(PreyRun).GetField("Flight",flags)!.GetValue(lead.Prey)!;
+    async Task Signal(GameSession sender,int key,int value,bool accepted){
+     int offset=(int)sender.Stream.Length;
+     await Op(sender,654,[..BitConverter.GetBytes(key),..BitConverter.GetBytes(value),0]);
+     byte[] data=((MemoryStream)sender.Stream).ToArray();
+     if(data[offset]!=1||BitConverter.ToUInt16(data,offset+1)!=654||(data[offset+16]==1)!=accepted)
+      throw new Exception($"Prey C654 {key} accepted={accepted}");
+    }
+    await Signal(active[1],216,1,false);
+    await Signal(lead,210,0,false);
+    await Signal(lead,215,0,true);
+    await Signal(lead,216,1,true);
+    if(!(bool)flight.GetType().GetField("NestIncoming",flags)!.GetValue(flight)! || lead.Prey.Finished)
+      throw new Exception("Prey C654 did not preserve encounter");
+    Console.WriteLine("PASS Prey C654 215/216 restricted to nest leader, reject forged HP");
   }
   var monsters=Packets.BaseRoomMonsters(lead.MapId);
   if(raid=="Ozma" && d==100000610u){
@@ -863,6 +1170,20 @@ try{
   // Players already back at camp can receive results as soon as the boss dies.
   var resultCursors=players.Select(p=>(int)p.Stream.Length).ToArray();
   foreach(var mob in monsters)await Op(lead,39,BitConverter.GetBytes((uint)mob.Item1));
+  if(raid=="Prey" && d==5003){
+    for(int v=0;v<players.Length;v++){
+      var frame=((MemoryStream)players[v].Stream).ToArray();
+      var symbols=new Dictionary<int,int>();
+      for(int off=resultCursors[v];off<frame.Length;off+=BitConverter.ToInt32(frame,off+3)){
+        if(frame[off]!=0||BitConverter.ToUInt16(frame,off+1)!=570)continue;
+        for(int pos=off+17;pos<off+17+8*frame[off+16];pos+=8)
+          symbols[BitConverter.ToInt32(frame,pos)]=BitConverter.ToInt32(frame,pos+4);
+      }
+      if(new[]{64,210,212,216,217,320}.Any(k=>symbols.GetValueOrDefault(k,-1)!=0))
+         throw new Exception("Prey finished with stale nest symbols");
+    }
+    Console.WriteLine("PASS Prey final HP and nest state reset before draw for all viewers");
+  }
   int natural=active.Count(s=>s.SettlementStarted);
   if(natural!=active.Length){
    Console.WriteLine($"AUDIT GAP {raid} {d} boss={Packets.IsBossRoom(lead.MapId)} map={lead.MapId} mobs={monsters.Length} settled={natural}");
@@ -959,12 +1280,29 @@ try{
   }
   if(final){
    foreach(var s in active)await Op(s,46);
-   if(raid=="Ozma"){
+   if(raid is "Ozma" or "Prey"){
     var drawField=typeof(GameSession).GetField("RaidDraw",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!;
     var pending=players.Select(p=>drawField.GetValue(p)).FirstOrDefault(d=>d!=null);
     if(pending==null)throw new Exception("missing deferred Ozma stage 2 draw");
     await Op(active[0],42);
+    if(raid=="Prey"){
+     foreach(var p in players){
+      if(p.Phase!="Town" || p.Town!=59 || p.Area!=2)throw new Exception($"Prey return {p.Selected.Id} {p.Phase} {p.Town}/{p.Area}");
+      // Native V34 C36 captured after the final town switch and before C35.
+      await Op(p,36,Convert.FromHexString("3B000000038C04B000053B00000002000000000000"));
+      if(p.Town!=59 || p.Area!=2)throw new Exception("Prey reboarded after final C42");
+     }
+    }
     await CheckTeamTiming(pending,2,resultCursors);
+    if(raid=="Prey"){
+     foreach(var p in players){
+      foreach(byte gate in new byte[]{3,4,5}){
+       await Op(p,36,[..BitConverter.GetBytes(59u),gate,140,4,176,0,5]);
+       if(p.Town!=59 || p.Area!=2)throw new Exception("Prey reboarded after cards");
+      }
+     }
+     Console.WriteLine($"PASS Prey all {players.Length} landed in 59/2, late boarding and closed gates blocked");
+    }
    }
    await FlipAll(players);
    foreach(var p in players){
@@ -1004,7 +1342,7 @@ try{
    online.TryRemove(missing.Selected.Id,out _);
    active=active.Skip(1).ToArray();
   }
-  if((raid!="Ozma" || (!final && d!=100000603u)) && !(raid=="Sirocco" && d is 100000374u or 100000246u))await Op(active[0],42);
+  if(!((raid=="Prey") && final) && (raid!="Ozma" || (!final && d!=100000603u)) && !(raid=="Sirocco" && d is 100000374u or 100000246u))await Op(active[0],42);
   if(raid=="Ozma")await ConfirmTown();
   if(raid=="Sirocco")CheckMarks(new());
   if(active.Any(s=>s.Phase!="Town")){Console.WriteLine("AUDIT return failed "+active[0].Phase);throw new Exception("route incomplete");}

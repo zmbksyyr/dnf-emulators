@@ -123,9 +123,8 @@ public sealed partial class GameServer
             }
             case 9:
             {
-                // Sky Nest is a raid objective. Personal phase-one credits stay individual.
+                // Both phases contribute to the personal minimum.
                 uint id=(uint)member.Selected.Id;
-                winner.Prey.ClearedP2BossByChar.Add(id);
                 if(!winner.Prey.RewardEligible(id))return new(Array.Empty<(uint,uint)>(),Array.Empty<(uint,uint)>());
                 var mode=winner.Prey.GuideMode?RaidRewardMode.Guide:RaidRewardMode.Normal;
                 return RaidRewardCatalog.RollChannels("prey",mode,2);
@@ -173,7 +172,6 @@ public sealed partial class GameServer
         if(!final)return true;
         if(winner.SpecialRunKind==9 && winner.Prey is {} prey)
         {
-            prey.ClearedP2BossByChar.Add((uint)p.Selected.Id);
             return prey.RewardEligible((uint)p.Selected.Id);
         }
         if(winner.SpecialRunKind==10 && winner.Sirocco is {} si)
@@ -183,6 +181,7 @@ public sealed partial class GameServer
 
     private static bool RaidSplitsRewardChannels(GameSession winner)=>winner.SpecialRunKind switch
     {
+        9=>winner.Prey is {Link.Team:true,GuideMode:false},
         10=>SiroccoRewardMode(winner) is RaidRewardMode.Guide or RaidRewardMode.Normal or RaidRewardMode.Hard,
         8=>OzmaRewardMode(winner.DungeonId) is RaidRewardMode.Guide or RaidRewardMode.Normal,
         _=>false
@@ -192,6 +191,7 @@ public sealed partial class GameServer
     // client confirms town return and the scene restore has been sent.
     private static bool RaidSettlesInTown(GameSession winner)=>winner.SpecialRunKind switch
     {
+        9=>winner.Prey is {Link.Team:true,GuideMode:false},
         10=>SiroccoRewardMode(winner)==RaidRewardMode.Guide || winner.Sirocco is {Link.Team:true},
         8=>OzmaRewardMode(winner.DungeonId) is RaidRewardMode.Guide or RaidRewardMode.Normal,
         _=>false
@@ -292,8 +292,19 @@ public sealed partial class GameServer
         {
             try
             {
+                // Deliver the reserved items on victory. The same draw's
+                // Granted set prevents the result presentation from paying twice.
+                if(final && draw.PreyTeam)await GrantRaidDrawAsync(draw,p,now);
                 if(final && p.PartyId!=winner.PartyId)
                 {
+                    if(draw.PreyTeam){
+                        p.PreDungeonTown=59;p.PreDungeonArea=2;p.PreDungeonX=550;p.PreDungeonY=230;p.PreDungeonDir=5;
+                        if(p.Phase=="Town"){
+                            p.Town=59;p.Area=2;p.X=550;p.Y=230;p.Dir=5;
+                            p.KnownTownActors.Clear();
+                            await SendTownAreaAsync(p.Stream,p);
+                        }
+                    }
                     if(p.Phase is "Dungeon" or "DungeonSelect")
                     {
                         if(p.SettlementStarted && !p.SettlementPublished)
