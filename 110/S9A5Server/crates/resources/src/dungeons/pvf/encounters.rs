@@ -274,7 +274,7 @@ fn v50_staged_boss_requires_an_independent_display_group() -> Result<()> {
     let retired = cinematic::validate_movie(&repeated, room.map, &room.monsters, false, true)?;
     assert_eq!(retired.get(&2), Some(&false));
     assert!(!cinematic::unrewarded_movie(&repeated));
-    assert!(cinematic::escort_ending(&repeated, &room, 0).is_err());
+    assert!(cinematic::escort_ending(&repeated, &room, 0, false).is_err());
     let mut matches = |r: &Room| death::staged_boss_room(&mut scene, dungeon.id, &path, &tokens, r);
     assert!(matches(&room)?);
     room.monsters[4].boss = true;
@@ -290,9 +290,12 @@ fn v50_staged_boss_requires_an_independent_display_group() -> Result<()> {
 fn v50_escort_room_requires_matching_combat_and_cinematic_groups() -> Result<()> {
     let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
     let maps = archive.shared_list("list/map.lst")?;
-    for (id, group) in [(100002785, &[0, 1, 2, 3, 4, 5, 7][..]), (100002786, &[4, 5, 6]), (100002787, &[2, 3, 4])] {
+    for (id, town, group) in [
+        (100002785, 137, &[0, 1, 2, 3, 4, 5, 7][..]), (100002786, 137, &[4, 5, 6]), (100002787, 137, &[2, 3, 4]),
+        (100002797, 137, &[4, 5, 6, 7, 8, 9]), (100002887, 140, &[8, 9, 10, 11, 12]),
+    ] {
         let d = SoloDungeon::from_pvf(&mut archive, &PvfDungeon {
-            id, maze: 0, town: 137, area: 1, selection: 0,
+            id, maze: 0, town, area: 1, selection: 0,
             drops: Default::default(), clear_experience: None,
         }, &mut ItemCatalog::default(), None, None)?;
         let mut room = d.rooms.last().unwrap().as_ref().clone();
@@ -304,6 +307,16 @@ fn v50_escort_room_requires_matching_combat_and_cinematic_groups() -> Result<()>
             assert_eq!(&*room.scripted_retirements, &[(100004825, 3)]);
         } else {
             assert!(room.scripted_retirements.is_empty());
+        }
+        if matches!(id, 100002797 | 100002887) {
+            let action = cinematic::map_action(&mut scene, &path, &tokens)?;
+            assert!(actions::frame_movies(&action).is_none());
+            let fields = sections(&action).collect::<Vec<_>>();
+            let mut parts = fields.split_inclusive(|(tag, _)| *tag == "[/TRIGGER]");
+            assert!(actions::frame_trigger(parts.next().unwrap(), 1).is_none());
+            let movie = cinematic::read_movie(&mut scene, actions::movie(parts.next().unwrap()).unwrap())?;
+            let boss = room.enemies().find(|m| m.boss).unwrap().ordinal;
+            assert!(cinematic::escort_ending(&movie, &room, boss, false).is_err());
         }
         let mut matches = |r: &Room| death::escort_room(&mut scene, id, &path, &tokens, r, &mut None);
         assert!(matches(&room)?);
@@ -318,6 +331,11 @@ fn v50_escort_room_requires_matching_combat_and_cinematic_groups() -> Result<()>
         if id == 100002787 { continue; }
         room.monsters[group[0] as usize].champion = false;
         let boss = room.enemies().find(|m| m.boss).unwrap().ordinal;
+        if matches!(id, 100002797 | 100002887) {
+            let mut duplicate = room.clone();
+            duplicate.monsters[group[0] as usize].template = room.monsters[boss as usize].template;
+            assert!(!matches(&duplicate)?);
+        }
         room.monsters[boss as usize].template += 1;
         assert!(!matches(&room)?);
     }

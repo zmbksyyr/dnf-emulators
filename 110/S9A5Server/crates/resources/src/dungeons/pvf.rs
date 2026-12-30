@@ -603,7 +603,8 @@ impl SoloDungeon {
                 && room.layers.is_empty() && room.warps.is_empty() && room.object_rewards.is_empty()
                 && room.boss_retirements.is_empty()
                 && let Some(first_follower) = (match (quest, map) {
-                    (13132, 100004817) | (13133, 100004825) | (13134, 100004833) =>
+                    (13132, 100004817) | (13133, 100004825) | (13134, 100004833)
+                    | (13146, 100004913) | (13439, 100005577) =>
                         death::escort_room(&mut scene, config.id, &path, tokens, &room, &mut result_actor)
                             .unwrap_or(false).then_some(0),
                     (13124, 100004753) => death::staged_boss_room(&mut scene, config.id, &path, tokens, &room)

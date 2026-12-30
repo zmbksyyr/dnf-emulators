@@ -453,17 +453,23 @@ pub(super) fn frame_movies(action: &[Token]) -> Option<(u32, &Token, &Token)> {
     let fields: Vec<_> = sections(action).collect();
     let blocks: Vec<_> = fields.split_inclusive(|(tag, _)| matches!(*tag, "[/TRIGGER]" | "[/BEHAVIOR]")).collect();
     let [start, intro, trigger, outro] = blocks.as_slice() else { return None };
+    let (target, 0) = frame_trigger(trigger, 1)? else { return None };
+    if !startup(start) { return None; }
+    Some((target, movie(intro)?, movie(outro)?))
+}
+
+pub(super) fn frame_trigger(trigger: &[Field<'_>], behavior: i32) -> Option<(u32, u32)> {
     let [
         ("[TRIGGER]", []), ("[FRAME]", [a, b]), ("[WHICH MONSTER]", []), ("[CHECKUP]", []),
         ("[IS INDEX]", [target]), ("[/IS INDEX]", []), ("[/CHECKUP]", []), ("[CHECKED NO]", []),
         ("[==]", [count]), ("[DO BEHAVIOR]", [owner, command]), ("[/TRIGGER]", []),
-    ] = *trigger else { return None };
-    if !startup(start) || [a, b, count].into_iter().any(|n| integer(n) != Some(0))
-        || word(owner) != Some("ME") || integer(command) != Some(1)
+    ] = trigger else { return None };
+    if integer(a) != Some(0) || integer(b) != Some(0)
+        || word(owner) != Some("ME") || integer(command) != Some(behavior)
     {
         return None;
     }
-    Some((super::positive(target)?, movie(intro)?, movie(outro)?))
+    Some((super::positive(target)?, u32::try_from(integer(count)?).ok()?))
 }
 
 // 计数比较位于 CHECKUP 内，不能套用普通死亡触发器。

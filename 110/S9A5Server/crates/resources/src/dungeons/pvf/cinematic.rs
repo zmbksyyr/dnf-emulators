@@ -632,15 +632,18 @@ pub(super) fn validate_movie(movie: &[Token], map_id: u32, actors: &[Monster], l
 }
 
 // 首领已倒下，允许清理它的模型。逐项核对随从和演员的标记，避免同一序号后写覆盖前写。
-pub(super) fn escort_ending(movie: &[Token], room: &super::Room, boss: u32) -> Result<BTreeMap<u32, bool>> {
-    let retired = validate_retirements(movie, room.map, &room.monsters, false, true, Some(boss))?;
+pub(super) fn escort_ending(
+    movie: &[Token], room: &super::Room, boss: u32, boss_in_group: bool,
+) -> Result<BTreeMap<u32, bool>> {
+    let retired = validate_retirements(movie, room.map, &room.monsters, false, true, Some((boss, boss_in_group)))?;
+    ensure!(!boss_in_group || retired.get(&boss) == Some(&true), "战后影片缺少战斗首领");
     ensure!(room.monsters.iter().all(|m| m.ordinal == boss || (m.nonblocking && !m.boss)
         || retired.contains_key(&m.ordinal)), "战后影片缺少随从或演出首领");
     Ok(retired)
 }
 
 fn validate_retirements(
-    movie: &[Token], map_id: u32, actors: &[Monster], layer: bool, story: bool, defeated: Option<u32>,
+    movie: &[Token], map_id: u32, actors: &[Monster], layer: bool, story: bool, defeated: Option<(u32, bool)>,
 ) -> Result<BTreeMap<u32, bool>> {
     let fields = sections(&movie).collect::<Vec<_>>();
     let maps: Vec<_> = fields.iter().filter_map(|(tag, values)| (*tag == "[MAP]").then_some(*values)).collect();
@@ -698,11 +701,12 @@ fn validate_retirements(
                 if defeated.is_none() && (story || layer) && !rewarded { continue; }
                 anyhow::bail!("过场撤场对象未在房间登记");
             };
-            if defeated.is_some() {
-                ensure!(rewarded == (!actor.boss && !actor.nonblocking), "随从与演出对象撤场标记不符");
+            if let Some((boss, boss_in_group)) = defeated {
+                let expected = if actor.ordinal == boss { boss_in_group } else { !actor.boss && !actor.nonblocking };
+                ensure!(rewarded == expected, "首领、随从与演出对象撤场标记不符");
             }
             ensure!(matching.next().is_none() && (layer || rewarded || actor.nonblocking
-                || actor.cinematic_retirement || defeated == Some(actor.ordinal)),
+                || actor.cinematic_retirement || defeated.is_some_and(|(boss, _)| boss == actor.ordinal)),
                 "过场撤场不得跳过战斗对象");
             if story || layer || actor.cinematic_retirement {
                 retired.insert(actor.ordinal, rewarded);
