@@ -58,6 +58,7 @@ pub(super) fn fixed_followers(quest: u32, dungeon: u32, map: &[Token], room: &su
     let (boss, total, kind) = match (quest, room.map) {
         (13115, 100004705) | (13121, 100004737) | (13130, 100004801) =>
             return plain_boss_room(dungeon, map, actors).then_some(0),
+        (21172, 100009012) => return dummy_followers(dungeon, map, actors),
         (12954, 100005273) => (2, 5, "[normal]"),
         (12970, 100005401) => (1, 5, "[normal]"),
         (13140, 100004865) | (13150, 100004937) => (0, 6, "[boss]"),
@@ -85,17 +86,43 @@ pub(super) fn fixed_boss_group(dungeon: u32, map: &[Token], actors: &[Monster], 
     {
         return false;
     }
+    fixed_rows(dungeon, map, expected).is_some_and(|rows| matches_placement(rows, actors))
+}
+
+fn fixed_rows<'a>(dungeon: u32, map: &'a [Token], expected: &str) -> Option<&'a [Token]> {
     let fields: Vec<_> = sections(map).collect();
     if fields.iter().any(|(tag, _)| matches!(*tag, "[basic action]" | "[monster team]" | "[ai character]"))
         || !matches!(super::field(&fields, "[dungeon]"), [id] if positive(id) == Some(dungeon))
         || !matches!(super::field(&fields, "[type]"), [kind] if word(kind) == Some(expected))
     {
-        return false;
+        return None;
     }
-    let (rows, rest) = super::field(&fields, "[monster]").as_chunks::<10>();
+    Some(super::field(&fields, "[monster]"))
+}
+
+fn matches_placement(tokens: &[Token], actors: &[Monster]) -> bool {
+    let (rows, rest) = tokens.as_chunks::<10>();
     rest.is_empty() && rows.len() == actors.len() && rows.iter().zip(actors).all(|(row, actor)|
         positive(&row[0]) == Some(actor.template) && word(&row[8]) == Some("[fixed]")
             && word(&row[9]) == Some(if actor.boss { "[boss]" } else { "[normal]" }))
+}
+
+// 21172 的第四行多一个演出标记。仅略过这个场景对象，保留两侧战斗目标的原序号。
+fn dummy_followers(dungeon: u32, map: &[Token], actors: &[Monster]) -> Option<u32> {
+    let templates = [109016182, 109015779, 109015779, 75099, 109015779, 109015779, 109015780, 109015780];
+    if dungeon != 100003343 || !actors.iter().map(|m| m.template).eq(templates)
+        || actors.iter().enumerate().any(|(i, m)| m.ordinal != i as u32 || m.boss != (i == 0)
+            || m.nonblocking != (i == 3) || m.cinematic_retirement || m.champion
+            || m.ai_character || m.deferred_parent.is_some())
+    {
+        return None;
+    }
+    let rows = fixed_rows(dungeon, map, "[boss]")?;
+    let (first, rest) = rows.split_at_checked(30)?;
+    let (dummy, last) = rest.split_at_checked(11)?;
+    (positive(&dummy[0]) == Some(actors[3].template)
+        && dummy[8..].iter().filter_map(word).eq(["[fixed]", "[cinematic]", "[normal]"])
+        && matches_placement(first, &actors[..3]) && matches_placement(last, &actors[4..])).then_some(1)
 }
 
 // 战斗首领和演出首领各有自己的退场条件。影片只用于核对演员，不能把它们计入随从。

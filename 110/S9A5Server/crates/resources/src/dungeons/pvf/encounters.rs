@@ -440,6 +440,36 @@ fn route_clear_requires_matching_dungeon_mode_and_room_count() {
 }
 
 #[test]
+#[ignore = "需要原生任务资源，核对 21172 只有固定位置的场景对象可略过"]
+fn v50_story_21172_requires_the_exact_dummy_and_surrounding_enemies() -> Result<()> {
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let d = SoloDungeon::from_pvf(&mut archive, &PvfDungeon {
+        id: 100003343, maze: 0, town: 177, area: 1, selection: 0,
+        drops: Default::default(), clear_experience: None,
+    }, &mut ItemCatalog::default(), None, None)?;
+    let room = d.rooms.last().unwrap();
+    let maps = archive.shared_list("list/map.lst")?;
+    let tokens = archive.read_tokens(&crate::towns::map_path(&maps[&(room.map as i32)]))?;
+    let check = |r: &Room| death::fixed_followers(21172, d.id, &tokens, r);
+    assert_eq!(check(room), Some(1));
+    assert_eq!(death::fixed_followers(21173, d.id, &tokens, room), None);
+    assert!(!death::plain_boss_room(d.id, &tokens, &room.monsters));
+    let mut changed = room.as_ref().clone();
+    changed.monsters[3].nonblocking = false;
+    assert_eq!(check(&changed), None);
+    for i in [2, 3, 4] {
+        let mut changed = room.as_ref().clone();
+        changed.monsters[i].template += 1;
+        assert_eq!(check(&changed), None);
+    }
+    let mut changed = tokens.to_vec();
+    let tag = changed.iter_mut().find(|t| word(t) == Some("[cinematic]")).unwrap();
+    *tag = word_token("[displayhuntdummy]");
+    assert_eq!(death::fixed_followers(21172, d.id, &changed, room), None);
+    Ok(())
+}
+
+#[test]
 fn plain_boss_room_requires_a_fixed_group_without_scripted_actors() -> Result<()> {
     let f = field_token;
     let w = word_token;
