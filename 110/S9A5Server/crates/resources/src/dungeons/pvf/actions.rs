@@ -459,9 +459,14 @@ pub(super) fn frame_movies(action: &[Token]) -> Option<(u32, &Token, &Token)> {
 }
 
 pub(super) fn frame_trigger(trigger: &[Field<'_>], behavior: i32) -> Option<(u32, u32)> {
+    let ([target], count) = frame_condition(trigger, behavior)? else { return None };
+    Some((super::positive(target)?, count))
+}
+
+pub(super) fn frame_condition<'a>(trigger: &[Field<'a>], behavior: i32) -> Option<(&'a [Token], u32)> {
     let [
         ("[TRIGGER]", []), ("[FRAME]", [a, b]), ("[WHICH MONSTER]", []), ("[CHECKUP]", []),
-        ("[IS INDEX]", [target]), ("[/IS INDEX]", []), ("[/CHECKUP]", []), ("[CHECKED NO]", []),
+        ("[IS INDEX]", targets), ("[/IS INDEX]", []), ("[/CHECKUP]", []), ("[CHECKED NO]", []),
         ("[==]", [count]), ("[DO BEHAVIOR]", [owner, command]), ("[/TRIGGER]", []),
     ] = trigger else { return None };
     if integer(a) != Some(0) || integer(b) != Some(0)
@@ -469,7 +474,7 @@ pub(super) fn frame_trigger(trigger: &[Field<'_>], behavior: i32) -> Option<(u32
     {
         return None;
     }
-    Some((super::positive(target)?, u32::try_from(integer(count)?).ok()?))
+    Some((*targets, u32::try_from(integer(count)?).ok()?))
 }
 
 // 计数比较位于 CHECKUP 内，不能套用普通死亡触发器。

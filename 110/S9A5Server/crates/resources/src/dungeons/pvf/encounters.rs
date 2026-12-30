@@ -294,6 +294,7 @@ fn v50_escort_room_requires_matching_combat_and_cinematic_groups() -> Result<()>
         (100002785, 137, &[0, 1, 2, 3, 4, 5, 7][..]), (100002786, 137, &[4, 5, 6]), (100002787, 137, &[2, 3, 4]),
         (100002797, 137, &[4, 5, 6, 7, 8, 9]), (100002887, 140, &[8, 9, 10, 11, 12]),
         (100002798, 137, &[0, 1, 2, 3]), (100002804, 137, &[0, 1, 2, 3]),
+        (100002886, 140, &[2, 3, 4]), (100002889, 140, &[9, 10, 11, 12, 13, 14, 15, 16, 17]),
     ] {
         let d = SoloDungeon::from_pvf(&mut archive, &PvfDungeon {
             id, maze: 0, town, area: 1, selection: 0,
@@ -332,6 +333,21 @@ fn v50_escort_room_requires_matching_combat_and_cinematic_groups() -> Result<()>
         if id == 100002787 { continue; }
         room.monsters[group[0] as usize].champion = false;
         let boss = room.enemies().find(|m| m.boss).unwrap().ordinal;
+        if matches!(id, 100002886 | 100002889) {
+            let mut changed = room.clone();
+            changed.monsters[group[0] as usize].template += 1;
+            assert!(!matches(&changed)?);
+            let mut changed = room.clone();
+            changed.monsters.iter_mut().find(|m| m.nonblocking && m.boss).unwrap().template += 1;
+            assert!(!matches(&changed)?);
+            let mut extra = room.clone();
+            extra.monsters[0].template = 109013623;
+            assert!(!matches(&extra)?);
+            if id == 100002889 {
+                extra.monsters[0].template = 109013616;
+                assert!(!matches(&extra)?);
+            }
+        }
         if matches!(id, 100002798 | 100002804) {
             let mut changed = room.clone();
             changed.monsters[6].template = if id == 100002798 { room.monsters[0].template } else { room.monsters[4].template };
@@ -346,6 +362,28 @@ fn v50_escort_room_requires_matching_combat_and_cinematic_groups() -> Result<()>
         assert!(!matches(&room)?);
     }
     Ok(())
+}
+
+#[test]
+fn escort_frame_distinguishes_two_templates_from_a_single_trigger() {
+    let f = field_token;
+    let mut action = [
+        f("[TRIGGER]"), f("[FRAME]"), int(0), int(0), f("[WHICH MONSTER]"), f("[CHECKUP]"),
+        f("[IS INDEX]"), int(11), int(22), f("[/IS INDEX]"), f("[/CHECKUP]"), f("[CHECKED NO]"),
+        f("[==]"), int(0), f("[DO BEHAVIOR]"), word_token("ME"), int(1), f("[/TRIGGER]"),
+    ];
+    let check = |a: &[Token]| {
+        let fields = sections(a).collect::<Vec<_>>();
+        assert!(actions::frame_trigger(&fields, 1).is_none());
+        matches!(actions::frame_condition(&fields, 1), Some(([a, b], 0))
+            if positive(a) == Some(11) && positive(b) == Some(22))
+    };
+    assert!(check(&action));
+    action[13] = int(1);
+    assert!(!check(&action));
+    action[13] = int(0);
+    action[16] = int(0);
+    assert!(!check(&action));
 }
 
 #[test]

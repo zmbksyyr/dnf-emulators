@@ -642,6 +642,14 @@ pub(super) fn escort_ending(
     Ok(retired)
 }
 
+// 影片只列出演出涉及的对象时，逐项核对这段影片的名单，不用它代替战斗随从名单。
+pub(super) fn matches_cast(
+    movie: &[Token], room: &super::Room, boss: u32, expected: &[(u32, bool)],
+) -> Result<bool> {
+    let retired = validate_retirements(movie, room.map, &room.monsters, false, true, Some((boss, true)))?;
+    Ok(retired.into_iter().eq(expected.iter().copied()))
+}
+
 fn validate_retirements(
     movie: &[Token], map_id: u32, actors: &[Monster], layer: bool, story: bool, defeated: Option<(u32, bool)>,
 ) -> Result<BTreeMap<u32, bool>> {

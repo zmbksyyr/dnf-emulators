@@ -150,7 +150,8 @@ pub(super) fn escort_room(
         || !matches!((room.map, actors.len(), room.enemies().count(), boss.ordinal),
             (100004817, 10, 8, 6) | (100004825, 7, 4, 0) | (100004833, 5, 4, 0)
             | (100004913, 10, 7, 1) | (100005577, 14, 6, 13)
-            | (100004921, 8, 5, 4) | (100004969, 10, 5, 4))
+            | (100004921, 8, 5, 4) | (100004969, 10, 5, 4)
+            | (100005569, 11, 4, 5) | (100005593, 28, 10, 19))
     {
         return Ok(false);
     }
@@ -174,6 +175,13 @@ pub(super) fn escort_room(
     let [start, intro, tail @ ..] = blocks.as_slice() else { return Ok(false) };
     let Some(opening) = super::actions::movie(intro).filter(|_| super::actions::startup(start)) else { return Ok(false) };
     let opening = cinematic::read_movie(scene, opening)?;
+    if matches!(room.map, 100005569 | 100005593) {
+        let [trigger, outro] = tail else { return Ok(false) };
+        let Some((targets, 0)) = super::actions::frame_condition(trigger, 1) else { return Ok(false) };
+        let Some(ending) = super::actions::movie(outro) else { return Ok(false) };
+        let ending = cinematic::read_movie(scene, ending)?;
+        return paired_actors(room, boss, targets, &opening, &ending);
+    }
     let entered = cinematic::validate_movie(&opening, room.map, actors, false, true)?;
     if room.map == 100004833 {
         let mut extras = actors.iter().filter(|m| m.nonblocking);
@@ -211,6 +219,35 @@ pub(super) fn escort_room(
         *result_actor = Some(3);
     }
     Ok(true)
+}
+
+// 两场战斗使用同一对战斗首领和演出首领。场景影片只列出参与演出的对象。
+fn paired_actors(
+    room: &super::Room, boss: &Monster, targets: &[Token], opening: &[Token], ending: &[Token],
+) -> Result<bool> {
+    let mut displays = room.monsters.iter().filter(|m| m.nonblocking && m.boss);
+    let (Some(display), None) = (displays.next(), displays.next()) else { return Ok(false) };
+    if boss.template != 109013620 || display.template != 109013623
+        || room.monsters.iter().filter(|m| m.template == display.template).count() != 1
+    {
+        return Ok(false);
+    }
+    let followers = room.enemies().filter(|m| !m.boss).map(|m| (m.ordinal, m.template));
+    if room.map == 100005569 {
+        return Ok(display.ordinal == 1 && matches!(targets, [t] if positive(t) == Some(display.template))
+            && followers.eq((2..=4).map(|i| (i, 109013616)))
+            && cinematic::matches_cast(opening, room, boss.ordinal, &[(6, false), (7, false)])?
+            && cinematic::matches_cast(ending, room, boss.ordinal, &[(2, true), (3, true), (4, true), (5, true)])?);
+    }
+    // 13441 的影片没有列出随从。只接受这九个固定战斗位置，不把其他同模板演员当作随从。
+    Ok(display.ordinal == 18 && matches!(targets, [a, b]
+            if positive(a) == Some(109013616) && positive(b) == Some(display.template))
+        && !room.monsters.iter().any(|m| m.nonblocking && m.template == 109013616)
+        && followers.eq((9..=17).map(|i| (i, if matches!(i, 15 | 16) { 109013618 } else { 109013616 })))
+        && cinematic::matches_cast(opening, room, boss.ordinal, &[])?
+        && cinematic::matches_cast(ending, room, boss.ordinal, &[
+            (19, true), (23, false), (24, false), (25, false), (26, false), (27, false),
+        ])?)
 }
 
 pub(super) fn no_death_movies(
