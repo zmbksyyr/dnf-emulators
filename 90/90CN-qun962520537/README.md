@@ -7,27 +7,30 @@
 
 ## 从这里开始
 
-| 想做什么 | 按哪份说明操作 |
-| --- | --- |
-| 首次搭服 | [完整部署手册](部署说明.md) · [游戏服与数据库](server/deploy/README.md) · [GM 服务](https://github.com/MoKE-S/launcher-gm-qq962520537/blob/main/gm/services/README.md) |
-| 已有服务器，只换 PVF | [原地更换 PVF](部署说明.md#现有部署原地更换-pvf) · [准备资源清单并在 Hub 发布](server/gateway/README.md#4-自建内容源) |
-| 升级旧网关或迁移配置 | [已有部署迁移兼容配置](server/gateway/README.md#已有部署迁移兼容配置) · [更新与回退](部署说明.md#6-更新与回退) |
-| 安装客户端、首次登录 GM | [Windows 安装与首次登录](部署说明.md#4-在-windows-启动-gm-和登录器) · [玩家操作手册](https://github.com/MoKE-S/launcher-gm-qq962520537/blob/main/OPERATIONS.md) |
-| 进程已启动但进不了游戏 | [常见问题与日志](部署说明.md#5-常见问题与日志) · [客户端提示与频道错误码](https://github.com/MoKE-S/launcher-gm-qq962520537/blob/main/OPERATIONS.md#7-按提示排查) |
+**[第一次搭服，按完整部署手册第 1 至 4 节操作](部署说明.md#1-准备程序和本机数据库)**　·　[已有服务只换 PVF](部署说明.md#现有部署原地更换-pvf)　·　[玩家安装与登录](https://github.com/MoKE-S/launcher-gm-qq962520537/blob/main/OPERATIONS.md#1-首次安装与目录选择)
 
-## 源码入口
+本页按一台带公网 IPv4 的 Linux x86-64 服务器、一台 Windows x64 构建机和默认完整网关模板说明。两个仓库提供源码。请另备有权使用的完整 90 版客户端，确保玩家、游戏服和 GM 使用同一批 `DNF.exe` 与 `Script.pvf`。
 
-| 程序 | 入口 | 用途 |
+## 首次部署与登录
+
+| 顺序 | 在哪里操作 | 具体步骤 |
 | --- | --- | --- |
-| `Mo90Server` | [游戏启动入口](server/game/cmd/server/dnf90/) · [游戏逻辑](server/game/internal/services/dnfbridge/) | 账号、频道、组队、决斗场、攻坚战、地下城、背包和交易 |
-| `Mo90Gateway` | [玩家网关](server/gateway/cmd/playergateway/) · [网关模板](server/gateway/config/) | HTTPS 登录、注册、内辅、公告、签名更新和私有管理接口 |
+| 1. 下载两仓 | Windows 和 Linux | 从[一号仓](https://github.com/MoKE-S/90CN-qq962520537)和[二号仓](https://github.com/MoKE-S/launcher-gm-qq962520537)分别点 **Code → Download ZIP**。Linux 上并排解压为 `90CN-qq962520537`、`launcher-gm-qq962520537`，去掉解压目录名的 `-main` 后缀 |
+| 2. 先构建客户端 | Windows，二号仓 | 按[构建说明](https://github.com/MoKE-S/launcher-gm-qq962520537/blob/main/README.md#从源码构建)运行 `Build.ps1`。将 `<输出目录>/client/mo90.release.id` 单独交给服务端构建人员。玩家不需要此文件 |
+| 3. 构建服务和网页 | Linux，两仓的父目录 | 按[第 1 节](部署说明.md#1-准备程序和本机数据库)依次构建一号仓的游戏服和网关、二号仓的 `GMService` 和 `gmindex`，最后生成 `gm/web/dist`。保留整个网页输出目录 |
+| 4. 建库并启动游戏服 | Linux，一号仓 | [创建独立数据库](server/deploy/README.md#2-新建独立本地库)，[生成 `game.env`](server/deploy/README.md#3-准备环境变量)，填写玩家可达的公网 IPv4，放行[玩家端口](#公网与管理端口)。按[第 2 节](部署说明.md#2-启动游戏服务)运行 `run-game.sh`，等建表和频道启动完成 |
+| 5. 准备 GM 和网关 | Linux，先二号仓再一号仓 | 按[第 3 节](部署说明.md#3-准备-gm-和自建发布源)保存独立的 GM 初始 Token，运行 `prepare.sh` 生成配置与索引。再按[网关手册](server/gateway/README.md#1-构建与目录)准备完整模板、签名材料和公网配置，首次初始化管理表 |
+| 6. 启动并发布 | Linux，分别使用独立终端 | 先启动 [GMService](https://github.com/MoKE-S/launcher-gm-qq962520537/blob/main/gm/services/README.md#3-启动)，再启动 [Mo90Gateway](server/gateway/README.md#3-初始化与启动)。按[自建内容源](server/gateway/README.md#4-自建内容源)生成清单，在 Hub 选择 `stable`、检查候选内容并确认发布 |
+| 7. 登录进城 | Windows | 按[第 4 节](部署说明.md#4-在-windows-启动-gm-和登录器)安装运行文件，把公开的 `hub/profile.json` 放在 `墨客登录器.exe` 旁。选择含 `DNF.exe` 的目录，先完成登录器更新，再更新资源，登录后选 **11 频道**、选角进城 |
 
+**首次启动请等频道就绪。** 游戏服读取 PVF 和装备合成目录时，账号接口可能已可用。按[冷启动说明](部署说明.md#冷启动与服务就绪)确认引导、默认频道和 GM 服务已就绪，玩家网关能返回本次发布的签名启动文档后再开放登录。日常重启可直接看[重启顺序](部署说明.md#首次部署后怎样重启)。
 
 ## 从源码构建
 
-1. 从 GitHub **Code → Download ZIP** 下载两个仓库并解压，或分别克隆到同一个父目录。使用部署手册中的命令时，先去掉 ZIP 解压目录名末尾的 `-main`。
-2. 在 Windows 按[二号仓库构建说明](https://github.com/MoKE-S/launcher-gm-qq962520537/blob/main/README.md#从源码构建)生成配套客户端。整仓构建取 `<输出目录>/client/mo90.release.id`，单独构建登录器取 `<登录器输出目录>/mo90.release.id`。将该文件原样交给服务端构建人员，放到 `$HOME/mo90-private/mo90.release.id`，或通过 `MO90_RELEASE_ID_FILE` 指定绝对路径。此文件不放进玩家包。
-3. Linux x86-64 构建机准备 Go 1.26.5、GNU coreutils 和 Go 模块依赖。进入**一号仓库根目录**执行下列命令。构建脚本会创建 `bin`，首次构建时该子目录须尚未存在。
+- **Windows** 按[二号仓工具清单](https://github.com/MoKE-S/launcher-gm-qq962520537/blob/main/README.md#从源码构建)准备 PowerShell 7.4 以上、.NET 8 SDK、Flutter、Visual Studio 2022 C++ 桌面组件、Windows SDK 和 CMake。构建 GM 网页还需 Node.js 和 npm。
+- **Linux** 准备 Go 1.26.5、MySQL 8.0.18 以上、Node.js 22.12 以上和 npm。[游戏服依赖表](server/deploy/README.md#1-构建)列出系统工具，网关及资源发布还需 OpenSSL 1.1.1 以上、jq、curl 和 ss。
+
+首次完整部署用[两仓构建命令](部署说明.md#1-准备程序和本机数据库)。下方命令仅构建一号仓的两个程序，已完成整套构建时跳过。先把对应批次的 `mo90.release.id` 放到 `$HOME/mo90-private`，也可通过 `MO90_RELEASE_ID_FILE` 指定绝对路径。在一号仓根目录运行 [build-server.sh](build-server.sh)，脚本要求 `bin` 子目录尚未创建。
 
 ~~~bash
 umask 077
@@ -36,17 +39,11 @@ mkdir -p "$private"
 sh build-server.sh "$private/bin"
 ~~~
 
-[build-server.sh](build-server.sh) 将两个程序写入 `$private/bin`。首次部署还需准备有权使用的 90 版游戏资源、`DNF.exe` 和配套的 `Script.pvf`。已完成构建时可跳过[部署手册](部署说明.md#1-准备程序和本机数据库)中重复的构建命令。
+## 管理员首次登录
 
-## 首次部署与登录
+部署人员在运行 `prepare.sh` 前生成并保存至少 32 字节的独立随机令牌，首次打开 `MokeGM.exe` 时填写这个值。[GM 桌面端](https://github.com/MoKE-S/launcher-gm-qq962520537/blob/main/gm/desktop/README.md#直接连接远端管理服务)支持受控远程连接。异地管理请按手册准备 Git for Windows、连接配置和经核实的主机记录。管理工具和凭据仅供管理员保管。
 
-1. **启动游戏服。** 按[数据库说明](server/deploy/README.md#2-新建独立本地库)创建独立的 `mo90_local` 库，在受控运行目录配置 `game.env`。载入环境变量，使用 [run-game.sh](server/deploy/run-game.sh) 启动游戏服并等待建表完成。
-2. **准备 GM。** 在二号仓库根目录执行 `sh gm/services/build.sh "$private/bin"`。进入 [gm/web](https://github.com/MoKE-S/launcher-gm-qq962520537/blob/main/gm/web/README.md) 执行 `npm ci && npm run build`，保留 `gm/web/dist`。回到二号仓库根目录，按 [GM 服务说明](https://github.com/MoKE-S/launcher-gm-qq962520537/blob/main/gm/services/README.md)设置初始访问 Token，再运行 `gm/services/prepare.sh` 生成管理配置和 PVF 索引。若另开终端，需重新设置 `private` 并载入 `game.env`。
-3. **启动网关。** 按[玩家网关说明](server/gateway/README.md)准备 `gateway.json`、签名材料及玩家公开配置 `hub/profile.json`，用 [configure-public.py](server/deploy/configure-public.py) 写入玩家入口和证书指纹。首次启用 GM 时先初始化管理表，再分终端依次启动 `GMService` 和 `Mo90Gateway`。
-4. **发布资源。** 按[自建内容源](server/gateway/README.md#4-自建内容源)制作并签署资源清单，在 Hub 管理页启用下载源、选择 `stable`、检查候选内容并确认发布。仅保存下载源时，玩家还拿不到新版本。
-5. **交付玩家。** 按[登录器安装说明](https://github.com/MoKE-S/launcher-gm-qq962520537/blob/main/README.md#安装登录器和内辅)放好登录器和助手，`profile.json` 放在 `墨客登录器.exe` 旁。登录器完成更新后注册或登录，默认进入 **11 频道**。运营配置、签名私钥和管理凭据留在服务器。
-
-**冷启动期间**，游戏服会读取 PVF 并加载装备合成目录。等游戏服务输出启动完成日志（如 `dnfbridge started` 或 `service started`），并确认账号接口、引导和默认频道均已监听。启用 GM 时还应看到 `external GM service ready`。玩家 HTTPS 网关能够返回当前签名的 `/launcher/v2/bootstrap.json` 后再开放登录。加载时间取决于资源和机器，进程出现时可能仍在初始化。
+在 GM「玩家管理」下打开「深渊掉落」或「团本配置」。深渊配置在后续掉落结算时生效，团本配置在下次多人开团时生效。详见 [GM 功能与接口](https://github.com/MoKE-S/launcher-gm-qq962520537/blob/main/gm/services/功能与接口.md)和[热更新说明](https://github.com/MoKE-S/launcher-gm-qq962520537/blob/main/gm/热更新说明.md)。
 
 ## 只更新 Script.pvf
 
@@ -87,7 +84,13 @@ sh build-server.sh "$private/bin"
 | GM 首次打开未显示 Token | 初始 Token 由部署者准备 GM 服务时设置。首次登录使用该值，轮换后使用最新值 |
 | GM 能登录，物品查询或操作失败 | 对照游戏服使用的最终 PVF，核对 GM 索引、管理配置摘要、管理表和网页输出路径 |
 
-在 GM「玩家管理」下打开「深渊掉落」或「团本配置」。深渊配置在后续掉落结算时生效，团本配置在下次多人开团时生效。详见 [GM 功能与接口](https://github.com/MoKE-S/launcher-gm-qq962520537/blob/main/gm/services/功能与接口.md)和[热更新说明](https://github.com/MoKE-S/launcher-gm-qq962520537/blob/main/gm/热更新说明.md)。
+
+## 源码入口
+
+| 程序 | 入口 | 用途 |
+| --- | --- | --- |
+| `Mo90Server` | [游戏启动入口](server/game/cmd/server/dnf90/) · [游戏逻辑](server/game/internal/services/dnfbridge/) | 账号、频道、组队、决斗场、攻坚战、地下城、背包和交易 |
+| `Mo90Gateway` | [玩家网关](server/gateway/cmd/playergateway/) · [网关模板](server/gateway/config/) | HTTPS 登录、注册、内辅、公告、签名更新和私有管理接口 |
 
 ## 来源与许可
 

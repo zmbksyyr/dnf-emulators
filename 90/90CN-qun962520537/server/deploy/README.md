@@ -6,7 +6,7 @@
 
 在 Linux 上准备 Go 1.26.5、Bash、Python 3、iproute2、awk、GNU coreutils、findutils、util-linux、OpenSSL、tzdata 和独立的 MySQL 8.0.18 或更高版本。若 Linux 图形桌面已设置 DISPLAY 或 WAYLAND_DISPLAY，还需要 Zenity 显示开源声明。无图形桌面时声明输出到终端。
 
-初次部署先在 Windows 构建配套客户端，将输出根目录的 `mo90.release.id` 交给服务端构建人员。运行 [build-server.sh](../../build-server.sh) 即可构建游戏服和玩家网关。请在服务端仓库根目录执行，选择源码树外尚未创建的输出目录。已按[两仓部署流程](../../部署说明.md)完成构建时，从第 2 节继续。
+初次部署先按[二号仓 Windows 构建说明](https://github.com/MoKE-S/launcher-gm-qq962520537/blob/main/README.md#从源码构建)构建配套客户端。整仓构建取 `<输出目录>/client/mo90.release.id`，单独运行登录器构建脚本时取 `<登录器输出目录>/mo90.release.id`。把这个文件单独交给服务端构建人员。在服务端仓库根目录执行 [build-server.sh](../../build-server.sh) 构建游戏服和玩家网关，输出目录应位于源码树外且尚未创建。已按[两仓部署流程](../../部署说明.md#1-准备程序和本机数据库)构建时，从第 2 节继续。
 
 ~~~bash
 umask 077
