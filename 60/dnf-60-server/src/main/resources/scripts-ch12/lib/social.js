@@ -182,8 +182,11 @@ function claimSystemMails(s) {
   const out = { claimed: 0, rows: [], gold: 0 };
   if (!s || !s.ch) return out;
   const mail = require('mail');
-  const mails = db.query('SELECT * FROM mails WHERE character_id = ? AND claimed = 0 AND deleted = 0 AND sender_name IN (?, ?) ORDER BY id',
-    s.ch.id, MAIL_SENDERS.AUCTION, MAIL_SENDERS.TRADE);
+  const mails = autoClaimAuction()
+    ? db.query('SELECT * FROM mails WHERE character_id = ? AND claimed = 0 AND deleted = 0 AND sender_name IN (?, ?) ORDER BY id',
+      s.ch.id, MAIL_SENDERS.AUCTION, MAIL_SENDERS.TRADE)
+    : db.query('SELECT * FROM mails WHERE character_id = ? AND claimed = 0 AND deleted = 0 AND sender_name = ? ORDER BY id',
+      s.ch.id, MAIL_SENDERS.TRADE);
   const done = [];
   for (const m of mails) {
     // 与手动领取共用实例解码、整件入包和容量回退，绝不按物品编号补封。
@@ -216,10 +219,17 @@ function claimMailsNow(s) {
   return r.claimed;
 }
 
+// 同 mail.autoClaimGm。缺省保留原行为，显式设为布尔 false 后仅拍卖行改为手领。
+function autoClaimAuction() {
+  return server.kvGet('mail.autoClaimAuction', true) !== false;
+}
+
 /** 通知某角色（若在线）领取系统邮件。 */
 function pokeMails(characterId) {
   const p = onlineByCid(characterId);
-  if (p) p.post('social', 'claimMailsNow');
+  if (!p) return;
+  p.post('social', 'claimMailsNow');
+  if (!autoClaimAuction()) p.post('mail', 'notifyNew');
 }
 
 // ============================================================================
@@ -417,6 +427,9 @@ function onEnterGame(s) {
   safe(() => require('guild').sync(s));
   safe(() => s.notify(S2C.AUCTION_SERVICE_STATE, writer().u8(1)));
   safe(() => claimMailsNow(s));
+  safe(() => {
+    if (!autoClaimAuction()) require('mail').notifyNew(s);
+  });
   safe(() => require('auction').ensureTimer());
 }
 

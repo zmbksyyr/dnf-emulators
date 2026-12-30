@@ -10,7 +10,7 @@ for (const [id, at] of [[100, '[sealing]'], [101, '[sealing trade]'], [102, '[tr
   });
 const pvf = { items: { get: id => defs.get(id) } };
 const noop = () => { }, sessions = new Map(), shared = new Map(), mails = [], sales = [];
-const server = { unix: 100, byCharacter: () => null, session: id => sessions.get(id), sharedGet: (k, d) => shared.get(k) || d, sharedSet: (k, v) => shared.set(k, v), setInterval: noop };
+const server = { kvGet: (k, d) => d, unix: 100, byCharacter: () => null, session: id => sessions.get(id), sharedGet: (k, d) => shared.get(k) || d, sharedSet: (k, v) => shared.set(k, v), setInterval: noop };
 const writer = () => { const w = { fields: [] }; for (const k of ['u8', 'u16', 'u32', 'lenStr', 'fixedStr', 'zero']) w[k] = n => { w.fields.push([k, n]); return w; }; return w; };
 const db = {
   exec(sql, ...args) {
@@ -35,6 +35,7 @@ const db = {
     throw new Error(sql);
   },
   query(sql, ...args) {
+    if (sql.includes('FROM mails') && args.length === 1) return mails.filter(m => !m.deleted && m.character_id === args[0]);
     if (sql.includes('FROM mails')) return mails.filter(m => !m.claimed && !m.deleted && m.character_id === args[0] && args.slice(1).includes(m.sender_name));
     if (sql.includes('FROM auctions')) return sales.filter(a => !a.state && a.deadline <= args[0]);
     throw new Error(sql);
@@ -135,4 +136,33 @@ console.log('PASS stall normal, full, offline, attribute swap, locked and opened
   assert.equal(bag.find(r => r.slot === 9).seal, 1);
   assert.equal(bag.find(r => r.slot === 10).seal, 0);
   console.log('PASS only explicit new sealing equipment gets sealed, preserved in full list');
+}
+{
+  const s = session(), msgs = [];
+  server.kvGet = (k, d) => k === 'mail.autoClaimAuction' ? false : d;
+  server.byCharacter = id => id === s.id ? { characterId: s.id, post: s.post } : null;
+  s.notify = (id, w) => msgs.push([id, w.fields]);
+  const before = s.ch.gold;
+  S.deliverMail(s.id, S.MAIL_SENDERS.TRADE, 'trade', { gold: 5 });
+  S.deliverMail(s.id, S.MAIL_SENDERS.AUCTION, 'sale', { gold: 123 });
+  const sale = mails.at(-1);
+  S.deliverMail(s.id, S.MAIL_SENDERS.AUCTION, 'return', pristine);
+  const item = mails.at(-1);
+  S.pokeMails(s.id);
+  assert(msgs.some(([id]) => id === 99));
+  S.onEnterGame(s);
+  assert.equal(s.ch.gold, before + 5);
+  assert(!sale.claimed && !item.claimed);
+  M.openMailbox(s);
+  assert(msgs.some(([id, fields]) => id === 97 && fields[0][1] === 2));
+  assert(M.claim(s, sale.id).ok);
+  assert(!M.claim(s, sale.id).ok);
+  assert.equal(s.ch.gold, before + 128);
+  fill(s);
+  assert(!M.claim(s, item.id).ok);
+  assert(!item.claimed);
+  s.ch.items.remove(0, 9);
+  assert(M.claim(s, item.id).ok);
+  verify(rowOf(s), pristine);
+  console.log('PASS manual auction mail, automatic trade, full bag, balance and retry');
 }
