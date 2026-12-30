@@ -63,3 +63,29 @@ for (const id of [0, 1, 1001, 800900]) {
 }
 assert.equal(passed, 8);
 console.log('PASS 8 checks: lottery 23 bytes, NPC buy 42 bytes');
+
+// 1:21 also refreshes the displayed balance after an account update.
+proto.C2S = { BUY_ITEM: 21 };
+const gm = load('lib/gm', name => ({ proto, shop })[name], 'module.exports');
+assert.equal(gm.syncAccount(null), '账号不在线');
+assert.equal(gm.syncAccount({ ch: {} }), '账号不在线');
+assert.equal(gm.syncAccount({ account: { cera: 123 } }), '未进入游戏，下次选角时显示');
+const max = 2147483647;
+for (const [gold, winPoint, cera] of [[0, 0, 0], [123456, 98432, 7654321], [max, max, max], [-1, -23, 15]]) {
+  const out = [];
+  const s = {
+    ch: Object.freeze({ gold, winPoint }), account: Object.freeze({ cera }),
+    reply(id, w) { assert.equal(id, 21); out.push(w.toBytes()); }
+  };
+  for (let n = 0; n < 2; n++) {
+    assert.equal(gm.syncAccount(s), '已推送点券 ' + cera);
+    assert.equal(out.length, n + 1);
+    const b = reader(out[n]);
+    assert.equal(b.length(), 42);
+    assert.equal(b.u8(), 1);
+    assert.deepEqual([b.u32(), b.u32(), b.u32(), b.u32()], [Math.max(0, gold), Math.max(0, winPoint), 0, cera]);
+    assert.deepEqual([b.u16(), b.u32(), b.u32(), b.u8(), b.u16()], [0, 0, 0, 0, 0]);
+    assert.deepEqual([b.u32(), b.u32(), b.u32(), b.remaining()], [0, 0xffffffff, 0, 0]);
+  }
+}
+console.log('PASS 3 idle and 8 online GM balance updates');
