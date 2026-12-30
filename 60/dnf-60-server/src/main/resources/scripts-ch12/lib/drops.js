@@ -806,12 +806,25 @@ function grant(s, drop, leaderSid) {
     inv.addGold(s, Math.max(0, drop.count));
   } else {
     const equip = inv.isEquipment(drop.itemId);
-    row = inv.addItem(s, drop.itemId, equip ? 1 : Math.max(1, drop.count), equip && drop.durability > 0 ? { durability: drop.durability } : undefined);
+    const opts = equip ? {
+      durability: drop.durability > 0 ? drop.durability : undefined,
+      upgrade: drop.upgrade || 0,
+      grade: drop.grade != null ? drop.grade : undefined,
+    } : undefined;
+    row = inv.addItem(s, drop.itemId, equip ? 1 : Math.max(1, drop.count), opts);
     if (!row) {
-      s.reply(P.C2S.GET_ITEM, writer().u8(0).u8(3));
+      // DNF.exe sub_423BC0 仅处理 case 4（背包已满提示 Args: 25），原代码发 3 无响应。
+      s.reply(P.C2S.GET_ITEM, writer().u8(0).u8(4));
       if (leaderSid) server.post(leaderSid, 'drops', 'restoreDrop', drop);
       log.info('背包已满，拾取失败', drop.itemId);
       return false;
+    }
+    if (equip) {
+      if (drop.amplifyType) row.amplifyType = drop.amplifyType;
+      if (drop.amplifyValue) row.amplifyValue = drop.amplifyValue;
+      if (drop.enchantCard) row.enchantCard = drop.enchantCard;
+      if (drop.seal) row.seal = drop.seal;
+      if (drop.expireAt) row.expireAt = drop.expireAt;
     }
   }
   const w = writer().u16(drop.obj).u16(actor);
@@ -852,32 +865,87 @@ function restoreDrop(s, drop) {
 }
 
 /**
- * 50 DROP_ITEM（C# HandleDropItemInDungeon）：请求 i16 x + i16 y + u8 页签 + u16 槽位 + u32 数量（0 视为 1）+ u8 标志。
- * 从背包扣除（数量不足时删除整格），回 1:50 {1, 页签, u16 槽位, u32 数量}；载荷不足回 {0, 0}。金币/复活币槽位与锁定物品不能丢（回 {0, 0}）。
+ * 50 DROP_ITEM（A12 Handle_DROP_ITEM / DNF.exe sub_455B30）：请求 i16 x + i16 y + u8 页签 + u16 槽位 + u32 数量（0 视为 1）+ u8 标志。
+ * 从背包扣除并放回地面掉落表，下发 0:40 DROP_ITEM 通知（防止负重满时客户端自动丢回地面的装备直接消失），
+ * 再回 1:50 {1, 页签, u16 槽位, u32 数量}；载荷不足/不可丢回 {0, 0}。
  * @param {Session} s
  * @param {PacketReader} pkt
  */
 function dropItem(s, pkt) {
   const ch = s.ch;
   if (!ch || pkt.length() < 11) { s.reply(P.C2S.DROP_ITEM, writer().u8(0).u8(0)); return; }
-  pkt.skip(4);
+  const x = pkt.i16();
+  const y = pkt.i16();
   const tab = pkt.u8();
   const slot = pkt.u16();
   let n = pkt.u32();
   if (n === 0) n = 1;
   const inv = require('inventory');
+  const dungeon = require('dungeon');
   const space = tab === 0 ? inv.SPACE.BAG : tab;
   const row = ch.items.get(space, slot);
   if (!row || slot < 3 || row.locked) { s.reply(P.C2S.DROP_ITEM, writer().u8(0).u8(0)); return; }
-  if (row.count > n) row.count = row.count - n;
+  const equip = inv.isEquipment(row.itemId);
+  const dropCount = equip ? 1 : Math.min(n, Math.max(1, Number(row.count) || 1));
+  const dropSnap = {
+    itemId: row.itemId,
+    count: dropCount,
+    upgrade: row.upgrade || 0,
+    durability: row.durability || 0,
+    grade: row.grade == null ? 4 : row.grade,
+    amplifyType: row.amplifyType || 0,
+    amplifyValue: row.amplifyValue || 0,
+    enchantCard: row.enchantCard || 0,
+    seal: row.seal || 0,
+    expireAt: row.expireAt || 0,
+    wireCount: inv.wireCount(Object.assign({}, row, { count: dropCount })),
+    x,
+    y,
+  };
+  if (row.count > dropCount) row.count = row.count - dropCount;
   else inv.removeItem(s, space, slot);
+  const d = dungeon.state(s);
+  if (d && dungeon.active(s)) {
+    const obj = nextDropObj(s);
+    dropSnap.obj = obj;
+    const notice = writer()
+      .u16(P.actorId(ch.id))
+      .i16(x).i16(y)
+      .u16(obj)
+      .u32(dropSnap.itemId)
+      .u8(dropSnap.upgrade)
+      .u32(dropSnap.wireCount)
+      .u16(dropSnap.durability)
+      .u32(dropSnap.enchantCard)
+      .u8(dropSnap.amplifyType)
+      .u16(dropSnap.amplifyValue)
+      .u32(0);
+    if (d.leaderSid) {
+      server.post(d.leaderSid, 'drops', 'registerDrop', dropSnap, s.id, dungeon.bytesToArray(notice.toBytes()));
+      s.notify(dungeon.N.DROP_ITEM, notice);
+    } else {
+      if (!d.drops) d.drops = {};
+      d.drops[obj] = dropSnap;
+      dungeon.sendToRun(s, dungeon.N.DROP_ITEM, notice);
+    }
+  }
   require('quests').sendQuestList(s);
-  s.reply(P.C2S.DROP_ITEM, writer().u8(1).u8(tab).u16(slot).u32(n));
+  s.reply(P.C2S.DROP_ITEM, writer().u8(1).u8(tab).u16(slot).u32(dropCount));
+}
+
+/** 队长线程：登记队员丢回地面的掉落并转发 0:40 给其他成员。 */
+function registerDrop(s, drop, exceptSid, noticeBytes) {
+  const dungeon = require('dungeon');
+  const d = dungeon.state(s);
+  if (!d || !drop) return;
+  if (!d.drops) d.drops = {};
+  d.drops[drop.obj] = drop;
+  dungeon.relayExcept(s, exceptSid, dungeon.N.DROP_ITEM, noticeBytes);
 }
 
 module.exports = {
   isGoldItem, nextDropObj, writeDrop, rollForKill, rollClearCardA12, rollWorldDropA12,
   getGlobalRates, setGlobalRates, getAccountRates, setAccountRates, effectiveRates,
   scaleRarityThresholds, hellDropTable, rollHellDrops,
-  questEnemyRewardItems, grantQuestKillItems, pickup, grant, grantPickup, restoreDrop, dropItem,
+  questEnemyRewardItems, grantQuestKillItems, pickup, grant, grantPickup, restoreDrop, registerDrop, dropItem,
 };
