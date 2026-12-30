@@ -102,6 +102,12 @@ pub mod town {
     }
 }
 
+pub mod asrahan {
+    pub use crate::{builders::asrahan::*, parsers::asrahan::*};
+    pub const COST_QUERY: u16 = super::CmdPacketType::RAID_ENTRY_COST_INFO as u16;
+    pub const COST_INFO: u16 = super::NotiPacketType::RAID_ENTRY_COST_INFO as u16;
+}
+
 pub mod solo {
     pub use crate::{builders::dungeons::*, parsers::dungeons::*};
     pub const MAX_PERMISSION_ROUTES: usize = u8::MAX as usize - 1;

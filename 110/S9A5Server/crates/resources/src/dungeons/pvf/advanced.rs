@@ -2,7 +2,10 @@
 use super::*;
 use crate::TownSpawn;
 
+pub mod asrahan;
+pub mod borderline;
 pub mod guide_entries;
+pub mod mist;
 pub mod noblesse;
 pub mod solidaris;
 #[cfg(test)]
@@ -55,6 +58,8 @@ pub(super) fn dedicated(fields: Fields<'_>) -> bool {
                     || ["noblesse code", "noblesse code boss"]
                         .iter()
                         .any(|kind| name.eq_ignore_ascii_case(kind))
+                    || name.eq_ignore_ascii_case("asrahan")
+                    || name.eq_ignore_ascii_case("pre asrahan")
             })
     })
 }

@@ -9,7 +9,7 @@ mod loot;
 mod pvf;
 
 pub use experience::{ClearExperience, MonsterExperience};
-pub use pvf::{DungeonLoader, advanced, death_movies, harlem, stage, storm};
+pub use pvf::{DungeonLoader, advanced, death_movies, harlem, library, scriptorium, stage, storm};
 pub(crate) use pvf::decode_door_grid;
 
 use crate::{items::ItemCatalog, quests::milestones::RewardItem};
@@ -272,6 +272,7 @@ impl SoloDungeon {
     pub fn designated_difficulty(&self) -> Option<u8> {
         self.harlem().map(|rule| rule.difficulty)
             .or_else(|| self.storm().map(|rule| rule.difficulty))
+            .or_else(|| self.borderline().map(|rule| rule.difficulty))
     }
 
     pub fn allows_difficulty(&self, difficulty: u8) -> bool {

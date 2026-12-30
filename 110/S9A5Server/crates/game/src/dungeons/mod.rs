@@ -1,7 +1,12 @@
 pub mod admission;
+pub mod asrahan;
 pub mod benefits;
+#[cfg(test)]
+mod borderline;
 pub mod experience;
 pub mod harlem;
+pub mod library;
+pub mod scriptorium;
 pub mod solidaris;
 pub mod storm;
 mod lifecycle;
@@ -59,6 +64,8 @@ pub struct Run {
     pub id: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     weekly_owner: Option<storm::WeeklyOwner>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    borderline_route: Option<u32>,
     #[serde(default, skip_serializing_if = "experience::Experience::empty")]
     pub experience: experience::Experience,
     pub room: usize,
@@ -112,6 +119,7 @@ impl Run {
         let mut run = Self {
             id,
             weekly_owner: None,
+            borderline_route: dungeon.borderline().map(|rule| rule.route),
             experience: Default::default(),
             room: 0,
             loaded: false,
@@ -211,6 +219,7 @@ impl Run {
     }
 
     pub fn validate_route(&self, dungeon: &SoloDungeon) -> Result<()> {
+        self.check_borderline_route(dungeon)?;
         ensure!(
             dungeon.allows_difficulty(self.difficulty),
             "已保存的难度不可用"
@@ -391,7 +400,34 @@ impl Run {
         })
     }
 
+    fn check_borderline_route(&self, dungeon: &SoloDungeon) -> Result<()> {
+        let rule = dungeon.borderline();
+        ensure!(self.borderline_route == rule.map(|r| r.route), "异面边界原局路线不符");
+        if let Some(rule) = rule {
+            ensure!(
+                self.difficulty == rule.difficulty && self.dungeon == dungeon.id
+                    && self.maze == Some(dungeon.maze)
+                    && dungeon.rooms.get(self.room).is_some_and(|r| r.map == self.map)
+                    && self.visited.keys().copied().eq(0..self.room),
+                "异面边界关卡顺序与原局不符"
+            );
+            let actors = &dungeon.rooms[self.room].monsters;
+            let complete = self.room + 1 == dungeon.rooms.len()
+                && self.keys.len() == actors.len()
+                && self.keys.iter().zip(actors).any(|(key, m)| m.boss && self.killed.contains(key))
+                && self.room_cleared(actors);
+            ensure!(
+                self.cleared.is_some() == complete
+                    && (!self.settled || complete)
+                    && (!self.dead || !complete),
+                "异面边界通关状态与终点不符"
+            );
+        }
+        Ok(())
+    }
+
     pub fn walk(&mut self, dungeon: &SoloDungeon, cell: [u8; 2]) -> Result<()> {
+        self.check_borderline_route(dungeon)?;
         if let Some(rules) = dungeon.storm() {
             let from = dungeon.rooms.get(self.room).context("风暴房间不存在")?.cell;
             ensure!(
@@ -557,6 +593,7 @@ impl Run {
         grants_drops: bool,
         cinematic: bool,
     ) -> Result<Option<Defeat>> {
+        self.check_borderline_route(dungeon)?;
         ensure!(self.loaded && !self.dead, "当前房间不可击杀");
         let index = self
             .keys
