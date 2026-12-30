@@ -333,7 +333,7 @@ try{
     void Member(int id){
         if(BitConverter.ToUInt16(reply,pos)!=id)throw new Exception("raid-info id");
         int len=BitConverter.ToInt32(reply,pos+3);
-        if(System.Text.Encoding.ASCII.GetString(reply,pos+7,len)!="hero"+id||reply[pos+17+len]!=(raid=="Prey"?0:100))throw new Exception("raid-info name/level");
+        if(System.Text.Encoding.ASCII.GetString(reply,pos+7,len)!="hero"+id||reply[pos+17+len]!=(raid is "Prey" or "CosmoFiend"?0:100))throw new Exception("raid-info name/level");
         if(reply[pos+2]!=channelNo || reply[pos+15+len]!=groupNo || reply[pos+16+len]!=100 || reply[pos+9+len]!=1+(id-1)/groupSize || reply[pos+10+len]!=(id-1)%groupSize)
             throw new Exception($"raid-info level/squad/seat for {id}");
         if(reply[pos+33+len]!=(raid=="Prey"?10*(1+(id-1)/groupSize)+(id-1)%groupSize+1:0))throw new Exception("prey seat");
@@ -783,13 +783,13 @@ try{
        if(code==574 && bytes[pos+16]==4)notices.Add(574);
        if(raid=="Sirocco" && stage==2 && (code is 583 or 584 || code==574 && bytes[pos+16] is 1 or 3))
           throw new Exception("battle clock replayed after success");
-       if((raid is "Sirocco" or "Prey") && code==588 && bytes[pos+17]!=stage-1)throw new Exception("stage index");
+       if((raid is "Sirocco" or "CosmoFiend" or "Prey") && code==588 && bytes[pos+17]!=stage-1)throw new Exception("stage index");
        if(code==587){
          if(bytes[pos+17]!=(raid=="Prey" && edge?8:players.Length))throw new Exception($"missing team card rows {bytes[pos+17]}");
          notices.Add(bytes[pos+16]);
        }
      }
-     int[] expectedNotices=raid=="Prey"?[574,588,1,3]:stage==1?[574,588,3]:raid=="Sirocco"&&!hard?[574,588,1,3]:[2068,2069,574,588,1,3];
+     int[] expectedNotices=raid is "CosmoFiend" or "Prey"?[574,588,1,3]:stage==1?[574,588,3]:raid=="Sirocco"&&!hard?[574,588,1,3]:[2068,2069,574,588,1,3];
      if(!notices.SequenceEqual(expectedNotices))throw new Exception($"{raid} stage={stage} char={p.Selected.Id} results={string.Join(",",notices)}");
      if(field.GetValue(p)!=null || before[p].Gold!=CharStore.GetGold(p.Selected) || !before[p].Loot.SequenceEqual(CharStore.GetInventory(p.Selected)))
        throw new Exception("pending draw or duplicate team award");
@@ -911,7 +911,41 @@ try{
  if(raid=="CosmoFiend"){
     await Op(leader,16,[..BitConverter.GetBytes(291100364u),0]);
     if(leader.Phase!="Town")throw new Exception("early Cosmo");
-    route=[291100361,291100362,291100363,291100339,291100364];
+    var war=leader.CosmoFiend;
+    if(players.Any(p=>p.Town!=57 || p.Area!=2))throw new Exception("Fiend War base");
+    var field=typeof(CosmoFiendWarRun).GetField("Field",flags)!.GetValue(war)!;
+    var hasFight=field.GetType().GetMethod("HasFight",flags)!;
+    Task Step(GameSession p,byte area)=>Op(p,36,[..BitConverter.GetBytes(57u),area,130,1,44,1,5]);
+    await Step(leader,27);
+    if(leader.Area!=2)throw new Exception("Fiend War sector skip");
+    async Task Advance(GameSession[] team,byte[] path){
+      var captain=team[0];
+      foreach(byte area in path){
+        foreach(var p in team)await Step(p,area);
+        if(team.Any(p=>p.Town!=57||p.Area!=area))throw new Exception($"Fiend War step to {area} from {captain.Area}");
+        if(!(bool)hasFight.Invoke(field,[(int)area])!)continue;
+        uint dungeon=291100334u+area;
+        await Op(captain,16,[..BitConverter.GetBytes(dungeon),0]);
+        foreach(var p in team)await Op(p,37);
+        if(!Packets.IsBossRoom(captain.MapId) && Packets.TryGetBossRoomCoords(dungeon,out var x,out var y)){
+          await Op(captain,45,x,y);
+          foreach(var p in team)await Op(p,37);
+        }
+        if(team.Any(p=>p.DungeonId!=dungeon || p.MapId!=captain.MapId || p.Phase!="Dungeon"))
+          throw new Exception($"Fiend War room {area}");
+        foreach(var mob in Packets.BaseRoomMonsters(captain.MapId))await Op(captain,39,BitConverter.GetBytes((uint)mob.Item1));
+        if(!war.Cleared.Contains(dungeon))throw new Exception($"Fiend War clear {area} map={captain.MapId}");
+        foreach(var p in team)await Op(p,46);
+        if(team.Any(p=>p.Phase!="Town" || p.Town!=57 || p.Area!=area))
+          throw new Exception($"Fiend War return to {area}");
+        foreach(var p in team)await Call("CompleteInitialTownAppearanceAsync",p.Stream,p,(ushort)35,new byte[7]);
+      }
+    }
+    await Advance(players.Skip(groupSize).ToArray(),[3,6,10,9,14,15,14,19,20,24,27]);
+    await Advance(players.Take(groupSize).ToArray(),[5,8,12,13,18,17,18,23,22,26,29,26,22,21,25,28]);
+    if(!war.BasesOpen || war.Finished)throw new Exception("Fiend War centers");
+    Console.WriteLine("PASS Fiend War adjacent movement, radar, turret, outposts, three centers and return");
+    route=[291100339,291100364];
  }
  if(raid=="Prey"){
    var bird=typeof(PreyRun).GetField("Flight",flags)!.GetValue(leader.Prey)!;
@@ -1009,6 +1043,7 @@ try{
   if(raid=="Sirocco" && d is 100000246 or 100000358 && leader.Sirocco.Floor!=3)throw new Exception("floor 3");
   bool final=d==route.Last();
   int squad=final?0:Array.IndexOf(route,d)%(edge&&raid=="Prey"?2:squads);
+  if(raid=="CosmoFiend" && d==291100339)squad=1;
   if(raid=="Ozma" && d==100000610u)squad=1;
   if(raid=="Ozma" && d==100000608u)squad=0;
   bool disconnect=edge && final && raid=="CosmoFiend";
@@ -1048,6 +1083,9 @@ try{
   if(raid=="CosmoFiend" && d==291100339){
     foreach(uint world in new uint[]{291100339,291100364}){
       var side=world==291100339?active:players.Take(groupSize).ToArray();
+      byte target=world==291100339?(byte)31:(byte)30;
+      foreach(var member in side)await Op(member,36,[..BitConverter.GetBytes(57u),target,130,1,44,1,5]);
+      if(side.Any(m=>m.Area!=target))throw new Exception("Fiend War world locked");
       await Op(side[0],16,[..BitConverter.GetBytes(world),0]);
       foreach(var member in side)await Op(member,37);
       if(!Packets.IsBossRoom(side[0].MapId)&&Packets.TryGetBossRoomCoords(world,out var x,out var y)){
@@ -1056,6 +1094,20 @@ try{
       }
       if(!Packets.IsBossRoom(side[0].MapId))throw new Exception("world boss");
     }
+    var war=leader.CosmoFiend;
+    var action=(int[])typeof(CosmoFiendWarRun).GetField("WorldAction",flags)!.GetValue(war)!;
+    var boss=Packets.BaseRoomMonsters(active[0].MapId).First(m=>m.Item4==3);
+    await Op(active[0],39,BitConverter.GetBytes((uint)boss.Item1));
+    if(CosmoFiendWarRun.Worlds.Any(war.Cleared.Contains) || active.Any(p=>p.SettlementStarted))throw new Exception("Fiend War premature kill");
+    for(int i=0;i<4;i++){
+      int side=i%2;
+      int planet=action[side];
+      if(planet is <5 or >8)throw new Exception($"Fiend War planet {planet}");
+      await Op(players[side*groupSize],1546,[..BitConverter.GetBytes(1),..BitConverter.GetBytes(planet)]);
+      if(action[side]==planet)throw new Exception("Fiend War planet report ignored");
+    }
+    if(action.Any(v=>v!=9))throw new Exception("Fiend War not exposed");
+    Console.WriteLine("PASS Fiend War blocked early kill, cleared four planets");
   }else if(raid!="CosmoFiend" || !final){
   if(raid=="Prey")await Fly(active,d);
   else await Op(active[0],16,[..BitConverter.GetBytes(d),0]);
@@ -1184,6 +1236,14 @@ try{
     }
     Console.WriteLine("PASS Prey final HP and nest state reset before draw for all viewers");
   }
+  if(raid=="CosmoFiend" && !final){
+    if(!leader.CosmoFiend.Cleared.Contains(d) || leader.CosmoFiend.Finished ||
+       players.Any(p=>CharStore.GetDungeonCounts(p.Selected,DateTimeOffset.UtcNow).CosmoFiendWeekly!=0))
+      throw new Exception("Fiend War single-world settlement");
+    foreach(var p in active)await Op(p,46);
+    Console.WriteLine("PASS Fiend War single world no settlement");
+    continue;
+  }
   int natural=active.Count(s=>s.SettlementStarted);
   if(natural!=active.Length){
    Console.WriteLine($"AUDIT GAP {raid} {d} boss={Packets.IsBossRoom(lead.MapId)} map={lead.MapId} mobs={monsters.Length} settled={natural}");
@@ -1304,6 +1364,13 @@ try{
      Console.WriteLine($"PASS Prey all {players.Length} landed in 59/2, late boarding and closed gates blocked");
     }
    }
+   if(raid=="CosmoFiend"){
+    var warDraw=typeof(GameSession).GetField("RaidDraw",flags)!.GetValue(active[0]);
+    if(warDraw==null)throw new Exception("missing deferred Fiend War draw");
+    await Op(active[0],42);
+    await Op(players[groupSize],42);
+    await CheckTeamTiming(warDraw,1,resultCursors);
+   }
    await FlipAll(players);
    foreach(var p in players){
     bool nonparticipant=raid=="Prey" && edge && p.Selected.Id>8;
@@ -1342,7 +1409,7 @@ try{
    online.TryRemove(missing.Selected.Id,out _);
    active=active.Skip(1).ToArray();
   }
-  if(!((raid=="Prey") && final) && (raid!="Ozma" || (!final && d!=100000603u)) && !(raid=="Sirocco" && d is 100000374u or 100000246u))await Op(active[0],42);
+  if(!((raid is "CosmoFiend" or "Prey") && final) && (raid!="Ozma" || (!final && d!=100000603u)) && !(raid=="Sirocco" && d is 100000374u or 100000246u))await Op(active[0],42);
   if(raid=="Ozma")await ConfirmTown();
   if(raid=="Sirocco")CheckMarks(new());
   if(active.Any(s=>s.Phase!="Town")){Console.WriteLine("AUDIT return failed "+active[0].Phase);throw new Exception("route incomplete");}

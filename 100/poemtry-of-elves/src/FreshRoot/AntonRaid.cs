@@ -34,6 +34,7 @@ public sealed class AntonRaid
     public byte InviteMode, HardMode, ModeOption;
     public byte RoleMask=7;
     public byte RaidType { get; set; }
+    internal IReadOnlyDictionary<int,byte>? FiendWarClears;
     internal IReadOnlyDictionary<uint,int>? PreyClears;
     public int CharacterId { get; set; }
     public string Title { get; set; } = "安徒恩攻坚队";

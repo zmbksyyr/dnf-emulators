@@ -11,9 +11,11 @@ internal sealed class SiroccoDraw
 {
     internal readonly record struct DeliveryStep(DateTimeOffset Due,ushort Op,byte[] Body,string Label,int Action=0);
     internal readonly string Key;
+
     internal readonly byte[] Result;
     internal readonly byte Stage;
     internal readonly bool Deferred;
+    internal bool FiendWarTeam;
     internal readonly bool SplitChannels;
     internal readonly bool OzmaNextPhase;
     internal bool TeamPresentation,TeamSirocco,PreyTeam;
@@ -38,6 +40,7 @@ internal sealed class SiroccoDraw
             TeamPresentation=TeamSirocco=true;
         if(Deferred && p.SpecialRunKind==9 && p.Prey is {Link.Team:true,GuideMode:false})
             TeamPresentation=PreyTeam=true;
+        FiendWarTeam |= Deferred && p.SpecialRunKind==12 && p.CosmoFiend is {Link.Team:true};
         p.RaidDraw=this;
     }
     internal bool Has(GameSession p)=>p.Selected!=null && p.RaidDraw==this &&
@@ -61,9 +64,9 @@ internal sealed class SiroccoDraw
             var row=Rows[id];
             var items=source.TryGetValue(id,out var found)?found:[];
             Wire.PutU16(w,(ushort)id);
-            w.Add(TeamPresentation?(byte)0:checked((byte)Array.IndexOf(order,id)));
+            w.Add((TeamPresentation || FiendWarTeam)?(byte)0:checked((byte)Array.IndexOf(order,id)));
             AntonPackets.PutStr(w,row.Name,30);
-            w.Add(TeamPresentation?(byte)0:(byte)row.Job);
+            w.Add((TeamPresentation || FiendWarTeam)?(byte)0:(byte)row.Job);
             w.Add(checked((byte)items.Length));
             foreach(var (item,count) in items){
                 w.Add(0);Wire.PutU32(w,item);Wire.PutU16(w,checked((ushort)count));
@@ -153,11 +156,39 @@ public sealed partial class GameServer
     private async Task BeginDeferredRaidDrawLockedAsync(GameSession p,DateTimeOffset now){
         var draw=p.RaidDraw;
         if(draw is {TeamPresentation:true} && p.TownAvatarRefreshPending)return;
-        if(draw==null || !draw.Deferred || draw.Done || !draw.Has(p) || p.Phase!="Town")return;
+        if(draw==null || !draw.Deferred || draw.Done || !draw.Has(p))return;
+        bool worldReady=draw.FiendWarTeam && p.Phase=="Dungeon" && p.SettlementPublished &&
+            p.CosmoFiend is {Finished:true,Failed:false} && CosmoFiendWarRun.Worlds.Contains(p.DungeonId);
+        if(!worldReady && (p.Phase!="Town" || draw.FiendWarTeam && p.TownAvatarRefreshPending))return;
         int id=p.Selected.Id;
         if(!draw.Started.Add(id))return;
         try{
             await GrantRaidDrawAsync(draw,p,now);
+            if(draw.FiendWarTeam){
+                // The one Fiend War phase is numbered 0 on the wire. Keep the
+                // original award receipt and present its two channels only once.
+                // The world instance only loaded this squad. N587 looks up
+                // other characters by id; N2 summary supplies names and jobs
+                // without spawning combat actors or altering party membership.
+                foreach(var peer in draw.Live.Where(m=>m.PartyId!=p.PartyId))
+                    await SendDrawAsync(p,2,UserInfo637For(peer,2,peer:true),"fiendwar-member");
+                // Reset the separate V34 field clock before showing the timed result.
+                await SendDrawAsync(p,1511,[1,0,0],"fiendwar-clock-reset");
+                await SendDrawAsync(p,574,[4,0],"fiendwar-cleared");
+                var resultBody=(byte[])draw.Result.Clone();
+                resultBody[1]=0;
+                await SendDrawAsync(p,588,resultBody,"fiendwar-result");
+                var cards=new Queue<SiroccoDraw.DeliveryStep>();
+                // Measured against V34 with identical recorded lists. Coalescing
+                // N587 with N588 stalls at zero. Only stage the presentation;
+                // victory, the weekly credit and the items have already committed.
+                var shown=DateTimeOffset.UtcNow;
+                if(draw.HasChannel(0))cards.Enqueue(new(shown.AddSeconds(3),587,draw.Cards(1,0),"reward-party"));
+                if(draw.HasChannel(1))cards.Enqueue(new(shown.AddMilliseconds(4200),587,draw.Cards(3,1),"reward-squad"));
+                draw.Pending[id]=cards;
+                _log.Write($"DIAG fiendwar-draw-start char={id} members={draw.Members.Count} lists={cards.Count} elapsed={System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(resultBody.AsSpan(2))}");
+                return;
+            }
             if(draw.TeamPresentation){
                 if(draw.PreyTeam)
                     foreach(var peer in draw.Live.Where(m=>m.PartyId!=p.PartyId))
