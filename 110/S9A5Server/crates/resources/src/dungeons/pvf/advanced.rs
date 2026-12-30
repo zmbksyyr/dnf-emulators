@@ -3,6 +3,7 @@ use super::*;
 use crate::TownSpawn;
 
 pub mod asrahan;
+pub mod bakal;
 pub mod borderline;
 pub mod guide_entries;
 pub mod mist;

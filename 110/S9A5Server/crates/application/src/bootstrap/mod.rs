@@ -49,6 +49,7 @@ pub(crate) struct Resources {
     pub(crate) town_shops: resources::shops::Catalog,
     pub(crate) equipment: equipment::EquipmentRules,
     pub(crate) solo_dungeons: BTreeMap<u32, Vec<SoloDungeon>>,
+    pub(crate) bakal: Option<resources::dungeons::advanced::bakal::Entrance>,
     pub(crate) borderline_admission: Option<resources::dungeons::advanced::borderline::Admission>,
     pub(crate) arbitrator_menu: Option<resources::dungeons::arbitrator::Menu>,
     // 只存副本编号和路线下标，入口共享同一份迷宫与房间定义。
@@ -278,6 +279,16 @@ impl App {
                 clear_experience.as_ref(),
                 monster_experience.as_ref(),
             )
+        });
+        let bakal = loader.as_mut().and_then(|loader| match loader.bakal_entrance() {
+            Ok(entrance) => Some(entrance),
+            Err(error) => {
+                profile.skipped(1);
+                if profile.details() {
+                    eprintln!("跳过巴卡尔入口资格: {error:#}");
+                }
+                None
+            }
         });
         if let Some(loader) = loader.as_mut().filter(|_| use_native_routes) {
             let discovered = loader.discover(&mut items)?;
@@ -509,13 +520,23 @@ impl App {
             }
         }
         let wire = Templates::load()?;
-        let quests = quests::QuestIndex::build(
+        let mut quests = quests::QuestIndex::build(
             native_quests,
             &milestones,
             &solo_dungeons,
             &town_shops,
             &wire,
         )?;
+        if let Some(entry) = &bakal
+            && let Ok(quest) = u16::try_from(entry.guide.quest)
+        {
+            let progress = resources::quests::quest_progress_id(quest);
+            if !quests.client_quests.contains(&progress)
+                && !milestones.definitions().any(|m| m.id == progress || m.client_quest == Some(quest))
+            {
+                quests.history_only.entry(progress).or_insert(quest);
+            }
+        }
         items.register_quest_rewards(&quests.native_quests, quest_rewards)?;
         let mut starter_weapons = BTreeMap::new();
         for (&job, career) in &c.jobs {
@@ -573,6 +594,7 @@ impl App {
             town_shops,
             equipment,
             solo_dungeons,
+            bakal,
             borderline_admission,
             arbitrator_menu,
             routes_by_region,

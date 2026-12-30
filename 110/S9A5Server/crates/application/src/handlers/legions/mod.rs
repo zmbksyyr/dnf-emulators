@@ -1,3 +1,4 @@
+mod bakal;
 use crate::{
     App,
     session::{Scene, Session},
