@@ -2,6 +2,8 @@
 use super::*;
 use crate::TownSpawn;
 
+pub mod borderline;
+
 #[cfg(test)]
 mod tests;
 

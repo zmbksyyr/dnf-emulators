@@ -239,13 +239,20 @@ impl SoloDungeon {
         if entrance.storm.is_none() && entrance.maze_quest.is_none() && storm::dedicated(sections) {
             bail!("风暴副本需要专用入口");
         }
+        let borderline = entrance.borderline.is_some();
+        if !borderline && entrance.maze_quest.is_none()
+            && sections.iter().any(|(k, row)| *k == "[dungeon type]"
+                && row.iter().any(|t| word(t) == Some("the borderline")))
+        {
+            bail!("异面边界需要专用入口");
+        }
         let pools = objects::Pools::new(maze, sections);
         // 风暴的全图禁经验标记可能位于最后一个迷宫之后，不能只检查抽中的那段。
         let storm_no_exp = entrance.storm.as_ref().is_some_and(|s|
             s.stage.disable_exp || s.stage.no_experience_monster_and_result);
         let difficulty = entrance.storm.as_ref().map_or(0, |s| s.difficulty);
         let monster_experience = preparation.monster_experience
-            .filter(|_| tutorial.is_none() && !storm_no_exp)
+            .filter(|_| tutorial.is_none() && !storm_no_exp && !borderline)
             .map(|rules| rules.route(header, maze, entrance.maze_quest.is_some(), difficulty))
             .transpose()?.flatten();
         let (starts, rest) = field(maze, "[start map]").as_chunks::<2>();
@@ -280,11 +287,12 @@ impl SoloDungeon {
                 _ => bail!("未支持的剧情清场条件"),
             }).transpose()?;
         let weekly_storm = entrance.storm.as_ref().is_some_and(|s| matches!(s.mode, storm::Mode::Weekly { .. }));
+        let dedicated_warps = weekly_storm || borderline;
         ensure!(
             maze.iter().filter(|(tag, _)| *tag == "[clear condition]").count() <= 1
             && !maze.iter().any(|(tag, values)| match *tag {
                 "[move map even enemy]" => !values.is_empty() && !matches!(*values, [flag] if flag.kind == 0 && flag.value == 0),
-                "[warp map condition]" => !weekly_storm && entrance.maze_quest.is_none() && tutorial_warp.is_none(),
+                "[warp map condition]" => !dedicated_warps && entrance.maze_quest.is_none() && tutorial_warp.is_none(),
                 "[hell entrance]" => true,
                 _ => false,
             }),
@@ -379,15 +387,17 @@ impl SoloDungeon {
             let fame = grid::normal_requirement(archive, &mut preparation.normal_fame, config.id, sections)?;
             sudden::detach(archive, config.id, &mut placements, width, &grid, start, boss)?;
             fame
+        } else if let Some(rule) = entrance.borderline.as_ref() {
+            rule.minimum_fame
         } else { entrance.storm.as_ref().and_then(|s| s.minimum_fame).unwrap_or(0) };
         ensure!(layered.keys().all(|cell| cells.contains(cell)), "分层缺少基础地图");
         let mut warps = BTreeMap::<_, Vec<_>>::new();
-        if entrance.maze_quest.is_some() || weekly_storm {
+        if entrance.maze_quest.is_some() || dedicated_warps {
             for block in maze.split(|(tag, _)| *tag == "[warp map condition]").skip(1) {
                 let end = block.iter().position(|(tag, _)| *tag == "[/warp map condition]").context("未闭合的传送配置")?;
                 let (pairs, rest) = block[..end].as_chunks::<2>();
                 ensure!(rest.is_empty(), "缺少传送目标");
-                ensure!(!weekly_storm || !pairs.is_empty(), "风暴周常传送表为空");
+                ensure!(!dedicated_warps || !pairs.is_empty(), "专用副本传送表为空");
                 for row in pairs {
                     let [("[source grid pos]", from), ("[dest grid pos]", to)] = row else { bail!("传送条件不受支持") };
                     let from = pair(from).context("传送起点无效")?;
@@ -395,8 +405,8 @@ impl SoloDungeon {
                     // 个别剧情迷宫沿用了其它布局的传送表，只有本迷宫真实存在的两端才能连接。
                     if from != to && cells.contains(&from) && cells.contains(&to) {
                         warps.entry(from).or_default().push(to);
-                    } else if weekly_storm {
-                        bail!("风暴周常传送目标不在当前迷宫");
+                    } else if dedicated_warps {
+                        bail!("专用副本传送目标不在当前迷宫");
                     }
                 }
             }
@@ -621,6 +631,9 @@ impl SoloDungeon {
         }
         ordered.extend(rooms.into_values());
         ordered.push(last);
+        if let Some(rule) = entrance.borderline.as_ref() {
+            rule.order(&mut ordered)?;
+        }
         let [clear_experience, higher_clear_experience @ ..] = config.clear_experience.map(|value| [value; 5]).unwrap_or_else(|| {
             if storm_no_exp || entrance.storm.as_ref().is_some_and(|s| s.stage.disable_clear_reward)
                 || header.iter().chain(maze).any(|(tag, _)| matches!(*tag, "[disable exp]" | "[no experience monster and result]"))
@@ -631,7 +644,7 @@ impl SoloDungeon {
             }
             preparation.experience.map_or([0; 5], |rules| rules.amounts(config.id, basis, header))
         });
-        let (material_drops, gold_drops, equipment_drops) = if tutorial.is_some() || tournament {
+        let (material_drops, gold_drops, equipment_drops) = if tutorial.is_some() || tournament || borderline {
             (None, None, None)
         } else {
             let ordinary = entrance.maze_quest.is_none() && config.drops.is_empty();
