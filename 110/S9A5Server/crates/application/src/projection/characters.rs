@@ -192,7 +192,7 @@ impl App {
                 }
             }
             if next.channel == 11 && next.solo.is_none() {
-                self.append_collection_boxes(role, now, packets);
+                self.append_collection_boxes(role, now, packets)?;
             }
         }
         Ok(())

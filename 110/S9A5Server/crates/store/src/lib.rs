@@ -2,6 +2,7 @@
 mod accounts;
 mod auctions;
 mod characters;
+mod collection_box;
 mod database;
 mod dungeons;
 mod economy;

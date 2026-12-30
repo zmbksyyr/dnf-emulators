@@ -1,3 +1,5 @@
+mod custody;
+
 use crate::{App, diagnostics, session::{Scene, Session}};
 use anyhow::{Result, ensure};
 use game::Role;
@@ -15,12 +17,15 @@ fn rows(catalog: &Catalog, active: u8, now: u64) -> impl Iterator<Item = Packet>
 }
 
 impl App {
-    pub(crate) fn append_collection_boxes(&self, role: &Role, now: u64, out: &mut Vec<Packet>) {
-        if let Some(catalog) = &self.resources.collection_boxes {
+    pub(crate) fn append_collection_boxes(&self, role: &Role, now: u64, out: &mut Vec<Packet>) -> Result<()> {
+        if let Some(catalog) = &self.resources.collection_boxes
+            && self.db.collection_box_is_empty()?
+        {
             let active = role.selected_collection_box.filter(|&id| catalog.contains(id))
                 .unwrap_or_else(|| catalog.latest());
             out.extend(rows(catalog, active, now));
         }
+        Ok(())
     }
 
     pub(crate) fn collection_box_request(&self, s: &mut Session, b: &[u8], now: u64) -> Result<Vec<Packet>> {
@@ -41,10 +46,14 @@ impl App {
             diagnostics::reject("validate", "collection_box_unknown_index");
             anyhow::bail!("收集箱编号未登记");
         }
-        let (role, packets) = self.db.select_collection_box(character, selected, now, |role, assets| {
+        let (role, packets) = self.db.select_collection_box_view(character, selected, now, |role, assets, empty| {
             let mut next = s.clone();
             next.refresh_role(role.clone());
-            let mut packets = rows(catalog, selected, now).collect::<Vec<_>>();
+            // 尚无非空列表的可靠布局。选择仍可保存，不能以空行覆盖账号实物。
+            let mut packets = Vec::new();
+            if empty {
+                packets.extend(rows(catalog, selected, now));
+            }
             packets.push(settings::collection_choice(selected));
             let actors = self.equipment_actors(&next, assets, self.quest_fame(role, assets))?;
             ensure!(matches!(actors.as_slice(), [own, detail, fame] if own.kind == 0 && own.id == 2
