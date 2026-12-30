@@ -13,6 +13,7 @@ mod grid;
 mod sudden;
 pub mod advanced;
 pub mod harlem;
+pub mod library;
 pub mod stage;
 pub mod storm;
 #[cfg(test)]
@@ -23,8 +24,6 @@ mod champion;
 mod encounters;
 #[cfg(test)]
 mod variants;
-#[cfg(test)]
-mod single_boss;
 #[cfg(test)]
 mod skycastle;
 #[cfg(test)]
@@ -969,6 +968,32 @@ fn number(fields: Fields<'_>, key: &str) -> Result<u32> {
     };
     ensure!(value.kind == 0, "{key} 需要整数");
     u32::try_from(value.value).with_context(|| format!("{key} 不能为负"))
+}
+
+// 只供明确使用统一档位的专用玩法。普通难度表仍由 grid 解释。
+fn all_difficulty_fame(tokens: &[Token], dungeon: u32) -> Result<u32> {
+    let fields = sections(tokens).collect::<Vec<_>>();
+    let mut threshold = None;
+    for block in fields.split(|(tag, _)| *tag == "[specific info]").skip(1) {
+        let end = block.iter().position(|(tag, _)| *tag == "[/specific info]");
+        let closed = end.is_some_and(|index| block[index].1.is_empty());
+        let block = &block[..end.unwrap_or(block.len())];
+        if block.iter().any(|(tag, _)| matches!(*tag, "[channel kind]" | "[channel enter min fame]" | "[mode]"))
+            || !block.iter().any(|(tag, row)| *tag == "[dungeon index]" && row.iter().any(|id| positive(id) == Some(dungeon)))
+        {
+            continue;
+        }
+        let ids = values(block, "[dungeon index]")?;
+        ensure!(closed && ids.iter().all(|id| positive(id).is_some())
+            && ids.iter().filter(|id| positive(id) == Some(dungeon)).count() == 1
+            && values(block, "[/difficult]")?.is_empty(), "统一档位名望范围不完整");
+        let [kind, amount] = values(block, "[difficult]")? else {
+            bail!("副本需要单个统一档位名望");
+        };
+        ensure!(word(kind) == Some("all") && threshold.is_none(), "统一档位名望声明重复或不符");
+        threshold = Some(positive(amount).context("统一档位名望无效")?);
+    }
+    threshold.context("缺少普通统一档位名望")
 }
 
 fn field<'a>(sections: &[(&str, &'a [Token])], key: &str) -> &'a [Token] {
