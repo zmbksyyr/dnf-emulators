@@ -2,6 +2,7 @@
 use super::*;
 use crate::TownSpawn;
 
+pub mod solidaris;
 #[cfg(test)]
 mod tests;
 

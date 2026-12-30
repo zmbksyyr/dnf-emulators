@@ -2,6 +2,7 @@ pub mod admission;
 pub mod benefits;
 pub mod experience;
 pub mod harlem;
+pub mod solidaris;
 pub mod storm;
 mod lifecycle;
 #[cfg(test)]
