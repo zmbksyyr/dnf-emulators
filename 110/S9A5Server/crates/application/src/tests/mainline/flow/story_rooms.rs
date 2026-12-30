@@ -1431,6 +1431,30 @@ fn v50_story_13456_retires_seven_after_the_first_enemy() -> Result<()> {
     clear_with_early_kills(13456, 100002901, 100005689, 1, 7, 13458)
 }
 
+#[test]
+#[ignore = "需要原生任务资源，核对 13467 先击败两名普通敌人后的五名随从退场"]
+fn v50_story_13467_retires_five_after_the_first_pair() -> Result<()> {
+    clear_with_early_kills(13467, 100002912, 100005777, 2, 5, 13469)
+}
+
+#[test]
+#[ignore = "需要原生任务资源，核对 13471 首领与六名随从退场"]
+fn v50_story_13471_retires_six_escorts_with_the_boss() -> Result<()> {
+    clear_with_early_kills(13471, 100002916, 100005809, 0, 6, 13473)
+}
+
+#[test]
+#[ignore = "需要原生任务资源，核对 13477 先击败一名普通敌人后的两名随从退场"]
+fn v50_story_13477_retires_two_after_the_first_enemy() -> Result<()> {
+    clear_with_early_kills(13477, 100002922, 100005857, 1, 2, 13479)
+}
+
+#[test]
+#[ignore = "需要原生任务资源，核对 13481 首领与三名随从退场"]
+fn v50_story_13481_retires_three_escorts_with_the_boss() -> Result<()> {
+    clear_with_early_kills(13481, 100002926, 100005889, 0, 3, 13483)
+}
+
 fn clear_with_early_kills(id: u16, dungeon: u32, map: u32, early: usize, count: usize, next: u16) -> Result<()> {
     let (app, mut s) = story_start_from(id, 109, 3, None)?;
     let (d, _, _) = enter_battle(&app, &mut s, id, dungeon)?;
