@@ -3,6 +3,7 @@ use super::*;
 use crate::TownSpawn;
 
 pub mod guide_entries;
+pub mod cloister;
 pub mod noblesse;
 pub mod solidaris;
 #[cfg(test)]
@@ -52,7 +53,7 @@ pub(super) fn dedicated(fields: Fields<'_>) -> bool {
                 [Kind::Dusk, Kind::Castle, Kind::Meister, Kind::WhiteCloudValley, Kind::Solidaris]
                     .iter()
                     .any(|kind| name.eq_ignore_ascii_case(kind.source().0))
-                    || ["noblesse code", "noblesse code boss"]
+                    || ["noblesse code", "noblesse code boss", "myres dimension cloister"]
                         .iter()
                         .any(|kind| name.eq_ignore_ascii_case(kind))
             })

@@ -44,6 +44,7 @@ pub(crate) struct Resources {
     pub(crate) items: ItemCatalog,
     pub(crate) milestones: MilestoneCatalog,
     pub(crate) quests: quests::QuestIndex,
+    pub(crate) cloister: Option<resources::dungeons::advanced::cloister::Entrance>,
     pub(crate) account_warehouse_rules: Option<account_warehouse::Catalog>,
     pub(crate) vendor: Option<Vendor>,
     pub(crate) town_shops: resources::shops::Catalog,
@@ -276,6 +277,16 @@ impl App {
                 clear_experience.as_ref(),
                 monster_experience.as_ref(),
             )
+        });
+        let cloister = loader.as_mut().and_then(|loader| match loader.cloister_entrance() {
+            Ok(entrance) => entrance,
+            Err(error) => {
+                profile.skipped(1);
+                if profile.details() {
+                    eprintln!("跳过次元回廊入口资格: {error:#}");
+                }
+                None
+            }
         });
         if let Some(loader) = loader.as_mut().filter(|_| use_native_routes) {
             let discovered = loader.discover(&mut items)?;
@@ -544,6 +555,7 @@ impl App {
             items,
             milestones,
             quests,
+            cloister,
             account_warehouse_rules,
             vendor: config.vendor.clone(),
             town_shops,
