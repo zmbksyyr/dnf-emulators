@@ -52,7 +52,7 @@ public static class LocalBuffRegistrationModule
     {
         if(!context.Client110Bridge||account.Selected is not {Gameplay.BuffRegistration.Items.Count:>0} selected
             ||!LocalEntryRules.Owns(account,context.Session.Id)||assets?.BelongsTo(account)!=true)return;
-        var slots=LocalBuffRegistrationRules.Slots(selected,assets,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        var slots=LocalBuffRegistrationRules.Slots(selected,assets,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),client110:true);
         if(selected.Gameplay.BuffRegistration.Skill!=0)
             await Restore(context,sequence,selected,slots,token);
         else
@@ -141,7 +141,7 @@ public static class LocalBuffRegistrationModule
                 // The entry sender already rebound this actor after all worn updates.
                 // Do not toggle it again at handler exit or on each room's C37.
                 projection.EntryRestoredRun=dungeon!.RunId;
-                projection.LastSlots=LocalBuffRegistrationRules.Slots(character,assets,clock().ToUnixTimeSeconds());
+                projection.LastSlots=LocalBuffRegistrationRules.Slots(character,assets,clock().ToUnixTimeSeconds(),context.Client110Bridge);
             }
             else if(!sameOwner)
             {
