@@ -1,7 +1,7 @@
 //! 索利达里斯离线候选航路的原局复核。
 use crate::accounts::AccountId;
 use anyhow::{Context, Result, ensure};
-use resources::dungeons::advanced::solidaris::{Cell, Route};
+use resources::dungeons::advanced::{Kind, solidaris::{Cell, Route, ShipKind}};
 use serde::{Deserialize, Serialize};
 
 pub struct Entry<'a> {
@@ -21,6 +21,11 @@ pub struct Entry<'a> {
 pub struct PlannedShip {
     pub cell: Cell,
     pub map: u32,
+    /// 旧候选回执未保存船型，缺失时保留为未知。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ship_type: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<ShipKind>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +52,7 @@ impl Visit {
             entry.account.0 != 0
                 && entry.character != 0
                 && run_id != 0
+                && entrance.kind == Kind::Solidaris
                 && entrance.matches_selection(
                     entry.town,
                     entry.area,
@@ -63,12 +69,16 @@ impl Visit {
                 stage
                     .iter()
                     .map(|&cell| {
-                        let map = route
+                        let ship = route
                             .ships
                             .get(&cell)
-                            .context("索利达里斯候选地图不存在")?
-                            .map;
-                        Ok(PlannedShip { cell, map })
+                            .context("索利达里斯候选地图不存在")?;
+                        Ok(PlannedShip {
+                            cell,
+                            map: ship.map,
+                            ship_type: Some(ship.ship_type),
+                            kind: Some(ship.kind),
+                        })
                     })
                     .collect::<Result<Vec<_>>>()
             })
@@ -97,6 +107,7 @@ impl Visit {
             account.0 != 0
                 && character != 0
                 && run_id != 0
+                && entrance.kind == Kind::Solidaris
                 && (self.account, self.character, self.run_id) == (account.0, character, run_id)
                 && (self.dungeon, self.difficulty) == (entrance.dungeon, entrance.difficulty)
                 && self.origin
@@ -117,8 +128,12 @@ impl Visit {
             self.candidates.iter().flatten().all(|ship| route
                 .ships
                 .get(&ship.cell)
-                .is_some_and(|map| map.map == ship.map)),
-            "索利达里斯原局候选地图已变化"
+                .is_some_and(|map| {
+                    map.map == ship.map
+                        && ship.ship_type.is_none_or(|value| value == map.ship_type)
+                        && ship.kind.is_none_or(|value| value == map.kind)
+                })),
+            "索利达里斯原局候选地图或船型已变化"
         );
         Ok(&self.candidates)
     }
@@ -149,7 +164,7 @@ mod tests {
     fn v50_solidaris_resumes_original_candidate_layout_and_rejects_mixed_runs() -> Result<()> {
         let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
         let mut loader = DungeonLoader::new(&mut archive, None, None);
-        let original = loader.solidaris(0)?;
+        let mut original = loader.solidaris(0)?;
         let another = loader.solidaris(1)?;
         let candidates = |route: &Route| {
             route
@@ -181,6 +196,11 @@ mod tests {
         assert!(Visit::prepare(&another, entry(), id, &plan).is_err());
         let visit = Visit::prepare(&original, entry(), id, &plan)?;
         let saved = visit.resume(&original, account, 1, id)?.to_vec();
+        for ship in saved.iter().flatten() {
+            let native = &original.ships[&ship.cell];
+            assert_eq!((ship.map, ship.ship_type, ship.kind),
+                (native.map, Some(native.ship_type), Some(native.kind)));
+        }
         let restored: Visit = serde_json::from_slice(&serde_json::to_vec(&visit)?)?;
         assert_eq!(restored, visit);
         assert_eq!(restored.resume(&original, account, 1, id)?, saved);
@@ -194,6 +214,32 @@ mod tests {
         let mut mixed = restored.clone();
         mixed.candidates[1][0].map += 1;
         assert!(mixed.resume(&original, account, 1, id).is_err());
+        let mut mixed = restored.clone();
+        mixed.candidates[1][0].ship_type = Some(0);
+        assert!(mixed.resume(&original, account, 1, id).is_err());
+        let mut mixed = restored.clone();
+        mixed.candidates[1][0].kind = Some(ShipKind::Boss);
+        assert!(mixed.resume(&original, account, 1, id).is_err());
+        let cell = saved[1][0].cell;
+        let ship = original.ships.get_mut(&cell).unwrap();
+        let ship_type = ship.ship_type;
+        ship.ship_type = ship_type % 4 + 1;
+        assert!(restored.resume(&original, account, 1, id).is_err());
+        original.ships.get_mut(&cell).unwrap().ship_type = ship_type;
+
+        // 原有 JSON 只保存坐标和地图，支持读回，不补写无法证明的旧船型。
+        let mut legacy = serde_json::to_value(&restored)?;
+        for stage in legacy["candidates"].as_array_mut().unwrap() {
+            for ship in stage.as_array_mut().unwrap() {
+                let fields = ship.as_object_mut().unwrap();
+                fields.remove("ship_type");
+                fields.remove("kind");
+            }
+        }
+        let legacy_visit: Visit = serde_json::from_value(legacy.clone())?;
+        let legacy_saved = legacy_visit.resume(&original, account, 1, id)?;
+        assert!(legacy_saved.iter().flatten().all(|ship| ship.ship_type.is_none() && ship.kind.is_none()));
+        assert_eq!(serde_json::to_value(&legacy_visit)?, legacy);
         assert_eq!(restored, visit);
         Ok(())
     }

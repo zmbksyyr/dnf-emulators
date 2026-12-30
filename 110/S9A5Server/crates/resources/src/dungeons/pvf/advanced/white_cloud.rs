@@ -12,7 +12,14 @@ pub struct Objectives {
     /// 保留原始顺序和重复次数，不自行抽取任务。
     pub mission_list: Vec<u32>,
     pub missions: BTreeMap<u32, Mission>,
+    pub normal: Normal,
     pub targets: BTreeMap<u32, Target>,
+}
+
+pub struct Normal {
+    pub map: u32,
+    pub templates: BTreeSet<u32>,
+    pub scores: [u32; 4],
 }
 
 pub struct Mission {
@@ -147,6 +154,10 @@ impl DungeonLoader<'_> {
         let (_, path) = Kind::WhiteCloudValley.source();
         let folder = path.rsplit_once('/').context("白云溪谷资源目录无效")?.0;
         let main = text_fields(&self.archive.read_text(path)?)?;
+        let [center_x, center_y] = *integers(&main, "[center battle field]")?.as_slice() else {
+            bail!("白云溪谷中心区域坐标缺失")
+        };
+        let center = [u8::try_from(center_x)?, u8::try_from(center_y)?];
         let mut selected = None;
         for data in blocks(&main, "[dungeon]", "[/dungeon]")? {
             if scalar(data, "[index]")? == entrance.dungeon && raw(data, "[diff]")? == *tier {
@@ -202,6 +213,7 @@ impl DungeonLoader<'_> {
         let config = text_fields(&self.archive.read_text(&format!("{folder}/monsters.cos"))?)?;
         let mut targets = BTreeMap::new();
         let mut groups = Vec::<BTreeSet<u32>>::new();
+        let mut normal = None;
         for group in blocks(&config, "[monster]", "[/monster]")? {
             let templates = ids(group)?;
             ensure!(
@@ -221,20 +233,13 @@ impl DungeonLoader<'_> {
             let [x, y, _, _] = *position.as_slice() else {
                 bail!("白云溪谷怪物坐标缺失")
             };
-            let &(map, boss) = layout
-                .get(&[x.try_into()?, y.try_into()?])
-                .context("白云溪谷怪物坐标不属于本图")?;
+            let cell = [x.try_into()?, y.try_into()?];
+            let &(map, boss) = layout.get(&cell).context("白云溪谷怪物坐标不属于本图")?;
             ensure!(
                 matches!(grade, "normal" | "named" | "boss") && boss == (grade == "boss"),
                 "白云溪谷怪物类型与位置不符"
             );
             groups.push(templates.clone());
-            if grade == "normal" {
-                // 中央区域的动态刷怪并非固定 MAP 对象，不凭模板制造死亡事件。
-                continue;
-            }
-            ensure!(templates.len() == 1, "白云溪谷固定目标模板不唯一");
-            let template = *templates.first().unwrap();
             let mut selected = None;
             for env in blocks(group, "[env]", "[/env]")? {
                 if raw(env, "[difficulty]")? == *tier {
@@ -243,6 +248,37 @@ impl DungeonLoader<'_> {
             }
             let env = selected.context("白云溪谷目标档位缺失")?;
             let scores = scores(env)?;
+            let path = maps
+                .get(&i32::try_from(map)?)
+                .context("白云溪谷地图未登记")?;
+            let script = self.archive.read_tokens(&crate::towns::map_path(path))?;
+            if grade == "normal" {
+                // 只登记原生中央动态组的模板和分数；实际对象产生由原局消费者确认。
+                let fields = sections(&script).collect::<Vec<_>>();
+                let owner = values(&fields, "[dungeon]")?;
+                ensure!(
+                    cell == center
+                        && position[2..] == [-1, -1]
+                        && !scores.contains(&0)
+                        && owner.iter().all(|id| positive(id).is_some())
+                        && owner
+                            .iter()
+                            .any(|id| positive(id) == Some(entrance.dungeon))
+                        && field(&fields, "[monster]").is_empty()
+                        && normal
+                            .replace(Normal {
+                                map,
+                                templates,
+                                scores
+                            })
+                            .is_none(),
+                    "白云溪谷中央动态组与实际地图或档位不符"
+                );
+                continue;
+            }
+            let actors = read_monsters(&script, Some(entrance.dungeon), basis, &monsters, None)?;
+            ensure!(templates.len() == 1, "白云溪谷固定目标模板不唯一");
+            let template = *templates.first().unwrap();
             let [minimum] = *integers(env, "[need progressbar gauge value]")?.as_slice() else {
                 bail!("白云溪谷目标门槛不完整")
             };
@@ -254,11 +290,6 @@ impl DungeonLoader<'_> {
                 },
                 "白云溪谷目标门槛或分值不符"
             );
-            let path = maps
-                .get(&i32::try_from(map)?)
-                .context("白云溪谷地图未登记")?;
-            let script = self.archive.read_tokens(&crate::towns::map_path(path))?;
-            let actors = read_monsters(&script, Some(entrance.dungeon), basis, &monsters, None)?;
             let mut placed = actors.iter().filter(|m| m.template == template);
             let actor = placed.next().context("白云溪谷缺少实际目标")?;
             ensure!(
@@ -291,6 +322,7 @@ impl DungeonLoader<'_> {
             maximum,
             mission_list,
             missions,
+            normal: normal.context("白云溪谷缺少中央动态怪物组")?,
             targets,
         })
     }

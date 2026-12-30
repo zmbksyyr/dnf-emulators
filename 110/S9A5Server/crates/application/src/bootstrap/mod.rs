@@ -55,6 +55,7 @@ pub(crate) struct Resources {
     pub(crate) scriptorium: Option<resources::dungeons::scriptorium::Scriptorium>,
     pub(crate) white_cloud: Option<[resources::dungeons::advanced::Entrance; 3]>,
     pub(crate) solidaris: Option<[resources::dungeons::advanced::Entrance; 3]>,
+    pub(crate) solidaris_routes: [Option<resources::dungeons::advanced::solidaris::Route>; 3],
     pub(crate) classic_advanced: BTreeMap<u32, [resources::dungeons::advanced::Entrance; 3]>,
     pub(crate) noblesse: Option<[resources::dungeons::advanced::noblesse::Entrance; 3]>,
     pub(crate) synopses: BTreeMap<u32, u32>,
@@ -519,6 +520,10 @@ impl App {
                 resources::dungeons::advanced::Kind::Solidaris,
             ).map(Some))
         });
+        let solidaris_routes = std::array::from_fn(|difficulty| {
+            let d = loader.as_mut().filter(|_| solidaris.is_some())?;
+            optional_entrance(&mut profile, "solidaris route", d.solidaris(difficulty as u8).map(Some))
+        });
         let storm_entrances = loader.as_mut().and_then(|d| {
             optional_entrance(&mut profile, "storm", d.storm_entrances().map(Some))
         }).unwrap_or_default();
@@ -696,6 +701,7 @@ impl App {
             scriptorium,
             white_cloud,
             solidaris,
+            solidaris_routes,
             classic_advanced,
             noblesse,
             synopses,

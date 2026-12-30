@@ -71,7 +71,7 @@ fn white_cloud_shared_run_rejects_duplicate_and_stale_objects_on_revisit() -> Re
     Ok(())
 }
 
-use super::{Battle, DeathReport, Defeated, Progress};
+use super::{Battle, DeathReport, Defeated, DynamicActor, DynamicReport, Progress, RecordedDeath};
 use resources::{dungeons::DungeonLoader, pvf::Archive};
 
 #[test]
@@ -149,6 +149,12 @@ fn v50_white_cloud_keeps_progress_on_original_battle_and_requires_real_boss() ->
         let mut old = progress.clone();
         assert!(old.defeat(&rule, battle, old_report)?);
         let old_saved = old.clone();
+        let legacy = serde_json::to_value(&old_saved)?;
+        assert!(legacy.get("dynamic").is_none());
+        assert_eq!(legacy["defeated"][0], serde_json::to_value(first)?);
+        let old_readback: Progress = serde_json::from_value(legacy)?;
+        old_readback.validate(&rule, battle)?;
+        assert_eq!(old_readback, old_saved);
         assert!(old.defeat(&rule, current, old_report).is_err());
         assert_eq!(old, old_saved);
         let mut fresh = Progress::start(&rule, current)?;
@@ -235,7 +241,7 @@ fn v50_white_cloud_keeps_progress_on_original_battle_and_requires_real_boss() ->
             }
         }
         let mut repeated = progress.clone();
-        repeated.defeated.push(first);
+        repeated.defeated.push(RecordedDeath::Fixed(first));
         assert!(repeated.validate(&rule, battle).is_err());
         assert_eq!(progress.gauge(), rule.maximum);
         let full = progress.clone();
@@ -295,6 +301,9 @@ fn v50_white_cloud_keeps_progress_on_original_battle_and_requires_real_boss() ->
             let group = Battle { members, ..battle };
             let mut replay = Progress::start(&rule, group)?;
             for &death in &after.defeated {
+                let RecordedDeath::Fixed(death) = death else {
+                    panic!("固定目标回归意外出现动态死亡")
+                };
                 assert!(replay.defeat(
                     &rule,
                     group,
@@ -310,5 +319,196 @@ fn v50_white_cloud_keeps_progress_on_original_battle_and_requires_real_boss() ->
             assert!(replay.validate(&rule, battle).is_err());
         }
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要本版原始资源"]
+fn v50_white_cloud_central_dynamic_objects_keep_original_identity_and_party_scores() -> Result<()> {
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let mut loader = DungeonLoader::new(&mut archive, None, None);
+    for difficulty in 0..3 {
+        let rule = loader.white_cloud_objectives(difficulty)?;
+        let template = *rule.normal.templates.first().unwrap();
+        let changed_template = *rule.normal.templates.last().unwrap();
+        for (members, points) in [(1, 4), (2, 3), (3, 3), (4, 2)] {
+            let battle = Battle {
+                run: 101,
+                character: 7,
+                dungeon: rule.entrance.dungeon,
+                difficulty,
+                members,
+            };
+            let current = Battle { run: 102, ..battle };
+            let actor = DynamicActor {
+                instance: 1,
+                map: rule.normal.map,
+                template,
+            };
+            let report = DynamicReport {
+                source: battle,
+                actor,
+            };
+            let mut progress = Progress::start(&rule, battle)?;
+            let saved = progress.clone();
+            assert!(progress.defeat_dynamic(&rule, battle, report).is_err());
+            for invalid in [
+                DynamicReport {
+                    source: current,
+                    ..report
+                },
+                DynamicReport {
+                    source: Battle {
+                        difficulty: (difficulty + 1) % 3,
+                        ..battle
+                    },
+                    ..report
+                },
+                DynamicReport {
+                    actor: DynamicActor {
+                        instance: 0,
+                        ..actor
+                    },
+                    ..report
+                },
+                DynamicReport {
+                    actor: DynamicActor {
+                        map: rule.targets.values().next().unwrap().map,
+                        ..actor
+                    },
+                    ..report
+                },
+                DynamicReport {
+                    actor: DynamicActor {
+                        template: *rule.targets.keys().next().unwrap(),
+                        ..actor
+                    },
+                    ..report
+                },
+            ] {
+                assert!(progress.register_dynamic(&rule, battle, invalid).is_err());
+            }
+            assert!(progress.register_dynamic(&rule, current, report).is_err());
+            assert_eq!(progress, saved);
+            assert!(progress.register_dynamic(&rule, battle, report)?);
+            let saved = progress.clone();
+            assert!(!progress.register_dynamic(&rule, battle, report)?);
+            let changed = DynamicReport {
+                actor: DynamicActor {
+                    template: changed_template,
+                    ..actor
+                },
+                ..report
+            };
+            assert!(progress.register_dynamic(&rule, battle, changed).is_err());
+            assert!(progress.defeat_dynamic(&rule, battle, changed).is_err());
+            assert_eq!(progress, saved);
+            assert!(progress.defeat_dynamic(&rule, battle, report)?);
+            assert_eq!(progress.gauge(), points);
+            let second = DynamicReport {
+                actor: DynamicActor {
+                    instance: 2,
+                    ..actor
+                },
+                ..report
+            };
+            assert!(progress.register_dynamic(&rule, battle, second)?);
+            assert!(progress.defeat_dynamic(&rule, battle, second)?);
+            assert_eq!(progress.gauge(), points * 2);
+            let saved = progress.clone();
+            progress = serde_json::from_slice(&serde_json::to_vec(&progress)?)?;
+            progress.validate(&rule, battle)?;
+            assert!(!progress.register_dynamic(&rule, battle, report)?);
+            assert!(!progress.defeat_dynamic(&rule, battle, report)?);
+            assert!(progress.defeat_dynamic(&rule, current, report).is_err());
+            assert_eq!(progress, saved);
+            let mut new = Progress::start(&rule, current)?;
+            let current_report = DynamicReport {
+                source: current,
+                ..report
+            };
+            assert!(new.register_dynamic(&rule, current, current_report)?);
+            let saved = new.clone();
+            assert!(new.defeat_dynamic(&rule, current, report).is_err());
+            assert_eq!(new, saved);
+            assert!(new.defeat_dynamic(&rule, current, current_report)?);
+            assert_eq!(new.gauge(), points);
+        }
+    }
+
+    // 真实动态分数可以打开既有固定目标门槛，但满进度不可自行结束原局。
+    let rule = loader.white_cloud_objectives(0)?;
+    let battle = Battle {
+        run: 103,
+        character: 7,
+        dungeon: rule.entrance.dungeon,
+        difficulty: 0,
+        members: 1,
+    };
+    let mut progress = Progress::start(&rule, battle)?;
+    let report = |instance| DynamicReport {
+        source: battle,
+        actor: DynamicActor {
+            instance,
+            map: rule.normal.map,
+            template: *rule.normal.templates.first().unwrap(),
+        },
+    };
+    let fixed = |template| {
+        let target = rule.targets[&template];
+        DeathReport {
+            source: battle,
+            target: Defeated {
+                map: target.map,
+                ordinal: target.ordinal,
+            },
+        }
+    };
+    let intrusion = fixed(109015770);
+    let boss = fixed(109015745);
+    for instance in 1..=48 {
+        assert!(progress.register_dynamic(&rule, battle, report(instance))?);
+        assert!(progress.defeat_dynamic(&rule, battle, report(instance))?);
+        if instance == 47 {
+            assert_eq!(progress.gauge(), 188);
+            let saved = progress.clone();
+            assert!(progress.defeat(&rule, battle, intrusion).is_err());
+            assert_eq!(progress, saved);
+        }
+    }
+    assert_eq!(progress.gauge(), 192);
+    assert!(progress.defeat(&rule, battle, intrusion)?);
+    let mut premature = progress.clone();
+    premature.defeated.swap(0, 48);
+    assert!(premature.validate(&rule, battle).is_err());
+    let mut wrong = progress.clone();
+    wrong.dynamic.remove(&1);
+    assert!(wrong.validate(&rule, battle).is_err());
+    let mut repeated = progress.clone();
+    repeated
+        .defeated
+        .push(RecordedDeath::Dynamic(report(1).actor));
+    assert!(repeated.validate(&rule, battle).is_err());
+    let saved = progress.clone();
+    assert!(progress.defeat(&rule, battle, boss).is_err());
+    assert_eq!(progress, saved);
+    let mut progress: Progress = serde_json::from_slice(&serde_json::to_vec(&progress)?)?;
+    progress.validate(&rule, battle)?;
+    assert_eq!(progress, saved);
+    assert!(progress.defeat(&rule, battle, fixed(109015750))?);
+    assert_eq!(progress.gauge(), rule.maximum);
+    assert!(!progress.cleared());
+    assert!(progress.defeat(&rule, battle, boss)?);
+    let saved = progress.clone();
+    assert!(progress.cleared());
+    assert!(!progress.register_dynamic(&rule, battle, report(1))?);
+    assert!(!progress.defeat_dynamic(&rule, battle, report(1))?);
+    assert!(
+        progress
+            .register_dynamic(&rule, battle, report(49))
+            .is_err()
+    );
+    assert_eq!(progress, saved);
+    progress.validate(&rule, battle)?;
     Ok(())
 }

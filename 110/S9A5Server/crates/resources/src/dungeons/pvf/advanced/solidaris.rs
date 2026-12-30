@@ -4,7 +4,7 @@ use super::*;
 pub type Cell = [u8; 2];
 type TextFields<'a> = &'a [(String, String)];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ShipKind {
     Normal,
     Named,

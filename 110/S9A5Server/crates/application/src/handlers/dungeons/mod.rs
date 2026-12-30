@@ -10,6 +10,7 @@ mod mist;
 #[cfg(test)]
 mod quest_chain;
 mod settlement;
+mod solidaris;
 mod storm;
 mod training;
 mod warpath;

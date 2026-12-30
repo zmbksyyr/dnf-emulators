@@ -152,6 +152,9 @@ fn v50_white_cloud_tiers_bind_maps_missions_and_gated_actors() -> Result<()> {
             (50, 10)
         );
         assert_eq!(rule.missions[&5].templates, BTreeSet::from([109015750]));
+        assert_eq!(rule.normal.map, 100008767);
+        assert_eq!(rule.normal.scores, [4, 3, 3, 2]);
+        assert_eq!(rule.normal.templates, rule.missions[&1].templates);
         assert_eq!(rule.targets.len(), 6);
         assert!(!rule.targets.contains_key(&109015766));
         assert!(!rule.targets.contains_key(&109015775));
