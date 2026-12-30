@@ -286,161 +286,6 @@ namespace Act8Launcher
         }
     }
 
-    // ============================ 自动过屏：选频道 / 选角色屏兜底（T8，2026-12-27 6号） ============================
-    // 背景：客户端启动后必然停在「选择频道」屏（底部绿按钮「游戏开始」，要点它进频道），接着「选择角色」屏
-    //       （同样点「游戏开始」）；长跑回归里约 2/10 次启动停在选频屏没人点（不是崩溃/不是死锁）。
-    // 做法：截图分类（阈值与 phase8\s292_bg.py 的 classify 完全一致，PrintWindow+GetDIBits 取像素）+
-    //       PostMessage 后台点击（不抢焦点，与 qolh.click 同一套 WM_LBUTTONDOWN/UP）：
-    //       chan（选频屏）→ 点 (317,447)；char（选角屏）→ 点 (317,455)（两屏按钮都在底部同一位置）；
-    //       点过「游戏开始」后看到连续 2 次 load（加载屏）即认为已进城，退出。
-    //       注意：城镇/副本画面也会被 classify 判成 chan（绿地多），所以只在“尚未点过游戏开始”时才点 chan。
-    public static class AutoPilot
-    {
-        [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr lParam);
-        delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, StringBuilder s, int n);
-        [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
-        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
-        [DllImport("user32.dll")] static extern IntPtr GetWindowDC(IntPtr h);
-        [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
-        [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
-        [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr h, uint msg, IntPtr wp, IntPtr lp);
-        [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
-        [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleBitmap(IntPtr dc, int w, int h);
-        [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr bm);
-        [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
-        [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
-        [DllImport("gdi32.dll")] static extern int GetDIBits(IntPtr dc, IntPtr bm, uint start, uint lines, byte[] bits, ref BITMAPINFOHEADER bi, uint usage);
-
-        [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
-        [StructLayout(LayoutKind.Sequential)] struct BITMAPINFOHEADER
-        {
-            public uint biSize; public int biWidth, biHeight; public ushort biPlanes, biBitCount; public uint biCompression, biSizeImage;
-            public int biXPelsPerMeter, biYPelsPerMeter; public uint biClrUsed, biClrImportant;
-        }
-
-        public static IntPtr FindGameWindow(int pid)
-        {
-            IntPtr found = IntPtr.Zero;
-            EnumWindows(delegate(IntPtr h, IntPtr l)
-            {
-                uint p; GetWindowThreadProcessId(h, out p);
-                if ((int)p != pid || !IsWindowVisible(h)) return true;
-                StringBuilder sb = new StringBuilder(64);
-                GetWindowTextW(h, sb, 64);
-                if (sb.ToString() == "地下城与勇士") { found = h; return false; }
-                return true;
-            }, IntPtr.Zero);
-            return found;
-        }
-
-        static string Classify(IntPtr h, out int mg, out int bg)
-        {
-            mg = 0; bg = 0;
-            RECT r;
-            if (!GetWindowRect(h, out r)) return "none";
-            int w = r.R - r.L, ht = r.B - r.T;
-            if (w <= 0 || ht <= 0 || w > 4096 || ht > 4096) return "none";
-            IntPtr sdc = GetWindowDC(h);
-            IntPtr mdc = CreateCompatibleDC(sdc);
-            IntPtr bmp = CreateCompatibleBitmap(sdc, w, ht);
-            IntPtr old = SelectObject(mdc, bmp);
-            bool ok = PrintWindow(h, mdc, 2);
-            byte[] buf = new byte[w * ht * 4];
-            BITMAPINFOHEADER bi = new BITMAPINFOHEADER();
-            bi.biSize = (uint)Marshal.SizeOf(typeof(BITMAPINFOHEADER));
-            bi.biWidth = w; bi.biHeight = -ht; bi.biPlanes = 1; bi.biBitCount = 32; bi.biCompression = 0;
-            int lines = GetDIBits(mdc, bmp, 0, (uint)ht, buf, ref bi, 0);
-            SelectObject(mdc, old); DeleteObject(bmp); DeleteDC(mdc); ReleaseDC(h, sdc);
-            if (!ok || lines == 0) return "none";
-            for (int y = (int)(ht * .12); y < (int)(ht * .72); y += 3)
-            {
-                for (int x = (int)(w * .20); x < (int)(w * .95); x += 3)
-                {
-                    int i = (y * w + x) * 4;
-                    int b = buf[i], g = buf[i + 1], rr = buf[i + 2];
-                    if (g > 130 && g > rr + 50 && g > b + 20) mg++;
-                }
-            }
-            for (int y = (int)(ht * .80); y < (int)(ht * .98); y += 3)
-            {
-                for (int x = (int)(w * .38); x < (int)(w * .62); x += 3)
-                {
-                    int i = (y * w + x) * 4;
-                    int b = buf[i], g = buf[i + 1], rr = buf[i + 2];
-                    if (g > 140 && g > rr + 60 && g > b + 30) bg++;
-                }
-            }
-            return mg > 120 ? "chan" : (bg > 120 ? "char" : "load");
-        }
-
-        static void Click(IntPtr h, int x, int y)
-        {
-            IntPtr lp = (IntPtr)((y << 16) | (x & 0xFFFF));
-            PostMessageW(h, 0x0201, (IntPtr)1, lp); Thread.Sleep(70);
-            PostMessageW(h, 0x0202, IntPtr.Zero, lp);
-        }
-
-        // 单窗口状态机：chan→点进入频道；char→点游戏开始；点过后见连续 load → 已进城 ok=true
-        public static bool Run(Process p, Action<string> log, int maxSec)
-        {
-            int pid = p.Id;
-            DateTime t0 = DateTime.Now, lastClick = DateTime.MinValue;
-            IntPtr h = IntPtr.Zero;
-            int charClicks = 0, loadStreak = 0, chanClicks = 0;
-            bool saidChan = false, saidChar = false;
-            string lastTag = "";
-            while ((DateTime.Now - t0).TotalSeconds < maxSec)
-            {
-                if (p.HasExited) { log("PID " + pid + " 自动过屏失败：进程已退出"); return false; }
-                if (h == IntPtr.Zero)
-                {
-                    h = FindGameWindow(pid);
-                    if (h == IntPtr.Zero) { Thread.Sleep(400); continue; }
-                }
-                int mg, bg;
-                string tag = Classify(h, out mg, out bg);
-                if (tag == "none") { Thread.Sleep(400); continue; }
-                lastTag = tag;
-                loadStreak = (tag == "load") ? loadStreak + 1 : 0;
-                if (charClicks == 0 && tag == "chan")
-                {
-                    chanClicks++;
-                    if (!saidChan) { saidChan = true; log("PID " + pid + " 选频屏 → 点「游戏开始」"); }
-                    if (lastClick == DateTime.MinValue || (DateTime.Now - lastClick).TotalSeconds >= 3.5)
-                    {
-                        Click(h, 317, 447); lastClick = DateTime.Now;
-                    }
-                }
-                else if (charClicks == 0 && tag == "char")
-                {
-                    if (!saidChar) { saidChar = true; log("PID " + pid + " 选角屏 → 点「游戏开始」"); }
-                    if (lastClick == DateTime.MinValue || (DateTime.Now - lastClick).TotalSeconds >= 4.0)
-                    {
-                        Click(h, 317, 455); lastClick = DateTime.Now; charClicks++; loadStreak = 0;
-                    }
-                }
-                else if (charClicks > 0 && tag == "load")
-                {
-                    if (loadStreak >= 2)
-                    {
-                        log("PID " + pid + " 自动过屏完成：已进城（" + (DateTime.Now - t0).TotalSeconds.ToString("F1") + "s，选频点击 " + chanClicks + " 次，选角点击 " + charClicks + " 次）");
-                        return true;
-                    }
-                }
-                else if (charClicks > 0 && tag == "char" && (DateTime.Now - lastClick).TotalSeconds >= 6.0)
-                {
-                    charClicks++;
-                    Click(h, 317, 455); lastClick = DateTime.Now; loadStreak = 0;   // 6s 还在选角屏：补点一次
-                }
-                Thread.Sleep(450);
-            }
-            log("PID " + pid + " 自动过屏超时 " + maxSec + "s（最后画面 " + lastTag + "，选频点击 " + chanClicks + " 次，选角点击 " + charClicks + " 次）");
-            return false;
-        }
-    }
-
 // ============================ 管家 qol.ini（连发设置） ============================
     public static class QolApi
     {
@@ -640,37 +485,8 @@ namespace Act8Launcher
                             Console.WriteLine("RESULT " + (qAlive == 4 ? "QUAD_OK" : "QUAD_FAIL") + " alive=" + qAlive + "/4 pids=" + qps[0].Id + "," + qps[1].Id + "," + qps[2].Id + "," + qps[3].Id);
                             return qAlive == 4 ? 0 : 1;
                         }
-                    case "pilot":
-                        {
-                            List<int> ppids = new List<int>();
-                            for (int pi = 2; pi < args.Length; pi++) { int v; if (int.TryParse(args[pi], out v)) ppids.Add(v); }
-                            if (ppids.Count == 0) { foreach (Process dp in Process.GetProcessesByName("DNF")) ppids.Add(dp.Id); }
-                            if (ppids.Count == 0) { Console.WriteLine("pilot: no DNF process"); return 1; }
-                            int pn = ppids.Count;
-                            bool[] pok = new bool[pn];
-                            Thread[] pth = new Thread[pn];
-                            for (int pi = 0; pi < pn; pi++)
-                            {
-                                int idx = pi;
-                                pth[pi] = new Thread(delegate()
-                                {
-                                    int pid2 = ppids[idx];
-                                    try
-                                    {
-                                        Process pp2 = Process.GetProcessById(pid2);
-                                        pok[idx] = AutoPilot.Run(pp2, delegate(string m) { Console.WriteLine("pilot " + m); }, 120);
-                                    }
-                                    catch (Exception ex) { Console.WriteLine("pilot pid=" + pid2 + " err=" + ex.Message); }
-                                });
-                                pth[pi].IsBackground = true; pth[pi].Start();
-                            }
-                            for (int pi = 0; pi < pn; pi++) pth[pi].Join();
-                            int pOk = 0;
-                            for (int pi = 0; pi < pn; pi++) { if (pok[pi]) pOk++; Console.WriteLine("pilot pid=" + ppids[pi] + " result=" + (pok[pi] ? "ok" : "fail")); }
-                            return pOk == pn ? 0 : 1;
-                        }
                     default:
-                        Console.WriteLine("usage: --cli status|register <name> <pwd>|play <acc> <pwd>|dual [a1 p1 a2 p2]|quad [a1 p1 a2 p2 a3 p3 a4 p4]|pilot [pid ...]");
+                        Console.WriteLine("usage: --cli status|register <name> <pwd>|play <acc> <pwd>|dual [a1 p1 a2 p2]|quad [a1 p1 a2 p2 a3 p3 a4 p4]");
                         return 2;
                 }
             }
@@ -2713,22 +2529,7 @@ namespace Act8Launcher
                     string pidText = string.Join(" / ", pids.ToArray());
                     if (alive == count) Log("【" + title + "成功】" + count + " 个游戏实例均在运行：PID " + pidText);
                     else Log("【" + title + "失败】存活 " + alive + "/" + count + "：" + string.Join(" ", states.ToArray()) + "（PID " + pidText + "）");
-                    // 自动过选频道/选角色屏（T8 兜底）——每个存活窗口一个后台线程，不阻塞 UI
-                    if (alive > 0)
-                    {
-                        Log("自动进入频道：后台等待过「选择频道 / 选择角色」屏（最长 120 秒）…");
-                        for (int i = 0; i < started.Count; i++)
-                        {
-                            if (started[i].HasExited) continue;
-                            Process qp = started[i];
-                            Thread th = new Thread(delegate()
-                            {
-                                try { AutoPilot.Run(qp, Log, 120); }
-                                catch (Exception ex) { Log("自动过屏异常（PID " + qp.Id + "）：" + ex.Message); }
-                            });
-                            th.IsBackground = true; th.Start();
-                        }
-                    }
+                    // 选择频道 / 选择角色必须由玩家手动操作（已移除登录器自动过屏点击逻辑）
                 }
                 catch (Exception ex) { Log(title + "失败：" + ex.Message); }
                 finally { UiInvoke(delegate { SetBusy(false, null); }); }
