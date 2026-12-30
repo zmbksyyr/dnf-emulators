@@ -448,6 +448,51 @@ pub(super) fn movie<'a>(behavior: &[Field<'a>]) -> Option<&'a Token> {
     }
 }
 
+// 开场后逐帧检查指定模板的剩余数量，清零时由地图自身播放第二段影片。
+pub(super) fn frame_movies(action: &[Token]) -> Option<(u32, &Token, &Token)> {
+    let fields: Vec<_> = sections(action).collect();
+    let blocks: Vec<_> = fields.split_inclusive(|(tag, _)| matches!(*tag, "[/TRIGGER]" | "[/BEHAVIOR]")).collect();
+    let [start, intro, trigger, outro] = blocks.as_slice() else { return None };
+    let (target, 0) = frame_trigger(trigger, 1)? else { return None };
+    if !startup(start) { return None; }
+    Some((target, movie(intro)?, movie(outro)?))
+}
+
+pub(super) fn frame_trigger(trigger: &[Field<'_>], behavior: i32) -> Option<(u32, u32)> {
+    let ([target], count) = frame_condition(trigger, behavior)? else { return None };
+    Some((super::positive(target)?, count))
+}
+
+pub(super) fn frame_condition<'a>(trigger: &[Field<'a>], behavior: i32) -> Option<(&'a [Token], u32)> {
+    let [
+        ("[TRIGGER]", []), ("[FRAME]", [a, b]), ("[WHICH MONSTER]", []), ("[CHECKUP]", []),
+        ("[IS INDEX]", targets), ("[/IS INDEX]", []), ("[/CHECKUP]", []), ("[CHECKED NO]", []),
+        ("[==]", [count]), ("[DO BEHAVIOR]", [owner, command]), ("[/TRIGGER]", []),
+    ] = trigger else { return None };
+    if integer(a) != Some(0) || integer(b) != Some(0)
+        || word(owner) != Some("ME") || integer(command) != Some(behavior)
+    {
+        return None;
+    }
+    Some((*targets, u32::try_from(integer(count)?).ok()?))
+}
+
+// 计数比较位于 CHECKUP 内，不能套用普通死亡触发器。
+pub(super) fn escort_trigger(trigger: &[Field<'_>]) -> Option<u32> {
+    let [
+        ("[TRIGGER]", []), ("[LIMIT]", [limit]), ("[WHICH MONSTER]", []),
+        ("[CHECKUP]", []), ("[IS INDEX]", [id]), ("[/IS INDEX]", []),
+        ("[CHECKED NO]", []), (op, [n]), ("[/CHECKUP]", []),
+        ("[DO BEHAVIOR]", [owner, action]), ("[/TRIGGER]", []),
+    ] = trigger else { return None };
+    if integer(limit)? != 1 || word(owner)? != "ME" || integer(action)? != 1
+        || !matches!((*op, integer(n)?), ("[==]", 0) | ("[<]", 1))
+    {
+        return None;
+    }
+    super::positive(id)
+}
+
 pub(super) fn defeated(trigger: &[Field<'_>], action: i32, remaining: usize) -> Option<u32> {
     let [
         ("[TRIGGER]", []),

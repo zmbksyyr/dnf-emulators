@@ -306,6 +306,7 @@ impl SoloDungeon {
         let mut layered = BTreeMap::<[u8;2], Vec<(String, u32)>>::new();
         let mut rows = specification;
         let mut has_candidates = false;
+        let mut fixed_boss = false;
         while let [kind, x, y, map, tail @ ..] = rows {
             let (extra, rest) = tail.split_at(tail.iter().take_while(|v| v.kind == 0).count());
             rows = rest;
@@ -346,6 +347,9 @@ impl SoloDungeon {
             ensure!(word(kind) == Some(if cell == boss { "boss" } else { "map" })
                 || (tutorial.is_some() || entrance.maze_quest.is_some()) && word(kind) == Some("map"),
                 "迷宫存在未支持的地图声明");
+            if cell == boss {
+                fixed_boss = word(kind) == Some("boss") && extra.is_empty();
+            }
             placements.push((path, cell, map));
         }
         ensure!(rows.is_empty() && (1..=MAX_ROOMS).contains(&placements.len()), "迷宫地图表长度无效");
@@ -615,10 +619,61 @@ impl SoloDungeon {
             {
                 room.quest_scene_dummy = objects::quest_scene_dummy(&mut scene, tokens);
             }
+            let mut result_actors = Vec::new();
+            // 仅在确认首领与随从联动的剧情中登记，外观相似的地图仍可要求逐个击败。
+            if cell == boss && fixed_boss && clear.is_none() && !tournament && tutorial.is_none()
+                && let Some(quest) = entrance.maze_quest
+                && matches!(story_quests, [id] if positive(id) == Some(quest))
+                && room.layers.is_empty() && room.warps.is_empty() && room.object_rewards.is_empty()
+                && room.boss_retirements.is_empty()
+                && let Some(first_follower) = (match (quest, map) {
+                    (13132, 100004817) | (13133, 100004825) | (13134, 100004833)
+                    | (13146, 100004913) | (13439, 100005577)
+                    | (13147, 100004921) | (13155, 100004969)
+                    | (13438, 100005569) | (13441, 100005593)
+                    | (13462, 100005737) | (13480, 100005881)
+                    | (13473, 100005825) | (13483, 100005905) =>
+                        death::escort_room(&mut scene, config.id, &path, tokens, &room, &mut result_actors)
+                            .unwrap_or(false).then_some(match quest {
+                                13462 => 3,
+                                13480 => 5,
+                                13473 => 17,
+                                13483 => 13,
+                                _ => 0,
+                            }),
+                    (13124, 100004753) => death::staged_boss_room(&mut scene, config.id, &path, tokens, &room)
+                        .unwrap_or(false).then_some(0),
+                    _ => death::fixed_followers(quest, config.id, tokens, &room),
+                })
+                // 补充资料不可读时保持逐个击败，不能让联动识别淘汰整条路线。
+                && if quest == 13130 {
+                    quest_tokens(scene.archive, quest).is_ok_and(|q| route_clear_goal(&q, config.id, cells.len()))
+                } else {
+                    matches!(quest_target_map(scene.archive, quest), Ok(Some(target)) if target == map)
+                }
+                && death::no_death_movies(&mut scene, &room.monsters, &monsters).unwrap_or(false)
+            {
+                room.boss_retirements = room.enemies().filter(|m| !m.boss && m.ordinal >= first_follower)
+                    .map(|m| m.ordinal).collect();
+                room.scripted_retirements = result_actors.into_boxed_slice();
+            }
             if cell == finish && entrance.maze_quest.is_some() && tutorial.is_none()
                 && room.boss_retirements.is_empty()
             {
                 death::link_display_retirement(&mut scene, &mut room, &monsters)?;
+            }
+            if cell == finish && clear.is_none() && fixed_boss && !tournament && tutorial.is_none()
+                && let Some(quest) = entrance.maze_quest
+                && room.scripted_retirements.is_empty() && room.epilogue_retirement.is_none()
+                && room.boss_display_retirement.is_none() && room.warps.is_empty()
+                && let Some([(layer_path, layer_map)]) = layered.get(&cell).map(Vec::as_slice)
+                && let Some((gate, ordinal)) = cinematic::retiring_before_switch(
+                    &mut scene, config.id, &room, (&path, tokens), (layer_path, &scripts[layer_path.as_str()]),
+                )
+                && matches!(quest_target_map(scene.archive, quest), Ok(Some(target)) if target == *layer_map)
+            {
+                room.monsters[gate].cinematic_retirement = false;
+                room.scripted_retirements = Box::new([(map, ordinal)]);
             }
             if room.quest_scene_dummy.is_some() && room.boss_display_retirement.is_none()
                 && room.boss_retirements.is_empty() && room.scripted_retirements.is_empty()
@@ -719,10 +774,31 @@ impl SoloDungeon {
     }
 }
 
-fn quest_target_map(archive: &mut Archive, quest: u32) -> Result<Option<u32>> {
+fn quest_tokens(archive: &mut Archive, quest: u32) -> Result<Vec<Token>> {
     let list = archive.shared_list("list/quest.lst")?;
-    let Some(path) = list.get(&(quest as i32)) else { return Ok(None) };
-    let tokens = archive.read_tokens(&path.replace('\\', "/").to_ascii_lowercase())?;
+    let Some(path) = list.get(&(quest as i32)) else { return Ok(Vec::new()) };
+    archive.read_tokens(&path.replace('\\', "/").to_ascii_lowercase())
+}
+
+// 条件通关指向副本而非单张地图。这里仅核对静态绑定，实际过门次数仍由战局结算。
+fn route_clear_goal(tokens: &[Token], dungeon: u32, rooms: usize) -> bool {
+    let tags = sections(tokens).collect::<Vec<_>>();
+    let keys = ["[type]", "[sub type]", "[int data]", "[dungeon info]", "[monster reward item]"];
+    if keys.iter().any(|key| tags.iter().filter(|(name, _)| name == key).count() > 1) {
+        return false;
+    }
+    matches!(field(&tags, "[type]"), [kind] if word(kind) == Some("[condition under clear]"))
+        && matches!(field(&tags, "[sub type]"), [kind] if positive(kind) == Some(11))
+        && matches!(field(&tags, "[dungeon info]"), [id, mode]
+            if positive(id) == Some(dungeon) && mode.kind == 0 && mode.value == -1)
+        && matches!(field(&tags, "[int data]"), [id, mode, count]
+            if positive(id) == Some(dungeon) && mode.kind == 0 && mode.value == -1
+                && positive(count).is_some_and(|n| n as usize + 1 == rooms))
+        && field(&tags, "[monster reward item]").is_empty()
+}
+
+fn quest_target_map(archive: &mut Archive, quest: u32) -> Result<Option<u32>> {
+    let tokens = quest_tokens(archive, quest)?;
     let tags = sections(&tokens).collect::<Vec<_>>();
     Ok(match (field(&tags, "[type]"), field(&tags, "[int data]")) {
         ([kind], [target]) if word(kind) == Some("[clear map]") => positive(target),
