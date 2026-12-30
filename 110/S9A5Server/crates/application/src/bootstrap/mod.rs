@@ -45,11 +45,17 @@ pub(crate) struct Resources {
     pub(crate) items: ItemCatalog,
     pub(crate) milestones: MilestoneCatalog,
     pub(crate) quests: quests::QuestIndex,
+    pub(crate) cloister: Option<resources::dungeons::advanced::cloister::Entrance>,
+    pub(crate) forest: Option<[resources::dungeons::advanced::forest::Entrance; 2]>,
+    pub(crate) ispins: Option<resources::dungeons::advanced::ispins::Entrance>,
+    pub(crate) warpath: Option<resources::dungeons::advanced::warpath::Entrance>,
+    pub(crate) gaebolg: Option<resources::dungeons::advanced::gaebolg::Entrance>,
     pub(crate) account_warehouse_rules: Option<account_warehouse::Catalog>,
     pub(crate) vendor: Option<Vendor>,
     pub(crate) town_shops: resources::shops::Catalog,
     pub(crate) equipment: equipment::EquipmentRules,
     pub(crate) solo_dungeons: BTreeMap<u32, Vec<SoloDungeon>>,
+    pub(crate) bakal: Option<resources::dungeons::advanced::bakal::Entrance>,
     pub(crate) borderline_admission: Option<resources::dungeons::advanced::borderline::Admission>,
     pub(crate) arbitrator_menu: Option<resources::dungeons::arbitrator::Menu>,
     // 只存副本编号和路线下标，入口共享同一份迷宫与房间定义。
@@ -444,6 +450,24 @@ impl App {
                     None
                 }
             });
+        let cloister = loader.as_mut().and_then(|d| {
+            optional_entrance(&mut profile, "cloister", d.cloister_entrance())
+        });
+        let forest = loader.as_mut().and_then(|d| {
+            optional_entrance(&mut profile, "forest", d.forest_entrances().map(Some))
+        });
+        let ispins = loader.as_mut().and_then(|d| {
+            optional_entrance(&mut profile, "ispins", d.ispins_entrance())
+        });
+        let warpath = loader.as_mut().and_then(|d| {
+            optional_entrance(&mut profile, "warpath", d.warpath_entrance().map(Some))
+        });
+        let bakal = loader.as_mut().and_then(|d| {
+            optional_entrance(&mut profile, "bakal", d.bakal_entrance().map(Some))
+        });
+        let gaebolg = loader.as_mut().and_then(|d| {
+            optional_entrance(&mut profile, "gaebolg", d.gaebolg_entrance())
+        });
         let arbitrator_menu = loader.as_mut().filter(|_| {
             use_native_routes
                 && !solo_dungeons.contains_key(&resources::dungeons::arbitrator::MENU_DUNGEON)
@@ -516,13 +540,30 @@ impl App {
             }
         }
         let wire = Templates::load()?;
-        let quests = quests::QuestIndex::build(
+        let mut quests = quests::QuestIndex::build(
             native_quests,
             &milestones,
             &solo_dungeons,
             &town_shops,
             &wire,
         )?;
+        // 专用入口只引用历史交付记录。已有可接任务或里程碑记录时沿用原索引。
+        for id in [
+            cloister.as_ref().map(|v| v.guide.quest),
+            forest.as_ref().map(|v| v[0].quest),
+            ispins.as_ref().map(|v| v.guide.quest),
+            warpath.as_ref().map(|v| v.quest),
+            bakal.as_ref().map(|v| v.guide.quest),
+            gaebolg.as_ref().map(|v| v.quest),
+        ].into_iter().flatten() {
+            let Ok(quest) = u16::try_from(id) else { continue };
+            let progress = resources::quests::quest_progress_id(quest);
+            if !quests.client_quests.contains(&progress)
+                && !milestones.definitions().any(|m| m.id == progress || m.client_quest == Some(quest))
+            {
+                quests.history_only.entry(progress).or_insert(quest);
+            }
+        }
         items.register_quest_rewards(&quests.native_quests, quest_rewards)?;
         let mut starter_weapons = BTreeMap::new();
         for (&job, career) in &c.jobs {
@@ -575,11 +616,17 @@ impl App {
             items,
             milestones,
             quests,
+            cloister,
+            forest,
+            ispins,
+            warpath,
+            gaebolg,
             account_warehouse_rules,
             vendor: config.vendor.clone(),
             town_shops,
             equipment,
             solo_dungeons,
+            bakal,
             borderline_admission,
             arbitrator_menu,
             routes_by_region,
@@ -647,4 +694,18 @@ impl App {
             "{counts}\n{ordinary} ordinary routes, {tutorials} tutorial routes"
         ))
     }
+}
+
+fn optional_entrance<T>(
+    profile: &mut profile::Timings<'_>,
+    name: &str,
+    result: Result<Option<T>>,
+) -> Option<T> {
+    result.unwrap_or_else(|error| {
+        profile.skipped(1);
+        if profile.details() {
+            eprintln!("skipped {name} entrance: {error:#}");
+        }
+        None
+    })
 }

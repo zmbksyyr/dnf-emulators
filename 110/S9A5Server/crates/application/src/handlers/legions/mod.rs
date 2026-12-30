@@ -1,3 +1,8 @@
+mod bakal;
+mod cloister;
+mod forest;
+mod ispins;
+
 use crate::{
     App,
     session::{Scene, Session},
