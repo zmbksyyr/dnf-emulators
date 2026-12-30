@@ -624,6 +624,55 @@ fn check_skill_state(app: &App, s: &Session, expected: &game::Role) -> anyhow::R
 }
 
 #[test]
+fn skill_batch_learning_checks_the_whole_request_and_commits_once() -> anyhow::Result<()> {
+    let mut app = app();
+    app.resources.catalog.experience = (0..110).map(|i| i * 100).collect();
+    let (mut s, _) = login(&app, 11, 3);
+    let mut recent = crate::replay::RecentRequests::default();
+    let before = app.db.get(4)?;
+    let body = [0, 2, 6, 0, 0, 1, 82, 0, 0, 1, 1, 0];
+    for (at, value) in [(6, 6), (9, 255), (8, 1)] {
+        let mut invalid = body;
+        invalid[at] = value;
+        assert!(recent.dispatch(&app, &mut s, 29, 8, &invalid, 1).is_err());
+        check_skill_state(&app, &s, &before)?;
+    }
+
+    let mut frame = Cursor::new(request_frame(29, 8, &body));
+    let (op, seq, request) = wire::read_request(&mut frame)?;
+    let level = usize::from(before.level);
+    let available = i32::from(before.points(&app.resources.catalog)?.0);
+    app.resources.catalog.sp[level] -= available;
+    assert!(recent.dispatch(&app, &mut s, op, seq, &request, 2).is_err());
+    check_skill_state(&app, &s, &before)?;
+    app.resources.catalog.sp[level] += available;
+    let experience = std::mem::replace(&mut app.resources.catalog.experience, vec![0]);
+    assert!(recent.dispatch(&app, &mut s, op, seq, &request, 2).is_err());
+    check_skill_state(&app, &s, &before)?;
+    app.resources.catalog.experience = experience;
+    let catalog = &app.resources.catalog;
+    let mut expected = before.clone();
+    expected.learn(catalog, &[(6, 1), (82, 1)])?;
+    let reply = recent.dispatch(&app, &mut s, op, seq, &request, 3)?;
+    assert_eq!(reply.iter().map(|p| p.id).collect::<Vec<_>>(), [29, 19, 37]);
+    assert_eq!(reply[1], wire::town::book(&expected, catalog)?);
+    let ack = &reply[0].body;
+    assert_eq!((ack[0], ack[6]), (1, 2));
+    assert_eq!((wire::u16at(ack, 2)?, wire::u16at(ack, 4)?), expected.points(catalog)?);
+    for (offset, id) in [(7, 6), (12, 82)] {
+        let row = expected.skills.iter().find(|row| row.id == id).unwrap();
+        assert_eq!((ack[offset] as u16, wire::u16at(ack, offset + 1)?, ack[offset + 3]), (row.slot, id, row.level));
+    }
+    assert_eq!(recent.dispatch(&app, &mut s, op, seq, &request, 4)?, &reply[..1]);
+    check_skill_state(&app, &s, &expected)?;
+    app.dispatch(&mut s, 7, &[], 5)?;
+    let (fresh, town) = login(&app, 11, 3);
+    check_skill_state(&app, &fresh, &expected)?;
+    assert!(town.contains(&reply[1]));
+    Ok(())
+}
+
+#[test]
 fn skill_reset_preserves_grants_and_protects_later_learning() -> anyhow::Result<()> {
     let mut app = app();
     app.resources.catalog.experience = (0..110).map(|n| n * 100).collect();

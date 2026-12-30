@@ -28,13 +28,13 @@ pub fn changes(b: &[u8]) -> Result<Vec<(u16, i16)>> {
         base
     };
     let fields = checked(b, len)?;
-    ensure!(
-        fields[0] == 0 && fields[base - 1..].iter().all(|v| *v == 0),
-        "无效技能页"
-    );
+    let tail = &fields[base - 1..];
+    let batch = fields[1] > 1 && tail == [1, 0];
+    ensure!(fields[0] == 0 && (batch || matches!(tail, [0] | [0, 0])), "无效技能页或学习模式");
     let mut changes = vec![];
     for row in fields[2..base - 1].as_chunks::<4>().0 {
         ensure!(row[2] <= 1 && row[3] > 0, "无效技能等级");
+        ensure!(!batch || row[2] == 0, "批量学习模式不能退还技能");
         changes.push((
             u16at(row, 0)?,
             if row[2] == 1 {
@@ -45,6 +45,21 @@ pub fn changes(b: &[u8]) -> Result<Vec<(u16, i16)>> {
         ))
     }
     Ok(changes)
+}
+
+#[test]
+fn skill_batch_flag_requires_multiple_positive_changes_on_the_main_page() {
+    let batch = [0, 2, 6, 0, 0, 2, 7, 0, 0, 3, 1, 0];
+    assert_eq!(changes(&batch).unwrap(), [(6, 2), (7, 3)]);
+    for (at, value) in [(0, 1), (4, 1), (8, 1), (9, 0), (10, 2), (11, 1)] {
+        let mut invalid = batch;
+        invalid[at] = value;
+        assert!(changes(&invalid).is_err());
+    }
+    assert!(changes(&batch[..11]).is_err());
+    assert!(changes(&[0, 1, 6, 0, 0, 1, 1, 0]).is_err());
+    assert!(changes(&[0, 0, 1, 0]).is_err());
+    assert_eq!(changes(&[0, 2, 6, 0, 0, 2, 7, 0, 1, 3, 0, 0]).unwrap(), [(6, 2), (7, -3)]);
 }
 
 #[test]
