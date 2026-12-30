@@ -1,0 +1,7 @@
+LIBRARY d3d8
+EXPORTS
+DebugSetMute=thunk_DebugSetMute
+Direct3D8EnableMaximizedWindowedModeShim=thunk_Direct3D8EnableMaximizedWindowedModeShim
+Direct3DCreate8=my_Direct3DCreate8
+ValidatePixelShader=thunk_ValidatePixelShader
+ValidateVertexShader=thunk_ValidateVertexShader
