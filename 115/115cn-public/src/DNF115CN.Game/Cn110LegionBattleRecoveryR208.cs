@@ -62,7 +62,7 @@ public sealed partial class Cn115LegionPreparation
             battle = null!;
             return false;
         }
-        int hpMult = saved.HpMultiplier > 0 ? saved.HpMultiplier : run.ApocalypseHpMultiplier;
+        int hpMult = saved.HpMultiplier > 0 ? saved.HpMultiplier : run.HpMultiplier;
         battle = new LegionBattle(run.Id.ToString("N"), run.Attempt, saved.Rules, hpMult);
         battle.DynamicActors.AddRange(saved.DynamicActors.Select(actor =>
             new LegionBattle.DynamicActor(actor.Room, actor.Actor, actor.Code, actor.Level, actor.Rank)));

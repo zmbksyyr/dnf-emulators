@@ -155,6 +155,8 @@ public sealed partial class Cn115RaidPreparation
     {
         foreach (uint key in michaelaLobbies.Where(kv => kv.Value.Id == runId).Select(kv => kv.Key).ToArray())
         {
+            var lobby = michaelaLobbies[key];
+            Auction?.DetachMichaelaBid(lobby.Id, lobby.HardAuction, lobby.HardAuctionOwners);
             michaelaLobbies.Remove(key);
         }
         foreach (uint key in diregieSingleRunsR1740.Where(kv => kv.Value.Id == runId).Select(kv => kv.Key).ToArray())

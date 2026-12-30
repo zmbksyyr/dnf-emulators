@@ -42,14 +42,7 @@ public sealed class Cn115EquipmentQuality(
 		InventoryUseResult? replayed = store.FindUse(character.AccountId, character.Id, key, identity);
 		if (replayed != null)
 		{
-			IReadOnlyList<InventoryItemRecord> replayOwned = store.List(character.AccountId, character.Id);
-			InventoryItemRecord? replayTarget = FindTarget(replayOwned, request);
-			ItemAddress replayedTarget = replayTarget?.Address ?? new ItemAddress(request.TargetSpace, request.TargetSlot);
-			ItemAddress? replayedBagAddress = request.Mode == 0 && request.BoxSlot > 0 ? new ItemAddress(0, request.BoxSlot) : null;
-			InventoryItemRecord? replayBox = replayedBagAddress.HasValue ? replayOwned.FirstOrDefault(i => i.Address == replayedBagAddress.Value) : null;
-			byte[]? replayBoxState = replayBox?.State;
-			uint replayRemaining = replayBoxState is { Length: 212 } ? BinaryPrimitives.ReadUInt32LittleEndian(replayBoxState.AsSpan(6)) : 0u;
-			return new Outcome(replayed, replayedTarget, replayedBagAddress, request.Mode == 1, request.BoxItem, 0u, 0u, replayTarget?.State ?? new byte[212], replayBoxState, (ushort)request.BoxSlot, replayRemaining);
+			return Replay(character, request, replayed);
 		}
 
 		bool permanentItems = options?.LocalPermanentItems ?? false;
@@ -129,6 +122,8 @@ public sealed class Cn115EquipmentQuality(
 			vaultMaterials: vaultConsumptions,
 			vaultInitialCapacity: options?.SelectionStorageCapacity ?? 24)
 			?? throw new EquipmentQualityException(EquipmentQualityCn115.ErrorGeneral, "Equipment or kaleido box changed before commit");
+		// Another handler may have committed between FindUse and EnhanceOnce.
+		if (committed.Replayed) return Replay(character, request, committed);
 
 		return new Outcome(
 			committed,
@@ -139,9 +134,26 @@ public sealed class Cn115EquipmentQuality(
 			oldSeed,
 			newSeed,
 			nextState,
-			boxState,
+			remaining == 0 ? null : boxState,
 			responseSlot,
 			remaining);
+	}
+
+	private Outcome Replay(CharacterRecord character, EquipmentQualityCn115.Request request, InventoryUseResult use)
+	{
+		// Both the old 16-byte and current 9-byte S81 store the actual source at offset 1.
+		// Request mode is only a search preference: either mode can fall back to the other source.
+		if (use.Response.Length is not (9 or 16) || use.Response[0] != 1)
+			throw new InvalidDataException("Invalid stored quality receipt");
+		ushort slot = BinaryPrimitives.ReadUInt16LittleEndian(use.Response.AsSpan(1));
+		bool vault = slot == ushort.MaxValue;
+		ItemAddress? bagAddress = vault ? null : new ItemAddress(0, checked((short)slot));
+		var current = store.List(character.AccountId, character.Id);
+		var requested = new ItemAddress(request.TargetSpace, request.TargetSlot);
+		var target = FindTarget(current, request) ?? current.FirstOrDefault(i => i.Address == requested);
+		var box = bagAddress.HasValue ? current.FirstOrDefault(i => i.Address == bagAddress.Value) : null;
+		return new Outcome(use, target?.Address ?? requested, bagAddress, vault, request.BoxItem, 0, 0,
+			target?.State ?? new byte[212], box?.State, slot, BinaryPrimitives.ReadUInt32LittleEndian(use.Response.AsSpan(3)));
 	}
 
 	private static InventoryItemRecord? FindTarget(IReadOnlyList<InventoryItemRecord> owned, EquipmentQualityCn115.Request request)

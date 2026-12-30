@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -36,6 +36,7 @@ public sealed class Cn115NpcShopHandler(ushort opcode, ICharacterStore character
 
     // Opt-in virtual-currency gift shelf (not active without approved runtime contract).
     public Cn110SeriaGiftShelf? DailyGiftShelf { get; set; }
+    public Cn115Marriage? Marriage { get; set; }
     public Cn110DailyGiftR47? DailyGift { get; set; }
     public Cn115CashBalanceHandler? DailyGiftBalance { get; set; }
     private readonly Lazy<PvfContentRecord[]> carryDefinitions = new(() => Cn110NpcCarry.Definitions(delivery));
@@ -112,6 +113,7 @@ public sealed class Cn115NpcShopHandler(ushort opcode, ICharacterStore character
             return;
         }
         bool refreshCounts = false;
+        MarriageRelation? furniture = null;
         ushort value = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
         string key = Cn110EconomicWireReplayR130.Resolve(valueOrDefault,valueOrDefault2,$"npc:{opcode}",value,array);
 		try
@@ -226,8 +228,29 @@ public sealed class Cn115NpcShopHandler(ushort opcode, ICharacterStore character
                             var quotaItem = offer.LimitItem == 0 ? pvfContentRecord : delivery.Stackable(offer.LimitItem)
                                 ?? throw new InvalidDataException("Missing replacement purchase limit item");
                             var calendar = quotaItem.Sections.TryGetProperty("[purchase carry over]", out _) ? Calendar(utcNow) : null;
-                            Cn115NpcPurchase.Payment payment = Cn115NpcPurchase.Plan(pvfContentRecord, num, inventory.MaterialItems(character),
-                                balances, delivery, inventory.ItemsNeverExpire, day, dictionary, week, calendar);
+                            uint loveCost = equip == null && Cn115Marriage.IsFurnitureItem(request.Item)
+                                ? Cn115Marriage.FurnitureCost(request.Item, dictionary,
+                                    dictionary == null ? PvfNpcShopCatalog.FindRootIntegers(pvfContentRecord, "[need material]") : null, num)
+                                : 0;
+                            Cn115NpcPurchase.Payment payment;
+                            if (loveCost != 0)
+                            {
+                                // Verify the exact shelf, template, place and quota; other purchases retain normal pricing.
+                                if (connection.QuestAdventure != null || (connection.QuestTownId ?? character.TownId) != 101 ||
+                                    Marriage?.Married(character.Id) is not { } pair)
+                                    throw new InvalidDataException("Wedding furniture is only available in your wedding room");
+                                var limit = Cn115NpcPurchase.DailyLimit(pvfContentRecord, num, day, week, calendar);
+                                var costs = Cn115NpcPurchase.MaterialCosts(pvfContentRecord, num, limit != null);
+                                if ((costs != null && (costs.Count != 1 || !costs.ContainsKey(10002606))) ||
+                                    (dictionary == null && costs == null) || offer.RequiresBoundMaterialItem ||
+                                    pvfContentRecord.Sections.TryGetProperty("[price]", out _))
+                                    throw new InvalidDataException("Unverified wedding furniture cost");
+                                furniture = pair;
+                                payment = new Cn115NpcPurchase.Payment(0, null, inventory.MaterialItems(character)) { Limit = limit };
+                            }
+                            else
+                                payment = Cn115NpcPurchase.Plan(pvfContentRecord, num, inventory.MaterialItems(character),
+                                    balances, delivery, inventory.ItemsNeverExpire, day, dictionary, week, calendar);
                             if (offer.LimitItem != 0)
                             {
                                 // A replacement quota counts exchanges. The inventory receives the full group.
@@ -265,7 +288,9 @@ public sealed class Cn115NpcShopHandler(ushort opcode, ICharacterStore character
                                 Cn110RaidShopExchangeReplayR179.NeedsWireReceipt(request.Mode,
                                     offer.RequiresBoundMaterialItem, itemAddress.Space)
                                 ? new CashPurchaseWireReceiptR173(array, predictedReplyR173) : null;
-							CashShopResult cashShopResult = cash.Purchase(valueOrDefault, valueOrDefault2, key, request.Item, 0, plan.NewItems, gold, plan.Updates, array, materials: payment.Materials, limit: payment.Limit, premiums: null, nowSeconds: 0L, wireReceiptR173: wireReceiptR173);
+							CashShopResult cashShopResult = cash.Purchase(valueOrDefault, valueOrDefault2, key, request.Item, 0, plan.NewItems, gold, plan.Updates, array, materials: payment.Materials, limit: payment.Limit, premiums: null, nowSeconds: 0L, wireReceiptR173: wireReceiptR173,
+                                commitCondition: furniture == null ? null : (db, tx) => slots == 1 && itemAddress.Space == 0 &&
+                                    SqliteMarriageStore.BuyFurniture(db, tx, furniture.Id, character.Id, request.Item, num, itemAddress.Slot, loveCost));
 							if (cashShopResult.Status != CashShopStatus.Applied)
 							{
 								throw new InvalidDataException($"Purchase transaction {cashShopResult.Status}");
@@ -374,6 +399,8 @@ public sealed class Cn115NpcShopHandler(ushort opcode, ICharacterStore character
 			}
 			if (!connection.Session.Owns(stamp)) return;
             await Send(array3);
+            if (furniture != null && Marriage != null && connection.Session.Owns(stamp))
+                await Marriage.AfterTownTravelAsync(connection, character.Id, 101, 0, ct);
 		}
 		catch (Exception ex2) when ((ex2 is InvalidDataException || ex2 is ArgumentException || ex2 is OverflowException) ? true : false)
 		{

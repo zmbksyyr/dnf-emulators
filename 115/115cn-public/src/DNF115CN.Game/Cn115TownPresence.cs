@@ -634,6 +634,7 @@ public sealed partial class Cn115TownPresence
         GameConnectionState c = receiver.Connection;
         if (c.Disconnected.IsCancellationRequested || c.StreamBroken)
         {
+            if (scripts?.Viewer == receiver) scripts = null;
             receiver.VisibleCompanions.Clear();
             receiver.CompanionViewScope = null;
             receiver.StreetView = null;
@@ -800,6 +801,8 @@ public sealed partial class Cn115TownPresence
                     if (faceRight)
                         await Send(c, 22, Cn110TownMotion.Notify(actorId, new(tx, ty, 5, 100)), ct).ConfigureAwait(false);
                     receiver.VisibleCompanions[comp.Id] = new SeenCompanion(actorId, comp.Level, tx, ty, 5, 100, bot != null);
+                    if (bot?.ScriptKey != null)
+                        log.Write(ProtocolLogLevel.Info, "MOD-TOWN", $"N2/N23 sent actor={actorId} job={comp.Job} growth={comp.Growth} level={comp.Level} town={townId}/{areaId}", c.ConnectionId);
                     if (!waiting) log.Write(ProtocolLogLevel.Info, "AI-TOWN", $"Placed companion model actor={actorId}({comp.Name} Lv{comp.Level}) town={townId}/{areaId} pos=({tx},{ty})", c.ConnectionId);
                 }
                 catch (Exception ex) when (ex is InvalidDataException or ArgumentException or OverflowException)
@@ -828,7 +831,7 @@ public sealed partial class Cn115TownPresence
                     Guests = street.Guests.Where(g => receiver.VisibleCompanions.ContainsKey(g.Bot.Character.Id)).ToArray()
                 };
             receiver.StreetView = street;
-            if (street != null && street.Guests.Length != 0 && OperationGate is { } operations)
+            if (street != null && (street.Guests.Length != 0 || scripts?.Viewer == receiver) && OperationGate is { } operations)
             {
                 // The clock outlives the request and must not retain its AsyncLocal latency trace.
                 using (ExecutionContext.SuppressFlow())

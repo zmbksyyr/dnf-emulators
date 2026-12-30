@@ -53,7 +53,7 @@ public sealed partial class SqliteCashShopStore(SqliteConnectionFactory factory)
 		return new CashShopResult(CashShopStatus.Applied, balance);
 	}
 
-	public CashShopResult Purchase(long account, long character, string key, uint commodity, int price, IReadOnlyList<CashShopDelivery> delivery, long goldPrice = 0L, IReadOnlyList<InventoryStackUpdate>? stackUpdates = null, byte[]? requestIdentity = null, CashPurchaseLimit? limit = null, IReadOnlyList<PremiumGrant>? premiums = null, long nowSeconds = 0L, InventoryExpansionGrant? expansion = null, CashPurchaseGift? purchaseGift = null, StorageExpansionGrant? storageExpansion = null, PurchaseMaterials? materials = null, CashEquipmentActivation? equipmentActivation = null, IReadOnlyList<DevilContractGrant>? devilContracts = null, ActivityStateGrant? activityState = null, AvatarExpansionGrant? avatarExpansion = null, bool renameTicket = false, CashPurchaseWireReceiptR173? wireReceiptR173 = null)
+	public CashShopResult Purchase(long account, long character, string key, uint commodity, int price, IReadOnlyList<CashShopDelivery> delivery, long goldPrice = 0L, IReadOnlyList<InventoryStackUpdate>? stackUpdates = null, byte[]? requestIdentity = null, CashPurchaseLimit? limit = null, IReadOnlyList<PremiumGrant>? premiums = null, long nowSeconds = 0L, InventoryExpansionGrant? expansion = null, CashPurchaseGift? purchaseGift = null, StorageExpansionGrant? storageExpansion = null, PurchaseMaterials? materials = null, CashEquipmentActivation? equipmentActivation = null, IReadOnlyList<DevilContractGrant>? devilContracts = null, ActivityStateGrant? activityState = null, AvatarExpansionGrant? avatarExpansion = null, bool renameTicket = false, CashPurchaseWireReceiptR173? wireReceiptR173 = null, Func<SqliteConnection, SqliteTransaction, bool>? commitCondition = null)
 	{
 		if (stackUpdates == null)
 		{
@@ -317,6 +317,9 @@ public sealed partial class SqliteCashShopStore(SqliteConnectionFactory factory)
 			commonDeliveries = list.Select((long i) => destinations[i]).DistinctBy((InventoryItemRecord i) => i.Instance).ToArray();
 		}
 		SavePreyRewardExchangeR173(sqliteConnection, sqliteTransaction, character, key, wireReceiptR173);
+		// Optional companion mutation (e.g. consuming a mature tree) must commit or roll back with delivery.
+		if (commitCondition != null && !commitCondition(sqliteConnection, sqliteTransaction))
+			return new CashShopResult(CashShopStatus.ServiceRefused, value);
 		Commit(sqliteCommand, sqliteTransaction, -price, balance);
 		return new CashShopResult(CashShopStatus.Applied, balance)
 		{

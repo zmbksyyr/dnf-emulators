@@ -20,7 +20,8 @@ public sealed partial class Cn115TownPresence
     {
         public TownBotLoadout Bot { get; } = bot;
         public ushort X = x;
-        public readonly ushort Y = y;
+        public ushort Y = y;
+        public ScriptSeat? Script;
         public ushort Goal;
         public long Started, Ready;
     }
@@ -102,17 +103,19 @@ public sealed partial class Cn115TownPresence
         (uint Town, uint Area, byte Server, byte Channel, long Reload) scope, ushort x, ushort y,
         TownBotLoadout[] invited)
     {
-        int count = TownPopulation();
-        if (count == 0 || PvfGameContent.Current is not { } game || !IsStreetArea(scope.Town, scope.Area) || AiCompanions!.IsRaidChannel?.Invoke(receiver.Connection) == true)
+        bool publicArea = IsStreetArea(scope.Town, scope.Area);
+        int count = publicArea ? TownPopulation() : 0;
+        bool scripted = ScriptBridge != null && receiver.Connection.LocalPeer && (publicArea || scope is { Town: 38, Area: 1 });
+        if ((!scripted && count == 0) || PvfGameContent.Current is not { } game || AiCompanions!.IsRaidChannel?.Invoke(receiver.Connection) == true)
             return null;
         if (receiver.StreetView is { } cached && cached.Owner == owner && cached.Scope == scope && cached.Count == count)
-            return cached;
+            return scripted ? RefreshScriptStreet(receiver, cached, invited, false) : cached;
         if (owner.Account is not long account || owner.Character is not long actor ||
             Characters?.Find(account, actor) is not { } leader) return null;
 
-        var levels = botLevels is { } last && ReferenceEquals(last.Game, game) ? last : botLevels = new TownBotLevels(game);
+        var levels = count == 0 ? null : botLevels is { } last && ReferenceEquals(last.Game, game) ? last : botLevels = new TownBotLevels(game);
         var random = Random.Shared;
-        var points = botPlacement.Points(game, scope.Town, scope.Area, x, y, count);
+        var points = count == 0 ? [] : botPlacement.Points(game, scope.Town, scope.Area, x, y, count);
         var guests = new List<Guest>(count);
         var names = invited.Select(b => b.Character.Name).ToHashSet();
         names.Add(leader.Name);
@@ -125,6 +128,22 @@ public sealed partial class Cn115TownPresence
         Parties?.ReserveCompanionIds(occupied);
         const int floor = 32768;
         AiCompanions.ReserveCharacterIds(occupied, floor);
+        int AllocateVisitor()
+        {
+            for (int tries = 0; tries < 65500 - floor; tries++)
+            {
+                if (nextActor <= floor) nextActor = 65500;
+                int candidate = nextActor--;
+                if (occupied.Add(candidate)) return candidate;
+            }
+            return 0;
+        }
+        var allInvited = invited;
+        if (scripted)
+        {
+            PrepareScripts(receiver, owner, invited, names, occupied, AllocateVisitor, leader.Name);
+            invited = invited.Where(b => b.ScriptKey == null).ToArray();
+        }
         // Randomly deal ~one rare outfit per ten residents, not per clothing slot.
         // Keep the same outfit for a visitor moving between streets with the party.
         int rareRemaining = Math.Max(0, (count + random.Next(10)) / 10 - invited.Count(b => b.RareFashion));
@@ -138,13 +157,7 @@ public sealed partial class Cn115TownPresence
                 continue;
             }
 
-            int id = 0;
-            for (int tries = 0; tries < 65500 - floor; tries++)
-            {
-                if (nextActor <= floor) nextActor = 65500;
-                int candidate = nextActor--;
-                if (occupied.Add(candidate)) { id = candidate; break; }
-            }
+            int id = AllocateVisitor();
             if (id == 0) break;
             string name;
             do
@@ -153,7 +166,7 @@ public sealed partial class Cn115TownPresence
             } while (!names.Add(name));
             // Level, awakening and gear follow the dungeons this street leads to.
             // Unlock support, magic stone and earring on the transient record only.
-            byte level = levels.Pick(scope.Town, scope.Area, leader.Level, random);
+            byte level = levels!.Pick(scope.Town, scope.Area, leader.Level, random);
             var ch = new CharacterRecord(id, account, -1, name, Encoding.GetEncoding(936).GetBytes(name),
                 (byte)random.Next(5), (byte)random.Next(1, 5), level, TutorialCompleted: true, Awakening: Inventory!.TownBotAwakening(level),
                 TownId: scope.Town, AreaId: scope.Area, X: tx, Y: ty, EquipmentSlots: 19);
@@ -178,7 +191,8 @@ public sealed partial class Cn115TownPresence
             }
             if (guests[^1].Bot.RareFashion) --rareRemaining;
         }
-        return new(owner, scope, count, guests.ToArray(), [], x, y);
+        Street street = new(owner, scope, count, guests.ToArray(), [], x, y);
+        return scripted ? RefreshScriptStreet(receiver, street, allInvited, entered: true) : street;
     }
 }
 

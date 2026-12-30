@@ -27,14 +27,31 @@ public sealed class Cn110EquipmentRecipes(SqliteInventoryStore store, Cn115Inven
             return false;
         }
         // Stackable-to-stackable conversions like 10404690 omit [maintain ability] and belong to PvfCompoundItemRules.
-        return source.Sections.TryGetProperty("[maintain ability]", out _);
+        return source.Sections.TryGetProperty("[maintain ability]", out _) || IsMineDrawing(source);
+    }
+
+    // These eight 115 drawings create ordinary equipment directly from materials.
+    // Do not infer that other [weaving] drawings without inheritance are guaranteed.
+    private static bool IsMineDrawing(PvfContentRecord source) =>
+        source.Id is >= 10313442 and <= 10313449 && PvfCompoundItemRules.SimpleWeaving(source);
+
+    // 115 inheritance drawings (10304545..10304569) use numeric subtypes.
+    // Compare values without converting numbers into strings or accepting mixed representations.
+    private static bool SameSubtype(PvfContentRecord source, PvfContentRecord result)
+    {
+        var left = Values(source, "[sub type]");
+        var right = Values(result, "[sub type]");
+        return left.Length == right.Length && left.Zip(right).All(pair =>
+            (pair.First.ValueKind is JsonValueKind.String or JsonValueKind.Number) &&
+            JsonElement.DeepEquals(pair.First, pair.Second));
     }
 
     // Native c480c0. Do not interpret unsupported probabilistic/profession recipes as guaranteed upgrades.
     public Recipe Read(PvfContentRecord blueprint)
     {
         var maintain = Values(blueprint, "[maintain ability]");
-        if (!Supports(blueprint) || maintain.Length != 1 || maintain[0].ValueKind != JsonValueKind.String || maintain[0].GetString() != "normal")
+        bool mine = IsMineDrawing(blueprint);
+        if (!Supports(blueprint) || !mine && (maintain.Length != 1 || maintain[0].ValueKind != JsonValueKind.String || maintain[0].GetString() != "normal"))
             throw new InvalidDataException("Unsupported equipment blueprint kind");
         if (blueprint.Sections.TryGetProperty("[success rate]", out _))
         {
@@ -58,11 +75,17 @@ public sealed class Cn110EquipmentRecipes(SqliteInventoryStore store, Cn115Inven
         {
             if (!input[i].TryGetUInt32(out uint id) || !input[i + 1].TryGetUInt32(out uint amount) || amount == 0)
                 throw new InvalidDataException("Invalid blueprint input pair");
-            if (inventory.Rule(id) is { } rule)
+            if (mine)
+            {
+                if (input.Length != 10 || costs.ContainsKey(id) || id <= 2 || inventory.Rule(id) != null ||
+                    delivery.Stackable(id) is not { } material || PvfStackableInventoryRules.Read(material).Type != "[material]")
+                    throw new InvalidDataException("Mine drawing requires five distinct stackable materials");
+                Cost(id, amount);
+            }
+            else if (inventory.Rule(id) is { } rule)
             {
                 if (equipment != 0 || amount != 1 || inventory.Shape(id) != TownEquipmentCn115.Shape.Ordinary || rule.Type != outputRule.Type ||
-                    !Values(inventory.Equipment(id)!, "[sub type]").Select(v => v.GetString()).SequenceEqual(
-                        Values(inventory.Equipment(result)!, "[sub type]").Select(v => v.GetString())))
+                    !SameSubtype(inventory.Equipment(id)!, inventory.Equipment(result)!))
                     throw new InvalidDataException("Ambiguous or incompatible equipment recipe input");
                 equipment = id;
             }
@@ -146,7 +169,7 @@ public sealed class Cn110EquipmentRecipes(SqliteInventoryStore store, Cn115Inven
 
     static bool Eligible(InventoryItemRecord item, bool keepEmblems) =>
         item.State.Length == 212 && BinaryPrimitives.ReadUInt32LittleEndian(item.State.AsSpan(2)) == item.Item &&
-        item.State[13] == 0 && item.Sockets.Length == 0 && item.Auxiliary.Length == 0 && item.Fusion is not { Length: > 0 } &&
+        item.State[13] == 0 && item.State[109] == 0 && item.Sockets.Length == 0 && item.Auxiliary.Length == 0 && item.Fusion is not { Length: > 0 } &&
         EquipmentEnhancementCn115.Read(item.State).AmplifyType <= 4 && BinaryPrimitives.ReadUInt32LittleEndian(item.State.AsSpan(124)) == 0 &&
         item.State[60] < 3 && (keepEmblems || item.State.AsSpan(60, 9).IndexOfAnyExcept((byte)0) < 0) &&
         item.State.AsSpan(154).IndexOfAnyExcept((byte)0) < 0;

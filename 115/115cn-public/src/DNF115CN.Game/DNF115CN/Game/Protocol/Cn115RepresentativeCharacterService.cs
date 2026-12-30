@@ -90,11 +90,13 @@ public sealed class Cn115RepresentativeCharacterService
 
         public Task HandleAsync(GameConnectionState connection, ReadOnlyMemory<byte> frame, CancellationToken ct)
         {
-            if (frame.Length == 13 && connection.Session.State == SessionState.CharacterSelected)
-            {
-                log.Write(ProtocolLogLevel.Debug, "REPRESENT-CHAR", $"C2415 init community state char={connection.Session.SelectedCharacterId}", connection.ConnectionId);
-            }
-            return Task.CompletedTask;
+            var owner = connection.Session.ReadIdentity();
+            if (frame.Length != 13 || !connection.Session.Owns(owner) ||
+                connection.Cn115KeyMaterial is not { Length: 334 }) return Task.CompletedTask;
+
+            // Empty C2415 has a status-only S2415, not the N2415 White Cloud notification.
+            // This initializes the community UI; only C2387 changes the user's representative.
+            return Cn115TitleBookWire.SendAsync(connection, 1, OpCode, [1], "COMMUNITY-INIT", log, ct);
         }
     }
 

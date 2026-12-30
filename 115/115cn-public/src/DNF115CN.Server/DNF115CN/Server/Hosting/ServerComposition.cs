@@ -56,6 +56,7 @@ public sealed class ServerComposition : IAsyncDisposable
 	public Cn115BoostUpTraining? Training { get; private set; }
 
 	public Cn115AiCompanionService? AiCompanions { get; private set; }
+	private ModBridge? _scriptBridge;
 
 	public Cn115AiDungeonLearningService? AiDungeonLearning { get; private set; }
 
@@ -236,6 +237,8 @@ public sealed class ServerComposition : IAsyncDisposable
 	public Cn115SpiritHeavenPreparation? SpiritHeaven { get; private set; }
 
 	public IReadOnlyList<Cn115SeonPreparation> Seon { get; private set; } = Array.Empty<Cn115SeonPreparation>();
+
+	public Cn115Marriage? Marriage { get; private set; }
 
 	public Cn115GmConsole? Console { get; private set; }
 
@@ -527,6 +530,7 @@ public sealed class ServerComposition : IAsyncDisposable
 			if (inventory != null)
 			{
 				inventory.RosterUnlocks = rosterUnlocks;
+				inventory.TitleUseItems = titleAchievementCatalog?.UseItems;
 			}
 			if (inventory != null)
 			{
@@ -784,11 +788,12 @@ public sealed class ServerComposition : IAsyncDisposable
 			if (soleEquipment != null)
 			{
 				Cn115SoleEquipment service = new Cn115SoleEquipment(new SqliteInventoryStore(database), inventory, cn115ShopInventory2, config.Game.Bootstrap, soleEquipment);
-				ushort[] array5 = new ushort[2] { 2289, 2290 };
+				inventory.SoleEquipmentService = service;
+				ushort[] array5 = new ushort[3] { 2289, 2290, 2475 };
 				ushort[] array6 = array5;
 				foreach (ushort op in array6)
 				{
-					handlers.Add(new Cn115SoleEquipmentHandler(op, characters, service, inventory, config.Game.Bootstrap, log));
+					handlers.Add(new Cn115SoleEquipmentHandler(op, characters, service, inventory, config.Game.Bootstrap, log, cn115Storage));
 				}
 			}
 			Cn110EquipmentBulkPayments bulkPayments;
@@ -958,15 +963,17 @@ public sealed class ServerComposition : IAsyncDisposable
 				{
 					Storage = cn115Storage
 				});
-				handlers.Add(new Cn115ArmoryTransformHandler(characters, new Cn115ArmoryTransform(new SqliteInventoryStore(database), inventory, cn115ShopInventory2, config.Game.Bootstrap, cn115Storage)
+				var armoryTransform = new Cn115ArmoryTransform(new SqliteInventoryStore(database), inventory, cn115ShopInventory2, config.Game.Bootstrap, cn115Storage)
 				{
 					Training = training
-				}, inventory, config.Game.Bootstrap, log)
+				};
+				handlers.Add(new Cn115ArmoryTransformHandler(characters, armoryTransform, inventory, config.Game.Bootstrap, log)
 				{
 					Storage = cn115Storage
 				});
 				if (live != null && pvfContentStore != null)
 				{
+					handlers.Add(new Cn115HolyEquipmentHandler(characters, armoryTransform, inventory, log));
 					var morphStore = new SqliteInventoryStore(database);
 					var morph = new Cn115WeaponMorph(morphStore, inventory, config.Game.Bootstrap, TimeProvider.System)
 						{ Restricted = item => training?.Restrictions?.Read(item) != null };
@@ -1125,7 +1132,7 @@ public sealed class ServerComposition : IAsyncDisposable
 			}
 			if (!handlers.Any((IGameMessageHandler h) => h.Category == 1 && h.OpCode == 409))
 			{
-				handlers.Add(new Cn115TitleAchievementHandler(titleAchievementStore, () => titleAchievementCatalog, characters, log));
+				handlers.Add(new Cn115TitleAchievementHandler(titleAchievementStore, () => titleAchievementCatalog, characters, log, inventory, titleBookStore, titleCollectionCatalog, config.Game.Bootstrap.ShopEquipmentQuality));
 			}
 			if (!handlers.Any((IGameMessageHandler h) => h.Category == 1 && h.OpCode == 560))
 			{
@@ -1327,7 +1334,7 @@ public sealed class ServerComposition : IAsyncDisposable
 			};
 			if (inventory != null)
 			{
-				inventory.GuildCombatBonus = (CharacterRecord ch) => guild.ActiveCombatBonus(ch.Id);
+				inventory.GuildCombatBonus = (CharacterRecord ch) => guild.ActivePersistentCombatBonus(ch.Id);
 				inventory.GuildEntityIdentity = (CharacterRecord ch) =>
 				{
 					NativeGuildEntityIdentity nativeGuildEntityIdentity = guild.ReadGuildEntityIdentity(ch.Id);
@@ -1743,6 +1750,7 @@ public sealed class ServerComposition : IAsyncDisposable
 			handlers.Add(new Cn115MonsterDeathHandler(characters, config.Game.Bootstrap, log, progression, tutorial, raidPreparation));
 			handlers.Add(new Cn115MoveMapHandler(characters, config.Game.Bootstrap, log, tutorial));
 			handlers.Add(new Cn115StoryEdgeHandler(characters, config.Game.Bootstrap));
+			handlers.Add(new Cn115TutorialConfirmHandler(characters, config.Game.Bootstrap, progression, tutorial, odyssey));
 			handlers.Add(new Cn115TutorialSettlementHandler(characters, config.Game.Bootstrap, progression, tutorial, log)
 			{
 				Odyssey = odyssey
@@ -1928,6 +1936,7 @@ public sealed class ServerComposition : IAsyncDisposable
 					cn115AcceptQuestHandler.Adventure = adventure;
 					cn115SelectCharacterHandler2.RestoreAdventureAsync = async (GameConnectionState connection, CharacterRecord player, CancellationToken ct) =>
 					{
+						await adventure.DeliverPendingEndkeeperOmenAsync(connection, player, ct);
 						if (training != null)
 						{
 							await training.RestoreAsync(connection, player, ct);
@@ -2389,6 +2398,29 @@ public sealed class ServerComposition : IAsyncDisposable
 			ConcurrentDictionary<long, long> onlineCharactersByConnection = new ConcurrentDictionary<long, long>();
 			ConcurrentDictionary<long, GameConnectionState> activeGameConnections = new ConcurrentDictionary<long, GameConnectionState>();
 			Cn115QuestAdventure cn115QuestAdventure = handlers.OfType<Cn115QuestAdventureHandler>().FirstOrDefault()?.Adventure;
+			if (inventory != null && handlers.OfType<Cn115ChatHandler>().FirstOrDefault() is { } marriageChat)
+			{
+				var marriage = new Cn115Marriage(database, characters, inventory, log, townPresence);
+				if (content != null) marriage.ConfigureScoreCatalog(content);
+				marriageChat.Marriage = marriage;
+				foreach (var select in handlers.OfType<Cn115SelectCharacterHandler>()) select.Marriage = marriage;
+				if (cn115QuestAdventure != null)
+				{
+					cn115QuestAdventure.Marriage = marriage;
+					marriage.CanVisit = cn115QuestAdventure.AllowsPartnerVisit;
+				}
+				if (townPresence != null)
+				{
+					var street = townPresence.IsPublicTownArea;
+					var camp = townPresence.CampGroup;
+					townPresence.IsPublicTownArea = (town,area) => town != 101 && (town,area) != (39u,6u) && street?.Invoke(town,area) == true;
+					townPresence.CampGroup = (conn,town,area) => town == 101 || (town,area) == (39u,6u)
+						? marriage.PrivateGroup(conn,town) : camp?.Invoke(conn,town,area);
+				}
+				foreach (var shop in handlers.OfType<Cn115NpcShopHandler>()) shop.Marriage = marriage;
+				foreach (ushort op in Cn115Marriage.Commands)
+					handlers.Add(new Cn115MarriageHandler(op, marriage));
+			}
 			if (live != null && inventory != null)
 			{
 				Cn110MercenaryGroupCatalog cn110MercenaryGroupCatalog = Cn110MercenaryGroupCatalog.TryLoad(live.Source);
@@ -2549,6 +2581,12 @@ public sealed class ServerComposition : IAsyncDisposable
 			if (!flag3)
 			{
 				handlers.Add(new Cn115AiCompanionTagHandler(aiCompanions));
+			}
+			if (skills2 != null && Environment.GetEnvironmentVariable("DNF115CN_COMBO_PRESETS") == "1"
+				&& IPAddress.IsLoopback(config.ResolveGameBindAddress()) && IPAddress.IsLoopback(config.ResolveAdvertiseAddress()))
+			{
+				skills2.EnableNativeCombos(log);
+				foreach (var chat in handlers.OfType<Cn115ChatHandler>()) chat.NativeCombos = skills2;
 			}
 			foreach (Cn115ChatHandler item22 in handlers.OfType<Cn115ChatHandler>())
 			{
@@ -3154,6 +3192,7 @@ public sealed class ServerComposition : IAsyncDisposable
 			serverComposition.Assault = assault;
 			serverComposition.Seon = seon.ToArray();
 			serverComposition.Console = cn115GmConsole;
+			serverComposition.Marriage = handlers.OfType<Cn115ChatHandler>().FirstOrDefault()?.Marriage;
 			serverComposition.Administration = administration;
 			serverComposition.SchemaVersion = num;
 			serverComposition.Content = live;
@@ -3178,6 +3217,26 @@ public sealed class ServerComposition : IAsyncDisposable
 				live.Source.ReleaseArchive();
 				GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
 				log.Write(LogLevel.Info, "PVF", $"已释放启动期 PVF 内存映像以节省服务器内存 (cache hits={live.Source.CacheHits} misses={live.Source.CacheMisses})");
+			}
+			if (!auditFixtures && townPresence != null && live != null &&
+				IPAddress.IsLoopback(IPAddress.Parse(config.BindAddress)) && IPAddress.IsLoopback(config.ResolveGameBindAddress()) &&
+				IPAddress.IsLoopback(config.ResolveAdvertiseAddress()) &&
+				(string.IsNullOrWhiteSpace(config.Game.Bootstrap.RelayAddress) ||
+				 IPAddress.TryParse(config.Game.Bootstrap.RelayAddress, out var relayIp) && IPAddress.IsLoopback(relayIp)))
+			{
+				try
+				{
+					serverComposition2._scriptBridge = ModBridge.TryStart();
+					if (serverComposition2._scriptBridge is { } bridge)
+					{
+						townPresence.ScriptBridge = bridge;
+						log.Write(LogLevel.Info, "MOD-TOWN", $"Local bridge online: {bridge.Robots.Count} robots");
+					}
+				}
+				catch (Exception e)
+				{
+					log.Write(LogLevel.Warn, "MOD-TOWN", $"Local bridge unavailable: {e.GetType().Name}");
+				}
 			}
 			return serverComposition2;
 			IL_16ddc:
@@ -3447,6 +3506,7 @@ public sealed class ServerComposition : IAsyncDisposable
 					Odyssey = odyssey
 				});
 				Cn115ChatHandler cn115ChatHandler = new Cn115ChatHandler(characters, log, townPresence, parties, cn115RaidDirectory);
+				cn115ChatHandler.SoleEquipment = inventory?.SoleEquipmentService;
 				handlers.Add(cn115ChatHandler);
 				if (bootstrap3 != null)
 				{
@@ -3473,6 +3533,7 @@ public sealed class ServerComposition : IAsyncDisposable
 						partyCreate.IsOtherGroup = cn115RaidDirectory.Contains;
 						handlers.Add(partyCreate);
 						handlers.Add(new Cn115SetUdpEndpointHandler(log));
+						int partyLinkIndex = handlers.Count;
 						handlers.Add(partyCreate.ConfigurePeerRelay(config.ResolveGameBindAddress(), config.ResolveAdvertiseAddress(),
 							new Cn115PartyDiagnosticHandler(2116, log, parties, cn115RaidDirectory)));
 						handlers.Add(new Cn115PartyDiagnosticHandler(960, log));
@@ -3655,6 +3716,13 @@ public sealed class ServerComposition : IAsyncDisposable
 							raidRecruitment.Legacy = cn115LegacyRaidPreparation;
 							handlers.Add(new Cn115RaidMovieHandler(raidPreparation));
 							handlers.Add(new Cn115RaidBidHandler(raidPreparation));
+							var wire = config.Game.Bootstrap.PartyWire;
+							if (wire.PeerRelayEnabled)
+							{
+								var relay = new Cn115PeerRelay(config.ResolveGameBindAddress(), wire.PeerRelayFirstPort, wire.PeerRelayPortCount);
+								var raidLinks = new Cn115RaidLinks(relay, config.ResolveAdvertiseAddress());
+								handlers[partyLinkIndex] = raidPreparation.AttachCombatLinks(raidLinks, handlers[partyLinkIndex]);
+							}
 							raidPreparation.Recover();
 							legions = new Cn115LegionPreparation(parties, legionCatalog, live.GetPvfSpecialChannels(), new LegionRunStore(sqliteSpecialDungeonStore, sqliteInventoryStore, legionCatalog)
 							{
@@ -4811,7 +4879,6 @@ public sealed class ServerComposition : IAsyncDisposable
 			bool NeedSecondBind(IPAddress ip)
 			{
 				if (ip.Equals(iPAddress) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any)) return false;
-				if (!Config.Game.Bootstrap.PartyWire.PeerRelayEnabled) return true;
 				if (iPAddress.Equals(IPAddress.Any)) return false;
 				return IPAddress.IsLoopback(ip) || System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
 					.Any(n => n.GetIPProperties().UnicastAddresses.Any(a => ip.Equals(a.Address)));
@@ -4885,6 +4952,7 @@ public sealed class ServerComposition : IAsyncDisposable
 
 	public async ValueTask DisposeAsync()
 	{
+		_scriptBridge?.Dispose();
 		_peerRelay?.Dispose();
 		async Task SafeDisposeAsync(string tag, IAsyncDisposable? resource)
 		{

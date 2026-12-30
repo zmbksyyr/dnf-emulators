@@ -46,6 +46,8 @@ public sealed partial class Cn115NativeGuildService(SqliteConnectionFactory data
 		public long CharacterId;
 
 		public bool Synced;
+
+		public (LogicalSession.IdentityStamp Owner, uint Id)? StoneBuff;
 	}
 
 	public sealed class Handler(ushort opcode, Cn115NativeGuildService service) : IGameMessageHandler
@@ -230,6 +232,8 @@ public sealed partial class Cn115NativeGuildService(SqliteConnectionFactory data
 
 	public const ushort NotiGuildNpcInfo = 1810;
 
+	public const ushort NotiCharacterAddBuff = 473;
+	public const ushort NotiCharacterDelBuff = 474;
 	public const ushort NotiGuildNpcInfoAll = 1811;
 
 	public const ushort NotiGuildNpcBenefitInfo = 1812;
@@ -477,6 +481,7 @@ public sealed partial class Cn115NativeGuildService(SqliteConnectionFactory data
 					NativeGuildSnapshot snapshot = guild.ReadNativeGuildSnapshot(characterId);
 					if (!(snapshot != null))
 					{
+						await SyncGuardianStoneAsync(conn, characterId, null, ct).ConfigureAwait(false);
 						await SendAsync(conn, 0, 127, BuildN127MemberGrade(6), "GUILD-GRADE-CLEAR-N127", ct).ConfigureAwait(continueOnCapturedContext: false);
 						await SendAsync(conn, 0, 283, BuildN283GuildTagSync(checked((ushort)characterId), 0L, string.Empty), "GUILD-TAG-CLEAR-N283", ct).ConfigureAwait(continueOnCapturedContext: false);
 						await BroadcastGuildTagToVisiblePeersAsync(conn, ch, 0L, string.Empty, ct).ConfigureAwait(continueOnCapturedContext: false);
@@ -542,18 +547,11 @@ public sealed partial class Cn115NativeGuildService(SqliteConnectionFactory data
 		{
 			return;
 		}
-		long? accountId = connection.Session.AccountId;
-		if (!accountId.HasValue)
+		var owner = connection.Session.ReadIdentity();
+		if (owner.Account is not long valueOrDefault || owner.Character is not long valueOrDefault2 || !connection.Session.Owns(owner))
 		{
 			return;
 		}
-		long valueOrDefault = accountId.GetValueOrDefault();
-		accountId = connection.Session.SelectedCharacterId;
-		if (!accountId.HasValue)
-		{
-			return;
-		}
-		long valueOrDefault2 = accountId.GetValueOrDefault();
 		byte[] cn115KeyMaterial = connection.Cn115KeyMaterial;
 		if (cn115KeyMaterial == null || cn115KeyMaterial.Length != 334)
 		{
@@ -572,6 +570,7 @@ public sealed partial class Cn115NativeGuildService(SqliteConnectionFactory data
 				log.Write(ProtocolLogLevel.Warn, "NATIVE-GUILD", $"C{opcode} decrypt failed: {ex.Message}", connection.ConnectionId);
 				return;
 			}
+			if (!connection.Session.Owns(owner)) return;
 			switch (opcode)
 			{
 			case 158:
@@ -654,7 +653,8 @@ public sealed partial class Cn115NativeGuildService(SqliteConnectionFactory data
 				await HandleDisbandGuildAsync(connection, characterRecord, ct).ConfigureAwait(continueOnCapturedContext: false);
 				break;
 			case 347:
-				await SendAsync(connection, 1, 347, new byte[1] { 1 }, "GUILD-CHECKJOIN-347", ct).ConfigureAwait(continueOnCapturedContext: false);
+				ushort joinError = guild.CheckJoinEligibility(characterRecord.Id);
+				await SendAsync(connection, 1, 347, joinError == 0 ? new byte[1] { 1 } : BuildErrorReply(joinError), "GUILD-CHECKJOIN-347", ct).ConfigureAwait(continueOnCapturedContext: false);
 				break;
 			case 348:
 				await HandleRequestJoinGuildAsync(connection, characterRecord, body, ct).ConfigureAwait(continueOnCapturedContext: false);
@@ -738,16 +738,23 @@ public sealed partial class Cn115NativeGuildService(SqliteConnectionFactory data
 				await HandleGuildRankingDetailAsync(connection, characterRecord, body, ct).ConfigureAwait(continueOnCapturedContext: false);
 				break;
 			case 1762:
-				await SendAsync(connection, 1, 1762, new byte[1] { 1 }, "GUILD-HALL-1762", ct).ConfigureAwait(continueOnCapturedContext: false);
+				NativeGuildSnapshot? hall = guild.ReadNativeGuildSnapshot(characterRecord.Id);
+				if (hall == null)
+				{
+					await SendAsync(connection, 1, 1762, BuildErrorReply(0x12), "GUILD-HALL-1762", ct);
+					break;
+				}
+				await SendAsync(connection, 1, 1762, new byte[1] { 1 }, "GUILD-HALL-1762", ct);
+				if (connection.Session.Owns(owner)) await SendHallSyncAsync(connection, hall, ct, restoreBenefits: false);
 				break;
 			case 1763:
 				await HandleHallNpcRequestAsync(connection, characterRecord, body, ct).ConfigureAwait(continueOnCapturedContext: false);
 				break;
 			case 1764:
-				await HandleFestivalMinigameStartAsync(connection, body, ct).ConfigureAwait(continueOnCapturedContext: false);
+				await HandleFestivalMinigameStartAsync(connection, characterRecord, body, BinaryPrimitives.ReadUInt16LittleEndian(frame.Span[11..]), ct).ConfigureAwait(continueOnCapturedContext: false);
 				break;
 			case 1765:
-				await HandleFestivalMinigameEndAsync(connection, characterRecord, body, ct).ConfigureAwait(continueOnCapturedContext: false);
+				await HandleFestivalMinigameEndAsync(connection, characterRecord, body, BinaryPrimitives.ReadUInt16LittleEndian(frame.Span[11..]), ct).ConfigureAwait(continueOnCapturedContext: false);
 				break;
 			case 1778:
 				await HandleGuildMiniGameDanceAsync(connection, characterRecord, body, ct).ConfigureAwait(continueOnCapturedContext: false);
@@ -1602,6 +1609,7 @@ public sealed partial class Cn115NativeGuildService(SqliteConnectionFactory data
 			{
 				long valueOrDefault = accountId.GetValueOrDefault();
 				CharacterRecord targetChar = characters.Find(valueOrDefault, res.TargetCharacterId);
+				await SyncGuardianStoneAsync(targetConn, res.TargetCharacterId, null, ct).ConfigureAwait(false);
 				await SendAsync(targetConn, 0, 127, BuildN127MemberGrade(6), "GUILD-GRADE-CLEAR-N127", ct).ConfigureAwait(continueOnCapturedContext: false);
 				await SendAsync(targetConn, 0, 151, Array.Empty<byte>(), "GUILD-EXPEL-N151", ct).ConfigureAwait(continueOnCapturedContext: false);
 				await SendAsync(targetConn, 0, 283, BuildN283GuildTagSync(checked((ushort)res.TargetCharacterId), 0L, string.Empty), "GUILD-TAG-CLEAR-N283", ct).ConfigureAwait(continueOnCapturedContext: false);
@@ -1684,6 +1692,7 @@ public sealed partial class Cn115NativeGuildService(SqliteConnectionFactory data
 				continue;
 			}
 			ushort actorId = checked((ushort)memberId);
+			await SyncGuardianStoneAsync(memberConn, memberId, null, ct).ConfigureAwait(false);
 			await SendAsync(memberConn, 0, 127, BuildN127MemberGrade(6), "GUILD-GRADE-CLEAR-N127", ct).ConfigureAwait(continueOnCapturedContext: false);
 			await SendAsync(memberConn, 0, 289, BuildN289GuildDisbanded(actorId), "GUILD-DISBAND-N289", ct).ConfigureAwait(continueOnCapturedContext: false);
 			await SendAsync(memberConn, 0, 283, BuildN283GuildTagSync(actorId, 0L, string.Empty), "GUILD-TAG-CLEAR-N283", ct).ConfigureAwait(continueOnCapturedContext: false);
@@ -1810,8 +1819,8 @@ public sealed partial class Cn115NativeGuildService(SqliteConnectionFactory data
 	private async Task HandleCancelJoinGuildAsync(GameConnectionState connection, CharacterRecord character, byte[] body, CancellationToken ct)
 	{
 		long guildId = ((body.Length >= 4) ? BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(0, 4)) : 0);
-		guild.CancelJoinRequest(character.Id, guildId);
-		await SendAsync(connection, 1, 349, new byte[1] { 1 }, "GUILD-CANCELAPPLY-349", ct).ConfigureAwait(continueOnCapturedContext: false);
+		bool cancelled = (body.Length == 0 || body.Length >= 4) && guild.CancelJoinRequest(character.Id, guildId);
+		await SendAsync(connection, 1, 349, cancelled ? new byte[1] { 1 } : BuildErrorReply(45), "GUILD-CANCELAPPLY-349", ct).ConfigureAwait(continueOnCapturedContext: false);
 	}
 
 	private async Task HandleApproveJoinGuildAsync(GameConnectionState connection, CharacterRecord character, byte[] body, CancellationToken ct)
@@ -1956,11 +1965,46 @@ public sealed partial class Cn115NativeGuildService(SqliteConnectionFactory data
 		await SendHallSyncAsync(connection, snapshot, ct).ConfigureAwait(continueOnCapturedContext: false);
 	}
 
-	private async Task SendHallSyncAsync(GameConnectionState connection, NativeGuildSnapshot snapshot, CancellationToken ct)
+	private async Task SendHallSyncAsync(GameConnectionState connection, NativeGuildSnapshot snapshot, CancellationToken ct, bool restoreBenefits = true)
 	{
+		var owner = connection.Session.ReadIdentity();
+		if (!connection.Session.Owns(owner) || owner.Character is not long ch || guild.GetGuildIdForCharacter(ch) != snapshot.GuildId) return;
 		await SendAsync(connection, 0, 1811, BuildN1811AllNpcs(snapshot.Npcs), "GUILD-HALL-N1811", ct).ConfigureAwait(continueOnCapturedContext: false);
+		if (!connection.Session.Owns(owner)) return;
 		await SendAsync(connection, 0, 1813, BuildN1813AllBenefits(snapshot.GuildBenefits, snapshot.PersonalBenefits), "GUILD-BENEFIT-N1813", ct).ConfigureAwait(continueOnCapturedContext: false);
+		if (!connection.Session.Owns(owner)) return;
+		// C1762 只查大厅，保持 1811 → 1813 → 1814；仅进城、入会等补发常驻效果。
+		if (restoreBenefits)
+		{
+			foreach (var benefit in (snapshot.GuildBenefits ?? []).Concat(snapshot.PersonalBenefits ?? []))
+			{
+				if (!connection.Session.Owns(owner)) return;
+				await SendAsync(connection, 0, 1812, BuildN1812BenefitInfo(benefit), "GUILD-BENEFIT-RESTORE-N1812", ct).ConfigureAwait(false);
+			}
+			if (!connection.Session.Owns(owner)) return;
+			await SyncGuardianStoneAsync(connection, ch, snapshot, ct).ConfigureAwait(false);
+			if (!connection.Session.Owns(owner)) return;
+		}
 		await SendAsync(connection, 0, 1814, BuildN1814TrainerBuffs(snapshot.TrainerBuffStates), "GUILD-TRAINER-N1814", ct).ConfigureAwait(continueOnCapturedContext: false);
+	}
+
+	private async Task SyncGuardianStoneAsync(GameConnectionState connection, long character, NativeGuildSnapshot? snapshot, CancellationToken ct)
+	{
+		var owner = connection.Session.ReadIdentity();
+		if (owner.Character != character || !connection.Session.Owns(owner)) return;
+		int level = snapshot?.Npcs?.FirstOrDefault(n => n.NpcId == 400001060)?.Level ?? 0;
+		uint id = level <= 0 ? 0u : (uint)(1275 + Math.Min(level, 5));
+		var marker = loginSync.GetOrCreateValue(connection);
+		if (marker.StoneBuff is { } old && old.Owner == owner)
+		{
+			if (old.Id == id) return;
+			await SendAsync(connection, 0, NotiCharacterDelBuff, BuildN474VariousBuffRemove(old.Id), "GUILD-STONE-N474", ct).ConfigureAwait(false);
+			if (!connection.Session.Owns(owner)) return;
+		}
+		marker.StoneBuff = null;
+		if (id == 0) return;
+		await SendAsync(connection, 0, NotiCharacterAddBuff, BuildN473VariousBuff(id), "GUILD-STONE-N473", ct).ConfigureAwait(false);
+		if (connection.Session.Owns(owner)) marker.StoneBuff = (owner, id);
 	}
 
 	private async Task RefreshGuildAppearanceAsync(GameConnectionState connection, CharacterRecord character, CancellationToken ct)
@@ -2034,6 +2078,11 @@ public sealed partial class Cn115NativeGuildService(SqliteConnectionFactory data
 				continue;
 			}
 			await SendAsync(conn, 0, 70, BuildN70GuildInfo(snap, conn.Cn115ServerNo, time.GetUtcNow(), guildCatalog, 0), "GUILD-INFO-N70", ct).ConfigureAwait(continueOnCapturedContext: false);
+			if (npc.NpcId == 400001060)
+			{
+				await SyncGuardianStoneAsync(conn, cid, snap, ct).ConfigureAwait(false);
+				await SendAsync(conn, 0, 1813, BuildN1813AllBenefits(snap.GuildBenefits, snap.PersonalBenefits), "GUILD-STONE-N1813", ct).ConfigureAwait(false);
+			}
 			if (!syncCoachCombat)
 			{
 				continue;
@@ -2568,7 +2617,18 @@ public sealed partial class Cn115NativeGuildService(SqliteConnectionFactory data
 			WriteFixedGbk(array.AsSpan(num4 + 4, 24), text);
 		}
 		binaryWriter.Write(array);
-		binaryWriter.Write((byte)0);
+		bool permanentGuildStat = snapshot.Npcs?.Any((NativeGuildNpcState n) => n.NpcId == 400001060 && n.Level >= 1) == true
+			|| snapshot.GuildBenefits?.Any((NativeGuildBenefitState b) => b.BenefitId is 1003 or 1008 or 1013 or 1018 or 1023) == true
+			|| snapshot.StatBuffUntil > now.ToUnixTimeSeconds();
+		binaryWriter.Write(permanentGuildStat ? (byte)1 : (byte)0);
+		if (permanentGuildStat)
+		{
+			// N70 guild contents: contentId=1 永久公会属性，客户端据此在 HUD 显示“永久公会属性”状态图标。
+			binaryWriter.Write((byte)1);
+			binaryWriter.Write(0u);
+			binaryWriter.Write((byte)0);
+			binaryWriter.Write(0u);
+		}
 		binaryWriter.Write(snapshot.Mileage);
 		binaryWriter.Write((byte)0);
 		binaryWriter.Write(snapshot.FlagId);
@@ -2699,6 +2759,25 @@ public sealed partial class Cn115NativeGuildService(SqliteConnectionFactory data
 			BinaryPrimitives.WriteInt32LittleEndian(array.AsSpan(num3 + 12, 4), checked((int)Math.Clamp(nativeGuildNpcState.ContractEndTime, 0L, 2147483647L)));
 		}
 		return array;
+	}
+
+	public static byte[] BuildN473VariousBuff(uint buffId)
+	{
+		using MemoryStream memoryStream = new MemoryStream();
+		using BinaryWriter binaryWriter = new BinaryWriter(memoryStream);
+		binaryWriter.Write((byte)1);
+		binaryWriter.Write(buffId);
+		binaryWriter.Write(new byte[12]);
+		return memoryStream.ToArray();
+	}
+
+	public static byte[] BuildN474VariousBuffRemove(uint buffId)
+	{
+		using MemoryStream memoryStream = new MemoryStream();
+		using BinaryWriter binaryWriter = new BinaryWriter(memoryStream);
+		binaryWriter.Write((byte)1);
+		binaryWriter.Write(buffId);
+		return memoryStream.ToArray();
 	}
 
 	public static byte[] BuildN1812BenefitInfo(NativeGuildBenefitState benefit)

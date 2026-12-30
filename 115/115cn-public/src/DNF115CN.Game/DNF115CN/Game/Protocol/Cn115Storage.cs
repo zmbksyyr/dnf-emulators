@@ -94,7 +94,7 @@ public sealed partial class Cn115Storage(SqliteStorageStore store, Cn115Inventor
 					PvfBoostUpTrainingItemRestrictions? trainingRestrictions = inventory.TrainingRestrictions;
 					if (trainingRestrictions == null || !trainingRestrictions.Restricts(item, "restrict cargo transport"))
 					{
-						if (!AllowsAccountStorage(pvfContentRecord, rule != null)) return false;
+						if (!AllowsAccountStorage(pvfContentRecord, rule != null, item.State)) return false;
                         goto IL_01fe;
 					}
 				}

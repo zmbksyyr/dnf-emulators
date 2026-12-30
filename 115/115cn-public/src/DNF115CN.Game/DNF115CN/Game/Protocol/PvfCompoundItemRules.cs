@@ -10,7 +10,21 @@ public static class PvfCompoundItemRules
 {
 	public sealed record Rule((uint Item, uint Count)[] Materials, (uint Item, uint Count)[] Outputs, byte MinimumLevel, string[] Jobs);
 
-	public static Rule Read(PvfContentRecord source)
+	// C25 also carries plain [weaving] recipes. Opt in only the observed
+	// metadata: a new cost, profession, inheritance or chance tag must fail closed.
+	internal static bool SimpleWeaving(PvfContentRecord source)
+	{
+		return source.Sections.EnumerateObject().All(p => p.Name is
+			"[name]" or "[explain]" or "[flavor text]" or "[grade]" or "[rarity]" or "[usable job]" or
+			"[attach type]" or "[minimum level]" or "[icon]" or "[icon marks]" or "[field image]" or
+			"[stackable type]" or "[move wav]" or "[string data]" or "[input item]" or "[output item]" or
+			"[expiration date]" or "[bidding start price]" or "[action usable place]" or "[drop epic bim effect]" or
+			"[hide booster info]") &&
+			Values(source, "[action usable place]").All(v => v.ValueKind == JsonValueKind.String &&
+				v.GetString() is "[village]" or "[seria room]" or "[dont use assult]");
+	}
+
+	public static Rule Read(PvfContentRecord source, Func<uint, PvfContentRecord?>? stackable = null)
 	{
 		PvfStackableInventoryRules.Rule rule = PvfStackableInventoryRules.Read(source);
 		bool flag = rule.Type != "[recipe]";
@@ -35,7 +49,10 @@ public static class PvfCompoundItemRules
 		flag = !flag2;
 		goto IL_004a;
 		IL_004a:
-		if (flag || !Values(source, "[string data]").Any((JsonElement v) => v.ValueKind == JsonValueKind.String && v.GetString() == "[craftmanship]"))
+		JsonElement[] kinds = Values(source, "[string data]");
+		bool weaving = rule.TypeParameters is [1] && kinds is [{ ValueKind: JsonValueKind.String }] &&
+			kinds[0].GetString() == "[weaving]";
+		if (flag || !(weaving ? SimpleWeaving(source) : kinds.Any(v => v.ValueKind == JsonValueKind.String && v.GetString() == "[craftmanship]")))
 		{
 			throw new InvalidDataException("Requires a different recipe interaction");
 		}
@@ -63,7 +80,14 @@ public static class PvfCompoundItemRules
 			}
 		}
 		(uint Item, uint Count)[] materials = Pairs(source, "[input item]", gold: true);
-		(uint, uint)[] outputs = Pairs(source, "[output item]", gold: false);
+		(uint Item, uint Count)[] outputs = Pairs(source, "[output item]", gold: false);
+		if (weaving && (stackable == null || materials.Length != 1 || outputs.Length != 1 || outputs[0].Count != 1 ||
+			materials[0].Item <= 2 || materials[0].Item == outputs[0].Item ||
+			stackable(materials[0].Item) is not { } input || PvfStackableInventoryRules.Read(input).Type is not ("[material]" or "[waste]") ||
+			stackable(outputs[0].Item) is not { } output || PvfStackableInventoryRules.Read(output).Type is not ("[booster]" or "[material]")))
+		{
+			throw new InvalidDataException("Expected a plain stack-to-stack weaving conversion");
+		}
 		JsonElement[] array2 = Values(source, "[minimum level]");
 		int num2;
 		if (array2.Length != 0)

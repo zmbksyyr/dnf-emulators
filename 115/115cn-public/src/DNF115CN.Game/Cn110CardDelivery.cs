@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using DNF115CN.Persistence;
@@ -31,7 +32,7 @@ internal static class Cn110CardDelivery
         if (delivery?.Mail.Length > 0)
         {
             long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            var id = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(key)).AsSpan(0, 16));
+            var id = MailRequestId(run, character.Id, key);
             mail = new(id, "副本通关奖励", now, checked(now + 2592000), delivery.Mail);
         }
         if (!inventory.ApplyCardReward(character, key, gold, paid ? plan.Cost : 0,
@@ -45,11 +46,21 @@ internal static class Cn110CardDelivery
         return true;
     }
 
+    // Unlike inventory receipts, mail request ids are global. R175 members share a run id.
+    internal static Guid MailRequestId(QuestAdventureState run, long characterId, string key)
+    {
+        string mailKey = Cn115OrdinaryCards.CardParty(run) != null ? $"{key}:{characterId}" : key;
+        return new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(mailKey)).AsSpan(0, 16));
+    }
+
     // Native 949230: same eight-seat layout, with a two-byte error following
     // the unsuccessful flag. Keep this compatibility projection out of the DLL.
-    public static byte[] Layout(ushort? error = null)
+    public static byte[] Layout(ushort? error = null, QuestAdventureState? run = null)
     {
-        byte[] normal = DungeonCardSelectionCn115.Layout(new byte[] { 0 });
+        byte[] seats = run != null && Cn115OrdinaryCards.CardParty(run) is { } team
+            ? Cn115QuestAdventure.SnapshotMembersR175(run, team).Where(m => m.Current).Select(m => m.Seat).ToArray()
+            : new byte[] { 0 };
+        byte[] normal = DungeonCardSelectionCn115.Layout(seats);
         if (!error.HasValue) return normal;
         var result = new byte[normal.Length + 2];
         BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(1), error.Value);

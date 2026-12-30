@@ -225,7 +225,7 @@ public sealed class Cn115SkillPreferencesHandler(ushort opcode, ICharacterStore 
                     }
                     else
                     {
-                        skills.SavePreset(characterRecord, SkillPreferencesCn115.Preset(array2));
+                        skills.SavePreset(characterRecord, SkillPreferencesCn115.Preset(array2), skills.LocalComboPeer(connection));
                     }
 					array = opcode == 1905 ? Array.Empty<byte>() : new byte[1] { 1 };
 				}

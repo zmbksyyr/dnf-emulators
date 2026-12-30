@@ -695,6 +695,7 @@ internal sealed partial class PvfAdventureBuilder(PvfGameContent content, PvfAdv
 			}
 			bool flag4 = OnlyQuestMazes(tokens);
 			Dictionary<string, List<object[]>> dictionary3 = Sections(tokens[..array[0]]);
+			bool weddingCoupleDungeon = num == 3541;
 			Dictionary<int, List<(int, QuestSpecialPassiveDropEntry[])>> specialPassiveItems = SpecialPassiveObjectItemTable(tokens);
 			object[] array2 = One(dictionary3, "[basis level]");
 			object[] array3 = One(dictionary3, "[minimum required level]");
@@ -731,6 +732,15 @@ internal sealed partial class PvfAdventureBuilder(PvfGameContent content, PvfAdv
 				Dictionary<string, List<object[]>> dictionary5 = Sections(subArray);
 				if (!dictionary5.ContainsKey("[quest connection]"))
 				{
+					if (weddingCoupleDungeon)
+					{
+						// 夫妻副本 3541：单房 BB 地图没有 [map specification]，按资源唯一地图建立零出口单房迷宫。
+						if (num == 3541 && num7 == 0 && content.Documents.Index("map").FirstOrDefault(map => string.Equals(map.Value, "map/chn_wedding_couple_dungeon/chn_wedding_couple_01.map", StringComparison.OrdinalIgnoreCase)).Key is int weddingMap && weddingMap > 0)
+							list3.Add((num7, new Maze((0, 0), (0, 0), new Cell[] { new Cell(0, 0, weddingMap, 0) })));
+						else
+							list2.Add(new PvfAdventureExclusion(num, num7, 0, "Wedding couple dungeon requires its dedicated single-room map"));
+						continue;
+					}
 					if (flag2)
 					{
 						list2.Add(new PvfAdventureExclusion(num, num7, 0, "当前版本未开放：遗留专属玩法不能通过普通入口进入"));
@@ -1285,6 +1295,22 @@ internal sealed partial class PvfAdventureBuilder(PvfGameContent content, PvfAdv
 						else
 						{
 							item6 = (flag14 ? PvfBoostUpTraining.Apply(tokens, profile) : Cn110NormalDungeonCatalog.ForMaze(profile, dictionary3, num15, array.Length, content.Source.Fingerprint));
+							if (weddingCoupleDungeon)
+							{
+								// 3541 的 [designate dungeon difficulty]/[disable exp]/[disable clear reward] 写在 [maze info] 内层，ForMaze 只读顶层字典，这里显式按 95 规则覆盖。
+								item6 = item6 with
+								{
+									AllowsPractice = false,
+									NoFatigue = true,
+									DisableExperience = true,
+									DisableCardReward = true,
+									NoClearGold = true,
+									DisableDrop = false,
+									EntryDifficulties = new byte[] { 2 }
+								};
+								// 启动校验要求请求、难度和准入列表一致；不能留下普通迷宫的默认难度。
+								item6 = item6.SelectDifficulty(2);
+							}
 						}
 						list.Add(item6);
 					}

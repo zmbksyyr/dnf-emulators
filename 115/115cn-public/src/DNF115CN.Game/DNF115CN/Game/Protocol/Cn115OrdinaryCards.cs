@@ -43,14 +43,35 @@ public sealed class Cn115OrdinaryCards(PvfOrdinaryCardCatalog catalog, Cn115Cont
 	public static byte[] View(QuestAdventureState run, byte[] envelope)
 	{
 		Plan plan = run.Cards ?? throw new InvalidDataException("Cards are not frozen");
+		byte seat = OwnSeat(run);
 		return DungeonRewardsCn115.Cards(envelope, run.MonsterKills, run.BossKills, plan.Cost, new DungeonRewardsCn115.FreeCard[1]
 		{
-			new DungeonRewardsCn115.FreeCard(0, 0u, run.ClearGold.GetValueOrDefault(), new byte[21])
-		}.Concat(plan.Free.Select((Cn115ContentRewards.Draw d) => new DungeonRewardsCn115.FreeCard(0, d.Item.Item, d.Item.Quantity, d.Item.State.AsSpan(154, 21).ToArray()))).ToArray(), Array.Empty<DungeonRewardsCn115.AdditionalCard>());
+			new DungeonRewardsCn115.FreeCard(seat, 0u, run.ClearGold.GetValueOrDefault(), new byte[21])
+		}.Concat(plan.Free.Select((Cn115ContentRewards.Draw d) => new DungeonRewardsCn115.FreeCard(seat, d.Item.Item, d.Item.Quantity, d.Item.State.AsSpan(154, 21).ToArray()))).ToArray(), Array.Empty<DungeonRewardsCn115.AdditionalCard>());
+	}
+
+	internal static Cn110OrdinaryPartyR175? CardParty(QuestAdventureState run) =>
+		run.OrdinaryPartyR175 is { OrdinaryMode: byte mode } party &&
+			Cn110OrdinaryPartyR175.SharesRoom(mode, run.Profile) ? party : null;
+
+	internal static byte OwnSeat(QuestAdventureState run) =>
+		CardParty(run) != null ? run.PartySeat : (byte)0;
+
+	internal static bool TrySelection(ReadOnlySpan<byte> body, byte seat, out bool paid)
+	{
+		paid = DungeonCardSelectionCn115.PaidRequest(body) == seat;
+		return paid || DungeonCardSelectionCn115.FreeRequest(body) == seat;
 	}
 
 	public static byte[] Selection(Plan cards, ushort? error = null)
 	{
-		return DungeonCardSelectionCn115.Selection(new _003C_003Ez__ReadOnlySingleElementList<DungeonCardSelectionCn115.Member>(new DungeonCardSelectionCn115.Member(0, cards.FreeClaimed, cards.PaidClaimed, Dead: false, cards.Paid.Select((Cn115ContentRewards.Draw d) => new DungeonCardSelectionCn115.Item(d.Item.Item, d.Item.Quantity)).ToArray())), error);
+		return Selection(new (byte Seat, Plan Cards)[] { (0, cards) }, error);
+	}
+
+	internal static byte[] Selection(IReadOnlyCollection<(byte Seat, Plan Cards)> members, ushort? error = null)
+	{
+		return DungeonCardSelectionCn115.Selection(members.Select(m => new DungeonCardSelectionCn115.Member(
+			m.Seat, m.Cards.FreeClaimed, m.Cards.PaidClaimed, Dead: false,
+			m.Cards.Paid.Select(d => new DungeonCardSelectionCn115.Item(d.Item.Item, d.Item.Quantity)).ToArray())).ToArray(), error);
 	}
 }

@@ -1,7 +1,0 @@
-<Project>
-  <!-- 控制台（net10）和玩家登录器（net48，Win7 可用）共用的源码 -->
-  <ItemGroup>
-    <Compile Include="$(MSBuildThisFileDirectory)Support\*.cs" Link="Shared\Support\%(Filename)%(Extension)" />
-    <Compile Include="$(MSBuildThisFileDirectory)Ui\*.cs" Link="Shared\Ui\%(Filename)%(Extension)" />
-  </ItemGroup>
-</Project>

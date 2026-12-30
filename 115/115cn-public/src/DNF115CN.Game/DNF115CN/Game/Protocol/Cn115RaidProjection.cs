@@ -117,6 +117,13 @@ public sealed partial class Cn115RaidProjection(ICharacterStore characters, Cn11
 		return inventory.BuildAppearance(recipient, characters.Find(member.Account, member.Character) ?? throw new InvalidDataException("Missing combat party member"));
 	}
 
+	internal byte[]? CombatPartyStats(GameConnectionState recipient, Cn115RaidDirectory.Member member)
+	{
+		if (!inventory.CanBuildStats) return null;
+		var character = characters.Find(member.Account, member.Character) ?? throw new InvalidDataException("Missing combat party member");
+		return inventory.BuildStats(recipient, character);
+	}
+
 	public byte[][] Cards(Cn115RaidAwards.Draw draw)
 	{
 		return new (string, byte)[2]

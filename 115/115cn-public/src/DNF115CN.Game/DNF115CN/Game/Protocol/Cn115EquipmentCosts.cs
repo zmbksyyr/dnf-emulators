@@ -14,13 +14,13 @@ public sealed class Cn115EquipmentCosts(SqliteInventoryStore store, Cn115ShopInv
 		public EquipmentAccountGoldConsumption? AccountGold { get; set; }
 	}
 
-	public Plan Quote(CharacterRecord character, IReadOnlyList<InventoryItemRecord> items, IReadOnlyDictionary<uint, long> costs, bool useAccountVaultGold = false)
+	public Plan Quote(CharacterRecord character, IReadOnlyList<InventoryItemRecord> items, IReadOnlyDictionary<uint, long> costs, bool useAccountVaultGold = false, bool preferAccountVaultGold = false)
 	{
 		IReadOnlyDictionary<uint, uint> dictionary = store.SharedMaterials(character.AccountId);
 		long goldCostValue = costs.GetValueOrDefault(0u);
 		checked
 		{
-			Cn115EquipmentGold.Plan plan = Cn115EquipmentGold.Quote(store, character, goldCostValue > 0 ? (uint)goldCostValue : 0u, useAccountVaultGold);
+			Cn115EquipmentGold.Plan plan = Cn115EquipmentGold.Quote(store, character, goldCostValue > 0 ? (uint)goldCostValue : 0u, useAccountVaultGold, preferAccountVaultGold);
 			List<EquipmentMaterialConsumption> list = new List<EquipmentMaterialConsumption>();
 			List<EquipmentSharedConsumption> list2 = new List<EquipmentSharedConsumption>();
 			foreach (KeyValuePair<uint, long> item2 in costs.Where((KeyValuePair<uint, long> c) => c.Key != 0 && c.Value > 0))

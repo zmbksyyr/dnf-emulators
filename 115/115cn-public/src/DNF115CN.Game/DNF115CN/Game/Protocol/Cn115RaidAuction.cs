@@ -14,6 +14,36 @@ public sealed class Cn115RaidAuction(PvfModernRaidCatalog catalog, PvfRaidReward
 {
 	private readonly Cn115RaidAuctionEconomy economy = new Cn115RaidAuctionEconomy(inventory, prices);
 
+	// Owned by the raid operation gate. Removing a lobby must not discard an
+	// already paid lot. Keep just its auction and roster, never a connection.
+	private readonly Dictionary<RaidAuction, (string Run, SpecialDungeonOwner[] Owners)> detached = new();
+
+	internal bool HasDetachedBids => detached.Count != 0;
+
+	internal void DetachMichaelaBid(string run, RaidAuction? auction, SpecialDungeonOwner[] owners)
+	{
+		if (auction is { State: RaidAuction.Stage.Bidding, Current.Bidder: > 0 })
+			detached.TryAdd(auction, (run, owners.ToArray()));
+	}
+
+	internal void SettleDetachedBids(DateTimeOffset now, Action retry = null)
+	{
+		foreach (var (auction, lot) in detached.ToArray())
+		{
+			if (now < auction.Due) continue;
+			try
+			{
+				if (auction.State != RaidAuction.Stage.Bidding ||
+					economy.SettleStandalone(lot.Run, now, auction, lot.Owners, MichaelaHardTiming()))
+					detached.Remove(auction);
+			}
+			catch (Exception ex) when (ex is System.Data.Common.DbException or InvalidDataException or ArgumentException or OverflowException)
+			{
+				retry?.Invoke();
+			}
+		}
+	}
+
 	public int Minimum => prices.Minimum;
 
 	private string Fingerprint => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(prices.Fingerprint + rewardsCatalog.Fingerprint))).ToLowerInvariant();
@@ -275,20 +305,29 @@ public sealed class Cn115RaidAuction(PvfModernRaidCatalog catalog, PvfRaidReward
 
 	public bool BidMichaelaHard(SpecialDungeonOwner actor, string runId, SqliteSpecialDungeonStore store, string requestKey, byte[] identity, bool quick, int amount, DateTimeOffset now, RaidAuction auction, SpecialDungeonOwner[] owners)
 	{
-		return economy.BidStandalone(actor, runId, quick, amount, now, auction, owners, MichaelaHardTiming());
+		if (string.IsNullOrEmpty(requestKey) || identity.Length != 5 ||
+			identity[0] != (quick ? 0 : 1) || System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(identity.AsSpan(1)) != amount)
+			return false;
+		lock (auction)
+		{
+			if (auction.StandaloneBids.TryGetValue(requestKey, out var receipt))
+				return actor == receipt.Owner && auction.Index == receipt.Index && identity.AsSpan().SequenceEqual(receipt.Identity);
+			if (!economy.BidStandalone(actor, runId, quick, amount, now, auction, owners, MichaelaHardTiming()))
+				return false;
+			auction.StandaloneBids.Add(requestKey, (actor, auction.Index, identity.ToArray()));
+			return true;
+		}
 	}
 
 	public bool AdvanceMichaelaHard(SpecialDungeonOwner actor, string runId, SqliteSpecialDungeonStore store, DateTimeOffset now, RaidAuction auction, SpecialDungeonOwner[] owners)
 	{
-		if (auction.State == RaidAuction.Stage.Complete || now < auction.Due)
+		lock (auction)
 		{
-			return false;
+			if (auction.State == RaidAuction.Stage.Complete || now < auction.Due) return false;
+			PvfRaidAuctionRules.Timing timing = MichaelaHardTiming();
+			return auction.State != RaidAuction.Stage.Bidding
+				? auction.Advance(now, timing)
+				: economy.SettleStandalone(runId, now, auction, owners, timing);
 		}
-		PvfRaidAuctionRules.Timing timing = MichaelaHardTiming();
-		if (auction.State != RaidAuction.Stage.Bidding)
-		{
-			return auction.Advance(now, timing);
-		}
-		return economy.SettleStandalone(runId, now, auction, owners, timing);
 	}
 }

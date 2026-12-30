@@ -284,6 +284,7 @@ public sealed class Cn115CharacterLifeHandler(ushort opcode, ICharacterStore cha
 					run.Revision++;
 				}
 				run.Life = life3;
+				run.LastSoloRevive = null;
 				run.LifeRequests.Add(item);
 				DungeonLearning?.OnPlayerDied((int)run.Profile.Id, new long[] { account });
 				Cn115QuestAdventure.ObserveSpecialRulesLifeR143(run); // R143 revive observer
@@ -475,6 +476,17 @@ public sealed class Cn115CharacterLifeHandler(ushort opcode, ICharacterStore cha
 			}
 			bool freeRevive = (character.IsOdyssey && run.Profile.IsOdyssey) || run.Profile.AutoRevivalDungeon || run.Profile.IsPractice;
 			ushort reviveActor = CharacterLifeCn115.Actor(array);
+			// An exact retry can arrive after the coin was spent but S41 was lost.
+			// Repeat only the acknowledgement: never replay N32 (healing), payment or usage.
+			if (reviveActor == id && life is { Dead: false } && run.LastSoloRevive is { } receipt &&
+				ReferenceEquals(receipt.Alive, life) && receipt.Request == item &&
+				receipt.Room == run.Room && receipt.Layer == run.Layer && receipt.Visit == run.RoomGeneration &&
+				receipt.Connection == c.ConnectionId && c.Session.Owns(receipt.Owner) &&
+				Cn115QuestAdventure.IsOrdinarySoloRevive(run))
+			{
+				await Send(1, 41, CharacterLifeCn115.Success(reviveActor));
+				return;
+			}
 			QuestAdventureState targetRun = run;
 			if (reviveActor != id && run.Raid != null)
 			{
@@ -694,6 +706,9 @@ public sealed class Cn115CharacterLifeHandler(ushort opcode, ICharacterStore cha
 			return;
 			IL_2aa3:
 			run.LifeRequests.Add(item);
+			if (reviveActor == id && Cn115QuestAdventure.IsOrdinarySoloRevive(run))
+				run.LastSoloRevive = new(c.Session.ReadIdentity(), c.ConnectionId, item, alive,
+					run.Room, run.Layer, run.RoomGeneration);
 			Cn115QuestAdventure.ObserveSpecialRulesLifeR143(run); // R143 revive observer
 			await inventory.SyncGuildCombatBonusIfChangedAsync(c, character, ct);
 			if (run.Legion != null)

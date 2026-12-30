@@ -29,8 +29,18 @@ public sealed class Cn115Skins(PvfSkinCatalog catalog, SqliteSkinStore store, Sq
 		return rule?.Type == "[weapon]" && (rule.Jobs.Contains("[all]") || (job != null && rule.Jobs.Contains(job)));
 	}
 
+	internal MorphDelivery LinusDelivery(CharacterRecord character, uint weapon, PvfContentRecord product)
+	{
+		if (!WeaponRegistration || product.Id != 490012391) return MorphDelivery.Product;
+		var attach = PvfUpgradeTicket.Values(product, "[attach type]");
+		if (attach.Length != 1 || attach[0].ToString() != "[account]") return MorphDelivery.Product;
+		return CanCollect(character, weapon) && catalog.Unlock(product, inventory.ItemsNeverExpire, weapon).Skin == weapon
+			? MorphDelivery.Register : MorphDelivery.AccountProduct;
+	}
+
 	public uint[] WeaponPage(CharacterRecord character, SkinOwnership owned) =>
-		owned.Character.Where(id => CanCollect(character, id)).Distinct().Order().ToArray();
+		owned.Character.Concat(owned.Account).Concat(store.SiblingSkinIds(character.AccountId, character.Id))
+			.Distinct().Where(id => CanCollect(character, id)).Order().ToArray();
 
 	public uint ActiveWeapon(CharacterRecord character)
 	{
@@ -144,10 +154,13 @@ public sealed class Cn115Skins(PvfSkinCatalog catalog, SqliteSkinStore store, Sq
 			if (!CanCollect(character, weapon.Value))
 				throw new WeaponRegistrationRefused("该外观不适用于当前职业，或来源武器无效。");
 			var owned = store.Read(character.AccountId, character.Id);
-			if (owned.Character.Contains(weapon.Value) || owned.Account.Contains(weapon.Value))
+			if (owned.Character.Contains(weapon.Value) || owned.Account.Contains(weapon.Value) ||
+			    store.SiblingSkinIds(character.AccountId, character.Id).Contains(weapon.Value))
 				throw new WeaponRegistrationRefused("已收藏该武器外观，道具未消耗。", alreadyOwned: true);
 		}
 		SkinUnlock skinUnlock = catalog.Unlock(pvfContentRecord, inventory.ItemsNeverExpire, weapon);
+		// Preserve native mold/product validation and item consumption, share the unlock only.
+		if (weapon.HasValue) skinUnlock = skinUnlock with { AccountWide = true };
 		PvfConsumableRules.Rule rule = PvfConsumableRules.Read(pvfContentRecord, inventory.ItemsNeverExpire);
 		DateTimeOffset utcNow = Clock.GetUtcNow();
 		string[] unhandled = rule.UnhandledSections.Where((string s) => !SkinMetadata.Contains(s)).ToArray();

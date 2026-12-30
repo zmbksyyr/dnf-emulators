@@ -27,7 +27,17 @@ public sealed class Cn110CardClaimDeliveryStoreR286(SqliteConnectionFactory fact
         string RunId, long Account, long Character, int ClaimType,
         string RulesHash, ushort ResponseOp, byte[] Response, bool Delivered);
 
-    public void Save(Receipt value)
+    public void Save(Receipt value) => SaveCore(value, keepFreeTrigger: false);
+
+    // C70 and manual C71/C1426 can both refer to the same free inventory
+    // grant. Keep its first wire reply; a different trigger cannot ack it.
+    public bool QueueForDelivery(Receipt value)
+    {
+        if (value.Delivered) throw new ArgumentException("Cannot queue a delivered receipt");
+        return SaveCore(value, keepFreeTrigger: true);
+    }
+
+    private bool SaveCore(Receipt value, bool keepFreeTrigger)
     {
         Validate(value);
         using SqliteConnection db = factory.Open();
@@ -40,13 +50,16 @@ public sealed class Cn110CardClaimDeliveryStoreR286(SqliteConnectionFactory fact
             ON CONFLICT(run_id,character_id,claim_type) DO UPDATE SET
               delivered=MAX(delivered,excluded.delivered)
             WHERE account_id=excluded.account_id AND rules_hash=excluded.rules_hash
-              AND response_op=excluded.response_op AND response=excluded.response
-            RETURNING run_id;
+              AND ((response_op=excluded.response_op AND response=excluded.response)
+                OR ($keep=1 AND claim_type=0 AND response_op<>excluded.response_op))
+            RETURNING response_op;
             """);
         Bind(command, value);
-        if (!string.Equals(command.ExecuteScalar() as string, value.RunId, StringComparison.Ordinal))
+        command.Parameters.AddWithValue("$keep", keepFreeTrigger ? 1 : 0);
+        if (command.ExecuteScalar() is not long responseOp)
             throw new InvalidDataException("R286 card delivery receipt diverged");
         tx.Commit();
+        return responseOp == value.ResponseOp;
     }
 
     public IReadOnlyList<Receipt> Pending(long account, long character)
@@ -93,7 +106,8 @@ public sealed class Cn110CardClaimDeliveryStoreR286(SqliteConnectionFactory fact
     {
         if (!Guid.TryParseExact(value.RunId, "N", out Guid id) || id == Guid.Empty ||
             value.Account <= 0 || value.Character <= 0 || value.ClaimType is < 0 or > 1 ||
-            value.RulesHash.Length != 64 || value.ResponseOp != (value.ClaimType == 0 ? 70 : 71) ||
+            value.RulesHash.Length != 64 || value.ResponseOp is not (70 or 71) ||
+            (value.ClaimType == 1 && value.ResponseOp != 71) ||
             value.Response.Length is < 1 or > 65536)
             throw new ArgumentException("Invalid R286 card delivery receipt");
     }

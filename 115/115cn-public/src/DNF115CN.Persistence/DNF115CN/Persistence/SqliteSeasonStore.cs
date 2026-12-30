@@ -160,7 +160,53 @@ public sealed class SqliteSeasonStore(SqliteConnectionFactory factory)
         return rows;
     }
 
-    public SeasonLevelState? ClaimStage(long account, uint season, uint bitMask, uint requiredLevel, Func<uint, uint> levelOf)
+    // A top-up-only plan is a complete reward. Commit the claim only if every
+    // original stack still matches and every new slot can be filled.
+    private static bool Deliver(SqliteConnection db, SqliteTransaction tx, long account, long character,
+        string prefix, CashShopDelivery[] newItems, InventoryStackUpdate[] updates)
+    {
+        if (newItems.Length == 0 && updates.Length == 0) return false;
+        using SqliteCommand cmd = db.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.Parameters.AddWithValue("$account", account);
+        cmd.Parameters.AddWithValue("$character", character);
+        cmd.CommandText = "SELECT 1 FROM character WHERE account_id=$account AND character_id=$character";
+        if (cmd.ExecuteScalar() == null) return false;
+
+        InventoryStackUpdates.Validate(updates);
+        if (!InventoryStackUpdates.Apply(db, tx, character, updates)) return false;
+        for (int i = 0; i < newItems.Length; i++)
+        {
+            CashShopDelivery item = newItems[i];
+            if (item.State.Length != 212 || item.Address.Slot < 0) return false;
+            using SqliteCommand insert = db.CreateCommand();
+            insert.Transaction = tx;
+            insert.CommandText = """
+                INSERT INTO character_item(character_id,grant_key,item_id,space,slot,state,sockets,auxiliary,fusion,avatar_suffix)
+                SELECT $c,$key,$item,$space,$slot,$state,$sockets,$aux,$fusion,$suffix
+                WHERE NOT EXISTS (SELECT 1 FROM account_material_source WHERE character_id=$c AND grant_key=$key)
+                  AND NOT EXISTS (SELECT 1 FROM storage_grant_origin WHERE account_id=$a AND character_id=$c AND grant_key=$key)
+                ON CONFLICT DO NOTHING
+                """;
+            insert.Parameters.AddWithValue("$a", account);
+            insert.Parameters.AddWithValue("$c", character);
+            insert.Parameters.AddWithValue("$key", $"{prefix}:{i}");
+            insert.Parameters.AddWithValue("$item", item.Item);
+            insert.Parameters.AddWithValue("$space", item.Address.Space);
+            insert.Parameters.AddWithValue("$slot", item.Address.Slot);
+            insert.Parameters.AddWithValue("$state", item.State);
+            insert.Parameters.AddWithValue("$sockets", item.Sockets);
+            insert.Parameters.AddWithValue("$aux", item.Auxiliary);
+            insert.Parameters.AddWithValue("$fusion", item.Fusion ?? Array.Empty<byte>());
+            insert.Parameters.AddWithValue("$suffix", (long)item.AvatarSuffix);
+            if (insert.ExecuteNonQuery() != 1) return false;
+        }
+        SqliteAccountMaterialStore.Normalize(db, tx, account);
+        return true;
+    }
+
+    public SeasonLevelState? ClaimStage(long account, long character, uint season, uint bitMask, uint requiredLevel,
+        Func<uint, uint> levelOf, CashShopDelivery[] newItems, InventoryStackUpdate[] updates)
     {
         using SqliteConnection db = factory.Open();
         using SqliteTransaction tx = db.BeginTransaction(deferred: false);
@@ -190,16 +236,19 @@ public sealed class SqliteSeasonStore(SqliteConnectionFactory factory)
                 return null;
             }
         }
+        if (!Deliver(db, tx, account, character, $"season-stage:{account}:{season}:{requiredLevel}", newItems, updates))
+            return null;
         tx.Commit();
         return state with { ClaimedRewards = claimed, Revision = revision };
     }
 
     public SeasonLevelState? AcquireOath(
         long account,
+        long character,
         uint season,
         uint maxAcquisitions,
         Func<uint, uint> acquisitionCount,
-        uint itemId,
+        CashShopDelivery oath,
         byte[] characterName,
         uint createdAt)
     {
@@ -211,7 +260,7 @@ public sealed class SqliteSeasonStore(SqliteConnectionFactory factory)
         {
             return null;
         }
-        if (itemId == 0 || characterName.Length == 0)
+        if (oath.Item == 0 || characterName.Length == 0)
         {
             return null;
         }
@@ -224,7 +273,10 @@ public sealed class SqliteSeasonStore(SqliteConnectionFactory factory)
                 UPDATE account_season_level
                 SET acquisitions=$acq, revision=$revision
                 WHERE account_id=$a AND season=$s AND revision=$old
+                  AND NOT EXISTS (SELECT 1 FROM character_item WHERE character_id=$character AND item_id=$item)
                 """;
+            cmd.Parameters.AddWithValue("$character", character);
+            cmd.Parameters.AddWithValue("$item", oath.Item);
             cmd.Parameters.AddWithValue("$acq", acquisitions);
             cmd.Parameters.AddWithValue("$revision", revision);
             cmd.Parameters.AddWithValue("$a", account);
@@ -243,11 +295,13 @@ public sealed class SqliteSeasonStore(SqliteConnectionFactory factory)
             cmd.Parameters.AddWithValue("$a", account);
             cmd.Parameters.AddWithValue("$s", season);
             cmd.Parameters.AddWithValue("$ordinal", acquisitions);
-            cmd.Parameters.AddWithValue("$i", itemId);
+            cmd.Parameters.AddWithValue("$i", oath.Item);
             cmd.Parameters.AddWithValue("$t", createdAt);
             cmd.Parameters.AddWithValue("$name", characterName);
-            cmd.ExecuteNonQuery();
+            if (cmd.ExecuteNonQuery() != 1) return null;
         }
+        if (!Deliver(db, tx, account, character, $"season-oath:{account}:{season}:{acquisitions}", [oath], []))
+            return null;
         tx.Commit();
         return state with { Acquisitions = acquisitions, Revision = revision };
     }

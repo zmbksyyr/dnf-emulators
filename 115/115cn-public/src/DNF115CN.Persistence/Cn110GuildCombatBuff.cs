@@ -184,6 +184,51 @@ public sealed partial class Cn110GuildR28
         }
     }
 
+    /// <summary>
+    /// 角色面板只写守护石和有效期内的公会属性；教官另走 N1814，避免重复叠加。
+    /// 与 ReadHallNpcs 一致：优先旧表，缺行取扩展表，新公会默认有一级守护石。
+    /// </summary>
+    public Cn110GuildCombatBonus ActivePersistentCombatBonus(long characterId)
+    {
+        if (characterId <= 0) return Cn110GuildCombatBonus.Zero;
+        long now = clock.GetUtcNow().ToUnixTimeSeconds();
+        try
+        {
+            using var db = factory.Open();
+            long statUntil = 0;
+            int stoneLevel = 0;
+            using (var q = db.CreateCommand())
+            {
+                q.CommandText = """
+                    SELECT COALESCE(b.stat_until, 0), COALESCE(n.level, e.level, 1)
+                    FROM cn110_guild_member_r28 m
+                    JOIN cn110_guild_r28 g ON g.guild_id = m.guild_id
+                    LEFT JOIN cn110_guild_buff_r30 b ON b.guild_id = m.guild_id
+                    LEFT JOIN cn110_guild_npc_r30 n ON n.guild_id = m.guild_id AND n.npc = 'stone'
+                    LEFT JOIN cn110_guild_npc_ext_r30 e ON e.guild_id = m.guild_id AND e.npc_id = 400001060
+                    WHERE m.character_id = $c
+                    """;
+                q.Parameters.AddWithValue("$c", characterId);
+                using var reader = q.ExecuteReader();
+                if (!reader.Read()) return Cn110GuildCombatBonus.Zero;
+                statUntil = reader.GetInt64(0);
+                stoneLevel = reader.GetInt32(1);
+            }
+            Cn110GuildCombatBonus bonus = Cn110GuildCombatBonus.Zero;
+            if (stoneLevel >= 1)
+            {
+                int level = Math.Clamp(stoneLevel, 1, 5);
+                bonus = bonus.Combine(new Cn110GuildCombatBonus(120, 120, 120, 120, 0, 0, 0, 0, 0, $"守护石Lv{level}·四维+120"));
+            }
+            if (statUntil > now) bonus = bonus.Combine(StatBuffBonus);
+            return bonus;
+        }
+        catch (SqliteException)
+        {
+            return Cn110GuildCombatBonus.Zero;
+        }
+    }
+
     private string Buff(SqliteCommand q, long guild, bool leader, string input, long now)
     {
         if (guild == 0) return "需要公会成员身份。";

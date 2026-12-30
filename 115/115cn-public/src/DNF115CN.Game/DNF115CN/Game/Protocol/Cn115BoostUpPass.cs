@@ -189,7 +189,9 @@ public sealed class Cn115BoostUpPass
 			if (command.Word(0) == 1u)
 			{
 				byte mask = (byte)(command.Word(1) & 0xffu);
-				Update(character.AccountId, script, state =>
+				var owner = Cn110ProjectionIdentityR1680.Capture(connection, character);
+				if (!Cn110ProjectionIdentityR1680.Owns(connection, character, owner)) return true;
+				bool saved = Update(character.AccountId, script, state =>
 				{
 					CharacterState cs = GetOrCreate(state, character.Id);
 					byte updated = (byte)(cs.GuideMask | mask);
@@ -200,7 +202,14 @@ public sealed class Cn115BoostUpPass
 					cs.GuideMask = updated;
 					return true;
 				});
+				// Update returns false both for a duplicate mask and for failed optimistic writes.
+				if (!saved && (GetOrCreate(Load(character.AccountId, script).State, character.Id).GuideMask & mask) != mask)
+				{
+					await SendReplyAsync(connection, 681, ActivityClaimStatus.Conflict, [], ct);
+					return true;
+				}
 				await SendStateAsync(connection, character, script, ct);
+				if (!Cn110ProjectionIdentityR1680.Owns(connection, character, owner)) return true;
 				await SendReplyAsync(connection, 681, ActivityClaimStatus.Applied, [1u, mask], ct);
 				return true;
 			}

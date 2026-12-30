@@ -116,7 +116,7 @@ public sealed partial class Cn115QuestAdventure
                     throw new InvalidDataException("Ordinary party member level or fatigue is insufficient");
                 players.Add(player);
             }
-            var team = new Cn110OrdinaryPartyR175();
+            var team = new Cn110OrdinaryPartyR175() { OrdinaryMode = party.Options.Mode };
             string runId = Guid.NewGuid().ToString("N");
             Cn115PartyDirectory.Member[] ordered = party.Members.OrderBy(member => member.Seat).ToArray();
             for (int index = 0; index < ordered.Length; index++)
@@ -135,8 +135,20 @@ public sealed partial class Cn115QuestAdventure
                 team.Members.Add(new(member.Account, member.Character, member.Seat, member.Connection!,
                     players[index], state, member.Identity!.Value));
             }
+            long[]? couple = null;
+            if (profile.Id == Cn115Marriage.CoupleDungeonId)
+            {
+                string? error = null;
+                couple = ordered.Select(m => (long)m.Character).ToArray();
+                if (Marriage == null || Cn115PartyDirectory.HumanMemberCount(party) != 2 ||
+                    selection.Practice || selection.Difficulty != 2 || !Marriage.CheckCoupleDungeonMembers(couple, out error))
+                    throw new InvalidDataException(error ?? "夫妻副本需要恰好两名在线夫妻。");
+            }
             bool started = parties!.TryStartOrdinaryR175(leaderConnection, party, runId, () =>
             {
+                // Party identity has been rechecked under the directory lock; only now take both tickets.
+                if (couple != null && !Marriage!.ChargeCoupleDungeonTickets(couple, out var chargeError))
+                    throw new InvalidDataException(chargeError ?? "夫妻副本入场券不足。");
                 foreach (Cn110OrdinaryPartyR175.Participant member in team.Members)
                 {
                     member.Connection.QuestAdventure = member.State;
@@ -160,6 +172,8 @@ public sealed partial class Cn115QuestAdventure
                     peerTimeout.CancelAfter(TimeSpan.FromSeconds(3));
                     if (relayEntry && member.Connection != leaderConnection)
                         await PrepareRelayMemberEntryAsync(member, peerTimeout.Token);
+                    if (couple != null)
+                        await Marriage!.RefreshBagsPublicAsync(member.Connection, member.Character, peerTimeout.Token);
                     await SendOrdinaryPartyEntryR175Async(member, peerTimeout.Token);
                 }
                 catch (Exception ex) when (ex is IOException || (ex is OperationCanceledException oce && (Cn110PartyEntryProjectionR71.IsDisconnectedRecipient(oce, member.Connection, ct) || !ct.IsCancellationRequested)))
@@ -624,7 +638,7 @@ public sealed partial class Cn115QuestAdventure
                     throw new InvalidDataException("R175 roster row missing");
             }
         }
-        var team = new Cn110OrdinaryPartyR175();
+        var team = new Cn110OrdinaryPartyR175() { OrdinaryMode = requested.Options.Mode };
         var cohort = new Cn110OrdinaryPartyCohortR175(runId, team, requested.Server, requested.Channel,
             requested.Leader, requested.Options, requested.Selection, requested.PvfFingerprint,
             requested.RulesHash, requested.Roster);
@@ -665,6 +679,16 @@ public sealed partial class Cn115QuestAdventure
         return cohort;
     }
 
+    // Reconnect replaces seats and explicit leaves remove them under the cohort lock.
+    // Keep network I/O and identity checks outside it.
+    internal static Cn110OrdinaryPartyR175.Participant[] SnapshotMembersR175(
+        QuestAdventureState run, Cn110OrdinaryPartyR175 team)
+    {
+        object gate = Cn110OrdinaryPartyPersistenceR175.TryGetValue(run, out var binding)
+            ? binding.Cohort.Gate : team.Gate;
+        lock (gate) return team.Members.ToArray();
+    }
+
     private async Task OrdinaryPartyShareDeathR175(
         QuestAdventureState run, ushort actor, byte[] request, CancellationToken ct)
     {
@@ -675,7 +699,7 @@ public sealed partial class Cn115QuestAdventure
         if (cohort != null) { lock (cohort.Gate) cohort.SharingDeath = true; }
         try
         {
-            foreach (var member in team.Members.Where(member => member.Current && member.State.Loaded &&
+            foreach (var member in SnapshotMembersR175(run, team).Where(member => member.Current && member.State.Loaded &&
                 !ReferenceEquals(member.State, run) && member.State.Room == run.Room &&
                 member.State.Layer == run.Layer && !member.State.Dead.Contains(actor)).ToArray())
             {

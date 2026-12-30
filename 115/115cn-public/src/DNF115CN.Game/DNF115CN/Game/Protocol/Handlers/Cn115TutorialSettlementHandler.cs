@@ -90,7 +90,9 @@ public sealed class Cn115TutorialSettlementHandler : IGameMessageHandler
 			if (keys != null && keys.Length == 334)
 			{
 				CharacterRecord characterRecord = _characters.Find(valueOrDefault, valueOrDefault2);
-				if ((object)characterRecord != null && characterRecord.Level == 1)
+				bool confirmed = connection.TutorialConfirmationSaved && !connection.TutorialReturnSent &&
+					characterRecord is { Level: 2, TutorialCompleted: true };
+				if ((object)characterRecord != null && (characterRecord.Level == 1 || confirmed))
 				{
 					Cn115PacketCipher.Transform(keys, OpCode, frame.Span.Slice(13), encrypt: false);
 					byte[] array = _result.ToArray();
@@ -103,7 +105,8 @@ public sealed class Cn115TutorialSettlementHandler : IGameMessageHandler
 					byte[] array2 = buffer.ToArray();
 					byte[] padded = new byte[(array2.Length + 7) & -8];
 					array2.CopyTo(padded, 0);
-					CharacterRecord completed = (Odyssey != null && _progression != null && characterRecord.CreatedAsOdyssey)
+					CharacterRecord completed = confirmed ? characterRecord :
+						(Odyssey != null && _progression != null && characterRecord.CreatedAsOdyssey)
 						? (_progression.Store.CompleteTutorial(valueOrDefault, valueOrDefault2, Math.Max(_progression.MinimumTutorialFinalExperience, Odyssey.MinimumExperience(2))) ?? _progression.Complete(connection))
 						: _progression?.Complete(connection);
 					if (Odyssey != null && (object)completed != null && completed.CreatedAsOdyssey)

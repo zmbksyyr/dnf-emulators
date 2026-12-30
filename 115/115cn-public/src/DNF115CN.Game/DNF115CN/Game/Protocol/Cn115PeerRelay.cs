@@ -10,7 +10,7 @@ using Snapshot = DNF115CN.Game.Protocol.Cn115PartyDirectory.Snapshot;
 
 namespace DNF115CN.Game.Protocol;
 
-// N11 for ordinary human parties only. Every ordered pair has a distinct local
+// N11 for human peers. Raid squads own a separate relay instance. Every ordered pair has a distinct local
 // port. Only the port of the TCP peer's UDP source is learned, never a target
 // from the packet body, the launcher, or a client-supplied address.
 public sealed class Cn115PeerRelay : IDisposable
@@ -89,7 +89,11 @@ public sealed class Cn115PeerRelay : IDisposable
 
     // Replacing any connection/selection/seat invalidates all old paths. An
     // unchanged publication (for example a HUD refresh) preserves learned ports.
-    public bool TryBind(Snapshot party)
+    public bool TryBind(Snapshot party) => TryBind(party, 4);
+
+    internal bool TryBindRaid(Snapshot party) => TryBind(party, 8);
+
+    private bool TryBind(Snapshot party, int capacity)
     {
         lock (gate)
         {
@@ -104,10 +108,10 @@ public sealed class Cn115PeerRelay : IDisposable
                 Remove(party.Id);
             }
             if (party.Id is 0 or ushort.MaxValue || party.Closing || party.Options.Mode != 0 ||
-                party.Members.Length is < 2 or > 4) return false;
+                party.Members.Length < 2 || party.Members.Length > capacity) return false;
             var players = party.Members.ToArray();
             if (players.Length * (players.Length - 1) > count - (retired?.Count ?? 0) - teams.Values.Sum(t => t.Legs.Count) ||
-                players.Any(m => m.Account <= 0 || m.Character is <= 0 or >= ushort.MaxValue || m.Seat >= 4 ||
+                players.Any(m => m.Account <= 0 || m.Character is <= 0 or >= ushort.MaxValue || m.Seat >= capacity ||
                     m.Connection?.PeerAddress is not { } ip || !Unicast(ip)) ||
                 players.DistinctBy(m => m.Account).Count() != players.Length ||
                 players.DistinctBy(m => m.Character).Count() != players.Length ||

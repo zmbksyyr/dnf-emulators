@@ -292,7 +292,16 @@ public sealed partial class SqliteSpecialDungeonStore
 
     public bool AcknowledgePartyMemberR1725(
         SpecialDungeonOwner actor, string runId, string phase,
-        byte[] identity, byte[] response, bool rewardlessDeparture = false)
+        byte[] identity, byte[] response, bool rewardlessDeparture = false) =>
+        AcknowledgeMember(actor, runId, phase, identity, response, rewardlessDeparture, false);
+
+    // A recovered town grant has no live raid UI. Never synthesize card acknowledgements.
+    public bool DepartAfterRaidRewardRecovery(SpecialDungeonOwner actor, string runId) =>
+        FindReceipt(actor.Account, actor.Character, runId, PartyMemberKeyR1725("reward-deferred", actor.Character), [1]) != null &&
+        AcknowledgeMember(actor, runId, "departed", "town-recovery"u8.ToArray(), [1], false, true);
+
+    private bool AcknowledgeMember(SpecialDungeonOwner actor, string runId, string phase,
+        byte[] identity, byte[] response, bool rewardlessDeparture, bool recoveredInTown)
     {
         if (identity.Length is < 1 or > 65536 || response.Length is < 1 or > 2097152)
             throw new ArgumentException("Invalid party member acknowledgement");
@@ -307,6 +316,8 @@ public sealed partial class SqliteSpecialDungeonStore
             // It establishes the owned raid location; it is not a clear signal.
             "c2367" => PartyStartKeyR1729,
             "cleared" => PartyMemberKeyR1725("loaded", actor.Character),
+            "reward-deferred" => PartyMemberKeyR1725("reward-draw", actor.Character),
+            "departed" when recoveredInTown => PartyMemberKeyR1725("reward-commit", actor.Character),
             "result-open" => PartyMemberKeyR1725("reward-commit", actor.Character),
             "card-0" => PartyMemberKeyR1725("result-open", actor.Character),
             "card-1" => PartyMemberKeyR1725("card-0", actor.Character),

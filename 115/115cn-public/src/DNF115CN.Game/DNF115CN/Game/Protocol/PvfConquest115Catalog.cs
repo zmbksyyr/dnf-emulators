@@ -1729,21 +1729,15 @@ public sealed class PvfNightmareCatalog
 		return WeeklySlots[ActiveWeeklySlotIndex(now)];
 	}
 
-	public int ActiveChallengeSlotIndex(DateTimeOffset now)
-	{
-		DateTimeOffset dateTimeOffset = now.ToOffset(TimeSpan.FromHours(8)).AddHours(-6.0);
-		DateTimeOffset dateTimeOffset2 = RotationStart.ToOffset(TimeSpan.FromHours(8)).AddHours(-6.0);
-		int num = ((dateTimeOffset.Year - dateTimeOffset2.Year) * 12 + (dateTimeOffset.Month - dateTimeOffset2.Month)) % ChallengeSlots.Length;
-		if (num >= 0)
-		{
-			return num;
-		}
-		return num + ChallengeSlots.Length;
-	}
+	// 挑战的月度周期只用于发奖。未指定目标时默认首槽，另一个 Boss 可经 C12 直接选择。
+	public int ActiveChallengeSlotIndex(DateTimeOffset now) => 0;
 
-	public DungeonSlot ActiveChallengeSlot(DateTimeOffset now)
+	public DungeonSlot ActiveChallengeSlot(DateTimeOffset now) => ChallengeSlots[ActiveChallengeSlotIndex(now)];
+
+	public DungeonSlot? ChallengeSlotFor(uint selection)
 	{
-		return ChallengeSlots[ActiveChallengeSlotIndex(now)];
+		if (selection < (uint)ChallengeSlots.Length) return ChallengeSlots[(int)selection];
+		return ChallengeSlots.FirstOrDefault(slot => (uint)slot.DungeonId == selection);
 	}
 
 	public static string MonthlyPeriod(DateTimeOffset now)

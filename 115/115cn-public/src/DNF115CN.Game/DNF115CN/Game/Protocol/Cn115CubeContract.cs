@@ -48,7 +48,7 @@ public sealed class Cn115CubeContract(SqliteCubeContractStore selections, Sqlite
 		return selections.Select(character.AccountId, character.Id, 97, request.Selection, clock.GetUtcNow().ToUnixTimeMilliseconds(), catalog.SelectionCooldownMilliseconds, run, catalog.DungeonChanges, key, new byte[2] { request.Opaque, request.Selection }, CubeContractCn115.Reply(request));
 	}
 
-	public bool Consume(CharacterRecord character, SkillMaterialRequestCn115 request)
+	public bool Consume(CharacterRecord character, SkillMaterialRequestCn115 request, (ushort Sequence, byte[] Identity)? cast = null)
 	{
 		if (request.List != 0 || request.Entries.Count != 1)
 		{
@@ -67,7 +67,7 @@ public sealed class Cn115CubeContract(SqliteCubeContractStore selections, Sqlite
 		{
 			return false;
 		}
-		return items.ConsumeSharedMaterials(character.AccountId, character.Id, new Dictionary<uint, uint> { [skillMaterialEntryCn.Item] = skillMaterialEntryCn.Count }, new CubeContractConsumption(97, b, clock.GetUtcNow().ToUnixTimeSeconds()));
+		return items.ConsumeSharedMaterials(character.AccountId, character.Id, new Dictionary<uint, uint> { [skillMaterialEntryCn.Item] = skillMaterialEntryCn.Count }, new CubeContractConsumption(97, b, clock.GetUtcNow().ToUnixTimeSeconds()), cast);
 	}
 
 	public async Task SendSnapshotAsync(GameConnectionState connection, long account, long character, CancellationToken ct)

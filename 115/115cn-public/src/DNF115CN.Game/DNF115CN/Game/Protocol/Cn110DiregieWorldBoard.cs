@@ -109,7 +109,7 @@ public sealed partial class Cn115RaidPreparation
 		bool EnterHardPhase4 = false,
 		bool WithdrawReenterHardPhase4 = false);
 
-	private sealed class DiregieObjectState
+	private sealed class DiregieObjectState(DiregieWorldState world)
 	{
 		public uint Instance;
 
@@ -125,7 +125,7 @@ public sealed partial class Cn115RaidPreparation
 
 		public DateTimeOffset? SpawnAt;
 
-		public long MaxHp = 10000;
+		public long MaxHp = world.ObjectMaxHp;
 
 		public long CureHp { get; set; }
 
@@ -274,8 +274,13 @@ public sealed partial class Cn115RaidPreparation
 		public bool EatApplied;
 	}
 
-	private sealed class DiregieWorldState
+	private sealed class DiregieWorldState(uint nativeFilter)
 	{
+		// 固定本次攻坚的倍率；新生对象、首发 N2788、重连快照和机制阈值共用。
+		public int HpScalePercent { get; } = 100 + ParseRaidExtraHpPercent(nativeFilter);
+		public int ObjectMaxHp => 100 * HpScalePercent;
+		public long ScaleHp(long baseHp) => checked(baseHp * HpScalePercent / 100L);
+
 		public long BaseDeadline;
 
 		public int Phase = 1;
@@ -2241,7 +2246,7 @@ public sealed partial class Cn115RaidPreparation
 				{
 					isHardFinalBody = true;
 					hardFinalRemainingHp = Math.Max(0L, primary.EffectiveMaxHp - primary.TotalDamage);
-					const long HardShortcutHpThreshold = 100L;
+					long HardShortcutHpThreshold = world.ScaleHp(100L);
 					if (hardFinalRemainingHp <= HardShortcutHpThreshold)
 					{
 						hardShortcutReached = true;
@@ -2263,7 +2268,7 @@ public sealed partial class Cn115RaidPreparation
 					}
 					// 普通二阶段 100004600（obj 100）50% 血量触发 [DELEZIE CONSUMING] 解锁（防止 31% 锁血）
 					if (world.Difficulty == "normal" && world.Phase == 2 && primary.Index == 100u
-						&& !world.NormalPhase2ConsumingTriggered && hardFinalRemainingHp <= 5000L && primary.TotalDamage < primary.EffectiveMaxHp)
+						&& !world.NormalPhase2ConsumingTriggered && hardFinalRemainingHp <= world.ScaleHp(5000L) && primary.TotalDamage < primary.EffectiveMaxHp)
 					{
 						world.NormalPhase2ConsumingTriggered = true;
 						DateTimeOffset restoreAt = now.AddSeconds(6);
@@ -3688,7 +3693,7 @@ public sealed partial class Cn115RaidPreparation
 		}
 		string normalized = difficulty == "hard" || difficulty == "single" ? difficulty : "normal";
 		DateTimeOffset baseAt = DateTimeOffset.FromUnixTimeSeconds(deadline);
-		DiregieWorldState state = new DiregieWorldState
+		DiregieWorldState state = new DiregieWorldState(raids.FindRun(runKey)?.Options.NativeFilter ?? 0u)
 		{
 			BaseDeadline = deadline,
 			NextInstance = 11,
@@ -3727,7 +3732,7 @@ public sealed partial class Cn115RaidPreparation
 			{
 				Due = spawnAt,
 				Opcode = DiregieWorldCn115.Gates,
-				Body = DiregieWorldCn115.EncodeObjectHp(hardHp),
+				Body = DiregieWorldCn115.EncodeObjectHp(hardHp, state.ObjectMaxHp),
 				Note = $"hard phase1 object hp rows={hardHp.Length}"
 			});
 			state.Outbox.Add(new DiregieOutboxPacket
@@ -3748,7 +3753,7 @@ public sealed partial class Cn115RaidPreparation
 			{
 				uint inst = (uint)(i + 1);
 				DiregieWorldCn115.ObjectRow row = DiregieWorldCn115.BuildObject(inst, 0u, idx[i], nodes[i], faces[i], i == 0 ? 0 : 8, -1);
-				state.Objects.Add(new DiregieObjectState
+				state.Objects.Add(new DiregieObjectState(state)
 				{
 					Instance = inst,
 					Index = idx[i],
@@ -3763,7 +3768,7 @@ public sealed partial class Cn115RaidPreparation
 		{
 			foreach (DiregieWorldCn115.ObjectRow row in DiregieWorldCn115.OpeningObjects())
 			{
-				state.Objects.Add(new DiregieObjectState
+				state.Objects.Add(new DiregieObjectState(state)
 				{
 					Instance = row.Instance,
 					Index = row.Index,
@@ -3781,7 +3786,7 @@ public sealed partial class Cn115RaidPreparation
 			state.NextIslandTickAt = baseAt.AddSeconds(30);
 		}
 		diregieWorlds[runKey] = state;
-		log.Write(ProtocolLogLevel.Info, "RAID", $"Diregie world state init difficulty={normalized} base={deadline} objects={state.Objects.Count} outbox={state.Outbox.Count}");
+		log.Write(ProtocolLogLevel.Info, "RAID", $"Diregie world state init difficulty={normalized} hpScalePercent={state.HpScalePercent} base={deadline} objects={state.Objects.Count} outbox={state.Outbox.Count}");
 		return state;
 	}
 
@@ -3868,7 +3873,7 @@ public sealed partial class Cn115RaidPreparation
 		DiregieWorldCn115.ObjectRow row = DiregieWorldCn115.BuildObject(inst, 0u, index, node, face, aiKind, -1, flag1, inf0, inf1, inf2);
 		rows.Add(row);
 		owners.Add(new DiregieWorldCn115.LocationRow(node, 0, DiregieWorldCn115.DefaultState, (int)inst));
-		DiregieObjectState obj = new DiregieObjectState
+		DiregieObjectState obj = new DiregieObjectState(state)
 		{
 			Instance = inst,
 			Index = index,
@@ -4100,7 +4105,7 @@ public sealed partial class Cn115RaidPreparation
 							});
 							if (obj100 != null)
 							{
-								obj100.CureHp = Math.Min(30000L, obj100.CureHp + 10000L);
+								obj100.CureHp = Math.Min(world.ScaleHp(30000L), obj100.CureHp + world.ObjectMaxHp);
 								world.Outbox.Add(new DiregieOutboxPacket
 								{
 									Due = pendingConsume.EatDue,
@@ -4230,7 +4235,7 @@ public sealed partial class Cn115RaidPreparation
 					DiregieWorldCn115.ObjectRow lure = DiregieWorldCn115.BuildObject(bm.LureInstance, 0u, bm.LureIndex, bm.LureNode, bm.LureFace, 8, -1);
 					boss.Node = bm.TargetNode;
 					boss.Body = (byte[])moved.Body.Clone();
-					world.Objects.Add(new DiregieObjectState
+					world.Objects.Add(new DiregieObjectState(world)
 					{
 						Instance = bm.LureInstance,
 						Index = bm.LureIndex,
@@ -4615,7 +4620,7 @@ public sealed partial class Cn115RaidPreparation
 		uint inst = (uint)world.NextInstance++;
 		bool isCore = IsDiregieCoreIndex(index);
 		DiregieWorldCn115.ObjectRow row = DiregieWorldCn115.BuildObject(inst, 0u, index, (uint)chosen, DiregiePhase2Face(index), isCore ? 2 : 8, isCore ? 64 : -1);
-		world.Objects.Add(new DiregieObjectState
+		world.Objects.Add(new DiregieObjectState(world)
 		{
 			Instance = inst,
 			Index = index,
@@ -4641,7 +4646,7 @@ public sealed partial class Cn115RaidPreparation
 				DiregieWorldCn115.ObjectRow subRow = DiregieWorldCn115.BuildObject(subInst, 0u, 115u, (uint)sn, 72, 8, -1);
 				rows.Add(subRow);
 				ownerRows.Add(new DiregieWorldCn115.LocationRow((uint)sn, 0, DiregieWorldCn115.DefaultState, (int)subInst));
-				world.Objects.Add(new DiregieObjectState
+				world.Objects.Add(new DiregieObjectState(world)
 				{
 					Instance = subInst,
 					Index = 115u,
@@ -4676,7 +4681,7 @@ public sealed partial class Cn115RaidPreparation
 			Due = due,
 			Opcode = DiregieWorldCn115.Gates,
 			Instance = inst,
-			Body = DiregieWorldCn115.EncodeObjectHp(new[] { checked((int)inst) }),
+			Body = DiregieWorldCn115.EncodeObjectHp(new[] { checked((int)inst) }, world.ObjectMaxHp),
 			Note = note + $" object hp instance={inst} index={index}"
 		});
 		world.Outbox.Add(new DiregieOutboxPacket
@@ -5704,7 +5709,7 @@ public sealed partial class Cn115RaidPreparation
 			{
 				Due = summonAt,
 				Opcode = DiregieWorldCn115.Gates,
-				Body = DiregieWorldCn115.EncodeObjectHp(hpInstances),
+				Body = DiregieWorldCn115.EncodeObjectHp(hpInstances, world.ObjectMaxHp),
 				Note = $"hard phase2 object hp rows={hpInstances.Count}"
 			});
 		}
@@ -5748,7 +5753,7 @@ public sealed partial class Cn115RaidPreparation
 		{
 			uint inst100 = (uint)world.NextInstance++;
 			DiregieWorldCn115.ObjectRow built100 = DiregieWorldCn115.BuildObject(inst100, 0u, 100u, 77u, -1, DiregieWorldCn115.AiAfterDealConsuming, -1, flag1: 0);
-			obj100 = new DiregieObjectState
+			obj100 = new DiregieObjectState(world)
 			{
 				Instance = inst100,
 				Index = 100u,
@@ -5780,8 +5785,8 @@ public sealed partial class Cn115RaidPreparation
 				old.Cancelled = true;
 			}
 		}
-		obj100.MaxHp = 10000L;
-		obj100.CureHp = 30000L;
+		obj100.MaxHp = world.ObjectMaxHp;
+		obj100.CureHp = world.ScaleHp(30000L);
 		obj100.TotalDamage = 0;
 		obj100.HpLockIndex = -1;
 		Array.Clear(obj100.PartyDamage);
@@ -5823,7 +5828,7 @@ public sealed partial class Cn115RaidPreparation
 			Opcode = DiregieWorldCn115.Gates,
 			Instance = obj100.Instance,
 			Body = DiregieWorldCn115.EncodeObjectHp(new[] { obj100.ToObjectHpRow() }),
-			Note = "hard phase4 reset obj100 hp 10000 cureHp 30000"
+			Note = $"hard phase4 reset obj100 hp {obj100.MaxHp} cureHp {obj100.CureHp}"
 		});
 
 		DiregieWorldCn115.BuffRow[] phase4Buffs =
@@ -6105,7 +6110,7 @@ public sealed partial class Cn115RaidPreparation
 			DiregieWorldCn115.ObjectRow row = DiregieWorldCn115.BuildObject(inst, 0u, spec.Index, (uint)chosen, spec.Face, 8, -1);
 			spawns.Add(row);
 			spawnOwners.Add(new DiregieWorldCn115.LocationRow((uint)chosen, 0, DiregieWorldCn115.DefaultState, (int)inst));
-			world.Objects.Add(new DiregieObjectState
+			world.Objects.Add(new DiregieObjectState(world)
 			{
 				Instance = inst,
 				Index = spec.Index,
@@ -6128,7 +6133,7 @@ public sealed partial class Cn115RaidPreparation
 			{
 				Due = summonAt,
 				Opcode = DiregieWorldCn115.Gates,
-				Body = DiregieWorldCn115.EncodeObjectHp(objectHpInstances),
+				Body = DiregieWorldCn115.EncodeObjectHp(objectHpInstances, world.ObjectMaxHp),
 				Note = $"phase2 object hp rows={objectHpInstances.Count}"
 			});
 		}
@@ -6327,16 +6332,13 @@ public sealed partial class Cn115RaidPreparation
 			bool delivered = false;
 			foreach (Cn115RaidDirectory.Member member in group.Where(Current))
 			{
-				await SendRaidPartyNetworkPreludeAsync(group, member, raid.Key, "Diregie", ct, sendAppearances: true).ConfigureAwait(false);
-				if (await TrySend(member.Connection!, 0, 9, body, ct).ConfigureAwait(false))
+				if (!await SendRaidPartyNetworkPreludeAsync(group, member, raid.Key, "Diregie", ct, party: myParty).ConfigureAwait(false)) continue;
+				if (await TrySend(member.Connection!, 0, 9, body, ct).ConfigureAwait(false) && member.Connection == c)
 				{
 					delivered = true;
 				}
 			}
-			if (delivered)
-			{
-				await TrySend(c, 1, 12, new byte[1] { 1 }, ct).ConfigureAwait(false);
-			}
+			await TrySend(c, 1, 12, delivered ? new byte[1] { 1 } : LegionCommandCn115.Failure(MistPartyWire.FailureCode), ct).ConfigureAwait(false);
 			log.Write(ProtocolLogLevel.Info, "RAID", $"Diregie C12 party roster party={myParty} leaderSeat={leaderSeat} members={group.Length} bytes={body.Length}", c.ConnectionId);
 		}
 		catch (Exception ex) when (ex is InvalidDataException or ArgumentException or OverflowException)
@@ -6380,7 +6382,7 @@ public sealed partial class Cn115RaidPreparation
 		// 仅在真实断线重连或跨连接重绑战斗/安全区房间时重推小队 N11/N9，禁止在常规战斗或等候室每包轰炸 N9/N11。
 		if (group.Length > 1 && (justReconnected || hasActiveCombat || teammatesInField))
 		{
-			await SendRaidPartyNetworkPreludeAsync(group, selfMember, raid.Key, "Diregie-Reconnect", ct, sendAppearances: true).ConfigureAwait(false);
+			if (!await SendRaidPartyNetworkPreludeAsync(group, selfMember, raid.Key, "Diregie-Reconnect", ct, party: party).ConfigureAwait(false)) return;
 			PartyCn115.CreateRequest partyOpts = new PartyCn115.CreateRequest(0, 0, Encoding.ASCII.GetBytes($"Party : {party}"), checked((byte)Math.Max(group.Length, 4)), uint.MaxValue, 5, 0, 0, 0, 0, new byte[8] { 7, 7, 7, 7, 7, 7, 7, 7 }, 0u, 0u, 0, 0, 0u);
 			byte leaderSeat = ResolveRaidSquadLeaderSeat(group, run.Leader);
 			byte[] rosterBody = PartyCn115.EncodeRoster(
@@ -6401,7 +6403,7 @@ public sealed partial class Cn115RaidPreparation
 			{
 				if (peer.Character != character)
 				{
-					await SendRaidPartyNetworkPreludeAsync(group, peer, raid.Key, "Diregie-PeerReconnect", ct, sendAppearances: false).ConfigureAwait(false);
+					await SendRaidPartyNetworkPreludeAsync(group, peer, raid.Key, "Diregie-PeerReconnect", ct, sendAppearances: false, party: party).ConfigureAwait(false);
 				}
 			}
 		}

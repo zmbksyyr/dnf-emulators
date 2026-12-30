@@ -220,7 +220,7 @@ public sealed partial class Cn115RaidPreparation
                 lobby.SingleWeekDungeonId = route.DungeonId;
                 lobby.SingleSavePoint = route.StartSavePoint;
                 lobby.Nodes.Clear();
-                lobby.Nodes[route.BossLocId] = new MichaelaNodeState(lobby.NextObjectInstanceId++, route.BossNode);
+                lobby.Nodes[route.BossLocId] = new MichaelaNodeState(lobby.NextObjectInstanceId++, route.BossNode, lobby.ExtraHpPercent);
             }
             return;
         }
@@ -235,7 +235,7 @@ public sealed partial class Cn115RaidPreparation
                 if (!matchPhases.TryGetValue(phaseKey, out var defs)) continue;
                 foreach (var def in defs)
                 {
-                    var node = new MichaelaNodeState(lobby.NextObjectInstanceId++, def)
+                    var node = new MichaelaNodeState(lobby.NextObjectInstanceId++, def, lobby.ExtraHpPercent)
                     {
                         Blocked = phaseKey > 1,
                     };

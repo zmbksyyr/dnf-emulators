@@ -59,43 +59,18 @@ public sealed class Cn110MichaelaSingleAwardsR1730(
     }
 
     public SpecialDungeonCommitResult? Settle(
+        SpecialDungeonOwner actor, string runId, DateTimeOffset now, Random random, string difficulty = "normal") =>
+        TrySettle(actor, runId, now, random, difficulty).Commit;
+
+    internal Cn110RaidRewardClaim.Result TrySettle(
         SpecialDungeonOwner actor, string runId, DateTimeOffset now, Random random, string difficulty = "normal")
     {
         FrozenDraw draw = Freeze(actor, runId, random, difficulty);
-        Cn115ContentRewards.Delivery? delivery = rewards.AllocateWithMail(
-            inventory.List(actor.Account, actor.Character), draw.Items,
-            rewards.AvatarLastSlot(actor.Account, actor.Character));
-        if (delivery == null) return null;
-        uint goldBefore = checked((uint)inventory.Gold(actor.Account, actor.Character));
-        if ((ulong)goldBefore + delivery.Direct.Gold > uint.MaxValue) return null;
-
-        DungeonAccessSettings currentAccess = access?.Invoke() ?? new DungeonAccessSettings();
-        int clearLimit = currentAccess.IgnoreRewardLimits ? int.MaxValue : currentAccess.WeeklyLimit(1);
-        int rewardLimit = currentAccess.RewardLimit(1);
-        string week = DazzlementStash.Week(now);
-        int clearBefore = runs.Usage(actor.Account, actor.Character, Content, week, "clear", -1);
-        int rewardBefore = runs.Usage(actor.Account, actor.Character, Content, week, "reward", -1);
-        if (clearBefore >= clearLimit || rewardBefore >= rewardLimit) return null;
-        long sent = now.ToUnixTimeSeconds();
-        Guid mail = new(SHA256.HashData(
-            Encoding.UTF8.GetBytes($"michaela-single-mail:{runId}:{actor.Character}")).AsSpan(0, 16));
-        var economy = new SpecialDungeonEconomy(
-            actor, goldBefore, 0, delivery.Direct.Gold,
-            Array.Empty<EquipmentMaterialConsumption>(),
-            Array.Empty<EquipmentSharedConsumption>(),
-            delivery.Direct.Inventory.NewItems,
-            delivery.Direct.Inventory.Updates,
-            [
-                new SpecialDungeonUsage(week, "clear", -1, 1, clearLimit, clearBefore),
-                new SpecialDungeonUsage(week, "reward", -1, 1, rewardLimit, rewardBefore)
-            ])
-        {
-            Mail = delivery.Mail.Length == 0 ? null :
-                new SpecialDungeonMail(mail, "米歇尔单人攻坚奖励", sent, checked(sent + 2592000), delivery.Mail)
-        };
-        byte[] claim = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(draw));
-        return Cn110PartyMemberEconomyR1725.CommitReward(
-            runs, inventory, actor, runId, claim, [1], [economy]);
+        return Cn110RaidRewardClaim.Pay(runs, inventory, actor, runId, Content,
+            difficulty, now, access?.Invoke() ?? new DungeonAccessSettings(),
+            SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(draw)),
+            () => rewards.AllocateWithMail(inventory.List(actor.Account, actor.Character), draw.Items,
+                rewards.AvatarLastSlot(actor.Account, actor.Character)));
     }
 
     public bool Presented(SpecialDungeonOwner actor, string runId, byte[] identity)

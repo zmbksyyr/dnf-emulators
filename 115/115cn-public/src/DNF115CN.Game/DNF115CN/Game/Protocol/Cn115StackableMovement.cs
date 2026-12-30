@@ -31,6 +31,16 @@ public sealed class Cn115StackableMovement(SqliteInventoryStore store, Cn115Shop
 			{
 				return null;
 			}
+			// Finish a whole-stack drag before C20 sort. Keep the original identity for replay.
+			if (move.Count == 0 && move.Item == 0 && source2 == null &&
+				inventoryItemRecord is { State.Length: 212 } origin && origin.Item == move.OtherItem)
+			{
+				uint quantity = BinaryPrimitives.ReadUInt32LittleEndian(origin.State.AsSpan(6));
+				response = ItemMoveCn115.BuildSuccess(move with
+				{
+					Slot = move.OtherSlot, OtherSlot = move.Slot, Item = move.OtherItem, OtherItem = 0, Count = quantity
+				}, Convert.FromHexString(options.EquipmentMoveTrailerHex));
+			}
 			if (!store.Swap(character.AccountId, character.Id, new ItemAddress(move.Bag, move.Slot), move.Item, new ItemAddress(move.OtherBag, move.OtherSlot), move.OtherItem, (InventoryItemRecord item, ItemAddress address) =>
 			{
 				if (item.State.Length == 212)

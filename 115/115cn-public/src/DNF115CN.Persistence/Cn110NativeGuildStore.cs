@@ -586,6 +586,11 @@ public sealed partial class Cn110GuildR28
 				List<NativeGuildRankInfo> ranks = ReadRanks(val, @int);
 				List<NativeGuildBenefitState> guildBenefits = ReadActiveBenefits(val, @int, 0L, num);
 				List<NativeGuildBenefitState> personalBenefits = ReadActiveBenefits(val, @int, character, num);
+				// 守护石是公会常驻福利，按已生效等级投影一次，不写入计时福利表。
+				int stoneBenefitId = 1003 + (hallRank - 1) * 5;
+				guildBenefits.RemoveAll(b => b.BenefitId is 1003 or 1008 or 1013 or 1018 or 1023);
+				guildBenefits.Add(new NativeGuildBenefitState(stoneBenefitId, 1, 0L));
+				guildBenefits.Sort((a, b) => a.BenefitId.CompareTo(b.BenefitId));
 				NativeGuildNpcState coachNpc = list.FirstOrDefault((NativeGuildNpcState n) => n.NpcId == 400001064) ?? new NativeGuildNpcState(400001064, 1, 0L, 0L);
 				byte[] trainerBuffStates = BuildTrainerBuffStates(val, @int, character, coachNpc, num);
 				uint num4 = CountCharacterInventoryItem(val, null, character, 490011648u);
@@ -2652,6 +2657,46 @@ public sealed partial class Cn110GuildR28
 		}
 	}
 
+	// C347 is a preflight only. Recheck inside C348/C350 transactions: a
+	// successful preflight is not permission to join later or on another character.
+	public ushort CheckJoinEligibility(long character)
+	{
+		using var db = factory.Open();
+		EnsureTables(db);
+		using var tx = db.BeginTransaction(deferred: true);
+		return CheckJoinEligibility(db, tx, character);
+	}
+
+	private ushort CheckJoinEligibility(SqliteConnection db, SqliteTransaction tx, long character)
+	{
+		using var cmd = db.CreateCommand();
+		cmd.Transaction = tx;
+		cmd.CommandText = """
+			SELECT CASE
+			 WHEN NOT EXISTS(SELECT 1 FROM character WHERE character_id=$c) THEN 45
+			 WHEN EXISTS(SELECT 1 FROM cn110_guild_member_r28 WHERE character_id=$c) THEN 21
+			 WHEN EXISTS(SELECT 1 FROM cn110_guild_wait_r28 WHERE character_id=$c AND until_day>$day) THEN 104
+			 ELSE 0 END
+			""";
+		cmd.Parameters.AddWithValue("$c", character);
+		cmd.Parameters.AddWithValue("$day", CurrentDayString());
+		return Convert.ToUInt16(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+	}
+
+	private static void ClearJoinState(SqliteConnection db, SqliteTransaction tx, long character)
+	{
+		using var cmd = db.CreateCommand();
+		cmd.Transaction = tx;
+		cmd.CommandText = """
+			DELETE FROM cn110_guild_request_r28 WHERE character_id=$c;
+			DELETE FROM cn110_guild_request_msg_r30 WHERE character_id=$c;
+			DELETE FROM cn110_guild_proposal_r28 WHERE character_id=$c;
+			DELETE FROM cn110_guild_wait_r28 WHERE character_id=$c;
+			""";
+		cmd.Parameters.AddWithValue("$c", character);
+		cmd.ExecuteNonQuery();
+	}
+
 	public (bool Success, ushort ErrorCode, bool InstantJoined, long GuildId, string GuildName) SubmitJoinRequest(long applicantCharacterId, long guildId, string guildName, string applyMessage)
 	{
 		SqliteConnection val = factory.Open();
@@ -2661,9 +2706,10 @@ public sealed partial class Cn110GuildR28
 			SqliteTransaction val2 = val.BeginTransaction(false);
 			try
 			{
-				if (GetGuildIdInTx(val, val2, applicantCharacterId).HasValue)
+				ushort eligibility = CheckJoinEligibility(val, val2, applicantCharacterId);
+				if (eligibility != 0)
 				{
-					return (Success: false, ErrorCode: 21, InstantJoined: false, GuildId: 0L, GuildName: "");
+					return (Success: false, ErrorCode: eligibility, InstantJoined: false, GuildId: 0L, GuildName: "");
 				}
 				long num = guildId;
 				string item = guildName;
@@ -2720,6 +2766,7 @@ public sealed partial class Cn110GuildR28
 						val5.Parameters.AddWithValue("$g", (object)num);
 						val5.Parameters.AddWithValue("$now", (object)num2);
 						((DbCommand)(object)val5).ExecuteNonQuery();
+						ClearJoinState(val, val2, applicantCharacterId);
 						((DbTransaction)(object)val2).Commit();
 						return (Success: true, ErrorCode: 0, InstantJoined: true, GuildId: num, GuildName: item);
 					}
@@ -2786,7 +2833,7 @@ public sealed partial class Cn110GuildR28
 					((DbCommand)(object)val3).CommandText = ((guildId > 0) ? "DELETE FROM cn110_guild_request_r28 WHERE guild_id=$g AND character_id=$c AND invite=0" : "DELETE FROM cn110_guild_request_r28 WHERE character_id=$c AND invite=0");
 					val3.Parameters.AddWithValue("$g", (object)guildId);
 					val3.Parameters.AddWithValue("$c", (object)applicantCharacterId);
-					((DbCommand)(object)val3).ExecuteNonQuery();
+					if (((DbCommand)(object)val3).ExecuteNonQuery() == 0) return false;
 				}
 				finally
 				{
@@ -2874,23 +2921,24 @@ public sealed partial class Cn110GuildR28
 				{
 					return new NativeGuildOpResult(Success: false, 38, 0L, 0L);
 				}
-				if (GetGuildIdInTx(val, val2, applicantCharacterId).HasValue)
+				using (var pending = val.CreateCommand())
 				{
-					SqliteCommand val3 = val.CreateCommand();
-					try
+					pending.Transaction = val2;
+					pending.CommandText = "SELECT 1 FROM cn110_guild_request_r28 WHERE guild_id=$g AND character_id=$c AND invite=0";
+					pending.Parameters.AddWithValue("$g", guildIdInTx.Value);
+					pending.Parameters.AddWithValue("$c", applicantCharacterId);
+					if (pending.ExecuteScalar() == null) return new(false, 45, guildIdInTx.Value, applicantCharacterId);
+				}
+				ushort eligibility = CheckJoinEligibility(val, val2, applicantCharacterId);
+				if (eligibility != 0)
+				{
+					if (eligibility == 21)
 					{
-						val3.Transaction = val2;
-						((DbCommand)(object)val3).CommandText = "DELETE FROM cn110_guild_request_r28 WHERE guild_id=$g AND character_id=$c";
-						val3.Parameters.AddWithValue("$g", (object)guildIdInTx.Value);
-						val3.Parameters.AddWithValue("$c", (object)applicantCharacterId);
-						((DbCommand)(object)val3).ExecuteNonQuery();
-						((DbTransaction)(object)val2).Commit();
-						return new NativeGuildOpResult(Success: false, 39, guildIdInTx.Value, applicantCharacterId);
+						ClearJoinState(val, val2, applicantCharacterId);
+						val2.Commit();
+						eligibility = 39;
 					}
-					finally
-					{
-						((IDisposable)val3)?.Dispose();
-					}
+					return new(false, eligibility, guildIdInTx.Value, applicantCharacterId);
 				}
 				long num = Math.Max(1L, clock.GetUtcNow().ToUnixTimeSeconds());
 				SqliteCommand val4 = val.CreateCommand();
@@ -2910,30 +2958,7 @@ public sealed partial class Cn110GuildR28
 				{
 					((IDisposable)val4)?.Dispose();
 				}
-				SqliteCommand val5 = val.CreateCommand();
-				try
-				{
-					val5.Transaction = val2;
-					((DbCommand)(object)val5).CommandText = "DELETE FROM cn110_guild_request_r28 WHERE character_id=$c";
-					val5.Parameters.AddWithValue("$c", (object)applicantCharacterId);
-					((DbCommand)(object)val5).ExecuteNonQuery();
-				}
-				finally
-				{
-					((IDisposable)val5)?.Dispose();
-				}
-				SqliteCommand val6 = val.CreateCommand();
-				try
-				{
-					val6.Transaction = val2;
-					((DbCommand)(object)val6).CommandText = "DELETE FROM cn110_guild_request_msg_r30 WHERE character_id=$c";
-					val6.Parameters.AddWithValue("$c", (object)applicantCharacterId);
-					((DbCommand)(object)val6).ExecuteNonQuery();
-				}
-				finally
-				{
-					((IDisposable)val6)?.Dispose();
-				}
+				ClearJoinState(val, val2, applicantCharacterId);
 				((DbTransaction)(object)val2).Commit();
 				return new NativeGuildOpResult(Success: true, 0, guildIdInTx.Value, applicantCharacterId);
 			}
@@ -2973,7 +2998,7 @@ public sealed partial class Cn110GuildR28
 					((DbCommand)(object)val3).CommandText = "DELETE FROM cn110_guild_request_r28 WHERE guild_id=$g AND character_id=$c AND invite=0";
 					val3.Parameters.AddWithValue("$g", (object)guildIdInTx.Value);
 					val3.Parameters.AddWithValue("$c", (object)applicantCharacterId);
-					((DbCommand)(object)val3).ExecuteNonQuery();
+					if (((DbCommand)(object)val3).ExecuteNonQuery() == 0) return new(false, 45, guildIdInTx.Value, applicantCharacterId);
 				}
 				finally
 				{

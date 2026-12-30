@@ -13,7 +13,7 @@ public sealed class Cn110ArmoryCosts(SqliteInventoryStore store, Cn115ShopInvent
     public sealed record Payment(Cn115EquipmentCosts.Plan Bag, EquipmentMaterialConsumption[] Vault);
 
     // Use ordinary/shared materials first, then owned vault slots. Gold keeps the existing explicit option.
-    public Payment Quote(CharacterRecord character, IReadOnlyList<InventoryItemRecord> items, IReadOnlyDictionary<uint, long> costs, bool allowAccountGold = true)
+    public Payment Quote(CharacterRecord character, IReadOnlyList<InventoryItemRecord> items, IReadOnlyDictionary<uint, long> costs, bool allowAccountGold = true, bool preferAccountVaultGold = false)
     {
         if (alternatives != null) return alternatives.Quote(store, delivery, options, storage, character, items, costs, allowAccountGold);
         var vault = storage?.Read(character.AccountId, character.Id);
@@ -42,7 +42,7 @@ public sealed class Cn110ArmoryCosts(SqliteInventoryStore store, Cn115ShopInvent
                 if (missing == 0) break;
             }
         }
-        return new(new Cn115EquipmentCosts(store, delivery, options).Quote(character, items, remaining, allowAccountGold && options.ArmoryUseAccountVaultGold), consumed.ToArray());
+        return new(new Cn115EquipmentCosts(store, delivery, options).Quote(character, items, remaining, allowAccountGold && options.ArmoryUseAccountVaultGold, allowAccountGold && options.ArmoryUseAccountVaultGold && preferAccountVaultGold), consumed.ToArray());
     }
 
     public static InventoryItemRecord[] AfterPayment(IEnumerable<InventoryItemRecord> owned, IEnumerable<EquipmentMaterialConsumption> payment)

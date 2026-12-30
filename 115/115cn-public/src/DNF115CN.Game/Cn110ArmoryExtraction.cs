@@ -91,6 +91,8 @@ public sealed class Cn110ArmoryExtraction(SqliteInventoryStore store, Cn110Armor
         var request = Parse(identity);
         var replay = store.FindUse(character.AccountId, character.Id, key, identity);
         if (replay != null) return replay;
+        if (Cn115HolyEquipmentCatalog.IsBaseItem(request.Source))
+            throw new InvalidDataException("Permanent holy equipment cannot be consumed by extraction");
         var recipe = catalog.Find(request.Source);
         int used = limited ? counters.Used(character.AccountId, character.Id) : 0;
         if (used < 0 || (long)used + request.Count > catalog.Maximum) throw new InvalidDataException("Extraction lifetime limit reached");

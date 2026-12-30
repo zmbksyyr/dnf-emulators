@@ -42,18 +42,11 @@ public sealed class Cn115PackageOpenHandler(ICharacterStore characters, SqliteIn
 		{
 			return;
 		}
-		long? accountId = connection.Session.AccountId;
-		if (!accountId.HasValue)
+		var owner = connection.Session.ReadIdentity();
+		if (owner.Account is not long account || owner.Character is not long valueOrDefault || !connection.Session.Owns(owner))
 		{
 			return;
 		}
-		long account = accountId.GetValueOrDefault();
-		accountId = connection.Session.SelectedCharacterId;
-		if (!accountId.HasValue)
-		{
-			return;
-		}
-		long valueOrDefault = accountId.GetValueOrDefault();
 		CharacterRecord character = characters.Find(account, valueOrDefault);
 		if ((object)character == null)
 		{
@@ -506,7 +499,9 @@ public sealed class Cn115PackageOpenHandler(ICharacterStore characters, SqliteIn
 				throw new InvalidDataException("Package eligibility or additional rule not satisfied");
 				IL_151e:
 				SpecialDungeonMail mail2 = (SpecialDungeonMail)obj4;
-				response = (store.UseOnce(account, valueOrDefault, text, array, source, tuple.Item1.Remaining, Array.Empty<InventoryGrant>(), response, tuple.Item3, cooldown, array8, clock.GetUtcNow().ToUnixTimeSeconds(), tuple.Item2, null, null, sharedMaterials, null, null, mail2, plan2.NewItems, null, null, null, null, null, null, null, null, 0, null, null, null, 0) ?? throw new InvalidDataException("Package source or inventory changed")).Response;
+				long grantTime = clock.GetUtcNow().ToUnixTimeSeconds();
+				if (!connection.Session.Owns(owner)) return;
+				response = (store.UseOnce(account, valueOrDefault, text, array, source, tuple.Item1.Remaining, Array.Empty<InventoryGrant>(), response, tuple.Item3, cooldown, array8, grantTime, tuple.Item2, null, null, sharedMaterials, null, null, mail2, plan2.NewItems, null, null, null, null, null, null, null, null, 0, null, null, null, 0) ?? throw new InvalidDataException("Package source or inventory changed")).Response;
 				log.Write(ProtocolLogLevel.Info, "SHOP", $"Opened item={source.Item} rewards={list2.Count} persisted={true}", connection.ConnectionId);
 				end_IL_0189:
 				void AddExpandedReward(uint item, uint count, int depth = 0)
@@ -644,9 +639,11 @@ public sealed class Cn115PackageOpenHandler(ICharacterStore characters, SqliteIn
 				response = new byte[8];
 				BinaryPrimitives.WriteUInt16LittleEndian(response.AsSpan(1), value);
 			}
+			if (!connection.Session.Owns(owner)) return;
 			await connection.Sink.SendAsync(GamePacketCn115.Seal(1, 160, Cn115PacketCipher.Transform(cn115KeyMaterial, 160, response, encrypt: true)), "CN115 package result", ct);
+			if (!connection.Session.Owns(owner)) return;
 			await inventory.SendBagsAsync(connection, character, ct);
-			if (premiums != null)
+			if (premiums != null && connection.Session.Owns(owner))
 			{
 				await premiums.SendAsync(connection, account, ct);
 			}

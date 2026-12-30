@@ -691,7 +691,7 @@ public sealed partial class Cn115LegionPreparation(Cn115PartyDirectory parties, 
 		}
 		PvfLegionStageProfile pvfLegionStageProfile = Cn110ApocalypseScene.Select(battleStage(run.Stage), run);
 		deathMilliseconds(run.Stage);
-		LegionBattle battle = adventure.PrepareLegion(party, pvfLegionStageProfile, text, checked(run.Attempt + 1), run.ApocalypseHpMultiplier);
+		LegionBattle battle = adventure.PrepareLegion(party, pvfLegionStageProfile, text, checked(run.Attempt + 1), run.HpMultiplier);
 		bool flag;
 		switch (run.Content)
 		{
@@ -3069,7 +3069,7 @@ public sealed partial class Cn115LegionPreparation(Cn115PartyDirectory parties, 
 			{
 				Leader = member.Character,
 				Members = new Cn115PartyDirectory.Member[1] { member }
-			}, Cn110ApocalypseScene.Select(battleStage(run.Stage), run), text, run.Attempt, run.ApocalypseHpMultiplier);
+			}, Cn110ApocalypseScene.Select(battleStage(run.Stage), run), text, run.Attempt, run.HpMultiplier);
 			value2.Roster.Clear();
 			battles.Add(text, value2);
 			int room;

@@ -75,8 +75,11 @@ public sealed class Cn115TitleWire110Store
 
     public static int BookSlot(int category, int index)
     {
-        long value = (long)category * CategoryStride + index;
-        return value is < 0 or > MaxSlot ? -1 : (int)value;
+        // N344 decodes the category and index using division and remainder.
+        // Reject aliases before packing, including a negative index into the preceding page.
+        if (category is < 0 or > Cn115TitleBookWire.MaxCategory || index is < 0 or >= CategoryStride)
+            return -1;
+        return category * CategoryStride + index;
     }
 
     public void EnsureSchema()
@@ -246,7 +249,7 @@ public sealed class Cn115TitleWire110Store
             transaction.Rollback();
             return Cn115TitleMoveOutcome110.Reject($"no character_item row at space={space} slot={slot}");
         }
-        if (!IsTitleSource(sourceRow.Value.Item, out string reason))
+        if (!IsTitleSource(sourceRow.Value, out string reason))
         {
             transaction.Rollback();
             return Cn115TitleMoveOutcome110.Reject(reason);
@@ -266,43 +269,7 @@ public sealed class Cn115TitleWire110Store
         }
 
         long sourceEncoded = (long)(((ulong)(uint)space << 16) | (uint)(slot & 0xFFFF));
-        int insertedBookRows;
-        using (SqliteCommand cmd = connection.CreateCommand())
-        {
-            cmd.Transaction = transaction;
-            cmd.CommandText = """
-                INSERT INTO cn115_character_title_book(character_id, item_id, obtained_at, source)
-                VALUES($c, $i, $now, $s)
-                ON CONFLICT(character_id, item_id) DO NOTHING
-                """;
-            cmd.Parameters.AddWithValue("$c", character);
-            cmd.Parameters.AddWithValue("$i", sourceRow.Value.Item);
-            cmd.Parameters.AddWithValue("$now", now);
-            cmd.Parameters.AddWithValue("$s", sourceEncoded);
-            insertedBookRows = cmd.ExecuteNonQuery();
-        }
-
-        int displaySlot = CompatDisplaySlot(connection, transaction, character, sourceRow.Value.Item);
-        if (displaySlot >= 0)
-        {
-            using (SqliteCommand del = connection.CreateCommand())
-            {
-                del.Transaction = transaction;
-                del.CommandText = "DELETE FROM cn115_character_title_slot WHERE character_id=$c AND (slot_index=$slot OR item_id=$i)";
-                del.Parameters.AddWithValue("$c", character);
-                del.Parameters.AddWithValue("$slot", displaySlot);
-                del.Parameters.AddWithValue("$i", sourceRow.Value.Item);
-                del.ExecuteNonQuery();
-            }
-            using SqliteCommand ins = connection.CreateCommand();
-            ins.Transaction = transaction;
-            ins.CommandText = "INSERT INTO cn115_character_title_slot(character_id, slot_index, item_id, placed_at) VALUES($c, $slot, $i, $now)";
-            ins.Parameters.AddWithValue("$c", character);
-            ins.Parameters.AddWithValue("$slot", displaySlot);
-            ins.Parameters.AddWithValue("$i", sourceRow.Value.Item);
-            ins.Parameters.AddWithValue("$now", now);
-            ins.ExecuteNonQuery();
-        }
+        var (insertedBookRows, displaySlot) = Register(connection, transaction, character, sourceRow.Value.Item, now, sourceEncoded);
 
         transaction.Commit();
         return new Cn115TitleMoveOutcome110(
@@ -315,6 +282,74 @@ public sealed class Cn115TitleWire110Store
             DestinationSpace: BookSpace,
             DestinationSlot: targetBookSlot,
             DisplaySlot: displaySlot);
+    }
+
+    internal bool GrantAchievement(SqliteConnection connection, SqliteTransaction transaction, long character,
+        int quest, int item, int slot, byte[] state, long now)
+    {
+        if (slot is < 0 or > MaxSlot || !IsTitleSource(new Row(0, item, BookSpace, slot, state), out _)
+            || ReadRow(connection, transaction, character, BookSpace, slot).HasValue)
+            return false;
+        BinaryPrimitives.WriteInt16LittleEndian(state, checked((short)slot));
+        using var cmd = connection.CreateCommand();
+        cmd.Transaction = transaction;
+        cmd.CommandText = """
+            INSERT INTO character_item(character_id,grant_key,item_id,space,slot,state,sockets,auxiliary)
+            VALUES($c,$key,$i,$space,$slot,$state,X'',X'')
+            ON CONFLICT DO NOTHING
+            """;
+        cmd.Parameters.AddWithValue("$c", character);
+        cmd.Parameters.AddWithValue("$key", $"title-quest:{quest}");
+        cmd.Parameters.AddWithValue("$i", item);
+        cmd.Parameters.AddWithValue("$space", BookSpace);
+        cmd.Parameters.AddWithValue("$slot", slot);
+        cmd.Parameters.AddWithValue("$state", state);
+        if (cmd.ExecuteNonQuery() != 1) return false;
+        Register(connection, transaction, character, item, now, 0);
+        return true;
+    }
+
+    private (int Added, int Display) Register(SqliteConnection connection, SqliteTransaction transaction,
+        long character, int item, long now, long sourceEncoded)
+    {
+        int insertedBookRows;
+        using (SqliteCommand cmd = connection.CreateCommand())
+        {
+            cmd.Transaction = transaction;
+            cmd.CommandText = """
+                INSERT INTO cn115_character_title_book(character_id, item_id, obtained_at, source)
+                VALUES($c, $i, $now, $s)
+                ON CONFLICT(character_id, item_id) DO NOTHING
+                """;
+            cmd.Parameters.AddWithValue("$c", character);
+            cmd.Parameters.AddWithValue("$i", item);
+            cmd.Parameters.AddWithValue("$now", now);
+            cmd.Parameters.AddWithValue("$s", sourceEncoded);
+            insertedBookRows = cmd.ExecuteNonQuery();
+        }
+
+        int displaySlot = CompatDisplaySlot(connection, transaction, character, item);
+        if (displaySlot >= 0)
+        {
+            using (SqliteCommand del = connection.CreateCommand())
+            {
+                del.Transaction = transaction;
+                del.CommandText = "DELETE FROM cn115_character_title_slot WHERE character_id=$c AND (slot_index=$slot OR item_id=$i)";
+                del.Parameters.AddWithValue("$c", character);
+                del.Parameters.AddWithValue("$slot", displaySlot);
+                del.Parameters.AddWithValue("$i", item);
+                del.ExecuteNonQuery();
+            }
+            using SqliteCommand ins = connection.CreateCommand();
+            ins.Transaction = transaction;
+            ins.CommandText = "INSERT INTO cn115_character_title_slot(character_id, slot_index, item_id, placed_at) VALUES($c, $slot, $i, $now)";
+            ins.Parameters.AddWithValue("$c", character);
+            ins.Parameters.AddWithValue("$slot", displaySlot);
+            ins.Parameters.AddWithValue("$i", item);
+            ins.Parameters.AddWithValue("$now", now);
+            ins.ExecuteNonQuery();
+        }
+        return (insertedBookRows, displaySlot);
     }
 
     public Cn115TitleMoveOutcome110 OutOfBook(
@@ -347,6 +382,11 @@ public sealed class Cn115TitleWire110Store
             return Cn115TitleMoveOutcome110.Reject($"no book row at space={BookSpace} slot={bookSlot}");
         }
 
+        if (!IsTitleSource(bookRow.Value, out string reason))
+        {
+            transaction.Rollback();
+            return Cn115TitleMoveOutcome110.Reject(reason);
+        }
         int destSlot = slot;
         if (space == 0)
         {
@@ -383,12 +423,8 @@ public sealed class Cn115TitleWire110Store
         }
 
         transaction.Commit();
-        byte[]? restoredState = null;
-        if (bookRow.Value.State.Length == 212)
-        {
-            restoredState = (byte[])bookRow.Value.State.Clone();
-            BinaryPrimitives.WriteInt16LittleEndian(restoredState, (short)destSlot);
-        }
+        byte[] restoredState = (byte[])bookRow.Value.State.Clone();
+        BinaryPrimitives.WriteInt16LittleEndian(restoredState, (short)destSlot);
         return new Cn115TitleMoveOutcome110(
             Applied: true,
             Reason: "moved-out",
@@ -402,12 +438,18 @@ public sealed class Cn115TitleWire110Store
             ItemState: restoredState);
     }
 
-    private bool IsTitleSource(int itemId, out string reason)
+    private bool IsTitleSource(Row row, out string reason)
     {
+        int itemId = row.Item;
+        if (itemId <= 0 || row.State.Length != 212 || BinaryPrimitives.ReadInt32LittleEndian(row.State.AsSpan(2)) != itemId)
+        {
+            reason = "invalid title instance";
+            return false;
+        }
         if (titleCatalog == null)
         {
             reason = string.Empty;
-            return itemId > 0;
+            return true;
         }
         try
         {
@@ -528,28 +570,16 @@ public sealed class Cn115TitleWire110Store
     {
         using SqliteCommand cmd = connection.CreateCommand();
         cmd.Transaction = transaction;
-        if (row.State.Length >= 2)
-        {
-            byte[] nextState = (byte[])row.State.Clone();
-            BinaryPrimitives.WriteInt16LittleEndian(nextState, (short)slot);
-            cmd.CommandText = """
-                UPDATE character_item SET space=$space, slot=$slot, state=$next
-                WHERE character_id=$c AND instance_id=$instance AND item_id=$item
-                  AND space=$oldSpace AND slot=$oldSlot AND state=$old
-                  AND NOT EXISTS(SELECT 1 FROM character_item WHERE character_id=$c AND space=$space AND slot=$slot)
-                """;
-            cmd.Parameters.AddWithValue("$next", nextState);
-            cmd.Parameters.AddWithValue("$old", row.State);
-        }
-        else
-        {
-            cmd.CommandText = """
-                UPDATE character_item SET space=$space, slot=$slot
-                WHERE character_id=$c AND instance_id=$instance AND item_id=$item
-                  AND space=$oldSpace AND slot=$oldSlot
-                  AND NOT EXISTS(SELECT 1 FROM character_item WHERE character_id=$c AND space=$space AND slot=$slot)
-                """;
-        }
+        byte[] nextState = (byte[])row.State.Clone();
+        BinaryPrimitives.WriteInt16LittleEndian(nextState, (short)slot);
+        cmd.CommandText = """
+            UPDATE character_item SET space=$space, slot=$slot, state=$next
+            WHERE character_id=$c AND instance_id=$instance AND item_id=$item
+              AND space=$oldSpace AND slot=$oldSlot AND state=$old
+              AND NOT EXISTS(SELECT 1 FROM character_item WHERE character_id=$c AND space=$space AND slot=$slot)
+            """;
+        cmd.Parameters.AddWithValue("$next", nextState);
+        cmd.Parameters.AddWithValue("$old", row.State);
         cmd.Parameters.AddWithValue("$space", space);
         cmd.Parameters.AddWithValue("$slot", slot);
         cmd.Parameters.AddWithValue("$c", character);

@@ -52,7 +52,7 @@ internal static class Cn110SealedItemUse
 
     internal sealed record Snapshot(IReadOnlyList<InventoryItemRecord> Items, long Gold, IReadOnlyDictionary<uint, uint> Shared);
 
-    internal static async Task<bool> SendChangesAsync(GameConnectionState connection, Snapshot before, Snapshot after, CancellationToken ct)
+    internal static async Task<bool> SendChangesAsync(GameConnectionState connection, LogicalSession.IdentityStamp owner, Snapshot before, Snapshot after, CancellationToken ct)
     {
         if (before.Shared.Count != after.Shared.Count || before.Shared.Any(row =>
             !after.Shared.TryGetValue(row.Key, out var value) || row.Value != value)) return false;
@@ -84,6 +84,7 @@ internal static class Cn110SealedItemUse
         }
         foreach (var (address, core) in deltas)
         {
+            if (!connection.Session.Owns(owner)) return false;
             var payload = WeiyangCraftCn115.Update(address.Space, address.Slot, core);
             var crypt = Cn115PacketCipher.Transform(connection.Cn115KeyMaterial!, 14, payload, encrypt: true);
             await connection.Sink.SendAsync(GamePacketCn115.Seal(0, 14, crypt), "CN115 sealed item changed slot", ct);

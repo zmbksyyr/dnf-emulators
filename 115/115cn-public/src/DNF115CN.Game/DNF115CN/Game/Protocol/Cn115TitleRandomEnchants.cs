@@ -78,9 +78,10 @@ public sealed class Cn115TitleRandomEnchants(SqliteInventoryStore store, PvfCont
 			|| target.State[13] != 0
 			|| target.State[109] != 0
 			|| target.State[19] > 4
-			|| Cn110InventorySortLocks.Locked(target.State))
+			|| Cn110InventorySortLocks.Locked(target.State)
+			|| Cn115ItemExpiration.IsExpired(target.State, null, DateTimeOffset.UtcNow, options?.LocalPermanentItems ?? false))
 		{
-			throw new InvalidDataException("Title enchant target is sealed, locked or unpurified");
+			throw new InvalidDataException("Title enchant target is sealed, locked, unpurified or expired");
 		}
 		TrainingRestrictions?.RequireAllowed(target, "restrict enchant");
 		if (BinaryPrimitives.ReadUInt32LittleEndian(source.State.AsSpan(6)) == 0

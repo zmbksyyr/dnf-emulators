@@ -18,6 +18,9 @@ public static class Cn115EquipmentSlots
 
 	public const short NameTag = 30;
 
+	/// <summary>副武器槽（流浪武士专属，仅可装备光剑）。</summary>
+	public const short SubWeapon = 24;
+
 	public static string? Type(short slot, string? itemType = null)
 	{
 		switch (slot)
@@ -40,6 +43,13 @@ public static class Cn115EquipmentSlots
 			break;
 		case 49:
 			return "[oath]";
+		case SubWeapon:
+			// 副武器槽只接受武器类物品，具体的光剑与职业限制由背包校验。
+			if (itemType == "[weapon]")
+			{
+				return "[weapon]";
+			}
+			break;
 		}
 		return OriginalType(slot);
 	}

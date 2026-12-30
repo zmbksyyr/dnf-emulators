@@ -59,6 +59,26 @@ public sealed class Cn115EquipmentQualityHandler(
 			}
 			identity = Cn115PacketCipher.Transform(keys, OpCode, frame.Span.Slice(13), encrypt: false);
 			ushort seq = BinaryPrimitives.ReadUInt16LittleEndian(frame.Span.Slice(11));
+			if (Cn115SoleEquipment.IsSoleResealRequest(identity, out _, out _))
+			{
+				var inventory = service.Inventory ?? throw new InvalidOperationException("Missing inventory");
+				var sole = inventory.SoleEquipmentService ?? throw new InvalidOperationException("Missing sole equipment service");
+				string resealKey = Cn110EconomicWireReplayR130.Resolve(character.AccountId, character.Id, "sole-reseal:81", seq, identity);
+				var reseal = sole.TryReseal(character, resealKey, identity);
+				committed = true;
+				if (!connection.Session.Owns(stamp)) return;
+				await inventory.SendEquipmentEditSlotsAsync(connection, character, stamp, [reseal.TargetAddress], ct);
+				if (!connection.Session.Owns(stamp)) return;
+				byte[] reply = Cn115PacketCipher.Transform(keys, OpCode, reseal.Use.Response, encrypt: true);
+				await connection.Sink.SendAsync(GamePacketCn115.Seal(1, OpCode, reply), "CN115 sole reseal result", ct);
+				if (!connection.Session.Owns(stamp)) return;
+				await inventory.SendBagsAsync(connection, character, ct);
+				if (reseal.UsedVault && storage != null && connection.Session.Owns(stamp))
+					await storage.SendAsync(connection, character, ct);
+				if (!connection.Session.Owns(stamp)) return;
+				await inventory.RefreshAsync(connection, character, ct);
+				return;
+			}
 			string key = Cn110EconomicWireReplayR130.Resolve(character.AccountId, character.Id, "kaleido:81", seq, identity);
 			Cn115EquipmentQuality.Outcome outcome = service.Reset(character, key, identity);
 			committed = true;
@@ -93,7 +113,8 @@ public sealed class Cn115EquipmentQualityHandler(
 			else if (outcome.ConsumedBagAddress.HasValue)
 			{
 				ItemAddress boxAddress = outcome.ConsumedBagAddress.Value;
-				byte[] boxRecord = outcome.BoxRemaining == 0 || outcome.BoxState is not { Length: 212 }
+				// A spent box's old slot may already contain a different item on replay.
+				byte[] boxRecord = outcome.BoxState is not { Length: 212 }
 					? new byte[212]
 					: outcome.BoxState.ToArray();
 				BinaryPrimitives.WriteInt16LittleEndian(boxRecord.AsSpan(0), boxAddress.Slot);

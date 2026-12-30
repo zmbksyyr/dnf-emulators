@@ -133,6 +133,9 @@ public sealed class Cn115Activities
 		foreach (int item in ((IEnumerable<ushort>)defaults).Select((Func<ushort, int>)((ushort d) => d)).Concat(dictionary.Keys).Distinct()
 			.Order())
 		{
+			// RedHorseDefence installs a shop-slot lock at login, even after a character switch.
+			// Keep legacy GM settings intact, but never send this event in N108.
+			if (item == 877) continue;
 			dictionary.TryGetValue(item, out var value);
 			switch (value?.Mode ?? "default")
 			{
@@ -298,6 +301,8 @@ public sealed class Cn115Activities
 					changes = request.Changes;
 					foreach (ActivityChange activityChange in changes)
 					{
+						if (activityChange.Id == 877 && activityChange.Action is "on" or "schedule")
+							throw new ArgumentException("活动 877 会导致 NPC 商店图标空白，已禁止开启。");
 						if ((object)pvfActivityCatalog.Find(activityChange.Id) == null)
 						{
 							throw new ArgumentException($"活动 {activityChange.Id} 不在当前 PVF 活动表。");

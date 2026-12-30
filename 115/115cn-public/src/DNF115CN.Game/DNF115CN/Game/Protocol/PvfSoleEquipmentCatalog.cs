@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -7,7 +8,7 @@ namespace DNF115CN.Game.Protocol;
 
 public sealed class PvfSoleEquipmentCatalog
 {
-	public sealed record Rule(uint Item, byte Maximum, IReadOnlyDictionary<int, IReadOnlyDictionary<uint, long>> QualityCosts, IReadOnlyDictionary<int, IReadOnlyDictionary<uint, long>> CreateCosts, uint[] Fame);
+	public sealed record Rule(uint Item, byte Maximum, IReadOnlyDictionary<int, IReadOnlyDictionary<uint, long>> QualityCosts, IReadOnlyDictionary<int, IReadOnlyDictionary<uint, long>> CreateCosts, uint[] Fame, uint[] Options);
 
 	public const string Path = "etc/115lvability/soleequipmentsystem.cos";
 
@@ -35,7 +36,7 @@ public sealed class PvfSoleEquipmentCatalog
 			}
 			uint[] fame = (from i in Enumerable.Range(0, b + 1)
 				select ability[i * 2 + 1].GetUInt32()).ToArray();
-			items.Add(uInt, new Rule(uInt, b, Costs(item, "quality need materials"), Costs(item, "create need materials"), fame));
+			items.Add(uInt, new Rule(uInt, b, Costs(item, "quality need materials"), Costs(item, "create need materials"), fame, Options(item)));
 		}
 		if (items.Count == 0)
 		{
@@ -51,6 +52,47 @@ public sealed class PvfSoleEquipmentCatalog
 	private static JsonElement Child(JsonElement node, string name)
 	{
 		return ((node.ValueKind == JsonValueKind.Array) ? node : node.GetProperty("children")).EnumerateArray().Single((JsonElement n) => Name(n) == name);
+	}
+
+	private static uint[] Options(JsonElement info)
+	{
+		JsonElement children = info.GetProperty("children");
+		JsonElement selectable = default(JsonElement);
+		bool found = false;
+		foreach (JsonElement n in children.EnumerateArray())
+		{
+			if (Name(n) == "selectable option info")
+			{
+				selectable = n;
+				found = true;
+				break;
+			}
+		}
+		if (!found)
+		{
+			return Array.Empty<uint>();
+		}
+		JsonElement list = Child(selectable, "option list").GetProperty("values");
+		int length = list.GetArrayLength();
+		if (length == 0 || length % 5 != 0)
+		{
+			throw new InvalidDataException("Malformed PVF sole option list");
+		}
+		uint[] options = new uint[length / 5];
+		for (int i = 0; i < options.Length; i++)
+		{
+			JsonElement id = list[i * 5];
+			if (id.ValueKind != JsonValueKind.Number)
+			{
+				throw new InvalidDataException("Malformed PVF sole option id");
+			}
+			options[i] = id.GetUInt32();
+			if (options[i] == 0)
+			{
+				throw new InvalidDataException("Empty PVF sole option id");
+			}
+		}
+		return options;
 	}
 
 	private static IReadOnlyDictionary<int, IReadOnlyDictionary<uint, long>> Costs(JsonElement info, string name)

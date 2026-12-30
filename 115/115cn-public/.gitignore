@@ -18,3 +18,8 @@ deploy/config/server.json
 *.sqlite*
 .env
 .env.*
+
+# 桌面端和发行配置单独维护，防止误加入公开仓库
+/tools/console/
+/tools/pack-runtime.ps1
+/release/

@@ -52,13 +52,20 @@ public sealed class Cn115EndkeeperOmen
 		PvfGameContent content,
 		SqliteCharacterStore characters,
 		Cn115Inventory inventory,
+		SqliteEndkeeperProgressStore omenStore) : this(characters, inventory, omenStore)
+	{
+		(omenDungeon, firstOmenClearCount) = LoadOmenConfig(content);
+		couponRows = LoadCouponRows(content, omenDungeon);
+	}
+
+	// Restoring already frozen rewards needs no new roll or live drop table.
+	internal Cn115EndkeeperOmen(SqliteCharacterStore characters, Cn115Inventory inventory,
 		SqliteEndkeeperProgressStore omenStore)
 	{
 		this.characters = characters;
 		this.inventory = inventory;
 		this.omenStore = omenStore;
-		(omenDungeon, firstOmenClearCount) = LoadOmenConfig(content);
-		couponRows = LoadCouponRows(content, omenDungeon);
+		couponRows = Array.Empty<CouponRow>();
 	}
 
 	private static (uint Dungeon, int FirstClearCount) LoadOmenConfig(PvfGameContent content)
@@ -240,104 +247,45 @@ public sealed class Cn115EndkeeperOmen
 
 	public OmenCommitResult CommitOmen(OmenDecision decision, string runId)
 	{
-		string normalizedRun = NormalizeRunKey(runId);
-		string commitKey = $"ordinary:endkeeper-omen-commit:{normalizedRun}";
-		if (inventory.Store.HasCharacterGrant(decision.AccountId, decision.CharacterId, commitKey))
-		{
+		if (string.IsNullOrWhiteSpace(runId) || omenDungeon == 0 || decision.Dungeon != omenDungeon)
 			return new OmenCommitResult(false, 0);
-		}
-		CharacterRecord? player = characters.Find(decision.AccountId, decision.CharacterId);
-		if (player == null)
+		bool saved = omenStore.CommitClear(decision.AccountId, decision.CharacterId, NormalizeRunKey(runId),
+			decision.Count, decision.After, decision.FirstOmenObtained, decision.Rewards);
+		if (!saved) return new OmenCommitResult(false, 0);
+		return new OmenCommitResult(true, DeliverPending(decision.AccountId, decision.CharacterId));
+	}
+
+	public int DeliverPending(long account, long character)
+	{
+		CharacterRecord? player = null;
+		return omenStore.DeliverPending(account, character, (item, key) =>
 		{
-			return new OmenCommitResult(false, 0);
-		}
-		int granted = 0;
-		List<int> undelivered = new();
-		if (decision.Rewards.Length > 0)
-		{
-			for (int i = 0; i < decision.Rewards.Length; i++)
+			try
 			{
-				int item = decision.Rewards[i];
-				string key = $"ordinary:endkeeper-omen:{normalizedRun}:{i}:{item}";
-				if (inventory.Store.HasCharacterGrant(player.AccountId, player.Id, key))
-				{
-					continue;
-				}
-				bool delivered = false;
-				try
-				{
-					byte[] core = inventory.NewGroundState((uint)item, 1);
-					Cn115Inventory.GroundPickup? pickup = inventory.PlanGroundPickup(player, core);
-					if (pickup != null && inventory.ApplyGroundPickup(player, key, 0u, pickup))
-					{
-						delivered = true;
-						granted++;
-					}
-					else
-					{
-						long nowSec = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-						MailAttachment attachment = new((uint)item, 1u, core, Array.Empty<byte>(), Array.Empty<byte>());
-						SpecialDungeonMail mail = new(
-							DeterministicMailRequestId(key),
-							"终末调律者",
-							nowSec,
-							checked(nowSec + 30L * 86400),
-							new[] { attachment });
-						if (inventory.Store.ApplyDungeonReward(
-							player.AccountId,
-							player.Id,
-							key,
-							player.Experience,
-							0u,
-							player.Level,
-							0u,
-							mail: mail))
-						{
-							delivered = true;
-							granted++;
-						}
-					}
-				}
-				catch (Exception ex)
-				{
-					Console.WriteLine($"[ENDKEEPER] omen reward grant failed item={item}: {ex.Message}");
-				}
-				if (!delivered)
-				{
-					undelivered.Add(item);
-				}
+				player ??= characters.Find(account, character);
+				if (player == null) return false;
+				byte[] core = inventory.NewGroundState((uint)item, 1);
+				Cn115Inventory.GroundPickup? pickup = inventory.PlanGroundPickup(player, core);
+				if (pickup != null && inventory.ApplyGroundPickup(player, key, 0u, pickup))
+					return true;
+
+				// Full bag: use the same receipt for mail. If both are full the pending row
+				// survives settlement and server restart; it does not prevent returning to town.
+				long nowSec = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+				MailAttachment attachment = new((uint)item, 1u, core, Array.Empty<byte>(), Array.Empty<byte>());
+				// Party members share a run ID. Mail requests, unlike inventory grants, are global.
+				SpecialDungeonMail mail = new(DeterministicMailRequestId($"{character}:{key}"), "终末调律者", nowSec,
+					checked(nowSec + 30L * 86400), new[] { attachment });
+				return inventory.Store.ApplyDungeonReward(account, character, key, player.Experience,
+					0u, player.Level, 0u, mail: mail);
 			}
-		}
-		if (undelivered.Count > 0)
-		{
-			if (granted > 0)
+			catch (Exception ex) when (ex is InvalidDataException or ArgumentException or InvalidOperationException
+				or OverflowException or Microsoft.Data.Sqlite.SqliteException or KeyNotFoundException)
 			{
-				EndkeeperProgressRecord currentPartial = omenStore.Load(decision.AccountId, decision.CharacterId);
-				omenStore.Save(
-					decision.AccountId,
-					decision.CharacterId,
-					undelivered.ToArray(),
-					Math.Max(currentPartial.FreeEntryClears, decision.Count),
-					decision.FirstOmenObtained);
+				Console.WriteLine($"[ENDKEEPER] omen delivery deferred: {ex.GetType().Name}");
+				return false;
 			}
-			return new OmenCommitResult(false, granted);
-		}
-		int savedCount = checked(decision.Count + 1);
-		EndkeeperProgressRecord current = omenStore.Load(decision.AccountId, decision.CharacterId);
-		bool saved = current.FreeEntryClears >= savedCount
-			|| omenStore.Save(decision.AccountId, decision.CharacterId, decision.After, savedCount, decision.FirstOmenObtained);
-		if (saved)
-		{
-			inventory.Store.ApplyDungeonReward(
-				player.AccountId,
-				player.Id,
-				commitKey,
-				player.Experience,
-				0u,
-				player.Level,
-				0u);
-		}
-		return new OmenCommitResult(saved, granted);
+		});
 	}
 
 	private static string NormalizeRunKey(string runId)

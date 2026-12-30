@@ -22,13 +22,12 @@ public sealed partial class Cn115Skills
     public byte[] ExtraComboSnapshot(long account, long character)
     {
         var owner = Owned(account, character);
-        return EncodeExtraCombos(owner, Read(owner));
+        return EncodeExtraCombos(owner, ReadReadOnly(owner));
     }
 
     public byte[] SaveExtraCombo(long account, long character, byte[] body)
     {
-        var owner = Owned(account, character);
-        if (body.Length != 24 || !body.AsSpan(0, 4).SequenceEqual("CNCP"u8)
+        if (character is <= 0 or > ushort.MaxValue || body.Length != 24 || !body.AsSpan(0, 4).SequenceEqual("CNCP"u8)
             || BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(4)) != 1
             || BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(6)) != (ushort)character
             || body[9] != 0 || BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(22)) != 0)
@@ -41,11 +40,16 @@ public sealed partial class Cn115Skills
         if (page > 1 || key is < 453 or > 460 || entry[4] > 5000)
             throw new InvalidDataException("Invalid extra combo page, skill or interval");
 
-        var saved = Change(owner, (current, pages) =>
+        // Validate in the effective skill view, but persist only the preset delta.
+        // Saving a preset must not prune older skills or dormant customization.
+        byte[] snapshot = [];
+        store.ChangeCharacter(account, character, Initialize, (current, pages) =>
         {
+            if (pages.Length != 2) throw new InvalidDataException("Invalid skill page count");
+            var view = Reconcile(current, pages);
             var profession = catalog.For(current.Job);
             if (!HasExtraComboLayout(profession.Name) || !profession.ById.ContainsKey(key)
-                || !pages[page].Skills.Any(s => s.Id == key))
+                || !view[page].Skills.Any(s => s.Id == key))
                 throw new InvalidDataException("Extra combo preset is unavailable on this profession or skill page");
             if (entry.Take(4).Any(id => !ActiveCell(profession, id)))
                 throw new InvalidDataException("Inactive, recursive or unknown combo cell");
@@ -53,9 +57,11 @@ public sealed partial class Cn115Skills
             if (entry.Take(4).All(id => id == ushort.MaxValue)) cells.Remove(key);
             else cells[key] = entry;
             pages[page] = pages[page] with { ComboPresets = cells.Count == 0 ? null : cells };
-            return pages;
+            view[page] = view[page] with { ComboPresets = pages[page].ComboPresets };
+            snapshot = EncodeExtraCombos(current, view);
+            return (current.Awakening, pages);
         });
-        return EncodeExtraCombos(owner, saved);
+        return snapshot;
     }
 
     private byte[] EncodeExtraCombos(CharacterRecord owner, SkillPageRecord[] pages)

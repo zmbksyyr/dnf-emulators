@@ -33,13 +33,22 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 		public bool SkipCampReturn;
 	}
 
-	private sealed class TempleVoteState(InaeCn115.MapVote request, DateTimeOffset deadline)
+	internal sealed class TempleVoteState(InaeCn115.MapVote request, DateTimeOffset deadline, byte starter)
 	{
-		public InaeCn115.MapVote Request = request;
+		public readonly InaeCn115.MapVote Request = request;
+		public readonly DateTimeOffset Deadline = deadline;
+		public readonly Dictionary<byte, bool?> Choices = new();
 
-		public DateTimeOffset Deadline = deadline;
+		public bool SameStart(byte seat, InaeCn115.MapVote candidate, DateTimeOffset now) =>
+			now < Deadline && starter == seat && Request.Body.AsSpan().SequenceEqual(candidate.Body);
 
-		public Dictionary<byte, bool?> Choices = new Dictionary<byte, bool?>();
+		public bool TryCast(byte seat, bool agree, DateTimeOffset now)
+		{
+			if (now >= Deadline || !Choices.TryGetValue(seat, out bool? prior) || (prior.HasValue && prior != agree))
+				return false;
+			Choices[seat] = agree;
+			return true;
+		}
 	}
 
 	private readonly string process = Guid.NewGuid().ToString("N");
@@ -486,6 +495,8 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 				CharacterRecord characterRecord = characters.Find(valueOrDefault2, valueOrDefault3) ?? throw new InvalidDataException("Missing Conquest 115 character");
 				Conquest115Run.Kind kind = KindForPartyMode(request.Mode);
 				(string Name, PvfLegionCatalog.Area Recruiting, PvfLegionCatalog.Area Waiting, int Capacity, int MinLevel, int ReqFame, int Fatigue) tuple = RulesFor(kind);
+				if (kind == Conquest115Run.Kind.NightmareChallenge && NightmareRules.ChallengeSlotFor(request.Selection) == null)
+					throw new InvalidDataException("噩梦循环挑战目标无效。");
 				string item = tuple.Name;
 				PvfLegionCatalog.Area item2 = tuple.Recruiting;
 				PvfLegionCatalog.Area item3 = tuple.Waiting;
@@ -815,9 +826,15 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 							case 2315:
 								if (NightmareRules != null)
 								{
-									DateTimeOffset utcNow = Clock.GetUtcNow();
-									byte[] body = Conquest115Cn115.EncodeNightmareChallengeScore(new Conquest115Cn115.NightmareChallengeScoreSnapshot(checked((uint)NightmareRules.ActiveChallengeSlot(utcNow).DungeonId), 0, 0, 0, 0, 0));
-									await Send(c, 0, 2698, body, ct).ConfigureAwait(continueOnCapturedContext: false);
+									if (c.QuestAdventure?.Conquest115 is { } battle)
+									{
+										var run = runs.Find(Owner(c), battle.RunId, Clock.GetUtcNow(), advanceTime: false);
+										if (run?.ContentKind == Conquest115Run.Kind.NightmareChallenge && run.Attempt == battle.Attempt &&
+											run.Owns(valueOrDefault, valueOrDefault2, c.ConnectionId))
+											await Send(c, 0, 2698, run.EncodeNightmareChallengeScore(), ct);
+									}
+									else if (c.QuestAdventure == null)
+										await SendChallengeTownAsync(c, ChallengeViewSlot(c), ct);
 								}
 								return true;
 							case 2316:
@@ -1115,7 +1132,12 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 		else if ((uint)(kind - 7) <= 1u)
 		{
 			bool flag3 = kind == Conquest115Run.Kind.NightmareChallenge;
-			PvfNightmareCatalog.DungeonSlot dungeonSlot = (flag3 ? NightmareRules.ActiveChallengeSlot(now) : NightmareRules.ActiveWeeklySlot(now));
+			var dungeonSlot = flag3 ? NightmareRules.ChallengeSlotFor(party.Options.Selection) : NightmareRules.ActiveWeeklySlot(now);
+			if (dungeonSlot == null)
+			{
+				await Send(c, 1, 2285, Conquest115Cn115.StartReply(accepted: false, 22), ct);
+				return;
+			}
 			string entryPeriod = (flag3 ? PvfNightmareCatalog.MonthlyPeriod(now) : text);
 			created = new Conquest115Run(NightmareRules, flag3, dungeonSlot.Index, dungeonSlot.DungeonId, NightmareScene(dungeonSlot.DungeonId, flag3), entryPeriod, owner.Character, flag2, members2, entry, now);
 		}
@@ -1731,7 +1753,7 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 			return false;
 		}
 		Conquest115Battle.Participant actor = battle.Members.SingleOrDefault((Conquest115Battle.Participant p) => p.Connection == c);
-		if (actor == null)
+		if (actor == null || actor.State != questAdventure || actor.Character != specialDungeonOwner.Character || c.Disconnected.IsCancellationRequested)
 		{
 			return false;
 		}
@@ -1745,7 +1767,18 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 			int reqGroupIndex = ((req.Body.Length >= 41) ? BinaryPrimitives.ReadInt32LittleEndian(req.Body.AsSpan(37)) : (-1));
 			Conquest115Battle.Participant[] voters = battle.Members.Where((Conquest115Battle.Participant p) => p.State.Loaded && !p.Connection.Disconnected.IsCancellationRequested).ToArray();
 			byte[] seats = voters.Select((Conquest115Battle.Participant v) => v.Seat).Distinct().ToArray();
-			TempleVoteState vote = new TempleVoteState(req, utcNow.AddSeconds(8.5));
+			if (templeVotes.TryGetValue(runId, out var currentVote))
+			{
+				// A duplicate start may refresh the initiator, never reset the other seats or timer.
+				if (currentVote.SameStart(actor.Seat, req, utcNow))
+				{
+					await Send(c, 1, opcode, new byte[1] { 1 }, ct);
+					await Send(c, 0, 2619, InaeCn115.EncodeMapVoteState(currentVote.Choices), ct);
+				}
+				else await Send(c, 1, opcode, new byte[3] { 0, 1, 0 }, ct);
+				return true;
+			}
+			TempleVoteState vote = new TempleVoteState(req, utcNow.AddSeconds(8.5), actor.Seat);
 			byte[] array2 = seats;
 			foreach (byte b in array2)
 			{
@@ -1766,9 +1799,9 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 		{
 			bool agree = InaeCn115.ParseMapBallot(array);
 			log.Write(ProtocolLogLevel.Info, "CONQUEST115", $"TempleOfDeath vote ballot C2273 seat={actor.Seat} agree={agree}", c.ConnectionId);
-			await Send(c, 1, opcode, new byte[1] { 1 }, ct).ConfigureAwait(continueOnCapturedContext: false);
-			if (!templeVotes.TryGetValue(runId, out TempleVoteState vote))
+			if (!templeVotes.TryGetValue(runId, out TempleVoteState vote) || !vote.TryCast(actor.Seat, agree, utcNow))
 			{
+				await Send(c, 1, opcode, new byte[3] { 0, 1, 0 }, ct);
 				return true;
 			}
 			Conquest115Battle.Participant[] voters = battle.Members.Where((Conquest115Battle.Participant p) => p.State.Loaded && !p.Connection.Disconnected.IsCancellationRequested).ToArray();
@@ -1777,11 +1810,12 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 			{
 				vote.Choices.Remove(staleSeat);
 			}
-			vote.Choices[actor.Seat] = agree;
+			// Do not let the timeout path approve a negative vote if delivery is interrupted.
+			if (!agree) templeVotes.Remove(runId);
+			await Send(c, 1, opcode, new byte[1] { 1 }, ct);
 			await BroadcastTempleVoteAsync(voters, 2619, InaeCn115.EncodeMapVoteState(vote.Choices), ct).ConfigureAwait(continueOnCapturedContext: false);
 			if (!agree)
 			{
-				templeVotes.Remove(runId);
 				await BroadcastTempleVoteAsync(voters, 2620, InaeCn115.EncodeMapVoteResult(vote.Request, moved: false), ct).ConfigureAwait(continueOnCapturedContext: false);
 			}
 			else if (vote.Choices.Values.All((bool? v) => v == true))
@@ -1948,6 +1982,15 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 		}
 	}
 
+	internal static bool TryWorldBossMode(ReadOnlySpan<byte> body, out uint mode)
+	{
+		mode = 0;
+		// One u32 plus block padding. Invalid traffic must not reset an existing mode.
+		if (body.Length is not (4 or 8 or 16)) return false;
+		mode = Conquest115Cn115.ParseWorldBossModeSelect(body);
+		return mode is 0 or 1;
+	}
+
 	private async Task<bool> HandleWorldBossCommandAsync(GameConnectionState c, ushort opcode, ReadOnlyMemory<byte> frame, CancellationToken ct)
 	{
 		if (WorldBossRules != null)
@@ -1962,7 +2005,11 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 				{
 				case 2353:
 				{
-					uint mode = ((array.Length >= 4) ? Conquest115Cn115.ParseWorldBossModeSelect(array) : 0u);
+					if (!TryWorldBossMode(array, out uint mode))
+					{
+						await Send(c, 1, 2353, new byte[3] { 0, 1, 0 }, ct);
+						return true;
+					}
 					worldBossSelectedModes[owner.Character] = mode;
 					await Send(c, 1, 2353, new byte[1] { 1 }, ct).ConfigureAwait(continueOnCapturedContext: false);
 					PvfWorldBossCatalog.BossRotation rot = WorldBossRules.ActiveRotation(now);
@@ -3281,6 +3328,24 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 		StartTimer();
 	}
 
+	private uint ChallengeViewSlot(GameConnectionState c)
+	{
+		var party = parties.Find(c);
+		if (party?.Options.Mode == Conquest115Cn115.NightmareChallengePartyMode && Cn110WaitingRoomPolicy.OwnsParty(c, party)
+			&& NightmareRules.ChallengeSlotFor(party.Options.Selection) is { } slot)
+			return checked((uint)slot.Index);
+		return checked((uint)NightmareRules.ActiveChallengeSlotIndex(Clock.GetUtcNow()));
+	}
+
+	private async Task SendChallengeTownAsync(GameConnectionState c, uint slot, CancellationToken ct)
+	{
+		var owner = c.Session.ReadIdentity();
+		var body = Conquest115Cn115.EncodeNightmareChallengeScore(new(slot, 0, 0, 0, 0, 0));
+		await Send(c, 0, 2698, body, ct);
+		if (c.Session.Owns(owner) && !c.Disconnected.IsCancellationRequested && c.QuestAdventure == null)
+			await Send(c, 0, 2399, Conquest115Cn115.EncodeNightmareChallengeFame(NightmareRules.RequiredFame), ct);
+	}
+
 	public Task ReconcileAsync(GameConnectionState c, CancellationToken ct)
 	{
 		return ReconcileAsync(c, ct, null);
@@ -3574,7 +3639,7 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 			DateTimeOffset utcNow4 = Clock.GetUtcNow();
 			LogicalSession.IdentityStamp stamp = c.Session.ReadIdentity();
 			int item5 = (inNightmareChallengeTown ? 109 : 108);
-			uint num2 = checked(inNightmareChallengeTown ? ((uint)NightmareRules.ActiveChallengeSlot(utcNow4).DungeonId) : ((uint)NightmareRules.ActiveWeeklySlotIndex(utcNow4)));
+			uint num2 = checked(inNightmareChallengeTown ? ChallengeViewSlot(c) : ((uint)NightmareRules.ActiveWeeklySlotIndex(utcNow4)));
 			(LogicalSession.IdentityStamp nmStamp, int chType, uint slotOrDgn) desiredNm = (nmStamp: stamp, chType: item5, slotOrDgn: num2);
 			if (nightmareTownViews.TryGetValue(c.ConnectionId, out (LogicalSession.IdentityStamp, int, uint) value6))
 			{
@@ -3593,8 +3658,7 @@ public sealed class Cn115Conquest115Preparation(Cn115PartyDirectory parties, Con
 				}
 				else
 				{
-					byte[] body = Conquest115Cn115.EncodeNightmareChallengeScore(new Conquest115Cn115.NightmareChallengeScoreSnapshot(num2, 0, 0, 0, 0, 0));
-					await Send(c, 0, 2698, body, ct).ConfigureAwait(continueOnCapturedContext: false);
+					await SendChallengeTownAsync(c, num2, ct);
 				}
 				if (c.Session.Owns(stamp))
 				{

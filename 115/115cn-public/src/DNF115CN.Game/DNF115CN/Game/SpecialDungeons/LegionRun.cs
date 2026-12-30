@@ -168,11 +168,19 @@ public sealed partial class LegionRun
 
 	public int ApocalypseHpMultiplier => apocalypse?.HpMultiplier ?? 1;
 
+	// 维纳斯的选择是总倍率；末世录则传入额外百分比。
+	public int HpMultiplier => venus is null ? ApocalypseHpMultiplier : Math.Clamp((int)venus.Submode, 1, 10);
+
 	public static int ParseApocalypseExtraHpPercent(PartyCn115.CreateRequest? options)
 	{
 		if (options == null || options.Mode != 38)
 		{
 			return 0;
+		}
+		// C12 当前客户端把 +100%…+900% 写在尾部，兼容旧字段但不叠乘。
+		if (options.NativeTail is >= 100u and <= 900u && options.NativeTail % 100u == 0u)
+		{
+			return (int)options.NativeTail;
 		}
 		if (options.Extra is >= 1 and <= 9)
 		{

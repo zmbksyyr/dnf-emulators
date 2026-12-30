@@ -199,6 +199,9 @@ public sealed partial class Cn115SpecEvents
 
 	public async Task<bool> HandleAsync(GameConnectionState connection, CharacterRecord character, ushort opcode, ActivityEventCn115.Command command, CancellationToken ct)
 	{
+		var owner = Cn110ProjectionIdentityR1680.Capture(connection, character);
+		bool CurrentOwner() => Cn110ProjectionIdentityR1680.Owns(connection, character, owner);
+		if (!CurrentOwner()) return true;
 		if (opcode == 681 && command.Event == 2833)
 		{
 			PvfWanderingBandTown pvfWanderingBandTown = ActiveTown();
@@ -212,9 +215,12 @@ public sealed partial class Cn115SpecEvents
 			PvfSpecEventScript lightScript = Active().FirstOrDefault((PvfSpecEventScript s) => s.Event == command.Event && s.Window == PvfSpecWindow.Light);
 			if ((object)lightScript != null)
 			{
+				if (command.Words.Length > ActivityEventCn115.CallbackWords) return false;
 				await SendListsAsync(connection, character, lightScript, Load(character.AccountId, lightScript).State, account: true, ct);
+				if (!CurrentOwner()) return true;
 				uint[] replyWords = command.Words.Length == 0 ? Array.Empty<uint>() : command.Words.ToArray();
 				await Send(connection, 1, 681, ActivityEventCn115.Success(681, (uint)lightScript.Event, replyWords), $"CN115 activity{lightScript.Event} C681 sync", ct);
+				if (!CurrentOwner()) return true;
 				return true;
 			}
 		}
@@ -268,16 +274,19 @@ public sealed partial class Cn115SpecEvents
 				if (projectionStageR440 < 1)
 				{
 					await SendListsAsync(connection, character, script, after, account: true, ct);
+					if (!CurrentOwner()) return true;
 					if (success) store.AdvanceProjectionR119(character.AccountId, character.Id, script.Event, script.Edition, text, 1, Now);
 				}
 				if (script.Window != PvfSpecWindow.Light && projectionStageR440 < 2)
 				{
 					await SendListsAsync(connection, character, script, after, account: false, ct);
+					if (!CurrentOwner()) return true;
 					if (success) store.AdvanceProjectionR119(character.AccountId, character.Id, script.Event, script.Edition, text, 2, Now);
 				}
 				if (success && script.Window == PvfSpecWindow.Dpl && projectionStageR440 < 3)
 				{
 					await Send(connection, 0, 2105, SpecEventCn115.DplRewardNotice(), "CN115 activity510 reward notice", ct);
+					if (!CurrentOwner()) return true;
 					store.AdvanceProjectionR119(character.AccountId, character.Id, script.Event, script.Edition, text, 3, Now);
 				}
 				byte[] array;
@@ -307,6 +316,7 @@ public sealed partial class Cn115SpecEvents
 				if (!success || projectionStageR440 < 4)
 				{
 					await Send(connection, 1, 680, body, $"CN115 activity{script.Event} reply {status}", ct);
+					if (!CurrentOwner()) return true;
 					if (success) store.AdvanceProjectionR119(character.AccountId, character.Id, script.Event, script.Edition, text, 4, Now);
 				}
                 PvfWanderingBandTown pvfWanderingBandTownR820 = success && (object)spec != null && spec.RewardPoints != 0
@@ -316,6 +326,7 @@ public sealed partial class Cn115SpecEvents
                 if (boardProjectionR820 && projectionStageR440 < 5)
                 {
                     await SendBoardAsync(connection, character.AccountId, pvfWanderingBandTownR820, ct);
+                    if (!CurrentOwner()) return true;
                     store.AdvanceProjectionR820(character.AccountId, character.Id, script.Event, script.Edition, text, 5, Now);
                 }
 				if (success) store.CompleteProjectionR440(character.AccountId, character.Id, script.Event, script.Edition, text, boardProjectionR820 ? 5 : 4);
@@ -389,32 +400,42 @@ public sealed partial class Cn115SpecEvents
 		return Send(connection, 0, 3007, body, "CN115 activity2833 board", ct);
 	}
 
-	private void MarkBoardEntered(long account, PvfWanderingBandTown town)
+	private bool MarkBoardEntered(long account, PvfWanderingBandTown town)
 	{
 		for (int i = 0; i < 3; i++)
 		{
 			var (record, state) = LoadBoard(account, town);
 			if (state.Entered)
 			{
-				return;
+				return true;
 			}
 			state.Entered = true;
 			if (store.Save(account, town.Event, town.Edition, record?.Revision ?? 0, JsonSerializer.Serialize(state, Json), Now))
 			{
-				return;
+				return true;
 			}
 		}
 		log.Write(ProtocolLogLevel.Warn, "ACTIVITY", $"event{town.Event} board enter for account {account} lost three concurrent updates");
+		return false;
 	}
 
 	private async Task<bool> BoardAsync(GameConnectionState connection, CharacterRecord character, PvfWanderingBandTown town, ActivityEventCn115.Command command, CancellationToken ct)
 	{
+		var owner = Cn110ProjectionIdentityR1680.Capture(connection, character);
+		bool CurrentOwner() => Cn110ProjectionIdentityR1680.Owns(connection, character, owner);
+		if (!CurrentOwner()) return true;
 		switch (command.Word(0))
 		{
 		case 1u:
-			MarkBoardEntered(character.AccountId, town);
+			if (!MarkBoardEntered(character.AccountId, town))
+			{
+				await Send(connection, 1, 681, ActivityEventCn115.Failure(681, ActivityEventCn115.SilentError, command.Event), "CN115 activity2833 board conflict", ct);
+				return true;
+			}
 			await SendBoardAsync(connection, character.AccountId, town, ct);
+			if (!CurrentOwner()) return true;
 			await Send(connection, 1, 681, ActivityEventCn115.Success(681, (uint)town.Event, new uint[3] { 1u, 0u, 0u }), "CN115 activity2833 board open", ct);
+			if (!CurrentOwner()) return true;
 			return true;
 		default:
 			return false;
@@ -477,6 +498,7 @@ public sealed partial class Cn115SpecEvents
             if (!committedR500 || projectionStageR500 < 1)
             {
 				await SendBoardAsync(connection, character.AccountId, town, ct);
+				if (!CurrentOwner()) return true;
                 if (committedR500)
                     store.AdvanceProjectionR119(character.AccountId, character.Id, town.Event, town.Edition, text, 1, Now);
             }
@@ -498,6 +520,7 @@ public sealed partial class Cn115SpecEvents
             if (!committedR500 || projectionStageR500 < 2)
             {
 				await Send(connection, 1, 681, body, $"CN115 activity2833 reply {status}", ct);
+				if (!CurrentOwner()) return true;
                 if (committedR500)
                     store.AdvanceProjectionR119(character.AccountId, character.Id, town.Event, town.Edition, text, 2, Now);
             }

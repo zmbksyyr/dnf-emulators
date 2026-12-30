@@ -1,12 +1,13 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using DNF115CN.Persistence;
 
 namespace DNF115CN.Game.Protocol;
 
 public static class Cn115ItemExpiration
 {
-	public const int Offset = 56;
+	public const int Offset = InventoryStackCompatibility.ExpirationOffset;
 
 	public static bool IsExpired(ReadOnlySpan<byte> state, DateTime? fixedDate, DateTimeOffset now, bool permanent)
 	{
@@ -46,7 +47,19 @@ public static class Cn115ItemExpiration
 	/// 客户端对带 [expiration date] 的道具按脚本里的绝对日期判过期，实例里写 0 也照样显示"已超过使用期限"。
 	/// 2037-12-31 00:00 UTC：仍在客户端的有符号秒范围内，够用到任何礼包下架之后。
 	/// </summary>
-	public const uint PermanentUntil = 2145916800u;
+	public const uint PermanentUntil = InventoryStackCompatibility.PermanentUntil;
+
+	// Old saves already use 2037-01-01. Preserve that marker byte for byte; the
+	// CN56 client treats zero on PVF-dated stacks as expired even in permanent mode.
+	public const uint LegacyPermanentUntil = InventoryStackCompatibility.LegacyPermanentUntil;
+
+	public static bool MarkPermanent(Span<byte> state, bool dated)
+	{
+		if (state.Length != 212) throw new InvalidDataException("Invalid inventory row size");
+		uint value = BinaryPrimitives.ReadUInt32LittleEndian(state.Slice(Offset));
+		if (value == LegacyPermanentUntil || (value == 0 && !dated)) return false;
+		return Extend(state, PermanentUntil);
+	}
 
 	/// <summary>把实例到期改写成远期；已经比目标更晚的保持原样。</summary>
 	public static bool Extend(Span<byte> state, uint until)
@@ -62,28 +75,6 @@ public static class Cn115ItemExpiration
 		}
 		BinaryPrimitives.WriteUInt32LittleEndian(state.Slice(56), until);
 		return true;
-	}
-
-	/// <summary>
-	/// 本地永久物品：恢复写入远期到期时间（而不是 Clear 清零）。
-	/// 客户端会把带 [expiration date] 规则且到期字段为 0 的永久物品判为已过期。
-	/// </summary>
-	public static bool MarkPermanent(Span<byte> state, bool dated)
-	{
-		if (state.Length != 212)
-		{
-			throw new InvalidDataException("Invalid inventory row size");
-		}
-		uint num = BinaryPrimitives.ReadUInt32LittleEndian(state.Slice(56));
-		if (num == PermanentUntil || num == 2114380800u)
-		{
-			return false;
-		}
-		if (num == 0 && !dated)
-		{
-			return false;
-		}
-		return Extend(state, PermanentUntil);
 	}
 
 	public static DateTime NextMonthlyDeletion(DateTime local)

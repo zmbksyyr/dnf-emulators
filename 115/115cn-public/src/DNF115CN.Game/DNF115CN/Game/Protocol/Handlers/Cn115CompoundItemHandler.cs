@@ -80,7 +80,8 @@ public sealed class Cn115CompoundItemHandler(ICharacterStore characters, SqliteI
                     }
                     else
                     {
-					PvfCompoundItemRules.Rule rule = PvfCompoundItemRules.Read(source);
+					PvfCompoundItemRules.Rule rule = PvfCompoundItemRules.Read(source,
+						item => inventory.Rule(item) == null ? delivery.Stackable(item) : null);
 					JsonElement[] array2 = PvfCompoundItemRules.Values(source, "[action usable place]");
 					if (array2.Length != 0 && !array2.Any((JsonElement v) => v.ValueKind == JsonValueKind.String && v.GetString() == "[village]"))
 					{

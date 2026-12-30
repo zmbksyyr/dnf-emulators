@@ -428,6 +428,8 @@ public sealed partial class Cn115RaidPreparation
         public readonly Dictionary<long, int> MemberClearedSites = new();
         public readonly Dictionary<long, int> MemberPotionUses = new();
         public RaidAuction? HardAuction;
+        public SpecialDungeonOwner[] HardAuctionOwners = [];
+        public readonly HashSet<long> DepartedAfterSettlement = new();
         public bool HardAuctionOpened;
         public bool HardAuctionModelSent;
         public int HardAuctionStartedIndex = -1;
@@ -436,12 +438,8 @@ public sealed partial class Cn115RaidPreparation
         public bool HardAuctionCompleteSent;
     }
 
-    internal static int ParseMichaelaExtraHpPercent(ReadOnlySpan<byte> options)
-    {
-        if (options.Length < 6 || options[5] == 0) return 0;
-        byte raw = options[5];
-        return raw <= 10 ? raw * 50 : Math.Min(500, (int)raw);
-    }
+    // C656 米歇尔、狄瑞吉共享的是 NativeFilter 的额外血量百分比，不是模式选项。
+    internal static int ParseRaidExtraHpPercent(uint nativeFilter) => (int)Math.Min(500u, nativeFilter);
 
     public MichaelaHardRulesOptions MichaelaHardRules { get; set; } = new();
 
@@ -574,7 +572,7 @@ public sealed partial class Cn115RaidPreparation
             }
             lobby = new(runIdR1729, ownerR1729, ownersR1729, dedicatedSolo, mode, home, Clock.GetUtcNow())
             {
-                ExtraHpPercent = ParseMichaelaExtraHpPercent(roster.Options.NativeOptions),
+                ExtraHpPercent = ParseRaidExtraHpPercent(roster.Options.NativeFilter),
             };
             if (openingRules != null && mode == MichaelaMode.Normal)
             {
@@ -669,6 +667,11 @@ public sealed partial class Cn115RaidPreparation
         if (connectedMembers.Length == 0)
         {
             lobby.Clock.Disconnect(now);
+            if (lobby.HardAuction != null)
+            {
+                await TickMichaelaHardAuctionAsync(key, group, lobby, now, ct);
+                if (!michaelaLobbies.ContainsKey(key)) return;
+            }
             if (lobby.Clock.Expired(now)) EndMichaela(key,lobby);
             return;
         }
@@ -692,6 +695,7 @@ public sealed partial class Cn115RaidPreparation
             bool CurrentR620() => ownerR620.Account == seat.Account && ownerR620.Character == seat.Character &&
                 c.Session.Owns(ownerR620) && Current(seat) && !c.Disconnected.IsCancellationRequested;
             if (!CurrentR620()) continue;
+            if (lobby.DepartedAfterSettlement.Contains(seat.Character)) continue;
             if (!lobby.PresentedMembers.Contains(seat.Character))
             {
                 if (c.QuestAdventure is { } scene && scene.MichaelaLobbyId != lobby.Id) continue;
@@ -805,6 +809,7 @@ public sealed partial class Cn115RaidPreparation
                 }
             }
         }
+        Auction?.DetachMichaelaBid(lobby.Id, lobby.HardAuction, lobby.HardAuctionOwners);
         raids.ReleaseRun(lobby.Id);
         michaelaLobbies.Remove(key);
         PartyRunStoreR1729?.DeleteMichaelaRuntimeR1800(lobby.Id);
@@ -830,6 +835,12 @@ public sealed partial class Cn115RaidPreparation
                 roster = raids.FindOwned(account, actor) ?? roster;
             }
             lobby.Clock.Reconnect();
+            if (lobby.DepartedAfterSettlement.Contains(actor))
+            {
+                if (lobby.HardAuction != null)
+                    await SyncMichaelaHardAuctionToMemberAsync(c, roster, lobby, ct);
+                return;
+            }
             lobby.OpeningShownMembers.Remove(actor);
             lobby.PresentedMembers.Remove(actor);
             lobby.AnnouncedMembers.Remove(actor);
@@ -882,7 +893,7 @@ public sealed partial class Cn115RaidPreparation
             var leavingOwner = new SpecialDungeonOwner(account, actor);
             PartyRunSnapshotR1725? snap = PartyRunStoreR1729.PartySnapshotR1725(leavingOwner, lobby.Id);
             PartyRunMemberR1725? memberSnap = snap?.Members.SingleOrDefault(m => m.Owner == leavingOwner);
-            if (memberSnap is { Active: true })
+            if (memberSnap is { Active: true, Cleared: false })
             {
                 string phase = memberSnap.Loaded ? "abandoned" : "cancelled";
                 PartyRunStoreR1729.AcknowledgePartyMemberR1725(leavingOwner, lobby.Id, phase,

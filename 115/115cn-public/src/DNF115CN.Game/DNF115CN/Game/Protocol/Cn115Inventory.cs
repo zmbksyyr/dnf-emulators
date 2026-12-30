@@ -33,6 +33,8 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 
 	internal SqliteInventoryStore Store => store;
 
+	public IReadOnlySet<uint>? TitleUseItems { get; set; }
+
 	public Cn115Skills? Skills { get; set; }
 
 	public Cn110TutorialRewards? TutorialRewards { get; set; }
@@ -47,6 +49,8 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 
 	public Cn115RosterUnlocks? RosterUnlocks { get; set; }
 
+	public Func<CharacterRecord, (byte State, byte Ring, uint Decoration)>? MarriageState { get; set; }
+
 	public Cn115BlackDiamond? BlackDiamond { get; set; }
 
 	public PvfBoostUpTrainingItemRestrictions? TrainingRestrictions { get; set; }
@@ -59,13 +63,15 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 
 	public PvfMagicSealCatalog? MagicSeals { get; set; }
 
-	public Cn115EquipmentArmory Armory { get; } = new Cn115EquipmentArmory(store, options, armoryCatalog);
+	public Cn115EquipmentArmory Armory { get; } = new Cn115EquipmentArmory(store, options, armoryCatalog, content);
 
 	public Cn115OptionCollection? OptionCollection { get; set; }
 
 	public PvfOptionSystemsCatalog? OptionSystems { get; set; }
 
 	public PvfSoleEquipmentCatalog? SoleEquipment { get; set; }
+
+	public Cn115SoleEquipment? SoleEquipmentService { get; set; }
 
 	public PvfEquipmentPointCatalog? EquipmentPoints { get; set; }
 
@@ -182,6 +188,7 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 			case 21:
 			case 22:
 			case 23:
+			case 24:
 			case 25:
 				flag3 = true;
 				break;
@@ -513,14 +520,16 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 			select i).ToArray();
 	}
 
-	internal Cn115StackGrantPlanner.Plan? PlanStackableReward(CharacterRecord character, uint item, uint count)
+	internal Cn115StackGrantPlanner.Plan? PlanStackableReward(CharacterRecord character, uint item, uint count, bool allowCoupleTicket = false)
 	{
 		if (stackables == null || item == 0 || count == 0)
 		{
 			return null;
 		}
 		Cn115ShopInventory cn115ShopInventory = new Cn115ShopInventory(stackables, this, options);
-		if (cn115ShopInventory.Reject(item) != null)
+		// 10002609 is a quest stackable. Permit this item only for wedding delivery.
+		bool weddingTicket = allowCoupleTicket && item == 10002609;
+		if (cn115ShopInventory.Reject(item, allowQuest: weddingTicket) != null)
 		{
 			return null;
 		}
@@ -544,7 +553,7 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 		IReadOnlyList<InventoryItemRecord> stored = Items(character);
 		(uint, uint)[] rewards = new (uint, uint)[1] { (item, count) };
 		int? avatarLastSlot = AvatarLastSlot(character);
-		return cn115ShopInventory.Plan(stored, rewards, null, null, null, allowQuestItems: false, null, avatarLastSlot);
+		return cn115ShopInventory.Plan(stored, rewards, null, null, null, allowQuestItems: weddingTicket, null, avatarLastSlot);
 	}
 
 	public IReadOnlyDictionary<uint, uint> SharedMaterials(CharacterRecord character)
@@ -741,13 +750,19 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 			}
 			return NewItemState(item, 46242u);
 		}
-		if ((object)stackables?.FindStackable(item) == null)
+		PvfContentRecord groundItem = stackables?.FindStackable(item);
+		if (groundItem == null)
 		{
 			throw new InvalidDataException($"Missing ground material {item}");
 		}
 		byte[] array = new byte[212];
 		BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(2), item);
 		BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(6), count);
+		// Frozen drops are verified byte-for-byte on pickup. Set the deadline before freezing.
+		if (ItemsNeverExpire && DevilContracts?.QuestHelpers.Contains(item) != true &&
+			(groundItem.Sections.TryGetProperty("[expiration date]", out _) ||
+			 groundItem.Sections.TryGetProperty("[fatiguetime monthly delete]", out _)))
+			Cn115ItemExpiration.MarkPermanent(array, dated: true);
 		return array;
 	}
 
@@ -875,6 +890,23 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 			}
 		}
 		return false;
+	}
+
+	public bool FitsSubWeapon(CharacterRecord character, uint item)
+	{
+		// 只有流浪武士（女鬼剑士第 4 转职，含觉醒）可以装备副武器，且副武器只能是光剑。
+		if (character.Job != 11 || character.Growth != 4)
+		{
+			return false;
+		}
+		PvfContentRecord? equipment = content.FindEquipment(item);
+		if (equipment == null)
+		{
+			return false;
+		}
+		string[] parts = equipment.Path.Replace('\\', '/').ToLowerInvariant().Split('/');
+		int at = Array.IndexOf(parts, "weapon");
+		return at >= 0 && at + 1 < parts.Length && parts[at + 1] == "beamsword";
 	}
 
 	public string? JobToken(CharacterRecord character)
@@ -1009,6 +1041,10 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 			string text = Cn115EquipmentSlots.Type(address.Slot, rule.Type);
 			if (text != null)
 			{
+				if (address.Slot == Cn115EquipmentSlots.SubWeapon && !FitsSubWeapon(character, item.Item))
+				{
+					return false;
+				}
 				string type = rule.Type;
 				if ((type == "[oath]" || type == "[primer]") && (character.Level < 115 || !Cn115EquipmentSlots.PrimerFits(address.Slot, rule.Type, PvfNpcShopCatalog.Scalar(content.FindEquipment(item.Item), "[rarity]"))))
 				{
@@ -1298,7 +1334,7 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 				{
 					flag2 = (uint)(i.Address.Slot - 27) <= 4u;
 				}
-				flag = flag2 || (shield && i.Address.Slot == 24);
+				flag = flag2 || (i.Address.Slot == Cn115EquipmentSlots.SubWeapon && (shield || FitsSubWeapon(character, i.Item)));
 			}
 			return flag;
 		}).Select((InventoryItemRecord item) =>
@@ -1414,6 +1450,13 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 		byte[] array = FameStateCn115.Entity(Convert.FromHexString(options.TownEntityStateHex), fame);
 		array = RosterUnlocks?.ProjectEntity(character.AccountId, character.Id, array, character.Level) ?? array;
 		array = ArtifactAvatars?.Project(character, array) ?? array;
+		if (MarriageState != null && array.Length >= 29)
+		{
+			var marriage = MarriageState(character);
+			array[23] = marriage.State;
+			array[24] = marriage.Ring;
+			BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(25), marriage.Decoration);
+		}
 		if (ExplorerName != null && array.Length >= 55)
 		{
 			byte[]? name = ExplorerName(character);
@@ -1771,6 +1814,7 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 			case 21:
 			case 22:
 			case 23:
+			case 24:
 			case 25:
 				flag2 = true;
 				break;
@@ -1877,6 +1921,7 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 	public async Task SendBagsAsync(GameConnectionState connection, CharacterRecord character, CancellationToken ct, bool includeSymbolResonance)
 	{
 		LogicalSession.IdentityStamp stamp = connection.Session.ReadIdentity();
+		if (stamp.Account != character.AccountId || stamp.Character != character.Id || !connection.Session.Owns(stamp)) return;
 		connection.FullInventorySent = null;
 		ReconcileUnavailableItems(character);
 		EnsureFixedExpirations(character);
@@ -1888,23 +1933,27 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 		EnsureCharmSlots(character);
 		EnsureCreatureSlots(character);
 		EnsureEquipmentOptions(character);
+		if (!connection.Session.Owns(stamp)) return;
 		if (Creatures != null)
 		{
 			await Creatures.SendListAsync(connection, character, ct);
+			if (!connection.Session.Owns(stamp)) return;
 		}
 		InventoryCraftState craftView = store.ReadCraftState(character.AccountId, character.Id);
 		byte[][] array = BuildBags(connection, character, craftView.Items, craftView.Gold);
 		byte[][] array2 = array;
 		foreach (byte[] array3 in array2)
 		{
+			if (!connection.Session.Owns(stamp)) return;
 			await connection.Sink.SendAsync(array3, "CN115 owned inventory snapshot", ct);
 		}
+		if (!connection.Session.Owns(stamp)) return;
 		await SendAvatarSourcePositionsAsync(connection, character, ct);
-		if (EmblemUpgrade != null)
+		if (EmblemUpgrade != null && connection.Session.Owns(stamp))
 		{
 			await EmblemUpgrade.SendAsync(connection, character, ct);
 		}
-		if (includeSymbolResonance && SymbolEmblemResonance != null)
+		if (includeSymbolResonance && SymbolEmblemResonance != null && connection.Session.Owns(stamp))
 		{
 			await SymbolEmblemResonance.SendAsync(connection, character, ct);
 		}
@@ -2109,13 +2158,13 @@ public sealed partial class Cn115Inventory(SqliteInventoryStore store, PvfConten
 
 	private byte[]? UnsealWornOdd(InventoryItemRecord item, ItemAddress destination)
 	{
-		bool flag = destination.Space != 47;
-		if (!flag)
+		bool flag = destination.Space == 3 && item.Item is 100354181 or 100391142;
+		if (destination.Space == 47)
 		{
 			short slot = destination.Slot;
-			flag = ((slot < 200 || slot > 208) ? true : false);
+			flag = slot >= 200 && slot <= 208;
 		}
-		if (!flag && item.State.Length == 212 && item.State[13] == 1)
+		if (flag && item.State.Length == 212 && item.State[13] == 1)
 		{
 			PvfContentRecord pvfContentRecord = Equipment(item.Item);
 			if ((object)pvfContentRecord != null && PvfUpgradeTicket.Values(pvfContentRecord, "[attach type]").Any((JsonElement v) => v.ValueKind == JsonValueKind.String && v.GetString() == "[sealing]"))

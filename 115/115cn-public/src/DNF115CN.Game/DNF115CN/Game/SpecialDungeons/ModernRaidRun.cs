@@ -2597,13 +2597,28 @@ public sealed partial class ModernRaidRun
 		{
 			return false;
 		}
-		if (result <= 0)
+		// The battle roster exists before C2188. Never consume a lock for an unready
+		// form or a result reported before C654 reached the authored damage cap.
+		if (phase.Symbol("floor") == 3)
 		{
-			return true;
-		}
-		if (phase.Symbol("floor") == 3 && phase.Symbol("mu hp lock") > 0)
-		{
-			int nextLock = Math.Max(0, phase.Symbol("mu hp lock") - 1);
+			if (!mistActors.TryGetValue(dungeon, out MistActor target) || target.Defeated ||
+				!(target.Type == "mu" || PvfMistRaidAdventure.IsInitialTerminus(dungeon, target.Type)) ||
+				phase.Symbol(target.Type + " dungeon battle state") != 1)
+			{
+				return false;
+			}
+			int remaining = phase.Symbol("mu hp lock");
+			if (result <= 0 || remaining <= 0)
+			{
+				return true;
+			}
+			IReadOnlyList<int>? locks = Phase.MistMuHpLocks?.ForPhase(1);
+			if (phase.Symbol("mu dungeon phase") != 1 || locks == null || remaining > locks.Count ||
+				phase.Symbol("mu hp") != locks[remaining - 1] || locks[remaining - 1] <= 0)
+			{
+				return false;
+			}
+			int nextLock = remaining - 1;
 			if (!phase.ApplySymbol("mu hp lock", nextLock))
 			{
 				return false;
@@ -2773,7 +2788,7 @@ public sealed partial class ModernRaidRun
 
 	public bool CanEnterMistDungeon(long actor, int dungeon, DateTimeOffset now)
 	{
-		if (RaidId != 11 || !members.TryGetValue(actor, out Member value) || !parties.TryGetValue(value.Party, out PartyState value2) || value2.RecoveryUntil > now)
+		if (RaidId != 11 || phase.DungeonStates.GetValueOrDefault(dungeon) != "open" || !members.TryGetValue(actor, out Member value) || !parties.TryGetValue(value.Party, out PartyState value2) || value2.RecoveryUntil > now)
 		{
 			return false;
 		}
@@ -4132,10 +4147,24 @@ public sealed partial class ModernRaidRun
 		return false;
 	}
 
+	// A disconnected member keeps a roster slot during the reconnect grace
+	// period but cannot move a Nabel squad. Use the same choice for the
+	// automatic home entry and its committed movement transition.
+	public static Member? ResolveNabelLeader(IEnumerable<Member> roster, byte party, long raidLeader)
+	{
+		if (party == 0) return null;
+		return roster.Where(m => m.Party == party && !m.Expired && !m.Withdrawn &&
+				m.Connection > 0 && !m.DisconnectedAt.HasValue)
+			.OrderByDescending(m => m.Character == raidLeader)
+			.ThenBy(m => m.Seat).FirstOrDefault();
+	}
+
 	private bool IsPartyLeader(long actor)
 	{
 		if (members.TryGetValue(actor, out Member member) && member.Party > 0)
 		{
+			if (IsNabel)
+				return ResolveNabelLeader(members.Values, member.Party, Leader)?.Character == actor;
 			Member[] squad = (from m in members.Values
 				where !m.Expired && m.Party == member.Party
 				orderby m.Seat
