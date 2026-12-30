@@ -17,7 +17,7 @@ public sealed record LocalRaidState(uint Key,LocalRaidOptions? Options) : IModul
     public uint Sanity {get;init;}=100;
     /// <summary>「毁灭」刻印提高的理智上限。以开战时的刻印为准，中途刻印不影响本次攻坚。</summary>
     public uint SanityBonus {get;init;}
-    public uint SanityLimit=>100+SanityBonus;
+    public uint SanityLimit=>(Guide.Normal&&Guide.Cleared.Contains(100000593)?130u:100u)+SanityBonus;
     public ushort GuideDeaths {get;init;}
     public LocalAssetGrant? PaidGuideTicket {get;init;}
     public uint PaidEntry {get;init;}
@@ -145,11 +145,12 @@ public static class LocalRaid
         bool single=guide?.SingleReady(account,channel,raid)==true;
         if(command.Action==LocalRaidAction.Sanity)
         {
-            if(!single||command.Channel!=raid.Channel||raid.Timer is not {Running:true} timer
+            if(!single&&!normal||command.Channel!=raid.Channel||raid.Timer is not {Running:true} timer
                 ||context.Snapshot.Get<LocalDungeonState>() is not {Gate:LocalOzmaGuide.Gate,Phase:LocalDungeonPhase.Ready,
                     Death:null,DungeonCleared:false,Room:{} room,Definition:{} map} battle
                 ||!battle.Current(account)||!battle.InitializedRooms.Contains((room.X,room.Y))
-                ||!raid.Guide.Open(map.Id,timer.Elapsed(guide!.Time))||command.Argument>=raid.Sanity)return rejected;
+                ||!raid.Guide.Open(map.Id,timer.Elapsed(guide!.Time))||command.Argument>=raid.Sanity
+                    &&!(normal&&raid.Sanity==0&&command.Argument==50&&battle.OzmaEgoOrigin!=null))return rejected;
             return Result(new("Sanity",character,raid.Key,raid with {Sanity=command.Argument},channel));
         }
         bool free=siroco&&guide!.FreeSiroco(account,raid)||single&&guide!.Ready(account,channel,raid)

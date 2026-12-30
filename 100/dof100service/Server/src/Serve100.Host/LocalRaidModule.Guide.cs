@@ -64,7 +64,8 @@ public static partial class LocalRaidModule
             await Notice(RosterOpcode,RosterBytes(context,raid,true));
         }
         if(Current()&&context.Session.Snapshot.Get<LocalDungeonState>() is {Gate:LocalOzmaGuide.Gate or LocalSirocoRun.Gate or LocalClassicRaidRun.FiendGate or LocalClassicRaidRun.PreyGate,DungeonCleared:true} cleared
-            &&raid.LastRun==cleared.RunId
+            &&(raid.LastRun==cleared.RunId||cleared.Gate==LocalOzmaGuide.Gate
+                &&context.Session.Snapshot.Get<LocalAssetsSnapshot>()?.Receipts.ContainsKey(LocalRaid.ClearKey(cleared))==true)
             // 成品服希洛克：Boss 倒下后客户端还要发 C117/C46 结算，服务端在 C46 结算之后才回营。
             // 提前回营会让结算 owner 失效，随后的 C117 被判协议错误并断线。
             &&(cleared.Gate==LocalOzmaGuide.Gate||context.Session.Snapshot.Get<LocalDungeonSettlementState>() is {ResultSent:true} settled&&settled.RunId==cleared.RunId))
@@ -73,6 +74,7 @@ public static partial class LocalRaidModule
             if(returned.Outcome is LocalRevivalOutcome {Result:LocalRevivalStatus.Returned} town)
             {
                 await LocalRevivalModule.SendAsync(town,context,0,42,token);
+                if(cleared.Gate==LocalOzmaGuide.Gate)await PositionsAsync(context);
                 if(Current())await BoardAsync(context,0,token,changed:true);
             }
             return;
@@ -81,24 +83,29 @@ public static partial class LocalRaidModule
         if(Current()&&raid.ValidClassic)await ClassicMotionAsync(context,token,previous:expected.Classic);
     }
 
-    // 成品服希洛克：第一阶段翻牌结束后推 N584(1,300) 与 N574(5) 进入准备，客户端再发一次 C658 才开第二阶段。
+    // 希洛克与奥兹玛第一阶段翻牌结束后推 N584(1,300) 与 N574(5) 进入准备，客户端再发一次 C658 才开第二阶段。
     // 准备期间不推第二阶段地图，否则客户端拿不到开团按钮。
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object,object> SirocoPhaseWait=new();
-    internal static async ValueTask BeginSirocoPhaseWaitAsync(RouteContext context,ushort sequence,CancellationToken token)
+    private sealed record PhaseState(Guid Instance,bool Started);
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<GameSession,PhaseState> PhaseStates=new();
+    internal static bool CanStartPhaseTwo(LocalRaidState? raid,GameSession session)
     {
-        if(context.Session.Snapshot.Get<LocalRaidState>() is not {ValidSiroco:true,Finished:false,Siroco.Phase:1,Timer.Running:true})return;
-        SirocoPhaseWait.AddOrUpdate(context.Session,new object());
+        if(raid is not {Finished:false,Timer.Running:true,BoardPhase:1})return false;
+        if(PhaseStates.TryGetValue(session,out var phase)&&phase.Instance==raid.Instance)return !phase.Started;
+        // 重连后没有本地标记时，只有未打过二阶段地图才能重新确认。
+        if(raid.ValidSiroco)return !raid.Siroco!.Cleared.Any(LocalSirocoRun.SecondPhase);
+        return raid.ValidOzma&&!raid.Guide.Cleared.Any(id=>id is >=100000608 and <=100000612 or LocalOzmaRun.Throne);
+    }
+    internal static async ValueTask BeginPhaseWaitAsync(RouteContext context,ushort sequence,CancellationToken token)
+    {
+        if(context.Session.Snapshot.Get<LocalRaidState>() is not {} raid||!CanStartPhaseTwo(raid,context.Session))return;
+        PhaseStates.AddOrUpdate(context.Session,new(raid.Instance,false));
         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,584,sequence,new PacketWriter(5).U8(1).I32(300).Bytes()),token);
         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,StateOpcode,sequence,[5,0,..new byte[14]]),token);
     }
-    internal static bool SirocoPhaseWaiting(RouteContext context)=>SirocoPhaseWait.TryGetValue(context.Session,out _);
-    internal static async ValueTask<bool> TryStartSirocoPhaseAsync(RouteContext context,ushort sequence,CancellationToken token)
+    internal static async ValueTask<bool> TryStartPhaseAsync(RouteContext context,ushort sequence,CancellationToken token)
     {
-        // 服务端重启后准备标记会丢；第二阶段一扇门都没打时同样接受这次 C658。
-        if(context.Session.Snapshot.Get<LocalRaidState>() is not {ValidSiroco:true,Finished:false,Siroco:{Phase:1} siroco,Timer.Running:true}
-            ||!SirocoPhaseWait.TryGetValue(context.Session,out _)&&siroco.Cleared.Any(LocalSirocoRun.SecondPhase))return false;
-        SirocoPhaseWait.Remove(context.Session);
-        var raid=context.Session.Snapshot.Get<LocalRaidState>()!;
+        if(context.Session.Snapshot.Get<LocalRaidState>() is not {} raid||!CanStartPhaseTwo(raid,context.Session))return false;
+        PhaseStates.AddOrUpdate(context.Session,new(raid.Instance,true));
         var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,StartOpcode,sequence,StartAccepted()),token);
         // 成品服第二阶段 C658 的回包序列：S658、N578（阶段位为 1）、战况板三件套、N23、N24。
@@ -138,7 +145,7 @@ public static partial class LocalRaidModule
         var snapshot=context.Session.Snapshot;
         if(snapshot.Get<LocalRaidState>() is not {Timer:{Running:true} timer,GuideFailed:false} raid
             ||snapshot.Get<LocalAccountSnapshot>()?.Selected is not {} leader)return;
-        if(raid.ValidSiroco&&SirocoPhaseWaiting(context))return;
+        if(PhaseStates.TryGetValue(context.Session,out var wait)&&wait.Instance==raid.Instance&&!wait.Started)return;
         if(await LocalRaidCardsModule.ShowAsync(context,sequence,token))return;
         // 最后一界 C46 回营。等真正的城镇 C35 再显示结果，避免重开战况图。
         if(raid is {ValidClassic:true,Classic.Prey:false,Finished:true})return;

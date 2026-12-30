@@ -10,6 +10,7 @@ public sealed record LocalCoinRevivalCommand(ushort Target) : SessionCommand;
 public sealed record LocalDungeonReturnCommand(bool Expired=false) : SessionCommand
 {
     public Guid? OzmaRun {get;init;}
+    public Guid? OzmaStageRun {get;init;}
     internal ILocalItemTemplates? TournamentItems {get;init;}
 }
 public sealed record LocalDungeonSelectionReturnCommand : SessionCommand;
@@ -130,8 +131,15 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
         CommandEffect Result(LocalRevivalStatus status,string? reason=null)=>new("LocalRevival",new LocalRevivalOutcome(status,account,assets,run,Reason:reason));
         if(command is LocalDungeonReturnCommand {OzmaRun:{} finished}
             &&(finished==Guid.Empty||run.RunId!=finished||!LocalRaid.IsGate(run.Gate)||!run.DungeonCleared
-                ||context.Snapshot.Get<LocalRaidState>()?.LastRun!=finished||assets?.Receipts.ContainsKey(LocalRaid.ClearKey(run))!=true))
+                ||run.Gate!=LocalOzmaGuide.Gate&&context.Snapshot.Get<LocalRaidState>()?.LastRun!=finished
+                ||assets?.Receipts.ContainsKey(LocalRaid.ClearKey(run))!=true))
             return Result(LocalRevivalStatus.Ignored,"Obsolete raid return");
+        // 阶段结算可以打断另一小队尚在加载的地图，但必须已经记入该成员的阶段回执。
+        if(command is LocalDungeonReturnCommand {OzmaStageRun:{} stage}
+            &&(run.Gate!=LocalOzmaGuide.Gate||!run.Current(account)||run.RunId!=stage
+                ||context.Snapshot.Get<LocalRaidState>() is not {ValidOzma:true,Guide.Phase:1} team
+                ||assets?.Receipts.ContainsKey(LocalOzmaRun.Key(team.LastRun))!=true))
+            return Result(LocalRevivalStatus.Ignored,"Obsolete Ozma stage return");
         if(command is (LocalDungeonReturnCommand or LocalDungeonSelectionReturnCommand) && LocalEntryRules.Owns(account,context.SessionId)
             && run.Phase==LocalDungeonPhase.Idle && context.Snapshot.Get<LocalTownRecovery>() is {} pendingReturn && pendingReturn.Current(account))
         {
@@ -180,7 +188,7 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
         bool timedOut=LocalSemiRaidDeadline.Expired(context.Snapshot,account,run,DateTimeOffset.UtcNow);
         if(timedOut&&command is LocalPlayerDeathCommand)return Result(LocalRevivalStatus.Ignored,"Late death after semi-raid expiry");
         if(timedOut&&command is LocalCoinRevivalCommand)return Result(LocalRevivalStatus.Rejected,"Semi-raid has expired");
-        bool loadingReturn=(landExpired||timedOut||run.MockBattle!=null&&run.Current(account))&&command is LocalDungeonReturnCommand&&run.Phase==LocalDungeonPhase.Loading;
+        bool loadingReturn=(landExpired||timedOut||command is LocalDungeonReturnCommand {OzmaStageRun:not null}||run.MockBattle!=null&&run.Current(account))&&command is LocalDungeonReturnCommand&&run.Phase==LocalDungeonPhase.Loading;
         if(!loadingReturn&&!LocalRevivalRules.Active(account,run))return Result(LocalRevivalStatus.Rejected,"No current loaded run");
         if(LocalAbaddonMechanicsRules.Failed(run)&&command is not (LocalDungeonReturnCommand or LocalDungeonSelectionReturnCommand))
             return Result(LocalRevivalStatus.Ignored,"Abaddon failure is awaiting village return");
@@ -217,7 +225,8 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
             return Result(LocalRevivalStatus.Ignored,"Late player death after committed special clear");
         }
         if(LocalRaid.IsGate(run.Gate)&&run.DungeonCleared&&command is LocalPlayerDeathCommand
-            &&context.Snapshot.Get<LocalRaidState>()?.LastRun==run.RunId&&assets?.Receipts.ContainsKey(LocalRaid.ClearKey(run))==true)
+            &&(run.Gate==LocalOzmaGuide.Gate||context.Snapshot.Get<LocalRaidState>()?.LastRun==run.RunId)
+            &&assets?.Receipts.ContainsKey(LocalRaid.ClearKey(run))==true)
             return Result(LocalRevivalStatus.Ignored,"Late player death after committed raid clear");
         long now=(clock??Stopwatch.GetTimestamp)();
         if(command is LocalDeathExpiryCommand expiry && (expiry.Run!=run.RunId||expiry.Cycle!=run.DeathCycle||!LocalRevivalRules.Due(run,now,Stopwatch.Frequency)))

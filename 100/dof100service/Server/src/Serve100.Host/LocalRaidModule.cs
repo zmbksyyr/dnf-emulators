@@ -64,8 +64,8 @@ public static partial class LocalRaidModule
                 }
                 command=command with {AllocateNumber=Next};
             }
-            if(command.Action==LocalRaidAction.Start&&await TryStartSirocoPhaseAsync(context,packet.Sequence,token))
-                return new("LocalRaidSirocoPhaseTwo");
+            if(command.Action==LocalRaidAction.Start&&await TryStartPhaseAsync(context,packet.Sequence,token))
+                return new("LocalRaidPhaseTwo");
             var result=await context.Session.SubmitAsync(command,token);
             if(result.Outcome is not LocalRaidOutcome outcome)throw new ProtocolException("Missing raid outcome");
             var c=outcome.Leader;
@@ -73,7 +73,15 @@ public static partial class LocalRaidModule
             switch(outcome.Status)
             {
                 case "Sanity":
-                    await Notice(SanityOpcode,GuideSanity(c!.Id,outcome.Next!.Sanity,outcome.Next.SanityLimit));break;
+                {
+                    var body=GuideSanity(c!.Id,outcome.Next!.Sanity,outcome.Next.SanityLimit);
+                    await Notice(SanityOpcode,body);
+                    foreach(var (peer,_) in OnlineMembers(context))
+                        if(peer.Session!=context.Session&&Connected.TryGetValue(peer.Session,out var member)
+                            &&member.Team?.State.Instance==outcome.Next.Instance)
+                            await Directory.Notify(member,SanityOpcode,body);
+                    break;
+                }
                 case "Searched":
                     var filter=ReadSearch(packet.Body);
                     byte[] rows=EmptySearch();

@@ -31,7 +31,11 @@ public sealed partial class LocalDungeonCatalog
                 var rooms=map.Rooms.Select(room=>room with {Monsters=room.Monsters.Select(m=>
                     m.Dummy||LocalOzmaRun.IsThrone(id)&&room.X==map.BossX&&room.Y==map.BossY&&m.Code!=boss
                         ?m with {BlocksRoom=false}:m).ToImmutableArray()}).ToImmutableArray();
-                result.Add(id,map with {Rooms=rooms,Start=rooms.Single(r=>r.X==map.Start.X&&r.Y==map.Start.Y),
+                var warps=Matches(Block(text,"warp map condition",optional:true),
+                    @"^\[source grid pos\]\s+(\d+)\s+(\d+)\s+\[dest grid pos\]\s+(\d+)\s+(\d+)")
+                    .Select(m=>new LocalDungeonWarp(Width(Number(m.Groups[1].Value)),Width(Number(m.Groups[2].Value)),
+                        Width(Number(m.Groups[3].Value)),Width(Number(m.Groups[4].Value)))).Distinct().ToImmutableArray();
+                result.Add(id,map with {Rooms=rooms,Start=rooms.Single(r=>r.X==map.Start.X&&r.Y==map.Start.Y),Warps=warps,
                     EntryFatigueCost=0,RoomFatigueCost=0,DisableExperience=true,DisableDrops=true,UsesOrdinaryRewards=false,
                     ExperienceMultiplier=0,OzmaRewards=LocalOzmaRun.StageReward(id)?PrepareOzmaRewards(map):null});
             }

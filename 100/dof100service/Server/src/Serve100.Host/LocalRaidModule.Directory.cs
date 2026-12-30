@@ -41,6 +41,7 @@ public static partial class LocalRaidModule
         public readonly LocalRaidMember Actor;
         public Peer? Online;
         public byte Squad;
+        public byte Clears;
         public long Expires;
         public Guid CompletedMovie;
         public readonly List<LocalRaidCredit> Pending=[];
@@ -64,8 +65,16 @@ public static partial class LocalRaidModule
         public LocalRaidSeat[] Rows()
         {
             var counts=new byte[5];
-            return Seats.Where(s=>s.Online!=null).Select(s=>new LocalRaidSeat(s.Actor,s.Squad,s.Squad==0?(byte)0:counts[s.Squad]++,
-                s.Squad>0&&counts[s.Squad]==1)).ToArray();
+            return Seats.Where(s=>s.Online!=null).Select(s=>
+            {
+                var snapshot=s.Online!.Context.Session.Snapshot;
+                var ozma=State.ValidOzma?snapshot.Get<LocalRaidState>():null;
+                var pattern=ozma==null?null:snapshot.Get<LocalAccountSnapshot>()?.Selected?.Gameplay.OzmaPatterns;
+                return new LocalRaidSeat(s.Actor,s.Squad,s.Squad==0?(byte)0:counts[s.Squad]++,
+                    s.Squad>0&&counts[s.Squad]==1,s.Clears,
+                    SanityLevel:pattern?.Ruin??0,HpLevel:pattern?.Despair??0,DamageLevel:pattern?.Terror??0,
+                    Current:ozma?.Sanity??0,Maximum:ozma?.SanityLimit??0,Transformed:ozma?.Sanity==0?(byte)1:(byte)0);
+            }).ToArray();
         }
         public LocalRaidListing Listing()=>new(Key,Request(State),Rows()[0],State.Timer is null?(byte)0:(byte)2,State.BoardPhase);
         public volatile (RouteContext Context,ushort Actor)[] View=[];
@@ -104,6 +113,11 @@ public static partial class LocalRaidModule
     internal static byte[] DirectoryBytes(RouteContext context,LocalRaidState raid)
         =>Shared(context) is {} team&&team.Key==raid.Key&&team.DirectoryBody.Length!=0?team.DirectoryBody:
             Records([new(raid.Key,Request(raid),new(Member(context.Session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!)),2,raid.BoardPhase)]);
+    public static async ValueTask RefreshRosterAsync(RouteContext context)
+    {
+        if(Connected.TryGetValue(context.Session,out var p)&&p.Team is {} team)
+            await p.Directory.Republish(p,team);
+    }
     public static async ValueTask EnterDirectoryAsync(ILocalEntryStore store,RouteContext context)
     {
         if(context.ChannelId is 45 or 50 or 67 or 76 or 78&&Worlds.TryGetValue(store,out var directory))await directory.Connect(context);
@@ -129,11 +143,17 @@ public static partial class LocalRaidModule
         private readonly List<Invite> invitations=[];
         private long Now=>time.GetUtcNow().ToUnixTimeSeconds();
         private IEnumerable<Peer> Same(Peer peer)=>peers.Values.Where(p=>p.Channel==peer.Channel&&p.Live);
-        private static async ValueTask Notify(Peer p,ushort op,byte[] body)
+        public static async ValueTask Notify(Peer p,ushort op,byte[] body)
         {
             if(!p.Live)return;
             try{await p.Send(op,body);}
             catch(Exception ex) when(ex is OperationCanceledException or IOException or ObjectDisposedException or System.Threading.Channels.ChannelClosedException){}
+        }
+        public async ValueTask Republish(Peer peer,Lobby team)
+        {
+            await gate.WaitAsync();
+            try{if(peer.Team==team)await Publish(team);}
+            finally{gate.Release();}
         }
         public async ValueTask Connect(RouteContext context)
         {
@@ -253,6 +273,7 @@ public static partial class LocalRaidModule
             if(p.Waiting==active)return;p.Waiting=active;
             foreach(var watcher in Same(p))
             {
+                if(watcher.Context.Session.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle})continue;
                 await Notify(watcher,WaitingChangeOpcode,WaitingChanged(p.Id,p.Type,active));
                 await Notify(watcher,WaitingListOpcode,WaitingRows(p));
             }

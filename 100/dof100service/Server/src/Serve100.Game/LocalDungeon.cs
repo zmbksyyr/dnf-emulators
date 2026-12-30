@@ -284,6 +284,7 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     public LocalFiendPlanet? FiendPlanet {get;init;}
     [JsonIgnore] public LocalBlackCrowEliteTeam? TraceTeam {get;init;}
     [JsonIgnore] public LocalCompanionTeam? Companions {get;init;}
+    [JsonIgnore] public (byte X,byte Y)? OzmaEgoOrigin {get;init;}
     [JsonIgnore] public LocalRaidSquadEntry? RaidSquad {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool TitleGmKill {get;init;}
@@ -647,20 +648,28 @@ public static class LocalDungeonNavigation
         // A room with blockers needs a clear fact published with the permanent
         // death receipts. Native movement/report fields cannot mint that fact.
         if(LocalOzmaRun.ChariotTransfer(run,x,y))
-            return OrderedRooms(run.Definition!).SingleOrDefault(r=>r.X==x&&r.Y==y&&r.MapId==(x==1?400004356u:400004363u))
+        {
+            uint targetMap=run.Definition!.Id==LocalOzmaRun.AlternateFork
+                ?(x==1?400004356u:400004363u):(x==0?100002873u:100002875u);
+            return OrderedRooms(run.Definition).SingleOrDefault(r=>r.X==x&&r.Y==y&&r.MapId==targetMap)
                 ??throw new InvalidDataException("Ozma chariot destination is missing");
+        }
+        if(LocalOzmaRun.EgoWarp(run,x,y))
+            return OrderedRooms(run.Definition!).SingleOrDefault(r=>r.X==x&&r.Y==y)
+                ??throw new InvalidDataException("Ozma ego destination is missing");
+        if(run.OzmaEgoOrigin!=null)throw new InvalidDataException("Ozma ego return must match its entry room");
         if(room.Monsters.Any(m=>m.BlocksRoom)&&!run.ClearedRooms.Contains((room.X,room.Y)))
             throw new InvalidDataException("The current room has uncommitted blocking spawns");
         if(run.Definition?.Hope is not null)return LocalOperationHope.Destination(run,x,y);
         if(run.Definition is {Id:8508} guild&&x==guild.BossX&&y==guild.BossY&&!LocalGuildDungeon.BothWards(run))
             throw new InvalidDataException("Both guild dungeon wards must be cleared");
         // 只有显式读取 [warp map condition] 的副本（深渊、黑鸦之境）才有传送边。
-        if(run.Definition!.Warps.Any(w=>w.SourceX==room.X&&w.SourceY==room.Y&&w.DestinationX==x&&w.DestinationY==y))
+        if(run.Gate!=LocalOzmaGuide.Gate&&run.Definition!.Warps.Any(w=>w.SourceX==room.X&&w.SourceY==room.Y&&w.DestinationX==x&&w.DestinationY==y))
             return OrderedRooms(run.Definition).Single(r=>r.X==x&&r.Y==y);
         (int exit,int entry)=(x-room.X,y-room.Y) switch {(1,0)=>(1,4),(0,-1)=>(2,8),(-1,0)=>(4,1),(0,1)=>(8,2),_=>(0,0)};
         var target=OrderedRooms(run.Definition!).SingleOrDefault(r=>r.X==x&&r.Y==y);
         if(target is null||exit==0||(room.Gates&exit)==0||(target.Gates&entry)==0)throw new InvalidDataException("No connected ordinary room");
-        if(target.CinematicLayer is {IndependentStage:true}&&!run.Definition.IsBossRoom(target)
+        if(target.CinematicLayer is {IndependentStage:true}&&!run.Definition!.IsBossRoom(target)
             &&run.InitializedLayers.Contains((x,y)))return Stages(target).Last();
         return target;
     }
@@ -1621,6 +1630,8 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     run=run with {InitializedRooms=run.InitializedRooms.Remove((destination.X,destination.Y)),
                         InitializedLayers=run.InitializedLayers.Remove((destination.X,destination.Y))};
                 var changed=run with {Room=destination,SirocoDamage=0,PendingSirocoDeath=null,InCinematicLayer=false,TransitionMode=0,Phase=LocalDungeonPhase.Loading,Visited=run.Visited.Add((destination.X,destination.Y)),PendingBossCleanup=ImmutableDictionary<ushort,LocalDungeonPendingCleanup>.Empty,PendingWisdomLayer=null,AbaddonClock=null};
+                if(LocalOzmaRun.EgoWarp(run,move.X,move.Y))
+                    changed=changed with {OzmaEgoOrigin=run.OzmaEgoOrigin==null?(room.X,room.Y):null};
                 bool hopeCost=run.Definition!.Hope is not null&&LocalOperationHope.Paid(run.Definition,destination);
                 if(assetsStore is not null&&(hopeCost||run.Definition.RoomFatigueCost!=0)&&!run.Visited.Contains((destination.X,destination.Y)))
                 {

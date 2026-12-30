@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 
 namespace Serve100.Protocol;
 
-/// <summary>一次单人攻坚的两阶段进度。AuxiliaryReset 为上一次通关启示之塔时的累计开战秒数。</summary>
+/// <summary>一次奥兹玛攻坚的两阶段进度。AuxiliaryReset 为上一次通关启示之塔时的累计开战秒数。</summary>
 public sealed record LocalOzmaProgress(byte Phase,IReadOnlySet<uint> Cleared,int AuxiliaryReset=0,uint Sanity=100,bool Alternate=false,uint SanityLimit=100)
 {
     public static LocalOzmaProgress Initial {get;}=new(0,ImmutableHashSet<uint>.Empty);
@@ -27,8 +27,8 @@ public static partial class LocalRaidPackets
             notices.Add((583,new PacketWriter(13).U8(open.Contains(100000607)?(byte)2:(byte)1).U32(100000607)
                 .U32(clock.StartedAt+(uint)next).I32(Math.Max(0,next-clock.ElapsedSeconds)).Bytes()));
         }
-        if((opening||changed)&&!finished)
-            notices.Add((570,OzmaSymbols(progress.Phase,progress.Cleared.Contains(100000596),second,normal:true)));
+        if((opening||changed||status)&&!finished)
+            notices.Add((570,OzmaSymbols(progress.Phase,progress.Cleared.Contains(100000596),second,normalCleared:progress.Cleared)));
         int first=second?100000608:100000592,count=second?5:16;
         var board=new PacketWriter(6+5*count).U8(progress.Phase).U8((byte)count);
         for(uint id=(uint)first;id<first+count;id++)
@@ -141,9 +141,16 @@ public static partial class LocalRaidPackets
         return board.U32(current).Bytes();
     }
 
-    private static byte[] OzmaSymbols(byte phase,bool fork,bool terror,bool normal=false,bool alternate=false)
+    private static byte[] OzmaSymbols(byte phase,bool fork,bool terror,bool alternate=false,IReadOnlySet<uint>? normalCleared=null)
     {
         // 本版 ozma.etc.symbol 的 100 个符号。107、129 是开场初始化和路线类型。
+        bool normal=normalCleared!=null;
+        bool hard1=normalCleared?.Contains(100000595)==true;
+        bool hard2=normalCleared?.Contains(100000600)==true;
+        bool hard3=normalCleared?.Contains(100000606)==true;
+        bool khazanLocked=phase==0&&normalCleared?.Contains(100000598)==false;
+        // N570 只公布全团上限，刻印加成随个人 N2066 下发。
+        bool sanityBuff=normalCleared?.Contains(100000593)==true;
         ReadOnlySpan<(int First,int Last)> ranges=[
             (51,71),(102,107),(121,126),(129,129),(140,140),(201,223),(227,242),(245,264),(300,305)];
         var symbols=new PacketWriter(801).U8(100);
@@ -153,7 +160,15 @@ public static partial class LocalRaidPackets
                 {
                     107=>1,
                     129 when !normal&&!alternate=>1,
+                    201 when normal=>(hard1?1:0)+(hard2?1:0)+(hard3?1:0),
+                    207 or 215 when khazanLocked=>1,
+                    208 when normal&&phase==0=>100,
+                    211 or 221 when hard1=>1,
+                    212 or 222 when hard2=>1,
+                    213 or 223 when hard3=>1,
+                    214 when sanityBuff=>1,
                     216 when normal&&phase==1=>1,
+                    305 when normal=>sanityBuff?130:100,
                     51 when fork&&!alternate=>1, // 100000596 DGN HP
                     53 when fork&&alternate=>1, // 100000603 DGN HP
                     105 when terror=>1, // 1PHASE SUCCESS

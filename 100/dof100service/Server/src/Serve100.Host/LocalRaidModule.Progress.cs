@@ -10,17 +10,17 @@ namespace Serve100.Host;
 // 计时按开团时记录的 Unix 秒继续走，停服期间不暂停。
 public static partial class LocalRaidModule
 {
-    private sealed record SeatRecord(string Account,LocalRaidMember Actor,byte Squad,Guid CompletedMovie);
+    private sealed record SeatRecord(string Account,LocalRaidMember Actor,byte Squad,Guid CompletedMovie,byte Clears=0);
     private sealed record LobbyRecord(int Version,int Channel,LocalRaidState State,SeatRecord[] Seats);
     private const int ProgressVersion=1;
     // 重启后给离线座位的归队时限。游戏规则里的掉线等待仍是 300 秒。
     private const long RestoredSeatSeconds=3600;
 
-    internal static string SerializeProgress(int channel,LocalRaidState state,IEnumerable<(string Account,LocalRaidMember Actor,byte Squad,Guid Movie)> seats)
+    internal static string SerializeProgress(int channel,LocalRaidState state,IEnumerable<(string Account,LocalRaidMember Actor,byte Squad,Guid Movie,byte Clears)> seats)
         =>JsonSerializer.Serialize(new LobbyRecord(ProgressVersion,channel,state,
-            seats.Select(s=>new SeatRecord(s.Account,s.Actor,s.Squad,s.Movie)).ToArray()));
+            seats.Select(s=>new SeatRecord(s.Account,s.Actor,s.Squad,s.Movie,s.Clears)).ToArray()));
 
-    internal static (int Channel,LocalRaidState State,(string Account,LocalRaidMember Actor,byte Squad,Guid Movie)[] Seats)? DeserializeProgress(
+    internal static (int Channel,LocalRaidState State,(string Account,LocalRaidMember Actor,byte Squad,Guid Movie,byte Clears)[] Seats)? DeserializeProgress(
         string document,TimeProvider time)
     {
         LobbyRecord? record;
@@ -32,7 +32,7 @@ public static partial class LocalRaidModule
         long now=time.GetUtcNow().ToUnixTimeSeconds();
         long elapsed=Math.Clamp(now-timer.StartedAt,0,LocalRaidTimer.Duration);
         var rebased=timer with {Origin=time.GetTimestamp()-elapsed*time.TimestampFrequency};
-        return (record.Channel,state with {Timer=rebased},seats.Select(s=>(s.Account,s.Actor,s.Squad,s.CompletedMovie)).ToArray());
+        return (record.Channel,state with {Timer=rebased},seats.Select(s=>(s.Account,s.Actor,s.Squad,s.CompletedMovie,s.Clears)).ToArray());
     }
 
     private sealed partial class Directory
@@ -46,7 +46,7 @@ public static partial class LocalRaidModule
                 if(lobbies.TryGetValue(team.Key,out var live)&&live==team&&team.State.Timer is {Running:true}&&team.Seats.Count>0
                     &&!(team.State.Finished&&(team.State.Classic!=null||team.Seats.All(s=>s.CompletedMovie!=Guid.Empty))))
                     await store.SaveRaidProgressAsync(team.Key,SerializeProgress(team.Channel,team.State,
-                        team.Seats.Select(s=>(s.Account,s.Actor,s.Squad,s.CompletedMovie))),CancellationToken.None);
+                        team.Seats.Select(s=>(s.Account,s.Actor,s.Squad,s.CompletedMovie,s.Clears))),CancellationToken.None);
                 else await store.DeleteRaidProgressAsync(team.Key,CancellationToken.None);
             }
             catch(LocalEntryPersistenceException){}
@@ -68,7 +68,7 @@ public static partial class LocalRaidModule
                     try{await store.DeleteRaidProgressAsync(row.Key,CancellationToken.None);}catch(LocalEntryPersistenceException){}
                     continue;
                 }
-                var seats=saved.Seats.Select(s=>new Seat(s.Account,s.Actor){Squad=s.Squad,CompletedMovie=s.Movie,
+                var seats=saved.Seats.Select(s=>new Seat(s.Account,s.Actor){Squad=s.Squad,Clears=s.Clears,CompletedMovie=s.Movie,
                     Expires=Now+RestoredSeatSeconds}).ToList();
                 lobbies.Add(row.Key,new Lobby(saved.Channel,saved.State,seats));
             }

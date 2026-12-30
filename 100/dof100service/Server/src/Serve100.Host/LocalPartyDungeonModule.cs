@@ -9,7 +9,7 @@ namespace Serve100.Host;
 /// </summary>
 public static class LocalPartyDungeonModule
 {
-    private static readonly HashSet<ushort> Wrapped=[37,39,42,45,46,117,132,LocalRaidPackets.SirocoDamageOpcode,LocalRaidPackets.FiendBossOpcode,LocalEvildomWarPackets.MovieClosedOpcode];
+    private static readonly HashSet<ushort> Wrapped=[37,39,42,45,46,72,117,132,LocalRaidPackets.SirocoDamageOpcode,LocalRaidPackets.FiendBossOpcode,LocalEvildomWarPackets.MovieClosedOpcode];
 
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,LocalPartyWorld? world)
     {
@@ -45,6 +45,19 @@ public static class LocalPartyDungeonModule
                 {Definition.Id:LocalOculusRewardRules.Normal,PartyMemberCount:4} runOwner
                 &&context.Session.Snapshot.Get<LocalOculusState>() is {Mode:0} party&&party.PartyId==runOwner.RunId)
                 return await inner.HandleAsync(packet,context,token);
+            if(packet.Opcode==72)
+            {
+                if(context.Session.Snapshot.Get<LocalDungeonState>() is not {Phase:LocalDungeonPhase.Ready} active
+                    ||!LocalRaid.IsGate(active.Gate))return await inner.HandleAsync(packet,context,token);
+                var exit=LocalDungeonSettlementPackets.ReadExit(packet.Body,Serve100.Protocol.Native.NativeGameCodec.Enabled);
+                var squad=exit.Option==2?await world.LoadedRunAsync(context.Session,token):null;
+                async ValueTask Retreat()
+                {
+                    if(squad!=null)await world.ForwardAsync(context.Session,squad,packet,inner,token);
+                    await world.DetachReturningMemberAsync(context.Session,token);
+                }
+                return await inner.HandleAsync(packet,context with {ForwardPartyTransitionAsync=Retreat},token);
+            }
             var before=packet.Opcode==117?context.Session.Snapshot.Get<LocalDungeonPendingConfirmationState>():null;
             // 退出者提交 C42 后先释放留图成员，再向退出者投影城镇。C42 本身不转发。
             if(packet.Opcode==42)

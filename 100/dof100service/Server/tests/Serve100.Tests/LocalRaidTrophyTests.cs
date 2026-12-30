@@ -17,13 +17,20 @@ internal static class LocalRaidTrophyTests
         using var resources=new PvfResourceProvider(Path.Combine(Program.ExternalFixtures,"Script.pvf"),
             Path.Combine(Program.ExternalFixtures,"Client100Profile.json"));
         var catalog=new LocalDungeonCatalog(resources).Trophies;
-        Check.Equal(4,catalog.Pools.Count);
-        Check.Equal(19,catalog.Offers.Count);
+        Check.Equal(5,catalog.Pools.Count);
+        Check.True(catalog.Pools[LocalSirocoRun.HardTicket].Finals is [100000367,100000368,100000369]);
+        Check.True(catalog.Pools[LocalOzmaGuide.Ticket].Finals is [100000612]);
+        // 既有四个普通奖池的 19 项未变，困难希洛克另有 6 项。
+        var ordinary=catalog.Pools.Values.Where(pool=>pool.Ticket!=LocalSirocoRun.HardTicket)
+            .SelectMany(pool=>pool.Choices).Where(choice=>choice.Sku>0).Select(choice=>(uint)choice.Sku).ToHashSet();
+        Check.Equal(19,ordinary.Count);
+        Check.Equal(6,catalog.Offers.Keys.Count(sku=>!ordinary.Contains(sku)));
+        Check.Equal(25,catalog.Offers.Count);
         Check.True(catalog.Pools[10308560].Choices.Sum(x=>x.Weight)==9998);
         Check.True(catalog.Pools[LocalOzmaGuide.Ticket].Choices.Sum(x=>x.Weight)==10001);
         Check.True(catalog.Offers[10316048] is {Price:500,Item.TemplateId:10316048,Item.WeeklyDeletionDay:4,Count:1});
         Check.True(catalog.Offers[10316253] is {Price:100,Item.TemplateId:10305821,Count:45});
-        Check.True(!catalog.Pools.ContainsKey(LocalSirocoRun.GuideTicket)&&!catalog.Pools.ContainsKey(490018323));
+        Check.True(!catalog.Pools.ContainsKey(LocalSirocoRun.GuideTicket)&&!catalog.Pools.ContainsKey(LocalOzmaGuide.GuideTicket));
         var items=new LocalPvfItemTemplates(resources);
         items.PrepareGm(LocalNormalFiend.Song);
         var song=items.GetGm(LocalNormalFiend.Song)!;
