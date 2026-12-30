@@ -1,4 +1,5 @@
 pub mod admission;
+pub mod arbitrator;
 pub mod asrahan;
 pub mod benefits;
 #[cfg(test)]

@@ -11,8 +11,11 @@ mod story_warp;
 mod tournament;
 mod maps;
 mod grid;
+mod seon;
+mod seon_story;
 mod sudden;
 pub mod advanced;
+pub mod arbitrator;
 pub mod harlem;
 pub mod library;
 pub mod scriptorium;
@@ -57,6 +60,7 @@ struct Preparation<'a> {
     objects: objects::Preparation,
     allies: BTreeSet<i32>,
     normal_fame: Option<BTreeMap<u32, Option<u32>>>,
+    seon_fame: Option<BTreeMap<u32, Option<[u32; 5]>>>,
 }
 
 impl<'a> DungeonLoader<'a> {
@@ -102,47 +106,85 @@ impl<'a> DungeonLoader<'a> {
         let paths = trace.then(|| self.archive.shared_list("list/dungeon.lst")).transpose()?;
         let mut details = Vec::new();
         let mut skipped_layouts = 0;
-        let skipped_entries = super::entrance::discover(self.archive, &mut self.worlds, trace, |archive, source, rules, sections| {
-            let key = (source.id, source.maze, rules.maze_quest);
-            if let Some(index) = layouts.get(&key) {
-                if let Some(index) = index {
-                    let mut route = accepted[*index].clone();
-                    route.town = source.town;
-                    route.area = source.area;
-                    route.selection = source.selection;
-                    route.minimum_level = route.minimum_before_town.max(rules.minimum_level);
-                    route.entrance = rules;
-                    accepted.push(route);
-                }
-                return;
-            }
-            match SoloDungeon::read_pvf(
-                archive, &source, items, &mut self.preparation, None, rules, Some(sections),
-            ) {
-                Ok(mut dungeon) => {
-                    // The same map can have different exits, levels, actors or rewards per maze.
-                    for room in &mut dungeon.rooms {
-                        if let Some(shared) = rooms.get(room.as_ref()) {
-                            *room = shared.clone();
-                        } else {
-                            rooms.insert(room.clone());
-                        }
+        let skipped_entries = super::entrance::discover(self.archive, &mut self.worlds, trace, |archive, source, rules, sections, direct_story| {
+            let variants = if seon::dedicated(sections) {
+                match seon::requirements(archive, &source, rules, sections, &mut self.preparation.seon_fame) {
+                    Ok(variants) => variants,
+                    Err(error) => {
+                        skipped_layouts += 1;
+                        if trace { details.push(format!("跳过神界副本 {}: {error:#}", source.id)); }
+                        return;
                     }
-                    layouts.insert(key, Some(accepted.len()));
-                    accepted.push(dungeon);
                 }
-                Err(error) => {
-                    layouts.insert(key, None);
-                    skipped_layouts += 1;
-                    if let Some(paths) = &paths {
-                        details.push(format!(
-                            "跳过 PVF 副本 {} ({}) 迷宫 {} 入口 {}:{}: {error:#}",
-                            source.id, paths.get(&(source.id as i32)).map_or("", String::as_str), source.maze, source.town, source.area,
-                        ));
+            } else {
+                let mut variants = vec![rules.clone()];
+                match seon_story::requirements(archive, &source, &rules, sections, direct_story) {
+                    Ok(extra) => variants.extend(extra),
+                    Err(error) => {
+                        skipped_layouts += 1;
+                        if trace { details.push(format!("保留神界剧情 {} 的原档，追加档不可用: {error:#}", source.id)); }
+                    }
+                }
+                variants
+            };
+            for rules in variants {
+                let key = (source.id, source.maze, rules.maze_quest, rules.seon.map(|(difficulty, _)| difficulty));
+                // 只为已经能够正确装配的原有剧情迷宫追加难度，不靠新档旁路原布局校验。
+                if rules.maze_quest.is_some() && rules.seon.is_some()
+                    && !matches!(layouts.get(&(source.id, source.maze, rules.maze_quest, None)), Some(Some(_))) {
+                    continue;
+                }
+                if let Some(index) = layouts.get(&key) {
+                    if let Some(index) = index {
+                        let mut route = accepted[*index].clone();
+                        route.town = source.town;
+                        route.area = source.area;
+                        route.selection = source.selection;
+                        route.minimum_level = route.minimum_before_town.max(rules.minimum_level);
+                        route.entrance = rules;
+                        accepted.push(route);
+                    }
+                    continue;
+                }
+                match SoloDungeon::read_pvf(
+                    archive, &source, items, &mut self.preparation, None, rules, Some(sections),
+                ) {
+                    Ok(mut dungeon) => {
+                        // The same map can have different exits, levels, actors or rewards per maze and difficulty.
+                        for room in &mut dungeon.rooms {
+                            if let Some(shared) = rooms.get(room.as_ref()) {
+                                *room = shared.clone();
+                            } else {
+                                rooms.insert(room.clone());
+                            }
+                        }
+                        layouts.insert(key, Some(accepted.len()));
+                        accepted.push(dungeon);
+                    }
+                    Err(error) => {
+                        layouts.insert(key, None);
+                        skipped_layouts += 1;
+                        if let Some(paths) = &paths {
+                            details.push(format!(
+                                "跳过 PVF 副本 {} ({}) 迷宫 {} 入口 {}:{} 难度 {:?}: {error:#}",
+                                source.id, paths.get(&(source.id as i32)).map_or("", String::as_str), source.maze, source.town, source.area, key.3,
+                            ));
+                        }
                     }
                 }
             }
         })?;
+        // N5 公布最高连续可选档位。普通五档不齐保持关闭，剧情追加三档不齐保留原 d0。
+        let mut installed = BTreeMap::<_, u8>::new();
+        for route in &accepted {
+            if let Some((difficulty, _)) = route.entrance.seon {
+                *installed.entry((route.id, route.town, route.area, route.maze, route.story_quest())).or_default() |= 1 << difficulty;
+            }
+        }
+        accepted.retain(|route| route.entrance.seon.is_none()
+            || installed[&(route.id, route.town, route.area, route.maze, route.story_quest())]
+                == if route.story_quest().is_some() { 0b1110 } else { 0b1_1111 });
+        skipped_layouts += installed.iter().filter(|(key, mask)| **mask != if key.4.is_some() { 0b1110 } else { 0b1_1111 }).count();
         self.skipped = skipped_entries + skipped_layouts;
         // Keep entrance diagnostics ahead of route diagnostics even when reading each DGN once.
         for message in details {
@@ -217,6 +259,15 @@ impl SoloDungeon {
             fields = sections(&tokens).collect::<Vec<_>>();
             &fields
         };
+        let selected;
+        let sections = if let Some((difficulty, _)) = entrance.seon {
+            ensure!(seon::dedicated(sections) == entrance.maze_quest.is_none(), "神界难度与原生类型不符");
+            selected = seon::select_drop_group(sections, difficulty)?;
+            selected.as_slice()
+        } else {
+            ensure!(!seon::dedicated(sections), "神界普通本需要按实际开放档位装配");
+            sections
+        };
         if advanced::dedicated(sections) {
             bail!("高级图需要专用入口，不能按普通迷宫装配");
         }
@@ -229,6 +280,12 @@ impl SoloDungeon {
             .context("PVF 迷宫不存在")?;
         if entrance.harlem.is_none() && (harlem::dedicated(header) || harlem::dedicated(maze)) {
             bail!("该地下城需要专用入口，不能按普通迷宫装配");
+        }
+        let arbitrator = entrance.arbitrator.is_some();
+        if !arbitrator && field(maze, "[quest connection]").is_empty()
+            && matches!(field(header, "[dungeon type]"), [kind] if word(kind)==Some("arbitrator"))
+        {
+            bail!("均衡仲裁者需要专用入口");
         }
         let story_quests = field(header, "[quest list]");
         if tutorial.is_some() {
@@ -259,9 +316,9 @@ impl SoloDungeon {
         // 风暴的全图禁经验标记可能位于最后一个迷宫之后，不能只检查抽中的那段。
         let storm_no_exp = entrance.storm.as_ref().is_some_and(|s|
             s.stage.disable_exp || s.stage.no_experience_monster_and_result);
-        let difficulty = entrance.storm.as_ref().map_or(0, |s| s.difficulty);
+        let difficulty = entrance.seon.map_or_else(|| entrance.storm.as_ref().map_or(0, |s| s.difficulty), |(difficulty, _)| difficulty);
         let monster_experience = preparation.monster_experience
-            .filter(|_| tutorial.is_none() && !storm_no_exp && !borderline)
+            .filter(|_| tutorial.is_none() && !storm_no_exp && !borderline && !arbitrator)
             .map(|rules| rules.route(header, maze, entrance.maze_quest.is_some(), difficulty))
             .transpose()?.flatten();
         let (starts, rest) = field(maze, "[start map]").as_chunks::<2>();
@@ -285,7 +342,7 @@ impl SoloDungeon {
                 Some([("[clear condition]", []), (kind @ ("[hunt boss]" | "[clear map]" | "[destroy object]"), [id, count]),
                       ("[/clear condition]", [])]) if positive(count) == Some(1) => {
                     let target = positive(id).context("清场目标无效")?;
-                    if entrance.maze_quest.is_none() {
+                    if entrance.maze_quest.is_none() && !(arbitrator && *kind == "[hunt boss]") {
                         let dungeon_type = field(maze, "[dungeon type]").first()
                             .or_else(|| field(header, "[dungeon type]").first())
                             .and_then(|t| t.text.as_deref()).unwrap_or("未声明");
@@ -385,7 +442,7 @@ impl SoloDungeon {
         } else {
             door_grid(doors, width, height)?
         };
-        if entrance.storm.is_some() {
+        if entrance.storm.is_some() || entrance.seon.is_some() && entrance.maze_quest.is_none() {
             check_door_cells(&grid, width, &cells)?;
         }
         let sudden = placements.iter().any(|(path, _, _)| path.contains("/suddendungeonmissionsystem/"));
@@ -402,7 +459,11 @@ impl SoloDungeon {
             fame
         } else if let Some(rule) = entrance.borderline.as_ref() {
             rule.minimum_fame
-        } else { entrance.storm.as_ref().and_then(|s| s.minimum_fame).unwrap_or(0) };
+        } else {
+            entrance.seon.map(|(_, fame)| fame)
+                .or_else(|| entrance.storm.as_ref().and_then(|s| s.minimum_fame))
+                .unwrap_or(0)
+        };
         ensure!(layered.keys().all(|cell| cells.contains(cell)), "分层缺少基础地图");
         let mut warps = BTreeMap::<_, Vec<_>>::new();
         if entrance.maze_quest.is_some() || dedicated_warps {
@@ -463,9 +524,15 @@ impl SoloDungeon {
             let bracket = if tournament {
                 Some(tournament::opponents(tokens, &monsters, basis, monster_experience.as_ref(), &mut actors)?)
             } else { None };
-            let room_object_rewards = objects::read(archive, tokens, &pools, items, &monsters,
-                monster_experience.as_ref(), &mut actors, &mut preparation.objects, tutorial.is_some())
-                .with_context(|| format!("PVF 地图 {map} 的场景对象"))?;
+            let room_object_rewards = if let Some(rule) = entrance.arbitrator.as_ref().filter(|_| cell == finish) {
+                // 专用装配已核对末房唯一的深渊柱及两阶段分组。
+                rule.pillar.place(map, basis, &monsters, &mut actors)?;
+                Vec::new()
+            } else {
+                objects::read(archive, tokens, &pools, items, &monsters, monster_experience.as_ref(),
+                    &mut actors, &mut preparation.objects, tutorial.is_some())
+                    .with_context(|| format!("PVF 地图 {map} 的场景对象"))?
+            };
             let mut scene = maps::SceneScripts { archive, cache: &mut preparation.maps };
             if place_actors {
                 actions::characters(&mut scene, tokens, &mut actors, false)
@@ -724,6 +791,7 @@ impl SoloDungeon {
             && (ordinary_apc || has_candidates || starts.len() > 1
                 || last.enemies().filter(|m| m.boss).nth(1).is_some())
         {
+            ensure!(entrance.seon.is_none(), "该神界迷宫含未确认的协助角色、多入口或多首领");
             grid::require_normal(archive, &mut preparation.normal_fame, config.id, sections)?;
         }
         ordered.extend(rooms.into_values());
@@ -731,17 +799,20 @@ impl SoloDungeon {
         if let Some(rule) = entrance.borderline.as_ref() {
             rule.order(&mut ordered)?;
         }
+        let story_rates = if entrance.seon.is_some() && entrance.maze_quest.is_some() {
+            Some(seon_story::clear_rates(header)?)
+        } else { None };
         let [clear_experience, higher_clear_experience @ ..] = config.clear_experience.map(|value| [value; 5]).unwrap_or_else(|| {
-            if storm_no_exp || entrance.storm.as_ref().is_some_and(|s| s.stage.disable_clear_reward)
+            if arbitrator || storm_no_exp || entrance.storm.as_ref().is_some_and(|s| s.stage.disable_clear_reward)
                 || header.iter().chain(maze).any(|(tag, _)| matches!(*tag, "[disable exp]" | "[no experience monster and result]"))
                 || ordered.iter().flat_map(|r| r.enemies().chain(r.layers.iter()
                     .flat_map(|l| &l.monsters).filter(|m| !m.nonblocking))).all(|actor| actor.cinematic_retirement)
             {
                 return [0; 5];
             }
-            preparation.experience.map_or([0; 5], |rules| rules.amounts(config.id, basis, header))
+            preparation.experience.map_or([0; 5], |rules| rules.amounts(config.id, basis, header, story_rates))
         });
-        let (material_drops, gold_drops, equipment_drops) = if tutorial.is_some() || tournament || borderline {
+        let (material_drops, gold_drops, equipment_drops) = if tutorial.is_some() || tournament || borderline || arbitrator {
             (None, None, None)
         } else {
             let ordinary = entrance.maze_quest.is_none() && config.drops.is_empty();
