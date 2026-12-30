@@ -99,8 +99,11 @@ impl Visit {
     /// 仅确认服务器当前授权的原局加载。
     pub fn load(&mut self, library: &Library, account: AccountId, character: u16, run_id: u64, now: u64) -> Result<bool> {
         self.check(library, account, character, run_id, now)?;
-        self.run.mark_checkpoint(now);
-        Ok(self.run.confirm_loaded())
+        let loaded = self.run.confirm_loaded();
+        if loaded {
+            self.run.mark_checkpoint(now);
+        }
+        Ok(loaded)
     }
 
     /// 记录一次已确认的战斗对象死亡。当前授权局号须由调用方的权威战局记录独立提供。
@@ -178,8 +181,24 @@ fn v50_library_visit_requires_qualification_and_clears_only_target() -> Result<(
     assert_eq!(other, other_saved);
     assert_eq!(visit, saved);
     assert!(visit.load(&library, account, character, 42, 101)?);
-    assert!(!visit.load(&library, account, character, 42, 101)?);
     let saved = visit.clone();
+    assert_eq!(visit.run().checkpoint_at, 101);
+    assert!(!visit.load(&library, account, character, 42, 101)?);
+    assert!(!visit.load(&library, account, character, 42, 102)?);
+    assert!(visit.load(&library, account, character, current_run, 103).is_err());
+    assert_eq!(visit, saved);
+    let mut without_retry = saved.clone();
+    let mut with_retry = visit.clone();
+    without_retry.resume(&library, account, character, 42, 105)?;
+    with_retry.resume(&library, account, character, 42, 105)?;
+    assert_eq!(with_retry, without_retry);
+    assert_eq!(with_retry.run().started, 104);
+    assert!(!with_retry.run().loaded);
+    assert!(with_retry.load(&library, account, character, 42, 106)?);
+    assert_eq!(with_retry.run().checkpoint_at, 106);
+    let reloaded = with_retry.clone();
+    assert!(!with_retry.load(&library, account, character, 42, 107)?);
+    assert_eq!(with_retry, reloaded);
     assert!(visit.leave(&library, account, character, 42, 101).is_err());
     assert!(visit.defeat(&library, account, character, 42, target_report, 100).is_err());
     assert!(visit.defeat(&library, account, character, current_run, target_report, 102).is_err());
