@@ -280,6 +280,89 @@ fn v50_town_12945_claims_equipment_after_reselection() -> Result<()> {
     Ok(())
 }
 
+#[test]
+#[ignore = "需要原生任务资源，核对 13130 满包拒绝、两次出售和三件特殊装备入账"]
+fn v50_town_13130_credits_only_new_equipment_after_two_sales() -> Result<()> {
+    use game::inventory::{Assets, BAG_EQUIPMENT_PAGE};
+    use wire::inventory;
+    let (app, mut s) = story_start(13130, 106)?;
+    let hero = s.selected.unwrap();
+    s.refresh_role(app.db.change(hero, |role| {
+        role.stage = 3;
+        Ok(role.clone())
+    })?);
+    battle(&app, &mut s, 13130, 100002783)?;
+    app.dispatch(&mut s, 42, &[], 104)?;
+    let (mut s, _) = login(&app, 11, 1);
+    let room = app.resources.catalog.starting_town.context("缺少赛丽亚房间")?;
+    s.loc = Location::new(room.town, room.area, room.x, room.y);
+    let catalog = &app.resources.quests.native_quests;
+    let q = catalog.get(13130).unwrap();
+    let matching: Vec<_> = catalog.definitions()
+        .filter_map(|(&id, q)| q.fixed_story_special_equipment.then_some(id)).collect();
+    assert_eq!(matching, [13130]);
+    assert!(q.fixed_story_special_equipment && !q.fixed_story_accessories);
+    let ready = app.db.progress(hero, q.progress.id)?;
+    assert!(ready.accepted && !ready.claimed && ready.completed == q.progress.target);
+    let role = app.db.get(hero)?;
+    let occupied = |a: &Assets| a.items.iter().filter(|item|
+        item.position.container == Container::Bag && item.position.slot < BAG_EQUIPMENT_PAGE
+    ).count();
+    let initial = app.db.assets(hero)?;
+    let gear = app.resources.items.get(100301567)?;
+    let full = app.db.edit_assets(hero, initial.revision, |a, _| {
+        a.grant(gear, (56 - occupied(&initial)).try_into()?, serde_json::Value::Null)
+    })?;
+    assert_eq!(occupied(&full), 56);
+    let err = town_quest_claim(&app, &mut s, 13130).unwrap_err();
+    assert_eq!(err.root_cause().to_string(), "背包空间不足");
+    assert_eq!(app.db.assets(hero)?, full);
+    assert_eq!(app.db.progress(hero, q.progress.id)?, ready);
+
+    // 两笔卖单保留第 13 格，交付时必须按真实空格刷新。
+    let mut goods: Vec<_> = full.items.iter().filter(|item|
+        item.identity().1 >= initial.next_item_id
+            && inventory::client_bag_slot(item).is_some_and(|i| i >= 11 && i != 13)
+    ).collect();
+    goods.sort_by_key(|item| inventory::client_bag_slot(item));
+    let goods = goods.get(..45).context("可出售的占位装备不足")?;
+    let first = first_job::sell_gear(&app, &mut s, &goods[..40])?;
+    assert_eq!(occupied(&first), 16);
+    let before = first_job::sell_gear(&app, &mut s, &goods[40..])?;
+    assert_eq!(occupied(&before), 11);
+    assert!(before.gold > first.gold && first.gold > full.gold);
+    assert_eq!(app.db.progress(hero, q.progress.id)?, ready);
+    assert_eq!(json!(app.db.get(hero)?), json!(role));
+
+    let reply = town_quest_claim(&app, &mut s, 13130)?;
+    let paid = app.db.assets(hero)?;
+    assert_eq!(paid.gold, before.gold);
+    assert_eq!(paid.next_item_id - before.next_item_id, 3);
+    assert_eq!(occupied(&paid), 14);
+    assert!(before.items.iter().all(|it| paid.items.contains(it)));
+    assert_eq!(reply[0], quests::ordinary_claim(13130, 14288916));
+    for (i, (slot, template)) in [(11, 100345692), (12, 100353832), (14, 100390744)].into_iter().enumerate() {
+        let item = paid.items.iter().find(|it| it.identity() == (hero, before.next_item_id + i as i64))
+            .context("没有新装备")?;
+        assert_eq!((item.template, item.quantity, inventory::client_bag_slot(item)), (template, 1, Some(slot)));
+        assert_eq!(reply[i + 1], inventory::bag_slot_update(slot, item.position, &paid, &app.resources.items)?);
+    }
+    assert_eq!(reply[4].id, 37);
+    assert!(!reply.iter().any(|p| p.id == 13));
+    assert_eq!(reply.iter().filter(|p| p.id == 14).count(), 3);
+    let grown = app.db.get(hero)?;
+    let experience = |r: &game::Role| r.cumulative_experience(&app.resources.catalog);
+    assert_eq!(experience(&grown)? - experience(&role)?, 14288916);
+    assert!(app.db.progress(hero, q.progress.id)?.claimed);
+    let repeat = town_quest_claim(&app, &mut s, 13130)?;
+    assert!(!repeat.iter().any(|p| matches!(p.id, 14 | 37)));
+    assert_eq!(app.db.assets(hero)?, paid);
+    assert_eq!(json!(app.db.get(hero)?), json!(grown));
+    command(&app, &mut s, 31, 13132, &[])?;
+    assert!(app.db.progress(hero, quest_progress_id(13132))?.accepted);
+    Ok(())
+}
+
 fn town_quest_claim(app: &App, s: &mut Session, id: u16) -> Result<Vec<wire::Packet>> {
     let [lo, hi] = id.to_le_bytes();
     app.dispatch(s, 34, &[34, 0, lo, hi, 255, 255, 1, 0, 255, 255], 108)
