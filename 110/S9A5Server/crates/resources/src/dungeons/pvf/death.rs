@@ -149,7 +149,8 @@ pub(super) fn escort_room(
             || m.nonblocking != m.cinematic_retirement)
         || !matches!((room.map, actors.len(), room.enemies().count(), boss.ordinal),
             (100004817, 10, 8, 6) | (100004825, 7, 4, 0) | (100004833, 5, 4, 0)
-            | (100004913, 10, 7, 1) | (100005577, 14, 6, 13))
+            | (100004913, 10, 7, 1) | (100005577, 14, 6, 13)
+            | (100004921, 8, 5, 4) | (100004969, 10, 5, 4))
     {
         return Ok(false);
     }
@@ -183,14 +184,26 @@ pub(super) fn escort_room(
     let [trigger, outro] = tail else { return Ok(false) };
     let Some(ending) = super::actions::movie(outro) else { return Ok(false) };
     if sections(&opening).any(|(tag, _)| tag == "[DESTROY]")
-        || super::actions::escort_trigger(trigger) != Some(boss.template)
-        || actors.iter().filter(|m| m.template == boss.template).count() != 1
         || actors.iter().filter(|m| m.boss && m.nonblocking).count() != 1
     {
         return Ok(false);
     }
+    let matching = actors.iter().filter(|m| m.template == boss.template).count();
+    let triggered = match room.map {
+        // 13147 的演员 6 与首领同模板。首领倒下后，影片等待的剩余数量为一。
+        100004921 => matching == 2 && actors[6].nonblocking && !actors[6].boss
+            && actors[6].template == boss.template && actors[7].boss
+            && super::actions::frame_trigger(trigger, 1) == Some((boss.template, 1)),
+        100004969 => matching == 1 && actors[6].boss && actors[7].nonblocking && !actors[7].boss
+            && super::actions::frame_trigger(trigger, 1) == Some((boss.template, 0)),
+        _ => matching == 1 && super::actions::escort_trigger(trigger) == Some(boss.template),
+    };
+    if !triggered { return Ok(false); }
     let ending = cinematic::read_movie(scene, ending)?;
     let retired = cinematic::escort_ending(&ending, room, boss.ordinal, false)?;
+    if matches!(room.map, 100004921 | 100004969) {
+        return Ok(retired.get(&6) == Some(&false) && retired.get(&7) == Some(&false));
+    }
     // 演员未被影片移除时保留普通确认，不影响战斗首领的随从联动。
     if room.map == 100004825 && retired.get(&3) == Some(&false)
         && actors.iter().any(|m| m.ordinal == 3 && m.nonblocking && !m.boss)
