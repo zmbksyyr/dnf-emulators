@@ -135,6 +135,10 @@ public sealed partial class GameServer
                 s.Prey = run as PreyRun;
                 s.Sirocco = run as SiroccoRun;
                 s.CosmoFiend = run as CosmoFiendWarRun;
+                if(s.Prey?.Flight!=null){
+                    await SendRaidClockAsync(s,DateTimeOffset.UtcNow);
+                    if(s.Town!=59 || s.Area!=2)await BoardPreyAsync(s);
+                }
                 var group = members.Append(s).ToArray();
                 foreach (var p in group) p.SpecialRunMembers = group.Length;
                 roster = _parties.Members(squad);

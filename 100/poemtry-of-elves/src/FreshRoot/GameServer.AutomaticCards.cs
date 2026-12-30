@@ -172,6 +172,8 @@ if(s.Hope!=null)return await ClaimHopeFlipAsync(stream,s,requested);
   finally{if(owns){_testCommandContext.Value=false;_testCommandGate.Release();}}
  }
  private async Task AutomaticCardsCoreAsync(Stream stream,GameSession s,DateTimeOffset now){
+    if(s.Prey is {Flight:not null,Finished:false} prey && _specialDispatch.Value==null)
+        await TickPreyFlightAsync(s,prey,now);
     if(s.OzmaPersonal!=null)await TickOzmaPersonalAsync(s,now);
     if(s.Phase=="Town" && CurrentPlayer(s))await AttendanceProgressAsync(stream,s,false,idle:true);
     if(s.Phase=="Town" && CurrentPlayer(s) && Activities.Active(2615) &&

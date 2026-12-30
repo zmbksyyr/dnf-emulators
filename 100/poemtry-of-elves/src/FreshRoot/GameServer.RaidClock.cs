@@ -24,6 +24,14 @@ public sealed partial class GameServer
         byte phase=run is SiroccoRun {Phase:2} or OzmaRun {Phase:2} or PreyRun {Phase:2}?(byte)1:(byte)0;
         var state=finished?AntonState.Reward:left==0?AntonState.Failed:pause?AntonState.Intermission:AntonState.Fighting;
         if(s.Anton is {} raid){raid.State=state;raid.Phase=phase;}
+        if(run is PreyRun {Link.Team:true,Finished:true,GuideMode:false}){
+            // The original deadline and a zero remaining-time packet would
+            // restart the battle timer over the native reward presentation.
+            if(s.RaidClockState!=state || s.RaidClockDue!=due)
+                await SyncRaidMarksAsync(s,run);
+            s.RaidClockDue=due;s.RaidClockPhase=phase;s.RaidClockState=state;
+            return;
+        }
         if(run is OzmaRun && !finished && left>0 && s.Phase=="Town" && !force)
             await SyncOzmaMeterAsync(s,"tick");
         if(!force && s.RaidClockDue==due && s.RaidClockPhase==phase && s.RaidClockState==state){
@@ -33,6 +41,12 @@ public sealed partial class GameServer
             }
             return;
         }
+        // V34 can construct the radar while handling N574. Supply the new
+        // circuit first, including on town return and reconnect. Leave N572
+        // after the change of phase so it applies to the new dungeon list.
+        var interior=run as PreyRun;
+        bool preloadInterior=interior is {Phase:2,Flight:{Second:true}} && state==AntonState.Fighting;
+        if(preloadInterior)await SendPreyFlightAsync(s,interior!,now,true);
         bool startSiroccoPhase2=run is SiroccoRun {Phase:2,Finished:false,Failed:false} &&
             state==AntonState.Fighting && s.RaidClockPhase==0;
         if(startSiroccoPhase2)
@@ -53,7 +67,7 @@ public sealed partial class GameServer
             await SendToSessionAsync(s,0,583,timer,"raid-clock583");
             await SendToSessionAsync(s,0,584,AntonPackets.Remaining(timer[0],left),$"raid-remaining584 char={s.Selected?.Id} phase={phase} seconds={left}");
         }
-        if(!finished && left>0 && run is not OzmaRun)await SendLinkedMapsAsync(s,run,startSiroccoPhase2);
+        if(!finished && left>0 && run is not OzmaRun)await SendLinkedMapsAsync(s,run,startSiroccoPhase2,preyFlightSent:preloadInterior);
         if(teamClear){
             var end=new AntonRaid();
             end.Symbols[226]=0;

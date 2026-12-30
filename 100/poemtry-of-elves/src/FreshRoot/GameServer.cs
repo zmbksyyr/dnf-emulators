@@ -399,7 +399,14 @@ public sealed partial class GameServer
 		bool flag2 = b.Phase == "Dungeon";
 		if (flag != flag2)
 		{
-			return false;
+            // A Prey landing has already sent N29 to the whole squad. The
+            // first C37 must include still-loading peers in N11 before N9
+            // caches their endpoints. N3 continues to require their own C37.
+            return flag && b.Phase=="DungeonSelect" &&
+                a.Prey is {Flight:not null,Finished:false,Failed:false} && a.Prey==b.Prey &&
+                a.PartyId!=0 && a.PartyId==b.PartyId &&
+                a.SpecialRunPartyId==a.PartyId && b.SpecialRunPartyId==a.PartyId &&
+                a.DungeonId!=0 && a.DungeonId==b.DungeonId && a.MapId!=0 && a.MapId==b.MapId;
 		}
 		if (flag && a.DungeonId != b.DungeonId)
 		{
@@ -908,10 +915,8 @@ public sealed partial class GameServer
 
 	private byte[] ChannelOp1For(GameSession s)
 	{
-		// noti 1 CHANNELINFO: copy the S100 28B template, only rewrite the
-		// protobuf group (byte[7]) and channel id (byte[9]) from the session's
-		// real GamePort. Group/id are single-byte varints (<128), so the total
-		// length stays 28 and the length prefix stays 24.
+		// N1 CHANNELINFO. Group and channel ID are single-byte varints in
+		// the S100 template. Do not mutate the template shared by other channels.
 		byte[] array = S100LogBytes.SelectOp1_28.ToArray();
 		uint group = 99;
 		uint id = 14;
@@ -922,6 +927,17 @@ public sealed partial class GameServer
 		}
 		array[7] = (byte)group;
 		array[9] = (byte)id;
+		if (group == 114)
+		{
+			// Prey measures symbol 205 against field 11 (0x58) of CHANNELINFO.
+			// Selection and channel reconnect must use the same Unix clock as
+			// PreyFlight.Arrival, not the time of the captured packet.
+			uint utc = checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+			// Current Unix seconds occupy exactly five protobuf varint bytes.
+			for (int pos = 13; pos < 17; pos++, utc >>= 7)
+				array[pos] = (byte)((utc & 0x7F) | 0x80);
+			array[17] = (byte)utc;
+		}
 		return array;
 	}
 
@@ -937,6 +953,7 @@ public sealed partial class GameServer
         if(s.Selected!=null)ApplyTicketRow(s,_store.NormalizeAvatarOptions(s.Selected)??s.Selected);
         if(s.Selected!=null)ApplyTicketRow(s,_store.NormalizeExpansionItems(s.Selected)??s.Selected);
         if(s.Selected!=null)ApplyTicketRow(s,_store.NormalizeMaterialSlots(s.Selected));
+        if(s.Selected!=null)ApplyTicketRow(s,_store.NormalizeShopEquipment(s.Selected));
         if(s.Selected!=null)ApplyTicketRow(s,_store.NormalizeRevivalCoins(s.Selected));
         if(s.Selected!=null)ApplyTicketRow(s,_store.NormalizeSeriaDailyQuest(s.Selected));
         if(s.Selected!=null && !IsDuelChannel(s))ApplyTicketRow(s,_store.NormalizeBladeStarter(s.Selected));
@@ -1020,7 +1037,9 @@ public sealed partial class GameServer
         // Valid movement after a dungeon return proves the local town actor is active.
         // Keep initial-login readiness unchanged: early entry positions may precede actor creation.
         bool exitMovement = session.NeedTownAvatarResend &&
-            (readiness == 35 && body.Length == 7 || readiness == 623 && body.Length == 13);
+            (readiness == 35 && body.Length == 7 || readiness == 623 && body.Length == 13 ||
+             readiness==36 && session.Town==59 && session.Area==2 &&
+             session.RaidDraw is {PreyTeam:true,Stage:2} && session.Prey==null);
         if ((!exitMovement && readiness is not (143 or 1715)) || !session.TownAvatarRefreshPending || session.Selected == null || session.Phase != "Town") return;
         // The room already exists after readiness. Refresh appearance without
         // sending area23/areausers24 again, which rebuild the local actor.
@@ -1040,6 +1059,10 @@ public sealed partial class GameServer
         // The returning client has now built its town actors. Replace the partial
         // snapshot it received while other squad members were still in the dungeon.
         if(session.NeedTownAvatarResend)await RestoreOzmaTownMapAsync(session);
+        // The Prey HUD is torn down on dungeon entry. Restore it once the deck is ready.
+        if(session.NeedTownAvatarResend && session.Town==59 && session.Area==3 &&
+           session.Prey is {Flight:not null,Finished:false,Failed:false})
+            await SendRaidClockAsync(session,DateTimeOffset.UtcNow,force:true);
             await RefreshTownSkillsAsync(stream,session);
         session.TownAvatarRefreshPending = false;
         session.NeedTownAvatarResend = false;
@@ -4209,6 +4232,23 @@ public sealed partial class GameServer
 				break;
 			}
             if (body.Length < 9) break;
+            // V34 can replay the boarding C36 between the final N23 and the
+            // deferred result. A closed flight has no deck or landing gates.
+            if(!s.ChannelEntryAreaPending && s.Town==59 && s.Area==2 &&
+               BitConverter.ToUInt32(body,0)==59 && body[4] is 3 or 4 or 5 &&
+               (s.Prey is null or {Finished:true} or {Failed:true})){
+                _log.Write($"DIAG prey-closed-deck char={s.Selected.Id} keep=59/2 target={body[4]}");
+                // The client has loaded the waiting room. Finish its return
+                // before rejecting boarding, or V34 retries every frame until N574.
+                if(s.RaidDraw is {PreyTeam:true,Stage:2})
+                    await CompleteInitialTownAppearanceAsync(stream,s,36,body);
+                await SendAsync(stream,s,1,36,Packets.Fail(20),"prey-closed-deck");
+                break;
+            }
+            if(s.Prey is {Flight:not null,Finished:false,Failed:false} && !PreyCanMove(s,body)){
+                await SendAsync(stream,s,1,36,Packets.Fail(20),"prey-invalid-area");
+                break;
+            }
             bool fromGuideRoom=s.Town is 38 or 132 && s.Area==1;
             if (s.ChannelEntryAreaPending)
             {
@@ -4665,6 +4705,12 @@ var wisdomDrops=Drops.Read();
             await SendAsync(stream, s, 1, 37, Packets.Ack(), "ack-finish-loading37");
             if(s.MapId!=0 && RoomClearedFor(s))await SeriesFactAsync(stream,s,"map",s.MapId);
 			if(s.OzmaRoomTransition)await SendOzmaRoomBeforeFinishAsync(s);
+            // V34 Prey navigation reads N773 (U32 seconds), not the N584 raid clock.
+            // Initialize it before N30 lets this client render the room.
+            if(s.Prey is {Flight:{} flight,Finished:false,Failed:false} && s.SpecialRunKind==9 &&
+               s.SpecialRunPartyId==s.PartyId && flight.DungeonSeconds(s.PartyId,s.DungeonId,DateTimeOffset.UtcNow) is int secondsLeft)
+                await SendAsync(stream,s,0,773,BitConverter.GetBytes((uint)secondsLeft),
+                    $"prey-dungeon773 char={s.Selected.Id} dungeon={s.DungeonId} map={s.MapId} left={secondsLeft}");
             await SendAsync(stream, s, 0, 30, new byte[5], "finish-loading30-zeros");
 
 			await SendAsync(stream, s, 0, 19, SkillInfoFor(s, false, AvailableSp(s, s.Selected?.Level ?? 1), AvailableTp(s)), "finish-skill19");
@@ -4721,11 +4767,11 @@ var wisdomDrops=Drops.Read();
               if(s.SpecialRunKind==6&&s.Oculus!=null&&s.Oculus.CoinsUsed>=s.Oculus.CoinLimit){_log.Write($"DIAG oculus-coin-limit id={s.Selected.Id} used={s.Oculus.CoinsUsed} limit={s.Oculus.CoinLimit}");await SendAsync(stream,s,1,41,new byte[]{0,0,0},"coin-rejected41-oculus-limit");break;}
               if(s.SiroccoChallenge!=null&&SiroccoChallengeDungeons.IsChallengeDungeon(s.DungeonId)&&s.SiroccoChallenge.CoinsUsed>=SiroccoChallengeDungeons.CoinLimit){_log.Write($"DIAG sirocco-challenge-coin-limit id={s.Selected.Id} used={s.SiroccoChallenge.CoinsUsed} limit={SiroccoChallengeDungeons.CoinLimit}");await SendAsync(stream,s,1,41,new byte[]{0,0,0},"coin-rejected41-sirocco-limit");break;}
               if(s.SpecialRunKind==10&&s.Sirocco!=null&&s.Sirocco.CoinsUsed>=SiroccoDungeons.CoinLimitFor(s.DungeonId)){_log.Write($"DIAG sirocco-raid-coin-limit id={s.Selected.Id} used={s.Sirocco.CoinsUsed} limit={SiroccoDungeons.CoinLimitFor(s.DungeonId)}");await SendAsync(stream,s,1,41,new byte[]{0,0,0},"coin-rejected41-sirocco-raid-limit");break;}
-              if(s.SpecialRunKind==9&&s.Prey!=null&&s.Prey.CoinsUsed>=PreyRun.CoinLimit){_log.Write($"DIAG prey-coin-limit id={s.Selected.Id} used={s.Prey.CoinsUsed} limit={PreyRun.CoinLimit}");await SendAsync(stream,s,1,41,new byte[]{0,0,0},"coin-rejected41-prey-limit");break;}
+              if(s.SpecialRunKind==9&&s.Prey!=null&&s.Prey.UsedCoins(s.PartyId)>=PreyRun.CoinLimit){_log.Write($"DIAG prey-coin-limit id={s.Selected.Id} used={s.Prey.UsedCoins(s.PartyId)} limit={PreyRun.CoinLimit}");await SendAsync(stream,s,1,41,new byte[]{0,0,0},"coin-rejected41-prey-limit");break;}
               if(s.SpecialRunKind==12&&s.CosmoFiend!=null&&s.CosmoFiend.CoinsUsed>=CosmoFiendWarRun.CoinLimit){_log.Write($"DIAG cosmofiend-coin-limit id={s.Selected.Id} used={s.CosmoFiend.CoinsUsed} limit={CosmoFiendWarRun.CoinLimit}");await SendAsync(stream,s,1,41,new byte[]{0,0,0},"coin-rejected41-cosmofiend-limit");break;}
               if(s.SpecialRunKind==11&&s.BlackCrow!=null&&s.BlackCrow.CoinsUsed>=s.BlackCrow.CoinLimit){_log.Write($"DIAG blackcrow-coin-limit id={s.Selected.Id} used={s.BlackCrow.CoinsUsed} limit={s.BlackCrow.CoinLimit}");await SendAsync(stream,s,1,41,new byte[]{0,0,0},"coin-rejected41-blackcrow-limit");break;}
               var revived=_store.SpendRevivalCoin(s.Selected);
-              if(revived!=null){ApplyTicketRow(s,revived);if(s.Ozma!=null){s.Ozma.NoteThroneRevive(s.DungeonId);await SyncOzmaMeterAsync(s,"coin");}if(s.Oculus!=null){s.Oculus.CoinsUsed++;_log.Write($"DIAG oculus-coin-used id={s.Selected.Id} used={s.Oculus.CoinsUsed} limit={s.Oculus.CoinLimit}");}if(s.SiroccoChallenge!=null){s.SiroccoChallenge.CoinsUsed++;_log.Write($"DIAG sirocco-challenge-coin-used id={s.Selected.Id} used={s.SiroccoChallenge.CoinsUsed} limit={SiroccoChallengeDungeons.CoinLimit}");}if(s.Sirocco!=null){s.Sirocco.CoinsUsed++;_log.Write($"DIAG sirocco-raid-coin-used id={s.Selected.Id} used={s.Sirocco.CoinsUsed} limit={SiroccoDungeons.CoinLimitFor(s.DungeonId)}");}if(s.Prey!=null){s.Prey.CoinsUsed++;_log.Write($"DIAG prey-coin-used id={s.Selected.Id} used={s.Prey.CoinsUsed} limit={PreyRun.CoinLimit}");}if(s.CosmoFiend!=null){s.CosmoFiend.CoinsUsed++;_log.Write($"DIAG cosmofiend-coin-used id={s.Selected.Id} used={s.CosmoFiend.CoinsUsed} limit={CosmoFiendWarRun.CoinLimit}");}if(s.BlackCrow!=null){s.BlackCrow.CoinsUsed++;var bc2002=BuildBlackCrowState2002(s.BlackCrow,2);foreach(var bcMember in SpecialMembers(s))await SendAsync(bcMember.Stream,bcMember,0,2002,bc2002,"blackcrow-coin2002");_log.Write($"DIAG blackcrow-coin-used id={s.Selected.Id} used={s.BlackCrow.CoinsUsed} limit={s.BlackCrow.CoinLimit}");}s.PlayerDead=false;await SendAsync(stream,s,1,41,new byte[]{1,(byte)revived.Id,(byte)(revived.Id>>8),0},"coin-accepted41");await PublishPlayerLifeAsync(s);await SendAsync(stream,s,0,14,Packets.UpdateItem14(1,1,CharStore.GetInventory(revived).Where(i=>i.ItemId==1).Sum(i=>i.Count)),"revival-balance14");foreach(var oldCoin in beforeCoins.Where(i=>i.ItemId==1&&i.Slot!=1)){var next=CharStore.GetInventory(revived).FirstOrDefault(i=>i.Slot==oldCoin.Slot);if(next!=oldCoin)await SendAsync(stream,s,0,14,Packets.UpdateItem14(oldCoin.Slot,next.Count>0?1:uint.MaxValue,next.Count),"revival-coin14");}break;}
+              if(revived!=null){ApplyTicketRow(s,revived);if(s.Ozma!=null){s.Ozma.NoteThroneRevive(s.DungeonId);await SyncOzmaMeterAsync(s,"coin");}if(s.Oculus!=null){s.Oculus.CoinsUsed++;_log.Write($"DIAG oculus-coin-used id={s.Selected.Id} used={s.Oculus.CoinsUsed} limit={s.Oculus.CoinLimit}");}if(s.SiroccoChallenge!=null){s.SiroccoChallenge.CoinsUsed++;_log.Write($"DIAG sirocco-challenge-coin-used id={s.Selected.Id} used={s.SiroccoChallenge.CoinsUsed} limit={SiroccoChallengeDungeons.CoinLimit}");}if(s.Sirocco!=null){s.Sirocco.CoinsUsed++;_log.Write($"DIAG sirocco-raid-coin-used id={s.Selected.Id} used={s.Sirocco.CoinsUsed} limit={SiroccoDungeons.CoinLimitFor(s.DungeonId)}");}if(s.Prey!=null){s.Prey.UseCoin(s.PartyId);_log.Write($"DIAG prey-coin-used id={s.Selected.Id} used={s.Prey.UsedCoins(s.PartyId)} limit={PreyRun.CoinLimit}");}if(s.CosmoFiend!=null){s.CosmoFiend.CoinsUsed++;_log.Write($"DIAG cosmofiend-coin-used id={s.Selected.Id} used={s.CosmoFiend.CoinsUsed} limit={CosmoFiendWarRun.CoinLimit}");}if(s.BlackCrow!=null){s.BlackCrow.CoinsUsed++;var bc2002=BuildBlackCrowState2002(s.BlackCrow,2);foreach(var bcMember in SpecialMembers(s))await SendAsync(bcMember.Stream,bcMember,0,2002,bc2002,"blackcrow-coin2002");_log.Write($"DIAG blackcrow-coin-used id={s.Selected.Id} used={s.BlackCrow.CoinsUsed} limit={s.BlackCrow.CoinLimit}");}s.PlayerDead=false;await SendAsync(stream,s,1,41,new byte[]{1,(byte)revived.Id,(byte)(revived.Id>>8),0},"coin-accepted41");await PublishPlayerLifeAsync(s);await SendAsync(stream,s,0,14,Packets.UpdateItem14(1,1,CharStore.GetInventory(revived).Where(i=>i.ItemId==1).Sum(i=>i.Count)),"revival-balance14");foreach(var oldCoin in beforeCoins.Where(i=>i.ItemId==1&&i.Slot!=1)){var next=CharStore.GetInventory(revived).FirstOrDefault(i=>i.Slot==oldCoin.Slot);if(next!=oldCoin)await SendAsync(stream,s,0,14,Packets.UpdateItem14(oldCoin.Slot,next.Count>0?1:uint.MaxValue,next.Count),"revival-coin14");}break;}
             }
             await SendAsync(stream,s,1,41,new byte[]{0,0,0},"coin-rejected41");break;
         case 39:
@@ -6073,6 +6119,15 @@ var wisdomDrops=Drops.Read();
                 foreach (int item in known.Except(ids))
 				{
 					List<byte> list = new List<byte>();
+                    // N6 erases the raid identity on V34. A different squad on the
+                    // same flight can move to another deck or land without logging out.
+                    // N24 removes its town sprites, N571 and N752 carry raid state.
+                    if(target.Prey is {Flight:not null,Finished:false,Failed:false} flight &&
+                        _online.TryGetValue(item,out var raider) && raider.PartyId!=target.PartyId &&
+                        LivePreyMember(raider,flight,target.GamePort)){
+                        target.KnownTownActors.TryRemove(item,out _);
+                        continue;
+                    }
                     // N6 means exit game on V34. A live squadmate walking to the
                     // next raid area stays in the party and keeps the same relay.
                     // N24 updates visibility. Replay N2 on reunion, never N9/N11.

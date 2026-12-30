@@ -331,6 +331,11 @@ public static class EquipmentCatalog
         var wear = ReadGz<Dictionary<long, int[]>>(asm, "wear-sale.json.gz");
         var meta = ReadGz<Dictionary<int, int[]>>(asm, "equipment-meta.json.gz");
         var kinds = ReadGz<Dictionary<long, string>>(asm, "equipment-kinds.json.gz");
+        // V34 equipment.lst entries missing from the embedded catalog.
+        foreach (long id in new long[] { 63502, 63505, 63508, 63511, 63514 })
+            kinds.TryAdd(id, "[artifact red]");
+        kinds.TryAdd(400990074, "[creature]");
+        kinds.TryAdd(400990109, "[creature]");
         var price = ReadGz<Dictionary<int, int>>(asm, "equipment-price.json.gz");
         using var repRaw = asm.GetManifestResourceStream("FreshRoot.equipment-repair.json")!;
         var repair = JsonSerializer.Deserialize<Dictionary<int, int[]>>(repRaw)!;

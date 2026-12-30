@@ -84,6 +84,12 @@ public static class RaidRewardCatalog
         }
     }
 
+    internal static bool PreyRewardsAvailable(bool guide)
+    {
+        var rows=Rows("prey", guide ? RaidRewardMode.Guide : RaidRewardMode.Normal, 2);
+        return rows.Any(r=>r.Kind=="party_card") && rows.Any(r=>r.Kind=="squad_item");
+    }
+
     private static List<RewardRow> Rows(string raid, RaidRewardMode mode, int phase)
     {
         lock (Gate)
@@ -115,7 +121,13 @@ public static class RaidRewardCatalog
     private static Dictionary<(RaidRewardMode Mode, int Phase), List<RewardRow>> ParseRaid(string path)
     {
         var result = new Dictionary<(RaidRewardMode, int), List<RewardRow>>();
-        if (!PvfResources.TryRead(path, out var text)) return result;
+        // Prey needs its reward tables even when general PVF access is disabled.
+        string text;
+        if (path == PreyPath)
+        {
+            if (!PvfResources.CareerTryRead(path, out text)) return result;
+        }
+        else if (!PvfResources.TryRead(path, out text)) return result;
         var lines = text.Replace("\r", "").Split('\n');
         var counts = new Dictionary<RaidRewardMode, int>();
         (RaidRewardMode Mode, int Phase)? current = null;

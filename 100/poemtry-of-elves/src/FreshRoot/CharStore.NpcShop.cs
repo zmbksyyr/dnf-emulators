@@ -156,7 +156,10 @@ public sealed partial class CharStore
         var offer = NpcShopCatalog.Current.Find(npc, shop, item);
         if (offer == null) return null;
         uint qty = quantity == 0 && !offer.Stackable ? 1u : quantity;
-        if (qty < 1 || (!offer.Stackable && qty != 1)) return null;
+        if (qty < 1) return null;
+        // Only ordinary equipment can be bought in batches outside stackable goods.
+        if (!offer.Stackable && qty > 1 && (qty > 56 || MedalDaphne.Dedicated(item) ||
+            IsPetGrant(item) || EquipmentMetadata.WornSlot(item) < 0)) return null;
         if (row.Level < offer.MinLevel) return null;
 
         if (offer.Limits.Length > 0)
@@ -210,22 +213,7 @@ public sealed partial class CharStore
         }
         else
         {
-            var old = inv.FirstOrDefault(x => x.ItemId == grant);
-            if (old.ItemId > 0)
-            {
-                slot = old.Slot;
-                long total = checked(old.Count + qty);
-                if (total > int.MaxValue) return null;
-                inv.Remove(old);
-                inv.Add((slot, grant, total));
-            }
-            else
-            {
-                var range = CategoryRange(grant);
-                slot = FirstFreeSlot(inv.Select(x => x.Slot).ToHashSet(), range.Start, range.End);
-                if (slot < 0) return null;
-                inv.Add((slot, grant, qty));
-            }
+            if (!TryPlaceShopGrant(row, inv, grant, qty, offer.Stackable, out slot)) return null;
             next = WithGold(WithInventory(row.StateJson, inv), GetGold(row) - (int)goldCost);
         }
         foreach (var lim in offer.Limits)
@@ -239,6 +227,6 @@ public sealed partial class CharStore
         }
 
         var saved = CommitCharacterState(row, next);
-        return saved == null ? null : new NpcBuyResult(saved, slot, grant, qty);
+        return saved == null ? null : new NpcBuyResult(saved, slot, grant, offer.Stackable ? qty : 1);
     }
 }

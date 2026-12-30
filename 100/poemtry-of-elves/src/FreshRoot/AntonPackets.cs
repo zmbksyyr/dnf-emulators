@@ -55,7 +55,10 @@ public static class AntonPackets
         // The raid list projects member +0x3D into character level.
         // The channel index is already in the raid ID, not this byte.
         w.Add(checked((byte)row.Level));
-        w.Add((byte)row.Level);
+        // Prey displays each member's dungeon wins in the roster.
+        w.Add(raid.RaidType==3
+            ? (byte)Math.Min(255, raid.PreyClears?.GetValueOrDefault((uint)row.Id) ?? 0)
+            : (byte)row.Level);
         Wire.PutU32(w, 0);
         Wire.PutU16(w, 0);
         Wire.PutU32(w, 0);

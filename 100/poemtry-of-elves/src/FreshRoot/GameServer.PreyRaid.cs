@@ -5,25 +5,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 namespace FreshRoot;
 public sealed partial class GameServer {
- // Prey-Isis raid (kind 9) — S4 client opcodes + S100 Anton protocol behavior.
- // The S4 raid ops are SHARED across raids (verified against the S4 client
- // handler table 2026-12-07, same numbers as Ozma kind 8):
- //   cmd 667 START_RAID, 668 SET_RAID_WAITING, 669 REJOIN_RAID,
- //   670 RAID_MANAGER_WORK, 662 RAID_DO_BEHAVIOR, 663 RAID_SET_SYMBOL,
- //   696 RAID_MONSTER_HP, 867 RAID_REQUEST_RAID_MEMBERS, 1353 REQUEST_RAID_INFO.
- //   noti 594 (waiting), 595 (PREPARE_START_RAID), 597 (TIMER),
- //   599 (ENTRY_COST_INFO), 601 (REWARD_LIST), 602 (RESULT).
- // Dispatch (GameServer.cs raid-op case) routes by active run: s.Prey != null
- // -> this handler; op 667 creation routes by channel (Ozma channel 109 ->
- // Ozma, otherwise Prey if the player holds the Prey ticket — the client
- // only sends 667 from a raid channel UI).
- // Entry cost is an item (10308560 team / 10309342 guide x1), NOT fatigue.
- // Daily entry 1, weekly entry 2 (RecordPreyEntry at start).
- // The raid has NO channel yet (Prey channel type: 没查到 — S100 and the S4
- // client PVF channel_info.etc have no Prey channel; do NOT guess a type).
- // Until the channel exists, the client cannot navigate to Prey through its
- // UI; the server side below is complete and ready for it. Single-player
- // (guide mode) is a 1-member raid: same flow, same dungeons.
+ // V34 raid type 3, channel group 114. C658 starts the formed raid.
  private async Task<bool> HandlePreyRaidAsync(Stream stream, GameSession s, string remote, ushort op, byte[] body) {
   if (op == 667) return await StartPreyRaidAsync(stream, s, body);
   if (s.Prey == null) return false;
@@ -91,6 +73,14 @@ public sealed partial class GameServer {
    bool leader = party.Length > 0 && party[0] == s;
    bool waiting = party.All(p => p.Phase == "Town");
    if (!leader || !waiting || party.Length < (s.SpecialPartyMode is 2 or 5 or 6 ? 1 : 2) || party.Length > PreyRun.MemberMax) { await SendAsync(stream, s, 1, ackOp, Packets.Fail(20), "prey-start-members667"); return true; }
+   bool guide=RaidGuideMode(s);
+   if(!guide && party.Any(p=>p.Town!=59 || p.Area!=2)) {
+    await SendAsync(stream,s,1,ackOp,Packets.Fail(20),"prey-not-in-waiting-room");return true;
+   }
+   if(!guide && !RaidRewardCatalog.PreyRewardsAvailable(false)) {
+    _log.Write("DIAG prey-start blocked: missing normal phase 2 reward table");
+    await SendAsync(stream,s,1,ackOp,Packets.Fail(20),"prey-missing-rewards");return true;
+   }
    var now = DateTimeOffset.UtcNow;
    var ticketPerMember = new long[party.Length];
    foreach (var (p, i) in party.Select((p, i) => (p, i))) {
@@ -106,8 +96,10 @@ public sealed partial class GameServer {
        await SendAsync(stream, s, 1, ackOp, Packets.Fail(22), "prey-start-entry667");
        return true;
    }
-   var run = new PreyRun((uint)s.Selected.Id, now) { GuideMode = RaidGuideMode(s) };
-            run.Link.Start(party, _parties);
+   var run = new PreyRun((uint)s.Selected.Id, now) { GuideMode = guide };
+   run.Link.Start(party, _parties);
+   if(!guide)run.Flight=new PreyFlight(now);
+   if(s.Anton is { RaidType:3 } lobby)lobby.PreyClears=run.ClearsByChar;
    for (int i = 0; i < party.Length; i++) {
     party[i].Prey = run;
     party[i].PreyRewards = Array.Empty<(uint, uint)>();
@@ -123,7 +115,8 @@ public sealed partial class GameServer {
     long left = CharStore.GetInventory(p.Selected).Where(i => i.ItemId == ticketItem).Sum(i => i.Count);
     await SendAsync(p.Stream, p, 0, 585, PreyRun.CostPacket((ushort)p.Selected.Id, true, left), "prey-start-cost599");
     await SendAsync(p.Stream, p, 0, 581, Array.Empty<byte>(), "prey-start-prepare595");
-    if(ackOp!=658)await SendRaidClockAsync(p,now); // C658 refreshes after N578.
+    if(run.Flight!=null)await SendPreyFlightAsync(p,run,now,true);
+    if(ackOp!=658)await SendRaidClockAsync(p,now);
     await SendDungeonCountsAsync(p.Stream, p);
    }
    return true;
@@ -138,8 +131,19 @@ public sealed partial class GameServer {
   bool changed = run.MarkCleared(s.DungeonId, (uint)(s.Selected?.Id ?? 0), now);
   _log.Write($"DIAG prey-clear id={s.Selected?.Id} raid={run.Id} dungeon={s.DungeonId} phase={run.Phase} changed={changed} cleared=[{string.Join(",", run.Cleared)}] p1credit={(run.ClearedP1ByChar.TryGetValue((uint)(s.Selected?.Id ?? 0), out int n) ? n : 0)}");
   if (!changed)return;
-  if (!wasFinished && run.Finished) await SettleRaidStageAsync(s, 2, true, elapsed);
+  // The first clear callback can start a final draw before the other squad members report.
+  foreach(var peer in SpecialMembers(s).Where(p=>p.Prey==run && p.DungeonId==s.DungeonId && p.Phase=="Dungeon"))
+   run.Credit(s.DungeonId,(uint)peer.Selected.Id);
+  if (!wasFinished && run.Finished) {
+   // Final settlement deliberately suppresses the raid clock. Clear the
+   // battle board before it is replaced by the native draw on town return.
+   if(run.Flight!=null)foreach(var viewer in LinkedPlayers(s))
+    await SendPreyFlightAsync(viewer,run,now,true);
+   await SettleRaidStageAsync(s, 2, true, elapsed);
+  }
   await RefreshRaidClocksAsync(s,now);
+  if(!run.Finished && run.Link.Team)
+   foreach(var peer in LinkedPlayers(s))await BindRaidRosterAsync(peer,DisplayRoster(peer));
  }
  // op46 settlement for Prey raid dungeons: prey.etc 仅二阶段天空巢穴配置奖励池，
  // 由 N588/N587 翻牌结算统一发放；一阶段与辅助图不再额外自由翻牌。

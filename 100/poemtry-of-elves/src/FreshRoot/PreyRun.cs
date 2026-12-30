@@ -16,15 +16,10 @@ namespace FreshRoot;
 //   Coin limit 4 per map (report §2.1: 每张地图复活币限制 4 个).
 // P2 entry rule (dnf02.cn): 激战地 (5001) and 观测塔 (4999) can only be
 // entered after some team has entered the sky nest (5003).
-// Personal reward threshold (report §3.4): P1 clear >= 2 maps, P2 kill-boss
-// clear >= 1 map, else "被献祭" (no reward even if the raid succeeds).
-// S4 raid ops are the SHARED raid protocol (verified against the S4 client
-// handler table 2026-12-07, same as Ozma): cmd 667 START_RAID,
-// 668/669/670 waiting/rejoin/manager, 662/663/696 in-dungeon, noti 594/595/
-// 597/599/601/602. The Prey-specific S100 packets (PREY_RAID noti,
-// PREY_RAID_MONSTER_HP cmd) have no S4 wire number found — not implemented.
+// Normal raid eligibility is based on the total across both phases.
 public sealed class PreyRun {
-    internal readonly RaidLink Link = new();
+ internal readonly RaidLink Link = new();
+ internal PreyFlight? Flight;
  public const long EntryCostItem = 10308560L;
  public const long EntryCostItemGuide = 10309342L;
  public const int EntryCostCount = 1;
@@ -34,8 +29,7 @@ public sealed class PreyRun {
  public const int MemberMax = 12;
  public const int TotalSeconds = 3600;
  public const int CoinLimit = 4;
- // P1 reward threshold: clear >= 2 P1 maps. P2: kill-boss clear >= 1 map.
- public const int Phase1RewardClears = 2;
+ public const int MinimumClears = 2;
  public static readonly uint[] Phase1Dungeons = { 4988u, 4989u, 4990u, 4991u, 4992u, 4993u, 4994u, 4995u, 4996u, 4997u, 4998u, 400000032u, 400000033u, 400000034u, 400000035u, 400000036u, 400000037u, 400000038u, 400000039u, 400000040u, 400000041u, 400000042u };
  public static readonly uint[] Sanctuaries = { 4995u, 4996u, 4997u, 4998u };
  public static readonly uint[] NormalSanctuaries = { 400000039u, 400000040u, 400000041u, 400000042u };
@@ -57,9 +51,7 @@ public sealed class PreyRun {
  public bool NestEntered;
  public readonly HashSet<uint> Cleared = new();
  public int CourtyardsCleared;
- // Per-character clear credit for the personal reward threshold (§3.4).
- // Keyed by character id: P1 maps cleared, and whether the character has a
- // P2 boss-kill clear (Isis). Credited per session at boss-clear time.
+ public readonly Dictionary<uint,int> ClearsByChar = new();
  public readonly Dictionary<uint, int> ClearedP1ByChar = new();
  public readonly HashSet<uint> ClearedP2BossByChar = new();
  // Raid markers set by clients via cmd 663 RAID_SET_SYMBOL (key -> value).
@@ -87,27 +79,33 @@ public sealed class PreyRun {
   if (Phase == 2 && Phase2Gated.Contains(id) && !NestEntered) return false;
   return Remaining(now) > 0;
  }
- // Returns true when this clear newly changes the run (phase advance / finish).
- // Always credits the clearing character, even for a repeat clear.
  private readonly HashSet<(uint Dungeon,uint Character)> credits=new();
+ internal void Credit(uint id,uint charId) {
+  if(charId==0 || !credits.Add((id,charId)))return;
+  ClearsByChar[charId]=ClearsByChar.GetValueOrDefault(charId)+1;
+  if(IsPhase1(id))ClearedP1ByChar[charId]=ClearedP1ByChar.GetValueOrDefault(charId)+1;
+  if(IsSkyNest(id))ClearedP2BossByChar.Add(charId);
+ }
  public bool MarkCleared(uint id, uint charId, DateTimeOffset now) {
-        Tick(now);
-        if (Failed || Finished || (!Cleared.Contains(id) && !CanEnter(id,now))) return false;
-  if (charId!=0 && !credits.Add((id,charId))) return false;
-  if (charId != 0) {
-   if (IsPhase1(id)) ClearedP1ByChar[charId] = ClearedP1ByChar.TryGetValue(charId, out int n) ? n + 1 : 1;
-   else if (IsSkyNest(id)) ClearedP2BossByChar.Add(charId);
-  }
+  Tick(now);
+  if(Failed || Finished || (!Cleared.Contains(id) && !CanEnter(id,now)))return false;
+  Credit(id,charId);
   if (IsSkyNest(id)) NestEntered = true;
   if (!Cleared.Add(id)) return false;
   CoinsUsed = 0;
   if (Courtyards.Contains(id)) CourtyardsCleared++;
-  if (Phase == 1 && PhaseComplete) { Phase = 2; return true; }
+  if (Phase == 1 && PhaseComplete) { Phase = 2; Flight?.NextPhase(now); return true; }
+  Flight?.OnClear(id,now);
   if (IsSkyNest(id)) { Finished = true; return true; }
   return true;
  }
+ internal void Reopen(uint id) {
+  if(Cleared.Remove(id))credits.RemoveWhere(entry=>entry.Dungeon==id);
+ }
+ internal int UsedCoins(uint party)=>Flight?.Used(party)??CoinsUsed;
+ internal void UseCoin(uint party){if(Flight==null)CoinsUsed++;else Flight.Revive(party);}
  public bool RewardEligible(uint charId) =>
-  ClearedP1ByChar.TryGetValue(charId, out int n) && n >= Phase1RewardClears && ClearedP2BossByChar.Contains(charId);
+  Finished && ClearsByChar.GetValueOrDefault(charId)>=MinimumClears;
  // RAID_SET_TIMER (S4 noti 597) body, S100 AntonPackets.Timer format
  // (same as OzmaRun.TimerPacket): U8 kind / U32 dungeon / U32 due / U32 remaining.
  public byte[] TimerPacket(DateTimeOffset now) {
