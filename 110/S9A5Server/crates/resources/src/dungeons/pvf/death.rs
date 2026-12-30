@@ -52,6 +52,26 @@ pub fn death_movies(
     Ok(movies)
 }
 
+// 只在已知任务和末图中按摆放顺序划分。首领之前的普通敌人各自结算，不能按模板合并。
+pub(super) fn fixed_followers(quest: u32, dungeon: u32, map: &[Token], room: &super::Room) -> Option<u32> {
+    let actors = &room.monsters;
+    let (boss, total, kind) = match (quest, room.map) {
+        (13115, 100004705) | (13121, 100004737) | (13130, 100004801) =>
+            return plain_boss_room(dungeon, map, actors).then_some(0),
+        (12954, 100005273) => (2, 5, "[normal]"),
+        (12970, 100005401) => (1, 5, "[normal]"),
+        (13140, 100004865) | (13150, 100004937) => (0, 6, "[boss]"),
+        (13456, 100005689) => (1, 9, "[boss]"),
+        (13467, 100005777) => (2, 8, "[boss]"),
+        (13471, 100005809) => (0, 7, "[boss]"),
+        (13477, 100005857) => (1, 4, "[boss]"),
+        (13481, 100005889) => (0, 4, "[boss]"),
+        _ => return None,
+    };
+    (actors.len() == total && actors[boss].boss && fixed_boss_group(dungeon, map, actors, kind))
+        .then_some(boss as u32 + 1)
+}
+
 // 只接受原图直接摆放的普通随从。解析后同为战斗目标的精英和演出替身不能混入名单。
 pub(super) fn plain_boss_room(dungeon: u32, map: &[Token], actors: &[Monster]) -> bool {
     fixed_boss_group(dungeon, map, actors, "[boss]")

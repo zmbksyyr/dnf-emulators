@@ -595,7 +595,6 @@ impl SoloDungeon {
             {
                 room.quest_scene_dummy = objects::quest_scene_dummy(&mut scene, tokens);
             }
-            let mut first_follower = 0;
             let mut result_actor = None;
             // 仅在确认首领与随从联动的剧情中登记，外观相似的地图仍可要求逐个击败。
             if cell == boss && fixed_boss && clear.is_none() && !tournament && tutorial.is_none()
@@ -603,30 +602,14 @@ impl SoloDungeon {
                 && matches!(story_quests, [id] if positive(id) == Some(quest))
                 && room.layers.is_empty() && room.warps.is_empty() && room.object_rewards.is_empty()
                 && room.boss_retirements.is_empty()
-                && match (quest, map) {
-                    (13115, 100004705) | (13121, 100004737) | (13130, 100004801) =>
-                        death::plain_boss_room(config.id, tokens, &room.monsters),
-                    (12954, 100005273) | (12970, 100005401) | (13456, 100005689) => {
-                        // 首领前面的普通敌人单独结算，不随同模板的首领一起撤下。
-                        let (boss, total, kind) = match quest {
-                            12954 => (2, 5, "[normal]"),
-                            12970 => (1, 5, "[normal]"),
-                            _ => (1, 9, "[boss]"),
-                        };
-                        first_follower = boss as u32 + 1;
-                        room.monsters.len() == total && room.monsters[boss].boss
-                            && death::fixed_boss_group(config.id, tokens, &room.monsters, kind)
-                    }
-                    (13140, 100004865) | (13150, 100004937) =>
-                        room.monsters.len() == 6 && room.monsters[0].boss
-                            && death::plain_boss_room(config.id, tokens, &room.monsters),
+                && let Some(first_follower) = (match (quest, map) {
                     (13132, 100004817) | (13133, 100004825) | (13134, 100004833) =>
                         death::escort_room(&mut scene, config.id, &path, tokens, &room, &mut result_actor)
-                            .unwrap_or(false),
+                            .unwrap_or(false).then_some(0),
                     (13124, 100004753) => death::staged_boss_room(&mut scene, config.id, &path, tokens, &room)
-                        .unwrap_or(false),
-                    _ => false,
-                }
+                        .unwrap_or(false).then_some(0),
+                    _ => death::fixed_followers(quest, config.id, tokens, &room),
+                })
                 // 补充资料不可读时保持逐个击败，不能让联动识别淘汰整条路线。
                 && if quest == 13130 {
                     quest_tokens(scene.archive, quest).is_ok_and(|q| route_clear_goal(&q, config.id, cells.len()))
