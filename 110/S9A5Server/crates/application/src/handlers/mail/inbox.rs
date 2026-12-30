@@ -113,6 +113,7 @@ impl App {
                 };
                 let item = match &part.contents {
                     Contents::Grant(g) => Some(self.gift_preview(*g)?),
+                    // 已托管实物按原件展示。当前资源失去交易许可时，领取仍须重新检查。
                     Contents::Escrow(item) => Some(item.clone()),
                     Contents::Gold(n) => {
                         gold = *n;
@@ -181,7 +182,7 @@ impl App {
             keys,
             now,
             |role, assets, contents| match contents {
-                Contents::Escrow(item) => assets.receive_escrow(items, item.clone(), now),
+                Contents::Escrow(item) => assets.receive_mail(items, item.clone(), now),
                 Contents::Gold(n) => {
                     let cap = self
                         .resources

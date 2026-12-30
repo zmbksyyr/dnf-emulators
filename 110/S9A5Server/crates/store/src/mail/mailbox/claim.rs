@@ -3,7 +3,7 @@ use crate::{Store, accounts::require_role, characters, inventory};
 use anyhow::{Context, Result, ensure};
 use game::{
     Role,
-    inventory::{Assets, Container},
+    inventory::{Assets, BAG_EQUIPMENT_PAGE, Container},
 };
 use rusqlite::{Transaction, params};
 use std::collections::{BTreeMap, BTreeSet};
@@ -90,12 +90,28 @@ impl Store {
                 ensure!(letter.valid_at(now), "邮件已到期");
                 for entry in std::iter::once(part).chain(coins) {
                     let contents = &entry.contents;
+                    let equipment = matches!(contents, Contents::Escrow(item) if item.position.slot < BAG_EQUIPMENT_PAGE);
+                    let original = equipment.then(|| after.clone());
                     grant(&role, &mut after, contents)?;
                     match contents {
                         Contents::Grant(g) => {
                             *items.entry(g.template).or_default() += u64::from(g.quantity)
                         }
                         Contents::Escrow(item) => {
+                            if let Some(mut expected) = original {
+                                let received = after.items.iter()
+                                    .find(|i| i.identity() == item.identity())
+                                    .context("寄件装备未按原实例入包")?;
+                                let position = received.position;
+                                ensure!(position.container == Container::Bag && position.slot < BAG_EQUIPMENT_PAGE
+                                    && !expected.items.iter().any(|i| i.position == position || i.identity() == item.identity()),
+                                    "寄件装备的目标背包格或来源无效");
+                                let mut restored = item.clone();
+                                restored.position = position;
+                                expected.items.push(restored);
+                                expected.items.sort_by_key(|i| i.position);
+                                ensure!(after == expected, "领取后的装备或背包与托管原件不符");
+                            }
                             *items.entry(item.template).or_default() += u64::from(item.quantity)
                         }
                         Contents::Gold(value) => gold += i64::from(*value),

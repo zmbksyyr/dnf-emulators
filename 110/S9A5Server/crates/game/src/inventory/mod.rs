@@ -10,6 +10,7 @@ mod auction;
 mod consumables;
 mod escrow;
 mod exchange;
+mod mail;
 mod shared_materials;
 mod trade_locks;
 

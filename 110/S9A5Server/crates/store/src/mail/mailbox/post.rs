@@ -5,7 +5,7 @@ use anyhow::{Context, Result, ensure};
 use game::{
     Role,
     accounts::AccountId,
-    inventory::{Assets, Item, Position, StackOffer},
+    inventory::{Assets, BAG_EQUIPMENT_PAGE, Item, Position, StackOffer, TradeLockState},
     shops::PurchasePeriod,
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -204,9 +204,21 @@ impl Store {
             let mut after = before.clone();
             let mut escrow = Vec::with_capacity(offers.len());
             for (index, &offer) in offers.iter().enumerate() {
-                let previous = after.clone();
+                let mut previous = after.clone();
                 let item = debit(&mut after, offer)?;
-                inventory::verify_escrow(&previous, &after, offer, &item)?;
+                if offer.slot < BAG_EQUIPMENT_PAGE {
+                    // 装备只能整件移出。除到期的保护标记外，必须逐项保留原件。
+                    let position = Position::bag(offer.slot)?;
+                    let index = previous.items.iter().position(|i| i.position == position)
+                        .context("寄件装备原槽为空")?;
+                    let mut original = previous.items.remove(index);
+                    ensure!(offer.stack == 1 && original.metadata.is_null() && !original.sort_locked
+                        && original.trade_lock(now) == TradeLockState::Unlocked, "寄件装备不可托管");
+                    original.trade_lock_until = None;
+                    ensure!(item == original && previous == after, "托管装备或剩余背包与原件不符");
+                } else {
+                    inventory::verify_escrow(&previous, &after, offer, &item)?;
+                }
                 escrow.push((part_source(draft, letter, index), offer, item));
             }
             after.gold -= payment;

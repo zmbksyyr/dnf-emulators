@@ -13,6 +13,8 @@ use game::{
 use store::mailbox::Contents;
 use wire::{Packet, inventory, mailbox, n, u16at, u32at};
 
+mod equipment;
+
 const POLICY: MailPolicy = MailPolicy {
     server: 7,
     group: 9,

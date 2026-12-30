@@ -104,7 +104,7 @@ fn draft(source: &str) -> Draft {
     }
 }
 
-// 仓储测试提供无资源依赖的扣物候选。应用层使用 Assets::escrow_stack 校验目录、锁与实际报价。
+// 仓储测试提供无资源依赖的扣物候选。应用层使用 Assets::escrow_mail 校验目录、锁与实际报价。
 fn debit(bag: &mut Assets, offer: StackOffer) -> Result<Item> {
     let position = Position::bag(offer.slot)?;
     let index = bag

@@ -166,18 +166,10 @@ impl App {
             )?;
             Refusal(214, "mail_item_locked")
                 .check(!item.sort_locked && item.trade_lock(now) == TradeLockState::Unlocked)?;
-            Refusal(23, "mail_item_not_tradable").check(
-                definition.transferable_stack()
-                    && (!assets.shared_materials || definition.shared_material_slot().is_none())
-                    && item.metadata.is_null()
-                    && item.durability.is_none(),
-            )?;
-            offers.push(assets.offer_stack(
-                &self.resources.items,
-                position.slot,
-                row.quantity,
-                now,
-            )?);
+            let offer = assets
+                .offer_mail(&self.resources.items, position.slot, row.quantity, now)
+                .map_err(|_| Refusal(23, "mail_item_not_tradable"))?;
+            offers.push(offer);
         }
         let draft = Draft {
             source: format!(
@@ -205,7 +197,7 @@ impl App {
             assets.revision,
             &offers,
             now,
-            |bag, offer| bag.escrow_stack(&self.resources.items, offer, now),
+            |bag, offer| bag.escrow_mail(&self.resources.items, offer, now),
             |current, receiver, _, after| {
                 Refusal(227, "mail_sender_level").check(current.level >= 5)?;
                 self.check_mail_gold_limit(receiver.level, draft.gold)?;
