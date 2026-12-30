@@ -51,7 +51,7 @@ impl App {
                 .cooldowns
                 .insert(template, now.saturating_add(action.cooldown_seconds.into()));
             next.refresh_role(role.clone());
-            next.seria_return_town = None;
+            next.seria_return_origin = None;
             next.loc = Location {
                 town: destination.town,
                 area: destination.area,

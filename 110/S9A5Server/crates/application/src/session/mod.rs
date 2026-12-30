@@ -65,7 +65,8 @@ pub struct Session {
     pub(crate) town_quests: Option<std::sync::Arc<(Vec<u32>, Vec<u32>)>>,
     // 同一角色在本次城镇按等级完成主线后，允许再次同步的首个可接任务。
     pub(crate) batch_offer: Option<u16>,
-    pub(super) seria_return_town: Option<u32>,
+    // 本次进房前的实际位置。出房后保留至下一次真实移动，以确认迟到的原生返程点请求。
+    pub(super) seria_return_origin: Option<resources::TownSpawn>,
 }
 impl Session {
     pub fn town_region(&self) -> Option<(u32, u32)> {
@@ -162,7 +163,7 @@ impl Session {
             loc: Location::new(39, 0, 1808, 186),
             town_quests: None,
             batch_offer: None,
-            seria_return_town: None,
+            seria_return_origin: None,
         }
     }
     pub(crate) fn serial() -> u64 {

@@ -344,43 +344,147 @@ fn v50_west_coast_seria_door_waits_for_client_return_movement() {
 #[test]
 #[ignore = "需要 S9A5_PVF_INPUT"]
 fn v50_seria_room_returns_to_admitted_pvf_town() -> anyhow::Result<()> {
+    use game::quests::ProgressRepository;
+    use resources::{TownSpawn, quests::quest_progress_id};
+
     let path = std::env::var_os("S9A5_PVF_INPUT").unwrap().into();
-    let mut app = App::fixture_from_config(&crate::Config {
+    let app = App::fixture_from_config(&crate::Config {
         database: ":memory:".into(),
         pvf: Some(crate::PvfConfig { path }),
         ..Default::default()
     })?;
     let room = app.resources.catalog.starting_town.unwrap();
     let outside = app.resources.town_shops.seria_outdoor.unwrap();
-    let mut enter = [0; 25];
-    enter[..4].copy_from_slice(&room.town.to_le_bytes());
-    enter[4..8].copy_from_slice(&room.area.to_le_bytes());
-    enter[8..10].copy_from_slice(&room.x.to_le_bytes());
-    enter[10..12].copy_from_slice(&room.y.to_le_bytes());
+    let move_town = |from: TownSpawn, to: TownSpawn| {
+        let mut request = [0; 25];
+        request[..4].copy_from_slice(&to.town.to_le_bytes());
+        request[4..8].copy_from_slice(&to.area.to_le_bytes());
+        request[8..10].copy_from_slice(&to.x.to_le_bytes());
+        request[10..12].copy_from_slice(&to.y.to_le_bytes());
+        request[13..17].copy_from_slice(&from.town.to_le_bytes());
+        request[17..19].copy_from_slice(&(from.area as u16).to_le_bytes());
+        request
+    };
     for (slot, town, history, admitted) in [
         (1, 39, &[3156][..], true),
-        (2, 60, &[6212][..], true),
+        (2, 60, &[6201][..], true),
         (3, 60, &[][..], false),
     ] {
-        *app.wire.characters[slot]
-            .town
-            .iter_mut()
-            .find(|p| p.id == 342)
-            .unwrap() = wire::quests::completed(history)?;
-        let (mut s, _) = login(&app, 11, slot as u16);
-        let origin = app.resources.town_shops.seria_warps[&town];
-        s.loc = wire::town::Location::new(town, origin.area, origin.x, origin.y);
-        enter[13..17].copy_from_slice(&town.to_le_bytes());
-        enter[17..19].copy_from_slice(&(origin.area as u16).to_le_bytes());
-        dispatch(&app, &mut s, 36, &enter);
+        let id = app.db.role_at_slot(slot)?.id;
+        app.db.change(id, |role| {
+            role.created = true;
+            role.last_town = Some(room);
+            Ok(())
+        })?;
+        for &quest in history {
+            app.db.record_progress(id, quest_progress_id(quest), |progress| {
+                progress.claimed = true;
+                Ok(())
+            })?;
+        }
+        if town == 60 {
+            app.db.record_progress(id, quest_progress_id(6202), |progress| {
+                progress.accepted = true;
+                Ok(())
+            })?;
+        }
+        let (mut s, _) = login(&app, 11, slot);
+        let warp = app.resources.town_shops.seria_warps[&town];
+        let (completed, active) = app.entry_quest_states(id)?;
+        assert!(history.iter().all(|quest| completed.contains(&u32::from(*quest))));
+        assert_eq!(
+            app.resources.town_shops.allows_region((warp.town, warp.area), s.role.as_ref().unwrap().level, &completed, &active),
+            admitted,
+            "返程用例的原生区域资格与预期不符：{town}"
+        );
+        let origin = TownSpawn { x: warp.x - 11, y: warp.y + 7, ..warp };
+        let enter = move_town(origin, room);
+        let stale_return = move_town(room, warp);
+        let position = |s: &mut Session, op, point: TownSpawn, movement| {
+            let mut body = [0; 5];
+            body[..2].copy_from_slice(&point.x.to_le_bytes());
+            body[2..4].copy_from_slice(&point.y.to_le_bytes());
+            body[4] = movement;
+            dispatch(&app, s, op, &body);
+        };
+        let walk_to_origin = |s: &mut Session| {
+            position(s, 35, origin, 3);
+            position(s, 623, origin, 0);
+        };
+        dispatch(&app, &mut s, 36, &move_town(room, warp));
+        walk_to_origin(&mut s);
+        assert_eq!(s.town_position(), Some(origin));
+        assert_eq!(app.db.get(id)?.last_town, Some(warp));
+        for _ in 0..2 {
+            dispatch(&app, &mut s, 36, &enter);
+        }
+        assert_eq!(s.town_position(), Some(room));
+        assert_eq!(app.db.get(id)?.last_town, Some(room));
+        assert_eq!(dispatch(&app, &mut s, 1418, &[1]), [wire::a(1418, [1, 38, 0, 0, 0])]);
         let packets = dispatch(&app, &mut s, 1418, &[]);
         if admitted {
-            assert_eq!(packets, [wire::a(1418, [1, town as u8, 0, 0, 0])]);
+            let at_origin = wire::town::Location::new(origin.town, origin.area, origin.x, origin.y);
+            assert_eq!(packets[..3], [wire::a(1418, [1, town as u8, 0, 0, 0]), at_origin.area_update(id), at_origin.users(id)]);
+            assert_eq!(s.town_position(), Some(origin));
+            assert_eq!(app.db.get(id)?.last_town, Some(origin));
+            // 无效目的地解析不能丢失本次返程确认状态。紧随的原生静态点重申才有效。
+            assert!(app.dispatch(&mut s, 36, &[1], 1).is_err());
+            // 同坐标移动状态同步并未改变实际落点，随后旧房静态点仍只是确认。
+            for (op, movement) in [(35, 3), (623, 0)] {
+                position(&mut s, op, origin, movement);
+                let expected = wire::town::Location { movement, ..at_origin };
+                assert_eq!(dispatch(&app, &mut s, 36, &stale_return), [wire::a(36, [1]), expected.area_update(id), expected.users(id)]);
+                assert_eq!(s.town_position(), Some(origin));
+                assert_eq!(app.db.get(id)?.last_town, Some(origin));
+            }
+            for _ in 0..2 {
+                assert_eq!(dispatch(&app, &mut s, 36, &stale_return), [wire::a(36, [1]), at_origin.area_update(id), at_origin.users(id)]);
+                assert_eq!(s.town_position(), Some(origin));
+                assert_eq!(app.db.get(id)?.last_town, Some(origin));
+            }
+            // 相同静态目的地由当前真实区域提出时仍是普通移动。
+            dispatch(&app, &mut s, 36, &move_town(origin, warp));
+            assert_eq!(s.town_position(), Some(warp));
+            assert_eq!(app.db.get(id)?.last_town, Some(warp));
+
+            walk_to_origin(&mut s);
+            dispatch(&app, &mut s, 36, &enter);
+            dispatch(&app, &mut s, 1418, &[]);
+            // 旧房来源但实际目的地并非本城原生静态点，不属于返程确认。
+            let moved = TownSpawn { x: origin.x - 3, ..origin };
+            dispatch(&app, &mut s, 36, &move_town(room, moved));
+            assert_eq!(s.town_position(), Some(moved));
+            assert_eq!(app.db.get(id)?.last_town, Some(moved));
+
+            for (op, movement) in [(35, 3), (623, 0)] {
+                walk_to_origin(&mut s);
+                dispatch(&app, &mut s, 36, &enter);
+                dispatch(&app, &mut s, 1418, &[]);
+                // 实际移动后即使走回原坐标，也不恢复已经结束的返程确认。
+                position(&mut s, op, moved, movement);
+                assert_eq!(s.town_position(), Some(moved));
+                position(&mut s, op, origin, 0);
+                assert_eq!(s.town_position(), Some(origin));
+                assert_eq!(app.db.get(id)?.last_town, Some(origin));
+                dispatch(&app, &mut s, 36, &stale_return);
+                assert_eq!(s.town_position(), Some(warp));
+                assert_eq!(app.db.get(id)?.last_town, Some(warp));
+            }
+
+            walk_to_origin(&mut s);
+            dispatch(&app, &mut s, 36, &enter);
+            dispatch(&app, &mut s, 7, &[]);
+            dispatch(&app, &mut s, 4, &slot.to_le_bytes());
+            dispatch(&app, &mut s, 666, &[]);
             assert_eq!(s.town_position(), Some(room));
+            let packets = dispatch(&app, &mut s, 1418, &[]);
+            assert_eq!(packets[0], wire::a(1418, [1, 38, 0, 0, 0]));
+            assert_eq!(s.town_position(), Some(outside));
         } else {
             assert_eq!(packets[0], wire::a(1418, [1, 38, 0, 0, 0]));
             assert_eq!(s.town_position(), Some(outside));
         }
+        assert_eq!(app.db.get(id)?.last_town, Some(outside));
     }
     Ok(())
 }

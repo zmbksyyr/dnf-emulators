@@ -116,6 +116,7 @@ impl App {
         });
         // 跳过时先 C42 返城，期间可能同步城镇位置，随后才用 C143 确认。
         if next.scene != Scene::Town {
+            next.seria_return_origin = None;
             next.tutorial_skip = None;
             next.tutorial_boss = None;
         } else if let Some((run, _)) = tutorial_exit

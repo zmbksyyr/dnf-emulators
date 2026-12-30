@@ -204,7 +204,7 @@ impl App {
             && let Some(destination) = self.story_return(s)?
         {
             next.loc = Location::new(destination.town, destination.area, destination.x, destination.y);
-            next.seria_return_town = None;
+            next.seria_return_origin = None;
             request.story_return = Some(destination);
         }
         request.packets = match op {

@@ -76,7 +76,7 @@ impl Session {
         let role = self.role.clone().context("尚未绑定角色")?;
         let mut v = vec![a(666, [1, 0, 0, 0, 0])];
         if self.scene == Scene::Selection {
-            self.seria_return_town = None;
+            self.seria_return_origin = None;
             if self.channel == 91 && self.island.stage == game::legions::Stage::Recruiting {
                 self.loc = super::legions::island_location(c.island_entrance.recruit);
             }
@@ -104,26 +104,51 @@ impl Session {
         let out = match op {
             35 | 623 if self.scene == Scene::Town => {
                 if b.len() >= 5 {
-                    self.loc.x = u16at(b, 0)?;
-                    self.loc.y = u16at(b, 2)?;
+                    let (x, y) = (u16at(b, 0)?, u16at(b, 2)?);
+                    // 同坐标的移动状态同步仍属于刚提交的返程落点。
+                    if self.town_region() != Some(STARTING_ROOM)
+                        && (x, y) != (self.loc.x, self.loc.y)
+                    {
+                        self.seria_return_origin = None;
+                    }
+                    self.loc.x = x;
+                    self.loc.y = y;
                     self.loc.movement = b[4]
                 }
                 vec![]
             }
             36 | 237 | 1633 if self.scene == Scene::Town => {
                 let (destination, ack) = wire::town::travel(op, b)?;
-                self.seria_return_town = if self.channel != 11
+                let request_source = if op == 36 && b.len() == 25 {
+                    Some((u32at(b, 13)?, u32::from(u16at(b, 17)?)))
+                } else {
+                    None
+                };
+                // C1418 已恢复来源时，旧房间发来的原生静态落点只确认实际已提交的位置。
+                if self.channel == 11
+                    && request_source == Some(STARTING_ROOM)
+                    && let Some(origin) = self.seria_return_origin
+                    && self.town_position() == Some(origin)
+                    && towns.seria_warps.get(&origin.town).is_some_and(|warp| {
+                        (destination.town, destination.area, destination.x, destination.y)
+                            == (warp.town, warp.area, warp.x, warp.y)
+                    })
+                {
+                    let mut packets = vec![ack];
+                    packets.extend(crate::projection::towns::location(self.loc, id));
+                    return Ok(packets);
+                }
+                self.seria_return_origin = if self.channel != 11
                     || op != 36
                     || (destination.town, destination.area) != STARTING_ROOM
                 {
                     None
                 } else if self.town_region() == Some(STARTING_ROOM) {
-                    self.seria_return_town
-                } else if b.len() == 25 && self.in_town_region(u32at(b, 13)?, u16at(b, 17)?.into())
+                    self.seria_return_origin
+                } else if request_source == self.town_region()
+                    && towns.seria_warps.get(&self.loc.town).is_some_and(|warp| warp.area == self.loc.area)
                 {
-                    let source = self.loc.town;
-                    let area = towns.seria_warps.get(&source).map(|warp| warp.area);
-                    (area == Some(self.loc.area)).then_some(source)
+                    self.town_position()
                 } else {
                     None
                 };
@@ -135,24 +160,32 @@ impl Session {
             1418 if self.scene == Scene::Town => {
                 let leaving_seria_room =
                     self.channel == 11 && self.town_region() == Some(STARTING_ROOM) && b.is_empty();
-                // 原生表里的城镇由客户端收到 ACK 后继续发 C36，期间仍留在房间内。
-                let mut native = self.seria_return_town.filter(|_| leaving_seria_room);
-                if let Some(warp) = native.and_then(|town| towns.seria_warps.get(&town))
-                    && towns.has_region((warp.town, warp.area))
+                let mut native = self.seria_return_origin.filter(|origin| {
+                    leaving_seria_room && towns.seria_warps.get(&origin.town)
+                        .is_some_and(|warp| warp.area == origin.area)
+                });
+                let mut restore = None;
+                if let Some(origin) = native
+                    && towns.has_region((origin.town, origin.area))
                 {
                     let (completed, active) = app.entry_quest_states(id)?;
                     let level = self.role.as_ref().context("尚未绑定角色")?.level;
-                    if !towns.allows_region((warp.town, warp.area), level, &completed, &active) {
+                    if towns.allows_region((origin.town, origin.area), level, &completed, &active) {
+                        restore = Some(origin);
+                    } else {
                         native = None;
                     }
                 }
                 let mut ack = vec![1];
-                ack.extend(native.unwrap_or(self.loc.town).to_le_bytes());
+                ack.extend(native.map_or(self.loc.town, |origin| origin.town).to_le_bytes());
                 let mut packets = vec![a(op, ack)];
-                if leaving_seria_room && native.is_none() {
+                if let Some(origin) = restore {
+                    self.loc = Location::new(origin.town, origin.area, origin.x, origin.y);
+                    packets.extend(crate::projection::towns::location(self.loc, id));
+                } else if leaving_seria_room && native.is_none() {
                     let exit = towns.seria_outdoor.context("缺少赛丽亚房间的室外落点")?;
                     self.loc = Location::new(exit.town, exit.area, exit.x, exit.y);
-                    self.seria_return_town = None;
+                    self.seria_return_origin = None;
                     packets.extend(crate::projection::towns::location(self.loc, id));
                 }
                 packets
