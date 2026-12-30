@@ -1,3 +1,5 @@
+mod ispins;
+
 use crate::{
     App,
     session::{Scene, Session},

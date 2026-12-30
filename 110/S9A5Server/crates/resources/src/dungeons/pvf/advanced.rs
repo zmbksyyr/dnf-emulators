@@ -5,6 +5,7 @@ use crate::TownSpawn;
 pub mod asrahan;
 pub mod borderline;
 pub mod guide_entries;
+pub mod ispins;
 pub mod mist;
 pub mod noblesse;
 pub mod solidaris;
@@ -60,6 +61,7 @@ pub(super) fn dedicated(fields: Fields<'_>) -> bool {
                         .any(|kind| name.eq_ignore_ascii_case(kind))
                     || name.eq_ignore_ascii_case("asrahan")
                     || name.eq_ignore_ascii_case("pre asrahan")
+                    || name.eq_ignore_ascii_case("stolen land ispins")
             })
     })
 }

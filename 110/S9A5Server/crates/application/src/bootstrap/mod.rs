@@ -44,6 +44,7 @@ pub(crate) struct Resources {
     pub(crate) items: ItemCatalog,
     pub(crate) milestones: MilestoneCatalog,
     pub(crate) quests: quests::QuestIndex,
+    pub(crate) ispins: Option<resources::dungeons::advanced::ispins::Entrance>,
     pub(crate) account_warehouse_rules: Option<account_warehouse::Catalog>,
     pub(crate) vendor: Option<Vendor>,
     pub(crate) town_shops: resources::shops::Catalog,
@@ -437,6 +438,16 @@ impl App {
                     None
                 }
             });
+        let ispins = loader.as_mut().and_then(|loader| match loader.ispins_entrance() {
+            Ok(entrance) => entrance,
+            Err(error) => {
+                profile.skipped(1);
+                if profile.details() {
+                    eprintln!("跳过伊斯大陆入口资格: {error:#}");
+                }
+                None
+            }
+        });
         let arbitrator_menu = loader.as_mut().filter(|_| {
             use_native_routes
                 && !solo_dungeons.contains_key(&resources::dungeons::arbitrator::MENU_DUNGEON)
@@ -509,13 +520,23 @@ impl App {
             }
         }
         let wire = Templates::load()?;
-        let quests = quests::QuestIndex::build(
+        let mut quests = quests::QuestIndex::build(
             native_quests,
             &milestones,
             &solo_dungeons,
             &town_shops,
             &wire,
         )?;
+        if let Some(entry) = &ispins
+            && let Ok(quest) = u16::try_from(entry.guide.quest)
+        {
+            let progress = resources::quests::quest_progress_id(quest);
+            if !quests.client_quests.contains(&progress)
+                && !milestones.definitions().any(|m| m.id == progress || m.client_quest == Some(quest))
+            {
+                quests.history_only.entry(progress).or_insert(quest);
+            }
+        }
         items.register_quest_rewards(&quests.native_quests, quest_rewards)?;
         let mut starter_weapons = BTreeMap::new();
         for (&job, career) in &c.jobs {
@@ -568,6 +589,7 @@ impl App {
             items,
             milestones,
             quests,
+            ispins,
             account_warehouse_rules,
             vendor: config.vendor.clone(),
             town_shops,
