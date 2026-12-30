@@ -241,7 +241,9 @@ public static class RaidRewardCatalog
     private static BoosterDef ParseBooster(uint booster)
     {
         var def = new BoosterDef();
-        if (!PvfResources.TryReadByListId(StackableList, booster, out _, out var text)) return def;
+        // Only expand booster IDs selected by an accessible raid table.
+        if (!PvfResources.CareerTryGetList(StackableList, out var list) ||
+            !list.TryGetValue(booster, out var path) || !PvfResources.CareerTryRead(path, out var text)) return def;
         foreach (Match block in EtcBlock.Matches(text))
         {
             var tokens = block.Groups[1].Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
