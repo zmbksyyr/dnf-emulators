@@ -577,7 +577,10 @@ function buyAndClaim(s, key, table, next, d) {
   let committed = false;
   try {
     if (prize.itemId > 0) {
-      const stored = inv.storeItem(s, { itemId: prize.itemId, count: inv.isEquipment(prize.itemId) ? 1 : prize.count });
+      const equip = inv.isEquipment(prize.itemId);
+      const item = { itemId: prize.itemId, count: equip ? 1 : prize.count };
+      if (equip && typeof inv.initialSeal === 'function') item.seal = inv.initialSeal(prize.itemId);
+      const stored = inv.storeItem(s, item);
       if (stored.left || !stored.rows.length) return false;
     }
     if (!inv.addGold(s, -c.cost) || !inv.addGold(s, bonus) || server.now >= table.deadline) return false;
