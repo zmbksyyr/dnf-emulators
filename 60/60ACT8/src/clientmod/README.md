@@ -31,21 +31,21 @@ i686-w64-mingw32-gcc -shared -O2 -finput-charset=UTF-8 -fexec-charset=GBK ^
 - 10 个 MOD 开关默认仍全部关闭（保持原版隐藏副本行为），开关语义不变。
 
 
-## d3d8 窗口化代理（`d3d8_window.c`）
+## d3d8 透传代理（`d3d8_passthrough.c`）
 
-`d3d8.dll` 是 x86 窗口化代理（转发到系统 `SysWOW64\d3d8.dll`），hook `Direct3DCreate8` → device vtable[15] `CreateDevice` / vtable[14] `Reset`，把原版客户端的全屏 640×480 呈现参数改为窗口化，并写入 `Client\wbds_guard.log`。
+`d3d8.dll` 是 x86 透明转发代理：5 个导出函数直接 jmp 到系统 `SysWOW64\d3d8.dll`，**不做任何 D3D hook、不改写 `D3DPRESENT_PARAMETERS`、不修改窗口样式、不写 `wbds_guard.log`**。
 
-**2026-12-30 修复（PR #12）**：窗口显示做回原版原始分辨率，窗口不再自行拉伸：
+**2026-12-30 还原（PR #13）**：PR #12 及更早的代理在 `CreateDevice` / `Reset` 中无条件把 `Windowed` 改成 `TRUE`，并给窗口强加 `WS_CAPTION` 标题栏，导致：
 
-- 窗口样式由可缩放/可最大化的 `WS_OVERLAPPEDWINDOW` 改为固定尺寸样式 `WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX`（去掉 `WS_THICKFRAME` 与 `WS_MAXIMIZEBOX`），拖拽边框、双击标题栏、Aero Snap 都无法改变窗口大小；
-- 客户区严格保持客户端原生 640×480（`AdjustWindowRect` 按固定样式反算外框尺寸，Reset 后重新套用）；
-- 进程入口启用 DPI 感知（Win10 1703+ 用 `SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)`，旧系统回退 `SetProcessDPIAware`），避免 125%/150% 显示缩放把 640×480 窗口按位图拉大；
-- 仍保留原多开定位行为（窗口停靠主屏右下角），方便同机多开/自动化。
+- 游戏设置里选「全屏」后触发的 `Reset(Windowed=0)` 被改回窗口化，始终进不了全屏；
+- 窗口顶部出现原版没有的白色 Windows 标题栏条纹（含最大化按钮），且游戏后续重设样式还可能把窗口重新变成可拉伸。
+
+现改回纯透传后，游戏内「全屏 / 窗口」完全按原版 `DNF.exe` 行为生效：全屏即 640×480 无边框独占全屏（无白条、不可拉伸），窗口模式也不再被 DLL 强加标题栏样式。进程入口仍启用 DPI 感知（Win10 1703+ `PER_MONITOR_AWARE_V2`，旧系统回退 `SetProcessDPIAware`），避免 Windows 125%/150% 显示缩放把 640×480 画面按位图拉大；该设置不创建也不改动任何窗口。
 
 构建（MinGW-w64 i686 GCC）：
 
 ```bat
-i686-w64-mingw32-gcc -shared -O2 -o d3d8.dll d3d8_window.c d3d8.def -static-libgcc -Wl,--enable-stdcall-fixup
+i686-w64-mingw32-gcc -shared -O2 -o d3d8.dll d3d8_passthrough.c d3d8.def -static-libgcc -Wl,--enable-stdcall-fixup
 ```
 
-产物 `d3d8.dll`（约 52 KB）部署位置：`Client\d3d8.dll`（V 与 V1.0 两版发布包均含）、`releases/V/Client补丁/d3d8.dll`、`releases/V1.0/Client补丁/d3d8.dll`。
+产物 `d3d8.dll`（44,738 B，sha256 `8b6b1c276b816b91ac516dedb505287d8c336f806e21edf0c4595cb6715e8d0a`）部署位置：`Client\d3d8.dll`（V 与 V1.0 两版发布包均含）、`releases/V/Client补丁/d3d8.dll`、`releases/V1.0/Client补丁/d3d8.dll`。
