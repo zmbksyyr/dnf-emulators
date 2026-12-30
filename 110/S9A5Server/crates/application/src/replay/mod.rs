@@ -50,13 +50,26 @@ impl RecentRequests {
     ) -> Result<Vec<wire::Packet>> {
         app.check_account(session)?;
         let asset = app.asset_route(op, body);
-        let receipt_body = if matches!(asset, Some(AssetRoute::Discard)) {
+        let mail_send = matches!(op, wire::mailbox::SEND | wire::mailbox::MULTI_SEND);
+        let scoped;
+        let receipt_body = if mail_send {
+            let Some(sender) = session.mailbox_character() else {
+                return app.dispatch(session, op, body, at);
+            };
+            // 重选后仍保留寄件回执。只有原角色的同一请求才能重发确认。
+            scoped = [sender.to_le_bytes().as_slice(), body].concat();
+            if self.receipts.iter().any(|(n, id, b, _)| *n == seq && *id == op && b != &scoped) {
+                crate::diagnostics::reject("validate", "mail_sequence_changed");
+                return Ok(vec![wire::mailbox::compat_rejected(op, 17)?]);
+            }
+            scoped.as_slice()
+        } else if matches!(asset, Some(AssetRoute::Discard)) {
             &body[..4 + wire::u32at(body, 0)? as usize]
         } else {
             body
         };
         // 选角时的旧卖单仍交给场景静默处理，入城后再核对成交记录。
-        let track = (op == 22 && session.scene != Scene::Selection)
+        let track = mail_send || (op == 22 && session.scene != Scene::Selection)
             || matches!(
                 asset,
                 Some(
@@ -146,7 +159,7 @@ impl RecentRequests {
             self.pending_walk = None;
         }
         // 物品移动、买卖或取消选图可能静默返回，只有成功应答才占用序号。
-        if matches!(op, 19 | 21 | 22 | 132)
+        if (mail_send || matches!(op, 19 | 21 | 22 | 132))
             && !packets
                 .iter()
                 .any(|p| p.kind == 1 && p.id == op && p.body.first() == Some(&1))
@@ -183,7 +196,7 @@ impl RecentRequests {
                 }
                 20 => body.first() == Some(&12),
                 // 重选后保留已成交的买卖记录，防止旧卖单再次卖出当前角色同格物品。
-                21 | 22 => true,
+                21 | 22 | wire::mailbox::SEND | wire::mailbox::MULTI_SEND => true,
                 wire::sorting::LOCK | wire::sorting::UNLOCK => body.first() == Some(&12),
                 wire::trade_locks::LOCK..=wire::trade_locks::CANCEL_UNLOCK => true,
                 wire::character::CREATE | wire::character::DELETE => true,

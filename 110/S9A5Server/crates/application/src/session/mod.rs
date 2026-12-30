@@ -178,6 +178,7 @@ impl Session {
 pub struct ClientSession {
     pub(crate) session: Session,
     recent: crate::replay::RecentRequests,
+    pub(crate) mail_subscription: Option<crate::handlers::mail::notify::MailSubscription>,
 }
 
 impl ClientSession {
@@ -185,6 +186,7 @@ impl ClientSession {
         Self {
             session: Session::new(channel, port),
             recent: Default::default(),
+            mail_subscription: None,
         }
     }
 
@@ -208,8 +210,11 @@ impl ClientSession {
         body: &[u8],
         now: u64,
     ) -> Result<Vec<Packet>> {
-        self.recent
-            .dispatch(app, &mut self.session, op, seq, body, now)
+        let result = self.recent.dispatch(app, &mut self.session, op, seq, body, now);
+        if result.is_ok() {
+            self.sync_mail_subscription(app);
+        }
+        result
     }
 
     pub fn deadline(&self) -> Option<u64> {
@@ -217,6 +222,7 @@ impl ClientSession {
             .solo_death_deadline()
             .into_iter()
             .chain(self.session.trade_unlock_deadline)
+            .chain(self.mailbox_deadline())
             .min()
     }
 
@@ -226,6 +232,9 @@ impl ClientSession {
         if let Some(packets) = app.expire_solo_death(&mut self.session, now)? {
             return Ok(Some(packets));
         }
-        app.expire_trade_unlocks(&mut self.session, now)
+        if let Some(packets) = app.expire_trade_unlocks(&mut self.session, now)? {
+            return Ok(Some(packets));
+        }
+        self.take_mailbox_notice(app, now)
     }
 }

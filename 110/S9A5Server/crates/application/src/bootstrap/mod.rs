@@ -1,5 +1,6 @@
 mod equipment;
 mod import;
+mod letters;
 mod profile;
 mod quests;
 mod resource_cache;
@@ -124,6 +125,12 @@ impl App {
     ) -> Result<(Self, Option<Self>)> {
         if config.secondary.is_some() {
             config.validate_local_accounts()?;
+        }
+        if let Some(policy) = config.mail_policy {
+            anyhow::ensure!(policy.lifetime_seconds > 0 && policy.gold_percent <= 100,
+                "玩家信件有效期或邮费比例无效");
+            policy.postage(0, i32::MAX as u32)?;
+            policy.postage(10, i32::MAX as u32)?;
         }
         let mode = config.resource_mode(cfg!(any(debug_assertions, test)), isolated_routes)?;
         if report.is_none() {
@@ -557,10 +564,13 @@ impl App {
         });
         let wire = Arc::new(wire);
         let instance = Arc::new(());
+        let mail_notices = Arc::new(std::sync::Mutex::new(Default::default()));
         let view = |db| {
             let mut app = Self {
                 instance: Arc::clone(&instance),
                 shared_materials: config.shared_materials,
+                mail_policy: config.mail_policy,
+                mail_notices: Arc::clone(&mail_notices),
                 debug_epic_level_top_up: cfg!(any(debug_assertions, test))
                     && config.features.debug_epic_level_top_up,
                 debug_epic_fame_top_up: cfg!(any(debug_assertions, test))
