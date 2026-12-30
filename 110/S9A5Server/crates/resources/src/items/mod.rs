@@ -354,6 +354,11 @@ pub struct EquipmentSale {
 }
 
 impl ItemDefinition {
+    pub fn is_shortcut_consumable(&self) -> bool {
+        self.use_recipe.is_some() || self.level_up_ticket_maximum.is_some()
+            || self.amplification_ticket.as_ref().is_some_and(|ticket| ticket.success_chance == 100)
+    }
+
     pub fn transferable_stack(&self) -> bool {
         self.free_transfer
             && matches!(self.bag_page, Some(BagPage::Materials | BagPage::Consumables))
