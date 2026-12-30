@@ -163,7 +163,7 @@ pub(super) fn staged_boss_room(
 // 首领退场只联动普通随从。开场影片的退场者和战后影片中的替身都不参与战斗。
 pub(super) fn escort_room(
     scene: &mut maps::SceneScripts<'_>, dungeon: u32, path: &str, map: &[Token], room: &super::Room,
-    result_actor: &mut Option<u32>,
+    result_actors: &mut Vec<(u32, u32)>,
 ) -> Result<bool> {
     let fields: Vec<_> = sections(map).collect();
     let actors = &room.monsters;
@@ -199,7 +199,14 @@ pub(super) fn escort_room(
         let Some(ending) = super::actions::movie(outro) else { return Ok(false) };
         let ending = cinematic::read_movie(scene, ending)?;
         if matches!(room.map, 100005825 | 100005905) {
-            return airship_ending(room, &ending);
+            if !airship_ending(room, &ending)? { return Ok(false); }
+            // 演出中出现的其他角色仍可正常确认，只登记结算后已自行离场的对象。
+            if room.map == 100005825 {
+                result_actors.extend((8..=11).map(|ordinal| (room.map, ordinal)));
+            } else {
+                result_actors.push((room.map, 6));
+            }
+            return Ok(true);
         }
         cinematic::escort_ending(&ending, room, boss.ordinal, true)?;
         return Ok(true);
@@ -268,7 +275,7 @@ pub(super) fn escort_room(
     if room.map == 100004825 && retired.get(&3) == Some(&false)
         && actors.iter().any(|m| m.ordinal == 3 && m.nonblocking && !m.boss)
     {
-        *result_actor = Some(3);
+        result_actors.push((room.map, 3));
     }
     Ok(true)
 }

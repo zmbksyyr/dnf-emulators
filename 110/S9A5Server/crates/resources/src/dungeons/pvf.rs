@@ -595,7 +595,7 @@ impl SoloDungeon {
             {
                 room.quest_scene_dummy = objects::quest_scene_dummy(&mut scene, tokens);
             }
-            let mut result_actor = None;
+            let mut result_actors = Vec::new();
             // 仅在确认首领与随从联动的剧情中登记，外观相似的地图仍可要求逐个击败。
             if cell == boss && fixed_boss && clear.is_none() && !tournament && tutorial.is_none()
                 && let Some(quest) = entrance.maze_quest
@@ -609,7 +609,7 @@ impl SoloDungeon {
                     | (13438, 100005569) | (13441, 100005593)
                     | (13462, 100005737) | (13480, 100005881)
                     | (13473, 100005825) | (13483, 100005905) =>
-                        death::escort_room(&mut scene, config.id, &path, tokens, &room, &mut result_actor)
+                        death::escort_room(&mut scene, config.id, &path, tokens, &room, &mut result_actors)
                             .unwrap_or(false).then_some(match quest {
                                 13462 => 3,
                                 13480 => 5,
@@ -631,9 +631,7 @@ impl SoloDungeon {
             {
                 room.boss_retirements = room.enemies().filter(|m| !m.boss && m.ordinal >= first_follower)
                     .map(|m| m.ordinal).collect();
-                if let Some(ordinal) = result_actor {
-                    room.scripted_retirements = Box::new([(map, ordinal)]);
-                }
+                room.scripted_retirements = result_actors.into_boxed_slice();
             }
             if cell == finish && entrance.maze_quest.is_some() && tutorial.is_none()
                 && room.boss_retirements.is_empty()

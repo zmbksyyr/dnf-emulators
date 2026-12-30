@@ -553,8 +553,8 @@ impl Run {
             && room.scripted_retirements.contains(&(self.map, monster.ordinal))
         {
             // 联动末房的战后演员在结算后才由影片移除。切层前的原图则以清场为界。
-            let before_result = !self.settled && !room.boss_retirements.is_empty()
-                && room.layers.is_empty() && !monster.boss;
+            let before_result = !self.settled && self.map == room.map
+                && !room.boss_retirements.is_empty() && room.layers.is_empty();
             let before_layer = self.map == room.map && !room.return_to_original
                 && !room.battle_layers().is_empty() && !self.room_cleared(actors);
             ensure!(before_result || before_layer, "该对象由演出自行撤场");

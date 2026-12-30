@@ -307,11 +307,13 @@ fn v50_escort_room_requires_matching_combat_and_cinematic_groups() -> Result<()>
         let path = crate::towns::map_path(&maps[&(room.map as i32)]);
         let mut scene = maps::SceneScripts { archive: &mut archive, cache: &mut Default::default() };
         let tokens = scene.read(&path)?;
-        if id == 100002786 {
-            assert_eq!(&*room.scripted_retirements, &[(100004825, 3)]);
-        } else {
-            assert!(room.scripted_retirements.is_empty());
-        }
+        let result_actors: &[u32] = match id {
+            100002786 => &[3],
+            100002918 => &[8, 9, 10, 11],
+            100002928 => &[6],
+            _ => &[],
+        };
+        assert!(room.scripted_retirements.iter().copied().eq(result_actors.iter().map(|&i| (room.map, i))));
         if matches!(id, 100002797 | 100002887 | 100002918 | 100002928) {
             let action = cinematic::map_action(&mut scene, &path, &tokens)?;
             assert!(actions::frame_movies(&action).is_none());
@@ -325,7 +327,7 @@ fn v50_escort_room_requires_matching_combat_and_cinematic_groups() -> Result<()>
                 check_airship_retirements(&room, &movie, boss)?;
             }
         }
-        let mut matches = |r: &Room| death::escort_room(&mut scene, id, &path, &tokens, r, &mut None);
+        let mut matches = |r: &Room| death::escort_room(&mut scene, id, &path, &tokens, r, &mut Vec::new());
         assert!(matches(&room)?);
         let mut extra = room.monsters[group[0] as usize].clone();
         extra.ordinal = room.monsters.len() as u32;
