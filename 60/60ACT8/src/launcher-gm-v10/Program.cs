@@ -4240,7 +4240,7 @@ namespace Act8Launcher
                     string pidText = string.Join(" / ", pids.ToArray());
                     if (alive == count) Log("【" + title + "成功】" + count + " 个游戏实例均在运行：PID " + pidText);
                     else Log("【" + title + "失败】存活 " + alive + "/" + count + "：" + string.Join(" ", states.ToArray()) + "（PID " + pidText + "）");
-                    // 选择频道 / 选择角色必须由玩家手动操作（已移除登录器自动过屏点击逻辑）
+                    // 选择频道 / 选择角色必须由玩家手动操作（已移除自动点击选频道/选角色逻辑）
                 }
                 catch (Exception ex) { Log(title + "失败：" + ex.Message); }
                 finally { UiInvoke(delegate { SetBusy(false, null); }); }
