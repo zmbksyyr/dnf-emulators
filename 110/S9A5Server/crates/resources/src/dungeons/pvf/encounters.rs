@@ -295,6 +295,7 @@ fn v50_escort_room_requires_matching_combat_and_cinematic_groups() -> Result<()>
         (100002797, 137, &[4, 5, 6, 7, 8, 9]), (100002887, 140, &[8, 9, 10, 11, 12]),
         (100002798, 137, &[0, 1, 2, 3]), (100002804, 137, &[0, 1, 2, 3]),
         (100002886, 140, &[2, 3, 4]), (100002889, 140, &[9, 10, 11, 12, 13, 14, 15, 16, 17]),
+        (100002907, 140, &[3, 4, 15, 16, 17]), (100002925, 140, &[5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]),
     ] {
         let d = SoloDungeon::from_pvf(&mut archive, &PvfDungeon {
             id, maze: 0, town, area: 1, selection: 0,
@@ -333,6 +334,14 @@ fn v50_escort_room_requires_matching_combat_and_cinematic_groups() -> Result<()>
         if id == 100002787 { continue; }
         room.monsters[group[0] as usize].champion = false;
         let boss = room.enemies().find(|m| m.boss).unwrap().ordinal;
+        if matches!(id, 100002907 | 100002925) {
+            let mut changed = room.clone();
+            changed.monsters[1].template += 1;
+            assert!(!matches(&changed)?);
+            let mut changed = room.clone();
+            changed.monsters.iter_mut().find(|m| m.nonblocking && m.boss).unwrap().template += 1;
+            assert!(!matches(&changed)?);
+        }
         if matches!(id, 100002886 | 100002889) {
             let mut changed = room.clone();
             changed.monsters[group[0] as usize].template += 1;

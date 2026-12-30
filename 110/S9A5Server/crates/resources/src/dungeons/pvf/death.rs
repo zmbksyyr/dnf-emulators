@@ -151,7 +151,8 @@ pub(super) fn escort_room(
             (100004817, 10, 8, 6) | (100004825, 7, 4, 0) | (100004833, 5, 4, 0)
             | (100004913, 10, 7, 1) | (100005577, 14, 6, 13)
             | (100004921, 8, 5, 4) | (100004969, 10, 5, 4)
-            | (100005569, 11, 4, 5) | (100005593, 28, 10, 19))
+            | (100005569, 11, 4, 5) | (100005593, 28, 10, 19)
+            | (100005737, 18, 7, 2) | (100005881, 19, 18, 4))
     {
         return Ok(false);
     }
@@ -181,6 +182,26 @@ pub(super) fn escort_room(
         let Some(ending) = super::actions::movie(outro) else { return Ok(false) };
         let ending = cinematic::read_movie(scene, ending)?;
         return paired_actors(room, boss, targets, &opening, &ending);
+    }
+    // 开场影片先撤下演出首领。首领前后的战斗目标可能同模板，按原图的固定位置区分。
+    if matches!(room.map, 100005737 | 100005881) {
+        if !tail.is_empty() || boss.template != 109013614 || !cinematic::unrewarded_movie(&opening)
+            || actors.iter().filter(|m| m.nonblocking && m.boss).count() != 1
+        {
+            return Ok(false);
+        }
+        let normal = room.enemies().filter(|m| !m.boss).map(|m| (m.ordinal, m.template));
+        if room.map == 100005737 {
+            return Ok(actors[14].boss && actors[14].nonblocking && actors[14].template == 109013612
+                && normal.eq([1, 3, 4, 15, 16, 17].map(|i| (i, 109013589)))
+                && cinematic::matches_cast(&opening, room, boss.ordinal, &[
+                    (0, false), (10, false), (11, false), (12, false), (13, false), (14, false),
+                ])?);
+        }
+        return Ok(actors[0].boss && actors[0].nonblocking && actors[0].template == 109013599
+            && normal.eq((1..=3).chain(5..=18).map(|i|
+                (i, if matches!(i, 1 | 2 | 10..=16) { 109013589 } else { 109013590 })))
+            && cinematic::matches_cast(&opening, room, boss.ordinal, &[(0, false)])?);
     }
     let entered = cinematic::validate_movie(&opening, room.map, actors, false, true)?;
     if room.map == 100004833 {
