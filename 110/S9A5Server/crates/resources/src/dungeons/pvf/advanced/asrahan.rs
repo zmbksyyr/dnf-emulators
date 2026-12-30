@@ -87,8 +87,13 @@ fn fame(tokens: &[Token]) -> Result<(u32, u32, u32, u32)> {
         .context("雾神频道名望未闭合")?;
     let block = &first[..end];
     ensure!(
-        number(block, "[channel kind]")? == u32::from(CHANNEL),
-        "雾神频道错误"
+        number(block, "[channel kind]")? == u32::from(CHANNEL)
+            && !block.iter().any(|(key, _)| *key == "[mode]")
+            && values(block, "[/difficult]")?.is_empty()
+            && block
+                .windows(2)
+                .any(|p| p[0].0 == "[difficult]" && p[1].0 == "[/difficult]"),
+        "雾神频道或难度范围错误"
     );
     let index = number(block, "[dungeon index]")?;
     let minimum = number(block, "[channel enter min fame]")?;
@@ -105,7 +110,10 @@ fn fame(tokens: &[Token]) -> Result<(u32, u32, u32, u32)> {
     }
     let normal = *requirements.get("normal").context("雾神 normal 名望缺失")?;
     let expert = *requirements.get("expert").context("雾神 expert 名望缺失")?;
-    ensure!(minimum > 0 && index > 0, "雾神频道名望或图号无效");
+    ensure!(
+        minimum > 0 && index > 0 && normal >= minimum && expert >= minimum,
+        "雾神频道名望或图号无效"
+    );
     Ok((index, minimum, normal, expert))
 }
 
@@ -266,6 +274,50 @@ mod tests {
         ] {
             assert!(phase_directory(&text_fields(invalid)?, "[phase]", "[/phase]").is_err());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn asrahan_fame_requires_both_channel_tiers_and_no_mode() -> Result<()> {
+        let text = |kind, value: &str| Token {
+            kind,
+            value: 0,
+            text: Some(value.into()),
+        };
+        let tag = |key| text(3, key);
+        let n = |value| Token {
+            kind: 0,
+            value,
+            text: None,
+        };
+        let rows = vec![
+            tag("[specific info]"),
+            tag("[dungeon index]"),
+            n(2),
+            tag("[channel kind]"),
+            n(93),
+            tag("[channel enter min fame]"),
+            n(5),
+            tag("[difficult]"),
+            text(6, "normal"),
+            n(5),
+            text(6, "expert"),
+            n(8),
+            tag("[/difficult]"),
+            tag("[/specific info]"),
+        ];
+        assert_eq!(fame(&rows)?, (2, 5, 5, 8));
+        for i in [8, 10] {
+            let mut low = rows.clone();
+            low[i] = n(4);
+            assert!(fame(&low).is_err());
+        }
+        let mut scoped = rows.clone();
+        scoped.splice(3..3, [tag("[mode]"), n(1)]);
+        assert!(fame(&scoped).is_err());
+        let mut incomplete = rows;
+        incomplete.remove(11);
+        assert!(fame(&incomplete).is_err());
         Ok(())
     }
 

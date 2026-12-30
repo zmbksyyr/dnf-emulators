@@ -113,6 +113,9 @@ mod tests {
         wrong_selection[..4].copy_from_slice(&100003667u32.to_le_bytes());
         assert!(bind(&room, &authority, present, &wrong_selection).is_err());
         wrong_selection = selection;
+        wrong_selection[4] = 0;
+        assert!(bind(&room, &authority, present, &wrong_selection).is_err());
+        wrong_selection = selection;
         wrong_selection[16] = 1;
         assert!(bind(&room, &authority, present, &wrong_selection).is_err());
         authority.active = false;
@@ -234,6 +237,17 @@ mod tests {
         }
         assert_eq!(loading.phase(member), Some(Phase::Confirmed));
         assert!(handle(&mut loading, &mut authority, present, 42, &[0]).is_err());
+        // 城镇写回失败时丢弃候选。原团成员和加载状态可用于重试。
+        {
+            let mut candidate = loading.clone();
+            let mut roster = authority.clone();
+            let exit = handle(&mut candidate, &mut roster, present, 42, &[])?;
+            assert_eq!(exit.return_to, Some((186, 1)));
+            assert_eq!(candidate.phase(member), Some(Phase::Exited));
+            assert!(!roster.active && roster.members.is_empty());
+        }
+        assert_eq!(loading.phase(member), Some(Phase::Confirmed));
+        assert!(authority.active && authority.members == [member]);
         let result = handle(&mut loading, &mut authority, present, 42, &[])?;
         assert_eq!((result.ack, result.return_to), (a(42, [1]), Some((186, 1))));
         assert_eq!(loading.phase(member), Some(Phase::Exited));

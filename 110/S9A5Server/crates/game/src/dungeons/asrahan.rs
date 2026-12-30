@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use resources::dungeons::advanced::asrahan::{CHANNEL, Room, RoomIdentity, WORLD};
 
 /// 由现有团业务的已提交状态提供，不接受客户端自行声明。
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RaidAuthorization {
     pub raid: u64,
     pub run: u64,
@@ -45,6 +45,7 @@ pub enum Phase {
     Exited,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Loading {
     raid: u64,
     run: u64,
