@@ -1,0 +1,1670 @@
+package dnfbridge
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"sort"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	currentPartyUDPRelayMaxMembers  = 4
+	currentPartyUDPRelayMaxDatagram = 2048
+)
+
+// currentPartyUDPRelayBinding is one authenticated half of a party transport.
+// The TCP session's observed IPv4 is deliberately authoritative. A client may
+// report an arbitrary inner/outer endpoint in CS op2, whereas the relay must
+// never learn an endpoint from an unrelated Internet host.
+type currentPartyUDPRelayBinding struct {
+	characterID uint16
+	generation  uint64
+	address     [4]byte
+	// advertisedPort 是该成员**自己**在 CS op2（`msg_id=2` / 31B）里报的 UDP 端口。
+	// 它只作为现有双出口和端口回落逻辑的提示，不参与普通队伍的连接身份判定。
+	advertisedPort uint16
+}
+
+type currentPartyUDPRelayLegKey struct {
+	pvp     bool // 决斗房间与普通队伍使用不同命名空间。
+	partyID uint16
+	ownerID uint16
+	peerID  uint16
+}
+
+// Keep only a port preference. No address, socket or queued datagram survives
+// a regroup. Both sessions must still own the same directed pair.
+type partyRelayPortOwner struct {
+	key                             currentPartyUDPRelayLegKey
+	ownerGeneration, peerGeneration uint64
+}
+
+type releasedPartyRelayPort struct {
+	partyRelayPortOwner
+	releasedAt time.Time
+}
+
+const partyRelayRegroupWindow = 30 * time.Second
+
+type currentPartyUDPRelayLeg struct {
+	key         currentPartyUDPRelayLegKey
+	binding     currentPartyUDPRelayBinding
+	peerBinding currentPartyUDPRelayBinding
+	// 普通队伍的两个 binding 发布后不可变。读循环、统计和探针都并发读取端口提示。
+	reportedPort atomic.Uint32
+	// Only a recent directed port match for both session generations qualifies.
+	// No UDP endpoint or payload is carried across a party lifetime.
+	regroupFrom uint16
+	// Set only by a committed embedded formation. Both fields use relay.mu.
+	townRetry     *partyTownRetry
+	townRetrySent *partyTownRetry
+	conn          *net.UDPConn
+	port          uint16
+
+	mu              sync.Mutex
+	learnedEndpoint *net.UDPAddr
+	// forwarded/bytesForwarded 是"这条腿真的搬运过的数据报"。副本内队友位移走的是客户端
+	// P2P（服务端只在 op11 里公布中继端点），服务端**看不到任何位置包**；因此"队友不动"
+	// 这类症状只能靠这些计数判定"P2P 通道到底有没有流量、卡在哪一步"。
+	forwarded      uint64
+	bytesForwarded uint64
+	announced      bool
+	// 下面的计数覆盖 readLoop 里**每一条** continue 路径：不匹配就静默丢弃的旧行为会把
+	// "通道建了但一个包都没通"和"包来了但被源校验挡掉"混成同一个症状（都是零转发）。
+	received              uint64
+	lastReceivedAt        time.Time
+	stallWatching         bool
+	stallRecoveryUsed     bool
+	stallRecoverySent     bool
+	stallRecoveryObserved bool
+	stallRetryAfter       time.Time
+	emptyPayload          uint64
+	rejectedSource        uint64
+	missingOppositeLeg    uint64
+	unlearnedPeerEndpoint uint64
+	// loggedXxx 保证每种丢弃原因只在**首次**记一条日志，避免刷屏。
+	loggedEmpty     bool
+	loggedSource    bool
+	loggedMissing   bool
+	loggedUnlearned bool
+
+	// 下面是"自报端点回落"这一个单变量实验的计数与一次性日志开关
+	// （开关见 party_udp_relay_endpoint_fallback.go；关闭时这些计数恒为 0）。
+	endpointFallbackWrites          uint64
+	endpointFallbackDatagrams       uint64
+	endpointFallbackBytes           uint64
+	endpointFallbackFailed          uint64
+	loggedEndpointFallbackWrite     bool
+	loggedEndpointFallbackFailure   bool
+	loggedEndpointFallbackExhausted bool
+	loggedLearnedAfterFallback      bool
+
+	// 下面是"首包留存重放"（party_udp_relay_probe_replay.go；关闭时计数恒为 0）。
+	// endpointKnown 区分"第一次学到真实端点"（= 该补投待投队列）与之后的重复学习。
+	endpointKnown bool
+	// learnedAt 是该腿最近一次学到端点的时刻；超过 stale 窗口后允许重学（NAT 重绑）。
+	learnedAt time.Time
+	// singleLegDivergent* 只服务两人队伍：该 owner 仅有一条中继腿，无法用
+	// confirmDivergentOwnerEgress 的"多条腿同 IP"证据确认双出口；改为要求同一个
+	// 非 TCP 观测端点（IP:port）在短窗口内重复到达至少两次，再接受为真实出口。
+	singleLegDivergentSource *net.UDPAddr
+	singleLegDivergentSeenAt time.Time
+	singleLegDivergentCount  uint32
+	// learnedFromTCP 记录本条腿已收到绑定 TCP IPv4 的数据报；一旦锁定，
+	// 后续来自备用出口 IPv4 的数据报也必须拒绝（upstream #183）。
+	learnedFromTCP         bool
+	loggedRelearn          bool
+	pending                pendingProbeDatagrams
+	replayedDatagrams      uint64
+	replayedBytes          uint64
+	loggedReplay           bool
+	memoBootstraps         uint64
+	memoBootstrapDatagrams uint64
+	memoBootstrapBytes     uint64
+	memoBootstrapFailed    uint64
+	loggedMemoBootstrap    bool
+
+	// seedEndpoint 是"腿建立时就已经能写死的对端目标"（原生探针观测优先，其次同角色端点备忘；
+	// 见 party_udp_relay_probe_listener.go 的 seedEndpointFor）。nil = 该对端从未被我们观测到，
+	// 行为与加种子之前完全一致（首包留存/丢弃）。
+	seedEndpoint         *net.UDPAddr
+	seedForwardDatagrams uint64
+	seedForwardBytes     uint64
+	seedForwardFailed    uint64
+	loggedSeedForward    bool
+	loggedSeedFailure    bool
+	loggedSeedExhausted  bool
+
+	// 多候选扇出（party_udp_relay_probe_listener.go）：fanOutWritten/fanOutLogged 按候选 kind
+	// 计数与"首次日志"，staleMemoDatagrams 单独计陈旧备忘候选，fanOutFailed 是候选写失败总数。
+	// memoTTL 是本腿"新鲜备忘"的判定上限（DNFBRIDGE_PARTY_UDP_RELAY_MEMO_TTL_SECONDS）。
+	fanOutWritten map[string]uint64
+	fanOutLogged  map[string]bool
+	// fanOutSourceLogged 是"候选 kind + 发送源口"的首日志去重（同一 kind 可能有多条入向路径，
+	// 例如同一源 ip:port 打到 2311 与 2312 各一次 ⇒ 两条路径必须各记一条）。
+	fanOutSourceLogged    map[string]bool
+	fanOutFailed          uint64
+	staleMemoDatagrams    uint64
+	loggedFanOutExhausted bool
+	memoTTL               time.Duration
+	// 让沉默对端开口（party_udp_relay_silent_peer_kick.go）：kicks 是已催次数，
+	// lastKickAt 是上一次动作时刻，kickRunning 保证每条腿只有一个看门狗，
+	// probeResends 是"沉默期间重投待投首包"的轮次。
+	kicks        uint32
+	lastKickAt   time.Time
+	kickRunning  bool
+	probeResends uint64
+	// createdAt 是腿绑定时刻（看门狗的最小年龄判定用）。
+	createdAt time.Time
+	// pendingWindow 是待投队列的"周期重投总窗口"（DNFBRIDGE_PARTY_UDP_RELAY_RESEND_SECONDS，默认 60s；
+	// 零值 ⇒ 回落到 pendingTTL=20s，旧构造器/既有单测行为逐字节不变）。
+	pendingWindow time.Duration
+	// retired 标记该腿已被新绑定/关闭取代：诊断快照与转发都必须跳过它，
+	// 否则重连后旧腿的统计会污染诊断字段。
+	retired atomic.Bool
+}
+
+// relayLegDropReason 是腿的丢弃原因（只用于计数与日志，不参与转发判定）。
+type relayLegDropReason int
+
+const (
+	relayLegDropEmptyPayload relayLegDropReason = iota
+	relayLegDropSourceMismatch
+	relayLegDropMissingOppositeLeg
+	relayLegDropUnlearnedPeerEndpoint
+)
+
+// String 返回该原因在日志里的判读名。
+func (reason relayLegDropReason) String() string {
+	switch reason {
+	case relayLegDropEmptyPayload:
+		return "empty_payload"
+	case relayLegDropSourceMismatch:
+		return "source_mismatch"
+	case relayLegDropMissingOppositeLeg:
+		return "missing_opposite_leg"
+	case relayLegDropUnlearnedPeerEndpoint:
+		return "unlearned_peer_endpoint"
+	default:
+		return "unknown"
+	}
+}
+
+// noteReceived 记一条"通过了源校验的数据报"。
+func (leg *currentPartyUDPRelayLeg) noteReceived() uint64 {
+	if leg == nil {
+		return 0
+	}
+	leg.mu.Lock()
+	defer leg.mu.Unlock()
+	leg.received++
+	leg.lastReceivedAt = time.Now()
+	return leg.received
+}
+
+// noteDrop 记一条被丢弃的数据报，返回 (该原因的累计条数, 是否是首次)。
+// 首次为 true 时调用方才记日志（每条腿每种原因最多一条）。
+func (leg *currentPartyUDPRelayLeg) noteDrop(reason relayLegDropReason) (uint64, bool) {
+	if leg == nil {
+		return 0, false
+	}
+	leg.mu.Lock()
+	defer leg.mu.Unlock()
+	var counter *uint64
+	var logged *bool
+	switch reason {
+	case relayLegDropEmptyPayload:
+		counter, logged = &leg.emptyPayload, &leg.loggedEmpty
+	case relayLegDropSourceMismatch:
+		counter, logged = &leg.rejectedSource, &leg.loggedSource
+	case relayLegDropMissingOppositeLeg:
+		counter, logged = &leg.missingOppositeLeg, &leg.loggedMissing
+	case relayLegDropUnlearnedPeerEndpoint:
+		counter, logged = &leg.unlearnedPeerEndpoint, &leg.loggedUnlearned
+	default:
+		return 0, false
+	}
+	*counter++
+	first := !*logged
+	*logged = true
+	return *counter, first
+}
+
+// relayLegStats 是一条腿的可观测快照（关闭汇总与单测使用）。
+type relayLegStats struct {
+	ListenPort            uint16
+	PartyID               uint16
+	OwnerID               uint16
+	PeerID                uint16
+	ExpectedIPv4          string
+	LearnedEndpoint       string
+	AdvertisedPort        uint16
+	Received              uint64
+	Forwarded             uint64
+	BytesForwarded        uint64
+	EmptyPayload          uint64
+	RejectedSource        uint64
+	MissingOppositeLeg    uint64
+	UnlearnedPeerEndpoint uint64
+	// EndpointFallback* 只在 DNFBRIDGE_PARTY_UDP_RELAY_ENDPOINT_FALLBACK=advertised
+	// 时非零（默认关闭时恒为 0，判读时可据此确认开关状态）。
+	EndpointFallbackDatagrams uint64
+	EndpointFallbackBytes     uint64
+	EndpointFallbackFailed    uint64
+	// EndpointKnown/LearnedEndpoint 与 Pending*/Replayed*/MemoBootstrap* 属于
+	// "首包留存重放"（party_udp_relay_probe_replay.go）。关闭时全部为 0/false。
+	EndpointKnown          bool
+	PendingDatagrams       int
+	PendingBytes           int
+	PendingDropped         uint64
+	PendingExpired         uint64
+	ReplayedDatagrams      uint64
+	ReplayedBytes          uint64
+	MemoBootstrapDatagrams uint64
+	MemoBootstrapBytes     uint64
+	MemoBootstrapFailed    uint64
+	MemoBootstrapWrites    uint64
+	// SeedEndpoint/SeedForward* 属于"种子端点投递"（party_udp_relay_probe_listener.go）。
+	// 关闭时 SeedEndpoint 为空且计数恒为 0。
+	SeedEndpoint         string
+	SeedForwardDatagrams uint64
+	SeedForwardBytes     uint64
+	SeedForwardFailed    uint64
+	// 多候选扇出（同上文件）：StaleMemoDatagrams 是"陈旧备忘"候选的写入数，
+	// FanOutFailed 是候选写失败总数，FanOutKinds 是各候选 kind 的写入数。
+	StaleMemoDatagrams uint64
+	FanOutFailed       uint64
+	FanOutKinds        map[string]uint64
+}
+
+func (leg *currentPartyUDPRelayLeg) advertisedPortHint() uint16 {
+	if port := leg.reportedPort.Load(); port != 0 {
+		return uint16(port - 1)
+	}
+	return leg.binding.advertisedPort
+}
+
+// 普通队伍只按角色、代次和 TCP 地址认定成员。重报端口后增员时，旧、新方向
+// 的建链快照可能不同，比较跨方向归属也应沿用相同的规则。决斗房间仍比较全量快照。
+func (binding currentPartyUDPRelayBinding) sameRelayIdentity(other currentPartyUDPRelayBinding, pvp bool) bool {
+	if !pvp {
+		binding.advertisedPort = other.advertisedPort
+	}
+	return binding == other
+}
+
+func (leg *currentPartyUDPRelayLeg) matchesBindings(owner, peer currentPartyUDPRelayBinding) bool {
+	return leg != nil && leg.binding.sameRelayIdentity(owner, leg.key.pvp) && leg.peerBinding.sameRelayIdentity(peer, leg.key.pvp)
+}
+
+// relayLegStatsSnapshot 取这条腿的计数快照。
+func (leg *currentPartyUDPRelayLeg) relayLegStatsSnapshot() relayLegStats {
+	if leg == nil {
+		return relayLegStats{}
+	}
+	leg.mu.Lock()
+	defer leg.mu.Unlock()
+	stats := relayLegStats{
+		ListenPort:            leg.port,
+		PartyID:               leg.key.partyID,
+		OwnerID:               leg.key.ownerID,
+		PeerID:                leg.key.peerID,
+		ExpectedIPv4:          formatCurrentPartyUDPRelayIPv4(leg.binding.address),
+		AdvertisedPort:        leg.advertisedPortHint(),
+		Received:              leg.received,
+		Forwarded:             leg.forwarded,
+		BytesForwarded:        leg.bytesForwarded,
+		EmptyPayload:          leg.emptyPayload,
+		RejectedSource:        leg.rejectedSource,
+		MissingOppositeLeg:    leg.missingOppositeLeg,
+		UnlearnedPeerEndpoint: leg.unlearnedPeerEndpoint,
+
+		EndpointFallbackDatagrams: leg.endpointFallbackDatagrams,
+		EndpointFallbackBytes:     leg.endpointFallbackBytes,
+		EndpointFallbackFailed:    leg.endpointFallbackFailed,
+
+		EndpointKnown:          leg.endpointKnown,
+		PendingDatagrams:       len(leg.pending.payloads),
+		PendingBytes:           leg.pending.bytes,
+		PendingDropped:         leg.pending.dropped,
+		PendingExpired:         leg.pending.expired,
+		ReplayedDatagrams:      leg.replayedDatagrams,
+		ReplayedBytes:          leg.replayedBytes,
+		MemoBootstrapDatagrams: leg.memoBootstrapDatagrams,
+		MemoBootstrapBytes:     leg.memoBootstrapBytes,
+		MemoBootstrapFailed:    leg.memoBootstrapFailed,
+		MemoBootstrapWrites:    leg.memoBootstraps,
+
+		SeedForwardDatagrams: leg.seedForwardDatagrams,
+		SeedForwardBytes:     leg.seedForwardBytes,
+		SeedForwardFailed:    leg.seedForwardFailed,
+
+		StaleMemoDatagrams: leg.staleMemoDatagrams,
+		FanOutFailed:       leg.fanOutFailed,
+	}
+	if len(leg.fanOutWritten) > 0 {
+		stats.FanOutKinds = make(map[string]uint64, len(leg.fanOutWritten))
+		for kind, count := range leg.fanOutWritten {
+			stats.FanOutKinds[kind] = count
+		}
+	}
+	if leg.seedEndpoint != nil {
+		stats.SeedEndpoint = leg.seedEndpoint.String()
+	}
+	if leg.learnedEndpoint != nil {
+		stats.LearnedEndpoint = leg.learnedEndpoint.String()
+	}
+	return stats
+}
+
+// formatCurrentPartyUDPRelayIPv4 把 binding 里的 4 字节地址格式化成日志用的点分十进制。
+func formatCurrentPartyUDPRelayIPv4(address [4]byte) string {
+	return fmt.Sprintf("%d.%d.%d.%d", address[0], address[1], address[2], address[3])
+}
+
+// noteForwarded 记一条已转发的数据报，并返回 (累计条数, 累计字节, 是否是这条腿的第一条)。
+// "第一条"只用于记一次活口日志，避免每个数据报刷屏。
+func (leg *currentPartyUDPRelayLeg) noteForwarded(size int) (uint64, uint64, bool) {
+	if leg == nil {
+		return 0, 0, false
+	}
+	leg.mu.Lock()
+	defer leg.mu.Unlock()
+	leg.forwarded++
+	leg.bytesForwarded += uint64(size)
+	first := !leg.announced
+	leg.announced = true
+	return leg.forwarded, leg.bytesForwarded, first
+}
+
+// ForwardedDatagrams 返回这条腿累计转发的数据报数与字节数。
+func (leg *currentPartyUDPRelayLeg) ForwardedDatagrams() (uint64, uint64) {
+	if leg == nil {
+		return 0, 0
+	}
+	leg.mu.Lock()
+	defer leg.mu.Unlock()
+	return leg.forwarded, leg.bytesForwarded
+}
+
+// currentPartyUDPRelay is a per-directed-pair UDP relay. For party members A
+// and B it owns two ports: A sends to A->B; received payload is emitted from
+// B->A to B's learned endpoint. This keeps the existing client P2P handshake
+// shape while exposing only the server address to every participant.
+//
+// It is intentionally IPv4-only because PARTY_IP_INFO carries exactly four
+// octets. The listener always binds a concrete configured address; wildcard
+// UDP listeners would violate the local profile's network boundary.
+type currentPartyUDPRelay struct {
+	mu sync.Mutex
+
+	enabled   bool
+	bindIP    net.IP
+	advertise [4]byte
+	portStart int
+	portCount int
+	usedPorts map[int]struct{}
+	// Last ordinary-party owner of each pool port; bounded by portCount.
+	portOwners         map[int]partyRelayPortOwner
+	releasedPartyPorts map[int]releasedPartyRelayPort // under mu, bounded by portCount
+	// pvpReleasedAt 记 PVP 腿端口的释放时刻，用于"下一局换一个端口"。
+	// 见 pvpRelayPortQuarantine 的现场依据。受 r.mu 保护。
+	pvpReleasedAt map[int]time.Time
+	legs          map[currentPartyUDPRelayLegKey]*currentPartyUDPRelayLeg
+	closed        bool
+	wg            sync.WaitGroup
+
+	// forwardedTotal 是全部腿（含已关闭的）累计转发的数据报数，原子累加，不参与转发逻辑。
+	forwardedTotal atomic.Uint64
+
+	// endpointFallback 是 DNFBRIDGE_PARTY_UDP_RELAY_ENDPOINT_FALLBACK 的归一化结果。
+	// false（默认）= 反向腿未学习时照旧丢弃（现行为，逐字节不变）。
+	endpointFallback bool
+
+	// probeReplay 是 DNFBRIDGE_PARTY_UDP_RELAY_PROBE_REPLAY 的归一化结果（本文件之外，
+	// 见 party_udp_relay_probe_replay.go）。false = 首包照旧丢弃（加开关前行为）。
+	probeReplay bool
+	// probeListen / seedForward / datagramTrace 是 party_udp_relay_probe_listener.go 的三个
+	// 开关：常驻原生探针监听、种子端点投递（+ relay 级待投清扫）、每个入向数据报一行 trace。
+	// 三者零值（false）= 加该文件之前的旧行为。
+	// ownerEgressPeers 记 (owner → 来源 IP → 腿的 peer) 的最近时刻，用于确认"双出口"证据。
+	ownerEgressPeers map[uint16]map[string]map[uint16]time.Time
+	probeListen      bool
+	seedForward      bool
+	datagramTrace    bool
+	// probes 是"按角色 id 解析出来的原生探针端点"（见 noteNativeProbe）。
+	probes map[uint16]currentPartyUDPRelayProbeEndpoint
+	// observedEndpointFanout 是 DNFBRIDGE_PARTY_UDP_RELAY_OBSERVED_ENDPOINT_FANOUT 的归一化结果
+	// （**默认 on**，见 party_udp_relay_probe_listener.go「无归属观测端点表」一节）。
+	// false = 不记表、不生成 observed_probe_endpoint 候选 = 加本功能之前逐字节一致。
+	observedEndpointFanout bool
+	// observedMu/observedEndpoints 是"无归属观测端点表"：探针监听收到的**每一个**数据报的
+	// 源 ip:port（MRU 顺序，TTL=partyUDPRelayProbeTTL，上限=partyUDPRelayObservedEndpointLimit）。
+	// 它不需要角色 id —— 现场客户端的原生探测载荷只有 1 字节。
+	observedMu        sync.Mutex
+	observedEndpoints []currentPartyUDPRelayObservedProbeEndpoint
+	// memoTTL 是"新鲜备忘"的判定上限（DNFBRIDGE_PARTY_UDP_RELAY_MEMO_TTL_SECONDS，默认 30 秒）。
+	memoTTL time.Duration
+	// kickTiming 是"催沉默端 + 重投待投首包"的节拍（见 party_udp_relay_silent_peer_kick.go）。
+	kickTiming partyUDPRelayKickTiming
+	// onSilentPeer 是"让沉默对端开口"的回调（party_udp_relay_silent_peer_kick.go）。nil = 不做。
+	onSilentPeer       func(partyID, memberID uint16, generation uint64) bool
+	onSilentPair       func(incoming, silent *currentPartyUDPRelayLeg, attempt uint32) bool
+	prepareStalledPeer func(uint16, currentPartyUDPRelayBinding) *partyUDPRelayRecoveryPlan
+	stallTiming        partyUDPRelayStallTiming
+	// done 在 Close 时关闭：所有 relay 级后台 goroutine（清扫器、看门狗）都监听它。
+	done chan struct{}
+	// pendingWindow 是待投队列的"周期重投总窗口"（DNFBRIDGE_PARTY_UDP_RELAY_RESEND_SECONDS，
+	// 默认 60s；零值 = 旧的一次性 pendingTTL，旧构造器路径行为不变）。
+	pendingWindow time.Duration
+	// probeListener 是常驻探针监听集合；启用的探针口不参与定向腿分配。
+	probeListener *currentPartyUDPRelayProbeListeners
+	// sweeperStop 关闭 relay 级待投清扫器（见 sweepPendingProbes）。
+	sweeperStop chan struct{}
+	// endpointMemo 是"每个角色自己发过的最近真实端点"，只用于对向腿未学习时的引导，
+	// 目标 IP 必须等于该角色游戏 TCP 会话观察到的 IPv4。
+	memoMu       sync.Mutex
+	endpointMemo map[uint16]currentPartyUDPRelayEndpointMemo
+
+	logWarn func(string, ...any)
+
+	// viaPort >0 = 用共享端口替代定向腿口（见 currentPartyUDPRelay.viaPort）。
+	viaPort int
+
+	socketBufferBytes       int
+	lastEffectiveRcvbuf     atomic.Int64
+	lastEffectiveSndbuf     atomic.Int64
+	loggedSocketBufferClamp atomic.Bool
+	loggedSocketBufferIssue atomic.Bool
+}
+
+// currentPartyUDPRelaySettings 是 currentPartyUDPRelay 的全部构造参数。
+// 旧构造器（newCurrentPartyUDPRelay / ...WithEndpointFallback / ...WithProbeReplay）保留原来的
+// 签名并把新字段留零值，因此既有单测/探针路径行为逐字节不变。
+type currentPartyUDPRelaySettings struct {
+	enabled          bool
+	advertiseIP      string
+	bindHost         string // Empty preserves the original advertise-address binding.
+	portStart        int
+	portCount        int
+	endpointFallback bool
+	probeReplay      bool
+	probeListen      bool
+	probePorts       []int
+	seedForward      bool
+	datagramTrace    bool
+	// observedEndpointFanout 打开"无归属观测端点进候选集"（同上文件；默认档由
+	// optionsFromConfig 打开，零值 false = 旧行为）。
+	observedEndpointFanout bool
+	memoTTL                time.Duration
+	kickTiming             partyUDPRelayKickTiming
+	pendingWindow          time.Duration
+	onSilentPeer           func(partyID, memberID uint16, generation uint64) bool
+	prepareStalledPeer     func(uint16, currentPartyUDPRelayBinding) *partyUDPRelayRecoveryPlan
+	logWarn                func(string, ...any)
+	// viaPort >0 = 用共享端口替代定向腿口（见 currentPartyUDPRelay.viaPort）。
+	viaPort           int
+	socketBufferBytes int
+}
+
+func newCurrentPartyUDPRelay(enabled bool, advertiseIP string, portStart, portCount int, logWarn func(string, ...any)) (*currentPartyUDPRelay, error) {
+	return newCurrentPartyUDPRelayWithEndpointFallback(enabled, advertiseIP, portStart, portCount, false, logWarn)
+}
+
+// newCurrentPartyUDPRelayWithEndpointFallback 与 newCurrentPartyUDPRelay 相同，只是额外
+// 打开"反向腿未学习时回落到对端**自报**端口"这一个单变量实验。默认构造路径
+// （endpointFallback=false）与加开关之前逐字节一致。
+func newCurrentPartyUDPRelayWithEndpointFallback(
+	enabled bool,
+	advertiseIP string,
+	portStart, portCount int,
+	endpointFallback bool,
+	logWarn func(string, ...any),
+) (*currentPartyUDPRelay, error) {
+	return newCurrentPartyUDPRelayWithProbeReplay(enabled, advertiseIP, portStart, portCount, endpointFallback, false, logWarn)
+}
+
+// newCurrentPartyUDPRelayWithProbeReplay 是全参构造：额外带上"首包留存重放"
+// （party_udp_relay_probe_replay.go）。probeReplay=false 的路径与加该开关之前逐字节一致，
+// 所以既有单测/探针（用前两个构造器或零值结构体）行为不受影响。
+func newCurrentPartyUDPRelayWithProbeReplay(
+	enabled bool,
+	advertiseIP string,
+	portStart, portCount int,
+	endpointFallback bool,
+	probeReplay bool,
+	logWarn func(string, ...any),
+) (*currentPartyUDPRelay, error) {
+	return newCurrentPartyUDPRelayWithSettings(currentPartyUDPRelaySettings{
+		enabled:          enabled,
+		advertiseIP:      advertiseIP,
+		portStart:        portStart,
+		portCount:        portCount,
+		endpointFallback: endpointFallback,
+		probeReplay:      probeReplay,
+		logWarn:          logWarn,
+	})
+}
+
+// newCurrentPartyUDPRelayWithSettings 是全参构造：额外带上"常驻原生探针监听 / 种子端点投递 /
+// 每个入向数据报 trace"（party_udp_relay_probe_listener.go）。三个新字段为 false 时
+// 与加该文件之前逐字节一致（首包只留存或丢弃）。
+func newCurrentPartyUDPRelayWithSettings(settings currentPartyUDPRelaySettings) (*currentPartyUDPRelay, error) {
+	enabled := settings.enabled
+	advertiseIP := settings.advertiseIP
+	portStart := settings.portStart
+	portCount := settings.portCount
+	endpointFallback := settings.endpointFallback
+	probeReplay := settings.probeReplay
+	logWarn := settings.logWarn
+	relay := &currentPartyUDPRelay{
+		enabled:          enabled,
+		endpointFallback: endpointFallback,
+		probeReplay:      probeReplay,
+		probeListen:      settings.probeListen,
+		seedForward:      settings.seedForward,
+		datagramTrace:    settings.datagramTrace,
+		// 零值 false = 旧行为（不记表、不生成 observed_probe_endpoint 候选）。
+		observedEndpointFanout: settings.observedEndpointFanout,
+		memoTTL:                settings.memoTTL,
+		kickTiming:             settings.kickTiming,
+		onSilentPeer:           settings.onSilentPeer,
+		prepareStalledPeer:     settings.prepareStalledPeer,
+		viaPort:                settings.viaPort,
+		socketBufferBytes:      settings.socketBufferBytes,
+		logWarn:                logWarn,
+		done:                   make(chan struct{}),
+	}
+	if relay.memoTTL <= 0 || relay.memoTTL > memoTTL {
+		relay.memoTTL = defaultPartyUDPRelayMemoTTLSeconds * time.Second
+	}
+	if relay.kickTiming.interval <= 0 {
+		relay.kickTiming = readPartyUDPRelayKickTiming("", "")
+	}
+	relay.pendingWindow = settings.pendingWindow
+	if !enabled {
+		return relay, nil
+	}
+	ip := net.ParseIP(advertiseIP)
+	if ip == nil || ip.To4() == nil || ip.IsUnspecified() {
+		return nil, fmt.Errorf("party UDP relay requires a concrete IPv4 advertise address, got %q", advertiseIP)
+	}
+	if portStart < 1 || portStart > 65535 || portCount < 12 || portCount > 1024 || portStart+portCount-1 > 65535 {
+		return nil, fmt.Errorf("party UDP relay port range %d+%d is invalid", portStart, portCount)
+	}
+	ipv4 := ip.To4()
+	bindIP := ipv4
+	if settings.bindHost != "" {
+		bindIP = net.ParseIP(settings.bindHost).To4()
+		if bindIP == nil || bindIP.IsUnspecified() {
+			return nil, fmt.Errorf("party UDP relay requires a concrete IPv4 bind address, got %q", settings.bindHost)
+		}
+	}
+	relay.bindIP = append(net.IP(nil), bindIP...)
+	copy(relay.advertise[:], ipv4)
+	relay.portStart = portStart
+	relay.portCount = portCount
+	relay.usedPorts = make(map[int]struct{})
+	relay.pvpReleasedAt = make(map[int]time.Time)
+	relay.legs = make(map[currentPartyUDPRelayLegKey]*currentPartyUDPRelayLeg)
+	relay.probes = make(map[uint16]currentPartyUDPRelayProbeEndpoint)
+	// 常驻原生探针监听（默认档；绑不上只记日志，绝不影响 dnfbridge 启动）。
+	relay.startProbeListeners(settings.probePorts)
+	// relay 级待投清扫器：待投队列 TTL 到期必须能被**记出来**（旧实现只在同一条腿再次收到
+	// 数据报时才会去检查 TTL ⇒ "对端整场不发"这种最该被记出来的情形反而永远静默）。
+	if probeReplay && settings.seedForward {
+		relay.sweeperStop = make(chan struct{})
+		relay.wg.Add(1)
+		go relay.pendingProbeSweeper(relay.sweeperStop)
+	}
+	return relay, nil
+}
+
+func (r *currentPartyUDPRelay) Enabled() bool {
+	return r != nil && r.enabled
+}
+
+// alive 报告这个 relay 还活着（Close 之后为 false）。
+//
+// 它与 Enabled() 的区别是刻意的：Enabled() 表达的是"**配置上**启用了内嵌中继"（这个语义
+// 被启动汇总行与既有测试依赖，不能改），而后端选择（Service.partyRelayBackend）需要的是
+// "现在还能不能拿来查端点"——已经 Close 的 relay 不该再被选中，否则 Stop() 之后
+// 会拿着一个已关闭的 relay 去 Sync/Endpoint。remote 后端（party_udp_relay_remote.go）
+// 的 Enabled() 已经自带这条语义，这里补齐内嵌侧的对称性。
+func (r *currentPartyUDPRelay) alive() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return !r.closed
+}
+
+// Sync installs a complete, transactional directed-pair set for one party.
+// It returns false without publishing a partial relay topology when a member
+// is stale/offline or the configured UDP range cannot satisfy the room.
+func (r *currentPartyUDPRelay) Sync(partyID uint16, bindings []currentPartyUDPRelayBinding) bool {
+	return r.syncGroup(false, partyID, bindings)
+}
+func (r *currentPartyUDPRelay) syncGroup(pvp bool, partyID uint16, bindings []currentPartyUDPRelayBinding) bool {
+	if r == nil || !r.enabled {
+		return false
+	}
+	bindings = currentPartyUDPRelayBindings(bindings)
+	limit := currentPartyUDPRelayMaxMembers
+	if pvp {
+		limit = 8
+	}
+	if partyID == 0 || len(bindings) < 2 || len(bindings) > limit {
+		return false
+	}
+
+	wanted := make(map[currentPartyUDPRelayLegKey]currentPartyUDPRelayBinding, len(bindings)*(len(bindings)-1))
+	byID := make(map[uint16]currentPartyUDPRelayBinding, len(bindings))
+	for _, owner := range bindings {
+		byID[owner.characterID] = owner
+		for _, peer := range bindings {
+			if owner.characterID == peer.characterID {
+				continue
+			}
+			wanted[currentPartyUDPRelayLegKey{pvp: pvp, partyID: partyID, ownerID: owner.characterID, peerID: peer.characterID}] = owner
+		}
+	}
+
+	// 种子端点在**取 r.mu 之前**算好：seedEndpointFor 内部要读 r.mu 保护的探针表，
+	// 而在下面持锁的循环里取锁会自锁（2026-09-25 单测当场抓到过）。
+	seeds := make(map[uint16]*net.UDPAddr, len(bindings))
+	if r.seedForward || r.probeListen {
+		for _, binding := range bindings {
+			seeds[binding.characterID] = r.seedEndpointFor(pvp, partyID, binding)
+		}
+	}
+
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return false
+	}
+	newLegs := make(map[currentPartyUDPRelayLegKey]*currentPartyUDPRelayLeg)
+	// ★ 端口分配必须稳定：newLegLocked 在端口池里从 portStart 顺序扫描，
+	// **谁先被遍历谁拿小端口**。下面原先直接 `range wanted`（map），而 Go 的
+	// map 遍历顺序每次随机，于是同一个两人队重开一次，owner→端口 的映射就可能
+	// 整个翻转。2026-11-08 00:07 / 00:08 线上实测：
+	//   第一次 owner2→30002、owner5→30001；
+	//   第二次 owner2→30001、owner5→30002。
+	// 客户端会缓存第一次拿到的端口，翻转后一条腿全程收不到包
+	// （`party UDP relay legs closed … idle_legs=1`），表现就是客户端弹
+	// "防火墙"提示、一个玩家被踢回基地。
+	// 按 (ownerID, peerID) 升序固定遍历顺序，端口映射就与建队先后无关。
+	orderedLegKeys := make([]currentPartyUDPRelayLegKey, 0, len(wanted))
+	for key := range wanted {
+		orderedLegKeys = append(orderedLegKeys, key)
+	}
+	sort.Slice(orderedLegKeys, func(i, j int) bool {
+		if orderedLegKeys[i].ownerID != orderedLegKeys[j].ownerID {
+			return orderedLegKeys[i].ownerID < orderedLegKeys[j].ownerID
+		}
+		return orderedLegKeys[i].peerID < orderedLegKeys[j].peerID
+	})
+	// Reserve every available exact match before allocating new directions.
+	// Even a failed bind must not steal a different pair's preferred port.
+	if !pvp {
+		for key, port := range r.regroupPortsLocked(partyID, byID, time.Now()) {
+			if r.legs[key].matchesBindings(wanted[key], byID[key.peerID]) {
+				continue
+			}
+			if leg := r.bindLegPortLocked(key, wanted[key], port); leg != nil {
+				if old, ok := r.releasedPartyPorts[port]; ok && len(byID) == 2 &&
+					old.key.ownerID == key.ownerID && old.key.peerID == key.peerID &&
+					old.ownerGeneration == leg.binding.generation && old.peerGeneration == byID[key.peerID].generation &&
+					time.Since(old.releasedAt) < partyRelayRegroupWindow {
+					leg.regroupFrom = old.key.partyID
+				}
+				newLegs[key] = leg
+			}
+		}
+	}
+	for _, key := range orderedLegKeys {
+		binding := wanted[key]
+		if r.legs[key].matchesBindings(binding, byID[key.peerID]) {
+			continue
+		}
+		leg := newLegs[key]
+		var err error
+		if leg == nil {
+			leg, err = r.newLegLocked(key, binding)
+		}
+		if err != nil {
+			for _, created := range newLegs {
+				r.releaseLegLocked(created)
+			}
+			r.mu.Unlock()
+			r.log("party UDP relay synchronization deferred", "party_id", partyID, "error", err)
+			return false
+		}
+		// 腿建立时就把"这条腿的 owner 已被我们观测到的端点"写死（原生探针 → 端点备忘）。
+		// 方向核对：腿 (owner=O, peer=P) 的 socket 是**广告给 O** 的那个口，它的出向投递
+		// （learnedEndpoint / pending 队列 / 投递目标）全部指向 **O 自己**；因此种子必须取
+		// owner（= O）的观测端点，IP 校验用它自己 binding 里那份 TCP 观测 IPv4。
+		// 有了它，对面那个人发来的第一个数据报会被**立即投给 O**，而不是被留存/丢弃后两端互等。
+		leg.seedEndpoint = seeds[key.ownerID]
+		leg.peerBinding = byID[key.peerID]
+		newLegs[key] = leg
+	}
+
+	toClose := make([]*currentPartyUDPRelayLeg, 0)
+	for key, existing := range r.legs {
+		if key.partyID != partyID || key.pvp != pvp {
+			continue
+		}
+		if binding, wanted := wanted[key]; !wanted || !existing.matchesBindings(binding, byID[key.peerID]) {
+			toClose = append(toClose, existing)
+			delete(r.legs, key)
+			delete(r.usedPorts, int(existing.port))
+			if existing.key.pvp {
+				r.notePVPPortReleasedLocked(int(existing.port))
+			} else {
+				r.notePartyPortReleasedLocked(existing)
+			}
+		}
+	}
+	for key, leg := range newLegs {
+		// Commit hints only after the whole topology has been allocated.
+		port := int(leg.port)
+		delete(r.releasedPartyPorts, port)
+		if key.pvp {
+			delete(r.portOwners, port)
+		} else {
+			if r.portOwners == nil {
+				r.portOwners = make(map[int]partyRelayPortOwner)
+			}
+			r.portOwners[port] = partyRelayPortOwner{key, leg.binding.generation, leg.peerBinding.generation}
+		}
+		r.legs[key] = leg
+	}
+	if !pvp {
+		// 所有方向分配成功后才发布提示。加 1 区分端口撤回 (1) 与从未更新 (0)。
+		for _, key := range orderedLegKeys {
+			r.legs[key].reportedPort.Store(uint32(byID[key.ownerID].advertisedPort) + 1)
+		}
+	}
+	r.wg.Add(len(newLegs))
+	// A pair with no first packet never enters readLoop's recovery branch.
+	if !pvp && len(newLegs) > 0 && r.onSilentPeer != nil && r.done != nil {
+		r.wg.Add(1)
+		go r.watchNewSilentPairs(r.done, newLegs)
+	}
+	r.mu.Unlock()
+
+	for _, leg := range toClose {
+		_ = leg.conn.Close()
+	}
+	r.logLegClosure(toClose, "party_membership_changed")
+	r.logLegCreation(sortedCurrentPartyUDPRelayLegs(newLegs))
+	for _, leg := range newLegs {
+		go r.readLoop(leg)
+	}
+	return true
+}
+
+// CloseParty releases all directed ports for a party immediately. It is used
+// when the current client creates a new PartyID during leadership transfer.
+func (r *currentPartyUDPRelay) CloseParty(partyID uint16) {
+	if r == nil || partyID == 0 {
+		return
+	}
+	r.mu.Lock()
+	legs := r.removePartyLocked(partyID)
+	r.mu.Unlock()
+	for _, leg := range legs {
+		_ = leg.conn.Close()
+	}
+	// 队伍解散时清掉这些角色的端点备忘：否则 30 秒内重新组队会拿上一队的
+	// 旧端点去引导对向腿，客户端会报「与玩家连接失败」（第二次组队必然失败）。
+	r.forgetEndpointMemoFor(legs, partyID)
+	r.logLegClosure(legs, "close_party")
+}
+
+// forgetEndpointMemoFor 清掉一批腿上涉及角色的端点备忘（队伍结束时调用）。
+func (r *currentPartyUDPRelay) forgetEndpointMemoFor(legs []*currentPartyUDPRelayLeg, partyID uint16) {
+	if r == nil || len(legs) == 0 {
+		return
+	}
+	r.memoMu.Lock()
+	cleared := 0
+	for _, leg := range legs {
+		if r.endpointMemo == nil {
+			break
+		}
+		for _, id := range []uint16{leg.key.ownerID, leg.key.peerID} {
+			if _, ok := r.endpointMemo[id]; ok {
+				delete(r.endpointMemo, id)
+				cleared++
+			}
+		}
+	}
+	r.memoMu.Unlock()
+	if cleared > 0 && r.logWarn != nil {
+		r.logWarn("party UDP relay endpoint memo cleared", "party_id", partyID, "entries", cleared)
+	}
+}
+func (r *currentPartyUDPRelay) Close() error {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return nil
+	}
+	r.closed = true
+	if r.sweeperStop != nil {
+		close(r.sweeperStop)
+		r.sweeperStop = nil
+	}
+	if r.done != nil {
+		close(r.done)
+		r.done = nil
+	}
+	listeners := r.probeListener
+	r.probeListener = nil
+	legs := make([]*currentPartyUDPRelayLeg, 0, len(r.legs))
+	for _, leg := range r.legs {
+		legs = append(legs, leg)
+	}
+	r.legs = make(map[currentPartyUDPRelayLegKey]*currentPartyUDPRelayLeg)
+	r.usedPorts = make(map[int]struct{})
+	clear(r.portOwners)
+	clear(r.releasedPartyPorts)
+	r.mu.Unlock()
+	listeners.close()
+	var closeErr error
+	for _, leg := range legs {
+		closeErr = errors.Join(closeErr, leg.conn.Close())
+	}
+	r.logLegClosure(legs, "relay_close")
+	r.wg.Wait()
+	return closeErr
+}
+
+func (r *currentPartyUDPRelay) Endpoint(partyID, ownerID, peerID uint16) ([4]byte, uint16, bool) {
+	if r == nil || !r.enabled || partyID == 0 || ownerID == 0 || peerID == 0 || ownerID == peerID {
+		return [4]byte{}, 0, false
+	}
+	r.mu.Lock()
+	leg := r.legs[currentPartyUDPRelayLegKey{partyID: partyID, ownerID: ownerID, peerID: peerID}]
+	address := r.advertise
+	viaPort := r.viaPort
+	r.mu.Unlock()
+	if leg == nil {
+		return [4]byte{}, 0, false
+	}
+	// viaPort 档（DNFBRIDGE_PARTY_UDP_RELAY_VIA_PORT>0）：两端都被通告**同一个共享端口**，
+	// 因为现场那个 NAT 只放行"客户端自己持续发包的那一个目的端口"的入向
+	// （见 party_udp_relay_via_port.go 的现场依据）。默认（viaPort=0）逐字节不变。
+	if viaPort > 0 && viaPort <= 65535 {
+		return address, uint16(viaPort), true
+	}
+	return address, leg.port, true
+}
+
+// Hold a short preference across CloseParty or a leader handoff. The ordinary
+// party's longer-lived same-ID hint is still cleared when the party closes.
+func (r *currentPartyUDPRelay) notePartyPortReleasedLocked(leg *currentPartyUDPRelayLeg) {
+	if r.releasedPartyPorts == nil {
+		r.releasedPartyPorts = make(map[int]releasedPartyRelayPort)
+	}
+	r.releasedPartyPorts[int(leg.port)] = releasedPartyRelayPort{
+		partyRelayPortOwner: partyRelayPortOwner{leg.key, leg.binding.generation, leg.peerBinding.generation},
+		releasedAt:          time.Now(),
+	}
+}
+
+func (r *currentPartyUDPRelay) regroupPortsLocked(id uint16, members map[uint16]currentPartyUDPRelayBinding, now time.Time) map[currentPartyUDPRelayLegKey]int {
+	preferred := make(map[currentPartyUDPRelayLegKey]int)
+	matches := func(owner partyRelayPortOwner) bool {
+		return owner.ownerGeneration != 0 && owner.peerGeneration != 0 &&
+			members[owner.key.ownerID].generation == owner.ownerGeneration &&
+			members[owner.key.peerID].generation == owner.peerGeneration
+	}
+	for port, old := range r.portOwners {
+		if old.key.partyID == id && matches(old) {
+			if _, busy := r.usedPorts[port]; !busy && (preferred[old.key] == 0 || port < preferred[old.key]) {
+				preferred[old.key] = port
+			}
+		}
+	}
+	for port, old := range r.releasedPartyPorts {
+		if now.Sub(old.releasedAt) >= partyRelayRegroupWindow {
+			delete(r.releasedPartyPorts, port)
+			continue
+		}
+		if !matches(old.partyRelayPortOwner) {
+			continue
+		}
+		key := old.key
+		key.partyID = id
+		prev, ok := r.releasedPartyPorts[preferred[key]]
+		if !ok || old.releasedAt.After(prev.releasedAt) || (old.releasedAt.Equal(prev.releasedAt) && port < preferred[key]) {
+			preferred[key] = port
+		}
+	}
+	return preferred
+}
+
+// Keep the PvP rotation policy separate. Neither preference may prevent
+// formation when all remaining free ports were recently released.
+func (r *currentPartyUDPRelay) newLegLocked(key currentPartyUDPRelayLegKey, binding currentPartyUDPRelayBinding) (*currentPartyUDPRelayLeg, error) {
+	now := time.Now()
+	for pass := 0; pass < 2; pass++ {
+		for port := r.portStart; port < r.portStart+r.portCount; port++ {
+			_, recent := r.releasedPartyPorts[port]
+			if key.pvp {
+				releasedAt, ok := r.pvpReleasedAt[port]
+				recent = ok && now.Sub(releasedAt) < pvpRelayPortQuarantine
+			}
+			if recent != (pass == 1) {
+				continue
+			}
+			if leg := r.bindLegPortLocked(key, binding, port); leg != nil {
+				return leg, nil
+			}
+		}
+	}
+	return nil, fmt.Errorf("no free ports in configured range %d-%d", r.portStart, r.portStart+r.portCount-1)
+}
+
+func (r *currentPartyUDPRelay) bindLegPortLocked(key currentPartyUDPRelayLegKey, binding currentPartyUDPRelayBinding, port int) *currentPartyUDPRelayLeg {
+	if port < r.portStart || port >= r.portStart+r.portCount {
+		return nil
+	}
+	// Native keepalives keep targeting probe ports after party formation.
+	if r.probeListener != nil {
+		if _, reserved := r.probeListener.reservedPorts[port]; reserved {
+			return nil
+		}
+	}
+	if _, used := r.usedPorts[port]; used {
+		return nil
+	}
+	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: append(net.IP(nil), r.bindIP...), Port: port})
+	if err != nil {
+		return nil
+	}
+	r.applySocketBuffer(conn, port, "relay_leg")
+	r.usedPorts[port] = struct{}{}
+	return &currentPartyUDPRelayLeg{
+		key: key, binding: binding, conn: conn, port: uint16(port),
+		memoTTL: r.memoTTL, createdAt: time.Now(), pendingWindow: r.pendingWindow,
+	}
+}
+
+func (r *currentPartyUDPRelay) releaseLegLocked(leg *currentPartyUDPRelayLeg) {
+	if leg == nil {
+		return
+	}
+	delete(r.usedPorts, int(leg.port))
+	if leg.key.pvp {
+		r.notePVPPortReleasedLocked(int(leg.port))
+	}
+	_ = leg.conn.Close()
+}
+
+// notePVPPortReleasedLocked 记下某个 PVP 腿端口刚被释放的时刻（调用方持 r.mu）。
+// 顺手清掉已经过了静默期的条目，避免这张表无限增长。
+func (r *currentPartyUDPRelay) notePVPPortReleasedLocked(port int) {
+	if r == nil || port <= 0 {
+		return
+	}
+	now := time.Now()
+	if r.pvpReleasedAt == nil {
+		r.pvpReleasedAt = make(map[int]time.Time)
+	}
+	for released, at := range r.pvpReleasedAt {
+		if now.Sub(at) >= pvpRelayPortQuarantine {
+			delete(r.pvpReleasedAt, released)
+		}
+	}
+	r.pvpReleasedAt[port] = now
+}
+
+func (r *currentPartyUDPRelay) removePartyLocked(partyID uint16) []*currentPartyUDPRelayLeg {
+	for port, owner := range r.portOwners {
+		if owner.key.partyID == partyID && !owner.key.pvp {
+			delete(r.portOwners, port)
+		}
+	}
+	legs := make([]*currentPartyUDPRelayLeg, 0)
+	for key, leg := range r.legs {
+		if key.partyID != partyID || key.pvp {
+			continue
+		}
+		delete(r.legs, key)
+		delete(r.usedPorts, int(leg.port))
+		r.notePartyPortReleasedLocked(leg)
+		legs = append(legs, leg)
+	}
+	return legs
+}
+
+func (r *currentPartyUDPRelay) readLoop(leg *currentPartyUDPRelayLeg) {
+	defer r.wg.Done()
+	buffer := make([]byte, currentPartyUDPRelayMaxDatagram)
+	for {
+		n, source, err := leg.conn.ReadFromUDP(buffer)
+		if err != nil {
+			return
+		}
+		if n <= 0 {
+			if count, first := leg.noteDrop(relayLegDropEmptyPayload); first {
+				r.logDrop(leg, relayLegDropEmptyPayload, count, nil,
+					"meaning", "client_sent_a_zero_length_udp_datagram")
+			}
+			r.traceRelayDatagram(leg, source, n, nil, "dropped_empty_payload")
+			continue
+		}
+		// 2026-12-02：双出口玩家（UDP 出口 IP 与游戏 TCP 观测 IP 不同）过去在首包就被
+		// 判 source_mismatch 丢弃，导致反向腿永远学不到端点（opposite_received=0）→ 2 秒后
+		// silent peer kick → 掉线。这里改用“端点学习优先”的接受规则，见 acceptSourceFromPeer。
+		accept, divergent := leg.acceptSourceFromPeer(r, source)
+		if !accept {
+			if count, first := leg.noteDrop(relayLegDropSourceMismatch); first {
+				r.logDrop(leg, relayLegDropSourceMismatch, count, source,
+					"expected", formatCurrentPartyUDPRelayIPv4(leg.binding.address),
+					"meaning", "expected_is_the_game_tcp_sessions_observed_ipv4_the_client_cs_op2_report_is_not_used_here")
+			}
+			r.traceRelayDatagram(leg, source, n, buffer[:n], "dropped_source_mismatch")
+			continue
+		}
+		if divergent {
+			r.logAcceptedDivergentSource(leg, source)
+		}
+		r.mu.Lock()
+		if r.closed || r.legs[leg.key] != leg {
+			r.mu.Unlock()
+			return
+		}
+		leg.noteReceived()
+		leg.mu.Lock()
+		firstLearn := !leg.endpointKnown
+		leg.endpointKnown = true
+		leg.learnedEndpoint = cloneCurrentPartyUDPRelayAddr(source)
+		leg.learnedAt = time.Now()
+		leg.singleLegDivergentSource = nil
+		leg.singleLegDivergentSeenAt = time.Time{}
+		leg.singleLegDivergentCount = 0
+		leg.mu.Unlock()
+		r.rememberEndpoint(leg, source)
+		r.mu.Unlock()
+		r.logStalledMemberTrafficResumed(leg)
+		if firstLearn {
+			// 首包留存重放：这条腿第一次学到"写给它的对端"的真实端点 ⇒ 把之前为它
+			// 留存下来的（对向腿的）首包原样补投过去。off 档下本函数立即返回。
+			r.flushPendingProbes(leg)
+		}
+		r.logPendingProbeExpiry(leg)
+		if leg.noteLearnedEndpointAfterFallback() {
+			// 判定性证据：这条腿先前只被"自报端点回落"喂过包，现在它**自己**发来了数据报
+			// ⇒ 对端客户端被唤醒并回话了（响应式模型成立），且从这里开始 learnedEndpoint
+			// 就是权威目标，回落路径自动让位。
+			r.log("party UDP relay endpoint fallback learned real endpoint",
+				"party_id", leg.key.partyID,
+				"owner_id", leg.key.ownerID,
+				"peer_id", leg.key.peerID,
+				"leg_listen_port", leg.port,
+				"learned_endpoint", source.String(),
+				"meaning", "the_leg_that_was_only_fed_by_the_advertised_endpoint_guess_has_now_sent_its_own_datagram")
+		}
+
+		r.mu.Lock()
+		if r.closed || r.legs[leg.key] != leg {
+			r.mu.Unlock()
+			return
+		}
+		opposite := r.legs[currentPartyUDPRelayLegKey{
+			pvp:     leg.key.pvp,
+			partyID: leg.key.partyID,
+			ownerID: leg.key.peerID,
+			peerID:  leg.key.ownerID,
+		}]
+		r.mu.Unlock()
+		if opposite == nil {
+			if count, first := leg.noteDrop(relayLegDropMissingOppositeLeg); first {
+				r.logDrop(leg, relayLegDropMissingOppositeLeg, count, source,
+					"meaning", "relay_topology_changed_mid_flight_party_close_or_member_leave")
+			}
+			r.traceRelayDatagram(leg, source, n, buffer[:n], "dropped_missing_opposite_leg")
+			continue
+		}
+		opposite.mu.Lock()
+		destination := cloneCurrentPartyUDPRelayAddr(opposite.learnedEndpoint)
+		opposite.mu.Unlock()
+		if destination == nil {
+			// 这条是**最隐蔽的黑洞**：对面那条腿还没发过任何数据报 ⇒ 没学到 endpoint ⇒
+			// 本方向的包全被丢弃。旧实现静默 continue，"通道建了但单向没通"看起来与
+			// "客户端一个包都没发"完全一样。
+			if count, first := leg.noteDrop(relayLegDropUnlearnedPeerEndpoint); first {
+				r.logDrop(leg, relayLegDropUnlearnedPeerEndpoint, count, source,
+					"meaning", "the_opposite_directed_leg_has_not_sent_yet_so_its_endpoint_is_unknown")
+			}
+			// 判定顺序（**先真值、后猜测、能发多少发多少**）：
+			//   ① 留存首包（对端一开口就补投）+ 新鲜备忘引导（≤ MEMO_TTL_SECONDS；
+			//      party_udp_relay_probe_replay.go）；
+			//   ② 多候选扇出（party_udp_relay_probe_listener.go）：原生探针端点 / 陈旧备忘 /
+			//      自报端口 —— 每个候选各投一份、各自计数与首次日志，绝不静默；
+			//   ③ 让沉默的对端开口（party_udp_relay_silent_peer_kick.go，严格限量）。
+			memoWrote := r.handleUnlearnedProbe(leg, opposite, source, buffer[:n])
+			fanOut, kinds, deliverySourcePort := r.fanOutUnlearnedDatagram(leg, opposite, buffer[:n], memoWrote)
+			if !fanOut {
+				// 没有任何候选可投时仍然走自报端口回落（它受旧开关控制，默认 off = 旧行为）。
+				r.forwardToAdvertisedEndpoint(leg, opposite, buffer[:n])
+			}
+			// 让沉默的对端开口（+ 沉默期间周期重投待投首包）：**看门狗**，不是一次性内联判断。
+			// 23:31 那次的时序 bug 就是"唯一的数据报在腿龄 65ms 时到达、一次性判断因 minAge=2s
+			// 直接 return，之后再没有数据报 ⇒ 永远不会再评估"。现在起一个 per-leg goroutine，
+			// 睡到腿龄够 minAge 再动手，之后按 interval 周期重试，直到对端开口/腿被回收/relay 关闭。
+			r.watchSilentPeer(leg, opposite)
+			decision := "held_queued_for_replay"
+			switch {
+			case fanOut:
+				decision = "fanout_" + kinds
+			case memoWrote:
+				decision = "memo_bootstrap"
+			}
+			// delivery_source_port：真相在这一格 —— 无归属观测端点档是从**探针口**发出去的
+			// （现场判据：对端只认它自己探测过的那个源口），其余候选与退化路径是腿口。
+			r.traceRelayDatagramDelivered(leg, source, n, buffer[:n], decision, deliverySourcePort)
+			continue
+		}
+		if _, err := r.writeCurrentPairDatagram(leg, opposite, opposite.conn, buffer[:n], destination); err != nil {
+			r.log("party UDP relay forward failed", "party_id", leg.key.partyID, "owner_id", leg.key.ownerID, "peer_id", leg.key.peerID, "error", err)
+			r.traceRelayDatagram(leg, source, n, buffer[:n], "forward_failed")
+			continue
+		}
+		datagrams, bytesForwarded, first := leg.noteForwarded(n)
+		r.forwardedTotal.Add(1)
+		r.traceRelayDatagram(leg, source, n, buffer[:n], "forwarded_learned_endpoint")
+		r.watchStalledPartyMember(leg, opposite)
+		if first {
+			r.log("party UDP relay leg carries traffic",
+				"party_id", leg.key.partyID,
+				"owner_id", leg.key.ownerID,
+				"peer_id", leg.key.peerID,
+				"listen_port", leg.port,
+				"datagrams", datagrams,
+				"bytes", bytesForwarded,
+				"meaning", "client_p2p_path_is_live_for_this_directed_pair")
+		}
+	}
+}
+
+// logDrop 记一条"某个 readLoop 丢弃原因首次出现"的日志。字段固定带
+// (party_id, owner_id, peer_id, leg_listen_port, expected, source)，线上一次判读即可定死
+// 卡在哪一步。source 为 nil 时（空载荷那条没有可用的源地址）不写 source。
+// logAcceptedDivergentSource 记一条“接受了与 TCP 观测 IP 不同的来源”。
+// 判读点：出现它说明该对端确实是双出口（UDP 出口 IP ≠ 游戏 TCP 观测 IP），
+// 旧实现会在同一位置丢弃数据报，最终触发沉默踢人/掉线。
+func (r *currentPartyUDPRelay) logAcceptedDivergentSource(leg *currentPartyUDPRelayLeg, source *net.UDPAddr) {
+	if leg == nil || source == nil {
+		return
+	}
+	if _, first := leg.noteDrop(relayLegDropSourceMismatch); first {
+		r.logDrop(leg, relayLegDropSourceMismatch, 0, source,
+			"accepted", true,
+			"tcp_ipv4", formatCurrentPartyUDPRelayIPv4(leg.binding.address),
+			"meaning", "peer_udp_egress_ip_differs_from_tcp_learned_as_endpoint_instead_of_dropped")
+	}
+}
+
+func (r *currentPartyUDPRelay) logDrop(
+	leg *currentPartyUDPRelayLeg,
+	reason relayLegDropReason,
+	count uint64,
+	source *net.UDPAddr,
+	extra ...any,
+) {
+	if leg == nil {
+		return
+	}
+	fields := []any{
+		"party_id", leg.key.partyID,
+		"owner_id", leg.key.ownerID,
+		"peer_id", leg.key.peerID,
+		"leg_listen_port", leg.port,
+		"reason", reason.String(),
+		"dropped_datagrams", count,
+	}
+	if source != nil {
+		fields = append(fields, "source", source.String())
+	}
+	fields = append(fields, extra...)
+	switch reason {
+	case relayLegDropSourceMismatch:
+		r.log("party UDP relay source rejected", fields...)
+	case relayLegDropEmptyPayload:
+		r.log("party UDP relay empty payload dropped", fields...)
+	case relayLegDropMissingOppositeLeg:
+		r.log("party UDP relay opposite leg missing", fields...)
+	case relayLegDropUnlearnedPeerEndpoint:
+		r.log("party UDP relay peer endpoint not learned", fields...)
+	default:
+		r.log("party UDP relay datagram dropped", fields...)
+	}
+}
+
+// ForwardedDatagramTotal 是**所有腿累计**转发的数据报数（跨已关闭的腿也保留）。
+// 判读：一次实测结束后若仍为 0 ⇒ 副本内队友位移所依赖的客户端 P2P 通道一个数据报都没走，
+// "对方站着不动/放技能看不到"就不是服务端位置转发缺失，而是 P2P 通道本身没建起来。
+func (r *currentPartyUDPRelay) ForwardedDatagramTotal() uint64 {
+	if r == nil {
+		return 0
+	}
+	return r.forwardedTotal.Load()
+}
+
+// logLegClosure 在腿被回收时记一条汇总（条数/空闲腿/累计流量/每条丢弃路径的条数），
+// 判读串 `party UDP relay legs closed`。只在实际有关闭动作时记，不随心跳刷屏。
+func (r *currentPartyUDPRelay) logLegClosure(legs []*currentPartyUDPRelayLeg, reason string) {
+	if r == nil || len(legs) == 0 {
+		return
+	}
+	var forwarded, received, idle uint64
+	var emptyPayload, rejectedSource, missingOpposite, unlearnedPeer uint64
+	var fallbackDatagrams, fallbackFailed uint64
+	var pendingDropped, pendingExpired, replayed, memoDatagrams, memoFailed uint64
+	var seedDatagrams, seedFailed uint64
+	var alternateSourceLegs int
+	for _, leg := range legs {
+		stats := leg.relayLegStatsSnapshot()
+		forwarded += stats.Forwarded
+		received += stats.Received
+		emptyPayload += stats.EmptyPayload
+		rejectedSource += stats.RejectedSource
+		missingOpposite += stats.MissingOppositeLeg
+		unlearnedPeer += stats.UnlearnedPeerEndpoint
+		fallbackDatagrams += stats.EndpointFallbackDatagrams
+		fallbackFailed += stats.EndpointFallbackFailed
+		pendingDropped += stats.PendingDropped
+		pendingExpired += stats.PendingExpired
+		replayed += stats.ReplayedDatagrams
+		memoDatagrams += stats.MemoBootstrapDatagrams
+		memoFailed += stats.MemoBootstrapFailed
+		seedDatagrams += stats.SeedForwardDatagrams
+		seedFailed += stats.SeedForwardFailed
+		if leg.hasAlternateSource() {
+			alternateSourceLegs++
+		}
+		if stats.Forwarded == 0 && stats.ReplayedDatagrams == 0 && stats.SeedForwardDatagrams == 0 {
+			idle++
+		}
+	}
+	r.log("party UDP relay legs closed",
+		"reason", reason,
+		"legs", len(legs),
+		"idle_legs", idle,
+		"alternate_source_legs", alternateSourceLegs,
+		"received_datagrams", received,
+		"leg_forwarded_datagrams", forwarded,
+		"total_forwarded_datagrams", r.ForwardedDatagramTotal(),
+		"rejected_source_datagrams", rejectedSource,
+		"dropped_empty_datagrams", emptyPayload,
+		"dropped_missing_opposite_leg", missingOpposite,
+		"dropped_unlearned_peer_endpoint", unlearnedPeer,
+		"endpoint_fallback_datagrams", fallbackDatagrams,
+		"endpoint_fallback_failed", fallbackFailed,
+		"endpoint_fallback_mode", r.endpointFallbackModeLabel(),
+		// 首包留存重放（party_udp_relay_probe_replay.go）：`replayed_probe_datagrams > 0`
+		// 就是"单向死锁已被打破"的机器证据；`expired_probe_datagrams > 0` 则是
+		// "这一端整场一个数据报都没发"的机器证据。
+		"probe_replay_mode", r.probeReplayModeLabel(),
+		"replayed_probe_datagrams", replayed,
+		"dropped_pending_probe_datagrams", pendingDropped,
+		"expired_probe_datagrams", pendingExpired,
+		"endpoint_memo_bootstrap_datagrams", memoDatagrams,
+		"endpoint_memo_bootstrap_failed", memoFailed,
+		// 种子端点投递（party_udp_relay_probe_listener.go）：`seed_forward_datagrams > 0` 就是
+		// "对端在组队前已被我们观测到，所以第一个数据报直接被投出去"的机器证据。
+		"native_probe_listen_mode", r.probeListenModeLabel(),
+		"seed_forward_mode", r.seedForwardModeLabel(),
+		"seed_forward_datagrams", seedDatagrams,
+		"seed_forward_failed", seedFailed)
+}
+
+// hasAlternateSource 判断该腿最终学到的出口 IPv4 是否不同于 TCP 观测地址。
+// TCP 地址一旦被观测到就会锁定，因此锁定后的腿不再计为 alternate source。
+func (leg *currentPartyUDPRelayLeg) hasAlternateSource() bool {
+	if leg == nil {
+		return false
+	}
+	leg.mu.Lock()
+	defer leg.mu.Unlock()
+	if leg.learnedFromTCP || leg.learnedEndpoint == nil || leg.learnedEndpoint.IP == nil {
+		return false
+	}
+	ip := leg.learnedEndpoint.IP.To4()
+	if len(ip) != net.IPv4len {
+		return false
+	}
+	return ip[0] != leg.binding.address[0] || ip[1] != leg.binding.address[1] ||
+		ip[2] != leg.binding.address[2] || ip[3] != leg.binding.address[3]
+}
+
+// logLegCreation 在腿刚绑定时记一条，把 `expected`（= 该会话游戏 TCP 连接看到的对端 IPv4）
+// 与监听端口一起写进日志。线上一次判读即可把"客户端 CS op2 上报的 endpoint"与
+// "中继真正用来校验的地址"对齐，不必再翻代码。
+//
+// 同时写 `bind=`/`advertise=`：`bind` 是 relay **实际 ListenUDP 的地址**（永远是具体 IPv4；
+// 配置成 0.0.0.0/未指定时 `newCurrentPartyUDPRelay` 直接返回错误），`advertise` 是写进 op11 的
+// 地址。通告取自 `DNFBRIDGE_SERVER_IP`，监听优先取 `DNFBRIDGE_GAME_LISTEN_HOST`，
+// 未指定时保留原通告地址绑定。线上"看不到 31000/31001 入向流量"先看这条：
+// **没有 party 就没有腿、没有 UDP socket**，此时零入向是必然；只有出现 `leg listening`
+// 才代表那对端口真的在监听。
+func (r *currentPartyUDPRelay) logLegCreation(legs []*currentPartyUDPRelayLeg) {
+	if r == nil || len(legs) == 0 {
+		return
+	}
+	bind := r.bindAddressString()
+	advertise := formatCurrentPartyUDPRelayIPv4(r.advertise)
+	for _, leg := range legs {
+		stats := leg.relayLegStatsSnapshot()
+		r.log("party UDP relay leg listening",
+			"party_id", stats.PartyID,
+			"owner_id", stats.OwnerID,
+			"peer_id", stats.PeerID,
+			"leg_listen_port", stats.ListenPort,
+			"bind", bind,
+			"advertise", advertise,
+			"expected", stats.ExpectedIPv4,
+			"advertised_udp_port", stats.AdvertisedPort,
+			// seed_endpoint = 腿建立时就已经能写死的对端目标（原生探针观测 → 端点备忘）。
+			// 非空即代表"这一端的第一个数据报会被立即投递"；空 = 只能等对端自己先发包。
+			"seed_endpoint", stats.SeedEndpoint,
+			"endpoint_fallback", r.endpointFallbackModeLabel(),
+			"probe_replay", r.probeReplayModeLabel(),
+			"native_probe_listen", r.probeListenModeLabel(),
+			"seed_forward", r.seedForwardModeLabel(),
+			"source", "binding_is_the_owner_sessions_observed_game_tcp_ipv4_not_the_cs_op2_report")
+	}
+}
+
+// endpointFallbackModeLabel 是 DNFBRIDGE_PARTY_UDP_RELAY_ENDPOINT_FALLBACK 当前档位的
+// 日志标签（`off` = 默认现行为 / `advertised` = 打开自报端点回落）。leg 建立与腿汇总
+// 都带这个字段，判读时不必去翻 env。
+func (r *currentPartyUDPRelay) endpointFallbackModeLabel() string {
+	if r != nil && r.endpointFallback {
+		return partyUDPRelayEndpointFallbackValueAdvertised
+	}
+	return partyUDPRelayEndpointFallbackValueOff
+}
+
+// bindAddressString 是 relay 实际 ListenUDP 用的 IPv4（可与通告地址不同）。
+func (r *currentPartyUDPRelay) bindAddressString() string {
+	if r == nil || r.bindIP == nil {
+		return ""
+	}
+	if ipv4 := r.bindIP.To4(); ipv4 != nil {
+		return ipv4.String()
+	}
+	return r.bindIP.String()
+}
+
+func (r *currentPartyUDPRelay) log(message string, args ...any) {
+	if r != nil && r.logWarn != nil {
+		r.logWarn(message, args...)
+	}
+}
+
+func currentPartyUDPRelayBindings(bindings []currentPartyUDPRelayBinding) []currentPartyUDPRelayBinding {
+	unique := make(map[uint16]currentPartyUDPRelayBinding, len(bindings))
+	for _, binding := range bindings {
+		if binding.characterID == 0 || binding.generation == 0 {
+			return nil
+		}
+		if _, exists := unique[binding.characterID]; exists {
+			return nil
+		}
+		unique[binding.characterID] = binding
+	}
+	result := make([]currentPartyUDPRelayBinding, 0, len(unique))
+	for _, binding := range unique {
+		result = append(result, binding)
+	}
+	sort.Slice(result, func(left, right int) bool { return result[left].characterID < result[right].characterID })
+	return result
+}
+
+// sortedCurrentPartyUDPRelayLegs 按 (owner_id, peer_id) 排序，让"腿建立"日志逐次可复现。
+func sortedCurrentPartyUDPRelayLegs(legs map[currentPartyUDPRelayLegKey]*currentPartyUDPRelayLeg) []*currentPartyUDPRelayLeg {
+	if len(legs) == 0 {
+		return nil
+	}
+	result := make([]*currentPartyUDPRelayLeg, 0, len(legs))
+	for _, leg := range legs {
+		result = append(result, leg)
+	}
+	sort.Slice(result, func(left, right int) bool {
+		if result[left].key.ownerID != result[right].key.ownerID {
+			return result[left].key.ownerID < result[right].key.ownerID
+		}
+		return result[left].key.peerID < result[right].key.peerID
+	})
+	return result
+}
+
+// acceptSourceFromPeer 判断来自 source 的数据报能否被这条腿接受。
+//
+// TCP 与 UDP 可能经不同出口连接。多线宽带、移动热点和加速器均可能出现此情况。
+//
+//  1. 来源 IPv4 等于该会话游戏的 TCP 观测 IPv4 —— 老路径，行为不变；
+//  2. 该腿已经学过端点，且来源就是那个端点 —— 正常转发；
+//  3. 该腿**还没有学过任何端点** —— 接受首个数据报并把它当作对端真实出口
+//     （这条 socket 是 per-(owner,peer) 的随机高端口、只发给这两名成员，暴露面有限）；
+//  4. 其余一律拒绝（学过端点之后不再接受别的来源，避免中途被接管）。
+//
+// 返回 (是否接受, 是否为“与 TCP 观测 IP 不同的来源被接受”)。
+func (leg *currentPartyUDPRelayLeg) acceptSourceFromPeer(relay *currentPartyUDPRelay, source *net.UDPAddr) (bool, bool) {
+	tcpSource := currentPartyUDPRelaySourceMatches(source, leg.binding.address)
+	leg.mu.Lock()
+	if tcpSource {
+		leg.learnedFromTCP = true
+		leg.mu.Unlock()
+		return true, false
+	}
+	if leg.learnedFromTCP {
+		leg.mu.Unlock()
+		return false, false
+	}
+	known := leg.endpointKnown
+	learned := cloneCurrentPartyUDPRelayAddr(leg.learnedEndpoint)
+	leg.mu.Unlock()
+	if known {
+		if learned != nil && currentPartyUDPRelayAddrEquals(source, learned) {
+			return true, false
+		}
+		// Symmetric NAT 端口重绑：同一出口 IPv4 换了端口时直接接受新端口，
+		// 不同 IPv4 仍必须经过下方确认，避免陌生来源接管（upstream #183）。
+		if learned != nil && learned.IP != nil && source.IP != nil && learned.IP.Equal(source.IP) {
+			return true, true
+		}
+		// 端点过期（20 秒无流量）后，若来源有证据，允许重学（NAT 重绑端口/IP）。
+		if leg.endpointStale(20 * time.Second) {
+			port := leg.advertisedPortHint()
+			portMatch := port != 0 && source.Port == int(port)
+			if portMatch || (relay != nil && relay.acceptDivergentOwnerSource(leg, source)) {
+				return true, true
+			}
+		}
+		return false, false
+	}
+	// (b) 自报端口一致：NAT 保留源端口时，这就是该玩家自己的包。
+	if port := leg.advertisedPortHint(); port != 0 && source.Port == int(port) {
+		return true, true
+	}
+	// (c) 同一 owner 的多条腿从同一个"非 TCP 观测 IP"发来 ⇒ 认定为其真实另一出口；
+	//     两人队伍只有一条腿，退化为同源端点短窗口重复到达确认。
+	if relay != nil && relay.acceptDivergentOwnerSource(leg, source) {
+		return true, true
+	}
+	return false, false
+}
+
+// acceptDivergentOwnerSource 汇总"非 TCP 观测来源"的接受依据：多人队看同一
+// owner 是否已有另一条腿从同一来源 IP 发过包；两人队单腿无法满足该条件，改用
+// 同一来源 IP:port 的重复到达确认（见 confirmSingleLegDivergentSource）。
+func (r *currentPartyUDPRelay) acceptDivergentOwnerSource(leg *currentPartyUDPRelayLeg, source *net.UDPAddr) bool {
+	if r == nil || leg == nil || source == nil {
+		return false
+	}
+	if r.confirmDivergentOwnerEgress(leg, source) {
+		return true
+	}
+	if leg.confirmSingleLegDivergentSource(r, source) {
+		r.log("party UDP relay alternate source learned",
+			"party_id", leg.key.partyID,
+			"owner_id", leg.key.ownerID,
+			"peer_id", leg.key.peerID,
+			"leg_listen_port", leg.port,
+			"source", source.String(),
+			"learned_ip", source.IP.String(),
+			"learned_port", source.Port,
+			"expected", formatCurrentPartyUDPRelayIPv4(leg.binding.address),
+			"meaning", "two_member_party_single_leg_same_non_tcp_endpoint_repeated_within_window")
+		return true
+	}
+	return false
+}
+
+// ownerHasExactlyOneDirectedLeg 判断该 owner 在当前队伍里是否只有一条定向腿
+// （普通两人队伍的结构：两名成员各一条腿）。
+func (r *currentPartyUDPRelay) ownerHasExactlyOneDirectedLeg(leg *currentPartyUDPRelayLeg) bool {
+	if r == nil || leg == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	count := 0
+	for key := range r.legs {
+		if key.pvp != leg.key.pvp || key.partyID != leg.key.partyID || key.ownerID != leg.key.ownerID {
+			continue
+		}
+		count++
+		if count > 1 {
+			return false
+		}
+	}
+	return count == 1
+}
+
+const (
+	partyUDPRelaySingleLegDivergentWindow = 5 * time.Second
+	partyUDPRelaySingleLegDivergentHits   = 2
+)
+
+// confirmSingleLegDivergentSource 在两人队伍里为双出口玩家提供最小确认：
+// 仅当该 owner 只有一条腿，且同一非 TCP 观测端点（IP 与端口都一致）在 5 秒内
+// 至少重复到达 2 次时才算确认，避免单个伪造首包直接接管端点。
+func (leg *currentPartyUDPRelayLeg) confirmSingleLegDivergentSource(relay *currentPartyUDPRelay, source *net.UDPAddr) bool {
+	if leg == nil || relay == nil || source == nil || source.IP == nil {
+		return false
+	}
+	if !relay.ownerHasExactlyOneDirectedLeg(leg) {
+		return false
+	}
+	now := time.Now()
+	leg.mu.Lock()
+	defer leg.mu.Unlock()
+	if leg.singleLegDivergentSource != nil &&
+		currentPartyUDPRelayAddrEquals(leg.singleLegDivergentSource, source) &&
+		!leg.singleLegDivergentSeenAt.IsZero() &&
+		now.Sub(leg.singleLegDivergentSeenAt) <= partyUDPRelaySingleLegDivergentWindow {
+		if leg.singleLegDivergentCount < ^uint32(0) {
+			leg.singleLegDivergentCount++
+		}
+	} else {
+		leg.singleLegDivergentSource = cloneCurrentPartyUDPRelayAddr(source)
+		leg.singleLegDivergentCount = 1
+	}
+	leg.singleLegDivergentSeenAt = now
+	return leg.singleLegDivergentCount >= partyUDPRelaySingleLegDivergentHits
+}
+
+// confirmDivergentOwnerEgress 记录 (owner, 来源 IP, 腿的 peer) 的最近时刻，
+// 当同一 owner 在 30 秒内有 ≥2 条不同腿从同一来源 IP 发来数据报时返回 true。
+func (r *currentPartyUDPRelay) confirmDivergentOwnerEgress(leg *currentPartyUDPRelayLeg, source *net.UDPAddr) bool {
+	if r == nil || leg == nil || source == nil || source.IP == nil {
+		return false
+	}
+	ip := source.IP.String()
+	now := time.Now()
+	cutoff := now.Add(-30 * time.Second)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.ownerEgressPeers == nil {
+		r.ownerEgressPeers = make(map[uint16]map[string]map[uint16]time.Time)
+	}
+	byIP := r.ownerEgressPeers[leg.key.ownerID]
+	if byIP == nil {
+		byIP = make(map[string]map[uint16]time.Time)
+		r.ownerEgressPeers[leg.key.ownerID] = byIP
+	}
+	peers := byIP[ip]
+	if peers == nil {
+		peers = make(map[uint16]time.Time)
+		byIP[ip] = peers
+	}
+	peers[leg.key.peerID] = now
+	confirmed := false
+	for peerID, seen := range peers {
+		if seen.Before(cutoff) {
+			delete(peers, peerID)
+			continue
+		}
+		if peerID != leg.key.peerID {
+			confirmed = true
+		}
+	}
+	if len(peers) == 0 {
+		delete(byIP, ip)
+	}
+	return confirmed
+}
+
+// endpointStale 报告该腿的已学端点是否已超过 window 没有流量。
+// 从未学习过端点时返回 false（由调用方的 known 分支处理）。
+func (leg *currentPartyUDPRelayLeg) endpointStale(window time.Duration) bool {
+	if leg == nil {
+		return false
+	}
+	leg.mu.Lock()
+	defer leg.mu.Unlock()
+	if !leg.endpointKnown || leg.learnedAt.IsZero() {
+		return false
+	}
+	return time.Since(leg.learnedAt) > window
+}
+
+// currentPartyUDPRelayAddrEquals 比较两个 UDP 地址的 IP 与端口。
+func currentPartyUDPRelayAddrEquals(left, right *net.UDPAddr) bool {
+	if left == nil || right == nil {
+		return false
+	}
+	return left.Port == right.Port && left.IP.Equal(right.IP)
+}
+
+func currentPartyUDPRelaySourceMatches(source *net.UDPAddr, expected [4]byte) bool {
+	if source == nil || source.IP == nil {
+		return false
+	}
+	ip := source.IP.To4()
+	return len(ip) == net.IPv4len && ip[0] == expected[0] && ip[1] == expected[1] && ip[2] == expected[2] && ip[3] == expected[3]
+}
+
+func cloneCurrentPartyUDPRelayAddr(source *net.UDPAddr) *net.UDPAddr {
+	if source == nil {
+		return nil
+	}
+	return &net.UDPAddr{IP: append(net.IP(nil), source.IP...), Port: source.Port, Zone: source.Zone}
+}

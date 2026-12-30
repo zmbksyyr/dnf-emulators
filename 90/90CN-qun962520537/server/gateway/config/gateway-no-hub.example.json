@@ -1,0 +1,9 @@
+{
+  "listen": "0.0.0.0:18084",
+  "certificate": "tls/player.crt",
+  "key": "tls/player.key",
+  "upstream": "http://127.0.0.1:18080",
+  "register_bindings_file": "mo90-registration.jsonl",
+  "release_dir": "release",
+  "management_file": "gm/management.json"
+}

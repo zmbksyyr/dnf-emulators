@@ -1,0 +1,34 @@
+[service]
+name = "dnfbridge"
+node_id = "mo90-local"
+environment = "local"
+public_addr = "${DNFBRIDGE_SERVER_IP}:17001"
+
+[cluster]
+id = "mo90-local"
+gid = 1
+shard_id = 1
+
+[admin]
+listen = "127.0.0.1:18085"
+token = "${MO90_FRAMEWORK_TOKEN}"
+rbac_enabled = true
+dangerous_confirm = true
+
+[metrics]
+require_admin_token = true
+
+[audit]
+enabled = true
+kind = "file"
+file_path = "logs/audit.jsonl"
+
+[pvf]
+enabled = true
+path = "${DNFBRIDGE_PVF_PATH}"
+max_bytes = 536870912
+
+[server_group]
+enabled = true
+store_kind = "file"
+plan_file = "configs/servergroup.json"

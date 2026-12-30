@@ -1,0 +1,23 @@
+{
+  "backend": "s5a3",
+  "listen": "127.0.0.1:18081",
+  "serviceToken": "",
+  "loginKeySha256": "",
+  "catalog": {
+    "url": "http://127.0.0.1:18083",
+    "token": "",
+    "pvfSha256": ""
+  },
+  "registrationDsn": "",
+  "repositoryDsn": "",
+  "accountTable": "mo90_web_accounts",
+  "databases": [],
+  "tablePrefix": "dnf",
+  "pvfSha256": "",
+  "webRoot": "",
+  "pvfPath": "",
+  "itemIndexPath": "",
+  "gameApi": "http://127.0.0.1:18080/api/game/admin",
+  "gameToken": "",
+  "scanSeconds": 60
+}

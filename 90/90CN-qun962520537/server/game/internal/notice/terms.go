@@ -1,0 +1,3 @@
+package notice
+
+const terms = "f6ae1b891bf586cda8c0aa66371cc9ba6fb6b66fcf2b315281fe644a0658c5d51f629614087aa4d9fe1d79"
