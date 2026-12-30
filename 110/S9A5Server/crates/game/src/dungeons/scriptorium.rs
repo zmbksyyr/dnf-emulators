@@ -167,7 +167,7 @@ impl Visit {
                         && !self.waves[..index]
                             .iter()
                             .any(|old| old.identity == state.identity)
-                        && (index + 1 == self.waves.len() || state.confirmed))
+                        && (index + 1 == self.waves.len() || state.loaded && state.confirmed))
                 && self
                     .cleared
                     .is_none_or(|time| (self.started..=self.checkpoint).contains(&time)
@@ -602,6 +602,25 @@ mod tests {
                 }
                 visit.confirm_wave(&resource, scene, now + 2)?;
                 assert!(visit.cleared().is_none());
+                if visit.waves.len() == 2 {
+                    let original = visit.clone();
+                    assert!(original.waves[0].loaded && original.waves[0].confirmed);
+                    let mut invalid = original.clone();
+                    invalid.waves[0].loaded = false;
+                    let mut invalid: Visit =
+                        serde_json::from_str(&serde_json::to_string(&invalid)?)?;
+                    let saved = invalid.clone();
+                    assert!(invalid.resume(&resource, owner, now + 2).is_err());
+                    assert_eq!(invalid, saved);
+
+                    // 仅当前末波在确认后断开时允许暂时卸载。
+                    visit.resume(&resource, owner, now + 2)?;
+                    assert!(!visit.waves[1].loaded && visit.waves[1].confirmed);
+                    visit = serde_json::from_str(&serde_json::to_string(&visit)?)?;
+                    visit.resume(&resource, owner, now + 2)?;
+                    assert!(visit.load(&resource, scene, now + 2)?);
+                    assert_eq!(visit, original);
+                }
                 now += 3;
             }
         }
