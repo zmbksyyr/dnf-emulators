@@ -2,6 +2,7 @@
 use super::*;
 use crate::TownSpawn;
 
+pub mod forest;
 pub mod guide_entries;
 pub mod noblesse;
 pub mod solidaris;

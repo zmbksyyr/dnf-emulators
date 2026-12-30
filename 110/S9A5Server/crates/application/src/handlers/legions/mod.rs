@@ -2,6 +2,7 @@ use crate::{
     App,
     session::{Scene, Session},
 };
+mod forest;
 use anyhow::{Context, Result, ensure};
 use game::{
     Role,
