@@ -157,9 +157,13 @@ function checkRoomCleared(s, room) {
   const finalRoom = room.isBossRoom || (!inst.hasBossRoom && inst.clearedRoomCount() >= inst.rooms.length);
   if (finalRoom && !inst.cleared) {
     inst.cleared = true;
-    markBossKilled(s);
-    for (const sid of d.followers || []) server.post(sid, 'combat', 'markBossKilled');
-    dungeon.sendToRun(s, N.BOSS_DIE_RANK_REQ);
+    d.bossKilled = true;
+    const table = (d.followers || []).length && !d.tutorial ? require('settlement').openCardTable(s, d) : null;
+    for (const sid of d.followers || []) {
+      const m = table && table.seats.find(x => x && x.sid === sid);
+      server.post(sid, 'combat', 'markBossKilled', s.id, d.partyRunKey, d.partyId, m ? m.cid : 0, m ? d.cardTableKey : '');
+    }
+    s.notify(N.BOSS_DIE_RANK_REQ);
     log.info('Boss 房清空，发 0:31 请求评分');
   } else if (!room.isBossRoom) {
     // A12: client opens room gate locally on last monster 0:38; 0:225 is Altar START_MAP
@@ -167,9 +171,15 @@ function checkRoomCleared(s, room) {
 }
 
 /** 标记 Boss 已击杀（队员线程也调用，供 49 结算判断）。 */
-function markBossKilled(s) {
-  const d = require('dungeon').state(s);
-  if (d) d.bossKilled = true;
+function markBossKilled(s, leaderSid, key, pid, cid, tableKey) {
+  const dungeon = require('dungeon'), d = dungeon.state(s);
+  if (!s.ch || !d || !dungeon.active(s) || d.bossKilled || d.returning ||
+    !key || d.partyRunKey !== key || d.leaderSid !== leaderSid ||
+    d.partyId !== pid || (cid && s.ch.id !== cid)) return;
+  d.bossKilled = true;
+  if (tableKey) d.cardTableKey = tableKey;
+  // The reply to 0:31 can no longer beat the follower's boss flag.
+  s.notify(dungeon.N.BOSS_DIE_RANK_REQ);
 }
 
 /**

@@ -84,6 +84,6 @@ function world() {
       return send(s, 2, writer().u8(1).u32(ip).u32(ip).u16(5063).u32(1500).u32(0))
     };
   const [a, b, c, d, e] = [1, 2, 3, 4, 5].map(player);
-  return { a, b, c, d, e, server, libs, invite, respond, register, send, drain, party: libs.party };
+  return { load, pvf, queue, util, handlers, a, b, c, d, e, server, libs, invite, respond, register, send, drain, party: libs.party };
 }
 module.exports = { world, writer, reader };

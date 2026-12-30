@@ -5,3 +5,4 @@ require('./party/capacity.cjs');
 require('./party/wire.cjs');
 require('./party/visibility.cjs');
 require('./party/quests.cjs');
+require('./party/cards.cjs');
