@@ -2,10 +2,12 @@ pub mod asrahan;
 mod combat;
 mod entrance;
 mod experience;
+mod gaebolg;
 #[cfg(test)]
 mod quest_chain;
 mod settlement;
 mod training;
+mod warpath;
 
 use crate::{
     App,
@@ -429,5 +431,23 @@ impl App {
             }
         }
         Ok(())
+    }
+}
+
+impl App {
+    pub(super) fn entrance_snapshot(
+        &self,
+        s: &Session,
+    ) -> Result<Option<super::characters::TownEntry>> {
+        let Some(character) = s.selected.filter(|&id| {
+            s.account.is_some() && s.role.as_ref().is_some_and(|role| role.id == id)
+        }) else {
+            return Ok(None);
+        };
+        if s.solo.is_some() || s.tutorial_skip.is_some() {
+            return Ok(None);
+        }
+        let current = self.town_entry(character)?;
+        Ok(current.role.pending_tutorial.is_none().then_some(current))
     }
 }
