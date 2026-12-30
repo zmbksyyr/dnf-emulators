@@ -133,3 +133,134 @@ fn v50_rain_waterfall_seon_permissions_and_four_room_entry_then_abandon() -> Res
     assert!(app.db.solo_run(2, RAIN)?.is_none());
     Ok(())
 }
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
+fn v50_seon_six_dungeons_keep_five_native_difficulties_and_gate_identity() -> Result<()> {
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig { path: std::env::var_os("S9A5_PVF_INPUT").unwrap().into() }),
+        ..Config::default()
+    })?;
+    let completed = [21166u32, 21185, 21191, 21192, 21194, 21221, 21237];
+    let history = app.wire.characters[1].town.iter_mut().find(|packet| packet.id == 342).unwrap();
+    let count = u32at(&history.body, 0)? + completed.len() as u32;
+    history.body[..4].copy_from_slice(&count.to_le_bytes());
+    history.body.extend(completed.into_iter().flat_map(u32::to_le_bytes));
+    app.resources.catalog.fame = 42821;
+
+    let gates = [(5u8, 352u32, 100003343u32), (6, 353, 100003363), (7, 354, 100003386)];
+    let dungeons = [
+        (CLOUD, 100009322u32, [0, 1], 100009331u32, [6, 2]),
+        (RAIN, 100009334, [0, 1], 100009345, [6, 0]),
+        (100003308, 100009346, [0, 1], 100009353, [6, 0]),
+        (100003309, 100009358, [0, 0], 100009365, [6, 1]),
+        (100003310, 100009370, [0, 2], 100009377, [6, 1]),
+        (100003311, 100009382, [0, 1], 100009389, [6, 2]),
+    ];
+    let thresholds = [23259, 29369, 33989, 38095, 42821];
+    let mut now = 200;
+    for (index, (id, first_map, start_cell, boss_map, boss_cell)) in dungeons.into_iter().enumerate() {
+        let (area, gate, story) = gates[index / 2];
+        let region = (168, u32::from(area));
+        let routes: Vec<_> = app.resources.routes_in(region).filter(|route| route.id == id).collect();
+        assert_eq!(routes.len(), 5, "{id} W{gate} 的原生普通档位不完整");
+        let (mut session, permissions) = rain_region(&app, area, now)?;
+        for (other_index, (other, ..)) in dungeons.into_iter().enumerate() {
+            assert_eq!(permission_level(&permissions, other), (other_index / 2 == index / 2).then_some(4));
+        }
+        let foreign_gate = gates[(index / 2 + 1) % gates.len()].1;
+        assert!(app.solo_routes_here(&session, Some(foreign_gate)).is_empty());
+
+        for (difficulty, required) in thresholds.into_iter().enumerate() {
+            let difficulty = difficulty as u8;
+            let route = routes.iter().copied().find(|route| route.designated_difficulty() == Some(difficulty))
+                .with_context(|| format!("{id} 缺少难度 {difficulty}"))?;
+            assert_eq!((route.maximum_difficulty(), route.minimum_level, route.minimum_fame, route.maze), (difficulty, 110, required, 0));
+            assert!(route.matches_selection(gate) && route.story_quest().is_none());
+            assert!(!route.matches_selection(foreign_gate));
+            assert_eq!(route.rooms.len(), 12);
+            assert_eq!((route.rooms[0].map, route.rooms[0].cell), (first_map, start_cell));
+            let boss = route.rooms.last().unwrap();
+            assert_eq!((boss.map, boss.cell), (boss_map, boss_cell));
+            assert!(route.allows_entry_with_fame(110, &completed, &[], required));
+            assert!(!route.allows_entry_with_fame(110, &completed, &[], required - 1));
+            assert!(!route.allows_entry_with_fame(110, &[], &completed, required));
+
+            let opened = app.dispatch(&mut session, 15, &gate.to_le_bytes(), now)?;
+            assert!(opened.contains(&a(15, [1])));
+            assert_eq!(permission_level(&opened, id), Some(4));
+            let mut entry = [0; 25];
+            entry[..4].copy_from_slice(&id.to_le_bytes());
+            entry[4] = difficulty;
+            if difficulty == 0 {
+                // 普通门不会吸纳别门白图、未接取的剧情或专用高级本，也不接收其他迷宫和难度。
+                let foreign = dungeons[(index + 2) % dungeons.len()].0;
+                for other in [foreign, story, 100003312, 100003318] {
+                    assert!(!session.solo_choices().contains(&other));
+                    let mut invalid = entry;
+                    invalid[..4].copy_from_slice(&other.to_le_bytes());
+                    assert!(app.dispatch(&mut session, 16, &invalid, now).is_err());
+                    assert!(app.db.solo_run(2, other)?.is_none());
+                }
+                let mut invalid = entry;
+                invalid[4] = 5;
+                assert!(app.dispatch(&mut session, 16, &invalid, now).is_err());
+                invalid = entry;
+                invalid[7] = 1;
+                assert!(app.dispatch(&mut session, 16, &invalid, now).is_err());
+                invalid = entry;
+                invalid[16..20].copy_from_slice(&completed[0].to_le_bytes());
+                assert!(app.dispatch(&mut session, 16, &invalid, now).is_err());
+                assert!(app.db.solo_run(2, id)?.is_none());
+            }
+            let entered = app.dispatch(&mut session, 16, &entry, now)?;
+            assert!(entered.contains(&a(16, [1])));
+            let start = entered.iter().find(|packet| packet.id == 28).context("缺少 N28")?;
+            assert_eq!((u32at(&start.body, 0)?, start.body[4], start.body[7]), (id, difficulty, 0));
+            assert_eq!(&start.body[8..10], &boss_cell);
+            let map = entered.iter().find(|packet| packet.id == 29).context("缺少 N29")?;
+            assert_eq!(u32at(&map.body, 32)?, first_map);
+            let saved = app.db.solo_run(2, id)?.context("缺少原局")?;
+            assert_eq!((saved.dungeon_id(), saved.maze(), saved.difficulty), (id, Some(0), difficulty));
+            assert_eq!(session.solo.as_ref().unwrap().id, saved.id);
+            saved.validate_route(route)?;
+            assert!(routes.iter().filter(|other| other.designated_difficulty() != Some(difficulty))
+                .all(|other| saved.validate_route(other).is_err()));
+            assert_eq!(app.frozen_solo_route(&saved).unwrap().designated_difficulty(), Some(difficulty));
+
+            // W352 的另一普通入口仍使用相同原局身份；入口本身有独立的城镇许可。
+            if gate == 352 {
+                let alternate = app.resources.routes_in((177, 1)).find(|other| other.id == id
+                    && other.designated_difficulty() == Some(difficulty)).context("缺少 W352 另一原生入口")?;
+                assert!(alternate.matches_selection(gate));
+                assert_eq!(alternate.maze, 0);
+                saved.validate_route(alternate)?;
+                // 旧阶段的选图条件与原局匹配是两次独立检查，不推断实际主线可同时到达两地。
+                assert!(alternate.allows_entry_with_fame(110, &[21166, 21194], &[], required));
+                assert!(!alternate.allows_entry_with_fame(110, &completed, &[], required));
+                if id == RAIN && difficulty == 4 {
+                    let (mut closed, _) = login(&app, 11, 1);
+                    let mut destination = [0; 13];
+                    destination[..4].copy_from_slice(&177u32.to_le_bytes());
+                    destination[4..8].copy_from_slice(&1u32.to_le_bytes());
+                    let projected = app.dispatch(&mut closed, 36, &destination, now)?;
+                    assert_eq!(permission_level(&projected, id), None);
+                    assert!(app.dispatch(&mut closed, 15, &gate.to_le_bytes(), now).is_err());
+                    assert_eq!(app.db.solo_run(2, id)?.as_ref(), Some(&saved));
+                    // 拒绝跨入口后，回到合法入口仍可恢复这份原局。
+                    (session, _) = rain_region(&app, area, now)?;
+                    app.dispatch(&mut session, 15, &gate.to_le_bytes(), now)?;
+                    app.dispatch(&mut session, 16, &entry, now)?;
+                    assert_eq!(session.solo.as_ref().unwrap().id, saved.id);
+                }
+            }
+            let exited = app.dispatch(&mut session, 42, &[], now + 1)?;
+            assert!(exited.contains(&a(42, [1])));
+            assert_eq!(session.town_region(), Some(region));
+            assert!(app.db.solo_run(2, id)?.is_none());
+            now += 2;
+        }
+    }
+    Ok(())
+}
