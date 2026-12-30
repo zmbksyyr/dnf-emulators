@@ -839,8 +839,8 @@ function purgeExpiredAndSync(s) {
 }
 
 module.exports = {
-  SPACE, SLOTS, COIN_ITEM, WIN_POINT_ITEM, COIN_DEFAULT,
-  initialSeal, isEquipment, isAvatarItem, isTowerItem, clearTowerItems, homeSpace, wireCount, avatarRemainingSeconds, writeRow, toClientRows, avatarClientRows, sendFull, sendAvatarFull, sendDelta,
+  SPACE, SLOTS, COIN_ITEM, WIN_POINT_ITEM, COIN_DEFAULT, initialSeal,
+  isEquipment, isAvatarItem, isTowerItem, clearTowerItems, homeSpace, wireCount, avatarRemainingSeconds, writeRow, toClientRows, avatarClientRows, sendFull, sendAvatarFull, sendDelta,
   normalizeAvatars, sortAvatar, ensureCoins, firstEmpty, firstEmptyIn, rangeOf,
   addItem, addItems, removeItem, removeCount, countOf, addGold, gold, sendLockList,
   // 追加
