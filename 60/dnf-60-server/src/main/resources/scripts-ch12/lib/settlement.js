@@ -269,12 +269,13 @@ function sendClear(s) {
   for (let i = 0; i < 4; i++) w.u8(0);
   w.u32(elapsedU32).u8(0);
   s.notify(dungeon.N.CLEAR_REWARD, w);
-  require('shop').openSecret(s,d);
   log.info('通关结算 副本', d.dungeonId, '难度', d.difficulty, '评分', rank, '分数', score,
     'a12(' + a12Pr.rankByte + '+' + a12Pr.timeBonus + ')',
     'len=' + (d.lastResultLen || 0), 'hex=' + (d.lastResultHex || ''),
     '经验', baseExp, '+', rankExp, '免费卡', free.itemId, 'x', free.count, '黄金卡', gold.itemId, '费用', cost);
 
+  // 共享翻牌会在各队员的 0:35 实际送达后分别打开商店。
+  if (!d.cardTableKey) require('shop').openSecret(s, d);
   // 通关记录 + 难度解锁（持久化到 character_dungeons）
   const rec = dungeon.recordClear(ch, d.dungeonId, d.difficulty, rank, clearMs);
   if (rec.unlocked) {
