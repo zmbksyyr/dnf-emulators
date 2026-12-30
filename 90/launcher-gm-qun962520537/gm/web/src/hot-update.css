@@ -1,0 +1,62 @@
+/* 两个全服配置页沿用工作台主题、密度与玻璃面板。 */
+.hot-editor, .hot-fields, .hot-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  min-width: 0;
+}
+.hot-fields {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.hot-editor .content-panel.hot-stack { display: grid; }
+.hot-editor .hot-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.hot-editor .hot-toolbar h2, .hot-editor .hot-stack h2, .hot-editor .hot-stack h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.hot-editor .hot-toolbar h2 svg { color: var(--accent); }
+.hot-editor .hot-toolbar .muted { margin-top: 6px; }
+.hot-editor .muted { line-height: 1.65; overflow-wrap: anywhere; }
+.hot-editor .hot-alert { flex-basis: 100%; margin: 0; }
+.hot-fields .panel-heading { flex-wrap: wrap; gap: 12px; margin: 0; }
+.hot-editor .hot-actions, .hot-editor .hot-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.hot-editor .hot-actions > :is(input, select) { width: min(240px, 100%); }
+.hot-summary { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.hot-summary .secondary { margin-left: auto; }
+.hot-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); }
+.hot-pool { grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); }
+.hot-grid .field { margin: 0; min-width: 0; }
+.hot-grid input { width: 100%; min-width: 0; }
+.hot-grid input:invalid, .hot-table input:invalid { border-color: var(--danger); }
+.hot-editor .checkline { display: inline-flex; align-items: center; gap: 8px; width: max-content; margin: 0; }
+.hot-editor .hot-days { gap: 14px 24px; }
+.hot-editor .tabs { max-width: 100%; overflow-x: auto; }
+.hot-editor .hot-table { overflow-x: auto; max-width: 100%; }
+.hot-editor .hot-table table { min-width: 680px; width: 100%; font-variant-numeric: tabular-nums; }
+.hot-table th, .hot-table td { white-space: nowrap; text-align: left; }
+.hot-table :is(input,select) { width: 100%; min-width: 88px; max-width: 200px; }
+.hot-table td:first-child input { min-width: 140px; }
+.hot-table .icon-button:hover { color: var(--danger); }
+:root[data-density="compact"] .hot-editor :is(.hot-fields, .hot-stack, .hot-grid) { gap: 12px; }
+@media (max-width: 720px) {
+  .hot-editor .hot-toolbar { align-items: stretch; }
+  .hot-editor .hot-actions { gap: 8px; }
+  .hot-editor .hot-toolbar .hot-actions { width: 100%; }
+  .hot-editor .hot-toolbar button { flex: 1; }
+  .hot-editor .hot-days .checkline { min-width: 56px; }
+}

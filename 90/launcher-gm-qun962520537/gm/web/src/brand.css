@@ -1,0 +1,37 @@
+.brand {
+  gap: 8px;
+  padding-inline: 5px;
+}
+.brand-image {
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  object-fit: contain;
+}
+.auth-mark img {
+  display: block;
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+}
+/* ---- 墨客品牌色：金色（2026-11-29）----
+   覆盖兰紫主题的强调色；品牌名、按钮、选中态、高亮统一走金色。
+   深色主题用亮金，浅色主题用深金保证对比度。 */
+:root {
+  --accent: #e8c882;
+  --accent-hover: #f3da9f;
+  --accent-contrast: #2a2110;
+  --accent-soft: #e8c88224;
+  --glow-1: #e8c8821f;
+  --glow-2: #d4a94f2e;
+  --glow-3: #f0d79a29;
+}
+:root[data-theme="light"] {
+  --accent: #a8791f;
+  --accent-hover: #8a6116;
+  --accent-contrast: #ffffff;
+  --accent-soft: #a8791f14;
+  --glow-1: #a8791f14;
+  --glow-2: #a8791f1f;
+  --glow-3: #c8a24a1a;
+}

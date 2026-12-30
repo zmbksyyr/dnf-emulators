@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>DNF90.Core</AssemblyName>
+    <AssemblyTitle>墨客登录器</AssemblyTitle>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <PublishTrimmed>false</PublishTrimmed>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Engine/Launcher.Engine.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Mo90PublicKey)' != ''">
+    <EmbeddedResource Include="$(Mo90PublicKey)" LogicalName="ClientParts.PublicKey" />
+  </ItemGroup>
+  <Target Name="RequireMo90Key" BeforeTargets="Publish" Condition="!Exists('$(Mo90PublicKey)')">
+    <Error Text="Use the paired Windows build to supply the release verification key." />
+  </Target>
+  <Target Name="KeepOpenChecksSeparate" BeforeTargets="_ComputeFilesToBundle;GenerateSingleFileBundle">
+    <ItemGroup>
+      <ResolvedFileToPublish Update="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.Filename)' == 'K7P4' Or '%(ResolvedFileToPublish.Filename)' == 'V2N8' Or '%(ResolvedFileToPublish.Filename)' == 'Q6R3'">
+        <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+</Project>

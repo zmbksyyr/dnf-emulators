@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationIcon>app_icon.ico</ApplicationIcon>
+    <AssemblyName>MokeGM</AssemblyName>
+    <RootNamespace>MokeGM</RootNamespace>
+    <Product>墨客 GM 控制台</Product>
+    <AssemblyTitle>墨客 GM 控制台</AssemblyTitle>
+    <Company>墨客</Company>
+    <Version>1.0.0-open90</Version>
+    <Platforms>AnyCPU;x64</Platforms>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
+    <Compile Remove="tests/**/*.cs" />
+    <None Update="gm-config.example.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="licenses/*.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <!-- 此项目只使用 WinForms，避免引入另一套桌面框架。 -->
+  <Target Name="UseWinFormsWebView" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Reference.Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
+</Project>

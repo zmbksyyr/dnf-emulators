@@ -1,0 +1,69 @@
+/* ============================================================
+   界面密度优化（2026-11-30）
+   目的：控制台很多地方挤在一起 —— 放宽间距、让附件参数换行、
+   窄屏自动单列。只动布局与间距，不改颜色/品牌（金色保持）。
+   ============================================================ */
+
+/* 内容面板留白 */
+.content-panel { padding: 26px 26px 24px; }
+.content-panel > .panel-heading { padding-bottom: 18px; margin-bottom: 18px; }
+.content-panel > h2 { margin-bottom: 20px; }
+
+/* 表单两栏：右侧栏加宽，间距放宽；窄屏自动单列 */
+.form-layout,
+.compose-layout { grid-template-columns: minmax(0, 1fr) 340px; gap: 24px; }
+.form-section { padding: 20px 2px; }
+.form-section h3 { margin-bottom: 16px; }
+.field { margin-bottom: 18px; }
+.field-grid { gap: 18px 20px; }
+.form-footer { margin-top: 28px; padding-top: 20px; }
+
+/* 表格行稍微宽松一点 */
+table th { padding: 11px 16px; }
+table td { padding: 11px 16px; }
+
+/* 邮件附件行：物品信息与参数分两行，参数自动换行，不再挤成一条 */
+.attachment-list > div {
+  flex-wrap: wrap;
+  row-gap: 10px;
+  padding: 16px 0;
+}
+.attachment-list > div > span { flex: 1 1 240px; }
+.attachment-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 10px 16px;
+  flex: 1 1 100%;
+}
+.attachment-stat-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 92px;
+}
+.attachment-controls label {
+  font-size: 11px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.attachment-controls input,
+.attachment-controls select { width: 100%; min-width: 92px; font-size: 12px; }
+
+/* 物品选择器/弹窗里的字段也放宽一点 */
+.modal .field-grid { gap: 16px 18px; }
+.modal .field { margin-bottom: 16px; }
+
+/* 窄屏：表单改单列，附件参数左对齐 */
+@media (max-width: 1280px) {
+  .form-layout,
+  .compose-layout { grid-template-columns: 1fr; }
+}
+@media (max-width: 900px) {
+  .attachment-controls { justify-content: flex-start; }
+  .content-panel { padding: 20px 18px 18px; }
+}
+
+/* 工作区顶部说明与按钮之间留白 */
+.workspace-intro { margin-bottom: 22px; gap: 18px; flex-wrap: wrap; }
