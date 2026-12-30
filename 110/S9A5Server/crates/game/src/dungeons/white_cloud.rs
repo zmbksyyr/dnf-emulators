@@ -21,6 +21,13 @@ pub struct Defeated {
     pub ordinal: u32,
 }
 
+/// 死亡来源由产生该回执的服务端战局提供，独立于当前授权。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeathReport {
+    pub source: Battle,
+    pub target: Defeated,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Progress {
     battle: Battle,
@@ -69,9 +76,18 @@ impl Progress {
         Ok(())
     }
 
-    pub fn defeat(&mut self, rule: &Objectives, battle: Battle, event: Defeated) -> Result<bool> {
-        self.validate(rule, battle)?;
-        self.record(rule, event)
+    pub fn defeat(
+        &mut self,
+        rule: &Objectives,
+        authorized: Battle,
+        report: DeathReport,
+    ) -> Result<bool> {
+        self.validate(rule, authorized)?;
+        ensure!(
+            report.source == authorized,
+            "白云溪谷死亡回执不属于当前授权战局"
+        );
+        self.record(rule, report.target)
     }
 
     fn record(&mut self, rule: &Objectives, event: Defeated) -> Result<bool> {

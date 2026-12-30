@@ -71,7 +71,7 @@ fn white_cloud_shared_run_rejects_duplicate_and_stale_objects_on_revisit() -> Re
     Ok(())
 }
 
-use super::{Battle, Defeated, Progress};
+use super::{Battle, DeathReport, Defeated, Progress};
 use resources::{dungeons::DungeonLoader, pvf::Archive};
 
 #[test]
@@ -99,6 +99,11 @@ fn v50_white_cloud_keeps_progress_on_original_battle_and_requires_real_boss() ->
         let boss = event(109015745);
         let intrusion = event(109015770);
         let first = event(109015750);
+        let report = |target| DeathReport {
+            source: battle,
+            target,
+        };
+        let initial = progress.clone();
         for invalid in [
             Battle { run: 202, ..battle },
             Battle {
@@ -122,8 +127,47 @@ fn v50_white_cloud_keeps_progress_on_original_battle_and_requires_real_boss() ->
                 ..battle
             },
         ] {
-            assert!(progress.defeat(&rule, invalid, first).is_err());
+            assert!(progress.defeat(&rule, invalid, report(first)).is_err());
+            assert!(
+                progress
+                    .defeat(
+                        &rule,
+                        battle,
+                        DeathReport {
+                            source: invalid,
+                            target: first
+                        }
+                    )
+                    .is_err()
+            );
+            assert_eq!(progress, initial);
         }
+
+        // 固定对象的地图和序号在两局中相同，回执仍属于最初确认死亡的那一局。
+        let current = Battle { run: 202, ..battle };
+        let old_report = report(first);
+        let mut old = progress.clone();
+        assert!(old.defeat(&rule, battle, old_report)?);
+        let old_saved = old.clone();
+        assert!(old.defeat(&rule, current, old_report).is_err());
+        assert_eq!(old, old_saved);
+        let mut fresh = Progress::start(&rule, current)?;
+        let fresh_saved = fresh.clone();
+        assert!(fresh.defeat(&rule, current, old_report).is_err());
+        assert_eq!(fresh, fresh_saved);
+        let current_report = DeathReport {
+            source: current,
+            target: first,
+        };
+        assert!(fresh.defeat(&rule, current, current_report)?);
+        assert_eq!(fresh.gauge(), score);
+        let fresh_saved = fresh.clone();
+        fresh = serde_json::from_slice(&serde_json::to_vec(&fresh)?)?;
+        fresh.validate(&rule, current)?;
+        assert!(fresh.defeat(&rule, current, old_report).is_err());
+        assert!(!fresh.defeat(&rule, current, current_report)?);
+        assert_eq!(fresh, fresh_saved);
+
         for invalid in [
             boss,
             intrusion,
@@ -136,7 +180,7 @@ fn v50_white_cloud_keeps_progress_on_original_battle_and_requires_real_boss() ->
                 ..first
             },
         ] {
-            assert!(progress.defeat(&rule, battle, invalid).is_err());
+            assert!(progress.defeat(&rule, battle, report(invalid)).is_err());
         }
         // 同一房间的附属对象不在固定目标组内。
         let named = event(109015765);
@@ -147,15 +191,15 @@ fn v50_white_cloud_keeps_progress_on_original_battle_and_requires_real_boss() ->
                 .defeat(
                     &rule,
                     battle,
-                    Defeated {
+                    report(Defeated {
                         ordinal: 1 - named.ordinal,
                         ..named
-                    }
+                    })
                 )
                 .is_err()
         );
         assert_eq!(same_room, progress);
-        assert!(same_room.defeat(&rule, battle, named)?);
+        assert!(same_room.defeat(&rule, battle, report(named))?);
         assert!(
             Progress::start(
                 &rule,
@@ -172,11 +216,11 @@ fn v50_white_cloud_keeps_progress_on_original_battle_and_requires_real_boss() ->
             .take(required)
             .enumerate()
         {
-            assert!(progress.defeat(&rule, battle, event(template))?);
+            assert!(progress.defeat(&rule, battle, report(event(template)))?);
             assert_eq!(progress.gauge(), (n as u32 + 1) * score);
             assert!(!progress.cleared());
             let previous = progress.clone();
-            assert!(!progress.defeat(&rule, battle, event(template))?);
+            assert!(!progress.defeat(&rule, battle, report(event(template)))?);
             assert_eq!(previous, progress);
             progress = serde_json::from_slice(&serde_json::to_vec(&progress)?)?;
             progress.validate(&rule, battle)?;
@@ -187,19 +231,33 @@ fn v50_white_cloud_keeps_progress_on_original_battle_and_requires_real_boss() ->
             wrong.gauge = 0;
             assert!(wrong.validate(&rule, battle).is_err());
             if n + 1 < required {
-                assert!(progress.defeat(&rule, battle, boss).is_err());
+                assert!(progress.defeat(&rule, battle, report(boss)).is_err());
             }
         }
         let mut repeated = progress.clone();
         repeated.defeated.push(first);
         assert!(repeated.validate(&rule, battle).is_err());
         assert_eq!(progress.gauge(), rule.maximum);
+        let full = progress.clone();
+        assert!(
+            progress
+                .defeat(
+                    &rule,
+                    battle,
+                    DeathReport {
+                        source: current,
+                        target: boss
+                    }
+                )
+                .is_err()
+        );
+        assert_eq!(progress, full);
         let mut alternate = progress.clone();
         alternate.defeated.swap(0, 1);
         alternate.validate(&rule, battle)?;
         if required < 5 {
-            assert!(alternate.defeat(&rule, battle, intrusion)?);
-            assert!(!alternate.defeat(&rule, battle, intrusion)?);
+            assert!(alternate.defeat(&rule, battle, report(intrusion))?);
+            assert!(!alternate.defeat(&rule, battle, report(intrusion))?);
             assert_eq!(alternate.gauge(), rule.maximum);
             assert!(!alternate.cleared());
         }
@@ -207,12 +265,24 @@ fn v50_white_cloud_keeps_progress_on_original_battle_and_requires_real_boss() ->
         let end = premature.defeated.len() - 1;
         premature.defeated.swap(0, end);
         assert!(premature.validate(&rule, battle).is_err());
-        assert!(progress.defeat(&rule, battle, boss)?);
+        assert!(progress.defeat(&rule, battle, report(boss))?);
         assert!(progress.cleared());
         let after = progress.clone();
-        assert!(!progress.defeat(&rule, battle, boss)?);
+        assert!(!progress.defeat(&rule, battle, report(boss))?);
+        assert!(
+            progress
+                .defeat(
+                    &rule,
+                    battle,
+                    DeathReport {
+                        source: current,
+                        target: boss
+                    }
+                )
+                .is_err()
+        );
         if required < 5 {
-            assert!(progress.defeat(&rule, battle, intrusion).is_err());
+            assert!(progress.defeat(&rule, battle, report(intrusion)).is_err());
         }
         assert_eq!(progress, after);
         progress.validate(&rule, battle)?;
@@ -225,7 +295,14 @@ fn v50_white_cloud_keeps_progress_on_original_battle_and_requires_real_boss() ->
             let group = Battle { members, ..battle };
             let mut replay = Progress::start(&rule, group)?;
             for &death in &after.defeated {
-                assert!(replay.defeat(&rule, group, death)?);
+                assert!(replay.defeat(
+                    &rule,
+                    group,
+                    DeathReport {
+                        source: group,
+                        target: death
+                    }
+                )?);
             }
             assert!(replay.cleared());
             assert_eq!(replay.gauge(), rule.maximum);
