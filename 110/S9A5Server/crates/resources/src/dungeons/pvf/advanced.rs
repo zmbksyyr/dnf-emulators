@@ -187,7 +187,7 @@ fn channel_requirements(fields: &[(String, String)], channel: u32) -> Result<(u8
     found.context("缺少专用频道资格")
 }
 
-fn entry_requirements(archive: &mut Archive, channel: u32) -> Result<(u8, u32)> {
+pub(crate) fn entry_requirements(archive: &mut Archive, channel: u32) -> Result<(u8, u32)> {
     channel_requirements(&text_fields(&archive.read_text(CHANNELS)?)?, channel)
 }
 

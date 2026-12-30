@@ -9,6 +9,15 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+const CHANNEL: u32 = 91;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+enum ChannelRequirement {
+    Known { minimum_level: u8, quest: u32 },
+    Unavailable,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct IslandEntrance {
     pub recruit: TownSpawn,
@@ -16,6 +25,8 @@ pub struct IslandEntrance {
     pub gate: u32,
     minimum: u8,
     quests: Vec<QuestAdmission>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    channel_requirement: Option<ChannelRequirement>,
 }
 
 impl Default for IslandEntrance {
@@ -37,6 +48,7 @@ impl Default for IslandEntrance {
             gate: 330,
             minimum: 110,
             quests: Vec::new(),
+            channel_requirement: None,
         }
     }
 }
@@ -48,6 +60,26 @@ impl IslandEntrance {
                 .quests
                 .iter()
                 .all(|rules| rules.allows(completed, active))
+    }
+
+    /// 实际军团频道还具有独立于城镇门和阶段等级的角色条件。
+    pub fn allows_channel_entry(&self, level: u8, completed: &[u32], active: &[u32]) -> bool {
+        self.allows(level, completed, active)
+            && match &self.channel_requirement {
+                Some(ChannelRequirement::Known { minimum_level, quest }) =>
+                    level >= *minimum_level && completed.contains(quest),
+                Some(ChannelRequirement::Unavailable) => false,
+                None => true, // 旧版离线文本目录没有独立频道规则。
+            }
+    }
+
+    pub fn completion_quest_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.quests.iter().flat_map(|rules| {
+            rules.completed.iter().chain(&rules.completed_any).chain(&rules.closed).copied()
+        }).chain(self.channel_requirement.iter().filter_map(|entry| match entry {
+            ChannelRequirement::Known { quest, .. } => Some(*quest),
+            ChannelRequirement::Unavailable => None,
+        }))
     }
 }
 
@@ -286,6 +318,14 @@ pub(super) fn native_entrance(
             quests.push(admission);
         }
     }
+    let channel_requirement = crate::dungeons::advanced::entry_requirements(archive, CHANNEL)
+        .and_then(|(minimum_level, quest)| {
+            ensure!(
+                archive.shared_list("list/quest.lst")?.contains_key(&i32::try_from(quest)?),
+                "幽暗岛频道任务未登记"
+            );
+            Ok(ChannelRequirement::Known { minimum_level, quest })
+        }).unwrap_or(ChannelRequirement::Unavailable);
     Ok(IslandEntrance {
         recruit: spawn(
             town,
@@ -297,7 +337,21 @@ pub(super) fn native_entrance(
         gate,
         minimum,
         quests,
+        channel_requirement: Some(channel_requirement),
     })
+}
+
+#[test]
+fn island_channel_requirement_keeps_legacy_area_rule_and_rejects_unknown_native_condition() {
+    let mut entrance = IslandEntrance::default();
+    assert!(entrance.allows(110, &[], &[]));
+    assert!(entrance.allows_channel_entry(110, &[], &[]));
+    entrance.channel_requirement = Some(ChannelRequirement::Unavailable);
+    assert!(entrance.allows(110, &[], &[]));
+    assert!(!entrance.allows_channel_entry(110, &[], &[]));
+    entrance.channel_requirement = Some(ChannelRequirement::Known { minimum_level: 110, quest: 21284 });
+    assert!(!entrance.allows_channel_entry(110, &[], &[21284]));
+    assert!(entrance.allows_channel_entry(110, &[21284], &[]));
 }
 
 fn town_links(map: &[Token], town: u32) -> Result<Vec<u32>> {

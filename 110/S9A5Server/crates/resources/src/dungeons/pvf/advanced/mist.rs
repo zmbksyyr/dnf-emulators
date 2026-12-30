@@ -14,6 +14,31 @@ pub enum Area {
     Waiting,
 }
 
+/// 原生名望表的两个难度名，暂不解释客户端数字档位。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Difficulty {
+    Normal,
+    Expert,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoleQualification {
+    pub area: Area,
+    pub normal: bool,
+    pub expert: bool,
+    /// 原生人数上限，不代表实际队伍已成立或满足完整条件。
+    pub maximum_party_members: Option<u8>,
+}
+
+impl RoleQualification {
+    pub fn meets_difficulty(self, difficulty: Difficulty) -> bool {
+        match difficulty {
+            Difficulty::Normal => self.normal,
+            Difficulty::Expert => self.expert,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Weather {
     Sunny,
@@ -72,6 +97,7 @@ pub struct Entrance {
     pub channel_fame: u32,
     pub normal_fame: u32,
     pub expert_fame: u32,
+    pub maximum_party_members: Option<u8>,
     pub layout: Layout,
     pub weekly_order: Vec<Weather>,
     pub monster_positions: Vec<[u8; 2]>,
@@ -121,6 +147,18 @@ impl Entrance {
             && fame >= self.channel_fame
             && completed.contains(&self.channel_quest)
             && self.rules.allows(completed, active)
+    }
+
+    /// 已知角色条件及两个原生难度的名望资格，不验证编队、活动或开始战斗。
+    pub fn role_qualification(
+        &self, area: Area, level: u8, completed: &[u32], active: &[u32], fame: u32,
+    ) -> Option<RoleQualification> {
+        self.meets_known_requirements(level, completed, active, fame).then_some(RoleQualification {
+            area,
+            normal: fame >= self.normal_fame,
+            expert: fame >= self.expert_fame,
+            maximum_party_members: self.maximum_party_members,
+        })
     }
 
     pub fn meets_guide_conditions(&self, level: u8, completed: &[u32], active: &[u32], fame: u32) -> bool {
@@ -209,6 +247,13 @@ fn text<'a>(fields: TextFields<'a>, tag: &str) -> Result<&'a str> {
     let value = rows.next().with_context(|| format!("雾之幕缺少 {tag}"))?;
     ensure!(rows.next().is_none(), "雾之幕 {tag} 重复");
     Ok(value.1.trim())
+}
+
+fn party_limit(guide: TextFields<'_>, dungeon: Fields<'_>) -> Result<u8> {
+    let client_limit = u8::try_from(scalar(guide, "[member limit for client]")?)?;
+    let dungeon_limit = u8::try_from(number(dungeon, "[limit party count]")?)?;
+    ensure!(client_limit > 0 && client_limit == dungeon_limit, "雾之幕队伍人数上限不一致");
+    Ok(client_limit)
 }
 
 fn recommendation(fields: TextFields<'_>, dungeon: u32, recruiting: TownSpawn, fame: u32) -> Result<(u8, u32)> {
@@ -377,6 +422,7 @@ impl DungeonLoader<'_> {
             "雾之幕专用类型或准入条件不符");
         let level = u8::try_from(number(&fields, "[minimum required level]")?)?;
         ensure!(level > 0 && recruiting_level > 0, "雾之幕最低等级无效");
+        let maximum_party_members = party_limit(&data, &fields).ok();
         let layout = layout(&fields)?;
         let (weekly_order, beasts, targets) = weather_rules(&data)?;
         let monster_positions = positions(&data, "[monster positions]", "[/monster positions]")?;
@@ -407,7 +453,7 @@ impl DungeonLoader<'_> {
             minimum_level: level.max(recommended).max(recruiting_level).max(rules.minimum_level).max(guide_level),
             channel_minimum_level: level.max(recruiting_level).max(rules.minimum_level).max(channel_level),
             channel_quest, guide_quest,
-            channel_fame, normal_fame, expert_fame, layout, weekly_order,
+            channel_fame, normal_fame, expert_fame, maximum_party_members, layout, weekly_order,
             monster_positions, linked_positions, beasts, targets, rules,
         })
     }

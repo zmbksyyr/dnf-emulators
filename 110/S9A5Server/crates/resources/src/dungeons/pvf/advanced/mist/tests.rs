@@ -78,6 +78,21 @@ fn mist_curtain_fame_requires_the_correct_channel_and_both_labels() -> Result<()
 }
 
 #[test]
+fn mist_curtain_party_limit_requires_matching_native_declarations() -> Result<()> {
+    let guide = text_fields("[member limit for client] 4")?;
+    let tokens = [tag("[limit party count]"), num(4)];
+    let dungeon = sections(&tokens).collect::<Vec<_>>();
+    assert_eq!(party_limit(&guide, &dungeon)?, 4);
+    for invalid in [0, 3, 5] {
+        let tokens = [tag("[limit party count]"), num(invalid)];
+        assert!(party_limit(&guide, &sections(&tokens).collect::<Vec<_>>()).is_err());
+    }
+    assert!(party_limit(&[], &dungeon).is_err());
+    assert!(party_limit(&guide, &[]).is_err());
+    Ok(())
+}
+
+#[test]
 fn mist_curtain_records_accept_native_whitespace_and_reject_bad_boundaries() -> Result<()> {
     for kind in ["natural beast info", "monster info"] {
         let open = format!("[{kind}]");
@@ -115,6 +130,7 @@ fn v50_mist_curtain_entrance_and_all_weather_map_candidates_match() -> Result<()
         (92, 361, 100003689, 110, 22603));
     assert_eq!((entry.channel_minimum_level, entry.channel_quest), (110, 22603));
     assert_eq!((entry.channel_fame, entry.normal_fame, entry.expert_fame), (51693, 51693, 55034));
+    assert_eq!(entry.maximum_party_members, Some(4));
     assert_eq!(entry.area(92, 185, 1), Some(Area::Recruiting));
     assert_eq!(entry.area(92, 185, 2), Some(Area::Waiting));
     for wrong in [(92, 185, 0), (93, 185, 2), (92, 186, 2), (93, 186, 2)] {
@@ -141,6 +157,20 @@ fn v50_mist_curtain_entrance_and_all_weather_map_candidates_match() -> Result<()
     assert!(!entry.meets_known_requirements(110, &[22603], &[], 51692));
     assert!(entry.meets_known_requirements(110, &[22603], &[], 51693));
     assert!(entry.meets_known_requirements(110, &[22603], &[], 55034));
+    let normal = entry.role_qualification(Area::Recruiting, 110, &[22603], &[], 51693).unwrap();
+    assert_eq!(normal.area, Area::Recruiting);
+    assert!(normal.meets_difficulty(Difficulty::Normal));
+    assert!(!normal.meets_difficulty(Difficulty::Expert));
+    assert_eq!(normal.maximum_party_members, Some(4));
+    let expert = entry.role_qualification(Area::Waiting, 110, &[22603], &[], 55034).unwrap();
+    assert!(expert.meets_difficulty(Difficulty::Normal));
+    assert!(expert.meets_difficulty(Difficulty::Expert));
+    assert!(entry.role_qualification(Area::Waiting, 110, &[], &[22603], 55034).is_none());
+    entry.maximum_party_members = None;
+    let expert = entry.role_qualification(Area::Waiting, 110, &[22603], &[], 55034).unwrap();
+    assert_eq!(expert.maximum_party_members, None);
+    assert!(expert.meets_difficulty(Difficulty::Expert));
+    entry.maximum_party_members = Some(4);
     // 即使手册任务改为另一个编号，频道仍独立核对原生频道任务。
     entry.guide_quest = 22581;
     assert!(entry.meets_known_requirements(110, &[22603], &[], 51693));

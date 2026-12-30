@@ -354,7 +354,7 @@ impl App {
                 Some(entry) => entry,
                 None => fresh.insert(self.town_entry(character)?),
             };
-            next.island_admitted = self.resources.catalog.island_entrance.allows(
+            next.island_admitted = self.resources.catalog.island_entrance.allows_channel_entry(
                 entry.role.level,
                 &entry.quests.completed,
                 &entry.quests.active,

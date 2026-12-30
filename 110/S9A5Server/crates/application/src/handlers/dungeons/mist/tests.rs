@@ -31,7 +31,12 @@ fn mist_curtain_preflight_checks_bound_role_and_entrance_without_writes() -> Res
     assert_eq!(quest, 22603);
     let progress = quest_progress_id(quest);
     let fame = entry.channel_fame;
-    assert!(fame < entry.expert_fame);
+    let expert_fame = entry.expert_fame;
+    let dungeon = entry.dungeon;
+    let gate = entry.gate();
+    assert_eq!(entry.normal_fame, fame);
+    assert!(fame < expert_fame);
+    assert_eq!(entry.maximum_party_members, Some(4));
     assert!(app.quest_progress_ids().any(|id| id == progress));
     assert!(app.resources.solo_dungeons.contains_key(&100003221));
     assert!(!app.resources.solo_dungeons.contains_key(&entry.dungeon));
@@ -45,8 +50,10 @@ fn mist_curtain_preflight_checks_bound_role_and_entrance_without_writes() -> Res
     let character = client.session.selected.unwrap();
     client.session.loc = wire::town::Location::new(185, 1, 0, 0);
     assert_eq!(client.mist_curtain_preflight(&app)?, None);
+    assert_eq!(client.mist_curtain_role_qualification(&app)?, None);
     client.session.channel = 92;
     assert_eq!(client.mist_curtain_preflight(&app)?, None);
+    assert!(!client.mist_curtain_selection_preflight(&app, gate, dungeon, Difficulty::Normal)?);
     app.db.record_progress(character, other_progress, |p| {
         p.accepted = true;
         p.completed = 1;
@@ -81,19 +88,46 @@ fn mist_curtain_preflight_checks_bound_role_and_entrance_without_writes() -> Res
     let (checked, writes) = store::observe_writes(|| -> Result<()> {
         assert_eq!(client.mist_curtain_preflight(&app)?, Some(Area::Recruiting));
         assert_eq!(client.mist_curtain_preflight(&app)?, Some(Area::Recruiting));
+        let normal = client.mist_curtain_role_qualification(&app)?.unwrap();
+        assert_eq!(normal.area, Area::Recruiting);
+        assert_eq!(normal.maximum_party_members, Some(4));
+        assert!(normal.meets_difficulty(Difficulty::Normal));
+        assert!(!normal.meets_difficulty(Difficulty::Expert));
+        assert!(!client.mist_curtain_selection_preflight(&app, gate, dungeon, Difficulty::Normal)?);
         client.session.loc = wire::town::Location::new(185, 2, 0, 0);
         assert_eq!(client.mist_curtain_preflight(&app)?, Some(Area::Waiting));
+        assert!(client.mist_curtain_selection_preflight(&app, gate, dungeon, Difficulty::Normal)?);
+        assert!(client.mist_curtain_selection_preflight(&app, 0, dungeon, Difficulty::Normal)?);
+        assert!(!client.mist_curtain_selection_preflight(&app, gate, dungeon, Difficulty::Expert)?);
+        app.resources.catalog.fame = expert_fame - 1;
+        client.session.epic_fame_floor = expert_fame;
+        assert!(app.town_entry(character)?.fame < expert_fame);
+        assert!(client.mist_curtain_selection_preflight(&app, gate, dungeon, Difficulty::Normal)?);
+        assert!(!client.mist_curtain_selection_preflight(&app, gate, dungeon, Difficulty::Expert)?);
+        app.resources.catalog.fame = expert_fame;
+        assert_eq!(app.town_entry(character)?.fame, expert_fame);
+        assert!(client.mist_curtain_selection_preflight(&app, gate, dungeon, Difficulty::Expert)?);
+        assert!(client.mist_curtain_selection_preflight(&app, gate, dungeon, Difficulty::Expert)?);
+        assert!(!client.mist_curtain_selection_preflight(&app, 363, dungeon, Difficulty::Expert)?);
+        for wrong in [100003657, 100003667, 100004455, 100003899] {
+            assert!(!client.mist_curtain_selection_preflight(&app, gate, wrong, Difficulty::Expert)?);
+        }
         client.session.channel = 93;
         assert_eq!(client.mist_curtain_preflight(&app)?, None);
+        assert!(!client.mist_curtain_selection_preflight(&app, gate, dungeon, Difficulty::Expert)?);
         client.session.channel = 92;
         client.session.loc = wire::town::Location::new(186, 2, 0, 0);
         assert_eq!(client.mist_curtain_preflight(&app)?, None);
+        assert!(!client.mist_curtain_selection_preflight(&app, gate, dungeon, Difficulty::Expert)?);
         client.session.loc = wire::town::Location::new(185, 0, 0, 0);
         assert_eq!(client.mist_curtain_preflight(&app)?, None);
         client.session.loc = wire::town::Location::new(185, 2, 0, 0);
         client.session.scene = crate::session::Scene::Selection;
         assert_eq!(client.mist_curtain_preflight(&app)?, None);
+        assert!(!client.mist_curtain_selection_preflight(&app, gate, dungeon, Difficulty::Expert)?);
         client.session.scene = crate::session::Scene::Town;
+        app.resources.catalog.fame = fame;
+        client.session.epic_fame_floor = fame;
         Ok(())
     });
     checked?;
@@ -113,9 +147,11 @@ fn mist_curtain_preflight_checks_bound_role_and_entrance_without_writes() -> Res
     other.session.channel = 92;
     other.session.loc = wire::town::Location::new(185, 2, 0, 0);
     assert_eq!(other.mist_curtain_preflight(&app)?, None);
+    assert!(!other.mist_curtain_selection_preflight(&app, gate, dungeon, Difficulty::Normal)?);
     let selected = other.session.selected;
     other.session.selected = Some(character);
     assert_eq!(other.mist_curtain_preflight(&app)?, None);
+    assert!(!other.mist_curtain_selection_preflight(&app, gate, dungeon, Difficulty::Normal)?);
     other.session.selected = selected;
     assert_eq!(client.mist_curtain_preflight(&app)?, Some(Area::Waiting));
     let resource = app.resources.mist.take();

@@ -75,6 +75,10 @@ fn v50_discovers_original_routes_without_selector_configuration() {
     assert!(missing.is_empty() && routes.len() > former.len());
     assert!(app.resources.catalog.island_entrance.allows(100, &[], &[]));
     assert!(!app.resources.catalog.island_entrance.allows(99, &[], &[]));
+    assert!(!app.resources.catalog.island_entrance.allows_channel_entry(100, &[21284], &[]));
+    assert!(!app.resources.catalog.island_entrance.allows_channel_entry(110, &[], &[21284]));
+    assert!(app.resources.catalog.island_entrance.allows_channel_entry(110, &[21284], &[]));
+    assert!(app.quest_progress_ids().any(|id| id == resources::quests::quest_progress_id(21284)));
     assert_eq!(app.resources.catalog.island_entrance.gate, 330);
 
     let (mut session, _) = login(&app, 11, 3);

@@ -626,7 +626,7 @@ impl App {
             noblesse.iter().flat_map(|entries| entries.iter().map(|entry| entry.quest))
         ).chain(
             storm_entrances.iter().flat_map(|entry| entry.completion_quest_ids())
-        ) {
+        ).chain(c.island_entrance.completion_quest_ids()) {
             let Ok(quest) = u16::try_from(id) else { continue };
             let progress = resources::quests::quest_progress_id(quest);
             if !quests.client_quests.contains(&progress)

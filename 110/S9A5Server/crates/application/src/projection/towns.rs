@@ -47,7 +47,7 @@ impl crate::ClientSession {
                 let recruit = entrance.recruit;
                 if region != (recruit.town, recruit.area)
                     || s.island.stage != game::legions::Stage::Recruiting
-                    || !entrance.allows(role.level, completed, active)
+                    || !entrance.allows_channel_entry(role.level, completed, active)
                 {
                     return None;
                 }
