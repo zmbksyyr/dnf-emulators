@@ -1204,6 +1204,18 @@ fn v50_story_13155_acknowledges_both_actors_after_the_four_followers() -> Result
     clear_escort(13155, 100002804, 100004969, 4, &[0, 1, 2, 3], &[6, 7], 13157)
 }
 
+#[test]
+#[ignore = "需要原生任务资源，核对 13438 开场两名演员与战斗随从"]
+fn v50_story_13438_checks_both_opening_actors_before_the_three_followers() -> Result<()> {
+    clear_escort(13438, 100002886, 100005569, 5, &[2, 3, 4], &[6, 7], 13439)
+}
+
+#[test]
+#[ignore = "需要原生任务资源，核对 13441 九名战斗随从和其余演出角色"]
+fn v50_story_13441_retires_nine_without_touching_the_actors() -> Result<()> {
+    clear_escort(13441, 100002889, 100005593, 19, &[9, 10, 11, 12, 13, 14, 15, 16, 17], &[], 13442)
+}
+
 fn clear_escort(
     id: u16, dungeon: u32, map: u32, boss: usize, group: &[u32], actors: &[usize], next: u16,
 ) -> Result<()> {
@@ -1217,7 +1229,9 @@ fn clear_escort(
     assert_eq!(room.boss_retirements, group);
     let extras = run.keys().iter().copied().zip(&room.monsters)
         .filter_map(|(k, m)| m.nonblocking.then_some(k)).collect::<Vec<_>>();
-    assert_eq!(actors.iter().filter(|&&i| room.monsters[i].boss).count(), usize::from(id != 13134));
+    let opening = matches!(id, 13134 | 13438);
+    let display = !opening && !actors.is_empty();
+    assert_eq!(actors.iter().filter(|&&i| room.monsters[i].boss).count(), usize::from(display));
     if id == 13147 {
         assert_eq!(room.monsters[boss].template, room.monsters[6].template);
     }
@@ -1248,7 +1262,7 @@ fn clear_escort(
             wire::solo::monster_drops(s.selected.unwrap(), actor_key, &[], &app.resources.items)?]);
         assert_eq!(s.solo, before);
     }
-    if id == 13134 {
+    if opening {
         check_exit(&mut s)?;
         assert!(s.solo.as_ref().unwrap().cleared.is_none());
     }
@@ -1257,7 +1271,7 @@ fn clear_escort(
     verify_group_retirement(&app, &mut s, d, boss, 0, group.len())?;
     query_combat_boss(&app, &mut s, combat, true)?;
     assert!(extras.iter().all(|k| !s.solo.as_ref().unwrap().defeated_actor(*k)));
-    if id == 13134 {
+    if !display {
         return settle_and_continue_story(&app, &mut s, id, next);
     }
     app.dispatch(&mut s, 46, &[], 103)?;
