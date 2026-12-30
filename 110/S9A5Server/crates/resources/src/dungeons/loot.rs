@@ -220,6 +220,28 @@ pub(super) fn load(
     ))
 }
 
+#[cfg(test)]
+pub(super) fn assert_seon_story_native_drop_group(
+    archive: &mut Archive, fields: &[(&str, &[Token])], items: &mut ItemCatalog,
+    route: &super::SoloDungeon, difficulty: u8,
+) -> Result<()> {
+    let mut tables = None;
+    let groups = DropGroups::load(archive, fields, &mut tables, &mut BTreeMap::new())?
+        .context("缺少剧情原生分组")?;
+    assert_eq!(groups.equipment, [10901]);
+    let gear = route.equipment_drops.as_ref().context("缺少剧情装备池")?;
+    let material = route.material_drops.as_ref().context("缺少剧情材料池")?;
+    let expected = groups.equipment_pool(&groups.equipment, items);
+    assert!(gear.normal.as_ref() == &expected && gear.ordinary.is_empty());
+    let expected = groups.materials(archive, items, &mut Materials::default())?
+        .context("缺少原生剧情材料池")?;
+    assert!(material.pool == expected);
+    let rates = DropRates::load(archive, usize::from(difficulty))?;
+    assert_eq!(material.rates[&110], rates.at(110, 1)?);
+    assert_eq!(gear.rates[&110], rates.at(110, 2)?);
+    Ok(())
+}
+
 fn gold_rows(archive: &mut Archive) -> Result<Vec<(u8, u32, u32)>> {
     let tokens = archive.read_tokens("etc/itemdropinfo_common.etc")?;
     let fields: Vec<_> = sections(&tokens).collect();

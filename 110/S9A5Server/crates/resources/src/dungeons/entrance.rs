@@ -17,7 +17,7 @@ pub(super) struct Rules {
     pub active_quests: Vec<u32>,
     pub maze_quest: Option<u32>,
     pub harlem: Option<Box<super::harlem::Requirements>>,
-    /// 神界普通副本由同一原始迷宫按每个开放档位单独装配名望与奖励表。
+    /// 神界原生固定档位及普通本名望；剧情追加档保持原任务门和准入规则。
     pub seon: Option<(u8, u32)>,
     pub storm: Option<Box<super::storm::Requirements>>,
 }
@@ -372,7 +372,7 @@ pub(super) fn discover(
     archive: &mut Archive,
     worlds: &mut Option<Worlds>,
     trace: bool,
-    mut visit: impl FnMut(&mut Archive, PvfDungeon, Rules, &[(&str, &[Token])]),
+    mut visit: impl FnMut(&mut Archive, PvfDungeon, Rules, &[(&str, &[Token])], Option<u32>),
 ) -> Result<usize> {
     let mut skipped = 0;
     let worlds = Worlds::cached(archive, worlds)?;
@@ -470,12 +470,16 @@ pub(super) fn discover(
                 if connection.is_empty() && rules.dungeon_quests.is_empty() && !rules.active_quests.is_empty() {
                     continue;
                 }
+                let direct_story = match rules.active_quests.as_slice() {
+                    [quest] if rules.dungeon_quests.is_empty() => Some(*quest),
+                    _ => None,
+                };
                 let mut rules = rules.clone();
                 match rules.bind_maze(archive, *id, connection, quest_list) {
                     Ok(()) => visit(archive, PvfDungeon {
                         id: *id, town: *town, area: *area, selection: 0, maze,
                         drops: BTreeMap::new(), clear_experience: None,
-                    }, rules, &sections),
+                    }, rules, &sections, direct_story),
                     Err(error) => {
                         skipped += 1;
                         if trace {

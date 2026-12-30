@@ -326,6 +326,7 @@ impl SoloDungeon {
     /// 神界普通菜单展示当前城镇门的全部已装配档位，入图仍另查本图任务与名望。
     pub fn visible_on_seon_menu(&self, level: u8, completed: &[u32], active: &[u32]) -> bool {
         self.entrance.seon.is_some()
+            && self.story_quest().is_none()
             && level >= self.minimum_level
             && self.entrance.town_quests.allows(completed, active)
     }

@@ -55,7 +55,7 @@ fn v50_circulation_discovers_each_ordinary_maze_and_preserves_its_gate() -> Resu
         &mut archive,
         &mut None,
         false,
-        |arc, source, rules, fields| {
+        |arc, source, rules, fields, _| {
             if !matches!(
                 (source.id, source.town, source.area),
                 (7151, 9, 1) | (7153, 14, 2)

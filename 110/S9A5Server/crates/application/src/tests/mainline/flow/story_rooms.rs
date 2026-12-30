@@ -70,6 +70,112 @@ fn reach_room(app: &App, s: &mut Session, d: &SoloDungeon, target: usize) -> Res
 }
 
 #[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对神界剧情 Q21232 原任务及实际 d2/d3"]
+fn v50_seon_story_21232_enters_two_native_difficulties_and_preserves_the_run() -> Result<()> {
+    const QUEST: u16 = 21232;
+    const DUNGEON: u32 = 100003391;
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(PvfConfig { path: std::env::var_os("S9A5_PVF_INPUT").context("缺少 PVF")?.into() }),
+        ..Config::default()
+    })?;
+    let role = app.db.role_at_slot(1)?;
+    let history: Vec<_> = sweep::prior(&app.resources.quests.native_quests, QUEST, role.job, role.grow)
+        .into_iter().map(u32::from).collect();
+    assert!(history.contains(&21231) && history.contains(&21194));
+    *app.wire.characters[1].town.iter_mut().find(|p| p.id == 342).unwrap() = quests::completed(&history)?;
+    // 用旧测试角色的名望底值满足原 QST 前置；不改变任务接取或剧情名望机制。
+    app.resources.catalog.fame = 23259;
+    let permission = |packets: &[wire::Packet]| {
+        packets.iter().filter(|packet| packet.kind == 0 && packet.id == 5)
+            .flat_map(|packet| packet.body[2..].chunks_exact(5))
+            .find(|row| wire::u32at(row, 0).ok() == Some(DUNGEON)).map(|row| row[4])
+    };
+    let travel = |s: &mut Session| {
+        let mut region = [0; 13];
+        region[..4].copy_from_slice(&168u32.to_le_bytes());
+        region[4..8].copy_from_slice(&7u32.to_le_bytes());
+        app.dispatch(s, 36, &region, 100)
+    };
+    let mut entry = [0; 25];
+    entry[..4].copy_from_slice(&DUNGEON.to_le_bytes());
+    entry[4] = 2;
+    entry[16..20].copy_from_slice(&u32::from(QUEST).to_le_bytes());
+    let (mut s, _) = login(&app, 11, 1);
+    assert_eq!(permission(&travel(&mut s)?), None);
+    assert_eq!(permission(&app.dispatch(&mut s, 15, &[0; 4], 100)?), None);
+    assert!(app.dispatch(&mut s, 16, &entry, 100).is_err());
+    app.dispatch(&mut s, 132, &[], 100)?;
+    assert_eq!(s.town_region(), Some((168, 7)));
+    let mut accept = 31u16.to_le_bytes().to_vec();
+    accept.extend(QUEST.to_le_bytes());
+    let accepted = app.dispatch(&mut s, 31, &accept, 100)?;
+    assert!(accepted.iter().any(|packet| packet.kind == 1 && packet.id == 31 && packet.body.first() == Some(&1)));
+    let progress = app.db.progress(role.id, quest_progress_id(QUEST))?;
+    assert!(progress.accepted && !progress.claimed && progress.completed == 0);
+    let (completed, active) = app.entry_quest_states(role.id)?;
+    assert!(completed.contains(&21194) && completed.contains(&21231) && active.contains(&u32::from(QUEST)));
+    // 接取事务已经刷新当前区域的 N5。同区重复 C36 不会重新发送选图许可。
+    assert_eq!(permission(&accepted), Some(3));
+
+    let check_map = |packets: &[wire::Packet], map, actors| -> Result<()> {
+        let packet = packets.iter().find(|p| p.kind == 0 && p.id == 29).context("缺少剧情 N29")?;
+        assert_eq!((wire::u32at(&packet.body, 32)?, packet.body[36]), (map, actors));
+        assert!(packet.body[37..37 + usize::from(actors) * 22].chunks_exact(22).all(|row| row[12] == 110));
+        Ok(())
+    };
+    for difficulty in [2, 3] {
+        entry[4] = difficulty;
+        let opened = app.dispatch(&mut s, 15, &[0; 4], 101)?;
+        assert_eq!(permission(&opened), Some(3));
+        let mut wrong = entry;
+        wrong[4] = 4;
+        assert!(app.dispatch(&mut s, 16, &wrong, 101).is_err());
+        wrong = entry;
+        wrong[16..20].copy_from_slice(&21231u32.to_le_bytes());
+        assert!(app.dispatch(&mut s, 16, &wrong, 101).is_err());
+        assert!(app.db.solo_run(role.id, DUNGEON)?.is_none());
+        let entered = app.dispatch(&mut s, 16, &entry, 102)?;
+        assert!(entered.contains(&wire::a(16, [1])));
+        let start = entered.iter().find(|p| p.id == 28).context("缺少剧情 N28")?;
+        assert_eq!((wire::u32at(&start.body, 0)?, start.body[4], start.body[7]), (DUNGEON, difficulty, 0));
+        let route = app.frozen_solo_route(s.solo.as_ref().unwrap()).unwrap();
+        assert_eq!(route.story_quest(), Some(u32::from(QUEST)));
+        assert_eq!(s.solo.as_ref().unwrap().current_map(), 100009820);
+        app.dispatch(&mut s, 37, &[], 102)?;
+        for (key, actor) in targets(&app, &s) {
+            defeat_actor(&app, &mut s, key, actor)?;
+        }
+        let mut room = [0; 118];
+        check_map(&app.dispatch(&mut s, 45, &room, 102)?, 100009821, 13)?;
+        app.dispatch(&mut s, 37, &[], 102)?;
+        room[10] = 1;
+        let mut next = app.dispatch(&mut s, 45, &room, 103)?;
+        for (key, actor) in targets(&app, &s) {
+            next.extend(defeat_actor(&app, &mut s, key, actor)?);
+        }
+        check_map(&next, 100009826, 15)?;
+        let saved = app.db.solo_run(role.id, DUNGEON)?.context("缺少剧情原局")?;
+        assert_eq!((saved.current_map(), saved.difficulty), (100009826, difficulty));
+        assert!(saved.cleared.is_none());
+        (s, _) = login(&app, 11, 1);
+        travel(&mut s)?;
+        app.dispatch(&mut s, 15, &[0; 4], 104)?;
+        wrong = entry;
+        wrong[4] = if difficulty == 2 { 3 } else { 2 };
+        assert!(app.dispatch(&mut s, 16, &wrong, 104).is_err());
+        assert_eq!(app.db.solo_run(role.id, DUNGEON)?.as_ref(), Some(&saved));
+        check_map(&app.dispatch(&mut s, 16, &entry, 104)?, 100009826, 15)?;
+        assert_eq!(s.solo.as_ref().unwrap().id, saved.id);
+        app.dispatch(&mut s, 42, &[], 105)?;
+        assert!(app.db.solo_run(role.id, DUNGEON)?.is_none());
+        let progress = app.db.progress(role.id, quest_progress_id(QUEST))?;
+        assert!(progress.accepted && !progress.claimed && progress.completed == 0);
+    }
+    Ok(())
+}
+
+#[test]
 #[ignore = "需要 S9A5_PVF_INPUT，核对 6305 末房两次击杀间的同格切层"]
 fn v50_story_6305_waits_for_both_targets_before_switching() -> Result<()> {
     let (app, mut s) = story_start(6305, 90)?;

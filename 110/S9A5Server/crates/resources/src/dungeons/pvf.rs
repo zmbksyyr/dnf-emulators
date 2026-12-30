@@ -11,6 +11,7 @@ mod tournament;
 mod maps;
 mod grid;
 mod seon;
+mod seon_story;
 mod sudden;
 pub mod advanced;
 pub mod harlem;
@@ -103,7 +104,7 @@ impl<'a> DungeonLoader<'a> {
         let paths = trace.then(|| self.archive.shared_list("list/dungeon.lst")).transpose()?;
         let mut details = Vec::new();
         let mut skipped_layouts = 0;
-        let skipped_entries = super::entrance::discover(self.archive, &mut self.worlds, trace, |archive, source, rules, sections| {
+        let skipped_entries = super::entrance::discover(self.archive, &mut self.worlds, trace, |archive, source, rules, sections, direct_story| {
             let variants = if seon::dedicated(sections) {
                 match seon::requirements(archive, &source, rules, sections, &mut self.preparation.seon_fame) {
                     Ok(variants) => variants,
@@ -113,9 +114,24 @@ impl<'a> DungeonLoader<'a> {
                         return;
                     }
                 }
-            } else { vec![rules] };
+            } else {
+                let mut variants = vec![rules.clone()];
+                match seon_story::requirements(archive, &source, &rules, sections, direct_story) {
+                    Ok(extra) => variants.extend(extra),
+                    Err(error) => {
+                        skipped_layouts += 1;
+                        if trace { details.push(format!("保留神界剧情 {} 的原档，追加档不可用: {error:#}", source.id)); }
+                    }
+                }
+                variants
+            };
             for rules in variants {
                 let key = (source.id, source.maze, rules.maze_quest, rules.seon.map(|(difficulty, _)| difficulty));
+                // 只为已经能够正确装配的原有剧情迷宫追加难度，不靠新档旁路原布局校验。
+                if rules.maze_quest.is_some() && rules.seon.is_some()
+                    && !matches!(layouts.get(&(source.id, source.maze, rules.maze_quest, None)), Some(Some(_))) {
+                    continue;
+                }
                 if let Some(index) = layouts.get(&key) {
                     if let Some(index) = index {
                         let mut route = accepted[*index].clone();
@@ -156,16 +172,17 @@ impl<'a> DungeonLoader<'a> {
                 }
             }
         })?;
-        // N5 公布的是最高连续可选档位。五档未能全部装配的神界入口保持关闭。
+        // N5 公布最高连续可选档位。普通五档不齐保持关闭，剧情追加三档不齐保留原 d0。
         let mut installed = BTreeMap::<_, u8>::new();
         for route in &accepted {
             if let Some((difficulty, _)) = route.entrance.seon {
-                *installed.entry((route.id, route.town, route.area)).or_default() |= 1 << difficulty;
+                *installed.entry((route.id, route.town, route.area, route.maze, route.story_quest())).or_default() |= 1 << difficulty;
             }
         }
         accepted.retain(|route| route.entrance.seon.is_none()
-            || installed[&(route.id, route.town, route.area)] == 0b1_1111);
-        skipped_layouts += installed.values().filter(|&&mask| mask != 0b1_1111).count();
+            || installed[&(route.id, route.town, route.area, route.maze, route.story_quest())]
+                == if route.story_quest().is_some() { 0b1110 } else { 0b1_1111 });
+        skipped_layouts += installed.iter().filter(|(key, mask)| **mask != if key.4.is_some() { 0b1110 } else { 0b1_1111 }).count();
         self.skipped = skipped_entries + skipped_layouts;
         // Keep entrance diagnostics ahead of route diagnostics even when reading each DGN once.
         for message in details {
@@ -242,7 +259,7 @@ impl SoloDungeon {
         };
         let selected;
         let sections = if let Some((difficulty, _)) = entrance.seon {
-            ensure!(seon::dedicated(sections), "专用神界难度与原生类型不符");
+            ensure!(seon::dedicated(sections) == entrance.maze_quest.is_none(), "神界难度与原生类型不符");
             selected = seon::select_drop_group(sections, difficulty)?;
             selected.as_slice()
         } else {
@@ -397,7 +414,7 @@ impl SoloDungeon {
         } else {
             door_grid(doors, width, height)?
         };
-        if entrance.storm.is_some() || entrance.seon.is_some() {
+        if entrance.storm.is_some() || entrance.seon.is_some() && entrance.maze_quest.is_none() {
             check_door_cells(&grid, width, &cells)?;
         }
         let sudden = placements.iter().any(|(path, _, _)| path.contains("/suddendungeonmissionsystem/"));
@@ -655,6 +672,9 @@ impl SoloDungeon {
         }
         ordered.extend(rooms.into_values());
         ordered.push(last);
+        let story_rates = if entrance.seon.is_some() && entrance.maze_quest.is_some() {
+            Some(seon_story::clear_rates(header)?)
+        } else { None };
         let [clear_experience, higher_clear_experience @ ..] = config.clear_experience.map(|value| [value; 5]).unwrap_or_else(|| {
             if storm_no_exp || entrance.storm.as_ref().is_some_and(|s| s.stage.disable_clear_reward)
                 || header.iter().chain(maze).any(|(tag, _)| matches!(*tag, "[disable exp]" | "[no experience monster and result]"))
@@ -663,7 +683,7 @@ impl SoloDungeon {
             {
                 return [0; 5];
             }
-            preparation.experience.map_or([0; 5], |rules| rules.amounts(config.id, basis, header))
+            preparation.experience.map_or([0; 5], |rules| rules.amounts(config.id, basis, header, story_rates))
         });
         let (material_drops, gold_drops, equipment_drops) = if tutorial.is_some() || tournament {
             (None, None, None)
