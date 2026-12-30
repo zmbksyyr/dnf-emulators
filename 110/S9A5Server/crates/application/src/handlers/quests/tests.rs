@@ -1078,8 +1078,12 @@ fn v50_settled_story_payout_uses_new_gear_and_wallet_once() -> Result<()> {
     let (mut s, _, _, body) = prepare(3526, 3)?;
     s.solo.as_mut().unwrap().settled = false;
     assert_eq!(app.dispatch(&mut s, 34, &body, 103)?[1].id, 13);
-    let (mut s, _, _, body) = prepare(13130, 3)?;
-    assert_eq!(app.dispatch(&mut s, 34, &body, 103)?[1].id, 13);
+    let (mut s, character, _, body) = prepare(13130, 3)?;
+    let balance = app.db.assets(character)?.gold;
+    let conditional = app.dispatch(&mut s, 34, &body, 103)?;
+    assert_eq!(conditional[1].id, 13);
+    assert!(!conditional.iter().any(|p| p.id == 14));
+    assert_eq!(app.db.assets(character)?.gold, balance);
     let (mut s, character, _, body) = prepare(3170, 2)?;
     let plain = app.dispatch(&mut s, 34, &body, 103)?;
     assert_eq!(plain[1].id, 13);

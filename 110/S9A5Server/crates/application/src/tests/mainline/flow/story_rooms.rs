@@ -194,9 +194,9 @@ fn v50_town_12945_claims_equipment_after_reselection() -> Result<()> {
     })?);
     let catalog = &app.resources.quests.native_quests;
     let q = catalog.get(12945).unwrap();
-    for id in [3168, 13130, 13351] {
+    for id in [3168, 13351] {
         let other = catalog.get(id).unwrap();
-        assert!(!other.fixed_story_accessories);
+        assert!(!other.fixed_story_accessories && !other.fixed_story_special_equipment);
         assert!(catalog.gold(other, other.level.0).unwrap() > 0);
     }
     assert!(q.fixed_story_accessories);

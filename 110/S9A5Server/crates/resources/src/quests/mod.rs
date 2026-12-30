@@ -62,6 +62,7 @@ pub struct Quest {
     gold_multiple: u32,
     item_only_reward: bool,
     pub fixed_story_accessories: bool,
+    pub fixed_story_special_equipment: bool,
     difficulty: String,
     reward_uses_role_level: bool,
 }
@@ -463,7 +464,7 @@ impl Catalog {
             && matches!(quest.objective, Objective::Meet(_) | Objective::ReachTown(_))
             && quest.npc_range.is_none() && quest.meeting_guide.is_none()
             && quest.dungeon_movie.is_none() && quest.question_choices == 0;
-        if town_items || quest.fixed_story_accessories {
+        if town_items || quest.fixed_story_accessories || quest.fixed_story_special_equipment {
             return Some(0);
         }
         let gold = amount.checked_mul(i64::from(percent))? / 100;
@@ -1170,17 +1171,20 @@ impl Quest {
         let item_only_reward = gold.is_none() && !fields.contains_key("[gold multiple]")
             && text(field("[reward type]")) == Some("[item]")
             && (!grants.is_empty() || !character_rewards.is_empty());
-        // 同一人委托并验收的清图主线，奖励恰好是项链、手镯、戒指各一件。
-        let fixed_story_accessories = item_only_reward && epic && target_count == 1
-            && matches!(objective, Objective::Battle(SoloObjective::ClearMap { .. }))
-            && complete_npc == Some(accept_npc) && !fields.contains_key("[episode town use]")
-            && minimum_room_transitions == 0 && dungeon_movie.is_none() && meeting_guide.is_none()
+        let fixed_slots = |slots: [u8; 3]| item_only_reward && epic && target_count == 1
+            && !fields.contains_key("[episode town use]") && dungeon_movie.is_none() && meeting_guide.is_none()
             && npc_range.is_none() && awakening.is_none() && question_choices == 0
-            && character_rewards.is_empty() && grants.len() == 3
-            && (7..=9).all(|slot| grants.iter().any(|reward| reward.quantity == 1
+            && character_rewards.is_empty() && grants.len() == slots.len()
+            && slots.into_iter().all(|slot| grants.iter().any(|reward| reward.quantity == 1
                 && items.get(reward.template).is_ok_and(|item| {
                     item.equipment_slot == Some(slot) && item.ordinary_shop_equipment()
                 })));
+        // 只有同一人委托并验收的清图首饰任务开放赛丽亚房间交付。
+        let fixed_story_accessories = matches!(objective, Objective::Battle(SoloObjective::ClearMap { .. }))
+            && complete_npc == Some(accept_npc) && minimum_room_transitions == 0 && fixed_slots([7, 8, 9]);
+        // 过门达标后直接领取辅助装备、魔法石与耳环，不改变其他清图任务的交付资格。
+        let fixed_story_special_equipment = matches!(objective, Objective::Battle(SoloObjective::Clear { .. }))
+            && complete_npc.is_none() && minimum_room_transitions > 0 && fixed_slots([10, 11, 13]);
         let quest = Self {
             progress: Milestone {
                 id: quest_progress_id(id),
@@ -1232,6 +1236,7 @@ impl Quest {
             gold_multiple: u32::try_from(scalar(field("[gold multiple]"), 100)?).ok()?,
             item_only_reward,
             fixed_story_accessories,
+            fixed_story_special_equipment,
             difficulty: field("[difficulty]")
                 .first()
                 .and_then(|token| {
@@ -2021,6 +2026,48 @@ mod tests {
         assert_eq!(catalog.gold(&guided, 1), Some(200));
         guided.meeting_guide = None;
         assert_eq!(catalog.gold(&guided, 1), Some(0));
+    }
+
+    #[test]
+    fn fixed_story_special_equipment_requires_transitions_and_no_gold_row() {
+        let field = |s: &str| Token { kind: 3, value: 0, text: Some(s.into()) };
+        let word = |s: &str| Token { kind: 6, value: 0, text: Some(s.into()) };
+        let int = |value| Token { kind: 0, value, text: None };
+        let items = ItemCatalog::parse(br#"[
+            {"template":10,"name":"support","max_stack":1,"equipment_slot":10,"client_equipment":{"template":10,"durability":30}},
+            {"template":11,"name":"stone","max_stack":1,"equipment_slot":11,"client_equipment":{"template":11,"durability":30}},
+            {"template":13,"name":"earring","max_stack":1,"equipment_slot":13,"client_equipment":{"template":13,"durability":30}}
+        ]"#).unwrap();
+        let catalog = Catalog {
+            rewards: Some(RewardTable {
+                gold: vec![0, 200], basic: 100, experience: vec![], difficulty: BTreeMap::new(),
+                penalties: [[10, 20, 50]; 2], epic_penalties: None,
+            }),
+            ..Catalog::default()
+        };
+        let reward = |count, npc, tail: &[Token]| {
+            let mut data = vec![
+                field("[grade]"), word("[epic]"), field("[level]"), int(1), int(110),
+                field("[type]"), word("[condition under clear]"), field("[sub type]"), int(11),
+                field("[npc index]"), int(1), field("[complete npc index]"), int(npc),
+                field("[int data]"), int(3), int(-1), int(count), field("[dungeon info]"), int(3), int(-1),
+                field("[name]"), word("gear"), field("[reward type]"), word("[item]"),
+                field("[reward int data]"), int(13), int(1), int(10), int(1),
+            ];
+            data.extend_from_slice(tail);
+            let q = Quest::parse(41, &data, &items, &BTreeMap::new()).unwrap();
+            assert!(!q.fixed_story_accessories);
+            (q.fixed_story_special_equipment, catalog.gold(&q, 1).unwrap())
+        };
+        let last = [int(11), int(1)];
+        assert_eq!(reward(7, -1, &last), (true, 0));
+        assert_eq!(reward(-1, -1, &last), (false, 200));
+        assert_eq!(reward(7, 2, &last), (false, 200));
+        assert_eq!(reward(7, -1, &[int(10), int(1)]), (false, 200));
+        assert_eq!(reward(7, -1, &[int(11), int(2)]), (false, 200));
+        assert_eq!(reward(7, -1, &[int(11), int(1), int(0), int(0)]), (false, 200));
+        assert_eq!(reward(7, -1, &[int(11), int(1), int(0), int(40)]), (false, 40));
+        assert_eq!(reward(7, -1, &[int(11), int(1), field("[gold multiple]"), int(50)]), (false, 100));
     }
 
     #[test]
