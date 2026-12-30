@@ -1249,6 +1249,27 @@ fn v50_story_13480_waits_for_three_enemies_before_retiring_fourteen() -> Result<
     clear_escort(13480, 100002925, 100005881, 4, &[5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18], &[0], 13481)
 }
 
+#[test]
+#[ignore = "需要原生任务资源，核对 21172 六名随从与场景对象的退场区别"]
+fn v50_story_21172_retires_six_without_counting_the_dummy() -> Result<()> {
+    let (app, mut s) = story_start_from(21172, 110, 3, None)?;
+    let (d, _, _) = enter_battle(&app, &mut s, 21172, 100003343)?;
+    reach_room(&app, &mut s, d, d.rooms.len() - 1)?;
+    let run = s.solo.as_ref().unwrap();
+    let room = &d.rooms[run.room];
+    assert_eq!(run.current_map(), 100009012);
+    assert_eq!(room.boss_retirements, [1, 2, 4, 5, 6, 7]);
+    assert_eq!(room.monsters[3].template, 75099);
+    let dummy = run.keys()[3];
+    verify_group_retirement(&app, &mut s, d, 0, 0, 6)?;
+    assert!(!s.solo.as_ref().unwrap().defeated_actor(dummy));
+    let hero = s.selected.unwrap();
+    let progress = app.db.progress(hero, quest_progress_id(21172))?;
+    reject_scripted_actor(&app, &mut s, d, 3)?;
+    assert_eq!(app.db.progress(hero, quest_progress_id(21172))?, progress);
+    settle_and_continue_story(&app, &mut s, 21172, 21173)
+}
+
 fn clear_escort(
     id: u16, dungeon: u32, map: u32, boss: usize, group: &[u32], actors: &[usize], next: u16,
 ) -> Result<()> {
@@ -1909,7 +1930,8 @@ fn reject_scripted_actor(app: &App, s: &mut Session, d: &SoloDungeon, ordinal: u
     let (key, actor) = run.keys().iter().copied().zip(run.current_monsters(&d.rooms[run.room]))
         .find(|(_, actor)| actor.ordinal == ordinal && !actor.ai_character)
         .context("当前地图缺少指定演出对象")?;
-    assert!(actor.cinematic_retirement && actor.nonblocking);
+    assert!(actor.nonblocking);
+    assert_eq!(actor.cinematic_retirement, run.current_map() != 100009012);
     assert_eq!(actor.boss, run.current_map() == 100004593 && ordinal == 1);
     let before = run.clone();
     let assets = app.db.assets(hero)?;
