@@ -100,6 +100,11 @@ impl App {
             None if op == 1 && next.account.is_none() => self.login(&mut next, b, now)?,
             None => next.character_and_town_request(op, b, self, now)?,
         };
+        if let Some(entry) = &entry
+            && next.scene == Scene::Town && next.channel == 11
+            && let Some(alert) = self.with_mailbox_notice_read(&next, now, || self.mailbox_alarm(entry.role.id, now))? {
+            packets.push(alert);
+        }
         let tutorial_exit = s.solo.as_ref().and_then(|run| {
             if !(op == 42 || guide_complete) || !run.loaded {
                 return None;

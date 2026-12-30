@@ -180,6 +180,7 @@ impl Session {
 pub struct ClientSession {
     pub(crate) session: Session,
     recent: crate::replay::RecentRequests,
+    pub(crate) mail_subscription: Option<crate::handlers::mail::notify::MailSubscription>,
 }
 
 impl ClientSession {
@@ -187,6 +188,7 @@ impl ClientSession {
         Self {
             session: Session::new(channel, port),
             recent: Default::default(),
+            mail_subscription: None,
         }
     }
 
@@ -211,13 +213,17 @@ impl ClientSession {
         now: u64,
     ) -> Result<Vec<Packet>> {
         // 先让领取事务回滚，拒绝包不进入已提交回执，腾格后允许原请求重试。
-        match self.recent.dispatch(app, &mut self.session, op, seq, body, now) {
+        let result = match self.recent.dispatch(app, &mut self.session, op, seq, body, now) {
             Err(err) if op == 34 && err.is::<crate::handlers::quests::QuestEquipmentBagFull>() => {
                 crate::diagnostics::reject("validate", "quest_equipment_bag_full");
                 Ok(vec![wire::quests::equipment_bag_full()])
             }
             result => result,
+        };
+        if result.is_ok() {
+            self.sync_mail_subscription(app);
         }
+        result
     }
 
     pub fn deadline(&self) -> Option<u64> {
@@ -225,6 +231,7 @@ impl ClientSession {
             .solo_death_deadline()
             .into_iter()
             .chain(self.session.trade_unlock_deadline)
+            .chain(self.mailbox_deadline())
             .min()
     }
 
@@ -234,6 +241,9 @@ impl ClientSession {
         if let Some(packets) = app.expire_solo_death(&mut self.session, now)? {
             return Ok(Some(packets));
         }
-        app.expire_trade_unlocks(&mut self.session, now)
+        if let Some(packets) = app.expire_trade_unlocks(&mut self.session, now)? {
+            return Ok(Some(packets));
+        }
+        self.take_mailbox_notice(app, now)
     }
 }

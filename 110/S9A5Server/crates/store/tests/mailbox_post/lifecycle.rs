@@ -2,6 +2,173 @@ use super::*;
 use s9_store::mailbox::page;
 
 #[test]
+fn mailbox_equipment_originals_survive_atomic_post_claim_and_expiry() -> Result<()> {
+    const NOW: u64 = 10;
+    let (file, a, b, _) = fixture("equipment-originals", 3)?;
+    // 仓储层只验证真实候选差量，装备模板资格由应用的资源目录负责。
+    let before = a.edit_assets(1, a.asset_revision(1)?, |bag, _| {
+        bag.gold = 20_000;
+        bag.items[0].template = 31062;
+        bag.items[0].origin_character = 3;
+        bag.items[0].quantity = 1;
+        bag.items[0].position = Position::bag(0)?;
+        bag.items[0].durability = Some(18);
+        bag.items[0].trade_lock_until = Some(NOW);
+        bag.items[1].template = 400070176;
+        bag.items[1].quantity = 1;
+        bag.items[1].position = Position::bag(1)?;
+        Ok(())
+    })?;
+    let receiver = b.edit_assets(2, b.asset_revision(2)?, |bag, _| {
+        bag.items.push(Item {
+            id: bag.next_item_id,
+            origin_character: 2,
+            template: 903,
+            quantity: 1,
+            position: Position::bag(0)?,
+            durability: Some(7),
+            metadata: serde_json::Value::Null,
+            sort_locked: false,
+            trade_lock_until: None,
+        });
+        bag.next_item_id += 1;
+        Ok(())
+    })?;
+    let offers: Vec<_> = before.items[..2].iter().map(|item| StackOffer {
+        character: 1,
+        revision: before.revision,
+        slot: item.position.slot,
+        origin_character: item.origin_character,
+        id: item.id,
+        template: item.template,
+        stack: item.quantity,
+        quantity: 1,
+    }).collect();
+    let db = Connection::open(&file.0)?;
+    let request = Draft { gold: 10_000, ..draft("equipment-originals") };
+    let debit_gear = |bag: &mut Assets, offer| -> Result<Item> {
+        let mut item = debit(bag, offer)?;
+        item.trade_lock_until = None;
+        Ok(item)
+    };
+    let unchanged = || -> Result<()> {
+        assert_eq!(a.assets(1)?, before);
+        assert_eq!(b.assets(2)?, receiver);
+        assert!(a.mailbox(1, NOW)?.is_empty() && b.mailbox(2, NOW)?.is_empty());
+        for table in ["mailbox_letters", "mailbox_parts", "player_mail"] {
+            assert_eq!(count(&db, table)?, 0);
+        }
+        Ok(())
+    };
+    // 即使扣物回调主动清标，未到期的原件仍不可寄。
+    assert!(a.post_player_letter(&request, before.revision, &offers, NOW - 1, debit_gear,
+        |_, _, _, _| unreachable!()).is_err());
+    unchanged()?;
+    for edit in [
+        (|_: &mut Assets, item: &mut Item| item.id += 50) as fn(&mut Assets, &mut Item),
+        |_, item| item.durability = Some(60),
+        |bag, _| bag.items[0].quantity += 1,
+    ] {
+        // 第一件已经正确扣出，第二件候选造假仍须回滚整封和当日额度。
+        assert!(a.post_player_letter(&request, before.revision, &offers, NOW,
+            |bag, offer| {
+                let mut item = debit_gear(bag, offer)?;
+                if offer.slot == 1 { edit(bag, &mut item); }
+                Ok(item)
+            }, |_, _, _, _| unreachable!()).is_err());
+        unchanged()?;
+    }
+    // 达到当日精确上限的一笔寄件仍能成功，证明此前失败未占额度。
+    assert!(a.post_player_letter(&request, before.revision, &offers, NOW, debit_gear,
+        |_, _, _, _| Ok(()))?);
+    let paid = a.assets(1)?;
+    assert_eq!(paid.gold, before.gold - 10_050);
+    assert_eq!(paid.items, before.items[2..]);
+    assert_eq!(paid.next_item_id, before.next_item_id);
+    assert_eq!(b.assets(2)?, receiver);
+    let excess = Draft { gold: 1, ..draft("equipment-quota-excess") };
+    assert!(a.post_player_letter(&excess, paid.revision, &[], NOW, |_, _| unreachable!(),
+        |_, _, _, _| unreachable!()).unwrap_err().is::<s9_store::mailbox::DailyLimit>());
+    assert_eq!(a.assets(1)?, paid);
+    assert!(!a.post_player_letter(&request, before.revision, &offers, NOW,
+        |_, _| unreachable!(), |_, _, _, _| unreachable!())?);
+    assert_eq!(count(&db, "mailbox_letters")?, 1);
+    assert_eq!(count(&db, "mailbox_parts")?, 3);
+    assert_eq!(count(&db, "player_mail")?, 2);
+    let pending = b.mailbox(2, NOW)?;
+    let claims: Vec<_> = pending[0].claims().map(|(part, _)| part).collect();
+    let keys: Vec<_> = claims.iter().map(|part| part.key).collect();
+    assert_eq!(keys.len(), 2);
+    let mut originals = before.items[..2].to_vec();
+    originals[0].trade_lock_until = None;
+    for (part, item) in claims.iter().zip(&originals) {
+        assert_eq!(part.contents, Contents::Escrow(item.clone()));
+    }
+    let receive_gear = |role: &Role, bag: &mut Assets, contents: &Contents| -> Result<()> {
+        let Contents::Escrow(mut item) = contents.clone() else {
+            return receive(role, bag, contents);
+        };
+        item.position = (0..game::inventory::BAG_EQUIPMENT_PAGE)
+            .map(|slot| Position::bag(slot).unwrap())
+            .find(|pos| !bag.items.iter().any(|other| other.position == *pos))
+            .unwrap();
+        bag.items.push(item);
+        bag.items.sort_by_key(|item| item.position);
+        Ok(())
+    };
+    for edit in [
+        (|bag: &mut Assets| bag.items[2].id += 50) as fn(&mut Assets),
+        |bag| bag.items[2].durability = Some(60),
+        |bag| bag.items[0].durability = Some(8),
+        |bag| {
+            bag.items[2].position = bag.items[0].position;
+            bag.items[0].position.slot = 3;
+        },
+    ] {
+        // 第二件入包失败须连同第一件和伴随金币及已读状态全部回滚。
+        assert!(b.extract_mailbox::<()>(2, &keys, NOW, |role, bag, contents| {
+            receive_gear(role, bag, contents)?;
+            if matches!(contents, Contents::Escrow(item) if item.template == 400070176) { edit(bag); }
+            Ok(())
+        }, |_, _, _, _, _| unreachable!()).is_err());
+        assert_eq!(b.assets(2)?, receiver);
+        assert_eq!(a.assets(1)?, paid);
+        assert_eq!(b.mailbox(2, NOW)?, pending);
+    }
+    b.extract_mailbox(2, &keys[..1], NOW, receive_gear, |_, _, _, _, _| Ok(()))?;
+    let claimed = b.assets(2)?;
+    originals[0].position = Position::bag(1)?;
+    assert_eq!(claimed.items, [receiver.items[0].clone(), originals[0].clone()]);
+    assert_eq!(claimed.gold, receiver.gold + 10_000);
+    assert_eq!(claimed.next_item_id, receiver.next_item_id);
+    assert!(b.extract_mailbox(2, &keys[..1], NOW, receive_gear, |_, _, _, _, _| Ok(())).is_err());
+    assert_eq!(b.assets(2)?, claimed);
+
+    assert!(b.mailbox(2, request.expires_at)?.is_empty());
+    assert!(b.extract_mailbox(2, &keys[1..], request.expires_at, receive_gear,
+        |_, _, _, _, _| Ok(())).is_err());
+    let returns = a.mailbox(1, request.expires_at)?;
+    let returned = &returns[0].attachments[0];
+    assert_eq!(returned.contents, Contents::Escrow(originals[1].clone()));
+    assert_ne!(returned.key, keys[1]);
+    a.extract_mailbox(1, &[returned.key], request.expires_at, receive_gear,
+        |_, _, _, _, _| Ok(()))?;
+    let saved = a.assets(1)?;
+    originals[1].position = Position::bag(0)?;
+    assert_eq!(saved.items, [originals[1].clone(), paid.items[0].clone()]);
+    assert_eq!(saved.gold, paid.gold);
+    assert_eq!(saved.next_item_id, paid.next_item_id);
+    drop((a, b));
+    let (a, b) = open(&file)?;
+    assert_eq!(a.assets(1)?, saved);
+    assert_eq!(b.assets(2)?, claimed);
+    assert!(a.extract_mailbox(1, &[returned.key], request.expires_at, receive_gear,
+        |_, _, _, _, _| Ok(())).is_err());
+    assert_eq!(a.assets(1)?, saved);
+    Ok(())
+}
+
+#[test]
 fn mailbox_same_account_partial_claim_replay_expiry_and_deletion() -> Result<()> {
     let (file, a, b, mut offers) = fixture("sibling-return", 2)?;
     offers[1].quantity = 2;

@@ -102,6 +102,8 @@ pub struct ItemDefinition {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     free_transfer: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    mail_equipment: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bind_on_equip: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub discard_blocked: bool,
@@ -372,6 +374,20 @@ impl ItemDefinition {
             && !self.bind_on_equip
     }
 
+    /// 仅完整原生普通装备资源可授予许可；实际实例与所在槽位另行校验。
+    pub fn mailable_equipment(&self) -> bool {
+        self.mail_equipment
+            && self.pvf_wear.is_some()
+            && self.ordinary_shop_equipment()
+            && self.equipment_slot.is_some_and(|slot| matches!(slot, 0 | 2..=11 | 13))
+            && self.client_equipment.is_some_and(|gear| {
+                gear.template == self.template && gear.initial_growth_exp == 0
+            })
+            && !self.has_growth_options()
+            && self.epic_period_days.is_none()
+            && !self.bind_on_equip
+    }
+
     pub fn has_growth_options(&self) -> bool {
         self.custom_options.is_some() || self.client_equipment.is_some_and(|gear| gear.fixed_growth.is_some())
     }
@@ -607,6 +623,7 @@ impl ItemCatalog {
                 personal_warehouse_blocked: source.is_some_and(|item| item.personal_warehouse_blocked),
                 account_warehouse_allowed: source.is_some_and(|item| item.account_warehouse_allowed),
                 free_transfer: false,
+                mail_equipment: false,
                 bind_on_equip: source.is_some_and(|item| item.bind_on_equip),
                 discard_blocked: source.is_some_and(|item| item.discard_blocked),
                 warehouse_ticket: None,

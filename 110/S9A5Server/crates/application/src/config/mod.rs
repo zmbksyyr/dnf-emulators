@@ -36,6 +36,20 @@ pub struct Config {
     pub shared_materials: bool,
     #[serde(default)]
     pub features: Features,
+    pub mail_policy: Option<MailPolicy>,
+}
+
+/// 兼容寄件只有在部署方显式指定本服编号、有效期和报价后才启用。
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MailPolicy {
+    pub server: u8,
+    pub group: u8,
+    pub lifetime_seconds: u32,
+    pub base_fee: u32,
+    pub fee_per_item: u32,
+    pub gold_percent: u8,
+    pub gold_fee_cap: u32,
 }
 
 /// 仅供本机第二组频道使用。账号由服务端预置，登录请求只能核对身份。

@@ -62,7 +62,7 @@ impl Cache {
         Self {
             index: entry("paths1", false),
             base: entry("careers2", true),
-            gear: entry("items12", true),
+            gear: entry("items13", true),
         }
     }
 
@@ -256,7 +256,7 @@ mod tests {
             Ok(bytes)
         };
         let mut old = open();
-        old.gear.path = Some(dir.join(format!("v4-{digest}-items11.bin")));
+        old.gear.path = Some(dir.join(format!("v4-{digest}-items12.bin")));
         assert!(old.gear.load(read).is_none());
         old.publish(&ItemCatalog::parse(br#"[{"template":901,"name":"Ore","max_stack":10,
             "bag_page":"materials","client_material":901}]"#)?);
