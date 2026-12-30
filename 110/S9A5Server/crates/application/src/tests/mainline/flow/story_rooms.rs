@@ -182,6 +182,402 @@ fn v50_story_13561_switches_an_empty_layer_but_requires_the_last_target() -> Res
     Ok(())
 }
 
+fn quest_client(session: Session) -> crate::ClientSession {
+    let mut client = crate::ClientSession::new(session.channel, session.port);
+    client.session = session;
+    client
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12945 清图后回赛丽亚房间领取三件装备"]
+fn v50_town_12945_claims_equipment_after_reselection() -> Result<()> {
+    use wire::inventory;
+    let (app, mut s) = story_start(12945, 105)?;
+    let hero = s.selected.unwrap();
+    s.refresh_role(app.db.change(hero, |role| {
+        role.stage = 3;
+        Ok(role.clone())
+    })?);
+    let catalog = &app.resources.quests.native_quests;
+    let q = catalog.get(12945).unwrap();
+    for id in [3168, 13351] {
+        let other = catalog.get(id).unwrap();
+        assert!(!other.fixed_story_accessories && !other.fixed_story_special_equipment);
+        assert!(catalog.gold(other, other.level.0).unwrap() > 0);
+    }
+    assert!(q.fixed_story_accessories);
+    assert_eq!(catalog.gold(q, 105), Some(0));
+    let [lo, hi] = 12945u16.to_le_bytes();
+    let claim = [34, 0, lo, hi, 255, 255, 1, 0, 255, 255];
+    s.loc = Location::new(38, 1, 1, 1);
+    assert!(app.dispatch(&mut s, 34, &claim, 100).is_err());
+    battle(&app, &mut s, 12945, 100002766)?;
+    let run = s.solo.as_ref().unwrap();
+    assert!(run.settled && run.current_map() == 100004675);
+    app.dispatch(&mut s, 42, &[], 105)?;
+    let (mut s, _) = login(&app, 11, 1);
+    assert!(s.selected == Some(hero) && s.solo.is_none());
+    let ready = app.db.progress(hero, q.progress.id)?;
+    assert!(ready.accepted && !ready.claimed && ready.completed == q.progress.target);
+    let role = app.db.get(hero)?;
+    assert_eq!((role.job, role.grow, role.stage, role.level), (16, 1, 3, 105));
+    let occupied = |assets: &game::inventory::Assets| assets.items.iter().filter(|item|
+        item.position.container == Container::Bag && item.position.slot < game::inventory::BAG_EQUIPMENT_PAGE
+    ).count();
+    let initial = app.db.assets(hero)?;
+    let filler = app.resources.items.get(100301567)?;
+    assert!(occupied(&initial) < 54);
+    let packed = app.db.edit_assets(hero, initial.revision, |assets, _| {
+        assets.grant(filler, (54 - occupied(&initial)).try_into()?, serde_json::Value::Null)
+    })?;
+    s.loc = Location::new(38, 1, 1, 1);
+    let err = app.dispatch(&mut s, 34, &claim, 106).unwrap_err();
+    assert_eq!(err.root_cause().to_string(), "背包空间不足");
+    let error = quest_client(s.clone()).dispatch(&app, 34, 1, &claim, 106).unwrap_err();
+    assert!(error.is::<game::inventory::BagFull>());
+    assert_eq!(wire::rejected(34, &claim), [wire::a(34, [0, 19, 0])]);
+    assert_eq!(app.db.assets(hero)?, packed);
+    assert_eq!(app.db.progress(hero, q.progress.id)?, ready);
+    // 直接移除三个占位实例，保留空位之间的旧装备。
+    let slots = [21, 22, 24];
+    let before = app.db.edit_assets(hero, packed.revision, |assets, _| {
+        for slot in slots {
+            let index = assets.items.iter().position(|item| item.identity().1 >= initial.next_item_id
+                && inventory::client_bag_slot(item) == Some(slot)).context("缺少占位装备")?;
+            assets.take(index, 1)?;
+        }
+        Ok(())
+    })?;
+    assert_eq!(occupied(&before), 51);
+    let mut other = s.clone();
+    other.loc.area = 0;
+    assert!(app.dispatch(&mut other, 34, &claim, 107).is_err());
+    other = s.clone();
+    other.channel = 91;
+    assert!(app.dispatch(&mut other, 34, &claim, 107).is_err());
+    assert_eq!(app.db.assets(hero)?, before);
+    assert_eq!(app.db.progress(hero, q.progress.id)?, ready);
+    let reply = app.dispatch(&mut s, 34, &claim, 107)?;
+    let paid = app.db.assets(hero)?;
+    assert_eq!(occupied(&paid), 54);
+    assert_eq!(paid.next_item_id - before.next_item_id, 3);
+    assert_eq!(paid.gold, before.gold);
+    assert!(before.items.iter().all(|old| paid.items.contains(old)));
+    assert_eq!(reply[0], quests::ordinary_claim(12945, 13920444));
+    for (i, template) in [100301567, 100313277, 100323161].into_iter().enumerate() {
+        let item = paid.items.iter().find(|item| item.identity() == (hero, before.next_item_id + i as i64))
+            .context("缺少新增装备")?;
+        assert_eq!((item.template, item.quantity, inventory::client_bag_slot(item)), (template, 1, Some(slots[i])));
+        assert_eq!(reply[i + 1], inventory::bag_slot_update(slots[i], item.position, &paid, &app.resources.items)?);
+    }
+    assert_eq!(reply[4].id, 37);
+    assert!(!reply.iter().any(|p| p.id == 13));
+    assert_eq!(reply.iter().filter(|p| p.id == 14).count(), 3);
+    assert!(app.db.progress(hero, q.progress.id)?.claimed);
+    assert!(!app.db.progress(hero, quest_progress_id(13111))?.accepted);
+    let grown = app.db.get(hero)?;
+    let xp = |r: &game::Role| r.cumulative_experience(&app.resources.catalog);
+    assert_eq!(xp(&grown)? - xp(&role)?, 13920444);
+    let replay = app.dispatch(&mut s, 34, &claim, 108)?;
+    assert_eq!(replay[0], quests::ordinary_claim(12945, 0));
+    assert_eq!(replay[1].id, 13);
+    assert!(!replay.iter().any(|p| matches!(p.id, 14 | 37)));
+    assert_eq!(app.db.assets(hero)?, paid);
+    assert_eq!(json!(app.db.get(hero)?), json!(grown));
+    command(&app, &mut s, 31, 13111, &[])?;
+    assert!(app.db.progress(hero, quest_progress_id(13111))?.accepted);
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要原生任务资源，核对 13130 满包拒绝、两次出售和三件特殊装备入账"]
+fn v50_town_13130_credits_only_new_equipment_after_two_sales() -> Result<()> {
+    use game::inventory::{Assets, BAG_EQUIPMENT_PAGE};
+    use wire::inventory;
+    let (app, mut s) = story_start(13130, 106)?;
+    let hero = s.selected.unwrap();
+    s.refresh_role(app.db.change(hero, |role| {
+        role.stage = 3;
+        Ok(role.clone())
+    })?);
+    let [lo, hi] = 13130u16.to_le_bytes();
+    let claim = [34, 0, lo, hi, 255, 255, 1, 0, 255, 255];
+    let premature = quest_client(s.clone()).dispatch(&app, 34, 1, &claim, 100).unwrap_err();
+    assert!(!premature.is::<game::inventory::BagFull>());
+    battle(&app, &mut s, 13130, 100002783)?;
+    let catalog = &app.resources.quests.native_quests;
+    let q = catalog.get(13130).unwrap();
+    let matching: Vec<_> = catalog.definitions()
+        .filter_map(|(&id, q)| q.fixed_story_special_equipment.then_some(id)).collect();
+    assert_eq!(matching, [13130]);
+    assert!(q.fixed_story_special_equipment && !q.fixed_story_accessories);
+    let ready = app.db.progress(hero, q.progress.id)?;
+    assert!(ready.accepted && !ready.claimed && ready.completed == q.progress.target);
+    let role = app.db.get(hero)?;
+    let occupied = |a: &Assets| a.items.iter().filter(|item|
+        item.position.container == Container::Bag && item.position.slot < BAG_EQUIPMENT_PAGE
+    ).count();
+    let initial = app.db.assets(hero)?;
+    let gear = app.resources.items.get(100301567)?;
+    // 结算时仅剩两格，第三件放不下时前两件也不能入账。
+    let packed = app.db.edit_assets(hero, initial.revision, |a, _| {
+        a.grant(gear, (54 - occupied(&initial)).try_into()?, serde_json::Value::Null)
+    })?;
+    let mut client = quest_client(s);
+    assert_eq!(client.dispatch(&app, 34, 2, &claim, 104)?, [wire::a(34, [0, 4, 0])]);
+    assert_eq!(app.db.assets(hero)?, packed);
+    assert_eq!(app.db.progress(hero, q.progress.id)?, ready);
+    assert_eq!(json!(app.db.get(hero)?), json!(role));
+    app.dispatch(&mut client.session, 42, &[], 104)?;
+    let (mut s, _) = login(&app, 11, 1);
+    let room = app.resources.catalog.starting_town.context("缺少赛丽亚房间")?;
+    s.loc = Location::new(room.town, room.area, room.x, room.y);
+    let full = app.db.edit_assets(hero, packed.revision, |a, _| {
+        a.grant(gear, 2, serde_json::Value::Null)
+    })?;
+    assert_eq!(occupied(&full), 56);
+    let err = town_quest_claim(&app, &mut s, 13130).unwrap_err();
+    assert_eq!(err.root_cause().to_string(), "背包空间不足");
+    let mut client = quest_client(s);
+    let (reply, facts) = crate::diagnostics::observe(|| client.dispatch(&app, 34, 3, &claim, 105));
+    assert_eq!(reply?, [wire::a(34, [0, 4, 0])]);
+    assert_eq!((facts.commits, facts.rollbacks, facts.transaction_failures), (0, 1, 0));
+    assert_eq!(facts.reason, Some("quest_equipment_bag_full"));
+    assert_eq!(app.db.assets(hero)?, full);
+    assert_eq!(app.db.progress(hero, q.progress.id)?, ready);
+
+    // 两笔卖单保留第 13 格，交付时必须按真实空格刷新。
+    let mut goods: Vec<_> = full.items.iter().filter(|item|
+        item.identity().1 >= initial.next_item_id
+            && inventory::client_bag_slot(item).is_some_and(|i| i >= 11 && i != 13)
+    ).collect();
+    goods.sort_by_key(|item| inventory::client_bag_slot(item));
+    let goods = goods.get(..45).context("可出售的占位装备不足")?;
+    let first = first_job::sell_gear(&app, &mut client.session, &goods[..40])?;
+    assert_eq!(occupied(&first), 16);
+    let before = first_job::sell_gear(&app, &mut client.session, &goods[40..])?;
+    assert_eq!(occupied(&before), 11);
+    assert!(before.gold > first.gold && first.gold > full.gold);
+    assert_eq!(app.db.progress(hero, q.progress.id)?, ready);
+    assert_eq!(json!(app.db.get(hero)?), json!(role));
+
+    let reply = client.dispatch(&app, 34, 3, &claim, 108)?;
+    let paid = app.db.assets(hero)?;
+    assert_eq!(paid.gold, before.gold);
+    assert_eq!(paid.next_item_id - before.next_item_id, 3);
+    assert_eq!(occupied(&paid), 14);
+    assert!(before.items.iter().all(|it| paid.items.contains(it)));
+    assert_eq!(reply[0], quests::ordinary_claim(13130, 14288916));
+    for (i, (slot, template)) in [(11, 100345692), (12, 100353832), (14, 100390744)].into_iter().enumerate() {
+        let item = paid.items.iter().find(|it| it.identity() == (hero, before.next_item_id + i as i64))
+            .context("没有新装备")?;
+        assert_eq!((item.template, item.quantity, inventory::client_bag_slot(item)), (template, 1, Some(slot)));
+        assert_eq!(reply[i + 1], inventory::bag_slot_update(slot, item.position, &paid, &app.resources.items)?);
+    }
+    assert_eq!(reply[4].id, 37);
+    assert!(!reply.iter().any(|p| p.id == 13));
+    assert_eq!(reply.iter().filter(|p| p.id == 14).count(), 3);
+    let grown = app.db.get(hero)?;
+    let experience = |r: &game::Role| r.cumulative_experience(&app.resources.catalog);
+    assert_eq!(experience(&grown)? - experience(&role)?, 14288916);
+    assert!(app.db.progress(hero, q.progress.id)?.claimed);
+    let repeat = client.dispatch(&app, 34, 3, &claim, 109)?;
+    assert!(!repeat.iter().any(|p| matches!(p.id, 14 | 37)));
+    assert_eq!(app.db.assets(hero)?, paid);
+    assert_eq!(json!(app.db.get(hero)?), json!(grown));
+    command(&app, &mut client.session, 31, 13132, &[])?;
+    assert!(app.db.progress(hero, quest_progress_id(13132))?.accepted);
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要原生任务资源，核对 13132 结算交付的消耗品、经验与后继任务"]
+fn v50_settled_13132_updates_consumable_stacks_once() -> Result<()> {
+    verify_settled_supplies(false)
+}
+
+#[test]
+#[ignore = "需要原生任务资源，核对 13132 结算领奖跨堆时保留完整背包快照"]
+fn v50_settled_13132_split_stack_keeps_inventory_snapshot() -> Result<()> {
+    verify_settled_supplies(true)
+}
+
+fn verify_settled_supplies(split: bool) -> Result<()> {
+    use wire::inventory;
+    let (app, mut s) = story_start(13132, 106)?;
+    let hero = s.selected.unwrap();
+    s.refresh_role(app.db.change(hero, |role| {
+        role.stage = 3;
+        Ok(role.clone())
+    })?);
+    battle(&app, &mut s, 13132, 100002785)?;
+    assert!(s.at_solo_result());
+    assert_eq!(s.solo.as_ref().unwrap().current_map(), 100004817);
+    for op in [69, 70] {
+        let reply = app.dispatch(&mut s, op, &[], 104)?;
+        assert!(reply.iter().any(|p| p.kind == 1 && p.id == op && p.body.first() == Some(&1)));
+    }
+    let catalog = &app.resources.quests.native_quests;
+    let q = catalog.get(13132).unwrap();
+    let matching: Vec<_> = catalog.definitions()
+        .filter_map(|(&id, q)| q.fixed_story_supplies.then_some(id)).collect();
+    assert_eq!(matching, [13132]);
+    let ready = app.db.progress(hero, q.progress.id)?;
+    assert!(ready.accepted && !ready.claimed && ready.completed == q.progress.target);
+    let role = app.db.get(hero)?;
+    // 先放声明顺序靠后的药剂；跨堆时，其他物品也须跟随完整快照刷新。
+    let max = app.resources.items.get(10000049)?.max_stack;
+    let count = if split { max - 1 } else { 40 };
+    let supplies = [(10000049, count, if split { max } else { 50 }), (10000048, 40, 50), (10343633, 2, 3)];
+    let before = app.db.edit_assets(hero, app.db.asset_revision(hero)?, |assets, _| {
+        for (template, count, _) in supplies {
+            assets.grant(app.resources.items.get(template)?, count, serde_json::Value::Null)?;
+        }
+        Ok(())
+    })?;
+    let [lo, hi] = 13132u16.to_le_bytes();
+    let claim = [34, 0, lo, hi, 255, 255, 1, 0, 255, 255];
+    let reply = app.dispatch(&mut s, 34, &claim, 105)?;
+    let paid = app.db.assets(hero)?;
+    let grown = app.db.get(hero)?;
+    assert_eq!(reply[0], quests::ordinary_claim(13132, 14663448));
+    let updates: Vec<_> = reply.iter().filter(|p| matches!(p.id, 13 | 14 | 37)).map(|p| p.id).collect();
+    assert_eq!(paid.gold, before.gold);
+    assert_eq!(updates, if split { vec![13, 37] } else { vec![14, 14, 14, 37] });
+    assert_eq!(catalog.gold(q, role.level), Some(0));
+    for id in [13133, 13134] {
+        assert_eq!(catalog.gold(catalog.get(id).unwrap(), role.level), Some(12240), "任务 {id}");
+    }
+    assert_eq!(paid.next_item_id, before.next_item_id + i64::from(split));
+    if split {
+        let new = paid.items.iter().find(|it| it.identity() == (hero, before.next_item_id)).unwrap();
+        assert_eq!((new.template, new.quantity), (10000049, 9));
+        assert!(!before.items.iter().any(|it| it.position == new.position));
+    }
+    for (i, (template, _, quantity)) in supplies.into_iter().enumerate() {
+        let old = before.items.iter().find(|it| it.template == template).unwrap();
+        let item = paid.items.iter().find(|it| it.identity() == old.identity()).unwrap();
+        assert_eq!((item.template, item.position, item.quantity), (template, old.position, quantity));
+        if !split {
+            let slot = inventory::client_bag_slot(item).unwrap();
+            assert_eq!(reply[1 + i], inventory::bag_slot_update(slot, item.position, &paid, &app.resources.items)?);
+        }
+    }
+    assert_eq!(reply[updates.len()], wire::character::experience(&grown, &app.resources.catalog)?);
+    let xp = |r: &game::Role| r.cumulative_experience(&app.resources.catalog);
+    assert_eq!(xp(&grown)? - xp(&role)?, 14663448);
+    assert!(app.db.progress(hero, q.progress.id)?.claimed);
+    let repeat = app.dispatch(&mut s, 34, &claim, 106)?;
+    assert_eq!(repeat[0], quests::ordinary_claim(13132, 0));
+    assert_eq!(repeat[1].id, 13);
+    assert!(!repeat.iter().any(|p| matches!(p.id, 14 | 37)));
+    assert_eq!(app.db.assets(hero)?, paid);
+    assert_eq!(json!(app.db.get(hero)?), json!(grown));
+    assert!(!app.db.progress(hero, quest_progress_id(13133))?.accepted);
+    command(&app, &mut s, 31, 13133, &[])?;
+    assert!(s.at_solo_result() && app.db.progress(hero, quest_progress_id(13133))?.accepted);
+    Ok(())
+}
+
+fn town_quest_claim(app: &App, s: &mut Session, id: u16) -> Result<Vec<wire::Packet>> {
+    let [lo, hi] = id.to_le_bytes();
+    app.dispatch(s, 34, &[34, 0, lo, hi, 255, 255, 1, 0, 255, 255], 108)
+}
+
+fn check_town_gold(
+    app: &App,
+    s: &mut Session,
+    id: u16,
+    next: u16,
+    ack: fn(u16, u32) -> wire::Packet,
+) -> Result<()> {
+    let hero = s.selected.unwrap();
+    let before = app.db.assets(hero)?;
+    let role = app.db.get(hero)?;
+    assert!(town_quest_claim(app, s, id).is_err());
+    assert!(command(app, s, 31, next, &[]).is_err());
+    command(app, s, 33, id, &[0; 5])?;
+    assert_eq!(app.db.assets(hero)?, before);
+    let reply = town_quest_claim(app, s, id)?;
+    let paid = app.db.assets(hero)?;
+    let grown = app.db.get(hero)?;
+    assert_eq!(reply[0], ack(id, 357222));
+    let updates: Vec<_> = reply.iter().filter(|p| p.id == 14 || p.id == 37).collect();
+    assert_eq!(updates, [
+        &wire::inventory::gold_update(&paid),
+        &wire::character::experience(&grown, &app.resources.catalog)?,
+    ]);
+    assert_eq!(paid.items, before.items);
+    assert_eq!(paid.next_item_id, before.next_item_id);
+    assert_eq!(paid.gold - before.gold, 11952);
+    let xp = |r: &game::Role| r.cumulative_experience(&app.resources.catalog);
+    assert_eq!(xp(&grown)? - xp(&role)?, 357222);
+    assert!(app.db.progress(hero, quest_progress_id(id))?.claimed);
+    let replay = town_quest_claim(app, s, id)?;
+    assert_eq!(replay[0], ack(id, 0));
+    assert_eq!(replay[1].id, 13);
+    assert!(!replay.iter().any(|p| matches!(p.id, 14 | 37)));
+    assert_eq!(app.db.assets(hero)?, paid);
+    assert_eq!(json!(app.db.get(hero)?), json!(grown));
+    assert!(!app.db.progress(hero, quest_progress_id(next))?.accepted);
+    command(app, s, 31, next, &[])?;
+    assert!(app.db.progress(hero, quest_progress_id(next))?.accepted);
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要原生任务资源，核对根特 13111 会面与 13112 区域达标后的交付"]
+fn v50_gent_13111_meeting_and_13112_range_handoff() -> Result<()> {
+    use wire::inventory;
+    let (app, mut s) = story_start(13111, 105)?;
+    let hero = s.selected.unwrap();
+    let before = app.db.edit_assets(hero, app.db.asset_revision(hero)?, |assets, _| {
+        for (template, amount) in [(10000048, 30), (10000049, 30), (10343633, 1)] {
+            assets.grant(app.resources.items.get(template)?, amount, serde_json::Value::Null)?;
+        }
+        Ok(())
+    })?;
+    s.loc = Location::new(6, 2, 562, 295);
+    assert!(town_quest_claim(&app, &mut s, 13111).is_err());
+    command(&app, &mut s, 33, 13111, &[0; 5])?;
+    let reply = town_quest_claim(&app, &mut s, 13111)?;
+    let supplies = app.db.assets(hero)?;
+    assert_eq!(reply[0], quests::ordinary_claim(13111, 357222));
+    assert_eq!(before.gold, supplies.gold);
+    assert_eq!(before.next_item_id, supplies.next_item_id);
+    for (i, (template, quantity)) in [(10000048, 40), (10000049, 40), (10343633, 2)].into_iter().enumerate() {
+        let old = before.items.iter().find(|it| it.template == template).unwrap();
+        let item = supplies.items.iter().find(|it| it.identity() == old.identity()).unwrap();
+        assert_eq!((item.position, item.quantity), (old.position, quantity));
+        let slot = inventory::client_bag_slot(item).unwrap();
+        assert_eq!(reply[1 + i], inventory::bag_slot_update(slot, item.position, &supplies, &app.resources.items)?);
+    }
+    assert_eq!(reply[4].id, 37);
+    assert_eq!(reply.iter().filter(|p| p.id == 14).count(), 3);
+    let repeat = town_quest_claim(&app, &mut s, 13111)?;
+    assert_eq!(repeat[0], quests::ordinary_claim(13111, 0));
+    assert!(!repeat.iter().any(|p| matches!(p.id, 14 | 37)));
+    assert_eq!(app.db.assets(hero)?, supplies);
+    assert!(!reply.iter().any(|p| p.id == 13));
+    assert!(app.db.progress(hero, quest_progress_id(13111))?.claimed);
+    assert!(!app.db.progress(hero, quest_progress_id(13112))?.accepted);
+    command(&app, &mut s, 31, 13112, &[])?;
+    assert!(command(&app, &mut s, 33, 13112, &[0; 5]).is_err());
+    s.loc = Location::new(6, 3, 196, 268);
+    check_town_gold(&app, &mut s, 13112, 13115, quests::range_claim)
+}
+
+#[test]
+#[ignore = "需要原生任务资源，核对根特 13116 会面与 13117 区域交接"]
+fn v50_gent_13116_and_13117_credit_gold_once() -> Result<()> {
+    let (app, mut s) = story_start(13116, 105)?;
+    s.loc = Location::new(6, 2, 562, 295);
+    check_town_gold(&app, &mut s, 13116, 13117, quests::ordinary_claim)?;
+    assert!(command(&app, &mut s, 33, 13117, &[0; 5]).is_err());
+    s.loc = Location::new(137, 0, 302, 215);
+    check_town_gold(&app, &mut s, 13117, 13118, quests::range_claim)
+}
+
 #[test]
 #[ignore = "需要 S9A5_PVF_INPUT，核对 13563 城镇演出重选后的确认、交付和重发"]
 fn v50_story_13563_reconfirms_the_town_movie_after_reselect() -> Result<()> {

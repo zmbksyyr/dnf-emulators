@@ -17,6 +17,10 @@ pub fn acknowledgment(op: u16, quest: u16, remaining: u32) -> Packet {
     a(op, body)
 }
 
+pub fn equipment_bag_full() -> Packet {
+    a(34, [0, 4, 0])
+}
+
 pub fn collection_claim(quest: u16, consumed: &[(u16, u32)]) -> Result<Packet> {
     item_claim(quest, 0, consumed, 0)
 }

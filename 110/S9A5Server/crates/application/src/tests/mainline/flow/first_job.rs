@@ -115,7 +115,7 @@ fn v50_creation_branch_sells_prior_gear_before_next_reward() -> Result<()> {
 
 const SALE_TIME: u64 = 105;
 
-fn sell_gear(app: &App, s: &mut Session, batch: &[&Item]) -> Result<Assets> {
+pub(super) fn sell_gear(app: &App, s: &mut Session, batch: &[&Item]) -> Result<Assets> {
     let character = s.selected.context("未选角")?;
     let mut expected = app.db.assets(character)?;
     ensure!(
@@ -146,6 +146,7 @@ fn sell_gear(app: &App, s: &mut Session, batch: &[&Item]) -> Result<Assets> {
         .dispatch(s, 22, &sale, SALE_TIME)
         .context("C22 出售前置奖励")?;
     assert_eq!(sold[0], wire::shop::sold(expected.gold, &rows)?);
+    assert_eq!((sold[1].kind, sold[1].id), (0, 13));
     expected.revision += 1;
     let after = app.db.assets(character)?;
     assert_eq!(after, expected);

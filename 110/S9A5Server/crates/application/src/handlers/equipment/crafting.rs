@@ -238,6 +238,7 @@ impl App {
         let npc = if ticket {
             None
         } else {
+            ensure!(request.source.container != game::inventory::Container::Shortcut, "快捷栏增幅需要固定增幅券");
             let rules = if request.amplify {
                 &self.resources.equipment.npc_amplification
             } else {
