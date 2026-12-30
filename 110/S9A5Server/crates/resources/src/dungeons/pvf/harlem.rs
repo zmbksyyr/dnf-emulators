@@ -43,23 +43,6 @@ pub(super) fn dedicated(fields: Fields<'_>) -> bool {
     })
 }
 
-type Fields<'a> = &'a [(&'a str, &'a [Token])];
-
-fn values<'a>(fields: Fields<'a>, key: &str) -> Result<&'a [Token]> {
-    let mut found = fields.iter().filter(|(tag, _)| *tag == key);
-    let row = found.next().with_context(|| format!("缺少 {key}"))?.1;
-    ensure!(found.next().is_none(), "重复声明 {key}");
-    Ok(row)
-}
-
-fn number(fields: Fields<'_>, key: &str) -> Result<u32> {
-    let [value] = values(fields, key)? else {
-        bail!("{key} 需要单个整数")
-    };
-    ensure!(value.kind == 0, "{key} 需要整数");
-    u32::try_from(value.value).with_context(|| format!("{key} 不能为负"))
-}
-
 #[derive(Debug)]
 pub struct AssaultSchedule {
     normal: BTreeMap<u32, Vec<u32>>,

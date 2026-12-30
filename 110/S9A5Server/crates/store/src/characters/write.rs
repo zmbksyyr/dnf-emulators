@@ -47,10 +47,13 @@ pub(super) fn delete_role(tx: &Transaction<'_>, account: AccountId, id: u16) -> 
         [id],
     )?;
     tx.execute("DELETE FROM character_assets WHERE character_id=?", [id])?;
-    tx.execute(
-        "DELETE FROM characters WHERE account=? AND id=?",
-        [account.0, id],
-    )?;
+    ensure!(
+        tx.execute(
+            "DELETE FROM characters WHERE account=? AND id=?",
+            [account.0, id],
+        )? == 1,
+        "角色删除未生效"
+    );
     Ok(())
 }
 

@@ -1,3 +1,4 @@
+mod batch;
 mod claim;
 mod collection;
 mod command;
@@ -26,6 +27,15 @@ use resources::{
 use std::collections::BTreeMap;
 use wire::{Packet, equipment, inventory, quests};
 
+fn earlier_battle_layer(room: &resources::dungeons::Room, current: u32, target: u32) -> bool {
+    let layers = room.battle_layers();
+    room.can_clear_map(target)
+        && layers
+            .iter()
+            .position(|layer| layer.map == current)
+            .is_some_and(|at| layers[..at].iter().any(|layer| layer.map == target))
+}
+
 impl App {
     fn cleared_story_room(&self, run: &Run, quest: &Quest) -> bool {
         let Some((dungeon, map)) = self.resources.quests.story_room(quest) else {
@@ -50,6 +60,9 @@ impl App {
         op: u16,
         b: &[u8],
     ) -> Result<Option<Vec<Packet>>> {
+        if matches!(op, 1422 | 1449) {
+            return self.quest_batch(s, op, b).map(Some);
+        }
         if op == 33
             && s.scene == Scene::Solo
             && let Some(packet) = self.solo_clear_quest_ack(s, b)?
@@ -145,16 +158,7 @@ impl App {
                         {
                             return false;
                         }
-                        // 同格切层后仍可确认已经清完的目标层，不能提前确认后续层。
-                        let room = &route.rooms[run.room];
-                        let layers = room.battle_layers();
-                        room.can_clear_map(*map)
-                            && layers
-                                .iter()
-                                .position(|layer| layer.map == run.current_map())
-                                .is_some_and(|at| {
-                                    layers[..=at].iter().any(|layer| layer.map == *map)
-                                })
+                        earlier_battle_layer(&route.rooms[run.room], run.current_map(), *map)
                     })),
             "当前战局尚未通关任务指定地图"
         );

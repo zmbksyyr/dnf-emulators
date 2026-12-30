@@ -28,13 +28,14 @@ impl App {
             .context("缺少频道登录模板")?;
         let mut v = vec![accounts::event(), accounts::login(channel, session.port)?];
         for p in &self.wire.login_aux {
-            if p.id == 1959 {
+            if p.id == accounts::SERVER_TIME {
                 v.push(accounts::server_time(now, p.kind))
             } else {
                 v.push(p.clone())
             }
         }
         session.account = Some(account);
+        session.instance = Some(self.instance.clone());
         Ok(v)
     }
 }
@@ -42,9 +43,11 @@ impl App {
 impl Session {
     pub(crate) fn leave_character(&mut self, op: u16) -> Vec<Packet> {
         let account = self.account;
+        let instance = self.instance.take();
         *self = Self::new(self.channel, self.port);
         if op == 7 {
             self.account = account;
+            self.instance = instance;
         }
         vec![accounts::leave_character(op)]
     }

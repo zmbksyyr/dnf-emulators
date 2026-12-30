@@ -754,6 +754,7 @@ pub(super) fn definition(
             bag_page: None,
             bind_on_equip: false,
             personal_warehouse_blocked: chain.iter().any(|layer| layer.personal_warehouse_blocked),
+            free_transfer: false,
             account_warehouse_allowed: matches!(
                 category,
                 Category::Ordinary | Category::Title | Category::Charm | Category::FusionStone
@@ -761,6 +762,7 @@ pub(super) fn definition(
                 && !chain.iter().any(|layer| layer.account_warehouse_blocked),
             discard_blocked: chain.iter().any(|layer| layer.discard_blocked),
             warehouse_ticket: None,
+            level_up_ticket_maximum: None,
             client_equipment: Some(ClientEquipment {
                 template: id,
                 durability: if matches!(

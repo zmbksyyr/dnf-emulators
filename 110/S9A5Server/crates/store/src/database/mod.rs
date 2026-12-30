@@ -153,6 +153,10 @@ impl Store {
         self.account
     }
 
+    pub(crate) fn same_database(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.database.connection, &other.database.connection)
+    }
+
     pub(crate) fn asset_scope(&self) -> crate::inventory::AssetScope {
         asset_scope(self.account, self.database.shared_materials)
     }

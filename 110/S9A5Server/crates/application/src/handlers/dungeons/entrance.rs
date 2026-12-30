@@ -3,7 +3,7 @@ use crate::{
     session::{Scene, Session},
 };
 use anyhow::{Context, Result, ensure};
-use game::{Repository, dungeons::Run, quests::ProgressRepository};
+use game::{Repository, dungeons::Run, inventory::AssetRepository, quests::ProgressRepository};
 use resources::{Catalog, dungeons::SoloDungeon};
 use std::collections::BTreeMap;
 use wire::{
@@ -19,6 +19,10 @@ impl Session {
             add_permission(&mut allowed, dungeon, maximum);
         }
         allowed
+    }
+
+    pub(crate) fn at_solo_result(&self) -> bool {
+        self.scene == Scene::Solo && self.solo.as_ref().is_some_and(|run| run.can_confirm_result())
     }
 
     pub fn solo_choices(&self) -> &[u32] {
@@ -67,7 +71,12 @@ impl App {
         if session.channel != 11 {
             return Vec::new();
         }
-        let Some(location) = session.town_region() else {
+        let location = if let Some(region) = session.town_region() {
+            region
+        } else if selection.is_none() && session.at_solo_result() {
+            // 结算页只刷新原入口的准入，不在副本内打开选图。
+            (session.loc.town, session.loc.area)
+        } else {
             return Vec::new();
         };
         self.resources
@@ -191,7 +200,7 @@ impl App {
     }
 
     fn permission_rows(
-        session: &Session,
+        level: Option<u8>,
         routes: &[&SoloDungeon],
         completed: &[u32],
         active: &[u32],
@@ -200,7 +209,7 @@ impl App {
         if routes.is_empty() {
             return Ok(Vec::new());
         }
-        let level = session.level().context("缺少普通副本角色等级")?;
+        let level = level.context("缺少普通副本角色等级")?;
         let mut allowed = BTreeMap::<u32, u8>::new();
         for route in routes
             .iter()
@@ -218,11 +227,7 @@ impl App {
     pub(crate) fn solo_permissions(&self, session: &Session) -> Result<Packet> {
         let routes = self.solo_routes_here(session, None);
         let (completed, active, fame) = self.route_admission(session, &routes, 0)?;
-        let rows = Self::permission_rows(session, &routes, &completed, &active, fame)?;
-        Ok(Session::standard_solo_permissions(
-            &self.resources.catalog,
-            &rows,
-        ))
+        self.route_permissions(session.level(), &routes, &completed, &active, fame)
     }
 
     /// 任务和道具事务内直接使用候选状态，不再进入仓储。
@@ -234,7 +239,18 @@ impl App {
         fame: u32,
     ) -> Result<Packet> {
         let routes = self.solo_routes_here(session, None);
-        let rows = Self::permission_rows(session, &routes, completed, active, fame)?;
+        self.route_permissions(session.level(), &routes, completed, active, fame)
+    }
+
+    pub(super) fn route_permissions(
+        &self,
+        level: Option<u8>,
+        routes: &[&SoloDungeon],
+        completed: &[u32],
+        active: &[u32],
+        fame: u32,
+    ) -> Result<Packet> {
+        let rows = Self::permission_rows(level, routes, completed, active, fame)?;
         Ok(Session::standard_solo_permissions(
             &self.resources.catalog,
             &rows,
@@ -274,7 +290,7 @@ impl App {
                     return Ok(None);
                 }
                 let (completed, active, fame) = self.route_admission(next, &routes, 0)?;
-                let allowed = Self::permission_rows(next, &routes, &completed, &active, fame)?;
+                let allowed = Self::permission_rows(next.level(), &routes, &completed, &active, fame)?;
                 ensure!(
                     !allowed.is_empty(),
                     "未达到此入口的副本等级、任务或名望条件"
@@ -320,6 +336,19 @@ impl App {
         } else {
             packets.push(solo::dungeon_start(definition, run.difficulty));
             packets.push(solo::map_packet(&run, definition, &self.resources.items)?);
+        }
+        if saved.is_none() && definition.rooms[run.room].tournament.is_none()
+            && (definition.tutorial.is_some() || request.quest != 0)
+        {
+            // 教程和任务入场在 N29 后单独刷新穿戴详情，不重复发送城镇外观和名望。
+            let role = next.role.as_ref().context("缺少首图角色")?;
+            let assets = self.db.assets(role.id)?;
+            let fame = role.fame(&self.resources.catalog, &self.resources.items, assets.fame_equipment());
+            let detail = self.equipment_actors(next, &assets, fame)?
+                .into_iter()
+                .find(|p| p.id == 2 && p.body.first() == Some(&1))
+                .context("缺少首图穿戴详情")?;
+            packets.push(detail);
         }
         let room = &definition.rooms[run.room];
         next.solo_rebuild_original = room.return_to_original && run.current_map() != room.map;

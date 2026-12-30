@@ -206,7 +206,7 @@ impl Channel {
 
     pub fn login(&mut self) {
         self.request(1, b"\x05\0\0\x0010001");
-        for op in [108, 1, 845, 1959] {
+        for op in [108, 1, 845, 1960] {
             self.receive(op);
         }
     }

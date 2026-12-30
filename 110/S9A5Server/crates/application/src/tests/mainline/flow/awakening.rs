@@ -121,7 +121,26 @@ fn check_stages(job: u8, grow: u8, first: u16, second: [u16; 5], third: [u16; 5]
         let (mut s, _) = rejoin()?;
         for &id in steps {
             assert_eq!(s.role.as_ref().unwrap().stage, stage - 1);
+            // 缪斯在一觉时已能购买二觉将赠予的被动技能。
+            let learned = if id == 22207 {
+                let reply = app.dispatch(&mut s, 29, &[0, 1, 61, 0, 0, 1, 0], 99)?;
+                let slot = u16::from(reply[0].body[7]);
+                let paid = app.db.get(role.id)?;
+                let row = paid.skills.iter().find(|r| r.id == 61).unwrap();
+                assert_eq!((row.floor, row.level, row.slot), (0, 1, slot));
+                Some(slot)
+            } else {
+                None
+            };
             play(&app, &mut s, id, 0).with_context(|| format!("觉醒 Q{id}"))?;
+            if let Some(slot) = learned {
+                let saved = app.db.get(role.id)?;
+                let row = saved.skills.iter().find(|r| r.id == 61).unwrap();
+                assert_eq!((row.floor, row.level, row.slot), (1, 1, slot));
+                let catalog = &app.resources.catalog;
+                let expected = catalog.sp[usize::from(saved.level)] + saved.bonus_sp;
+                assert_eq!(i32::from(saved.points(catalog)?.0), expected);
+            }
         }
         let saved = app.db.get(role.id)?;
         assert_eq!((saved.job, saved.grow, saved.stage), (job, grow, stage));
@@ -130,6 +149,10 @@ fn check_stages(job: u8, grow: u8, first: u16, second: [u16; 5], third: [u16; 5]
         let loaded = resumed.role.as_ref().unwrap();
         assert_eq!((loaded.job, loaded.grow, loaded.stage), (job, grow, stage));
         assert_eq!(loaded.skills, saved.skills);
+        assert!(packets.contains(&wire::character::skill_book(
+            &saved,
+            &app.resources.catalog
+        )?));
         let state = app.character_quests(&saved)?;
         assert!(
             steps

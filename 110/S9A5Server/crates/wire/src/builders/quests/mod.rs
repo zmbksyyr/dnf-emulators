@@ -18,23 +18,29 @@ pub fn acknowledgment(op: u16, quest: u16, remaining: u32) -> Packet {
 }
 
 pub fn collection_claim(quest: u16, consumed: &[(u16, u32)]) -> Result<Packet> {
-    item_claim(quest, 0, consumed)
+    item_claim(quest, 0, consumed, 0)
 }
 
 pub fn delivery_claim(quest: u16, consumed: &[(u16, u32)]) -> Result<Packet> {
-    item_claim(quest, 25, consumed)
+    item_claim(quest, 25, consumed, 0)
+}
+
+pub fn town_delivery_claim(quest: u16, consumed: &[(u16, u32)], experience: u32) -> Result<Packet> {
+    item_claim(quest, 0, consumed, experience)
 }
 
 pub fn delivery_remaining(missing: u32, met: bool) -> u32 {
     missing.min(0x1ff) | (u32::from(!met || missing != 0) << 9)
 }
 
-fn item_claim(quest: u16, condition: u8, consumed: &[(u16, u32)]) -> Result<Packet> {
+fn item_claim(
+    quest: u16, condition: u8, consumed: &[(u16, u32)], experience: u32,
+) -> Result<Packet> {
     let mut body = vec![1];
     body.extend(quest.to_le_bytes());
     // A34 的 0 和 25 都读取 EXP、数量及每条 7 字节的消耗记录。
     body.push(condition);
-    body.extend([0; 4]);
+    body.extend(experience.to_le_bytes());
     body.push(u8::try_from(consumed.len())?);
     for &(slot, quantity) in consumed {
         ensure!(
@@ -49,9 +55,56 @@ fn item_claim(quest: u16, condition: u8, consumed: &[(u16, u32)]) -> Result<Pack
     Ok(a(34, body))
 }
 
-pub fn range_claim(quest: u16) -> Packet {
+#[test]
+fn town_delivery_reports_paid_slots_and_credit_separately_from_dungeon_delivery() -> Result<()> {
+    let slot = game::inventory::BAG_QUEST_SLOTS.start;
+    let costs = [(slot, 2), (slot + 1, 1)];
+    let packet = town_delivery_claim(42, &costs, 0x12345)?;
+    assert_eq!(&packet.body[..4], &[1, 42, 0, 0]);
+    assert_eq!(crate::u32at(&packet.body, 4)?, 0x12345);
+    assert_eq!((packet.body.len(), packet.body[8]), (25, 2));
+    for (row, (slot, quantity)) in packet.body[9..23].chunks_exact(7).zip(costs) {
+        assert_eq!(row[0], 0);
+        assert_eq!(crate::u16at(row, 1)?, slot + 1);
+        assert_eq!(crate::u32at(row, 3)?, quantity);
+    }
+    assert_eq!(&packet.body[23..], &[0, 0]);
+    assert_eq!(town_delivery_claim(42, &[], 0)?, ordinary_claim(42, 0));
+    assert_eq!(delivery_claim(42, &costs)?.body[3], 25);
+    assert_eq!(crate::u32at(&collection_claim(42, &costs)?.body, 4)?, 0);
+    Ok(())
+}
+
+fn claim_without_consumption(quest: u16, condition: u8, experience: u32) -> Packet {
     let [lo, hi] = quest.to_le_bytes();
-    a(34, [1, lo, hi, 64, 0, 0, 0, 0, 0, 0])
+    let mut body = vec![1, lo, hi, condition];
+    body.extend(experience.to_le_bytes());
+    if condition == 0 {
+        body.push(0); // 普通交付的消耗数量，范围交付没有此字段。
+    }
+    body.extend([0, 0]);
+    a(34, body)
+}
+
+pub fn ordinary_claim(quest: u16, experience: u32) -> Packet {
+    claim_without_consumption(quest, 0, experience)
+}
+
+pub fn range_claim(quest: u16, experience: u32) -> Packet {
+    claim_without_consumption(quest, 64, experience)
+}
+
+#[test]
+fn range_claim_reports_credit_without_changing_ordinary_claims() {
+    let credit = 0x12345u32;
+    for (packet, condition) in [(ordinary_claim(42, credit), 0), (range_claim(42, credit), 64)] {
+        assert_eq!((packet.kind, packet.id), (1, 34));
+        assert_eq!(&packet.body[..4], &[1, 42, 0, condition]);
+        assert_eq!(&packet.body[4..8], &credit.to_le_bytes());
+    }
+    assert_eq!(&ordinary_claim(42, credit).body[8..], &[0; 3]);
+    assert_eq!(&range_claim(42, credit).body[8..], &[0; 2]);
+    assert_eq!(&range_claim(42, 0).body[4..], &[0; 6]);
 }
 
 pub fn cinematic_claim(quest: u16) -> Packet {

@@ -27,13 +27,13 @@ impl App {
     ) -> Result<Option<Vec<Packet>>> {
         let run = next.solo.as_mut().context("缺少当前副本")?;
         if matches!(op, 46 | 69..=71) {
-            // 武斗大会已在最后一击结算，使用独立的结果与选牌流程。C72 仍可离场。
+            // 武斗大会同样由 C46 结算，但不接受普通翻牌命令。
             ensure!(
                 definition.tutorial.is_none()
                     && definition
                         .rooms
                         .get(run.room)
-                        .is_some_and(|room| room.tournament.is_none()),
+                        .is_some_and(|room| op == 46 || room.tournament.is_none()),
                 "当前副本没有普通结算"
             );
             if run.can_confirm_result() {
@@ -46,7 +46,7 @@ impl App {
                 let end = run.settle(definition)?;
                 // 有通关收益时，等候选分项入账再生成结果，不能用清场前的账本。
                 if definition.clear_reward(run.difficulty) == 0 {
-                    crate::projection::dungeons::settlement(run.started, end, &run.experience)
+                    crate::projection::dungeons::settlement(run, definition, end, &run.experience)
                         .into()
                 } else {
                     Vec::new()
@@ -107,13 +107,16 @@ impl App {
         packets: &mut Vec<Packet>,
     ) -> Result<()> {
         let character = next.selected.context("缺少结算角色")?;
+        let definition = self.frozen_solo_route(before).context("缺少结算副本配置")?;
+        let routes = (!before.settled && next.channel == 11 && next.at_solo_result())
+            .then(|| self.solo_routes_here(next, None));
         let after = next.solo.as_mut().context("缺少结算战局")?;
         let at = after.cleared.context("缺少清场时间")?;
-        let started = after.started;
         if before.settled {
             let role = self.db.get(character)?;
             packets.extend(crate::projection::dungeons::settlement(
-                started,
+                before,
+                definition,
                 at,
                 &after.experience,
             ));
@@ -131,13 +134,15 @@ impl App {
                 elapsed_ms: at.saturating_sub(after.started).saturating_mul(1000),
                 members: 1,
             };
-            let (inspect, award) = self.battle_award(character, at, false, &mut next.epic_fame_floor, [reward]);
+            let (inspect, award) = self.battle_award(
+                character, at, false, &mut next.epic_fame_floor, routes, [reward],
+            );
             let (role, updates) =
                 self.db
                     .settle_solo(character, before, after, inspect, |role, ledger, worn, quests| {
                         let growth = award(role, ledger, worn, quests)?;
                         let mut result =
-                            Vec::from(crate::projection::dungeons::settlement(started, at, ledger));
+                            Vec::from(crate::projection::dungeons::settlement(before, definition, at, ledger));
                         result.extend(growth);
                         Ok(result)
                     })?;

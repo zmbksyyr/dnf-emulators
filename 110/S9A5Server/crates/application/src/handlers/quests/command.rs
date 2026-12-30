@@ -76,17 +76,24 @@ impl App {
                 Objective::UseItem(template) => Some(template),
                 _ => None,
             });
-            let item_claim = if delivery {
-                quests::delivery_claim
-            } else {
-                quests::collection_claim
-            };
-            let mut reward = None;
+            let town_delivery = delivery && session.scene == Scene::Town && native.is_some_and(|q| q.epic);
+            let mut reward = Vec::new();
             let mut growth = Vec::new();
-            let mut collection_reply = collection
-                .filter(|_| op == 34)
-                .map(|_| item_claim(quest, &[]))
-                .transpose()?;
+            let mut gold_update = None;
+            let settled = session.at_solo_result();
+            let ordinary_claim = op == 34
+                && (session.scene == Scene::Town || settled)
+                && awakening.is_none() && choices == 0
+                && native.is_none_or(|q| q.npc_range.is_none() && q.dungeon_movie.is_none())
+                && (matches!(entry.solo, Some(SoloObjective::ClearMap { .. }))
+                    || (session.scene == Scene::Town
+                        && native.is_some_and(|q| matches!(q.objective, Objective::Meet(_)))));
+            let range_target = session.scene == Scene::Town && native.is_some_and(|q| {
+                q.npc_range.is_some() || matches!(q.objective, Objective::ReachTown(_))
+            });
+            let report_credit = ordinary_claim || (op == 34 && (range_target || town_delivery));
+            let mut credited = 0;
+            let mut consumed = Vec::new();
             let saved = match op {
                 31 => tx.accept_quest(entry.id, entry.requires)?,
                 32 => tx.record_progress(entry.id, Progress::abandon)?,
@@ -159,6 +166,7 @@ impl App {
                 }
                 34 => {
                     let base = self.main_bag_template_for(&role)?;
+                    let mut before_grant = None;
                     let (saved, assets, updated) = tx.claim_progress(
                         entry.id,
                         revision.context("缺少任务资产版本")?,
@@ -172,14 +180,14 @@ impl App {
                                     !delivery || progress.completed == entry.target,
                                     "尚未与交付 NPC 会面"
                                 );
-                                let consumed = game::quests::consume_collection(
+                                consumed = game::quests::consume_collection(
                                     assets,
                                     &self.resources.items,
                                     required,
                                 )?;
-                                collection_reply = Some(item_claim(quest, &consumed)?);
                                 progress.completed = entry.target;
                             }
+                            before_grant = Some((assets.next_item_id, assets.gold));
                             self.grant_quest_reward(
                                 entry,
                                 progress,
@@ -198,6 +206,47 @@ impl App {
                             },
                         ),
                     )?;
+                    // 只按首次发奖新建的实例顺序同步。实物无法全部定位时保留背包快照。
+                    let mut story_slots = false;
+                    if let Some((first_id, old_gold)) = before_grant {
+                        let town = ordinary_claim && session.scene == Scene::Town
+                            && matches!(entry.solo, Some(SoloObjective::ClearMap { .. }))
+                            && native.is_none_or(|q| q.epic)
+                            && entry.items.len() + character_rewards.len() == 1
+                            && first_id.checked_add(1) == Some(assets.next_item_id);
+                        let story = settled && assets.gold > old_gold && collection.is_none()
+                            && choices == 0 && awakening.is_none()
+                            && native.is_some_and(|q| q.epic && match q.objective {
+                                Objective::Battle(SoloObjective::Clear { .. }) => q.minimum_room_transitions == 0
+                                    && self.resources.quests.native_quests.scripts().get(&quest).is_some_and(|script| {
+                                        script.condition == "[condition under clear]" && script.subtype == Some(11)
+                                    }),
+                                Objective::Battle(SoloObjective::Kill { .. }) => q.progress.target == 1,
+                                Objective::Battle(SoloObjective::ClearMap { .. }) => q.dungeon_movie.is_some(),
+                                _ => false,
+                            });
+                        if story {
+                            let count = entry.items.iter().chain(character_rewards.iter().copied())
+                                .map(|item| i64::from(item.quantity)).sum::<i64>();
+                            story_slots = first_id.checked_add(count) == Some(assets.next_item_id);
+                        }
+                        if town || story_slots {
+                            for id in first_id..assets.next_item_id {
+                                if let Some(item) = assets.items.iter().find(|item| item.identity() == (character, id))
+                                    && self.resources.items.get(item.template)?.ordinary_shop_equipment()
+                                    && let Some(slot) = inventory::client_bag_slot(item)
+                                {
+                                    reward.push(inventory::bag_slot_update(
+                                        slot, item.position, &assets, &self.resources.items,
+                                    )?);
+                                } else {
+                                    reward.clear();
+                                    story_slots = false;
+                                    break;
+                                }
+                            }
+                        }
+                    }
                     // 只在首次交付的同一事务内登记 QST 联动历史，不复发奖励或执行觉醒。
                     if let Some(definition) = native.filter(|_| !states[&entry.id].claimed) {
                         for linked in definition.cascade_for(role.grow, role.stage) {
@@ -214,26 +263,61 @@ impl App {
                         }
                     }
                     if let Some((updated_role, (updates, awakened))) = updated {
+                        if report_credit {
+                            let catalog = &self.resources.catalog;
+                            credited = u32::try_from(
+                                updated_role.cumulative_experience(catalog)?
+                                    .checked_sub(role.cumulative_experience(catalog)?)
+                                    .context("任务交付后累计经验减少")?,
+                            )?;
+                        }
                         role = updated_role;
                         next.refresh_role(role.clone());
                         growth = updates;
                         awakened_reply = awakened;
                     }
-                    reward = Some(inventory::main_inventory(
-                        base,
-                        &assets,
-                        &self.resources.items,
-                    )?);
+                    // 城镇或已结算剧情内的纯收集交付，按实际扣料槽位同步余量。
+                    let update_slots = (session.scene == Scene::Town || settled) && !consumed.is_empty()
+                        && !delivery && native.is_none_or(|q| q.epic)
+                        && entry.items.is_empty() && character_rewards.is_empty();
+                    if (report_credit || update_slots || story_slots) && gold > 0 && !states[&entry.id].claimed {
+                        gold_update = Some(inventory::gold_update(&assets));
+                    }
+                    if update_slots {
+                        for &(slot, _) in &consumed {
+                            reward.push(inventory::bag_slot_update(
+                                slot + 1, game::inventory::Position::bag(slot)?, &assets, &self.resources.items,
+                            )?);
+                        }
+                    } else if reward.is_empty() && !story_slots {
+                        reward.push(inventory::main_inventory(
+                            base,
+                            &assets,
+                            &self.resources.items,
+                        )?);
+                    }
                     inventory_state = Some(assets);
                     saved
                 }
                 _ => anyhow::bail!("无效任务命令"),
             };
+            // 普通主线会面和单目标城镇演出只确认刚保存的进度，交付时再刷新任务列表。
+            if op == 33 && session.scene == Scene::Town
+                && quests::is_range_confirmation(body)
+                && native.is_some_and(|q| q.is_plain_epic_meeting()
+                    || (q.epic && entry.target == 1 && !range_target
+                        && matches!(q.objective, Objective::Cinematic { .. })))
+            {
+                return Ok(vec![quests::acknowledgment(
+                    op, quest, entry.target.saturating_sub(saved.completed),
+                )]);
+            }
             states.insert(entry.id, saved);
-            let refresh_permissions = matches!(op, 31 | 32 | 34)
-                && session.scene == Scene::Town
-                && session.channel == 11
-                && !self.resources.solo_dungeons.is_empty();
+            let refresh_permissions = session.channel == 11
+                && !self.resources.solo_dungeons.is_empty()
+                && ((session.scene == Scene::Town && matches!(op, 31 | 32 | 34))
+                    || (range_target && op == 33)
+                    || (settled && matches!(op, 31 | 34)));
             let gate_fame = refresh_permissions
                 && self.solo_routes_here(&next, None).iter().any(|route| route.minimum_fame != 0);
             if inventory_state.is_none() && (gate_fame || self.quest_assets_needed(&role, &states)) {
@@ -254,18 +338,27 @@ impl App {
             } else {
                 entry.target.saturating_sub(saved.completed)
             };
+            let collection_reply = if op != 34 || collection.is_none() {
+                None
+            } else if town_delivery {
+                Some(quests::town_delivery_claim(quest, &consumed, credited)?)
+            } else if delivery {
+                Some(quests::delivery_claim(quest, &consumed)?)
+            } else {
+                Some(quests::collection_claim(quest, &consumed)?)
+            };
             let response = awakened_reply.or(collection_reply).unwrap_or_else(|| {
                 match (op, native.map(|definition| &definition.objective)) {
                     (34, _) if choices != 0 => quests::question_claim(quest),
                     (34, Some(Objective::UseItem(_))) => quests::use_item_claim(quest),
                     (34, _) if native.is_some_and(|q| q.dungeon_movie.is_some()) => quests::cinematic_claim(quest),
-                    (34, _) if native.is_some_and(|q| q.npc_range.is_some()) => quests::range_claim(quest),
-                    (34, Some(Objective::ReachTown(_))) => quests::range_claim(quest),
+                    (34, _) if range_target => quests::range_claim(quest, credited),
                     (34, Some(Objective::Cinematic { .. })) => quests::cinematic_claim(quest),
                     (34, Some(Objective::Battle(SoloObjective::Kill { .. }))) => {
                         let script = &self.resources.quests.native_quests.scripts()[&quest];
                         quests::hunt_claim(quest, script.condition == "[hunt enemy]")
                     }
+                    (34, _) if ordinary_claim => quests::ordinary_claim(quest, credited),
                     _ => quests::acknowledgment(op, quest, remaining),
                 }
             });
@@ -277,6 +370,7 @@ impl App {
                 vec![response]
             };
             packets.extend(reward);
+            packets.extend(gold_update);
             packets.extend(growth);
             if op == 33 && (native.is_none() || collection.is_some()) {
                 return Ok(packets);
@@ -315,6 +409,7 @@ impl App {
                 )?);
             }
             if matches!(op, 31 | 32 | 34) {
+                next.batch_offer = None;
                 next.town_quests = Some((quests.completed, quests.active).into());
             }
             Ok(packets)

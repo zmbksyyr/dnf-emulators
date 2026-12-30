@@ -1,5 +1,13 @@
-use crate::u32at;
+use crate::{checked, u16at, u32at};
 use anyhow::{Result, ensure};
+
+pub(crate) const SKIP_BYTES: usize = 5000;
+
+pub fn parse_cinematic_skip(body: &[u8]) -> Result<u16> {
+    let scene = u16at(checked(body, 2)?, 0)?;
+    ensure!(usize::from(scene) < SKIP_BYTES * 8, "过场编号超出记录范围");
+    Ok(scene)
+}
 
 pub fn parse_character(body: &[u8]) -> Result<&[u8; 1024]> {
     ensure!(

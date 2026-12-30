@@ -1,14 +1,21 @@
 mod accounts;
+mod auction;
 mod characters;
 mod consumables;
 mod dungeons;
 mod equipment;
+mod exchange;
+mod guilds;
 mod inventory;
 mod legions;
+mod mail;
 mod mainline;
+mod parties;
+mod player_mail;
 mod settings;
 mod shared_materials;
 mod skills;
+mod social;
 mod support;
 mod towns;
 mod trade_locks;
@@ -33,8 +40,9 @@ pub(crate) fn login(app: &App, ch: u8, slot: u16) -> (Session, Vec<Packet>) {
     let v = dispatch(app, &mut s, 1, b"\x05\0\0\x0010001");
     assert_eq!(
         v.iter().map(|p| p.id).collect::<Vec<_>>(),
-        [108, 1, 845, 1959]
+        [108, 1, 845, 1960]
     );
+    assert_eq!(wire::u32at(&v[3].body, 1).unwrap(), 1_800_000_000);
     assert_eq!(wire::u32at(&v[1].body, 22).unwrap(), u32::from(s.port));
     dispatch(app, &mut s, 8, &[]);
     let selected = dispatch(app, &mut s, 4, &slot.to_le_bytes());

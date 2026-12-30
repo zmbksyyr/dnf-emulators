@@ -76,6 +76,323 @@ fn reject_ordinary_result(app: &App, s: &mut Session) -> Result<()> {
 }
 
 #[test]
+fn boss_report_reads_current_clear_state_without_killing() -> Result<()> {
+    let app = fixture(false, 0)?;
+    let mut s = enter(&app, 100)?;
+    let keys = s.solo.as_ref().unwrap().keys().to_vec();
+    let [lo, hi] = keys[3].to_le_bytes();
+    let mut report = [0; 39];
+    report[..2].copy_from_slice(&1u16.to_le_bytes());
+    report[2..4].copy_from_slice(&keys[3].to_le_bytes());
+    assert!(app.dispatch(&mut s, 117, &report, 100)?.is_empty());
+    app.dispatch(&mut s, 37, &[], 101)?;
+    let before = s.solo.clone();
+    assert_eq!(app.dispatch(&mut s, 117, &report, 102)?, [n(115, [1, 0, lo, hi])]);
+    for (actor, key) in [(1u16, keys[0]), (2, keys[3])] {
+        let mut wrong = report;
+        wrong[..2].copy_from_slice(&actor.to_le_bytes());
+        wrong[2..4].copy_from_slice(&key.to_le_bytes());
+        assert!(app.dispatch(&mut s, 117, &wrong, 102)?.is_empty());
+    }
+    assert!(app.dispatch(&mut s, 117, &report[..38], 102)?.is_empty());
+    assert_eq!(s.solo, before);
+    assert_eq!(app.db.solo_run(1, DUNGEON)?, before);
+    clear(&app, &mut s, 103)?;
+    let cleared = s.solo.clone();
+    assert_eq!(app.dispatch(&mut s, 117, &report, 105)?, [n(115, [1, 1, lo, hi])]);
+    assert_eq!(app.db.solo_run(1, DUNGEON)?, cleared);
+    Ok(())
+}
+
+#[test]
+fn return_movie_boss_can_only_be_defeated_after_revisiting() -> Result<()> {
+    let mut app = fixture(false, 0)?;
+    let route = &mut app.resources.solo_dungeons.get_mut(&DUNGEON).unwrap()[0];
+    let room = std::sync::Arc::make_mut(&mut route.rooms[0]);
+    room.monsters.retain(|m| matches!(m.ordinal, 1 | 4));
+    room.monsters[1].experience = 30;
+    room.return_to_original = true;
+    room.return_gate = Some(1);
+    room.return_movie = Some(Box::new(resources::dungeons::ReturnMovie {
+        id: 5,
+        monsters: [(4, true)].into(),
+    }));
+    room.layers.push(resources::dungeons::Layer {
+        map: 1102,
+        monsters: vec![],
+        key_offset: 2,
+        object_rewards: vec![],
+    });
+    let mut s = enter(&app, 100)?;
+    app.dispatch(&mut s, 37, &[], 101)?;
+    let keys = s.solo.as_ref().unwrap().keys().to_vec();
+    let hit = |key| [u32::from(key).to_le_bytes().as_slice(), &1u16.to_le_bytes()].concat();
+    app.dispatch(&mut s, 39, &hit(keys[0]), 102)?;
+    let boss = hit(keys[1]);
+    let saved = s.solo.clone();
+    let before = app.db.get(1)?.experience;
+    assert!(app.dispatch(&mut s, 39, &boss, 103).is_err());
+    let [lo, hi] = keys[1].to_le_bytes();
+    assert_eq!(wire::rejected(39, &boss), [a(39, [0, 18, 0, lo, hi])]);
+    assert_eq!(s.solo, saved);
+    assert_eq!(app.db.solo_run(1, DUNGEON)?, saved);
+    assert_eq!(app.db.get(1)?.experience, before);
+
+    let mut change = [0; 11];
+    change[10] = 1;
+    app.dispatch(&mut s, 45, &change, 104)?;
+    app.dispatch(&mut s, 37, &[], 105)?;
+    let back = app.dispatch(&mut s, 45, &change, 106)?;
+    let map = &back.iter().find(|p| p.id == 29).unwrap().body;
+    assert_eq!((map[2], map[31]), (2, 1));
+    assert_eq!((u32at(map, 32)?, map[36]), (1101, 2));
+    let loaded = app.dispatch(&mut s, 37, &[], 107)?;
+    let dead = loaded.iter().find(|p| p.id == 38).unwrap();
+    assert_eq!(u16at(&dead.body, 0)?, keys[0]);
+    // 没有回访演出时仍复用已缓存的原房，子层续局则重建。
+    let mut cached = app.resources.solo_dungeons[&DUNGEON][0].clone();
+    std::sync::Arc::make_mut(&mut cached.rooms[0]).return_movie = None;
+    let run = s.solo.as_ref().unwrap();
+    let build = |resume| wire::solo::layer_packet(run, &cached, &app.resources.items, resume);
+    assert_eq!(&build(false)?.body[31..], &[0, 0, 0xff]);
+    assert_eq!(build(true)?.body, *map);
+    assert_eq!(s.solo.as_ref().unwrap().keys(), keys);
+    let cleared = app.dispatch(&mut s, 39, &boss, 108)?;
+    assert!(cleared.contains(&n(31, [0])));
+    let credited = Some(before.unwrap_or(0) + 30);
+    assert_eq!(app.db.get(1)?.experience, credited);
+    let repeated = app.dispatch(&mut s, 39, &boss, 109)?;
+    assert!(!repeated.iter().any(|p| matches!(p.id, 31 | 37 | 115)));
+    assert_eq!(app.db.get(1)?.experience, credited);
+    Ok(())
+}
+
+#[test]
+fn boss_report_waits_for_the_final_battle_layer() -> Result<()> {
+    for ai in [false, true] {
+        let mut app = fixture(false, 0)?;
+        let route = &mut app.resources.solo_dungeons.get_mut(&DUNGEON).unwrap()[0];
+        let room = std::sync::Arc::make_mut(&mut route.rooms[0]);
+        let mut boss = room.monsters.pop().unwrap();
+        room.layers.push(resources::dungeons::Layer {
+            map: 1102,
+            monsters: vec![boss.clone()],
+            key_offset: 1,
+            object_rewards: vec![],
+        });
+        boss.ai_character = ai;
+        room.monsters = vec![boss];
+        let mut s = enter(&app, 100)?;
+        app.dispatch(&mut s, 37, &[], 101)?;
+        let key = s.solo.as_ref().unwrap().keys()[0];
+        let mut report = [0; 39];
+        report[..2].copy_from_slice(&1u16.to_le_bytes());
+        report[2..4].copy_from_slice(&key.to_le_bytes());
+        let saved = s.solo.clone();
+        assert_eq!(app.dispatch(&mut s, 117, &report, 102)?, [n(115, [0, 0])]);
+        assert_eq!(s.solo, saved);
+        let mut death = u32::from(key).to_le_bytes().to_vec();
+        death.extend(1u16.to_le_bytes());
+        let killed = app.dispatch(&mut s, 39, &death, 103)?;
+        assert!(!killed.iter().any(|p| matches!(p.id, 31 | 115)));
+        assert_eq!(app.dispatch(&mut s, 117, &report, 104)?, [n(115, [0, 0])]);
+
+        let mut change = [0; 11];
+        change[10] = 1;
+        let moved = app.dispatch(&mut s, 45, &change, 105)?;
+        assert_eq!(moved[1].id, 29);
+        assert_eq!(u32at(&moved[1].body, 32)?, 1102);
+        app.dispatch(&mut s, 37, &[], 106)?;
+        assert!(app.dispatch(&mut s, 117, &report, 107)?.is_empty());
+        let end = s.solo.as_ref().unwrap().keys()[0];
+        report[2..4].copy_from_slice(&end.to_le_bytes());
+        let [lo, hi] = end.to_le_bytes();
+        assert_eq!(app.dispatch(&mut s, 117, &report, 108)?, [n(115, [1, 0, lo, hi])]);
+        death[..4].copy_from_slice(&u32::from(end).to_le_bytes());
+        let clear = app.dispatch(&mut s, 39, &death, 109)?;
+        assert!(clear.ends_with(&[n(115, [1, 1, lo, hi]), n(31, [0])]));
+    }
+    Ok(())
+}
+
+#[test]
+fn cinematic_boss_does_not_replace_a_combat_boss_on_clear() -> Result<()> {
+    for (mixed, linked, early) in [
+        (false, false, false), (true, false, false), (true, true, false), (true, true, true),
+    ] {
+        let mut app = fixture(false, 100)?;
+        let route = &mut app.resources.solo_dungeons.get_mut(&DUNGEON).unwrap()[0];
+        let room = std::sync::Arc::make_mut(&mut route.rooms[0]);
+        room.boss_display_retirement = linked.then_some(room.monsters[3].ordinal);
+        let actors = &mut room.monsters;
+        actors[2].boss = mixed;
+        actors[3].nonblocking = true;
+        actors[3].cinematic_retirement = true;
+        let mut s = enter(&app, 100)?;
+        app.dispatch(&mut s, 37, &[], 101)?;
+        let keys = s.solo.as_ref().unwrap().keys().to_vec();
+        let mut report = [0; 39];
+        report[..2].copy_from_slice(&1u16.to_le_bytes());
+        report[2..4].copy_from_slice(&keys[3].to_le_bytes());
+        assert!(app.dispatch(&mut s, 117, &report, 101)?.is_empty());
+        let mut retirement = [0; 74];
+        retirement[..2].copy_from_slice(&keys[3].to_le_bytes());
+        retirement[4..6].copy_from_slice(&u16::MAX.to_le_bytes());
+        retirement[68] = 7;
+        // 演出对象可能先单独退场。战斗首领清场时仍可联动通知同一对象。
+        let first = if early {
+            let before = s.solo.clone();
+            let experience = app.db.get(1)?.experience;
+            let mut reply = app.dispatch(&mut s, 39, &retirement, 101)?;
+            assert_eq!(s.solo, before);
+            assert_eq!(app.db.get(1)?.experience, experience);
+            assert_eq!(reply.len(), 2);
+            assert_eq!(reply[0], a(39, [1]));
+            reply.pop()
+        } else {
+            None
+        };
+        let mut notices = Vec::new();
+        for key in &keys[..3] {
+            let mut body = u32::from(*key).to_le_bytes().to_vec();
+            body.extend(1u16.to_le_bytes());
+            notices.extend(app.dispatch(&mut s, 39, &body, 102)?);
+        }
+        let drops: Vec<_> = notices.iter().filter(|p| p.id == 38).collect();
+        assert_eq!(drops.len(), if linked { 4 } else { 3 });
+        if linked {
+            assert_eq!(u16at(&drops[3].body, 0)?, keys[3]);
+            assert_eq!(u16at(&drops[3].body, 2)?, 0);
+            if let Some(first) = first {
+                assert_eq!(&first, drops[3]);
+            }
+            let at = notices.iter().position(|p| p.id == 115).unwrap();
+            assert_eq!(&notices[at - 1], drops[3]);
+        }
+        notices.retain(|p| matches!(p.id, 115 | 31));
+        let [lo, hi] = keys[2].to_le_bytes();
+        if mixed {
+            assert_eq!(notices, [n(115, [1, 1, lo, hi]), n(31, [0])]);
+        } else {
+            assert_eq!(notices, [n(31, [0])]);
+        }
+        let saved = s.solo.clone();
+        for _ in 0..2 {
+            assert_eq!(app.dispatch(&mut s, 117, &report, 103)?, [n(115, [0, 0])]);
+        }
+        assert_eq!(s.solo, saved);
+        assert_eq!(app.db.solo_run(1, DUNGEON)?, saved);
+        let mut resumed = enter(&app, 104)?;
+        let mut replay = app.dispatch(&mut resumed, 37, &[], 105)?;
+        let replayed: Vec<_> = replay.iter().filter(|p| p.id == 38).collect();
+        assert_eq!(replayed.len(), if linked { 4 } else { 3 });
+        if linked {
+            assert_eq!(u16at(&replayed[3].body, 0)?, keys[3]);
+            assert_eq!(u16at(&replayed[3].body, 2)?, 0);
+            assert!(!resumed.solo.as_ref().unwrap().defeated_actor(keys[3]));
+        }
+        assert_eq!(app.dispatch(&mut resumed, 37, &[], 106)?, [a(37, [1])]);
+        replay.retain(|p| matches!(p.id, 115 | 31));
+        assert_eq!(replay, notices);
+
+        // 已登记的演出对象在结算后、选牌后退场，都不能再次清场或入账。
+        app.dispatch(&mut resumed, 46, &[], 107)?;
+        let settled = app.db.solo_run(1, DUNGEON)?;
+        let wallet = app.assets(1)?;
+        for now in [108, 110] {
+            if now == 110 {
+                app.dispatch(&mut resumed, 71, &[0, 0], 109)?;
+            }
+            let (reply, facts) = observe(|| app.dispatch(&mut resumed, 39, &retirement, now));
+            let empty = wire::solo::monster_drops(1, keys[3], &[], &app.resources.items)?;
+            assert_eq!(reply?, [a(39, [1]), empty]);
+            assert_eq!(facts.commits, 0);
+        }
+        assert!(app.dispatch(&mut resumed, 39, &retirement[..6], 111).is_err());
+        assert_eq!(resumed.solo, settled);
+        assert_eq!(app.db.solo_run(1, DUNGEON)?, settled);
+        assert_eq!(app.db.get(1)?.experience, Some(100));
+        assert_eq!(app.assets(1)?, wallet);
+    }
+    Ok(())
+}
+
+#[test]
+fn unowned_long_death_keeps_drops_without_personal_experience() -> Result<()> {
+    let mut app = fixture(false, 50)?;
+    let route = &mut app.resources.solo_dungeons.get_mut(&DUNGEON).unwrap()[0];
+    let room = std::sync::Arc::make_mut(&mut route.rooms[0]);
+    for actor in &mut room.monsters {
+        actor.experience = 10;
+    }
+    room.monsters[0].drops = Box::new([resources::quests::milestones::RewardItem {
+        template: 0, quantity: 5,
+    }]);
+    let mut s = enter(&app, 100)?;
+    app.dispatch(&mut s, 37, &[], 101)?;
+    let keys = s.solo.as_ref().unwrap().keys().to_vec();
+    let before = app.db.get(1)?.experience;
+    for (index, owner) in [(0, u16::MAX), (1, 1), (2, 1), (3, u16::MAX)] {
+        let mut report = u32::from(keys[index]).to_le_bytes().to_vec();
+        report.extend(owner.to_le_bytes());
+        report.resize(74, 0);
+        let reply = app.dispatch(&mut s, 39, &report, 102)?;
+        assert_eq!(reply[1].id, 38);
+        assert_eq!(u16at(&reply[1].body, 2)?, u16::from(index == 0));
+        assert_eq!(reply.iter().any(|p| p.id == 37), owner == 1);
+        assert_eq!(reply.iter().any(|p| p.id == 31), index == 3);
+        if index == 0 {
+            assert_eq!(app.db.get(1)?.experience, before);
+            let repeat = app.dispatch(&mut s, 39, &report, 103)?;
+            assert_eq!(u16at(&repeat[1].body, 2)?, 0);
+            assert!(!repeat.iter().any(|p| p.id == 37));
+        }
+    }
+    assert_eq!(s.solo.as_ref().unwrap().experience.kill_total(), 20);
+    app.dispatch(&mut s, 46, &[], 104)?;
+    assert_eq!(app.db.get(1)?.experience, Some(70));
+    Ok(())
+}
+
+#[test]
+fn boss_clear_notifies_only_new_scripted_retirements_before_clear() -> Result<()> {
+    let mut app = fixture(false, 0)?;
+    let route = &mut app.resources.solo_dungeons.get_mut(&DUNGEON).unwrap()[0];
+    let room = std::sync::Arc::make_mut(&mut route.rooms[0]);
+    room.boss_retirements = vec![1, 2, 3];
+    for actor in &mut room.monsters {
+        actor.experience = 10;
+    }
+    let mut s = enter(&app, 100)?;
+    app.dispatch(&mut s, 37, &[], 101)?;
+    let keys = s.solo.as_ref().unwrap().keys().to_vec();
+    let death = |key: u16| {
+        let mut report = u32::from(key).to_le_bytes().to_vec();
+        report.extend(1u16.to_le_bytes());
+        report
+    };
+    app.dispatch(&mut s, 39, &death(keys[0]), 102)?;
+    let packets = app.dispatch(&mut s, 39, &death(keys[3]), 103)?;
+    assert_eq!(
+        packets.iter().take(6).map(|p| p.id).collect::<Vec<_>>(),
+        [39, 38, 38, 38, 115, 31]
+    );
+    for (packet, expected) in packets[1..4].iter().zip([keys[3], keys[1], keys[2]]) {
+        assert_eq!(u16at(&packet.body, 0)?, expected);
+        assert_eq!(u16at(&packet.body, 2)?, 0);
+    }
+    let saved = app.db.solo_run(1, DUNGEON)?;
+    for key in [keys[1], keys[3]] {
+        let repeated = app.dispatch(&mut s, 39, &death(key), 104)?;
+        assert_eq!(repeated.len(), 2);
+        assert_eq!(u16at(&repeated[1].body, 0)?, key);
+    }
+    assert_eq!(app.db.solo_run(1, DUNGEON)?, saved);
+    assert_eq!(app.db.get(1)?.experience, Some(20));
+    Ok(())
+}
+
+#[test]
 fn ordinary_multiple_bosses_resume_and_settle_only_after_every_enemy() -> Result<()> {
     let mut app = fixture(false, 100)?;
     let route = &mut app.resources.solo_dungeons.get_mut(&DUNGEON).unwrap()[0];
@@ -208,9 +525,7 @@ fn result_preview_and_exit_recheck_the_current_run_even_when_numbers_repeat() ->
                 }
             }
             clear(&app, &mut s, at + 1)?;
-            if !tournament {
-                app.dispatch(&mut s, 46, &[], at + 3)?;
-            }
+            app.dispatch(&mut s, 46, &[], at + 3)?;
             let mut stale = s.clone();
             let settled = app.db.solo_run(1, DUNGEON)?;
             for _ in 0..2 {
@@ -272,22 +587,63 @@ fn resume_requires_loaded_room_before_confirming_a_settled_free_card() -> Result
 }
 
 #[test]
+fn tournament_without_clear_experience_still_confirms_its_own_result() -> Result<()> {
+    let app = fixture(true, 0)?;
+    let mut s = enter(&app, 100)?;
+    let before = app.db.get(1)?.experience;
+    assert!(app.dispatch(&mut s, 46, &[], 100).is_err());
+    clear(&app, &mut s, 101)?;
+    let reply = app.dispatch(&mut s, 46, &[], 103)?;
+    assert_eq!(reply.len(), 3);
+    assert_eq!(reply[0], a(46, [1]));
+    assert_eq!(reply[1].id, 34);
+    assert_eq!(reply[2], wire::solo::tournament_result(4, 0));
+    assert_eq!(app.dispatch(&mut s, 46, &[], 104)?, reply);
+    assert_eq!(app.db.get(1)?.experience, before);
+    Ok(())
+}
+
+#[test]
 fn tournament_uses_its_own_cards_before_and_after_reconnect() -> Result<()> {
     let app = fixture(true, 100)?;
     let mut s = enter(&app, 100)?;
+    let before = app.db.get(1)?.experience;
     let result = clear(&app, &mut s, 101)?;
-    assert!(result.iter().any(|p| p.id == 374));
+    assert_eq!(result.iter().filter(|p| p.id == 31).count(), 1);
+    assert!(!result.iter().any(|p| matches!(p.id, 35 | 115 | 374)));
+    assert!(!s.solo.as_ref().unwrap().can_confirm_result());
+    assert_eq!(app.db.get(1)?.experience, before);
+    assert!(app.dispatch(&mut s, 72, &[2, 2, 1], 103).is_err());
+    // 已清场、未结算时重连，先恢复清场，再由 C46 确认通关收益。
+    let mut s = enter(&app, 104)?;
+    assert!(app.dispatch(&mut s, 46, &[], 104).is_err());
+    let restored = app.dispatch(&mut s, 37, &[], 105)?;
+    assert!(restored.iter().any(|p| p.id == 31));
+    assert!(!restored.iter().any(|p| p.id == 374));
+    let settled = app.dispatch(&mut s, 46, &[], 106)?;
+    assert_eq!(settled[0], a(46, [1]));
+    assert_eq!(settled[1].id, 34);
+    assert_eq!(settled[2], wire::solo::tournament_result(4, 100));
+    assert_eq!(settled[3].id, 37);
+    assert!(!settled.iter().any(|p| p.id == 35));
+    let saved = app.db.solo_run(1, DUNGEON)?;
+    assert_eq!(app.dispatch(&mut s, 46, &[], 107)?, settled);
+    assert_eq!(app.db.solo_run(1, DUNGEON)?, saved);
+    assert_eq!(app.db.get(1)?.experience, Some(100));
     assert!(s.solo.as_ref().unwrap().can_confirm_result());
-    reject_ordinary_result(&app, &mut s)?;
+    for op in [69, 70, 71] {
+        assert!(app.dispatch(&mut s, op, if op == 71 { &[0, 0] } else { &[] }, 108).is_err());
+    }
     let mut original = s;
     let mut s = enter(&app, 110)?;
     // 旧连接已加载，存档在本次重登后须等新连接确认房间。
-    for (op, body) in [(449, &[][..]), (450, &[0, 0][..]), (72, &[2, 2, 1][..])] {
+    for (op, body) in [(46, &[][..]), (449, &[][..]), (450, &[0, 0][..]), (72, &[2, 2, 1][..])] {
         assert!(app.dispatch(&mut original, op, body, 110).is_err());
     }
     let restored = app.dispatch(&mut s, 37, &[], 111)?;
     assert!(restored.iter().any(|p| p.id == 374));
-    reject_ordinary_result(&app, &mut s)?;
+    assert!(!restored.iter().any(|p| p.id == 31));
+    assert_eq!(app.dispatch(&mut s, 46, &[], 111)?, settled);
     let wallet = app.assets(1)?;
     assert_eq!(
         app.dispatch(&mut s, 449, &[], 112)?,

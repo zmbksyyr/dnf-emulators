@@ -50,6 +50,7 @@ fn role(id: u16) -> Role {
         created: false,
         last_town: None,
         pending_tutorial: None,
+        skipped_cinematics: Default::default(),
         clear_potion: None,
     }
 }

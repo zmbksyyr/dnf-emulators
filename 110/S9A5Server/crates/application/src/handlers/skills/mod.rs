@@ -28,13 +28,16 @@ impl Session {
             }
             29 => {
                 let changes = crate::diagnostics::parsed(changes(b))?;
-                let (packet, role) = db.change(id, |r| {
+                let (packets, role) = db.change(id, |r| {
                     r.learn(c, &changes)?;
-                    let reply = skills::learned(r, c, &changes)?;
+                    let mut reply = vec![skills::learned(r, c, &changes)?, skills::book(r, c)?];
+                    if !c.experience.is_empty() {
+                        reply.push(wire::character::experience(r, c)?);
+                    }
                     Ok((reply, r.clone().into()))
                 })?;
                 self.role = Some(role);
-                vec![packet]
+                packets
             }
             _ => unreachable!(),
         };

@@ -10,8 +10,12 @@ use wire::Packet;
 impl App {
     pub(crate) fn check_account(&self, s: &Session) -> Result<()> {
         ensure!(
-            s.account
-                .is_none_or(|account| account == self.db.account_id()),
+            s.account.is_none_or(|account| {
+                account == self.db.account_id()
+                    && s.instance.as_ref().is_some_and(|instance| {
+                        std::sync::Arc::ptr_eq(instance, &self.instance)
+                    })
+            }),
             "账号与存档不匹配"
         );
         ensure!(

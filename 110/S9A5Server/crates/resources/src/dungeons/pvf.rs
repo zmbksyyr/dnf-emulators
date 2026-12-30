@@ -11,11 +11,16 @@ mod tournament;
 mod maps;
 mod grid;
 mod sudden;
+pub mod advanced;
 pub mod harlem;
+pub mod stage;
+pub mod storm;
 #[cfg(test)]
 mod ordinary_actors;
 #[cfg(test)]
 mod champion;
+#[cfg(test)]
+mod encounters;
 #[cfg(test)]
 mod variants;
 #[cfg(test)]
@@ -211,6 +216,9 @@ impl SoloDungeon {
             fields = sections(&tokens).collect::<Vec<_>>();
             &fields
         };
+        if advanced::dedicated(sections) {
+            bail!("高级图需要专用入口，不能按普通迷宫装配");
+        }
         let mut mazes = sections.split(|(tag, _)| *tag == "[maze info]");
         let header = mazes.next().unwrap();
         let minimum = level(field(header, "[minimum required level]"), 1)?;
@@ -228,10 +236,17 @@ impl SoloDungeon {
         } else if entrance.maze_quest.is_none() {
             entrance.bind_maze(archive, config.id, field(maze, "[quest connection]"), story_quests)?;
         }
+        if entrance.storm.is_none() && entrance.maze_quest.is_none() && storm::dedicated(sections) {
+            bail!("风暴副本需要专用入口");
+        }
         let pools = objects::Pools::new(maze, sections);
+        // 风暴的全图禁经验标记可能位于最后一个迷宫之后，不能只检查抽中的那段。
+        let storm_no_exp = entrance.storm.as_ref().is_some_and(|s|
+            s.stage.disable_exp || s.stage.no_experience_monster_and_result);
+        let difficulty = entrance.storm.as_ref().map_or(0, |s| s.difficulty);
         let monster_experience = preparation.monster_experience
-            .filter(|_| tutorial.is_none())
-            .map(|rules| rules.route(header, maze, entrance.maze_quest.is_some()))
+            .filter(|_| tutorial.is_none() && !storm_no_exp)
+            .map(|rules| rules.route(header, maze, entrance.maze_quest.is_some(), difficulty))
             .transpose()?.flatten();
         let (starts, rest) = field(maze, "[start map]").as_chunks::<2>();
         ensure!(rest.is_empty(), "迷宫入口坐标不完整");
@@ -264,11 +279,12 @@ impl SoloDungeon {
                 }
                 _ => bail!("未支持的剧情清场条件"),
             }).transpose()?;
+        let weekly_storm = entrance.storm.as_ref().is_some_and(|s| matches!(s.mode, storm::Mode::Weekly { .. }));
         ensure!(
             maze.iter().filter(|(tag, _)| *tag == "[clear condition]").count() <= 1
             && !maze.iter().any(|(tag, values)| match *tag {
                 "[move map even enemy]" => !values.is_empty() && !matches!(*values, [flag] if flag.kind == 0 && flag.value == 0),
-                "[warp map condition]" => entrance.maze_quest.is_none() && tutorial_warp.is_none(),
+                "[warp map condition]" => !weekly_storm && entrance.maze_quest.is_none() && tutorial_warp.is_none(),
                 "[hell entrance]" => true,
                 _ => false,
             }),
@@ -348,6 +364,9 @@ impl SoloDungeon {
         } else {
             door_grid(doors, width, height)?
         };
+        if entrance.storm.is_some() {
+            check_door_cells(&grid, width, &cells)?;
+        }
         let sudden = placements.iter().any(|(path, _, _)| path.contains("/suddendungeonmissionsystem/"));
         let minimum_fame = if sudden {
             let mut modes = sections.iter().filter(|(tag, _)| *tag == "[dungeon mode script]");
@@ -360,14 +379,15 @@ impl SoloDungeon {
             let fame = grid::normal_requirement(archive, &mut preparation.normal_fame, config.id, sections)?;
             sudden::detach(archive, config.id, &mut placements, width, &grid, start, boss)?;
             fame
-        } else { 0 };
+        } else { entrance.storm.as_ref().and_then(|s| s.minimum_fame).unwrap_or(0) };
         ensure!(layered.keys().all(|cell| cells.contains(cell)), "分层缺少基础地图");
         let mut warps = BTreeMap::<_, Vec<_>>::new();
-        if entrance.maze_quest.is_some() {
+        if entrance.maze_quest.is_some() || weekly_storm {
             for block in maze.split(|(tag, _)| *tag == "[warp map condition]").skip(1) {
                 let end = block.iter().position(|(tag, _)| *tag == "[/warp map condition]").context("未闭合的传送配置")?;
                 let (pairs, rest) = block[..end].as_chunks::<2>();
                 ensure!(rest.is_empty(), "缺少传送目标");
+                ensure!(!weekly_storm || !pairs.is_empty(), "风暴周常传送表为空");
                 for row in pairs {
                     let [("[source grid pos]", from), ("[dest grid pos]", to)] = row else { bail!("传送条件不受支持") };
                     let from = pair(from).context("传送起点无效")?;
@@ -375,6 +395,8 @@ impl SoloDungeon {
                     // 个别剧情迷宫沿用了其它布局的传送表，只有本迷宫真实存在的两端才能连接。
                     if from != to && cells.contains(&from) && cells.contains(&to) {
                         warps.entry(from).or_default().push(to);
+                    } else if weekly_storm {
+                        bail!("风暴周常传送目标不在当前迷宫");
                     }
                 }
             }
@@ -404,7 +426,11 @@ impl SoloDungeon {
             let [x, y] = cell;
             let tokens = &scripts[path.as_str()];
             // 已绑定的剧情迷宫会直接借用其它副本的 MAP，包含末房和分层。
-            let owner = (tournament || entrance.maze_quest.is_none()).then_some(config.id);
+            let owner = if let Some(storm) = entrance.storm.as_deref() {
+                Some(storm.map_owner(tokens, config.id, cell == boss)?)
+            } else {
+                (tournament || entrance.maze_quest.is_none()).then_some(config.id)
+            };
             let place_actors = tutorial.is_none() && entrance.maze_quest.is_none() && !tournament
                 && actions::ordinary_actor_rows(archive, tokens, &mut preparation.allies)
                     .with_context(|| format!("PVF 地图 {map} 的协助角色"))?;
@@ -427,6 +453,7 @@ impl SoloDungeon {
             let mut return_movie = None;
             let mut return_to_original = false;
             let mut post_clear_scenes = false;
+            let mut epilogue_retirement = None;
             if let Some(stages) = layered.get(&cell) {
                 // QST 目标与末层切换动作共同区分线性切层、演出回访和战斗回访。
                 let end = &stages.last().unwrap().0;
@@ -479,6 +506,14 @@ impl SoloDungeon {
                     actions::characters(&mut scene, layer_tokens, &mut group, false)?;
                     cinematic::opening_retirements(&mut scene, layer_path, *layer_map, layer_tokens, &mut group)?;
                     layers.push(Layer {map:*layer_map, monsters:group, key_offset:0, object_rewards});
+                }
+                if original_goal && !return_to_original && let [layer] = layers.as_mut_slice()
+                    && layer.monsters.iter().any(|a| !a.nonblocking && a.cinematic_retirement)
+                    && matches!(cinematic::changes_map(&mut scene, &path, tokens), Ok(false))
+                {
+                    epilogue_retirement = cinematic::story_epilogue(
+                        &mut scene, &path, map, tokens, &mut actors, layer, (end, &scripts[end.as_str()]),
+                    )?;
                 }
                 post_clear_scenes = original_goal && !return_to_original
                     && layers.iter().all(|layer| layer.monsters.iter().all(|a| a.nonblocking));
@@ -541,6 +576,13 @@ impl SoloDungeon {
                 ensure!(bosses.next().is_none() && layers.is_empty(), "场景清场需要唯一战斗首领");
                 Some(objects::scripted_object_clear(scene.archive, tokens, object, boss.template)?)
             } else { None };
+            let boss_display_retirement = if cell == finish && entrance.maze_quest.is_some()
+                && tutorial.is_none() && layers.is_empty() && boss_retirements.is_empty()
+            {
+                death::display_retirement(&mut scene, map, &actors, &monsters)?
+            } else {
+                None
+            };
             let room = Room {
                 cell,
                 map,
@@ -551,10 +593,12 @@ impl SoloDungeon {
                 layers,
                 return_to_original,
                 post_clear_scenes,
+                epilogue_retirement,
                 return_gate,
                 return_movie,
                 boss_retirements,
                 boss_retirement_threshold,
+                boss_display_retirement,
                 object_rewards: room_object_rewards,
                 scripted_clear_delay_ms,
             };
@@ -578,7 +622,8 @@ impl SoloDungeon {
         ordered.extend(rooms.into_values());
         ordered.push(last);
         let [clear_experience, higher_clear_experience @ ..] = config.clear_experience.map(|value| [value; 5]).unwrap_or_else(|| {
-            if header.iter().chain(maze).any(|(tag, _)| matches!(*tag, "[disable exp]" | "[no experience monster and result]"))
+            if storm_no_exp || entrance.storm.as_ref().is_some_and(|s| s.stage.disable_clear_reward)
+                || header.iter().chain(maze).any(|(tag, _)| matches!(*tag, "[disable exp]" | "[no experience monster and result]"))
                 || ordered.iter().flat_map(|r| r.enemies().chain(r.layers.iter()
                     .flat_map(|l| &l.monsters).filter(|m| !m.nonblocking))).all(|actor| actor.cinematic_retirement)
             {
@@ -591,7 +636,7 @@ impl SoloDungeon {
         } else {
             let ordinary = entrance.maze_quest.is_none() && config.drops.is_empty();
             let (materials, gold, equipment) = loot::load(
-                archive, sections, &ordered, &monsters, items, basis, ordinary, &mut preparation.loot,
+                archive, sections, &ordered, &monsters, items, basis, difficulty, ordinary, &mut preparation.loot,
             )?;
             (materials, Some(gold), equipment)
         };
@@ -846,6 +891,17 @@ pub(crate) fn decode_door_grid(raw: &str, width: u8, height: u8) -> Result<Vec<u
         .collect()
 }
 
+fn check_door_cells(grid: &[u8], width: u8, cells: &BTreeSet<[u8; 2]>) -> Result<()> {
+    let width = usize::from(width);
+    for (i, &mask) in grid.iter().enumerate() {
+        if mask != 0 {
+            let cell = [(i % width) as u8, (i / width) as u8];
+            ensure!(cells.contains(&cell), "迷宫门格 {cell:?} 没有对应地图");
+        }
+    }
+    Ok(())
+}
+
 fn check_connections(dungeon: &SoloDungeon) -> Result<()> {
     let mut visited = BTreeSet::from([0]);
     let mut pending = VecDeque::from([0]);
@@ -878,6 +934,41 @@ fn check_connections(dungeon: &SoloDungeon) -> Result<()> {
     ensure!(visited.len() == dungeon.rooms.len() || dungeon.story_quest().is_some()
         && visited.contains(&(dungeon.rooms.len() - 1)), "迷宫存在不可达地图");
     Ok(())
+}
+
+fn text_fields(text: &str) -> Result<Vec<(String, String)>> {
+    // 原始 COS 的整数可紧跟标签。归档脚本转出的文本会把整数单独放在下一行。
+    let mut clean = String::new();
+    // 原始 UTF-16 文本末字段后保留字符串结束符。数字中间出现的空字符仍须拒绝。
+    let mut rest = text.trim_end_matches('\0');
+    while let Some((before, comment)) = rest.split_once("/*") {
+        clean.push_str(before);
+        clean.push(' ');
+        rest = comment.split_once("*/").context("副本配置注释未闭合")?.1;
+    }
+    clean.push_str(rest);
+    let lines = clean
+        .lines()
+        .map(|line| line.split("//").next().unwrap())
+        .collect::<Vec<_>>();
+    Ok(crate::pvf::script::sections(&lines.join("\n").replace(']', "]\n")))
+}
+
+type Fields<'a> = &'a [(&'a str, &'a [Token])];
+
+fn values<'a>(fields: Fields<'a>, key: &str) -> Result<&'a [Token]> {
+    let mut found = fields.iter().filter(|(tag, _)| *tag == key);
+    let row = found.next().with_context(|| format!("缺少 {key}"))?.1;
+    ensure!(found.next().is_none(), "重复声明 {key}");
+    Ok(row)
+}
+
+fn number(fields: Fields<'_>, key: &str) -> Result<u32> {
+    let [value] = values(fields, key)? else {
+        bail!("{key} 需要单个整数")
+    };
+    ensure!(value.kind == 0, "{key} 需要整数");
+    u32::try_from(value.value).with_context(|| format!("{key} 不能为负"))
 }
 
 fn field<'a>(sections: &[(&str, &'a [Token])], key: &str) -> &'a [Token] {

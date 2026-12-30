@@ -101,6 +101,162 @@ fn purchase_replay_after_reselection_uses_current_bag_and_week() -> anyhow::Resu
 }
 
 #[test]
+fn sale_replay_after_reselection_keeps_current_inventory() -> anyhow::Result<()> {
+    let app = native_asset_app(Some(serde_json::from_str(
+        r#"{"town":39,"area":0,"npc":9001,"shop":9010}"#,
+    )?));
+    for id in [2, 3] {
+        app.db.edit_assets(id, 0, |assets, _| {
+            assets.grant(app.resources.items.get(10)?, 5, Value::Null)
+        })?;
+    }
+    let sale = |quantity: u32| {
+        let mut body = 9001u32.to_le_bytes().to_vec();
+        body.extend(9010u32.to_le_bytes());
+        body.extend([1, 0, 9, 0]);
+        body.extend(quantity.to_le_bytes());
+        body.extend(((9 + quantity) * 2).to_le_bytes());
+        body
+    };
+    let (mut session, _) = crate::tests::login(&app, 11, 1);
+    let mut recent = crate::replay::RecentRequests::default();
+    let order = sale(1);
+    let sold = recent.dispatch(&app, &mut session, 22, 10, &order, 0)?;
+    assert_eq!(sold[0], wire::shop::sold(2, &[(9, 1)])?);
+
+    // 重选原角色，再换到同一格也有可售物品的另一角色。
+    for (slot, id, seq) in [(1u16, 2, 11), (2, 3, 12)] {
+        recent.dispatch(&app, &mut session, 7, 20, &[], 1)?;
+        recent.dispatch(&app, &mut session, 8, 21, &[], 1)?;
+        let ignored = recent.dispatch(&app, &mut session, 22, seq, &order, 1)?;
+        assert!(ignored.is_empty());
+        assert!(
+            recent
+                .dispatch(&app, &mut session, 22, 10, &order, 1)?
+                .is_empty()
+        );
+        recent.dispatch(&app, &mut session, 4, 22, &slot.to_le_bytes(), 1)?;
+        assert!(
+            recent
+                .dispatch(&app, &mut session, 22, 10, &order, 1)?
+                .is_empty()
+        );
+        let entered = recent.dispatch(&app, &mut session, 666, 23, &[], 1)?;
+        let before = [app.db.assets(2)?, app.db.assets(3)?];
+        let replay = recent.dispatch(&app, &mut session, 22, 10, &order, 2)?;
+        let after = [app.db.assets(2)?, app.db.assets(3)?];
+        let fresh = recent.dispatch(&app, &mut session, 22, seq, &order, 3)?;
+        assert_eq!((replay[0].body[0], fresh[0].body[0]), (0, 1));
+        assert_eq!(after, before);
+        assert_eq!(replay[0], wire::a(22, [0, 19, 0]));
+        assert_eq!(replay[1].id, 13);
+        assert!(entered.contains(&replay[1]));
+        let saved = app.db.assets(id)?;
+        let expected = if id == 2 { (4, 3) } else { (2, 4) };
+        assert_eq!((saved.gold, saved.items[0].quantity), expected);
+    }
+    // 同序号但数量不同，按新卖单处理。
+    let changed = recent.dispatch(&app, &mut session, 22, 10, &sale(2), 4)?;
+    assert_eq!(changed[0], wire::shop::sold(6, &[(9, 2)])?);
+    let saved = app.db.assets(3)?;
+    assert_eq!((saved.gold, saved.items[0].quantity), (6, 2));
+    Ok(())
+}
+
+#[test]
+fn equipment_batch_sale_preserves_six_items_and_reused_slots_on_retry() -> anyhow::Result<()> {
+    use game::inventory::{Assets, Position};
+    use wire::{inventory::client_bag_slot, u16at, u32at};
+
+    let mut app = native_asset_app(Some(serde_json::from_str(
+        r#"{"town":39,"area":0,"npc":9001,"shop":9010}"#,
+    )?));
+    app.resources.items.append_debug_items(br#"[{"template":94,"name":"Blade","max_stack":1,
+        "equipment_slot":0,"sell_price":8,"client_equipment":{"template":810094,"durability":48}}]"#)?;
+    let blade = app.resources.items.get(94)?;
+    let keep = [9, 10, 13, 31, 43, 44];
+    let slots = [
+        64, 27, 48, 37, 54, 63, 29, 42, 60, 46, 61, 50, 52, 38, 41, 57, 49, 56, 45, 53, 59, 47, 62,
+        55, 51, 58,
+    ];
+    let fill = |assets: &mut Assets, places: &[u16]| -> anyhow::Result<()> {
+        let start = assets.items.len();
+        assets.grant(blade, places.len() as u32, Value::Null)?;
+        for (item, &slot) in assets.items[start..].iter_mut().zip(places) {
+            item.position = Position::bag(slot - 9)?;
+        }
+        Ok(())
+    };
+    let mut expected = app.db.edit_assets(2, 0, |assets, _| {
+        fill(assets, &keep)?;
+        fill(assets, &slots)
+    })?;
+    assert_eq!(
+        expected.items.iter().filter_map(client_bag_slot).count(),
+        32
+    );
+    let batch = |slots: [u16; 26]| {
+        let mut body = 9001u32.to_le_bytes().to_vec();
+        body.extend(9010u32.to_le_bytes());
+        body.push(26);
+        for slot in slots {
+            body.push(0);
+            body.extend(slot.to_le_bytes());
+            body.extend(1u32.to_le_bytes());
+            body.extend(((u32::from(slot) + 1) * 2).to_le_bytes());
+        }
+        body
+    };
+    let (mut s, _) = crate::tests::login(&app, 11, 1);
+    let mut recent = crate::replay::RecentRequests::default();
+    let mut invalid = slots;
+    invalid[25] = 11;
+    let error = recent
+        .dispatch(&app, &mut s, 22, 7, &batch(invalid), 0)
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("出售槽为空"));
+    assert_eq!(app.db.assets(2)?, expected);
+
+    let order = batch(slots);
+    let sold = recent.dispatch(&app, &mut s, 22, 7, &order, 1)?;
+    assert_eq!((sold[0].id, sold[1].id), (22, 13));
+    let ack = &sold[0].body;
+    assert_eq!((order.len(), ack.len()), (295, 191));
+    assert_eq!((ack[0], u32at(ack, 1)?, u32at(ack, 5)?), (1, 208, 26));
+    for (row, slot) in ack[9..].chunks_exact(7).zip(slots) {
+        assert_eq!((row[0], u16at(row, 1)?, u32at(row, 3)?), (0, slot, 1));
+    }
+    let remaining: Vec<_> = sold[1].body[5..]
+        .chunks_exact(203)
+        .filter(|row| u32at(row, 2).unwrap() == 810094)
+        .map(|row| u16at(row, 0).unwrap())
+        .collect();
+    assert_eq!(remaining, keep);
+    expected
+        .items
+        .retain(|item| client_bag_slot(item).is_none_or(|slot| keep.contains(&slot)));
+    expected.gold = 208;
+    expected.revision += 1;
+    assert_eq!(app.db.assets(2)?, expected);
+
+    // 全部源格重新放入可售的新实例，旧单不能靠空槽校验偶然被拒。
+    let refilled = app
+        .db
+        .edit_assets(2, expected.revision, |assets, _| fill(assets, &slots))?;
+    recent.dispatch(&app, &mut s, 7, 8, &[], 2)?;
+    recent.dispatch(&app, &mut s, 8, 9, &[], 2)?;
+    recent.dispatch(&app, &mut s, 4, 10, &1u16.to_le_bytes(), 2)?;
+    let entered = recent.dispatch(&app, &mut s, 666, 11, &[], 2)?;
+    let retry = recent.dispatch(&app, &mut s, 22, 7, &order, 3)?;
+    assert_eq!(retry[0], wire::a(22, [0, 19, 0]));
+    assert_eq!((retry.len(), retry[1].id), (2, 13));
+    assert!(entered.contains(&retry[1]));
+    assert_ne!(retry[1], sold[1]);
+    assert_eq!(app.db.assets(2)?, refilled);
+    Ok(())
+}
+
+#[test]
 fn player_vendor_transactions_follow_matching_scene_and_refresh_retries() {
     let app = native_asset_app(Some(game::shops::Vendor {
         town: 39,

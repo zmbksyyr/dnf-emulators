@@ -1,4 +1,72 @@
 use super::*;
+
+#[test]
+fn opening_layer_waits_for_retirements_with_or_without_a_skip_record() -> anyhow::Result<()> {
+    use resources::dungeons::Layer;
+    let path = std::env::temp_dir().join(format!("opening-{}.json", crate::session::Session::serial()));
+    std::fs::write(&path, br#"{"id":977,"town":39,"area":0,"rooms":[
+        {"cell":[0,2],"map":1101,"monsters":[{"ordinal":0,"template":73,"level":1}]},
+        {"cell":[1,2],"map":1103,"monsters":[{"ordinal":0,"template":74,"level":1,"boss":true}]}]}"#)?;
+    let loaded = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        solo_dungeon: Some(SoloConfig::File(path.clone())),
+        ..Config::default()
+    });
+    std::fs::remove_file(path)?;
+    let mut app = loaded?;
+    let first = std::sync::Arc::make_mut(&mut app.resources.solo_dungeons.get_mut(&977).unwrap()[0].rooms[0]);
+    let base = first.monsters.pop().unwrap();
+    let actors = |count, retire| (0..count).map(|ordinal| {
+        let mut actor = base.clone();
+        actor.ordinal = ordinal;
+        actor.cinematic_retirement = retire;
+        actor
+    }).collect();
+    first.monsters = actors(12, true);
+    first.layers.push(Layer { map: 1102, monsters: actors(6, false), key_offset: 12, object_rewards: vec![] });
+
+    for (slot, skip) in [(0, false), (1, true)] {
+        let (mut s, _) = login(&app, 11, slot);
+        let mut entry = [0; 25];
+        entry[..4].copy_from_slice(&977u32.to_le_bytes());
+        app.dispatch(&mut s, 15, &[0; 4], 1)?;
+        app.dispatch(&mut s, 16, &entry, 2)?;
+        app.dispatch(&mut s, 37, &[], 3)?;
+        let mut layer = [0; 11];
+        layer[1] = 2;
+        layer[10] = 1;
+        assert_eq!(app.dispatch(&mut s, 45, &layer, 4)?, [a(45, [1])]);
+        if skip {
+            assert!(app.dispatch(&mut s, 1417, &9u16.to_le_bytes(), 5)?.is_empty());
+        }
+        let mut right = [0; 11];
+        right[..2].copy_from_slice(&[1, 2]);
+        let keys = s.solo.as_ref().unwrap().keys().to_vec();
+        assert_eq!(keys.len(), 12);
+        for (i, key) in keys.into_iter().enumerate() {
+            let mut report = [0; 74];
+            report[..4].copy_from_slice(&u32::from(key).to_le_bytes());
+            report[4..6].copy_from_slice(&u16::MAX.to_le_bytes());
+            report[68] = 7;
+            if i == 11 {
+                // 走向相邻格的失败不能覆盖之前合法的同格请求。
+                assert!(app.dispatch(&mut s, 45, &right, 6).is_err());
+                assert_eq!(s.solo.as_ref().unwrap().current_map(), 1101);
+            }
+            let reply = app.dispatch(&mut s, 39, &report, 7)?;
+            assert_eq!(reply[0], a(39, [1]));
+            assert!(!reply.iter().any(|p| matches!(p.id, 31 | 37)));
+            assert_eq!(reply.iter().filter(|p| p.id == 29).count(), usize::from(i == 11));
+        }
+        assert_eq!(s.solo.as_ref().unwrap().current_map(), 1102);
+        assert_eq!(app.db.solo_run(s.selected.unwrap(), 977)?, s.solo);
+        app.dispatch(&mut s, 37, &[], 8)?;
+        assert_eq!(s.solo.as_ref().unwrap().keys().len(), 6);
+        assert!(app.dispatch(&mut s, 45, &right, 9).is_err());
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "需要通过 S9A5_PVF_ACCEPTANCE_CONFIG 指定本地 雾神版本原始资源"]
 fn v50_clear_experience_uses_pvf_and_settles_once() {
@@ -412,10 +480,9 @@ fn v50_range_story_claims_at_scripted_guard_locations() {
         assert!(quest(&mut session, 33, id).is_err());
         assert!(quest(&mut session, 34, id).is_err());
         visit(&mut session, town, 3, inside_x, 240);
-        assert_eq!(
-            quest(&mut session, 33, id).unwrap()[0],
-            wire::quests::acknowledgment(33, id, 0)
-        );
+        let confirmation = quest(&mut session, 33, id).unwrap();
+        assert_eq!(confirmation[0], wire::quests::acknowledgment(33, id, 0));
+        assert_eq!(confirmation.last().unwrap().id, 5);
         visit(&mut session, town, 0, inside_x, 240);
         assert!(quest(&mut session, 34, id).is_err());
         assert!(
@@ -430,8 +497,10 @@ fn v50_range_story_claims_at_scripted_guard_locations() {
         }
 
         visit(&mut session, town, 3, outside_x, 240);
+        let xp = || app.db.get(character).unwrap().cumulative_experience(&app.resources.catalog).unwrap();
+        let before = xp();
         let claimed = quest(&mut session, 34, id).unwrap();
-        assert_eq!(claimed[0], wire::quests::range_claim(id));
+        assert_eq!(claimed[0], wire::quests::range_claim(id, (xp() - before).try_into().unwrap()));
         let history = claimed
             .iter()
             .find(|packet| packet.kind == 0 && packet.id == 342)
@@ -448,7 +517,7 @@ fn v50_range_story_claims_at_scripted_guard_locations() {
                 .claimed
         );
         let assets = app.db.assets(character).unwrap();
-        assert_eq!(quest(&mut session, 34, id).unwrap()[0], claimed[0]);
+        assert_eq!(quest(&mut session, 34, id).unwrap()[0], wire::quests::range_claim(id, 0));
         assert_eq!(app.db.assets(character).unwrap(), assets);
     }
 
@@ -593,10 +662,13 @@ fn v50_original_story_unlocks_airship_after_real_quest_completion() {
             assert!(quest(&mut session, 34, id).is_err());
         }
         visit(&mut session, town, 0);
-        assert_eq!(
-            quest(&mut session, 34, id).unwrap()[0],
-            wire::quests::range_claim(id)
-        );
+        let xp = |s: &crate::session::Session| {
+            s.role.as_ref().unwrap().cumulative_experience(&app.resources.catalog).unwrap()
+        };
+        let before = xp(&session);
+        let claimed = quest(&mut session, 34, id).unwrap();
+        let gained = (xp(&session) - before).try_into().unwrap();
+        assert_eq!(claimed[0], wire::quests::range_claim(id, gained));
     }
 
     for (id, npc_town, dungeon, claim_towns) in [

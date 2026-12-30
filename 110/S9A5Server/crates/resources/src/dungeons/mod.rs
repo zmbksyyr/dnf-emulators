@@ -9,7 +9,7 @@ mod loot;
 mod pvf;
 
 pub use experience::{ClearExperience, MonsterExperience};
-pub use pvf::{DungeonLoader, death_movies, harlem};
+pub use pvf::{DungeonLoader, advanced, death_movies, harlem, stage, storm};
 pub(crate) use pvf::decode_door_grid;
 
 use crate::{items::ItemCatalog, quests::milestones::RewardItem};
@@ -109,6 +109,9 @@ pub struct Room {
     pub return_to_original: bool,
     #[serde(skip)]
     post_clear_scenes: bool,
+    /// 原图等候的尾声演员，只接受电影指定的无奖励撤场。
+    #[serde(skip)]
+    pub epilogue_retirement: Option<u32>,
     /// 原图击杀此序号后进入演出，末层切回原图继续战斗。
     #[serde(skip)]
     pub return_gate: Option<u32>,
@@ -119,6 +122,9 @@ pub struct Room {
     pub boss_retirements: Vec<u32>,
     #[serde(skip)]
     pub boss_retirement_threshold: usize,
+    /// 战斗首领自身的死亡电影同时移除的展示首领。只补空掉落通知。
+    #[serde(skip)]
+    pub boss_display_retirement: Option<u32>,
     #[serde(skip)]
     pub object_rewards: Vec<ObjectReward>,
     /// MAP 被动对象在首领死亡后自行销毁的演出时长，供验收端等待画面。
@@ -185,6 +191,15 @@ impl Room {
         !self.return_to_original || !actor.ai_character && Some(actor.ordinal) == self.return_gate
     }
 
+    /// 原图回访演出中明确带奖励、且不承担首访切层触发的怪物首领。
+    pub fn is_return_boss(&self, actor: &Monster) -> bool {
+        self.return_to_original && actor.boss && !actor.ai_character && !actor.nonblocking
+            && !self.awaits_before_return(actor)
+            && self.return_movie.as_ref().is_some_and(|movie| {
+                movie.monsters.get(&actor.ordinal) == Some(&true)
+            })
+    }
+
     pub fn actors(&self, map: u32) -> Option<(&[Monster], usize)> {
         if self.map == map {
             return Some((&self.monsters, 0));
@@ -233,6 +248,7 @@ impl SoloDungeon {
 
     pub fn designated_difficulty(&self) -> Option<u8> {
         self.harlem().map(|rule| rule.difficulty)
+            .or_else(|| self.storm().map(|rule| rule.difficulty))
     }
 
     pub fn allows_difficulty(&self, difficulty: u8) -> bool {
@@ -307,7 +323,9 @@ impl SoloDungeon {
     }
 
     pub fn allows_entry_with_fame(&self, level: u8, completed: &[u32], active: &[u32], fame: u32) -> bool {
-        level >= self.minimum_level && fame >= self.minimum_fame && self.entrance.allows(completed, active)
+        level >= self.minimum_level && fame >= self.minimum_fame
+            && self.storm().is_none_or(|rule| rule.minimum_fame.is_some())
+            && self.entrance.allows(completed, active)
     }
 
     /// 只供原结算现场恢复。交付后仍要按真实任务状态检查城镇门和选图前置。

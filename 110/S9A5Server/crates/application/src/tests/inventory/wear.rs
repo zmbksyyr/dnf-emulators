@@ -1,4 +1,91 @@
 use super::*;
+
+#[test]
+fn ordinary_gear_swap_and_retry_refresh_both_slots() -> anyhow::Result<()> {
+    let mut app = native_asset_app(None);
+    app.resources.items.append_debug_items(
+        br#"[
+        {"template":71,"name":"Coat A","max_stack":1,"equipment_slot":2,"fame":20,
+         "client_equipment":{"template":810071,"durability":36}},
+        {"template":72,"name":"Coat B","max_stack":1,"equipment_slot":2,"fame":35,
+         "client_equipment":{"template":810072,"durability":42}}
+    ]"#,
+    )?;
+    app.db.edit_assets(1, 0, |assets, _| {
+        for template in [71, 72] {
+            assets.grant(app.resources.items.get(template)?, 1, Value::Null)?;
+        }
+        Ok(())
+    })?;
+    let (mut session, _) = crate::tests::login(&app, 11, 0);
+    let mut recent = crate::replay::RecentRequests::default();
+    let check = |packets: &[wire::Packet], expected: [(u8, u16, u32, u16); 2]| {
+        let ids = packets.iter().map(|p| p.id).collect::<Vec<_>>();
+        assert_eq!(ids, [19, 13, 14, 14, 2, 2, 2265]);
+        for (packet, (list, slot, template, durability)) in packets[2..4].iter().zip(expected) {
+            let row = &packet.body;
+            assert_eq!(row.len(), 206);
+            assert_eq!(&row[..3], &[list, 1, 0]);
+            assert_eq!(wire::u16at(row, 3).unwrap(), slot);
+            assert_eq!(wire::u32at(row, 5).unwrap(), template);
+            assert_eq!(wire::u16at(row, 14).unwrap(), durability);
+        }
+    };
+    let equip = charm_move(9, 810071, 3, 14, 0);
+    let first = recent.dispatch(&app, &mut session, 19, 1, &equip, 0)?;
+    check(&first, [(0, 9, u32::MAX, 0), (3, 14, 810071, 36)]);
+    assert!(first.contains(&wire::character::fame(1, 20)));
+    let swap = charm_move(10, 810072, 3, 14, 810071);
+    let moved = recent.dispatch(&app, &mut session, 19, 2, &swap, 1)?;
+    check(&moved, [(0, 10, 810071, 36), (3, 14, 810072, 42)]);
+    assert!(moved.contains(&wire::character::fame(1, 35)));
+    let saved = app.db.assets(1)?;
+    let repeat = recent.dispatch(&app, &mut session, 19, 2, &swap, 2)?;
+    assert_eq!(repeat[1..], moved[1..]);
+    assert_eq!(app.db.assets(1)?, saved);
+    let mut remove = charm_move(14, 810072, 0, 9, 0);
+    remove[0] = 3;
+    let removed = recent.dispatch(&app, &mut session, 19, 3, &remove, 3)?;
+    check(&removed, [(3, 14, u32::MAX, 0), (0, 9, 810072, 42)]);
+    let saved = app.db.assets(1)?;
+    let stale = recent.dispatch(&app, &mut session, 19, 2, &swap, 4)?;
+    check(&stale, [(0, 10, 810071, 36), (3, 14, u32::MAX, 0)]);
+    assert!(stale.contains(&wire::character::fame(1, 0)));
+    assert_eq!(app.db.assets(1)?, saved);
+    Ok(())
+}
+
+#[test]
+fn gear_retry_preserves_other_updates_for_a_hidden_bag_item() -> anyhow::Result<()> {
+    let mut app = native_asset_app(None);
+    app.resources.items.append_debug_items(
+        br#"[{"template":71,"name":"Coat","max_stack":1,"equipment_slot":2,"fame":20,
+            "client_equipment":{"template":810071,"durability":36}}]"#,
+    )?;
+    app.db.edit_assets(1, 0, |assets, _| {
+        assets.grant(app.resources.items.get(71)?, 1, Value::Null)?;
+        Ok(())
+    })?;
+    let (mut session, _) = crate::tests::login(&app, 11, 0);
+    let mut recent = crate::replay::RecentRequests::default();
+    let equip = charm_move(9, 810071, 3, 14, 0);
+    let first = recent.dispatch(&app, &mut session, 19, 1, &equip, 0)?;
+    let revision = app.db.asset_revision(1)?;
+    let saved = app.db.edit_assets(1, revision, |assets, _| {
+        assets.grant(app.resources.items.get(10)?, 1, json!({"custom": 1}))?;
+        Ok(())
+    })?;
+    let item = saved.items.iter().find(|item| item.template == 10).unwrap();
+    assert_eq!(wire::inventory::client_bag_slot(item), Some(9));
+    assert_eq!(wire::inventory::client_id(&app.resources.items, item), None);
+    let retry = recent.dispatch(&app, &mut session, 19, 1, &equip, 1)?;
+    assert_eq!(retry[1], first[1]);
+    assert_eq!(retry[2..], first[3..]);
+    assert!(retry.contains(&wire::character::fame(1, 20)));
+    assert_eq!(app.db.assets(1)?, saved);
+    Ok(())
+}
+
 #[test]
 fn player_title_move_projects_actors_and_restores_retry() {
     let items = std::env::temp_dir().join(format!("s9a5-gear-{}.json", std::process::id()));
@@ -93,17 +180,17 @@ fn player_title_move_projects_actors_and_restores_retry() {
     );
     let count = 226 + wire::u32at(&appearance.body, 217).unwrap() as usize;
     let title = count + 1 + 35;
-    assert_eq!(worn[2].body[count], 2);
-    assert_eq!(worn[2].body[title], 13);
-    assert_eq!(wire::u32at(&worn[2].body, title + 1).unwrap(), 812000);
-    assert_eq!(&worn[2].body[title + 35..], &appearance.body[title..]);
-    let typed = &worn[3].body[478..609];
+    assert_eq!(worn[4].body[count], 2);
+    assert_eq!(worn[4].body[title], 13);
+    assert_eq!(wire::u32at(&worn[4].body, title + 1).unwrap(), 812000);
+    assert_eq!(&worn[4].body[title + 35..], &appearance.body[title..]);
+    let typed = &worn[5].body[478..609];
     let mut expected = statistics.body[347..478].to_vec();
     expected[0] = 13;
     expected[1..5].copy_from_slice(&812000u32.to_le_bytes());
     expected[10..12].copy_from_slice(&25u16.to_le_bytes());
     assert_eq!(typed, expected);
-    assert_eq!(&worn[3].body[609..], &statistics.body[478..]);
+    assert_eq!(&worn[5].body[609..], &statistics.body[478..]);
     let saved = app.db.assets(2).unwrap();
     let repeat = requests
         .dispatch(&app, &mut session, 19, 2, &equip, 0)
@@ -112,7 +199,8 @@ fn player_title_move_projects_actors_and_restores_retry() {
     assert_eq!(repeat[1..], worn[1..]);
     assert_eq!(app.db.assets(2).unwrap(), saved);
     let (_, reentered) = crate::tests::login(&app, 11, 1);
-    assert!(worn[1..].iter().all(|packet| reentered.contains(packet)));
+    assert!(reentered.contains(&worn[1]));
+    assert!(worn[4..].iter().all(|packet| reentered.contains(packet)));
 
     let mut exchange = equip;
     exchange[0] = 3;
@@ -123,10 +211,10 @@ fn player_title_move_projects_actors_and_restores_retry() {
     let swapped = requests
         .dispatch(&app, &mut session, 19, 3, &exchange, 0)
         .unwrap();
-    assert_eq!(wire::u32at(&swapped[2].body, title + 1).unwrap(), 813000);
+    assert_eq!(wire::u32at(&swapped[4].body, title + 1).unwrap(), 813000);
     expected[1..5].copy_from_slice(&813000u32.to_le_bytes());
     expected[10..12].fill(0);
-    assert_eq!(&swapped[3].body[478..609], expected);
+    assert_eq!(&swapped[5].body[478..609], expected);
     let before_repair = app.db.assets(2).unwrap();
     assert!(
         app.dispatch(&mut session, 23, &[3, 13, 0, 255, 255, 0, 0, 0], 0)
@@ -140,8 +228,8 @@ fn player_title_move_projects_actors_and_restores_retry() {
         .dispatch(&app, &mut session, 19, 4, &exchange, 0)
         .unwrap();
     check_title_in_bag(&removed[1], 9);
-    assert_eq!(&removed[2], appearance);
-    assert_eq!(&removed[3], statistics);
+    assert_eq!(&removed[4], appearance);
+    assert_eq!(&removed[5], statistics);
     let mut expected_assets = saved;
     expected_assets.revision += 2;
     for (template, slot) in [(12, 1), (13, 0)] {
@@ -246,8 +334,8 @@ fn player_replaces_and_removes_native_weapon_across_reopen() {
     sql.execute_batch("DROP TRIGGER reject_bind_after_save")
         .unwrap();
     let swapped = app.dispatch(&mut session, 19, &swap, 0).unwrap();
-    assert_eq!(swapped[3].body[346], 1);
-    assert_eq!(wire::u32at(&swapped[3].body, 348).unwrap(), 117000888);
+    assert_eq!(swapped[5].body[346], 1);
+    assert_eq!(wire::u32at(&swapped[5].body, 348).unwrap(), 117000888);
     assert_eq!(
         wire::u32at(&swapped[1].body, 5 + 7 * 203 + 2).unwrap(),
         starter
@@ -260,7 +348,7 @@ fn player_replaces_and_removes_native_weapon_across_reopen() {
     take_off[12] = 12;
     take_off[14..18].copy_from_slice(&117000888u32.to_le_bytes());
     let removed = app.dispatch(&mut session, 19, &take_off, 0).unwrap();
-    assert_eq!(removed[3].body[346], 0);
+    assert_eq!(removed[5].body[346], 0);
     let saved = app.db.assets(2).unwrap();
     assert_eq!(saved.next_item_id, before.next_item_id);
     let weapon = saved.items.iter().find(|item| item.template == 71).unwrap();
@@ -325,7 +413,7 @@ fn player_replaces_and_removes_native_weapon_across_reopen() {
     let app = App::fixture_from_config(&config).unwrap();
     let (_, entered) = crate::tests::login(&app, 11, 1);
     assert_eq!(app.db.assets(2).unwrap(), saved);
-    assert!(entered.contains(&removed[3]));
+    assert!(entered.contains(&removed[5]));
     assert!(entered.contains(&removed[1]));
     drop(app);
     for path in [items, database] {

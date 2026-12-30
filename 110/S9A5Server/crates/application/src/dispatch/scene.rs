@@ -4,7 +4,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use game::Repository;
-use wire::{Packet, a, builders::accounts::server_time, u16at};
+use wire::{Packet, a, builders::accounts, u16at};
 
 impl App {
     pub(crate) fn town_move_permissions(
@@ -38,10 +38,17 @@ impl App {
         b: &[u8],
         now: u64,
     ) -> Result<Vec<Packet>> {
+        // 教程末房已自动返城，迟到的首领确认只复述刚提交的对象。
+        if op == 117 && s.scene == Scene::Town && let Some(key) = s.tutorial_boss {
+            if s.selected.and_then(|id| wire::solo::boss_report_key(b, id)) == Some(key) {
+                return Ok(vec![wire::solo::boss_status(key, true)]);
+            }
+            crate::diagnostics::reject("validate", "invalid_boss_report");
+            return Ok(vec![]);
+        }
         let mut guide_complete = false;
-        if op == 143
-            && b == [0, 31, 0, 0, 0, 1]
-            && let Some(character) = s.selected
+        let confirm_guide = op == 143 && b == [0, 31, 0, 0, 0, 1];
+        if confirm_guide && let Some(character) = s.selected
         {
             if s.scene == Scene::Town
                 && let Some(tutorial) = s.tutorial_skip
@@ -69,6 +76,9 @@ impl App {
             }
         }
         let mut next = s.clone();
+        if confirm_guide {
+            next.tutorial_boss = None;
+        }
         let entry = if op == 666
             && s.scene == Scene::Selection
             && let Some(id) = s.selected
@@ -98,6 +108,7 @@ impl App {
         // 跳过时先 C42 返城，期间可能同步城镇位置，随后才用 C143 确认。
         if next.scene != Scene::Town {
             next.tutorial_skip = None;
+            next.tutorial_boss = None;
         } else if let Some((run, _)) = tutorial_exit
             && run.cleared.is_none()
         {
@@ -122,6 +133,7 @@ impl App {
         self.commit_solo(s, &mut next, solo, tutorial_return, op, now, &mut packets)?;
         self.save_town_location(s, &mut next, op)?;
         if let Some(entry) = entry {
+            next.batch_offer = None;
             next.town_quests = Some((entry.quests.completed, entry.quests.active).into());
         }
         *s = next;
@@ -194,7 +206,7 @@ impl Session {
                 crate::diagnostics::route("fixed_reply");
                 return Ok(vec![a(op, [1, 0])]);
             }
-            1959 => return Ok(vec![server_time(now, 1)]),
+            accounts::SERVER_TIME => return Ok(vec![accounts::server_time(now, 1)]),
             217 => return Ok(vec![]),
             _ => {}
         }
@@ -223,7 +235,7 @@ impl Session {
                     return Ok(out);
                 }
                 // 已知命令的状态拒绝仍按原协议静默。只有分派链终点能判定未匹配。
-                if matches!(op,1|4|12|13|15|16|18..=23|31..=34|37..=43|45|46|69..=72|117|166|439|449|450|2043..=2046|2143)
+                if matches!(op,1|4|12|13|15|16|18..=23|31..=34|37..=43|45|46|69..=72|117|132|166|439|449|450|2043..=2046|2143)
                     || crate::diagnostics::already_rejected()
                 {
                     crate::diagnostics::reject("validate", "wrong_scene");

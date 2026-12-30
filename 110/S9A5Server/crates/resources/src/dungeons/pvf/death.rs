@@ -52,6 +52,36 @@ pub fn death_movies(
     Ok(movies)
 }
 
+/// 只有战斗首领自己的死亡演出同时确认本体奖励和展示首领无奖励退场，才关联两者。
+pub(super) fn display_retirement(
+    scene: &mut maps::SceneScripts<'_>, map: u32, actors: &[Monster],
+    monsters: &BTreeMap<i32, String>,
+) -> Result<Option<u32>> {
+    let mut bosses = actors.iter().filter(|a| a.boss && !a.ai_character);
+    let (Some(first), Some(second), None) = (bosses.next(), bosses.next(), bosses.next())
+    else { return Ok(None) };
+    let (boss, display) = if first.nonblocking { (second, first) } else { (first, second) };
+    if boss.nonblocking || boss.cinematic_retirement || !display.nonblocking
+        || !display.cinematic_retirement || actors.iter().any(|a| !a.nonblocking && !a.boss)
+    {
+        return Ok(None);
+    }
+    let Some(name) = monsters.get(&(boss.template as i32)) else { return Ok(None) };
+    let path = resource_path("monster", name);
+    if !scene.archive.contains(&path)? { return Ok(None) }
+    let mob = scene.read(&path)?;
+    let mut movies = sections(&mob).filter(|(tag, _)| *tag == "[die cinematic]")
+        .flat_map(|(_, values)| movie_ids(values));
+    let (Some(id), None) = (movies.next(), movies.next()) else { return Ok(None) };
+    if !scene.archive.shared_list("list/cinematic.lst")?.contains_key(&id.value) {
+        return Ok(None);
+    }
+    let movie = cinematic::read_movie(scene, id)?;
+    let expected = BTreeMap::from([(boss.ordinal, true), (display.ordinal, false)]);
+    Ok(cinematic::validate_movie(&movie, map, actors, false, true)
+        .is_ok_and(|retired| retired == expected).then_some(display.ordinal))
+}
+
 fn movie_ids(values: &[Token]) -> impl Iterator<Item = &Token> {
     // 单个编号或多组「编号、姿态」。custom / attack 的动作序号不属于下一个电影。
     let values = match values {

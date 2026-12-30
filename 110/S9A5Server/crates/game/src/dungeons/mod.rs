@@ -2,6 +2,7 @@ pub mod admission;
 pub mod benefits;
 pub mod experience;
 pub mod harlem;
+pub mod storm;
 mod lifecycle;
 #[cfg(test)]
 mod story;
@@ -33,6 +34,8 @@ pub struct Drop {
 
 pub struct Defeat {
     pub boss: bool,
+    pub cinematic_retirement: bool,
+    pub retired_keys: Vec<u16>,
     pub template: u32,
     pub experience: u32,
     pub drops: Vec<Drop>,
@@ -52,6 +55,8 @@ struct ClearedRoom {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run {
     pub id: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    weekly_owner: Option<storm::WeeklyOwner>,
     #[serde(default, skip_serializing_if = "experience::Experience::empty")]
     pub experience: experience::Experience,
     pub room: usize,
@@ -72,6 +77,9 @@ pub struct Run {
     keys: Vec<u16>,
     monsters: Vec<(u32, u32)>,
     killed: BTreeSet<u16>,
+    // 展示首领只重放撤场通知，不登记为击杀。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    display_retirement: Option<u16>,
     ground: BTreeMap<u32, Drop>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     visited: BTreeMap<usize, ClearedRoom>,
@@ -98,6 +106,7 @@ impl Run {
     pub fn new(id: u64, now: u64, dungeon: &SoloDungeon) -> Self {
         let mut run = Self {
             id,
+            weekly_owner: None,
             experience: Default::default(),
             room: 0,
             loaded: false,
@@ -114,6 +123,7 @@ impl Run {
             keys: Vec::new(),
             monsters: Vec::new(),
             killed: BTreeSet::new(),
+            display_retirement: None,
             ground: BTreeMap::new(),
             visited: BTreeMap::new(),
             suspended: None,
@@ -163,6 +173,7 @@ impl Run {
         self.keys = Self::room_keys(self.id, self.room, monsters.len(), offset).collect();
         self.monsters = room_monsters(monsters).collect();
         self.killed.clear();
+        self.display_retirement = None;
         self.ground.clear();
     }
 
@@ -215,6 +226,13 @@ impl Run {
                 .any(|(current, monster)| current == key && !monster.nonblocking)),
             "存档中的击杀目标与当前配置不匹配"
         );
+        if let Some(key) = self.display_retirement {
+            ensure!(self.cleared.is_some() && self.map == room.map
+                && self.keys.iter().zip(actors).any(|(&k, actor)| k == key && actor.boss
+                    && actor.nonblocking && !actor.ai_character && actor.cinematic_retirement
+                    && Some(actor.ordinal) == room.boss_display_retirement),
+                "存档中的展示首领退场与当前配置不匹配");
+        }
         ensure!(
             valid_ground(&self.ground, &self.killed, self.room, room, self.map),
             "存档掉落与当前房间不匹配"
@@ -296,6 +314,10 @@ impl Run {
         self.killed.contains(&key)
     }
 
+    pub fn display_retirement(&self) -> Option<u16> {
+        self.display_retirement
+    }
+
     pub fn object_drops(&self) -> impl Iterator<Item = (u8, &Drop)> {
         self.ground
             .range(OBJECT_DROP_START..OBJECT_DROP_END)
@@ -343,6 +365,17 @@ impl Run {
     }
 
     pub fn walk(&mut self, dungeon: &SoloDungeon, cell: [u8; 2]) -> Result<()> {
+        if let Some(rules) = dungeon.storm() {
+            let from = dungeon.rooms.get(self.room).context("风暴房间不存在")?.cell;
+            ensure!(
+                !rules.warps.iter().any(|w| w.from == from && w.to == cell),
+                "该方向需要确认逆鳞传送动作"
+            );
+        }
+        self.move_through_exit(dungeon, cell)
+    }
+
+    fn move_through_exit(&mut self, dungeon: &SoloDungeon, cell: [u8; 2]) -> Result<()> {
         ensure!(
             self.loaded && !self.dead && self.cleared.is_none(),
             "当前不能换房"
@@ -470,13 +503,22 @@ impl Run {
         let room = &dungeon.rooms[self.room];
         let actors = self.current_monsters(room);
         let monster = &actors[index];
-        if monster.nonblocking {
+        if monster.nonblocking || self.map == room.map && !monster.ai_character
+            && room.epilogue_retirement == Some(monster.ordinal)
+        {
             ensure!(
                 monster.cinematic_retirement && cinematic && !grants_drops,
                 "当前对象不参与战斗结算"
             );
-            return Ok(None);
+            if monster.nonblocking {
+                return Ok(None);
+            }
         }
+        // 回访演出指定的奖励首领要保留到原图恢复；首访记死会让回访回执失效。
+        ensure!(
+            self.map != room.map || self.restored || !room.is_return_boss(monster),
+            "回访首领尚未进入结算阶段"
+        );
         // 预定撤场的怪物也能先被击杀。奖励由本次死亡报告决定。
         if self.settled && monster.deferred_parent.is_some() {
             return Ok(None);
@@ -484,6 +526,7 @@ impl Run {
         if !self.killed.insert(key) {
             return Ok(None);
         }
+        let mut retired_keys = Vec::new();
         if monster.boss && !room.boss_retirements.is_empty() {
             let survivors = self
                 .keys
@@ -498,7 +541,8 @@ impl Run {
                 })
                 .collect::<Vec<_>>();
             if survivors.len() > room.boss_retirement_threshold {
-                self.killed.extend(survivors);
+                self.killed.extend(survivors.iter().copied());
+                retired_keys = survivors;
             }
         }
         let mut drops = Vec::new();
@@ -566,9 +610,20 @@ impl Run {
             self.room == dungeon.rooms.len() - 1 && room_cleared && self.map == room.final_map();
         if cleared {
             self.cleared = Some(now);
+            if monster.boss && grants_drops && let Some(ordinal) = room.boss_display_retirement
+                && let Some((key, _)) = self.keys.iter().zip(actors).find(|(_, actor)| {
+                    actor.ordinal == ordinal && actor.boss && actor.nonblocking && !actor.ai_character
+                        && actor.cinematic_retirement
+                })
+            {
+                self.display_retirement = Some(*key);
+                retired_keys.push(*key);
+            }
         }
         Ok(Some(Defeat {
             boss: monster.boss,
+            cinematic_retirement: cinematic && monster.cinematic_retirement,
+            retired_keys,
             template: monster.template,
             experience: if grants_drops { monster.experience } else { 0 },
             drops,
@@ -625,6 +680,7 @@ fn scripted_boss_retirement_keeps_early_kills_and_awards_the_boss_once() {
         (boss.experience, boss.cleared_map, boss.cleared),
         (123, Some(76136), true)
     );
+    assert_eq!(boss.retired_keys, [keys[1]]);
     assert!(run.defeated_actor(keys[1]));
     assert!(!run.defeated_actor(keys[3]));
     assert!(
@@ -639,6 +695,42 @@ fn scripted_boss_retirement_keeps_early_kills_and_awards_the_boss_once() {
     );
     run.resume(&dungeon, 5).unwrap();
     assert_eq!(run.cleared, Some(3));
+}
+
+#[cfg(test)]
+#[test]
+fn display_retirement_only_notifies_once_and_cannot_grant_another_kill() -> Result<()> {
+    let mut dungeon = SoloDungeon::parse(
+        br#"{"id":2,"town":1,"area":0,"rooms":[{"cell":[0,0],"map":9,"monsters":[
+            {"ordinal":5,"template":11,"level":1,"boss":true},
+            {"ordinal":8,"template":12,"level":1,"nonblocking":true}]}]}"#,
+        &resources::items::ItemCatalog::default(),
+    )?;
+    let room = std::sync::Arc::make_mut(&mut dungeon.rooms[0]);
+    room.monsters[1].boss = true;
+    room.monsters[1].cinematic_retirement = true;
+    room.boss_display_retirement = Some(8);
+    let mut run = Run::new(1, 10, &dungeon);
+    run.confirm_loaded();
+    let keys = run.keys().to_vec();
+    let clear = run.kill(&dungeon, keys[0], 11, true, false)?.unwrap();
+    assert!(clear.cleared);
+    assert_eq!(clear.retired_keys, vec![keys[1]]);
+    assert_eq!(run.display_retirement(), Some(keys[1]));
+    run.validate_route(&dungeon)?;
+    let mut wrong = run.clone();
+    wrong.display_retirement = Some(keys[0]);
+    assert!(wrong.validate_route(&dungeon).is_err());
+    let mut old = serde_json::to_value(&run)?;
+    old.as_object_mut().unwrap().remove("display_retirement");
+    let old: Run = serde_json::from_value(old)?;
+    old.validate_route(&dungeon)?;
+    assert!(old.display_retirement().is_none());
+    let saved = run.clone();
+    assert!(run.kill(&dungeon, keys[1], 12, true, false).is_err());
+    assert!(run.kill(&dungeon, keys[0], 13, true, false)?.is_none());
+    assert_eq!(run, saved);
+    Ok(())
 }
 
 #[cfg(test)]

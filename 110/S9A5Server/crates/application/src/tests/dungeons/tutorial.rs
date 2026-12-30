@@ -153,14 +153,16 @@ fn v50_all_careers_enter_own_tutorial() {
             assert!(session.solo.as_ref().unwrap().loaded);
             if grow == 0 {
                 clear_tutorial(&app, &mut session, id, role.id);
-                // 重选后复用已清场检查点，覆盖无首领的教程末房。
+            } else {
+                app.dispatch(&mut session, 42, &[], 2).unwrap();
+            }
+            if session.solo.is_some() {
+                // 非过场清场仍可在重选后复用已清场检查点。
                 (session, _) = select_character(&app, slot);
                 enter_tutorial(&app, &mut session, id, id);
                 let replay = app.dispatch(&mut session, 37, &[], 3).unwrap();
                 assert!(replay.iter().any(|p| p.kind == 0 && p.id == 115));
                 assert!(!replay.iter().any(|p| p.kind == 0 && p.id == 31));
-            } else {
-                app.dispatch(&mut session, 42, &[], 2).unwrap();
             }
             app.dispatch(&mut session, 143, &FINISH_GUIDE, 3).unwrap();
             assert_eq!(app.db.get(role.id).unwrap().pending_tutorial, None);
@@ -226,6 +228,12 @@ fn clear_tutorial(app: &App, session: &mut Session, id: u32, character: u16) {
             }
             let packets = app.dispatch(session, 39, &death, 2).unwrap();
             assert!(!packets.iter().any(|p| p.kind == 0 && p.id == 31));
+            if session.solo.is_none() {
+                assert!(actor.cinematic_retirement && index + 1 == app.solo_tutorial(id).unwrap().rooms.len());
+                assert_eq!(session.scene, Scene::Town);
+                assert!(packets.iter().any(|p| p.kind == 0 && p.id == 115));
+                return;
+            }
             if session.solo.as_ref().unwrap().cleared.is_some() {
                 let clear = packets.iter().find(|p| p.kind == 0 && p.id == 115).unwrap();
                 assert_eq!(u16at(&clear.body, 2).unwrap(), key);
@@ -249,6 +257,103 @@ fn select_character(app: &App, slot: u16) -> (Session, Vec<Packet>) {
     (session, packets)
 }
 
+fn tutorial_fixture() -> anyhow::Result<(App, u16, u32)> {
+    let mut app = crate::tests::app();
+    let mut route = resources::dungeons::SoloDungeon::parse(
+        br#"{"id":991,"town":39,"area":0,"rooms":[{"cell":[0,0],"map":1101,
+        "monsters":[{"ordinal":1,"template":7,"level":1,"boss":true}]}]}"#,
+        &app.resources.items,
+    )?;
+    route.tutorial = Some(resources::TownSpawn { town: 39, area: 0, x: 12, y: 34 });
+    std::sync::Arc::make_mut(&mut route.rooms[0]).monsters[0].cinematic_retirement = true;
+    let id = route.id;
+    app.resources.solo_dungeons.insert(id, vec![route]);
+    let slot = create_opening(&app, 16, 1);
+    let character = app.db.role_at_slot(slot)?.id;
+    app.db.change(character, |role| {
+        role.pending_tutorial = Some(id);
+        Ok(())
+    })?;
+    Ok((app, slot, id))
+}
+
+#[test]
+fn cinematic_clear_returns_to_town_and_commits_growth_once() -> anyhow::Result<()> {
+    let (mut app, slot, id) = tutorial_fixture()?;
+    app.resources.catalog.experience = vec![0, 1200, 3000];
+    let (mut session, _) = login(&app, 11, slot);
+    let character = session.selected.unwrap();
+    enter_tutorial(&app, &mut session, id, id);
+    app.dispatch(&mut session, 37, &[], 1)?;
+    let before = session.solo.clone().unwrap();
+    let key = before.keys()[0];
+    let mut death = vec![0; 74];
+    death[..2].copy_from_slice(&key.to_le_bytes());
+    death[4..6].fill(255);
+    death[68] = 7;
+
+    // 经验表缺失时原战局、待做标记和等级必须共同保留。
+    let curve = std::mem::take(&mut app.resources.catalog.experience);
+    let error = app.dispatch(&mut session, 39, &death, 2).unwrap_err();
+    assert!(format!("{error:#}").contains("教程二级经验门槛"));
+    assert_eq!(session.solo.as_ref(), Some(&before));
+    assert_eq!(app.db.solo_run(character, id)?, Some(before));
+    let role = app.db.get(character)?;
+    assert_eq!((role.pending_tutorial, role.level), (Some(id), 1));
+    app.resources.catalog.experience = curve;
+
+    let packets = app.dispatch(&mut session, 39, &death, 3)?;
+    assert_eq!(
+        packets.iter().map(|p| p.id).collect::<Vec<_>>(),
+        [39, 38, 115, 3, 23, 24, 2, 2, 2265, 37, 19, 5]
+    );
+    assert_eq!(packets[9].body[0], 2);
+    assert_eq!((session.town_region(), session.level()), (Some((39, 0)), Some(2)));
+    assert!(session.solo.is_none() && app.db.solo_run(character, id)?.is_none());
+    let role = app.db.get(character)?;
+    assert_eq!((role.pending_tutorial, role.last_town), (None, session.town_position()));
+    assert_eq!((role.level, role.experience), (2, Some(1200)));
+    let mut report = [0; 39];
+    report[..2].copy_from_slice(&character.to_le_bytes());
+    report[2..4].copy_from_slice(&(key ^ 1).to_le_bytes());
+    assert!(app.dispatch(&mut session, 117, &report, 4)?.is_empty());
+    report[2..4].copy_from_slice(&key.to_le_bytes());
+    assert_eq!(app.dispatch(&mut session, 117, &report, 4)?, [packets[2].clone()]);
+    for _ in 0..2 {
+        assert_eq!(app.dispatch(&mut session, 143, &FINISH_GUIDE, 4)?, [a(143, [1, 0])]);
+    }
+    assert!(app.dispatch(&mut session, 117, &report, 5)?.is_empty());
+    assert!(app.dispatch(&mut session, 39, &death, 5)?.is_empty());
+    assert_eq!(app.db.get(character)?.experience, role.experience);
+    let (mut rejoined, _) = login(&app, 11, slot);
+    assert_eq!(rejoined.level(), Some(2));
+    assert!(app.dispatch(&mut rejoined, 15, &id.to_le_bytes(), 6).is_err());
+    Ok(())
+}
+
+#[test]
+fn fresh_tutorial_repeats_equipment_after_the_map_only_on_first_entry() -> anyhow::Result<()> {
+    let (app, slot, id) = tutorial_fixture()?;
+    let character = app.db.role_at_slot(slot)?.id;
+    let before = app.db.assets(character)?;
+    for fresh in [true, false] {
+        let (mut session, town) = login(&app, 11, slot);
+        let detail = town.iter().find(|p| p.id == 2 && p.body.first() == Some(&1)).unwrap();
+        assert_eq!(&detail.body[346..348], &[1, 12]);
+        app.dispatch(&mut session, 15, &id.to_le_bytes(), 1)?;
+        let mut request = [0; 25];
+        request[..4].copy_from_slice(&id.to_le_bytes());
+        let packets = app.dispatch(&mut session, 16, &request, 2)?;
+        assert_eq!(packets.iter().take(3).map(|p| p.id).collect::<Vec<_>>(), [16, 28, 29]);
+        assert_eq!(packets.len(), if fresh { 4 } else { 3 });
+        if fresh {
+            assert_eq!(&packets[3], detail);
+        }
+        assert_eq!(app.db.assets(character)?, before);
+    }
+    Ok(())
+}
+
 fn enter_tutorial(app: &App, session: &mut Session, gate: u32, id: u32) -> Packet {
     let choices = app.dispatch(session, 15, &gate.to_le_bytes(), 1).unwrap();
     assert_eq!(u32at(&choices[1].body, 7).unwrap(), id);
@@ -257,7 +362,7 @@ fn enter_tutorial(app: &App, session: &mut Session, gate: u32, id: u32) -> Packe
     entry[9..11].fill(255);
     let mut entered = app.dispatch(session, 16, &entry, 1).unwrap();
     assert_eq!(entered[1].id, 28);
-    let map = entered.pop().unwrap();
+    let map = entered.remove(2);
     assert_eq!(map.id, 29);
     map
 }
@@ -269,7 +374,7 @@ fn open_tutorial(app: &App, session: &mut Session) {
 #[test]
 #[ignore = "需要 S9A5_PVF_INPUT，关闭主线经验和名望补足，从真实建角检查自然成长"]
 fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
-    use crate::tests::mainline::{path, play_with_rejoin, sell_for_3259};
+    use crate::tests::mainline::{path, play_step, sell_for_3259, sell_for_reward};
     use anyhow::Context;
     use game::inventory::Container;
 
@@ -292,7 +397,7 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
     app.dispatch(&mut session, 143, &FINISH_GUIDE, 3)?;
     assert!(app.db.get(role.id)?.pending_tutorial.is_none());
 
-    let (mut session, _) = select_character(&app, slot);
+    assert_eq!(session.scene, Scene::Town);
     let quests = &app.resources.quests.native_quests;
     let reject = |session: &mut Session, id: u16| -> anyhow::Result<()> {
         let key = quests.get(id).unwrap().progress.id;
@@ -317,9 +422,13 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
     };
     // 只用脚本排出本段接续顺序。每一步仍须经实际角色的任务书、接取和交付校验。
     let mut steps = vec![3145u16];
+    let mut stage = role.stage;
     while let Some(&last) = steps.last() {
-        if last == 3259 {
+        if last == 21095 {
             break;
+        }
+        if let Some(new_stage) = quests.get(last).unwrap().awakening {
+            stage = new_stage;
         }
         let previous: Vec<u32> = steps.iter().copied().map(u32::from).collect();
         let next = quests
@@ -330,7 +439,7 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
                 !steps.contains(&id)
                     && quests.get(id).is_some_and(|q| {
                         q.epic
-                            && q.matches_character(role.job, role.grow, role.stage)
+                            && q.matches_character(role.job, role.grow, stage)
                             && q.prerequisites_met(&previous)
                     })
             })
@@ -346,11 +455,13 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
     for id in [
         4873, 3149, 3154, 3168, 3169, 3171, 3173, 3178, 3181, 3191, 21029, 3193, 3196, 3197, 3201,
         3214, 3215, 3216, 3217, 3223, 3226, 3227, 3230, 3231, 21001, 3232, 3240, 3244, 3247, 3257,
-        3259,
+        3259, 3332, 3355, 21096, 21095,
     ] {
         assert!(steps.contains(&id), "主线未经过 Q{id}");
     }
-    assert!(!steps.contains(&3237));
+    let full_bag = steps.iter().position(|&id| id == 3259).unwrap();
+    let other_branches = [21137u16, 22606, 22607];
+    assert!(!steps.contains(&3237) && other_branches.iter().all(|q| !steps.contains(q)));
     for (index, &id) in steps.iter().enumerate() {
         let saved = app.db.get(role.id)?;
         let mut before = app.db.assets(role.id)?;
@@ -498,10 +609,23 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
             assert!(!available.contains(&3237));
             reject(&mut session, 3237)?;
         }
+        if id == 21096 {
+            assert_eq!(saved.stage, 0);
+            assert_eq!(quest.awakening, Some(1));
+            assert!(state.completed.contains(&3332) && state.completed.contains(&3355));
+            for other in other_branches {
+                assert!(!available.contains(&other));
+                reject(&mut session, other)?;
+            }
+        }
+        if index > full_bag {
+            sell_for_reward(&app, &mut session, quest, &mut before)
+                .with_context(|| format!("为 Q{id} 奖励腾位"))?;
+        }
         if id == 3259 {
             session = sell_for_3259(&app, slot, true)?;
         } else {
-            play_with_rejoin(&app, &mut session, id, 0, (id == 3215).then_some(slot))
+            play_step(&app, &mut session, id, 0, Some(slot))
                 .with_context(|| format!("自然成长交付 Q{id}"))?;
         }
         let saved = app.db.get(role.id)?;
@@ -602,7 +726,7 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
                 "Q3191 未发放绑定职业装备"
             );
         }
-        if matches!(id, 3201 | 3215 | 3216 | 3257 | 3259) {
+        if matches!(id, 3201 | 3215 | 3216 | 3257) || index >= full_bag {
             let gear = |template| {
                 app.resources
                     .items
@@ -615,7 +739,9 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
                 .iter()
                 .chain(quest.rewards_for_character(role.job, role.grow))
                 .filter(|reward| gear(reward.template))
-                .map(|reward| (reward.template, reward.quantity))
+                .flat_map(|reward| {
+                    std::iter::repeat_n((reward.template, 1), reward.quantity as usize)
+                })
                 .collect();
             let mut received = Vec::new();
             let mut occupied = 0;
@@ -653,13 +779,6 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
                     item.template
                 );
             }
-            let mut claim = 34u16.to_le_bytes().to_vec();
-            claim.extend(id.to_le_bytes());
-            claim.extend([255, 255, 1, 0, 255, 255]);
-            let replay = app.dispatch(&mut session, 34, &claim, 105)?;
-            assert_eq!(replay[0], wire::quests::delivery_claim(id, &[])?);
-            assert_eq!(app.db.assets(role.id)?, assets);
-            assert_eq!(app.db.get(role.id)?.experience, saved.experience);
         }
         let (resumed, town) = login(&app, 11, slot);
         session = resumed;
@@ -694,6 +813,32 @@ fn v50_natural_epic_growth_after_tutorial() -> anyhow::Result<()> {
         if matches!(id, 3232 | 3240) {
             assert!(completed.contains(&21001) && completed.contains(&3232));
             assert!(!completed.contains(&3237));
+        }
+        if matches!(id, 21096 | 21095) {
+            assert_eq!((current.stage, saved.stage), (1, 1));
+            assert_eq!(completed.iter().filter(|&&q| q == 21096).count(), 1);
+            for other in [21137, 22606, 22607, 12463, 12498] {
+                assert!(!completed.contains(&other));
+            }
+            let catalog = &app.resources.catalog;
+            assert_eq!(current.points(catalog)?, saved.points(catalog)?);
+            assert!(town.contains(&wire::character::skill_book(&saved, catalog)?));
+            assert!(town.contains(&wire::character::experience(&saved, catalog)?));
+            for snapshot in app.quest_snapshots(role.id)? {
+                assert!(town.contains(&snapshot), "Q{id} 重登任务书不一致");
+            }
+            let state = app.character_quests(current)?;
+            let offers = app.available_quests(current, &state, Some(&assets))?;
+            let next: Vec<_> = quests
+                .successors(id)
+                .iter()
+                .copied()
+                .filter(|&next| offers.contains(&next) && quests.get(next).is_some_and(|q| q.epic))
+                .collect();
+            eprintln!("Q{id} 重登后可接的后续主线 {next:?}");
+            if id == 21096 {
+                assert!(next.contains(&21095));
+            }
         }
         for &done in &steps[..=index] {
             assert!(completed.contains(&u32::from(done)), "重登缺少 Q{done}");

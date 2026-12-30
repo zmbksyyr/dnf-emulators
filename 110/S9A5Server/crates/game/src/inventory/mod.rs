@@ -6,7 +6,10 @@ use resources::items::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod auction;
 mod consumables;
+mod escrow;
+mod exchange;
 mod shared_materials;
 mod trade_locks;
 
@@ -15,6 +18,7 @@ use crate::{
     equipment::{fusion, jades, medals, sockets},
     pets::{self, PET_CAPACITY},
 };
+pub use exchange::{StackOffer, exchange_stacks, transferable_stack};
 pub use trade_locks::{TradeLockAction, TradeLockState};
 
 pub const BAG_EQUIPMENT_PAGE: u16 = 56;
@@ -588,7 +592,9 @@ impl Assets {
                     "不满足纹章穿戴条件"
                 );
             }
-            let consumable = definition.is_some_and(|item| item.use_recipe.is_some());
+            let consumable = definition.is_some_and(|item| {
+                item.use_recipe.is_some() || item.level_up_ticket_maximum.is_some()
+            });
             ensure!(
                 if definition.is_some_and(|item| item.charm) {
                     item.quantity == 1 && charm_position(item.position) && charm_position(target)
@@ -686,6 +692,8 @@ impl Assets {
             let other = &self.items[destination];
             if item.template == other.template
                 && item.metadata == other.metadata
+                && item.trade_lock_until.is_none()
+                && other.trade_lock_until.is_none()
                 && !item.sort_locked
                 && !other.sort_locked
             {
@@ -705,6 +713,7 @@ impl Assets {
                 self.items[destination].sort_locked = false;
             }
         } else if quantity < count {
+            ensure!(self.items[source].trade_lock_until.is_none(), "交易保护中的物品不可拆分");
             let mut part = self.items[source].clone();
             part.id = self.next_item_id;
             part.origin_character = self.character;
@@ -736,6 +745,19 @@ impl Assets {
         definition: &ItemDefinition,
         quantity: u32,
         metadata: Value,
+    ) -> Result<()> {
+        self.grant_with_merge(definition, quantity, metadata, None, |item| {
+            item.trade_lock_until.is_none()
+        })
+    }
+
+    fn grant_with_merge(
+        &mut self,
+        definition: &ItemDefinition,
+        quantity: u32,
+        metadata: Value,
+        mut moved: Option<Item>,
+        can_merge: impl Fn(&Item) -> bool,
     ) -> Result<()> {
         ensure!(
             quantity > 0
@@ -791,7 +813,7 @@ impl Assets {
             if let Some(index) = self.index(position) {
                 let item = &mut self.items[index];
                 ensure!(item.template == definition.template, "共享材料槽物品不符");
-                if item.metadata == metadata {
+                if item.metadata == metadata && can_merge(item) {
                     let amount = definition
                         .max_stack
                         .saturating_sub(item.quantity)
@@ -810,13 +832,18 @@ impl Assets {
                 && slots.contains(&item.position.slot)
                 && item.template == definition.template
                 && item.metadata == metadata
+                && can_merge(item)
             {
                 let add = definition
                     .max_stack
                     .saturating_sub(item.quantity)
                     .min(remaining);
-                item.quantity += add;
-                remaining -= add;
+                if add > 0 {
+                    // 普通发放只接纳无标记堆。换物和托管接收已按本次时间核对解锁。
+                    item.trade_lock_until = None;
+                    item.quantity += add;
+                    remaining -= add;
+                }
             }
         }
         for slot in slots {
@@ -836,7 +863,13 @@ impl Assets {
                 } else {
                     metadata.clone()
                 };
-                self.insert_stack(definition.template, position, quantity, item_metadata)?;
+                if let Some(mut item) = moved.take() {
+                    item.quantity = quantity;
+                    item.position = position;
+                    self.items.push(item);
+                } else {
+                    self.insert_stack(definition.template, position, quantity, item_metadata)?;
+                }
                 remaining -= quantity;
             }
         }
@@ -879,6 +912,7 @@ impl Assets {
             .filter_map(|(index, item)| {
                 (item.position.container == Container::Bag
                     && slots.contains(&item.position.slot)
+                    && item.trade_lock_until.is_none()
                     && !item.sort_locked)
                     .then_some(index)
             })

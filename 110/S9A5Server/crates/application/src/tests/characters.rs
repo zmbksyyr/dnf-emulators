@@ -810,10 +810,9 @@ fn new_character_can_enter_then_delete_and_reuse_slot_without_reusing_id() {
         [a(DELETE, [0, 2, 0]), deleted[1].clone()]
     );
     assert!(app.db.assets(role.id).is_err());
-    drop(app);
-
-    let app = App::fixture_from_config(&config).unwrap();
     assert!(app.db.role_at_slot(slot).is_err());
+
+    // 同一连接重用角色槽后，旧删除请求不能影响新角色。
     app.dispatch(&mut session, CREATE, &make_create("Copper"), 100)
         .unwrap();
     assert_eq!(app.db.role_at_slot(slot).unwrap().id, 7);
@@ -822,6 +821,11 @@ fn new_character_can_enter_then_delete_and_reuse_slot_without_reusing_id() {
         .unwrap();
     assert_eq!(stale[0], a(DELETE, [0, 2, 0]));
     assert_eq!(u16at(&stale[1].body, 13).unwrap(), 6);
+    drop(app);
+
+    let app = App::fixture_from_config(&config).unwrap();
+    assert!(app.check_account(&session).is_err());
+    assert_eq!(app.db.role_at_slot(slot).unwrap().id, 7);
     assert_eq!(app.db.assets(2).unwrap(), original_bag);
     for ((slot, role), (before_slot, before_role)) in app.db.roster().unwrap().iter().zip(original)
     {

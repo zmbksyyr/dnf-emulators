@@ -24,10 +24,9 @@ pub struct BattleProgress {
     pub boss: bool,
     pub killed: Option<(u16, u32)>,
     pub retired_actor: Option<u32>,
+    tutorial_exit: Option<(resources::TownSpawn, u16)>,
     pub experience: u32,
     capture_clear_potion: bool,
-    immediate_clear: Option<Reward>,
-    tournament_rounds: Option<u8>,
     pub cleared: bool,
     pub cleared_map: Option<u32>,
 }
@@ -122,9 +121,13 @@ impl App {
                     .solo_run(s.selected.context("缺少副本角色")?, entry.dungeon)?;
                 Some(self.enter_solo(next, entry, request.resumed.as_ref(), now)?)
             }
-            42 if matches!(next.scene, Scene::SoloSelection | Scene::Solo) => {
+            42 | 132
+                if next.scene == Scene::SoloSelection || (op == 42 && next.scene == Scene::Solo) =>
+            {
                 ensure!(body.is_empty(), "返回请求长度");
-                if s.scene == Scene::SoloSelection
+                // C132 仅取消选图，不能把未进入的旧战局作为退图对象。
+                if op == 42
+                    && s.scene == Scene::SoloSelection
                     && s.solo_retry.is_none()
                     && let [only] = s.solo_choices()
                 {
@@ -132,7 +135,7 @@ impl App {
                         .db
                         .solo_run(s.selected.context("缺少副本角色")?, *only)?;
                 }
-                let mut packets = vec![a(42, [1])];
+                let mut packets = vec![a(op, [1])];
                 packets.extend(next.exit_solo(&self.resources.catalog)?);
                 Some(packets)
             }
@@ -169,6 +172,37 @@ impl App {
     ) -> Result<()> {
         let previous_solo = s.solo.as_ref().or(solo.resumed.as_ref());
         let battle_progress = solo.progress;
+        if let Some((destination, key)) = battle_progress.tutorial_exit {
+            let character = next.selected.context("缺少教程角色")?;
+            let before = s.solo.as_ref().context("缺少撤场前的战局")?;
+            let cleared = next.solo.take().context("缺少已清场教程")?;
+            let entry = self.town_entry(character)?;
+            let catalog = &self.resources.catalog;
+            // CAS 使用撤场前的检查点。清场验证、成长、落点和删除战局共用一次提交。
+            self.db.finish_solo(character, before, |role| {
+                cleared.finish_tutorial(role)?;
+                role.remember_town(destination);
+                let target = *catalog.experience.get(1).context("缺少教程二级经验门槛")?;
+                let current = role.cumulative_experience(catalog)?;
+                if current < target {
+                    role.gain_experience(catalog, target - current)?;
+                }
+                next.refresh_role(role.clone());
+                let mut town = next.finish_tutorial(destination, catalog)?;
+                let fame = role.fame(catalog, &self.resources.items, entry.assets.fame_equipment());
+                let mut updates = self.equipment_actors(next, &entry.assets, fame)?;
+                updates.push(wire::character::experience(role, catalog)?);
+                // 放在返城位置之后、技能书之前。
+                town.splice(town.len() - 1..town.len() - 1, updates);
+                town.push(self.solo_permissions_with_state(
+                    next, &entry.quests.completed, &entry.quests.active, fame,
+                )?);
+                packets.extend(town);
+                Ok(())
+            })?;
+            next.tutorial_boss = Some(key);
+            return Ok(());
+        }
         if let Some((before, destination)) = tutorial_return {
             let character = s.selected.context("缺少职业教程角色")?;
             let role = self.db.finish_tutorial(character, before, |role| {
@@ -235,14 +269,14 @@ impl App {
                 boss: battle_progress.boss,
                 clears_dungeon: battle_progress.cleared,
             });
-            let award = (kill.is_some() || battle_progress.immediate_clear.is_some()
-                || battle_progress.capture_clear_potion).then(|| {
+            let award = (kill.is_some() || battle_progress.capture_clear_potion).then(|| {
                 self.battle_award(
                     character,
                     now,
                     battle_progress.capture_clear_potion,
                     &mut next.epic_fame_floor,
-                    kill.into_iter().chain(battle_progress.immediate_clear),
+                    None,
+                    kill,
                 )
             });
             if advances.is_empty() && collections.is_empty() && award.is_none() {
@@ -292,11 +326,6 @@ impl App {
                     packets.extend(updates);
                 }
                 packets.extend(update.into_iter().flatten());
-            }
-            if let Some(rounds) = battle_progress.tournament_rounds
-                && let Some(run) = next.solo.as_ref()
-            {
-                packets.push(wire::solo::tournament_result(rounds, run.experience.clear_total()));
             }
         }
         Ok(())

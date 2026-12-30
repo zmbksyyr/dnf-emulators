@@ -25,12 +25,14 @@ pub fn event() -> Packet {
     n(108, b)
 }
 
+pub const SERVER_TIME: u16 = crate::CmdPacketType::REQUEST_SERVER_TIME as u16;
+
 pub fn server_time(now: u64, kind: u8) -> Packet {
     let mut b = vec![1];
     b.extend((now as u32).to_le_bytes());
     Packet {
         kind,
-        id: 1959,
+        id: SERVER_TIME,
         body: b,
     }
 }

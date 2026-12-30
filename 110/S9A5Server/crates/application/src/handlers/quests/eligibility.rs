@@ -1,7 +1,7 @@
 use super::*;
 
 impl App {
-    pub(super) fn quest_fame(&self, role: &game::Role, assets: &Assets) -> u32 {
+    pub(crate) fn quest_fame(&self, role: &game::Role, assets: &Assets) -> u32 {
         role.fame(
             &self.resources.catalog,
             &self.resources.items,
@@ -294,8 +294,37 @@ impl App {
             } else {
                 false
             };
+            // 普通主线清图后，任务书也能在对应的剧情入口交付。同城其他区域仍需交付人。
+            let at_story_gate = || {
+                let Objective::Battle(SoloObjective::ClearMap { dungeon, map }) = definition.objective
+                else {
+                    return false;
+                };
+                let towns = &self.resources.town_shops;
+                op == 34
+                    && definition.epic
+                    && !definition.episode_town
+                    && definition.dungeon_movie.is_none()
+                    && definition.awakening.is_none()
+                    && definition.npc_range.is_none()
+                    && definition.question_choices == 0
+                    && progress.accepted
+                    && progress.completed >= entry.target
+                    && self.solo_routes_here(session, None).iter().any(|route| {
+                        route.id == dungeon
+                            && route.story_quest() == Some(quest.into())
+                            && route.rooms.last().is_some_and(|room| room.can_clear_map(map))
+                    })
+                    && towns.allows_region(location, level, &completed, &active)
+                    && towns
+                        .quest_npc_regions(definition.npc(original, &completed), level, &completed, &active)
+                        .any(|(town, _)| town == location.0)
+            };
             ensure!(
-                here(original) || phase_completion || (definition.episode_town && awakened),
+                here(original)
+                    || phase_completion
+                    || (definition.episode_town && awakened)
+                    || at_story_gate(),
                 "当前区域没有任务指定的 NPC"
             );
         }

@@ -362,6 +362,56 @@ fn use_from_bag_and_shortcut_persists_shared_cooldown_atomically() {
 }
 
 #[test]
+fn consumable_growth_and_quest_level_survive_reselection() -> anyhow::Result<()> {
+    use game::Repository;
+    use resources::quests::milestones::MilestoneCatalog;
+
+    let mut app = super::app();
+    app.resources.catalog.experience = (0..110).map(|step| step * 100).collect();
+    app.resources.items.append_debug_items(br#"[
+        {"template":101,"name":"Training","max_stack":20,"client_material":810101,
+         "bag_page":"consumables","consumable":true}
+    ]"#)?;
+    app.resources.milestones = MilestoneCatalog::parse(
+        br#"[{"id":33,"name":"Practice","target":1,"track_practice":true,"client_quest":35020,"gold":1}]"#,
+        &app.resources.items,
+    )?;
+    app.resources.quests.client_quests = vec![33];
+    let before = app.db.edit_assets(1, 0, |assets, _| {
+        assets.grant(app.resources.items.get(101)?, 1, Value::Null)
+    })?;
+    let (mut session, initial) = login(&app, 11, 0);
+    assert!(initial.contains(&wire::quests::available(1, &[35020])?));
+
+    // 只注入单级成长效果，不假定升级券的请求或经验结转规则。
+    let consume = |reject: bool| {
+        app.db.use_consumable(1, before.revision, |assets, role| {
+            let index = assets.items.iter().position(|i| i.template == 101).unwrap();
+            assets.take(index, 1)?;
+            role.gain_experience(&app.resources.catalog, 100)?;
+            anyhow::ensure!(!reject, "拒绝提交成长");
+            Ok(())
+        })
+    };
+    assert!(consume(true).is_err());
+    assert_eq!(app.db.assets(1)?, before);
+    assert_eq!(app.db.get(1)?.level, 1);
+    let (role, ()) = consume(false)?;
+    let experience = wire::character::experience(&role, &app.resources.catalog)?;
+    session.refresh_role(role);
+    assert_eq!(session.level(), Some(2));
+    assert_eq!(app.db.get(1)?.experience, Some(100));
+    assert!(!app.db.assets(1)?.items.iter().any(|item| item.template == 101));
+    let available = wire::quests::available(2, &[35020])?;
+    assert_eq!(app.quest_snapshots(1)?[2], available);
+    let (restored, town) = login(&app, 11, 0);
+    assert_eq!(restored.level(), session.level());
+    assert!(town.contains(&experience));
+    assert!(town.contains(&available));
+    Ok(())
+}
+
+#[test]
 fn use_respects_inclusive_recipe_level_limits_before_spending() -> anyhow::Result<()> {
     let mut app = super::app();
     app.resources.items.append_debug_items(br#"[

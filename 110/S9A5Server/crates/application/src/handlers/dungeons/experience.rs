@@ -22,6 +22,7 @@ impl App {
         at: u64,
         capture_clear_potion: bool,
         epic_fame_floor: &'a mut u32,
+        result_routes: Option<Vec<&'a resources::dungeons::SoloDungeon>>,
         rewards: impl IntoIterator<Item = Reward> + Clone + 'a,
     ) -> (
         bool,
@@ -49,7 +50,6 @@ impl App {
             }
             let old_level = role.level;
             let mut refresh = false;
-            // 武斗大会末轮同时结算击杀与通关，只投影一次最终成长。
             for reward in rewards {
                 let rules = Rules {
                     catalog: &self.resources.catalog,
@@ -67,16 +67,37 @@ impl App {
                 &self.resources.catalog,
                 old_level != role.level,
             )?;
-            if old_level != role.level && !self.resources.quests.client_quests.is_empty() {
+            if old_level == role.level {
+                return Ok(packets);
+            }
+            let has_quests = !self.resources.quests.client_quests.is_empty();
+            if !has_quests && let Some(routes) = &result_routes
+                && !routes.iter().any(|route| route.has_entry_quests() || route.minimum_fame != 0)
+            {
+                packets.push(self.route_permissions(Some(role.level), routes, &[], &[], 0)?);
+            } else if has_quests || result_routes.is_some() {
                 let states = quests.progress(self.quest_progress_ids())?;
+                let need_assets = result_routes.as_ref().map_or_else(
+                    || self.quest_fame_needed(role),
+                    |routes| self.quest_assets_needed(role, &states)
+                        || routes.iter().any(|route| route.minimum_fame != 0),
+                );
                 let state = self.quest_state(role, states)?;
-                let assets = self
-                    .quest_fame_needed(role)
-                    .then(|| quests.assets())
-                    .transpose()?;
-                let available = self.available_quests(role, &state, assets.as_ref())?;
+                let assets = need_assets.then(|| quests.assets()).transpose()?;
                 self.refresh_epic_fame(epic_fame_floor, role, &state, assets.as_ref(), &mut packets)?;
-                packets.push(wire::quests::available(role.level, &available)?);
+                if let Some(routes) = result_routes {
+                    // 首次通关升级在交付前刷新任务书和原入口，使用事务内的新等级。
+                    if has_quests {
+                        packets.extend(self.project_quest_snapshots(role, &state, assets.as_ref())?);
+                    }
+                    let fame = assets.as_ref().map_or(0, |items| self.quest_fame(role, items));
+                    packets.push(self.route_permissions(
+                        Some(role.level), &routes, &state.completed, &state.active, fame,
+                    )?);
+                } else {
+                    let available = self.available_quests(role, &state, assets.as_ref())?;
+                    packets.push(wire::quests::available(role.level, &available)?);
+                }
             }
             Ok(packets)
         })

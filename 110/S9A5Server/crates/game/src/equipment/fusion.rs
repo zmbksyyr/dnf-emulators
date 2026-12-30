@@ -114,7 +114,9 @@ impl Assets {
             *state = Value::Null;
         }
         donor.position = position;
-        self.items.push(donor);
+        // 资产按位置读入，分离预检和重发的背包行序应一致。
+        let insert_at = self.items.partition_point(|item| item.position < position);
+        self.items.insert(insert_at, donor);
         Ok(position)
     }
 

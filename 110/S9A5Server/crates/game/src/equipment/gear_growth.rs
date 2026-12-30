@@ -29,12 +29,13 @@ impl Assets {
                 && target.plain_or_fixed_growth(definition),
             "成长目标已变化或不可用"
         );
-        let options = target
-            .fixed_growth()
+        let saved_options = target.fixed_growth();
+        let options = saved_options
             .or(gear.fixed_growth)
             .filter(|&options| definition.allows_growth_options(options))
             .context("成长装备没有有效词条")?;
-        let previous = target.growth_exp().max(gear.initial_growth_exp);
+        // 零经验可以省略存储，仅未保存词条的旧装备沿用模板初值。
+        let previous = saved_options.map_or(gear.initial_growth_exp, |_| target.growth_exp());
         let limit = rules.limit(definition)?;
         ensure!(previous < limit, "装备词条已经达到成长上限");
         let (experience, cost) = rules.quote(stones)?;

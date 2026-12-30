@@ -385,7 +385,7 @@ mod tests {
         let mut requests = Requests::new(&log, 2);
         let s = application::ClientSession::new(11, 0);
         for (op, operation, replies) in [
-            (1959, None, 1),
+            (1960, None, 1),
             (217, None, 0),
             (1554, Some("fixed_reply"), 1),
             (2046, Some("echo_reply"), 3),

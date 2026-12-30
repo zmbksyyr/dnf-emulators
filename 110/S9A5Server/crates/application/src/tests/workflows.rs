@@ -10,7 +10,7 @@ fn compatibility_only_for_successful_fixed_replies_without_changes() {
         (1, b"\x05\0\0\x0010001", "handled"),
         (637, &[], "compatibility"),
         (143, &[], "compatibility"),
-        (1959, &[], "handled"),
+        (1960, &[], "handled"),
         (217, &[], "silent"),
     ] {
         let before = s.log_context();
@@ -22,6 +22,20 @@ fn compatibility_only_for_successful_fixed_replies_without_changes() {
             expected == "compatibility"
         );
     }
+}
+
+#[test]
+fn server_time_uses_the_same_command_on_entry_and_request() {
+    let app = app();
+    let mut session = Session::new(11, 33102);
+    assert!(dispatch(&app, &mut session, 1960, &[]).is_empty());
+    let (mut session, _) = login(&app, 11, 3);
+    let now = 1_800_000_123u32;
+    let packets = app.dispatch(&mut session, 1960, &[], now.into()).unwrap();
+    let mut expected = vec![1];
+    expected.extend(now.to_le_bytes());
+    assert_eq!(packets, [wire::a(1960, expected)]);
+    assert!(dispatch(&app, &mut session, 1959, &[]).is_empty());
 }
 
 #[test]

@@ -1,5 +1,6 @@
 use crate::{App, session::Session};
 use anyhow::{Context, Result};
+use game::Repository;
 use wire::{Packet, settings};
 impl App {
     pub(crate) fn settings_request(
@@ -22,6 +23,21 @@ impl App {
                 Some(s.selected.context("还未选角")?)
             };
             self.db.save_quick_chat(character, slot, content)?;
+            return Ok(Some(vec![]));
+        }
+        if op == 1417
+            && s.account.is_some()
+            && let Some(role) = &s.role
+            && s.selected == Some(role.id)
+        {
+            let scene = crate::diagnostics::parsed(settings::parse_cinematic_skip(b))?;
+            if !role.skipped_cinematics.contains(&scene) {
+                let updated = self.db.change(role.id, |saved| {
+                    saved.skipped_cinematics.insert(scene);
+                    Ok(saved.clone())
+                })?;
+                s.refresh_role(updated);
+            }
             return Ok(Some(vec![]));
         }
         if op == 439

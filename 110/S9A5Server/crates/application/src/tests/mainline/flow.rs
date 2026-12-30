@@ -10,6 +10,11 @@ fn command(app: &App, s: &mut Session, op: u16, id: u16, tail: &[u8]) -> Result<
     body.extend(id.to_le_bytes());
     body.extend(tail);
     let packets = app.dispatch(s, op, &body, 100)?;
+    if op == 33 && tail == [0; 5]
+        && app.resources.quests.native_quests.get(id).is_some_and(|q| q.is_plain_epic_meeting())
+    {
+        assert_eq!(packets, [quests::acknowledgment(33, id, 0)]);
+    }
     ensure!(
         packets
             .iter()
@@ -21,6 +26,50 @@ fn command(app: &App, s: &mut Session, op: u16, id: u16, tail: &[u8]) -> Result<
 
 fn battle(app: &App, s: &mut Session, id: u16, dungeon: u32) -> Result<()> {
     battle_with_rejoin(app, s, id, dungeon, None)
+}
+
+fn enter_battle<'a>(
+    app: &'a App,
+    s: &mut Session,
+    id: u16,
+    dungeon: u32,
+) -> Result<(&'a SoloDungeon, [u8; 25], Vec<wire::Packet>)> {
+    let character = s.selected.context("未选角")?;
+    let (completed, active) = app.entry_quest_states(character)?;
+    let level = app.db.get(character)?.level;
+    let d = app.resources.solo_dungeons[&dungeon]
+        .iter()
+        .find(|d| d.story_quest() == Some(id.into()) && d.allows_entry(level, &completed, &active))
+        .context("缺少符合当前阶段的任务迷宫")?;
+    s.loc = Location::new(d.town, d.area, 1, 1);
+    app.dispatch(s, 15, &d.selection.to_le_bytes(), 100)
+        .context("C15")?;
+    let mut entry = [0; 25];
+    entry[..4].copy_from_slice(&d.id.to_le_bytes());
+    entry[16..20].copy_from_slice(&u32::from(id).to_le_bytes());
+    let packets = app.dispatch(s, 16, &entry, 100).context("C16")?;
+    ensure!(
+        s.solo.as_ref().and_then(Run::maze) == Some(d.maze),
+        "未进入目标迷宫"
+    );
+    Ok((d, entry, packets))
+}
+
+fn defeat_actor(
+    app: &App,
+    s: &mut Session,
+    key: u16,
+    actor: &resources::dungeons::Monster,
+) -> Result<Vec<wire::Packet>> {
+    let mut body = u32::from(key).to_le_bytes().to_vec();
+    if actor.cinematic_retirement {
+        body.extend([255, 255]);
+        body.resize(70, 0);
+        body[68] = 7;
+    } else {
+        body.extend(s.selected.context("未选角")?.to_le_bytes());
+    }
+    app.dispatch(s, 39, &body, 102)
 }
 
 fn battle_with_rejoin(
@@ -37,23 +86,7 @@ fn battle_with_rejoin(
         .native_quests
         .get(id)
         .context("缺少副本任务")?;
-    let (completed, active) = app.entry_quest_states(character)?;
-    let level = app.db.get(character)?.level;
-    let d = app.resources.solo_dungeons[&dungeon]
-        .iter()
-        .find(|d| d.story_quest() == Some(id.into()) && d.allows_entry(level, &completed, &active))
-        .context("缺少符合当前阶段的任务迷宫")?;
-    s.loc = Location::new(d.town, d.area, 1, 1);
-    app.dispatch(s, 15, &d.selection.to_le_bytes(), 100)
-        .context("C15")?;
-    let mut entry = [0; 25];
-    entry[..4].copy_from_slice(&d.id.to_le_bytes());
-    entry[16..20].copy_from_slice(&u32::from(id).to_le_bytes());
-    let mut packets = app.dispatch(s, 16, &entry, 100).context("C16")?;
-    ensure!(
-        s.solo.as_ref().and_then(Run::maze) == Some(d.maze),
-        "未进入目标迷宫"
-    );
+    let (d, entry, mut packets) = enter_battle(app, s, id, dungeon)?;
     if d.rooms[0].tournament.is_some() {
         tournament::rounds(app, s, id, d, &packets)?;
         return command(app, s, 33, id, &[0; 5]);
@@ -126,6 +159,9 @@ fn battle_with_rejoin(
                     assert!(loaded.iter().any(|p| p.kind == 0
                         && p.id == 38
                         && wire::u16at(&p.body, 0).ok() == Some(*gate)));
+                } else if room.monsters.iter().any(|m| room.is_return_boss(m)) {
+                    assert_eq!((body[2], body[31], wire::u32at(body, 32)?), (2, 1, room.map));
+                    assert_eq!(usize::from(body[36]), run.keys().len());
                 } else {
                     ensure!(
                         body.len() == 34 && body[2] == 2 && body[31..] == [0, 0, 0xff],
@@ -165,23 +201,14 @@ fn battle_with_rejoin(
                     ensure!(wire::u32at(row, 8)? == actor.template && row[21] == 0);
                     ensure!(row[13] == if actor.boss { 8 } else { 5 });
                 }
-                let mut body = u32::from(key).to_le_bytes().to_vec();
-                if actor.cinematic_retirement {
-                    body.extend([255, 255]);
-                    body.resize(70, 0);
-                    body[68] = 7;
-                } else {
-                    body.extend(character.to_le_bytes());
-                }
-                let killed = app
-                    .dispatch(s, 39, &body, 102)
+                let killed = defeat_actor(app, s, key, actor)
                     .with_context(|| format!("C39 地图 {} 对象 {}", room.map, actor.template))?;
                 if restored && original.is_some() && killed.contains(&wire::n(31, [0])) {
                     let cleared = app.db.solo_run(character, dungeon)?.context("清场未保存")?;
                     assert!(cleared.defeated_actor(key) && cleared.cleared.is_some());
                     let xp = app.db.get(character)?.experience;
                     let progress = app.db.progress(character, quest.progress.id)?;
-                    let duplicate = app.dispatch(s, 39, &body, 102)?;
+                    let duplicate = defeat_actor(app, s, key, actor)?;
                     assert_eq!(duplicate.len(), 2);
                     assert_eq!(duplicate[0], wire::a(39, [1]));
                     assert_eq!(duplicate[1].id, 38);
@@ -222,15 +249,15 @@ fn battle_with_rejoin(
 }
 
 pub(in crate::tests) fn play(app: &App, s: &mut Session, id: u16, answer: u8) -> Result<()> {
-    play_with_rejoin(app, s, id, answer, None)
+    play_step(app, s, id, answer, None)
 }
 
-pub(in crate::tests) fn play_with_rejoin(
+pub(in crate::tests) fn play_step(
     app: &App,
     s: &mut Session,
     id: u16,
     answer: u8,
-    mirror_slot: Option<u16>,
+    rejoin_slot: Option<u16>,
 ) -> Result<()> {
     let cat = &app.resources.quests.native_quests;
     let q = cat.get(id).context("未登记")?;
@@ -258,7 +285,7 @@ pub(in crate::tests) fn play_with_rejoin(
         Ok(Location::new(town, area, x.try_into()?, y.try_into()?))
     };
     if let Some((dungeon, _)) = app.resources.quests.story_room(q) {
-        battle_with_rejoin(app, s, id, dungeon, mirror_slot)?;
+        battle_with_rejoin(app, s, id, dungeon, rejoin_slot.filter(|_| id == 3215))?;
     } else {
         match &q.objective {
             Objective::Cinematic { town, area, .. } => {
@@ -320,7 +347,17 @@ pub(in crate::tests) fn play_with_rejoin(
         }
         s.loc = target;
     }
-    command(app, s, 34, id, &[255, 255, 1, 0, 255, 255]).context("交付")?;
+    if rejoin_slot.is_some()
+        && (q.awakening.is_some()
+            || matches!(
+                q.objective,
+                Objective::Collect { .. } | Objective::Deliver(_)
+            ))
+    {
+        claim_and_replay(app, s, id, q)?;
+    } else {
+        command(app, s, 34, id, &[255, 255, 1, 0, 255, 255]).context("交付")?;
+    }
     ensure!(
         app.db.progress(character, q.progress.id)?.claimed,
         "未持久化"
@@ -328,6 +365,86 @@ pub(in crate::tests) fn play_with_rejoin(
     if s.solo.is_some() {
         app.dispatch(s, 72, &[1, 2, 1], 104).context("返城")?;
     }
+    Ok(())
+}
+
+// 清场和通关经验已在交付前入账。保留原场景重发，分别核对扣料和觉醒。
+fn claim_and_replay(
+    app: &App,
+    s: &mut Session,
+    id: u16,
+    q: &resources::quests::Quest,
+) -> Result<()> {
+    let character = s.selected.context("未选角")?;
+    let catalog = &app.resources.catalog;
+    let ready = app.db.get(character)?;
+    let mut before = app.db.assets(character)?;
+    let mut claim = 34u16.to_le_bytes().to_vec();
+    claim.extend(id.to_le_bytes());
+    claim.extend([255, 255, 1, 0, 255, 255]);
+    let in_town = s.scene == crate::session::Scene::Town;
+    let reply = app.dispatch(s, 34, &claim, 104)?;
+    let saved = app.db.get(character)?;
+    let assets = app.db.assets(character)?;
+    let progress = app.db.progress(character, q.progress.id)?;
+    let credited = saved.cumulative_experience(catalog)? - ready.cumulative_experience(catalog)?;
+    assert_eq!(
+        credited,
+        u64::from(
+            app.resources
+                .quests
+                .native_quests
+                .experience(q, ready.level)
+                .unwrap_or(0)
+        )
+    );
+    let repeated = if let Some(stage) = q.awakening {
+        assert_eq!((ready.stage + 1, saved.stage), (stage, stage));
+        assert_eq!(
+            (saved.bonus_sp, saved.bonus_tp),
+            (ready.bonus_sp, ready.bonus_tp)
+        );
+        let ack = quests::awakened(id, &saved, credited.try_into()?)?;
+        let index = reply
+            .iter()
+            .position(|p| p == &ack)
+            .context("缺少觉醒交付回执")?;
+        assert!(reply[..index].contains(&wire::character::skill_book(&saved, catalog)?));
+        eprintln!(
+            "Q{id} 觉醒阶段 {stage}，任务实收经验 {credited}，可用点数 {:?}",
+            saved.points(catalog)?
+        );
+        quests::awakened(id, &saved, 0)?
+    } else {
+        let (Objective::Collect { items, .. } | Objective::Deliver(items)) = &q.objective else {
+            anyhow::bail!("Q{id} 非扣料或觉醒任务");
+        };
+        let receipt = |slots: &[(u16, u32)], experience: u32| match q.objective {
+            Objective::Deliver(_) if q.epic && in_town => {
+                quests::town_delivery_claim(id, slots, experience)
+            }
+            Objective::Deliver(_) => quests::delivery_claim(id, slots),
+            _ => quests::collection_claim(id, slots),
+        };
+        let consumed = game::quests::consume_collection(&mut before, &app.resources.items, items)?;
+        assert!(!consumed.is_empty());
+        assert_eq!(reply[0], receipt(&consumed, credited.try_into()?)?);
+        for cost in items {
+            let item = app.resources.items.get(cost.template)?;
+            assert_eq!(
+                game::quests::collection_held(&assets, item),
+                game::quests::collection_held(&before, item)
+            );
+        }
+        eprintln!("Q{id} 交付实扣 {consumed:?}");
+        receipt(&[], 0)?
+    };
+    let retry = app.dispatch(s, 34, &claim, 105)?;
+    assert_eq!(retry[0], repeated);
+    assert!(!retry.iter().any(|p| p.kind == 0 && matches!(p.id, 19 | 37)));
+    assert_eq!(app.db.assets(character)?, assets);
+    assert_eq!(app.db.progress(character, q.progress.id)?, progress);
+    assert_eq!(json!(app.db.get(character)?), json!(saved));
     Ok(())
 }
 
@@ -526,5 +643,6 @@ mod fame;
 pub(super) mod first_job;
 mod materials;
 mod side_quests;
+mod story_rooms;
 mod story_return;
 mod tournament;

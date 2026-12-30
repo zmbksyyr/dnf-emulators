@@ -6,6 +6,13 @@ const APPLICATION_ID: i32 = i32::from_be_bytes(*b"S9A5");
 const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/001_initial.sql"),
     include_str!("../../migrations/002_shortcut_stacks.sql"),
+    include_str!("../../migrations/003_system_mail.sql"),
+    include_str!("../../migrations/004_character_contacts.sql"),
+    include_str!("../../migrations/005_player_trade_receipts.sql"),
+    include_str!("../../migrations/006_guilds.sql"),
+    include_str!("../../migrations/007_auction_orders.sql"),
+    include_str!("../../migrations/008_player_mail.sql"),
+    include_str!("../../migrations/009_guild_funds.sql"),
 ];
 pub(crate) const VERSION: i32 = MIGRATIONS.len() as i32;
 
@@ -86,6 +93,17 @@ fn validate(db: &Connection) -> Result<()> {
         "SELECT character_id,dungeon_id,state FROM solo_runs",
         "SELECT character_id,run_id,ground_key FROM solo_drop_receipts",
         "SELECT character_id,state FROM island_runs",
+        "SELECT character_id,source,template,quantity,expires_at,state FROM system_mail",
+        "SELECT id,owner,target FROM character_friends",
+        "SELECT owner,target FROM character_blocks",
+        "SELECT event,offers FROM player_trade_receipts",
+        "SELECT id,name,master,revision FROM guilds",
+        "SELECT character_id,guild_id FROM guild_members",
+        "SELECT guild_id,inviter,target,revision,issued_at,expires_at FROM guild_invitations",
+        "SELECT source,seller,offer,item,total,expires_at,state,buyer,sold_at,item_claimed,gold_claimed FROM auction_orders",
+        "SELECT id,character_id,template FROM auction_favorites",
+        "SELECT source,sender,recipient,offer,item,expires_at,state FROM player_mail",
+        "SELECT id,source,guild_id,character_id,roster_revision,asset_revision,amount,original,remaining,detached FROM guild_gold_escrow",
     ] {
         // SQLite 在执行语句时才会核对另一连接提交的结构变更。只校验表和列，不读业务行。
         db.prepare(&format!("{sql} LIMIT 0"))

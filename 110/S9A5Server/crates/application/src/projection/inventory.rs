@@ -21,6 +21,14 @@ impl App {
         Ok(actors)
     }
 
+    pub(crate) fn main_bag_packet(&self, role: &game::Role, assets: &Assets) -> Result<Packet> {
+        wire::inventory::main_inventory(
+            self.main_bag_template_for(role)?,
+            assets,
+            &self.resources.items,
+        )
+    }
+
     pub(crate) fn main_bag_template_for(&self, role: &game::Role) -> Result<&[u8]> {
         self.wire
             .role_template(role)?

@@ -1,3 +1,4 @@
+mod batch;
 mod delivery;
 pub mod milestones;
 mod script;
@@ -521,6 +522,15 @@ impl Quest {
                 completed.contains(&u32::from(id)) && answer(id) == Some(expected)
             })
             && !self.collisions.iter().any(|&id| completed.contains(&u32::from(id)))
+    }
+
+    pub fn is_plain_epic_meeting(&self) -> bool {
+        self.epic && matches!(self.objective, Objective::Meet(_))
+            && self.progress.target == 1
+            && self.question_choices == 0
+            && self.npc_range.is_none()
+            && self.meeting_guide.is_none()
+            && self.awakening.is_none()
     }
 
     pub fn conflicts_with_active(&self, active: &[u32]) -> bool {
@@ -1943,6 +1953,30 @@ mod tests {
         let at = original.iter().position(|token| token.text.as_deref() == Some("[item index]")).unwrap();
         original[at + 1].value = 10164786;
         assert!(Quest::parse(3169, &original, &items, &BTreeMap::new()).is_none());
+    }
+
+    #[test]
+    fn plain_epic_meeting_excludes_special_triggers() {
+        let field = |s: &str| Token { kind: 3, value: 0, text: Some(s.into()) };
+        let word = |s: &str| Token { kind: 6, value: 0, text: Some(s.into()) };
+        let int = |value| Token { kind: 0, value, text: None };
+        let data = [
+            field("[grade]"), word("[epic]"), field("[level]"), int(1), int(110),
+            field("[type]"), word("[meet npc]"), field("[npc index]"), int(11),
+            field("[int data]"), int(12), field("[name]"), word("meeting"),
+        ];
+        let parse = || Quest::parse(501, &data, &ItemCatalog::default(), &BTreeMap::new()).unwrap();
+        assert!(parse().is_plain_epic_meeting());
+        for special in [
+            Quest { question_choices: 2, ..parse() },
+            Quest { npc_range: Some([4, 6]), ..parse() },
+            Quest { meeting_guide: Some((1, 2, 3)), ..parse() },
+            Quest { awakening: Some(1), ..parse() },
+            Quest { epic: false, ..parse() },
+            Quest { objective: Objective::UseItem(12), ..parse() },
+        ] {
+            assert!(!special.is_plain_epic_meeting());
+        }
     }
 
     #[test]

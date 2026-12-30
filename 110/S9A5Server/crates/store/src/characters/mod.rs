@@ -138,6 +138,9 @@ impl Store {
                 .find(|(index, role)| *index == slot && role.name == name)
                 .map(|(_, role)| role.id)
                 .context("角色槽位或名字不符")?;
+            crate::auctions::require_settled(tx, id)?;
+            crate::guilds::remove_for_deletion(tx, id)?;
+            crate::mail::remove_for_deletion(tx, id, self.asset_scope().now_secs)?;
             write::delete_role(tx, self.account_id(), id)?;
             project(&roster_assets(tx, self.account_id())?)
         })

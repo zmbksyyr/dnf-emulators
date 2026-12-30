@@ -614,11 +614,21 @@ fn solo_resumes_two_rooms_and_keeps_pickup_and_checkpoint_atomic() {
     assert!(app.db.solo_run(2, 990).unwrap().is_none());
     let reported = app.dispatch(&mut session, 33, &read_clear, 301).unwrap();
     assert_eq!(u32at(&reported[0].body, 3).unwrap(), 0);
-    for quest in 35015..=35016 {
+    for (quest, gold) in [(35015, 10), (35016, 20)] {
         let body = quest_body(34, quest, 10);
-        let reply = app.dispatch(&mut session, 34, &body, 301).unwrap();
+        let before = app.db.assets(2).unwrap();
+        let mut reply = app.dispatch(&mut session, 34, &body, 301).unwrap();
         assert_eq!(u16at(&reply[0].body, 1).unwrap(), quest);
+        let paid = app.db.assets(2).unwrap();
+        assert_eq!(paid.gold, before.gold + gold);
+        if quest == 35015 {
+            // 清图首次交付在主背包之后通知金币槽，重发只恢复快照。
+            assert_eq!(reply[1].id, 13);
+            assert_eq!(reply.remove(2), wire::builders::inventory::gold_update(&paid));
+        }
+        assert!(!reply.iter().any(|p| p.kind == 0 && p.id == 14));
         assert_eq!(app.dispatch(&mut session, 34, &body, 301).unwrap(), reply);
+        assert_eq!(app.db.assets(2).unwrap(), paid);
     }
     assert!(
         app.dispatch(&mut session, 34, &quest_body(34, 35017, 10), 301)

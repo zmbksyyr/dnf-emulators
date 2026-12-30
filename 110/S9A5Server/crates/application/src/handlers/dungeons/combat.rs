@@ -46,6 +46,9 @@ impl App {
                     for (key, drops) in run.defeated() {
                         packets.push(monster_drops(id, key, &drops, items)?);
                     }
+                    if let Some(key) = run.display_retirement() {
+                        packets.push(monster_drops(id, key, &[], items)?);
+                    }
                     if run.dead {
                         next.solo_death_deadline = run.revival_deadline(definition, now);
                         let [lo, hi] = id.to_le_bytes();
@@ -58,6 +61,30 @@ impl App {
                     }
                 }
                 packets
+            }
+            117 if run.loaded && !run.dead => {
+                let room = &definition.rooms[run.room];
+                let boss = solo_wire::boss_report_key(body, id).and_then(|key| {
+                    run.keys().iter().copied().zip(run.current_monsters(room))
+                        .find(|(k, m)| *k == key && m.boss && room.tournament.is_none())
+                });
+                match boss {
+                    // 末房还有后续战斗层时，当前首领不代表最终清场对象。
+                    Some((_, m)) if !m.nonblocking
+                        && definition.tutorial.is_none()
+                        && run.room + 1 == definition.rooms.len()
+                        && !room.return_to_original
+                        && run.current_map() != room.final_map() => vec![n(115, [0, 0])],
+                    Some((key, m)) if !m.nonblocking => {
+                        vec![solo_wire::boss_status(key, run.cleared.is_some())]
+                    }
+                    Some((_, m)) if m.cinematic_retirement && run.cleared.is_some()
+                        && definition.tutorial.is_none() => vec![n(115, [0, 0])],
+                    _ => {
+                        crate::diagnostics::reject("validate", "invalid_boss_report");
+                        vec![]
+                    }
+                }
             }
             38 if run.loaded && !run.dead => vec![],
             18 if run.loaded && !run.dead => vec![crystals(body)?],
@@ -79,6 +106,7 @@ impl App {
                 let DeathReport {
                     object,
                     grants_drops,
+                    credits_experience,
                     reporter,
                 } = crate::diagnostics::parsed(DeathReport::parse(body, id))?;
                 let key = u16::try_from(object)?;
@@ -87,9 +115,14 @@ impl App {
                 let drops = defeat.as_ref().map_or(&[][..], |defeat| &defeat.drops);
                 let mut packets = vec![a(39, [1]), monster_drops(id, key, drops, items)?];
                 if let Some(defeat) = defeat {
+                    for retired in defeat.retired_keys {
+                        packets.push(monster_drops(id, retired, &[], items)?);
+                    }
                     if grants_drops {
                         progress.killed = Some((key, defeat.template));
-                        progress.experience = defeat.experience;
+                        if credits_experience {
+                            progress.experience = defeat.experience;
+                        }
                         progress.boss = defeat.boss;
                     } else {
                         progress.retired_actor = Some(defeat.template);
@@ -97,29 +130,16 @@ impl App {
                     progress.cleared = defeat.cleared;
                     progress.cleared_map = defeat.cleared_map;
                     if defeat.cleared {
-                        // 武斗大会在原图打完全部对手后直接结算，客户端不走普通 C46。
-                        if definition.rooms[run.room].tournament.is_some() {
-                            let end = run.settle(definition)?;
-                            progress.tournament_rounds = Some(run.keys().len() as u8);
-                            let base = definition.clear_reward(run.difficulty);
-                            if base != 0 {
-                                progress.immediate_clear = Some(super::Reward::Clear {
-                                    base,
-                                    dungeon: run.dungeon_id(),
-                                    difficulty: run.difficulty,
-                                    elapsed_ms: end.saturating_sub(run.started).saturating_mul(1000),
-                                    members: 1,
-                                });
-                            }
-                        } else {
-                            // 末次击杀可以没有经验，通关仍须记下这一刻是否有药效。
-                            progress.capture_clear_potion = definition.clear_reward(run.difficulty) != 0;
-                            packets.extend(crate::projection::dungeons::clear_packets(
-                                run,
-                                definition,
-                                Some(key),
-                            ));
+                        if defeat.cinematic_retirement && let Some(destination) = definition.tutorial {
+                            progress.tutorial_exit = Some((destination, key));
                         }
+                        // 末次击杀可以没有经验，通关仍须记下这一刻是否有药效。
+                        progress.capture_clear_potion = definition.clear_reward(run.difficulty) != 0;
+                        packets.extend(crate::projection::dungeons::clear_packets(
+                            run,
+                            definition,
+                            Some(key),
+                        ));
                     } else if run.finish_requested_layer(definition)? {
                         packets.push(layer_packet(run, definition, items, next.solo_rebuild_original)?);
                     }

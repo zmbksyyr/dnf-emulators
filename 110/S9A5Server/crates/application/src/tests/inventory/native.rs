@@ -618,6 +618,8 @@ fn v50_pvf_loads_role_resources_and_drives_native_wear() {
     assert_eq!(app.db.assets(3).unwrap(), after_loss);
     let guard_definition = app.resources.items.get(10014791).unwrap();
     assert!(guard_definition.amplification_protection.is_some());
+    assert!(guard_definition.transferable_stack());
+    assert!(!app.resources.items.get(10094722).unwrap().transferable_stack());
     assert!(app.resources.items.get(10099318).is_err());
     app.db
         .edit_assets(3, after_loss.revision, |assets, _| {
@@ -2124,11 +2126,15 @@ fn v50_pvf_loads_role_resources_and_drives_native_wear() {
         let met = quest(&mut traveler, 33, id, 9).unwrap();
         assert_eq!(wire::u32at(&met[0].body, 3).unwrap(), 0);
         let before = app.db.assets(3).unwrap();
-        let finished = quest(&mut traveler, 34, id, 10).unwrap();
+        let mut finished = quest(&mut traveler, 34, id, 10).unwrap();
         assert_eq!(wire::u16at(&finished[0].body, 1).unwrap(), id);
-        assert_eq!(app.db.assets(3).unwrap().gold, before.gold + gold);
+        let after = app.db.assets(3).unwrap();
+        assert_eq!(after.gold, before.gold + gold);
+        // 首次交付同步金币槽，重交只恢复快照。
+        assert_eq!(finished.remove(2), wire::inventory::gold_update(&after));
+        assert!(!finished.iter().any(|p| p.kind == 0 && p.id == 14));
         assert_eq!(quest(&mut traveler, 34, id, 10).unwrap(), finished);
-        assert_eq!(app.db.assets(3).unwrap().gold, before.gold + gold);
+        assert_eq!(app.db.assets(3).unwrap(), after);
     }
     assert_eq!(app.db.assets(3).unwrap().gold, initial + 56_372);
     let (_, town) = crate::tests::login(&app, 11, 2);

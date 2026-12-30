@@ -307,7 +307,28 @@ fn solo_difficulty_is_advertised_and_survives_reopen() {
     let (mut session, town) = login(&app, 11, 1);
     let permission = &town.iter().find(|p| p.id == 5).unwrap().body;
     assert_eq!((u32at(permission, 7).unwrap(), permission[11]), (992, 2));
+    let mut recent = crate::replay::RecentRequests::default();
+    assert!(recent.dispatch(&app, &mut session, 132, 2, &[], 0).unwrap().is_empty());
     app.dispatch(&mut session, 15, &[0; 4], 1).unwrap();
+    let loc = session.loc;
+    assert!(app.dispatch(&mut session, 132, &[1], 1).is_err());
+    assert_eq!(session.scene, Scene::SoloSelection);
+    let cancel = recent.dispatch(&app, &mut session, 132, 2, &[], 1).unwrap();
+    assert_eq!(cancel[0], a(132, [1]));
+    assert_eq!(
+        cancel[1..].iter().map(|p| p.id).collect::<Vec<_>>(),
+        [3, 23, 24, 19, 5]
+    );
+    assert_eq!(&cancel[5].body, permission);
+    assert_eq!((session.scene, session.loc), (Scene::Town, loc));
+    assert!(session.solo_choices.is_empty());
+    assert!(app.db.solo_run(2, 992).unwrap().is_none());
+    app.dispatch(&mut session, 15, &[0; 4], 1).unwrap();
+    assert_eq!(
+        recent.dispatch(&app, &mut session, 132, 2, &[], 1).unwrap(),
+        [a(132, [1])]
+    );
+    assert_eq!(session.scene, Scene::SoloSelection);
     let mut entry = [0; 25];
     entry[..4].copy_from_slice(&992u32.to_le_bytes());
     entry[4] = 3;
@@ -319,6 +340,8 @@ fn solo_difficulty_is_advertised_and_survives_reopen() {
     assert_eq!(entered[2].body[49], 14);
     let checkpoint = app.db.solo_run(2, 992).unwrap().unwrap();
     assert_eq!(checkpoint.difficulty, 2);
+    assert!(app.dispatch(&mut session, 132, &[], 2).unwrap().is_empty());
+    assert_eq!(session.scene, Scene::Solo);
     drop(app);
 
     let app = App::fixture_from_config(&config).unwrap();
@@ -338,6 +361,9 @@ fn solo_difficulty_is_advertised_and_survives_reopen() {
             .iter()
             .any(|packet| packet.id == 5 && packet.body[0] == 2)
     );
+    app.dispatch(&mut session, 15, &[0; 4], 3).unwrap();
+    app.dispatch(&mut session, 132, &[], 3).unwrap();
+    assert_eq!(app.db.solo_run(2, 992).unwrap().as_ref(), Some(&checkpoint));
     app.dispatch(&mut session, 15, &[0; 4], 3).unwrap();
     entry[4] = 0;
     assert!(app.dispatch(&mut session, 16, &entry, 3).is_err());

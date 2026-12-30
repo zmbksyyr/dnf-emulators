@@ -1,10 +1,15 @@
 //! 服务端用例入口。宿主只持有应用、配置和每条连接的会话句柄。
+pub mod auction;
 mod bootstrap;
 mod config;
 pub mod diagnostics;
 mod dispatch;
+pub mod exchange;
+pub mod guilds;
 mod handlers;
 pub mod management;
+pub mod parties;
+pub mod player_mail;
 mod projection;
 mod replay;
 mod session;
@@ -15,10 +20,14 @@ pub use bootstrap::prepare;
 pub use config::{Config, Features, PvfConfig, SecondaryAccount, SoloConfig};
 pub use game::accounts::AccountId;
 pub use game::dungeons::experience::Benefits as DungeonBenefits;
+pub use handlers::social::{ChatInbox, ChatMessage, ChatScope};
 pub use projection::towns::TownPresence;
 pub use session::ClientSession;
+pub use store::{Contact, ContactAction, MailAttachment};
 
 pub struct App {
+    // 同次装配的本地账号共享身份标记。独立启动可有相同账号和角色编号。
+    instance: std::sync::Arc<()>,
     dungeon_benefits: Option<Box<dyn Fn(AccountId, u16, u64) -> DungeonBenefits + Send + Sync>>,
     db: store::Store,
     resources: bootstrap::Shared<bootstrap::Resources>,

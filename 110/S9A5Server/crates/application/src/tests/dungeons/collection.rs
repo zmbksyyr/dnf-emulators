@@ -14,14 +14,16 @@ fn configured_collection_is_granted_and_claimed_atomically() {
     let [database, items, milestones, dungeon, other] = &paths;
     std::fs::write(
         items,
-        br#"[{"template":904,"name":"Ceramic seal","max_stack":10,"client_material":904,"bag_page":"quest"}]"#,
+        br#"[{"template":904,"name":"Ceramic seal","max_stack":10,"client_material":904,"bag_page":"quest"},
+             {"template":905,"name":"Seal fragment","max_stack":10,"client_material":905,"bag_page":"quest"}]"#,
     )
     .unwrap();
     std::fs::write(
         milestones,
         br#"[{"id":19,"name":"Recover the ceramic seal","target":1,"client_quest":35019,"gold":45,
-            "collection":{"required":[{"template":904,"quantity":1}],"sources":[
-                {"dungeon":990,"monster":995,"template":904,"quantity":2,"percent":100}
+            "collection":{"required":[{"template":905,"quantity":2},{"template":904,"quantity":1}],"sources":[
+                {"dungeon":990,"monster":995,"template":904,"quantity":2,"percent":100},
+                {"dungeon":990,"monster":995,"template":905,"quantity":2,"percent":100}
             ]}}]"#,
     )
     .unwrap();
@@ -49,7 +51,7 @@ fn configured_collection_is_granted_and_claimed_atomically() {
     };
     let app = App::fixture_from_config(&config).unwrap();
     let sql = rusqlite::Connection::open(database).unwrap();
-    let (mut session, _) = login(&app, 11, 1);
+    let (mut session, town) = login(&app, 11, 1);
     let body = |op: u16, length| {
         let mut body = vec![0; length];
         body[..2].copy_from_slice(&op.to_le_bytes());
@@ -65,8 +67,11 @@ fn configured_collection_is_granted_and_claimed_atomically() {
     assert!(app.dispatch(&mut unaccepted, 16, &enter, 1).is_err());
     assert!(app.db.solo_run(2, DUNGEON).unwrap().is_none());
     let accepted = app.dispatch(&mut session, 31, &body(31, 4), 1).unwrap();
-    assert_eq!(u32at(&accepted[0].body, 3).unwrap(), 1);
+    assert_eq!(u32at(&accepted[0].body, 3).unwrap(), 3);
     assert!(app.dispatch(&mut session, 34, &claim, 1).is_err());
+    app.dispatch(&mut session, 15, &[0; 4], 1).unwrap();
+    let cancel = app.dispatch(&mut session, 132, &[], 1).unwrap();
+    assert!(!cancel.iter().any(|p| matches!(p.id, 342 | 291 | 21)));
     app.dispatch(&mut session, 15, &[0; 4], 1).unwrap();
     // 两个普通迷宫都已开放，只有其中一个能产出该任务物品。
     for wrong in [0, MILESTONE, u32::from(QUEST) + 65536] {
@@ -76,7 +81,10 @@ fn configured_collection_is_granted_and_claimed_atomically() {
         assert_eq!(session.scene, Scene::SoloSelection);
     }
     assert!(app.db.solo_run(2, DUNGEON).unwrap().is_none());
-    app.dispatch(&mut session, 16, &enter, 1).unwrap();
+    let entered = app.dispatch(&mut session, 16, &enter, 1).unwrap();
+    let detail = town.iter().find(|p| p.id == 2 && p.body.first() == Some(&1)).unwrap();
+    assert_eq!(entered.iter().map(|p| p.id).collect::<Vec<_>>(), [16, 28, 29, 2]);
+    assert_eq!(&entered[3], detail);
     let initial = session.solo.as_ref().unwrap();
     assert_eq!(initial.maze(), Some(0));
     let (mut session, _) = login(&app, 11, 1);
@@ -140,11 +148,25 @@ fn configured_collection_is_granted_and_claimed_atomically() {
     let claimed = app.dispatch(&mut session, 34, &claim, 3).unwrap();
     assert_eq!(
         claimed[0],
-        wire::quests::collection_claim(QUEST, &[(BAG_QUEST_SLOTS.start, 1)]).unwrap()
+        wire::quests::collection_claim(QUEST, &[(BAG_QUEST_SLOTS.start, 1), (BAG_QUEST_SLOTS.start + 1, 2)]).unwrap()
     );
     let saved = app.db.assets(2).unwrap();
     assert_eq!(saved.gold, before.gold + 45);
-    assert!(saved.items.iter().all(|item| item.template != ITEM));
+    assert!(saved.items.iter().all(|item| !matches!(item.template, ITEM | 905)));
+    for (index, slot) in [BAG_QUEST_SLOTS.start + 1, BAG_QUEST_SLOTS.start + 2].into_iter().enumerate() {
+        let update = &claimed[index + 1];
+        assert_eq!((update.kind, update.id), (0, 14));
+        assert_eq!(u16at(&update.body, 3).unwrap(), slot);
+        assert_eq!(u32at(&update.body, 5).unwrap(), u32::MAX);
+        assert_eq!(u32at(&update.body, 9).unwrap(), 0);
+    }
+    assert_eq!(claimed[3], wire::inventory::gold_update(&saved));
+    assert!(!claimed.iter().any(|packet| packet.id == 13));
+    let retry = app.dispatch(&mut session, 34, &claim, 3).unwrap();
+    assert_eq!(retry[0], wire::quests::collection_claim(QUEST, &[]).unwrap());
+    assert_eq!(retry[1].id, 13);
+    assert!(!retry.iter().any(|packet| packet.id == 14));
+    assert_eq!(app.db.assets(2).unwrap(), saved);
     drop(app);
     drop(sql);
 
@@ -156,6 +178,8 @@ fn configured_collection_is_granted_and_claimed_atomically() {
         wire::quests::collection_claim(QUEST, &[]).unwrap()
     );
     assert_eq!(app.db.assets(2).unwrap(), saved);
+    assert_eq!(replay[1], retry[1]);
+    assert!(!replay.iter().any(|packet| packet.id == 14));
     assert!(app.db.progress(2, MILESTONE).unwrap().claimed);
     app.dispatch(&mut session, 15, &[0; 4], 4).unwrap();
     assert!(app.dispatch(&mut session, 16, &enter, 4).is_err());

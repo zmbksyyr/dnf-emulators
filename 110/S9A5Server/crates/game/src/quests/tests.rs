@@ -55,6 +55,40 @@ fn collection_consumes_only_eligible_stacks_and_keeps_failed_claim_intact() {
 
     assets.items.last_mut().unwrap().position = seal_position;
     assert_eq!(collection_remaining(&assets, &items, &required).unwrap(), 0);
+    // 旧档可能带有交易保护。实物仍占掉落上限，但不能用于交付。
+    for lock in [0, 4_000_000_000] {
+        let mut locked = assets.clone();
+        locked.items[0].trade_lock_until = Some(lock);
+        let original = locked.clone();
+        assert_eq!(super::collection_held(&locked, shard), 4);
+        assert_eq!(collection_remaining(&locked, &items, &required).unwrap(), 1);
+        assert!(consume_collection(&mut locked, &items, &required).is_err());
+        assert_eq!(locked, original);
+
+        locked.items[1].sort_locked = true;
+        locked.grant(shard, 1, Value::Null).unwrap();
+        assert_eq!(collection_remaining(&locked, &items, &required).unwrap(), 0);
+        let first = BAG_QUEST_SLOTS.start;
+        let mut sorted = locked.clone();
+        let protected = sorted.items[0].position;
+        let other = sorted.items.last().unwrap().position;
+        sorted.items[0].quantity = 1;
+        let expected = sorted.clone();
+        sorted.consolidate_bag_page(&items, BAG_QUEST_SLOTS).unwrap();
+        assert_eq!(sorted, expected);
+        sorted.transfer(&items, other, protected, 1).unwrap();
+        assert_eq!(sorted.items[0].position, other);
+        assert_eq!(sorted.items[0].trade_lock_until, Some(lock));
+        assert_eq!(sorted.items[0].quantity, 1);
+        let mut split = original.clone();
+        assert!(split.transfer(&items, protected, other, 1).is_err());
+        assert_eq!(split, original);
+        assert_eq!(
+            consume_collection(&mut locked, &items, &required).unwrap(),
+            [(first + 1, 2), (first + 3, 1), (first + 4, 1)]
+        );
+        assert_eq!(locked.items[0], original.items[0]);
+    }
     required[1].template = 903;
     assert!(consume_collection(&mut assets, &items, &required).is_err());
     assert_eq!(assets.items.len(), before.items.len());

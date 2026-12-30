@@ -43,6 +43,11 @@ impl ItemCatalog {
                 "物品定义无效，编号 {}",
                 item.template
             );
+            ensure!(
+                !item.free_transfer || (base.is_none() && item.transferable_stack()),
+                "只有纯调试目录的普通堆叠物可显式指定自由转移，编号 {}",
+                item.template
+            );
             if let Some(slot) = item.equipment_slot {
                 ensure!(
                     (slot < 16 || item.is_creature() || item.is_talisman() || item.is_medal())
@@ -50,6 +55,17 @@ impl ItemCatalog {
                         && !item.consumable,
                     "装备定义无效，编号 {}",
                     item.template
+                );
+            }
+            if let Some(maximum) = item.level_up_ticket_maximum {
+                ensure!(
+                    maximum.get() >= item.minimum_level
+                        && matches!(item.bag_page, Some(BagPage::Consumables))
+                        && item.client_material.is_some() && item.equipment_slot.is_none()
+                        && !item.consumable && item.use_recipe.is_none()
+                        && item.warehouse_ticket.is_none() && item.reinforcement_ticket.is_none()
+                        && item.amplification_ticket.is_none() && item.forging_ticket.is_none(),
+                    "单级升级券资源无效，编号 {}", item.template
                 );
             }
             if let Some(ticket) = &item.warehouse_ticket {
@@ -290,6 +306,24 @@ impl ItemCatalog {
 }
 
 #[test]
+fn level_ticket_requires_a_valid_consumable_page_and_range() {
+    use serde_json::json;
+    let ticket = json!({"template":61,"name":"Level ticket","max_stack":12,"client_material":61,
+        "minimum_level":5,"level_up_ticket_maximum":45,"bag_page":"consumables"});
+    let parse = |value| ItemCatalog::parse(&serde_json::to_vec(&[value]).unwrap());
+    assert!(parse(ticket.clone()).is_ok());
+    for (key, value) in [
+        ("minimum_level", json!(46)), ("level_up_ticket_maximum", json!(0)),
+        ("equipment_slot", json!(1)), ("client_material", json!(null)),
+        ("bag_page", json!("materials")), ("consumable", json!(true)),
+    ] {
+        let mut invalid = ticket.clone();
+        invalid[key] = value;
+        assert!(parse(invalid).is_err(), "{key}");
+    }
+}
+
+#[test]
 fn zero_durability_title_keeps_slot_and_repair_checks() -> Result<()> {
     use serde_json::json;
 
@@ -339,5 +373,52 @@ fn single_guardian_gem_keeps_dedicated_mapping_checks() -> Result<()> {
     let extra = serde_json::to_vec(&[duplicate])?;
     assert!(catalog.append_debug_items(&extra).is_err());
     assert!(catalog.get(682).is_err());
+    Ok(())
+}
+
+#[test]
+fn starter_weapon_uses_the_weapon_mapped_to_the_client_template() -> Result<()> {
+    let mut catalog = ItemCatalog::parse(br#"[
+        {"template":701,"name":"Other","max_stack":1,"equipment_slot":0,
+         "client_equipment":{"template":702,"durability":18},"personal_warehouse_blocked":true},
+        {"template":703,"name":"Blade","max_stack":1,"equipment_slot":0,
+         "client_equipment":{"template":701,"durability":42},
+         "repair":{"grade":3,"price":80,"rate":0.5},
+         "bind_on_equip":true,"discard_blocked":true,"account_warehouse_allowed":true},
+        {"template":704,"name":"Bow","max_stack":1,"equipment_slot":0,
+         "client_equipment":{"template":704,"durability":37},"personal_warehouse_blocked":true},
+        {"template":705,"name":"Coat","max_stack":1,"equipment_slot":2,
+         "client_equipment":{"template":705,"durability":24},"personal_warehouse_blocked":true}
+    ]"#)?;
+
+    // 701 是另一件武器的内部编号，两个分支都应从 703 读取同一把武器。
+    for grow in [1, 2] {
+        let id = catalog.register_starter_weapon(1, grow, 701)?;
+        let item = catalog.get(id)?;
+        let gear = item.client_equipment.unwrap();
+        assert_eq!((gear.template, gear.durability, item.wear_grow), (701, 42, Some(grow)));
+        let repair = item.repair.unwrap();
+        assert_eq!((repair.grade, repair.price, repair.rate), (3, 80, 0.5));
+        assert!(item.bind_on_equip && item.discard_blocked);
+        assert!(!item.personal_warehouse_blocked && item.account_warehouse_allowed);
+    }
+    let id = catalog.register_starter_weapon(1, 0, 704)?;
+    let bow = catalog.get(id)?;
+    assert_eq!(bow.client_equipment.unwrap().durability, 37);
+    assert!(bow.personal_warehouse_blocked);
+
+    // 703 只有同号的内部记录，705 对应上衣，都没有可继承的武器来源。
+    for (grow, client) in [(3, 703), (4, 705)] {
+        let id = catalog.register_starter_weapon(1, grow, client)?;
+        let item = catalog.get(id)?;
+        let gear = item.client_equipment.unwrap();
+        assert_eq!((gear.template, gear.durability), (client, 50));
+        assert!(item.repair.is_none() && !item.bind_on_equip && !item.discard_blocked);
+        assert!(!item.personal_warehouse_blocked && !item.account_warehouse_allowed);
+    }
+    // 没有原始定义时，后一分支不能复用前一分支生成的默认名称。
+    let first = catalog.register_starter_weapon(2, 1, 706)?;
+    let second = catalog.register_starter_weapon(2, 2, 706)?;
+    assert_ne!(catalog.get(first)?.name, catalog.get(second)?.name);
     Ok(())
 }
