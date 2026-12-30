@@ -10,6 +10,7 @@ pub mod noblesse;
 pub mod solidaris;
 #[cfg(test)]
 mod tests;
+pub mod warpath;
 pub mod white_cloud;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

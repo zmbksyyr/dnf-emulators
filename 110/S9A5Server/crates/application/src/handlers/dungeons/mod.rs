@@ -6,6 +6,7 @@ mod experience;
 mod quest_chain;
 mod settlement;
 mod training;
+mod warpath;
 
 use crate::{
     App,

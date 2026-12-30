@@ -44,6 +44,7 @@ pub(crate) struct Resources {
     pub(crate) items: ItemCatalog,
     pub(crate) milestones: MilestoneCatalog,
     pub(crate) quests: quests::QuestIndex,
+    pub(crate) warpath: Option<resources::dungeons::advanced::warpath::Entrance>,
     pub(crate) account_warehouse_rules: Option<account_warehouse::Catalog>,
     pub(crate) vendor: Option<Vendor>,
     pub(crate) town_shops: resources::shops::Catalog,
@@ -279,6 +280,16 @@ impl App {
                 monster_experience.as_ref(),
             )
         });
+        let warpath = loader.as_mut().and_then(|loader| match loader.warpath_entrance() {
+            Ok(entry) => Some(entry),
+            Err(error) => {
+                profile.skipped(1);
+                if profile.details() {
+                    eprintln!("skipped machine revolution entrance: {error:#}");
+                }
+                None
+            }
+        });
         if let Some(loader) = loader.as_mut().filter(|_| use_native_routes) {
             let discovered = loader.discover(&mut items)?;
             profile.skipped(loader.skipped_count());
@@ -509,13 +520,23 @@ impl App {
             }
         }
         let wire = Templates::load()?;
-        let quests = quests::QuestIndex::build(
+        let mut quests = quests::QuestIndex::build(
             native_quests,
             &milestones,
             &solo_dungeons,
             &town_shops,
             &wire,
         )?;
+        if let Some(entry) = &warpath
+            && let Ok(quest) = u16::try_from(entry.quest)
+        {
+            let progress = resources::quests::quest_progress_id(quest);
+            if !quests.client_quests.contains(&progress)
+                && !milestones.definitions().any(|m| m.id == progress || m.client_quest == Some(quest))
+            {
+                quests.history_only.entry(progress).or_insert(quest);
+            }
+        }
         items.register_quest_rewards(&quests.native_quests, quest_rewards)?;
         let mut starter_weapons = BTreeMap::new();
         for (&job, career) in &c.jobs {
@@ -568,6 +589,7 @@ impl App {
             items,
             milestones,
             quests,
+            warpath,
             account_warehouse_rules,
             vendor: config.vendor.clone(),
             town_shops,
