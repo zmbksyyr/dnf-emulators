@@ -1,42 +1,46 @@
 use super::*;
 
-fn layout(maze: &[(&str, &[Token])]) -> Result<(u32, u32)> {
-    for key in ["[dungeon type]", "[size]", "[start map]", "[boss map]", "[greed]",
-        "[map specification]", "[clear condition]", "[hunt boss]", "[/clear condition]"] {
-        ensure!(maze.iter().filter(|(tag, _)| *tag == key).count() == 1, "图书馆字段 {key} 缺失或重复");
-    }
-    ensure!(
-        matches!(field(maze, "[dungeon type]"), [kind] if kind.text.as_deref() == Some("asrahan library"))
-            && pair(field(maze, "[size]")) == Some([1, 1])
-            && pair(field(maze, "[start map]")) == Some([0, 0])
-            && pair(field(maze, "[boss map]")) == Some([0, 0])
-            && !maze.iter().any(|(tag, _)| matches!(*tag, "[quest connection]" | "[warp map condition]"
-                | "[hell entrance]" | "[move map even enemy]" | "[tournament dungeon]")),
-        "图书馆需要独立单格迷宫"
-    );
-    // EE 只证明存在朝左门位，不能为它添加目标房间。
-    ensure!(door_grid(field(maze, "[greed]"), 1, 1)? == [4], "图书馆门位不符");
-    let [kind, x, y, map] = field(maze, "[map specification]") else {
-        bail!("图书馆需要唯一地图");
-    };
-    ensure!(word(kind) == Some("boss") && coordinates(x, y) == Some([0, 0]), "图书馆首领格无效");
-    let target = maze.windows(3).find_map(|rows| match rows {
-        [("[clear condition]", []), ("[hunt boss]", [id, count]), ("[/clear condition]", [])]
-            if positive(count) == Some(1) => positive(id),
-        _ => None,
-    }).context("图书馆需要击杀唯一指定首领一次")?;
-    Ok((positive(map).context("图书馆地图编号无效")?, target))
+fn token(kind: u8, text: &str) -> Token {
+    Token { kind, value: 0, text: Some(text.into()) }
 }
 
-fn check_target(actors: &[Monster], target: u32) -> Result<()> {
-    let mut bosses = actors.iter().filter(|actor| actor.boss);
-    ensure!(
-        bosses.next().is_some_and(|boss| {
-            boss.template == target && !boss.nonblocking && !boss.cinematic_retirement
-                && !boss.ai_character && boss.deferred_parent.is_none()
-        }) && bosses.next().is_none(),
-        "单格指定首领与地图中的唯一战斗首领不符"
-    );
+fn num(value: i32) -> Token {
+    Token { kind: 0, value, text: None }
+}
+
+#[test]
+fn library_requires_unique_positive_unscoped_all_difficulty_fame() -> Result<()> {
+    let block = |fame| vec![
+        token(3, "[specific info]"), token(3, "[dungeon index]"), num(7),
+        token(3, "[difficult]"), token(6, "all"), num(fame),
+        token(3, "[/difficult]"), token(3, "[/specific info]"),
+    ];
+    let rule = block(46203);
+    assert_eq!(all_difficulty_fame(&rule, 7)?, 46203);
+    assert!(all_difficulty_fame(&rule, 8).is_err());
+    assert!(all_difficulty_fame(&block(0), 7).is_err());
+    let mut conflicting = rule.clone();
+    conflicting.extend(block(46204));
+    assert!(all_difficulty_fame(&conflicting, 7).is_err());
+    let mut duplicate = rule.clone();
+    duplicate.extend(rule.clone());
+    assert!(all_difficulty_fame(&duplicate, 7).is_err());
+    let mut missing = rule.clone();
+    missing.pop();
+    assert!(all_difficulty_fame(&missing, 7).is_err());
+    let mut normal = rule.clone();
+    normal[4] = token(6, "normal");
+    assert!(all_difficulty_fame(&normal, 7).is_err());
+    for tag in ["[channel kind]", "[channel enter min fame]", "[mode]", "[wolrdmap index]", "[worldmap index]"] {
+        let mut scoped = block(1);
+        scoped.splice(3..3, [token(3, tag), num(1)]);
+        assert!(all_difficulty_fame(&scoped, 7).is_err());
+        let mut unscoped_first = rule.clone();
+        unscoped_first.extend(scoped.clone());
+        assert_eq!(all_difficulty_fame(&unscoped_first, 7)?, 46203);
+        scoped.extend(rule.clone());
+        assert_eq!(all_difficulty_fame(&scoped, 7)?, 46203);
+    }
     Ok(())
 }
 
@@ -64,6 +68,9 @@ fn v50_library_single_boss_requires_completed_quest_and_stays_closed() -> Result
         id: 100004006, town: 184, area: 2, selection: 0, maze: 0,
         drops: Default::default(), clear_experience: None,
     };
+    let fame = archive.read_tokens("etc/dungeonetc/antievilinfo.etc")?;
+    assert_eq!(all_difficulty_fame(&fame, config.id)?, 46203);
+    assert_eq!(all_difficulty_fame(&fame, 100003899)?, 46203);
     let rules = Rules::load(&mut archive, &config, &mut None)?;
     assert_eq!((rules.gate, rules.minimum_level), (374, 110));
     assert!(!rules.allows(&[], &[]));
@@ -113,5 +120,26 @@ fn v50_library_single_boss_requires_completed_quest_and_stays_closed() -> Result
         let error = result.err().context("未核实入场和奖励的副本不能作为普通路线发布")?;
         assert_eq!(error.to_string(), "非剧情迷宫未支持清场条件，类型 asrahan library，目标 [hunt boss] 109017277");
     }
+    let mut loader = DungeonLoader::new(&mut archive, None, None);
+    let library = loader.library(&config)?;
+    let route = library.route();
+    assert_eq!((library.gate(), library.quest(), route.minimum_level, route.minimum_fame), (374, 22581, 110, 46203));
+    assert_eq!(route.fatigue, FatigueRule::Start { minimum: Some(1), cost: 8 });
+    assert_eq!(route.rooms.len(), 1);
+    assert_eq!(route.rooms[0].map, map);
+    assert_eq!(route.rooms[0].monsters.len(), 17);
+    assert_eq!(route.rooms[0].monsters[library.target_index()].template, target);
+    assert!(route.rooms[0].monsters[library.target_index()].boss);
+    assert!(route.destination(0, [1, 0]).is_none());
+    assert!(route.story_quest().is_none() && route.clear_experience == 0);
+    assert!(route.material_drops.is_none() && route.gold_drops.is_none() && route.equipment_drops.is_none());
+    assert!(route.allows_entry_with_fame(110, &[22581], &[], 46203));
+    assert!(!route.allows_entry_with_fame(110, &[22581], &[], 46202));
+    assert!(!route.allows_entry_with_fame(110, &[], &[22581], 46203));
+    let mut wrong = config;
+    wrong.id = 100003899;
+    assert!(loader.library(&wrong).is_err());
+    wrong.id = 100004455;
+    assert!(loader.library(&wrong).is_err());
     Ok(())
 }

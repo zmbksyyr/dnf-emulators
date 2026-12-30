@@ -11,6 +11,19 @@ use resources::{dungeons::SoloDungeon, items::ItemCatalog};
 #[cfg(test)]
 mod tests;
 
+/// 组队失败后发送独立的服务端提示。文案由应用根据当前入口提供。
+pub fn party_refused(message: &str) -> Result<Vec<Packet>> {
+    let (text, _, invalid) = encoding_rs::GBK.encode(message);
+    anyhow::ensure!(!invalid && !text.is_empty(), "建队提示编码无效");
+    let mut body = vec![0];
+    body.extend(u32::try_from(text.len())?.to_le_bytes());
+    body.extend_from_slice(&text);
+    Ok(vec![
+        crate::a(crate::CmdPacketType::SET_PARTY_INFO as u16, [0, 19, 0]),
+        n(crate::NotiPacketType::SERVER_NOTICE_MESSAGE as u16, body),
+    ])
+}
+
 pub fn dungeon_start(definition: &SoloDungeon, difficulty: u8) -> Packet {
     let mut packet = dungeon(
         definition.id,

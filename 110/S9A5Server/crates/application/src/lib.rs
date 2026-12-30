@@ -20,6 +20,7 @@ pub use bootstrap::prepare;
 pub use config::{Config, Features, PvfConfig, SecondaryAccount, SoloConfig};
 pub use game::accounts::AccountId;
 pub use game::dungeons::experience::Benefits as DungeonBenefits;
+pub use handlers::dungeons::asrahan;
 pub use handlers::social::{ChatInbox, ChatMessage, ChatScope};
 pub use projection::towns::TownPresence;
 pub use session::ClientSession;

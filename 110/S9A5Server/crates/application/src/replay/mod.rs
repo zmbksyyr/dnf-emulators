@@ -149,8 +149,10 @@ impl RecentRequests {
         {
             self.pending_walk = None;
         }
-        // 物品移动、买卖、技能操作或取消选图可能静默返回，只有成功应答才占用序号。
-        if matches!(op, 19 | 21 | 22 | 28 | 29 | 132 | wire::character::SKILL_INIT)
+        // 高阶建队失败或错区静默均须按当前资格重新判断，其他既有请求仍按成功应答记录。
+        let advanced_party = op == wire::CmdPacketType::SET_PARTY_INFO as u16
+            && wire::parsers::legions::advanced_party_request(body).is_some();
+        if (advanced_party || matches!(op, 19 | 21 | 22 | 28 | 29 | 132 | wire::character::SKILL_INIT))
             && !packets
                 .iter()
                 .any(|p| p.kind == 1 && p.id == op && p.body.first() == Some(&1))
