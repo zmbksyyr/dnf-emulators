@@ -244,6 +244,9 @@ impl App {
         profile.begin("workshop");
         let equipment = equipment::EquipmentRules::load(archive.as_mut(), &mut items)?;
         let collection_boxes = archive.as_mut().map(collection_box::Catalog::load).transpose()?.flatten();
+        if let (Some(source), Some(boxes)) = (archive.as_mut(), collection_boxes.as_ref()) {
+            items.prepare_collection_box_items(source, boxes).context("装配收集箱实物目录")?;
+        }
         profile.resources("workshop", archive.as_mut());
         profile.begin("dungeons");
         let use_native_routes = archive.is_some() && !isolated_routes;

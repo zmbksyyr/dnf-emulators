@@ -21,6 +21,18 @@ impl Store {
         now: u64,
         project: impl FnOnce(&Role, &game::inventory::Assets) -> Result<T>,
     ) -> Result<(Role, T)> {
+        self.select_collection_box_view(character, selection, now, |role, assets, _| {
+            project(role, assets)
+        })
+    }
+
+    pub fn select_collection_box_view<T>(
+        &self,
+        character: u16,
+        selection: u8,
+        now: u64,
+        project: impl FnOnce(&Role, &game::inventory::Assets, bool) -> Result<T>,
+    ) -> Result<(Role, T)> {
         ensure!(selection != 0, "收集箱编号无效");
         self.write(|tx| {
             let mut role = self.skill_role(tx, character)?;
@@ -28,7 +40,8 @@ impl Store {
             let assets = crate::inventory::load(tx, scope, character)?;
             let changed = role.selected_collection_box != Some(selection);
             role.selected_collection_box = Some(selection);
-            let output = project(&role, &assets)?;
+            let empty = crate::collection_box::is_empty(tx, self.account_id())?;
+            let output = project(&role, &assets, empty)?;
             if changed {
                 save_role(tx, self.account_id(), &role)?;
             }

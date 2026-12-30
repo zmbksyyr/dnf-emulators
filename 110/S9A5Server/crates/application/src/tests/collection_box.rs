@@ -169,3 +169,120 @@ fn v50_collection_box_empty_choice_is_character_owned_and_atomic() -> Result<()>
     std::fs::remove_file(config.database)?;
     Ok(())
 }
+
+#[test]
+#[ignore = "需要本版原始资源和隔离存档"]
+fn collection_box_same_account_roles_exchange_native_items_without_changing_choice() -> Result<()> {
+    use game::{collection_box::Slot, inventory::AssetRepository};
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let catalog = Catalog::load(&mut archive)?.unwrap();
+    let mut config = local_config();
+    config.database = std::env::temp_dir().join(format!(
+        "s9-collection-accounts-{}.sqlite", std::process::id()));
+    let open = |archive: &mut Archive| -> Result<(App, App)> {
+        let (mut left, mut right) = accounts(&config, &catalog)?;
+        for app in [&mut left, &mut right] {
+            app.resources.items.prepare_collection_box_items(archive, &catalog)?;
+        }
+        Ok((left, right))
+    };
+    let now = 2_000_000_000;
+    let (left, right) = open(&mut archive)?;
+    let mut alice = connect(&left, config.ordinary, Some("Cloud"))?;
+    let foreign = connect(&right, config.secondary.unwrap().ordinary, Some("Flame"))?;
+    let a = alice.session.selected.unwrap();
+    let b = foreign.session.selected.unwrap();
+    choose(&left, &mut alice, 16, 10, now)?;
+    alice.dispatch(&left, 7, 11, &[], now)?;
+    assert!(alice.collection_box(&left).is_err());
+    let mut create = b"\x10\x04\0\0\0Side".to_vec();
+    create.extend([0, 0, 1, 0, 255, 1, 3, 0, 0, 0, 0]);
+    let created = alice.dispatch(&left, wire::character::CREATE, 12, &create, now)?;
+    let side = wire::u16at(&created[0].body, 1)?;
+    let c = left.db.role_at_slot(side)?.id;
+    reselect(&left, &mut alice, side, 13, now, 17)?;
+    choose(&left, &mut alice, 12, 17, now)?;
+    reselect(&left, &mut alice, 0, 18, now, 16)?;
+
+    let free = Slot { box_id: 1, position: 0, template: 10007322 };
+    let account = Slot { box_id: 9, position: 0, template: 490705984 };
+    let source = |character, slot: Slot, amount| -> Result<_> {
+        let items = &left.resources.items;
+        let assets = left.db.edit_assets(character, left.assets(character)?.revision, |bag, _| {
+            bag.grant(items.get(slot.template)?, amount, serde_json::Value::Null)
+        })?;
+        let row = assets.items.iter().find(|row| row.template == slot.template).unwrap();
+        assets.offer_collection_item(items, slot, row.position.slot, now)
+    };
+    let x = source(a, free, 2)?;
+    let y = source(c, account, 1)?;
+    let original = left.assets(a)?;
+    let other = right.assets(b)?;
+    assert!(alice.deposit_collection_item(&left, 9, 0, 0, y, now).is_err());
+    assert!(alice.deposit_collection_item(&left, 9, 5, 0, x, now).is_err());
+    assert!(alice.deposit_collection_item(&left, 9, 0, 0, x, now).is_err());
+    assert!(alice.deposit_collection_item(&right, 1, 0, 0, x, now).is_err());
+    assert_eq!(left.assets(a)?, original);
+    let one = alice.deposit_collection_item(&left, 1, 0, 0, x, now)?;
+    assert_eq!((one.revision, one.items.len()), (1, 1));
+    assert_eq!(one.items[0].slot, free);
+    let split = one.items[0].item.clone();
+    assert_ne!(split.identity(), (x.origin_character, x.id));
+    assert!(alice.deposit_collection_item(&left, 1, 0, 0, x, now).is_err());
+    assert!(foreign.collection_box(&right)?.items.is_empty());
+    assert!(foreign.withdraw_collection_item(&right, 1, 0, 0, other.revision, now).is_err());
+    assert!(foreign.withdraw_collection_item(&left, 1, 0, 1, other.revision, now).is_err());
+    assert_eq!(right.assets(b)?, other);
+    drop((alice, foreign, left, right));
+
+    let (left, right) = open(&mut archive)?;
+    let mut alice = connect(&left, config.ordinary, None)?;
+    assert_eq!(alice.collection_box(&left)?, one);
+    alice.dispatch(&left, 7, 10, &[], now)?;
+    alice.dispatch(&left, 4, 11, &side.to_le_bytes(), now)?;
+    let enter = alice.dispatch(&left, 666, 12, &[], now)?;
+    assert!(!enter.iter().any(|p| (p.kind, p.id) == (0, 1018)));
+    let change = alice.dispatch(&left, CHOICE, 13, &[14], now)?;
+    assert!(change.contains(&wire::a(CHOICE, [1, 14])));
+    assert!(!change.iter().any(|p| (p.kind, p.id) == (0, 1018)));
+    assert_eq!(alice.collection_box(&left)?, one);
+    assert!(alice.deposit_collection_item(&left, 9, 0, 0, y, now).is_err());
+    let two = alice.deposit_collection_item(&left, 9, 0, 1, y, now)?;
+    assert_eq!((two.revision, two.items.len()), (2, 2));
+    let rev = left.assets(c)?.revision;
+    assert!(alice.withdraw_collection_item(&left, 1, 0, 2, y.revision, now).is_err());
+    let only = alice.withdraw_collection_item(&left, 1, 0, 2, rev, now)?;
+    assert_eq!((only.revision, only.items.len()), (3, 1));
+    assert_eq!(only.items[0].slot, account);
+    let after = left.assets(c)?;
+    assert!(after.items.iter().any(|x| x.identity() == split.identity() && x.quantity == 1));
+    assert!(alice.withdraw_collection_item(&left, 1, 0, 2, rev, now).is_err());
+    assert_eq!(left.assets(c)?, after);
+    alice.dispatch(&left, 7, 14, &[], now)?;
+    alice.dispatch(&left, 4, 15, &[0, 0], now)?;
+    alice.dispatch(&left, 666, 16, &[], now)?;
+    let rev = left.assets(a)?.revision;
+    let empty = alice.withdraw_collection_item(&left, 9, 0, 3, rev, now)?;
+    assert_eq!(empty.revision, 4);
+    assert!(empty.items.is_empty());
+    let after = left.assets(a)?;
+    assert!(after.items.iter().any(|i| i.identity() == (y.origin_character, y.id) && i.quantity == 1));
+    assert!(after.items.iter().any(|i| i.identity() == (x.origin_character, x.id) && i.quantity == 1));
+    assert_eq!(left.db.get(a)?.selected_collection_box, Some(16));
+    assert_eq!(left.db.get(c)?.selected_collection_box, Some(14));
+    reselect(&left, &mut alice, side, 17, now, 14)?;
+    reselect(&left, &mut alice, 0, 21, now, 16)?;
+    drop((alice, left, right));
+    let (left, right) = open(&mut archive)?;
+    let alice = connect(&left, config.ordinary, None)?;
+    assert_eq!(alice.collection_box(&left)?, empty);
+    for (template, count) in [(free.template, 2), (account.template, 1)] {
+        let total: u32 = [left.assets(a)?, left.assets(c)?].iter()
+            .flat_map(|bag| &bag.items).filter(|i| i.template == template).map(|i| i.quantity).sum();
+        assert_eq!(total, count);
+    }
+    assert_eq!(right.assets(b)?, other);
+    drop((alice, left, right));
+    std::fs::remove_file(config.database)?;
+    Ok(())
+}
