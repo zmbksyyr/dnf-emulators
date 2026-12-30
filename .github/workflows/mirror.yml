@@ -111,6 +111,7 @@ jobs:
             "115|115us-public|https://gitee.com/its_so_red_that_it_turns_grey/115us-public.git"
             "115|115cn-public|https://gitee.com/its_so_red_that_it_turns_grey/115cn-public.git"
             "115|dnf115cn-go|https://github.com/weilan19971018-sudo/dnf115cn-go.git"
+            "115|retry-alley|https://gitgud.io/yuanshenqd/retry-alley.git"
           )
 
           BASE="$(git rev-parse HEAD)"
@@ -260,6 +261,6 @@ jobs:
         run: |
           {
             echo "### Daily mirror $MIRROR_TS"
-            echo "- Upstreams configured: ${SYNC_TOTAL:-31}"
+            echo "- Upstreams configured: ${SYNC_TOTAL:-32}"
             echo "- Synced: ${SYNC_OK:-0}; newly merged: ${SYNC_MERGED:-0}; failed: ${SYNC_FAILED:-0}"
           } >> "$GITHUB_STEP_SUMMARY"
