@@ -4,6 +4,7 @@ pub mod dungeons;
 pub mod equipment;
 pub mod inventory;
 pub mod legions;
+pub mod mailbox;
 pub mod quests;
 pub mod settings;
 pub mod shops;
