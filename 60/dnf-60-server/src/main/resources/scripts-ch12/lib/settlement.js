@@ -269,6 +269,7 @@ function sendClear(s) {
   for (let i = 0; i < 4; i++) w.u8(0);
   w.u32(elapsedU32).u8(0);
   s.notify(dungeon.N.CLEAR_REWARD, w);
+  require('shop').openSecret(s,d);
   log.info('通关结算 副本', d.dungeonId, '难度', d.difficulty, '评分', rank, '分数', score,
     'a12(' + a12Pr.rankByte + '+' + a12Pr.timeBonus + ')',
     'len=' + (d.lastResultLen || 0), 'hex=' + (d.lastResultHex || ''),
