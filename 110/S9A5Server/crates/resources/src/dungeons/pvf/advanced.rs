@@ -2,6 +2,8 @@
 use super::*;
 use crate::TownSpawn;
 
+pub mod asrahan;
+
 #[cfg(test)]
 mod tests;
 
@@ -38,6 +40,7 @@ pub(super) fn dedicated(fields: Fields<'_>) -> bool {
                 [Kind::Dusk, Kind::Castle, Kind::Meister]
                     .iter()
                     .any(|kind| name.eq_ignore_ascii_case(kind.source().0))
+                    || name.eq_ignore_ascii_case("asrahan")
             })
     })
 }
