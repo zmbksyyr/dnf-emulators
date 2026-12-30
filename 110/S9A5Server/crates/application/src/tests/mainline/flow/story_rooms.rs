@@ -1293,11 +1293,55 @@ fn clear_airship(id: u16, dungeon: u32, map: u32, group: &[u32], early: usize, n
     assert!(room.monsters[6].boss && room.monsters[6].nonblocking);
     let display = run.keys()[6];
     let combat = run.keys()[5];
+    let hero = s.selected.unwrap();
+    let (reports, refused): (&[u32], &[u32]) = match id {
+        13473 => (&[10, 9, 8, 11, 6], &[8, 9, 10, 11]),
+        13483 => (&[11, 10, 9, 8, 7, 12, 6], &[6]),
+        _ => unreachable!(),
+    };
+    let check_actors = |s: &mut Session, settled: bool| -> Result<()> {
+        let before = s.solo.clone().unwrap();
+        assert_eq!(before.settled, settled);
+        let state = || -> Result<_> {
+            Ok((app.db.solo_run(hero, d.id)?, app.db.assets(hero)?, json!(app.db.get(hero)?),
+                app.db.progress(hero, quest_progress_id(id))?))
+        };
+        let saved = state()?;
+        for &ordinal in reports {
+            if settled && refused.contains(&ordinal) {
+                reject_scripted_actor(&app, s, d, ordinal)?;
+            } else {
+                let actor = &room.monsters[ordinal as usize];
+                assert!(actor.nonblocking && actor.cinematic_retirement);
+                let key = before.keys()[ordinal as usize];
+                let empty = wire::solo::monster_drops(hero, key, &[], &app.resources.items)?;
+                assert_eq!(defeat_actor(&app, s, key, actor)?, [wire::a(39, [1]), empty]);
+            }
+        }
+        assert_eq!(state()?, saved);
+        assert_eq!(s.solo.as_ref(), Some(&before));
+        Ok(())
+    };
     query_combat_boss(&app, &mut s, combat, false)?;
+    check_actors(&mut s, false)?;
     verify_group_retirement(&app, &mut s, d, 5, early, group.len())?;
     query_combat_boss(&app, &mut s, combat, true)?;
     assert!(!s.solo.as_ref().unwrap().defeated_actor(display));
-    settle_and_continue_story(&app, &mut s, id, next)
+    check_actors(&mut s, false)?;
+    app.dispatch(&mut s, 46, &[], 103)?;
+    check_actors(&mut s, true)?;
+    app.dispatch(&mut s, 71, &[0, 0], 104)?;
+    check_actors(&mut s, true)?;
+    command(&app, &mut s, 33, id, &[0; 5])?;
+    app.dispatch(&mut s, 69, &[], 104)?;
+    app.dispatch(&mut s, 70, &[], 104)?;
+    check_actors(&mut s, true)?;
+    command(&app, &mut s, 34, id, &[255, 255, 1, 0, 255, 255])?;
+    command(&app, &mut s, 31, next, &[])?;
+    assert!(s.at_solo_result());
+    assert!(app.db.progress(hero, quest_progress_id(id))?.claimed);
+    assert!(app.db.progress(hero, quest_progress_id(next))?.accepted);
+    Ok(())
 }
 
 fn clear_escort(
@@ -1967,7 +2011,7 @@ fn reject_scripted_actor(app: &App, s: &mut Session, d: &SoloDungeon, ordinal: u
         .context("当前地图缺少指定演出对象")?;
     assert!(actor.nonblocking);
     assert_eq!(actor.cinematic_retirement, run.current_map() != 100009012);
-    assert_eq!(actor.boss, run.current_map() == 100004593 && ordinal == 1);
+    assert_eq!(actor.boss, matches!((run.current_map(), ordinal), (100004593, 1) | (100005905, 6)));
     let before = run.clone();
     let assets = app.db.assets(hero)?;
     let mut body = [0; 74];
