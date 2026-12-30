@@ -246,7 +246,7 @@ impl Session {
             return Ok(v);
         }
         match op {
-            28 | 29 | 1421 | wire::character::SKILL_INIT | wire::character::SKILL_QUICK_SLOT_SORT => {
+            28 | 29 | 331 | 1421 | wire::character::SKILL_INIT | wire::character::SKILL_QUICK_SLOT_SORT => {
                 self.skill_request(id, op, b, db, c)
             }
             35 | 623 | 36 | 237 | 1633 | 1418 => self.town_request(id, op, b, app),

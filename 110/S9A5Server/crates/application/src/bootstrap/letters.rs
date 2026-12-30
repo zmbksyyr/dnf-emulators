@@ -325,6 +325,7 @@ mod tests {
             bonus_sp: 0,
             bonus_tp: 0,
             skills: Vec::new(),
+            skill_commands: Default::default(),
             claimed_milestones: Vec::new(),
             created: true,
             last_town: None,

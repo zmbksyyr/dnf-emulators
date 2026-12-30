@@ -20,6 +20,8 @@ pub struct Role {
     pub bonus_sp: i32,
     pub bonus_tp: i32,
     pub skills: Vec<Row>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub skill_commands: std::collections::BTreeMap<u16, Vec<u8>>,
     /// 本分支技能引用的已交任务，随结算快照读取，不另存任务历史。
     #[serde(skip)]
     pub claimed_milestones: Vec<u32>,
@@ -67,6 +69,7 @@ impl Role {
             bonus_sp: 0,
             bonus_tp: 0,
             skills: Vec::new(),
+            skill_commands: Default::default(),
             claimed_milestones: Vec::new(),
             created: true,
             last_town: None,

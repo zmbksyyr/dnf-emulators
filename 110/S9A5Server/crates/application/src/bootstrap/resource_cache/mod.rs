@@ -61,7 +61,7 @@ impl Cache {
         // shared version for changes to the NKPI decoder, not for unrelated builds.
         Self {
             index: entry("paths1", false),
-            base: entry("careers3", true),
+            base: entry("careers4", true),
             gear: entry("items13", true),
         }
     }

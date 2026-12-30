@@ -41,6 +41,39 @@ pub fn discount_milestones(catalog: &Catalog) -> BTreeMap<(u8, u8), BTreeSet<u32
 }
 
 impl Role {
+    fn can_customize_skill(&self, definition: &Skill) -> bool {
+        definition.can_customize_command()
+            && definition.limit(self.grow, self.stage) > 0
+            && self.skills.iter().any(|row| row.id == definition.id && row.level > 0)
+    }
+
+    pub fn custom_skill_command(&self, definition: &Skill) -> Option<&[u8]> {
+        self.skill_commands.get(&definition.id)
+            .filter(|keys| self.can_customize_skill(definition)
+                && !keys.is_empty() && resources::skills::valid_command_keys(keys))
+            .map(Vec::as_slice)
+    }
+
+    pub fn set_skill_commands(&mut self, catalog: &Catalog, updates: &[(u16, Vec<u8>)]) -> Result<()> {
+        let career = self.career(catalog)?;
+        let mut seen = BTreeSet::new();
+        let mut commands = self.skill_commands.clone();
+        for (id, keys) in updates {
+            let definition = career.skills.get(id).context("技能指令缺少当前职业定义")?;
+            ensure!(*id != 0 && seen.insert(*id)
+                && self.can_customize_skill(definition)
+                && resources::skills::valid_command_keys(keys), "技能指令或当前技能资格无效");
+            if keys.is_empty() || *keys == definition.command {
+                commands.remove(id);
+            } else {
+                commands.insert(*id, keys.clone());
+            }
+        }
+        ensure!(commands.len() <= usize::from(u8::MAX), "技能指令覆盖数量超过应答范围");
+        self.skill_commands = commands;
+        Ok(())
+    }
+
     pub fn offer_skill_guide_branch(&self) -> bool {
         (self.job, self.grow) == (16, 1)
     }

@@ -1,6 +1,27 @@
 use crate::{checked, u16at, u32at};
 use anyhow::{Result, ensure};
 
+pub fn commands(b: &[u8]) -> Result<Vec<(u16, Vec<u8>)>> {
+    let Some((&count, mut rows)) = b.split_first() else {
+        anyhow::bail!("技能指令请求不完整");
+    };
+    let mut changes = Vec::with_capacity(usize::from(count));
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..count {
+        ensure!(rows.len() >= 3, "技能指令行不完整");
+        let id = u16at(rows, 0)?;
+        let length = usize::from(rows[2]);
+        let (keys, rest) = rows[3..].split_at_checked(length)
+            .ok_or_else(|| anyhow::anyhow!("技能指令序列不完整"))?;
+        ensure!(id != 0 && seen.insert(id) && resources::skills::valid_command_keys(keys),
+            "技能指令无效或重复");
+        changes.push((id, keys.to_vec()));
+        rows = rest;
+    }
+    ensure!(rows.is_empty(), "技能指令存在额外数据");
+    Ok(changes)
+}
+
 pub fn switch_selection(b: &[u8]) -> Result<u16> {
     ensure!(b == [48, 0, 38, 50, 255, 255], "未支持的技能换装选择请求");
     Ok(48)
@@ -73,6 +94,21 @@ fn skill_batch_flag_requires_multiple_positive_changes_on_the_main_page() {
     assert!(changes(&[0, 1, 6, 0, 0, 1, 1, 0]).is_err());
     assert!(changes(&[0, 0, 1, 0]).is_err());
     assert_eq!(changes(&[0, 2, 6, 0, 0, 2, 7, 0, 1, 3, 0, 0]).unwrap(), (vec![(6, 2), (7, -3)], false));
+}
+
+#[test]
+fn skill_command_rows_check_exact_lengths_and_distinct_ids() -> Result<()> {
+    assert_eq!(commands(&[2, 57, 0, 2, 9, 4, 36, 0, 0])?,
+        [(57, vec![9, 4]), (36, vec![])]);
+    assert!(commands(&[0])?.is_empty());
+    for invalid in [
+        &[][..], &[1, 0, 0, 1, 4], &[1, 57, 0, 2, 4], &[1, 57, 0, 1, 4, 0],
+        &[2, 57, 0, 0, 57, 0, 1, 4], &[1, 57, 0, 2, 4, 4],
+        &[1, 57, 0, 6, 0, 0, 0, 0, 0, 4], &[0, 1],
+    ] {
+        assert!(commands(invalid).is_err());
+    }
+    Ok(())
 }
 
 #[test]

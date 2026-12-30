@@ -43,11 +43,11 @@ pub fn book(r: &Role, c: &Catalog) -> Result<Packet> {
         row.push(24);
         var(&mut row, s.level.into());
         message(&mut passive_page, 26, &row);
-        let keys = &career
+        let definition = career
             .skills
             .get(&s.id)
-            .context("missing skill definition")?
-            .command;
+            .context("missing skill definition")?;
+        let keys = r.custom_skill_command(definition).unwrap_or(&definition.command);
         if !keys.is_empty() {
             message(&mut row, 34, keys)
         }
@@ -59,6 +59,24 @@ pub fn book(r: &Role, c: &Catalog) -> Result<Packet> {
     let mut b = (pages.len() as u32).to_le_bytes().to_vec();
     b.extend(pages);
     Ok(n(19, b))
+}
+
+/// 确认当前完整的稀疏指令覆盖，顺序按技能编号。
+pub fn command_ack(r: &Role, c: &Catalog) -> Result<Packet> {
+    let career = r.career(c)?;
+    let mut body = vec![1, 0];
+    let mut count = 0usize;
+    for id in r.skill_commands.keys() {
+        let Some(keys) = career.skills.get(id).and_then(|definition| r.custom_skill_command(definition)) else {
+            continue;
+        };
+        body.extend(id.to_le_bytes());
+        body.push(keys.len().try_into()?);
+        body.extend(keys);
+        count += 1;
+    }
+    body[1] = count.try_into()?;
+    Ok(a(crate::CmdPacketType::SKILL_COMMAND_CUSTOMIZING as u16, body))
 }
 
 pub fn moved(from: u8, to: u8) -> Packet {

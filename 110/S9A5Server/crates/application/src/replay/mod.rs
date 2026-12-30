@@ -73,6 +73,8 @@ impl RecentRequests {
         // 选角时的旧卖单仍交给场景静默处理，入城后再核对成交记录。
         let track = mail_send || (op == 22 && session.scene != Scene::Selection)
             || (op == wire::character::SKILL_INIT && session.can_reset_skills())
+            // C331 空列表只读当前角色的指令，不保留跨角色的旧读取回执。
+            || (op == 331 && body != [0])
             || matches!(
                 asset,
                 Some(
@@ -145,6 +147,17 @@ impl RecentRequests {
                 }
                 return Ok(packets);
             }
+            if op == 331 {
+                // 先前请求已经提交，只读回同一角色的当前覆盖，避免晚到确认恢复旧指令。
+                if ack.is_empty() || session.scene == Scene::Selection {
+                    return Ok(Vec::new());
+                }
+                let Some(id) = session.selected.filter(|id| session.role.as_ref().is_some_and(|r| r.id == *id)) else {
+                    return Ok(Vec::new());
+                };
+                let role = game::Repository::get(&app.db, id)?;
+                return Ok(vec![wire::builders::skills::command_ack(&role, &app.resources.catalog)?]);
+            }
             return Ok(ack.clone());
         }
         let consumes_revival_coin = op == 41 && session.solo_death_deadline().is_some();
@@ -165,7 +178,7 @@ impl RecentRequests {
         // 高阶建队失败或错区静默均须按当前资格重新判断，其他既有请求仍按成功应答记录。
         let advanced_party = op == wire::CmdPacketType::SET_PARTY_INFO as u16
             && wire::parsers::legions::advanced_party_request(body).is_some();
-        if (advanced_party || mail_send || matches!(op, 19 | 21 | 22 | 28 | 29 | 132 | wire::character::SKILL_INIT))
+        if (advanced_party || mail_send || matches!(op, 19 | 21 | 22 | 28 | 29 | 132 | 331 | wire::character::SKILL_INIT))
             && !packets
                 .iter()
                 .any(|p| p.kind == 1 && p.id == op && p.body.first() == Some(&1))
@@ -203,7 +216,7 @@ impl RecentRequests {
         } else if op == 7 {
             self.receipts.retain_mut(|(_, id, body, ack)| match *id {
                 // 重选后保留已执行技能操作的请求标记，不向新角色重放旧确认。
-                28 | 29 | wire::character::SKILL_INIT => {
+                28 | 29 | 331 | wire::character::SKILL_INIT => {
                     ack.clear();
                     true
                 }

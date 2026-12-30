@@ -31,6 +31,7 @@ impl App {
                         bonus_tp: 0,
                         claimed_milestones: Vec::new(),
                         skills: Vec::new(),
+                        skill_commands: Default::default(),
                         created: false,
                         last_town: None,
                         story_digest_level: None,

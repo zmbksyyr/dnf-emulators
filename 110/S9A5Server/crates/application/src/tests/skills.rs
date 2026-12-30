@@ -1,5 +1,210 @@
 use super::*;
 
+fn skill_command_pages(packet: &Packet) -> anyhow::Result<Vec<std::collections::BTreeMap<u16, Vec<u8>>>> {
+    use anyhow::{Context, ensure};
+
+    fn var(bytes: &mut &[u8]) -> anyhow::Result<u32> {
+        let mut value = 0;
+        for shift in (0..=28).step_by(7) {
+            let (&byte, rest) = bytes.split_first().context("技能页字段截断")?;
+            *bytes = rest;
+            value |= u32::from(byte & 127) << shift;
+            if byte < 128 { return Ok(value) }
+        }
+        anyhow::bail!("技能页字段无效")
+    }
+
+    fn field<'a>(bytes: &mut &'a [u8], key: u32) -> anyhow::Result<&'a [u8]> {
+        ensure!(var(bytes)? == key, "技能页字段类型不符");
+        let length = var(bytes)? as usize;
+        let (value, rest) = bytes.split_at_checked(length).context("技能页内容截断")?;
+        *bytes = rest;
+        Ok(value)
+    }
+
+    ensure!((packet.kind, packet.id) == (0, 19), "缺少 N19");
+    let mut pages = packet.body.get(4..).context("技能页长度字段截断")?;
+    ensure!(wire::u32at(&packet.body, 0)? as usize == pages.len(), "技能页长度不符");
+    let mut result = Vec::new();
+    while !pages.is_empty() {
+        let mut page = field(&mut pages, 18)?;
+        for key in [8, 16] {
+            ensure!(var(&mut page)? == key, "技能页点数字段不符");
+            var(&mut page)?;
+        }
+        let mut commands = std::collections::BTreeMap::new();
+        while !page.is_empty() {
+            let mut row = field(&mut page, 26)?;
+            ensure!(var(&mut row)? == 8, "缺少技能槽");
+            var(&mut row)?;
+            ensure!(var(&mut row)? == 16, "缺少技能编号");
+            let id = u16::try_from(var(&mut row)?)?;
+            ensure!(var(&mut row)? == 24, "缺少技能等级");
+            var(&mut row)?;
+            let keys = if row.is_empty() { Vec::new() } else { field(&mut row, 34)?.to_vec() };
+            ensure!(row.is_empty() && commands.insert(id, keys).is_none(), "技能行重复或字段多余");
+        }
+        result.push(commands);
+    }
+    ensure!(result.len() == 2, "技能页数量不符");
+    Ok(result)
+}
+
+#[test]
+fn skill_commands_save_clear_replay_reselect_and_reopen() -> anyhow::Result<()> {
+    let temp = std::env::var_os("S9A5_TEST_TEMP")
+        .map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let path = temp.join(format!("skill-commands-{}.sqlite", std::process::id()));
+    let mut app = App::fixture(&path, None)?;
+    app.resources.catalog.experience = (0..110).map(|i| i * 100).collect();
+    let (mut s, town) = login(&app, 11, 1);
+    let id = s.selected.unwrap();
+    let original = app.db.get(id)?;
+    let assets = app.assets(id)?;
+    let book = town.iter().find(|p| p.id == 19).unwrap();
+    let defaults = skill_command_pages(book)?;
+    let legacy = serde_json::to_value(&original)?;
+    assert!(legacy.get("skill_commands").is_none());
+    assert!(serde_json::from_value::<game::Role>(legacy)?.skill_commands.is_empty());
+    assert_eq!(defaults[0][&36], [3, 1, 4]);
+    assert_eq!(defaults[0][&57], [0, 0, 1, 1, 4]);
+    let mut recent = crate::replay::RecentRequests::default();
+    let initial = [2, 57, 0, 2, 2, 4, 36, 0, 2, 0, 8];
+    assert_eq!(recent.dispatch(&app, &mut s, 331, 1, &initial, 1)?,
+        [wire::a(331, [1, 2, 36, 0, 2, 0, 8, 57, 0, 2, 2, 4])]);
+    let changed = app.db.get(id)?;
+    assert_eq!(changed.skill_commands[&36], [0, 8]);
+    assert_eq!(changed.skill_commands[&57], [2, 4]);
+    let mut expected = defaults.clone();
+    expected[0].insert(36, vec![0, 8]);
+    expected[0].insert(57, vec![2, 4]);
+    assert_eq!(skill_command_pages(&wire::town::book(&changed, &app.resources.catalog)?)?, expected);
+
+    let revised = [1, 36, 0, 2, 1, 4];
+    let newest = recent.dispatch(&app, &mut s, 331, 2, &revised, 2)?;
+    assert_eq!(newest, [wire::a(331, [1, 2, 36, 0, 2, 1, 4, 57, 0, 2, 2, 4])]);
+    let (repeated, writes) = store::observe_writes(|| recent.dispatch(&app, &mut s, 331, 1, &initial, 3));
+    assert_eq!(repeated?, newest);
+    assert_eq!(writes.commits, 0);
+    let (empty, writes) = store::observe_writes(|| recent.dispatch(&app, &mut s, 331, 5, &[0], 3));
+    assert_eq!(empty?, newest);
+    assert_eq!(writes.commits, 0);
+    let current = app.db.get(id)?;
+    for invalid in [
+        &[2, 36, 0, 1, 4, 61, 0, 1, 4][..], // 被动技能导致整笔失败。
+        &[1, 48, 0, 1, 4], // 未学习的主动技能。
+        &[1, 255, 255, 1, 4],
+        &[2, 36, 0, 1, 4, 36, 0, 0],
+        &[1, 36, 0, 2, 4, 4],
+        &[1, 36, 0, 2, 0],
+    ] {
+        assert!(recent.dispatch(&app, &mut s, 331, 3, invalid, 4).is_err());
+        assert_eq!(app.db.get(id)?.skill_commands, current.skill_commands);
+        assert_eq!(s.role.as_ref().unwrap().skill_commands, current.skill_commands);
+    }
+    // 写入被拒绝时仍保持原覆盖；同序号在失败解除后可正常执行。
+    let sql = rusqlite::Connection::open(&path)?;
+    sql.execute_batch("CREATE TRIGGER fail_command BEFORE UPDATE ON characters BEGIN SELECT RAISE(ABORT,'test rollback'); END;")?;
+    let clear = [1, 57, 0, 0];
+    assert!(recent.dispatch(&app, &mut s, 331, 4, &clear, 5).is_err());
+    assert_eq!(app.db.get(id)?.skill_commands, current.skill_commands);
+    sql.execute_batch("DROP TRIGGER fail_command")?;
+    drop(sql);
+    let retained = [wire::a(331, [1, 1, 36, 0, 2, 1, 4])];
+    assert_eq!(recent.dispatch(&app, &mut s, 331, 4, &clear, 6)?, retained);
+    let (empty, writes) = store::observe_writes(|| recent.dispatch(&app, &mut s, 331, 5, &[0], 7));
+    assert_eq!(empty?, retained);
+    assert_eq!(writes.commits, 0);
+    expected[0].insert(36, vec![1, 4]);
+    expected[0].insert(57, defaults[0][&57].clone());
+    let saved = app.db.get(id)?;
+    assert_eq!(saved.skills, original.skills);
+    assert_eq!(saved.points(&app.resources.catalog)?, original.points(&app.resources.catalog)?);
+    assert_eq!(app.assets(id)?, assets);
+    assert_eq!(skill_command_pages(&wire::town::book(&saved, &app.resources.catalog)?)?, expected);
+    let reset = recent.dispatch(&app, &mut s, 483, 6, &[0, 1], 8)?;
+    assert_eq!(skill_command_pages(reset.iter().find(|p| p.id == 19).unwrap())?, expected);
+
+    recent.dispatch(&app, &mut s, 7, 7, &[], 9)?;
+    recent.dispatch(&app, &mut s, 4, 8, &[3, 0], 9)?;
+    recent.dispatch(&app, &mut s, 666, 9, &[], 9)?;
+    let other = s.selected.unwrap();
+    assert_ne!(id, other);
+    assert!(recent.dispatch(&app, &mut s, 331, 2, &revised, 10)?.is_empty());
+    assert!(app.db.get(other)?.skill_commands.is_empty());
+    let (empty, writes) = store::observe_writes(|| recent.dispatch(&app, &mut s, 331, 5, &[0], 10));
+    assert_eq!(empty?, [wire::a(331, [1, 0])]);
+    assert_eq!(writes.commits, 0);
+    assert_eq!(app.db.get(id)?.skill_commands, saved.skill_commands);
+    recent.dispatch(&app, &mut s, 7, 10, &[], 11)?;
+    recent.dispatch(&app, &mut s, 4, 11, &[1, 0], 11)?;
+    let town = recent.dispatch(&app, &mut s, 666, 12, &[], 11)?;
+    assert_eq!(skill_command_pages(town.iter().find(|p| p.id == 19).unwrap())?, expected);
+    let (empty, writes) = store::observe_writes(|| recent.dispatch(&app, &mut s, 331, 5, &[0], 11));
+    assert_eq!(empty?, retained);
+    assert_eq!(writes.commits, 0);
+
+    drop(app);
+    let app = App::fixture(&path, None)?;
+    let (mut s, town) = login(&app, 11, 1);
+    assert_eq!(skill_command_pages(town.iter().find(|p| p.id == 19).unwrap())?, expected);
+    assert_eq!(app.db.get(id)?.skill_commands, saved.skill_commands);
+    // 恢复原生默认序列也会移除稀疏覆盖。
+    assert_eq!(app.dispatch(&mut s, 331, &[1, 36, 0, 3, 3, 1, 4], 12)?, [wire::a(331, [1, 0])]);
+    assert!(app.db.get(id)?.skill_commands.is_empty());
+    assert_eq!(skill_command_pages(&wire::town::book(&app.db.get(id)?, &app.resources.catalog)?)?, defaults);
+    drop(app);
+    std::fs::remove_file(path)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要本版原始资源，配置独立原生缓存时复核冷热读取"]
+fn v50_skill_command_native_definition_and_readback() -> anyhow::Result<()> {
+    use anyhow::Context;
+
+    let config = crate::Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig { path: std::env::var_os("S9A5_PVF_INPUT").context("缺少 PVF")?.into() }),
+        ..Default::default()
+    };
+    let mut previous = None;
+    for _ in 0..2 {
+        let app = App::fixture_from_config(&config)?;
+        let (mut s, town) = login(&app, 11, 1);
+        let original = app.db.get(s.selected.unwrap())?;
+        let career = original.career(&app.resources.catalog)?;
+        assert!(career.skills.values().all(|d| resources::skills::valid_command_keys(&d.command)));
+        let definition = original.skills.iter().filter(|row| row.level > 0)
+            .filter_map(|row| career.skills.get(&row.id))
+            .find(|d| d.command_customizing == Some(true) && d.can_customize_command()
+                && d.limit(original.grow, original.stage) > 0)
+            .context("缺少原生已学可编辑技能")?;
+        let snapshot = (definition.id, definition.command.clone(), definition.command_customizing);
+        if let Some(previous) = &previous { assert_eq!(previous, &snapshot); }
+        previous = Some(snapshot);
+        let defaults = skill_command_pages(town.iter().find(|p| p.id == 19).unwrap())?;
+        let mut keys = vec![0, 4];
+        if keys == definition.command { keys[0] = 1; }
+        let mut request = vec![1];
+        request.extend(definition.id.to_le_bytes());
+        request.push(keys.len() as u8);
+        request.extend(&keys);
+        let ack = app.dispatch(&mut s, 331, &request, 1)?;
+        assert_eq!(ack, [wire::a(331, [vec![1], request].concat())]);
+        let (_, town) = login(&app, 11, 1);
+        let mut expected = defaults.clone();
+        expected[0].insert(definition.id, keys);
+        assert_eq!(skill_command_pages(town.iter().find(|p| p.id == 19).unwrap())?, expected);
+        let mut clear = vec![1];
+        clear.extend(definition.id.to_le_bytes());
+        clear.push(0);
+        assert_eq!(app.dispatch(&mut s, 331, &clear, 2)?, [wire::a(331, [1, 0])]);
+        assert_eq!(skill_command_pages(&wire::town::book(&app.db.get(original.id)?, &app.resources.catalog)?)?, defaults);
+    }
+    Ok(())
+}
+
 #[test]
 fn skill_switch_selection_requires_current_learned_skill_and_refreshes_empty_list() -> anyhow::Result<()> {
     const OP: u16 = wire::CmdPacketType::SKILL_SWITCH_INVENTORY as u16;

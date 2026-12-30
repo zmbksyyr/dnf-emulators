@@ -22,6 +22,28 @@ fn skill(script: &str) -> Result<Skill> {
 }
 
 #[test]
+fn skill_command_customizing_preserves_native_permission_without_default_keys() -> Result<()> {
+    let enabled = skill("[type]\n`[active]`\n[command customizing]\n1")?;
+    assert!(enabled.command.is_empty() && enabled.can_customize_command());
+    let restored: Skill = rmp_serde::from_slice(&rmp_serde::to_vec_named(&enabled)?)?;
+    assert!(restored.can_customize_command());
+    for script in ["[command customizing]\n0", "[type]\n`[passive]`", "[feature skill type]\n1"] {
+        assert!(!skill(script)?.can_customize_command());
+    }
+    let mut legacy = serde_json::to_value(enabled)?;
+    legacy.as_object_mut().unwrap().remove("command_customizing");
+    let old: Skill = serde_json::from_value(legacy)?;
+    assert!(!old.can_customize_command());
+    for keys in [&[][..], &[4], &[8], &[0, 9, 3, 12, 6]] {
+        assert!(valid_command_keys(keys));
+    }
+    for keys in [&[5][..], &[6], &[1, 1], &[4, 4], &[7, 8], &[0, 0, 0, 0, 0, 4]] {
+        assert!(!valid_command_keys(keys));
+    }
+    Ok(())
+}
+
+#[test]
 fn sp_discount_separates_quest_from_rank_amounts() -> Result<()> {
     let definition = skill(
         "[pvp]\n[sp discount quest]\n19 50\n[/pvp]\n\

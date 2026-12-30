@@ -5,7 +5,7 @@ use resources::Catalog;
 use wire::{
     Packet,
     builders::skills,
-    parsers::skills::{changes, reset, shortcut, shortcut_refresh, switch_selection},
+    parsers::skills::{changes, commands, reset, shortcut, shortcut_refresh, switch_selection},
 };
 
 impl Session {
@@ -56,6 +56,29 @@ impl Session {
                 self.role = Some(role);
                 self.recheck_switch_skill(c);
                 packets
+            }
+            331 => {
+                crate::diagnostics::route("skill_command");
+                if self.account.is_none() || self.selected != Some(id)
+                    || !self.role.as_ref().is_some_and(|role| role.id == id)
+                {
+                    crate::diagnostics::reject("validate", "no_skill_character");
+                    return Ok(Vec::new());
+                }
+                let updates = crate::diagnostics::parsed(commands(b))?;
+                let (packet, role) = if updates.is_empty() {
+                    let role = db.get(id)?;
+                    (skills::command_ack(&role, c)?, role)
+                } else {
+                    db.change(id, |role| {
+                        role.set_skill_commands(c, &updates)?;
+                        let packet = skills::command_ack(role, c)?;
+                        skills::book(role, c)?;
+                        Ok((packet, role.clone()))
+                    })?
+                };
+                self.refresh_role(role);
+                vec![packet]
             }
             1421 => {
                 crate::diagnostics::route("skill_switch_selection");

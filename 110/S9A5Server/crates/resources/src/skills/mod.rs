@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 pub struct Skill {
     #[serde(default)]
     pub command: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_customizing: Option<bool>,
     pub id: u16,
     pub passive: bool,
     pub fixed: bool,
@@ -27,6 +29,11 @@ pub struct Skill {
     pub needs: Vec<(u16, u8)>,
 }
 impl Skill {
+    pub fn can_customize_command(&self) -> bool {
+        !self.passive && !self.tp
+            && self.command_customizing.unwrap_or(!self.command.is_empty())
+    }
+
     pub fn limit(&self, g: u8, s: u8) -> i32 {
         let base = if !self.grow.is_empty() {
             *self.grow.get(g as usize).unwrap_or(&0)
@@ -67,6 +74,15 @@ impl Skill {
         ensure!(discount >= 0, "技能 SP 减免不能为负");
         Ok(price.saturating_sub(discount).max(0))
     }
+}
+
+/// 自定义操作指令沿用原生方向键、持续方向及最后一个动作键。
+pub fn valid_command_keys(keys: &[u8]) -> bool {
+    let Some((&last, directions)) = keys.split_last() else { return true };
+    keys.len() <= 5
+        && matches!(last, 4 | 5 | 6 | 8)
+        && !(directions.is_empty() && matches!(last, 5 | 6))
+        && directions.iter().all(|&key| matches!(key, 0..=3 | 9..=12))
 }
 
 fn command_keys(source: &impl ScriptSource, text: &str) -> Vec<u8> {
@@ -192,16 +208,17 @@ pub(crate) fn load(source: &mut impl ScriptSource, skill_list: &str) -> Result<B
         let mut guides = rows.iter().filter(|(key, _)| key == "[offer skill guide]");
         let offer_skill_guide = guides.next().is_some_and(|(_, value)| value.trim().is_empty())
             && guides.next().is_none();
+        let passive = tag(rows, "[type]").eq_ignore_ascii_case("`[passive]`");
+        let command_customizing = number(rows, "[command customizing]", 1) == 1 && !passive;
         let skill = Skill {
-            command: if number(rows, "[command customizing]", 1) == 1
-                && !tag(rows, "[type]").eq_ignore_ascii_case("`[passive]`")
-            {
+            command: if command_customizing {
                 command_keys(source, tag(rows, "[command]"))
             } else {
                 vec![]
             },
+            command_customizing: Some(command_customizing),
             id,
-            passive: tag(rows, "[type]").eq_ignore_ascii_case("`[passive]`"),
+            passive,
             fixed: rows.iter().any(|r| r.0 == "[fixed level skill]"),
             tp,
             offer_skill_guide,
