@@ -1216,6 +1216,39 @@ fn v50_story_13441_retires_nine_without_touching_the_actors() -> Result<()> {
     clear_escort(13441, 100002889, 100005593, 19, &[9, 10, 11, 12, 13, 14, 15, 16, 17], &[], 13442)
 }
 
+#[test]
+#[ignore = "需要原生任务资源，核对 13462 六名开场演员和五名随从"]
+fn v50_story_13462_separates_the_opening_from_the_five_followers() -> Result<()> {
+    clear_escort(13462, 100002907, 100005737, 2, &[3, 4, 15, 16, 17], &[10, 12, 13, 11, 0, 14], 13463)
+}
+
+#[test]
+#[ignore = "需要原生任务资源，核对 13462 首领先倒下时仍须击败独立敌人"]
+fn v50_story_13462_boss_first_preserves_the_independent_enemy() -> Result<()> {
+    let (app, mut s) = story_start_from(13462, 109, 3, None)?;
+    let (d, _, _) = enter_battle(&app, &mut s, 13462, 100002907)?;
+    reach_room(&app, &mut s, d, d.rooms.len() - 1)?;
+    let run = s.solo.as_ref().unwrap();
+    let room = &d.rooms[run.room];
+    let (enemy, boss) = (run.keys()[1], run.keys()[2]);
+    let reply = defeat_actor(&app, &mut s, boss, &room.monsters[2])?;
+    assert!(!reply.iter().any(|p| p.kind == 0 && p.id == 31));
+    let run = s.solo.as_ref().unwrap();
+    assert!(run.cleared.is_none() && !run.defeated_actor(enemy));
+    assert!([2, 3, 4, 15, 16, 17].iter().all(|&i| run.defeated_actor(run.keys()[i])));
+    assert_eq!(app.db.solo_run(s.selected.unwrap(), d.id)?.as_ref(), Some(run));
+    let reply = defeat_actor(&app, &mut s, enemy, &room.monsters[1])?;
+    assert_eq!(reply.iter().filter(|p| p.kind == 0 && p.id == 31).count(), 1);
+    assert!(s.solo.as_ref().unwrap().cleared.is_some());
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要原生任务资源，核对 13480 演出首领和十四名随从"]
+fn v50_story_13480_waits_for_three_enemies_before_retiring_fourteen() -> Result<()> {
+    clear_escort(13480, 100002925, 100005881, 4, &[5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18], &[0], 13481)
+}
+
 fn clear_escort(
     id: u16, dungeon: u32, map: u32, boss: usize, group: &[u32], actors: &[usize], next: u16,
 ) -> Result<()> {
@@ -1229,9 +1262,11 @@ fn clear_escort(
     assert_eq!(room.boss_retirements, group);
     let extras = run.keys().iter().copied().zip(&room.monsters)
         .filter_map(|(k, m)| m.nonblocking.then_some(k)).collect::<Vec<_>>();
-    let opening = matches!(id, 13134 | 13438);
+    let opening = matches!(id, 13134 | 13438 | 13462 | 13480);
+    let early = match id { 13462 => 1, 13480 => 3, _ => 0 };
     let display = !opening && !actors.is_empty();
-    assert_eq!(actors.iter().filter(|&&i| room.monsters[i].boss).count(), usize::from(display));
+    let has_display_boss = !matches!(id, 13134 | 13438 | 13441);
+    assert_eq!(actors.iter().filter(|&&i| room.monsters[i].boss).count(), usize::from(has_display_boss));
     if id == 13147 {
         assert_eq!(room.monsters[boss].template, room.monsters[6].template);
     }
@@ -1268,7 +1303,7 @@ fn clear_escort(
     }
     let combat = s.solo.as_ref().unwrap().keys()[boss];
     query_combat_boss(&app, &mut s, combat, false)?;
-    verify_group_retirement(&app, &mut s, d, boss, 0, group.len())?;
+    verify_group_retirement(&app, &mut s, d, boss, early, group.len())?;
     query_combat_boss(&app, &mut s, combat, true)?;
     assert!(extras.iter().all(|k| !s.solo.as_ref().unwrap().defeated_actor(*k)));
     if !display {
