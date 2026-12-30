@@ -34,6 +34,8 @@ public sealed class TcpServer : IAsyncDisposable
     private readonly LocalPartyUdpRelay? _udpRelay;
     private readonly LocalPartyPeerRoutes? _peerRoutes;
     private readonly LocalPartyTcpRelayServer? _tcpRelay;
+    internal long PartyTcpDroppedWrites => _tcpRelay?.DroppedWrites ?? 0;
+    internal long PartyUdpSendErrors => _udpRelay?.SendErrors ?? 0;
     private readonly LocalPartyWorld? _partyWorld;
     private readonly Client110BakalRaidModule.Client110BakalRaidCoordinator? _bakalRaid;
     private readonly TimeProvider _clock;
@@ -41,6 +43,13 @@ public sealed class TcpServer : IAsyncDisposable
     private readonly string _runId;
     private readonly CancellationTokenSource _stop = new();
     private readonly ConcurrentDictionary<string,Connection> _connections = new();
+    internal bool HasActiveDungeon()
+    {
+        // Enumerate without copying the connection list or constructing route contexts.
+        foreach (var pair in _connections)
+            if (pair.Value.ProtectsDungeon) return true;
+        return false;
+    }
     internal IReadOnlyList<RouteContext> OnlineGameContexts()=>_connections.Values
         .Where(connection=>connection.IsOnlineGame).Select(connection=>connection.Context()).ToArray();
     internal RouteContext? FindOnlineGameContext(Guid sessionId)
@@ -493,6 +502,8 @@ public sealed class TcpServer : IAsyncDisposable
         private int _dispatchQueuedPackets;
         public bool IsClosing=>Volatile.Read(ref _canceled)!=0 || _closed.IsCancellationRequested;
         public bool IsOnlineGame=>_kind==TransportKind.Game&&!IsClosing&&_session.Snapshot.Active;
+        public bool ProtectsDungeon => _kind == TransportKind.Game && !IsClosing
+            && ReceiptMaintenanceWindow.Protects(_session.Snapshot);
         private sealed record AradPresence(string Account,long Epoch,ushort Character,LocalAradPresenceClock Clock,DateTimeOffset? Checkpoint);
         private volatile AradPresence? _aradPresence;
         private DateTimeOffset? AradOnlineSince=>AradOnlineFrom(DateTimeOffset.UtcNow,System.Diagnostics.Stopwatch.GetTimestamp());

@@ -271,6 +271,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             FatigueLimit:c.Gameplay.Progression.FatigueLimit,
             Weapon:c.Weapon is {} weapon ? new(weapon.TemplateId,weapon.QualitySeed,weapon.Durability) : null)
             {MasteryLevel=growth.MasteryLevel,MasteryExperience=growth.MasteryExperience,
+                AttackTypes=Client110SkillsMailPackets.AttackTypes(c.Gameplay.CommandLocks.GetValueOrDefault().AsSpan()),
                 ExpertJob=c.Gameplay.ExpertJob?.Job??0,ExpertExperience=c.Gameplay.ExpertJob?.Experience??0,
                 BuffSkill=c.Gameplay.BuffRegistration is {Skill:>0} buff&&c.Gameplay.Skills.Any(s=>s.Id==buff.Skill&&s.Level>0)?buff.Skill:(ushort)0,
                 CloneTitleId=LocalTitleBookRules.Display(c,DateTimeOffset.UtcNow.ToUnixTimeSeconds()),

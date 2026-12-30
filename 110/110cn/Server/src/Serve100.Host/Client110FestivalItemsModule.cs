@@ -90,6 +90,7 @@ public static partial class Client110FestivalItemsModule
             [Client110FestivalItemsPackets.PurifyOpcode] = new Purify204Handler(prepareCraft),
             [Client110FestivalItemsPackets.AmplifyBookOpcode] = new AmplifyBook205Handler(prepareCraft),
             [Client110FestivalItemsPackets.TeleportOpcode] = new TeleportHandler(),
+            [Client110FestivalItemsPackets.PrivilegeTeleportOpcode] = new PrivilegeTeleportHandler(),
             [Client110FestivalItemsPackets.AuraTeleportOpcode] = new AuraTeleportHandler(),
             [Client110FestivalItemsPackets.BeadEnchantOpcode] = new BeadEnchantHandler(prepareCraft, quests, unlockSpecialChannelQuests),
             [Client110FestivalItemsPackets.ForgeOpcode] = new Forge430Handler(prepareCraft, quests, unlockSpecialChannelQuests),
