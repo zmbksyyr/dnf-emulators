@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer"><meta http-equiv="x-dns-prefetch-control" content="off">
+<title>冒险指南 · 本地帮助</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101923;color:#e8eff3;font:14px/1.65 "Microsoft YaHei",sans-serif}main{max-width:710px;margin:auto;padding:18px 20px 25px}header{display:flex;justify-content:space-between;align-items:center}h1,h2,p{margin:0}h1{font-size:21px;letter-spacing:1px}h2{font-size:15px;color:#efcf90;margin-bottom:5px}small,.note{color:#abc0d2;font-size:12px}header small{color:#83dec5}section{margin-top:13px;background:#182635;border:1px solid #2b4154;border-radius:10px;padding:12px 14px}button,select,input{font:inherit;max-width:100%;background:#101d2b;border:1px solid #45627a;color:#edf4ff;border-radius:5px;padding:4px 9px}button{cursor:pointer}button:hover{border-color:#91dfc6}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #efcf90}button.primary{background:#8be1cb;color:#112c2c;font-weight:bold}input[type=number]{width:83px}input[type=checkbox]{vertical-align:middle;accent-color:#8be1cb}label{white-space:nowrap}.line{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:7px 0}#tip{margin-top:8px;padding:8px 11px;background:#102031;border-left:3px solid #87d9c4;border-radius:3px}summary{color:#f0d6a4;cursor:pointer}details{border-top:1px solid #304355;padding:7px 0}details:first-of-type{border:0}details p{margin:6px 4px;color:#dce7ef}.hint{color:#9ddfc9;font-size:12px}footer{margin-top:14px} [hidden]{display:none!important}
+</style></head>
+<body><main>
+<header><h1>冒险指南</h1><small>本机 · 可离线阅读</small></header>
+<section><h2>引导小精灵</h2>
+<p class="note">选择遇到的情况，查看对应提示。此页不会读取或改变游戏角色。</p>
+<div id="picker" class="line">
+<select id="scene" aria-label="场景"><option value="growth guide">成长指南</option><option value="select dungeon">地下城选择</option><option value="quest">任务</option><option value="skill">技能</option><option value="inventory">背包</option></select>
+<label id="numberLabel" hidden><span id="fieldName">等级</span> <input id="value" type="number" min="0" step="1" inputmode="numeric"></label>
+<label id="storyLabel" hidden><input type="checkbox" id="story">剧情模式</label>
+<select id="quest" aria-label="任务状态" hidden><option value="">选择任务状态</option><option value="enable 1st awakening">可接第一次觉醒</option><option value="enable 2nd awakening">可接第二次觉醒</option><option value="on going 1st awakening">第一次觉醒中</option><option value="on going 2nd awakening">第二次觉醒中</option><option value="enable epic quest">可接主线</option><option value="on going epic quest">主线进行中</option></select>
+<button id="show" class="primary">查看提示</button></div>
+<p id="tip" role="status" aria-live="polite">每条提示在本页仅展示一次。下方的常见问题可以反复阅读。</p>
+<noscript>交互提示需要脚本支持；下方常见问题仍可离线查看。</noscript></section>
+<section><h2>本页偏好</h2>
+<div class="line"><label><input type="checkbox" id="enabled" checked>启用提示</label><label><input type="checkbox" id="messages" checked>显示消息</label><label><input type="checkbox" id="dungeons" checked>地下城提示</label></div>
+<div class="line"><button id="save" class="primary">保存</button><button id="cancel">取消</button><span id="result" class="hint" role="status"></span></div>
+<p class="note">偏好与已读标记只保存在本机当前浏览器，不会同步到游戏原生设置。</p></section>
+<section><h2>常见问题</h2>
+<details open><summary>畅玩任务在哪里查看？</summary><p>达到 100 级后，在畅玩任务面板查看日常和每周任务。确认绑定前请核对角色；查看和取消不会占用名额。</p></details>
+<details><summary>任务追踪后为什么没有进入战斗？</summary><p>先核对目标类型。对话和移动任务需要抵达指定场景，完成对话或交接；只有地下城目标才要求相应的战斗。</p></details>
+<details><summary>活动奖励怎么确认？</summary><p>检查当前角色是否符合领取条件、奖励是否已经领取，以及背包或邮箱是否有空位。重登后先回读领取记录，避免反复操作。</p></details>
+<details><summary>小酱油和本地引导有什么区别？</summary><p>这里是本地引导，不是在线客服。下方可选入口仅打开腾讯客服公开首页，不会替你联系小酱油。</p></details>
+</section>
+<section id="support" hidden><h2>需要更多帮助？</h2>
+<p>游戏常见问题和上方提示可离线使用。腾讯客服首页在新窗口打开，不附带本地账号、角色或存档信息。</p>
+<button id="helpAsk" type="button">腾讯客服公开帮助</button>
+<div id="helpChoice" hidden><p>你即将离开本地指南，是否继续？</p>
+<button id="helpGo" type="button" class="primary">打开腾讯客服</button>
+<button id="helpCancel" type="button">留在本页</button></div>
+<p class="hint" id="helpStatus" role="status" aria-live="polite"></p></section>
+<footer class="note">只有主动确认才会打开外部网站。原生气泡和活动引导使用各自的显示条件。</footer>
+</main>
+<script>
+(function(){'use strict';
+var rules=/*RULES_JSON*/[],key='guide.local.562170.v1';
+function el(id){return document.getElementById(id);}
+var destination=/*HELP_TARGET*/null;
+if(destination){
+ var pending=false, wait=null, note=el('helpStatus');
+ el('support').hidden=false;
+ function finish(text){pending=false;el('helpChoice').hidden=true;note.textContent=text;}
+ el('helpAsk').onclick=function(){
+  if(wait!==null){clearTimeout(wait);wait=null;}
+  if(destination!==('https'+'://kf.qq.com/'))return finish('地址异常，请使用上方本地帮助。');
+  if(typeof navigator!=='undefined' && navigator.onLine===false)return finish('当前离线，可继续阅读上方常见问题。');
+  pending=true;el('helpChoice').hidden=false;note.textContent='';
+ };
+ el('helpCancel').onclick=function(){finish('已取消，仍在本地指南。');};
+ el('helpGo').onclick=function(event){
+  if(!pending || !event || event.isTrusted!==true)return;
+  if(typeof navigator!=='undefined' && navigator.onLine===false)return finish('当前离线，可继续阅读上方常见问题。');
+  finish('已请求打开新窗口，本页会保留。');
+  try{
+   window.open(destination,'_blank','noopener,noreferrer');
+   // No cross-origin probe: remind the user without inferring whether the new page loaded.
+   wait=setTimeout(function(){note.textContent='如未打开或加载较慢，请继续使用上方本地帮助。';wait=null;},8000);
+  }catch(_){finish('无法打开新窗口，请继续使用上方本地帮助。');}
+ };
+}
+function initial(){return {enabled:true,messages:true,dungeons:true,seen:[]};}
+function read(){try{var v=JSON.parse(localStorage.getItem(key));if(v && typeof v.enabled==='boolean' && typeof v.messages==='boolean' && typeof v.dungeons==='boolean' && Array.isArray(v.seen)){v.seen=v.seen.filter(function(id){return rules.some(function(r){return r.Id===id;});});return v;}}catch(_){}return initial();}
+var saved=read();
+function store(){try{localStorage.setItem(key,JSON.stringify(saved));return true;}catch(_){el('result').textContent='浏览器未开放存储，仅本次有效。';return false;}}
+function pref(){['enabled','messages','dungeons'].forEach(function(k){el(k).checked=saved[k];});}
+function fields(){var t=el('scene').value;el('numberLabel').hidden=['inventory','skill','select dungeon'].indexOf(t)<0;el('fieldName').textContent=t==='skill'?'等级':t==='inventory'?'负重 %':'地区编号';el('value').value='';el('storyLabel').hidden=t!=='select dungeon';el('story').checked=false;el('quest').hidden=t!=='quest';el('quest').value='';el('tip').textContent='请选择当前情况，再查看提示。';}
+function match(r,t,n){if(t!==r.Target || saved.seen.indexOf(r.Id)!==-1)return false;
+ switch(r.Condition){case '':return t==='growth guide';case 'worldmap index':return !el('story').checked && r.Args.indexOf(n)!==-1;case 'select dungeon scenario mode':return el('story').checked;case 'level':return n>=r.Args[0] && n<=r.Args[1];case 'inventory weight rate':return n>=r.Args[0] && n<=100;default:return t==='quest' && el('quest').value===r.Condition;}}
+el('scene').onchange=fields;
+el('cancel').onclick=function(){pref();el('result').textContent='已取消更改。';};
+el('save').onclick=function(){['enabled','messages','dungeons'].forEach(function(k){saved[k]=el(k).checked;});if(store())el('result').textContent='已保存到本机。';el('tip').textContent='';};
+el('show').onclick=function(){var t=el('scene').value,tip=el('tip');if(!saved.enabled || !saved.messages || (t==='select dungeon'&&!saved.dungeons)){tip.textContent='本页偏好已关闭这类提示。';return;}
+ var raw=el('value').value,n=/^\d{1,5}$/.test(raw)?Number(raw):-1;
+ for(var i=0;i<rules.length;i++){var r=rules[i];if(match(r,t,n)){tip.textContent=r.Tip;if(r.Once){saved.seen.push(r.Id);store();}return;}}
+ tip.textContent='当前条件没有新的提示，可查看下方常见问题。';};
+pref();fields();if(!rules.length){el('picker').hidden=true;el('tip').textContent='当前没有可用的提示规则，常见问题仍可阅读。';}
+}());
+</script></body></html>

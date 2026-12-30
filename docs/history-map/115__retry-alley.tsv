@@ -1,0 +1,7 @@
+# upstream: https://gitgud.io/yuanshenqd/retry-alley.git
+# rewritten_to: 115/retry-alley/
+# command: git filter-repo --strip-blobs-bigger-than 20M --to-subdirectory-filter 115/retry-alley --force
+# note: new=0000000000000000000000000000000000000000 means the commit became empty after stripping blobs >20MB and was dropped
+old                                      new
+21ea2c69ae1711be9c460df2739403444b8074ec 51d9616a8f3b8641ded73685c1140ce2d62588b0
+76ce2861011dba4f73d2e9846c1f5cd90fb6f274 fdc7f586974ac7666cad314fdd33d28c70b97429

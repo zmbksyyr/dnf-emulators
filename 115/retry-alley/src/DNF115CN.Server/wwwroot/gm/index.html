@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>115CN GM 控制台</title>
+  <link rel="stylesheet" href="/gm/ui/style.css">
+  <link rel="stylesheet" href="/gm/ui/operations.css">
+</head>
+<body>
+  <header>
+    <h1>115CN GM 控制台</h1>
+    <div class="header-actions">
+      <span id="runtime-status" class="status">连接中…</span>
+      <button id="btn-refresh" class="mini" type="button">刷新</button>
+    </div>
+  </header>
+
+  <div id="notice" class="notice">
+    仅回环可访问。在「物品发放」里筛选后点某一行的「发放」即可，附件走游戏内邮件，在线角色可直接领取；
+    <b>未实现的功能会明确拒绝</b>，不会假装成功。
+  </div>
+
+  <nav class="quick" aria-label="常用操作">
+    <button type="button" id="find-role">找角色</button>
+    <button type="button" data-quick="browse">物品发放</button><button type="button" data-quick="inventory">背包</button>
+    <button type="button" data-quick="quests">任务</button><button type="button" data-quick="mailbox">邮箱</button>
+    <button type="button" id="open-events">活动控制</button>
+    <a href="/gm/ui/social.html">单机社交设置</a> · <a href="/gm/ui/avatars.html">单机装扮转换</a>
+  </nav>
+  <details id="ops-fold"><summary>服务器运维 · 活动、掉率、副本、高级发物</summary>
+  <section id="operations" class="ops-shell" aria-label="服务器运维">
+    <div class="ops-top"><h2>服务器运维</h2><span id="ops-health" role="status">尚未读取健康状态</span><button id="ops-health-refresh" type="button">检查健康</button></div>
+    <nav id="ops-nav" class="ops-nav" aria-label="运维功能">
+      <button data-ops="activities" type="button">活动控制</button><button data-ops="drops" type="button">掉率与预览</button><button data-ops="dungeons" type="button">副本规则</button><button data-ops="tools" type="button">高级发物</button>
+    </nav>
+    <div id="ops-panel" class="hidden"><div id="ops-status" role="status"></div><div id="ops-body"></div></div>
+  </section>
+  </details>
+  <main id="workspace">
+    <aside>
+      <section class="side-card">
+        <div class="panel-title">账号 <span id="account-count" class="hint"></span></div>
+        <input id="account-search" type="text" placeholder="搜索账号名 / ID" autocomplete="off" maxlength="60">
+        <ul id="account-list" class="pick-list"></ul>
+      </section>
+      <section class="side-card">
+        <div class="panel-title">角色 <button id="all-roles" type="button" class="mini">全部账号</button> <span id="character-count" class="hint"></span></div>
+        <input id="character-search" type="text" placeholder="搜索角色名 / ID" autocomplete="off" maxlength="60">
+        <ul id="character-list" class="pick-list"></ul>
+      </section>
+    </aside>
+
+    <section id="content">
+      <div id="selection-empty" class="empty">可直接搜索角色名或 ID，回车选择唯一匹配项。</div>
+
+      <div id="selection" class="hidden">
+        <div id="character-header" class="character-header"></div>
+
+        <nav class="tabs" id="tabs">
+          <button class="tab active" data-tab="overview" type="button">概览</button>
+          <button class="tab" data-tab="inventory" type="button">背包</button>
+          <button class="tab" data-tab="storage" type="button">仓库</button>
+          <button class="tab" data-tab="quests" type="button">任务</button>
+          <button class="tab" data-tab="browse" type="button">物品发放</button>
+          <button class="tab" data-tab="package" type="button">礼包组成</button>
+          <button class="tab" data-tab="mailbox" type="button">邮箱</button>
+          <button class="tab" data-tab="capabilities" type="button">功能状态</button>
+        </nav>
+
+        <div id="tab-overview" class="tab-page">
+          <div class="card">
+            <div class="card-title">角色</div>
+            <div id="overview-character" class="kv"></div>
+          </div>
+          <div class="card">
+            <div class="card-title">账号</div>
+            <div id="overview-account" class="kv"></div>
+          </div>
+          <div class="card">
+            <div class="card-title">角色称号与账号成就 <button type="button" class="mini" id="collection-read">只读查询</button></div>
+            <p class="hint" id="title-summary" role="status">选择角色后查询称号簿。</p>
+            <div class="scroll"><table id="title-read"><thead><tr><th>称号 ID</th><th>簿内实物槽</th><th>登记</th></tr></thead><tbody></tbody></table></div>
+            <p class="hint" id="achievement-summary" role="status">成就为账号共享，未启用时不创建数据。</p>
+            <div class="scroll"><table id="achievement-read"><thead><tr><th>成就 ID</th><th>进度</th><th>已领档数</th><th>已领积分</th></tr></thead><tbody></tbody></table></div>
+          </div>
+          <div class="card">
+            <div class="card-title">账号共享材料（晶块 / 灵魂，空间 36）</div>
+            <div class="scroll">
+              <table id="shared-table">
+                <thead><tr><th>槽位</th><th>物品</th><th>ID</th><th>当前</th><th>覆写为</th><th>操作</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-title">写入口</div>
+            <form id="write-form" class="inline-form">
+              <label>等级 <input id="write-level" type="number" min="1" max="150" class="narrow"></label>
+              <button id="btn-level" class="mini" type="button">设置等级</button>
+              <label>金币 <input id="write-gold" type="number" min="0" max="4294967295" class="narrow"></label>
+              <button id="btn-gold" class="mini" type="button">覆写金币</button>
+              <label>充值点券 <input id="write-cash" type="number" min="1" class="narrow"></label>
+              <button id="btn-cash" class="mini" type="button">充值</button>
+              <label>接受任务 ID <input id="write-quest" type="number" min="1" max="65534" class="narrow"></label>
+              <button id="btn-quest-accept" class="mini" type="button">接受</button>
+              <button id="btn-cancel-pending" class="mini" type="button">撤销全部待领取邮件</button>
+            </form>
+            <div class="inline-form">
+              <button id="btn-progression" class="mini" type="button">刷新PVF角色规则</button>
+              <label>转职 <select id="write-growth"></select></label>
+              <label>觉醒 <select id="write-awakening"></select></label>
+              <button id="btn-growth" class="mini" type="button">设置转职 / 觉醒</button>
+              <button id="btn-unlock" class="mini" type="button">解锁三个特殊装备槽</button>
+              <label>SP增量 <input id="write-sp" class="narrow" type="number" min="1" max="65535" value="100"></label>
+              <button id="btn-sp" class="mini" type="button">增加SP</button>
+              <label>技能定制点增量 <input id="write-customization" class="narrow" type="number" min="1" max="2147483647" step="1" value="1"></label>
+              <button id="btn-customization" class="mini" type="button">增加定制点</button>
+              <button id="btn-main-quests" class="mini" type="button">完成当前及低等级主线（不发奖励）</button>
+            </div>
+            <div class="inline-form">
+          <label>角色名 <input id="profile-name" maxlength="12" class="narrow" autocomplete="off"></label>
+          <button class="mini" type="button" id="set-name">改名</button>
+          <label>副职业 <select id="profile-job"><option value="0">未选择</option><option value="1">附魔师</option><option value="2">炼金术师</option><option value="3">分解师</option><option value="4">控偶师</option></select></label>
+          <label>等级 <input class="narrow" type="number" min="1" id="profile-expertjob"></label>
+          <button class="mini" type="button" id="set-expertjob">设置副职业</button>
+          <label>迷雾誓约 <select id="profile-oath"></select></label>
+          <button class="mini" type="button" id="set-oath">选择节点</button>
+        </div>
+        <div class="inline-form">
+          <label>冒险团等级 <input class="narrow" type="number" min="1" id="profile-progress"></label>
+          <button class="mini" type="button" id="set-progress">设置冒险团</button>
+          <label>荣誉等级（单机账号） <input class="narrow" type="number" min="0" max="255" id="profile-honor"></label>
+          <button class="mini" type="button" id="set-honor">设置荣誉</button>
+          <label>公会荣誉点数 <input class="narrow" type="number" min="0" max="2147483647" id="profile-guild-honor"></label>
+          <button class="mini" type="button" id="set-guild-honor">设置点数</button>
+        </div>
+        <p class="hint" id="profile-note"></p>
+        <p id="progression-summary" class="hint"></p>
+            <pre id="base-stats" class="hint"></pre>
+            <pre id="skill-preferences" class="hint"></pre>
+            <p id="write-message" class="message" role="status"></p>
+            <p class="hint">
+              等级按客户端经验表换算成该等级的最低经验后写入，<b>不发任何奖励</b>；金币与共享材料是覆写；
+              点券是<b>累加充值</b>，同一笔重发不会重复到账。角色写入前请<b>返回选角或退出游戏</b>，下次进角色生效。转职实际变化会重置两页技能；主线跳过不发奖励。
+            </p>
+          </div>
+          <div class="card">
+            <div class="card-title">管理台未开放的写操作</div>
+            <div id="overview-actions" class="action-row"></div>
+            <p class="hint">这些按钮对应 A21 GM 的同名功能。点击后显示服务端给出的拒绝原因，不会假装成功。</p>
+          </div>
+        </div>
+
+        <div id="tab-inventory" class="tab-page hidden">
+          <div class="split">
+            <nav id="inventory-nav" class="cat-nav"></nav>
+            <div class="grow">
+              <div class="card">
+                <div class="card-title">
+                  背包 <span id="inventory-summary" class="hint"></span>
+                  <span class="spacer"></span>
+                  <button class="mini" id="btn-inventory-clear" type="button">清空分类</button>
+                </div>
+                <div class="scroll">
+                  <table id="inventory-table">
+                    <thead>
+                      <tr><th></th><th>空间</th><th>槽位</th><th>物品</th><th>ID</th><th>类型</th>
+                        <th>数量</th><th>品质</th><th>强化</th><th>期限</th><th>操作</th></tr>
+                    </thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="tab-storage" class="tab-page hidden">
+          <div class="card">
+            <div class="card-title">个人 / 账号金库</div>
+            <p class="hint">修改前请让本账号所有角色返回选角。容量管理直接设置档位；金币存取在角色钱包与账号金库之间转移。</p>
+            <p id="storage-summary"></p>
+            <div class="toolbar">
+              <label>金库 <select id="storage-space"><option value="2">个人金库 1</option><option value="49">个人金库 2</option><option value="12">账号金库</option></select></label>
+              <label>容量 <select id="storage-capacity"></select></label>
+              <button type="button" id="storage-set-capacity">设置容量</button>
+              <button type="button" id="storage-sort">按物品编号整理</button>
+              <button type="button" id="storage-refresh">刷新</button>
+            </div>
+            <div class="toolbar">
+              <label>金币数量 <input id="storage-gold" type="number" min="1" max="4294967295" value="10000"></label>
+              <button type="button" id="storage-deposit">存入账号金库</button>
+              <button type="button" id="storage-withdraw">取到当前角色</button>
+            </div>
+            <div class="toolbar">
+              <label>转移物品 <select id="storage-item"></select></label>
+              <label>目标 <select id="storage-target"><option value="2">个人金库 1</option><option value="49">个人金库 2</option><option value="12">账号金库</option><option value="0">背包</option><option value="7">宠物背包</option></select></label>
+              <label>槽位 <input id="storage-slot" type="number" min="0" max="32767" value="0"></label>
+              <label>数量 <input id="storage-count" type="number" min="0" max="4294967295" value="0"></label>
+              <button type="button" id="storage-move">转移 / 交换</button>
+            </div>
+            <p class="hint">数量 0 移动或交换完整实例；正数拆分或合并堆叠。槽位从 0 开始，背包按物品分类校验。</p>
+            <div class="table-wrap"><table id="storage-table"><thead><tr><th>实例</th><th>位置</th><th>槽位</th><th>名称</th><th>物品编号</th><th>数量</th></tr></thead><tbody></tbody></table></div>
+          </div>
+        </div>
+        <div id="tab-quests" class="tab-page hidden">
+          <div class="card">
+            <div class="card-title">任务状态 <span id="quest-summary" class="hint"></span></div>
+            <div class="scroll">
+              <table id="quest-table">
+                <thead><tr><th>任务</th><th>ID</th><th>状态</th><th>剩余</th><th>操作</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div id="tab-browse" class="tab-page hidden">
+          <div class="split">
+            <nav id="browse-nav" class="cat-nav"></nav>
+            <div class="grow">
+              <div class="card">
+                <div class="frequent"><span>常用搜索</span> <button type="button" data-preset="490043325">复活币礼盒</button> <button type="button" data-preset="490042807">稀有克隆套装（含破浪者）</button> <button type="button" data-preset="材料">材料</button></div>
+                <form id="browse-form" class="filter-row">
+                  <input id="browse-query" type="text" maxlength="80" placeholder="中文名 / 脚本引用 / 物品 ID（回车搜索）">
+                  <label>Lv
+                    <input id="browse-min" type="number" min="0" max="255" placeholder="最低" class="level-filter">
+                    -
+                    <input id="browse-max" type="number" min="0" max="255" placeholder="最高" class="level-filter">
+                  </label>
+                  <select id="browse-job" aria-label="职业筛选"></select>
+                  <select id="browse-rarity" aria-label="品质筛选"></select>
+                  <button type="submit">搜索</button>
+                  <button id="browse-reset" class="mini" type="button">重置</button>
+                  <span id="browse-summary" class="hint"></span>
+                </form>
+              </div>
+              <div class="card">
+                <div class="scroll">
+                  <table id="browse-table">
+                    <thead>
+                      <tr><th></th><th>名称</th><th>ID</th><th>类型</th><th>品质</th>
+                        <th>等级</th><th>状态</th><th>操作</th></tr>
+                    </thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+                <div class="pager-row">
+                  <button id="browse-prev" class="mini" type="button">上一页</button>
+                  <span id="browse-page" class="hint">第 1 页</span>
+                  <button id="browse-next" class="mini" type="button">下一页</button>
+                  <label class="hint">每页
+                    <select id="browse-page-size">
+                      <option value="20">20 条</option>
+                      <option value="50" selected>50 条</option>
+                      <option value="100">100 条</option>
+                      <option value="200">200 条</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="tab-package" class="tab-page hidden">
+          <div class="card">
+            <div class="card-title">礼包组成 <span id="package-summary" class="hint">在「物品发放」里点某个礼包的「礼包组成」</span></div>
+            <p class="hint">
+              来自脚本的 <code>[package data]</code>（固定内容）与 <code>[booster selection]</code> 的可选搭配，
+              <b>一组就是游戏里能选的一整套</b>。灰掉的成员是当前发放会被拒绝的，悬停看原因。
+              「整套发放」把该组可发放的成员一次性发给当前角色。
+            </p>
+          </div>
+          <div id="package-groups"></div>
+        </div>
+
+        <div id="tab-mailbox" class="tab-page hidden">
+          <div class="card">
+            <div class="card-title">
+              邮件记录 <span id="mail-summary" class="hint"></span>
+              <span class="spacer"></span>
+              <span class="hint">删除请在对应邮件行操作；已领取的物品不会回收。</span>
+            </div>
+            <div class="scroll">
+              <table id="mail-table">
+                <thead>
+                  <tr><th>邮件</th><th>物品</th><th>ID</th><th>数量</th><th>发件人</th>
+                    <th>创建</th><th>到期</th><th>状态</th><th>操作</th></tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div id="tab-capabilities" class="tab-page hidden">
+          <div class="card">
+            <div class="card-title">功能状态 <span id="capability-summary" class="hint"></span></div>
+            <p class="hint">
+              此表仅显示管理台接口声明，不代表玩家功能或运行验收结果。
+              受限操作不会发出请求；物品发放只通过邮件。
+            </p>
+            <div class="scroll">
+              <table id="capability-table">
+                <thead><tr><th>分组</th><th>功能</th><th>接口</th><th>状态</th><th>说明</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="give-overlay" class="overlay hidden">
+    <form id="give-form" role="dialog" aria-modal="true" aria-labelledby="give-title">
+      <div class="dialog-head">
+        <div>
+          <strong id="give-title">发放物品</strong>
+          <span class="hint">走服务端既有的邮件事务，角色打开游戏邮箱领取</span>
+        </div>
+        <button id="give-close" class="dialog-close" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="dialog-body">
+        <div class="give-summary">
+          <div class="give-item">
+            <img id="give-icon" class="icon" alt="">
+            <div>
+              <strong id="give-name"></strong>
+              <div id="give-meta" class="hint"></div>
+            </div>
+          </div>
+          <div class="give-target">
+            <span class="hint">收件人</span>
+            <strong id="give-character"></strong>
+          </div>
+        </div>
+        <label class="dialog-field">
+          <span>发放数量</span>
+          <input id="give-count" type="number" min="1" max="1000000" value="1">
+          <small>装备每件一个实例；堆叠物按数量合并。</small>
+        </label>
+        <div id="give-equipment">
+          <label class="dialog-field">
+            <span>强化 / 增幅等级</span>
+            <input id="give-reinforce" type="number" min="0" max="31" value="0">
+            <small>0-31。只填等级就是强化；选了增幅属性才算增幅。</small>
+          </label>
+          <label class="dialog-field">
+            <span>增幅属性</span>
+            <select id="give-amplify"></select>
+            <small id="give-amplify-note">属性与增幅数值都取自 <code>amplifyitem.etc</code>，与游戏内增幅同一份规则。</small>
+          </label>
+          <label class="dialog-field">
+            <span>锻造等级</span>
+            <input id="give-forging" type="number" min="0" value="0" disabled>
+            <small id="give-forging-note">上限与武器资格取当前 PVF；0 表示不锻造。</small>
+          </label>
+        </div>
+        <div id="give-custom-options" hidden>
+          <p>自定义属性：选择四个不同词条；同批装备使用相同顺序。</p>
+          <div id="give-custom-slots"></div>
+        </div>
+        <label id="give-avatar-field" class="dialog-field">
+          <span>时装属性选项</span>
+          <input id="give-avatar" type="number" min="0" max="255" value="0">
+          <small>只对时装有意义，其余保持 0。</small>
+        </label>
+        <p id="give-state" class="message" role="status"></p>
+      </div>
+      <div class="dialog-foot">
+        <button id="give-cancel" class="mini" type="button">取消</button>
+        <button id="give-send" type="submit">确认发放</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/gm/ui/js/core.js"></script>
+  <script src="/gm/ui/js/capabilities.js"></script>
+  <script src="/gm/ui/js/sidebar.js"></script>
+  <script src="/gm/ui/js/character.js"></script>
+  <script src="/gm/ui/js/inventory.js"></script>
+  <script src="/gm/ui/js/storage.js"></script>
+  <script src="/gm/ui/js/browse.js"></script>
+  <script src="/gm/ui/js/preview.js"></script>
+  <script src="/gm/ui/js/administration.js"></script>
+  <script src="/gm/ui/js/quests.js"></script>
+  <script src="/gm/ui/js/give.js"></script>
+  <script src="/gm/ui/js/mailbox.js"></script>
+  <script src="/gm/ui/js/progression.js"></script>
+<script src="/gm/ui/js/operations.js"></script>
+<script src="/gm/ui/js/bindings.js"></script>
+</body>
+</html>

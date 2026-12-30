@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>单机装扮转换</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="operations.css"><script src="avatars.js" defer></script></head>
+<body><main><header><h1>单机装扮转换</h1><a href="/gm">返回管理台</a></header>
+<p id="policy">正在读取规则。</p><p>请先退出角色。转换后重新登录可读取新装扮。产物使用新实例与默认属性，源装扮及材料在同一事务中扣除。原生转换窗口协议仍待绑定。</p>
+<section><h2>读取存档</h2><label>账号 ID <input id="account" type="number" min="1" value="1"></label><label>角色 ID <input id="character" type="number" min="1" value="1"></label><button id="load">读取装扮</button></section>
+<section><h2>选择转换</h2><label>源装扮 <select id="source"></select></label><label>规则 <select id="mode"><option value="unique">独特升级，12个材料</option><option value="class">当前职业同品质转换，1个材料</option></select></label><button id="candidates">读取产物</button><label>目标产物 <select id="target"></select></label><p><button id="convert">确认扣料并转换</button></p></section>
+<p id="status" role="status" aria-live="polite"></p><pre id="result"></pre></main></body></html>

@@ -1,0 +1,21 @@
+bin/
+obj/
+.vs/
+*.user
+server/logs/
+server/pvf-cache/
+server/data/*.db-wal
+server/data/*.db-shm
+*.log
+
+# Runtime distributions and local data
+/server/
+/launcher/
+*.db
+*.db-shm
+*.db-wal
+.env
+.env.*
+*.pfx
+*.key
+*.pem
