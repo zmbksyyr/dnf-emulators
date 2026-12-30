@@ -57,27 +57,46 @@ function usePortal() {
     <button type="button" class="a-top__btn a-login__theme" :title="theme === 'dark' ? '浅色主题' : '深色主题'" @click="toggleTheme">
       <UiIcon :name="theme === 'dark' ? 'sun' : 'moon'" :size="17" />
     </button>
-    <div class="a-login__card">
-      <div class="a-login__brand">
-        <img src="/favicon.svg" alt="" width="42" height="42" />
-        <div>
-          <h1>DNF 60 管理控制台</h1>
-          <p>仅限 GM 与超级管理员登录</p>
-        </div>
+    <aside class="a-login__aside">
+      <div class="a-login__art" aria-hidden="true"><i></i><i></i><i></i><span>60</span></div>
+      <div class="a-login__logo">
+        <img src="/favicon.svg" alt="" width="40" height="40" />
+        <b>DNF 60 怀旧服</b>
       </div>
-      <form @submit.prevent="submit">
-        <UiFormItem label="账号" :error="errors.username">
-          <UiInput v-model="form.username" size="lg" icon="user" placeholder="管理员账号" autocomplete="username" autofocus :invalid="!!errors.username" />
-        </UiFormItem>
-        <UiFormItem label="密码" :error="errors.password">
-          <UiInput v-model="form.password" size="lg" type="password" icon="lock" placeholder="密码" autocomplete="current-password" :invalid="!!errors.password" @enter="submit" />
-        </UiFormItem>
-        <div v-if="serverError" class="notice notice--danger mb-12"><UiIcon name="alert" :size="14" /><span>{{ serverError }}</span></div>
-        <UiButton type="primary" size="lg" block native-type="submit" :loading="loading">登录控制台</UiButton>
-      </form>
-      <div class="a-login__foot">
-        <a href="/" @click.prevent="usePortal">← 返回门户</a>
-        <span>登录有效期 12 小时</span>
+      <div class="a-login__headline">
+        <small>OPERATIONS CONSOLE</small>
+        <h2>让整个阿拉德<br />尽在掌握</h2>
+        <p>运行状态、玩家运营与服务配置，集中在一个控制台完成。</p>
+      </div>
+      <ul>
+        <li><UiIcon name="activity" :size="16" /> 实时日志与监控</li>
+        <li><UiIcon name="users" :size="16" /> 账号与角色运营</li>
+        <li><UiIcon name="shield" :size="16" /> 写操作全程审计</li>
+      </ul>
+    </aside>
+    <div class="a-login__card">
+      <div class="a-login__main">
+        <div class="a-login__brand">
+          <img src="/favicon.svg" alt="" width="38" height="38" />
+          <div>
+            <h1>登录管理控制台</h1>
+            <p>仅限 GM 与超级管理员登录</p>
+          </div>
+        </div>
+        <form @submit.prevent="submit">
+          <UiFormItem label="账号" :error="errors.username">
+            <UiInput v-model="form.username" size="lg" icon="user" placeholder="管理员账号" autocomplete="username" autofocus :invalid="!!errors.username" />
+          </UiFormItem>
+          <UiFormItem label="密码" :error="errors.password">
+            <UiInput v-model="form.password" size="lg" type="password" icon="lock" placeholder="密码" autocomplete="current-password" :invalid="!!errors.password" @enter="submit" />
+          </UiFormItem>
+          <div v-if="serverError" class="notice notice--danger mb-12" role="alert"><UiIcon name="alert" :size="14" /><span>{{ serverError }}</span></div>
+          <UiButton type="primary" size="lg" block native-type="submit" :loading="loading">登录控制台</UiButton>
+        </form>
+        <div class="a-login__foot">
+          <a href="/" @click.prevent="usePortal">← 返回门户</a>
+          <span>登录有效期 12 小时</span>
+        </div>
       </div>
     </div>
   </div>

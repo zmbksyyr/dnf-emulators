@@ -25,18 +25,20 @@ onMounted(async () => {
 </script>
 
 <template>
-  <section class="p-section">
+  <section class="p-section p-news-page">
     <div class="p-container p-narrow">
       <RLink to="/" class="p-link"><UiIcon name="chevronLeft" :size="14" /> 返回首页</RLink>
       <div v-if="loading" class="p-panel p-empty mt-12"><UiSpinner text="加载中…" /></div>
       <div v-else-if="error" class="p-panel p-empty mt-12">{{ error }}</div>
       <article v-else class="p-panel p-article mt-12">
-        <h1>{{ item.title }}</h1>
-        <div class="p-news-detail__meta">
-          <span class="p-news__cat" :class="{ 'is-pinned': item.pinned }">{{ item.category || '公告' }}</span>
-          <span>{{ fmtTime(item.created_at, false) }}</span>
-          <span v-if="item.author">发布：{{ item.author }}</span>
-        </div>
+        <header class="p-article__head">
+          <div class="p-news-detail__meta">
+            <span class="p-news__cat" :class="{ 'is-pinned': item.pinned }">{{ item.category || '公告' }}</span>
+            <span>{{ fmtTime(item.created_at, false) }}</span>
+            <span v-if="item.author">发布：{{ item.author }}</span>
+          </div>
+          <h1>{{ item.title }}</h1>
+        </header>
         <div class="p-news-detail__content">{{ item.content }}</div>
       </article>
     </div>

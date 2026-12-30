@@ -111,7 +111,7 @@ onMounted(() => { loadSessions(); loadTypings() })
         <button v-if="outputs.length" type="button" class="ui-link-btn small right" @click="outputs = []">清空</button>
       </div>
       <div ref="outBox" class="js-console__out">
-        <UiEmpty v-if="!outputs.length" compact icon="terminal" text="执行结果会显示在这里" />
+        <UiEmpty v-if="!outputs.length" compact icon="terminal" text="执行结果会显示在这里" desc="在编辑器中写代码，按 Ctrl+Enter 或点击「执行」。需要操作某个玩家时先选择目标会话。" />
         <div v-for="o in outputs" :key="o.id" class="js-out" :class="{ 'is-error': o.error }">
           <div class="js-out__head">
             <span class="mono">{{ fmtClock(o.at) }}</span>

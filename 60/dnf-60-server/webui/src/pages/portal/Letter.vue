@@ -10,6 +10,17 @@ const html = renderMarkdown(bodyMd, { headingIds: false }).html
 const paper = ref(null)
 const ready = ref(false)
 let io = null
+const progress = ref(0) // 阅读进度 0~1
+function onScroll() {
+  const el = paper.value
+  if (!el) return
+  const r = el.getBoundingClientRect()
+  progress.value = Math.min(1, Math.max(0, (window.innerHeight - r.top) / r.height))
+}
+onMounted(() => {
+  window.addEventListener('scroll', onScroll, { passive: true })
+  onScroll()
+})
 
 onMounted(() => {
   const el = paper.value
@@ -41,11 +52,15 @@ onMounted(() => {
   }, { rootMargin: '0px 0px -8% 0px', threshold: 0.12 })
   blocks.forEach((b) => io.observe(b))
 })
-onBeforeUnmount(() => io?.disconnect())
+onBeforeUnmount(() => {
+  io?.disconnect()
+  window.removeEventListener('scroll', onScroll)
+})
 </script>
 
 <template>
   <div class="letter">
+    <div class="letter__progress" aria-hidden="true" :style="{ transform: 'scaleX(' + progress + ')' }"></div>
     <div class="letter__sky" aria-hidden="true"><i class="l-stars l-stars--1"></i><i class="l-stars l-stars--2"></i><i class="l-stars l-stars--3"></i><i class="letter__glow"></i></div>
     <header class="letter__head">
       <div class="letter__eyebrow"><span></span>致 · 每一位阿拉德的勇士<span></span></div>

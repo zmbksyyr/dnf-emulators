@@ -20,6 +20,7 @@ const error = ref('')
 const pwd = reactive({ old: '', next: '', confirm: '' })
 const pwdErr = reactive({ old: '', next: '', confirm: '', server: '' })
 const pwdLoading = ref(false)
+const tab = ref('chars')
 
 async function load() {
   loading.value = true
@@ -62,15 +63,30 @@ onMounted(load)
 </script>
 
 <template>
-  <section class="p-page-hero is-compact">
-    <div class="p-container flex between wrap gap-12">
-      <div>
-        <h1 class="p-page-hero__title">个人中心</h1>
-        <p class="p-page-hero__desc">账号信息、点券与角色一览。</p>
+  <section class="p-page-hero p-banner p-scene p-banner--me">
+    <div class="p-container">
+      <div class="p-banner__bar">
+        <div>
+          <span class="p-kicker">账号信息、点券与角色一览。</span>
+          <h1 class="p-page-hero__title">个人中心</h1>
+        </div>
+        <div class="flex gap-8 wrap">
+          <RLink v-if="isGm" to="/admin" class="p-btn"><UiIcon name="dashboard" :size="16" /> 管理控制台</RLink>
+          <button type="button" class="p-btn" @click="logout"><UiIcon name="logout" :size="16" /> 退出登录</button>
+        </div>
       </div>
-      <div class="flex gap-8">
-        <RLink v-if="isGm" to="/admin" class="p-btn"><UiIcon name="dashboard" :size="16" /> 管理控制台</RLink>
-        <button type="button" class="p-btn" @click="logout"><UiIcon name="logout" :size="16" /> 退出登录</button>
+      <div v-if="!loading && !error && me" class="p-id">
+        <div class="p-account__head">
+          <div class="p-account__avatar">{{ me.username.slice(0, 1).toUpperCase() }}</div>
+          <div class="flex-1">
+            <div class="p-account__name">{{ me.username }}</div>
+            <div class="p-account__sub">账号 ID {{ me.id }} · {{ roleName(me.role) }}<span v-if="me.status" class="danger-text"> · 已封禁</span></div>
+          </div>
+        </div>
+        <div class="p-account__money">
+          <div><span>点券</span><b>{{ fmtNum(me.cera) }}</b></div>
+          <div><span>代币券</span><b>{{ fmtNum(me.cera_point) }}</b></div>
+        </div>
       </div>
     </div>
   </section>
@@ -80,29 +96,52 @@ onMounted(load)
       <div v-else-if="error" class="p-panel p-empty">{{ error }} <button type="button" class="p-link" @click="load">重试</button></div>
       <template v-else-if="me">
         <div class="p-me-grid">
-          <div class="p-panel p-account">
-            <div class="p-account__head">
-              <div class="p-account__avatar">{{ me.username.slice(0, 1).toUpperCase() }}</div>
-              <div>
-                <div class="p-account__name">{{ me.username }}</div>
-                <div class="muted small">账号 ID {{ me.id }} · {{ roleName(me.role) }}<span v-if="me.status" class="danger-text"> · 已封禁</span></div>
+          <aside class="p-panel p-account">
+            <div class="p-panel__title">账号档案</div>
+            <dl class="p-kv">
+              <div><dt>注册时间</dt><dd>{{ fmtTime(me.created_at) }}</dd></div>
+              <div><dt>最近登录</dt><dd>{{ me.last_login_at ? fmtTime(me.last_login_at) + '（' + fmtAgo(me.last_login_at) + '）' : '—' }}</dd></div>
+              <div><dt>角色数量</dt><dd>{{ me.characters?.length || 0 }}</dd></div>
+            </dl>
+          </aside>
+
+          <div class="p-me-main">
+            <div class="p-tabs">
+              <button type="button" class="p-tab" :class="{ 'is-active': tab === 'chars' }" :aria-pressed="tab === 'chars'" @click="tab = 'chars'">
+                <UiIcon name="user" :size="15" /> 我的角色 <em>{{ me.characters?.length || 0 }}</em>
+              </button>
+              <button type="button" class="p-tab" :class="{ 'is-active': tab === 'pwd' }" :aria-pressed="tab === 'pwd'" @click="tab = 'pwd'">
+                <UiIcon name="lock" :size="15" /> 修改密码
+              </button>
+            </div>
+
+            <div v-show="tab === 'chars'">
+              <div v-if="!me.characters?.length" class="p-panel p-empty p-empty--col">
+                <span>还没有角色，进入游戏创建你的第一个冒险家吧！</span>
+                <RLink to="/download" class="p-btn"><UiIcon name="download" :size="16" /> 前往下载</RLink>
+              </div>
+              <div v-else class="p-chars">
+                <div v-for="c in me.characters" :key="c.id" class="p-char" :style="{ '--job': JOB_COLORS[c.job] || '#666' }">
+                  <span class="p-char__mark" aria-hidden="true">{{ JOB_SHORT[c.job] || '?' }}</span>
+                  <div class="p-char__top">
+                    <span class="job-badge job-badge--lg" :style="{ background: JOB_COLORS[c.job] || '#666' }">{{ JOB_SHORT[c.job] || '?' }}</span>
+                    <div class="flex-1">
+                      <div class="p-char__name">{{ c.name }}</div>
+                      <div class="p-char__job">{{ fullJobName(c.job, c.grow_type) }}<span v-if="c.grow_type"> · {{ jobName(c.job) }}</span></div>
+                    </div>
+                    <div class="p-char__lv">Lv.<b>{{ c.level }}</b></div>
+                  </div>
+                  <div class="p-char__meta">
+                    <span><UiIcon name="coin" :size="13" /> {{ fmtGold(c.gold) }}</span>
+                    <span><UiIcon name="map" :size="13" /> {{ villageName(c.village) }}</span>
+                    <span><UiIcon name="clock" :size="13" /> {{ c.last_login_at ? fmtAgo(c.last_login_at) : '未登录' }}</span>
+                  </div>
+                </div>
               </div>
             </div>
-            <div class="p-account__money">
-              <div><span>点券</span><b>{{ fmtNum(me.cera) }}</b></div>
-              <div><span>代币券</span><b>{{ fmtNum(me.cera_point) }}</b></div>
-            </div>
-            <table class="p-kv">
-              <tbody>
-                <tr><th>注册时间</th><td>{{ fmtTime(me.created_at) }}</td></tr>
-                <tr><th>最近登录</th><td>{{ me.last_login_at ? fmtTime(me.last_login_at) + '（' + fmtAgo(me.last_login_at) + '）' : '—' }}</td></tr>
-                <tr><th>角色数量</th><td>{{ me.characters?.length || 0 }}</td></tr>
-              </tbody>
-            </table>
-          </div>
 
-          <div class="p-panel">
-            <div class="p-panel__title">修改密码</div>
+            <div v-show="tab === 'pwd'" class="p-panel">
+              <div class="p-panel__title">修改密码</div>
             <form class="p-pwd" @submit.prevent="changePwd">
               <UiFormItem label="当前密码" :error="pwdErr.old">
                 <UiInput v-model="pwd.old" type="password" autocomplete="current-password" :invalid="!!pwdErr.old" />
@@ -113,29 +152,10 @@ onMounted(load)
               <UiFormItem label="确认新密码" :error="pwdErr.confirm">
                 <UiInput v-model="pwd.confirm" type="password" maxlength="32" autocomplete="new-password" :invalid="!!pwdErr.confirm" @enter="changePwd" />
               </UiFormItem>
-              <div v-if="pwdErr.server" class="p-auth__error">{{ pwdErr.server }}</div>
+              <div v-if="pwdErr.server" class="p-auth__error" role="alert">{{ pwdErr.server }}</div>
               <UiButton type="primary" native-type="submit" :loading="pwdLoading">修改密码</UiButton>
-              <span class="muted small" style="margin-left: 10px">修改后所有设备需要重新登录</span>
+              <span class="muted small p-pwd__tip">修改后所有设备需要重新登录</span>
             </form>
-          </div>
-        </div>
-
-        <div class="p-section__head mt-16"><h2 class="p-section__title">我的角色</h2><span class="p-section__sub">{{ me.characters?.length || 0 }} 个角色</span></div>
-        <div v-if="!me.characters?.length" class="p-panel p-empty">还没有角色，进入游戏创建你的第一个冒险家吧！</div>
-        <div v-else class="p-chars">
-          <div v-for="c in me.characters" :key="c.id" class="p-char">
-            <div class="p-char__top">
-              <span class="job-badge job-badge--lg" :style="{ background: JOB_COLORS[c.job] || '#666' }">{{ JOB_SHORT[c.job] || '?' }}</span>
-              <div class="flex-1">
-                <div class="p-char__name">{{ c.name }}</div>
-                <div class="p-char__job">{{ fullJobName(c.job, c.grow_type) }}<span v-if="c.grow_type"> · {{ jobName(c.job) }}</span></div>
-              </div>
-              <div class="p-char__lv">Lv.<b>{{ c.level }}</b></div>
-            </div>
-            <div class="p-char__meta">
-              <span><UiIcon name="coin" :size="13" /> {{ fmtGold(c.gold) }}</span>
-              <span><UiIcon name="map" :size="13" /> {{ villageName(c.village) }}</span>
-              <span><UiIcon name="clock" :size="13" /> {{ c.last_login_at ? fmtAgo(c.last_login_at) : '未登录' }}</span>
             </div>
           </div>
         </div>

@@ -175,29 +175,36 @@ const groups = computed(() => {
 })
 const shownTools = computed(() => groups.value.reduce((a, g) => a + g.items.length, 0))
 const openTool = ref('')
+const CLIENTS = [
+  { key: 'claude', label: 'Claude Code', icon: 'terminal' },
+  { key: 'cursor', label: 'Cursor', icon: 'code' },
+  { key: 'generic', label: '豆包 / Workbuddy / 通用', icon: 'plug' },
+  { key: 'curl', label: 'curl 测试', icon: 'activity' },
+]
+const client = ref('claude')
 </script>
 
 <template>
-  <div class="page-head">
-    <div class="page-head__main">
-      <div class="page-title">MCP / Agent</div>
-      <div class="page-desc">内置 MCP（Model Context Protocol）服务，豆包、Workbuddy、Claude Code、Cursor 等 AI Agent 用令牌接入后即可直接用自然语言管理整个服务器与 GM 操作。所有写操作以 <code>mcp:</code>+令牌名 记入审计日志。</div>
+  <div class="mcp-page">
+  <section class="mcp-hero">
+    <div class="page-head">
+      <div class="page-head__main">
+        <span class="mcp-hero__eyebrow"><UiIcon name="sparkles" :size="13" /> Model Context Protocol</span>
+        <h1 class="page-title">MCP / Agent</h1>
+        <div class="page-desc">内置 MCP（Model Context Protocol）服务，豆包、Workbuddy、Claude Code、Cursor 等 AI Agent 用令牌接入后即可直接用自然语言管理整个服务器与 GM 操作。所有写操作以 <code>mcp:</code>+令牌名 记入审计日志。</div>
+      </div>
+      <div class="page-actions">
+        <UiButton icon="book" @click="router.push('/docs/mcp')">接入文档</UiButton>
+        <UiButton type="primary" icon="plus" @click="tab = 'tokens'; openCreate()">创建令牌</UiButton>
+      </div>
     </div>
-    <div class="page-actions">
-      <UiButton icon="book" @click="router.push('/docs/mcp')">接入文档</UiButton>
-      <UiButton type="primary" icon="plus" @click="tab = 'tokens'; openCreate()">创建令牌</UiButton>
-    </div>
-  </div>
-
-  <div v-if="infoError" class="notice notice--danger mb-16"><UiIcon name="alert" :size="16" /><span>接入信息加载失败：{{ infoError }}</span></div>
-  <div class="mcp-hero ui-card">
     <div class="mcp-hero__main">
       <span class="mcp-hero__label">MCP 端点</span>
       <div class="mcp-hero__ep">
         <code class="mono">{{ info?.endpoint || '加载中…' }}</code>
         <UiButton size="sm" icon="copy" :disabled="!info" @click="copy(info.endpoint, '端点已复制')">复制</UiButton>
       </div>
-      <span class="muted small">由「服务器配置」的对外 Web 地址拼接 /mcp。公网访问请在前面加 HTTPS 反向代理并把对外 Web 地址设为 https://…</span>
+      <span class="mcp-hero__note">由「服务器配置」的对外 Web 地址拼接 /mcp。公网访问请在前面加 HTTPS 反向代理并把对外 Web 地址设为 https://…</span>
     </div>
     <div class="mcp-hero__facts">
       <div><span>协议版本</span><b class="mono">{{ info?.protocolVersion || '—' }}</b><small v-if="info?.supportedProtocolVersions">兼容 {{ info.supportedProtocolVersions.filter((v) => v !== info.protocolVersion).join('、') }}</small></div>
@@ -205,7 +212,25 @@ const openTool = ref('')
       <div><span>服务</span><b class="mono">{{ info ? info.serverName + ' ' + info.serverVersion : '—' }}</b><small>tools · resources · prompts</small></div>
       <div><span>工具</span><b>{{ toolStats.total }}</b><small><span class="success-text">只读 {{ toolStats.read }}</span> · <span class="warning-text">写 {{ toolStats.write }}</span> · <span class="danger-text">危险 {{ toolStats.danger }}</span></small></div>
     </div>
-  </div>
+  </section>
+
+  <div v-if="infoError" class="notice notice--danger mt-16"><UiIcon name="alert" :size="16" /><span>接入信息加载失败：{{ infoError }}</span></div>
+
+  <!-- 接入引导 -->
+    <ol class="mcp-guide">
+      <li>
+        <span class="mcp-guide__no" :class="{ 'is-done': tokens.length }"><UiIcon v-if="tokens.length" name="check" :size="12" :stroke="3" /><template v-else>1</template></span>
+        <div><b>创建访问令牌</b><span>{{ tokens.length ? '已有 ' + tokens.length + ' 个令牌' : '按用途选择只读或完全权限' }}</span><button type="button" class="ui-link-btn" @click="tab = 'tokens'; openCreate()">新建一个</button></div>
+      </li>
+      <li>
+        <span class="mcp-guide__no">2</span>
+        <div><b>配置客户端</b><span>复制现成的配置，填入令牌</span><button type="button" class="ui-link-btn" @click="tab = 'config'">查看配置</button></div>
+      </li>
+      <li>
+        <span class="mcp-guide__no">3</span>
+        <div><b>安装 Agent Skill（可选）</b><span>附带操作守则与标准工作流</span><button type="button" class="ui-link-btn" @click="tab = 'skill'">下载与安装</button></div>
+      </li>
+    </ol>
 
   <div class="mcp-tabs mt-16"><UiTabs v-model="tab" :tabs="tabs" /></div>
 
@@ -247,22 +272,23 @@ const openTool = ref('')
     <div class="mcp-token-fill ui-card">
       <UiIcon name="key" :size="16" class="muted" />
       <span>把令牌填进下面的配置：</span>
-      <UiInput v-model="tokenInput" size="sm" mono clearable type="password" placeholder="粘贴 dnfmcp_… 令牌（只在本页使用，不会保存或发送）" style="max-width: 460px" />
+      <UiInput v-model="tokenInput" class="mcp-token-fill__input" size="sm" mono clearable type="password" placeholder="粘贴 dnfmcp_… 令牌（只在本页使用，不会保存或发送）" />
       <span class="muted small">留空时保留占位符 <code>&lt;token&gt;</code></span>
     </div>
-    <div class="grid grid-2 mt-16">
-      <UiCard title="Claude Code" icon="terminal" desc="命令行一键添加">
+    <div class="mcp-clients mt-16"><UiTabs v-model="client" variant="pill" :tabs="CLIENTS" /></div>
+    <div class="mt-12">
+      <UiCard v-if="client === 'claude'" title="Claude Code" icon="terminal" desc="命令行一键添加">
         <CodeBlock :code="fill(ex.claudeCode)" label="bash / PowerShell" wrap />
-        <div class="muted small mt-8">添加后在 Claude Code 中输入 <code>/mcp</code> 查看连接状态。配合下方「Agent Skill」使用效果更好。</div>
+        <div class="muted small mt-8">添加后在 Claude Code 中输入 <code>/mcp</code> 查看连接状态。配合「Agent Skill」使用效果更好。</div>
       </UiCard>
-      <UiCard title="Cursor" icon="code" desc="~/.cursor/mcp.json 或项目 .cursor/mcp.json">
+      <UiCard v-else-if="client === 'cursor'" title="Cursor" icon="code" desc="~/.cursor/mcp.json 或项目 .cursor/mcp.json">
         <CodeBlock :code="fill(ex.cursor)" label="mcp.json" />
       </UiCard>
-      <UiCard title="豆包 / Workbuddy / 通用（Streamable HTTP）" icon="plug" desc="豆包桌面端、Workbuddy、VS Code、Claude Desktop 等">
+      <UiCard v-else-if="client === 'generic'" title="豆包 / Workbuddy / 通用（Streamable HTTP）" icon="plug" desc="豆包桌面端、Workbuddy、VS Code、Claude Desktop 等">
         <CodeBlock :code="fill(ex.generic)" label="json" />
         <div class="muted small mt-8">只支持 stdio 的客户端可以用 <code>npx mcp-remote {{ info?.endpoint || '…/mcp' }} --header "Authorization: Bearer …"</code> 之类的桥接工具。</div>
       </UiCard>
-      <UiCard title="用 curl 测试" icon="activity" desc="握手 → 通知 → 调用工具">
+      <UiCard v-else title="用 curl 测试" icon="activity" desc="握手 → 通知 → 调用工具">
         <CodeBlock :code="curl" label="bash" />
       </UiCard>
     </div>
@@ -274,7 +300,7 @@ const openTool = ref('')
   <!-- 工具清单 -->
   <div v-else-if="tab === 'tools'" class="mcp-pane">
     <div class="mcp-toolbar">
-      <UiInput v-model="toolQ" icon="search" clearable placeholder="搜索工具名、标题或说明" style="max-width: 360px" />
+      <UiInput v-model="toolQ" class="mcp-toolbar__search" icon="search" clearable placeholder="搜索工具名、标题或说明" />
       <div class="flex gap-4 wrap">
         <button v-for="k in [['all', '全部', toolStats.total], ['read', '只读', toolStats.read], ['write', '写', toolStats.write], ['danger', '危险', toolStats.danger], ['confirm', '需 confirm', toolStats.confirm]]" :key="k[0]"
           type="button" class="chip" :class="{ 'is-active': toolKindFilter === k[0] }" @click="toolKindFilter = k[0]">{{ k[1] }} <span class="chip__count">{{ k[2] }}</span></button>
@@ -286,7 +312,8 @@ const openTool = ref('')
     <div v-for="g in groups" :key="g.key" class="mcp-group">
       <div class="mcp-group__head"><UiIcon :name="g.icon" :size="15" /><b>{{ g.label }}</b><span class="muted small">{{ g.items.length }} 个</span></div>
       <div class="mcp-tools">
-        <div v-for="t in g.items" :key="t.name" class="mcp-tool" :class="['is-' + toolKind(t), { 'is-open': openTool === t.name }]" @click="openTool = openTool === t.name ? '' : t.name">
+        <div v-for="t in g.items" :key="t.name" class="mcp-tool" :class="['is-' + toolKind(t), { 'is-open': openTool === t.name }]" tabindex="0" role="button" :aria-expanded="openTool === t.name"
+          @click="openTool = openTool === t.name ? '' : t.name" @keydown.enter="openTool = openTool === t.name ? '' : t.name" @keydown.space.prevent="openTool = openTool === t.name ? '' : t.name">
           <div class="mcp-tool__top">
             <code class="mcp-tool__name">{{ t.name }}</code>
             <span class="mcp-tool__title">{{ t.title }}</span>
@@ -363,6 +390,8 @@ const openTool = ref('')
     <div class="notice notice--warning mt-16"><UiIcon name="alert" :size="16" />
       <span>高风险工具（<code>pvf_apply</code>、<code>pvf_restore_backup</code>、停止 / 重启 / 删除频道、<code>delete_account</code>、<code>db_execute</code> 等）要求参数 <code>confirm: true</code>。建议在 Agent 客户端开启「每次调用前确认」，不要对写工具设置自动批准。</span>
     </div>
+  </div>
+
   </div>
 
   <!-- 创建令牌 -->

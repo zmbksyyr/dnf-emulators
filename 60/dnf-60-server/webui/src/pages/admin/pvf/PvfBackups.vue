@@ -43,7 +43,7 @@ const columns = [
   <div class="pvf-backups">
     <div class="page-head">
       <div class="page-head__main">
-        <div class="page-title" style="font-size: 16px">PVF 备份</div>
+        <div class="page-title pvf-backups__title">PVF 备份</div>
         <div class="page-desc">每次一键应用或从备份恢复前，都会把当前的 Script.pvf 复制一份到备份目录，只保留最近 5 份（每份约 85 MB）。</div>
       </div>
       <div class="page-actions"><UiButton icon="refresh" :loading="loading" @click="load">刷新</UiButton></div>

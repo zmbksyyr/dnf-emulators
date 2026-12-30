@@ -503,3 +503,37 @@ body.is-col-resizing { cursor: col-resize !important; user-select: none; }
 .ui-tree__node.is-pending.is-modify .ui-tree__label { color: var(--warning); }
 .ui-tree__node.is-pending.is-add .ui-tree__label { color: var(--success); }
 .ui-tree__node.is-pending.is-delete .ui-tree__label { color: var(--danger); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--danger) 60%, transparent); }
+
+/* ==========================================================================
+   设计系统细化
+   ========================================================================== */
+.ui-btn--danger, .ui-btn--success, .ui-btn--danger:hover:not(:disabled) { color: #fff; }
+.ui-btn:focus-visible, .chip:focus-visible, .ui-tabs__tab:focus-visible, .ui-pager__btn:focus-visible { outline: none; box-shadow: var(--focus); }
+.ui-btn--primary:not(:disabled) { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16), var(--shadow-sm); }
+.ui-btn--primary:focus-visible:not(:disabled) { box-shadow: var(--focus); }
+.ui-btn:hover:not(:disabled):not(.ui-btn--primary):not(.ui-btn--danger):not(.ui-btn--success):not(.ui-btn--warning):not(.ui-btn--ghost):not(.ui-btn--text):not(.ui-btn--danger-text) { background: var(--bg-hover); border-color: var(--text-3); color: var(--text); }
+.ui-card { box-shadow: var(--shadow-sm); }
+.ui-card__head { padding: 12px 18px; }
+.ui-card__title .ui-icon { color: var(--text-3); }
+.ui-card__body { padding: 18px; }
+.ui-table th { background: var(--bg-elev); color: var(--text-3); font-weight: 500; font-size: 12px; height: 40px; }
+.ui-table td { padding: 10px 12px; }
+.ui-table--sm td { padding: 6px 10px; }
+.ui-table th:first-child, .ui-table td:first-child { padding-left: 18px; }
+.ui-table th:last-child, .ui-table td:last-child { padding-right: 18px; }
+.ui-tag { border-radius: 6px; }
+.ui-dialog, .ui-pop, .ui-toast { border-radius: var(--radius-lg); }
+.ui-dialog__head { padding: 16px 20px; }
+.ui-dialog__body { padding: 20px; }
+.ui-dialog__body.is-flush { padding: 0; }
+.ui-dialog__foot { padding: 14px 20px; }
+@media (max-width: 700px) {
+  .ui-mask { padding: 12px 8px; }
+  .ui-dialog { max-height: calc(100dvh - 24px); }
+  .ui-form-item.is-inline { flex-direction: column; gap: 6px; }
+  .ui-form-item.is-inline .ui-form-item__label { flex: none; text-align: left; padding-top: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  .ui-icon.is-spin, .ui-spinner { animation-duration: .9s !important; animation-iteration-count: infinite !important; }
+}

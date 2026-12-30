@@ -1,0 +1,43 @@
+/* ---------- 页面通用 ---------- */
+.page-head { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; flex-wrap: wrap; }
+.page-head__main { flex: 1; min-width: 200px; }
+.page-title { font-size: 22px; font-weight: 700; letter-spacing: -.01em; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.page-desc { color: var(--text-3); font-size: 13px; margin-top: 4px; }
+.page-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.filter-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--border); }
+.filter-bar .ui-input { width: 260px; max-width: 100%; }
+.filter-bar .ui-select { width: 150px; }
+.card-foot { display: flex; justify-content: flex-end; padding: 12px 18px; border-top: 1px solid var(--border); }
+.grid { display: grid; gap: 16px; }
+.grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 1200px) { .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 700px) { .grid-4, .grid-3, .grid-2 { grid-template-columns: minmax(0, 1fr); } .form-grid--2, .form-grid--3 { grid-template-columns: minmax(0, 1fr); } .filter-bar .ui-input, .filter-bar .ui-select { width: 100%; } }
+.cell-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cell-sub { font-size: 12px; color: var(--text-3); }
+.cell-stack { display: flex; flex-direction: column; line-height: 1.35; min-width: 0; }
+.job-badge {
+  display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 6px; font-size: 12px; font-weight: 700;
+  color: #fff; flex: none; text-shadow: 0 1px 1px rgba(0,0,0,.3);
+}
+.job-badge--lg { width: 44px; height: 44px; font-size: 18px; border-radius: 10px; }
+.split { display: flex; min-height: 0; flex: 1; }
+.split__side { width: 280px; flex: none; border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; background: var(--bg-elev); }
+.split__main { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; background: var(--bg); }
+.pane-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); min-height: 48px; flex: none; background: var(--bg-elev); }
+.pane-head__title { font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pane-body { flex: 1; min-height: 0; overflow: auto; }
+.hint-bar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; font-size: 12px; color: var(--text-3); border-top: 1px solid var(--border); background: var(--bg-elev); flex: none; }
+.hint-bar kbd { font-size: 11px; }
+
+/* 登录页 */
+.a-login { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; background:
+  radial-gradient(1200px 600px at 10% -10%, color-mix(in srgb, var(--primary) 18%, transparent), transparent 60%),
+  radial-gradient(900px 500px at 110% 110%, color-mix(in srgb, #8b5cf6 16%, transparent), transparent 60%), var(--bg); }
+.a-login__card { width: 380px; max-width: 100%; background: var(--bg-elev); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-lg); padding: 32px 30px 26px; }
+.a-login__brand { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; }
+.a-login__brand h1 { font-size: 19px; }
+.a-login__brand p { color: var(--text-3); font-size: 12px; }
+.a-login__foot { display: flex; justify-content: space-between; margin-top: 18px; font-size: 12px; color: var(--text-3); }
+.a-login__theme { position: fixed; top: 16px; right: 16px; }

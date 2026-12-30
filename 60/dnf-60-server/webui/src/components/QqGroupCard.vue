@@ -23,7 +23,7 @@ async function copy(kind, v) {
 
 <template>
   <div class="qq-card" :class="{ 'is-compact': compact }">
-    <div class="qq-card__glow"></div>
+    <div class="qq-card__glow" aria-hidden="true"></div>
     <div class="qq-card__head">
       <span class="qq-card__icon"><UiIcon name="users" :size="compact ? 18 : 22" /></span>
       <div>
@@ -38,7 +38,7 @@ async function copy(kind, v) {
     <div v-if="qqPhrase" class="qq-card__phrase">
       <span class="qq-card__label">进群暗号</span>
       <span class="qq-card__quote">「{{ qqPhrase }}」</span>
-      <button type="button" class="qq-card__mini" :title="'复制暗号'" @click="copy('phrase', qqPhrase)"><UiIcon :name="copied === 'phrase' ? 'check' : 'copy'" :size="13" /></button>
+      <button type="button" class="qq-card__mini" :title="'复制暗号'" @click="copy('phrase', qqPhrase)"><UiIcon :name="copied === 'phrase' ? 'check' : 'copy'" :size="13" />{{ copied === 'phrase' ? '已复制' : '复制' }}</button>
     </div>
     <div class="qq-card__hint">打开 QQ → 加好友 / 群 → 搜索群号，申请时填写暗号</div>
   </div>
