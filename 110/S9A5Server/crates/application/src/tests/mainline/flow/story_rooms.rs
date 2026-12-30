@@ -1165,23 +1165,36 @@ fn v50_story_13118_distinguishes_background_and_required_actors() -> Result<()> 
 #[test]
 #[ignore = "需要原生任务资源，核对 13132 战斗首领和七名随从"]
 fn v50_story_13132_separates_seven_followers_from_the_display_boss() -> Result<()> {
-    clear_escort(13132, 100002785, 100004817, 6, &[0, 1, 2, 3, 4, 5, 7], 9)
+    clear_escort(13132, 100002785, 100004817, 6, &[0, 1, 2, 3, 4, 5, 7], 9, 13133)
 }
 
 #[test]
 #[ignore = "需要原生任务资源，核对 13133 战斗首领和三名随从"]
 fn v50_story_13133_keeps_the_three_actors_out_of_the_combat_group() -> Result<()> {
-    clear_escort(13133, 100002786, 100004825, 0, &[4, 5, 6], 1)
+    clear_escort(13133, 100002786, 100004825, 0, &[4, 5, 6], 1, 13134)
 }
 
 #[test]
 #[ignore = "需要原生任务资源，核对 13134 开场演员退场和战斗清场"]
 fn v50_story_13134_waits_for_the_combat_boss_after_the_opening() -> Result<()> {
-    clear_escort(13134, 100002787, 100004833, 0, &[2, 3, 4], 1)
+    clear_escort(13134, 100002787, 100004833, 0, &[2, 3, 4], 1, 13135)
 }
 
-fn clear_escort(id: u16, dungeon: u32, map: u32, boss: usize, group: &[u32], actor: usize) -> Result<()> {
-    let (app, mut s) = story_start_from(id, 106, 3, None)?;
+#[test]
+#[ignore = "需要原生任务资源，核对 13146 击败首领后六名随从退场"]
+fn v50_story_13146_retires_six_and_acknowledges_the_display_boss() -> Result<()> {
+    clear_escort(13146, 100002797, 100004913, 1, &[4, 5, 6, 7, 8, 9], 3, 13147)
+}
+
+#[test]
+#[ignore = "需要原生任务资源，核对 13439 击败首领后五名随从退场"]
+fn v50_story_13439_retires_five_after_the_last_combat_actor_falls() -> Result<()> {
+    clear_escort(13439, 100002887, 100005577, 13, &[8, 9, 10, 11, 12], 7, 13441)
+}
+
+fn clear_escort(id: u16, dungeon: u32, map: u32, boss: usize, group: &[u32], actor: usize, next: u16) -> Result<()> {
+    let level = if id >= 13438 { 109 } else { 106 };
+    let (app, mut s) = story_start_from(id, level, 3, None)?;
     let (d, _, _) = enter_battle(&app, &mut s, id, dungeon)?;
     reach_room(&app, &mut s, d, d.rooms.len() - 1)?;
     let run = s.solo.as_ref().unwrap();
@@ -1213,18 +1226,21 @@ fn clear_escort(id: u16, dungeon: u32, map: u32, boss: usize, group: &[u32], act
         check_exit(&mut s)?;
         assert!(s.solo.as_ref().unwrap().cleared.is_none());
     }
-    let combat = targets(&app, &s)[boss].0;
+    let combat = s.solo.as_ref().unwrap().keys()[boss];
     query_combat_boss(&app, &mut s, combat, false)?;
     verify_group_retirement(&app, &mut s, d, boss, 0, group.len())?;
     query_combat_boss(&app, &mut s, combat, true)?;
     assert!(extras.iter().all(|k| !s.solo.as_ref().unwrap().defeated_actor(*k)));
     if !display.boss {
-        return settle_and_continue_story(&app, &mut s, id, id + 1);
+        return settle_and_continue_story(&app, &mut s, id, next);
     }
     app.dispatch(&mut s, 46, &[], 103)?;
-    for (op, body) in [(71, &[0, 0][..]), (69, &[]), (70, &[])] {
-        app.dispatch(&mut s, op, body, 104)?;
+    app.dispatch(&mut s, 71, &[0, 0], 104)?;
+    if matches!(id, 13146 | 13439) {
+        check_exit(&mut s)?;
     }
+    app.dispatch(&mut s, 69, &[], 104)?;
+    app.dispatch(&mut s, 70, &[], 104)?;
     check_exit(&mut s)?;
     if id == 13133 {
         let hero = s.selected.unwrap();
@@ -1234,7 +1250,7 @@ fn clear_escort(id: u16, dungeon: u32, map: u32, boss: usize, group: &[u32], act
     }
     command(&app, &mut s, 33, id, &[0; 5])?;
     command(&app, &mut s, 34, id, &[255, 255, 1, 0, 255, 255])?;
-    command(&app, &mut s, 31, id + 1, &[])?;
+    command(&app, &mut s, 31, next, &[])?;
     assert!(s.at_solo_result());
     Ok(())
 }
@@ -1245,7 +1261,8 @@ fn verify_group_retirement(
     let hero = s.selected.unwrap();
     let mut actors = targets(app, s);
     assert_eq!(actors.len(), early + 1 + count);
-    let (key, actor) = actors.remove(boss);
+    let index = actors.iter().position(|(_, m)| m.ordinal as usize == boss).context("缺少战斗首领")?;
+    let (key, actor) = actors.remove(index);
     for &(other, target) in &actors[..early] {
         defeat_actor(app, s, other, target)?;
     }
