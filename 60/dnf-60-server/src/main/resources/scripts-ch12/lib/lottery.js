@@ -182,7 +182,7 @@ function multiRule(itemId, section) {
 }
 
 /**
- * 箱子 + 钥匙抽奖（每组抽一个，分母 1000000，A66 兼容）。
+ * 箱子 + 钥匙抽奖（每组抽一个，分母 100000；若某组权重和超过 100000 则按 1000000 兼容 A66）。
  * @returns {{ok:boolean, error?:number, entries?:Array, rewards?:Array}}
  */
 function openMulti(s, kind, boxSlot, keySlot) {
@@ -205,7 +205,10 @@ function openMulti(s, kind, boxSlot, keySlot) {
     else return { ok: false, error: 17 };
   }
   if (!boxCost || !keyCost || box.count < boxCost || key.count < keyCost) return { ok: false, error: 17 };
-  const rewards = rule.groups.map(g => pick(g.choices, util.random(0, 999999), g.def));
+  // 本 PVF 所有 [RANDOMBOX*] 组权重和均 ≤ 100000（如炽星魔盒 86100/86710/8200，宝珠魔盒 96985）；
+  // 原先误用 1000000 导致约 83% 的情况下三组全部落入保底默认项（复活币×1, 复活币×1, 魔锤×1）。
+  const scale = rule.groups.some(g => g.choices.reduce((a, b) => a + b.weight, 0) > 100000) ? 1000000 : 100000;
+  const rewards = rule.groups.map(g => pick(g.choices, util.random(0, scale - 1), g.def));
   const snap = I.snapshot(s);
   I.takeFrom(s, I.SPACE.BAG, boxSlot, boxCost);
   I.takeFrom(s, I.SPACE.BAG, keySlot, keyCost);
