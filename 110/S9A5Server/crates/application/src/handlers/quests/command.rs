@@ -173,8 +173,10 @@ impl App {
                             && q.npc_range.is_none() && q.meeting_guide.is_none()
                             && (matches!(q.objective, Objective::ReachTown(_) | Objective::Meet(_))
                                 || q.fixed_story_accessories || q.fixed_story_special_equipment));
-                    let supplies = town_bundle && character_rewards.is_empty() && entry.items.len() > 1
-                        && native.is_some_and(Quest::is_plain_epic_meeting)
+                    let settled_supplies = settled && ordinary_claim && collection.is_none()
+                        && entry.items.len() == 3 && native.is_some_and(|q| q.fixed_story_supplies);
+                    let supplies = (settled_supplies || town_bundle && native.is_some_and(Quest::is_plain_epic_meeting))
+                        && character_rewards.is_empty() && entry.items.len() > 1
                         && entry.items.iter().all(|r| self.resources.items.get(r.template).is_ok_and(|item|
                             matches!(item.bag_page, Some(resources::items::BagPage::Consumables))
                                 && item.max_stack > 1 && item.client_material.is_some()

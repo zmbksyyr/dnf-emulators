@@ -390,6 +390,95 @@ fn v50_town_13130_credits_only_new_equipment_after_two_sales() -> Result<()> {
     Ok(())
 }
 
+#[test]
+#[ignore = "需要原生任务资源，核对 13132 结算交付的消耗品、经验与后继任务"]
+fn v50_settled_13132_updates_consumable_stacks_once() -> Result<()> {
+    verify_settled_supplies(false)
+}
+
+#[test]
+#[ignore = "需要原生任务资源，核对 13132 结算领奖跨堆时保留完整背包快照"]
+fn v50_settled_13132_split_stack_keeps_inventory_snapshot() -> Result<()> {
+    verify_settled_supplies(true)
+}
+
+fn verify_settled_supplies(split: bool) -> Result<()> {
+    use wire::inventory;
+    let (app, mut s) = story_start(13132, 106)?;
+    let hero = s.selected.unwrap();
+    s.refresh_role(app.db.change(hero, |role| {
+        role.stage = 3;
+        Ok(role.clone())
+    })?);
+    battle(&app, &mut s, 13132, 100002785)?;
+    assert!(s.at_solo_result());
+    assert_eq!(s.solo.as_ref().unwrap().current_map(), 100004817);
+    for op in [69, 70] {
+        let reply = app.dispatch(&mut s, op, &[], 104)?;
+        assert!(reply.iter().any(|p| p.kind == 1 && p.id == op && p.body.first() == Some(&1)));
+    }
+    let catalog = &app.resources.quests.native_quests;
+    let q = catalog.get(13132).unwrap();
+    let matching: Vec<_> = catalog.definitions()
+        .filter_map(|(&id, q)| q.fixed_story_supplies.then_some(id)).collect();
+    assert_eq!(matching, [13132]);
+    let ready = app.db.progress(hero, q.progress.id)?;
+    assert!(ready.accepted && !ready.claimed && ready.completed == q.progress.target);
+    let role = app.db.get(hero)?;
+    // 先放声明顺序靠后的药剂；跨堆时，其他物品也须跟随完整快照刷新。
+    let max = app.resources.items.get(10000049)?.max_stack;
+    let count = if split { max - 1 } else { 40 };
+    let supplies = [(10000049, count, if split { max } else { 50 }), (10000048, 40, 50), (10343633, 2, 3)];
+    let before = app.db.edit_assets(hero, app.db.asset_revision(hero)?, |assets, _| {
+        for (template, count, _) in supplies {
+            assets.grant(app.resources.items.get(template)?, count, serde_json::Value::Null)?;
+        }
+        Ok(())
+    })?;
+    let [lo, hi] = 13132u16.to_le_bytes();
+    let claim = [34, 0, lo, hi, 255, 255, 1, 0, 255, 255];
+    let reply = app.dispatch(&mut s, 34, &claim, 105)?;
+    let paid = app.db.assets(hero)?;
+    let grown = app.db.get(hero)?;
+    assert_eq!(reply[0], quests::ordinary_claim(13132, 14663448));
+    let updates: Vec<_> = reply.iter().filter(|p| matches!(p.id, 13 | 14 | 37)).map(|p| p.id).collect();
+    assert_eq!(paid.gold, before.gold);
+    assert_eq!(updates, if split { vec![13, 37] } else { vec![14, 14, 14, 37] });
+    assert_eq!(catalog.gold(q, role.level), Some(0));
+    for id in [13133, 13134] {
+        assert_eq!(catalog.gold(catalog.get(id).unwrap(), role.level), Some(12240), "任务 {id}");
+    }
+    assert_eq!(paid.next_item_id, before.next_item_id + i64::from(split));
+    if split {
+        let new = paid.items.iter().find(|it| it.identity() == (hero, before.next_item_id)).unwrap();
+        assert_eq!((new.template, new.quantity), (10000049, 9));
+        assert!(!before.items.iter().any(|it| it.position == new.position));
+    }
+    for (i, (template, _, quantity)) in supplies.into_iter().enumerate() {
+        let old = before.items.iter().find(|it| it.template == template).unwrap();
+        let item = paid.items.iter().find(|it| it.identity() == old.identity()).unwrap();
+        assert_eq!((item.template, item.position, item.quantity), (template, old.position, quantity));
+        if !split {
+            let slot = inventory::client_bag_slot(item).unwrap();
+            assert_eq!(reply[1 + i], inventory::bag_slot_update(slot, item.position, &paid, &app.resources.items)?);
+        }
+    }
+    assert_eq!(reply[updates.len()], wire::character::experience(&grown, &app.resources.catalog)?);
+    let xp = |r: &game::Role| r.cumulative_experience(&app.resources.catalog);
+    assert_eq!(xp(&grown)? - xp(&role)?, 14663448);
+    assert!(app.db.progress(hero, q.progress.id)?.claimed);
+    let repeat = app.dispatch(&mut s, 34, &claim, 106)?;
+    assert_eq!(repeat[0], quests::ordinary_claim(13132, 0));
+    assert_eq!(repeat[1].id, 13);
+    assert!(!repeat.iter().any(|p| matches!(p.id, 14 | 37)));
+    assert_eq!(app.db.assets(hero)?, paid);
+    assert_eq!(json!(app.db.get(hero)?), json!(grown));
+    assert!(!app.db.progress(hero, quest_progress_id(13133))?.accepted);
+    command(&app, &mut s, 31, 13133, &[])?;
+    assert!(s.at_solo_result() && app.db.progress(hero, quest_progress_id(13133))?.accepted);
+    Ok(())
+}
+
 fn town_quest_claim(app: &App, s: &mut Session, id: u16) -> Result<Vec<wire::Packet>> {
     let [lo, hi] = id.to_le_bytes();
     app.dispatch(s, 34, &[34, 0, lo, hi, 255, 255, 1, 0, 255, 255], 108)
