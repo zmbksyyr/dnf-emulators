@@ -55,6 +55,7 @@ pub struct Session {
     pub(crate) solo_retry: Option<SoloRetry>,
     // 从同格子层直接进图时，新客户端尚未建立原房缓存。
     pub(crate) solo_rebuild_original: bool,
+    pub(crate) solo_hunt_room_seen: bool,
     pub(crate) solo_room_loaded_at: Option<u64>,
     pub(crate) solo_death_deadline: Option<u64>,
     pub(crate) trade_unlock_deadline: Option<u64>,
@@ -155,6 +156,7 @@ impl Session {
             solo_choices: Vec::new(),
             solo_retry: None,
             solo_rebuild_original: false,
+            solo_hunt_room_seen: false,
             solo_room_loaded_at: None,
             solo_death_deadline: None,
             trade_unlock_deadline: None,

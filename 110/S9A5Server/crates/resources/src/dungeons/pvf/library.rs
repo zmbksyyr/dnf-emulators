@@ -174,6 +174,7 @@ impl DungeonLoader<'_> {
             higher_clear_experience: None,
             tutorial: None,
             story_return: None,
+            adjacent_hunt: None,
             entrance,
             fatigue,
             circulation: false,

@@ -45,6 +45,10 @@ impl App {
                         next.solo_rebuild_original = false;
                     }
                     packets.extend([book(role, &self.resources.catalog)?, n(30, [0; 5])]);
+                    if run.recover_story_retirements(definition, now) {
+                        progress.cleared = true;
+                        progress.cleared_map = Some(run.current_map());
+                    }
                     for (key, drops) in run.defeated() {
                         packets.push(monster_drops(id, key, &drops, items)?);
                     }
@@ -102,7 +106,17 @@ impl App {
                     let elapsed = next.solo_room_loaded_at.map_or(0, |start| now.saturating_sub(start));
                     run.walk_after_loading(definition, cell, elapsed)?;
                     next.solo_room_loaded_at = None;
-                    packets.push(map_packet(run, definition, items)?);
+                    if definition.adjacent_hunt().is_some_and(|hunt| run.room == hunt.boss_room) {
+                        // 只有本次连接已创建原房，才能复用客户端保留的对象。
+                        if next.solo_hunt_room_seen && run.adjacent_hunt_ready(definition) {
+                            packets.push(solo_wire::reused_map_packet(run, definition, 0));
+                        } else {
+                            packets.push(map_packet(run, definition, items)?);
+                        }
+                        next.solo_hunt_room_seen = true;
+                    } else {
+                        packets.push(map_packet(run, definition, items)?);
+                    }
                 }
                 packets
             }

@@ -68,6 +68,8 @@ pub struct SoloDungeon {
     #[serde(skip)]
     story_return: Option<crate::TownSpawn>,
     #[serde(skip)]
+    adjacent_hunt: Option<AdjacentHunt>,
+    #[serde(skip)]
     entrance: entrance::Rules,
     #[serde(skip)]
     pub fatigue: FatigueRule,
@@ -87,6 +89,14 @@ pub struct SoloDungeon {
     pub equipment_drops: Option<Arc<loot::EquipmentDrops>>,
     #[serde(skip)]
     configured_equipment: BTreeMap<u32, loot::EquipmentChoice>,
+}
+
+/// 剧情先清任务目标房，再返回相邻房击败 DGN 指定的首领。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct AdjacentHunt {
+    pub goal_room: usize,
+    pub boss_room: usize,
+    pub boss_index: usize,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Deserialize)]
@@ -397,6 +407,10 @@ impl SoloDungeon {
     /// 当前剧情迷宫在 DGN 中指定的通关返城落点。
     pub fn story_return(&self) -> Option<crate::TownSpawn> {
         self.story_return
+    }
+
+    pub fn adjacent_hunt(&self) -> Option<AdjacentHunt> {
+        self.adjacent_hunt
     }
 
     fn validate(&mut self, items: &ItemCatalog) -> Result<()> {

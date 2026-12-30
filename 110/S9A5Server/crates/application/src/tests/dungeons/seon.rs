@@ -248,9 +248,14 @@ fn v50_seon_six_dungeons_keep_five_native_difficulties_and_gate_identity() -> Re
             assert_eq!(&start.body[8..10], &boss_cell);
             let map = entered.iter().find(|packet| packet.id == 29).context("缺少 N29")?;
             assert_eq!(u32at(&map.body, 32)?, first_map);
+            let loaded = app.dispatch(&mut session, 37, &[0; 8], now)?;
+            assert!(loaded.contains(&a(37, [1])));
             let saved = app.db.solo_run(2, id)?.context("缺少原局")?;
+            assert!(saved.loaded);
             assert_eq!((saved.dungeon_id(), saved.maze(), saved.difficulty), (id, Some(0), difficulty));
             assert_eq!(session.solo.as_ref().unwrap().id, saved.id);
+            assert_eq!(app.dispatch(&mut session, 37, &[0; 8], now + 1)?, [a(37, [1])]);
+            assert_eq!(app.db.solo_run(2, id)?.as_ref(), Some(&saved));
             saved.validate_route(route)?;
             assert!(routes.iter().filter(|other| other.designated_difficulty() != Some(difficulty))
                 .all(|other| saved.validate_route(other).is_err()));
@@ -411,6 +416,123 @@ fn v50_seon_display_keeps_both_rows_without_granting_the_missing_quest() -> Resu
         let cancelled = app.dispatch(&mut session, 132, &[], 504)?;
         assert!(cancelled.contains(&a(132, [1])));
         assert_eq!(permission_level(&cancelled, first), Some(4));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要本版原始资源"]
+fn v50_seon_story_menus_keep_ordinary_rows_and_load_the_selected_quest() -> Result<()> {
+    use resources::quests::quest_progress_id;
+
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig { path: std::env::var_os("S9A5_PVF_INPUT").unwrap().into() }),
+        ..Config::default()
+    })?;
+    app.resources.catalog.fame = 35878;
+    let character = 2;
+    // 模拟已接取但未完成的同门剧情及其相应阶段的城镇资格。
+    let cases = [
+        (177u32, 1u32, 21166u32, CLOUD, 100003342u32, 21171u16, 3u8),
+        (168, 5, 21194, CLOUD, 100003383, 21224, 2),
+        (168, 6, 21192, 100003308, 100003362, 21201, 2),
+        (168, 7, 21194, 100003310, 100003384, 21225, 2),
+        (168, 7, 21194, 100003310, 100003402, 21236, 3),
+    ];
+    for (town, area, prerequisite, ordinary, story, quest, difficulty) in cases {
+        let history = app.wire.characters[1].town.iter_mut().find(|p| p.id == 342).unwrap();
+        *history = wire::quests::completed(&[prerequisite])?;
+        let key = quest_progress_id(quest);
+        let progress = app.db.record_progress(character, key, |state| {
+            state.accepted = true;
+            Ok(())
+        })?;
+        let (mut s, _) = login(&app, 11, 1);
+        let original_assets = app.db.assets(character)?;
+        let expected = [(5000, 0), (ordinary, 4), (ordinary + 1, 4), (story, 3)];
+        let menu = |packets: &[Packet]| -> Result<()> {
+            let mut permissions = packets.iter().filter(|p| p.kind == 0 && p.id == 5);
+            let permission = permissions.next().context("缺少同门 N5")?;
+            assert!(permissions.next().is_none());
+            assert_eq!(permission.body.len(), 2 + 5 * expected.len());
+            let rows = permission.body[2..].chunks_exact(5)
+                .map(|row| Ok((u32at(row, 0)?, row[4])))
+                .collect::<Result<Vec<_>>>()?;
+            assert_eq!(rows, expected, "{town}/{area} {quest}");
+            Ok(())
+        };
+
+        let mut region = [0; 13];
+        region[..4].copy_from_slice(&town.to_le_bytes());
+        region[4..8].copy_from_slice(&area.to_le_bytes());
+        menu(&app.dispatch(&mut s, 36, &region, 600)?)?;
+        let opened = app.dispatch(&mut s, 15, &[0; 4], 601)?;
+        assert!(opened.contains(&a(15, [1])));
+        menu(&opened)?;
+        assert!(s.solo_choices().contains(&story));
+        let mut entry = [0; 25];
+        entry[..4].copy_from_slice(&ordinary.to_le_bytes());
+        entry[4] = 4;
+        // 五档展示不会授权低名望角色进入普通噩梦档。
+        assert!(app.dispatch(&mut s, 16, &entry, 602).is_err());
+        assert!(app.db.solo_run(character, ordinary)?.is_none());
+
+        if (town, area) == (168, 5) {
+            // 有进行中剧情时，同门满足实际资格的普通档仍使用独立原局。
+            entry[4] = 0;
+            assert!(app.dispatch(&mut s, 16, &entry, 603)?.contains(&a(16, [1])));
+            let normal = app.db.solo_run(character, ordinary)?.context("缺少普通档原局")?;
+            assert_eq!(app.frozen_solo_route(&normal).unwrap().story_quest(), None);
+            assert!(app.db.solo_run(character, story)?.is_none());
+            app.dispatch(&mut s, 37, &[0; 8], 604)?;
+            menu(&app.dispatch(&mut s, 42, &[], 605)?)?;
+            assert!(app.db.solo_run(character, ordinary)?.is_none());
+            assert_eq!(app.db.progress(character, key)?, progress);
+            menu(&app.dispatch(&mut s, 15, &[0; 4], 606)?)?;
+            entry[4] = 4;
+        }
+
+        if story == 100003402 {
+            let choices = s.solo_choices().to_vec();
+            let repeated = app.dispatch(&mut s, 15, &u32::MAX.to_le_bytes(), 603)?;
+            assert!(!repeated.contains(&a(15, [1])));
+            assert_eq!(s.solo_choices(), choices);
+            let canceled = app.dispatch(&mut s, 132, &[], 604)?;
+            assert!(canceled.contains(&a(132, [1])));
+            assert_eq!(s.town_region(), Some((town, area)));
+            menu(&canceled)?;
+            assert!(app.db.solo_run(character, story)?.is_none());
+            menu(&app.dispatch(&mut s, 15, &[0; 4], 605)?)?;
+        }
+
+        entry[..4].copy_from_slice(&story.to_le_bytes());
+        entry[16..20].copy_from_slice(&u32::from(quest).to_le_bytes());
+        assert!(app.dispatch(&mut s, 16, &entry, 606).is_err(), "剧情没有第五档");
+        entry[4] = difficulty;
+        let entered = app.dispatch(&mut s, 16, &entry, 607)?;
+        assert!(entered.contains(&a(16, [1])));
+        let start = entered.iter().find(|p| p.kind == 0 && p.id == 28).context("缺少剧情 N28")?;
+        assert_eq!((u32at(&start.body, 0)?, start.body[4], start.body[7]), (story, difficulty, 0));
+        let run = app.db.solo_run(character, story)?.context("缺少剧情原局")?;
+        let route = app.frozen_solo_route(&run).context("缺少本档原生剧情")?;
+        assert_eq!(route.story_quest(), Some(u32::from(quest)));
+        let map = entered.iter().find(|p| p.kind == 0 && p.id == 29).context("缺少剧情 N29")?;
+        assert_eq!(u32at(&map.body, 32)?, route.rooms[0].map);
+        assert_eq!(run.current_map(), route.rooms[0].map);
+        assert!(app.dispatch(&mut s, 37, &[0; 8], 608)?.contains(&a(37, [1])));
+        assert!(app.db.solo_run(character, story)?.unwrap().loaded);
+        let exited = app.dispatch(&mut s, 42, &[], 609)?;
+        assert!(exited.contains(&a(42, [1])));
+        assert_eq!(s.town_region(), Some((town, area)));
+        menu(&exited)?;
+        assert!(app.db.solo_run(character, story)?.is_none());
+        assert_eq!(app.db.progress(character, key)?, progress);
+        assert_eq!(app.db.assets(character)?, original_assets);
+        app.db.record_progress(character, key, |state| {
+            *state = Default::default();
+            Ok(())
+        })?;
     }
     Ok(())
 }

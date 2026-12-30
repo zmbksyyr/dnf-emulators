@@ -396,6 +396,7 @@ impl App {
         }
         let room = &definition.rooms[run.room];
         next.solo_rebuild_original = room.return_to_original && run.current_map() != room.map;
+        next.solo_hunt_room_seen = definition.adjacent_hunt().is_some_and(|hunt| run.room == hunt.boss_room);
         next.solo = Some(run);
         next.scene = Scene::Solo;
         next.solo_choices.clear();

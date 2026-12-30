@@ -95,15 +95,20 @@ pub fn layer_packet(
     // 切回原层和复用房间是两个独立字段。子层续局的客户端没有原房。
     // 回访演出要为奖励首领重新建立原图对象，不能仅发送复用标志。
     if returning && !rebuild_original && !room.monsters.iter().any(|m| room.is_return_boss(m)) {
-        let mut packet = map(room.map, room.cell, run.id as u32, None);
-        packet.body[2] = 2;
-        packet.body.truncate(31);
-        packet.body.extend([0, 0, 0xff]); // CreateRoom、往返组数、移动席位
-        return Ok(packet);
+        return Ok(reused_map_packet(run, dungeon, 2));
     }
     let mut packet = map_packet(run, dungeon, items)?;
     packet.body[2] = if returning { 2 } else { 1 };
     Ok(packet)
+}
+
+pub fn reused_map_packet(run: &Run, dungeon: &SoloDungeon, layer: u8) -> Packet {
+    let room = &dungeon.rooms[run.room];
+    let mut packet = map(run.current_map(), room.cell, run.id as u32, None);
+    packet.body[2] = layer;
+    packet.body.truncate(31);
+    packet.body.extend([0, 0, 0xff]); // CreateRoom、往返组数、移动席位
+    packet
 }
 
 pub fn map_packet(run: &Run, dungeon: &SoloDungeon, items: &ItemCatalog) -> Result<Packet> {

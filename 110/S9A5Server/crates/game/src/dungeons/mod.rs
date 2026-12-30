@@ -216,8 +216,62 @@ impl Run {
         !self.opening_return && Self::opening_layer(dungeon, index, map)
     }
 
+    // 旧难度0的剧情中途子图没有保存原图。保持已通过的现场，不重建丢失的首访资产。
+    fn legacy_middle_return(&self, dungeon: &SoloDungeon, index: usize, map: u32) -> bool {
+        self.difficulty == 0 && dungeon.id == 100003885 && dungeon.story_quest() == Some(22572)
+            && map == 100012321 && (self.room != index || self.suspended.is_none())
+            && dungeon.rooms.get(index).is_some_and(|room| room.map == 100011616
+                && room.return_to_original && room.return_gate == Some(1))
+    }
+
     fn returning_from_opening(&self, dungeon: &SoloDungeon) -> bool {
         self.opening_return && self.suspended.is_some() && Self::opening_layer(dungeon, self.room, self.map)
+    }
+
+    fn adjacent_hunt_boss_key(&self, dungeon: &SoloDungeon) -> Option<u16> {
+        let hunt = dungeon.adjacent_hunt()?;
+        (self.room == hunt.boss_room && self.map == dungeon.rooms[hunt.boss_room].map)
+            .then(|| room_object_key(self.id, hunt.boss_room, hunt.boss_index))
+    }
+
+    pub fn adjacent_hunt_ready(&self, dungeon: &SoloDungeon) -> bool {
+        let Some(hunt) = dungeon.adjacent_hunt() else { return false };
+        self.adjacent_hunt_boss_key(dungeon).is_some()
+            && self.room_cleared(&dungeon.rooms[hunt.boss_room].monsters)
+            && self.visited.get(&hunt.goal_room).is_some_and(|goal| {
+                goal.map == dungeon.rooms[hunt.goal_room].map
+                    && goal.killed.contains(&room_object_key(self.id, hunt.goal_room, 0))
+            })
+    }
+
+    fn adjacent_hunt_complete(&self, dungeon: &SoloDungeon) -> bool {
+        self.adjacent_hunt_ready(dungeon)
+            && self.adjacent_hunt_boss_key(dungeon).is_some_and(|key| self.killed.contains(&key))
+    }
+
+    // 旧版以最后一格为清场目标。只接受原线性路线已通至目标格的真实检查点；
+    // 其房间、怪物键、掉落和击杀记录仍由 validate_route 逐一复核。
+    fn legacy_adjacent_hunt_goal(&self, dungeon: &SoloDungeon) -> bool {
+        let Some(hunt) = dungeon.adjacent_hunt() else { return false };
+        let ledger = &self.experience;
+        self.room == hunt.goal_room
+            && self.map == dungeon.rooms[hunt.goal_room].map
+            && self.maze == Some(dungeon.maze)
+            && self.cleared.is_some_and(|at| self.started <= at && at <= self.checkpoint_at)
+            && !self.dead && !self.layer_requested && !self.restored && !self.opening_return
+            && self.suspended.is_none() && self.display_retirement.is_none()
+            && self.killed.len() == 1
+            && self.killed.contains(&room_object_key(self.id, hunt.goal_room, 0))
+            && self.visited.keys().copied().eq(0..hunt.goal_room)
+            && self.visited.get(&hunt.boss_room).is_some_and(|boss| {
+                boss.map == dungeon.rooms[hunt.boss_room].map
+                    && !boss.killed.contains(&room_object_key(self.id, hunt.boss_room, hunt.boss_index))
+            })
+            && (self.settled || ledger.score.is_none() && [
+                ledger.clear, ledger.rating, ledger.potion, ledger.adventure,
+                ledger.black_diamond, ledger.avatar, ledger.creature, ledger.guild,
+                ledger.returning, ledger.lucky_clear, ledger.lucky_party, ledger.event_clear,
+            ].into_iter().all(|award| award == 0))
     }
 
     pub fn validate_route(&self, dungeon: &SoloDungeon) -> Result<()> {
@@ -241,6 +295,7 @@ impl Run {
             })
             .context("存档副本或房间与当前配置不匹配")?;
         let actors = self.current_monsters(room);
+        let legacy_middle = self.legacy_middle_return(dungeon, self.room, self.map);
         ensure!(
             self.keys.iter().copied().eq(Self::room_keys(
                 self.id,
@@ -253,12 +308,16 @@ impl Run {
             )) && self.monsters.iter().copied().eq(room_monsters(actors)),
             "存档房间怪物与当前配置不匹配"
         );
+        let hunt_complete = self.adjacent_hunt_complete(dungeon);
+        let hunt_boss = self.adjacent_hunt_boss_key(dungeon).filter(|_| hunt_complete);
         ensure!(
             self.killed.iter().all(|key| self
                 .keys
                 .iter()
                 .zip(actors)
-                .any(|(current, monster)| current == key && !monster.nonblocking)),
+                .any(|(current, monster)| current == key
+                    && (!monster.nonblocking || legacy_middle && monster.cinematic_retirement
+                        || hunt_boss == Some(*key)))),
             "存档中的击杀目标与当前配置不匹配"
         );
         if let Some(key) = self.display_retirement {
@@ -275,7 +334,7 @@ impl Run {
         // 回访子层结束时只能取回首访现场，重新生成原图会丢失已击杀对象和未拾取物。
         ensure!(
             self.suspended.is_some() == (room.return_to_original && self.map != room.map
-                && !self.legacy_opening(dungeon, self.room, self.map))
+                && !self.legacy_opening(dungeon, self.room, self.map) && !legacy_middle)
                 && (!self.restored || room.return_to_original && self.map == room.map),
             "回访状态与地图不符"
         );
@@ -304,11 +363,11 @@ impl Run {
         for (&index, cleared) in &self.visited {
             let room = dungeon.rooms.get(index).context("存档中的已清房间不存在")?;
             let (monsters, offset) = room.actors(cleared.map).context("存档中的已清地图不存在")?;
-            let combatants = Self::room_keys(self.id, index, monsters.len(), offset)
-                .zip(monsters)
-                .filter(|(_, monster)| !monster.nonblocking);
+            let legacy_middle = self.legacy_middle_return(dungeon, index, cleared.map);
+            let actors = Self::room_keys(self.id, index, monsters.len(), offset).zip(monsters);
+            let combatants = actors.clone().filter(|(_, monster)| !monster.nonblocking);
             ensure!(
-                (room.allows_exit_from(cleared.map) || self.legacy_opening(dungeon, index, cleared.map))
+                (room.allows_exit_from(cleared.map) || self.legacy_opening(dungeon, index, cleared.map) || legacy_middle)
                     && cleared.monsters.iter().copied().eq(room_monsters(monsters))
                     && combatants.clone().all(|(key, monster)| {
                         monster.deferred_parent.is_some() || cleared.killed.contains(&key)
@@ -317,19 +376,29 @@ impl Run {
                             // 旧版白云溪谷已经离开此房，保留当时已通过的房间。
                             || cleared.map == room.map && room.post_boss_retirement == Some(monster.ordinal)
                     })
-                    && combatants
-                        .filter(|(key, _)| cleared.killed.contains(key))
+                    && actors.filter(|(key, monster)| cleared.killed.contains(key)
+                        && (!monster.nonblocking || legacy_middle && monster.cinematic_retirement))
                         .count()
                         == cleared.killed.len()
                     && valid_ground(&cleared.ground, &cleared.killed, index, room, cleared.map),
                 "存档中的已清房间与当前配置不匹配"
             );
         }
+        if dungeon.adjacent_hunt().is_some() {
+            ensure!(self.cleared.is_some() == hunt_complete && (!self.settled || hunt_complete)
+                && (!self.dead || !hunt_complete) || self.legacy_adjacent_hunt_goal(dungeon),
+                "剧情回访首领通关状态与原局不符");
+        }
         Ok(())
     }
 
     pub fn resume(&mut self, dungeon: &SoloDungeon, now: u64) -> Result<()> {
         self.validate_route(dungeon)?;
+        if !self.settled && self.legacy_adjacent_hunt_goal(dungeon) {
+            // 未结算的旧清场只恢复为等待回访首领。实际清场时再记录药剂有效档位。
+            self.cleared = None;
+            self.experience.clear_potion_bp = None;
+        }
         self.maze = Some(dungeon.maze);
         if self.cleared.is_none() {
             self.started = self
@@ -450,7 +519,8 @@ impl Run {
         let current = &dungeon.rooms[self.room];
         ensure!(
             (current.allows_exit_from(self.map) && (!current.return_to_original || self.restored)
-                || self.legacy_opening(dungeon, self.room, self.map))
+                || self.legacy_opening(dungeon, self.room, self.map)
+                || self.legacy_middle_return(dungeon, self.room, self.map))
                 && self.room_cleared(self.current_monsters(current)),
             "应先完成当前房间的演出和战斗"
         );
@@ -588,6 +658,31 @@ impl Run {
         })
     }
 
+    /// 旧局已提交首领击杀，影片移走的随从尚未登记。只补清场，不重算击杀收益。
+    pub fn recover_story_retirements(&mut self, dungeon: &SoloDungeon, now: u64) -> bool {
+        if !self.loaded || self.dead || self.settled || self.cleared.is_some()
+            || dungeon.story_quest() != Some(5945) || dungeon.rooms.len().checked_sub(1) != Some(self.room)
+        {
+            return false;
+        }
+        let room = &dungeon.rooms[self.room];
+        if self.map != room.map || room.boss_retirements.is_empty()
+            || !self.keys.iter().zip(&room.monsters).any(|(key, m)| {
+                m.boss && !m.nonblocking && self.killed.contains(key)
+            })
+            || !self.keys.iter().zip(&room.monsters).all(|(key, m)| {
+                m.nonblocking || self.killed.contains(key) || room.boss_retirements.contains(&m.ordinal)
+            })
+        {
+            return false;
+        }
+        self.killed.extend(self.keys.iter().zip(&room.monsters).filter_map(|(&key, m)| {
+            room.boss_retirements.contains(&m.ordinal).then_some(key)
+        }));
+        self.cleared = Some(now);
+        true
+    }
+
     pub fn can_acknowledge_quest_object(&self, room: &Room, key: u16) -> bool {
         self.loaded && !self.dead && self.cleared.is_none() && !self.settled
             && self.map == room.map && room.quest_scene_dummy == Some(key)
@@ -628,7 +723,9 @@ impl Run {
                 && !room.battle_layers().is_empty() && !self.room_cleared(actors);
             ensure!(before_result || before_layer, "该对象由演出自行撤场");
         }
-        let nonblocking = monster.nonblocking || self.returning_from_opening(dungeon);
+        let hunt_boss = grants_drops && !cinematic
+            && self.adjacent_hunt_boss_key(dungeon) == Some(key) && self.adjacent_hunt_ready(dungeon);
+        let nonblocking = (monster.nonblocking && !hunt_boss) || self.returning_from_opening(dungeon);
         if nonblocking || self.map == room.map && !monster.ai_character
             && room.epilogue_retirement == Some(monster.ordinal)
         {
@@ -683,7 +780,8 @@ impl Run {
             }
         }
         let mut drops = Vec::new();
-        if grants_drops {
+        // 回访首领的退出通知没有地面奖单，保留原生中立对象的无掉落属性。
+        if grants_drops && !hunt_boss {
             let native = dungeon
                 .material_drops
                 .as_ref()
@@ -743,8 +841,11 @@ impl Run {
         let room_cleared = monster.deferred_parent.is_none()
             && self.room_cleared(actors)
             && (!room.return_to_original || self.map != room.map || self.restored);
-        let cleared =
-            self.room == dungeon.rooms.len() - 1 && room_cleared && self.map == room.final_map();
+        let cleared = if dungeon.adjacent_hunt().is_some() {
+            hunt_boss && self.adjacent_hunt_complete(dungeon)
+        } else {
+            self.room == dungeon.rooms.len() - 1 && room_cleared && self.map == room.final_map()
+        };
         if cleared {
             self.cleared = Some(now);
             if monster.boss && grants_drops && let Some(ordinal) = room.boss_display_retirement
@@ -766,7 +867,8 @@ impl Run {
             experience: if grants_drops { monster.experience } else { 0 },
             drops,
             cleared,
-            cleared_map: room_cleared.then_some(self.map),
+            // 原房在首访已完成普通清场，回访首领只完成整局。
+            cleared_map: (room_cleared && !hunt_boss).then_some(self.map),
         }))
     }
 

@@ -73,7 +73,7 @@ impl Run {
     }
 
     fn validate_settlement_route(&self, dungeon: &SoloDungeon) -> Result<()> {
-        if dungeon.borderline().is_some() {
+        if dungeon.borderline().is_some() || dungeon.adjacent_hunt().is_some() {
             self.validate_route(dungeon)
         } else {
             self.check_borderline_route(dungeon)
@@ -83,6 +83,8 @@ impl Run {
     pub fn settle(&mut self, dungeon: &SoloDungeon) -> Result<u64> {
         self.validate_settlement_route(dungeon)?;
         ensure!(dungeon.tutorial.is_none(), "职业教程清场后直接返回城镇");
+        ensure!(dungeon.adjacent_hunt().is_none() || self.adjacent_hunt_complete(dungeon)
+            || self.settled && self.legacy_adjacent_hunt_goal(dungeon), "尚未回访并击败指定首领");
         let end = self.cleared.filter(|_| self.loaded).context("尚未通关")?;
         self.settled = true;
         Ok(end)
@@ -99,12 +101,16 @@ impl Run {
             && !self.dead
             && self.dungeon == dungeon.id
             && self.maze == Some(dungeon.maze)
-            && dungeon.rooms.len().checked_sub(1) == Some(self.room)
-            && dungeon.rooms.last().is_some_and(|room| {
-                self.map == room.final_map()
-                    && (!room.return_to_original || self.restored)
-                    && self.room_cleared(self.current_monsters(room))
-            })
+            && if dungeon.adjacent_hunt().is_some() {
+                self.adjacent_hunt_complete(dungeon) || self.legacy_adjacent_hunt_goal(dungeon)
+            } else {
+                dungeon.rooms.len().checked_sub(1) == Some(self.room)
+                    && dungeon.rooms.last().is_some_and(|room| {
+                        self.map == room.final_map()
+                            && (!room.return_to_original || self.restored)
+                            && self.room_cleared(self.current_monsters(room))
+                    })
+            }
     }
 
     pub fn require_new_settlement(&self, next: &Self) -> Result<()> {

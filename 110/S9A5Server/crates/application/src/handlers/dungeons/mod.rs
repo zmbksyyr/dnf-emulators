@@ -58,6 +58,7 @@ impl Session {
         self.solo_choices.clear();
         self.solo_retry = None;
         self.solo_rebuild_original = false;
+        self.solo_hunt_room_seen = false;
         self.solo_room_loaded_at = None;
         self.solo_death_deadline = None;
         let mut packets = vec![scene(id, 0)];

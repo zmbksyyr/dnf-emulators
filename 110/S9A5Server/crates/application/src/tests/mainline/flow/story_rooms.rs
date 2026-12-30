@@ -75,6 +75,406 @@ fn reach_room(app: &App, s: &mut Session, d: &SoloDungeon, target: usize) -> Res
 }
 
 #[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 Q5945 首领影片的原生联动"]
+fn v50_story_5945_retires_seven_on_the_native_boss_movie() -> Result<()> {
+    const QUEST: u16 = 5945;
+    const DUNGEON: u32 = 291100293;
+    for (early, legacy) in [(0, false), (1, false), (1, true)] {
+        let (app, mut s) = story_start(QUEST, 84)?;
+        let (d, _, _) = enter_battle(&app, &mut s, QUEST, DUNGEON)?;
+        assert_eq!(d.story_quest(), Some(u32::from(QUEST)));
+        reach_room(&app, &mut s, d, d.rooms.len() - 1)?;
+        let hero = s.selected.unwrap();
+        let run = s.solo.as_ref().unwrap();
+        let room = &d.rooms[run.room];
+        let keys = run.keys().to_vec();
+        let run_id = run.id;
+        let progress = || app.db.progress(hero, quest_progress_id(QUEST));
+        assert_eq!((room.map, room.cell, keys.len()), (292105319, [3, 0], 11));
+        assert_eq!(room.monsters.iter().map(|m| m.template).collect::<Vec<_>>(), [
+            107009940, 107009940, 107010498, 107010498, 107001892, 107001892,
+            107001892, 107009939, 63821, 107009948, 107002751,
+        ]);
+        assert!(room.monsters.iter().enumerate().all(|(i, m)| m.nonblocking == (i >= 8)));
+        assert_eq!(progress()?.completed, 0);
+        for (i, &key) in keys[..early].iter().enumerate() {
+            defeat_actor(&app, &mut s, key, &room.monsters[i])?;
+        }
+        let mut report = [0; 88];
+        report[..4].copy_from_slice(&u32::from(keys[7]).to_le_bytes());
+        report[4..6].copy_from_slice(&hero.to_le_bytes());
+        report[30] = 1;
+        let reply = if legacy {
+            // 旧局已经独立击倒一名随从和首领，缺少影片联动。恢复不能再记击杀和奖励。
+            let before = s.solo.as_ref().unwrap();
+            let mut data = json!(before);
+            data["killed"] = json!([keys[0], keys[7]]);
+            let old: Run = serde_json::from_value(data)?;
+            old.validate_route(d)?;
+            app.db.checkpoint_solo(hero, Some(before), Some(&old))?;
+            let assets = app.db.assets(hero)?;
+            let role = json!(app.db.get(hero)?);
+            s = login(&app, 11, 1).0;
+            enter_battle(&app, &mut s, QUEST, DUNGEON)?;
+            assert!(s.solo.as_ref().unwrap().cleared.is_none());
+            let packets = app.dispatch(&mut s, 37, &[], 102)?;
+            assert_eq!(app.db.assets(hero)?, assets);
+            assert_eq!(json!(app.db.get(hero)?), role);
+            assert_eq!(s.solo.as_ref().unwrap().experience, old.experience);
+            let saved = app.db.solo_run(hero, DUNGEON)?;
+            assert!(!app.dispatch(&mut s, 37, &[], 102)?.iter().any(|p| p.kind == 0 && p.id == 31));
+            assert_eq!(app.db.solo_run(hero, DUNGEON)?, saved);
+            packets
+        } else {
+            app.dispatch(&mut s, 39, &report, 102)?
+        };
+        assert_eq!(reply.iter().filter(|p| p.kind == 0 && p.id == 31).count(), 1,
+            "首领归零后未完成原生联动清场");
+        assert_eq!(room.boss_retirements, (0..7).collect::<Vec<_>>());
+        let retired = reply.iter().filter(|p| p.kind == 0 && p.id == 38).collect::<Vec<_>>();
+        if legacy {
+            assert_eq!(retired.len(), 8);
+            for &key in &keys[..8] {
+                assert_eq!(retired.iter().filter(|p| wire::u16at(&p.body, 0).ok() == Some(key)).count(), 1);
+            }
+        } else {
+            assert_eq!(retired.len(), 8 - early);
+            assert_eq!(wire::u16at(&retired[0].body, 0)?, keys[7]);
+            for (p, &key) in retired[1..].iter().zip(&keys[early..7]) {
+                assert_eq!(**p, wire::solo::monster_drops(hero, key, &[], &app.resources.items)?);
+            }
+        }
+        let after = s.solo.clone().unwrap();
+        assert!(after.cleared.is_some() && keys[..8].iter().all(|&key| after.defeated_actor(key)));
+        assert!(keys[8..].iter().all(|&key| !after.defeated_actor(key)));
+        after.validate_route(d)?;
+        assert_eq!(app.db.solo_run(hero, DUNGEON)?.as_ref(), Some(&after));
+        let done = progress()?;
+        let assets = app.db.assets(hero)?;
+        assert_eq!(done.completed, app.resources.quests.native_quests.get(QUEST).unwrap().progress.target);
+        let duplicate = app.dispatch(&mut s, 39, &report, 102)?;
+        assert_eq!(duplicate, [wire::a(39, [1]), wire::solo::monster_drops(hero, keys[7], &[], &app.resources.items)?]);
+        assert_eq!(s.solo.as_ref(), Some(&after));
+        assert_eq!(progress()?, done);
+        assert_eq!(app.db.assets(hero)?, assets);
+        if early == 0 {
+            s = login(&app, 11, 1).0;
+            enter_battle(&app, &mut s, QUEST, DUNGEON)?;
+            app.dispatch(&mut s, 37, &[], 102)?;
+            let resumed = s.solo.as_ref().unwrap();
+            assert_eq!((resumed.id, resumed.keys()), (run_id, keys.as_slice()));
+            assert!(keys[..8].iter().all(|&key| resumed.defeated_actor(key)));
+            assert_eq!(progress()?, done);
+            assert_eq!(app.db.assets(hero)?, assets);
+        }
+        app.dispatch(&mut s, 46, &[], 103)?;
+        let saved = s.solo.clone();
+        let before_actors = app.db.assets(hero)?;
+        for &index in &[9, 8] {
+            let mut scene = [0; 74];
+            scene[..4].copy_from_slice(&u32::from(keys[index]).to_le_bytes());
+            scene[4..6].fill(255);
+            scene[68] = 7;
+            assert_eq!(app.dispatch(&mut s, 39, &scene, 104)?, [wire::a(39, [1]),
+                wire::solo::monster_drops(hero, keys[index], &[], &app.resources.items)?]);
+        }
+        assert_eq!(s.solo, saved);
+        assert_eq!(progress()?, done);
+        assert_eq!(app.db.assets(hero)?, before_actors);
+        for (op, body) in [(71, &[0, 0][..]), (69, &[]), (70, &[])] {
+            app.dispatch(&mut s, op, body, 104)?;
+        }
+        command(&app, &mut s, 33, QUEST, &[0; 5])?;
+        let claim = [255, 255, 1, 0, 255, 255];
+        command(&app, &mut s, 34, QUEST, &claim)?;
+        assert!(progress()?.claimed);
+        let claimed = app.db.assets(hero)?;
+        command(&app, &mut s, 34, QUEST, &claim)?;
+        assert_eq!(app.db.assets(hero)?, claimed);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 Q6209 清图目标与相邻房间回访首领"]
+fn v50_story_6209_clears_the_goal_then_returns_to_the_hunt_boss() -> Result<()> {
+    story_6209_checkpoint(GoalCheckpoint::Current)
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 Q6209 未结算旧检查点恢复"]
+fn v50_story_6209_old_unsettled_checkpoint_requires_the_hunt_boss() -> Result<()> {
+    story_6209_checkpoint(GoalCheckpoint::OldUnsettled)
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 Q6209 已结算旧检查点恢复"]
+fn v50_story_6209_old_settled_checkpoint_can_confirm_and_leave() -> Result<()> {
+    story_6209_checkpoint(GoalCheckpoint::OldSettled)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GoalCheckpoint {
+    Current,
+    OldUnsettled,
+    OldSettled,
+}
+
+fn story_6209_checkpoint(checkpoint: GoalCheckpoint) -> Result<()> {
+    const QUEST: u16 = 6209;
+    const DUNGEON: u32 = 291100374;
+    let (app, mut s) = story_start(QUEST, 87).context("Q6209 原生任务接取")?;
+    let character = s.selected.unwrap();
+    let quest = app.resources.quests.native_quests.get(QUEST).context("缺少原生 Q6209")?;
+    assert!(matches!(quest.objective, Objective::Battle(SoloObjective::ClearMap {
+        dungeon: DUNGEON, map: 292106195,
+    })));
+    let (history, active) = app.entry_quest_states(character)?;
+    assert!(history.contains(&6208) && active.contains(&u32::from(QUEST)));
+    let progress = || app.db.progress(character, quest.progress.id);
+    assert_eq!(progress()?.completed, 0);
+    let (d, entry, _) = enter_battle(&app, &mut s, QUEST, DUNGEON).context("Q6209 原生迷宫 0")?;
+    assert_eq!(d.maze, 0);
+    assert_eq!(d.rooms.len(), 5);
+    let hunt_rule = d.adjacent_hunt().context("缺少原生 Q6209 回访首领条件")?;
+    assert_eq!((hunt_rule.goal_room, hunt_rule.boss_room, hunt_rule.boss_index), (4, 3, 6));
+    for (x, map) in (0..5).zip(292106191..=292106195) {
+        assert!(d.rooms.iter().any(|room| room.cell == [x, 0] && room.map == map));
+    }
+    let move_to = |s: &mut Session, x| {
+        let mut body = [0; 11];
+        body[0] = x;
+        app.dispatch(s, 45, &body, 102)
+    };
+    for (x, count) in [(0, 2), (1, 6), (2, 8), (3, 9)] {
+        if x != 0 {
+            move_to(&mut s, x)?;
+        }
+        app.dispatch(&mut s, 37, &[], 102)?;
+        assert_eq!(s.solo.as_ref().unwrap().current_map(), 292106191 + u32::from(x));
+        let ordinary = targets(&app, &s).into_iter().filter(|(_, actor)| !actor.boss).collect::<Vec<_>>();
+        assert_eq!(ordinary.len(), count);
+        for (key, actor) in ordinary {
+            defeat_actor(&app, &mut s, key, actor)?;
+        }
+    }
+    let first = s.solo.as_ref().unwrap().clone();
+    let room = &d.rooms[first.room];
+    assert_eq!(room.monsters.len(), 10);
+    let hunt = &room.monsters[6];
+    assert_eq!((hunt.ordinal, hunt.template, hunt.boss), (6, 107009977, true));
+    assert!(hunt.nonblocking);
+    let boss_key = first.keys()[6];
+    // 实际回访 C39 为带奖励标志的 74B 无个人击杀者报告。
+    let mut hunt_report = [0; 74];
+    hunt_report[..4].copy_from_slice(&u32::from(boss_key).to_le_bytes());
+    hunt_report[4..6].copy_from_slice(&u16::MAX.to_le_bytes());
+    let before = app.db.assets(character)?;
+    assert!(app.dispatch(&mut s, 39, &hunt_report, 102).is_err());
+    assert_eq!(s.solo.as_ref(), Some(&first));
+    assert_eq!(app.db.solo_run(character, DUNGEON)?.as_ref(), Some(&first));
+    assert_eq!(app.db.assets(character)?, before);
+    assert_eq!(progress()?.completed, 0);
+
+    move_to(&mut s, 4).context("到达 QST 清图目标房")?;
+    app.dispatch(&mut s, 37, &[], 102)?;
+    let run = s.solo.as_ref().unwrap();
+    assert_eq!(run.current_map(), 292106195);
+    let goal = &d.rooms[run.room];
+    assert_eq!(goal.monsters.len(), 1);
+    assert_eq!((goal.monsters[0].ordinal, goal.monsters[0].template), (0, 107009966));
+    // 实际该对象报告为 88B、一个掉落行、本人归属，需保留奖励标志语义。
+    let mut goal_report = [0; 88];
+    goal_report[..4].copy_from_slice(&u32::from(run.keys()[0]).to_le_bytes());
+    goal_report[4..6].copy_from_slice(&character.to_le_bytes());
+    goal_report[30] = 1;
+    let packets = app.dispatch(&mut s, 39, &goal_report, 102).context("QST 目标对象死亡")?;
+    assert_eq!(progress()?.completed, quest.progress.target);
+    assert!(!packets.iter().any(|packet| packet.kind == 0 && packet.id == 31), "QST 目标房不可提前通关");
+    let goal_state = s.solo.clone();
+    assert!(goal_state.as_ref().unwrap().cleared.is_none());
+    assert!(command(&app, &mut s, 33, QUEST, &[0; 5]).is_err());
+    assert!(app.dispatch(&mut s, 46, &[], 103).is_err());
+    assert_eq!(s.solo, goal_state);
+    assert_eq!(app.db.solo_run(character, DUNGEON)?, goal_state);
+    let ready_progress = progress()?;
+    let ready_assets = app.db.assets(character)?;
+    let repeated = app.dispatch(&mut s, 39, &goal_report, 102)?;
+    assert!(!repeated.iter().any(|p| p.kind == 0 && p.id == 31));
+    assert_eq!(s.solo, goal_state);
+    assert_eq!(progress()?, ready_progress);
+    assert_eq!(app.db.assets(character)?, ready_assets);
+    // 旧版目标格清场的检查点只恢复真实原局；死亡、无首访和非法时间仍拒绝。
+    let mut premature = goal_state.as_ref().unwrap().clone();
+    premature.cleared = Some(102);
+    let mut invalid = premature.clone();
+    invalid.dead = true;
+    assert!(invalid.resume(d, 103).is_err());
+    let mut invalid = premature.clone();
+    invalid.cleared = Some(103);
+    assert!(invalid.resume(d, 103).is_err());
+    let mut invalid = premature.clone();
+    invalid.experience.clear = 1;
+    assert!(invalid.resume(d, 103).is_err());
+    let mut invalid = json!(premature);
+    invalid["visited"].as_object_mut().unwrap().remove("3");
+    let mut invalid: Run = serde_json::from_value(invalid)?;
+    assert!(invalid.resume(d, 103).is_err());
+    let mut invalid = json!(premature);
+    invalid["killed"] = json!([boss_key]);
+    let mut invalid: Run = serde_json::from_value(invalid)?;
+    assert!(invalid.resume(d, 103).is_err());
+    let mut direct = premature.clone();
+    assert!(direct.settle(d).is_err());
+    assert_eq!(direct, premature);
+    assert_eq!(app.db.solo_run(character, DUNGEON)?, goal_state);
+
+    if checkpoint == GoalCheckpoint::Current {
+        // 同连接回到已创建的左邻房时，原生回访使用34字节的基础层短包。
+        let returned = move_to(&mut s, 3).context("真实左邻格回访")?;
+        assert!(returned.iter().any(|packet| packet.kind == 0 && packet.id == 29
+            && packet.body.len() == 34 && packet.body[..3] == [3, 0, 0] && packet.body[31..] == [0, 0, 255]));
+        app.dispatch(&mut s, 37, &[], 102)?;
+        let run = s.solo.as_ref().unwrap();
+        assert_eq!(run.keys(), first.keys());
+        assert!(run.keys().iter().enumerate().all(|(i, &key)| run.defeated_actor(key) == (i != 6)));
+        move_to(&mut s, 4)?;
+        app.dispatch(&mut s, 37, &[], 102)?;
+    } else {
+        let base = d.clear_reward(premature.difficulty);
+        if base != 0 {
+            premature.experience.capture_clear_potion(&app.db.get(character)?, 102);
+        }
+        app.db.checkpoint_solo(character, goal_state.as_ref(), Some(&premature))?;
+        if checkpoint == GoalCheckpoint::OldSettled {
+            // 使用旧清场条件及现有入账事务保存结算，而非仅修改会话标志。
+            use game::dungeons::experience::{Benefits, Reward, Rules};
+            let mut settled = premature.clone();
+            settled.settled = true;
+            if base == 0 {
+                app.db.checkpoint_solo(character, Some(&premature), Some(&settled))?;
+            } else {
+                let reward = Reward::Clear { base, dungeon: DUNGEON, difficulty: premature.difficulty,
+                    elapsed_ms: (102 - premature.started) * 1000, members: 1 };
+                app.db.settle_solo(character, &premature, &mut settled, true, |role, ledger, worn, _| {
+                    ledger.credit(role, Rules {
+                        catalog: &app.resources.catalog, tables: &app.resources.experience,
+                        items: &app.resources.items,
+                    }, reward, Benefits::default(), worn, 102)
+                })?;
+            }
+            premature = settled;
+            assert!(premature.settled_in_last_room(d));
+        }
+        assert_eq!(app.db.solo_run(character, DUNGEON)?.as_ref(), Some(&premature));
+    }
+
+    // 同一原局重选后的目标房、已完成任务进度和可回访对象应继续有效。
+    let previous_role = app.db.get(character)?;
+    s = login(&app, 11, 1).0;
+    s.loc = Location::new(d.town, d.area, 1, 1);
+    app.dispatch(&mut s, 15, &d.selection.to_le_bytes(), 102)?;
+    app.dispatch(&mut s, 16, &entry, 102)?;
+    assert_eq!(s.solo.as_ref().unwrap().id, first.id);
+    assert_eq!(s.solo.as_ref().unwrap().current_map(), 292106195);
+    let loaded = app.dispatch(&mut s, 37, &[], 102)?;
+    assert_eq!(progress()?, ready_progress);
+    assert_eq!(app.db.assets(character)?, ready_assets);
+    assert_eq!(app.db.get(character)?.cumulative_experience(&app.resources.catalog)?,
+        previous_role.cumulative_experience(&app.resources.catalog)?);
+    if checkpoint == GoalCheckpoint::OldSettled {
+        assert!(loaded.contains(&wire::n(31, [0])));
+        assert_eq!(s.solo.as_ref(), Some(&premature));
+        assert_eq!(app.db.solo_run(character, DUNGEON)?.as_ref(), Some(&premature));
+        for _ in 0..2 {
+            let (reply, writes) = store::observe_writes(|| app.dispatch(&mut s, 46, &[], 103));
+            reply?;
+            assert_eq!(writes.commits, 0);
+            assert!(s.at_solo_result());
+            assert_eq!(app.db.solo_run(character, DUNGEON)?.as_ref(), Some(&premature));
+            assert_eq!(app.db.get(character)?.cumulative_experience(&app.resources.catalog)?,
+                previous_role.cumulative_experience(&app.resources.catalog)?);
+        }
+        app.dispatch(&mut s, 70, &[], 103)?;
+        app.dispatch(&mut s, 71, &[0, 0], 103)?;
+        app.dispatch(&mut s, 72, &[1, 2, 1], 104)?;
+        assert_eq!(s.town_region(), Some((60, 2)));
+        assert!(app.db.solo_run(character, DUNGEON)?.is_none());
+        assert_eq!(progress()?, ready_progress);
+        assert_eq!(app.db.assets(character)?, ready_assets);
+        return Ok(());
+    }
+    assert!(!loaded.contains(&wire::n(31, [0])));
+    if checkpoint == GoalCheckpoint::OldUnsettled {
+        premature.cleared = None;
+        premature.experience.clear_potion_bp = None;
+        assert_eq!(s.solo.as_ref(), Some(&premature));
+        assert_eq!(app.db.solo_run(character, DUNGEON)?.as_ref(), Some(&premature));
+        assert!(app.dispatch(&mut s, 46, &[], 103).is_err());
+        assert_eq!(app.db.solo_run(character, DUNGEON)?.as_ref(), Some(&premature));
+    }
+    let returned = move_to(&mut s, 3).context("重选后的左邻格回访")?;
+    let rebuilt = returned.iter().find(|packet| packet.kind == 0 && packet.id == 29).context("缺少重建原图")?;
+    assert!(rebuilt.body.len() > 37);
+    assert_eq!((rebuilt.body[2], wire::u32at(&rebuilt.body, 32)?, rebuilt.body[36]), (0, 292106194, 10));
+    app.dispatch(&mut s, 37, &[], 102)?;
+    let run = s.solo.as_ref().unwrap();
+    assert_eq!(run.current_map(), 292106194);
+    assert_eq!(run.keys(), first.keys());
+    assert!(run.keys().iter().enumerate().all(|(i, &key)| run.defeated_actor(key) == (i != 6)));
+    let returned_run = run.clone();
+    assert!(app.dispatch(&mut s, 39, &goal_report, 102).is_err());
+    assert_eq!(s.solo.as_ref(), Some(&returned_run));
+    assert_eq!(progress()?, ready_progress);
+    let packets = app.dispatch(&mut s, 39, &hunt_report, 102).context("回访首领真实死亡")?;
+    assert!(packets.contains(&wire::n(31, [0])));
+    assert!(packets.contains(&wire::solo::monster_drops(character, boss_key, &[], &app.resources.items)?));
+    assert_eq!(progress()?, ready_progress);
+    let run = s.solo.as_ref().unwrap();
+    assert!(run.cleared.is_some() && run.defeated_actor(boss_key));
+    assert_eq!(app.db.solo_run(character, DUNGEON)?.as_ref(), Some(run));
+    let cleared = run.clone();
+    let assets = app.db.assets(character)?;
+    let repeated = app.dispatch(&mut s, 39, &hunt_report, 102)?;
+    assert!(!repeated.iter().any(|p| p.kind == 0 && p.id == 31));
+    assert_eq!(s.solo.as_ref(), Some(&cleared));
+    assert_eq!(progress()?, ready_progress);
+    assert_eq!(app.db.assets(character)?, assets);
+    app.dispatch(&mut s, 46, &[], 103)?;
+    assert!(s.at_solo_result());
+    assert!(s.solo.as_ref().unwrap().settled_in_last_room(d));
+    let claim = [255, 255, 1, 0, 255, 255];
+    let before_claim = app.db.assets(character)?;
+    let before_progress = progress()?;
+    let role = app.db.get(character)?;
+    let rewards = quest.progress.items.iter().chain(quest.rewards_for_character(role.job, role.grow))
+        .collect::<Vec<_>>();
+    assert_eq!(rewards.len(), 2);
+    assert!(rewards.iter().all(|reward| reward.quantity == 1));
+    assert!(before_claim.items.iter().filter(|item| item.position.container == Container::Bag
+        && item.position.slot < game::inventory::BAG_EQUIPMENT_PAGE).count()
+        <= usize::from(game::inventory::BAG_EQUIPMENT_PAGE) - rewards.len());
+    assert!(command(&app, &mut s, 34, QUEST, &claim).is_err());
+    assert_eq!(app.db.assets(character)?, before_claim);
+    assert_eq!(progress()?, before_progress);
+    assert_eq!(json!(app.db.get(character)?), json!(role));
+    app.dispatch(&mut s, 72, &[1, 2, 1], 104)?;
+    assert_eq!(s.town_region(), Some((60, 2)));
+    command(&app, &mut s, 34, QUEST, &claim)?;
+    assert!(progress()?.claimed);
+    let claimed = app.db.assets(character)?;
+    for reward in rewards {
+        let quantity = |assets| wire::inventory::visible_bag_quantity(assets, &app.resources.items, reward.template);
+        assert_eq!(quantity(&claimed), quantity(&before_claim) + 1);
+    }
+    command(&app, &mut s, 34, QUEST, &claim)?;
+    assert_eq!(app.db.assets(character)?, claimed);
+    command(&app, &mut s, 31, 6210, &[])?;
+    assert!(app.db.progress(character, quest_progress_id(6210))?.accepted);
+    Ok(())
+}
+
+#[test]
 #[ignore = "需要 S9A5_PVF_INPUT，本版 Q3292 末房奖励联动"]
 fn v50_story_3292_rewarded_retirements_collect_once_and_rollback() -> Result<()> {
     use game::inventory::{Assets, BAG_QUEST_SLOTS};
@@ -369,6 +769,126 @@ fn v50_seon_story_21232_enters_two_native_difficulties_and_preserves_the_run() -
         let progress = app.db.progress(role.id, quest_progress_id(QUEST))?;
         assert!(progress.accepted && !progress.claimed && progress.completed == 0);
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 Q22572 原生难度3及实际入口"]
+fn v50_story_22572_publishes_and_enters_native_difficulty_three() -> Result<()> {
+    const QUEST: u16 = 22572;
+    const DUNGEON: u32 = 100003885;
+    let (mut app, mut s) = story_start_from(QUEST, 110, 3, None).context("Q22572 未能接取")?;
+    app.resources.catalog.fame = 23259;
+    s.loc = Location::new(184, 1, 1, 1);
+    let mut entry = [0; 25];
+    entry[..4].copy_from_slice(&DUNGEON.to_le_bytes());
+    entry[4] = 3;
+    entry[16..20].copy_from_slice(&u32::from(QUEST).to_le_bytes());
+    let opened = app.dispatch(&mut s, 15, &[0; 4], 101)?;
+    let permission = opened.iter().filter(|p| p.kind == 0 && p.id == 5)
+        .flat_map(|p| p.body[2..].chunks_exact(5))
+        .find(|row| wire::u32at(row, 0).ok() == Some(DUNGEON)).map(|row| row[4]);
+    let hero = s.selected.unwrap();
+    let before = app.db.assets(hero)?;
+    let result = app.dispatch(&mut s, 16, &entry, 101);
+    if result.is_err() {
+        assert!(s.solo.is_none() && app.db.solo_run(hero, DUNGEON)?.is_none());
+        assert_eq!(app.db.assets(hero)?, before);
+    }
+    assert_eq!(permission, Some(3), "Q22572 选图档位不符，实际 C16 是否成功：{}", result.is_ok());
+    let packets = result.context("Q22572 已声明难度3但不能进入原生剧情")?;
+    assert!(packets.contains(&wire::a(16, [1])));
+    let start = packets.iter().find(|p| p.kind == 0 && p.id == 28).context("缺少剧情副本信息")?;
+    assert_eq!((wire::u32at(&start.body, 0)?, start.body[4]), (DUNGEON, 3));
+    let run = s.solo.as_ref().unwrap();
+    assert_eq!((run.difficulty, run.current_map()), (3, 100011611));
+    let route = app.frozen_solo_route(run).context("缺少实际难度3路线")?;
+    assert_eq!(route.story_quest(), Some(u32::from(QUEST)));
+    app.dispatch(&mut s, 42, &[], 102)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，原难度0独立复现 Q22572 中途房同格往返及右门"]
+fn v50_story_22572_original_room_requires_both_layer_transitions() -> Result<()> {
+    const QUEST: u16 = 22572;
+    const DUNGEON: u32 = 100003885;
+    const MAP: u32 = 100011616;
+    let (app, mut s) = story_start_from(QUEST, 110, 3, None).context("Q22572 未能接取")?;
+    let (d, entry, _) = enter_battle(&app, &mut s, QUEST, DUNGEON).context("Q22572 原难度0路线未装配")?;
+    assert_eq!(entry[4], 0, "不以缺失的新难度阻塞原有房间的独立验证");
+    let room_index = d.rooms.iter().position(|room| room.map == MAP).context("原生路线缺少中途回访房")?;
+    let room = &d.rooms[room_index];
+    assert_eq!(room.cell, [3, 0]);
+    assert_eq!(room.monsters.iter().map(|m| m.template).collect::<Vec<_>>(),
+        [109016719, 109016290, 109016531, 109016503, 109016535]);
+    reach_room(&app, &mut s, d, room_index)?;
+    let hero = s.selected.unwrap();
+    let run = s.solo.as_ref().unwrap();
+    let keys = run.keys().to_vec();
+    assert_eq!((run.current_map(), keys.len()), (MAP, 5));
+    let mut door = [0; 118];
+    door[..2].copy_from_slice(&[4, 0]);
+    let mut layer = [0; 118];
+    layer[..2].copy_from_slice(&[3, 0]);
+    layer[10] = 1;
+    let state = || -> Result<_> {
+        let role = app.db.get(hero)?;
+        Ok((app.db.assets(hero)?, role.level, role.experience, app.db.progress(hero, quest_progress_id(QUEST))?))
+    };
+    let before = s.solo.clone();
+    let before_reward = state()?;
+    assert!(app.dispatch(&mut s, 45, &door, 102).is_err());
+    assert_eq!(s.solo, before);
+    assert_eq!(app.db.solo_run(hero, DUNGEON)?, before);
+    assert_eq!(state()?, before_reward);
+
+    // 使用既有兼容死亡报告确认真实首领，不构造额外伤害明细或地面物。
+    let death = |key| [u32::from(key).to_le_bytes().as_slice(), hero.to_le_bytes().as_slice()].concat();
+    let boss = app.dispatch(&mut s, 39, &death(keys[1]), 102)?;
+    assert!(boss.contains(&wire::a(39, [1])));
+    assert!(s.solo.as_ref().unwrap().defeated_actor(keys[1]));
+    let after_boss = state()?;
+    for index in [4, 2, 3] {
+        let mut report = [0; 74];
+        report[..4].copy_from_slice(&u32::from(keys[index]).to_le_bytes());
+        report[4..6].fill(255);
+        report[68] = 7;
+        assert_eq!(app.dispatch(&mut s, 39, &report, 102)?, [wire::a(39, [1]),
+            wire::solo::monster_drops(hero, keys[index], &[], &app.resources.items)?]);
+        assert_eq!(state()?, after_boss);
+    }
+    let before_layer = s.solo.clone();
+    assert!(app.dispatch(&mut s, 45, &door, 102).is_err(), "首领倒下后仍须经过绑定的演出子图");
+    assert_eq!(s.solo, before_layer);
+    let entered = app.dispatch(&mut s, 45, &layer, 102)?;
+    let child = entered.iter().find(|p| p.kind == 0 && p.id == 29).context("缺少第一次切层的子图")?;
+    assert_eq!((child.body[2], wire::u32at(&child.body, 32)?, child.body[36]), (1, 100012321, 1));
+    assert!(s.solo.as_ref().unwrap().keys().iter().all(|key| !keys.contains(key)));
+    app.dispatch(&mut s, 37, &[], 102)?;
+    let child_state = s.solo.clone();
+    assert!(app.dispatch(&mut s, 39, &death(keys[0]), 102).is_err(), "在子图不能确认原图的迟到目标");
+    assert_eq!(s.solo, child_state);
+    assert_eq!(app.db.solo_run(hero, DUNGEON)?, child_state);
+    assert!(app.dispatch(&mut s, 45, &door, 102).is_err(), "演出子图不能替代原图的相邻门");
+    assert_eq!(state()?, after_boss);
+
+    // 子图本身在自然流程中没有独立死亡成功，直接完成第二次同格回访。
+    let reply = app.dispatch(&mut s, 45, &layer, 102)?;
+    let [ack, origin] = reply.as_slice() else { anyhow::bail!("第二次同格切层未恢复原图") };
+    assert_eq!(ack, &wire::a(45, [1]));
+    assert_eq!((origin.id, origin.body[2], origin.body.len()), (29, 2, 34));
+    app.dispatch(&mut s, 37, &[], 102)?;
+    let run = s.solo.as_ref().unwrap();
+    assert_eq!((run.current_map(), run.keys()), (MAP, keys.as_slice()));
+    assert!(run.defeated_actor(keys[1]));
+    assert_eq!(app.db.solo_run(hero, DUNGEON)?.as_ref(), Some(run));
+    assert_eq!(state()?, after_boss);
+    let moved = app.dispatch(&mut s, 45, &door, 102)?;
+    assert_eq!(moved[0], wire::a(45, [1]));
+    let map = moved.iter().find(|p| p.kind == 0 && p.id == 29).context("原图右门缺少目标图")?;
+    assert_eq!(wire::u32at(&map.body, 32)?, 100011623);
+    assert_eq!(state()?, after_boss);
     Ok(())
 }
 

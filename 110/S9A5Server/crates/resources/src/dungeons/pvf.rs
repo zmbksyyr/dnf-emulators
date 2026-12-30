@@ -722,6 +722,14 @@ impl SoloDungeon {
                 room.boss_retirements = vec![0, 2, 3];
                 room.boss_collection_retirements = vec![0, 2, 3];
             }
+            if config.id == 291100293 && config.maze == 1 && cell == finish && entrance.maze_quest == Some(5945)
+                && room.layers.is_empty() && room.warps.is_empty() && room.boss_retirements.is_empty()
+                && matches!(quest_target_map(scene.archive, 5945), Ok(Some(target)) if target == map)
+                && actions::quest_5945_retirements(&mut scene, &path, tokens, &room)
+                && death::no_death_movies(&mut scene, &room.monsters[7..8], &monsters).unwrap_or(false)
+            {
+                room.boss_retirements = (0..7).collect();
+            }
             // 仅在确认首领与随从联动的剧情中登记，外观相似的地图仍可要求逐个击败。
             if cell == boss && fixed_boss && clear.is_none() && !tournament && tutorial.is_none()
                 && let Some(quest) = entrance.maze_quest
@@ -789,6 +797,14 @@ impl SoloDungeon {
                 let child = (layer_path.as_str(), &scripts[layer_path.as_str()][..]);
                 if cell == start {
                     room.return_to_original = cinematic::opening_return(&mut scene, &mut room, (&path, tokens), child);
+                } else if config.id == 100003885 && entrance.maze_quest == Some(22572)
+                    && cinematic::asrahan_middle_return(&mut scene, &room, (&path, tokens), child).unwrap_or(false)
+                {
+                    room.return_to_original = true;
+                    room.return_gate = Some(1);
+                    let actor = &mut room.layers[0].monsters[0];
+                    actor.nonblocking = true;
+                    actor.experience = 0;
                 } else if let Some(goal) = finish_map {
                     room.immediate_origin = cinematic::immediate_origin(&mut scene, &room, (&path, tokens), child, goal);
                 }
@@ -813,6 +829,33 @@ impl SoloDungeon {
         }
         ordered.extend(rooms.into_values());
         ordered.push(last);
+        let adjacent_hunt = if (config.id, config.maze, entrance.maze_quest) == (291100374, 0, Some(6209)) {
+            // QST 的清图目标在标记首领格，DGN 的猎杀目标在其左侧原房。
+            ensure!(clear == Some(("[hunt boss]", 107009977))
+                && quest_target_map(archive, 6209)? == Some(292106195)
+                && ordered.iter().map(|room| (room.cell, room.map)).eq((0u8..5).map(|x| ([x, 0], 292106191 + u32::from(x)))),
+                "Q6209 目标或猎杀首领路线不符");
+            let hunt = &ordered[3];
+            let goal = &ordered[4];
+            ensure!(hunt.layers.is_empty() && goal.layers.is_empty()
+                && hunt.monsters.len() == 10 && hunt.enemies().count() == 9
+                && hunt.monsters.iter().enumerate().all(|(i, actor)| actor.ordinal == i as u32
+                    && actor.boss == (i == 6) && actor.nonblocking == (i == 6)
+                    && !actor.ai_character && actor.deferred_parent.is_none())
+                && hunt.monsters.iter().map(|actor| actor.template).eq([107009970, 107009970, 107009971,
+                    107009971, 107009970, 107009971, 107009977, 107009975, 107009975, 107009975])
+                && hunt.monsters[6].cinematic_retirement
+                && matches!(goal.monsters.as_slice(), [actor] if actor.ordinal == 0 && actor.template == 107009966
+                    && actor.boss && !actor.nonblocking && !actor.ai_character && actor.deferred_parent.is_none()),
+                "Q6209 目标房或回访首领配置不符");
+            let mut scene = maps::SceneScripts { archive, cache: &mut preparation.maps };
+            for (map, opening, ending) in [(292106194, None, 3107), (292106195, Some(3108), 3109)] {
+                let path = crate::towns::map_path(maps.get(&map).context("Q6209 缺少原生剧情地图")?);
+                let tokens = scripts.get(path.as_str()).context("Q6209 缺少地图动作资源")?;
+                actions::adjacent_hunt_movie(&mut scene, &path, tokens, opening, ending)?;
+            }
+            Some(super::AdjacentHunt { goal_room: 4, boss_room: 3, boss_index: 6 })
+        } else { None };
         if let Some(rule) = entrance.borderline.as_ref() {
             rule.order(&mut ordered)?;
         }
@@ -852,6 +895,7 @@ impl SoloDungeon {
             higher_clear_experience: Some(higher_clear_experience),
             tutorial: tutorial.map(|route| route.destination),
             story_return: entrance.maze_quest.and_then(|quest| super::entrance::story_return(header, quest)),
+            adjacent_hunt,
             circulation: tutorial.is_none() && entrance.maze_quest.is_none()
                 && super::entrance::ordinary_circulation(sections),
             entrance,

@@ -312,6 +312,73 @@ pub(super) fn origin_movie(movie: &[Token], finish_map: u32) -> bool {
         && validate_movie(movie, finish_map, &[], false, true).is_ok()
 }
 
+/// 雾神剧情的中间房由首领归零切入影片，影片子图不参与战斗，结束后返回原图。
+pub(super) fn asrahan_middle_return(
+    scene: &mut SceneScripts<'_>, room: &super::Room,
+    original: (&str, &[Token]), child: (&str, &[Token]),
+) -> Result<bool> {
+    let [layer] = room.layers.as_slice() else { return Ok(false) };
+    if room.map != 100011616 || room.cell != [3, 0] || layer.map != 100012321
+        || !layer.object_rewards.is_empty() || room.monsters.iter().map(|m| m.template).ne([
+            109016719, 109016290, 109016531, 109016503, 109016535,
+        ]) || room.monsters.iter().enumerate().any(|(i, actor)| actor.ordinal != i as u32
+            || actor.boss != (i == 1) || actor.nonblocking != (i != 1) || actor.ai_character
+            || actor.deferred_parent.is_some() || !actor.cinematic_retirement)
+        || !matches!(layer.monsters.as_slice(), [actor] if actor.ordinal == 0 && actor.template == 109016724
+            && actor.cinematic_retirement && !actor.boss && !actor.ai_character && actor.deferred_parent.is_none())
+    {
+        return Ok(false);
+    }
+    let map_fields = sections(original.1).collect::<Vec<_>>();
+    if super::field(&map_fields, "[monster team]").iter().map(|v| (v.kind, v.value))
+        .ne([0, 100, 0, 0, 0].map(|v| (0, v)))
+    {
+        return Ok(false);
+    }
+
+    let action = map_action(scene, original.0, original.1)?;
+    let fields: Vec<_> = sections(&action).collect();
+    let blocks: Vec<_> = fields.split_inclusive(|(tag, _)| matches!(*tag, "[/TRIGGER]" | "[/BEHAVIOR]")).collect();
+    let [_, _, intro, trigger, outro, ..] = blocks.as_slice() else { return Ok(false) };
+    let Some(opening) = super::actions::movie(intro) else { return Ok(false) };
+    let [
+        ("[TRIGGER]", []), ("[LIMIT]", [limit]), ("[WHICH MONSTER]", []), ("[CHECKUP]", []),
+        ("[IS INDEX]", [boss]), ("[/IS INDEX]", []), ("[/CHECKUP]", []), ("[CHECKED NO]", []),
+        ("[<=]", [remaining]), ("[DO BEHAVIOR]", [owner, behavior]), ("[/TRIGGER]", []),
+    ] = *trigger else { return Ok(false) };
+    let [("[BEHAVIOR]", []), ("[CINEMATIC]", [exit]), ("[SET TRIGGER ENABLE]", [next, enabled]),
+        ("[/BEHAVIOR]", [])] = *outro else { return Ok(false) };
+    if integer(opening) != Some(17824) || integer(limit) != Some(1) || integer(boss) != Some(109016290)
+        || integer(remaining) != Some(0) || word(owner) != Some("ME") || integer(behavior) != Some(2)
+        || integer(exit) != Some(17825) || integer(next) != Some(2) || word(enabled) != Some("ON")
+    {
+        return Ok(false);
+    }
+    let action = map_action(scene, child.0, child.1)?;
+    let fields: Vec<_> = sections(&action).collect();
+    let blocks: Vec<_> = fields.split_inclusive(|(tag, _)| matches!(*tag, "[/TRIGGER]" | "[/BEHAVIOR]")).collect();
+    let [start, body] = blocks.as_slice() else { return Ok(false) };
+    let Some(back) = super::actions::movie(body).filter(|_| super::actions::startup(start)) else { return Ok(false) };
+    if integer(back) != Some(748) {
+        return Ok(false);
+    }
+    let opening = read_movie(scene, opening)?;
+    let exit = read_movie(scene, exit)?;
+    let back = read_movie(scene, back)?;
+    if !matches_sequence(&opening, room.map, &[])?
+        || !unrewarded_movie(&exit) || !unrewarded_movie(&back)
+        || !sections(&exit).any(|(tag, v)| tag == "[CHARACTER VIEW]" && matches!(v, [v] if integer(v) == Some(0)))
+        || !sections(&back).any(|(tag, v)| tag == "[CHARACTER VIEW]" && matches!(v, [v] if integer(v) == Some(1)))
+        || !sections(&back).any(|(tag, v)| tag == "[MONSTER NON TARGET STATE]" && matches!(v, [v] if integer(v) == Some(1)))
+        || sections(&back).any(|(tag, _)| tag == "[DESTROY]")
+    {
+        return Ok(false);
+    }
+    let retired = validate_movie(&exit, room.map, &room.monsters, true, true)?;
+    Ok(retired.into_iter().eq([(2, false), (3, false), (4, false)])
+        && validate_movie(&back, layer.map, &layer.monsters, true, true)?.is_empty())
+}
+
 pub(super) fn bound_origin_action(map: &[Token], layer: u32, action: &[Token]) -> bool {
     let mut binding = sections(map).filter(|(tag, _)| matches!(*tag, "[map index]" | "[monster lock]"));
     matches!((binding.next(), binding.next(), binding.next()),

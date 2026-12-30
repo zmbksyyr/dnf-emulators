@@ -13,6 +13,108 @@ fn int(value: i32) -> Token {
 }
 
 #[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 Q5945 原生首领影片及错误联动拒绝"]
+fn v50_story_5945_requires_the_native_cast_and_movie() -> Result<()> {
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let d = SoloDungeon::from_pvf(&mut archive, &PvfDungeon {
+        id: 291100293, maze: 1, town: 54, area: 2, selection: 0,
+        drops: Default::default(), clear_experience: None,
+    }, &mut ItemCatalog::default(), None, None)?;
+    assert_eq!(d.story_quest(), Some(5945));
+    let room = d.rooms.last().unwrap();
+    assert_eq!(room.boss_retirements, (0..7).collect::<Vec<_>>());
+    assert!(room.boss_collection_retirements.is_empty() && room.scripted_retirements.is_empty());
+    let maps = archive.shared_list("list/map.lst")?;
+    let path = crate::towns::map_path(&maps[&(room.map as i32)]);
+    let mut scene = maps::SceneScripts { archive: &mut archive, cache: &mut Default::default() };
+    let tokens = scene.read(&path)?;
+    assert!(actions::quest_5945_retirements(&mut scene, &path, &tokens, room));
+    let mut wrong = room.as_ref().clone();
+    wrong.monsters[0].template = wrong.monsters[7].template;
+    assert!(!actions::quest_5945_retirements(&mut scene, &path, &tokens, &wrong));
+    let mut wrong = room.as_ref().clone();
+    wrong.monsters.pop();
+    assert!(!actions::quest_5945_retirements(&mut scene, &path, &tokens, &wrong));
+    let mut wrong_map = tokens.to_vec();
+    let team = wrong_map.iter().position(|t| word(t) == Some("[monster team]"))
+        .or_else(|| wrong_map.iter().position(|t| t.text.as_deref() == Some("[monster team]")))
+        .context("缺少原生阵营字段")?;
+    wrong_map[team + 1] = int(0);
+    assert!(!actions::quest_5945_retirements(&mut scene, &path, &wrong_map, room));
+    let movie = cinematic::read_movie(&mut scene, &int(14836))?;
+    assert!(actions::quest_5945_movie_matches(room, &movie));
+    let mut wrong_movie = movie.to_vec();
+    let reward = wrong_movie.windows(2).position(|t| t[0].text.as_deref() == Some("[IS REWARD]")
+        && t[1].value == 1).context("缺少原生随从奖励标志")?;
+    wrong_movie[reward + 1] = int(0);
+    assert!(!actions::quest_5945_movie_matches(room, &wrong_movie));
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 Q22572 原生中途房的首领触发与两次切图"]
+fn v50_story_22572_middle_layer_binds_the_native_return() -> Result<()> {
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let list = archive.shared_list("list/map.lst")?;
+    let original = crate::towns::map_path(&list[&100011616]);
+    let child = crate::towns::map_path(&list[&100012321]);
+    let mut scene = maps::SceneScripts { archive: &mut archive, cache: &mut Default::default() };
+    let original_map = scene.read(&original)?;
+    let child_map = scene.read(&child)?;
+    let action = cinematic::map_action(&mut scene, &original, &original_map)?;
+    let fields: Vec<_> = sections(&action).collect();
+    let blocks: Vec<_> = fields.split_inclusive(|(tag, _)| matches!(*tag, "[/TRIGGER]" | "[/BEHAVIOR]")).collect();
+    let [_, _, intro, trigger, outro, ..] = blocks.as_slice() else { bail!("原图动作段不齐") };
+    assert_eq!(actions::movie(intro).and_then(positive), Some(17824));
+    let [
+        ("[TRIGGER]", []), ("[LIMIT]", [limit]), ("[WHICH MONSTER]", []),
+        ("[CHECKUP]", []), ("[IS INDEX]", [boss]), ("[/IS INDEX]", []),
+        ("[/CHECKUP]", []), ("[CHECKED NO]", []), ("[<=]", [remaining]),
+        ("[DO BEHAVIOR]", [owner, behavior]), ("[/TRIGGER]", []),
+    ] = *trigger else { bail!("原图首领清零触发格式改变") };
+    assert_eq!((limit.value, positive(boss), remaining.value, word(owner), behavior.value),
+        (1, Some(109016290), 0, Some("ME"), 2));
+    let [("[BEHAVIOR]", []), ("[CINEMATIC]", [to_child]), ("[SET TRIGGER ENABLE]", _), ("[/BEHAVIOR]", [])] = *outro
+        else { bail!("原图切层动作改变") };
+    assert_eq!(positive(to_child), Some(17825));
+    let action = cinematic::map_action(&mut scene, &child, &child_map)?;
+    let fields: Vec<_> = sections(&action).collect();
+    let blocks: Vec<_> = fields.split_inclusive(|(tag, _)| matches!(*tag, "[/TRIGGER]" | "[/BEHAVIOR]")).collect();
+    let [start, return_movie] = blocks.as_slice() else { bail!("演出子图进入动作改变") };
+    assert!(actions::startup(start));
+    let to_original = actions::movie(return_movie).context("缺少回访影片")?;
+    assert_eq!(positive(to_original), Some(748));
+    let exit = cinematic::read_movie(&mut scene, to_child)?;
+    let back = cinematic::read_movie(&mut scene, to_original)?;
+    for (movie, map, visible) in [(&exit, 100011616, 0), (&back, 100012321, 1)] {
+        let fields: Vec<_> = sections(movie).collect();
+        assert!(matches!(field(&fields, "[MAP]"), [id] if positive(id) == Some(map)));
+        assert_eq!(fields.iter().filter(|(tag, _)| *tag == "[CHANGE MAP]").count(), 1);
+        assert!(matches!(field(&fields, "[CHARACTER VIEW]"), [v] if v.value == visible));
+        assert!(cinematic::unrewarded_movie(movie));
+    }
+    assert!(!sections(&back).any(|(tag, _)| tag == "[DESTROY]"));
+    drop(scene);
+
+    // 单独装配原难度0，以便与选图缺少难度3的差异分开复现。
+    let dungeon = SoloDungeon::from_pvf(&mut archive, &PvfDungeon {
+        id: 100003885, maze: 0, town: 184, area: 1, selection: 0,
+        drops: Default::default(), clear_experience: None,
+    }, &mut ItemCatalog::default(), None, None).context("Q22572 原生难度0路线装配失败")?;
+    assert_eq!(dungeon.story_quest(), Some(22572));
+    let room = dungeon.rooms.iter().find(|r| r.map == 100011616).context("缺少原图")?;
+    assert_eq!((room.cell, room.monsters.len()), ([3, 0], 5));
+    let [layer] = room.layers.as_slice() else { bail!("演出子图数量不符") };
+    assert_eq!((layer.map, layer.monsters.len(), layer.monsters[0].template), (100012321, 1, 109016724));
+    assert!(room.monsters[1].boss && !room.monsters[1].nonblocking);
+    assert!(room.monsters.iter().enumerate().all(|(i, m)| i == 1 || m.nonblocking));
+    assert_eq!((room.return_to_original, room.return_gate, layer.monsters[0].nonblocking),
+        (true, Some(1), true), "原生双向切图的返回标记、首领门槛与无战斗子图不符");
+    assert_eq!(room.final_map(), room.map);
+    Ok(())
+}
+
+#[test]
 #[ignore = "需要 S9A5_PVF_INPUT，核对定时自毁物件的唯一摆放"]
 fn v50_quest_scene_dummy_requires_one_valid_placement() -> Result<()> {
     let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;

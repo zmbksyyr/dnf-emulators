@@ -172,6 +172,48 @@ pub(super) fn quest_3292_collection_retirements(
             &[(0, true), (2, true), (3, true), (5, false), (4, false)]).unwrap_or(false)
 }
 
+// Q5945 的地图动作在唯一战斗首领归零后撤场七名随从；演出演员仍各自确认。
+pub(super) fn quest_5945_retirements(
+    scene: &mut super::maps::SceneScripts<'_>, path: &str, tokens: &[Token], room: &super::Room,
+) -> bool {
+    let fields: Vec<_> = sections(tokens).collect();
+    if room.map != 292105319 || room.cell != [3, 0]
+        || !matches!(super::field(&fields, "[dungeon]"), [id] if integer(id) == Some(291100293))
+        || !matches!(super::field(&fields, "[type]"), [kind] if word(kind) == Some("[boss]"))
+        || super::field(&fields, "[monster team]").iter().map(integer).ne([100; 9].into_iter().chain([0; 2]).map(Some))
+        || !room.monsters.iter().map(|m| m.template).eq([
+            107009940, 107009940, 107010498, 107010498, 107001892, 107001892,
+            107001892, 107009939, 63821, 107009948, 107002751,
+        ]) || room.monsters.iter().enumerate().any(|(i, m)| m.ordinal != i as u32
+            || m.boss != matches!(i, 7 | 8) || m.nonblocking != (i >= 8)
+            || m.ai_character || m.champion || m.deferred_parent.is_some())
+        || !room.monsters[8].cinematic_retirement || !room.monsters[9].cinematic_retirement
+    {
+        return false;
+    }
+    let Ok(action) = cinematic::map_action(scene, path, tokens) else { return false };
+    let fields: Vec<_> = sections(&action).collect();
+    let blocks: Vec<_> = fields.split_inclusive(|(tag, _)| matches!(*tag, "[/TRIGGER]" | "[/BEHAVIOR]")).collect();
+    let [start, intro, trigger, outro] = blocks.as_slice() else { return false };
+    let (Some(opening), Some(ending)) = (movie(intro), movie(outro)) else { return false };
+    if !startup(start) || integer(opening) != Some(14835) || integer(ending) != Some(14836)
+        || defeated(trigger, 1, 0) != Some(107009939)
+    {
+        return false;
+    }
+    let Ok(opening) = cinematic::read_movie(scene, opening) else { return false };
+    let Ok(ending) = cinematic::read_movie(scene, ending) else { return false };
+    cinematic::matches_sequence(&opening, room.map, &[]).unwrap_or(false)
+        && quest_5945_movie_matches(room, &ending)
+}
+
+pub(super) fn quest_5945_movie_matches(room: &super::Room, ending: &[Token]) -> bool {
+    cinematic::matches_cast(ending, room, 7,
+            &[(0, true), (1, true), (2, true), (3, true), (4, true), (5, true), (6, true), (8, false), (9, false)]).unwrap_or(false)
+        && cinematic::matches_sequence(ending, room.map,
+            &[(0, true), (1, true), (3, true), (2, true), (6, true), (5, true), (4, true), (9, false), (8, false)]).unwrap_or(false)
+}
+
 pub(super) fn interpret(
     scene: &mut super::maps::SceneScripts<'_>,
     path: &str,
@@ -471,6 +513,32 @@ fn death_sweep(blocks: &[&[Field<'_>]], actors: &[Monster]) -> Option<(Vec<u32>,
         }
     }
     None
+}
+
+// Q6209 两个相邻房的同版清场电影，严格核对怪物队伍清零的启用与关闭动作。
+pub(super) fn adjacent_hunt_movie(
+    scene: &mut super::maps::SceneScripts<'_>, path: &str, tokens: &[Token], opening: Option<i32>, ending: i32,
+) -> Result<()> {
+    let action = cinematic::map_action(scene, path, tokens)?;
+    let fields: Vec<_> = sections(&action).collect();
+    let blocks: Vec<_> = fields.split_inclusive(|(tag, _)| matches!(*tag, "[/TRIGGER]" | "[/BEHAVIOR]")).collect();
+    let (trigger, behavior, index) = match (opening, blocks.as_slice()) {
+        (None, [trigger, behavior]) => (*trigger, *behavior, 0),
+        (Some(id), [start, intro, trigger, behavior])
+            if startup(start) && movie(intro).and_then(integer) == Some(id) => (*trigger, *behavior, 1),
+        _ => bail!("剧情回访清场电影链不符"),
+    };
+    ensure!(matches!(trigger, [
+        ("[TRIGGER]", []), ("[ENABLE]", [on]), ("[CHECK TIME]", [time]), ("[WHICH MONSTER]", []),
+        ("[CHECKUP]", []), ("[IS TEAM]", [team]), ("[/IS TEAM]", []), ("[/CHECKUP]", []),
+        ("[CHECKED NO]", []), ("[<=]", [count]), ("[DO BEHAVIOR]", [owner, command]), ("[/TRIGGER]", []),
+    ] if word(on) == Some("ON") && integer(time) == Some(100) && word(team) == Some("MONSTER TEAM")
+        && integer(count) == Some(0) && word(owner) == Some("ME") && integer(command) == Some(index))
+        && matches!(behavior, [("[BEHAVIOR]", []), ("[SET TRIGGER ENABLE]", [trigger, off]),
+            ("[CINEMATIC]", [id]), ("[/BEHAVIOR]", [])] if integer(trigger) == Some(index)
+                && word(off) == Some("OFF") && integer(id) == Some(ending)),
+        "剧情回访怪物队伍清零动作不符");
+    Ok(())
 }
 
 pub(super) fn startup(trigger: &[Field<'_>]) -> bool {
