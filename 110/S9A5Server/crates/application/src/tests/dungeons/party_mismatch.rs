@@ -53,37 +53,49 @@ fn v50_white_sea_party_mismatch_keeps_town_role_and_original_session() -> anyhow
     s.loc.town = 168;
     s.loc.area = 5;
     let before = s.clone();
+    let mut recent = crate::replay::RecentRequests::default();
     let mut previous = None;
-    for (channel, len, dungeon, kind) in [
+    for (seq, (channel, len, dungeon, kind)) in (40..).zip([
         (11, 15, 100003312, 18),
         (11, 15, 100003318, 19),
         (19, 24, 100003312, 18),
-    ] {
+    ]) {
         s.channel = channel;
         let body = request(len, dungeon, kind);
-        let (out, facts) = crate::diagnostics::observe(|| app.dispatch(&mut s, 12, &body, 100));
-        let out = out?;
-        assert_eq!(out.len(), 2);
-        assert_eq!(out[0], a(12, [0, 19, 0]));
-        let notice = &out[1];
-        assert_eq!((notice.kind, notice.id, notice.body.len()), (0, 488, 19));
-        assert_eq!(notice.body[0], 0);
-        assert_eq!(u32at(&notice.body, 1)?, 14);
-        assert_eq!(previous.get_or_insert_with(|| notice.clone()), notice);
-        assert_eq!(
-            (facts.commits, facts.rollbacks, facts.transaction_failures),
-            (0, 0, 0)
-        );
-        assert_eq!(s.town_position(), before.town_position());
-        assert_eq!(s.binding, before.binding);
-        assert_eq!(s.island, before.island);
-        assert_eq!(s.solo_choices(), before.solo_choices());
-        assert!(s.solo.is_none() && s.pending_island.is_none());
-        assert!(app.db.resume(id)?.is_none());
-        assert_eq!(app.db.assets(id)?, assets);
-        assert_eq!(app.entry_quest_states(id)?, quests);
+        for now in [100, 101] {
+            let (out, facts) =
+                crate::diagnostics::observe(|| recent.dispatch(&app, &mut s, 12, seq, &body, now));
+            let out = out?;
+            assert_eq!(out.len(), 2);
+            assert_eq!(out[0], a(12, [0, 19, 0]));
+            let notice = &out[1];
+            assert_eq!((notice.kind, notice.id, notice.body.len()), (0, 488, 19));
+            assert_eq!(notice.body[0], 0);
+            assert_eq!(u32at(&notice.body, 1)?, 14);
+            assert_eq!(previous.get_or_insert_with(|| notice.clone()), notice);
+            assert_eq!(
+                (facts.commits, facts.rollbacks, facts.transaction_failures),
+                (0, 0, 0)
+            );
+            assert!(!facts.replayed);
+            assert_eq!(s.town_position(), before.town_position());
+            assert_eq!(s.binding, before.binding);
+            assert_eq!(s.island, before.island);
+            assert_eq!(s.solo_choices(), before.solo_choices());
+            assert!(s.solo.is_none() && s.pending_island.is_none());
+            assert!(app.db.resume(id)?.is_none());
+            assert_eq!(app.db.assets(id)?, assets);
+            assert_eq!(app.entry_quest_states(id)?, quests);
+        }
     }
     s.channel = 11;
+    let mut different_body = request(15, 100003312, 18);
+    different_body[0] ^= 1;
+    assert!(
+        recent
+            .dispatch(&app, &mut s, 12, 40, &different_body, 102)?
+            .is_empty()
+    );
     let ask = request(7, 100003312, 18);
     for i in [0, 1, 2, 13, 18, 19, 21, 22, 23, 25, 32, 37] {
         let mut invalid = ask.clone();
@@ -101,7 +113,45 @@ fn v50_white_sea_party_mismatch_keeps_town_role_and_original_session() -> anyhow
     }
     s.loc.area = 7;
     assert!(app.dispatch(&mut s, 12, &ask, 102)?.is_empty());
+    // 同一序号和原正文在不再满足原待机区时须走当前分派。
+    let original = request(15, 100003312, 18);
+    assert!(
+        recent
+            .dispatch(&app, &mut s, 12, 40, &original, 102)?
+            .is_empty()
+    );
     assert_eq!(s.island, before.island);
     assert_eq!(app.db.assets(id)?, assets);
+
+    // 独立白海候选基线使用已装配的普通入口，确认正常选图及成功回执仍可重放。
+    let ordinary = app
+        .resources
+        .solo_dungeons
+        .values()
+        .flatten()
+        .find(|route| {
+            route.tutorial.is_none()
+                && route.story_quest().is_none()
+                && route.storm().is_none()
+                && !route.has_entry_quests()
+                && route.matches_selection(0)
+                && route.allows_entry(role.level, &quests.0, &quests.1)
+        })
+        .expect("需要已装配且角色可选的普通副本");
+    s.loc.town = ordinary.town;
+    s.loc.area = ordinary.area;
+    let opened = recent.dispatch(&app, &mut s, 15, 43, &[0; 4], 103)?;
+    assert!(opened.contains(&a(15, [1])) && opened.iter().any(|p| p.kind == 0 && p.id == 5));
+    assert_eq!(s.scene, Scene::SoloSelection);
+    assert!(s.solo_choices().contains(&ordinary.id));
+    let choices = s.solo_choices().to_vec();
+    assert_eq!(
+        recent.dispatch(&app, &mut s, 15, 43, &[0; 4], 104)?,
+        [a(15, [1])]
+    );
+    assert_eq!(s.solo_choices(), choices.as_slice());
+    assert!(s.solo.is_none() && app.db.resume(id)?.is_none());
+    assert_eq!(app.db.assets(id)?, assets);
+    assert_eq!(app.entry_quest_states(id)?, quests);
     Ok(())
 }

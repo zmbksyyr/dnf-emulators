@@ -115,7 +115,7 @@ fn v50_borderline_buff_rejects_without_writes_before_join_quest() -> anyhow::Res
     let role = serde_json::to_vec(&app.db.get(id)?)?;
     let assets = app.db.assets(id)?;
     let quests = app.db.quest_progress(id, app.quest_progress_ids())?;
-    for seq in [14, 15] {
+    for seq in [14, 14, 15] {
         let (packets, facts) = crate::diagnostics::observe(|| client.dispatch(&app, 12, seq, &party, 106));
         let packets = packets?;
         assert_eq!(packets.len(), 2);
@@ -125,6 +125,7 @@ fn v50_borderline_buff_rejects_without_writes_before_join_quest() -> anyhow::Res
         assert_eq!(prompt.body[0], 0);
         assert_eq!(u32at(&prompt.body, 1)?, 33);
         assert_eq!((facts.commits, facts.rollbacks, facts.transaction_failures), (0, 0, 0));
+        assert!(!facts.replayed);
         assert_eq!(client.session.scene, before.scene);
         assert_eq!(client.session.town_position(), before.town_position());
         assert_eq!(client.session.selected, before.selected);
@@ -133,6 +134,10 @@ fn v50_borderline_buff_rejects_without_writes_before_join_quest() -> anyhow::Res
         assert_eq!(client.session.island, before.island);
         assert!(client.session.solo.is_none() && client.session.pending_island.is_none());
     }
+    // 原序号重发不能继承已经失效的招募区拒绝回执。
+    client.session.channel = 11;
+    assert!(client.dispatch(&app, 12, 14, &party, 106)?.is_empty());
+    client.session.channel = 95;
     let mut different = client.session.clone();
     different.channel = 11;
     assert!(app.dispatch(&mut different, 12, &party, 106)?.is_empty());

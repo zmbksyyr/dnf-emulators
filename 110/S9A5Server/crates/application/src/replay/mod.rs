@@ -145,6 +145,14 @@ impl RecentRequests {
         {
             self.pending_walk = None;
         }
+        // 高阶建队的特定拒绝没有提交队伍，重传按当前资格重新生成失败确认及提示。
+        if op == wire::CmdPacketType::SET_PARTY_INFO as u16
+            && matches!(packets.as_slice(), [ack, notice]
+                if ack.kind == 1 && ack.id == op && ack.body == [0, 19, 0]
+                    && notice.kind == 0 && notice.id == wire::NotiPacketType::SERVER_NOTICE_MESSAGE as u16)
+        {
+            return Ok(packets);
+        }
         // 物品移动、买卖或取消选图可能静默返回，只有成功应答才占用序号。
         if matches!(op, 19 | 21 | 22 | 132)
             && !packets
