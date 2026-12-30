@@ -1,6 +1,7 @@
 mod accounts;
 mod auction;
 mod characters;
+mod collection_box;
 mod consumables;
 mod dungeons;
 mod equipment;
@@ -48,7 +49,7 @@ pub(crate) fn login(app: &App, ch: u8, slot: u16) -> (Session, Vec<Packet>) {
     let selected = dispatch(app, &mut s, 4, &slot.to_le_bytes());
     assert_eq!(
         selected.iter().find(|p| p.id == 1370).unwrap().body,
-        if s.role.as_ref().unwrap().created { 0u32 } else { 110u32 }.to_le_bytes()
+        u32::from(s.role.as_ref().unwrap().story_digest_level.unwrap_or(0)).to_le_bytes()
     );
     let v = dispatch(app, &mut s, 666, &[]);
     (s, v)

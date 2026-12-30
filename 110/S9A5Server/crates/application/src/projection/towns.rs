@@ -84,8 +84,16 @@ pub(crate) fn enter(
     if !r.skipped_cinematics.is_empty() {
         out.push(wire::settings::skipped_cinematics(r)?);
     }
+    out.push(character::story_digest(r.story_digest_level.unwrap_or(0)));
+    if !r.read_synopses.is_empty() {
+        out.push(wire::settings::read_synopses(&r.read_synopses)?);
+    }
     for base in &t.town {
-        if base.id == 1352 {
+        if base.id == 1352
+            || (base.kind == 0 && base.id == 1370)
+            || (base.kind == 0 && base.id == wire::NotiPacketType::SYNOPSIS_TABLE_INFO as u16)
+            || (base.kind, base.id) == (0, wire::NotiPacketType::DUNGEON_AND_LIFE_NPC as u16)
+        {
             continue;
         }
         let mut p = base.clone();
@@ -105,6 +113,9 @@ pub(crate) fn enter(
             _ => {}
         }
         out.push(p)
+    }
+    if r.dungeon_life_opening_seen {
+        out.push(wire::settings::dungeon_life_opening());
     }
     Ok(out)
 }

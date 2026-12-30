@@ -135,6 +135,7 @@ pub mod mailbox {
 
 pub mod settings {
     pub use crate::{builders::settings::*, parsers::settings::*};
+    pub const SYNOPSIS_READ: u16 = super::CmdPacketType::SYNOPSIS_READ as u16;
 }
 
 pub mod shop {
