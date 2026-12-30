@@ -14,7 +14,14 @@ function handle(s, pkt) {
   const wire = pkt.u8();
   const r = require('consumable').use(s, slot, wire);
   if (!r.ok) {
-    log.info('USE_STACKABLE fail slot=' + slot + ' wire=' + wire + (r.reason ? ' reason=' + r.reason : ''));
+    const extra = [];
+    if (r.itemId !== undefined) extra.push('item=' + r.itemId);
+    if (r.count !== undefined) extra.push('count=' + r.count);
+    if (r.minLv !== undefined) extra.push('lv=' + r.lv + '<' + r.minLv);
+    if (r.coolLeftMs !== undefined) extra.push('cool=' + r.coolKey + ':' + r.coolLeftMs + 'ms');
+    if (r.remain !== undefined) extra.push('fatigueRemain=' + r.remain + '>' + r.maxRemain);
+    log.warn('USE_STACKABLE fail slot=' + slot + ' wire=' + wire + ' reason=' + (r.reason || 'unknown')
+      + ' inDungeon=' + require('proto').inDungeon(s) + (extra.length ? ' ' + extra.join(' ') : ''));
     s.reply(47, writer().u8(0).u8(19).u8(wire));
     return;
   }
