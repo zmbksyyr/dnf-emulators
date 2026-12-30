@@ -42,7 +42,7 @@ public static class LocalBuffRegistrationModule
     {
         if(account.Selected is not {Gameplay.BuffRegistration.Items.Count:>0} selected||!LocalEntryRules.Owns(account,session.Id))return null;
         assets??=session.Snapshot.Get<LocalAssetsSnapshot>();
-        return assets?.BelongsTo(account)==true?Equipment(LocalBuffRegistrationRules.Slots(selected,assets,DateTimeOffset.UtcNow.ToUnixTimeSeconds()),client110):null;
+        return assets?.BelongsTo(account)==true?Equipment(LocalBuffRegistrationRules.Slots(selected,assets,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),client110),client110):null;
     }
     // The party host queues each recipient's frames directly, outside ProjectionHandler.
     // Mode1 has rebuilt the actor and N14 has replaced the worn objects. Rebind the
@@ -79,10 +79,8 @@ public static class LocalBuffRegistrationModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var dto=LocalBuffRegistrationPackets.Read(packet.Body);
-            // 110CN 新增 1 项背包枚举，空背包哨兵值（选技能 / 取消登记）从 49 变为 50。
-            byte normalizedList=context.Client110Bridge&&dto.List==LocalBuffRegistrationPackets.Client110NoList&&dto.Slot==ushort.MaxValue
-                ?LocalBuffRegistrationRules.NoList:dto.List;
-            var result=await context.Session.SubmitAsync(new LocalBuffRegistrationCommand(dto.Skill,dto.Part,normalizedList,dto.Slot),token);
+            var command=new LocalBuffRegistrationCommand(dto.Skill,dto.Part,dto.List,dto.Slot){Client110=context.Client110Bridge};
+            var result=await context.Session.SubmitAsync(command,token);
             var outcome=result.Outcome as LocalGameplayOutcome??throw new ProtocolException("Buff registration omitted its owner outcome");
             if(outcome.Result==LocalGameplayStatus.LeaseLost)throw new ProtocolException("Buff registration owner is retired");
             bool accepted=outcome.Result is LocalGameplayStatus.Accepted or LocalGameplayStatus.Unchanged;
@@ -92,7 +90,7 @@ public static class LocalBuffRegistrationModule
                 accepted?LocalBuffRegistrationPackets.Accepted():LocalBuffRegistrationPackets.Rejected()),token);
             if(outcome.Account.Selected is {} character&&outcome.Assets is {} assets&&assets.Current(outcome.Account))
             {
-                var slots=LocalBuffRegistrationRules.Slots(character,assets,clock().ToUnixTimeSeconds());
+                var slots=LocalBuffRegistrationRules.Slots(character,assets,clock().ToUnixTimeSeconds(),context.Client110Bridge);
                 await Restore(context,packet.Sequence,character,slots,token);
                 var proj=sent.GetOrCreateValue(context.Session);
                 proj.Last=new(outcome.Account.OwnerGuid,outcome.Account.Epoch,character.Id,assets.Revision);
@@ -112,7 +110,7 @@ public static class LocalBuffRegistrationModule
             "Buff selection must reference a learned active skill"=>"请选择已经学习的主动技能。",
             "Unsupported buff registration part"=>"该部位无法进行BUFF强化登记。",
             "Buff selection changed; refresh the registered equipment"=>"已选技能发生变化，请刷新登记装备。",
-            "Registered equipment source is unavailable or has another part"=>"请选择当前背包或穿戴栏内与该部位匹配的装备。",
+            "Registered equipment source is unavailable or has another part"=>"请选择当前角色背包、个人金库或穿戴栏内与该部位匹配的装备。",
             _=>"当前无法完成BUFF强化登记。"
         };
     private sealed class ProjectionHandler(IFrameHandler inner,ConditionalWeakTable<GameSession,Projection> sent,Func<DateTimeOffset> clock):IFrameHandler
@@ -147,7 +145,7 @@ public static class LocalBuffRegistrationModule
             }
             else if(!sameOwner)
             {
-                var slots=LocalBuffRegistrationRules.Slots(character,assets,clock().ToUnixTimeSeconds());
+                var slots=LocalBuffRegistrationRules.Slots(character,assets,clock().ToUnixTimeSeconds(),context.Client110Bridge);
                 await Restore(context,packet.Sequence,character,slots,token);
                 projection.LastSlots=slots;
             }
@@ -155,7 +153,7 @@ public static class LocalBuffRegistrationModule
                 &&(sourceRefreshed||actorRebuilt||last!.Revision!=stamp.Revision||packet.Opcode is 19 or 20 or 37))
             {
                 long now=clock().ToUnixTimeSeconds();
-                var currentSlots=LocalBuffRegistrationRules.Slots(character,assets,now);
+                var currentSlots=LocalBuffRegistrationRules.Slots(character,assets,now,context.Client110Bridge);
                 // N13 全量重建或 N14 原地更新后，即使位置相同也需要重新关联技能。
                 // 等最后一帧物品发完再恢复一次，N1361 自带完整部位，无需再发 N1360。
                 if(sourceRefreshed&&registration.Skill!=0)
@@ -249,7 +247,7 @@ public static class LocalBuffRegistrationModule
             ushort skillId=targetChar.Gameplay.BuffRegistration?.Skill??0;
             if(skillId!=0&&!targetChar.Gameplay.Skills.Any(s=>s.Id==skillId&&s.Level>0))
                 skillId=0;
-            var slots=LocalBuffRegistrationRules.Slots(targetChar,targetAssets,now);
+            var slots=LocalBuffRegistrationRules.Slots(targetChar,targetAssets,now,client110:true);
             var entries=new List<Client110OtherBuffSwapEntry>(slots.Length);
             var specialItems=targetChar.Gameplay.SpecialAssets.Items;
             var ordinaryItems=LocalItemRules.All(targetAssets);
