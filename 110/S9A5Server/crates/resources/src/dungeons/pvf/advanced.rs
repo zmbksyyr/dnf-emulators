@@ -4,6 +4,7 @@ use crate::TownSpawn;
 
 #[cfg(test)]
 mod tests;
+pub mod white_cloud;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {

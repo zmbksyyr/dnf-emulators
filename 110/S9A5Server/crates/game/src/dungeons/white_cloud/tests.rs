@@ -1,0 +1,180 @@
+//! 高级入口复核所需的现有通用战局保护回归，使用合成数据。
+use super::super::*;
+
+#[test]
+fn white_cloud_shared_run_rejects_duplicate_and_stale_objects_on_revisit() -> Result<()> {
+    let dungeon = SoloDungeon::parse(
+        br#"{"id":17,"town":1,"area":0,"allow_backtracking":true,"rooms":[
+            {"cell":[0,0],"map":100,"monsters":[
+                {"ordinal":0,"template":12,"level":1},
+                {"ordinal":1,"template":12,"level":1}]},
+            {"cell":[1,0],"map":101},
+            {"cell":[2,0],"map":102,"monsters":[
+                {"ordinal":0,"template":13,"level":1,"boss":true}]}]}"#,
+        &resources::items::ItemCatalog::default(),
+    )?;
+    let mut run = Run::new(100, 10, &dungeon);
+    let keys = run.keys().to_vec();
+    assert_ne!(keys[0], keys[1]);
+    assert!(run.kill(&dungeon, keys[0], 11, false, false).is_err());
+    assert!(run.confirm_loaded());
+    let other = Run::new(500, 11, &dungeon);
+    assert!(!keys.contains(&other.keys()[0]));
+    assert!(
+        run.kill(&dungeon, other.keys()[0], 11, false, false)
+            .is_err()
+    );
+
+    assert!(
+        !run.kill(&dungeon, keys[0], 12, false, false)?
+            .unwrap()
+            .cleared
+    );
+    let after_first = run.clone();
+    assert!(run.kill(&dungeon, keys[0], 13, false, false)?.is_none());
+    assert_eq!(run, after_first);
+    assert!(!run.defeated_actor(keys[1]));
+    assert!(run.walk(&dungeon, [1, 0]).is_err());
+    assert!(
+        !run.kill(&dungeon, keys[1], 14, false, false)?
+            .unwrap()
+            .cleared
+    );
+    assert!(run.settle(&dungeon).is_err());
+
+    run.walk(&dungeon, [1, 0])?;
+    assert!(run.confirm_loaded());
+    assert!(run.kill(&dungeon, keys[0], 15, false, false).is_err());
+    run.walk(&dungeon, [0, 0])?;
+    let mut run: Run = serde_json::from_slice(&serde_json::to_vec(&run)?)?;
+    run.resume(&dungeon, 16)?;
+    assert!(!run.loaded);
+    assert!(run.confirm_loaded());
+    assert_eq!(run.keys(), keys.as_slice());
+    for key in keys {
+        assert!(run.defeated_actor(key));
+        assert!(run.kill(&dungeon, key, 17, false, false)?.is_none());
+    }
+
+    run.walk(&dungeon, [1, 0])?;
+    assert!(run.confirm_loaded());
+    run.walk(&dungeon, [2, 0])?;
+    assert!(run.confirm_loaded());
+    assert!(run.settle(&dungeon).is_err());
+    let boss = run.keys()[0];
+    assert!(run.kill(&dungeon, boss, 18, false, false)?.unwrap().cleared);
+    let before = run.clone();
+    assert_eq!(run.settle(&dungeon)?, 18);
+    before.require_new_settlement(&run)?;
+    assert!(run.kill(&dungeon, boss, 19, false, false)?.is_none());
+    assert!(run.require_new_settlement(&run).is_err());
+    Ok(())
+}
+
+use super::{Battle, Defeated, Progress};
+use resources::{dungeons::DungeonLoader, pvf::Archive};
+
+#[test]
+#[ignore = "需要本版原始资源"]
+fn v50_white_cloud_keeps_progress_on_original_battle_and_requires_real_boss() -> Result<()> {
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let mut loader = DungeonLoader::new(&mut archive, None, None);
+    for (difficulty, score, required) in [(0, 190, 3usize), (1, 165, 4), (2, 150, 5)] {
+        let rule = loader.white_cloud_objectives(difficulty)?;
+        let battle = Battle {
+            run: 201,
+            character: 7,
+            dungeon: 100003312,
+            difficulty,
+            members: 1,
+        };
+        let mut progress = Progress::start(&rule, battle)?;
+        let event = |template: u32| {
+            let t = &rule.targets[&template];
+            Defeated {
+                map: t.map,
+                ordinal: t.ordinal,
+            }
+        };
+        let boss = event(109015745);
+        let intrusion = event(109015770);
+        let first = event(109015750);
+        for invalid in [
+            Battle { run: 202, ..battle },
+            Battle {
+                character: 9,
+                ..battle
+            },
+            Battle {
+                difficulty: (difficulty + 1) % 3,
+                ..battle
+            },
+            Battle {
+                members: 0,
+                ..battle
+            },
+            Battle {
+                members: 2,
+                ..battle
+            },
+            Battle {
+                dungeon: 100003942,
+                ..battle
+            },
+        ] {
+            assert!(progress.defeat(&rule, invalid, first).is_err());
+        }
+        for invalid in [
+            boss,
+            intrusion,
+            Defeated {
+                map: 100008767,
+                ordinal: 0,
+            },
+            Defeated {
+                ordinal: u32::MAX,
+                ..first
+            },
+        ] {
+            assert!(progress.defeat(&rule, battle, invalid).is_err());
+        }
+        assert_eq!(progress.gauge(), 0);
+        for (n, template) in [109015750, 109015755, 109015760, 109015765, 109015770]
+            .into_iter()
+            .take(required)
+            .enumerate()
+        {
+            assert!(progress.defeat(&rule, battle, event(template))?);
+            assert_eq!(progress.gauge(), (n as u32 + 1) * score);
+            assert!(!progress.cleared());
+            let previous = progress.clone();
+            assert!(!progress.defeat(&rule, battle, event(template))?);
+            assert_eq!(previous, progress);
+            progress = serde_json::from_slice(&serde_json::to_vec(&progress)?)?;
+            progress.validate(&rule, battle)?;
+            let mut early = progress.clone();
+            early.cleared = true;
+            assert!(early.validate(&rule, battle).is_err());
+            let mut wrong = progress.clone();
+            wrong.gauge = 0;
+            assert!(wrong.validate(&rule, battle).is_err());
+            if n + 1 < required {
+                assert!(progress.defeat(&rule, battle, boss).is_err());
+            }
+        }
+        let mut repeated = progress.clone();
+        repeated.defeated.push(first);
+        assert!(repeated.validate(&rule, battle).is_err());
+        assert_eq!(progress.gauge(), rule.maximum);
+        assert!(progress.defeat(&rule, battle, boss)?);
+        assert!(progress.cleared());
+        let after = progress.clone();
+        assert!(!progress.defeat(&rule, battle, boss)?);
+        if required < 5 {
+            assert!(progress.defeat(&rule, battle, intrusion).is_err());
+        }
+        assert_eq!(progress, after);
+        progress.validate(&rule, battle)?;
+    }
+    Ok(())
+}
