@@ -142,7 +142,8 @@ function transfer(src, srcSlot, dst, dstSlot, count, expectItem) {
     if (m === total) src.remove(srcSlot); else a.count = total - m;
     return m;
   }
-  // 交换：只允许整格
+  // 交换：仅限同一容器内整格交换（DNF.exe sub_4B4700 0x4b481a：跨空间移动目标格有不同物品时直接返回 0，不支持交换）
+  if (src.wire !== dst.wire) return 0;
   if (n !== total && !eq) return 0;
   if (!src.valid(srcSlot, b.itemId)) return 0;
   const vb = I.copyFields(b);
