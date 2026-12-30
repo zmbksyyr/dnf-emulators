@@ -4,6 +4,8 @@ use game::inventory::{BAG_QUEST_SLOTS, Container};
 use resources::dungeons::{PvfDungeon, SoloDungeon};
 use wire::a;
 
+mod quest_book;
+
 #[test]
 fn batch_refresh_requires_a_committed_book_and_never_changes_it() -> Result<()> {
     let mut app = App::fixture(std::path::Path::new(":memory:"), None)?;

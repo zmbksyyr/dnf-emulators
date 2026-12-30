@@ -97,7 +97,22 @@ impl App {
             let mut consumed = Vec::new();
             let saved = match op {
                 31 => tx.accept_quest(entry.id, entry.requires)?,
-                32 => tx.record_progress(entry.id, Progress::abandon)?,
+                32 => {
+                    if session.scene != Scene::Town
+                        && let Some(run) = &session.solo
+                    {
+                        let route = self.frozen_solo_route(run).context("缺少当前战局路线")?;
+                        ensure!(route.story_quest() != Some(quest.into()), "当前剧情任务须先离场后放弃");
+                        let (completed, mut active) = self.quest_lists(&role, &states)?;
+                        // 仅比较任务许可变化，角色等级和名望与本次放弃无关。
+                        if route.allows_entry_with_fame(u8::MAX, &completed, &active, u32::MAX) {
+                            active.retain(|&id| id != u32::from(quest));
+                            ensure!(route.allows_entry_with_fame(u8::MAX, &completed, &active, u32::MAX),
+                                "放弃后无法恢复当前战局的任务条件");
+                        }
+                    }
+                    tx.record_progress(entry.id, Progress::abandon)?
+                }
                 33 if used_item.is_some() => {
                     let template = used_item.context("缺少任务使用道具")?;
                     let assets = tx.assets()?;
@@ -365,7 +380,7 @@ impl App {
                 && (!self.resources.solo_dungeons.is_empty() || self.resources.arbitrator_menu.is_some())
                 && ((session.scene == Scene::Town && matches!(op, 31 | 32 | 34))
                     || (range_target && op == 33)
-                    || (settled && matches!(op, 31 | 34)));
+                    || (settled && matches!(op, 31 | 32 | 34)));
             let gate_fame = refresh_permissions
                 && (self.arbitrator_menu_here(&next, None).is_some()
                     || self.solo_routes_here(&next, None).iter().any(|route| route.minimum_fame != 0));

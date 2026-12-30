@@ -107,7 +107,7 @@ impl App {
                     "不在任务绑定的迷宫或交付 NPC 房间"
                 );
             }
-        } else if session.scene == Scene::Solo && !dungeon_claim {
+        } else if session.scene == Scene::Solo && !dungeon_claim && !delivery_inventory_request(definition, op, body) {
             let run = session.solo.as_ref().context("缺少接续剧情的战局")?;
             let previous = self
                 .resources

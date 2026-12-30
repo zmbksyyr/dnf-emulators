@@ -69,8 +69,11 @@ fn skill_switch_selection_requires_current_learned_skill_and_refreshes_empty_lis
     assert_eq!(s.switch_skill, Some(48));
     let mut wrong = s.clone();
     wrong.scene = crate::session::Scene::SoloSelection;
-    assert!(app.dispatch(&mut wrong, OP, &REQUEST, 4)?.is_empty());
+    check(&app.dispatch(&mut wrong, OP, &REQUEST, 4)?, true)?;
     assert_eq!(wrong.switch_skill, Some(48));
+    assert!(app.dispatch(&mut wrong, 483, &[0, 1], 4)?.is_empty());
+    wrong.role = Some(app.db.get(3)?.into());
+    assert!(app.dispatch(&mut wrong, OP, &REQUEST, 4)?.is_empty());
     check_skill_state(&app, &s, &learned)?;
 
     // 重选清除旧连接绑定选择；其他分支不能使用同号技能的旧选择。
@@ -1008,19 +1011,24 @@ fn skill_shortcut_refresh_rejects_unbound_scenes_shapes_and_unavailable_skill_pa
     }
     let mut unauthenticated = Session::new(11, 33102);
     assert!(app.dispatch(&mut unauthenticated, 778, &body, 2)?.is_empty());
+    let expected = [wire::character::skill_book(&before, &app.resources.catalog)?, wire::a(778, [1, 0, 0, 0, 0])];
     let (mut other_channel, _) = login(&app, 91, 3);
-    assert!(app.dispatch(&mut other_channel, 778, &body, 2)?.is_empty());
+    assert_eq!(app.dispatch(&mut other_channel, 778, &body, 2)?, expected);
+    assert!(app.dispatch(&mut other_channel, 483, &[0, 1], 2)?.is_empty());
     check_skill_state(&app, &other_channel, &before)?;
     let binding = s.role.clone();
     s.role = Some(app.db.get(2)?.into());
     assert!(app.dispatch(&mut s, 778, &body, 2)?.is_empty());
     s.role = binding;
     s.tutorial_skip = Some(1);
-    assert!(app.dispatch(&mut s, 778, &body, 2)?.is_empty());
+    assert_eq!(app.dispatch(&mut s, 778, &body, 2)?, expected);
     s.tutorial_skip = None;
-    for scene in [crate::session::Scene::Selection, crate::session::Scene::Gate, crate::session::Scene::Training] {
+    s.scene = crate::session::Scene::Selection;
+    assert!(app.dispatch(&mut s, 778, &body, 2)?.is_empty());
+    for scene in [crate::session::Scene::Gate, crate::session::Scene::Training] {
         s.scene = scene;
-        assert!(app.dispatch(&mut s, 778, &body, 2)?.is_empty());
+        assert_eq!(app.dispatch(&mut s, 778, &body, 2)?, expected);
+        assert!(app.dispatch(&mut s, 483, &[0, 1], 2)?.is_empty());
     }
     s.scene = crate::session::Scene::Town;
     check_skill_state(&app, &s, &before)?;

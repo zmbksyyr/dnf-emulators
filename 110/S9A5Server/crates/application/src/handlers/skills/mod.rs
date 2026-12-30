@@ -20,6 +20,11 @@ impl Session {
             && self.role.as_ref().is_some_and(|role| self.selected == Some(role.id))
     }
 
+    fn has_skill_character(&self, id: u16) -> bool {
+        self.account.is_some() && self.selected == Some(id)
+            && self.role.as_ref().is_some_and(|role| role.id == id)
+    }
+
     pub(crate) fn skill_request(
         &mut self,
         id: u16,
@@ -54,7 +59,7 @@ impl Session {
             }
             1421 => {
                 crate::diagnostics::route("skill_switch_selection");
-                if !self.can_reset_skills() {
+                if !self.has_skill_character(id) {
                     crate::diagnostics::reject("validate", "wrong_scene");
                     return Ok(Vec::new());
                 }
@@ -87,20 +92,12 @@ impl Session {
                 packets
             }
             wire::character::SKILL_QUICK_SLOT_SORT => {
-                if !self.can_reset_skills()
-                    || self.selected != Some(id)
-                    || self.account.is_none()
-                    || self.tutorial_skip.is_some()
-                {
+                if !self.has_skill_character(id) {
                     crate::diagnostics::reject("validate", "wrong_scene");
                     return Ok(Vec::new());
                 }
                 crate::diagnostics::parsed(shortcut_refresh(b))?;
                 let role = db.get(id)?;
-                if role.pending_tutorial.is_some() {
-                    crate::diagnostics::reject("validate", "wrong_scene");
-                    return Ok(Vec::new());
-                }
                 // 已证形态只读回当前技能页，重复请求也重新读取持久状态。
                 let packets = vec![skills::book(&role, c)?, skills::shortcut_refreshed()];
                 self.refresh_role(role);

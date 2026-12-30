@@ -58,7 +58,6 @@ fn story_digest_persists_actual_viewed_level_across_reselection() -> anyhow::Res
     app.dispatch(&mut s, 1, b"\x05\0\0\x0010001", 1)?;
     assert!(app.dispatch(&mut s, OP, &[], 1)?.is_empty());
     select(&mut s, 1, 0)?;
-    assert!(app.dispatch(&mut s, OP, &[], 1)?.is_empty());
     assert_eq!(app.db.get(id)?.story_digest_level, None);
     enter(&mut s, 0, 2)?;
     assert!(!app.dispatch(&mut s, 666, &[], 2)?.iter().any(|p| p.kind == 0 && p.id == 1370));
@@ -66,6 +65,7 @@ fn story_digest_persists_actual_viewed_level_across_reselection() -> anyhow::Res
     let quests = app.db.quest_progress(id, app.quest_progress_ids())?;
     let mut wrong = s.clone();
     wrong.scene = crate::session::Scene::SoloSelection;
+    wrong.selected = Some(other);
     assert!(app.dispatch(&mut wrong, OP, &[], 2)?.is_empty());
     assert!(app.dispatch(&mut s, OP, &[0], 2).is_err());
     assert_eq!(app.db.get(id)?.story_digest_level, None);
@@ -77,18 +77,20 @@ fn story_digest_persists_actual_viewed_level_across_reselection() -> anyhow::Res
     assert_eq!(app.db.get(id)?.story_digest_level, None);
     db.execute_batch("DROP TRIGGER fail_story_digest")?;
     drop(db);
+    s.scene = crate::session::Scene::SoloSelection;
     assert!(app.dispatch(&mut s, OP, &[], 3)?.is_empty());
     assert_eq!(app.db.get(id)?.story_digest_level, Some(17));
     let (reply, writes) = store::observe_writes(|| app.dispatch(&mut s, OP, &[], 3));
     assert!(reply?.is_empty());
     assert_eq!(writes.commits, 0);
+    s.scene = crate::session::Scene::Town;
 
     set_level(19)?;
     app.dispatch(&mut s, 7, &[], 4)?;
     select(&mut s, 1, 17)?;
     assert!(app.dispatch(&mut s, OP, &[], 4)?.is_empty());
-    assert_eq!(app.db.get(id)?.story_digest_level, Some(17));
-    enter(&mut s, 17, 4)?;
+    assert_eq!(app.db.get(id)?.story_digest_level, Some(19));
+    enter(&mut s, 19, 4)?;
     // 模拟角色已经升级但旧会话快照尚未更新，读取须使用持久角色实际等级。
     set_level(26)?;
     assert_eq!(s.role.as_ref().unwrap().level, 19);

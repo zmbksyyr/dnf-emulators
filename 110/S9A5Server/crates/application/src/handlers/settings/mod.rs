@@ -11,10 +11,7 @@ mod collection_box;
 impl App {
     fn mark_synopsis_read(&self, s: &mut Session, synopsis: u32) -> Result<Vec<Packet>> {
         self.check_account(s)?;
-        ensure!(
-            s.account.is_some() && s.scene == Scene::Town,
-            "梗概阅读需要已选角色的城镇状态"
-        );
+        ensure!(s.account.is_some(), "梗概阅读需要已选角色");
         let character = s.selected.context("还未选角")?;
         ensure!(
             s.role.as_ref().is_some_and(|role| role.id == character),
@@ -50,7 +47,7 @@ impl App {
         if op == wire::CmdPacketType::STORY_DIGEST_UPDATE as u16 {
             crate::diagnostics::route("story_digest");
             let Some(character) = s.selected.filter(|id| {
-                s.account.is_some() && s.scene == Scene::Town
+                s.account.is_some()
                     && s.role.as_ref().is_some_and(|role| role.id == *id)
             }) else {
                 crate::diagnostics::reject("validate", "story_digest_wrong_scene");
@@ -199,6 +196,7 @@ mod tests {
         drop(db);
 
         for id in [1084, 37] {
+            s.scene = if id == 1084 { Scene::SoloSelection } else { Scene::Town };
             let reply = report(&app, &mut s, id)?;
             assert_eq!(reply[0], a(settings::SYNOPSIS_READ, [1]));
             assert_eq!(
@@ -224,8 +222,7 @@ mod tests {
         assert!(report(&app, &mut unselected, 37).is_err());
         let mut wrong = s.clone();
         wrong.scene = Scene::Solo;
-        assert!(report(&app, &mut wrong, 37).is_err());
-        wrong.scene = Scene::Town;
+        assert_eq!(report(&app, &mut wrong, 37)?, vec![a(settings::SYNOPSIS_READ, [1]), snapshot.clone()]);
         wrong.selected = Some(who + 1);
         assert!(report(&app, &mut wrong, 37).is_err());
         assert!(report(&app, &mut s, 0).is_err());
@@ -283,10 +280,11 @@ mod tests {
         let first = client.session.selected.unwrap();
         assert!(!selected.iter().any(is_synopsis));
         let (outside, writes) = store::observe_writes(|| read(&mut client, 37, 4));
-        assert!(outside.is_err());
-        assert_eq!(writes.commits, 0);
-        assert!(app.db.get(first)?.read_synopses.is_empty());
-        assert!(!send(&mut client, 666, 5, &[])?.iter().any(is_synopsis));
+        let one = settings::read_synopses(&BTreeSet::from([37]))?;
+        assert_eq!(outside?, vec![a(settings::SYNOPSIS_READ, [1]), one.clone()]);
+        assert_eq!(writes.commits, 1);
+        assert_eq!(app.db.get(first)?.read_synopses, BTreeSet::from([37]));
+        assert!(send(&mut client, 666, 5, &[])?.contains(&one));
         read(&mut client, 37, 4)?;
         read(&mut client, 1084, 6)?;
         let both = settings::read_synopses(&BTreeSet::from([37, 1084]))?;
