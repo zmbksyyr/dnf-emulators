@@ -1,4 +1,6 @@
 //! 雾神攻坚已授权入图后的成员加载记录。
+mod costs;
+pub use costs::{Recruitment,available_ticket,ticket_lifetime};
 use crate::parties::Member;
 use anyhow::{Context, Result, ensure};
 use resources::dungeons::advanced::asrahan::{CHANNEL, Room, RoomIdentity, WORLD};

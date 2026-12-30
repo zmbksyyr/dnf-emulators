@@ -24,6 +24,14 @@ pub struct Entrance {
     pub channel_fame: u32,
     pub normal_fame: u32,
     pub expert_fame: u32,
+    cost: (u32, u32),
+}
+
+impl Entrance {
+    /// 普通模式入场费用（票模板、数量）。实例期限和可用库存由调用方核对。
+    pub fn cost(&self) -> (u32, u32) {
+        self.cost
+    }
 }
 
 /// 仅校验已选中的专用房间资源。它不能决定本阶段可选择哪张图。
@@ -40,6 +48,24 @@ impl Room {
     pub fn entrance(&self) -> &Entrance {
         &self.entrance
     }
+}
+
+fn entry_cost(fields: &[(String, String)], phase: usize) -> Result<(u32, u32)> {
+    let [template, quantity] = *integers(fields, "[entry cost]")?.as_slice() else {
+        bail!("雾神普通入场费用需要一项票模板和数量");
+    };
+    ensure!(
+        integers(fields, "[/entry cost]")?.is_empty()
+            && fields[..phase].windows(2).any(|pair| {
+                pair[0].0 == "[entry cost]" && pair[1].0 == "[/entry cost]"
+            }),
+        "雾神普通入场费用未在阶段前闭合"
+    );
+    ensure!(
+        (template, quantity) == (10356501, 1),
+        "雾神普通入场票或数量与本版已确认配置不符"
+    );
+    Ok((template, quantity))
 }
 
 fn phase_directory(fields: &[(String, String)], start: &str, end: &str) -> Result<BTreeSet<u32>> {
@@ -167,6 +193,13 @@ impl DungeonLoader<'_> {
             .position(|(tag, _)| tag == "[phase]")
             .context("雾神阶段缺失")?;
         let header = &fields[..phase];
+        let cost = entry_cost(&fields, phase)?;
+        ensure!(
+            self.archive
+                .shared_list("list/stackable.lst")?
+                .contains_key(&i32::try_from(cost.0)?),
+            "雾神普通入场票未登记"
+        );
         let [town, area] = *integers(header, "[waiting room]")?.as_slice() else {
             bail!("雾神候战区定位不完整");
         };
@@ -241,6 +274,7 @@ impl DungeonLoader<'_> {
                 channel_fame,
                 normal_fame,
                 expert_fame,
+                cost,
             },
         })
     }
@@ -249,6 +283,41 @@ impl DungeonLoader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn asrahan_entry_cost_requires_confirmed_normal_ticket_and_closed_unique_section() -> Result<()> {
+        let parse = |text: &str| -> Result<(u32, u32)> {
+            let fields = text_fields(text)?;
+            let phase = fields
+                .iter()
+                .position(|(tag, _)| tag == "[phase]")
+                .context("缺少阶段")?;
+            entry_cost(&fields, phase)
+        };
+        let normal = "[ENTRY COST]\n10356501\t1\n[/ENTRY COST]\n[PHASE]\n[/PHASE]";
+        assert_eq!(parse(normal)?, (10356501, 1));
+        assert_eq!(
+            parse(&format!("{normal}\n[HARD ENTRY COST]\n10356502 2\n[/HARD ENTRY COST]"))?,
+            (10356501, 1)
+        );
+        for invalid in [
+            "[PHASE]\n[/PHASE]\n[HARD ENTRY COST]\n10356501 1\n[/HARD ENTRY COST]",
+            "[ENTRY COST]\n10356502 1\n[/ENTRY COST]\n[PHASE]",
+            "[ENTRY COST]\n10356501 0\n[/ENTRY COST]\n[PHASE]",
+            "[ENTRY COST]\n10356501 2\n[/ENTRY COST]\n[PHASE]",
+            "[ENTRY COST]\n10356501\n[/ENTRY COST]\n[PHASE]",
+            "[ENTRY COST]\n10356501 1 10356502 1\n[/ENTRY COST]\n[PHASE]",
+            "[ENTRY COST]\n10356501 1\n[PHASE]",
+            "[ENTRY COST]\n10356501 1\n[PHASE]\n[/ENTRY COST]",
+            "[ENTRY COST]\n10356501 1\n[/ENTRY COST] 2\n[PHASE]",
+            "[PHASE]\n[/PHASE]\n[ENTRY COST]\n10356501 1\n[/ENTRY COST]",
+            "[ENTRY COST]\n10356501 1\n[/ENTRY COST]\n[ENTRY COST]\n10356502 1\n[/ENTRY COST]\n[PHASE]",
+            "[ENTRY COST]\n10356501 1\n[/ENTRY COST]\n[PHASE]\n[ENTRY COST]\n10356501 1\n[/ENTRY COST]",
+        ] {
+            assert!(parse(invalid).is_err(), "{invalid}");
+        }
+        Ok(())
+    }
 
     #[test]
     fn asrahan_directory_keeps_modes_and_rejects_duplicate_or_unclosed_entries() -> Result<()> {
@@ -337,6 +406,7 @@ mod tests {
             }
         );
         let entrance = room.entrance();
+        assert_eq!(entrance.cost(), (10356501, 1));
         assert_eq!((entrance.waiting, entrance.return_to), ((186, 2), (186, 1)));
         assert_eq!(
             (
