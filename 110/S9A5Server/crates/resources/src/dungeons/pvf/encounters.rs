@@ -300,7 +300,12 @@ fn v50_escort_room_requires_matching_combat_and_cinematic_groups() -> Result<()>
         let path = crate::towns::map_path(&maps[&(room.map as i32)]);
         let mut scene = maps::SceneScripts { archive: &mut archive, cache: &mut Default::default() };
         let tokens = scene.read(&path)?;
-        let mut matches = |r: &Room| death::escort_room(&mut scene, id, &path, &tokens, r);
+        if id == 100002786 {
+            assert_eq!(&*room.scripted_retirements, &[(100004825, 3)]);
+        } else {
+            assert!(room.scripted_retirements.is_empty());
+        }
+        let mut matches = |r: &Room| death::escort_room(&mut scene, id, &path, &tokens, r, &mut None);
         assert!(matches(&room)?);
         let mut extra = room.monsters[group[0] as usize].clone();
         extra.ordinal = room.monsters.len() as u32;

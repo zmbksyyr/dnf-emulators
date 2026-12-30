@@ -595,6 +595,7 @@ impl SoloDungeon {
             {
                 room.quest_scene_dummy = objects::quest_scene_dummy(&mut scene, tokens);
             }
+            let mut result_actor = None;
             // 仅在确认首领与随从联动的剧情中登记，外观相似的地图仍可要求逐个击败。
             if cell == boss && fixed_boss && clear.is_none() && !tournament && tutorial.is_none()
                 && let Some(quest) = entrance.maze_quest
@@ -608,7 +609,8 @@ impl SoloDungeon {
                         room.monsters.len() == 6 && room.monsters[0].boss
                             && death::plain_boss_room(config.id, tokens, &room.monsters),
                     (13132, 100004817) | (13133, 100004825) | (13134, 100004833) =>
-                        death::escort_room(&mut scene, config.id, &path, tokens, &room).unwrap_or(false),
+                        death::escort_room(&mut scene, config.id, &path, tokens, &room, &mut result_actor)
+                            .unwrap_or(false),
                     (13124, 100004753) => death::staged_boss_room(&mut scene, config.id, &path, tokens, &room)
                         .unwrap_or(false),
                     _ => false,
@@ -622,6 +624,9 @@ impl SoloDungeon {
                 && death::no_death_movies(&mut scene, &room.monsters, &monsters).unwrap_or(false)
             {
                 room.boss_retirements = room.enemies().filter(|m| !m.boss).map(|m| m.ordinal).collect();
+                if let Some(ordinal) = result_actor {
+                    room.scripted_retirements = Box::new([(map, ordinal)]);
+                }
             }
             if cell == finish && entrance.maze_quest.is_some() && tutorial.is_none()
                 && room.boss_retirements.is_empty()

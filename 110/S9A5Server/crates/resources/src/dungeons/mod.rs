@@ -128,7 +128,7 @@ pub struct Room {
     /// 战斗首领自身的死亡电影同时移除的展示首领。只补空掉落通知。
     #[serde(skip)]
     pub boss_display_retirement: Option<u32>,
-    /// 只由影片移除的非阻塞演员。地图与怪物序号同时匹配时不接受死亡报告。
+    /// 只由影片移除的非阻塞演员。按地图和怪物序号登记，战后演员在结算后拒绝死亡报告。
     #[serde(skip)]
     pub scripted_retirements: Box<[(u32, u32)]>,
     #[serde(skip)]

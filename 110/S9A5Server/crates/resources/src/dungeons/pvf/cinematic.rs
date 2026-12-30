@@ -632,10 +632,11 @@ pub(super) fn validate_movie(movie: &[Token], map_id: u32, actors: &[Monster], l
 }
 
 // 首领已倒下，允许清理它的模型。逐项核对随从和演员的标记，避免同一序号后写覆盖前写。
-pub(super) fn escort_ending(movie: &[Token], room: &super::Room, boss: u32) -> Result<bool> {
+pub(super) fn escort_ending(movie: &[Token], room: &super::Room, boss: u32) -> Result<BTreeMap<u32, bool>> {
     let retired = validate_retirements(movie, room.map, &room.monsters, false, true, Some(boss))?;
-    Ok(room.monsters.iter().all(|m| m.ordinal == boss || (m.nonblocking && !m.boss)
-        || retired.contains_key(&m.ordinal)))
+    ensure!(room.monsters.iter().all(|m| m.ordinal == boss || (m.nonblocking && !m.boss)
+        || retired.contains_key(&m.ordinal)), "战后影片缺少随从或演出首领");
+    Ok(retired)
 }
 
 fn validate_retirements(

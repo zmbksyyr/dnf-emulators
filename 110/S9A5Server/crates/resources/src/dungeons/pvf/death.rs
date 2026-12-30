@@ -111,6 +111,7 @@ pub(super) fn staged_boss_room(
 // 首领退场只联动普通随从。开场影片的退场者和战后影片中的替身都不参与战斗。
 pub(super) fn escort_room(
     scene: &mut maps::SceneScripts<'_>, dungeon: u32, path: &str, map: &[Token], room: &super::Room,
+    result_actor: &mut Option<u32>,
 ) -> Result<bool> {
     let fields: Vec<_> = sections(map).collect();
     let actors = &room.monsters;
@@ -149,7 +150,14 @@ pub(super) fn escort_room(
         return Ok(false);
     }
     let ending = cinematic::read_movie(scene, ending)?;
-    cinematic::escort_ending(&ending, room, boss.ordinal)
+    let retired = cinematic::escort_ending(&ending, room, boss.ordinal)?;
+    // 演员未被影片移除时保留普通确认，不影响战斗首领的随从联动。
+    if room.map == 100004825 && retired.get(&3) == Some(&false)
+        && actors.iter().any(|m| m.ordinal == 3 && m.nonblocking && !m.boss)
+    {
+        *result_actor = Some(3);
+    }
+    Ok(true)
 }
 
 pub(super) fn no_death_movies(
