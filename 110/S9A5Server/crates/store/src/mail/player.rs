@@ -47,7 +47,9 @@ fn decode(row: &Row<'_>) -> Result<PlayerMail> {
 }
 
 fn find(db: &Connection, source: &str) -> Result<Option<PlayerMail>> {
-    let mut query = db.prepare(&format!("{SELECT} WHERE source=?"))?;
+    let mut query = db.prepare(&format!(
+        "{SELECT} WHERE source=? AND NOT EXISTS(SELECT 1 FROM mailbox_parts p WHERE p.player_source=player_mail.source)"
+    ))?;
     let mut rows = query.query([source])?;
     rows.next()?.map(decode).transpose()
 }
@@ -86,6 +88,9 @@ impl Store {
                 }
                 return Ok(false);
             }
+            ensure!(!tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM mailbox_letters WHERE sender<>0 AND source=?)",
+                [source], |r| r.get::<_,bool>(0))?, "来源已关联信箱");
             ensure!(now < expires_at, "寄件已到期");
             let exists: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM characters WHERE id=?)", [recipient], |row| row.get(0),
@@ -124,6 +129,7 @@ impl Store {
             require_role(db, self.account_id(), character)?;
             let mut query = db.prepare(&format!(
                 "{SELECT} WHERE (sender=?1 OR recipient=?1) AND (?2 IS NULL OR source=?2)
+                 AND NOT EXISTS(SELECT 1 FROM mailbox_parts p WHERE p.player_source=player_mail.source)
                  ORDER BY expires_at,source"
             ))?;
             let mut rows = query.query(params![character, source])?;
@@ -143,7 +149,8 @@ impl Store {
         self.write(|tx| {
             tx.execute(
                 "UPDATE player_mail SET state='returning' WHERE (sender=?1 OR recipient=?1)
-                 AND (?2 IS NULL OR source=?2) AND state='pending' AND expires_at<=?3",
+                 AND (?2 IS NULL OR source=?2) AND state='pending' AND expires_at<=?3
+                 AND NOT EXISTS(SELECT 1 FROM mailbox_parts p WHERE p.player_source=player_mail.source)",
                 params![character, source, now],
             )?;
             read(tx)?.context("到期信件未转为待退")
@@ -194,7 +201,7 @@ impl Store {
         })
     }
 
-    /// 按收件账号分批转为待退。无需加载寄件人的背包，已到期的附件没有二次截止。
+    /// 按收件账号将旧无展示信件分批转为待退，邮箱关联原单按整封维护。
     pub fn expire_player_mail(&self, now: u64) -> Result<usize> {
         const BATCH: usize = 128;
         let mut total = 0;
@@ -205,6 +212,7 @@ impl Store {
                         SELECT source FROM player_mail
                         WHERE recipient IN (SELECT id FROM characters WHERE account=?1)
                           AND state='pending' AND expires_at<=?2
+                          AND NOT EXISTS(SELECT 1 FROM mailbox_parts p WHERE p.player_source=player_mail.source)
                         ORDER BY recipient,expires_at,source LIMIT ?3
                      )",
                     params![self.account_id().0, now, BATCH],

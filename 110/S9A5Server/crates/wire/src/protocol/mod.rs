@@ -119,6 +119,20 @@ pub mod quests {
     pub use crate::{builders::quests::*, parsers::quests::*, templates::known_completed};
 }
 
+pub mod mailbox {
+    pub use crate::{builders::mailbox::*, parsers::mailbox::*};
+    pub const SEND: u16 = super::CmdPacketType::MAILBOX_SEND as u16;
+    pub const MULTI_SEND: u16 = super::CmdPacketType::MULTI_MAILBOX_SEND as u16;
+    pub const QUERY_RECIPIENT: u16 = super::CmdPacketType::QUERY_CHARAC_INFO_MAILBOX as u16;
+    pub const EXTRACT: u16 = super::CmdPacketType::MAILBOX_EXTRACT_ITEM as u16;
+    pub const OPEN: u16 = super::CmdPacketType::MAILBOX_OPEN as u16;
+    pub const REMOVE: u16 = super::CmdPacketType::CHANGE_LETTER_STAT as u16;
+    pub const LIST: u16 = super::NotiPacketType::MAILBOX_MAIL_LIST as u16;
+    pub const ALARM: u16 = super::NotiPacketType::MAILBOX_ALARM as u16;
+    pub const MAX_ATTACHMENTS: usize = u8::MAX as usize;
+    pub const MAX_LETTERS: usize = u16::MAX as usize;
+}
+
 pub mod settings {
     pub use crate::{builders::settings::*, parsers::settings::*};
 }
