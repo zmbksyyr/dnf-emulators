@@ -73,6 +73,65 @@ impl Session {
 }
 
 impl App {
+    /// 只处理已核实的建队失败场景，既不创建队伍，也不改写普通选图权限。
+    pub(crate) fn advanced_party_mismatch(
+        &self,
+        s: &Session,
+        body: &[u8],
+    ) -> Result<Option<Vec<Packet>>> {
+        let Some((map, kind)) = wire::parsers::legions::advanced_party_request(body) else {
+            return Ok(None);
+        };
+        let Some(who) = s.selected.filter(|id| s.role.as_ref().is_some_and(|r| r.id == *id)) else {
+            return Ok(None);
+        };
+        if s.solo.is_some() || s.solo_retry.is_some() || s.pending_island.is_some()
+            || s.island.stage != game::legions::Stage::Recruiting || s.island.recruitment.is_some()
+        {
+            return Ok(None);
+        }
+        let (notice, reason) = match (s.channel, s.town_region(), map, kind) {
+            (11 | 19, Some((168, 5)), 100003312, 18)
+            | (11, Some((168, 5)), 100003318, 19) => {
+                let role = self.db.get(who)?;
+                if role.level < 110 || role.pending_tutorial.is_some() {
+                    return Ok(None);
+                }
+                let quests = self.character_quests(&role)?;
+                if !quests.completed.contains(&21194) || !quests.completed.contains(&21237) {
+                    return Ok(None);
+                }
+                ("组队模式不匹配", "white_sea_party_mode")
+            }
+            (95, Some((199, 1)), 0, 20) => {
+                let Some(entry) = &self.resources.borderline_admission else {
+                    return Ok(None);
+                };
+                if entry.channel != u32::from(s.channel)
+                    || !s.in_town_region(entry.recruiting.town, entry.recruiting.area)
+                {
+                    return Ok(None);
+                }
+                let role = self.db.get(who)?;
+                if role.level < entry.guide_level || role.pending_tutorial.is_some() {
+                    return Ok(None);
+                }
+                let quests = self.character_quests(&role)?;
+                if !quests.completed.contains(&entry.guide_quest)
+                    || !quests.completed.contains(&entry.join_quest)
+                    || self.db.solo_run(who, entry.dungeon)?.is_some()
+                {
+                    return Ok(None);
+                }
+                ("当前队伍类型不符合异面边界的要求!", "borderline_party_mode")
+            }
+            _ => return Ok(None),
+        };
+        crate::diagnostics::route("advanced_party");
+        crate::diagnostics::reject("validate", reason);
+        Ok(Some(wire::solo::party_refused(notice)?))
+    }
+
     /// 已见异面增益选择拒绝。尚无成功状态或费用合同。
     pub(crate) fn borderline_buff_request(&self, session: &Session, body: &[u8]) -> Result<Option<Vec<Packet>>> {
         let Some(admission) = &self.resources.borderline_admission else {
