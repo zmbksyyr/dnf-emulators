@@ -2,6 +2,111 @@ use super::*;
 use crate::{session::Session, tests::mainline::path};
 use anyhow::Result;
 
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
+fn v50_arbitrator_menu_permission_reject_cancel_reopen() -> Result<()> {
+    const ARBITRATOR: u32 = 100003305;
+    const STORY: u32 = 100003395;
+    use resources::quests::quest_progress_id;
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig {
+            path: std::env::var_os("S9A5_PVF_INPUT").unwrap().into(),
+        }),
+        ..Config::default()
+    })?;
+    assert!(app.resources.arbitrator_menu.is_some());
+    assert!(!app.resources.solo_dungeons.contains_key(&ARBITRATOR));
+    let history = app.wire.characters[1].town.iter_mut().find(|p| p.id == 342).unwrap();
+    let mut completed = wire::quests::known_completed(&history.body)?;
+    completed.retain(|id| !matches!(*id, 12122 | 21237 | 21116 | 21117));
+    completed.push(12122);
+    history.body = (completed.len() as u32).to_le_bytes().to_vec();
+    history.body.extend(completed.into_iter().flat_map(u32::to_le_bytes));
+    let row = |packet: &Packet| {
+        assert_eq!(packet.id, 5);
+        let (rows, tail) = packet.body[2..].as_chunks::<5>();
+        assert!(tail.is_empty() && rows.len() == usize::from(packet.body[0]));
+        let mut matching = rows.iter().filter(|row| row[..4] == ARBITRATOR.to_le_bytes());
+        let tier = matching.next().map(|row| row[4]);
+        assert!(matching.next().is_none());
+        tier
+    };
+    let menu_packet = |packets: &[Packet]| packets.iter().find(|p| p.kind == 0 && p.id == 5).unwrap().clone();
+    app.resources.catalog.fame = 40047;
+    let (mut s, _) = login(&app, 11, 1);
+    let id = s.selected.unwrap();
+    let mut destination = [0; 13];
+    destination[..4].copy_from_slice(&78u32.to_le_bytes());
+    let moved = app.dispatch(&mut s, 36, &destination, 100)?;
+    assert_eq!(s.town_region(), Some((78, 0)));
+    assert_eq!(row(&menu_packet(&moved)), None);
+    app.db.record_progress(id, quest_progress_id(21237), |state| {
+        state.claimed = true;
+        Ok(())
+    })?;
+    app.resources.catalog.fame = 40046;
+    s.epic_fame_floor = 58539;
+    assert_eq!(row(&app.solo_permissions(&s)?), None);
+    app.resources.catalog.fame = 40047;
+    // 剧情 21116 尚未完成时，共用菜单就可以预览正式仲裁者。
+    assert_eq!(row(&app.solo_permissions(&s)?), Some(1));
+    let opened = app.dispatch(&mut s, 15, &0u32.to_le_bytes(), 101)?;
+    assert!(opened.contains(&a(15, [1])));
+    assert_eq!(row(&menu_packet(&opened)), Some(1));
+    assert_eq!(s.scene, Scene::SoloSelection);
+    assert!(!s.solo_choices().contains(&ARBITRATOR));
+    let assets = app.db.assets(id)?;
+    let mut entry = [0; 25];
+    entry[..4].copy_from_slice(&ARBITRATOR.to_le_bytes());
+    for difficulty in [0, 1, 2] {
+        entry[4] = difficulty;
+        assert!(app.dispatch(&mut s, 16, &entry, 102).is_err());
+        assert_eq!(s.scene, Scene::SoloSelection);
+        assert!(s.solo.is_none() && app.db.solo_run(id, ARBITRATOR)?.is_none());
+        assert_eq!(app.db.assets(id)?, assets);
+    }
+    let canceled = app.dispatch(&mut s, 132, &[], 103)?;
+    assert!(canceled.contains(&a(132, [1])));
+    assert_eq!(s.town_region(), Some((78, 0)));
+    assert_eq!(row(&menu_packet(&canceled)), Some(1));
+
+    // 正式权限与剧情进度无关，拒绝错误剧情选择并保持任务、资产和菜单状态。
+    app.db.record_progress(id, quest_progress_id(21116), |state| {
+        state.claimed = true;
+        Ok(())
+    })?;
+    let active = app.db.record_progress(id, quest_progress_id(21117), |state| {
+        state.accepted = true;
+        Ok(())
+    })?;
+    let reopened = app.dispatch(&mut s, 15, &0u32.to_le_bytes(), 104)?;
+    assert_eq!(row(&menu_packet(&reopened)), Some(1));
+    entry[..4].copy_from_slice(&STORY.to_le_bytes());
+    entry[4] = 0;
+    entry[16..20].copy_from_slice(&21117u32.to_le_bytes());
+    for _ in 0..2 {
+        assert!(app.dispatch(&mut s, 16, &entry, 105).is_err());
+        assert_eq!(s.scene, Scene::SoloSelection);
+        assert_eq!(app.db.progress(id, quest_progress_id(21117))?, active);
+        assert!(s.solo.is_none() && app.db.solo_run(id, STORY)?.is_none());
+        assert_eq!(app.db.assets(id)?, assets);
+    }
+    let canceled = app.dispatch(&mut s, 132, &[], 106)?;
+    assert!(canceled.contains(&a(132, [1])));
+    assert_eq!(row(&menu_packet(&canceled)), Some(1));
+    let reopened = app.dispatch(&mut s, 15, &0u32.to_le_bytes(), 107)?;
+    assert_eq!(row(&menu_packet(&reopened)), Some(1));
+    let canceled = app.dispatch(&mut s, 132, &[], 108)?;
+    assert!(canceled.contains(&a(132, [1])));
+    assert_eq!(row(&menu_packet(&canceled)), Some(1));
+    assert_eq!(s.town_region(), Some((78, 0)));
+    assert!(s.solo.is_none() && app.db.solo_run(id, ARBITRATOR)?.is_none());
+    assert_eq!(app.db.progress(id, quest_progress_id(21117))?, active);
+    assert_eq!(app.db.assets(id)?, assets);
+    Ok(())
+}
+
 fn finish(app: &App, s: &mut Session) -> Result<()> {
     let route = app.frozen_solo_route(s.solo.as_ref().unwrap()).unwrap();
     let character = s.selected.unwrap();

@@ -314,12 +314,13 @@ impl App {
             }
             states.insert(entry.id, saved);
             let refresh_permissions = session.channel == 11
-                && !self.resources.solo_dungeons.is_empty()
+                && (!self.resources.solo_dungeons.is_empty() || self.resources.arbitrator_menu.is_some())
                 && ((session.scene == Scene::Town && matches!(op, 31 | 32 | 34))
                     || (range_target && op == 33)
                     || (settled && matches!(op, 31 | 34)));
             let gate_fame = refresh_permissions
-                && self.solo_routes_here(&next, None).iter().any(|route| route.minimum_fame != 0);
+                && (self.arbitrator_menu_here(&next, None).is_some()
+                    || self.solo_routes_here(&next, None).iter().any(|route| route.minimum_fame != 0));
             if inventory_state.is_none() && (gate_fame || self.quest_assets_needed(&role, &states)) {
                 inventory_state = Some(tx.assets()?);
             }

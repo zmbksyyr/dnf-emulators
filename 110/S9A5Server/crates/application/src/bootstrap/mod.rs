@@ -49,6 +49,7 @@ pub(crate) struct Resources {
     pub(crate) town_shops: resources::shops::Catalog,
     pub(crate) equipment: equipment::EquipmentRules,
     pub(crate) solo_dungeons: BTreeMap<u32, Vec<SoloDungeon>>,
+    pub(crate) arbitrator_menu: Option<resources::dungeons::arbitrator::Menu>,
     // 只存副本编号和路线下标，入口共享同一份迷宫与房间定义。
     routes_by_region: BTreeMap<(u32, u32), Vec<(u32, usize)>>,
     pub(crate) tutorials: resources::tutorial::Catalog,
@@ -425,6 +426,18 @@ impl App {
             );
             variants.push(dungeon);
         }
+        let arbitrator_menu = loader.as_mut().filter(|_| {
+            use_native_routes
+                && !solo_dungeons.contains_key(&resources::dungeons::arbitrator::MENU_DUNGEON)
+        }).and_then(|loader| match loader.arbitrator_menu() {
+            Ok(menu) => Some(menu),
+            Err(error) => {
+                if profile.details() {
+                    eprintln!("跳过仲裁者菜单：{error:#}");
+                }
+                None
+            }
+        });
         drop(loader);
         drop(archive);
         profile.mark("archive_release");
@@ -549,6 +562,7 @@ impl App {
             town_shops,
             equipment,
             solo_dungeons,
+            arbitrator_menu,
             routes_by_region,
             tutorials,
             #[cfg(debug_assertions)]

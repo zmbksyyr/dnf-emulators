@@ -18,6 +18,55 @@ fn single(fields: Fields<'_>, key: &str) -> Result<u32> {
     positive(v).with_context(|| format!("仲裁者 {key} 数值无效"))
 }
 
+fn validate_type(fields: Fields<'_>) -> Result<()> {
+    ensure!(
+        matches!(one(fields,"[dungeon type]")?,[kind] if word(kind)==Some("arbitrator"))
+            && single(fields, "[hell dungeon]")? == 1
+            && one(fields, "[disable clear reward]")?.is_empty()
+            && one(fields, "[no experience monster and result]")?.is_empty()
+            && one(fields, "[enter limit anti evil]")?.is_empty(),
+        "副本类型或结算与仲裁者不符"
+    );
+    Ok(())
+}
+
+/// 已实证的飞船共用选图菜单。权限仅供展示，不能建立付费战局。
+pub const MENU_DUNGEON: u32 = 100003305;
+pub const MENU_REGION: (u32, u32) = (78, 0);
+
+pub struct Menu {
+    entrance: Rules,
+    minimum_level: u8,
+    minimum_fame: u32,
+    maximum_difficulty: u8,
+}
+
+impl Menu {
+    pub fn permission(
+        &self,
+        level: u8,
+        completed: &[u32],
+        active: &[u32],
+        fame: u32,
+    ) -> Option<(u32, u8)> {
+        (level >= self.minimum_level && fame >= self.minimum_fame
+            && self.entrance.allows(completed, active))
+            .then_some((MENU_DUNGEON, self.maximum_difficulty))
+    }
+}
+
+fn menu_difficulty(fields: Fields<'_>) -> Result<u8> {
+    let levels = one(fields, "[difficulty level]")?;
+    ensure!(
+        matches!(levels, [first, second, tail @ ..] if tail.len() == 3
+            && first.kind == 0 && first.value == 1
+            && second.kind == 0 && matches!(second.value, 0 | 1)
+            && tail.iter().all(|flag| flag.kind == 0 && flag.value == 0)),
+        "仲裁者菜单难度不属于已验证的连续档位"
+    );
+    Ok(levels[1].value as u8)
+}
+
 /// 首领和天平目标由末房的两阶段组指定，不能由普通怪的击杀代替。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pillar {
@@ -350,6 +399,40 @@ fn read_passes(archive: &mut Archive, items: &mut ItemCatalog) -> Result<Vec<Pas
 }
 
 impl DungeonLoader<'_> {
+    /// 读取已实证的 78/0 入口资格。无需装配地图、材料、通行证或结算。
+    pub fn arbitrator_menu(&mut self) -> Result<Menu> {
+        let source = PvfDungeon {
+            id: MENU_DUNGEON,
+            town: MENU_REGION.0,
+            area: MENU_REGION.1,
+            selection: 0,
+            maze: 0,
+            drops: Default::default(),
+            clear_experience: None,
+        };
+        let entrance = Rules::load(self.archive, &source, &mut self.worlds)?;
+        let list = self.archive.shared_list("list/dungeon.lst")?;
+        let path = list.get(&(source.id as i32)).context("仲裁者副本未登记")?;
+        let tokens = self.archive.read_tokens(&resource_path("dungeon", path))?;
+        let fields = sections(&tokens).collect::<Vec<_>>();
+        validate_type(&fields)?;
+        ensure!(
+            !advanced::dedicated(&fields)
+                && entrance.active_quests.is_empty()
+                && entrance.maze_quest.is_none()
+                && fields.iter().any(|(tag, _)| *tag == "[maze info]")
+                && fields.iter().all(|(tag, row)| *tag != "[quest connection]" || row.is_empty()),
+            "仲裁者菜单不能绑定剧情或其他专用入口"
+        );
+        let minimum_level = u8::try_from(single(&fields, "[minimum required level]")?)?;
+        Ok(Menu {
+            minimum_level: entrance.minimum_level.max(minimum_level),
+            minimum_fame: harlem::all_difficulty_fame(self.archive, source.id)?,
+            maximum_difficulty: menu_difficulty(&fields)?,
+            entrance,
+        })
+    }
+
     /// 从指定的原生门区和迷宫装配离线副本。普通自动选图不发布此入口。
     pub fn arbitrator(
         &mut self,
@@ -368,14 +451,7 @@ impl DungeonLoader<'_> {
             .context("仲裁者副本未登记")?;
         let tokens = self.archive.read_tokens(&resource_path("dungeon", path))?;
         let fields = sections(&tokens).collect::<Vec<_>>();
-        ensure!(
-            matches!(one(&fields,"[dungeon type]")?,[kind] if word(kind)==Some("arbitrator"))
-                && single(&fields, "[hell dungeon]")? == 1
-                && one(&fields, "[disable clear reward]")?.is_empty()
-                && one(&fields, "[no experience monster and result]")?.is_empty()
-                && one(&fields, "[enter limit anti evil]")?.is_empty(),
-            "副本类型或结算与仲裁者不符"
-        );
+        validate_type(&fields)?;
         let levels = one(&fields, "[difficulty level]")?;
         ensure!(
             levels.len() == 5

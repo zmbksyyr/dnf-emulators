@@ -4,7 +4,10 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use game::{Repository, dungeons::Run, inventory::AssetRepository, quests::ProgressRepository};
-use resources::{Catalog, dungeons::SoloDungeon};
+use resources::{
+    Catalog,
+    dungeons::{SoloDungeon, arbitrator},
+};
 use std::collections::BTreeMap;
 use wire::{
     Packet, a,
@@ -13,9 +16,16 @@ use wire::{
 };
 
 impl Session {
-    fn standard_solo_permissions(catalog: &Catalog, routes: &[(u32, u8)]) -> Packet {
+    fn standard_solo_permissions(
+        catalog: &Catalog,
+        routes: &[(u32, u8)],
+        menu: Option<(u32, u8)>,
+    ) -> Packet {
         let mut allowed = permission(catalog, false);
-        for &(dungeon, maximum) in routes {
+        // 专用预览不能挤占已可正常入场的普通及剧情选图。
+        let menu = menu.filter(|_| routes.len() < solo::MAX_PERMISSION_ROUTES);
+        let index = menu.map_or(routes.len(), |row| routes.partition_point(|&(id, _)| id < row.0));
+        for &(dungeon, maximum) in routes[..index].iter().chain(menu.as_ref()).chain(&routes[index..]) {
             add_permission(&mut allowed, dungeon, maximum);
         }
         allowed
@@ -33,11 +43,17 @@ impl Session {
         (self.scene == Scene::SoloSelection).then_some((self.loc.town, self.loc.area))
     }
 
-    fn open_solo(&mut self, catalog: &Catalog, routes: Vec<(u32, u8)>) -> Result<Vec<Packet>> {
+    fn open_solo(
+        &mut self,
+        catalog: &Catalog,
+        routes: Vec<(u32, u8)>,
+        menu: Option<(u32, u8)>,
+    ) -> Result<Vec<Packet>> {
         let character = self.selected.context("缺少选图角色")?;
-        let allowed = Self::standard_solo_permissions(catalog, &routes);
+        let allowed = Self::standard_solo_permissions(catalog, &routes, menu);
         self.scene = Scene::SoloSelection;
         self.solo_death_deadline = None;
+        // 只有已接通实际入场的副本才能通过 C16 的本次选图校验。
         self.solo_choices = routes.into_iter().map(|(id, _)| id).collect();
         let mut packets = vec![a(15, [1]), allowed, scene(character, 1)];
         packets.extend(crate::projection::towns::loading());
@@ -46,6 +62,16 @@ impl Session {
 }
 
 impl App {
+    pub(crate) fn arbitrator_menu_here(
+        &self,
+        session: &Session,
+        selection: Option<u32>,
+    ) -> Option<&arbitrator::Menu> {
+        let menu = self.resources.arbitrator_menu.as_ref()?;
+        (session.channel == 11 && session.town_region() == Some(arbitrator::MENU_REGION)
+            && selection.is_none_or(|key| key == 0)).then_some(menu)
+    }
+
     pub(crate) fn solo_tutorial(&self, dungeon: u32) -> Option<&SoloDungeon> {
         self.resources
             .solo_dungeons
@@ -96,7 +122,8 @@ impl App {
         selected_quest: u32,
     ) -> Result<(Vec<u32>, Vec<u32>, u32)> {
         // 选图和实际入场分别读取。城镇显示用的主线名望补足不能代替装备名望。
-        if routes.iter().any(|route| route.minimum_fame != 0) {
+        if self.arbitrator_menu_here(session, None).is_some()
+            || routes.iter().any(|route| route.minimum_fame != 0) {
             let entry = self.town_entry(session.selected.context("缺少普通副本角色")?)?;
             return Ok((entry.quests.completed, entry.quests.active, entry.fame));
         }
@@ -227,7 +254,7 @@ impl App {
     pub(crate) fn solo_permissions(&self, session: &Session) -> Result<Packet> {
         let routes = self.solo_routes_here(session, None);
         let (completed, active, fame) = self.route_admission(session, &routes, 0)?;
-        self.route_permissions(session.level(), &routes, &completed, &active, fame)
+        self.solo_permissions_with_state(session, &completed, &active, fame)
     }
 
     /// 任务和道具事务内直接使用候选状态，不再进入仓储。
@@ -239,7 +266,11 @@ impl App {
         fame: u32,
     ) -> Result<Packet> {
         let routes = self.solo_routes_here(session, None);
-        self.route_permissions(session.level(), &routes, completed, active, fame)
+        let rows = Self::permission_rows(session.level(), &routes, completed, active, fame)?;
+        let menu = self.arbitrator_menu_here(session, None).and_then(|menu| {
+            session.level().and_then(|level| menu.permission(level, completed, active, fame))
+        });
+        Ok(Session::standard_solo_permissions(&self.resources.catalog, &rows, menu))
     }
 
     pub(super) fn route_permissions(
@@ -254,6 +285,7 @@ impl App {
         Ok(Session::standard_solo_permissions(
             &self.resources.catalog,
             &rows,
+            None,
         ))
     }
 
@@ -266,7 +298,7 @@ impl App {
         next.solo_retry = next
             .solo_retry
             .filter(|retry| next.selected == Some(retry.character) && retry.dungeon == requested);
-        let allowed =
+        let (allowed, menu) =
             if requested == resources::tutorial::GATE || self.solo_tutorial(requested).is_some() {
                 let character = next.selected.context("缺少职业教程角色")?;
                 let role = self.db.get(character)?;
@@ -276,7 +308,7 @@ impl App {
                     "职业教程副本与当前角色不符"
                 );
                 let tutorial = self.solo_tutorial(id).context("缺少当前职业教程副本")?;
-                vec![(id, tutorial.maximum_difficulty())]
+                (vec![(id, tutorial.maximum_difficulty())], None)
             } else {
                 let routes = if let Some(retry) = next.solo_retry {
                     let mut routes = self.solo_routes_here(next, None);
@@ -286,18 +318,23 @@ impl App {
                 } else {
                     self.solo_routes_here(next, Some(requested))
                 };
-                if routes.is_empty() {
+                let menu = self.arbitrator_menu_here(next, Some(requested))
+                    .filter(|_| next.solo_retry.is_none());
+                if routes.is_empty() && menu.is_none() {
                     return Ok(None);
                 }
                 let (completed, active, fame) = self.route_admission(next, &routes, 0)?;
                 let allowed = Self::permission_rows(next.level(), &routes, &completed, &active, fame)?;
+                let menu = menu.and_then(|menu| {
+                    next.level().and_then(|level| menu.permission(level, &completed, &active, fame))
+                });
                 ensure!(
-                    !allowed.is_empty(),
+                    !allowed.is_empty() || menu.is_some(),
                     "未达到此入口的副本等级、任务或名望条件"
                 );
-                allowed
+                (allowed, menu)
             };
-        Ok(Some(next.open_solo(&self.resources.catalog, allowed)?))
+        Ok(Some(next.open_solo(&self.resources.catalog, allowed, menu)?))
     }
 
     pub(super) fn enter_solo(

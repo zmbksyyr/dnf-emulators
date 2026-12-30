@@ -100,6 +100,33 @@ fn source(town: u32, area: u32, maze: u8) -> PvfDungeon {
 }
 
 #[test]
+fn arbitrator_menu_rejects_noncontiguous_or_unknown_difficulty_flags() -> Result<()> {
+    let maximum = |levels: &[Token]| menu_difficulty(&[("[difficulty level]", levels)]);
+    assert_eq!(maximum(&[n(1), n(1), n(0), n(0), n(0)])?, 1);
+    assert_eq!(maximum(&[n(1), n(0), n(0), n(0), n(0)])?, 0);
+    for invalid in [[0, 1, 0, 0, 0], [1, 0, 1, 0, 0], [1, 2, 0, 0, 0], [1, 1, 0, 0, 1]] {
+        assert!(maximum(&invalid.map(n)).is_err());
+    }
+    assert!(maximum(&[n(1), n(1), n(0), n(0)]).is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本地原生资源"]
+fn v50_arbitrator_menu_uses_native_entrance_and_fame() -> Result<()> {
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let menu = DungeonLoader::new(&mut archive, None, None).arbitrator_menu()?;
+    assert_eq!(menu.permission(110, &[12122, 21237], &[], 40047), Some((MENU_DUNGEON, 1)));
+    assert_eq!(menu.permission(110, &[12122, 21237, 21116], &[21117], 40047), Some((MENU_DUNGEON, 1)));
+    assert_eq!(menu.permission(109, &[12122, 21237], &[], u32::MAX), None);
+    assert_eq!(menu.permission(110, &[12122, 21237], &[], 40046), None);
+    assert_eq!(menu.permission(110, &[21237], &[12122], u32::MAX), None);
+    assert_eq!(menu.permission(110, &[12122], &[21237], u32::MAX), None);
+    assert_eq!(menu.permission(110, &[21115, 21237], &[], u32::MAX), None);
+    Ok(())
+}
+
+#[test]
 #[ignore = "需要 S9A5_PVF_INPUT 指向本地原生资源"]
 fn v50_arbitrator_original_entrances_and_pillars() -> Result<()> {
     let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;

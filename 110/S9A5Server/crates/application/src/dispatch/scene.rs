@@ -22,7 +22,8 @@ impl App {
             }
             next.solo_retry = None;
         }
-        if next.channel != 11 || self.resources.solo_dungeons.is_empty() {
+        if next.channel != 11
+            || (self.resources.solo_dungeons.is_empty() && self.resources.arbitrator_menu.is_none()) {
             return Ok(None);
         }
         match admission {
