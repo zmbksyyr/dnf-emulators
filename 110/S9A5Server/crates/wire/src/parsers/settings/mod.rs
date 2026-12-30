@@ -9,6 +9,14 @@ pub fn parse_cinematic_skip(body: &[u8]) -> Result<u16> {
     Ok(scene)
 }
 
+pub fn parse_offer_skill_guide(body: &[u8]) -> Result<(u16, u8)> {
+    ensure!(body.len() == 5 && u16at(body, 0)? == 1 && matches!(body[4], 1 | 2),
+        "技能推荐引导请求无效");
+    let skill = u16at(body, 2)?;
+    ensure!(skill != 0, "技能推荐编号无效");
+    Ok((skill, body[4]))
+}
+
 pub fn parse_character(body: &[u8]) -> Result<&[u8; 1024]> {
     ensure!(
         body.len() == 1028 && u32at(body, 0)? == 1024,

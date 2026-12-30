@@ -31,6 +31,8 @@ pub struct Role {
     pub pending_tutorial: Option<u32>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub skipped_cinematics: std::collections::BTreeSet<u16>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub offer_skill_guides: std::collections::BTreeSet<u16>,
 }
 impl Role {
     pub fn new_character(catalog: &Catalog, name: String, job: u8, grow: u8) -> Result<Self> {
@@ -62,6 +64,7 @@ impl Role {
             last_town: None,
             pending_tutorial: None,
             skipped_cinematics: Default::default(),
+            offer_skill_guides: Default::default(),
         };
         role.refresh(catalog, false)?;
         role.points(catalog)?;

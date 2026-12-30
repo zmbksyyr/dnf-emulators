@@ -44,6 +44,7 @@ fn rejected_creation_can_drop_an_uncalled_callback_under_lock() -> Result<()> {
         last_town: None,
         pending_tutorial: None,
         skipped_cinematics: Default::default(),
+        offer_skill_guides: Default::default(),
         clear_potion: None,
     };
     let observed = Cell::new(None);

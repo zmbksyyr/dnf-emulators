@@ -115,6 +115,7 @@ pub mod quests {
 
 pub mod settings {
     pub use crate::{builders::settings::*, parsers::settings::*};
+    pub const OFFER_SKILL_GUIDE_CHANGE: u16 = super::CmdPacketType::OFFER_SKILL_GUIDE_CHANGE as u16;
 }
 
 pub mod shop {
