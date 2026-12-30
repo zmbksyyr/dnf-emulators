@@ -297,6 +297,17 @@ fn verify_positions(layout: &Layout, positions: &[[u8; 2]], candidates: &BTreeSe
         }))
 }
 
+fn verify_map_owner(tokens: &[Token], dungeon: u32) -> Result<()> {
+    let fields = sections(tokens).collect::<Vec<_>>();
+    let owners = values(&fields, "[dungeon]")?;
+    ensure!(
+        owners.iter().all(|owner| positive(owner).is_some())
+            && owners.iter().any(|owner| positive(owner) == Some(dungeon)),
+        "雾之幕候选 MAP 副本归属不符"
+    );
+    Ok(())
+}
+
 impl DungeonLoader<'_> {
     pub fn mist_curtain(&mut self) -> Result<Entrance> {
         let data = text_fields(&self.archive.read_text(GUIDE)?)?;
@@ -347,9 +358,11 @@ impl DungeonLoader<'_> {
             && monster_positions.contains(&layout.boss),
             "雾之幕目标地图组与原生布局不符");
         let maps = self.archive.shared_list("list/map.lst")?;
-        ensure!(layout.cells.values().flatten().all(|&id| {
-            i32::try_from(id).is_ok_and(|id| maps.contains_key(&id))
-        }), "雾之幕候选地图未登记");
+        for id in layout.cells.values().flatten().copied().collect::<BTreeSet<_>>() {
+            let path = maps.get(&i32::try_from(id)?).context("雾之幕候选地图未登记")?;
+            let tokens = self.archive.read_tokens(&crate::towns::map_path(path))?;
+            verify_map_owner(&tokens, dungeon).with_context(|| format!("雾之幕候选地图 {id}"))?;
+        }
         let (channel_fame, normal_fame, expert_fame) = fame(
             &self.archive.read_tokens("etc/dungeonetc/antievilinfo.etc")?, dungeon)?;
         let guide = text_fields(&self.archive.read_text(RECOMMENDATIONS)?)?;

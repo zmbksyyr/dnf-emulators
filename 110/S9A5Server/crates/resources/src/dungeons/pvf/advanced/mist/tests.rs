@@ -40,6 +40,23 @@ fn mist_curtain_layout_preserves_all_candidates_and_rejects_invalid_cells() -> R
 }
 
 #[test]
+fn mist_curtain_map_owner_requires_current_dungeon() -> Result<()> {
+    verify_map_owner(&[tag("[dungeon]"), num(9)], 9)?;
+    verify_map_owner(&[tag("[dungeon]"), num(8), num(9)], 9)?;
+    for invalid in [
+        vec![],
+        vec![tag("[dungeon]")],
+        vec![tag("[dungeon]"), num(8)],
+        vec![tag("[dungeon]"), num(9), num(0)],
+        vec![tag("[dungeon]"), num(9), named("9")],
+        vec![tag("[dungeon]"), num(8), tag("[dungeon]"), num(9)],
+    ] {
+        assert!(verify_map_owner(&invalid, 9).is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn mist_curtain_fame_requires_the_correct_channel_and_both_labels() -> Result<()> {
     let rows = |channel| vec![
         tag("[specific info]"), tag("[dungeon index]"), num(9),
@@ -117,6 +134,10 @@ fn v50_mist_curtain_entrance_and_all_weather_map_candidates_match() -> Result<()
     assert_eq!((layout.start, layout.boss), ([2, 2], [2, 0]));
     assert_eq!(layout.cells[&layout.start], [100010729]);
     assert_eq!(layout.cells[&layout.boss], [100010738, 100010739, 100010740, 100010741, 100010742]);
+    assert_eq!(
+        layout.cells.values().flatten().copied().collect::<BTreeSet<_>>(),
+        (100010729..=100010742).chain([100010747]).collect::<BTreeSet<_>>()
+    );
     assert_eq!(entry.monster_positions.len(), 5);
     assert_eq!(entry.linked_positions.len(), 5);
     use Weather::*;
