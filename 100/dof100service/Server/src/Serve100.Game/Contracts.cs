@@ -92,7 +92,8 @@ public sealed record CommitUncertainty(Guid SessionId, SessionCommand Command, s
 }
 public interface IPreparedCommandEffect : IDisposable
 {
-    // Owner materializes this complete publication before durable COMMIT.
+    // Owner materializes the entire publication before commit. Ordinary dungeon steps
+    // commit to the owner's 120 ms in-memory window. Other writes commit durably.
     CommandEffect Success { get; }
     // null = definitely committed; non-null = definitely not committed, no state changes.
     // Unexpected exceptions mean an uncertain commit and retire the session.
@@ -104,7 +105,10 @@ public sealed record SessionSnapshot(bool Active, long ProcessedCommands, string
 {
     public T? Get<T>() where T : class, IModuleState => Modules?.GetValueOrDefault(typeof(T)) as T;
 }
-public readonly record struct CommandContext(Guid SessionId, SessionSnapshot Snapshot);
+public readonly record struct CommandContext(Guid SessionId, SessionSnapshot Snapshot)
+{
+    internal LocalDungeonSaveWindow? DungeonSaves {get;init;}
+}
 public interface ICommandExecutor
 {
     ValueTask<CommandEffect> ExecuteAsync(SessionCommand command, CommandContext context, CancellationToken cancellationToken);

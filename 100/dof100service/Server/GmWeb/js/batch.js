@@ -134,18 +134,20 @@
         send.title = issue;
         el("clear").disabled = locked || pending > 0 || !draft.length;
         el("save").disabled = el("export").disabled = el("copy").disabled = !draft.length || invalid || !!unsavedInput;
-        el("open").textContent = (pending ? "校验中 " + pending :
+        el("open-label").textContent = pending ? "校验中 " + pending :
             draft.some(row => row.state === "unknown") ? "待核对邮箱" :
-            hasReceipts() && waiting.length ? "继续发放" : "批量邮件") +
-            (waiting.length ? " (" + waiting.length + ")" : "");
+            hasReceipts() && waiting.length ? "继续发放" : "发放清单";
+        el("badge").hidden = !waiting.length;
+        el("badge").textContent = String(waiting.length);
         if (blocked && !locked && box.open) note(issue, true);
         document.dispatchEvent(new CustomEvent("gm:batch-changed", {detail:snapshot()}));
     }
-    rebind.onclick = guard(() => {
+    rebind.onclick = guard(async () => {
         const who = context.getCharacter();
         if (!who || !mismatch(who) || hasReceipts()) return;
-        if (!confirm("将整份未发送清单的收件人从「" + identity(recipient) +
+        if (!await GmUI.confirm("将整份未发送清单的收件人从「" + identity(recipient) +
             "」改为「" + identity(who) + "」？")) return;
+        if (locked || pending || !mismatch(who) || hasReceipts()) return;
         recipient = targetOf(who);
         note("已更换收件角色，请核对清单。");
         summary();
@@ -169,7 +171,9 @@
             meta.textContent = (preset.pinned ? "置顶 · " : "") + (preset.builtIn ? "内置 · " : "") +
                 preset.items.length + " 种 / " + total(preset.items) + " 件";
             load.append(name, meta);
-            load.onclick = guard(() => loadCollection(preset));
+            load.onclick = guard(async () => {
+                if (await loadCollection(preset)) showLibrary(false);
+            });
             const favorite = document.createElement("button");
             favorite.type = "button";
             favorite.className = "gm-star";
@@ -202,20 +206,26 @@
     }
     function renderRows(changed) {
         const body = el("rows");
-        const existing = changed && body.rows[draft.indexOf(changed)];
-        if (!existing) body.replaceChildren();
-        el("empty").hidden = !!draft.length;
-        for (const item of existing ? [changed] : draft) {
-            const tr = existing || body.insertRow();
-            if (existing) tr.replaceChildren();
-            tr.dataset.state = item.state || "draft";
-            const name = tr.insertCell();
+        // 单封邮件的回执只刷新对应控件，保留 VXE 滚动位置和其余行的输入焦点。
+        const current = changed && GmUI.gridRows(body)[draft.indexOf(changed)];
+        if (current) {
+            current.update();
+            summary();
+            return;
+        }
+        const empty = el("empty");
+        empty.hidden = true;
+        const rows = draft.map(item => {
+            const dataset = {};
             const label = document.createElement("span");
             label.textContent = item.name || "未命名物品";
-            if (item.itemId) bindItemRarity(item.itemId, item.rarity, label);
             const code = document.createElement("small");
             code.textContent = "#" + item.itemId;
-            name.append(label, code);
+            const meta = document.createElement("div");
+            meta.append(label, code);
+            const entry = document.createElement("div");
+            entry.className = "batch-item";
+            entry.append(createItemIcon(item.itemId, item.rarity, label), meta);
             const count = document.createElement("input");
             count.type = "number";
             count.min = 1;
@@ -224,13 +234,20 @@
             count.dataset.noSlider = "";
             count.setAttribute("aria-label", item.name + " 数量");
             count.value = item.count || "";
-            count.disabled = done(item) || item.state === "unknown";
-            tr.insertCell().append(count);
-            const result = tr.insertCell();
-            result.textContent = status[item.state] || "待发送";
-            if (item.message) {
-                result.title = item.message;
-                if (item.state === "error" || item.state === "unknown") {
+            const result = document.createElement("span");
+            result.className = "batch-result";
+            const remove = document.createElement("button");
+            remove.type = "button";
+            remove.textContent = "移除";
+            remove.onclick = () => removeItem(item.itemId);
+            function update() {
+                count.disabled = remove.disabled = done(item) || item.state === "unknown";
+                result.textContent = status[item.state] || (item.count ? "待发送" : "数量无效");
+                result.title = item.message || "";
+                dataset.state = item.state || (item.count ? "draft" : "error");
+                const row = count.closest(".vxe-body--row");
+                if (row) row.dataset.state = dataset.state;
+                if (item.message && (item.state === "error" || item.state === "unknown")) {
                     const detail = document.createElement("small");
                     detail.textContent = item.message;
                     result.append(detail);
@@ -242,31 +259,27 @@
                 delete item.requestId;
                 delete item.state;
                 delete item.message;
-                result.textContent = item.count ? "待发送" : "数量无效";
-                result.title = "";
-                tr.dataset.state = item.count ? "draft" : "error";
+                update();
                 if (item.count && hasReceipts()) checkpoint();
                 summary();
             };
-            const remove = document.createElement("button");
-            remove.type = "button";
-            remove.textContent = "移除";
-            remove.disabled = count.disabled;
-            remove.onclick = () => removeItem(item.itemId);
-            tr.insertCell().append(remove);
-        }
+            update();
+            return {cells:[entry,count,result,remove],dataset,update};
+        });
+        GmUI.setRows(body,rows,empty.textContent);
         summary();
     }
-    function canReplace() {
+    async function canReplace() {
         if (draft.some(row => row.state === "unknown"))
-            return confirm("存在结果未确认的邮件。请先核对邮箱，避免重复发放。仍要替换当前清单？");
+            return GmUI.confirm("存在结果未确认的邮件。请先核对邮箱，避免重复发放。仍要替换当前清单？");
         return !(dirty || hasReceipts() || el("text").value || el("code").value) ||
-            confirm("替换当前清单？未保存的修改和本次发送标记将清除，已发邮件不受影响。");
+            GmUI.confirm("替换当前清单？未保存的修改和本次发送标记将清除，已发邮件不受影响。");
     }
-    function loadCollection(preset) {
-        if (!canReplace()) return;
+    async function loadCollection(preset) {
+        if (!await canReplace()) return false;
         reset(preset);
         note(preset.builtIn ? "内置组合可收藏，修改后请另存为新组合。" : "已载入组合，可修改名称或物品后保存。");
+        return true;
     }
     function reset(preset) {
         active = preset?.id || null;
@@ -282,10 +295,10 @@
         renderRows();
         note("");
     }
-    function save(copy = false) {
+    async function save(copy = false) {
         let name = el("name").value.trim();
         if (copy) {
-            name = prompt("新组合名称", name === current()?.name ? name.slice(0, 45) + " 副本" : name);
+            name = await GmUI.prompt("新组合名称", name === current()?.name ? name.slice(0, 45) + " 副本" : name);
             if (name === null) return;
         }
         active = store.save(copy ? null : active, name, draft);
@@ -333,7 +346,7 @@
         el("file").value = "";
         if (file.size > 256 * 1024) throw Error("组合文件不能超过 256 KB。");
         const data = store.parse(await file.text());
-        if (!canReplace()) return;
+        if (!await canReplace()) return;
         await append(data.items, true);
         el("name").value = (data.name || file.name.replace(/\.[^.]+$/, "")).slice(0, 48);
         note("已导入清单，请核对后保存为组合。");
@@ -354,8 +367,10 @@
         const waiting = draft.filter(row => !done(row));
         const preview = waiting.slice(0, 10).map(row => row.name + " × " + row.count);
         if (waiting.length > preview.length) preview.push("…其余 " + (waiting.length - preview.length) + " 种见清单");
-        if (!confirm("确认发给「" + identity(target) + "」？\n\n" + preview.join("\n") +
+        const frozen = JSON.stringify(draft);
+        if (!await GmUI.confirm("确认发给「" + identity(target) + "」？\n\n" + preview.join("\n") +
             "\n\n共 " + waiting.length + " 封邮件，" + total(waiting) + " 件。已送达和已排队的项目不会重复提交。")) return;
+        if (el("send").disabled || pending || locked || frozen !== JSON.stringify(draft)) return;
         stopping = false;
         lockEditor(true, true);
         note("正在校验本批全部物品…");
@@ -373,38 +388,44 @@
             note(result.unknown ? "投递结果未确认，请先核对邮箱。继续发送会复用原请求号，请勿新建相同清单。" : result.message, result.stopped);
         } finally { lockEditor(false); }
     }
-    function open(library, collectionId) {
+    function showLibrary(visible) {
+        el("library-toggle").setAttribute("aria-expanded", String(visible));
+    }
+    el("library-toggle").onclick = () => showLibrary(el("library-toggle").getAttribute("aria-expanded") !== "true");
+    async function open(library, collectionId) {
         store.read();
         const preset = collectionId && store.list().find(row => row.id === collectionId);
+        if (!box.open) GmUI.openModal(box);
         if (preset && !locked && !pending) {
             el("find").value = "";
             filter(false);
-            loadCollection(preset);
+            await loadCollection(preset);
         } else {
             renderList();
             renderRows();
             if (collectionId) note(!preset ? "组合已删除。" : "清单正在校验，请稍后载入组合。", true);
         }
         if (store.issue()) note(store.issue(), true);
-        if (!box.open) box.showModal();
+        showLibrary(library);
         summary();
         (library ? el("find") : el("code")).focus();
     }
     el("open").onclick = () => open(false);
-    el("close").onclick = () => box.close();
+    el("close").onclick = () => GmUI.closeModal(box);
     box.oncancel = event => { if (locked) event.preventDefault(); };
     el("find").oninput = renderList;
     el("all").onclick = () => filter(false);
     el("stars").onclick = () => filter(true);
-    el("new").onclick = () => { if (canReplace()) { reset(); el("name").focus(); } };
-    el("clear").onclick = () => { if (canReplace()) reset(); };
+    el("new").onclick = async () => { if (await canReplace()) { reset(); showLibrary(false); el("name").focus(); } };
+    el("clear").onclick = async () => { if (await canReplace()) reset(); };
     el("name").oninput = () => { dirty = true; };
     el("save").onclick = guard(() => save());
     el("copy").onclick = guard(() => save(true));
     el("pin").onclick = guard(() => { store.toggle("pinned", active); renderList(); });
-    el("delete").onclick = guard(() => {
-        if (confirm("确定删除组合「" + current().name + "」？当前清单会保留。")) {
-            store.remove(active);
+    el("delete").onclick = guard(async () => {
+        const id = active;
+        if (await GmUI.confirm("确定删除组合「" + current().name + "」？当前清单会保留。") && id === active) {
+            store.remove(id);
             active = null;
             dirty = true;
             renderList();
@@ -425,9 +446,9 @@
         summary();
         el("code").focus();
     });
-    el("paste").onclick = () => {
+    el("paste").onclick = async () => {
         if (!el("paste-box").hidden && el("text").value.trim()) {
-            if (!confirm("放弃尚未加入清单的物品代码？")) return;
+            if (!await GmUI.confirm("放弃尚未加入清单的物品代码？")) return;
             el("text").value = "";
             note("");
             summary();

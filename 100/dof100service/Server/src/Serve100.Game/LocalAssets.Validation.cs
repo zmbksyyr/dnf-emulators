@@ -94,6 +94,11 @@ public static partial class LocalAssetsRules
         var previous=account.Selected!;
         if(!previous.Gameplay.StoryVolumes.SetEquals(character.Gameplay.StoryVolumes))
             throw new InvalidDataException("Story volumes need a verified unlock");
+        if(previous.Gameplay.IssuedTitleQuests!=character.Gameplay.IssuedTitleQuests
+            &&!(previous.Gameplay.IssuedTitleQuests??[]).SetEquals(character.Gameplay.IssuedTitleQuests??[])
+            &&(inventoryAction?.Request.Action is not (LocalInventoryAction.DepositTitle or LocalInventoryAction.WithdrawTitle)
+                ||inventoryAction.Character.Gameplay.IssuedTitleQuests!=character.Gameplay.IssuedTitleQuests))
+            throw new InvalidDataException("Issued titles require a verified book move");
         if(previous.Gameplay.StoredTitles!=character.Gameplay.StoredTitles
             &&(previous.Gameplay.StoredTitles.Count!=character.Gameplay.StoredTitles.Count
                 ||previous.Gameplay.StoredTitles.Any(p=>!character.Gameplay.StoredTitles.TryGetValue(p.Key,out var row)||!LocalItemRules.Same(p.Value,row)))
@@ -145,8 +150,9 @@ public static partial class LocalAssetsRules
             throw new InvalidDataException("Inventory expansion must buy one next stage without changing any other character or asset fact");
         var additions=ValidateReceiptAdditions(before,next);
         var epicWeapon=LocalEpicProduction.ValidateOption(account,before,character,next,additions);
-        if(before.CashPurchases.Any(p=>!next.CashPurchases.TryGetValue(p.Key,out var current) || current.PeriodStart<p.Value.PeriodStart
-                || current.PeriodStart==p.Value.PeriodStart && current.Count<p.Value.Count)
+        // 返还商品会退回已购次数，NPC 计数由购买凭证整体核对。
+        if(before.CashPurchases.Any(p=>!(npcPurchase is not null&&LocalNpcPurchaseRules.IsCounter(p.Key))&&(!next.CashPurchases.TryGetValue(p.Key,out var current) || current.PeriodStart<p.Value.PeriodStart
+                || current.PeriodStart==p.Value.PeriodStart && current.Count<p.Value.Count))
             || next.CashPurchases.Any(p=>p.Key==0 || p.Value.Count==0 || p.Value.PeriodStart<0)
             || !LocalItemRules.SameCashPurchases(before,next) && next.Cera>=before.Cera && freePurchase is null && seriaPurchase is null && npcPurchase is null
                 && !LocalMileageRules.Purchased(before,next))
@@ -220,7 +226,8 @@ public static partial class LocalAssetsRules
                         && LocalEmblemRules.SameExceptEquipmentSockets(old,row))
                     && !(row.InstanceId==expertEnchanted && row.Attributes.Enchantment!=0
                         && Frozen(old,LocalEquipmentCraftRules.WithAttributes(row,row.Attributes with
-                            {Enchantment=old.Attributes.Enchantment,EnchantUpgradeCount=old.Attributes.EnchantUpgradeCount})))
+                            {Enchantment=old.Attributes.Enchantment,EnchantUpgradeCount=old.Attributes.EnchantUpgradeCount,
+                                RandomTitleEnchant=old.Attributes.RandomTitleEnchant})))
                     && row.InstanceId!=unsealed && row.InstanceId!=epicWeapon && !repaired.Contains(row.InstanceId) && !crafted.Contains(row.InstanceId))
                 || oldReserved.Any(x=>x.InstanceId==row.InstanceId) && row.Count!=old.Count && !transferred.Contains(row.InstanceId))
                 throw new InvalidDataException("Gameplay mutation forges an identity or changes a frozen asset");
@@ -421,5 +428,5 @@ public static partial class LocalAssetsRules
             && LocalItemRules.Bytes(a.Raw119,b.Raw119) && LocalItemRules.Bytes(a.Detail,b.Detail);
     }
     private static bool QuantityCompatible(LocalItemAsset a,LocalItemAsset b)
-        =>a.Template.Kind==LocalItemKind.Stackable?CargoStack(a,b):Frozen(a,b);
+        =>a.Template.Kind==LocalItemKind.Stackable?LocalItemRules.Stack(a,b):Frozen(a,b);
 }

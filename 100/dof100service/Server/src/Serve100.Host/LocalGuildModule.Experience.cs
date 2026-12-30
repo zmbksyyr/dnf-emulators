@@ -58,7 +58,7 @@ public static class LocalGuildBookModule
                 await Send(0,13,LocalAssetsModule.BagPacket(outcome.Assets!));
                 await guilds.AddExperienceAsync(outcome.Account.Selected!.Id,outcome.Amount,token);
             }
-            await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(used
+            await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(used
                 ?$"公会经验 +{outcome.Amount}":"无法使用公会经验书：需要已加入公会，且公会经验未满。"));
             string detail=$"item={source.Template.TemplateId}; slot={slot}; action={use?.Action}; amount={outcome.Amount}";
             await context.RecordResultAsync("LocalGuildBook"+outcome.Status,detail);

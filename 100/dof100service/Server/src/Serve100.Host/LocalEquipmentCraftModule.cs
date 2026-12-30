@@ -56,13 +56,13 @@ public static class LocalEquipmentCraftModule
                 if(opcode==80&&world!=null&&!outcome.Replayed)
                     await world.FinishUpgradeRoomAsync(context.Session,command,null,token);
                 if(opcode==LocalEquipmentTransferPackets.Carve)
-                    await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+                    await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(
                         command.Mode==1?"升级失败，请在杜罗西处检查原装备、堇青石、暗魂水晶与铭刻之石。":"铭刻失败，请在诺顿处检查材料与目标装备、堇青石和铭刻之石。"));
                 if(opcode==LocalEquipmentCraftPackets.InheritOpcode)
-                    await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+                    await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(
                         command.InheritDeviceId==uint.MaxValue?"继承失败，请在诺顿处检查装备条件和堇青石。":"继承失败，请检查两件装备的部位、等级、打造和锁定状态，以及背包中的继承装置。"));
                 if(opcode==LocalEquipmentCraftPackets.AmplifyBookOpcode && outcome.BookLevelError is {} level)
-                    await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+                    await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(
                         $"该增幅书要求装备至少{level.Required}级，当前装备为{level.Actual}级，未消耗增幅书。"));
                 return new("LocalEquipmentCraftRejected",outcome.Reason);
             }
@@ -154,7 +154,7 @@ public static class LocalEquipmentCraftModule
                     await world.FinishUpgradeRoomAsync(context.Session,command,result,token);
                 if(opcode is 80 or 430 or 1734 && command.Method!=LocalEquipmentCraftMethod.MedalUpgrade && announcements is not null && !outcome.Replayed)
                     await announcements.BroadcastEquipmentUpgradeAsync(command,outcome,token);
-                return new("LocalEquipmentCrafted");
+                return new(opcode==80&&result.ResultCode==3?"LocalEquipmentDestroyed":"LocalEquipmentCrafted");
             }
             byte[] bag=LocalAssetsModule.BagPacket(assets),worn=LocalAssetsModule.WornPacket(assets);
             byte[] actor=LocalActorProjection.Mode1(context,LocalEntryModule.View(outcome.Account.Selected!),true);

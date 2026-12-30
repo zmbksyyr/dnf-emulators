@@ -104,6 +104,8 @@ public sealed record LocalWeiyangDropTable(LocalWeiyangData Data,LocalWeiyangTic
             if(random.Next(1000000)>=rule.Chance)continue;
             for(int i=0;i<rule.Copies;i++)items.Add(rule.Pool[LocalWeiyangData.Draw(random,rule.Pool.Select(r=>r.Weight).ToArray())].Item);
         }
+        // 退回的损坏司南只能补打，不再掉新司南（台湾版 CharStore.MiangLoot 同）。
+        if(Ticket.Broken)items.RemoveAll(item=>LocalWeiyangTicket.Find(item) is not null);
         return items.Select(item=>
         {
             if(LocalWeiyangTicket.Find(item) is not null)

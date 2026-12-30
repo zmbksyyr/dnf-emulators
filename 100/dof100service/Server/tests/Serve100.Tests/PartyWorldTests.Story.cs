@@ -11,7 +11,7 @@ namespace Serve100.Tests;
 
 internal static partial class PartyWorldTests
 {
-    private static async Task StoryMapActors(bool showSelector)
+    private static async Task StoryMapActors(bool showSelector,bool delayProfiles=false)
     {
         bool previous=NativeGameCodec.Enabled;
         try
@@ -26,10 +26,13 @@ internal static partial class PartyWorldTests
             await owner.SubmitAsync(new Select(a.Actor,showSelector?LocalDungeonPhase.Idle:LocalDungeonPhase.Loading));
             await guest.SubmitAsync(new Select(b.Actor));
             var done=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             async ValueTask SendGuest(byte[] raw,CancellationToken token)
             {
+                var opcode=PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient).Opcode;
+                if(delayProfiles&&opcode==2&&b.Frames().Any(f=>f.Opcode==28))await release.Task.WaitAsync(token);
                 await b.Send(raw,token);
-                if(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient).Opcode==120)done.TrySetResult();
+                if(opcode==120)done.TrySetResult();
             }
             var source=new RouteContext(owner,a.Send,(_,_)=>ValueTask.CompletedTask){NativePartyNotices=true};
             var target=new RouteContext(guest,SendGuest,(_,_)=>ValueTask.CompletedTask){NativePartyNotices=true};
@@ -66,6 +69,12 @@ internal static partial class PartyWorldTests
             var entry=new LocalDungeonOutcome(LocalDungeonStatus.EntryStarted,owner.Snapshot.Get<LocalAccountSnapshot>()!,run,true);
             await LocalDungeonFlow.SendAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,16,77,false,[],[]),
                 entry,source,ct,()=>world.StartPartyDungeonAsync(owner,run,ct));
+            if(delayProfiles)
+            {
+                Check.True(a.Frames().Any(f=>f.Opcode==29)&&b.Frames().Last().Opcode==28);
+                Check.Equal(PartyDungeonRole.Leader,(await world.DungeonRoleAsync(owner,ct)).Role);
+                release.TrySetResult();
+            }
             await done.Task.WaitAsync(ct);
             Check.Equal(1,b.Frames().Count(f=>f.Opcode==27));
             foreach(var (recipient,mate) in new[]{(a,b),(b,a)})

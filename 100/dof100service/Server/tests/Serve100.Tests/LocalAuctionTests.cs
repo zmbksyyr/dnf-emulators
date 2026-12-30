@@ -4,6 +4,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Storage;
+using Serve100.Protocol;
+using Serve100.Protocol.Native;
 
 namespace Serve100.Tests;
 
@@ -73,7 +75,8 @@ internal static class LocalAuctionTests
         public bool Bound;
         public long GoldCarryLimit(byte level)=>10000000;
         public long ItemWeight(uint templateId)=>1;
-        public LocalPlayerMailAttachmentPolicy? Attachment(uint id)=>id is 110 or 120
+        public LocalPlayerMailAttachmentPolicy? Attachment(uint id)=>id==490708575
+            ?new(id,new string('A',64),Bound?LocalMailAttachmentRule.Account:LocalMailAttachmentRule.TradeLimit,true):id is 110 or 120
             ?new(id,new string('A',64),Bound?LocalMailAttachmentRule.Account:LocalMailAttachmentRule.Free,false):null;
     }
     private static async Task Settlement(bool native,bool web=false)
@@ -307,6 +310,14 @@ internal static class LocalAuctionTests
         Check.Equal(5u,third.Assets.Items.Single().Count);
         Check.Equal(third,await Apply(third,new LocalAuctionCollect()));
         Check.Equal(10u,(await store.AuctionQuoteAsync(110,default)).Volumes[5]);
+        // 成交记录：挂单、成交、撤单、到期、出价各记一条，卖家和买家分开。
+        async Task<string> Log(LocalRaidAdmission side)=>string.Join(' ',(await store.AuctionLogAsync(side.Account.Selected!.Id,default))
+            .Reverse().Select(r=>$"{r.Kind}{r.Quantity}:{r.Gold}"));
+        Check.Equal("Sell5:0 Sell2:40 Sell3:63 Sell5:0 Refund5:0 Sell5:0 Expired5:0 Sell5:0 Sell5:72",await Log(seller));
+        Check.Equal("Buy2:40 Buy3:63 Bid5:60 Bid5:61",await Log(buyer));
+        Check.Equal("Bid5:72 Buy5:72",await Log(third));
+        Check.Bytes([1,1,0,2,110,0,0,0,5,0,0,0,72,0,0,0,7,0,0,0,9,0,0,0],
+            LocalAuctionModule.History([new(LocalAuctionLogKind.Bid,110,5,72,7,9)]));
 
         var sword=new LocalItemTemplate(120,LocalItemKind.Weapon,9,64,12,1,45,1,ushort.MaxValue,new string('A',64));
         using(var scope=LocalAccountContext.Use(seller.Account.Account))
@@ -359,7 +370,77 @@ internal static class LocalAuctionTests
         Check.Equal(seller,await Apply(seller,new LocalGoldCollect()));
         Check.Equal(800u,(await store.AuctionQuoteAsync(gold.Template,default,true)).Price);
         Check.Equal(0u,(await store.AuctionQuoteAsync(gold.Template,default)).Price);
+        await OneTrade();
         if(native)await Bot();
+
+        async Task OneTrade()
+        {
+            const uint id=490708575;
+            var coupon=template with {TemplateId=id,FirstBagSlot=65,LastBagSlot=120,StackLimit=1,
+                PvfGiftItem=true,AccountAfterFirstTrade=true,RelativeLifetimeSeconds=30*86400};
+            var now=DateTimeOffset.UtcNow;
+            var fresh=LocalGiftBoxRules.Grant(coupon,1,now);
+            var shortLife=LocalGiftBoxRules.Grant(coupon,1,now.AddDays(-29).AddHours(-1));
+            using(var scope=LocalAccountContext.Use(seller.Account.Account))
+            {
+                var next=LocalAssetsRules.PlanChange(seller.Account,seller.Assets,[],[fresh,shortLife,fresh],new());
+                using var grant=await store.PrepareGameplayChangeAsync(seller.Account,seller.Assets,seller.Account.Selected!,next,default);
+                grant.Commit();seller=new(grant.ProposedAccount,grant.ProposedAssets);
+            }
+            LocalItemAsset Active(LocalRaidAdmission side)=>side.Assets.Items.First(i=>i.Template.TemplateId==id
+                &&i.Attributes.ExpiresAt==fresh.Attributes.ExpiresAt);
+            async Task<LocalAuctionLot> Offer()
+            {
+                var row=Active(seller);
+                Check.Equal(fresh.Attributes,row.Attributes);
+                seller=await Apply(seller,new LocalAuctionList(row.Slot,id,1,100,50));
+                return (await store.AuctionPageAsync(null,[id],0,default)).Rows.Single();
+            }
+            void Expire(long key)
+            {
+                using var db=new SqliteConnection($"Data Source={path};Pooling=False");db.Open();
+                using var command=db.CreateCommand();
+                command.CommandText="UPDATE s9a1_auction_listing SET expires=unixepoch()-1 WHERE id=$id";
+                command.Parameters.AddWithValue("$id",key);
+                Check.Equal(1,command.ExecuteNonQuery());
+            }
+            var shortRow=seller.Assets.Items.Single(x=>x.Attributes.ExpiresAt==shortLife.Attributes.ExpiresAt);
+            await Reject(seller,new LocalAuctionList(shortRow.Slot,id,1,100));
+            policy.Bound=true;await Reject(seller,new LocalAuctionList(Active(seller).Slot,id,1,100));policy.Bound=false;
+            var cancel=await Offer();
+            seller=await Apply(seller,new LocalAuctionCancel(cancel.Id));
+            Expire((await Offer()).Id);
+            seller=await Apply(seller,new LocalAuctionCollect());
+            var sale=await Offer();
+            buyer=await Apply(buyer,new LocalAuctionBuy(sale.Id,id,1,100));
+            buyer=await ClaimMail(buyer);
+            var expected=fresh.Attributes with {AccountBoundByTrade=true};
+            Check.Equal(expected,Active(buyer).Attributes);
+            bool wire=NativeGameCodec.Enabled;
+            try
+            {
+                var view=LocalAssetsModule.ItemView(Active(buyer));
+                NativeGameCodec.Enabled=true;
+                Check.Equal((byte)1,LocalAssetsPackets.OrdinaryBagUpdate(null,[view])[3+120]);
+                Check.Equal((byte)1,LocalAssetsPackets.OrdinaryBag(0,0,[view])[5+2*ItemCore.Native+120]);
+                Check.Equal((byte)0,LocalAssetsPackets.OrdinaryBagUpdate(null,[LocalAssetsModule.ItemView(Active(seller))])[3+120]);
+                NativeGameCodec.Enabled=false;
+                Check.Equal(3+ItemCore.Legacy,LocalAssetsPackets.OrdinaryBagUpdate(null,[view]).Length);
+            }
+            finally{NativeGameCodec.Enabled=wire;}
+            var bidLot=await Offer();
+            third=await Apply(third,new LocalAuctionBid(bidLot.Id,id,60));
+            Expire(bidLot.Id);
+            third=await Apply(third,new LocalAuctionCollect());
+            Check.Equal(expected,Active(third).Attributes);
+            await Reject(third,new LocalAuctionList(Active(third).Slot,id,1,100));
+            if(native)await store.CheckpointPlayersAsync(default);
+            store=Open();await store.InitializeLocalEntryAsync(default);
+            using(var scope=LocalAccountContext.Use(buyer.Account.Account))
+                buyer=new(buyer.Account,await store.ReadAssetsAsync(buyer.Account,default));
+            Check.Equal(expected,Active(buyer).Attributes);
+            await Reject(buyer,new LocalAuctionList(Active(buyer).Slot,id,1,100));
+        }
 
         async Task Bot()
         {

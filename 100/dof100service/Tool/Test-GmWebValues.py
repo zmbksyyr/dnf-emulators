@@ -7,7 +7,7 @@ from uuid import UUID
 from playwright.sync_api import sync_playwright, expect
 
 
-ROOT = Path(__file__).resolve().parents[1] / "Server" / "GmWeb"
+ROOT = Path(os.environ.get("GM_TEST_WEBROOT") or Path(__file__).resolve().parents[1] / "Server" / "GmWeb").resolve()
 
 
 def test_overview():
@@ -53,9 +53,20 @@ def test_overview():
         def wait_idle():
             page.wait_for_function("!DNF100GMContext.getStatus().busy")
 
-        for kind in ("gold", "exp"):
-            expect(page.locator(f".arad-metric[data-tone={kind}]")).to_be_disabled()
-            page.locator(f"#{kind}-form").evaluate("form => form.requestSubmit()")
+        # 角色就绪后再分别测试服务不可写和弹窗未打开，避免依赖加载中的按钮状态。
+        page.wait_for_function("window.DNF100GMContext?.getCharacter()?.id===1")
+        for ready in (False, True):
+            status["onlineAdminReady"] = ready
+            page.evaluate("applyStatus", status)
+            for kind in ("gold", "exp"):
+                metric = page.locator(f".arad-metric[data-tone={kind}]")
+                if ready:
+                    expect(metric).to_be_enabled()
+                else:
+                    expect(metric).to_be_disabled()
+                page.locator(f"#{kind}-form").evaluate("form => form.requestSubmit()")
+            wait_idle()
+            assert not writes
         page.locator(".arad-metric[data-tone=cera]").click()
         status["onlineAdminReady"] = False
         page.evaluate("applyStatus", status)

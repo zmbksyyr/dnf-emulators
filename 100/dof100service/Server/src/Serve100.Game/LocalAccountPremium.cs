@@ -23,6 +23,8 @@ public static class LocalPremiumRules
     public const byte Conqueror=22;
     public const byte SkillMaster=27;
     public const byte BlackDiamond=56;
+    public const int DiamondFatigueBonus=32;
+    public const int DiamondFatigueLimit=156+DiamondFatigueBonus;
     public const byte Crystal=97;
     public const byte Growth=84;
     public const uint GrowthCommodity=105772,GrowthTemplateId=490706835,GrowthGold=2_000_000;
@@ -64,19 +66,25 @@ public static class LocalPremiumRules
         =>state.GrowthExpiresAt>now.ToUnixTimeSeconds()?GrowthExperience(amount):amount;
     internal static uint GrowthExperience(uint amount)=>(uint)Math.Min(uint.MaxValue,(ulong)amount*120/100);
     public static uint DungeonExperience(LocalAccountPremium state,uint amount,DateTimeOffset now)
+        =>DungeonExperience(state,amount,now,LocalPcRoomRules.ExpPercent);
+    internal static uint DungeonExperience(LocalAccountPremium state,uint amount,DateTimeOffset now,int pcRoom)
     {
         long seconds=now.ToUnixTimeSeconds();
-        return DungeonExperience(amount,state.GrowthExpiresAt>seconds,state.BlackDiamondExpiresAt>seconds);
+        return DungeonExperience(amount,state.GrowthExpiresAt>seconds,state.BlackDiamondExpiresAt>seconds,pcRoom);
     }
-    internal static uint DungeonExperience(uint amount,bool growth,bool diamond)
-        =>(uint)Math.Min(uint.MaxValue,(ulong)amount*(100u+(growth?20u:0)+(diamond?5u:0))/100);
+    internal static uint DungeonExperience(uint amount,bool growth,bool diamond,int pcRoom=0)
+        =>(uint)Math.Min(uint.MaxValue,(ulong)amount*(100u+(growth?20u:0)+(diamond?5u:0)+(uint)pcRoom)/100);
     public static LocalProgressionState DiamondFatigue(LocalProgressionState progress,LocalAccountPremium premium,DateTimeOffset now)
     {
-        if(progress.FatigueLimit is not (156 or 177))return progress;
-        ushort limit=premium.BlackDiamondExpiresAt>now.ToUnixTimeSeconds()?(ushort)177:(ushort)156;
-        if(limit==progress.FatigueLimit)return progress;
-        int used=progress.FatigueLimit-progress.Fatigue;
-        return progress with {FatigueLimit=limit,Fatigue=(ushort)Math.Max(0,limit-used)};
+        // 旧存档黑钻上限为 177，按当天已用量换算。自定义上限保持原值。
+        if(progress.FatigueLimit-progress.PcRoomFatigueBonus is not (156 or 177 or DiamondFatigueLimit))return progress;
+        ushort extra=checked((ushort)LocalPcRoomRules.FatigueBonus);
+        ushort limit=checked((ushort)((premium.BlackDiamondExpiresAt>now.ToUnixTimeSeconds()?DiamondFatigueLimit:156)+extra));
+        if(limit==progress.FatigueLimit&&extra==progress.PcRoomFatigueBonus)return progress;
+        // Preserve all usage if the operator lowers a bonus and restores it on the same day.
+        int used=progress.FatigueLimit-progress.Fatigue+progress.FatigueUsedAboveLimit;
+        return progress with {FatigueLimit=limit,Fatigue=(ushort)Math.Max(0,limit-used),PcRoomFatigueBonus=extra,
+            FatigueUsedAboveLimit=(ushort)Math.Max(0,used-limit)};
     }
 
     public static long Deadline(LocalAccountPremium state,byte type)=>type switch

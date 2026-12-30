@@ -70,7 +70,7 @@ public static class LocalBattlePassGameplayEvents
             {
                 if(LocalWeiyangTicket.IsDungeon(terminal.Dungeon))events.Add(new(59));
                 else if(terminal.Dungeon is 100000381 or 100000386 or 100002668)events.Add(new(63));
-                if(terminal.Dungeon==LocalWisdomRules.Watcher&&WatchCleanup(terminal,before,previous))events.Add(new(8,Parameter:95));
+                if(LocalWisdomRules.IsWatcher(terminal.Dungeon)&&WatchCleanup(terminal,before,previous))events.Add(new(8,Parameter:95));
             }
             else if(pair.Key.StartsWith("crow-card:",StringComparison.Ordinal))
                 events.Add(new(57,Parameter:109)); // 领取特殊翻牌才写入此收据，入场及普通通关不计。
@@ -110,7 +110,7 @@ public static class LocalBattlePassGameplayEvents
         =>cleanup is {Version:LocalDungeonCombatRules.BossCleanupVersion,CleanupBossActor:>0}
             &&before.Receipts.TryGetValue($"dungeon-death:{cleanup.RunId:N}:{cleanup.MazeIndex}:{cleanup.RoomX}:{cleanup.RoomY}:{cleanup.CleanupBossActor}",out var boss)
             &&Read<LocalDungeonDeathReceiptInput>(boss.Input) is {Source:LocalDungeonCombatRules.Source,
-                Version:LocalDungeonCombatRules.Version,Dungeon:LocalWisdomRules.Watcher,Code:109013263 or 109013264} kill
+                Version:LocalDungeonCombatRules.Version} kill&&kill.Dungeon==cleanup.Dungeon&&LocalWisdomRules.IsWatcherBoss(kill.Dungeon,kill.Code)
             &&System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(Convert.FromBase64String(kill.Body).AsSpan(4))==previous.Id;
 
     internal static int FatigueSpent(LocalCharacter previous,LocalCharacter next)

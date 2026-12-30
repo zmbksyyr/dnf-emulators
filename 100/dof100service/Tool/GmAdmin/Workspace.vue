@@ -15,6 +15,15 @@ const target = GmTarget;
 const { routes, read, save } = window.GmNavigation;
 const role = shallowRef(null);
 const members = shallowRef([]);
+const memberHost = ref(null);
+const memberStart = ref(0);
+const memberSize = 12;
+const visibleMembers = computed(()=>members.value.slice(memberStart.value,memberStart.value+memberSize));
+let pager;
+function memberPage(offset) {
+  memberStart.value = offset;
+  pager?.update(members.value.length,offset);
+}
 const pending = ref(false);
 const progress = shallowRef(null);
 const panel = ref(null);
@@ -28,8 +37,13 @@ const percent = computed(()=>available.value ? Math.min(100,Math.max(0,100*progr
 function update() {
   const active=api.getCharacter();
   pending.value=api.getStatus().busy;
+  const targetChanged = role.value?.id !== active?.id;
   role.value=active ? {...active, job:characterJob(active), ids:GmTarget.display(active)} : null;
   members.value=active && active.accountId!=null ? api.getCharacters().filter(row=>row.accountId===active.accountId) : [];
+  if (targetChanged || memberStart.value >= members.value.length) {
+    const index = Math.max(0,members.value.findIndex(item=>item.id===active?.id));
+    memberPage(Math.floor(index/memberSize)*memberSize);
+  } else memberPage(memberStart.value);
   progress.value=window.GmOverviewActions?.progress;
 }
 function portrait(row) {
@@ -103,8 +117,13 @@ useEventListener(document,'pointerdown',event=>{
   if(selector.value?.open && !selector.value.contains(event.target)) selector.value.open=false;
 });
 useEventListener(document,'keydown',event=>{if(event.key==='Escape' && selector.value) selector.value.open=false;});
-useEventListener(document,['dnf100:character-selected','dnf100:characters-updated','dnf100:state-changed','dnf100:overview-progress'],update);
-onMounted(()=>{mountControls(); update(); accessibleLinks();});
+useEventListener(document,['dnf100:character-selected','dnf100:characters-updated'],update);
+useEventListener(document,'dnf100:state-changed',()=>{pending.value=api.getStatus().busy;});
+useEventListener(document,'dnf100:overview-progress',()=>{progress.value=window.GmOverviewActions?.progress;});
+onMounted(()=>{
+  pager=GmUI.pager(memberHost.value,{label:'同账号角色',size:memberSize,onPage:memberPage});
+  mountControls(); update(); accessibleLinks();
+});
 </script>
 <template>
   <div class="wb flex flex-col gap-3 lg:gap-5 text-foreground text-sm" ref="root">
@@ -158,13 +177,13 @@ onMounted(()=>{mountControls(); update(); accessibleLinks();});
         </details>
       </div>
     </div>
-    <Card v-if="members.length>1" class="wb-roles gap-4">
+    <Card v-show="members.length>1" class="wb-roles gap-4">
       <CardHeader class="flex items-center justify-between gap-1">
         <CardTitle class="text-lg">同账号角色 <Badge variant="secondary">{{members.length}}</Badge></CardTitle>
         <VbenButton variant="link" size="sm" @click="choose" :disabled="pending">全部玩家<ChevronRight :size="15"/></VbenButton>
       </CardHeader>
       <CardContent class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2">
-        <VbenButton variant="ghost" class="group h-auto gap-3 p-3 justify-start aria-pressed:bg-primary/10" v-for="member in members" :key="member.id" :style="portrait(member)" type="button" :disabled="pending"
+        <VbenButton variant="ghost" class="group h-auto gap-3 p-3 justify-start aria-pressed:bg-primary/10" v-for="member in visibleMembers" :key="member.id" :style="portrait(member)" type="button" :disabled="pending"
           :aria-pressed="member.id===role?.id" :title="member.name+' · '+target.display(member)"
           @click="switchTo(member.id)">
           <VbenAvatar class="size-10" src="assets/class-portraits.png" :dot="member.online"/>
@@ -172,6 +191,7 @@ onMounted(()=>{mountControls(); update(); accessibleLinks();});
           <CircleCheck class="text-primary" v-if="member.id===role?.id" :size="16"/><ArrowRightLeft class="invisible group-hover:visible text-primary" v-else :size="15"/>
         </VbenButton>
       </CardContent>
+      <div ref="memberHost" class="px-5 empty:hidden [&:has([hidden])]:hidden"></div>
     </Card>
   </div>
 </template>

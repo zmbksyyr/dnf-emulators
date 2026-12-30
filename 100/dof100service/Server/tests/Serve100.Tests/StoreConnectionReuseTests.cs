@@ -22,6 +22,7 @@ internal static class StoreConnectionReuseTests
         yield return("Checkpoint releases reused connections and the store keeps working",Checkpoint);
         yield return("Role transfer attaches its login database on a separate connection every time",Transfer);
         yield return("GM account rename keeps characters, assets and password and refuses online or taken names",Rename);
+        yield return("GM pickup hot store writes under player lock and joins legacy history once",PickupHistory);
         yield return("Asset validation ignores other accounts but still rejects a cross-table duplicate",Duplicate);
     }
 
@@ -490,6 +491,55 @@ internal static class StoreConnectionReuseTests
         finally{await player.Store.CheckpointPlayersAsync(default);}
     }
 
+    private static GmPickupEventRecord PickupSample(string account) =>
+        new(DateTimeOffset.UtcNow,account,1,"拾取者",2,"地下城",3,120,"史诗武器",4,true,true,false,"播报");
+
+    private static Task PickupHistory()
+    {
+        string path=Path.Combine(Program.Work,"pickup-history.sqlite3");
+        using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Pooling=false}.ToString());
+        db.Open();
+        var initial=new GmOperationsStore(path);
+        initial.SavePickupSettings(GmPickupSettings.Default with {Enabled=true,Template="原播报"});
+        using var sql=db.CreateCommand();
+        sql.CommandText="""
+            INSERT INTO s9a1_pickup_events(at,account,character_id,character_name,dungeon,dungeon_name,difficulty,
+                item,item_name,rarity,is_equipment,broadcast,linked)
+            VALUES(@now,'alice01',1,'拾取者',2,'地下城',3,121,'旧武器',4,1,0,0),
+                  (0,'alice01',1,'拾取者',2,'地下城',3,122,'已过期',4,1,0,0)
+            """;
+        sql.Parameters.AddWithValue("@now",DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        Check.Equal(2,sql.ExecuteNonQuery());
+        var store=new GmOperationsStore(path);
+        var sample=PickupSample("alice01");
+        // 主库写锁一直持有到调用返回，首次建表及第 256 次清理也不能请求此锁。
+        using(var writer=db.BeginTransaction())
+        {
+            store.AddPickupEvent(sample);
+            writer.Rollback();
+        }
+        Check.Equal(3,initial.EventRecords(new(Type:"pickup")).Total);
+        using(var writer=db.BeginTransaction())
+        {
+            for(int i=1;i<256;i++)store.AddPickupEvent(sample with {Account="other",Time=DateTimeOffset.UnixEpoch});
+            writer.Rollback();
+        }
+        sql.CommandText="SELECT count(*) FROM s9a1_pickup_events";
+        Check.Equal(2L,(long)sql.ExecuteScalar()!);
+        foreach(var current in new[]{store,new GmOperationsStore(path)})
+        {
+            Check.Equal("原播报",current.PickupSettings().Template);
+            var history=current.EventRecords(new(Type:"pickup"));
+            Check.Equal(2,history.Total);
+            Check.True(history.Items.Select(r=>r.ItemId).Order().SequenceEqual(new uint[]{120,121}));
+            Check.Equal(2,history.Items.Select(r=>r.Id).Distinct().Count());
+            Check.Equal(120u,current.EventRecords(new(BroadcastOnly:true)).Items.Single().ItemId);
+            Check.Equal(history.Items[1],current.EventRecords(new(Offset:1,Limit:1)).Items.Single());
+        }
+        Check.Equal(1L,(long)sql.ExecuteScalar()!);
+        return Task.CompletedTask;
+    }
+
     private static async Task Rename()
     {
         string path=await Save("account-rename"),login=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(path)!,"accounts.db");
@@ -523,11 +573,15 @@ internal static class StoreConnectionReuseTests
             string Triggers(){using var db=new SqliteConnection($"Data Source={path};Pooling=False");db.Open();using var sql=db.CreateCommand();
                 sql.CommandText="SELECT group_concat(sql,';') FROM (SELECT sql FROM sqlite_master WHERE type='trigger' ORDER BY name)";return (string)sql.ExecuteScalar()!;}
             string triggers=Triggers();
+            var operations=new GmOperationsStore(path);
+            operations.AddPickupEvent(PickupSample("alice01"));
             await Refused("alice01","alice02"); // still online
+            Check.Equal(1,operations.EventRecords(new(Type:"pickup",Account:"alice01")).Total);
             using(LocalAccountContext.Use("alice01"))await store.ReleaseOwnerAsync(account.OwnerGuid,default);
             await Refused("alice01","bob01");await Refused("alice01","local");await Refused("local","alice02");
             await Refused("alice01","Bad Name");await Refused("nobody01","alice02");
             await store.RenamePlayersAccountAsync("alice01","alice02",login,default);
+            Check.Equal("alice02",operations.EventRecords(new(Type:"pickup")).Items.Single().Account);
             Check.Equal(triggers,Triggers());
             Check.Equal(RemoteAccounts.Result.NotFound,logins.Login("alice01","pass-1234",null,false).Result);
             Check.Equal(RemoteAccounts.Result.Ok,logins.Login("alice02","pass-1234",null,false).Result);

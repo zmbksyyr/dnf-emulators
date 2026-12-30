@@ -8,7 +8,10 @@ public sealed record LocalPetSatietyClock(Guid Owner,long Epoch,long SinceMillis
     LocalPetClockMode Mode,uint SpendSeconds,uint RecoverSeconds,byte Maximum,string ResourceHash);
 public sealed record LocalPetCareDefinition(uint TemplateId,string EquipmentHash,uint SpeciesId,string SpeciesHash,
     byte StartLevel,byte MaximumLevel,byte PermissionLevel,byte OverskillLevel,uint SpendSeconds,uint RecoverSeconds,
-    byte MaximumSatiety,byte AutomaticFeedThreshold,string CommonHash);
+    byte MaximumSatiety,byte AutomaticFeedThreshold,string CommonHash)
+{
+    public bool QuestForm {get;init;}
+}
 public sealed record LocalPetFeedDefinition(LocalItemTemplate Source,byte MinimumPetLevel,uint CooldownMilliseconds,
     byte SatietyRecovery,uint NativeBuffSeconds,int NativeChargePercent);
 public interface ILocalPetCareCatalog

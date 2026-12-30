@@ -7,8 +7,12 @@ using System.Text.Json.Serialization;
 namespace Serve100.Game;
 
 public enum LocalDungeonPhase { Idle, Selecting, Loading, Ready }
+internal sealed record LocalDungeonVisitorPlacement(LocalDungeonRoom NativeStart,ImmutableArray<LocalDungeonRoom> NativeRooms,
+    LocalDungeonRoom Start,ImmutableArray<LocalDungeonRoom> Rooms);
 public sealed record LocalDungeonMonster(uint Code, byte Level, byte Type,bool BlocksRoom=true)
 {
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool EndGuideGuest {get;init;}
     // A hostile map APC shares the run's combat owner, while its native spawn
     // uses the AIC script row and category5/8 rather than the monster catalog.
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
@@ -16,11 +20,15 @@ public sealed record LocalDungeonMonster(uint Code, byte Level, byte Type,bool B
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public uint? NativeSpawnIndex {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public byte? JoustAnchor {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public byte? RidableTeam {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool Dummy {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool StoryFriend {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ElevatorController {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public ushort HellPhase {get;init;}
 }
@@ -66,6 +74,8 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     // levels. Zero retains compatibility for definitions without this source.
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public byte BasisLevel { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public byte DimensionCoinLimit {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public byte StormGoldBasisLevel {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public byte StormHiddenRate {get;init;}
     public ImmutableArray<LocalDungeonRoom> Rooms { get; init; }=[];
@@ -107,6 +117,7 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     public ImmutableArray<LocalWisdomPass> WisdomPasses {get;init;}=[];
     public ImmutableDictionary<uint,int> WatcherPoints {get;init;}=ImmutableDictionary<uint,int>.Empty;
     public int WatcherCap {get;init;}
+    public int WatcherGaugeCost {get;init;}
     public ImmutableArray<uint> WisdomStones {get;init;}=[];
     // Local reward-owner scope for completion, card and quest reward pools,
     // independent of the PVF monster ground-drop qualification below.
@@ -164,15 +175,33 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
             :difficulty==0&&!QuestConnections.IsEmpty&&SelectableDifficulties.IsEmpty
                 &&hint is >0 and <=ushort.MaxValue&&QuestConnections.Contains((ushort)hint)
                 ?this:null;
-    public bool MatchesPreparedVariant(LocalDungeonDefinition candidate)=>candidate==this
-        ||SelectableDifficulties.Contains(candidate.Difficulty)
+    // Only the immutable room pair produced by the visitor planner may be
+    // projected back to the prepared PVF layout. All other fields stay intact.
+    [JsonIgnore] internal LocalDungeonVisitorPlacement? VisitorPlacement {get;init;}
+    internal LocalDungeonDefinition WithVisitor(LocalDungeonRoom room,LocalDungeonMonster visitor)
+    {
+        if(VisitorPlacement!=null||!Rooms.Contains(room))throw new InvalidDataException("Invalid dungeon visitor placement");
+        var modified=room with {Monsters=room.Monsters.Add(visitor)};
+        var start=room==Start?modified:Start;
+        var updated=Rooms.Replace(room,modified);
+        return this with {Start=start,Rooms=updated,VisitorPlacement=new(Start,Rooms,start,updated)};
+    }
+    public LocalDungeonDefinition PvfSource()
+        =>VisitorPlacement is {} placement&&ReferenceEquals(Start,placement.Start)&&Rooms==placement.Rooms
+            ?this with {Start=placement.NativeStart,Rooms=placement.NativeRooms,VisitorPlacement=null}:this;
+    public bool MatchesPreparedVariant(LocalDungeonDefinition candidate)
+    {
+        candidate=candidate.PvfSource();
+        return candidate==this||SelectableDifficulties.Contains(candidate.Difficulty)
             &&(ChallengeStages.IsEmpty?candidate.ChallengeStage==ChallengeStage:ChallengeStages.Contains(candidate.ChallengeStage))
             &&(candidate with {Difficulty=Difficulty,ChallengeStage=ChallengeStage,LegacyStage=LegacyStage,GuildOwner=GuildOwner,
                 WisdomReward=LocalWisdomRules.Supported(Id)?WisdomReward:candidate.WisdomReward})==this;
+    }
 }
 public sealed record LocalDungeonStoryExperience(ImmutableArray<uint> BonusPercents);
 public interface ILocalDungeonCatalog
 {
+    LocalDungeonDefinition? SoloArena(uint id)=>null;
     // An isolated guide run never grants a town selector permission.
     LocalDungeonDefinition? ClassicRaidDungeon(uint id,uint seed=0)=>null;
     LocalClassicPrize? ClassicPrize(bool prey,bool single)=>null;
@@ -201,6 +230,8 @@ public interface ILocalDungeonCatalog
         =>doubleEpic?null:GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,challengeStage);
     LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage,bool doubleEpic,LocalWisdomBuff buff)
         =>buff.Kind!=0?null:GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,challengeStage,doubleEpic);
+    LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage,bool doubleEpic,LocalWisdomBuff buff,uint pursuitBonus)
+        =>pursuitBonus!=0?null:GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,challengeStage,doubleEpic,buff);
     bool IsQuestDestination(int gate,uint dungeon,LocalQuestDefinition quest)=>quest.DestinationDungeons.Contains(checked((int)dungeon));
 }
 /// <summary>独立入场从 402 分配，局内动态召唤和续进从已有对象之后继续分配。</summary>
@@ -240,12 +271,18 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     int Gate, ImmutableArray<uint> Permissions, LocalDungeonDefinition? Definition=null, uint Seed=0) : IModuleState
 {
     public static LocalDungeonState Empty { get; } = new(Guid.Empty,0,0,LocalDungeonPhase.Idle,-1,[]);
+    [JsonIgnore] public MonsterMockBattleCN.Run? MockBattle {get;init;}
+    [JsonIgnore] public bool BurningFatigue {get;init;}
+    [JsonIgnore] public int PcRoomExpPercent {get;init;}
     public Guid RunId { get; init; }
     /// <summary>本局开始时的掉率设置，中途修改不影响已开的局。</summary>
     public LocalPlayPolicy Policy {get;init;}=LocalPlayPolicy.Current;
     public uint RequestedDungeon {get;init;}
     public uint SirocoDamage {get;init;}
+    public Guid SirocoGuardianRun {get;init;}
+    [JsonIgnore] public Guid WeddingTrialRun {get;init;}
     public LocalFiendPlanet? FiendPlanet {get;init;}
+    [JsonIgnore] public LocalBlackCrowEliteTeam? TraceTeam {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool TitleGmKill {get;init;}
     public LocalDungeonDeathCommand? PendingSirocoDeath {get;init;}
@@ -268,6 +305,9 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     public int NextGroundSlot { get; init; }=1;
     public ImmutableHashSet<(byte X,byte Y)> ClearedRooms { get; init; }=ImmutableHashSet<(byte,byte)>.Empty;
     public bool DungeonCleared { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public LocalSoloLesson? SoloLesson {get;init;}
+    public bool SoloLessonInvalid {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore] public LocalSoloSkills? SoloSkills {get;init;}
     public LocalTutorialScene? TutorialScene {get;init;}
     public LocalRubyEntry? RubyEntry {get;init;}
     public LocalOculusPeriods? HopePeriod {get;init;}
@@ -317,7 +357,7 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
         && CharacterId == account.Selected?.Id && account.Phase == LocalEntryPhase.TownReady && Phase != LocalDungeonPhase.Idle;
 }
 public enum LocalDungeonStatus { SelectorOpened, EntryStarted, EntryReplay, RoomStarted, RoomReplay, Loaded, LoadReplay, Sync, Rejected, SelectorAcknowledged, EntryResumed, SceneControl, LayerDeferred, LayerSkipped, SpiritHeavenIdle, SpiritHeavenTick, SpiritHeavenTimeout, OperationHopeSelected }
-public enum LocalDungeonRejection { None, FatigueUnavailable, LevelTooLow, ChallengeFameUnavailable, WisdomTicketUnavailable, MaterialUnavailable, DailyEntriesExhausted, WeeklyEntriesExhausted }
+public enum LocalDungeonRejection { None, FatigueUnavailable, LevelTooLow, ChallengeFameUnavailable, WisdomTicketUnavailable, MaterialUnavailable, DailyEntriesExhausted, WeeklyEntriesExhausted, WatcherGaugeUnavailable }
 public sealed record LocalDungeonEntryPass(uint Item,uint Count,uint Stones=0);
 public sealed record LocalDungeonEntryOptions(ImmutableArray<LocalDungeonEntryPass> Passes,
     ImmutableArray<uint> StoneItems,uint Stones=0,byte DailyLimit=0);
@@ -399,12 +439,14 @@ public sealed record LocalDungeonOutcome(LocalDungeonStatus Result, LocalAccount
     public byte? RequiredEntryLevel { get; init; }
     public uint RequiredEntryTickets { get; init; }
     public uint RequiredEntryDungeon { get; init; }
+    public int RequiredWatcherGauge { get; init; }
     public byte SceneControlState { get; init; }
     public byte SceneControlKind { get; init; }
     public uint SpiritRemaining { get; init; }
     public LocalAssetsSnapshot? Assets { get; init; }
     public LocalDungeonActorSpace? ActorSpace { get; init; }
     public LocalOculusState? Oculus { get; init; }
+    public LocalRaidState? PreyAdmission { get; init; }
     public LocalOculusEntryCounts? OculusEntryCounts { get; init; }
     public string Status => Result.ToString();
     public ImmutableArray<IModuleState> StateChanges
@@ -415,6 +457,7 @@ public sealed record LocalDungeonOutcome(LocalDungeonStatus Result, LocalAccount
             ImmutableArray<IModuleState> changes=Assets is null?[Run]:[Account,Assets,Run];
             if(ActorSpace is not null)changes=changes.Add(ActorSpace);
             if(Oculus is not null)changes=changes.Add(Oculus);
+            if(PreyAdmission is not null)changes=changes.Add(PreyAdmission);
             // Starting a new run ends the previous exit/retry qualification in
             // the same publication as the committed entry and actor range.
             if(Result is LocalDungeonStatus.EntryStarted or LocalDungeonStatus.EntryResumed)
@@ -427,13 +470,19 @@ public sealed record LocalDungeonSelectCommand(uint Target) : SessionCommand;
 public sealed record LocalOperationHopeSelectCommand : SessionCommand;
 public sealed record LocalDungeonEnterCommand(uint Dungeon, bool NormalOptions, uint QuestHint, bool TrainingOptions=false) : SessionCommand
 {
+    public LocalSoloLesson? SoloLesson {get;init;}
     public LocalDungeonDefinition? AeternaEntry {get;init;}
+    /// <summary>大司祭处的情侣副本，不经过选图界面。</summary>
+    public LocalDungeonDefinition? CoupleEntry {get;init;}
     public LocalChannelState? ClassicArrival {get;init;}
     public byte Difficulty { get; init; }
     public ushort ChallengeStage {get;init;}
     public int PartySize {get;init;}=1;
 }
-public sealed record LocalDungeonLoadedCommand : SessionCommand;
+public sealed record LocalDungeonLoadedCommand : SessionCommand
+{
+    public LocalBlackCrowEliteTeam? TraceTeam {get;init;}
+}
 /// <summary>
 /// 普通组队副本：队员跟随队长本次已开始的副本。复制队长的副本定义、种子与怪物编号段
 /// （客户端之间按 actor 编号同步怪物），队员按自身疲劳扣费，进度与奖励各自独立
@@ -514,12 +563,20 @@ public static class LocalDungeonNavigation
         {
             yield return room;
             if(room.CinematicPrelude is {} prelude)yield return prelude;
-            if(room.CinematicLayer is {} layer)yield return layer;
+            for(var layer=room.CinematicLayer;layer is not null;layer=layer.CinematicLayer)yield return layer;
         }
     }
     internal static bool ThroneFinale(LocalDungeonDefinition definition,LocalDungeonRoom room)
         =>definition.Id==100002482&&room is {MapId:100003309,CinematicLayer.MapId:100003347}
             &&definition.QuestConnections.Contains(12421);
+    // 剧情可在同一格连续换三、四层。每层加载后成为当前房，下一层继续挂在它的 CinematicLayer 上。
+    public static IEnumerable<LocalDungeonRoom> Stages(LocalDungeonRoom room)
+    {
+        for(var stage=room;stage is not null;stage=stage.CinematicLayer)yield return stage;
+    }
+    private static bool StageChain(LocalDungeonRoom room)
+        =>Stages(room).Skip(1).All(stage=>stage.IndependentStage&&stage.X==room.X&&stage.Y==room.Y)
+            &&Stages(room).Select(stage=>stage.MapId).Distinct().Count()==Stages(room).Count();
     private static bool StoryCast(LocalDungeonRoom room)
         =>room.CinematicLayer is {PresentationOnly:true} layer
             &&layer.Monsters.All(m=>!m.BlocksRoom&&m.Type==0&&m.AiScriptIndex is null);
@@ -549,7 +606,7 @@ public static class LocalDungeonNavigation
         // FFFF is a native sentinel; reserve it instead of wrapping a later
         // room's actors onto a previously allocated network key.
         var scenes=Scenes(rooms).ToArray();
-        if(rooms.Any(r=>r.CinematicLayer is {} layer&&(layer.CinematicLayer is not null||layer.X!=r.X||layer.Y!=r.Y
+        if(rooms.Any(r=>r.CinematicLayer is {} layer&&(layer.CinematicLayer is not null&&!StageChain(r)||layer.X!=r.X||layer.Y!=r.Y
                 ||layer.MapId==r.MapId||!layer.Monsters.IsEmpty&&!LocalDungeonScriptTerminal.SharedAwakeningLayer(definition,r)&&!LocalNoireCinematic.SharedLayer(definition,r)
                     &&!LocalStoryBossLayer.SharedLayer(definition,r)&&!StoryCast(r)&&!LocalWisdomStory.CombatLayer(definition,r)
                     &&!(layer.SharedDestination&&rooms.Any(b=>b.MapId==layer.MapId&&definition.IsBossRoom(b)&&b.Monsters.SequenceEqual(layer.Monsters)))
@@ -590,8 +647,8 @@ public static class LocalDungeonNavigation
         (int exit,int entry)=(x-room.X,y-room.Y) switch {(1,0)=>(1,4),(0,-1)=>(2,8),(-1,0)=>(4,1),(0,1)=>(8,2),_=>(0,0)};
         var target=OrderedRooms(run.Definition!).SingleOrDefault(r=>r.X==x&&r.Y==y);
         if(target is null||exit==0||(room.Gates&exit)==0||(target.Gates&entry)==0)throw new InvalidDataException("No connected ordinary room");
-        if(target.CinematicLayer is {IndependentStage:true} battle&&!run.Definition.IsBossRoom(target)
-            &&run.InitializedLayers.Contains((x,y)))return battle;
+        if(target.CinematicLayer is {IndependentStage:true}&&!run.Definition.IsBossRoom(target)
+            &&run.InitializedLayers.Contains((x,y)))return Stages(target).Last();
         return target;
     }
     public static ushort ActorBase(LocalDungeonState run)
@@ -603,6 +660,17 @@ public static class LocalDungeonNavigation
             throw new InvalidDataException("Dungeon run actor range is invalid");
         foreach(var item in rooms)
         {
+            if(item.CinematicLayer?.CinematicLayer is not null)
+            {
+                int stageOffset=offset;
+                foreach(var stage in Stages(item))
+                {
+                    if(stage.X==room.X&&stage.Y==room.Y&&stage.MapId==room.MapId)return checked((ushort)stageOffset);
+                    stageOffset=checked(stageOffset+stage.Monsters.Length+stage.Companions.Length);
+                }
+                if(item.X==room.X&&item.Y==room.Y)return checked((ushort)offset);
+                offset=stageOffset;continue;
+            }
             int layerMonsters=LocalWisdomStory.CombatLayer(run.Definition,item)||StoryCast(item)
                 ?item.CinematicLayer!.Monsters.Length:0;
             if(item.X==room.X&&item.Y==room.Y)return checked((ushort)(offset+
@@ -682,6 +750,8 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 ||command is LocalDungeonFollowCommand f&&(f.Leader.Gate!=raid.Gate||f.Leader.Definition is not {} followMap
                     ||!raid.Available(timer.Elapsed(TimeProvider.System)).Contains(followMap.Id))
                 ||command is LocalDungeonEnterCommand e&&(!e.NormalOptions||!raid.Available(timer.Elapsed(TimeProvider.System)).Contains(e.Dungeon)
+                    &&!(run.Phase==LocalDungeonPhase.Loading&&run.Definition?.Id==e.Dungeon&&classic?.Towers?.Visit==run.RunId)
+                    ||classic is {Prey:true,Towers:{} towers}&&(e.PartySize!=1||towers.Owner!=character.Id||raid.PaidEntry!=classic.Ticket)
                     ||classic is {Single:true}&&e.PartySize!=1
                     ||(classic!=null?e.Difficulty is not (0 or 2):siroco?e.Difficulty!=2:normalOzma?!LocalOzmaRun.NormalDifficulty(run,e):e.Difficulty!=0)||e.ChallengeStage!=0||e.QuestHint!=0)
                 ||command is LocalDungeonSelectCommand {Target:>0} s&&!raid.Available(timer.Elapsed(TimeProvider.System)).Contains(s.Target)
@@ -707,7 +777,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
         {
             // Read-only feedback also covers the native target handshake, which
             // must not reopen NOTI27 or create an admission/fee transaction.
-            uint required=0,guidance=target==LocalWisdomRules.Watcher?target:LocalWisdomRules.Dungeon;
+            uint required=0,guidance=LocalWisdomRules.IsWatcher(target)?target:LocalWisdomRules.Dungeon;
             if(state.Gate==LocalWisdomRules.Gate&&state.Permissions.Contains(guidance)&&assetsStore is not null)
             {
                 LocalDungeonDefinition? preview=null;
@@ -863,6 +933,18 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 return await Selector(LocalDungeonStatus.SelectorOpened,selector,true,select.Target);
             case LocalDungeonEnterCommand enter:
                 var sourceRun=run;
+                LocalDungeonDefinition? soloArena=null;
+                if(enter.SoloLesson is {} request)
+                {
+                    if(!clientDelegatedCombat||current||channel is {Kind:not LocalChannelKind.Town}||enter.PartySize!=1
+                        ||account.Phase!=LocalEntryPhase.TownReady||enter.Dungeon!=request.Dungeon||enter.Difficulty!=2
+                        ||quests is null||LocalSoloLessons.Bind(character,quests,request) is not {} lesson
+                        ||catalog.SoloArena(request.Dungeon) is not {Tournament:not null} lessonMap)
+                        return Result(LocalDungeonStatus.Rejected,run,reason:"Duel lesson is not available here");
+                    soloArena=lessonMap;
+                    run=new(context.SessionId,account.Epoch,character.Id,LocalDungeonPhase.Selecting,16,[enter.Dungeon]){SoloLesson=lesson};
+                    current=true;
+                }
                 uint? arrivalMaze=null;
                 if(enter.ClassicArrival is {} arrival)
                 {
@@ -884,6 +966,12 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     if(current||arena.Aeterna is not {} encounter||!encounter.CanEnter(character,arena,enter))
                         return Result(LocalDungeonStatus.Rejected,run,reason:"Invalid Aeterna encounter");
                     run=new(context.SessionId,account.Epoch,character.Id,LocalDungeonPhase.Selecting,260+character.Area,[enter.Dungeon]);
+                    current=true;
+                }
+                if(enter.CoupleEntry is not null)
+                {
+                    if(current)return Result(LocalDungeonStatus.Rejected,run,reason:"A dungeon run is already active");
+                    run=new(context.SessionId,account.Epoch,character.Id,LocalDungeonPhase.Selecting,0,[enter.Dungeon]);
                     current=true;
                 }
                 // 固定难度的委托不提供难度选择，兼容选图界面的默认值。
@@ -981,7 +1069,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     }
                     return Result(LocalDungeonStatus.EntryReplay,run);
                 }
-                if(!guide&&enter.AeternaEntry is null&&((run.Gate!=LocalTutorialRules.Gate && towns.DungeonGate(character.Town,character.Area)!=run.Gate)
+                if(!guide&&enter.AeternaEntry is null&&enter.CoupleEntry is null&&soloArena is null&&((run.Gate!=LocalTutorialRules.Gate && towns.DungeonGate(character.Town,character.Area)!=run.Gate)
                     ||!catalog.AvailableForCharacter(run.Gate,character).Contains(enter.Dungeon)))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"The current entrance or quest qualification changed after selection");
                 uint hint=enter.QuestHint==uint.MaxValue?0:enter.QuestHint;
@@ -1100,11 +1188,12 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
                 }
                 bool doubleEpic=LocalWisdomPotionRules.Applies(character.Gameplay,selectedDungeon,enter.PartySize,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                uint pursuit=LocalWisdomPotionRules.PursuitBonus(character.Gameplay,selectedDungeon,enter.PartySize,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
                 LocalWisdomBuff buff=default;
-                if(LocalWisdomRules.Supported(selectedDungeon)&&assetsStore is ILocalWiseDnfLifeStore exploration)
+                if(LocalFestivalCalendar.Active(2585)&&selectedDungeon is LocalWisdomRules.Dungeon or LocalWisdomRules.Watcher&&assetsStore is ILocalWiseDnfLifeStore exploration)
                     try{buff=LocalWiseDnfLifeRules.EntryBuff(await exploration.ReadWiseDnfLifeAsync(account,token),character.Job);}
                     catch(InvalidDataException){/* 活动存档不可用时按没有增益进图。 */}
-                try{definition=enter.AeternaEntry??(guide?RaidMap(selectedDungeon,arrivalMaze??seed):catalog.GetForCharacter(run.Gate,selectedDungeon,character,hint,eligible,enter.Difficulty,seed,enter.ChallengeStage,doubleEpic,buff));}
+                try{definition=soloArena??enter.AeternaEntry??enter.CoupleEntry??(guide?RaidMap(selectedDungeon,arrivalMaze??seed):catalog.GetForCharacter(run.Gate,selectedDungeon,character,hint,eligible,enter.Difficulty,seed,enter.ChallengeStage,doubleEpic,buff,pursuit));}
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 if(definition is null)return Result(LocalDungeonStatus.Rejected,run,reason:"No ordinary PVF maze is available");
                 if(LocalCountedDungeon.UsesLimit(definition.Id)&&assetsStore is null)
@@ -1164,22 +1253,25 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 }
                 if(definition.Tournament is not null)
                 {
-                    try{definition=LocalTournamentRules.Freeze(definition,seed);}
+                    try{definition=LocalTournamentRules.Freeze(definition,seed,run.SoloLesson);}
                     catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 }
+                if(clientDelegatedCombat&&enter.PartySize==1&&enter.QuestHint==0&&assetsStore is ILocalJoustHuntStore hunt)
+                    definition=await LocalJoustHunt.EnterAsync(hunt,account,definition,seed,token);
                 (ushort First,LocalDungeonActorSpace Next) allocation;
                 try{allocation=(context.Snapshot.Get<LocalDungeonActorSpace>()??new(context.SessionId)).Reserve(context.SessionId,definition);}
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 // The hint chooses among server-qualified resource branches;
                 // it never creates acceptance or bypasses selector permission.
-                var started=run with {Policy=LocalPlayPolicy.Current,Phase=LocalDungeonPhase.Loading,Definition=definition,RunId=nextRunId,ActorFirst=allocation.First,
+                var started=run with {Policy=LocalPlayPolicy.Current,PcRoomExpPercent=LocalPcRoomRules.ExpPercent,Phase=LocalDungeonPhase.Loading,Definition=definition,RunId=nextRunId,ActorFirst=allocation.First,
                     RewardLevel=character.Level,StartedAtTimestamp=Stopwatch.GetTimestamp(),DeadActors=ImmutableHashSet<ushort>.Empty,
                     DeadPassiveObjects=ImmutableHashSet<(byte,byte,uint)>.Empty,PassiveClearReceiptKey=null,
                     ClearedRooms=ImmutableHashSet<(byte,byte)>.Empty,DungeonCleared=false,TitleGmKill=false,TutorialScene=null,ClearElapsedMilliseconds=0,MonsterExperienceTotals=[0,0,0,0],ProficiencyKills=null,
                     Room=definition.Start,Visited=ImmutableHashSet.Create((definition.Start.X,definition.Start.Y)),InitializedRooms=ImmutableHashSet<(byte,byte)>.Empty,
                     InCinematicLayer=false,InCinematicPrelude=false,AwaitingEndingLoad=false,EndingActorRemoved=false,TransitionMode=0,LastLayerSequence=null,PendingWisdomLayer=null,InitializedLayers=ImmutableHashSet<(byte,byte)>.Empty,
                     Seed=seed,RequestedDungeon=enter.Dungeon,HopePeriod=null,RubyEntry=null,AbaddonEntry=null,GriefEntry=null,GraveEntry=null,AbaddonClock=null,AbaddonSymbols=0,
-                    SpiritLoadedAtTimestamp=0,SpiritRemainingSeconds=0,SpiritTimedOut=false,SirocoAttempt=sirocoAttempt};
+                    SpiritLoadedAtTimestamp=0,SpiritRemainingSeconds=0,SpiritTimedOut=false,SirocoAttempt=sirocoAttempt,TraceTeam=null};
+                started=LocalWeddingTrial.Bind(character,started,enter.PartySize,quests);
                 // 入图后的 N5 只保留实际地图，后续 C15 才会为出口准备新目标。
                 if(normalOzma)started=started with {Permissions=[definition.Id]};
                 if(sirocoAttempt is not null)started=started with {DeathCycle=0,LastRevived=false};
@@ -1197,6 +1289,9 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         try{started=started with {AbaddonEntry=LocalAbaddonRules.Plan(account,abaddonAssets,started,history,DateTimeOffset.UtcNow)};}
                         catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
                     }
+                    var assets=sirocoAssets??abaddonAssets??rubyAssetsEntry??stormAssets??griefAssets??graveAssets??context.Snapshot.Get<LocalAssetsSnapshot>();
+                    if(assets is null||!assets.Current(account))assets=await assetsStore.ReadAssetsAsync(account,token);
+                    started=started with {BurningFatigue=!guide&&definition.Tournament is null&&LocalBurningFatigueRules.Active(character,assets,definition)};
                     LocalProgressionState progress;
                     try
                     {
@@ -1206,6 +1301,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                             var now=DateTimeOffset.UtcNow;
                             progress=LocalProgressionRules.RefreshFatigue(progress,now);
                             ushort cost=sirocoAttempt is null?started.AbaddonEntry?.Fatigue??definition.EntryFatigueCost:sirocoCost;
+                            cost=LocalBurningFatigueRules.Cost(started,cost);
                             if(LocalPlayPolicy.Current.FatigueCost(cost)!=0&&(progress.Fatigue==0||LocalPlayPolicy.Current.FatigueCost(run.Gate==LocalDarkDimension.Gate?cost:sirocoCost)>progress.Fatigue))return Result(LocalDungeonStatus.Rejected,run,
                                 reason:"No fatigue available for a new dungeon",rejection:LocalDungeonRejection.FatigueUnavailable);
                             progress=LocalProgressionRules.ChargeFatigue(progress,now,true,cost:cost,
@@ -1213,8 +1309,6 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         }
                     }
                     catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
-                    var assets=sirocoAssets??abaddonAssets??rubyAssetsEntry??stormAssets??griefAssets??graveAssets??context.Snapshot.Get<LocalAssetsSnapshot>();
-                    if(assets is null||!assets.Current(account))assets=await assetsStore.ReadAssetsAsync(account,token);
                     var next=character with {Gameplay=character.Gameplay with {Progression=progress}};
                     var nextAssets=LocalDungeonEntryMaterials.Pay(account,assets,definition,out var paymentFailure);
                     if(nextAssets is null)return Result(LocalDungeonStatus.Rejected,run,reason:paymentFailure.ToString(),rejection:paymentFailure);
@@ -1260,25 +1354,39 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         try
                         {
                             LocalWisdomRules.Validate(definition.WisdomReward??throw new InvalidDataException("Wisdom outcome is absent"));
-                            if(definition.WisdomReward.DoubleEpic!=doubleEpic||definition.WisdomReward.Buff!=buff)
+                            if(definition.WisdomReward.DoubleEpic!=doubleEpic||definition.WisdomReward.Buff!=buff||definition.WisdomReward.PursuitBonus!=pursuit)
                                 throw new InvalidDataException("Wisdom roll differs from the admitted potion state");
+                            if(progress.WatcherGauge<definition.WatcherGaugeCost)
+                                return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.Rejected,account,run,
+                                    Reason:"Not enough watcher gauge for End Guide entry")
+                                    {Rejection=LocalDungeonRejection.WatcherGaugeUnavailable,RequiredWatcherGauge=definition.WatcherGaugeCost});
                             if(!LocalWisdomRules.TryEntryDebits(assets,definition,out var debits))
                                 return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.Rejected,account,run,
                                     Reason:"Not enough time guide stones for Wisdom entry")
                                     {Rejection=LocalDungeonRejection.WisdomTicketUnavailable,RequiredEntryTickets=definition.EntryTicketCount,RequiredEntryDungeon=definition.Id});
+                            if(definition.WatcherGaugeCost>0)
+                                next=next with {Gameplay=next.Gameplay with {Progression=progress with {WatcherGauge=progress.WatcherGauge-definition.WatcherGaugeCost}}};
+                            if(pursuit!=0)next=next with {Gameplay=LocalWisdomPotionRules.SpendPursuit(next.Gameplay,definition.Id)};
                             if(doubleEpic)next=next with {Gameplay=LocalWisdomPotionRules.SpendEntry(next.Gameplay)};
                             string input=JsonSerializer.Serialize(new LocalWisdomEntryInput(LocalWisdomRules.Policy,account.OwnerGuid,account.Epoch,character.Id,
                                 started.RunId,definition.Id,definition.ResourceHash,definition.ResourceVariant,definition.Difficulty,definition.EntryTicketCount,
-                                started.Seed,definition.WisdomReward,debits){Free=debits.IsEmpty});
+                                started.Seed,definition.WisdomReward,debits){Free=debits.IsEmpty,WatcherGaugeCost=definition.WatcherGaugeCost});
                             nextAssets=LocalAssetMutations.PlanChange(account,assets,debits,[],new(),
                                 new($"wisdom-entry:{started.RunId:N}",input,"admitted"),next);
                         }
                         catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
                     }
+                    LocalRaidState? preyAdmission=null;
+                    if(classic is {Prey:true}&&classic.Cleared.Contains(definition.Id))
+                    {
+                        preyAdmission=LocalPreyTowers.Enter(team!,character.Id,enter.PartySize,definition.Id,started.RunId,
+                            team!.Timer!.Elapsed(TimeProvider.System));
+                        if(preyAdmission is null)return Result(LocalDungeonStatus.Rejected,run,reason:"No pending Prey reinforcement");
+                    }
                     if(team is not null)next=LocalTitleDungeon.EnterRaid(next,team,started);
-                    next=LocalDungeonEntryQuests.Apply(next,quests,definition.Id,definition.Difficulty,started.Seed,DateTimeOffset.UtcNow);
+                    if(started.SoloLesson is null)next=LocalDungeonEntryQuests.Apply(next,quests,definition.Id,definition.Difficulty,started.Seed,DateTimeOffset.UtcNow);
                     var write=await assetsStore.PrepareDungeonTransitionAsync(account,assets,next,nextAssets,token);
-                    try{LocalPreparedGameplayProof.Validate(write,account,assets,next,nextAssets);return new("LocalDungeon",Prepared:new EntryPrepared(write,started,LocalDungeonStatus.EntryStarted,account,assets,sourceRun,allocation.Next));}catch{write.Dispose();throw;}
+                    try{LocalPreparedGameplayProof.Validate(write,account,assets,next,nextAssets);return new("LocalDungeon",Prepared:new EntryPrepared(write,started,LocalDungeonStatus.EntryStarted,account,assets,sourceRun,allocation.Next,preyAdmission));}catch{write.Dispose();throw;}
                 }
                 return Result(LocalDungeonStatus.EntryStarted,started,true,actorSpace:allocation.Next);
             case LocalDungeonPartyRosterCommand roster:
@@ -1328,27 +1436,28 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 {
                     // 团本小队共用副本编号，攻坚队按它只记一次通关；普通组队各自结算。
                     RunId=guide?lead.RunId:Guid.NewGuid(),RequestedDungeon=lead.RequestedDungeon,ActorFirst=lead.ActorFirst,RewardLevel=character.Level,
-                    PartyMemberCount=follow.PartyMemberCount,PartyActors=follow.PartyActors,StartedAtTimestamp=Stopwatch.GetTimestamp(),Room=followDefinition.Start,
+                    PartyMemberCount=follow.PartyMemberCount,PartyActors=follow.PartyActors,PcRoomExpPercent=LocalPcRoomRules.ExpPercent,StartedAtTimestamp=Stopwatch.GetTimestamp(),Room=followDefinition.Start,
                     Visited=ImmutableHashSet.Create((followDefinition.Start.X,followDefinition.Start.Y))
                 };
                 if(assetsStore is not null)
                 {
                     if(!character.Gameplay.Initialized||character.Gameplay.Progression.Hp==0)
                         return Result(LocalDungeonStatus.Rejected,run,reason:"Player profile is unavailable or dead");
+                    var followAssets=context.Snapshot.Get<LocalAssetsSnapshot>();
+                    if(followAssets is null||!followAssets.Current(account))followAssets=await assetsStore.ReadAssetsAsync(account,token);
+                    followed=followed with {BurningFatigue=!guide&&LocalBurningFatigueRules.Active(character,followAssets,followDefinition)};
                     LocalProgressionState followProgress;
                     try
                     {
                         var now=DateTimeOffset.UtcNow;
                         followProgress=LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,now);
-                        ushort cost=followDefinition.EntryFatigueCost;
+                        ushort cost=LocalBurningFatigueRules.Cost(followed,followDefinition.EntryFatigueCost);
                         if(LocalPlayPolicy.Current.FatigueCost(cost)!=0&&followProgress.Fatigue==0)return Result(LocalDungeonStatus.Rejected,run,
                             reason:"No fatigue available for a new dungeon",rejection:LocalDungeonRejection.FatigueUnavailable);
                         followProgress=LocalProgressionRules.ChargeFatigue(followProgress,now,true,cost:cost,
                             luck:followDefinition.AllowsOrdinaryMonsterDrops?luck:null);
                     }
                     catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
-                    var followAssets=context.Snapshot.Get<LocalAssetsSnapshot>();
-                    if(followAssets is null||!followAssets.Current(account))followAssets=await assetsStore.ReadAssetsAsync(account,token);
                     var followNext=character with {Gameplay=character.Gameplay with {Progression=followProgress}};
                     var paid=LocalDungeonEntryMaterials.Pay(account,followAssets,followDefinition,out var followPaymentFailure);
                     if(paid is null)return Result(LocalDungeonStatus.Rejected,run,reason:followPaymentFailure.ToString(),rejection:followPaymentFailure);
@@ -1484,11 +1593,18 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     if(!scriptExit)destination=LocalDungeonNavigation.PrepareMemoryLandBossRoom(run,destination);
                 }
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
+                // 开场电影只在创建房间时播放一次，并由它发出首次换层。剧情没走完就离开的格子，
+                // 回来必须重新创建，否则换层永远不会再触发。台湾版 3265 也是这样重播 414。
+                if(destination.CinematicLayer is {IndependentStage:true}&&destination.TransitionDeaths.IsEmpty
+                    &&!run.ClearedRooms.Contains((destination.X,destination.Y))&&!LocalChaosStory.IsRoom(run.Definition,destination))
+                    run=run with {InitializedRooms=run.InitializedRooms.Remove((destination.X,destination.Y)),
+                        InitializedLayers=run.InitializedLayers.Remove((destination.X,destination.Y))};
                 var changed=run with {Room=destination,SirocoDamage=0,PendingSirocoDeath=null,InCinematicLayer=false,TransitionMode=0,Phase=LocalDungeonPhase.Loading,Visited=run.Visited.Add((destination.X,destination.Y)),PendingBossCleanup=ImmutableDictionary<ushort,LocalDungeonPendingCleanup>.Empty,PendingWisdomLayer=null,AbaddonClock=null};
                 bool hopeCost=run.Definition!.Hope is not null&&LocalOperationHope.Paid(run.Definition,destination);
                 if(assetsStore is not null&&(hopeCost||run.Definition.RoomFatigueCost!=0)&&!run.Visited.Contains((destination.X,destination.Y)))
                 {
                     ushort cost=hopeCost?LocalOperationHope.Fatigue:run.Definition.RoomFatigueCost;
+                    cost=LocalBurningFatigueRules.Cost(run,cost);
                     var progress=LocalProgressionRules.ChargeFatigue(character.Gameplay.Progression,DateTimeOffset.UtcNow,false,cost:cost,
                         luck:run.Definition.AllowsOrdinaryMonsterDrops?luck:null);
                     // Compare after daily refresh and luck. Hope also needs its area receipt.
@@ -1503,7 +1619,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     try{LocalPreparedGameplayProof.Validate(write,account,assets,next,charged);return new("LocalDungeon",Prepared:new EntryPrepared(write,changed,LocalDungeonStatus.RoomStarted,account,assets,run));}catch{write.Dispose();throw;}
                 }
                 return Result(LocalDungeonStatus.RoomStarted,changed,true);
-            case LocalDungeonLoadedCommand:
+            case LocalDungeonLoadedCommand loaded:
                 if(!current || run.Phase is not (LocalDungeonPhase.Loading or LocalDungeonPhase.Ready))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"No run is awaiting load completion");
                 if(run.Phase==LocalDungeonPhase.Loading&&run.CargoOwl is not null)run=run with {CargoOwl=null};
@@ -1526,7 +1642,9 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         // 颠倒的世界等剧情战斗舞台层：Loaded 后把 Room 换成舞台层，按普通房间战斗；
                         // 舞台层地图 100001178 同时是任务12308 的 [clear map] 目标。
                         var swapped=run with {Phase=LocalDungeonPhase.Ready,Room=combatLayer,
-                            InCinematicLayer=false,TransitionMode=0,InitializedLayers=run.InitializedLayers.Add((combatLayer.X,combatLayer.Y)),
+                            // 后面还有剧情层时，本格要继续接受下一次换层。
+                            InCinematicLayer=false,TransitionMode=0,InitializedLayers=combatLayer.CinematicLayer is null
+                                ?run.InitializedLayers.Add((combatLayer.X,combatLayer.Y)):run.InitializedLayers.Remove((combatLayer.X,combatLayer.Y)),
                             // 同坐标的开场清房不代表战斗已结束。保留所有已提交击杀及其独立编号。
                             ClearedRooms=run.ClearedRooms.Remove((combatLayer.X,combatLayer.Y)),
                             InitializedRooms=run.InitializedRooms.Add((combatLayer.X,combatLayer.Y))};
@@ -1544,6 +1662,8 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                             InitializedLayers=run.InitializedLayers.Add((loadedRoom.X,loadedRoom.Y))},true);
                 }
                 var ready=run with {Phase=LocalDungeonPhase.Ready,InitializedRooms=run.InitializedRooms.Add((loadedRoom.X,loadedRoom.Y))};
+                if(run is {Phase:LocalDungeonPhase.Loading,Gate:LocalDarkDimension.Gate,Definition.Id:LocalDarkDimension.Trace})
+                    ready=ready with {TraceTeam=LocalDarkDimension.ObserveTeam(run,loaded.TraceTeam)};
                 if(run.Gate==LocalClassicRaidRun.FiendGate&&run.Phase==LocalDungeonPhase.Loading)
                     ready=ready with {FiendPlanet=LocalFiendPlanet.InRoom(run.Definition!.Id,loadedRoom.MapId)
                         ?LocalFiendPlanet.Start(run.Definition.Id,team!.Classic):null};
@@ -1554,7 +1674,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     spiritRemaining=ready.SpiritRemainingSeconds;
                 }
                 var loadedStatus=run.Phase==LocalDungeonPhase.Ready?LocalDungeonStatus.LoadReplay:LocalDungeonStatus.Loaded;
-                if(clientDelegatedCombat&&assetsStore is not null&&quests is not null&&loadedRoom.Monsters.All(m=>!m.BlocksRoom)
+                if(run.MockBattle is null&&clientDelegatedCombat&&assetsStore is not null&&quests is not null&&loadedRoom.Monsters.All(m=>!m.BlocksRoom)
                     &&!LocalStoryDungeonRules.AwaitingStage(run.Definition!,loadedRoom)
                     &&(!LocalDungeonStoryScene.IsEnding(ready)||ready.EndingActorRemoved)
                     &&!run.ClearedRooms.Contains((loadedRoom.X,loadedRoom.Y))
@@ -1580,10 +1700,11 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
         }
     }
     private sealed class EntryPrepared(IPreparedLocalAssetsWrite write,LocalDungeonState run,LocalDungeonStatus result,
-        LocalAccountSnapshot before,LocalAssetsSnapshot assets,LocalDungeonState oldRun,LocalDungeonActorSpace? actorSpace=null) : IPreparedCommandEffect
+        LocalAccountSnapshot before,LocalAssetsSnapshot assets,LocalDungeonState oldRun,LocalDungeonActorSpace? actorSpace=null,
+        LocalRaidState? preyAdmission=null) : IPreparedCommandEffect
     {
         public CommandEffect Success { get; }=new("LocalDungeon",new LocalDungeonOutcome(result,write.ProposedAccount,run,true)
-            {Assets=write.ProposedAssets,ActorSpace=actorSpace,
+            {Assets=write.ProposedAssets,ActorSpace=actorSpace,PreyAdmission=preyAdmission,
                 PrepareSelector=result==LocalDungeonStatus.EntryStarted&&oldRun is {Gate:LocalOzmaGuide.Gate,Phase:LocalDungeonPhase.Ready,
                     Definition.Id:100000592 or 100000597 or 100000602}&&!oldRun.Permissions.Contains(run.Definition!.Id),
                 RaidDeathRecovered=result==LocalDungeonStatus.EntryStarted&&oldRun.Gate==LocalOzmaGuide.Gate&&oldRun.Death is not null});

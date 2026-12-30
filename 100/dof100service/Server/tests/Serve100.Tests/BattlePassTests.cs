@@ -200,6 +200,8 @@ internal static class BattlePassTests
         f.Sql("UPDATE local_entry_accounts SET cera=100000");await f.Reconnect(Guid.NewGuid());
         Check.Equal(LocalCommerceStatus.CashBought,(await Buy(f,105660)).Result);
         Check.Throws<InvalidDataException>(()=>LocalBattlePassRules.Claim(f.Account,f.Assets,new(2,1,50),Definition,items,DateTimeOffset.UtcNow));
+        Check.Throws<InvalidDataException>(()=>LocalBattlePassRules.Claim(f.Account,f.Assets,new(1,1,49),Definition,items,DateTimeOffset.UtcNow));
+        Check.Throws<InvalidDataException>(()=>LocalBattlePassRules.Claim(f.Account,f.Assets,new(1,0,50),Definition,items,DateTimeOffset.UtcNow));
         var all=LocalBattlePassRules.Claim(f.Account,f.Assets,new(1,1,50),Definition,items,DateTimeOffset.UtcNow);
         using(var write=await f.Store.PrepareBattlePassClaimAsync(f.Account,f.Assets,all,items,default))
         {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
@@ -455,19 +457,19 @@ internal static class BattlePassTests
         WirePacket Packet(byte[] data)=>PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,1768,3,data),TransportKind.Game,PacketDirection.ClientToServer);
         string original=f.Facts();
         foreach(var (reason,text) in new[]{
-            ("Asset destination category is full","物品栏对应分类空间不足，请整理背包后再领取。"),
-            ("Battle Pass reward qualification is not met","尚未达到奖励等级，或未获得对应的高级探险家资格。"),
-            ("Battle Pass reward already claimed or absent","奖励已经领取，或当前没有可领取的奖励。"),
+            ("Asset destination category is full","物品栏放不下奖励，请整理后重试。本次未领取。"),
+            ("Battle Pass reward qualification is not met","等级尚未达到，或需先取得高级探险家资格。"),
+            ("Battle Pass reward already claimed or absent","目前没有可领取的奖励。"),
             ("Carried inventory weight would exceed the character limit","领取后会超过角色负重上限。"),
-            ("Commit rolled back","保存失败，本次领取已回滚。"),
+            ("Commit rolled back","本次未能保存，请重新打开探险记再领。"),
             ("Explicit server rejection","Explicit server rejection")})
         {
             executor.Reason=reason;executor.Status=reason=="Commit rolled back"?"PersistenceFailure":"Rejected";frames.Clear();
             var result=await handler.HandleAsync(Packet(body),context,default);Check.Equal(reason,result.Detail);
             Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{1768,488,1850,1852}));
-            var notice=frames[1];Check.Equal((byte)0,notice.Class);Check.Equal((byte)0,notice.Body[0]);
+            var notice=frames[1];Check.Equal((byte)0,notice.Class);Check.Equal((byte)2,notice.Body[0]);
             Check.Equal(notice.Body.Length-5,(int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(notice.Body.AsSpan(1)));
-            Check.Equal("探险记领奖失败："+text,System.Text.Encoding.GetEncoding(936).GetString(notice.Body,5,notice.Body.Length-5));
+            Check.Equal("探险记 · "+text,System.Text.Encoding.GetEncoding(936).GetString(notice.Body,5,notice.Body.Length-5));
             Check.Equal(original,f.Facts());Check.True(!LocalBattlePassRules.Claimed(session.Snapshot.Get<LocalAccountSnapshot>()!.Premium.BattlePass,1,0));
         }
         frames.Clear();await handler.HandleAsync(Packet([]),context,default);
@@ -478,8 +480,8 @@ internal static class BattlePassTests
         try{await handler.HandleAsync(Packet(body),context,default);throw new InvalidOperationException("Expected retired owner");}
         catch(ProtocolException){}
         Check.Equal(0,frames.Count);
-        Check.Bytes(Convert.FromHexString("0004000000B4EDCEF3"),LocalServerNoticePackets.Announcement("错误"));
-        Check.Throws<ProtocolException>(()=>LocalServerNoticePackets.Announcement("x\0y"));
-        Check.Throws<ProtocolException>(()=>LocalServerNoticePackets.Announcement(new string('x',513)));
+        Check.Bytes(Convert.FromHexString("0204000000B4EDCEF3"),LocalServerNoticePackets.SystemLine("错误"));
+        Check.Throws<ProtocolException>(()=>LocalServerNoticePackets.SystemLine("x\0y"));
+        Check.Throws<ProtocolException>(()=>LocalServerNoticePackets.SystemLine(new string('x',513)));
     }
 }

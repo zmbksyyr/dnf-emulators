@@ -67,6 +67,114 @@ public static class NativeEventListTemplate
         return w.Raw(new byte[(block-length%block)%block]).Bytes();
     }
 
+    public sealed record Activity(ushort Id,string? Name,string Description,string Image,uint Start,uint End);
+
+    public sealed record CalendarEdit(ushort Id,bool Open,bool? Detail,string? Title,string DefaultTitle,uint? Start,uint? End,string? Description=null);
+
+    // 不能用合成活动行替换登录模板。旧行中有本版专用的图文、日期和非显示字段。
+    public static byte[] UpdateCalendar(ReadOnlySpan<byte> source,IReadOnlyDictionary<ushort,CalendarEdit> settings,long now)
+    {
+        var r=new PacketReader(source);
+        var writer=new PacketWriter();
+        int count=r.U16();
+        int kept=0;
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        var encoding=System.Text.Encoding.GetEncoding(54936);
+        for(int i=0;i<count;i++)
+        {
+            int start=source.Length-r.Remaining;
+            ushort id=r.U16();
+            if(!settings.TryGetValue(id,out var row)||!row.Open)
+            {
+                SkipFields(ref r);
+                if(row==null){writer.Raw(source[start..^r.Remaining]);kept++;}
+                continue;
+            }
+            kept++;
+            uint category=r.U32();
+            var a=r.Block(r.Remaining);
+            var b=r.Block(r.Remaining);
+            bool detail=r.U8()!=0;
+            bool show=row.Detail??detail;
+            writer.U16(id).U32(show&&!detail?1u:!show?0u:category).Block(a).Block(b).U8(show?(byte)1:(byte)0);
+            byte type=2,tag=4,icon=0;
+            ReadOnlySpan<byte> name=[],title=[],label=[],image=[],description=[];
+            uint from=1577808000u,until=int.MaxValue;
+            if(detail)
+            {
+                type=r.U8();tag=r.U8();
+                name=r.Block(r.Remaining);title=r.Block(r.Remaining);label=r.Block(r.Remaining);
+                from=r.U32();until=r.U32();
+                image=r.Block(r.Remaining);description=r.Block(r.Remaining);icon=r.U8();
+            }
+            if(!show)continue;
+            // 日历自动加载首项。采矿的 AioliteMining/0/0 会打开完整窗口，移到「特殊」组，保留点击入口。
+            if(id==4170&&tag==1)tag=3;
+            if(row.Title!=null||!detail)name=title=encoding.GetBytes(row.Title??row.DefaultTitle);
+            if(row.Description!=null)description=encoding.GetBytes(row.Description);
+            if(row.Start is {} begin&&row.End is {} end)
+            {
+                from=id==2520?Math.Max(from,begin):begin;
+                until=id==2520?Math.Min(until,end):end;
+            }
+            else if(id!=2520&&(until<=now||from>now)){from=1577808000u;until=int.MaxValue;}
+            writer.U8(type).U8(tag).Block(name).Block(title).Block(label).U32(from).U32(until).Block(image).Block(description).U8(icon);
+        }
+        var output=new PacketWriter().U16(checked((ushort)kept)).Raw(writer.Bytes());
+        int extras=r.U8(),sent=0;
+        var tail=new PacketWriter();
+        for(int i=0;i<extras;i++)
+        {
+            ushort id=r.U16();
+            uint value=r.U32();
+            var rest=r.Raw(44);
+            if(settings.TryGetValue(id,out var row))
+            {
+                if(!row.Open)continue;
+                if(id==2520&&row.End is {} end)value=Math.Min(value,end);
+            }
+            tail.U16(id).U32(value).Raw(rest);
+            sent++;
+        }
+        return output.U8((byte)sent).Raw(tail.Bytes()).Bytes();
+    }
+
+    // RVA 037BCE50 先读所有活动，再由 037BBD60 读取扩展项。不要覆盖原有 2363、2520。
+    public static byte[] WithActivities(ReadOnlySpan<byte> list,IReadOnlyList<Activity> rows)
+    {
+        var reader=new PacketReader(list);
+        int count=reader.U16();
+        HashSet<ushort> seen=[];
+        for(int i=0;i<count;i++){seen.Add(reader.U16());SkipFields(ref reader);}
+        int split=list.Length-reader.Remaining;
+        int extras=reader.U8();
+        var tail=reader.Raw(extras*50);
+        bool battle=false,privilege=false;
+        var w=new PacketWriter().U16(checked((ushort)(count+rows.Count))).Raw(list[2..split]);
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        var encoding=System.Text.Encoding.GetEncoding(54936);
+        foreach(var row in rows)
+        {
+            if(!seen.Add(row.Id))throw new ProtocolException("Duplicate N108 activity");
+            battle|=row.Id==2532;
+            privilege|=row.Id==2484;
+            bool detail=row.Name!=null;
+            w.U16(row.Id).U32(detail?1u:0u).Block([]).Block([]).U8(detail?(byte)1:(byte)0);
+            if(!detail)continue;
+            var title=encoding.GetBytes(row.Name!);
+            w.U8(2).U8(4).Block(title).Block(title).Block([]).U32(row.Start).U32(row.End)
+                .Block(encoding.GetBytes(row.Image)).Block(encoding.GetBytes(row.Description)).U8(row.Image.Length==0?(byte)0:(byte)1);
+        }
+        w.U8(checked((byte)(extras+(battle?1:0)+(privilege?1:0)))).Raw(tail);
+        // 037D9DDF / 0141EA10 保存第一项，00F76ADB 先读该值再判定租赁资格。
+        if(privilege)w.U16(2484).U32(1).Raw(new byte[44]);
+        if(battle)w.U16(2532).U32(0).U32(50).U32(1800).Raw(new byte[36]);
+        var bytes=w.Bytes();
+        int block=Cn115CipherDispatch.Slots[Cn115CipherDispatch.SelectAlgo(108)].BlockSize;
+        Array.Resize(ref bytes,bytes.Length+(block-bytes.Length%block)%block);
+        return bytes;
+    }
+
     private static int SkipFields(ref PacketReader reader)
     {
         reader.U32();

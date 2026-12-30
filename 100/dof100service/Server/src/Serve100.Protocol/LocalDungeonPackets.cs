@@ -6,8 +6,10 @@ public sealed record LocalDungeonWireMonster(uint Code,byte Level,byte Type)
 {
     public byte? AiScriptIndex {get;init;}
     public uint? NativeSpawnIndex {get;init;}
+    public byte? SharedPlacement {get;init;}
     public ushort HellPhase {get;init;}
     public bool FriendlyFollower {get;init;}
+    public byte? SpecialPassiveIndex {get;init;}
     public byte? RidableTeam {get;init;}
 }
 public sealed record LocalDungeonWireCompanion(uint Code,byte Level,byte Type,byte ScriptIndex);
@@ -45,16 +47,19 @@ public static class LocalDungeonPackets
         if(body.Length==6&&r.U16()!=0)throw new ProtocolException("Native selector suffix must be zero");
         r.End();if(target>int.MaxValue)throw new ProtocolException("Selector target exceeds native signed width");return target;
     }
+    // C16 尾部 U32 是谋略战模式：收到 N1812 后，普通副本固定发 -1。
     public static bool NormalOptions(EnterDungeonRequest request)=>request.Dungeon<=int.MaxValue
         && request.Difficulty==0 && request.Field5==0 && request.Field7==0 && request.Field8==0
         && request.Field9 is 0 or ushort.MaxValue && request.Field11==0 && request.Field15==0
-        && request.Flag==0 && request.NativeExtension is null or 0;
+        && request.Flag==0 && request.NativeExtension is null or 0 or uint.MaxValue;
     // Poongjin's training room sets the training flag at offset 8 of C16.
     public static bool SupportedTrainingOptions(EnterDungeonRequest request)=>request is {Dungeon:5000,Field8:1}
         &&NormalOptions(request with {Field8=0});
     public static bool SupportedOptions(EnterDungeonRequest request)
     {
-        // 裂缝注视者正式本与智慧同为 [guidance of wisdom]，用同一个选图发送器，只有难度 0。
+        // 终末与裂缝共用 [guidance of wisdom] 发送器。终末只有难度 0，偏移 7 为模式标记。
+        if(request.Dungeon==100002512)
+            return request.Field7 is 0 or 1&&NormalOptions(request with {Field7=0});
         // The matched native Wisdom sender writes its mode at offset7.
         // Retain the existing (0,0)/(0,1) forms without accepting (1,1).
         if((request.Dungeon==100000151&&request.Difficulty<=1||request.Dungeon==100002511&&request.Difficulty==0)&&request.Field5==0
@@ -183,11 +188,14 @@ public static class LocalDungeonPackets
         {
             var m=run.Monsters[i];
             if(m.AiScriptIndex is >=64)throw new ProtocolException("Hostile APC script index exceeds its native bound");
+            if(m.SharedPlacement is {} anchor&&(anchor>=i||m.Type!=0||m.HellPhase!=0||m.AiScriptIndex!=null||m.NativeSpawnIndex!=null
+                ||run.Monsters[anchor] is not {Type:0,AiScriptIndex:null,NativeSpawnIndex:null,HellPhase:0,FriendlyFollower:false,SharedPlacement:null}))
+                throw new ProtocolException("Shared placement must refer to an earlier ordinary monster");
             // Native33E3355 reads an additional U8. The matched SceneCompat
             // AbsentFlag255 stub supplies255 without consuming wire bytes.
-            w.U16(m.HellPhase).U32(m.AiScriptIndex is {} script?(uint)script:m.NativeSpawnIndex??(uint)i).U16(checked((ushort)(run.ActorBase+i))).U32(m.Code).U8(m.Level)
-                .U8(m.HellPhase!=0?(byte)0:m.AiScriptIndex is null?m.Type:m.Type==3?(byte)8:(byte)5).U8(0).U8(m.HellPhase!=0?(byte)1:(byte)0);
-            if(native)w.U8(255).U32(m.FriendlyFollower?0U:m.RidableTeam??100U).U8(m.FriendlyFollower?(byte)1:(byte)0);
+            w.U16(m.HellPhase).U32(m.AiScriptIndex is {} script?(uint)script:m.NativeSpawnIndex??m.SharedPlacement??(uint)i).U16(checked((ushort)(run.ActorBase+i))).U32(m.Code).U8(m.Level)
+                .U8(m.HellPhase!=0?(byte)0:m.AiScriptIndex is null?m.Type:m.Type==3?(byte)8:(byte)5).U8(0).U8(m.HellPhase!=0||m.SpecialPassiveIndex.HasValue?(byte)1:(byte)0);
+            if(native)w.U8(m.SpecialPassiveIndex??255).U32(m.FriendlyFollower?0U:m.RidableTeam??100U).U8(m.FriendlyFollower?(byte)1:(byte)0);
             else w.U32(m.HellPhase!=0?100U:0U).U8(0);
         }
         for(int i=0;run.CreateRoom&&i<run.Companions.Count;i++)

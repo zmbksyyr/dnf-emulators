@@ -23,6 +23,9 @@ internal static partial class LocalWeiyangTests
         // Exercise both destinations in one admitted run without forcing the live roll.
         run=Enumerable.Range(402,4096).Select(first=>run with {ActorFirst=(ushort)first})
             .First(candidate=>table.Roll(candidate,room,LocalDungeonNavigation.ActorBase(candidate),room.Monsters.Single(),assets) is {Length:2} pair&&pair[0].Weiyang!.List==47&&pair[1].Weiyang!.List==48);
+        var retried=(table with {Ticket=table.Ticket with {Kind=LocalWeiyangTicketKind.Broken}})
+            .Roll(run,room,LocalDungeonNavigation.ActorBase(run),room.Monsters.Single(),assets);
+        Check.True(retried is [{Weiyang.List:47}],"A returned compass must not drop another compass");
         await session.SubmitAsync(new Seed(account,assets,run));
         ushort actor=LocalDungeonNavigation.ActorBase(run);
         var death=new byte[74];

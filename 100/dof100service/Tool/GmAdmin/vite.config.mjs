@@ -39,7 +39,7 @@ const theme = readFileSync(root + '/internal/tailwind-config/src/theme.css','utf
 writeFileSync('theme.generated.css', theme + [
   'layout-ui', 'menu-ui', 'tabs-ui', 'shadcn-ui/src/components', 'shadcn-ui/src/ui/button',
   'shadcn-ui/src/ui/breadcrumb','shadcn-ui/src/ui/input','shadcn-ui/src/ui/avatar','shadcn-ui/src/ui/badge','shadcn-ui/src/ui/progress','shadcn-ui/src/ui/card','shadcn-ui/src/ui/context-menu','shadcn-ui/src/ui/scroll-area','shadcn-ui/src/ui/tooltip',
-  ...['tabs','label','separator','checkbox','switch','toggle','toggle-group','dialog','pagination','popover','select'].map(name=>'shadcn-ui/src/ui/'+name),
+  ...['tabs','label','separator','checkbox','switch','toggle','toggle-group','dialog','alert-dialog','sheet','pagination','popover','select'].map(name=>'shadcn-ui/src/ui/'+name),
   'shadcn-ui/src/ui/hover-card','shadcn-ui/src/ui/dropdown-menu'
 ].map(dir=>'\n@source "../../Work/vben-official/packages/@core/ui-kit/'+dir+'";').join('') + '\n@source "./*.vue";\n@source "./controls.js";\n@source "../../Work/vben-official/packages/effects/common-ui/src/components/page";\n@source "../../Work/vben-official/packages/effects/common-ui/src/ui/dashboard/workbench";\n');
 const ep=JSON.parse(readFileSync('node_modules/@iconify-json/ep/icons.json','utf8'));

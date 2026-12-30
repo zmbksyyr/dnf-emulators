@@ -171,6 +171,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,petGrowth:plan);
     public async ValueTask<IPreparedLocalAssetsWrite> PreparePetRenameAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetRenamePlan plan,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,rename:plan);
+    public ValueTask<IPreparedLocalAssetsWrite> PreparePetQuestAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetQuestPlan plan,CancellationToken token)
+        =>PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,petQuest:plan);
     public ValueTask<IPreparedLocalAssetsWrite> PreparePetChangeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetChangePlan plan,CancellationToken token)
         =>PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,petChange:plan);
     public async ValueTask<IPreparedLocalAssetsWrite> PreparePetHatchAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetHatchPlan plan,CancellationToken token)
@@ -324,6 +326,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarConversionAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAvatarConversionPlan plan,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,conversion:plan);
+    public async ValueTask<IPreparedLocalAssetsWrite> PreparePetArtifactSaleAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalAssetsSnapshot next,ImmutableArray<Guid> artifacts,CancellationToken token)
+        =>await PrepareGameplayChangeCore(expected,before,character,next,null,token,soldArtifacts:artifacts);
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentDisassemblyAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalEquipmentDisassemblyPlan plan,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,LocalTitleItemEvents.Disassembled(expected.Selected??throw new LocalEntryLeaseException(),before,plan),plan.Assets,null,token,disassembly:plan);
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareEmblemCompoundAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalEmblemCompoundPlan plan,CancellationToken token)
@@ -345,7 +350,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot next,LocalPlayerMailPlan? playerMail,CancellationToken token,LocalCommunicatorPlan? communicator=null,
         ILocalCommerceCatalog? repairCatalog=null,ILocalEquipmentCraftCatalog? craftCatalog=null,ILocalItemTemplates? craftTemplates=null,LocalAvatarDyePlan? dye=null,
         LocalCashFreePurchaseProof? freePurchase=null,ILocalCommerceCatalog? freeCatalog=null,ILocalItemTemplates? freeTemplates=null,LocalPetHatchPlan? hatch=null,LocalCharacterRenameGrantPlan? characterRename=null,LocalPetCarePlan? petCare=null,LocalPetGrowthPlan? petGrowth=null,LocalPetRenamePlan? rename=null,
-        LocalPetChangePlan? petChange=null,
+        LocalPetChangePlan? petChange=null,LocalPetQuestPlan? petQuest=null,
         LocalPremiumPurchase? premium=null,ILocalCommerceCatalog? premiumCatalog=null,ILocalCashAvatarCatalog? premiumAvatars=null,
         LocalBattlePassPlan? battlePass=null,ILocalItemTemplates? battlePassTemplates=null,
         LocalBattlePassSocialPlan? passSocial=null,LocalBattlePassMissionPlan? battlePassMission=null,LocalBattlePassCombatProof? battlePassCombat=null,LocalSkillMaterialConsumePlan? skillMaterial=null,ILocalItemTemplates? skillMaterialTemplates=null,
@@ -369,8 +374,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalFavorPlan? favor=null,LocalCollectBoxPlan? collectBox=null,LocalAutumnTitleUpgradePlan? autumnTitle=null,ILocalItemTemplates? autumnTemplates=null,
         LocalEquipmentAssemblyProof? drawingRecipe=null,LocalAvatarPresetPlan? avatarPreset=null,
         LocalGiftMailCommand? cdkMail=null,LocalInventoryActionPlan? inventoryAction=null,
-        Guid evolved=default,Action<NativeSaveExport.Database>? onWrite=null,IReadOnlyList<LocalMail>? inbox=null,
-        (LocalDungeonState Run,LocalDungeonRoom Room,ushort Actor)? partyKill=null,bool dungeonFatigue=false,bool dungeonGold=false)
+        Guid evolved=default,Action<NativeSaveExport.Database>? onWrite=null,bool tagItem=false,Guid sealedPet=default,ImmutableArray<Guid> soldArtifacts=default,IReadOnlyList<LocalMail>? inbox=null,
+        (LocalDungeonState Run,LocalDungeonRoom Room,ushort Actor)? partyKill=null,bool dungeonFatigue=false,bool dungeonGold=false,
+        LocalDungeonSaveWindow? dungeonWindow=null)
     {
         LocalAssetsRules.Validate(before,expected);
         Guid? upgradedEquipment=null;
@@ -417,6 +423,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         if(petGrowth is not null)LocalPetGrowthRules.ValidatePlan(expected,before,petGrowth);
         if(rename is not null)LocalPetRenameRules.ValidatePlan(expected,before,rename);
         if(petChange is not null)LocalPetChangeRules.ValidatePlan(expected,before,petChange);
+        if(petQuest is not null)LocalPetQuestRules.ValidatePlan(expected,before,petQuest);
         if(premium is not null)LocalPremiumRules.ValidatePlan(expected,before,nextCharacter,next,premium,premiumCatalog??throw new InvalidDataException("Premium catalog is absent"),premiumAvatars,freeTemplates);
         if(skillMasterExpiry is not null)LocalSkillMasterRules.ValidatePlan(expected,nextCharacter,skillMasterExpiry,skillCatalog!);
         if(compound is not null)LocalAvatarCompoundRules.ValidatePlan(expected,before,compound);
@@ -449,7 +456,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
                 {SpecialAssets=expected.Selected!.Gameplay.SpecialAssets,AvatarPresets=expected.Selected.Gameplay.AvatarPresets}};
         }
         if(cloneMove is not null)verifiedCharacter=LocalAvatarDyeRules.RestoreDetails(verifiedCharacter,expected.Selected!);
-        if(hatch is not null||petChange is not null)verifiedCharacter=LocalPetHatchRules.RestoreDetails(verifiedCharacter,expected.Selected!);
+        if(hatch is not null||petChange is not null||petQuest is not null)verifiedCharacter=LocalPetHatchRules.RestoreDetails(verifiedCharacter,expected.Selected!);
         if(skillMasterExpiry is not null)verifiedCharacter=verifiedCharacter with {Gameplay=expected.Selected!.Gameplay};
         if(awakeningRecovery is not null)
         {
@@ -506,6 +513,15 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         if(durability is not null)verifiedAssets=LocalEquipmentDurabilityRules.RestoreTarget(before,verifiedAssets,durability);
         if(accountCargoGold is not null)verifiedAssets=verifiedAssets with {AccountCargoGold=before.AccountCargoGold};
         if(accountCargoOpen is not null)verifiedAssets=verifiedAssets with {AccountCargoCapacity=before.AccountCargoCapacity};
+        // 直接生效道具的金库阶段和战令经验由道具规则给出，其余资产仍按普通规则核对。
+        if(tagItem)verifiedAssets=verifiedAssets with {AccountCargoCapacity=before.AccountCargoCapacity,Premium=before.Premium};
+        // 内辅卖掉或分解的宠物装备：只允许恰好少掉这几件。
+        if((disassembly?.Artifacts??soldArtifacts) is {IsDefaultOrEmpty:false} artifacts)
+            verifiedCharacter=LocalPetArtifactTrade.Restore(verifiedCharacter,expected.Selected!,artifacts);
+        // 封印只取走这一只宠物，其余宠物、装扮仍按普通规则核对。
+        if(sealedPet!=default&&expected.Selected!.Gameplay.SpecialAssets.Items is var owned&&owned.Single(i=>i.InstanceId==sealedPet) is var pet)
+            verifiedCharacter=verifiedCharacter with {Gameplay=verifiedCharacter.Gameplay with {SpecialAssets=
+                verifiedCharacter.Gameplay.SpecialAssets with {Items=verifiedCharacter.Gameplay.SpecialAssets.Items.Insert(owned.IndexOf(pet),pet)}}};
         // The exact attribute delta was checked by the item plan. Generic writes still cannot edit gear.
         if(webItems?.Action is LocalGmItemAction.Upgrade or LocalGmItemAction.Options or LocalGmItemAction.Manage)
             verifiedAssets=before with {Receipts=next.Receipts};
@@ -546,6 +562,13 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         // snapshot below. Materialized death validation still precedes every write.
         var progressed=progressProof?.ValidateAndApply(expected,before,nextCharacter,next)??next;
         if(progressed.Premium==next.Premium)progressProof=null;
+        if(dungeonWindow!=null)
+        {
+            if(_playersRoot!=null&&CanStageDungeon(expected,before,nextCharacter,next,receiptAdditions,battlePassCombat is not null||partyKill is not null))
+                return StageDungeon(dungeonWindow,expected,before,nextCharacter,progressed,receiptAdditions,
+                    battlePassCombat,partyKill,progressProof,activityFacts);
+            await dungeonWindow.FlushAsync();
+        }
         bool unchanged=itemProtection is null&&LocalItemRules.SameAssets(before,next) && nextCharacter.Level==expected.Selected!.Level && nextCharacter.State==expected.Selected.State
             && nextCharacter.Stats.Values.OrderBy(p=>p.Key).SequenceEqual(expected.Selected.Stats.Values.OrderBy(p=>p.Key))
             && LocalItemRules.SameProfile(nextCharacter.Gameplay,expected.Selected.Gameplay) && playerMail is null
@@ -556,7 +579,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         SqliteConnection? db=null;SqliteTransaction? transaction=null;
         try
         {
-            bool readOnly=unchanged&&favor is null&&adventure is null&&mining is null&&weiyangChange is null&&talismanChange is null&&collectBox is null;
+            bool readOnly=unchanged&&favor is null&&adventure is null&&mining is null&&weiyangChange is null&&talismanChange is null&&collectBox is null&&onWrite is null;
             db=await OpenLocal(token,writer:!readOnly,readOnly:readOnly);
             transaction=readOnly?db.BeginTransaction(deferred:true):await db.BeginWriteAsync(token);
             if(!readOnly)BeginPlayersWrite(db,transaction);
@@ -617,10 +640,17 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(petGrowth is not null)LocalPetGrowthRules.ValidatePlan(current,actual,petGrowth);
             if(rename is not null)LocalPetRenameRules.ValidatePlan(current,actual,rename);
             if(petChange is not null)LocalPetChangeRules.ValidatePlan(current,actual,petChange);
+            if(petQuest is not null)LocalPetQuestRules.ValidatePlan(current,actual,petQuest);
             if(auraSkin is not null)LocalAuraSkinRules.ValidatePlan(current,actual,auraSkin);
             if(weaponSkin is not null)LocalWeaponSkinRules.ValidatePlan(current,actual,weaponSkin);
             if(disassembly is not null)LocalEquipmentDisassemblyRules.ValidatePlan(current,actual,disassembly);
             if(inventoryAction is not null)LocalInventoryActionRules.Validate(current,actual,inventoryAction);
+            if(inventoryAction is {Request.Action:LocalInventoryAction.RevelationExtra or LocalInventoryAction.RevelationRewardExtra} voucher)
+            {
+                var period=LocalOculusEntryRules.Periods(DateTimeOffset.FromUnixTimeSeconds(voucher.Time));
+                var usage=RevelationAccount(db,transaction,period) with {Daily=LocalRevelationUsage.Read(actual.Receipts.Keys,period).Daily};
+                usage.RequireSpent(voucher.Request.Action==LocalInventoryAction.RevelationRewardExtra);
+            }
             if(compound is not null)LocalAvatarCompoundRules.ValidatePlan(current,actual,compound);
             if(absoluteCompound is not null)LocalAbsoluteAvatarRules.ValidatePlan(current,actual,absoluteCompound);
             if(uniqueAvatar is not null)LocalUniqueAvatarRules.ValidatePlan(current,actual,uniqueAvatar);
@@ -667,7 +697,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(talismanChange is not null)WriteTalismanRows(db,transaction,current,talismanChange);
             if(favor is not null)SaveFavor(db,transaction,current,favor);
             if(collectBox is not null)SaveCollectBox(db,transaction,current,collectBox);
-            UpdateEpicPieces(db,transaction,current,disassembly?.EpicPieces??expertDisassembly?.Pieces,inventoryAction?.Epic);
+            UpdateEpicPieces(db,transaction,current,disassembly?.EpicPieces??expertDisassembly?.Pieces
+                ??(craftCatalog is not null&&!unchanged?LocalEquipmentCraftRules.DestroyedPieces(before,next,craftCatalog):null),inventoryAction?.Epic);
             if(!compassImport.IsDefaultOrEmpty)InsertCompasses(db,transaction,current,compassImport);
             if(weiyang is not null)
             {
@@ -677,7 +708,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(unchanged)
             {
                 token.ThrowIfCancellationRequested();
-                if(adventure is not null||mining is not null||weiyangChange is not null||talismanChange is not null||collectBox is not null||favor is not null)FlushPlayers(db,transaction,token);
+                // 角色和背包都没变时，附带的文档仍要写入。
+                onWrite?.Invoke(new(db,transaction,db is NativeStorageSql.PlayersConnection));
+                if(onWrite is not null||adventure is not null||mining is not null||weiyangChange is not null||talismanChange is not null||collectBox is not null||favor is not null)FlushPlayers(db,transaction,token);
                 return new AssetsWrite(db,transaction,expected,before);
             }
             if(webTarget is not null)identityIndex=await ReadAccountAssetIdentities(db,transaction,current,token);
@@ -821,6 +854,15 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
                 wallet.Parameters.AddWithValue("$before",before.Cera);
                 wallet.Parameters.AddWithValue("$owner",source.OwnerGuid==Guid.Empty?DBNull.Value:source.OwnerGuid.ToString("N"));wallet.Parameters.AddWithValue("$epoch",source.Epoch);
                 if(await wallet.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
+            }
+            foreach(uint returned in before.CashPurchases.Keys.Where(key=>!materialized.CashPurchases.ContainsKey(key)))
+            {
+                // 读取时取最近一期，旧周期的行也要一起清掉。
+                using var history=db.StoreCommand();history.Transaction=transaction;
+                history.CommandText="DELETE FROM local_cash_purchases WHERE account=$account AND restriction_id=$id";
+                BindAccount(history);
+                history.Parameters.AddWithValue("$id",(long)returned);
+                await history.ExecuteNonQueryAsync(token);
             }
             foreach(var purchase in materialized.CashPurchases.Where(p=>before.CashPurchases.GetValueOrDefault(p.Key)!=p.Value))
             {

@@ -5,8 +5,7 @@ namespace Serve100.Host;
 
 // EV115 "燃烧疲劳" town bottom HUD checkbox. The captured enable exchange is
 // C1/554 8B 01 00...00 -> S1/554 the same 8 bytes -> S0/476 16B with byte2=01.
-// Close, relogin retention and dungeon consumption have no successful capture
-// and are intentionally not modelled here.
+// S554 acknowledges success for either direction. N476 carries the actual setting.
 public static class LocalBurningFatigueModule
 {
     public const ushort RequestOpcode=554,StateOpcode=476;
@@ -21,7 +20,8 @@ public static class LocalBurningFatigueModule
         var snapshot=session.Snapshot;
         var account=snapshot.Get<LocalAccountSnapshot>();
         var assets=snapshot.Get<LocalAssetsSnapshot>();
-        if(account?.Selected is null||!LocalEntryRules.Owns(account,session.Id))return State(false);
+        if(account?.Selected is not {} character||!LocalEntryRules.Owns(account,session.Id)
+            ||!LocalFestivalCalendar.Active(115)||!LocalBurningFatigueRules.AllowedTown(character))return State(false);
         if(assets is null||!assets.Current(account))
         {
             try
@@ -38,7 +38,7 @@ public static class LocalBurningFatigueModule
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
-            if(packet.Body.Length!=8||!LocalBurningFatigueRules.IsOpenRequest(packet.Body))
+            if(!LocalBurningFatigueRules.IsToggleRequest(packet.Body))
             {
                 await context.RecordResultAsync("LocalBurningFatigueInvalid",System.Text.Json.JsonSerializer.Serialize(new
                     {Length=packet.Body.Length,Reason="Unsupported burning-fatigue payload",ClientUI="NOT_OBSERVED"}));
@@ -50,12 +50,12 @@ public static class LocalBurningFatigueModule
             await context.RecordResultAsync("LocalBurningFatigue"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
                 {outcome.Reason,outcome.Enabled,Character=outcome.Account.Selected?.Id,
                     Revision=outcome.Account.Selected?.Revision,ClientUI="NOT_OBSERVED"}));
-            if((outcome.Result is LocalBurningFatigueStatus.Changed or LocalBurningFatigueStatus.Replay)&&outcome.Enabled)
+            if(outcome.Result is LocalBurningFatigueStatus.Changed or LocalBurningFatigueStatus.Replay)
             {
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,RequestOpcode,
                     packet.Sequence,Acknowledge()),token);
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,StateOpcode,
-                    packet.Sequence,State(true)),token);
+                    packet.Sequence,State(outcome.Enabled)),token);
                 // N86/21 只回扣款本人。当前免费开启不会产生额外聊天行。
                 if(outcome is {Apply:true,Result:LocalBurningFatigueStatus.Changed,ChargedGold:>0 and <=ushort.MaxValue})
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,86,0,

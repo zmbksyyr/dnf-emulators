@@ -44,7 +44,8 @@ public sealed partial class LocalPvfPotionCatalog : ILocalPotionCatalog
         LocalPotionDefinition parsed;
         try
         {
-            if(_wisdom is not null&&LocalWisdomPotionCatalog.IsCandidate(definition))
+            if(_wisdom is not null&&(LocalWisdomPotionCatalog.IsCandidate(definition)
+                ||definition.Contains("`[expert town potion]`",StringComparison.Ordinal)&&_wisdom.Value.Handles(template.TemplateId)))
             {
                 if(!LocalItemRules.ValidTemplate(template)||_wisdom.Value.TryParse(template,definition) is not {} potion)return false;
                 parsed=potion;

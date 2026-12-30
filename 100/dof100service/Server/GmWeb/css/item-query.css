@@ -20,10 +20,6 @@
 .item-query .iq-match.active { border-color: var(--accent, #e8bd69); color: var(--accent, #e8bd69); background: var(--surface-raised, #2d344b); }
 .item-query .iq-section-title { margin: 8px 0 0; font-size: 14px; color: var(--text, #e6e9f5); }
 .item-query .iq-table-wrap { overflow-x: auto; border: 1px solid var(--border, #343b4d); border-radius: 10px; background: var(--surface, #242b3e); }
-.item-query .iq-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.item-query .iq-table th, .item-query .iq-table td { padding: 8px 10px; border-bottom: 1px solid var(--border, #343b4d); text-align: left; vertical-align: middle; white-space: nowrap; }
-.item-query .iq-table th { font-weight: 600; color: var(--text-muted, #a2acc3); font-size: 12px; }
-.item-query .iq-table tbody tr:last-child td { border-bottom: 0; }
 .item-query .iq-table td.num { font-variant-numeric: tabular-nums; }
 .item-query .iq-table td .iq-slot { display: block; margin-top: 2px; font-size: 11px; color: var(--text-faint, #7e8ca8); }
 .item-query .iq-table td.iq-name { color: var(--text, #e6e9f5); font-weight: 600; }
@@ -31,5 +27,4 @@
 .item-query .iq-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; background: #6c7894; vertical-align: 1px; }
 .item-query .iq-dot.online { background: #62d287; }
 .item-query .iq-empty { margin: 0; padding: 10px 4px; color: var(--text-faint, #7e8ca8); font-size: 12px; }
-.item-query .iq-tag { display: inline-block; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border, #3a4052); font-size: 11px; color: var(--text-muted, #a2acc3); }
 @media (max-width: 760px) { .item-query .iq-toolbar input { flex-basis: 100%; } }

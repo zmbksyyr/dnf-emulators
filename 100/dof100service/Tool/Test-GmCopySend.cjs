@@ -1,4 +1,5 @@
 'use strict';
+const {answerConfirm} = require('./GmConfirm.cjs');
 // 本服、管理页和副本均在离线环境中运行。只读取网页文件，模拟全部角色、物品和接口。
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -30,6 +31,7 @@ const responses = {
 async function check(browser) {
     const context = await browser.newContext({offline:true, serviceWorkers:'block', viewport:{width:1366,height:768}});
     const errors = [], writes = [], reads = [];
+    let stopped = false;
     await context.route('**/*', route => {
         const req = route.request(), url = new URL(req.url());
         if (![local,copy].includes(url.origin)) return route.abort();
@@ -42,8 +44,8 @@ async function check(browser) {
             return route.fulfill({contentType:'text/html; charset=utf-8',body});
         }
         if (url.pathname === '/gm-copy') return route.fulfill({contentType:'text/html; charset=utf-8', body:
-            '<!doctype html><head><meta name="gm-copy" content="manage"><script defer src="/js/copy-workspace.js"></script></head><body></body>'});
-        if (url.pathname === '/gm-copy/state') return route.fulfill({json:{phase:'editing', id:snapshot, live:local, canApply:false}});
+            '<!doctype html><head><meta name="gm-copy" content="manage"><link rel="stylesheet" href="/css/vben-admin.css"><script defer src="/js/gm-components.js"></script><script defer src="/js/vben-admin.js"></script><script defer src="/js/copy-workspace.js"></script></head><body></body>'});
+        if (url.pathname === '/gm-copy/state') return route.fulfill({json:{phase:'editing', id:snapshot, live:local, canApply:stopped}});
         if (url.pathname.startsWith('/api/')) {
             const key = url.pathname.slice(5);
             reads.push({origin:url.origin,key,type:url.searchParams.get('type')});
@@ -65,11 +67,10 @@ async function check(browser) {
     const page = await context.newPage();
     page.setDefaultTimeout(5000);
     page.on('pageerror', error => errors.push(error.message));
-    page.on('dialog', dialog => { errors.push(dialog.message()); return dialog.dismiss(); });
     const el = selector => page.locator(selector);
     const ready = () => page.waitForFunction(() => window.GmSend && window.GmCapabilities.loaded && window.DNF100GMContext.getCharacter()?.id === 7);
-    const send = async (origin, path) => {
-        await Promise.all([page.waitForResponse(r => r.url() === origin + path && r.request().method()==='POST'), el('#equipment-send').click()]);
+    const send = async (origin, path, button = el('#equipment-send')) => {
+        await Promise.all([page.waitForResponse(r => r.url() === origin + path && r.request().method()==='POST'), button.click()]);
         await el('#mail-overlay').waitFor({state:'hidden'});
         await page.waitForFunction(() => !DNF100GMContext.getStatus().busy && !GmOperationActivity.pending());
     };
@@ -83,13 +84,29 @@ async function check(browser) {
     await el('#send-equipment').check();
     await el('#send-type').selectOption('artifact red');
     const livePet=el('#stack-results tr[data-item-id="202"]');
+    const menu=el('#gm-favorite-menu');
     await livePet.locator('.stack-quantity').fill('2');
-    await livePet.getByRole('button',{name:'发送…'}).click();
+    await livePet.locator('.send-equipment-action').click({button:'right'});
+    await menu.getByRole('menuitem',{name:'设置发送…'}).click();
     await el('#equipment-send').filter({hasText:'确认放入宠物栏'}).waitFor();
+    assert.equal(await el('#equipment-count').inputValue(),'2');
     assert.equal(writes.length,0);
     assert(!reads.some(r => r.key === 'skin-cards'));
     await send(local,'/api/characters/7/manage-items');
     await el('#send-type').selectOption('skin-card');
+    await el('#stack-results').getByRole('button',{name:'发外观卡…'}).click({button:'right'});
+    // 首位在线和全局选中恰好是同一人，两种发送入口仍分别保留。
+    const groups=menu.locator('.send-quick-group[role="group"]');
+    assert.deepEqual(await groups.evaluateAll(nodes=>nodes.map(node=>node.dataset.recipient)),['online','selected']);
+    for (const label of ['发送在线','发送选中']) {
+        const group=menu.getByRole('group',{name:label+' 风行者'});
+        assert.deepEqual(await group.getByRole('menuitem').evaluateAll(nodes=>nodes.map(node=>node.dataset.count)),['1','10','100','1000']);
+    }
+    await menu.getByRole('menuitem',{name:/发送在线\s*风行者\s*1000 个/}).click();
+    await el('#skin-card-ticket').waitFor();
+    assert.equal(await el('#equipment-count').inputValue(),'1');
+    assert.equal(writes.length,1,'快捷发外观卡仍需选择模板');
+    await el('#mail-cancel').click();
     await el('#stack-results').getByRole('button',{name:'发外观卡…'}).click();
     await el('#skin-card-ticket option').first().waitFor({state:'attached'});
     assert.equal(await el('#skin-card-ticket').inputValue(),'9001');
@@ -116,6 +133,13 @@ async function check(browser) {
     assert.equal(await el('#send-type').inputValue(),'skin-card');
     assert.equal(writes.length,2,'打开副本不应触发发放');
     assert.equal(await page.evaluate(() => DNF100GMContext.getCharacter().online),false);
+    await el('#stack-results').getByRole('button',{name:'发外观卡…'}).click({button:'right'});
+    assert.equal(await el('#stack-results .send-online').count(),0);
+    assert.deepEqual(await groups.evaluateAll(nodes=>nodes.map(node=>node.dataset.recipient)),['selected']);
+    await menu.getByRole('menuitem',{name:/发送选中\s*风行者\s*1 个/}).click();
+    await el('#skin-card-ticket').waitFor();
+    assert.equal(writes.length,2);
+    await el('#mail-cancel').click();
     await el('#stack-results').getByRole('button',{name:'发外观卡…'}).click();
     await el('#skin-card-ticket option').first().waitFor({state:'attached'});
     assert.equal(await el('#skin-card-ticket').inputValue(),'9001');
@@ -128,9 +152,9 @@ async function check(browser) {
     await el('#send-type').selectOption('hat avatar');
     const row = el('#stack-results tr[data-item-id="254"]');
     await row.locator('.stack-quantity').fill('2');
-    await row.getByRole('button',{name:'发送…'}).click();
+    assert.equal(await row.locator('.send-online').count(),0);
+    await send(copy,'/api/characters/7/grant',row.locator('.send-equipment-action'));
     assert.equal(await el('#skin-card-ticket').isVisible(),false);
-    await send(copy,'/api/characters/7/grant');
     assert(reads.some(r => r.origin === copy && r.key === 'server-items/browse' && r.type === '[hat avatar]'));
     assert.deepEqual(writes[3].body.itemIds,[254,254]);
     assert.equal(writes[3].body.revision,'12');
@@ -147,6 +171,21 @@ async function check(browser) {
         assert(request.body.requestId);
     }
     assert.equal(new Set(writes.map(request=>request.body.requestId)).size,4);
+    // 独立管理页只挂载 Vben 控件。取消整库写回不得产生任何请求。
+    stopped = true;
+    await page.goto(copy + '/gm-copy');
+    const apply = page.getByRole('button',{name:'写回本服…'});
+    await apply.click();
+    assert.match(await answerConfirm(page,false),/替换本服全部账号和角色/);
+    assert.equal(writes.length,4);
+    await apply.click();
+    const applied = page.waitForResponse(response=>response.url()===copy+'/gm-copy/apply');
+    await answerConfirm(page);
+    await applied;
+    assert.equal(writes.length,5);
+    assert.equal(writes.at(-1).headers['x-gm-copy'],snapshot);
+    assert.equal(writes.at(-1).headers['x-gm-confirm'],'replace-entire-database');
+    assert.equal(await page.locator('.gm-confirm-host').count(),0);
     assert.deepEqual(errors,[]);
     await context.close();
     console.log('网页 GM 本服在线直发与存档副本隔离通过。外观卡与时装使用副本请求标识。');

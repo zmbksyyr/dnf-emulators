@@ -33,7 +33,8 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
         BodyProbes.Register(1449,new ParseBodyProbe(body=>LocalPastQuestsPackets.ReadComplete(body)));
         foreach(var route in entryRoutes)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:31}
-                ?new(route.Key,new Handler(this)):route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:120 or 143}
+                ?new(route.Key,new Handler(this)):route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:19}
+                ?new(route.Key,new PetProjection(this,route.Value)):route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:120 or 143}
                 ?new(route.Key,new Projection(this,route.Value)):route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:35 or 623 or 36 or 1418}
                 ?new(route.Key,new ArrivalProjection(this,route.Value)):route;
         foreach(ushort op in new ushort[]{1409,1410,1411,1412,1413})
@@ -98,6 +99,31 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
                 if(outcome.QuestItemsChanged)await module._assetsProjection(context,packet.Sequence,outcome.Account,assets,token);
             }
             return new("LocalPastQuests"+outcome.Result,outcome.Reason);
+        }
+    }
+    // 穿脱宠物会改变可接列表。换成同种的另一只也会使原宠绑定的任务暂时不可交付。
+    internal static bool PetOffersChanged(LocalCharacter prior,LocalCharacter current,ILocalQuestCatalog catalog)
+    {
+        static Guid? Worn(LocalCharacter c)=>c.Gameplay.SpecialAssets.Items
+            .SingleOrDefault(x=>x.Location==3&&x.Slot==26)?.InstanceId;
+        return Worn(prior)!=Worn(current)&&catalog.All.Any(q=>q.PetQuest!=null
+            &&LocalPetQuestRules.Eligible(prior,q)!=LocalPetQuestRules.Eligible(current,q));
+    }
+    private sealed class PetProjection(LocalQuestsModule module,IFrameHandler entry) : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var before=context.Session.Snapshot.Get<LocalAccountSnapshot>();
+            var result=await entry.HandleAsync(packet,context,token);
+            var snapshot=context.Session.Snapshot;
+            if(result.Outcome=="LocalSpecialAssetsMoved"&&before?.Selected is {} prior
+                &&snapshot.Get<LocalAccountSnapshot>() is {Phase:LocalEntryPhase.TownReady,Selected:{} current} after
+                &&before.OwnerGuid==after.OwnerGuid&&before.Epoch==after.Epoch&&prior.Id==current.Id
+                &&snapshot.Get<LocalDungeonState>() is null or {Phase:LocalDungeonPhase.Idle}
+                &&snapshot.Get<LocalAssetsSnapshot>() is {} assets&&assets.Current(after)
+                &&PetOffersChanged(prior,current,module._quests))
+                await module.ProjectAsync(context,packet.Sequence,current,assets,token);
+            return result;
         }
     }
     private sealed class ArrivalProjection(LocalQuestsModule module,IFrameHandler entry) : IFrameHandler
@@ -218,14 +244,17 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
+            var channel=context.Session.Snapshot.Get<LocalChannelState>();
             var result=await entry.HandleAsync(packet,context,token);
+            bool duelBinding=result.Outcome=="LocalEntryDuelReady"&&Serve100.Protocol.Native.NativeGameCodec.Enabled
+                &&channel is {DuelActorBound:false};
             // Each supported channel rebuilds the native task book. Publish the
             // existing completed flags so client-side entry checks see the same facts.
-            if(result.Outcome is "LocalEntryTownLoading" or "LocalEntryDuelLoading" or "LocalEntryOculusLoading" && context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:{} character}
+            if((duelBinding||result.Outcome is "LocalEntryTownLoading" or "LocalEntryDuelLoading" or "LocalEntryOculusLoading") && context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:{} character}
                 &&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} assets)
             {
                 await module.ProjectAsync(context,packet.Sequence,character,assets,token);
-                if(character.Level>=55&&LocalEpicProduction.Read(character,assets,DateTimeOffset.UtcNow) is {} machine)
+                if(!duelBinding&&character.Level>=55&&LocalEpicProduction.Read(character,assets,DateTimeOffset.UtcNow) is {} machine)
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1346,packet.Sequence,
                         ProductionInfo(character.Id,machine)),token);
             }
@@ -290,14 +319,18 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
             }
             bool cappedReward=await BeginCappedRewardAsync(context,packet.Sequence,outcome,token);
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,body),token);
+            if(packet.Opcode==31&&outcome.Result==LocalGameplayStatus.Accepted
+                &&module._quests.Get(outcome.QuestId)?.Grade=="wedding")
+                await SendTrialHint(context,packet.Sequence,"大司祭 · "+TrialHint(outcome.QuestId),token);
             if(packet.Opcode==34&&outcome.Result==LocalGameplayStatus.Rejected&&outcome.Assets is {} bag
                 &&outcome.Account.Selected is {} owner&&owner.Gameplay.Quests.Active.ContainsKey(outcome.QuestId)
                 &&module._quests.Get(outcome.QuestId) is {} daily)
             {
-                foreach(var (id,missing,locked) in LocalQuestsRules.DailyShortages(bag,daily))
+                var shortages=LocalQuestsRules.DailyShortages(bag,daily).Select(row=>
+                    $"{module._itemName?.Invoke(row.Template)??$"物品 {row.Template}"} ×{row.Missing}"+(row.Locked>0?$"（背包中有 {row.Locked} 个已锁定）":"")).ToArray();
+                if(shortages.Length!=0)
                 {
-                    var name=module._itemName?.Invoke(id)??$"物品 {id}";
-                    string hint=$"日常任务还缺{name} ×{missing}。"+(locked>0?$"背包中有 {locked} 个已锁定。":"");
+                    string hint="日常交付 · 还需未锁定的"+string.Join("、",shortages)+"。";
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
                         packet.Sequence,LocalServerNoticePackets.SystemLine(hint)),token);
                 }
@@ -387,6 +420,16 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
     public static byte[] NativeCleared(LocalCharacter character,LocalChannelState? channel=null,ILocalQuestCatalog? quests=null)
     {
         var flags=LocalQuestDuelTraining.LobbyFlags(character,channel,LocalRaid.EntryFlags(character,forQuestBook:true));
+        // GM 升降觉醒保留真实任务进度。只在 N342 按当前阶段投影下篇终点，
+        // 不改上篇 6413（它还决定 SP 折扣）或已完成任务的原始计数。
+        const ushort thirdAwakening=6423;
+        if(character.Gameplay.Progression.GrowType>>4!=3)flags=flags.Remove(thirdAwakening);
+        else if(!flags.ContainsKey(thirdAwakening))flags=flags.Add(thirdAwakening,1);
+        // 老存档可能只存了主线。只读真实完成位，不能用选图或频道临时通行位触发场景。
+        if(quests is ILocalPastQuestCatalog past)
+            foreach(var parent in past.SceneParents)
+                if(character.Gameplay.Quests.Cleared.GetValueOrDefault(parent.Id)!=0)
+                    foreach(ushort flag in parent.SceneFlags)flags=flags.SetItem(flag,1);
         if(channel is null or {Kind:LocalChannelKind.Town}&&LocalQuestConversationScene.HiddenFlag(character,quests) is {} hidden)
             flags=flags.Remove(hidden);
         return LocalQuestsPackets.ClearedNative(flags);

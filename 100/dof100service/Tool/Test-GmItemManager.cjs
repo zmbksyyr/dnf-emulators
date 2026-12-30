@@ -1,4 +1,5 @@
 "use strict";
+const {answerConfirm} = require('./GmConfirm.cjs');
 // All API calls intercepted: no live database or game process.
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
 const {chromium}=require("playwright");
@@ -133,8 +134,8 @@ async function check(browser) {
     await get('#fitting-items [data-item="201"]').waitFor();
     await get("#fitting-worn").click();
     await get("#fitting-equipped button").waitFor();
-    page.once("dialog",dialog=>dialog.accept());
     await get("#fitting-grant").click();
+    await answerConfirm(page);
     await page.waitForFunction(()=>!busy&&!GmOperationActivity.pending());
     assert.deepEqual(writes.at(-1)[1].itemIds,[201]);
     assert.equal(writes.at(-1)[0],"characters/9/manage-items");

@@ -1,8 +1,5 @@
 #gh-body [data-gh-pane][hidden],#gh-contract-label[hidden],#gh-body[hidden] {display:none!important}
 #gh-nav,.gh-edit-line,#gh-supply [data-levels],#gr-form .ec-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-#gh-nav{padding-block:4px}
-#gh-nav button[aria-pressed=false]{background:transparent;color:inherit;border-color:#8192a666}
-.arad-app #gh-body #gh-nav button[aria-pressed=true]{background:#2563ab;color:#fff;border-color:#539be8}
 #gh-scope,#gh-supply [data-balance],#gr-form [role=status]{font-variant-numeric:tabular-nums;line-height:1.7}
 #gh-supply [data-balance]{display:block;font-size:16px;margin:10px 0}
 #gh-trainer,#gh-records,#gr-form{display:grid;gap:10px;min-width:0}

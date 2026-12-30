@@ -10,6 +10,8 @@
     panel.querySelector(".drop-form").after(root);
 
     let dungeon = null, monster = null, difficulty = 0;
+    const makeReader = () => window.GmUI?.singleFlight(api) ?? api;
+    let read = makeReader(), dropFailed = false;
     const kinds = ["普通", "精英", "冠军", "首领"];
     const percent = value => {
         const text = value * 100;
@@ -53,7 +55,7 @@
     left.box.append(dungeonQuery);
     let copyCatalog;
     async function copyDungeons(low,high,offset,limit) {
-        copyCatalog ??= (await api("dungeon-difficulty/catalog")).dungeons.filter(item=>item.enterable&&!item.special);
+        copyCatalog ??= (await read("dungeon-difficulty/catalog")).dungeons.filter(item=>item.enterable&&!item.special);
         const query=dungeonQuery.value.trim().toLowerCase();
         const rows=copyCatalog.filter(item=>(!low||item.minimumLevel>=Number(low))&&(!high||item.minimumLevel<=Number(high))
             &&(!query||String(item.id).includes(query)||item.name?.toLowerCase().includes(query)));
@@ -66,11 +68,12 @@
         load(offset, limit) {
             const [low, high] = level.value.split("-");
             if (window.GmCopy?.active) return copyDungeons(low,high,offset,limit);
-            return api("drops/dungeons?" + new URLSearchParams({q:dungeonQuery.value, minLevel:low || 0, maxLevel:high || 0, offset, limit}));
+            return read("drops/dungeons?" + new URLSearchParams({q:dungeonQuery.value.trim(), minLevel:low || 0, maxLevel:high || 0, offset, limit}));
         },
         render(item) {
             const meta = window.GmCopy?.active ? "#" + item.id : `#${item.id} · ${item.monsters} 种怪物`;
             const node = row(item.id === dungeon?.id, item.name || "#" + item.id, "Lv." + (item.minimumLevel ?? "—"), meta, () => {
+                if (dungeon?.id === item.id && monsterRows && !dropFailed) return;
                 dungeon = item;
                 mark(left.box, node);
                 difficulty = item.difficulties.includes(difficulty) ? difficulty : item.difficulties[0];
@@ -87,8 +90,8 @@
     middle.box.append(tabs);
     let monsterRows = null;
     async function readMonsters() {
-        if (!window.GmCopy?.active) return api(`drops/dungeons/${dungeon.id}/monsters?difficulty=${difficulty}`);
-        const data=await api("drop-preview?"+new URLSearchParams({dungeonId:dungeon.id,difficulty}));
+        if (!window.GmCopy?.active) return read(`drops/dungeons/${dungeon.id}/monsters?difficulty=${difficulty}`);
+        const data=await read("drop-preview?"+new URLSearchParams({dungeonId:dungeon.id,difficulty}));
         // 副本预览一次返回怪物和掉落，保留原始权重、次数和概率分母。
         const items=data.rows.map(entry=>({...entry,code:entry.monster,type:entry.kind,
             name:entry.name||"#"+entry.monster,scales:data}));
@@ -100,7 +103,10 @@
             if (!dungeon) return {total:0, items:[], empty:"先在左边选一个副本"};
             monsterRows ||= readMonsters();
             const current = monsterRows;
-            const reply = await current;
+            const reply = await current.catch(error => {
+                if (current === monsterRows) monsterRows = null;
+                throw error;
+            });
             if (current !== monsterRows) return;
             if (!monster && reply.items.length) {
                 monster = reply.items[0];
@@ -113,6 +119,7 @@
             const label=window.GmCopy?.active?item.kind:item.apc?"人偶":kinds[item.type];
             const maps=window.GmCopy?.active?"地图 "+item.maps.join("、"):`出现在 ${item.rooms} 个房间`;
             const node = row(active, item.name, label, `Lv.${item.level} · #${item.code} · ${maps}`, () => {
+                if (same(item, monster) && !dropFailed) return;
                 monster = item;
                 mark(middle.box, node);
                 openDrops();
@@ -185,8 +192,12 @@
             if (!monster) return {total:0, items:[], empty:"选择怪物后显示掉落物品和概率"};
             if (window.GmCopy?.active) return copyDrops(offset,limit);
             const request = ++dropSequence;
-            const reply = await api(`drops/dungeons/${dungeon.id}/items?` + new URLSearchParams({difficulty, code:monster.code,
-                level:monster.level, type:monster.type, q:dropQuery.value, source:source.value, rarity:rarity.value, offset, limit}));
+            dropFailed = false;
+            const reply = await read(`drops/dungeons/${dungeon.id}/items?` + new URLSearchParams({difficulty, code:monster.code,
+                level:monster.level, type:monster.type, q:dropQuery.value.trim(), source:source.value, rarity:rarity.value, offset, limit})).catch(error => {
+                    if (request === dropSequence) dropFailed = true;
+                    throw error;
+                });
             // 分页器只保护行内容，异步返回的来源、概率也必须对应当前怪物。
             if (request !== dropSequence) return;
             const chosen = source.value;
@@ -210,6 +221,7 @@
     });
     function clearDrops(text) {
         ++dropSequence;
+        dropFailed = false;
         drops.clear(text);
         right.heading.textContent = "掉落物品";
         source.replaceChildren(new Option("全部来源", ""));
@@ -224,7 +236,24 @@
     }
     // 只有预览占满整页，另外两个视图照常滚动。
     new MutationObserver(() => panel.classList.toggle("gm-page", !root.hidden)).observe(root, {attributes:true, attributeFilter:["hidden"]});
-    const open = () => { if (!root.hidden) { rarity.hidden=!!window.GmCopy?.active; dungeons.refresh(); if (!dungeon) { monsters.reset(); drops.reset(); } } };
+    const open = () => {
+        if (root.hidden) return;
+        rarity.hidden=!!window.GmCopy?.active;
+        dungeons.refresh();
+        if (!dungeon) { monsters.reset(); drops.reset(); }
+        else if (!monsterRows) {
+            const keep = monster;
+            monster = null;
+            openMonsters(keep);
+        }
+    };
+    document.addEventListener("dnf100:operation-finished", event => {
+        if (event.detail.path !== "drop-rates" || event.detail.state !== "success") return;
+        read = makeReader();
+        monsterRows = null;
+        clearDrops("重新读取生效概率…");
+        if (!panel.hidden) open();
+    });
     root.addEventListener("gm-drop-view-open", open);
     window.GmPages.onOpen("drop-rates", open);
 })();

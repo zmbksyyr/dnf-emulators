@@ -19,8 +19,11 @@ public sealed partial class LocalMiningState
     public double Stored {get;set;}
     public void Settle(DateTimeOffset now)
     {
+        // 已结算过的时间段不能再次产矿，也不能因跨 06:00 回拨重开每日任务与熔炉额度。
+        long seconds=now.ToUnixTimeSeconds();
+        if(seconds<LastSettled)return;
         int day=DateOnly.FromDateTime(now.ToOffset(TimeSpan.FromHours(8)).AddHours(-6).Date).DayNumber;
-        bool newDay=Day!=day;
+        bool newDay=day>Day;
         if(newDay)
         {
             Day=day;FurnaceCount=0;
@@ -29,7 +32,6 @@ public sealed partial class LocalMiningState
         // The login snapshot starts the first mine even when opening the tray
         // sends no action 1. Its daily start mission is already complete.
         Progress[0]=1;
-        long seconds=now.ToUnixTimeSeconds();
         SettleAreas(seconds,newDay);
         LastSettled=seconds;
     }

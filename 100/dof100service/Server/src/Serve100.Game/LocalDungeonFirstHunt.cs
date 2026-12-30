@@ -225,7 +225,8 @@ public static class LocalDungeonFirstHuntRules
             if(body.Length<74)throw new InvalidDataException("First-hunt historical death body is incomplete");
             var report=new LocalDungeonDeathCommand(input.Actor,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan()[4..]),body);
             if(!LocalDungeonCombatRules.BodyMatches(report)||Credited(input)&&input.CompanionActor==0&&input.SummonedActor is null
-                    &&report.ReportedOwnerKey!=character
+                    &&report.ReportedOwnerKey!=character&&!LocalDungeonCombatRules.PlayerAssistedKill(report,
+                        new(input.Code,input.Level,input.Type,input.BlocksRoom),character)
                 ||input.CompanionActor!=0&&!LocalDungeonCombatRules.HasCompanionParticipation(report,input.CompanionActor))
                 throw new InvalidDataException("First-hunt historical death attribution is invalid");
             if(input.SummonedActor is not null)LocalDungeonSummonRules.ValidateCommitted(input,assets,receipt.Revision);

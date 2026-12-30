@@ -66,6 +66,19 @@ public sealed record LocalEquipmentEnchantDefinition(uint BeadTemplateId,uint Ca
     public int MaximumItemLevel {get;init;}=int.MaxValue;
     // [need material]：每次附魔除宝珠外还要扣的材料。
     public ImmutableDictionary<uint,uint> Materials {get;init;}=ImmutableDictionary<uint,uint>.Empty;
+    // [random title enchant]：宝珠没有固定卡片，每次按权重抽一条词条。
+    public ImmutableArray<(uint Option,int Weight)> RandomOptions {get;init;}=[];
+    internal uint Roll(int seed)
+    {
+        if(RandomOptions.IsEmpty)return 0;
+        long left=(seed&int.MaxValue)%RandomOptions.Sum(option=>(long)option.Weight);
+        foreach(var option in RandomOptions)
+        {
+            if(left<option.Weight)return option.Option;
+            left-=option.Weight;
+        }
+        throw new InvalidDataException("Random title enchant weights are incomplete");
+    }
 }
 public interface ILocalEquipmentCraftCatalog
 {
@@ -82,6 +95,7 @@ public interface ILocalEquipmentCraftCatalog
         =>ImmutableDictionary<uint,uint>.Empty;
     ImmutableArray<ImmutableDictionary<uint,uint>> DestructionCapacityOptions(LocalEquipmentCraftEquipmentDefinition equipment)
         =>[DestructionRewards(equipment,0)];
+    (uint Piece,uint Count)? DestructionPieces(uint template,int seed)=>null;
 }
 public sealed record LocalEquipmentCraftCommand(ushort Sequence,LocalEquipmentCraftMethod Method,byte List,ushort Slot,uint TemplateId,
     short MaterialSlot=-1,short ProtectionSlot=-1,short Npc=-1,short NpcMaterialSlot=-1,byte SourceList=0,ushort SourceSlot=65535,
@@ -182,19 +196,21 @@ public static partial class LocalEquipmentCraftRules
             || row.Attributes.Locked || !allowTimed && row.Attributes.ExpiresAt is not null || row.Attributes.AmplificationType>4
             || row.Attributes.AmplificationType==0 && row.Attributes.AmplificationValue!=0
             || row.Attributes.Enchantment==0 && row.Attributes.EnchantUpgradeCount!=0
+            || row.Attributes.Enchantment!=0 && row.Attributes.RandomTitleEnchant!=0
             || row.Attributes.Reinforcement>31 || row.Attributes.Forge>8)return false;
         var raw=row.Raw119.ToArray();raw[10]=0;raw[19]=0;raw[20]=0;raw[21]=0;raw[0x57]=0;
-        raw.AsSpan(14,5).Clear();
+        raw.AsSpan(14,5).Clear();raw.AsSpan(97,4).Clear();
         // Native sockets belong to their owner: crafting only validates the
         // surrounding ordinary fields and never rewrites the socket block.
         raw.AsSpan(60,9).Clear();
         var ordinary=row with {Raw119=raw.ToImmutableArray(),Attributes=row.Attributes with
-            {Reinforcement=0,Forge=0,AmplificationType=0,AmplificationValue=0,InitialAmplification=false,Enchantment=0,EnchantUpgradeCount=0}};
+            {Reinforcement=0,Forge=0,AmplificationType=0,AmplificationValue=0,InitialAmplification=false,Enchantment=0,EnchantUpgradeCount=0,RandomTitleEnchant=0}};
         return row.Raw119[10]==row.Attributes.Reinforcement && row.Raw119[0x57]==row.Attributes.Forge
             && row.Raw119[19]==row.Attributes.AmplificationType
             && BinaryPrimitives.ReadUInt16LittleEndian(row.Raw119.AsSpan(20,2))==row.Attributes.AmplificationValue
             && BinaryPrimitives.ReadUInt32LittleEndian(row.Raw119.AsSpan(14,4))==row.Attributes.Enchantment
             && row.Raw119[18]==row.Attributes.EnchantUpgradeCount
+            && BinaryPrimitives.ReadUInt32LittleEndian(row.Raw119.AsSpan(97,4))==row.Attributes.RandomTitleEnchant
             && (row.Template.MythologyHash is null ? LocalItemRules.OrdinaryNew(ordinary)
                 : allowMythology && LocalMythologyRules.SupportedNew(ordinary));
     }
@@ -208,6 +224,7 @@ public static partial class LocalEquipmentCraftRules
         var raw=item.Raw119.ToArray();raw[10]=attributes.Reinforcement;raw[0x57]=attributes.Forge;
         raw[19]=attributes.AmplificationType;BinaryPrimitives.WriteUInt16LittleEndian(raw.AsSpan(20),attributes.AmplificationValue);
         BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(14),attributes.Enchantment);raw[18]=attributes.EnchantUpgradeCount;
+        BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(97),attributes.RandomTitleEnchant);
         return item with {Attributes=attributes,Raw119=raw.ToImmutableArray()};
     }
     public static LocalEquipmentCraftPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalEquipmentCraftCommand command,
@@ -464,7 +481,8 @@ public static partial class LocalEquipmentCraftRules
         {
             var attributes=command.Method switch
             {
-                LocalEquipmentCraftMethod.Enchant=>source.Attributes with {Enchantment=enchant!.CardTemplateId,EnchantUpgradeCount=bead!.Raw119[18]},
+                LocalEquipmentCraftMethod.Enchant=>source.Attributes with {Enchantment=enchant!.CardTemplateId,EnchantUpgradeCount=bead!.Raw119[18],
+                    RandomTitleEnchant=enchant.Roll(rewardSeed)},
                 LocalEquipmentCraftMethod.Forge=>source.Attributes with {Forge=level},
                 _=>source.Attributes with {Reinforcement=level}
             };
@@ -673,6 +691,18 @@ public static partial class LocalEquipmentCraftRules
         long target=(long)(unchecked((uint)seed)&int.MaxValue)%total,cumulative=0;
         foreach(var penalty in penalties){cumulative+=penalty.Weight;if(target<cumulative)return penalty.Loss;}
         return penalties[^1].Loss;
+    }
+    // 强化、增幅碎掉的史诗按收据里冻结的种子算出碎片，和材料返还在同一事务入账。
+    public static ImmutableDictionary<uint,uint>? DestroyedPieces(LocalAssetsSnapshot before,LocalAssetsSnapshot next,
+        ILocalEquipmentCraftCatalog catalog)
+    {
+        if(!next.Receipts.TryGetValue(Key(before),out var receipt)
+            || JsonSerializer.Deserialize<LocalEquipmentCraftResult>(receipt.Result) is not {ResultCode:3}
+            || JsonSerializer.Deserialize<LocalEquipmentCraftInput>(receipt.Input) is not
+                {Command.Method:LocalEquipmentCraftMethod.Reinforce or LocalEquipmentCraftMethod.Amplify} input)return null;
+        uint template=LocalItemRules.All(before).Single(row=>row.InstanceId==input.InstanceId).Template.TemplateId;
+        return catalog.DestructionPieces(template,input.RewardSeed) is {} pieces
+            ?ImmutableDictionary<uint,uint>.Empty.Add(pieces.Piece,pieces.Count):null;
     }
     public static ImmutableHashSet<Guid> ValidateTransition(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,
         LocalAssetsSnapshot next,ILocalEquipmentCraftCatalog? catalog,ILocalItemTemplates? templates)

@@ -13,6 +13,7 @@ internal static class FateIntroductionTests
     {
         yield return("Fate introduction source shapes retain exact NPC prerequisite and gold restrictions",SourceShapes);
         yield return("Fate introduction real quest transactions complete both NPC objectives once at level100",Completion);
+        yield return("Fate introduction final boss advances the accepted dungeon quest once in its node transaction",FinalBoss);
         yield return("Fate introduction capped gold discards only overflow and never refills on replay or reconnect",GoldOverflow);
         yield return("Fate introduction SQLite prepare and deferred COMMIT failures preserve objective wallet and receipt",Rollback);
     }
@@ -59,12 +60,78 @@ internal static class FateIntroductionTests
         Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(8884,Source(8884)+"[pre required quest]\n8883\n[/pre required quest]\n"));
         return Task.CompletedTask;
     }
+    private static string FinalSource()=>Source(8885)
+        .Replace("400001285","400001287").Replace("[pre required quest]\n8884","[pre required quest]\n8885")
+        .Replace("[meet npc]","[clear a dungeon]").Replace("[int data]\n400001287","[sub type]\n6\n[int data]\n400001963 -1");
     private sealed class Catalog : ILocalQuestCatalog
     {
-        public ImmutableArray<LocalQuestDefinition> All {get;}=[LocalQuestCatalog.Parse(8884,Source(8884)),LocalQuestCatalog.Parse(8885,Source(8885))];
+        public ImmutableArray<LocalQuestDefinition> All {get;}=[LocalQuestCatalog.Parse(8884,Source(8884)),LocalQuestCatalog.Parse(8885,Source(8885)),
+            LocalQuestCatalog.Parse(8886,FinalSource())];
         public LocalQuestDefinition? Get(ushort id)=>All.SingleOrDefault(q=>q.Id==id);
         public uint ExperienceReward(LocalQuestDefinition quest,byte level)
-        {Check.True(quest.FateIntroduction&&level==100);return 0;}
+        {Check.True((quest.FateIntroduction||quest.FateDungeon)&&level==100);return 0;}
+    }
+    private sealed class FateCatalog : ILocalFateCatalog
+    {public LocalFateDefinition Definition {get;}=FateRulesTests.Definition();}
+    private static async Task FinalBoss()
+    {
+        var quest=LocalQuestCatalog.Parse(8886,FinalSource());
+        Check.Equal(LocalQuestKind.FateDungeon,LocalQuestCatalog.Parse(18886,FinalSource().Replace("8885","18885")).Kind);
+        Check.Equal(LocalQuestKind.FateDungeon,quest.Kind);Check.Equal(6,quest.Subtype);Check.Equal(100U,quest.GoldAward);
+        foreach(string invalid in new[]{FinalSource().Replace("400001963","400001964"),FinalSource().Replace("[sub type]\n6","[sub type]\n7"),
+            FinalSource().Replace("[sub type]\n-1","[sub type]\n2"),FinalSource().Replace("0 100\n","0 101\n")})
+            Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(8886,invalid));
+        await using var f=await Fixture.Create();
+        await f.Apply(new LocalQuestAcceptCommand(8884));await f.Apply(new LocalQuestTriggerCommand(8884,0,0));
+        await f.Apply(new LocalQuestCompleteCommand(8884));await f.Apply(new LocalQuestAcceptCommand(8885));
+        await f.Character(c=>c with {Town=135,Area=0,X=454,Y=207});
+        await f.Rejected(new LocalQuestAcceptCommand(8886));
+        await f.Apply(new LocalQuestTriggerCommand(8885,0,0));await f.Apply(new LocalQuestCompleteCommand(8885));
+        await f.Apply(new LocalQuestAcceptCommand(8886));await f.Rejected(new LocalQuestTriggerCommand(8886,0,0));
+        await f.Rejected(new LocalQuestCompleteCommand(8886));
+        var before=await f.Assets();
+        var catalog=new FateCatalog();
+        var executor=new LocalFateExecutor(f.Store,catalog,new FoundationExecutor(),entropy:_=>0,quests:new Catalog());
+        var states=ImmutableDictionary<Type,IModuleState>.Empty.Add(typeof(LocalAccountSnapshot),f.Account).Add(typeof(LocalAssetsSnapshot),before);
+        async Task<LocalFateOutcome> Play(SessionCommand command,LocalFateStatus expected,bool discard=false)
+        {
+            var effect=await executor.ExecuteAsync(command,new(f.Account.OwnerGuid,new(true,0,null,states)),default);
+            using var prepared=effect.Prepared;
+            var result=(LocalFateOutcome)(prepared?.Success??effect).Outcome!;
+            Check.True(result.Result==expected,$"{command}: {result.Result} {result.Reason}");
+            if(!discard)
+            {
+                Check.True(prepared?.Commit() is null);
+                foreach(var item in result.StateChanges)states=states.SetItem(item.GetType(),item);
+            }
+            return result;
+        }
+        await Play(new LocalFateAuthorizeCommand(),LocalFateStatus.Authorized);
+        var entered=await Play(new LocalDungeonEnterCommand(catalog.Definition.DungeonId,true,0),LocalFateStatus.Entered);
+        await Play(new LocalDungeonLoadedCommand(),LocalFateStatus.Loaded);
+        await Play(FateRulesTests.Node(4,2),LocalFateStatus.Rejected);
+        for(int phase=0;phase<5;phase++)
+        for(int node=0;node<(phase==4?2:3);node++)
+        {
+            var step=await Play(FateRulesTests.Node(phase,node),LocalFateStatus.Node);
+            Check.True(step.ActiveQuests.IsEmpty);Check.Equal(1U,step.Account.Selected!.Gameplay.Quests.Active[8886].Remaining.Single());
+        }
+        var final=FateRulesTests.Node(4,2);
+        await Play(final,LocalFateStatus.Node,discard:true);
+        var durable=await f.Store.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
+        Check.Equal(1U,durable.Selected!.Gameplay.Quests.Active[8886].Remaining.Single());
+        var ready=await Play(final,LocalFateStatus.Node);
+        Check.Equal(((ushort)8886,0U),ready.ActiveQuests.Single());Check.Equal(before.Gold,ready.Assets!.Gold);
+        Check.True(!ready.Account.Selected!.Gameplay.Quests.Cleared.ContainsKey(8886));
+        var duplicate=await Play(final,LocalFateStatus.NodeReplay);
+        Check.True(duplicate.ActiveQuests.IsEmpty);Check.Equal(ready.Assets.Receipts.Count,duplicate.Assets!.Receipts.Count);
+        await Play(new LocalFateResultCommand(new byte[8].ToImmutableArray()),LocalFateStatus.Result);
+        await Play(new LocalFateResultExitCommand(1,2,[1,2,1]),LocalFateStatus.Returned);
+        await f.Reconnect();await f.Character(c=>c with {Town=38,Area=1});await f.Rejected(new LocalQuestCompleteCommand(8886));
+        await f.Character(c=>c with {Town=135,Area=0});
+        var claim=await f.Apply(new LocalQuestCompleteCommand(8886));Check.Equal(before.Gold+100,claim.Assets!.Gold);
+        Check.Equal(entered.Dungeon.RunId,JsonSerializer.Deserialize<LocalQuestCompletionReceipt>(claim.Assets.Receipts["quest:8886"].Result)!.DungeonRunId);
+        await f.Reconnect();await f.Replay(8886,claim);
     }
     private static async Task Completion()
     {

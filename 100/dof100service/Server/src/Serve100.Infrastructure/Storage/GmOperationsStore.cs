@@ -37,7 +37,7 @@ public sealed record GmClearSettings(bool Broadcast,bool DungeonWhitelist,bool P
 public sealed record GmClearQuery(string Text="",uint Dungeon=0,int Difficulty=-1,uint MaximumMilliseconds=0,
     DateTimeOffset? From=null,DateTimeOffset? To=null,string Sort="time",int Offset=0,int Limit=30,bool? Abandoned=null);
 
-/// <summary>GM 运营数据：赠送活动、领取记录、通关记录和播报名单。放在玩家库里，随存档一起备份。</summary>
+/// <summary>赠送、领取、通关和配置随玩家存档保存。装备拾取流水在同目录的独立库中追加。</summary>
 public sealed partial class GmOperationsStore(string database)
 {
     public const int MaximumDailyCharacterCreation=CharacterCreationLimitStore.Maximum;
@@ -48,6 +48,15 @@ public sealed partial class GmOperationsStore(string database)
     private GmClearSettings? settings;
     private bool? assist;
     private bool prepared;
+
+    // 原玩家库保留同名表，历史数据不搬迁。新库单独建表，避免首次拾取也要获取玩家库写锁。
+    private const string PickupSchema="""
+        CREATE TABLE IF NOT EXISTS s9a1_pickup_events(id INTEGER PRIMARY KEY AUTOINCREMENT,at INTEGER NOT NULL,account TEXT NOT NULL,
+          character_id INTEGER NOT NULL,character_name TEXT NOT NULL,dungeon INTEGER NOT NULL,dungeon_name TEXT NOT NULL,
+          difficulty INTEGER NOT NULL,item INTEGER NOT NULL,item_name TEXT NOT NULL,rarity INTEGER NOT NULL,
+          is_equipment INTEGER NOT NULL,broadcast INTEGER NOT NULL,linked INTEGER NOT NULL,text TEXT NOT NULL DEFAULT '');
+        CREATE INDEX IF NOT EXISTS s9a1_pickup_events_at ON s9a1_pickup_events(at);
+        """;
 
     private SqliteConnection Open()
     {
@@ -72,13 +81,8 @@ public sealed partial class GmOperationsStore(string database)
                 CREATE INDEX IF NOT EXISTS s9a1_clear_records_time ON s9a1_clear_records(cleared);
                 CREATE TABLE IF NOT EXISTS s9a1_clear_settings(id INTEGER PRIMARY KEY CHECK(id=1),value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS s9a1_pickup_settings(id INTEGER PRIMARY KEY CHECK(id=1),value TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS s9a1_pickup_events(id INTEGER PRIMARY KEY AUTOINCREMENT,at INTEGER NOT NULL,account TEXT NOT NULL,
-                  character_id INTEGER NOT NULL,character_name TEXT NOT NULL,dungeon INTEGER NOT NULL,dungeon_name TEXT NOT NULL,
-                  difficulty INTEGER NOT NULL,item INTEGER NOT NULL,item_name TEXT NOT NULL,rarity INTEGER NOT NULL,
-                  is_equipment INTEGER NOT NULL,broadcast INTEGER NOT NULL,linked INTEGER NOT NULL,text TEXT NOT NULL DEFAULT '');
-                CREATE INDEX IF NOT EXISTS s9a1_pickup_events_at ON s9a1_pickup_events(at);
                 CREATE TABLE IF NOT EXISTS s9a1_assist_settings(id INTEGER PRIMARY KEY CHECK(id=1),enabled INTEGER NOT NULL);
-                """);
+                """+PickupSchema);
             CharacterCreationLimitStore.EnsureSchema(db);
             using(var column=Command(db,"SELECT 1 FROM pragma_table_info('s9a1_clear_records') WHERE name='abandoned'"))
                 if(column.ExecuteScalar() is null)Execute(db,"ALTER TABLE s9a1_clear_records ADD COLUMN abandoned INTEGER NOT NULL DEFAULT 0");

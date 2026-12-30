@@ -103,7 +103,7 @@ internal sealed class ResourceReadCache<TKey, TValue> : IDisposable where TKey :
             lock (_gate)
             {
                 if (_flights.TryGetValue(key, out var current) && ReferenceEquals(current, flight)) _flights.Remove(key);
-                Monitor.PulseAll(_gate);
+                if (_waiting != 0 || _closed) Monitor.PulseAll(_gate);
             }
         }
     }

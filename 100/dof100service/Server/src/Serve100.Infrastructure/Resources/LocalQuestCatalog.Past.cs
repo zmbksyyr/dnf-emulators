@@ -6,6 +6,17 @@ namespace Serve100.Infrastructure.Resources;
 public sealed partial class LocalQuestCatalog
 {
     public ImmutableArray<LocalPastQuestDefinition> PastQuests {get;private set;}=[];
+    public ImmutableArray<LocalPastQuestDefinition> SceneParents {get;private set;}=[];
+
+    // N342 仅跟随主线的无奖场景标志，不把普通分支或可领取的任务作为跳过奖励。
+    private static bool InvisibleScene(string text)
+    {
+        string Tag(string name)=>LocalGameplayResourceText.Tag(LocalGameplayResourceText.Section(text,name));
+        ImmutableArray<int> Data(string name)=>LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,name));
+        return Tag("grade")=="invisible"&&Tag("type")=="meet npc"&&Data("int data") is [-1]
+            &&Data("npc index") is [-1]&&Data("complete npc index") is [-1]
+            &&Tag("reward type")=="item"&&Data("reward int data") is [0,0];
+    }
     public static LocalPastQuestDefinition? ParsePast(ushort id,string text)
     {
         string Tag(string name)=>LocalGameplayResourceText.Tag(LocalGameplayResourceText.Section(text,name));
@@ -13,8 +24,7 @@ public sealed partial class LocalQuestCatalog
         ImmutableArray<int> Data(string name)=>LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,name));
         string grade=Tag("grade");if(grade is not ("epic" or "sub"))return null;
         // Progress skipping must not impersonate an account/event, class change,
-        // skill award. Ordinary completion's cascade targets are deliberately
-        // not imported: this operation clears only qualified mainline trees.
+        // skill award. Only verified invisible scene switches are bound later.
         if(new[]{"account quest","is account quest","account collision quest","event quest","check skill on clear"}
             .Any(tag=>LocalGameplayResourceText.Blocks(text,tag).Length>0)
             ||Scalar("event",0)!=0||Scalar("is event",0)!=0||Scalar("is account",0)!=0

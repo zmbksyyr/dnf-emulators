@@ -37,6 +37,8 @@ public sealed record LocalDungeonDropReward(uint Gold,LocalItemTemplate? Templat
     // ground shape because they need a quality seed and durability.
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool PvfDungeonReward {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool GoldenSand {get;init;}
     [System.Text.Json.Serialization.JsonIgnore]
     public uint ItemCount=>StackCount==0?1:StackCount;
 }
@@ -120,6 +122,8 @@ public static class LocalDungeonDropRules
     public static void ValidateReward(LocalDungeonDropReward reward)
     {
         if(reward is null)throw new InvalidDataException("Ground reward is absent");
+        if(reward.GoldenSand&&reward is not {PvfDungeonReward:true,Template.TemplateId:LocalGoldenSandDrops.Sand,StackCount:1})
+            throw new InvalidDataException("Golden sand requires one event material");
         if(reward.Weiyang is {} special)
         {
             if(!special.Valid||reward!=new LocalDungeonDropReward(0){Weiyang=special})
@@ -484,6 +488,10 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
             }
             if(!run.GroundDrops.TryGetValue(pickup.ObjectKey,out var current) || current!=drop)
                 return Reject("The current ground object is absent or differs from its permanent death receipt");
+            if(drop.Reward.GoldenSand&&(store is not ILocalGoldenSandStore||!LocalFestivalCalendar.Active(2403)))
+                return Reject("黄金之沙活动未开启。");
+            if(drop.Reward.Template?.TemplateId==LocalJoustHunt.Fragment&&!LocalFestivalCalendar.Active(2365))
+                return Reject("骑士活动未开启。");
             var raw=LocalMythologyRules.Raw(drop.Reward.Mythology);
             if(drop.Reward.ExpiresAt is {} expiry)
             {
@@ -502,9 +510,12 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
                 BinaryPrimitives.WriteUInt16LittleEndian(core.AsSpan(20),LocalItemAmplificationRules.VisibleValue(
                     drop.Reward.AmplificationType,drop.Reward.AmplificationValue));raw=core.ToImmutableArray();
             }
-            var rune=talismans is not null&&store is ILocalTalismanStore stones
-                &&LocalExileRunePickup.Eligible(account,assets,context.Snapshot,run,room,source,drop)
-                ?await LocalExileRunePickup.PlanAsync(stones,talismans,account,drop,token):null;
+            var window=context.DungeonSaves;
+            bool exile=talismans is not null&&LocalExileRunePickup.Eligible(account,assets,context.Snapshot,run,room,source,drop);
+            // 符石要按库内的行分配格子，先落盘再读。
+            if(exile&&window!=null)await window.FlushAsync();
+            var rune=exile&&store is ILocalTalismanStore stones
+                ?await LocalExileRunePickup.PlanAsync(stones,talismans!,account,drop,token):null;
             ImmutableArray<LocalAssetGrant> grants=rune is null&&drop.Reward.Template is {} template
                 ?[new(template,drop.Reward.ItemCount,new(drop.Reward.QualitySeed,drop.Reward.Durability,Reinforcement:drop.Reward.Reinforcement,
                     AmplificationType:drop.Reward.AmplificationType,AmplificationValue:drop.Reward.AmplificationValue,
@@ -533,7 +544,10 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
             // depends on the slot chosen by the already validated asset plan.
             next=LocalReceiptAdditions.Append(next,new(key,input,result){SpecialGrants=special});
             var nextRun=run with {GroundDrops=run.GroundDrops.Remove(pickup.ObjectKey)};
-            var write=rune is not null?await ((ILocalTalismanStore)store).PrepareTalismanChangeAsync(account,assets,next,rune.Change,token)
+            var write=window!=null&&rune==null&&store is ILocalDungeonSaveStore batch
+                ?await batch.PrepareDungeonStepAsync(window,account,assets,nextCharacter,next,null,null,token)
+                :drop.Reward.GoldenSand?await ((ILocalGoldenSandStore)store).PrepareGoldenSandAsync(account,assets,nextCharacter,next,drop,token)
+                :rune is not null?await ((ILocalTalismanStore)store).PrepareTalismanChangeAsync(account,assets,next,rune.Change,token)
                 :drop.Reward.IsGold&&weiyang is null&&ReferenceEquals(nextCharacter,character)
                     ?await store.PrepareDungeonGoldAsync(account,assets,next,token)
                 :weiyang is null?await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,next,token)

@@ -18,6 +18,43 @@ internal sealed partial class LocalDungeonCinematicBindings
         return resources.ReadText(path[..(path.LastIndexOf('/')+1)]+relative,Budget);
     }
 
+    // 同一格连续换三、四层：每一层都由自己的开场电影切到下一层，末层才是任务目标或出口。
+    // 单层换图、通关后才播的死亡演出和首领过场仍走各自的绑定。
+    private LocalDungeonRoom? BindStageChain(LocalDungeonDefinition definition,LocalDungeonRoom room,StoryRoute route)
+    {
+        var maps=StoryRouteTable.Layers(route,room.MapId);
+        if(maps.Length<2||room.CinematicPrelude is not null||LocalDungeonNavigation.Stages(room).Any(stage=>stage.MapId==maps[^1])
+            ||Transition(room) is not {Deaths.IsEmpty:true} opening)return null;
+        var stages=new List<LocalDungeonRoom>();
+        foreach(uint id in maps)
+        {
+            string map=resources.ReadDungeonMapText(_index.Entries[id],Budget);
+            var cast=(All(map,@"^\[monster\]\s*\d").Any()
+                ?LocalDungeonCatalog.ParseCombatLayerActors(map,c=>_actors.Entries.ContainsKey(c),null,definition.BasisLevel):[]).ToBuilder();
+            var companions=LocalDungeonCatalog.MainlineCompanions(map,definition.BasisLevel,cast,c=>_aics.Entries.ContainsKey(c))
+                .Select(c=>c with {CreditsPlayerKills=false}).ToImmutableArray();
+            if(!companions.Select(c=>c.Code).SequenceEqual(StoryRouteTable.Companions(id))
+                ||StoryRouteTable.StageActors(id)&&!StoryRouteTable.Matches(id,cast.ToImmutable(),out _))
+                throw new InvalidDataException($"Quest stage {id} differs from its story route");
+            var stage=new LocalDungeonRoom(room.X,room.Y,id,cast.ToImmutable(),room.Gates){Companions=companions,IndependentStage=true,
+                PassiveObjectCodes=LocalDungeonCatalog.PassiveObjects(map,allowZero:true),NpcTemplates=LocalDungeonCatalog.UnconditionalNpcs(map)};
+            if(id==maps[^1])stage=BindStageActions(stage,route);
+            else
+            {
+                if(Transition(stage) is not {Deaths.IsEmpty:true} next)return null;
+                _transitions[id]=next.Hash;
+                stage=stage with {Monsters=stage.Monsters.Select(m=>m with {BlocksRoom=false}).ToImmutableArray()};
+            }
+            stages.Add(stage);
+        }
+        _transitions[room.MapId]=opening.Hash;
+        LocalDungeonRoom? layer=null;
+        foreach(var stage in Enumerable.Reverse(stages))layer=stage with {CinematicLayer=layer};
+        // 底图和中间层的演员只供电影使用，打死它们也不能代替末层的目标。
+        return room with {CinematicLayer=layer,MapAliases=room.MapAliases.Except(maps),
+            Monsters=room.Monsters.Select(m=>m with {BlocksRoom=false}).ToImmutableArray()};
+    }
+
     private LocalDungeonRoom BindStage(LocalDungeonDefinition definition,LocalDungeonRoom room,LocalDungeonRoom stage,StoryRoute route)
     {
         if(!StoryRouteTable.StageActors(stage.MapId))

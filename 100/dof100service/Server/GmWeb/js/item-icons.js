@@ -1,23 +1,28 @@
 // 列表里的物品信息合并成一次请求；悬停才单独取属性、礼盒内容等完整信息。
-const itemResourceCache = new Map(), pendingResources = new Map();
+const itemResourceCache = new Map(), pendingResources = new Map(), itemDetailCache = new Map();
+// 只复用物品模板的展示数据。权限、角色状态和发送校验仍由各操作实时读取。
+// 将进行中的请求也放进缓存，避免重复进出同一行时并发查询同一个模板。
+function cachedItemDetail(id, read) {
+    let entry = itemDetailCache.get(id);
+    itemDetailCache.delete(id);
+    if (!entry || entry.expires <= Date.now()) {
+        entry = {expires:Date.now() + 600000, request:read()};
+        entry.request.catch(() => { if (itemDetailCache.get(id) === entry) itemDetailCache.delete(id); });
+    }
+    itemDetailCache.set(id, entry);
+    if (itemDetailCache.size > 128) itemDetailCache.delete(itemDetailCache.keys().next().value);
+    return entry.request;
+}
+async function readItemResource(id, query) {
+    const reply = await fetch("/api/resources/" + encodeURIComponent(id) + query);
+    if (!reply.ok) throw new Error("物品资源查询失败");
+    return reply.json();
+}
 let resourceTimer = 0;
 async function flushItemResources() {
     resourceTimer = 0;
     const waiting = [...pendingResources];
     pendingResources.clear();
-    if (window.GmCopy?.active) {
-        // 副本接口按模板返回完整信息，和悬停详情共用缓存。
-        for (const [id, wait] of waiting) {
-            fetch("/api/resources/" + encodeURIComponent(id)).then(reply => {
-                if (!reply.ok) throw new Error("物品资源查询失败");
-                return reply.json();
-            }).then(wait.resolve, error => {
-                itemResourceCache.delete(id);
-                wait.reject(error);
-            });
-        }
-        return;
-    }
     for (let start = 0; start < waiting.length; start += 200) {
         const part = waiting.slice(start, start + 200);
         try {
@@ -35,17 +40,18 @@ async function flushItemResources() {
 }
 function getItemResource(value) {
     const id = String(value);
+    // 副本接口没有摘要，图标、列表和悬浮框共用同一份完整资源。
+    if (window.GmCopy?.active) return cachedItemDetail("copy:" + id, () => readItemResource(id, ""));
     if (!itemResourceCache.has(id)) {
         itemResourceCache.set(id, new Promise((resolve, reject) => pendingResources.set(id, {resolve, reject})));
         resourceTimer ||= setTimeout(flushItemResources, 0);
     }
     return itemResourceCache.get(id);
 }
-async function getItemDetail(id) {
+function getItemDetail(id) {
     if (window.GmCopy?.active) return getItemDisplay(id);
-    const reply = await fetch(`/api/resources/${encodeURIComponent(id)}?details=full`);
-    if (!reply.ok) throw new Error("物品资源查询失败");
-    return itemDisplay(id, await reply.json());
+    return cachedItemDetail(String(id), async () =>
+        itemDisplay(id, await readItemResource(id, "?details=full")));
 }
 async function getItemDisplay(id) {
     if (Number(id) === 0) return {name:"金币",rarity:0};
@@ -76,6 +82,8 @@ function bindItemRarity(id, rarity, ...nodes) {
     if (rarity != null) paint(rarity);
     else if (id > 0) getItemDisplay(id).then(item => paint(item.rarity), () => {});
 }
+// 图标和名称共用一个悬停目标。行 ID 仍供发送、收藏等业务使用，不作为触发区域。
+const itemIconForName = new WeakMap(), itemNameForIcon = new WeakMap();
 function createItemIcon(id, rarity, label) {
     const icon = document.createElement("span");
     icon.className = "gm-item-icon";
@@ -85,7 +93,12 @@ function createItemIcon(id, rarity, label) {
     placeholder.textContent = id === 0 ? "金" : "物";
     icon.append(placeholder);
     if (id <= 0) return icon;
-    if (label) bindItemRarity(id, rarity, icon, label);
+    if (label) {
+        label.dataset.itemLabel = "";
+        itemIconForName.set(label, icon);
+        itemNameForIcon.set(icon, label);
+        bindItemRarity(id, rarity, icon, label);
+    }
     else bindItemRarity(id, rarity, icon);
     const image = document.createElement("img");
     icon.setAttribute("aria-label", `物品 ${id} 详情`);
@@ -111,53 +124,294 @@ function createItemIcon(id, rarity, label) {
     } else if (!window.GmLocalAssets?.item?.(image, id)) image.src = `/api/items/${id}/icon`;
     return icon;
 }
-const itemDetailCache=new Map,itemTooltip=document.createElement("div");itemTooltip.className="gm-item-tooltip",itemTooltip.hidden=!0,itemTooltip.setAttribute("role","tooltip"),itemTooltip.id="gm-item-tooltip",itemTooltip.setAttribute("popover","manual"),document.body.append(itemTooltip);
-const itemHoverDelay = 1000;
-let hoveredIcon = null, tooltipSequence = 0, hoverTimer, tooltipHideTimer;
+const itemTooltip = document.createElement("div");
+itemTooltip.className = "gm-item-tooltip";
+itemTooltip.id = "gm-item-tooltip";
+itemTooltip.hidden = true;
+itemTooltip.setAttribute("role", "tooltip");
+itemTooltip.setAttribute("popover", "manual");
+document.body.append(itemTooltip);
+// 给原生浮层的首次排版和绘制留约一帧，目标是停留约 400ms 后可见。
+const itemHoverDelay = 380;
+let hoveredIcon = null, tooltipSequence = 0, hoverReadTimer, hoverTimer, tooltipHideTimer, resumeHover;
+const tooltipIconSelector = ".gm-item-icon[data-item-id],img[data-item-id]";
+const tooltipNameSelector = [
+    "[data-item-label]", ".item-card-name", ".inventory-name", "#inventory-detail > h3",
+    ".eo-item-text strong", "#eo-detail-title", "#mail-item-name", ".fitting-item-name",
+    ".pa-pick-text strong", ".ab-pick-text strong", ".gm-item-icon + .gm-row-name",
+    ".gm-item-icon + span[class*='rarity-']", ".item-manager-preview .gm-item-icon + span > span"
+].join(",");
+
+function itemTooltipId(icon) {
+    return icon.dataset.itemId;
+}
+function itemTooltipIcon(label) {
+    const paired = itemIconForName.get(label);
+    if (paired?.isConnected) return paired;
+    // 旧版背包用 IntersectionObserver 替换占位图标，按当前节点取图标。
+    const group = label.closest(".gm-inventory-item,.inventory-tile,.eo-item,.eo-identity,.mail-item-card," +
+        "#inventory-detail,.item-manager-preview > div,button") || label.parentElement;
+    const icon = group?.querySelector(tooltipIconSelector);
+    if (icon) itemNameForIcon.set(icon, label);
+    return icon;
+}
+function focusedItemIcon(target) {
+    if (!target?.matches) return null;
+    if (target.matches(tooltipIconSelector)) return target;
+    if (target.matches(tooltipNameSelector)) return itemTooltipIcon(target);
+    // 背包格、装扮、装备选项的图标不可单独聚焦，由物品按钮代理键盘焦点。
+    if (target.matches("button") && !target.closest("[data-item-row]"))
+        return target.querySelector(tooltipIconSelector);
+    return null;
+}
 function scheduleItemTooltip(icon) {
-    if (!icon || icon === hoveredIcon) return;
-    const id = icon.dataset.itemId || icon.src?.match(/\/api\/(?:equipment|items|stackables)\/(\d+)\/icon/)?.[1];
-    if (!id || id === "0") return;
+    if (!icon) return;
+    if (icon === hoveredIcon) {
+        if (tooltipHideTimer) {
+            clearTimeout(tooltipHideTimer);
+            tooltipHideTimer = null;
+            if (itemTooltip.hidden) resumeHover?.();
+        }
+        return;
+    }
+    const id = itemTooltipId(icon);
+    if (!(Number(id) > 0)) return;
     hideItemTooltip();
     hoveredIcon = icon;
     const sequence = tooltipSequence;
-    hoverTimer = setTimeout(async () => {
-        if (!icon.isConnected || sequence !== tooltipSequence) return;
-        try {
-            if (!itemDetailCache.has(id)) itemDetailCache.set(id, getItemDetail(id));
-            const item = await itemDetailCache.get(id);
-            if (sequence !== tooltipSequence || !icon.isConnected || !icon.getClientRects().length) return;
-            renderItemTooltip(item, id, icon);
-            icon.setAttribute("aria-describedby", itemTooltip.id);
-            itemTooltip.hidden = false;
-            itemTooltip.showPopover();
-            positionItemTooltip(icon);
-        } catch {
-            itemDetailCache.delete(id);
-            if (sequence === tooltipSequence) hideItemTooltip();
+    const current = () => sequence === tooltipSequence && icon.isConnected &&
+        itemTooltipId(icon) === id && icon.getClientRects().length;
+    // 过滤快速划过。停留 250ms 后预读，尽量让 400ms 的首帧直接带上完整属性。
+    const started = performance.now();
+    let request, ready;
+    function read() {
+        if (current()) request ??= getItemDetail(id).then(item => ready = item, () => null);
+    }
+    async function show() {
+        if (!current()) return;
+        read();
+        const image = icon.matches("img") ? icon : icon.querySelector("img");
+        const label = itemNameForIcon.get(icon) || icon.closest(".inventory-tile,.eo-item,.eo-identity," +
+            ".mail-item-card,.pa-pick,.ab-pick,#inventory-detail,button")?.querySelector(tooltipNameSelector);
+        const updateHeading = renderTooltipHeading(ready || {
+            name:label?.textContent,
+            rarity:icon.className.match(/\brarity-(\d+)\b/)?.[1]
+        }, id, image);
+        let loading;
+        if (ready) renderItemTooltip(ready);
+        else {
+            loading = tooltipSection("");
+            loading.classList.add("hint");
+            loading.textContent = "正在读取属性…";
         }
-    }, icon.closest(".gm-overview .inventory-manager") ? 500 : itemHoverDelay);
-}
-const itemTypeLabels={weapon:"武器",coat:"上衣",pants:"下装",shoulder:"头肩",waist:"腰带",shoes:"鞋",amulet:"项链",wrist:"手镯",ring:"戒指",support:"辅助装备","magic stone":"魔法石",earring:"耳环","title name":"称号",waste:"消耗品",material:"材料"};
-const equipmentStatLabels={"equipment physical attack":"物理攻击力","equipment magical attack":"魔法攻击力","separate attack":"独立攻击力","independent attack":"独立攻击力","equipment physical defense":"物理防御力","equipment magical defense":"魔法防御力","physical attack":"力量","magical attack":"智力","physical defense":"体力","magical defense":"精神","hp max":"HP 最大值","mp max":"MP 最大值","physical critical hit":"物理暴击","magical critical hit":"魔法暴击","attack speed":"攻击速度","cast speed":"施放速度","move speed":"移动速度","attack success":"命中","hit recovery":"硬直","fire resistance":"火属性抗性","water resistance":"冰属性抗性","dark resistance":"暗属性抗性","light resistance":"光属性抗性","fire attack":"火属性强化","water attack":"冰属性强化","dark attack":"暗属性强化","light attack":"光属性强化","all elemental attack":"所有属性强化","all elemental resistance":"所有属性抗性","inventory limit":"负重上限","hp regen speed":"HP 恢复","mp regen speed":"MP 恢复","anti evil":"抗魔值","equipment damage":"攻击强化","fame value":"冒险家名望"};function tooltipSection(e){const n=document.createElement("section");if(n.className="tooltip-section",e){const t=document.createElement("h4");t.textContent=e,n.append(t)}return itemTooltip.append(n),n}function tooltipRow(e,n,t){if(t==null||t==="")return;const c=document.createElement("div");c.className="tooltip-row";const o=document.createElement("span"),s=document.createElement("b");o.textContent=n,s.textContent=t,c.append(o,s),e.append(c)}function renderItemTooltip(e,n,t){itemTooltip.replaceChildren(),itemTooltip.scrollTop=0;const c=tooltipSection("");c.classList.add("tooltip-heading");const o=t.tagName==="IMG"?t.src:t.querySelector("img")?.src;if(o){const a=document.createElement("img");a.alt="",setItemRarity(a,e.rarity),window.GmLocalAssets?.item?.(a,Number(n))||(a.src=o),c.append(a)}const s=document.createElement("strong");s.textContent=e.name||`物品 ${n}`,s.className=`rarity-${e.rarity??0}`,c.append(s);const i=e.fields||{},r=a=>Array.isArray(a)?a.join(" / "):a;appendItemDescription(e,i,r);const u=itemTypeLabels,m=tooltipSection("");tooltipRow(m,"品质 / 类型",`${["普通","高级","稀有","神器","史诗","勇者","传说","神话","太初"][e.rarity]??"未知"} · ${u[e.type]||e.type||"物品"}`),tooltipRow(m,"等级要求",e.level),e.jobLabel?tooltipRow(m,"适用职业",e.jobLabel):e.jobs!==void 0&&tooltipRow(m,"适用职业",jobNames.filter((a,l)=>Number(e.jobs)&1<<l).join("、")||"未标注");const h=String(i["attach type"]?.[0]||"").replace(/[\[\]]/g,"");tooltipRow(m,"交易属性",{free:"可以交易",trade:"无法交易",account:"账号绑定","trade delete":"无法交易、无法删除",sealing:"封装",seal:"封装","sealing trade":"封装（解封后无法交易）"}[h]||h),tooltipRow(m,"武器类别",{lbow:"长弓",cbow:"弩弓",bow:"弓",katana:"太刀",ssword:"短剑",lsword:"巨剑",club:"钝器",beamsword:"光剑"}[i["item group name"]?.[0]]);const g=Object.entries(equipmentStatLabels).filter(([a])=>i[a]?.length);if(g.length){const a=tooltipSection(i["level linear ability"]?"成长装备参数（PVF原值）":"基础属性（PVF目录）");for(const[l,d]of g)tooltipRow(a,d,r(i[l]));if(i["level linear ability"]){const l=document.createElement("p");l.className="hint",l.textContent=`成长等级：${r(i["level linear ability"])}。多项数值为脚本成长参数，未按角色等级与装备品级换算。`,a.append(l)}}for(const[a,l]of[["required skill","前置技能（职业 / 技能ID / 等级）"],["skill levelup","技能加成（PVF）"],["skill level up","技能加成（PVF）"],["elemental property","攻击属性"],["attack speed type","攻击速度类型"],["part set index","套装索引"]])i[a]?.length&&tooltipRow(tooltipSection(""),l,r(i[a]));if(e.set?.length>1){const a=document.createElement("p");a.textContent=e.set.join("、");tooltipSection(`同套装备（${e.set.length}${e.set.length===12?"+":""} 件）`).append(a)}if(e.contents){const a=tooltipSection(`打开可得（${e.contents.total} 种${e.contents.choose?`，自选 ${e.contents.choose} 件`:""}）`);for(const l of e.contents.items)tooltipRow(a,`${l.name} × ${l.count}`,e.contents.choose?"可选":l.chance==null||l.chance>=1?"必得":(l.chance*100).toLocaleString("zh-CN",{maximumFractionDigits:3})+"%");if(e.contents.total>e.contents.items.length)tooltipRow(a,"…",`另有 ${e.contents.total-e.contents.items.length} 种`)}const p=tooltipSection("物品信息");if(tooltipRow(p,"耐久度",e.durability),tooltipRow(p,"重量（PVF原值）",r(i.weight)),tooltipRow(p,"商店价格",r(i.price)),tooltipRow(p,"出售价值",r(i.value)),tooltipRow(p,"修理价格",r(i["repair price"])),tooltipRow(p,"固定到期时间",r(i["expiration date"])),tooltipRow(p,"堆叠上限",e.stackLimit===4294967295?"不限":e.stackLimit?.toLocaleString("zh-CN")),tooltipRow(p,"使用冷却",i["cool time"]?Number(i["cool time"][0])/1e3+" 秒":null),tooltipRow(p,"使用期限",i["usable period"]?i["usable period"][0]+" 天":null),tooltipRow(p,"物品 ID",n),e.fields===null){const a=document.createElement("p");a.textContent="装备详情索引尚未更新。",p.append(a)}}function positionItemTooltip(e){if(!e?.isConnected)return;const n=(e.closest("button,[data-inventory-key]")||e).getBoundingClientRect(),t=itemTooltip.offsetWidth,c=document.documentElement.clientWidth;itemTooltip.style.maxHeight="";let o=n.right+12,s;if(o+t>c-12&&(o=n.left-t-12),o<12){const i=Math.max(0,innerHeight-n.bottom-24),r=Math.max(0,n.top-24),u=i>=r;itemTooltip.style.maxHeight=`${u?i:r}px`,s=u?n.bottom+12:n.top-itemTooltip.offsetHeight-12}else s=Math.max(12,Math.min(n.top,innerHeight-itemTooltip.offsetHeight-12));itemTooltip.style.left=`${Math.max(12,Math.min(o,c-t-12))}px`,itemTooltip.style.top=`${Math.max(12,s)}px`}
-// 悬停先看简介和效果说明，参数排在后面。
-function appendItemDescription(item, fields, text) {
-    const shown = new Set();
-    const add = (title, value) => {
-        const clean = value?.replace(/%%/g, "%").replace(/\\n/g, "\n").trim();
-        if (!clean || shown.has(clean)) return;
-        shown.add(clean);
-        const line = document.createElement("p");
-        appendItemText(line, clean);
-        tooltipSection(title).append(line);
+        icon.setAttribute("aria-describedby", itemTooltip.id);
+        itemTooltip.hidden = false;
+        itemTooltip.showPopover();
+        itemTooltip.scrollTop = 0;
+        positionItemTooltip(icon);
+        if (!loading) return;
+        const item = await request;
+        if (!current()) {
+            if (sequence === tooltipSequence) hideItemTooltip();
+            return;
+        }
+        if (!item) {
+            loading.textContent = "暂时无法读取物品详情";
+            return;
+        }
+        loading.remove();
+        updateHeading(item);
+        renderItemTooltip(item);
+        positionItemTooltip(icon);
+    }
+    resumeHover = () => {
+        const elapsed = performance.now() - started;
+        if (!request) hoverReadTimer = setTimeout(read, Math.max(0, 250-elapsed));
+        hoverTimer = setTimeout(show, Math.max(0, itemHoverDelay-elapsed));
     };
-    add("简介", item.description);
-    for (const [key, title] of [["basic explain", "基础说明"], ["explain", "说明"], ["level section explain", "装备效果"],
-        ["detail explain", "详细说明"], ["flavor text", "物品背景"]]) add(title, text(fields[key]));
+    resumeHover();
+}
+const itemTypeLabels={"title name":"称号",weapon:"武器",coat:"上衣",pants:"下装",shoulder:"头肩",waist:"腰带",shoes:"鞋",amulet:"项链",wrist:"手镯",ring:"戒指",support:"辅助装备","magic stone":"魔法石",earring:"耳环","title name":"称号",waste:"消耗品",material:"材料"};
+// 基础属性与附加属性分别成段。共用同一份字段名，商店查看器也引用这张表。
+const baseStatLabels = {
+    "equipment physical attack":"物理攻击力", "equipment magical attack":"魔法攻击力",
+    "separate attack":"独立攻击力", "independent attack":"独立攻击力",
+    "equipment physical defense":"物理防御力", "equipment magical defense":"魔法防御力",
+    "physical attack":"力量", "magical attack":"智力", "physical defense":"体力", "magical defense":"精神",
+    "anti evil":"抗魔值", "fame value":"冒险家名望"
+};
+const bonusStatLabels = {
+    "hp max":"HP 最大值", "hp regen speed":"HP 恢复", "mp max":"MP 最大值", "mp regen speed":"MP 恢复",
+    "attack speed":"攻击速度", "move speed":"移动速度", "cast speed":"施放速度",
+    "fire attack":"火属性强化", "water attack":"冰属性强化", "dark attack":"暗属性强化", "light attack":"光属性强化",
+    "all elemental attack":"所有属性强化", "fire resistance":"火属性抗性", "water resistance":"冰属性抗性",
+    "dark resistance":"暗属性抗性", "light resistance":"光属性抗性", "all elemental resistance":"所有属性抗性",
+    "stuck resistance":"回避率", "physical critical hit":"物理暴击率", "magical critical hit":"魔法暴击率",
+    "stuck":"命中率", "hit recovery":"硬直", "jump power":"跳跃力", "inventory limit":"负重上限", "equipment damage":"攻击强化"
+};
+const equipmentStatLabels = {...baseStatLabels, ...bonusStatLabels};
+const tooltipValue = data => Array.isArray(data) ? data.join(" / ") : data;
+function tooltipSection(title, cls = "") {
+    const section = GmUI.el("section", "tooltip-section " + cls);
+    if (title) section.append(GmUI.el("h4", "", title));
+    itemTooltip.append(section);
+    return section;
+}
+function tooltipRow(section, label, value) {
+    if (value == null || value === "") return;
+    const row = GmUI.el("div", "tooltip-row");
+    row.append(GmUI.el("span","",label), GmUI.el("b","",value));
+    section.append(row);
+}
+function renderTooltipHeading(summary, id, image) {
+    itemTooltip.replaceChildren();
+    const header = tooltipSection("", "tooltip-heading");
+    const art = GmUI.el("img");
+    if (image?.src) {
+        art.alt = "";
+        art.src = image.src;
+        header.append(art);
+    }
+    const caption = GmUI.el("div"), name = GmUI.el("strong");
+    caption.append(name, GmUI.el("span","tooltip-meta","ID " + id));
+    header.append(caption);
+    function update(item) {
+        name.textContent = !item.name || /^name_\d+$/.test(item.name) ? "物品 #" + id : item.name;
+        setItemRarity(name, item.rarity);
+        setItemRarity(art, item.rarity);
+    }
+    update(summary);
+    return update;
+}
+function tooltipProfile(item, fields) {
+    const info = tooltipSection("", "tooltip-profile");
+    const rarity = window.GmSendEquipment?.rarities?.[item.rarity] || (item.rarity === 8 ? "太初" : "");
+    const type = itemTypeLabels[item.type] || window.GmSendEquipment?.typeLabel(item.type) || item.type;
+    const trade = String(fields["attach type"]?.[0] || "").replace(/[\[\]]/g, "");
+    const binding = {free:"可以交易",trade:"无法交易",account:"账号绑定","trade delete":"无法交易、无法删除",
+        sealing:"封装",seal:"封装","sealing trade":"封装（解封后无法交易）"}[trade] || trade;
+    const grams = Number(tooltipValue(fields.weight));
+    const weight = fields.weight?.length ? (Number.isFinite(grams) ? (grams/1000).toFixed(3)+"kg" : tooltipValue(fields.weight)) : "";
+    const add = (left, right, cls, grade) => {
+        if (!left && !right) return;
+        const row = GmUI.el("div","tooltip-row");
+        const text = GmUI.el("span",cls,right);
+        if (grade != null) setItemRarity(text,grade);
+        row.append(GmUI.el("span","",left),text);
+        info.append(row);
+    };
+    add(item.level > 1 ? "等级限制 " + item.level : "", rarity, "", item.rarity);
+    add(weight, binding, "tooltip-trade");
+    const subtype = {lbow:"长弓",cbow:"弩弓",bow:"弓",katana:"太刀",ssword:"短剑",lsword:"巨剑",
+        club:"钝器",beamsword:"光剑"}[fields["item group name"]?.[0]];
+    const jobs = item.jobLabel || (item.jobs == null ? "" : Number(item.jobs) === 65535 ? "所有职业" :
+        jobNames.filter((_, index) => Number(item.jobs) & (1 << index)).join("、"));
+    add(item.durability ? "耐久度 " + item.durability : "",subtype || type,"tooltip-type");
+    if (jobs && !["所有职业","全职业"].includes(jobs)) add("",jobs,"tooltip-type");
+    if (!info.childElementCount) info.remove();
+}
+function tooltipStat(key, label, raw, bonus, growth) {
+    const text = tooltipValue(raw);
+    let value = Number(text);
+    // 等级成长、区间、脚本参数保留原值，不把它们当成装备结算值。
+    if (growth || !Number.isFinite(value)) return label + " " + text;
+    if (key === "hp regen speed" || key === "mp regen speed")
+        return "每分钟恢复" + (value * .6).toFixed(2) + key.slice(0,2).toUpperCase();
+    const speed = ["attack speed","cast speed","move speed","stuck resistance"].includes(key);
+    const percent = speed || key === "stuck" || key.endsWith("critical hit");
+    if (speed) value /= 10;
+    if (key === "stuck") value = -value;
+    return label + " " + (bonus && value > 0 ? "+" : "") + value + (percent ? "%" : "");
+}
+function tooltipStats(fields, labels, bonus) {
+    let section;
+    for (const [key,title] of Object.entries(labels)) {
+        if (!fields[key]?.length) continue;
+        section ??= tooltipSection("", bonus ? "tooltip-bonus" : "tooltip-base");
+        section.append(GmUI.el("div","tooltip-stat",tooltipStat(key,title,fields[key],bonus,fields["level linear ability"])));
+    }
+}
+function renderItemTooltip(item) {
+    const fields = item.fields || {};
+    tooltipProfile(item, fields);
+    tooltipStats(fields,baseStatLabels,false);
+    tooltipStats(fields,bonusStatLabels,true);
+    if (fields["level linear ability"]) {
+        tooltipSection("", "hint").append("成长等级 " + tooltipValue(fields["level linear ability"]) + "，以上为未换算的 PVF 原值。");
+    }
+    const info = tooltipSection("");
+    for (const [key, title] of [["required skill","前置技能（职业 / 技能 ID / 等级）"],["skill levelup","技能加成"],
+        ["skill level up","技能加成"],["elemental property","攻击属性"],["attack speed type","攻击速度类型"],
+        ["part set index","套装索引"]]) {
+        if (fields[key]?.length) tooltipRow(info, title, tooltipValue(fields[key]));
+    }
+    if (!info.childElementCount) info.remove();
+    appendItemDescription(item, fields);
+    if (item.set?.length > 1) {
+        const list = GmUI.el("p","",item.set.join("、"));
+        tooltipSection("同套装备（" + item.set.length + (item.set.length === 12 ? "+" : "") + " 件）").append(list);
+    }
+    if (item.contents) {
+        const {total, choose, items} = item.contents;
+        const section = tooltipSection("打开可得（" + total + " 种" + (choose ? "，自选 " + choose + " 件" : "") + "）");
+        for (const entry of items) {
+            const chance = choose ? "可选" : entry.chance == null || entry.chance >= 1 ? "必得" :
+                (entry.chance * 100).toLocaleString("zh-CN",{maximumFractionDigits:3}) + "%";
+            tooltipRow(section, entry.name + " × " + entry.count, chance);
+        }
+        if (total > items.length) tooltipRow(section, "…", "另有 " + (total - items.length) + " 种");
+    }
+    const extra = tooltipSection("", "tooltip-extra");
+    tooltipRow(extra, "商店价格", tooltipValue(fields.price));
+    tooltipRow(extra, "出售价值", tooltipValue(fields.value));
+    tooltipRow(extra, "修理价格", tooltipValue(fields["repair price"]));
+    tooltipRow(extra, "固定到期时间", tooltipValue(fields["expiration date"]));
+    tooltipRow(extra, "堆叠上限", item.stackLimit === 4294967295 ? "不限" : item.stackLimit?.toLocaleString("zh-CN"));
+    if (fields["cool time"]) tooltipRow(extra, "使用冷却", Number(fields["cool time"][0]) / 1000 + " 秒");
+    if (fields["usable period"]) tooltipRow(extra, "使用期限", fields["usable period"][0] + " 天");
+    if (item.fields === null) extra.append(GmUI.el("p", "hint", "装备详情索引尚未更新。"));
+    if (!extra.childElementCount) extra.remove();
+}
+function positionItemTooltip(icon) {
+    const anchor = icon.closest("button,[data-inventory-key]") || icon;
+    const box = anchor.getBoundingClientRect();
+    const width = itemTooltip.offsetWidth, right = document.documentElement.clientWidth - 12;
+    itemTooltip.style.maxHeight = "";
+    const label = itemNameForIcon.get(icon);
+    let left = Math.max(box.right, label?.getBoundingClientRect().right || 0) + 12, top = box.top;
+    if (left + width > right) left = box.left - width - 12;
+    if (left < 12) {
+        const below = innerHeight - box.bottom - 24, above = box.top - 24;
+        itemTooltip.style.maxHeight = Math.max(above, below) + "px";
+        top = below >= above ? box.bottom + 12 : box.top - itemTooltip.offsetHeight - 12;
+        left = box.left;
+    }
+    itemTooltip.style.left = Math.max(12, Math.min(left, right - width)) + "px";
+    itemTooltip.style.top = Math.max(12, Math.min(top, innerHeight - itemTooltip.offsetHeight - 12)) + "px";
+}
+// 保留 PVF 段落和空行，合并摘要与完整说明中重复的段落。
+function appendItemDescription(item, fields) {
+    const shown = new Set();
+    let description;
+    for (const [name,raw] of [["description",item.description], ...["basic explain","explain","level section explain",
+        "detail explain","explain detail","flavor text"].map(key=>[key,tooltipValue(fields[key])])]) {
+        const text = String(raw || "").replace(/\r/g,"").replace(/\\n/g,"\n").replace(/%%/g,"%").trim();
+        if (!text || shown.has(text)) continue;
+        shown.add(text);
+        const line = GmUI.el("p");
+        appendItemText(line, text);
+        if (name === "flavor text") tooltipSection("", "tooltip-flavor").append(line);
+        else {
+            description ??= tooltipSection("", "tooltip-description");
+            description.append(line);
+        }
+    }
 }
 function hideItemTooltip() {
+    clearTimeout(hoverReadTimer);
     clearTimeout(hoverTimer);
     clearTimeout(tooltipHideTimer);
+    tooltipHideTimer = resumeHover = null;
     ++tooltipSequence;
     hoveredIcon?.removeAttribute("aria-describedby");
     hoveredIcon = null;
@@ -165,35 +419,53 @@ function hideItemTooltip() {
     itemTooltip.hidden = true;
 }
 function leaveItemTooltip() {
-    // Cancel a pending request immediately. A short crossing grace is only
-    // needed for a visible, scrollable tooltip that the user may want to read.
-    if (itemTooltip.hidden || itemTooltip.scrollHeight <= itemTooltip.clientHeight) hideItemTooltip();
-    else {
-        clearTimeout(tooltipHideTimer);
-        tooltipHideTimer = setTimeout(hideItemTooltip, 120);
-    }
+    if (!hoveredIcon || tooltipHideTimer) return;
+    // 穿过图标与名称间的间距时保留起点。停在空白处则不预读、不弹出。
+    clearTimeout(hoverReadTimer);
+    clearTimeout(hoverTimer);
+    tooltipHideTimer = setTimeout(hideItemTooltip, itemTooltip.hidden ? 90 : 120);
 }
 function appendItemText(e,n){const t=String(n).replace(/%%/g,"%").replace(/\\n/g,`
 `);let c=0,o=!1;const s=i=>{if(i)if(o){const r=document.createElement("span");r.className="tip-text-up",r.textContent=i,e.append(r)}else e.append(document.createTextNode(i))};for(const i of t.matchAll(/<tst::([a-z][a-z0-9_]*)>/gi))s(t.slice(c,i.index)),o=i[1].toLowerCase()==="up_color",c=i.index+i[0].length;s(t.slice(c))}
+let pointerIcon, nameRects;
+function trackItemName(event) {
+    if (!nameRects || event.pointerType === "touch") return;
+    // 块级名称常铺满整列。仅文字的实际行框可进入详情，排除右侧空白。
+    if (nameRects.some(rect => event.clientX >= rect.left && event.clientX < rect.right &&
+        event.clientY >= rect.top && event.clientY < rect.bottom)) scheduleItemTooltip(pointerIcon);
+    else if (pointerIcon === hoveredIcon) leaveItemTooltip();
+}
 document.addEventListener("pointerover", event => {
     if (event.pointerType === "touch") return;
-    if (itemTooltip.contains(event.target)) return clearTimeout(tooltipHideTimer);
-    const icon = event.target.closest("[data-item-id]") || event.target.closest("img");
-    if (icon === hoveredIcon) clearTimeout(tooltipHideTimer);
-    else scheduleItemTooltip(icon);
+    if (itemTooltip.contains(event.target)) {
+        clearTimeout(tooltipHideTimer);
+        tooltipHideTimer = null;
+        return;
+    }
+    pointerIcon = event.target.closest(tooltipIconSelector);
+    if (pointerIcon) return scheduleItemTooltip(pointerIcon);
+    const label = event.target.closest(tooltipNameSelector);
+    if (!label || !(pointerIcon = itemTooltipIcon(label))) return;
+    const range = document.createRange();
+    range.selectNodeContents(label);
+    nameRects = [...range.getClientRects()];
+    event.target.addEventListener("pointermove", trackItemName);
+    trackItemName(event);
 });
 document.addEventListener("pointerout", event => {
-    if (hoveredIcon?.contains(event.target) && !hoveredIcon.contains(event.relatedTarget) &&
-        !itemTooltip.contains(event.relatedTarget)) leaveItemTooltip();
+    if (event.pointerType === "touch") return;
+    if (nameRects) event.target.removeEventListener("pointermove", trackItemName);
+    if (pointerIcon === hoveredIcon && !itemTooltip.contains(event.relatedTarget)) leaveItemTooltip();
+    pointerIcon = nameRects = null;
 });
-itemTooltip.addEventListener("pointerleave", hideItemTooltip);
+itemTooltip.addEventListener("pointerleave", leaveItemTooltip);
 document.addEventListener("focusin", event => {
     if (!event.target.matches(":focus-visible")) return;
-    if (event.target.matches("[data-item-id]")) scheduleItemTooltip(event.target);
-    else if (event.target.matches("[data-inventory-key]")) scheduleItemTooltip(event.target.querySelector("[data-item-id]"));
+    scheduleItemTooltip(focusedItemIcon(event.target));
 });
 document.addEventListener("focusout", event => {
-    if (hoveredIcon && !itemTooltip.contains(event.relatedTarget)) hideItemTooltip();
+    if (hoveredIcon && focusedItemIcon(event.target) === hoveredIcon &&
+        focusedItemIcon(event.relatedTarget) !== hoveredIcon && !itemTooltip.contains(event.relatedTarget)) hideItemTooltip();
 });
 document.addEventListener("scroll", event => {
     if (hoveredIcon && !itemTooltip.contains(event.target)) hideItemTooltip();

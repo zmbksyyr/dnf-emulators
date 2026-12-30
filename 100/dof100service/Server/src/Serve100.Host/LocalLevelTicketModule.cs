@@ -21,7 +21,7 @@ public sealed class LocalLevelTicketModule(ILocalQuestCatalog quests)
                 {(1,410,outcome.Result==LocalExperienceItemStatus.Used
                     ?LocalLevelTicketPackets.Accepted(use,outcome.Experience,outcome.Sp,outcome.Tp):LocalLevelTicketPackets.Rejected(),false)};
             if(outcome.Result is LocalExperienceItemStatus.Rejected or LocalExperienceItemStatus.PersistenceFailure)
-                bodies.Add((0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(LocalUseItemRules.Notice(outcome.Reason)),false));
+                bodies.Add((0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(LocalUseItemRules.Notice(outcome.Reason)),false));
             if(outcome.Result is LocalExperienceItemStatus.Used or LocalExperienceItemStatus.Replay)
             {
                 if(outcome.Account.Selected is not {} character||outcome.Assets is not {} assets)

@@ -90,7 +90,7 @@ async function select(e,t=!1){if(!t&&e.id!==selected?.id&&(busy||window.GmOperat
     await window.GmRoleData.open();
 }
 function updateSelectedSummary(role) {
-    $("#content").hidden = !role;
+    $("#content").hidden = !role && !GmUI.pages[$("#tool-page").value]?.scope;
     $("#selected").textContent = role ? role.name+" · Lv."+role.level : "请选择角色";
     if(!role) return;
     $("#level").value=role.level;
@@ -152,6 +152,9 @@ for(const kind of ["level","cera","gold","exp"]){
     const form=$("#"+kind+"-form"),input=$("#"+kind);
     form.onsubmit=event=>{
         event.preventDefault();
+        // 数值表单关闭后仍会保留在文档中，只有当前打开的表单可以接受提交。
+        const dialog=form.closest("[data-gm-modal]");
+        if(!dialog?.open||dialog!==GmUI.activeModal())return;
         if(!onlineAdminReady||busy||window.GmOperationActivity?.pending()||GmTarget.issue(selected))return;
         if(!form.reportValidity()||!Number.isSafeInteger(input.valueAsNumber))return;
         return manage(kind,kind==="cera"&&gmLegacyMode()?{amount:input.valueAsNumber}:{value:input.valueAsNumber});
@@ -159,11 +162,20 @@ for(const kind of ["level","cera","gold","exp"]){
 }
 $("#mail-refresh").onclick=()=>loadMail();
 $("#refresh").onclick=()=>refresh();
-document.querySelectorAll("[data-tab]").forEach(e=>e.onclick=()=>{
-    document.querySelectorAll("[data-panel]").forEach(t=>t.hidden=t.dataset.panel!==e.dataset.tab);
-    document.querySelectorAll("[data-tab]").forEach(t=>t.classList.toggle("active",t===e));
-    window.GmRoleData.open();
-});
+// 导航与 Vben 共用这些节点。改写未切换面板的 hidden 也会触发该页的观察器。
+{
+    const panels = document.querySelectorAll("[data-panel]");
+    const tabs = document.querySelectorAll("[data-tab]");
+    for (const tab of tabs) tab.onclick = () => {
+        for (const panel of panels) {
+            const hide = panel.dataset.panel !== tab.dataset.tab;
+            if (panel.hidden !== hide) panel.hidden = hide;
+        }
+        $("#content").hidden = !selected && !GmUI.pages[tab.dataset.tab]?.scope;
+        for (const button of tabs) button.classList.toggle("active", button === tab);
+        window.GmRoleData.open();
+    };
+}
 // 页签恢复后再读取首个目标，避免打开到邮件等页面时先发总览请求。
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => refresh(), {once:true});
 else refresh();

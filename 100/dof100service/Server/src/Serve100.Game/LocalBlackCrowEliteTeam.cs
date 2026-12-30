@@ -9,20 +9,22 @@ public sealed record LocalBlackCrowEliteTeam(ushort Owner,ImmutableArray<LocalRa
     ImmutableArray<LocalBlackCrowEliteMember> Members)
 {
     public const int Group=2;
+    public const int DarkGroup=1;
+    public int Kind {get;init;}=Group;
 
-    public static async ValueTask<LocalBlackCrowEliteTeam?> PrepareAsync(object? source,LocalAccountSnapshot account,CancellationToken token)
+    public static async ValueTask<LocalBlackCrowEliteTeam?> PrepareAsync(object? source,LocalAccountSnapshot account,CancellationToken token,int group=Group)
     {
-        if(source is not ILocalRaidSquadStore store||source is not ILocalAdventureStore adventure
+        if(group is not (Group or DarkGroup)||source is not ILocalRaidSquadStore store||source is not ILocalAdventureStore adventure
             ||account.Selected is not {} owner)return null;
         var squads=await store.ReadRaidSquadsAsync(account,token);
-        var squad=squads.SingleOrDefault(s=>s.Kind==Group);
+        var squad=squads.SingleOrDefault(s=>s.Kind==group);
         if(squad is not {Members.Length:LocalRaidSquad.Slots})return null;
         var (profile,_)=await adventure.ReadAdventureAsync(account,false,token);
         var members=ImmutableArray.CreateBuilder<LocalBlackCrowEliteMember>();
         var slots=squad.Members.ToBuilder();
         var jobs=new HashSet<int>{Job(owner)};
         // 典藏 AdventureElite.VisibleEliteParties：历史编成若跨组重复，先显示第 1 组；失效位置留空，不挪动后面的成员。
-        var used=squads.Where(s=>s.Kind==1).SelectMany(s=>s.Members.Skip(1))
+        var used=squads.Where(s=>s.Kind<group).SelectMany(s=>s.Members.Skip(1))
             .OfType<LocalRaidSquadMember>().Where(m=>!m.IsEventApc).Select(m=>m.CharacterId).ToHashSet();
         for(int index=1;index<LocalRaidSquad.Slots;index++)
         {
@@ -40,8 +42,11 @@ public sealed record LocalBlackCrowEliteTeam(ushort Owner,ImmutableArray<LocalRa
             slots[index]=member with {Skills=[..member.Skills.Select(id=>learned.Remove(id)?id:0)]};
             members.Add(new((byte)(index-1),c.Id,(ushort)member.CharacterId,c.Created,Job(c)));
         }
-        return members.Count==0?null:new(owner.Id,squads.Replace(squad,squad with {Members=slots.ToImmutable()}),members.ToImmutable());
+        return members.Count==0?null:new(owner.Id,squads.Replace(squad,squad with {Members=slots.ToImmutable()}),members.ToImmutable()){Kind=group};
     }
+
+    public bool SameTraceTeam(LocalBlackCrowEliteTeam? current)=>Kind==DarkGroup&&Members.Length==3
+        &&current is {Kind:DarkGroup}&&current.Owner==Owner&&Members.SequenceEqual(current.Members);
 
     public LocalCharacter? Resolve(LocalAccountSnapshot account,LocalBlackCrowEliteMember member)
     {

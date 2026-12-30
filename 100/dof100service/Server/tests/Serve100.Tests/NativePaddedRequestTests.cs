@@ -17,6 +17,7 @@ internal static class NativePaddedRequestTests
         yield return("Native roster queries reject unavailable character state and resume after selection",RosterQueries);
         yield return("Native roster C8 initializes UI scale and restores options only on the first list per connection",RosterPerConnection);
         yield return("Native awakening avatar switch sends N343 only when the saved flag changes",DisplaySwitch);
+        yield return("Native job effect survives town reset and relog while deliberate changes still save",JobEffectRestore);
         yield return("Native avatar town rows keep appearance, socket and following equipment boundaries",AvatarTownRows);
         yield return("Native Mode1 ordinary worn rows carry enchant amplification and forge fields and expiration",TownActorEquipmentAttributes);
         yield return("Native avatar dyed and linked rows preserve both blocks and a full equipment set",AvatarVariableRows);
@@ -353,8 +354,9 @@ internal static class NativePaddedRequestTests
                 .ToDictionary(row=>row.Key.Opcode,row=>row.Value);
             // The support, mileage and other town notifications keep their original order.
             // This account has no return-event entitlement or claim state.
-            ushort[] expected=[426,402,1616,539,538,2035,1981,1807,1808,1809,1810,1977,1978,1980,2078,413,
-                2091,1850,1851,1852,1863,476,2047,36,344,344,344,344,344,1331,345,1763,1883,183,1896];
+            // 1616、2047 由各自的执行器给出状态，本夹具没有接入，因此不发。
+            ushort[] expected=[426,402,539,538,2035,1981,1807,1808,1809,1810,1977,1978,1980,2078,413,
+                2091,1850,1851,1852,1863,476,36,344,344,344,344,344,1331,345,1763,1883,183,1896];
             var frames=new List<WirePacket>();
             var logs=new List<string?>();
             var context=new RouteContext(session,(bytes,_)=>
@@ -371,7 +373,7 @@ internal static class NativePaddedRequestTests
                 frames.Clear();logs.Clear();
                 await routes[143].HandleAsync(Packet(143,[0,31,0,0,0,1]),context,default);
                 Check.True(frames.All(p=>p.Opcode is not (1811 or 1935)));
-                Check.Equal((expectPushes?expected.Length:0)+1,frames.Count);
+                Check.Equal((expectPushes?string.Join(",",expected)+",":"")+"143",string.Join(",",frames.Select(p=>p.Opcode)));
                 if(expectPushes)
                 {
                     Check.True(frames.SkipLast(1).Select(p=>(p.Class,p.Opcode))
@@ -440,6 +442,67 @@ internal static class NativePaddedRequestTests
                 Check.Equal((byte)(4|look[^32]),roster[^42]);
             }
             await Save(1);await Save(0,0x18);await Save(0);await Save(1,0x08);
+            await f.Store.ReleaseOwnerAsync(session.Id,default);
+        }
+        finally{NativeGameCodec.Enabled=previous;}
+    }
+
+    private static async Task JobEffectRestore()
+    {
+        var f=await QuestCinematicTests.Fixture.Create("job-effect-restore");
+        await f.Store.ReleaseOwnerAsync(f.Account.OwnerGuid,default);
+        bool previous=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            var clock=new ActivityFixture.Clock();
+            using var entry=new LocalEntryModule(f.Store,[],()=>0){OptionClock=clock};
+            var routes=entry.Routes().Where(p=>p.Key.Transport==TransportKind.Game&&p.Key.Class==1&&p.Key.Opcode is 120 or 197)
+                .ToDictionary(p=>p.Key.Opcode,p=>p.Value);
+            byte[] active=new byte[376];active[0]=0x74;active[1]=1;active[4]=1;active[6]=1;active[152]=1;
+            byte[] off=[..active];off[6]=0;
+            var frames=new List<WirePacket>();
+            await using var session=new GameSession(8,new LocalEntryExecutor(f.Store,new LocalEntryTests.SyntheticTemplates()));
+            var context=new RouteContext(session,(bytes,_)=>{
+                frames.Add(PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient));
+                return ValueTask.CompletedTask;
+            },(_,_)=>ValueTask.CompletedTask);
+            LocalAccountSnapshot Account()=>session.Snapshot.Get<LocalAccountSnapshot>()!;
+            async Task Send(ushort op,byte[] body,byte flags)
+            {
+                frames.Clear();await routes[op].HandleAsync(Packet(op,body),context,default);
+                Check.True(!frames.Any(p=>p.Opcode==173));
+                Check.Bytes(LocalGameOptionPackets.Display(Account().Selected!.Id,flags),frames.Single(p=>p.Class==0&&p.Opcode==343).Body);
+            }
+            async Task Reselect()
+            {
+                await session.SubmitAsync(new LocalReturnCommand());
+                await session.SubmitAsync(new LocalSelectCommand(0));
+                await session.SubmitAsync(new LocalTownSyncCommand());
+                await Send(120,[],0x0A);
+            }
+            await session.SubmitAsync(new LocalLoginCommand());
+            await session.SubmitAsync(new LocalSelectCommand(0));
+            await session.SubmitAsync(new LocalTownSyncCommand());
+            await session.SubmitAsync(new LocalTownSyncCommand());
+            await Send(197,active,0x0A);
+            await Reselect();
+            await Send(197,off,0x0A);
+            Check.Bytes(active[4..],Account().GameOptions.ToArray());
+            var saved=await f.Store.ReadLocalEntryAsync(session.Id,Account().Epoch,default);
+            Check.Bytes(active,LocalGameOptionPackets.Restore(saved.GameOptions.AsSpan())[..376]);
+            await Send(197,off,0x08);
+            Check.Bytes(off[4..],Account().GameOptions.ToArray());
+            await Send(197,active,0x0A);
+            await Reselect();
+            clock.Now=clock.Now.AddSeconds(5);
+            await Send(197,off,0x08);
+            Check.Bytes(off[4..],Account().GameOptions.ToArray());
+            await Send(197,active,0x0A);
+            await Reselect();
+            off[4+90*2]=75;
+            await Send(197,off,0x08);
+            Check.Bytes(off[4..],Account().GameOptions.ToArray());
             await f.Store.ReleaseOwnerAsync(session.Id,default);
         }
         finally{NativeGameCodec.Enabled=previous;}
@@ -670,7 +733,7 @@ internal static class NativePaddedRequestTests
         }
         return (fallback,wire);
     }
-    private static WirePacket Selected(ushort opcode,byte[] wireBody,byte[] expectedBody)
+    internal static WirePacket Selected(ushort opcode,byte[] wireBody,byte[] expectedBody)
     {
         Accepts(opcode,expectedBody);
         var selected=Select(Frame(opcode,wireBody));

@@ -35,7 +35,7 @@ public static class LocalActorProjection
                 Privilege=owner.Premium.Privilege.Active(now),
                 BlackDiamond=owner.Premium.BlackDiamondExpiresAt>now.ToUnixTimeSeconds()};
         }
-        return LocalEntryPackets.Mode0(Bind(context,LocalUniqueAvatarActionModule.Decorate(context,LocalDisguiseModule.Decorate(context,character))),context.NativeTownProfile140);
+        return LocalEntryPackets.Mode0(Bind(context,LocalUniqueAvatarActionModule.Decorate(context,LocalDisguiseModule.Decorate(context,LocalMoodModule.Decorate(context,character)))),context.NativeTownProfile140);
     }
     private static LocalProficiencyView Proficiency(RouteContext context,LocalCharacter character)
     {
@@ -49,17 +49,35 @@ public static class LocalActorProjection
         var state=character.Gameplay.Progression;
         return LocalDungeonPackets.Loaded(character.Level,character.ExperienceBalance.Character,state.Sp,state.Tp,Proficiency(context,character));
     }
-    public static byte[] Mode1(RouteContext context,LocalCharacterView character,bool full=false)
+    public static byte[] Mode1(RouteContext context,LocalCharacterView character,bool full=false,bool duelLoading=false)
     {
         if(context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {} current&&current.Id==character.Id)
             character=character with {Proficiency=Proficiency(context,current),AdventureLevel=LocalAdventureModule.Level(context.Session)};
-        return LocalEntryPackets.Mode1(Bind(context,LocalTalismanModule.Decorate(context,character)),full);
+        // FreshRoot DuelBurstAsync uses SelectedUserInfo549For with zero equipment.
+        // Native Mode1 serializes all supplied rows even when full is false.
+        character=duelLoading?character with {Weapon=null,Worn=[],Pet=null,PetSkin=null,NameTag=null,CloneTitle=0,
+            Talismans=[],SocketedRunes=[],Jades=[]}:LocalWeiyangModule.Decorate(context,LocalTalismanModule.Decorate(context,character));
+        return LocalEntryPackets.Mode1(Bind(context,character),full);
+    }
+    // 背包和称号簿穿脱共用城镇外观路径。先发实物摘要，再发包含替换动画的装备详情。
+    internal static async ValueTask TitleAsync(RouteContext context,LocalCharacter hero,ushort sequence,LocalPartyWorld? world,
+        bool worn,CancellationToken token)
+    {
+        bool native=Serve100.Protocol.Native.NativeGameCodec.Enabled;
+        if(!worn&&!native)return;
+        var view=LocalEntryModule.View(hero);
+        var profile=worn?Mode0(context,view):null;
+        var binding=Mode1(context,view,true);
+        if(profile!=null)
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2,sequence,profile),token);
+        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2,sequence,binding),token);
+        if(world!=null&&native)await world.TitleChangedAsync(context.Session,view,binding,token,profile);
     }
     public static byte[] Mode3(RouteContext context,LocalCharacterView character)
     {
         if(context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {} current&&current.Id==character.Id)
             character=character with {AdventureLevel=LocalAdventureModule.Level(context.Session)};
-        return LocalEntryPackets.Mode3(Bind(context,LocalTalismanModule.Decorate(context,character)));
+        return LocalEntryPackets.Mode3(Bind(context,LocalWeiyangModule.Decorate(context,LocalTalismanModule.Decorate(context,character))));
     }
     public static byte[] ActorDisplayRemove(RouteContext context,LocalCharacterView character,bool nativePartyNotices)
         =>LocalEntryPackets.ActorDisplayRemove(Bind(context,character),nativePartyNotices);

@@ -6,9 +6,6 @@
 .hot-update .hot-status{min-height:20px;font-size:13px;color:var(--text-muted,#a2acc3)}
 .hot-update .hot-status[data-kind="error"]{color:#ff8f8f}
 .hot-update .hot-status[data-kind="ok"]{color:#9fe2a5}
-.hot-update .hot-tabs{display:flex;flex-wrap:wrap;gap:8px}
-.hot-update .hot-tab{padding:7px 14px;border-radius:999px;border:1px solid var(--line,#3a4052);background:var(--surface,#242b3e);color:var(--text-muted,#a2acc3);font-size:13px;cursor:pointer}
-.hot-update .hot-tab.active{border-color:var(--accent,#e8bd69);background:var(--surface-raised,#2d344b);color:var(--accent,#e8bd69)}
 .hot-update .hot-card{border:1px solid var(--line,#343b4d);border-radius:12px;background:var(--surface,#242b3e);padding:16px}
 .hot-update .hot-card h3{margin:0 0 4px;font-size:16px}
 .hot-update .hot-card .hint{margin:0 0 12px;font-size:12px;color:var(--text-muted,#a2acc3);line-height:1.55}
@@ -25,9 +22,6 @@
 .hot-update .hot-form input,.hot-update .hot-form select{height:34px;box-sizing:border-box}
 .hot-update .hot-form input[readonly]{opacity:.75}
 .hot-update .hot-actions{display:flex;gap:8px;flex-wrap:wrap}
-.hot-update .hot-table{width:100%;border-collapse:collapse;font-size:13px}
-.hot-update .hot-table th,.hot-update .hot-table td{padding:7px 8px;border-bottom:1px solid var(--line,#343b4d);text-align:left;vertical-align:top}
-.hot-update .hot-table th{font-weight:600;color:var(--text-muted,#a2acc3);font-size:12px}
 .hot-update .hot-table td.num{font-variant-numeric:tabular-nums}
 .hot-update .hot-table button{padding:3px 9px;font-size:12px}
 .hot-update .hot-empty{padding:18px 8px;text-align:center;color:var(--text-faint,#8a8f9c);font-size:13px}
@@ -37,9 +31,6 @@
 .hot-update .hot-rarity-grid input{width:100%;box-sizing:border-box;padding:6px 6px;border-radius:8px;border:1px solid var(--line,#3a4052);background:var(--canvas,#191f2d);color:var(--text,#e6e9f5)}
 .hot-update .hot-sum{font-size:12px;color:var(--text-muted,#a2acc3)}
 .hot-update .hot-sum[data-ok="false"]{color:#ff9b9b}
-.hot-update .hot-magic-row td{padding:4px 6px}
-.hot-update .hot-magic-row label{display:flex;flex-direction:column;gap:2px;font-size:11px;color:var(--text-muted,#a2acc3)}
-.hot-update .hot-magic-row input{width:100%;box-sizing:border-box;padding:5px 6px;border-radius:6px;border:1px solid var(--line,#3a4052);background:var(--canvas,#191f2d);color:var(--text,#e6e9f5)}
 .hot-update .hot-tag{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;border:1px solid var(--line,#3a4052);color:var(--text-muted,#a2acc3)}
 .hot-update .hot-scroll{overflow-x:auto}
 @media(max-width:900px){.hot-update .hot-rarity-grid{grid-template-columns:repeat(4,minmax(84px,1fr))}}
@@ -47,9 +38,6 @@
 /* 圣者遗物箱奖励 */
 .hot-update .hot-tag.is-ready{border-color:var(--accent,#e0c28e);color:var(--accent,#e0c28e)}
 .hot-update .hot-saint-meta{margin:-4px 0 2px}
-.hot-update .hot-saint-pools{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 6px}
-.hot-update .hot-saint-pool{padding:6px 14px;border-radius:999px;border:1px solid var(--line,#3a4052);background:var(--surface,#242b3e);color:var(--text-muted,#a2acc3);font-size:13px;cursor:pointer}
-.hot-update .hot-saint-pool.active{border-color:var(--accent,#e8bd69);background:var(--surface-raised,#2d344b);color:var(--accent,#e8bd69)}
 .hot-update .hot-saint-poolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:4px 0 6px;flex-wrap:wrap}
 .hot-update .hot-saint-table input{box-sizing:border-box;padding:5px 6px;border-radius:6px;border:1px solid var(--line,#3a4052);background:var(--canvas,#191f2d);color:var(--text,#e6e9f5);font-size:13px}
 .hot-update .hot-saint-num{width:130px}

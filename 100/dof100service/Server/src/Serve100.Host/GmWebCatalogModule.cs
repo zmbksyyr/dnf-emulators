@@ -37,6 +37,9 @@ public sealed partial class GmWebService
 
     /// <summary>按编号查物品。目录有近 30 万条，图标和悬停不能每次从头找。</summary>
     private async Task<GmCatalogItem?> CatalogItemAsync(long id)
+        =>(await CatalogByIdAsync()).GetValueOrDefault(id);
+
+    private async Task<Dictionary<long,GmCatalogItem>> CatalogByIdAsync()
     {
         var catalog=await CatalogAsync();
         lock(catalogSync)
@@ -50,7 +53,7 @@ public sealed partial class GmWebService
                         rows[item.Id]=first with {IconPath=item.IconPath,IconIndex=item.IconIndex};
                 catalogIndex=index=(catalog,rows,catalog.Where(item=>item.SetId>0&&item.Name.Length!=0&&!item.Name.StartsWith("name_",StringComparison.Ordinal)).ToLookup(item=>item.SetId,item=>item.Name));
             }
-            return index.ById.GetValueOrDefault(id);
+            return index.ById;
         }
     }
 

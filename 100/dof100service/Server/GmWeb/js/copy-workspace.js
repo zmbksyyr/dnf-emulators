@@ -24,17 +24,6 @@
     }
     window.GmCopy = Object.freeze({active, open, id:active ? ref : "", headers:active ? {"X-GM-Copy":ref} : {}});
     if (ref) document.documentElement.dataset.gmCopy = active ? "editing" : "manage";
-    const el = (tag, text, cls) => {
-        const n=document.createElement(tag);
-        n.textContent=text;
-        if(cls)n.className=cls;
-        return n;
-    };
-    function button(text, fn, cls="secondary") {
-        const b=el("button",text,cls);
-        b.type="button"; b.onclick=fn;
-        return b;
-    }
     async function request(cmd, id) {
         const result=await fetch("/gm-copy/"+cmd, cmd==="state" ? {cache:"no-store"} : {
             method:"POST",headers:{"Content-Type":"application/json","X-GM-Request":"1","X-GM-Copy":id,
@@ -45,7 +34,8 @@
         return data;
     }
     function manage() {
-        const main=el("main","","copy-panel");
+        const {el,button}=window.GmUI;
+        const main=el("main","copy-panel");
         main.innerHTML='<header>阿拉德管理局　/　存档管理</header><h1>整库副本</h1>'+
             '<p>复制当前服务器的全部账号和角色，使用同一套 GM 工具编辑。只保存副本不会改动本服。</p>'+
             '<section><strong></strong><p role="status"></p></section><div class="copy-actions"></div>'+
@@ -57,7 +47,8 @@
         let version=0, timer;
         const edit=()=>location.assign("/"+location.search+"#"+pageKey());
         async function run(cmd="state",id="") {
-            if(cmd==="apply"&&!confirm("确定用已编辑的整份副本替换本服全部账号和角色？系统会先校验原库并备份。"))return;
+            const prior=version;
+            if(cmd==="apply"&&(!await GmUI.confirm("确定用已编辑的整份副本替换本服全部账号和角色？系统会先校验原库并备份。")||prior!==version))return;
             clearTimeout(timer);
             const current=++version;
             if (cmd!=="state") {
@@ -103,9 +94,11 @@
     }
     function setup(){
         if(ref==="manage")return manage();
+        // 副本身份须在请求发出前注册，UI 则等共用脚本就绪后再读取。
+        const {el,button}=window.GmUI;
         const art=document.querySelector("#gm-art-dialog");
         if(art && local){
-            const note=el("p","副本客户端资源","copy-resource-note");
+            const note=el("p","copy-resource-note","副本客户端资源");
             art.append(note);
             const renew=button("重新检查资源索引",async()=>{
                 renew.disabled=true;

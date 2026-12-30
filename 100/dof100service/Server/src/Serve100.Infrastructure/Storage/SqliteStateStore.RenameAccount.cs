@@ -31,6 +31,15 @@ public sealed partial class SqliteStateStore
             attach.Parameters.AddWithValue("$file",loginDatabase);
             await attach.ExecuteNonQueryAsync(token);
         }
+        string pickupPath=GmOperationsStore.PickupPath(_playersPath!);
+        bool hasPickups=File.Exists(pickupPath);
+        if(hasPickups)
+        {
+            using var attach=db.CreateCommand();
+            attach.CommandText="ATTACH DATABASE $file AS pickup_log";
+            attach.Parameters.AddWithValue("$file",pickupPath);
+            await attach.ExecuteNonQueryAsync(token);
+        }
         using var tx=await db.BeginWriteAsync(token);
         var sql=new Db(db,tx);
         ValidateExtensions(sql);
@@ -90,6 +99,12 @@ public sealed partial class SqliteStateStore
             sql.Execute($"UPDATE main.\"{table}\" SET account=@p1 WHERE account=@p0",account,target);
         }
         if(trigger!=null)sql.Execute(trigger);
+        if(hasPickups&&sql.Value("SELECT 1 FROM pickup_log.sqlite_master WHERE name='s9a1_pickup_events'")!=null)
+        {
+            if(bindLegacy&&sql.Value("SELECT 1 FROM pickup_log.s9a1_pickup_events WHERE account=@p0 LIMIT 1",target)!=null)
+                throw new InvalidDataException("目标账号已有存档，不能合并或覆盖。");
+            sql.Execute("UPDATE pickup_log.s9a1_pickup_events SET account=@p1 WHERE account=@p0",account,target);
+        }
         if(sql.Value("SELECT 1 FROM main.sqlite_master WHERE name='s9a1_gm_gift_claims'")!=null)
             sql.Execute("UPDATE s9a1_gm_gift_claims SET scope='account:'||@p1 WHERE scope='account:'||@p0",account,target);
         if(sql.Value("SELECT 1 FROM main.sqlite_master WHERE name='s9a1_clear_records'")!=null)

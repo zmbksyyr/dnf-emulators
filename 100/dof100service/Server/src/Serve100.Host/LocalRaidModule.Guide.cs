@@ -96,7 +96,7 @@ public static partial class LocalRaidModule
     {
         // 服务端重启后准备标记会丢；第二阶段一扇门都没打时同样接受这次 C658。
         if(context.Session.Snapshot.Get<LocalRaidState>() is not {ValidSiroco:true,Finished:false,Siroco:{Phase:1} siroco,Timer.Running:true}
-            ||!SirocoPhaseWait.TryGetValue(context.Session,out _)&&siroco.Cleared.Any(id=>id is >=100000261 and <=100000274 or >=100000403 and <=100000416))return false;
+            ||!SirocoPhaseWait.TryGetValue(context.Session,out _)&&siroco.Cleared.Any(LocalSirocoRun.SecondPhase))return false;
         SirocoPhaseWait.Remove(context.Session);
         var raid=context.Session.Snapshot.Get<LocalRaidState>()!;
         var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
@@ -145,6 +145,11 @@ public static partial class LocalRaidModule
         var run=snapshot.Get<LocalDungeonState>();
         bool inside=run is {Gate:LocalOzmaGuide.Gate or LocalSirocoRun.Gate or LocalClassicRaidRun.FiendGate or LocalClassicRaidRun.PreyGate,Definition:not null,DungeonCleared:false,Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready};
         if(entered&&!inside)return;
+        // 普通单人也进公共目录。目录替代 N571 前先记住本次进门，随 N570 投影下一顺位。
+        bool enteringGate=entered&&raid.Siroco?.SoloGate(run!.Definition!.Id)==true;
+        if(enteringGate)changed=true;
+        bool intercept=inside&&raid.Classic?.Towers?.Visit==run!.RunId;
+        if(entered&&intercept)await SyncDirectoryAsync(context,raid,run);
         if(entered&&Shared(context)!=null)
         {
             await PositionsAsync(context);
@@ -153,6 +158,7 @@ public static partial class LocalRaidModule
         var progress=OzmaProgress(raid);
         var clock=new LocalRaidClock(timer.StartedAt,Math.Max(timer.Reported,progress.AuxiliaryReset),inside&&!opening?run!.Definition!.Id:0u);
         var open=raid.Available(clock.ElapsedSeconds).ToHashSet();
+        if(intercept&&clock.CurrentDungeon!=0)open.Add(clock.CurrentDungeon);
         // Another squad may advance the floor while this member finishes the old map.
         if(Shared(context)!=null&&!open.Contains(clock.CurrentDungeon))clock=clock with {CurrentDungeon=0};
         var field=raid.Classic is {Prey:false,Single:false} normal?normal:null;
@@ -171,7 +177,7 @@ public static partial class LocalRaidModule
                 open,opening,entered,status,changed,resuming,previousArea,previousCleared)
             :raid.Siroco is {} siroco
             ?SirocoNotices(clock,Member(leader),siroco.Phase,siroco.Cleared,open,
-                siroco.Single,siroco.Finished,opening,entered,status,changed)
+                siroco.Single,siroco.Finished,opening,entered,status,changed,siroco.Hard,siroco.RanksFor(clock.CurrentDungeon))
             :raid.Guide.Normal
             ?NormalOzmaNotices(clock,Member(leader),progress,open,opening,entered,status,changed)
             :OzmaNotices(clock,Member(leader),progress,opening,entered,status,changed,resuming:resuming);
@@ -182,6 +188,13 @@ public static partial class LocalRaidModule
             if(field!=null&&row.Opcode==FiendSymbolsOpcode)
                 FiendViews.AddOrUpdate(context.Session,new(raid.Instance,field.Cleared));
         }
+        if(enteringGate&&ReferenceEquals(context.Session.Snapshot.Get<LocalRaidState>(),raid))
+        {
+            var time=TimeProvider.System;
+            uint left=(uint)Math.Max(0,LocalSirocoRun.GateSeconds-(int)time.GetElapsedTime(run!.StartedAtTimestamp).TotalSeconds);
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,583,sequence,
+                SirocoGateTimer((uint)time.GetUtcNow().ToUnixTimeSeconds(),left)),token);
+        }
         if(field!=null&&!inside&&field.LastRun==Guid.Empty&&FiendDirections(area,previousArea,opening) is {} hint
             &&field.FiendEncounter(area,clock.ElapsedSeconds).Dungeon==0)
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
@@ -190,5 +203,5 @@ public static partial class LocalRaidModule
     }
 
     internal static LocalOzmaProgress OzmaProgress(LocalRaidState raid)
-        =>new(raid.Guide.Phase,raid.Guide.Cleared,raid.Guide.AuxiliaryReset,raid.Sanity,raid.Guide.Alternate);
+        =>new(raid.Guide.Phase,raid.Guide.Cleared,raid.Guide.AuxiliaryReset,raid.Sanity,raid.Guide.Alternate,raid.SanityLimit);
 }

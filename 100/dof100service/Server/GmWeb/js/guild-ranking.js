@@ -43,7 +43,8 @@
             : `${changed ? "未保存 · " : ""}本月 ${fmt(current)} 点（${overrides} 项手动覆盖） · 上月 ${fmt(last)} 点${last ? "" : "（游戏名次显示为 —）"} · 单月上限 ${fmt(Number(target.max))} 点`;
     }
     function writable() {
-        return guild && !saving && window.DNF100GMContext?.getStatus?.()?.adminReady === true;
+        const state = window.DNF100GMContext.getStatus();
+        return guild && !saving && state.adminReady && !state.busy;
     }
     function sync() {
         save.disabled = !writable();
@@ -81,22 +82,16 @@
     form.addEventListener("input", update);
     function render() {
         const ranking = guild.ranking;
-        el("gr-summary").textContent = `已保存：本月 ${fmt(ranking.currentTotal)} 点，预计${rank(ranking.currentRank)}；上月 ${fmt(ranking.lastTotal)} 点，${rank(ranking.lastRank)}。游戏大字名次按上月总分排序。快捷操作只填表，点击「保存排名点数」后生效。`;
+        el("gr-summary").textContent = `本月 ${fmt(ranking.currentTotal)} 点 · 预计${rank(ranking.currentRank)}　上月 ${fmt(ranking.lastTotal)} 点 · ${rank(ranking.lastRank)}`;
         previous.value = ranking.previousRank;
         target.max = String(ranking.items.reduce((sum, item) => sum + item.maximum, 0));
         target.value = "";
         target.placeholder = "目标总分 0–" + target.max;
         period.value = "current";
         fields = ranking.items.map((item, i) => ({item, current: input(item, i, "current"), last: input(item, i, "last")}));
-        rows.replaceChildren(...fields.map(({item, current, last}) => {
-            const row = document.createElement("tr");
-            for (const content of [item.name, fmt(item.maximum), fmt(item.actual), current, last]) {
-                const cell = document.createElement("td");
-                cell.append(content);
-                row.append(cell);
-            }
-            return row;
-        }));
+        GmUI.setRows(rows,fields.map(({item,current,last})=>
+            [item.name,fmt(item.maximum),fmt(item.actual),current,last]));
+
         update();
         sync();
     }

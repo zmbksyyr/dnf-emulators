@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Collections.Immutable;
 using Serve100.Game;
 namespace Serve100.Infrastructure.Resources;
@@ -37,11 +38,10 @@ public sealed class LocalPvfLotteryCatalog:ILocalLotteryCatalog
         {
             var definitions=_definitions.ToBuilder();var templates=_templates.ToBuilder();var unavailable=_unavailable.ToBuilder();
             var goldPots=_goldPots.ToBuilder();var goldUnavailable=_goldUnavailable.ToBuilder();
-            foreach(uint id in roots.Distinct())
+            foreach(var (id,(path,script)) in roots.Distinct().Where(id=>!_prepared.Contains(id)).Ahead(id=>
+                _resources.TryResolve("stackable",id) is {} found?(found,new GiftResourceScript(_resources.Text(found))):((string?)null,(GiftResourceScript?)null)))
             {
-                if(_prepared.Contains(id))continue;
-                string? path=_resources.TryResolve("stackable",id);if(path is null)continue;
-                var script=new GiftResourceScript(_resources.Text(path));
+                if(path is null||script is null)continue;
                 bool gold=script.Fields.Any(f=>f.Name=="stackable type"&&f.Value=="`[upgradable legacy]` 0");
                 if(!gold&&!script.Fields.Any(f=>f.Name=="stackable type"&&f.Value=="`[upgradable legacy]` 1"))continue;
                 if(_prepared.Count>=262144)throw new InvalidDataException("Lottery source preparation exceeds its bounded root snapshot");
@@ -76,18 +76,19 @@ public sealed class LocalPvfLotteryCatalog:ILocalLotteryCatalog
                     var entries=ImmutableArray.CreateBuilder<LocalGiftBoxRandomEntry>();ulong total=0;
                     var noticeLevels=ImmutableDictionary.CreateBuilder<uint,byte>();
                     _noticeParameters??=new(_resources.OptionalText("etc/(r)serverparameter.etc")??"");
+                    // 未读过的奖励先并行解析，失败的留到轮到它时再按原顺序报告。
+                    var rewards=values.Where((_,at)=>at%3==0).Distinct().Where(row=>row is not (0 or uint.MaxValue)&&!templates.ContainsKey(row))
+                        .Ahead(ReadReward).ToDictionary(row=>row.Source,row=>row.Result);
                     for(int at=0;at<values.Length;at+=3)
                     {
                         uint rewardId=values[at],weight=values[at+1],count=values[at+2];
                         if(rewardId is 0 or uint.MaxValue||count!=1)
                             throw new InvalidDataException("Lottery wallet or multiple-quantity reward requires its separate result contract");
-                        string rewardPath=_resources.Resolve("equipment",rewardId);
+                        _=_resources.Resolve("equipment",rewardId);
                         if(!templates.TryGetValue(rewardId,out var template))
                         {
-                            var text=_resources.Text(rewardPath);
-                            var tokens=LocalPvfItemTemplates.HasQualificationField(text)?_resources.WeaponRequirementTokens(rewardPath):null;
-                            template=LocalPvfGiftItemTemplates.Parse(rewardId,true,text,_resources.Hash(rewardPath),tokens);
-                            _noticeLevels[rewardId]=EquipmentNoticeLevel(_noticeParameters,new(text));
+                            var ready=rewards[rewardId];ready.Error?.Throw();
+                            template=ready.Template!;_noticeLevels[rewardId]=ready.NoticeLevel;
                         }
                         if(template.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment))
                             throw new InvalidDataException("Lottery reward requires an unsupported complete instance owner");
@@ -108,6 +109,17 @@ public sealed class LocalPvfLotteryCatalog:ILocalLotteryCatalog
             _goldPots=goldPots.ToImmutable();_goldUnavailable=goldUnavailable.ToImmutable();
             return _definitions.Count;
         }
+    }
+
+    private (LocalItemTemplate? Template,byte? NoticeLevel,ExceptionDispatchInfo? Error) ReadReward(uint id)
+    {
+        try
+        {
+            string path=_resources.Resolve("equipment",id),text=_resources.Text(path);
+            var tokens=LocalPvfItemTemplates.HasQualificationField(text)?_resources.WeaponRequirementTokens(path):null;
+            return(LocalPvfGiftItemTemplates.Parse(id,true,text,_resources.Hash(path),tokens),EquipmentNoticeLevel(_noticeParameters!,new(text)),null);
+        }
+        catch(Exception error){return(null,null,ExceptionDispatchInfo.Capture(error));}
     }
 
     internal static byte? EquipmentNoticeLevel(GiftResourceScript parameters,GiftResourceScript equipment)

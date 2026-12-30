@@ -65,6 +65,7 @@ internal static class NpcPurchaseTests
         yield return("Daphne actual avatar shop accepts skipped-story characters and debits crystal fragments once",Daphne);
         yield return("NPC actual regional PVF material costs and period quotas retain complete templates",Actual);
         yield return("NPC trading system C21 Pumpkin Ball validates scene price and daily account quota",Trading);
+        yield return("Raid shop refunds return the purchase quota of the original box",RaidRefund);
         yield return("Raid shop C21 purchases every ticket box in its own lobby with actual PVF costs",RaidBoxes);
     }
     private static Task Daphne()
@@ -141,6 +142,54 @@ internal static class NpcPurchaseTests
             Check.Equal(1u,f.Assets.Items.Single(i=>i.Template.TemplateId==id).Count);
             Check.True(!LocalItemRules.All(f.Assets).Any(i=>i.Template.TemplateId==cost.Template.TemplateId));
             Check.Equal(next.Gold-offer.UnitPrice,f.Assets.Gold);
+        }
+    }
+    private static async Task RaidRefund()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var catalog=new LocalCommerceCatalog(provider);
+        bool strict=ResourcePins.Strict;
+        try{ResourcePins.Strict=config.Settings.GetValue("Resources:StrictContentPins",true);catalog.Prepare();}
+        finally{ResourcePins.Strict=strict;}
+        var f=await QuestCinematicTests.Fixture.Create("raid-refund");
+        await f.Save(f.Account.Selected! with {Level=100});
+        await f.Position(38,0,100,100);
+        var now=DateTimeOffset.UtcNow;ushort seq=100;
+        var owner=f.Account.Selected!;
+        var items=new LocalPvfItemTemplates(provider);
+        items.PrepareGm(10316031);
+        var stock=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],
+            [LocalGiftBoxRules.Grant(items.GetGm(10316031)!,1000,now)],new());
+        using(var seed=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,owner,stock,default))
+        {seed.Commit();f.Account=seed.ProposedAccount;f.Assets=seed.ProposedAssets;}
+        async Task<LocalCommerceOutcome> Order(uint id)
+        {
+            var executor=new LocalCommerceExecutor(f.Store,catalog,new Items(catalog.ResolveNpc(owner,100000558,100000334,id)),
+                new FoundationExecutor(),clock:()=>now);
+            var context=f.Context();
+            var lobby=new CommandContext(f.Account.OwnerGuid,context.Snapshot with {Modules=context.Snapshot.Modules!.SetItem(
+                typeof(LocalChannelState),new LocalChannelState(LocalChannelKind.Siroco,true))});
+            var effect=await executor.ExecuteAsync(new LocalNpcBuyCommand(seq++,id,1,100000558,100000334),lobby,default);
+            using var pending=effect.Prepared;
+            if(pending is null)return (LocalCommerceOutcome)effect.Outcome!;
+            Check.True(pending.Commit()==null);
+            var paid=(LocalCommerceOutcome)pending.Success.Outcome!;
+            f.Account=paid.Account;f.Assets=paid.Assets!;
+            Check.True(LocalItemRules.SameAssets(f.Assets,await f.Store.ReadAssetsAsync(f.Account,default)));
+            return paid;
+        }
+        // 账号每周一次的卡片册、角色终身一次的残香礼盒：退还后可以重新购买。
+        foreach(var (box,back) in new (uint,uint)[]{(10316039,10316045),(490021299,490021307)})
+        {
+            Check.Equal(LocalCommerceStatus.Bought,(await Order(box)).Result);
+            Check.Equal(LocalCommerceStatus.Rejected,(await Order(box)).Result);
+            var returned=await Order(back);
+            Check.Equal(LocalCommerceStatus.Bought,returned.Result);
+            Check.Equal(0,returned.ExchangeCounts.Single(x=>x.Product==box).Purchased);
+            Check.True(!LocalItemRules.All(f.Assets).Any(i=>i.Template.TemplateId==box));
+            Check.Equal(LocalCommerceStatus.Rejected,(await Order(back)).Result);
+            Check.Equal(LocalCommerceStatus.Bought,(await Order(box)).Result);
         }
     }
     private static async Task Trading()

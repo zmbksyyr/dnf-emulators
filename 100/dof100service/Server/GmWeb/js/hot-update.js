@@ -5,6 +5,35 @@
     const context = window.DNF100GMContext;
     const byId = id => document.getElementById(id);
     const status = byId("hot-status");
+    const {el:node, button, pager} = window.GmUI;
+    let active = "sell", poolStart = 0;
+    const overridePages = new Map();
+    for (const table of panel.querySelectorAll(".hot-table:not(.hot-saint-table)")) {
+        const page = {offset:0};
+        page.pager = pager(table.closest(".hot-scroll"), {
+            label:table.closest(".hot-card").querySelector("h3").textContent,
+            onPage:start => { page.offset = start; renderActive(); }
+        });
+        overridePages.set(table,page);
+    }
+    function pageOf(body, rows) {
+        const entries = rows || [], page = overridePages.get(body);
+        const {size} = page.pager;
+        page.offset = Math.min(page.offset, Math.floor(Math.max(0, entries.length-1) / size) * size);
+        page.pager.update(entries.length,page.offset);
+        return entries.slice(page.offset,page.offset+size);
+    }
+    const num = content=>({className:"num",content});
+    function overrides(id,entries,render) {
+        const body=byId("hot-"+id+(id==="saint"?"-overrides":"-rows"));
+        GmUI.setRows(body,pageOf(body,entries).map(render),byId("hot-"+id+"-empty").textContent);
+    }
+    for (const toolbar of panel.querySelectorAll(".hot-actions,.hot-scope,.hot-form")) toolbar.classList.add("gm-tools");
+    const poolPager = pager(byId("hot-saint-rows").closest(".hot-scroll"), {
+        label:"奖池道具", onPage:start => { poolStart = start; renderSaint(); }
+    });
+    // 奖池切换、刷新时只生成当前页的编辑控件，所有权重仍按完整草稿校验。
+    let shownPool = null;
     const wisdomLabels = ["史诗装备", "神话装备", "智慧产物", "未命中"];
     function wisdomDefaults() {
         if (!state.wisdomBase) return null;
@@ -18,18 +47,6 @@
         status.textContent = text || "";
         if (kind) status.dataset.kind = kind; else delete status.dataset.kind;
     }
-    function node(tag, className, text) {
-        const el = document.createElement(tag);
-        if (className) el.className = className;
-        if (text != null) el.textContent = text;
-        return el;
-    }
-    function button(text, className, onClick) {
-        const b = node("button", className || "secondary", text);
-        b.type = "button";
-        b.onclick = onClick;
-        return b;
-    }
     function percent(weight) {
         return (Number(weight) / 1000).toLocaleString("zh-CN", { maximumFractionDigits: 3 }) + "%";
     }
@@ -38,27 +55,25 @@
     }
     function applyState(next) {
         if (next) state = next;
-        renderSell(); renderUpgrade(); renderEpic(); renderAbyss(); renderSaintOverrides();
+        renderActive();
+    }
+    function renderActive() {
+        if (panel.hidden) return;
+        ({sell:renderSell, upgrade:renderUpgrade, epic:renderEpic, abyss:renderAbyss, saint:renderSaintOverrides})[active]();
     }
 
     // ---- 物品出售价 ----
     function renderSell() {
-        const body = byId("hot-sell-rows");
-        body.replaceChildren();
-        for (const row of state.sellOverrides || []) {
-            const tr = node("tr");
-            const label = scopeLabel(row.scopeType || "global", row.scopeId || "");
-            tr.append(node("td", null, label), node("td", "num", "#" + row.itemId), node("td", "num", String(row.sellGold)));
-            const td = node("td");
-            td.append(button("载入", "secondary", () => {
-                writeScope("hot-sell", row.scopeType || "global", row.scopeId || "");
+        overrides("sell",state.sellOverrides,row=>{
+            const scope = {scopeType:row.scopeType||"global",scopeId:row.scopeId||""};
+            const load = button("载入",()=>{
+                writeScope("hot-sell",scope.scopeType,scope.scopeId);
                 byId("hot-sell-item").value = String(row.itemId);
                 byId("hot-sell-gold").value = String(row.sellGold);
-            }));
-            td.append(button("删除", "secondary", () => mutate("/sell/clear", { scopeType: row.scopeType || "global", scopeId: row.scopeId || "", itemId: row.itemId })));
-            tr.append(td); body.append(tr);
-        }
-        byId("hot-sell-empty").hidden = (state.sellOverrides || []).length > 0;
+            });
+            const remove = button("删除",()=>mutate("/sell/clear",{...scope,itemId:row.itemId}));
+            return [scopeLabel(scope.scopeType,scope.scopeId),num("#"+row.itemId),num(row.sellGold),[load,remove]];
+        });
     }
     byId("hot-sell-form").onsubmit = async event => {
         event.preventDefault();
@@ -77,26 +92,18 @@
 
     // ---- 强化/增幅成功率 ----
     function renderUpgrade() {
-        const body = byId("hot-upgrade-rows");
-        body.replaceChildren();
-        for (const row of state.upgradeSuccessOverrides || []) {
-            const tr = node("tr");
-            tr.append(node("td", null, scopeLabel(row.scopeType || "global", row.scopeId || "")),
-                node("td", null, row.mode === "reinforce" ? "强化" : "增幅"),
-                node("td", "num", "+" + row.level), node("td", "num", percent(row.successWeight)));
-            const td = node("td");
-            td.append(button("载入", "secondary", () => {
-                writeScope("hot-upgrade", row.scopeType || "global", row.scopeId || "");
+        overrides("upgrade",state.upgradeSuccessOverrides,row=>{
+            const scope = {scopeType:row.scopeType||"global",scopeId:row.scopeId||""};
+            const load = button("载入",()=>{
+                writeScope("hot-upgrade",scope.scopeType,scope.scopeId);
                 byId("hot-upgrade-mode").value = row.mode;
                 byId("hot-upgrade-level").value = String(row.level);
-                byId("hot-upgrade-percent").value = String(Number((row.successWeight / 1000).toFixed(3)));
-            }));
-            td.append(button("删除", "secondary", () => mutate("/upgrade/clear", {
-                scopeType: row.scopeType || "global", scopeId: row.scopeId || "", mode: row.mode, level: row.level
-            })));
-            tr.append(td); body.append(tr);
-        }
-        byId("hot-upgrade-empty").hidden = (state.upgradeSuccessOverrides || []).length > 0;
+                byId("hot-upgrade-percent").value = String(Number((row.successWeight/1000).toFixed(3)));
+            });
+            const remove = button("删除",()=>mutate("/upgrade/clear",{...scope,mode:row.mode,level:row.level}));
+            return [scopeLabel(scope.scopeType,scope.scopeId),row.mode==="reinforce"?"强化":"增幅",
+                num("+"+row.level),num(percent(row.successWeight)),[load,remove]];
+        });
     }
     byId("hot-upgrade-form").onsubmit = async event => {
         event.preventDefault();
@@ -132,17 +139,10 @@
         return row.professionName || jobs[row.classId] || ("职业 " + row.classId);
     }
     function renderEpic() {
-        const body = byId("hot-epic-rows");
-        body.replaceChildren();
-        for (const row of state.epicRateOverrides || []) {
-            const tr = node("tr");
-            tr.append(node("td", null, characterLabel(row.characterId)), node("td", "num", "#" + row.characterId),
-                node("td", "num", row.multiplier + "×"));
-            const td = node("td");
-            td.append(button("删除", "secondary", () => mutate("/epic/clear", { characterId: row.characterId })));
-            tr.append(td); body.append(tr);
-        }
-        byId("hot-epic-empty").hidden = (state.epicRateOverrides || []).length > 0;
+        overrides("epic",state.epicRateOverrides,row=>[
+            characterLabel(row.characterId),num("#"+row.characterId),num(row.multiplier+"×"),
+            button("删除",()=>mutate("/epic/clear",{characterId:row.characterId}))
+        ]);
     }
     function fillCurrentEpicCharacter() {
         const who = context.getCharacter();
@@ -162,7 +162,7 @@
     const abyssGrid = byId("hot-abyss-grid");
     for (let i = 0; i < wisdomLabels.length; i++) {
         const label = node("label", null, wisdomLabels[i] + " %");
-        const input = document.createElement("input");
+        const input = node("input");
         input.type = "number"; input.dataset.noSlider = ""; input.min = "0"; input.max = "100"; input.step = "0.0001";
         input.dataset.abyssCol = String(i);
         input.addEventListener("input", updateAbyssSum);
@@ -252,23 +252,17 @@
     };
     byId("hot-abyss-clear-all").onclick = () => mutate("/wisdom-rates/clear", {});
     function renderAbyss() {
-        const body = byId("hot-abyss-rows");
-        body.replaceChildren();
-        for (const row of state.wisdomRates || []) {
-            const tr = node("tr");
-            tr.append(node("td", null, scopeLabel(row.scopeType, row.scopeId)));
-            for (let i = 0; i < 4; i++) tr.append(node("td", "num", row.rates && row.rates[i] != null ? String(row.rates[i]) + "%" : "—"));
-            const td = node("td");
-            td.append(button("载入", "secondary", () => {
+        overrides("abyss",state.wisdomRates,row=>{
+            const rates = Array.from({length:4},(_,i)=>num(row.rates?.[i]==null?"—":row.rates[i]+"%"));
+            const load = button("载入",()=>{
                 byId("hot-abyss-scope").value = row.scopeType;
-                byId("hot-abyss-scope-id").disabled = row.scopeType === "global";
-                byId("hot-abyss-scope-id").value = row.scopeId || "";
+                byId("hot-abyss-scope-id").disabled = row.scopeType==="global";
+                byId("hot-abyss-scope-id").value = row.scopeId||"";
                 fillAbyssRow(row.rates);
-            }));
-            td.append(button("删除", "secondary", () => mutate("/wisdom-rates/clear", { scopeType: row.scopeType, scopeId: row.scopeId || "" })));
-            tr.append(td); body.append(tr);
-        }
-        byId("hot-abyss-empty").hidden = (state.wisdomRates || []).length > 0;
+            });
+            const remove = button("删除",()=>mutate("/wisdom-rates/clear",{scopeType:row.scopeType,scopeId:row.scopeId||""}));
+            return [scopeLabel(row.scopeType,row.scopeId),...rates,[load,remove]];
+        });
     }
 
     // ---- 圣者遗物箱奖励 ----
@@ -332,8 +326,10 @@
                 const reply = await call("/lucky-box/catalog");
                 saintCatalog = reply;
                 if (!keepDraft) buildSaintDraft(false);
-                renderSaint();
-                renderSaintOverrides();
+                if (active === "saint" && !panel.hidden) {
+                    renderSaint();
+                    renderSaintOverrides();
+                }
             } catch (error) {
                 if (stateEl) stateEl.textContent = error.message || "读取失败";
                 saintMessage(error.message || "读取圣者遗物箱数据失败。", "error");
@@ -376,19 +372,16 @@
         label.dataset.ok = String(sum === 100000);
     }
     function saintRow(pool, row, index) {
-        const tr = node("tr", "hot-saint-row");
-        const idTd = node("td");
-        const idInput = document.createElement("input");
+        const idInput = node("input");
         idInput.type = "number"; idInput.dataset.noSlider = ""; idInput.min = "1"; idInput.step = "1";
         idInput.className = "hot-saint-num"; idInput.value = String(row.itemId || "");
-        idTd.append(idInput);
-        const nameTd = node("td", "hot-saint-name");
+        const nameTd = node("span","hot-saint-name");
         function resolveName() {
             const value = Number(row.itemId);
             if (!value) { nameTd.textContent = "—"; return; }
             if (row.name) { nameTd.textContent = row.name; return; }
             nameTd.textContent = "查询中…";
-            context.api("/api/items/" + value).then(item => {
+            getItemDisplay(value).then(item => {
                 if (Number(row.itemId) !== value) return;
                 row.name = (item && item.name) || ("物品 #" + value);
                 nameTd.textContent = row.name;
@@ -399,14 +392,11 @@
             row.name = ""; saintDraft.dirty = true; resolveName();
         };
         resolveName();
-        const countTd = node("td");
-        const countInput = document.createElement("input");
+        const countInput = node("input");
         countInput.type = "number"; countInput.dataset.noSlider = ""; countInput.min = "1"; countInput.max = "1000000"; countInput.step = "1";
         countInput.className = "hot-saint-count"; countInput.value = String(row.count || 1);
         countInput.oninput = () => { row.count = Math.max(1, Math.trunc(Number(countInput.value) || 1)); saintDraft.dirty = true; };
-        countTd.append(countInput);
-        const pctTd = node("td");
-        const pctInput = document.createElement("input");
+        const pctInput = node("input");
         pctInput.type = "number"; pctInput.dataset.noSlider = ""; pctInput.min = "0"; pctInput.max = "100"; pctInput.step = "0.001";
         pctInput.className = "hot-saint-pct"; pctInput.value = weightPercent(row.weight);
         pctInput.oninput = () => {
@@ -416,58 +406,44 @@
             row.weight = Math.round(percent * 1000);
             saintDraft.dirty = true; updateSaintTotal();
         };
-        pctTd.append(pctInput);
-        const actionTd = node("td");
-        actionTd.append(button("移除", "secondary", () => {
+        const remove = button("移除",()=>{
             const rows = saintDraft.pools[pool.id];
             rows.splice(index, 1);
             saintDraft.dirty = true;
             renderSaint();
-        }));
-        tr.append(idTd, nameTd, countTd, pctTd, actionTd);
-        return tr;
+        });
+        return {className:"hot-saint-row",cells:[idInput,nameTd,countInput,pctInput,remove]};
     }
     function renderSaintOverrides() {
-        const body = byId("hot-saint-overrides"), empty = byId("hot-saint-empty");
-        if (!body) return;
-        body.replaceChildren();
-        const rows = state.luckyBoxOverrides || [];
-        for (const row of rows) {
-            const tr = node("tr");
-            tr.append(node("td", null, scopeLabel(row.scopeType || "global", row.scopeId || "")));
-            const box = ((saintCatalog && saintCatalog.boxes) || []).find(b => Number(b.boxItemId) === Number(row.boxItemId));
-            tr.append(node("td", "num", (box && box.name ? box.name : "圣者遗物箱") + " #" + row.boxItemId));
+        overrides("saint",state.luckyBoxOverrides,row=>{
+            const box = saintCatalog?.boxes?.find(b=>Number(b.boxItemId)===Number(row.boxItemId));
             const pools = row.pools || [];
             const itemCount = pools.reduce((sum, p) => sum + ((p.entries || []).length), 0);
-            const limited = pools.find(p => Number(p.pool) === 5);
-            const limitedWeight = ((limited && limited.entries) || []).reduce((sum, e) => sum + Number(e.weight || 0), 0);
             const gradeText = Array.isArray(row.grades) && row.grades.length === 4
                 ? ("奖池 B " + weightPercent(row.grades[0]) + "% / A " + weightPercent(row.grades[1]) + "% / S " + weightPercent(row.grades[2]) + "% / SS " + weightPercent(row.grades[3]) + "%")
                 : "原版奖池概率";
-            tr.append(node("td", null, gradeText + " · 限定 " + weightPercent(row.limitedWeight || 0) + "% · " + pools.length + " 个奖池 · " + itemCount + " 条道具"));
-            const td = node("td");
-            td.append(button("载入", "secondary", () => {
-                writeScope("hot-saint", row.scopeType || "global", row.scopeId || "");
+            const description = gradeText + " · 限定 " + weightPercent(row.limitedWeight||0) + "% · " + pools.length + " 个奖池 · " + itemCount + " 条道具";
+            const load = button("载入",()=>{
+                writeScope("hot-saint",row.scopeType||"global",row.scopeId||"");
                 saintBoxId = Number(row.boxItemId);
                 saintDraft = null;
                 buildSaintDraft(false);
                 renderSaint();
-            }));
-            td.append(button("删除", "secondary", () => saintClearScope(row.scopeType || "global", row.scopeId || "", row.boxItemId)));
-            tr.append(td);
-            body.append(tr);
-        }
-        if (empty) empty.hidden = rows.length > 0;
+            });
+            const remove = button("删除",()=>saintClearScope(row.scopeType||"global",row.scopeId||"",row.boxItemId));
+            return [scopeLabel(row.scopeType||"global",row.scopeId||""),num((box?.name||"圣者遗物箱")+" #"+row.boxItemId),
+                description,[load,remove]];
+        });
     }
     function renderSaint() {
         const boxSelect = byId("hot-saint-box");
         if (!boxSelect || !boxSelect.isConnected) return;
         const boxes = (saintCatalog && saintCatalog.boxes) || [];
         const poolNav = byId("hot-saint-pools");
-        const tbody = byId("hot-saint-rows");
+        const poolGrid = byId("hot-saint-rows");
         if (!boxes.length) {
             boxSelect.replaceChildren(new Option("暂无可用圣者遗物箱", ""));
-            poolNav.replaceChildren(); tbody.replaceChildren();
+            GmUI.widget("sections", poolNav, {items:[]}); GmUI.setRows(poolGrid,[]); poolPager.update(0);
             byId("hot-saint-meta").textContent = saintCatalog ? "当前客户端没有可用的圣者遗物箱定义。" : "正在读取圣者遗物箱配置…";
             return;
         }
@@ -489,24 +465,18 @@
         const limitedInput = byId("hot-saint-limited");
         if (limitedInput) limitedInput.value = weightPercent(saintDraft.limitedWeight || 0);
         updateSaintGradeTotal();
-        poolNav.replaceChildren();
-        for (const pool of box.pools) {
-            const active = Number(pool.id) === Number(saintPoolId);
-            const tab = node("button", "hot-saint-pool" + (active ? " active" : ""), pool.label);
-            tab.type = "button"; tab.setAttribute("role", "tab"); tab.setAttribute("aria-selected", String(active));
-            tab.onclick = () => { saintPoolId = Number(pool.id); renderSaint(); };
-            poolNav.append(tab);
-        }
+        GmUI.widget("sections", poolNav, {
+            label:"圣者遗物箱奖池", items:box.pools.map(pool=>[String(pool.id),pool.label]), value:String(saintPoolId),
+            change:key => { saintPoolId = Number(key); renderSaint(); }
+        });
         const pool = saintPool();
         const rows = (saintDraft.pools[pool.id] = saintDraft.pools[pool.id] || []);
         byId("hot-saint-pool-title").textContent = pool.label + (pool.kind === "limited" ? "（每抽按限定奖励概率触发，满能量必出；下列概率为池内占比）" : "（普通奖励池；下列概率为池内占比）");
-        tbody.replaceChildren();
-        rows.forEach((row, index) => tbody.append(saintRow(pool, row, index)));
-        if (!rows.length) {
-            const tr = node("tr");
-            const td = node("td", "hot-empty", "该奖池暂无道具，请在下方添加。");
-            td.colSpan = 5; tr.append(td); tbody.append(tr);
-        }
+        if (shownPool !== rows) { shownPool = rows; poolStart = 0; }
+        poolStart = Math.min(poolStart, Math.floor(Math.max(0, rows.length - 1) / poolPager.size) * poolPager.size);
+        poolPager.update(rows.length, poolStart);
+        GmUI.setRows(poolGrid,rows.slice(poolStart,poolStart + poolPager.size)
+            .map((row,index)=>saintRow(pool,row,poolStart + index)),"该奖池暂无道具，请在下方添加。");
         updateSaintTotal();
     }
     async function saintClearScope(scopeType, scopeId, boxItemId) {
@@ -565,6 +535,7 @@
         const rows = saintDraft.pools[pool.id] = saintDraft.pools[pool.id] || [];
         if (rows.length >= 512) { saintMessage("单个奖池最多 512 条道具。", "error"); return; }
         rows.push({ itemId, count, weight: 0, name: "" });
+        poolStart = Math.floor((rows.length - 1) / poolPager.size) * poolPager.size;
         saintDraft.dirty = true;
         idInput.value = ""; countInput.value = "1";
         saintMessage("已添加道具 #" + itemId + "，请设置概率后保存。", null);
@@ -663,34 +634,43 @@
             applyState(reply.state || reply);
             if (!loaded && state.wisdomBase) fillAbyssRow(wisdomDefaults());
             loaded = true;
-            setStatus("已读取当前热更新设置，保存后 1 秒内生效。", "ok");
+            setStatus("", null);
             fillCurrentEpicCharacter();
         } catch (error) {
             setStatus(error.message || "读取失败", "error");
         } finally { busy = false; }
     }
 
-    for (const tab of panel.querySelectorAll(".hot-tab")) {
-        tab.onclick = () => {
-            for (const other of panel.querySelectorAll(".hot-tab")) {
-                const active = other === tab;
-                other.classList.toggle("active", active);
-                other.setAttribute("aria-selected", String(active));
-            }
-            for (const card of panel.querySelectorAll("[data-hot-panel]")) card.hidden = card.dataset.hotPanel !== tab.dataset.hotTab;
-            if (tab.dataset.hotTab === "saint") { if (!saintCatalog) loadSaintCatalog(); else { if (!saintDraft) buildSaintDraft(false); renderSaint(); renderSaintOverrides(); } }
-            loadState(false);
-        };
+    async function showActive(force = false) {
+        if (!loaded || force) await loadState(force);
+        else renderActive();
+        if (active === "saint" && loaded && !panel.hidden) {
+            if (!saintCatalog || force) await loadSaintCatalog(false);
+            else renderSaint();
+        }
     }
+    const tabs = [["sell","物品出售价"],["upgrade","强化/增幅成功率"],["epic","角色史诗掉率"],
+                  ["abyss","智慧引导概率"],["saint","圣者遗物箱奖励"]];
+    function renderTabs() {
+        GmUI.widget("sections",panel.querySelector(".hot-tabs"),{
+            label:"热更新类型",items:tabs,value:active,attr:"data-hot-tab",
+            change:key => {
+                active = key;
+                renderTabs();
+                for (const card of panel.querySelectorAll("[data-hot-panel]")) card.hidden = card.dataset.hotPanel !== active;
+                showActive();
+            }
+        });
+    }
+    renderTabs();
     const navButton = document.querySelector('.tool-navigation [data-tab="hot-update"], [data-tab="hot-update"]');
-    if (navButton) navButton.addEventListener("click", () => loadState(false));
-    byId("hot-refresh").onclick = () => {
-        loadState(true);
-        if (panel.querySelector('.hot-tab[data-hot-tab="saint"]')?.classList.contains("active")) loadSaintCatalog(false);
+    if (navButton) navButton.addEventListener("click", () => showActive());
+    byId("hot-refresh").onclick = async () => {
+        if (active === "saint" && saintDraft?.dirty && !await GmUI.confirm("放弃尚未保存的奖池修改并刷新？")) return;
+        showActive(true);
     };
     document.addEventListener("dnf100:character-selected", fillCurrentEpicCharacter);
-    document.addEventListener("dnf100:characters-updated", () => { if (!loaded) return; renderSell(); renderUpgrade(); renderAbyss(); renderSaintOverrides(); if (saintDraft) renderSaint(); });
-    renderSaint();
+    document.addEventListener("dnf100:characters-updated", () => { if (loaded) renderActive(); });
     updateAbyssSum();
-    loadState(false);
+    if (location.hash === "#hot-update") showActive();
 })();

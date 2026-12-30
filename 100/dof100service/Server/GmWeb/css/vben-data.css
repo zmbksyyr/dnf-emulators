@@ -1,6 +1,7 @@
 /* 在 Vben 主题下共用表面、表头和选择态，物品色与在线状态仍由游戏资源决定。 */
 body.arad-app.vben-gm {
-    --gm-table-head: color-mix(in srgb, var(--vb-hover) 68%, var(--vb-panel));
+    --gm-table-head: color-mix(in srgb, var(--vb-primary) 18%, var(--vb-panel));
+    --gm-heading-line: color-mix(in srgb, var(--vb-primary) 26%, var(--vb-line));
     --table-selected: color-mix(in srgb, var(--vb-primary) 13%, var(--vb-panel));
     --gm-focus: color-mix(in srgb, var(--vb-primary) 20%, transparent);
 }
@@ -9,32 +10,32 @@ body.arad-app.vben-gm :is(#gm-targets, .am-stat, .am-card, .gm-paged-rows, table
     color: var(--vb-text);
     border-color: var(--vb-line);
 }
-body.arad-app.vben-gm :is(#content,dialog) table thead th,
+body.arad-app.vben-gm :is(#content,section:where([data-gm-modal])) table thead th,
 body.arad-app.vben-gm #gm-targets #characters .gm-target-head {
     background: var(--gm-table-head);
-    color: var(--vb-muted);
+    color: var(--vb-text);
     font-size: 12px;
-    font-weight: 500;
+    font-weight: 600;
+    border-color: var(--gm-heading-line);
+}
+body.arad-app.vben-gm :is(#content,section:where([data-gm-modal])) table tbody td {
     border-color: var(--vb-line);
 }
-body.arad-app.vben-gm :is(#content,dialog) table tbody td {
-    border-color: var(--vb-line);
-}
-body.arad-app.vben-gm :is(#content,dialog) table tbody tr:hover,
+body.arad-app.vben-gm :is(#content,section:where([data-gm-modal])) table tbody tr:hover,
 body.arad-app.vben-gm #gm-targets #characters ul button:hover {
     background: var(--vb-hover);
 }
-body.arad-app.vben-gm :is(#content,dialog) table tbody tr:is(.is-selected,.gm-row-active,.mail-row-selected,[aria-selected=true]),
+body.arad-app.vben-gm :is(#content,section:where([data-gm-modal])) table tbody tr:is(.is-selected,.gm-row-active,.mail-row-selected,[aria-selected=true]),
 body.arad-app.vben-gm #gm-targets #characters ul li button.active {
     background: var(--table-selected);
 }
-body.arad-app.vben-gm :is(#gm-targets,#content,dialog) :is(input[type=search],input[type=text],select,textarea):not(:disabled) {
+body.arad-app.vben-gm :is(#gm-targets,#content,section:where([data-gm-modal])) :is(input[type=search],input[type=text],select,textarea):not(:disabled) {
     border-color: var(--vb-line);
     background-color: var(--vb-panel);
     color: var(--vb-text);
     border-radius: 6px;
 }
-body.arad-app.vben-gm :is(#gm-targets,#content,dialog) :is(input[type=search],input[type=text],input[type=number],select,textarea):focus {
+body.arad-app.vben-gm :is(#gm-targets,#content,section:where([data-gm-modal])) :is(input[type=search],input[type=text],input[type=number],select,textarea):focus {
     border-color: var(--vb-primary);
     outline: 3px solid var(--gm-focus);
     outline-offset: 0;
@@ -109,7 +110,54 @@ body.arad-app.vben-gm #gm-target-menu button.gm-target-menu-close {
     font-size: 20px;
 }
 
-/* 同一份 #gm-targets，抽屉里用双行信息，固定到工作区后仍使用紧凑列。 */
+/* 桌面名单和手机抽屉共用搜索、分组、选中项与职业头像。 */
+body:has(#gm-target-pin[hidden]) #gm-vben #gm-target-expand { display:none; }
+#gm-vben #workspace #gm-targets .gm-target-tools button {
+    display:inline-flex; justify-content:center; align-items:center; height:28px;
+    border-radius:7px; font-size:12px; padding:0 7px; box-shadow:none;
+}
+#gm-vben #workspace #gm-targets #gm-target-collapse {
+    width:28px; padding:0; border:0; color:var(--vb-muted);
+}
+#gm-vben #workspace #gm-targets .gm-target-bar { padding:0 2px 5px; }
+#gm-vben #workspace #gm-targets #gm-target-all {
+    background:none; border:none; color:var(--vb-primary); font-size:12px; padding:0 4px;
+}
+#gm-vben #workspace #gm-targets #search { font-size:13px; }
+#gm-vben #workspace #gm-target-divider { padding-block:10px; }
+#gm-vben #workspace #gm-targets #characters .gm-target-account {
+    grid-template-columns:20px minmax(0,1fr) auto; grid-template-rows:1fr 1fr;
+    height:48px; padding:5px 8px 5px 3px;
+}
+#gm-vben #gm-accounts .am-state { grid-column:1; grid-row:1; }
+#gm-vben #gm-accounts .am-state::after { content:none; }
+#gm-vben #gm-accounts .gm-target-id { grid-column:2; grid-row:2; font-size:12px; }
+#gm-vben #gm-accounts .gm-target-id::before { content:"UID "; }
+#gm-vben #workspace #gm-accounts .gm-target-meta {
+    grid-column:3; grid-row:1 / 3; font-size:12px; background:var(--vb-bg);
+    min-width:22px; text-align:center; padding:1px 6px; border-radius:5px;
+}
+#gm-vben #workspace #gm-targets #characters .gm-target-role {
+    grid-template-columns:48px minmax(0,1fr) auto; height:54px;
+    padding:6px 7px 6px 2px;
+}
+#gm-vben #workspace #gm-targets #gm-target-roles .gm-target-name { display:block; }
+#gm-vben #gm-target-roles .gm-target-name > * { padding:0; }
+#gm-vben #gm-target-roles .gm-target-caption { font-size:12px; color:var(--vb-muted); }
+#gm-vben #gm-target-roles .am-state { left:37px; bottom:9px; }
+#gm-vben #gm-target-roles .gm-target-id { display:none; }
+#gm-vben #workspace #gm-target-roles .gm-target-meta { font-size:12px; padding:0 2px; }
+@container targets (min-width:300px) {
+    #gm-vben #workspace #gm-targets #characters .gm-target-role {
+        grid-template-columns:48px minmax(0,1fr) minmax(0,35%); grid-template-rows:1fr 1fr;
+    }
+    #gm-vben #gm-target-roles :is(.gm-target-no,.gm-target-name) { grid-row:1 / 3; }
+    #gm-vben #workspace #gm-target-roles .gm-target-id {
+        display:block; grid-area:2 / 3; padding:0 2px; text-align:right; font-size:12px;
+    }
+    #gm-vben #gm-target-roles .gm-target-id::before { content:"CID "; }
+    #gm-vben #workspace #gm-target-roles .gm-target-meta { grid-area:1 / 3; text-align:right; }
+}
 body.vben-gm #gm-role-picker {
     width:438px; height:100dvh; max-height:100dvh; max-width:100vw;
     margin:0 0 0 auto; padding:0; border:0; border-radius:0;
@@ -142,8 +190,8 @@ body.vben-gm #gm-role-picker #gm-targets { height:auto; min-height:0; flex:1; }
 body.vben-gm #gm-role-picker #gm-targets .side-card { padding:16px 18px; gap:12px; }
 body.vben-gm #gm-role-picker #gm-targets .gm-target-tools { display:contents; }
 body.vben-gm #gm-role-picker #gm-targets .gm-target-tools strong,
-body.vben-gm #gm-role-picker #gm-targets #characters .gm-target-head,
-body.vben-gm #gm-role-picker #gm-targets #characters ul::after { display:none; }
+body.vben-gm #gm-targets #characters .gm-target-head,
+body.vben-gm #gm-targets #characters ul::after { display:none; }
 body.vben-gm #gm-role-picker #gm-targets #gm-target-online {
     position:absolute; right:18px; top:16px; height:38px; min-width:76px;
     font-size:13px; border-radius:8px;
@@ -151,31 +199,31 @@ body.vben-gm #gm-role-picker #gm-targets #gm-target-online {
 body.vben-gm #gm-role-picker #gm-targets .gm-target-search { margin-right:86px; }
 body.vben-gm #gm-role-picker #gm-targets #search { height:38px; }
 body.vben-gm #gm-role-picker #gm-targets #characters { min-height:258px; margin:0; }
-body.vben-gm #gm-role-picker #gm-targets #characters section:first-child:not(.is-folded) {
+body.vben-gm :is(#gm-role-picker,#workspace) #gm-targets #characters section:first-child:not(.is-folded) {
     height:var(--account-height,auto);
     max-height:min(calc(100% - 140px),var(--account-height,38%));
 }
-body.vben-gm #gm-role-picker #gm-targets #characters section:first-child #gm-accounts {
+body.vben-gm :is(#gm-role-picker,#workspace) #gm-targets #characters section:first-child #gm-accounts {
     flex:1 1 auto;
 }
-body.vben-gm #gm-role-picker #gm-targets #characters:has(section:last-child.is-folded) section:first-child {
+body.vben-gm :is(#gm-role-picker,#workspace) #gm-targets #characters:has(section:last-child.is-folded) section:first-child {
     max-height:none;
 }
 body.vben-gm #gm-role-picker #gm-targets .gm-target-bar { gap:9px; padding-block:0 6px; }
-body.vben-gm #gm-role-picker #gm-targets .gm-target-bar span { font-size:12px; }
-body.vben-gm #gm-role-picker #gm-targets .gm-section-toggle::before {
+body.vben-gm #gm-targets .gm-target-bar span { font-size:12px; }
+body.vben-gm #gm-targets .gm-section-toggle::before {
     content:""; display:inline-block; width:6px; height:6px; margin:0 9px 3px 4px;
     border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(45deg);
 }
-body.vben-gm #gm-role-picker #gm-targets .gm-section-toggle[aria-expanded=false]::before { transform:rotate(-45deg); }
-body.vben-gm #gm-role-picker #gm-targets .gm-section-toggle[aria-expanded=false]::after { content:none; }
-body.vben-gm #gm-role-picker #gm-targets #characters ul { gap:3px; scrollbar-gutter:auto; }
-body.vben-gm #gm-role-picker #gm-targets #characters ul li {
+body.vben-gm #gm-targets .gm-section-toggle[aria-expanded=false]::before { transform:rotate(-45deg); }
+body.vben-gm #gm-targets .gm-section-toggle[aria-expanded=false]::after { content:none; }
+body.vben-gm #gm-targets #characters ul { gap:3px; scrollbar-gutter:auto; }
+body.vben-gm #gm-targets #characters ul li {
     align-items:center; border:0; border-radius:8px;
 }
-body.vben-gm #gm-role-picker #gm-targets #characters ul li:hover { background:var(--vb-hover); }
-body.vben-gm #gm-role-picker #gm-targets #characters ul li:has(.active) { background:var(--table-selected); }
-body.vben-gm #gm-role-picker #gm-targets #characters ul li button {
+body.vben-gm #gm-targets #characters ul li:hover { background:var(--vb-hover); }
+body.vben-gm #gm-targets #characters ul li:has(.active) { background:var(--table-selected); }
+body.vben-gm :is(#gm-role-picker,#workspace) #gm-targets #characters ul li button {
     height:44px; background:transparent; box-shadow:none; border-radius:8px;
 }
 body.vben-gm #gm-role-picker #gm-targets #characters ul li .gm-target-more { height:36px; }
@@ -233,18 +281,18 @@ body.arad-app.vben-gm #content .account-manager .am-toolbar {
     padding: 10px 12px;
     gap: 8px;
 }
-body.arad-app.vben-gm #content #stack-search :is(.send-modes,#send-types) {
+body.arad-app.vben-gm #content #stack-search #send-types {
     padding: 2px;
     border-radius: 7px;
     background: var(--vb-bg);
 }
-body.arad-app.vben-gm #content #stack-search :is(.send-modes,#send-types) :is(label,button) {
+body.arad-app.vben-gm #content #stack-search #send-types :is(label,button) {
     height: 30px;
     min-height: 30px;
     font-size: 13px;
     border-radius: 5px;
 }
-body.arad-app.vben-gm #content #stack-search :is(.send-modes,#send-types) :is(label:has(:checked),button[aria-pressed=true]) {
+body.arad-app.vben-gm #content #stack-search #send-types :is(label:has(:checked),button[aria-pressed=true]) {
     background: var(--vb-panel);
     border-color: var(--vb-line);
     color: var(--vb-primary);
@@ -263,30 +311,6 @@ body.arad-app.vben-gm #content .mail-manager .mail-table-wrap {
     border: 1px solid var(--vb-line);
     background: var(--vb-panel);
 }
-body.arad-app.vben-gm #content #stack-results .gm-item-more { display: none; }
-@media (pointer: coarse) {
-    @container gm-catalog (min-width: 541px) {
-        body.arad-app.vben-gm #content #stack-results td:first-child:has(.gm-item-more) {
-            position: relative;
-            padding-right: 39px;
-        }
-        body.arad-app.vben-gm #content #stack-results .gm-item-more {
-            display: block;
-            position: absolute;
-            top: 50%;
-            right: 2px;
-            transform: translateY(-50%);
-            width: 34px;
-            padding: 0;
-            background: transparent;
-            border: none;
-        }
-    }
-}
-body.arad-app.vben-gm #content .gm-catalog-pager {
-    flex-wrap: wrap;
-    justify-content: center;
-}
 @container gm-catalog (max-width: 540px) {
     body.arad-app.vben-gm #content #stack-search {
         padding: 7px;
@@ -294,74 +318,11 @@ body.arad-app.vben-gm #content .gm-catalog-pager {
     }
     body.arad-app.vben-gm #content #stack-search .send-recipient-bar { gap: 4px; }
     body.arad-app.vben-gm #content #stack-search .send-recipient-bar select { flex: 1; min-width: 104px; }
-    body.arad-app.vben-gm #content #stack-search :is(.send-modes,#send-types) :is(label,button) { padding-inline: 4px; }
+    body.arad-app.vben-gm #content #stack-search #send-types :is(label,button) { padding-inline: 4px; }
     body.arad-app.vben-gm #content #stack-search #stack-query { flex: 1 1 65%; min-width: 0; }
     body.arad-app.vben-gm #content #stack-search :is(#send-filter,#batch-open) { flex: 1; white-space: nowrap; }
     body.arad-app.vben-gm #content #stack-search :is(#send-filters,.send-filter-line) { min-width: 0; max-width: 100%; }
     body.arad-app.vben-gm #content #stack-search #send-filters { max-height: 25dvh; overflow: auto; }
-    body.arad-app.vben-gm #content .gm-stack-table {
-        --gm-catalog-row-height: 88px;
-        display: block;
-        min-width: 0;
-    }
-    body.arad-app.vben-gm #content .gm-stack-table thead { display: none; }
-    body.arad-app.vben-gm #content #stack-results { display: block; }
-    body.arad-app.vben-gm #content #stack-results tr[data-item-row] {
-        display: grid;
-        grid-template-columns: clamp(90px,37%,128px) minmax(0,1fr) auto;
-        grid-template-areas: "name name id" "qty actions actions";
-        grid-template-rows: 1fr 1fr;
-        align-items: center;
-        padding: 4px 8px;
-        border-bottom: 1px solid var(--vb-line);
-        box-sizing: border-box;
-    }
-    body.arad-app.vben-gm #content #stack-results tr[data-item-row] td {
-        height: auto;
-        min-width: 0;
-        padding: 0;
-        border: 0;
-    }
-    body.arad-app.vben-gm #content #stack-results tr[data-item-row] td:first-child {
-        grid-area: name;
-        display: flex;
-        align-items: center;
-        gap: 4px;
-    }
-    body.arad-app.vben-gm #content #stack-results tr[data-item-row] td:nth-child(3) {
-        grid-area: id;
-        display: block;
-        font-size: 12px;
-    }
-    body.arad-app.vben-gm #content #stack-results tr[data-item-row] td:nth-child(3)::before { content: "ID "; }
-    body.arad-app.vben-gm #content #stack-results tr[data-item-row] td:nth-child(4) {
-        grid-area: qty;
-        display: flex;
-        align-items: center;
-        gap: 4px;
-    }
-    body.arad-app.vben-gm #content #stack-results tr[data-item-row] td:nth-child(4):has(input)::before {
-        content: "数量";
-        font-size: 12px;
-        color: var(--vb-muted);
-    }
-    body.arad-app.vben-gm #content #stack-results .stack-quantity { min-width: 0; appearance: textfield; }
-    body.arad-app.vben-gm #content #stack-results .stack-quantity::-webkit-inner-spin-button { appearance: none; }
-    body.arad-app.vben-gm #content #stack-results tr[data-item-row] td:last-child { grid-area: actions; text-align: right; }
-    body.arad-app.vben-gm #content #stack-results tr[data-item-row] :is(button,.stack-quantity) {
-        padding-inline: 7px;
-        min-height: 35px;
-        border-radius: 6px;
-    }
-    body.arad-app.vben-gm #content #stack-results tr[data-item-row] .gm-item-more {
-        display: block;
-        flex: none;
-        border: none;
-        color: var(--vb-muted);
-        background: transparent;
-    }
-    body.arad-app.vben-gm #content .gm-catalog-pager button { padding-inline: 6px; min-height: 35px; }
-    body.arad-app.vben-gm #content .gm-catalog-pager input { min-height: 35px; }
 }
 @media (max-width: 760px) {
     body.vben-gm #gm-role-picker {
@@ -372,19 +333,49 @@ body.arad-app.vben-gm #content .gm-catalog-pager {
     body.vben-gm #gm-role-picker #gm-targets .side-card { padding:12px; }
     body.vben-gm #gm-role-picker #gm-targets #gm-target-online { right:12px; top:12px; }
     body.arad-app.vben-gm #gm-target-menu button { min-height: 40px; }
-    body.arad-app.vben-gm :is(#gm-targets #search,#content #stack-search #stack-query,#content #stack-results .stack-quantity) { font-size: 16px; }
+    body.arad-app.vben-gm :is(#gm-targets #search,#content #stack-search #stack-query) { font-size: 16px; }
     body.arad-app.vben-gm #content .account-manager .am-stats { grid-template-columns: repeat(2,minmax(0,1fr)); }
     body.arad-app.vben-gm #content .account-manager :is(.am-stat,.am-card) { padding: 10px; }
     body.arad-app.vben-gm #content .account-manager .am-table-wrap { overscroll-behavior-x: contain; }
-    body.arad-app.vben-gm #content .account-manager .am-table tr > :nth-child(2) {
-        position: sticky;
-        left: 0;
-        max-width: 36vw;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        background: var(--vb-panel);
-        box-shadow: 1px 0 var(--vb-line);
-    }
-    body.arad-app.vben-gm #content .account-manager .am-table thead tr > :nth-child(2) { background: var(--gm-table-head); }
-    body.arad-app.vben-gm #content .account-manager .am-table tr.is-selected > :nth-child(2) { background: var(--table-selected); }
+}
+
+/* 长名单保留全部导航节点及滚动位置，视口附近才排版和绘制头像。 */
+#gm-vben #workspace #gm-targets #characters ul > li[data-key] {
+    content-visibility:auto; contain-intrinsic-block-size:auto 54px;
+}
+#gm-vben #workspace #gm-targets #characters #gm-accounts > li[data-key] {
+    contain-intrinsic-block-size:auto 48px;
+}
+
+/* 表格、菜单与对话框共用主题色。物品名称和状态文字沿用自身色值。 */
+body.vben-gm :is(#gm-vben #content,section:where([data-gm-modal])) table thead th,
+body.vben-gm #gm-vben #content #eo-body .eo-list-head {
+    background-color:var(--gm-table-head);
+    color:var(--vb-text);
+    font-weight:600;
+    border-bottom-color:var(--gm-heading-line);
+}
+body.vben-gm :is(
+    section:where([data-gm-modal]) > :is(header,.progression-heading,.gm-batch-head,.gm-shop-dialog-head),
+    section:where([data-gm-modal]) > form > :is(header,.progression-heading,.pc-heading,.mail-confirm-heading),
+    section:where([data-gm-modal]).operation-history > form:first-child,
+    section:where([data-gm-modal]):not(.operation-history) > form > :is(h2,h3):first-child,
+    section:where([data-gm-modal]) > h3:first-child,
+    #mail-overlay #mail-form > .mail-dialog-header,
+    #gm-favorites > .gf-head,
+    #gm-target-menu > strong:first-child,
+    #gm-favorite-menu > .send-quick-item,
+    .item-context-menu > .item-menu-name
+) {
+    background:var(--gm-table-head);
+    box-shadow:inset 3px 0 var(--vb-primary), inset 0 -1px var(--gm-heading-line);
+}
+body.vben-gm :is(section:where([data-gm-modal]):not(.operation-history) > form > :is(h2,h3):first-child,section:where([data-gm-modal]) > h3:first-child) {
+    padding:10px 14px;
+    border-radius:6px 6px 0 0;
+}
+body.vben-gm :is(#gm-target-menu > strong:first-child,#gm-favorite-menu > .send-quick-item,.item-menu-name) {
+    padding-inline-start:12px;
+    border-radius:5px 5px 2px 2px;
+    margin-bottom:4px;
 }

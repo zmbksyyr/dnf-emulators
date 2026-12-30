@@ -16,12 +16,6 @@
 .pickup-announce textarea{width:100%;box-sizing:border-box;resize:vertical;min-height:58px;padding:8px 10px;border:1px solid var(--line,#2b3140);border-radius:8px;background:var(--input-bg,#10131a);color:inherit;font-size:13px;line-height:1.6}
 .pickup-announce .pa-row-end{display:flex;justify-content:flex-end;gap:8px}
 .pickup-announce .pa-table-wrap{overflow:auto;border:1px solid var(--line,#2b3140);border-radius:8px;max-height:360px}
-.pickup-announce .pa-table{width:100%;border-collapse:collapse;font-size:12.5px;min-width:760px}
-.pickup-announce .pa-table th,.pickup-announce .pa-table td{padding:6px 8px;border-bottom:1px solid var(--line,#2b3140);text-align:left;vertical-align:top;white-space:nowrap}
-.pickup-announce .pa-table td.pa-text{white-space:normal;min-width:240px;line-height:1.5}
-.pickup-announce .pa-table th{font-weight:600;color:var(--text-muted,#a2acc3);background:var(--thead,#1b202b);position:sticky;top:0}
-.pickup-announce .pa-table tbody tr:last-child td{border-bottom:0}
-.pickup-announce .pa-table .pa-empty{text-align:center;color:var(--text-faint,#8a8f9c);padding:18px 8px}
 .pickup-announce .pa-tag{display:inline-block;padding:1px 6px;border-radius:999px;font-size:11px;border:1px solid var(--line,#2b3140);color:var(--text-muted,#a2acc3)}
 .pickup-announce .pa-tag.ok{color:#9fe2a5;border-color:rgba(159,226,165,.35)}
 .pickup-announce .pa-tag.bad{color:#ff8f8f;border-color:rgba(255,143,143,.35)}
@@ -33,7 +27,6 @@
 .pickup-announce .pa-rarity-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;font-size:13px}
 .pickup-announce .pa-rarity-row label,.pickup-announce .pa-check{display:flex;align-items:center;gap:5px;cursor:pointer;margin:0}
 .pickup-announce .pa-ev-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
-.pickup-announce .pa-ev-table td.pa-ev-item{white-space:normal;min-width:200px}
 .pickup-announce .pa-badge{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:4px;font-size:11px;background:#1f7a3b;color:#eafff0;vertical-align:middle}
 .pickup-announce .pa-pager{display:flex;align-items:center;justify-content:flex-end;gap:10px}
 .pickup-announce .pa-reward-add{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 10px}
@@ -51,4 +44,3 @@
 .pickup-announce .pa-pick-text{display:flex;flex-direction:column;gap:1px;min-width:0}
 .pickup-announce .pa-pick-text strong{font-weight:600;font-size:13px}
 .pickup-announce .pa-pick-text small{font-size:11px;color:var(--text-faint,#8a8f9c)}
-.pickup-announce .pa-reward-table td.pa-reward-item{white-space:normal;min-width:180px}

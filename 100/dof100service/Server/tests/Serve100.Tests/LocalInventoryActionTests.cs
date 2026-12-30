@@ -19,6 +19,7 @@ internal static class LocalInventoryActionTests
     {
         yield return("Inventory action actual PVF pet bead patterns bright emblem stone and 53 story volumes SQLite reconnect",Actual);
         yield return("Inventory action epic catalog native account credit debit rollback and craft",Epic);
+        yield return("Inventory action Revelation vouchers and Daybreak cooldown PVF SQLite",DungeonTickets);
     }
     private static async Task StoryArchive()
     {
@@ -98,7 +99,8 @@ internal static class LocalInventoryActionTests
         Check.Bytes([1,65,0,0,139,0,0,0],LocalQuestTicketPackets.Accepted(LocalQuestTicketPackets.Read(Book())));
         foreach(uint id in new uint[]{10303196,10303197,10303198,490008331,490008332,490008333,490023497})
             Check.True(Read(44,Use(id)) is {Action:LocalInventoryAction.Open,Source:65});
-        Check.True(Read(44,Use(10306646)) is {Action:LocalInventoryAction.DaybreakExtra});
+        Check.True(LocalInventoryActionModule.Parse(44,77,Use(10306646),dungeonTicket:_=>LocalInventoryAction.DaybreakExtra)
+            is {Action:LocalInventoryAction.DaybreakExtra});
         Check.True(Read(44,Use(490706394)) is {Action:LocalInventoryAction.Open});
         Check.True(Read(44,Use(2682951)) is {Action:LocalInventoryAction.Open});
         Check.True(Read(44,Use(24)) is null);
@@ -175,6 +177,119 @@ internal static class LocalInventoryActionTests
         var actual=LocalItemRules.All(await store.ReadAssetsAsync(acc,default));
         Check.True(actual.All(i=>i.Template.TemplateId is not (10099775 or 10158124)));
         Check.True(actual.Single(i=>i.Template.TemplateId==gear).InstanceId!=row.InstanceId);
+    }
+
+    private sealed class NoDaily:ILocalDungeonSpecialRewardCatalog
+    {
+        public byte GhentDailyLimit=>0;
+        public LocalDungeonSpecialRewardPlan? Plan(LocalAccountSnapshot a,LocalAssetsSnapshot assets,LocalDungeonState run,DateTimeOffset now)=>null;
+    }
+
+    private static async Task DungeonTickets()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var catalog=new LocalInventoryActionCatalog(provider,new LocalEmblemSocketCatalog(provider),new LocalQuestCatalog(provider));
+        var f=await QuestCinematicTests.Fixture.Create("dungeon-tickets");
+        var actor=f.Account.Selected!;
+        await f.Save(actor with {Level=100,Gameplay=actor.Gameplay with {Quests=actor.Gameplay.Quests with
+            {Cleared=actor.Gameplay.Quests.Cleared.Add(12380,1)}}});
+        await f.Position(38,1,100,100);
+        var now=DateTimeOffset.UtcNow;
+        var period=LocalOculusEntryRules.Periods(now);
+        const uint entry=10319264,reward=10319319;
+        Check.True(catalog.DungeonTicket(entry)==LocalInventoryAction.RevelationExtra&&catalog.DungeonTicket(reward)==LocalInventoryAction.RevelationRewardExtra);
+        Check.True(catalog.DungeonTicket(10306646)==LocalInventoryAction.DaybreakExtra&&catalog.DungeonTicket(10306647)==null
+            &&catalog.DungeonTicket(10306648)==null&&catalog.DungeonTicket(490704554)==null);
+        LocalAssetGrant Grant(uint id)=>LocalGiftBoxRules.Grant(catalog.Item(id),1,now,123456);
+        void Save(IPreparedLocalAssetsWrite write)
+        {
+            using(write){write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        }
+        async Task Commit(LocalAssetsSnapshot assets)=>Save(await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,assets,default));
+        await Commit(LocalAssetsRules.PlanGrant(f.Account,f.Assets,Grant(entry),Grant(reward),Grant(10306646),Grant(10306646)));
+        LocalItemAsset Find(uint id)=>LocalItemRules.All(f.Assets).First(x=>x.Template.TemplateId==id);
+        LocalInventoryActionCommand Use(uint id)
+        {
+            var slot=Find(id).Slot;
+            var body=new PacketWriter().U16(slot).U8(0).U32(0).U32(77).U32(0).U32(0).Bytes();
+            Check.True(LocalInventoryActionModule.Parse(507,1,body,bagTemplate:_=>10306647,dungeonTicket:catalog.DungeonTicket) is null);
+            var cmd=LocalInventoryActionModule.Parse(507,1,body,bagTemplate:s=>s==slot?id:0,dungeonTicket:catalog.DungeonTicket)!;
+            body[11]=1;
+            Check.Throws<ProtocolException>(()=>LocalInventoryActionModule.Parse(507,1,body,bagTemplate:_=>id,dungeonTicket:catalog.DungeonTicket));
+            return cmd;
+        }
+        LocalInventoryActionPlan Plan(LocalInventoryActionCommand use,DateTimeOffset stamp)=>
+            LocalInventoryActionRules.Plan(f.Account,f.Assets,use,catalog,stamp.ToUnixTimeSeconds(),0,stamp.Millisecond);
+        var first=Use(entry);var second=Use(reward);
+        Check.Throws<InvalidDataException>(()=>Plan(first,now));
+        async Task Record(LocalRewardReceipt receipt)=>await Commit(LocalAssetsRules.PlanChange(f.Account,f.Assets,[],[],new(),receipt));
+        async Task Admit()
+        {
+            var h=await f.Store.ReadAbaddonHistoryAsync(f.Account,default);
+            Check.Equal(LocalDungeonRejection.None,LocalCountedDungeon.Check(LocalCountedDungeon.Revelation,f.Assets,h,now,Guid.NewGuid(),out var receipt));
+            await Record(receipt);
+        }
+        await Admit();
+        var executor=new LocalInventoryActionExecutor(f.Store,catalog,new FoundationExecutor());
+        var denied=await executor.ExecuteAsync(second,f.Context(),default);
+        Check.True(denied is {Prepared:null,Outcome:LocalInventoryActionResult {Status:"Rejected"}});
+        Check.Equal(second.Source,Find(reward).Slot);
+        var entryPlan=Plan(first,now);
+        using(await f.Store.PrepareInventoryActionAsync(f.Account,f.Assets,entryPlan,default)){}
+        await f.Reconnect(Guid.NewGuid());
+        Check.Equal(first.Source,Find(entry).Slot);
+        Save(await f.Store.PrepareInventoryActionAsync(f.Account,f.Assets,Plan(first,now),default));
+        Check.Throws<InvalidDataException>(()=>Plan(first,now));
+        Check.Equal(new LocalRevelationUsage(0,0,0),LocalRevelationUsage.Read(f.Assets.Receipts.Keys,period));
+        await Admit();
+        await Record(new(LocalRevelationUsage.Awards(period.Week)+Guid.NewGuid().ToString("N"),"test","delivered"));
+        var before=f.Assets;
+        // 共用入口从通信器注册，经任务券、背包动作和装扮预设逐层分流。用同一测试动作值验证以槽内脚本定券种。
+        var projection=new LocalDungeonSpecialRewardCountExecutor(f.Store,new NoDaily(),executor);
+        var review=new LocalTitleQuestExecutor(f.Store,projection,()=>[]);
+        await using var owner=new GameSession(8,new EvildomWarTests.Seed(review));
+        await f.Reconnect(owner.Id);
+        foreach(var state in new IModuleState[]{f.Account,f.Assets,new LocalChannelState(LocalChannelKind.Town)})
+            await owner.SubmitAsync(new EvildomWarTests.SeedCommand(state));
+        var frames=new List<WirePacket>();
+        var context=new RouteContext(owner,(raw,_)=>{
+            frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;
+        },(_,_)=>ValueTask.CompletedTask);
+        var routes=new LocalQuestTicketModule(f.Catalog).Routes(LocalCommunicatorModule.Routes([]));
+        var titles=new LocalTitleQuestModule(()=>[]);
+        var registry=new RouteRegistry(LocalAvatarPresetModule.Routes(titles.Observe(
+            LocalInventoryActionModule.Routes(routes,f.Catalog,titles,f.Store,catalog))));
+        var key=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,LocalQuestTicketPackets.UseOpcode);
+        Check.True(registry.TryGet(key,out var handler));
+        var body=new PacketWriter().U16(second.Source).U8(0).U32(0).U32(77).U32(0).U32(0).Bytes();
+        var packet=PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,key.Opcode,8,body),
+            TransportKind.Game,PacketDirection.ClientToServer);
+        Check.True(BodyProbes.For(key.Opcode)!.Accepts(packet));
+        Check.Equal("LocalInventoryActionUsed",(await handler.HandleAsync(packet,context,default)).Outcome);
+        Check.Bytes(LocalQuestTicketPackets.Accepted(LocalQuestTicketPackets.Read(body)),frames[0].Body);
+        Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{507,14,537,1734,707}));
+        Check.Bytes(LocalEvildomWarPackets.Remaining(LocalCountedDungeon.Revelation,2,6),frames[2].Body);
+        Check.Bytes(LocalDungeonSpecialRewardPackets.Remaining([(LocalCountedDungeon.Revelation,6)]),frames[3].Body);
+        f.Account=owner.Snapshot.Get<LocalAccountSnapshot>()!;
+        await f.Reconnect(Guid.NewGuid());
+        Check.True(before.Receipts.Keys.All(f.Assets.Receipts.ContainsKey));
+        Check.Equal(new LocalRevelationUsage(0,0,0),LocalRevelationUsage.Read(f.Assets.Receipts.Keys,period));
+        var peer=new LocalAbaddonHistory((ushort)(actor.Id+1),"Peer",before.Receipts);
+        Check.Equal(new LocalRevelationUsage(0,1,1),LocalRevelationUsage.Read(f.Assets,[peer],period));
+        Check.Equal(new LocalRevelationUsage(0,0,0),LocalRevelationUsage.Read(f.Assets,[peer],LocalOculusEntryRules.Periods(now.AddDays(7))));
+        var panel=await f.Store.WeeklyPanelAsync(f.Account,new(782,[actor.Name],[]),[],default);
+        Check.True(panel.Members.Single().Counts.Single(x=>x.Column==21) is {Day:0,Week:0});
+        LocalInventoryActionCommand Dawn()=>new(LocalInventoryAction.DaybreakExtra,2,Find(10306646).Slot,Template:10306646);
+        Save(await f.Store.PrepareInventoryActionAsync(f.Account,f.Assets,Plan(Dawn(),now),default));
+        await f.Reconnect(Guid.NewGuid());
+        Check.Throws<InvalidDataException>(()=>Plan(Dawn(),now.AddMilliseconds(9999)));
+        var ready=Plan(Dawn(),now.AddSeconds(10));
+        var daily=LocalHarlemDaily.Read(ready.Assets,now.AddSeconds(10));
+        Check.Equal((byte)4,daily.Remaining().Single(r=>r.Dungeon==530).Left);
+        Check.Equal((byte)2,LocalHarlemDaily.Read(ready.Assets,now.AddDays(1)).Remaining().Single(r=>r.Dungeon==530).Left);
+        Check.Equal((byte)1,(daily with {Assault=3}).Remaining().Single(r=>r.Dungeon==7327).Left);
+        Check.Equal((byte)0,(daily with {Assault=3,Hidden=1}).Remaining().Single(r=>r.Dungeon==7327).Left);
     }
 
     private static async Task Actual()
@@ -342,6 +457,13 @@ internal static class LocalInventoryActionTests
         Check.Equal(title,LocalEntryModule.View(f.Account.Selected!).CloneTitle);
         var projected=LocalTitleQuestPackets.Physical(10,LocalAssetsModule.ItemView(stored),null);
         Check.Equal(34,projected.Length);Check.Equal(title,BinaryPrimitives.ReadUInt32LittleEndian(projected.AsSpan(2)));
+        var onlyTitle=LocalTitleQuestPackets.Book(4,new(){[10]=projected});
+        Check.Equal(45,onlyTitle.Length);Check.Bytes(projected,onlyTitle[11..]);
+        var mixed=LocalTitleQuestPackets.Book(4,new(){[10]=projected,[11]=LocalTitleQuestPackets.Entry(11,26649),[12]=projected});
+        Check.Equal(109,mixed.Length);
+        Check.Equal(4u,BinaryPrimitives.ReadUInt32LittleEndian(mixed.AsSpan(11+22)));
+        Check.Equal(26649u,BinaryPrimitives.ReadUInt32LittleEndian(mixed.AsSpan(45+2)));
+        Check.Bytes(projected,mixed[75..]);
         var withdraw=deposit with {Action=LocalInventoryAction.WithdrawTitle,Source=ushort.MaxValue};
         await Apply(withdraw);Check.Throws<InvalidDataException>(()=>Plan(withdraw));
         Check.True(f.Account.Selected!.Gameplay.CloneTitle==null);

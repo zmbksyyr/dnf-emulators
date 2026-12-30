@@ -28,6 +28,8 @@ internal static class LocalGuildLifecycleTests
         yield return("Guild applications retain every row beyond 8192 bytes and bind both region widths",ApplicationKeys);
         yield return("Guild queries preserve padded fields, page boundaries and terminal cursors",Pages);
         yield return("Guild CH34 keeps names after town changes, counts dungeon members and reports character exit",Presence);
+        yield return("Guild dungeon status follows entry and return for open and newly opened rosters",DungeonRoster);
+        yield return("Guild cross-channel dungeon state keeps the real channel without placement or interactions",CrossChannelDungeonRoster);
         yield return("Guild remote roster registers same-channel actors for menus without town placement",RemoteRoster);
         yield return("Guild failed admission does not leak into the next file commit",SaveFailure);
         yield return("Guild recruitment, tag search, direct joining and member memo share one roster",Recruitment);
@@ -53,6 +55,7 @@ internal static class LocalGuildLifecycleTests
         yield return("Guild hongbao uses the real cash rows, the daily cera cap and the saved wallet",HongbaoWallet);
         yield return("Guild cargo opens, swaps and moves complete items for authorized viewers only",Cargo);
         yield return("Guild small groups create, join by password, chat, invite, kick and dissolve with their leader",SmallGroups);
+        yield return("Guild small groups load lists on C1774 action 11 while login retains identity",SmallGroupLogin);
         yield return("Guild hall upgrades and contract options follow the captured native packets",HallFacilities);
         yield return("Guild hall trainer exposes purchasable levels and retains owned buffs on renewal",TrainerLevels);
         yield return("Guild GM switches auto-join every character and block leaving without blocking kicks",Switches);
@@ -99,7 +102,7 @@ internal static class LocalGuildLifecycleTests
             new LocalChannelState(LocalChannelKind.Town,true){SelectionGeneration=generation}));
     }
 
-    private sealed class Fixture(byte channel=19):IAsyncDisposable
+    private sealed class Fixture(byte channel=19,byte? targetChannel=null):IAsyncDisposable
     {
         public readonly GameSession Master=new(8,new Executor()){Account="master"};
         public readonly GameSession Creator=new(8,new Executor()){Account="creator"};
@@ -129,13 +132,14 @@ internal static class LocalGuildLifecycleTests
         }
         internal async Task Register(GameSession session,ushort actor,string name)
         {
+            byte location=session==Target?targetChannel??channel:channel;
             await Select(session,actor,name,1);
             await World.RegisterAsync(session,(raw,_)=>
             {
                 Received.Enqueue((actor,PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient)));
                 return ValueTask.CompletedTask;
-            },new IPEndPoint(IPAddress.Loopback,40000+actor),channel,session.Account,actor,default);
-            await World.EnterTownAsync(session,new LocalCharacterView(actor,name,0,100,0,1,new byte[92],true,38,0,450,234,5,3){Channel=channel},[],default);
+            },new IPEndPoint(IPAddress.Loopback,40000+actor),location,session.Account,actor,default);
+            await World.EnterTownAsync(session,new LocalCharacterView(actor,name,0,100,0,1,new byte[92],true,38,0,450,234,5,3){Channel=location},[],default);
         }
         public async Task Send(GameSession sender,ushort opcode,byte[] body,ushort error=0,byte[]? success=null,Func<byte[]>? result=null)
         {
@@ -509,6 +513,52 @@ internal static class LocalGuildLifecycleTests
         Check.Bytes([3,0],f.Notice(1,6));
     }
 
+    private static async Task DungeonRoster()
+    {
+        await using var f=new Fixture(34);await f.Start();
+        var guild=f.Store.Data.Guilds.Single();
+        await f.Send(f.Master,151,To("Eve"));await f.Send(f.Target,152,[1]);
+        P.MemberRow[] members=[new(1,"Tom","",100,0,0,1,true,34,0),new(3,"Eve","",100,0,0,4,true,34,0)];
+        await f.Send(f.Master,67,[],success:P.MemberList(67,guild.Id,guild.Name,members));
+        f.Received.Clear();
+        await f.World.SetInDungeonAsync(f.Target,true,default);
+        Check.Bytes(LocalDungeonPackets.State(3),f.Notice(1,3));
+        Check.True(!f.Received.Any(x=>x.Actor==1&&x.Frame.Opcode is 2 or 6 or 23));
+        Check.Bytes([3,0],f.Notice(2,6));
+        Check.True(await f.World.ViewableAsync(f.Master,3,default) is null);
+        var view=new LocalCharacterView(3,"Eve",0,100,0,1,new byte[92],true,38,2,450,234,5,3){Channel=34};
+        f.Received.Clear();
+        await f.World.ReturnToTownAsync(f.Target,view,default);
+        Check.Bytes([1,3,0,0],f.Notice(1,3));
+        Check.True(!f.Received.Any(x=>x.Actor==1&&x.Frame.Opcode is 2 or 6 or 23));
+        await f.World.SetInDungeonAsync(f.Target,true,default);
+        f.Received.Clear();
+        await f.World.ReturnToTownAsync(f.Target,view with {Area=0},default);
+        Check.Bytes([1,3,0,0],f.Notice(1,3));
+        Check.True(f.Received.Any(x=>x.Actor==1&&x.Frame.Opcode==23));
+    }
+
+    private static async Task CrossChannelDungeonRoster()
+    {
+        await using var f=new Fixture(34,19);await f.Start();
+        var guild=f.Store.Data.Guilds.Single();
+        await f.Send(f.Master,151,To("Eve"));await f.Send(f.Target,152,[1]);
+        P.MemberRow[] members=[new(1,"Tom","",100,0,0,1,true,34,0),new(3,"Eve","",100,0,0,4,true,19,0)];
+        f.Received.Clear();
+        await f.Send(f.Master,140,[0,0,0,0],success:P.MemberList(140,guild.Id,guild.Name,members));
+        Check.Bytes([1,3,0,0],f.Notice(1,3));
+        Check.True(await f.World.ViewableAsync(f.Master,3,default) is null);
+        await f.World.SetInDungeonAsync(f.Target,true,default);
+        Check.Bytes(LocalDungeonPackets.State(3),f.Notice(1,3));
+        await f.Send(f.Master,67,[],success:P.MemberList(67,guild.Id,guild.Name,members));
+        await f.World.SetInDungeonAsync(f.Target,false,default);
+        Check.Bytes([1,3,0,0],f.Notice(1,3));
+        Check.True(!f.Received.Any(x=>x.Actor==1&&x.Frame.Opcode is 6 or 23));
+        Check.True(await f.World.ViewableAsync(f.Master,3,default) is null);
+        await f.World.ClearCharacterAsync(f.Target,default);
+        Check.Bytes([3,0],f.Notice(1,6));
+    }
+
     private static async Task Presence()
     {
         await using var f=new Fixture(34);await f.Start();
@@ -528,8 +578,12 @@ internal static class LocalGuildLifecycleTests
         Check.Bytes(P.ActorGuild(3,guild.Id,guild.Name),f.Received.Single(x=>x.Actor==1&&x.Frame.Opcode==283).Frame.Body);
         Check.Bytes(P.ActorGuild(1,guild.Id,guild.Name),f.Received.Single(x=>x.Actor==3&&x.Frame.Opcode==283).Frame.Body);
         await f.World.SetInDungeonAsync(f.Target,true,default);
+        f.Received.Clear();
         await f.Send(f.Master,140,[0,0,0,0],success:P.MemberList(140,guild.Id,guild.Name,
             [new(1,"Tom","",100,0,0,1,true,34,0),new(3,"Eve","",100,0,0,4,true,34,0)]));
+        Check.Bytes(LocalDungeonPackets.State(3),f.Notice(1,3));
+        Check.True(f.Received.Where(x=>x.Actor==1&&x.Frame.Opcode is 2 or 3 or 6 or 23)
+            .Select(x=>x.Frame.Opcode).SequenceEqual(new ushort[]{2,3}));
         Check.Bytes(grades,f.Received.Single(x=>x.Actor==1&&x.Frame.Opcode==1447).Frame.Body);
         var left=new TaskCompletionSource<ushort>(TaskCreationOptions.RunContinuationsAsynchronously);
         f.World.GuildPresenceChanged+=(peer,online)=>
@@ -591,6 +645,31 @@ internal static class LocalGuildLifecycleTests
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(0x6D),target);BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(0x72),action);
         return body;
     }
+    private static async Task SmallGroupLogin()
+    {
+        await using var f=new Fixture();await f.Start();
+        var guild=f.Store.Data.Guilds.Single();
+        var registry=new LocalGuildRegistry(f.Store.Data);
+        Check.Equal(LocalGuildError.None,registry.Join(guild.Id,new(4,"Late","late",0,0,100),1));
+        await f.Send(f.Master,1774,Group(1,name:"夜班"),success:P.SmallGroupResult(1));
+        var group=guild.SmallGroups.Single();
+        await f.Send(f.Master,1774,Group(9,group.Id,target:4),success:P.SmallGroupResult(9));
+        await using var late=new GameSession(8,new Executor()){Account="late"};
+        f.Received.Clear();
+        await f.Register(late,4,"Late");
+        await Check.Eventually(()=>f.Received.Any(x=>x.Actor==4&&x.Frame.Opcode==P.MemberGradesOpcode));
+        var login=f.Received.Where(x=>x.Actor==4).Select(x=>x.Frame.Opcode).ToArray();
+        Check.True(!login.Contains(P.SmallGroupListNoticeOpcode)&&!login.Contains(P.SmallGroupMembersNoticeOpcode));
+        Check.True(login.Contains(P.HongbaoCountNoticeOpcode)&&login.Contains(P.ManagementNoticeOpcode)&&login.Contains(P.GradeNoticeOpcode));
+        var view=f.Service.WithMembership(new LocalCharacterView(4,"Late",0,100,0,1,new byte[92],true,38,0,450,234,5,3));
+        Check.Equal(guild.Id,view.GuildId);Check.Equal(group.Id,view.SmallGroupId);
+        f.Received.Clear();
+        await f.Send(late,1774,Group(11),success:P.SmallGroupResult(11));
+        Check.True(f.Received.Where(x=>x.Actor==4).Select(x=>(int)x.Frame.Opcode).SequenceEqual([283,70,127,1912,1914]));
+        Check.Equal(1320,f.Notice(4,1912).Length);
+        Check.Bytes(P.SmallGroupMembers([(group.Id,1),(group.Id,4)]),f.Notice(4,1914));
+    }
+
     private static async Task SmallGroups()
     {
         await using var f=new Fixture();await f.Start();

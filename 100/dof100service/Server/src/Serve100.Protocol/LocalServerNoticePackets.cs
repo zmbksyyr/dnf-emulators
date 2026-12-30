@@ -11,15 +11,14 @@ public static class LocalServerNoticePackets
     private static readonly Encoding TextEncoding=CreateEncoding();
     private static Encoding CreateEncoding()
     {Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);return Encoding.GetEncoding(936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);}
-    public static byte[] Announcement(string text)=>Message(0,text);
-    // N488 mode 2: system line (030762E0 -> 03B325E0), not an announcement or a short popup.
-    public static byte[] SystemLine(string text)=>Message(2,text);
-    private static byte[] Message(byte mode,string text)
+    // N488 模式 2：只写本人消息栏的系统行（030762E0 -> 03B325E0）；模式 0 是公告弹窗，个人提示不用。
+    public static byte[] SystemLine(string text)=>Message(text);
+    private static byte[] Message(string text)
     {
         if(string.IsNullOrWhiteSpace(text)||text.Any(char.IsControl))throw new ProtocolException("Invalid server notice text");
         byte[] bytes;
         try{bytes=TextEncoding.GetBytes(text);}catch(EncoderFallbackException){throw new ProtocolException("Server notice is not GBK encodable");}
         if(bytes.Length>512)throw new ProtocolException("Server notice text exceeds its delivery budget");
-        return new PacketWriter().U8(mode).Block(bytes).Bytes();
+        return new PacketWriter().U8(2).Block(bytes).Bytes();
     }
 }

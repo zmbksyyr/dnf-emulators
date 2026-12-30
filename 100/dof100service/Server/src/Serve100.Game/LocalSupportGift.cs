@@ -158,7 +158,7 @@ public sealed class LocalSupportExecutor(ILocalSupportStore store,ILocalAssetsSt
         var rewards=kind switch {LocalReturnClaim.Dungeon=>dungeonRewards,LocalReturnClaim.Welcome=>[490023252u],_=>attendance};
         if(state is not {Attendance:{} progress}||!state.ReturnEvent(now.ToUnixTimeSeconds())||rewards.IsDefaultOrEmpty)
             return Result("Unavailable",state);
-        if(kind==LocalReturnClaim.Attendance&&progress.DayKey!=LocalReturnAttendance.DayKeyOf(now)&&progress.Days<LocalReturnAttendance.MaxDays)
+        if(kind==LocalReturnClaim.Attendance&&progress.DayKey<LocalReturnAttendance.DayKeyOf(now)&&progress.Days<LocalReturnAttendance.MaxDays)
             state=await store.TouchAttendanceAsync(account,state,now,token)??state;
         if(!request.Claim)return Result("Projected",state);
         if(kind switch {LocalReturnClaim.Dungeon=>state.Attendance!.NextDungeonTier==0,LocalReturnClaim.Welcome=>state.Attendance!.WelcomeClaimed,

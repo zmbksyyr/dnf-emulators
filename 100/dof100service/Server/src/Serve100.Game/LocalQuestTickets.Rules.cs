@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace Serve100.Game;
 
@@ -12,6 +14,18 @@ public sealed record LocalQuestTicketCompletion(LocalCharacter Character,Immutab
 /// material debits, experience and ordinary item rewards are deliberately absent.</summary>
 public static class LocalQuestTicketRules
 {
+    // Reuse only the immutable definition index, never a player's qualification or reward plan.
+    // A rebuilt catalog has its own backing array and cannot inherit an old index.
+    private static readonly ConditionalWeakTable<LocalQuestTicketQuestDefinition[],Dictionary<ushort,LocalQuestTicketQuestDefinition>> Indexes=new();
+    private static Dictionary<ushort,LocalQuestTicketQuestDefinition> Index(LocalQuestTicketQuestDefinition[] rows)
+    {
+        var byId=new Dictionary<ushort,LocalQuestTicketQuestDefinition>(rows.Length);
+        foreach(var row in rows)
+            if(row is null||row.Id is 0 or >=30000||!byId.TryAdd(row.Id,row))
+                throw new InvalidDataException("Quest ticket catalog is unavailable or invalid");
+        return byId;
+    }
+
     // Native action130 checks the active/manual lists before sending507. Slot
     // qualification quests have a supported ticket path even when their ordinary
     // combat/material objective is unsupported. Project only eligible metadata;
@@ -66,9 +80,9 @@ public static class LocalQuestTicketRules
             ||character.Gameplay.Progression.GrowType>>4>3||(character.Gameplay.Progression.GrowType&15)>5)
             throw new InvalidDataException("Quest ticket requires an initialized valid character");
         if(ticket.UnsupportedReason is {} unsupported)throw new InvalidDataException(unsupported);
-        if(definitions.IsDefault||definitions.IsEmpty&&ticket.Kind!=LocalQuestTicketKind.LevelUp||definitions.Length>=30000||definitions.Any(q=>q is null||q.Id is 0 or >=30000)
-            ||definitions.Select(q=>q.Id).Distinct().Count()!=definitions.Length)
+        if(definitions.IsDefault||definitions.IsEmpty&&ticket.Kind!=LocalQuestTicketKind.LevelUp||definitions.Length>=30000)
             throw new InvalidDataException("Quest ticket catalog is unavailable or invalid");
+        var catalog=Indexes.GetValue(ImmutableCollectionsMarshal.AsArray(definitions)!,Index);
         if(character.Level<ticket.MinimumLevel||character.Level>ticket.MaximumLevel
             ||(ticket.UsableJobs&(1<<character.Job))==0||(ticket.ImpossibleJobs&(1<<character.Job))!=0
             ||ticket.UnableUseGrowTypes.Contains((character.Job,(byte)(character.Gameplay.Progression.GrowType&15))))
@@ -93,14 +107,13 @@ public static class LocalQuestTicketRules
             ||ticket.Arguments.Any(id=>id is 0 or >=30000)||ticket.Arguments.Distinct().Count()!=ticket.Arguments.Length))
             throw new InvalidDataException("Explicit quest ticket targets are invalid");
         int epicCap=character.Level;
-        if(ticket.Kind==LocalQuestTicketKind.Epic)
+        if(ticket.Kind is LocalQuestTicketKind.Epic or LocalQuestTicketKind.LevelClear)
         {
             if(ticket.Arguments.Length!=1||ticket.Arguments[0] is 0 or >255)
                 throw new InvalidDataException("Epic ticket level bound is invalid");
             // The QA75 resource says Lv1..74; QA15/49 explicitly include15/49.
             epicCap=Math.Min(character.Level,ticket.Arguments[0]==75?74:checked((int)ticket.Arguments[0]));
         }
-        var catalog=definitions.ToDictionary(q=>q.Id);
         // This PVF retired6410..6412 but retained6413 as the upper-stage flag,
         // skill-discount effect and scroll reward. Do not fabricate the retired
         // quests or clear the replacement story12313. The latter collides with6413.
@@ -115,6 +128,9 @@ public static class LocalQuestTicketRules
             {
                 "common unique"=>"normal","episode"=>"side",_=>q.Grade
             });
+        // 只发称号的成就、支线任务。等级券同时完成主线，按每条任务区分。
+        bool TitleOnly(LocalQuestTicketQuestDefinition q)=>ticket.Kind is LocalQuestTicketKind.Achievement or LocalQuestTicketKind.Side
+            ||ticket.Kind==LocalQuestTicketKind.LevelClear&&q.Grade is "side" or "achievement";
         bool Scope(LocalQuestTicketQuestDefinition q)=>ticket.Kind switch
         {
             LocalQuestTicketKind.AnyQuest=>explicitIds.Contains(q.Id),
@@ -126,12 +142,16 @@ public static class LocalQuestTicketRules
             LocalQuestTicketKind.All=>q.Grade is "" or "normal" or "epic" or "side" or "achievement" or "common unique",
             LocalQuestTicketKind.Epic=>q.Grade=="epic"&&q.MinimumLevel<=epicCap,
             LocalQuestTicketKind.Gm=>q.Grade=="epic"&&q.MinimumLevel<=90,
+            LocalQuestTicketKind.LevelClear=>q.MinimumLevel<=epicCap&&(q.Grade=="epic"||TitleOnly(q)&&!q.TitleRewards.IsEmpty),
             _=>false
         };
         int eligibleLevel=ticket.Kind==LocalQuestTicketKind.LevelUp&&ticket.LevelUpTarget>character.Level
             ?ticket.LevelUpTarget-1:character.Level;
-        int scopeLevelCap=ticket.Kind==LocalQuestTicketKind.Epic?epicCap:ticket.Kind==LocalQuestTicketKind.Gm?Math.Min(90,(int)character.Level):eligibleLevel;
-        var candidates=definitions.Where(Scope).OrderBy(q=>q.MinimumLevel).ThenBy(q=>q.Id).ToArray();
+        int scopeLevelCap=ticket.Kind is LocalQuestTicketKind.Epic or LocalQuestTicketKind.LevelClear?epicCap:ticket.Kind==LocalQuestTicketKind.Gm?Math.Min(90,(int)character.Level):eligibleLevel;
+        var scoped=ticket.Kind==LocalQuestTicketKind.AnyQuest
+            ?explicitIds.Where(catalog.ContainsKey).Select(id=>catalog[id])
+            :definitions.Where(Scope);
+        var candidates=scoped.OrderBy(q=>q.MinimumLevel).ThenBy(q=>q.Id).ToArray();
         var selectedIds=candidates.Select(q=>q.Id).ToHashSet();
         var children=new Queue<ushort>(candidates.SelectMany(q=>q.Children));
         while(children.TryDequeue(out ushort childId))
@@ -173,10 +193,10 @@ public static class LocalQuestTicketRules
                 ||!q.SkillEffects.IsEmpty||q.EquipmentSlotQuest||q.RewardType is not ("" or "item")
                 ||!q.CascadeClear.IsEmpty))
                 return "Level tickets only clear their declared quest grades without functional advancement rewards";
-            if((ticket.Kind is LocalQuestTicketKind.Achievement or LocalQuestTicketKind.Side)
+            if(TitleOnly(q)
                 &&(q.AdvancementChain!=0||q.AwakeningAward is not null||!q.SkillEffects.IsEmpty||q.RewardType=="slot expansion"))
                 return "Title-only quest tickets cannot award awakening, skills or equipment slots";
-            if((ticket.Kind is LocalQuestTicketKind.Achievement or LocalQuestTicketKind.Side)&&AchievementExcluded(q.Name))
+            if(TitleOnly(q)&&AchievementExcluded(q.Name))
                 return "Quest is excluded by achievement ticket resource text";
             if(q.ProhibitedFlags.Any(flag=>flag!="exposed by npc"||ticket.Kind is not (LocalQuestTicketKind.AnyQuest
                 or LocalQuestTicketKind.FirstAwakening or LocalQuestTicketKind.SecondAwakening or LocalQuestTicketKind.ThirdAwakening)))
@@ -266,7 +286,7 @@ public static class LocalQuestTicketRules
                         if(current.Gameplay.Quests.Cleared.GetValueOrDefault(id)==0&&!completed.Contains(id))completed.Add(id);
                     if(ticket.Kind==LocalQuestTicketKind.Quest||ticket.Kind==LocalQuestTicketKind.LevelUp&&ticket.LevelUpGold)
                         gold=checked(gold+row.GoldAward);
-                    if(ticket.Kind is LocalQuestTicketKind.Achievement or LocalQuestTicketKind.Side)
+                    if(TitleOnly(row))
                         foreach(var reward in row.RewardRows.Where(r=>row.TitleRewards.Contains(r.Item.Template)
                             &&(r.Job<0||r.Job==next.Job)&&(r.Grow<0||r.Grow==(next.Gameplay.Progression.GrowType&15))))
                             titles[reward.Item.Template]=checked(titles.GetValueOrDefault(reward.Item.Template)+reward.Item.Count);

@@ -58,7 +58,10 @@ public sealed record LocalAssetsOutcome(LocalAssetsStatus Result, LocalAccountSn
     public ImmutableArray<IModuleState> StateChanges=>!Apply || Assets is null ? [] : Megaphone is {} sent?
         [Account,Assets,sent.Receipt]:ApplyAccount ? [Account,Assets] : [Assets];
 }
-public sealed record LocalAssetsReadCommand : SessionCommand;
+public sealed record LocalAssetsReadCommand : SessionCommand
+{
+    public bool SpaceSync {get;init;}
+}
 public sealed record LocalTownInventoryCommand : SessionCommand;
 public sealed record LocalAssetsMoveCommand(LocalAssetMove Move) : SessionCommand;
 public interface IPreparedLocalAssetsWrite : IDisposable
@@ -73,6 +76,9 @@ public interface ILocalAssetsStore
 {
     ValueTask<IPreparedLocalAssetsWrite> PrepareInventoryActionAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalInventoryActionPlan plan,CancellationToken token)
         =>throw new NotSupportedException("Inventory actions are not supported by this store");
+    ValueTask<IPreparedLocalAssetsWrite> PreparePetArtifactSaleAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalAssetsSnapshot next,ImmutableArray<Guid> artifacts,CancellationToken token)
+        =>throw new InvalidDataException("Pet equipment sale storage is unavailable");
     ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentDisassemblyAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalEquipmentDisassemblyPlan plan,CancellationToken token)
         =>throw new NotSupportedException("Equipment disassembly requires catalog-revalidated storage");
@@ -164,6 +170,8 @@ public interface ILocalAssetsStore
         =>throw new NotSupportedException("Pet growth requires its same-death atomic proof");
     ValueTask<IPreparedLocalAssetsWrite> PreparePetRenameAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetRenamePlan plan,CancellationToken token)
         =>throw new NotSupportedException("This store does not support catalog-revalidated pet rename transactions");
+    ValueTask<IPreparedLocalAssetsWrite> PreparePetQuestAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetQuestPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Pet quest evolution requires the bound instance and quest transaction");
     ValueTask<IPreparedLocalAssetsWrite> PreparePetChangeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetChangePlan plan,CancellationToken token)
         =>throw new NotSupportedException("This store does not support atomic pet changes");
     ValueTask<IPreparedLocalAssetsWrite> PreparePetHatchAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetHatchPlan plan,CancellationToken token)
@@ -417,7 +425,8 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
         var previous=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Result(LocalAssetsStatus status,string? reason=null)=>new("LocalAssets",new LocalAssetsOutcome(status,account,previous,Reason:reason));
         if(!LocalEntryRules.Owns(account,context.SessionId))return Result(LocalAssetsStatus.LeaseLost);
-        bool duelLobby=command is (LocalAssetsMoveCommand or LocalInventorySortCommand)&&LocalAssetsRules.InDuelLobby(account,context.Snapshot);
+        bool duelLobby=command is (LocalAssetsMoveCommand or LocalInventorySortCommand or LocalAssetsReadCommand {SpaceSync:true})
+            &&LocalAssetsRules.InDuelLobby(account,context.Snapshot);
         if(!duelLobby&&!LocalAssetsRules.CanProject(account))return Result(LocalAssetsStatus.Rejected,"Selected character is not loaded");
         try
         {

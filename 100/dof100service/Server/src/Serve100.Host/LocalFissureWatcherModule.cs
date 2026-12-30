@@ -5,9 +5,9 @@ namespace Serve100.Host;
 
 public static class LocalFissureWatcherModule
 {
-    public static byte[] State(LocalFissureWatcherState state)
+    public static byte[] State(LocalFissureWatcherState state,byte level)
         =>LocalFissureWatcherPackets.State(LocalFissureWatcherRules.Missions.Select(row=>((byte)row.Id,
-            state.Progress.GetValueOrDefault(row.Id),LocalFissureWatcherRules.Claimable(state,row),state.Claimed.Contains(row.Id))).ToArray());
+            state.Progress.GetValueOrDefault(row.Id),LocalFissureWatcherRules.Claimable(state,row,level),state.Claimed.Contains(row.Id))).ToArray());
 
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes)
     {
@@ -22,7 +22,7 @@ public static class LocalFissureWatcherModule
         try
         {
             return (await session.SubmitAsync(new LocalFissureWatcherQuery(),token)).Outcome
-                is LocalFissureWatcherOutcome {Result:LocalFissureWatcherStatus.Unchanged} outcome?State(outcome.State):template;
+                is LocalFissureWatcherOutcome {Result:LocalFissureWatcherStatus.Unchanged} outcome?State(outcome.State,outcome.Account.Selected!.Level):template;
         }
         catch(NotSupportedException){return template;}
     }
@@ -45,7 +45,7 @@ public static class LocalFissureWatcherModule
                 foreach(var (opcode,body) in LocalActivityNotices.Rewards(before,after))await Send(0,opcode,body);
             }
             // 没有抓到领取失败的应答，失败时只回当前状态。
-            if(outcome.State.Version.Length!=0)await Send(0,LocalFissureWatcherPackets.StateOpcode,State(outcome.State));
+            if(outcome.State.Version.Length!=0)await Send(0,LocalFissureWatcherPackets.StateOpcode,State(outcome.State,outcome.Account.Selected!.Level));
             return new("LocalFissureWatcher"+outcome.Result,outcome.Reason);
             ValueTask Send(byte cls,ushort opcode,byte[] body)
                 =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,cls,opcode,packet.Sequence,body),token);

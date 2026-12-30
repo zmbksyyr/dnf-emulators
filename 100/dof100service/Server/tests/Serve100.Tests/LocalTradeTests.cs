@@ -55,7 +55,7 @@ internal static partial class LocalTradeTests
         await store.ReleaseOwnerAsync(account.OwnerGuid,default);
     }
 
-    private static GameSession Session(SqliteStateStore store,string name)=>new(8,new LocalTradeExecutor(
+    private static GameSession Session(SqliteStateStore store,string name)=>new(8,new LocalTradeExecutor(store,
         new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new LocalEntryTests.SyntheticTemplates())))){Account=name};
 
     internal static async Task<LocalCharacter> Login(GameSession session)
@@ -286,7 +286,17 @@ internal static partial class LocalTradeTests
         foreach(var side in new[]{seller,buyer})Check.Bytes([0,0],Received(side,0,16));
         Check.Equal(10u,Assets(seller).Items.Single().Count);Check.True(Assets(buyer).Items.IsEmpty);
         await Open();
+        // 带整理锁的物品也能交易；锁留在原主人剩下的那一堆上，不跟着走。
+        await seller.SubmitAsync(new LocalItemProtectionCommand(0,121,LocalItemProtectionKind.PositionLock));
+        Check.True(Assets(seller).Items.Single().Attributes.NativeSortLocked);
         await Send(seller,19,Offer(121,110,4,3));
+        // 走路保存坐标只推进角色修订号，背包快照仍是旧修订号；准备和成交都不能因此失败。
+        async Task Walk(GameSession who,ushort x)
+        {
+            await who.SubmitAsync(new LocalPositionCommand(x,240,5));
+            Check.True(!Assets(who).Current(who.Snapshot.Get<LocalAccountSnapshot>()!));
+        }
+        await Walk(seller,460);await Walk(buyer,470);
         await State(seller,5);
         await Send(seller,19,Offer(121,110,1,4));Check.Bytes(LocalAssetsPackets.MoveRejected(0,4),Received(seller,1,19));
         await Send(buyer,19,Offer(0,0,250,0));Check.Bytes(LocalTradePackets.Gold(250),Received(seller,0,15));
@@ -304,11 +314,13 @@ internal static partial class LocalTradeTests
         await State(buyer,0);Check.True(Notice(seller,17,LocalTradePackets.State(a.Id,5)));
         await State(buyer,5);Check.True(Notice(buyer,642,[]));
         await State(buyer,1);Check.True(await world.InTradeAsync(seller,default));Check.Equal(1000L,Assets(seller).Gold);
+        await Walk(seller,480);await Walk(buyer,490);
         await State(seller,1);
         foreach(var side in new[]{seller,buyer})
         {
             Check.True(!await world.InTradeAsync(side,default));
-            Check.Bytes([0,0],Received(side,0,18));
+            // 买方收到的物品从 3 号交易格落到背包格；卖方只收金币，没有行。
+            Check.Bytes(LocalTradePackets.Finished(side==buyer?[(3,Assets(buyer).Items.Single().Slot)]:[]),Received(side,0,18));
             Check.Bytes(LocalAssetsModule.BagPacket(Assets(side)),Received(side,0,13));
         }
         void Verify(GameSession left,GameSession right)
@@ -317,6 +329,7 @@ internal static partial class LocalTradeTests
             var kept=Assets(left).Items.Single();var got=Assets(right).Items.Single();
             Check.Equal(6u,kept.Count);Check.Equal(4u,got.Count);Check.Equal(source.InstanceId,kept.InstanceId);
             Check.True(got.InstanceId!=kept.InstanceId&&got.Template.TemplateId==110);
+            Check.True(kept.Attributes.NativeSortLocked&&!got.Attributes.NativeSortLocked);
         }
         Verify(seller,buyer);
         await Send(buyer,24,[5]);Check.Bytes([0,17,0],Received(buyer,1,24));

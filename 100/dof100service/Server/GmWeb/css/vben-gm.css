@@ -105,11 +105,10 @@ body.vben-gm .tool-navigation[hidden] {display:none!important}
 #gm-vben :where(#detail) [data-panel]:not([hidden]):not([data-panel=overview]) {
     background:hsl(var(--card));border:1px solid hsl(var(--vben-border));border-radius:calc(var(--radius) + 4px);padding:16px;
 }
-body.vben-gm :is(#detail,dialog) button:is(.write,.primary,[type=submit]):not(:disabled) {
+body.vben-gm :is(#detail,section:where([data-gm-modal])) button:is(.write,.primary,[type=submit]):not(:disabled) {
     background:#216de2;border-color:#216de2;color:white;
 }
-body.vben-gm dialog {border:1px solid var(--vb-line);box-shadow:var(--shadow-float)}
-body.vben-gm dialog::backdrop {background:#070b175c;backdrop-filter:blur(2px)}
+body.vben-gm section:where([data-gm-modal]) {border:1px solid var(--vb-line);box-shadow:var(--shadow-float)}
 @media(max-width:1350px) {
     #gm-vben .operation-context .operation-character-meta,#gm-vben .tool-header #status,
     #gm-vben .tool-header #gm-transfer-open {display:none}
@@ -183,11 +182,11 @@ body.vben-gm .arad-value-dialog button {border-radius:7px}
 }
 /* 保留原表单的布局与可见性。形状、配色、字号、焦点等交由 Vben 的 buttonVariants。 */
 #gm-vben #content button.vb-control, #gm-vben .tool-header button.vb-control,
-body.vben-gm dialog button.vb-control.vb-control {
+body.vben-gm section:where([data-gm-modal]) button.vb-control.vb-control {
     color:revert-layer;background:revert-layer;border:revert-layer;border-radius:revert-layer;
     font:revert-layer;box-shadow:revert-layer;transition:revert-layer;transform:none;
     cursor:pointer;
 }
-body.vben-gm dialog button.vb-control:disabled,#gm-vben button.vb-control:disabled {cursor:default}
+body.vben-gm section:where([data-gm-modal]) button.vb-control:disabled,#gm-vben button.vb-control:disabled {cursor:default}
 #gm-vben #content #stack-search>button.vb-control {min-height:36px;padding-inline:14px}
 @media(max-width:540px){#gm-vben #content #stack-search>button.vb-control {padding-inline:6px}}

@@ -149,23 +149,28 @@ public sealed partial class SqliteStateStore
         }
     }
 
+    private static (LocalRewardReceipt Receipt,byte[] Bytes,(uint? Monster,bool Boss) Facts) EncodeReceipt(LocalRewardReceipt receipt)
+        =>(receipt,JsonSerializer.SerializeToUtf8Bytes(receipt,StoredReceiptConverter.Options),SqliteReceiptIndex.Inspect(receipt));
+
     private static void AppendReceipts(SqliteConnection db,SqliteTransaction tx,long character,
         ImmutableDictionary<string,LocalRewardReceipt> values,ImmutableArray<string> keys,CancellationToken token)
     {
         if(keys.IsEmpty)return;
+        AppendEncodedReceipts(db,tx,character,keys.Select(key=>EncodeReceipt(values[key])),token);
+    }
+    private static void AppendEncodedReceipts(SqliteConnection db,SqliteTransaction tx,long character,
+        IEnumerable<(LocalRewardReceipt Receipt,byte[] Bytes,(uint? Monster,bool Boss) Facts)> entries,CancellationToken token)
+    {
         using var index=SqliteReceiptIndex.Writer(db,tx);
         using var insert=db.StoreCommand();insert.Transaction=tx;
         insert.CommandText="INSERT INTO local_receipt_entries VALUES($id,$key,CAST($value AS TEXT))";
         insert.Parameters.AddWithValue("$id",character);
         var key=insert.Parameters.Add("$key",SqliteType.Text);
         var json=insert.Parameters.Add("$value",SqliteType.Blob);
-        foreach(string name in keys)
+        foreach(var (receipt,bytes,facts) in entries)
         {
             token.ThrowIfCancellationRequested();
-            key.Value=name;
-            var receipt=values[name];
-            var facts=SqliteReceiptIndex.Inspect(receipt);
-            var bytes=JsonSerializer.SerializeToUtf8Bytes(receipt,StoredReceiptConverter.Options);
+            key.Value=receipt.Key;
             json.Value=bytes;
             if(insert.ExecuteNonQuery()!=1)throw new InvalidDataException("Missing permanent reward receipt");
             SqliteReceiptIndex.Add(index,character,receipt,bytes,facts);

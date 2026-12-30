@@ -37,11 +37,17 @@ public static class LocalWiseDnfLifeModule
     public static async Task<RouteResult> HandleAsync(WirePacket packet,RouteContext context,byte[] accepted,CancellationToken token)
     {
         var request=Read(packet.Body);
+        if(!LocalFestivalCalendar.Active(2585))
+        {
+            bool query=request.Action==LocalWiseDnfLifeAction.Refresh;
+            await Send(1,1873,query?accepted:[0,1,0,0,0,0,0,0]);
+            return new(query?"NativeLoginQueryAccepted":"NativeLoginQueryRejected","event=2585 closed");
+        }
         var outcome=await Submit(context.Session,request,token);
         bool rejected=outcome is {Result:LocalWiseDnfLifeStatus.Rejected};
         await Send(1,1873,rejected?[0,1,0,0,0,0,0,0]:accepted);
         if(rejected&&request.Action==LocalWiseDnfLifeAction.SelectBuff&&request.First is >0 and <=LocalWiseDnfLifeRules.Buffs)
-            await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+            await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(
                 (request.First==LocalWiseDnfLifeRules.SetBuff?"“获得指定套装”增益次数不足，套装选择已保存。":"该增益次数不足。")
                 +$"在畅玩探索领取第 {string.Join('、',LocalWiseDnfLifeRules.BuffLevels(request.First))} 级奖励各得 1 次。"));
         if(outcome is {BeforeAssets:{} before,Assets:{} after})
@@ -52,10 +58,10 @@ public static class LocalWiseDnfLifeModule
         ValueTask Send(byte cls,ushort opcode,byte[] body)
             =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,cls,opcode,packet.Sequence,body),token);
     }
-    /// <summary>进图扣了增益次数后，把剩余次数刷给客户端。</summary>
+    /// <summary>对应史诗落地扣次后，把剩余次数刷给客户端。</summary>
     public static async ValueTask ProjectAsync(RouteContext context,ushort sequence,CancellationToken token)
     {
-        if(await Submit(context.Session,new(LocalWiseDnfLifeAction.Refresh,0,0),token) is {Reason:null} outcome)
+        if(LocalFestivalCalendar.Active(2585)&&await Submit(context.Session,new(LocalWiseDnfLifeAction.Refresh,0,0),token) is {Reason:null} outcome)
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2035,sequence,
                 State(outcome.State,checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds()))),token);
     }

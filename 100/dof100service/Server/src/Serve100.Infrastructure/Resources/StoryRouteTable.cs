@@ -29,6 +29,11 @@ internal static class StoryRouteTable
         =>ByDungeon[id].FirstOrDefault(row=>quests.Contains(row.Quest)&&row.First==first
             &&(row.Maze is null||row.Maze==maze));
 
+    // 同一任务可能有两份路线，较短的一份只记到第二层。换层顺序取最完整的那份。
+    internal static uint[] Layers(StoryRoute route,uint map)
+        =>ByDungeon[route.Dungeon].Where(row=>row.Quest==route.Quest&&row.First==route.First&&row.Maze==route.Maze)
+            .SelectMany(row=>row.Maps).Where(group=>group[0]==map).MaxBy(group=>group.Length)?[1..]??[];
+
     internal static bool BattleTarget(StoryRoute route,uint map)
         =>route.BattleBoss!=0&&Table.Casts.TryGetValue(map,out var cast)
             &&cast.Any(m=>m[0]==route.BattleBoss&&m[1]==3&&m[2]==1);

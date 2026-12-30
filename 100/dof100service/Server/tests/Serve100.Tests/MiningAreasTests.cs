@@ -72,6 +72,16 @@ internal static class MiningAreasTests
         Check.Equal((byte)0,state.SpecialClaimed[0]);
         Check.Equal((byte)0,state.SpecialReady[0]);
         Check.Equal(stamp+18*3600+1080,state.SpecialDue[0]);
+        state.Apply(new(7,0));
+        state.FurnaceCount=3;
+        double stored=state.Stored;
+        state.Settle(start.AddHours(18).AddSeconds(-60));
+        Check.Throws<InvalidDataException>(()=>state.Apply(new(7,0)));
+        Check.Equal(3,state.FurnaceCount);
+        Check.Equal((long)stamp+18*3600,state.LastSettled);
+        state.Settle(start.AddHours(18));
+        Check.Equal(stored,state.Stored);
+        Check.Throws<InvalidDataException>(()=>state.Apply(new(7,0)));
         var old=new LocalMiningState {Day=state.Day,LastSettled=state.LastSettled,Stored=2.5};
         old.Settle(start.AddHours(18).AddSeconds(1081));
         Check.Equal((byte)1,old.SpecialReady[0]);

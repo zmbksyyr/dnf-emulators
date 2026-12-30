@@ -31,7 +31,7 @@ public static class LocalRandomBoxModule
             var frames=new List<byte[]>{PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,1122,packet.Sequence,reply)};
             if(outcome.Result is LocalRandomBoxStatus.Rejected or LocalRandomBoxStatus.PersistenceFailure)
                 frames.Add(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,packet.Sequence,
-                    LocalServerNoticePackets.Announcement(LocalUseItemRules.Notice(outcome.Reason))));
+                    LocalServerNoticePackets.SystemLine(LocalUseItemRules.Notice(outcome.Reason))));
             if(outcome.Assets is {} assets)
             {
                 if(Serve100.Protocol.Native.NativeGameCodec.Enabled && outcome.Result==LocalRandomBoxStatus.Opened

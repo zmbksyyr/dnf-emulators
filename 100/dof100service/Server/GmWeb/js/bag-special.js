@@ -12,11 +12,9 @@
             return tile;
         };
         const shortcut=(name,label,run)=>{
-            const button=inventoryNode("button",undefined,"bag-icon "+name);
-            button.type="button";
+            const button=window.GmUI.button("",run,"bag-icon "+name);
             button.setAttribute("aria-label",label);
             button.title=label;
-            button.onclick=run;
             stage.append(button);
         };
         if(tab===1){

@@ -170,9 +170,10 @@ public static class LocalEquipmentEmblemRules
             LocalEmblemRules.RequireEmblemSource(source,now);
             if(!LocalEmblemRules.Matches(types[row.Socket],catalog.EmblemColor(source.Template.TemplateId)))
                 throw new InvalidDataException("Emblem color does not match the equipment socket");
-            if(BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(FirstEmblemOffset+row.Socket*4,4))>=0)
-                throw new InvalidDataException("Equipment socket already holds an emblem");
-            BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(FirstEmblemOffset+row.Socket*4,4),checked((int)source.Template.TemplateId));
+            var socket=raw.AsSpan(FirstEmblemOffset+row.Socket*4,4);
+            if(BinaryPrimitives.ReadUInt32LittleEndian(socket)==source.Template.TemplateId)
+                throw new InvalidDataException("Equipment socket already holds this emblem");
+            BinaryPrimitives.WriteUInt32LittleEndian(socket,source.Template.TemplateId);
             debits[source.InstanceId]=debits.TryGetValue(source.InstanceId,out var used)
                 ?(source,checked(used.Count+1)):(source,1);
         }

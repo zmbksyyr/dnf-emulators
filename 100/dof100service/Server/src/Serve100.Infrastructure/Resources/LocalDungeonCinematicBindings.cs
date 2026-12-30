@@ -86,6 +86,7 @@ internal sealed partial class LocalDungeonCinematicBindings(PvfResourceProvider 
             if(route is not null)
             {
                 room=StoryRouteTable.ProjectFriends(route,room);
+                if(BindStageChain(definition,room,route) is {} chain)return chain;
                 if(room.CinematicLayer is {IndependentStage:true} battle)
                     return room with {CinematicLayer=StoryRouteTable.ProjectFriends(route,battle)};
                 if(quests?.Get(route.Quest) is {} quest&&LocalQuestRoute.MatchesClearMap(quest,definition.Id,route.Target))
@@ -118,7 +119,8 @@ internal sealed partial class LocalDungeonCinematicBindings(PvfResourceProvider 
         if(rooms.SequenceEqual(definition.Rooms))return definition;
         var rules=rooms.SelectMany(r=>r.CinematicDestroys.Select(rule=>$"{r.X},{r.Y},{r.MapId}:{rule}"));
         var stages=rooms.Where(r=>r.CinematicLayer is {IndependentStage:true} or {SharedDestination:true}).Select(r=>
-            $"{r.MapId}>{r.CinematicLayer!.MapId}:{_transitions.GetValueOrDefault(r.MapId)}:{string.Join(',',r.TransitionDeaths)}:{string.Join(',',r.CinematicLayer.CinematicDestroys)}");
+            $"{r.MapId}>{r.CinematicLayer!.MapId}:{_transitions.GetValueOrDefault(r.MapId)}:{string.Join(',',r.TransitionDeaths)}:{string.Join(',',r.CinematicLayer.CinematicDestroys)}"
+            +string.Concat(LocalDungeonNavigation.Stages(r.CinematicLayer).Skip(1).Select(s=>$">{s.MapId}:{_transitions.GetValueOrDefault(s.MapId)}:{string.Join(',',s.CinematicDestroys)}")));
         return definition with {Rooms=rooms,Start=rooms.Single(r=>r.X==definition.Start.X&&r.Y==definition.Start.Y),
             ResourceHash=Hash(definition.ResourceHash+"\n"+string.Join('\n',rules.Concat(stages)))};
     }
@@ -188,6 +190,10 @@ internal sealed partial class LocalDungeonCinematicBindings(PvfResourceProvider 
         {
             string text=trigger.Groups[1].Value;
             var start=All(text,@"\A\s*(?:\[LIMIT\]\s*1\s*)?\[ON START MAP\]\s*\[DO BEHAVIOR\]\s*\[ME\]\s*(\d+)\s*\z");
+            // ON START MAP 的延时只改变播放时机。和立即播放一样，电影可按生成行
+            // 显式销毁可见演员。没有 ON START MAP 的 LIMIT 延时仍只接隐藏销毁。
+            if(start.Count==0)
+                start=All(text,@"\A\s*(?:\[LIMIT\]\s*1\s*)?\[ON START MAP\]\s*\[DELAY DO BEHAVIOR\]\s*\[ME\]\s*(\d+)\s+\d+\s*\z");
             if(start.Count==0&&route is not null&&room.IndependentStage)
             {
                 var escort=All(text,@"\A\s*\[ON START MAP\]\s*\[WHICH\]\s*\[MONSTER\]\s*\[CHECKUP\]\s*\[IS INDEX\]\s*(\d+)\s*\[/IS INDEX\]\s*\[/CHECKUP\]\s*\[DO BEHAVIOR\]\s*\[ME\]\s*(\d+)\s*\[DO BEHAVIOR\]\s*\[CHECKUP OBJECT\]\s*\d+\s*\z");
@@ -222,7 +228,8 @@ internal sealed partial class LocalDungeonCinematicBindings(PvfResourceProvider 
                 behavior=int.Parse(hpCinematic[0].Groups[3].Value);
             }
             else if(startCinematic.Count==1)behavior=int.Parse(startCinematic[0].Groups[1].Value);
-            else behavior=characterEntry??delayedEntry??int.Parse(start[0].Groups[1].Value);
+            else if((characterEntry??delayedEntry) is {} entry)behavior=entry;
+            else if(!int.TryParse(start[0].Groups[1].Value,out behavior))continue;
             if(behavior>=behaviors.Count)continue;
             string pattern=characterEntry is not null
                 ?@"\A\s*\[CINEMATIC\]\s*(\d+)\s*\[NAME HIDE ON\]\s*\z"

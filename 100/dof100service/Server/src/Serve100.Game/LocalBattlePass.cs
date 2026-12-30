@@ -87,6 +87,10 @@ public static class LocalBattlePassRules
         var state=Bind(before.Premium.BattlePass,definition);
         if(request.Action>2||request.Tier>1||request.Level<1||request.Level>state.Level||request.Tier==1&&!state.Advanced)
             throw new InvalidDataException("Battle Pass reward qualification is not met");
+        // FreshRoot/GameServer.BattlePass.cs fe7b0a06. C1768 全领携带确认窗口所见等级及资格。
+        // 确认前若升级或取得高级资格，旧窗口不能少领等级，也不能顺带领取刚解锁的高级轨。
+        if(request.Action==1&&(request.Level!=state.Level||request.Tier!=(state.Advanced?1:0)))
+            throw new InvalidDataException("Battle Pass reward qualification is not met");
         if(request.Action==2)
         {
             // User-approved local test v1: one PVF threshold and one complete

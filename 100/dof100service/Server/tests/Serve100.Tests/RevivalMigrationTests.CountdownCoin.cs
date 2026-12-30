@@ -59,7 +59,7 @@ internal static partial class RevivalMigrationTests
         Check.Equal("Revived",(await session.SubmitAsync(new LocalCoinRevivalCommand(id))).Status);
         Check.Equal(0L,session.Snapshot.Get<LocalAssetsSnapshot>()!.Coin);
         Check.Equal("Rejected",(await session.SubmitAsync(buy)).Status);
-        Check.Equal("Dead",(await session.SubmitAsync(new LocalPlayerDeathCommand(810,218,0))).Status);
+        Check.Equal("Dead",(await session.SubmitAsync(new LocalPlayerDeathCommand(810,218,4096))).Status);
         // Same sequence in a new death cycle is a new purchase, never the old receipt.
         Check.Equal("CashBought",(await session.SubmitAsync(buy)).Status);
         Check.Equal(800L,session.Snapshot.Get<LocalAssetsSnapshot>()!.Cera);

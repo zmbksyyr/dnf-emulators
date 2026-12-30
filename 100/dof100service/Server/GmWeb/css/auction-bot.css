@@ -20,13 +20,7 @@
 .auction-bot .ab-add-row label{flex:0 1 112px}
 .auction-bot .ab-row-end{display:flex;justify-content:flex-end;gap:8px}
 .auction-bot .ab-table-wrap{overflow:auto;border:1px solid var(--line,#2b3140);border-radius:8px}
-.auction-bot .ab-table{width:100%;border-collapse:collapse;font-size:12.5px;min-width:1180px}
-.auction-bot .ab-table th,.auction-bot .ab-table td{padding:6px 8px;border-bottom:1px solid var(--line,#2b3140);text-align:left;vertical-align:middle;white-space:nowrap}
-.auction-bot .ab-table th{font-weight:600;color:var(--text-muted,#a2acc3);background:var(--thead,#1b202b);position:sticky;top:0}
-.auction-bot .ab-table tbody tr:last-child td{border-bottom:0}
 .auction-bot .ab-table input[type="number"]{width:76px}
-.auction-bot .ab-name{display:flex;flex-direction:column;gap:2px;min-width:170px;white-space:normal}
-.auction-bot .ab-name small{color:var(--text-faint,#8a8f9c)}
 .auction-bot .ab-table .ab-stat{color:var(--text-muted,#a2acc3)}
 .auction-bot .ab-table button{padding:3px 8px;font-size:12px}
 .auction-bot .ab-logs{margin:0;max-height:260px;overflow:auto;padding:10px 12px;border:1px solid var(--line,#2b3140);border-radius:8px;background:var(--input-bg,#10131a);font:12px/1.55 ui-monospace,Consolas,"Courier New",monospace;white-space:pre-wrap;word-break:break-word}

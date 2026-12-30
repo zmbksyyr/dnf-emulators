@@ -7,12 +7,17 @@ public sealed record RouteResult(string Outcome, string? Detail = null);
 public sealed record RouteContext(GameSession Session, Func<byte[], CancellationToken, ValueTask> SendAsync,
     Func<string,string?,ValueTask> RecordResultAsync)
 {
+    // 只包原始出口一次。with { SendAsync=... } 的暂存、过滤及 N13 转 N14 均在它之前执行。
+    public Func<byte[],CancellationToken,ValueTask> SendAsync {get;init;}
+        =LocalItemProtectionModule.WithLockReplay(Session,SendAsync);
     public int ChannelId { get; init; } = 19;
     /// <summary>TCP 对端地址；外网中继用它核对 UDP 来源 IP。</summary>
     public System.Net.IPEndPoint? RemoteEndPoint { get; init; }
     public bool NativePartyNotices { get; init; }
     public bool NativeChannelInformation { get; init; }
     public bool NativeTownProfile140 {get;init;}
+    // Only this connection's queued C143 can complete the full town bootstrap.
+    internal Func<bool>? TownBootstrapQueued {get;init;}
     // 仅绑定本次组队过门或结算请求。由提交成功的处理器在本人投影前调用。
     internal Func<ValueTask>? ForwardPartyTransitionAsync {get;init;}
     internal LocalGuildService? Guilds {get;init;}
@@ -65,8 +70,37 @@ public sealed class RouteRegistry
         try
         {
             var path=Environment.GetEnvironmentVariable("SERVE100_ROUTE_DUMP");
-            if(!string.IsNullOrEmpty(path))File.WriteAllLines(path,_handlers.Keys.Select(k=>$"{k.Transport} {k.Direction} {k.Class}/{k.Opcode}"));
+            if(!string.IsNullOrEmpty(path))
+            {
+                File.WriteAllLines(path,_handlers.Keys.Select(k=>$"{k.Transport} {k.Direction} {k.Class}/{k.Opcode}"));
+                // 只导出已装配的处理器类型。共用入口还有正文、背包和会话条件，链上出现不代表已执行。
+                File.WriteAllLines(path+".handlers.tsv",_handlers.Select(pair=>
+                    $"{pair.Key.Transport}\t{pair.Key.Direction}\t{pair.Key.Class}/{pair.Key.Opcode}\t{string.Join(" -> ",Chain(pair.Value))}")
+                    .Prepend("Transport\tDirection\tRoute\tHandlers"));
+            }
         }
+        catch(IOException){}
+    }
+    private static IEnumerable<string> Chain<T>(T root) where T:class
+    {
+        var seen=new HashSet<T>(ReferenceEqualityComparer.Instance);
+        IEnumerable<string> Walk(T node)
+        {
+            if(!seen.Add(node))yield break;
+            var type=node.GetType();
+            yield return type.FullName??type.Name;
+            foreach(var field in type.GetFields(System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Public))
+                if(typeof(T).IsAssignableFrom(field.FieldType)&&field.GetValue(node) is T next)
+                    foreach(string name in Walk(next))yield return name;
+        }
+        return Walk(root);
+    }
+    private static readonly string? ExecutorDump=Environment.GetEnvironmentVariable("SERVE100_ROUTE_DUMP");
+    private static int _dumped;
+    internal static void DescribeExecutors(ICommandExecutor root)
+    {
+        if(string.IsNullOrEmpty(ExecutorDump)||Interlocked.Exchange(ref _dumped,1)!=0)return;
+        try{File.WriteAllLines(ExecutorDump+".executors.txt",Chain(root));}
         catch(IOException){}
     }
     public bool TryGet(RouteKey key, out IFrameHandler handler) => _handlers.TryGetValue(key, out handler!);

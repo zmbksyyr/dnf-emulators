@@ -13,11 +13,14 @@ internal static partial class WisdomTests
         yield return("Wisdom base rates use only the dungeon extension and preserve the product pool",WisdomBaseRates);
         yield return("Wisdom entry and pillar deaths share SQL rollback replay pickup and cold-load contracts",Transactions);
         yield return("Wisdom potion C44 actual 13 PVF editions solo admissions reset and cold state",Potion);
+        yield return("Wisdom pursuit potions raise only their own dungeon encounters and keep separate entries",PursuitPotion);
         yield return("Wisdom native entry TCP missing stones notice funding admission and replay",AdmissionFeedbackTcp);
         yield return("Wisdom pillar releases its rewards only after ordinary monsters and every earlier phase over TCP",()=>NativeEntryOptionsTcp(false));
         yield return("Wisdom cleared TCP no-card result progresses once and all exit choices return",()=>FinishFeedbackTcp(false));
         yield return("Watcher of Crack clears on its real boss ignores the marker and retries for 27 stones over TCP",()=>FinishFeedbackTcp(true));
         yield return("Watcher of Crack shortage notice names the dungeon and unlimited passes stay in the bag",WatcherAdmission);
+        yield return("Watcher of Crack End Guide TCP charges gauge stones and fatigue once and rechecks retry",EndGuideAdmissionTcp);
+        yield return("Watcher of Crack End Guide TCP reserves one guest outside N29 and waits for both deaths in either order",EndGuideGuestTcp);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Actual Wisdom prepares all native maps phases product epic mythology pools and fixed outcomes",Actual);

@@ -52,7 +52,7 @@ public static class LocalAuctionModule
     {
         foreach(var route in inner)yield return route;
         var handler=new Handler(store);
-        foreach(ushort opcode in new ushort[]{182,183,184,185,186,187,188,189,334})
+        foreach(ushort opcode in new ushort[]{182,183,184,185,186,187,188,189,190,334})
         {
             BodyProbes.Register(opcode,handler);
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),handler);
@@ -102,6 +102,14 @@ public static class LocalAuctionModule
         return result;
     }
 
+    // S190：成功字节、U16 条数，每条 21 字节（类别、道具、数量、金币、点券、时间）。
+    public static byte[] History(IReadOnlyList<LocalAuctionLogRow> rows)
+    {
+        var writer=new PacketWriter().U8(1).U16(checked((ushort)rows.Count));
+        foreach(var row in rows)writer.U8((byte)row.Kind).U32(row.Template).U32(row.Quantity).U32(row.Gold).U32(row.Cera).U32(checked((uint)row.At));
+        return writer.Bytes();
+    }
+
     private static void Prices(Span<byte> row,LocalAuctionLot lot,long now,int bid,int unit,int hours)
     {
         BinaryPrimitives.WriteUInt32LittleEndian(row[bid..],lot.Bid>0?lot.Bid:lot.Opening>0?lot.Opening:uint.MaxValue);
@@ -126,7 +134,7 @@ public static class LocalAuctionModule
         item[65]=a.EnchantUpgradeCount;
     }
 
-    public static bool ValidLength(ushort opcode,ReadOnlySpan<byte> body)=>body.Length>0&&(opcode==334||body[0]<=1)&&opcode switch
+    public static bool ValidLength(ushort opcode,ReadOnlySpan<byte> body)=>opcode==190||body.Length>0&&(opcode==334||body[0]<=1)&&opcode switch
     {
         182=>body[0]==0?body.Length is 12 or 13:body.Length==6,
         183=>body.Length==(body[0]==0?37:28),
@@ -169,6 +177,7 @@ public static class LocalAuctionModule
             }
             switch(op)
             {
+                case 190:await Send(190,History(await store.AuctionLogAsync(actor.Id,token)));return new("LocalAuctionHistory");
                 case 182:
                 {
                     var price=await store.AuctionQuoteAsync(U32(1),token,mode==1);

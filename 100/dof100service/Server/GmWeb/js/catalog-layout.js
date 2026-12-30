@@ -15,99 +15,61 @@ window.GmCatalogLayout = (() => {
     }
     // 窗口、账号栏或日志高度变化后，按新的面积重新取一页。
     function onResize(box, changed) {
-        let timer = 0, last = "";
+        let last = "";
+        const resize = GmUI.debounce(changed,120);
         new ResizeObserver(() => {
             const now = box.clientWidth + "x" + box.clientHeight;
             if (!box.clientWidth || now === last) return;
             last = now;
-            clearTimeout(timer);
-            timer = setTimeout(changed, 120);
+            resize();
         }).observe(box);
     }
-    const tableOf = prefix => document.getElementById(prefix === "mail" ? "mail-records" : prefix + "-results").closest("table");
+    const tableOf = prefix => document.getElementById(prefix === "mail" ? "mail-records" : prefix + "-results");
     const boxOf = prefix => tableOf(prefix).closest(".inventory-table-wrap,.mail-table-wrap");
-    // 物品列表一行一件，扣掉表头后能放几行就取几件。
+    // 按实际表头和行高分页，拖动账号栏时重新计算。
     function size(prefix) {
         const box = boxOf(prefix), table = tableOf(prefix);
-        const height = box.clientHeight - table.tHead.offsetHeight -
+        const height = box.clientHeight - (table.querySelector(".vxe-table--header-wrapper")?.offsetHeight || 34) -
             [...box.children].reduce((sum, node) => sum + (node === table ? 0 : node.offsetHeight), 0);
         const rowVar = prefix === "mail" ? "--gm-mail-row-height" : "--gm-catalog-row-height";
-        const minimum = parseFloat(getComputedStyle(table).getPropertyValue(rowVar)) || (prefix === "mail" ? 60 : 42);
-        // 窄屏的物品行会分成两层，保留实际能完整显示的行数，避免末行操作被裁掉。
+        const style = getComputedStyle(table);
+        const minimum = parseFloat(style.getPropertyValue(rowVar)) || (prefix === "mail" ? 60 : 42);
         const rows = Math.max(1, Math.floor(height / minimum));
         box.style.setProperty("--row-height", Math.max(minimum, Math.floor(height / rows)) + "px");
         return Math.min(200, rows);
     }
 
     function pager(prefix, loadOffset) {
-        const byId = suffix => document.getElementById(prefix + "-" + suffix);
-        const prev = byId("prev"), next = byId("next"), status = byId("page");
-        const footer = status.parentElement;
         const scroller = boxOf(prefix);
-        if (prefix === "stack") scroller.closest(".inventory-layout").after(footer);
+        const stack = prefix === "stack";
+        const footer = stack ? scroller.querySelector(".mail-manager-footer") : GmUI.el("div");
+        if (stack) scroller.closest(".inventory-layout").after(footer);
+        else scroller.closest("[data-panel=mail]").querySelector(".mail-manager-footer").prepend(footer);
         footer.classList.add("gm-catalog-footer");
+        const pages = GmUI.pager(footer, {
+            label:stack ? "物品" : "邮件", prefix, edges:true, always:true, showCount:false, onPage:loadOffset
+        });
+        const count = GmUI.el("span", "gm-page-count");
+        if (stack) footer.append(count);
 
-        const form = document.createElement("form");
-        form.className = "gm-catalog-pager";
-        const label = prefix === "mail" ? "邮件" : "物品";
-        form.setAttribute("aria-label", label + "翻页");
-        form.innerHTML = `
-            <button type="button" class="gm-page-edge">首页</button>
-            <input type="number" inputmode="numeric" min="1" step="1" required
-                id="${prefix}-page-input" data-no-slider aria-label="${label}页码">
-            <button type="submit">跳转</button>
-            <button type="button" class="gm-page-edge">末页</button>`;
-        const [first, last] = form.querySelectorAll(".gm-page-edge");
-        const input = form.querySelector("input");
-        first.after(prev);
-        input.after(status);
-        last.before(next);
-        footer.prepend(form);
-        const count = document.createElement("span");
-        count.className = "gm-page-count";
-        if (prefix === "stack") footer.append(count);
-
-        let current, pages, pageSize;
-        function jump(page) {
-            if (page < 1 || page > pages || page === current) return;
-            loadOffset((page - 1) * pageSize);
+        // 保留首件位置。改变窗口、账号栏或行高后，以新的可见行数对齐页首。
+        let start = 0, pageSize = 0;
+        function fit() {
+            if (!pageSize || !scroller.clientWidth || !scroller.clientHeight) return;
+            const wanted = size(prefix);
+            if (wanted !== pageSize) loadOffset(Math.floor(start / wanted) * wanted);
         }
-        first.onclick = () => jump(1);
-        prev.onclick = () => jump(current - 1);
-        next.onclick = () => jump(current + 1);
-        last.onclick = () => jump(pages);
-        input.onfocus = () => input.select();
-        form.onsubmit = event => {
-            event.preventDefault();
-            jump(input.valueAsNumber);
-        };
-        function render(offset, size, total, query) {
-            pageSize = size;
-            current = Math.floor(offset / size) + 1;
-            pages = Math.max(1, Math.ceil(total / size));
-            input.max = String(pages);
-            input.value = String(current);
-            status.textContent = "/ " + pages + " 页";
-            status.setAttribute("aria-label", `第 ${current} 页，共 ${pages} 页`);
-            prev.disabled = first.disabled = current <= 1;
-            next.disabled = last.disabled = current >= pages;
-            input.disabled = form.querySelector("[type=submit]").disabled = pages <= 1;
-            if (prefix === "stack") {
+        onResize(scroller, fit);
+        return (offset, capacity, total, query) => {
+            start = offset;
+            pageSize = capacity;
+            pages.update(total,offset,capacity);
+            if (stack) {
                 count.textContent = (query ? "已筛选 · " : "") + total.toLocaleString() + " 件";
                 count.title = query ? `已按“${query}”筛选，点“重置”查看全部` : "";
             }
-            // 刚打开页面时布局可能还没定，取回来再核对一次。
             if (total && scroller.clientHeight) requestAnimationFrame(fit);
-        }
-        const fit = () => {
-            if (!scroller.clientWidth || !scroller.clientHeight) return;
-            const wanted = size(prefix);
-            if (pageSize && wanted !== pageSize) loadOffset(Math.floor((current - 1) * pageSize / wanted) * wanted);
         };
-        onResize(scroller, fit);
-        render(0, 1, 0);
-        pageSize = 0;
-        return render;
     }
 
     function syncBatch(snapshot = window.GmBatch?.snapshot()) {
@@ -115,24 +77,26 @@ window.GmCatalogLayout = (() => {
         for (const button of document.querySelectorAll("#stack-results .gm-add-item:not([aria-busy])")) {
             const row = snapshot.items.find(entry => entry.itemId === Number(button.dataset.itemId));
             button.title = row ? "清单数量 × " + row.count + "，点击继续添加" : "加入清单";
-            button.textContent = row ? "追加" : "清单";
+            button.classList.toggle("in-batch", !!row);
+            button.querySelector("span").textContent = row ? "追加" : "清单";
         }
     }
     document.addEventListener("gm:batch-changed", e => syncBatch(e.detail));
-    function addToBatch(item, quantity) {
+    function addToBatch(item, getCount) {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "gm-add-item secondary";
-        button.textContent = "清单";
+        const label = document.createElement("span");
+        label.textContent = "清单";
+        button.append(label);
         button.title = "加入清单";
         button.setAttribute("aria-label", item.name + " 加入清单");
         button.dataset.itemId = item.id;
         let pending = 0;
         button.onclick = async () => {
-            if (!quantity.reportValidity()) return;
-            const count = Number(quantity.value);
+            const count = getCount();
             pending++;
-            button.textContent = "…";
+            label.textContent = "…";
             button.title = "正在校验，仍可继续添加";
             button.setAttribute("aria-busy","true");
             try {

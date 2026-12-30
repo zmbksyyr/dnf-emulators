@@ -159,7 +159,7 @@ internal static class FateExchangeTcpTests
     private static async Task ExpectPurchaseFailureNotice(Socket socket,ushort sequence,CancellationToken token)
     {
         var notice=await Expected(socket,0,LocalServerNoticePackets.Opcode,sequence,token);
-        Check.Bytes(LocalServerNoticePackets.Announcement("购买失败：当前物品状态不满足操作条件，请重新确认物品数量及所在位置。"),notice.Body);
+        Check.Bytes(LocalServerNoticePackets.SystemLine("购买失败：当前物品状态不满足操作条件，请重新确认物品数量及所在位置。"),notice.Body);
     }
     private static async Task<WirePacket[]> Purchase(Socket socket,ushort sequence,CancellationToken token)
         =>[await Expected(socket,1,21,sequence,token),await Expected(socket,1,707,sequence,token),

@@ -50,7 +50,7 @@ public static class LocalLotteryModule
             var frames=new List<byte[]>{PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,27,packet.Sequence,reply)};
             if(outcome.Result is LocalLotteryStatus.Rejected or LocalLotteryStatus.PersistenceFailure)
                 frames.Add(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,packet.Sequence,
-                    LocalServerNoticePackets.Announcement(LocalUseItemRules.Notice(outcome.Reason))));
+                    LocalServerNoticePackets.SystemLine(LocalUseItemRules.Notice(outcome.Reason))));
             if(outcome.Assets is {} assets)
                 frames.Add(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,packet.Sequence,LocalAssetsModule.BagPacket(assets)));
             foreach(var frame in frames)await context.SendAsync(frame,token);

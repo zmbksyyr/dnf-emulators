@@ -78,6 +78,9 @@ async function check(browser) {
     await page.locator("#inventory-grid").getByText("佩剑8").waitFor();
     await page.click("[data-inventory-view=list]");
     await page.locator("#inventory-grid.is-list").getByText("佩剑8").waitFor();
+    assert(await page.locator("#inventory-grid.is-list .item-number").evaluate(el=>
+        el.textContent==="1" && el.offsetWidth>0 && el.getBoundingClientRect().right<=
+        el.closest(".inventory-tile").querySelector(".gm-item-icon").getBoundingClientRect().left));
     await page.click("[data-inventory-view=simulation]");
     await page.locator('.bag-window [data-inventory-key="3:12"][title*="佩剑8"]').waitFor();
     await page.locator(".wb-back").click();
@@ -86,7 +89,7 @@ async function check(browser) {
     await page.waitForFunction(()=>document.querySelector('.arad-metric[data-progress-action=set-sp] strong').textContent==="8");
     assert.deepEqual(reads.slice(4).sort(),["8/inventory","8/progress"]);
     const reset=page.locator('.progression-actions [data-progress-action="reset-skills"]');
-    assert.equal(await reset.isVisible(),false);
+    assert.equal(await reset.isVisible(),true, "成长功能在总览常驻，同时保留角色右键入口");
     await page.locator(".gm-target-role.active").click({button:"right"});
     await page.locator("#gm-target-menu").getByText("洗点",{exact:true}).click();
     await page.locator("#progression-submit:enabled").waitFor();
@@ -98,6 +101,11 @@ async function check(browser) {
     await page.evaluate(async()=>{await refresh(); await refresh();});
     assert.equal(await page.evaluate(()=>DNF100GMContext.getCharacter()),null);
     assert.equal(await page.locator("#tool-character").inputValue(),"");
+    await page.evaluate(()=>GmNavigation.routes.get('account-manager').click());
+    await page.locator('[data-panel="account-manager"]').waitFor({state:"visible"});
+    assert.equal(await page.locator('#workspace > #gm-targets').count(),0);
+    await page.evaluate(()=>GmNavigation.routes.get('stackables').click());
+    assert.equal(await page.locator('#content').isVisible(),false);
     assert.deepEqual(errors,[]);
     console.log("GM role data: lazy reads, overview simulation, grid & list, role switch + missing target PASS.");
 }

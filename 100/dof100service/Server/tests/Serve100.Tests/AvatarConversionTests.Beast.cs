@@ -56,7 +56,7 @@ internal static partial class AvatarConversionTests
         await server.StartAsync();using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);await socket.ConnectAsync(IPAddress.Loopback,server.GamePort);
         var before=f.Assets;await LocalEntryTests.Send(socket,507,Convert.FromHexString("41000000000000410000000100000000000000"),91);
         Check.Equal((byte)0,(await LocalEntryTests.ReadExpected(socket,1,507,91)).Body[0]);
-        Check.Bytes(LocalServerNoticePackets.Announcement("所选装扮不在该变更券的转换清单中，请核对券说明和目标装扮。"),
+        Check.Bytes(LocalServerNoticePackets.SystemLine("所选装扮不在该变更券的转换清单中，请核对券说明和目标装扮。"),
             (await LocalEntryTests.ReadExpected(socket,0,488,91)).Body);
         Check.True(LocalItemRules.SameAssets(before,await f.Store.ReadAssetsAsync(f.Account,default)));
     }

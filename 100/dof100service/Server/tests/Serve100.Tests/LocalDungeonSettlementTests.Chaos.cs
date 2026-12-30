@@ -81,8 +81,12 @@ internal static partial class LocalDungeonSettlementTests
         await Navigate(new LocalDungeonLoadedCommand(),LocalDungeonStatus.Loaded);
         Check.True(LocalChaosStory.Returned(f.Run));
         await Navigate(move with {Sequence=13},LocalDungeonStatus.Rejected);
-        CombatRejected(await Combat(f,Death((uint)(first+1),hero.Id)),"Aventus ordinary NPC kill");
-        foreach(int slot in new[]{2,3,1}){await Remove(slot);Pending();}
+        CombatRejected(await Combat(f,Death((uint)(first+1),ushort.MaxValue)),"Aventus unattributed NPC death");
+        // 玩家抢先打死结尾演员，与电影销毁同样零奖励退场。
+        var killed=(LocalDungeonCombatOutcome)f.Apply(await Combat(f,Death((uint)(first+1),hero.Id,rows:1))).Outcome!;
+        Check.True(killed.Result==LocalDungeonCombatStatus.Accepted&&killed.ExperienceAward==0&&killed.Drops.IsEmpty,killed.Reason??killed.Status);
+        Pending();
+        foreach(int slot in new[]{2,3}){await Remove(slot);Pending();}
         await Remove(4);
         Check.True(f.Run.DungeonCleared&&f.Account.Selected!.Gameplay.Quests.Active[quest.Id].Remaining is [0]);
         var cold=await f.Store.ReadAssetsAsync(f.Account,default);

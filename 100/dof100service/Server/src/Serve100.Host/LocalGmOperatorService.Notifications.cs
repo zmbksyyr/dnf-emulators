@@ -17,10 +17,7 @@ public sealed partial class LocalGmOperatorService
             {
                 await Send(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));
                 if(intent is LocalGmWisdomSupplyCommand&&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} bag)
-                {
                     await Send(13,LocalAssetsModule.BagPacket(bag));
-                    await LocalItemProtectionModule.ReplayLocksAsync(context,0,bag,ct);
-                }
                 return;
             }
             if(intent is LocalGmLevelGrantCommand or LocalGmExperienceGrantCommand)
@@ -83,7 +80,8 @@ public sealed partial class LocalGmOperatorService
                 if(!Current())throw new LocalEntryLeaseException();
                 return context.SendAsync(raw,ct);
             }
-            await project(context with {SendAsync=Send},timeout.Token);
+            await project(LocalItemGainNoticeModule.Attach(context with {SendAsync=Send}),timeout.Token);
+            LocalItemGainNoticeModule.Flush(session);
             return true;
         }
         catch(Exception error)

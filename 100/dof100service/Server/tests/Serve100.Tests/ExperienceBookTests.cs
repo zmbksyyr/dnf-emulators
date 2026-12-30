@@ -326,13 +326,13 @@ internal static partial class CommerceIntegrationTests
             using var socket=await f.Open();await Enter(socket);string path=Path.Combine(folder,"commerce.db");
             Sql(path,"CREATE TRIGGER reject_book BEFORE DELETE ON local_item_assets BEGIN SELECT RAISE(ABORT,'synthetic book debit rollback'); END");
             await Send(socket,30,[3,0],31);Check.Bytes([0,0,0],(await Expected(socket,1,30,31)).Body);
-            Check.Bytes(LocalServerNoticePackets.Announcement("道具保存失败，请稍后重试。"),(await Expected(socket,0,488,31)).Body);
+            Check.Bytes(LocalServerNoticePackets.SystemLine("道具保存失败，请稍后重试。"),(await Expected(socket,0,488,31)).Body);
             Check.Equal(0UL,f.Account.Selected!.Gameplay.Progression.Experience);Check.Equal(1,LocalItemRules.All(await f.Store.ReadAssetsAsync(f.Account,default)).Length);Sql(path,"DROP TRIGGER reject_book");
             byte[] nativeBook=[3,0,..new byte[14]];
             await Send(socket,30,nativeBook,32);await BookProjection(socket,32,true);Check.Equal(100UL,f.Account.Selected!.Gameplay.Progression.Experience);Check.Equal((byte)2,f.Account.Selected.Level);
             await Send(socket,30,nativeBook,32);await BookProjection(socket,32,false);Check.Equal(100UL,f.Account.Selected.Gameplay.Progression.Experience);
             await Send(socket,30,nativeBook,33);Check.Bytes([0,0,0],(await Expected(socket,1,30,33)).Body);
-            Check.Bytes(LocalServerNoticePackets.Announcement("暂时无法使用该道具，请确认物品栏位置、锁定状态和使用条件。"),(await Expected(socket,0,488,33)).Body);
+            Check.Bytes(LocalServerNoticePackets.SystemLine("暂时无法使用该道具，请确认物品栏位置、锁定状态和使用条件。"),(await Expected(socket,0,488,33)).Body);
         }
         await using(var f=await Fixture.Create(folder,experienceCatalog:catalog,items:catalog))
         {using var socket=await f.Open();await Enter(socket);Check.Equal(100UL,f.Account.Selected!.Gameplay.Progression.Experience);Check.Equal(0,LocalItemRules.All(await f.Store.ReadAssetsAsync(f.Account,default)).Length);}
@@ -363,7 +363,7 @@ internal static partial class CommerceIntegrationTests
             Check.Equal((ushort)61,f.Account.Selected.Gameplay.Progression.Tp);
             // No third copy exists: refusal keeps the committed balance.
             await Send(socket,30,request,33);Check.Bytes([0,0,0],(await Expected(socket,1,30,33)).Body);
-            Check.Bytes(LocalServerNoticePackets.Announcement("暂时无法使用该道具，请确认物品栏位置、锁定状态和使用条件。"),(await Expected(socket,0,488,33)).Body);
+            Check.Bytes(LocalServerNoticePackets.SystemLine("暂时无法使用该道具，请确认物品栏位置、锁定状态和使用条件。"),(await Expected(socket,0,488,33)).Body);
             Check.Equal((ushort)61,f.Account.Selected.Gameplay.Progression.Tp);
         }
         await using(var f=await Fixture.Create(folder,experienceCatalog:catalog,items:catalog))

@@ -10,10 +10,12 @@ internal static partial class LocalDungeonSettlementTests
     {
         yield return ("Classic raids waves, recovery and Prey flight allocation",ClassicRaidFieldTests.Run);
         yield return ("Classic raid both modes complete routes and commit one reward per run",ClassicRaidRoutes);
-        yield return ("Siroco raid PVF ordinary and guide two phases, tickets, controller ordering and SQLite reward receipts",SirocoRaid);
+        yield return ("prey-intercept-pvf",()=>ClassicRaidRoutes(true));
+        yield return ("Siroco hard raid follows its own floors, ticket, weekly limit, rewards and auction pool",()=>SirocoRaid(true));
+        yield return ("Siroco raid PVF ordinary and guide two phases, tickets, controller ordering and SQLite reward receipts",()=>SirocoRaid(false));
     }
 
-    private static async Task SirocoRaid()
+    private static async Task SirocoRaid(bool hardOnly)
     {
         using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),
             Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
@@ -22,15 +24,16 @@ internal static partial class LocalDungeonSettlementTests
         int count=0;
         for(uint id=100000231;id<=100000416;id++)
         {
-            if(!LocalSirocoRun.IsMap(id))continue;
+            if(!LocalSirocoRun.IsMap(id)||LocalSirocoRun.IsHard(id)!=hardOnly)continue;
             count++;
             var d=catalog.SirocoDungeon(id)??throw new InvalidDataException($"Missing Siroco {id}");
             Check.True(d is {Difficulty:2,PartyLimit:1,EntryFatigueCost:0,RoomFatigueCost:0,DisableExperience:true,
                 DisableDrops:true,DisableClearReward:true,UsesOrdinaryRewards:false});
             Check.Equal(LocalSirocoRun.RewardMap(id),d.SirocoRewards?.Dungeon==id);
             Check.True(catalog.OzmaGuideDungeon(id)==null&&catalog.OzmaNormalDungeon(id)==null);
-            int variants=id switch {100000236 or 100000392=>16,100000272 or 100000414=>7,
-                >=100000261 and <=100000264 or >=100000403 and <=100000406=>6,_=>1};
+            Check.Equal(LocalSirocoDamage.Symbol(id)!=0,d.Rooms.Single(r=>r.X==d.BossX&&r.Y==d.BossY).Monsters.Any(m=>LocalSirocoDamage.Controller(id,m)));
+            int variants=id switch {100000236 or 100000348 or 100000392=>16,100000272 or 100000370 or 100000414=>7,
+                >=100000261 and <=100000264 or >=100000359 and <=100000362 or >=100000403 and <=100000406=>6,_=>1};
             for(uint seed=0;seed<variants;seed++)
             {
                 var map=catalog.SirocoDungeon(id,seed)!;
@@ -39,22 +42,36 @@ internal static partial class LocalDungeonSettlementTests
                 if(variants>1)Check.Equal(1,path[^1].Monsters.Count(m=>m.NativeSpawnIndex==10000));
             }
         }
-        Check.Equal(60,count);
+        Check.Equal(hardOnly?31:60,count);
         var reset=new DateTimeOffset(2026,12,19,6,0,0,TimeSpan.FromHours(8));
         Check.True(LocalSirocoRun.WeeklyKey(reset,1)!=LocalSirocoRun.WeeklyKey(reset.AddSeconds(-1),1));
+        if(hardOnly)
+        {
+            Check.True(catalog.SirocoDungeon(100000549)==null);
+            var low=catalog.DrawSirocoAuction(_=>0);
+            var high=catalog.DrawSirocoAuction(total=>total-1);
+            Check.True(low.Length==1&&low[0].Template.TemplateId==490023443&&low[0].Opening>=100);
+            Check.True(high.Length==2&&high.All(lot=>lot.Template.TemplateId==490023032));
+            var trophy=catalog.Trophies.Pools[LocalSirocoRun.HardTicket];
+            Check.Equal(10001,trophy.Choices.Sum(c=>c.Weight));
+            Check.True(trophy.Choices.Where(c=>c.Sku>0).All(c=>catalog.Trophies.Offers.ContainsKey((uint)c.Sku)));
+            await Run(false,[100000343,100000346,100000345,100000344,100000350,100000354,100000353,100000357,100000358,100000374,
+                100000359,100000362,100000361,100000360,100000365,100000366,100000370,100000372,100000367],true);
+            return;
+        }
         await Run(false,[100000234,100000233,100000231,100000232,100000238,100000239,100000240,100000246,100000245,
             100000261,100000262,100000264,100000263,100000267,100000268,100000272,100000274,100000269]);
         await Run(true,[100000387,100000394,100000397,100000401,100000403,100000409,100000414,100000416,100000411]);
 
-        async Task Run(bool single,uint[] route)
+        async Task Run(bool single,uint[] route,bool hard=false)
         {
-            var f=await StormFixture("raid"+single);
+            var f=await StormFixture("raid"+single+hard);
             f.Run=LocalDungeonState.Empty;
             var channel=new LocalChannelState(LocalChannelKind.Siroco,true,LocalRaid.Spawn(LocalChannelKind.Siroco));
             var raid=LocalRaidState.Empty;
             byte ch=single?(byte)68:(byte)67;
-            uint ticket=single?LocalSirocoRun.GuideTicket:LocalSirocoRun.NormalTicket;
-            var create=new LocalRaidCommand(LocalRaidAction.Create,0,ch,Options:new(6,"Solo",single?(byte)1:(byte)0,0,0,7),AllocateNumber:()=>8);
+            uint ticket=new LocalSirocoRun(single,hard).Ticket;
+            var create=new LocalRaidCommand(LocalRaidAction.Create,0,ch,Options:new(6,"Solo",single?(byte)1:(byte)0,hard?(byte)1:(byte)0,0,7),AllocateNumber:()=>8);
             var nav=new LocalDungeonExecutor(f.Store,LocalTownResourceTests.ConnectionRoutes(),catalog,new FoundationExecutor(),f.Store);
             var combat=new LocalDungeonCombatExecutor(f.Store,f.Quests,new LocalGameplayRulesTests.ProgressionCatalog(),new Exp(),new FoundationExecutor(),true);
             var revival=new LocalRevivalExecutor(f.Store,new FoundationExecutor());
@@ -89,6 +106,7 @@ internal static partial class LocalDungeonSettlementTests
             Check.Equal("Created",(await Team(create)).Status);
             Check.Equal(2u,(await Team(new(LocalRaidAction.Query,0,ch))).TicketCount);
             Check.Equal("Starting",(await Team(new(LocalRaidAction.Start,0,ch))).Status);
+            Check.Equal(single,raid.Siroco!.SoloGateRanks.IsEmpty);
             Check.Equal("AdmissionUnavailable",(await Team(new(LocalRaidAction.Start,0,ch))).Status);
             Check.Equal(1u,LocalItemRules.All(f.Assets).Single().Count);
             await Dungeon(new LocalDungeonSelectCommand(route[0]),LocalDungeonStatus.Rejected);
@@ -113,6 +131,34 @@ internal static partial class LocalDungeonSettlementTests
                 {
                     if(room!=d.Start)await Dungeon(new LocalDungeonMoveCommand(room.X,room.Y),LocalDungeonStatus.RoomStarted);
                     await Dungeon(new LocalDungeonLoadedCommand(),LocalDungeonStatus.Loaded);
+                    if(id is >=100000231 and <=100000234 or 100000387)
+                    {
+                        uint symbol=single?203u:203u+(id-100000231);
+                        var report=new LocalSirocoDamageCommand(symbol,1);
+                        Check.True(await Fight(report with {Symbol=symbol==203?204u:203u}) is LocalSirocoDamageOutcome {Status:"Rejected"});
+                        bool boss=room.X==d.BossX&&room.Y==d.BossY;
+                        if(boss&&!single)
+                        {
+                            int index=Array.FindIndex(room.Monsters.ToArray(),m=>m is {Type:3,Dummy:false,BlocksRoom:true});
+                            var premature=Death(checked((ushort)(LocalDungeonNavigation.ActorBase(f.Run)+index)),f.Account.Selected!.Id);
+                            Check.True(await Fight(premature) is LocalDungeonCombatOutcome {Result:LocalDungeonCombatStatus.Rejected});
+                            var visit=f.Run;
+                            f.Run=visit with {SirocoGuardianRun=Guid.NewGuid()};
+                            Check.True(await Fight(premature) is LocalDungeonCombatOutcome {Result:LocalDungeonCombatStatus.Rejected});
+                            f.Run=visit with {SirocoGuardianRun=visit.RunId,StartedAtTimestamp=TimeProvider.System.GetTimestamp()-300*TimeProvider.System.TimestampFrequency};
+                            Check.True(await Fight(report) is LocalSirocoDamageOutcome {Status:"Rejected"});
+                            Check.True(await Fight(premature) is LocalDungeonCombatOutcome {Result:LocalDungeonCombatStatus.Rejected});
+                            var live=raid;
+                            raid=raid with {Timer=raid.Timer! with {Origin=f.Run.StartedAtTimestamp}};
+                            Check.Equal("ReturnExpired",(await Team(new(LocalRaidAction.Pulse,0,ch,raid.Key))).Status);
+                            raid=live;
+                            f.Run=visit;
+                        }
+                        Check.Equal(boss?"Guardian":"Rejected",((LocalSirocoDamageOutcome)await Fight(report)).Status);
+                        if(boss)Check.True(await Fight(report) is LocalSirocoDamageOutcome {Status:"Guardian"});
+                        if(boss)Check.Equal(!single,f.Run.SirocoGuardianRun==f.Run.RunId);
+                        Check.True(!f.Run.DungeonCleared&&!raid.Siroco!.Cleared.Contains(id));
+                    }
                     ushort first=LocalDungeonNavigation.ActorBase(f.Run);
                     for(int i=0;i<room.Monsters.Length;i++)
                     {
@@ -126,7 +172,7 @@ internal static partial class LocalDungeonSettlementTests
                             if(single)Check.True(await Fight(death) is LocalDungeonCombatOutcome {Result:LocalDungeonCombatStatus.Deferred});
                             Check.True(await Fight(new LocalSirocoDamageCommand(229,10000)) is LocalSirocoDamageOutcome {Next:null});
                             Check.True(await Fight(new LocalSirocoDamageCommand(227,9000)) is LocalSirocoDamageOutcome {Next:not null});
-                            Check.True(await Fight(new LocalSirocoDamageCommand(227,8999)) is LocalSirocoDamageOutcome {Next:null});
+                            Check.True(await Fight(new LocalSirocoDamageCommand(227,8999)) is LocalSirocoDamageOutcome {Next.SirocoDamage:9000});
                             Check.True(await Fight(new LocalSirocoDamageCommand(227,10000)) is LocalSirocoDamageOutcome {Next:not null});
                             Check.True(!f.Run.DungeonCleared);
                             if(single)death=new LocalSirocoDrainCommand(f.Run.RunId);
@@ -147,6 +193,11 @@ internal static partial class LocalDungeonSettlementTests
                     }
                 }
                 Check.True(progress.Add(id)&&f.Run.DungeonCleared&&raid.Siroco!.Cleared.SetEquals(progress),$"No clear for {id}");
+                if(id is >=100000231 and <=100000234)
+                {
+                    Check.Equal(progress.Count,raid.Siroco!.SoloGateRanks[(int)(id-100000231)]);
+                    Check.True(await Fight(new LocalSirocoDamageCommand(203u+(id-100000231),1)) is LocalSirocoDamageOutcome {Status:"Rejected"});
+                }
                 Check.Equal(raid.LastRun,f.Run.RunId);
                 Check.True(f.Assets.Receipts.ContainsKey(LocalSirocoRun.Key(f.Run.RunId)));
                 Check.Equal(raid.Finished,f.Assets.Receipts.ContainsKey(LocalSirocoRun.DailyKey(DateTimeOffset.UtcNow)));
@@ -167,6 +218,14 @@ internal static partial class LocalDungeonSettlementTests
             Check.True(bag.Receipts.ContainsKey(LocalSirocoRun.DailyKey(DateTimeOffset.UtcNow)));
             Check.Equal("Left",(await Team(new(LocalRaidAction.Leave,0,ch,f.Account.Selected!.Id))).Status);
             Check.Equal("Rejected",(await Team(create)).Status);
+            Check.Equal(hard,bag.Receipts.ContainsKey(LocalSirocoRun.HardWeeklyKey(DateTimeOffset.UtcNow)));
+            if(hard)
+            {
+                // 次日困难仍不能进，普通还剩一次。
+                var tomorrow=DateTimeOffset.UtcNow;
+                var next=bag with {Receipts=bag.Receipts.Remove(LocalSirocoRun.DailyKey(tomorrow))};
+                Check.True(!new LocalSirocoRun(false,true).CanClear(next,tomorrow)&&new LocalSirocoRun(false).CanClear(next,tomorrow));
+            }
         }
 
     }

@@ -374,7 +374,7 @@ internal static partial class CommerceIntegrationTests
                     ?"CEDED3B0BDA3202D20B0ACC0D7C5B5":"B0B5BADACAA5D5BDD6AECBDDBBD8203A20B9E2BDA3")).Bytes();
             await Send(socket,205,Use(low,book),1880);
             Check.Bytes([0,17,0],(await Expected(socket,1,205,1880)).Body);
-            Check.Bytes(LocalServerNoticePackets.Announcement("该增幅书要求装备至少55级，当前装备为50级，未消耗增幅书。"),
+            Check.Bytes(LocalServerNoticePackets.SystemLine("该增幅书要求装备至少55级，当前装备为50级，未消耗增幅书。"),
                 (await Expected(socket,0,488,1880)).Body);
             Check.True(LocalItemRules.SameAssets(before,await ReadSaved()));
             await Send(socket,205,Use(eligible,8238),1881);

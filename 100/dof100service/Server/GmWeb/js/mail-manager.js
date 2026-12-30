@@ -1,11 +1,6 @@
 const mailView={owner:null,rows:[],selected:new Set(),filter:"all",offset:0,matched:0,sequence:0,loading:false,error:"",deletion:null,scope:"current",account:"",key:""};
 const mailEl=id=>document.getElementById(id);
-function mailNode(tag,text,css){
-    const node=document.createElement(tag);
-    if(text!==undefined)node.textContent=text;
-    if(css)node.className=css;
-    return node;
-}
+const mailNode=window.GmUI.textEl;
 function mailState(row){
     if(row.cancelled)return "cancelled";
     if(row.deleted)return "deleted";
@@ -64,14 +59,6 @@ window.updateMailControls=function(){
 let renderMailPager;
 document.addEventListener("DOMContentLoaded",()=>{
     const panel=document.querySelector("[data-panel=mail]");
-    const pager=mailNode("div");
-    pager.innerHTML='<button type="button" id="mail-prev" class="secondary">上一页</button><span id="mail-page"></span><button type="button" id="mail-next" class="secondary">下一页</button>';
-    panel.querySelector(".mail-manager-footer").prepend(pager);
-    const header=mailEl("mail-select-all").closest("th");
-    header.before(mailNode("th","序号","mail-ordinal"));
-    const label=mailNode("label",undefined,"mail-select-label");
-    label.append(mailEl("mail-select-all"),"全选");
-    header.append(label);
     panel.querySelector(".mail-footnote").textContent=window.GmCopy?.active
         ?"全选包含筛选后的其他页。删除未领取的邮件会同时丢弃附件和金币。单次最多删除 100 封。"
         :"全选包含筛选后的其他页，跳过收藏及受保护邮件。支持在线和离线删除。单次最多删除 100 封。";
@@ -111,19 +98,18 @@ function renderMail(){
     const allowed=new Set(matches.filter(mailSelectable).map(mailRowKey));
     for(const id of mailView.selected)if(!allowed.has(id))mailView.selected.delete(id);
     renderMailPager?.(offset,size,matches.length);
-    list.replaceChildren();
+    list.style.setProperty("--gm-row-offset",offset);
     const deleted=mailView.rows.filter(row=>row.deleted).length;
     mailEl("mail-total-count").textContent=mailView.rows.length-deleted;
     mailEl("mail-deleted-count").textContent=deleted;
     for(const key of ["pending","claimed"])mailEl("mail-"+key+"-count").textContent=mailView.rows.filter(row=>mailState(row)===key).length;
     if(mailView.loading||mailView.error||!rows.length){
-        const tr=mailNode("tr"),td=mailNode("td",undefined,"mail-empty"),noAccount=mailView.scope==="account"&&!mailView.account;
-        td.colSpan=8;
+        const td=mailNode("div",undefined,"mail-empty"),noAccount=mailView.scope==="account"&&!mailView.account;
         td.append(mailNode("strong",mailView.loading?"正在读取邮件…":mailView.error?"邮件读取失败":noAccount?"请选择账号":mailView.rows.length?"没有匹配的邮件":mailView.scope==="all"?"全服暂无邮件记录":mailView.scope==="account"?"该账号暂无邮件记录":"暂无邮件"),
             mailNode("p",mailView.error||(mailView.loading?"请稍候":noAccount?"选择账号后查看该账号下所有角色的邮件记录。":mailView.rows.length?"试试其他状态或清空搜索条件。":"从发放物品或暖暖搭配房发送后，可在这里查看。")));
-        tr.append(td);list.append(tr);
-    }else for(const [index,row] of rows.entries()){
-        const tr=mailNode("tr"),pick=mailNode("td"),attachment=mailNode("td"),state=mailNode("td"),action=mailNode("td");
+        GmUI.setRows(list,[],td);
+    }else GmUI.setRows(list,rows.map(row=>{
+        const state=mailNode("span"),action=mailNode("span");
         const checkbox=mailNode("input"),group=mailNode("div",undefined,"mail-attachment"),info=mailNode("div");
         checkbox.type="checkbox";
         const rowKey=mailRowKey(row);
@@ -134,33 +120,33 @@ function renderMail(){
             if(!mailSelectable(row))return;
             if(mailView.selected.delete(rowKey))checkbox.checked=false;
             else{mailView.selected.add(rowKey);checkbox.checked=true;}
-            tr.classList.toggle("mail-row-selected",checkbox.checked);
+            checkbox.closest("tr")?.classList.toggle("mail-row-selected",checkbox.checked);
             window.updateMailControls();
         };
         checkbox.title=checkbox.disabled?(row.refusal||"当前不可删除"):"";
         checkbox.onchange=toggle;
-        tr.onclick=event=>{if(!event.target.closest("button,input,a")&&!String(getSelection()))toggle()};
-        tr.classList.toggle("mail-row-selected",checkbox.checked);
-        pick.append(checkbox);
         info.append(mailNode("strong",mailName(row)),mailNode("small",row.itemId?"#"+row.itemId+" · 数量 × "+row.count+(row.gold?" · 金币 "+Number(row.gold).toLocaleString("zh-CN"):""):row.sender?"发信人 "+row.sender:""));
         if(row.refusal&&!row.deleted)info.title=row.refusal;
         info.querySelector("strong").title=mailName(row);
         if(row.itemId||row.gold)group.append(createItemIcon(row.itemId||0,row.display?.rarity ?? row.rarity,info.querySelector("strong")));
-        group.append(info);attachment.append(group);
+        group.append(info);
         const status=mailState(row),date=new Date(Number(row.createdAt)*1000);
         state.append(mailNode("span",mailStateNames[status],"mail-badge "+status));
         if(mailDeletable(row)){
-            const button=mailNode("button","删除","mail-delete-link");
-            button.type="button";button.dataset.mailDelete=row.id;button.onclick=()=>confirmMailDelete([rowKey]);
+            const button=window.GmUI.button("删除",()=>confirmMailDelete([rowKey]),"mail-delete-link");
+            button.dataset.mailDelete=row.id;
             action.append(button);
         }
-        const sender=mailNode("td",mailSenderText(row),row.senderSystem?"mail-party-sender mail-party-system":"mail-party-sender"),recipient=mailNode("td",undefined,"mail-party-recipient");
+        const sender=mailNode("div",mailSenderText(row),row.senderSystem?"mail-party-sender mail-party-system":"mail-party-sender"),recipient=mailNode("div",undefined,"mail-party-recipient");
         sender.title=sender.textContent;
         recipient.append(mailNode("strong",mailRecipientTitle(row)),mailNode("small",mailRecipientMeta(row)));
         recipient.title=mailRecipientTitle(row)+" · "+mailRecipientMeta(row);
-        tr.append(mailNode("td",offset+index+1,"mail-ordinal"),pick,attachment,sender,recipient,mailNode("td",Number.isNaN(date.getTime())?"—":date.toLocaleString("zh-CN",{hour12:false}),"mail-date"),state,action);
-        list.append(tr);
-    }
+        return {
+            className:checkbox.checked?"mail-row-selected":"",
+            onclick(event){if(!event.target.closest("button,input,a")&&!String(getSelection()))toggle()},
+            cells:[checkbox,group,sender,recipient,mailNode("span",Number.isNaN(date.getTime())?"—":date.toLocaleString("zh-CN",{hour12:false}),"mail-date"),state,action]
+        };
+    }));
     window.updateMailControls();
 }
 function mailAccountValues(){
@@ -170,9 +156,8 @@ function mailAccountValues(){
 function fillMailAccounts(accounts){
     const select=mailEl("mail-account"),keep=select.value;
     select.replaceChildren(...accounts.map(a=>{
-        const option=document.createElement("option");
+        const option=mailNode("option",a.accountName+(a.uid?"（UID "+a.uid+"）":""));
         option.value=a.accountName;
-        option.textContent=a.accountName+(a.uid?"（UID "+a.uid+"）":"");
         return option;
     }));
     if(keep&&accounts.some(a=>a.accountName===keep))select.value=keep;
@@ -217,7 +202,7 @@ async function loadMail(quiet=false){
     mailView.dirty=false;
     const sequence=++mailView.sequence;
     mailView.deletion=null;
-    mailEl("mail-delete-dialog").close();
+    GmUI.closeModal(mailEl("mail-delete-dialog"));
     if(mailView.key!==key){
         mailView.key=key;mailView.owner=scope==="current"?id:null;
         mailView.rows=[];mailView.selected.clear();mailView.offset=0;mailView.filter="all";mailEl("mail-query").value="";
@@ -289,7 +274,7 @@ function confirmMailDelete(keys){
     mailEl("mail-delete-description").textContent=description+
         (pending.length?"其中 "+pending.length+" 封还没领取，里面的物品和金币会一起作废，不会进背包。":"");
     mailEl("mail-delete-confirm").textContent=pending.length?"连同附件一起删除":"确认删除";
-    mailEl("mail-delete-dialog").showModal();
+    GmUI.openModal(mailEl("mail-delete-dialog"));
 }
 async function deleteMailRecords(targets){
     if(busy||!onlineAdminReady)return;

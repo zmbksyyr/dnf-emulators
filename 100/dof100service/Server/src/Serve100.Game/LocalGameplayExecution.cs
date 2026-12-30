@@ -53,10 +53,12 @@ public static class LocalGameplayInitialization
         return profile;
     }
 
-    public static bool DayDue(LocalGameplayProfile profile,DateTimeOffset now)
+    public static bool DayDue(LocalGameplayProfile profile,DateTimeOffset now,LocalAccountPremium premium)
     {
         long day=LocalProgressionRules.DayKey(now);
-        return profile.Progression.FatigueDay<day||profile.Quests.DailyDay>0&&profile.Quests.DailyDay<day;
+        var p=profile.Progression;
+        return p.FatigueDay<day||profile.Quests.DailyDay>0&&profile.Quests.DailyDay<day
+            ||LocalPremiumRules.DiamondFatigue(p,premium,now)!=p;
     }
 
     internal static LocalGameplayProfile RefreshDay(LocalGameplayProfile profile,ILocalQuestCatalog? quests,DateTimeOffset now,
@@ -176,7 +178,7 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
         try
         {
             DateTimeOffset? dayInstant=refresh?clock?.Invoke()??DateTimeOffset.UtcNow:null;
-            if(dayInstant.HasValue&&!LocalGameplayInitialization.DayDue(selected.Gameplay,dayInstant.Value))
+            if(dayInstant.HasValue&&!LocalGameplayInitialization.DayDue(selected.Gameplay,dayInstant.Value,account.Premium))
                 return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,assets));
             var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
             var original=selected.Gameplay;

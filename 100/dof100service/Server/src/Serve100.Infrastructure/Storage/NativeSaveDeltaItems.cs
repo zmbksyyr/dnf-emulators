@@ -80,6 +80,11 @@ public static partial class NativeSaveExport
                     UPDATE native_item_growth SET change_ability=0
                     WHERE character_id=@p0 AND list=@p1 AND slot=@p2 AND template=@p3
                     """,holder,before.List,before.Slot,before.Template);
+            if(same&&before.Attributes.RandomTitleEnchant!=0&&after!.Attributes.RandomTitleEnchant==0)
+                db.Execute("""
+                    UPDATE native_item_growth SET random_title_enchant=0
+                    WHERE character_id=@p0 AND list=@p1 AND slot=@p2 AND template=@p3
+                    """,holder,before.List,before.Slot,before.Template);
             if(same&&before.Attributes.Amalgamation!=0&&after!.Attributes.Amalgamation==0)
                 db.Execute("""
                     UPDATE native_item_growth SET amalgamation=0,custom_ability_grades=0

@@ -3,6 +3,7 @@
     const panel = document.querySelector('[data-panel="pickup-announce"]');
     if (!panel || !window.DNF100GMContext) return;
     const context = window.DNF100GMContext;
+    const {el:node, button, status, pager} = GmUI;
     const byId = id => document.getElementById(id);
     const statusEl = byId("pa-status");
     const logsBody = byId("pa-logs");
@@ -15,26 +16,62 @@
     let rewardDraft = [];
     let rewardPicked = null;
     let rewardSearchSeq = 0;
-    let rewardSearchTimer = 0;
     const rewardNames = {};
 
     function setStatus(text, kind) {
         statusEl.textContent = text || "";
         if (kind) statusEl.dataset.kind = kind; else delete statusEl.dataset.kind;
     }
-    function node(tag, className, text) {
-        const el = document.createElement(tag);
-        if (className) el.className = className;
-        if (text != null) el.textContent = text;
-        return el;
+    // 复用表单节点。折叠说明和筛选不影响当前条件、奖励草稿或保存校验。
+    const filterBar = panel.querySelector(".pa-filters"), advanced = panel.querySelector(".pa-rarity-row");
+    const filters = button("更多筛选", () => {
+        advanced.hidden = !advanced.hidden;
+        filters.setAttribute("aria-expanded", String(!advanced.hidden));
+    });
+    filters.setAttribute("aria-expanded","false");
+    advanced.hidden = true;
+    const broadcast = byId("pa-ev-broadcast").closest("label");
+    broadcast.lastChild.textContent = "仅已播报";
+    advanced.querySelector(".hint").remove();
+    advanced.append(broadcast);
+    filterBar.classList.add("gm-tools");
+    for (const label of filterBar.querySelectorAll("label")) {
+        const input = label.querySelector("input,select");
+        input.setAttribute("aria-label",label.firstChild.textContent);
+        label.replaceWith(input);
     }
+    filterBar.append(filters,byId("pa-ev-query"),byId("pa-ev-reset"));
+    const evFoot = panel.querySelector(".pa-pager");
+    const eventPager = pager(evFoot,{label:"事件记录",prefix:"pa-ev",size:evLimit,onPage:start=>{
+        if (busy) return;
+        evOffset = start;
+        loadEvents(false);
+    }});
+    for (const [id,title] of [["enabled","启用播报"],["link","物品链接"],["unique","神器"],
+        ["epic","史诗 / 勇者"],["legend","传说"],["myth","神话"]]) {
+        const label = byId("pa-"+id).closest("label");
+        label.title = label.textContent.trim();
+        label.lastChild.textContent = title;
+    }
+    for (const hint of panel.querySelectorAll(".pa-card > .hint")) {
+        const card = hint.parentElement;
+        const title = card.querySelector("#pa-template") ? "模板变量" : card.querySelector("#pa-rewards")
+            ? "奖励发放规则" : card.querySelector("#pa-enabled") ? "默认品级" : "记录范围";
+        const details = node("details","vs-details ev-guide");
+        details.append(node("summary","",title),hint);
+        card.append(details);
+    }
+    const liveState = status("未读取");
+    panel.querySelector(".pa-head h2").append(liveState);
+    panel.querySelector(".pa-head .hint").remove();
     function setBusy(next) {
         busy = next;
         ["pa-refresh", "pa-test", "pa-save", "pa-enabled", "pa-link", "pa-unique", "pa-epic", "pa-legend", "pa-myth", "pa-template",
          "pa-ev-type", "pa-ev-dungeon", "pa-ev-account", "pa-ev-character", "pa-ev-item", "pa-ev-broadcast", "pa-ev-query",
-         "pa-ev-reset", "pa-ev-prev", "pa-ev-next", "pa-rw-rarity", "pa-rw-cera", "pa-rw-item-search", "pa-rw-count",
+         "pa-ev-reset", "pa-rw-rarity", "pa-rw-cera", "pa-rw-item-search", "pa-rw-count",
          "pa-rw-add", "pa-rw-clear-item", "pa-rw-save"].forEach(id => { byId(id).disabled = next; });
         panel.querySelectorAll("[data-pa-rarity], [data-pa-remove-reward]").forEach(el => { el.disabled = next; });
+        evFoot.inert = next;
         byId("pa-rw-results").querySelectorAll("button").forEach(el => { el.disabled = next; });
     }
     function readSettings() {
@@ -56,6 +93,8 @@
     }
     function writeSettings(cfg) {
         cfg = cfg || {};
+        liveState.textContent = cfg.enabled ? "已开启" : "已关闭";
+        liveState.dataset.tone = cfg.enabled ? "success" : "muted";
         byId("pa-enabled").checked = !!cfg.enabled;
         byId("pa-link").checked = cfg.itemLink !== false;
         byId("pa-unique").checked = !!cfg.unique;
@@ -73,40 +112,23 @@
         if (!(row.itemId > 0)) return "—";
         return rewardNames[row.itemId] || ("物品 #" + row.itemId);
     }
+    const rewardTemplate = GmUI.singleFlight(id=>context.api("/api/items/"+id));
     function renderRewards() {
-        const body = byId("pa-rewards");
-        body.replaceChildren();
-        if (!rewardDraft.length) {
-            const tr = node("tr");
-            const td = node("td", "pa-empty", "还没有奖励规则。需要奖励时请在下方添加。");
-            td.colSpan = 5;
-            tr.append(td);
-            body.append(tr);
-            return;
-        }
-        rewardDraft.forEach((row, index) => {
-            const tr = node("tr");
-            tr.append(node("td", null, rarityLabel(Number(row.rarity))));
-            tr.append(node("td", null, Number(row.cera) > 0 ? Number(row.cera).toLocaleString("zh-CN") : "—"));
-            const itemTd = node("td", "pa-reward-item");
-            itemTd.append(node("span", null, rewardItemLabel(row)));
-            tr.append(itemTd);
-            tr.append(node("td", null, Number(row.itemId) > 0 ? String(row.itemCount) : "—"));
-            const action = node("td");
-            const remove = node("button", "secondary", "删除");
+        GmUI.setRows(byId("pa-rewards"),rewardDraft.map((row,index)=>{
+            const item = node("span",null,rewardItemLabel(row));
+            const remove = node("button","secondary","删除");
             remove.type = "button";
             remove.dataset.paRemoveReward = String(index);
-            remove.onclick = () => { rewardDraft.splice(index, 1); renderRewards(); };
-            action.append(remove);
-            tr.append(action);
-            body.append(tr);
-            if (row.itemId > 0 && !rewardNames[row.itemId]) {
+            remove.onclick = () => { rewardDraft.splice(index,1); renderRewards(); };
+            if (row.itemId>0 && !rewardNames[row.itemId]) {
                 const id = row.itemId;
-                context.api("/api/items/" + id).then(item => {
-                    if (item && item.name) { rewardNames[id] = item.name; renderRewards(); }
-                }, () => {});
+                rewardTemplate(id).then(template=>{
+                    if (template?.name) item.textContent = rewardNames[id] = template.name;
+                },()=>{});
             }
-        });
+            return [rarityLabel(Number(row.rarity)),Number(row.cera)>0 ? Number(row.cera).toLocaleString("zh-CN") : "—",
+                {className:"pa-reward-item",content:item},row.itemId>0 ? String(row.itemCount) : "—",remove];
+        }),"还没有奖励规则。需要奖励时请在下方添加。");
     }
     function paintRewardPicked() {
         const el = byId("pa-rw-item-picked");
@@ -200,41 +222,18 @@
         return r >= 0 && r < rarityNames.length ? rarityNames[r] : "品级 " + r;
     }
     function renderLogs(logs) {
-        logsBody.replaceChildren();
-        if (!logs || !logs.length) {
-            const tr = node("tr");
-            const td = node("td", "pa-empty", "还没有播报记录。玩家拾取达到品级的物品后会显示在这里。");
-            td.colSpan = 8;
-            tr.append(td);
-            logsBody.append(tr);
-            return;
-        }
-        logs.forEach(entry => {
-            const tr = node("tr");
-            tr.append(node("td", null, fmtTime(entry.time)));
-            const who = node("td", null, (entry.characterName || "—") + (entry.test ? "（测试）" : ""));
+        GmUI.setRows(logsBody,(logs||[]).map(entry=>{
+            const who = node("span",null,(entry.characterName || "—") + (entry.test ? "（测试）" : ""));
             if (entry.account) who.title = entry.account;
-            tr.append(who);
-            const item = node("td", null, entry.itemId
-                ? (entry.itemName || ("物品 #" + entry.itemId)) + " #" + entry.itemId
-                : (entry.itemName || "测试物品"));
-            tr.append(item);
-            const rarity = node("td");
-            if (entry.itemId) rarity.append(node("span", "pa-tag rarity-" + (entry.rarity ?? 0), rarityLabel(entry.rarity ?? 0)));
-            else rarity.textContent = "—";
-            tr.append(rarity);
+            const item = entry.itemId ? (entry.itemName || ("物品 #" + entry.itemId)) + " #" + entry.itemId
+                : (entry.itemName || "测试物品");
+            const rarity = entry.itemId ? node("span","pa-tag rarity-" + (entry.rarity ?? 0),rarityLabel(entry.rarity ?? 0)) : "—";
             const place = entry.dungeonName ? entry.dungeonName + (entry.difficulty ? " · " + entry.difficulty : "") : "—";
-            tr.append(node("td", null, place));
-            const mode = node("td");
-            mode.append(node("span", "pa-tag" + (entry.linked ? " link" : ""), entry.linked ? "带链接" : "纯文本"));
-            tr.append(mode);
-            const sent = node("td");
-            const ok = Number(entry.recipients) > 0;
-            sent.append(node("span", "pa-tag " + (ok ? "ok" : "bad"), ok ? "送达 " + entry.recipients + " 人" : "未送达"));
-            tr.append(sent);
-            tr.append(node("td", "pa-text", entry.text || ""));
-            logsBody.append(tr);
-        });
+            const mode = node("span","pa-tag" + (entry.linked ? " link" : ""),entry.linked ? "带链接" : "纯文本");
+            const ok = Number(entry.recipients)>0;
+            const sent = node("span","pa-tag " + (ok ? "ok" : "bad"),ok ? "送达 "+entry.recipients+" 人" : "未送达");
+            return [fmtTime(entry.time),who,item,rarity,place,mode,sent,{className:"pa-text",content:entry.text||""}];
+        }),"还没有播报记录。玩家拾取达到品级的物品后会显示在这里。");
     }
     function evTypeLabel(row) {
         if (row.kind === "pickup") return "拾取";
@@ -261,51 +260,30 @@
     function renderEvents(reply) {
         const rows = (reply && reply.items) || [];
         evTotal = Number(reply && reply.total) || 0;
-        byId("pa-ev-summary").textContent = "共 " + evTotal.toLocaleString("zh-CN") + " 条";
+        byId("pa-ev-summary").textContent = evTotal > evLimit ? "" : "共 " + evTotal.toLocaleString("zh-CN") + " 条";
         const body = byId("pa-ev-rows");
-        body.replaceChildren();
-        if (!rows.length) {
-            const tr = node("tr");
-            const td = node("td", "pa-empty", "没有符合条件的事件记录。");
-            td.colSpan = 9;
-            tr.append(td);
-            body.append(tr);
-        } else {
-            rows.forEach(row => {
-                const tr = node("tr");
-                tr.append(node("td", null, fmtTime(row.time)));
-                tr.append(node("td", null, evTypeLabel(row)));
-                tr.append(node("td", null, row.characterName || "—"));
-                tr.append(node("td", null, row.account || "—"));
-                const diff = row.difficulty < difficultyNames.length ? difficultyNames[row.difficulty] : "难度 " + row.difficulty;
-                tr.append(node("td", null, (row.dungeonName || "副本 #" + row.dungeon) + " / " + diff));
-                const itemTd = node("td", "pa-ev-item");
-                if (row.kind === "pickup") {
-                    itemTd.append(document.createTextNode((row.itemName || "物品 #" + row.itemId) + " "));
-                    if (row.broadcast) itemTd.append(node("span", "pa-badge", "已播报"));
-                } else itemTd.textContent = "—";
-                tr.append(itemTd);
-                const rarity = node("td");
-                if (row.kind === "pickup" && row.rarity >= 3) rarity.append(node("span", "pa-tag rarity-" + row.rarity, rarityLabel(row.rarity)));
-                else rarity.textContent = "—";
-                tr.append(rarity);
-                tr.append(node("td", null, row.kind === "pickup" && row.linked ? "带链接" : "—"));
-                tr.append(node("td", null, row.kind === "pickup" ? "—" : formatDuration(row.elapsedMilliseconds)));
-                body.append(tr);
-            });
-        }
-        const pages = Math.max(1, Math.ceil(evTotal / evLimit));
-        const page = Math.min(pages, Math.floor(evOffset / evLimit) + 1);
-        byId("pa-ev-page").textContent = "第 " + page + " / " + pages + " 页";
-        byId("pa-ev-prev").disabled = busy || evOffset <= 0;
-        byId("pa-ev-next").disabled = busy || evOffset + evLimit >= evTotal;
+        body.style.setProperty("--gm-row-offset", evOffset);
+        eventPager.update(evTotal,evOffset);
+        GmUI.setRows(body,rows.map(row=>{
+            const diff = row.difficulty < difficultyNames.length ? difficultyNames[row.difficulty] : "难度 " + row.difficulty;
+            const pickup = row.kind==="pickup";
+            const item = node("span",null,pickup ? (row.itemName||"物品 #"+row.itemId) : "—");
+            if (pickup && row.broadcast) item.append(" ",node("span","pa-badge","已播报"));
+            const rarity = pickup && row.rarity>=3 ? node("span","pa-tag rarity-"+row.rarity,rarityLabel(row.rarity)) : "—";
+            return [fmtTime(row.time),evTypeLabel(row),row.characterName||"—",row.account||"—",
+                (row.dungeonName || "副本 #" + row.dungeon) + " / " + diff,{className:"pa-ev-item",content:item},
+                rarity,pickup && row.linked ? "带链接" : "—",pickup ? "—" : formatDuration(row.elapsedMilliseconds)];
+        }),"没有符合条件的事件记录。");
     }
     async function loadEvents(resetPage) {
         if (busy) return;
         if (resetPage) evOffset = 0;
         try {
             setBusy(true);
-            const params = new URLSearchParams(readEventFilter());
+            const applied = readEventFilter();
+            const count = advanced.querySelectorAll("input:checked").length;
+            filters.textContent = count ? "更多筛选 (" + count + ")" : "更多筛选";
+            const params = new URLSearchParams(applied);
             params.set("offset", String(evOffset));
             params.set("limit", String(evLimit));
             const reply = await context.api("/api/pickup-announce/events?" + params.toString());
@@ -314,8 +292,7 @@
         } catch (error) {
             setBusy(false);
             byId("pa-ev-summary").textContent = error && error.message ? error.message : "读取事件记录失败。";
-            byId("pa-ev-prev").disabled = true;
-            byId("pa-ev-next").disabled = true;
+            eventPager.update(0);
         }
     }
     function resetEventFilter() {
@@ -341,7 +318,7 @@
             const reply = await context.api("/api/pickup-announce");
             apply(reply);
             setBusy(false);
-            if (!silent) setStatus("已读取。");
+            if (!silent) setStatus("");
             loadEvents(true);
         } catch (error) {
             setBusy(false);
@@ -364,7 +341,7 @@
     }
     async function test() {
         if (busy) return;
-        if (!window.confirm("确定向全服在线玩家发送一条测试拾取喇叭吗？")) return;
+        if (!await GmUI.confirm("确定向全服在线玩家发送一条测试拾取喇叭吗？")) return;
         try {
             setBusy(true);
             setStatus("正在发送测试播报…");
@@ -383,8 +360,6 @@
     document.querySelectorAll('[data-tab="pickup-announce"]').forEach(btn => btn.addEventListener("click", () => load(false)));
     byId("pa-ev-query").onclick = () => loadEvents(true);
     byId("pa-ev-reset").onclick = resetEventFilter;
-    byId("pa-ev-prev").onclick = () => { if (evOffset > 0) { evOffset -= evLimit; loadEvents(false); } };
-    byId("pa-ev-next").onclick = () => { if (evOffset + evLimit < evTotal) { evOffset += evLimit; loadEvents(false); } };
     byId("pa-ev-type").onchange = () => loadEvents(true);
     byId("pa-ev-broadcast").onchange = () => loadEvents(true);
     panel.querySelectorAll("[data-pa-rarity]").forEach(el => { el.onchange = () => loadEvents(true); });
@@ -395,11 +370,12 @@
     byId("pa-rw-clear-item").onclick = clearRewardItem;
     byId("pa-rw-save").onclick = save;
     const rewardSearch = byId("pa-rw-item-search");
-    rewardSearch.oninput = () => { clearTimeout(rewardSearchTimer); rewardSearchTimer = setTimeout(searchRewardItems, 250); };
+    const delayedRewards = GmUI.debounce(searchRewardItems);
+    rewardSearch.oninput = delayedRewards;
     rewardSearch.onkeydown = event => {
-        if (event.key === "Enter") { event.preventDefault(); searchRewardItems(); }
-        else if (event.key === "Escape") { byId("pa-rw-results").hidden = true; }
+        if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); delayedRewards.cancel(); searchRewardItems(); }
+        else if (event.key === "Escape") { delayedRewards.cancel(); ++rewardSearchSeq; byId("pa-rw-results").hidden = true; }
     };
     setBusy(false);
-    load(true);
+    if (location.hash === "#pickup-announce") load(true);
 })();

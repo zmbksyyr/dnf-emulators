@@ -136,7 +136,12 @@ internal static class PeriodConnectionTests
         }
         await Select(true);clock.Seconds=5300;
         Check.Equal(5300L,(await store.ReadPeriodConnectionAsync(account,default)).OnlineSeconds);
-        await Select(false);clock.Seconds+=9000;await Select(true);clock.Seconds+=101;
+        await Select(false);clock.Seconds+=9000;
+        // C8 → C680(387,1) → C4。选角界面只读本账号，停留时长不计入签到。
+        Check.Equal(5300L,(await store.ReadPeriodConnectionAsync(account,default)).OnlineSeconds);
+        var oldList=account;
+        await Select(true);clock.Seconds+=101;
+        await Check.ThrowsAsync<LocalEntryLeaseException>(async()=>{await store.ReadPeriodConnectionAsync(oldList,default);});
         Check.Equal(5401L,(await store.ReadPeriodConnectionAsync(account,default)).OnlineSeconds);
         var history=Enumerable.Range(0,80).ToImmutableDictionary(i=>$"dungeon-death:{i}",
             i=>new LocalRewardReceipt($"dungeon-death:{i}",new string('界',2200),"week:"+i,1))

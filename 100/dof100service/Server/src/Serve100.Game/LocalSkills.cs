@@ -23,7 +23,9 @@ public sealed record LocalSkillDefinition(ushort Id,bool Active,int RequiredLeve
     public int Cap(byte level,byte growType,bool skillMaster=false)
     {
         int grow=growType&15,stage=growType>>4;
-        if(grow>5 || stage>3)return 0;
+        // 二觉主动的上限表可能从一觉列就有数值。以技能的 [awakening] 2
+        // 限制阶段，不把普通技能的 [skill fitness second growtype] 当成门槛。
+        if(grow>5 || stage>3 || SecondAwakening&&stage<2)return 0;
         // Native100 accepts either the ordinary branch cap or the current
         // awakening cap. The catalog normalizes awakening caps to grow*3+stage-1.
         int maximum=Indexed(Maximum,grow);

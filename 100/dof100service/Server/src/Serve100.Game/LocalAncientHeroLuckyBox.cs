@@ -29,6 +29,7 @@ public static class LocalAncientHeroLuckyBoxRules
     public static LocalAncientHeroLuckyBoxPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalAncientHeroLuckyBoxOpenCommand request,
         ILocalAncientHeroLuckyBoxCatalog catalog,ILocalTownRoutes towns,DateTimeOffset now,Func<long,long>? random=null)
     {
+        if(!LocalFestivalCalendar.Active(2554))throw new InvalidDataException("圣者遗物箱活动已关闭");
         var definition=catalog.FindLuckyBox(request.SourceTemplateId,account.Selected?.Id??0)??throw new InvalidDataException("Complete lucky-box resources are unavailable");
         var source=RequireSource(account,before,request,definition,towns,now);
         random??=Random.Shared.NextInt64;

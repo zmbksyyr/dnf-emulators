@@ -13,10 +13,14 @@ internal static class LocalPvfInventoryDiscard
             || template.Kind==LocalItemKind.Stackable && template.FirstBagSlot is not (65 or 121))return null;
         // C18 只移除自己的物品，不发生交易。绑定、封装、可交易次数及使用子类型都不是删除许可。
         if(CommerceResourceTexts.Section(text,"attach type").Trim()=="`[trade delete]`")return null;
-        foreach(Match field in Regex.Matches(text,@"(?im)^\[/?([^\]\r\n]+)\]"))
+        foreach(var row in text.AsSpan().Split('\n'))
         {
-            string name=field.Groups[1].Value.ToLowerInvariant();
-            if(Restriction.IsMatch(name))return null;
+            var line=text.AsSpan(row);
+            if(line.IsEmpty||line[0]!='['||line.IndexOf(']') is not (>1 and var close))continue;
+            var name=line[1..close];if(name.Length>1&&name[0]=='/')name=name[1..];
+            // Almost no header names a removal, so only those reach the full rule.
+            if((name.Contains("delet",StringComparison.OrdinalIgnoreCase)||name.Contains("discard",StringComparison.OrdinalIgnoreCase)
+                ||name.Contains("drop",StringComparison.OrdinalIgnoreCase))&&Restriction.IsMatch(name.ToString().ToLowerInvariant()))return null;
         }
         return new(template.TemplateId,template.ResourceHash);
     }

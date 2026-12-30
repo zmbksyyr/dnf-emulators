@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Net.Sockets;
 using System.Text.Json;
@@ -49,6 +50,33 @@ internal static partial class DungeonDropIntegrationTests
         await Enter(f,reconnect,id,44,atEntrance:true);Check.Equal(135,(await Kill(reconnect,Death(402,id),60,30)).Length);await Barrier(reconnect,61);
         Check.Equal(LocalDungeonHuntHistory.Seen,HuntProof(f,f.Run,402).History);
         Check.Equal(index,f.Assets.Receipts[key]);
+    }
+    private static async Task FirstHuntAssisted()
+    {
+        foreach(bool friendly in new[]{false,true})
+        {
+            var definition=FirstHuntDefinition();
+            if(friendly)definition=definition with {Start=definition.Start with
+                {Companions=[new LocalDungeonCompanion(65006,5,5,0){CreditsPlayerKills=true}]}};
+            var catalog=DungeonDropResourceTests.FirstHuntCatalog(definition,probabilities:"1 5 0 0 10000 0 0");
+            await using var f=await Fixture.Create(definition:definition,dropCatalog:catalog);using var socket=await f.Open();
+            await LocalEntryTests.List(socket);ushort id=await LocalEntryTests.Create(socket,"ASSISTED",2);
+            await SelectTown(f,socket,id,3);await Enter(f,socket,id,6);var run=f.Run;
+            var report=new byte[88];Death(402,ushort.MaxValue).CopyTo(report,0);
+            report[30]=1;BinaryPrimitives.WriteUInt16LittleEndian(report.AsSpan(31),0x0111);
+            BinaryPrimitives.WriteUInt16LittleEndian(report.AsSpan(33),406);
+            report[35]=80;report[43]=1;
+            await LocalEntryTests.Send(socket,39,report,20);
+            Check.Bytes([0,0x92,1],(await LocalEntryTests.ReadExpected(socket,1,39,20)).Body);
+            BinaryPrimitives.WriteUInt16LittleEndian(report.AsSpan(33),friendly?(ushort)405:id);
+            Check.Equal(8,(await Kill(socket,report,21,10)).Length);await Barrier(socket,22);
+            Check.Equal(LocalDungeonHuntHistory.First,HuntProof(f,run,402).History);
+            long revision=f.Assets.Revision;
+            await LocalEntryTests.Send(socket,39,report,23);await LocalEntryTests.ReadExpected(socket,0,38,23);await Barrier(socket,24);
+            Check.Equal(revision,f.Assets.Revision);
+            Check.Equal(135,(await Kill(socket,Death(403,id),25,20)).Length);await Barrier(socket,26);
+            Check.Equal(LocalDungeonHuntHistory.Seen,HuntProof(f,run,403).History);
+        }
     }
     private static async Task FirstHuntUnknownCommit()
     {

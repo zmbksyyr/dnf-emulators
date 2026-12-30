@@ -73,7 +73,7 @@ public static partial class LocalRaidModule
             switch(outcome.Status)
             {
                 case "Sanity":
-                    await Notice(SanityOpcode,GuideSanity(c!.Id,outcome.Next!.Sanity));break;
+                    await Notice(SanityOpcode,GuideSanity(c!.Id,outcome.Next!.Sanity,outcome.Next.SanityLimit));break;
                 case "Searched":
                     var filter=ReadSearch(packet.Body);
                     byte[] rows=EmptySearch();
@@ -123,7 +123,7 @@ public static partial class LocalRaidModule
                 0,op,packet.Sequence,body),token);
             // 原生拒绝只有“当前状态下无法入场”，随后把具体原因写进同一个公告窗口。
             ValueTask Explain()=>outcome.Refusal is {} reason
-                ?Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(reason)):ValueTask.CompletedTask;
+                ?Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(reason)):ValueTask.CompletedTask;
             async ValueTask Area()
             {
                 var point=outcome.Channel!.Position!;

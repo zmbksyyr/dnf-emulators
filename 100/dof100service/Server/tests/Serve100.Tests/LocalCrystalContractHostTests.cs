@@ -167,7 +167,7 @@ internal static class LocalCrystalContractHostTests
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);byte[] encoded=Encoding.GetEncoding(936).GetBytes(text);
         byte[] expected=new byte[5+encoded.Length];BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(1),checked((uint)encoded.Length));
-        encoded.CopyTo(expected,5);return expected;
+        expected[0]=2;encoded.CopyTo(expected,5);return expected;
     }
     private static byte[] EmptyBag()
     {

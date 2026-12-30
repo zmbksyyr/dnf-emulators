@@ -58,7 +58,14 @@ public static partial class LocalGiftBoxRules
         if(materials.IsDefault || materials.Length>255 || materials.Any(m=>m.TemplateId is 0 or uint.MaxValue || m.Count==0))
             throw new InvalidDataException("Gift material requirements are invalid");
         var debits=new Dictionary<Guid,LocalAssetDebit>();
-        if(consumeSource)debits.Add(source.InstanceId,new(source.InstanceId,openCount,source));
+        uint cost=LocalGoldenDustRules.OpenCost(source.Template.TemplateId);
+        if(cost>1)
+        {
+            if(!consumeSource||!LocalFestivalCalendar.Active(LocalGoldenDustRules.Event,now.ToUnixTimeSeconds()))
+                throw Refusal("请在黄金之沙活动期间使用。");
+            if(openCount>source.Count/cost)throw Refusal($"每次需要同一格中的 {cost} 份材料。");
+        }
+        if(consumeSource)debits.Add(source.InstanceId,new(source.InstanceId,checked(openCount*cost),source));
         foreach(var requirement in materials)
         {
             uint remaining=checked(requirement.Count*openCount);

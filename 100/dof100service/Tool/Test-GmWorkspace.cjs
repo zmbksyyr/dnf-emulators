@@ -1,4 +1,5 @@
 'use strict';
+const {answerConfirm} = require('./GmConfirm.cjs');
 // Headless, fully intercepted browser test. No real accounts, mailbox, host or client.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -68,10 +69,39 @@ async function check(browser) {
     });
     const loc = selector => page.locator(selector);
     const click = selector => loc(selector).click();
-    const prompt = (answer = '') => page.once('dialog', dialog => dialog.accept(answer));
     const loaded = () => page.waitForFunction(() => window.GmBatch && window.DNF100GMContext.getCharacter()?.id===7);
     const idle = () => page.waitForFunction(() => !document.querySelector('#batch-close').disabled);
     const currentId = () => page.evaluate(() => DNF100GMContext.getCharacter()?.id);
+    const preference = key => page.evaluate(k=>localStorage.getItem('gm-layout-'+k),key);
+    const sizeNow = async selector => Number(await loc(selector).getAttribute('aria-valuenow'));
+    async function drag(selector, dx, dy, touch = false) {
+        await loc(selector).hover();
+        const box = await loc(selector).boundingBox();
+        const x = Math.round(box.x+box.width/2), y = Math.round(box.y+box.height/2);
+        if (touch) {
+            const session = await page.context().newCDPSession(page);
+            try {
+                await session.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+                await session.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+                await session.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+dx,y:y+dy}]});
+                await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+            } finally {
+                await session.send('Emulation.setTouchEmulationEnabled',{enabled:false});
+                await session.detach();
+            }
+        } else {
+            await page.mouse.move(x,y);
+            await page.mouse.down();
+            await page.mouse.move(x+dx,y+dy,{steps:3});
+            await page.mouse.up();
+        }
+    }
+    async function checkStripes(selector) {
+        await page.mouse.move(0,0);
+        const colors=await loc(selector).evaluateAll(rows=>rows.map(row=>getComputedStyle(row).backgroundColor));
+        assert.notEqual(colors[0],colors[1],selector+" 隔行底色应不同");
+        if(colors.length>2) assert.equal(colors[0],colors[2],selector+" 奇数行底色应一致");
+    }
     const pinTargets = async () => {
         await page.keyboard.press('Alt+k');
         await click('#gm-role-picker[open] #gm-target-pin');
@@ -81,8 +111,23 @@ async function check(browser) {
     await page.goto('http://127.0.0.1/');
     await loaded();
     assert.equal(await loc('#gm-log').isVisible(),false);
-    assert.equal(await loc('#workspace > #gm-targets').count(),0);
-    await pinTargets();
+    assert(await loc('#workspace > #gm-targets').isVisible());
+    assert.equal((await loc('#gm-targets').boundingBox()).width,216);
+    await drag('#gm-role-width',64,20);
+    assert.equal(await sizeNow('#gm-role-width'),280);
+    assert.equal(await preference('roleWidth'),'280');
+    await loc('#gm-role-width').press('ArrowLeft');
+    assert.equal(await preference('roleWidth'),'264');
+    await drag('#gm-role-width',-120,0);
+    assert.equal(await sizeNow('#gm-role-width'),200);
+    await drag('#gm-role-width',360,0);
+    assert.equal(await sizeNow('#gm-role-width'),420);
+    await loc('#gm-role-width').dblclick();
+    assert.equal(await sizeNow('#gm-role-width'),216);
+    assert.equal(await preference('roleWidth'),'');
+    await page.keyboard.press('Alt+k');
+    assert(await loc('#workspace #search').evaluate(el=>document.activeElement===el));
+    assert(await loc('#gm-role-picker').isHidden());
     assert.equal(await loc('.gm-target-account .gm-target-no').last().textContent(),'2');
     assert.equal(await loc('.gm-target-role .gm-target-no').last().textContent(),'3');
     assert.equal(await loc('#gm-target-caption').textContent(),'职业');
@@ -90,7 +135,11 @@ async function check(browser) {
     assert.equal(await loc('.gm-target-role .gm-target-no').last().evaluate(el=>getComputedStyle(el).filter),'grayscale(1)');
     assert.equal(await loc('.gm-target-role .gm-target-no').first().evaluate(el=>getComputedStyle(el).borderColor),
         await loc('.gm-target-account .gm-target-name-text').first().evaluate(el=>getComputedStyle(el).color));
-    assert.ok(await loc('#gm-accounts').evaluate(el=>getComputedStyle(el,'::after').backgroundImage.includes('repeating-linear-gradient')));
+    assert(await loc('.gm-target-role.active .gm-target-no').isVisible());
+    assert(await loc('#gm-accounts').evaluate(el=>el.scrollWidth<=el.clientWidth));
+    assert(await loc('#gm-target-roles').evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await checkStripes('#gm-accounts li');
+    assert(await loc('#gm-target-roles li').first().evaluate(el=>getComputedStyle(el,'::after').content.includes('counter(')));
     assert.equal(await loc('.vb-navigation .ui-icon, .arad-overview-side .ui-icon').count(),0);
     await loc('.gm-target-account').first().click({button:'right'});
     await loc('#gm-target-menu').getByText('复制账号 UID',{exact:true}).waitFor();
@@ -106,22 +155,28 @@ async function check(browser) {
     const firstHeight = await loc('#gm-accounts').evaluate(node=>node.parentElement.offsetHeight);
     await loc('#gm-target-divider').press('ArrowDown');
     assert((await loc('#gm-accounts').evaluate(node=>node.parentElement.offsetHeight)) > firstHeight);
+    const share = await sizeNow('#gm-target-divider');
+    await drag('#gm-target-divider',0,64,true);
+    assert.ok(await sizeNow('#gm-target-divider')>share, '触屏上下拖动账号与角色分隔条');
+    assert.equal(Number(await preference('account-share')),await sizeNow('#gm-target-divider'));
     await loc('#gm-target-divider').dblclick();
+    assert.equal(await preference('account-share'),'0');
     assert(!reads.includes('characters/8/progress'), 'do not load a progress report for unselected characters');
     repliesByPath['characters/7/mail']=Array.from({length:100},(_,i)=>({id:String(100-i), known:true, itemName:'物品-'+(100-i),itemId:i+1,count:1,createdAt:1700000000}));
     repliesByPath.characters=characters.map(row=>row.id===7?{...row,revision:'13',gold:995}:row);
     await page.waitForFunction(()=>document.querySelector('#mail-total-count').textContent==='100');
     await page.waitForFunction(()=>document.querySelector('#mail-page-input').max>1);
     assert.equal(await page.evaluate(()=>DNF100GMContext.getCharacter().gold),995);
-    const visible = await loc('#mail-records tr').count();
+    const visible = await loc('#mail-records tbody tr').count();
     assert(visible>0 && visible<100);
+    await checkStripes('#mail-records tbody tr');
     await click('#mail-next');
     assert.equal(await loc('#mail-records .mail-ordinal').first().textContent(),String(visible+1));
     await loc('#mail-page-input').fill('3');
     await loc('#mail-page-input').press('Enter');
     assert.equal(await loc('#mail-records .mail-ordinal').first().textContent(),String(visible*2+1));
     await loc('#mail-query').fill('物品-100');
-    assert.equal(await loc('#mail-records tr').count(),1);
+    assert.equal(await loc('#mail-records tbody tr').count(),1);
     assert.equal(await loc('#mail-page-input').inputValue(),'1');
     await loc('#mail-query').fill('');
     await shot('mail');
@@ -170,9 +225,9 @@ async function check(browser) {
     await loc('#search').fill('');
     await loc('#stack-page-input').fill('5');
     await loc('#stack-page-input').press('Enter');
-    await page.waitForFunction(() => !/礼盒 1(?!\d)/.test(document.querySelector('#stack-results tr').textContent) && document.querySelector('#stack-page-input').value === '5');
+    await page.waitForFunction(() => !/礼盒 1(?!\d)/.test(document.querySelector('#stack-results tbody tr').textContent) && document.querySelector('#stack-page-input').value === '5');
     await loc('.gm-add-item').first().click();
-    await page.waitForFunction(() => document.querySelector('#batch-open').textContent.includes('(1)'));
+    await page.waitForFunction(() => document.querySelector('#batch-badge').textContent==='1');
     await click('#batch-open');
     await loc('#batch-code').fill('999');
     await click('#batch-code-form button[type=submit]');
@@ -206,14 +261,19 @@ async function check(browser) {
     assert.match(await loc('#batch-list').textContent(), /置顶/);
     await loc('#batch-name').fill('新名称');
     await click('#batch-save');
-    prompt('副本');
+    const savedCount = await loc('.gm-preset').count();
     await click('#batch-copy');
+    await answerConfirm(page,false,'取消保存');
+    assert.equal(await loc('#batch-name').inputValue(),'新名称');
+    assert.equal(await loc('.gm-preset').count(),savedCount);
+    await click('#batch-copy');
+    await answerConfirm(page,true,'副本');
     assert.equal(await loc('#batch-name').inputValue(), '副本');
-    prompt();
     await click('#batch-delete');
+    await answerConfirm(page);
     assert.equal(await loc('.gm-preset').count(), 2);
-    prompt();
     await loc('#batch-file').setInputFiles({name:'测试.txt',mimeType:'text/plain',buffer:Buffer.from('490014512\t1\r\n490014471\t5\r\n')});
+    await answerConfirm(page);
     await page.waitForFunction(() => document.querySelector('#batch-name').value === '测试');
     assert.match(await loc('#batch-summary').textContent(), /2 种 · 6 件/);
     const received = page.waitForEvent('download');
@@ -222,28 +282,48 @@ async function check(browser) {
     const file = JSON.parse(exported);
     assert.equal(file.name, '测试');
     assert.deepEqual(file.items.map(row=>[row.itemId,row.count]),[[490014512,1],[490014471,5]]);
-    prompt();
     await loc('#batch-file').setInputFiles({name:'导入.json',mimeType:'application/json',buffer:exported});
+    await answerConfirm(page);
     await page.waitForFunction(() => !document.querySelector('#batch-close').disabled &&
         document.querySelector('#batch-feedback').textContent.includes('已导入'));
-    assert.equal(await loc('#batch-rows tr').count(),2);
-    prompt();
+    await loc('#batch-rows .vxe-body--row').nth(1).waitFor();
+    assert.equal(await loc('#batch-rows .vxe-body--row').count(),2);
     await loc('.gm-preset-load').filter({hasText:'冒险家回归'}).click();
-    assert.equal(await loc('#batch-rows tr').count(), 9);
+    await answerConfirm(page);
+    await loc('#batch-rows .vxe-body--row').nth(8).waitFor();
+    assert.equal(await loc('#batch-rows .vxe-body--row').count(), 9);
+    await checkStripes('#batch-rows .vxe-body--row');
     assert.match(await loc('#batch-summary').textContent(), /9 种 · 13 件/);
+    const firstBatch = loc('#batch-rows .vxe-body--row').first();
+    await loc('#batch-rows .vxe-table--header-wrapper').waitFor();
+    assert.equal(await firstBatch.locator('.col--seq').innerText(),'1');
+    assert.equal(await firstBatch.evaluate(row=>getComputedStyle(row).display),'table-row');
     await shot('batch');
+    await page.setViewportSize({width:320,height:820});
+    await loc('#batch-rows .vxe-table--header-wrapper').waitFor({state:'hidden'});
+    assert.equal(await firstBatch.evaluate(row=>getComputedStyle(row).display),'grid');
+    assert(await firstBatch.evaluate(row=>{
+        const icon = row.querySelector('.batch-item').getBoundingClientRect();
+        const quantity = row.querySelector('input').getBoundingClientRect();
+        const remove = row.querySelector('button').getBoundingClientRect();
+        return quantity.width>0 && icon.right<=quantity.left && quantity.bottom<=remove.top && remove.right<=innerWidth;
+    }),"手机清单的物品、数量与操作控件不能互相遮挡");
+    await shot('batch-mobile');
+    await page.setViewportSize({width:1536,height:920});
+    await loc('#batch-rows .vxe-table--header-wrapper').waitFor();
     assert.equal(writes.length,0);
-    page.once('dialog', dialog => dialog.dismiss());
     await click('#batch-send');
+    await answerConfirm(page,false);
     assert.equal(writes.length,0);
     replies.push('Granted','Queued','abort');
-    prompt();
     await click('#batch-send');
+    await answerConfirm(page);
     await idle();
     assert.equal(writes.length,3);
-    assert.equal(await loc('#batch-rows tr[data-state=unknown]').count(),1);
-    prompt();
+    await loc('#batch-rows .vxe-body--row[data-state=unknown]').waitFor();
+    assert.equal(await loc('#batch-rows .vxe-body--row[data-state=unknown]').count(),1);
     await click('#batch-send');
+    await answerConfirm(page);
     await idle();
     assert.equal(writes.length,10);
     assert.deepEqual(writes[2], writes[3]);
@@ -257,6 +337,13 @@ async function check(browser) {
     await page.evaluate(()=>document.documentElement.dataset.theme='light');
     await shot('log');
     assert.equal(await loc('#gm-log').isVisible(), true);
+    const logHeight = await sizeNow('.gm-log-drag');
+    await drag('.gm-log-drag',0,-48);
+    assert.equal(await sizeNow('.gm-log-drag'),logHeight+48);
+    assert.equal(Number(await preference('logHeight')),logHeight+48);
+    await loc('.gm-log-drag').press('ArrowDown');
+    assert.equal(Number(await preference('logHeight')),logHeight+24);
+    await loc('.gm-log-drag').press('ArrowDown');
     await click('#gm-log-hide');
     assert.equal(await loc('#gm-log').isVisible(), false);
     await more('操作日志');
@@ -267,6 +354,11 @@ async function check(browser) {
     assert.equal(await loc('#gm-log').isVisible(), false);
     await click('#gm-target-collapse');
     assert.equal(await loc('#workspace > #gm-targets').count(),0);
+    assert.equal(await page.evaluate(()=>localStorage.getItem("gm-layout-targets")),"closed");
+    await click('#gm-target-expand');
+    assert(await loc('#workspace > #gm-targets').isVisible());
+    assert.equal(await page.evaluate(()=>localStorage.getItem("gm-layout-targets")),"open");
+    await click('#gm-target-collapse');
     await pinTargets();
     await go('活动中心与网吧');
     assert.equal(await loc('#workspace > #gm-targets').count(),0);

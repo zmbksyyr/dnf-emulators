@@ -474,10 +474,15 @@ internal static partial class CommerceIntegrationTests
             Check.Equal(LocalCommerceStatus.Rejected,(await Run(owner,wrongOpcode)).Result);Check.Equal(1,boundary.Preparations);Check.Equal(facts,CashCartFacts(path));
             Sql(path,"CREATE TRIGGER reject_gift_reward BEFORE INSERT ON local_item_assets WHEN json_extract(NEW.template_json,'$.TemplateId')="+GiftStackId+" AND NEW.slot=4 BEGIN SELECT RAISE(ABORT,'gift reward rollback'); END");
             var failed=await Run(owner,command);Check.Equal(LocalCommerceStatus.PersistenceFailure,failed.Result);
+            Check.True(LocalBoxEvent.From(command,failed) is null);
             Check.Equal(2,boundary.Preparations);Check.Equal(before.Revision,Account(owner).Selected!.Revision);Check.Equal(facts,CashCartFacts(path));
             Check.True(LocalItemRules.SameAssets(before,await store.ReadAssetsAsync(Account(owner),default)));
             Sql(path,"DROP TRIGGER reject_gift_reward");
             var opened=await Run(owner,command);Check.Equal(LocalCommerceStatus.PackageOpened,opened.Result);committed=opened.Assets!;
+            var entry=LocalBoxEvent.From(command,opened);
+            Check.True(entry is {Kind:"GiftBox",Template:GiftBoxId,Count:1});
+            using var json=System.Text.Json.JsonDocument.Parse(entry!.RewardsJson);
+            Check.Equal(8,json.RootElement.EnumerateArray().Sum(r=>r.GetProperty("Count").GetInt32()));
             Check.Equal(3,boundary.Preparations);Check.Equal(before.Revision+1,committed.Revision);
             Check.Equal(before.Gold,committed.Gold);Check.Equal(before.Cera,committed.Cera);Check.Equal(before.Coin,committed.Coin);
             Check.Equal(3,LocalItemRules.All(committed).Length);Check.Equal(8L,LocalItemRules.All(committed).Sum(row=>(long)row.Count));
@@ -491,6 +496,7 @@ internal static partial class CommerceIntegrationTests
             }
             Check.True(LocalItemRules.SameAssets(committed,await store.ReadAssetsAsync(Account(owner),default)));facts=CashCartFacts(path);
             var replay=await Run(owner,command);Check.Equal(LocalCommerceStatus.Replayed,replay.Result);
+            Check.True(LocalBoxEvent.From(command,replay) is null);
             Check.Equal(3,boundary.Preparations);Check.Equal(committed.Revision,Account(owner).Selected!.Revision);
             Check.True(opened.Grants.SequenceEqual(replay.Grants));Check.True(LocalItemRules.SameAssets(committed,replay.Assets!));Check.Equal(facts,CashCartFacts(path));
             Check.Equal(LocalCommerceStatus.Rejected,(await Run(owner,GiftCommand(912,source.Slot,selectionCount))).Result);

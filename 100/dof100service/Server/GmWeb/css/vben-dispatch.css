@@ -1,0 +1,261 @@
+/* 发送对象与当前角色共用一个原生复选框。尺寸不能继承搜索框和命令按钮的高度。 */
+body.vben-gm #content #stack-search #send-recipient-bar .send-prefer-bag,
+body.vben-gm #mail-form #equipment-prefer-field:not([hidden]) {
+    display:inline-flex; align-items:center; gap:7px; white-space:nowrap;
+    color:var(--vb-text); font-size:13px; cursor:pointer; user-select:none;
+}
+body.vben-gm #content #stack-search #send-prefer-bag,
+body.vben-gm #mail-form #equipment-prefer-bag {
+    appearance:auto; flex:none; margin:0; width:16px; height:16px; min-height:0;
+    padding:0; cursor:inherit; accent-color:var(--vb-primary); box-shadow:none;
+}
+body.vben-gm #content #stack-search #send-recipient-bar .send-prefer-bag:has(:disabled) {
+    color:var(--vb-muted); cursor:not-allowed;
+}
+#gm-vben #content #stack-search #send-recipient-hint:empty,
+#mail-form #mail-state:empty { display:none }
+#gm-vben #content #stack-search #batch-open { flex:none; margin-left:auto; white-space:nowrap }
+#gm-vben #content #stack-search #batch-badge {
+    min-width:18px; padding-inline:5px; font-size:12px; line-height:18px; text-align:center;
+    border-radius:9px; background:var(--vb-primary); color:white;
+}
+#gm-vben #content .vb-list #stack-search {
+    display:grid; grid-template-columns:minmax(0,1fr) repeat(3,auto);
+    gap:14px 10px; margin:0 0 14px; background:transparent;
+}
+#gm-vben #content .vb-list #stack-search :is(#send-recipient-bar,#send-filters,#send-warning) { grid-column:1/-1 }
+#gm-vben #content .vb-list #stack-search #send-recipient-bar {
+    display:flex; gap:8px 12px; margin:0; padding:0 0 14px; border-bottom:1px solid var(--vb-line);
+}
+#gm-vben #content #stack-search #send-recipient {
+    min-width:0; max-width:40%; width:216px; height:36px; background:var(--vb-panel);
+}
+#gm-vben #content #stack-search .send-prefer-bag { margin-inline-start:4px }
+#gm-vben #content #stack-search :is(#send-filter,#batch-open,#send-custom) {
+    display:inline-flex; align-items:center; justify-content:center; gap:6px;
+    height:36px; min-height:36px; padding:0 12px; font-size:13px; box-shadow:none;
+    border:1px solid var(--vb-line); color:var(--vb-text); background:var(--vb-panel);
+}
+#gm-vben #content #stack-search :is(#send-filter,#batch-open) svg { order:-1 }
+#gm-vben #content #stack-search :is(#send-filter,#batch-open,#send-custom):enabled:hover,
+#gm-vben #content #stack-search #send-filter:is(.has-filter,[aria-expanded=true]),
+#gm-vben #content #stack-search #batch-open:has(#batch-badge:not([hidden])) {
+    border-color:color-mix(in srgb,var(--vb-primary) 35%,var(--vb-line)); color:var(--vb-primary); background:var(--surface-selected);
+}
+#gm-vben #content .vb-list #stack-search :is(.vb-list-search,#stack-query) { grid-column:1; grid-row:2 }
+#gm-vben #content .vb-list #stack-search #stack-query { min-width:0; padding-left:34px; background:var(--vb-panel) }
+#gm-vben #content #stack-search #send-filters { border:0; background:var(--vb-hover); padding:10px; gap:8px }
+#gm-vben #content #stack-search #send-types { gap:2px }
+#gm-vben #content #stack-search #send-types > * { margin:0; flex:1; min-width:0; padding-inline:11px }
+#gm-vben #content #stack-search #send-types input { height:100%; min-height:0 }
+#gm-vben #content #stack-search #send-custom { white-space:nowrap; color:var(--vb-primary) }
+/* 目录用同一组列轨道对齐表头和行。窄屏先收起次要列，完整资料在悬浮详情中。 */
+#gm-vben #content .vb-list[data-panel=stackables] .inventory-table-wrap {
+    min-width:0; border:1px solid var(--vb-line); border-radius:8px; overflow:auto; scrollbar-width:thin;
+}
+#content .gm-stack-table {
+    --gm-catalog-row-height:39px;
+    --send-emphasis:black 12%;
+}
+/* 深色隔行与选中底色控制亮度，给紫色和粉色文字留出对比度。 */
+[data-theme=dark] #content .gm-stack-table {
+    --gm-row-stripe:#202834;
+    --gm-row-hover:#25354a;
+    --gm-row-selected:#293953;
+    --send-emphasis:white 38%;
+}
+#content #stack-results .gm-cell-actions {
+    display:grid; grid-template-columns:1fr 1.8fr 1fr 1fr; align-items:center; gap:2px;
+}
+#gm-vben #content #stack-results input.stack-quantity {
+    box-sizing:border-box; width:100%; min-width:0; height:28px; min-height:0; padding:0 5px;
+    border-radius:5px; text-align:center; font-size:13px; font-variant-numeric:tabular-nums;
+}
+#content #stack-results .gm-inventory-item { display:flex; align-items:center; gap:9px; min-width:0 }
+#content #stack-results .gm-inventory-item::before,
+#gm-quick-bag .gm-inventory-item::before { display:none }
+#content #stack-results .gm-item-icon { flex:none; width:28px; height:28px; border-radius:5px }
+#content #stack-results .gm-item-icon img { width:100%; height:100%; object-fit:contain }
+#content #stack-results .gm-item-icon[data-item-id="0"] {
+    background:#f0ac171a; color:#cc8800; display:grid; place-items:center; border:1px solid #e7ad3940;
+}
+#content #stack-results .item-card-name {
+    font-size:13px; line-height:20px; font-weight:500; color:var(--vb-text);
+    min-width:0; text-overflow:ellipsis; white-space:nowrap; overflow:hidden;
+}
+#content #stack-results .send-balance { color:var(--vb-muted); font-size:12px; font-variant-numeric:tabular-nums }
+#content #stack-results .send-empty { display:block }
+#content #stack-results tr:has(.send-empty) { display:block }
+#gm-quick-bag .send-index, #gm-quick-bag th:first-child { text-align:center; color:var(--vb-muted) }
+/* 所有物品共享固定的文字操作位，清单和礼盒仅在适用时显示。 */
+#gm-vben #content .vb-list #stack-results tr[data-item-row] .send-actions button {
+    display:inline-flex; align-items:center; justify-content:center; min-width:0; min-height:0;
+    grid-row:1; height:30px; width:100%; padding:0; margin:0; border:none; border-radius:4px;
+    background:transparent; box-shadow:none; transform:none; color:var(--vb-text);
+    font-size:13px; font-weight:400; white-space:nowrap; line-height:1.4;
+    &:first-child { grid-column:1; color:var(--vb-primary); font-weight:550 }
+    &.send-gold { grid-column:1/3; justify-content:flex-start; padding-inline-start:8px }
+    &.send-online { grid-column:2; color:var(--quick-online); font-weight:550 }
+    &.send-online:disabled { color:var(--vb-muted) }
+    &:is(.set-row-action,.gm-add-item) { grid-column:3 }
+    &.package-open { grid-column:4 }
+    &:enabled:is(:hover,:focus-visible) { text-decoration:underline; text-underline-offset:4px }
+    &[aria-busy] { opacity:.55; cursor:progress }
+    &:disabled { opacity:.48 }
+}
+/* 品级色只应用到物品信息，操作列使用固定的主题色。 */
+#gm-vben #content #stack-results tr[data-item-row][class*="rarity-"] {
+    --send-ink:var(--item-ink,var(--item-color));
+    &:is(:hover,:focus-within,.gm-row-active) {
+        --send-ink:color-mix(in srgb,var(--item-ink,var(--item-color)),var(--send-emphasis));
+    }
+    & :is(td:not(.send-actions),.gm-inventory-item,.item-card-name) { color:var(--send-ink) !important }
+}
+#gm-vben #content .vb-list[data-panel=stackables] .gm-catalog-footer {
+    justify-content:space-between; gap:5px; padding-top:12px; margin:0;
+}
+#gm-vben #content .vb-list[data-panel=stackables] .gm-page-count { order:-1; font-size:13px }
+#gm-vben #content .vb-list[data-panel=stackables] .gm-ui-pages { font-size:13px }
+#gm-vben #content .vb-list[data-panel=stackables] .gm-ui-pages button {
+    min-height:30px; font-size:13px;
+}
+@container vb-list (max-width:560px) {
+    #content .gm-stack-table { --gm-catalog-row-height:56px }
+    #content #stack-results .gm-inventory-item { gap:4px; flex-wrap:wrap }
+    #content #stack-results .send-balance { flex-basis:100%; margin-left:32px }
+    #content #stack-results .item-card-name { flex:1 }
+    #content #stack-results .gm-cell-actions { grid-template-columns:1fr 1.8fr; gap:0 2px }
+    #gm-vben #content .vb-list #stack-results tr[data-item-row] .send-actions button {
+        height:27px;
+        &:is(.set-row-action,.gm-add-item) { grid-area:2/1 }
+        &.package-open { grid-area:2/2 }
+    }
+    #gm-vben #content #stack-results input.stack-quantity { padding:0 2px; appearance:textfield }
+    #stack-results .stack-quantity::-webkit-inner-spin-button { appearance:none }
+}
+@container vb-list (max-width:740px) {
+    #gm-vben #content .vb-list #stack-search { grid-template-columns:minmax(0,1fr) auto auto; gap:8px; margin-bottom:10px }
+    #gm-vben #content .vb-list #stack-search :is(.vb-list-search,#stack-query) { grid-column:1/3 }
+    #gm-vben #content .vb-list #stack-search #send-types { display:flex }
+    #gm-vben #content .vb-list #stack-search #send-recipient-bar { gap:8px; padding-bottom:10px }
+    #gm-vben #content .vb-list #stack-search #send-recipient-bar > label:first-child { display:none }
+    #gm-vben #content .vb-list #stack-search #send-recipient { flex:1; width:0; max-width:50% }
+    #gm-vben #content .vb-list #stack-search #send-recipient-hint:not(:empty) { flex-basis:100%; order:3 }
+}
+@container vb-list (max-width:519px) {
+    #gm-vben #content .vb-list #stack-search { grid-template-columns:minmax(0,1fr) 78px }
+    #gm-vben #content .vb-list #stack-search :is(.vb-list-search,#stack-query) { grid-column:1 }
+    #gm-vben #content .vb-list #stack-search #send-recipient-bar { display:grid; grid-template-columns:minmax(0,1fr) auto }
+    #gm-vben #content .vb-list #stack-search #send-recipient { max-width:none; width:100% }
+    #gm-vben #content .vb-list #stack-search #send-recipient-hint { grid-column:1/-1 }
+    #gm-vben #content .vb-list #stack-search #send-custom { width:fit-content; padding-inline:8px }
+    #gm-vben #content .vb-list #stack-search #send-filter { padding-inline:5px; gap:4px }
+    #gm-vben #content .vb-list #stack-search #send-types > * { padding-inline:4px }
+    #gm-vben #content .vb-list #stack-search #send-filters:not([hidden]) {
+        display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; padding:8px; max-height:max(176px,25dvh); overflow:auto;
+    }
+    #gm-vben #content .vb-list #stack-search #send-filters .send-filter-line:not([hidden]) { display:contents }
+    #gm-vben #content .vb-list #stack-search #send-filters select { width:100%; min-width:0; height:32px }
+    #gm-vben #content .vb-list #stack-search #send-filters label { grid-column:1/-1 }
+    #gm-vben #content .vb-list #stack-search #send-filters #stack-reset { grid-column:1/-1; width:100%; min-height:34px }
+    #gm-vben #content .vb-list[data-panel=stackables] .gm-catalog-footer { justify-content:center; padding-top:8px }
+    #gm-vben #content .vb-list[data-panel=stackables] .gm-page-count { display:none }
+}
+@container vb-list (max-width:400px) {
+    #gm-vben #content #stack-search #batch-open { padding:0 9px; gap:3px }
+    #gm-vben #content #stack-search #batch-open-label { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden }
+    #gm-vben #content .vb-list #stack-search #send-recipient { max-width:none }
+    #gm-vben #content .vb-list[data-panel=stackables] .gm-ui-pages button { padding-inline:5px }
+}
+
+/* 装备发送沿用原表单、滑块与提交校验。 */
+body.vben-gm #mail-overlay[data-gm-modal] {
+    inset:auto; position:static; width:fit-content; height:fit-content; padding:0; background:transparent;
+    border:0; max-width:100vw; overflow:visible; box-shadow:none; transform:none; backdrop-filter:none;
+}
+#mail-overlay #mail-form {
+    width:min(688px,100vw - 20px); max-height:calc(100dvh - 20px);
+    background:var(--vb-panel); box-shadow:0 14px 52px #0c172329; border-radius:12px;
+}
+#mail-overlay #mail-form .mail-dialog-header { min-height:0; padding:12px 16px }
+#mail-overlay #mail-form .mail-dialog-heading { display:flex; align-items:center; gap:10px }
+#mail-overlay #mail-form .mail-dialog-heading strong { margin:0; font-size:16px; font-weight:600 }
+#mail-overlay #mail-form .mail-dialog-body { gap:16px; padding:16px }
+#mail-overlay #mail-form .mail-delivery-summary {
+    grid-template-columns:minmax(0,1fr) auto; gap:12px; padding:12px; background:var(--vb-bg); border-radius:9px;
+}
+#mail-overlay #mail-form :is(.mail-item-card,.mail-recipient-card) { border:0; padding:0; background:none; overflow-wrap:anywhere }
+#mail-overlay #mail-form .mail-recipient-card { text-align:right; justify-content:flex-end; max-width:175px }
+#mail-overlay #mail-form .mail-item-icon { border:none }
+#mail-overlay #mail-form .mail-item-icon img { inset:0; width:100%; height:100%; border-radius:8px }
+#mail-overlay #mail-form #mail-target { display:flex; align-items:center; gap:6px; justify-content:flex-end }
+#mail-overlay #mail-form .mail-item-fields { flex:1; min-width:0; display:grid; gap:3px }
+#mail-overlay #mail-form .mail-field:has(.arad-number-open) { grid-template-columns:minmax(0,1fr) auto; align-items:center }
+#mail-overlay #mail-form .mail-field :is(small,span:first-child) { grid-column:1/-1 }
+#mail-overlay #mail-form .mail-field small { font-size:12px }
+#mail-overlay #mail-form .mail-field input { background:var(--vb-panel) }
+#mail-overlay #mail-form button.arad-number-open {
+    margin:0; height:36px; width:32px; min-width:0; padding:0; font-size:0;
+    background:var(--vb-hover); color:var(--vb-muted); box-shadow:none; border:0; gap:0;
+}
+#mail-overlay #mail-form .arad-number-open::after {
+    content:""; display:block; width:16px; height:16px; background:currentColor; margin:auto;
+    mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M2 6h4m6 0h10M2 18h10m6 0h4'/%3E%3Ccircle cx='9' cy='6' r='3'/%3E%3Ccircle cx='15' cy='18' r='3'/%3E%3C/svg%3E") center/contain no-repeat;
+}
+#mail-overlay #mail-form .mail-dialog-footer { display:flex; align-items:center; padding:12px 16px; gap:8px; flex-wrap:wrap }
+#mail-overlay #mail-form #equipment-prefer-field { order:-1; margin-right:auto }
+@media(max-width:550px) {
+    #mail-overlay #mail-form .mail-dialog-body { padding:12px; gap:12px }
+    #mail-overlay #mail-form .mail-delivery-summary { grid-template-columns:1fr }
+    #mail-overlay #mail-form .mail-recipient-card { justify-content:start; max-width:none; text-align:left }
+    #mail-overlay #mail-form .mail-recipient-card > div { display:flex; gap:8px; align-items:center }
+    #mail-overlay #mail-form .mail-dialog-footer { padding:10px; gap:6px }
+}
+
+
+/* 目录预填或手动填写同一编号；编号校验期间保留收件人和数量。 */
+#mail-overlay #mail-form #send-code-field:not([hidden]) { display:flex; align-items:center; gap:8px; min-width:0; white-space:nowrap; font-size:13px }
+#mail-overlay #mail-form #send-code { width:100%; max-width:165px; min-width:0; height:32px; background:var(--vb-panel); padding-inline:8px }
+#mail-form #mail-item-name:empty, #mail-form #mail-item-meta:empty { display:none }
+#mail-overlay #mail-form:has(#equipment-upgrades[hidden]):not(:has(#equipment-set-card:not([hidden]))) { width:min(530px,100vw - 20px) }
+#mail-overlay #mail-form .mail-field:has(#equipment-count) { gap:6px }
+#mail-overlay #mail-form .arad-presets { display:flex; flex-wrap:wrap; gap:5px }
+#mail-overlay #mail-form .arad-presets button { flex:1 0 auto; padding-inline:8px }
+#mail-overlay #mail-form .arad-presets button[aria-pressed=true] { border-color:var(--vb-primary); color:var(--vb-primary) }
+body #gm-favorite-menu {
+    background:var(--vb-panel,var(--surface-raised)); border:1px solid var(--vb-line,var(--border));
+    width:min(268px,100vw - 16px); border-radius:9px; padding:5px;
+    max-height:calc(100dvh - 16px); overflow:auto; box-shadow:0 6px 26px #07193724;
+}
+body #gm-favorite-menu button {
+    width:100%; display:flex; align-items:center; justify-content:flex-start; color:var(--vb-text,var(--text));
+    background:transparent; border:none; font-size:13px; box-shadow:none; padding:5px 10px; min-height:32px;
+}
+body #gm-favorite-menu .send-quick-item {
+    position:sticky; top:-5px; z-index:1;
+    padding:7px 10px 8px; margin-bottom:4px; border-bottom:1px solid var(--vb-line,var(--border));
+    font-size:14px; font-weight:600; line-height:19px; white-space:normal; overflow-wrap:anywhere;
+}
+body { --quick-online:#087748 }
+[data-theme=dark] body { --quick-online:#55df9b }
+body #gm-favorite-menu .send-quick-group {
+    padding-bottom:4px; margin-bottom:4px; border-bottom:1px solid var(--vb-line,var(--border));
+    --quick-name:var(--quick-online);
+}
+body #gm-favorite-menu [data-recipient=selected] { --quick-name:#ae4f00 }
+[data-theme=dark] body #gm-favorite-menu [data-recipient=selected] { --quick-name:#ffac5f }
+body #gm-favorite-menu .send-quick-group button {
+    display:grid; grid-template-columns:auto minmax(0,1fr) 52px; gap:10px;
+    line-height:18px; text-align:left; min-height:31px; padding-block:5px;
+}
+body #gm-favorite-menu .send-quick-group strong {
+    display:flex; gap:6px; align-items:center; font-weight:550; color:var(--quick-name); white-space:normal; overflow-wrap:anywhere;
+}
+body #gm-favorite-menu .gm-role-portrait { --gm-portrait-size:20px }
+body #gm-favorite-menu .send-quick-group[aria-disabled=true] button {
+    color:#737373; opacity:1; cursor:default;
+}
+[data-theme=dark] body #gm-favorite-menu .send-quick-group[aria-disabled=true] button { color:#999 }
+body #gm-favorite-menu .send-quick-group[aria-disabled=true] strong { color:inherit; font-weight:400 }
+body #gm-favorite-menu .send-quick-group span:last-child { text-align:right; font-variant-numeric:tabular-nums }
+body #gm-favorite-menu button:is(:hover,:focus-visible):enabled { background:var(--gm-row-hover,var(--surface-hover)); color:var(--vb-primary) }

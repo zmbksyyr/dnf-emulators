@@ -1,0 +1,69 @@
+/* 只给实际数据行编号，分页组件提供本页起点。明暗主题共用悬停和选择优先级。 */
+body.vben-gm {
+    --gm-row-stripe:#edf3fb;
+    --gm-row-hover:color-mix(in srgb,var(--vb-primary) 12%,var(--vb-panel));
+    --gm-row-selected:color-mix(in srgb,var(--vb-primary) 20%,var(--vb-panel));
+}
+[data-theme=dark] body.vben-gm {
+    --gm-row-stripe:#262f40;
+    --gm-row-hover:#30415b;
+    --gm-row-selected:#344e72;
+}
+
+/* 使用原列表容器计数，不创建单元格，不影响列索引、表头映射与右键菜单。 */
+body.vben-gm :is(#gm-vben #content, #gm-batch, #gm-role-picker) :is(
+    #eo-list, #batch-list,
+    .gm-paged-rows, .item-picker section,
+    .inventory-grid.is-list, .cargo-manager:not(.gm-sim) .inventory-grid
+),
+body.vben-gm #gm-targets #characters ul, body.vben-gm #gm-log-rows {
+    counter-reset:gm-no var(--gm-row-offset,0);
+    & > :not([hidden],.account-empty,.inventory-empty,.item-no-match,.gm-log-empty,.gm-paged-empty,
+             .dungeon-detail-row,tr:has(>td:only-child[colspan])) {
+        counter-increment:gm-no;
+        &:nth-child(even of :not([hidden],.dungeon-detail-row)) { background-color:var(--gm-row-stripe); }
+        &:is(:hover,:focus-within) { background-color:var(--gm-row-hover); }
+        &:is(.active,.open,.is-active,.is-selected,.gm-row-active,.mail-row-selected,[aria-selected=true],
+             [aria-pressed=true],:has(>button.active,>input[type=checkbox]:checked,.gm-bulk-check:checked)) {
+            background-color:var(--gm-row-selected);
+        }
+    }
+}
+body.vben-gm #gm-targets #characters ul li[data-key] > button:not(.gm-target-more) {
+    background-color:transparent;
+}
+body.vben-gm #gm-targets #characters ul li[data-key],
+body.vben-gm #gm-vben #content :is(#eo-list button.eo-item,.gm-paged-rows > :not(.gm-paged-empty)),
+body.vben-gm #gm-batch #batch-list .gm-preset,
+body.vben-gm #gm-log-rows li:not(.gm-log-empty) {
+    position:relative;
+    padding-inline-start:var(--gm-no-width,36px);
+    &::after {
+        content:counter(gm-no);
+        position:absolute; inset-inline-start:0; top:50%; transform:translateY(-50%);
+        width:var(--gm-no-width,36px); line-height:18px; color:var(--vb-muted); text-align:center;
+        font-size:12px; font-weight:500; font-variant-numeric:tabular-nums; pointer-events:none;
+    }
+}
+body.vben-gm #gm-targets #characters ul { --gm-no-width:24px; }
+body.vben-gm #gm-targets #characters ul:has(li:nth-child(1000)) { --gm-no-width:32px; }
+
+/* 背包和仓库已按当前筛选结果生成实际序号，将其从格位文字移到最左侧。 */
+#gm-vben #content :is(#inventory-grid.is-list, .cargo-manager:not(.gm-sim) .inventory-grid) .inventory-tile {
+    position:relative; padding-inline-start:36px;
+    & .inventory-slot { position:static; }
+    & .item-number {
+        display:block; position:absolute; inset-inline-start:2px; top:50%; transform:translateY(-50%);
+        width:30px; text-align:center; font-size:12px; color:var(--vb-muted); margin:0;
+    }
+}
+/* 小屏邮件仍显示现有跨页序号。任务列表的首格是右上角复选框，行号随任务名排。 */
+@container vb-list (max-width:825px) {
+    #gm-vben #content .vb-list #mail-records tr:not(:has(.mail-empty)) {
+        grid-template-columns:auto 24px minmax(0,1fr) auto;
+        grid-template-areas:"no check item status" "from from from from" "to to to to" "date date date action";
+    }
+    #gm-vben #content .vb-list #mail-records td.mail-ordinal {
+        display:block; grid-area:no; min-width:2ch; margin-right:6px;
+    }
+}

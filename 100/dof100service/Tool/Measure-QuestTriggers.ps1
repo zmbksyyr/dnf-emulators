@@ -109,7 +109,7 @@ function Get-MapEvidence([int]$id){
     $refs=@([regex]::Matches($act,'(?im)^\[CINEMATIC\]\s*(\d+)') | ForEach-Object {[int]$_.Groups[1].Value} | Sort-Object -Unique)
     $movies=@(foreach($mid in $refs){Get-MovieEvidence $mid})
     $opening=0
-    if($act -match '^\s*\[TRIGGER\]\s*(?:\[LIMIT\]\s*1\s*)?\[ON START MAP\]\s*\[DO BEHAVIOR\]\s*\[ME\]\s*0\s*\[/TRIGGER\]\s*\[BEHAVIOR\]\s*\[CINEMATIC\]\s*(\d+)\s*\[/BEHAVIOR\]\s*$'){
+    if($act -match '^\s*\[TRIGGER\]\s*(?:\[LIMIT\]\s*1\s*)?\[ON START MAP\]\s*(?:\[DO BEHAVIOR\]\s*\[ME\]\s*0|\[DELAY DO BEHAVIOR\]\s*\[ME\]\s*0\s+\d+)\s*\[/TRIGGER\]\s*\[BEHAVIOR\]\s*\[CINEMATIC\]\s*(\d+)\s*\[/BEHAVIOR\]\s*$'){
         $opening=[int]$Matches[1]
     }
     $body=[regex]::Match($map,'(?ims)^\[monster\](.*?)^\[/monster\]').Groups[1].Value

@@ -1,4 +1,5 @@
 'use strict';
+const {answerConfirm} = require('./GmConfirm.cjs');
 // No host, client or player data needed. All reads and writes are synthetic loopback responses.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -94,9 +95,23 @@ async function test(browser, nativeEditing, layoutWidth) {
     };
     if (layoutWidth) {
         if (layoutWidth === 320) assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
+        assert.deepEqual(await page.evaluate(()=>Object.keys(GmUI.pages).sort()), [...tabs].sort());
         for (const tab of tabs) {
             await go(tab);
             const panel = page.locator('[data-panel="'+tab+'"]');
+            assert(await panel.evaluate(el => el.dataset.view === GmUI.pages[el.dataset.panel].view),
+                tab+' 缺少公共页面定义');
+            if (await panel.evaluate(el => !!GmUI.pages[el.dataset.panel].scope)) {
+                assert.equal(await page.locator('#workspace > #gm-targets').count(),0,tab+' 全服页不应出现第二份玩家栏');
+            }
+            if (tab === 'save-values' && layoutWidth === 1440) {
+                assert(await panel.evaluate(el=>el.querySelector('#sv-fields').getBoundingClientRect().left >=
+                    el.querySelector('#sv-groups').getBoundingClientRect().right),'存档分类应位于编辑区左边');
+            }
+            if (tab === 'stackables') {
+                assert(await panel.locator('#send-prefer-bag').isVisible(),layoutWidth+'px 优先入包必须可见');
+                assert(await panel.locator('#batch-open').isVisible(),layoutWidth+'px 清单入口必须可见');
+            }
             if (tab !== 'overview') {
                 await page.locator('.vp-scope').waitFor({state:'visible'});
                 assert((await page.locator('.vp-scope').innerText()).trim(), tab+' 缺少角色或范围');
@@ -122,6 +137,27 @@ async function test(browser, nativeEditing, layoutWidth) {
         }
         assert.deepEqual(errors, []);
         assert.equal(writes.length, 0, '页面和内部标签切换不应写入');
+        const consistency = await page.evaluate(()=>{
+            const panel = document.getElementById("content");
+            const probe = document.createElement("span");
+            probe.style.backgroundColor = "var(--gm-table-head)";
+            document.body.append(probe);
+            const color = getComputedStyle(probe).backgroundColor;
+            probe.remove();
+            const headers = [...panel.querySelectorAll("gm-grid .vxe-grid .vxe-header--column")];
+            const native = [...document.querySelectorAll("dialog,table")].filter(el=>!el.closest("gm-grid .vxe-grid"));
+            const wrong = headers.filter(el=>getComputedStyle(el).backgroundColor!==color)
+                .map(el=>el.closest("[data-panel]")?.dataset.panel);
+            const overlays = [...document.querySelectorAll("[data-gm-modal] > header,[data-gm-modal] > form > header,[data-gm-modal] > .progression-heading,#mail-form > .mail-dialog-header")];
+            return { native:native.map(el=>el.outerHTML.slice(0,96)), wrong:[...new Set(wrong)], count:headers.length, dialogs:overlays.length,
+                inconsistentDialogs:overlays.filter(el=>getComputedStyle(el).backgroundColor!==color).map(el=>el.parentElement.id),
+                legacy:panel.querySelectorAll(".gm-ui-pager:not([hidden]):not(:has(.gm-ui-pages))").length };
+        });
+        assert.deepEqual(consistency.native,[],"不允许业务页另建原生表格或对话框");
+        assert(consistency.count>0 && consistency.dialogs>0);
+        assert.deepEqual(consistency.wrong,[],layoutWidth+"px 表头背景未使用主题色");
+        assert.deepEqual(consistency.inconsistentDialogs,[],layoutWidth+"px 弹窗标题背景未使用主题色");
+        assert.equal(consistency.legacy,0,"可见分页栏必须挂载 Vben Pagination");
         await page.close();
         console.log(layoutWidth+'px, '+tabs.length+' GM pages and settings tabs: PASS');
         return;
@@ -141,25 +177,32 @@ async function test(browser, nativeEditing, layoutWidth) {
         // The overview shortcut and sidebar route share a single, read-only-on-open tab.
         await page.locator('#premium-open').click();
         await page.locator('[data-panel="premiums"]').waitFor({state: 'visible'});
-        assert.equal(await page.locator('dialog[open]').count(), 0);
+        assert.equal(await page.locator('[data-gm-modal][open]').count(), 0);
         assert.equal(await page.locator('#tool-page').inputValue(), 'premiums');
         assert.equal(await page.locator('#gm-work-tabs').getByText('会员契约',{exact:true}).count(), 1);
         for (const tab of tabs) await go(tab);
         await go('overview');
         assert.equal(writes.length, 0, 'navigation must never change state');
         await page.keyboard.press('Alt+k');
-        await page.locator('#gm-role-picker[open]').waitFor();
+        await page.locator('#workspace #search:focus').waitFor();
         await page.locator('[data-adventure-account]').click();
         await page.waitForFunction(() => document.querySelector('#adventure-status').textContent.includes('测试后端'));
         assert.ok(gets.includes('accounts/' + uid + '/adventure'));
         assert.equal(await page.locator('#adventure-owner').textContent(), '账号 alpha');
         await page.keyboard.press('Escape');
-        await page.keyboard.press('Escape');
     }
     const modal = page.locator('.arad-value-dialog[open]');
     const cera = page.locator('#cera');
     const submit = page.locator('#cera-form button[type=submit]');
+    const beforeHiddenSubmit = writes.length;
+    for (const id of ['gold','exp','level','cera'])
+        await page.locator('#'+id+'-form').evaluate(form=>form.requestSubmit());
+    await idle();
+    assert.equal(writes.length,beforeHiddenSubmit,'关闭的数值弹窗不得提交');
     await page.locator('[data-tone=cera].arad-metric').click();
+    await page.locator('#gold-form').evaluate(form=>form.requestSubmit());
+    await idle();
+    assert.equal(writes.length,beforeHiddenSubmit,'打开其他弹窗也不能提交隐藏表单');
     assert.equal(await cera.inputValue(), nativeEditing === false ? '' : '100');
     await cera.fill('135');
     if (nativeEditing === true) {
@@ -254,9 +297,9 @@ async function test(browser, nativeEditing, layoutWidth) {
         await page.waitForSelector('[data-drop-key=equipmentDropPercent]:enabled');
         await page.locator('[data-drop-key=equipmentDropPercent]').fill('102');
         let confirmation;
-        page.once('dialog', async dialog => { confirmation = dialog.message(); await dialog.accept(); });
         next = {json: {revision: '9', equipmentDropPercent: 102}};
         await page.locator('.drop-toolbar [type=submit]').click();
+        confirmation = await answerConfirm(page);
         await page.waitForFunction(() => document.querySelector('.drop-toolbar [role=status]').textContent === '已保存并生效');
         assert.ok(confirmation.includes('保存全局掉落与疲劳') && confirmation.includes('对所有角色生效'));
         assert.equal(writes.at(-1).key, 'drop-rates');
@@ -333,16 +376,16 @@ async function test(browser, nativeEditing, layoutWidth) {
         assert.equal(await batch.locator('.inventory-batch-list input').count(), 1);
         assert.ok(await batch.locator('[type=submit]').isDisabled());
         await batch.locator('[data-all]').check();
-        page.once('dialog', dialog => dialog.dismiss());
         await batch.locator('[type=submit]').click();
+        await answerConfirm(page,false);
         assert.equal(writes.length, before + 2);
         await page.keyboard.press('Escape');
         await page.locator('#inventory-batch').click();
         assert.equal(await batch.locator('input:checked').count(), 0);
         await batch.locator('[data-all]').check();
-        page.once('dialog', async dialog => { confirmation = dialog.message(); await dialog.accept(); });
         next = {json: {message: '已删除 1 格'}};
         await batch.locator('[type=submit]').click();
+        confirmation = await answerConfirm(page);
         await idle();
         assert.match(confirmation, /Test.*1 格.*不可恢复/);
         stamp('clear-inventory', {items: [entry], revision: '33'});
@@ -359,8 +402,32 @@ async function test(browser, nativeEditing, layoutWidth) {
         assert.ok(await eoSave.isDisabled());
         options.editable = true;
         options.refusal = '';
+        options.items.push(
+            {list: 0, slot: 10, itemId: 124, name: '锁定装备', locked: true, locationLabel: '背包'},
+            {list: 3, slot: 6, itemId: 125, name: 'name_125', locationLabel: '穿戴', upgrade: 5,
+                savedOptions: {forge: 2, durability: 40, grades: 0}});
         await page.locator('#eo-reload').click();
         await page.waitForSelector('#eo-save:enabled');
+        const eoItems = page.locator('#eo-list .eo-item');
+        assert.equal(await eoItems.count(), 3);
+        await eoItems.nth(1).click();
+        assert.equal(await page.locator('#eo-detail-badge').textContent(), '已锁定');
+        assert.ok(await eoSave.isDisabled());
+        await eoItems.nth(2).click();
+        assert.equal(await page.locator('#eo-detail-title').textContent(), '装备 #125');
+        assert.ok(await page.locator('#eo-sections .eo-attributes').isVisible());
+        assert.ok(await eoSave.isHidden());
+        await page.locator('#eo-editable').check();
+        assert.equal(await eoItems.count(), 1);
+        assert.equal(await page.locator('#eo-detail-title').textContent(), weapon.name);
+        await page.locator('#eo-search').fill('125');
+        assert.equal(await eoItems.count(), 0);
+        assert.ok(await eoSave.isDisabled());
+        await page.locator('#eo-search').clear();
+        await page.locator('#eo-sections .eo-shortcut').click();
+        assert.equal(await page.locator('#eo-sections select').inputValue(), '1');
+        await page.locator('#eo-reset').click();
+        assert.equal(await page.locator('#eo-sections select').inputValue(), '0');
         await page.locator('#eo-sections select').selectOption('1');
         next = {json: {message: '词条已保存，未能回读。', readBack: false}};
         await eoSave.click();
@@ -376,7 +443,8 @@ async function test(browser, nativeEditing, layoutWidth) {
         await page.locator('#send-prefer-bag').uncheck();
         const gear = page.locator('#stack-results tr[data-kind=equipment][data-item-id="123"]');
         const stack = page.locator('#stack-results tr[data-kind=stackable][data-item-id="456"]');
-        await gear.getByRole('button', {name: '发送…'}).click();
+        await gear.locator('.send-equipment-action').click({button: 'right'});
+        await page.locator('#gm-favorite-menu').getByRole('menuitem', {name: '设置发送…'}).click();
         next = {status: 503, json: {error: '未确认回执'}};
         await page.locator('#equipment-send').click();
         await idle();
@@ -392,10 +460,11 @@ async function test(browser, nativeEditing, layoutWidth) {
         assert.match(await page.locator('.gm-feedback p').textContent(), /回城后投递/);
         assert.match(await page.locator('.operation-history li').first().textContent(), /已排队/);
         assert.ok(await page.locator('.gm-feedback button').first().isHidden());
-        await stack.locator('.stack-quantity').fill('5');
+        await stack.getByRole('button', {name: '发送', exact: true}).click();
+        await page.locator('#equipment-count').fill('5');
         next = {json: {message: '已投递', status: 'Granted', queued: false, mailId: 99}};
         const delivered = page.waitForResponse(r => r.url().endsWith('/stackable-mail'));
-        await stack.locator('button.write').click();
+        await page.locator('#equipment-send').click();
         await delivered;
         await idle();
         assert.equal(writes.at(-1).key, 'characters/7/stackable-mail');
@@ -410,21 +479,21 @@ async function test(browser, nativeEditing, layoutWidth) {
         responses['characters/8/mail'] = [];
         await page.evaluate(() => refresh());
         const beforeSwitch = writes.length;
-        let stalePrompt = false;
         // The catalog lookup may finish after the operator has changed the selected character.
+        await page.evaluate(() => GmSendSearch.clear());
         await page.route('**/api/items/456', async route => {
             await page.evaluate(() => DNF100GMContext.selectCharacter(8));
             await route.fulfill({json: responses['items/456']});
         }, {times: 1});
         const lookup = page.waitForResponse(r => r.url().endsWith('/items/456'));
-        page.once('dialog', dialog => { stalePrompt = true; return dialog.dismiss(); });
-        await stack.locator('button.write').click();
+        await stack.getByRole('button', {name: '发送', exact: true}).click();
         await (await lookup).finished();
+        await page.locator('#mail-overlay').waitFor({state: 'hidden'});
         await go('overview');
         await page.locator('.wb-inventory-open').click();
         await view('grid').click();
         assert.equal(await page.evaluate(() => DNF100GMContext.getCharacter().id), 8);
-        assert.equal(stalePrompt, false);
+        assert.equal(await page.locator('.gm-confirm-host').count(),0);
         assert.equal(writes.length, beforeSwitch);
         await tile(9).click();
         await edit.click();

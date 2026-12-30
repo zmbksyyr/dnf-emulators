@@ -8,15 +8,60 @@
     const person = () => hall.members.find(m => m.characterId === Number(member.value));
     const npc = () => hall.npcs.find(n => n.npcId === Number(facility.value));
     const when = time => time ? new Date(time * 1000).toLocaleString("zh-CN",{hour12:false,timeZone:"Asia/Shanghai"}) : "无";
-    function show(name) {
-        for (const b of nav.children) b.setAttribute("aria-pressed",String(b.dataset.gh === name));
-        for (const pane of el("body").querySelectorAll("[data-gh-pane]")) pane.hidden = pane.dataset.ghPane !== name;
+    const tabs = [["resources","公会资源"],["supply","角色补给"],["ranking","排名点数"],
+                  ["facilities","设施与契约"],["member","成员与教官"],["records","小组与记录"]];
+    let current = "resources";
+    function show(name, changed = true) {
+        const items = hall?.ranking ? tabs : tabs.filter(([key]) => !["ranking","records"].includes(key));
+        current = items.some(([key])=>key===name) ? name : "resources";
+        GmUI.widget("sections",nav,{label:"公会管理分类",items,value:current,change:show,attr:"data-gh"});
+        for (const pane of el("body").querySelectorAll("[data-gh-pane]")) pane.hidden = pane.dataset.ghPane !== current;
+        if (changed && current === "supply") document.dispatchEvent(new Event("dnf100:guild-supply-open"));
     }
-    nav.onclick = e => { if (e.target.dataset.gh) show(e.target.dataset.gh); };
+    const trainerTools = GmUI.el("div","gh-trainer-tools");
+    el("slots").before(trainerTools);
+    const trainerLevel = () => {
+        const npc = hall?.npcs?.find(n=>n.npcId===400001064);
+        return npc?.contractEndUnix > Date.now()/1000 ? npc.level : 0;
+    };
+    const available = box => Number(box.dataset.level)<=trainerLevel() && (box.value==="2" || box.value==="3");
+    const trainerSelection = GmUI.bulkSwitch({
+        host:trainerTools, label:"教官 Buff", key:box=>box, name:box=>box.getAttribute("aria-label"),
+        onLabel:"批量启用", offLabel:"批量停用",
+        warning:()=> "仅修改「"+person().name+"」的草稿，点击「保存教官 Buff」后生效。",
+        apply(selected, enabled) {
+            if (selected.some(box=>!slots.includes(box)||!available(box))) {
+                refreshTrainerSelection();
+                message("教官契约或已购状态已变化，请重新选择。","error");
+                return false;
+            }
+            const active = slots.filter(box=>box.value==="3" || (enabled && selected.includes(box)));
+            if (enabled && active.length>12) {
+                message("最多启用 12 项。请减少勾选项或先停用其他 Buff。","error");
+                return false;
+            }
+            for (const box of selected) box.value = enabled ? "3" : "2";
+        }
+    });
+    function refreshTrainerSelection() {
+        const eligible = slots.filter(available);
+        trainerTools.hidden = !eligible.length;
+        trainerSelection.begin(eligible);
+        for (const box of slots) {
+            const row = box.closest(".gh-trainer-slot");
+            row.querySelector(".gm-bulk-check")?.remove();
+            row.prepend(trainerSelection.checkbox(box));
+        }
+    }
     function controls() {
         const status = window.DNF100GMContext.getStatus();
+        const disabled = !hall || editing || !status.adminReady || !!status.busy;
         for (const id of ["facility","trainer","contribution"])
-            el(id).querySelector("button[type=submit]").disabled = !hall || editing || !status.adminReady || !!status.busy;
+            el(id).querySelector("button[type=submit]").disabled = disabled;
+        const level = trainerLevel();
+        el("trainer-unlock").disabled = disabled || !level;
+        for (const box of slots) box.disabled = disabled || level<Number(box.dataset.level);
+        trainerSelection.lock(disabled || !level);
     }
     function facilityChanged() {
         const n = npc();
@@ -28,35 +73,40 @@
             n.isContract ? "当前到期："+when(n.contractEndUnix)+"。设置期限不扣公会资金。" : "常驻设施，无需签约。";
     }
     function memberChanged() {
+        trainerSelection.clear();
+        slots = [];
+        el("slots").replaceChildren();
         const m = person();
-        if (!m) return;
+        if (!m) { refreshTrainerSelection(); return; }
         el("total").value = m.contribution;
         el("week").value = m.weeklyContribution;
         el("month").value = m.monthlyContribution;
         el("member-info").textContent = "本页仅编辑所选成员 · 冒险团 Lv." + m.adventureLevel +
             " · 个人福利：" + ((m.benefits||[]).map(e=>"#"+e.benefitId+" 至 "+when(e.expireAt)).join("、") || "无");
         const trainer = hall.npcs.find(n=>n.npcId===400001064);
-        const level = trainer.contractEndUnix > Date.now()/1000 ? trainer.level : 0;
+        const level = trainerLevel();
         el("trainer-note").textContent = level ? "Lv."+level+" · 契约至 "+when(trainer.contractEndUnix)+"。已购状态按角色保存。" :
             "教官未签约或契约已过期。请先到「设施与契约」签约，原有记录会保留。";
-        el("slots").replaceChildren();
-        slots = [];
         const columns = ["攻击力","暴击率","速度","四维强化"];
         for (const title of columns) {
             const col = document.createElement("div"), head = document.createElement("strong");
             head.textContent = title;
             col.append(head);
             for(let i=1;i<=4;i++) {
+                const row = GmUI.el("div","gh-trainer-slot");
                 const label = document.createElement("label"), box = document.createElement("select");
                 const saved=m.trainerStates[slots.length];
                 box.setAttribute("aria-label",title+" Lv."+i);
                 box.append(new Option(level<i?"未开放":"未购买",0),new Option("已购买",2),new Option("已启用",3));
-                box.value=String(saved); box.disabled=level<i;
-                label.append("Lv."+i,box); col.append(label); slots.push(box);
+                box.value=String(saved);
+                box.dataset.level=i;
+                box.onchange=refreshTrainerSelection;
+                label.append("Lv."+i,box); row.append(label); col.append(row); slots.push(box);
             }
             el("slots").append(col);
         }
-        el("trainer-unlock").disabled = !level;
+        refreshTrainerSelection();
+        controls();
     }
     function records() {
         const root=el("records");
@@ -78,7 +128,12 @@
     function load(g) {
         const same=hall?.guildId===g.guildId, oldMember=same?Number(member.value):role()?.id, oldNpc=same?facility.value:"400001064";
         hall=g;
-        el("scope").textContent=g.name+" · ID "+g.guildId+"　"+g.memberCount+" 名成员　｜　本月排名 "+g.ranking.currentTotal+" 点　上月 "+g.ranking.lastTotal+" 点";
+        // 存档预览接口只提供大厅、成员列表和资源，不返回教官等在线服务数据。
+        const detailed = !!g.ranking;
+        show(current,false);
+        for (const node of [el("facility"),member.closest(".gh-edit-line"),el("trainer"),el("contribution")])
+            node.hidden = !detailed || (node!==el("facility") && !g.members.length);
+        if (!detailed) { controls(); return; }
         member.replaceChildren(...g.members.map(m=>new Option(m.name+" · Lv."+m.level,m.characterId)));
         if(g.members.some(m=>m.characterId===oldMember)) member.value=String(oldMember);
         facility.replaceChildren(...g.npcs.map(n=>new Option(names[n.npcId-400001060]+" · Lv."+n.level,n.npcId)));
@@ -86,9 +141,10 @@
         facilityChanged();memberChanged();records();controls();
     }
     async function send(path,body,summary) {
-        if (!hall||editing||!window.DNF100GMContext.getStatus().adminReady) return;
+        if (!hall||editing||!window.DNF100GMContext.getStatus().adminReady||window.DNF100GMContext.getStatus().busy) return;
         const target=hall;
-        if(!confirm("公会「"+target.name+"」："+summary+"？"))return;
+        if(!await GmUI.confirm("公会「"+target.name+"」："+summary+"？"))return;
+        if(hall!==target||editing||window.DNF100GMContext.getStatus().busy||!window.DNF100GMContext.getStatus().adminReady)return;
         editing=true; controls();
         try {
             const result=await api("guild-hall/"+path,{guildId:target.guildId,...body});
@@ -113,7 +169,10 @@
             monthlyContribution:+el("month").value,expectedContribution:m.contribution,expectedWeeklyContribution:m.weeklyContribution,
             expectedMonthlyContribution:m.monthlyContribution},"保存「"+m.name+"」的总、周、月贡献");
     };
-    el("trainer-unlock").onclick=()=>{for(const b of slots)if(!b.disabled&&b.value==="0")b.value="2";};
+    el("trainer-unlock").onclick=()=>{
+        for(const b of slots)if(!b.disabled&&b.value==="0")b.value="2";
+        refreshTrainerSelection();
+    };
     el("trainer").onsubmit=e=>{
         e.preventDefault();
         const m=person(), states=slots.map(s=>Number(s.value));
@@ -123,5 +182,5 @@
     document.addEventListener("dnf100:guild-loading",()=>{hall=null;el("scope").textContent="";controls();});
     document.addEventListener("dnf100:guild-loaded",e=>load(e.detail));
     document.addEventListener("dnf100:state-changed",controls);
-    show("supply");
+    show("resources");
 })();

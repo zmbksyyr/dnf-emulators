@@ -12,6 +12,48 @@ internal static class BurningFatigueTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("BurningFatigue EV115 open ack state duplicate invalid and reconnect persistence",Run);
+        yield return("BurningFatigue EV115 C16 C45 C39 C46 and C72 on reset or free fatigue",LocalDungeonSettlementTests.BurningRoundTrip);
+        yield return("PC room EXP and fatigue are independent of EV115 and preserve usage on a tier change",PcRoom);
+    }
+    private static Task PcRoom()
+    {
+        const string tierA="""{"PcRoomTier":2,"PcRoomFatigueBonus":50}""";
+        var now=DateTimeOffset.UtcNow;
+        var premium=LocalAccountPremium.Empty;
+        try
+        {
+            LocalPcRoomRules.Load(tierA);
+            var active=LocalPremiumRules.DiamondFatigue(LocalProgressionRules.RefreshFatigue(LocalProgressionState.Empty,now),premium,now);
+            Check.Equal((ushort)206,active.FatigueLimit);
+            Check.Equal(120u,LocalPremiumRules.DungeonExperience(premium,100,now));
+            var both=premium with {BlackDiamondExpiresAt=now.ToUnixTimeSeconds()+500,GrowthExpiresAt=now.ToUnixTimeSeconds()+500};
+            var combined=LocalPremiumRules.DiamondFatigue(active,both,now);
+            Check.Equal((ushort)238,combined.FatigueLimit);
+            Check.Equal(combined,LocalPremiumRules.DiamondFatigue(combined,both,now));
+            Check.Equal(145u,LocalPremiumRules.DungeonExperience(both,100,now));
+            LocalPcRoomRules.Load("""{"PcRoomTier":3,"PcRoomFatigueBonus":50}""");
+            Check.Equal(110u,LocalPremiumRules.DungeonExperience(premium,100,now));
+            LocalPcRoomRules.Load(null);
+            var diamond=LocalPremiumRules.DiamondFatigue(combined with {Fatigue=234},both,now);
+            Check.Equal((ushort)188,diamond.FatigueLimit);
+            Check.Equal((ushort)184,diamond.Fatigue);
+            Check.Equal(diamond,LocalPremiumRules.DiamondFatigue(diamond with {FatigueLimit=177,Fatigue=173},both,now));
+            var expired=LocalPremiumRules.DiamondFatigue(diamond with {Fatigue=5},both,now.AddSeconds(500));
+            Check.Equal((ushort)156,expired.FatigueLimit);
+            Check.Equal((ushort)0,expired.Fatigue);
+            Check.Equal((ushort)27,expired.FatigueUsedAboveLimit);
+            Check.Equal((ushort)5,LocalPremiumRules.DiamondFatigue(expired,both with {BlackDiamondExpiresAt=now.ToUnixTimeSeconds()+1000},now.AddSeconds(500)).Fatigue);
+            var lowered=LocalPremiumRules.DiamondFatigue(active with {Fatigue=5},premium,now);
+            Check.Equal((ushort)0,lowered.Fatigue);
+            Check.Equal((ushort)45,lowered.FatigueUsedAboveLimit);
+            Check.Equal(100u,LocalPremiumRules.DungeonExperience(premium,100,now));
+            LocalPcRoomRules.Load(tierA);
+            Check.Equal((ushort)5,LocalPremiumRules.DiamondFatigue(lowered,premium,now).Fatigue);
+            var tomorrow=LocalProgressionRules.RefreshFatigue(lowered,now.AddDays(1));
+            Check.Equal((ushort)206,LocalPremiumRules.DiamondFatigue(tomorrow,premium,now).Fatigue);
+        }
+        finally{LocalPcRoomRules.Load(null);}
+        return Task.CompletedTask;
     }
     private sealed class CharacterTemplates : ILocalCharacterTemplates
     {
@@ -82,7 +124,7 @@ internal static class BurningFatigueTests
             {
                 await Enter(session,true,"燃烧验收");
                 using var module=new LocalEntryModule(store,[],()=>10019);
-                var handlers=NativeFinishedModule.Routes(module.Routes().Where(r=>r.Key.Opcode==143))
+                var handlers=LocalFestivalModule.Routes(NativeFinishedModule.Routes(module.Routes().Where(r=>r.Key.Opcode==143)))
                     .ToDictionary(r=>r.Key.Opcode,r=>r.Value);
                 var frames=new List<WirePacket>();
                 var context=Collector(session,frames);
@@ -99,9 +141,16 @@ internal static class BurningFatigueTests
                 Check.Bytes(OffState,frames[after1863+1].Body);
                 Check.True(!LocalBurningFatigueRules.IsEnabled(session.Snapshot.Get<LocalAssetsSnapshot>()));
 
+                // The GM switch permits new requests but cannot grant a character receipt.
+                LocalFestivalCalendar.Load("""{"ActivityOverrides":[{"EventId":115,"Mode":"off"}]}""");
+                frames.Clear();
+                Check.Equal("LocalFestivalClosed",(await handlers[554].HandleAsync(Request(554,CapturedOpen,++seq),context,default)).Outcome);
+                Check.True(!LocalBurningFatigueRules.IsEnabled(session.Snapshot.Get<LocalAssetsSnapshot>()));
+                LocalFestivalCalendar.Load("""{"ActivityOverrides":[{"EventId":115,"Mode":"on"}]}""");
+                Check.True(LocalFestivalCalendar.Active(115));
                 // Malformed and unsupported bodies must not open the toggle or
                 // produce the success ACK/state pair.
-                foreach(byte[] invalid in new[]{new byte[7],new byte[]{1,0,0,0,0,0,0,0,0},new byte[8],[]})
+                foreach(byte[] invalid in new[]{new byte[7],new byte[]{1,0,0,0,0,0,0,0,0},new byte[]{2,0,0,0,0,0,0,0},[]})
                 {
                     frames.Clear();
                     var rejected=await handlers[554].HandleAsync(Request(554,invalid,++seq),context,default);
@@ -140,9 +189,7 @@ internal static class BurningFatigueTests
                 Check.Equal(committedRevision,session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision);
                 Check.Equal(receiptCount,session.Snapshot.Get<LocalAssetsSnapshot>()!.Receipts.Count);
 
-                // After the committed enable, unsupported bodies (including the
-                // uncaptured all-zero close shape) neither close nor re-open.
-                foreach(byte[] invalid in new[]{new byte[7],new byte[]{1,0,0,0,0,0,0,0,0},new byte[8],[]})
+                foreach(byte[] invalid in new[]{new byte[7],new byte[]{1,0,0,0,0,0,0,0,0},new byte[]{0,0,0,0,0,0,0,1},[]})
                 {
                     frames.Clear();
                     var rejected=await handlers[554].HandleAsync(Request(554,invalid,++seq),context,default);
@@ -155,6 +202,25 @@ internal static class BurningFatigueTests
                 var persisted=await store.ReadAssetsAsync(account,default);
                 Check.True(LocalBurningFatigueRules.IsEnabled(persisted));
                 Check.Equal(receiptCount,persisted.Receipts.Count);
+                var character=account.Selected!;
+                var def=new LocalDungeonDefinition(123,1,0,0,0,new(0,0,123,[]));
+                Check.True(LocalBurningFatigueRules.Active(character,persisted,def));
+                foreach(uint dungeon in Enumerable.Range(100000531,9).Select(id=>(uint)id))
+                    Check.True(!LocalBurningFatigueRules.Active(character,persisted,def with {Id=dungeon}));
+                Check.True(!LocalBurningFatigueRules.Active(character with {Town=40,Area=8},persisted,def));
+                Check.True(!LocalBurningFatigueRules.Active(character,persisted,def with {RoomFatigueCost=0,EntryFatigueCost=0}));
+                var run=LocalDungeonState.Empty with {BurningFatigue=true};
+                var now=DateTimeOffset.UtcNow;
+                var paid=LocalProgressionRules.ChargeFatigue(LocalProgressionState.Empty,now,true,cost:LocalBurningFatigueRules.Cost(run,8));
+                Check.Equal((ushort)140,paid.Fatigue);
+                Check.Equal((ushort)138,LocalProgressionRules.ChargeFatigue(paid,now,false,cost:LocalBurningFatigueRules.Cost(run,1)).Fatigue);
+                Check.Equal(0u,LocalBurningFatigueRules.Experience(run,0));
+                Check.Equal(uint.MaxValue,LocalBurningFatigueRules.Experience(run,uint.MaxValue));
+                Check.Equal(100u,LocalDungeonClearExperienceRules.Award([LocalBurningFatigueRules.Experience(run,100),0,0,0],
+                    new(new string('A',64),0.5m),0));
+                LocalFestivalCalendar.Load("""{"ActivityOverrides":[{"EventId":115,"Mode":"off"}]}""");
+                Check.True(!LocalBurningFatigueRules.Active(character,persisted,def));
+                LocalFestivalCalendar.Load("""{"ActivityOverrides":[{"EventId":115,"Mode":"on"}]}""");
             }
 
             // Reopen the same SQLite file in a brand new store and session. The
@@ -181,8 +247,88 @@ internal static class BurningFatigueTests
                 Check.True(after1863>=0);
                 Check.Equal((ushort)476,frames[after1863+1].Opcode);
                 Check.Bytes(EnabledState,frames[after1863+1].Body);
+                foreach(var (body,status,enabled) in new[]{(new byte[8],"Changed",false),(new byte[8],"Replay",false),(CapturedOpen,"Changed",true)})
+                {
+                    frames.Clear();
+                    var result=await handlers[554].HandleAsync(Request(554,body,++seq),context,default);
+                    Check.Equal("LocalBurningFatigue"+status,result.Outcome);
+                    Check.Equal(2,frames.Count);
+                    Check.Bytes(CapturedOpen,frames[0].Body);
+                    Check.Bytes(enabled?EnabledState:OffState,frames[1].Body);
+                    var saved=await reopened.ReadAssetsAsync(restored.Snapshot.Get<LocalAccountSnapshot>()!,default);
+                    Check.Equal(enabled,LocalBurningFatigueRules.IsEnabled(saved));
+                }
             }
         }
-        finally{NativeGameCodec.Enabled=previous;}
+        finally{LocalFestivalCalendar.Load(null);NativeGameCodec.Enabled=previous;}
+    }
+}
+
+// Reuse the settlement fixture so entry, scene movement, death receipts,
+// result and exit all run through the SQLite owners used in the game.
+internal static partial class LocalDungeonSettlementTests
+{
+    internal static async Task BurningRoundTrip()
+    {
+        var prior=LocalPlayPolicy.Current;
+        try
+        {
+            foreach(bool free in new[]{false,true})
+            {
+                LocalPlayPolicy.Current=LocalPlayPolicy.Original;
+                var f=await Seed("burning-retry");
+                var owner=f.Account.Selected!;
+                var now=DateTimeOffset.UtcNow;
+                var progress=LocalProgressionRules.RefreshFatigue(owner.Gameplay.Progression,now) with {Fatigue=4};
+                var initial=owner with {Gameplay=owner.Gameplay with {Progression=progress}};
+                using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,initial,f.Assets,default))
+                {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+                var start=new LocalDungeonRoom(0,0,901,[new(11,1,0)]);
+                var boss=new LocalDungeonRoom(1,0,902,[new(12,1,3)]);
+                var def=f.Run.Definition! with {Start=start,BossX=1,Rooms=[start,boss]};
+                f.Run=new(f.Account.OwnerGuid,f.Account.Epoch,owner.Id,LocalDungeonPhase.Selecting,2,[def.Id]);
+                var toggle=new LocalBurningFatigueExecutor(f.Store,new FoundationExecutor());
+                var effect=f.Apply(await toggle.ExecuteAsync(new LocalBurningFatigueCommand([1,0,0,0,0,0,0,0]),f.Context,default));
+                Check.True(effect.Outcome is LocalBurningFatigueOutcome {Enabled:true});
+                var executor=new LocalDungeonExecutor(f.Store,new ExitTowns(),new ExitCatalog(def),new FoundationExecutor(),f.Store,f.Quests,true);
+                async Task Step(SessionCommand command,LocalDungeonStatus status)
+                {
+                    var outcome=(LocalDungeonOutcome)f.Apply(await executor.ExecuteAsync(command,f.Context,default)).Outcome!;
+                    Check.True(outcome.Result==status,outcome.Reason??outcome.Status);
+                }
+                var enter=new LocalDungeonEnterCommand(def.Id,true,0);
+                await Step(enter,LocalDungeonStatus.EntryStarted);
+                await Step(enter,LocalDungeonStatus.EntryReplay);
+                Check.True(f.Run.BurningFatigue);
+                Check.Equal((ushort)2,f.Account.Selected!.Gameplay.Progression.Fatigue);
+                await Step(new LocalDungeonLoadedCommand(),LocalDungeonStatus.Loaded);
+                await Kill(f,402);
+                Check.Equal(40UL,f.Account.Selected!.Gameplay.Progression.Experience);
+                Check.True((await Combat(f,Death(402,owner.Id))).Outcome is LocalDungeonCombatOutcome {Result:LocalDungeonCombatStatus.Replay});
+                var move=new LocalDungeonMoveCommand(1,0);
+                await Step(move,LocalDungeonStatus.RoomStarted);
+                await Step(move,LocalDungeonStatus.RoomReplay);
+                Check.Equal((ushort)0,f.Account.Selected!.Gameplay.Progression.Fatigue);
+                await Step(new LocalDungeonLoadedCommand(),LocalDungeonStatus.Loaded);
+                await Kill(f,403);
+                Check.Equal(200UL,f.Account.Selected!.Gameplay.Progression.Experience);
+                Check.Equal(LocalDungeonSettlementStatus.Entered,(await Execute(f,Boss(owner:owner.Id))).Result);
+                var play=await ClearPlay(f,ClearExecutor(f,rate:0.5m));
+                Check.True(play.Receipt is {ClearExperienceAward:100},play.Reason??play.Status);
+                Check.Equal(LocalDungeonSettlementStatus.ResultReplay,(await ClearPlay(f)).Result);
+                Check.Equal(300UL,f.Account.Selected!.Gameplay.Progression.Experience);
+                var retry=new LocalDungeonSettlementExitCommand(1,0,[1,0,1]);
+                var clock=new ActivityFixture.Clock {Now=now};
+                Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(f,retry,timeProvider:clock)).Result);
+                if(free)LocalPlayPolicy.Current=prior with {Fatigue=0};
+                else clock.Now=now.AddDays(1);
+                var exit=await Execute(f,retry,timeProvider:clock);
+                Check.True(exit.Result==LocalDungeonSettlementStatus.Exited,exit.Reason??exit.Status);
+                Check.Equal(LocalDungeonSettlementStatus.ExitReplay,(await Execute(f,retry,timeProvider:clock)).Result);
+                Check.Equal(300UL,f.Account.Selected!.Gameplay.Progression.Experience);
+                Check.True(LocalBurningFatigueRules.IsEnabled(f.Assets));
+            }
+        }
+        finally{LocalPlayPolicy.Current=prior;}
     }
 }

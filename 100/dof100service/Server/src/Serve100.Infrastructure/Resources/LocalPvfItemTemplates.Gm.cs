@@ -50,22 +50,51 @@ public sealed partial class LocalPvfItemTemplates : ILocalGrantedQuestTickets
         "attach type","item group name","equipment physical attack","equipment magical attack","separate attack","independent attack",
         "equipment physical defense","equipment magical defense","physical attack","magical attack","physical defense","magical defense",
         "hp max","mp max","physical critical hit","magical critical hit","attack speed","cast speed","move speed","attack success","hit recovery",
+        "stuck","stuck resistance","jump power","flavor text","fame table",
         "fire resistance","water resistance","dark resistance","light resistance","fire attack","water attack","dark attack","light attack",
         "all elemental attack","all elemental resistance","inventory limit","hp regen speed","mp regen speed","anti evil","equipment damage",
         "fame value","level linear ability","elemental property","attack speed type","weight","price","value","repair price","expiration date",
         "usable period","cool time","trade limit","grade"
     };
+    private Dictionary<(string Type, string Key),string>? _gmFameTable;
+    // [fame table] 的第二个值是表键。只读取 [info] 下的基础名望，不计算角色身上的强化、融合等增量。
+    private Dictionary<(string Type, string Key),string> ReadGmFameTable()
+    {
+        var values=new Dictionary<(string,string),string>();
+        if(_resources.OptionalText("etc/famevalueinfo.etc") is not {} text)return values;
+        string? type=null;
+        foreach(var field in new GiftResourceScript(text).Fields)
+        {
+            if(field.Name=="type")type=field.Value.Trim('`');
+            if(field.Name=="/info")type=null;
+            if(field.Name!="table"||type is null)continue;
+            var parts=field.Value.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+            for(int i=0;i+1<parts.Length;i+=2)
+                if(int.TryParse(parts[i],out _)&&int.TryParse(parts[i+1],out _))
+                    values[(type,parts[i])]=parts[i+1];
+        }
+        return values;
+    }
     /// <summary>悬停提示用的属性、交易类型和价格，保留资源里的原值。</summary>
     public Dictionary<string,string[]> GmItemFields(string path)
     {
         var result=new Dictionary<string,string[]>(StringComparer.Ordinal);
+        int conditionalDepth=0;
         foreach(var field in new GiftResourceScript(_resources.Text(path)).Fields)
         {
-            if(!GmDisplayFields.Contains(field.Name)||result.ContainsKey(field.Name))continue;
+            // PVF 同时使用 [HP MAX]、[MP regen speed] 和小写标签。只规范显示键，保留原始数值和说明。
+            string name=field.Name.ToLowerInvariant();
+            // [if] 内的 [attack success] 是触发条件，[then] 内的加成也不属于常驻面板。
+            if(name is "if" or "then"){conditionalDepth++;continue;}
+            if(name is "/if" or "/then"){if(conditionalDepth>0)conditionalDepth--;continue;}
+            if(conditionalDepth!=0||!GmDisplayFields.Contains(name)||result.ContainsKey(name))continue;
             var values=Regex.Matches(field.Value,@"`([^`]*)`|(\S+)").Take(8)
                 .Select(match=>match.Groups[2].Success?match.Value:_resources.LocalizedText(match.Groups[1].Value).Trim()).Where(value=>value.Length!=0).ToArray();
-            if(values.Length!=0)result.Add(field.Name,values);
+            if(values.Length!=0)result.Add(name,values);
         }
+        if(!result.ContainsKey("fame value")&&result.GetValueOrDefault("fame table") is [var type,var key]&&
+            LazyInitializer.EnsureInitialized(ref _gmFameTable,ReadGmFameTable).TryGetValue((type,key),out string? fame))
+            result.Add("fame value",[fame]);
         return result;
     }
 

@@ -7,9 +7,37 @@ namespace Serve100.Host;
 public static class LocalDungeonCombatModule
 {
     private sealed record EarlyPassiveReport(Guid RunId,LocalDungeonDeathCommand Report);
+    private sealed record EarlyDeathReport(Guid RunId,uint MapId,LocalDungeonDeathCommand Report,ushort Sequence);
     // An early passive C39 is held only for the live session until its C37
     // load confirmation. It is never a claim of progress or a synthesized kill.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid,System.Collections.Immutable.ImmutableArray<EarlyPassiveReport>> EarlyPassives=new();
+    // 跳过动画或一击秒杀时，本场生成位的 C39 会早于 C37。参考台湾版 GameServer.StoryDummy.cs：
+    // 加载前不应答也不记功，C37 后按原序号走同一条死亡流程。首领、小怪和占位怪共用。
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid,System.Collections.Immutable.ImmutableArray<EarlyDeathReport>> EarlyDeaths=new();
+    internal static bool IsEarlyDeathReport(LocalDungeonState? run,LocalDungeonDeathCommand report)
+    {
+        if(run is not {Phase:LocalDungeonPhase.Loading,InCinematicPrelude:false,Definition:not null,Scene:{} scene}||run.RunId==Guid.Empty
+            ||report.ActorKey is 0 or >=ushort.MaxValue||!LocalDungeonCombatRules.BodyMatches(report))return false;
+        long index=(long)report.ActorKey-LocalDungeonNavigation.SceneActorBase(run);
+        return index>=0&&index<scene.Monsters.Length&&!run.DeadActors.Contains((ushort)report.ActorKey);
+    }
+    private static void HoldEarlyDeath(GameSession session,LocalDungeonState run,LocalDungeonDeathCommand report,ushort sequence)
+    {
+        var item=new EarlyDeathReport(run.RunId,run.Scene!.MapId,report,sequence);
+        EarlyDeaths.AddOrUpdate(session.Id,System.Collections.Immutable.ImmutableArray.Create(item),(_,held)=>
+        {
+            held=held.RemoveAll(row=>row.RunId!=item.RunId||row.MapId!=item.MapId);
+            return held.Any(row=>row.Report.ActorKey==report.ActorKey)?held:held.Add(item);
+        });
+    }
+    private static async ValueTask ReplayEarlyDeathsAsync(RouteContext context,ILocalQuestCatalog quests,CancellationToken token)
+    {
+        if(!EarlyDeaths.TryRemove(context.Session.Id,out var held))return;
+        foreach(var item in held)
+            if(context.Session.Snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Ready} run
+                &&run.RunId==item.RunId&&run.Scene?.MapId==item.MapId)
+                await SubmitDeathAsync(item.Report,quests,context,item.Sequence,token);
+    }
     internal static bool IsEarlyPassiveReport(LocalDungeonState? run,LocalDungeonDeathCommand report)
     {
         if(run is not {Phase:LocalDungeonPhase.Loading,InCinematicLayer:false,Definition:{} definition}||run.RunId==Guid.Empty)return false;
@@ -67,7 +95,10 @@ public static class LocalDungeonCombatModule
         {
             var result=await inner.HandleAsync(packet,context,token);
             if(result.Outcome is "LocalDungeonLoaded" or "LocalDungeonLoadReplay")
+            {
                 await ReplayEarlyPassiveAsync(context,quests,packet.Sequence,token);
+                await ReplayEarlyDeathsAsync(context,quests,token);
+            }
             var run=context.Session.Snapshot.Get<LocalDungeonState>();var room=run?.Room??run?.Definition?.Start;
             if(result.Outcome is "LocalDungeonLoaded" or "LocalDungeonLoadReplay"&&run?.Phase==LocalDungeonPhase.Ready
                 &&room is not null&&room.Monsters.All(m=>!m.BlocksRoom)&&run.ClearedRooms.Contains((room.X,room.Y))
@@ -198,20 +229,17 @@ public static class LocalDungeonCombatModule
             (uint symbol,uint damage) report;
             try{report=LocalRaidPackets.ReadSirocoDamage(packet.Body);}
             catch(ProtocolException){return new("SirocoDamageMalformed");}
+            var result=await context.Session.SubmitAsync(new LocalSirocoDamageCommand(report.symbol,report.damage),token);
             if(LocalRaidPackets.SirocoGuardian(report.symbol))
             {
-                var snapshot=context.Session.Snapshot;
-                uint first=snapshot.Get<LocalRaidState>() is {ValidSiroco:true,Siroco:{} siroco}?(siroco.Single?100000387u:100000231u):0;
-                if(first==0||snapshot.Get<LocalDungeonState>() is not {Gate:LocalSirocoRun.Gate,Phase:LocalDungeonPhase.Ready,Definition:{} map}
-                    ||map.Id!=first+report.symbol-203)return new("SirocoGuardianRejected");
+                if(result.Outcome is not LocalSirocoDamageOutcome {Status:"Guardian"})return new("SirocoGuardianRejected");
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,570,packet.Sequence,
                     LocalRaidPackets.SirocoGuardianDefeated(report.symbol)),token);
                 return new("SirocoGuardianDefeated");
             }
-            var result=await context.Session.SubmitAsync(new LocalSirocoDamageCommand(report.symbol,report.damage),token);
             if(result.Outcome is not LocalSirocoDamageOutcome {Next:{} run})return new("SirocoDamageRejected");
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,570,packet.Sequence,
-                LocalRaidPackets.SirocoDamage(report.symbol,report.damage)),token);
+                LocalRaidPackets.SirocoDamage(report.symbol,run.SirocoDamage)),token);
             if(run.SirocoDamage==LocalSirocoDamage.Lethal&&run.PendingSirocoDeath is not null)
             {
                 var commit=await context.Session.SubmitAsync(new LocalSirocoDrainCommand(run.RunId,LocalRaidModule.CurrentOfficers(context)),token);
@@ -228,32 +256,42 @@ public static class LocalDungeonCombatModule
             var command=new LocalDungeonDeathCommand(report.ActorKey,report.ReportedOwnerKey,report.CompleteBody)
                 {TitleOfficers=LocalRaidModule.CurrentOfficers(context)};
             var before=context.Session.Snapshot.Get<LocalDungeonState>();
+            if(IsEarlyDeathReport(before,command))
+            {
+                HoldEarlyDeath(context.Session,before!,command,packet.Sequence);
+                return new("LocalDungeonEarlyDeathHeld",$"run={before!.RunId}; map={before.Scene!.MapId}; actor={command.ActorKey}");
+            }
             if(IsEarlyPassiveReport(before,command))HoldEarlyPassive(context.Session,before!,command);
+            return await SubmitDeathAsync(command,quests,context,packet.Sequence,token);
+        }
+    }
+    private static async ValueTask<RouteResult> SubmitDeathAsync(LocalDungeonDeathCommand command,ILocalQuestCatalog quests,
+        RouteContext context,ushort sequence,CancellationToken token)
+    {
             var result=await context.Session.SubmitAsync(command,token);
             var outcome=result.Outcome as LocalDungeonCombatOutcome??throw new ProtocolException("Unexpected delegated combat owner result");
             await context.RecordResultAsync("LocalDungeonCombat"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
                 {Source=LocalDungeonCombatRules.Source,Version=outcome.ProvenanceVersion,outcome.Run.RunId,outcome.Actor,outcome.PassiveObjectCode,
-                    Dungeon=outcome.Run.Definition?.Id,Map=outcome.Run.Scene?.MapId,ReportedActor=report.ActorKey,
-                    report.ReportedOwnerKey,outcome.ExperienceAward,outcome.QuestChanged,outcome.Run.DungeonCleared,outcome.Reason,
+                    Dungeon=outcome.Run.Definition?.Id,Map=outcome.Run.Scene?.MapId,ReportedActor=command.ActorKey,
+                    command.ReportedOwnerKey,outcome.ExperienceAward,outcome.QuestChanged,outcome.Run.DungeonCleared,outcome.Reason,
                     DropRuleHash=outcome.DropRuleHash,Drops=outcome.Drops.Select(d=>new
                     {d.ObjectKey,d.SceneSlot,Template=d.Reward.Template?.TemplateId??d.Reward.Artifact?.TemplateId,Count=d.Reward.ItemCount,d.Reward.Gold,d.Reward.QualitySeed,d.Reward.Durability}),
                     ProjectedDropCount=outcome.Result==LocalDungeonCombatStatus.Accepted?outcome.Drops.Length:0,
                     Revision=outcome.Account.Selected?.Revision,UI="NOT_OBSERVED"}));
             if(outcome.Result==LocalDungeonCombatStatus.Rejected)
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,39,packet.Sequence,
-                    LocalDungeonPackets.DeathRejected(report.ActorKey)),token);
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,39,sequence,
+                    LocalDungeonPackets.DeathRejected(command.ActorKey)),token);
             else
             {
                 // 原生客户端：先回 1/39 成功回执（8 字节，首字节 1），再推 0/38、0/37。
                 if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&(outcome.Result is LocalDungeonCombatStatus.Accepted or LocalDungeonCombatStatus.Replay
                     ||outcome.Result==LocalDungeonCombatStatus.Deferred&&(outcome.Run.PendingSirocoDeath is not null
                         ||outcome.Run.FiendPlanet?.PendingDeath is not null)))
-                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,39,packet.Sequence,
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,39,sequence,
                         [1,0,0,0,0,0,0,0]),token);
-                await ProjectDeathAsync(outcome,quests,context,packet.Sequence,token);
+                await ProjectDeathAsync(outcome,quests,context,sequence,token);
             }
             return new("LocalDungeonCombat"+outcome.Result,outcome.Reason);
-        }
     }
     public static async ValueTask ProjectDeathAsync(LocalDungeonCombatOutcome outcome,ILocalQuestCatalog quests,RouteContext context,ushort sequence,CancellationToken token,bool drainPending=true)
     {
@@ -270,7 +308,7 @@ public static class LocalDungeonCombatModule
                         await LocalCommerceModule.ProjectMailAlarmAsync(context,sequence,outcome.Account,token);
                     else if(material==LocalMaterialDelivery.Full)
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
-                            sequence,LocalServerNoticePackets.Announcement("材料栏和邮箱已满，未能获得本次地下城材料。")),token);
+                            sequence,LocalServerNoticePackets.SystemLine("材料栏和邮箱已满，未能获得本次地下城材料。")),token);
                     return;
                 }
                 // Quest3205/3210/3258 scripts already emitted C39 followed by C33.
@@ -285,6 +323,9 @@ public static class LocalDungeonCombatModule
                 var bodies=new List<(ushort Opcode,byte[] Body)>();
                 if(!widePassive)
                 {
+                    // N254 必须先于 N38 让原生电梯停稳，重复 C39 不重发。
+                    if(outcome.ElevatorStopped)
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,254,sequence,new byte[]{0,1}),token);
                     // The session has committed the death. Its notice needs only
                     // those frozen drops, not a second read of adventure progress.
                     var notice=LocalDungeonDropPackets.DeathNotice(outcome.Actor,
@@ -299,6 +340,8 @@ public static class LocalDungeonCombatModule
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted)
                 {
                     var character=outcome.Account.Selected!;
+                    if(outcome.Run.Definition?.WisdomReward?.BuffDropped(outcome.Drops)==true)
+                        await LocalWiseDnfLifeModule.ProjectAsync(context,sequence,token);
                     if(outcome.WatcherGaugeChanged)
                         bodies.Add((2087,LocalFissureWatcherPackets.MemberBalance(character.Id,character.Gameplay.Progression.WatcherGauge)));
                     if(outcome.Run is {Gate:37,DungeonCleared:true}&&context.Guilds is {} guilds)
@@ -316,7 +359,12 @@ public static class LocalDungeonCombatModule
                     // refresh. Keep the matched in-room upgrade delta-only;
                     // full actor/skill projection belongs to town/bootstrap.
                     if(outcome.QuestChanged)bodies.AddRange(LocalQuestsModule.ProjectionPackets(character,outcome.Assets!,quests,inDungeon:true));
-                    if(outcome.Run.DungeonCleared&&outcome.Run.Definition?.Tournament is {} tournament)
+                    if(outcome.Run.DungeonCleared&&outcome.Run.SoloLesson!=null)
+                    {
+                        bodies.Add((374,new byte[]{4,0,0,0,0,0,0,0}));
+                        bodies.Add((261,new byte[]{1}));
+                    }
+                    else if(outcome.Run.DungeonCleared&&outcome.Run.Definition?.Tournament is {} tournament)
                         bodies.Add((374,LocalTournamentPackets.ClearReward(tournament.RewardItem)));
                     if(outcome.Oculus is {Phase:LocalOculusPhase.Running,Coins:not null} party)
                         bodies.Add((1771,LocalOculusModule.RunningState(party)));
@@ -340,6 +388,10 @@ public static class LocalDungeonCombatModule
                     bodies.Add((102,LocalPetGrowthPackets.Experience(petGrowth.Level,petGrowth.Mode,petGrowth.Experience)));
                 foreach(var p in bodies)
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,p.Opcode,sequence,p.Body,compressed:p.Opcode==356),token);
+                // 引导图没有普通翻牌结算，推荐图进度与首次通关同事务提交。
+                if(outcome.DungeonClearCommitted&&LocalWisdomRules.Supported(outcome.Run.Definition?.Id)
+                    &&await LocalProperDungeonModule.BootstrapAsync(context.Session,token) is {Length:>0} progress374)
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1616,sequence,progress374),token);
                 if(outcome.DungeonClearCommitted&&outcome.DarkBoard is {} dark)
                 {
                     await LocalSemiRaidLobbyModule.SendDarkBoard(context,sequence,dark,token);
@@ -348,11 +400,18 @@ public static class LocalDungeonCombatModule
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.AbaddonMailId!=0)
                     await LocalAbaddonModule.ProjectMailAsync(outcome.Account,outcome.AbaddonMailId,context,sequence,token);
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.OzmaMailId!=0
+                    &&outcome.Run.Definition?.Id==LocalCountedDungeon.Revelation)
+                {
+                    await LocalCommerceModule.ProjectMailAlarmAsync(context,sequence,outcome.Account,token);
+                    await LocalDungeonSpecialRewardsModule.ProjectAsync(context,sequence,token,revelation:true);
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,707,sequence,[]),token);
+                }
+                if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.OzmaMailId!=0
                     &&outcome.Run.Gate==LocalSirocoChallenge.Gate)
                 {
                     await LocalCommerceModule.ProjectMailAlarmAsync(context,sequence,outcome.Account,token);
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
-                        sequence,LocalServerNoticePackets.Announcement("希洛克征战九关已通关，奖励已发至邮箱。")),token);
+                        sequence,LocalServerNoticePackets.SystemLine("希洛克征战模式 · 九关已通关，奖励已寄往邮箱。")),token);
                 }
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.Ozma is {} raid)
                 {
@@ -372,7 +431,7 @@ public static class LocalDungeonCombatModule
                             ?raid.Finished?"希洛克攻坚成功，二阶段奖励已发至邮箱。":"追击希洛克成功，一阶段奖励已发至邮箱。讨伐阶段已开放。"
                             :raid.Finished?"奥兹玛攻坚成功，二阶段奖励已发至邮箱。":"一阶段攻坚成功，奖励已发至邮箱。混沌王座已开放。";
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
-                            sequence,LocalServerNoticePackets.Announcement(message)),token);
+                            sequence,LocalServerNoticePackets.SystemLine(message)),token);
                         if(raid.Classic is not {Prey:true})await LocalRaidCardsModule.StageAsync(context,sequence,outcome.OzmaMailId,token);
                         else if(raid.Finished)await LocalRaidTrophyModule.RefreshAsync(context,sequence,token);
                     }

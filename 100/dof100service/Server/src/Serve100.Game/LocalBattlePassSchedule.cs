@@ -12,7 +12,7 @@ public sealed record LocalBattlePassSchedule(long StartsAt,long EndsAt)
         if(StartsAt<=0||EndsAt<=StartsAt||EndsAt>int.MaxValue)
             throw new InvalidDataException("Battle Pass requires ordered native signed Unix-second dates");
     }
-    public bool Active(DateTimeOffset now)=>StartsAt>0&&now.ToUnixTimeSeconds()>=StartsAt&&now.ToUnixTimeSeconds()<EndsAt;
+    public bool Active(DateTimeOffset now)=>LocalFestivalCalendar.Active(2520,now.ToUnixTimeSeconds())&&StartsAt>0&&now.ToUnixTimeSeconds()>=StartsAt&&now.ToUnixTimeSeconds()<EndsAt;
     public void RequireActive(DateTimeOffset now)
     {
         Validate();

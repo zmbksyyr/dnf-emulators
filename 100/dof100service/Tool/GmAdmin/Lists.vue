@@ -1,15 +1,15 @@
 <script setup>
-import { onMounted, ref, onUnmounted } from 'vue';
-import { useEventListener, useMutationObserver, useResizeObserver } from '@vueuse/core';
-import { Badge, Tabs, TabsList, TabsContent, TabsTrigger, VbenButton } from '@vben-core/shadcn-ui';
+import { onMounted, ref } from 'vue';
+import { useEventListener, useMutationObserver } from '@vueuse/core';
+import { Badge, VbenButton } from '@vben-core/shadcn-ui';
 import { CircleHelp, RotateCcw, Search, Crosshair, Coins, PackageSearch } from '@lucide/vue';
+import PageSections from './PageSections.vue';
+import Dispatch from './Dispatch.vue';
 
 const find = selector => document.querySelector(selector);
 const byId = id => document.getElementById(id);
-const pages = ['stackables','mail','quests','market','dungeon-rules','item-query','account-manager']
+const [mail,quests,dungeon,query,accounts] = ['mail','quests','dungeon-rules','item-query','account-manager']
   .map(id => find('#content [data-panel="'+id+'"]'));
-const [, mail, quests, market, dungeon, query, accounts] = pages;
-for (const page of pages) page.classList.add('vb-list');
 
 // 仅给新控件插入 Vue 挂载点。原查询表单、校验、权限和列表更新仍由各业务模块负责。
 function outlet(element, position='beforeend', name='') {
@@ -47,12 +47,11 @@ for (const [id,name] of [['qm-search','搜索任务名称或 ID'],['qm-grade','�
 const iconSlots = ['stack-query','mail-query','qm-search','am-search','iq-query'].map(id=>
   outlet(byId(id),'beforebegin','vb-list-search'));
 const locationSlot = outlet(byId('am-refresh'),'afterend');
-const selected = ref(null);
-const target = () => { selected.value=accounts.querySelector('.am-table .is-selected'); };
-useMutationObserver(byId('am-list'), target, {childList:true});
+const selected = ref(false);
+const target = () => { selected.value=!!window.DNF100GMContext.getCharacter(); };
+useEventListener(document,'dnf100:characters-updated',target);
 function locate() {
-  selected.value?.scrollIntoView({block:'center',inline:'nearest'});
-  selected.value?.querySelector('button:enabled')?.focus({preventScroll:true});
+  byId('am-list').dispatchEvent(new Event('gm:locate-account'));
 }
 
 // 合并状态统计和过滤入口，保留原数字节点与跨页全选控件。
@@ -100,7 +99,7 @@ function totalPrice() {
 useEventListener(offer,['input','change'],totalPrice);
 useMutationObserver(offer,totalPrice,{attributes:true,attributeFilter:['hidden']});
 
-// 查询结果的原表格必须常驻，查询脚本会直接更新各 tbody 和空态。
+// 查询面板保留当前各组 VXE 表格和分页，切换分组无需重新取数。
 const reports = [
   {root:byId('iq-result'), names:['持有角色','账号金库','邮件附件']},
   {root:byId('iq-gold-result'), names:['账号汇总','角色明细']}
@@ -114,34 +113,13 @@ const reports = [
     return {name:names[i],nodes:empty?.matches('.iq-empty')?[table,empty]:[table]};
   })
 }));
-const vReport = { mounted(el,{value}) { el.append(...value); } };
 const emptySlot = outlet(byId('iq-status'),'afterend','vb-list-empty');
 
-// 窄屏把多列表格按记录换行，字段名沿用实际表头（副本目录会动态切换）。
-const responsive = [quests,market,dungeon,accounts,query];
-const narrow = new Set();
-function labelRows(page) {
-  if (!narrow.has(page)) return;
-  for (const table of page.querySelectorAll('table')) {
-    const headers = [...table.tHead.rows[0].cells].map(cell=>cell.textContent.trim());
-    for (const row of table.tBodies[0].rows) {
-      for (const cell of row.cells) if (cell.colSpan===1) cell.dataset.column=headers[cell.cellIndex];
-    }
-  }
-}
-useResizeObserver(responsive,entries=>{
-  for (const {target,contentRect} of entries) {
-    if (!contentRect.width || contentRect.width>800) narrow.delete(target);
-    else if (!narrow.has(target)) { narrow.add(target); labelRows(target); }
-  }
-});
-for (const page of responsive)
-  useMutationObserver(page,()=>labelRows(page),{childList:true,subtree:true});
 onMounted(()=>{target(); summarize();});
-onUnmounted(()=>{for (const page of pages) page.classList.remove('vb-list');});
 </script>
 
 <template>
+  <Dispatch />
   <Teleport v-for="(to,i) in iconSlots" :key="i" :to="to">
     <Search aria-hidden="true" class="size-4 text-muted-foreground"/>
   </Teleport>
@@ -176,14 +154,6 @@ onUnmounted(()=>{for (const page of pages) page.classList.remove('vb-list');});
     </div>
   </Teleport>
   <Teleport v-for="report in reports" :key="report.root.id" :to="report.root">
-    <Tabs :default-value="report.tables[0].name" class="vb-list-tabs">
-      <div class="vb-ui">
-        <TabsList class="max-w-full" aria-label="明细分类">
-          <TabsTrigger v-for="table in report.tables" :key="table.name" :value="table.name">{{table.name}}</TabsTrigger>
-        </TabsList>
-      </div>
-      <TabsContent v-for="table in report.tables" :key="table.name" :value="table.name" force-mount
-        v-report="table.nodes" class="min-w-0 data-[state=inactive]:hidden"/>
-    </Tabs>
+    <PageSections class="vb-list-tabs" label="明细分类" :panes="report.tables"/>
   </Teleport>
 </template>

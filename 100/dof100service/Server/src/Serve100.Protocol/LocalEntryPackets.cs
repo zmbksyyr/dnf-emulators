@@ -48,6 +48,8 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
 {
     public IReadOnlyList<LocalEquipmentView> Worn { get; init; } = [];
     public uint WeaponSkin {get;init;}
+    /// <summary>黑色大地纹样「毁灭、绝望、恐怖」的刻印阶段。</summary>
+    public IReadOnlyList<byte> OzmaPatterns {get;init;}=[0,0,0];
     public uint GuildId {get;init;}
     public uint SmallGroupId {get;init;}
     public LocalCreatureView? Pet { get; init; }
@@ -61,6 +63,7 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     public bool BlackDiamond {get;init;}
     public byte FavoriteSlot {get;init;}
     public byte DisplayFlags {get;init;}=LocalGameOptionPackets.DefaultDisplayFlags;
+    public ushort Mood {get;init;}
     public bool AuraVisible {get;init;}=true;
     public ushort BuffSkill {get;init;}
     public byte EquipmentSlotMask { get; init; }
@@ -83,6 +86,8 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     public uint CloneTitle {get;init;}
     // 九个符文孔依次对应护石槽 34..36，每枚护石三个；0 表示空孔。
     public IReadOnlyList<uint> SocketedRunes {get;init;}=[];
+    // 佩戴中的未央玉石，槽位 200..208。
+    public IReadOnlyList<LocalWornJadeView> Jades {get;init;}=[];
     // 100CN 20261218-022507 / conn9 N2 247,727 and N37 277..405.
     // Account EXP and the growth capsule continue accruing beyond level 100.
     internal static ulong VisibleExperience(byte level,ulong accumulated)=>
@@ -93,6 +98,8 @@ public readonly record struct LocalProficiencyView(uint Level,ulong Experience);
 public sealed record LocalUniqueAvatarActionView(byte Action,byte Kind);
 public sealed record LocalDisguiseView(byte Kind,uint TemplateId);
 public sealed record LocalActorSkillView(ushort Slot,ushort Id,byte Level);
+/// <summary>Options 是实例 +128 起的 16 字节：四个词条编号、四个数值和填充。</summary>
+public sealed record LocalWornJadeView(byte Slot,uint TemplateId,byte[] Options);
 public sealed record LocalNameTagView(uint TemplateId,uint ExpiresAt);
 
 public sealed record LocalWeaponView(uint TemplateId,uint QualitySeed,ushort Durability);
@@ -525,7 +532,9 @@ public static partial class LocalEntryPackets
     {
         var tag=town?character.NameTag:null;
         // Mode0/Mode2 摘要没有剩余时间字段；过期装扮只保留在 Mode1 和物品明细中。
-        var worn=Equipment(character).Where(row=>row.Slot==12||row.Slot<12&&row.AvatarLifetimeSeconds>=0).ToArray();
+        // 城镇 Mode0 还需要第 13 槽的实物称号。Mode1 只有装备详情时，头顶没有基础动画。
+        var worn=Equipment(character).Where(row=>row.Slot==12||town&&row.Slot==13
+            ||row.Slot<12&&row.AvatarLifetimeSeconds>=0).ToArray();
         // 城镇显示顺序是武器幻化、武器装扮（10 号槽）、原武器。选角客户端先画 10 号槽，有幻化时不能下发武器装扮。
         if(!town&&character.WeaponSkin!=0&&worn.Any(row=>row.Slot==12))worn=worn.Where(row=>row.Slot!=10).ToArray();
         writer.U8(checked((byte)(worn.Length+(tag is null?0:1))));
@@ -553,6 +562,8 @@ public static partial class LocalEntryPackets
         // from profile + 0x78 at 0376D3CF. The equipped weapon row remains intact.
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(profile.AsSpan(120,4),character.WeaponSkin);
         if(character.Privilege)profile[0x62]=1;
+        // 最后三字节与 N2070 相同，换图和重登后由这里恢复刻印阶段。
+        for(int i=0;i<3;i++)profile[137+i]=character.OzmaPatterns[i];
         if(character.UniqueAvatarAction is {} action)
         {
             if(action.Action is <1 or >3||action.Kind>31)throw new ProtocolException("Invalid native unique avatar action");
@@ -574,6 +585,8 @@ public static partial class LocalEntryPackets
         // The selected page follows the saved entitlement even with a pet name.
         tail[108]=character.SkillStyle;
         tail[94]=character.DisplayFlags;
+        // 冒险团等级 U32 之后是心情 U16，再后面是技能页。
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(tail.AsSpan(106,2),character.Mood);
         // +102 是冒险团等级 U32，客户端收到后会覆盖 Mode1 的值；只刷新外观时写 1 会丢掉四维加成。
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(tail.AsSpan(102,4),Math.Max(1,character.AdventureLevel));
         tail[66]=character.ExpertJob;System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(tail.AsSpan(67,4),character.ExpertJobExperience);
@@ -633,7 +646,10 @@ public static partial class LocalEntryPackets
         while(runes>0&&character.SocketedRunes[runes-1]==0)runes--;
         writer.U32(character.CloneTitle).U8(checked((byte)runes));
         for(int i=0;i<runes;i++)writer.U32(character.SocketedRunes[i]);
-        writer.U8(0); // 0340B21F：符文之后的附加行数。
+        // 0340B20B 先清空客户端的佩戴玉石，0340B21F 再按行读 U8 槽位、U32 编号和 16 字节词条，最后重算属性。
+        // 写 0 行等于把玉石属性全部卸掉。
+        writer.U8(checked((byte)character.Jades.Count));
+        foreach(var jade in character.Jades)writer.U8(jade.Slot).U32(jade.TemplateId).Raw(jade.Options);
         // 0376AA50 → 03769BE0 仅在 Mode1 读取技能和登记行数。部位由 N1360/1361 按当前实例位置恢复。
         if(includeBuff)writer.U16(character.BuffSkill).U8(0);
         if(character.NameTag is {} status)

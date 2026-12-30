@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.RegularExpressions;
@@ -34,7 +35,7 @@ public sealed partial class LocalCommerceCatalog
             .DistinctBy(offer=>offer.TemplateId).OrderBy(offer=>offer.TemplateId).ToImmutableArray();
     }
 
-    private LocalNpcOffer UpgradeNpcPurchase(LocalNpcOffer ordinary,Dictionary<(uint Item,bool Product),LocalItemTemplate> templates)
+    private LocalNpcOffer UpgradeNpcPurchase(LocalNpcOffer ordinary,ConcurrentDictionary<(uint Item,bool Product),LocalItemTemplate> templates)
     {
         // Keep the exact existing DPL contract and its dedicated grant path.
         if(ordinary.TemplateId is 490016725 or 490016727)return ordinary;
@@ -63,7 +64,7 @@ public sealed partial class LocalCommerceCatalog
     }
 
     // 只读取价格、兑换材料、限购次数和购买等级，其他字段不影响能否购买。
-    private LocalNpcOffer ReadNpcPurchase(uint item,Dictionary<(uint Item,bool Product),LocalItemTemplate> templates)
+    private LocalNpcOffer ReadNpcPurchase(uint item,ConcurrentDictionary<(uint Item,bool Product),LocalItemTemplate> templates)
     {
         string? path=_resources.TryResolve("equipment",item);bool equipment=path is not null;
         path??=_resources.Resolve("stackable",item);
@@ -96,7 +97,12 @@ public sealed partial class LocalCommerceCatalog
             Purchase=new(product,payments.ToImmutable(),limits.FirstOrDefault(),(byte)Math.Clamp(minimumLevel,0,byte.MaxValue))
             {
                 AdditionalLimits=limits.Skip(1).ToImmutableArray(),ChooseOneMaterial=alternative&&payments.Count!=0,
-                FreeEventGrant=eventGrant
+                FreeEventGrant=eventGrant,
+                Refunds=GiftResourceScript.Numbers(script.Last("refund purchase item")).Distinct()
+                    .Where(id=>id is >0 and <=int.MaxValue&&_resources.TryResolve("stackable",id) is not null)
+                    .Select(id=>new LocalNpcPurchaseRefund((uint)id,
+                        ReadNpcPurchaseLimits(NpcAcquisitionScript(_resources.Text(_resources.Resolve("stackable",id))))))
+                    .Where(row=>!row.Limits.IsEmpty).ToImmutableArray()
             }
         };
 
@@ -127,7 +133,7 @@ public sealed partial class LocalCommerceCatalog
             try{template=LocalPvfGiftItemTemplates.Parse(id,isEquipment,text,_resources.Hash(resource),tokens,shopProductSource:shopProduct,shopPaymentSource:!shopProduct);}
             catch(InvalidDataException ex)
             {throw new InvalidDataException($"NPC {(id==item?"product":"payment")} {id} has an incomplete acquisition template: {ex.Message}",ex);}
-            templates.Add((id,shopProduct),template);return template;
+            return templates.GetOrAdd((id,shopProduct),template);
         }
     }
 

@@ -35,6 +35,9 @@ importers:
       '@vueuse/core':
         specifier: 15.1.0
         version: 15.1.0(vue@3.5.48(typescript@5.9.3))
+      '@vxe-ui/core':
+        specifier: 4.5.18
+        version: 4.5.18(vue@3.5.48(typescript@5.9.3))
       class-variance-authority:
         specifier: 0.7.1
         version: 0.7.1
@@ -47,6 +50,9 @@ importers:
       defu:
         specifier: 6.1.7
         version: 6.1.7
+      dom-zindex:
+        specifier: 1.0.8
+        version: 1.0.8
       es-toolkit:
         specifier: 1.54.0
         version: 1.54.0
@@ -89,6 +95,12 @@ importers:
       vue:
         specifier: 3.5.48
         version: 3.5.48(typescript@5.9.3)
+      vxe-table:
+        specifier: 4.24.17
+        version: 4.24.17
+      xe-utils:
+        specifier: 4.4.2
+        version: 4.4.2
 
 packages:
 
@@ -539,6 +551,11 @@ packages:
     peerDependencies:
       vue: ^3.5.0
 
+  '@vxe-ui/core@4.5.18':
+    resolution: {integrity: sha512-CvcaUZDtsQn9z3EKnal4vR0hDpVskVhuoE2uAj2VzXGkNrRw4EnDAax/MS7MU0WvbgmrhIDE8Tgc8jThPG0qMQ==}
+    peerDependencies:
+      vue: ^3.2.0
+
   aria-hidden@1.2.6:
     resolution: {integrity: sha512-ik3ZgC9dY/lYVVM++OISsaYDeg1tb0VtP5uL3ouh1koGOaUMDPpbFIei4JkFimWUFPn90sbMNMXQAIVOlnYKJA==}
     engines: {node: '>=10'}
@@ -574,6 +591,9 @@ packages:
   detect-libc@2.1.2:
     resolution: {integrity: sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==}
     engines: {node: '>=8'}
+
+  dom-zindex@1.0.8:
+    resolution: {integrity: sha512-n6UB0BU5pltbvMWNu3zZqnLO35uFvOjTBO/s2GiPbdnfhyVGYLhLxynou/B2QSQEPJR4d398/0jbUZHLNiOmfA==}
 
   dunder-proto@1.0.1:
     resolution: {integrity: sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A==}
@@ -917,6 +937,12 @@ packages:
     peerDependenciesMeta:
       typescript:
         optional: true
+
+  vxe-table@4.24.17:
+    resolution: {integrity: sha512-i0+N8E3iW6kxmUGRVBR8SK2xVY7GguNrXxynGy1DZIgdroQNtBZydguWj41SmS41NDpzGK0Osh6/oHqyKcEupg==}
+
+  xe-utils@4.4.2:
+    resolution: {integrity: sha512-Vv+QHLzogutBVuM+B0Z4lNnFe9hNYNAwcFK0kX7hODl/g2KIy+CdJJnI5xRaiNYUaDTx7FrF3RtkeexxI1xd4w==}
 
 snapshots:
 
@@ -1280,6 +1306,12 @@ snapshots:
     dependencies:
       vue: 3.5.48(typescript@5.9.3)
 
+  '@vxe-ui/core@4.5.18(vue@3.5.48(typescript@5.9.3))':
+    dependencies:
+      dom-zindex: 1.0.8
+      vue: 3.5.48(typescript@5.9.3)
+      xe-utils: 4.4.2
+
   aria-hidden@1.2.6:
     dependencies:
       tslib: 2.9.1
@@ -1311,6 +1343,8 @@ snapshots:
   defu@6.1.7: {}
 
   detect-libc@2.1.2: {}
+
+  dom-zindex@1.0.8: {}
 
   dunder-proto@1.0.1:
     dependencies:
@@ -1598,3 +1632,7 @@ snapshots:
       '@vue/shared': 3.5.48
     optionalDependencies:
       typescript: 5.9.3
+
+  vxe-table@4.24.17: {}
+
+  xe-utils@4.4.2: {}

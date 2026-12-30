@@ -195,7 +195,7 @@ internal static class LocalSkillStylePurchaseTests
         var rejected=frames[0];Check.Equal((ushort)64,rejected.Opcode);
         Check.Bytes(Convert.FromHexString("00140000FFFFFFFF8E880100000000000000000000000000"),rejected.Body);
         Check.Equal(LocalServerNoticePackets.Opcode,frames[1].Opcode);
-        Check.Bytes(LocalServerNoticePackets.Announcement("当前角色已开通技能类型2，请在技能窗口切换，无需重复购买。"),frames[1].Body);
+        Check.Bytes(LocalServerNoticePackets.SystemLine("该角色已永久开通第二套技能，无需重复购买。"),frames[1].Body);
         // 同样的错误 20 若来自其他商品，不能误称技能类型已开通。
         await Call(64,52,CommerceTests.CashCartBody(100495));
         Check.Equal((ushort)64,frames.Single().Opcode);

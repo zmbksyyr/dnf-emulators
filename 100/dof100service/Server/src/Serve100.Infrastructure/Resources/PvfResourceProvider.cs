@@ -17,7 +17,7 @@ public sealed partial class PvfResourceProvider : IResourceProvider
     // Bump only when a cached resource shape or parser semantic changes. Ordinary
     // server code edits must keep the prepared-resource cache reusable; binding it
     // to the rebuilt assembly MVID made every small fix re-read the whole PVF.
-    public const string PreparationFormat="pvf-prepared-20261229-1";
+    public const string PreparationFormat="pvf-prepared-20261230-1";
     private readonly object _gate = new();
     private readonly string _path;
     private readonly string? _clientProfilePath;
@@ -34,10 +34,10 @@ public sealed partial class PvfResourceProvider : IResourceProvider
     private readonly ResourceReadCache<int,string> _commerceTexts=new(2*1024*1024,1,1,static text=>text.Length,2*1024*1024);
     private readonly ResourceReadCache<int,string> _fateAbilityText=new(4*1024*1024,1,1,static text=>text.Length,4*1024*1024);
     internal ResourceReadCacheInfo CommerceTextCacheInfo=>_commerceTexts.Info;
-    private PvfArchive? _archive;
+    private volatile PvfArchive? _archive;
     private Lazy<PvfArchive>? _opening;
     private int _readers;
-    private bool _closing;
+    private volatile bool _closing;
     private bool _disposed;
 
     public PvfResourceProvider(string path, string? clientProfilePath = null, string? cacheDirectory = null, string? sourceSha256 = null, bool stableSource = false)
@@ -134,11 +134,13 @@ public sealed partial class PvfResourceProvider : IResourceProvider
     // Dispose first closes admission, then waits for leases before releasing the handle.
     private ReadLease Acquire()
     {
+        // Count the reader before checking admission: Dispose closes first and then waits for the count.
+        Interlocked.Increment(ref _readers);
+        if (_closing) { Release(); throw new ObjectDisposedException(GetType().FullName); }
+        if (_archive is { } opened) return new(this, opened);
         Lazy<PvfArchive> opening;
         lock (_gate)
         {
-            ObjectDisposedException.ThrowIf(_closing, this);
-            _readers++;
             opening = _opening ??= new(OpenArchive, LazyThreadSafetyMode.ExecutionAndPublication);
         }
         try { return new(this, opening.Value); }
@@ -152,7 +154,9 @@ public sealed partial class PvfResourceProvider : IResourceProvider
 
     private void Release()
     {
-        lock (_gate) { _readers--; Monitor.PulseAll(_gate); }
+        // Only a closing provider waits for readers. Waking the gate on every read serialized all catalogs.
+        if (Interlocked.Decrement(ref _readers) == 0 && _closing)
+            lock (_gate) Monitor.PulseAll(_gate);
     }
 
     private sealed class ReadLease(PvfResourceProvider owner, PvfArchive archive) : IDisposable
@@ -462,7 +466,7 @@ public sealed partial class PvfResourceProvider : IResourceProvider
             PvfArchive? archive;
             lock (_gate) archive = _archive;
             archive?.DrainChunkReads();
-            lock (_gate) { while (_readers != 0) Monitor.Wait(_gate); archive = _archive; }
+            lock (_gate) { while (Volatile.Read(ref _readers) != 0) Monitor.Wait(_gate); archive = _archive; }
             _preparationCache?.Dispose();
             archive?.Dispose();
         }

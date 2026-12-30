@@ -1,7 +1,8 @@
 "use strict";
 // 自循环商店：商店、回收两页都是左边可视化商店、右边对应的表格，离开一行就保存；第三页是记录。
 (() => {
-    const {el, button, list, search, select, debounce, time, onOpen} = window.GmPages;
+    const {list, search, select, debounce, time, onOpen} = window.GmPages;
+    const {el, button, pager, bulkSwitch, grid:makeGrid, setRows} = window.GmUI;
     const panel = document.querySelector('[data-panel="self-loop"]');
     const ITEM = 0, GOLD = 1, CERA = 2, GEAR = 3, grades = ["普通", "高级", "稀有", "神器", "史诗", "勇者", "传说", "神话"];
     const limits = ["不限", "每天", "每周", "每月", "总共"], states = ["待核对", "成功", "没换成", "已处理"], MAX = 2147483647, MATERIALS = 6;
@@ -14,13 +15,13 @@
         catch (error) { message(error.message, "error", "没有保存"); return null; }
     }
     function dialog(title, finish) {
-        const box = el("dialog", "gm-shop-dialog"), head = el("div", "gm-shop-dialog-head"), body = el("div", "gm-shop-dialog-body"), foot = el("div", "gm-shop-dialog-foot");
+        const box = GmUI.modal("gm-shop-dialog"), head = el("div", "gm-shop-dialog-head"), body = el("div", "gm-shop-dialog-body"), foot = el("div", "gm-shop-dialog-foot");
         box.setAttribute("aria-label", title);
-        head.append(el("h3", "", title), button("取消", () => box.close()));
+        head.append(el("h3", "", title), button("取消", () => GmUI.closeModal(box)));
         box.append(head, body, foot);
         box.onclose = () => { box.remove(); finish(); };
         document.body.append(box);
-        box.showModal();
+        GmUI.openModal(box);
         return {box, body, foot};
     }
 
@@ -85,6 +86,7 @@
     const icon = line => {
         const grade = line?.kind === GEAR && line.id < 8, box = createItemIcon(!line || grade ? 0 : line.kind === GOLD ? 867 : line.kind === CERA ? 133 : line.id, line?.rarity);
         if (!line || grade) box.firstChild.textContent = grade ? "品" : "";
+        else if (line.kind === GOLD || line.kind === CERA) box.firstChild.textContent = line.kind === GOLD ? "金" : "券";
         return box;
     };
     const details = new Map(); // 物品编号 → 完整属性
@@ -93,19 +95,29 @@
 
     // 左边是可视化商店，右边是同一页商品的表格：总物品、属性、配方。点左边的物品，右边就跳到那一行并展开。
     function sheet(recipe) {
-        const page = el("section", "gm-shop-page"), shelf = el("section", "gm-column gm-shelf"), grid = el("div", "gm-shelf-grid"), foot = el("div", "gm-shelf-foot"), book = el("section", "gm-column gm-book"), body = el("div", "gm-book-rows"), headRow = el("div", "gm-book-line gm-book-head");
-        const PAGE = 19, pages = el("span"), prev = button("‹ 上一页", () => turn(at - 1)), next = button("下一页 ›", () => turn(at + 1));
-        let rows = [], open = null, at = 0;
-        foot.append(prev, pages, next);
+        const page = el("section", "gm-shop-page"), shelf = el("section", "gm-column gm-shelf"), grid = el("div", "gm-shelf-grid"), foot = el("div", "gm-shelf-foot"), book = el("section", "gm-column gm-book");
+        const body = makeGrid(["选择", "获得物品", "属性", recipe ? "消耗材料" : "价格"], "gm-book-rows");
+        body.dataset.cards = "";
+        body.dataset.widths = "48|52|auto|auto|auto";
+        const PAGE = 19, pages = pager(foot, {
+            label:recipe ? "回收配方" : "商店商品", size:PAGE, onPage:start => turn(start / PAGE)
+        });
+        let rows = [], open = null, at = 0, pendingReveal;
         shelf.append(grid, foot);
-        headRow.append(...["总物品", "属性", recipe ? "配方（玩家要交的）" : "价格（玩家要交的）"].map(text => el("span", "", text)));
-        book.append(headRow, body);
+        book.append(body);
         page.append(shelf, book);
 
         const isMaterial = column => column < REWARD;
         const blank = row => row.cells.slice(0, CHANCE).every(text => !text.trim()); // 只剩概率也算空行
         const title = column => column === CHANCE ? "概率" : column === REWARD ? "总物品" : column === REWARD + 1 ? "数量" : (recipe ? "材料" : "价格") + (column % 2 ? "数量" : "");
         const nameRow = row => lookup(row.cells[REWARD].trim(), false)?.name ?? "新物品";
+        const selection = bulkSwitch({
+            host:book, label:recipe ? "回收配方" : "商店商品",
+            key:row => row.offer.id, name:row => row.offer.reward.name,
+            onLabel:"批量上架", offLabel:"批量下架",
+            warning:() => "只改变上架状态，保留价格、配方、限购和兑换记录。逐项保存，出现错误时停止。",
+            apply:switchOffers
+        });
         const materialsOf = row => { let used = 0; for (let n = 0; n < MATERIALS; n++) if (row.cells[n * 2].trim() || row.cells[n * 2 + 1].trim()) used = n + 1; return recipe ? Math.min(MATERIALS, used + 1) : 1; };
 
         // 读出一行。problem 是还差什么；bad 是哪一格。
@@ -125,6 +137,7 @@
             return {costs, reward, chance};
         }
         function mark(row) {
+            if (!row.node?.isConnected) return;
             const value = blank(row) ? null : read(row), bad = row.left && row.dirty && value ? value.bad : undefined, problem = row.error || (row.left && row.dirty && value?.problem ? value.problem + "，还没有保存" : "");
             row.node.classList.toggle("bad", !!problem);
             row.note.textContent = problem;
@@ -165,22 +178,74 @@
             });
             return saving;
         }
+        function payload(next) {
+            const wire = ({kind, id, count}) => ({kind, id, count});
+            return {id:next.id, version:next.version, onSale:next.onSale, sort:next.sort, tag:next.tag, recipe,
+                chance:next.chance, limit:next.limit, limitCount:next.limitCount, costs:next.costs.map(wire), reward:wire(next.reward)};
+        }
         async function send(row, change) {
-            const old = row.offer ?? {id:0, version:0, onSale:true, sort:nextSort(), tag:recipe ? 0 : tag, limit:0, limitCount:0}, next = {...old, ...change}, wire = ({kind, id, count}) => ({kind, id, count});
+            const old = row.offer ?? {id:0, version:0, onSale:true, sort:nextSort(), tag:recipe ? 0 : tag, limit:0, limitCount:0}, next = {...old, ...change};
             const was = row.cells.join("\t");
             try {
-                const reply = await api("self-loop", {id:next.id, version:next.version, onSale:next.onSale, sort:next.sort, tag:next.tag, recipe, chance:next.chance, limit:next.limit, limitCount:next.limitCount, costs:next.costs.map(wire), reward:wire(next.reward)});
+                const reply = await api("self-loop", payload(next));
                 ({offers, tags, jobs} = await api("self-loop"));
                 row.offer = offers.find(offer => offer.id === reply.id);
                 row.error = "";
                 if (row.cells.join("\t") === was) row.dirty = false;
                 message(`“${next.reward.name}”已保存，立即生效。`);
                 drawTags();
+                if (!old.id) draw();
             } catch (error) { row.error = error.message; message(error.message, "error", "没有保存"); }
+        }
+        // 原接口一次只保存一行。先核对版本、分类和顺序，绝不把编辑框中的半成品作为商品提交。
+        function switchOffers(chosen, onSale) {
+            if (reload.disabled || page.inert) return false;
+            page.inert = actions.inert = true;
+            saving = saving.then(async () => {
+                const saved = new Set();
+                let problem;
+                try {
+                    const active = new Set(rows);
+                    if (chosen.some(row => !active.has(row) || !row.offer || row.dirty || row.error))
+                        throw new Error("所选行有未保存的修改或已失效，请先处理后再试。");
+                    const current = new Map((await api("self-loop")).offers.map(offer => [offer.id, offer]));
+                    const pending = chosen.map(({offer}) => {
+                        const latest = current.get(offer.id);
+                        if (!latest || latest.recipe !== recipe || latest.version !== offer.version ||
+                            latest.sort !== offer.sort || latest.tag !== offer.tag)
+                            throw new Error("“" + offer.reward.name + "”已在别处修改，请刷新后重选。");
+                        return latest;
+                    }).filter(offer => offer.onSale !== onSale);
+                    for (const offer of pending) {
+                        await api("self-loop", payload({...offer, onSale}));
+                        saved.add(offer.id);
+                    }
+                } catch (error) { problem = error.message; }
+                if (saved.size) {
+                    // 只更新已确认的行；其他行可能正在编辑，不能整页重新铺数据。
+                    try {
+                        const fresh = new Map((await api("self-loop")).offers.map(offer => [offer.id, offer]));
+                        for (const row of chosen) {
+                            if (!saved.has(row.offer.id)) continue;
+                            const offer = fresh.get(row.offer.id);
+                            if (!offer || offer.onSale !== onSale) throw new Error("货架状态已变化，请刷新后核对。");
+                            row.offer = offer;
+                            row.cells = cellsOf(offer);
+                            refresh(row);
+                        }
+                        offers = offers.map(offer => saved.has(offer.id) ? fresh.get(offer.id) : offer);
+                    } catch (error) { problem = [problem, "请刷新核对。" + error.message].filter(Boolean).join(" "); }
+                }
+                const result = "已" + (onSale ? "上架" : "下架") + " " + saved.size + " 项。";
+                if (problem) message(result + problem, "error");
+                else message(saved.size ? result : "所选项目已是目标状态。");
+                return !problem;
+            }).finally(() => { page.inert = actions.inert = false; });
+            return saving;
         }
         async function remove(row) {
             if (row.offer) {
-                if (!confirm(`下架“${row.offer.reward.name}”？以前的记录会保留。`)) { row.cells = cellsOf(row.offer); row.dirty = false; draw(); return; }
+                if (!await GmUI.confirm(`下架“${row.offer.reward.name}”？以前的记录会保留。`)) { row.cells = cellsOf(row.offer); row.dirty = false; draw(); return; }
                 if (!await run(`self-loop/${row.offer.id}/delete`, {})) return;
                 offers = offers.filter(offer => offer.id !== row.offer.id);
             }
@@ -251,12 +316,48 @@
             return box;
         }
         function build(row) {
-            const node = el("div", "gm-book-line"), goods = el("div", "gm-book-goods"), about = el("div", "gm-book-about"), needs = el("div", "gm-book-needs"), full = row === open, value = read(row);
-            row.node = node;
+            const goods = el("div", "gm-book-goods"), about = el("div", "gm-book-about"), needs = el("div", "gm-book-needs");
+            const check = row.offer ? selection.checkbox(row) : null;
+            check?.addEventListener("keydown", event => event.stopPropagation());
+            return {
+                cells:[check, goods, about, needs],
+                mount(node) {
+                    Object.assign(row, {node, goods, info:about, needs});
+                    paint(row);
+                    // VXE 在第一列挂载时通知业务行，表单列稍后才插入。
+                    queueMicrotask(() => {
+                        if (row.node !== node || !node.isConnected) return;
+                        mark(row);
+                        if (pendingReveal?.row === row) {
+                            pendingReveal.reveal();
+                            pendingReveal = null;
+                        }
+                    });
+                }
+            };
+        }
+        // VXE 持有 tr，切换同页的编辑行时只更新单元格内容，失焦监听只绑定一次。
+        body.addEventListener("focusout", event => {
+            const row = open, node = row?.node;
+            if (!node?.contains(event.target)) return;
+            closeMenu();
+            setTimeout(() => {
+                const focus = document.activeElement;
+                if (!page.inert && row === open && row.node === node && !node.contains(focus) &&
+                    !focus?.closest(".gm-bulk-switch,.gm-bulk-check,.gm-confirm-host")) commit(row);
+            });
+        });
+        function paint(row) {
+            const {node, goods, info:about, needs} = row, full = row === open, value = read(row);
+            node.onclick = node.onkeydown = null;
+            goods.replaceChildren();
+            about.replaceChildren();
+            needs.replaceChildren();
             row.about = el("div");
             row.note = el("p", "gm-loop-warning");
             row.materials = null;
-            node.classList.toggle("open", full);
+            node.classList.toggle("gm-row-active", full);
+            node.setAttribute("aria-expanded",String(full));
             node.tabIndex = -1;
             about.append(row.about);
             if (full) {
@@ -270,11 +371,6 @@
                 row.materials = el("div", "gm-book-materials");
                 for (let n = 0; n < materialsOf(row); n++) row.materials.append(slot(row, n * 2));
                 needs.append(row.materials);
-                node.addEventListener("focusout", () => {
-                    closeMenu();
-                    // 切到别的窗口时焦点还在格子里，不算离开。
-                    setTimeout(() => { if (row.node === node && !node.contains(document.activeElement)) commit(row); });
-                });
             } else {
                 const reward = value.reward ?? lookup(row.cells[REWARD].trim(), false), name = el("div", "gm-book-title");
                 name.append(el("span", "rarity-" + (reward?.rarity ?? 0), nameRow(row) + (value.reward?.count > 1 ? " ×" + num(value.reward.count) : "")), el("small", "", reward?.kind === ITEM ? reward.id : ""));
@@ -285,13 +381,15 @@
                     if (value.chance < 10000) sum.append(el("b", "gm-book-chance", percent(value.chance) + "%"));
                     needs.append(sum);
                 }
+                node.tabIndex = 0;
                 node.onclick = () => show(row, false);
+                node.onkeydown = event => {
+                    if (event.key === "Enter") { event.preventDefault(); show(row, false, true); }
+                };
             }
+            if (row.offer && !row.offer.onSale) about.prepend(window.GmUI.status("已下架"));
             needs.append(row.note);
-            node.append(goods, about, needs);
-            mark(row);
             describe(row);
-            return node;
         }
 
         // ── 可视化商店 ──
@@ -308,7 +406,6 @@
             node.classList.toggle("open", row === open);
             node.classList.toggle("bad", !value.costs);
             if (row.offer && !row.offer.onSale) {
-                // 只有游戏里的管理员点过下架才会这样。
                 node.classList.add("off");
                 node.append(button("重新上架", () => { saving = saving.then(() => send(row, {costs:row.offer.costs, reward:row.offer.reward, chance:row.offer.chance, onSale:true})).then(() => refresh(row)); }, "gm-shelf-on"));
             }
@@ -321,41 +418,54 @@
             return node;
         }
         function refresh(row) {
-            if (!row.node.isConnected) return;
+            if (!row.node?.isConnected) return;
             row.tile.replaceWith(tile(row));
-            if (row.node.contains(document.activeElement)) mark(row); else row.node.replaceWith(build(row));
+            if (row !== open || !row.node.classList.contains("gm-row-active") || !row.node.contains(document.activeElement)) paint(row);
+            mark(row);
         }
         function draw() {
             const last = Math.max(0, Math.ceil(rows.length / PAGE) - 1), scroll = [body, grid].map(box => [box, box.scrollTop]);
             at = Math.min(at, last);
             const shown = rows.slice(at * PAGE, (at + 1) * PAGE), plus = button("", () => add(), "gm-shelf-add");
+            selection.begin(rows.filter(row => row.offer), shown.filter(row => row.offer));
             plus.append(el("b", "", "＋"), el("span", "", recipe ? "添加配方" : "添加商品"));
             grid.replaceChildren(plus, ...shown.map(tile));
-            body.replaceChildren(...shown.map(build));
-            if (!rows.length) body.append(el("p", "gm-paged-empty", `还没有内容，点“＋”${recipe ? "添加配方" : "添加商品"}。`));
+            body.style.setProperty("--gm-row-offset", at * PAGE);
+            setRows(body, shown.map(build), `还没有内容，点“＋”${recipe ? "添加配方" : "添加商品"}。`);
             for (const [box, top] of scroll) box.scrollTop = top;
-            pages.textContent = `${at + 1} / ${last + 1} 页，共 ${rows.length} 件`;
-            prev.disabled = !at;
-            next.disabled = at === last;
+            pages.update(rows.length, at * PAGE);
         }
         function turn(to) { at = to; draw(); body.scrollTop = grid.scrollTop = 0; }
-        function show(row, jump = true) {
+        function show(row, jump = true, focus = false) {
             const old = open;
             open = row;
             at = Math.floor(rows.indexOf(row) / PAGE);
             if (old && old !== row && (old.dirty || blank(old))) commit(old);
-            draw();
-            if (jump) body.scrollTop = row.node.offsetTop - body.firstChild.offsetTop;
-            row.node.scrollIntoView({block:"nearest"});
+            // 同页只换选中的配方和之前展开的行，避免重新创建整页图标和输入框。
+            function reveal() {
+                if (open !== row || !row.node?.isConnected) return;
+                if (jump) body.scrollTop = row.node.offsetTop;
+                row.node.scrollIntoView({block:"nearest", inline:"nearest"});
+                if (focus) row.goods.querySelector("input[data-column]")?.focus();
+            }
+            if (!row.node?.isConnected) {
+                pendingReveal = {row, reveal};
+                draw();
+            }
+            else {
+                if (old && old !== row) refresh(old);
+                refresh(row);
+                reveal();
+            }
         }
         function add() {
             let row = rows.find(other => !other.offer && blank(other));
             if (!row) rows.push(row = {offer:null, cells:Array(CHANCE + 1).fill("")});
-            show(row);
-            row.node.querySelector("input").focus();
+            show(row, true, true);
         }
         // 服务端的内容重新铺一遍；填了一半或者没存上的行留着。
         function fill() {
+            selection.clear();
             const drafts = rows.filter(row => row.dirty && !blank(row)), kept = new Map(drafts.filter(row => row.offer).map(row => [row.offer.id, row])), was = open;
             const shown = offers.filter(row => row.recipe === recipe && (recipe || (!tag || row.tag === tag) && (job < 0 || row.jobs >> job & 1)));
             rows = [...shown.map(offer => ({cells:cellsOf(offer), ...kept.get(offer.id), offer})), ...drafts.filter(row => !row.offer)];
@@ -364,7 +474,7 @@
         }
         // 回车到下一格，最后一格回车就保存。
         function step(input) {
-            const all = [...input.closest(".gm-book-line").querySelectorAll("input[data-column]")], next = all[all.indexOf(input) + 1];
+            const all = [...input.closest("tr").querySelectorAll("input[data-column]")], next = all[all.indexOf(input) + 1];
             if (next) next.focus(); else input.blur();
         }
         function key(event) {
@@ -441,7 +551,7 @@
                 const reply = await api("self-loop/tags", {id:row?.id ?? 0, name:name.value});
                 tag = reply.id;
                 message(reply.message);
-                box.close();
+                GmUI.closeModal(box);
                 await load();
             } catch (error) { problem.textContent = error.message; }
         }, "primary");
@@ -470,7 +580,7 @@
             return node;
         });
         const tools = !chosen ? [] : [button("改名", () => editTag(chosen)), button("删除标签", async () => {
-            if (!confirm(`删除标签“${chosen.name}”？里面的商品不会删除，只是变成没有分类。`)) return;
+            if (!await GmUI.confirm(`删除标签“${chosen.name}”？里面的商品不会删除，只是变成没有分类。`)) return;
             await saving;
             await run(`self-loop/tags/${chosen.id}/delete`, {});
             await load();
@@ -498,7 +608,7 @@
                 el("small", "gm-row-meta", `${time(row.created)} · UID ${row.uid} · 编号 ${row.id.slice(0, 8).toUpperCase()}`));
             node.title = [trade, row.reason, "完整编号 " + row.id].filter(Boolean).join("\n");
             if (row.state === 0) result.replaceWith(button("标记已处理", async () => {
-                if (!confirm(`${row.character}：${trade}。结果没有确认。\n\n请先看玩家背包：东西扣了但没收到，就用“发送邮件”补一次；已经收到就不用补。\n\n标记后不能再标第二次。确定已核对？`)) return;
+                if (!await GmUI.confirm(`${row.character}：${trade}。结果没有确认。\n\n请先看玩家背包：东西扣了但没收到，就用“发送邮件”补一次；已经收到就不用补。\n\n标记后不能再标第二次。确定已核对？`)) return;
                 await run(`self-loop/exchanges/${row.id}/handle`, {});
                 await load();
             }));
@@ -520,7 +630,7 @@
             const node = el("div", "gm-loop-alert");
             node.title = `${row.reason}\n${time(row.created)}`;
             node.append(el("span", "", `${row.account || "未知账号"}（UID ${row.uid}）`), el("small", "", row.reason), button("解冻", async () => {
-                if (!confirm(`解冻 ${row.account}（UID ${row.uid}）？\n\n冻结原因：${row.reason}`)) return;
+                if (!await GmUI.confirm(`解冻 ${row.account}（UID ${row.uid}）？\n\n冻结原因：${row.reason}`)) return;
                 await run(`self-loop/freezes/${row.uid}/delete`, {});
                 await load();
             }));
@@ -539,21 +649,25 @@
     enabled.type = "checkbox";
     enabled.disabled = true;
     power.append(enabled, powerText);
-    const tabs = Object.entries({sell:"商店", recycle:"回收", log:"记录"}).map(([key, text]) => {
-        const node = button(text, () => show(key), "gm-shop-tab");
-        node.dataset.view = key;
-        return node;
-    });
-    bar.append(...tabs, power);
-    panel.append(bar, alerts, ...Object.values(pages));
+    const tabs = [["sell","商店"],["recycle","回收"],["log","记录"]];
+    const renderTabs = () => GmUI.widget("sections",bar,{label:"自循环商店",items:tabs,value:view,
+        change:show,attr:"data-view",buttonClass:"gm-shop-tab"});
+    const reload = button("刷新", () => load());
+    const actions = el("div", "gm-tools gm-shop-actions");
+    renderTabs();
+    actions.append(bar, power, reload);
+    panel.append(actions, alerts, ...Object.values(pages));
+    const stale = new Set();
     function show(key) {
         view = key;
-        for (const node of tabs) node.setAttribute("aria-pressed", node.dataset.view === key);
+        renderTabs();
         for (const [name, node] of Object.entries(pages)) node.hidden = name !== key;
+        if (stale.delete(key)) (key === "sell" ? sell : recycle).fill();
         if (key === "log") ledger.refresh();
     }
     function drawPower() {
-        powerText.textContent = enabled.checked ? "商店营业中" : "已关店，玩家不能买也不能回收";
+        powerText.textContent = enabled.checked ? "商店营业中" : "商店已关闭";
+        power.title = "关闭后停止购买和回收，切换后立即生效";
         power.dataset.on = enabled.checked;
     }
     function drawAlerts(shelf) {
@@ -569,10 +683,14 @@
         drawPower();
         enabled.disabled = false;
     };
+    let loaded = false;
     async function load() {
+        if (reload.disabled) return;
+        reload.disabled = true;
         let shelf;
-        try { shelf = await api("self-loop"); }
+        try { await saving; shelf = await api("self-loop"); }
         catch (error) { message(error.message, "error"); return; }
+        finally { reload.disabled = false; }
         ({offers, tags, jobs} = shelf);
         enabled.checked = shelf.enabled;
         enabled.disabled = false;
@@ -580,11 +698,15 @@
         drawAlerts(shelf);
         remember();
         drawTags();
-        sell.fill();
-        recycle.fill();
+        stale.add("sell");
+        stale.add("recycle");
         drawLog(shelf);
         show(view);
+        loaded = true;
     }
-    onOpen("self-loop", load);
+    onOpen("self-loop", () => {
+        if (!loaded) load();
+        else if (view === "log") ledger.refresh();
+    });
     if (location.hash === "#self-loop") load();
 })();

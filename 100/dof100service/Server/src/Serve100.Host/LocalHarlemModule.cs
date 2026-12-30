@@ -28,6 +28,16 @@ internal sealed class LocalHarlemModule(ILocalDungeonCatalog catalog,ILocalAsset
         return new(mission==0?"AssaultUnavailable":"AssaultSelected");
     }
 
+    internal static async ValueTask PublishAsync(RouteContext context,ushort sequence,LocalAssetsSnapshot assets,CancellationToken token)
+    {
+        var daily=LocalHarlemDaily.Read(assets,DateTimeOffset.UtcNow);
+        ValueTask Notice(ushort opcode,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(
+            PacketDirection.ServerToClient,0,opcode,sequence,body),token);
+        await Notice(1524,[(byte)Math.Min(3,daily.Assault),(byte)Math.Min(1,daily.Hidden),(byte)daily.Weekday,0,0]);
+        await Notice(1533,Dawn(daily));
+        foreach(var (id,left) in daily.Remaining())await Notice(537,LocalEvildomWarPackets.Remaining(id,left,0));
+    }
+
     internal static byte[] Dawn(LocalHarlemDaily daily)
     {
         var packet=new byte[8+0x104];

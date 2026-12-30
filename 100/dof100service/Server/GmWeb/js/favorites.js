@@ -1,23 +1,10 @@
 (() => {
     "use strict";
     const store = window.GmPresets, context = window.DNF100GMContext;
-    function node(tag, className, text) {
-        const el = document.createElement(tag);
-        if (className) el.className = className;
-        if (text != null) el.textContent = text;
-        return el;
-    }
-    function action(label, fn, cls) {
-        const el = node("button", cls, label);
-        el.type = "button";
-        el.onclick = fn;
-        return el;
-    }
-    // 原生 dialog[open] 表示正在编辑存档，会暂停角色列表刷新和 Alt+K。
+    const {el:node, button:action} = window.GmUI;
+    // 收藏使用非模态 Dialog，打开时仍可切换角色、刷新列表或用 Alt+K 搜索。
     const dialog = node("div");
     dialog.id = "gm-favorites";
-    dialog.setAttribute("role","dialog");
-    dialog.setAttribute("aria-modal","false");
     dialog.setAttribute("aria-labelledby","gm-favorites-title");
     dialog.innerHTML = `
       <div class="gf-head">
@@ -35,26 +22,18 @@
     const body = find(".gf-body"), search = find("input"), feedback = find(".gf-feedback");
     document.body.append(dialog);
     const isOpen = () => dialog.hasAttribute("open");
-    const trigger = action("收藏", () => isOpen() ? close() : open());
+    const trigger = action("收藏", () => isOpen() ? close() : open(), "");
     trigger.id = "gm-favorites-open";
     trigger.setAttribute("aria-haspopup", "dialog");
     trigger.setAttribute("aria-controls", dialog.id);
     trigger.setAttribute("aria-expanded", "false");
     document.querySelector(".header-actions").prepend(trigger);
-    function close() {
-        dialog.removeAttribute("open");
-        trigger.setAttribute("aria-expanded", "false");
-        if (dialog.contains(document.activeElement)) trigger.focus({preventScroll:true});
-    }
+    const close = () => GmUI.closeModal(dialog);
+    dialog.addEventListener("close", () => trigger.setAttribute("aria-expanded", "false"));
     find(".gf-close").onclick = close;
     document.addEventListener("pointerdown", event => {
         if (isOpen() && !dialog.contains(event.target) && !trigger.contains(event.target) &&
             !event.target.closest("#gm-targets, .arad-character-dialog, .arad-character-open")) close();
-    });
-    document.addEventListener("keydown", event => {
-        if (event.key === "Escape" && isOpen() && !document.querySelector("dialog:modal, #mail-overlay:not(.hidden)")) {
-            close();
-        }
     });
     function leave(fn) {
         close();
@@ -100,23 +79,21 @@
         syncStar(star);
         return star;
     }
-    function menu(event, item, getCount) {
-        document.getElementById("gm-favorite-menu")?.remove();
+    function menu(event, item, getCount, commands) {
+        GmUI.closeMenu(document.getElementById("gm-favorite-menu"));
         const popup = node("div");
         popup.id = "gm-favorite-menu";
-        popup.popover = "auto";
-        popup.setAttribute("role","menu");
-        const choice = button(item, getCount);
-        choice.setAttribute("role","menuitem");
-        choice.addEventListener("click", () => popup.hidePopover());
-        popup.append(choice);
-        popup.ontoggle = e => { if (e.newState === "closed") popup.remove(); };
-        (event.target.closest("dialog") || document.body).append(popup);
-        popup.showPopover();
-        popup.style.left = Math.min(event.clientX, innerWidth - popup.offsetWidth - 8) + "px";
-        popup.style.top = Math.min(event.clientY, innerHeight - popup.offsetHeight - 8) + "px";
-        choice.focus({preventScroll:true});
+        if (commands) commands(popup, () => GmUI.closeMenu(popup));
+        // 外观卡行的 ID 是武器，只有选定卡片模板后才有实际道具 ID。
+        if (!item.skin) {
+            const choice = button(item, getCount);
+            choice.setAttribute("role","menuitem");
+            choice.addEventListener("click", () => GmUI.closeMenu(popup));
+            popup.append(choice);
+        }
+        GmUI.openMenu(event,popup);
     }
+    document.addEventListener("dnf100:character-selected", () => GmUI.closeMenu(document.getElementById("gm-favorite-menu")));
     function updateTarget() {
         const who = context.getCharacter(), info = context.getStatus();
         const target = find(".gf-target");
@@ -154,7 +131,7 @@
         const pick = action("", locate, "gf-pick");
         pick.title = "在发放页打开 " + (name || "#" + id);
         pick.append(node("strong","",name || "#" + id), node("small","",(kind === "equipment" ? "装备" : "物品") + " · #" + id));
-        const send = kind === "equipment" ? action("配置", locate) : action("发送", () => {
+        const send = kind === "equipment" ? action("配置", locate, "") : action("发送", () => {
             if (count.reportValidity()) window.GmSend.sendStackable({id,name},count.valueAsNumber);
         }, "primary gf-send");
         row.append(button(item), createItemIcon(id,item.rarity,pick.querySelector("strong")), pick, count, send);
@@ -173,7 +150,7 @@
         const total = preset.items.reduce((sum,item) => sum + item.count, 0);
         pick.append(node("strong","",preset.name), node("small","",(preset.pinned ? "置顶 · " : "") +
             (preset.builtIn ? "内置 · " : "") + preset.items.length + " 种 · " + total + " 件"));
-        row.append(star, pick, action("载入",load));
+        row.append(star, pick, action("载入",load,""));
         return row;
     }
     function render() {
@@ -194,7 +171,7 @@
         group("收藏组合", collections.map(collectionRow), "在组合库中保存发放清单。");
         const links = [...document.querySelectorAll(".tool-navigation [data-gm-pinned]")];
         group("常用功能", links.filter(tab => matches(tab.dataset.gmTitle || tab.textContent)).map(tab =>
-            action(tab.dataset.gmTitle || tab.textContent, () => leave(() => tab.click()))), "可在页面标题旁添加常用功能。", "gf-links");
+            action(tab.dataset.gmTitle || tab.textContent, () => leave(() => tab.click()), "")), "可在页面标题旁添加常用功能。", "gf-links");
         if (!frag.childElementCount) frag.append(node("p", "gf-hint", "没有匹配的收藏。"));
         body.replaceChildren(frag);
         updateTarget();
@@ -204,7 +181,7 @@
         search.value = "";
         feedback.textContent = store.issue();
         render();
-        dialog.setAttribute("open","");
+        GmUI.openModal(dialog,{modeless:true});
         trigger.setAttribute("aria-expanded","true");
         body.scrollTop = 0;
         search.focus();

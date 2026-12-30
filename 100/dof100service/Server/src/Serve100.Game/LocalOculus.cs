@@ -393,8 +393,7 @@ public sealed partial class LocalOculusExecutor(ILocalEntryStore store,ILocalOcu
         var durable=await store.ReadLocalEntryAsync(context.SessionId,account.Epoch,token);token.ThrowIfCancellationRequested();
         if(durable.Selected?.Id!=account.Selected?.Id||durable.Selected?.Revision!=account.Selected?.Revision)throw new LocalEntryLeaseException();
         var mode=party is null?null:LocalOculusLayoutRules.Resolve(catalog,party);
-        if(!enabled||assetsStore is null||mode is null||party?.Current(account,context.Snapshot.Get<LocalChannelState>())!=true
-            ||command.RelatedActor!=0&&command.RelatedActor!=account.Selected?.Id)
+        if(!enabled||assetsStore is null||mode is null||party?.Current(account,context.Snapshot.Get<LocalChannelState>())!=true)
             return Result(LocalRevivalStatus.Rejected,"Late Oculus player death lacks its completed owner");
         try
         {

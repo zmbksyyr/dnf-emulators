@@ -1,4 +1,5 @@
 'use strict';
+const {answerConfirm} = require('./GmConfirm.cjs');
 // Intercept every request. No real service or player data.
 const assert = require('node:assert/strict');
 const path = require('node:path');
@@ -46,26 +47,35 @@ async function run(browser) {
     await page.goto('http://127.0.0.1/');
     await wait();
     await page.evaluate(()=>document.querySelector('[data-tab=stackables]').click());
-    await page.waitForSelector('#stack-results tr');
-    assert.equal(await page.locator('#stack-results tr').first().locator('.gm-add-item, .write').count(),0);
-    const pendingInputs = () => page.evaluate(()=>['#batch-code','#batch-count','#batch-text','#stack-results .stack-quantity']
-        .map(s=>document.querySelector(s).value));
-    await page.locator('#stack-results .stack-quantity').first().fill('9');
-    // 批量窗口未提交的按码输入、粘贴内容和搜索行数量均按角色保存。
+    await page.waitForSelector('#stack-results tbody tr');
+    assert.equal(await page.locator('#stack-results tbody tr').first().locator('.gm-add-item, .write').count(),0);
+    const pendingInputs = () => page.evaluate(()=>['#batch-code','#batch-count','#batch-text']
+        .map(s=>document.querySelector(s).value).concat(GmDraftQuantity(1) ?? 1));
+    const draftQuantity = async (previous, count) => {
+        await page.locator('#stack-results tbody tr[data-item-id="1"] button.write').click();
+        await page.locator('#equipment-send:enabled').waitFor();
+        assert.equal(await page.inputValue('#equipment-count'),String(previous));
+        await page.fill('#equipment-count',String(count));
+        await page.click('#mail-cancel');
+        assert.equal(await page.evaluate(()=>GmDraftQuantity(1)),count);
+        assert.equal(writes.length,0);
+    };
+    await draftQuantity(1,9);
+    // 批量窗口未提交的按码输入、粘贴内容和发送弹窗数量均按角色保存。
     await page.click('#batch-open');
     await page.fill('#batch-code','2');
     await page.fill('#batch-count','7');
     await page.click('#batch-paste');
     await page.fill('#batch-text','1 4');
     await page.evaluate(()=>DNF100GMContext.selectCharacter('2'));
-    assert.deepEqual(await pendingInputs(),['','1','','1']);
+    assert.deepEqual(await pendingInputs(),['','1','',1]);
     await page.fill('#batch-code','3');
     await page.evaluate(()=>DNF100GMContext.selectCharacter('1'));
-    assert.deepEqual(await pendingInputs(),['2','7','1 4','9']);
+    assert.deepEqual(await pendingInputs(),['2','7','1 4',9]);
     await page.fill('#batch-code','');
     await page.fill('#batch-text','');
     await page.click('#batch-close');
-    await page.locator('#stack-results .stack-quantity').first().fill('1');
+    await draftQuantity(9,1);
     const clicks = page.evaluate(()=>Promise.all(Array.from({length:10},(_,i)=>GmBatch.add(i+1,1,'物品'+(i+1)))));
     await page.waitForFunction(()=>GmBatch.snapshot().pending>0);
     assert.equal(await page.evaluate(()=>GmBatch.remove(1)),false);
@@ -79,17 +89,36 @@ async function run(browser) {
     await page.evaluate(()=>GmBatch.open());
     assert.equal(await page.locator('#batch-send').isDisabled(),true);
     assert.equal((await state()).recipient.id,1);
-    page.once('dialog', d=>d.accept());
     await page.click('#batch-rebind');
+    await answerConfirm(page);
     assert.equal((await state()).recipient.id,2);
     assert.equal(writes.length,0);
     // 第二个角色保留着尚未加入的代码，必须先处理这一行。
     assert.equal(await page.inputValue('#batch-code'),'3');
     assert.equal(await page.locator('#batch-send').isDisabled(),true);
     await page.fill('#batch-code','');
-    page.once('dialog', d=>d.accept());
+    // Escape closes just the confirmation. A background role change cancels it without a write.
+    const confirm = page.getByRole('alertdialog');
     await page.click('#batch-send');
+    await confirm.waitFor();
+    await page.keyboard.press('Escape');
+    await confirm.waitFor({state:'hidden'});
+    assert.equal(await page.locator('#batch-send').isVisible(),true);
+    assert.equal(writes.length,0);
+    await page.click('#batch-send');
+    await confirm.waitFor();
+    await page.evaluate(()=>DNF100GMContext.selectCharacter('1'));
+    await confirm.waitFor({state:'hidden'});
+    assert.equal(writes.length,0);
+    assert.equal((await state()).recipient.id,2);
+    await page.evaluate(()=>DNF100GMContext.selectCharacter('2'));
+    // Two events in the same tick must not enqueue a second request for approval.
+    await page.click('#batch-send');
+    await page.locator('#batch-send').evaluate(button=>button.click());
+    assert.equal(await confirm.count(),1);
+    await answerConfirm(page);
     await page.waitForFunction(()=>!GmBatch.snapshot().locked);
+    assert.equal(await confirm.count(),0);
     assert.equal(writes.length,2);
     assert.equal((await state()).items[1].state,'unknown');
     await page.reload();
@@ -98,8 +127,8 @@ async function run(browser) {
     assert.equal((await state()).canRemove,false);
     await page.evaluate(()=>DNF100GMContext.selectCharacter('2'));
     await page.evaluate(()=>GmBatch.open());
-    page.once('dialog', d=>d.accept());
     await page.click('#batch-send');
+    await answerConfirm(page);
     await page.waitForFunction(()=>!GmBatch.snapshot().locked);
     assert.equal(writes.length,4);
     assert.deepEqual(writes[1],writes[2]);

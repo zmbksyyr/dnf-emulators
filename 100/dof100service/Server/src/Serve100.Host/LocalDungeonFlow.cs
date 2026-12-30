@@ -8,8 +8,9 @@ internal static class LocalDungeonFlow
     internal static LocalDungeonWireMonster[] WireMonsters(LocalDungeonDefinition dungeon,LocalDungeonRoom room)
     {
         int escort=LocalWisdomStory.StormEscortIndex(dungeon,room);
-        return room.Monsters.Select((m,i)=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type)
-            {AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex,HellPhase=m.HellPhase,
+        return room.Monsters.Where(m=>!m.EndGuideGuest).Select((m,i)=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type)
+            {AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex,SharedPlacement=m.JoustAnchor,HellPhase=m.HellPhase,
+                SpecialPassiveIndex=m.ElevatorController?(byte)0:null,
                 FriendlyFollower=i==escort||m.StoryFriend,RidableTeam=m.RidableTeam}).ToArray();
     }
     private static byte WisdomDropType(LocalDungeonDefinition definition)=>definition.WisdomReward?.Pool switch
@@ -51,17 +52,20 @@ internal static class LocalDungeonFlow
                     _=>LocalDungeonPackets.EntryRejected()
                 });
                 if(outcome.Rejection==LocalDungeonRejection.ChallengeFameUnavailable)
-                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(
                         outcome.Run.Gate==LocalSirocoChallenge.Gate
                             ?$"名望不足，希洛克征战模式需要名望{LocalSirocoChallenge.Fame}。"
                             :$"名望不足，挑战模式需要名望{LocalFarmingDungeonRules.ChallengeFameRequirement}。"));
                 if(outcome.Rejection==LocalDungeonRejection.WisdomTicketUnavailable)await MissingWisdomTickets();
+                if(outcome.Rejection==LocalDungeonRejection.WatcherGaugeUnavailable)
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(
+                        $"凝视之光不足，进入终末的引导需要{outcome.RequiredWatcherGauge}点，当前有{selected.Gameplay.Progression.WatcherGauge}点。"));
                 if(outcome.Rejection==LocalDungeonRejection.MaterialUnavailable)
-                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("入场材料不足，请检查背包中的材料数量和锁定状态。"));
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine("入场材料不足，请检查背包中的材料数量和锁定状态。"));
                 if(outcome.Rejection==LocalDungeonRejection.DailyEntriesExhausted)
-                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("今天的入场次数已用完。"));
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine("今天的入场次数已用完。"));
                 if(outcome.Rejection==LocalDungeonRejection.WeeklyEntriesExhausted)
-                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("本周的入场次数已用完。"));
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine("本周的入场次数已用完。"));
             }
             else if(packet.Opcode==15)await Reply(15,LocalEntryPackets.Failure(4));
             else if(packet.Opcode==LocalDungeonPackets.OperationHopeSelectOpcode)await Reply(packet.Opcode,LocalDungeonPackets.OperationHopeSelection(false));
@@ -92,11 +96,7 @@ internal static class LocalDungeonFlow
                 await Reply(15,LocalEntryPackets.Ack());
                 if(outcome.Run.Gate==37&&context.Guilds is {} guilds)await Notice(731,guilds.DungeonProgress(selected.Id));
                 if(outcome.Run.Gate==49&&outcome.Assets is {} harlem&&selected.Level>=95)
-                {
-                    var daily=LocalHarlemDaily.Read(harlem,DateTimeOffset.UtcNow);
-                    await Notice(1524,[(byte)Math.Min(3,daily.Assault),(byte)Math.Min(1,daily.Hidden),(byte)daily.Weekday,0,0]);
-                    await Notice(1533,LocalHarlemModule.Dawn(daily));
-                }
+                    await LocalHarlemModule.PublishAsync(context,packet.Sequence,harlem,token);
                 // The native solo manager keeps self in slot0 with leader0
                 // (03F98595..03F985B1). Entry does not require a synthetic N9 party.
                 if(outcome.Run.Gate==LocalAbaddonRules.Gate)await AbaddonAsync(context,packet.Sequence,token);
@@ -117,8 +117,6 @@ internal static class LocalDungeonFlow
                 // 先让本机进入加载场景；跟随队员另走 SendFollowEntryAsync。
                 if(outcome.PrepareSelector)await Notice(27,LocalDungeonPackets.SelectorPreparation47());
                 await SendEntryAsync(outcome,context,packet.Sequence,true,token,beforeMap);
-                if(outcome.Run.Definition?.WisdomReward is {Buff.Consumed:true})
-                    await LocalWiseDnfLifeModule.ProjectAsync(context,packet.Sequence,token);
                 break;
             case LocalDungeonStatus.EntryResumed:
                 // NPC continuation sends C15/C16 directly from the town scene;
@@ -140,8 +138,15 @@ internal static class LocalDungeonFlow
                 await Notice(120,LocalEntryPackets.TownScene());
                 if(outcome.Run.Gate!=LocalSirocoRun.Gate)await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(selected)));
                 await Notice(3,LocalDungeonPackets.State(selected.Id));
-                if(outcome.Run.Definition?.Id==LocalWisdomRules.Watcher)
+                if(LocalWisdomRules.IsWatcher(outcome.Run.Definition?.Id))
                     await Notice(2087,LocalFissureWatcherPackets.MemberBalance(selected.Id,selected.Gameplay.Progression.WatcherGauge));
+                if(outcome.Run.Definition is {Id:LocalWisdomRules.EndGuide,WisdomReward.EndGuideGuest:{} guest} guide
+                    &&outcome.Run.Room is {} bossRoom&&guide.IsBossRoom(bossRoom))
+                {
+                    ushort visitor=checked((ushort)(LocalDungeonNavigation.ActorBase(outcome.Run)+bossRoom.Monsters.Length-1));
+                    if(!outcome.Run.DeadActors.Contains(visitor))
+                        await Notice(2088,LocalFissureWatcherPackets.Guest(guest.Code,visitor));
+                }
                 if(outcome.Run.Definition?.SpiritHeaven is not null)
                 {
                     if(outcome.Run.SpiritTimedOut)await Notice(1477,LocalSpiritHeavenPackets.Timeout());
@@ -170,7 +175,7 @@ internal static class LocalDungeonFlow
         return new("LocalDungeon"+outcome.Result);
         ValueTask Reply(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,op,packet.Sequence,body),token);
         ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,packet.Sequence,body),token);
-        ValueTask MissingWisdomTickets()=>Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+        ValueTask MissingWisdomTickets()=>Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(
             $"时间引导石不足，进入{LocalWisdomRules.Name(outcome.RequiredEntryDungeon)}需要{outcome.RequiredEntryTickets}个，请补足材料或使用有效通行证。"));
     }
 
@@ -258,6 +263,8 @@ internal static class LocalDungeonFlow
             await Notice(9,LocalActorProjection.ActorDisplayRemove(context,actor,false));
         if(acknowledgeEntry)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,16,sequence,
             LocalDungeonPackets.EntryAccepted(actor.Id)),token);
+        if(definition.WatcherGaugeCost>0)
+            await Notice(2086,LocalFissureWatcherPackets.Balance(selected.Gameplay.Progression.WatcherGauge));
         if(outcome.RaidDeathRecovered)await Notice(32,LocalRevivalPackets.State(actor.Id,true));
         if((LocalWisdomRules.Supported(definition.Id)||definition.EntryMaterialCount>0||outcome.Run.GriefEntry?.Ticket>0)&&outcome.Assets is {} assets)
             await Notice(13,LocalAssetsModule.BagPacket(assets));
@@ -277,6 +284,9 @@ internal static class LocalDungeonFlow
             // Native Oculus scene entry rebuilds its start/final defaults.
             if(outcome.Oculus is {Layout:not null} layoutParty)
                 await Notice(1770,LocalOculusModule.Rooms(layoutParty,outcome.Run));
+            // N1813 selects the mock-battle loader before N28 changes the scene.
+            if(outcome.Run.MockBattle is {} battle)
+                await Notice(1813,MonsterMockBattleCN.BuildNoti1813(battle.Spawns));
             await Notice(28,LocalDungeonPackets.Info(run));
             if(definition.Id==LocalWisdomRules.Dungeon)
                 await Notice(1774,LocalDungeonPackets.WisdomPreparedDrop(WisdomDropType(definition)));
@@ -290,6 +300,16 @@ internal static class LocalDungeonFlow
             }
         }
         if(outcome.Run.Gate!=LocalSirocoRun.Gate)await Notice(36,LocalEntryPackets.Fatigue(actor));
+        if(outcome.Result==LocalDungeonStatus.EntryStarted&&outcome.Assets is {} admitted)
+        {
+            if(definition.Id==530||LocalHarlemDaily.Mission(definition.Id))
+                await LocalHarlemModule.PublishAsync(context,sequence,admitted,token);
+            if(definition.Id==LocalCountedDungeon.Revelation)
+            {
+                await LocalDungeonSpecialRewardsModule.ProjectAsync(context,sequence,token,revelation:true);
+                await Notice(707,[]);
+            }
+        }
         if(outcome.Result==LocalDungeonStatus.EntryStarted&&definition.Hope is not null&&outcome.Assets is {} hopeAssets)
         {
             var remaining=LocalHopeAdmission.Remaining(hopeAssets,DateTimeOffset.UtcNow);
@@ -326,7 +346,7 @@ internal static class LocalDungeonFlow
         if(outcome.OculusEntryCounts is {} counts)await Notice(1769,LocalOculusModule.EntryCounters(counts));
         ValueTask Notice(ushort opcode,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
     }
-    private static async ValueTask AbaddonAsync(RouteContext context,ushort sequence,CancellationToken token)
+    internal static async ValueTask AbaddonAsync(RouteContext context,ushort sequence,CancellationToken token)
     {
         var result=await context.Session.SubmitAsync(new LocalAbaddonViewCommand(),token);
         var view=result.Outcome as LocalAbaddonViewOutcome??throw new ProtocolException("Abaddon account view is absent");

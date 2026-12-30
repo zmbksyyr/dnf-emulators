@@ -7,18 +7,16 @@
     const nav = document.querySelector(".tool-navigation");
     const fields = [...inventory.querySelectorAll(".inventory-toolbar :is(input,select)")];
     const views = new Map();
-    const manage = inventoryNode("button","仓库管理","secondary");
-    manage.type = "button";
+    const {button:makeButton} = window.GmUI;
+    const manage = makeButton("仓库管理", () => nav.querySelector("[data-tab=cargo]").click());
     manage.hidden = true;
     manage.title = "仓库扩容、金币存取及转移";
-    manage.onclick = () => nav.querySelector("[data-tab=cargo]").click();
     inventory.querySelector(".inventory-heading").append(manage);
 
     // 角色工作台和背包复用当前角色。只切换可见区，保留搜索、已读数据和原生槽位。
     const grid = panel.querySelector(".arad-overview-grid");
     const header = inventoryNode("header", undefined, "wb-inventory-head");
-    const back = inventoryNode("button", "返回角色总览", "wb-back");
-    back.type = "button";
+    const back = makeButton("返回角色总览", null, "wb-back");
     const name = inventoryNode("strong");
     const identity = inventoryNode("span");
     const receiver = inventoryNode("div", undefined, "wb-inventory-owner");
@@ -52,15 +50,13 @@
     const controls = inventoryNode("div", undefined, "oa-list-controls");
     query.after(controls);
     function disclosure(name, label) {
-        const button = inventoryNode("button", label, "secondary");
-        button.type = "button";
-        button.setAttribute("aria-expanded", "false");
-        button.onclick = () => {
+        const button = makeButton(label, () => {
             const open = button.getAttribute("aria-expanded") !== "true";
             inventory.dataset.tools = open ? name : "";
             for (const item of controls.children)
                 item.setAttribute("aria-expanded", String(open && item === button));
-        };
+        });
+        button.setAttribute("aria-expanded", "false");
         controls.append(button);
         return button;
     }

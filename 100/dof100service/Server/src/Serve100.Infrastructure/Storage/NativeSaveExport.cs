@@ -307,11 +307,14 @@ public static partial class NativeSaveExport
             return;
         }
         if(progress.FatigueDay>0&&(previous==null||progress.FatigueDay!=previous.Progression.FatigueDay
-            ||progress.Fatigue!=previous.Progression.Fatigue||progress.FatigueLimit!=previous.Progression.FatigueLimit))
+            ||progress.Fatigue!=previous.Progression.Fatigue||progress.FatigueLimit!=previous.Progression.FatigueLimit
+            ||progress.FatigueUsedAboveLimit!=previous.Progression.FatigueUsedAboveLimit))
         {
-            int used=progress.FatigueLimit-progress.Fatigue;
+            // The native reader sums the 156-point base and the additional-use counter.
+            // A same-day PC room downgrade must not erase what was already spent.
+            int used=progress.FatigueLimit-progress.Fatigue+progress.FatigueUsedAboveLimit;
             if(DateOnly.TryParseExact(progress.FatigueDay.ToString(CultureInfo.InvariantCulture),"yyyyMMdd",
-                CultureInfo.InvariantCulture,DateTimeStyles.None,out var day)&&used is >=0 and <=177)
+                CultureInfo.InvariantCulture,DateTimeStyles.None,out var day)&&used>=0&&used<=LocalPremiumRules.DiamondFatigueLimit+156)
             {
                 string date=day.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
                 db.Execute("""
@@ -322,7 +325,7 @@ public static partial class NativeSaveExport
                     INSERT INTO native_black_diamond_fatigue(character_id,day,used) VALUES(@p0,@p1,@p2)
                     ON CONFLICT(character_id,day) DO UPDATE SET used=excluded.used
                     """,id,date,used-156);
-                else if(progress.FatigueLimit==177||previous?.Progression.FatigueLimit==177)
+                else if(progress.FatigueLimit>156||previous?.Progression.FatigueLimit>156||previous?.Progression.FatigueUsedAboveLimit>0)
                     db.Execute("DELETE FROM native_black_diamond_fatigue WHERE character_id=@p0 AND day=@p1",id,date);
             }
             else warnings.Add($"角色 {id} 疲劳日期或用量超出成品服范围，已保留原值。");
@@ -680,6 +683,13 @@ public static partial class NativeSaveExport
                             THEN excluded.custom_ability_grades ELSE native_item_growth.custom_ability_grades END
                     """,actor,item.List,item.Slot,item.Template,a.ChangeAbility,a.PendingChangeAbility,a.Amalgamation,
                     a.Amalgamation!=0?checked((long)a.FusionGrades):item.OzmaGrade);
+            if(a.RandomTitleEnchant!=0)
+                db.Execute("""
+                    INSERT INTO native_item_growth(character_id,list,slot,template,upgrade,amplify_type,amplify_value,
+                        enchant,enchant_level,random_title_enchant)
+                    VALUES(@p0,@p1,@p2,@p3,0,0,0,0,0,@p4)
+                    ON CONFLICT(character_id,list,slot) DO UPDATE SET random_title_enchant=excluded.random_title_enchant
+                    """,actor,item.List,item.Slot,item.Template,a.RandomTitleEnchant);
             if(a.Locked||a.Binding!=0||a.Reinforcement!=0||a.AmplificationType!=0||a.AmplificationValue!=0
                 ||a.Enchantment!=0||a.EnchantUpgradeCount!=0||a.Forge!=0)
                 db.Execute("""

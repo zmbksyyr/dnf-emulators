@@ -4,7 +4,11 @@ namespace Serve100.Game;
 
 // 每个角色只保留最近一次普通攻坚的本人记录。换图更新 Run，退图、续团仍按 Instance 累计。
 public sealed record LocalTitleRaidVisit(Guid Instance,Guid Run,uint Dungeon,bool FirstPhase,
-    bool EnteredOzmaDetour=false,bool Died=false,bool SpentCoin=false,bool ClearedMap=false);
+    bool EnteredOzmaDetour=false,bool Died=false,bool SpentCoin=false,bool ClearedMap=false)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public uint FiendCoinAreas {get;init;}
+}
 
 // 小队编号和顺序由攻坚队目录决定，首位且实际有队员才认定为队长。
 public sealed record LocalRaidTitleOfficers(Guid Instance,ushort Commander,ushort Squad1,ushort Squad2,ushort Squad3,ushort Squad4)
@@ -74,13 +78,13 @@ public static class LocalTitleDungeon
     {
         if(LocalTitleQuestRules.Catalog.IsDefaultOrEmpty||raid.Instance==Guid.Empty||run.RunId==Guid.Empty
             ||run.CharacterId!=character.Id||run.Definition is not {} map||run.Gate!=raid.Gate
-            ||raid is not ({ValidSiroco:true,Siroco.Single:false} or {ValidOzma:true,Guide.Normal:true}))return character;
+            ||!PaidClassic(raid)&&raid is not ({ValidSiroco:true,Siroco.Single:false} or {ValidOzma:true,Guide.Normal:true}))return character;
         var visit=character.Gameplay.TitleRaidVisit;
         if(visit?.Instance!=raid.Instance)visit=new(raid.Instance,run.RunId,map.Id,false);
         visit=visit with
         {
             Run=run.RunId,Dungeon=map.Id,
-            FirstPhase=visit.FirstPhase||(raid.Siroco?.Phase??raid.Guide.Phase)==0,
+            FirstPhase=visit.FirstPhase||raid.BoardPhase==0,
             EnteredOzmaDetour=visit.EnteredOzmaDetour||map.Id is 100000593 or 100000605
         };
         return character with {Gameplay=character.Gameplay with {TitleRaidVisit=visit}};
@@ -90,8 +94,88 @@ public static class LocalTitleDungeon
     {
         if(character.Gameplay.TitleRaidVisit is not {} visit||visit.Instance!=raid?.Instance||visit.Run!=run.RunId
             ||run.CharacterId!=character.Id)return character;
+        if(spentCoin&&raid?.Classic is {Prey:false,Single:false})
+            visit=visit with {FiendCoinAreas=visit.FiendCoinAreas|(1u<<LocalClassicRaidRun.FiendArea(visit.Dungeon))};
         return character with {Gameplay=character.Gameplay with
             {TitleRaidVisit=visit with {Died=true,SpentCoin=visit.SpentCoin||spentCoin}}};
+    }
+
+    private static bool PaidClassic(LocalRaidState raid)
+        =>raid.ValidClassic&&raid.Classic is {Single:false} route&&raid.PaidEntry==route.Ticket;
+
+    // 只受理本版 ACT 指向该格的 C33。首领还活着时上报反击，死亡包和通用称号上报均不能代替。
+    internal static bool FiendCounter(LocalTitleRule rule,LocalCharacter hero,LocalRaidState? raid,LocalDungeonState run)
+    {
+        if(rule.CounterBosses.IsDefaultOrEmpty||!LocalTitleQuestRules.Catalog.Contains(rule)||run.TitleGmKill
+            ||run.CharacterId!=hero.Id||run.Definition is not {} map||run.Scene is not {} room
+            ||!run.InitializedRooms.Contains((room.X,room.Y)))return false;
+        // 旧 QST 的通关限制 4953/4978 在本版没有入口。只有普通模式的光暗怪物 ACT
+        // 仍直接向最后攻击者触发旧反击事件，MAP 中它们是普通怪，不是漩涡兵营的首领。
+        bool normal=rule is {Type:"condition under clear",SubType:25};
+        if(normal)
+        {
+            if(run.Gate!=201||map is not {Id:LocalNormalFiend.Dungeon,EntryMaterialId:LocalNormalFiend.Ticket,EntryMaterialCount:1}
+                ||!map.Rooms.Any(r=>r.X==room.X&&r.Y==room.Y&&r.MapId==room.MapId))return false;
+        }
+        else if(raid is not {Classic:{Prey:false,LostAt:0} route,Finished:false,TitleGmClear:false,Timer:{Running:true} clock}
+            ||!PaidClassic(raid)||clock.Reported>=raid.Limit||run.Gate!=raid.Gate
+            ||LocalClassicRaidRun.FiendArea(map.Id) is <27 or >29
+            ||route.Cleared.Contains(map.Id)||!map.IsBossRoom(room)
+            ||hero.Gameplay.TitleRaidVisit is not {} visit||visit.Run!=run.RunId
+            ||visit.Instance!=raid.Instance||visit.Dungeon!=map.Id)return false;
+        int first=LocalDungeonNavigation.ActorBase(run);
+        for(int i=0;i<room.Monsters.Length;i++)
+            if(room.Monsters[i] is {Dummy:false,BlocksRoom:true,AiScriptIndex:null} boss&&boss.Type==(normal?0:3)
+                &&rule.CounterBosses.Contains(boss.Code)&&!run.DeadActors.Contains((ushort)(first+i)))return true;
+        return false;
+    }
+
+    // 仅普通漩涡在本人已进的战场记实杀。死亡重放、友军和脚本退场已在战斗执行器剔除。
+    public static LocalCharacter FiendKill(LocalCharacter hero,LocalRaidState? raid,LocalDungeonState run)
+    {
+        if(raid is not {Classic.Prey:false,Finished:false,TitleGmClear:false}||!PaidClassic(raid)
+            ||run.TitleGmKill||run.CharacterId!=hero.Id||run.Definition is not {} map
+            ||hero.Gameplay.TitleRaidVisit is not {} visit||visit.Run!=run.RunId
+            ||visit.Instance!=raid.Instance||visit.Dungeon!=map.Id)return hero;
+        foreach(var rule in LocalTitleQuestRules.Catalog)
+            if(rule is {Type:"hunt monster",Data:[-1,-1,-5,1]}&&rule.DungeonLimits.Contains((int)map.Id))
+                hero=LocalTitleQuestRules.Credit(hero,rule);
+        return hero;
+    }
+
+    // FreshRoot RaidTitleProgress.Finish。旧团本的称号按本人参战地图计算，不共享旁队终点。
+    private static LocalCharacter ClassicClear(LocalCharacter hero,LocalClassicRaidRun route,LocalTitleRaidVisit visit)
+    {
+        uint dungeon=visit.Dungeon;
+        if(!route.Cleared.Contains(dungeon))return hero;
+        bool final=route.Finished&&(route.Prey?route.Phase==2&&dungeon==5003:dungeon is 291100339 or 291100364);
+        foreach(var rule in LocalTitleQuestRules.Catalog)
+        {
+            if(route.Towers?.LastIntercept==route.LastRun)break; // 援军不重复发放初次阻击进度
+            if(rule is {Type:"raid phase clear",SubType:0,Data:[0,3,var limit,13]})
+            {
+                if(final&&route is {Prey:true,Single:false,Towers:{} towers}&&towers.Owner==hero.Id
+                    &&towers.Intercepts>=rule.Goal&&towers.Encounters<=limit)
+                    hero=LocalTitleQuestRules.Credit(hero,rule,rule.Goal);
+                continue;
+            }
+            bool earned=rule switch
+            {
+                {Type:"clear a dungeon",SubType:6}=>Listed(rule,dungeon)&&(route.Prey&&dungeon!=5003||final),
+                {Type:"condition under clear",SubType:4}=>!route.Prey&&final&&rule.DungeonLimits.Contains((int)dungeon)
+                    &&(visit.FiendCoinAreas&(1u<<LocalClassicRaidRun.FiendArea(dungeon)))==0,
+                {Type:"raid phase clear",Data:[0,2,_,12]}=>!route.Prey&&final&&!route.BaseAlert&&route.LostAt==0,
+                {Type:"raid phase clear",Data:[0,2,_,11]}=>!route.Prey&&final
+                    &&!route.Cleared.Contains(291100349u)&&!route.Cleared.Contains(291100351u),
+                {Type:"raid phase clear",Data:[2,3,_,2]}=>route.Prey&&final,
+                {Type:"raid phase clear",Data:[1,3,_,14]}=>route.Prey&&final&&!route.Cleared.Contains(5002u),
+                {Type:"raid phase clear",Data:[0,3,_,15]}=>route.Prey&&final&&!visit.Died,
+                _=>false
+            };
+            if(earned)hero=LocalTitleQuestRules.Credit(hero,rule);
+        }
+        return hero with {Gameplay=hero.Gameplay with
+            {TitleRaidVisit=route.Finished?null:visit with {Run=Guid.Empty,ClearedMap=true}}};
     }
 
     // 地图计数只给同局参战者。全团结束时，已经随本人小队打通过其他图的角色也能获得阶段进度。
@@ -100,12 +184,13 @@ public static class LocalTitleDungeon
         if(raid.TitleGmClear||raid.LastRun==Guid.Empty||character.Gameplay.TitleRaidVisit is not {} visit
             ||visit.Instance!=raid.Instance)return character;
         bool sameRun=visit.Dungeon==dungeon&&visit.Run==raid.LastRun;
+        if(raid.Classic is {} classic)return sameRun&&PaidClassic(raid)?ClassicClear(character,classic,visit):character;
         if(!sameRun&&!(raid.Finished&&visit.ClearedMap))return character;
         bool siroco=raid is {ValidSiroco:true,Siroco.Single:false}&&raid.Siroco.Cleared.Contains(dungeon);
         bool ozma=raid is {ValidOzma:true,Guide.Normal:true}&&raid.Guide.Cleared.Contains(dungeon);
         if(!siroco&&!ozma)return character;
         var roles=raid.TitleOfficers?.Instance==raid.Instance?raid.TitleOfficers:null;
-        bool final=raid.Finished&&(siroco?dungeon is >=100000269 and <=100000271:LocalOzmaRun.IsThrone(dungeon));
+        bool final=raid.Finished&&(siroco?LocalSirocoRun.IsCoffin(dungeon):LocalOzmaRun.IsThrone(dungeon));
         foreach(var rule in LocalTitleQuestRules.Catalog)
         {
             bool earned=rule.Quest switch

@@ -1,4 +1,6 @@
+using System.Buffers.Binary;
 using System.Collections.Immutable;
+using System.Text.Json.Nodes;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Storage;
@@ -12,6 +14,7 @@ internal static class DailyAttendanceTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("DailyAttendance event 2586 captured first-day claim persists without reward and replays",Run);
+        yield return("DailyAttendance EV2586 account calendar, two buttons, mail, missed days, GM reset and expiry",AccountCalendar);
     }
     private sealed class CharacterTemplates:ILocalCharacterTemplates
     {
@@ -98,7 +101,7 @@ internal static class DailyAttendanceTests
         byte[] initial=Convert.FromHexString("605B246B0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000");
         byte[] claimed=Convert.FromHexString("605B246B0000000001000000010000000000000000000000000000000000000000000000000000000000000000000000");
         Check.Equal(24,claim.Length);Check.Equal(48,initial.Length);Check.Equal(48,claimed.Length);
-        Check.Equal(13u,LocalDailyAttendancePackets.ReadRequest(claim).Action);
+        Check.Equal(0u,LocalDailyAttendancePackets.ReadRequest(claim).Action);
         Check.Bytes(ack,LocalDailyAttendancePackets.ClaimAck());
         Check.Bytes(initial,LocalDailyAttendanceModule.State(false));
         Check.Bytes(claimed,LocalDailyAttendanceModule.State(true));
@@ -141,8 +144,8 @@ internal static class DailyAttendanceTests
             }
             await AssertProtocolRejected(claim[..23]);
             await AssertProtocolRejected([..claim,0]);
-            await AssertProtocolRejected(new byte[24]);
-            var changedAction=claim.ToArray();changedAction[8]=14;
+            await AssertProtocolRejected(new byte[16]);
+            var changedAction=claim.ToArray();changedAction[13]=2;
             await AssertProtocolRejected(changedAction);
             var dirtyTail=claim.ToArray();dirtyTail[23]=1;
             await AssertProtocolRejected(dirtyTail);
@@ -195,5 +198,75 @@ internal static class DailyAttendanceTests
         Check.True(LocalDailyAttendanceRules.FirstDayClaimed(reloaded));
         Check.Equal("claimed",reloaded.Receipts[LocalDailyAttendanceRules.FirstDayKey].Result);
         CheckStatusPush(reloginFrames,claimed);
+    }
+
+    private static async Task AccountCalendar()
+    {
+        await using var f=await ActivityFixture.New("daily-attendance-account",(store,inner,clock)=>
+            new LocalDailyAttendanceExecutor(store,inner,new ActivityFixture.Templates(_=>false),clock.GetUtcNow));
+        var handler=LocalDailyAttendanceModule.Routes([]).Single().Value;
+        async Task<byte[]> Click(bool bonus,bool success=true)
+        {
+            var body=new byte[17];body.AsSpan(0,13).Fill(0xCD);
+            body[13]=bonus?(byte)1:(byte)0;
+            f.Frames.Clear();
+            var result=await handler.HandleAsync(ClientPacket(body),f.Context,default);
+            Check.True(success==(result.Outcome=="LocalDailyAttendance"),result.Detail??result.Outcome);
+            if(!success){Check.Equal(0,f.Frames.Count);return [];}
+            Check.Equal((ushort)1877,f.Frames[0].Opcode);
+            Check.Equal((ushort)2047,f.Frames[1].Opcode);
+            Check.Equal(48,f.Frames[1].Body.Length);
+            return f.Frames[1].Body;
+        }
+        LocalMailboxState Mail()=>f.Account.Selected!.Gameplay.Mailbox;
+        var start=f.Time.Now;
+        var state=await f.Store.ReadDailyAttendanceAsync(f.Account,default);
+        Check.True(state is {Day:0,Claimed:0,BonusStatus:0});
+        var captured=LocalDailyAttendanceModule.State(new LocalDailyAttendanceState(new(2026,12,18),0,1,0,""));
+        Check.Bytes(LocalDailyAttendanceModule.State(true),captured);
+        await Click(true,false);
+        var daily=await Click(false);
+        Check.Equal((byte)1,daily[12]);Check.Equal(1,BinaryPrimitives.ReadInt32LittleEndian(daily.AsSpan(8)));
+        Check.Equal(490020531u,Mail().Mails.Single().Attachments.Single().Asset.Template.TemplateId);
+        await Click(false);Check.Equal(1,Mail().Mails.Length);
+        var extra=await Click(true);
+        Check.Equal(2,BinaryPrimitives.ReadInt32LittleEndian(extra.AsSpan(8)));
+        var tickets=Mail().Mails.SelectMany(m=>m.Attachments).Single(a=>a.Asset.Template.TemplateId==490020530);
+        Check.Equal(10u,tickets.Asset.Count);
+        await Click(true);Check.Equal(2,Mail().Mails.Length);
+
+        var owner=f.Account;
+        using(var list=await f.Store.PrepareSaveAsync(owner,owner with {Selected=null,Phase=LocalEntryPhase.CharacterList},false,default))
+        {list.Commit();owner=list.Proposed;}
+        using(var create=await f.Store.PrepareCreateAsync(owner,"DailyAlt",new LocalEntryTests.SyntheticTemplates().Get(0)!,1,default))
+        {create.Commit();owner=create.Proposed;}
+        var alt=owner.Characters.Single(c=>c.Name=="DailyAlt");
+        using(var select=await f.Store.PrepareSaveAsync(owner,owner with {Selected=alt,Phase=LocalEntryPhase.TownReady},false,default))
+        {select.Commit();owner=select.Proposed;}
+        await f.Reseed(owner);
+        f.Time.Now=start.AddHours(18).AddSeconds(-1);
+        Check.Bytes(extra,await Click(false));Check.True(Mail().Mails.IsEmpty);
+        f.Time.Now=f.Time.Now.AddSeconds(1);
+        var again=await Click(false);
+        Check.Equal(1,BinaryPrimitives.ReadInt32LittleEndian(again.AsSpan(4)));
+        Check.Equal(3,BinaryPrimitives.ReadInt32LittleEndian(again.AsSpan(8)));
+        Check.Bytes([1,1],again[12..14]);
+        Check.Equal(490020532u,Mail().Mails.Single().Attachments.Single().Asset.Template.TemplateId);
+        await Click(true);Check.Equal(2,Mail().Mails.Length);
+        f.Time.Now=start.AddDays(3);
+        var missed=await Click(false);
+        Check.Bytes([1,1,0,1],missed[12..16]);await Click(true,false);
+        f.Time.Now=start.AddDays(27);
+        var last=await Click(false);Check.Equal((byte)1,last[39]);
+        Check.True(Mail().Mails.Any(m=>m.Attachments.Single().Asset.Template.TemplateId==490020537));
+        f.Time.Now=start.AddDays(28);
+        await Click(false,false);await Click(true,false);
+        var doc=JsonNode.Parse(f.Document("daily_attendance")!)!;
+        Check.Equal(0x800000bu,doc["ClaimedDaysMask"]!.GetValue<uint>());
+        f.Write("daily_attendance","""{"Edition":2,"StartDay":"2027-01-19","ClaimedDaysMask":0,"ComeAgainClaimed":false,"ObservedAt":1,"untouched":42}""");
+        var reset=await Click(false);
+        Check.Bytes(daily[4..],reset[4..]);
+        Check.Equal(42,JsonNode.Parse(f.Document("daily_attendance")!)!["untouched"]!.GetValue<int>());
+        Check.Equal(5,Mail().Mails.Length);
     }
 }

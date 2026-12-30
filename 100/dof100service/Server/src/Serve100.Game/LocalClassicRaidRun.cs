@@ -24,6 +24,8 @@ public sealed record LocalClassicRaidRun(bool Prey,bool Single)
     public int[] Reinforce {get;init;}=[300,300,300];
     public int WaveSeed {get;init;}
     public int LostAt {get;init;}
+    public bool BaseAlert {get;init;}
+    public LocalPreyTowers? Towers {get;init;}
     [System.Text.Json.Serialization.JsonIgnore]
     public (int Area,int End,int Serial,int Kind)[] Enemies=>Forces.Select(f=>(f.Area,f.End,f.Serial,f.Kind)).ToArray();
 
@@ -70,12 +72,22 @@ public sealed record LocalClassicRaidRun(bool Prey,bool Single)
     // heartbeat cadence. An event at the exact deadline precedes a new clear.
     public LocalClassicRaidRun Advance(int elapsed)
     {
+        if(Prey&&!Single&&!Finished&&Phase==1&&Towers is {} towers&&elapsed>=0&&elapsed<Limit)
+        {
+            var next=towers.Advance(elapsed);
+            return ReferenceEquals(towers,next)?this:this with {Towers=next};
+        }
         if(Prey||Single||LostAt!=0||Finished||BossOpen)return this;
         var state=this;
         while(true)
         {
             int due=state.Forces.Select(f=>f.End).Concat(state.Restores).Concat(state.Reinforce)
                 .Where(t=>t>0).DefaultIfEmpty(int.MaxValue).Min();
+            // FreshRoot CosmoFiendWarRun.CheckBase。最后一格离基地还剩五秒即触发，
+            // 击退敌军不能撤销已经发生的警报。只累计到本次事件，不能预判后续波次。
+            int until=Math.Min(elapsed,due);
+            if(!state.BaseAlert&&state.Forces.Any(w=>w.Area is 6 or 7 or 8&&w.End-5<=until))
+                state=state with {BaseAlert=true};
             if(due>elapsed||due>=Limit)return state;
             var units=state.Forces.ToList();
             var restores=state.Restores.ToArray();
@@ -237,7 +249,8 @@ public sealed record LocalClassicRaidRun(bool Prey,bool Single)
 
     private IEnumerable<uint> PreyOpen()
     {
-        if(Phase==1)return IslandsForRun.Where(id=>id!=0&&!Cleared.Contains(id));
+        if(Phase==1)return IslandsForRun.Where(id=>id!=0&&(!Cleared.Contains(id)
+            ||!Single&&id is >=4988 and <=4990&&Towers is {Pending:>0}));
         // The single-party route can visit the support maps without a second
         // party staying inside the nest. Guide mode first needs the observatory.
         return Enumerable.Range(317,4).Select(StopMap).Where(id=>!Cleared.Contains(id)
@@ -247,17 +260,29 @@ public sealed record LocalClassicRaidRun(bool Prey,bool Single)
     public IEnumerable<uint> Available(int elapsed)
     {
         if(elapsed<0||elapsed>=Limit||Finished||Prey&&Health(elapsed)==0)return [];
-        if(Prey)return PreyOpen();
+        if(Prey)return Advance(elapsed).PreyOpen();
         var field=Advance(elapsed);
         return field.LostAt==0?field.FiendOpen():[];
     }
 
     public LocalClassicRaidRun Clear(uint id,Guid runId,int elapsed)
     {
+        if(Prey&&Cleared.Contains(id))
+        {
+            // 最后一队入场后 Pending 已为零，清图依据是本局入场凭据，不能再查下一次入场权限。
+            if(Single||Finished||Phase!=1||elapsed<0||elapsed>=Limit||Health(elapsed)==0||id is <4988 or >4990
+                ||runId==Guid.Empty||runId==LastRun||Towers is not {} towers||towers.Visit!=runId||towers.Defence!=id)
+                throw new InvalidDataException("Missing Prey reinforcement admission");
+            return this with {LastRun=runId,Towers=towers.Advance(elapsed) with
+                {Visit=Guid.Empty,Defence=0,LastIntercept=runId,Intercepts=towers.Intercepts+1}};
+        }
         if(runId==Guid.Empty||runId==LastRun||!Available(elapsed).Contains(id))
             throw new InvalidDataException("Classic raid dungeon is not open for this clear");
         var field=Advance(elapsed);
         var next=field with {Cleared=[..field.Cleared,id],LastRun=runId};
+        // 同秒先派兵，再延后被击破的那座魔塔。另一座塔和已经排队的援军不变。
+        if(Prey&&!Single&&field.Towers is {} clock&&id is 4993 or 4994)
+            return next with {Towers=id==4993?clock with {West=elapsed+360}:clock with {East=elapsed+360}};
         if(!Prey&&!Single)
         {
             int area=FiendArea(id);

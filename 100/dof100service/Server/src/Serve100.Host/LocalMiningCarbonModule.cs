@@ -30,7 +30,7 @@ public static class LocalMiningCarbonModule
                 var next=await inner.HandleAsync(packet,context,token);
                 if(next.Outcome!="LocalQuestTicketRejected")return next;
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
-                    packet.Sequence,LocalServerNoticePackets.Announcement("当前活动暂不支持使用该道具，未消耗道具。")),token);
+                    packet.Sequence,LocalServerNoticePackets.SystemLine("当前活动暂不支持使用该道具，未消耗道具。")),token);
                 return new("LocalEventItemUnavailable",$"template={source.Template.TemplateId};event={action.Event};kind={action.Kind}");
             }
             if(use.Reserved!=0 || use.Argument0!=0 || use.Argument1!=0)
@@ -57,10 +57,10 @@ public static class LocalMiningCarbonModule
                 Queue(0,13,LocalAssetsModule.BagPacket(assets));
                 Queue(0,1985,full[..16]);
                 Queue(0,1981,full);
-                Queue(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+                Queue(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(
                     $"已获得{action.MiningAmount}个兰迪晶炭，矿区余额为{outcome.State.TotalOre}。"));
             }
-            else Queue(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("晶炭使用失败，请确认道具未锁定、未过期，并在城镇使用。"));
+            else Queue(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine("晶炭使用失败，请确认道具未锁定、未过期，并在城镇使用。"));
             foreach(var frame in frames)await context.SendAsync(frame,token);
             return outcome.Accepted?new("LocalMiningCarbonUsed",$"slot={use.Slot};template={command.Template};ore={outcome.State.TotalOre}")
                 :new("LocalMiningCarbonRejected",outcome.Reason);

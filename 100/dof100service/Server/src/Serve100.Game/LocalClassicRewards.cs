@@ -51,6 +51,9 @@ public static class LocalClassicRewards
         if(!LocalRaid.CanClear(raid,assets,now)||assets.Receipts.ContainsKey(key)
             ||current.LastRun!=Guid.Empty&&!assets.Receipts.ContainsKey(Key(current.LastRun)))
             throw new InvalidDataException("Classic raid progress does not match the previous committed clear");
+        if(current.Prey&&current.Cleared.Contains(map.Id)
+            &&(raid.PaidEntry!=current.Ticket||current.Towers?.Owner!=actor.Id||run.PartyMemberCount!=1))
+            throw new InvalidDataException("Prey reinforcement requires the original solo admission");
         var next=current.Clear(map.Id,run.RunId,elapsed);
         (actor,assets,long mail)=Credit(next,map.Id,map.ClassicReward,actor,assets,now,elapsed,raid.Key,actor.Id,history,raid.PaidEntry);
         return (raid with {Classic=next},actor,assets,mail);

@@ -1,4 +1,5 @@
 "use strict";
+const {answerConfirm} = require('./GmConfirm.cjs');
 // 邮件多选删除、装备职业筛选、隔行变色与当前行、修改账号。所有接口都被拦截，不碰真实存档。
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
 const {chromium}=require("playwright");
@@ -48,8 +49,6 @@ async function check(browser){
     const color=s=>loc(s).evaluate(node=>getComputedStyle(node).backgroundColor);
     await page.goto("http://127.0.0.1/");
     await page.waitForFunction(()=>window.DNF100GMContext?.getCharacter()?.id===7);
-    await page.keyboard.press("Alt+k");
-    await click("#gm-role-picker[open] #gm-target-pin");
     await loc("#workspace > #gm-targets").waitFor();
 
     // 离线角色也能批量删除。身份来自本次角色列表，邮件版本由邮箱接口返回。
@@ -96,12 +95,12 @@ async function check(browser){
     await page.waitForFunction(()=>!document.querySelector("#mail-select-all").disabled);
     await click('[data-mail-filter="pending"]');
     assert.equal(await loc("#mail-records input:enabled").count()>0,true);
-    await click("#mail-records tr:nth-child(2) .mail-ordinal");
-    await click("#mail-records tr:nth-child(3) input");
+    await click("#mail-records tbody tr:nth-child(2) .mail-ordinal");
+    await click("#mail-records tbody tr:nth-child(3) input");
     assert.match(await loc("#mail-selection").textContent(),/已选 2 封/);
     assert.equal(await loc("#mail-records .mail-row-selected").count(),2);
     assert.equal(await loc("#mail-select-all").evaluate(node=>node.indeterminate),true);
-    assert.notEqual(await color("#mail-records tr:nth-child(2)"),await color("#mail-records tr:nth-child(4)"));
+    assert.notEqual(await color("#mail-records tbody tr:nth-child(2)"),await color("#mail-records tbody tr:nth-child(4)"));
     await page.mouse.move(2,2);
     await shot("mail-two");
     await click("#mail-next");
@@ -132,13 +131,15 @@ async function check(browser){
     assert(reads.slice(before).some(key=>key.startsWith("equipment?") && new URLSearchParams(key.split("?")[1]).get("job")==="9"),"切换职业要自动搜索");
     assert(!reads.slice(before).some(key=>key.startsWith("stackables?")),"只筛装备时不查道具目录");
     await page.mouse.move(2,2);
-    assert.equal(await color("#stack-results tr:nth-child(1)"),await color("#stack-results tr:nth-child(2)"));
-    assert.equal(await color(".gm-stack-table thead th:first-child"),await color("#gm-targets section:first-child .gm-target-head"));
-    await click("#stack-results tr:nth-child(3) td:nth-child(2)");
-    await click("#stack-results tr:nth-child(4) td:nth-child(2)");
+    assert.notEqual(await color("#stack-results tbody tr:nth-child(1)"),await color("#stack-results tbody tr:nth-child(2)"));
+    assert(await loc(".gm-stack-table thead").isVisible());
+    assert.deepEqual((await loc("#stack-results .send-index").allTextContents()).slice(0,3),["1","2","3"]);
+    assert(await loc("#stack-results tbody").evaluate(el=>el.rows[0].offsetTop<el.rows[1].offsetTop && el.rows[0].offsetHeight<=45), "物品表按行紧凑排列");
+    await click("#stack-results tbody tr:nth-child(3) td:nth-child(2)");
+    await click("#stack-results tbody tr:nth-child(4) td:nth-child(2)");
     assert.equal(await loc("#stack-results .gm-row-active").count(),1);
     await page.mouse.move(2,2);
-    assert.notEqual(await color("#stack-results .gm-row-active"),await color("#stack-results tr:nth-child(1)"));
+    assert.notEqual(await color("#stack-results .gm-row-active"),await color("#stack-results tbody tr:nth-child(1)"));
     await shot("equipment");
     await loc("#stack-query").fill("深渊之灵");
     await loc("#stack-query").press("Enter");
@@ -160,8 +161,8 @@ async function check(browser){
     assert.match(await loc("#transfer-result").textContent(),/2～16/);
     await loc("#transfer-rename").fill("player02");
     await shot("rename");
-    page.once("dialog",dialog=>dialog.accept());
     await click("#transfer-run");
+    await answerConfirm(page);
     await loc("#gm-transfer").waitFor({state:"hidden"});
     assert.deepEqual(writes.at(-1),{key:"transfer/rename",body:{...writes.at(-1).body,account:"player01",target:"player02"}});
     await loc(".gm-target-account").getByText("player02",{exact:true}).waitFor();

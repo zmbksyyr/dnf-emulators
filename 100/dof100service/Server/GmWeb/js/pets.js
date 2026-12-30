@@ -1,7 +1,62 @@
-"use strict";(()=>{const d=document.querySelector(".gm-progression .progression-actions");if(!d)return;const c=document.createElement("button");c.className="secondary",c.type="button",c.textContent="宠物状态",d.append(c);const n=document.createElement("dialog");n.className="progression-dialog package-dialog pet-dialog",n.setAttribute("aria-labelledby","pet-title"),n.innerHTML=`<form method="dialog"><div class="progression-heading"><h3 id="pet-title">宠物状态</h3>
-    <button type="button" data-close aria-label="关闭">×</button></div>
-    <p id="pet-owner"></p>
-    <table class="catalog-table"><thead><tr><th>实例</th><th>宠物</th><th>等级</th><th>经验</th><th>饱食度</th><th>位置</th></tr></thead><tbody id="pet-rows"></tbody></table>
-    <p id="pet-status" role="status"></p>
-    <div class="progression-footer"><button type="button" id="pet-reload" class="secondary">重新读取</button>
-      <button type="button" data-close class="secondary">关闭</button></div></form>`,document.body.append(n);const s=t=>n.querySelector("#pet-"+t);let i=null,r=0;n.querySelectorAll("[data-close]").forEach(t=>t.onclick=()=>{r++,n.close()});const o=(t,l)=>{const a=document.createElement(t);return l!==void 0&&(a.textContent=l),a},m=t=>t.equipped?"穿戴中":t.list===7?`宠物栏第 ${t.slot} 格`:t.list==null?"—":`栏 ${t.list} / ${t.slot}`;async function u(){const t=++r;s("rows").replaceChildren(),s("status").textContent="读取宠物…";const l=window.GmCapabilities;if(l?.loaded&&l.implemented("character.creatures")!==!0){s("status").textContent=`未实现：${l.note("character.creatures")||"服务端尚未提供宠物状态"}`;return}try{const a=await api(`characters/${i.id}/creatures`);if(t!==r)return;s("rows").replaceChildren(...a.creatures.map(e=>{const p=o("tr"),h=e.customName?`${e.customName}（${e.name||"#"+e.template}）`:e.name||`宠物 #${e.template}`;return p.append(o("td",String(e.handle)),o("td",`${h} · #${e.template}`),o("td",`Lv.${e.level}`),o("td",Number(e.experience).toLocaleString("zh-CN")),o("td",String(e.satiety)),o("td",m(e))),p})),s("status").textContent=a.creatures.length?`共 ${a.creatures.length} 只已孵化宠物（只读，来自宠物领域存档）。`:"这个角色还没有已孵化的宠物。"}catch(a){t===r&&(s("status").textContent=a.notImplemented?`未实现：${a.message}`:a.message)}}c.onclick=()=>{selected&&(i=selected,s("owner").textContent=`角色「${selected.name}」：实测前记下等级、经验与饱食度，之后对照。`,n.open||n.showModal(),u())},s("reload").onclick=u})();
+"use strict";
+(() => {
+    const actions = document.querySelector(".gm-progression .progression-actions");
+    if (!actions) return;
+    const {modal, openModal, closeModal, button, grid, setRows} = GmUI;
+    const panel = modal("progression-dialog package-dialog pet-dialog");
+    panel.setAttribute("aria-labelledby", "pet-title");
+    panel.innerHTML = `<div class="progression-heading"><h3 id="pet-title">宠物状态</h3>
+        <button type="button" data-close aria-label="关闭">×</button></div>
+        <p id="pet-owner"></p>
+        <p id="pet-status" role="status"></p>
+        <div class="progression-footer"><button type="button" id="pet-reload" class="secondary">重新读取</button>
+        <button type="button" data-close class="secondary">关闭</button></div>`;
+    const rows = grid(["实例","宠物","等级","经验","饱食度","位置"],"catalog-table");
+    rows.id = "pet-rows";
+    rows.dataset.cards = "";
+    rows.dataset.widths = "48|90|auto|64|90|74|124";
+    const status = panel.querySelector("#pet-status");
+    status.before(rows);
+    document.body.append(panel);
+    let owner, version = 0;
+    panel.querySelectorAll("[data-close]").forEach(el => el.onclick = () => closeModal(panel));
+    panel.addEventListener("close", () => ++version);
+    document.addEventListener("dnf100:character-selected", () => {
+        if (panel.open && owner !== selected?.id) closeModal(panel);
+    });
+    const position = pet => pet.equipped ? "穿戴中" : pet.list === 7 ? `宠物栏第 ${pet.slot} 格`
+        : pet.list == null ? "—" : `栏 ${pet.list} / ${pet.slot}`;
+    async function read() {
+        const current = ++version;
+        const capabilities = window.GmCapabilities;
+        if (capabilities?.loaded && capabilities.implemented("character.creatures") !== true) {
+            status.textContent = `未实现：${capabilities.note("character.creatures") || "服务端尚未提供宠物状态"}`;
+            setRows(rows, [], "无法读取");
+            return;
+        }
+        status.textContent = "";
+        setRows(rows, [], "正在读取…");
+        try {
+            const data = await api(`characters/${owner}/creatures`);
+            if (current !== version) return;
+            setRows(rows,data.creatures.map(pet => {
+                const name = pet.customName ? `${pet.customName}（${pet.name || "#" + pet.template}）` : pet.name || `宠物 #${pet.template}`;
+                return [pet.handle, `${name} · #${pet.template}`, `Lv.${pet.level}`,
+                    Number(pet.experience).toLocaleString("zh-CN"), pet.satiety, position(pet)];
+            }), "这个角色还没有已孵化的宠物。");
+            status.textContent = data.creatures.length ? `共 ${data.creatures.length} 只已孵化宠物（只读）` : "";
+        } catch (error) {
+            if (current !== version) return;
+            setRows(rows, [], "读取失败");
+            status.textContent = error.notImplemented ? `未实现：${error.message}` : error.message;
+        }
+    }
+    panel.querySelector("#pet-reload").onclick = read;
+    actions.append(button("宠物状态", () => {
+        if (!selected) return;
+        owner = selected.id;
+        panel.querySelector("#pet-owner").textContent = selected.name;
+        openModal(panel);
+        read();
+    }));
+})();

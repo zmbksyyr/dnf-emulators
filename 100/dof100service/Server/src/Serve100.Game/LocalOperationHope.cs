@@ -4,6 +4,7 @@ namespace Serve100.Game;
 
 // 守住实际房间之间的有向边。普通小地图的连通格会绕过扣疲房，(8,1) 只是客户端 Boss 标记。
 public sealed record LocalOperationHopeCell(byte Area,ushort Mission,bool Paid,bool Terminal,ImmutableArray<uint> Exits);
+public sealed record LocalHopeMission(byte Area,ImmutableArray<int> Arms,ImmutableArray<int> Holds);
 public sealed record LocalOperationHopeMaze(ImmutableDictionary<uint,LocalOperationHopeCell> Cells,uint HiddenRate,uint HiddenTotal)
 {
     // 四个隐藏布局未单列权重，命中后用同一随机数的商均分。
@@ -16,6 +17,7 @@ public static partial class LocalOperationHope
     public const uint Dungeon=8523;
     public const byte Difficulty=2,MinimumLevel=95,DailyLimit=6,WeeklyLimit=30;
     public const ushort Quest=6170,Fatigue=4;
+    public const string MissionGrade="op hope mission";
     public static bool Supported(uint id)=>id==Dungeon;
     // 跳过往事只记主线，不补 6170 支线。须已解放黑市且剧情推进到乔斯拉接替，
     // 或满级并完成魔界大战和后续主线。进行中或明确未完成的支线仍由原任务结算。
@@ -36,6 +38,31 @@ public static partial class LocalOperationHope
             :throw new InvalidDataException("Not a playable Operation Hope map");
     public static byte Area(LocalDungeonDefinition d,LocalDungeonRoom room)=>Cell(d,room).Area;
     public static ushort Mission(LocalDungeonDefinition d,LocalDungeonRoom room)=>Cell(d,room).Mission;
+    // 仅 C31 已接的本区任务随一条真实 C39 变更。检查器自身的退场无法证明波次结束。
+    internal static LocalCharacter AdvanceMission(LocalCharacter character,ILocalQuestCatalog quests,
+        LocalDungeonState after,LocalDungeonMonster killed,string key)
+    {
+        if(after.Gate!=Gate||after.Definition is not {Id:Dungeon,Hope:not null} d||after.Room is not {} room)return character;
+        var cell=Cell(d,room);
+        if(!character.Gameplay.Quests.Active.TryGetValue(cell.Mission,out var active)||active.Remaining is not [1]
+            ||quests.Get(cell.Mission) is not {Grade:MissionGrade,HopeMission:{} rule} quest||rule.Area!=cell.Area)return character;
+        LocalQuestsRules.ValidateActive(quest,active);
+        var target=LocalQuestHuntTarget.Read(quest,0);
+        if(!target.AppliesTo(d.Id,d.Difficulty))return character;
+        if(rule.Arms.IsEmpty)
+        {
+            if(killed.Code!=target.Code||killed.AiScriptIndex is not null)return character;
+        }
+        else
+        {
+            if(!rule.Holds.Contains((int)killed.Code)||!room.Monsters.Any(m=>m.Code==target.Code&&Controller(d,m))
+                ||!room.Monsters.Any(m=>rule.Arms.Contains((int)m.Code)))return character;
+            ushort first=LocalDungeonNavigation.ActorBase(after);
+            for(int i=0;i<room.Monsters.Length;i++)
+                if(rule.Holds.Contains((int)room.Monsters[i].Code)&&!after.DeadActors.Contains(checked((ushort)(first+i))))return character;
+        }
+        return LocalQuestsRules.Set(character,quest.Id,active with {Remaining=[0],Receipts=active.Receipts.Add(key)});
+    }
     public static bool Paid(LocalDungeonDefinition d,LocalDungeonRoom room)=>Cell(d,room).Paid;
     public static bool Terminal(LocalDungeonDefinition d,LocalDungeonRoom room)
         =>d is {Id:Dungeon,Hope:{} maze}&&maze.Cells.TryGetValue(room.MapId,out var cell)&&cell.Terminal;
@@ -45,6 +72,7 @@ public static partial class LocalOperationHope
     public static bool Controller(LocalDungeonDefinition? d,LocalDungeonMonster monster)
         =>d is {Id:Dungeon,Hope:not null}&&monster is {Type:0,Code:107002930 or 107002931
             or 109006519 or 109006520 or 109006521 or 109006522};
+
 
     public static LocalDungeonRoom Destination(LocalDungeonState run,byte x,byte y)
     {

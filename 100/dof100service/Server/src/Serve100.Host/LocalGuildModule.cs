@@ -1263,7 +1263,7 @@ public sealed partial class LocalGuildService
         GuildStatePackets? packets=null;
         byte[]? grades=null;
         bool autoJoined=false;string autoJoinedName="";
-        (ushort Opcode,byte[] Body)[] groups=[];
+        byte[]? hongbao=null;
         await _gate.WaitAsync(token);
         try
         {
@@ -1301,7 +1301,9 @@ public sealed partial class LocalGuildService
             if(online)packets=StatePackets(peer.Actor,guild,map);
             if(online&&guild is not null)
             {
-                groups=[..GroupLists(guild),(P.HongbaoCountNoticeOpcode,HongbaoCount(guild,guild.Member(peer.Actor)!.Account))];
+                // 本人小组 ID 已由 Mode0 的 WithMembership 投影。打开小组页的 C1774 动作 11
+                // 再生成 N1912/N1914，进城时不生成固定 13,324 字节的列表和成员索引。
+                hongbao=HongbaoCount(guild,guild.Member(peer.Actor)!.Account);
                 grades=MemberGrades(guild);
             }
         }
@@ -1314,7 +1316,7 @@ public sealed partial class LocalGuildService
         if(autoJoined&&guild is not null)
             await _world!.SendToActorAsync(peer.Actor,0,P.JoinedNoticeOpcode,P.Joined(guild.Id,guild.Name,peer.Actor,autoJoinedName),token);
         await SendStateAsync(ToActor(peer.Actor),packets!,token);
-        foreach(var (opcode,body) in groups)await _world!.SendToActorAsync(peer.Actor,0,opcode,body,token);
+        if(hongbao is not null)await _world!.SendToActorAsync(peer.Actor,0,P.HongbaoCountNoticeOpcode,hongbao,token);
         if(grades is not null)await _world!.SendToActorAsync(peer.Actor,1,P.MemberGradesOpcode,grades,token);
         // 同场景其他玩家由 LocalPartyWorld.Projection 在每次重建外观时同步 N283。
         if(guild is not null)await PublishGuildAsync(guild.Id,peer.Actor,token);

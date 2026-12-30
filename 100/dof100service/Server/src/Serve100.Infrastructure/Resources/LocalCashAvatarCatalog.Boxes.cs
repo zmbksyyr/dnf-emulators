@@ -29,23 +29,27 @@ public sealed partial class LocalCashAvatarCatalog
     {
         var resources=_resources??throw new InvalidOperationException("Gift box preparation requires its resource owner");
         var next=_giftBoxes.ToBuilder();var attempted=new HashSet<uint>(_giftAttempted);
-        foreach(uint sourceId in sourceIds.Distinct())
+        foreach(var (sourceId,box) in sourceIds.Distinct().Where(id=>!attempted.Contains(id)).Ahead(Read))
         {
-            if(attempted.Contains(sourceId))continue;
             if(attempted.Count>=32768)throw new InvalidDataException("Avatar gift source preparation exceeds its template budget");
             attempted.Add(sourceId);
-            string? path=resources.TryResolve("stackable",sourceId);if(path is null)continue;
+            if(box is not null)next[sourceId]=box;
+        }
+        _giftBoxes=next.ToImmutable();_giftAttempted=attempted;return _giftBoxes.Count;
+
+        LocalAvatarBoxDefinition? Read(uint sourceId)
+        {
+            string? path=resources.TryResolve("stackable",sourceId);if(path is null)return null;
             try
             {
-                next[sourceId]=ParseAvatarBox(sourceId,resources.Text(path),resources.Hash(path),id=>
+                return ParseAvatarBox(sourceId,resources.Text(path),resources.Hash(path),id=>
                 {
                     string equipment=resources.Resolve("equipment",id);
                     return(resources.Text(equipment),resources.Hash(equipment));
                 },_giftAbilityCases);
             }
-            catch(InvalidDataException){/* Other reward owners keep their own definitions. */}
+            catch(InvalidDataException){return null;/* Other reward owners keep their own definitions. */}
         }
-        _giftBoxes=next.ToImmutable();_giftAttempted=attempted;return _giftBoxes.Count;
     }
     public static LocalAvatarBoxDefinition ParseAvatarBox(string definition,string hash,
         Func<uint,(string Definition,string Hash)> read,
