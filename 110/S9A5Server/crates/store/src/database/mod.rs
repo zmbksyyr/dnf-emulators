@@ -47,6 +47,12 @@ impl Database {
         account: AccountId,
         shared_materials: bool,
     ) -> Result<Self> {
+        Self::open_existing(path, account, shared_materials)
+    }
+
+    /// 离线写入只打开已升级且包含目标账号的正式存档，不创建库、账号或执行迁移。
+    pub fn open_existing(path: &Path, account: AccountId, shared_materials: bool) -> Result<Self> {
+        ensure!(path.is_file(), "需要已有正式存档");
         {
             let db = open_read_only(path)?;
             migrations::require_current(&db)?;
@@ -54,6 +60,9 @@ impl Database {
         }
         let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         db.busy_timeout(std::time::Duration::from_secs(5))?;
+        // 在最终使用的连接再次检查，不能用先前读到的身份替代当前数据库。
+        migrations::require_current(&db)?;
+        crate::accounts::require_account(&db, account)?;
         db.execute_batch("PRAGMA foreign_keys=ON;")?;
         Ok(Self {
             connection: Arc::new(Mutex::new(db)),
