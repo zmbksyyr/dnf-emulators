@@ -9,7 +9,7 @@ use game::{
     accounts::AccountId,
     inventory::{AssetRepository, Assets},
 };
-pub(crate) use escrow::{escrow_stack, receive_escrow};
+pub(crate) use escrow::{checked_escrow, escrow_stack, receive_escrow, verify_escrow};
 pub(crate) use read::load;
 use rusqlite::{Transaction, params};
 pub(crate) use write::save;
