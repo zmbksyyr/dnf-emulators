@@ -1,10 +1,10 @@
 # 墨客 GM 控制台网页
 
-[入口](./src/App.tsx)沿用 PurpleMagic 的 React 工作台。服务端的 GMService 提供网页、会话与管理接口。默认入口是 [本地控制台](http://127.0.0.1:18082/console/)。
+[入口](./src/App.tsx)沿用 PurpleMagic 的 React 工作台。GMService 提供网页、会话与管理接口。默认入口为 `http://127.0.0.1:18082/console/`。远程管理请按[桌面端连接说明](../desktop/README.md#直接连接远端管理服务)操作，网页构建产物无需随玩家包分发。
 
 ## 从源码构建
 
-使用 Node.js 22.12 或更新的兼容版本，在 `gm/web` 目录运行以下命令。
+若已运行仓库根目录的 `Build.ps1 -Part gm` 或 `-Part all`，可以把输出目录下的 `gm/web/dist/` 完整复制到部署机二号仓的 `gm/web/dist/`。需要单独构建时，请使用 Node.js 22.12 或更高的兼容版本，在 `gm/web` 目录运行以下命令。
 
 ```sh
 npm ci

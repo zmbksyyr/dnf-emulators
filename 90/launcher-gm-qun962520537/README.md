@@ -1,11 +1,16 @@
 # launcher-gm-qq962520537
 
+构建前，将发行方提供的完整客户端解压到源码目录外。`-GameDirectory` 指向包含 `DNF.exe` 的根目录。保留客户端自带的 `app/K7P4.dll`、`app/V2N8.dll` 和 `app/Q6R3.dll`。构建脚本直接引用这三份本地文件，将它们与登录器一起写入发行目录并签名。仓库不提供这些文件或下载链接。
+
+
 本版本是基于朱乃袜子团队二开修复的  
 墨客开源，切勿倒卖。QQ 交流群 **962520537**
 
 这里是墨客 90 社区版的**二号仓库**，提供 Windows 登录器、内辅、MokeGM 桌面端、GM 工作台网页、`GMService` 和 `gmindex` 源码。游戏服和玩家网关在[一号仓库 90CN-qq962520537](https://github.com/MoKE-S/90CN-qq962520537)。游戏本体、`DNF.exe` 和 `Script.pvf` 请另备有权使用的配套版本。登录器和 GM 工作台沿用 [Cec1c/PurpleMagic](https://github.com/Cec1c/PurpleMagic) 的桌面实现，发行名称和图标使用墨客品牌。
 
 ## 从这里开始
+
+拿到成品的玩家直接看[安装登录器和内辅](#安装登录器和内辅)。第一次搭建请按[首次部署顺序](#首次部署顺序)从本仓库的 Windows 构建开始。已有服务器、只需使用工作台的管理员直接看[GM 交接清单](OPERATIONS.md#4-gm-文件交接)。
 
 | 想做什么 | 操作入口 |
 | --- | --- |
@@ -14,6 +19,18 @@
 | 自己编译、发布或回退 | [从源码构建](#从源码构建) · [维护者操作](OPERATIONS.md#6-维护者构建发布和切换) · [服务端发布清单](https://github.com/MoKE-S/90CN-qq962520537/blob/main/server/gateway/README.md#4-自建内容源) |
 | 部署和使用 GM | [GM 服务](gm/services/README.md) · [桌面端连接](gm/desktop/README.md) · [管理员首次登录](OPERATIONS.md#5-管理员首次打开-gm) · [深渊与团本热更新](gm/热更新说明.md) |
 | 登录、频道或内辅异常 | [客户端提示与排查](OPERATIONS.md#7-按提示排查) · [服务端日志定位](https://github.com/MoKE-S/90CN-qq962520537/blob/main/部署说明.md#5-常见问题与日志) |
+
+## 首次部署顺序
+
+准备同一发行的两个源码仓库、一套有权使用的 90 客户端和匹配的 `Script.pvf`。首次构建可先省略 `-ProfilePath`，网关部署完成后再把公开配置放到入口旁。
+
+| 步骤 | 在哪里做 | 交付给下一步的内容 |
+| --- | --- | --- |
+| 1. 构建桌面工具 | 二号仓，Windows x64 | 运行下方[快速构建](#windows-登录器内辅和-gm-界面)。把 `<输出目录>/client/mo90.release.id` 单独交给服务端构建人员。 |
+| 2. 准备游戏服 | [一号仓部署说明](https://github.com/MoKE-S/90CN-qq962520537/blob/main/部署说明.md)，部署机 | 准备游戏与网关程序、数据库、配套 PVF 和私有目录中的 `game.env`。按一号仓说明启动游戏服务并等待数据库初始化完成。 |
+| 3. 准备管理服务 | [二号仓 GM 服务](gm/services/README.md)，部署机 | 安装网页，构建 `GMService`、`gmindex`，使用相同私有目录与 PVF 生成索引、`gm/gmservice.json` 和 `gm/management.json`。已有部署保留状态，跳过首次初始化。 |
+| 4. 启动管理服务与网关 | [一号仓网关](https://github.com/MoKE-S/90CN-qq962520537/blob/main/server/gateway/README.md)与[二号仓启动步骤](gm/services/README.md#3-启动) | 网关使用上一步的私有管理配置。准备网关、管理表和发布环境后，先启动 GMService，再启动 Mo90Gateway。完成签名发布，取 `hub/profile.json`。 |
+| 5. 分开交付 | 玩家电脑与管理员电脑 | 玩家使用配套客户端文件及公开配置。管理员使用完整桌面端。远程管理还需 [PortableGit 和本机连接配置](gm/desktop/README.md#准备-portablegit)。 |
 
 ## 安装登录器和内辅
 
@@ -47,7 +64,12 @@
 
 ## 使用 GM 工作台
 
-管理员单独保留 `gm/desktop/` 的完整输出，安装 .NET 8 Desktop Runtime x64 和 WebView2 Runtime，按 [GM 桌面端说明](gm/desktop/README.md)配置连接。使用内置连接时直接双击 `MokeGM.exe`。首次进入登录页时，使用部署 `GMService` 时设置的初始访问 Token。若已轮换，使用最新值。桌面端不会在首次打开时生成或显示令牌。
+从 `<输出目录>/gm/desktop/` 取完整的桌面端及依赖，另装 .NET 8 Desktop Runtime x64 和 WebView2 Runtime。管理服务和工作台网页部署在服务器上。管理员电脑的连接方式取决于 GMService 所在位置。
+
+- **本机服务**直接运行 `MokeGM.exe`，默认打开 `http://127.0.0.1:18082/console/`。
+- **远端服务**按[远端连接说明](gm/desktop/README.md#直接连接远端管理服务)准备完整 PortableGit、`gm-ssh.json` 和经核实的 `mo90.known_hosts`。双击 `MokeGM.exe`，先在 Git 密码框输入服务器 SSH 密码，再在工作台输入 GM 访问 Token。关闭工作台会结束这次连接。
+
+**只复制 GM 文件夹可能漏掉 Git。** 示例 `gitRoot` 是 `../Git`，程序会找 GM 同级的 `Git` 目录。提示「请检查 GM 的配套文件 ssh.exe」时，先看[目录示例和补齐方法](gm/desktop/README.md#准备-portablegit)。首次登录用部署人员提供的当前 GM Token，桌面端不会另行签发。不要把管理员文件、口令或会话打包给玩家。
 
 在「玩家管理」中打开「深渊掉落」或「团本配置」。深渊设置作用于后续掉落结算，团本设置作用于下次多人开团。操作步骤见[热更新说明](gm/热更新说明.md)。
 
@@ -59,6 +81,8 @@
 | 一直提示待更新 | 检查登录器是否已重启、目录是否正确、当前区服和发布频道是否匹配。维护者核对 Hub 已发布的序号和 PVF 摘要 |
 | 能看公告，连接频道失败 | 公告走 HTTPS，频道使用独立入口。服务端冷启动会先加载 PVF 和装备合成目录，等维护者确认游戏服已就绪、引导和频道均可用后再登录 |
 | 内辅没有出现 | 确认使用完整的 `xkr32` 目录和 x64 桌面运行时。等主窗口出现并进城，再尝试窗口化或无边框模式，无需手动启动第二份助手 |
+| GM 提示缺少 `ssh.exe` 或 `git-askpass.exe` | 核对 [PortableGit 目录](gm/desktop/README.md#准备-portablegit)和 `gitRoot` 相对路径，保留原配 DLL。该阶段还没有连接服务器 |
+| GM 能打开但没有 Token | 向部署人员领取当前 GM 访问 Token，详见[首次登录说明](gm/desktop/README.md#首次打开为什么没有-token) |
 | GM 已连接但工作台空白 | 先确认 WebView2 运行时已安装，再由维护者确认 `webRoot` 能读到完整的 `gm/web/dist` |
 
 更多问题见[客户端操作手册](OPERATIONS.md)。如需报告问题，提供失败阶段、错误码和脱敏后的提示，不公开完整诊断包。
@@ -84,13 +108,20 @@
 | 登录器和内辅 | .NET 8 SDK、支持 Dart 3.13.2 的 Flutter SDK、Visual Studio 2022 的 C++ 桌面开发组件、Windows SDK 和 CMake | `client/` |
 | GM 桌面端和工作台网页 | .NET 8 SDK、Node.js 22.12 或以上、npm | `gm/desktop/`、`gm/web/dist/` |
 
-以下命令构建表中全部模块。将 `.\Game` 换成包含配套 `DNF.exe` 的游戏目录，构建只读取该文件的摘要。输出位置选源码树外的新目录。
+以下为三种构建方式，按需要**选一条**。示例假设游戏目录 `Game` 与仓库目录同级。请将 `..\Game` 换成直接包含 `DNF.exe` 的目录。输出位置须在源码树外，使用新的空目录。再次构建请另选目录，以免覆盖上次交付。
 
 ~~~powershell
-./Build.ps1 -GameDirectory .\Game -OutputDirectory (Join-Path $HOME 'Mo90-Tools-Build')
+# 首次部署，构建登录器、内辅、GM 桌面端和工作台网页
+.\Build.ps1 -Part all -GameDirectory ..\Game -OutputDirectory ..\Mo90-All
+
+# 只构建登录器和内辅
+.\Build.ps1 -Part client -GameDirectory ..\Game -OutputDirectory ..\Mo90-Client
+
+# 只构建 GM 桌面端和网页，省略游戏目录
+.\Build.ps1 -Part gm -OutputDirectory ..\Mo90-GM
 ~~~
 
-追加 `-Part client` 可单独构建登录器和内辅，追加 `-Part gm` 可单独构建 GM 桌面端和网页。登录器可用 `-ProfilePath` 指定网关生成的公开配置，也可在构建后单独提供。
+`-Part` 默认为 `all`。`-ProfilePath` 指向网关提供的公开 `profile.json`。自定义工具位置时可传 `-DotNet`、`-Flutter`、`-CMake`、`-Npm`。`-NuGetConfig` 只指定 .NET 包源配置。Flutter 与 npm 依赖仍需各自的软件源或缓存。根脚本的 `-Part gm` 不会打包 PortableGit，也不会生成服务端的 Go 程序。
 
 整仓构建后，将 `<输出目录>/client/mo90.release.id` 单独交给游戏服构建人员。单独运行[登录器构建脚本](client/launcher/README.md#windows-构建)时，该文件位于登录器输出根目录。发布给玩家时只交付配套的运行文件和公开配置。
 
@@ -105,19 +136,9 @@ sh gm/services/build.sh "$private/bin"
 (cd gm/web && npm ci && npm run build)
 ~~~
 
-3. 网页产物保留在**本仓库的 `gm/web/dist/`**，入口文件为 `gm/web/dist/index.html`，旁边有 `assets/` 和 `brand/`。GMService 的 `webRoot` 指向这个目录。请在同一 Bash 会话、本仓库根目录加载共用的配置。
-
-~~~bash
-source "$private/game.env"
-~~~
-
-4. 按[管理服务说明](gm/services/README.md)设置并导出 `MO90_GM_PASSWORD`，然后在本仓库根目录运行准备脚本。最后一个参数请替换为实际的 PVF 路径。
-
-~~~bash
-sh gm/services/prepare.sh "$private/bin" "$private/gm" "$HOME/mo90-assets/Script.pvf"
-~~~
-
-5. 按[管理服务说明](gm/services/README.md)完成管理凭据初始化并启动 GMService。按[网关说明](https://github.com/MoKE-S/90CN-qq962520537/blob/main/server/gateway/README.md)配置玩家网关、发布签名资源并取得公开的 `hub/profile.json`。
+3. 将工作台网页放在部署机二号仓 `gm/web/dist/`，其中应有 `index.html`、`assets/` 和 `brand/`。如果已在 Windows 构建，可将其 `gm/web/dist/` 的完整内容复制到这里，省去上一步的 npm 构建。请在准备管理配置前就位，`webRoot` 会记录网页的实际路径。
+4. 首次部署按[建立私有配置和 PVF 索引](gm/services/README.md#2-建立私有配置和-pvf-索引)加载一号仓的 `game.env`，单独设置 `MO90_GM_PASSWORD` 并运行准备脚本。`gmservice.json` 交给 GMService，`management.json` 供 Mo90Gateway 私有管理端使用。两份配置都不能分发给玩家或上传仓库。
+5. 按[网关说明](https://github.com/MoKE-S/90CN-qq962520537/blob/main/server/gateway/README.md)准备网关和管理表后，按[管理服务启动顺序](gm/services/README.md#3-启动)启动两项服务。`hub/profile.json` 是登录器所需的公开配置。玩家资源发生变化时，还需[发布新的签名清单](#维护者怎样发布)。
 
 ## 来源和许可
 

@@ -1,5 +1,8 @@
 # 墨客登录器 1.2.3
 
+构建前，将发行方提供的完整客户端解压到源码目录外。`-GameDirectory` 指向包含 `DNF.exe` 的根目录。保留客户端自带的 `app/K7P4.dll`、`app/V2N8.dll` 和 `app/Q6R3.dll`。构建脚本直接引用这三份本地文件，将它们与登录器一起写入发行目录并签名。仓库不提供这些文件或下载链接。
+
+
 本目录提供登录器工具源码，运行时请另备有权使用的游戏本体和配套的 `Script.pvf`。登录器采用 PurpleMagic 1.2.3 的 Flutter Windows 登录器源码，适配 90 玩家网关。入口、托盘、上方公告、账号管理、目录选择、系统设置、更新和诊断界面均使用上游桌面实现。分发时保留 [PurpleMagic 许可证](LICENSE.PurpleMagic) 和对应源码。背景和公告图来自配套的 PurpleMagic 客户端素材，标志和 Windows 图标位于 `Flutter/brand` 和 `Flutter/windows/runner/resources`。
 
 ## Windows 构建
@@ -7,7 +10,7 @@
 使用 Windows x64、PowerShell、支持 Dart 3.13.2 的 Flutter SDK、.NET 8 SDK 或兼容新版本、Visual Studio 2022 的 C++ 桌面开发工作负载及 Windows SDK。需要同时构建内辅时，请在[仓库根目录](../../README.md#从源码构建)使用 `-Part client`。单独构建登录器时，请在本目录运行脚本。输出应选择单独的暂存目录。
 
 ```powershell
-.\Build.ps1 -GameDirectory .\Game -OutputDirectory .\build
+.\Build.ps1 -GameDirectory ..\..\..\Game -OutputDirectory ..\..\..\Mo90-Launcher
 ```
 
 请在 PowerShell 7.4 或以上版本中运行脚本。使用 `-Flutter`、`-DotNet`、`-CMake` 指定非默认工具，`-ArtifactsDirectory` 指定中间目录。`-Offline` 使用已缓存的 Flutter 包，.NET 离线源通过 `-NuGetConfig` 指定。
@@ -21,7 +24,7 @@
 以下示例在本目录执行。目录和文件名按实际位置替换。`-UpdatePackage` 只打包 `app` 内的内容，目标压缩包应尚未创建。
 
 ~~~powershell
-.\Build.ps1 -GameDirectory 'D:\DNF90-Open' -OutputDirectory 'D:\Mo90Build\Launcher01' -ProfilePath 'D:\Mo90Public\profile.json' -UpdatePackage 'D:\Mo90Build\launcher-app.zip'
+.\Build.ps1 -GameDirectory ..\..\..\Game -OutputDirectory ..\..\..\Mo90-Release -ProfilePath ..\..\..\Public\profile.json -UpdatePackage ..\..\..\Mo90-App.zip
 ~~~
 
 完整版本切换时，请使用同一发行的入口、`launcher.id`、完整 `app`、`xkr32` 和配套公开配置。把输出中的 `mo90.release.id` 单独交给服务端构建人员。外层入口和公开配置不在应用自更新范围内。换服、重建整包和回退请按[维护者构建、发布和切换](../../OPERATIONS.md#6-维护者构建发布和切换)操作。
@@ -46,7 +49,7 @@
 #### 管理员如何取得发布文件
 
 1. 由维护本服的管理员完成资源发布和签名，取该次发布生成的 `hub/profile.json`。经过可信交接渠道确认 `ApiUrl`、更新公钥 `UpdatePublicKey` 和网关证书指纹 `CertificateSha256`。证书指纹按 HTTPS 站点实际叶证书的 DER 字节计算 SHA-256，同时核对主机名和有效期。不要只拿待发包中的两个文件相互证明来源。
-2. 向 `ApiUrl` 的同源路径 `/launcher/v2/bootstrap.json` 发起 HTTPS GET。示例地址为 `https://gateway.example.invalid/launcher/v2/bootstrap.json`。将成功返回的原始响应体保存为 `bootstrap.json`，保留完整签名封装。`SettingsUrl` 指向的 `/launcher/settings.json` 用途不同。下载失败或返回错误页时暂停发包。
+2. 在该份配置的 `ApiUrl` 后拼接同源路径 `/launcher/v2/bootstrap.json`，通过 HTTPS GET 获取清单。将成功返回的原始响应体保存为 `bootstrap.json`，保留完整签名封装。`SettingsUrl` 指向的 `/launcher/settings.json` 用途不同。下载失败或返回错误页时暂停发包。
 3. 按下表核对这批文件，另取同一发行的 `Script.pvf`。手工包只从发布产物组装，不从运行过的客户端拷贝数据目录。公开配置只含玩家需要的公开信息。签名私钥、管理令牌、个人账号、偏好与诊断记录一律留在分发包外。
 
 | 核对项 | 合格条件 |

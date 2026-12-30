@@ -1,12 +1,16 @@
 # 墨客 GM 控制台
 
-`MokeGM.exe` 使用 Windows WebView2 打开[本地控制台](http://127.0.0.1:18082/console/)。窗口标题为“墨客 GM 控制台”，工作台左上角显示 MokeGM。导航与业务表单位于[网页工程](../web/README.md)。
+`MokeGM.exe` 使用 Windows WebView2 打开本机控制台，默认入口为 `http://127.0.0.1:18082/console/`。窗口标题为“墨客 GM 控制台”。导航与业务表单位于[网页工程](../web/README.md)。
+
+- 已有运行中的 GMService，管理员和服务在同一台电脑上时，先看[构建与运行](#构建与运行)，再看[首次登录](#首次打开为什么没有-token)。
+- 管理员和服务器分开时，先看[直接连接远端管理服务](#直接连接远端管理服务)。收到「请检查 GM 的配套文件 ssh.exe」的提示时，直接看[准备 PortableGit](#准备-portablegit)。
+- 首次搭建服务器请从[两仓部署顺序](../../README.md#首次部署顺序)开始。
 
 ## 首次打开为什么没有 Token
 
 **登录页留空是正常行为。** 部署人员在[首次准备 GMService](../services/README.md#2-建立私有配置和-pvf-索引) 时，通过 `MO90_GM_PASSWORD` 提供初始访问 Token。桌面端负责打开控制台，首次运行不会签发 Token。服务器连接凭据只用于建立连接，进入工作台要使用当前有效的 GM 访问 Token。
 
-1. 在管理员电脑打开 `D:\DNF90-Open\GM\MokeGM.exe`。第一次使用先完成下方连接配置。远程模式先出现服务器认证窗口，认证成功后再显示工作台登录页。
+1. 在管理员电脑进入桌面端发布目录，双击 `MokeGM.exe`。若使用下面的内置远程连接，先完成服务器 SSH 认证，等待工作台登录页出现。
 2. 向该服部署人员领取当前凭据，直接粘贴或点 **导入文件**。导入只填写输入框，确认内容来自正确的管理环境后再点 **进入工作台**。输入为空时按钮不可用。
 3. 可选 **在此设备记忆 30 天**。只在个人管理设备使用。它保存可撤销的会话，过期、退出登录或轮换后需要重新认证。换电脑、浏览器或运行数据目录时也可能重新显示登录页。
 
@@ -28,37 +32,73 @@
 ## 构建与运行
 
 1. 在本仓库的 [gm/web](../web/README.md) 构建工作台，保留 `gm/web/dist/`。按[管理服务说明](../services/README.md)构建 GMService 和 gmindex，使用与[游戏服及玩家网关](https://github.com/MoKE-S/90CN-qq962520537)相同的私有目录。GMService 的 `webRoot` 指向本仓库的 `gm/web/dist`，其中应有 `index.html`、`assets` 和 `brand`。
-2. 在 Windows x64 安装 .NET 8 SDK，进入 `gm/desktop` 后用 PowerShell 构建。
+2. 构建机使用 Windows x64 和 .NET 8 SDK。在二号仓根目录按[整仓构建说明](../../README.md#从源码构建)运行 `.\Build.ps1 -Part gm -OutputDirectory ..\Mo90-GM` 可同时得到桌面端和工作台网页。只编译桌面端时，在 `gm/desktop` 目录运行下列 PowerShell 命令，输出到源码树外的独立目录。
 
-```powershell
-$publish = Join-Path $HOME 'mo90-gm/desktop'
-dotnet publish MokeGM.csproj -c Release -r win-x64 --no-self-contained -o $publish -p:DebugType=None -p:DebugSymbols=false
-```
+~~~powershell
+$publish = Join-Path (Get-Location) '..\..\..\Mo90-Desktop'
+dotnet publish .\MokeGM.csproj -c Release -r win-x64 --no-self-contained -o $publish -p:DebugType=None -p:DebugSymbols=false
+~~~
 
-3. 在运行设备上安装 x64 .NET 8 Desktop Runtime 和当前版本的 Microsoft Edge WebView2 Runtime。保留输出目录及其子目录，连接 GMService 后运行 `MokeGM.exe`，在登录页输入管理访问 Token。
+3. 在管理员电脑安装 **.NET 8 Desktop Runtime x64** 和 **Microsoft Edge WebView2 Runtime**。将整个桌面端发布目录放到本机可写目录，保留 `MokeGM.exe`、随附 DLL、`.deps.json`、`.runtimeconfig.json`、`runtimes/` 和许可文件。直接复制工程目录或只发 EXE 都无法替代完整发布目录。
+4. 若 GMService 就在该电脑上运行，保留本机控制台地址，不创建 `gm-ssh.json`，直接启动桌面端。远程管理按下一节准备连接。
 
 程序已运行时再次启动会唤起已有窗口。关闭窗口结束进程。需要撤销当前管理会话时，在左下角的访问凭证中选择“更换 Token”。
 
 ## 直接连接远端管理服务
 
-若 GMService 运行在同一台电脑上，直接使用本机入口即可。内置远程连接使用本机 IPv4 回环地址 `http://127.0.0.1:18082/console/`，默认端口为 18082。服务器地址来自 `mo90.known_hosts`。不要将控制台地址替换成玩家网关地址，也不要把管理端口直接公开给玩家。
+内置远程连接把管理员电脑上的 `http://127.0.0.1:18082/console/` 转发到服务器同一端口。服务器上须先启动 GMService 和配套网关，工作台网页须已安装。管理端口保持回环监听。内置连接使用标准 SSH 端口和服务器账号的密码认证，服务器还需允许该账号向本机 GMService 端口转发。不要把玩家公网网关地址填进 `consoleUrl`。
 
-配置一次后，双击 `MokeGM.exe` 即可。在 Git 图形密码框输入服务器 SSH 密码，连接成功后进入原有 GM 登录页。关闭 GM 会结束本次连接。无需另开命令行窗口。请使用独立、可信的管理员电脑，切勿把配置文件发给玩家。
+### 准备 PortableGit
 
-1. 在程序旁放置 `gm-ssh.json`，内容示例如下。`gitRoot` 是相对 GM 目录的 Git for Windows 安装路径，需包含 `usr/bin/ssh.exe` 和 `mingw64/bin/git-askpass.exe`。`user` 填服务器 SSH 用户名。
+公开版的 [GmLink.cs](GmLink.cs) 只从 `gm-ssh.json` 的 `gitRoot` 定位 Git for Windows。该路径从 **`MokeGM.exe` 所在目录**开始计算。它先查 `usr/bin/ssh.exe`，再查 `mingw64/bin/git-askpass.exe`。系统 `PATH` 和 Windows 自带的 OpenSSH 不参与这两次查找。构建桌面端时不会自动附带 Git。
 
-~~~json
-{"gitRoot":"../Git","user":"admin"}
+建议从 [Git for Windows 官方下载页](https://git-scm.com/downloads/win) 选择 x64 便携版，完整解压到管理员电脑上的 `Git` 目录，保留原配 DLL、子目录和许可文件。下面只列关键文件。`GM` 和 `Git` 都位于同一个上级目录。
+
+~~~text
+<管理员工具目录>/
+├─ GM/
+│  ├─ MokeGM.exe
+│  ├─ gm-config.json       可选，覆盖默认本机入口
+│  ├─ gm-ssh.json          远端连接使用
+│  ├─ mo90.known_hosts     远端连接使用
+│  ├─ runtimes/
+│  └─ licenses/
+└─ Git/
+   ├─ usr/bin/ssh.exe
+   ├─ mingw64/bin/git-askpass.exe
+   └─ 其余便携版文件与运行库
 ~~~
 
-2. 在同目录的 `mo90.known_hosts` 中放一条经管理员核实的服务器主机记录。只填写一条记录。一行依次填写公网 IPv4、`ssh-ed25519`、公钥的 Base64，以空格分隔。请在带外核实指纹，私钥和密码均不写入此文件。
-3. 保留 `gm-config.json` 内的本机 HTTP 地址和 `/console/` 路径。程序自动转发配置的同一端口，默认 18082。若旧连接占用了端口，请先关闭旧连接窗口。未配置 `gm-ssh.json` 时使用原有本机服务模式。
+**为什么只收到 GM 文件夹会报错？** 示例使用 `../Git`。若只复制 `GM`，它的同级目录 `Git` 就会漏掉。看到「请检查 GM 的配套文件 ssh.exe」时，程序还处于“管理连接配置”阶段，尚未连接服务器。请先补齐完整便携版或指向已有的完整安装。只复制一个 `ssh.exe` 仍可能缺少密码窗口或运行库。
+
+| 实际目录 | `gitRoot` 的值 |
+| --- | --- |
+| `GM/` 与 `Git/` 同级 | `../Git` |
+| `Git/` 直接放在 `GM/` 内 | `Git` |
+| `PortableGit/` 与 `GM/` 同级 | `../PortableGit` |
+
+路径必须是相对目录，落在包含 `usr` 与 `mingw64` 的那一层。不要填盘符、`bin` 目录或 EXE 文件名。请使用真实文件及目录，避免链接、目录联接和云同步占位文件。
+
+### 配置并首次连接
+
+1. 在 `MokeGM.exe` 旁新建 `gm-ssh.json`。下面使用同级 `Git` 布局。将 `gm_operator` 换成部署人员分配的服务器账号。只允许 `gitRoot` 和 `user` 两个字符串字段，区分大小写。
+
+~~~json
+{"gitRoot":"../Git","user":"gm_operator"}
+~~~
+
+2. 由部署人员通过可信渠道提供服务器 **Ed25519 主机公钥**，通过独立渠道核对指纹。在程序旁建立 `mo90.known_hosts`，只写一行，格式为 `<服务器公网IPv4> ssh-ed25519 <主机公钥Base64>`。将尖括号及其内容换成实际值，三个字段用空格分隔。不要放私钥、注释、密码或 GM Token。两个连接文件各自不得超过 4096 字节。
+3. 默认入口无需另建 `gm-config.json`。若部署人员调整了控制台端口，可把 [gm-config.example.json](gm-config.example.json) 复制为 `gm-config.json`，只调整 `consoleUrl` 的端口，使其和 GMService 的 `publicOrigin` 一致。内置转发要求 HTTP、`127.0.0.1` 和 `/console/` 路径。不要把 `localhost` 或公网地址用于这种模式。
+4. 双击 `MokeGM.exe`。Git 图形密码框要求输入 **SSH 登录密码**，用于连接服务器。出现工作台登录页后，输入 **GM 访问 Token**，用于登录工作台。初始值由部署人员在准备 GMService 时设置。若已轮换，使用最新值。玩家账号密码不能代替这两种凭据。
+5. 关闭 GM 窗口会结束这次转发。无需另开命令行窗口。若本机转发端口已被占用，先关闭自己上一次的连接，再打开 GM。
+
+**分发边界**。提供公开下载时只交付干净的桌面端发布文件、许可和配置示例。远程管理所需的实际连接参数由部署方单独交给获授权的管理员。不得公开实际 `gm-ssh.json`、`mo90.known_hosts`、私有配置、服务器密码、Token、私钥、`gm-data.path`、`MokeGM.Open90/`、浏览器缓存、设备会话或日志。
 
 ## 连接和会话
 
 地址依次取自 `--console-url`、程序旁的 `gm-config.json` 和默认值 `http://127.0.0.1:18082/console/`。自定义配置可从 [gm-config.example.json](./gm-config.example.json) 复制，文件只含 `consoleUrl`。配置不记录管理凭证。
 
-控制台路径接受 `/console` 和 `/console/`。可用主机为 `127.0.0.1`、`localhost` 和 `[::1]`，协议为 HTTP 或 HTTPS。请使协议、主机和端口与服务的 `publicOrigin` 保持一致。HTTPS 需要系统信任的证书。`--show-url` 可显示调试导航栏，页面和网络请求均限定在控制台同源范围内。
+本机直连可用 `127.0.0.1`、`localhost` 和 `[::1]`，协议为 HTTP 或 HTTPS，控制台路径接受 `/console` 和 `/console/`。请使协议、主机和端口与服务的 `publicOrigin` 保持一致。HTTPS 需要系统信任的证书。启用内置 SSH 连接时，按上节使用 HTTP 和 IPv4 回环入口。`--show-url` 可显示调试导航栏，页面和网络请求均限定在控制台同源范围内。
 
 开源版默认在 `MokeGM.exe` 旁的 `MokeGM.Open90` 目录保存日志、浏览器缓存、外观偏好和设备会话。可在程序旁放置纯文本文件 `gm-data.path`，用一行相对路径指定独立的可写目录，例如 `..\gm-data`。相对路径以程序所在目录为准。更换目录后，首次访问需要重新登录。请勿把运行数据或本机的路径配置打包分发。登录页默认不勾选设备记忆。Token 轮换成功后原有凭证作废，新 Token 只显示一次，请及时保存。`app.log` 只记录生命周期、失败阶段、异常类型、HRESULT 和导航错误状态。本机运行数据应留在源码及网页目录之外。
 
@@ -85,7 +125,9 @@ dotnet publish MokeGM.csproj -c Release -r win-x64 --no-self-contained -o $publi
 | --- | --- |
 | 双击后没有新窗口 | 已运行时会唤起原窗口。首次运行应保留完整发布目录，确认已安装 x64 .NET 8 桌面运行时与 WebView2。若要移动或重命名客户端目录，先退出 GM、登录器和游戏。 |
 | 打开后直接提示本机服务不可用 | 远端管理员先确认程序旁有 `gm-ssh.json` 和经核实的 `mo90.known_hosts`。只复制 EXE 会缺少配置和运行依赖。 |
-| 不显示服务器认证窗口 | 检查 `gitRoot` 的相对位置以及 `ssh.exe`、`git-askpass.exe` 是否在对应子目录。配置文件只接受 `gitRoot` 和 `user`。 |
+| 「请检查 GM 的配套文件 ssh.exe」或 `git-askpass.exe` | 按[目录示例](#准备-portablegit)核对文件和可读权限。若看到 `ConnectionFailure / 0x80131500`，请结合上方的文件名和失败阶段定位。仅看编号无法确定故障。 |
+| 不显示服务器认证窗口 | 确认 `gm-ssh.json` 确实在程序旁，文件扩展名正确。确认 `gitRoot` 能找到完整的 Git 及图形密码工具，并保留 DLL。 |
+| SSH 已连上但工作台要求再次输入凭据 | SSH 密码只建立管理连接。请用部署人员提供的当前 GM Token 登录工作台。 |
 | 端口占用或服务器身份变更 | 结束自己遗留的旧连接。主机记录不符时先向部署方核实新主机身份，再更新记录。 |
 | 已建立连接，页面仍为空或返回 404 | 核对 GMService 已启动、控制台路径为 `/console/`，网页构建产物可从服务端 `webRoot` 读取。 |
 | 能登录但业务页面不可用 | 参照[服务端排障表](../services/README.md#按现象排查)核对私有网关和游戏管理接口。只有个别功能缺失时，先看该服支持的功能。 |

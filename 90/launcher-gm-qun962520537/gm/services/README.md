@@ -1,6 +1,8 @@
 # 本地 GM 管理服务
 
-原生 GM 工作台使用 GMService 提供的 [本机页面](http://127.0.0.1:18082/console/)。工作台通过 GMService 登录和查询物品目录。角色、账号、邮件等业务由 Mo90Gateway 的私有管理端处理。公告、下载源和连接设置使用同一工作台会话，另由私有 Hub 发布。完整接口见 [功能与接口](./功能与接口.md)。
+GMService 在本机提供工作台网页，默认入口为 `http://127.0.0.1:18082/console/`。GMService 负责登录与物品目录查询。角色、账号、邮件等业务由 Mo90Gateway 的私有管理端处理。公告、下载源和连接设置使用同一工作台会话，另由私有 Hub 发布。完整接口见[功能与接口](./功能与接口.md)。
+
+首次部署先看[两个仓库的交接顺序](../../README.md#首次部署顺序)。二号仓根目录 `Build.ps1 -Part gm` 只构建 Windows 桌面端和网页。请在部署机按本页第 1 节另行构建 `GMService` 和 `gmindex`。已有服务更换管理员电脑时，直接准备[管理端文件](../../OPERATIONS.md#4-gm-文件交接)，保留服务器现有配置及状态。
 
 | 服务 | 默认地址 | 职责 |
 |---|---|---|
@@ -8,14 +10,14 @@
 | Mo90Gateway 私有端 | 127.0.0.1:18081 | 管理事务和 Hub 内部转发 |
 | GMService | 127.0.0.1:18082/console/ | 登录、会话、工作台和业务转发 |
 | GMService 私有目录 | 127.0.0.1:18083 | 物品、职业和任务定义 |
-| Mo90Gateway 玩家端 | https://203.0.113.10:18084 （替换为公网地址） | 登录器接口和已批准的公开发布内容 |
+| Mo90Gateway 玩家端 | 网关配置中的公网 HTTPS 入口，示例端口 `18084` | 登录器接口和已批准的公开发布内容 |
 
 远程管理只需通过受信任的隧道访问服务器回环端口 18082。玩家通过公网连接，不需要 GM 会话。
 
 ## 管理员与部署人员的分工
 
 - **部署人员** 先准备游戏服务与数据库，构建管理服务和网页，再从配套 PVF 建立索引。按下文顺序启动 GMService 和网关，向已授权的管理员单独交付当前 GM 访问 Token。
-- **管理员** 只需在可信设备上使用完整的 [MokeGM 桌面端](../desktop/README.md)及所需的连接配置。连接远端时，由桌面端建立到 GMService 的通道。无需再在管理员电脑上部署一套同名服务，玩家也无需安装 GM。
+- **管理员** 在可信设备上使用 [MokeGM 桌面端](../desktop/README.md)。内置远程连接须保留[配套 PortableGit 和连接配置](../desktop/README.md#准备-portablegit)。服务器 SSH 密码用来建立转发，工作台登录使用当前 GM 访问 Token。管理员电脑无需重复部署服务。
 - **发布人员** 通过发布服务管理更新包。工作台中的公告与来源设置只维护已接入的发布来源和连接。
 
 ## 1. 准备程序与工作台
@@ -40,7 +42,7 @@ $bin = Join-Path $private 'bin'
 
 ### 安装 GM 网页
 
-按[GM 网页构建步骤](../web/README.md)在本仓库的 gm/web 目录执行 npm ci 和 npm run build，保留 gm/web/dist/index.html 及同目录的静态资源。准备配置时会记录绝对路径。
+先把整仓构建输出的 `gm/web/dist/` 完整复制到部署机二号仓的 `gm/web/dist/`。也可按[GM 网页构建步骤](../web/README.md)，直接在部署机二号仓的 `gm/web` 目录运行 `npm ci` 和 `npm run build`。任选一种方式，保留 `dist/index.html`、`dist/assets/`、`dist/brand/` 及其他产物。准备脚本会按二号仓的位置记录绝对路径。
 
 请先安装网页，再生成下节的私有配置。`GMService` 运行期间会从 `gmservice.json` 中的 `webRoot` 读取网页文件，迁移网页目录时请同步更新该路径。
 
@@ -81,7 +83,7 @@ $state = Join-Path $private 'gm'
 
 ## 3. 启动
 
-确认游戏进程完成本地数据库初始化，再按 [网关说明](https://github.com/MoKE-S/90CN-qq962520537/blob/main/server/gateway/README.md) 准备 gateway.json、Hub 签名材料和管理表。下面的程序各自在单独的终端前台运行。
+确认一号仓游戏进程完成本地数据库初始化。按[网关说明](https://github.com/MoKE-S/90CN-qq962520537/blob/main/server/gateway/README.md)准备 `gateway.json`、Hub 签名材料和管理表。用本次生成的 `gm/management.json` 对接网关私有管理端，GMService 使用同一批的 `gm/gmservice.json`。先启动 GMService，再在另一个终端启动 Mo90Gateway。以下是 GMService 的前台启动命令，按部署平台选择一组。
 
 ~~~bash
 private="$HOME/mo90-private"
