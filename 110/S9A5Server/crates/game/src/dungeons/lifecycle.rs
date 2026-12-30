@@ -63,8 +63,16 @@ impl Run {
         Ok(())
     }
 
+    fn validate_settlement_route(&self, dungeon: &SoloDungeon) -> Result<()> {
+        if dungeon.borderline().is_some() {
+            self.validate_route(dungeon)
+        } else {
+            self.check_borderline_route(dungeon)
+        }
+    }
+
     pub fn settle(&mut self, dungeon: &SoloDungeon) -> Result<u64> {
-        self.check_borderline_route(dungeon)?;
+        self.validate_settlement_route(dungeon)?;
         ensure!(dungeon.tutorial.is_none(), "职业教程清场后直接返回城镇");
         let end = self.cleared.filter(|_| self.loaded).context("尚未通关")?;
         self.settled = true;
@@ -77,7 +85,7 @@ impl Run {
 
     /// 重登后可能在 C37 前再次断开，加载确认只属于本次连接。
     pub fn settled_in_last_room(&self, dungeon: &SoloDungeon) -> bool {
-        self.settled && self.check_borderline_route(dungeon).is_ok()
+        self.settled && self.validate_settlement_route(dungeon).is_ok()
             && self.cleared.is_some()
             && !self.dead
             && self.dungeon == dungeon.id
@@ -105,6 +113,12 @@ impl Run {
                 && self.maze == next.maze,
             "单人副本结算状态无效"
         );
+        if self.borderline_route.is_some() {
+            let mut expected = self.clone();
+            expected.settled = true;
+            expected.mark_checkpoint(next.checkpoint_at);
+            ensure!(&expected == next, "异面边界结算前后原局不符");
+        }
         Ok(())
     }
 

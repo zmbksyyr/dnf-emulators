@@ -57,11 +57,55 @@ fn v50_borderline_recovers_exact_path_and_settles_only_at_the_last_boss() -> Res
             }
             assert!(run.cleared.is_some());
             let before = run.clone();
-            run.settle(&d)?;
+            assert_eq!(run.settle(&d)?, before.cleared.unwrap());
             assert!(run.settled_in_last_room(&d));
             before.require_new_settlement(&run)?;
             assert!(run.require_new_settlement(&run).is_err());
             if tier == 0 && id == 1 {
+                let settled = run.clone();
+                assert_eq!(run.settle(&d)?, before.cleared.unwrap());
+                assert_eq!(run, settled);
+                let mut resumed = run.clone();
+                resumed.resume(&d, 160)?;
+                assert!(!resumed.loaded && resumed.settled_in_last_room(&d));
+                assert!(resumed.confirm_loaded());
+                assert_eq!(resumed.settle(&d)?, before.cleared.unwrap());
+
+                // 选取真实前序房间的必要击杀。索引连续而清房记录缺失时，恢复和结算均拒绝。
+                let (room, key) = before.visited.iter().find_map(|(&index, saved)| {
+                    let (actors, offset) = d.rooms[index].actors(saved.map)?;
+                    Run::room_keys(before.id, index, actors.len(), offset)
+                        .zip(actors)
+                        .find(|(key, actor)| {
+                            !actor.nonblocking && actor.deferred_parent.is_none()
+                                && saved.killed.contains(key)
+                        })
+                        .map(|(key, _)| (index, key))
+                }).context("异面边界缺少前序必杀对象")?;
+                let mut broken = before.clone();
+                assert!(broken.visited.get_mut(&room).unwrap().killed.remove(&key));
+                let invalid = broken.clone();
+                assert!(broken.validate_route(&d).is_err());
+                assert!(broken.resume(&d, 160).is_err());
+                assert!(broken.settle(&d).is_err());
+                assert_eq!(broken, invalid);
+                broken.settled = true;
+                assert!(!broken.settled_in_last_room(&d));
+                assert!(before.require_new_settlement(&broken).is_err());
+
+                // 候选提交只能切换结算标记与合法推进检查点，不能顺便更改原局或账本。
+                let mut changed = run.clone();
+                changed.map = 0;
+                assert!(before.require_new_settlement(&changed).is_err());
+                changed = run.clone();
+                changed.experience.clear += 1;
+                assert!(before.require_new_settlement(&changed).is_err());
+                let mut advanced = run.clone();
+                advanced.mark_checkpoint(160);
+                before.require_new_settlement(&advanced)?;
+                advanced.checkpoint_at = before.checkpoint_at - 1;
+                assert!(before.require_new_settlement(&advanced).is_err());
+
                 let other = loader.borderline(tier, 2, &mut items)?;
                 assert!(!run.settled_in_last_room(&other));
                 let mut swapped = before.clone();
