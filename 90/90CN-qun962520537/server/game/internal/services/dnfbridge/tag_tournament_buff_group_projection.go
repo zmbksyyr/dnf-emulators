@@ -35,6 +35,7 @@ func (s *Service) currentTagTournamentBuffProjection(ctx context.Context, p *gam
 	if !ok || p == nil {
 		return nil, buffswap.OwnedProjection{}, fmt.Errorf("帝国竞技场Buff换装仓储或会话不可用")
 	}
+	ctx = buffswap.WithPartValidator(ctx, s.currentBuffPartValidator())
 	source, err := buffswap.LoadResolvedOwnedWithOptions(ctx, g, row.character.CharacterID, s.accountIDForSession(p), buffswap.OwnedProjectionOptions{
 		Group:                   group,
 		MigrateCurrentInstances: true,

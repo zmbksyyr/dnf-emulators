@@ -8,6 +8,49 @@ import (
 	"longheng.io/server/internal/modules/dnf/party"
 )
 
+// Only the two participants of the silent direction can defer this tick.
+// Re-read both visits next time. Never wait for a scene callback from the relay.
+func (s *Service) silentPartyReminderReady(incoming, silent *currentPartyUDPRelayLeg) bool {
+	for _, binding := range [...]currentPartyUDPRelayBinding{silent.binding, incoming.binding} {
+		who, online := s.onlineGameSessionCharacterSnapshot(binding.characterID)
+		p := who.session
+		if !online || p == nil || who.generation != binding.generation || p.loginRevoked.Load() {
+			return false
+		}
+		epoch := p.dungeon.sceneEpoch.Load()
+		if !p.dungeon.mu.TryLock() {
+			return false
+		}
+		runtime := p.dungeon.runtime
+		returning := p.confirmedDungeonReturnStatePending || p.selectorReturnPresence != nil ||
+			(runtime != nil && runtime.townReturnPending)
+		inDungeon := p.dungeon.inDungeon.Load()
+		p.dungeon.mu.Unlock()
+		if returning || (inDungeon && runtime == nil) {
+			return false
+		}
+		if runtime != nil {
+			if _, ready := p.stablePartyRecoveryScene(); !ready {
+				return false
+			}
+		} else {
+			// A settled town can legitimately omit the dungeon completion frame.
+			if !p.townMu.TryLock() {
+				return false
+			}
+			pending := currentCompletedTownReturnPendingSettlementLocked(p)
+			p.townMu.Unlock()
+			if pending {
+				return false
+			}
+		}
+		if p.dungeon.sceneEpoch.Load() != epoch || !s.boundGameSessionCharacterCurrent(who) {
+			return false
+		}
+	}
+	return true
+}
+
 // Pin the exact session and visit. The same player can leave and re-enter the
 // very same area or dungeon while the watchdog is waiting for a repository.
 func (s *Service) silentPartyVisitGuard(binding currentPartyUDPRelayBinding) func() bool {

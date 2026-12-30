@@ -385,6 +385,14 @@ func (r *currentPartyUDPRelay) rememberEndpoint(leg *currentPartyUDPRelayLeg, so
 		port:       uint16(source.Port),
 		seenAt:     time.Now(),
 	}
+	if !leg.key.pvp && r.observedEndpointFanout {
+		// A port learned through another egress cannot be paired with the TCP address.
+		addr, ok := partyUDPRelayAddrIPv4(source)
+		if !ok {
+			return
+		}
+		memo.address = addr
+	}
 	r.memoMu.Lock()
 	if r.endpointMemo == nil {
 		r.endpointMemo = make(map[uint16]currentPartyUDPRelayEndpointMemo)
@@ -438,6 +446,18 @@ func (r *currentPartyUDPRelay) handleUnlearnedProbe(
 		r.mu.Unlock()
 		return false
 	}
+	// The reverse leg may have finished learning and flushing after forwardPeer.
+	if !opposite.key.pvp {
+		if dst := opposite.learnedEndpointSnapshot(); dst != nil {
+			r.mu.Unlock()
+			n, err := r.writeCurrentPairDatagram(leg, opposite, opposite.conn, payload, dst)
+			if err == nil && n == len(payload) {
+				opposite.notePendingProbeReplayed(n)
+				return true
+			}
+			return false
+		}
+	}
 	queued, bytes, first := opposite.queuePendingProbe(payload)
 	r.mu.Unlock()
 	if first {
@@ -464,7 +484,7 @@ func (r *currentPartyUDPRelay) handleUnlearnedProbe(
 	if !ok || target == nil {
 		return false
 	}
-	written, err := r.writeCurrentPairDatagram(leg, opposite, opposite.conn, payload, target)
+	written, err := r.writeCurrentPairDatagram(leg, opposite, opposite.conn, payload, target, !opposite.key.pvp && r.observedEndpointFanout)
 	failed := err != nil || written != len(payload)
 	datagrams, firstLog := opposite.noteMemoBootstrap(len(payload), failed)
 	if failed {

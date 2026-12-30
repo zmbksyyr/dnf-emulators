@@ -259,7 +259,9 @@ func (r *currentPartyUDPRelay) silentPeerWatchdog(stop <-chan struct{}, leg, opp
 		//    早投的那一份必丢（23:31 那次唯一一份就投在当时唯一的候选 advertised_port 上）。
 		if time.Now().Before(deadline) && r.silentPairStillLive(leg, opposite) {
 			r.logPendingProbeExpiry(opposite)
-			r.resendPendingProbes(leg, opposite)
+			if r.silentPairReady == nil || opposite.key.pvp || resends < uint64(timing.maxKicks) {
+				r.resendPendingProbes(leg, opposite)
+			}
 		}
 		phase = partyUDPRelaySilentPeerKickPhaseLoop
 	}
@@ -288,6 +290,10 @@ func (r *currentPartyUDPRelay) kickSilentPeer(leg, opposite *currentPartyUDPRela
 	// The callback refreshes a dungeon party roster. A PvP room can reuse
 	// its numeric ID, and a retired watchdog must not request a fresh roster.
 	if leg.key.pvp || opposite.key.pvp || !r.silentPairStillLive(leg, opposite) {
+		return
+	}
+	// Check the two visits before charging the recipient. Do not hold relay or leg locks.
+	if r.silentPairReady != nil && !r.silentPairReady(leg, opposite) {
 		return
 	}
 	// A roster contains all peers. Reserve one send per recipient per interval,

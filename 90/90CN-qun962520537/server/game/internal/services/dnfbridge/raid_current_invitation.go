@@ -15,6 +15,8 @@ type currentRaidInvitation struct {
 	inviter   boundGameSessionCharacter
 	recipient boundGameSessionCharacter
 	expires   time.Time
+	late      lateRaidWindow
+	lateShown bool
 }
 
 // Actual player menu135 sends op10/mode10 from a leader to an unassigned
@@ -106,7 +108,8 @@ func (s *Service) handleCurrentRaidPeerCheck(session *gameSession, op uint16, bo
 		// cache needs the target's real raid even when the requester is solo.
 		valid = valid && targetRaid.RaidKey != 0 && targetRaid.LeaderID != 0 &&
 			runtimeRaidMemberIndex(*targetRaid, targetRaid.LeaderID) >= 0 &&
-			s.raidPresenceContext(session, *targetRaid, s.accountIDForSession(session))
+			(s.raidPresenceContext(session, *targetRaid, s.accountIDForSession(session)) ||
+				s.lateRaidPendingLocked(targetRaid, target, source, time.Now()))
 		key, leader = targetRaid.RaidKey, targetRaid.LeaderID
 		members = byte(len(targetRaid.Members))
 	} else {
@@ -125,7 +128,9 @@ func (s *Service) handleCurrentRaidPeerCheck(session *gameSession, op uint16, bo
 
 func (s *Service) currentRaidInvitationOpenLocked(state *runtimeRaidState, inviter, recipient boundGameSessionCharacter) bool {
 	route, supported := currentRaidRouteForChannel(int(inviter.session.channel.Type))
-	return state != nil && state.CurrentLayout && state.LeaderID == inviter.character && !state.Starting && !state.Started && state.CurrentUIFlags[0] == 0 && supported && state.RouteOrRaidType == route && byte(state.RaidKey>>16) == byte(inviter.session.channel.ID) && len(state.Members) < currentRaidMemberMaximum(*state) && s.runtimeRaidByMemberLocked(recipient.character) == nil && s.currentRaidInvitationPeers(inviter, recipient)
+	return state != nil && state.CurrentLayout && state.LeaderID == inviter.character && !state.Starting && state.CurrentUIFlags[0] == 0 &&
+		(!state.Started || s.lateRaidOpenLocked(state, inviter, recipient, time.Now())) &&
+		supported && state.RouteOrRaidType == route && byte(state.RaidKey>>16) == byte(inviter.session.channel.ID) && len(state.Members) < currentRaidMemberMaximum(*state) && s.runtimeRaidByMemberLocked(recipient.character) == nil && s.currentRaidInvitationPeers(inviter, recipient)
 }
 
 func (s *Service) handleCurrentRaidInvitation(session *gameSession, op uint16, req party.RequestPeerRequest) error {
@@ -164,6 +169,9 @@ func (s *Service) handleCurrentRaidInvitation(session *gameSession, op uint16, r
 		}
 	}
 	pending := currentRaidInvitation{raidKey: state.RaidKey, raidOwner: state, inviter: inviter, recipient: recipient, expires: now.Add(2 * time.Minute)}
+	if state.Started {
+		pending.late = lateRaidWindowFor(state.Battle)
+	}
 	// Hold the identity directory through capability registration so a
 	// concurrent rebind cannot cross the final generation check.
 	s.mu.Lock()
@@ -177,6 +185,9 @@ func (s *Service) handleCurrentRaidInvitation(session *gameSession, op uint16, r
 	s.currentRaidInvitations[recipient.character] = pending
 	s.mu.Unlock()
 	s.raidMu.Unlock()
+	if pending.late.instance != "" {
+		return s.sendLateRaidInvitation(pending, op, req)
+	}
 	// Real class0/op7 mode10 consumes source/u8/u32 and three u16 values.
 	// The last two u16 values are the sender's verified zero tail, not raid ID.
 	if err := s.sendGameUpperRawClassCodec(recipient.session, 7, party.BuildRequestPeerNotice(inviter.character, req), 0, true); err != nil {
@@ -225,6 +236,15 @@ func (s *Service) handleCurrentRaidInvitationAcceptance(session *gameSession, op
 			"reason", "pending_capability_stale", "recipient_char_id", recipient.character,
 			"inviter_char_id", inviter.character, "found", found)
 		return s.sendRaidCommandFailure(session, op)
+	}
+	if state.Started || pending.late.instance != "" {
+		if !s.lateRaidPendingLocked(state, inviter, recipient, time.Now()) {
+			s.raidMu.Unlock()
+			return s.sendRaidCommandFailure(session, op)
+		}
+		captured := cloneRuntimeRaidState(*state)
+		s.raidMu.Unlock()
+		return s.acceptLateRaidInvitation(pending, op, row, captured)
 	}
 	// raidMu protects capacity and membership; mu protects both selected
 	// identities through the commit. Lock order is raidMu then mu, matching

@@ -20,6 +20,7 @@ type currentPeerProfileSubscription struct {
 	actorAccount  string
 	channel       int
 	route         byte
+	crossScene    bool
 }
 
 // s.mu is held by the binding lifecycle. Release old sockets retained by the
@@ -34,6 +35,10 @@ func (s *Service) clearCurrentPeerProfileReferencesLocked(session *gameSession) 
 }
 
 func (s *Service) rememberCurrentPeerProfile(v, a boundGameSessionCharacter, owner byte) {
+	s.rememberCurrentPeerProfileScope(v, a, owner, false)
+}
+
+func (s *Service) rememberCurrentPeerProfileScope(v, a boundGameSessionCharacter, owner byte, crossScene bool) {
 	if s.options.currentClientVersion != "official-24.9" {
 		return
 	}
@@ -49,7 +54,7 @@ func (s *Service) rememberCurrentPeerProfile(v, a boundGameSessionCharacter, own
 			return
 		}
 	}
-	v.session.peerProfileSubscription = currentPeerProfileSubscription{viewer: v, actor: a, owner: owner, viewerAccount: v.session.accountID, actorAccount: a.session.accountID, channel: currentTownPresenceChannelID(v.session), route: s.currentSceneActorRoute()}
+	v.session.peerProfileSubscription = currentPeerProfileSubscription{viewer: v, actor: a, owner: owner, viewerAccount: v.session.accountID, actorAccount: a.session.accountID, channel: currentTownPresenceChannelID(v.session), route: s.currentSceneActorRoute(), crossScene: crossScene}
 }
 
 func (s *Service) currentPeerProfileSceneAllowed(ctx context.Context, viewer, actor *gameSession, viewerID, actorID uint16) bool {

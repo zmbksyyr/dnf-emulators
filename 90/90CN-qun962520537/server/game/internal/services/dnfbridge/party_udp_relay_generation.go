@@ -28,7 +28,9 @@ func (r *currentPartyUDPRelay) writeCurrentPairDatagram(leg, opposite *currentPa
 	if !r.pairCurrentLocked(leg, opposite) {
 		return 0, net.ErrClosed
 	}
-	if len(observed) > 0 && observed[0] && r.targetBelongsToOtherMemberLocked(opposite, target) {
+	if len(observed) > 0 && observed[0] &&
+		((!opposite.key.pvp && r.observedEndpointFanout && opposite.learnedEndpointSnapshot() != nil) ||
+			r.targetBelongsToOtherMemberLocked(opposite, target)) {
 		return 0, net.ErrClosed
 	}
 	// A full OS send buffer must not hold the lifecycle mutex indefinitely.

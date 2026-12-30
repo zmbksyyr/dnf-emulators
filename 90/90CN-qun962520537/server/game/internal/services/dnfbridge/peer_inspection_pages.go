@@ -43,9 +43,8 @@ func (s *Service) currentPeerInspectionPageAllowed(ctx context.Context, viewer, 
 	return s.onlinePlayers != nil && s.onlinePlayers.PeerInSameArea(viewer.character, actor.character)
 }
 
-// Both requests contain only a scene character key, not an account or an
-// arbitrary database identifier. The native Buff callback dereferences that
-// scene actor, so do not answer for an offline or cross-scene cached profile.
+// A cross-scene Buff click needs an explicitly primed profile and current
+// party or raid membership. Title book requests remain scene-local.
 func (s *Service) handleCurrentPeerInspectionPage(session *gameSession, body []byte, buff bool) error {
 	if s.options.currentClientVersion != "official-24.9" || len(body) != 2 {
 		return nil
@@ -57,7 +56,8 @@ func (s *Service) handleCurrentPeerInspectionPage(session *gameSession, body []b
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	defer cancel()
-	if !s.currentPeerInspectionPageAllowed(ctx, viewer, actor) {
+	if !s.currentPeerInspectionPageAllowed(ctx, viewer, actor) &&
+		(!buff || !s.currentPeerBuffProfileAllowed(ctx, viewer, actor)) {
 		return nil
 	}
 	targetID := strconv.Itoa(int(actor.character))
@@ -104,7 +104,8 @@ func (s *Service) handleCurrentPeerInspectionPage(session *gameSession, body []b
 		var w packetWriter
 		w.writeUint16(actor.character)
 		writeNativeBuffSwapRows(&w, state, rows)
-		if !s.currentPeerInspectionPageAllowed(ctx, viewer, actor) {
+		if !s.currentPeerInspectionPageAllowed(ctx, viewer, actor) &&
+			!s.currentPeerBuffProfileAllowed(ctx, viewer, actor) {
 			return nil
 		}
 		if err := s.sendGameUpperSuccess(session, currentPeerBuffInspectCommand, w.bytes()); err != nil {

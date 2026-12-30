@@ -87,6 +87,11 @@ type currentRaidProjectionOwner struct {
 	singleAntonReturnTimer      *time.Timer
 	participation               map[uint16]currentRaidParticipationPosition
 	clearEvents                 map[currentRaidClearEvent]struct{}
+	phaseDeadline               time.Time
+	partyStatusSignature        [32]byte
+	partyStatusSent             bool
+	buffStatusSignature         [32]byte
+	buffStatusSent              bool
 	memberClearCounts           map[uint16]byte
 }
 
@@ -368,6 +373,16 @@ func (s *Service) sendCurrentRaidProgressProjectionLocked(session *gameSession, 
 			packets = append(packets, currentRaidProjectionPacket{opcode: 596, body: raid.BuildTimerBody(0, 0, end, duration)}, currentRaidProjectionPacket{opcode: 597, body: raid.BuildRemainingTimeBody(remainingKind, uint32(seconds))})
 		}
 	}
+	if !fresh && !o.phaseDeadline.IsZero() && !o.phaseDeadline.Equal(b.Deadline) && !b.TimedOut && !b.PhaseCompleted &&
+		int(b.Phase) < len(b.Configuration.PhaseLimitSeconds) && b.Deadline.Unix() >= 0 && b.Deadline.Unix() <= math.MaxUint32 {
+		configured := b.Configuration.PhaseLimitSeconds[b.Phase] + b.Configuration.StartDelaySeconds
+		seconds := int64(math.Ceil(time.Until(b.Deadline).Seconds()))
+		if seconds < 0 {
+			seconds = 0
+		}
+		end, duration := uint32(b.Deadline.Unix()), currentRaidNativeDuration(b.Mode, b.Deadline, configured, time.Now())
+		packets = append(packets, currentRaidProjectionPacket{opcode: 596, body: raid.BuildTimerBody(0, 0, end, duration)}, currentRaidProjectionPacket{opcode: 597, body: raid.BuildRemainingTimeBody(0, uint32(seconds))})
+	}
 	if singleHP != nil {
 		packets = append(packets, currentRaidProjectionPacket{opcode: 583, body: singleHP})
 	}
@@ -399,6 +414,20 @@ func (s *Service) sendCurrentRaidProgressProjectionLocked(session *gameSession, 
 	}
 	participationPackets, clearEvents := currentRaidParticipationProjection(o.participation, nextParticipation, fresh, previousClearEvents)
 	packets = append(packets, participationPackets...)
+	partyStatusPkt, nextPartyStatusSig, hasPartyStatus, err := currentRaidPartyStatusPacket(state, nextParticipation)
+	if err != nil {
+		return err
+	}
+	if hasPartyStatus && (fresh || !o.partyStatusSent || len(participationPackets) > 0 || o.partyStatusSignature != nextPartyStatusSig) {
+		packets = append(packets, partyStatusPkt)
+	}
+	buffStatusPkt, nextBuffStatusSig, hasBuffStatus, err := currentRaidBuffStatusPacket(state)
+	if err != nil {
+		return err
+	}
+	if hasBuffStatus && (fresh || !o.buffStatusSent || o.buffStatusSignature != nextBuffStatusSig) {
+		packets = append(packets, buffStatusPkt)
+	}
 	memberClearCounts := currentRaidMemberClearCounters(state)
 	if !sameCurrentRaidMemberClearCounters(o.memberClearCounts, memberClearCounts) {
 		// Accepted clears change the table's Field56 independently of map/584
@@ -425,7 +454,14 @@ func (s *Service) sendCurrentRaidProgressProjectionLocked(session *gameSession, 
 		}
 	}
 	o.participation, o.clearEvents = nextParticipation, clearEvents
+	o.phaseDeadline = b.Deadline
 	o.memberClearCounts = memberClearCounts
+	if hasPartyStatus {
+		o.partyStatusSignature, o.partyStatusSent = nextPartyStatusSig, true
+	}
+	if hasBuffStatus {
+		o.buffStatusSignature, o.buffStatusSent = nextBuffStatusSig, true
+	}
 	o.mapProjection = nextMapProjection
 	o.identity, o.version, o.symbolCursor, o.timers, o.initialized = identity, b.ProgressVersion, cursor, nextTimers, true
 	if b.Mode == 2 && !b.Single && b.FiendWar == nil && (initial || resubscribe) {

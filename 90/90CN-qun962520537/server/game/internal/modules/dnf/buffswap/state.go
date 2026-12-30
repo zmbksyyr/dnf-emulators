@@ -394,7 +394,7 @@ func applyRegistration(ctx context.Context, repos repo.Group, characterID, accou
 		if c.List == 44 {
 			delete(s.Slots, c.Slot)
 		} else {
-			binding, err := registerOwnedBinding(ctx, repos, characterID, c.List, c.Index)
+			binding, err := registerOwnedBinding(ctx, repos, characterID, c.Slot, c.List, c.Index)
 			if err != nil {
 				return err
 			}
@@ -459,7 +459,7 @@ func applyCurrentRegistration(ctx context.Context, repos repo.Group, characterID
 			if !groupFound && len(s.SkillSlots) >= MaxSkillGroups {
 				return fmt.Errorf("%w: skill group limit reached", ErrInvalid)
 			}
-			binding, err := registerOwnedBinding(ctx, repos, characterID, c.List, c.Index)
+			binding, err := registerOwnedBinding(ctx, repos, characterID, c.Slot, c.List, c.Index)
 			if err != nil {
 				return err
 			}
@@ -521,7 +521,7 @@ func applyCurrentGroupRegistration(ctx context.Context, repos repo.Group, charac
 			if !treeFound && len(s.SkillSlots) >= MaxSkillGroups {
 				return fmt.Errorf("%w: skill group limit reached", ErrInvalid)
 			}
-			binding, err := registerOwnedBinding(ctx, repos, characterID, c.List, c.Index)
+			binding, err := registerOwnedBinding(ctx, repos, characterID, c.Slot, c.List, c.Index)
 			if err != nil {
 				return err
 			}

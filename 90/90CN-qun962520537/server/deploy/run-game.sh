@@ -4,6 +4,12 @@ set +x
 set -euo pipefail
 umask 077
 
+# Use these party defaults only when the operator has not set a value.
+export DNFBRIDGE_PARTY_FORMATION_ORDER="${DNFBRIDGE_PARTY_FORMATION_ORDER-vendor_wire}"
+export DNFBRIDGE_PARTY_PEER_ENDPOINTS_AFTER_ROSTER="${DNFBRIDGE_PARTY_PEER_ENDPOINTS_AFTER_ROSTER-repeat}"
+export DNFBRIDGE_PARTY_PEER_ENDPOINT_REBROADCAST="${DNFBRIDGE_PARTY_PEER_ENDPOINT_REBROADCAST-on}"
+export DNFBRIDGE_PARTY_DUNGEON_ALL_MEMBER_USER_STATE="${DNFBRIDGE_PARTY_DUNGEON_ALL_MEMBER_USER_STATE-all}"
+
 fail() { printf 'Mo90Server 出错，%s\n' "$1" >&2; exit 1; }
 check_only=false
 if [[ ${1:-} == --check ]]; then check_only=true; shift; fi

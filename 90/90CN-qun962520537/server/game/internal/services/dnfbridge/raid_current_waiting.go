@@ -58,6 +58,9 @@ func (s *Service) handleCurrentRaidSetWaiting(session *gameSession, typ uint16, 
 		if state.Members[i].CharID == identity.character {
 			state.Members[i].Waiting = req.Flag != 0
 			memberWaiting = state.Members[i].Waiting
+			if !routeMismatch {
+				s.noteRaidApplicationWaitingLocked(state, identity, memberWaiting)
+			}
 			break
 		}
 	}

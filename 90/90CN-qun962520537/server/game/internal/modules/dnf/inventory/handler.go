@@ -1167,10 +1167,17 @@ func ownerAppliedMoveResult(ctx context.Context, settings dnfrepo.SettingsReposi
 		class1Response(opcode, buildMoveItemspaceSuccessAck(ackCommand, moveValue)),
 	}
 	if result.AccountCargoMove != nil {
+		for _, row := range result.AccountCargoMove.Rows {
+			if row.Stack != nil && row.Stack.Extra["native_buff_instance"] != "" {
+				result.BuffInstanceMoved = true
+				break
+			}
+		}
 		return alignedcmd.Result{
 			Handled: true, ResponseAllowed: true, Operation: cmd.Operation,
 			Reason:         fmt.Sprintf("account cargo move committed: %s moveMode=%s moveCount=%d ackEndpoints=(%d,%d)->(%d,%d); ACK then committed endpoint rows", cmd.String(), result.Mode, result.MoveCount, ackCommand.SourceListType, ackCommand.SourceSlotIndex, ackCommand.DestinationListType, ackCommand.DestinationSlotIndex),
 			UpperResponses: responses, AccountCargoMove: result.AccountCargoMove,
+			RefreshSelectedBuffRegistration: result.Changed && result.BuffInstanceMoved,
 		}
 	}
 	itemSlotRefreshes := make([]alignedcmd.ItemSlotRefresh, 0, 2)
@@ -1246,10 +1253,11 @@ func ownerAppliedMoveResult(ctx context.Context, settings dnfrepo.SettingsReposi
 			cmd.SourceListType, cmd.SourceSlotIndex, cmd.DestinationListType, cmd.DestinationSlotIndex,
 			ackCommand.SourceListType, ackCommand.SourceSlotIndex, ackCommand.DestinationListType, ackCommand.DestinationSlotIndex,
 		),
-		UpperResponses:             responses,
-		ItemSlotRefreshes:          itemSlotRefreshes,
-		PostActions:                postActions,
-		AuthoritativeListRefreshes: authoritativeListRefreshes,
+		UpperResponses:                  responses,
+		ItemSlotRefreshes:               itemSlotRefreshes,
+		PostActions:                     postActions,
+		AuthoritativeListRefreshes:      authoritativeListRefreshes,
+		RefreshSelectedBuffRegistration: result.Changed && result.BuffInstanceMoved,
 	}
 }
 

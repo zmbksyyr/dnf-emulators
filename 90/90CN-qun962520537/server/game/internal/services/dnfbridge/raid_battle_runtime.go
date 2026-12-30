@@ -52,6 +52,7 @@ type runtimeRaidBattle struct {
 	AntonRewards   *raid.AntonRewardConfiguration
 	MemberAccounts map[uint16]string
 	MemberGroups   map[uint16]byte
+	LateNoRewards  map[uint16]bool // Accepted after the first phase cleared.
 	ClearedRuns    map[string]currentRaidClearedRun
 	// Return-only receipts for terminal maps invalidated by the phase-zero timer.
 	// They never count as clears or authorize another dungeon selection.
@@ -63,6 +64,9 @@ type runtimeRaidBattle struct {
 	PhaseDeaths          [2]uint32
 	PhaseCoins           [2]uint32
 	RunCoins             map[string]uint32
+	RunMonsterStatus     map[string]raid.MonsterStatusReport
+	BuffSpecs            map[byte]raid.RaidBuffSpec
+	ActiveBuffs          map[byte]raid.RaidBuffEntry
 	ProgressVersion      uint64
 	PhaseCompleted       bool
 	PhaseCompletedAt     time.Time
@@ -129,6 +133,18 @@ func cloneRuntimeRaidBattle(b *runtimeRaidBattle) *runtimeRaidBattle {
 	for k, n := range b.RunCoins {
 		v.RunCoins[k] = n
 	}
+	v.RunMonsterStatus = make(map[string]raid.MonsterStatusReport, len(b.RunMonsterStatus))
+	for k, status := range b.RunMonsterStatus {
+		v.RunMonsterStatus[k] = status.Clone()
+	}
+	v.BuffSpecs = make(map[byte]raid.RaidBuffSpec, len(b.BuffSpecs))
+	for k, spec := range b.BuffSpecs {
+		v.BuffSpecs[k] = spec
+	}
+	v.ActiveBuffs = make(map[byte]raid.RaidBuffEntry, len(b.ActiveBuffs))
+	for k, entry := range b.ActiveBuffs {
+		v.ActiveBuffs[k] = entry
+	}
 	v.Participation = make(map[uint16]currentRaidParticipation, len(b.Participation))
 	for id, entry := range b.Participation {
 		v.Participation[id] = entry
@@ -151,6 +167,12 @@ func cloneRuntimeRaidBattle(b *runtimeRaidBattle) *runtimeRaidBattle {
 	}
 	v.MemberAccounts = make(map[uint16]string, len(b.MemberAccounts))
 	v.MemberGroups = make(map[uint16]byte, len(b.MemberGroups))
+	if b.LateNoRewards != nil {
+		v.LateNoRewards = make(map[uint16]bool, len(b.LateNoRewards))
+		for id, value := range b.LateNoRewards {
+			v.LateNoRewards[id] = value
+		}
+	}
 	for id, group := range b.MemberGroups {
 		v.MemberGroups[id] = group
 	}
@@ -461,6 +483,19 @@ func (s *Service) prepareCurrentRaidBattle(session *gameSession, state runtimeRa
 		b.GMRule = hot
 		b.AntonFlowConfig.PhaseBreakSeconds = uint32(hot.NeedTime[1])
 	}
+	if !single && (mode == 1 || mode == 2) {
+		buffPath := "etc/raid/anton.etc.buff"
+		if mode == 2 {
+			buffPath = "etc/raid/luke/luke.etc.buff"
+		}
+		if specs, buffErr := raid.LoadRaidBuffSpecs(archive, buffPath); buffErr == nil {
+			b.BuffSpecs = specs
+		} else {
+			b.BuffSpecs = raid.DefaultRaidBuffSpecs()
+		}
+		b.ActiveBuffs = make(map[byte]raid.RaidBuffEntry)
+		b.RunMonsterStatus = make(map[string]raid.MonsterStatusReport)
+	}
 	return b, nil
 }
 
@@ -554,6 +589,7 @@ func (s *Service) sendCurrentRaidBattleState(session *gameSession, state runtime
 			return err
 		}
 	} else {
+		session.raidProjection.phaseDeadline = b.Deadline
 		session.raidProjection.identity, session.raidProjection.version, session.raidProjection.initialized = identity, b.ProgressVersion, true
 	}
 	session.raidProjection.startTransitionSent = true

@@ -16,6 +16,7 @@ type currentRaidApplication struct {
 	raidOwner *runtimeRaidState
 	applicant boundGameSessionCharacter
 	leader    boundGameSessionCharacter
+	waitingUI *raidApplicationWaitingUI
 	expires   time.Time
 	delivered bool
 }
@@ -93,7 +94,7 @@ func (s *Service) raidApplicationEndpointCurrent(id boundGameSessionCharacter) b
 // leader's UI. Do not finish delivery or approve on the former connection.
 // These checks run under the wire lock too, without repository reads or raidMu.
 func (s *Service) raidApplicationPairCurrent(p currentRaidApplication) bool {
-	if !s.raidApplicationEndpointCurrent(p.applicant) || !s.raidApplicationEndpointCurrent(p.leader) {
+	if !s.raidApplicationEndpointCurrent(p.applicant) || !s.raidApplicationLeaderCurrent(p) {
 		return false
 	}
 	a, l := p.applicant.session, p.leader.session
@@ -101,10 +102,15 @@ func (s *Service) raidApplicationPairCurrent(p currentRaidApplication) bool {
 		l.channel.ID != int(byte(p.raidKey>>16)) || a.channel.ID != l.channel.ID || a.channel.Type != l.channel.Type {
 		return false
 	}
+	if p.waitingUI != nil {
+		// The exact 667 binding and the resident it superseded were checked
+		// above. A replacement resident invalidates that proof immediately.
+		return true
+	}
 	info, ok := s.onlinePlayers.PlayerForCharacter(p.leader.character)
 	other := info.Session
 	if !ok || other == nil || other == l || other.channel.ID != l.channel.ID || other.channel.Type != l.channel.Type ||
-		!other.loginPacketSeen || !other.accountFromToken || other.accountID != l.accountID || other.loginRevoked.Load() {
+		!other.loginPacketSeen || !other.accountFromToken || other.accountID != l.accountID || other.loginRevoked.Load() || raidApplicationTransportStopped(other) {
 		return true
 	}
 	return !s.currentRaidSessionLiveForCharacter(other, p.leader.character)
@@ -114,6 +120,14 @@ func (s *Service) raidApplicationPairCurrent(p currentRaidApplication) bool {
 // again at approval. An old application cannot admit into a recreated group.
 func (s *Service) raidApplicationOpenLocked(p currentRaidApplication) bool {
 	state := p.raidOwner
+	if state != nil && state.applicationUI != p.waitingUI {
+		if p.waitingUI != nil {
+			return false
+		}
+		if active, ok := s.raidApplicationWaitingBinding(state.applicationUI); ok && active.character == state.LeaderID && active != p.leader {
+			return false
+		}
+	}
 	return state != nil && s.raids[p.raidKey] == state && state.RaidKey == p.raidKey && state.LeaderID == p.leader.character &&
 		!state.Starting && !state.Started && state.CurrentUIFlags[0] == 0 && len(state.Members) < currentRaidMemberMaximum(*state) &&
 		s.runtimeRaidByMemberLocked(p.applicant.character) == nil && p.expires.After(time.Now()) &&
@@ -157,24 +171,51 @@ func currentRaidApplicationFrames(op uint16, row raid.CurrentApplicationRecord) 
 // error alone can also mean an exited channel, a batch or a filtered frame.
 func (s *Service) writeCurrentRaidApplication(p currentRaidApplication, frames [2]raidApplicationFrame) bool {
 	leader := p.leader.session
-	delivered := false
-	err := s.withGameWire(leader, func() error {
-		if leader.channelSceneBatch != nil || leader.nativeResultDelivery != nil {
-			return nil
-		}
-		for _, frame := range frames {
-			if !s.raidApplicationPairCurrent(p) {
+	// Only a scene still being assembled can defer this pair. Never retry a
+	// wire failure or a partial pair, and never acknowledge a buffered frame.
+	deadline := time.Now().Add(80 * time.Millisecond)
+	for {
+		busy, delivered := false, false
+		err := s.withGameWire(leader, func() error {
+			if leader.nativeResultDelivery != nil {
 				return nil
 			}
-			outcome, err := s.sendGameUpperRawClassCodecLockedWithOutcome(leader, frame.op, frame.body, 0, true)
-			if err != nil || outcome != upperPacketWritten {
-				return err
+			if leader.channelSceneBatch != nil {
+				busy = true
+				return nil
 			}
+			for _, frame := range frames {
+				if !s.raidApplicationPairCurrent(p) {
+					return nil
+				}
+				outcome, err := s.sendGameUpperRawClassCodecLockedWithOutcome(leader, frame.op, frame.body, 0, true)
+				if err != nil || outcome != upperPacketWritten {
+					return err
+				}
+			}
+			delivered = true
+			return nil
+		})
+		if err != nil || !busy {
+			return err == nil && delivered
 		}
-		delivered = true
-		return nil
-	})
-	return err == nil && delivered
+		if time.Until(deadline) < 5*time.Millisecond {
+			return false
+		}
+		select {
+		case <-leader.gameTransportContext().Done():
+			return false
+		case <-p.applicant.session.gameTransportContext().Done():
+			return false
+		case <-time.After(5 * time.Millisecond):
+		}
+		s.raidMu.Lock()
+		current := s.currentRaidApplications[p.applicant.character] == p && s.raidApplicationOpenLocked(p)
+		s.raidMu.Unlock()
+		if !current || !time.Now().Before(deadline) {
+			return false
+		}
+	}
 }
 
 // Keep the result visible even when raw packet logging is disabled. Only
@@ -191,8 +232,8 @@ func (s *Service) handleCurrentRaidApplication(session *gameSession, op uint16, 
 		s.logRaidApplicationResult(session, op, "invalid_context")
 		return s.sendRaidCommandFailure(session, op)
 	}
-	leader, online := s.currentRaidPeerBinding(session, req.TargetCharKey)
-	if !online || !s.raidApplicationEndpointCurrent(leader) {
+	leader, waitingUI, online := s.raidApplicationLeaderBinding(session, req.TargetCharKey)
+	if !online {
 		s.logRaidApplicationResult(session, op, "leader_unavailable")
 		s.logGameEvent(session, "game-current-raid-application-rejected", "reason", "leader_unavailable", "leader", req.TargetCharKey, "type", op)
 		return s.sendRaidCommandFailure(session, op)
@@ -211,7 +252,7 @@ func (s *Service) handleCurrentRaidApplication(session *gameSession, op uint16, 
 		return s.sendRaidCommandFailure(session, op)
 	}
 	now := time.Now()
-	pending := currentRaidApplication{raidKey: target.RaidKey, raidOwner: target, applicant: applicant, leader: leader, expires: now.Add(2 * time.Minute)}
+	pending := currentRaidApplication{raidKey: target.RaidKey, raidOwner: target, applicant: applicant, leader: leader, waitingUI: waitingUI, expires: now.Add(2 * time.Minute)}
 	if !s.raidApplicationOpenLocked(pending) {
 		s.raidMu.Unlock()
 		s.logRaidApplicationResult(session, op, "not_recruiting_or_changed")
@@ -255,7 +296,7 @@ func (s *Service) handleCurrentRaidApplication(session *gameSession, op uint16, 
 
 func (s *Service) handleCurrentRaidApproval(session *gameSession, op uint16, req party.ResponsePeerRequest) error {
 	leader, bound := s.currentRaidLocalIdentity(session)
-	if !bound || !s.raidApplicationEndpointCurrent(leader) || req.Value != 0 {
+	if !bound || req.Value != 0 {
 		return s.sendRaidCommandFailure(session, op)
 	}
 
@@ -265,7 +306,7 @@ func (s *Service) handleCurrentRaidApproval(session *gameSession, op uint16, req
 	applicant := pending.applicant.session
 	// Repository latency must not hold the shared raid lock. The exact pending
 	// capability, raid object and both bindings are checked again at commit.
-	if !found || !pending.delivered || pending.leader != leader || !pending.expires.After(time.Now()) || applicant == nil || !s.raidApplicationEndpointCurrent(pending.applicant) || !s.currentRaidSessionAuthorized(applicant) {
+	if !found || !pending.delivered || pending.leader != leader || !s.raidApplicationLeaderCurrent(pending) || !pending.expires.After(time.Now()) || applicant == nil || !s.raidApplicationEndpointCurrent(pending.applicant) || !s.currentRaidSessionAuthorized(applicant) {
 		return s.sendRaidCommandFailure(session, op)
 	}
 	row, available := s.currentRaidApplicantRecord(applicant, raid.CurrentOtherChannelJoinRequest{})

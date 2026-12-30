@@ -152,6 +152,7 @@ type SellResult struct {
 
 // MoveResult 描述一次物品格子移动的写库结果；它不代表已经可以向旧客户端回成功 ACK。
 type MoveResult struct {
+	BuffInstanceMoved    bool
 	AccountCargoMove     *alignedcmd.AccountCargoMoveProjection
 	CharacterID          string
 	SourceListType       byte
@@ -956,6 +957,8 @@ func (o *Owner) Move(ctx context.Context, cmd Command) (MoveResult, error) {
 
 	source, sourceOK := srcItems[srcKey]
 	destination, destinationOK := dstItems[dstKey]
+	// Either endpoint may contain the registered item in a reverse move or swap.
+	result.BuffInstanceMoved = source.Extra["native_buff_instance"] != "" || destination.Extra["native_buff_instance"] != ""
 	if !sourceOK && !destinationOK {
 		return MoveResult{}, fmt.Errorf("%w: list=%d slot=%d", ErrSlotNotFound, cmd.SourceListType, cmd.SourceSlotIndex)
 	}

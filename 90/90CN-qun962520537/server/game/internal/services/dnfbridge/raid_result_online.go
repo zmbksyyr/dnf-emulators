@@ -9,6 +9,9 @@ import (
 // Read actual accepted run participants for this phase. MemberClears is a
 // cumulative UI field and cannot establish per-phase reward eligibility.
 func currentAntonPhaseClearCount(b *runtimeRaidBattle, id uint16) uint32 {
+	if b.LateNoRewards[id] {
+		return 0
+	}
 	var count uint32
 	for _, run := range b.ClearedRuns {
 		if run.Phase != b.Phase {

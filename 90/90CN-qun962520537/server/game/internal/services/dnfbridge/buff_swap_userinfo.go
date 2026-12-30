@@ -84,8 +84,13 @@ func (r *csharpLegacyUserInfoReader) loadNativeBuffOwnedProjection() (buffswap.O
 	if !ok {
 		return buffswap.OwnedProjection{}, nil
 	}
-	r.buffOwned, r.buffOwnedErr = buffswap.LoadResolvedOwnedWithOptions(r.ctx, repos, r.characterID, r.service.accountIDForSession(r.session), buffswap.OwnedProjectionOptions{
-		MigrateCurrentInstances: true,
+	ctx := r.ctx
+	remote := isRemoteActorEquipmentProjection(ctx) || (ctx != nil && ctx.Value(nativePeerBuffInspectKey{}) == r.characterID)
+	if r.service.currentClientLoadoutOwnsBuffSwap1428() {
+		ctx = buffswap.WithPartValidator(ctx, r.service.currentBuffPartValidator())
+	}
+	r.buffOwned, r.buffOwnedErr = buffswap.LoadResolvedOwnedWithOptions(ctx, repos, r.characterID, r.service.accountIDForSession(r.session), buffswap.OwnedProjectionOptions{
+		MigrateCurrentInstances: !remote,
 		NeedsEquippedPetMetadata: func(item dnfrepo.EquipmentEntry) bool {
 			return item.SlotIndex == 26 && currentEquippedCreatureFromEquipment(item).valid() && currentEquippedCreatureEnchantCardID(item) == 0
 		},

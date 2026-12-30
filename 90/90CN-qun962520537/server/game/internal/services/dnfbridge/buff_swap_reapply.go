@@ -3,6 +3,7 @@ package dnfbridge
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"os"
 	"strconv"
 	"strings"
@@ -98,6 +99,7 @@ func (s *Service) handleBuffSwapRegistration(session *gameSession, body []byte, 
 			ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 			defer cancel()
 			if current {
+				ctx = buffswap.WithPartValidator(ctx, s.currentBuffPartValidator())
 				if group != nil {
 					err = buffswap.ApplyCurrentGroupWithWornResolver(ctx, repos, strconv.Itoa(int(session.selectedCharacterID)), s.accountIDForSession(session), *group, c, currentEXEActorEquipmentSlot)
 				} else {
@@ -122,6 +124,9 @@ func (s *Service) handleBuffSwapRegistration(session *gameSession, body []byte, 
 			return true, s.sendBuffSwapReapplyOwnedGroup(session, "registration_changed", false, false, true, group)
 		}
 		return true, s.sendBuffSwapReapplyForRegistration(session, "registration_changed")
+	}
+	if group == nil && current && errors.Is(err, buffswap.ErrPartMismatch) {
+		return true, s.sendBuffSwapReapplyForRegistration(session, "registration_part_mismatch")
 	}
 	if group != nil {
 		// The paired native producer edits optimistically before sending.
@@ -227,6 +232,9 @@ func (s *Service) sendBuffSwapReapplyOwnedGroup(session *gameSession, source str
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	defer cancel()
+	if s.currentClientLoadoutOwnsBuffSwap1428() {
+		ctx = buffswap.WithPartValidator(ctx, s.currentBuffPartValidator())
+	}
 	characterID := strconv.Itoa(int(identity.character))
 	var projection buffswap.OwnedProjection
 	var err error

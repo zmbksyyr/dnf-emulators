@@ -1589,6 +1589,9 @@ func (s *Service) newPartyUDPRelayBackends() (*currentPartyUDPRelayRemote, *curr
 	}
 	// Installed before the embedded relay is published or has any party legs.
 	relay.onSilentPair = s.kickSilentPartyPair
+	if s.options.currentClientVersion == "official-24.9" {
+		relay.silentPairReady = s.silentPartyReminderReady
+	}
 	return nil, relay, nil
 }
 

@@ -304,7 +304,7 @@ func (s *Service) freezeCurrentAntonRewardFlowLocked(state runtimeRaidState) (er
 		}
 		f.Recipients = append(f.Recipients, currentAntonRewardRecipient{id, account, group, clears})
 	}
-	if len(f.Recipients) == 0 || len(f.Recipients) > raid.MaxAttackPartyMembers {
+	if (len(f.Recipients) == 0 && !lateRaidOnlyHelpers(state)) || len(f.Recipients) > raid.MaxAttackPartyMembers {
 		return raid.ErrRewardIneligible
 	}
 	sort.Slice(f.Recipients, func(i, j int) bool { return f.Recipients[i].CharacterID < f.Recipients[j].CharacterID })

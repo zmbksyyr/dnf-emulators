@@ -156,6 +156,10 @@ func (s *Service) consumeRaidEntryCostAndReceipt(ctx context.Context, ids []stri
 }
 
 func (s *Service) consumeRaidEntryCostAndReceiptChanges(ctx context.Context, ids []string, leaderID, leaderAccount string, rule raid.AdmissionRule, daily *currentRaidDailyRule, debit *raid.EntryDebit, holdings ...raid.AdmissionRule) (int64, raidEntryCostChanges, error) {
+	return s.consumeRaidEntryCostChecked(ctx, ids, leaderID, leaderAccount, rule, daily, debit, nil, holdings...)
+}
+
+func (s *Service) consumeRaidEntryCostChecked(ctx context.Context, ids []string, leaderID, leaderAccount string, rule raid.AdmissionRule, daily *currentRaidDailyRule, debit *raid.EntryDebit, beforeCommit func([]dnfrepo.CharacterRecord) error, holdings ...raid.AdmissionRule) (int64, raidEntryCostChanges, error) {
 	if rule.ItemID == 0 || rule.Count <= 0 || strings.TrimSpace(leaderAccount) == "" {
 		return 0, nil, fmt.Errorf("raid entry cost rule or owner unsupported")
 	}
@@ -245,6 +249,9 @@ func (s *Service) consumeRaidEntryCostAndReceiptChanges(ctx context.Context, ids
 			if err := dnfrepo.SaveCharacterFields(ctx, characters, character, dnfrepo.CharacterFieldStats); err != nil {
 				return err
 			}
+		}
+		if beforeCommit != nil {
+			return beforeCommit(paid)
 		}
 		return nil
 	}

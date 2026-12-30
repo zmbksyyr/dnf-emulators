@@ -27,6 +27,7 @@ const (
 
 type runtimeRaidState struct {
 	rosterGeneration uint64
+	applicationUI    *raidApplicationWaitingUI
 	RaidKey          uint32
 	LeaderID         uint16
 	RouteOrRaidType  byte
@@ -267,6 +268,22 @@ func (s *Service) handleOnlineRaidCommand(session *gameSession, typ uint16, body
 				return true, s.handleCurrentLukeGeneratorSymbol(session, body)
 			}
 			return true, s.handleCurrentAntonEnergySymbol(session, typ, body)
+		}
+		return false, nil
+	case dnfenum.CmdPacketRaidBuffSystem:
+		if s.options.currentClientVersion == "official-24.9" {
+			if session == nil || !session.loginPacketSeen || !session.accountFromToken || session.loginRevoked.Load() || !s.currentRaidSessionLiveForCharacter(session, selectedCharacterID(session)) {
+				return true, nil
+			}
+			return true, s.handleCurrentRaidBuffSystem(session, typ, body)
+		}
+		return false, nil
+	case dnfenum.CmdPacketRaidMonsterHp:
+		if s.options.currentClientVersion == "official-24.9" {
+			if session == nil || !session.loginPacketSeen || !session.accountFromToken || session.loginRevoked.Load() || !s.currentRaidSessionLiveForCharacter(session, selectedCharacterID(session)) {
+				return true, nil
+			}
+			return true, s.handleCurrentRaidMonsterHp(session, typ, body)
 		}
 		return false, nil
 	case dnfenum.CmdPacketRaidMovieSkip:
@@ -1248,7 +1265,7 @@ func (s *Service) broadcastRuntimeRaidProjectionInContext(profileCtx context.Con
 			endpoint = id
 			resident = session != id.session
 			session = id.session
-			ok = s.raidApplicationEndpointCurrent(id) && s.currentRaidInfoContextVisible(session, state)
+			ok = s.raidJoinApplicationEndpointCurrent(id, state) && s.currentRaidInfoContextVisible(session, state)
 			break
 		}
 		if !ok {
@@ -1287,7 +1304,7 @@ func (s *Service) broadcastRuntimeRaidProjectionInContext(profileCtx context.Con
 					if err != nil {
 						return raidProfilePreparationError(err)
 					}
-					if len(rows) == 0 || !s.raidApplicationEndpointCurrent(endpoint) || !s.currentRaidInfoContextVisible(p, st) {
+					if len(rows) == 0 || !s.raidJoinApplicationEndpointCurrent(endpoint, st) || !s.currentRaidInfoContextVisible(p, st) {
 						return nil
 					}
 					return s.sendGameUpperRawClassCodec(p, raid.CurrentRaidProfilesMsgID, rows, 0, true)
@@ -1301,7 +1318,7 @@ func (s *Service) broadcastRuntimeRaidProjectionInContext(profileCtx context.Con
 				// The preparation budget expired. The committed roster still goes out.
 			}
 		}
-		if resident && (!s.raidApplicationEndpointCurrent(endpoint) || !s.currentRaidInfoContextVisible(session, state)) {
+		if resident && (!s.raidJoinApplicationEndpointCurrent(endpoint, state) || !s.currentRaidInfoContextVisible(session, state)) {
 			continue
 		}
 		if err := s.sendGameUpperRawClassCodec(session, raid.RaidMemberRefreshMsgID, body, 0, true); err != nil {

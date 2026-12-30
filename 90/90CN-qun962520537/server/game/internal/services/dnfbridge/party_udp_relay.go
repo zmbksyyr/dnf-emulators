@@ -453,6 +453,7 @@ type currentPartyUDPRelay struct {
 	// onSilentPeer 是"让沉默对端开口"的回调（party_udp_relay_silent_peer_kick.go）。nil = 不做。
 	onSilentPeer       func(partyID, memberID uint16, generation uint64) bool
 	onSilentPair       func(incoming, silent *currentPartyUDPRelayLeg, attempt uint32) bool
+	silentPairReady    func(incoming, silent *currentPartyUDPRelayLeg) bool
 	prepareStalledPeer func(uint16, currentPartyUDPRelayBinding) *partyUDPRelayRecoveryPlan
 	stallTiming        partyUDPRelayStallTiming
 	// done 在 Close 时关闭：所有 relay 级后台 goroutine（清扫器、看门狗）都监听它。
@@ -1158,7 +1159,9 @@ func (r *currentPartyUDPRelay) readLoop(leg *currentPartyUDPRelayLeg) {
 			//   ③ 让沉默的对端开口（party_udp_relay_silent_peer_kick.go，严格限量）。
 			memoWrote := r.handleUnlearnedProbe(leg, opposite, source, buffer[:n])
 			fanOut, kinds, deliverySourcePort := r.fanOutUnlearnedDatagram(leg, opposite, buffer[:n], memoWrote)
-			if !fanOut {
+			// The strict path already handled the advertised fallback under a bounded write budget.
+			handledFallback := !opposite.key.pvp && (memoWrote || (r.observedEndpointFanout && r.seedForward))
+			if !fanOut && !handledFallback {
 				// 没有任何候选可投时仍然走自报端口回落（它受旧开关控制，默认 off = 旧行为）。
 				r.forwardToAdvertisedEndpoint(leg, opposite, buffer[:n])
 			}

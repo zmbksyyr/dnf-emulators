@@ -231,7 +231,7 @@ func legacyBindingEligible(row repo.OwnedLegacyItem) bool {
 	return false
 }
 
-func registerOwnedBinding(ctx context.Context, tx repo.Group, characterID string, list byte, index uint16) (Binding, error) {
+func registerOwnedBinding(ctx context.Context, tx repo.Group, characterID string, slot, list byte, index uint16) (Binding, error) {
 	view, err := readOwnedSources(ctx, tx, characterID, OwnedProjectionOptions{legacyLists: []byte{list}})
 	if err != nil {
 		return Binding{}, err
@@ -244,6 +244,9 @@ func registerOwnedBinding(ctx context.Context, tx repo.Group, characterID string
 		if !found || !legacyBindingEligible(row) {
 			return Binding{}, fmt.Errorf("%w: owned legacy source missing or unsupported", ErrInvalid)
 		}
+		if !validPart(ctx, slot, list, row.Item.ItemTemplateID) {
+			return Binding{}, ErrPartMismatch
+		}
 		return Binding{List: list, Index: index, ItemID: row.Item.ItemTemplateID, SourceKind: SourceLegacyUID, LegacyItemUID: row.ItemUID}, nil
 	}
 	all, err := items(ctx, view.readOnlyGroup(characterID), characterID)
@@ -253,6 +256,9 @@ func registerOwnedBinding(ctx context.Context, tx repo.Group, characterID string
 	id := all[location{list, index}]
 	if id <= 0 {
 		return Binding{}, fmt.Errorf("%w: source item missing", ErrInvalid)
+	}
+	if !validPart(ctx, slot, list, id) {
+		return Binding{}, ErrPartMismatch
 	}
 	// Existing instance registration deliberately re-reads the already locked
 	// current repositories and may save identity metadata. It is not a pure
@@ -509,6 +515,16 @@ func resolveOwnedProjection(ctx context.Context, tx repo.Group, characterID stri
 		}
 		result.State.Slots[slot] = b
 		result.Items[slot] = OwnedProjectedItem{Binding: b, LegacyItem: repo.CloneOwnedLegacyItem(row), HasLegacyItem: true}
+	}
+	// Recheck legacy data and every registered skill after instance resolution.
+	// Invalid bindings are omitted from the detached view without rewriting saves.
+	if state.WireProfile == CurrentWireProfile {
+		for slot, b := range result.State.Slots {
+			if !validPart(ctx, slot, b.List, b.ItemID) {
+				delete(result.State.Slots, slot)
+				delete(result.Items, slot)
+			}
+		}
 	}
 	result.Omitted = len(state.Slots) - len(result.State.Slots)
 	return result, nil

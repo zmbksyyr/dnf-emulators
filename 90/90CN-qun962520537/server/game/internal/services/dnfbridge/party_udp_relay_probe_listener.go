@@ -795,6 +795,10 @@ func (r *currentPartyUDPRelay) probeListeners() *currentPartyUDPRelayProbeListen
 // probeEndpointFor 返回该角色**被我们观测到**的最近探针端点。
 // 两个前置条件：解析出的角色 id 相同、源 IPv4 == 该角色游戏 TCP 会话观测 IP（同 IP 双开也不能串）。
 func (r *currentPartyUDPRelay) probeEndpointFor(characterID uint16, address [4]byte) *net.UDPAddr {
+	return r.probeEndpointForTTL(characterID, address, partyUDPRelayProbeTTL)
+}
+
+func (r *currentPartyUDPRelay) probeEndpointForTTL(characterID uint16, address [4]byte, ttl time.Duration) *net.UDPAddr {
 	if r == nil || characterID == 0 {
 		return nil
 	}
@@ -804,7 +808,7 @@ func (r *currentPartyUDPRelay) probeEndpointFor(characterID uint16, address [4]b
 	if !ok || probe.characterID != characterID || probe.address != address || probe.port == 0 {
 		return nil
 	}
-	if time.Since(probe.seenAt) > partyUDPRelayProbeTTL {
+	if time.Since(probe.seenAt) > ttl {
 		return nil
 	}
 	return &net.UDPAddr{
@@ -826,6 +830,13 @@ func (r *currentPartyUDPRelay) seedEndpointFor(pvp bool, partyID uint16, binding
 	characterID, address := binding.characterID, binding.address
 	if r == nil || characterID == 0 {
 		return nil
+	}
+	if !pvp && r.observedEndpointFanout {
+		ttl := r.partyProbeTTL()
+		if port, ok := r.endpointMemoFor(false, partyID, binding).portForTTL(address, ttl); ok {
+			return currentPartyUDPRelayMemoTarget(address, port)
+		}
+		return r.probeEndpointForTTL(characterID, address, ttl)
 	}
 	if endpoint := r.probeEndpointFor(characterID, address); endpoint != nil {
 		return endpoint
@@ -1054,6 +1065,84 @@ type partyUDPRelayCandidate struct {
 	fallbackReason string
 }
 
+// Keep PVE guesses separate from learned traffic and PvP. A single fresh
+// port may have several usable return paths through different listeners.
+func (r *currentPartyUDPRelay) partyProbeTTL() time.Duration {
+	ttl := r.memoTTL
+	if ttl <= 0 || ttl > memoTTL {
+		ttl = defaultPartyUDPRelayMemoTTLSeconds * time.Second
+	}
+	return min(ttl, partyUDPRelayProbeTTL)
+}
+
+func (r *currentPartyUDPRelay) partyProbeCandidates(opposite *currentPartyUDPRelayLeg, sender *net.UDPAddr, memoSent bool) []partyUDPRelayCandidate {
+	if opposite.learnedEndpointSnapshot() != nil {
+		return nil
+	}
+	addr := opposite.binding.address
+	ttl := r.partyProbeTTL()
+	entries := r.observedProbeEndpointEntries(sender)
+	memo := r.endpointMemoFor(false, opposite.key.partyID, opposite.binding)
+	port, hasMemo := memo.portForTTL(addr, ttl)
+	kind := "seed_memo_fresh"
+	if !hasMemo {
+		if memoSent {
+			return nil
+		}
+		if p := r.probeEndpointForTTL(opposite.key.ownerID, addr, ttl); p != nil {
+			port, kind = uint16(p.Port), "seed_probe"
+		}
+	}
+	now := time.Now()
+	usable := func(e currentPartyUDPRelayObservedProbeEndpoint) bool {
+		return e.address == addr && e.port != 0 && now.Sub(e.seenAt) <= ttl
+	}
+	if port == 0 {
+		kind = "observed_probe_endpoint"
+		for _, e := range entries {
+			if !usable(e) {
+				continue
+			}
+			if port != 0 && port != e.port {
+				// An address shared by several unrelated sockets cannot identify a player.
+				return nil
+			}
+			port = e.port
+		}
+	}
+	if port == 0 && r.endpointFallback {
+		port, kind = opposite.advertisedPortHint(), "advertised_port"
+	}
+	if port == 0 {
+		return nil
+	}
+	target := currentPartyUDPRelayMemoTarget(addr, port)
+	if sender != nil && sender.Port == int(port) && sender.IP.Equal(target.IP) {
+		return nil
+	}
+	paths := make([]partyUDPRelayCandidate, 0, 1+len(entries))
+	// The table is unique per (client address, client port, listener port).
+	// Schedule the dedicated socket only once, including failed listener writes.
+	reason := ""
+	for _, e := range entries {
+		if !usable(e) || e.port != port {
+			continue
+		}
+		via, sourcePort, why := r.observedProbeEndpointDeliverySocket(e)
+		if via == nil || via == opposite.conn || sourcePort == int(opposite.port) {
+			if why != "" {
+				reason = why
+			}
+			continue
+		}
+		paths = append(paths, partyUDPRelayCandidate{kind: "observed_probe_endpoint", target: target, fresh: true, via: via, viaPort: sourcePort})
+	}
+	if !memoSent {
+		paths = append(paths, partyUDPRelayCandidate{kind: kind, target: target, fresh: kind != "advertised_port", fallbackReason: reason})
+	}
+	return paths
+}
+
 // unlearnedCandidateTargets 汇总所有可用候选（按可靠性排序、按 ip:port 去重）：
 //
 //	seed_probe               —— 该角色**在组队前/本场自己发到中继端口**被我们观测到的端点
@@ -1075,6 +1164,9 @@ func (r *currentPartyUDPRelay) unlearnedCandidateTargets(
 ) []partyUDPRelayCandidate {
 	if r == nil || opposite == nil {
 		return nil
+	}
+	if !opposite.key.pvp && r.observedEndpointFanout {
+		return r.partyProbeCandidates(opposite, sender, skipMemo)
 	}
 	address := opposite.binding.address
 	candidates := make([]partyUDPRelayCandidate, 0, 6)
@@ -1305,8 +1397,15 @@ func (r *currentPartyUDPRelay) fanOutUnlearnedDatagram(
 			viaSource = "probe_listener_socket"
 			fallbackReason = ""
 		}
-		written, err := r.writeCurrentPairDatagram(leg, opposite, source, payload, candidate.target, candidate.kind == "observed_probe_endpoint")
-		if (err != nil || written != len(payload)) && candidate.via != nil {
+		strict := !opposite.key.pvp && r.observedEndpointFanout
+		if strict && candidate.kind == "advertised_port" {
+			target, ok, _ := opposite.endpointFallbackTarget()
+			if !ok || target.Port != candidate.target.Port {
+				continue
+			}
+		}
+		written, err := r.writeCurrentPairDatagram(leg, opposite, source, payload, candidate.target, strict || candidate.kind == "observed_probe_endpoint")
+		if !strict && (err != nil || written != len(payload)) && candidate.via != nil {
 			// 探针 socket 在"取出之后、写出之前"被 releasePort 关掉（显式关闭）：改用腿口补发。
 			viaErr := err
 			written, err = r.writeCurrentPairDatagram(leg, opposite, conn, payload, candidate.target, candidate.kind == "observed_probe_endpoint")
