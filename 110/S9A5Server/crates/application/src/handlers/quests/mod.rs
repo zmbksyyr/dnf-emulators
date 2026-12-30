@@ -27,6 +27,15 @@ use resources::{
 use std::collections::BTreeMap;
 use wire::{Packet, equipment, inventory, quests};
 
+#[derive(Debug)]
+pub(crate) struct SpecialEquipmentBagFull;
+
+impl std::fmt::Display for SpecialEquipmentBagFull {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("主线特殊装备奖励空间不足")
+    }
+}
+
 fn earlier_battle_layer(room: &resources::dungeons::Room, current: u32, target: u32) -> bool {
     let layers = room.battle_layers();
     room.can_clear_map(target)

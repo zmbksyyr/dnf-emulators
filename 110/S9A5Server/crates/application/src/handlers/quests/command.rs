@@ -211,7 +211,15 @@ impl App {
                                 &character_rewards,
                                 native.is_some_and(|q| q.force_trade_attach),
                                 tx.now_secs(),
-                            )
+                            ).map_err(|err| {
+                                if native.is_some_and(|q| q.fixed_story_special_equipment)
+                                    && err.is::<game::inventory::BagFull>()
+                                {
+                                    err.context(SpecialEquipmentBagFull)
+                                } else {
+                                    err
+                                }
+                            })
                         },
                         (experience != 0 || awakening.is_some()).then_some(
                             |role: &mut game::Role, assets: &Assets| {

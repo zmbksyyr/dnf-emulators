@@ -208,8 +208,14 @@ impl ClientSession {
         body: &[u8],
         now: u64,
     ) -> Result<Vec<Packet>> {
-        self.recent
-            .dispatch(app, &mut self.session, op, seq, body, now)
+        // 先让领取事务回滚，拒绝包不进入已提交回执，腾格后允许原请求重试。
+        match self.recent.dispatch(app, &mut self.session, op, seq, body, now) {
+            Err(err) if op == 34 && err.is::<crate::handlers::quests::SpecialEquipmentBagFull>() => {
+                crate::diagnostics::reject("validate", "quest_equipment_bag_full");
+                Ok(vec![wire::quests::equipment_bag_full()])
+            }
+            result => result,
+        }
     }
 
     pub fn deadline(&self) -> Option<u64> {
