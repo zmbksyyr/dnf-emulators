@@ -1,5 +1,11 @@
 use super::*;
 
+fn assert_repair_gold(packet: &wire::Packet, gold: u32) {
+    assert_eq!((packet.kind, packet.id, packet.body.len()), (0, 14, 206));
+    assert_eq!(&packet.body[..9], &[0, 1, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(wire::u32at(&packet.body, 9).unwrap(), gold);
+}
+
 #[test]
 fn starter_weapon_uses_mapped_binding_durability_and_repair_price() -> anyhow::Result<()> {
     use crate::session::Scene;
@@ -48,11 +54,12 @@ fn starter_weapon_uses_mapped_binding_durability_and_repair_price() -> anyhow::R
     assert_eq!(app.db.assets(2)?.items[0].durability, Some(2));
     session.scene = Scene::Town;
     let repair = app.dispatch(&mut session, 23, &[3, 12, 0, 255, 255, 0, 0, 0], 0)?;
-    assert_eq!(repair.len(), 2);
+    assert_eq!(repair.len(), 3);
     assert_eq!(repair[0], wire::a(23, [1, 4, 0, 0, 0, 3, 12, 0, 0, 0]));
     assert_eq!(repair[1].id, 14);
     assert_eq!(&repair[1].body[..5], &[3, 1, 0, 12, 0]);
     assert_eq!(wire::u16at(&repair[1].body, 14)?, 3);
+    assert_repair_gold(&repair[2], 4);
     let saved = app.db.assets(2)?;
     assert_eq!(saved.gold, 4);
     assert_eq!(saved.items, worn.items);
@@ -124,9 +131,10 @@ fn growth_reward_keeps_force_trade_attach_through_wear_and_repair() -> anyhow::R
     check(&wear[0].body[3..]);
     session.scene = Scene::Town;
     let repaired = app.dispatch(&mut session, 23, &[3, 14, 0, 255, 255, 0, 0, 0], 0)?;
-    assert_eq!(repaired.len(), 2);
+    assert_eq!(repaired.len(), 3);
     check(&repaired[1].body[3..]);
     assert_eq!(wire::u16at(&repaired[1].body, 14)?, 3);
+    assert_repair_gold(&repaired[2], 0);
     let removed = app.dispatch(&mut session, 19, &charm_move(9, 0, 3, 14, 811121), 0)?;
     let row = removed[1].body[5..]
         .chunks_exact(203)
@@ -275,7 +283,9 @@ fn combat_wear_and_town_repair_preserve_equipment_and_gold() {
         .unwrap();
     let ack = wire::a(23, [1, 18, 0, 0, 0, 0, 255, 255, 0, 0]);
     assert_eq!(repaired[0], ack);
-    let mut updates: Vec<_> = repaired[1..]
+    assert_eq!(repaired.len(), 4);
+    assert_repair_gold(&repaired[3], 18);
+    let mut updates: Vec<_> = repaired[1..3]
         .iter()
         .map(|packet| {
             assert_eq!((packet.kind, packet.id, packet.body.len()), (0, 14, 206));
@@ -310,11 +320,12 @@ fn combat_wear_and_town_repair_preserve_equipment_and_gold() {
     let single = app
         .dispatch(&mut session, 23, &[0, 9, 0, 255, 255, 0, 0, 0], 0)
         .unwrap();
-    assert_eq!(single.len(), 2);
+    assert_eq!(single.len(), 3);
     assert_eq!(single[0], wire::a(23, [1, 12, 0, 0, 0, 0, 9, 0, 0, 0]));
     assert_eq!((single[1].kind, single[1].id), (0, 14));
     assert_eq!(&single[1].body[..5], &[0, 1, 0, 9, 0]);
     assert_eq!(wire::u16at(&single[1].body, 14).unwrap(), 3);
+    assert_repair_gold(&single[2], 12);
     let mut expected = saved.items.clone();
     expected
         .iter_mut()
@@ -379,10 +390,11 @@ fn repair_accepts_wide_intermediate_cost_and_rejects_out_of_range_quote() -> any
         .db
         .edit_assets(2, worn.revision, |assets, _| assets.credit(1))?;
     let repaired = recent.dispatch(&app, &mut session, 23, 1, &repair(14), 0)?;
-    assert_eq!(repaired.len(), 2);
+    assert_eq!(repaired.len(), 3);
     assert_eq!(repaired[0], wire::a(23, [1, 0, 0, 0, 0, 3, 14, 0, 0, 0]));
     assert_eq!(&repaired[1].body[..5], &[3, 1, 0, 14, 0]);
     assert_eq!(wire::u16at(&repaired[1].body, 14)?, 128);
+    assert_repair_gold(&repaired[2], 0);
     expected.revision += 1;
     expected.gold = 0;
     expected
@@ -467,11 +479,14 @@ fn native_low_level_coat_preserves_identity_through_wear_and_repair() -> anyhow:
 
     let repair = [3, 14, 0, 255, 255, 0, 0, 0];
     let repaired = recent.dispatch(&app, &mut session, 23, 2, &repair, 7)?;
-    assert_eq!(repaired.len(), 2);
+    assert_eq!(repaired.len(), 2 + usize::from(cost > 0));
     assert_eq!(repaired[0], wire::a(23, [1, 10, 0, 0, 0, 3, 14, 0, 0, 0]));
     assert_eq!(repaired[1].id, 14);
     assert_eq!(&repaired[1].body[..5], &[3, 1, 0, 14, 0]);
     assert_eq!(wire::u16at(&repaired[1].body, 14)?, maximum);
+    if cost > 0 {
+        assert_repair_gold(&repaired[2], 10);
+    }
     let saved = app.db.assets(2)?;
     coat.durability = None;
     assert_eq!(saved.gold, 10);

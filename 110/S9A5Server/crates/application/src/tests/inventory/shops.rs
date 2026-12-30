@@ -31,7 +31,7 @@ fn purchase_replay_after_reselection_uses_current_bag_and_week() -> anyhow::Resu
             .into_iter()
             .flat_map(u32::to_le_bytes)
             .collect::<Vec<_>>();
-        body.push(0);
+        body.extend([0; 5]);
         body
     };
     let balance = |role| -> anyhow::Result<_> {
@@ -302,8 +302,25 @@ fn player_vendor_transactions_follow_matching_scene_and_refresh_retries() {
     assert_eq!(wire::u32at(&paid[0].body, 23).unwrap(), 810010);
     assert_eq!(wire::u32at(&paid[0].body, 27).unwrap(), 3);
     assert_eq!(&paid[0].body[224..], &[0; 7]);
+    let mut extended = buy.clone();
+    extended.extend([0; 4]);
+    let saved = app.db.assets(2).unwrap();
+    for offset in 16..21 {
+        let mut invalid = extended.clone();
+        invalid[offset] = 1;
+        assert!(requests.dispatch(&app, &mut session, 21, 2, &invalid, 0).is_err());
+        assert_eq!(app.db.assets(2).unwrap(), saved);
+    }
+    let mut wrong_shelf = extended.clone();
+    wrong_shelf[8] ^= 1;
+    let mut no_vendor = extended.clone();
+    no_vendor[12..16].fill(0);
+    for invalid in [wrong_shelf, no_vendor] {
+        assert!(requests.dispatch(&app, &mut session, 21, 1, &invalid, 0).is_err());
+        assert_eq!(app.db.assets(2).unwrap(), saved);
+    }
     let repeated = requests
-        .dispatch(&app, &mut session, 21, 2, &buy, 0)
+        .dispatch(&app, &mut session, 21, 2, &extended, 0)
         .unwrap();
     assert_eq!(repeated[0], wire::a(21, [0, 19, 0]));
     assert_eq!(repeated[1], paid[1]);
@@ -349,7 +366,7 @@ fn player_vendor_fixed_growth_equipment_commits_gold_and_material_orders() {
         .into_iter()
         .flat_map(u32::to_le_bytes)
         .collect::<Vec<_>>();
-    order.push(0);
+    order.extend([0; 5]);
     for by_material in [false, true] {
         let mut vendor: game::shops::Vendor = serde_json::from_str(
             r#"{"town":39,"area":0,"npc":9001,"shop":9010,"purchase_limits":{"810091":2}}"#,
@@ -429,6 +446,9 @@ fn player_vendor_fixed_growth_equipment_commits_gold_and_material_orders() {
         let replay = recent.dispatch(&app, &mut buyer, 21, 1, &order, 1).unwrap();
         assert_eq!(replay[0], wire::a(21, [0, 19, 0]));
         assert_eq!(replay[1..], paid[1..]);
+        let compact = recent.dispatch(&app, &mut buyer, 21, 1, &order[..17], 1).unwrap();
+        assert_eq!(compact, replay);
+        assert_eq!(app.db.assets(2).unwrap(), saved);
         let mut wear = charm_move(10, 810091, 3, 12, 0);
         wear[7] = 1;
         assert!(app.dispatch(&mut buyer, 19, &wear, 1).is_err());
@@ -595,7 +615,7 @@ fn player_vendor_exchange_rolls_back_material_and_goods_together() {
         .into_iter()
         .flat_map(u32::to_le_bytes)
         .collect::<Vec<_>>();
-    buy.push(0);
+    buy.extend([0; 5]);
     let mut recent = crate::replay::RecentRequests::default();
     let error = recent
         .dispatch(&app, &mut session, 21, 1, &buy, 0)
