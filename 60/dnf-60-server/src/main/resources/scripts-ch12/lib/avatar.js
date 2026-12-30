@@ -253,7 +253,7 @@ function pickWeighted(pool) {
  * 102 时装合成（A12 Handle_COMPOUND_AVATAR）。
  * @param {Session} s
  * @param {{toolSlot:number, firstSlot:number, firstItem:number, secondSlot:number, secondItem:number, requestedItem:number, option:number, random:number, mode:number}} req
- * @returns {{ok:boolean, error?:number, consumed?:Array<{wire:number,slot:number,left:number}>, result?:Object}}
+ * @returns {{ok:boolean, error?:number, consumed?:Array<{wire:number,slot:number,count:number}>, result?:Object}}
  */
 function compoundAvatar(s, req) {
   const I = inv();
@@ -346,9 +346,9 @@ function compoundAvatar(s, req) {
     extra: null,
   }));
   const consumed = [
-    { wire: I.spaceToWire(I.SPACE.BAG), slot: req.toolSlot, left: toolLeft },
-    { wire: I.spaceToWire(fSpace), slot: fSlot, left: 0 },
-    { wire: I.spaceToWire(sSpace), slot: sSlot, left: 0 },
+    { wire: I.spaceToWire(I.SPACE.BAG), slot: req.toolSlot, count: toolNeed },
+    { wire: I.spaceToWire(fSpace), slot: fSlot, count: 1 },
+    { wire: I.spaceToWire(sSpace), slot: sSlot, count: 1 },
   ];
   return { ok: true, consumed, result: created };
 }
