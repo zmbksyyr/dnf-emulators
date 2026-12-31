@@ -116,7 +116,10 @@ internal sealed class PvfEntryLifecycleContentSource(
         byte ItemKind,
         int SlotStart,
         int SlotEnd,
-        ItemWorldClass WorldClass);
+        ItemWorldClass WorldClass)
+    {
+        public bool IsTowerPotion { get; init; }
+    }
 
     private sealed record RefillDeclaration(int ItemId, int Quantity, DateTimeOffset ExpiresAt, DailyRefillMode Mode)
     {
@@ -220,7 +223,32 @@ internal sealed class PvfEntryLifecycleContentSource(
         // Everything the archive stacks is a pile, the creature feed among them: feed is what a
         // creature eats, not a creature.
         return new RefillItemMetadata(
-            limit, kind, range.Start, range.End, ItemWorldClass.Interchangeable);
+            limit, kind, range.Start, range.End, ItemWorldClass.Interchangeable)
+        {
+            IsTowerPotion = stackableType == "[waste instant item]" && IsTowerPotion(archive, path, sections),
+        };
+    }
+
+    private static bool IsTowerPotion(PvfArchive archive, string path, IReadOnlyList<PvfSection> root)
+    {
+        // Real-estate tokens use the same instant type. A native potion must carry its own
+        // recovery or appendage, without a competing action or server effect.
+        if (!PvfStackableExtensions.HasType(archive, root, "[waste instant item]", 1)
+            || root.Any(s => s.Name is "[action type]" or "[real estate point]" or "[use action packet]"
+                or "[booster info]" or "[consume item]" or "[exclusive dungeon]" or "[summon apc]"
+                or "[monster summons]" or "[event monster summons]" or "[shared effect]" or "[buff]"
+                or "[stat change]" or "[increase status type]" or "[exp bonus rate]" or "[monstercard bind]")
+            || PvfStackableExtensions.Read(archive, path, root) is not null) return false;
+        var effects = root.Where(s => s.Name is "[hp recovery]" or "[mp recovery]" or "[appendage group]").ToArray();
+        return effects switch
+        {
+            [{ Name: "[appendage group]", Values: [{ Kind: PvfTokenKind.Int32 }] }] => true,
+            [{ Name: "[hp recovery]" or "[mp recovery]",
+                Values: [{ IsString: true } unit, { Kind: PvfTokenKind.Int32, Value: > 0 },
+                { Kind: PvfTokenKind.Int32, Value: >= 0 }, { IsString: true } target] }] =>
+                archive.ResolveString(unit.Value) == "%" && archive.ResolveString(target.Value) == "myself",
+            _ => false,
+        };
     }
 
     /// <summary>
@@ -355,7 +383,7 @@ internal sealed class PvfEntryLifecycleContentSource(
             3 or 11 when normalized.EndsWith("4", StringComparison.OrdinalIgnoreCase) => (345, 359),
             3 or 11 => (121, 176),
             4 => (177, 232),
-            9 => (289, 344),
+            9 => (A21InventoryLayout.FirstEmblem, A21InventoryLayout.LastEmblem),
             10 => (233, 288),
             13 => (49, 97),
             _ => (65, 120),

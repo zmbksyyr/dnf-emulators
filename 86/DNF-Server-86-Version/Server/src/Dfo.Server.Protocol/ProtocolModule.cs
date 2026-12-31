@@ -249,6 +249,7 @@ public sealed class ProtocolModule : IServerModule
         services.AddEventDispatching();
         services.AddJoustSlice();
         Dfo.Server.Protocol.Game.JewelryBattle.JewelryBattleProtocolRegistration.AddJewelryBattleSlice(services);
+        Game.Banners.BannerRegistration.AddBannerSlice(services);
         services.AddManagedEventsSlice();
         Game.EventReward.EventRewardRegistration.AddEventRewardSlice(services);
         services.AddSeriaDecorationSlice();
@@ -340,6 +341,9 @@ public sealed class ProtocolModule : IServerModule
         services.AddNotificationCatalog(typeof(Dfo.Server.Abstractions.Mail.MailDelivered).Assembly);
         services.AddDomainSubscriber<Dfo.Server.Abstractions.Inventory.ItemDeliveryCommitted, ItemDeliverySubscriber>(
             "inventory.item-delivery", DomainEventDeliveryPolicy.LiveOnly);
+        services.AddDomainSubscriber<Dfo.Server.Abstractions.Inventory.MaterialWalletChanged, MaterialWalletSubscriber>(
+            "inventory.material-wallet", DomainEventDeliveryPolicy.LiveOnly,
+            static change => change.Account.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
         services.AddNotificationHandler<ItemDeliveryRefresh, ItemDeliveryRefreshHandler>();
         services.AddBuyItemSlice();
         services.AddSecretShopSlice();

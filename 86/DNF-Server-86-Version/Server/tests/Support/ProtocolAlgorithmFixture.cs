@@ -325,6 +325,10 @@ internal static class ProtocolAlgorithmFixture
         if (type == typeof(Dfo.Server.Protocol.Game.ManagedEvents.ManagedEventClientProjection))
             return new Dfo.Server.Protocol.Game.ManagedEvents.ManagedEventClientProjection([],
                 Default<Dfo.Server.Application.Transactions.IParticipantTransactionFence>());
+        if (type == typeof(Dfo.Server.Abstractions.Banners.IBannerSettingsDomainService))
+            return TestRequired.Absent<Dfo.Server.Abstractions.Banners.IBannerSettingsDomainService>((method, _) =>
+                method.Name == "CurrentAsync" ? ValueTask.FromResult(new Dfo.Server.Data.Banners.BannerSettings(
+                    0, true, Dfo.Server.Data.Banners.BannerSettings.All)) : null);
         if (type == typeof(IPotionBuffDomainService))
             return TestRequired.Absent<IPotionBuffDomainService>((method, _) => method.Name switch
             {
@@ -495,6 +499,8 @@ internal static class ProtocolAlgorithmFixture
     }
     private sealed class NoHell : Dfo.Server.Abstractions.World.IHellDungeonEntryDomainService
     {
+        public ValueTask<IReadOnlyList<byte>> BlockedSlotsAsync(byte townId, byte areaId, Dfo.Server.Data.Parties.PartySnapshot party, CancellationToken ct) =>
+            ValueTask.FromResult<IReadOnlyList<byte>>([]);
         public ValueTask<Dfo.Server.Abstractions.World.DungeonEntryAttempt> EnterManualAsync(Dfo.Server.Abstractions.World.DungeonEntryContext context, CancellationToken token) =>
             ValueTask.FromResult(Dfo.Server.Abstractions.World.DungeonEntryAttempt.Refused(Dfo.Server.Abstractions.World.DungeonEntryFailure.HellUnavailable));
         public ValueTask<Dfo.Server.Abstractions.World.DungeonEntryAttempt> EnterRandomAsync(Dfo.Server.Abstractions.World.DungeonEntryContext context, CancellationToken token) => EnterManualAsync(context, token);

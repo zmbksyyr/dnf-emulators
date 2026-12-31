@@ -1,5 +1,21 @@
 # 协议清单
 
+## 消耗品、活动券与商城材料（2026-12-30）
+
+**ClientStatic / ContentStatic / CurrentImplementation**。本轮补充[恢复与药剂](game/client-to-server/0x002C.md)、[调级与封装](game/client-to-server/0x0051.md)、[装备开孔](game/client-to-server/0x037A.md)、[宠物换名](game/client-to-server/0x0064.md)、[宠物封印](game/client-to-server/0x03DC.md)、[合成器窗口](game/client-to-server/0x019E.md)、[单开](game/client-to-server/0x00D0.md)和[批量开盒](game/client-to-server/0x0450.md)的内置分派依据。[退点支付](game/client-to-server/0x00D2.md)和[公会改名凭证](game/client-to-server/0x00B3.md)区分场景入口与实际消耗。证据均记录于各页人工区。
+
+[购买费用](game/client-to-server/0x0015.md)记录了 A21 对心意点的两处直接比较。[婚戒升级](game/client-to-server/0x03F4.md)、[黄金净化](game/client-to-server/0x00CC.md)、[售货机](game/client-to-server/0x00D7.md)和[活动道具](game/client-to-server/0x034F.md)分别记录物品引用与客户端入口的边界。服务端按实际槽位、原生表和[扩展声明](../knowledge/domains/inventory/consumable-flags.md)校验，未更改报文布局。新声明换号已有服务端自动化证据，待 A21 实机验收。
+
+[宾果开箱](game/client-to-server/0x034F.md)、[魔豆藤培养](game/client-to-server/0x04C5.md)与[背包动作](game/client-to-server/0x0204.md)分别核对菜单与物品的条件。[宝石争夺战入场](game/client-to-server/0x04F2.md)按配置数量跨堆扣票并同步所有变更槽。[不死鸟兑换](game/client-to-server/0x0425.md)和[浮潜奖励](game/client-to-server/0x04DF.md)在开放前分别检查永久武器和当期奖励。以上为 **CurrentImplementation**，未新增实机结论。
+
+## 契约与活动的进城横幅（#42）
+
+**CurrentImplementation**。GM 游戏配置提供独立的[横幅设置](../Document/tasks/banner-settings/README.md)，通过 [033F 私有展示策略](game/server-to-client/NOTI-0x033F.md#横幅展示策略扩展42) 同步给配套客户端。真实活动状态、特卖商品和契约权益继续按原规则下发。
+
+**ClientStatic / High。** [选角契约列表](game/client-to-server/0x0004.md#选角时的契约横幅)和[在线授予](game/server-to-client/NOTI-0x0042.md#契约横幅的在线触发)可启动同一套契约展示。调度横幅等契约空闲才开始。[限时特卖](game/server-to-client/NOTI-0x0474.md#城镇标题与商品更新)和哥特萝莉派对另有城镇标题动画。未验证多种横幅同屏时的实机表现。
+
+**ClientStatic / High，ContentStatic / Confirmed。** [NOTI 0x033F](game/server-to-client/NOTI-0x033F.md#调度横幅与入口状态) 同步入口时也会重置待播状态。A21 根据调度表选图，状态 2 仍有横幅。选角和在线刷新均会发全组，可能导致进城连播或重复播放。客户端画面与收包时序待实机对齐。
+
 ## 角色关系与邀请（#69，2026-12-27）
 
 [普通组队、交易、决斗邀请](game/client-to-server/0x000A.md)与[接受](game/client-to-server/0x000B.md)按双方黑名单检查。[玩家发信](game/client-to-server/0x005E.md)和[多附件发信](game/client-to-server/0x013B.md)按收件人单向检查。普通组队和面交被拉黑时回失败并发[系统聊天行](game/server-to-client/NOTI-0x01F7.md)，发信被拦截时回失败并弹窗。三项提示均经 A21 实机确认。[删角](game/client-to-server/0x0006.md)后在线拉黑方也刷新[黑名单](game/client-to-server/0x0078.md)，[最近伙伴](game/client-to-server/0x02A3.md)下次查询重建。[原有实测与本轮验收](../Document/tasks/issue-69/user-test.md)。
@@ -1573,6 +1589,8 @@ DGN120／121／122以独立大会领域服务复用统一门禁、单Cell四轮�
 
 ## 2026-11-28 随机深渊前置取证（#140）
 
+**CurrentImplementation / #281**。[NOTI 001B 主动深渊权益名单](game/server-to-client/NOTI-0x001B.md#主动深渊权益名单)在交互选图时同步全队缺少权益的槽位，[CMD 0010](game/client-to-server/0x0010.md) 按相同任务规则重新校验。**ClientVerified（2026-12-31）**。A21 单人选图在时空之门可点击深渊按钮，在斯曼工业基地和寂静城不可点击。组队界面、提示与快捷键待验。
+
 **ClientStatic / CurrentImplementation。** [NOTI 00CF](game/server-to-client/NOTI-0x00CF.md#a21-队伍深渊关注度)、[NOTI 001B](game/server-to-client/NOTI-0x001B.md#a21-深渊关注度初始投影) 和 [NOTI 0023](game/server-to-client/NOTI-0x0023.md#a21-通关结算深渊关注度) 投影同一队伍关注度。客户端侧人数 ≤1 时清零。普通深渊界面低于 PVF 门槛 63 时显示「无」。生产路由按已批准的 JP86 规则在普通准入上判定随机命中，并沿用 [NOTI 001C](game/server-to-client/NOTI-0x001C.md#a21-深渊房间坐标) 的深渊房投影。隔离双端实机确认固定命中及结算值 80 时显示「高」。原服累计、概率和生命周期仍待取证。[规则与实机记录](../Document/tasks/a21-issue-140/evidence-and-acceptance.md)
 
 ## 2026-10-07 主动深渊入场（CurrentImplementation）
@@ -1837,7 +1855,7 @@ CMD `0x01DE` / NOTI `0x01A1` = Primary；CMD `0x01F8` / NOTI `0x01B9` = Secondar
 | `0x01` | `0x00A6` | `CALL_PARTY_MEMBER_REALTIME_INFO` | Query / 定向刷新队员实时摘要 | ClientVerified（A21 当前在队查询） | [0x00A6.md](game/client-to-server/0x00A6.md) |
 | `0x01` | `0x000B` | `RESPONSE_PEER` | Mutation / type 0 接受和手动拒绝邀请，type 2 接受决斗房间邀请 | ClientVerified（普通邀请双向拒绝、重邀和接受），拒绝原始正文待抓，type 2 待实机 | [0x000B.md](game/client-to-server/0x000B.md) |
 | `0x01` | `0x000C` | `SET_PARTY_INFO` | Mutation / 无队时创建、在队时更新；当前成功路径无 CMD 回包 | ClientVerified（既有 A21 12B direct 创建/更新、inline-title 创建）；Normal 编辑残留目标规范化为 CurrentImplementation，新增边界及拒绝仍待实机；inline-title 长度上限 256 B 为 CurrentImplementation，客户端上限待 ClientStatic | [0x000C.md](game/client-to-server/0x000C.md) |
-| `0x01` | `0x000D` | `LEAVE_PARTY` | Mutation / 离队或解散 | ClientVerified（A21 普通成员、多人队长与单人队主动离队） | [0x000D.md](game/client-to-server/0x000D.md) |
+| `0x01` | `0x000D` | `LEAVE_PARTY` | Mutation / 离队或解散 | ClientVerified（历史离队流程），#280 城镇接任已实测，同编号已测 TCP | [0x000D.md](game/client-to-server/0x000D.md) |
 | `0x01` | `0x000E` | `WALKOUT_PARTY_MEMBER` | Mutation / 队长按稳定槽位踢出成员；成功无 CMD 回包 | ClientVerified（A21 城镇两人队成功路径；拒绝与地下城路径待验证） | [0x000E.md](game/client-to-server/0x000E.md) |
 | `0x01` | `0x014F` | `CHANGE_PARTY_MEMBER_POSITION` | 普通队伍按源槽和方向换位 | ClientStatic，原帧与双端 P2P 待验，研究归档 | [0x014F.md](game/client-to-server/0x014F.md) |
 | `0x01` | `0x02B4` | `RESERVE_LEAVE_PARTY` | 副本中预约或撤销退队 | ClientStatic，选图提交与解绑帧序待取证，研究归档 | [0x02B4.md](game/client-to-server/0x02B4.md) |
@@ -1877,7 +1895,7 @@ CMD `0x01DE` / NOTI `0x01A1` = Primary；CMD `0x01F8` / NOTI `0x01B9` = Secondar
 | `0x01` | `0x00AB` | `CLIENT_SPEC_STATISTIC` | Report / 无响应 | 双向验证结束 | [0x00AB.md](game/client-to-server/0x00AB.md) |
 | `0x01` | `0x00C2` | `FRAME_LAG_STATISTICS` | Report / 无响应 | 双向验证结束 | [0x00C2.md](game/client-to-server/0x00C2.md) |
 | `0x01` | `0x00C5` | `SAVE_GAME_OPTION_1` | Report / 无响应 | 实现服务端功能 | [0x00C5.md](game/client-to-server/0x00C5.md) |
-| `0x01` | `0x00D0` | `USE_RANDOMBOX_ITEM` | Mutation / 有响应 | ClientVerified（单开成功；满包错误码已修未部署、提示待复验；原始逐帧未归档） | [0x00D0.md](game/client-to-server/0x00D0.md) |
+| `0x01` | `0x00D0` | `USE_RANDOMBOX_ITEM` | Mutation / 有响应 | ClientVerified（赛丽亚、封印的魔罐单开成功）；WireCaptured（类型 3 请求体）；满包提示待复验 | [0x00D0.md](game/client-to-server/0x00D0.md) |
 | `0x01` | `0x00FA` | `LODING_TIME_REPORT`（分段指标流） | Report / 无响应 | 双向验证结束 | [0x00FA.md](game/client-to-server/0x00FA.md) |
 | `0x01` | `0x0117` | `LAG_STATISTICS`（多态信封） | Report / 当前 raw 消费且有意无响应 | 未知（接入不等于布局/语义闭合） | [0x0117.md](game/client-to-server/0x0117.md) |
 | `0x01` | `0x0122` | `ADD_UNITED_SERVER_FRIEND` | Mutation / 有响应 | 实现服务端功能（好友，#60，待实机） | [0x0122.md](game/client-to-server/0x0122.md) |
@@ -1928,7 +1946,7 @@ CMD `0x01DE` / NOTI `0x01A1` = Primary；CMD `0x01F8` / NOTI `0x01B9` = Secondar
 | `0x00` NOTI | `0x001A` | UDP/P2P host 槽位通告 | Notification | ClientVerified（A21 换队长时 slot 1；与 `0x0009 type=2` 成对验证） | [NOTI-0x001A.md](game/server-to-client/NOTI-0x001A.md) |
 | `0x00` NOTI | `0x001B` | 进图选择状态 | Notification | A21 单人普通选图实帧 37B；普通选图在逐人权限后发，原生 WDM/DGN 候选过滤有 ClientStatic 证据，双人显示待实机 | [NOTI-0x001B.md](game/server-to-client/NOTI-0x001B.md) |
 | `0x00` NOTI | `0x007C` | `ENTER_GAMEWORLD_COMPLETE` | **阶段闸点** | 双向验证结束 | [NOTI-0x007C.md](game/server-to-client/NOTI-0x007C.md) |
-| `0x00` NOTI | `0x0009` | `PARTY_INFO` | Notification / baseline、refresh、settings、host-change、clear | ClientVerified（A21 type-0/type-1/type-2/clear；原生 ID `0x11` add/update/delete） | [NOTI-0x0009.md](game/server-to-client/NOTI-0x0009.md) |
+| `0x00` NOTI | `0x0009` | `PARTY_INFO` | Notification / baseline、refresh、settings、host-change、clear | ClientVerified（A21 type-0/type-1/type-2/clear；原生 ID `0x11` add/update/delete），#280 城镇单人弹窗已实测，副本中途离场及攻坚未测 | [NOTI-0x0009.md](game/server-to-client/NOTI-0x0009.md) |
 | `0x00` NOTI | `0x000B` | `USER_UDP_IP_PORT` | Notification / 队员 P2P 端点 | Implemented（双端已上报建队 UI 通过；待逐帧归因/回落/P2P） | [NOTI-0x000B.md](game/server-to-client/NOTI-0x000B.md) |
 | `0x00` NOTI | `0x0099` | `PARTY_MEMBER_REALTIME_INFO` | Notification / 队员实时摘要 | ClientVerified（A21 城镇名册与查询）；ClientStatic（队员虚弱缓存） | [NOTI-0x0099.md](game/server-to-client/NOTI-0x0099.md) |
 | `0x00` NOTI | `0x000D` | `ITEM_LIST` | Notification / 入场背包快照 | ClientVerified（A21 101 字节条目及虚拟材料槽；本服账号材料在同账号换角后余额一致；本次换角 S2C body 未归档） | [NOTI-0x000D.md](game/server-to-client/NOTI-0x000D.md) |

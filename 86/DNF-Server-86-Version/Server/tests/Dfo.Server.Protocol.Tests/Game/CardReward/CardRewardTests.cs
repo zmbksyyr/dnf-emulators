@@ -1218,7 +1218,7 @@ public sealed class CardRewardTests
         var configuration = new ConfigurationBuilder().Build();
         new ApplicationModule().ConfigureServices(services, configuration);
         new InfrastructureModule().ConfigureServices(services, configuration);
-        new PersistenceModule().ConfigureServices(services, configuration);
+        TestSqlite.Configure(services, configuration);
         new Dfo.Server.Networking.NetworkingModule().ConfigureServices(services, configuration);
         new ProtocolModule().ConfigureServices(services, configuration);
         using var provider = services.BuildServiceProvider();
@@ -1348,7 +1348,7 @@ public sealed class CardRewardTests
                 this._runs,
                 new OnePlayingCharacter(this.Gold),
                 new FixedClock(Flipped),
-                new Dfo.Server.Persistence.Tests.Support.BagRewardDelivery(new Dfo.Server.Protocol.Tests.Support.OrdinaryItemGrantDomainService(), new StubContainers(bagBound ? this.Bag : null)), new BaseCost());
+                new Dfo.Server.Persistence.Tests.Support.BagRewardDelivery(new Dfo.Server.Protocol.Tests.Support.OrdinaryItemGrantDomainService(), new StubContainers(bagBound ? this.Bag : null), this.Gold), new BaseCost());
 
             TestGameplay.Run(() =>
             {

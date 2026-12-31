@@ -43,7 +43,7 @@ evidence:
   - eacd6d279731:Document/DailyRefillSettings.md
   - eacd6d279731:Document/InitializationSettings.md
   - Document/login-session-lifecycle.md
-updated: 2026-12-25
+updated: 2026-12-30
 ---
 
 # 宿主运行时、执行器、时钟与周期规范
@@ -190,7 +190,7 @@ Dfo.Server.Host（Content Root = 可执行程序目录，与 shell 工作目录�
 - **等待唤醒或到点**：订阅组与定时任务服务（`ScheduledTaskHostedService`）等“唤醒或到点”时只取消定时器；被定时器抢先的通道等待留给下一轮复用，只有停机才取消它。取消挂起的通道操作会在运行时内部抛一次异常，调用方用 `SuppressThrowing` 也拦不住；每组每个扫描间隔都付一次，就成了持续的异常噪声。
 - **受众以角色表达**：`NotificationAudience` 隔离领域与连接，领域服务不得为扇出通知去查目标角色的 `ConnectionId`（操作主体自身离开通知除外）。通知处理器只读，仅允许注入 `*DomainService`（由 `NotificationHandlerArchitectureTests` 守护），且必须在 `ProtocolModule` 注册并加入 `AddNotificationCatalog`。
 - **唯一通关领域事件**：`DungeonClearSettled`（`dungeon.clear-settled`）在通关发放事务内记录，每日挑战与各托管活动通过 `ManagedEventClearProgressSubscriber<TEvent>` 独立事务幂等消费。
-- **离开通知段序**：`SessionDepartureNoticeSegments.Ordered` 依次为 属主必达段 → 专家商店访客 → 城镇同区 → 队伍 → 攻坚 → 对话 → 好友 → 最近队友 → 公会 → 通用段（仅属主段 `Required`，其余 `BestEffort`）。
+- **离开通知段序**：`SessionDepartureNoticeSegments.Ordered` 依次为 属主必达段 → 专家商店访客 → 公开强化 → 队伍 → 城镇同区 → 攻坚 → 对话 → 好友 → 最近队友 → 公会 → 通用段（仅属主段 `Required`，其余 `BestEffort`）。会话离场时队伍名册先于同区角色移除，队伍通知发送失败不得跳过其他连接的离场通知。普通组队命令仍按必达顺序发送。
 
 ## 四、统一时间、每日重置与调度原则
 
@@ -211,7 +211,7 @@ Dfo.Server.Host（Content Root = 可执行程序目录，与 shell 工作目录�
 
 - **配置链**：GM Web → `DailyRefillConfigurationDomainService`（持久化 `daily_refill_settings` + 乐观版本 + 同事务审计）→ `IDailyRefillConfigurationRuleService` → PVF（`etc/chn_server_limititemusageinfo.etc` `[refill item]`，不修改 PVF；自定义规则可覆盖同物品 PVF 规则）。
 - **发放口径**：普通补给在角色每个游戏日首次成功入场（发布前 `DailyRefillEntryParticipant`）尝试一次，支持「存量补齐」与「增量发放」，放不下经统一物品派发转邮件（邮箱待领计入存量）；记录在 `character_daily_counters`（`daily_refill_attempt` 与 `pvf_daily_refill_item_<id>` 按日期先后比较）。
-- **在线补票**：牛头怪乐园门票（`690001556`）等独立周期门票经 `AddOnlineTicketRefill<TRefill, TRule>` 注册，兼顾 06:00 在线定时补发与选角发布后补检（按陶之王国 → 南部溪谷 → Boss 塔顺序）。
+- **在线补票**：`AddOnlineTicketRefill<TRefill, TRule>` 注册选角发布后的补检和可选的 06:00 在线补发。选角按牛头怪乐园、南部溪谷、领主之塔、众神之墓、宝石争夺战的顺序补检，最后一项只在选角后检查。`IOnlineRefilledTicketRule.TicketItemIdAsync` 从对应内容读取实际票号。众神之墓分别登记两种票号，共用一次补发。未定义的票号不占独立周期。详见[活动副本门票](../domains/activities/stackable-actions.md#活动副本门票)。
 
 ### 初始化配置（`InitializationSettings`）
 

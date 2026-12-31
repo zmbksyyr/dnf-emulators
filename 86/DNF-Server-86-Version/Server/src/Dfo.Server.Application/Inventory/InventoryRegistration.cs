@@ -61,6 +61,9 @@ internal static class InventoryRegistration
         services.TryAddSingleton<IInventoryContentsEventDomainService, InventoryContentsEventDomainService>();
         services.TryAddSingleton<IDailyRefillRuleService, DailyRefillRuleService>();
         services.TryAddSingleton<IAccountMaterialRuleService, AccountMaterialRuleService>();
+        services.TryAddSingleton<MaterialBalanceDomainService>();
+        services.TryAddSingleton<IMaterialDomainService, MaterialDomainService>();
+        services.AddDomainEvent<MaterialWalletChanged>("inventory.material-wallet-changed", 1);
         services.TryAddSingleton<IItemGrantDomainService, ItemGrantDomainService>();
         services.TryAddSingleton<IItemDeliveryRuleService, ItemDeliveryRuleService>();
         services.TryAddSingleton<IItemDeliveryDomainService, ItemDeliveryDomainService>();
@@ -222,7 +225,6 @@ internal static class InventoryRegistration
         services.TryAddSingleton<IReviveCoinRuleService, ReviveCoinRuleService>();
         services.TryAddSingleton<IReviveCoinQueryDomainService, ReviveCoinQueryDomainService>();
         services.TryAddSingleton<IReviveCoinDomainService, ReviveCoinDomainService>();
-        services.TryAddSingleton<ISkillPointBookRuleService, SkillPointBookRuleService>();
         services.TryAddSingleton<ISkillPointBookDomainService, SkillPointBookDomainService>();
         services.TryAddSingleton<IEquipmentEffectPlanRuleService, EquipmentEffectPlanRuleService>();
         services.TryAddSingleton<ISelectCharacterEntryInventoryDomainService, SelectCharacterEntryInventoryDomainService>();

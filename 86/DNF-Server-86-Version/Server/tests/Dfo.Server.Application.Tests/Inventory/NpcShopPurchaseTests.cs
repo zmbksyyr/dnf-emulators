@@ -99,10 +99,10 @@ public sealed class NpcShopPurchaseTests
     public async Task Extension_ticket_requires_the_supply_vendor_and_guild_leader(
         int npc, byte area, bool isLeader, bool canBuy)
     {
-        const int ticket = GuildDungeonExtensionTicket.ItemId;
+        const int ticket = 987654321;
         const int shopId = 101208;
         using var shop = GuildShop(isLeader);
-        shop.Content.Items[ticket] = shop.Content.Items[5000] with { ItemId = ticket };
+        shop.Content.Items[ticket] = shop.Content.Items[5000] with { ItemId = ticket, IsGuildExtension = true };
         shop.Content.Shops[npc] = new(npc, shopId, [new(null, [ticket])]);
         await shop.Seed(121, 1000, 5, 3);
         TestGameplay.Run(shop.Services, () => shop.Services.GetRequiredService<IOnlineCharacterRuntimeDomainService>()
@@ -469,7 +469,7 @@ internal sealed class ShopFixture : IDisposable
             { ["Database:Path"] = Path.Combine(directory, "shop.db") }).Build();
         var services = new ServiceCollection().AddLogging();
         new InfrastructureModule().ConfigureServices(services, configuration);
-        new PersistenceModule().ConfigureServices(services, configuration);
+        TestSqlite.Configure(services, configuration);
         new ApplicationModule().ConfigureServices(services, configuration);
         new ProtocolModule().ConfigureServices(services, configuration);
         Dfo.Server.Application.Tests.Support.ShopFixtureContent.Register(services);
@@ -616,7 +616,7 @@ internal sealed class ShopFixture : IDisposable
     public int Count(int item) => Scalar($"SELECT COALESCE(SUM(s.count),0) FROM item_slots s JOIN items i ON s.core_uid=i.item_uid WHERE s.owner_scope='character' AND s.owner_id={session.CharacterId.Value} AND substr(hex(i.item_core),3,8)='{Convert.ToHexString(BitConverter.GetBytes(item))}'");
     public int Scalar(string sql)
     {
-        using var db = new SqliteConnection(ConnectionString);
+        using var db = TestSqlite.External(ConnectionString);
         db.Open();
         using var command = db.CreateCommand();
         command.CommandText = sql;
@@ -624,7 +624,7 @@ internal sealed class ShopFixture : IDisposable
     }
     public byte[] StoredCore(int slot, InventoryContainerType container = InventoryContainerType.Main)
     {
-        using var db = new SqliteConnection(ConnectionString);
+        using var db = TestSqlite.External(ConnectionString);
         db.Open();
         using var command = db.CreateCommand();
         command.CommandText = "SELECT i.item_core FROM items i JOIN item_slots s ON s.core_uid=i.item_uid "
@@ -640,7 +640,7 @@ internal sealed class ShopFixture : IDisposable
 
     public void Sql(string sql)
     {
-        using var db = new SqliteConnection(ConnectionString);
+        using var db = TestSqlite.External(ConnectionString);
         db.Open();
         using var command = db.CreateCommand();
         command.CommandText = sql;
@@ -654,7 +654,7 @@ internal sealed class ShopFixture : IDisposable
         using var readOnly = new SqliteConnection(new SqliteConnectionStringBuilder(ConnectionString)
             { Mode = SqliteOpenMode.ReadOnly }.ToString());
         SqliteConnection.ClearPool(readOnly);
-        Directory.Delete(directory, true);
+        TestSqlite.DeleteDirectory(directory, true);
     }
 
     private sealed class SkillPoints : ICharacterSkillPointDomainService

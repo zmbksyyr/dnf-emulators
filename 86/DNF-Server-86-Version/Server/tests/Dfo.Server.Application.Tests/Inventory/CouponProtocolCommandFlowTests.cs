@@ -67,6 +67,7 @@ public sealed class CouponProtocolCommandFlowTests(ITestOutputHelper output)
     [Theory] [InlineData(0,false)] [InlineData(0,true)] [InlineData(1,false)] [InlineData(1,true)] [InlineData(2,false)] [InlineData(2,true)]
     public async Task Actual_action_and_native_commit_failures_confirm_rollback_and_same_frame_can_retry(int branch, bool native)
     {
+        using var commitMode = TestSqlite.NativeCommit(native);
         using var f = await Fixture.Create(branch); var before = Assets(f);
         f.Host.Sql(native
             ? "CREATE TABLE coupon_parent(id INTEGER PRIMARY KEY); CREATE TABLE coupon_child(id INTEGER REFERENCES coupon_parent(id) DEFERRABLE INITIALLY DEFERRED); CREATE TRIGGER coupon_fault AFTER UPDATE OF count ON item_slots BEGIN INSERT INTO coupon_child VALUES(404); END"
@@ -247,7 +248,7 @@ public sealed class CouponProtocolCommandFlowTests(ITestOutputHelper output)
             var trace=given??new Trace();var item=branch==0?490002847:branch==1?2600026:10006007;
             var owner=new CeraShopFixture(questProtocol:true,configure:s=>{
                 var content=new Content();s.AddSingleton<IStackableActionDefinitionSource>(content);s.AddSingleton<IItemUsageRuleSource>(content);
-                s.AddSingleton<IItemUseRuleDefinitionSource>(new FakeItemUseRules((item,ItemUseRules.Potion(0) with { Action = branch == 1 ? "[add fatigue]" : null })));
+                s.AddSingleton<IItemUseRuleDefinitionSource>(new FakeItemUseRules((item,ItemUseRules.Potion(0) with { Action = branch == 0 ? StackableActionDefinition.CharacterEntryAction : branch == 1 ? "[add fatigue]" : null })));
                 s.AddSingleton<IQuestClearCouponRuleService,Selection>();s.AddSingleton<IQuestContentRuleService,Quests>();
                 if(trace.Delivery is {} sender)s.AddSingleton<IOutboundSender>(sender.Recorder);
                 if(branch==0)DomainObserver.Add<IEntryAllowanceItemDomainService>(s,trace);else if(branch==1)DomainObserver.Add<IFatiguePotionDomainService>(s,trace);else DomainObserver.Add<IQuestClearCouponSettlementDomainService>(s,trace);
@@ -270,7 +271,7 @@ public sealed class CouponProtocolCommandFlowTests(ITestOutputHelper output)
         ValueTask<ItemUsageRule?> IItemUsageRuleSource.GetAsync(int id,CancellationToken ct)=>ValueTask.FromResult<ItemUsageRule?>(new(1,10000,true) { CooldownMaintenance = new(true, true, true) });
     }
     private sealed class Selection:IQuestClearCouponRuleService
-    {public bool IsCoupon(int itemId) => itemId == 10_006_007;
+    {
      public ValueTask<IReadOnlyList<int>> SelectAsync(int item,byte level,byte job,byte grow,int? hardcoreMode,IReadOnlyList<ClearedQuest> cleared,DateTimeOffset at,CancellationToken ct)=>ValueTask.FromResult<IReadOnlyList<int>>([101]);}
     private sealed class Quests:IQuestContentRuleService
     {

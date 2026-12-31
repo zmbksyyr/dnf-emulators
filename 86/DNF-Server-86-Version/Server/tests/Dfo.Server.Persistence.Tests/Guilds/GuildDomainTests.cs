@@ -48,7 +48,7 @@ public sealed class GuildDomainTests : IDisposable
 
     public GuildDomainTests()
     {
-        var database = new SqliteDatabase(path, scope);
+        var database = TestSqlite.Open(path, scope);
         store = new SqliteGuildDomainStore(database);
         points = new(database);
         warehouse = new(database);
@@ -222,7 +222,7 @@ public sealed class GuildDomainTests : IDisposable
     public async Task Same_second_rejoin_keeps_guild_history_and_dedupe_keys_but_starts_a_new_personal_ledger()
     {
         var guild = (await Write(() => guilds.CreateAsync(new(11), "Iris", "", default))).Guild!.Value;
-        var database = new SqliteDatabase(path, scope);
+        var database = TestSqlite.Open(path, scope);
         var monthly = new SqliteGuildMonthlyContributionStore(database);
         var daily = new SqliteGuildContributionStore(database);
         var actor = new CharacterId(13);
@@ -277,7 +277,7 @@ public sealed class GuildDomainTests : IDisposable
     public async Task Guild_gift_limits_each_direction_by_local_day_and_preserves_unclaimed_gifts()
     {
         clock.Now = TimeZoneInfo.ConvertTimeToUtc(new DateTime(2026, 11, 26, 23, 59, 59), clock.LocalTimeZone);
-        var database = new SqliteDatabase(path, scope);
+        var database = TestSqlite.Open(path, scope);
         var gifts = new GuildGiftDomainService(store, points, new SqliteGuildAllianceStore(database), new SqliteGuildGiftStore(database),
             benefits, new(economy), clock);
         var first = (await Write(() => guilds.CreateAsync(new(11), "Iris", "", default))).Guild!.Value;
@@ -1214,7 +1214,7 @@ public sealed class GuildDomainTests : IDisposable
         await Write(() => guilds.ApproveAsync(new(11), new(13), default));
         var actor = SelectedSessionIdentity.Create(new(1), new(11), new("leader"), 1, 10001);
         var alt = SelectedSessionIdentity.Create(actor.AccountId, new(13), new("alt"), 2, 10001);
-        var database = new SqliteDatabase(path, scope);
+        var database = TestSqlite.Open(path, scope);
         var packets = new SqliteGuildRedPacketStore(database);
         var wallets = new AccountWalletDomainService(new SqliteAccountTable(database), new AccountWalletRuleService(), scope);
         var config = new GuildRedPacketRules(new Dictionary<int, GuildRedPacketProduct>(), 1, 100, 1);
@@ -1246,15 +1246,16 @@ public sealed class GuildDomainTests : IDisposable
     public async Task Red_packet_quotes_and_purchases_apply_product_rules_before_recording_spending()
     {
         var guild = (await Write(() => guilds.CreateAsync(new(11), "Iris", "", default))).Guild!.Value;
-        var product = new GuildRedPacketProduct(490003263, 75, 100, 5);
+        var product = new GuildRedPacketProduct(9301, 75, 100, 5);
         GuildRedPacketRules? config = new(new Dictionary<int, GuildRedPacketProduct> { [product.ItemId] = product }, 2, 200, 1);
         var purchases = new GuildRedPacketPurchasePolicy(new(TestRequired.Absent<IGuildRedPacketRuleSource>((_, _) => config)),
             new SqliteGuildRedPacketStore(new(path, scope)), store, clock);
-        var item = new CeraShopItemDefinition(product.ItemId, "", CeraShopItemKind.Stackable, 0, false, null, [], [], null, null, []);
+        var item = new CeraShopItemDefinition(product.ItemId, "", CeraShopItemKind.Stackable, 0, false, null, [], [], null, null, [])
+            { IsGuildRedPacket = true };
         var grant = new CeraShopGrant(item, new(1, 99, new(BusinessInventorySpace.Consumable, 0, 1)), 1, 0, 0);
         var charge = new CeraShopCharge(75, 0, 100, CeraShopPaymentMode.Ordinary);
         var quote = new CeraShopQuote([75, 80], [charge, charge with { ProductId = 80 }],
-            [grant, grant with { ExpireDate = 123 }, grant with { Item = item with { ItemId = 99 } }]);
+            [grant, grant with { ExpireDate = 123 }, grant with { Item = item with { ItemId = 490003263, IsGuildRedPacket = false } }]);
         var prepared = purchases.Prepare(quote, clock.Now);
         Assert.Equal(CeraShopPaymentMode.CeraOnly, prepared.Charges[0].Mode);
         Assert.Equal(quote.Charges[1], prepared.Charges[1]);
@@ -1262,6 +1263,7 @@ public sealed class GuildDomainTests : IDisposable
         Assert.Equal(quote.Grants[1..], prepared.Grants[1..].ToArray());
 
         Task<string?> Buy(CeraShopQuote cart) => Write(() => purchases.RecordPurchaseAsync(new(11), cart, clock.Now, default));
+        Assert.Equal("公会红包与商城商品配置不一致。", await Buy(quote with { Charges = [quote.Charges[1]] }));
         Assert.Equal("红包售价与活动配置不一致。", await Buy(quote with { Charges = [charge with { Cera = 99 }] }));
         Assert.Equal("红包售价与活动配置不一致。", await Buy(quote with { Charges = [charge with { Gold = 1 }] }));
         Assert.Equal("公会成员达到 2 人后才能购买红包。", await Buy(quote));
@@ -1449,7 +1451,7 @@ public sealed class GuildDomainTests : IDisposable
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();
-        File.Delete(path);
+        TestSqlite.DeleteFile(path);
     }
 
     private sealed class GuildTestClock : TimeProvider
@@ -1479,6 +1481,6 @@ public sealed class GuildDomainTests : IDisposable
                 [12] = new(12, GuildContentKind.WarehouseExpansion, 8, 5_000),
                 [13] = new(13, GuildContentKind.PartyTeleport, 10, 300),
             },
-            new(169, 60, 60, 60, 60), new(167, 60, 60, 60, 60), 56, new(22, 700_000));
+            new(169, 60, 60, 60, 60), new(167, 60, 60, 60, 60), 56, new(22, 700_000, 9301));
     }
 }

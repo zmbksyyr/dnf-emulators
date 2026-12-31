@@ -102,6 +102,8 @@ internal sealed class BossTowerDomainService(
             || members.Select(x => x.Slot).Distinct().Count() != members.Count) return Refuse("InvalidParty");
         if (!await gate.IsAvailableAsync(GatedContent.Dungeon(BossTowerRuleService.DungeonId), clock.GetUtcNow(), token).ConfigureAwait(false)) return Refuse("ActivityClosed", failure: DungeonEntryFailure.OutsideOpeningHours);
         var definition = await rules.DefinitionAsync(token).ConfigureAwait(false);
+        if (await rules.EntryTicketAsync(definition, token).ConfigureAwait(false) is not { } entryTicket)
+            return Refuse("InvalidTicket", failure: DungeonEntryFailure.ConfigurationInvalid);
         foreach (var candidate in members)
         {
             if (!ValidSession(candidate.Session)) return Refuse("NoSession", candidate.Slot);
@@ -114,7 +116,11 @@ internal sealed class BossTowerDomainService(
         var participants = members.Select(x => new DungeonRunParticipant(x.Session.AccountId, x.Session.CharacterId,
             x.Slot, x.Session == leader)).ToImmutableArray();
         var context = new DungeonEntryContext(definition.Admission.DungeonId, DungeonEntryFacts.None, 0, 0, participants);
-        var options = new DungeonAdmissionOptions { RequireMinimumLevel = true, ConsumesFatigue = false };
+        var options = new DungeonAdmissionOptions
+        {
+            RequireMinimumLevel = true, ConsumesFatigue = false,
+            RequiredItemsOverride = DungeonTicketRuleService.CarriedCost(entryTicket),
+        };
         var decision = await admission.PrepareAsync(context, options, token).ConfigureAwait(false);
         if (decision.Batch is null) return Refuse(decision.Refusal?.Failure.ToString() ?? "AdmissionRefused",
             decision.Refusal?.BlockedSlot, decision.Refusal?.Failure);
@@ -317,6 +323,7 @@ internal sealed class BossTowerDomainService(
         if (run?.Completion is not { Settled: true } || !run.Members.Any(x => x.Session == context.Session && x.IsLeader)) return false;
         if (!await gate.IsAvailableAsync(GatedContent.Dungeon(BossTowerRuleService.DungeonId), clock.GetUtcNow(), token).ConfigureAwait(false)) return false;
         var definition = await rules.DefinitionAsync(token).ConfigureAwait(false);
+        if (await rules.EntryTicketAsync(definition, token).ConfigureAwait(false) is not { } ticket) return false;
         foreach (var member in run.Members)
         {
             if (!ValidSession(member.Session)) return false;
@@ -328,8 +335,8 @@ internal sealed class BossTowerDomainService(
                 BusinessInventorySpace.Material, BusinessInventorySpace.Quest, BusinessInventorySpace.ExpertMaterial })
                 if (store.FindContainer(space, isDefault: true) is { } container)
                     foreach (var item in await container.GetAllAsync(token).ConfigureAwait(false))
-                        if (materialRules.IsConsumable(item, rules.TicketItemId)) held += item.Count;
-            if (held < 1) return false;
+                        if (materialRules.IsConsumable(item, ticket.ItemId)) held += item.Count;
+            if (held < ticket.Count) return false;
         }
         return true;
     }
@@ -337,17 +344,12 @@ internal sealed class BossTowerDomainService(
     private async ValueTask<(ImmutableArray<TowerInventoryUpdate> Updates, int? Gold, QuestProgressSnapshot? QuestProgress)> GrantDropAsync(
         SelectedSessionIdentity session, RolledDrop drop, CancellationToken token)
     {
-        ImmutableArray<TowerInventoryUpdate> updates = [];
-        int? gold = null;
-        if (drop.IsGold) gold = await characters.Get(session.CharacterId).AddGoldAsync(drop.Count, token).ConfigureAwait(false);
-        else
-        {
-            var receipt = await delivery.GrantToInventoryAsync(session.AccountId, session.CharacterId,
-                [new(drop.ItemId, drop.Count) { Durability = drop.Durability }], "领主之塔掉落", token, mailOverflow: true).ConfigureAwait(false);
-            updates = receipt.Inventory.Select(x => new TowerInventoryUpdate(x.Slot, x.Snapshot)).ToImmutableArray();
-        }
+        var receipt = await delivery.GrantToInventoryAsync(session.AccountId, session.CharacterId,
+            [new(drop.ItemId, drop.Count) { Durability = drop.IsGold ? null : drop.Durability }],
+            "领主之塔掉落", token, mailOverflow: true, ItemDeliveryOptions.DungeonReward).ConfigureAwait(false);
+        var updates = receipt.Inventory.Select(x => new TowerInventoryUpdate(x.Slot, x.Snapshot)).ToImmutableArray();
         var report = await quests.ReportAsync(session.AccountId, session.CharacterId, [new QuestHoldingsChanged()], token).ConfigureAwait(false);
-        return (updates, gold, report.NotificationSnapshot);
+        return (updates, receipt.GoldBalance, report.NotificationSnapshot);
     }
 
     private ValueTask<BossTowerActionResult> RewardingMutation(TowerActionContext context,

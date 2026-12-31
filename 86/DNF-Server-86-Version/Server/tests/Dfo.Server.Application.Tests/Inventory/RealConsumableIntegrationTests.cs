@@ -1,4 +1,5 @@
 using Dfo.Server.Application.Tests.Support;
+using Dfo.Server.Protocol.Game.StateSynchronization;
 using System.Buffers.Binary;
 using Dfo.Server.Abstractions.Content;
 using Dfo.Server.Abstractions.Characters;
@@ -28,7 +29,106 @@ public sealed class RealConsumableIntegrationTests
     private static readonly BusinessSlot MainSource = new(BusinessInventorySpace.Consumable, 4);
 
     [PvfTheory]
+    [InlineData(490003405)]
+    [InlineData(490003277)]
+    [InlineData(490001882)]
+    [InlineData(10005931)]
+    [InlineData(7829)]
+    public async Task ExperiencePotionPersistsAcrossDisconnect(int itemId)
+    {
+        using var archive = new Dfo.Server.Infrastructure.Content.PvfArchiveProvider(new());
+        var source = new Dfo.Server.Infrastructure.Content.PvfItemUseRuleDefinitionSource(archive);
+        var rule = Assert.IsType<ItemUseRule>(await source.GetAsync(itemId, default));
+        Assert.Equal(99, rule.CooltimeGroup);
+        Assert.True(rule.CooldownMaintenance.PersistOnServer);
+        Assert.True(rule.ExpBonusRate > 0);
+        Assert.Equal(rule.CooldownMilliseconds, rule.EffectDurationMilliseconds);
+        await using var f = Fixture(source);
+        await f.SeedAsync();
+        var clock = Assert.IsType<AdvanceableTimeProvider>(f.Services.GetRequiredService<TimeProvider>());
+        var runtime = f.Services.GetRequiredService<OnlineCharacterRuntimeDomainService>();
+        var effects = f.Services.GetRequiredService<Dfo.Server.Abstractions.Persistence.ITimedItemEffectTable>();
+        var character = f.Session.CharacterId;
+        var expiry = clock.GetUtcNow().AddMilliseconds(rule.EffectDurationMilliseconds);
+        void Begin() => runtime.Begin(f.Session, new(1, 1, 1), new(1, 1, 0, 0, 0), true, 100);
+        async Task Use(bool commit, ItemUsability status)
+        {
+            await using var tx = f.Scope.Begin();
+            var container = f.Services.GetRequiredService<IBusinessInventorySlotDomainService>().Get(character, MainSource).Container;
+            var item = (await container.GetAsync(MainSource.Index, default))!;
+            var use = await TestEffectFootprints.Run(f.Session, footprint => f.Services
+                .GetRequiredService<IItemUseEffectDomainService>().UseAsync(f.Session, MainSource, item, footprint, default));
+            Assert.Equal(status, use.Status);
+            if (commit) await tx.CommitAsync(default);
+        }
+
+        await TestGameplay.RunAsync(f.Services, async () =>
+        {
+            await SeedSource(f, itemId, InventoryContainerType.Main, 69);
+            Begin();
+            await Use(false, ItemUsability.Allowed);
+            Assert.Empty(await effects.ReadActiveAsync(character, clock.GetUtcNow(), default));
+            Assert.Null(runtime.SpiritPotionOf(character));
+            await Use(true, ItemUsability.Allowed);
+            Assert.True(runtime.EndExact(f.Session));
+            clock.Advance(TimeSpan.FromMinutes(2));
+            var row = Assert.Single(await effects.ReadActiveAsync(character, clock.GetUtcNow(), default));
+            Assert.Equal((itemId, expiry), (row.ItemId, row.ExpiresAt));
+            Assert.Empty(await effects.ReadActiveAsync(new(72), clock.GetUtcNow(), default));
+            var buffs = f.Services.GetRequiredService<IPotionBuffDomainService>();
+            for (var login = 0; login < 2; login++)
+            {
+                Begin();
+                await buffs.RestoreExperienceAsync(f.Session, default);
+                var status = Assert.IsType<SpiritPotionStatus>(runtime.SpiritPotionOf(character));
+                Assert.Equal((rule.ExpBonusRate, expiry), (status.Rate, status.ExpiresAt));
+                Assert.Single(runtime.BenefitsOf(f.Session)!.Read().Active);
+                var inventory = await f.Services.GetRequiredService<ICharacterInventoryEntryDomainService>()
+                    .ReadCurrentAsync(f.Session.AccountId, character, default);
+                var effect = new ItemEffectStateMessage(inventory.ItemValues.Effects);
+                var cooldowns = await f.Services.GetRequiredService<IItemUsageDomainService>()
+                    .GetSnapshotAtAsync(character, clock.GetUtcNow(), default);
+                var cooldown = Assert.Single(ItemUsageCooldownProjection.Snapshot(cooldowns, clock.GetUtcNow()));
+                Assert.Equal(0xAE, effect.Type);
+                Assert.Equal(0xAC, cooldown.Type);
+                Assert.Equal(cooldown.EncodeBody(), effect.EncodeBody());
+                Assert.Equal((itemId, (int)(expiry - clock.GetUtcNow()).TotalSeconds),
+                    (Assert.Single(effect.Entries).ItemId, effect.Entries[0].Value));
+                if (itemId == 10005931 && login == 0)
+                    Assert.Equal("01ABAD980090060000", Convert.ToHexString(effect.EncodeBody()));
+                if (login == 0)
+                {
+                    Assert.True(runtime.EndExact(f.Session));
+                    clock.Advance(TimeSpan.FromSeconds(1));
+                }
+            }
+            await Use(false, ItemUsability.OnCooldown);
+            clock.Advance(expiry - clock.GetUtcNow());
+            Assert.Empty(await effects.ReadActiveAsync(character, clock.GetUtcNow(), default));
+            Assert.Null(runtime.SpiritPotionOf(character));
+            await Use(true, ItemUsability.Allowed);
+            Assert.Equal(0, f.Scalar("SELECT COUNT(*) FROM item_slots WHERE owner_id=71 AND slot_index=69"));
+            Assert.True(runtime.EndExact(f.Session));
+            Begin();
+            await buffs.RestoreExperienceAsync(f.Session, default);
+            Assert.Equal(rule.ExpBonusRate, runtime.SpiritPotionBonusRateOf(character));
+        });
+    }
+
+    [PvfTheory]
     [InlineData(490003164, 1800)]
+    [InlineData(10006487, 1800)]
+    [InlineData(10005909, 1800)]
+    [InlineData(10006075, 1800)]
+    [InlineData(490000113, 1800)]
+    [InlineData(490001415, 1800)]
+    [InlineData(490002087, 1800)]
+    [InlineData(490002492, 1800)]
+    [InlineData(490003223, 1800)]
+    [InlineData(490000028, 900)]
+    [InlineData(490000702, 900)]
+    [InlineData(10099007, 1800)]
+    [InlineData(490003267, 1800)]
     [InlineData(10005376, 1800)]
     [InlineData(10087825, 1800)]
     [InlineData(490003405, 600)]
@@ -68,13 +168,16 @@ public sealed class RealConsumableIntegrationTests
             Assert.Equal(1, SourceCount(f, InventoryContainerType.Main, 69));
             var active = Assert.Single(benefits.Read().Active).Benefit;
             Assert.InRange((active.EndsAt!.Value - clock.GetUtcNow()).TotalSeconds, seconds - 5, seconds);
-            if (itemId is 490003164 or 10005376 or 10087825) Assert.IsType<PreventWeakness>(Assert.Single(active.Effects));
+            if (expectedSeconds > 0 && itemId != 490003405) Assert.IsType<PreventWeakness>(Assert.Single(active.Effects));
             else
             {
                 Assert.True(rule.ExpBonusRate > 0);
                 if (itemId == 490003405) Assert.Equal(2, rule.ExpBonusRate);
                 Assert.Equal(rule.ExpBonusRate, runtime.SpiritPotionBonusRateOf(f.Session.CharacterId));
             }
+            if (itemId is 490001881 or 490003159 || rule.PreventsWeakness)
+                Assert.Empty(await f.Services.GetRequiredService<Dfo.Server.Abstractions.Persistence.ITimedItemEffectTable>()
+                    .ReadActiveAsync(f.Session.CharacterId, clock.GetUtcNow(), default));
             Assert.True(runtime.EndExact(f.Session));
             Assert.Null(runtime.BenefitsOf(f.Session));
         });
@@ -385,8 +488,8 @@ public sealed class RealConsumableIntegrationTests
 
     private static LearningFixture Fixture(IItemUseRuleDefinitionSource? useRules = null) => new(configure: services => {
         services.AddSingleton<IItemPlacementDefinitionSource>(new ConsumablePlacements());
-        services.AddSingleton<IItemUseRuleDefinitionSource>(useRules ?? new FakeItemUseRules((24, ItemUseRules.Potion(0)),
-            (25, ItemUseRules.Potion(0)), (3, ItemUseRules.Potion(0)), (10_006_007, ItemUseRules.Potion(0))));
+        services.AddSingleton<IItemUseRuleDefinitionSource>(useRules ?? new FakeItemUseRules((24, ItemUseRules.Potion(0) with { PetFoodAmount = 30 }),
+            (25, ItemUseRules.Potion(0) with { PetRenameCard = true }), (3, ItemUseRules.Potion(0) with { ResetsSkills = true }), (10_006_007, ItemUseRules.Potion(0))));
         services.AddSingleton<TimeProvider>(new AdvanceableTimeProvider(new(2026, 10, 1, 0, 0, 0, TimeSpan.Zero)));
         services.AddSingleton<ICreatureRuleService>(new PetRules());
         services.AddSingleton<IQuestClearCouponRuleService>(new CouponSelection());
@@ -398,7 +501,9 @@ public sealed class RealConsumableIntegrationTests
             ValueTask.FromResult<ItemPlacement?>(itemId switch
             {
                 24 or 25 => new(7, 1000, new(BusinessInventorySpace.CreatureConsumable, 0, 50)),
-                10008223 or 490003224 or 3 or 8 or 1085 or 2600010 or 490003164 or 10005376 or 10087825 or 490003405 or 490001881 or 490001882 or 490003159 or 490003277
+                10005931 or 7829 or 10008223 or 490003224 or 3 or 8 or 1085 or 2600010 or 490003164 or 10005376 or 10087825 or 490003405
+                    or 10006487 or 10005909 or 10006075 or 490000113 or 490001415 or 490002087
+                    or 490002492 or 490003223 or 490000028 or 490000702 or 10099007 or 490003267 or 490001881 or 490001882 or 490003159 or 490003277
                     or 10002384 or 7432 or 7434 or 7457 or 490003400 or 10_006_007 => new(2, 1000, new(BusinessInventorySpace.Consumable, 0, 55)),
                 63001 => new(5, 1, new(BusinessInventorySpace.CreatureInventory, 0, 139))
                     { WorldClass = ItemWorldClass.Creature },
@@ -454,7 +559,6 @@ public sealed class RealConsumableIntegrationTests
     }
     private sealed class CouponSelection : IQuestClearCouponRuleService
     {
-        public bool IsCoupon(int itemId) => itemId == 10_006_007;
         public ValueTask<IReadOnlyList<int>> SelectAsync(int item, byte level, byte job, byte grow, int? hardcoreMode, IReadOnlyList<ClearedQuest> cleared, DateTimeOffset at, CancellationToken ct) => ValueTask.FromResult<IReadOnlyList<int>>([101]);
     }
     private sealed class CouponContent : IQuestContentRuleService
