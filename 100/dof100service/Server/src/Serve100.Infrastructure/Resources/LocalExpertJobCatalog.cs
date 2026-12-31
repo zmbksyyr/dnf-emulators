@@ -155,6 +155,6 @@ public sealed class LocalExpertJobCatalog:ILocalExpertJobCatalog
         int level=Math.Max(1,(int)CommerceResourceTexts.Number(text,"minimum level",1)),grade=(int)CommerceResourceTexts.Number(text,"grade",0);
         uint rate=CommerceResourceTexts.EquipmentSaleRate(prices);
         return new((int)CommerceResourceTexts.Number(text,"rarity",0),level,CommerceResourceTexts.EquipmentDisassemblyValue(value,rate))
-            {Grade=grade>0?grade:level,Souls=LocalDisassemblyRecipe.Souls(id,text,disjoint)};
+            {Grade=grade>0?grade:level,Souls=LocalDisassemblyRecipe.Souls(id,text,disjoint),Independent=_resources.IndependentReward(id)};
     });
 }

@@ -45,6 +45,7 @@ public static class LocalAssetsModule
                         .Select(LocalSpecialAssetsModule.ItemView).ToArray(),character.Gameplay.SpecialAssets.AvatarExpansion),
                     7=>LocalSpecialAssetsModule.PetBagPacket(character,assets),
                     2=>CargoPacket(assets,2),
+                    12=>CargoPacket(assets,12),
                     _=>BagPacket(assets)
                 };
                 var ack=LocalInventorySortPackets.Accepted(dto.List);

@@ -107,8 +107,8 @@ public static class LocalExileCatalog
                     catch(Exception e) when(e is InvalidDataException or KeyNotFoundException){}
                 }
             }
-            // Keep item weights and rounds from PVF. Both weekly entries can earn rewards.
-            return rewards with {CardLimit=LocalExileRewardRules.WeeklyRewards,BossLimit=LocalExileRewardRules.WeeklyRewards};
+            // Keep item weights, rounds and weekly limits from PVF (CardLimit=double reward list, BossLimit=limit weekly boss reward count).
+            return rewards;
         }
         catch(Exception e) when(e is InvalidDataException or FileNotFoundException or KeyNotFoundException or OverflowException)
         {return null;}

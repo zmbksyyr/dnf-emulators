@@ -283,6 +283,9 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     [JsonIgnore] public Guid WeddingTrialRun {get;init;}
     public LocalFiendPlanet? FiendPlanet {get;init;}
     [JsonIgnore] public LocalBlackCrowEliteTeam? TraceTeam {get;init;}
+    [JsonIgnore] public LocalCompanionTeam? Companions {get;init;}
+    [JsonIgnore] public (byte X,byte Y)? OzmaEgoOrigin {get;init;}
+    [JsonIgnore] public LocalRaidSquadEntry? RaidSquad {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool TitleGmKill {get;init;}
     public LocalDungeonDeathCommand? PendingSirocoDeath {get;init;}
@@ -468,8 +471,18 @@ public sealed record LocalDungeonOutcome(LocalDungeonStatus Result, LocalAccount
 }
 public sealed record LocalDungeonSelectCommand(uint Target) : SessionCommand;
 public sealed record LocalOperationHopeSelectCommand : SessionCommand;
+// 由攻坚目录映射到世界里的真人小队签发，C16 不提供成员和队号。
+public sealed record LocalRaidSquadEntry(uint Team,Guid Instance,byte Squad,ushort Leader,ImmutableHashSet<ushort> Members)
+{
+    public bool Matches(LocalRaidState raid,int count)=>Team==raid.Key&&Instance!=Guid.Empty&&Instance==raid.Instance
+        &&Squad>0&&count is >=2 and <=4&&Members.Count==count&&Members.Contains(Leader)
+        &&raid.PaidEntry==LocalRaid.Ticket(raid)
+        &&(raid is {ValidClassic:true,Classic.Single:false} or {ValidSiroco:true,Siroco:{Single:false,Hard:false}}
+            or {ValidOzma:true,Guide.Normal:true});
+}
 public sealed record LocalDungeonEnterCommand(uint Dungeon, bool NormalOptions, uint QuestHint, bool TrainingOptions=false) : SessionCommand
 {
+    public LocalRaidSquadEntry? RaidSquad {get;init;}
     public LocalSoloLesson? SoloLesson {get;init;}
     public LocalDungeonDefinition? AeternaEntry {get;init;}
     /// <summary>大司祭处的情侣副本，不经过选图界面。</summary>
@@ -482,6 +495,7 @@ public sealed record LocalDungeonEnterCommand(uint Dungeon, bool NormalOptions, 
 public sealed record LocalDungeonLoadedCommand : SessionCommand
 {
     public LocalBlackCrowEliteTeam? TraceTeam {get;init;}
+    public LocalCompanionRoom? CompanionRoom {get;init;}
 }
 /// <summary>
 /// 普通组队副本：队员跟随队长本次已开始的副本。复制队长的副本定义、种子与怪物编号段
@@ -634,20 +648,28 @@ public static class LocalDungeonNavigation
         // A room with blockers needs a clear fact published with the permanent
         // death receipts. Native movement/report fields cannot mint that fact.
         if(LocalOzmaRun.ChariotTransfer(run,x,y))
-            return OrderedRooms(run.Definition!).SingleOrDefault(r=>r.X==x&&r.Y==y&&r.MapId==(x==1?400004356u:400004363u))
+        {
+            uint targetMap=run.Definition!.Id==LocalOzmaRun.AlternateFork
+                ?(x==1?400004356u:400004363u):(x==0?100002873u:100002875u);
+            return OrderedRooms(run.Definition).SingleOrDefault(r=>r.X==x&&r.Y==y&&r.MapId==targetMap)
                 ??throw new InvalidDataException("Ozma chariot destination is missing");
+        }
+        if(LocalOzmaRun.EgoWarp(run,x,y))
+            return OrderedRooms(run.Definition!).SingleOrDefault(r=>r.X==x&&r.Y==y)
+                ??throw new InvalidDataException("Ozma ego destination is missing");
+        if(run.OzmaEgoOrigin!=null)throw new InvalidDataException("Ozma ego return must match its entry room");
         if(room.Monsters.Any(m=>m.BlocksRoom)&&!run.ClearedRooms.Contains((room.X,room.Y)))
             throw new InvalidDataException("The current room has uncommitted blocking spawns");
         if(run.Definition?.Hope is not null)return LocalOperationHope.Destination(run,x,y);
         if(run.Definition is {Id:8508} guild&&x==guild.BossX&&y==guild.BossY&&!LocalGuildDungeon.BothWards(run))
             throw new InvalidDataException("Both guild dungeon wards must be cleared");
         // 只有显式读取 [warp map condition] 的副本（深渊、黑鸦之境）才有传送边。
-        if(run.Definition!.Warps.Any(w=>w.SourceX==room.X&&w.SourceY==room.Y&&w.DestinationX==x&&w.DestinationY==y))
+        if(run.Gate!=LocalOzmaGuide.Gate&&run.Definition!.Warps.Any(w=>w.SourceX==room.X&&w.SourceY==room.Y&&w.DestinationX==x&&w.DestinationY==y))
             return OrderedRooms(run.Definition).Single(r=>r.X==x&&r.Y==y);
         (int exit,int entry)=(x-room.X,y-room.Y) switch {(1,0)=>(1,4),(0,-1)=>(2,8),(-1,0)=>(4,1),(0,1)=>(8,2),_=>(0,0)};
         var target=OrderedRooms(run.Definition!).SingleOrDefault(r=>r.X==x&&r.Y==y);
         if(target is null||exit==0||(room.Gates&exit)==0||(target.Gates&entry)==0)throw new InvalidDataException("No connected ordinary room");
-        if(target.CinematicLayer is {IndependentStage:true}&&!run.Definition.IsBossRoom(target)
+        if(target.CinematicLayer is {IndependentStage:true}&&!run.Definition!.IsBossRoom(target)
             &&run.InitializedLayers.Contains((x,y)))return Stages(target).Last();
         return target;
     }
@@ -748,9 +770,13 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 ||classic==null&&LocalRaid.EntryFlags(character).GetValueOrDefault(siroco?(ushort)12312:(ushort)12422)==0
                 ||classic==null&&!siroco&&!normalOzma&&catalog.OzmaGuideDungeon(raid.Guide.Entrance)?.Id!=raid.Guide.Entrance
                 ||command is LocalDungeonFollowCommand f&&(f.Leader.Gate!=raid.Gate||f.Leader.Definition is not {} followMap
-                    ||!raid.Available(timer.Elapsed(TimeProvider.System)).Contains(followMap.Id))
+                    ||!raid.Available(timer.Elapsed(TimeProvider.System)).Contains(followMap.Id)
+                    ||f.Leader.RaidSquad is not {} squad||!squad.Matches(raid,f.PartyMemberCount)
+                    ||squad.Leader!=f.Leader.CharacterId||!squad.Members.SetEquals(f.PartyActors)
+                    ||!squad.Members.Contains(character.Id)||character.Id==squad.Leader)
                 ||command is LocalDungeonEnterCommand e&&(!e.NormalOptions||!raid.Available(timer.Elapsed(TimeProvider.System)).Contains(e.Dungeon)
                     &&!(run.Phase==LocalDungeonPhase.Loading&&run.Definition?.Id==e.Dungeon&&classic?.Towers?.Visit==run.RunId)
+                    ||e.PartySize>1&&(e.RaidSquad is not {} entering||!entering.Matches(raid,e.PartySize)||entering.Leader!=character.Id)
                     ||classic is {Prey:true,Towers:{} towers}&&(e.PartySize!=1||towers.Owner!=character.Id||raid.PaidEntry!=classic.Ticket)
                     ||classic is {Single:true}&&e.PartySize!=1
                     ||(classic!=null?e.Difficulty is not (0 or 2):siroco?e.Difficulty!=2:normalOzma?!LocalOzmaRun.NormalDifficulty(run,e):e.Difficulty!=0)||e.ChallengeStage!=0||e.QuestHint!=0)
@@ -1210,6 +1236,8 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
                 }
                 if(classic!=null)definition=definition with {ClassicReward=catalog.ClassicPrize(classic.Prey,classic.Single)};
+                // 希洛克目录的基础定义供单人使用，只给已验证的普通攻坚小队扩展本局容量。
+                if(siroco&&enter.PartySize>1)definition=definition with {PartyLimit=4};
                 if(definition.PartyLimit>0&&enter.PartySize>definition.PartyLimit)
                     return Result(LocalDungeonStatus.Rejected,run,reason:"Party exceeds the PVF dungeon limit");
                 if(graveHistory is not null)
@@ -1270,7 +1298,8 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     Room=definition.Start,Visited=ImmutableHashSet.Create((definition.Start.X,definition.Start.Y)),InitializedRooms=ImmutableHashSet<(byte,byte)>.Empty,
                     InCinematicLayer=false,InCinematicPrelude=false,AwaitingEndingLoad=false,EndingActorRemoved=false,TransitionMode=0,LastLayerSequence=null,PendingWisdomLayer=null,InitializedLayers=ImmutableHashSet<(byte,byte)>.Empty,
                     Seed=seed,RequestedDungeon=enter.Dungeon,HopePeriod=null,RubyEntry=null,AbaddonEntry=null,GriefEntry=null,GraveEntry=null,AbaddonClock=null,AbaddonSymbols=0,
-                    SpiritLoadedAtTimestamp=0,SpiritRemainingSeconds=0,SpiritTimedOut=false,SirocoAttempt=sirocoAttempt,TraceTeam=null};
+                    SpiritLoadedAtTimestamp=0,SpiritRemainingSeconds=0,SpiritTimedOut=false,SirocoAttempt=sirocoAttempt,TraceTeam=null,
+                    Companions=null,RaidSquad=enter.RaidSquad};
                 started=LocalWeddingTrial.Bind(character,started,enter.PartySize,quests);
                 // 入图后的 N5 只保留实际地图，后续 C15 才会为出口准备新目标。
                 if(normalOzma)started=started with {Permissions=[definition.Id]};
@@ -1436,6 +1465,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 {
                     // 团本小队共用副本编号，攻坚队按它只记一次通关；普通组队各自结算。
                     RunId=guide?lead.RunId:Guid.NewGuid(),RequestedDungeon=lead.RequestedDungeon,ActorFirst=lead.ActorFirst,RewardLevel=character.Level,
+                    RaidSquad=lead.RaidSquad,
                     PartyMemberCount=follow.PartyMemberCount,PartyActors=follow.PartyActors,PcRoomExpPercent=LocalPcRoomRules.ExpPercent,StartedAtTimestamp=Stopwatch.GetTimestamp(),Room=followDefinition.Start,
                     Visited=ImmutableHashSet.Create((followDefinition.Start.X,followDefinition.Start.Y))
                 };
@@ -1600,6 +1630,8 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     run=run with {InitializedRooms=run.InitializedRooms.Remove((destination.X,destination.Y)),
                         InitializedLayers=run.InitializedLayers.Remove((destination.X,destination.Y))};
                 var changed=run with {Room=destination,SirocoDamage=0,PendingSirocoDeath=null,InCinematicLayer=false,TransitionMode=0,Phase=LocalDungeonPhase.Loading,Visited=run.Visited.Add((destination.X,destination.Y)),PendingBossCleanup=ImmutableDictionary<ushort,LocalDungeonPendingCleanup>.Empty,PendingWisdomLayer=null,AbaddonClock=null};
+                if(LocalOzmaRun.EgoWarp(run,move.X,move.Y))
+                    changed=changed with {OzmaEgoOrigin=run.OzmaEgoOrigin==null?(room.X,room.Y):null};
                 bool hopeCost=run.Definition!.Hope is not null&&LocalOperationHope.Paid(run.Definition,destination);
                 if(assetsStore is not null&&(hopeCost||run.Definition.RoomFatigueCost!=0)&&!run.Visited.Contains((destination.X,destination.Y)))
                 {
@@ -1662,6 +1694,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                             InitializedLayers=run.InitializedLayers.Add((loadedRoom.X,loadedRoom.Y))},true);
                 }
                 var ready=run with {Phase=LocalDungeonPhase.Ready,InitializedRooms=run.InitializedRooms.Add((loadedRoom.X,loadedRoom.Y))};
+                if(run.Phase==LocalDungeonPhase.Loading)ready=LocalCompanionTeam.Load(ready,loaded.CompanionRoom);
                 if(run is {Phase:LocalDungeonPhase.Loading,Gate:LocalDarkDimension.Gate,Definition.Id:LocalDarkDimension.Trace})
                     ready=ready with {TraceTeam=LocalDarkDimension.ObserveTeam(run,loaded.TraceTeam)};
                 if(run.Gate==LocalClassicRaidRun.FiendGate&&run.Phase==LocalDungeonPhase.Loading)

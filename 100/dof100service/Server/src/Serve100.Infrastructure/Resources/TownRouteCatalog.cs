@@ -44,13 +44,13 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
         LocalTownPoint? Gate, int? DungeonGate);
     private sealed record Map(ImmutableDictionary<AreaKey, Permission> Routes,
         ImmutableDictionary<AreaKey, LocalTownPoint> Returns, ImmutableArray<string> Issues, int DeclaredRoutes,
-        ImmutableArray<TownNpcPlacements.Placement> Npcs, bool AirshipRoomMenu, bool DockMenu);
+        ImmutableArray<TownNpcPlacements.Placement> Npcs, bool AirshipRoomMenu, bool DockMenu, LocalTownLayout Layout);
     private sealed record Snapshot(ImmutableDictionary<AreaKey, Area> Areas,
         ImmutableDictionary<string, Map> Maps, ImmutableDictionary<ushort, ImmutableArray<PhaseRule>> Phases,
         ImmutableDictionary<AreaKey, LocalTownPoint> RoomReturns, LocalTownPoint RoomPoint, LocalTownPoint Exit,
         int Towns, int DeclaredAreas, int DeclaredRoutes, ImmutableArray<ResourceProbe> Probes,
         ImmutableArray<TownRoutingGap> Gaps, ImmutableArray<SeriaWarpCatalog.Warp> Warps,
-        TransportMenus Menus);
+        TransportMenus Menus, ImmutableDictionary<AreaKey, LocalTownLayout> ExtraLayouts);
     private sealed class Gaps
     {
         private readonly HashSet<(ushort, ushort, string, string)> _seen = [];
@@ -105,8 +105,9 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
             probes.Add(resources.Probe(index.SourcePath));
             if (index.Entries.Count > MaximumTowns) throw new InvalidDataException("Town index exceeds its entry capacity");
             var definitions = new List<(ushort Town, string Path, string Text)>();
-            // 本版 town.lst 缺少 130–132。原图的 [town movable area] 和成长活动表保留了城镇号。
-            foreach(var (town,path) in new (ushort,string)[]{(130,"town/namelesstown.twn"),(131,"town/chantri_blade.twn"),(132,"town/namelesstown_132.twn")})
+            // 本版 town.lst 缺少 130–133。原图的 [town movable area] 和成长活动表保留了城镇号。
+            foreach(var (town,path) in new (ushort,string)[]{(130,"town/namelesstown.twn"),(131,"town/chantri_blade.twn"),
+                (132,"town/namelesstown_132.twn"),(133,"town/namelesstown_133.twn")})
             {
                 if(index.Entries.ContainsKey(town))continue;
                 string text;
@@ -165,12 +166,12 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
                     throw new InvalidDataException("Town area has an invalid header");
                 var key = new AreaKey(town, (ushort)Number(header.Groups[1].Value));
                 string source=header.Groups[2].Value;
-                string mapPath = Path(source,town==132&&source.StartsWith("Contents/2021/BladeAreaDungeon/Map/Town/",StringComparison.OrdinalIgnoreCase)
+                string mapPath = Path(source,town is 132 or 133&&source.StartsWith("Contents/2021/BladeAreaDungeon/Map/Town/",StringComparison.OrdinalIgnoreCase)
                     ?"Contents":"map",".map");
                 var permissionBlocks = Blocks(body, "permission");
                 if (permissionBlocks.Count > 1) throw new InvalidDataException("Town area has duplicate permissions");
-                Permission permission = town is >=130 and <=132&&permissionBlocks.Count==1
-                    ?BladePermission(town,permissionBlocks[0].Groups[1].Value)
+                Permission permission = town is >=130 and <=133
+                    ?BladePermission(town,permissionBlocks.Count==1?permissionBlocks[0].Groups[1].Value:"")
                     :ReadPermission(permissionBlocks.Count == 0 ? "" : permissionBlocks[0].Groups[1].Value,
                     false, reason => gaps.Add(key, mapPath, reason),key==new AreaKey(82,0),key.Town==97,key==new AreaKey(75,0));
                 if (BareTagCount(body, "permission") != permissionBlocks.Count || BareTagCount(body, "/permission") != permissionBlocks.Count)
@@ -221,6 +222,9 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
         if (mapPaths.Length > MaximumMaps) throw new InvalidDataException("Town map catalog exceeds its entry capacity");
         var maps = new Dictionary<string, Map>(StringComparer.OrdinalIgnoreCase);
         var missing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seriaFloor = new Lazy<ImmutableArray<LocalTownRect>>(() => ReadSeriaFloor(readMap));
+        Map ParseMap(string path, string text, bool homeMap) =>
+            ReadMap(text, homeMap, TownNpcPlacements.IsSeriaTownImport(path, text) ? seriaFloor.Value : []);
         string? roomText = null;
         foreach (string path in mapPaths.Order(StringComparer.OrdinalIgnoreCase))
         {
@@ -229,7 +233,7 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
                 string text = readMap(path);
                 bool homeMap = path.Equals(room.Path, StringComparison.OrdinalIgnoreCase);
                 if (homeMap) roomText = text;
-                maps.Add(path, ReadMap(text, homeMap));
+                maps.Add(path, ParseMap(path, text, homeMap));
             }
             catch (FileNotFoundException) { missing.Add(path); }
         }
@@ -242,6 +246,22 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
                 else foreach (string issue in maps[path].Issues) gaps.Add(area.Key, path, issue);
             }
         var readable = declared.Where(row => maps.ContainsKey(row.Value.Path)).ToImmutableDictionary();
+        // Some maps live at the PVF root or have a separate (r) member.
+        // Read only display geometry here, never add routes or unlock NPCs.
+        var extraLayouts = ImmutableDictionary.CreateBuilder<AreaKey, LocalTownLayout>();
+        foreach (var area in declared.Values.Where(a => missing.Contains(a.Path)))
+        {
+            string path = area.Path;
+            string alternate;
+            if (path.StartsWith("map/CommonMap/", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWith("map/Live/Event/", StringComparison.OrdinalIgnoreCase))
+                alternate = path[4..];
+            else if (path.StartsWith("map/GContents/", StringComparison.OrdinalIgnoreCase))
+                alternate = path.Insert(path.LastIndexOf('/') + 1, "(r)");
+            else continue;
+            try { extraLayouts.Add(area.Key, ParseMap(path, readMap(alternate), false).Layout); }
+            catch (FileNotFoundException) { }
+        }
         int declaredRoutes = 0;
         foreach (var area in declared.Values)
             foreach (string path in area.Phases.Prepend(area.Path).Distinct(StringComparer.OrdinalIgnoreCase))
@@ -278,7 +298,7 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
         var menus=ReadTransportMenus(dock,board,gaps);
         return new(readable, maps.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase), phases.ToImmutableDictionary(),
             returns, room.Gate, exit, towns.Count, declared.Count, declaredRoutes, probes.ToImmutableArray(), gaps.Freeze(), warps,
-            menus);
+            menus, extraLayouts.ToImmutable());
     }
 
     private static ImmutableArray<PhaseRule> ReadPhases(string text, AreaKey key, string path, Gaps gaps)
@@ -366,12 +386,13 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
             except.Distinct().Order().ToImmutableArray(), blocked){Started=started.ToImmutableArray()};
     }
 
-    private static Map ReadMap(string text, bool room)
+    private static Map ReadMap(string text, bool room, ImmutableArray<LocalTownRect> importedFloor)
     {
         Bounded(text);
         var issues = new List<string>();
         var routes = new Dictionary<AreaKey, Permission>();
         var returns = new Dictionary<AreaKey, LocalTownPoint>();
+        var entrances = new List<LocalTownRect>();
         var conflicts = new HashSet<AreaKey>();
         int declared = 0;
         void Add(int town, int area, Permission permission)
@@ -449,7 +470,11 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
                     if (!conditionBoundary)
                     { issues.Add("Ordinary road condition lacks a closing boundary; remaining roads stay closed"); break; }
                     if (row[4] == -1 && row[5] == -1)
-                    { issues.Add("Dungeon selector destination -1/-1 requires its own owner and does not authorize town36"); continue; }
+                    {
+                        AddRectangle(entrances, row[0], row[1], row[2], row[3]);
+                        issues.Add("Dungeon selector destination -1/-1 requires its own owner and does not authorize town36");
+                        continue;
+                    }
                     if (row[4] == -2 && row[5] == -2)
                     { issues.Add("Reserved destination -2/-2 has no confirmed town36 target and stays closed"); continue; }
                     var permission = ReadPermission(conditions, true, issues.Add);
@@ -488,6 +513,8 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
                 var permission = ReadPermission(conditionText, true, issues.Add);
                 if (Number(rect[2]) < 0 || Number(rect[3]) < 0)
                 { declared++; issues.Add("Animated road has a negative rectangle extent and stays closed"); continue; }
+                if (town == -1 && area == -1)
+                    AddRectangle(entrances, Number(rect[0]), Number(rect[1]), Number(rect[2]), Number(rect[3]));
                 Add(town, area, permission);
             }
         }
@@ -500,7 +527,7 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
         if (BareTagCount(text, "import script") > 0)
             issues.Add("Imported map assets are not expanded by the town36 catalog; only explicit source-map road declarations are used");
         return new(routes.ToImmutableDictionary(), returns.ToImmutableDictionary(), issues.Distinct().ToImmutableArray(), declared,
-            TownNpcPlacements.Read(text), HasAirshipRoomMenu(text),HasDockMenu(text));
+            TownNpcPlacements.Read(text), HasAirshipRoomMenu(text),HasDockMenu(text), ReadLayout(text, entrances, importedFloor));
     }
 
     public bool IsRoom(ushort town, ushort area) => new AreaKey(town, area) == Home && Current().Areas.ContainsKey(Home);

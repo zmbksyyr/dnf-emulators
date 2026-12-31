@@ -409,12 +409,22 @@ public static class LocalItemRules
             : row.Attributes.Reinforcement is >0 and <=31 && row.Raw119[10]==row.Attributes.Reinforcement
                 && OrdinaryNew(row with {Attributes=row.Attributes with {Forge=0,Reinforcement=0},Raw119=row.Raw119.SetItem(0x57,0).SetItem(10,0)}));
     // 可堆叠道具没有强化、附魔等装备数据，只要未锁定、数据长度正确即可使用。
-    public static bool OrdinaryNew(LocalItemAsset row)=>row.Template.Kind==LocalItemKind.Stackable
+    public static bool OrdinaryNew(LocalItemAsset row,bool allowTimed=false)=>row.Template.Kind==LocalItemKind.Stackable
         ?!row.Attributes.Locked&&!row.Raw119.IsDefault&&row.Raw119.Length==119
-        :PlainCore(row);
+        :PlainCore(row,allowTimed);
     /// <summary>实例上没有绑定、期限以外的任何附加数据。</summary>
-    public static bool PlainCore(LocalItemAsset row)=>
-        (!(row.Attributes.DisjointRestricted||row.Attributes.BanTransportStone||row.Attributes.EpicExchangeInstance)
+    public static bool PlainCore(LocalItemAsset row,bool allowTimed=false)
+    {
+        bool timed=row.Attributes.ExpiresAt is not null;
+        bool zero=true;
+        if(row.Raw119.Length==119)
+            for(int i=0;i<row.Raw119.Length;i++)
+            {
+                if(i is >=0 and <=9 or 11 or 12)continue;
+                if(allowTimed&&timed&&i is >=56 and <=59)continue;
+                if(row.Raw119[i]!=0){zero=false;break;}
+            }
+        return (!(row.Attributes.DisjointRestricted||row.Attributes.BanTransportStone||row.Attributes.EpicExchangeInstance)
             ||row.Template.Kind is LocalItemKind.Equipment or LocalItemKind.Weapon)
         && !row.Attributes.InitialAmplification&&row.Attributes.MagicSeal is null && row.Attributes.Mythology is null && row.Detail.IsEmpty && row.Attributes.Reinforcement==0
         && row.Attributes.Forge==0 && row.Attributes.AmplificationType==0 && row.Attributes.AmplificationValue==0
@@ -422,13 +432,17 @@ public static class LocalItemRules
         && (row.Attributes.Binding==(row.Template.InitialSealed?1:0) || row.Template.InitialSealed && row.Attributes.Binding==0) && !row.Attributes.Locked
         && row.Raw119.Length==119 && row.Raw119[13]==row.Attributes.Binding
         && (row.Template.CashPackage || row.Template.CashPackageReward || row.Template.PvfGiftItem
-            ? (row.Template.RelativeLifetimeSeconds>0 || row.Template.DailyDeletion || row.Template.WeeklyDeletionDay is not null || row.Template.FatigueTimeMonthlyDeletion
+            ? (allowTimed&&timed ? row.Attributes.ExpiresAt is >0 and <=int.MaxValue
+                : row.Template.RelativeLifetimeSeconds>0 || row.Template.DailyDeletion || row.Template.WeeklyDeletionDay is not null || row.Template.FatigueTimeMonthlyDeletion
                 ? row.Attributes.ExpiresAt is >0 and <=int.MaxValue && (row.Template.ResourceExpiration is null || row.Attributes.ExpiresAt<=row.Template.ResourceExpiration)
                 : row.Attributes.ExpiresAt==row.Template.ResourceExpiration)
                 && (row.Template.ResourceExpiration is >0 and <=int.MaxValue || row.Template.PvfGiftItem && row.Template.ResourceExpiration is null)
                 && BinaryPrimitives.ReadInt32LittleEndian(row.Raw119.AsSpan(56,4))==(row.Attributes.ExpiresAt??0)
                 && row.Raw119.Where((_,index)=>index is not (>=0 and <=9) and not (11 or 12 or 13) and not (>=56 and <=59)).All(value=>value==0)
-            : row.Attributes.ExpiresAt is null && row.Raw119.Where((_,index)=>index is not (>=0 and <=9) and not (11 or 12)).All(value=>value==0));
+            : (row.Attributes.ExpiresAt is null || allowTimed&&row.Attributes.ExpiresAt is >0 and <=int.MaxValue
+                    &&BinaryPrimitives.ReadInt32LittleEndian(row.Raw119.AsSpan(56,4))==(int)row.Attributes.ExpiresAt.Value)
+                && zero);
+    }
 }
 
 public static class LocalAssetMutations

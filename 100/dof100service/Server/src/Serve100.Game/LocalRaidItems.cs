@@ -7,7 +7,7 @@ public enum LocalRaidItemAction { SealCage,FallenGear,QuestEpic,Inscribe }
 public sealed record LocalRaidItemPick(ushort Slot,uint Template);
 /// <param name="Group">轮回印笼为套装编号，任务史诗变换为 epicitemexchange.etc 的能力组。</param>
 public sealed record LocalRaidItemCommand(LocalRaidItemAction Action,ushort Sequence,ImmutableArray<LocalRaidItemPick> Picks,
-    ushort Ticket=0,uint Output=0,uint Group=0):SessionCommand;
+    ushort Ticket=0,uint Output=0,uint Group=0,LocalPotionUseCommand? Use=null):SessionCommand;
 
 /// <summary>黑色大地纹样的三项刻印阶段，顺序同 [add ozma dedicated option] 的序号。</summary>
 public sealed record LocalOzmaPatterns(byte Ruin=0,byte Despair=0,byte Terror=0)
@@ -150,7 +150,9 @@ public static class LocalRaidItemRules
 
         LocalItemAsset Ticket()
         {
-            uint template=inventory.SingleOrDefault(i=>i.Location==0&&i.Slot==request.Ticket)?.Template.TemplateId??0;
+            // C44 携带模板，必须和提交时格子里的实物一致。C507 只发动作和格子。
+            uint template=request.Use?.TemplateId??
+                inventory.SingleOrDefault(i=>i.Location==0&&i.Slot==request.Ticket)?.Template.TemplateId??0;
             var item=LocalUseItemRules.Source(before,request.Ticket,template,now.ToUnixTimeMilliseconds());
             LocalUseItemRules.RequireCharacter(hero,item.Template.MinimumLevel,LocalProgressionRules.MaximumLevel,item.Template.UsableJobs);
             return item;
@@ -188,7 +190,8 @@ public sealed record LocalRaidItemOutcome(LocalAccountSnapshot Account,LocalAsse
     ushort Slot=0,uint Item=0,string? Reason=null,bool LeaseLost=false):IModuleOutcome
 {
     public string Status=>Assets is null?"Rejected":"Applied";
-    public ImmutableArray<IModuleState> StateChanges=>Assets is null?[]:[Account,Assets];
+    public LocalPotionReplay? Replay {get;init;}
+    public ImmutableArray<IModuleState> StateChanges=>Assets is null?[]:Replay is null?[Account,Assets]:[Account,Assets,Replay];
 }
 
 public sealed class LocalRaidItemExecutor(ILocalAssetsStore store,ILocalRaidItemCatalog catalog,ICommandExecutor inner,
@@ -200,18 +203,27 @@ public sealed class LocalRaidItemExecutor(ILocalAssetsStore store,ILocalRaidItem
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         CommandEffect Reject(string reason,bool lost=false)=>new("LocalRaidItem",new LocalRaidItemOutcome(account,Reason:reason,LeaseLost:lost));
         if(!LocalEntryRules.Owns(account,context.SessionId))return Reject("Lease",true);
-        if(!LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))
+        var run=context.Snapshot.Get<LocalDungeonState>();
+        if(!LocalAssetsRules.CanMove(account,run,context.Snapshot.Get<LocalTownRecovery>()))
             return Reject("请在城镇中使用。");
         try
         {
             var before=await store.ReadAssetsAsync(account,token);
             LocalAssetsRules.Validate(before,account);
+            LocalPotionReplay? replay=null;
+            if(request.Use is {} use)
+            {
+                replay=new(LocalPotionRules.Scene(account,run),use,before.Revision,before.AccountRevision);
+                if(replay==context.Snapshot.Get<LocalPotionReplay>())return Reject("该纹样已刻印，请勿重复使用。");
+            }
             var plan=LocalRaidItemRules.Plan(account,before,request,catalog,DateTimeOffset.UtcNow,random??Random.Shared.Next);
             var write=await store.PrepareGameplayChangeAsync(account,before,plan.Character,plan.Assets,token);
             try
             {
                 LocalPreparedGameplayProof.Validate(write,account,before,plan.Character,plan.Assets);
-                var ok=new CommandEffect("LocalRaidItem",new LocalRaidItemOutcome(write.ProposedAccount,before,write.ProposedAssets,plan.Slot,plan.Item));
+                var saved=write.ProposedAssets;
+                var ok=new CommandEffect("LocalRaidItem",new LocalRaidItemOutcome(write.ProposedAccount,before,saved,plan.Slot,plan.Item)
+                    {Replay=replay is null?null:replay with {Revision=saved.Revision,AccountRevision=saved.AccountRevision}});
                 return new("LocalRaidItem",Prepared:new LocalDungeonPreparedEffect(write,ok,Reject("存档写入失败，物品未变动。")));
             }
             catch{write.Dispose();throw;}

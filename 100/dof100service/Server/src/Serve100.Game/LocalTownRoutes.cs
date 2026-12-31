@@ -1,6 +1,13 @@
+using System.Collections.Immutable;
+
 namespace Serve100.Game;
 
 public sealed record LocalTownPoint(ushort Town, ushort Area, ushort X, ushort Y, byte Direction);
+public readonly record struct LocalTownRect(int X,int Y,int Width,int Height);
+public sealed record LocalTownLayout(ImmutableArray<LocalTownRect> Entrances,ImmutableArray<LocalTownRect> Walkable)
+{
+    public static LocalTownLayout Empty {get;}=new([],[]);
+}
 public sealed record LocalSceneTransition(ushort CharacterId, LocalTownPoint From, LocalTownPoint To, bool RoomReturn)
 {
     public byte TransitionKind { get; init; }
@@ -11,6 +18,7 @@ public sealed record LocalSceneTransition(ushort CharacterId, LocalTownPoint Fro
 /// <summary>Resource-backed local routes; unknown resources never grant a route.</summary>
 public interface ILocalTownRoutes
 {
+    LocalTownLayout Layout(ushort town,ushort area,LocalCharacter? character=null)=>LocalTownLayout.Empty;
     bool IsRoom(ushort town, ushort area);
     bool AllowsPosition(ushort town, ushort area, byte level, ushort x, ushort y);
     bool AllowsTransition(LocalTownPoint from, LocalTownPoint to, byte level);

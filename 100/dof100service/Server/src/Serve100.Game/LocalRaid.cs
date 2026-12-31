@@ -17,7 +17,7 @@ public sealed record LocalRaidState(uint Key,LocalRaidOptions? Options) : IModul
     public uint Sanity {get;init;}=100;
     /// <summary>「毁灭」刻印提高的理智上限。以开战时的刻印为准，中途刻印不影响本次攻坚。</summary>
     public uint SanityBonus {get;init;}
-    public uint SanityLimit=>100+SanityBonus;
+    public uint SanityLimit=>(Guide.Normal&&Guide.Cleared.Contains(100000593)?130u:100u)+SanityBonus;
     public ushort GuideDeaths {get;init;}
     public LocalAssetGrant? PaidGuideTicket {get;init;}
     public uint PaidEntry {get;init;}
@@ -73,23 +73,15 @@ public static class LocalRaid
         var quests=character.Gameplay.Quests;
         var flags=quests.Cleared;
         if(LocalOperationHope.StoryEntrance(character))flags=flags.Add(LocalOperationHope.Quest,1);
-        if(character.Level>=100)
+        // 客户端会记住首次 N342 的完成位，等前置交付后再撤销已经太晚。
+        // 满级准入只用于选角与攻坚校验，不能提前完成手册里的剧情。
+        if(!forQuestBook&&character.Level>=100)
         {
-            // 仅在 N21 出现 12312 后撤销虚拟完成已太晚：同次登录中已下发的 1 会让
-            // 客户端不再发 C31。自 12301 的前置满足起就按真实主线投影，选角与准入不变。
-            bool storyWindow=forQuestBook&&(flags.GetValueOrDefault((ushort)12167)!=0
-                ||quests.Active.ContainsKey(12301)||flags.GetValueOrDefault((ushort)12301)!=0
-                ||flags.GetValueOrDefault((ushort)12311)!=0||flags.GetValueOrDefault((ushort)12323)!=0);
-            if(!storyWindow&&!quests.Active.ContainsKey(12312)&&!flags.ContainsKey(12312))flags=flags.Add(12312,1);
-            // 客户端按 12422 的完成标志隐藏夏特利等地的剧情 NPC（100000601 等），
-            // 流放者山脉至奥兹玛主线进行中不能投影虚拟完成，否则任务无法交付。
-            bool exileStory=forQuestBook&&(quests.Active.Keys.Any(IsExileStory)||quests.Cleared.Keys.Any(IsExileStory));
-            if(!exileStory&&!quests.Active.ContainsKey(OzmaFinalQuest)&&!flags.ContainsKey(OzmaFinalQuest))flags=flags.Add(OzmaFinalQuest,1);
+            if(!quests.Active.ContainsKey(12312)&&!flags.ContainsKey(12312))flags=flags.Add(12312,1);
+            if(!quests.Active.ContainsKey(OzmaFinalQuest)&&!flags.ContainsKey(OzmaFinalQuest))flags=flags.Add(OzmaFinalQuest,1);
         }
         return flags;
     }
-    // 12350～12428 的主线及分支；12403～12408 是无主线前置的独立剧情，12422 为终点。
-    private static bool IsExileStory(ushort id)=>id is >=12350 and <=12401 or >=12411 and <=12421 or >=12423 and <=12428;
     public static bool IsClassicGate(int gate)=>gate is LocalClassicRaidRun.FiendGate or LocalClassicRaidRun.PreyGate;
     public static bool IsGate(int gate)=>IsClassicGate(gate)||gate is LocalSirocoRun.Gate or LocalOzmaGuide.Gate;
     public static string ClearKey(LocalDungeonState run)=>IsClassicGate(run.Gate)?LocalClassicRewards.Key(run.RunId):run.Gate==LocalSirocoRun.Gate
@@ -145,11 +137,12 @@ public static class LocalRaid
         bool single=guide?.SingleReady(account,channel,raid)==true;
         if(command.Action==LocalRaidAction.Sanity)
         {
-            if(!single||command.Channel!=raid.Channel||raid.Timer is not {Running:true} timer
+            if(!single&&!normal||command.Channel!=raid.Channel||raid.Timer is not {Running:true} timer
                 ||context.Snapshot.Get<LocalDungeonState>() is not {Gate:LocalOzmaGuide.Gate,Phase:LocalDungeonPhase.Ready,
                     Death:null,DungeonCleared:false,Room:{} room,Definition:{} map} battle
                 ||!battle.Current(account)||!battle.InitializedRooms.Contains((room.X,room.Y))
-                ||!raid.Guide.Open(map.Id,timer.Elapsed(guide!.Time))||command.Argument>=raid.Sanity)return rejected;
+                ||!raid.Guide.Open(map.Id,timer.Elapsed(guide!.Time))||command.Argument>=raid.Sanity
+                    &&!(normal&&raid.Sanity==0&&command.Argument==50&&battle.OzmaEgoOrigin!=null))return rejected;
             return Result(new("Sanity",character,raid.Key,raid with {Sanity=command.Argument},channel));
         }
         bool free=siroco&&guide!.FreeSiroco(account,raid)||single&&guide!.Ready(account,channel,raid)
@@ -314,10 +307,10 @@ public static class LocalRaid
     // 普通与引导共享角色通关次数。首阶段邮件单独去重，不占最终通关名额。
     public static bool CanClear(LocalRaidState raid,LocalAssetsSnapshot assets,DateTimeOffset now)
         =>raid.Classic is {} classic
-            ?!assets.Receipts.ContainsKey(LocalClassicRewards.Daily(classic,now))&&!assets.Receipts.ContainsKey(LocalClassicRewards.Weekly(classic,now,2))
+            ?!assets.Receipts.ContainsKey(LocalClassicRewards.Daily(classic,now))&&!assets.Receipts.ContainsKey(LocalClassicRewards.Weekly(classic,now,LocalClassicRewards.WeeklyLimit(classic)))
             :raid.ValidSiroco
             ?raid.Siroco!.CanClear(assets,now)
-            :!assets.Receipts.ContainsKey(LocalOzmaRun.DailyKey(now))&&!assets.Receipts.ContainsKey(LocalOzmaRun.WeeklyKey(now,2));
+            :!assets.Receipts.ContainsKey(LocalOzmaRun.DailyKey(now))&&!assets.Receipts.ContainsKey(LocalOzmaRun.WeeklyKey(now,LocalOzmaRun.WeeklyLimit));
 
     // 归队进度序列化和失败退票都要保留原票的完整数据，空详情也是已初始化的数组。
     private static LocalAssetGrant PaidTicket(LocalItemAsset ticket)
@@ -335,9 +328,9 @@ public static class LocalRaid
     public static string? AdmissionRefusal(LocalRaidState raid,LocalAssetsSnapshot assets,DateTimeOffset now,bool needsTicket)
     {
         string name=raid.Classic is {} mode?LocalClassicRewards.Name(mode):raid.ValidSiroco?"希洛克攻坚战":"奥兹玛攻坚战";
-        if(assets.Receipts.ContainsKey(raid.Classic is {} weekly?LocalClassicRewards.Weekly(weekly,now,2):raid.ValidSiroco?LocalSirocoRun.WeeklyKey(now,2):LocalOzmaRun.WeeklyKey(now,2)))
+        if(assets.Receipts.ContainsKey(raid.Classic is {} weekly?LocalClassicRewards.Weekly(weekly,now,LocalClassicRewards.WeeklyLimit(weekly)):raid.ValidSiroco?LocalSirocoRun.WeeklyKey(now,LocalSirocoRun.WeeklyLimit):LocalOzmaRun.WeeklyKey(now,LocalOzmaRun.WeeklyLimit)))
             return $"本周的{name}通关次数已用完。";
-        if(raid is {ValidSiroco:true,Siroco.Hard:true}&&assets.Receipts.ContainsKey(LocalSirocoRun.HardWeeklyKey(now)))
+        if(raid is {ValidSiroco:true,Siroco.Hard:true}&&assets.Receipts.ContainsKey(LocalSirocoRun.HardWeeklyKey(now,LocalSirocoRun.HardWeeklyLimit)))
             return "本周的希洛克攻坚战困难模式已经通关过，请下周再来。";
         if(!CanClear(raid,assets,now))return $"今天的{name}通关次数已用完，请明天再来。";
         if(!needsTicket||Tickets(raid,assets,now).Length>0)return null;

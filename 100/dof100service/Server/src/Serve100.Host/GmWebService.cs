@@ -28,7 +28,8 @@ namespace Serve100.Host;
 public sealed partial class GmWebService(string root,string pvfPath,string? profilePath,string database,
     LocalGmOperatorService operators,LocalPvfItemTemplates items,ILocalQuestCatalog quests,ILocalCommerceCatalog commerce,
     ILogger<GmWebService> log,SqliteStateStore? store=null,LocalSkillCatalog? skillCatalog=null,
-    ILocalProgressionCatalog? growthCatalog=null,string? clientRoot=null,ILocalFateCatalog? fates=null) : IHostedService
+    ILocalProgressionCatalog? growthCatalog=null,string? clientRoot=null,ILocalFateCatalog? fates=null,
+    ILocalEquipmentCraftCatalog? equipmentCraft=null) : IHostedService
 {
     // Stable loopback endpoint: the console and an already-open browser tab keep
     // the same address across server restarts. SERVE100_GM_WEB_URL remains an

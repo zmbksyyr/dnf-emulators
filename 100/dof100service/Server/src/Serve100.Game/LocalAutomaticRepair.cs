@@ -21,11 +21,14 @@ public static class LocalAutomaticRepairRules
             ||run is not null&&run.Phase!=LocalDungeonPhase.Idle&&(!run.Current(account)||run.Phase is not (LocalDungeonPhase.Ready or LocalDungeonPhase.Selecting)))
             throw new InvalidDataException("Automatic repair requires a ready ordinary town or dungeon");
         if(account.Premium.Services.Get(6)<=now.ToUnixTimeSeconds())throw new InvalidDataException("Automatic repair entitlement is inactive");
-        var candidates=LocalItemRules.All(before).Where(row=>row.Location is 0 or 3&&row.Template.Kind!=LocalItemKind.Stackable
+        // 参考服 CharStore.DevilService.AutoRepair：只穿戴装备与快捷栏 3..8，
+        // 普通背包中的受损装备不参与自动修复（避免免费清洗包内装备）。
+        var candidates=LocalItemRules.All(before).Where(row=>(row.Location==3||row.Location==0&&LocalItemQuickSlots.Slot(row.Slot))
+            &&row.Template.Kind!=LocalItemKind.Stackable
             &&!row.Template.CharmEnergy&&row.Template.MaximumDurability>0).ToArray();
         // The 100 client requests mode1 only after worn or quick-slot equipment
         // reaches zero. Ordinary damaged bag items alone cannot claim a free use.
-        if(!candidates.Any(row=>row.Attributes.Durability==0&&(row.Location==3||row.Location==0&&row.Slot<9)))
+        if(!candidates.Any(row=>row.Attributes.Durability==0))
             return new(request,run,now,character,before,[],catalog);
         // 没有修理价的装备跳过，不连累其他装备。
         var targets=candidates.Where(row=>row.Attributes.Durability<row.Template.MaximumDurability

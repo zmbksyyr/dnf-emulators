@@ -44,7 +44,7 @@ public static class LocalAeternaModule
         // 客户端按新格式发送时，正文前另有 13 字节公共头。
         foreach(var (op,length) in new (ushort,int)[]{(1858,4),(1859,1),(1860,1),(1861,3),(1862,8)})
         {
-            var action=new Action(catalog,length);
+            var action=new Action(catalog,length,party);
             BodyProbes.Register(op,action);
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),action);
         }
@@ -226,7 +226,7 @@ public static class LocalAeternaModule
         }
     }
 
-    private sealed class Action(LocalDungeonCatalog catalog,int length):IFrameHandler,IBodyProbe
+    private sealed class Action(LocalDungeonCatalog catalog,int length,LocalPartyWorld? party):IFrameHandler,IBodyProbe
     {
         public bool Accepts(WirePacket packet)=>packet.Body.Length==length||packet.Body.Length==length+13;
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
@@ -323,6 +323,7 @@ public static class LocalAeternaModule
                 },failed?.Reason??result.Status);
             }
             lock(view)view.Field=view.Field!.Consume(id,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            if(party is not null)await party.SetInDungeonAsync(context.Session,true,token);
             await Send(context,packet.Sequence,1,1858,[1,0,0,0,0,255,255,255,255],token);
             await FieldAsync(context,packet.Sequence,view,token);
             // C1858 从城镇直接入场，没有 C15 的场景准备；缺 N27 时客户端停在城镇场景无法加载地图。

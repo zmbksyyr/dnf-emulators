@@ -30,7 +30,7 @@ public sealed partial class GmWebService
         try
         {
             var reply=await operators.GrantWebMailAsync(new LocalGmMailGrantCommand(row.Account,(ushort)id,(uint)mail.ItemId,(uint)mail.Count,
-                operation,"网页 GM 发放",mail.Reinforcement,mail.Forging,mail.Amplification),token);
+                operation,"网页 GM 发放",mail.Reinforcement,mail.Forging,mail.Amplification,mail.EnchantLevel),token);
             if(reply.Status is "Granted" or "Replay")
             {
                 if(!reply.ReadBack||reply.MailGrant is not {} grant)

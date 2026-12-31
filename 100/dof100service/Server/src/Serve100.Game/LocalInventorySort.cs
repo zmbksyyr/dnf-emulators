@@ -43,7 +43,7 @@ public static class LocalInventorySortRules
     }
     private static void ValidateOrder(LocalInventorySortCommand command)
     {
-        bool valid=command.List==2?command.Order==0:command.List==0&&command.Category switch
+        bool valid=command.List is 2 or 12?command.Order==0:command.List==0&&command.Category switch
         {
             1=>command.Order is 0 or 1 or 2 or 3,
             2=>command.Order is 0 or 3 or 4,
@@ -98,6 +98,11 @@ public static class LocalInventorySortRules
     {
         LocalAssetsRules.Validate(before,account);
         ValidateOrder(command);
+        if(command.List==12)
+        {
+            if(command.Category!=20||before.AccountCargoCapacity==0)throw new InvalidDataException("Account cargo sort category or capacity is not supported");
+            return CompactVault(account,before);
+        }
         if(command.List is not (0 or 2))throw new InvalidDataException("Inventory sort container is not supported");
         ushort first,last;
         if(command.List==2)
@@ -130,9 +135,12 @@ public static class LocalInventorySortRules
         var selected=all.Where(row=>row.Location==command.List&&row.Slot>=first&&row.Slot<=last).OrderBy(row=>row.Slot).ToArray();
         if(command.List==0&&selected.Any(row=>row.Template.FirstBagSlot!=first||row.Template.LastBagSlot!=(command.Category==9?360:first+55)||LocalSharedMaterialRules.IsShared(row)))
             throw new InvalidDataException("Inventory sort contains an incompatible category");
-        var occupied=selected.Where(row=>row.Attributes.PinnedForSort).Select(row=>row.Slot).ToHashSet();
+        // 成品服差分（144）：账号金库整理会把锁定物品一起压紧，锁标记保留；
+        // 普通背包/个人仓库仍按锁定位钉住（本次只有金库有对拍证据）。
+        bool pinLocked=command.List!=12;
+        var occupied=pinLocked?selected.Where(row=>row.Attributes.PinnedForSort).Select(row=>row.Slot).ToHashSet():new HashSet<ushort>();
         var destinations=new Dictionary<Guid,ushort>();int slot=first;
-        foreach(var row in OrderOrdinary(selected.Where(row=>!row.Attributes.PinnedForSort),command,catalog))
+        foreach(var row in OrderOrdinary(pinLocked?selected.Where(row=>!row.Attributes.PinnedForSort):selected,command,catalog))
         {
             while(occupied.Contains(checked((ushort)slot)))slot++;
             if(slot>last)throw new InvalidDataException("Inventory sort exceeds category capacity");

@@ -65,6 +65,7 @@ public sealed partial class GmWebService
             edit=edit with {SkinWeapon=weapon};
         }
         if(Arg("avatarAbility",0,254) is {} ability)edit=edit with {AvatarAbility=(byte)ability};
+        if(Arg("enchantLevel",0,255) is {} enchantLevel)edit=edit with {EnchantLevel=(byte)enchantLevel};
         if(action is not ("add" or "replace" or "update" or "move" or "copy" or "delete" or "unlock" or "unequip")
             ||action=="add"&&rows.Count!=0||action!="add"&&rows.Count==0
             ||(action is "add" or "replace")!=(!ids.IsEmpty)
@@ -139,6 +140,24 @@ public sealed partial class GmWebService
                     edit=edit with {AmplificationValue=value};
                 }
             }
+            if(equipmentCraft is not null && edit.Action=="add" && edit.ItemIds.Length==1
+                && edit.Templates.TryGetValue(edit.ItemIds[0],out var candidate) && candidate.Kind==LocalItemKind.Stackable)
+            {
+                var enchant=equipmentCraft.FindEnchant(candidate.TemplateId);
+                if(enchant is not null && !enchant.UpgradeLevels.IsDefaultOrEmpty)
+                {
+                    byte level=edit.EnchantLevel ?? enchant.UpgradeLevels.Max();
+                    if(!enchant.UpgradeLevels.Contains(level))
+                        throw new InvalidDataException("宝珠等级不在可用范围内。");
+                    var template=candidate;
+                    if(level>0)template=template with {StackLimit=1,EnchantStageLimit=enchant.UpgradeLevels.Max()};
+                    edit=edit with {EnchantLevel=level,Templates=edit.Templates.SetItem(candidate.TemplateId,template)};
+                }
+                else if(edit.EnchantLevel is not null)
+                    throw new InvalidDataException("该物品不支持附魔等级。");
+            }
+            else if(edit.EnchantLevel is not null)
+                throw new InvalidDataException("仅单件发放的附魔宝珠支持宝珠等级。");
             return edit;
         }
         finally{prepareGate.Release();}

@@ -177,14 +177,14 @@ window.GmSend = (() => {
             : reply?.queued ? "等待投递" : "群发完成";
         message(text, tone, title);
     }
-    async function sendBroadcast(item, count) {
+    async function sendBroadcast(item, count, enchantLevel = null) {
         const requestedScope = scope;
         const targets = scopeCounts()[requestedScope] || 0;
         if (!targets) {
             message(requestedScope === "online" ? "当前没有在线角色。" : "当前没有可发送的角色。", "warning", "没有目标");
             return false;
         }
-        const who = selected, target = identity(who), key = JSON.stringify(["broadcast", requestedScope, item.id, count]);
+        const who = selected, target = identity(who), key = JSON.stringify(["broadcast", requestedScope, item.id, count, enchantLevel]);
         if (preflights.has(key)) return false;
         preflights.add(key);
         let info;
@@ -217,7 +217,9 @@ window.GmSend = (() => {
         busy = true;
         lock();
         try {
-            const reply = await api("mail-broadcast", {requestId, itemId:item.id, count, scope:requestedScope}, 120000);
+            const body = {requestId, itemId:item.id, count, scope:requestedScope};
+            if (enchantLevel != null) body.enchantLevel = enchantLevel;
+            const reply = await api("mail-broadcast", body, 120000);
             if (!reply.failed) broadcastRequests.delete(key);
             announceBroadcast(reply, item.name, count, scopeNames[requestedScope]);
             return true;
@@ -237,7 +239,7 @@ window.GmSend = (() => {
         return !!selected && !busy && !GmOperationActivity.pending() &&
             (autoBag() ? onlineAdminReady || onlineMailReady : onlineMailReady);
     }
-    async function sendStackable(item, count, quick = null) {
+    async function sendStackable(item, count, quick = null, enchantLevel = null) {
         const preferBag = autoBag(), requestedScope = scope;
         if (!canSend()) {
             message(!selected ? "请先选择角色。" : "当前无法发送，请检查服务和进行中的操作。", "warning");
@@ -247,11 +249,11 @@ window.GmSend = (() => {
             message("请选择有效物品，数量为 1 至 100 万的整数。", "warning");
             return false;
         }
-        if (!quick && scope !== "current") return sendBroadcast(item, count);
+        if (!quick && scope !== "current") return sendBroadcast(item, count, enchantLevel);
         const recipient = () => quick ? GmTarget.resolveQuick(quick) : selected;
         const target = quick ? quick.key : identity(selected);
         const unchanged = () => scope === requestedScope && identity(recipient()) === target && preferBag === autoBag();
-        const checkKey = JSON.stringify([target, item.id, count]);
+        const checkKey = JSON.stringify([target, item.id, count, enchantLevel]);
         if (preflights.has(checkKey)) return false;
         preflights.add(checkKey);
         let info;
@@ -270,7 +272,7 @@ window.GmSend = (() => {
         }
         // 仅快捷档位截到模板上限。请求去重和回执均使用实际发放量。
         if (quick && info?.maximumCount > 0) count = Math.min(count, info.maximumCount);
-        const who = recipient(), key = JSON.stringify([who.id,item.id,count]);
+        const who = recipient(), key = JSON.stringify([who.id,item.id,count,enchantLevel]);
         const special = ["creature","talisman"].includes(info?.grant);
         // 未决请求先续发原路由：入包结果未知时不能改发邮件，回退邮件未确认时不能再尝试入包。
         const pendingBag = directRequests.has(key), pendingMail = stackRequests.has(key);
@@ -299,7 +301,8 @@ window.GmSend = (() => {
                     special ? info.grant : "manage-items";
                 if (!directRequests.has(key)) {
                     const payload = route === "manage-items"
-                        ? await GmTarget.inventoryGrant(base, {action:"add", itemId:item.id, count, destination:0, autoBag:!special}, who)
+                        ? await GmTarget.inventoryGrant(base, {action:"add", itemId:item.id, count, destination:0, autoBag:!special,
+                            ...(enchantLevel == null ? {} : {enchantLevel})}, who)
                         : {itemIds:[item.id], value:count, revision:who.revision};
                     if (!unchanged()) throw Error("收件角色或发送方式已变化，本次未发送。");
                     directRequests.set(key, {...payload, requestId:crypto.randomUUID()});
@@ -328,7 +331,9 @@ window.GmSend = (() => {
             }
             if (!stackRequests.has(key)) stackRequests.set(key, crypto.randomUUID());
             try {
-                const reply = await api(base + "stackable-mail", {itemId:item.id, count, requestId:stackRequests.get(key)});
+                const body = {itemId:item.id, count, requestId:stackRequests.get(key)};
+                if (enchantLevel != null) body.enchantLevel = enchantLevel;
+                const reply = await api(base + "stackable-mail", body);
                 stackRequests.delete(key);
                 await afterMailDelivery(who, item.name, count, reply, bag ? "背包无法容纳，已自动改发邮件。" : "");
                 return true;

@@ -76,7 +76,8 @@ public static partial class LocalRaidPackets
     public static byte[] Removed(uint key)=>new PacketWriter(8).U32(Key(key)).U32(1).Bytes();
     public static byte[] ClearedState()=>[0,0xFF];
     // CH78 C1898 reports the remaining gauge (99, 97, 96), not the amount lost.
-    public const uint MaximumSanity=170;
+    // 普通攻坚通关 100000593 后全团上限 130，个人三级纹样再加 70。
+    public const uint MaximumSanity=130+70;
     public static byte ReadGuideSanity(ReadOnlySpan<byte> body)
     {
         if(body.Length is not (1 or 8)||body[0]>MaximumSanity||body[1..].IndexOfAnyExcept((byte)0)>=0)

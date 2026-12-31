@@ -4,6 +4,8 @@ namespace Serve100.Protocol;
 
 public readonly record struct LocalSelfLoopRequest(Guid Id,uint Offer,uint Version,uint Times);
 public readonly record struct LocalSelfLoopPick(uint Key,uint Version,uint Times);
+public enum LocalShortcutAction : byte {Pickup=1,Sell=2,Disjoint=3,Left=4,Right=5,Up=6,Down=7}
+public readonly record struct LocalShortcutRequest(uint Id,LocalShortcutAction Action,byte Mask,byte PetMask);
 /// <summary>原版商店窗口里的一格。Manage 为真时点“购买”是管理操作，不是兑换。Name 为空就用物品自己的名字。</summary>
 public sealed record LocalSelfLoopRow(bool Manage,uint Key,uint Version,uint Item,string Name="",uint Gold=0,uint Material=0,uint MaterialCount=0)
 {
@@ -20,6 +22,8 @@ public static class LocalSelfLoopPackets
     public const int PingLength=8;
     public const uint BindMagic=0x31424C53; // "SLB1"
     public const int BindLength=8;
+    public const uint ShortcutMagic=0x31414C53; // "SLA1"
+    public const int ShortcutLength=12;
     public const uint WarpMagic=0x31574C53; // "SLW1"
     public const int WarpLength=20;
     public const uint ExchangeMagic=0x31584C53; // "SLX1"
@@ -45,6 +49,19 @@ public static class LocalSelfLoopPackets
     {
         if(body.Length!=BindLength||!IsBind(body))throw new ProtocolException("Invalid self-loop bind");
         return BinaryPrimitives.ReadUInt32LittleEndian(body[4..]);
+    }
+    /// <summary>连接内递增的请求号、动作、普通装备和宠物装备品质掩码、保留零。身份和目标物品均由服务端决定。</summary>
+    public static bool IsShortcut(ReadOnlySpan<byte> body)=>Is(body,ShortcutMagic);
+    public static LocalShortcutRequest ReadShortcut(ReadOnlySpan<byte> body)
+    {
+        if(body.Length!=ShortcutLength||!IsShortcut(body)||body[11]!=0)
+            throw new ProtocolException("Invalid shortcut request");
+        uint id=BinaryPrimitives.ReadUInt32LittleEndian(body[4..]);
+        var action=(LocalShortcutAction)body[8];
+        if(id==0||!Enum.IsDefined(action)
+            ||action is not (LocalShortcutAction.Sell or LocalShortcutAction.Disjoint)&&(body[9]!=0||body[10]!=0))
+            throw new ProtocolException("Invalid shortcut action or grades");
+        return new(id,action,body[9],body[10]);
     }
     /// <summary>地图瞬移：U32 标识、U32 城镇、U32 区域、U32 横坐标、U32 纵坐标，都是客户端世界地图上点选的结果。</summary>
     public static bool IsWarp(ReadOnlySpan<byte> body)=>Is(body,WarpMagic);
@@ -80,6 +97,7 @@ public static class LocalSelfLoopPackets
         if(IsExchange(body))ReadExchange(body);
         else if(IsPick(body))ReadPick(body);
         else if(IsBind(body))ReadBind(body);
+        else if(IsShortcut(body))ReadShortcut(body);
         else if(IsWarp(body))ReadWarp(body);
         else if(!IsOpen(body))ReadPing(body);
         else if(body.Length!=OpenLength)throw new ProtocolException("Invalid self-loop open");

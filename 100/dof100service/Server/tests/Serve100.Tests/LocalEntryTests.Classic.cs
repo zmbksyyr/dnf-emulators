@@ -158,7 +158,7 @@ internal static partial class LocalEntryTests
         var raid=owner.Snapshot.Get<LocalRaidState>()!;
         var cleared=raid with {Classic=raid.Classic!.Clear(dungeon,active.RunId,raid.Timer!.Reported)};
         var document=LocalRaidModule.SerializeProgress(channel,cleared,
-            [("local",new(selected.Id,selected.Name,selected.Job,selected.Gameplay.Progression.GrowType,selected.Level),1,Guid.Empty)]);
+            [("local",new(selected.Id,selected.Name,selected.Job,selected.Gameplay.Progression.GrowType,selected.Level),1,Guid.Empty,0)]);
         var restored=LocalRaidModule.DeserializeProgress(document,TimeProvider.System)!.Value.State;
         Check.Equal(active.RunId,restored.LastRun);
         Check.True(restored.Classic!.Cleared.Contains(dungeon));

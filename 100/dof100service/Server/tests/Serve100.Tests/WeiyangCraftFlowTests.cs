@@ -182,5 +182,51 @@ internal static class WeiyangCraftFlowTests
         var cold=await store.ReadWeiyangAsync(Owner(),false,default);
         Check.Bytes(updated.Core.ToArray(),cold.Tickets.Single().Core.ToArray());
         Check.True(Assets().Gold==gold-10000&&Count(soul)==101&&Count(essence)==3);
+
+        // 普通频道的未央幻境与 CH.69 都有怀隐。分解两种玉共用 C26，合成、司南仍受原场景限制。
+        context=context with {ChannelId=19};
+        async Task Visit(ushort townId)
+        {
+            var owner=Owner();
+            var actor=owner.Selected! with {Town=townId,Area=0,X=679,Y=232,Revision=owner.Selected!.Revision+1};
+            using(var move=await store.PrepareSaveAsync(owner,owner with {Selected=actor,Characters=[actor]},false,default))
+            {move.Commit();owner=move.Proposed;}
+            await session.SubmitAsync(new Seed(owner,await store.ReadAssetsAsync(owner,default)));
+        }
+        Add(47,8,jade);Add(47,101,400410000);
+        var batch=new PacketWriter().U8(47).U16(ushort.MaxValue).U32(400001114).U8(2).U16(8).U16(101).Raw(new byte[108]).Bytes();
+        await Visit(38);
+        Check.Equal("Scene",(await Send(26,batch)).Detail);
+        Check.Bytes([0,20,0],frames.Single().Body);
+        await Visit(125);
+        Check.Equal("Scene",(await Send(1784,seal)).Detail);
+        var badNpc=(byte[])batch.Clone();Array.Clear(badNpc,3,4);
+        Check.Equal("Npc",(await Send(26,badNpc)).Detail);
+        Sql("UPDATE native_weiyang_instance SET locked=1 WHERE list=47 AND slot=101");
+        Check.Equal("Invalid",(await Send(26,batch)).Detail);
+        Check.Bytes([0,20,0],frames.Single().Body);
+        Sql("UPDATE native_weiyang_instance SET locked=0 WHERE list=47 AND slot=101");
+        rows=await Run(26,batch,14,13,26);
+        Check.True(!rows.Any(x=>x.List==47&&x.Slot is 8 or 101)&&Count(soul)==104&&Count(essence)==6);
+        Check.True(frames[0].Body[0]==47&&frames[1].Body[0]==0&&frames[2].Body[9]==2);
+        Check.Equal("Invalid",(await Send(26,batch)).Detail);
+        Check.True(Count(soul)==104&&Count(essence)==6&&Assets().Gold==gold-10000);
+
+        // 第一件可叠入辟邪玉魂，第二件玉荣精华无空格，整批应保留，只有此时返回空间不足。
+        var stack=Assets().Items.Single(x=>x.Template.TemplateId==essence);
+        var page=stack.Template;
+        int capacity=LocalItemRules.GrantLastSlot(page,Assets())-LocalItemRules.GrantFirstSlot(page)+1;
+        var fillers=Enumerable.Range(0,capacity-1).Select(i=>
+            new LocalAssetGrant(page with {TemplateId=(uint)(70000+i)},1,new(0,0))).ToImmutableArray();
+        var full=LocalAssetMutations.PlanChange(Owner(),Assets(),[new(stack.InstanceId,stack.Count,stack)],fillers,new());
+        using(var save=await store.PrepareGameplayChangeAsync(Owner(),Assets(),Owner().Selected!,full,default))
+        {save.Commit();await session.SubmitAsync(new Seed(save.ProposedAccount,save.ProposedAssets));}
+        Add(47,8,jade);Add(47,101,400410000);
+        var packed=await store.ReadWeiyangRowsAsync(Owner(),true,default);
+        Check.Equal("FullBag",(await Send(26,batch)).Detail);
+        Check.Bytes([0,4,0],frames.Single().Body);
+        var retained=await store.ReadWeiyangRowsAsync(Owner(),true,default);
+        Check.True(packed.Rows.Length==retained.Rows.Length&&packed.Rows.All(x=>retained.Rows.Any(x.Same)));
+        Check.True(LocalItemRules.SameAssets(packed.Assets!,retained.Assets!)&&Count(soul)==104&&Count(essence)==0);
     }
 }

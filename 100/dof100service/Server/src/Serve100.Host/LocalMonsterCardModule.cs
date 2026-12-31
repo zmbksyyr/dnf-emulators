@@ -24,7 +24,7 @@ public static class LocalMonsterCardModule
             try{request=bind?LocalMonsterCardPackets.ReadBind(packet.Body):LocalMonsterCardPackets.Read(packet.Body);}
             catch(ProtocolException ex)
             {
-                await Send(1,packet.Opcode,LocalEntryPackets.Failure(20));
+                await Send(1,packet.Opcode,LocalEntryPackets.Failure(19));
                 return new("LocalMonsterCardRejected",ex.Message);
             }
             var effect=await context.Session.SubmitAsync(new LocalMonsterCardCommand(packet.Sequence,request.Source,request.Picks){Bind=bind},token);
@@ -43,7 +43,12 @@ public static class LocalMonsterCardModule
             }
             else
             {
-                await Send(1,packet.Opcode,LocalEntryPackets.Failure(20));
+                // C595: max-stage/guaranteed target is native error 13; missing/invalid
+                // material or source is the generic 19. C406 empty probes are also 19.
+                // Error 20 has no client message and surfaces as "undefined error".
+                ushort error=packet.Opcode==LocalMonsterCardPackets.Upgrade
+                    &&result.Reason==LocalMonsterCardRules.MaxStageReason?(ushort)13:(ushort)19;
+                await Send(1,packet.Opcode,LocalEntryPackets.Failure((byte)error));
                 if(result.Result==LocalMonsterCardStatus.Replay&&result.Assets is {} current)await Send(0,13,LocalAssetsModule.BagPacket(current));
                 if(bind&&result.Reason==LocalMonsterCardRules.TowerUnavailable)
                     await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine(LocalMonsterCardRules.TowerUnavailable));

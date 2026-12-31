@@ -221,8 +221,8 @@ static void poll_hotkeys(void) {
     }
 }
 
-// ---- 便利功能：请求本机服务端 ------------------------------------------------------
-// 管道收发会等待，放在单独线程，不占用游戏线程和界面线程。
+// 仅本机调试版清房使用管道。玩家版的动作与登录角色共用游戏连接。
+#ifndef DNF_ASSIST
 static bool shortcut_call(const char* request, std::string& reply) {
     HANDLE pipe = INVALID_HANDLE_VALUE;
     for (int i = 0; i < 20 && pipe == INVALID_HANDLE_VALUE; ++i) {
@@ -244,6 +244,7 @@ static bool shortcut_call(const char* request, std::string& reply) {
     CloseHandle(pipe);
     return reply.find('\n') != std::string::npos;
 }
+#endif
 static void open_shop(LONG page) { // 1 商店 2 回收
     if (!shop_locate()) { show_tip(L"这个客户端版本不支持自循环商店，已停用。"); return; }
     if (!ensure_tick_hook()) { show_tip(L"没有找到游戏窗口。"); return; }
@@ -261,27 +262,35 @@ static DWORD WINAPI shortcut_worker(void*) {
         WaitForSingleObject(g_sc_event, INFINITE);
         if (LONG page = InterlockedExchange(&g_shop_open, 0)) open_shop(page);
         int a = g_sc_action; if (a < 0) continue;
-        if (a == A_CLEAR) { // 先让客户端按正常流程杀（有掉落），剩下的再由服务端清
-            InterlockedExchange64(&g_clear_until, (LONG64)GetTickCount64() + 1500);
-            Sleep(2000);
-        }
-        char request[60], masks[16] = "", mark[24] = "";
-        if (a == A_SELL || a == A_DISJOINT) { int at = a == A_SELL ? 0 : 2; snprintf(masks, sizeof(masks), " %ld %ld", g_masks[at], g_masks[at + 1]); }
-        if (client_bind()) snprintf(mark, sizeof(mark), " #%lu", (unsigned long)GetCurrentProcessId());
-        snprintf(request, sizeof(request), "%ls%s%s\n", g_actions[a].verb, masks, mark);
 #ifdef DNF_ASSIST
-        if (a == A_DISJOINT) result_keep();
-#endif
+        // LocalShortcutAction: 1 拾取，2 出售，3 分解，4–7 左右上下。保留字节始终为零。
+        if (a >= A_PICKUP && a <= A_DOWN) {
+            uint32_t mask = 0, pet = 0;
+            if (a == A_SELL || a == A_DISJOINT) {
+                int at = a == A_SELL ? 0 : 2;
+                mask = g_masks[at] & 255; pet = g_masks[at + 1] & 255;
+            }
+            if (a == A_DISJOINT) result_keep();
+            client_shortcut((uint32_t)(a - A_PICKUP + 1), mask, pet);
+        }
+#else
+        if (a != A_CLEAR) { InterlockedExchange(&g_sc_action, -1); continue; }
+        // 先让客户端按正常流程杀（有掉落），剩下的再由本机服务端清。
+        InterlockedExchange64(&g_clear_until, (LONG64)GetTickCount64() + 1500);
+        Sleep(2000);
+        char request[60], mark[24] = "";
+        if (client_bind()) snprintf(mark, sizeof(mark), " #%lu", (unsigned long)GetCurrentProcessId());
+        snprintf(request, sizeof(request), "clear%s\n", mark);
         std::string reply;
         if (!shortcut_call(request, reply)) log_line("shortcut %ls: no reply from the local server", g_actions[a].verb), show_tip(L"没有连上本机服务端，请确认服务端已更新并在本机运行。");
         else {
             size_t tab = reply.find('\t'), end = reply.find('\n');
-            bool good = reply.compare(0, 3, "ok\t") == 0;
             std::string text = tab == std::string::npos || tab > end ? "" : reply.substr(tab + 1, end - tab - 1);
             wchar_t wide[256] = {}; MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, wide, 255);
             log_line("shortcut %ls: %s", g_actions[a].verb, reply.substr(0, end).c_str());
             if (wide[0]) show_tip(wide);
         }
+#endif
         InterlockedExchange(&g_sc_action, -1);
     }
     return 0;

@@ -39,6 +39,7 @@ public sealed record LocalEquipmentCraftEquipmentDefinition(uint TemplateId,stri
     public bool CanReinforce {get;init;}=true;
     public bool CanAmplify {get;init;}=true;
     public bool CanForge {get;init;}=true;
+    public bool CanEnchant {get;init;}=true;
     // Wisdom-product remodelling is keyed by the equipment resource's remodel
     // group; zero means the item has no upgrade_remodel row.
     public bool CanRemodel {get;init;}
@@ -130,6 +131,9 @@ public sealed record LocalEquipmentCraftCommand(ushort Sequence,LocalEquipmentCr
     public int BlackCrowThirdDraw {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public uint BlackCrowOutput {get;init;}
+    // C1855 只传槽位和模板。付费版本由本连接的 C1854 窗口写入，供事务重算。
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public long BlackCrowPreviewRevision {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public uint GemTemplate {get;init;}
     public ImmutableArray<ushort> CompoundSlots {get;init;}=[];
@@ -211,7 +215,7 @@ public static partial class LocalEquipmentCraftRules
             && BinaryPrimitives.ReadUInt32LittleEndian(row.Raw119.AsSpan(14,4))==row.Attributes.Enchantment
             && row.Raw119[18]==row.Attributes.EnchantUpgradeCount
             && BinaryPrimitives.ReadUInt32LittleEndian(row.Raw119.AsSpan(97,4))==row.Attributes.RandomTitleEnchant
-            && (row.Template.MythologyHash is null ? LocalItemRules.OrdinaryNew(ordinary)
+            && (row.Template.MythologyHash is null ? LocalItemRules.OrdinaryNew(ordinary,allowTimed&&row.Attributes.ExpiresAt is not null)
                 : allowMythology && LocalMythologyRules.SupportedNew(ordinary));
     }
     // Wisdom products own an opaque five-byte custom-ability record in Detail.
@@ -308,7 +312,7 @@ public static partial class LocalEquipmentCraftRules
                 || bead.Template.ResourceHash!=enchant.ResourceHash || !bead.Detail.IsEmpty
                 || bead.Attributes.EnchantUpgradeCount!=bead.Raw119[18]
                 || !LocalItemRules.OrdinaryNew(bead with {Attributes=bead.Attributes with {EnchantUpgradeCount=0},Raw119=bead.Raw119.SetItem(18,0)})
-                || !enchant.UpgradeLevels.Contains(bead.Raw119[18]) || bead.InstanceId==source.InstanceId
+                || !enchant.UpgradeLevels.Contains(bead.Raw119[18]) || bead.InstanceId==source.InstanceId || !definition.CanEnchant
                 || !enchant.EquipmentTypes.Contains(definition.EquipmentType,StringComparer.OrdinalIgnoreCase)
                 || !enchant.TargetTemplateIds.IsEmpty && !enchant.TargetTemplateIds.Contains(definition.TemplateId)
                 || !enchant.LimitedTemplateIds.IsEmpty && !enchant.LimitedTemplateIds.Contains(definition.TemplateId))

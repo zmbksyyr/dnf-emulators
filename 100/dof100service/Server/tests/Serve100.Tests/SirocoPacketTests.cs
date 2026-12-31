@@ -238,7 +238,7 @@ internal static class SirocoPacketTests
             Siroco=new LocalSirocoRun(false){Cleared=[100000231,100000232,100000238],SoloGateRanks=[2,1,3,4],LastRun=Guid.NewGuid()}
         };
         Check.True(raid.ValidSiroco);
-        string json=Serve100.Host.LocalRaidModule.SerializeProgress(67,raid,[("local",new(1,"勇士",3,1,100),1,Guid.Empty)]);
+        string json=Serve100.Host.LocalRaidModule.SerializeProgress(67,raid,[("local",new(1,"勇士",3,1,100),1,Guid.Empty,0)]);
         var back=Serve100.Host.LocalRaidModule.DeserializeProgress(json,time)??throw new InvalidOperationException("round trip");
         Check.Equal(67,back.Channel);Check.Equal(raid.Key,back.State.Key);Check.Equal(raid.Instance,back.State.Instance);
         Check.True(back.State.ValidSiroco);Check.Equal(raid.LastRun,back.State.LastRun);

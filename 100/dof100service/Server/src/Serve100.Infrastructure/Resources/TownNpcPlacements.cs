@@ -13,8 +13,8 @@ internal static class TownNpcPlacements
     internal const string HiddenNpcPath = "etc/hiddenNpc.etc";
     internal sealed record Placement(uint Id, ushort X, ushort Y);
     internal const string SeriaRoomMap="map/cataclysm/town/elvengard/new_seria_room.map";
-    private const string SeriaImport="map/common/gate_seria.map";
-    private const string SeriaResourceImport="map/common/(r)gate_seria.map";
+    internal const string SeriaImport="map/common/gate_seria.map";
+    internal const string SeriaResourceImport="map/common/(r)gate_seria.map";
     internal const string SeriaResourceHash="75B9C318A530F039632B7549A867FB37B7ACAAC110EF1C6D03ABA594FD8B0C0F";
     internal sealed record CommercePlacement(ImmutableArray<Placement> Npcs,string ResourceHash,ImmutableArray<uint> SignedYActors);
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(1);

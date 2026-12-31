@@ -9,9 +9,9 @@ internal static partial class TownTransitionTests
     {
         var routes=TownRouteCatalogTests.CatalogWarpRoutes();
         var source=new LocalTownPoint(38,1,450,234,5);
-        foreach(var row in new (ushort Town,byte Area,ushort X,ushort Y,ushort Width,ushort Height,byte Level,ushort Quest,byte Kind)[]
-            {(38,5,530,237,200,80,60,3280,5),(40,4,506,268,200,80,50,3194,5),
-             (76,0,1040,320,20,20,95,12121,6),(125,0,500,330,200,80,100,8717,5)})
+        foreach(var row in new (ushort Town,byte Area,ushort X,ushort Y,ushort Width,ushort Height,byte Level,ushort Quest,byte Kind,byte SlotMask)[]
+            {(38,5,530,237,200,80,60,3280,5,0x01),(40,4,506,268,200,80,50,3194,5,0x00),
+             (76,0,1040,320,20,20,95,12121,6,0x13),(125,0,500,330,200,80,100,8717,5,0x13)})
         {
             var actor=TownRouteCatalogTests.Character(row.Level,row.Quest);
             var target=new LocalTownPoint(row.Town,row.Area,row.X,row.Y,5);
@@ -32,7 +32,7 @@ internal static partial class TownTransitionTests
             long revision;
             using(var client=await Open(fixture))
             {
-                await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0);
+                await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0,equipmentSlotMask:row.SlotMask);
                 revision=fixture.State.Selected!.Revision;
                 await LocalEntryTests.Send(client,36,WarpBody(row.Town,row.Area,row.X,row.Y,row.Kind),702);
                 await ReadAreaAndTown(client,702,id,row.Town,row.Area,row.X,row.Y,5);
@@ -47,7 +47,7 @@ internal static partial class TownTransitionTests
             await Check.Eventually(()=>fixture.Server.ActiveConnections==0);
             using(var client=await Open(fixture))
             {
-                await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0);
+                await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0,equipmentSlotMask:row.SlotMask);
                 AssertCharacter(fixture,38,1,450,234,5,revision+1);AssertReturnPoint(fixture,new(38,0,433,311,5));
                 await Heartbeat(client,708);
             }

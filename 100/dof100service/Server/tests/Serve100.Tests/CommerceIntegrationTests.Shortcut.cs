@@ -16,9 +16,71 @@ internal static partial class CommerceIntegrationTests
     private static IEnumerable<(string,Func<Task>)> ShortcutCases()
     {
         yield return("Shortcut gear sells and disassembles only selected untouched equipment without an NPC",ShortcutGear);
+        yield return("Shortcut authenticated game connection enforces grades, switch, replay and concurrent actions",ShortcutConnected);
         yield return("Shortcut clear kills the live room through the server and stops when the dungeon clears",ShortcutClear);
         yield return("Shortcut pet equipment sells and disassembles by its own grades and the key picks the bound client",ShortcutPetGear);
         yield return("Self-loop ping answers the owning session over the game connection without touching the save",SelfLoopPing);
+    }
+    private static async Task ShortcutConnected()
+    {
+        string path=Path.Combine(Program.Work,"shortcut-connected.db");await Seed(path);
+        Sql(path,"UPDATE local_entry_characters SET gameplay_json=json_set(gameplay_json,'$.Initialized',json('true'),'$.Progression.Hp',100,'$.Progression.Mp',80),revision=revision+1");
+        var store=new SqliteStateStore(path);var catalog=CommerceTests.FixtureCatalog(equipment:true);
+        await using var owner=new GameSession(8,new LocalCommerceExecutor(store,catalog,new Items(),new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new Characters()),new Items())));
+        bool enabled=true;
+        using var service=new LocalShortcutService(()=>throw new InvalidOperationException("No local lookup"),
+            _=>throw new InvalidOperationException("No pipe route"),_=>null,catalog,_=>1,NullLogger<LocalShortcutService>.Instance);
+        var route=LocalSelfLoopModule.Routes(()=>enabled,shortcuts:service).Single().Value;
+        var sent=new List<WirePacket>();
+        var sending=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var context=new RouteContext(owner,async (raw,token)=>{
+            var frame=PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient);
+            sent.Add(frame);
+            if(frame.Opcode==13&&sending.TrySetResult())await resume.Task.WaitAsync(token);
+        },(_,_)=>ValueTask.CompletedTask){RemoteEndPoint=new(IPAddress.Parse("203.0.113.8"),5000)};
+        static byte[] Body(uint id,byte action,byte mask=0,byte pet=0)=>new PacketWriter(12)
+            .U32(0x31414C53).U32(id).U8(action).U8(mask).U8(pet).U8(0).Bytes();
+        static WirePacket Packet(byte[] body)=>new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalSelfLoopPackets.Opcode,8,false,body,body);
+        async Task<string> Send(byte[] body)=>(await route.HandleAsync(Packet(body),context,default)).Outcome;
+        byte[] sell=Body(1,2,2);
+        var probe=BodyProbes.For(LocalSelfLoopPackets.Opcode)!;
+        Check.Equal(new LocalShortcutRequest(1,LocalShortcutAction.Sell,2,0),LocalSelfLoopPackets.ReadShortcut(sell));
+        foreach(byte action in new byte[]{1,2,3,4,5,6,7})Check.True(probe.Accepts(Packet(Body(1,action))));
+        foreach(var bad in new[]{Body(0,2,2),Body(2,0),Body(2,8),Body(2,255),Body(2,1,2),Body(2,4,0,1),
+            sell[..11],sell.Append((byte)1).ToArray(),sell[..11].Append((byte)1).ToArray()})Check.True(!probe.Accepts(Packet(bad)));
+        var padded=PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,LocalSelfLoopPackets.Opcode,8,[..sell,0,0,0,0]);
+        var decoded=Serve100.Protocol.Native.NativeGameCodec.LengthCandidates(padded)
+            .Select(raw=>PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ClientToServer)).First(probe.Accepts);
+        Check.Bytes(sell,decoded.Body);
+        Check.Equal("SelfLoopPingIgnored",await Send(sell));Check.Equal(0,sent.Count);
+        await Enter(owner);
+        Check.Equal("ShortcutBindIgnored",await Send(new PacketWriter(8).U32(LocalSelfLoopPackets.BindMagic).U32(123).Bytes()));
+        Check.Equal(LocalCommerceStatus.Bought,(await Run(owner,new LocalNpcBuyCommand(10,20,0,1,2))).Result);
+        var before=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
+        enabled=false;Check.Equal("SelfLoopClosed",await Send(sell));enabled=true;
+        Check.Equal((ushort)488,sent.Single().Opcode);Check.True(ReferenceEquals(before,owner.Snapshot.Get<LocalAssetsSnapshot>()));
+        sent.Clear();
+        var sale=Send(sell);
+        try
+        {
+            await sending.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Check.Equal("ShortcutRejected",await Send(Body(2,3,2)));
+        }
+        finally{resume.SetResult();}
+        Check.Equal("ShortcutApplied",await sale);
+        Check.True(owner.Snapshot.Get<LocalAssetsSnapshot>()!.Gold>before.Gold);
+        Check.Equal((ushort)488,sent[^1].Opcode);
+        Check.Equal(LocalCommerceStatus.Bought,(await Run(owner,new LocalNpcBuyCommand(11,20,0,1,2))).Result);
+        var next=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
+        Check.Equal("ShortcutRejected",await Send(sell));
+        Check.Equal("ShortcutRejected",await Send(Body(2,3,2)));
+        Check.Equal("ShortcutRejected",await Send(Body(3,3,0,2)));
+        Check.Equal("ShortcutRejected",await Send(Body(4,4)));
+        Check.True(ReferenceEquals(next,owner.Snapshot.Get<LocalAssetsSnapshot>()));
+        sent.Clear();Check.Equal("ShortcutApplied",await Send(Body(5,3,2)));
+        Check.True(sent.Select(p=>p.Opcode).SequenceEqual(new ushort[]{26,13,14}));
+        Check.True(LocalItemRules.SameAssets(owner.Snapshot.Get<LocalAssetsSnapshot>()!,await store.ReadAssetsAsync(Account(owner),default)));
     }
     private static async Task SelfLoopPing()
     {

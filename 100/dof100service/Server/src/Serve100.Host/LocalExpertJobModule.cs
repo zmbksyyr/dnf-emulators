@@ -93,6 +93,7 @@ public static class LocalExpertJobModule
             Func<LocalExpertResult,byte[]>? accepted,CancellationToken token)
         {
             bool practicing=Practicing(context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected);
+            var beforeAssets=context.Session.Snapshot.Get<LocalAssetsSnapshot>();
             var outcome=(await context.Session.SubmitAsync(command,token)).Outcome as LocalExpertOutcome??new("Unavailable");
             if(outcome.Status=="Lease")throw new ProtocolException("Expert job account owner is retired");
             await context.RecordResultAsync("LocalExpertJob"+outcome.Status,System.Text.Json.JsonSerializer.Serialize(new
@@ -100,7 +101,8 @@ public static class LocalExpertJobModule
                     outcome.Result?.Successes,outcome.Result?.Experience,ClientUI="NOT_OBSERVED"}));
             if(outcome is not {Status:"Applied",Account.Selected:{} character,Assets:{} assets,Result:{} result})
             {
-                await Send(context,packet,1,packet.Opcode,rejected?.Invoke()??LocalExpertJobPackets.Rejected(outcome.Error),token);
+                await Send(context,packet,1,packet.Opcode,rejected?.Invoke()??(packet.Opcode==LocalExpertJobPackets.ProduceOpcode
+                    ?LocalExpertJobPackets.RejectedProduce(outcome.Error):LocalExpertJobPackets.Rejected(outcome.Error)),token);
                 if(outcome.Status=="Replay"&&outcome.Assets is {} current)
                     await Send(context,packet,0,13,LocalAssetsModule.BagPacket(current),token);
                 if(!string.IsNullOrWhiteSpace(outcome.Reason))
@@ -120,7 +122,7 @@ public static class LocalExpertJobModule
                 LocalExpertAction.Extract=>LocalExpertJobPackets.Extracted(command.Slots[0],result.Rewards),
                 _=>LocalExpertJobPackets.SelfDisassembled(command.Owner,command.Slots,result.Rewards,gold,endurance)
             },token);
-            await Send(context,packet,0,13,LocalAssetsModule.BagPacket(assets),token);
+            await SendBagAsync(context,packet,command.Action,beforeAssets,assets,token);
             await Send(context,packet,0,LocalExpertJobPackets.DetailsOpcode,Details(character),token);
             // 副职业编号与经验在 Mode0；放弃会移除技能并重新开放接取。
             await Send(context,packet,0,2,LocalActorProjection.Mode0(context,LocalEntryModule.View(character)),token);
@@ -141,7 +143,8 @@ public static class LocalExpertJobModule
         /// <summary>使用别人摊位的机器；自己不需要有副职业。</summary>
         public async ValueTask<RouteResult> GuestAsync(WirePacket packet,RouteContext context,LocalExpertCommand command,CancellationToken token)
         {
-            var reply=world is null?new(null,null,null,20,"这里不能使用摊位。"):await world.UseStallAsync(context.Session,command,token);
+            var beforeAssets=context.Session.Snapshot.Get<LocalAssetsSnapshot>();
+            var reply=world is null?new(null,null,null,19,"这里不能使用摊位。"):await world.UseStallAsync(context.Session,command,token);
             if(reply is not {Result:{} result,Assets:{} assets,Owner:{} owner})
             {
                 await Send(context,packet,1,packet.Opcode,LocalExpertJobPackets.Rejected(reply.Error),token);
@@ -152,8 +155,24 @@ public static class LocalExpertJobModule
             uint gold=checked((uint)assets.Gold);
             await Send(context,packet,1,packet.Opcode,command.Action==LocalExpertAction.Enchant?Enchanted(result,gold,owner)
                 :LocalExpertJobPackets.SelfDisassembled(command.Owner,command.Slots,result.Rewards,gold,(uint)LocalExpertJobRules.State(owner.Gameplay).Endurance),token);
-            await Send(context,packet,0,13,LocalAssetsModule.BagPacket(assets),token);
+            await SendBagAsync(context,packet,command.Action,beforeAssets,assets,token);
             return new("LocalExpertServiceApplied",$"owner={command.Owner}");
+        }
+        // C593 附魔用 N14 差量保留客户端已打开的装备对象；其余副职业动作仍发 N13 全量。
+        private static ValueTask SendBagAsync(RouteContext context,WirePacket packet,LocalExpertAction action,LocalAssetsSnapshot? before,LocalAssetsSnapshot assets,CancellationToken token)
+        {
+            if(action==LocalExpertAction.Enchant&&before is not null)
+            {
+                var oldRows=LocalItemRules.All(before).Where(r=>r.Location==0)
+                    .ToDictionary(r=>r.Slot,r=>LocalAssetsPackets.ItemRow(LocalAssetsModule.ItemView(r)));
+                var current=LocalItemRules.All(assets).Where(r=>r.Location==0).ToDictionary(r=>r.Slot);
+                var changes=current.Values.Select(LocalAssetsModule.ItemView)
+                    .Where(row=>!oldRows.TryGetValue(row.Slot,out var old)||!old.AsSpan().SequenceEqual(LocalAssetsPackets.ItemRow(row))).ToArray();
+                return context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,14,packet.Sequence,
+                    LocalAssetsPackets.OrdinaryBagDelta(null,changes,oldRows.Keys.Except(current.Keys).ToArray())),token);
+            }
+            return context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,packet.Sequence,
+                LocalAssetsModule.BagPacket(assets)),token);
         }
     }
 

@@ -10,6 +10,7 @@
     <MergePath>../../Work/MockBattlePvf/Runtime</MergePath>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../Server/src/Serve100.Infrastructure/Resources/BladeDungeonResources.cs" Link="BladeDungeonResources.cs" />
     <Reference Include="Serve100.Infrastructure" HintPath="$(HostPath)/Serve100.Infrastructure.dll" />
     <Reference Include="Serve100.Game" HintPath="$(HostPath)/Serve100.Game.dll" />
     <Reference Include="PvfCode.Services" HintPath="$(MergePath)/PvfCode.Services.dll" />

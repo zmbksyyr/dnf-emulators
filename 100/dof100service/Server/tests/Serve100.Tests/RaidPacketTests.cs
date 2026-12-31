@@ -126,8 +126,10 @@ internal static class RaidPacketTests
         Check.Bytes([2,0,0,0,0,7],LocalQuestsModule.NativeCleared(actor with {Level=99}));
         var expected=new byte[4+12423];
         BinaryPrimitives.WriteUInt32LittleEndian(expected,12423);
-        expected[5]=7;expected[4+12312]=1;expected[4+12422]=1;
+        expected[5]=7;
         Check.Bytes(expected,LocalQuestsModule.NativeCleared(actor));
+        Check.Equal((byte)1,LocalRaid.EntryFlags(actor)[12312]);
+        Check.Equal((byte)1,LocalRaid.EntryFlags(actor)[12422]);
         var ranked=new LocalChannelState(LocalChannelKind.RankedDuel);
         var arcade=LocalQuestsModule.NativeCleared(actor,ranked);
         for(int id=2669;id<=2679;id++)Check.Equal((byte)(id is >=2670 and <=2678?1:0),arcade[4+id]);
@@ -151,7 +153,6 @@ internal static class RaidPacketTests
         Check.Equal(1,actor.Gameplay.Quests.Cleared.Count);
         Check.True(actor.Gameplay.Quests.Active.IsEmpty);
         var active=new LocalActiveQuest("active",[],ImmutableHashSet<string>.Empty);
-        expected[4+12312]=0;
         foreach(var state in new[]{quests with {Cleared=quests.Cleared.Add(12167,1)},
             quests with {Active=quests.Active.Add(12301,active)},quests with {Cleared=quests.Cleared.Add(12301,1).Add(12308,1)}})
         {
@@ -161,25 +162,21 @@ internal static class RaidPacketTests
         }
         Check.Bytes(expected,LocalQuestsModule.NativeCleared(With(quests with {Active=quests.Active.Add(12312,active)})));
         var pending=quests with {Active=quests.Active.Add(12422,active),Cleared=quests.Cleared.Add(12312,3)};
-        var shortList=expected[..(4+12313)];
-        BinaryPrimitives.WriteUInt32LittleEndian(shortList,12313);shortList[4+12312]=3;
-        Check.Bytes(shortList,LocalQuestsModule.NativeCleared(With(pending)));
-        expected[4+12312]=3;expected[4+12422]=2;
+        expected[4+12312]=3;
+        Check.Bytes(expected,LocalQuestsModule.NativeCleared(With(pending)));
+        expected[4+12422]=2;
         Check.Bytes(expected,LocalQuestsModule.NativeCleared(With(quests with {Cleared=pending.Cleared.Add(12422,2)})));
-        // 主线进行中不投影 12422，选角与准入仍按满级开放；独立剧情 12408 不影响入口。
-        static byte Flag(byte[] body,int id)=>body.Length>4+id?body[4+id]:(byte)0;
+        // 希洛克交付后、流放者主线开始前，以及独立剧情中均不能预填下一条链的终点。
         var story=quests with {Cleared=quests.Cleared.Add(12312,1)};
-        Check.Equal((byte)1,Flag(LocalQuestsModule.NativeCleared(With(story)),12422));
-        foreach(ushort id in new ushort[]{12350,12360,12363,12371,12392,12401,12411,12421,12428})
+        Check.Equal((byte)0,LocalQuestsModule.NativeCleared(With(story))[4+12422]);
+        foreach(ushort id in new ushort[]{12350,12360,12363,12371,12392,12401,12403,12408,12411,12421,12428})
             foreach(var state in new[]{story with {Active=story.Active.Add(id,active)},story with {Cleared=story.Cleared.Add(id,1)}})
             {
                 var inStory=With(state);
-                Check.Equal((byte)0,Flag(LocalQuestsModule.NativeCleared(inStory),12422));
+                Check.Equal((byte)0,LocalQuestsModule.NativeCleared(inStory)[4+12422]);
                 Check.Equal((byte)1,LocalRaid.EntryFlags(inStory)[12422]);
-                Check.Equal((byte)2,Flag(LocalQuestsModule.NativeCleared(With(state with {Cleared=state.Cleared.Add(12422,2)})),12422));
+                Check.Equal((byte)2,LocalQuestsModule.NativeCleared(With(state with {Cleared=state.Cleared.Add(12422,2)}))[4+12422]);
             }
-        foreach(ushort id in new ushort[]{12403,12408})
-            Check.Equal((byte)1,Flag(LocalQuestsModule.NativeCleared(With(story with {Active=story.Active.Add(id,active)})),12422));
         return Task.CompletedTask;
     }
 
@@ -193,7 +190,7 @@ internal static class RaidPacketTests
             NativeGameCodec.Enabled=true;
             ResourcePins.Strict=!string.Equals(effective.Settings["Resources:StrictContentPins"],"false",StringComparison.OrdinalIgnoreCase);
             var catalog=new LocalQuestCatalog(resources);
-            catalog.Prepare([12311,12312,12323]);
+            catalog.Prepare([12311,12312,12323,12350]);
             var story=catalog.Get(12312)!;
             Check.True(story is {Grade:"epic",Kind:LocalQuestKind.ReachRange,UnsupportedReason:null,
                 NpcRangeTarget:{NpcId:100000374,Town:40,Area:3,X:515,Y:102}},story.UnsupportedReason??"Missing Grandis story target");
@@ -202,7 +199,13 @@ internal static class RaidPacketTests
             foreach(ushort prior in new ushort[]{12311,12323})
             {
                 var f=await QuestCinematicTests.Fixture.Create("siroco-story-"+prior,catalog:catalog);
+                f.Towns=towns;
                 var actor=f.Account.Selected!;
+                var first=actor with {Level=100};
+                var push=NativeFinishedTemplates.AfterTownLoading.Single(p=>p.Opcode==342);
+                var initial=NativeFinishedModule.PushBody(push,f.Account with {Selected=first},quests:catalog);
+                Check.Equal((byte)0,initial[4+12312]);
+                Check.Equal((byte)0,initial[4+12422]);
                 var cleared=actor.Gameplay.Quests.Cleared.Add(3159,1).Add(12151,1).Add(12166,1).Add(12301,1)
                     .Add(prior==12311?(ushort)12303:(ushort)12315,1);
                 await f.Save(actor with {Level=100,Gameplay=actor.Gameplay with {Quests=actor.Gameplay.Quests with {Cleared=cleared}}});
@@ -216,19 +219,36 @@ internal static class RaidPacketTests
                 var flags=rows.Single(p=>p.Opcode==342).Body;
                 Check.Equal((byte)1,flags[4+prior]);
                 Check.Equal((byte)0,flags[4+12312]);
-                Check.Equal((byte)1,flags[4+12422]);
+                Check.Equal((byte)0,flags[4+12422]);
                 Check.Equal((byte)1,LocalRaid.EntryFlags(actor)[12312]);
                 Check.True(!actor.Gameplay.Quests.Cleared.ContainsKey(12312));
                 var accepted=await f.Apply(new LocalQuestAcceptCommand(12312),LocalGameplayStatus.Accepted);
                 Check.Equal(1u,accepted.Remaining);
+                await f.Apply(new LocalQuestAcceptCommand(12312),LocalGameplayStatus.Accepted);
+                await f.Reject(new LocalQuestCompleteCommand(12312));
+                await f.Reject(new LocalQuestAcceptCommand(12350));
                 await f.Reconnect(Guid.NewGuid());
                 actor=f.Account.Selected!;
                 Check.True(actor.Gameplay.Quests.Active.ContainsKey(12312));
                 Check.Equal((byte)0,LocalQuestsModule.NativeCleared(actor)[4+12312]);
-                var arrived=LocalQuestTownRange.Advance(actor,actor with {Town=40,Area=3,X=515,Y=102},[story],towns);
-                Check.True(LocalQuestTownRange.HasArrival(arrived.Gameplay.Quests.Active[12312],story));
-                var completed=LocalQuestsRules.MarkCompleted(arrived,story);
+                await f.Position(40,2,515,102);
+                var away=await f.Apply(new LocalQuestTriggerCommand(12312,0,0),LocalGameplayStatus.Progressed);
+                Check.Equal(1u,away.Remaining);
+                await f.Position(40,3,515,102);
+                await f.Apply(new LocalQuestTriggerCommand(12312,0,0),LocalGameplayStatus.Progressed);
+                Check.True(LocalQuestTownRange.HasArrival(f.Account.Selected!.Gameplay.Quests.Active[12312],story));
+                var gold=f.Assets.Gold;
+                await f.Apply(new LocalQuestCompleteCommand(12312),LocalGameplayStatus.Completed);
+                Check.Equal(gold+story.GoldAward,f.Assets.Gold);
+                Check.True(f.Assets.Receipts.ContainsKey("quest:12312"));
+                var once=f.Facts();
+                await f.Apply(new LocalQuestCompleteCommand(12312),LocalGameplayStatus.Completed);
+                Check.Equal(once,f.Facts());
+                await f.Reconnect(Guid.NewGuid());
+                var completed=f.Account.Selected!;
                 Check.Equal((byte)1,LocalQuestsModule.NativeCleared(completed)[4+12312]);
+                Check.Equal((byte)0,LocalQuestsModule.NativeCleared(completed)[4+12422]);
+                await f.Apply(new LocalQuestAcceptCommand(12350),LocalGameplayStatus.Accepted);
             }
         }
         finally{NativeGameCodec.Enabled=native;ResourcePins.Strict=strict;}

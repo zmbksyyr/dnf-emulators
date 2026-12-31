@@ -70,6 +70,16 @@ public static class LocalEvildomWarCatalog
             var maps=resources.ReadIndex("map",budget);
             var monsters=resources.ReadIndex("monster",budget);
             string data=resources.ReadText(RulesPath,budget);
+            // 日/周入场次数取 evildomwar.etc 的 [limit daily/weekly enter count]，改表即可生效。
+            static int EntryLimit(string text,string tag)
+            {
+                var match=Regex.Match(text,@"\["+tag+@"\]\s*(\d+)");
+                if(!match.Success||!int.TryParse(match.Groups[1].Value,out int value)||value is <=0 or >255)
+                    throw new InvalidDataException("Invalid evildom "+tag);
+                return value;
+            }
+            LocalEvildomWarAdmission.SetEntryLimits(EntryLimit(data,"limit daily enter count"),
+                EntryLimit(data,"limit weekly enter count"));
             var modes=ImmutableDictionary.CreateBuilder<ushort,LocalEvildomWarMode>();
             foreach(var group in Groups)
             {

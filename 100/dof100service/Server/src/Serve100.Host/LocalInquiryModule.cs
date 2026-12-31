@@ -37,7 +37,8 @@ public static class LocalInquiryModule
             switch(packet.Opcode)
             {
                 case 745:
-                    // 目的地能否进入由随后的 C36 判断。
+                    // 目的地能否进入由随后的 C36 判断；不完整请求在参考服回空结果。
+                    if(packet.Body.Length<17){await Send(1,745,LocalEntryPackets.Failure(0));break;}
                     await Send(1,745,character is not null&&packet.Body[16]==3?[1]:LocalEntryPackets.Failure(19));
                     break;
                 case 863:

@@ -16,7 +16,7 @@ internal static class TalismanTests
     {
         yield return ("Talisman requests keep native lengths and list 46 rows match the captured layout",Packets);
         yield return ("Talisman catalog loads every rune book item, box and workshop rule from the matched PVF",Catalog);
-        yield return ("Talisman boxes, wear, sockets and workshop commit and roll back native instances",Flow);
+        yield return ("Talisman boxes, wear, sockets, workshop and C22 sales commit and roll back native instances",Flow);
     }
 
     private static Task Packets()
@@ -36,6 +36,13 @@ internal static class TalismanTests
         Check.True(compound is {Rarity:2,Family:0,Mode:0,Tool:0,ToolSlot:null}&&compound.Slots.SequenceEqual(new ushort[]{80,81,82}));
         body[25]=80;
         Check.Throws<ProtocolException>(()=>LocalTalismanPackets.Read(1650,body));
+        static byte[] Sale(byte container,ushort slot,uint count=1)=>new PacketWriter().U32(2).U32(15).U8(1)
+            .U8(container).U16(slot).U32(count).U32((container+(uint)slot+count)*2).Bytes();
+        foreach(ushort slot in new ushort[]{0,79,80,319})
+            Check.Equal(slot,LocalCommercePackets.ReadSale(Sale(46,slot)).Rows.Single().Slot);
+        Check.Throws<ProtocolException>(()=>LocalCommercePackets.ReadSale(Sale(46,320)));
+        Check.Throws<ProtocolException>(()=>LocalCommercePackets.ReadSale(Sale(3,34)));
+        Check.Throws<ProtocolException>(()=>LocalCommercePackets.ReadSale(Sale(46,80,2)));
         return Task.CompletedTask;
     }
 
@@ -97,7 +104,9 @@ internal static class TalismanTests
         var store=SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!);
         await store.InitializeLocalEntryAsync(default);
         int? draw=null;
-        var bootstrap=new Bootstrap(new LocalTalismanExecutor(store,catalog,new FoundationExecutor(),random:n=>draw??Random.Shared.Next(n)));
+        var shop=new LocalCommerceCatalog(resources);
+        var commerce=new LocalCommerceExecutor(store,shop,items,new FoundationExecutor()){TalismanCatalog=catalog};
+        var bootstrap=new Bootstrap(new LocalTalismanExecutor(store,catalog,commerce,random:n=>draw??Random.Shared.Next(n)));
         await using var session=new GameSession(4,bootstrap);
         LocalAccountSnapshot account;
         using(var login=await store.PrepareLoginAsync(session.Id,default)){login.Commit();account=login.Proposed;}
@@ -310,6 +319,50 @@ internal static class TalismanTests
         Check.True(Count(selectBox)==0&&Count(100401046)==0&&Count(LocalTalismanRules.NightDust)==100);
         Check.True(frames.Select(x=>x.Opcode).SequenceEqual(new ushort[]{160,13,13})&&frames[2].Body[0]==46);
         Check.Bytes(LocalCommercePackets.SelectionBoxOpened(selectBox,source,[new(100401046,1,0)]),frames[0].Body);
+        // 真实商店路径。零价卖出也必须移除列表 46 实例，普通栏与专栏同一批要么全成，要么全退。
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        bool strict=ResourcePins.Strict;
+        try
+        {
+            ResourcePins.Strict=!string.Equals(config.Settings["Resources:StrictContentPins"],"false",StringComparison.OrdinalIgnoreCase);
+            shop.Prepare();
+        }
+        finally{ResourcePins.Strict=strict;}
+        routes.Add(22,LocalCommerceModule.Routes().Single(r=>r.Key.Opcode==22).Value);
+        const uint reported=10605711; // 黯淡的塔拉库沓符文 [爆炎 · 波动剑]
+        Check.True(catalog.Rules.Find(reported) is {Rune:true,Skill:22,Rarity:0});
+        Check.Equal(0u,shop.SalePrice(reported));
+        Check.Equal(0u,shop.SalePrice(chosen.Template));
+        Add(319,reported,"0000000000000000");
+        static byte[] Sell(params (byte List,ushort Slot)[] lines)
+        {
+            var w=new PacketWriter().U32(2).U32(15).U8((byte)lines.Length);
+            foreach(var (list,slot) in lines)w.U8(list).U16(slot).U32(1).U32((uint)(list+slot+1)*2);
+            return w.Bytes();
+        }
+        var bagSlot=Slot(LocalTalismanRules.NightDust);
+        var mixed=Sell((0,bagSlot),(46,chosen.Slot));
+        gold=Assets().Gold;
+        Check.Equal("LocalCommerceRejected",(await Send(22,Sell((0,bagSlot),(46,200)))).Outcome);
+        Check.Equal(100L,Count(LocalTalismanRules.NightDust));
+        var sellRune=Sell((46,319));
+        Check.Equal("LocalCommerceSold",(await Send(22,sellRune)).Outcome);
+        Check.Equal(gold,Assets().Gold);
+        Check.Bytes(LocalCommercePackets.Sold((uint)gold,[new(46,319,1,0)]),frames.Single(f=>f.Opcode==22).Body);
+        var committed=session.Snapshot.Get<LocalTalismanState>()!;
+        Check.Bytes(LocalTalismanModule.Inventory(committed),frames.Single(f=>f.Opcode==13&&f.Body[0]==46).Body);
+        Check.True(!committed.Rows.Any(r=>r.Slot==319)&&!(await Rows()).Any(r=>r.Slot==319));
+        seq--;
+        Check.Equal("LocalCommerceReplayed",(await Send(22,sellRune)).Outcome);
+        Check.Equal("LocalCommerceRejected",(await Send(22,sellRune)).Outcome);
+        Sql("CREATE TRIGGER abort_sale AFTER DELETE ON native_talisman_instance BEGIN SELECT RAISE(ABORT,'rollback'); END;");
+        Check.Equal("LocalCommercePersistenceFailure",(await Send(22,mixed)).Outcome);
+        Sql("DROP TRIGGER abort_sale");
+        Check.True((await Rows()).Any(chosen.Same)&&LocalItemRules.SameAssets(Assets(),await store.ReadAssetsAsync(Owner(),default)));
+        Check.Equal("LocalCommerceSold",(await Send(22,mixed)).Outcome);
+        Check.Equal(99L,Count(LocalTalismanRules.NightDust));
+        Check.Equal(gold+shop.SalePrice(LocalTalismanRules.NightDust),Assets().Gold);
+        Check.True(!(await Rows()).Any(chosen.Same)&&(await Rows()).Any(r=>r is {Slot:200,Locked:true}));
         // 护石行存在时普通背包仍能冷读。
         Check.True(LocalItemRules.SameAssets(Assets(),await store.ReadAssetsAsync(Owner(),default)));
         static byte[] LocalSort()=>Convert.FromHexString("06000000102E18132000");

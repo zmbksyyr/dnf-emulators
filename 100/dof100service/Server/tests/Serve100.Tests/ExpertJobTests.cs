@@ -39,7 +39,7 @@ internal static partial class ExpertJobTests
         Check.Throws<ProtocolException>(()=>LocalExpertJobPackets.ReadStall([1,..stall[1..]]));
         Check.Throws<ProtocolException>(()=>LocalExpertJobPackets.ReadStall(stall[..14]));
         LocalExpertStallView shown=new(3,7,4,38,1,10,20,500,[0,1]);
-        Check.Bytes([3,7,0,1,0,0,0,4,38,0,0,0,1,0,0,0,10,0,20,0,0xF4,1,0,0,0,2,0,1],LocalExpertJobPackets.StallShown(shown));
+        Check.Bytes([3,7,0,1,0,0,0,4,38,0,0,0,1,0,0,0,10,0,20,0,0xF4,1,0,0,1,2,0,1],LocalExpertJobPackets.StallShown(shown));
         Check.Equal(25,LocalExpertJobPackets.StallShown(shown with {Kind=0}).Length);
         Check.Bytes([1,3,7,0,44,1,0,0],LocalExpertJobPackets.StallVisited(shown,false,300));
         Check.Bytes([1,0,4,0xF4,1,0,0,44,1,0,0],LocalExpertJobPackets.StallVisited(shown with {Kind=0},false,300));
@@ -112,7 +112,7 @@ internal static partial class ExpertJobTests
             catch(InvalidDataException){return false;}
         }).Key;
         var potion=catalog.Formula(2600149)!;
-        var supplies=new Dictionary<uint,uint>{[3037]=500,[3227]=100,[3166]=300,[card]=5,[2610039]=3};
+        var supplies=new Dictionary<uint,uint>{[3037]=500,[3227]=100,[3166]=300,[card]=6,[2610039]=6};
         foreach(var input in potion.Inputs)supplies[input.Template]=Math.Max(200,supplies.GetValueOrDefault(input.Template));
 
         var old=await LocalGmGameTests.New("expert",weight:1000000);
@@ -237,6 +237,13 @@ internal static partial class ExpertJobTests
         // 附魔师：普通卡片附到武器，机器耐久与材料同时扣除。
         await Learn(1);
         Check.True(State() is {Grade:1,Endurance:300});
+        // C238 制作宝珠：第三个 U16 是选中的卡片槽，不消耗附魔机耐久；成品按背包页优先落格，回包固定 32B。
+        ushort produceCard=Slot(card);
+        int beadsBefore=(int)Count(enchanter.CardBeads[card]);
+        await Run(238,new PacketWriter().U32(10015129).U16(1).U16(produceCard).Bytes());
+        var produceAck=frames.Single(f=>f.Class==1);
+        Check.True(Count(card)==5&&Count(2610039)==3&&Count(enchanter.CardBeads[card])==beadsBefore+1&&State().Endurance==300&&State().Experience>0);
+        Check.True(produceAck.Opcode==238&&produceAck.Body.Length==32&&produceAck.Body[18]==0,"C238 ACK "+produceAck.Body.Length);
         ushort target=Slot(sword);
         long cards=Count(card),powder=Count(3227);
         await Run(593,new PacketWriter().U16(Me().Id).U32(10015129).U8(2).U8(0).U16(target).U8(0).U16(Slot(card)).Bytes());
@@ -255,7 +262,7 @@ internal static partial class ExpertJobTests
         var ranked=LocalItemRules.All(Assets()).Single(x=>x.Location==0&&x.Slot==target);
         Check.True(ranked.Attributes.Enchantment==card&&ranked.Attributes.EnchantUpgradeCount==1&&ranked.Raw119[18]==1);
         await Ranked(Slot(2610039));
-        var product=Assets().Items.Single(x=>x.Template.TemplateId==enchanter.CardBeads[card]);
+        var product=Assets().Items.Single(x=>x.Template.TemplateId==enchanter.CardBeads[card]&&x.Attributes.EnchantUpgradeCount==1);
         Check.True(product.Attributes.EnchantUpgradeCount==1&&product.Raw119[18]==1&&Count(card)==0&&Count(2610039)==0);
         await Refuse(236,[]);
         await Run(603,[]);

@@ -71,7 +71,7 @@ public sealed partial class LocalEquipmentCraftCatalog : ILocalEquipmentCraftCat
     {
         try
         {
-            string text=_resources.Text(path);var match=Regex.Match(CommerceResourceTexts.Section(text,"equipment type").Trim(),@"^`(\[[^\]]+\])`(?:\s+\d+)?$");
+            string text=ResolveImport(_resources.Text(path),path);var match=Regex.Match(CommerceResourceTexts.Section(text,"equipment type").Trim(),@"^`(\[[^\]]+\])`(?:\s+\d+)?$");
             if(!match.Success)return null;
             string type=match.Groups[1].Value.ToLowerInvariant();
             short slot=type switch {"[weapon]"=>12,"[title name]"=>13,"[coat]"=>14,"[shoulder]"=>15,"[pants]"=>16,
@@ -111,11 +111,36 @@ public sealed partial class LocalEquipmentCraftCatalog : ILocalEquipmentCraftCat
             {CanReinforce=!remodelOnly && !impossible.Contains("upgrade"),
                 CanAmplify=!remodelOnly && !impossible.Contains("amplify upgrade"),
                 CanForge=!remodelOnly && !impossible.Contains("separate upgrade"),CanRemodel=canRemodel,
+                CanEnchant=!remodelOnly && !impossible.Contains("enchant") && !impossible.Contains("enchant upgrade"),
                 InheritanceRestricted=remodelOnly || impossible.Contains("inherit"),
                 Tradable=attach is not ("" or "`[trade]`" or "`[account]`"),WeaponFamily=weaponFamily,
                 RemodelGroup=canRemodel?remodelGroup:0};
         }
         catch(InvalidDataException){return null;} // Unsupported metadata does not authorize crafting.
+    }
+
+    // 限时复制品只写 [import script]；装备类型/等级/品级/稀有度/交易类型从被引用 EQU 继承。
+    private string ResolveImport(string text,string path)
+    {
+        for(int depth=0;depth<4;depth++)
+        {
+            var child=new GiftResourceScript(text);
+            var import=Regex.Match(child.Last("import script"),@"`(?:[^`]*/)?([0-9]+)\.equ`",RegexOptions.CultureInvariant|RegexOptions.IgnoreCase);
+            if(child.Fields.Any(f=>f.Name=="equipment type")||!import.Success
+                ||!uint.TryParse(import.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out uint parentId)
+                ||_resources.TryResolve("equipment",parentId) is not string indexed||indexed.Equals(path,StringComparison.OrdinalIgnoreCase))break;
+            string source=_resources.Text(indexed).Replace("\r","");
+            var inherited=new GiftResourceScript(source).Fields.Where(f=>f.Name switch
+            {
+                "equipment type" or "minimum level" or "grade" or "rarity" or "durability" or "usable job" or "/usable job"
+                    or "import script" or "attach type" or "remodel group" =>
+                    f.Name=="import script"||!child.Fields.Any(c=>c.Name==f.Name.TrimStart('/')),
+                _=>false
+            });
+            text+="\n"+string.Join("\n",inherited.Select(f=>source[f.Start..f.End]));
+            path=indexed;
+        }
+        return text;
     }
 
     public void RequireAccess(LocalCharacter character,LocalEquipmentCraftCommand command)

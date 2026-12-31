@@ -52,6 +52,51 @@ internal static partial class LocalGmHostTests
             Check.True(map is {Difficulty:4,EntryFatigueCost:0,RoomFatigueCost:0,DisableDrops:true,UsesOrdinaryRewards:false});
             Check.Equal(LocalOzmaRun.StageReward(id),map.OzmaRewards?.Dungeon==id);
             Check.True(catalog.OzmaGuideDungeon(id) is null);
+            if(id==100000603||LocalOzmaRun.IsThrone(id))
+            {
+                var boss=map.Rooms.Single(r=>r.X==map.BossX&&r.Y==map.BossY);
+                var fighting=LocalDungeonState.Empty with {Gate=196,Definition=map,Phase=LocalDungeonPhase.Ready,
+                    Room=boss,InitializedRooms=[(boss.X,boss.Y)]};
+                // 王座三图的 DGN 源格 (2,0) 越界，实际首领位于 (1,0)。
+                Check.Equal(LocalOzmaRun.IsThrone(id)?8:4,map.Warps.Length);
+                foreach(var warp in map.Warps)
+                {
+                    var ego=LocalDungeonNavigation.Destination(fighting,warp.DestinationX,warp.DestinationY);
+                    Check.True(ego.MapId is >=100002200 and <=100002203 or >=100003235 and <=100003238 or >=100003250 and <=100003253);
+                    var inside=fighting with {Room=ego,InitializedRooms=fighting.InitializedRooms.Add((ego.X,ego.Y))};
+                    Check.Equal(boss.MapId,LocalDungeonNavigation.Destination(inside,boss.X,boss.Y).MapId);
+                    Check.Throws<InvalidDataException>(()=>LocalDungeonNavigation.Destination(inside,map.Start.X,map.Start.Y));
+                }
+                Check.Throws<InvalidDataException>(()=>LocalDungeonNavigation.Destination(fighting with {InitializedRooms=[]},0,1));
+            }
+        }
+
+        var tomb=catalog.OzmaNormalDungeon(100000603)!;
+        var chase=LocalDungeonState.Empty with {Gate=196,Definition=tomb,Phase=LocalDungeonPhase.Ready,
+            Room=tomb.Rooms.Single(r=>r.MapId==100002874),InitializedRooms=[(1,0)]};
+        Check.Equal(100002873u,LocalDungeonNavigation.Destination(chase,0,0).MapId);
+        Check.Equal(100002875u,LocalDungeonNavigation.Destination(chase,2,0).MapId);
+        Check.Throws<InvalidDataException>(()=>LocalDungeonNavigation.Destination(chase with {InitializedRooms=[]},2,0));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonNavigation.Destination(chase,0,1));
+
+        var progress=new LocalOzmaRun {Normal=true,Cleared=[100000596,100000603]};
+        foreach(var (id,exit,target,wrong) in new (uint,uint,uint,uint)[]{
+            (100000592,100002966,100000594,100000593),(100000597,100003126,100000598,100000599),
+            (100000602,100002247,100000605,100000606)})
+        {
+            var map=catalog.OzmaNormalDungeon(id)!;
+            var door=map.Rooms.Single(r=>r.MapId==exit);
+            var ready=LocalDungeonState.Empty with {Gate=196,Definition=map,Phase=LocalDungeonPhase.Ready,
+                Room=door,InitializedRooms=[(door.X,door.Y)],ClearedRooms=[(door.X,door.Y)]};
+            var route=id==100000597?progress:new LocalOzmaRun {Normal=true};
+            Check.True(route.CanSwitch(ready,target,1)&&!route.CanSwitch(ready,wrong,1));
+            for(byte level=1;level<=3;level++)
+            {
+                var enter=new LocalDungeonEnterCommand(target,true,0){Difficulty=level};
+                Check.True(LocalOzmaRun.NormalDifficulty(ready,enter));
+                Check.True(!LocalOzmaRun.NormalDifficulty(ready,enter with {Dungeon=wrong}));
+                Check.True(!LocalOzmaRun.NormalDifficulty(LocalDungeonState.Empty,enter));
+            }
         }
 
         var first=catalog.OzmaGuideDungeon(400001552)!.OzmaRewards!;

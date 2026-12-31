@@ -36,7 +36,20 @@ public static partial class LocalRaidModule
             {
                 await leader.Send(StartOpcode,body,sequence,1);return new("LocalRaidAdmissionUnavailable");
             }
-            if(team.State.Timer!=null&&await TryStartSirocoPhaseAsync(leader.Context,sequence,token))return new("LocalRaidSirocoPhaseTwo");
+            if(CanStartPhaseTwo(team.State,leader.Context.Session))
+            {
+                if(team.State.ValidOzma)foreach(var seat in team.Seats)seat.Clears=0;
+                var online=team.Active;
+                foreach(var p in online)PhaseStates.AddOrUpdate(p.Context.Session,new(team.State.Instance,true));
+                await leader.Send(StartOpcode,StartAccepted(),sequence,1);
+                await Publish(team);
+                foreach(var p in online)
+                {
+                    await BoardAsync(p.Context,0,token,changed:true);
+                    await Area(p);
+                }
+                return new("LocalRaidPhaseTwo");
+            }
             if(team.State.Timer!=null||team.Active.Length!=team.Seats.Count)return await Reject(StartRejected());
             var members=team.Active;
             if(members.Length==1)
@@ -111,10 +124,19 @@ public static partial class LocalRaidModule
             long mail=0;
             while(seat.Online is {Live:true} p&&seat.Pending.Count>0)
             {
-                var result=await p.Context.Session.SubmitAsync(seat.Pending[0]);
-                if(result.Outcome is not LocalRaidOutcome {Status:"Credited"} credit)break;
-                seat.Pending.RemoveAt(0);
-                if(credit.SharedMail!=0)mail=credit.SharedMail;
+                try
+                {
+                    var result=await p.Context.Session.SubmitAsync(seat.Pending[0]);
+                    if(result.Outcome is not LocalRaidOutcome {Status:"Credited"} credit)break;
+                    seat.Pending.RemoveAt(0);
+                    if(credit.SharedMail!=0)mail=credit.SharedMail;
+                }
+                catch(Exception error) when(error is OperationCanceledException or ObjectDisposedException
+                    or System.Threading.Channels.ChannelClosedException or LocalEntryLeaseException or LocalEntryPersistenceException)
+                {
+                    // 保留未入账的回执，不能让离线成员的会话中断通关者。
+                    break;
+                }
             }
             return mail;
         }
@@ -159,6 +181,10 @@ public static partial class LocalRaidModule
                 int elapsed=previous.Timer!.Elapsed(time);
                 // 首次入场时各会话先完成扣票，正式分队随后才发布。目录保存开团名册供续团复核。
                 team.State=raid with {TitleOpening=previous.TitleOpening};
+                if(raid.ValidOzma)
+                    foreach(var seat in team.Seats)
+                        if(seat.Online is {Live:true} member&&member.Context.Session.Snapshot.Get<LocalDungeonState>()?.RunId==run.RunId
+                            &&seat.Clears<byte.MaxValue)seat.Clears++;
                 await Positions(team,cleared:winner);
                 var screens=new List<(Peer Member,long Mail)>();
                 foreach(var seat in team.Seats.Where(s=>s.Online!=winner))
@@ -167,6 +193,21 @@ public static partial class LocalRaidModule
                     if(seat.Online is {Live:true} p&&await ApplyPending(seat) is >0 and var mail)screens.Add((p,mail));
                 }
                 await Publish(team);
+                if(reward&&raid.ValidOzma)
+                {
+                    foreach(var p in team.Active)
+                    {
+                        var current=p.Context.Session.Snapshot;
+                        if(current.Get<LocalRaidState>()?.LastRun!=raid.LastRun
+                            ||current.Get<LocalDungeonState>() is not {Gate:LocalOzmaGuide.Gate,
+                                Phase:LocalDungeonPhase.Ready or LocalDungeonPhase.Loading} active)continue;
+                        var back=await p.Context.Session.SubmitAsync(new LocalDungeonReturnCommand {OzmaStageRun=active.RunId});
+                        if(back.Outcome is not LocalRevivalOutcome {Result:LocalRevivalStatus.Returned} town)continue;
+                        if(World!=null)await World.DetachReturningMemberAsync(p.Context.Session,CancellationToken.None);
+                        await LocalRevivalModule.SendAsync(town,p.Context,0,42,CancellationToken.None);
+                    }
+                    await Positions(team);
+                }
                 foreach(var (p,mail) in screens)
                 {
                     var snapshot=p.Context.Session.Snapshot;
@@ -180,6 +221,9 @@ public static partial class LocalRaidModule
                     if(raid.Classic!=null&&snapshot.Get<LocalAccountSnapshot>() is {} recipient)
                         await LocalCommerceModule.ProjectMailAlarmAsync(p.Context,0,recipient,CancellationToken.None);
                 }
+                if(raid.ValidOzma&&!reward)
+                    foreach(var p in team.Active.Where(p=>p!=winner))
+                        await BoardAsync(p.Context,0,CancellationToken.None,changed:true);
             }
             finally{gate.Release();}
         }

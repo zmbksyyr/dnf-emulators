@@ -36,6 +36,11 @@ public static class LocalMoodModule
                 if(login.Outcome=="LocalEntrySelected")await context.Session.SubmitAsync(Command(null),token);
                 return login;
             }
+            if(packet.Body.Length!=2)
+            {
+                await Send(1,254,LocalEntryPackets.Failure(3));
+                return new("LocalMoodInvalid");
+            }
             var result=(await context.Session.SubmitAsync(Command(BinaryPrimitives.ReadUInt16LittleEndian(packet.Body)),token)).Outcome as LocalMoodOutcome
                 ??throw new ProtocolException("Mood owner omitted its result");
             if(result.State is null)

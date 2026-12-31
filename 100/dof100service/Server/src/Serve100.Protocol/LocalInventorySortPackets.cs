@@ -49,5 +49,5 @@ public static class LocalInventorySortPackets
         return new PacketWriter().U8(0).U16(0).U32((uint)payload.Length).Raw(payload).Bytes();
     }
     private static void ValidateList(uint list)
-    {if(list is not (0 or 1 or 2 or 7 or 46))throw new ProtocolException("Unsupported sort inventory");}
+    {if(list is not (0 or 1 or 2 or 7 or 12 or 46))throw new ProtocolException("Unsupported sort inventory");}
 }

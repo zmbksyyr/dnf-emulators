@@ -37,6 +37,8 @@ public sealed partial class LocalDungeonCatalog
             try
             {
                 var config=resources.ReadText("etc/raid/siroco/siroco.etc",Budget);
+                // [WEEKLY CLEAR COUNT]/[HARD WEEKLY CLEAR COUNT] 决定周通关次数（当前 2/1）。
+                LocalSirocoRun.SetWeeklyLimits(Scalar(config,"WEEKLY CLEAR COUNT",-1),Scalar(config,"HARD WEEKLY CLEAR COUNT",-1));
                 var world=resources.ReadText(worlds.Entries[LocalSirocoRun.Gate],Budget);
                 var listed=Numbers(Block(world,"dungeon")).Chunk(2).Where(row=>row is [_, -1]).Select(row=>row[0]).ToHashSet();
                 var phases=PvfText.Blocks(config,single?"SINGLE RAID PHASE":hard?"RAID PHASE OF HARDMODE":"PHASE");

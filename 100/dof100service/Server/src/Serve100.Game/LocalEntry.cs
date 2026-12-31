@@ -10,7 +10,7 @@ public enum LocalEntryStatus
     PositionSaved, Returned, Exited, EmptyRosterProbeRejected, Invalid, InvalidPhase, JobUnavailable, CapacityReached, LeaseLost, PersistenceFailure,
     PendingQuestRejected, MotionSaved, TownAreaChanged, RoomReturned, TownAreaReplay, RoomReturnReplay, TownRouteUnavailable, DungeonMotionObserved,
     DuelChannelInfo, DuelChannelInfoUnavailable, DuelLoading, DuelReady, OptionsSaved, DuelMovementObserved, DuelArcadeEntrance, DuelAreaChanged,
-    OculusSelectionUnavailable, OculusLoading, OculusReady, OculusMovementObserved, OculusAreaChanged, TutorialReturnEcho, RaidSelectionUnavailable, RaidMovementObserved, RaidAreaChanged,
+    OculusSelectionUnavailable, OculusLoading, OculusReady, OculusMovementObserved, OculusAreaChanged, OculusRoomReturned, TutorialReturnEcho, RaidSelectionUnavailable, RaidMovementObserved, RaidAreaChanged,
     Deleted, DeleteRejected, DailyCreateLimitReached
 }
 public enum LocalChannelKind { Town, FreeDuel, RankedDuel, Oculus, Siroco, Ozma, Fiendwar, Prey }
@@ -531,12 +531,33 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                         :(target.Town!=LocalTownRules.GuildHall.Town||origin.Town==target.Town)
                             &&target.Direction<=7&&towns.AllowsPosition(before.Selected!,target);
                     if(!LocalTownRules.SameArea(origin,declared) || !allowed)return Result(LocalEntryStatus.Invalid);
+                    if(target.Town==133 && !(origin.Town==133
+                        ? towns.AllowsTransition(before.Selected!,origin,target)
+                        : towns.AllowsSeriaWarp(before.Selected!,origin,target,change.TransitionKind)))
+                        return Result(LocalEntryStatus.Invalid);
                     var returnPoint=towns.IsRoom(target.Town,target.Area) && towns.RecordsRoomReturnFrom(origin.Town,origin.Area)
                         ?LocalTownRules.RoomOrigin(before.Selected!,towns):before.Selected!.RoomReturnPoint;
                     return await SaveTown(before.Selected! with {Town=target.Town,Area=target.Area,X=target.X,Y=target.Y,
                         Direction=target.Direction,State=0,RoomReturnPoint=returnPoint,Revision=checked(before.Selected!.Revision+1)},LocalEntryStatus.TownAreaChanged);
                 case LocalRoomReturnCommand:
-                    if(raidChannel||oculusChannel)return Result(LocalEntryStatus.InvalidPhase);
+                    if(raidChannel)return Result(LocalEntryStatus.InvalidPhase);
+                    if(oculusChannel)
+                    {
+                        // 洞察频道没有定居城镇：赛丽亚房间(81/1)的出门只更新频道位置，按固定步行落点回旅馆或入口。
+                        if(!channel.Ready||channel.Position is not {} oculusRoom||oculusRoom.Town!=81
+                            ||before.Phase!=LocalEntryPhase.TownReady||before.Selected is not {} oculusReturner
+                            ||context.Snapshot.Get<LocalDungeonState>()?.Phase is not (null or LocalDungeonPhase.Idle)
+                            ||!LocalOculusLobbyRules.Eligible(oculusReturner))
+                            return Result(LocalEntryStatus.InvalidPhase);
+                        LocalTownPoint? oculusExit=null;
+                        foreach(var candidate in new[]{new LocalTownPoint(81,0,445,377,5),new LocalTownPoint(81,3,822,193,5)})
+                            if(LocalOculusLobbyRules.AllowsTownWalk(oculusRoom.Town,oculusRoom.Area,candidate)){oculusExit=candidate;break;}
+                        if(oculusExit is null||towns is null)return Result(LocalEntryStatus.TownRouteUnavailable);
+                        if(!towns.AllowsPosition(oculusReturner,oculusRoom)||!towns.AllowsPosition(oculusReturner,oculusExit))
+                            return Result(LocalEntryStatus.Invalid);
+                        return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.OculusRoomReturned,before)
+                            {Channel=channel with {Position=oculusExit,LastTransition=new(oculusReturner.Id,oculusRoom,oculusExit,false)}});
+                    }
                     if(!LocalTownRules.CanMove(before))return Result(LocalEntryStatus.InvalidPhase);
                     if(towns==null)return Result(LocalEntryStatus.TownRouteUnavailable);
                     var resident=before.Selected!;
@@ -593,6 +614,11 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
             }
             async ValueTask<CommandEffect> SaveTown(LocalCharacter character,LocalEntryStatus status)
             {
+                // 首次从传送阵进入和赛丽亚房间返回都要核对账号报名。镇内移动不额外查库。
+                if(character.Town==133&&before.Selected!.Town!=133
+                    &&(store is not ILocalBladeFestivalStore festival||
+                        !(await festival.ReadBladeBookAsync(before,token)).Book.Member(before.Selected)))
+                    return Result(LocalEntryStatus.Invalid);
                 var definitions=quests is null?ImmutableArray<LocalQuestDefinition>.Empty:LocalQuestTownRange.Eligible(before.Selected!,quests);
                 var arrived=LocalQuestTownRange.Advance(before.Selected!,character,definitions,towns);
                 bool rangeChanged=!ReferenceEquals(arrived,character);

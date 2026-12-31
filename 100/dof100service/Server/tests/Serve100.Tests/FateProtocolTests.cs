@@ -436,7 +436,7 @@ internal static class FateProtocolTests
         byte[] entry=Convert.FromHexString("0E00000010001A0808001001180220012000000000000000000000000000000000");
         Check.Throws<ProtocolException>(()=>LocalFatePackets.ReadEmptyConsumption16(entry));
         Check.Bytes(Convert.FromHexString("010400000008001800"),LocalFatePackets.EmptyConsumptionAccepted9());
-        Check.Bytes(Convert.FromHexString("0000000400000008001800"),LocalFatePackets.EmptyConsumptionRejected11());
+        Check.Bytes(Convert.FromHexString("0013000400000008001813"),LocalFatePackets.EmptyConsumptionRejected11());
         empty[4]=0;Check.Equal((byte)1,read.CompleteBody[4]);
         return Task.CompletedTask;
     }

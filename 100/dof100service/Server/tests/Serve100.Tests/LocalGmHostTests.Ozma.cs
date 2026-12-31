@@ -226,6 +226,7 @@ internal static partial class LocalGmHostTests
         var crossroads=catalog.OzmaNormalDungeon(100000602)!;
         foreach(var (exit,target) in new (uint,uint)[]{(100002250,100000604),(100002237,100000606)})
         foreach(bool direct in new[]{true,false})
+        foreach(byte difficulty in new byte[]{1,2,3})
         {
             var room=crossroads.Rooms.Single(r=>r.MapId==exit);
             var atDoor=new LocalDungeonState(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,LocalDungeonPhase.Ready,
@@ -237,7 +238,7 @@ internal static partial class LocalGmHostTests
                 Check.True(select.Outcome is LocalDungeonOutcome {Result:LocalDungeonStatus.SelectorOpened});
                 atDoor=((LocalDungeonOutcome)select.Outcome!).Run;
             }
-            var move=await nav.ExecuteAsync(new LocalDungeonEnterCommand(target,true,0){Difficulty=2},Context(atDoor),default);
+            var move=await nav.ExecuteAsync(new LocalDungeonEnterCommand(target,true,0){Difficulty=difficulty},Context(atDoor),default);
             LocalDungeonOutcome accepted;
             using(var admission=move.Prepared)
             {
@@ -247,7 +248,7 @@ internal static partial class LocalGmHostTests
             Check.Equal(direct,accepted.PrepareSelector);
             Check.Equal(target,accepted.Run.Definition!.Id);
             Check.Equal((byte)4,accepted.Run.Definition.Difficulty);
-            var repeated=await nav.ExecuteAsync(new LocalDungeonEnterCommand(target,true,0){Difficulty=2},Context(accepted.Run),default);
+            var repeated=await nav.ExecuteAsync(new LocalDungeonEnterCommand(target,true,0){Difficulty=difficulty},Context(accepted.Run),default);
             Check.True(repeated.Prepared is null&&repeated.Outcome is LocalDungeonOutcome {Result:LocalDungeonStatus.EntryReplay} replay
                 &&replay.Run.RunId==accepted.Run.RunId);
         }
@@ -255,6 +256,11 @@ internal static partial class LocalGmHostTests
         var throne=catalog.OzmaNormalDungeon(100000610)!;
         var run=new LocalDungeonState(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,LocalDungeonPhase.Ready,
             LocalOzmaGuide.Gate,[throne.Id],throne){RunId=Guid.NewGuid(),Room=throne.Start};
+        var loaded=run with {InitializedRooms=[(throne.Start.X,throne.Start.Y)]};
+        var sanity=new LocalRaidCommand(LocalRaidAction.Sanity,0,76,33);
+        var report=await LocalRaid.ExecuteAsync(f.Store,sanity,Context(loaded),default,guide);
+        Check.True(report.Outcome is LocalRaidOutcome {Status:"Sanity",Next.Sanity:33});
+        Check.True((await LocalRaid.ExecuteAsync(f.Store,sanity,Context(run),default,guide)).Outcome is LocalRaidOutcome {Status:"Rejected"});
         var revive=new LocalRevivalExecutor(f.Store,new FoundationExecutor());
         var death=await revive.ExecuteAsync(new LocalPlayerDeathCommand(1,1,0),Context(run),default);
         using(var prepared=death.Prepared!)
@@ -285,7 +291,7 @@ internal static partial class LocalGmHostTests
             Guide=raid.Guide with {Cleared=[100000594,100000596,100000604,100000603,100000599]}};
         var hero=f.Account.Selected!;
         var bag=f.Assets;
-        (LocalRaidState Raid,long Mail) Stage(LocalRaidState team,uint id)
+        (LocalRaidState Raid,long Mail,LocalDungeonState Run) Stage(LocalRaidState team,uint id)
         {
             var map=catalog.OzmaNormalDungeon(id)!;
             var boss=map.Rooms.Single(r=>r.X==map.BossX&&r.Y==map.BossY);
@@ -297,8 +303,21 @@ internal static partial class LocalGmHostTests
             bag=bag with {Receipts=bag.Receipts.Add(proof,new(proof,"{}","{}"))};
             var result=LocalOzmaRun.Complete(team,won,hero,bag,proof,TimeProvider.System);
             hero=result.Character;bag=result.Assets;
-            return (result.Raid,result.Mail);
+            return (result.Raid,result.Mail,won);
         }
+        // 别队随后通关会更新 LastRun，本队回营仍以自己的通关回执为准。
+        var cleared=Stage(firstPhase with {Guide=firstPhase.Guide with {Cleared=[100000594]}},100000596);
+        raid=Stage(cleared.Raid,100000604).Raid;
+        Check.True(raid.LastRun!=cleared.Run.RunId);
+        var returnToCamp=new LocalDungeonReturnCommand {OzmaRun=cleared.Run.RunId};
+        Check.True((await revive.ExecuteAsync(returnToCamp,Context(cleared.Run),default)).Outcome
+            is LocalRevivalOutcome {Result:LocalRevivalStatus.Ignored});
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,hero,bag,default))
+        {write.Commit();f.Assets=write.ProposedAssets;f.Account=write.ProposedAccount;}
+        var returned=await revive.ExecuteAsync(returnToCamp,Context(cleared.Run),default);
+        using(var back=returned.Prepared)
+            Check.True(back?.Success.Outcome is LocalRevivalOutcome {Result:LocalRevivalStatus.Returned});
+        hero=f.Account.Selected!;bag=f.Assets;
         Check.True(Stage(firstPhase,100000601).Mail>0);
         Check.True(!bag.Receipts.ContainsKey(LocalOzmaRun.DailyKey(DateTimeOffset.UtcNow)));
         var retry=Stage(firstPhase,100000601);

@@ -15,7 +15,7 @@ public sealed partial class LocalGmOperatorService
 }
 
 /// <summary>
-/// 内辅和秒杀插件的本机入口：一键拾取、出售、分解、顺图和清房。只服务本机登录的角色，物品、价格和房间全部由服务端决定，
+/// 游戏连接和本机管道共用拾取、出售、分解及顺图。清房仅限本机管道，物品、价格和房间全部由服务端决定，
 /// 仍走原有命令、规则和存档事务。请求一行“动作 [装备品质掩码 [宠物装备品质掩码]]”，回复一行“ok|warn 制表符 提示文字”。
 /// 请求末尾可带“#编号”，与插件从游戏连接报来的编号对应，多开时据此认角色。
 /// </summary>
@@ -25,10 +25,12 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
 {
     public const string PipeName="Serve100.Shortcut";
     private const int MaximumRequest=64;
-    private sealed class Mark {public uint Value;}
+    private sealed class Mark {public uint Value,LastRequest;public bool Running;}
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<GameSession,Mark> Marks=new();
     /// <summary>插件从自己的游戏连接报来的编号。多开时靠它认出是哪个客户端按的键。</summary>
     internal static void Bind(GameSession session,uint value)=>Volatile.Write(ref Marks.GetOrCreateValue(session).Value,value);
+    internal static bool IsLocal(RouteContext? context)=>context?.RemoteEndPoint is {} peer
+        &&IPAddress.IsLoopback(peer.Address.IsIPv4MappedToIPv6?peer.Address.MapToIPv4():peer.Address);
     public sealed record Reply(bool Ok,string Text);
     private static Reply Warn(string text)=>new(false,text);
 
@@ -106,7 +108,7 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
             online=sessions().Where(s=>s.Snapshot.Active&&s.Snapshot.Get<LocalAccountSnapshot>() is {Selected.Gameplay.Initialized:true} a
                     &&LocalEntryRules.Owns(a,s.Id,a.Account))
                 .Select(s=>(Session:s,Context:route(s)))
-                .Where(x=>x.Context?.RemoteEndPoint is {} peer&&IPAddress.IsLoopback(peer.Address.IsIPv4MappedToIPv6?peer.Address.MapToIPv4():peer.Address))
+                .Where(x=>IsLocal(x.Context))
                 .ToArray();
             if(online.Length==0)return Warn("没有找到本机登录的角色，请等角色载入后再按。");
             // 编号对得上就用那个角色；对不上时只有一个角色可选才继续，绝不猜。
@@ -120,21 +122,55 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
         // 后面的处理有的会按当前账号读存档，整段都放在这个角色的账号下执行。
         using var scope=LocalAccountContext.Use(session.Account);
         context=LocalItemGainNoticeModule.Attach(context!);
-        var reply=parts[0] switch
+        if(parts[0]=="clear")
         {
-            "pickup"=>await PickupAsync(session,context,token),
-            "sell"=>await GearAsync(session,context,mask,petMask,false,token),
-            "disjoint"=>await GearAsync(session,context,mask,petMask,true,token),
-            "left"=>await MoveAsync(session,context,-1,0,token),
-            "right"=>await MoveAsync(session,context,1,0,token),
-            "up"=>await MoveAsync(session,context,0,-1,token),
-            "down"=>await MoveAsync(session,context,0,1,token),
-            "clear"=>await ClearAsync(session,context,token),
-            _=>Warn("插件请求了未知动作，请更新插件。")
+            var cleared=await ClearAsync(session,context,token);
+            LocalItemGainNoticeModule.Flush(session);
+            return cleared;
+        }
+        LocalShortcutAction action=parts[0] switch
+        {
+            "pickup"=>LocalShortcutAction.Pickup,"sell"=>LocalShortcutAction.Sell,"disjoint"=>LocalShortcutAction.Disjoint,
+            "left"=>LocalShortcutAction.Left,"right"=>LocalShortcutAction.Right,
+            "up"=>LocalShortcutAction.Up,"down"=>LocalShortcutAction.Down,_=>0
         };
-        // 拾取的“获得”由客户端自己打印；其余没有原生提示的入包留给下一次请求补发。
-        if(parts[0]=="pickup")LocalItemGainNoticeModule.Settle(session);else LocalItemGainNoticeModule.Flush(session);
-        return reply;
+        return await RunActionAsync(context,new(0,action,(byte)mask,(byte)petMask),token);
+    }
+
+    // 游戏连接已由路由确认当前角色，直接使用它的发送口。只有本机管道没有请求号。
+    internal async Task<Reply> RunActionAsync(RouteContext context,LocalShortcutRequest request,CancellationToken token)
+    {
+        var session=context.Session;
+        var mark=Marks.GetOrCreateValue(session);
+        lock(mark)
+        {
+            if(request.Id!=0)
+            {
+                if(request.Id<=mark.LastRequest)return Warn("请勿重复提交同一次操作。");
+                mark.LastRequest=request.Id;
+            }
+            if(mark.Running)return Warn("上一次内辅操作还未完成。");
+            mark.Running=true;
+        }
+        try
+        {
+            var reply=request.Action switch
+            {
+                LocalShortcutAction.Pickup=>await PickupAsync(session,context,token),
+                LocalShortcutAction.Sell=>await GearAsync(session,context,request.Mask,request.PetMask,false,token),
+                LocalShortcutAction.Disjoint=>await GearAsync(session,context,request.Mask,request.PetMask,true,token),
+                LocalShortcutAction.Left=>await MoveAsync(session,context,-1,0,token),
+                LocalShortcutAction.Right=>await MoveAsync(session,context,1,0,token),
+                LocalShortcutAction.Up=>await MoveAsync(session,context,0,-1,token),
+                LocalShortcutAction.Down=>await MoveAsync(session,context,0,1,token),
+                _=>Warn("插件请求了未知动作，请更新插件。")
+            };
+            // 拾取由客户端自己打印；其余没有原生提示的入包留给下一次请求补发。
+            if(request.Action==LocalShortcutAction.Pickup)LocalItemGainNoticeModule.Settle(session);
+            else LocalItemGainNoticeModule.Flush(session);
+            return reply;
+        }
+        finally{lock(mark)mark.Running=false;}
     }
 
     private static LocalDungeonState? Playing(GameSession session)

@@ -22,7 +22,17 @@ public sealed record LocalBlackCrowTicketOutcome(string Status,LocalAccountSnaps
 /// <summary>黑鸦四个模式共用日/周入场和周翻牌次数。恢复券只增加抵扣收据，永不删除原挑战的收据。</summary>
 public readonly record struct LocalBlackCrowCounts(byte DailyRemaining,byte WeeklyRemaining,byte RewardRemaining)
 {
-    public const byte DailyLimit=1,WeeklyLimit=2,RewardLimit=WeeklyLimit;
+    // PVF dungeonspecialreward.etc 黑鸦行 0/1/1：周翻牌奖励 1 次（旧值误用周入场 2 次覆盖）。
+    // 日/周入场次数由 dungeonincountinfo.etc 的 100000521/100000526/100000527/100002663 组解析（默认 1/2）。
+    public static byte DailyLimit {get;private set;}=1;
+    public static byte WeeklyLimit {get;private set;}=2;
+    public static void SetEntryLimits(long daily,long weekly)
+    {
+        if(daily is <=0 or >255||weekly is <=0 or >255)
+            throw new InvalidDataException("Black Purgatory entry limits are outside 1..255");
+        DailyLimit=(byte)daily;WeeklyLimit=(byte)weekly;
+    }
+    public const byte RewardLimit=1;
     public const uint EntryTicket=10319668,BothTicket=10319669,CardTicket=490709260;
     public static readonly ImmutableArray<uint> Dungeons=[LocalBlackCrowRules.PartyDungeonId,LocalBlackCrowRules.GuideDungeonId,
         LocalBlackCrowRules.SquadDungeonId,LocalBlackCrowRules.DungeonId];

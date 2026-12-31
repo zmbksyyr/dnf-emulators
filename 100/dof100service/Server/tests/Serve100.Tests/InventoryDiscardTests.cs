@@ -70,7 +70,7 @@ internal static class InventoryDiscardTests
         // C18 still checks the actual instance deadline, not the original event date.
         var device=Acquire(490709102);
         Check.Equal((long?)int.MaxValue,device.ResourceExpiration);
-        Check.True(cold.ResolveDiscard(Acquire(2681543)).Permission is null); // [trade delete]
+        Check.True(cold.ResolveDiscard(Acquire(2681543)).Permission is not null); // [trade delete] 不再禁止丢弃
         return Task.CompletedTask;
     }
     private static Task ActualConsumables()
@@ -104,7 +104,7 @@ internal static class InventoryDiscardTests
         var request=LocalInventoryDiscardPackets.Read(body);Check.Equal(0u,request.List);Check.Equal(0u,request.Context);Check.Equal((byte)0,request.State);
         Check.Equal(new LocalDiscardRow(1,43,400190159,1),request.Rows.Single());
         Check.Bytes(Convert.FromHexString("010C00000008001206082B100118011800"),LocalInventoryDiscardPackets.Accepted(request.Rows));
-        Check.Bytes(Convert.FromHexString("0000000400000008001800"),LocalInventoryDiscardPackets.Rejected());
+        Check.Bytes(Convert.FromHexString("0013000400000008001813"),LocalInventoryDiscardPackets.Rejected());
         for(int i=0;i<body.Length;i++){byte[] shortBody=body[..i];Check.Throws<ProtocolException>(()=>LocalInventoryDiscardPackets.Read(shortBody));}
         foreach(string hex in new[]{"040000001000200000","1000000010001A0A0801102B18CFD5E9BE01200000",
             "1000000010001A0A0801102B180120012001200000","130000001080001A0C0801102B18CFD5E9BE012001200000",
@@ -137,7 +137,7 @@ internal static class InventoryDiscardTests
             Check.True(LocalPvfInventoryDiscard.Parse(consumable,ticket+restriction) is null);
         Check.True(LocalPvfInventoryDiscard.Parse(consumable,ticket+"[trade limit max]\n1") is not null);
         Check.True(LocalPvfInventoryDiscard.Parse(consumable with {FirstBagSlot=121,LastBagSlot=176},ticket.Replace("[etc]","[material]")) is not null);
-        Check.True(LocalPvfInventoryDiscard.Parse(consumable,ticket.Replace("[trade]","[trade delete]")) is null);
+        Check.True(LocalPvfInventoryDiscard.Parse(consumable,ticket.Replace("[trade]","[trade delete]")) is not null);
         Check.True(LocalPvfInventoryDiscard.Parse(consumable,ticket.Replace("[trade]","[trade limit]")) is not null);
         Check.True(LocalPvfInventoryDiscard.Parse(template with {PvfGiftItem=true},plain) is not null);
         Check.True(LocalPvfInventoryDiscard.Parse(template with {RelativeLifetimeSeconds=60},plain+"[usable period]\n1") is not null);

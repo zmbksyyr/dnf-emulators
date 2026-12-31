@@ -58,7 +58,9 @@ public sealed partial class SqliteStateStore:ILocalGmAuctionStore
         using var db=await OpenLocal(token);
         using var tx=db.BeginTransaction(deferred:true);
         var sql=new Db(db,tx);
-        string where=seller.HasValue?"l.seller=@p0":bidder.HasValue?"b.bidder=@p0 AND l.expires>@p1":"l.expires>@p0";
+        // 卖家领取页要看到已售罄但还有待领售款(proceeds>0)的行；其余页面仍只列在售。
+        string where=seller.HasValue?"(l.quantity>0 OR l.proceeds>0) AND l.seller=@p0"
+            :bidder.HasValue?"l.quantity>0 AND b.bidder=@p0 AND l.expires>@p1":"l.quantity>0 AND l.expires>@p0";
         List<object?> args=[seller??bidder??now];
         if(bidder.HasValue)args.Add(now);
         if(items.Length>0)
@@ -66,7 +68,7 @@ public sealed partial class SqliteStateStore:ILocalGmAuctionStore
             where+=" AND l.template IN ("+string.Join(',',Enumerable.Range(args.Count,items.Length).Select(i=>"@p"+i))+")";
             args.AddRange(items.Cast<object>());
         }
-        string scope=AuctionFrom+" WHERE l.quantity>0 AND "+where;
+        string scope=AuctionFrom+" WHERE "+where;
         if(filter!=null)scope+=filter.Where(args);
         uint count=Convert.ToUInt32(sql.Value("SELECT COUNT(*) "+scope,args.ToArray()));
         var rows=sql.Read($"SELECT {AuctionColumns} {scope} ORDER BY {filter?.OrderBy??LocalAuctionFilter.DefaultOrder},l.id LIMIT 60 OFFSET @p{args.Count}",

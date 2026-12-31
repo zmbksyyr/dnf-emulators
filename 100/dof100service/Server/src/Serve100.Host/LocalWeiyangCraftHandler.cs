@@ -69,7 +69,7 @@ internal sealed class LocalWeiyangCraftHandler(IFrameHandler? ordinary):IFrameHa
             await Ack(op switch
             {
                 19=>LocalAssetsPackets.MoveRejected(body[0],body.Length>11?body[11]:body[0]),
-                26=>[0,4,0],
+                26=>LocalCommercePackets.Rejected(reason=="FullBag"?(ushort)4:(ushort)20),
                 _=>LocalWeiyangCraftPackets.Rejected()
             });
             return new("LocalWeiyangCraftRejected",reason);

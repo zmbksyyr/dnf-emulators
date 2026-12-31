@@ -8,6 +8,16 @@ namespace Serve100.Infrastructure.Resources;
 internal sealed partial class CommerceResourceTexts
 {
     private readonly PvfResourceProvider? _provider;
+    private ImmutableDictionary<uint,(uint Item,uint Count)>? _independent;
+    internal ImmutableDictionary<uint,(uint Item,uint Count)> IndependentDisassembly=>
+        LazyInitializer.EnsureInitialized(ref _independent,()=>LocalDisassemblyRecipe.ReadIndependent(Text("etc/disjoint.etc")));
+    internal (uint Item,uint Count)? IndependentReward(uint template)
+    {
+        if(!IndependentDisassembly.TryGetValue(template,out var reward))return null;
+        if(reward.Item==0||TryResolve("equipment",reward.Item)!=null||TryResolve("stackable",reward.Item)==null)
+            throw new InvalidDataException("Unsupported independent disassembly output");
+        return reward;
+    }
     private readonly Dictionary<string,string> _syntheticTexts=new(StringComparer.OrdinalIgnoreCase);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string,IReadOnlyDictionary<long,string>> _indices=new(StringComparer.OrdinalIgnoreCase);
     public CommerceResourceTexts(PvfResourceProvider provider)=>_provider=provider;
