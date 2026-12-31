@@ -39,16 +39,25 @@ public sealed partial class GameServer
             int slot=body.Length==12?BitConverter.ToInt32(body,4):-1;
             int target=body.Length==12?BitConverter.ToInt32(body,8):-1;
             if(!CurrentPlayer(s) || raid==null || raid.CharacterId!=s.Selected.Id ||
-               !((run is SiroccoRun && raid.RaidType==6)||(run is OzmaRun && raid.RaidType==7)) ||
+               !((run is SiroccoRun && raid.RaidType==6)||(run is OzmaRun && raid.RaidType==7)||
+                 (run is PreyRun {Flight:not null} prey && raid.RaidType==3 &&
+                    LivePreyMember(s,prey,s.GamePort) && slot<=2 && PreyPingTarget(prey,target))) ||
                !LiveRun(run,DateTimeOffset.UtcNow) || action is <0 or >1 || slot is <0 or >7 ||
-               (action==0 && target is <0 or >255)){
+               (run is not PreyRun && action==0 && target is <0 or >255)){
                 await SendToSessionAsync(s,1,1634,Packets.Fail(20),$"raid-marker-invalid action={action} slot={slot} target={target}");
                 return;
             }
             byte[] notice=[raid.RaidType,1,0,0,0,..body];
             await SendToSessionAsync(s,1,1634,Packets.Ack(),"raid-marker-ack1634");
-            foreach(var peer in LinkedPlayers(s).Where(p=>p.Anton==raid))
+            // Prey uses PVF AREA symbols (e.g. 317 for the Grand Garden).
+            // Keep the original ping and give the party an explicit destination.
+            string? hint=run is PreyRun {Flight:{} flight}
+                ? (target==-1 ? $"团长取消了{PreyColor(slot)}标记" : $"团长标记  {PreyColor(slot)}  {flight.StopName(target)}")
+                : null;
+            foreach(var peer in LinkedPlayers(s).Where(p=>p.Anton==raid)){
                 await SendToSessionAsync(peer,0,1786,notice,$"raid-marker1786 char={peer.Selected.Id} action={action} slot={slot} target={target}");
+                if(hint!=null)await SendToSessionAsync(peer,0,12,PreyFeed(hint),"prey-ping12");
+            }
         }finally{_partyGate.Release();}
     }
 
@@ -167,6 +176,8 @@ public sealed partial class GameServer
 
     private async Task<bool> RouteRaidLinkAsync(GameSession s,ushort op,byte[] body){
         if(_specialDispatch.Value==s || ModernRun(s) is not {} run || !CurrentPlayer(s))return false;
+        if(op==654 && run is PreyRun {Flight:not null} prey)
+            return await HandlePreyNestSignalAsync(s,prey,body);
         if(run is OzmaRun encounter && await RouteOzmaThroneAsync(s,encounter,op,body))return true;
         if(op==16 && body.Length>=5){
             uint id=BitConverter.ToUInt32(body,0);
@@ -179,6 +190,7 @@ public sealed partial class GameServer
                 return true;
             }
             bool unique=run is SiroccoRun ||
+                run is CosmoFiendWarRun {Field:not null} && CosmoFiendWarRun.IsRaidMap(id) ||
                 run is CosmoFiendWarRun && (CosmoFiendWarRun.Worlds.Contains(id) || CosmoFiendWarRun.Bases.Contains(id)) ||
                 run is OzmaRun && (OzmaRun.Phase1Main.Contains(id) || OzmaRun.Phase2Dungeons.Contains(id)) ||
                 run is PreyRun && (PreyRun.Sanctuaries.Contains(id) || PreyRun.NormalSanctuaries.Contains(id));
@@ -192,7 +204,8 @@ public sealed partial class GameServer
                 return true;
             }
         }
-        if(op==39 && IsWorldBoss(s) && !s.SettlementStarted && !WorldsReady(s)){
+        if(op==39 && IsWorldBoss(s) && !s.SettlementStarted &&
+           (!WorldsReady(s) || (s.CosmoFiend.Link.Team && !s.CosmoFiend.BossExposed(s.DungeonId)))){
             _log.Write($"DIAG raid-world-wait party={s.PartyId} map={s.MapId}");
             return true;
         }
@@ -242,13 +255,16 @@ public sealed partial class GameServer
             var link=RaidIdentity(raidRun).Link;
             if(link==null || (!link.Team && raidRun is not SiroccoRun))return;
             var visible=new Dictionary<int,uint>();
-            if(LiveRun(raidRun,DateTimeOffset.UtcNow)){
+            // Keep Fiend War markers on the actual occupants until C42 moves
+            // them to town. Closing the entrance does not move the squad.
+            bool fiend=raidRun is CosmoFiendWarRun {Failed:false};
+            if(LiveRun(raidRun,DateTimeOffset.UtcNow) || raidRun is CosmoFiendWarRun {Finished:true,Failed:false}){
                 foreach(var party in LinkedPlayers(viewer).GroupBy(p=>p.PartyId)){
                     uint id=party.First().DungeonId;
-                    if(!RaidVisitOpen(raidRun,id) ||
+                    if(!(fiend ? CosmoFiendWarRun.IsRaidMap(id) : RaidVisitOpen(raidRun,id)) ||
                        !party.All(p=>link.Seats.GetValueOrDefault(p.Selected.Id)==p.PartyId &&
                            (raidRun is not OzmaRun z || BattleMember(p,z,viewer.GamePort)) &&
-                           Visiting(p) && !p.SettlementStarted && p.DungeonId==id))continue;
+                           Visiting(p) && (fiend || !p.SettlementStarted) && p.DungeonId==id))continue;
                     foreach(var peer in party)visible[peer.Selected.Id]=id;
                 }
             }
@@ -258,6 +274,9 @@ public sealed partial class GameServer
                 viewer.RaidMarkInstance=link.Instance;
                 viewer.OzmaMembersPacket=null;
                 viewer.OzmaBattlePacket=null;
+                viewer.FiendWarSymbols=null;
+                viewer.FiendWarAreas.Clear();
+                viewer.FiendWarPhase=0;
             }
             var label=raidRun switch {OzmaRun=>"ozma",SiroccoRun=>"sirocco",PreyRun=>"prey",_=>"cosmo"};
             async Task Delta(Dictionary<int,uint> current, Dictionary<int,uint> other, bool entering){
@@ -272,13 +291,21 @@ public sealed partial class GameServer
                     foreach(var id in ids)Wire.PutU16(data,(ushort)id);
                     await SendToSessionAsync(viewer,0,571,data.ToArray(),
                         $"{label}-mark571 viewer={viewer.Selected.Id} party={g.Key.Party} members={string.Join(",",ids)} dungeon={g.Key.Room} entered={entering}");
+                    if(entering && g.Key.Party!=viewer.PartyId && raidRun is PreyRun {Flight:{} route} &&
+                       !other.Any(v=>v.Value==g.Key.Room && link.Seats.GetValueOrDefault(v.Key)==g.Key.Party))
+                        await SendPreyEntryAsync(viewer,route,ids[0],g.Key.Room);
                 }
             }
             if(raidRun is OzmaRun team)await SendOzmaMembersAsync(viewer,team,replay);
+            if(raidRun is PreyRun {Flight:not null} flight)
+                await SendPreyMembersAsync(viewer,flight,replay);
             await Delta(previous,visible,false);
             await Delta(visible,previous,true);
             if(raidRun is OzmaRun oz)await SendOzmaBattleRowsAsync(viewer,oz,visible,replay);
+            if(raidRun is CosmoFiendWarRun war)await SendFiendWarProgressAsync(viewer,war,visible,replay);
             else if(raidRun is SiroccoRun si)await SiroccoBattleRows(viewer,si,visible,replay);
+            else if(raidRun is PreyRun {Flight:not null} normal)
+                await SendPreyRowsAsync(viewer,normal,visible,replay);
             previous.Clear();
             foreach(var (who,id) in visible)previous[who]=id;
         }finally{viewer.RaidMarkLock.Release();}
@@ -296,19 +323,40 @@ public sealed partial class GameServer
     }
 
     private async Task RaidRoomLoadedAsync(GameSession s){
+        if(s.CosmoFiend is {Link.Team:true} && s.FiendWarSymbols!=null){
+            // The new scene needs both recovery values as well as the HUD,
+            // even if the lobby already saw the same HP values.
+            if(IsWorldBoss(s))s.FiendWarSymbols[95]=s.FiendWarSymbols[96]=-1;
+            s.FiendWarSymbols[110]=s.FiendWarSymbols[111]=-1;
+        }
+        if(s.CosmoFiend is {Link.Team:true} war && IsWorldBoss(s) && WorldsReady(s)){
+            var members=LinkedPlayers(s);
+            if(members.All(p=>IsWorldBoss(p) && p.SpecialPeerReadyMap==p.MapId && !p.SettlementStarted))
+                lock(war)war.StartPatterns();
+        }
         if(s.Ozma is {Phase:2} z && OzmaRun.Phase2Throne.Contains(s.DungeonId))
             foreach(var viewer in LinkedPlayers(s))await SendOzmaStatusAsync(viewer,z);
         await BroadcastRaidMarksAsync(s);
-        if(s.Prey is {} p && PreyRun.IsSkyNest(s.DungeonId) && !p.NestEntered){
-            p.NestEntered=true;
-            await RefreshRaidClocksAsync(s,DateTimeOffset.UtcNow);
+        if(s.Prey is {Flight:not null,Finished:false,Failed:false} active && s.Phase=="Dungeon"){
+            // Scene construction drops the relative timer. N574 would rebuild the
+            // whole battle UI, so restore only the remaining seconds on C37.
+            int remaining=checked((int)active.Remaining(DateTimeOffset.UtcNow));
+            await SendToSessionAsync(s,0,584,AntonPackets.Remaining(0,remaining),$"prey-scene584 left={remaining}");
+        }
+        if(s.Prey is {} p && PreyRun.IsSkyNest(s.DungeonId)){
+            bool boss=s.MapId==306001666;
+            if(!p.NestEntered || p.Flight is {} bird && bird.InBossRoom!=boss){
+                p.NestEntered=true;
+                if(p.Flight!=null)p.Flight.InBossRoom=boss;
+                await RefreshRaidClocksAsync(s,DateTimeOffset.UtcNow);
+            }
         }
     }
 
     private bool DawnActive(GameSession s,SiroccoRun r)=>LinkedPlayers(s).Any(p=>
         Visiting(p) && p.DungeonId==r.FirstGate+7 && !p.SettlementStarted);
 
-    private async Task SendLinkedMapsAsync(GameSession s,object run,bool startSiroccoPhase2=false){
+    private async Task SendLinkedMapsAsync(GameSession s,object run,bool startSiroccoPhase2=false,bool preyFlightSent=false){
         if(run is SiroccoRun {Finished:true} or SiroccoRun {Failed:true})return;
         var state=new AntonRaid();
         void Add(uint id,bool done,bool open)=>state.DungeonStates[(int)id]=done?3:open?0:2;
@@ -375,12 +423,13 @@ public sealed partial class GameServer
                 foreach(uint id in z.Phase==1?OzmaRun.Phase1Dungeons:OzmaRun.Phase2Dungeons)
                     Add(id,z.Cleared.Contains(id),z.Unlocked.Contains(id));
                 break;
-            case PreyRun p when p.Link.Team:
+            case PreyRun p when p.Link.Team || p.Flight!=null:
+                if(p.Flight!=null && !preyFlightSent)await SendPreyFlightAsync(s,p,DateTimeOffset.UtcNow,true);
                 foreach(uint id in p.Phase==1?PreyRun.Phase1Dungeons:PreyRun.Phase2Dungeons)
-                    Add(id,p.Cleared.Contains(id),!PreyRun.Phase2Gated.Contains(id) || p.NestEntered);
+                    if(p.Flight==null || id<10000)Add(id,p.Cleared.Contains(id),!PreyRun.Phase2Gated.Contains(id) || p.NestEntered);
                 break;
             case CosmoFiendWarRun c when c.Link.Team:
-                foreach(uint id in CosmoFiendWarRun.Bases.Concat(CosmoFiendWarRun.Worlds))
+                for(uint id=291100339;id<=291100364;id++)
                     Add(id,c.Cleared.Contains(id),!CosmoFiendWarRun.Worlds.Contains(id)||c.BasesOpen);
                 break;
             default:return;

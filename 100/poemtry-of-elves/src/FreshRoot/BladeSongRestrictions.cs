@@ -301,8 +301,22 @@ public sealed partial class CharStore
         long itemId, long count, List<(int Slot, long Item, long Count)> updates, int expansion = 0)
     {
         if (itemId <= 0 || count <= 0) return false;
-        bool gear = IsKnownEquipment(itemId);
-        int at = gear ? -1 : inventory.FindIndex(i => i.ItemId == itemId);
+        var range = CategoryRange(itemId);
+        if (range.Start == 9)
+        {
+            int capacity = Math.Min(56, 24 + expansion);
+            if (count > capacity) return false;
+            var used = inventory.Select(i => i.Slot).ToHashSet();
+            var slots = Enumerable.Range(9, capacity).Where(i => !used.Contains(i)).Take((int)count).ToArray();
+            if (slots.Length != count) return false;
+            foreach (int target in slots)
+            {
+                inventory.Add((target, itemId, 1));
+                updates.Add((target, itemId, 1));
+            }
+            return true;
+        }
+        int at = inventory.FindIndex(i => i.ItemId == itemId && MatchesTab(i.Slot, range));
         if (at >= 0)
         {
             var old = inventory[at];
@@ -312,7 +326,6 @@ public sealed partial class CharStore
             updates.Add((old.Slot, itemId, total));
             return true;
         }
-        var range = gear ? (Start: 9, End: 64) : CategoryRange(itemId);
         int slot = FirstFreeSlot(inventory.Select(i => i.Slot).ToHashSet(), range.Start, Math.Min(range.End,range.Start+31+expansion));
         if (slot < 0) return false;
         inventory.Add((slot, itemId, count));

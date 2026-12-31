@@ -84,6 +84,12 @@ public static class RaidRewardCatalog
         }
     }
 
+    internal static bool PreyRewardsAvailable(bool guide)
+    {
+        var rows=Rows("prey", guide ? RaidRewardMode.Guide : RaidRewardMode.Normal, 2);
+        return rows.Any(r=>r.Kind=="party_card") && rows.Any(r=>r.Kind=="squad_item");
+    }
+
     private static List<RewardRow> Rows(string raid, RaidRewardMode mode, int phase)
     {
         lock (Gate)
@@ -115,7 +121,13 @@ public static class RaidRewardCatalog
     private static Dictionary<(RaidRewardMode Mode, int Phase), List<RewardRow>> ParseRaid(string path)
     {
         var result = new Dictionary<(RaidRewardMode, int), List<RewardRow>>();
-        if (!PvfResources.TryRead(path, out var text)) return result;
+        // Fiend War and Prey need their reward tables even when general PVF access is disabled.
+        string text;
+        if (path is FiendWarPath or PreyPath)
+        {
+            if (!PvfResources.CareerTryRead(path, out text)) return result;
+        }
+        else if (!PvfResources.TryRead(path, out text)) return result;
         var lines = text.Replace("\r", "").Split('\n');
         var counts = new Dictionary<RaidRewardMode, int>();
         (RaidRewardMode Mode, int Phase)? current = null;
@@ -229,7 +241,9 @@ public static class RaidRewardCatalog
     private static BoosterDef ParseBooster(uint booster)
     {
         var def = new BoosterDef();
-        if (!PvfResources.TryReadByListId(StackableList, booster, out _, out var text)) return def;
+        // Only expand booster IDs selected by an accessible raid table.
+        if (!PvfResources.CareerTryGetList(StackableList, out var list) ||
+            !list.TryGetValue(booster, out var path) || !PvfResources.CareerTryRead(path, out var text)) return def;
         foreach (Match block in EtcBlock.Matches(text))
         {
             var tokens = block.Groups[1].Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);

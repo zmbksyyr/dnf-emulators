@@ -55,7 +55,13 @@ public static class AntonPackets
         // The raid list projects member +0x3D into character level.
         // The channel index is already in the raid ID, not this byte.
         w.Add(checked((byte)row.Level));
-        w.Add((byte)row.Level);
+        // In a V34 Fiend War roster the byte following level is personal
+        // dungeon wins in this raid (the client supplies the /1 denominator).
+        w.Add(raid.RaidType switch {
+            2 => raid.FiendWarClears?.GetValueOrDefault(row.Id) ?? (byte)0,
+            3 => (byte)Math.Min(255, raid.PreyClears?.GetValueOrDefault((uint)row.Id) ?? 0),
+            _ => (byte)row.Level
+        });
         Wire.PutU32(w, 0);
         Wire.PutU16(w, 0);
         Wire.PutU32(w, 0);
