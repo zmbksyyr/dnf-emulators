@@ -93,7 +93,9 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         // 队伍可以保留跨区身份，但只有已发送 N23 的角色才在城镇落地。
         public Dictionary<Guid,(ushort Actor,bool Placed)> Known {get;}=[];
         public CompanionWalk? CompanionTown {get;set;}
+        public ushort? CompanionParty {get;set;}
         public StreetScene? Street {get;set;}
+        public (ushort Actor,ushort Sequence,long At)? CompanionPrompt {get;set;}
         public int StreetPage {get;set;}=-1;
         public ushort NextStreetActor {get;set;}=0xefff;
         // 仅记录本连接已收到的公会名册，不给未打开名册的一方反向登记。
@@ -311,6 +313,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             {
                 if(peer.Actor==0||peer.Profile is null)return false;
                 // 原队长离队后旧队仍可使用他的角色号。重建时不能覆盖仍在副本或城镇的队伍。
+                await HideCompanionRosterAsync(peer,token);
                 party=new Party(_parties.ContainsKey(partyIndex)?AllocatePartyId():partyIndex,peer,settings,false);
                 party.Slots[0]=peer;peer.PartyId=party.Id;_parties[party.Id]=party;
                 _log.LogInformation("PartyC12Created Party={Party} Leader={Actor}",party.Id,peer.Actor);
@@ -938,12 +941,14 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             RetirePendingFor(peer);
             _parties.Remove(party.Id);_relay?.Remove(party.Id);party.PublishedRoutes.Clear();
             await BroadcastDirectoryAsync(null,token);
+            if(peer.CompanionTown!=null)await RefreshCompanionRosterAsync(peer,token);
         }
         finally{_gate.Release();}
     }
 
     public async ValueTask KickAsync(GameSession session,byte slot,ushort sequence,CancellationToken token)
     {
+        if(await TryManageCompanionsAsync(session,slot,0,sequence,token))return;
         await _gate.WaitAsync(token);
         try
         {
@@ -1006,6 +1011,11 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         try
         {
             if(!_peers.TryGetValue(session.Id,out var peer)||!peer.Current||!SessionCurrent(peer))return;
+            if(peer.CompanionParty!=null&&peer.PartyId==null&&peer.CompanionTown is {} walk)
+            {
+                await SendFramesAsync(peer,0,[(0,LocalPartyWorldPackets.VitalsNoticeOpcode,CompanionVitals(peer,walk))],token);
+                return;
+            }
             if(PartyOfCore(peer) is not {} party||VitalsBody(party) is not {} vitals)return;
             await SendFramesAsync(peer,0,[(0,LocalPartyWorldPackets.VitalsNoticeOpcode,vitals)],token);
         }
@@ -1478,8 +1488,15 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         {
             var body=DirectorySnapshot(channel.Key.ChannelId,channel.Key.DirectoryKeyword);
             foreach(var target in channel)
-                await SendFramesAsync(target,0,[(0,LocalPartyWorldPackets.RosterOpcode,body)],token);
+                await SendDirectoryBodyAsync(target,body,token);
         }
+    }
+
+    private async ValueTask<bool> SendDirectoryBodyAsync(Peer peer,byte[] body,CancellationToken token)
+    {
+        if(!await SendFramesAsync(peer,0,[(0,LocalPartyWorldPackets.RosterOpcode,body)],token))return false;
+        if(peer.CompanionParty!=null)await RefreshCompanionRosterAsync(peer,token,directoryReset:true);
+        return true;
     }
 
     // 好友、公会右键、交易和查看信息都引用本地角色表。未同屏时仅补资料，不发 N23；
@@ -1526,7 +1543,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
                 if(repeated)return false;
                 peer.LastPartySearch=search.ToArray();
             }
-            return await SendFramesAsync(peer,0,[(0,LocalPartyWorldPackets.RosterOpcode,DirectorySnapshot(peer.ChannelId,keyword))],token);
+            return await SendDirectoryBodyAsync(peer,DirectorySnapshot(peer.ChannelId,keyword),token);
         }
         finally{_gate.Release();}
     }
@@ -1568,6 +1585,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         foreach(var target in members)
             foreach(var source in members.Where(p=>p!=target&&!target.Known.ContainsKey(p.Id)))
                 if(await SendFramesAsync(target,0,Projection(source,placed:false),token))target.Known[source.Id]=(source.Actor,false);
+        foreach(var member in members)await HideCompanionRosterAsync(member,token);
         var failed=await SendPartyStateAsync(party,members,token);
         foreach(var member in members)
             await RefreshCompanionTownAsync(member,token);

@@ -233,7 +233,7 @@ public sealed partial class LocalCashAvatarCatalog : ILocalCashAvatarCatalog
         if(!_prepared)throw new InvalidOperationException("Cash avatar catalog must be prepared before requests");
         if(!_products.TryGetValue(commodity,out var product) || avatarFlag!=0 || purchaseModel!=product.Model
             || character.Job>=16 || character.Level<product.Template.MinimumLevel || (product.Template.UsableJobs&(1<<character.Job))==0
-            || !product.Abilities.TryGetValue(abilityId,out ushort jobs) || (jobs&(1<<character.Job))==0)
+            || !product.Abilities.ContainsKey(abilityId))
             throw new InvalidDataException("Cash avatar commodity, purchase model, selected ability or buyer is unavailable");
         return new(commodity,product.Template,avatarFlag,abilityId,purchaseModel,product.Cera);
     }

@@ -6,8 +6,9 @@ using Serve100.Game;
 namespace Serve100.Infrastructure.Resources;
 
 public sealed class LocalInventoryActionCatalog(PvfResourceProvider provider,LocalEmblemSocketCatalog emblems,
-    ILocalQuestCatalog quests):ILocalInventoryActionCatalog
+    ILocalQuestCatalog quests,ILocalTownRoutes? towns=null):ILocalInventoryActionCatalog
 {
+    public bool IsSeriaRoom(ushort town,ushort area)=>towns?.IsRoom(town,area)==true;
     private readonly CommerceResourceTexts _resources=new(provider);
     private readonly ConcurrentDictionary<uint,(LocalItemTemplate Template,ushort Story)> _items=new();
     private readonly ConcurrentDictionary<uint,LocalEquipmentEnchantDefinition> _beads=new();

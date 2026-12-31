@@ -13,6 +13,64 @@ internal static class BladeStoryQuestTests
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
         yield return ("Blade story actual PVF prologue guides and 12463 awakening layers",Actual);
+        yield return ("Blade story actual PVF event 368 registered awakened Blade warp and return",EventTown);
+    }
+    private static async Task EventTown()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var resources=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var routes=new LocalTownRoutes(resources);routes.Prepare();
+        var room=routes.RoomEntryPoint;
+        var plaza=new LocalTownPoint(133,0,500,330,5);
+        var templates=new LocalEntryTests.SyntheticTemplates();
+        await using var f=await ActivityFixture.New("blade-warp",(store,_,clock)=>
+            new LocalBladeFestivalExecutor(store,new ActivityFixture.Templates(_=>false),
+                new LocalEntryExecutor(store,templates,routes),clock.GetUtcNow));
+        var profile=f.Account.Selected!.Gameplay;
+        var blade=templates.Get(0)! with {Job=11,Gameplay=profile with {Progression=profile.Progression with {GrowType=0x15}}};
+        var account=f.Account;
+        using(var list=await f.Store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.CharacterList,Selected=null},false,default))
+        {list.Commit();account=list.Proposed;}
+        using(var create=await f.Store.PrepareCreateAsync(account,"EventBlade",blade,1,default))
+        {create.Commit();account=create.Proposed;}
+        using(var select=await f.Store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters[1]},false,default))
+        {select.Commit();account=select.Proposed;}
+        var before=await f.Store.ReadAssetsAsync(account,default);
+        using(var level=await f.Store.PrepareGameplayChangeAsync(account,before,account.Selected! with {Level=100},before,default))
+        {level.Commit();account=level.ProposedAccount;}
+        await f.Reseed(account);
+        var hero=account.Selected!;
+        Check.True(routes.AllowsSeriaWarp(hero,room,plaza,5));
+        Check.True(routes.AllowsSeriaWarp(hero,room,plaza with {X=699,Y=409},5));
+        Check.True(!routes.AllowsSeriaWarp(hero,room,plaza with {X=700},5));
+        Check.True(!routes.AllowsSeriaWarp(hero with {Level=99},room,plaza,5));
+        Check.True(!routes.AllowsSeriaWarp(hero with {Job=0},room,plaza,5));
+        Check.True(!routes.AllowsSeriaWarp(hero with {Gameplay=profile with {Progression=profile.Progression with {GrowType=0x14}}},room,plaza,5));
+        Check.True(!routes.AllowsPosition(hero with {Gameplay=hero.Gameplay with {Initialized=false}},plaza));
+        Check.True(!routes.AllowsPosition(hero,plaza with {Town=132}));
+        async Task Move(LocalTownPoint to,byte kind=0,string expected="TownAreaChanged")
+        {
+            var from=f.Account.Selected!;
+            var command=new LocalTownChangeCommand(to.Town,(byte)to.Area,to.X,to.Y,to.Direction,from.Town,(byte)from.Area){TransitionKind=kind};
+            Check.Equal(expected,(await f.Session.SubmitAsync(command)).Status);
+            Check.Equal(expected=="Invalid"?LocalTownRules.Point(from):to,LocalTownRules.Point(f.Account.Selected!));
+        }
+        await Move(plaza,5,"Invalid");
+        Check.Equal("Changed",(await f.Session.SubmitAsync(new LocalBladeFestivalCommand(LocalBladeFestivalAction.Register,1))).Status);
+        await Move(plaza,5);
+        foreach(var gate in new LocalTownPoint[]{new(133,2,990,268,5),new(133,3,540,240,5),new(133,4,190,310,5)})
+        {
+            Check.Equal((int?)(318+gate.Area),routes.DungeonGate(gate.Town,gate.Area));
+            Check.True(routes.AllowsTransition(f.Account.Selected!,plaza,gate));
+            await Move(gate);
+            Check.True(routes.AllowsTransition(f.Account.Selected!,gate,plaza));
+            await Move(plaza);
+        }
+        Check.True(routes.AllowsTransition(f.Account.Selected!,plaza,room));
+        await Move(room);
+        var cold=await f.Store.ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,default);
+        Check.Equal(room,LocalTownRules.Point(cold.Selected!));
+        Check.True((await f.Store.ReadBladeBookAsync(cold,default)).Book.Member(cold.Selected));
     }
     private static LocalCharacter Blade(params ushort[] cleared)
     {
@@ -120,6 +178,14 @@ internal static class BladeStoryQuestTests
         Check.True(routes.AllowsTransition(actor,new(131,0,100,200,5),new(132,0,100,200,5)));
         actor=actor with {Town=132};
         var worlds=resources.ReadIndex("worldmap",1048576);
+        var dungeonList=resources.ReadIndex("dungeon",1048576).Entries;
+        var mapList=resources.ReadIndex("map",1048576).Entries;
+        var roomIds=new HashSet<uint>();
+        // 原发行包没有活动索引。若已挂入刃影资源，三个入口必须同时可供客户端索引。
+        bool indexed=dungeonList.Keys.Any(id=>id is >=400001401 and <=400001550)
+            ||mapList.Values.Any(p=>p.Contains("/BladeAreaDungeon/",StringComparison.OrdinalIgnoreCase));
+        var awakened=Blade() with {Town=133,Level=100};
+        awakened=awakened with {Gameplay=awakened.Gameplay with {Progression=awakened.Gameplay.Progression with {GrowType=0x15}}};
         for(ushort id=12443;id<=12445;id++)
         {
             var guide=quests.Get(id)!;
@@ -128,6 +194,10 @@ internal static class BladeStoryQuestTests
             var selectors=LocalDungeonCatalog.ParseSkySelector(resources.ReadText(worlds.Entries[gate],1048576));
             Check.True(guide.DestinationDungeons.SequenceEqual(selectors.Select(s=>(int)s.Dungeon)));
             Check.Equal((int?)gate,routes.DungeonGate(132,(ushort)(gate-318)));
+            var entrant=awakened with {Area=(ushort)(gate-318)};
+            Check.True(dungeons.AvailableForCharacter(gate,entrant).SequenceEqual(selectors.Select(s=>s.Dungeon)));
+            Check.True(dungeons.AvailableForCharacter(gate,entrant with {Level=99}).IsEmpty);
+            Check.True(dungeons.AvailableForCharacter(gate,entrant with {Job=0}).IsEmpty);
             Check.True(dungeons.AvailableForCharacter(gate,Blade()).IsEmpty);
             Check.True(dungeons.AvailableForCharacter(gate,actor with {Job=0}).IsEmpty);
             Check.True(!routes.AllowsPosition(actor with {Job=0},new(132,0,100,200,5)));
@@ -137,6 +207,18 @@ internal static class BladeStoryQuestTests
                 var area=dungeons.GetForCharacter(gate,row.Dungeon,actor,id,[id])
                     ??throw new InvalidDataException($"Missing Blade area {row.Dungeon}");
                 Check.Equal((byte)1,area.PartyLimit);
+                if(indexed)
+                {
+                    var paths=BladeDungeonResources.Paths(row.Dungeon);
+                    Check.True(dungeonList.TryGetValue(row.Dungeon,out var dgn)&&
+                        dgn.Equals(paths.Dungeon,StringComparison.OrdinalIgnoreCase),$"Missing client DGN {row.Dungeon}");
+                    foreach(var room in area.Rooms)
+                    {
+                        if(!roomIds.Add(room.MapId))continue;
+                        Check.True(mapList.TryGetValue(room.MapId,out var map)&&
+                            map.Equals(paths.Room(room.MapId),StringComparison.OrdinalIgnoreCase),$"Missing client MAP {room.MapId}");
+                    }
+                }
                 var boss=area.Rooms.Single(r=>area.IsBossRoom(r)).Monsters.First(m=>m.Type==3&&!m.Dummy);
                 actor=LocalQuestsRules.AdvanceDungeon(actor,profile,new($"blade-boss-{row.Dungeon}",(int)area.Id,
                     LocalQuestDungeonEventKind.MonsterKilled,(int)boss.Code){Boss=true},quests);
@@ -145,6 +227,7 @@ internal static class BladeStoryQuestTests
             Check.Equal(1,actor.Gameplay.Quests.Active[id].Receipts.Count);
             actor=LocalQuestsRules.MarkCompleted(actor,guide);
         }
+        if(indexed)Check.Equal(141,roomIds.Count);
         Check.True(LocalQuestsRules.AcceptanceIssue(actor,quests.Get(12446)!,quests) is null);
         var exit=quests.Get(12446)!;
         actor=LocalQuestsRules.Accept(actor,profile,exit,quests);

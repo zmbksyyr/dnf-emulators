@@ -10,9 +10,12 @@ public sealed partial class LocalPartyWorld
     private sealed record StreetRow(TownCompanion Member,ushort X,ushort Y);
     private sealed record StreetScene(uint Town,byte Area,byte Level,int Page,LocalCompanionPlacement.Spot[] Spots,StreetRow[] Rows);
     private static int[][] StreetPages=>LocalCompanionPlacement.Pages;
+    private static string StreetTitle(int id)=>id switch
+        {6=>"奶妈",22=>"奶爸",21=>"奶萝",1=>"红眼",3=>"大枪",_=>LocalCompanionRoster.Profile(id).Title};
 
     private static async ValueTask ClearStreetAsync(Peer owner,CancellationToken token)
     {
+        owner.CompanionPrompt=null;
         if(owner.Street is not {} street)return;
         owner.Street=null;
         if(!owner.Closed&&street.Rows.Length!=0)
@@ -75,7 +78,7 @@ public sealed partial class LocalPartyWorld
                 actor=owner.NextStreetActor--;
             }while(CompanionNumberTaken(owner,account,actor)||old?.Rows.Any(r=>r.Member.Actor==actor)==true
                 ||rows.Any(r=>r.Member.Actor==actor));
-            string title=id switch {6=>"奶妈",22=>"奶爸",21=>"奶萝",1=>"红眼",3=>"大枪",_=>LocalCompanionRoster.Profile(id).Title};
+            string title=StreetTitle(id);
             string name=!gate?"AI"+title:title.Length<=3?"可邀请·"+title:"可邀"+title;
             var member=new TownCompanion(id,actor,name);
             rows.Add(new(member,x,y));
@@ -88,9 +91,20 @@ public sealed partial class LocalPartyWorld
         {
             owner.Street=new(owner.Town,owner.Area,level,owner.StreetPage,spots,[..rows]);
             if(gate&&old==null&&rows.Count>0)
-                await CompanionNoticeAsync(owner,[raid?"团本入口可直接邀请智能队友。点击带“可邀”的角色，选择邀请组队或邀请加入攻坚队。真人优先，由小队长选人。":
+                await CompanionNoticeAsync(owner,[CompanionRaidChannel(owner.ChannelId)
+                    ?"点“可邀”角色邀请随行。菜单没有邀请选项时，5 秒内再点同一人。":
                     "副本门口可直接补人。点击带“可邀”的角色，选择邀请组队。"],token);
         }
+    }
+
+    // Both the menu and C17 use the same party snapshot. Submit after releasing _gate.
+    private LocalCompanionSettingsCommand? CompanionEdit(Peer peer,LocalCompanionAction action,int id)
+    {
+        peer.CompanionPrompt=null;
+        var party=PartyOfCore(peer);
+        if(party!=null&&party.Leader!=peer.Id)return null;
+        return new(peer.Actor,action,Id:id,Seats:4-(party?.Members.Count()??1))
+            {Following=peer.CompanionTown is {} walk?[..walk.Members.Select(m=>m.Id)]:[]};
     }
 
     // C10/15 opens the player menu, C10/0 invites, C10/10 is the raid variant.
@@ -98,13 +112,15 @@ public sealed partial class LocalPartyWorld
     internal async ValueTask<bool> TryCompanionInviteAsync(GameSession session,LocalPartyWorldPackets.PeerRequest request,
         ushort sequence,CancellationToken token)
     {
-        LocalCompanionSettingsCommand edit;
+        LocalCompanionSettingsCommand? edit;
         TownCompanion member;
         await _gate.WaitAsync(token);
         try
         {
-            if(!_peers.TryGetValue(session.Id,out var peer)||!CompanionUsable(peer)||_byActor.ContainsKey(request.Target)
-                ||!LocalCompanionTeam.Available)return false;
+            if(!_peers.TryGetValue(session.Id,out var peer)||!CompanionUsable(peer)||!LocalCompanionTeam.Available)return false;
+            var pending=peer.CompanionPrompt;
+            peer.CompanionPrompt=null;
+            if(_byActor.ContainsKey(request.Target))return false;
             var candidate=peer.Street?.Rows.FirstOrDefault(r=>r.Member.Actor==request.Target)?.Member;
             var target=candidate??peer.CompanionTown?.Members.FirstOrDefault(m=>m.Actor==request.Target);
             if(target==null)return false;
@@ -112,21 +128,37 @@ public sealed partial class LocalPartyWorld
             if(request.Mode==15)
             {
                 await ReplyAsync(peer,10,sequence,LocalPartyWorldPackets.CommandAccepted(),token);
-                await SendFramesAsync(peer,sequence,[(0,LocalPartyWorldPackets.InviteNoticeOpcode,
-                    LocalPartyWorldPackets.MenuNotice(member.Actor,request.Value0,null))],token);
-                return true;
+                // 攻坚菜单可能缺少邀请按钮。已有队伍栏时，点随行者只打开菜单。
+                bool raid=CompanionRaidChannel(peer.ChannelId);
+                bool canDismiss=raid&&candidate==null&&peer.CompanionParty==null&&
+                    peer.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Gameplay.Companions is {Enabled:true} saved
+                    &&saved.Members.Contains(member.Id);
+                long now=_clock.GetTimestamp();
+                bool repeat=pending is {} last&&last.Actor==member.Actor&&_clock.GetElapsedTime(last.At,now)<TimeSpan.FromSeconds(5);
+                if(!raid||candidate==null&&!canDismiss||!repeat||pending?.Sequence==sequence)
+                {
+                    await SendFramesAsync(peer,sequence,[(0,LocalPartyWorldPackets.InviteNoticeOpcode,
+                        LocalPartyWorldPackets.MenuNotice(member.Actor,request.Value0,candidate==null?peer.CompanionParty:null))],token);
+                    if(raid)
+                    {
+                        if(candidate!=null||canDismiss)peer.CompanionPrompt=repeat?pending:(member.Actor,sequence,now);
+                        await CompanionNoticeAsync(peer,[candidate!=null
+                            ?$"5 秒内再点一次即可邀请{StreetTitle(member.Id)}。"
+                            :peer.CompanionParty!=null?$"{member.Name} 已随行，可在队伍栏右键移出。"
+                            :canDismiss?$"5 秒内再点一次可请离 {member.Name}。"
+                            :$"{member.Name} 已随行。"],token);
+                    }
+                    return true;
+                }
             }
-            if(request.Mode!=0&&!(request.Mode==10&&CompanionRaidChannel(peer.ChannelId)))return false;
-            var party=PartyOfCore(peer);
-            if(party!=null&&party.Leader!=peer.Id)
+            else if(request.Mode!=0&&!(request.Mode==10&&CompanionRaidChannel(peer.ChannelId)))return false;
+            edit=CompanionEdit(peer,candidate!=null?LocalCompanionAction.Invite:LocalCompanionAction.Dismiss,member.Id);
+            if(edit==null)
             {
-                await ReplyAsync(peer,10,sequence,LocalPartyWorldPackets.PeerRejected(19,request.Mode),token);
+                if(request.Mode!=15)await ReplyAsync(peer,10,sequence,LocalPartyWorldPackets.PeerRejected(19,request.Mode),token);
                 await CompanionNoticeAsync(peer,["请由当前小队队长邀请智能队友。"],token);
                 return true;
             }
-            edit=new(peer.Actor,candidate!=null?LocalCompanionAction.Invite:LocalCompanionAction.Dismiss,
-                Id:member.Id,Seats:4-(party?.Members.Count()??1))
-                {Following=peer.CompanionTown is {} walk?[..walk.Members.Select(m=>m.Id)]:[]};
         }
         finally{_gate.Release();}
 
@@ -138,13 +170,14 @@ public sealed partial class LocalPartyWorld
         {
             if(!_peers.TryGetValue(session.Id,out var peer)||peer.Actor!=edit.Character||!CompanionUsable(peer))return true;
             bool ok=outcome?.Result==LocalGameplayStatus.Accepted;
-            await ReplyAsync(peer,10,sequence,ok?LocalPartyWorldPackets.CommandAccepted():
+            if(request.Mode!=15)await ReplyAsync(peer,10,sequence,ok?LocalPartyWorldPackets.CommandAccepted():
                 LocalPartyWorldPackets.PeerRejected(19,request.Mode),token);
+            await RefreshCompanionTownAsync(peer,token);
             var line=ok?(edit.Action==LocalCompanionAction.Invite
-                ?$"已邀请 {member.Name} 随行。再次邀请随行中的队友可请离。"
+                ?peer.CompanionParty!=null?$"{StreetTitle(member.Id)}已加入队伍，可在队伍栏右键移出。"
+                    :$"{StreetTitle(member.Id)}已随行，真人优先占用队伍位置。"
                 :$"已请离 {member.Name}。"):outcome?.Reason??"暂时无法调整智能队友。";
             await CompanionNoticeAsync(peer,[line],token);
-            await RefreshCompanionTownAsync(peer,token);
             return true;
         }
         finally{_gate.Release();}

@@ -107,8 +107,9 @@ public sealed partial class LocalPvfItemTemplates : ILocalGrantedQuestTickets
         if(_gmItems.ContainsKey(id))return;
         string? path=_resources.TryResolve("equipment",id);bool equipment=path is not null;
         path??=_resources.Resolve("stackable",id);
-        string definition=_resources.Text(path),hash=_resources.Hash(path);
-        var tokens=HasQualificationField(definition)?_resources.WeaponRequirementTokens(path):null;
+        string definition=_resources.Text(path),hash=_resources.Hash(path);string qualificationPath=path;
+        if(equipment)(definition,qualificationPath)=LocalPvfGiftItemTemplates.ResolveImport(_resources,path,definition);
+        var tokens=HasQualificationField(definition)?_resources.WeaponRequirementTokens(qualificationPath):null;
         var template=ParseGm(id,equipment,definition,hash,tokens);
         if(template is null)return; // Special equipment has its independent core/detail factory.
         if(!equipment&&_useCatalog is {} catalog)

@@ -172,7 +172,7 @@ internal static class PlayPolicyTests
         Check.Equal(2,LocalEntryQuotas.Read(one,now).Count(row=>row.Key.StartsWith("raid:")&&!row.Empty));
         var all=LocalEntryQuotas.Reset(assets,before.Values.Where(row=>!row.Empty).Select(row=>row.Key),now);
         Check.True(LocalEntryQuotas.Read(all,now).All(row=>row.Empty));
-        Check.True(LocalBlackCrowCounts.Read(all,now) is {DailyRemaining:1,WeeklyRemaining:2,RewardRemaining:2});
+        Check.True(LocalBlackCrowCounts.Read(all,now) is {DailyRemaining:1,WeeklyRemaining:2,RewardRemaining:1});
         Check.True(LocalExileCounts.Read(all,now) is {DailyUsed:0,WeeklyUsed:0,BossUsed:0});
         // 通关、入场历史和昨天的计数保留；版本递增且凭证不超过角色版本。
         Check.True(keys.Where(key=>key.Contains(":clear:")||key.Contains("-entry:"+p.Week)||key.Contains($":{day-1}:")).All(all.Receipts.ContainsKey));

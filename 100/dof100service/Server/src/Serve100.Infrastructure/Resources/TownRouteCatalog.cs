@@ -105,8 +105,9 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
             probes.Add(resources.Probe(index.SourcePath));
             if (index.Entries.Count > MaximumTowns) throw new InvalidDataException("Town index exceeds its entry capacity");
             var definitions = new List<(ushort Town, string Path, string Text)>();
-            // 本版 town.lst 缺少 130–132。原图的 [town movable area] 和成长活动表保留了城镇号。
-            foreach(var (town,path) in new (ushort,string)[]{(130,"town/namelesstown.twn"),(131,"town/chantri_blade.twn"),(132,"town/namelesstown_132.twn")})
+            // 本版 town.lst 缺少 130–133。原图的 [town movable area] 和成长活动表保留了城镇号。
+            foreach(var (town,path) in new (ushort,string)[]{(130,"town/namelesstown.twn"),(131,"town/chantri_blade.twn"),
+                (132,"town/namelesstown_132.twn"),(133,"town/namelesstown_133.twn")})
             {
                 if(index.Entries.ContainsKey(town))continue;
                 string text;
@@ -165,12 +166,12 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
                     throw new InvalidDataException("Town area has an invalid header");
                 var key = new AreaKey(town, (ushort)Number(header.Groups[1].Value));
                 string source=header.Groups[2].Value;
-                string mapPath = Path(source,town==132&&source.StartsWith("Contents/2021/BladeAreaDungeon/Map/Town/",StringComparison.OrdinalIgnoreCase)
+                string mapPath = Path(source,town is 132 or 133&&source.StartsWith("Contents/2021/BladeAreaDungeon/Map/Town/",StringComparison.OrdinalIgnoreCase)
                     ?"Contents":"map",".map");
                 var permissionBlocks = Blocks(body, "permission");
                 if (permissionBlocks.Count > 1) throw new InvalidDataException("Town area has duplicate permissions");
-                Permission permission = town is >=130 and <=132&&permissionBlocks.Count==1
-                    ?BladePermission(town,permissionBlocks[0].Groups[1].Value)
+                Permission permission = town is >=130 and <=133
+                    ?BladePermission(town,permissionBlocks.Count==1?permissionBlocks[0].Groups[1].Value:"")
                     :ReadPermission(permissionBlocks.Count == 0 ? "" : permissionBlocks[0].Groups[1].Value,
                     false, reason => gaps.Add(key, mapPath, reason),key==new AreaKey(82,0),key.Town==97,key==new AreaKey(75,0));
                 if (BareTagCount(body, "permission") != permissionBlocks.Count || BareTagCount(body, "/permission") != permissionBlocks.Count)

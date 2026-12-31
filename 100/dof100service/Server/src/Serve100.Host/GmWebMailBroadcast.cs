@@ -13,7 +13,8 @@ namespace Serve100.Host;
 /// <summary>GM「物品发送」按在线角色、全部角色或账号首个角色位群发邮件。</summary>
 public sealed partial class GmWebService
 {
-    internal sealed record MailGrantRequest(long ItemId,long Count,byte Reinforcement,byte Forging,byte Amplification);
+    internal sealed record MailGrantRequest(long ItemId,long Count,byte Reinforcement,byte Forging,byte Amplification,
+        byte? EnchantLevel=null);
     internal sealed record BroadcastTarget(long Id,string Account,string Name,int Slot,bool Online);
 
     internal static string? ParseMailGrant(JsonElement body,out MailGrantRequest request)
@@ -31,7 +32,14 @@ public sealed partial class GmWebService
             if(amplification is <0 or >4)return "增幅属性须为 0–4 的整数。";
             if(reinforcement is <0 or >31||forging is <0 or >8)return "强化或增幅等级须为 0–31，锻造须为 0–8。";
         }
-        request=new(itemId,count,(byte)reinforcement,(byte)forging,(byte)amplification);
+        byte? enchantLevel=null;
+        if(TryGet(body,"enchantLevel",out var level))
+        {
+            if(level.ValueKind!=JsonValueKind.Number||!level.TryGetInt64(out var parsed)||parsed is <0 or >255)
+                return "宝珠等级须为 0–255 的整数。";
+            enchantLevel=(byte)parsed;
+        }
+        request=new(itemId,count,(byte)reinforcement,(byte)forging,(byte)amplification,enchantLevel);
         return null;
     }
 
@@ -109,7 +117,8 @@ public sealed partial class GmWebService
         {
             token.ThrowIfCancellationRequested();
             var intent=new LocalGmMailGrantCommand(target.Account,(ushort)target.Id,(uint)grant.ItemId,(uint)grant.Count,
-                BroadcastOperation(request,target.Id),"网页 GM 群发",grant.Reinforcement,grant.Forging,grant.Amplification);
+                BroadcastOperation(request,target.Id),"网页 GM 群发",grant.Reinforcement,grant.Forging,grant.Amplification,
+                grant.EnchantLevel);
             try
             {
                 var reply=await operators.GrantWebMailAsync(intent,token);

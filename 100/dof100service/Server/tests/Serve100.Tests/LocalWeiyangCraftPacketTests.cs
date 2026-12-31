@@ -77,6 +77,17 @@ internal static class LocalWeiyangCraftPacketTests
         Check.True(d.List==47&&d.ToolSlot==65535&&d.Npc==400001144&&d.Slots.SequenceEqual(new ushort[]{7,8,9}));
         Check.Bytes(Convert.FromHexString("01030700080009002FFFFF0189008F0C351D09000000"),
             LocalCommercePackets.Disassembled(d.List,d.ToolSlot,d.Slots,[(137,490015887,9)]));
+        var full=new PacketWriter().U8(47).U16(ushort.MaxValue).U32(400001114).U8(2).U16(100).U16(0).Raw(new byte[108]).Bytes();
+        Check.True(LocalWeiyangCraftPackets.ReadDisassembly(full).Slots.SequenceEqual(new ushort[]{100,0}));
+        Check.True(LocalWeiyangCraftPackets.ReadDisassembly(Probe(26,full,b=>LocalWeiyangCraftPackets.ReadDisassembly(b)))
+            .Slots.SequenceEqual(new ushort[]{100,0}));
+        full[^1]=1;
+        Check.Throws<ProtocolException>(()=>LocalWeiyangCraftPackets.ReadDisassembly(full));
+        var all=new PacketWriter().U8(47).U16(ushort.MaxValue).U32(400001114).U8(56);
+        for(ushort i=0;i<56;i++)all.U16(i);
+        Check.Equal(56,LocalWeiyangCraftPackets.ReadDisassembly(all.Bytes()).Slots.Length);
+        var excess=all.U16(56).Bytes();excess[7]=57;
+        Check.Throws<ProtocolException>(()=>LocalWeiyangCraftPackets.ReadDisassembly(excess));
         batch[12]=8;
         Check.Throws<ProtocolException>(()=>LocalWeiyangCraftPackets.ReadDisassembly(batch));
         batch[12]=9;batch[0]=0;

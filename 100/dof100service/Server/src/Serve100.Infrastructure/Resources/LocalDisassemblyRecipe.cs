@@ -14,14 +14,29 @@ internal sealed record LocalDisassemblyRecipe(uint Cube,uint Cubes,ImmutableArra
             || CommerceResourceTexts.Section(item,"attach type").Contains("trade delete",StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("PVF prohibits equipment disassembly");
     }
+    // 100 版每组只有一项千分之千的固定追加材料。保留不支持的组，不能漏发材料后销毁装备。
+    internal static ImmutableDictionary<uint,(uint Item,uint Count)> ReadIndependent(string config)
+    {
+        var map=ImmutableDictionary.CreateBuilder<uint,(uint Item,uint Count)>();
+        foreach(Match block in Regex.Matches(CommerceResourceTexts.Block(config,"independent result"),@"(?ims)^\[particular item\]\s*(.*?)^\[/particular item\]"))
+        {
+            var script=block.Groups[1].Value;
+            var output=CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(script,"output index"));
+            var reward=output is [>0,1000,>0]?(Id(output[0]),Id(output[2])):default;
+            foreach(double input in CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(script,"input index")))
+            {
+                uint id=Id(input);
+                if(map.TryGetValue(id,out var prior)&&prior!=reward)throw new InvalidDataException("Conflicting independent disassembly outputs");
+                map[id]=reward;
+            }
+        }
+        return map.ToImmutable();
+    }
     public static LocalDisassemblyRecipe Parse(uint template,string item,string config,uint salePrice)
     {
         RequireDisassemblable(item);
         var events=CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(config,"event result"));
         if(events.Length%3!=0 || events.Chunk(3).Any(row=>row[0]==template))throw new InvalidDataException("Event disassembly recipe is unsupported");
-        foreach(Match block in Regex.Matches(CommerceResourceTexts.Block(config,"independent result"),@"(?ims)^\[particular item\]\s*(.*?)^\[/particular item\]"))
-            if(CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(block.Groups[1].Value,"input index")).Contains(template))
-                throw new InvalidDataException("Independent disassembly recipe is unsupported");
         int rarity=checked((int)CommerceResourceTexts.Number(item,"rarity",-1)),level=Math.Max(1,checked((int)CommerceResourceTexts.Number(item,"minimum level",1)));
         double value=CommerceResourceTexts.ItemValue(item);
         var constants=CommerceResourceTexts.Numbers(CommerceResourceTexts.Section(config,"cube creation const"));
@@ -71,12 +86,13 @@ internal sealed record LocalDisassemblyRecipe(uint Cube,uint Cubes,ImmutableArra
         if(cp!=constants.Length)throw new InvalidDataException("Disassembly coefficient tail mismatch");return(chosen,coefficients);
     }
     private static uint Id(double value)=>value is >0 and <uint.MaxValue && value==Math.Truncate(value)?(uint)value:throw new InvalidDataException("Disassembly reward ID invalid");
-    public IReadOnlyDictionary<uint,uint> Roll(Random? random)
+    public IReadOnlyDictionary<uint,uint> Roll(Random? random,(uint Item,uint Count)? independent)
     {
         var result=new Dictionary<uint,uint>{{Cube,Cubes}};
         void Add(uint id,uint count){if(count==0)throw new InvalidDataException("Disassembly amount is zero");result[id]=checked(result.GetValueOrDefault(id)+count);}
         if(!Additional.IsEmpty){double divisor=Percent(random)<LowChance && LowDivisor>0?LowDivisor:HighDivisor;Add(Additional[Next(random,Additional.Length)],Quantity(random,divisor));}
         RollSouls(result,random);
+        if(independent is {} extra)Add(extra.Item,extra.Count);
         return result;
     }
     private void RollSouls(Dictionary<uint,uint> result,Random? random)

@@ -91,7 +91,8 @@ public sealed partial class LocalPartyWorld
         "【智能队友】本菜单仅自己可见。在普通或队伍聊天输入 ai、队友 或 隊友。",
         "ai list 查看职业编号，ai status 查看当前设置，ai info 6 查看装备和技能。",
         "ai on 开启，ai off 关闭，ai auto 恢复自动补位。",
-        "公开街道点击 AI 角色邀请组队，再邀随行者可请离。ai street 1 到 11 换页，ai street off 隐藏候选。",
+        "点击 AI 角色邀请组队。单人随行时可在队伍栏移出队友，退出队伍可结束随行。",
+        "攻坚营地没有邀请按钮时，5 秒内点同一位候选两次。ai street 1 到 11 换页，ai street off 隐藏候选。",
         "ai street random 恢复随机街景，副本门口和团本营地优先摆放可邀请的队友。",
         "ai set 6 1 3 或 ai 6 1 3 指定队友并开启。1、30、60 级分别解锁 1、2、3 位。",
         "ai rename 6 小雨 改名，ai 改名 6 - 恢复默认名。在城镇或营地调整，下次进图生效。"
@@ -124,6 +125,32 @@ public sealed partial class LocalPartyWorld
                 edit=new(owner.Id,LocalCompanionAction.Disable);break;
             case "auto" or "自动" or "自動" when args.Length==1:
                 edit=new(owner.Id,LocalCompanionAction.Auto);break;
+            case "邀请" or "invite" or "请离" or "dismiss":
+            {
+                if(args.Length!=2)return ["输入 ai 邀请 奶妈 或 ai 请离 6，ai list 可查编号。"];
+                if(!int.TryParse(args[1],out int id))
+                {
+                    string name=args[1];
+                    if(name.StartsWith("可邀请·"))name=name[4..];
+                    else if(name.StartsWith("可邀"))name=name[2..];
+                    var matches=Enumerable.Range(1,LocalCompanionRoster.Count).Where(i=>StreetTitle(i)==name
+                        ||LocalCompanionRoster.Profile(i).Title==name||settings.DisplayName(i)==name).ToArray();
+                    if(matches.Length==0)return ["没有找到这位智能队友，输入 ai list 查看编号。"];
+                    if(matches.Length>1)return [$"有同名队友，请用编号选择（{string.Join("、",matches)}）。"];
+                    id=matches[0];
+                }
+                await _gate.WaitAsync(token);
+                try
+                {
+                    if(!_peers.TryGetValue(session.Id,out var peer)||peer.Actor!=owner.Id||!CompanionUsable(peer)||!LocalCompanionTeam.Available)
+                        return ["请在可使用智能队友的城镇或攻坚营地操作。"];
+                    var action=cmd is "邀请" or "invite"?LocalCompanionAction.Invite:LocalCompanionAction.Dismiss;
+                    if(CompanionEdit(peer,action,id) is not {} change)return ["请由当前小队队长调整智能队友。"];
+                    edit=change;
+                }
+                finally{_gate.Release();}
+                break;
+            }
             case "rename" or "改名":
                 if(args.Length!=3||!int.TryParse(args[1],out int rename))
                     return ["输入 ai 改名 编号 新名字，名字填 - 恢复默认名。"];

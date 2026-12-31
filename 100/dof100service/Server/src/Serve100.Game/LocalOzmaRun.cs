@@ -143,7 +143,7 @@ public sealed record LocalOzmaRun
         // Keep first-phase grants bound to the next *completed* raid slot.
         // A second-phase timeout or disconnect can spend another ticket but
         // must not mint a fresh first-phase mail for that slot.
-        string weekly=WeeklyKey(now,assets.Receipts.ContainsKey(WeeklyKey(now,1))?2:1);
+        string weekly=WeeklyKey(now,NextWeeklyOrdinal(assets,now));
         string stageKey=weekly+":first";
         if(!LocalRaid.CanClear(raid,assets,now))
             throw new InvalidDataException("Ozma clear limit reached");
@@ -181,4 +181,16 @@ public sealed record LocalOzmaRun
         =>FormattableString.Invariant($"ozma-normal:day:{LocalOculusEntryRules.Periods(now).Day}");
     public static string WeeklyKey(DateTimeOffset now,int ordinal)
         =>FormattableString.Invariant($"ozma-normal:week:{LocalRaid.WeeklyReceiptPeriod(now)}:{ordinal}");
+    // ozma.etc [WEEKLY CLEAR COUNT]，由 LocalDungeonCatalog.PrepareNormalOzma 解析。
+    public static byte WeeklyLimit {get;private set;}=2;
+    public static void SetWeeklyLimit(long value)
+    {
+        if(value is <1 or >255)throw new InvalidDataException("Ozma weekly clear limit is outside 1..255");
+        WeeklyLimit=(byte)value;
+    }
+    public static int NextWeeklyOrdinal(LocalAssetsSnapshot assets,DateTimeOffset now)
+    {
+        for(int n=1;n<WeeklyLimit;n++)if(!assets.Receipts.ContainsKey(WeeklyKey(now,n)))return n;
+        return WeeklyLimit;
+    }
 }

@@ -53,6 +53,7 @@ public sealed partial class LocalPartyWorld
 
     private static async ValueTask ClearFollowersAsync(Peer owner,CancellationToken token)
     {
+        await HideCompanionRosterAsync(owner,token);
         if(owner.CompanionTown is not {} group)return;
         owner.CompanionTown=null;
         if(!owner.Closed)
@@ -63,7 +64,13 @@ public sealed partial class LocalPartyWorld
     // of the dungeon lineup is the party leader. Real seats take priority.
     private async ValueTask RefreshCompanionTownAsync(Peer owner,CancellationToken token)
     {
+        if(owner.Session.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle})
+        {
+            await ClearCompanionTownAsync(owner,token);
+            return;
+        }
         await RefreshFollowersAsync(owner,token);
+        await RefreshCompanionRosterAsync(owner,token);
         await RefreshStreetAsync(owner,token);
     }
 

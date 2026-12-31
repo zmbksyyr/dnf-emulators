@@ -99,7 +99,9 @@ public sealed partial class LocalPartyWorld
         await _gate.WaitAsync(token);
         try
         {
-            if(!_peers.TryGetValue(session.Id,out var leader)||!OrdinaryTown(leader.ChannelId)
+            if(!_peers.TryGetValue(session.Id,out var leader))return;
+            if(leader.CompanionParty!=null)await ClearCompanionTownAsync(leader,token);
+            if(!OrdinaryTown(leader.ChannelId)
                 ||PartyOfCore(leader) is not {Raid.Team:0,Settings.SemiRaidType:0} party||party.Leader!=leader.Id)return;
             foreach(var mate in party.Members)
             {
@@ -125,6 +127,9 @@ public sealed partial class LocalPartyWorld
             // 发起 C132 的人已由回城路由发送 N23/N24。
             peer.WatchingSelector=false;
             await CloseSelectorCoreAsync(peer,token);
+            // 仅撤销选图时没有进副本，下一次 C35 可能只是普通移动。
+            if(peer.PartyId==null&&peer.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Gameplay.Companions is {Enabled:true})
+                await RefreshCompanionTownAsync(peer,token);
         }
         finally{_gate.Release();}
     }

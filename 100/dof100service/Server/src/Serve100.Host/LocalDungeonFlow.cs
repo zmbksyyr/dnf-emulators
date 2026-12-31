@@ -89,6 +89,7 @@ internal static class LocalDungeonFlow
             else if(packet.Opcode==15)await Reply(15,LocalEntryPackets.Failure(4));
             else if(packet.Opcode==LocalDungeonPackets.OperationHopeSelectOpcode)await Reply(packet.Opcode,LocalDungeonPackets.OperationHopeSelection(false));
             else if(packet.Opcode==45)await Reply(45,[0,4,0]);
+            else if(packet.Opcode==37)await Reply(37,LocalEntryPackets.Failure(4));
             else if(packet.Opcode!=191)throw new ProtocolException("Loading completion rejected: "+outcome.Reason);
             return new("LocalDungeonRejected",outcome.Reason);
         }

@@ -34,6 +34,11 @@ internal static partial class BuildMockBattle
             return File.Exists(file)?System.Runtime.InteropServices.NativeLibrary.Load(file):IntPtr.Zero;
         };
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        if(args is [_,_,_,_,"--blade-towns"])
+        {
+            AddBladeTowns(Path.Combine(work,"BladeTowns"),source,output,profile);
+            return;
+        }
         if(args is [_,_,_,_,"--companions" or "--verify-companions",var zip,var fresh])
         {
             BuildCompanions(Path.Combine(work,"Companions"),source,output,profile,zip,fresh,args[4]=="--verify-companions");
@@ -122,6 +127,141 @@ internal static partial class BuildMockBattle
         using var candidate=new PvfResourceProvider(output,profile);
         if(candidate.ReadText(path,Budget)!=updated)throw new InvalidDataException("快车道脚本回读不一致");
         Console.WriteLine("快车道登录任务文案已更新，其他字段一致");
+    }
+
+    private static Dictionary<string,Dictionary<long,string>> BladeSelectorFiles(PvfResourceProvider pvf)
+    {
+        var worlds=pvf.ReadIndex("worldmap",Budget).Entries;
+        var dungeons=new Dictionary<long,string>();
+        var rooms=new Dictionary<long,string>();
+        foreach(int gate in new[]{320,321,322})
+        {
+            string world=pvf.ReadText(worlds[gate],Budget);
+            string block=Regex.Match(world,@"(?s)\[dungeon\](.*?)(?:\[|$)").Groups[1].Value;
+            var ids=Regex.Matches(block,@"(\d+)\s+-1\b").Select(m=>uint.Parse(m.Groups[1].Value)).ToArray();
+            if(!ids.SequenceEqual(Enumerable.Range(400001401+(gate-320)*50,50).Select(i=>(uint)i)))
+                throw new InvalidDataException($"选图区域 {gate} 的阶段与本版不符");
+            foreach(uint id in ids)
+            {
+                var paths=BladeDungeonResources.Paths(id);
+                var text=pvf.ReadText(paths.Dungeon,Budget);
+                dungeons.Add(id,paths.Dungeon);
+                var maps=Regex.Matches(text,@"(?s)\[map specification\](.*?)\[/map specification\]")
+                    .SelectMany(m=>Regex.Matches(m.Groups[1].Value,@"\b\d{9}\b").Select(n=>uint.Parse(n.Value))).Distinct().ToArray();
+                if(maps.Length==0)throw new InvalidDataException($"刃影副本缺少房间 {id}");
+                foreach(uint map in maps)
+                {
+                    string path=paths.Room(map);
+                    if(rooms.TryGetValue(map,out var prior)&&prior!=path)throw new InvalidDataException($"房间冲突 {map}");
+                    rooms[map]=path;
+                }
+            }
+        }
+        return new(){["dungeon"]=dungeons,["map"]=rooms};
+    }
+
+    // 本版保留了刃影场景的脚本，但客户端依据 list/town.lst 实例化城镇。
+    // 只补缺少的引用，原地图、活动、选角资料和组队地图不重编。
+    private static void AddBladeTowns(string work,string source,string output,string profile)
+    {
+        var additions=new Dictionary<long,string>
+        {
+            [130]="Town/NamelessTown.twn",[131]="Town/Chantri_Blade.twn",
+            [132]="Town/NamelessTown_132.twn",[133]="Town/NamelessTown_133.twn"
+        };
+        using var original=new PvfResourceProvider(source,profile);
+        var index=original.ReadIndex("town",Budget);
+        var expected=index.Entries.ToDictionary();
+        var body=new StringBuilder("#PVF_File\n");
+        foreach(var (id,path) in additions)
+        {
+            string script=original.ReadText(path,Budget);
+            if(!script.Contains("[area]")||!Regex.IsMatch(script,@"\[event id\]\s*368\s*\[/event id\]"))
+                throw new InvalidDataException($"刃影城镇脚本不符 {path}");
+            if(expected.TryGetValue(id,out var prior))
+            {
+                if(!prior.Equals(path,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException($"城镇编号冲突 {id}: {prior}");
+                continue;
+            }
+            expected.Add(id,path);
+            body.Append(id).Append('\t').Append((char)96).Append(path).Append((char)96).Append('\n');
+        }
+        string oldRoot=original.ReadText("town.lst",Budget);
+        var rootText=new StringBuilder("#PVF_File\n").AppendLine(oldRoot);
+        foreach(var (id,path) in additions)
+        {
+            var existing=Regex.Match(oldRoot,$@"(?<!\S){id}\s+\x60([^\x60]+)\x60");
+            if(!existing.Success)rootText.Append(id).Append('\t').Append((char)96).Append(path).Append((char)96).Append('\n');
+            else if(!existing.Groups[1].Value.Equals(path,StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"根目录城镇编号冲突 {id}");
+        }
+        var edits=new List<Edit>();
+        if(File.Exists(output))throw new IOException("候选文件已存在 "+output);
+        Directory.CreateDirectory(Path.Combine(work,"输入"));
+        void Add(string target,bool merge,string content)
+        {
+            var input=Encoding.UTF8.GetBytes(content);
+            File.WriteAllBytes(Path.Combine(work,"输入",edits.Count+".txt"),input);
+            edits.Add(new("Blade",target,merge,Convert.ToHexString(SHA256.HashData(input)),"town"));
+        }
+        if(expected.Count!=index.Entries.Count)Add(index.SourcePath,true,body.ToString());
+        if(rootText.ToString().Trim()!="#PVF_File\n"+oldRoot.TrimEnd())Add("town.lst",false,rootText.ToString());
+        var selectors=BladeSelectorFiles(original);
+        foreach(var (category,rows) in selectors)
+        {
+            var prior=original.ReadIndex(category,Budget);
+            var delta=new StringBuilder("#PVF_File\n");
+            int added=0;
+            foreach(var (id,path) in rows.OrderBy(r=>r.Key))
+            {
+                if(prior.Entries.TryGetValue(id,out string? existing))
+                {
+                    if(!existing.Equals(path,StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException($"{category} 编号冲突 {id} {existing}");
+                    continue;
+                }
+                delta.Append(id).Append('\t').Append((char)96).Append(path).Append((char)96).Append('\n');
+                added++;
+            }
+            if(added>0)Add(prior.SourcePath,true,delta.ToString());
+            Console.WriteLine($"刃影 {category} 共 {rows.Count}，新增 {added}");
+        }
+        if(edits.Count==0){Console.WriteLine("已有刃影城镇索引。");return;}
+        MergePreservingWindows(work,source,output,profile,edits);
+        using var check=new PvfResourceProvider(output,profile);
+        if(Regex.Replace(check.ReadText("town.lst",Budget),@"\s+"," ").Trim()!=Regex.Replace(rootText.ToString()["#PVF_File\n".Length..],@"\s+"," ").Trim())
+            throw new InvalidDataException("根目录城镇索引回读不一致");
+        var result=check.ReadIndex("town",Budget).Entries;
+        if(result.Count!=expected.Count||expected.Any(p=>!result.TryGetValue(p.Key,out var v)||!v.Equals(p.Value,StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("城镇目录回读不一致");
+        using var oldPack=PvfArchive.Open(source,profile);
+        using var newPack=PvfArchive.Open(output,profile);
+        foreach(var (category,rows) in selectors)
+        {
+            var before=original.ReadIndex(category,Budget).Entries;
+            var after=check.ReadIndex(category,Budget).Entries;
+            if(after.Count!=before.Keys.Union(rows.Keys).Count()||before.Concat(rows).Any(
+                row=>!after.TryGetValue(row.Key,out var path)||!path.Equals(row.Value,StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException($"{category} 原索引或刃影索引回读不一致");
+        }
+        foreach(var path in additions.Values.Concat(selectors.Values.SelectMany(s=>s.Values))
+            .Append("UI/WarpGate/WarpGate.xui").Append("list/worldmap.lst").Append("list/aicharacter.lst"))
+            if(!oldPack.ReadRaw(oldPack.Find(path)).AsSpan().SequenceEqual(newPack.ReadRaw(newPack.Find(path))))
+                throw new InvalidDataException("原资源发生意外变化 "+path);
+        string manifest=Path.Combine(Path.GetDirectoryName(profile)!,"CompanionMaps.json");
+        if(File.Exists(manifest))
+        {
+            var maps=check.ReadIndex("map",Budget).Entries;
+            var rows=JsonSerializer.Deserialize<Dictionary<uint,Placement>>(File.ReadAllBytes(manifest))!;
+            foreach(var row in rows.Values)
+            {
+                string path=maps[row.Alias];
+                if(!oldPack.ReadRaw(oldPack.Find(path)).AsSpan().SequenceEqual(newPack.ReadRaw(newPack.Find(path))))
+                    throw new InvalidDataException("队友地图改变 "+path);
+            }
+            Console.WriteLine($"队友地图 {rows.Count} 项已核对");
+        }
+        Console.WriteLine($"刃影城镇 130–133 齐全，索引 {index.Entries.Count} → {result.Count}");
     }
 
     private static void MergePreservingWindows(string work,string source,string output,string profile,List<Edit> edits)

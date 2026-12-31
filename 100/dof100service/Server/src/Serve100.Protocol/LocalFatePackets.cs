@@ -206,7 +206,8 @@ public static class LocalFatePackets
     // ACK18 reads its protobuf before testing the common flag. A common
     // three-byte failure alone is truncated; field3=0 selects its generic
     // failure path and clears waiting without running the deletion loop.
-    public static byte[] EmptyConsumptionRejected11()=>[0,0,0,4,0,0,0,8,0,24,0];
+    // 成品服差分（174）：C18 空消耗拒绝固定回 U16=0x0013 且 field3=0x13。
+    public static byte[] EmptyConsumptionRejected11()=>[0,0x13,0,4,0,0,0,8,0,24,0x13];
     private static uint EmptyVarint(ReadOnlySpan<byte> message,ref int offset)
     {
         uint value=0;

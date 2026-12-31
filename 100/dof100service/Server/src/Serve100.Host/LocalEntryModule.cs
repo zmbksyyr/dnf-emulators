@@ -470,7 +470,12 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             SessionCommand command;
             switch(packet.Opcode)
             {
-                case 13: command=new LocalPartyLeaveCommand(LocalPartyPackets.ReadLeave(packet.Body));break;
+                case 13:
+                    uint leaveValue=LocalPartyPackets.ReadLeave(packet.Body);
+                    if(module._world is {} companionWorld&&worldParty==null&&
+                        await companionWorld.TryLeaveCompanionsAsync(context.Session,leaveValue,packet.Sequence,token))
+                        return new("LocalCompanionPartyLeave");
+                    command=new LocalPartyLeaveCommand(leaveValue);break;
                 case 15: command=new LocalDungeonSelectCommand(LocalDungeonPackets.ReadSelector(packet.Body));break;
                 case LocalDungeonPackets.OperationHopeSelectOpcode:
                     if(packet.Body.Length!=0)
@@ -651,7 +656,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     &&module._world is {} town&&!LocalPartyWorld.Forwarding)
                 {
                     await town.CompleteReservedLeavesAsync(context.Session,token);
-                    if(partySize>1)await town.OpenPartySelectorAsync(context.Session,dungeonOutcome.Run,token);
+                    if(partySize>1||before?.Selected?.Gameplay.Companions is {Enabled:true})
+                        await town.OpenPartySelectorAsync(context.Session,dungeonOutcome.Run,token);
                 }
                 if(module._world!=null&&module._world.CompanionChannel(context.ChannelId)&&packet.Opcode==16
                     &&dungeonOutcome.Result is LocalDungeonStatus.EntryStarted or LocalDungeonStatus.EntryReplay)
@@ -935,6 +941,9 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     break;
                 case LocalEntryStatus.RaidAreaChanged:
                 case LocalEntryStatus.OculusAreaChanged:
+                case LocalEntryStatus.OculusRoomReturned:
+                    if(outcome.Status==LocalEntryStatus.OculusRoomReturned)
+                        await Reply(LocalEntryPackets.RoomReturnOpcode,LocalEntryPackets.RoomReturnAccepted());
                     if(outcome.LeftFiendRaid is {} departed)
                     {
                         await Notice(LocalRaidPackets.FiendStateOpcode,LocalRaidPackets.FiendState(0));

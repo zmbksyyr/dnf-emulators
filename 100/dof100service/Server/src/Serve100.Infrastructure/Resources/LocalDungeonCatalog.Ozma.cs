@@ -14,6 +14,8 @@ public sealed partial class LocalDungeonCatalog
         {
             var world=resources.ReadText(worlds.Entries[LocalOzmaGuide.Gate],Budget);
             var config=resources.ReadText("contents/2021/ozma_raid/etc/ozma.etc",Budget);
+            // [WEEKLY CLEAR COUNT] 决定奥兹玛本周通关次数（当前 2），改表即可生效。
+            LocalOzmaRun.SetWeeklyLimit(Scalar(config,"WEEKLY CLEAR COUNT",-1));
             if(Numbers(Block(config,"ENTRY COST")) is not [LocalOzmaGuide.Ticket,1])return ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
             var listed=Numbers(Block(world,"dungeon")).Chunk(2).Where(row=>row is [_, -1]).Select(row=>row[0]).ToHashSet();
             var result=ImmutableDictionary.CreateBuilder<uint,LocalDungeonDefinition>();

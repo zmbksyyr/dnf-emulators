@@ -1,9 +1,8 @@
 #pragma once
-// 和自家服务端配合的两件事：认领窗口（多开时知道是哪个角色按的键）、世界地图点击瞬移。
+// 内辅的快捷操作和世界地图瞬移使用当前游戏连接。本机调试版清房仍由管道认领窗口。
 // 发包和调用客户端函数只在游戏主线程做；地址先核对开头字节，不符就停用这一项。
 
-static const uint32_t CLIENT_BIND = 0x31424C53, CLIENT_WARP = 0x31574C53; // SLB1 SLW1
-static volatile LONG g_bind_req, g_bind_done, g_warp_on;
+static volatile LONG g_warp_on;
 
 static bool client_send(std::initializer_list<uint32_t> values) {
     __try {
@@ -14,7 +13,9 @@ static bool client_send(std::initializer_list<uint32_t> values) {
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
-// 两个 DLL 在同一个进程里，用进程号当编号，谁发都一样。
+#ifndef DNF_ASSIST
+static const uint32_t CLIENT_BIND = 0x31424C53; // SLB1
+static volatile LONG g_bind_req, g_bind_done;
 static bool client_bind(void) {
     if (!link_locate() || !ensure_tick_hook()) return false;
     InterlockedExchange(&g_bind_done, 0); InterlockedExchange(&g_bind_req, 1);
@@ -23,8 +24,22 @@ static bool client_bind(void) {
     InterlockedExchange(&g_bind_req, 0);
     return g_bind_done == 1;
 }
+#else
+static const uint32_t CLIENT_SHORTCUT = 0x31414C53, CLIENT_WARP = 0x31574C53; // SLA1 SLW1
+static volatile LONG g_shortcut_req;
 
-#ifdef DNF_ASSIST
+// 工作线程保留一个待处理动作，主线程取走后才允许下一次提交。
+// 超时只撤销尚未被主线程取走的请求。已经取走的请求不重发，也不改走管道。
+static void client_shortcut(uint32_t action, uint32_t mask, uint32_t pet_mask) {
+    if (!link_locate() || !ensure_tick_hook()) { show_tip(L"游戏连接还未就绪，快捷操作未发送。"); return; }
+    LONG request = (LONG)(action | (mask << 8) | (pet_mask << 16));
+    InterlockedExchange(&g_shortcut_req, request);
+    request_game_tick();
+    for (int i = 0; i < 50 && g_shortcut_req; ++i) Sleep(10);
+    if (InterlockedCompareExchange(&g_shortcut_req, 0, request) == request)
+        show_tip(L"游戏没有及时响应，快捷操作未发送。");
+}
+
 // ---- 世界地图点击瞬移 ----
 // 客户端自带“在世界地图上点选目的地”的模式（瞬间移动药剂用的就是它）。模式号填一个原版没用的值，
 // 点击后客户端照常检查等级和任务、记下目的地，但不弹确认框，由这里取走发给服务端。
@@ -136,8 +151,16 @@ static void result_tick(void) {
 
 static void client_tick(void) {
     if (GetCurrentThreadId() != g_game_thread) return;
+#ifndef DNF_ASSIST
     if (g_link.state > 0 && InterlockedExchange(&g_bind_req, 0)) InterlockedExchange(&g_bind_done, client_send({ CLIENT_BIND, (uint32_t)GetCurrentProcessId() }) ? 1 : 2);
-#ifdef DNF_ASSIST
+#else
+    if (LONG request = InterlockedExchange(&g_shortcut_req, 0)) {
+        static uint32_t id;
+        ++id;
+        bool sent = g_link.state > 0 && read_player() && client_send({ CLIENT_SHORTCUT, id, (uint32_t)request });
+        log_line("SLA1 request=%u action=%ld sent=%d", id, request & 255, (int)sent);
+        if (!sent) show_tip(L"未能发送快捷操作，请检查角色和游戏连接。");
+    }
     result_place();
     if (g_link.state > 0 && g_warp_state > 0) warp_tick();
 #endif

@@ -237,7 +237,12 @@ public static partial class LocalGiftBoxRules
     {
         if(product.Template.Kind!=LocalSpecialItemKind.Avatar)return 0;
         bool Legal(byte id)=>product.Abilities.TryGetValue(id,out ushort jobs)&&(jobs&product.Template.UsableJobs)!=0;
-        if(chosen is {} selected)chosen=LocalGiftSpecialRewards.SelectedAbility(product.Abilities,selected);
+        // C160 的 FF 表示“使用默认属性”（[hide booster info] 的整类头像盒）。唯一 0 号
+        // 属性保持原映射；多属性头像走无选择路径，落到 FixedAbility/最小合法属性，不再整盒拒绝。
+        if(chosen is {} selected)
+            chosen=selected==byte.MaxValue
+                ?product.Abilities.Count==1&&product.Abilities.ContainsKey(0)?(byte?)0:null
+                :LocalGiftSpecialRewards.SelectedAbility(product.Abilities,selected);
         if((chosen??reward.FixedAbility) is {} ability&&Legal(ability))return ability;
         return LocalGiftSpecialRewards.DefaultAbility(product);
     }

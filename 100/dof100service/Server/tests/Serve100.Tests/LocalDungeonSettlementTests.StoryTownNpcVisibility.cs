@@ -52,7 +52,7 @@ internal static partial class LocalDungeonSettlementTests
                 Check.True(packets is [{Opcode:561},{Opcode:561},{Opcode:21},{Opcode:342}]);
                 Check.Bytes(LocalQuestsPackets.Active([]),packets[0].Body);
                 Check.Bytes(LocalQuestsPackets.Active([new(id,1)]),packets[1].Body);
-                Check.Bytes(LocalQuestsPackets.ClearedNative(LocalRaid.EntryFlags(hero,forQuestBook:true).Remove(12154)),packets[3].Body);
+                Check.Bytes(LocalQuestsPackets.ClearedNative(LocalRaid.EntryFlags(hero,forQuestBook:true).Remove(12154),12423),packets[3].Body);
                 Check.True(hero.Gameplay.Quests.Cleared[12154]!=0&&LocalQuestConversationScene.HiddenFlag(away,quests) is null);
                 var stale=hero with {Gameplay=hero.Gameplay with {Quests=state with
                     {Active=state.Active.Add(id,active with {ObjectiveHash=new string('0',64)})}}};
@@ -81,7 +81,7 @@ internal static partial class LocalDungeonSettlementTests
                 {
                     var saved=actor.Gameplay.Quests.Cleared;
                     var flags=LocalRaid.EntryFlags(actor,forQuestBook:true);
-                    var expected=LocalQuestsPackets.ClearedNative(masked?flags.Remove(12422):flags);
+                    var expected=LocalQuestsPackets.ClearedNative(masked?flags.Remove(12422):flags,12423);
                     var projected=LocalQuestsModule.NativeCleared(actor,channel:null,quests:quests);
                     Check.Bytes(expected,projected);
                     var account=new LocalAccountSnapshot("local",owner,1,LocalEntryPhase.TownReady,[actor],actor);

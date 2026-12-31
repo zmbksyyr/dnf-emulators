@@ -81,7 +81,8 @@ public static class LocalRaidTeam
         var key=prior.ValidClassic?LocalClassicRewards.Key(run):prior.ValidSiroco?LocalSirocoRun.Key(run):LocalOzmaRun.Key(run);
         var before=await inventory.ReadAssetsAsync(account,token);
         string Weekly(int ordinal)=>prior.ValidSiroco?LocalSirocoRun.WeeklyKey(credit.At,ordinal):LocalOzmaRun.WeeklyKey(credit.At,ordinal);
-        string slot=Weekly(before.Receipts.ContainsKey(Weekly(1))?2:1)+(credit.Team.Finished?"":":first");
+        int ordinal=prior.ValidSiroco?LocalSirocoRun.NextWeeklyOrdinal(before,credit.At):LocalOzmaRun.NextWeeklyOrdinal(before,credit.At);
+        string slot=Weekly(ordinal)+(credit.Team.Finished?"":":first");
         if(before.Receipts.ContainsKey(key))
             return new("LocalRaid",new LocalRaidOutcome("Credited",character,prior.Key));
         if(!LocalRaid.CanClear(prior,before,credit.At))return Reject();

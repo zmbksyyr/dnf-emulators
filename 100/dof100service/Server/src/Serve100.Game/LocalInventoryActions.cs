@@ -20,6 +20,8 @@ public interface ILocalInventoryActionCatalog
     int? StoneType(uint item);
     /// <summary>右键只打开变换窗口的道具，真正的消耗在窗口提交时处理。</summary>
     bool OpensConverter(uint item)=>false;
+    /// <summary>当前城镇区域是否为赛丽亚房间（PVF 房间表口径）。</summary>
+    bool IsSeriaRoom(ushort town,ushort area)=>false;
     LocalInventoryAction? DungeonTicket(uint item);
     bool Transportable(uint stone,LocalItemTemplate template);
     LocalTitleRule? TitleRule(int category,ushort cell);
@@ -149,7 +151,7 @@ public static class LocalInventoryActionRules
                 return new(use,time,roll,catalog,actor,LocalAssetMutations.PlanChange(account,before,[..debits],[],new(),credit,actor));
             }
             case LocalInventoryAction.Open when GunbladerBook(id)&&use.Template==id&&use.List==0&&source.Count==1:
-            case LocalInventoryAction.Open when id is Ticket or Converter||catalog.OpensConverter(id)||catalog.StoneType(id) is not null&&actor.Town==38&&actor.Area==1:
+            case LocalInventoryAction.Open when id is Ticket or Converter||catalog.OpensConverter(id)||catalog.StoneType(id) is not null&&catalog.IsSeriaRoom(actor.Town,actor.Area):
                 return new(use,time,roll,catalog,actor,before);
             case LocalInventoryAction.BrightUpgrade when id==Ticket:
             {
@@ -203,7 +205,7 @@ public static class LocalInventoryActionRules
             case LocalInventoryAction.Transport when catalog.StoneType(id) is not null:
             {
                 var gear=Bag(use.Target);
-                if(actor.Town!=38||actor.Area!=1||gear.Slot is <9 or >64||gear.Count!=1||source.Count>ushort.MaxValue+1u
+                if(!catalog.IsSeriaRoom(actor.Town,actor.Area)||gear.Slot is <9 or >64||gear.Count!=1||source.Count>ushort.MaxValue+1u
                     ||gear.Template.Kind==LocalItemKind.Stackable||gear.Template.ResourceExpiration!=null||gear.Template.RelativeLifetimeSeconds!=0
                     ||gear.Attributes is not {ExpiresAt:null,BanTransportStone:false,InheritedTransportRestriction:false,Amalgamation:0,FusionSource:null}
                     ||!catalog.Transportable(id,gear.Template))

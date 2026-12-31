@@ -1,4 +1,4 @@
-﻿using System.Buffers.Binary;
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Infrastructure.Resources;
@@ -19,6 +19,7 @@ internal static partial class CommerceIntegrationTests
     private static IEnumerable<(string,Func<Task>)> GiftBoxCases()
     {
         yield return("Gift box fixed selected and complete-category rules use resource quantities and mandatory choices",GiftBoxChoices);
+        yield return("Gift box hidden ability options map FF to the default legal avatar ability",GiftBoxDefaultAbility);
         yield return("Gift box source lock expiry level job full bag and consumed-slot capacity guards",GiftBoxGuards);
         yield return("Gift box PVF plain-item expiry is part of the complete119 core",GiftBoxCore);
         yield return("Gift box synthetic PVF keeps required and unknown rewards and rejects malformed source categories",GiftBoxResources);
@@ -123,6 +124,31 @@ internal static partial class CommerceIntegrationTests
         Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Open(account,before,65,[],unsupported,GiftNow));
         var ambiguous=selectable with {Categories=[required,required with {Rewards=required.Rewards.SetItem(0,required.Rewards[0] with {Count=8})}]};
 
+        return Task.CompletedTask;
+    }
+
+    private static Task GiftBoxDefaultAbility()
+    {
+        var (account,before)=GiftState();
+        var halo=new LocalSpecialTemplate(700010,LocalSpecialItemKind.Avatar,9,45,1,ushort.MaxValue,Hash);
+        var abilities=ImmutableDictionary<byte,ushort>.Empty.Add(0,ushort.MaxValue).Add(1,ushort.MaxValue).Add(2,ushort.MaxValue);
+        LocalGiftBoxReward Reward(ImmutableDictionary<byte,ushort> options)
+            =>new(halo.TemplateId,1,null){SpecialProduct=new LocalGiftSpecialProduct(halo,options,0,0,0)};
+        var reward=Reward(abilities);
+        var definition=new LocalGiftBoxDefinition(GiftTemplate(GiftBoxId),-1,[new([reward],[])]);
+        // [hide booster info] 的整类头像盒传 FF：落到默认合法属性（最小合法值 0）。
+        var ff=LocalGiftBoxRules.Plan(account,before,65,[],definition,GiftNow,0,0,[new(halo.TemplateId,byte.MaxValue)]);
+        var avatar=ff.Character.Gameplay.SpecialAssets.Items.Single();
+        Check.Equal(LocalSpecialItemKind.Avatar,avatar.Template.Kind);
+        Check.Equal((byte)0,avatar.Attributes.Durability);
+        // 显式属性仍按客户端选择。
+        var chosen=LocalGiftBoxRules.Plan(account,before,65,[],definition,GiftNow,0,0,[new(halo.TemplateId,2)]);
+        Check.Equal((byte)2,chosen.Character.Gameplay.SpecialAssets.Items.Single().Attributes.Durability);
+        // 单 0 属性头像的 FF 映射保持原行为。
+        var single=new LocalGiftBoxDefinition(GiftTemplate(GiftBoxId),-1,
+            [new([Reward(ImmutableDictionary<byte,ushort>.Empty.Add(0,ushort.MaxValue))],[])]);
+        Check.Equal((byte)0,LocalGiftBoxRules.Plan(account,before,65,[],single,GiftNow,0,0,
+            [new(halo.TemplateId,byte.MaxValue)]).Character.Gameplay.SpecialAssets.Items.Single().Attributes.Durability);
         return Task.CompletedTask;
     }
 

@@ -14,7 +14,7 @@ internal static partial class CommerceIntegrationTests
     // Observed C2S64, permanent swordman coat with selected ability9. This is not a generated request.
     private const string CashAvatarRequestHex="00000100000903C72502000000000000000000";
     private const uint CashAvatarCommodity=140743,CashAvatarTemplate=401500095;
-    private const string CashAvatarHash="6B66A22F7A640B8CA60B2BA4EAD04320929F2B720E16F5BD0F3A4C759254CE39";
+    private const string CashAvatarHash="1F1173CA9B5A80B7484434BD3A17E756CC496B8339820A6608BDA25C23950466";
     private static IEnumerable<(string,Func<Task>)> CashAvatarCases()
     {
         yield return("Cash avatar observed140743 selection and independent native permanent ability core",CashAvatarVectors);
@@ -72,13 +72,13 @@ internal static partial class CommerceIntegrationTests
         }
         Check.Equal((byte)142,catalog.Resolve(character,140743,0,142,3).AbilityId);
         Check.Equal((byte)48,catalog.Resolve(character with {Job=9},140743,0,48,3).AbilityId);
-        Check.Equal("9A30B5E26411B2E65742A24375D4B7EA983183FD133F6DF986C1E171F439EA35",
+        Check.Equal("6A7B7FE4CD808ADA1EC33F49758CBE07FACD65E8AB2C585AAFE745BB59826C02",
             catalog.Resolve(character,619004,0,0,3).Template.ResourceHash);
         Check.Throws<InvalidDataException>(()=>catalog.Resolve(character,619004,0,1,3));
         Check.Bytes(CashAvatarCore(1234567),LocalCashAvatarRules.Grant(offer,1234567).Core153.ToArray());
         foreach(var (flag,ability,model) in new (byte,byte,byte)[]{(1,9,3),(0,0,3),(0,9,1),(0,9,2),(0,9,4)})
             Check.Throws<InvalidDataException>(()=>catalog.Resolve(character,140743,flag,ability,model));
-        Check.Throws<InvalidDataException>(()=>catalog.Resolve(character with {Job=9},140743,0,9,3));
+        Check.Equal((byte)9,catalog.Resolve(character with {Job=9},140743,0,9,3).AbilityId);
         Check.Throws<InvalidDataException>(()=>catalog.Resolve(character with {Level=0},140743,0,9,3));
         return Task.CompletedTask;
     }
@@ -150,7 +150,7 @@ internal static partial class CommerceIntegrationTests
             Check.Equal((ushort)ability,planned.SpecialAssets.Items.Single().Attributes.Durability);
             Check.Throws<InvalidDataException>(()=>catalog.Resolve(character,(uint)(7000+slot),0,1,3));
         }
-        Check.Throws<InvalidDataException>(()=>catalog.Resolve(character,7003,0,48,3));
+        Check.Equal((byte)48,catalog.Resolve(character,7003,0,48,3).AbilityId);
         Check.Throws<InvalidDataException>(()=>catalog.Resolve(character,7010,0,2,3));
         foreach(string invalidAbility in new[]{"[avatar select ability]\n[/avatar select ability]\n","[ability case index]\n","[ability case index]\n999\n"})
         {
@@ -243,10 +243,10 @@ internal static partial class CommerceIntegrationTests
         if(mixed)
         {
             Check.Bytes(CashCartAck(99,0,2),(await Expected(socket,1,64,sequence)).Body);
-            byte[] avatarAck=CashCartAck(140743,1,2);avatarAck.AsSpan(2,4).Clear();Check.Bytes(avatarAck,(await Expected(socket,1,64,sequence)).Body);
+            Check.Bytes(CashCartAck(140743,1,2),(await Expected(socket,1,64,sequence)).Body);
             Check.Bytes(CashCartAck(99,2,2),(await Expected(socket,1,64,sequence)).Body);
         }
-        else Check.Bytes(Convert.FromHexString("010000000000C72502000000000000000000000000000000"),(await Expected(socket,1,64,sequence)).Body);
+        else Check.Bytes(CashCartAck(140743,0,0),(await Expected(socket,1,64,sequence)).Body);
         await CheckCashBalances(socket,sequence,checked((uint)cera),previousMileage,mileage);
         AssertBag((await Expected(socket,0,13,sequence)).Body,500,ordinaryCount);
         byte[] avatarBag=(await Expected(socket,0,13,sequence)).Body;
