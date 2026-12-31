@@ -258,7 +258,7 @@ public static partial class Client110FestivalItemsModule
         {
             await SendNoticeAsync(context, Client110FestivalItemsPackets.EventVisibilityOpcode, packet.Sequence,
                 Client110FestivalItemsPackets.EventVisibility108(
-                    combinedEventIds,
+                    Client110FateTown.OpenEventIds(combinedEventIds, context.Client110Fate),
                     battlePassEndsAt,
                     dailyAttendanceDoubleDaysMmdd: Client110FestivalItemsPackets.UpcomingSundayMmdd(now),
                     seriaShopYear: showSeria ? now.ToOffset(TimeSpan.FromHours(8)).Year : null),
