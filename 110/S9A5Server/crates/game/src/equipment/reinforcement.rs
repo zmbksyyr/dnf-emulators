@@ -266,10 +266,11 @@ impl Assets {
         amplify: bool,
         draw_percent: impl FnOnce() -> Result<u8>,
     ) -> Result<EnhancementResult> {
+        let shortcut = source.container == Container::Shortcut;
         ensure!(
             source != target
-                && source.container == Container::Bag
-                && matches!(target.container, Container::Bag | Container::Worn),
+                && matches!(target.container, Container::Bag | Container::Worn)
+                && (source.container == Container::Bag || shortcut && amplify && target.container == Container::Worn),
             "强化物品位置无效"
         );
         let source = self.index(source).context("缺少强化券")?;
@@ -282,6 +283,7 @@ impl Assets {
         }
         .as_ref()
         .context("道具不支持该打造方式")?;
+        ensure!(!shortcut || ticket.success_chance == 100, "快捷栏仅支持必定成功的增幅券");
         let item = &self.items[target];
         let definition = items.get(item.template)?;
         ensure!(

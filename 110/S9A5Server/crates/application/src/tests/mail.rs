@@ -1,3 +1,7 @@
+mod inbox;
+mod notify;
+mod send;
+
 use crate::{App, Config, MailAttachment, tests::login};
 use anyhow::Result;
 use game::inventory::{AssetRepository, BAG_MATERIAL_SLOTS, Container};

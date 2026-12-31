@@ -41,6 +41,77 @@ pub fn discount_milestones(catalog: &Catalog) -> BTreeMap<(u8, u8), BTreeSet<u32
 }
 
 impl Role {
+    fn can_customize_skill(&self, definition: &Skill) -> bool {
+        definition.can_customize_command()
+            && definition.limit(self.grow, self.stage) > 0
+            && self.skills.iter().any(|row| row.id == definition.id && row.level > 0)
+    }
+
+    pub fn custom_skill_command(&self, definition: &Skill) -> Option<&[u8]> {
+        self.skill_commands.get(&definition.id)
+            .filter(|keys| self.can_customize_skill(definition)
+                && !keys.is_empty() && resources::skills::valid_command_keys(keys))
+            .map(Vec::as_slice)
+    }
+
+    pub fn set_skill_commands(&mut self, catalog: &Catalog, updates: &[(u16, Vec<u8>)]) -> Result<()> {
+        let career = self.career(catalog)?;
+        let mut seen = BTreeSet::new();
+        let mut commands = self.skill_commands.clone();
+        for (id, keys) in updates {
+            let definition = career.skills.get(id).context("技能指令缺少当前职业定义")?;
+            ensure!(*id != 0 && seen.insert(*id)
+                && self.can_customize_skill(definition)
+                && resources::skills::valid_command_keys(keys), "技能指令或当前技能资格无效");
+            if keys.is_empty() || *keys == definition.command {
+                commands.remove(id);
+            } else {
+                commands.insert(*id, keys.clone());
+            }
+        }
+        ensure!(commands.len() <= usize::from(u8::MAX), "技能指令覆盖数量超过应答范围");
+        self.skill_commands = commands;
+        Ok(())
+    }
+
+    pub fn offer_skill_guide_branch(&self) -> bool {
+        (self.job, self.grow) == (16, 1)
+    }
+
+    pub fn offer_skill_guide_candidates<'a>(&'a self, catalog: &'a Catalog) -> impl Iterator<Item = u16> + 'a {
+        catalog.jobs.get(&self.job)
+            .filter(move |_| self.offer_skill_guide_branch())
+            .into_iter()
+            .flat_map(|career| career.skills.values())
+            .filter(move |skill| skill.offer_skill_guide && !skill.passive && !skill.tp
+                && skill.required > 0 && i32::from(self.level) >= skill.required
+                && skill.limit(self.grow, self.stage) > 0)
+            .map(|skill| skill.id)
+    }
+
+    pub fn record_offer_skill_guide(&mut self, catalog: &Catalog, skill: u16) -> Result<bool> {
+        ensure!(self.stage == 0 && self.offer_skill_guide_candidates(catalog).any(|id| id == skill),
+            "当前职业阶段或技能不满足推荐引导资格");
+        Ok(self.offer_skill_guides.insert(skill))
+    }
+
+    pub fn allows_switch_skill(&self, c: &Catalog, id: u16) -> bool {
+        if (self.job, self.grow, id) != (16, 1, 48) {
+            return false;
+        }
+        let Some(skill) = c.jobs.get(&self.job).and_then(|job| job.skills.get(&id)) else {
+            return false;
+        };
+        !skill.passive && !skill.tp && self.skills.iter().any(|row| {
+            let rank = i32::from(row.level);
+            row.id == id && rank > 0 && rank <= skill.limit(self.grow, self.stage)
+                && skill.required + (rank - 1) * skill.step <= i32::from(self.level)
+                && skill.needs.iter().all(|(id, level)| {
+                    self.skills.iter().any(|row| row.id == *id && row.level >= *level)
+                })
+        })
+    }
+
     fn skill_discount(&self, skill: &Skill) -> bool {
         // 原生减免任务同时授予三觉，旧调试目录只有金额时沿用阶段条件。
         self.stage == 3
@@ -101,6 +172,37 @@ impl Role {
         Ok((0..=Self::MAX_AWAKENING)
             .filter(|&stage| self.supports_awakening(job, stage))
             .collect())
+    }
+
+    /// 已获赠的一觉固定主动按等级成长，保留原槽位和其他技能。
+    pub fn grow_first_awakening(&mut self, c: &Catalog) -> Result<bool> {
+        if self.stage == 0 {
+            return Ok(false);
+        }
+        let job = self.career(c)?;
+        let mut changed = false;
+        let level = i32::from(self.level);
+        for &(grow, stage, id, initial, minimum) in &job.grants {
+            if stage != 1 || grow != self.grow || initial == 0 || self.level < minimum {
+                continue;
+            }
+            let d = job.skills.get(&id).context("CHR grant missing skill")?;
+            if !d.fixed || d.passive || d.tp || !d.second.contains(&1)
+                || d.required <= 0 || level < d.required || d.step <= 0
+                || d.prices.is_empty() || d.prices.iter().any(|&price| price != 0)
+            {
+                continue;
+            }
+            let rank = (1 + (level - d.required) / d.step).min(d.limit(self.grow, self.stage));
+            if let Some(row) = self.skills.iter_mut().find(|r| r.id == id)
+                && row.floor > 0 && i32::from(row.floor) < rank
+            {
+                row.floor = rank.try_into()?;
+                row.level = row.level.max(row.floor);
+                changed = true;
+            }
+        }
+        Ok(changed)
     }
 
     pub fn refresh(&mut self, c: &Catalog, changing: bool) -> Result<()> {
@@ -175,6 +277,7 @@ impl Role {
                 })
             }
         }
+        self.grow_first_awakening(c)?;
         if changing {
             loop {
                 let old = self.skills.len();
@@ -251,9 +354,11 @@ impl Role {
         Ok(())
     }
     pub fn learn(&mut self, c: &Catalog, changes: &[(u16, i16)]) -> Result<()> {
+        let job = self.career(c)?;
         let mut touched = HashSet::new();
         for &(id, delta) in changes {
             ensure!(delta != 0 && touched.insert(id), "重复或无效技能");
+            ensure!(!job.skills.get(&id).is_some_and(|d| d.fixed), "固定等级技能不能手动调整");
             if !self.skills.iter().any(|r| r.id == id) {
                 self.skills.push(Row {
                     id,
@@ -268,6 +373,16 @@ impl Role {
         }
         self.refresh(c, false)?;
         self.available_points(c, changes.iter().all(|&(_, delta)| delta < 0))?;
+        Ok(())
+    }
+    pub fn reset_skills(&mut self, c: &Catalog) -> Result<()> {
+        // 先按当前职业和交付记录核对赠予，旧档的免费等级仍由原下限约束。
+        self.refresh(c, false)?;
+        self.skills.retain_mut(|row| {
+            row.level = row.floor;
+            row.level > 0
+        });
+        self.points(c)?;
         Ok(())
     }
     pub fn bind(&mut self, c: &Catalog, a: u8, b: u8) -> Result<()> {

@@ -23,6 +23,35 @@ impl App {
         self.collection_sources(id).is_some()
     }
 
+    /// 只有 Q3292 本图奖励联动的三个来源可以复用原生固定收集奖励。
+    pub(crate) fn linked_collection_quest(&self, run: &Run, monster: u32) -> Option<u32> {
+        if run.dungeon_id() != 46 || run.current_map() != 92046
+            || self.frozen_solo_route(run)?.story_quest() != Some(3292)
+        {
+            return None;
+        }
+        let expected: &[u32] = match monster {
+            109015047 => &[10165048],
+            109015211 => &[10165049],
+            109015048 => &[10165048, 10165049],
+            _ => return None,
+        };
+        let quest = self.resources.quests.native_quests.get(3292)?;
+        let Objective::Collect { items, sources } = &quest.objective else { return None };
+        let related: Vec<_> = sources.iter()
+            .filter(|source| source.dungeon == 46 && source.monster == monster && source.percent > 0)
+            .collect();
+        if related.len() != expected.len() || !expected.iter().all(|&template| {
+            items.iter().any(|item| item.template == template && item.quantity == 1)
+                && related.iter().any(|source| source.template == template
+                    && source.quantity == 1 && source.percent == 100 && source.max_held == Some(1))
+        }) {
+            return None;
+        }
+        self.resources.quests.collection_kills.get(&(46, monster))?
+            .contains(&quest.progress.id).then_some(quest.progress.id)
+    }
+
     pub(crate) fn check_story_material_discard(
         &self,
         role: &game::Role,

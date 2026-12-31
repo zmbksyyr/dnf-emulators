@@ -48,6 +48,7 @@ impl ItemCatalog {
                 "只有纯调试目录的普通堆叠物可显式指定自由转移，编号 {}",
                 item.template
             );
+            ensure!(!item.mail_equipment, "调试物品不能授予原生装备邮寄许可");
             if let Some(slot) = item.equipment_slot {
                 ensure!(
                     (slot < 16 || item.is_creature() || item.is_talisman() || item.is_medal())

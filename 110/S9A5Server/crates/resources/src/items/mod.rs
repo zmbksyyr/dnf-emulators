@@ -102,6 +102,8 @@ pub struct ItemDefinition {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     free_transfer: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    mail_equipment: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bind_on_equip: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub discard_blocked: bool,
@@ -354,6 +356,11 @@ pub struct EquipmentSale {
 }
 
 impl ItemDefinition {
+    pub fn is_shortcut_consumable(&self) -> bool {
+        self.use_recipe.is_some() || self.level_up_ticket_maximum.is_some()
+            || self.amplification_ticket.as_ref().is_some_and(|ticket| ticket.success_chance == 100)
+    }
+
     pub fn transferable_stack(&self) -> bool {
         self.free_transfer
             && matches!(self.bag_page, Some(BagPage::Materials | BagPage::Consumables))
@@ -364,6 +371,20 @@ impl ItemDefinition {
             && self.epic_period_days.is_none()
             && self.warehouse_ticket.is_none()
             && self.socket_material.is_none()
+            && !self.bind_on_equip
+    }
+
+    /// 仅完整原生普通装备资源可授予许可；实际实例与所在槽位另行校验。
+    pub fn mailable_equipment(&self) -> bool {
+        self.mail_equipment
+            && self.pvf_wear.is_some()
+            && self.ordinary_shop_equipment()
+            && self.equipment_slot.is_some_and(|slot| matches!(slot, 0 | 2..=11 | 13))
+            && self.client_equipment.is_some_and(|gear| {
+                gear.template == self.template && gear.initial_growth_exp == 0
+            })
+            && !self.has_growth_options()
+            && self.epic_period_days.is_none()
             && !self.bind_on_equip
     }
 
@@ -602,6 +623,7 @@ impl ItemCatalog {
                 personal_warehouse_blocked: source.is_some_and(|item| item.personal_warehouse_blocked),
                 account_warehouse_allowed: source.is_some_and(|item| item.account_warehouse_allowed),
                 free_transfer: false,
+                mail_equipment: false,
                 bind_on_equip: source.is_some_and(|item| item.bind_on_equip),
                 discard_blocked: source.is_some_and(|item| item.discard_blocked),
                 warehouse_ticket: None,

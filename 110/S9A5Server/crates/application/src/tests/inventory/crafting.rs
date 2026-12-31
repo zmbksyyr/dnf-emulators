@@ -167,6 +167,130 @@ fn fixed_reinforcement_ticket_updates_the_same_gear_and_is_atomic() {
 }
 
 #[test]
+#[ignore = "需要原生物品资源，核对固定券和概率券的快捷栏资格"]
+fn v50_shortcut_amplification_checks_native_tickets() -> anyhow::Result<()> {
+    let app = App::fixture_from_config(&crate::Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig { path: std::env::var_os("S9A5_PVF_INPUT").unwrap().into() }),
+        ..Default::default()
+    })?;
+    let ticket = app.resources.items.get(10000909)?;
+    assert!(ticket.is_shortcut_consumable());
+    assert!(!app.resources.items.get(10012108)?.is_shortcut_consumable());
+    assert!(app.resources.items.get(10089968).is_err());
+
+    let (mut session, _) = crate::tests::login(&app, 11, 0);
+    app.db.edit_assets(1, app.db.assets(1)?.revision, |assets, _| assets.grant(ticket, 2, Value::Null))?;
+    let before = app.db.assets(1)?;
+    let stack = before.items.iter().find(|item| item.template == ticket.template).unwrap();
+    let slot = u8::try_from(stack.position.slot + 1)?;
+    let source = ticket.client_material.unwrap();
+    app.dispatch(&mut session, 19, &charm_move(4, 0, 0, slot, source), 1)?;
+    app.dispatch(&mut session, 19, &charm_move(4, source, 0, slot, 0), 2)?;
+    assert_eq!(app.db.assets(1)?.items, before.items);
+    Ok(())
+}
+
+#[test]
+fn shortcut_amplification_ticket_updates_worn_gear_once() -> anyhow::Result<()> {
+    use crate::{replay::RecentRequests, tests::login};
+    use game::inventory::Position;
+    use wire::{reinforcement::USE_TICKET, u16at, u32at};
+
+    let mut app = App::fixture(Path::new(":memory:"), None)?;
+    app.resources.items.append_debug_items(br#"[
+        {"template":400,"name":"Coat","max_stack":1,"equipment_slot":2,"fame":400,
+         "enhancement_fame_rarity":4,"client_equipment":{"template":811400,"durability":48}},
+        {"template":401,"name":"Ticket","max_stack":5,"client_material":811401,
+         "bag_page":"consumables","fame":100000,"amplification_ticket":{"target_level":12}},
+        {"template":402,"name":"Chance ticket","max_stack":5,"client_material":811402,
+         "bag_page":"consumables","amplification_ticket":{"target_level":12,"success_chance":90}},
+        {"template":403,"name":"Packet","max_stack":5,"client_material":811403,"bag_page":"consumables",
+         "consumable":true,"use_recipe":{"reward":{"template":404,"quantity":1},"cooldown_group":9,"cooldown_seconds":10,"scene":"town"}},
+        {"template":404,"name":"Crystal","max_stack":10,"client_material":811404,"bag_page":"materials"}
+    ]"#)?;
+    app.db.edit_assets(1, 0, |assets, _| {
+        assets.grant(app.resources.items.get(400)?, 1, json!({"dimensional":3,"reinforcement":4}))?;
+        assets.grant(app.resources.items.get(401)?, 2, Value::Null)?;
+        assets.grant(app.resources.items.get(402)?, 1, Value::Null)?;
+        assets.grant(app.resources.items.get(403)?, 1, Value::Null)
+    })?;
+    let (mut session, _) = login(&app, 11, 0);
+    let mut wear = charm_move(9, 811400, 3, 14, 0);
+    wear[7] = 1;
+    app.dispatch(&mut session, 19, &wear, 1)?;
+    let moved = app.dispatch(&mut session, 19, &charm_move(4, 0, 0, 65, 811401), 1)?;
+    assert_eq!(moved[0].body.first(), Some(&1));
+    app.dispatch(&mut session, 19, &charm_move(6, 0, 0, 67, 811403), 1)?;
+    let shortcut = Position::shortcut(1)?;
+    let before = app.db.assets(1)?;
+    assert!(!before.items.iter().any(|item| item.position == Position::bag(64).unwrap()));
+    let source = before.items.iter().find(|item| item.position == shortcut).unwrap();
+    assert_eq!((source.template, source.quantity), (401, 2));
+    assert!(app.dispatch(&mut session, 19, &charm_move(5, 0, 0, 66, 811402), 1).is_err());
+    let mut plain = [0; 15];
+    plain[0] = 4;
+    plain[7..11].copy_from_slice(&811401u32.to_le_bytes());
+    assert!(app.dispatch(&mut session, wire::consumables::USE, &plain, 1).is_err());
+
+    let name = b"Coat";
+    let mut body = vec![1, 3, 14, 0];
+    body.extend(811400u32.to_le_bytes());
+    body.push(0);
+    body.extend(4u16.to_le_bytes());
+    body.extend(u16::MAX.to_le_bytes());
+    body.extend((name.len() as u32).to_le_bytes());
+    body.extend(name);
+    body.extend([255, 255, 255, 255, 0]);
+
+    let mut wrong_target = body.clone();
+    wrong_target[4..8].copy_from_slice(&811402u32.to_le_bytes());
+    let mut wrong_source = body.clone();
+    wrong_source[9..11].copy_from_slice(&5u16.to_le_bytes());
+    let mut ordinary = body.clone();
+    ordinary[9] = 6;
+    for request in [&wrong_target, &wrong_source, &ordinary] {
+        assert!(app.dispatch(&mut session, USE_TICKET, request, 2).is_err());
+        assert_eq!(app.db.assets(1)?, before);
+    }
+    let mut recent = RecentRequests::default();
+    let paid = recent.dispatch(&app, &mut session, USE_TICKET, 30, &body, 3)?;
+    assert_eq!((paid[0].kind, paid[0].id), (1, USE_TICKET));
+    assert_eq!((paid[0].body[0], paid[0].body[1]), (1, 1));
+    assert_eq!((u16at(&paid[0].body, 2)?, u32at(&paid[0].body, 4)?), (4, 1));
+    assert_eq!(&paid[0].body[10..17], &[1, 4, 0, 12, 3, 14, 0]);
+    let bag = paid.iter().find(|p| p.id == 13 && p.body[0] == 0).unwrap();
+    let row = bag.body[5..].as_chunks::<203>().0.iter().find(|row| u16at(*row, 0).unwrap() == 4).unwrap();
+    assert_eq!((u32at(row, 2)?, u32at(row, 6)?), (811401, 1));
+
+    let mut expected = before;
+    expected.revision += 1;
+    let worn = Position::worn(2)?;
+    expected.items.iter_mut().find(|item| item.position == worn).unwrap().metadata["reinforcement"] = 12.into();
+    expected.items.iter_mut().find(|item| item.position == shortcut).unwrap().quantity -= 1;
+    assert_eq!(app.db.assets(1)?, expected);
+    let fame = app.db.get(1)?.fame(&app.resources.catalog, &app.resources.items,
+        expected.fame_equipment().filter(|item| item.template != 401));
+    assert!(fame < 100000);
+    assert!(paid.contains(&wire::character::fame(1, fame)));
+
+    let replay = recent.dispatch(&app, &mut session, USE_TICKET, 30, &body, 4)?;
+    assert_eq!(replay[0], wire::a(USE_TICKET, [0, 0, 0]));
+    assert!(replay.contains(&wire::character::fame(1, fame)));
+    assert!(replay.contains(bag));
+    let actor = paid.iter().find(|p| p.id == 2 && p.body[0] == 1).unwrap();
+    let coat = actor.body[347..].chunks_exact(131).find(|row| row[0] == 14).unwrap();
+    assert_eq!((u32at(coat, 1)?, coat[9], coat[37]), (811400, 12, 3));
+    assert!(replay.contains(actor));
+    assert!(app.dispatch(&mut session, USE_TICKET, &body, 5).is_err());
+    assert_eq!(app.db.assets(1)?, expected);
+    let (_, entered) = login(&app, 11, 0);
+    assert!(entered.contains(&wire::character::fame(1, fame)));
+    assert_eq!(app.db.assets(1)?, expected);
+    Ok(())
+}
+
+#[test]
 fn worn_reinforcement_rolls_back_ticket_when_quest_preview_fails() -> anyhow::Result<()> {
     use game::inventory::Position;
     use wire::reinforcement::USE_TICKET;

@@ -26,6 +26,67 @@ fn storm_weekly_limits_preserve_inline_counts_and_reject_duplicates() -> Result<
 }
 
 #[test]
+fn storm_entrance_variable_fame_ignores_static_rows() -> Result<()> {
+    let root = 400002192;
+    let id = 400002193;
+    let fame = BTreeMap::from([(id, Some([Some(1); 5]))]);
+    let fields = [("[variable fame dungeon]", &[][..])];
+    assert_eq!(storm_fame(&fields, CASTLE, root, id, 1, &fame)?, (None, true));
+    assert_eq!(storm_fame(&[], CASTLE, root, id, 1, &fame)?, (Some(1), false));
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要原始资源"]
+fn storm_entrance_native_regions_roots_difficulty_and_fame() -> Result<()> {
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let entries = DungeonLoader::new(&mut archive, None, None).storm_entrances()?;
+    let cases = [
+        (100003221, 0, 100003221, Some(11914)),
+        (100003221, 1, 100003220, Some(25407)),
+        (100003221, 2, 100003294, Some(30998)),
+        (100003295, 0, 100003295, Some(0)),
+        (100003295, 1, 100003296, Some(25407)),
+        (100003295, 2, 100003297, Some(30998)),
+        (400002192, 0, 400002192, Some(42821)),
+        (400002192, 1, 400002193, None),
+    ];
+    for (town, area, gate, quest) in [(162, 1, 340, 13488), (174, 1, 350, 21115), (78, 0, 350, 12122)] {
+        for (root, difficulty, id, fame) in cases {
+            let entry = entries.iter().find(|entry| {
+                entry.town == town && entry.area == area
+                    && (entry.root, entry.difficulty) == (root, difficulty)
+            }).expect("缺少风暴原生门区档位");
+            assert_eq!((entry.dungeon, entry.gate(), entry.minimum_level, entry.minimum_fame),
+                (id, gate, 110, fame));
+            assert_eq!(entry.variable_fame, id == 400002193);
+            assert!(entry.completion_quest_ids().any(|id| id == quest));
+            assert!(entry.matches_selection(town, area, 0, root, difficulty));
+            assert!(entry.matches_selection(town, area, gate, id, difficulty));
+            assert!(!entry.matches_selection(town, area, gate + 1, id, difficulty));
+            assert!(!entry.matches_selection(town, area + 1, gate, id, difficulty));
+            assert!(!entry.matches_selection(town, area, gate, id, difficulty + 1));
+            assert_eq!(entry.qualification(110, &[], &[], u32::MAX), None);
+            assert_eq!(entry.qualification(109, &[quest], &[], u32::MAX), None);
+            let expected = if fame.is_some() {
+                Qualification::RoleRequirementsMet
+            } else {
+                Qualification::CurrentFameRequired
+            };
+            assert_eq!(entry.qualification(110, &[quest], &[], fame.unwrap_or(u32::MAX)), Some(expected));
+            if let Some(minimum @ 1..) = fame {
+                assert_eq!(entry.qualification(110, &[quest], &[], minimum - 1), None);
+            }
+        }
+    }
+    assert_eq!(entries.len(), 24);
+    for (wrong, difficulty) in [(100003220, 0), (100003294, 1), (100003296, 0), (400002193, 0)] {
+        assert!(!entries.iter().any(|entry| entry.matches_selection(162, 1, 340, wrong, difficulty)));
+    }
+    Ok(())
+}
+
+#[test]
 fn storm_castle_uses_each_guide_entry_and_rejects_conflicts() -> Result<()> {
     let token = |value| Token {
         kind: 0,

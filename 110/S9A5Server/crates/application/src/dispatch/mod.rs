@@ -71,6 +71,18 @@ impl App {
             Some(_) => return self.inventory_request(s, op, b, now),
             None => {}
         }
+        if matches!(op, wire::mailbox::OPEN | wire::mailbox::REMOVE | wire::mailbox::EXTRACT
+            | wire::mailbox::QUERY_RECIPIENT | wire::mailbox::SEND | wire::mailbox::MULTI_SEND) {
+            return self.mailbox_request(s, op, b, now);
+        }
+        if op == wire::CmdPacketType::SELECT_COLLECTBOX as u16 {
+            return self.collection_box_request(s, b, now);
+        }
+        if op == wire::asrahan::COST_QUERY
+            && s.channel == resources::dungeons::advanced::asrahan::CHANNEL
+        {
+            return self.asrahan_cost_request(s, b, now);
+        }
         if let Some(packets) = self.settings_request(s, op, b)? {
             return Ok(packets);
         }
@@ -84,6 +96,16 @@ impl App {
             return self.use_airship_item(s, b, now);
         }
         if let Some(packets) = self.quest_command(s, op, b)? {
+            return Ok(packets);
+        }
+        if op == wire::CmdPacketType::SET_PARTY_INFO as u16
+            && let Some(packets) = self.advanced_party_mismatch(s, b)?
+        {
+            return Ok(packets);
+        }
+        if op == wire::CmdPacketType::SELECT_HIGHER_DUNGEON_BUFF as u16
+            && let Some(packets) = self.borderline_buff_request(s, b)?
+        {
             return Ok(packets);
         }
         self.dispatch_scene(s, op, b, now)

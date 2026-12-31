@@ -27,6 +27,15 @@ use resources::{
 use std::collections::BTreeMap;
 use wire::{Packet, equipment, inventory, quests};
 
+#[derive(Debug)]
+pub(crate) struct QuestEquipmentBagFull;
+
+impl std::fmt::Display for QuestEquipmentBagFull {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("主线装备奖励空间不足")
+    }
+}
+
 fn earlier_battle_layer(room: &resources::dungeons::Room, current: u32, target: u32) -> bool {
     let layers = room.battle_layers();
     room.can_clear_map(target)
@@ -34,6 +43,14 @@ fn earlier_battle_layer(room: &resources::dungeons::Room, current: u32, target: 
             .iter()
             .position(|layer| layer.map == current)
             .is_some_and(|at| layers[..at].iter().any(|layer| layer.map == target))
+}
+
+fn delivery_inventory_request(quest: &Quest, op: u16, body: &[u8]) -> bool {
+    op == 33
+        && matches!(quest.objective, Objective::Deliver(_))
+        && quest.meeting_guide.is_none()
+        && quest.question_choices == 0
+        && matches!(quests::delivery_trigger(body), Ok(quests::DeliveryTrigger::Inventory | quests::DeliveryTrigger::Reset))
 }
 
 impl App {
@@ -73,22 +90,21 @@ impl App {
             && let Some(id) = s.selected
             && !self.resources.quests.client_quests.is_empty()
             && let Ok(quest) = quests::peek_id(b)
-            && (s.scene == Scene::Town
+        {
+            let native = self.resources.quests.native_quests.get(quest);
+            if !(s.scene == Scene::Town
+                || (s.scene != Scene::Selection
+                    && s.role.as_ref().is_some_and(|role| role.id == id)
+                    && native.is_some_and(|q| op == 32 || delivery_inventory_request(q, op, b)))
                 || (s.scene == Scene::Solo
                     // A direct successor may be a town quest. Eligibility checks
                     // the cleared and claimed predecessor in the current run.
                     && (op == 31
-                        || (matches!(op, 33 | 34) && self.resources.quests.native_quests
-                            .get(quest).is_some_and(|q| q.delivery_dungeon.is_some()))
+                        || (matches!(op, 33 | 34) && native.is_some_and(|q| q.delivery_dungeon.is_some()))
                         || (op == 34
-                            && self
-                                .resources
-                                .quests
-                                .native_quests
-                                .get(quest)
-                                .is_some_and(|q| self.resources.quests.story_room(q).is_some())))))
-        {
-            let native = self.resources.quests.native_quests.get(quest);
+                            && native.is_some_and(|q| self.resources.quests.story_room(q).is_some()))))) {
+                return Ok(None);
+            }
             if let Some(entry) = native.map(|quest| &quest.progress).or_else(|| {
                 self.resources
                     .milestones

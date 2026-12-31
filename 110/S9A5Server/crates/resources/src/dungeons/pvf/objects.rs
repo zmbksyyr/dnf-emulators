@@ -9,6 +9,43 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 const REWARDS: &str = "[special passive object item]";
 
+/// 任务物件以摆放的模板号上报。只识别唯一的定时自毁物件，不把同目录装饰物视为任务目标。
+pub(super) fn quest_scene_dummy(scene: &mut super::maps::SceneScripts<'_>, map: &[Token]) -> Option<u16> {
+    const DUMMY: &str = "passiveobject/actionobject/map/timegate/questscene/dummy_quest.obj";
+    let catalog = scene.archive.shared_list("list/passiveobject.lst").ok()?;
+    let mut found = None;
+    for (_, values) in sections(map).filter(|(tag, _)| *tag == "[passive object]") {
+        let (rows, []) = values.as_chunks::<4>() else { return None };
+        for [id, x, y, z] in rows {
+            let name = catalog.get(&integer(id).ok()?)?;
+            if resource_path("passiveobject", name) == DUMMY {
+                if found.is_some() || [x, y, z].iter().any(|v| v.kind != 0) { return None; }
+                found = Some(u16::try_from(super::positive(id)?).ok()?);
+            }
+        }
+    }
+    let template = found?;
+    let object = scene.read(DUMMY).ok()?;
+    let fields = sections(&object).filter(|(tag, _)| matches!(*tag,
+        "[etc action]" | "[object destroy condition]" | "[reward type]" | "[quest type]")).collect::<Vec<_>>();
+    let [
+        ("[etc action]", []),
+        ("[object destroy condition]", [condition, timer, delay]),
+        ("[reward type]", [reward]),
+        ("[quest type]", [quest]),
+    ] = fields.as_slice() else { return None };
+    if word(condition) != Some("[destroy condition]") || word(timer) != Some("[time limite]")
+        || super::positive(delay).is_none() || word(reward) != Some("[quest item]")
+        || word(quest) != Some("[must be destroyed]")
+    {
+        return None;
+    }
+    let action = scene.read(&super::cinematic::action_path(DUMMY, &object).ok()?).ok()?;
+    let fields = sections(&action).collect::<Vec<_>>();
+    matches!(fields.as_slice(), [.., ("[BEHAVIOR]", []), ("[DESTROY]", []), ("[/BEHAVIOR]", [])])
+        .then_some(template)
+}
+
 /// [destroy object] 的剧情哨兵在指定领主消失后切到销毁动作。
 /// 返回脚本轮询间隔与进入销毁帧之前的动画延迟之和（毫秒）。
 pub(super) fn scripted_object_clear(

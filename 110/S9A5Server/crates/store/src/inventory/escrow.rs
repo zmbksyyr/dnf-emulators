@@ -21,7 +21,7 @@ fn quantity(assets: &Assets, template: u32) -> u64 {
         .sum()
 }
 
-fn verify_escrow(before: &Assets, after: &Assets, offer: StackOffer, item: &Item) -> Result<()> {
+pub(crate) fn verify_escrow(before: &Assets, after: &Assets, offer: StackOffer, item: &Item) -> Result<()> {
     let position = Position::bag(offer.slot)?;
     let original = before
         .items
@@ -77,14 +77,7 @@ pub(crate) fn escrow_stack(
     Ok(item)
 }
 
-pub(crate) fn receive_escrow(
-    tx: &Transaction<'_>,
-    scope: AssetScope,
-    role: &Role,
-    offer: StackOffer,
-    raw: &str,
-    grant: impl FnOnce(&mut Assets, &Role, Item) -> Result<()>,
-) -> Result<()> {
+pub(crate) fn checked_escrow(offer: StackOffer, raw: &str) -> Result<Item> {
     let item: Item = serde_json::from_str(raw)?;
     ensure!(
         item.quantity == offer.quantity
@@ -97,6 +90,18 @@ pub(crate) fn receive_escrow(
             },
         "托管实物与报价不符"
     );
+    Ok(item)
+}
+
+pub(crate) fn receive_escrow(
+    tx: &Transaction<'_>,
+    scope: AssetScope,
+    role: &Role,
+    offer: StackOffer,
+    raw: &str,
+    grant: impl FnOnce(&mut Assets, &Role, Item) -> Result<()>,
+) -> Result<()> {
+    let item = checked_escrow(offer, raw)?;
     let before = load(tx, scope, role.id)?;
     let mut after = before.clone();
     grant(&mut after, role, item)?;

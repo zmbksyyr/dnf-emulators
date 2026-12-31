@@ -38,6 +38,13 @@ fn discarded_shortcuts(request: &wire::discard::DiscardRequest) -> impl Iterator
     })
 }
 
+fn inventory_character(s: &Session) -> Option<u16> {
+    s.selected.filter(|id| {
+        s.account.is_some() && s.scene != Scene::Selection
+            && s.role.as_ref().is_some_and(|role| role.id == *id)
+    })
+}
+
 impl App {
     pub(crate) fn asset_route(&self, op: u16, body: &[u8]) -> Option<AssetRoute> {
         Some(match op {
@@ -80,16 +87,11 @@ impl App {
     }
 
     fn bag_movement(&self, s: &Session, id: u16, body: &[u8]) -> Result<Option<BagMove>> {
+        if inventory_character(s) != Some(id) {
+            return Ok(None);
+        }
         if s.scene == Scene::Town {
             return crate::diagnostics::parsed(BagMove::parse(body)).map(Some);
-        }
-        // 只接管剧情结算页的普通穿脱，其他请求沿用原场景处理。
-        let Some(run) = s.solo.as_ref() else { return Ok(None) };
-        if s.channel != 11 || !s.at_solo_result() || !self.frozen_solo_route(run).is_some_and(|route| {
-            route.story_quest().is_some() && route.tutorial.is_none()
-                && run.settled_in_last_room(route) && route.rooms[run.room].tournament.is_none()
-        }) {
-            return Ok(None);
         }
         let Ok(movement) = BagMove::parse(body) else { return Ok(None) };
         let mut bag = inventory::position(movement.from_list, movement.from)?;
@@ -97,16 +99,19 @@ impl App {
         if bag.container == Container::Worn {
             std::mem::swap(&mut bag, &mut worn);
         }
-        if bag.container != Container::Bag || bag.slot >= BAG_EQUIPMENT_PAGE
-            || worn.container != Container::Worn || worn.slot >= 16
-        {
+        // 普通背包内部移动和普通装备穿脱不依赖战局进度。其他容器仍需原入口。
+        let same_bag = [bag, worn].iter().all(|p| {
+            matches!(p.container, Container::Bag | Container::Shortcut)
+        });
+        let ordinary_wear = bag.container == Container::Bag && bag.slot < BAG_EQUIPMENT_PAGE
+            && worn.container == Container::Worn && worn.slot < 16;
+        if !same_bag && !ordinary_wear {
             return Ok(None);
         }
-        ensure!(
-            s.role.as_ref().is_some_and(|role| role.id == id)
-                && self.db.solo_run(id, run.dungeon_id())?.as_ref() == Some(run),
-            "当前角色的剧情结算战局已变化"
-        );
+        if let Some(run) = &s.solo {
+            ensure!(self.db.solo_run(id, run.dungeon_id())?.as_ref() == Some(run),
+                "当前角色的战局已变化");
+        }
         Ok(Some(movement))
     }
 
@@ -218,10 +223,14 @@ impl App {
             let id = s.selected.context("缺少修理请求角色")?;
             return self.edit_player_assets(id, |_, assets, _| {
                 let catalog = &self.resources.items;
+                let before_gold = assets.gold;
                 let changed = assets.repair_equipment(catalog, request.target)?;
                 let mut packets = vec![request.ack(assets.gold)?];
                 for position in changed {
                     packets.push(request.update(position, assets, catalog)?);
+                }
+                if assets.gold != before_gold {
+                    packets.push(inventory::gold_update(assets));
                 }
                 Ok(packets)
             });
@@ -391,7 +400,7 @@ impl App {
                 let mut packets = vec![movement.ack(quantity)];
                 packets.extend(crate::projection::containers::movement(
                     &movement,
-                    (s.scene == Scene::Town).then_some(base),
+                    (s.scene == Scene::Town || (movement.from_list == 0 && movement.to_list == 0)).then_some(base),
                     id,
                     &assets,
                     &self.resources.items,
@@ -417,10 +426,13 @@ impl App {
             });
         }
         if op == 20
-            && s.scene == Scene::Town
-            && let Some(id) = s.selected
+            && let Some(id) = inventory_character(s)
         {
             let sorting = crate::diagnostics::parsed(InventorySort::parse(b))?;
+            if s.scene != Scene::Town && sorting.list != 0 {
+                crate::diagnostics::reject("validate", "wrong_scene");
+                return Ok(vec![]);
+            }
             return self.edit_player_assets(id, |base, assets, _| {
                 let previous_locks = trade_locks::rows(assets, 0);
                 assets.expire_trade_locks(now);
@@ -442,12 +454,10 @@ impl App {
             });
         }
         if matches!(op, sorting::LOCK | sorting::UNLOCK) {
-            ensure!(
-                s.account.is_some() && s.scene == Scene::Town,
-                "整理锁需要已入城角色"
-            );
-            let character = s.selected.context("缺少整理锁角色")?;
+            let character = inventory_character(s).context("缺少整理锁角色")?;
             let request = SortLock::parse(b)?;
+            ensure!(s.scene == Scene::Town || !matches!(request.position.container,
+                Container::Warehouse | Container::AccountWarehouse), "仓库整理锁需要在城镇操作");
             let locked = op == sorting::LOCK;
             return self.edit_player_assets(character, |_, assets, _| {
                 if request.position.container == Container::AccountWarehouse {
@@ -458,12 +468,10 @@ impl App {
             });
         }
         if matches!(op, trade_locks::LOCK..=trade_locks::CANCEL_UNLOCK) {
-            ensure!(
-                s.account.is_some() && s.scene == Scene::Town,
-                "交易保护需要已入城角色"
-            );
-            let id = s.selected.context("缺少交易保护角色")?;
+            let id = inventory_character(s).context("缺少交易保护角色")?;
             let request = trade_locks::Request::parse(op, b)?;
+            ensure!(s.scene == Scene::Town || !matches!(request.position.container,
+                Container::Warehouse | Container::AccountWarehouse), "仓库交易保护需要在城镇操作");
             let mut deadline = None;
             let packets = self.edit_player_assets(id, |_, assets, _| {
                 if request.position.container == Container::AccountWarehouse {

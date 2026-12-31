@@ -53,6 +53,18 @@ pub fn delete_request(body: &[u8]) -> Result<(u16, String)> {
     Ok((slot, name))
 }
 
+pub fn roster_drag(body: &[u8]) -> Result<game::characters::roster::Drag> {
+    let (mode, direction, fields) = match body {
+        [0, direction @ (0 | 1), fields @ ..] if fields.len() == 10 => (0, *direction, fields),
+        [1, fields @ ..] if fields.len() == 10 => (1, 0, fields),
+        _ => anyhow::bail!("角色排序请求格式无效"),
+    };
+    Ok(game::characters::roster::Drag {
+        mode, direction, source_area: fields[0], source_index: u32at(fields, 1)?,
+        destination_area: fields[5], destination_index: u32at(fields, 6)?,
+    })
+}
+
 #[test]
 fn create_request_reads_the_branch_for_each_layout() {
     let parse = |tail: &[u8]| {

@@ -1,6 +1,7 @@
 pub mod accounts;
 pub mod avatars;
 pub mod characters;
+pub mod collection_box;
 pub mod dungeons;
 pub mod economy;
 pub mod equipment;

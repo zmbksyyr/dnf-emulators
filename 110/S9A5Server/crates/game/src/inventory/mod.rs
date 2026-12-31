@@ -10,6 +10,7 @@ mod auction;
 mod consumables;
 mod escrow;
 mod exchange;
+mod mail;
 mod shared_materials;
 mod trade_locks;
 
@@ -35,6 +36,17 @@ pub(crate) const RUNE_CAPACITY: u16 = 240;
 const SOCKET_COUNT: u16 = 9;
 pub(crate) const MEDAL_CAPACITY: u16 = 56;
 pub(crate) const MEDAL_BAG_CAPACITY: u16 = 112;
+
+#[derive(Debug)]
+pub struct BagFull;
+
+impl std::fmt::Display for BagFull {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("背包空间不足")
+    }
+}
+
+impl std::error::Error for BagFull {}
 
 impl Assets {
     pub fn add_starter_weapon(&mut self, template: u32) -> Result<()> {
@@ -189,7 +201,7 @@ impl Position {
     }
 }
 
-fn storage(definition: &ItemDefinition) -> (Container, std::ops::Range<u16>) {
+pub(crate) fn storage(definition: &ItemDefinition) -> (Container, std::ops::Range<u16>) {
     if let Some(jade) = &definition.jade {
         let first = u16::from(jade.bag_start());
         (Container::Jade, first..first + 100)
@@ -592,9 +604,7 @@ impl Assets {
                     "不满足纹章穿戴条件"
                 );
             }
-            let consumable = definition.is_some_and(|item| {
-                item.use_recipe.is_some() || item.level_up_ticket_maximum.is_some()
-            });
+            let consumable = definition.is_some_and(ItemDefinition::is_shortcut_consumable);
             ensure!(
                 if definition.is_some_and(|item| item.charm) {
                     item.quantity == 1 && charm_position(item.position) && charm_position(target)
@@ -873,7 +883,7 @@ impl Assets {
                 remaining -= quantity;
             }
         }
-        ensure!(remaining == 0, "背包空间不足");
+        ensure!(remaining == 0, BagFull);
         Ok(())
     }
 

@@ -524,7 +524,7 @@ fn solo_resumes_two_rooms_and_keeps_pickup_and_checkpoint_atomic() {
             assets.apply(
                 &app.resources.items,
                 role,
-                game::inventory::InventoryAction::GrantRevivalCoins { quantity: 2 },
+                game::inventory::InventoryAction::GrantRevivalCoins { quantity: 3 },
             )
         })
         .unwrap();
@@ -533,6 +533,28 @@ fn solo_resumes_two_rooms_and_keeps_pickup_and_checkpoint_atomic() {
             .is_err()
     );
     let mut recent = crate::replay::RecentRequests::default();
+    let funded = app.db.assets(2).unwrap();
+    assert_eq!(funded.revival_coins, 3);
+    let dead = session.solo.clone();
+    let deadline = session.solo_death_deadline().unwrap();
+    assert_eq!(app.db.solo_run(2, 990).unwrap(), dead);
+    // 复活先写战局，再扣复活币；资产晚写失败必须撤销整个事务及本次会话更新。
+    db.execute_batch(
+        "CREATE TRIGGER fail_revival AFTER UPDATE ON character_assets
+         BEGIN SELECT RAISE(ABORT,'revival write failed'); END;",
+    )
+    .unwrap();
+    let failed = recent
+        .dispatch(&app, &mut session, 41, 51, &target, 225)
+        .unwrap_err();
+    assert!(format!("{failed:#}").contains("revival write failed"));
+    assert_eq!(session.solo, dead);
+    assert_eq!(session.scene, Scene::Solo);
+    assert_eq!(session.solo_death_deadline(), Some(deadline));
+    assert_eq!(app.db.solo_run(2, 990).unwrap(), dead);
+    assert_eq!(app.db.assets(2).unwrap(), funded);
+    db.execute_batch("DROP TRIGGER fail_revival").unwrap();
+
     let revived = recent
         .dispatch(&app, &mut session, 41, 51, &target, 225)
         .unwrap();
@@ -541,10 +563,17 @@ fn solo_resumes_two_rooms_and_keeps_pickup_and_checkpoint_atomic() {
         [
             a(41, [1, 2, 0]),
             n(32, [2, 0, 1, 0]),
-            wire::inventory::revival_coin_update(1)
+            wire::inventory::revival_coin_update(2)
         ]
     );
     assert!(session.solo_death_deadline().is_none());
+    assert!(!session.solo.as_ref().unwrap().dead);
+    let first_alive = session.solo.clone();
+    assert_eq!(app.db.solo_run(2, 990).unwrap(), first_alive);
+    let mut paid = funded.clone();
+    paid.revision += 1;
+    paid.revival_coins -= 1;
+    assert_eq!(app.db.assets(2).unwrap(), paid);
     assert_eq!(
         recent
             .dispatch(&app, &mut session, 41, 51, &target, 225)
@@ -552,7 +581,58 @@ fn solo_resumes_two_rooms_and_keeps_pickup_and_checkpoint_atomic() {
         wire::rejected(41, &target)
     );
     assert!(app.dispatch(&mut session, 41, &target, 225).is_err());
-    assert_eq!(app.db.assets(2).unwrap().revival_coins, 1);
+    assert_eq!(session.solo, first_alive);
+    assert_eq!(app.db.assets(2).unwrap(), paid);
+
+    // 原复活回执仍在本连接的防重记录内，下一次真实死亡不可用旧序号复活。
+    assert_eq!(
+        recent
+            .dispatch(&app, &mut session, 40, 52, &[], 226)
+            .unwrap(),
+        [a(40, [1]), n(32, [2, 0, 0, 0])]
+    );
+    let second_dead = session.solo.clone();
+    let second_deadline = session.solo_death_deadline().unwrap();
+    assert!(second_dead.as_ref().unwrap().dead);
+    assert_eq!(app.db.solo_run(2, 990).unwrap(), second_dead);
+    assert_eq!(
+        recent
+            .dispatch(&app, &mut session, 41, 51, &target, 226)
+            .unwrap(),
+        wire::rejected(41, &target)
+    );
+    assert_eq!(session.solo, second_dead);
+    assert_eq!(session.solo_death_deadline(), Some(second_deadline));
+    assert_eq!(app.db.solo_run(2, 990).unwrap(), second_dead);
+    assert_eq!(app.db.assets(2).unwrap(), paid);
+    assert_eq!(
+        recent
+            .dispatch(&app, &mut session, 41, 53, &target, 226)
+            .unwrap(),
+        [
+            a(41, [1, 2, 0]),
+            n(32, [2, 0, 1, 0]),
+            wire::inventory::revival_coin_update(1)
+        ]
+    );
+    assert!(!session.solo.as_ref().unwrap().dead);
+    assert!(session.solo_death_deadline().is_none());
+    let second_alive = session.solo.clone();
+    assert_eq!(app.db.solo_run(2, 990).unwrap(), second_alive);
+    paid.revision += 1;
+    paid.revival_coins -= 1;
+    assert_eq!(app.db.assets(2).unwrap(), paid);
+    for seq in [51, 53] {
+        assert_eq!(
+            recent
+                .dispatch(&app, &mut session, 41, seq, &target, 226)
+                .unwrap(),
+            wire::rejected(41, &target)
+        );
+    }
+    assert_eq!(session.solo, second_alive);
+    assert_eq!(app.db.solo_run(2, 990).unwrap(), second_alive);
+    assert_eq!(app.db.assets(2).unwrap(), paid);
     let clear = app.dispatch(&mut session, 39, &boss, 226).unwrap();
     assert_eq!(clear[3], n(31, [0]));
     let clear_progress = progress_packet([(35015, 0), (35016, 0), (35017, 1)]);

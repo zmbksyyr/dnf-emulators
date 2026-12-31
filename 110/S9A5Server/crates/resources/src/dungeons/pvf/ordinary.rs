@@ -2,6 +2,57 @@ use super::*;
 
 #[test]
 #[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本 PVF"]
+fn v50_crack_and_end_exclusive_entries_reject_ordinary_configuration() -> Result<()> {
+    let path = std::path::PathBuf::from(std::env::var_os("S9A5_PVF_INPUT").unwrap());
+    let mut archive = Archive::open(&path)?;
+    let mut items = ItemCatalog::default();
+    // 使用实际归档装配已核实的物品目录，拒绝原因必须来自专用入口。
+    items.prepare_reward_items(&mut archive, BTreeSet::from([10312874, 490023038]), &mut None, false)?;
+    for id in [10312874, 490023038] {
+        assert_eq!(items.get(id)?.client_material, Some(id));
+    }
+    let dungeons = archive.shared_list("list/dungeon.lst")?;
+    for (id, count) in [(100002511, 4), (100002512, 8)] {
+        let raw = archive.read_tokens(&resource_path("dungeon", &dungeons[&id]))?;
+        let fields: Vec<_> = sections(&raw).collect();
+        let mut parts = fields.split(|(tag, _)| *tag == "[maze info]");
+        let header = parts.next().unwrap();
+        let mazes: Vec<_> = parts.collect();
+        assert_eq!(mazes.len(), count);
+        for maze in mazes {
+            assert!(field(maze, "[quest connection]").is_empty());
+            assert!(header.iter().chain(maze).any(|(tag, row)| {
+                *tag == "[dungeon type]" && matches!(*row, [token] if word(token) == Some("guidance of wisdom"))
+            }));
+        }
+    }
+    let mut loader = DungeonLoader::new(&mut archive, None, None);
+    let source = |id, maze, town, area| PvfDungeon {
+        id, town, area, maze, selection: 0, drops: Default::default(), clear_experience: None,
+    };
+    for (id, count) in [(100002511, 4), (100002512, 8)] {
+        for maze in 0..count {
+            for (town, area) in [(78, 0), (174, 1)] {
+                let config = source(id, maze, town, area);
+                let Err(error) = loader.configured(&config, &mut items) else {
+                    panic!("裂缝专用副本 {id} 迷宫 {maze} 城镇 {town} 被普通配置装配");
+                };
+                assert_eq!(error.to_string(), "裂缝副本需要专用入口", "副本 {id} 迷宫 {maze} 城镇 {town}");
+            }
+        }
+    }
+    let story = loader.configured(&source(100002576, 0, 78, 0), &mut items)?;
+    assert_eq!(story.story_quest(), Some(12483));
+    assert!(story.allows_entry(100, &[12122], &[12483]));
+    assert!(!story.allows_entry(100, &[12122], &[]));
+    let ordinary = loader.configured(&source(5, 1, 38, 2), &mut items)?;
+    assert!(ordinary.story_quest().is_none());
+    assert!(ordinary.allows_entry(5, &[], &[]));
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本 PVF"]
 fn v50_ordinary_after_story_is_selected_by_connection_and_keeps_trap_parameters() -> Result<()> {
     let path = std::path::PathBuf::from(std::env::var_os("S9A5_PVF_INPUT").unwrap());
     let mut archive = Archive::open(&path)?;

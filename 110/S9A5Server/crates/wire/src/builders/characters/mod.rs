@@ -9,7 +9,7 @@ use resources::Catalog;
 
 pub fn roster<'a>(
     t: &Templates,
-    roles: impl ExactSizeIterator<Item = (u16, &'a Role, u32)>,
+    roles: impl ExactSizeIterator<Item = (u16, &'a Role, u32, u8)>,
 ) -> Result<Packet> {
     let source = &t.roster;
     let mut known = std::collections::BTreeMap::new();
@@ -28,7 +28,7 @@ pub fn roster<'a>(
     let count = u16::try_from(roles.len())?.to_le_bytes();
     b[7..9].copy_from_slice(&count);
     b[13..15].copy_from_slice(&count);
-    for (slot, role, fame) in roles {
+    for (slot, role, fame, showcase) in roles {
         b.extend(slot.to_le_bytes());
         let name = name_bytes(&role.name)?;
         b.extend((name.len() as u32).to_le_bytes());
@@ -44,6 +44,7 @@ pub fn roster<'a>(
         b[detail + 3] = role.grow | (role.stage << 4);
         b[detail + 4] = role.level;
         b[detail + 8..detail + 12].copy_from_slice(&u32::from(role.id).to_le_bytes());
+        b[detail + 83] = showcase;
         b[detail + 86..detail + 90].copy_from_slice(&fame.to_le_bytes());
     }
     b.extend_from_slice(&source[pos..]);
@@ -81,8 +82,8 @@ pub fn selection(packet: &mut Packet, role: &Role) -> Result<()> {
 
     Ok(())
 }
-pub fn reset_story(packet: &mut Packet) {
-    packet.body = 0u32.to_le_bytes().to_vec();
+pub fn story_digest(level: u8) -> Packet {
+    n(crate::NotiPacketType::STORY_DIGEST_INFO as u16, u32::from(level).to_le_bytes())
 }
 
 pub fn experience(role: &Role, catalog: &Catalog) -> Result<Packet> {

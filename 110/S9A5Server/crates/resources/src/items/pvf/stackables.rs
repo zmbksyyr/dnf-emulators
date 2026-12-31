@@ -60,6 +60,48 @@ impl ItemCatalog {
         Ok(())
     }
 
+    /// 只补登记具有明确原生堆叠声明的收集箱实物，不覆盖已有标准定义或客户端映射。
+    pub fn prepare_collection_box_items(
+        &mut self,
+        archive: &mut Archive,
+        boxes: &crate::collection_box::Catalog,
+    ) -> Result<usize> {
+        let mapped: BTreeSet<_> = self.0.values()
+            .filter_map(|item| item.client_material.or(item.client_equipment.map(|gear| gear.template)))
+            .collect();
+        let missing: BTreeSet<_> = boxes.indexes().iter()
+            .filter_map(|&index| boxes.slots(index))
+            .flatten()
+            .filter_map(|slot| slot.template())
+            .filter(|&id| {
+                !self.0.contains_key(&id) && !mapped.contains(&id)
+                    && boxes.item_rule(id).is_some_and(|rule| rule.stack_limit.is_some())
+            })
+            .collect();
+        if missing.is_empty() {
+            return Ok(0);
+        }
+        // 复用已有奖励道具的库存定义解析。这里不解析、授予附魔或其他使用能力。
+        let mut parsed = Self::default();
+        parsed.prepare_reward_items(archive, missing, &mut None, false)?;
+        let mut added = 0;
+        for &index in boxes.indexes() {
+            for (position, slot) in boxes.slots(index).unwrap_or_default().iter().enumerate() {
+                let Some(id) = slot.template() else { continue };
+                if boxes.storage_definition(index, u16::try_from(position)?, &parsed).is_some()
+                    && let Some(mut item) = parsed.0.remove(&id)
+                {
+                    // 补齐库存模板不会为原本未登记的物品增加商店价格。
+                    item.buy_price = None;
+                    item.sell_price = None;
+                    self.0.insert(id, item);
+                    added += 1;
+                }
+            }
+        }
+        Ok(added)
+    }
+
     pub(super) fn merge_stackables(
         &mut self,
         archive: &mut Archive,
@@ -742,6 +784,7 @@ fn stackable_definition<'a>(
         free_transfer: max_stack > 1 && !quest && !ticket
             && matches!(field("[attach type]"), [value] if text(Some(value), 6) == Some("[free]"))
             && free_transfer(tokens),
+        mail_equipment: false,
         account_warehouse_allowed: !quest
             && warehouse_attach_allowed(field("[attach type]"))
             && !fields

@@ -111,7 +111,7 @@ impl MonsterExperience {
             match tag {
                 "[story mode]" => in_story_mode = true,
                 "[/story mode]" => in_story_mode = false,
-                "[increase exp rate]" if story && in_story_mode => story_rate = percent(values)?,
+                "[increase exp rate]" if story && in_story_mode => story_rate = percent(values, difficulty)?,
                 "[monster exp rate]" => in_monster_rate = true,
                 "[/monster exp rate]" => in_monster_rate = false,
                 "[NORMAL]" | "[NAMED]" | "[CHAMPION]" | "[BOSS]"
@@ -122,7 +122,7 @@ impl MonsterExperience {
                         "[BOSS]" => MonsterRank::Boss,
                         _ => MonsterRank::Normal,
                     };
-                    rank_rates[rank as usize] = percent(values)?;
+                    rank_rates[rank as usize] = percent(values, 0)?;
                 }
                 _ => (),
             }
@@ -140,14 +140,14 @@ impl MonsterExperienceRoute<'_> {
     }
 }
 
-fn percent(values: &[Token]) -> Result<f64> {
+fn percent(values: &[Token], difficulty: u8) -> Result<f64> {
     let (rows, rest) = values.as_chunks::<2>();
-    let [normal, ..] = rows else { anyhow::bail!("副本怪物经验百分比字段无效") };
+    let [rate, _] = rows.get(usize::from(difficulty)).context("副本怪物经验百分比缺少选中档位")?;
     ensure!(rest.is_empty() && rows.iter().all(|[rate, increment]| {
         rate.kind == 0 && rate.value >= 0 && increment.kind == 0 && increment.value == 0
     }),
         "副本怪物经验百分比配置超出已核实格式");
-    Ok(f64::from(normal[0].value) / 100.0)
+    Ok(f64::from(rate.value) / 100.0)
 }
 
 #[test]
@@ -230,7 +230,7 @@ impl ClearExperience {
         }))
     }
 
-    pub(super) fn amounts(&self, dungeon: u32, basis: u8, header: &[(&str, &[Token])]) -> [u32; 5] {
+    pub(super) fn amounts(&self, dungeon: u32, basis: u8, header: &[(&str, &[Token])], story_rates: Option<[u32; 5]>) -> [u32; 5] {
         let mut declarations = header
             .iter()
             .filter_map(|(tag, values)| (*tag == WEIGHT).then_some(*values));
@@ -247,6 +247,7 @@ impl ClearExperience {
             .unwrap_or(1.0);
         let base = self.base.get(&basis).copied().unwrap_or_default();
         std::array::from_fn(|i| {
+            let weight = story_rates.map_or(weight, |rates| combine_rates(weight, f64::from(rates[i]) / 100.0));
             scaled_experience(base, self.rates.get(i).copied().unwrap_or_default(), weight)
                 .unwrap_or_default()
         })
@@ -302,14 +303,32 @@ fn solo_experience_floors_once_for_monsters_and_clear_weights() -> Result<()> {
         rates: vec![normal_rate, 2.0],
         weights: BTreeMap::from([(9, factor(&decimal(0.7)).unwrap())]),
     };
-    assert_eq!(clear.amounts(9, 1, &[]), [455, 700, 0, 0, 0]);
-    assert_eq!(clear.amounts(9, 1, &[(WEIGHT, &[number(-1)])])[0], 455);
-    assert_eq!(clear.amounts(9, 1, &[(WEIGHT, &[number(0)])]), [0; 5]);
-    assert_eq!(clear.amounts(9, 1, &[(WEIGHT, &[decimal(0.69999)])])[0], 454);
-    assert_eq!(clear.amounts(8, 2, &[]), [0; 5]);
+    assert_eq!(clear.amounts(9, 1, &[], None), [455, 700, 0, 0, 0]);
+    assert_eq!(clear.amounts(9, 1, &[(WEIGHT, &[number(-1)])], None)[0], 455);
+    assert_eq!(clear.amounts(9, 1, &[(WEIGHT, &[number(0)])], None), [0; 5]);
+    assert_eq!(clear.amounts(9, 1, &[(WEIGHT, &[decimal(0.69999)])], None)[0], 454);
+    assert_eq!(clear.amounts(8, 2, &[], None), [0; 5]);
     assert_eq!(scaled_experience(100_000, combine_rates(0.0001, 0.5), 1.0), Some(5));
     assert_eq!(scaled_experience(u32::MAX, 1.0, 1.0), Some(u32::MAX));
     assert_eq!(scaled_experience(10_000, 429_496.7296, 1.0), None);
     assert_eq!(scaled_experience(u32::MAX, 100_000.0, 100_000.0), None);
+    Ok(())
+}
+
+#[test]
+fn seon_story_experience_reads_native_difficulty_percentages() -> Result<()> {
+    let num = |value| Token { kind: 0, value, text: None };
+    let rows = [100, 0, 70, 0, 60, 0, 52, 0].map(num);
+    let header = [("[story mode]", &[][..]), ("[increase exp rate]", &rows[..]), ("[/story mode]", &[])];
+    let kills = MonsterExperience { base: BTreeMap::from([(110, 499)]), rates: vec![Some(1.0); 5] };
+    for (difficulty, amount) in [499, 349, 299, 259].into_iter().enumerate() {
+        let route = kills.route(&header, &[], true, difficulty as u8)?.unwrap();
+        assert_eq!(route.amount(110, MonsterRank::Normal)?, amount);
+    }
+    assert!(kills.route(&header, &[], true, 4).is_err());
+    assert_eq!(kills.route(&header, &[], false, 3)?.unwrap().amount(110, MonsterRank::Normal)?, 499);
+    let clear = ClearExperience { base: BTreeMap::from([(110, 499)]), rates: vec![1.0; 5], weights: BTreeMap::new() };
+    assert_eq!(clear.amounts(100003391, 110, &[], Some([100, 70, 60, 52, 0])), [499, 349, 299, 259, 0]);
+    assert_eq!(clear.amounts(100003391, 110, &[], None), [499; 5]);
     Ok(())
 }

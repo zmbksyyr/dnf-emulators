@@ -3,7 +3,7 @@ use crate::{
     session::{Scene, Session},
 };
 use anyhow::Result;
-use game::{Repository, inventory::AssetRepository};
+use game::{Repository, inventory::{AssetRepository, Container}};
 use wire::{
     Packet,
     inventory,
@@ -21,8 +21,13 @@ impl App {
         now: u64,
     ) -> Result<Vec<Packet>> {
         let mut packets = wire::rejected(op, body);
+        let personal = matches!(op, 19 | 20 | sorting::LOCK | sorting::UNLOCK
+            | trade_locks::LOCK..=trade_locks::CANCEL_UNLOCK);
+        if personal && super::inventory_character(session).is_none() {
+            return Ok(packets);
+        }
         if (session.scene == Scene::Town
-            || op == 19 && session.at_solo_result()
+            || personal
             || matches!(op, 18 | wire::consumables::USE) && session.in_active_combat()
             || op == 18 && self.shared_materials && session.scene == Scene::Training)
             && let Some(id) = session.selected
@@ -185,7 +190,7 @@ impl App {
 
                 packets.extend(crate::projection::containers::movement(
                     &movement,
-                    (session.scene == Scene::Town).then_some(base),
+                    (session.scene == Scene::Town || (movement.from_list == 0 && movement.to_list == 0)).then_some(base),
                     id,
                     &assets,
                     &self.resources.items,
@@ -229,7 +234,11 @@ impl App {
                 }
                 packets.extend(trade_locks::snapshot(current));
             } else if matches!(op, trade_locks::LOCK..=trade_locks::CANCEL_UNLOCK) {
-                packets.push(trade_locks::Request::parse(op, body)?.refresh(&assets, now));
+                let request = trade_locks::Request::parse(op, body)?;
+                if session.scene == Scene::Town || !matches!(request.position.container,
+                    Container::Warehouse | Container::AccountWarehouse) {
+                    packets.push(request.refresh(&assets, now));
+                }
             } else if matches!(op, runes::MOUNT | runes::REMOVE) {
                 packets.push(inventory::talisman_inventory(
                     &assets,
@@ -260,9 +269,17 @@ impl App {
                     &self.resources.items,
                 )?);
             } else if matches!(op, sorting::LOCK | sorting::UNLOCK) {
-                packets.extend(SortLock::parse(body)?.restore(&assets));
+                let request = SortLock::parse(body)?;
+                if session.scene == Scene::Town || !matches!(request.position.container,
+                    Container::Warehouse | Container::AccountWarehouse) {
+                    packets.extend(request.restore(&assets));
+                }
             } else if op == 20 {
-                packets.push(InventorySort::parse(body)?.snapshot(
+                let sorting = InventorySort::parse(body)?;
+                if session.scene != Scene::Town && sorting.list != 0 {
+                    return Ok(packets);
+                }
+                packets.push(sorting.snapshot(
                     base,
                     &assets,
                     &self.resources.items,

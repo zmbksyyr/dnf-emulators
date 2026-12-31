@@ -76,6 +76,9 @@ pub mod character {
     pub const CHECK_NAME: u16 = super::CmdPacketType::CHECK_DOUBLE_CHARACTER_NAME as u16;
     pub const CONFIRM_NAME: u16 = super::CmdPacketType::CHECK_PVP_PRIVATE_CHARACTER as u16;
     pub const CHANGE_GROW_TYPE: u16 = super::CmdPacketType::CHANGE_GROW_TYPE as u16;
+    pub const CHANGE_SLOT: u16 = super::CmdPacketType::CHANGE_CHARAC_SLOT as u16;
+    pub const SKILL_INIT: u16 = super::CmdPacketType::SKILL_INIT as u16;
+    pub const SKILL_QUICK_SLOT_SORT: u16 = super::CmdPacketType::SKILL_QUICK_SLOT_SORT as u16;
 }
 
 pub mod town {
@@ -101,6 +104,12 @@ pub mod town {
     }
 }
 
+pub mod asrahan {
+    pub use crate::{builders::asrahan::*, parsers::asrahan::*};
+    pub const COST_QUERY: u16 = super::CmdPacketType::RAID_ENTRY_COST_INFO as u16;
+    pub const COST_INFO: u16 = super::NotiPacketType::RAID_ENTRY_COST_INFO as u16;
+}
+
 pub mod solo {
     pub use crate::{builders::dungeons::*, parsers::dungeons::*};
     pub const MAX_PERMISSION_ROUTES: usize = u8::MAX as usize - 1;
@@ -112,8 +121,24 @@ pub mod quests {
     pub use crate::{builders::quests::*, parsers::quests::*, templates::known_completed};
 }
 
+pub mod mailbox {
+    pub use crate::{builders::mailbox::*, parsers::mailbox::*};
+    pub const SEND: u16 = super::CmdPacketType::MAILBOX_SEND as u16;
+    pub const MULTI_SEND: u16 = super::CmdPacketType::MULTI_MAILBOX_SEND as u16;
+    pub const QUERY_RECIPIENT: u16 = super::CmdPacketType::QUERY_CHARAC_INFO_MAILBOX as u16;
+    pub const EXTRACT: u16 = super::CmdPacketType::MAILBOX_EXTRACT_ITEM as u16;
+    pub const OPEN: u16 = super::CmdPacketType::MAILBOX_OPEN as u16;
+    pub const REMOVE: u16 = super::CmdPacketType::CHANGE_LETTER_STAT as u16;
+    pub const LIST: u16 = super::NotiPacketType::MAILBOX_MAIL_LIST as u16;
+    pub const ALARM: u16 = super::NotiPacketType::MAILBOX_ALARM as u16;
+    pub const MAX_ATTACHMENTS: usize = u8::MAX as usize;
+    pub const MAX_LETTERS: usize = u16::MAX as usize;
+}
+
 pub mod settings {
     pub use crate::{builders::settings::*, parsers::settings::*};
+    pub const OFFER_SKILL_GUIDE_CHANGE: u16 = super::CmdPacketType::OFFER_SKILL_GUIDE_CHANGE as u16;
+    pub const SYNOPSIS_READ: u16 = super::CmdPacketType::SYNOPSIS_READ as u16;
 }
 
 pub mod shop {

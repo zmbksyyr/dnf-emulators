@@ -11,6 +11,10 @@ pub(crate) struct TownEntry {
     pub fame: u32,
 }
 
+fn roster_view(roster: &[store::RosterEntry]) -> std::sync::Arc<Vec<(u16, u8)>> {
+    std::sync::Arc::new(roster.iter().map(|(_, role, _, show)| (role.id, *show)).collect())
+}
+
 impl App {
     pub(crate) fn town_entry(&self, character: u16) -> Result<TownEntry> {
         let (role, assets, states) = self
@@ -62,14 +66,35 @@ impl App {
         if op == character::CHANGE_GROW_TYPE {
             return self.choose_first_job(s, b).map(Some);
         }
+        if op == character::CHANGE_SLOT {
+            ensure!(s.can_manage_characters(), "角色排序需要位于选角界面");
+            crate::diagnostics::route("character_slot");
+            let drag = crate::diagnostics::parsed(character::roster_drag(b))?;
+            let (packets, view) = self.db.change_roster_layout(
+                s.roster_view.as_deref().map(Vec::as_slice), drag, |current, roster| {
+                    let mut packets = if current { vec![wire::a(op, [1])] } else {
+                        crate::diagnostics::reject("validate", "stale_roster");
+                        wire::rejected(op, b)
+                    };
+                    packets.push(self.roster_packet(roster)?);
+                    Ok((packets, roster_view(roster)))
+                },
+            )?;
+            s.roster_view = Some(view);
+            return Ok(Some(packets));
+        }
         if op == 8 && s.account.is_some() {
-            return Ok(Some(vec![self.roster_packet(&self.db.roster_assets()?)?]));
+            let roster = self.db.roster_assets()?;
+            let packet = self.roster_packet(&roster)?;
+            s.roster_view = Some(roster_view(&roster));
+            return Ok(Some(vec![packet]));
         }
         if matches!(
             op,
             character::CREATE | character::DELETE | character::CHECK_NAME | character::CONFIRM_NAME
         ) {
             ensure!(s.can_manage_characters(), "角色管理需要位于选角界面");
+            let mut view = None;
             let packets = match op {
                 character::CREATE => {
                     #[cfg(debug_assertions)]
@@ -104,10 +129,12 @@ impl App {
                         |slot, role, roster| {
                             crate::diagnostics::record(|f| f.target = Some(role.id));
                             crate::projection::experience::selected(&self.wire, role)?;
-                            Ok(vec![
+                            let packets = vec![
                                 character::created(slot, role)?,
                                 self.roster_packet(roster)?,
-                            ])
+                            ];
+                            view = Some(roster_view(roster));
+                            Ok(packets)
                         },
                     )
                 }
@@ -115,7 +142,9 @@ impl App {
                     crate::diagnostics::route("character_delete");
                     let (slot, name) = crate::diagnostics::parsed(character::delete_request(b))?;
                     self.db.delete_role(slot, &name, |roster| {
-                        Ok(vec![character::deleted(slot), self.roster_packet(roster)?])
+                        let packets = vec![character::deleted(slot), self.roster_packet(roster)?];
+                        view = Some(roster_view(roster));
+                        Ok(packets)
                     })
                 }
                 character::CHECK_NAME | character::CONFIRM_NAME => {
@@ -140,6 +169,9 @@ impl App {
                 }
                 _ => unreachable!(),
             }?;
+            if view.is_some() {
+                s.roster_view = view;
+            }
             return Ok(Some(packets));
         }
         Ok(None)

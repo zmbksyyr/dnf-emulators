@@ -107,7 +107,7 @@ impl App {
                     "不在任务绑定的迷宫或交付 NPC 房间"
                 );
             }
-        } else if session.scene == Scene::Solo && !dungeon_claim {
+        } else if session.scene == Scene::Solo && !dungeon_claim && !delivery_inventory_request(definition, op, body) {
             let run = session.solo.as_ref().context("缺少接续剧情的战局")?;
             let previous = self
                 .resources
@@ -131,6 +131,14 @@ impl App {
                     && run.settled
                     && states.get(&previous.progress.id).is_some_and(|p| p.claimed),
                 "先结算并领取当前剧情任务"
+            );
+            // 同版确认的两条觉醒授予接续须返回城镇后接取。
+            ensure!(
+                !matches!(
+                    (previous.progress.client_quest, quest, definition.awakening),
+                    (Some(3355), 21096, Some(1)) | (Some(22467), 22468, Some(3))
+                ),
+                "该觉醒任务须返回城镇后接取"
             );
         }
         if dungeon_claim && !dungeon_delivery {
@@ -324,7 +332,12 @@ impl App {
                 here(original)
                     || phase_completion
                     || (definition.episode_town && awakened)
-                    || at_story_gate(),
+                    || at_story_gate()
+                    || (op == 34 && session.channel == 11 && session.solo.is_none()
+                        && location == resources::shops::STARTING_ROOM
+                        && progress.accepted && progress.completed >= entry.target
+                        && definition.fixed_story_accessories && self.resources.quests.story_room(definition).is_some()
+                        && self.resources.town_shops.allows_region(location, level, &completed, &active)),
                 "当前区域没有任务指定的 NPC"
             );
         }

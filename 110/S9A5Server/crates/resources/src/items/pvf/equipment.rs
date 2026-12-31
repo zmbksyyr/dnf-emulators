@@ -58,6 +58,7 @@ pub(super) struct Fields<'a> {
     pub(super) growth_parent: Option<String>,
     creation_rate: Option<u32>,
     special_creation: bool,
+    mail_equipment: bool,
 }
 
 fn lowercase(value: &str) -> Cow<'_, str> {
@@ -66,6 +67,57 @@ fn lowercase(value: &str) -> Cow<'_, str> {
     } else {
         Cow::Borrowed(value)
     }
+}
+
+// 检查完整原始分段，避免解析后覆盖同名交易限制或丢失未支持的特殊声明。
+fn permanent_free_mail(tokens: &[Token]) -> bool {
+    let (mut free, mut ordinary, mut parsed) = (false, false, 0);
+    let mut jobs_open = false;
+    for (key, values) in sections(tokens) {
+        parsed += 1 + values.len();
+        let key = lowercase(key);
+        if jobs_open {
+            if key != "[/usable job]" || !values.is_empty() {
+                return false;
+            }
+            jobs_open = false;
+            continue;
+        }
+        match (key.as_ref(), values) {
+            ("[attach type]", [mode]) if !free && text(Some(mode), 6) == Some("[free]") => {
+                free = true;
+            }
+            ("[equipment type]", [kind, mode]) if !ordinary => {
+                ordinary = text(Some(kind), 6).and_then(|kind| slot(&lowercase(kind)))
+                    .is_some_and(|(category, _)| category == Category::Ordinary)
+                    && matches!(integer(Some(mode)), Some(16 | 20 | 22));
+                if !ordinary {
+                    return false;
+                }
+            }
+            ("[usable job]", values) if !values.is_empty()
+                && values.iter().all(|value| text(Some(value), 6).is_some()) => {
+                jobs_open = true;
+            }
+            ("[name]" | "[name2]" | "[explain]" | "[basic explain]" | "[explain detail]"
+                | "[flavor text]" | "[grade]" | "[rarity]"
+                | "[minimum level]" | "[maximum level]" | "[physical attack]" | "[add physical attack]"
+                | "[magical attack]" | "[add magical attack]" | "[physical defense]" | "[add physical defense]"
+                | "[magical defense]" | "[add magical defense]" | "[fame value]"
+                | "[price]" | "[repair price]" | "[add repair price]" | "[value]" | "[add value]"
+                | "[creation rate]" | "[equipment physical attack]" | "[equipment magical attack]"
+                | "[add equipment physical attack]" | "[add equipment magical attack]"
+                | "[equipment physical defense]" | "[add equipment physical defense]"
+                | "[equipment magical defense]" | "[add equipment magical defense]"
+                | "[separate attack]" | "[physical critical hit]" | "[magical critical hit]"
+                | "[icon]" | "[field image]" | "[animation job]" | "[variation]" | "[layer variation]"
+                | "[equipment ani script]" | "[sub type]" | "[move wav]" | "[durability]"
+                | "[weight]" | "[item group name]" | "[cool time]", _) => (),
+            // 包括父脚本、交易限制、绑定、期限、成长和其他尚未解释的字段。
+            _ => return false,
+        }
+    }
+    free && ordinary && !jobs_open && parsed == tokens.len()
 }
 
 impl<'a> Fields<'a> {
@@ -90,7 +142,10 @@ impl<'a> Fields<'a> {
 
     // A leaf borrows the current script. Only imported parents survive the visitor.
     fn parse_with<'t>(tokens: &'t [Token], keep: impl Fn(&'t [Token]) -> Cow<'a, [Token]>) -> Self {
-        let mut fields = Self::default();
+        let mut fields = Self {
+            mail_equipment: permanent_free_mail(tokens),
+            ..Self::default()
+        };
         let mut block_tags: Vec<_> = tokens
             .iter()
             .filter_map(|token| text(Some(token), 3)?.strip_prefix("[/"))
@@ -291,6 +346,101 @@ fn ordinary_creation_requires_one_explicit_rate_and_preserves_special_weight() {
     assert_eq!((entry.weight, entry.plain), (375, false));
     script.extend([tag("[creation rate]"), int(375)]);
     assert!(Fields::parse(&script).creation(77).is_none());
+}
+
+#[test]
+fn mailable_equipment_requires_complete_native_free_definition() -> Result<()> {
+    let tag = |key: &str| Token { kind: 3, value: 0, text: Some(key.into()) };
+    let word = |value: &str| Token { kind: 6, value: 0, text: Some(value.into()) };
+    let number = |value| Token { kind: 0, value, text: None };
+    let valid = vec![
+        tag("[attach type]"), word("[free]"),
+        tag("[equipment type]"), word("[coat]"), number(16),
+        tag("[name]"), word("Coat"), tag("[grade]"), number(5),
+        tag("[rarity]"), number(0), tag("[minimum level]"), number(5),
+        tag("[durability]"), number(60),
+    ];
+    let parse = |tokens: &[Token]| {
+        definition(
+            77, &[&Fields::parse(tokens)], &HashMap::new(), &Arc::default(),
+            &mut HashSet::new(), None, &HashMap::new(), None, None,
+            &FameTables::new(), &Default::default(),
+        ).map(|(_, item)| item)
+    };
+    let item = parse(&valid).unwrap();
+    assert!(item.mailable_equipment() && !item.transferable_stack());
+    assert!(!parse(&valid[2..]).unwrap().mailable_equipment());
+    assert!(!parse(&valid[..5]).unwrap().mailable_equipment());
+    for attach in ["[trade]", "[account]", "[seal]", "[unknown]"] {
+        let mut other = valid.clone();
+        other[1] = word(attach);
+        assert!(!parse(&other).unwrap().mailable_equipment());
+    }
+    for restriction in [
+        "[attach type]", "[equipment type]", "[import script]", "[import ability script]",
+        "[trade limit]", "[trade limit max]", "[seal count]", "[bind on equip]", "[rental type]",
+        "[expiration date]", "[usable period]", "[weekly delete item]", "[auction only]",
+        "[impossible contents]", "[random option]", "[create random option]", "[fixed option level]",
+        "[generation type]", "[if]", "[unknown restriction]",
+    ] {
+        let mut other = valid.clone();
+        other.extend([tag(restriction), number(1)]);
+        assert!(!parse(&other).is_some_and(|item| item.mailable_equipment()), "{restriction}");
+    }
+    for extra in [
+        vec![tag("[attach type]"), word("[free]")],
+        vec![tag("[attach type]")],
+        vec![tag("[usable job]"), word("[all]")],
+    ] {
+        let mut other = valid.clone();
+        other.extend(extra);
+        assert!(!parse(&other).is_some_and(|item| item.mailable_equipment()));
+    }
+    let mut wrong_mode = valid.clone();
+    wrong_mode[4] = number(0);
+    assert!(!parse(&wrong_mode).unwrap().mailable_equipment());
+
+    // 旧命名快照没有独立许可，即便恢复原生穿戴规则后也不得授予。
+    let mut old = serde_json::to_value(&item)?;
+    old.as_object_mut().unwrap().remove("mail_equipment");
+    let mut restored: ItemDefinition = rmp_serde::from_slice(&rmp_serde::to_vec_named(&old)?)?;
+    restored.pvf_wear = item.pvf_wear.clone();
+    assert!(!restored.mailable_equipment());
+    let explicit = serde_json::to_vec(&[item])?;
+    assert!(ItemCatalog::parse(&explicit).is_err());
+    assert!(ItemCatalog::default().append_debug_items(&explicit).is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要本版原生装备目录"]
+fn v50_mailable_equipment_matches_native_free_and_bound_templates() -> Result<()> {
+    let path = std::path::PathBuf::from(std::env::var_os("S9A5_PVF_INPUT").unwrap());
+    let mut archive = Archive::open(&path)?;
+    let paths = archive.read_list("list/equipment.lst")?;
+    let jobs = Arc::new(Jobs::load(&mut archive)?);
+    let mut catalog = ItemCatalog::default();
+    for (id, expected) in [(31062, true), (400070176, true), (100390990, false)] {
+        let resource = resource_path("equipment", &paths[&(id as i32)]);
+        let tokens = archive.read_tokens(&resource)?;
+        let root = Fields::parse(&tokens);
+        assert_eq!(root.mail_equipment, expected, "{id}");
+        let (_, item) = definition(
+            id, &[&root], &HashMap::new(), &jobs, &mut HashSet::new(),
+            None, &HashMap::new(), None, None, &FameTables::new(), &Default::default(),
+        ).unwrap();
+        assert_eq!(item.mailable_equipment(), expected, "{id}");
+        assert!(!item.transferable_stack());
+        catalog.0.insert(id, item);
+    }
+    let mut snapshot = Vec::new();
+    catalog.write_snapshot(&mut snapshot)?;
+    let restored = ItemCatalog::read_snapshot(&mut archive, snapshot.as_slice())?;
+    for id in [31062, 400070176] {
+        assert!(restored.get(id)?.mailable_equipment());
+    }
+    assert!(!restored.get(100390990)?.mailable_equipment());
+    Ok(())
 }
 
 #[test]
@@ -548,6 +698,13 @@ pub(super) fn definition(
         _ => return None,
     };
     let durability = u16::try_from(number(Durability, 0)?).ok()?;
+    let mail_equipment = category == Category::Ordinary
+        && chain.len() == 1 && chain[0].mail_equipment
+        && matches!(field(Name), [name] if matches!(name.kind, 6 | 8)
+            && name.text.as_deref().is_some_and(|name| !name.trim().is_empty()))
+        && matches!(field(Grade), [grade] if integer(Some(grade)).is_some_and(|grade| grade > 0))
+        && matches!(field(Rarity), [rarity] if integer(Some(rarity)).is_some_and(|rarity| rarity >= 0))
+        && matches!(field(MinimumLevel), [level] if integer(Some(level)).is_some_and(|level| level > 0));
     let subtype = number(SubType, 0)?;
     let jade = if category == Category::Jade {
         if integer(field(EquipmentType).get(1)) != Some(16) {
@@ -755,6 +912,7 @@ pub(super) fn definition(
             bind_on_equip: false,
             personal_warehouse_blocked: chain.iter().any(|layer| layer.personal_warehouse_blocked),
             free_transfer: false,
+            mail_equipment,
             account_warehouse_allowed: matches!(
                 category,
                 Category::Ordinary | Category::Title | Category::Charm | Category::FusionStone

@@ -61,8 +61,10 @@ fn sensitive_request(op: u16) -> bool {
             | C::CREATE_CHARACTER
             | C::DELETE_CHARACTER
             | C::SAVE_GAME_OPTION_1
+            | C::SAVE_GAME_OPTION_2
             | C::SAVE_GAME_OPTION_QUICKCHATTING
             | C::SAVE_CHARACTER_OPTION
+            | C::SKILL_COMMAND_CUSTOMIZING
             | C::CHECK_DOUBLE_CHARACTER_NAME
             | C::CHECK_PVP_PRIVATE_CHARACTER
             | C::CHANGE_CHARAC_NAME
@@ -472,8 +474,8 @@ mod tests {
     #[test]
     fn private_message_samples_are_omitted_regardless_of_size_or_log_limit() {
         for op in [
-            1, 3, 5, 6, 17, 60, 61, 94, 95, 96, 118, 119, 120, 134, 135, 154, 197, 218, 219,
-            224, 290, 291, 315, 324, 329, 330, 368, 413, 416, 439, 464, 655, 666, 684, 816, 864,
+            1, 3, 5, 6, 17, 60, 61, 94, 95, 96, 118, 119, 120, 134, 135, 154, 197, 198, 218, 219,
+            224, 290, 291, 315, 324, 329, 330, 331, 368, 413, 416, 439, 464, 655, 666, 684, 816, 864,
             1431, 1432, 1433, 1434, 1435, 1530, 1676, 1677, 1812, 2087, 2233,
         ] {
             for limit in [0, 16, 256] {
@@ -495,7 +497,7 @@ mod tests {
         let log = Log::open(&dir, "12-35", Default::default());
         let mut requests = Requests::new(&log, 1);
         let client = application::ClientSession::new(11, 0);
-        let commands = [17, 60, 94, 119, 224, 416, 1435, 1530, 60000];
+        let commands = [17, 60, 94, 119, 198, 224, 331, 416, 1435, 1530, 60000];
         for op in commands {
             let facts = application::diagnostics::Facts {
                 stage: Some("dispatch"),

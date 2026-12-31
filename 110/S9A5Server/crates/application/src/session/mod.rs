@@ -40,6 +40,8 @@ pub struct Session {
     pub account: Option<crate::AccountId>,
     pub(crate) instance: Option<std::sync::Arc<()>>,
     pub selected: Option<u16>,
+    pub(crate) roster_view: Option<std::sync::Arc<Vec<(u16, u8)>>>,
+    pub(crate) switch_skill: Option<u16>,
     pub scene: Scene,
     pub equipment_slot_unlocks: u8,
     // 仅供当前主线的角色显示使用，不进入角色存档或其他玩法的准入计算。
@@ -54,6 +56,8 @@ pub struct Session {
     pub(crate) solo_retry: Option<SoloRetry>,
     // 从同格子层直接进图时，新客户端尚未建立原房缓存。
     pub(crate) solo_rebuild_original: bool,
+    pub(crate) solo_hunt_room_seen: bool,
+    pub(crate) solo_room_loaded_at: Option<u64>,
     pub(crate) solo_death_deadline: Option<u64>,
     pub(crate) trade_unlock_deadline: Option<u64>,
     pub(crate) tutorial_skip: Option<u32>,
@@ -63,7 +67,8 @@ pub struct Session {
     pub(crate) town_quests: Option<std::sync::Arc<(Vec<u32>, Vec<u32>)>>,
     // 同一角色在本次城镇按等级完成主线后，允许再次同步的首个可接任务。
     pub(crate) batch_offer: Option<u16>,
-    pub(super) seria_return_town: Option<u32>,
+    // 本次进房前的实际位置。出房后保留至下一次真实移动，以确认迟到的原生返程点请求。
+    pub(super) seria_return_origin: Option<resources::TownSpawn>,
 }
 impl Session {
     pub fn town_region(&self) -> Option<(u32, u32)> {
@@ -140,6 +145,8 @@ impl Session {
             account: None,
             instance: None,
             selected: None,
+            roster_view: None,
+            switch_skill: None,
             scene: Scene::Selection,
             equipment_slot_unlocks: 0,
             epic_fame_floor: 0,
@@ -151,6 +158,8 @@ impl Session {
             solo_choices: Vec::new(),
             solo_retry: None,
             solo_rebuild_original: false,
+            solo_hunt_room_seen: false,
+            solo_room_loaded_at: None,
             solo_death_deadline: None,
             trade_unlock_deadline: None,
             tutorial_skip: None,
@@ -158,7 +167,7 @@ impl Session {
             loc: Location::new(39, 0, 1808, 186),
             town_quests: None,
             batch_offer: None,
-            seria_return_town: None,
+            seria_return_origin: None,
         }
     }
     pub(crate) fn serial() -> u64 {
@@ -178,6 +187,7 @@ impl Session {
 pub struct ClientSession {
     pub(crate) session: Session,
     recent: crate::replay::RecentRequests,
+    pub(crate) mail_subscription: Option<crate::handlers::mail::notify::MailSubscription>,
 }
 
 impl ClientSession {
@@ -185,6 +195,7 @@ impl ClientSession {
         Self {
             session: Session::new(channel, port),
             recent: Default::default(),
+            mail_subscription: None,
         }
     }
 
@@ -208,8 +219,18 @@ impl ClientSession {
         body: &[u8],
         now: u64,
     ) -> Result<Vec<Packet>> {
-        self.recent
-            .dispatch(app, &mut self.session, op, seq, body, now)
+        // 先让领取事务回滚，拒绝包不进入已提交回执，腾格后允许原请求重试。
+        let result = match self.recent.dispatch(app, &mut self.session, op, seq, body, now) {
+            Err(err) if op == 34 && err.is::<crate::handlers::quests::QuestEquipmentBagFull>() => {
+                crate::diagnostics::reject("validate", "quest_equipment_bag_full");
+                Ok(vec![wire::quests::equipment_bag_full()])
+            }
+            result => result,
+        };
+        if result.is_ok() {
+            self.sync_mail_subscription(app);
+        }
+        result
     }
 
     pub fn deadline(&self) -> Option<u64> {
@@ -217,6 +238,7 @@ impl ClientSession {
             .solo_death_deadline()
             .into_iter()
             .chain(self.session.trade_unlock_deadline)
+            .chain(self.mailbox_deadline())
             .min()
     }
 
@@ -226,6 +248,9 @@ impl ClientSession {
         if let Some(packets) = app.expire_solo_death(&mut self.session, now)? {
             return Ok(Some(packets));
         }
-        app.expire_trade_unlocks(&mut self.session, now)
+        if let Some(packets) = app.expire_trade_unlocks(&mut self.session, now)? {
+            return Ok(Some(packets));
+        }
+        self.take_mailbox_notice(app, now)
     }
 }

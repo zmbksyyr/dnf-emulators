@@ -1641,6 +1641,11 @@ fn v50_pvf_loads_role_resources_and_drives_native_wear() {
     );
     let leave = app.dispatch(&mut material_session, 3, &[1], 0).unwrap();
     assert_eq!(leave, [wire::a(3, [1, 0, 0, 0, 0])]);
+    app.db.record_progress(4, resources::quests::quest_progress_id(21284), |progress| {
+        progress.accepted = true;
+        progress.claimed = true;
+        Ok(())
+    }).unwrap();
     let (mut island_session, island_town) = crate::tests::login(&app, 91, 3);
     let mut fame = 4u32.to_le_bytes().to_vec();
     fame.extend(57_067u32.to_le_bytes().repeat(2));
@@ -1691,7 +1696,8 @@ fn v50_pvf_loads_role_resources_and_drives_native_wear() {
         json!({
             "recruit": {"town":178, "area":1, "x":891, "y":327},
             "camp": {"town":178, "area":2, "x":632, "y":146},
-            "gate":330, "minimum":100, "quests":[]
+            "gate":330, "minimum":100, "quests":[],
+            "channel_requirement":{"status":"known","minimum_level":110,"quest":21284}
         }),
         "幽暗岛原生入口与资源样本不符"
     );

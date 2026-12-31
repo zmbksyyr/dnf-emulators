@@ -5,6 +5,7 @@
   "gm": 33103,
   "database": "data/server.sqlite3",
   "run_directory": "data/run",
+  "mail_policy": null,
   "features": {
     "debug_epic_level_top_up": false,
     "debug_epic_fame_top_up": false

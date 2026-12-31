@@ -126,6 +126,94 @@ pub(super) fn story_encounter(
     Ok(())
 }
 
+// Q3292 的末房只由首领清零触发第二段影片，且三个战斗随从明确带任务奖励标志。
+pub(super) fn quest_3292_collection_retirements(
+    scene: &mut super::maps::SceneScripts<'_>,
+    path: &str,
+    tokens: &[Token],
+    room: &super::Room,
+) -> bool {
+    if !room.monsters.iter().map(|actor| (
+        actor.ordinal, actor.template, actor.boss, actor.nonblocking, actor.cinematic_retirement,
+    )).eq([
+        (0, 109015047, false, false, false),
+        (1, 109015214, true, false, false),
+        (2, 109015211, false, false, false),
+        (3, 109015048, false, false, false),
+        (4, 63821, true, true, true),
+        (5, 109015679, true, true, true),
+    ]) || room.monsters.iter().any(|actor| actor.ai_character || actor.deferred_parent.is_some())
+    {
+        return false;
+    }
+    let Ok(action) = cinematic::map_action(scene, path, tokens) else { return false };
+    let fields: Vec<_> = sections(&action).collect();
+    let blocks: Vec<_> = fields.split_inclusive(|(tag, _)| matches!(*tag, "[/TRIGGER]" | "[/BEHAVIOR]")).collect();
+    let [start, intro, death, outro] = blocks.as_slice() else { return false };
+    let Some(outro_movie) = movie(outro) else { return false };
+    // 该 ACT 的计数条件在 CHECKUP 内，并显式启用一次性触发器。
+    let boss_dead = matches!(*death, [
+        ("[TRIGGER]", []), ("[LIMIT]", [limit]), ("[ENABLE]", [enabled]),
+        ("[WHICH MONSTER]", []), ("[CHECKUP]", []), ("[IS INDEX]", [target]),
+        ("[/IS INDEX]", []), ("[CHECKED NO]", []), ("[==]", [count]),
+        ("[/CHECKUP]", []), ("[DO BEHAVIOR]", [owner, behavior]), ("[/TRIGGER]", []),
+    ] if integer(limit) == Some(1) && word(enabled) == Some("ON")
+        && integer(target) == Some(109015214) && integer(count) == Some(0)
+        && word(owner) == Some("ME") && integer(behavior) == Some(1));
+    if !startup(start) || movie(intro).and_then(integer) != Some(523)
+        || !boss_dead || integer(outro_movie) != Some(524)
+    {
+        return false;
+    }
+    let Ok(movie) = cinematic::read_movie(scene, outro_movie) else { return false };
+    let expected = [(0, true), (2, true), (3, true), (4, false), (5, false)];
+    cinematic::matches_cast(&movie, room, 1, &expected).unwrap_or(false)
+        && cinematic::matches_sequence(&movie, room.map,
+            &[(0, true), (2, true), (3, true), (5, false), (4, false)]).unwrap_or(false)
+}
+
+// Q5945 的地图动作在唯一战斗首领归零后撤场七名随从；演出演员仍各自确认。
+pub(super) fn quest_5945_retirements(
+    scene: &mut super::maps::SceneScripts<'_>, path: &str, tokens: &[Token], room: &super::Room,
+) -> bool {
+    let fields: Vec<_> = sections(tokens).collect();
+    if room.map != 292105319 || room.cell != [3, 0]
+        || !matches!(super::field(&fields, "[dungeon]"), [id] if integer(id) == Some(291100293))
+        || !matches!(super::field(&fields, "[type]"), [kind] if word(kind) == Some("[boss]"))
+        || super::field(&fields, "[monster team]").iter().map(integer).ne([100; 9].into_iter().chain([0; 2]).map(Some))
+        || !room.monsters.iter().map(|m| m.template).eq([
+            107009940, 107009940, 107010498, 107010498, 107001892, 107001892,
+            107001892, 107009939, 63821, 107009948, 107002751,
+        ]) || room.monsters.iter().enumerate().any(|(i, m)| m.ordinal != i as u32
+            || m.boss != matches!(i, 7 | 8) || m.nonblocking != (i >= 8)
+            || m.ai_character || m.champion || m.deferred_parent.is_some())
+        || !room.monsters[8].cinematic_retirement || !room.monsters[9].cinematic_retirement
+    {
+        return false;
+    }
+    let Ok(action) = cinematic::map_action(scene, path, tokens) else { return false };
+    let fields: Vec<_> = sections(&action).collect();
+    let blocks: Vec<_> = fields.split_inclusive(|(tag, _)| matches!(*tag, "[/TRIGGER]" | "[/BEHAVIOR]")).collect();
+    let [start, intro, trigger, outro] = blocks.as_slice() else { return false };
+    let (Some(opening), Some(ending)) = (movie(intro), movie(outro)) else { return false };
+    if !startup(start) || integer(opening) != Some(14835) || integer(ending) != Some(14836)
+        || defeated(trigger, 1, 0) != Some(107009939)
+    {
+        return false;
+    }
+    let Ok(opening) = cinematic::read_movie(scene, opening) else { return false };
+    let Ok(ending) = cinematic::read_movie(scene, ending) else { return false };
+    cinematic::matches_sequence(&opening, room.map, &[]).unwrap_or(false)
+        && quest_5945_movie_matches(room, &ending)
+}
+
+pub(super) fn quest_5945_movie_matches(room: &super::Room, ending: &[Token]) -> bool {
+    cinematic::matches_cast(ending, room, 7,
+            &[(0, true), (1, true), (2, true), (3, true), (4, true), (5, true), (6, true), (8, false), (9, false)]).unwrap_or(false)
+        && cinematic::matches_sequence(ending, room.map,
+            &[(0, true), (1, true), (3, true), (2, true), (6, true), (5, true), (4, true), (9, false), (8, false)]).unwrap_or(false)
+}
+
 pub(super) fn interpret(
     scene: &mut super::maps::SceneScripts<'_>,
     path: &str,
@@ -427,6 +515,32 @@ fn death_sweep(blocks: &[&[Field<'_>]], actors: &[Monster]) -> Option<(Vec<u32>,
     None
 }
 
+// Q6209 两个相邻房的同版清场电影，严格核对怪物队伍清零的启用与关闭动作。
+pub(super) fn adjacent_hunt_movie(
+    scene: &mut super::maps::SceneScripts<'_>, path: &str, tokens: &[Token], opening: Option<i32>, ending: i32,
+) -> Result<()> {
+    let action = cinematic::map_action(scene, path, tokens)?;
+    let fields: Vec<_> = sections(&action).collect();
+    let blocks: Vec<_> = fields.split_inclusive(|(tag, _)| matches!(*tag, "[/TRIGGER]" | "[/BEHAVIOR]")).collect();
+    let (trigger, behavior, index) = match (opening, blocks.as_slice()) {
+        (None, [trigger, behavior]) => (*trigger, *behavior, 0),
+        (Some(id), [start, intro, trigger, behavior])
+            if startup(start) && movie(intro).and_then(integer) == Some(id) => (*trigger, *behavior, 1),
+        _ => bail!("剧情回访清场电影链不符"),
+    };
+    ensure!(matches!(trigger, [
+        ("[TRIGGER]", []), ("[ENABLE]", [on]), ("[CHECK TIME]", [time]), ("[WHICH MONSTER]", []),
+        ("[CHECKUP]", []), ("[IS TEAM]", [team]), ("[/IS TEAM]", []), ("[/CHECKUP]", []),
+        ("[CHECKED NO]", []), ("[<=]", [count]), ("[DO BEHAVIOR]", [owner, command]), ("[/TRIGGER]", []),
+    ] if word(on) == Some("ON") && integer(time) == Some(100) && word(team) == Some("MONSTER TEAM")
+        && integer(count) == Some(0) && word(owner) == Some("ME") && integer(command) == Some(index))
+        && matches!(behavior, [("[BEHAVIOR]", []), ("[SET TRIGGER ENABLE]", [trigger, off]),
+            ("[CINEMATIC]", [id]), ("[/BEHAVIOR]", [])] if integer(trigger) == Some(index)
+                && word(off) == Some("OFF") && integer(id) == Some(ending)),
+        "剧情回访怪物队伍清零动作不符");
+    Ok(())
+}
+
 pub(super) fn startup(trigger: &[Field<'_>]) -> bool {
     matches!(trigger, [
         ("[TRIGGER]", []), ("[LIMIT]", [limit]), ("[ON START MAP]", []),
@@ -446,6 +560,51 @@ pub(super) fn movie<'a>(behavior: &[Field<'a>]) -> Option<&'a Token> {
         ] => Some(movie),
         _ => None,
     }
+}
+
+// 开场后逐帧检查指定模板的剩余数量，清零时由地图自身播放第二段影片。
+pub(super) fn frame_movies(action: &[Token]) -> Option<(u32, &Token, &Token)> {
+    let fields: Vec<_> = sections(action).collect();
+    let blocks: Vec<_> = fields.split_inclusive(|(tag, _)| matches!(*tag, "[/TRIGGER]" | "[/BEHAVIOR]")).collect();
+    let [start, intro, trigger, outro] = blocks.as_slice() else { return None };
+    let (target, 0) = frame_trigger(trigger, 1)? else { return None };
+    if !startup(start) { return None; }
+    Some((target, movie(intro)?, movie(outro)?))
+}
+
+pub(super) fn frame_trigger(trigger: &[Field<'_>], behavior: i32) -> Option<(u32, u32)> {
+    let ([target], count) = frame_condition(trigger, behavior)? else { return None };
+    Some((super::positive(target)?, count))
+}
+
+pub(super) fn frame_condition<'a>(trigger: &[Field<'a>], behavior: i32) -> Option<(&'a [Token], u32)> {
+    let [
+        ("[TRIGGER]", []), ("[FRAME]", [a, b]), ("[WHICH MONSTER]", []), ("[CHECKUP]", []),
+        ("[IS INDEX]", targets), ("[/IS INDEX]", []), ("[/CHECKUP]", []), ("[CHECKED NO]", []),
+        ("[==]", [count]), ("[DO BEHAVIOR]", [owner, command]), ("[/TRIGGER]", []),
+    ] = trigger else { return None };
+    if integer(a) != Some(0) || integer(b) != Some(0)
+        || word(owner) != Some("ME") || integer(command) != Some(behavior)
+    {
+        return None;
+    }
+    Some((*targets, u32::try_from(integer(count)?).ok()?))
+}
+
+// 计数比较位于 CHECKUP 内，不能套用普通死亡触发器。
+pub(super) fn escort_trigger(trigger: &[Field<'_>]) -> Option<u32> {
+    let [
+        ("[TRIGGER]", []), ("[LIMIT]", [limit]), ("[WHICH MONSTER]", []),
+        ("[CHECKUP]", []), ("[IS INDEX]", [id]), ("[/IS INDEX]", []),
+        ("[CHECKED NO]", []), (op, [n]), ("[/CHECKUP]", []),
+        ("[DO BEHAVIOR]", [owner, action]), ("[/TRIGGER]", []),
+    ] = trigger else { return None };
+    if integer(limit)? != 1 || word(owner)? != "ME" || integer(action)? != 1
+        || !matches!((*op, integer(n)?), ("[==]", 0) | ("[<]", 1))
+    {
+        return None;
+    }
+    super::positive(id)
 }
 
 pub(super) fn defeated(trigger: &[Field<'_>], action: i32, remaining: usize) -> Option<u32> {

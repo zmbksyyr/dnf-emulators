@@ -1,5 +1,6 @@
 mod equipment;
 mod import;
+mod letters;
 mod profile;
 mod quests;
 mod resource_cache;
@@ -8,6 +9,7 @@ use anyhow::{Context, Result, ensure};
 use game::{Repository, Role, shops::Vendor};
 use resources::{
     Catalog,
+    collection_box,
     dungeons::{ClearExperience, MonsterExperience, SoloDungeon},
     items::ItemCatalog,
     items::account_warehouse,
@@ -44,11 +46,30 @@ pub(crate) struct Resources {
     pub(crate) items: ItemCatalog,
     pub(crate) milestones: MilestoneCatalog,
     pub(crate) quests: quests::QuestIndex,
+    pub(crate) cloister: Option<resources::dungeons::advanced::cloister::Entrance>,
+    pub(crate) forest: Option<[resources::dungeons::advanced::forest::Entrance; 2]>,
+    pub(crate) ispins: Option<resources::dungeons::advanced::ispins::Entrance>,
+    pub(crate) warpath: Option<resources::dungeons::advanced::warpath::Entrance>,
+    pub(crate) gaebolg: Option<resources::dungeons::advanced::gaebolg::Entrance>,
+    pub(crate) library: Option<resources::dungeons::library::Library>,
+    pub(crate) scriptorium: Option<resources::dungeons::scriptorium::Scriptorium>,
+    pub(crate) white_cloud: Option<[resources::dungeons::advanced::Entrance; 3]>,
+    pub(crate) solidaris: Option<[resources::dungeons::advanced::Entrance; 3]>,
+    pub(crate) solidaris_routes: [Option<resources::dungeons::advanced::solidaris::Route>; 3],
+    pub(crate) classic_advanced: BTreeMap<u32, [resources::dungeons::advanced::Entrance; 3]>,
+    pub(crate) noblesse: Option<[resources::dungeons::advanced::noblesse::Entrance; 3]>,
+    pub(crate) synopses: BTreeMap<u32, u32>,
+    pub(crate) mist: Option<resources::dungeons::advanced::mist::Entrance>,
+    pub(crate) storm_entrances: Vec<resources::dungeons::storm::Entrance>,
     pub(crate) account_warehouse_rules: Option<account_warehouse::Catalog>,
+    pub(crate) collection_boxes: Option<collection_box::Catalog>,
     pub(crate) vendor: Option<Vendor>,
     pub(crate) town_shops: resources::shops::Catalog,
     pub(crate) equipment: equipment::EquipmentRules,
     pub(crate) solo_dungeons: BTreeMap<u32, Vec<SoloDungeon>>,
+    pub(crate) bakal: Option<resources::dungeons::advanced::bakal::Entrance>,
+    pub(crate) borderline_admission: Option<resources::dungeons::advanced::borderline::Admission>,
+    pub(crate) arbitrator_menu: Option<resources::dungeons::arbitrator::Menu>,
     // 只存副本编号和路线下标，入口共享同一份迷宫与房间定义。
     routes_by_region: BTreeMap<(u32, u32), Vec<(u32, usize)>>,
     pub(crate) tutorials: resources::tutorial::Catalog,
@@ -124,6 +145,12 @@ impl App {
     ) -> Result<(Self, Option<Self>)> {
         if config.secondary.is_some() {
             config.validate_local_accounts()?;
+        }
+        if let Some(policy) = config.mail_policy {
+            anyhow::ensure!(policy.lifetime_seconds > 0 && policy.gold_percent <= 100,
+                "玩家信件有效期或邮费比例无效");
+            policy.postage(0, i32::MAX as u32)?;
+            policy.postage(10, i32::MAX as u32)?;
         }
         let mode = config.resource_mode(cfg!(any(debug_assertions, test)), isolated_routes)?;
         if report.is_none() {
@@ -220,9 +247,15 @@ impl App {
             )
         };
         profile.count(native_quests.definitions().len());
+        let synopses = archive.as_mut().map(resources::quests::load_synopses)
+            .transpose()?.unwrap_or_default();
         profile.resources("quests_shops", archive.as_mut());
         profile.begin("workshop");
         let equipment = equipment::EquipmentRules::load(archive.as_mut(), &mut items)?;
+        let collection_boxes = archive.as_mut().map(collection_box::Catalog::load).transpose()?.flatten();
+        if let (Some(source), Some(boxes)) = (archive.as_mut(), collection_boxes.as_ref()) {
+            items.prepare_collection_box_items(source, boxes).context("装配收集箱实物目录")?;
+        }
         profile.resources("workshop", archive.as_mut());
         profile.begin("dungeons");
         let use_native_routes = archive.is_some() && !isolated_routes;
@@ -425,6 +458,87 @@ impl App {
             );
             variants.push(dungeon);
         }
+        let borderline_admission = loader.as_mut().and_then(|loader| {
+            optional_entrance(&mut profile, "borderline", loader.borderline_admission().map(Some))
+        });
+        let cloister = loader.as_mut().and_then(|d| {
+            optional_entrance(&mut profile, "cloister", d.cloister_entrance())
+        });
+        let forest = loader.as_mut().and_then(|d| {
+            optional_entrance(&mut profile, "forest", d.forest_entrances().map(Some))
+        });
+        let ispins = loader.as_mut().and_then(|d| {
+            optional_entrance(&mut profile, "ispins", d.ispins_entrance())
+        });
+        let warpath = loader.as_mut().and_then(|d| {
+            optional_entrance(&mut profile, "warpath", d.warpath_entrance().map(Some))
+        });
+        let bakal = loader.as_mut().and_then(|d| {
+            optional_entrance(&mut profile, "bakal", d.bakal_entrance().map(Some))
+        });
+        let gaebolg = loader.as_mut().and_then(|d| {
+            optional_entrance(&mut profile, "gaebolg", d.gaebolg_entrance())
+        });
+        let mut classic_advanced = BTreeMap::new();
+        if let Some(d) = loader.as_mut() {
+            use resources::dungeons::advanced::Kind;
+            for (name, kind) in [("dusk", Kind::Dusk), ("castle", Kind::Castle), ("meister", Kind::Meister)] {
+                let entries = (|| Ok(Some([
+                    d.advanced_entrance(kind, 0)?,
+                    d.advanced_entrance(kind, 1)?,
+                    d.advanced_entrance(kind, 2)?,
+                ])))();
+                if let Some(entries) = optional_entrance(&mut profile, name, entries) {
+                    classic_advanced.insert(entries[0].dungeon, entries);
+                }
+            }
+        }
+        let noblesse = loader.as_mut().and_then(|d| {
+            let entries = (|| Ok(Some([
+                d.noblesse_entrance(0)?,
+                d.noblesse_entrance(1)?,
+                d.noblesse_entrance(2)?,
+            ])))();
+            optional_entrance(&mut profile, "noblesse", entries)
+        });
+        let mist = loader.as_mut().and_then(|d| {
+            optional_entrance(&mut profile, "mist", d.mist_curtain().map(Some))
+        });
+        let library = loader.as_mut().and_then(|d| {
+            optional_entrance(&mut profile, "library", d.library_entrance().map(Some))
+        });
+        let scriptorium = loader.as_mut().and_then(|d| {
+            optional_entrance(&mut profile, "scriptorium", d.scriptorium_entrance().map(Some))
+        });
+        let white_cloud = loader.as_mut().and_then(|d| {
+            optional_entrance(&mut profile, "white_cloud", d.white_sea_entrances(
+                resources::dungeons::advanced::Kind::WhiteCloudValley,
+            ).map(Some))
+        });
+        let solidaris = loader.as_mut().and_then(|d| {
+            optional_entrance(&mut profile, "solidaris", d.white_sea_entrances(
+                resources::dungeons::advanced::Kind::Solidaris,
+            ).map(Some))
+        });
+        let solidaris_routes = std::array::from_fn(|difficulty| {
+            let d = loader.as_mut().filter(|_| solidaris.is_some())?;
+            optional_entrance(&mut profile, "solidaris route", d.solidaris(difficulty as u8).map(Some))
+        });
+        let storm_entrances = loader.as_mut().and_then(|d| {
+            optional_entrance(&mut profile, "storm", d.storm_entrances().map(Some))
+        }).unwrap_or_default();
+        let arbitrator_menu = loader.as_mut().filter(|_| {
+            use_native_routes
+                && !solo_dungeons.contains_key(&resources::dungeons::arbitrator::MENU_DUNGEON)
+        }).and_then(|loader| match loader.arbitrator_menu() {
+            Ok(menu) => Some(menu),
+            Err(error) => {
+                if profile.details() {
+                    eprintln!("跳过仲裁者菜单：{error:#}");
+                }
+                None
+            }
+        });
         drop(loader);
         drop(archive);
         profile.mark("archive_release");
@@ -485,13 +599,47 @@ impl App {
             }
         }
         let wire = Templates::load()?;
-        let quests = quests::QuestIndex::build(
+        let mut quests = quests::QuestIndex::build(
             native_quests,
             &milestones,
             &solo_dungeons,
             &town_shops,
             &wire,
         )?;
+        // 专用入口只引用历史交付记录。已有可接任务或里程碑记录时沿用原索引。
+        for id in [
+            cloister.as_ref().map(|v| v.guide.quest),
+            forest.as_ref().map(|v| v[0].quest),
+            ispins.as_ref().map(|v| v.guide.quest),
+            warpath.as_ref().map(|v| v.quest),
+            bakal.as_ref().map(|v| v.guide.quest),
+            gaebolg.as_ref().map(|v| v.quest),
+            mist.as_ref().map(|v| v.channel_quest),
+            borderline_admission.as_ref().map(|v| v.channel_quest),
+            borderline_admission.as_ref().map(|v| v.join_quest),
+            borderline_admission.as_ref().map(|v| v.guide_quest),
+            library.as_ref().map(|v| v.quest()),
+            scriptorium.as_ref().map(|v| v.quest),
+        ].into_iter().flatten().chain(
+            white_cloud.iter().chain(solidaris.iter())
+                .flat_map(|entries| entries.iter().flat_map(|entry| entry.completion_quest_ids()))
+        ).chain(
+            arbitrator_menu.iter().flat_map(|menu| menu.completion_quest_ids())
+        ).chain(
+            classic_advanced.values().flat_map(|entries| entries.iter().map(|entry| entry.quest))
+        ).chain(
+            noblesse.iter().flat_map(|entries| entries.iter().map(|entry| entry.quest))
+        ).chain(
+            storm_entrances.iter().flat_map(|entry| entry.completion_quest_ids())
+        ).chain(c.island_entrance.completion_quest_ids()) {
+            let Ok(quest) = u16::try_from(id) else { continue };
+            let progress = resources::quests::quest_progress_id(quest);
+            if !quests.client_quests.contains(&progress)
+                && !milestones.definitions().any(|m| m.id == progress || m.client_quest == Some(quest))
+            {
+                quests.history_only.entry(progress).or_insert(quest);
+            }
+        }
         items.register_quest_rewards(&quests.native_quests, quest_rewards)?;
         let mut starter_weapons = BTreeMap::new();
         for (&job, career) in &c.jobs {
@@ -544,11 +692,30 @@ impl App {
             items,
             milestones,
             quests,
+            cloister,
+            forest,
+            ispins,
+            warpath,
+            gaebolg,
+            library,
+            scriptorium,
+            white_cloud,
+            solidaris,
+            solidaris_routes,
+            classic_advanced,
+            noblesse,
+            synopses,
+            mist,
+            storm_entrances,
             account_warehouse_rules,
+            collection_boxes,
             vendor: config.vendor.clone(),
             town_shops,
             equipment,
             solo_dungeons,
+            bakal,
+            borderline_admission,
+            arbitrator_menu,
             routes_by_region,
             tutorials,
             #[cfg(debug_assertions)]
@@ -557,10 +724,13 @@ impl App {
         });
         let wire = Arc::new(wire);
         let instance = Arc::new(());
+        let mail_notices = Arc::new(std::sync::Mutex::new(Default::default()));
         let view = |db| {
             let mut app = Self {
                 instance: Arc::clone(&instance),
                 shared_materials: config.shared_materials,
+                mail_policy: config.mail_policy,
+                mail_notices: Arc::clone(&mail_notices),
                 debug_epic_level_top_up: cfg!(any(debug_assertions, test))
                     && config.features.debug_epic_level_top_up,
                 debug_epic_fame_top_up: cfg!(any(debug_assertions, test))
@@ -569,6 +739,7 @@ impl App {
                 db,
                 wire: Shared(Arc::clone(&wire)),
                 dungeon_benefits: None,
+                asrahan_recruitment: None,
             };
             if let Some(schedule) = benefits.clone() {
                 app.set_dungeon_benefits(move |account, character, at| {
@@ -611,4 +782,18 @@ impl App {
             "{counts}\n{ordinary} ordinary routes, {tutorials} tutorial routes"
         ))
     }
+}
+
+fn optional_entrance<T>(
+    profile: &mut profile::Timings<'_>,
+    name: &str,
+    result: Result<Option<T>>,
+) -> Option<T> {
+    result.unwrap_or_else(|error| {
+        profile.skipped(1);
+        if profile.details() {
+            eprintln!("skipped {name} entrance: {error:#}");
+        }
+        None
+    })
 }

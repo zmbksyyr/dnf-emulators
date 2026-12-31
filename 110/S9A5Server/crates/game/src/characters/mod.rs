@@ -1,4 +1,5 @@
 mod fame;
+pub mod roster;
 
 use crate::skills::Row;
 use anyhow::{Context, Result, ensure};
@@ -20,6 +21,8 @@ pub struct Role {
     pub bonus_sp: i32,
     pub bonus_tp: i32,
     pub skills: Vec<Row>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub skill_commands: std::collections::BTreeMap<u16, Vec<u8>>,
     /// 本分支技能引用的已交任务，随结算快照读取，不另存任务历史。
     #[serde(skip)]
     pub claimed_milestones: Vec<u32>,
@@ -28,9 +31,19 @@ pub struct Role {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_town: Option<resources::TownSpawn>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub story_digest_level: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_collection_box: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_tutorial: Option<u32>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub skipped_cinematics: std::collections::BTreeSet<u16>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub offer_skill_guides: std::collections::BTreeSet<u16>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub read_synopses: std::collections::BTreeSet<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dungeon_life_opening_seen: bool,
 }
 impl Role {
     pub fn new_character(catalog: &Catalog, name: String, job: u8, grow: u8) -> Result<Self> {
@@ -57,11 +70,17 @@ impl Role {
             bonus_sp: 0,
             bonus_tp: 0,
             skills: Vec::new(),
+            skill_commands: Default::default(),
             claimed_milestones: Vec::new(),
             created: true,
             last_town: None,
+            story_digest_level: None,
+            selected_collection_box: None,
             pending_tutorial: None,
             skipped_cinematics: Default::default(),
+            offer_skill_guides: Default::default(),
+            read_synopses: Default::default(),
+            dungeon_life_opening_seen: false,
         };
         role.refresh(catalog, false)?;
         role.points(catalog)?;

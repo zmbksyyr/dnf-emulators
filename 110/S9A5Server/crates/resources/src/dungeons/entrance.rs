@@ -16,8 +16,12 @@ pub(super) struct Rules {
     pub dungeon_quests: Vec<u32>,
     pub active_quests: Vec<u32>,
     pub maze_quest: Option<u32>,
+    pub arbitrator: Option<Box<super::arbitrator::Requirements>>,
     pub harlem: Option<Box<super::harlem::Requirements>>,
+    /// 神界原生固定档位及普通本名望；剧情追加档保持原任务门和准入规则。
+    pub seon: Option<(u8, u32)>,
     pub storm: Option<Box<super::storm::Requirements>>,
+    pub borderline: Option<Box<super::advanced::borderline::Requirements>>,
 }
 
 impl Rules {
@@ -370,7 +374,7 @@ pub(super) fn discover(
     archive: &mut Archive,
     worlds: &mut Option<Worlds>,
     trace: bool,
-    mut visit: impl FnMut(&mut Archive, PvfDungeon, Rules, &[(&str, &[Token])]),
+    mut visit: impl FnMut(&mut Archive, PvfDungeon, Rules, &[(&str, &[Token])], Option<u32>),
 ) -> Result<usize> {
     let mut skipped = 0;
     let worlds = Worlds::cached(archive, worlds)?;
@@ -437,11 +441,13 @@ pub(super) fn discover(
         let header = mazes.next().unwrap_or_default();
         let quest_list = header.iter().find(|(tag, _)| *tag == "[quest list]").map_or(&[][..], |(_, row)| *row);
         let mut story_only = false;
+        let mut seon = false;
         for (tag, row) in header {
             match *tag {
                 "[tutorial dungeon]" => return Ok(()),
                 "[dungeon type]" => match *row {
                     [kind] if matches!(kind.text.as_deref(), Some("normal" | "[normal]" | "outrage of storm")) => (),
+                    [kind] if is_word(kind, "seon normal") => seon = true,
                     [kind] if matches!(kind.text.as_deref(), Some("dungeon" | "Mt range of exile quest")) => story_only = true,
                     _ => return Ok(()),
                 },
@@ -453,6 +459,10 @@ pub(super) fn discover(
         for (maze, rows) in mazes.enumerate() {
             let Ok(maze) = u8::try_from(maze) else { break };
             let connection = rows.iter().find(|(tag, _)| *tag == "[quest connection]").map_or(&[][..], |(_, row)| *row);
+            // 神界普通白图先接入已核对的原始默认迷宫；其他布局及注视度迷宫需独立证据。
+            if seon && (maze != 0 || !connection.is_empty()) {
+                continue;
+            }
             if connection.is_empty() && (story_only || maze != 0 && Some(maze) != ordinary && !circulation) {
                 continue;
             }
@@ -462,12 +472,16 @@ pub(super) fn discover(
                 if connection.is_empty() && rules.dungeon_quests.is_empty() && !rules.active_quests.is_empty() {
                     continue;
                 }
+                let direct_story = match rules.active_quests.as_slice() {
+                    [quest] if rules.dungeon_quests.is_empty() => Some(*quest),
+                    _ => None,
+                };
                 let mut rules = rules.clone();
                 match rules.bind_maze(archive, *id, connection, quest_list) {
                     Ok(()) => visit(archive, PvfDungeon {
                         id: *id, town: *town, area: *area, selection: 0, maze,
                         drops: BTreeMap::new(), clear_experience: None,
-                    }, rules, &sections),
+                    }, rules, &sections, direct_story),
                     Err(error) => {
                         skipped += 1;
                         if trace {

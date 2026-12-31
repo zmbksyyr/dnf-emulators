@@ -13,6 +13,20 @@ pub(super) fn run(args: &[String]) -> Result<()> {
             println!("已导入 {count} 个角色存档");
             Ok(())
         }
+        [op, config, letter] if op == "deliver-mail" => {
+            let c = Config::load(Path::new(config))
+                .map_err(|_| anyhow::anyhow!("系统信件配置无法读取或校验"))?;
+            let fresh = App::deliver_mail_file(&c, Path::new(letter))?;
+            println!(
+                "{}",
+                if fresh {
+                    "系统信件已投递"
+                } else {
+                    "同来源系统信件投递记录已存在"
+                }
+            );
+            Ok(())
+        }
         [op, input, out] if op == "prepare" => {
             application::prepare(Path::new(input), Path::new(out))
         }
@@ -23,7 +37,7 @@ pub(super) fn run(args: &[String]) -> Result<()> {
             check(&App::from_config(&config)?)
         }
         _ => bail!(
-            "用法: s9a5 serve|stop CONFIG / import CONFIG SAVE_DIR / prepare PVF_TEXT_DIR CATALOG_JSON / check [CONFIG]"
+            "用法: s9a5 serve|stop CONFIG / import CONFIG SAVE_DIR / deliver-mail CONFIG LETTER_JSON / prepare PVF_TEXT_DIR CATALOG_JSON / check [CONFIG]"
         ),
     }
 }
@@ -146,6 +160,153 @@ fn import_requires_an_existing_save_and_only_opens_the_primary_account() -> Resu
     fs::remove_file(database)?;
     fs::remove_file(config)?;
     fs::remove_dir(source)?;
+    fs::remove_dir(root)?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn deliver_mail_command_rejects_bad_input_and_missing_or_wrong_database() -> Result<()> {
+    use std::{
+        fs,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let root = std::env::temp_dir().join(format!("s9-deliver-mail-command-{nonce}"));
+    let config = root.join("test.json");
+    let letter = root.join("letter.json");
+    let database = root.join("absent.sqlite");
+    fs::create_dir(&root)?;
+    fs::write(
+        &config,
+        serde_json::json!({
+            "directory": 40701, "ordinary": 40702, "gm": 40703, "island": 40704,
+            "database": "absent.sqlite", "run_directory": "unused"
+        })
+        .to_string(),
+    )?;
+    let args = [
+        "deliver-mail".into(),
+        config.display().to_string(),
+        letter.display().to_string(),
+    ];
+    assert!(run(&args[..2]).is_err());
+    fs::write(&letter, b"{\"private-field\":\"not-display\"}")?;
+    let error = run(&args).unwrap_err().to_string();
+    assert!(!error.contains("private-field") && !error.contains("not-display"));
+    fs::write(
+        &letter,
+        serde_json::json!({
+            "source": "command-test", "account_id": 10001, "character_id": 1,
+            "sender_code": 0, "sender_name": "服务通知", "message": "测试内容",
+            "display_time": 123, "expires_at": u64::from(u32::MAX), "gold": 0, "gifts": []
+        })
+        .to_string(),
+    )?;
+    let error = run(&args).unwrap_err().to_string();
+    assert!(error.contains("已有正式存档"));
+    assert!(!error.contains("absent.sqlite") && !database.exists());
+    fs::write(&database, b"not a database")?;
+    assert!(run(&args).is_err());
+    assert_eq!(fs::read(&database)?, b"not a database");
+    assert!(!root.join("unused").exists());
+    fs::remove_file(database)?;
+    fs::remove_file(letter)?;
+    fs::remove_file(config)?;
+    fs::remove_dir(root)?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[cfg(debug_assertions)]
+#[test]
+fn deliver_mail_command_persists_once_and_notifies_on_town_entry() -> Result<()> {
+    use application::ClientSession;
+    use serde_json::json;
+    use std::{
+        fs,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+    use wire::mailbox;
+
+    let time = SystemTime::now().duration_since(UNIX_EPOCH)?;
+    let now = time.as_secs();
+    let root = std::env::temp_dir().join(format!("s9-mail-delivery-{}", time.as_nanos()));
+    let config = root.join("本地 配置.json");
+    let letter = root.join("系统 信件.json");
+    let database = root.join("test.sqlite");
+    fs::create_dir(&root)?;
+    fs::write(
+        &config,
+        json!({
+            "directory": 40701, "ordinary": 40702, "gm": 40703, "island": 40704,
+            "database": "test.sqlite", "run_directory": "unused"
+        })
+        .to_string(),
+    )?;
+    let settings = Config::load(&config)?;
+    assert_eq!(settings.database, database);
+    let login = |app: &App| -> Result<ClientSession> {
+        let mut client = ClientSession::new(11, settings.ordinary);
+        client.dispatch(app, 1, 1, b"\x05\0\0\x0010001", now)?;
+        client.dispatch(app, 8, 2, &[], now)?;
+        Ok(client)
+    };
+    let (app, _) = App::local_accounts(&settings, &mut |_| {})?;
+    let mut client = login(&app)?;
+    let name = b"Cloud";
+    let mut create = vec![16];
+    create.extend((name.len() as u32).to_le_bytes());
+    create.extend(name);
+    create.extend([0, 0, 1, 0, 255, 1, 3, 0, 0, 0, 0]);
+    client.dispatch(&app, wire::character::CREATE, 3, &create, now)?;
+    let roles = app.roles()?;
+    assert_eq!(roles.len(), 1);
+    let character = roles[0].id;
+    drop((client, app));
+
+    let args = [
+        "deliver-mail".into(),
+        config.display().to_string(),
+        letter.display().to_string(),
+    ];
+    let mut draft = json!({
+        "source": "command-delivery-test", "account_id": 10001, "character_id": character,
+        "sender_code": 0, "sender_name": "服务通知", "message": "投递测试",
+        "display_time": 123, "expires_at": now + 3600, "gold": 0, "gifts": []
+    });
+    fs::write(&letter, draft.to_string())?;
+    run(&args)?;
+    run(&args)?;
+    draft["message"] = json!("冲突正文");
+    fs::write(&letter, draft.to_string())?;
+    assert!(run(&args).is_err());
+
+    let (app, _) = App::local_accounts(&settings, &mut |_| {})?;
+    let mut client = login(&app)?;
+    client.dispatch(&app, 4, 3, &[0, 0], now)?;
+    let entered = client.dispatch(&app, 666, 4, &[], now)?;
+    assert!(entered.contains(&mailbox::alarm(1)?));
+    let opened = client.dispatch(&app, mailbox::OPEN, 5, &[0], now)?;
+    assert!(opened.contains(&mailbox::open_ack()));
+    let list = opened
+        .iter()
+        .find(|packet| packet.id == mailbox::LIST)
+        .expect("邮箱列表");
+    // 无附件、无后续页、恰好一封，且冲突投递没有改写原正文。
+    assert_eq!(list.body[..6], [0, 0, 0, 0, 1, 0]);
+    let original = mailbox::encode_text("投递测试")?;
+    assert!(
+        list.body
+            .windows(original.len())
+            .any(|part| part == original)
+    );
+    drop((client, app));
+
+    assert!(!root.join("unused").exists());
+    fs::remove_file(database)?;
+    fs::remove_file(letter)?;
+    fs::remove_file(config)?;
     fs::remove_dir(root)?;
     Ok(())
 }

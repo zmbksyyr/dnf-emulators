@@ -3,6 +3,93 @@ use resources::{items::ItemCatalog, pvf::Archive};
 use std::collections::VecDeque;
 
 #[test]
+fn post_boss_retirement_preserves_an_already_passed_legacy_room() -> Result<()> {
+    let mut dungeon = SoloDungeon::parse(
+        br#"{"id":17,"town":1,"area":0,"allow_backtracking":true,"rooms":[
+            {"cell":[0,0],"map":100,"monsters":[
+                {"ordinal":0,"template":1001,"level":1},
+                {"ordinal":6,"template":1002,"level":1,"nonblocking":true}]},
+            {"cell":[1,0],"map":101},
+            {"cell":[2,0],"map":102,"monsters":[{"ordinal":0,"template":1003,"level":1,"boss":true}]}]}"#,
+        &ItemCatalog::default(),
+    )?;
+    let room = std::sync::Arc::make_mut(&mut dungeon.rooms[0]);
+    room.monsters[0].boss = true;
+    room.monsters[1].cinematic_retirement = true;
+    let mut run = Run::new(13, 1, &dungeon);
+    run.confirm_loaded();
+    let keys = run.keys().to_vec();
+    run.kill(&dungeon, keys[0], 2, true, false)?;
+    assert!(run.kill(&dungeon, keys[1], 2, false, true)?.is_none());
+    run.walk(&dungeon, [1, 0])?;
+    assert_eq!(run.visited[&0].killed, BTreeSet::from([keys[0]]));
+
+    let room = std::sync::Arc::make_mut(&mut dungeon.rooms[0]);
+    room.monsters[1].nonblocking = false;
+    room.post_boss_retirement = Some(6);
+    let ledger = run.experience.clone();
+    run.resume(&dungeon, 3)?;
+    assert_eq!(run.current_map(), 101);
+    assert_eq!(run.visited[&0].killed, BTreeSet::from([keys[0]]));
+    run.confirm_loaded();
+    run.walk(&dungeon, [0, 0])?;
+    assert_eq!(run.current_map(), 100);
+    assert!(run.defeated_actor(keys[0]) && run.defeated_actor(keys[1]));
+    assert!(run.ground.is_empty());
+    assert_eq!(run.experience, ledger);
+    run.confirm_loaded();
+    let saved = run.clone();
+    assert!(run.kill(&dungeon, keys[1], 4, false, true)?.is_none());
+    assert_eq!(run, saved);
+    run.walk(&dungeon, [1, 0])?;
+    run.validate_route(&dungeon)?;
+    Ok(())
+}
+
+#[test]
+fn timed_story_warp_preserves_both_visited_room_histories() -> Result<()> {
+    let mut dungeon = SoloDungeon::parse(
+        br#"{"id":17,"town":1,"area":0,"rooms":[
+            {"cell":[0,0],"map":100,"monsters":[{"ordinal":0,"template":1001,"level":1}]},
+            {"cell":[1,0],"map":101,"monsters":[{"ordinal":0,"template":1002,"level":1,"boss":true}]}]}"#,
+        &ItemCatalog::default(),
+    )?;
+    let room = std::sync::Arc::make_mut(&mut dungeon.rooms[0]);
+    room.monsters[0].cinematic_retirement = true;
+    let to = [1, 0];
+    room.scripted_warp = Some(resources::dungeons::StoryWarp { to, delay_ms: 15_000 });
+    let mut run = Run::new(9, 1, &dungeon);
+    assert!(run.walk_after_loading(&dungeon, to, 20).is_err());
+    run.confirm_loaded();
+    let before = run.clone();
+    assert!(run.walk_after_loading(&dungeon, to, 15).is_err());
+    assert_eq!(run, before);
+    let mut dead = before.clone();
+    dead.die()?;
+    assert!(dead.walk_after_loading(&dungeon, to, 20).is_err());
+
+    // 旧战局有演出退场记录，新传送不生成击杀。两者都能从下一房恢复。
+    let mut old = before.clone();
+    old.kill(&dungeon, old.keys()[0], 2, false, true)?;
+    old.walk(&dungeon, to)?;
+    run.walk_after_loading(&dungeon, to, 16)?;
+    assert!(run.visited[&0].killed.is_empty() && run.visited[&0].ground.is_empty());
+    assert_eq!(old.visited[&0].killed.len(), 1);
+    for state in [&mut run, &mut old] {
+        state.resume(&dungeon, 30)?;
+        assert_eq!(state.current_map(), 101);
+        assert!(!state.loaded && state.cleared.is_none());
+    }
+
+    std::sync::Arc::make_mut(&mut dungeon.rooms[0]).scripted_warp = None;
+    assert!(run.validate_route(&dungeon).is_err());
+    old.validate_route(&dungeon)?;
+    let mut ordinary = before;
+    assert!(ordinary.walk_after_loading(&dungeon, to, 30).is_err());
+    Ok(())
+}
+
+#[test]
 fn middle_room_keeps_a_pending_layer_between_two_reports_and_requires_the_new_fight() -> Result<()> {
     let mut dungeon = SoloDungeon::parse(
         br#"{"id":17,"town":1,"area":0,"rooms":[
@@ -174,13 +261,18 @@ fn story_death_movie_only_retires_the_linked_display_boss() -> Result<()> {
     let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
     let mut items = ItemCatalog::default();
     let experience = MonsterExperience::load(&mut archive)?;
-    for (id, maze, town, area, goal, expected) in [
-        (35, 3, 41, 2, 91442, Some(9)),
-        (151, 7, 41, 2, 91393, None),
-        (239, 1, 42, 3, 70161, None),
-        (239, 2, 42, 3, 70168, None),
-        (33, 0, 42, 3, 70145, None),
-        (153, 1, 42, 3, 70100, None),
+    for (id, maze, town, area, goal, expected, scripted) in [
+        (35, 3, 41, 2, 91442, Some(9), None),
+        (151, 7, 41, 2, 91393, None, None),
+        (239, 1, 42, 3, 70161, None, None),
+        (239, 2, 42, 3, 70168, None, None),
+        (33, 0, 42, 3, 70145, None, None),
+        (153, 1, 42, 3, 70100, None, None),
+        (100002728, 0, 143, 2, 100004385, Some(3), None),
+        (100002730, 0, 143, 2, 100004401, None, None),
+        (100002732, 0, 143, 2, 100004417, Some(3), None),
+        (100002735, 0, 143, 2, 100004441, Some(3), Some(1)),
+        (100002736, 0, 143, 2, 100004449, Some(3), Some(0)),
     ] {
         let route = SoloDungeon::from_pvf(&mut archive, &PvfDungeon {
             id, maze, town, area, selection: 0, drops: Default::default(), clear_experience: None,
@@ -188,6 +280,7 @@ fn story_death_movie_only_retires_the_linked_display_boss() -> Result<()> {
         let room = route.rooms.last().unwrap();
         assert_eq!(room.final_map(), goal);
         assert_eq!(room.boss_display_retirement, expected, "地图 {goal}");
+        assert_eq!(&*room.scripted_retirements, scripted.map(|ordinal| (goal, ordinal)).as_slice(), "地图 {goal}");
         assert_eq!(room.epilogue_retirement, (goal == 70145).then_some(2));
         if goal == 70145 {
             assert!(room.battle_layers().is_empty());
@@ -200,7 +293,34 @@ fn story_death_movie_only_retires_the_linked_display_boss() -> Result<()> {
             let next = route.rooms.iter().find(|r| r.map == 70096).unwrap();
             assert!(next.enemies().any(|m| m.experience > 0));
         }
-        replay(&route, goal)?;
+        if matches!(goal, 100004385 | 100004417) {
+            let tail = if goal == 100004385 { 100004548 } else { 100004549 };
+            assert!(matches!(room.layers.as_slice(), [layer] if layer.map == tail));
+            assert!(room.battle_layers().is_empty());
+        }
+        if goal == 100004401 {
+            assert!(room.layers.is_empty());
+        }
+        let mut run = Run::new(123, 0, &route);
+        replay_from(&mut run, &route, goal)?;
+        let linked = run.keys().iter().zip(run.current_monsters(room))
+            .find_map(|(&key, actor)| (Some(key) == run.display_retirement()).then_some(actor.ordinal));
+        assert_eq!(linked, expected, "地图 {goal} 读档后的展示首领");
+        if scripted.is_some() {
+            // 旧配置已经清场的战局，恢复时不追记退场或改写击杀、掉落。
+            let mut previous = route.clone();
+            let last = std::sync::Arc::make_mut(previous.rooms.last_mut().unwrap());
+            last.boss_display_retirement = None;
+            last.scripted_retirements = Box::new([]);
+            let mut old = Run::new(123, 0, &previous);
+            replay_from(&mut old, &previous, goal)?;
+            assert!(old.display_retirement().is_none());
+            let mut resumed = old.clone();
+            resumed.resume(&route, 2)?;
+            assert!(resumed.confirm_loaded());
+            old.mark_checkpoint(2);
+            assert_eq!(resumed, old);
+        }
     }
     Ok(())
 }
@@ -272,6 +392,220 @@ fn story_layers_return_to_the_right_map_and_clear_once() -> Result<()> {
         }
         replay(dungeon, goal).with_context(|| format!("任务 {quest}"))?;
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 V50 S9A5_PVF_INPUT"]
+fn story_12165_early_report_preserves_the_original_target_for_return() -> Result<()> {
+    use resources::dungeons::PvfDungeon;
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let dungeon = SoloDungeon::from_pvf(&mut archive, &PvfDungeon {
+        id: 100000006, maze: 3, town: 40, area: 7, selection: 0,
+        drops: Default::default(), clear_experience: None,
+    }, &mut ItemCatalog::default(), None, None)?;
+    assert_eq!(dungeon.story_quest(), Some(12165));
+    let room = dungeon.rooms.last().unwrap();
+    assert_eq!((room.cell, room.map), ([2, 2], 292106929));
+    assert!(room.return_to_original && room.return_gate.is_none() && room.return_movie.is_none());
+    let [boss] = room.monsters.as_slice() else { anyhow::bail!("回访原图应只有一个首领") };
+    assert!(boss.boss && !boss.ai_character && !boss.nonblocking && !boss.cinematic_retirement);
+    assert!(boss.deferred_parent.is_none());
+    let mut run = Run::new(1, 1, &dungeon);
+    run.set_room(dungeon.rooms.len() - 1, room);
+    assert!(run.confirm_loaded());
+    // 用本关唯一必需目标构造首访早报，验证回访仍可击杀同一对象。
+    let key = run.keys()[0];
+    let before = run.clone();
+    let rejected = run.kill(&dungeon, key, 2, true, false).is_err();
+    let unchanged = run == before;
+    assert!(run.settle(&dungeon).is_err());
+    for map in [100000295, room.map] {
+        assert!(run.switch_layer(&dungeon, room.cell)?);
+        assert!(run.confirm_loaded());
+        assert_eq!(run.current_map(), map);
+        run.validate_route(&dungeon)?;
+    }
+    assert!(run.restored);
+    assert_eq!(run.keys(), &[key]);
+    let hit = run.kill(&dungeon, key, 3, true, false)?;
+    assert!(
+        hit.is_some_and(|h| h.cleared && h.cleared_map == Some(room.map)),
+        "回访击杀未清场，首访拒绝={rejected}，首访状态未变={unchanged}"
+    );
+    assert!(rejected && unchanged);
+    assert_eq!(run.settle(&dungeon)?, 3);
+    assert!(run.kill(&dungeon, key, 4, true, false)?.is_none());
+    assert_eq!(run.cleared, Some(3));
+    Ok(())
+}
+
+fn opening_dungeon(id: u32) -> Result<SoloDungeon> {
+    use resources::dungeons::PvfDungeon;
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    SoloDungeon::from_pvf(&mut archive, &PvfDungeon {
+        id, maze: 0, town: 143, area: 2, selection: 0,
+        drops: Default::default(), clear_experience: None,
+    }, &mut ItemCatalog::default(), None, None)
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对中间房直达和旧版子图存档的过门与折返"]
+fn story_12898_preserves_cleared_originals_and_earlier_empty_layers() -> Result<()> {
+    let dungeon = opening_dungeon(100002726)?;
+    for (map, next) in [(100004364, [2, 1]), (100004367, [4, 0])] {
+        let index = dungeon.rooms.iter().position(|r| r.map == map).unwrap();
+        let room = &dungeon.rooms[index];
+        let mut original = Run::new(28, 1, &dungeon);
+        original.set_room(index, room);
+        original.confirm_loaded();
+        for key in original.keys().to_vec() {
+            original.kill(&dungeon, key, 2, true, false)?;
+        }
+        // 原图可以直达，已经按旧路线切入空子图的战局也能原样恢复。
+        let mut child = original.clone();
+        assert!(child.switch_layer(&dungeon, room.cell)?);
+        assert_eq!(child.current_map(), room.layers[0].map);
+        for mut run in [original, child] {
+            let saved = run.clone();
+            run.resume(&dungeon, 3)?;
+            run.confirm_loaded();
+            assert!(run.walk(&dungeon, [9, 9]).is_err());
+            run.walk(&dungeon, next)?;
+            run.resume(&dungeon, 4)?;
+            if saved.current_map() == room.map {
+                let mut damaged = run.clone();
+                damaged.visited.get_mut(&index).unwrap().killed.pop_first();
+                assert!(damaged.validate_route(&dungeon).is_err());
+            }
+            run.confirm_loaded();
+            for key in run.keys().to_vec() {
+                run.kill(&dungeon, key, 5, true, false)?;
+            }
+            run.walk(&dungeon, room.cell)?;
+            run.validate_route(&dungeon)?;
+            assert_eq!(run.current_map(), saved.current_map());
+            assert_eq!((run.keys, run.killed, run.ground), (saved.keys, saved.killed, saved.ground));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12898 首房新旧存档与回走"]
+fn story_12898_preserves_old_linear_checkpoints_and_requires_new_originals() -> Result<()> {
+    opening_checkpoints(opening_dungeon(100002726)?, [0, 0], [1, 0], 6, 100004553, None)
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对 12909 首格演出退场和旧子图清场记录"]
+fn story_12909_returns_from_the_scripted_opening_and_preserves_old_checkpoints() -> Result<()> {
+    let dungeon = opening_dungeon(100002737)?;
+    let room = &dungeon.rooms[0];
+    let (home, next) = ([4, 1], [3, 1]);
+    assert_eq!(&*room.scripted_retirements, &[(100004550, 1)]);
+    let mut run = Run::new(31, 1, &dungeon);
+    run.confirm_loaded();
+    let keys = run.keys().to_vec();
+    assert!(run.switch_layer(&dungeon, home)?);
+    assert_eq!(run.current_map(), 100004550);
+    run.resume(&dungeon, 2)?;
+    run.confirm_loaded();
+    let before = run.clone();
+    let actor = run.current_monsters(room).iter().position(|a| a.ordinal == 1).unwrap();
+    assert!(run.kill(&dungeon, run.keys()[actor], 3, false, true).is_err());
+    let unloaded = run.current_monsters(room).iter().position(|a| a.ordinal == 2).unwrap();
+    assert!(run.kill(&dungeon, run.keys()[unloaded], 3, true, false).is_err());
+    assert!(run.kill(&dungeon, run.keys()[unloaded], 3, false, true)?.is_none());
+    assert_eq!(run, before);
+    assert!(run.switch_layer(&dungeon, home)?);
+    run.confirm_loaded();
+    assert_eq!(run.current_map(), 100004450);
+    assert_eq!(run.keys(), keys);
+    for key in keys {
+        assert!(run.walk(&dungeon, next).is_err());
+        assert!(run.kill(&dungeon, key, 4, true, false)?.is_some());
+    }
+    run.walk(&dungeon, next)?;
+    opening_checkpoints(dungeon, home, next, 5, 100004550, Some(2))
+}
+
+fn opening_checkpoints(
+    dungeon: SoloDungeon, home: [u8; 2], next: [u8; 2], count: usize, child_map: u32, old_target: Option<u32>,
+) -> Result<()> {
+    let mut previous = dungeon.clone();
+    let first = std::sync::Arc::make_mut(&mut previous.rooms[0]);
+    first.return_to_original = false;
+    first.scripted_retirements = Box::new([]);
+    let mut old = Run::new(27, 1, &previous);
+    old.confirm_loaded();
+    let keys = old.keys().to_vec();
+    assert_eq!(keys.len(), count);
+    for &key in &keys {
+        assert!(old.kill(&previous, key, 2, true, false)?.is_some());
+    }
+
+    // 还在原房的旧战局保留现场。即使已清场也要先完整往返，不能抢过门。
+    let mut run = old.clone();
+    run.resume(&dungeon, 3)?;
+    run.confirm_loaded();
+    assert!(run.walk(&dungeon, next).is_err());
+    assert!(run.switch_layer(&dungeon, home)?);
+    let mut lost = run.clone();
+    lost.suspended = None;
+    assert!(lost.resume(&dungeon, 4).is_err());
+    run.resume(&dungeon, 4)?;
+    run.confirm_loaded();
+    assert!(run.walk(&dungeon, next).is_err());
+    assert!(run.switch_layer(&dungeon, home)?);
+    run.confirm_loaded();
+    assert_eq!((run.keys(), &run.killed, &run.ground), (keys.as_slice(), &old.killed, &old.ground));
+    assert!(run.kill(&dungeon, keys[0], 5, true, false)?.is_none());
+    run.walk(&dungeon, next)?;
+
+    // 旧版进子图时已经丢弃原图，存档往返须与仓储按原文比对的格式一致。
+    assert!(old.switch_layer(&previous, home)?);
+    let json = serde_json::to_string(&old)?;
+    assert!(!json.contains("opening_return"));
+    let mut child: Run = serde_json::from_str(&json)?;
+    child.validate_route(&dungeon)?;
+    assert_eq!(serde_json::to_string(&child)?, json);
+    child.resume(&dungeon, 4)?;
+    child.confirm_loaded();
+    assert!(!child.switch_layer(&dungeon, home)?);
+    assert_eq!(child.current_map(), child_map);
+    assert!(child.killed.is_empty() && child.ground.is_empty());
+    old.confirm_loaded();
+    if let Some(ordinal) = old_target {
+        // 旧线性子图仍需原有目标退场，新局的切回条件不能用来放行旧局。
+        let index = child.current_monsters(&dungeon.rooms[0]).iter().position(|a| a.ordinal == ordinal).unwrap();
+        let key = child.keys()[index];
+        assert!(child.walk(&dungeon, next).is_err());
+        assert!(child.kill(&dungeon, key, 5, false, true)?.is_some());
+        assert!(old.kill(&previous, key, 5, false, true)?.is_some());
+        old.validate_route(&dungeon)?;
+    }
+    let retired = child.killed.clone();
+    child.walk(&dungeon, next)?;
+    child.validate_route(&dungeon)?;
+
+    // 在下一房保存后仍可折返，不重建原图和奖励。子图对象不匹配仍拒绝。
+    old.walk(&previous, next)?;
+    let mut damaged = old.clone();
+    damaged.visited.get_mut(&0).unwrap().monsters.pop();
+    assert!(damaged.validate_route(&dungeon).is_err());
+    old.resume(&dungeon, 6)?;
+    old.confirm_loaded();
+    for key in old.keys().to_vec() {
+        old.kill(&dungeon, key, 7, true, false)?;
+    }
+    old.walk(&dungeon, home)?;
+    old.confirm_loaded();
+    assert_eq!(old.current_map(), child_map);
+    assert_eq!(old.killed, retired);
+    assert!(old.ground.is_empty());
+    assert!(!old.switch_layer(&dungeon, home)?);
+    old.validate_route(&dungeon)?;
     Ok(())
 }
 

@@ -22,7 +22,8 @@ impl App {
             }
             next.solo_retry = None;
         }
-        if next.channel != 11 || self.resources.solo_dungeons.is_empty() {
+        if next.channel != 11
+            || (self.resources.solo_dungeons.is_empty() && self.resources.arbitrator_menu.is_none()) {
             return Ok(None);
         }
         match admission {
@@ -79,11 +80,14 @@ impl App {
         if confirm_guide {
             next.tutorial_boss = None;
         }
+        let mut grew_awakening = false;
         let entry = if op == 666
             && s.scene == Scene::Selection
             && let Some(id) = s.selected
         {
-            let entry = self.town_entry(id)?;
+            let mut entry = self.town_entry(id)?;
+            grew_awakening = s.channel == 11 && std::sync::Arc::make_mut(&mut entry.role)
+                .grow_first_awakening(&self.resources.catalog)?;
             next.role = Some(entry.role.clone());
             Some(entry)
         } else {
@@ -96,6 +100,11 @@ impl App {
             None if op == 1 && next.account.is_none() => self.login(&mut next, b, now)?,
             None => next.character_and_town_request(op, b, self, now)?,
         };
+        if let Some(entry) = &entry
+            && next.scene == Scene::Town && next.channel == 11
+            && let Some(alert) = self.with_mailbox_notice_read(&next, now, || self.mailbox_alarm(entry.role.id, now))? {
+            packets.push(alert);
+        }
         let tutorial_exit = s.solo.as_ref().and_then(|run| {
             if !(op == 42 || guide_complete) || !run.loaded {
                 return None;
@@ -107,6 +116,7 @@ impl App {
         });
         // 跳过时先 C42 返城，期间可能同步城镇位置，随后才用 C143 确认。
         if next.scene != Scene::Town {
+            next.seria_return_origin = None;
             next.tutorial_skip = None;
             next.tutorial_boss = None;
         } else if let Some((run, _)) = tutorial_exit
@@ -133,6 +143,14 @@ impl App {
         self.commit_solo(s, &mut next, solo, tutorial_return, op, now, &mut packets)?;
         self.save_town_location(s, &mut next, op)?;
         if let Some(entry) = entry {
+            // 入城通知预检完成后，旧角色只补已赠的固定主动，保留事务内的其余角色数据。
+            if grew_awakening {
+                self.db.change(entry.role.id, |role| {
+                    role.grow_first_awakening(&self.resources.catalog)?;
+                    ensure!(role.skills == entry.role.skills, "入城时技能已变更");
+                    Ok(())
+                })?;
+            }
             next.batch_offer = None;
             next.town_quests = Some((entry.quests.completed, entry.quests.active).into());
         }
@@ -228,7 +246,9 @@ impl Session {
             return Ok(v);
         }
         match op {
-            28 | 29 => self.skill_request(id, op, b, db, c),
+            28 | 29 | 331 | 1421 | wire::character::SKILL_INIT | wire::character::SKILL_QUICK_SLOT_SORT => {
+                self.skill_request(id, op, b, db, c)
+            }
             35 | 623 | 36 | 237 | 1633 | 1418 => self.town_request(id, op, b, app),
             _ => {
                 if let Some(out) = self.training_request(id, op, b, c)? {

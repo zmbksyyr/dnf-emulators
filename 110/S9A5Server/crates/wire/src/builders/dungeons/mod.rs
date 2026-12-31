@@ -11,6 +11,19 @@ use resources::{dungeons::SoloDungeon, items::ItemCatalog};
 #[cfg(test)]
 mod tests;
 
+/// 组队失败后发送独立的服务端提示。文案由应用根据当前入口提供。
+pub fn party_refused(message: &str) -> Result<Vec<Packet>> {
+    let (text, _, invalid) = encoding_rs::GBK.encode(message);
+    anyhow::ensure!(!invalid && !text.is_empty(), "建队提示编码无效");
+    let mut body = vec![0];
+    body.extend(u32::try_from(text.len())?.to_le_bytes());
+    body.extend_from_slice(&text);
+    Ok(vec![
+        crate::a(crate::CmdPacketType::SET_PARTY_INFO as u16, [0, 19, 0]),
+        n(crate::NotiPacketType::SERVER_NOTICE_MESSAGE as u16, body),
+    ])
+}
+
 pub fn dungeon_start(definition: &SoloDungeon, difficulty: u8) -> Packet {
     let mut packet = dungeon(
         definition.id,
@@ -82,15 +95,20 @@ pub fn layer_packet(
     // 切回原层和复用房间是两个独立字段。子层续局的客户端没有原房。
     // 回访演出要为奖励首领重新建立原图对象，不能仅发送复用标志。
     if returning && !rebuild_original && !room.monsters.iter().any(|m| room.is_return_boss(m)) {
-        let mut packet = map(room.map, room.cell, run.id as u32, None);
-        packet.body[2] = 2;
-        packet.body.truncate(31);
-        packet.body.extend([0, 0, 0xff]); // CreateRoom、往返组数、移动席位
-        return Ok(packet);
+        return Ok(reused_map_packet(run, dungeon, 2));
     }
     let mut packet = map_packet(run, dungeon, items)?;
     packet.body[2] = if returning { 2 } else { 1 };
     Ok(packet)
+}
+
+pub fn reused_map_packet(run: &Run, dungeon: &SoloDungeon, layer: u8) -> Packet {
+    let room = &dungeon.rooms[run.room];
+    let mut packet = map(run.current_map(), room.cell, run.id as u32, None);
+    packet.body[2] = layer;
+    packet.body.truncate(31);
+    packet.body.extend([0, 0, 0xff]); // CreateRoom、往返组数、移动席位
+    packet
 }
 
 pub fn map_packet(run: &Run, dungeon: &SoloDungeon, items: &ItemCatalog) -> Result<Packet> {

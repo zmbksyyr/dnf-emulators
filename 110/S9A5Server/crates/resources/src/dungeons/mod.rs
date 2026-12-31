@@ -9,7 +9,7 @@ mod loot;
 mod pvf;
 
 pub use experience::{ClearExperience, MonsterExperience};
-pub use pvf::{DungeonLoader, advanced, death_movies, harlem, stage, storm};
+pub use pvf::{DungeonLoader, advanced, arbitrator, death_movies, harlem, library, scriptorium, stage, storm};
 pub(crate) use pvf::decode_door_grid;
 
 use crate::{items::ItemCatalog, quests::milestones::RewardItem};
@@ -68,6 +68,8 @@ pub struct SoloDungeon {
     #[serde(skip)]
     story_return: Option<crate::TownSpawn>,
     #[serde(skip)]
+    adjacent_hunt: Option<AdjacentHunt>,
+    #[serde(skip)]
     entrance: entrance::Rules,
     #[serde(skip)]
     pub fatigue: FatigueRule,
@@ -87,6 +89,14 @@ pub struct SoloDungeon {
     pub equipment_drops: Option<Arc<loot::EquipmentDrops>>,
     #[serde(skip)]
     configured_equipment: BTreeMap<u32, loot::EquipmentChoice>,
+}
+
+/// 剧情先清任务目标房，再返回相邻房击败 DGN 指定的首领。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct AdjacentHunt {
+    pub goal_room: usize,
+    pub boss_room: usize,
+    pub boss_index: usize,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Deserialize)]
@@ -109,9 +119,15 @@ pub struct Room {
     pub return_to_original: bool,
     #[serde(skip)]
     post_clear_scenes: bool,
+    /// 中间房的进图动作要求立即回到原图，清场后可直接经相邻出口离开。
+    #[serde(skip)]
+    immediate_origin: bool,
     /// 原图等候的尾声演员，只接受电影指定的无奖励撤场。
     #[serde(skip)]
     pub epilogue_retirement: Option<u32>,
+    /// 首领倒下后必须确认无奖励退场，才能离开当前剧情房间的演员序号。
+    #[serde(skip)]
+    pub post_boss_retirement: Option<u32>,
     /// 原图击杀此序号后进入演出，末层切回原图继续战斗。
     #[serde(skip)]
     pub return_gate: Option<u32>,
@@ -120,16 +136,34 @@ pub struct Room {
     pub return_movie: Option<Box<ReturnMovie>>,
     #[serde(skip)]
     pub boss_retirements: Vec<u32>,
+    /// 原片明确给奖励、且已确认与本任务收集有关的联动序号。
+    #[serde(skip)]
+    pub boss_collection_retirements: Vec<u32>,
     #[serde(skip)]
     pub boss_retirement_threshold: usize,
     /// 战斗首领自身的死亡电影同时移除的展示首领。只补空掉落通知。
     #[serde(skip)]
     pub boss_display_retirement: Option<u32>,
+    /// 只由影片移除的非阻塞演员。按地图和怪物序号登记，战后演员在结算后拒绝死亡报告。
+    #[serde(skip)]
+    pub scripted_retirements: Box<[(u32, u32)]>,
     #[serde(skip)]
     pub object_rewards: Vec<ObjectReward>,
+    /// 当前剧情原图唯一摆放、按自身动作销毁的任务物件模板。
+    #[serde(skip)]
+    pub quest_scene_dummy: Option<u16>,
     /// MAP 被动对象在首领死亡后自行销毁的演出时长，供验收端等待画面。
     #[serde(skip)]
     pub scripted_clear_delay_ms: Option<u32>,
+    /// 原图演出按阶段切换到指定格，不改变怪物的战斗或撤场身份。
+    #[serde(skip)]
+    pub scripted_warp: Option<StoryWarp>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct StoryWarp {
+    pub to: [u8; 2],
+    pub delay_ms: u32,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -184,6 +218,11 @@ impl Room {
     pub fn final_map(&self) -> u32 {
         if self.return_to_original { self.map }
         else { self.battle_layers().last().map_or(self.map, |layer| layer.map) }
+    }
+
+    /// 只判断可通行的地图，战局还需核对加载、清场与邻接关系。
+    pub fn allows_exit_from(&self, map: u32) -> bool {
+        map == self.final_map() || self.immediate_origin && map == self.map
     }
 
     /// 在进入回访演出前，只等待明确绑定的触发对象。其他原图敌人留到返回后。
@@ -243,12 +282,15 @@ pub struct Monster {
 
 impl SoloDungeon {
     pub fn maximum_difficulty(&self) -> u8 {
-        self.difficulty_level_bonus.len() as u8
+        self.entrance.seon.map_or(self.difficulty_level_bonus.len() as u8, |(difficulty, _)| difficulty)
     }
 
     pub fn designated_difficulty(&self) -> Option<u8> {
         self.harlem().map(|rule| rule.difficulty)
+            .or_else(|| self.arbitrator().map(|rule| rule.difficulty))
             .or_else(|| self.storm().map(|rule| rule.difficulty))
+            .or_else(|| self.borderline().map(|rule| rule.difficulty))
+            .or_else(|| self.entrance.seon.map(|(difficulty, _)| difficulty))
     }
 
     pub fn allows_difficulty(&self, difficulty: u8) -> bool {
@@ -322,6 +364,14 @@ impl SoloDungeon {
         self.allows_entry_with_fame(level, completed, active, 0)
     }
 
+    /// 神界普通菜单展示当前城镇门的全部已装配档位，入图仍另查本图任务与名望。
+    pub fn visible_on_seon_menu(&self, level: u8, completed: &[u32], active: &[u32]) -> bool {
+        self.entrance.seon.is_some()
+            && self.story_quest().is_none()
+            && level >= self.minimum_level
+            && self.entrance.town_quests.allows(completed, active)
+    }
+
     pub fn allows_entry_with_fame(&self, level: u8, completed: &[u32], active: &[u32], fame: u32) -> bool {
         level >= self.minimum_level && fame >= self.minimum_fame
             && self.storm().is_none_or(|rule| rule.minimum_fame.is_some())
@@ -357,6 +407,10 @@ impl SoloDungeon {
     /// 当前剧情迷宫在 DGN 中指定的通关返城落点。
     pub fn story_return(&self) -> Option<crate::TownSpawn> {
         self.story_return
+    }
+
+    pub fn adjacent_hunt(&self) -> Option<AdjacentHunt> {
+        self.adjacent_hunt
     }
 
     fn validate(&mut self, items: &ItemCatalog) -> Result<()> {
@@ -433,6 +487,12 @@ impl SoloDungeon {
                     last.enemies().any(|actor| actor.ordinal == *ordinal && !actor.boss
                         && !actor.cinematic_retirement && actor.deferred_parent.is_none())
                 }))), "首领触发的撤场名单只能属于对应任务末房");
+        ensure!(value.rooms[..value.rooms.len() - 1].iter().all(|room| room.boss_collection_retirements.is_empty())
+            && (last.boss_collection_retirements.is_empty() || (self.id == 46
+                && self.story_quest() == Some(3292) && last.map == 92046
+                && last.boss_collection_retirements == [0, 2, 3]
+                && last.boss_collection_retirements.iter().all(|ordinal| last.boss_retirements.contains(ordinal)))),
+            "收集奖励联动只能属于已确认任务末房的撤场序号");
         for room in &value.rooms {
             let mut offset = room_key_capacity(&room.monsters, &room.layers)?;
             let mut maps = BTreeSet::from([room.map]);

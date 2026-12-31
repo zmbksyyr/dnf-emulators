@@ -2,6 +2,7 @@
 mod accounts;
 mod auctions;
 mod characters;
+mod collection_box;
 mod database;
 mod dungeons;
 mod economy;
@@ -20,7 +21,7 @@ pub use auctions::{Auction, AuctionClaim, AuctionSale, AuctionState};
 pub use characters::RosterEntry;
 pub use dungeons::BattleQuests;
 pub use guilds::GuildAction;
-pub use mail::{MailAttachment, MailState, PlayerMail, PlayerMailState, SystemMail};
+pub use mail::{mailbox, MailAttachment, MailState, PlayerMail, PlayerMailState, SystemMail};
 pub use social::{Contact, ContactAction};
 pub use database::{
     Database, Store, StoreError,

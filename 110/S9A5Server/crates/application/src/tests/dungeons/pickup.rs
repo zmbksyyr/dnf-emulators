@@ -203,12 +203,18 @@ fn solo_growth_drop_keeps_one_instance_through_reopen_retry_and_equip() {
         assert_eq!(session.solo, saved);
 
         let bag = Position::bag(0).unwrap();
-        let before = app
-            .db
-            .edit_assets(2, full.revision, |assets, _| {
-                assets.transfer(catalog, bag, Position::warehouse(0)?, 0)
-            })
-            .unwrap();
+        let worn = Position::worn(2).unwrap();
+        let mut wear = shortcut_move(9, 810202, 1);
+        wear[11] = 3;
+        wear[12] = 14;
+        // 玩家可在原房间穿上背包里的装备腾出一格，再拾取原来的掉落。
+        let mut recent = crate::replay::RecentRequests::default();
+        let result = recent.dispatch(&app, &mut session, 19, 1, &wear, 5).unwrap();
+        assert_eq!(result[0], wire::inventory::BagMove::parse(&wear).unwrap().ack(1));
+        let before = app.db.assets(2).unwrap();
+        assert_eq!(at(&before, worn).identity(), at(&full, bag).identity());
+        assert!(before.items.iter().all(|item| item.position != bag));
+        assert_eq!(app.db.solo_run(2, 990).unwrap(), saved);
         let picked = app.dispatch(&mut session, 43, &request, 6).unwrap();
         assert_pickup(&picked, &request, (2, 9), &[(9, 810202, 1)]);
         assert_eq!(&picked[2].body[5..], &row[2..]);
@@ -218,15 +224,15 @@ fn solo_growth_drop_keeps_one_instance_through_reopen_retry_and_equip() {
         assert_eq!(item.durability, Some(48));
         assert_eq!(item.fixed_growth(), Some([1, 2, 3, 4]));
         assert_eq!(item.growth_exp(), 100);
+        // 相同模板的新实例已经占用原槽，重发旧穿戴请求只能读回当前状态。
+        recent.dispatch(&app, &mut session, 19, 1, &wear, 7).unwrap();
+        assert_eq!(app.db.assets(2).unwrap(), after);
         assert!(app.dispatch(&mut session, 43, &request, 7).is_err());
         assert_eq!(app.db.assets(2).unwrap(), after);
         app.dispatch(&mut session, 46, &[], 8).unwrap();
         app.dispatch(&mut session, 72, &[1, 2, 1], 8).unwrap();
 
-        let mut wear = shortcut_move(9, 810202, 1);
-        wear[11] = 3;
-        wear[12] = 14;
-        let worn = Position::worn(2).unwrap();
+        wear[14..18].copy_from_slice(&810202u32.to_le_bytes());
         let check = |app: &App, packets: &[Packet]| {
             assert!(packets.contains(&wire::character::fame(2, 345)));
             let actor = packets
@@ -252,7 +258,101 @@ fn solo_growth_drop_keeps_one_instance_through_reopen_retry_and_equip() {
 }
 
 #[test]
-#[ignore = "需要 S9A5_PVF_INPUT，核对剧情末房结算后的换装与重发"]
+fn ordinary_solo_inventory_preserves_run_and_replays_current_assets() {
+    with_drop(101, 2, |config| {
+        let app = App::fixture_from_config(config).unwrap();
+        app.db.edit_assets(2, 0, |assets, _| {
+            assets.grant(app.resources.items.get(202)?, 1, Value::Null)?;
+            assets.grant(app.resources.items.get(101)?, 12, Value::Null)
+        }).unwrap();
+        let (mut s, _) = login(&app, 11, 1);
+        let mut recent = crate::replay::RecentRequests::default();
+        let mut entry = [0; 25];
+        entry[..4].copy_from_slice(&990u32.to_le_bytes());
+        app.dispatch(&mut s, 15, &[0; 4], 1).unwrap();
+        app.dispatch(&mut s, 16, &entry, 2).unwrap();
+        let run = s.solo.clone();
+        assert!(run.as_ref().is_some_and(|r| !r.loaded));
+        let initial = app.db.assets(2).unwrap();
+        let bag = Position::bag(0).unwrap();
+        let worn = Position::worn(2).unwrap();
+        let mut wear = shortcut_move(9, 810202, 1);
+        wear[11] = 3;
+        wear[12] = 14;
+        let reply = recent.dispatch(&app, &mut s, 19, 1, &wear, 3).unwrap();
+        assert_eq!(reply[0], wire::inventory::BagMove::parse(&wear).unwrap().ack(1));
+        let equipped = app.db.assets(2).unwrap();
+        assert_eq!(at(&equipped, worn).identity(), at(&initial, bag).identity());
+        let fame = app.db.get(2).unwrap().fame(&app.resources.catalog,
+            &app.resources.items, equipped.fame_equipment());
+        assert!(reply.contains(&wire::character::fame(2, fame)));
+        assert_eq!(s.solo, run);
+        assert_eq!(app.db.solo_run(2, 990).unwrap(), run);
+        app.dispatch(&mut s, 37, &[], 4).unwrap();
+        let active = s.solo.clone();
+        let mut move_stack = shortcut_move(66, 810101, 2);
+        move_stack[12] = 67;
+        let reply = recent.dispatch(&app, &mut s, 19, 2, &move_stack, 5).unwrap();
+        let moved = app.db.assets(2).unwrap();
+        assert_eq!(at(&moved, Position::bag(66).unwrap()).quantity, 2);
+        assert!(reply.iter().any(|p| p.kind == 0 && p.id == 13));
+        let retry = recent.dispatch(&app, &mut s, 19, 2, &move_stack, 5).unwrap();
+        assert_eq!(reply[1..], retry[1..]);
+        assert_eq!(app.db.assets(2).unwrap(), moved);
+        assert_eq!(s.solo, active);
+        assert_eq!(app.db.solo_run(2, 990).unwrap(), active);
+
+        let lock = [0, 67, 0];
+        recent.dispatch(&app, &mut s, wire::sorting::LOCK, 3, &lock, 6).unwrap();
+        let locked = app.db.assets(2).unwrap();
+        assert!(at(&locked, Position::bag(66).unwrap()).sort_locked);
+        recent.dispatch(&app, &mut s, wire::sorting::LOCK, 3, &lock, 6).unwrap();
+        assert_eq!(app.db.assets(2).unwrap(), locked);
+        let mut sort = vec![0, 2, 121, 0];
+        for slot in 0..121u16 {
+            let target = match slot {65 => 66u16, 66 => 65, _ => slot};
+            sort.extend(target.to_le_bytes());
+        }
+        let sorted = recent.dispatch(&app, &mut s, 20, 4, &sort, 7).unwrap();
+        let assets = app.db.assets(2).unwrap();
+        assert_eq!(at(&assets, Position::bag(65).unwrap()).quantity, 10);
+        assert!(at(&assets, Position::bag(66).unwrap()).sort_locked);
+        let retry = recent.dispatch(&app, &mut s, 20, 4, &sort, 7).unwrap();
+        assert_eq!(sorted[1..], retry[1..]);
+        assert_eq!(app.db.assets(2).unwrap(), assets);
+
+        app.dispatch(&mut s, 40, &[], 8).unwrap();
+        let dead = s.solo.clone();
+        assert!(dead.as_ref().is_some_and(|r| r.dead));
+        let lock = [3, 14, 0];
+        recent.dispatch(&app, &mut s, wire::trade_locks::LOCK, 5, &lock, 9).unwrap();
+        let protected = app.db.assets(2).unwrap();
+        assert_eq!(at(&protected, worn).trade_lock_until, Some(0));
+        recent.dispatch(&app, &mut s, wire::trade_locks::LOCK, 5, &lock, 9).unwrap();
+        assert_eq!(app.db.assets(2).unwrap(), protected);
+        let mut remove = shortcut_move(14, 810202, 1);
+        remove[0] = 3;
+        remove[12] = 9;
+        recent.dispatch(&app, &mut s, 19, 6, &remove, 10).unwrap();
+        let returned = app.db.assets(2).unwrap();
+        assert_eq!(at(&returned, bag).identity(), at(&initial, bag).identity());
+        assert_eq!(at(&returned, bag).trade_lock_until, Some(0));
+        assert_eq!(s.solo, dead);
+        assert_eq!(app.db.solo_run(2, 990).unwrap(), dead);
+        let mut warehouse = wear;
+        warehouse[11] = 2;
+        warehouse[12] = 0;
+        assert!(recent.dispatch(&app, &mut s, 19, 7, &warehouse, 10).unwrap().is_empty());
+        assert_eq!(app.db.assets(2).unwrap(), returned);
+        app.dispatch(&mut s, 42, &[], 11).unwrap();
+        let (_, packets) = login(&app, 11, 1);
+        assert_eq!(app.db.assets(2).unwrap(), returned);
+        assert!(packets.iter().any(|p| p.kind == 0 && p.id == 13));
+    });
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，核对剧情末房结算前后的换装与重发"]
 fn v50_story_result_wear_and_retry_restore_only_the_current_slots() -> anyhow::Result<()> {
     let mut app = App::fixture_from_config(&Config {
         database: ":memory:".into(),
@@ -312,16 +412,11 @@ fn v50_story_result_wear_and_retry_restore_only_the_current_slots() -> anyhow::R
     wear[11] = 3;
     wear[12] = 14;
     let mut recent = crate::replay::RecentRequests::default();
-    // 结算前静默的穿戴请求不能占用结算后的序号。
-    assert!(recent.dispatch(&app, &mut s, 19, 1, &wear, 3)?.is_empty());
-    assert_eq!(app.db.assets(2)?, before);
-    app.dispatch(&mut s, 46, &[], 3)?;
     let base_fame = app.db.get(2)?.fame(
         &app.resources.catalog,
         &app.resources.items,
         before.fame_equipment(),
     );
-    let settled = s.solo.clone();
     let mut stale = s.clone();
     stale.solo.as_mut().unwrap().id += 1;
     assert!(recent.dispatch(&app, &mut stale, 19, 3, &wear, 4).is_err());
@@ -340,6 +435,8 @@ fn v50_story_result_wear_and_retry_restore_only_the_current_slots() -> anyhow::R
         ])
     };
     assert_eq!(moved[1..], updates(&saved, base_fame + 345)?);
+    app.dispatch(&mut s, 46, &[], 4)?;
+    let settled = s.solo.clone();
     assert!(recent.dispatch(&app, &mut stale, 19, 1, &wear, 5).is_err());
     let retry = recent.dispatch(&app, &mut s, 19, 1, &wear, 5)?;
     assert_eq!(retry[0], wire::rejected(19, &wear)[0]);

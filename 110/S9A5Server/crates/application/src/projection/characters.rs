@@ -9,7 +9,7 @@ impl App {
     pub(crate) fn roster_packet(&self, roles: &[store::RosterEntry]) -> Result<Packet> {
         character::roster(
             &self.wire,
-            roles.iter().map(|(slot, role, templates)| {
+            roles.iter().map(|(slot, role, templates, showcase)| {
                 (
                     *slot,
                     role,
@@ -18,6 +18,7 @@ impl App {
                         &self.resources.items,
                         templates.iter().copied(),
                     ),
+                    *showcase,
                 )
             }),
         )
@@ -32,6 +33,22 @@ impl App {
         entry: Option<&TownEntry>,
         packets: &mut Vec<Packet>,
     ) -> Result<()> {
+        let entering_town = s.scene == Scene::Selection && next.scene == Scene::Town;
+        let selecting = op == 4 && s.selected.is_none() && next.selected.is_some();
+        let mut hotkey_notice = None;
+        if entering_town || selecting {
+            // 收集箱只由普通频道入城时的当前角色和原生目录投影。
+            packets.retain(|packet| {
+                (packet.kind, packet.id) != (0, wire::NotiPacketType::COLLECT_BOX as u16)
+            });
+            hotkey_notice = self.db.hotkey_options()?.as_deref()
+                .map(settings::hotkey_options).transpose()?;
+            // 无保存值只保留现有的空热键模板，已保存时由当前账号完整投影。
+            packets.retain(|packet| {
+                (packet.kind, packet.id) != (0, wire::NotiPacketType::HOTKEY_OPTION as u16)
+                    || (hotkey_notice.is_none() && packet.body == [0; 5])
+            });
+        }
         if op == 4
             && s.selected.is_none()
             && let Some(character) = next.selected
@@ -53,8 +70,11 @@ impl App {
                 .position(|packet| packet.kind == 1 && packet.id == 4)
                 .context("缺少选角成功回包")?;
             packets.insert(index + 1, settings::character_options(&options));
+            if let Some(packet) = hotkey_notice.take() {
+                packets.insert(index + 2, packet);
+            }
         }
-        if s.scene == Scene::Selection && next.scene == Scene::Town {
+        if entering_town {
             let entry = entry.context("缺少入城数据")?;
             let role = entry.role.as_ref();
             let id = role.id;
@@ -183,6 +203,13 @@ impl App {
                 } else {
                     packets.extend(updates);
                 }
+            }
+            if next.channel == 11 && next.solo.is_none() {
+                self.append_collection_boxes(role, now, packets)?;
+            }
+            // 首次入城的完整角色初始化后恢复账号保存值。
+            if let Some(packet) = hotkey_notice.take() {
+                packets.push(packet);
             }
         }
         Ok(())

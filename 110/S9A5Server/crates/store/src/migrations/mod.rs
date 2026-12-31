@@ -13,6 +13,10 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/007_auction_orders.sql"),
     include_str!("../../migrations/008_player_mail.sql"),
     include_str!("../../migrations/009_guild_funds.sql"),
+    include_str!("../../migrations/010_mailbox.sql"),
+    include_str!("../../migrations/011_collection_box.sql"),
+    include_str!("../../migrations/012_account_hotkeys.sql"),
+    include_str!("../../migrations/013_roster_layout.sql"),
 ];
 pub(crate) const VERSION: i32 = MIGRATIONS.len() as i32;
 
@@ -77,8 +81,9 @@ pub(crate) fn require_current(db: &Connection) -> Result<()> {
 fn validate(db: &Connection) -> Result<()> {
     for sql in [
         "SELECT id FROM accounts",
-        "SELECT id,account,slot,state,revision,imported FROM characters",
+        "SELECT id,account,slot,state,revision,imported,roster_order,roster_showcase FROM characters",
         "SELECT account_id,options FROM account_options",
+        "SELECT account_id,hotkeys FROM account_hotkeys",
         "SELECT character_id,options FROM character_options",
         "SELECT account_id,slot,content FROM account_quick_chat",
         "SELECT character_id,slot,content FROM character_quick_chat",
@@ -103,6 +108,10 @@ fn validate(db: &Connection) -> Result<()> {
         "SELECT source,seller,offer,item,total,expires_at,state,buyer,sold_at,item_claimed,gold_claimed FROM auction_orders",
         "SELECT id,character_id,template FROM auction_favorites",
         "SELECT source,sender,recipient,offer,item,expires_at,state FROM player_mail",
+        "SELECT id,sender,recipient,source,sender_code,sender_name,recipient_name,message,display_time,expires_at,business_day,postage,opened,saved,return_opened,return_saved,hidden,return_hidden FROM mailbox_letters",
+        "SELECT id,letter,system_owner,system_source,player_source,gold,gold_state FROM mailbox_parts",
+        "SELECT account_id,revision FROM collection_box_accounts",
+        "SELECT account_id,box_id,position,template,deposited_by,origin_character,item_id,item FROM collection_box_items",
         "SELECT id,source,guild_id,character_id,roster_revision,asset_revision,amount,original,remaining,detached FROM guild_gold_escrow",
     ] {
         // SQLite 在执行语句时才会核对另一连接提交的结构变更。只校验表和列，不读业务行。

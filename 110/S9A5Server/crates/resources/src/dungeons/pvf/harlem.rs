@@ -231,7 +231,7 @@ fn material(archive: &mut Archive, items: &mut ItemCatalog, template: u32) -> Re
     Ok(item.max_stack)
 }
 
-fn fame(archive: &mut Archive, id: u32) -> Result<u32> {
+pub(super) fn all_difficulty_fame(archive: &mut Archive, id: u32) -> Result<u32> {
     let tokens = archive.read_tokens("etc/dungeonetc/antievilinfo.etc")?;
     let sections = sections(&tokens).collect::<Vec<_>>();
     let mut threshold = None;
@@ -252,22 +252,22 @@ fn fame(archive: &mut Archive, id: u32) -> Result<u32> {
                 && values(group, "[dungeon index]")?
                     .iter()
                     .all(|v| positive(v).is_some()),
-            "哈林名望范围不完整"
+            "副本名望范围不完整"
         );
         let [kind, amount] = values(group, "[difficult]")? else {
-            bail!("哈林名望没有统一档位")
+            bail!("副本名望没有统一档位")
         };
         ensure!(
             word(kind) == Some("all") && amount.kind == 0,
-            "哈林名望档位无效"
+            "副本名望档位无效"
         );
         let n = u32::try_from(amount.value)?;
         ensure!(
             threshold.replace(n).is_none_or(|old| old == n),
-            "哈林名望声明冲突"
+            "副本名望声明冲突"
         );
     }
-    threshold.context("缺少哈林名望声明")
+    threshold.context("缺少副本名望声明")
 }
 
 impl DungeonLoader<'_> {
@@ -408,7 +408,7 @@ impl DungeonLoader<'_> {
                 );
             }
         }
-        let minimum_fame = fame(self.archive, source.id)?;
+        let minimum_fame = all_difficulty_fame(self.archive, source.id)?;
         entrance.harlem = Some(Box::new(Requirements {
             difficulty,
             minimum_fame,
