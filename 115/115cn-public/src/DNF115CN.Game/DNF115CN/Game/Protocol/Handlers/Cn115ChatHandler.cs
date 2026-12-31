@@ -1,6 +1,8 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -28,6 +30,7 @@ public sealed class Cn115ChatHandler : IGameMessageHandler
     private readonly ICharacterStore _characters;
     private readonly IProtocolLog _log;
 
+    public Cn115NativeFriends? NativeFriends { get; set; }
     public Cn115TownPresence? TownPresence { get; set; }
     public Cn115PartyDirectory? Parties { get; set; }
     public Cn115RaidDirectory? Raids { get; set; }
@@ -93,6 +96,13 @@ public sealed class Cn115ChatHandler : IGameMessageHandler
         catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException || ex is System.Security.Cryptography.CryptographicException)
         {
             _log.Write(ProtocolLogLevel.Warn, "CHAT", "C17 rejected: body decrypt failed: " + ex.Message, connection.ConnectionId);
+            return;
+        }
+
+        if (plain.Length > 0 && plain[0] == 38)
+        {
+            // Never pass a private request through the channel or local command handlers.
+            await WhisperAsync(connection, character, stamp, plain, ct);
             return;
         }
 
@@ -274,6 +284,68 @@ public sealed class Cn115ChatHandler : IGameMessageHandler
         _log.Write(ProtocolLogLevel.Info, "CHAT", $"C17 chat sent type={chatType} char={characterWireId} seq={sequence} peers={recipients.Count} text={text}", connection.ConnectionId);
     }
 
+    private async Task WhisperAsync(GameConnectionState sender, CharacterRecord player, LogicalSession.IdentityStamp stamp,
+        byte[] plain, CancellationToken ct)
+    {
+        if (!sender.Session.Owns(stamp)) return;
+        int offset = 7;
+        byte[]? ReadField(int limit)
+        {
+            if (offset > plain.Length - 4) return null;
+            int length = BinaryPrimitives.ReadInt32LittleEndian(plain.AsSpan(offset));
+            offset += 4;
+            if (length < 1 || length > limit + 1 || length > plain.Length - offset) return null;
+            var field = plain.AsSpan(offset, length);
+            offset += length;
+            if (field[^1] == 0) field = field[..^1];
+            return field.Length > 0 && field.Length <= limit && !field.Contains((byte)0) ? field.ToArray() : null;
+        }
+        var text = ReadField(508);
+        var target = ReadField(16);
+        bool delivered = false;
+        if (text != null && target != null && TownPresence != null && plain.Length - offset <= 16 &&
+            TryValidateText(Cp936.GetString(text), out var encoded, out _) && encoded.AsSpan().SequenceEqual(text) &&
+            NativeFriends?.WhisperTarget(player, target) is { } friend)
+        {
+            var peers = TownPresence.GetAllSelectedCharacterConnections().Where(c =>
+                c.Session.AccountId == friend.AccountId && c.Session.SelectedCharacterId == friend.Id).Take(2).ToArray();
+            if (peers.Length == 1)
+            {
+                var peer = peers[0];
+                var recipient = peer.Session.ReadIdentity();
+                if (recipient.Account == friend.AccountId && recipient.Character == friend.Id &&
+                    peer.Session.Owns(recipient) && sender.Session.Owns(stamp))
+                {
+                    delivered = await SendPeerBroadcastAsync(peer, WhisperBody(player.NameBytes, text, player.NameBytes),
+                        ct, 65, recipient);
+                    if (delivered && sender.Session.Owns(stamp))
+                        await SendPeerBroadcastAsync(sender, WhisperBody(player.NameBytes, text, target), ct, 65, stamp);
+                }
+            }
+        }
+        if (!sender.Session.Owns(stamp)) return;
+        await Cn115ExplorerClub.SendAsync(sender, 1, 17, [1], ct);
+        if (!delivered && sender.Session.Owns(stamp))
+            await SendLocalChatNoticeAsync(sender, (ushort)player.Id, "私聊未送达，请确认对方是在线好友。", ct);
+    }
+
+    private static byte[] WhisperBody(byte[] speaker, byte[] text, byte[] target)
+    {
+        using var stream = new MemoryStream();
+        using var w = new BinaryWriter(stream);
+        void Field(byte[] value) { w.Write(value.Length); w.Write(value); }
+        w.Write((byte)38);
+        w.Write((byte)0);
+        Field(speaker);
+        w.Write((byte)0xfa);
+        Field(text);
+        Field(speaker);
+        Field(target);
+        w.Write((byte)0);
+        stream.SetLength((stream.Length + 15) & ~15L);
+        return stream.ToArray();
+    }
+
     private List<GameConnectionState> CollectRecipients(GameConnectionState sender, byte chatType)
     {
         var recipients = new List<GameConnectionState>();
@@ -379,21 +451,23 @@ public sealed class Cn115ChatHandler : IGameMessageHandler
         return recipients;
     }
 
-    private async Task SendPeerBroadcastAsync(GameConnectionState peer, byte[] broadcastPlain, CancellationToken ct, ushort op = ChatBroadcastOpCode)
+    private async Task<bool> SendPeerBroadcastAsync(GameConnectionState peer, byte[] broadcastPlain, CancellationToken ct, ushort op = ChatBroadcastOpCode,
+        LogicalSession.IdentityStamp? expected = null)
     {
         if (peer.StreamBroken || peer.Disconnected.IsCancellationRequested || peer.Session.State != SessionState.CharacterSelected)
         {
-            return;
+            return false;
         }
         byte[]? peerKeys = peer.Cn115KeyMaterial;
         if (peerKeys == null || peerKeys.Length != 334)
         {
-            return;
+            return false;
         }
         var peerStamp = peer.Session.ReadIdentity();
+        if (expected.HasValue && !peer.Session.Owns(expected.Value)) return false;
         if (!peerStamp.Account.HasValue || !peerStamp.Character.HasValue || !peer.Session.Owns(peerStamp))
         {
-            return;
+            return false;
         }
         byte[] peerEncrypted = Cn115PacketCipher.Transform(peerKeys, op, broadcastPlain, encrypt: true);
         byte[] frame = GamePacketCn115.Seal(0, op, peerEncrypted);
@@ -402,10 +476,12 @@ public sealed class Cn115ChatHandler : IGameMessageHandler
         try
         {
             await peer.Sink.SendAsync(frame, $"CN115 peer chat S{op}", timeout.Token).ConfigureAwait(continueOnCapturedContext: false);
+            return true;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested || ex is not OperationCanceledException)
         {
             _log.Write(ProtocolLogLevel.Warn, "CHAT", $"Peer chat S{op} send skipped: {ex.Message}", peer.ConnectionId);
+            return false;
         }
     }
 

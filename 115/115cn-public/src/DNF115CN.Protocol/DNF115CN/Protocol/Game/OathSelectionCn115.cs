@@ -11,6 +11,15 @@ public static class OathSelectionCn115
 	public const ushort SelectOpCode = 2382;
 
 	public const ushort SnapshotOpCode = 2833;
+	public const ushort PerformanceOpCode = 2835;
+
+	public static byte[] Performance(ushort characterId, uint itemId)
+	{
+		byte[] body = new byte[8];
+		BinaryPrimitives.WriteUInt16LittleEndian(body, characterId);
+		BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(2), itemId);
+		return body;
+	}
 
 	public const int ReinforceStateLength = 11;
 

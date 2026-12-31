@@ -831,7 +831,11 @@ public sealed class ServerComposition : IAsyncDisposable
 					inventory.SymbolEmblemResonance = symbolResonance;
 					handlers.Add(new Cn115SymbolEmblemResonanceHandler(SymbolEmblemResonanceCn115.StartOpCode, characters, symbolResonance, inventory, config.Game.Bootstrap, log, mail));
 					handlers.Add(new Cn115SymbolEmblemResonanceHandler(SymbolEmblemResonanceCn115.AttemptOpCode, characters, symbolResonance, inventory, config.Game.Bootstrap, log, mail));
-					Cn115OathSelection cn115OathSelection = new Cn115OathSelection(new SqliteOathSelectionStore(database), new SqliteInventoryStore(database), new PvfOathSelectionCatalog(live.Source), config.Game.Bootstrap);
+					Cn115OathSelection cn115OathSelection = new Cn115OathSelection(new SqliteOathSelectionStore(database), new SqliteInventoryStore(database), new PvfOathSelectionCatalog(live.Source), config.Game.Bootstrap)
+					{
+						EquipmentRarity = item => inventory.Equipment(item) is { } record
+							? (int)PvfNpcShopCatalog.Scalar(record, "[rarity]") : -1
+					};
 					inventory.OathSelection = cn115OathSelection;
 					handlers.Add(new Cn115OathSelectionHandler(characters, cn115OathSelection, config.Game.Bootstrap, log));
 					PvfSeasonLevelCatalog pvfSeasonLevelCatalog = new PvfSeasonLevelCatalog(live.Source);
@@ -2255,6 +2259,8 @@ public sealed class ServerComposition : IAsyncDisposable
 						}
 						handlers.Add(new Cn115QuestAdventureHandler(op10, adventure, gameMessageHandler4));
 					}
+					if (inventory != null && cn115ShopInventory != null)
+						handlers.Add(new Cn115PlayerDrop(new SqliteInventoryStore(database), inventory, cn115ShopInventory, characters));
 				}
 				goto IL_bbd6;
 			}
@@ -2398,6 +2404,18 @@ public sealed class ServerComposition : IAsyncDisposable
 			ConcurrentDictionary<long, long> onlineCharactersByConnection = new ConcurrentDictionary<long, long>();
 			ConcurrentDictionary<long, GameConnectionState> activeGameConnections = new ConcurrentDictionary<long, GameConnectionState>();
 			Cn115QuestAdventure cn115QuestAdventure = handlers.OfType<Cn115QuestAdventureHandler>().FirstOrDefault()?.Adventure;
+			if (inventory != null && config.Game.FirstPacket == FirstPacketMode.Cn115)
+			{
+				var achievements = inventory.Achievements = new Cn115Achievements(database, characters, inventory);
+				handlers.Add(new Cn115Achievements.Request(1983, achievements));
+				handlers.Add(new Cn115Achievements.Request(1984, achievements));
+				if (cn115QuestAdventure != null)
+				{
+					var home = cn115QuestAdventure.DungeonLife = new Cn115DungeonLife(database);
+					foreach (ushort op in new ushort[] { 1908, 1922, 1928 })
+						handlers.Add(new Cn115DungeonLife.Request(op, home));
+				}
+			}
 			if (inventory != null && handlers.OfType<Cn115ChatHandler>().FirstOrDefault() is { } marriageChat)
 			{
 				var marriage = new Cn115Marriage(database, characters, inventory, log, townPresence);
@@ -2413,8 +2431,8 @@ public sealed class ServerComposition : IAsyncDisposable
 				{
 					var street = townPresence.IsPublicTownArea;
 					var camp = townPresence.CampGroup;
-					townPresence.IsPublicTownArea = (town,area) => town != 101 && (town,area) != (39u,6u) && street?.Invoke(town,area) == true;
-					townPresence.CampGroup = (conn,town,area) => town == 101 || (town,area) == (39u,6u)
+					townPresence.IsPublicTownArea = (town,area) => !Cn115DungeonLife.IsHome(town) && town != 101 && (town,area) != (39u,6u) && street?.Invoke(town,area) == true;
+					townPresence.CampGroup = (conn,town,area) => Cn115DungeonLife.IsHome(town) ? null : town == 101 || (town,area) == (39u,6u)
 						? marriage.PrivateGroup(conn,town) : camp?.Invoke(conn,town,area);
 				}
 				foreach (var shop in handlers.OfType<Cn115NpcShopHandler>()) shop.Marriage = marriage;
@@ -3517,6 +3535,7 @@ public sealed class ServerComposition : IAsyncDisposable
 						partyCreate.TownPresence = townPresence;
 						Cn115NativeFriends cn115NativeFriends = new Cn115NativeFriends(partyCreate, characters, database, log);
 						partyCreate.NativeFriends = cn115NativeFriends;
+						cn115ChatHandler.NativeFriends = cn115NativeFriends;
 						ushort[] array38 = new ushort[4] { 1431, 1432, 1434, 1677 };
 						foreach (ushort op12 in array38)
 						{

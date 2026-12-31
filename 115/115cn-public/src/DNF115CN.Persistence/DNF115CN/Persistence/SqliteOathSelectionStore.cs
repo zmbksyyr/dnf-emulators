@@ -9,6 +9,34 @@ namespace DNF115CN.Persistence;
 
 public sealed class SqliteOathSelectionStore(SqliteConnectionFactory factory)
 {
+	internal static void EnsurePerformanceSchema(SqliteConnection db)
+	{
+		using var sql = db.CreateCommand();
+		sql.CommandText = """
+			CREATE TABLE IF NOT EXISTS character_oath_performance(
+				character_id INTEGER NOT NULL REFERENCES character(character_id) ON DELETE CASCADE,
+				item_id INTEGER NOT NULL CHECK(item_id BETWEEN 1 AND 4294967294),
+				performed_at INTEGER NOT NULL CHECK(performed_at>=0),
+				PRIMARY KEY(character_id,item_id));
+			""";
+		sql.ExecuteNonQuery();
+	}
+
+	public bool MarkPerformance(long account, long character, uint item)
+	{
+		using var db = factory.Open();
+		using var sql = db.CreateCommand();
+		sql.CommandText = """
+			INSERT INTO character_oath_performance(character_id,item_id,performed_at)
+			SELECT character_id,$item,unixepoch() FROM character WHERE account_id=$a AND character_id=$c
+			ON CONFLICT(character_id,item_id) DO NOTHING
+			""";
+		sql.Parameters.AddWithValue("$a", account);
+		sql.Parameters.AddWithValue("$c", character);
+		sql.Parameters.AddWithValue("$item", item);
+		return sql.ExecuteNonQuery() == 1;
+	}
+
 	internal static void Migrate(SqliteConnection db, SqliteTransaction tx)
 	{
 		using SqliteCommand sqliteCommand = db.CreateCommand();

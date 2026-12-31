@@ -55,7 +55,9 @@ public static class ExplorerCollectionCn115
 		return value;
 	}
 
-	public static byte[] Character(ExplorerCharacterCn115 item)
+	public static byte[] Character(ExplorerCharacterCn115 item) => CharacterRow(item, candidate: false);
+
+	private static byte[] CharacterRow(ExplorerCharacterCn115 item, bool candidate)
 	{
 		if (item.Name.Length > 29 || ((ReadOnlySpan<byte>)item.Name).Contains((byte)0))
 		{
@@ -65,8 +67,10 @@ public static class ExplorerCollectionCn115
 		array[0] = item.Job;
 		array[1] = item.Growth;
 		BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(4), item.Key);
-		BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(8), item.Id);
-		item.Name.CopyTo(array, 12);
+		// Candidates display the level at +8 and reserve eight extra bytes before the name.
+		BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(8), candidate ? item.Level : item.Id);
+		int offset = candidate ? 20 : 12;
+		item.Name.AsSpan(0, Math.Min(item.Name.Length, 42 - offset)).CopyTo(array.AsSpan(offset));
 		array[42] = item.Server;
 		BinaryPrimitives.WriteUInt16LittleEndian(array.AsSpan(44), item.Awakening);
 		BinaryPrimitives.WriteUInt32LittleEndian(array.AsSpan(48), item.Level);
@@ -87,7 +91,7 @@ public static class ExplorerCollectionCn115
 		binaryWriter.Write((byte)characters.Count);
 		foreach (ExplorerCharacterCn115 character in characters)
 		{
-			binaryWriter.Write(Character(character));
+			binaryWriter.Write(CharacterRow(character, candidate: true));
 		}
 		return memoryStream.ToArray();
 	}

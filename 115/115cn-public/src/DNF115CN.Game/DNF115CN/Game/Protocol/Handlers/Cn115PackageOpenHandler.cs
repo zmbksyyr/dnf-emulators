@@ -57,6 +57,7 @@ public sealed class Cn115PackageOpenHandler(ICharacterStore characters, SqliteIn
 		ushort value = 0;
 		uint value2 = 0u;
 		ushort value3 = 0;
+		HashSet<byte>? changedSpaces = null;
 		checked
 		{
 			byte[] response;
@@ -448,6 +449,25 @@ public sealed class Cn115PackageOpenHandler(ICharacterStore characters, SqliteIn
 								value = 4;
 								throw new InvalidDataException("Package inventory full");
 							}
+							changedSpaces = new HashSet<byte> { source.Address.Space };
+							if (plan2.NewItems != null)
+							{
+								foreach (CashShopDelivery newItem in plan2.NewItems)
+								{
+									changedSpaces.Add(newItem.Address.Space);
+								}
+							}
+							if (plan2.Updates != null)
+							{
+								foreach (InventoryStackUpdate update in plan2.Updates)
+								{
+									changedSpaces.Add(update.Before.Address.Space);
+								}
+							}
+							if (sharedMaterials != null && sharedMaterials.Length != 0)
+							{
+								changedSpaces.Add(36);
+							}
 							foreach (var item4 in list3)
 							{
 								Cn115Inventory.StampPurchasedAvatars(plan2.NewItems, item4.Item1, item4.Item2, item4.Item3);
@@ -642,7 +662,14 @@ public sealed class Cn115PackageOpenHandler(ICharacterStore characters, SqliteIn
 			if (!connection.Session.Owns(owner)) return;
 			await connection.Sink.SendAsync(GamePacketCn115.Seal(1, 160, Cn115PacketCipher.Transform(cn115KeyMaterial, 160, response, encrypt: true)), "CN115 package result", ct);
 			if (!connection.Session.Owns(owner)) return;
-			await inventory.SendBagsAsync(connection, character, ct);
+			if (changedSpaces != null && changedSpaces.Count != 0)
+			{
+				await inventory.SendSpacesSnapshotAsync(connection, character, changedSpaces, ct);
+			}
+			else
+			{
+				await inventory.SendBagsAsync(connection, character, ct);
+			}
 			if (premiums != null && connection.Session.Owns(owner))
 			{
 				await premiums.SendAsync(connection, account, ct);

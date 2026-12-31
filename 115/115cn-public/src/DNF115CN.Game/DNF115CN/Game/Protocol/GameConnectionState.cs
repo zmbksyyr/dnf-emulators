@@ -18,6 +18,8 @@ public sealed class GameConnectionState(long connectionId, int localPort, IPacke
 
 	private readonly CancellationTokenSource _disconnected = new CancellationTokenSource();
 
+	internal LogicalSession.IdentityStamp? AdventureOwner { get; private set; }
+
 	private QuestAdventureState? questAdventure;
 
     internal (LogicalSession.IdentityStamp Owner, uint Town, uint Area, DateTimeOffset Until)? RecentDungeonAbandon { get; set; }
@@ -104,6 +106,10 @@ public sealed class GameConnectionState(long connectionId, int localPort, IPacke
 			return sink;
 		}
 	}
+
+	internal bool DungeonLifeReadyPending { get; set; }
+
+	internal LogicalSession.IdentityStamp? AchievementOwner { get; set; }
 
 	internal LogicalSession.IdentityStamp? FullInventorySent { get; set; }
 
@@ -235,6 +241,7 @@ public sealed class GameConnectionState(long connectionId, int localPort, IPacke
 				ResetArtifactAvatar?.Invoke();
 			}
 			if (value != null) BoardAiRunId = null;
+			if (value != questAdventure) AdventureOwner = value == null ? null : Session.ReadIdentity();
 			questAdventure = value;
 		}
 	}

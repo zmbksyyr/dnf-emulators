@@ -113,24 +113,20 @@ public sealed class Cn115StorageHandler(ushort op, ICharacterStore characters, C
 				}
 			}
             if (!connection.Session.Owns(r46Identity)) return;
+			// The client unlocks sorting on ACK20. Send the new container first.
+			if (sorting is byte space)
+			{
+				if (Cn115Storage.IsStorage(space))
+					await storage.SendAsync(connection, character, ct);
+				else
+					await inventory.SendSpacesSnapshotAsync(connection, character, [space], ct);
+				if (!connection.Session.Owns(r46Identity)) return;
+			}
 			await connection.Sink.SendAsync(GamePacketCn115.Seal(1, op, Cn115PacketCipher.Transform(keys, op, storageReceipt.Response, encrypt: true)), $"CN115 committed storage C{op}", ct);
 			replied = true;
-            if (!connection.Session.Owns(r46Identity)) return;
+			if (sorting.HasValue || !connection.Session.Owns(r46Identity)) return;
 			await inventory.SendBagsAsync(connection, character, ct);
-			if (!sorting.HasValue)
-			{
-				goto IL_0562;
-			}
-			byte valueOrDefault3 = sorting.GetValueOrDefault();
-			if (Cn115Storage.IsStorage(valueOrDefault3))
-			{
-				goto IL_0562;
-			}
-			goto end_IL_01c4;
-			IL_0562:
-            if (!connection.Session.Owns(r46Identity)) return;
-			await storage.SendAsync(connection, character, ct);
-			end_IL_01c4:;
+			if (connection.Session.Owns(r46Identity)) await storage.SendAsync(connection, character, ct);
 		}
 		catch (Exception ex) when ((ex is InvalidDataException || ex is ArgumentException || ex is OverflowException) ? true : false)
 		{

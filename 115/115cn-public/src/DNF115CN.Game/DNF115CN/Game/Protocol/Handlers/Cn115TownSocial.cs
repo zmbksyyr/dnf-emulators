@@ -97,6 +97,15 @@ public sealed class Cn115NativeFriends(Cn115PartyCreateHandler social,ICharacter
         return result;
     }
 
+    // Resolve an explicit CN name against accepted, enabled and mutually unblocked friends only.
+    internal CharacterRecord? WhisperTarget(CharacterRecord sender, byte[] name)
+    {
+        if (name.Length is 0 or > 16 || name.AsSpan().IndexOf((byte)0) >= 0) return null;
+        var matches = List(sender.Id, sender.AccountId)
+            .Where(x => x.Accepted && x.Player.NameBytes.AsSpan().SequenceEqual(name)).Take(2).ToArray();
+        return matches.Length == 1 ? matches[0].Player : null;
+    }
+
     private static byte[] Encode(Row[] rows,bool roster,byte server)
     {
         // N1364 (144fe5c50) / N1365 (144fe67a0). Strings carry CP936 byte counts.
