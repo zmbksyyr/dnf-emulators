@@ -63,7 +63,9 @@ public sealed partial class LocalWeiyangCraftExecutor(ILocalWeiyangCraftStore st
         if(account is not {Phase:LocalEntryPhase.TownReady,Selected:{Level:100,Gameplay.Initialized:true} character}
             ||!LocalEntryRules.Owns(account,context.SessionId)||context.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle}
             ||context.Snapshot.Get<LocalTownRecovery>()?.Current(account)==true
-            ||request.Opcode!=19&&character.Town!=126)return Fail("Scene");
+            // 普通未央的怀隐也提供分解。司南等打造仍只在未央频道办理。
+            ||request.Opcode!=19&&character.Town!=126&&!(request.Opcode==26&&character.Town==125))
+            return Fail("Scene");
         try
         {
             var (rows,before)=await store.ReadWeiyangRowsAsync(account,true,token);
@@ -86,6 +88,8 @@ public sealed partial class LocalWeiyangCraftExecutor(ILocalWeiyangCraftStore st
         }
         catch(LocalEntryPersistenceException){return Fail("Persistence");}
         catch(LocalEntryLeaseException){return Fail("Lease");}
+        catch(InvalidDataException error) when(request.Opcode==26&&error.Data[LocalAssetMutations.FullBagKey] is string)
+        {return Fail("FullBag");}
         catch(InvalidDataException){return Fail("Invalid");}
     }
 

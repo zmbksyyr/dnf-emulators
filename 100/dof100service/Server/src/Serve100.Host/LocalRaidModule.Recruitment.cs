@@ -19,7 +19,9 @@ public static partial class LocalRaidModule
             SearchOpcode,WaitingOpcode,ManageOpcode,ModifyOpcode,RejoinOpcode,ApplyOpcode,MapOrderRequest})
         {
             var key=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,op);
-            var handler=new RecruitmentHandler(directory,routes.GetValueOrDefault(key),BodyProbes.For(op));
+            var innerHandler=routes.GetValueOrDefault(key);
+            if(innerHandler is Handler)innerHandler=new Handler(world);
+            var handler=new RecruitmentHandler(directory,innerHandler,BodyProbes.For(op));
             routes[key]=handler;
             BodyProbes.Register(op,handler);
         }
@@ -69,6 +71,14 @@ public static partial class LocalRaidModule
         }
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
+            // 引导频道没有真人招募名册，先单独解析当前连接可见的智能队友。
+            if(packet.Opcode==10&&packet.Body.Length>=3&&packet.Body[2]==10
+                &&LocalPartyWorld.CompanionRaidChannel(context.ChannelId)&&directory.World is {} world)
+            {
+                var (actor,value)=ReadRaidInvitation(packet.Body);
+                if(await world.TryCompanionInviteAsync(context.Session,new(actor,10,value,0,0),packet.Sequence,token))
+                    return new("LocalRaidCompanionInvite");
+            }
             if(LocalPartyWorld.RaidChannel(context.ChannelId)&&Connected.TryGetValue(context.Session,out var peer)
                 &&(packet.Opcode is not (10 or 11)||packet.Body.Length>=3&&packet.Body[2]==10))
                 return await directory.Request(peer,packet,inner,token);

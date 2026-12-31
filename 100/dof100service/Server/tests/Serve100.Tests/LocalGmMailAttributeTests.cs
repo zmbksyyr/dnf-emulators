@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Serve100.Game;
 
 namespace Serve100.Tests;
@@ -9,6 +10,75 @@ internal static class LocalGmMailAttributeTests
         yield return("GM mail preserves bounded reinforcement and forging through claim",AttributesAndClaim);
         yield return("GM mail computes gift lifespan once and leaves ordinary delivery strict",TimedGift);
         yield return("GM mail splits ten legal stacks and rejects excess without partial delivery",StackedMail);
+        yield return("GM mail defaults enchant beads to the highest level and validates the selected level",EnchantBead);
+    }
+
+    private static async Task EnchantBead()
+    {
+        var f=await LocalGmGameTests.New("gm-mail-bead");
+        var bead=new LocalItemTemplate(700010,LocalItemKind.Stackable,65,120,ushort.MaxValue,1000,0,1,ushort.MaxValue,
+            new string('B',64));
+        static ImmutableArray<byte>? Levels(uint id)=>id==700010?ImmutableArray.Create<byte>(0,1,2):null;
+        var executor=new LocalGmExecutor(f.Store,new LocalGameplayRulesTests.QuestCatalog(),id=>id==700010?bead:null,
+            new(["local"]),new FoundationExecutor(),enchantLevels:Levels);
+        async Task<LocalGmOutcome> Send(LocalGmMailGrantCommand request)=>
+            (LocalGmOutcome)f.Apply(await executor.ExecuteAsync(request,f.Context,default)).Outcome!;
+        var command=new LocalGmMailGrantCommand("local",f.Account.Selected!.Id,700010,2,Guid.NewGuid(),"Highest beads");
+        Check.Equal(LocalGmStatus.Granted,(await Send(command)).Result);
+        Check.Equal(LocalGmStatus.Replay,(await Send(command)).Result);
+        var mail=f.Account.Selected!.Gameplay.Mailbox.Mails.Single();
+        Check.Equal(2,mail.Attachments.Length);
+        foreach(var attachment in mail.Attachments)
+        {
+            var asset=attachment.Asset;
+            Check.Equal(1u,asset.Count);
+            Check.Equal(1u,asset.Template.StackLimit);
+            Check.Equal((byte)2,asset.Template.EnchantStageLimit);
+            Check.Equal((byte)2,asset.Attributes.EnchantUpgradeCount);
+            Check.Equal((byte)2,asset.Raw119[18]);
+        }
+        Check.Equal(LocalGmStatus.Rejected,(await Send(new LocalGmMailGrantCommand("local",f.Account.Selected!.Id,
+            700010,1,Guid.NewGuid(),"Invalid bead level",EnchantLevel:5))).Result);
+        Check.Equal(LocalGmStatus.Rejected,(await Send(new LocalGmMailGrantCommand("local",f.Account.Selected!.Id,
+            700010,101,Guid.NewGuid(),"Too many ranked beads"))).Result);
+        var low=new LocalGmMailGrantCommand("local",f.Account.Selected!.Id,700010,1,Guid.NewGuid(),"Lowest bead",EnchantLevel:1);
+        Check.Equal(LocalGmStatus.Granted,(await Send(low)).Result);
+        var claimed=f.Account.Selected!.Gameplay.Mailbox.Mails.Single(m=>m.Attachments.Any(a=>a.Asset.Attributes.EnchantUpgradeCount==1));
+        var lower=claimed.Attachments.Single();
+        Check.Equal((byte)1,lower.Asset.Attributes.EnchantUpgradeCount);
+        Check.Equal((byte)1,lower.Asset.Raw119[18]);
+        var claim=LocalMailboxRules.ClaimIntoInventory(f.Account,f.Assets,[lower.ClaimId]);
+        var received=LocalItemRules.All(claim.Assets).Single(a=>a.InstanceId==lower.Asset.InstanceId);
+        Check.Equal((byte)1,received.Attributes.EnchantUpgradeCount);
+        Check.Equal((byte)1,received.Raw119[18]);
+        Check.Equal(1u,received.Template.StackLimit);
+        Check.Equal((byte)2,received.Template.EnchantStageLimit);
+        var zero=new LocalGmMailGrantCommand("local",f.Account.Selected!.Id,700010,2,Guid.NewGuid(),"Level zero",EnchantLevel:0);
+        Check.Equal(LocalGmStatus.Granted,(await Send(zero)).Result);
+        var plain=f.Account.Selected!.Gameplay.Mailbox.Mails.Single(m=>m.Attachments.Any(a=>a.Asset.Attributes.EnchantUpgradeCount==0));
+        Check.Equal(1,plain.Attachments.Length);
+        Check.Equal(2u,plain.Attachments[0].Asset.Count);
+        Check.Equal((uint)1000,plain.Attachments[0].Asset.Template.StackLimit);
+        Check.True(LocalItemRules.SupportedNew(lower.Asset));
+        // 真实 PVF 宝珠是 PvfGiftItem：走赠礼路径时同样按等级拆分并写核心。
+        var giftBead=bead with {TemplateId=700011,PvfGiftItem=true};
+        var giftExecutor=new LocalGmExecutor(f.Store,new LocalGameplayRulesTests.QuestCatalog(),id=>id==700011?giftBead:null,
+            new(["local"]),new FoundationExecutor(),enchantLevels:id=>id==700011?ImmutableArray.Create<byte>(0,1,2):null);
+        async Task<LocalGmOutcome> SendGift(LocalGmMailGrantCommand request)=>
+            (LocalGmOutcome)f.Apply(await giftExecutor.ExecuteAsync(request,f.Context,default)).Outcome!;
+        var gift=new LocalGmMailGrantCommand("local",f.Account.Selected!.Id,700011,2,Guid.NewGuid(),"Gift beads");
+        Check.Equal(LocalGmStatus.Granted,(await SendGift(gift)).Result);
+        var giftMail=f.Account.Selected!.Gameplay.Mailbox.Mails.Single(m=>m.Attachments.All(a=>a.Asset.Template.TemplateId==700011));
+        Check.Equal(2,giftMail.Attachments.Length);
+        Check.True(giftMail.Attachments.All(a=>a.Asset.Attributes.EnchantUpgradeCount==2&&a.Asset.Raw119[18]==2
+            &&a.Asset.Template.StackLimit==1&&a.Asset.Template.EnchantStageLimit==2&&a.Asset.Count==1));
+        Check.Equal(LocalGmStatus.Rejected,(await SendGift(gift with {OperationId=Guid.NewGuid(),EnchantLevel=5})).Result);
+        var giftClaim=LocalMailboxRules.ClaimIntoInventory(f.Account,f.Assets,[giftMail.Attachments[0].ClaimId]);
+        var giftReceived=LocalItemRules.All(giftClaim.Assets).Single(a=>a.InstanceId==giftMail.Attachments[0].Asset.InstanceId);
+        Check.Equal((byte)2,giftReceived.Attributes.EnchantUpgradeCount);
+        Check.Equal((byte)2,giftReceived.Raw119[18]);
+        Check.Equal(1u,giftReceived.Template.StackLimit);
+        Check.True(LocalItemRules.SupportedNew(giftReceived));
     }
 
     private static async Task StackedMail()

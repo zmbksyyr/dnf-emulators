@@ -13,13 +13,15 @@ public static class LocalSelfLoopModule
     private sealed class Last {public long At=long.MinValue/2;public LocalSelfLoopDesk? Desk;}
 
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(Func<bool>? enabled=null,SelfLoopStore? shop=null,Action<uint>? prepare=null,
-        LocalGmPolicy? policy=null,Func<uint,string?>? names=null,Func<uint,int?>? rarity=null,ILocalQuestCatalog? quests=null)
+        LocalGmPolicy? policy=null,Func<uint,string?>? names=null,Func<uint,int?>? rarity=null,ILocalQuestCatalog? quests=null,
+        LocalShortcutService? shortcuts=null)
     {
         // 客户端会把包体补零到加密块长，靠它挑出真实长度。
         BodyProbes.Register(LocalSelfLoopPackets.Opcode,new ParseBodyProbe(body=>LocalSelfLoopPackets.Validate(body)));
-        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalSelfLoopPackets.Opcode),new Handler(enabled,shop,prepare,policy,names,rarity,quests));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalSelfLoopPackets.Opcode),new Handler(enabled,shop,prepare,policy,names,rarity,quests,shortcuts));
     }
-    private sealed class Handler(Func<bool>? enabled,SelfLoopStore? shop,Action<uint>? prepare,LocalGmPolicy? policy,Func<uint,string?>? names,Func<uint,int?>? rarity,ILocalQuestCatalog? quests) : IFrameHandler
+    private sealed class Handler(Func<bool>? enabled,SelfLoopStore? shop,Action<uint>? prepare,LocalGmPolicy? policy,Func<uint,string?>? names,Func<uint,int?>? rarity,ILocalQuestCatalog? quests,
+        LocalShortcutService? shortcuts) : IFrameHandler
     {
         private readonly ConditionalWeakTable<GameSession,Last> recent=new();
 
@@ -33,13 +35,15 @@ public static class LocalSelfLoopModule
             ValueTask Say(string text)=>Notice(LocalServerNoticePackets.SystemLine(text));
             if(LocalSelfLoopPackets.IsBind(packet.Body))
             {
+                if(!LocalShortcutService.IsLocal(context))return new("ShortcutBindIgnored");
                 LocalShortcutService.Bind(context.Session,LocalSelfLoopPackets.ReadBind(packet.Body));
                 return new("ShortcutBound");
             }
             bool warp=LocalSelfLoopPackets.IsWarp(packet.Body);
+            bool shortcut=LocalSelfLoopPackets.IsShortcut(packet.Body);
             bool browse=LocalSelfLoopPackets.IsOpen(packet.Body),manage=LocalSelfLoopPackets.IsPick(packet.Body);
             var request=LocalSelfLoopPackets.IsExchange(packet.Body)?LocalSelfLoopPackets.ReadExchange(packet.Body):(LocalSelfLoopRequest?)null;
-            uint ping=request is null&&!browse&&!manage&&!warp?LocalSelfLoopPackets.ReadPing(packet.Body):0;
+            uint ping=request is null&&!browse&&!manage&&!warp&&!shortcut?LocalSelfLoopPackets.ReadPing(packet.Body):0;
             // 账号只从连接本身认，包里不带也不信任何身份。
             if(context.Session.Snapshot.Get<LocalAccountSnapshot>() is not {Selected:{} character} account
                 ||!LocalEntryRules.Owns(account,context.Session.Id))return new("SelfLoopPingIgnored","No character is selected");
@@ -48,6 +52,15 @@ public static class LocalSelfLoopModule
             {
                 await Say("内辅已在 GM 工具里关闭。");
                 return new("SelfLoopClosed","Assist is off");
+            }
+            if(shortcut)
+            {
+                if(!context.Session.Snapshot.Active||!character.Gameplay.Initialized)return new("ShortcutIgnored","Character is not ready");
+                if(shortcuts==null){await Say("服务端未启用快捷操作。");return new("ShortcutUnavailable");}
+                var action=LocalSelfLoopPackets.ReadShortcut(packet.Body);
+                var reply=await shortcuts.RunActionAsync(context,action,token);
+                if(reply.Text.Length!=0)await Say(reply.Text);
+                return new(reply.Ok?"ShortcutApplied":"ShortcutRejected",$"{action.Id} {action.Action} {reply.Text}");
             }
             if(warp)
             {

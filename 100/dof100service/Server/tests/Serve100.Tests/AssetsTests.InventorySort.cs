@@ -47,8 +47,16 @@ internal static partial class AssetsTests
         Check.Equal(personal.AccountRevision,sorted.AccountRevision);Check.Equal(personal.Gold,sorted.Gold);Check.Equal(personal.Cera,sorted.Cera);
         var sortedAccount=LocalAssetsRules.ProposedGameplayAccount(account,personal,account.Selected!,sorted);
         Check.True(ReferenceEquals(sorted,LocalInventorySortRules.Plan(sortedAccount,sorted,new(20,0){List=2})));
-        foreach(var request in new[]{new LocalInventorySortCommand(1,0){List=2},new(20,1){List=2},new(20,0){List=12}})
+        foreach(var request in new[]{new LocalInventorySortCommand(1,0){List=2},new(20,1){List=2},new(21,0){List=12}})
             Check.Throws<InvalidDataException>(()=>LocalInventorySortRules.Plan(account,personal,request));
+        // 账号金库 list=12 可整理：稀疏槽压紧；成品服差分显示锁定物品也一起压紧、锁标记保留。
+        var vaultA=Stack(4) with {Location=12};var vaultB=Stack(6,3,true) with {Location=12};
+        var vault=before with {Weapons=[],Items=[vaultA,vaultB],AccountCargoCapacity=8};
+        var vaultSorted=LocalInventorySortRules.Plan(account,vault,new(20,0){List=12});
+        Check.Equal((ushort)0,vaultSorted.Items.Single(x=>x.InstanceId==vaultA.InstanceId).Slot);
+        var vaultLocked=vaultSorted.Items.Single(x=>x.InstanceId==vaultB.InstanceId);
+        Check.Equal((ushort)1,vaultLocked.Slot);Check.True(vaultLocked.Attributes.Locked);
+        Check.Throws<InvalidDataException>(()=>LocalInventorySortRules.Plan(account,vault with {AccountCargoCapacity=0},new(20,0){List=12}));
         Check.True(ReferenceEquals(empty,LocalInventorySortRules.Plan(account,empty,new(20,0){List=2})));
         Check.Throws<InvalidDataException>(()=>LocalInventorySortRules.Plan(account,empty with {PersonalCargoCapacity=0},new(20,0){List=2}));
         return Task.CompletedTask;

@@ -54,14 +54,20 @@ internal static class SeriaWarpCatalog
                  { ("STR:TeleportBtn2", 39, 0, 5), ("STR:TeleportBtn3", 39, 2, 5),
                    ("STR:TeleportBtn4", 38, 0, 6), ("STR:TeleportBtn6", 117, 1, 5),
                    ("STR:TeleportBtn0", 38, 5, 5), ("STR:TeleportBtn1", 40, 4, 5),
-                   ("STR:TeleportBtn5", 76, 0, 6), ("STR:TeleportBtn7", 125, 0, 5) })
+                   ("STR:TeleportBtn5", 76, 0, 6), ("STR:TeleportBtn7", 125, 0, 5),
+                   ("STR:TeleportBtn8", 133, 0, 5) })
         {
-            var button = buttons.SingleOrDefault(button => (string?)button.Attribute("ID") == id)
-                ?? throw new InvalidDataException("Missing Seria warp menu control: " + id);
+            var button = buttons.SingleOrDefault(button => (string?)button.Attribute("ID") == id);
+            // 缺少活动按钮的旧菜单不提供该入口。存在时一并核对本版活动号和等级。
+            if (button is null && town == 133) continue;
+            if (button is null) throw new InvalidDataException("Missing Seria warp menu control: " + id);
             if (MenuNumber(button, "townIndex", byte.MaxValue) != town || MenuNumber(button, "areaIndex", byte.MaxValue) != area
                 || (id is "STR:TeleportBtn6" or "STR:TeleportBtn7") && (string?)button.Attribute("localizeType") != "STR:chn"
                 || button.Attribute("localizeType") is { } locale && locale.Value != "STR:chn"
-                || button.Attribute("connectionEventIndex") is { } eventIndex && eventIndex.Value != "NUM:0")
+                || (town == 133
+                    ? MenuNumber(button, "connectionEventIndex", ushort.MaxValue) != 368
+                        || MenuNumber(button, "requireLevel", byte.MaxValue) != 100
+                    : button.Attribute("connectionEventIndex") is { } eventIndex && eventIndex.Value != "NUM:0"))
                 throw new InvalidDataException("Seria warp menu control has an unsupported target or condition");
             int quest = MenuNumber(button, "clearQuest", 29999);
             int x = MenuNumber(button, "townXPos", short.MaxValue), y = MenuNumber(button, "townYPos", short.MaxValue);

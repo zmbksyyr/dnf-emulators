@@ -579,7 +579,7 @@ internal static class FateHostTests
         await fixture.EnterTown(socket,10);await fixture.Camp(socket,20);
         string camp=JsonSerializer.Serialize(fixture.Character.Gameplay);long campRevision=fixture.Character.Revision;
         await LocalEntryTests.Send(socket,18,Convert.FromHexString("040000001000200001"),30);
-        Check.Bytes(Convert.FromHexString("0000000400000008001800"),(await LocalEntryTests.ReadExpected(socket,1,18,30)).Body);
+        Check.Bytes(Convert.FromHexString("0013000400000008001813"),(await LocalEntryTests.ReadExpected(socket,1,18,30)).Body);
         Check.Equal(camp,JsonSerializer.Serialize(fixture.Character.Gameplay));Check.Equal(campRevision,fixture.Character.Revision);
         // The next complete flow is also a connection/packet-order barrier:
         // a refused report must not retire the owner or emit an extra notice.

@@ -220,7 +220,7 @@ internal static class ExileTests
         {
             Check.Equal("5,4,5,4,2",string.Join(',',mode.Nodes.Select(n=>n.Rooms.Length)));
             Check.Equal(new LocalExileBuffRule(25,35,2,60000),mode.Entry.Buff);
-            Check.True(mode.Rewards is {CardLimit:2,BossLimit:2}&&mode.Nodes.All(n=>n.EntryFatigueCost==0&&n.RoomFatigueCost==0));
+            Check.True(mode.Rewards is {CardLimit:1,BossLimit:1}&&mode.Nodes.All(n=>n.EntryFatigueCost==0&&n.RoomFatigueCost==0));
         }
         return Task.CompletedTask;
     }
@@ -400,7 +400,7 @@ internal static class ExileTests
         await store.InitializeLocalEntryAsync(default);
         var clock=new Clock{Now=new(2026,12,24,12,0,0,TimeSpan.FromHours(8))};
         var fixture=new Fixture().Rules;
-        var twice=Table() with {CardLimit=LocalExileRewardRules.WeeklyRewards,BossLimit=LocalExileRewardRules.WeeklyRewards};
+        var twice=Table() with {CardLimit=(byte)2,BossLimit=(byte)2};
         var rules=new LocalExileRules(fixture.Modes.SetItem(6,fixture.Modes[6] with {Rewards=twice}));
         var templates=new RewardTemplates();
         var quests=new LocalGameplayRulesTests.QuestCatalog([]);

@@ -11,8 +11,8 @@ internal static class LocalPvfInventoryDiscard
     {
         if(template.FateCollection || template.AccountCommonInventory || template.PetConsumable
             || template.Kind==LocalItemKind.Stackable && template.FirstBagSlot is not (65 or 121))return null;
-        // C18 只移除自己的物品，不发生交易。绑定、封装、可交易次数及使用子类型都不是删除许可。
-        if(CommerceResourceTexts.Section(text,"attach type").Trim()=="`[trade delete]`")return null;
+        // C18 只移除自己的物品，不发生交易。绑定、封装、可交易次数及使用子类型都不是删除许可；
+        // `[trade delete]` 是交易限制而非禁删，参考版 op18 也不据此逐件拒绝。
         foreach(var row in text.AsSpan().Split('\n'))
         {
             var line=text.AsSpan(row);

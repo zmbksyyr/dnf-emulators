@@ -41,10 +41,25 @@ public static partial class LocalMailboxRules
     // Only the GM owner can create this mail. The PVF grant factory derives the expiry
     // and raw core together from the same timestamp as the mail, never from web input.
     internal static (LocalMailboxState Next,long MailId,bool Created) DeliverGmGift(ushort recipient,
-        LocalMailboxState before,string key,string reason,LocalItemTemplate template,uint count,uint quality,uint created)
+        LocalMailboxState before,string key,string reason,LocalItemTemplate template,uint count,uint quality,uint created,
+        byte enchantLevel=0,byte enchantLimit=0)
     {
         if(!template.PvfGiftItem&&!template.CashPackage&&!template.CashPackageReward)
             throw new InvalidDataException("GM gift mail requires a prepared PVF gift source");
+        if(enchantLevel!=0)
+        {
+            if(template.Kind!=LocalItemKind.Stackable||enchantLimit==0||count>100)
+                throw new InvalidDataException("GM gift mail enchant level requires a leveled stackable");
+            // 有等级宝珠沿用游戏内产出：单格 1 个、记录等级上限，核心 18 写等级。
+            var ranked=template with {StackLimit=1,EnchantStageLimit=enchantLimit};
+            var rows=ImmutableArray.CreateBuilder<LocalAssetGrant>(checked((int)count));
+            for(uint i=0;i<count;i++)
+            {
+                var beadGrant=LocalGiftBoxRules.Grant(ranked,1,DateTimeOffset.FromUnixTimeSeconds(created),quality);
+                rows.Add(LocalMonsterCardRules.RankedGrant(beadGrant,enchantLevel,enchantLimit));
+            }
+            return DeliverCore(recipient,before,key,new("S7 GM","GM 发放",reason,0,rows.MoveToImmutable()),created,false,true);
+        }
         var grant=LocalGiftBoxRules.Grant(template,count,DateTimeOffset.FromUnixTimeSeconds(created),quality);
         return DeliverCore(recipient,before,key,new("S7 GM","GM 发放",reason,0,GmMailAttachments(grant)),created,false,true);
     }

@@ -542,10 +542,10 @@ public static partial class LocalEntryPackets
         {
             // 选角没有城镇 Mode0 的武器皮肤字段，也没有进城后的装扮详情。
             // 仅替换预览模板，不新增槽位；进城、检查装备和实际穿戴仍使用原件。
-            var preview=town?row:row switch
+            var preview=row switch
             {
-                {Slot:12} when character.WeaponSkin!=0=>row with {TemplateId=character.WeaponSkin},
-                {Slot:<=7,LinkedTemplateId:>0}=>row with {TemplateId=row.LinkedTemplateId,LinkedTemplateId=0},
+                {Slot:12} when !town&&character.WeaponSkin!=0=>row with {TemplateId=character.WeaponSkin},
+                {LinkedTemplateId:>0}=>row with {TemplateId=row.LinkedTemplateId,LinkedTemplateId=0},
                 _=>row
             };
             LocalEquipmentPackets.WriteNativeSummary(writer,preview);

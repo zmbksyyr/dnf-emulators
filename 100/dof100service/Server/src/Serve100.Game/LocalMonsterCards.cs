@@ -27,6 +27,7 @@ public sealed record LocalMonsterCardOutcome(LocalMonsterCardStatus Result,Local
 
 public static partial class LocalMonsterCardRules
 {
+    public const string MaxStageReason="目标卡片无法继续升级。";
     // 附魔等级沿用原生 native_item_growth 和物品核心 18；分离后每格一张，不能再与同级卡合并。
     public static bool RankedNew(LocalItemAsset row)=>row.Template is {Kind:LocalItemKind.Stackable,StackLimit:1,EnchantStageLimit:>0}
         &&row.Count==1&&row.Attributes.EnchantUpgradeCount is >0 and var stage&&stage<=row.Template.EnchantStageLimit
@@ -61,7 +62,7 @@ public static partial class LocalMonsterCardRules
         if(request.Bind)return Bind(account,before,request,catalog,draw,bag.GetValueOrDefault(request.Source),Read);
         var (source,target)=Read(request.Source);
         byte previous=source.Attributes.EnchantUpgradeCount;
-        if(previous>=target.MaxStage||target.Guaranteed)throw new InvalidDataException("目标卡片无法继续升级。");
+        if(previous>=target.MaxStage||target.Guaranteed)throw new InvalidDataException(MaxStageReason);
         var debits=new List<LocalAssetDebit>();
         bool guaranteed=false;
         // 同格连选有效，升级目标另留一张，扣除时按实例合并。

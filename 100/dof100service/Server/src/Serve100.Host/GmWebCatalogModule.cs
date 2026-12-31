@@ -433,6 +433,11 @@ public sealed partial class GmWebService
             bool equipment=template is not null&&template.Kind is (LocalItemKind.Weapon or LocalItemKind.Equipment);
             bool upgradesAllowed=equipment&&template is not null&&!template.PvfGiftItem&&!template.CashPackage&&!template.CashPackageReward;
             bool weapon=template?.Kind==LocalItemKind.Weapon;
+            // 有等级的附魔宝珠：等级集合来自 PVF 其对应附魔卡的 [enchant index]。
+            int[] enchantLevels=template is {Kind:LocalItemKind.Stackable} && equipmentCraft is not null
+                &&(item is null||item.Group is "enchant waste" or "auto enchant")
+                &&equipmentCraft.FindEnchant(template.TemplateId) is {UpgradeLevels.Length:>0} enchant
+                ?enchant.UpgradeLevels.Select(x=>(int)x).ToArray():[];
             return JsonResult(new
             {
                 id,name=item is null?$"物品 #{id}":DisplayName(item),kind,
@@ -441,6 +446,7 @@ public sealed partial class GmWebService
                 refusal=grantable?null:grant=="avatar"?"该时装没有可用属性。":"该物品暂不支持网页 GM 邮件发放。",grant,maximumCount=maximum,
                 abilities,lifetimeSeconds=special?.Template.RelativeLifetimeSeconds,
                 reinforceMaximum=upgradesAllowed?31:0,forgeMaximum=upgradesAllowed&&weapon?8:0,remodel=false,
+                enchantLevels,
                 amplifyRefusal=operators.AmplificationRefusal(template,1,out _),
                 reinforceRefusal=upgradesAllowed?null:"当前物品不支持网页自定义强化。",
                 forgeRefusal=upgradesAllowed&&weapon?null:"仅武器支持网页自定义锻造。"

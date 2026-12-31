@@ -127,7 +127,9 @@ internal static class RaidItemTests
     private static async Task<RouteResult> Send(ActivityFixture f,ushort opcode,byte[] body)
     {
         f.Frames.Clear();
-        var routes=new RouteRegistry(LocalRaidItemModule.Routes([new(new(TransportKind.Game,PacketDirection.ClientToServer,1,507),new Inner())]));
+        var routes=new RouteRegistry(LocalRaidItemModule.Routes([
+            new(new(TransportKind.Game,PacketDirection.ClientToServer,1,507),new Inner()),
+            new(new(TransportKind.Game,PacketDirection.ClientToServer,1,44),new Inner())]));
         Check.True(routes.TryGet(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),out var handler));
         return await handler.HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode,1,false,body,[]),f.Context,default);
     }
@@ -221,26 +223,38 @@ internal static class RaidItemTests
     {
         using var data=new Data();
         await using var f=await Open(data,"inscribe");
-        await Give(f,data.Grant(490021205,4),data.Grant(490021207));
+        await Give(f,data.Grant(490021205,4),data.Grant(490021206),data.Grant(490021207));
         byte[] Body(uint id)=>new PacketWriter().U16(Bag(f,id)[0].Slot).U8(0).U32(0).U32(InscribeAction).U32(0).U32(0).Bytes();
-        for(byte stage=1;stage<=3;stage++)
+        byte[] Use(uint id,uint template)=>new PacketWriter().U16(Bag(f,id)[0].Slot).U8(0).U32(12).U32(template).U32(0).U8(0).Bytes();
+        Check.Equal("Inner",(await Send(f,44,Use(490021205,490021213))).Outcome);
+        await Refused(f,44,Use(490021205,490021206),"没有这个道具");
+        var first=Use(490021205,490021205);
+        Check.Equal("LocalRaidItemInscribe",(await Send(f,44,first)).Outcome);
+        Check.True(f.Frames.Select(x=>x.Opcode).SequenceEqual(new ushort[]{44,14,2070,LocalServerNoticePackets.Opcode}));
+        Check.Bytes(LocalPotionPackets.Accepted(LocalPotionPackets.Read(first)),f.Frames[0].Body);
+        Check.Bytes([1,0,0],f.Frames[2].Body);
+        await Refused(f,44,first,"重复");
+        Check.Bytes(LocalPotionPackets.Rejected(LocalPotionPackets.Read(first)),f.Frames[0].Body);
+        for(byte stage=2;stage<=3;stage++)
         {
             Check.Equal("LocalRaidItemInscribe",(await Send(f,507,Body(490021205))).Outcome);
             Check.True(f.Frames.Select(x=>x.Opcode).SequenceEqual(new ushort[]{507,14,2070}));
             Check.Bytes([stage,0,0],f.Frames[2].Body);
         }
         await Refused(f,507,Body(490021205),"上限");
+        await Refused(f,44,first,"上限");
+        await Send(f,44,Use(490021206,490021206));
         await Send(f,507,Body(490021207));
-        Check.Bytes([3,0,1],f.Frames[2].Body);
-        Check.Equal((1L,0L),(Count(f,490021205),Count(f,490021207)));
+        Check.Bytes([3,1,1],f.Frames[2].Body);
+        Check.Equal((1L,0L,0L),(Count(f,490021205),Count(f,490021206),Count(f,490021207)));
         await Saved(f);
         // 刻印写进角色存档，重新读取账号后仍在。
         await f.Store.ReleaseOwnerAsync(f.Session.Id,default);
         using var login=await f.Store.PrepareLoginAsync(f.Session.Id,default);
         login.Commit();
         var hero=login.Proposed.Characters.Single();
-        Check.Equal(new LocalOzmaPatterns(3,0,1),hero.Gameplay.OzmaPatterns);
-        Check.True(LocalEntryModule.View(hero).OzmaPatterns.SequenceEqual(new byte[]{3,0,1}));
+        Check.Equal(new LocalOzmaPatterns(3,1,1),hero.Gameplay.OzmaPatterns);
+        Check.True(LocalEntryModule.View(hero).OzmaPatterns.SequenceEqual(new byte[]{3,1,1}));
     }
 
     private static async Task StackableFlow()

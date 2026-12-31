@@ -70,7 +70,7 @@ public sealed partial class LocalPartyWorld
             uint limit=services.Planner.Catalog.Table(job).StallCharge;
             if(request.Fee>limit)return $"摊位费用不能超过 {limit} 金币。";
             peer.Stall=new(peer.Actor,request);peer.VisitedStall=null;
-            peer.Stall.Shown=LocalExpertJobPackets.StallShown(StallView(peer)!);
+            peer.Stall.Shown=LocalExpertJobPackets.StallShown(StallView(peer)!,request.PlacementToken);
             await ReplyAsync(peer,LocalExpertJobPackets.StallOpenOpcode,sequence,LocalExpertJobPackets.StallOpened(),token);
             await BroadcastStallAsync(peer,LocalExpertJobPackets.StallNoticeOpcode,peer.Stall.Shown,token);
             _log.LogInformation("ExpertStallOpened Actor={Actor} Kind={Kind} Fee={Fee} Town={Town}/{Area}",peer.Actor,request.Kind,request.Fee,peer.Town,peer.Area);
@@ -123,10 +123,10 @@ public sealed partial class LocalPartyWorld
     {
         if(peer.Stall is not {} stall)return;
         if(StallView(peer) is not {} view){await CloseStallCoreAsync(peer,token);return;}
-        byte[] shown=LocalExpertJobPackets.StallShown(view);
+        byte[] shown=LocalExpertJobPackets.StallShown(view,stall.Request.PlacementToken);
         if(shown.AsSpan().SequenceEqual(stall.Shown))return;
         stall.Shown=shown;
-        await BroadcastStallAsync(peer,LocalExpertJobPackets.StallNoticeOpcode,shown,token);
+        await BroadcastStallAsync(peer,LocalExpertJobPackets.StallUpdateOpcode,LocalExpertJobPackets.StallUpdated(view),token);
     }
 
     /// <summary>客人用摊主的机器分解或附魔。摊主的背包、副职业与外观刷新在这里发送，客人的回包由调用方发送。</summary>

@@ -14,6 +14,8 @@ public sealed partial class LocalDungeonCatalog
         {
             var world=resources.ReadText(worlds.Entries[LocalOzmaGuide.Gate],Budget);
             var config=resources.ReadText("contents/2021/ozma_raid/etc/ozma.etc",Budget);
+            // [WEEKLY CLEAR COUNT] 决定奥兹玛本周通关次数（当前 2），改表即可生效。
+            LocalOzmaRun.SetWeeklyLimit(Scalar(config,"WEEKLY CLEAR COUNT",-1));
             if(Numbers(Block(config,"ENTRY COST")) is not [LocalOzmaGuide.Ticket,1])return ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
             var listed=Numbers(Block(world,"dungeon")).Chunk(2).Where(row=>row is [_, -1]).Select(row=>row[0]).ToHashSet();
             var result=ImmutableDictionary.CreateBuilder<uint,LocalDungeonDefinition>();
@@ -31,7 +33,11 @@ public sealed partial class LocalDungeonCatalog
                 var rooms=map.Rooms.Select(room=>room with {Monsters=room.Monsters.Select(m=>
                     m.Dummy||LocalOzmaRun.IsThrone(id)&&room.X==map.BossX&&room.Y==map.BossY&&m.Code!=boss
                         ?m with {BlocksRoom=false}:m).ToImmutableArray()}).ToImmutableArray();
-                result.Add(id,map with {Rooms=rooms,Start=rooms.Single(r=>r.X==map.Start.X&&r.Y==map.Start.Y),
+                var warps=Matches(Block(text,"warp map condition",optional:true),
+                    @"^\[source grid pos\]\s+(\d+)\s+(\d+)\s+\[dest grid pos\]\s+(\d+)\s+(\d+)")
+                    .Select(m=>new LocalDungeonWarp(Width(Number(m.Groups[1].Value)),Width(Number(m.Groups[2].Value)),
+                        Width(Number(m.Groups[3].Value)),Width(Number(m.Groups[4].Value)))).Distinct().ToImmutableArray();
+                result.Add(id,map with {Rooms=rooms,Start=rooms.Single(r=>r.X==map.Start.X&&r.Y==map.Start.Y),Warps=warps,
                     EntryFatigueCost=0,RoomFatigueCost=0,DisableExperience=true,DisableDrops=true,UsesOrdinaryRewards=false,
                     ExperienceMultiplier=0,OzmaRewards=LocalOzmaRun.StageReward(id)?PrepareOzmaRewards(map):null});
             }

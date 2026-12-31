@@ -51,22 +51,35 @@ public sealed record LocalOzmaRun
         };
     }
 
-    // Area3_Key / Area3_HardMode 的 warp object 参数均为目标副本、2。
-    // 只接受对应房间的切图请求；CanSwitch 仍校验加载、清场和战况，实际入场使用 DGN 难度 4。
+    // 原生中转门携带 1..3。首入仍只认 0/4，过门和重发分别核对实际出口、当前加载局。
     public static bool NormalDifficulty(LocalDungeonState run,LocalDungeonEnterCommand enter)
-        =>enter.Difficulty is 0 or 4||enter.Difficulty==2
-            &&run.Gate==LocalOzmaGuide.Gate
-            &&(run is {Phase:LocalDungeonPhase.Ready,Definition.Id:100000602}
-                    &&(run.Room?.MapId,enter.Dungeon) is (100002250,100000604) or (100002237,100000606)
-                // 门已切换后原 C16 仍是难度 2。只交给相同入场的 ACK 重放，不再创建一局。
-                || run is {Phase:LocalDungeonPhase.Loading,Definition.Id:100000604 or 100000606}
+        =>enter.Difficulty is 0 or 4||enter.Difficulty is >=1 and <=3&&run.Gate==LocalOzmaGuide.Gate
+            &&(run is {Phase:LocalDungeonPhase.Ready,Definition:{} map,Room:{} room}&&Exit(map.Id,room.MapId,enter.Dungeon)
+                ||run is {Phase:LocalDungeonPhase.Loading,Definition:not null}
                     &&run.RequestedDungeon==enter.Dungeon&&run.Definition.Id==enter.Dungeon&&run.InitializedRooms.IsEmpty);
 
-    // Chariot_Stay 失败送回 (1,0)，Last.act 送到 (5,0)。转移包括倒地角色，不生成死亡或复活。
+    // 引导 400001553：(4,0) 400004362 失败回 (1,0)，成功进 (5,0)。
+    // 普通团本 100000603（安息之墓）：(1,0) 100002874 失败回 (0,0)，成功进 Boss 房 (2,0)。
+    // 转移包括倒地角色，不生成死亡或复活。
     internal static bool ChariotTransfer(LocalDungeonState run,byte x,byte y)
-        =>run is {Gate:LocalOzmaGuide.Gate,Phase:LocalDungeonPhase.Ready,Definition.Id:AlternateFork,
-            Room:{MapId:400004362,X:4,Y:0,Monsters:[{Code:109012550}]},InCinematicLayer:false,DungeonCleared:false}
-            &&run.InitializedRooms.Contains((4,0))&&(x,y) is (1,0) or (5,0);
+        =>run is {Gate:LocalOzmaGuide.Gate,Phase:LocalDungeonPhase.Ready,InCinematicLayer:false,DungeonCleared:false}
+            &&(run is {Definition.Id:AlternateFork,Room:{MapId:400004362,X:4,Y:0,Monsters:[{Code:109012550}]}}
+                    &&run.InitializedRooms.Contains((4,0))&&(x,y) is (1,0) or (5,0)
+                ||run is {Definition.Id:100000603,Room:{MapId:100002874,X:1,Y:0}}
+                    &&run.Room.Monsters.Any(m=>m.Code==109012553)
+                    &&run.InitializedRooms.Contains((1,0))&&(x,y) is (0,0) or (2,0));
+
+    // 反向图的 DGN 源格可能与领主不一致，王座的源格甚至越界。返回只认本次传送的原房。
+    internal static bool EgoWarp(LocalDungeonState run,byte x,byte y)
+    {
+        if(run is not {Gate:LocalOzmaGuide.Gate,Phase:LocalDungeonPhase.Ready,InCinematicLayer:false,DungeonCleared:false,
+            Definition:{Id:>=100000592 and <=100000612} map,Room:{} room}
+            ||!run.InitializedRooms.Contains((room.X,room.Y))||Boss(map.Id)==0)return false;
+        if(map.Warps.Any(w=>w.DestinationX==room.X&&w.DestinationY==room.Y))
+            return (x,y)==(run.OzmaEgoOrigin??(map.BossX,map.BossY));
+        return map.Warps.Any(w=>w.DestinationX==x&&w.DestinationY==y
+            &&((room.X,room.Y)==(w.SourceX,w.SourceY)||(room.X,room.Y)==(map.BossX,map.BossY)));
+    }
 
     // ozma.etc CHECK ENTER DUNGEON is keyed by the actual exit MAP,
     // not just the parent area or a client-supplied destination.
@@ -74,17 +87,21 @@ public sealed record LocalOzmaRun
     {
         if(!Normal||run is not {Gate:LocalOzmaGuide.Gate,Phase:LocalDungeonPhase.Ready,DungeonCleared:false,
             Definition:{} dungeon,Room:{} room}||!Open(destination,elapsed))return false;
-        if(IsThrone(dungeon.Id))return destination is 100000608 or 100000609;
+        if(IsThrone(dungeon.Id))return Exit(dungeon.Id,room.MapId,destination);
         if(run.Death is not null||!run.InitializedRooms.Contains((room.X,room.Y))
             ||room.Monsters.Any(m=>m.BlocksRoom)&&!run.ClearedRooms.Contains((room.X,room.Y)))return false;
-        return (dungeon.Id,room.MapId,destination) is
+        return Exit(dungeon.Id,room.MapId,destination);
+    }
+
+    private static bool Exit(uint dungeon,uint map,uint destination)
+        =>(dungeon,map,destination) is
+            (>=100000610 and <=100000612,_,100000608 or 100000609) or
             (100000592,100002960,100000593) or (100000592,100002966,100000594)
             or (100000592,100002968,100000595) or (100000592,100002964,100000596)
             or (100000597,100003126,100000598) or (100000597,100003130,100000599)
             or (100000597,100003125,100000600) or (100000597,100003121,100000601)
             or (100000602,100002250,100000604) or (100000602,100002247,100000605)
             or (100000602,100002237,100000606) or (100000602,100002243,100000603);
-    }
 
     public static uint Boss(uint dungeon)=>dungeon switch
     {
@@ -126,7 +143,7 @@ public sealed record LocalOzmaRun
         // Keep first-phase grants bound to the next *completed* raid slot.
         // A second-phase timeout or disconnect can spend another ticket but
         // must not mint a fresh first-phase mail for that slot.
-        string weekly=WeeklyKey(now,assets.Receipts.ContainsKey(WeeklyKey(now,1))?2:1);
+        string weekly=WeeklyKey(now,NextWeeklyOrdinal(assets,now));
         string stageKey=weekly+":first";
         if(!LocalRaid.CanClear(raid,assets,now))
             throw new InvalidDataException("Ozma clear limit reached");
@@ -155,11 +172,25 @@ public sealed record LocalOzmaRun
                 assets=pool.Credit(assets,raid.PaidEntry,map.Id,run.RunId,key,now);
         }
         if(map.Id==100000601)timer=new(time.GetTimestamp(),checked((uint)now.ToUnixTimeSeconds()),0);
-        return (raid with {Guide=progress,Timer=timer},character,assets,mail);
+        var next=raid with {Guide=progress,Timer=timer};
+        if(first)next=next with {Sanity=next.SanityLimit};
+        return (next,character,assets,mail);
     }
 
     public static string DailyKey(DateTimeOffset now)
         =>FormattableString.Invariant($"ozma-normal:day:{LocalOculusEntryRules.Periods(now).Day}");
     public static string WeeklyKey(DateTimeOffset now,int ordinal)
         =>FormattableString.Invariant($"ozma-normal:week:{LocalRaid.WeeklyReceiptPeriod(now)}:{ordinal}");
+    // ozma.etc [WEEKLY CLEAR COUNT]，由 LocalDungeonCatalog.PrepareNormalOzma 解析。
+    public static byte WeeklyLimit {get;private set;}=2;
+    public static void SetWeeklyLimit(long value)
+    {
+        if(value is <1 or >255)throw new InvalidDataException("Ozma weekly clear limit is outside 1..255");
+        WeeklyLimit=(byte)value;
+    }
+    public static int NextWeeklyOrdinal(LocalAssetsSnapshot assets,DateTimeOffset now)
+    {
+        for(int n=1;n<WeeklyLimit;n++)if(!assets.Receipts.ContainsKey(WeeklyKey(now,n)))return n;
+        return WeeklyLimit;
+    }
 }

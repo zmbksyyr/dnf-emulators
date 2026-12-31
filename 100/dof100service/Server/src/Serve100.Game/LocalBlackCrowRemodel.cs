@@ -122,14 +122,17 @@ public static partial class LocalEquipmentCraftRules
         }
         else if(command.Mode==BlackCrowAccept)
         {
-            string prior=$"equipment-craft:{before.CharacterId}:{before.Revision}";
-            if(!before.Receipts.TryGetValue(prior,out var paid)
+            long revision=command.BlackCrowPreviewRevision;
+            string prior=$"{Prefix}{before.CharacterId}:{revision}";
+            if(revision<=0||revision>before.Revision||!before.Receipts.TryGetValue(prior,out var paid)
                 ||JsonSerializer.Deserialize<LocalEquipmentCraftInput>(paid.Input) is not
-                    {Command:{Method:LocalEquipmentCraftMethod.BlackCrowRemodel,Mode:0}} input
+                    {Command:{Method:LocalEquipmentCraftMethod.BlackCrowRemodel,Mode:0,List:3}} input
                 ||input.InstanceId!=target.InstanceId||input.Command.Slot!=command.Slot||input.Command.TemplateId!=command.TemplateId
-                ||input.Quote.ResourceHash!=rule.Hash||input.Draw!=draw)
+                ||input.SourceHash!=target.Template.ResourceHash||input.Quote.ResourceHash!=rule.Hash||input.Draw!=draw
+                ||JsonSerializer.Deserialize<LocalEquipmentCraftResult>(paid.Result) is not {Succeeded:true} preview
+                ||preview.PreviousLevel!=old||preview.BlackCrowOption!=rule.Roll(draw))
                 throw new InvalidDataException("Black Crow preview has expired");
-            option=rule.Roll(draw);
+            option=preview.BlackCrowOption;
             fee=new(0,0,0);
         }
         else

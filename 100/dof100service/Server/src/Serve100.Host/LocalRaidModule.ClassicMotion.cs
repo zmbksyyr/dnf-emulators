@@ -70,16 +70,18 @@ public static partial class LocalRaidModule
         if(snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle}
             ||snapshot.Get<LocalAccountSnapshot>() is not {} account
             ||snapshot.Get<LocalTownRecovery>()?.Current(account)==true)return;
-        var world=!run.Single&&Connected.TryGetValue(context.Session,out var peer)?peer.Directory.World:null;
+        var world=Connected.TryGetValue(context.Session,out var peer)?peer.Directory.World:null;
         int partySize=1;
-        if(world!=null)
+        LocalRaidSquadEntry? raidSquad=null;
+        if(!run.Single&&world!=null)
         {
-            var (role,count)=await world.DungeonRoleAsync(context.Session,token);
+            var (role,count,squad)=await world.DungeonEntryPartyAsync(context.Session,token);
             if(role==PartyDungeonRole.Member)return;
             partySize=count;
+            raidSquad=squad;
         }
         var result=await context.Session.SubmitAsync(new LocalDungeonEnterCommand(dungeon,true,0)
-            {ClassicArrival=channel,PartySize=partySize},token);
+            {ClassicArrival=channel,PartySize=partySize,RaidSquad=raidSquad},token);
         if(result.Outcome is not LocalDungeonOutcome {Result:LocalDungeonStatus.EntryStarted,Apply:true} entered)return;
         if(world!=null)await world.SetInDungeonAsync(context.Session,true,token);
         await context.RecordResultAsync("LocalClassicRaidArrival",$"raid={raid.Key} area={point.Area} dungeon={dungeon} party={partySize}");

@@ -104,6 +104,10 @@ internal static partial class CommerceIntegrationTests
                 Check.Throws<InvalidDataException>(()=>LocalAvatarBoxRules.Plan(account,before,request,boxes.Definition,DateTimeOffset.FromUnixTimeSeconds(source.Attributes.ExpiresAt!.Value),out _));
                 Check.Throws<InvalidDataException>(()=>LocalAvatarBoxRules.Plan(account,before with {Items=before.Items.Replace(source,source with {Attributes=source.Attributes with {Locked=true}})},request,boxes.Definition,now,out _));
                 var planned=LocalAvatarBoxRules.Plan(account,before,request,boxes.Definition,now,out _);
+                // FF 表示使用默认属性：多属性头像也取最小合法属性，不再整盒拒绝。
+                var ff=request with {Choices=request.Choices.Select(c=>c with {Ability=byte.MaxValue}).ToImmutableArray()};
+                var ffPlanned=LocalAvatarBoxRules.Plan(account,before,ff,boxes.Definition,now,out _);
+                Check.True(ffPlanned.Gameplay.SpecialAssets.Items.All(row=>row.Attributes.Durability==0));
                 var sample=planned.Gameplay.SpecialAssets.Items[0];
                 var full=account with {Selected=account.Selected! with {Gameplay=account.Selected.Gameplay with {SpecialAssets=new(Enumerable.Range(0,202).Select(i=>
                     sample with {Slot=(ushort)i,InstanceId=Guid.NewGuid(),Avatar=sample.Avatar! with {DetailId=Guid.NewGuid()}}).ToImmutableArray())}}};

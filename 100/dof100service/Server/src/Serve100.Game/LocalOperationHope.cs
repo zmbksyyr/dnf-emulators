@@ -15,7 +15,16 @@ public static partial class LocalOperationHope
 {
     public const int Gate=77;
     public const uint Dungeon=8523;
-    public const byte Difficulty=2,MinimumLevel=95,DailyLimit=6,WeeklyLimit=30;
+    public const byte Difficulty=2,MinimumLevel=95;
+    // 由 LocalDungeonCatalog 从 dungeonincountinfo.etc 的 8523 组解析后写入（默认 6/30）。
+    public static byte DailyLimit {get;private set;}=6;
+    public static byte WeeklyLimit {get;private set;}=30;
+    public static void SetEntryLimits(long daily,long weekly)
+    {
+        if(daily is <=0 or >255||weekly is <=0 or >255)
+            throw new InvalidDataException("Operation Hope entry limits are outside 1..255");
+        DailyLimit=(byte)daily;WeeklyLimit=(byte)weekly;
+    }
     public const ushort Quest=6170,Fatigue=4;
     public const string MissionGrade="op hope mission";
     public static bool Supported(uint id)=>id==Dungeon;

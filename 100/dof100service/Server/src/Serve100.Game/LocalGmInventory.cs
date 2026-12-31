@@ -13,6 +13,8 @@ public sealed record LocalGmInventoryEdit(string Action,long AccountRevision,Imm
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public bool RaiseOnly {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public bool AutoBag {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public uint? SkinWeapon {get;init;}
+    // 附魔宝珠发放等级；宿主按 PVF 附魔卡等级集合校验，未指定时取最高等级。
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public byte? EnchantLevel {get;init;}
     [JsonIgnore] public DateTimeOffset Created {get;init;}=DateTimeOffset.UtcNow;
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public byte? AvatarAbility {get;init;}
     [JsonIgnore] public ImmutableDictionary<uint,LocalItemTemplate> Templates {get;init;}=ImmutableDictionary<uint,LocalItemTemplate>.Empty;
@@ -53,6 +55,14 @@ internal static class LocalGmInventory
                 ||!edit.Templates.TryGetValue(edit.ItemIds[0],out var stack)||stack.TemplateId!=edit.ItemIds[0]
                 ||stack.Kind!=LocalItemKind.Stackable||edit.Gear||stack.FateCollection||quantity>500L*LocalItemRules.StackCapacity(stack))
                 throw new InvalidDataException("该道具不支持当前发放方式或数量超过上限。");
+            if(edit.EnchantLevel is {} beadLevel && beadLevel!=0)
+            {
+                var leveled=ImmutableArray.CreateBuilder<LocalAssetGrant>(checked((int)quantity));
+                for(uint i=0;i<quantity;i++)
+                    leveled.Add(LocalMonsterCardRules.RankedGrant(LocalGiftBoxRules.Grant(stack,1,edit.Created),
+                        beadLevel,stack.EnchantStageLimit));
+                return LocalAssetMutations.PlanGrant(account,before,leveled.ToArray());
+            }
             return LocalAssetMutations.PlanGrant(account,before,LocalGiftBoxRules.Grant(stack,quantity,edit.Created));
         }
 
@@ -192,6 +202,8 @@ internal static class LocalGmInventory
                     uint take=Math.Min(count,capacity);
                     var grant=LocalGiftBoxRules.Grant(t,take,edit.Created,NextQuality());
                     var item=LocalBindingOnWearRules.Acquire(new LocalItemAsset(Guid.Empty,t,take,0,0,grant.Attributes,grant.Raw119,[]));
+                    if(edit.EnchantLevel is {} beadLevel && beadLevel!=0 && t.Kind==LocalItemKind.Stackable)
+                        item=item with {Attributes=item.Attributes with {EnchantUpgradeCount=beadLevel},Raw119=item.Raw119.SetItem(18,beadLevel)};
                     if(edit.SkinWeapon is {} weapon)
                     {
                         if(weapon==0||LocalWeaponSkinRules.RecipeFor(id)==0||take!=1||edit.ItemIds.Length!=1||edit.Action!="add")

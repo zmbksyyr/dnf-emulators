@@ -34,6 +34,7 @@ public sealed record LocalExpertEquipment(int Rarity,int Level,double Value)
     /// <summary>PVF 的 [grade]，没有写时等于佩戴等级；分解机的附加产物按它取数量。</summary>
     public int Grade {get;init;}=Level;
     public Func<Random?,IReadOnlyDictionary<uint,uint>>? Souls {get;init;}
+    public (uint Item,uint Count)? Independent {get;init;}
 }
 
 /// <summary>character/expertjob/*.exj 的单职业规则。</summary>
@@ -188,14 +189,14 @@ public sealed record LocalExpertResult(uint Item=0,uint Quantity=0,uint Successe
 public sealed record LocalExpertDisassembly(int Count,ImmutableDictionary<uint,uint> Pieces);
 public sealed record LocalExtractionReplay(Guid Owner,long Epoch,ushort Character,ImmutableArray<ushort> Recent):IModuleState;
 public sealed record LocalExpertOutcome(string Status,LocalAccountSnapshot? Account=null,LocalAssetsSnapshot? Assets=null,LocalExpertResult? Result=null,
-    string? Reason=null,ushort Error=20):IModuleOutcome
+    string? Reason=null,ushort Error=19):IModuleOutcome
 {
     public LocalExtractionReplay? Replay {get;init;}
     public ImmutableArray<IModuleState> StateChanges=>Status!="Applied"||Account is null||Assets is null?[]:
         Replay is null?[Account,Assets]:[Account,Assets,Replay];
 }
 /// <summary>玩家可读的拒绝原因与客户端错误码。</summary>
-public sealed class LocalExpertException(string message,ushort code=20):Exception(message){public ushort Code=>code;}
+public sealed class LocalExpertException(string message,ushort code=19):Exception(message){public ushort Code=>code;}
 
 public sealed class LocalExpertJobExecutor(ILocalAssetsStore store,ILocalExpertJobCatalog catalog,ILocalEquipmentCraftCatalog crafting,
     Func<uint,LocalItemTemplate?> templates,Action<LocalCharacter,uint> requireNpc,ICommandExecutor inner,Random? random=null,
@@ -206,7 +207,7 @@ public sealed class LocalExpertJobExecutor(ILocalAssetsStore store,ILocalExpertJ
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
         if(command is not LocalExpertCommand request)return await inner.ExecuteAsync(command,context,token);
-        static CommandEffect Fail(string status,string? reason=null,ushort code=20)=>new("LocalExpertJob",new LocalExpertOutcome(status,Reason:reason,Error:code));
+        static CommandEffect Fail(string status,string? reason=null,ushort code=19)=>new("LocalExpertJob",new LocalExpertOutcome(status,Reason:reason,Error:code));
         if(context.Snapshot.Get<LocalAccountSnapshot>() is not {Selected:{} character} account||!LocalEntryRules.Owns(account,context.SessionId))return Fail("Lease");
         if(!LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))
             return Fail("Rejected","副职业操作只能在城镇进行。");
@@ -323,7 +324,9 @@ public sealed class LocalExpertJobPlanner(ILocalExpertJobCatalog catalog,ILocalE
             }
             case LocalExpertAction.Produce:
             {
-                if(request.Count is <1 or >999||request.Other!=ushort.MaxValue)throw new LocalExpertException("不支持的制作数量或催化剂。");
+                if(request.Count is <1 or >999)throw new LocalExpertException("不支持的制作数量或催化剂。");
+                if(request.Other!=ushort.MaxValue)
+                    return ProduceBead(account,before,character,request,state,table,rank);
                 if(catalog.Formula(request.Recipe) is not {Product:>0} formula||formula.Job!=state.Job
                     ||!LocalExpertJobRules.Recipes(state,character.Level,table).Contains(request.Recipe))throw new LocalExpertException("尚未学会该配方。");
                 if(formula.Rank>rank)throw new LocalExpertException($"需要副职业 {formula.Rank} 级才能制作。");
@@ -499,6 +502,7 @@ public sealed class LocalExpertJobPlanner(ILocalExpertJobCatalog catalog,ILocalE
                     Add(bonus.Item,(uint)Math.Max(1,Math.Floor(item.Grade/bonus.Rate)));
                 // 机器和 NPC 分解一样给灵魂与史诗碎片；提取器只出提取产物。
                 if(item.Souls is {} souls)foreach(var soul in souls(random))Add(soul.Key,soul.Value);
+                if(item.Independent is {} extra)Add(extra.Item,extra.Count);
                 if(pieces?.Invoke(row.Template.TemplateId,random??Random.Shared) is {} fragment)
                     fragments[fragment.Piece]=checked(fragments.GetValueOrDefault(fragment.Piece)+fragment.Count);
                 if(part&&item.Rarity>1&&table.SelfServicePart is {Item:>0} spare&&Chance(spare.Rate))Add(spare.Item,spare.Count);
@@ -541,14 +545,46 @@ public sealed class LocalExpertJobPlanner(ILocalExpertJobCatalog catalog,ILocalE
             return LocalItemRules.WithItems(assets,rows);
         }
     }
+    // C238 制作宝珠：第三个 U16 是客户端选中的卡片槽，而不是必须为 FFFF 的催化剂。
+    // 复用 C593 的宝珠分支，让同一套品级/卷轴/材料/卡片结算同时服务两个入口；C238 不消耗附魔机耐久。
+    private (LocalCharacter Character,LocalAssetsSnapshot Assets,LocalExpertResult Result) ProduceBead(
+        LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,LocalExpertCommand request,
+        LocalExpertJobState state,LocalExpertJobTable table,int rank)
+    {
+        if(request.Count!=1)throw new LocalExpertException("宝珠制作一次只能制作1个。");
+        if(state.Job!=1)throw new LocalExpertException("只有附魔师可以制作宝珠。");
+        var card=At(before,request.Other);
+        if(catalog.CardRarity(card.Template.TemplateId) is null)
+            throw new LocalExpertException("请放入怪物卡片。");
+        uint recipe=request.Recipe;
+        if(catalog.Formula(recipe) is not {Enchant:true} || table.CardRecipes.All(x=>x.Recipe!=recipe))
+            throw new LocalExpertException("该卡片没有可用的附魔资料。");
+        var formula=catalog.Formula(recipe)??throw new LocalExpertException("该配方不可用。");
+        if(!formula.Enchant||formula.Crystal==0||formula.Crystals==0)
+            throw new LocalExpertException("该配方不是宝珠制作配方。");
+        var crystal=LocalItemRules.All(before).FirstOrDefault(x=>x.Location==0&&x.Template.TemplateId==formula.Crystal
+            &&x.Count>=formula.Crystals&&LocalItemQuickSlots.OpenInventory(x,before))
+            ??throw new LocalExpertException("缺少制作宝珠所需的催化剂。");
+        var enchant=Enchant(before,new LocalExpertCommand(LocalExpertAction.Enchant)
+            {Recipe=recipe,Slot=request.Other,Other=crystal.Slot},state,table,rank,character.Level,useMachine:false);
+        var next=character with {Gameplay=character.Gameplay with {ExpertJob=enchant.Progress}};
+        LocalAssetsSnapshot assets;
+        try{assets=LocalAssetsRules.PlanChange(account,before,enchant.Debits,enchant.Grants,new(Gold:0),
+            receipt:null,nextCharacter:next,preferQuickSlots:false);}
+        catch(InvalidDataException ex) when(ex.Message==LocalAssetMutations.DestinationFullReason){throw new LocalExpertException("背包空间不足。");}
+        uint bead=table.CardBeads.GetValueOrDefault(card.Template.TemplateId);
+        uint quantity=enchant.Grants.Aggregate(0u,(total,row)=>total+row.Count);
+        return (next,assets,new LocalExpertResult(bead,quantity,enchant.Result.Successes,enchant.Result.Failed,
+            0,enchant.Result.Succeeded));
+    }
     // before 是出卡片和材料的一方，state/table/rank/level 是附魔师本人。
-    private EnchantWork Enchant(LocalAssetsSnapshot before,LocalExpertCommand request,LocalExpertJobState state,LocalExpertJobTable table,int rank,int level)
+    private EnchantWork Enchant(LocalAssetsSnapshot before,LocalExpertCommand request,LocalExpertJobState state,LocalExpertJobTable table,int rank,int level,bool useMachine=true)
     {
         if(state.Job!=1)throw new LocalExpertException("只有附魔师可以附魔。");
         int column=table.CardRecipes.ToList().FindIndex(x=>x.Recipe==request.Recipe);
         if(column<0||catalog.Formula(request.Recipe) is not {} formula||!LocalExpertJobRules.Recipes(state,level,table).Contains(request.Recipe))
             throw new LocalExpertException("尚未学会对应的附魔卷轴。",7);
-        if(state.Endurance<1)throw new LocalExpertException("附魔机耐久不足，请先维修。",22);
+        if(useMachine&&state.Endurance<1)throw new LocalExpertException("附魔机耐久不足，请先维修。",22);
         if(!table.CardRates.TryGetValue(rank,out var odds)||column>=odds.Rates.Length||odds.Rates[column]<=0)throw new LocalExpertException("副职业等级不足。",7);
         if(request.Slot==request.Other)throw new LocalExpertException("附魔选择重复。");
         var card=At(before,request.Slot);var target=At(before,request.Other);
@@ -564,7 +600,7 @@ public sealed class LocalExpertJobPlanner(ILocalExpertJobCatalog catalog,ILocalE
             (card.Count!=1||ranked is null||ranked.CardTemplateId!=cardId||!ranked.UpgradeLevels.Contains(stage)))
             throw new LocalExpertException("卡片升级资料无效。");
         bool success=Chance(odds.Rates[column]);
-        var progress=state with {Endurance=state.Endurance-1};
+        var progress=useMachine?(state with {Endurance=state.Endurance-1}):state;
         if(success)progress=LocalExpertJobRules.Gain(progress,level,table,Next(odds.Minimum,odds.Maximum+1));
         var debits=LocalExpertJobRules.Take(before,formula.Inputs);
         // 失败时只损耗材料和机器耐久；没有原版抓包能证明卡片会消失，保留卡片。
@@ -583,6 +619,7 @@ public sealed class LocalExpertJobPlanner(ILocalExpertJobCatalog catalog,ILocalE
         crafting.PrepareUse(target.Template.TemplateId,bead);
         if(definition.CardTemplateId!=cardId||!LocalEquipmentCraftRules.Available(target)||!LocalEquipmentCraftRules.UpgradeShape(target)
             ||crafting.FindEquipment(target.Template.TemplateId) is not {} equipment
+            ||!equipment.CanEnchant
             ||!definition.EquipmentTypes.Contains(equipment.EquipmentType,StringComparer.OrdinalIgnoreCase)
             ||!definition.TargetTemplateIds.IsEmpty&&!definition.TargetTemplateIds.Contains(equipment.TemplateId)
             ||!definition.LimitedTemplateIds.IsEmpty&&!definition.LimitedTemplateIds.Contains(equipment.TemplateId))

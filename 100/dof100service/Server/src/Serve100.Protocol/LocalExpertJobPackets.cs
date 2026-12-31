@@ -7,7 +7,7 @@ public sealed record LocalExpertJobView(byte Abandoned,byte Job,IReadOnlyList<ui
     public IReadOnlyList<byte> CardGrades {get;init;}=[];
 }
 /// <summary>Kind：0 分解机，3 附魔机。价格是每件装备（或每次附魔）的费用。</summary>
-public sealed record LocalExpertStallRequest(byte Kind,uint Fee,ushort X,ushort Y);
+public sealed record LocalExpertStallRequest(byte Kind,uint Fee,ushort X,ushort Y,ushort PlacementToken=ushort.MaxValue);
 public sealed record LocalExpertStallView(byte Kind,ushort Owner,byte Grade,uint Town,uint Area,ushort X,ushort Y,uint Fee,IReadOnlyList<byte> CardGrades);
 
 /// <summary>副职业：N205 状态，C236 维修、C238 制作、C239 放弃、C240 升级、C593 附魔、C603 附魔机维修、C235 分解机分解，
@@ -16,7 +16,7 @@ public static class LocalExpertJobPackets
 {
     public const ushort DetailsOpcode=205,RepairOpcode=236,ProduceOpcode=238,GiveUpOpcode=239,UpgradeOpcode=240,EnchantOpcode=593,
         EnchanterRepairOpcode=603,SelfDisassemblyOpcode=235,StallOpenOpcode=590,StallVisitOpcode=591,StallCloseOpcode=592,
-        StallNoticeOpcode=525,StallRemoveOpcode=526,ExtractOpcode=408;
+        StallNoticeOpcode=525,StallRemoveOpcode=526,StallUpdateOpcode=531,ExtractOpcode=408;
     public const byte DisassemblyStall=0,EnchantStall=3;
 
     public static void ReadEmpty(ReadOnlySpan<byte> body){if(body.IndexOfAnyExcept((byte)0)>=0)throw new ProtocolException("Expert machine request carries unexpected data");}
@@ -68,7 +68,7 @@ public static class LocalExpertJobPackets
         uint length=System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(body[1..]);
         if(length>1)throw new ProtocolException("Expert stall grade length is invalid");
         var r=new PacketReader(Padded(body,15+(int)length)[(5+(int)length)..]);
-        return new(body[0],r.U32(),r.U16(),r.U16());
+        return new(body[0],r.U32(),r.U16(),r.U16(),r.U16());
     }
     public static ushort ReadStallOwner(ReadOnlySpan<byte> body)
     {
@@ -80,10 +80,21 @@ public static class LocalExpertJobPackets
         =>stall.Kind==DisassemblyStall
             ?new PacketWriter().U8(1).U8(stall.Kind).U8(stall.Grade).U32(self?0:stall.Fee).U32(endurance).Bytes()
             :new PacketWriter().U8(1).U8(stall.Kind).U16(stall.Owner).U32(endurance).Bytes();
-    public static byte[] StallShown(LocalExpertStallView stall)
+    public static byte[] StallShown(LocalExpertStallView stall,ushort placementToken=ushort.MaxValue)
     {
         var writer=new PacketWriter().U8(stall.Kind).U16(stall.Owner).U32(1).U8(stall.Grade).U32(stall.Town).U32(stall.Area)
-            .U16(stall.X).U16(stall.Y).U32(stall.Fee).U8(0);
+            .U16(stall.X).U16(stall.Y).U32(stall.Fee).U8(placementToken==ushort.MaxValue?(byte)1:(byte)2);
+        if(stall.Kind==EnchantStall)
+        {
+            writer.U8(checked((byte)stall.CardGrades.Count));
+            foreach(byte grade in stall.CardGrades)writer.U8(grade);
+        }
+        return writer.Bytes();
+    }
+    /// <summary>N531 摊位等级/卡片品级更新：kind / owner / level DSTR / kind3 追加品级列表。</summary>
+    public static byte[] StallUpdated(LocalExpertStallView stall)
+    {
+        var writer=new PacketWriter().U8(stall.Kind).U16(stall.Owner).U32(1).U8(stall.Grade);
         if(stall.Kind==EnchantStall)
         {
             writer.U8(checked((byte)stall.CardGrades.Count));
@@ -117,7 +128,7 @@ public static class LocalExpertJobPackets
     public static byte[] EnchanterRepaired()=>[1];
     public static byte[] GaveUp(uint gold,byte count)=>new PacketWriter().U8(1).U32(gold).U8(count).Bytes();
     public static byte[] Produced(uint item,uint quantity,uint successes,uint failed,byte experience)
-        =>new PacketWriter().U8(1).U8(1).U32(item).U32(quantity).U32(successes).U32(failed).U8(experience).Bytes();
+        =>new PacketWriter().U8(1).U8(1).U32(item).U32(quantity).U32(successes).U32(failed).U8(experience).Raw(new byte[13]).Bytes();
     // 成败、金币、U8、机器耐久、附魔师等级、最高卡片品级；等级变化时客户端把品级加入可用列表。
     public static byte[] Enchanted(bool success,uint gold,uint endurance,uint rank,uint cardGrade)
         =>new PacketWriter().U8(1).U8(success?(byte)1:(byte)0).U32(gold).U8(0).U32(endurance).U32(rank).U32(cardGrade).Bytes();
@@ -135,5 +146,7 @@ public static class LocalExpertJobPackets
         }
         return writer.Bytes();
     }
-    public static byte[] Rejected(ushort error=20)=>new PacketWriter().U8(0).U16(error).Bytes();
+    public static byte[] Rejected(ushort error=19)=>new PacketWriter().U8(0).U16(error).Bytes();
+    /// <summary>C238 的拒绝回包固定 16 字节；C593 等仍按 8 字节对齐。</summary>
+    public static byte[] RejectedProduce(ushort error=19)=>new PacketWriter().U8(0).U16(error).Raw(new byte[13]).Bytes();
 }

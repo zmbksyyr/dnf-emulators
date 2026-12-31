@@ -34,6 +34,21 @@ public static class LocalClassicRewards
         =>FormattableString.Invariant($"{Prefix(run)}:day:{LocalOculusEntryRules.Periods(now).Day}");
     public static string Weekly(LocalClassicRaidRun run,DateTimeOffset now,int n)
         =>FormattableString.Invariant($"{Prefix(run)}:week:{LocalRaid.WeeklyReceiptPeriod(now)}:{n}");
+    // prey.etc / fiendwar.etc 的 [WEEKLY CLEAR COUNT]，由 LocalDungeonCatalog.ClassicPrize 解析。
+    public static byte PreyWeeklyLimit {get;private set;}=2;
+    public static byte FiendwarWeeklyLimit {get;private set;}=2;
+    public static void SetWeeklyLimit(bool prey,long value)
+    {
+        if(value is <1 or >255)throw new InvalidDataException("Classic raid weekly clear limit is outside 1..255");
+        if(prey)PreyWeeklyLimit=(byte)value;else FiendwarWeeklyLimit=(byte)value;
+    }
+    public static byte WeeklyLimit(LocalClassicRaidRun run)=>run.Prey?PreyWeeklyLimit:FiendwarWeeklyLimit;
+    public static int NextWeeklyOrdinal(LocalClassicRaidRun run,LocalAssetsSnapshot assets,DateTimeOffset now)
+    {
+        int limit=WeeklyLimit(run);
+        for(int n=1;n<limit;n++)if(!assets.Receipts.ContainsKey(Weekly(run,now,n)))return n;
+        return limit;
+    }
 
     internal static (LocalRaidState,LocalCharacter,LocalAssetsSnapshot,long) Complete(LocalRaidState? raid,
         LocalDungeonState run,LocalCharacter actor,LocalAssetsSnapshot assets,string death,TimeProvider time,ImmutableArray<LocalAbaddonHistory> history)
@@ -86,7 +101,7 @@ public static class LocalClassicRewards
         assets=LocalReceiptAdditions.Append(assets,new(key,input,result));
         if(next.Finished)
         {
-            var slot=Weekly(next,now,assets.Receipts.ContainsKey(Weekly(next,now,1))?2:1);
+            var slot=Weekly(next,now,NextWeeklyOrdinal(next,assets,now));
             assets=LocalReceiptAdditions.Append(assets,new(slot,input,result));
             assets=LocalReceiptAdditions.Append(assets,new(Daily(next,now),input,result));
             if(!next.Single&&reward?.TrophyPool is {} pool)

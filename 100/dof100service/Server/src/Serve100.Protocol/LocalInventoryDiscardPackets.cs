@@ -81,7 +81,9 @@ public static class LocalInventoryDiscardPackets
         BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(1),(uint)message.Count);message.CopyTo(result,5);return result;
     }
     // The native consumer parses protobuf even when the common flag is zero.
-    public static byte[] Rejected()=>[0,0,0,4,0,0,0,8,0,24,0];
+    // 成品服差分（174）：C18 拒绝固定回 U16=0x0013 且 protobuf field3=0x13
+    // （三种拒绝原因都如此：物品规则不允许、空槽、非法 state）。
+    public static byte[] Rejected()=>[0,0x13,0,4,0,0,0,8,0,24,0x13];
     private static uint Varint(ReadOnlySpan<byte> bytes,ref int offset)
     {
         uint value=0;

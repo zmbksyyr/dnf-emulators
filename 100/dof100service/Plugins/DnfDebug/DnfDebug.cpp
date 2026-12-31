@@ -53,8 +53,8 @@
 #include <algorithm>
 #include "dnf100_plugin_api.h"
 
-#define DNFDEBUG_VERSION "v30"
-#define DNFDEBUG_VERSION_W L"v30"
+#define DNFDEBUG_VERSION "v32"
+#define DNFDEBUG_VERSION_W L"v32"
 // 同一份源码编两个 DLL：DnfAssist.dll（DNF_ASSIST，内辅：拾取/出售/分解/顺图，人人可用）和
 // DnfDebug.dll（秒杀等调试功能，客户端里有这个文件就加载）。各有自己的按钮、面板、ini 和日志。
 #ifdef DNF_ASSIST
@@ -1157,9 +1157,13 @@ static void rapid_poll_shared(void) {
         if (!g_rapid_shared) return;
     }
     if (g_rapid_shared->magic != RAPID_SHARED_MAGIC) return;
-    InterlockedExchange(&g_raw_ready, 1);
     LONG cur = g_rapid_shared->seq;
-    if (g_rapid_seq_seen == 0) { g_rapid_seq_seen = cur; return; }
+    // 刚启动时序号 0 是有效基线。只在首次连接时跳过旧事件，不能再丢掉下一次按下。
+    if (!InterlockedExchange(&g_raw_ready, 1)) {
+        g_rapid_seq_seen = cur;
+        log_line("rapid shared input ready");
+        return;
+    }
     LONG n = cur - g_rapid_seq_seen;
     if (n <= 0) return;
     if (n > 256) n = 256;
@@ -1169,8 +1173,8 @@ static void rapid_poll_shared(void) {
         unsigned vk = (unsigned)(ev & 0xff);
         bool down = (ev & 0x100) != 0;
         if (rapid_is_synth_echo(vk, down)) continue;
-        InterlockedExchange(&g_phys[vk], down ? 1 : 0);
-        if (down && g_game_hwnd && GetForegroundWindow() == g_game_hwnd) {
+        LONG held = InterlockedExchange(&g_phys[vk], down ? 1 : 0);
+        if (down && !held && g_game_hwnd && GetForegroundWindow() == g_game_hwnd) {
             if (vk == VK_RETURN) InterlockedExchange(&g_chat_suspend, g_chat_suspend ? 0 : 1);
             else if (vk == VK_ESCAPE) {
                 if (g_chat_suspend) InterlockedExchange(&g_chat_suspend, 0);
@@ -1188,7 +1192,7 @@ static bool rapid_ext_key(int vk) {
     }
     return false;
 }
-static void rapid_send_key(int vk, bool down) {
+static bool rapid_send_key(int vk, bool down) {
     AcquireSRWLockExclusive(&g_tok_lock);
     SynthTok& t = g_tok[g_tok_tail & 127];
     t.tick = GetTickCount(); t.vk = (unsigned char)vk; t.down = down ? 1 : 0;
@@ -1200,7 +1204,7 @@ static void rapid_send_key(int vk, bool down) {
     DWORD f = down ? 0 : KEYEVENTF_KEYUP;
     if (in.ki.wScan && rapid_ext_key(vk)) f |= KEYEVENTF_EXTENDEDKEY;
     in.ki.dwFlags = f;
-    SendInput(1, &in, sizeof(in));
+    return SendInput(1, &in, sizeof(in)) == 1;
 }
 // ---- 游戏内输入界面：成交/搜索等已知弹窗打开时暂停连发；其余输入框由文本框标志（+0xE37）和输入法组合判断 ----
 static const uint32_t RAPID_UI_FAST_IDS[] = { 325, 722, 1377, 1787, 1864 }; // 325 商店/数量框、722 拍卖行、其余为搜索等临时弹窗
@@ -1331,11 +1335,16 @@ static void rapid_tick(void) {
     for (int vk = 8; vk < 255 && !any; ++vk) any = keys[vk] != 0;
     static DWORD next_at[256], release_at[256], hold_since[256];
     static bool synth_down[256], seen_up[256], was_firing[256];
+    // 每次启动仅报告第一段持续连发的合成事件计数，不记录键名、键值或输入内容。
+    struct Burst { unsigned pressed, released, failed; };
+    static Burst bursts[256];
+    static bool reported;
     bool fg = game_foreground();
     bool op = ui::opened != 0;
-    bool cs = g_chat_suspend != 0;
-    bool ti = false;
     bool in_game = read_player() != 0;
+    // 选角用的回车不代表打开聊天，离开角色后也不保留上一个角色的聊天开关。
+    if (!in_game && g_chat_suspend) InterlockedExchange(&g_chat_suspend, 0);
+    bool cs = g_chat_suspend != 0;
     bool pause_ui = false;
     if (any && in_game && fg) { // 没启用任何键时不扫描内存和窗口
         rapid_ime_watch();
@@ -1353,14 +1362,18 @@ static void rapid_tick(void) {
         bool phys = g_raw_ready && (g_phys[vk] != 0);
         if (!phys) seen_up[vk] = true;
         bool firing = false;
-        if (!keys[vk]) {
-            if (synth_down[vk]) { rapid_send_key(vk, false); synth_down[vk] = false; }
-            next_at[vk] = 0; hold_since[vk] = 0;
-        } else if (!live || !phys) {
-            if (synth_down[vk]) { rapid_send_key(vk, false); synth_down[vk] = false; }
+        auto& burst = bursts[vk];
+        auto emit = [&](bool down) {
+            if (!rapid_send_key(vk, down)) ++burst.failed;
+            else if (down) ++burst.pressed;
+            else ++burst.released;
+            synth_down[vk] = down;
+        };
+        if (!keys[vk] || !live || !phys) {
+            if (synth_down[vk]) emit(false);
             next_at[vk] = 0; hold_since[vk] = 0;
         } else if (!seen_up[vk]) {
-            if (synth_down[vk]) { rapid_send_key(vk, false); synth_down[vk] = false; }
+            if (synth_down[vk]) emit(false);
             next_at[vk] = 0;
         } else {
             if (!hold_since[vk]) { hold_since[vk] = now ? now : 1; was_firing[vk] = false; }
@@ -1369,14 +1382,21 @@ static void rapid_tick(void) {
             } else {
                 firing = true;
                 if (synth_down[vk]) {
-                    if ((LONG)(now - release_at[vk]) >= 0) { rapid_send_key(vk, false); synth_down[vk] = false; }
+                    if ((LONG)(now - release_at[vk]) >= 0) emit(false);
                 } else if (!next_at[vk]) {
                     next_at[vk] = now + 40;
                 } else if ((LONG)(now - next_at[vk]) >= 0) {
-                    rapid_send_key(vk, true);
-                    synth_down[vk] = true; release_at[vk] = now + 20; next_at[vk] = now + 40;
+                    emit(true);
+                    release_at[vk] = now + 20; next_at[vk] = now + 40;
                 }
             }
+        }
+        if (was_firing[vk] && !firing) {
+            if (!reported && burst.pressed + burst.released + burst.failed >= 20) {
+                log_line("rapid burst ended: down=%u up=%u failed=%u", burst.pressed, burst.released, burst.failed);
+                reported = true;
+            }
+            burst = {};
         }
         was_firing[vk] = firing;
     }

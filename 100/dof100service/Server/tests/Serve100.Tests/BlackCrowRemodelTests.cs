@@ -13,6 +13,7 @@ internal static class BlackCrowRemodelTests
     {
         yield return("Black Crow C1854 paid preview, C1855 confirmation, stale receipts and master costs",Preview);
         yield return("Black Crow native preview, paid retry, confirmation, N14 and SQLite relogin",()=>Native(false));
+        yield return("Black Crow paid preview survives town position save before C1855",()=>Native(false,true));
         yield return("Black Crow C1856 light upgrade, C1854 three options, N14 order and SQLite relogin",()=>Native(true));
     }
 
@@ -59,8 +60,9 @@ internal static class BlackCrowRemodelTests
         var catalog=new Catalog();
         var items=new EquipmentCraftTests.Templates();
         LocalItemAsset Ring(LocalAssetsSnapshot s)=>s.Worn.Single(x=>x.Slot==21);
-        LocalEquipmentCraftPlan Make(LocalAssetsSnapshot s,byte mode,int draw=0)=>LocalEquipmentCraftRules.Plan(account,s,
-            new(1,LocalEquipmentCraftMethod.BlackCrowRemodel,3,21,8021,Mode:mode),catalog,items,draw);
+        LocalEquipmentCraftPlan Make(LocalAssetsSnapshot s,byte mode,int draw=0,long? preview=null)=>LocalEquipmentCraftRules.Plan(account,s,
+            new(1,LocalEquipmentCraftMethod.BlackCrowRemodel,3,21,8021,Mode:mode)
+                {BlackCrowPreviewRevision=mode==255?preview??s.Revision:0},catalog,items,draw);
         void Commit(LocalAssetsSnapshot s)
         {
             var hero=account.Selected! with {Revision=s.Revision+1};
@@ -77,6 +79,13 @@ internal static class BlackCrowRemodelTests
         Check.True(LocalItemRules.Same(Ring(before),Ring(rolled.Assets)));
         LocalEquipmentCraftRules.ValidateTransition(account,before,account.Selected!,rolled.Assets,catalog,items);
         Commit(rolled.Assets);
+        long paid=before.Revision;
+        Check.Throws<InvalidDataException>(()=>Make(before,255,preview:paid+1));
+        var ring=Ring(before);
+        LocalAssetsSnapshot Swap(LocalItemAsset other)=>LocalItemRules.WithItems(before,
+            LocalItemRules.All(before).Select(i=>i.InstanceId==ring.InstanceId?other:i));
+        Check.Throws<InvalidDataException>(()=>Make(Swap(ring with {InstanceId=Guid.NewGuid()}),255));
+        Check.Throws<InvalidDataException>(()=>Make(Swap(ring with {Attributes=ring.Attributes with {ChangeAbility=4}}),255));
         Check.Throws<InvalidDataException>(()=>Make(before,255,600000));
         var accepted=Make(before,255);
         Check.Equal(1u,Ring(accepted.Assets).Attributes.ChangeAbility);
@@ -84,6 +93,7 @@ internal static class BlackCrowRemodelTests
         LocalEquipmentCraftRules.ValidateTransition(account,before,account.Selected!,accepted.Assets,catalog,items);
         Commit(accepted.Assets);
         Check.Throws<InvalidDataException>(()=>Make(before,255));
+        Check.Throws<InvalidDataException>(()=>Make(before,255,preview:paid));
         var master=Make(before,1);
         Check.Equal(0L,master.Assets.Gold);
         Check.Equal(4u,Ring(master.Assets).Attributes.ChangeAbility);
@@ -109,7 +119,7 @@ internal static class BlackCrowRemodelTests
         return rows;
     }
 
-    private static async Task Native(bool light)
+    private static async Task Native(bool light,bool move=false)
     {
         var f=await QuestCinematicTests.Fixture.Create(light?"black-crow-native-light":"black-crow-native");
         await f.Save(f.Account.Selected! with {Level=100});
@@ -200,6 +210,14 @@ internal static class BlackCrowRemodelTests
             Check.Equal(0u,paid.Worn.Single(i=>i.InstanceId==ring).Attributes.ChangeAbility);
             await Send(1854,1,request,1854);
             Check.Equal((byte)0,frames[0].Body[0]);
+            if(move)
+            {
+                var position=await session.SubmitAsync(new LocalPositionCommand(451,235,1));
+                Check.Equal("PositionSaved",position.Status);
+                Check.True(session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision>paid.Revision);
+                await Send(1855,2,[16,0,..BitConverter.GetBytes(8016u)],1855);
+                Check.Equal((byte)0,frames[0].Body[0]);
+            }
             await Send(1855,2,request[1..7],1855,14,2);
             Check.Bytes([1],frames[0].Body);
             Check.Equal(156,frames[1].Body.Length);

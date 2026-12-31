@@ -398,11 +398,15 @@ internal static class DungeonCommerceTests
         await Reject(buy with {Npc=1001},f.Context());await Reject(buy with {Shop=1001},f.Context());
         await Reject(buy with {Template=999},f.Context());
         foreach(var command in new LocalCommerceCommand[]{new LocalSellCommand(31,1000,1001,[new(0,10,2)]),
-            new LocalCashBuyCommand(32,99),new LocalMailReadCommand(),new LocalMailClaimCommand(33,[1]),
+            new LocalMailReadCommand(),new LocalMailClaimCommand(33,[1]),
             new LocalDisassembleCommand(34,0,ushort.MaxValue,1000,[9])})await Reject(command,f.Context());
         var old=await f.Commerce.ExecuteAsync(buy,f.Context(session:Guid.NewGuid()),default);
         Check.True(old.Outcome is LocalCommerceOutcome {Result:LocalCommerceStatus.LeaseLost});Check.True(old.Prepared is null);
         Check.Equal(saved,Facts(f.Database));Check.True(ReferenceEquals(run,f.Run));
+        // 副本内点券商城不再因城镇门禁被拒；余额/商品校验仍由商城自身规则负责。
+        var dungeonCash=await f.Execute(new LocalCashBuyCommand(32,99));
+        Check.True(dungeonCash.Reason!="Commerce requires a ready town or qualified dungeon merchant",
+            $"Dungeon cash purchase should pass the location gate: {dungeonCash.Result} {dungeonCash.Reason}");
         Check.Equal(LocalCommerceStatus.Bought,(await f.Execute(buy)).Result);
         // An ImmediateReplay from a foreign scene (including the legacy empty
         // scope) cannot suppress another authorized transaction with equal seq.

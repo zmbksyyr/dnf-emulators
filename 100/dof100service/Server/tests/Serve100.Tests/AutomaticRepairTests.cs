@@ -22,6 +22,7 @@ internal static class AutomaticRepairTests
         yield return("Automatic repair native7B and service897 expiry U8 usage reserved fields day boundary",Wire);
         yield return("Automatic repair purchase quota repair one transaction forged plans rollback and cold restore",Storage);
         yield return("Automatic repair native23 handler repair then service897 and immediate repeat no extra quota",Handler);
+        yield return("Automatic repair only covers worn and quickbar equipment like the oracle",Scope);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Actual100 automatic repair SKU100817 seven day service6 daily6 and complete source",Actual);}
@@ -50,6 +51,10 @@ internal static class AutomaticRepairTests
         {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
         var worn=LocalItemRules.WithItems(f.Assets,LocalItemRules.All(f.Assets).Select(row=>row.Template.TemplateId==30?row with {Location=3,Slot=14}:row));
         using(var write=await f.Store.PrepareAssetsAsync(f.Account,f.Assets,worn,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        // 第二件装备放到快捷栏 3，代表 C23 自动修复覆盖的快捷栏装备。
+        var quick=LocalItemRules.WithItems(f.Assets,LocalItemRules.All(f.Assets).Select(row=>row.Template.TemplateId==20?row with {Location=0,Slot=3}:row));
+        using(var write=await f.Store.PrepareAssetsAsync(f.Account,f.Assets,quick,default))
         {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
         var buy=new LocalPremiumPurchase([new(100817,0,255,255)],now);
         var plan=LocalPremiumRules.Plan(f.Account,f.Assets,buy,c);
@@ -103,6 +108,20 @@ internal static class AutomaticRepairTests
         Check.Equal((byte)1,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.CharacterServices.Slot6);
         string facts=f.Facts();frames.Clear();await handler.HandleAsync(packet,context,default);Check.Equal(facts,f.Facts());
         Check.True(frames.All(p=>p.Opcode!=897));Check.Equal((byte)1,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.CharacterServices.Slot6);
+    }
+    private static async Task Scope()
+    {
+        var(f,c,now)=await Create();
+        // 普通背包中的受损装备不属于自动修复范围（参考服只修穿戴与快捷栏 3..8）。
+        var bag=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],[new LocalAssetGrant(EquipmentRepairTests.Template(20),1,new(77,10))],new());
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,bag,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        var bagItem=LocalItemRules.All(f.Assets).Single(row=>row.Location==0&&!LocalItemQuickSlots.Slot(row.Slot)&&row.Template.Kind!=LocalItemKind.Stackable);
+        Check.True(bagItem.Attributes.Durability<bagItem.Template.MaximumDurability);
+        var plan=LocalAutomaticRepairRules.Plan(f.Account,f.Assets,new(30),null,c,now);
+        Check.Equal(2,plan.Targets.Length);
+        Check.True(!plan.Targets.Contains(bagItem.InstanceId));
+        Check.Equal(bagItem.Attributes.Durability,LocalItemRules.All(plan.Assets).Single(row=>row.InstanceId==bagItem.InstanceId).Attributes.Durability);
     }
     private static Task Actual()
     {

@@ -26,7 +26,8 @@ public sealed record LocalGmSelection(Guid Owner,string Account,ushort Character
 public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog quests,Func<uint,LocalItemTemplate?> items,
     LocalGmPolicy playerPolicy,ICommandExecutor inner,Func<uint,LocalGiftSpecialProduct?>? specialItems=null,
     Func<uint,LocalGmApcDefinition?>? apcs=null,bool delegatedCombat=false,Func<DateTimeOffset>? clock=null,
-    ILocalProgressionCatalog? progression=null,ILocalSkillCatalog? skills=null) : ICommandExecutor
+    ILocalProgressionCatalog? progression=null,ILocalSkillCatalog? skills=null,
+    Func<uint,ImmutableArray<byte>?>? enchantLevels=null) : ICommandExecutor
 {
     public ILocalSelfLoopStore? SelfLoop {get;init;}
     public const string Source="GameMaster",Version="AuthorizedLocalGm/v1";
@@ -90,7 +91,7 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
             return await LocalGmItemRules.OnlineAsync(store,policy,delete.Account,delete.Character,context,
                 (storage,current,held)=>LocalGmDeleteMailRules.ExecuteAsync(storage,null,current,held,delete,token),token);
         if(command is LocalGmWebValueCommand web)
-            return await LocalGmWebValues.ExecuteAsync(store,policy,progression,skills,quests,items,web,context,token);
+            return await LocalGmWebValues.ExecuteAsync(store,policy,progression,skills,quests,items,web,context,token,enchantLevels);
         if(command is LocalGmWisdomSupplyCommand supply)
             return await LocalGmWisdomSupplyExecution.ExecuteAsync(store,policy,items,supply,context,token);
         if(command is LocalGmWalletCommand wallet)
@@ -98,7 +99,7 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
         if(command is LocalGiftMailCommand giftMail)
             return await LocalGiftMailExecution.ExecuteAsync(store,items,giftMail,context,token);
         if(command is LocalGmMailGrantCommand mail)
-            return await LocalGmMailExecution.ExecuteAsync(store,policy,items,mail,context,token);
+            return await LocalGmMailExecution.ExecuteAsync(store,policy,items,mail,context,token,enchantLevels);
         if(command is LocalGmCeraGrantCommand cera)
             return await LocalGmCeraExecution.ExecuteAsync(store,policy,cera,context,token);
         if(command is LocalGmLevelGrantCommand or LocalGmExperienceGrantCommand or LocalGmSetSpCommand or LocalGmSetTpCommand

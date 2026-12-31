@@ -71,7 +71,11 @@ public static class LocalWeiyangCraftPackets
         if(body.Length<8||body[0]!=47||body[7] is <1 or >56)
             throw new ProtocolException("Invalid Weiyang disassembly list or count");
         int length=8+2*body[7];
-        RequireLength(body,length,(length+15)&~15);
+        // C26 与普通装备共用 56 槽数组，实际个数由第 8 字节给出。
+        // 保留末项为 0 的真实槽号，声明范围以外只允许零填充。
+        if((body.Length!=length&&body.Length!=((length+7)&~7)&&body.Length!=((length+15)&~15)
+            &&body.Length is not (120 or 128))||body[length..].IndexOfAnyExcept((byte)0)>=0)
+            throw new ProtocolException("Invalid Weiyang disassembly body length or padding");
         var reader=new PacketReader(body[..length]);
         byte list=reader.U8();
         ushort tool=reader.U16();

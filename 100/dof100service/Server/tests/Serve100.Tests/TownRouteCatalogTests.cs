@@ -404,8 +404,9 @@ internal static partial class TownRouteCatalogTests
     // the catalog; no second production PVF load is hidden inside this helper.
     internal static Task ValidateActualResources(LocalTownRoutes routes)
     {
-        Check.Equal(95, routes.TownCount); Check.Equal(473, routes.DeclaredAreaCount); Check.Equal(468, routes.Prepare());
-        Check.Equal(618, routes.ResourceProbes.Length);
+        Check.Equal(96, routes.TownCount); Check.Equal(478, routes.DeclaredAreaCount); Check.Equal(473, routes.Prepare());
+        // Town 133 shares the room map with town 132 and adds four route maps.
+        Check.Equal(629, routes.ResourceProbes.Length);
         foreach(ushort quest in new ushort[]{12353,12363})
         {
             var resident=Character(100,quest) with {Town=92,Area=0,X=800,Y=169};
@@ -416,8 +417,14 @@ internal static partial class TownRouteCatalogTests
         Check.True(!routes.AllowsTransition(Character(100),Point(92,0),routes.RoomEntryPoint));
         CheckMiangTransfer(routes);
         CheckNormalRaidTransfer(routes);
-        Check.Equal(518, routes.ResourceProbes.Count(probe => probe.Path.EndsWith(".map", StringComparison.OrdinalIgnoreCase)));
-        Check.Equal(95, routes.ResourceProbes.Count(probe => probe.Path.EndsWith(".twn", StringComparison.OrdinalIgnoreCase)));
+        var maps=routes.ResourceProbes.Where(probe=>probe.Path.EndsWith(".map",StringComparison.OrdinalIgnoreCase)).ToArray();
+        static bool Display(string path)=>path.Equals("map/common/(r)gate_seria.map",StringComparison.OrdinalIgnoreCase)
+            ||path.StartsWith("CommonMap/Town/210527_OzmaRaid/",StringComparison.OrdinalIgnoreCase)
+            ||path.EndsWith("/(r)Gate_dnfaos.map",StringComparison.OrdinalIgnoreCase)
+            ||path.EndsWith("/DecisionsUntoDestiny2.map",StringComparison.OrdinalIgnoreCase);
+        Check.Equal(522,maps.Count(p=>!Display(p.Path)));
+        Check.Equal(6,maps.Count(p=>Display(p.Path)));
+        Check.Equal(96, routes.ResourceProbes.Count(probe => probe.Path.EndsWith(".twn", StringComparison.OrdinalIgnoreCase)));
         Check.True(routes.DeclaredRouteCount > 800, "Whole catalog retains ordinary, animated and phase declarations");
         var character = Character(100, 3156, 3159, 3161, 3223, 3248, 3280, 3616, 3194, 3332);
         foreach(var (town,area) in new (ushort,ushort)[]{(11,2),(39,5),(40,4)})
@@ -448,7 +455,7 @@ internal static partial class TownRouteCatalogTests
         File.WriteAllText(System.IO.Path.Combine(Program.Work, "actual-town-catalog.json"), JsonSerializer.Serialize(new
         {
             Mode = "ActualReadonlyTownCatalog", Program.Build, routes.TownCount, routes.DeclaredAreaCount,
-            PreparedBaseAreas = routes.Prepare(), routes.DeclaredRouteCount, ReadMapCount = 507,LoginAreas=loginAreas,LoginTowns=loginTowns.Count,
+            PreparedBaseAreas = routes.Prepare(), routes.DeclaredRouteCount, ReadMapCount = maps.Length,LoginAreas=loginAreas,LoginTowns=loginTowns.Count,
             routes.ResourceProbes, routes.CatalogGaps, ClientUI = "NOT_OBSERVED", Collision = "NOT_OBSERVED"
         }, new JsonSerializerOptions { WriteIndented = true }));
         return Task.CompletedTask;

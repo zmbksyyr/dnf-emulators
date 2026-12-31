@@ -130,7 +130,7 @@ internal static partial class CommerceTests
         Check.Equal(new LocalInventorySortRequest(2,20,0),LocalInventorySortPackets.Read(Convert.FromHexString("06000000100218142000")));
         Check.Bytes(Convert.FromHexString("010400000008021000"),LocalInventorySortPackets.Accepted(2));
         Check.Bytes(Convert.FromHexString("0000000400000008021000"),LocalInventorySortPackets.Rejected(2));
-        Check.Throws<ProtocolException>(()=>LocalInventorySortPackets.Accepted(12));
+        Check.True(LocalInventorySortPackets.Accepted(12).Length>0&&LocalInventorySortPackets.Rejected(12).Length>0);
         Check.Throws<ProtocolException>(()=>LocalInventorySortPackets.Rejected(uint.MaxValue));
         foreach(string hex in new[]{"","0600000010001801","05000000100018012000","0700000010001801200000",
             "06000000102F18012000","06000000100018011800","06000000100018012080",

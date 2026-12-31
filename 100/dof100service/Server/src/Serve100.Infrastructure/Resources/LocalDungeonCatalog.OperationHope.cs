@@ -84,9 +84,10 @@ public sealed partial class LocalDungeonCatalog
             int length=(int)values[i+1];
             if(values.AsSpan(i+2,length).Contains((long)LocalOperationHope.Dungeon))
             {
-                if(length!=1||values[i]!=0||values[i+3]!=LocalOperationHope.DailyLimit||values[i+4]!=0
-                    ||values[i+5]!=LocalOperationHope.WeeklyLimit)
+                if(length!=1||values[i]!=0||values[i+4]!=0)
                     throw new InvalidDataException("Operation Hope entry limits changed");
+                // 日/周次数取 PVF 原值，改表即可生效（上限为原生 U8 上限 255）。
+                LocalOperationHope.SetEntryLimits(values[i+3],values[i+5]);
                 found++;
             }
             i+=length+5;
