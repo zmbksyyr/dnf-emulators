@@ -1,6 +1,6 @@
 # 发布版 V · GM 操作说明与已知问题
 
-- 适用：`1227ACT8开源（发布版V）`（客户端 = 原版 `DNF.exe` + `version.dll` + `d3d8.dll`；服务端 = 单文件 exe（VanillaEdition））
+- 适用：`1228晚ACT8开源（发布版V）`（客户端 = 原版 `DNF.exe` + `version.dll` + `d3d8.dll`（纯透传代理，原版显示行为）；服务端 = 单文件 exe（VanillaEdition））
 - 服务端基线：`Server\60ACT8.Server.exe` 55,576,917 B，md5 `309D7A088C00EB04559C2FE532FA71EE`（2026-12-28 6号DBDS1227：Citris60→60ACT8 改名 → 移除 QoL 时装分解/宠物转化 → 新增玩家注册口 → 网页GM 远程口令/注册接口后重建，VanillaEdition）
 - 交付态数据库：`Server\runtime\dnf_60act8.sqlite`（原 `dnf_citris60.sqlite` 改名；**全新空库** accounts=0 / characters=0——2026-12-28 已清除测试号 TEST / TESTHERO 及全部角色数据；720,896 B，md5 `5A3D5C6D6E065BA466BA307B41804A35`）
 - 本文件覆盖：启动方式、GM 开启与指令、控制口/WebGM、游戏内常用 GM 流程、已知问题（F1'–F6'）与未覆盖项、交付复核清单
@@ -81,7 +81,7 @@ V 版 `server.ini` 中 `pvp_any_channel=1`，普通频道即可组队/开决斗�
 
 若不符合上述顺序，日志可见 `party entry snapshot rejected why=member-area` 或 `left party before auto-relocate`，结果是队长单人进本。
 
-## 6. 游戏内常用操作坐标（656×519 客户区，窗口位置以 普通登录器/默认窗口化 为准）
+## 6. 游戏内常用操作坐标（640×480 客户区；#13 后窗口/全屏均为 640×480 无边框，原版显示行为）
 
 | 操作 | 坐标（窗口客户区） |
 |---|---|
@@ -163,7 +163,7 @@ V 版 `server.ini` 中 `pvp_any_channel=1`，普通频道即可组队/开决斗�
 | F5' | 环境 | 非游戏问题 | 若 Windows「资讯和兴趣」浮层（`SearchApp.exe`）抢占前台，自动化截图/点击会落到浮层上；结束该进程即可恢复 |
 | F6' | 测试操作 | **已闭环（s340）** | 游戏内发信此前失败是自动化点错框（点到正文而非收件人）；修正后 UI 寄信全链路通过，服务端协议级带金币寄信也通过。非 V 版功能缺陷 |
 | — | 未覆盖 | 待补 | ① 游戏内 UI 带附件/带金币寄信；② PvP 其余模式与真实按键整局；③ 高难 30 分钟以上长时连刷 soak；④ 拍卖行/好友/公会在 V 版点验；⑤ 3–4 人组队与掉线重连 |
-| — | 原版边界 | 预期 | 客户端为原版 `DNF.exe`（已去 29 字节活动页 URL 补丁）+ `version.dll`（加载器 + 字库补字）+ `d3d8.dll`（窗口化）；105 度管家、MOD 开关、隐藏副本、骑士源助力等非原版功能在 V 版中不存在；活动仅原版 23 项 |
+| — | 原版边界 | 预期 | 客户端为原版 `DNF.exe`（已去 29 字节活动页 URL 补丁）+ `version.dll`（加载器 + 字库补字）+ `d3d8.dll`（纯透传代理，不再强制窗口化或改写窗口样式）；105 度管家、MOD 开关、隐藏副本、骑士源助力等非原版功能在 V 版中不存在；活动仅原版 23 项 |
 
 ## 10. 交付前复核清单（建议每次发布前执行）
 
@@ -171,7 +171,7 @@ V 版 `server.ini` 中 `pvp_any_channel=1`，普通频道即可组队/开决斗�
    - `Server\60ACT8.Server.exe` = md5 `309D7A088C00EB04559C2FE532FA71EE`（55,576,917 B）
    - `Client\DNF.exe` = `086E16E7F32A67895A72FB08A8172C85`（23,119,224 B）
    - `Client\version.dll` = `86D841B16DCCB7DE4A8023477121408E`（87,206 B）
-   - `Client\d3d8.dll` = `97AEA4971F8575DE1943924DA8882FB6`（51,570 B）
+   - `Client\d3d8.dll` = `8B6B1C276B816B91AC516DEDB505287D8C336F806E21EDF0C4595CB6715E8D0A`（44,738 B，PR #13 纯透传版）
    - `Server\runtime\Script.pvf` = `0847414E647863B8CD9D4D6013AFF0E3`（94,581,572 B）
    - `Server\runtime\dnf_60act8.sqlite` = 空库 md5 `5A3D5C6D6E065BA466BA307B41804A35`（720,896 B；交付前以当前库为准）
    - `普通登录器\ACT8普通登录器.exe` = md5 `6918340815321FD73D38264BE72D5D3B`（83,456 B，玩家版）
