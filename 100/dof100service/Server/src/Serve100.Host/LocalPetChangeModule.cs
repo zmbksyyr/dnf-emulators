@@ -16,6 +16,13 @@ public static class LocalPetChangeModule
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
+            // 走到这里时所有候选长度都已试过，格式不符也要应答，窗口才不会一直等待。
+            if(packet.Body.Length!=LocalPetChangePackets.RequestLength)
+            {
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,LocalPetChangePackets.Opcode,packet.Sequence,
+                    LocalEquipmentCraftPackets.Rejected(19)),token);
+                return new("LocalPetChangeInvalid");
+            }
             var request=LocalPetChangePackets.Read(packet.Body);
             if(request.List==0)
             {

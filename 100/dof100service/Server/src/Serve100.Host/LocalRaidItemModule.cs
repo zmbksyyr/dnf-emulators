@@ -49,7 +49,19 @@ public static class LocalRaidItemModule
         public bool Accepts(WirePacket packet)=>inner is not IBodyProbe probe||probe.Accepts(packet);
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
-            var request=Parse(packet.Opcode,packet.Sequence,packet.Body);
+            LocalRaidItemCommand? request;
+            // 这三个协议的候选长度都已由探测器试过，格式不符也要应答，窗口才不会一直等待。
+            try{request=Parse(packet.Opcode,packet.Sequence,packet.Body);}
+            catch(ProtocolException ex) when(packet.Opcode is QuestEpic or SealCage or FallenGear)
+            {
+                await Send(1,packet.Opcode,packet.Opcode switch
+                {
+                    QuestEpic=>QuestEpicReply(0,7),
+                    FallenGear=>LocalEquipmentCraftPackets.Rejected(3),
+                    _=>LocalEquipmentCraftPackets.Rejected(20)
+                });
+                return new("LocalRaidItemInvalid",ex.Message);
+            }
             if(request is null)return await inner!.HandleAsync(packet,context,token);
             var effect=await context.Session.SubmitAsync(request,token);
             var result=effect.Outcome as LocalRaidItemOutcome??throw new ProtocolException("Raid item action omitted its result");

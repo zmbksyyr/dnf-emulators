@@ -677,7 +677,7 @@ public sealed class TcpServer : IAsyncDisposable
                                 break;
                             }
                             // 原生补零长度猜短了：只在没发出任何包、会话状态未变时换下一个候选长度重试，不会重复执行。
-                            catch(ProtocolException retryEx) when(unprobed.Count>0&&Volatile.Read(ref _dispatchQueuedPackets)==0&&ReferenceEquals(before,_session.Snapshot))
+                            catch(ProtocolException retryEx) when(unprobed.Count>0&&Volatile.Read(ref _dispatchQueuedPackets)==0&&before.SameState(_session.Snapshot))
                             {
                                 await Trace(raw,"NativeLengthRetry",retryEx.Message,payload:payload);
                                 (raw,packet)=unprobed.Dequeue();
@@ -695,7 +695,7 @@ public sealed class TcpServer : IAsyncDisposable
                         // 已登录玩家点到我们看不懂的功能时只忽略这一个请求，不踢下线。封包本身已正确解码，
                         // 且没有回过包、会话状态没变，才算没有副作用；短时间内反复出错仍然断开。
                         if(untouched is not null&&_native?.Ready==true&&Volatile.Read(ref _dispatchQueuedPackets)==0
-                            &&ReferenceEquals(untouched,_session.Snapshot)&&untouched.Get<Serve100.Game.LocalAccountSnapshot>() is not null
+                            &&untouched.SameState(_session.Snapshot)&&untouched.Get<Serve100.Game.LocalAccountSnapshot>() is not null
                             &&IgnoredRequestBudget.Recoverable(ex.Message)&&_ignored.Allow())continue;
                         Cancel();return;
                     }

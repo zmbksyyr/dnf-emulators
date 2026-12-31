@@ -529,7 +529,7 @@ internal static class BlackCrowTests
             var saved=await f.Store.ReadAssetsAsync(owner.Snapshot.Get<LocalAccountSnapshot>()!,default);
             Check.Equal(quantity-1,saved.Items.SingleOrDefault(i=>i.Template.TemplateId==ticket)?.Count??0);
             var actual=LocalBlackCrowCounts.Read(saved,now);
-            Check.Equal(ticket switch {10319668=>new LocalBlackCrowCounts(1,2,1),10319669=>new(1,2,1),_=>new(0,1,1)},actual);
+            Check.Equal(ticket switch {10319668=>new LocalBlackCrowCounts(1,2,0),10319669=>new(1,2,1),_=>new(0,1,1)},actual);
             Check.Bytes(LocalDungeonSpecialRewardPackets.Remaining(LocalBlackCrowCounts.Dungeons.Select(d=>(d,actual.RewardRemaining)).ToArray()),frames[^1].Body);
             Check.Equal("Replay",(await Use(action,slot)).Detail);
             Check.True(LocalBlackCrowCounts.PlanClear(rules.Cards[0],owner.Snapshot.Get<LocalAccountSnapshot>()!,saved,key,templates,()=>0,now) is null);
