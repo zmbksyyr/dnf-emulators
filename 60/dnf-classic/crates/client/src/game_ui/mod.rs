@@ -207,6 +207,7 @@ impl GameUi {
         assets.mount("npc-skill-resources.json")?;
         assets.mount("town-guide-resources.json")?;
         assets.mount("quest-dialog-resources.json")?;
+        assets.mount("class-change-video-resources.json")?;
         assets.mount("quest-slot-resources.json")?;
         assets.mount("quest-selection-resources.json")?;
         assets.mount("item-info-resources.json")?;
@@ -276,6 +277,10 @@ impl GameUi {
         }
         if !result {
             scene.items.reserved = self.reserved_mail_item(assets)?;
+            // 移动端在地图和操作栏之间画原插图，左右翻转时都给技能环、攻击键和摇杆留出前景。
+            if scene.touch_controls && let Some(battle) = dungeon {
+                battle.draw_skill_cutscene(scene, assets)?;
+            }
         }
         scene.hud_layout.first = scene.states.len();
         #[cfg(not(mobile_platform))]
@@ -320,7 +325,7 @@ impl GameUi {
         }
         // 常驻场景面板在快捷栏上方，聊天、可移动窗口和模态对话框继续按原次序接收输入。
         resident(scene, assets, font)?;
-        if let Some(battle) = dungeon {
+        if !scene.touch_controls && let Some(battle) = dungeon {
             battle.draw_skill_cutscene(scene, assets)?;
         }
         self.chatting.build(scene, assets, font)?;
@@ -576,6 +581,9 @@ impl GameUi {
     /// 公共控件事件交给所属窗口；页签状态保存在窗口实例中，地图重建不会重置选择。
     pub fn events(&mut self, events: &[UiEvent], scene: &Scene, assets: &Assets) -> Result<bool> {
         if self.npc_dialog.is_some() {
+            if let Some(changed) = self.class_change_video_events(events, scene) {
+                return Ok(changed);
+            }
             if let Some(handle) = self.manager.find(WindowKind::Popup(129)) {
                 for e in events {
                     if matches!(e.kind, EventKind::Clicked)

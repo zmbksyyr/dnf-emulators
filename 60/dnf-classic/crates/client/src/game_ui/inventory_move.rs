@@ -12,6 +12,9 @@ use dnf_protocol::{
     inventory::{EQUIPMENT_SLOTS, QUICK_ITEM_SLOTS, equipment_bag_slot},
 };
 
+#[cfg(test)]
+mod gunner_switch;
+
 /// A42FAF 和 449CC4 共用设置表的六个快捷物品动作。
 pub(super) const ITEM_ACTIONS: std::ops::Range<usize> = 32..38;
 
@@ -220,7 +223,7 @@ impl GameUi {
             }
             if dungeon.is_none() || player.runtime.hp.dead
                 || !assets.equipped_catalog()?.1.stackables.get(&cell.id)
-                    .is_some_and(|s| s.usable_in_dungeon(cell.id, player.runtime.level.into(), dnf_game::inventory::unix_seconds()))
+                    .is_some_and(|s| s.usable_in_room(cell.id, player.runtime.level.into(), dnf_game::inventory::unix_seconds(),player.skill_environment.tower_consumables_only))
             {
                 return Ok(None);
             }
@@ -241,6 +244,11 @@ impl GameUi {
                 .system_notice(16, assets.strings.getStr(0x19e)?.to_owned());
             player.runtime.resources.alert();
             player.runtime.resources.cool_time_failure();
+            return Ok(None);
+        }
+        // 488CB0…488CF0 在部位冷却之后检查当前动作，主动穿入、替换和卸下共用此入口。
+        if dungeon.is_some() && !player.can_change_equipment(equipped.slot) {
+            self.chatting.system_notice(16, assets.strings.getStr(0x19f)?.to_owned());
             return Ok(None);
         }
         Ok(command)

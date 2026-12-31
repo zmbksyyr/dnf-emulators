@@ -18,7 +18,7 @@ CREATE TABLE account_currency (
 CREATE TABLE characters (
     character_id BIGINT PRIMARY KEY AUTO_INCREMENT,
     account_id BIGINT NOT NULL,
-    slot_index BIGINT NOT NULL CHECK(slot_index BETWEEN 0 AND 15),
+    slot_index BIGINT NOT NULL CONSTRAINT characters_slot_capacity CHECK(slot_index BETWEEN 0 AND 19),
     name VARCHAR(255) NOT NULL UNIQUE,
     job BIGINT NOT NULL CHECK(job BETWEEN 0 AND 5),
     level BIGINT NOT NULL DEFAULT 1,
@@ -41,6 +41,23 @@ CREATE TABLE game_options (
     settings BLOB CHECK(length(settings)=84),
     `keys` BLOB CHECK(length(`keys`)=130),
     FOREIGN KEY (account_id) REFERENCES accounts (account_id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE tower_records (
+    character_id BIGINT NOT NULL,
+    dungeon BIGINT NOT NULL,
+    floor BIGINT NOT NULL,
+    milliseconds BIGINT NOT NULL,
+    PRIMARY KEY(character_id,dungeon),
+    FOREIGN KEY (character_id) REFERENCES characters (character_id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE tower_reward_runs (
+    run BIGINT PRIMARY KEY AUTO_INCREMENT,
+    character_id BIGINT NOT NULL,
+    dungeon BIGINT NOT NULL,
+    awarded BIGINT NOT NULL DEFAULT 0,
+    FOREIGN KEY (character_id) REFERENCES characters (character_id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
 CREATE TABLE dungeon_permissions (

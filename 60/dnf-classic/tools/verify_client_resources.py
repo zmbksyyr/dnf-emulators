@@ -17,8 +17,8 @@ MAGE_IMAGES = ('mage', 'elementalist', 'summoner', 'battle-mage', 'witch')
 DUNGEON_IMAGE_SUPPLEMENTS = ('dungeon-fortress', 'dungeon-charnak', 'dungeon-antberr', 'dungeon-gbl',
                               *MAGE_IMAGES)
 # 这些清单在选角、战斗和界面入口直接加载。独立校验，不改变旧地图生成器的去重范围。
-SKILL_GROUPS = ('gunner-skill', 'gunner-spitfire', 'at_spitfire', 'gunner-launcher', 'at_launcher', 'gunner-ranger-shot', 'at_ranger_dance', 'gunner_ranger_rapid', 'gunner-ranger-awakening', 'gunner-mechanic', 'at_mechanic', 'gunner-ranger-hawk', 'at_ranger_sonic', 'at_ranger', 'fighter-skill', 'nen-skill', 'striker-skill', 'grappler', 'brawler-skill')
-EXTRA_IMAGES = (*SKILL_GROUPS, 'ghost', 'grappler-storm', 'counted-gauge', 'pvp-90cn')
+SKILL_GROUPS = ('priest_common', 'priest_awakening', 'crusader-blessings', 'priest-protection', 'priest_monk', 'crusader-attacks', 'priest_area', 'exorcist', 'gunner-skill', 'gunner-spitfire', 'at_spitfire', 'gunner-launcher', 'at_launcher', 'gunner-ranger-shot', 'at_ranger_dance', 'gunner_ranger_rapid', 'gunner-ranger-awakening', 'gunner-mechanic', 'at_mechanic', 'gunner-ranger-hawk', 'at_ranger_sonic', 'at_ranger', 'fighter-skill', 'nen-skill', 'striker-skill', 'grappler', 'brawler-skill')
+EXTRA_IMAGES = (*SKILL_GROUPS, 'ghost', 'grappler-storm', 'passive-special', 'bloodcolumn', 'counted-gauge', 'pvp-90cn')
 # 只复用进入房间时实际挂载的清单。其他场景的同名 IMG 不能代替这里的依赖。
 DUNGEON_IMAGES = ('town', 'town-area', 'town-object', 'town-player', 'game-ui', 'ui', 'job',
                   'dungeon', 'dungeon-maps', 'dungeon-room-edges', 'dungeon-monsters', 'dungeon-monster-actions', 'dungeon-monster-objects',
@@ -285,6 +285,7 @@ def verify(root, *, windows=False):
                 'Script.pvf', 'ChannelScript.pvf', 'native/ui-numbered-override.str'}
     required.update(f'{name}-resources.json' for name in DUNGEON_IMAGES)
     required.update(f'{name}-resources.json' for name in EXTRA_IMAGES)
+    required.update(('class-change-video-resources.json', 'class-change-videos.json', 'class-change-video-audio.json'))
     required.update(f'{name}-audio.json' for name in SKILL_GROUPS)
     required.add('gunner-mechanic-spirit-audio.json')
     required.update(f'{name}.json' for name in DUNGEON_AUDIO)

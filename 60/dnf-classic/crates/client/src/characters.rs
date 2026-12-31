@@ -29,7 +29,7 @@ use anyhow::{Context, Result, ensure};
 pub(crate) use config::CNRDConfigFile;
 use dnf_game::dungeon::{DungeonEntry, LoadingValues, MapCatalog};
 use dnf_protocol::{
-    Character, Client, Frame,
+    Character, Client, Frame, MAX_CHARACTERS,
     production::{Production, ProductionReply},
     dungeon::{self, SelectDungeon, SelectDungeonReply},
 };
@@ -43,6 +43,9 @@ use std::{
     sync::mpsc::{self, Receiver, Sender},
     time::{Duration, Instant},
 };
+
+/// 选角页保持原有两行四列，以名册容量计算末页的首行。
+const ROSTER_LAST_SCROLL: usize = MAX_CHARACTERS.div_ceil(4).saturating_sub(2);
 
 /// 同一频道的公开身份可能早于换装。场景角色用 USERINFO 1 的穿戴行同时确定外观和属性。
 pub(crate) fn equipped_character(
@@ -1019,14 +1022,24 @@ impl CharacterFlow {
         assets.mount("at_mechanic-resources.json")?;
         assets.mount("gunner-ranger-hawk-resources.json")?;
         assets.mount("at_ranger_sonic-resources.json")?;
+        assets.mount("priest_common-resources.json")?;
+        assets.mount("priest_awakening-resources.json")?;
+        // 光之复仇和落雷符使用同一组原落雷图像。
+        assets.mount("passive-special-resources.json")?;
+        assets.mount("priest-protection-resources.json")?;
+        assets.mount("priest_monk-resources.json")?;
+        assets.mount("priest_area-resources.json")?;
         assets.mount("at_ranger-resources.json")?;
         assets.mount("at_ranger_dance-resources.json")?;
         assets.mount("gunner-launcher-resources.json")?;
         assets.mount("at_launcher-resources.json")?;
+        assets.mount("crusader-attacks-resources.json")?;
+        assets.mount("crusader-blessings-resources.json")?;
         assets.mount("fighter-skill-resources.json")?;
         assets.mount("nen-skill-resources.json")?;
         assets.mount("striker-skill-resources.json")?;
         assets.mount("brawler-skill-resources.json")?;
+        assets.mount("exorcist-resources.json")?;
         assets.mount("grappler-resources.json")?;
         assets.mount("grappler-storm-resources.json")?;
         assets.mount("dungeon-noirpera-apc-resources.json")?;
@@ -1324,7 +1337,7 @@ impl CharacterFlow {
             assets,
             "roster-scroll",
             [575, 54, 9, 363],
-            2,
+            ROSTER_LAST_SCROLL as u32,
             self.state.scroll as i32,
         )?;
         let create = layout::numbered_button(
@@ -1349,7 +1362,7 @@ impl CharacterFlow {
             create,
             self.state.pending
                 || (self.connection.is_some() && !self.state.connected)
-                || self.state.characters.len() >= 16
+                || self.state.characters.len() >= MAX_CHARACTERS
                 || self.state.character_session.is_some(),
         )?;
         scene.set_disabled(
@@ -1454,7 +1467,7 @@ impl CharacterFlow {
             layout::numbered_button(scene, assets, font, "confirm-job", 21285, [350, 332], 66)?;
         scene.set_disabled(
             create,
-            self.state.pending || self.state.characters.len() >= 16,
+            self.state.pending || self.state.characters.len() >= MAX_CHARACTERS,
         )?;
         let back = layout::numbered_button(scene, assets, font, "back", 21286, [447, 332], 66)?;
         scene.set_button_audio(back, "CLICK_BUTTON3", None)?;
@@ -2217,7 +2230,7 @@ impl CharacterFlow {
         self.game_ui.close_npc()?;
         let (notifications, other): (Vec<_>, Vec<_>) = frames
             .into_iter()
-            .partition(|f| matches!(f.opcode, dungeon::DUNGEON_INFO | dungeon::START_MAP));
+            .partition(|f| matches!(f.opcode, dungeon::DUNGEON_INFO | dungeon::START_MAP | dungeon::DEATHTOWER_INFO | dungeon::START_DEATHTOWER_MAP));
         self.channel_frames(assets, scene, other)?;
         // 队友断线可能先送达取消选图通知，随后才读到本次命令的拒绝应答。
         if self.worldmap.is_none()
@@ -3517,7 +3530,7 @@ impl CharacterFlow {
                 for details in dnf_protocol::player::CharacterDetails::parse(&frame.body)? {
                     self.dirty |= self.game_ui.refresh_inspected_equipment(assets, &details)?;
                     if let Some(room) = &mut self.dungeon {
-                        self.dirty |= room.member_equipment(assets, details)?;
+                        self.dirty |= room.member_equipment_in_scene(assets, details, self.active.as_ref())?;
                     }
                 }
             }
@@ -4867,7 +4880,7 @@ impl CharacterFlow {
                         .and_then(|name| self.state.characters.iter().position(|c| c.name == name))
                         .or_else(|| (!self.state.characters.is_empty()).then_some(0));
                     self.state.scroll = self.state.selected.unwrap_or(0) / 4;
-                    self.state.scroll = self.state.scroll.min(2);
+                    self.state.scroll = self.state.scroll.min(ROSTER_LAST_SCROLL);
                     self.state.character_session = None;
                     self.town = None;
                     self.party = Default::default();
@@ -4977,7 +4990,7 @@ impl CharacterFlow {
                         .filter(|f| {
                             !matches!(
                                 f.opcode,
-                                dungeon::START_MAP | dungeon::FINISH_LOADING_NOTIFICATION
+                                dungeon::START_MAP | dungeon::START_DEATHTOWER_MAP | dungeon::FINISH_LOADING_NOTIFICATION
                             )
                         })
                         .collect();
@@ -5592,6 +5605,10 @@ impl CharacterFlow {
         }
         if self.state.page == Page::Town {
             self.dirty |= self.game_ui.tick_store(scene.elapsed_ms);
+            if self.game_ui.tick_class_change_video(scene) {
+                self.dirty = true;
+                self.show_quest_notice(assets)?;
+            }
             if let Some(order) = self.game_ui.tick_disjoint(
                 assets, scene, !self.state.pending && self.state.modal.is_none() && self.worldmap.is_none(),
                 &mut self.state.modal, &mut self.dirty,
